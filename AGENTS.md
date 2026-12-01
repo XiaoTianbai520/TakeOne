@@ -12,7 +12,6 @@
 2. **权威基准约束**：
    - **产品需求唯一基准**：`docs/newToonflowPrd.md`（`C:\Users\c1338\Desktop\workplace\toonflow\Toonflow-app\docs\newToonflowPrd.md`，`v1.1.0`）——产品范围（6W 约束）、业务规则、数据库模型与架构边界严格遵循该文档；
    - **契约基准**：`docs/apiContract.md`（`C:\Users\c1338\Desktop\workplace\toonflow\Toonflow-app\docs\apiContract.md`，`v1.1.0`）——全量 69 个 API 的路径、HTTP 方法、服务归属、请求/响应 Schema、流式协议（SSE / NDJSON / 前导 `\n` 保活 Chunked JSON）、SHA-256 `revision` 乐观锁与错误码严格遵循该接口契约；
-   - **任务规划**：`docs/taskPlan.md`（`C:\Users\c1338\Desktop\workplace\toonflow\Toonflow-app\docs\taskPlan.md`）——全量分波次（Wave 1 ~ Wave 5）并行开发任务边界、独占文件归属（File Ownership）、要做什么/什么不能做及完成定义（DoD）严格按该规划推进；
    - 未经正式基准变更，不得擅自改变 API 契约、数据库表结构、业务规则、权限边界或事务行为，更不得恢复已明确排除的功能（如桌面壳 `desktop`、移动端 `mobile`/`ohos`、`mobileLink`、私有更新服务 `updateServer`、自有平台充值账本、`TF-Router`、`director3dNode`、`/api/singleAgent/*`、`/api/workspaces/files/reveal`、`MCP`、`A2A`、受控浏览器 `browser`、多国语言包 `i18n` 及外部 `.umd.js`/`.tool.js` 动态脚本体系）。
 3. **明确不开发桌面版（Desktop）**：本项目的唯一交付形态是「浏览器访问的 Web 工作台 + `apps/server` + `apps/agentRuntime`」，不存在桌面客户端，也不在本次范围内规划桌面客户端。
    - 禁止新建 `apps/desktop`，禁止引入任何桌面壳技术（Electrobun、Electron、Tauri、NW.js、CEF 内嵌浏览器等），禁止引入 NSIS / MSI / DMG / AppImage 等安装器打包链路与 `bspatch` 增量补丁自更新器。
@@ -127,11 +126,11 @@ async function renameJsonFile(path: string, target: string) {
 
 > **适用范围**：`apps/server` 中的所有 Java 代码、Maven 配置及数据库迁移脚本。
 > **已锁定技术栈**：JDK 21（开启 Virtual Threads）、Spring Boot 3、MyBatis-Plus、PostgreSQL 16、Flyway、Maven。
-> **核心原则**：优先保持项目基准约定；未知事项先检查仓库与基准文档（产品需求唯一基准 `docs/newToonflowPrd.md`、契约基准 `docs/apiContract.md`、任务规划 `docs/taskPlan.md`），无法确认时明确提问，不自行臆造。
+> **核心原则**：优先保持项目基准约定；未知事项先检查仓库与基准文档（产品需求唯一基准 `docs/newToonflowPrd.md`、契约基准 `docs/apiContract.md`），无法确认时明确提问，不自行臆造。
 
 ### 1. 总体要求
 
-1. 开始修改前，先阅读相关代码、构建文件（`pom.xml`）、配置（`application.yml`）及 `docs/apiContract.md`、`docs/taskPlan.md`，了解当前实现及调用关系。
+1. 开始修改前，先阅读相关代码、构建文件（`pom.xml`）、配置（`application.yml`）及 `docs/apiContract.md`，了解当前实现及调用关系。
 2. 优先沿用项目已有的架构、命名、异常处理（`GlobalExceptionHandler`）、日志、DTO/VO、统一响应（`ApiResponse`）和格式化约定。
 3. 采用满足需求的最小改动；不要顺手重构无关代码，也不要引入不必要的抽象。
 4. 不得编造不存在的类、方法、配置项、依赖或 API。对不确定的行为，先查代码或依赖文档。
@@ -233,7 +232,7 @@ async function renameJsonFile(path: string, target: string) {
 ### 7. AI 修改工作流与构建检查（Java）
 
 每项 Java 任务按以下 7 步流程进行：
-1. **理解需求**：确认目标、限制条件和验收标准；核对 `docs/newToonflowPrd.md`、`docs/apiContract.md` 与 `docs/taskPlan.md`。
+1. **理解需求**：确认目标、限制条件和验收标准；核对 `docs/newToonflowPrd.md` 与 `docs/apiContract.md`。
 2. **检查仓库**：阅读相关实现、调用方、`pom.xml` 和 `application.yml`；优先复用现有模式。
 3. **制定最小方案**：对较大或有风险的改动，先简要说明计划和影响范围。
 4. **实施修改**：只修改当前任务独占范围内的必要文件；保持命名、分层、异常处理和格式一致。
