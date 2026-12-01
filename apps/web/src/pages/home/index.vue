@@ -6,7 +6,7 @@
         <span>Toonflow</span>
       </div>
       <div class="headerActions">
-        <el-button class="headerButton" round :icon="IconBrandGithub" tag="a" href="https://github.com/HBAI-Ltd/Toonflow-app" target="_blank" rel="noopener noreferrer">GitHub</el-button>
+        <el-button class="headerButton" round :icon="IconBrandGithub" tag="a" href="https://github.com/XiaoTianbai520/BetterToonflow" target="_blank" rel="noopener noreferrer">GitHub</el-button>
         <el-button class="headerButton" round :icon="IconSettings" aria-label="设置" @click="settingsVisible = true">设置</el-button>
         <span class="avatar" aria-hidden="true">T</span>
       </div>
