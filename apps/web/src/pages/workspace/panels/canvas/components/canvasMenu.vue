@@ -909,7 +909,6 @@ defineExpose({ getCanvases, peekCanvases, initialized, addCanvas, switchCanvas, 
 }
 
 .canvasMenu {
-  margin-left: 90px;
   min-width: 0;
 
   .menuContent {

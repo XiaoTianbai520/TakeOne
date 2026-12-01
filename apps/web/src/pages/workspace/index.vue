@@ -3,7 +3,7 @@
     <nav class="workspaceRail" aria-label="工作区导航">
       <span class="railLogo" aria-hidden="true"><img :src="logoUrl" alt="" /></span>
       <button class="railItem" :class="{ active: activePanel === 'canvas' }" type="button" title="画布" aria-label="画布" @click="switchPanel('canvas')"><icon-vector :size="20" /></button>
-      <button class="railItem" type="button" title="素材库" aria-label="素材库" @click="openAssets"><icon-photo :size="20" /></button>
+      <button class="railItem" :class="{ active: assetsExpanded }" type="button" title="素材库" aria-label="素材库" :aria-expanded="assetsExpanded" aria-controls="workspaceResources" @click="toggleAssets"><icon-photo :size="20" /></button>
       <button class="railItem" :class="{ active: activePanel === 'document' }" type="button" title="文档" aria-label="文档" @click="switchPanel('document')"><icon-file-text :size="20" /></button>
       <button class="railItem" type="button" title="技能与模型" aria-label="技能与模型" @click="settingsVisible = true"><icon-book :size="20" /></button>
       <span class="railDivider" />
@@ -30,14 +30,14 @@
       </header>
 
       <div class="workspaceBody">
-        <aside v-show="activePanel === 'canvas' && sidebarVisible" class="workspaceSidebar">
+        <aside v-show="activePanel === 'canvas' && sidebarVisible" id="workspaceResources" class="workspaceSidebar">
           <div class="sidebarTabs" role="tablist" aria-label="资源面板">
             <button type="button" role="tab" :aria-selected="sidebarTab === 'assets'" :class="{ active: sidebarTab === 'assets' }" @click="sidebarTab = 'assets'">素材</button>
             <button type="button" role="tab" :aria-selected="sidebarTab === 'canvases'" :class="{ active: sidebarTab === 'canvases' }" @click="sidebarTab = 'canvases'">画布</button>
           </div>
           <el-button class="addNodeWide" :icon="IconPlus" :disabled="!canvasPanelRef?.canvasReady || settingsVisible" @click="canvasPanelRef?.addNodeAtPointer()">添加节点</el-button>
           <div class="sidebarContent">
-            <assetLibrary v-if="sidebarTab === 'assets'" v-model="sidebarAssetsVisible" :directory="workspaceStore.project?.directory" embedded />
+            <assetLibrary v-if="sidebarTab === 'assets'" :modelValue="assetsExpanded" :directory="workspaceStore.project?.directory" embedded />
             <div v-else class="canvasList">
               <div class="sidebarSectionTitle"><span>项目画布</span><small>{{ canvasItems.length }}</small></div>
               <button v-for="item in canvasItems" :key="item.id" class="canvasListItem" :class="{ active: item.id === canvasPanelRef?.canvasId }" type="button" @click="canvasPanelRef?.activateCanvas(item.id)">
@@ -157,7 +157,7 @@ const agentVisible = ref(true);
 const agentWidth = ref(0);
 const sidebarVisible = ref(true);
 const sidebarTab = ref<"assets" | "canvases">("assets");
-const sidebarAssetsVisible = ref(true);
+const assetsExpanded = computed(() => activePanel.value === "canvas" && sidebarVisible.value && sidebarTab.value === "assets");
 const settingsVisible = ref(false);
 const helpVisible = ref(false);
 const contactVisible = ref(false);
@@ -188,10 +188,14 @@ function showContact(type: "community" | "business") {
 const canvasPanelRef = ref<InstanceType<typeof canvasPanel>>();
 const canvasItems = computed(() => canvasPanelRef.value?.canvases ?? []);
 const currentFileName = computed(() => activePanel.value === "canvas" ? canvasPanelRef.value?.canvasId || "画布" : "文档工作区");
-function openAssets() {
-  sidebarVisible.value = true;
+async function toggleAssets() {
+  if (assetsExpanded.value) {
+    sidebarVisible.value = false;
+    return;
+  }
+  if (activePanel.value !== "canvas" && !await switchPanel("canvas")) return;
   sidebarTab.value = "assets";
-  void switchPanel("canvas");
+  sidebarVisible.value = true;
 }
 async function openDocumentSearch() {
   if (await switchPanel("document")) {

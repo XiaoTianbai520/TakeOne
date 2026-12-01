@@ -6,7 +6,7 @@
       <el-button v-if="!embedded" class="toolbarButton" text :icon="IconX" title="关闭素材库" aria-label="关闭素材库" @click="visible = false" />
     </div>
     <el-scrollbar class="libraryScroll" maxHeight="min(440px, calc(100dvh - 198px))">
-      <el-tree ref="assetTree" class="assetTree" :data="displayEntries" nodeKey="path" :props="{ label: 'name' }" :icon="IconChevronRight" :currentNodeKey="folder === '.' ? undefined : folder" :filterNodeMethod="filterEntry" defaultExpandAll highlightCurrent emptyText="" @nodeClick="selectFolder">
+      <el-tree ref="assetTree" class="assetTree" :data="displayEntries" nodeKey="path" :props="{ label: 'name' }" :icon="IconChevronRight" :currentNodeKey="folder === '.' ? undefined : folder" :filterNodeMethod="filterEntry" defaultExpandAll highlightCurrent :emptyText="entriesLoaded ? (entries.length ? '没有匹配的素材' : '素材库为空') : ''" @nodeClick="selectFolder">
         <template #default="{ data, node }">
           <div class="assetEntry" :title="data.name" :draggable="data.type === 'file'" @dragstart.stop="startAssetDrag($event, data)" @dblclick.stop="openPreview(data)" @contextmenu="openItemMenu($event, data)">
             <span v-if="data.type === 'directory'" class="fileIcon"><component :is="node.expanded && !node.isLeaf ? IconFolderOpen : IconFolder" :size="18" aria-hidden="true" /></span>
@@ -85,7 +85,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import axios from "axios";
 import { ElMessage, ElTree, type InputInstance, type TreeNodeData } from "element-plus";
 import { IconChevronRight, IconDots, IconEye, IconFile, IconFolder, IconFolderOpen, IconFolderPlus, IconMusic, IconPhoto, IconSearch, IconVideo, IconX } from "@tabler/icons-vue";
@@ -102,6 +102,7 @@ const visible = defineModel<boolean>({ default: false });
 const saveVisible = ref(false);
 const saving = ref(false);
 const entries = ref<AssetEntry[]>([]);
+const entriesLoaded = ref(false);
 const folder = ref(".");
 const assetName = ref("");
 const assetNameInput = ref<InputInstance>();
@@ -222,6 +223,7 @@ async function loadEntries() {
     const { data } = await axios.get<{ data: { entries: AssetEntry[] } }>("/api/assets/list");
     if (request !== loadRequest) return;
     entries.value = data.data.entries;
+    entriesLoaded.value = true;
     await nextTick();
     if (request === loadRequest) assetTree.value?.filter(searchQuery.value);
   } catch (error) {
@@ -239,10 +241,7 @@ watch(visible, opened => {
     cancelFolder();
     previewAsset.value = undefined;
   }
-});
-onMounted(() => {
-  if (props.embedded && visible.value) void loadEntries().catch(showError);
-});
+}, { immediate: true });
 
 function selectFolder(entry: AssetEntry) {
   if (entry.draft) return;
