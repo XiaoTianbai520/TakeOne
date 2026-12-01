@@ -2,7 +2,7 @@
   <main class="hello">
     <section class="setupPanel" aria-labelledby="setupTitle">
       <header class="setupHeader">
-        <img :src="logoUrl" alt="Toonflow" width="36" height="36" />
+        <span class="brandMark" aria-hidden="true"><img :src="logoUrl" alt="TakeOne" /></span>
         <h1 id="setupTitle">首次文本模型配置</h1>
       </header>
       <languageModel />
@@ -60,6 +60,16 @@ watch(() => hello.hasConfiguredModel, configured => { if (configured) void compl
       gap: 16px;
       margin-bottom: 32px;
 
+      .brandMark {
+        display: grid;
+        place-items: center;
+        flex-shrink: 0;
+        width: 36px;
+        height: 36px;
+        border-radius: 10px;
+        background: linear-gradient(135deg, #2b3f6e, #16213c);
+        img { width: 22px; height: 22px; }
+      }
       h1 { margin: 0; font-size: 24px; font-weight: 600; }
     }
   }

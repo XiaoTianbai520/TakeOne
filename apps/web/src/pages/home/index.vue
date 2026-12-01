@@ -3,7 +3,7 @@
     <el-header class="pageHeader">
       <div class="brand">
         <span class="brandMark"><el-image class="brandLogo" :src="logoUrl" fit="contain" alt="" /></span>
-        <span>Toonflow</span>
+        <span>TakeOne</span>
       </div>
       <div class="headerActions">
         <el-button class="headerButton" round :icon="IconBrandGithub" tag="a" href="https://github.com/XiaoTianbai520/BetterToonflow" target="_blank" rel="noopener noreferrer">GitHub</el-button>
@@ -483,7 +483,7 @@ async function createProject(fromPrompt = true) {
       border-radius: 10px;
       background: linear-gradient(135deg, #2b3f6e, #16213c);
     }
-    .brandLogo { width: 21px; height: 21px; filter: invert(1); }
+    .brandLogo { width: 21px; height: 21px; }
     .headerActions { display: flex; align-items: center; gap: 10px; }
     .headerButton {
       height: 34px;

@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="takeoneBadgeBg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#2B3F6E"/>
+      <stop offset="100%" stop-color="#16213C"/>
+    </linearGradient>
+    <mask id="takeoneBadgeStripes">
+      <rect x="-200" y="-200" width="1424" height="1424" fill="white"/>
+      <polygon points="418,320 454,320 384,460 348,460" fill="black"/>
+      <polygon points="528,320 564,320 494,460 458,460" fill="black"/>
+      <polygon points="638,320 674,320 604,460 568,460" fill="black"/>
+    </mask>
+  </defs>
+  <rect x="2" y="2" width="508" height="508" rx="118" ry="118"
+        fill="url(#takeoneBadgeBg)" stroke="#CFE0FF" stroke-opacity="0.16" stroke-width="2"/>
+  <g transform="scale(0.8) translate(-192 -192)">
+    <g transform="rotate(-12 312 422)" mask="url(#takeoneBadgeStripes)">
+      <rect x="312" y="364" width="400" height="58" rx="12" ry="12" fill="#CFE0FF"/>
+    </g>
+    <path d="M 312 456
+             Q 312 444 324 444
+             L 554 444
+             L 496 502
+             L 370 502
+             L 370 670
+             L 654 670
+             L 654 534
+             L 506 534
+             L 596 444
+             L 700 444
+             Q 712 444 712 456
+             L 712 716
+             Q 712 728 700 728
+             L 324 728
+             Q 312 728 312 716
+             Z"
+          fill="#CFE0FF"/>
+  </g>
+</svg>

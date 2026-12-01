@@ -15,7 +15,7 @@
       @blur="saveName" />
     <span v-else class="conversationName">
       <span class="conversationTitle" :class="{ readOnly: parentFile }" :title="name" :tabindex="sessionFile && !parentFile ? 0 : -1" @dblclick="editName" @keydown.enter.prevent="editName">{{ name }}</span>
-      <small v-if="!parentFile">Toonflow Agent · 当前工作区</small>
+      <small v-if="!parentFile">TakeOne Agent · 当前工作区</small>
     </span>
     <div class="menuActions">
       <el-popover v-if="subAgents?.length" v-model:visible="subAgentsVisible" trigger="click" placement="bottom-end" :width="340" :showArrow="false" :popperStyle="{ maxWidth: 'calc(100vw - 24px)' }">
@@ -174,7 +174,7 @@ async function renameHistory(item: AgentHistory) {
     height: 28px;
     border-radius: 9px;
     background: linear-gradient(135deg, #2b3f6e, #16213c);
-    img { width: 17px; height: 17px; filter: invert(1); }
+    img { width: 17px; height: 17px; }
   }
 
   .backButton {

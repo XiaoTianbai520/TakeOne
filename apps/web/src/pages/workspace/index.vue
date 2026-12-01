@@ -104,8 +104,8 @@
                   </el-tooltip>
                 </div>
               </el-card>
-              <el-tooltip v-if="!agentVisible" content="Toonflow Agent" placement="top" :showArrow="false" :hideAfter="0">
-                <el-button class="agentButton" :class="{ standalone: activePanel !== 'canvas' }" aria-label="Toonflow Agent" aria-controls="agentPanel" @click="agentVisible = true"><icon-sparkles :size="20" /></el-button>
+              <el-tooltip v-if="!agentVisible" content="TakeOne Agent" placement="top" :showArrow="false" :hideAfter="0">
+                <el-button class="agentButton" :class="{ standalone: activePanel !== 'canvas' }" aria-label="TakeOne Agent" aria-controls="agentPanel" @click="agentVisible = true"><icon-sparkles :size="20" /></el-button>
               </el-tooltip>
             </div>
           </div>
@@ -166,7 +166,7 @@ const contacts = {
   community: {
     title: "加入交流群",
     url: "https://work.weixin.qq.com/u/vc36adcc89845edcbe?v=5.0.3.63936&bb=85b8d228e8",
-    tip: "Toonflow 是为爱发电的开源项目。欢迎文明交流、友善反馈；回复可能需要一些时间，请避免责问或命令式沟通，感谢你的理解与尊重。",
+    tip: "TakeOne 是为爱发电的开源项目。欢迎文明交流、友善反馈；回复可能需要一些时间，请避免责问或命令式沟通，感谢你的理解与尊重。",
   },
   business: {
     title: "商务合作",
@@ -344,7 +344,7 @@ function saveDocumentNode(directory: string, canvasPath: string, nodeId: string,
     margin-bottom: 22px;
     border-radius: 10px;
     background: linear-gradient(135deg, #2b3f6e, #16213c);
-    img { width: 21px; height: 21px; filter: invert(1); }
+    img { width: 21px; height: 21px; }
   }
   .railItem {
     position: relative;
