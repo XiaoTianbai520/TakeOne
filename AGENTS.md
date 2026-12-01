@@ -6,14 +6,21 @@
 
 1. **三端协同架构**：
    - `apps/web`：Vue 3 + TypeScript + Vite + Pinia + Vue Flow + Dockview 前端工作台（源码内聚 7 大画布节点、5 大文档扩展与 2 张 Agent 工具卡片）。
-   - `apps/server`：JDK 21（开启虚拟线程）+ Spring Boot 3 + MyBatis-Plus + PostgreSQL 16 + Flyway 核心业务后端与对外唯一网关（监听端口 `3000`，直接实现 41 个接口，流式透传/协同转发 24 个接口至 `apps/agentRuntime`）。
+   - `apps/server`：JDK 21（开启虚拟线程）+ Spring Boot 3 + MyBatis-Plus + PostgreSQL 16 + Flyway 核心业务后端与对外唯一网关（监听端口 `3000`，直接实现 45 个接口，流式透传/协同转发 24 个接口至 `apps/agentRuntime`）。
    - `apps/agentRuntime`：Bun + TypeScript + Express + Pi Agent SDK 智能体与多模态媒体沙箱运行时（仅监听本机回环 `127.0.0.1:3001`，源码内聚 11 大 Agent 工具包与 `.ts` 媒体供应商 `node:vm` 沙箱，承载 24 个内部接口）。
    - **唯一开发数据库约定**：所有开发、本地启动、接口联调与端到端验证**一律只使用远程服务器 PostgreSQL（`192.168.1.102:5432`，数据库 `toonflow`）**；**严禁 AI 启动、连接或依赖任何本机数据库**（包括 `127.0.0.1:54329`、`localhost:5432`、`data/localDevelopment/postgres`、`.tmp/localDevelopment` 中的本地 Postgres 可执行文件、以及 SQLite / H2 / 内嵌库），详细连接与隔离规范见下方「Java Server 开发规范 → 4.4」。
 2. **权威基准约束**：
-   - **产品需求唯一基准**：`docs/newToonflowPrd.md`（`C:\Users\c1338\Desktop\workplace\toonflow\Toonflow-app\docs\newToonflowPrd.md`，`v1.0.0-baseline`）——产品范围（6W 约束）、业务规则、数据库模型与架构边界严格遵循该文档；
-   - **契约基准**：`docs/apiContract.md`（`C:\Users\c1338\Desktop\workplace\toonflow\Toonflow-app\docs\apiContract.md`，`v1.0.0-baseline`）——全量 65 个 API 的路径、HTTP 方法、服务归属、请求/响应 Schema、流式协议（SSE / NDJSON / 前导 `\n` 保活 Chunked JSON）、SHA-256 `revision` 乐观锁与错误码严格遵循该接口契约；
+   - **产品需求唯一基准**：`docs/newToonflowPrd.md`（`C:\Users\c1338\Desktop\workplace\toonflow\Toonflow-app\docs\newToonflowPrd.md`，`v1.1.0`）——产品范围（6W 约束）、业务规则、数据库模型与架构边界严格遵循该文档；
+   - **契约基准**：`docs/apiContract.md`（`C:\Users\c1338\Desktop\workplace\toonflow\Toonflow-app\docs\apiContract.md`，`v1.1.0`）——全量 69 个 API 的路径、HTTP 方法、服务归属、请求/响应 Schema、流式协议（SSE / NDJSON / 前导 `\n` 保活 Chunked JSON）、SHA-256 `revision` 乐观锁与错误码严格遵循该接口契约；
    - **任务规划**：`docs/taskPlan.md`（`C:\Users\c1338\Desktop\workplace\toonflow\Toonflow-app\docs\taskPlan.md`）——全量分波次（Wave 1 ~ Wave 5）并行开发任务边界、独占文件归属（File Ownership）、要做什么/什么不能做及完成定义（DoD）严格按该规划推进；
    - 未经正式基准变更，不得擅自改变 API 契约、数据库表结构、业务规则、权限边界或事务行为，更不得恢复已明确排除的功能（如桌面壳 `desktop`、移动端 `mobile`/`ohos`、`mobileLink`、私有更新服务 `updateServer`、自有平台充值账本、`TF-Router`、`director3dNode`、`/api/singleAgent/*`、`/api/workspaces/files/reveal`、`MCP`、`A2A`、受控浏览器 `browser`、多国语言包 `i18n` 及外部 `.umd.js`/`.tool.js` 动态脚本体系）。
+3. **明确不开发桌面版（Desktop）**：本项目的唯一交付形态是「浏览器访问的 Web 工作台 + `apps/server` + `apps/agentRuntime`」，不存在桌面客户端，也不在本次范围内规划桌面客户端。
+   - 禁止新建 `apps/desktop`，禁止引入任何桌面壳技术（Electrobun、Electron、Tauri、NW.js、CEF 内嵌浏览器等），禁止引入 NSIS / MSI / DMG / AppImage 等安装器打包链路与 `bspatch` 增量补丁自更新器。
+   - 禁止在根 `package.json` 或任意子包中新增 `dev:desktop`、`build:desktop`、`package:desktop`、`release:desktop`、`publish:update` 等桌面/更新相关脚本，禁止在 CI 中加入桌面打包产物。
+   - 禁止恢复或新增桌面专属能力：`toonflow://` 协议唤醒、独立更新服务器 `apps/updateServer`、`desktopUpdateSource` / `desktopUpdateCustomUrl` 自动更新源字段、前端顶栏「桌面客户端下载」入口、桌面原生目录选择器以外的宿主资源管理器定位（`/api/workspaces/files/reveal`）。
+   - 讨论或实现功能时，一律以「在浏览器中打开 Web 工作台」为前提；不得以「桌面端受限/无此能力」为由改变设计、降级交互或另建分支方案。
+   - 注意区分：`docs/design.md` 中的「桌面优先」仅指**桌面浏览器分辨率优先（1280–1920px 为主设计区间）**的响应式策略，与桌面客户端无关，不得据此推断存在桌面版。
+   - 如未来确需桌面版，属对 `v1.0.0-baseline` 的正式基准变更：必须先修订 `docs/newToonflowPrd.md` 的产品范围与本文件第 1、2 条声明，经确认后再落地代码；未完成基准变更前，任何桌面版实现、评估结论或技术选型均不作为开发依据。
 
 ## 通用与前端 / TypeScript 代码风格要求
 
@@ -34,6 +41,13 @@
 13. **所有 `.vue` 文件的顶层结构必须按 `<template>` → `<script>` → `<style>` 的顺序排列**，`<script setup>` 同样遵循此顺序；不需要的区块可以省略，但已有区块的相对顺序不得改变。
 14. **所有组件的属性名必须统一使用小驼峰，包括自有组件、第三方组件的 props 声明、静态属性和动态绑定**，例如 `showArrow`、`:nodeTypes`、`:snapToGrid`，禁止写成 `show-arrow`、`:node-types`、`:snap-to-grid`。具名 `v-model` 的参数同样使用小驼峰，例如 `v-model:snapEnabled`。组件标签允许短横线的规则不适用于属性名。
 15. **仅 Vue 语法、HTML 标准或第三方接口强制要求的名称保留原始写法**，例如 `v-if`、`v-for`、`v-model`、`v-bind`、`v-on`、`aria-label`、`data-*`；不得将这些名称改为小驼峰。第三方文档中的短横线示例不构成例外，支持小驼峰的组件属性仍必须使用小驼峰。
+
+## 前端依赖预构建维护边界（`apps/web/vite.config.ts`）
+
+- 工作区、文档、画布等路由均为懒加载，Vite 到运行期才发现新依赖会触发二次预构建并整页刷新（表现为首次打开项目被刷新打断）。因此其第三方依赖登记在 `prebundleDeps`，`unplugin-vue-components` 按需注入的 element-plus 样式由 `elementStyleComponents` 生成 `element-plus/es/components/<name>/style/css`。
+- 新增第三方裸导入（新的 Tiptap 扩展、UI 库等）要同步补进 `prebundleDeps`（深层子路径按实际 import 写全）；新用到 `El*` 组件要同步往 `elementStyleComponents` 补组件名（kebab-case，去掉 `el-` 前缀）。漏补的代价是首次进入该路由仍刷新一次。
+- 不把 `@toonflow/*` 等 workspace 源码包写进 `optimizeDeps.include`，否则改源码后必须 `--force` 才生效。
+- 条目必须是可被解析的包名或子路径；改动后清空 `apps/web/node_modules/.vite` 冷启动一次，进入画布与文档面板确认 `_metadata.json` 不再变化。
 
 ## 内聚组件、工具与热插拔扩展边界
 
@@ -69,7 +83,7 @@ await files.write("说明.txt", content);
 
 - `useWorkspaceFiles(directory)`：传入目录字符串，固定该实例的目标目录；普通 TypeScript 工具函数可直接使用，不依赖当前 Pinia 实例。
 - `useWorkspaceFiles(directoryRef)` 或 `useWorkspaceFiles(() => props.directory)`：传入 ref 或 getter，每次操作读取最新值；显式目录为空时直接报错，不回退到当前项目。
-- 新建项目尚未更新 Pinia 时，显式传入用户选择的目录；`list()` 返回服务端规范化后的 `directory`，后续创建与失败回滚使用同一规范目录。
+- 新建项目尚未更新 Pinia 时，显式传入 `POST /api/workspaces/projects` 返回的服务端规范化目录；后续文件初始化与失败回滚使用同一规范目录。
 - 防抖、保存队列、跨 `await` 的多步操作必须在操作开始时取得目录字符串快照，后续步骤复用固定目录实例，避免切换项目后读写到另一个目录。自动保存与防抖仍由所属页面管理，文件封装不自动监听或保存数据。
 
 ```ts
@@ -105,7 +119,7 @@ async function renameJsonFile(path: string, target: string) {
 
 - 文件的标记字段和业务结构由调用方负责，例如画布的 `toonflowCanvas`、对话的 `toonflowAgent`；不能因调用了 `readJson<T>` 就假定结构有效。
 - 所有请求错误原样抛给调用方处理，JSON 解析失败抛出 `SyntaxError`；不要吞掉写入失败或无条件重试。新增文件的自动编号只处理服务端明确返回的同名冲突。
-- 此封装只负责工作区文件；全局设置继续使用设置接口，项目列表继续由 Pinia 持久化，移除列表项不等于删除工作区文件。首发版本不支持调用宿主操作系统的文件资源管理器定位文件（不提供 `reveal` 接口）。
+- 此封装只负责工作区文件；全局设置继续使用设置接口。项目列表以服务端 `data/workspaces` 托管目录与 `workspace_project` 表为权威数据源（前端 Pinia 仅作缓存）；删除项目（`DELETE /api/workspaces/projects/{id}`）会连同服务端项目目录与数据库记录一并永久删除，前端必须二次确认且明确提示。首发版本不支持调用宿主操作系统的文件资源管理器定位文件（不提供 `reveal` 接口）。
 
 ---
 
@@ -122,7 +136,7 @@ async function renameJsonFile(path: string, target: string) {
 3. 采用满足需求的最小改动；不要顺手重构无关代码，也不要引入不必要的抽象。
 4. 不得编造不存在的类、方法、配置项、依赖或 API。对不确定的行为，先查代码或依赖文档。
 5. 未经明确要求，不升级 JDK、Spring Boot、MyBatis-Plus 或其他依赖，不修改构建工具，不引入新的框架。
-6. 不得擅自改变现有 API 契约（65 个接口的 URL、Method、请求/响应结构与流式协议）、数据库结构、业务规则、权限边界或事务行为。
+6. 不得擅自改变现有 API 契约（69 个接口的 URL、Method、请求/响应结构与流式协议）、数据库结构、业务规则、权限边界或事务行为。
 7. 若需求与现有实现或本规范冲突，先说明冲突、影响和可选方案；不要静默地选择高风险方案。
 8. 注释应解释业务原因、限制或非显而易见的决策，不要逐行复述代码。
 
@@ -174,7 +188,8 @@ async function renameJsonFile(path: string, target: string) {
    - 数据库结构由 Flyway 迁移脚本（`src/main/resources/db/migration/V1__initSchema.sql`）统一管理，包含 6 张核心表：`sys_setting`、`sys_personalization`、`ai_language_provider`、`ai_media_provider`、`skill_meta`、`workspace_project`。
    - **关键业务规则**：
      - `sys_personalization` 是 `memory` 和 `agents` 文本及其 SHA-256 `revision` 的唯一权威数据源，**严禁在 `sys_setting` 中重复存储**；
-     - `PUT /api/settings/save` **不再校验或保存** `desktopUpdateSource`、`desktopUpdateCustomUrl` 和 `mcp` 字段；旧客户端若传入这些字段，服务端直接忽略剥离，不得持久化或生效。
+     - `PUT /api/settings/save` **不再校验或保存** `desktopUpdateSource`、`desktopUpdateCustomUrl` 和 `mcp` 字段；旧客户端若传入这些字段，服务端直接忽略剥离，不得持久化或生效；
+     - `data/workspaces` 一级子目录与 `workspace_project` 表共同构成项目列表权威视图：`GET /api/workspaces/projects` 在托管根路径锁保护下扫描并就地补登记未登记目录（保证返回项必含 `id`）；`GET /api/workspaces/check` 打开已有项目时仅更新 `last_opened_at`，不得覆写用户自定义的 `name`；`DELETE /api/workspaces/projects/{id}` 必须按「托管根 → 项目目录」顺序加锁，经 `PathSandbox.resolve` 校验边界与非软链后递归删除项目目录（不跟随符号链接）并清理表记录，目录已不存在时幂等清理记录。
 2. **事务后 `data/` 目录原子快照同步与恢复机制（`DataSnapshotSyncService`）**：
    - 当数据库事务提交后，必须将 Bun `agentRuntime` 需要读取的派生文件快照——系统配置（`data/settings.json`）、媒体供应商源码（`data/providers/<fileName>`）、长期记忆与行为准则（`data/memories/memory.md`、`data/AGENTS.md`）同步到共享 `data/` 目录；
    - 所有文件更新必须采用**临时文件写入 + 原子替换（Atomic Rename）**方式；

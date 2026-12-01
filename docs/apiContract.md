@@ -1,9 +1,9 @@
 # Toonflow Next-Gen API 接口契约规范（API Contract Specification）
 
-> **文档版本**：`v1.0.0-baseline`（正式工程基准封板版）
-> **最后更新**：`2026-10-28`
-> **状态**：已封板（Baseline Frozen）
-> **配套基准文档**：[`newToonflowPrd.md`](file:///C:/Users/c1338/.gemini/antigravity/brain/c2ec26a6-8aaa-4a4e-b09d-c3dbec88d75c/newToonflowPrd.md)（`v1.0.0-baseline`）
+> **文档版本**：`v1.1.0`（`v1.0.0-baseline` + `DEC-10` 工作区服务端托管）
+> **最后更新**：`2026-12-01`
+> **状态**：已封板（Baseline Frozen，增量变更 `DEC-10` 已登记）
+> **配套基准文档**：[`newToonflowPrd.md`](file:///C:/Users/c1338/.gemini/antigravity/brain/c2ec26a6-8aaa-4a4e-b09d-c3dbec88d75c/newToonflowPrd.md)（`v1.1.0`）
 
 | 版本号 | 日期 | 变更摘要 |
 | :--- | :--- | :--- |
@@ -11,6 +11,7 @@
 | `v0.2.0` | `2026-10-28` | 拆分独立 API 契约文档 `apiContract.md`，建立双文档工程基准 |
 | `v0.3.0` | `2026-10-28` | 落实 `DEC-01 ~ DEC-06`（清理 `/api/singleAgent/*`、保留第三方供应商余额接口、剥离废弃设置字段、收敛 `export` 仅支持 `skill`、锁定双后端配置同步与 `TOONFLOW_INTERNAL_TOKEN` 鉴权、移除 `reveal` 接口，接口总数锁定为 65 个） |
 | `v1.0.0-baseline` | `2026-10-28` | 完成最后一轮封板：落实 `DEC-07 ~ DEC-09`（`sys_personalization` 独立权威表、配置同步重试/启动对账/持续恢复/可观测性要求、`balanceEvents` 临时 `accountId` 404 有限次重刷重连机制），并基于现有源码完成全部 65 个接口 Schema 与流式协议核对 |
+| `v1.1.0` | `2026-12-01` | 落实 `DEC-10`：工作区唯一形态为服务端托管（`data/workspaces`），新增 `GET/POST /api/workspaces/projects` 与 `PATCH/DELETE /api/workspaces/projects/{id}`，`/api/workspaces/*` 的 `directory` 必须位于 `data/workspaces` 下，接口总数 65 → 69 |
 
 > [!IMPORTANT]
 > **文档命名与权威性声明（Document Authority & Governance）**
@@ -236,7 +237,7 @@ flowchart LR
 
 ---
 
-## 3. 全量接口契约明细（共 65 个接口）
+## 3. 全量接口契约明细（共 69 个接口）
 
 ---
 
@@ -349,7 +350,7 @@ flowchart LR
 
 ---
 
-### 3.2 第二组：工作区与文件操作（11 个接口，归属：Spring Boot 3）
+### 3.2 第二组：工作区与文件操作（15 个接口，归属：Spring Boot 3）
 
 #### 3.2.1 `GET /api/workspaces/check`
 - **服务归属**：Spring Boot 3 (`apps/server`)
@@ -368,7 +369,7 @@ flowchart LR
     "message": "成功"
   }
   ```
-- **错误处理**：`400` 参数错误；`403` 无访问权限或路径指向受保护目录；`404` 工作目录不存在。
+- **错误处理**：`400` 参数错误；`403` 目录不在 `data/workspaces` 内（`DEC-10`）、无访问权限或路径指向受保护目录；`404` 工作目录不存在。
 
 #### 3.2.2 `GET /api/workspaces/list`
 - **服务归属**：Spring Boot 3 (`apps/server`)
@@ -536,6 +537,54 @@ flowchart LR
   }
   ```
 - **错误处理**：`400` URL 格式不支持或下载失败；`413` 图片超过 `20MB`；`415` 文件头魔数不是受支持的图片格式。
+
+#### 3.2.12 `GET /api/workspaces/projects`
+- **服务归属**：Spring Boot 3 (`apps/server`)
+- **用途**：列出服务端托管工作区（`data/workspaces`）下的一级项目目录，并合并 `workspace_project` 表中的项目元数据；扫描到的未登记目录会就地补登记（`name` 取目录名、`lastOpenedAt`/`createdAt` 取当前时间），保证返回项一定带 `id`，可被 3.2.14 改名与 3.2.15 删除。并发或另一实例重复登记时按 `directory` 唯一约束回读既有记录。
+- **请求参数**：无。
+- **响应结构（`200 OK`）**：
+  ```ts
+  interface WorkspaceProjectData {
+    /** 项目记录主键；未登记目录会在列表扫描时就地补登记，返回值必含 id */
+    id: number;
+    /** 项目显示名，补登记时默认取目录名 */
+    name: string;
+    /** 相对 data/workspaces 的项目路径，作为工作区标识 key */
+    path: string;
+    /** 规范化后的绝对路径，作为 /api/workspaces/* 的 directory 参数 */
+    directory: string;
+    lastOpenedAt: string | null;
+    createdAt: string | null;
+  }
+  ```
+  - `data` 为 `WorkspaceProjectData[]`，按 `lastOpenedAt` 倒序，`null` 排最后。
+- **错误处理**：`500` 服务端读取托管目录失败。
+
+#### 3.2.13 `POST /api/workspaces/projects`
+- **服务归属**：Spring Boot 3 (`apps/server`)
+- **用途**：在 `data/workspaces` 下创建项目目录并登记 `workspace_project` 记录；客户端不提供路径。
+- **请求体（`application/json`）**：
+  | 字段名 | 类型 | 必填 | 校验规则与说明 |
+  | :--- | :--- | :--- | :--- |
+  | `name` | `string` | 是 | `trim` 后 `1..56` 个字符；禁止 `/ \ : * ? " < > \|` 与控制字符；不得以 `.` 开头或以 `.`、空格结尾 |
+- **响应结构（`200 OK`）**：`data` 为单个 `WorkspaceProjectData`。
+- **行为约定**：目录名与 `name` 同名；同名已存在时自动追加 `-2`、`-3`… 直到唯一。
+- **错误处理**：`400` 名称为空、超长或含非法字符；`403` 目标路径越界；`500` 目录创建或入库失败。
+
+#### 3.2.14 `PATCH /api/workspaces/projects/{id}`
+- **服务归属**：Spring Boot 3 (`apps/server`)
+- **用途**：仅修改项目显示名，不重命名磁盘目录，因此不影响已有 `directory` 引用。
+- **Path 参数**：`id`（`number`，`workspace_project.id`）。
+- **请求体（`application/json`）**：`{ "name": string }`，校验规则同 3.2.13。
+- **响应结构（`200 OK`）**：`data` 为单个 `WorkspaceProjectData`。
+- **错误处理**：`400` 名称非法；`404` 项目不存在（`data: { "code": "ENOENT" }`）。
+
+#### 3.2.15 `DELETE /api/workspaces/projects/{id}`
+- **服务归属**：Spring Boot 3 (`apps/server`)
+- **用途**：删除项目——递归删除 `data/workspaces` 下对应的项目目录（含画布与素材，不跟随符号链接）并删除 `workspace_project` 记录；若磁盘目录已不存在，仍幂等清理数据库记录。
+- **Path 参数**：`id`（`number`）。
+- **响应结构（`200 OK`）**：`data` 为 `null`。
+- **错误处理**：`404` 项目不存在（`data: { "code": "ENOENT" }`）；`403` 记录指向的目录落在 `data/workspaces` 之外、为符号链接或为受保护目录。
 
 ---
 
@@ -1358,6 +1407,7 @@ flowchart LR
 | **DEC-07** | `sys_personalization` 唯一权威表（原 `TBD-01`） | 使用 `sys_personalization` 作为 `memory` 和 `agents` 文本及其 SHA-256 `revision` 的唯一权威数据源，不在 `sys_setting` 中重复存储；`data/memories/memory.md` 和 `data/AGENTS.md` 作为派生文件快照。 |
 | **DEC-08** | 配置同步重试、启动对账、持续恢复与可观测性（原 `TBD-02`） | 保留同步失败重试、启动时全量对账、后台持续恢复和同步状态可观测的要求；具体重试次数及退避间隔属于实现参数，不在 PRD 中锁死，但必须确保同步失败不会被静默忽略，Bun 不会长期使用过期配置。 |
 | **DEC-09** | `balanceEvents` 临时 `accountId` 失效重连机制（原 `TBD-03`） | 保留基于进程状态的临时 `accountId`；当 `GET /api/ai/media/balanceEvents` 返回账户失效的 `404` 时，前端重新调用 `POST /api/ai/media/balance` 获取新的 `accountId` 后重新连接事件流，并限制自动重试次数以避免无限重连；不为此引入持久化账户或确定性密钥机制。 |
+| **DEC-10** | 工作区唯一形态为服务端托管（`data/workspaces`） | 项目目录只能由服务端在 `data/workspaces` 下创建，客户端不再提交本机路径；`/api/workspaces/*` 的 `directory` 参数必须落在 `data/workspaces` 内（出界返回 `403`），与 `apps/agentRuntime` 的 `resolveWorkspace` 沙箱边界一致。项目列表权威数据来自 `GET /api/workspaces/projects` 合并 `workspace_project` 表（扫描到未登记目录就地补登记），`workspace_project.directory` 存相对 `data/workspaces` 的路径（历史绝对路径行按绝对路径兼容）；删除项目会连同 `data/workspaces/<项目目录>` 及其中的画布与素材一并删除（不跟随符号链接，目录已不存在时幂等清理记录）。`POST /api/workspaces/selectDirectory` 保留仅为兼容，前端不再使用其 `native: true` 分支。 |
 
 ### 4.2 剩余待确认实现细节（Remaining Implementation-Level TBD Items）
 

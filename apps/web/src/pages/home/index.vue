@@ -29,14 +29,14 @@
           <el-input ref="promptInput" v-model="prompt" type="textarea" :rows="3" resize="none" :disabled="creating || opening" :placeholder="promptPlaceholder" aria-label="创作描述" @paste.capture="pasteAttachments" />
           <template #footer>
             <div class="composerFooter">
-              <workspacePicker ref="promptWorkspacePicker" v-model="workspaceDirectory" :disabled="creating || opening" />
+              <span class="composerHint"><icon-folder :size="14" aria-hidden="true" />项目保存在服务器工作区</span>
               <el-button class="attachmentButton" :icon="IconPaperclip" :disabled="creating || opening" aria-label="添加附件" title="添加附件" @click="attachmentInput?.click()" />
               <modelPopover v-model="selectedModel" v-model:reasoningEffort="reasoningEffort" class="modelSelect" :disabled="creating || opening" />
-              <el-button class="sendButton" :icon="workspaceDirectory ? IconArrowUp : IconFolder" :loading="creating" :disabled="creating || opening" :aria-label="workspaceDirectory ? '开始创作' : '选择工作目录'" @click="workspaceDirectory ? createProject() : promptWorkspacePicker?.chooseDirectory()">
-                {{ workspaceDirectory ? "开始创作" : "选择工作目录" }}
+              <el-button class="sendButton" :icon="IconSparkles" :loading="creating" :disabled="creating || opening" aria-label="新建项目并开始创作" @click="createProject()">
+                开始创作
               </el-button>
             </div>
-            <p v-if="!workspaceDirectory" class="workspaceHint" role="status">请先选择一个空文件夹作为工作目录，画布和素材会保存在这里。</p>
+            <p class="workspaceHint" role="status">开始创作会自动在服务器工作区新建项目，画布和素材都保存在项目目录里。</p>
           </template>
         </el-card>
         <div class="templateGrid" aria-label="快捷创作模板">
@@ -51,7 +51,7 @@
           <h2 id="projectListTitle">项目列表 <span>{{ sortedProjects.length }}</span></h2>
           <div class="projectTools">
             <el-button class="outlineButton" :icon="IconFolderOpen" :disabled="creating || opening" @click="openProject()">导入项目</el-button>
-            <el-button class="outlineButton" :icon="IconFolderPlus" :disabled="creating || opening" @click="createProject(false)">添加项目</el-button>
+            <el-button class="outlineButton" :icon="IconFolderPlus" :disabled="creating || opening" @click="createProject(false)">新建项目</el-button>
             <el-button class="iconButton" :icon="sortDescending ? IconSortDescending : IconSortAscending" :aria-label="sortDescending ? '按时间降序' : '按时间升序'" @click="sortDescending = !sortDescending" />
             <el-radio-group v-model="viewMode" class="viewSwitch" aria-label="项目视图">
               <el-radio-button value="grid" aria-label="网格视图"><icon-layout-grid :size="15" /></el-radio-button>
@@ -70,23 +70,23 @@
               </span>
               <span class="projectInfo">
                 <span class="projectName" :title="project.name">{{ project.name }}<icon-dots :size="16" /></span>
-                <span class="projectPath" :title="project.directory">{{ project.directory }}</span>
+                <span class="projectPath" :title="project.path">{{ project.path }}</span>
                 <span class="projectTime">最近打开 {{ new Date(project.lastOpenedAt).toLocaleString("zh-CN", { hour12: false }) }}</span>
               </span>
             </button>
             <div class="projectActions">
               <el-button text :icon="IconEdit" :disabled="creating || opening" :aria-label="`重命名项目 ${project.name}`" title="重命名" @click="renameProject(project)" />
-              <el-button text type="danger" :icon="IconFolderMinus" :disabled="creating || opening" :aria-label="`移除项目 ${project.name}`" title="从列表移除，不删除文件" @click="workspaceStore.removeProject(project.directory)" />
+              <el-button text type="danger" :icon="IconTrash" :disabled="creating || opening" :aria-label="`删除项目 ${project.name}`" title="删除项目" @click="removeProject(project)" />
             </div>
           </el-card>
         </div>
         <div v-else class="emptyProjects">
           <icon-folder-plus :size="28" stroke="1.4" />
           <strong>从第一个项目开始</strong>
-          <span>选择一个空目录，或在上方描述你的故事创意。</span>
+          <span>点击“新建项目”，或在上方描述你的故事创意。</span>
         </div>
       </section>
-      <footer class="homeFoot"><icon-lock :size="13" />画布与素材保存在本地工作目录 · 无需账号即可开始</footer>
+      <footer class="homeFoot"><icon-lock :size="13" />画布与素材保存在服务器工作区 · 无需账号即可开始</footer>
     </el-main>
     <settings v-model="settingsVisible" />
     <workspacePicker ref="relocationPicker" hideTrigger />
@@ -102,10 +102,10 @@ import { ElMessage, ElMessageBox, type InputInstance } from "element-plus";
 import { getReadableFileMimeType, readableFileAccept } from "../../../../agentRuntime/src/lib/documentFormats";
 import {
   IconSettings, IconBrandGithub,
-  IconArrowUp, IconLayoutGrid,
+  IconLayoutGrid,
   IconList, IconSortDescending,
-  IconSortAscending, IconFolder, IconEdit,
-  IconFolderMinus, IconFolderPlus, IconFolderOpen, IconPaperclip,
+  IconSortAscending, IconEdit,
+  IconTrash, IconFolderPlus, IconFolderOpen, IconPaperclip,
   IconSparkles, IconMovie, IconPhoto, IconDots, IconLock, IconUsers, IconVideo,
 } from "@tabler/icons-vue";
 import modelPopover from "@/components/modelPopover.vue";
@@ -122,7 +122,6 @@ const settingsVisible = ref(false);
 const router = useRouter();
 const creating = ref(false);
 const opening = ref(false);
-const promptWorkspacePicker = ref<InstanceType<typeof workspacePicker>>();
 const relocationPicker = ref<InstanceType<typeof workspacePicker>>();
 const prompt = ref("");
 const promptInput = ref<InputInstance>();
@@ -133,7 +132,6 @@ const draggingAttachments = ref(false);
 let attachmentDragDepth = 0;
 const workspaceStore = useWorkspaceStore();
 const { project, projectList } = storeToRefs(workspaceStore);
-const workspaceDirectory = ref(project.value?.directory ?? "");
 const placeholderPhrases = [
   "描述你想创作的内容，让灵感从这里开始…",
   "把一个故事灵感，变成一段精彩的短片…",
@@ -149,6 +147,8 @@ const placeholderPhrases = [
 const promptPlaceholder = ref(placeholderPhrases[0]!);
 
 onMounted(() => {
+  void workspaceStore.loadProjects().catch(error => ElMessage.error(axios.isAxiosError<{ message?: string }>(error)
+    ? error.response?.data?.message || "读取项目列表失败" : "读取项目列表失败"));
   window.addEventListener("dragend", clearAttachmentDrag, true);
   window.addEventListener("drop", clearAttachmentDrag, true);
   window.addEventListener("blur", clearAttachmentDrag);
@@ -350,28 +350,47 @@ async function renameProject(project: Project) {
     inputValue: project.name, confirmButtonText: "保存", cancelButtonText: "取消",
     inputValidator: value => !!value?.trim() || "项目名称不能为空",
   }).catch(() => null);
-  if (result) workspaceStore.renameProject(project.directory, result.value);
+  if (!result) return;
+  try { await workspaceStore.renameProject(project.directory, result.value); }
+  catch (err) {
+    ElMessage.error(axios.isAxiosError<{ message?: string }>(err)
+      ? err.response?.data?.message || "重命名失败，请重试" : "重命名失败，请重试");
+  }
+}
+
+async function removeProject(project: Project) {
+  const confirmed = await ElMessageBox.confirm(`将永久删除服务器上的项目目录「${project.name}」及其中的全部画布与素材，且不可恢复。`, "删除项目", {
+    confirmButtonText: "确认删除", cancelButtonText: "取消", type: "warning",
+  }).then(() => true).catch(() => false);
+  if (!confirmed) return;
+  try {
+    await workspaceStore.removeProject(project.directory);
+    await workspaceStore.loadProjects();
+  } catch (err) {
+    ElMessage.error(axios.isAxiosError<{ message?: string }>(err)
+      ? err.response?.data?.message || "删除项目失败，请重试" : err instanceof Error ? err.message : "删除项目失败，请重试");
+  }
 }
 
 async function createProject(fromPrompt = true) {
-  if (creating.value || opening.value || (fromPrompt && !workspaceDirectory.value)) return;
+  if (creating.value || opening.value) return;
+  // 项目目录由服务端在 data/workspaces 下创建，用户只提供项目名称。
+  const input = await ElMessageBox.prompt("项目会创建在服务器工作区，画布和素材都保存在其中。", "新建项目", {
+    inputValue: prompt.value.trim().split("\n")[0]?.slice(0, 24) ?? "",
+    confirmButtonText: "创建", cancelButtonText: "取消",
+    inputValidator: value => {
+      const name = value?.trim();
+      return (!!name && name.length <= 56) || "请输入 1..56 个字符的项目名称";
+    },
+  }).catch(() => null);
+  if (!input) return;
   creating.value = true;
   const message = { prompt: prompt.value, attachments: promptAttachments.value.map(item => ({ ...item })), model: selectedModel.value, reasoningEffort: reasoningEffort.value };
   let files: ReturnType<typeof useWorkspaceFiles> | undefined;
   const createdPaths: string[] = [];
   let projectReady = false;
   try {
-    let path = workspaceDirectory.value;
-    if (!fromPrompt) {
-      const confirmed = await ElMessageBox.confirm("请选择一个空文件夹作为项目目录，画布和素材将保存在其中。", "添加项目", {
-        confirmButtonText: "选择空文件夹", cancelButtonText: "取消", type: "info",
-      }).then(() => true, () => false);
-      if (!confirmed) return;
-      path = await relocationPicker.value?.chooseDirectory() ?? "";
-      if (!path) return;
-    }
-    const { directory, empty } = await useWorkspaceFiles(path).list();
-    if (!empty) return ElMessage.warning("该文件夹不为空，请重新选择空文件夹；已有项目请使用“导入项目”或点击项目列表打开。");
+    const directory = (await workspaceStore.createProject(input.value.trim())).directory;
     files = useWorkspaceFiles(directory);
     await files.writeJson("画布1.json", { toonflowCanvas: true, nodes: [], edges: [], viewport: { x: 0, y: 0, zoom: 1 } }, true);
     createdPaths.push("画布1.json");
@@ -398,15 +417,15 @@ async function createProject(fromPrompt = true) {
     await router.push("/workspace");
   } catch (err) {
     const rollbackErrors: string[] = [];
-    // 只回滚本次独占创建的文件与空目录，不递归删除用户选择的目录。
+    // 只回滚本次独占创建的文件与空目录，不递归删除服务端已建好的项目目录。
     if (files && !projectReady) for (const path of createdPaths.reverse()) {
       try { await files.remove(path); }
       catch { rollbackErrors.push(path); }
     }
-    const message = axios.isAxiosError<{ message?: string }>(err)
+    const errorMessage = axios.isAxiosError<{ message?: string }>(err)
       ? err.response?.data?.message || "创建项目失败，请重试"
       : err instanceof Error ? err.message : "创建项目失败，请重试";
-    ElMessage.error(rollbackErrors.length ? `${message}；部分新建文件未清理，请检查：${rollbackErrors.join("、")}` : message);
+    ElMessage.error(rollbackErrors.length ? `${errorMessage}；部分新建文件未清理，请检查：${rollbackErrors.join("、")}` : errorMessage);
   } finally {
     creating.value = false;
   }
@@ -566,6 +585,16 @@ async function createProject(fromPrompt = true) {
         gap: 10px;
         padding-top: 14px;
         border-top: 1px solid var(--tf-line-soft);
+        .composerHint {
+          display: inline-flex;
+          align-items: center;
+          gap: 5px;
+          min-width: 0;
+          color: var(--tf-text-3);
+          font-size: 12.5px;
+          white-space: nowrap;
+          svg { flex-shrink: 0; }
+        }
         .attachmentButton,
         .sendButton { height: 36px; margin: 0; border-radius: 9px; }
         .attachmentButton {

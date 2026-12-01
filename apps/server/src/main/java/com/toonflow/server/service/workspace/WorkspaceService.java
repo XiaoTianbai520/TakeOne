@@ -13,6 +13,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
+import java.nio.file.AccessDeniedException;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
@@ -24,6 +25,7 @@ import java.nio.file.attribute.BasicFileAttributes;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -64,13 +66,13 @@ public class WorkspaceService {
 
     public Map<String, String> check(String directory) throws IOException {
         Path root = workspaceRoot(directory);
+        String key = projectKey(root);
         return mutex.execute(root, () -> {
-            String name = root.getFileName().toString();
-            name = name.substring(0, name.offsetByCodePoints(0, Math.min(64, name.codePointCount(0, name.length()))));
+            String name = projectName(root);
             OffsetDateTime openedAt = OffsetDateTime.now();
-            if (updateProject(root, name, openedAt) == 0) {
+            if (updateProject(key, openedAt) == 0) {
                 WorkspaceProject project = new WorkspaceProject();
-                project.setDirectory(root.toString());
+                project.setDirectory(key);
                 project.setName(name);
                 project.setLastOpenedAt(openedAt);
                 project.setCreatedAt(openedAt);
@@ -78,7 +80,7 @@ public class WorkspaceService {
                     projectMapper.insert(project);
                 } catch (DuplicateKeyException exception) {
                     // 唯一约束处理其他服务进程同时首次打开同一目录的竞争。
-                    if (updateProject(root, name, openedAt) == 0) {
+                    if (updateProject(key, openedAt) == 0) {
                         throw exception;
                     }
                 }
@@ -87,10 +89,257 @@ public class WorkspaceService {
         });
     }
 
-    private int updateProject(Path directory, String name, OffsetDateTime openedAt) {
+    public List<ProjectEntry> listProjects() throws IOException {
+        Path workspaces = workspacesRoot();
+        return mutex.execute(workspaces, () -> {
+            Map<String, WorkspaceProject> records = new HashMap<>();
+            for (WorkspaceProject record : projectMapper.selectList(null)) {
+                records.put(record.getDirectory(), record);
+            }
+            List<ProjectEntry> projects = new ArrayList<>();
+            try (var stream = Files.newDirectoryStream(workspaces)) {
+                for (Path entry : stream) {
+                    String entryName = entry.getFileName().toString();
+                    if (entryName.startsWith(".") || Files.isSymbolicLink(entry)) {
+                        continue;
+                    }
+                    Path child;
+                    try {
+                        child = checked(workspaces, entryName);
+                    } catch (BusinessException exception) {
+                        LOG.warn("event=workspace_project_skipped name={}", entryName);
+                        continue;
+                    }
+                    if (!Files.isDirectory(child, LinkOption.NOFOLLOW_LINKS)) {
+                        continue;
+                    }
+                    String key = relative(workspaces, child);
+                    WorkspaceProject record = records.get(key);
+                    if (record == null) {
+                        // 托管目录即项目：扫描到未登记的目录就地补登记，保证列表项都能改名与删除。
+                        record = register(child, key);
+                    }
+                    projects.add(new ProjectEntry(record.getId(), record.getName(), key, child.toString(),
+                            record.getLastOpenedAt(), record.getCreatedAt()));
+                }
+            }
+            projects.sort(Comparator.comparing(ProjectEntry::lastOpenedAt,
+                    Comparator.nullsLast(Comparator.<OffsetDateTime>reverseOrder())));
+            return projects;
+        });
+    }
+
+    public ProjectEntry createProject(String name) throws IOException {
+        String requested = requireProjectName(name);
+        Path workspaces = workspacesRoot();
+        // ACT: 项目目录创建靠进程内路径锁串行；多实例部署时改由唯一约束重试兜底。
+        return mutex.execute(workspaces, () -> {
+            Path candidate = workspaces.resolve(requested);
+            int suffix = 2;
+            while (Files.exists(candidate, LinkOption.NOFOLLOW_LINKS)) {
+                candidate = workspaces.resolve(requested + "-" + suffix++);
+            }
+            Path created = sandbox.createDirectories(workspaces, candidate.getFileName().toString());
+            String key = relative(workspaces, created);
+            OffsetDateTime openedAt = OffsetDateTime.now();
+            WorkspaceProject project = new WorkspaceProject();
+            project.setDirectory(key);
+            project.setName(projectName(created));
+            project.setLastOpenedAt(openedAt);
+            project.setCreatedAt(openedAt);
+            try {
+                // 目录此前不存在，若表里残留同 key 的孤儿记录则先清理，避免阻塞新建。
+                projectMapper.delete(Wrappers.<WorkspaceProject>lambdaQuery()
+                        .eq(WorkspaceProject::getDirectory, key));
+                projectMapper.insert(project);
+            } catch (DuplicateKeyException exception) {
+                rollbackEmptyDirectory(created);
+                throw invalid("项目目录已被占用，请重试");
+            } catch (RuntimeException exception) {
+                rollbackEmptyDirectory(created);
+                throw exception;
+            }
+            return new ProjectEntry(project.getId(), project.getName(), key, created.toString(), openedAt, openedAt);
+        });
+    }
+
+    public ProjectEntry renameProject(Long id, String name) throws IOException {
+        String requested = requireProjectName(name);
+        WorkspaceProject record = projectMapper.selectById(id);
+        if (record == null) {
+            throw new BusinessException(404, "项目不存在", Map.of("code", "ENOENT"));
+        }
+        record.setName(requested);
+        projectMapper.updateById(record);
+        Path directory = workspacesRoot().resolve(record.getDirectory()).normalize();
+        return new ProjectEntry(record.getId(), requested, record.getDirectory(), directory.toString(),
+                record.getLastOpenedAt(), record.getCreatedAt());
+    }
+
+    public void removeProject(Long id) throws IOException {
+        Path workspaces = workspacesRoot();
+        // ACT: 按「托管根 → 项目目录」固定顺序加锁，与列表扫描、新建及工作区文件读写互斥；跨进程活跃任务（如 agentRuntime）暂未纳入锁。
+        mutex.execute(workspaces, () -> {
+            WorkspaceProject record = projectMapper.selectById(id);
+            if (record == null) {
+                throw new BusinessException(404, "项目不存在", Map.of("code", "ENOENT"));
+            }
+            Path target = resolveProjectTarget(workspaces, record.getDirectory());
+            mutex.execute(target, () -> {
+                if (Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
+                    if (Files.isSymbolicLink(target) || !Files.isDirectory(target, LinkOption.NOFOLLOW_LINKS)) {
+                        throw forbidden();
+                    }
+                    purgeProjectDirectory(target);
+                }
+                return null;
+            });
+            if (projectMapper.deleteById(id) == 0) {
+                throw new BusinessException(404, "项目不存在", Map.of("code", "ENOENT"));
+            }
+            return null;
+        });
+    }
+
+    private int updateProject(String key, OffsetDateTime openedAt) {
         return projectMapper.update(null, Wrappers.<WorkspaceProject>lambdaUpdate()
-                .eq(WorkspaceProject::getDirectory, directory.toString())
-                .set(WorkspaceProject::getName, name).set(WorkspaceProject::getLastOpenedAt, openedAt));
+                .eq(WorkspaceProject::getDirectory, key)
+                .set(WorkspaceProject::getLastOpenedAt, openedAt));
+    }
+
+    private Path resolveProjectTarget(Path workspaces, String storedDirectory) throws IOException {
+        if (storedDirectory == null || storedDirectory.isBlank()) {
+            throw forbidden();
+        }
+        String relativeKey;
+        Path parsed = Path.of(storedDirectory.trim());
+        if (parsed.isAbsolute()) {
+            Path normalized = parsed.toAbsolutePath().normalize();
+            if (normalized.equals(workspaces) || !normalized.startsWith(workspaces)) {
+                throw forbidden();
+            }
+            relativeKey = relative(workspaces, normalized);
+        } else {
+            relativeKey = storedDirectory.trim();
+        }
+        if (relativeKey.isEmpty()) {
+            throw forbidden();
+        }
+        Path target = sandbox.resolve(workspaces, relativeKey);
+        rejectSystemPath(target);
+        if (target.equals(workspaces) || !target.startsWith(workspaces)) {
+            throw forbidden();
+        }
+        return target;
+    }
+
+    private void purgeProjectDirectory(Path target) throws IOException {
+        // 遍历默认不跟随符号链接；遇软链或 Windows Junction 直接删除链接本身，绝不深入外部目标。
+        Files.walkFileTree(target, new SimpleFileVisitor<>() {
+            @Override
+            public FileVisitResult preVisitDirectory(Path entry, BasicFileAttributes attributes) throws IOException {
+                ensureInsideTarget(target, entry);
+                if (attributes.isSymbolicLink() || attributes.isOther()) {
+                    deleteProjectEntry(entry, true);
+                    return FileVisitResult.SKIP_SUBTREE;
+                }
+                return FileVisitResult.CONTINUE;
+            }
+
+            @Override
+            public FileVisitResult visitFile(Path entry, BasicFileAttributes attributes) throws IOException {
+                ensureInsideTarget(target, entry);
+                deleteProjectEntry(entry, attributes.isSymbolicLink());
+                return FileVisitResult.CONTINUE;
+            }
+
+            @Override
+            public FileVisitResult postVisitDirectory(Path entry, IOException exception) throws IOException {
+                if (exception != null) {
+                    throw exception;
+                }
+                ensureInsideTarget(target, entry);
+                deleteProjectEntry(entry, false);
+                return FileVisitResult.CONTINUE;
+            }
+        });
+    }
+
+    private void ensureInsideTarget(Path target, Path entry) {
+        if (!entry.normalize().startsWith(target)) {
+            throw forbidden();
+        }
+    }
+
+    private void deleteProjectEntry(Path entry, boolean symbolicLink) throws IOException {
+        try {
+            Files.delete(entry);
+        } catch (AccessDeniedException exception) {
+            if (symbolicLink) {
+                throw exception;
+            }
+            try {
+                Files.setAttribute(entry, "dos:readonly", false, LinkOption.NOFOLLOW_LINKS);
+            } catch (UnsupportedOperationException | IllegalArgumentException | IOException ignored) {
+                // 非 DOS 文件系统或属性不可改时沿用原始异常抛出。
+            }
+            Files.delete(entry);
+        }
+    }
+
+    private void rollbackEmptyDirectory(Path created) {
+        try {
+            Files.deleteIfExists(created);
+        } catch (IOException exception) {
+            LOG.warn("event=workspace_project_rollback_failed errorType={}", exception.getClass().getSimpleName());
+        }
+    }
+
+    private String projectKey(Path root) throws IOException {
+        Path workspaces = workspacesRoot();
+        if (root.equals(workspaces)) {
+            throw invalid("工作区根目录不能作为项目");
+        }
+        return relative(workspaces, root);
+    }
+
+    private WorkspaceProject register(Path directory, String key) {
+        OffsetDateTime now = OffsetDateTime.now();
+        WorkspaceProject project = new WorkspaceProject();
+        project.setDirectory(key);
+        project.setName(projectName(directory));
+        project.setLastOpenedAt(now);
+        project.setCreatedAt(now);
+        try {
+            projectMapper.insert(project);
+            return project;
+        } catch (DuplicateKeyException exception) {
+            // 并发扫描或另一实例已登记同一目录，回读既有记录。
+            WorkspaceProject existing = projectMapper.selectOne(Wrappers.<WorkspaceProject>lambdaQuery()
+                    .eq(WorkspaceProject::getDirectory, key));
+            if (existing == null) {
+                throw exception;
+            }
+            return existing;
+        }
+    }
+
+    private String projectName(Path directory) {
+        Path fileName = directory.getFileName();
+        String name = fileName == null ? "项目" : fileName.toString();
+        return name.substring(0, name.offsetByCodePoints(0, Math.min(64, name.codePointCount(0, name.length()))));
+    }
+
+    private String requireProjectName(String name) {
+        String requested = name == null ? "" : name.trim();
+        if (requested.isEmpty() || requested.codePointCount(0, requested.length()) > 56) {
+            throw invalid("项目名称长度必须为 1..56");
+        }
+        if (!requested.matches("[^\\\\/:*?\"<>|\\u0000-\\u001F]+") || requested.equals(".") || requested.equals("..")
+                || requested.startsWith(".") || requested.endsWith(".") || requested.endsWith(" ")) {
+            throw invalid("项目名称不能包含路径分隔符或非法字符");
+        }
+        return requested;
     }
 
     public WorkspaceListing listWorkspaces(String path) throws IOException {
@@ -375,31 +624,7 @@ public class WorkspaceService {
                 Files.delete(target);
                 return null;
             }
-            validateTree(root, target);
-            Files.walkFileTree(target, new SimpleFileVisitor<>() {
-                @Override
-                public FileVisitResult preVisitDirectory(Path entry, BasicFileAttributes attributes)
-                        throws IOException {
-                    validateEntry(root, entry, attributes);
-                    return FileVisitResult.CONTINUE;
-                }
-
-                @Override
-                public FileVisitResult visitFile(Path entry, BasicFileAttributes attributes) throws IOException {
-                    validateEntry(root, entry, attributes);
-                    Files.delete(checked(root, relative(root, entry)));
-                    return FileVisitResult.CONTINUE;
-                }
-
-                @Override
-                public FileVisitResult postVisitDirectory(Path entry, IOException exception) throws IOException {
-                    if (exception != null) {
-                        throw exception;
-                    }
-                    Files.delete(checked(root, relative(root, entry)));
-                    return FileVisitResult.CONTINUE;
-                }
-            });
+            deleteTree(root, target);
             return null;
         });
     }
@@ -431,12 +656,17 @@ public class WorkspaceService {
         if (root.getParent() == null || !Files.isReadable(root) || !Files.isExecutable(root)) {
             throw forbidden();
         }
-        // 配置和密钥不能通过将 data 本身作为工作区读取；托管工作区是唯一例外。
-        Path realData = Files.exists(dataDirectory) ? dataDirectory.toRealPath() : dataDirectory;
-        if (root.startsWith(realData) && !root.startsWith(realData.resolve("workspaces"))) {
+        // 工作区只能是服务端托管的 <data>/workspaces 下的目录，与 agentRuntime 的沙箱边界保持一致。
+        if (!root.startsWith(workspacesRoot())) {
             throw forbidden();
         }
         return root;
+    }
+
+    /** 托管工作区根目录；客户端无法指定，也不允许离开此根。 */
+    private Path workspacesRoot() throws IOException {
+        Path data = sandbox.initializeRoot(dataDirectory);
+        return sandbox.createDirectories(data, "workspaces");
     }
 
     private Path checked(Path root, String relative) throws IOException {
@@ -489,6 +719,33 @@ public class WorkspaceService {
             throw invalid("目标不是普通文件");
         }
         return file;
+    }
+
+    private void deleteTree(Path root, Path target) throws IOException {
+        validateTree(root, target);
+        Files.walkFileTree(target, new SimpleFileVisitor<>() {
+            @Override
+            public FileVisitResult preVisitDirectory(Path entry, BasicFileAttributes attributes) throws IOException {
+                validateEntry(root, entry, attributes);
+                return FileVisitResult.CONTINUE;
+            }
+
+            @Override
+            public FileVisitResult visitFile(Path entry, BasicFileAttributes attributes) throws IOException {
+                validateEntry(root, entry, attributes);
+                Files.delete(checked(root, relative(root, entry)));
+                return FileVisitResult.CONTINUE;
+            }
+
+            @Override
+            public FileVisitResult postVisitDirectory(Path entry, IOException exception) throws IOException {
+                if (exception != null) {
+                    throw exception;
+                }
+                Files.delete(checked(root, relative(root, entry)));
+                return FileVisitResult.CONTINUE;
+            }
+        });
     }
 
     private void validateTree(Path root, Path source) throws IOException {
@@ -619,6 +876,10 @@ public class WorkspaceService {
     }
 
     public record FileEntry(String name, String path, String type) {
+    }
+
+    public record ProjectEntry(Long id, String name, String path, String directory, OffsetDateTime lastOpenedAt,
+            OffsetDateTime createdAt) {
     }
 
     private record CreatedEntry(Path path, Object fileKey) {

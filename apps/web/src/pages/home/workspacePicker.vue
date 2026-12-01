@@ -62,23 +62,13 @@ defineExpose({ chooseDirectory });
 
 async function chooseDirectory(): Promise<string | null> {
   if (selecting.value || loading.value || props.disabled) return null;
+  // 项目目录由服务端托管，这里只用于「导入」已有的服务器工作区目录。
   selecting.value = true;
   try {
-    const { data } = await axios.post<{ code: number; data: { native: boolean; directory: string | null } }>("/api/workspaces/selectDirectory", null, { headers: { "x-toonflow-workspace": "1" } });
-    if (data.code !== 200) throw new Error("无法打开文件夹选择器");
-    if (data.data.native) {
-      if (data.data.directory) selectedDirectory.value = data.data.directory;
-      return data.data.directory;
-    } else {
-      dialogVisible.value = true;
-      void loadDirectory("");
-      return await new Promise<string | null>(resolve => { finishSelection = resolve; });
-    }
-  } catch (error) {
-    ElMessage.error(axios.isAxiosError<{ message?: string }>(error) ? error.response?.data?.message || "无法打开文件夹选择器，请重试" : "无法打开文件夹选择器，请重试");
-    return null;
-  }
-  finally { selecting.value = false; finishSelection = undefined; }
+    dialogVisible.value = true;
+    void loadDirectory("");
+    return await new Promise<string | null>(resolve => { finishSelection = resolve; });
+  } finally { selecting.value = false; }
 }
 
 async function loadDirectory(path: string) {

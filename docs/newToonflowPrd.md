@@ -1,9 +1,9 @@
 # 新版 Toonflow 产品需求文档（PRD）与工程交付标准
 
-> **文档版本**：`v1.0.0-baseline`（正式工程基准封板版）
-> **最后更新**：`2026-10-28`
-> **状态**：已封板（Baseline Frozen）
-> **配套基准文档**：[`apiContract.md`](file:///C:/Users/c1338/.gemini/antigravity/brain/c2ec26a6-8aaa-4a4e-b09d-c3dbec88d75c/apiContract.md)（`v1.0.0-baseline`）
+> **文档版本**：`v1.1.0`（`v1.0.0-baseline` + `DEC-10` 工作区服务端托管）
+> **最后更新**：`2026-12-01`
+> **状态**：已封板（Baseline Frozen，增量变更 `DEC-10` 已登记）
+> **配套基准文档**：[`apiContract.md`](file:///C:/Users/c1338/.gemini/antigravity/brain/c2ec26a6-8aaa-4a4e-b09d-c3dbec88d75c/apiContract.md)（`v1.1.0`）
 
 | 版本号 | 日期 | 变更摘要 |
 | :--- | :--- | :--- |
@@ -11,10 +11,11 @@
 | `v0.2.0` | `2026-10-28` | 拆分独立 API 契约文档 `apiContract.md`，建立双文档工程基准 |
 | `v0.3.0` | `2026-10-28` | 落实 `DEC-01 ~ DEC-06`（清理 `/api/singleAgent/*`、保留第三方供应商余额接口、剥离废弃设置字段、收敛 `export` 仅支持 `skill`、锁定双后端配置同步与 `TOONFLOW_INTERNAL_TOKEN` 鉴权、移除 `reveal` 接口，接口总数锁定为 65 个） |
 | `v1.0.0-baseline` | `2026-10-28` | 完成最后一轮封板：落实 `DEC-07 ~ DEC-09`（`sys_personalization` 独立权威表、配置同步重试/启动对账/持续恢复/可观测性要求、`balanceEvents` 临时 `accountId` 404 有限次重刷重连机制），并基于现有源码完成全部 65 个接口 Schema 与流式协议核对 |
+| `v1.1.0` | `2026-12-01` | 落实 `DEC-10`：工作区唯一形态为服务端托管（`data/workspaces`），项目由服务端创建、列表来自 `GET /api/workspaces/projects`；新增 `POST /api/workspaces/projects` 与 `PATCH/DELETE /api/workspaces/projects/{id}`，接口总数 65 → 69 |
 
 > [!IMPORTANT]
 > **工程基准与文档权威性声明（v1.0.0-baseline 封板基准）**
-> 1. 本 PRD（[`newToonflowPrd.md`](file:///C:/Users/c1338/.gemini/antigravity/brain/c2ec26a6-8aaa-4a4e-b09d-c3dbec88d75c/newToonflowPrd.md)）负责定义**产品范围（6W 约束）、业务规则、领域模型与架构决策**；独立接口规范（[`apiContract.md`](file:///C:/Users/c1338/.gemini/antigravity/brain/c2ec26a6-8aaa-4a4e-b09d-c3dbec88d75c/apiContract.md)）负责定义**全量 65 个 API 的接口细节、Schema、流式协议与错误码**。两者共同构成项目正式工程基准，发生冲突时须登记并通过正式变更流程同步修订。
+> 1. 本 PRD（[`newToonflowPrd.md`](file:///C:/Users/c1338/.gemini/antigravity/brain/c2ec26a6-8aaa-4a4e-b09d-c3dbec88d75c/newToonflowPrd.md)）负责定义**产品范围（6W 约束）、业务规则、领域模型与架构决策**；独立接口规范（[`apiContract.md`](file:///C:/Users/c1338/.gemini/antigravity/brain/c2ec26a6-8aaa-4a4e-b09d-c3dbec88d75c/apiContract.md)）负责定义**全量 69 个 API 的接口细节、Schema、流式协议与错误码**。两者共同构成项目正式工程基准，发生冲突时须登记并通过正式变更流程同步修订。
 > 2. 项目中任何模块的新增、保留、修改或裁剪，均必须严格对应本文档中的「为什么做（Why）→ 给谁做（Who）→ 要做什么（What）→ 什么不做（Out of scope）→ 为什么这样做（Why this solution）→ 怎么判断做成了（Success criteria）」六大约束链条，严禁无理由的功能蔓延与过度设计。
 
 ---
@@ -96,7 +97,7 @@ flowchart LR
 
 | 核心模块 | 功能点 | 刚性验收标准（Pass / Fail 判定依据） |
 | :--- | :--- | :--- |
-| **F1. 引导与项目台**<br/>(`/hello`, `/home`) | 首次配置引导、灵感直达建项、服务端目录选择器、项目列表管理 | 1. 未配置模型时访问 `/` 自动进入 `/hello`，配置任意有效 LLM 模型后自动跳转 `/home`。<br/>2. 在 `/home` 输入指令并上传小说 `.txt/.docx` 附件、选择空目录发送后，必须在目标目录自动生成 `画布1.json`、保存附件至 `assets/chat/` 并跳转 `/workspace` 自动触发 Agent 对话。<br/>3. 支持应用内的服务端目录浏览（`GET /api/workspaces/list`）与宿主原生目录选择框（`POST /api/workspaces/selectDirectory`），支持新建/重命名/删除文件夹及校验空目录；首发版本不提供调用宿主 OS 资源管理器定位文件（`reveal`）功能。 |
+| **F1. 引导与项目台**<br/>(`/hello`, `/home`) | 首次配置引导、灵感直达建项、服务端项目列表管理 | 1. 未配置模型时访问 `/` 自动进入 `/hello`，配置任意有效 LLM 模型后自动跳转 `/home`。<br/>2. 在 `/home` 输入指令并上传小说 `.txt/.docx` 附件后发送，前端调用 `POST /api/workspaces/projects` 在服务器工作区新建项目目录，并必须在其中自动生成 `画布1.json`、保存附件至 `assets/chat/`、跳转 `/workspace` 自动触发 Agent 对话。<br/>3. 工作区唯一形态是服务端托管（`data/workspaces`，见 `DEC-10`）：项目列表来自 `GET /api/workspaces/projects`，支持新建、重命名、删除项目（二次确认后同步删除服务端项目目录与记录），以及应用内服务端目录浏览（`GET /api/workspaces/list`）与文件夹新建/重命名/删除；客户端不提交本机路径，首发版本不提供宿主原生目录选择框与 OS 资源管理器定位文件（`reveal`）。 |
 | **F2. 文档工作台**<br/>(`Document Panel`) | 混合文件树、Dockview 分屏、乐观锁自动保存、5 大内聚编辑器、全文搜索替换 | 1. 文件树必须能嗅探画布 `.json` 并点击展开显示内部节点树；点击节点可在文档标签页中通过 `canvasNode` 扩展直接投影编辑该节点。<br/>2. 复制粘贴画布 `.json` 时，必须重写所有节点 UUID 并深度拷贝对应的 `assets/<nodeId>` 目录。<br/>3. 编辑器修改后 400ms 防抖保存并校验 SHA-256 `expectedRevision`；当文件被后台 Agent 修改引发 `409 ESTALE` 时，必须暂停自动保存并弹出冲突解决横幅（载入磁盘版本/另存副本/重试）。<br/>4. `md`、`image`、`media`（含 `.pcm` 解码）、`txt`、`canvasNode` 五大视图无需加载外部 `.umd.js` 即可直接打开对应资源。 |
 | **F3. 无限画布与 7 大节点**<br/>(`Canvas Panel`) | 多画布保活、7 大内聚节点、`{{ref N}}` 引用排序、历史回滚、实时估价、视频抽帧 | 1. 切换画布或切到文档面板时，后台画布正在进行的生成任务与 Agent 调用不得中断。<br/>2. 从任意节点端口拖拽连线到空白处松手，必须弹出仅包含类型兼容节点的菜单，点击后自动建节点并完成连线。<br/>3. `textNode`、`imageNode`、`imageGenerationNode`、`videoNode`、`videoGenerationNode`、`audioNode`、`audioGenerationNode` 全部源码内聚运行。<br/>4. 生成节点支持拖拽调整上游参考卡片顺序（`ref 1, ref 2`）、输入 `@` 插入 `{{ref N}}`、实时显示预估价格、以及从 `mediaHistory` 弹窗回滚任意历史生成结果。<br/>5. `videoNode` 与 `videoGenerationNode` 支持一键截取「首帧 / 尾帧 / 当前帧」并在右侧自动创建对应的 `imageNode`。 |
 | **F4. AI Agent 引擎与工具**<br/>(`Agent Runtime`) | 多会话流式对话、`subAgent`、11 大内聚工具、大图自动卸载、算力门控、`workflow` 技能 | 1. 支持 `@` 引用跨画布/节点输出/全局素材，支持 `/` 唤起技能，支持消息分支重发与软删除。<br/>2. 当会话历史图片累计超 20MB 或收到 `HTTP 413` 时，必须自动将最旧轮次图片卸载为文本占位符，对话不报错中断。<br/>3. Agent 在调用任何生图/生视频/生音频工具前，必须先通过 `askUser` 卡片展示模型、参数、提示词与预估价格，未获用户点击确认严禁发起生成。<br/>4. Agent 能够通过 `canvas` 18 项工具在画布上自动创建节点、连接 `{{ref N}}`、调用 `node:*` 生成，并最终调用 `ffmpeg` 工具将多段视频与音频合成为单个 `.mp4` 文件。 |
@@ -111,7 +112,7 @@ flowchart LR
 
 #### 4.1 明确永久排除的能力（Never in Scope）
 1. **移动端与多操作系统原生壳**：不开发 Android 内置 Bun APK（`apps/mobile`）、不开发 HarmonyOS NEXT 鸿蒙端（`compat/ohos`）、不开发 `MobileLink` 局域网/公网手机扫码互联（`/api/mobileLink/*`）。
-2. **重度桌面打包、私有更新与宿主资源管理器定位**：不开发 Electrobun 桌面壳（`apps/desktop`）、NSIS 安装器、`bspatch` 增量补丁自更新器、ThorVG C++/ObjC 原生启动动画（`packages/startup`）、`toonflow://` 协议唤醒以及独立更新服务器（`apps/updateServer`）；首发版本不保留 `POST /api/workspaces/files/reveal`，不支持通过宿主操作系统的文件管理器（Explorer / Finder）定位文件（仅保留应用内服务端目录浏览与 `POST /api/workspaces/selectDirectory`）。
+2. **重度桌面打包、私有更新与宿主资源管理器定位**：不开发 Electrobun 桌面壳（`apps/desktop`）、NSIS 安装器、`bspatch` 增量补丁自更新器、ThorVG C++/ObjC 原生启动动画（`packages/startup`）、`toonflow://` 协议唤醒以及独立更新服务器（`apps/updateServer`）；首发版本不保留 `POST /api/workspaces/files/reveal`，不支持通过宿主操作系统的文件管理器（Explorer / Finder）定位文件（仅保留应用内服务端目录浏览；`POST /api/workspaces/selectDirectory` 只作兼容保留，前端不使用原生分支）。
 3. **官方商业平台强耦合模块**：不集成官方 `TF-Router` 登录授权 iframe，不开发 Toonflow 自有平台的微信/支付宝在线充值弹窗、套餐购买、扣费与余额账本模块（仅保留面向第三方媒体供应商 `.ts` 脚本可选 `getBalance` 钩子的通用余额查询能力），不开发远程赞助商展示墙与匿名遥测上报。
 4. **多国语言包与 RTL 工程**：不支持 21 国语言翻译词典与 AST 编译抽取插件（`packages/i18n`），不做阿拉伯语/波斯语 RTL 镜像布局适配。
 5. **公开插件市场与外部动态脚本打包体系**：不建设在线插件商店（Discover Market），不将内部节点、文档编辑器、Agent 工具编译为外部 `.umd.js` 或 `.tool.js` 动态脚本；`GET /api/plugins/export` 仅允许导出 `type=skill`，不再支持导出 `node`、`tool`、`agent`、`ext`。
@@ -330,11 +331,11 @@ toonflowApp/
 | 10 | `webSearch` | 联网搜索（`web_search`），支持 DuckDuckGo、DeepSeek 联网搜索与 Tavily API。 |
 | 11 | `webFetch` | 抓取公开网页并清洗为结构化正文文本。 |
 
-#### 8.4 核心后端（Spring Boot 3）与 Bun Runtime API 路由切分表（全量 65 个接口）
+#### 8.4 核心后端（Spring Boot 3）与 Bun Runtime API 路由切分表（全量 69 个接口）
 
 > **接口契约权威说明**：各接口的详细入参、请求体、响应结构、错误码及流式协议以 [`apiContract.md`](file:///C:/Users/c1338/.gemini/antigravity/brain/c2ec26a6-8aaa-4a4e-b09d-c3dbec88d75c/apiContract.md) 为准。关键边界规则如下：
 > 1. `PUT /api/settings/save` 不再校验或保存 `desktopUpdateSource`、`desktopUpdateCustomUrl`、`mcp` 字段；旧客户端若传入则直接忽略且不持久化。`GET / PUT /api/settings/personalization/*` 以 `sys_personalization` 表为唯一权威源，派生同步 `data/memories/memory.md` 与 `data/AGENTS.md`。
-> 2. 工作区模块共 11 个接口，保留 `GET /api/workspaces/list` 与 `POST /api/workspaces/selectDirectory`，首发版本不提供 `POST /api/workspaces/files/reveal`。
+> 2. 工作区模块共 15 个接口：`GET /api/workspaces/projects`、`POST /api/workspaces/projects`、`PATCH /api/workspaces/projects/{id}`、`DELETE /api/workspaces/projects/{id}` 负责服务端项目目录的创建、列表、改名与删除（删除即同步删除项目目录及其中的画布素材与数据库记录）；`/api/workspaces/*` 的 `directory` 必须落在 `data/workspaces` 内（`DEC-10`）。保留 `GET /api/workspaces/list` 与 `POST /api/workspaces/selectDirectory`（后者仅为兼容，前端不再走原生分支），首发版本不提供 `POST /api/workspaces/files/reveal`。
 > 3. `GET /api/plugins/export` 路径保持不变，`type` 参数仅允许 `"skill"`。
 > 4. `POST /api/ai/media/balance` 与 `GET /api/ai/media/balanceEvents` 仅用于调用第三方 `.ts` 媒体供应商可选的 `getBalance` 钩子查询第三方平台余额及推送刷新事件（不涉及任何自有平台充值、扣费或账本）；保留基于 Bun 进程内存状态的临时 `accountId`，当 `balanceEvents` 返回账户失效的 `404` 时，前端重新调用 `POST /api/ai/media/balance` 换取新 `accountId` 后重连事件流，并限制自动重试次数避免无限重连。
 > 5. `POST /api/ffmpeg/execute` 按 `operation.method` 区分 JSON 模式（`"cancel" | "prepare"`）与 SSE 模式（其余 20 个执行/查询方法，1s 保活）；`POST /api/ai/media/generate` 采用 `application/json; charset=utf-8` 前导 `\n`（20s 保活）Chunked JSON 协议，响应头发出后的异常在 `200 OK` 流内通过 `ApiResponse.code` 返回并自动回滚已落盘文件。
@@ -342,7 +343,7 @@ toonflowApp/
 | 归属服务 | 模块（接口数） | 路由路径清单 |
 | :--- | :--- | :--- |
 | **Spring Boot 3 直接实现**<br/>(`apps/server`) | 系统配置与个性化（5） | `GET /api/settings/get`, `PUT /api/settings/save`, `GET /api/settings/systemPrompt`, `GET /api/settings/personalization/get`, `PUT /api/settings/personalization/save` |
-| **Spring Boot 3 直接实现**<br/>(`apps/server`) | 工作区与文件管理（11） | `GET /api/workspaces/check`, `GET /api/workspaces/list`, `POST /api/workspaces/selectDirectory`, `GET /api/workspaces/files/list`, `GET /api/workspaces/files/read` (快照 JSON / Range 二进制流), `PUT /api/workspaces/files/write`, `POST /api/workspaces/files/mkdir`, `POST /api/workspaces/files/rename`, `POST /api/workspaces/files/copy`, `DELETE /api/workspaces/files/remove`, `POST /api/workspaces/files/importImage` |
+| **Spring Boot 3 直接实现**<br/>(`apps/server`) | 工作区与文件管理（15） | `GET /api/workspaces/check`, `GET /api/workspaces/list`, `POST /api/workspaces/selectDirectory`, `GET /api/workspaces/projects`, `POST /api/workspaces/projects`, `PATCH /api/workspaces/projects/{id}`, `DELETE /api/workspaces/projects/{id}`, `GET /api/workspaces/files/list`, `GET /api/workspaces/files/read` (快照 JSON / Range 二进制流), `PUT /api/workspaces/files/write`, `POST /api/workspaces/files/mkdir`, `POST /api/workspaces/files/rename`, `POST /api/workspaces/files/copy`, `DELETE /api/workspaces/files/remove`, `POST /api/workspaces/files/importImage` |
 | **Spring Boot 3 直接实现**<br/>(`apps/server`) | 全局素材库与技能管理（17） | `GET /api/assets/list`, `GET /api/assets/read` (二进制流), `PUT /api/assets/save`, `POST /api/assets/mkdir`, `POST /api/assets/rename`, `DELETE /api/assets/remove`<br/>`GET /api/skills/get`, `POST /api/skills/install`, `DELETE /api/skills/uninstall`, `PUT /api/skills/setEnabled`, `GET /api/skills/list`, `GET /api/skills/read`, `PUT /api/skills/save`, `POST /api/skills/create`, `PUT /api/skills/move`, `PUT /api/skills/order`, `GET /api/plugins/export` (ZIP 流, 仅 `type=skill`) |
 | **Spring Boot 3 直接实现**<br/>(`apps/server`) | 语言模型探测与 FFmpeg（8） | `POST /api/providers/models`, `GET /api/ai/models`<br/>`GET /api/ffmpeg/status`, `GET /api/ffmpeg/progress`, `POST /api/ffmpeg/download`, `POST /api/ffmpeg/cancel`, `GET /api/ffmpeg/events` (SSE 流), `POST /api/ffmpeg/execute` (JSON / SSE 双模式) |
 | **Spring Boot 3 流式透传/协同 Bun**<br/>(`apps/agentRuntime`) | 主 Agent 会话与推理（10） | `POST /api/agent` (NDJSON 流), `POST /api/agent/create`, `GET /api/agent/list`, `GET /api/agent/get`, `PATCH /api/agent/rename`, `DELETE /api/agent/message`, `POST /api/agent/answer`, `POST /api/agent/canvasResult`, `GET /api/agent/mentionSource`, `GET /api/agent/skills` |
@@ -373,7 +374,7 @@ toonflowApp/
 - **执行步骤**：
   1. 初始化 `apps/server`（Spring Boot 3 + Java 21 Virtual Threads + MyBatis-Plus + PostgreSQL 16 + Flyway），编写 `V1__initSchema.sql`。
   2. 实现配置管理（忽略遗留字段 `desktopUpdate*` / `mcp`）、语言模型探测、技能管理（`/api/plugins/export` 仅允许 `type=skill`）、全局素材库、FFmpeg 下载与执行接口，以及 `DataSnapshotSyncService`（数据库事务提交后通过临时文件+原子替换同步至 `data/` 目录，支持失败重试与恢复）。
-  3. 实现工作区文件系统 11 个接口（`/api/workspaces/*`），包含严格的路径沙箱校验、HTTP Range 二进制流、字符编码保持与 SHA-256 `expectedRevision` 乐观锁原子写入。
+  3. 实现工作区与项目管理 15 个接口（`/api/workspaces/*`，含 `projects` 增删改查），包含严格的路径沙箱校验、托管目录与 `workspace_project` 同步（列表扫描就地补登记、删除项目同步删除目录与记录）、HTTP Range 二进制流、字符编码保持与 SHA-256 `expectedRevision` 乐观锁原子写入。
   4. 实现 `AgentRuntimeProxyController`，携带 `X-Toonflow-Internal-Token` 透传 `/api/agent/*`、`/api/ai/*`、`/api/providers/*` 的 REST、SSE 与 NDJSON 流。
 
 ### 阶段四（M4）：全栈容器化编排与「黄金验收场景」端到端验收

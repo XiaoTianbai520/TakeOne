@@ -11,6 +11,8 @@ import jakarta.validation.constraints.Size;
 import java.io.IOException;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -35,6 +37,28 @@ public class WorkspaceController {
     @GetMapping("/list")
     public ApiResponse<?> list(@RequestParam(defaultValue = "") String path) throws IOException {
         return ApiResponse.success(workspace.listWorkspaces(path));
+    }
+
+    @GetMapping("/projects")
+    public ApiResponse<?> listProjects() throws IOException {
+        return ApiResponse.success(workspace.listProjects());
+    }
+
+    @PostMapping("/projects")
+    public ApiResponse<?> createProject(@Valid @RequestBody ProjectRequest request) throws IOException {
+        return ApiResponse.success(workspace.createProject(request.name()));
+    }
+
+    @PatchMapping("/projects/{id}")
+    public ApiResponse<?> renameProject(@PathVariable Long id, @Valid @RequestBody ProjectRequest request)
+            throws IOException {
+        return ApiResponse.success(workspace.renameProject(id, request.name()));
+    }
+
+    @DeleteMapping("/projects/{id}")
+    public ApiResponse<Void> removeProject(@PathVariable Long id) throws IOException {
+        workspace.removeProject(id);
+        return ApiResponse.success(null);
     }
 
     @PostMapping("/selectDirectory")
@@ -121,5 +145,8 @@ public class WorkspaceController {
 
     public record ImageRequest(@NotNull @Size(min = 1, max = 4096) String directory,
             @NotNull @Size(min = 1, max = 16384) String url) {
+    }
+
+    public record ProjectRequest(@NotNull @Size(min = 1, max = 64) String name) {
     }
 }

@@ -17,7 +17,7 @@
    - 所有 `.vue` 文件顶层结构必须严格按 `<template>` → `<script>` → `<style>` 顺序排列。
    - **禁止新增任何测试模块**：严禁编写或新增 `.test.ts`、`.spec.ts`、`check*.ts` 等测试文件、测试脚本或测试框架依赖（运行时业务入参校验、路径沙箱校验、乐观锁校验必须保留）。
 3. **范围覆盖声明**：
-   - 本规划共 **5 个波次（Wave 1 ~ Wave 5）、16 个独立任务（`W1-T1` ~ `W5-T2`）**，执行完毕后 **100% 交付** `newToonflowPrd.md` 的四大核心任务（三端协同底座、双模工作台 7 节点 + 5 扩展、短剧导演 Agent + 11 工具 + `workflow` 技能、热插拔供应商 + 沙箱调试器）与 `apiContract.md` 的 **全部 65 个 API 接口**。
+   - 本规划共 **5 个波次（Wave 1 ~ Wave 5）、16 个独立任务（`W1-T1` ~ `W5-T2`）**，执行完毕后 **100% 交付** `newToonflowPrd.md` 的四大核心任务（三端协同底座、双模工作台 7 节点 + 5 扩展、短剧导演 Agent + 11 工具 + `workflow` 技能、热插拔供应商 + 沙箱调试器）与 `apiContract.md` 的 **全部 69 个 API 接口**。
 
 ```mermaid
 flowchart LR
@@ -126,7 +126,7 @@ flowchart LR
      - 实现**失败自动重试**、**Spring Boot 启动时 `ApplicationRunner` 全量对账修复（Startup Reconciliation）**、**后台 `Scheduled` 持续恢复队列（Continuous Recovery）**以及**同步状态结构化日志与内存可观测指标（Observability）**。
   5. 定义 6 张表对应的 `entity/` 与 `mapper/` 接口。
 - **什么不能做（Do Not）**：
-  1. **不在本任务中编写**具体的业务 Controller（65 个接口的具体 Controller 分派在 Wave 3 的 5 个并行任务中实现）。
+  1. **不在本任务中编写**具体的业务 Controller（69 个接口的具体 Controller 分派在 Wave 3 的 5 个并行任务中实现）。
   2. **严禁在 `sys_setting` 表中重复存储** `memory` 和 `agents` 正文或 `desktopUpdate*`、`mcp` 字段。
   3. **严禁静默吞掉**文件快照同步异常。
 - **怎样才算做完（Definition of Done）**：
@@ -234,7 +234,7 @@ flowchart LR
 
 ---
 
-## 第三波（Wave 3）：`apps/server`（Spring Boot 3）全量 65 个 API 分域并行实现（5 个任务完全并行）
+## 第三波（Wave 3）：`apps/server`（Spring Boot 3）全量 69 个 API 分域并行实现（5 个任务完全并行）
 
 > **前置依赖**：Wave 1 的 `W1-T3`（Spring Boot 3 底座、6 张数据库表、公共异常/沙箱/同步器）已完成。
 > **并行前提**：5 个任务在 `apps/server/src/main/java/com/toonflow/server/` 下按业务子包（`settings`、`workspace`、`asset` & `skill`、`ffmpeg` & `model`、`proxy`）严格物理隔离，互不修改对方的 Controller 与 Service。
@@ -272,8 +272,8 @@ flowchart LR
   - `apps/server/src/main/java/com/toonflow/server/controller/workspace/**`
   - `apps/server/src/main/java/com/toonflow/server/service/workspace/**`
 - **要做什么（Do）**：
-  严格按 [`apiContract.md`](file:///C:/Users/c1338/.gemini/antigravity/brain/c2ec26a6-8aaa-4a4e-b09d-c3dbec88d75c/apiContract.md#L359-L546) 第 3.2 节实现以下 **11 个接口**：
-  1. `GET /api/workspaces/check`：校验工作区目录存在且可访问，返回规范化真实路径 `{ directory }`。
+  严格按 [`apiContract.md`](file:///C:/Users/c1338/.gemini/antigravity/brain/c2ec26a6-8aaa-4a4e-b09d-c3dbec88d75c/apiContract.md#L359-L546) 第 3.2 节实现以下 **15 个接口**：
+  1. `GET /api/workspaces/check`：校验工作区目录存在、可访问且位于 `data/workspaces` 内（出界返回 `403`，`DEC-10`），返回规范化真实路径 `{ directory }`。
   2. `GET /api/workspaces/list`：列出 `data/workspaces` 下指定相对路径的子目录列表 `{ path, absolutePath, parent, directories }`。
   3. `POST /api/workspaces/selectDirectory`：在支持桌面 GUI 的宿主环境唤起原生目录选择器，在无头/容器环境返回 `{ native: false, directory: null }`。
   4. `GET /api/workspaces/files/list`：列出一层文件与子目录（过滤 `.toonflow`，目录在前、文件在后），返回 `{ directory, empty, entries }`。
@@ -286,11 +286,15 @@ flowchart LR
   9. `POST /api/workspaces/files/copy`：文件或目录递归复制（拒绝符号链接，中断且回滚不完全时返回 `500 ECOPYINCOMPLETE`）。
   10. `DELETE /api/workspaces/files/remove`：删除文件或目录（禁止删除工作区根目录；非空目录未传 `recursive: true` 返回 `409 ENOTEMPTY`）。
   11. `POST /api/workspaces/files/importImage`：下载 `http(s)://` 或解码 `data:image/*`（`<= 20MB`），校验 PNG/JPEG/WEBP/GIF/BMP/ICO/AVIF 文件头魔数（非法返回 `415`），原子保存至工作区 `assets/chatImages/image-<timestamp>-<random>.<ext>` 并返回 `{ path, mimeType }`。
+  12. `GET /api/workspaces/projects`：列出 `data/workspaces` 下一级项目目录，合并 `workspace_project` 元数据（扫描到的未登记目录就地补登记，保证返回项必含 `id`），按 `lastOpenedAt` 倒序返回 `{ id, name, path, directory, lastOpenedAt, createdAt }[]`。
+  13. `POST /api/workspaces/projects`：按 `{ name }` 在 `data/workspaces` 下创建唯一目录（重名追加 `-2`、`-3`…）并登记 `workspace_project`，返回单个项目对象。
+  14. `PATCH /api/workspaces/projects/{id}`：仅改项目显示名，不动磁盘目录；不存在返回 `404 ENOENT`。
+  15. `DELETE /api/workspaces/projects/{id}`：删除项目——递归删除 `data/workspaces/<项目目录>`（含画布与素材，不跟随软链）并删除 `workspace_project` 记录；目录已不存在时仍清理记录；不存在返回 `404 ENOENT`，目录越界或为软链返回 `403`。
 - **什么不能做（Do Not）**：
   1. **严禁实现** `POST /api/workspaces/files/reveal`（已由 `DEC-06` 明确移除）。
   2. **严禁允许**任何包含 `..` 逃逸工作区、指向受保护系统目录或 `.toonflow` 内部目录的读写。
 - **怎样才算做完（Definition of Done）**：
-  1. 11 个接口全部编译通过，完全兼容前端 `apps/web/src/lib/workspaceFiles.ts` 的所有调用方式（含 `Range` 头读取、快照 `revision` 读写与 `409 ESTALE` 冲突响应）。
+  1. 15 个接口全部编译通过，完全兼容前端 `apps/web/src/lib/workspaceFiles.ts` 的所有调用方式（含 `Range` 头读取、快照 `revision` 读写与 `409 ESTALE` 冲突响应）。
 
 ---
 
@@ -387,7 +391,7 @@ flowchart LR
   1. **重构 `/hello` 引导页（PRD 3.4 F1）**：移除原版 `TF-Router` 官方商业授权登录 iframe 与营销海报，精简为纯粹的「首次文本模型配置引导页」，配置任意有效 LLM 模型后自动跳转 `/home`。
   2. **精简 `/home` 首页顶栏与项目列表（PRD 3.4 F1 & `DEC-06`）**：
      - 移除顶栏中的「桌面客户端下载」、「手机扫码互联（MobileLink）」、「在线插件市场」、「语言切换器」、「自有平台充值/账单入口」；
-     - 保留灵感直达输入框（上传小说附件 + 选择空目录自动建 `画布1.json` 并跳转 `/workspace`）、应用内服务端目录树浏览（`GET /api/workspaces/list`）与原生文件夹选择（`POST /api/workspaces/selectDirectory`）；
+     - 保留灵感直达输入框（上传小说附件 + 服务端新建项目目录、自动建 `画布1.json` 并跳转 `/workspace`）、项目列表改由 `GET /api/workspaces/projects` 提供、应用内服务端目录树浏览（`GET /api/workspaces/list`）；
      - 移除项目卡片或文件菜单中调用宿主 OS 资源管理器定位文件（`/api/workspaces/files/reveal`）的按钮与请求。
   3. **收敛设置中心为 6 大面板（PRD 7.1）**：
      - 仅保留：**界面设置**、**常规与快捷键**、**文本模型供应商**、**媒体模型供应商（含双栏沙箱调试器与第三方供应商余额展示）**、**技能与 FFmpeg 管理（导出仅传 `type=skill`）**、**个性化（`MEMORY.md` 与 `AGENTS.md` 乐观锁编辑）**；
@@ -455,12 +459,12 @@ flowchart LR
 
 ---
 
-### 任务 `W5-T2`：全量 65 个 API 契约核验与「单集短剧全链路生产」黄金场景验收
+### 任务 `W5-T2`：全量 69 个 API 契约核验与「单集短剧全链路生产」黄金场景验收
 
 - **检验范围**：
-  - 对照 [`apiContract.md`](file:///C:/Users/c1338/.gemini/antigravity/brain/c2ec26a6-8aaa-4a4e-b09d-c3dbec88d75c/apiContract.md) 全量 65 个接口与 [`newToonflowPrd.md`](file:///C:/Users/c1338/.gemini/antigravity/brain/c2ec26a6-8aaa-4a4e-b09d-c3dbec88d75c/newToonflowPrd.md) 第 3.4 节刚性验收表、第 6.2 节黄金验收用例进行实机端到端验证。
+  - 对照 [`apiContract.md`](file:///C:/Users/c1338/.gemini/antigravity/brain/c2ec26a6-8aaa-4a4e-b09d-c3dbec88d75c/apiContract.md) 全量 69 个接口与 [`newToonflowPrd.md`](file:///C:/Users/c1338/.gemini/antigravity/brain/c2ec26a6-8aaa-4a4e-b09d-c3dbec88d75c/newToonflowPrd.md) 第 3.4 节刚性验收表、第 6.2 节黄金验收用例进行实机端到端验证。
 - **要做什么（Do）**：
-  1. **全量 65 个接口与关键协议实测**：
+  1. **全量 69 个接口与关键协议实测**：
      - 验证临时配置目录下 `PUT /api/settings/save`（含传入 `desktopUpdateSource` / `mcp` 被自动忽略）与 `PUT /api/settings/personalization/save`（`sys_personalization` 入库 + 派生文件原子同步 + `409 ESTALE` 冲突拦截）；
      - 验证工作区文件 11 个接口（路径越界拦截返回 `403`、快照读取与 `expectedRevision` 乐观锁写入、HTTP `Range` 读取）；
      - 验证 `GET /api/plugins/export?type=skill` 成功导出 ZIP，且 `type=node|tool|agent|ext` 返回 `400`；
@@ -493,5 +497,5 @@ flowchart LR
 | **F4. AI Agent 引擎与 11 大工具**（`apps/agentRuntime` 提纯、11 工具内聚、大图 >20MB/413 自动卸载、`askUser` 算力硬门控、`workflow` 技能 FFmpeg 自动成片 SOP） | `W1-T2`、`W1-T4`、`W2-T3` |
 | **F5. 模型供应商与沙箱**（三协议 LLM、`.ts` 媒体供应商 AST 校验 + VM 沙箱、第三方余额查询 + `balanceEvents` 404 有限次重刷重连、双栏沙箱调试器） | `W1-T2`、`W3-T5`、`W4-T1` |
 | **F6. Spring Boot 3 核心后端与 PostgreSQL 16**（6 张核心表含 `sys_personalization`、`data/` 原子快照同步 + 失败重试/启动对账/持续恢复/可观测性、`TOONFLOW_INTERNAL_TOKEN` 鉴权） | `W1-T3`、`W3-T1` ~ `W3-T5` |
-| **`apiContract.md` 全量 65 个 API 接口**（`5 + 11 + 17 + 8 + 10 + 14 = 65`） | `W1-T2`、`W3-T1`（5）、`W3-T2`（11）、`W3-T3`（17）、`W3-T4`（8）、`W3-T5`（24） |
+| **`apiContract.md` 全量 69 个 API 接口**（`5 + 15 + 17 + 8 + 10 + 14 = 69`） | `W1-T2`、`W3-T1`（5）、`W3-T2`（15）、`W3-T3`（17）、`W3-T4`（8）、`W3-T5`（24） |
 | **全栈容器化编排与 6.2 黄金 E2E 场景验收** | `W5-T1`、`W5-T2` |
