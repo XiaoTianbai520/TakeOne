@@ -86,6 +86,7 @@
 </template>
 
 <script setup lang="ts">
+import { v4 } from "uuid";
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef, type Component } from "vue";
 import { useVueFlow, type ConnectingHandle, type GraphNode, type HandleType } from "@vue-flow/core";
 import { isTypeCompatible, useNodeEvent, validateConnection, type NodeHandle } from "@/nodes/nodeCore/runtime";
@@ -338,7 +339,7 @@ async function runCommand(command: unknown) {
   const group = pendingGroup.value;
   if (handle && flow.findNode(handle.node.id) !== handle.node) return;
   if (group.some(source => flow.findNode(source.id) !== source)) return;
-  const id = crypto.randomUUID();
+  const id = v4();
   addNodes({ id, type: node.type, position: { ...nodePosition }, data: { label: node.label } });
   if (!handle && !group.length) {
     flow.removeSelectedElements();

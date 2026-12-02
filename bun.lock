@@ -40,6 +40,7 @@
     "apps/web": {
       "name": "@toonflow/web",
       "dependencies": {
+        "@aws-crypto/sha256-browser": "5.2.0",
         "@dagrejs/dagre": "^3.1.1",
         "@earendil-works/pi-agent-core": "0.85.1",
         "@earendil-works/pi-ai": "0.85.1",
@@ -78,6 +79,7 @@
         "pinia-plugin-persistedstate": "^4.7.1",
         "shiki": "^4.4.3",
         "tdesign-vue-next": "^1.20.7",
+        "uuid": "14.0.2",
         "vue": "^3.5.42",
         "vue-draggable-plus": "^0.6.1",
         "vue-router": "^5.3.1",
@@ -106,6 +108,7 @@
         "@renmu/fluent-ffmpeg": "2.3.3",
         "@toonflow/file": "workspace:*",
         "eventsource-parser": "3.1.1",
+        "uuid": "14.0.2",
       },
     },
     "packages/file": {

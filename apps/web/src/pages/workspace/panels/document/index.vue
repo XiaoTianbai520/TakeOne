@@ -8,6 +8,7 @@
 </template>
 
 <script setup lang="ts">
+import { v4 } from "uuid";
 import { onActivated, onBeforeUnmount, onDeactivated, ref, shallowReactive, shallowRef, watch } from "vue";
 import { DockviewVue, type DockviewApi, type DockviewReadyEvent } from "dockview-vue";
 import { ElMessage } from "element-plus";
@@ -360,7 +361,7 @@ async function tabAction(id: string, action: TabAction) {
       if (panel.group.panels.length < 2) { ElMessage.info("画布节点只有一个视图，请先打开另一标签再移动到分屏"); return; }
       panel.api.moveTo({ group: panel.group, position: action === "splitRight" ? "right" : "bottom" });
     } else {
-      const viewId = `${id}:${crypto.randomUUID()}`;
+      const viewId = `${id}:${v4()}`;
       addView(viewId, session, false, { referencePanel: id, direction: action === "splitRight" ? "right" : "below" });
     }
     return;
@@ -520,7 +521,7 @@ async function executeFileAction(action: FileAction, item: FileTreeItem, target?
             const resource = session.context.resource;
             const renamedPath = `${target}${resource.path.slice(sourcePath.length)}`;
             renamed.push({
-              id, nextId: `document:${crypto.randomUUID()}`, preview: views.get(id)?.preview ?? false,
+              id, nextId: `document:${v4()}`, preview: views.get(id)?.preview ?? false,
               selection: selectionOf({ ...resource, path: renamedPath, label: resource.kind === "file" ? renamedPath.split("/").at(-1)! : resource.label }),
               extensionId: session.extension.id, wasActive: editorApi.value?.activePanel?.id === id,
             });

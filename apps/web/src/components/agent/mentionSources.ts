@@ -1,3 +1,4 @@
+import { v4 } from "uuid";
 import axios from "axios";
 import { inject } from "vue";
 import { getDocumentMimeType, getTextMimeType } from "@/extensions/documentFormats";
@@ -127,7 +128,7 @@ export async function createCanvasMention(node: MentionCanvasNode, canvasId: str
   if (typeof value === "string" && !value.trim()) throw new Error("这个输出暂无内容，请重新选择");
   const canvasName = canvasId.replace(/\.json$/i, "").slice(0, 255);
   const nodeName = mentionNodeName(node);
-  return { id: crypto.randomUUID(), label: `${nodeName} · ${output.name}`.slice(0, 500), source: { kind: "canvas", canvasId, canvasName, nodeId: node.id,
+  return { id: v4(), label: `${nodeName} · ${output.name}`.slice(0, 500), source: { kind: "canvas", canvasId, canvasName, nodeId: node.id,
     nodeName, outputId, outputName: output.name }, dataType: selected.dataType, value };
 }
 

@@ -1,3 +1,4 @@
+import { v4 } from "uuid";
 import { reactive, type Ref } from "vue";
 import { throttle } from "lodash-es";
 import type { AgentEvent, AgentMessage, AgentMessagePart } from "./types";
@@ -126,7 +127,7 @@ export function createConversationStream(messages: Ref<AgentMessage[]>) {
     if (!reply) {
       const user = messages.value.findLast(message => message.role === "user");
       const last = messages.value.findLast(message => message.role === "assistant" && message.streaming);
-      const message = last ?? reactive<AgentMessage>({ id: crypto.randomUUID(), role: "assistant", content: "", parts: [], streaming: true, replyTo: userId ?? user?.entryId });
+      const message = last ?? reactive<AgentMessage>({ id: v4(), role: "assistant", content: "", parts: [], streaming: true, replyTo: userId ?? user?.entryId });
       if (!last) messages.value.push(message);
       begin(message);
     }

@@ -29,6 +29,7 @@
 </template>
 
 <script setup lang="ts">
+import { v4 } from "uuid";
 import { computed, nextTick, ref } from "vue";
 import { getRectOfNodes, useVueFlow, type GraphNode, type Node, type XYPosition } from "@vue-flow/core";
 import { ElButton, ElCard, ElMessage } from "element-plus";
@@ -77,7 +78,7 @@ async function duplicateNodes(selection: GraphNode[], signal: AbortSignal, withE
   const roots = getSelectionRoots(nodes, flow.getNodes.value);
   const rootsIds = new Set(roots.map(node => node.id));
   const bounds = getRectOfNodes(nodes);
-  const ids = new Map(nodes.map(node => [node.id, crypto.randomUUID()]));
+  const ids = new Map(nodes.map(node => [node.id, v4()]));
   const snapshot = flow.toObject();
   const savedNodes = new Map(snapshot.nodes.map(node => [node.id, node]));
   const incomingEdges = withEdges ? snapshot.edges.filter(edge => ids.has(edge.target)) : [];
@@ -98,7 +99,7 @@ async function duplicateNodes(selection: GraphNode[], signal: AbortSignal, withE
   if (nodes.some(node => flow.findNode(node.id) !== node)) throw new Error("节点已变化，请重新创建副本");
   const edges = incomingEdges.filter(edge => ids.has(edge.source) || flow.findNode(edge.source)).map(edge => ({
     ...JSON.parse(JSON.stringify(edge)),
-    id: crypto.randomUUID(),
+    id: v4(),
     source: ids.get(edge.source) ?? edge.source,
     target: ids.get(edge.target)!,
     selected: false,
@@ -116,7 +117,7 @@ function groupNodes(selection: GraphNode[]) {
   const parentNode = roots.every(node => node.parentNode === roots[0]!.parentNode) ? roots[0]!.parentNode : undefined;
   const parentPosition = flow.findNode(parentNode)?.computedPosition ?? { x: 0, y: 0 };
   const position = { x: bounds.x - 24, y: bounds.y - 40 };
-  const id = crypto.randomUUID();
+  const id = v4();
   const group: Node = {
     id,
     type: "canvasGroup",

@@ -153,6 +153,7 @@
 </template>
 
 <script setup lang="ts">
+import { v4 } from "uuid";
 import { computed, inject, nextTick, onScopeDispose, ref, shallowRef, watch, watchEffect, type Component, type ShallowRef } from "vue";
 import { Handle, Position, getTransformForBounds, pointToRendererPoint, useNode, useVueFlow, wheelDelta, type NodeDragEvent, type NodeMouseEvent } from "@vue-flow/core";
 import {
@@ -426,7 +427,7 @@ async function handleCommand(command: string) {
       return;
     }
     if (findNode(nodeId) !== node) return;
-    const id = crypto.randomUUID();
+    const id = v4();
     const incomingEdges = command === "duplicate" ? toObject().edges.filter((edge) => edge.target === nodeId) : [];
     const copyPosition = { x: node.position.x, y: node.position.y + node.dimensions.height + 32 };
     const nearbyNodes = getNodes.value
@@ -452,7 +453,7 @@ async function handleCommand(command: string) {
     });
     await nextTick();
     addSelectedNodes([findNode(id)!]);
-    addEdges(incomingEdges.map((edge) => ({ ...JSON.parse(JSON.stringify(edge)), id: crypto.randomUUID(), target: id, selected: false })));
+    addEdges(incomingEdges.map((edge) => ({ ...JSON.parse(JSON.stringify(edge)), id: v4(), target: id, selected: false })));
   }
 }
 

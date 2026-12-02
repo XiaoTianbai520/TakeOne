@@ -1,3 +1,4 @@
+import { v4 } from "uuid";
 import { nextTick, watch, type Ref } from "vue";
 import { useVueFlow, type XYPosition } from "@vue-flow/core";
 import { useNodeEvent, useNodeToolsContext, validateConnection } from "@/nodes/nodeCore/runtime";
@@ -141,7 +142,7 @@ export function useCanvasTools(options: {
         const args = canvasSchemas.addNode.parse(request.args);
         const type = options.availableNodes.value.find(node => node.type === args.type);
         if (!type) throw new Error("节点类型未启用或尚未加载，请先查询 getCanvas");
-        const id = crypto.randomUUID();
+        const id = v4();
         flow.addNodes({ id, type: type.type, position: nodePosition(args.position), data: { label: args.label ?? type.label } });
         await nextTick();
         signal.throwIfAborted();
@@ -197,7 +198,7 @@ export function useCanvasTools(options: {
           if (!validateConnection(connection, { sourceNode, targetNode, nodes: flow.getNodes.value, edges })) {
             throw new Error(`连接无效：${connection.source} -> ${connection.target}，请检查端口方向、数据类型以及目标节点的连接规则`);
           }
-          const id = crypto.randomUUID();
+          const id = v4();
           // ACT: 候选边只参与本批校验，全部通过后再一次提交画布。
           edges.push({
             ...connection, id, type: "default", selected: false, data: {}, events: {}, sourceNode, targetNode,

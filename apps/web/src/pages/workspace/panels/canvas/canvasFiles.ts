@@ -1,3 +1,4 @@
+import { v4 } from "uuid";
 import type { Edge, Node, ViewportTransform } from "@vue-flow/core";
 import axios from "axios";
 import type useWorkspaceFiles from "@/lib/workspaceFiles";
@@ -46,7 +47,7 @@ export async function readCanvasFiles(files: Files, path = "", options: Omit<Doc
 export async function copyCanvasFiles(files: Files, path: string, target: string) {
   const canvases = await readCanvasFiles(files, path);
   if (!canvases.length) { await files.copy(path, target); return []; }
-  const temporary = `.toonflowCopy${crypto.randomUUID()}`;
+  const temporary = `.toonflowCopy${v4()}`;
   const root = canvases.length ? (await files.list()).entries : [];
   const assets = root.some(entry => entry.type === "directory" && entry.path === "assets") ? (await files.list("assets")).entries : [];
   const owned = new Set(assets.filter(entry => entry.type === "directory").map(entry => entry.name));
@@ -57,7 +58,7 @@ export async function copyCanvasFiles(files: Files, path: string, target: string
     await files.copy(path, temporary);
     copied = true;
     for (const canvas of canvases) {
-      const ids = new Map(canvas.data.nodes.map(node => [node.id, crypto.randomUUID()]));
+      const ids = new Map(canvas.data.nodes.map(node => [node.id, v4()]));
       const paths = new Map<string, string>();
       for (const [id, next] of ids) {
         if (!owned.has(id)) continue;
@@ -123,7 +124,7 @@ export async function copyCanvasFiles(files: Files, path: string, target: string
           }
         }
       }
-      for (const edge of canvas.data.edges) Object.assign(edge, { id: crypto.randomUUID(), source: ids.get(edge.source)!, target: ids.get(edge.target)!, selected: false });
+      for (const edge of canvas.data.edges) Object.assign(edge, { id: v4(), source: ids.get(edge.source)!, target: ids.get(edge.target)!, selected: false });
       const suffix = canvas.id.slice(path.length);
       await files.writeJson(temporary + suffix, canvas.data);
       canvas.id = target + suffix;

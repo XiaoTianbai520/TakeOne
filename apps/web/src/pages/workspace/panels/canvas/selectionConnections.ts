@@ -1,3 +1,4 @@
+import { v4 } from "uuid";
 import type { Connection, GraphEdge, GraphNode } from "@vue-flow/core";
 import { isTypeCompatible, validateConnection, type NodeHandle } from "@/nodes/nodeCore/connection";
 
@@ -29,7 +30,7 @@ export function getSelectionConnections(
       if (!validateConnection(connection, { sourceNode: source, targetNode: target, nodes, edges: pendingEdges })) continue;
       connections.push(connection);
       pendingEdges.push({
-        ...connection, id: crypto.randomUUID(), type: "default", selected: false, data: {}, events: {},
+        ...connection, id: v4(), type: "default", selected: false, data: {}, events: {},
         sourceNode: source, targetNode: target,
         sourceX: source.computedPosition.x, sourceY: source.computedPosition.y,
         targetX: target.computedPosition.x, targetY: target.computedPosition.y,

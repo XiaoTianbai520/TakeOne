@@ -94,6 +94,7 @@
 </template>
 
 <script setup lang="ts">
+import { v4 } from "uuid";
 import axios from "axios";
 import { storeToRefs } from "pinia";
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
@@ -402,7 +403,7 @@ async function createProject(fromPrompt = true) {
       for (const attachment of message.attachments) {
         if (!attachment.file) continue;
         const extension = attachment.name.match(/\.[a-zA-Z0-9]{1,10}$/)?.[0].toLowerCase() ?? "";
-        const path = `assets/chat/${crypto.randomUUID()}${extension}`;
+        const path = `assets/chat/${v4()}${extension}`;
         await files.write(path, attachment.file, true);
         createdPaths.push(path);
         attachment.path = path;

@@ -1,3 +1,4 @@
+import { v4 } from "uuid";
 import axios from "axios";
 import { ElMessage } from "element-plus";
 import { isMobile, isDesktop } from "./platform";
@@ -17,7 +18,7 @@ export default async function saveFile(content: Blob | (() => Promise<Blob>), fi
     if (typeof data?.url !== "string" || !/^\/api\/mobile\/exports\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(data.url)) {
       throw new Error("导出接口返回了无效的文件地址");
     }
-    const requestId = crypto.randomUUID();
+    const requestId = v4();
     const target = new URL("toonflow://save");
     target.search = new URLSearchParams({ requestId, url: new URL(data.url, window.location.origin).href, fileName }).toString();
     return new Promise<boolean>((resolve, reject) => {

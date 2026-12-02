@@ -120,6 +120,7 @@
 </template>
 
 <script setup lang="ts">
+import { v4 } from "uuid";
 import { computed, markRaw, nextTick, onBeforeUnmount, onMounted, onScopeDispose, provide, ref, shallowReactive, shallowRef, watch } from "vue";
 import axios from "axios";
 import { debounce } from "lodash-es";
@@ -854,7 +855,7 @@ async function pasteClipboardNode(position: { x: number; y: number }, command?: 
       if (snapshot.nodes.some(node => node.type !== "canvasGroup" && !availableNodes.value.some(item => item.type === node.type))) {
         throw new Error("请先安装并启用对应的节点插件");
       }
-      const ids = new Map(snapshot.nodes.map(node => [node.id, crypto.randomUUID()]));
+      const ids = new Map(snapshot.nodes.map(node => [node.id, v4()]));
       const roots = snapshot.nodes.filter(node => !node.parentNode);
       const left = Math.min(...roots.map(node => node.position.x));
       const top = Math.min(...roots.map(node => node.position.y));
@@ -864,7 +865,7 @@ async function pasteClipboardNode(position: { x: number; y: number }, command?: 
           position: node.parentNode ? node.position : { x: position.x + node.position.x - left, y: position.y + node.position.y - top } })));
         await nextTick();
         if (canvasSignal.aborted) return;
-        addEdges(snapshot.edges.map(edge => ({ ...edge, id: crypto.randomUUID(), source: ids.get(edge.source)!, target: ids.get(edge.target)! })));
+        addEdges(snapshot.edges.map(edge => ({ ...edge, id: v4(), source: ids.get(edge.source)!, target: ids.get(edge.target)! })));
       });
       return true;
     }

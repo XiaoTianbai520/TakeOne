@@ -1,3 +1,4 @@
+import { v4 } from "uuid";
 import axios from "axios";
 import { ElMessage } from "element-plus";
 import type { useVueFlow } from "@vue-flow/core";
@@ -94,7 +95,7 @@ export async function importCanvasFiles(droppedFiles: File[], position: { x: num
   const files = useWorkspaceFiles(context.directory);
   for (const [index, file] of droppedFiles.entries()) {
     if (signal.aborted) break;
-    const id = crypto.randomUUID();
+    const id = v4();
     let copiedPath: string | undefined;
     try {
       const fileType = file.type.split(";")[0]!.trim().toLowerCase();

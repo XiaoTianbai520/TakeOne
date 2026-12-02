@@ -1,3 +1,4 @@
+import { v4 } from "uuid";
 import type { Edge, GraphEdge, GraphNode, Node } from "@vue-flow/core";
 import { isNodeOutput } from "@/nodes/nodeCore/values";
 import { writeClipboardText } from "@/lib/clipboard";
@@ -33,13 +34,13 @@ async function accessClipboard(entry?: ClipboardEntry) {
 }
 
 export function copyNodeToClipboard(node: Pick<Node, "type" | "data">, directory: string) {
-  return copyNodesToClipboard([{ ...node, id: crypto.randomUUID(), position: { x: 0, y: 0 } }], [], directory);
+  return copyNodesToClipboard([{ ...node, id: v4(), position: { x: 0, y: 0 } }], [], directory);
 }
 
 export async function copyNodesToClipboard(nodes: Node[], edges: Edge[], directory: string) {
   if (!directory) throw new Error("请先打开项目");
   if (!nodes.length || nodes.some(node => !node.type)) throw new Error("节点类型无效");
-  const command = `toonflow:paste-node:${crypto.randomUUID()}`;
+  const command = `toonflow:paste-node:${v4()}`;
   const ids = new Set(nodes.map(node => node.id));
   // ACT: 与画布序列化一样移除运行态字段，保留分组、尺寸及节点自定义持久配置。
   const snapshot = JSON.parse(JSON.stringify({

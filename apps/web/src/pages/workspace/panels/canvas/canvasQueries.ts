@@ -1,3 +1,5 @@
+import { Sha256 } from "@aws-crypto/sha256-browser";
+import { v4 } from "uuid";
 import { canvasSchemas, type CanvasToolCall } from "./canvasSchemas";
 import type { NodeToolsContext } from "@/nodes/nodeCore/types";
 
@@ -143,7 +145,7 @@ export function createCanvasQueries(source: {
   nodeTypes(): { type: string; label: string }[];
   nodeTools(): NodeToolsContext;
 }) {
-  const sessionId = crypto.randomUUID();
+  const sessionId = v4();
   function findNode(id: string) {
     const node = source.findNode(id);
     if (!node) throw new Error(`节点不存在：${id}`);
@@ -160,9 +162,11 @@ export function createCanvasQueries(source: {
       canvases: (args as { include?: string[] }).include?.includes("canvases") ? await source.canvases(signal) : [],
       types: (args as { include?: string[] }).include?.includes("nodeTypes") ? source.nodeTypes() : [],
     } : undefined;
-    const digest = await crypto.subtle.digest("SHA-256", encoder.encode(JSON.stringify([name, filters, metadata])));
+    const hash = new Sha256();
+    hash.update(encoder.encode(JSON.stringify([name, filters, metadata])));
+    const digest = await hash.digest();
     signal.throwIfAborted();
-    const key = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+    const key = Array.from(digest, byte => byte.toString(16).padStart(2, "0")).join("");
     const revision = name === "getCanvasEdges" ? source.edgeRevision() : name === "getNodeTools" ? `${source.nodeRevision()}:${source.nodeTools().version}` : source.nodeRevision();
     let offset = 0;
     if (cursor) {

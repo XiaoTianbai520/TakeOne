@@ -20,6 +20,7 @@
 </template>
 
 <script setup lang="ts">
+import { v4 } from "uuid";
 import { computed, nextTick, onScopeDispose, provide, shallowReactive, shallowRef, ref, watch, type ComponentPublicInstance } from "vue";
 import type { CanvasContext } from "./canvasSchemas";
 import { waitForControlValue } from "./waitForControlValue";
@@ -33,7 +34,7 @@ import { copyCanvasFiles, readCanvasFiles, type DocumentNode, type DocumentNodeO
 const props = withDefaults(defineProps<{ active?: boolean; settingsVisible?: boolean }>(), { active: true, settingsVisible: false });
 const selectedTool = defineModel<"move" | "hand">("selectedTool", { default: "move" });
 type CanvasInstance = InstanceType<typeof canvasPanel>;
-const entries = shallowRef<{ key: string; fileName?: string }[]>([{ key: crypto.randomUUID() }]);
+const entries = shallowRef<{ key: string; fileName?: string }[]>([{ key: v4() }]);
 const activeKey = ref(entries.value[0]!.key);
 const instances = shallowReactive(new Map<string, CanvasInstance>());
 const activeInstance = computed(() => instances.get(activeKey.value));
@@ -97,7 +98,7 @@ async function ensureCanvas(fileName: string, signal?: AbortSignal, activate = f
   let entry = entries.value.find(item => instances.get(item.key)?.canvasId === fileName || (!instances.get(item.key)?.canvasId && item.fileName === fileName));
   if (!entry) {
     // ACT: 已打开的画布保留至退出工作区，避免卸载后台节点任务；大量画布时可按任务引用回收空闲实例。
-    entry = { key: crypto.randomUUID(), fileName };
+    entry = { key: v4(), fileName };
     entries.value = [...entries.value, entry];
   }
   if (activate) activeKey.value = entry.key;
@@ -326,7 +327,7 @@ async function performFileAction(directory: string, action: "copy" | "rename" | 
         canvases.value = canvases.value.filter(canvas => !affected.includes(canvas));
         if (!entries.value.length) {
           // ACT: 空字符串表示已删除最后一个画布，只保留菜单，不自动创建替代 JSON。
-          const entry = { key: crypto.randomUUID(), fileName: "" };
+          const entry = { key: v4(), fileName: "" };
           entries.value = [entry];
           activeKey.value = entry.key;
         }

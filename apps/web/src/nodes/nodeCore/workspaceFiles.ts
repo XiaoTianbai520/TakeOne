@@ -1,3 +1,4 @@
+import { v4 } from "uuid";
 import { inject, ref, toValue, watch, type MaybeRefOrGetter } from "vue";
 import type { NodeMediaValue } from "./values";
 import { useNodePreviewReady } from "./useNodePreviewReady";
@@ -30,7 +31,7 @@ export async function uploadNodeFile(files: WorkspaceFiles, nodeId: string, file
     });
   }
   const extension = file.name.match(/\.[a-zA-Z0-9]{1,10}$/)?.[0].toLowerCase() ?? "";
-  const path = `${directory}/${crypto.randomUUID()}${extension}`;
+  const path = `${directory}/${v4()}${extension}`;
   await files.write(path, file, true);
   return path;
 }

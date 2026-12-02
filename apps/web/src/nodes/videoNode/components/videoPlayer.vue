@@ -51,6 +51,7 @@
 </template>
 
 <script setup lang="ts">
+import { v4 } from "uuid";
 import { inject, onBeforeUnmount, ref, watch } from "vue";
 import { useNode, useVueFlow } from "@vue-flow/core";
 import { ElButton, ElDropdown, ElDropdownMenu, ElDropdownItem, ElMessage, ElPopover, ElSlider } from "element-plus";
@@ -205,7 +206,7 @@ async function captureFrame(command: "current" | "first" | "last") {
   if (!nodeTypes?.value?.["imageNode"]) return void ElMessage.error("当前画布未注册图片节点");
   capturing.value = true;
   const controller = captureController = new AbortController();
-  const id = crypto.randomUUID();
+  const id = v4();
   let frameVideo: HTMLVideoElement | undefined;
   let uploadStarted = false;
   let committed = false;

@@ -112,6 +112,7 @@
 </template>
 
 <script setup lang="ts">
+import { v4 } from "uuid";
 import { computed, ref, watch, type Component } from "vue";
 import { ElMessage, type InputInstance } from "element-plus";
 import { IconBox, IconFolder, IconFolderOpen, IconFolderMinus, IconRestore, IconChevronRight, IconEdit, IconEye, IconEyeOff, IconPlus, IconDragDrop, IconFileText, IconPhoto, IconVideo, IconMusic, IconMusicBolt, IconPhotoAi, IconCameraAi } from "@tabler/icons-vue";
@@ -291,7 +292,7 @@ function addGroup(parentId: string) {
   const labels = new Set(menuEntries.value.filter(entry => entry.item.children).map(entry => entry.item.label));
   let label = "新分组";
   for (let index = 2; labels.has(label); index++) label = `新分组 ${index}`;
-  const group = { id: `group:${crypto.randomUUID()}`, label, hidden: false, children: [] };
+  const group = { id: `group:${v4()}`, label, hidden: false, children: [] };
   (parent?.item.children ?? menuItems.value).push(group);
   selectItem(group);
   saveMenu();

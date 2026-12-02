@@ -108,6 +108,7 @@
 </template>
 
 <script setup lang="ts">
+import { v4 } from "uuid";
 import { computed, h, onBeforeUnmount, reactive, ref, shallowRef, watch } from "vue";
 import axios from "axios";
 import { ElCheckbox, type FormInstance, type FormRules, type Column } from "element-plus";
@@ -188,7 +189,7 @@ watch(visible, (value) => {
     if (props.provider) {
       const { models: providerModels, id, label, apiUrl, protocol, apiKey } = props.provider;
       Object.assign(form, { id, label, apiUrl, protocol, apiKey });
-      models.value = providerModels.map((item) => ({ ...item, key: crypto.randomUUID() }));
+      models.value = providerModels.map((item) => ({ ...item, key: v4() }));
     }
   } else {
     request?.abort();
@@ -243,7 +244,7 @@ function addSelectedModels() {
   const added = new Set(addedIds.value);
   for (const item of fetchedModels.value) {
     if (selectedIds.value.has(item.id) && !added.has(item.id)) {
-      models.value.push({ ...item, key: crypto.randomUUID() });
+      models.value.push({ ...item, key: v4() });
       added.add(item.id);
     }
   }
@@ -251,7 +252,7 @@ function addSelectedModels() {
 }
 
 function addManualModel() {
-  const key = crypto.randomUUID();
+  const key = v4();
   models.value.push({ key, id: "", label: "" });
 }
 

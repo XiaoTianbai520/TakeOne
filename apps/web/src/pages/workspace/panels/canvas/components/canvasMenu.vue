@@ -71,6 +71,7 @@
 </template>
 
 <script setup lang="ts">
+import { v4 } from "uuid";
 import axios from "axios";
 import { computed, inject, nextTick, onBeforeUnmount, ref, shallowRef, watch, type ShallowRef } from "vue";
 import { Panel, useVueFlow, type FlowExportObject } from "@vue-flow/core";
@@ -135,7 +136,7 @@ const loadingTree = ref(false);
 const pickerBusy = computed(() => busy.value || loadingTree.value);
 const folderDraft = ref<string | null>(null);
 const folderInput = ref<InputInstance>();
-const draftFolderPath = crypto.randomUUID();
+const draftFolderPath = v4();
 const itemMenu = ref<DropdownInstance>();
 const menuAnchor = shallowRef({ getBoundingClientRect: () => new DOMRect() });
 const menuEntry = shallowRef<CanvasEntry>();

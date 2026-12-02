@@ -1,3 +1,4 @@
+import { v4 } from "uuid";
 import axios from "axios";
 import { watch } from "vue";
 import router from "@/router";
@@ -30,7 +31,7 @@ export default anonymousData;
 
 export function registerAnonymousData() {
   const workspace = useWorkspaceStore();
-  const sessionId = crypto.randomUUID();
+  const sessionId = v4();
   const sessionStartedAt = Date.now();
   let anonymousId = "";
   let collecting = false;
@@ -169,7 +170,7 @@ export function registerAnonymousData() {
       if (!enabled) return stop();
       anonymousId = privacySettings.value.anonymousId;
       if (!/^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i.test(anonymousId)) {
-        anonymousId = crypto.randomUUID();
+        anonymousId = v4();
         settings.value.privacy = { ...privacySettings.value, anonymousId };
       }
       collecting = true;

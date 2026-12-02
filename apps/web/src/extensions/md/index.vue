@@ -234,6 +234,7 @@
 </template>
 
 <script setup lang="ts">
+import { v4 } from "uuid";
 import { computed, nextTick, onBeforeUnmount, onDeactivated, onMounted, ref, shallowRef, watch } from "vue";
 import { ElButton, ElDropdown, ElDropdownItem, ElDropdownMenu, ElInput, ElMessage, ElMessageBox, ElPopover, ElTooltip, type InputInstance } from "element-plus";
 import { Editor, EditorContent } from "@tiptap/vue-3";
@@ -417,7 +418,7 @@ function queueImages(files: File[]) {
         const mimeSuffix: Record<string, string> = { "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp", "image/gif": "gif", "image/bmp": "bmp", "image/svg+xml": "svg", "image/avif": "avif", "image/x-icon": "ico", "image/vnd.microsoft.icon": "ico" };
         const suffix = mimeSuffix[file.type] ?? file.name.split(".").at(-1)?.toLowerCase();
         if (!suffix || !/^(png|jpe?g|webp|gif|bmp|svg|avif|ico)$/.test(suffix)) throw new Error("暂不支持这种图片格式");
-        const path = `assets/documentAttachments/${crypto.randomUUID()}.${suffix}`;
+        const path = `assets/documentAttachments/${v4()}.${suffix}`;
         await props.context.files.write(path, file, true, lifetime.signal);
         lifetime.signal.throwIfAborted();
         await nextTick();

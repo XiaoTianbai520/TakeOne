@@ -8,6 +8,7 @@ import postcssConfig from "../../postcss.config.ts";
 // 工作区、文档与画布等路由均为懒加载，首屏依赖扫描覆盖不到它们的第三方依赖；
 // 运行期才发现新依赖会触发二次预构建并整页刷新，这里显式列入并提前打包。
 const prebundleDeps = [
+  "@aws-crypto/sha256-browser",
   "@dagrejs/dagre",
   "@earendil-works/pi-agent-core",
   "@earendil-works/pi-ai",
@@ -50,6 +51,7 @@ const prebundleDeps = [
   "shiki/engine/javascript",
   "tdesign-vue-next",
   "tdesign-vue-next/es/locale/zh_CN",
+  "uuid",
   "vue-draggable-plus",
   "vue-router",
   "vue-stream-markdown",

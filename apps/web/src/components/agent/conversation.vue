@@ -159,6 +159,7 @@
 </template>
 
 <script setup lang="ts">
+import { v4 } from "uuid";
 import { computed, inject, nextTick, reactive, ref, shallowRef, watch, type ComponentPublicInstance } from "vue";
 import { defaultRangeExtractor, measureElement, observeElementRect, useVirtualizer } from "@tanstack/vue-virtual";
 import axios from "axios";
@@ -542,7 +543,7 @@ async function uploadAttachments(attachments: AgentAttachment[], directory: stri
     attachment.mimeType = getReadableFileMimeType(attachment.name, attachment.mimeType) ?? attachment.mimeType;
     const readableExtension = getReadableFileExtension(attachment.name, attachment.mimeType);
     const extension = readableExtension ? `.${readableExtension}` : attachment.name.match(/\.[a-zA-Z0-9]{1,10}$/)?.[0].toLowerCase() ?? "";
-    const path = `assets/chat/${crypto.randomUUID()}${extension}`;
+    const path = `assets/chat/${v4()}${extension}`;
     await files.write(path, attachment.file, true, signal);
     attachment.path = path;
     attachment.file = undefined;
@@ -599,8 +600,8 @@ async function sendMessage(source?: AgentMessage) {
   busy.value = true;
   compacting.value = false;
   instance.disable();
-  const reply = reactive<AgentMessage>({ id: crypto.randomUUID(), role: "assistant", content: "", parts: [], streaming: true });
-  const userMessage = reactive<AgentMessage>({ id: crypto.randomUUID(), role: "user", content: prompt, attachments, mentions });
+  const reply = reactive<AgentMessage>({ id: v4(), role: "assistant", content: "", parts: [], streaming: true });
+  const userMessage = reactive<AgentMessage>({ id: v4(), role: "user", content: prompt, attachments, mentions });
   let ownsStream = !remoteRunning.value;
   let forwarded = false;
   if (!source) {
