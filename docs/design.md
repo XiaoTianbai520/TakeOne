@@ -1,6 +1,6 @@
-# Toonflow 设计规范
+# TakeOne 设计规范
 
-> 版本：1.0 · 适用范围：Toonflow Web 全部新页面、弹窗与组件  
+> 版本：1.0 · 适用范围：TakeOne Web 全部新页面、弹窗与组件  
 > 使用规则：每次设计或制作新页面前，必须先阅读本文；新增样式优先复用本文 token，不得另起一套配色、圆角或阴影。本文与 `docs/design/` 中的设计稿共同作为验收基准。
 
 ## 1. 设计原则
@@ -25,6 +25,8 @@
 | `--tf-cta-text` 主操作文字 | `#101114` | `#FFFFFF` | 必须与主操作底色配套 |
 
 品牌标志可使用深蓝渐变：`linear-gradient(135deg, #2B3F6E, #16213C)`，标志图形使用 `#CFE0FF`。
+
+**品牌名一律写 `TakeOne`**；Logo 只能用 `packages/assets/logo.svg`（主标）、`packages/assets/logoBadge.svg`（36px 以内方形徽标，带深蓝底板）与 `apps/web/public/favicon.svg`，不得另画、改色或用 `filter: invert(1)` 反色。设计稿里所有出现品牌的位置——顶栏字标、登录页标题、页脚版权、评审页标题——都必须替换为 `TakeOne`，`Toonflow` / `TOONFLOW` 视为品牌回退。
 
 ### 2.2 背景与表面色
 

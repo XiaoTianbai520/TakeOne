@@ -2,6 +2,19 @@
 
 # 开发规范说明
 
+## 品牌与命名基准声明（优先级高于本文件其余章节）
+
+1. **品牌名唯一为 `TakeOne`**（2026-11 已正式更名，对应提交 `1054795 feat: 将项目品牌名称与 Logo 更新为 TakeOne`）。所有用户可见文案——页面 `<title>`、首页/工作台/引导页字标、Logo `alt`、Agent 名称、按钮与提示语、空状态、登录与页脚版权、导出文件、设计稿与评审页、文档标题——一律写 `TakeOne`。`Toonflow`、`TOONFLOW`、`Toonflow Studio`、`Toonflow Agent` 等旧品牌写法**不得**出现在任何新页面、新组件、新设计稿或新文档中。
+2. **Logo 资产唯一来源**（改品牌或做设计必须复用，禁止另画或改色）：
+   - `packages/assets/logo.svg`：矢量主标（场记板图形，深蓝渐变 `linear-gradient(135deg, #2B3F6E, #16213C)`，图形色 `#CFE0FF`）；
+   - `packages/assets/logoBadge.svg`：带底板的方形徽标，用于 `36px` 以内的品牌方块（如 `/hello` 引导页 `.brandMark`）；
+   - `packages/assets/logo.ico` 与 `packages/assets/logo.iconset/*`：安装包/桌面多尺寸位图；
+   - `apps/web/public/favicon.svg`、`apps/web/public/favicon.ico`：浏览器页签图标，由主标导出。
+   - 深色 Logo 靠底板区分，**不再使用** `filter: invert(1)` 反色，避免破坏品牌色。
+3. **文档命名**：`docs/newToonflowPrd.md` 的文件名属历史命名，正文中的产品名一律为 `TakeOne`；`docs/design.md` 标题为「TakeOne 设计规范」；新增文档禁止再以 `Toonflow` 命名。
+4. **以下标识符属于代码与基础设施命名，不是品牌，禁止因改品牌而重命名**：`@toonflow/*` workspace 包作用域、`toonflowCanvas` 画布 JSON 字段、`TOONFLOW_INTERNAL_TOKEN` 与内部请求头 `X-Toonflow-Internal-Token`、`TOONFLOW_DATA_DIR`、数据库名 `toonflow`、Java 包名 `com.toonflow.server`、仓库目录 `Toonflow-app`、`package.json` 的 `name` 字段。品牌与标识符的边界以本条为准。
+5. **交付前自检**：新增或改动任何页面/组件/文档后，对改动路径执行 `grep -rni "toonflow" <改动路径>`；除第 4 条列出的标识符外不得命中，命中即视为品牌回退，必须修正后才能交付。
+
 ## 架构与工程基准声明
 
 1. **三端协同架构**：
@@ -10,8 +23,8 @@
    - `apps/agentRuntime`：Bun + TypeScript + Express + Pi Agent SDK 智能体与多模态媒体沙箱运行时（仅监听本机回环 `127.0.0.1:3001`，源码内聚 11 大 Agent 工具包与 `.ts` 媒体供应商 `node:vm` 沙箱，承载 24 个内部接口）。
    - **唯一开发数据库约定**：所有开发、本地启动、接口联调与端到端验证**一律只使用远程服务器 PostgreSQL（`192.168.1.102:5432`，数据库 `toonflow`）**；**严禁 AI 启动、连接或依赖任何本机数据库**（包括 `127.0.0.1:54329`、`localhost:5432`、`data/localDevelopment/postgres`、`.tmp/localDevelopment` 中的本地 Postgres 可执行文件、以及 SQLite / H2 / 内嵌库），详细连接与隔离规范见下方「Java Server 开发规范 → 4.4」。
 2. **权威基准约束**：
-   - **产品需求唯一基准**：`docs/newToonflowPrd.md`（`C:\Users\c1338\Desktop\workplace\toonflow\Toonflow-app\docs\newToonflowPrd.md`，`v1.1.0`）——产品范围（6W 约束）、业务规则、数据库模型与架构边界严格遵循该文档；
-   - **契约基准**：`docs/apiContract.md`（`C:\Users\c1338\Desktop\workplace\toonflow\Toonflow-app\docs\apiContract.md`，`v1.1.0`）——全量 69 个 API 的路径、HTTP 方法、服务归属、请求/响应 Schema、流式协议（SSE / NDJSON / 前导 `\n` 保活 Chunked JSON）、SHA-256 `revision` 乐观锁与错误码严格遵循该接口契约；
+   - **产品需求唯一基准**：`docs/newToonflowPrd.md`（`C:\Users\c1338\Desktop\MyWorkplace\toonflow\Toonflow-app\docs\newToonflowPrd.md`，`v1.1.0`）——产品范围（6W 约束）、业务规则、数据库模型与架构边界严格遵循该文档；
+   - **契约基准**：`docs/apiContract.md`（`C:\Users\c1338\Desktop\MyWorkplace\toonflow\Toonflow-app\docs\apiContract.md`，`v1.1.0`）——全量 69 个 API 的路径、HTTP 方法、服务归属、请求/响应 Schema、流式协议（SSE / NDJSON / 前导 `\n` 保活 Chunked JSON）、SHA-256 `revision` 乐观锁与错误码严格遵循该接口契约；
    - 未经正式基准变更，不得擅自改变 API 契约、数据库表结构、业务规则、权限边界或事务行为，更不得恢复已明确排除的功能（如桌面壳 `desktop`、移动端 `mobile`/`ohos`、`mobileLink`、私有更新服务 `updateServer`、自有平台充值账本、`TF-Router`、`director3dNode`、`/api/singleAgent/*`、`/api/workspaces/files/reveal`、`MCP`、`A2A`、受控浏览器 `browser`、多国语言包 `i18n` 及外部 `.umd.js`/`.tool.js` 动态脚本体系）。
 3. **明确不开发桌面版（Desktop）**：本项目的唯一交付形态是「浏览器访问的 Web 工作台 + `apps/server` + `apps/agentRuntime`」，不存在桌面客户端，也不在本次范围内规划桌面客户端。
    - 禁止新建 `apps/desktop`，禁止引入任何桌面壳技术（Electrobun、Electron、Tauri、NW.js、CEF 内嵌浏览器等），禁止引入 NSIS / MSI / DMG / AppImage 等安装器打包链路与 `bspatch` 增量补丁自更新器。

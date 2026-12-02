@@ -1,8 +1,9 @@
-# Toonflow Next-Gen API 接口契约规范（API Contract Specification）
+# TakeOne Next-Gen API 接口契约规范（API Contract Specification）
 
 > **文档版本**：`v1.1.0`（`v1.0.0-baseline` + `DEC-10` 工作区服务端托管）
 > **最后更新**：`2026-12-01`
 > **状态**：已封板（Baseline Frozen，增量变更 `DEC-10` 已登记）
+> **品牌基准**：产品品牌名为 **TakeOne**；文档标题、示例文案中的品牌一律为 `TakeOne`，`@toonflow/*`、`TOONFLOW_INTERNAL_TOKEN`、`X-Toonflow-Internal-Token` 等属代码标识符，不随品牌更名。
 > **配套基准文档**：[`newToonflowPrd.md`](file:///C:/Users/c1338/.gemini/antigravity/brain/c2ec26a6-8aaa-4a4e-b09d-c3dbec88d75c/newToonflowPrd.md)（`v1.1.0`）
 
 | 版本号 | 日期 | 变更摘要 |
@@ -15,7 +16,7 @@
 
 > [!IMPORTANT]
 > **文档命名与权威性声明（Document Authority & Governance）**
-> 1. **文件命名说明**：遵循仓库 [`AGENTS.md`](file:///c:/Users/c1338/Desktop/workplace/toonflow/Toonflow-app/AGENTS.md) 第 7、8 条铁律（*“所有新建文件、文件夹名称必须统一使用小驼峰，禁止使用短横线命名、蛇形命名、帕斯卡命名或全大写格式”*），本文档物理文件名定为 `apiContract.md`（对应工程基准中的 `API_CONTRACT`）。
+> 1. **文件命名说明**：遵循仓库 [`AGENTS.md`](file:///c:/Users/c1338/Desktop/MyWorkplace/toonflow/Toonflow-app/AGENTS.md) 第 7、8 条铁律（*“所有新建文件、文件夹名称必须统一使用小驼峰，禁止使用短横线命名、蛇形命名、帕斯卡命名或全大写格式”*），本文档物理文件名定为 `apiContract.md`（对应工程基准中的 `API_CONTRACT`）。
 > 2. **双基准职责边界**：
 >    - [`newToonflowPrd.md`](file:///C:/Users/c1338/.gemini/antigravity/brain/c2ec26a6-8aaa-4a4e-b09d-c3dbec88d75c/newToonflowPrd.md) 负责定义**产品范围（6W 约束）、业务规则、领域模型与架构决策**；
 >    - [`apiContract.md`](file:///C:/Users/c1338/.gemini/antigravity/brain/c2ec26a6-8aaa-4a4e-b09d-c3dbec88d75c/apiContract.md)（本文档）负责定义**接口路径、HTTP 方法、服务归属、请求/响应 Schema、流式协议、错误码与跨服务调用约定**。
