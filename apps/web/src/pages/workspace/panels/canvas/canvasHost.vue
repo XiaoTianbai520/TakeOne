@@ -16,6 +16,14 @@
       :activateCanvas="activateCanvas"
       :resolveCanvasContext="resolveCanvasContext"
       :flushCanvases="flushSave" />
+    <saveConflictBanner
+      v-if="activeInstance?.saveConflict"
+      class="canvasConflict"
+      :label="`${canvasName(activeInstance.canvasId)}.json`"
+      :reloading="reloading"
+      reload-label="载入最新版本"
+      @reload="reloadConflict"
+      @dismiss="activeInstance?.dismissConflict()" />
   </div>
 </template>
 
@@ -30,6 +38,7 @@ import { useWorkspaceStore } from "@/stores/workspace";
 import { createCanvasMention, mentionNodeOutputs, queryMentionNodes, type MentionCanvasSource } from "@/components/agent/mentionSources";
 import type { NodeDocumentState } from "@/nodes/nodeCore/nodeDocument";
 import { copyCanvasFiles, readCanvasFiles, type DocumentNode, type DocumentNodeOptions } from "./canvasFiles";
+import saveConflictBanner from "@/components/saveConflictBanner.vue";
 
 const props = withDefaults(defineProps<{ active?: boolean; settingsVisible?: boolean }>(), { active: true, settingsVisible: false });
 const selectedTool = defineModel<"move" | "hand">("selectedTool", { default: "move" });
@@ -359,6 +368,14 @@ function cancelSave() {
   for (const panel of instances.values()) panel.cancelSave();
 }
 
+const reloading = ref(false);
+async function reloadConflict() {
+  if (!activeInstance.value) return;
+  reloading.value = true;
+  try { await activeInstance.value.reloadConflict(); }
+  finally { reloading.value = false; }
+}
+
 function mentionInstance(canvasId: string) {
   canvasId = canonicalCanvasPath(canvasId);
   return [...instances.values()].find(panel => panel.canvasId === canvasId);
@@ -408,6 +425,8 @@ defineExpose({ canvasId, canvasReady, canvasListReady, canvases, activateCanvas,
   addNodeAtPointer: () => activeInstance.value?.addNodeAtPointer(),
   mentionSource,
   get saveBusy() { return fileActionBusy || [...instances.values()].some(panel => panel.saveBusy); },
+  // 画布存在未解决的保存冲突时，工作区退出流程必须等待用户处理，不能当作“已保存”。
+  get hasSaveConflict() { return [...instances.values()].some(panel => panel.saveConflict); },
 });
 </script>
 
@@ -426,6 +445,17 @@ defineExpose({ canvasId, canvasReady, canvasListReady, canvases, activateCanvas,
       visibility: hidden;
       pointer-events: none;
     }
+  }
+
+  .canvasConflict {
+    position: absolute;
+    top: 8px;
+    left: 50%;
+    z-index: 6;
+    width: min(640px, calc(100% - 32px));
+    margin: 0;
+    transform: translateX(-50%);
+    box-shadow: var(--tf-shadow-float);
   }
 }
 </style>

@@ -1,10 +1,10 @@
 # TakeOne Next-Gen API 接口契约规范（API Contract Specification）
 
-> **文档版本**：`v1.1.0`（`v1.0.0-baseline` + `DEC-10` 工作区服务端托管）
-> **最后更新**：`2026-12-01`
-> **状态**：已封板（Baseline Frozen，增量变更 `DEC-10` 已登记）
-> **品牌基准**：产品品牌名为 **TakeOne**；文档标题、示例文案中的品牌一律为 `TakeOne`，`@toonflow/*`、`TOONFLOW_INTERNAL_TOKEN`、`X-Toonflow-Internal-Token` 等属代码标识符，不随品牌更名。
-> **配套基准文档**：[`newToonflowPrd.md`](file:///C:/Users/c1338/.gemini/antigravity/brain/c2ec26a6-8aaa-4a4e-b09d-c3dbec88d75c/newToonflowPrd.md)（`v1.1.0`）
+> **文档版本**：`v1.2.0`（对应活跃产品需求基准 `v1.1.0`，含 `DEC-01 ~ DEC-12` 多用户系统与项目三级 RBAC 契约）
+> **最后更新**：`2026-12-03`
+> **状态**：已封板（Baseline Frozen，增量变更 `DEC-12` 已登记）
+> **品牌基准**：产品品牌名为 **TakeOne**；文档标题、示例文案中的品牌一律为 `TakeOne`，`@toonflow/*`、`TOONFLOW_INTERNAL_TOKEN`、`X-Toonflow-Internal-Token` 等属历史代码标识符不随品牌更名，v1.1+ 新增内部请求头与 Cookie 统一采用新品牌命名（`takeOneSession`、`X-TakeOne-User-Id`）。
+> **配套基准文档**：[`takeOnePrd.md`](takeOnePrd.md)（`v1.1.0` 活跃基准；v1.0 归档基线见 [`takeOnePrdV1.0.md`](file:///c:/Users/c1338/Desktop/MyWorkplace/toonflow/Toonflow-app/docs/archive/takeOnePrdV1.0.md)）
 
 | 版本号 | 日期 | 变更摘要 |
 | :--- | :--- | :--- |
@@ -13,14 +13,15 @@
 | `v0.3.0` | `2026-10-28` | 落实 `DEC-01 ~ DEC-06`（清理 `/api/singleAgent/*`、保留第三方供应商余额接口、剥离废弃设置字段、收敛 `export` 仅支持 `skill`、锁定双后端配置同步与 `TOONFLOW_INTERNAL_TOKEN` 鉴权、移除 `reveal` 接口，接口总数锁定为 65 个） |
 | `v1.0.0-baseline` | `2026-10-28` | 完成最后一轮封板：落实 `DEC-07 ~ DEC-09`（`sys_personalization` 独立权威表、配置同步重试/启动对账/持续恢复/可观测性要求、`balanceEvents` 临时 `accountId` 404 有限次重刷重连机制），并基于现有源码完成全部 65 个接口 Schema 与流式协议核对 |
 | `v1.1.0` | `2026-12-01` | 落实 `DEC-10`：工作区唯一形态为服务端托管（`data/workspaces`），新增 `GET/POST /api/workspaces/projects` 与 `PATCH/DELETE /api/workspaces/projects/{id}`，`/api/workspaces/*` 的 `directory` 必须位于 `data/workspaces` 下，接口总数 65 → 69 |
+| `v1.2.0` | `2026-12-02` | 落实 `DEC-11`（对应 `takeOnePrd.md` `v1.1.0`）：引入用户认证与个人资料（`/api/auth/*` 7 个接口）、系统管理员后台（`/api/admin/*` 6 个接口）、项目多用户三级 RBAC 成员管理与转让（`/api/workspaces/projects/{id}/members*` 与 `transfer` 5 个接口）；既有 69 个接口全面纳入 `takeOneSession` HttpOnly Cookie 鉴权、用户级独立空间隔离与项目成员权限校验，新增内部可信用户头 `X-TakeOne-User-Id`，全量接口总数 `69 → 87` |
 
 > [!IMPORTANT]
 > **文档命名与权威性声明（Document Authority & Governance）**
-> 1. **文件命名说明**：遵循仓库 [`AGENTS.md`](file:///c:/Users/c1338/Desktop/MyWorkplace/toonflow/Toonflow-app/AGENTS.md) 第 7、8 条铁律（*“所有新建文件、文件夹名称必须统一使用小驼峰，禁止使用短横线命名、蛇形命名、帕斯卡命名或全大写格式”*），本文档物理文件名定为 `apiContract.md`（对应工程基准中的 `API_CONTRACT`）。
+> 1. **文件命名说明**：遵循仓库 [`AGENTS.md`](../AGENTS.md) 第 7、8 条铁律（*“所有新建文件、文件夹名称必须统一使用小驼峰，禁止使用短横线命名、蛇形命名、帕斯卡命名或全大写格式”*），本文档物理文件名定为 `apiContract.md`（对应工程基准中的 `API_CONTRACT`）。
 > 2. **双基准职责边界**：
->    - [`newToonflowPrd.md`](file:///C:/Users/c1338/.gemini/antigravity/brain/c2ec26a6-8aaa-4a4e-b09d-c3dbec88d75c/newToonflowPrd.md) 负责定义**产品范围（6W 约束）、业务规则、领域模型与架构决策**；
->    - [`apiContract.md`](file:///C:/Users/c1338/.gemini/antigravity/brain/c2ec26a6-8aaa-4a4e-b09d-c3dbec88d75c/apiContract.md)（本文档）负责定义**接口路径、HTTP 方法、服务归属、请求/响应 Schema、流式协议、错误码与跨服务调用约定**。
-> 3. **冲突解决机制**：两份文档共同构成项目正式工程基准。任何前后端开发、网关迁移（Spring Boot 3）或运行时重构（Bun AgentRuntime）不得单方面偏离契约；当实现或需求与任一基准发生冲突时，必须先在本文档第 4 节登记变更单，并同步修订 `newToonflowPrd.md` 与 `apiContract.md` 后方可合入代码。
+>    - [`takeOnePrd.md`](takeOnePrd.md)（`docs/takeOnePrd.md`，v1.0 基线见 `docs/archive/takeOnePrdV1.0.md`）负责定义**产品范围（6W 约束）、业务规则、领域模型与架构决策**；
+>    - [`apiContract.md`](apiContract.md)（本文档）负责定义**接口路径、HTTP 方法、服务归属、请求/响应 Schema、流式协议、错误码与跨服务调用约定**。
+> 3. **冲突解决机制**：两份文档共同构成项目正式工程基准。任何前后端开发、网关迁移（Spring Boot 3）或运行时重构（Bun AgentRuntime）不得单方面偏离契约；当实现或需求与任一基准发生冲突时，必须先在本文档第 4 节登记变更单，并同步修订 `docs/takeOnePrd.md` 与 `docs/apiContract.md` 后方可合入代码。
 
 ---
 
@@ -28,11 +29,11 @@
 
 ### 1.1 统一响应格式（`ApiResponse<T>`）
 
-除明确标记为**二进制文件流（Binary Stream）**、**SSE 流（`text/event-stream`）**或**NDJSON 流（`application/x-ndjson`）**的接口外，所有 REST 接口（无论由 Spring Boot 3 直接处理还是由 Bun `agentRuntime` 处理后返回）均必须返回如下 JSON 信封结构（对应源码 [`responseFormat.ts`](file:///c:/Users/c1338/Desktop/workplace/toonflow/Toonflow-app/apps/server/src/lib/responseFormat.ts)）：
+除明确标记为**二进制文件流（Binary Stream）**、**SSE 流（`text/event-stream`）**或**NDJSON 流（`application/x-ndjson`）**的接口外，所有 REST 接口（无论由 Spring Boot 3 直接处理还是由 Bun `agentRuntime` 处理后返回）均必须返回如下 JSON 信封结构（对应源码 [`responseFormat.ts`](file:///c:/Users/c1338/Desktop/MyWorkplace/toonflow/Toonflow-app/apps/agentRuntime/src/lib/responseFormat.ts)）：
 
 ```ts
 export interface ApiResponse<T = unknown> {
-  /** 业务状态码：200 表示成功；非 200 与 HTTP 状态码保持语义一致（如 400/403/404/409/413/415/424/500/502） */
+  /** 业务状态码：200 表示成功；非 200 与 HTTP 状态码保持语义一致（如 400/401/403/404/409/413/415/424/429/500/502） */
   code: number;
   /** 响应载荷：成功时为具体业务数据或 null；validateFields 参数校验失败（400）时为 ZodIssue[] 校验详情数组，业务显式报错时为附加错误对象或 null */
   data: T | null;
@@ -46,13 +47,15 @@ export interface ApiResponse<T = unknown> {
 | HTTP 状态码 | 响应 `code` | `data` 结构 | 触发场景与业务语义 |
 | :--- | :--- | :--- | :--- |
 | `200 OK` | `200` | `T \| null` | 请求正常完成（注：`POST /api/ai/media/generate` 若在响应头发出后发生异常，HTTP 状态码仍为 `200`，但 JSON 信封内 `code` 为 `400/403/404/409/500`，详见 1.3.3 节） |
-| `400 Bad Request` | `400` | `ZodIssue[] \| null` | 参数校验未通过（`validateFields` 校验失败时 `message` 为 `"参数错误"`，`data` 为 `ZodIssue[]`）或业务前置条件不满足 |
-| `403 Forbidden` | `403` | `{ code?: "EACCES" \| "EPERM" } \| null` | 路径越界（逃逸工作区或受保护目录）、非本机请求访问本机专属管理接口、系统权限不足、禁止删除工作区根目录 |
-| `404 Not Found` | `404` | `{ code?: "ENOENT" \| "ENOTDIR" } \| null` | 目标工作区、文件、目录、技能、供应商、会话条目或进程内临时 `accountId` 不存在 |
-| `409 Conflict` | `409` | `{ code?: "EEXIST" \| "ENOTEMPTY" \| "ESTALE" } \| null` | 1. `EEXIST`：`exclusive=true` 新建文件或重命名/移动/复制时目标已存在；<br>2. `ENOTEMPTY`：非递归删除非空目录；<br>3. `ESTALE`：**SHA-256 `revision` 乐观锁版本冲突**（目标文件或配置已被其他端修改或删除）；<br>4. 同一工作区存在运行中的主 Agent 会话或同名 `requestId` 的 FFmpeg 任务 |
+| `400 Bad Request` | `400` | `ZodIssue[] \| null` | 参数校验未通过（`validateFields` 校验失败时 `message` 为 `"参数错误"`，`data` 为 `ZodIssue[]`）或业务前置条件不满足（如试图删除唯一活跃管理员、确认用户名不匹配等） |
+| `401 Unauthorized` | `401` | `{ code?: "UNAUTHENTICATED" \| "USER_DISABLED" \| "INVALID_CREDENTIALS" } \| null` | 1. 未携带 `takeOneSession` Cookie、会话已过期或已被服务端吊销（`UNAUTHENTICATED`）；<br>2. 账号已被管理员禁用（`USER_DISABLED`，同时清除 Cookie）；<br>3. 登录密码错误或修改密码时原密码错误（`INVALID_CREDENTIALS`） |
+| `403 Forbidden` | `403` | `{ code?: "EACCES" \| "EPERM" \| "REGISTRATION_CLOSED" \| "FORBIDDEN_ROLE" } \| null` | 1. 公开注册已关闭时调用 `/api/auth/register`（`REGISTRATION_CLOSED`）；<br>2. 非系统管理员调用 `/api/admin/*` 或 `/api/ffmpeg/download`、`/api/ffmpeg/cancel`（`FORBIDDEN_ROLE`）；<br>3. 非项目成员访问目标项目 `directory` 或项目内角色权限不足（如 `editor` 修改项目名/管成员、`manager` 删除项目/修改其他 `manager`）；<br>4. 路径越界（逃逸工作区或受保护目录 `.toonflow` / 他人 `.agent/sessions/<otherUserId>`）、禁止删除工作区根目录 |
+| `404 Not Found` | `404` | `{ code?: "ENOENT" \| "ENOTDIR" } \| null` | 目标工作区、文件、目录、技能、供应商、用户、项目成员、会话条目或当前用户名下的临时 `accountId` 不存在 |
+| `409 Conflict` | `409` | `{ code?: "EEXIST" \| "ENOTEMPTY" \| "ESTALE" } \| null` | 1. `EEXIST`：注册/创建用户时用户名已被占用（大小写不敏感）、重复添加已存在的项目成员、`exclusive=true` 新建文件或重命名/移动/复制时目标已存在；<br>2. `ENOTEMPTY`：非递归删除非空目录；<br>3. `ESTALE`：**SHA-256 `revision` 乐观锁版本冲突**（目标文件或配置已被其他端修改或删除）；<br>4. 同一工作区下当前用户存在运行中的主 Agent 会话，或存在同名 `requestId` 的 FFmpeg 任务 |
 | `413 Payload Too Large` | `413` | `null` | 上传或读取的文件超过接口上限（如快照读取超过 `maxBytes`、技能文件超过 `20MB`、文件写入超过 `100MB`、图片导入超过 `20MB`） |
 | `415 Unsupported Media Type` | `415` | `null` | 快照模式读取了含空字节的二进制文件/非受支持文本编码，或导入的图片魔数（Magic Bytes）校验不合法 |
 | `424 Failed Dependency` | `424` | `{ code: "FFMPEG_REQUIRED" }` | `POST /api/ffmpeg/execute` 调用时本地 FFmpeg 或 FFprobe 二进制未安装/不可用（同时触发 `/api/ffmpeg/events` 广播 `{"type":"required"}`） |
+| `429 Too Many Requests` | `429` | `{ retryAfterSeconds?: number } \| null` | `POST /api/auth/login` 或 `POST /api/auth/register` 触发防暴力破解滑动窗口频率限制 |
 | `500 Internal Server Error` | `500` | `{ code?: string, partial?: boolean, target?: string } \| null` | 服务端内部异常、磁盘写入失败、上游模型调用异常或目录递归复制中断且回滚未完全清理（`ECOPYINCOMPLETE`） |
 | `502 Bad Gateway` | `502` | `null` | `POST /api/providers/models` 请求上游供应商 `/v1/models` 失败或上游返回非预期结构 |
 
@@ -187,6 +190,32 @@ sequenceDiagram
 
 ---
 
+### 1.8 用户会话认证、Cookie 协议与项目三级 RBAC 守卫规范（`DEC-11`）
+
+1. **全局登录门槛与公开端点白名单**：
+   - 全量 **87 个 API** 中，仅以下 **3 个接口**允许未登录公开调用：
+     - `GET /api/auth/bootstrap`
+     - `POST /api/auth/register`
+     - `POST /api/auth/login`
+   - 其余 **84 个接口**（涵盖 REST JSON、二进制文件/Range 媒体流、SSE 流、NDJSON 流与 Chunked JSON 流）一律强制校验 `takeOneSession` Cookie：
+     - 未携带 Cookie、数据库 `sys_user_session` 中无对应 `SHA-256(token)` 记录或 `expires_at <= now()`：返回 HTTP `401 Unauthorized`（`{"code":401,"data":{"code":"UNAUTHENTICATED"},"message":"未登录或登录已过期"}`）。`POST /api/auth/logout` 即使缺少 Cookie 也发送清除 Cookie 的响应头；
+     - 关联用户不存在或 `sys_user.status === "disabled"`：立即清除响应 Cookie 并返回 HTTP `401 Unauthorized`（`{"code":401,"data":{"code":"USER_DISABLED"},"message":"账号已被禁用，请联系管理员"}`）。
+2. **`takeOneSession` Cookie 传输与存储约定**：
+   - **Token 生成与持久化**：服务端生成 32 字节（256-bit）密码学安全随机值并编码为无填充 Base64URL 字符串作为客户端 Cookie 值；数据库 `sys_user_session.token_hash` 仅存储该字符串的 64 位小写十六进制 SHA-256 摘要，禁止明文落库。
+   - **`Set-Cookie` 响应头格式**：
+     - `takeOneSession=<token>; Path=/; Max-Age=<86400 | 2592000>; HttpOnly; SameSite=Lax`（当请求协议为 HTTPS 或 `X-Forwarded-Proto: https` 时自动附加 `; Secure`；登出或失效清除时设置 `Max-Age=0`）。
+     - 默认有效期 `86,400` 秒（24 小时）；`rememberMe = true` 时有效期 `2,592,000` 秒（30 天）。
+   - **全协议透明携带**：浏览器对 Axios 请求、画布 `<img/video/audio src="/api/...">` 媒体流、原生 `EventSource` SSE 与 `fetch` NDJSON 请求均自动携带同源 `takeOneSession` Cookie，**严禁在 URL Query 中拼接会话 Token**。
+3. **双层权限模型与无超管穿透原则**：
+   - **系统角色（`sys_user.role`）**：`"admin" | "user"`。`"admin"` 仅授权访问 `/api/admin/*`（6 个接口）及 `/api/ffmpeg/download`、`/api/ffmpeg/cancel`（2 个接口）；**`"admin"` 不具备越权访问他人个人配置/模型 Key 或未授权私有项目的后门权限**。
+   - **个人空间强隔离**：`/api/settings/*`、`/api/assets/*`、`/api/skills/*`、`/api/plugins/export`、`/api/providers/*`、`/api/ai/*` 一律从服务端鉴权上下文提取 `currentUser.id` 定位至该用户专属数据库记录与 `data/users/<userId>/` 目录，客户端无需且不得传入 `userId` 覆盖目标用户。
+   - **项目三级 RBAC（`workspace_project_member.role`）**：`"owner" | "manager" | "editor"`。所有携带工作区 `directory` 参数的接口（`/api/workspaces/*`、`/api/agent/*`、`/api/ffmpeg/execute`、`/api/ai/generate` 含 `references` 时、`/api/ai/media/generate`）均由 Spring Boot 3 网关统一执行：
+     1. `PathSandbox` 校验 `directory` 真实路径位于 `data/workspaces` 下的一级项目目录内；
+     2. 查询 `workspace_project` 与 `workspace_project_member` 校验当前 `currentUser.id` 具备该项目成员身份且满足操作最低角色要求（不满足一律返回 `403 Forbidden`）；
+     3. 普通工作区文件接口（`/api/workspaces/files/*`）除拒绝访问 `.toonflow` 外，还禁止跨用户访问 `.agent/sessions/<otherUserId>` 目录（返回 `403 Forbidden`）。
+
+---
+
 ## 2. Spring Boot 3 与 Bun Agent Runtime 接口边界及调用约定
 
 ### 2.1 架构拓扑与职责划分
@@ -194,59 +223,65 @@ sequenceDiagram
 ```mermaid
 flowchart LR
     Web["Vue 3 前端<br/>(apps/web)"]
-    Boot["Java 21 + Spring Boot 3<br/>(apps/server : 对外唯一网关)"]
-    PG[("PostgreSQL 16<br/>(系统设置/个性化/技能/供应商权威元数据)")]
-    Disk[("本地文件系统<br/>(workspaces / data/ 快照 / .agent/sessions)")]
+    Boot["Java 21 + Spring Boot 3<br/>(apps/server : 统一鉴权与对外唯一网关)"]
+    PG[("PostgreSQL 16<br/>(10 张核心表: 用户/会话/项目RBAC/按用户隔离配置与供应商)")]
+    Disk[("本地文件系统<br/>(data/users/<userId> 快照 / data/workspaces/<proj>)")]
     Bun["Bun + TypeScript<br/>(apps/agentRuntime : Loopback Sidecar)"]
 
-    Web -- "所有 /api/* 请求" --> Boot
+    Web -- "所有 /api/* 请求 (HttpOnly Cookie)" --> Boot
     Boot -- "CRUD / 事务 (唯一写入口)" --> PG
-    Boot -- "原子文件读写 / 快照同步 / FFmpeg" --> Disk
-    Boot -- "内部 HTTP 1.1 流式/RPC 转发<br/>(127.0.0.1:${AGENT_RUNTIME_PORT})" --> Bun
-    Bun -- "读取 data/ 快照 / 会话 JSONL / 媒体产物落盘" --> Disk
+    Boot -- "原子文件读写 / 按用户快照同步 / FFmpeg" --> Disk
+    Boot -- "内部 HTTP 1.1 流式/RPC 转发 + X-TakeOne-User-Id<br/>(127.0.0.1:${AGENT_RUNTIME_PORT})" --> Bun
+    Bun -- "按 userId 读取快照 / .agent/sessions/<userId> / 媒体落盘" --> Disk
 ```
 
 1. **对外唯一入口**：前端 `apps/web` 仅与 **Spring Boot 3 (`apps/server`)** 通信，所有对外路径保持 `/api/*` 不变。
-2. **Spring Boot 3 (`apps/server`) 独立承载的模块（共 41 个接口）**：
-   - 第 1 组：系统设置与个性化（5 个接口，系统设置落库 `sys_setting` / `ai_language_provider` / `ai_media_provider`，`memory` 与 `agents` 文本及其 `revision` 唯一权威落库 `sys_personalization`，不在 `sys_setting` 中重复存储，并在事务提交后原子同步 `data/` 派生文件快照）
-   - 第 2 组：工作区与文件操作（11 个接口，直接操作本地文件系统 + SHA-256 乐观锁；首发版本不保留 `POST /api/workspaces/files/reveal`）
-   - 第 3 组：全局资产与技能管理（17 个接口，操作 `data/assets`、`data/skills` 及 PostgreSQL `skill_meta`；`GET /api/plugins/export` 仅支持 `type=skill`）
-   - 第 4 组：语言模型探测与 FFmpeg 引擎（8 个接口，其中 `/api/ai/models` 读取已启用模型配置，FFmpeg 6 个接口直接管理本地二进制与子进程）
+2. **Spring Boot 3 (`apps/server`) 独立承载的模块（共 63 个接口）**：
+   - 第 1 组：个人系统设置与个性化（5 个接口，按 `userId` 隔离落库 `sys_setting` / `ai_language_provider` / `ai_media_provider` / `sys_personalization`，事务提交后原子同步至 `data/users/<userId>/`）
+   - 第 2 组：工作区、项目与多用户成员管理（20 个接口，含文件乐观锁读写、项目 CRUD 及三级 RBAC 成员增删改/转让/退出）
+   - 第 3 组：个人资产库与个人技能管理（17 个接口，按 `userId` 隔离操作 `data/users/<userId>/assets`、`data/users/<userId>/skills` 及 `skill_meta`，合并只读内置技能 `packages/skills/*`；`GET /api/plugins/export` 仅支持 `type=skill`）
+   - 第 4 组：语言模型探测与 FFmpeg 引擎（8 个接口，`/api/ai/models` 读取当前用户已启用模型，FFmpeg 下载与取消仅限系统 `admin` 操作）
+   - 第 7 组：账号认证与个人资料（7 个接口，`/api/auth/*`，负责初始化探测、注册、登录、登出、当前用户会话、昵称与密码修改）
+   - 第 8 组：系统管理员后台（6 个接口，`/api/admin/*`，仅限系统 `admin` 操作，负责注册开关、用户查询/创建/启停用/重置密码与强制级联删号）
 3. **Spring Boot 3 代理转发或协同 Bun `agentRuntime` 的模块（共 24 个接口）**：
-   - 第 5 组：主 Agent 会话与推理（10 个接口，由 Spring Boot 3 校验工作区路径后携带内部鉴权 Token 转发至 Bun `agentRuntime`；已移除过时的 `/api/singleAgent/*`）
-   - 第 6 组：多模态生成与媒体供应商沙箱（14 个接口，其中 `.ts` 源码 AST 校验、动态加载、调试运行、算力计价、第三方供应商余额查询与媒体生成由 Bun `agentRuntime` 执行，供应商权威元数据持久化至 PostgreSQL `ai_media_provider`）
+   - 第 5 组：主 Agent 会话与推理（10 个接口，由 Spring Boot 3 完成登录与项目成员鉴权后，携带 `X-Toonflow-Internal-Token` 与 `X-TakeOne-User-Id` 转发至 Bun `agentRuntime`，会话物理隔离于 `<workspace>/.agent/sessions/<userId>/`）
+   - 第 6 组：多模态生成与媒体供应商沙箱（14 个接口，按 `X-TakeOne-User-Id` 隔离加载该用户的 `.ts` 供应商源码与模型 API Key，供应商权威元数据按 `(user_id, provider_id)` 持久化至 PostgreSQL `ai_media_provider`）
 
 ### 2.2 跨进程内部通信与双后端配置同步规范（Spring Boot 3 ↔ Bun `agentRuntime`）
 
 1. **绑定地址与端口**：
    - Bun `agentRuntime` 仅监听本机回环地址 `127.0.0.1:${TOONFLOW_AGENT_RUNTIME_PORT}`（默认端口 `3001`，禁止绑定 `0.0.0.0` 暴露到公网）。
-2. **服务间内部鉴权与追踪请求头**：
+2. **服务间内部鉴权、用户上下文与追踪请求头**：
+   - **防伪造剥离**：Spring Boot 3 接收外部请求时，必须无条件剥离客户端传入的任何 `X-Toonflow-Internal-Token` 与 `X-TakeOne-*` 请求头，严防客户端伪造内部身份。
    - `X-Toonflow-Internal-Token`：Java (`apps/server`) 与 Bun (`apps/agentRuntime`) 之间的内部 HTTP 调用必须通过环境变量 `TOONFLOW_INTERNAL_TOKEN` 进行服务间鉴权；Bun 侧拒绝任何未携带或 Token 不匹配的请求，且**严禁将该 Token 暴露给前端**。
+   - `X-TakeOne-User-Id`：由 Spring Boot 3 鉴权通过后注入的当前登录用户主键 ID（正整数字符串，正则 `/^[1-9]\d*$/`）；Bun 侧校验缺失或格式非法时直接返回 `401 Unauthorized`，并通过 `AsyncLocalStorage` 绑定至当前请求全链路。
    - `X-Request-Id`：UUID v4，用于跨 Java 与 Bun 串联请求日志。
 3. **超时与流式转发配置**：
    - 普通 JSON 请求转发（如 `/api/agent/create`、`/api/providers/media/validate`）：连接超时 `5,000ms`，读取超时 `30,000ms`。
    - 长耗时与流式转发（`/api/agent`、`/api/ai/generate`、`/api/ai/media/generate`、`/api/ai/media/balanceEvents`、`/api/providers/debug/run`）：连接超时 `5,000ms`，响应头等待超时 `30,000ms`，流式读取空闲超时 **`120,000ms`（120 秒，由上游每 20 秒保活心跳刷新计时，不再设置 31 分钟硬性总时长上限；`/api/providers/debug/run` 的 30 分钟沙箱执行上限仍由 `agentRuntime` 自身强制执行）**，禁用响应体缓冲。
-4. **双后端权威数据源与 `data/` 原子快照同步机制（对应 `DEC-05`、`DEC-07`、`DEC-08`）**：
-   - **唯一权威源与唯一写入口**：PostgreSQL 16（含 `sys_setting`、`sys_personalization`、`ai_language_provider`、`ai_media_provider`、`skill_meta`、`workspace_project` 共 6 张核心表）是系统配置、个性化文档、供应商及相关元数据的**唯一权威数据源**；Spring Boot 3 是这些数据的**唯一写入口**。其中 `sys_personalization` 是 `memory` 和 `agents` 文本及其 `revision` 的唯一权威数据源，不在 `sys_setting` 中重复存储。
-   - **事务后原子文件同步**：当 Spring Boot 3 的数据库事务提交后，将 Bun `agentRuntime` 需要读取的派生文件快照——系统配置快照（`data/settings.json`）、媒体供应商源码（`data/providers/<fileName>`）、长期记忆与行为准则（`data/memories/memory.md`、`data/AGENTS.md`）同步写入共享 `data/` 目录，所有文件写入必须采用**临时文件 + 原子替换（Atomic Rename）**方式。
+4. **双后端权威数据源与 `data/users/<userId>/` 按用户原子快照同步机制（对应 `DEC-05`、`DEC-07`、`DEC-08`、`DEC-11`）**：
+   - **唯一权威源与唯一写入口**：PostgreSQL 16（含 `sys_user`、`sys_user_session`、`sys_system_config`、`workspace_project`、`workspace_project_member` 以及按 `user_id` 隔离的 `sys_setting`、`sys_personalization`、`ai_language_provider`、`ai_media_provider`、`skill_meta` 共 10 张核心表）是唯一权威数据源；Spring Boot 3 是唯一写入口。
+   - **事务后按用户原子文件同步**：当某用户的配置/供应商/个性化文档数据库事务提交后，Spring Boot 3 将该用户的派生快照——`data/users/<userId>/settings.json`、`data/users/<userId>/providers/<fileName>`、`data/users/<userId>/memories/memory.md`、`data/users/<userId>/AGENTS.md` 通过**同目录临时文件 + 原子替换（Atomic Rename）**同步落盘。
    - **同步失败重试、启动对账、持续恢复与状态可观测**：
-     1. **失败自动重试**：数据库事务提交后若派生快照写入失败，必须执行自动重试（具体重试次数与退避间隔属于工程实现参数，不在 PRD/契约中硬性锁死），**严禁静默忽略同步异常**；
-     2. **启动时全量对账（Startup Reconciliation）**：Spring Boot 3 启动阶段必须全量比对 PostgreSQL 权威记录（`revision` / `updated_at`）与 `data/` 目录下派生文件快照的实际 SHA-256 摘要，不一致或缺失时立即重写修复；
-     3. **持续恢复（Continuous Recovery）**：单次请求内重试仍未恢复的同步项必须纳入后台恢复队列持续补偿，直至磁盘快照与数据库权威状态一致；
-     4. **同步状态可观测（Observability）**：Spring Boot 3 必须在结构化日志与运行状态中记录同步失败、待恢复项与最近一次成功对账时间，确保同步异常可追踪、可诊断。
-   - **Bun 内存缓存版本检测与刷新**：Bun `agentRuntime` 不得长期使用过期配置；如存在内存缓存（如已编译的媒体供应商实例或配置缓存），必须基于文件 `mtime` 或 SHA-256 `revision` 进行明确的版本检测与自动刷新。MVP 阶段不引入额外的跨进程 RPC 同步机制。
+     1. **失败自动重试**：单用户快照写入失败必须自动重试，严禁静默忽略；
+     2. **启动时全量对账（Startup Reconciliation）**：Spring Boot 3 启动阶段遍历有效用户，比对 PostgreSQL 权威记录与 `data/users/<userId>/` 磁盘摘要，缺失或不一致时立即重写修复；
+     3. **持续恢复（Continuous Recovery）**：未恢复的用户快照纳入按 `userId` 去重的后台恢复队列持续补偿；
+     4. **同步状态可观测（Observability）**：记录结构化日志与运行状态指标。
+   - **Bun 多用户内存缓存版本检测与刷新**：Bun `agentRuntime` 按 `userId` 隔离维护配置与已编译媒体供应商缓存（配 LRU 容量上限），每次读取基于对应用户文件的 `mtime` 或 SHA-256 `revision` 自动检测刷新，严禁跨用户共享缓存或长期使用过期配置。
 
 ---
 
-## 3. 全量接口契约明细（共 69 个接口）
+## 3. 全量接口契约明细（共 87 个接口）
 
 ---
 
-### 3.1 第一组：系统设置与个性化（5 个接口，归属：Spring Boot 3）
+### 3.1 第一组：个人系统设置与个性化（5 个接口，归属：Spring Boot 3）
+
+> **鉴权与用户隔离规则（`DEC-11`）**：本组全部 5 个接口均须通过 `takeOneSession` 登录鉴权（未登录返回 `401`）；除 `GET /api/settings/systemPrompt` 返回系统内置常量模板外，其余读写操作一律从可信会话上下文提取 `currentUser.id`，严格隔离在当前用户名下（PostgreSQL `(user_id, *)` 复合主键 + 派生快照目录 `data/users/<userId>/`），不同用户的设置、模型 API Key 与记忆完全独立、互不可见。
 
 #### 3.1.1 `GET /api/settings/get`
 - **服务归属**：Spring Boot 3 (`apps/server`)
-- **用途**：读取全局系统设置完整快照（含语言模型供应商、媒体供应商启用及 API Key 配置、Agent 系统提示词、FFmpeg 模式等）。
+- **用途**：读取当前登录用户的系统设置完整快照（含个人配置的语言模型供应商、媒体供应商启用及 API Key 配置、Agent 系统提示词、FFmpeg 模式等）。
 - **请求参数**：无。
 - **响应结构（`200 OK`）**：
   ```json
@@ -255,21 +290,23 @@ flowchart LR
     "data": {
       "providers": [],
       "mediaProviders": {},
+      "helloCompleted": true,
       "agentSystemPrompt": "...",
       "ffmpegMode": "auto"
     },
     "message": "成功"
   }
   ```
-  - `data` 类型为 `Record<string, JSONValue>`；首次未保存时返回 `{}`。
+  - `data` 类型为 `Record<string, JSONValue>`；首次未保存时返回 `{}`。引导状态以 `GET /api/auth/me` 为准。
 
 #### 3.1.2 `PUT /api/settings/save`
 - **服务归属**：Spring Boot 3 (`apps/server`)
-- **用途**：完整覆盖保存全局系统设置至 PostgreSQL 并原子同步 `data/settings.json` 快照，在媒体供应商状态变更时同步刷新可用节点菜单配置。
+- **用途**：完整覆盖保存当前账号设置至 PostgreSQL 并原子同步 `data/users/<userId>/settings.json` 快照，在媒体供应商状态变更时同步刷新可用节点菜单配置。
 - **请求体（`application/json`）**：
   | 字段名 | 类型 | 必填 | 校验规则与说明 |
   | :--- | :--- | :--- | :--- |
   | `settings` | `Record<string, JSONValue>` | 是 | 顶层设置对象 |
+  | `settings.helloCompleted` | `boolean` | 否 | 首次置为 `true` 时须有启用且含可用模型的文本供应商。已完成或保存前已有可用模型的账号会保留完成状态，包括移除模型、遗漏字段或传入 `false` 时。 |
   | `settings.agentSystemPrompt` | `string` | 否 | 最大长度 `50000` 字符（超出返回 400 `"系统提示词不能超过 50000 字"`） |
   > **遗留字段忽略规则（已锁定 `DEC-03`）**：服务端不再校验或保存已排除功能的 `desktopUpdateSource`、`desktopUpdateCustomUrl` 和 `mcp` 专属字段；旧客户端若仍传入这些字段，服务端直接忽略剥离，不得持久化到 PostgreSQL 或 `data/settings.json`，也不得生效。
 - **响应结构（`200 OK`）**：
@@ -351,11 +388,16 @@ flowchart LR
 
 ---
 
-### 3.2 第二组：工作区与文件操作（15 个接口，归属：Spring Boot 3）
+### 3.2 第二组：工作区、项目与多用户成员管理（20 个接口，归属：Spring Boot 3）
+
+> **鉴权与项目三级 RBAC 守卫规则（`DEC-10` + `DEC-11`）**：
+> 1. 本组全部 20 个接口均须登录鉴权（未登录返回 `401`）。
+> 2. `3.2.1` 及 `3.2.4 ~ 3.2.11` 接收的 `directory` 参数必须落在 `data/workspaces` 下某个已登记项目中，且当前用户必须是该项目的成员（`owner` / `manager` / `editor`），否则一律返回 `403 Forbidden`（系统 `admin` 若非该项目成员同样返回 `403`）。
+> 3. 普通文件读写列表接口（`3.2.4 ~ 3.2.10`）自动隐藏并禁止访问 `.toonflow` 以及 `.agent/sessions/<otherUserId>`（防止跨成员读取或篡改他人私有 Agent 会话）。
 
 #### 3.2.1 `GET /api/workspaces/check`
 - **服务归属**：Spring Boot 3 (`apps/server`)
-- **用途**：校验指定工作区目录是否存在、可访问且为合法目录，并返回规范化后的真实绝对路径。
+- **用途**：校验指定工作区目录是否存在、当前登录用户是否具备该项目成员权限，更新当前成员在 `workspace_project_member.last_opened_at` 的最近打开时间（不修改项目自定义 `name`），并返回规范化后的真实绝对路径与当前用户在该项目中的角色。
 - **Query 参数**：
   | 参数名 | 类型 | 必填 | 校验规则与说明 |
   | :--- | :--- | :--- | :--- |
@@ -365,16 +407,18 @@ flowchart LR
   {
     "code": 200,
     "data": {
-      "directory": "C:\\Users\\...\\workspace"
+      "directory": "C:\\Users\\...\\workspace",
+      "projectId": 1,
+      "role": "owner"
     },
     "message": "成功"
   }
   ```
-- **错误处理**：`400` 参数错误；`403` 目录不在 `data/workspaces` 内（`DEC-10`）、无访问权限或路径指向受保护目录；`404` 工作目录不存在。
+- **错误处理**：`400` 参数错误；`401` 未登录；`403` 目录不在 `data/workspaces` 内（`DEC-10`）、当前用户非该项目成员或路径指向受保护目录；`404` 工作目录或项目不存在。
 
 #### 3.2.2 `GET /api/workspaces/list`
 - **服务归属**：Spring Boot 3 (`apps/server`)
-- **用途**：列出服务端托管工作区根目录（`data/workspaces`）下指定相对路径的子目录列表。
+- **用途**：在多用户隔离边界内列出服务端托管工作区目录列表：当 `path` 为 `""`（根目录）时，**仅返回当前登录用户具备成员身份（`owner` / `manager` / `editor`）的一级项目目录**（严禁暴露他人私有项目目录名）；当 `path` 指向某项目内部相对路径时，校验当前用户为该项目成员后返回其子目录列表（过滤 `.toonflow` 与 `.agent`）。
 - **Query 参数**：
   | 参数名 | 类型 | 必填 | 校验规则与说明 |
   | :--- | :--- | :--- | :--- |
@@ -541,55 +585,140 @@ flowchart LR
 
 #### 3.2.12 `GET /api/workspaces/projects`
 - **服务归属**：Spring Boot 3 (`apps/server`)
-- **用途**：列出服务端托管工作区（`data/workspaces`）下的一级项目目录，并合并 `workspace_project` 表中的项目元数据；扫描到的未登记目录会就地补登记（`name` 取目录名、`lastOpenedAt`/`createdAt` 取当前时间），保证返回项一定带 `id`，可被 3.2.14 改名与 3.2.15 删除。并发或另一实例重复登记时按 `directory` 唯一约束回读既有记录。
-- **请求参数**：无。
+- **用途**：列出当前登录用户具备成员身份（`owner` / `manager` / `editor`）的服务端项目列表（关联 `workspace_project` 与 `workspace_project_member`）。
+  > **多用户隔离说明（`DEC-11`）**：v1.0 存量未绑定目录仅在系统首个管理员注册时执行一次性自动认领；日常查询不再将磁盘未登记野生目录无条件补登记给任意普通用户，严格按 `workspace_project_member` 授权过滤。若某项目对应的磁盘目录已被外部移除，列表跳过或按异常标记，不越权暴露他人项目。
+- **Query 参数**：
+  | 参数名 | 类型 | 必填 | 校验规则与说明 |
+  | :--- | :--- | :--- | :--- |
+  | `scope` | `"all" \| "owned" \| "shared"` | 否 | 默认 `"all"`；`"owned"` 仅返回 `ownerUserId` 为当前用户 ID 的项目，`"shared"` 仅返回当前用户作为 `manager` 或 `editor` 参与且由他人拥有的项目 |
 - **响应结构（`200 OK`）**：
   ```ts
+  type ProjectMemberRole = "owner" | "manager" | "editor";
+
   interface WorkspaceProjectData {
-    /** 项目记录主键；未登记目录会在列表扫描时就地补登记，返回值必含 id */
+    /** 项目记录主键 */
     id: number;
-    /** 项目显示名，补登记时默认取目录名 */
+    /** 项目显示名 */
     name: string;
     /** 相对 data/workspaces 的项目路径，作为工作区标识 key */
     path: string;
     /** 规范化后的绝对路径，作为 /api/workspaces/* 的 directory 参数 */
     directory: string;
+    /** 当前登录用户在该项目中的角色 */
+    role: ProjectMemberRole;
+    /** 项目所有者用户 ID */
+    ownerUserId: number;
+    /** 项目所有者登录用户名 */
+    ownerUsername: string;
+    /** 项目所有者显示昵称 */
+    ownerNickname: string;
+    /** 项目当前总成员数（含 owner） */
+    memberCount: number;
+    /** 当前登录成员最近打开该项目的时间（取自 workspace_project_member.last_opened_at） */
     lastOpenedAt: string | null;
     createdAt: string | null;
   }
   ```
-  - `data` 为 `WorkspaceProjectData[]`，按 `lastOpenedAt` 倒序，`null` 排最后。
-- **错误处理**：`500` 服务端读取托管目录失败。
+  - `data` 为 `WorkspaceProjectData[]`，按当前用户的 `lastOpenedAt` 倒序（`null` 排后，再按 `createdAt` 倒序）。
+- **错误处理**：`400` `scope` 非法；`401` 未登录；`500` 服务端查询失败。
 
 #### 3.2.13 `POST /api/workspaces/projects`
 - **服务归属**：Spring Boot 3 (`apps/server`)
-- **用途**：在 `data/workspaces` 下创建项目目录并登记 `workspace_project` 记录；客户端不提供路径。
+- **用途**：在 `data/workspaces` 下创建新项目目录，并在同一数据库事务中写入 `workspace_project (owner_user_id = currentUser.id)` 与 `workspace_project_member (role = 'owner')`；客户端不提供路径。
 - **请求体（`application/json`）**：
   | 字段名 | 类型 | 必填 | 校验规则与说明 |
   | :--- | :--- | :--- | :--- |
   | `name` | `string` | 是 | `trim` 后 `1..56` 个字符；禁止 `/ \ : * ? " < > \|` 与控制字符；不得以 `.` 开头或以 `.`、空格结尾 |
-- **响应结构（`200 OK`）**：`data` 为单个 `WorkspaceProjectData`。
-- **行为约定**：目录名与 `name` 同名；同名已存在时自动追加 `-2`、`-3`… 直到唯一。
-- **错误处理**：`400` 名称为空、超长或含非法字符；`403` 目标路径越界；`500` 目录创建或入库失败。
+- **响应结构（`200 OK`）**：`data` 为单个 `WorkspaceProjectData`（其中 `role: "owner"`, `memberCount: 1`）。
+- **行为约定**：物理目录名基于 `name` 生成，磁盘同名目录已存在时自动追加 `-2`、`-3`… 直到唯一（避免不同用户创建同名项目时物理目录冲突）。
+- **错误处理**：`400` 名称为空、超长或含非法字符；`401` 未登录；`403` 目标路径越界；`500` 目录创建或入库失败。
 
 #### 3.2.14 `PATCH /api/workspaces/projects/{id}`
 - **服务归属**：Spring Boot 3 (`apps/server`)
-- **用途**：仅修改项目显示名，不重命名磁盘目录，因此不影响已有 `directory` 引用。
+- **用途**：修改项目显示名（不重命名磁盘目录，因此不影响已有 `directory` 引用）。**权限要求：当前用户必须为该项目的 `owner` 或 `manager`**。
 - **Path 参数**：`id`（`number`，`workspace_project.id`）。
 - **请求体（`application/json`）**：`{ "name": string }`，校验规则同 3.2.13。
-- **响应结构（`200 OK`）**：`data` 为单个 `WorkspaceProjectData`。
-- **错误处理**：`400` 名称非法；`404` 项目不存在（`data: { "code": "ENOENT" }`）。
+- **响应结构（`200 OK`）**：`data` 为更新后的单个 `WorkspaceProjectData`。
+- **错误处理**：`400` 名称非法；`401` 未登录；`403` 非项目成员或角色为 `editor`（`data: { "code": "FORBIDDEN_ROLE" }`）；`404` 项目不存在（`data: { "code": "ENOENT" }`）。
 
 #### 3.2.15 `DELETE /api/workspaces/projects/{id}`
 - **服务归属**：Spring Boot 3 (`apps/server`)
-- **用途**：删除项目——递归删除 `data/workspaces` 下对应的项目目录（含画布与素材，不跟随符号链接）并删除 `workspace_project` 记录；若磁盘目录已不存在，仍幂等清理数据库记录。
+- **用途**：永久删除项目——按锁序递归删除 `data/workspaces` 下对应的项目目录（含画布、素材与所有成员在该项目下的 `.agent/sessions` 记录，不跟随符号链接）并级联删除 `workspace_project` 与 `workspace_project_member` 记录；若磁盘目录已不存在，仍幂等清理数据库记录。**权限要求：严格仅限该项目唯一 `owner` 执行**。
 - **Path 参数**：`id`（`number`）。
 - **响应结构（`200 OK`）**：`data` 为 `null`。
-- **错误处理**：`404` 项目不存在（`data: { "code": "ENOENT" }`）；`403` 记录指向的目录落在 `data/workspaces` 之外、为符号链接或为受保护目录。
+- **错误处理**：`401` 未登录；`403` 调用者非该项目 `owner`（含 `manager`、`editor` 或非成员系统 `admin`）或目录越界/符号链接；`404` 项目不存在（`data: { "code": "ENOENT" }`）。
+
+#### 3.2.16 `GET /api/workspaces/projects/{id}/members`
+- **服务归属**：Spring Boot 3 (`apps/server`)
+- **用途**：查询指定项目的全部协作成员列表。**权限要求：项目成员（`owner` / `manager` / `editor`）**。
+- **Path 参数**：`id`（`number`，项目 ID）。
+- **响应结构（`200 OK`）**：
+  ```ts
+  interface ProjectMemberItem {
+    userId: number;
+    username: string;
+    nickname: string;
+    role: "owner" | "manager" | "editor";
+    joinedAt: string; // ISO 8601
+  }
+  type ListProjectMembersData = ProjectMemberItem[];
+  ```
+  - 排序规则：`owner` 置顶，其次 `manager`，最后 `editor`，同角色按 `joinedAt` 升序。
+- **错误处理**：`401` 未登录；`403` 当前用户非该项目成员；`404` 项目不存在。
+
+#### 3.2.17 `POST /api/workspaces/projects/{id}/members`
+- **服务归属**：Spring Boot 3 (`apps/server`)
+- **用途**：按精确用户名（大小写不敏感匹配）将已注册且处于 `active` 状态的用户添加为项目协作成员，立即生效。**权限要求：`owner`（可添加为 `"manager"` 或 `"editor"`）或 `manager`（仅可添加为 `"editor"`）**。
+- **Path 参数**：`id`（`number`，项目 ID）。
+- **请求体（`application/json`）**：
+  | 字段名 | 类型 | 必填 | 校验规则与说明 |
+  | :--- | :--- | :--- | :--- |
+  | `username` | `string` | 是 | 目标用户的登录用户名，`trim` 后长度 `3..32` |
+  | `role` | `"manager" \| "editor"` | 否 | 默认 `"editor"`；不可传 `"owner"`（转让所有者须走 `3.2.20`） |
+- **响应结构（`200 OK`）**：`data` 为新增后的 `ProjectMemberItem`，`message: "已添加项目成员"`。
+- **错误处理**：`400` 参数非法或尝试添加处于 `disabled` 状态的账号；`401` 未登录；`403` 调用者无成员管理权限或 `manager` 试图添加 `role="manager"`；`404` 项目或目标用户名不存在；`409` `{ code: "EEXIST" }` 该用户已是本项目成员。
+
+#### 3.2.18 `PATCH /api/workspaces/projects/{id}/members/{userId}`
+- **服务归属**：Spring Boot 3 (`apps/server`)
+- **用途**：调整项目内现有协作成员的角色（`"manager"` ↔ `"editor"`）。**权限要求：严格仅限该项目 `owner`**（不可修改 `owner` 自身角色）。
+- **Path 参数**：`id`（`number`，项目 ID），`userId`（`number`，目标成员用户 ID）。
+- **请求体（`application/json`）**：
+  | 字段名 | 类型 | 必填 | 校验规则与说明 |
+  | :--- | :--- | :--- | :--- |
+  | `role` | `"manager" \| "editor"` | 是 | 目标角色 |
+- **响应结构（`200 OK`）**：`data` 为更新后的 `ProjectMemberItem`，`message: "成员角色已更新"`。
+- **错误处理**：`400` 尝试修改 `owner` 自身角色或参数非法；`401` 未登录；`403` 调用者非该项目 `owner`；`404` 项目或该成员记录不存在。
+
+#### 3.2.19 `DELETE /api/workspaces/projects/{id}/members/{userId}`
+- **服务归属**：Spring Boot 3 (`apps/server`)
+- **用途**：移除指定项目成员，或非 `owner` 成员主动退出项目（传入自身 `userId`）。
+  - **权限规则**：
+    1. 当 `userId === currentUser.id`（**主动退出项目**）：`manager` 与 `editor` 允许退出；`owner` 禁止直接退出（返回 `400`，须先转让 `owner` 或直接删除项目）；
+    2. 当 `userId !== currentUser.id`（**移除他人**）：`owner` 可移除任意 `manager` 或 `editor`；`manager` 仅可移除 `editor`（试图移除 `owner` 或其他 `manager` 返回 `403`）；`editor` 禁止移除他人（返回 `403`）。
+  - 成员被移除或退出后，其曾在该项目 `.agent/sessions/<userId>/` 下产生的个人会话目录一并清理，项目共享画布、文档与 `assets/` 完整保留。
+- **Path 参数**：`id`（`number`，项目 ID），`userId`（`number`，目标成员用户 ID）。
+- **响应结构（`200 OK`）**：`data: null`，`message: "已移除项目成员"`（本人退出时为 `"已退出项目"`）。
+- **错误处理**：`400` `owner` 尝试直接退出项目；`401` 未登录；`403` 权限不足；`404` 项目或目标成员不存在。
+
+#### 3.2.20 `POST /api/workspaces/projects/{id}/transfer`
+- **服务归属**：Spring Boot 3 (`apps/server`)
+- **用途**：将项目唯一 `owner` 所有权原子转让给项目内的另一位现有成员；在同一数据库事务中更新 `workspace_project.owner_user_id = targetUserId`，将目标成员角色升为 `"owner"`，并将原 `owner` 角色降为 `"manager"`。**权限要求：严格仅限当前项目 `owner`**。
+- **Path 参数**：`id`（`number`，项目 ID）。
+- **请求体（`application/json`）**：
+  | 字段名 | 类型 | 必填 | 校验规则与说明 |
+  | :--- | :--- | :--- | :--- |
+  | `targetUserId` | `number` | 是 | 接收所有权的目标用户 ID（必须已是该项目成员、不等于当前 `owner` 且账号状态为 `active`） |
+- **响应结构（`200 OK`）**：`data` 为转让后的单个 `WorkspaceProjectData`（`ownerUserId` 为 `targetUserId`，调用者 `role` 为 `"manager"`）。下次查列表时，项目进入新所有者的 `owned` 和原所有者的 `shared`，`message: "项目所有权已转让"`。
+- **错误处理**：`400` `targetUserId` 为自身、非本项目现有成员或目标账号已禁用；`401` 未登录；`403` 调用者非当前项目 `owner`；`404` 项目不存在。
 
 ---
 
-### 3.3 第三组：全局资产与技能管理（17 个接口，归属：Spring Boot 3）
+### 3.3 第三组：个人资产库与技能管理（17 个接口，归属：Spring Boot 3）
+
+> **鉴权与用户隔离规则（`DEC-11`）**：
+> 1. 本组全部 17 个接口均须登录鉴权（未登录返回 `401`），所有读写操作严格绑定当前会话 `currentUser.id`。
+> 2. `/api/assets/*`（6 个接口）物理根目录由原单实例 `data/assets` 升级为用户私有资产目录 **`data/users/<userId>/assets`**，不同用户的跨项目个人素材完全物理隔离（项目内需要多人共享的资产统一存放在项目工作区 `assets/` 下）。
+> 3. `/api/skills/*` 与 `/api/plugins/export`（11 个接口）合并读取只读内置核心技能（`packages/skills/*`，如 `canvas`、`workflow`）与当前用户私有技能目录 **`data/users/<userId>/skills`**（同名时用户私有技能优先）；内置核心技能允许每位用户在各自的 `skill_meta (user_id, skill_name)` 中独立开关 `setEnabled`，但禁止对只读内置技能执行 `uninstall` 或修改内部源码文件（除非用户通过 `install` 覆盖安装到个人目录）。
 
 #### 3.3.1 `GET /api/assets/list`
 - **服务归属**：Spring Boot 3 (`apps/server`)
@@ -807,6 +936,11 @@ flowchart LR
 
 ### 3.4 第四组：语言模型与 FFmpeg 引擎（8 个接口，归属：Spring Boot 3）
 
+> **鉴权与角色边界规则（`DEC-11`）**：
+> 1. 本组全部 8 个接口均须登录鉴权（未登录返回 `401`）。
+> 2. `GET /api/ai/models` 读取**当前登录用户个人配置**中已启用的语言模型列表。
+> 3. FFmpeg 为服务器级共享二进制环境：`GET /api/ffmpeg/status`、`progress`、`events` 对全体登录用户开放；`POST /api/ffmpeg/execute` 开放给具备目标 `directory` 项目成员权限（`owner` / `manager` / `editor`）的用户；**`POST /api/ffmpeg/download` 与 `POST /api/ffmpeg/cancel` 严格仅限系统管理员（`sys_user.role === "admin"`）调用**，普通用户调用返回 `403 Forbidden`（`{ code: "FORBIDDEN_ROLE" }`）。
+
 #### 3.4.1 `POST /api/providers/models`
 - **服务归属**：Spring Boot 3 (`apps/server`)
 - **用途**：在设置面板配置语言模型供应商时，使用用户输入的 `apiUrl`、`protocol` 与 `apiKey` 请求上游供应商 `{apiUrl}/v1/models` 接口，拉取可用模型列表。
@@ -899,19 +1033,22 @@ flowchart LR
 
 #### 3.4.5 `POST /api/ffmpeg/download`
 - **服务归属**：Spring Boot 3 (`apps/server`)
-- **用途**：启动从指定镜像源下载 FFmpeg 与 FFprobe 二进制包。
+- **权限要求**：仅系统管理员（`role === "admin"`）。
+- **用途**：启动从指定镜像源下载服务器级 FFmpeg 与 FFprobe 二进制包。
 - **请求体（`application/json`）**：
   | 字段名 | 类型 | 必填 | 校验规则与说明 |
   | :--- | :--- | :--- | :--- |
   | `source` | `string` | 是 | 下载源 ID（`"github" \| "npmmirror" \| "unpkg"`），长度 `1..40` |
 - **响应结构（`200 OK`）**：`data` 为 `DownloadState`，`message: "已开始下载 FFmpeg"`。
-- **错误处理**：`400` 不支持的平台或无效下载源。
+- **错误处理**：`400` 不支持的平台或无效下载源；`401` 未登录；`403` `{ code: "FORBIDDEN_ROLE" }` 非系统管理员。
 
 #### 3.4.6 `POST /api/ffmpeg/cancel`
 - **服务归属**：Spring Boot 3 (`apps/server`)
+- **权限要求**：仅系统管理员（`role === "admin"`）。
 - **用途**：取消当前正在进行的 FFmpeg 二进制包下载任务。
 - **请求体**：无。
 - **响应结构（`200 OK`）**：`data` 为取消后的 `DownloadState`，`message: "已取消下载"`。
+- **错误处理**：`401` 未登录；`403` `{ code: "FORBIDDEN_ROLE" }` 非系统管理员。
 
 #### 3.4.7 `GET /api/ffmpeg/events`
 - **服务归属**：Spring Boot 3 (`apps/server`)
@@ -957,6 +1094,11 @@ flowchart LR
 ---
 
 ### 3.5 第五组：主 Agent 会话与推理（10 个接口，Spring Boot 3 代理至 Bun `agentRuntime`）
+
+> **鉴权、会话隔离与个人算力规则（`DEC-11`）**：
+> 1. 本组全部 10 个接口均须登录鉴权（未登录返回 `401`），且请求参数/请求体中的 `directory` 经 Spring Boot 3 网关校验必须归属当前用户具备成员身份（`owner` / `manager` / `editor`）的项目（否则返回 `403 Forbidden`）。
+> 2. Spring Boot 3 网关剥离外部伪造头后注入 `X-Toonflow-Internal-Token` 与 `X-TakeOne-User-Id` 转发至 Bun `agentRuntime`。
+> 3. **项目内按用户隔离会话**：Bun `agentRuntime` 将每个成员的主 Agent 会话物理隔离存储于 `<workspace>/.agent/sessions/<userId>/*.jsonl`，活跃会话互斥锁、挂起的 `askUser (callId)` 与 `canvasCall (callId)` 均按 `(userId, directory)` 维度隔离——同一项目下不同协作成员可各自独立并行运行 Agent 对话，互不阻塞、互不可见；Agent 调用的语言模型、媒体模型、长期记忆（`memory.md`）、`AGENTS.md`、个人素材与自定义技能一律读取当前发送者 `data/users/<userId>/` 下的个人配置与算力，而 Agent 在工作区内生成的 `.md` 剧本、画布节点与 `assets/` 产物在项目内全员共享。
 
 #### 3.5.1 `POST /api/agent`
 - **服务归属**：Spring Boot 3 网关流式代理 → Bun `agentRuntime`
@@ -1149,6 +1291,10 @@ flowchart LR
 
 ### 3.6 第六组：多模态生成与媒体供应商沙箱（14 个接口，Spring Boot 3 协同 Bun `agentRuntime`）
 
+> **鉴权与独立算力隔离规则（`DEC-11`）**：
+> 1. 本组全部 14 个接口均须登录鉴权（未登录返回 `401`），Spring Boot 3 注入 `X-TakeOne-User-Id` 协同或转发至 Bun `agentRuntime`。
+> 2. 媒体供应商（`.ts` 源码与 API Key 配置）按 `(user_id, provider_id)` 及 `data/users/<userId>/providers/*.ts` 完全按用户隔离；当请求包含工作区 `directory` 参数时（`POST /api/ai/generate` 携带 `references`、`POST /api/ai/media/generate`、以及 `POST /api/ai/media/price` 传入 `directory` 时），网关先校验当前用户为该项目成员（非成员返回 `403`），实际执行生成与计价时 **100% 调用当前登录用户本人账号下配置的供应商与 API Key**。
+
 #### 3.6.1 `POST /api/ai/generate`
 - **服务归属**：Spring Boot 3 网关流式代理 → Bun `agentRuntime`
 - **用途**：供画布文本生成节点、小说转剧本节点、分镜提取节点等调用的通用流式大语言模型推理接口（支持将工作区内的图片、视频封面帧、文本文件作为多模态 `references` 注入上下文）。
@@ -1222,12 +1368,12 @@ flowchart LR
 
 #### 3.6.5 `POST /api/ai/media/balance`
 - **服务归属**：Spring Boot 3 → Bun `agentRuntime`
-- **用途**：调用第三方媒体供应商 `.ts` 脚本中可选的 `getBalance()` 钩子查询该第三方平台自身的账户余额（超时时间 `20,000ms`；**仅用于查询第三方媒体供应商自身余额，不涉及任何 Toonflow 自有平台的充值、扣费、套餐或余额账本**）。
+- **用途**：调用当前用户配置的第三方媒体供应商 `.ts` 脚本中可选的 `getBalance()` 钩子查询该第三方平台自身的账户余额（超时时间 `20,000ms`；**仅用于查询第三方媒体供应商自身余额，不涉及任何自有平台的充值、扣费、套餐或余额账本**）。
 - **请求体（`application/json`）**：
   | 字段名 | 类型 | 必填 | 校验规则与说明 |
   | :--- | :--- | :--- | :--- |
   | `providerId` | `string` | 是 | 媒体供应商 ID，正则 `/^[a-z][a-zA-Z0-9]{0,95}$/` |
-  | `apiKey` | `string` | 否 | 临时传入用于校验/测试的 API Key，最大长度 `16384`；省略时使用当前设置中已保存的该供应商配置 |
+  | `apiKey` | `string` | 否 | 临时传入用于校验/测试的 API Key，最大长度 `16384`；省略时使用当前用户设置中已保存的该供应商配置 |
 - **响应结构（`200 OK`）**：
   ```ts
   interface ProviderBalance {
@@ -1238,7 +1384,7 @@ flowchart LR
     totalRecharge?: number;     // 累计充值（可选）
   }
   interface BalanceSnapshot {
-    /** 基于进程内临时密钥与供应商配置经 HMAC-SHA256 派生的 64 位十六进制会话账户摘要 ID */
+    /** 基于进程内临时密钥、当前 userId 与供应商配置经 HMAC-SHA256 派生的 64 位十六进制会话账户摘要 ID */
     accountId: string;
     /** 供应商未实现 getBalance 时为 null */
     balance: ProviderBalance | null;
@@ -1247,11 +1393,11 @@ flowchart LR
   }
   type MediaBalanceResponse = ApiResponse<BalanceSnapshot>;
   ```
-- **错误处理**：`400` 参数错误；`404` 媒体供应商不存在；`500` 上游余额查询失败。
+- **错误处理**：`400` 参数错误；`401` 未登录；`404` 媒体供应商不存在；`500` 上游余额查询失败。
 
 #### 3.6.6 `GET /api/ai/media/balanceEvents`
 - **服务归属**：Spring Boot 3 网关流式代理 → Bun `agentRuntime`
-- **用途**：订阅第三方媒体供应商账户余额变动 SSE 事件流。当该供应商完成一次媒体生成任务后，运行时自动异步调用其 `getBalance()` 钩子并将最新 `BalanceSnapshot` 推送给所有已订阅的客户端连接。
+- **用途**：订阅当前用户所属第三方媒体供应商账户余额变动 SSE 事件流。当该用户的供应商完成一次媒体生成任务后，运行时自动异步调用其 `getBalance()` 钩子并将最新 `BalanceSnapshot` 推送给该用户的已订阅连接。
 - **Query 参数**：
   | 参数名 | 类型 | 必填 | 校验规则与说明 |
   | :--- | :--- | :--- | :--- |
@@ -1262,10 +1408,10 @@ flowchart LR
   - **保活帧（每 20s）**：`": keepalive\n\n"`
   - **余额更新推送帧**：当媒体生成结束触发后台刷新成功后推送：
     `data: {"accountId":"...","balance":{"balance":98.5,"unit":"USD"},"revision":2}\n\n`
-- **错误处理与临时 `accountId` 失效重连机制（已锁定 `DEC-09`）**：
-  - 保留基于 Bun 进程状态的临时 `accountId`，不引入持久化账户或确定性密钥机制；
-  - 若请求的任一 `accountId` 在当前 Bun `agentRuntime` 进程内存中不存在（如尚未调用过 `/api/ai/media/balance` 或 Bun 进程已重启），在建立 SSE 流之前直接返回 **HTTP `404 Not Found`**（`{"code":404,"data":null,"message":"余额账户已失效，请刷新余额"}`）；
-  - 前端收到账户失效的 `404` 响应时，重新调用 `POST /api/ai/media/balance` 获取新的 `accountId`，再重新连接 `/api/ai/media/balanceEvents` 事件流，并限制自动重试次数以避免无限重连循环。
+- **错误处理与临时 `accountId` 失效/归属校验机制（已锁定 `DEC-09` + `DEC-11`）**：
+  - 保留基于 Bun 进程状态的临时 `accountId`，且每个内存 `accountId` 条目绑定创建时的 `ownerUserId`；
+  - 若请求的任一 `accountId` 在当前 Bun `agentRuntime` 进程内存中不存在，**或其绑定的 `ownerUserId` 与当前请求头 `X-TakeOne-User-Id` 不一致（防跨用户猜解订阅）**，在建立 SSE 流之前统一返回 **HTTP `404 Not Found`**（`{"code":404,"data":null,"message":"余额账户已失效，请刷新余额"}`）；
+  - 前端收到账户失效的 `404` 响应时，重新调用 `POST /api/ai/media/balance` 获取新的 `accountId` 后重连事件流，并限制自动重试次数以避免无限重连循环。
 
 #### 3.6.7 `GET /api/providers/media/list`
 - **服务归属**：Spring Boot 3 协同 Bun `agentRuntime`
@@ -1393,6 +1539,226 @@ flowchart LR
 
 ---
 
+### 3.7 第七组：账号认证与个人资料（7 个接口，归属：Spring Boot 3）
+
+**统一密码规则**：注册、本人改密、管理员创建和管理员重置使用相同的 `8..72` 个 Unicode 码点边界。补充平面字符计作一个码点，组合字符按各码点计数；拒绝孤立 UTF-16 代理项，不裁剪、不规范化或按 UTF-8 字节数截断。新密码以 UTF-8 输入 Argon2id v19，使用 19,456 KiB 内存、2 次迭代、1 个并行通道、16 字节随机盐及 32 字节摘要，保存为 `$argon2id$v=19$m=19456,t=2,p=1$<salt>$<digest>`（无填充 Base64）。临时 `pbkdf2-sha256` 散列只用于验证；成功登录在账号锁内升级，不能覆盖并发生成的新散列；等待期间若密码已重置或账号被禁用，原登录凭据不得继续签发会话。
+
+#### 3.7.1 `GET /api/auth/bootstrap`
+- **服务归属**：Spring Boot 3 (`apps/server`)
+- **权限要求**：公开（免登录）。
+- **用途**：供 `/login` 页面初始化时查询全站是否已有注册用户，以及当前是否开启公开自主注册（当 `hasUsers === false` 时，即使配置开关关闭也强制返回 `allowRegistration: true`，确保首个系统管理员账号可顺利初始化）。
+- **请求参数**：无。
+- **响应结构（`200 OK`）**：
+  ```ts
+  interface AuthBootstrapData {
+    /** 系统当前是否已存在至少 1 名用户；为 false 时提示注册首个账号将成为系统管理员 */
+    hasUsers: boolean;
+    /** 当前是否允许通过 /api/auth/register 公开注册新账号 */
+    allowRegistration: boolean;
+  }
+  ```
+
+#### 3.7.2 `POST /api/auth/register`
+- **服务归属**：Spring Boot 3 (`apps/server`)
+- **权限要求**：公开（受 `allowRegistration` 开关与防爆破限流器控制）。
+- **用途**：使用唯一用户名与密码注册新账号，自动创建服务端登录会话并通过 `Set-Cookie` 种下 `takeOneSession` HttpOnly Cookie。
+  - **首个管理员与 v1.0 存量自动接管规则**：当在排他锁下检测到 `sys_user` 表为空时，本次注册的账号自动赋予 `role: "admin"`（不受公开注册开关限制），并在同一数据库事务及后续磁盘迁移中自动认领所有 v1.0 存量无主项目（设为 `owner`）与存量全局配置/供应商/记忆/素材/技能至该管理员名下；此后注册的账号默认赋予 `role: "user"`。
+- **请求体（`application/json`）**：
+  | 字段名 | 类型 | 必填 | 校验规则与说明 |
+  | :--- | :--- | :--- | :--- |
+  | `username` | `string` | 是 | `trim` 后长度 `3..32`，正则 `/^[a-zA-Z0-9_-]{3,32}$/`，服务端按 `LOWER(username)` 判重 |
+  | `nickname` | `string` | 否 | 显示昵称，`trim` 后长度 `1..32`；省略或为空时默认等于 `username` |
+  | `password` | `string` | 是 | 初始密码，按 3.7 节统一密码规则校验及存储 |
+  | `rememberMe` | `boolean` | 否 | 默认 `false`（会话 24 小时）；`true` 时会话有效期 30 天 |
+- **响应头**：`Set-Cookie: takeOneSession=<token>; Path=/; Max-Age=<86400|2592000>; HttpOnly; SameSite=Lax[; Secure]`
+- **响应结构（`200 OK`）**：
+  ```ts
+  interface AuthUserProfile {
+    id: number;
+    username: string;
+    nickname: string;
+    role: "admin" | "user";
+    status: "active";
+    createdAt: string;   // ISO 8601
+    lastLoginAt: string | null;
+    /** 当前账号是否已完成引导或具备可用文本模型 */
+    helloCompleted: boolean;
+  }
+  ```
+  - `data` 为 `AuthUserProfile`，`message: "注册成功"`。
+- **错误处理**：`400` 用户名格式非法或密码不符合 3.7 节统一密码规则；`403` `{ code: "REGISTRATION_CLOSED" }` 管理员已关闭公开注册；`409` `{ code: "EEXIST" }` 用户名已被占用；`429` 请求过于频繁。
+
+#### 3.7.3 `POST /api/auth/login`
+- **服务归属**：Spring Boot 3 (`apps/server`)
+- **权限要求**：公开（受客户端 IP + 目标用户名双维度滑动窗口限流保护）。
+- **用途**：校验用户名与密码，成功后更新 `last_login_at`、创建 `sys_user_session` 记录并下发 `takeOneSession` HttpOnly Cookie。
+- **请求体（`application/json`）**：
+  | 字段名 | 类型 | 必填 | 校验规则与说明 |
+  | :--- | :--- | :--- | :--- |
+  | `username` | `string` | 是 | 登录用户名（大小写不敏感匹配），`trim` 后长度 `1..64` |
+  | `password` | `string` | 是 | 明文密码，长度 `1..128` 个 Unicode 码点，不裁剪 |
+  | `rememberMe` | `boolean` | 否 | 默认 `false`（24 小时）；`true` 时延长至 30 天 |
+- **响应头**：`Set-Cookie: takeOneSession=<token>; Path=/; Max-Age=<86400|2592000>; HttpOnly; SameSite=Lax[; Secure]`
+- **响应结构（`200 OK`）**：`data` 为 `AuthUserProfile`，`message: "登录成功"`。
+- **错误处理**：
+  - `400`：登录字段格式或长度不合规；
+  - `401` `{ code: "INVALID_CREDENTIALS" }`：用户名不存在或密码错误，**`message` 固定统一为 `"用户名或密码不正确"`**（禁止区分账号不存在与密码错误）；
+  - `401` `{ code: "USER_DISABLED" }`：密码正确但账号已被管理员禁用（`message: "账号已被禁用，请联系管理员"`）；
+  - `429` `{ retryAfterSeconds }`：连续失败次数超限触发冷却。
+
+#### 3.7.4 `POST /api/auth/logout`
+- **服务归属**：Spring Boot 3 (`apps/server`)
+- **权限要求**：已登录。有效会话精确删除当前 `token_hash` 记录，其他会话保持有效。缺失、过期或已吊销会话返回 `401`。
+- **请求体**：无。
+- **响应头**：`Set-Cookie: takeOneSession=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax[; Secure]`
+- **响应结构（`200 OK`）**：`data: null`，`message: "已退出登录"`。
+- **错误处理**：缺失、过期、已吊销或无效 Cookie 返回 `401`，`data: { code: "UNAUTHENTICATED" }`，`message: "未登录或登录已过期"`；关联账号已被禁用时按 1.2 返回 `USER_DISABLED`。错误响应同样下发上述清除 Cookie 的响应头。
+
+#### 3.7.5 `GET /api/auth/me`
+- **服务归属**：Spring Boot 3 (`apps/server`)
+- **权限要求**：已登录。
+- **用途**：前端应用启动或路由守卫校验当前登录态，返回当前用户信息与个人模型初始化状态。
+- **请求参数**：无。
+- **响应结构（`200 OK`）**：`data` 为 3.7.2 的 `AuthUserProfile`。`helloCompleted` 表示当前账号已完成 `/hello` 或具备可用文本模型。该状态按账号保留，移除最后一个可用模型后仍为 `true`；首次未完成且无可用模型时为 `false`。
+- **错误处理**：`401` 未登录、会话已过期或账号已被禁用。
+
+#### 3.7.6 `PATCH /api/auth/profile`
+- **服务归属**：Spring Boot 3 (`apps/server`)
+- **权限要求**：已登录。
+- **用途**：修改当前登录用户的个人展示资料（昵称）。
+- **请求体（`application/json`）**：
+  | 字段名 | 类型 | 必填 | 校验规则与说明 |
+  | :--- | :--- | :--- | :--- |
+  | `nickname` | `string` | 是 | `trim` 后长度 `1..32` |
+- **响应结构（`200 OK`）**：`data` 为更新后的 `AuthUserProfile`，`message: "个人资料已更新"`。
+- **错误处理**：`400` 昵称为空或超长；`401` 未登录。
+
+#### 3.7.7 `PUT /api/auth/password`
+- **服务归属**：Spring Boot 3 (`apps/server`)
+- **权限要求**：已登录。
+- **用途**：校验原密码后修改当前用户密码，并**自动吊销该用户除当前请求 Cookie 会话以外的其他全部历史活跃会话**。
+- **请求体（`application/json`）**：
+  | 字段名 | 类型 | 必填 | 校验规则与说明 |
+  | :--- | :--- | :--- | :--- |
+  | `oldPassword` | `string` | 是 | 当前密码，长度 `1..128` 个 Unicode 码点，不裁剪 |
+  | `newPassword` | `string` | 是 | 新密码，按 3.7 节统一密码规则校验及存储（不得与 `oldPassword` 相同） |
+- **响应结构（`200 OK`）**：`data: null`，`message: "密码已修改"`。
+- **错误处理**：`400` 新密码长度不合规或与原密码相同；`401` `{ code: "INVALID_CREDENTIALS" }` 原密码不正确（`message: "原密码不正确"`）。
+
+---
+
+### 3.8 第八组：系统管理员后台（6 个接口，归属：Spring Boot 3）
+
+> **权限与隐私红线（`DEC-11`）**：本组全部 6 个接口严格仅限 `currentUser.role === "admin"` 调用（普通用户返回 `403 Forbidden` `{ code: "FORBIDDEN_ROLE" }`）。接口返回中**严禁包含任何用户的 `password_hash`、个人模型 API Key、个人记忆或私有项目详情**。
+
+#### 3.8.1 `GET /api/admin/settings`
+- **服务归属**：Spring Boot 3 (`apps/server`)
+- **权限要求**：仅系统管理员（`admin`）。
+- **用途**：读取全站系统级治理配置（来自 `sys_system_config` 表）。
+- **请求参数**：无。
+- **响应结构（`200 OK`）**：
+  ```ts
+  interface SystemAdminSettings {
+    allowRegistration: boolean;
+  }
+  ```
+
+#### 3.8.2 `PUT /api/admin/settings`
+- **服务归属**：Spring Boot 3 (`apps/server`)
+- **权限要求**：仅系统管理员（`admin`）。
+- **用途**：更新全站系统级治理配置（如开启/关闭公开自主注册）。
+- **请求体（`application/json`）**：
+  | 字段名 | 类型 | 必填 | 校验规则与说明 |
+  | :--- | :--- | :--- | :--- |
+  | `allowRegistration` | `boolean` | 是 | 是否允许未登录用户在 `/login` 公开注册新账号 |
+- **响应结构（`200 OK`）**：`data` 为更新后的 `SystemAdminSettings`，`message: "系统设置已保存"`。
+
+#### 3.8.3 `GET /api/admin/users`
+- **服务归属**：Spring Boot 3 (`apps/server`)
+- **权限要求**：仅系统管理员（`admin`）。
+- **用途**：分页与按关键词检索全站用户账号列表及统计计数（供后台用户管理表格展示，以及删除账号前展示其名下拥有的项目数量提示）。
+- **Query 参数**：
+  | 参数名 | 类型 | 必填 | 校验规则与说明 |
+  | :--- | :--- | :--- | :--- |
+  | `query` | `string` | 否 | 按 `username` 或 `nickname` 模糊匹配，最大长度 `64` |
+  | `status` | `"active" \| "disabled"` | 否 | 按账号状态过滤 |
+  | `role` | `"admin" \| "user"` | 否 | 按系统角色过滤 |
+  | `page` | `number` | 否 | 页码，正整数 `>= 1`，默认 `1` |
+  | `pageSize` | `number` | 否 | 每页条数，整数 `1..100`，默认 `20` |
+- **响应结构（`200 OK`）**：
+  ```ts
+  interface AdminUserListItem {
+    id: number;
+    username: string;
+    nickname: string;
+    role: "admin" | "user";
+    status: "active" | "disabled";
+    /** 该用户作为 owner 拥有的项目数量（不含仅受邀参与的协作项目） */
+    ownedProjectCount: number;
+    /** 该用户作为 manager / editor 参与的他人项目数量 */
+    joinedProjectCount: number;
+    lastLoginAt: string | null;
+    createdAt: string;
+  }
+  interface AdminUserListData {
+    total: number;
+    page: number;
+    pageSize: number;
+    items: AdminUserListItem[];
+  }
+  ```
+
+#### 3.8.4 `POST /api/admin/users`
+- **服务归属**：Spring Boot 3 (`apps/server`)
+- **权限要求**：仅系统管理员（`admin`）。
+- **用途**：管理员在后台直接创建新用户账号（不受 `allowRegistration: false` 限制，不会替换当前管理员自身的登录 Cookie）。
+- **请求体（`application/json`）**：
+  | 字段名 | 类型 | 必填 | 校验规则与说明 |
+  | :--- | :--- | :--- | :--- |
+  | `username` | `string` | 是 | `trim` 后长度 `3..32`，正则 `/^[a-zA-Z0-9_-]{3,32}$/` |
+  | `nickname` | `string` | 否 | `trim` 后长度 `1..32`，默认同 `username` |
+  | `password` | `string` | 是 | 初始密码，按 3.7 节统一密码规则校验及存储 |
+  | `role` | `"admin" \| "user"` | 否 | 默认 `"user"` |
+- **响应结构（`200 OK`）**：`data` 为新建用户的 `AdminUserListItem`，`message: "用户已创建"`。
+- **错误处理**：`400` 参数不合规；`409` `{ code: "EEXIST" }` 用户名已存在。
+
+#### 3.8.5 `PATCH /api/admin/users/{id}`
+- **服务归属**：Spring Boot 3 (`apps/server`)
+- **权限要求**：仅系统管理员（`admin`）。
+- **用途**：管理员修改指定用户的启用/禁用状态、系统角色或为其重置登录密码。
+  - **关键安全联动规则**：
+    1. 禁止管理员禁用自身账号，禁止将自身或全站最后一名处于 `active` 状态的 `admin` 降级为 `"user"` 或设为 `"disabled"`（违反返回 `400 Bad Request`）；
+    2. 一旦将目标用户 `status` 设为 `"disabled"`，或传入了 `resetPassword` 重置其密码，服务端必须在同一事务内**立即清空 `sys_user_session` 中该用户的全部会话记录**，使其在毫秒级内强制下线。
+- **Path 参数**：`id`（`number`，目标用户 ID）。
+- **请求体（`application/json`，至少传入以下可选字段之一）**：
+  | 字段名 | 类型 | 必填 | 校验规则与说明 |
+  | :--- | :--- | :--- | :--- |
+  | `nickname` | `string` | 否 | 修改昵称，`trim` 后长度 `1..32` |
+  | `role` | `"admin" \| "user"` | 否 | 调整系统角色 |
+  | `status` | `"active" \| "disabled"` | 否 | 启用或禁用账号 |
+  | `resetPassword` | `string` | 否 | 管理员为其设置的新密码，按 3.7 节统一密码规则校验及存储 |
+- **响应结构（`200 OK`）**：`data` 为更新后的 `AdminUserListItem`，`message: "用户信息已更新"`。
+- **错误处理**：`400` 未传任何有效变更字段，或试图禁用自己 / 移除最后一名活跃管理员；`404` 目标用户不存在。
+
+#### 3.8.6 `DELETE /api/admin/users/{id}`
+- **服务归属**：Spring Boot 3 (`apps/server`)
+- **权限要求**：仅系统管理员（`admin`）。
+- **用途**：**强制级联物理删除指定用户账号及其名下全部资产**：
+  1. 校验不可删除当前登录管理员自身，且删除后系统中仍至少保留 1 名活跃 `admin`；校验请求体 `confirmUsername` 与目标用户的 `username` 精确一致（防误删）；
+  2. 立即吊销该用户全部 `sys_user_session` 会话并中断其关联后台任务；
+  3. 自动移除该用户在他人项目中作为 `manager` / `editor` 的协作关系及对应的 `.agent/sessions/<id>/` 会话目录（不影响他人项目本身）；
+  4. **永久级联删除**该用户作为 `owner` 拥有的全部 `workspace_project` 数据库记录与物理目录 `data/workspaces/<projectDir>`；
+  5. 永久删除该用户的个人配置、记忆、供应商、技能数据库记录及物理个人空间目录 `data/users/<id>/`，最后删除 `sys_user` 主记录。
+- **Path 参数**：`id`（`number`，待删除用户 ID）。
+- **请求体（`application/json`）**：
+  | 字段名 | 类型 | 必填 | 校验规则与说明 |
+  | :--- | :--- | :--- | :--- |
+  | `confirmUsername` | `string` | 是 | 必须与被删用户的 `username` 完全一致（二次确认防呆校验） |
+- **响应结构（`200 OK`）**：`data: null`，`message: "用户及其关联数据已永久删除"`。
+- **错误处理**：`400` 试图删除自身、试图删除唯一活跃管理员或 `confirmUsername` 不匹配；`401` 未登录；`403` 非系统管理员；`404` 目标用户不存在。
+
+---
+
 ## 4. 基准决议台账与剩余待确认事项（TBD List）
 
 ### 4.1 已锁定基准决策台账（Resolved Decisions）
@@ -1400,7 +1766,7 @@ flowchart LR
 | 决议编号 | 关联范围 | 已锁定工程决策内容 |
 | :--- | :--- | :--- |
 | **DEC-01** | 路由清理 | 删除 `apps/agentRuntime` 目录树中残留的 `/api/singleAgent/*` 描述，同步清理阶段路线图中的过时路由引用。 |
-| **DEC-02** | `POST /api/ai/media/balance`<br/>`GET /api/ai/media/balanceEvents` | 保留这两个接口，仅用于查询第三方媒体供应商自身的余额及相关事件（通过 `.ts` 供应商可选的 `getBalance` 钩子），不涉及任何 Toonflow 自有平台的充值、扣费、套餐或余额账本。 |
+| **DEC-02** | `POST /api/ai/media/balance`<br/>`GET /api/ai/media/balanceEvents` | 保留这两个接口，仅用于查询第三方媒体供应商自身的余额及相关事件（通过 `.ts` 供应商可选的 `getBalance` 钩子），不涉及任何自有平台的充值、扣费、套餐或余额账本。 |
 | **DEC-03** | `PUT /api/settings/save` | 不再校验或保存 `desktopUpdateSource`、`desktopUpdateCustomUrl` 和 `mcp` 专属字段；旧客户端若仍传入这些字段，服务端直接忽略且不持久化、不生效。 |
 | **DEC-04** | `GET /api/plugins/export` | 接口路径保持不变，`type` 参数仅允许 `"skill"`，不再支持 `"node"`、`"tool"`、`"agent"`、`"ext"`。 |
 | **DEC-05** | 双后端配置同步与服务间鉴权 | PostgreSQL 是配置、供应商及元数据的唯一权威数据源，Spring Boot 是唯一写入口；数据库事务提交后通过临时文件+原子替换同步至共享 `data/` 目录（失败必须支持重试与恢复，不能静默忽略；Bun Runtime 必须基于版本检测刷新内存缓存，不得长期使用过期配置）。Java 与 Bun 内部 HTTP 调用通过环境变量 `TOONFLOW_INTERNAL_TOKEN` 鉴权，严禁暴露给前端；MVP 不引入额外 RPC 同步机制。 |
@@ -1409,13 +1775,16 @@ flowchart LR
 | **DEC-08** | 配置同步重试、启动对账、持续恢复与可观测性（原 `TBD-02`） | 保留同步失败重试、启动时全量对账、后台持续恢复和同步状态可观测的要求；具体重试次数及退避间隔属于实现参数，不在 PRD 中锁死，但必须确保同步失败不会被静默忽略，Bun 不会长期使用过期配置。 |
 | **DEC-09** | `balanceEvents` 临时 `accountId` 失效重连机制（原 `TBD-03`） | 保留基于进程状态的临时 `accountId`；当 `GET /api/ai/media/balanceEvents` 返回账户失效的 `404` 时，前端重新调用 `POST /api/ai/media/balance` 获取新的 `accountId` 后重新连接事件流，并限制自动重试次数以避免无限重连；不为此引入持久化账户或确定性密钥机制。 |
 | **DEC-10** | 工作区唯一形态为服务端托管（`data/workspaces`） | 项目目录只能由服务端在 `data/workspaces` 下创建，客户端不再提交本机路径；`/api/workspaces/*` 的 `directory` 参数必须落在 `data/workspaces` 内（出界返回 `403`），与 `apps/agentRuntime` 的 `resolveWorkspace` 沙箱边界一致。项目列表权威数据来自 `GET /api/workspaces/projects` 合并 `workspace_project` 表（扫描到未登记目录就地补登记），`workspace_project.directory` 存相对 `data/workspaces` 的路径（历史绝对路径行按绝对路径兼容）；删除项目会连同 `data/workspaces/<项目目录>` 及其中的画布与素材一并删除（不跟随符号链接，目录已不存在时幂等清理记录）。`POST /api/workspaces/selectDirectory` 保留仅为兼容，前端不再使用其 `native: true` 分支。 |
+| **DEC-11** | 多用户账号认证、个人独立算力空间与项目三级 RBAC 协作（`takeOnePrd.md` `v1.1.0`） | 1. **认证与会话**：采用「唯一用户名 + 密码」（免邮箱/短信验证码）+ `takeOneSession` HttpOnly Cookie（服务端存 SHA-256 摘要，默认 24h / 记住我 30d），仅 `auth/bootstrap`、`auth/register`、`auth/login` 公开，其余 84 个接口强制登录校验（兼容媒体流与 SSE）。<br/>2. **系统管理员与存量迁移**：首个注册用户自动成为 `admin` 并一次性认领全部 v1.0 存量无主项目与配置；`admin` 管控公开注册开关、用户启停/改密/强制级联删号（即时吊销会话并级联清理其作为 `owner` 的项目与个人空间）及 FFmpeg 下载/取消，**严禁 `admin` 越权穿透他人私有项目与个人 API Key**。<br/>3. **个人空间与算力隔离**：模型供应商、API Key、配置、记忆、个人素材库、自定义技能全面按 `userId` 隔离至 `data/users/<userId>/`，网关剥离伪造头后注入 `X-TakeOne-User-Id` 供 Bun `AsyncLocalStorage` 路由。<br/>4. **项目三级 RBAC 与会话隔离**：项目成员分 `owner` / `manager` / `editor` 三级（新增 5 个成员管理与转让接口，日常不再把未入库目录暴露给普通用户）；同项目多人并发复用 SHA-256 `revision` 乐观锁，Agent 会话按 `<workspace>/.agent/sessions/<userId>/` 独立隔离并消耗操作者个人模型算力。接口总数锁定为 **87 个**（Spring Boot 63 + Bun 协同/代理 24）。 |
+| **DEC-12** | v1.1 会话、首次引导、项目归属和密码 | 无效 Cookie 登出清除 Cookie 后返回 `401`；引导完成按账号保留，删光模型后仍可进入工作台；`owned` 按现任 `ownerUserId` 判定，项目台显示「我拥有的」；新密码统一校验 8–72 个 Unicode 码点并存为 Argon2id，集成期 PBKDF2 仅做兼容验证和升级。 |
 
 ### 4.2 剩余待确认实现细节（Remaining Implementation-Level TBD Items）
 
-上一轮架构与协议级的 `TBD-01 ~ TBD-03` 已全部转化为正式基准决议 `DEC-07 ~ DEC-09`。遵循“不编造未定义参数、将实现级可调参数与基准约束解耦”的原则，以下 3 项属于**工程编码阶段确定的实现参数（Implementation Parameters）**，保留 `TBD` 标记供研发阶段配置：
+上一轮架构与协议级的 `TBD-01 ~ TBD-03` 已全部转化为正式基准决议 `DEC-07 ~ DEC-09`。遵循“不编造未定义参数、将实现级可调参数与基准约束解耦”的原则，以下 4 项属于**工程编码阶段确定的实现参数（Implementation Parameters）**，保留 `TBD` 标记供研发阶段配置：
 
 | 编号 | 关联模块 | 待编码阶段确定的实现参数说明 | 基准约束边界 |
 | :--- | :--- | :--- | :--- |
-| **`TBD-IMP-01`** | Spring Boot 3 → `data/` 派生快照同步器 | 事务提交后同步重试的具体次数（如 3 次）、指数退避间隔（如 `50ms / 150ms / 450ms`）及后台持续恢复队列的轮询周期。 | 必须满足 `DEC-08`：严禁静默忽略失败，具备启动全量对账、持续恢复与状态可观测日志。 |
+| **`TBD-IMP-01`** | Spring Boot 3 → `data/users/<userId>/` 派生快照同步器 | 事务提交后同步重试的具体次数（如 3 次）、指数退避间隔（如 `50ms / 150ms / 450ms`）及后台持续恢复队列的轮询周期。 | 必须满足 `DEC-08` & `DEC-11`：严禁静默忽略失败，具备启动全量对账、按 `userId` 持续恢复与状态可观测日志。 |
 | **`TBD-IMP-02`** | 前端 `GET /api/ai/media/balanceEvents` 404 重连控制器 | 前端在收到 `404` 后自动调用 `POST /api/ai/media/balance` 换取新 `accountId` 并重连的最大连续重试次数阈值与冷却时间窗口。 | 必须满足 `DEC-09`：存在明确的重试上限，严禁出现无限 `404 -> balance -> balanceEvents` 死循环。 |
-| **`TBD-IMP-03`** | Spring Boot 3 ↔ Bun `agentRuntime` 内部转发路径映射 | Spring Boot 3 转发 24 个接口至 `127.0.0.1:${TOONFLOW_AGENT_RUNTIME_PORT}` 时，Bun 侧是直接保持同路径 `/api/*` 还是挂载于 `/internal/api/*`（当前 Bun 源码直接注册在 `/api/*`）。 | 对外契约（前端访问路径 `/api/*`）与 `X-Toonflow-Internal-Token` 鉴权头已 100% 锁定；建议 Bun 侧保持 `/api/*` 原路径以实现零路由重写开销。 |
+| **`TBD-IMP-03`** | Spring Boot 3 ↔ Bun `agentRuntime` 内部转发路径映射 | Spring Boot 3 转发 24 个接口至 `127.0.0.1:${TOONFLOW_AGENT_RUNTIME_PORT}` 时，Bun 侧是直接保持同路径 `/api/*` 还是挂载于 `/internal/api/*`（当前 Bun 源码直接注册在 `/api/*`）。 | 对外契约（前端访问路径 `/api/*`）与 `X-Toonflow-Internal-Token`、`X-TakeOne-User-Id` 内部头已 100% 锁定；建议 Bun 侧保持 `/api/*` 原路径以实现零路由重写开销。 |
+| **`TBD-IMP-04`** | `/api/auth/login` 与 `/api/auth/register` 防爆破限流器 | 单 IP / 单用户名滑动窗口的最大允许失败次数（如默认 10 次）、统计窗口时长与触发 `429` 后的冷却秒数，以及 Bun 侧多用户内存缓存的 LRU 上限大小。 | 通过 `application.yml` 可配置化，触发限流时统一返回 HTTP `429` 与 `{ retryAfterSeconds }`。 |

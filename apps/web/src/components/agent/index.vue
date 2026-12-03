@@ -42,6 +42,7 @@ import useWorkspaceFiles from "@/lib/workspaceFiles";
 import type { AgentConversation, AgentEvent, AgentHistory, AgentSubAgent } from "./types";
 import agentMenu from "./menu.vue";
 import conversation from "./conversation.vue";
+import { workspaceHeaders } from "@/lib/http";
 
 const visible = defineModel<boolean>({ default: false });
 type OpenConversation = { key: number; name: string; file?: string; parentFile?: string; subAgents: AgentSubAgent[]; session: AgentConversation | null };
@@ -152,7 +153,7 @@ async function newConversation() {
   try {
     const { data } = await axios.post<{ code: number; data: AgentConversation; message?: string }>("/api/agent/create", {
       directory,
-    }, { headers: { "x-toonflow-workspace": "1" } });
+    }, { headers: { ...workspaceHeaders } });
     if (data.code !== 200) throw new Error(data.message || "新建对话失败");
     if (currentRequest !== requestId) return;
     const session = data.data;
@@ -170,7 +171,7 @@ async function newConversation() {
 
 async function readConversation(directory: string, file: string) {
   const { data } = await axios.get<{ code: number; data: AgentConversation; message?: string }>("/api/agent/get", {
-    params: { directory, sessionFile: file }, headers: { "x-toonflow-workspace": "1" },
+    params: { directory, sessionFile: file }, headers: { ...workspaceHeaders },
   });
   if (data.code !== 200) throw new Error(data.message || "读取对话失败");
   return data.data;
@@ -184,7 +185,7 @@ async function loadHistory(openLatest = false) {
   loading.value = openLatest;
   try {
     const { data } = await axios.get<{ code: number; data: AgentHistory[]; message?: string }>("/api/agent/list", {
-      params: { directory }, headers: { "x-toonflow-workspace": "1" },
+      params: { directory }, headers: { ...workspaceHeaders },
     });
     if (data.code !== 200) throw new Error(data.message || "读取历史对话失败");
     if (currentRequest !== requestId) return;
@@ -241,7 +242,7 @@ async function renameConversation(file: string, value: string) {
   try {
     const { data } = await axios.patch<{ code: number; data: { name: string }; message?: string }>("/api/agent/rename", {
       directory, sessionFile: file, name: nextName,
-    }, { headers: { "x-toonflow-workspace": "1" } });
+    }, { headers: { ...workspaceHeaders } });
     if (data.code !== 200) throw new Error(data.message || "重命名对话失败");
     if (currentRequest !== requestId) return;
     if (item) item.name = data.data.name;

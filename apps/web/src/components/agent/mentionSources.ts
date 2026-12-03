@@ -3,6 +3,7 @@ import axios from "axios";
 import { inject } from "vue";
 import { getDocumentMimeType, getTextMimeType } from "@/extensions/documentFormats";
 import type { AgentMention } from "./types";
+import { workspaceHeaders } from "@/lib/http";
 
 // @ 引用契约：与 agentRuntime 的 mentionSource 接口响应一一对应，纯类型 + 纯函数，浏览器可直接使用。
 export type MentionNode = { id: string; name: string; outputCount: number; available: boolean; dataType?: string; thumbnail?: { url: string; mimeType: string } };
@@ -155,7 +156,7 @@ export function useMentionSources(getDirectory: () => string | undefined) {
     const directory = getDirectory();
     if (!directory) throw new Error("请先打开工作区");
     const { data } = await axios.get<{ data: T }>("/api/agent/mentionSource", {
-      params: { directory, operation, ...args }, signal, headers: { "x-toonflow-workspace": "1" },
+      params: { directory, operation, ...args }, signal, headers: { ...workspaceHeaders },
     }).catch(error => {
       const message = axios.isAxiosError<{ message?: string }>(error) ? error.response?.data?.message : undefined;
       if (message) throw new Error(message, { cause: error });

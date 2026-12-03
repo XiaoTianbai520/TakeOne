@@ -7,15 +7,18 @@ import { createAgentConversation, getToolResultText, trackAgentEvent, updateSubA
 import { addUsage, emptyUsage, type SubAgentResult } from "@/agent/runtime/subAgent";
 import { createCanvasContext } from "@/agent/bridge/canvas";
 import { createQuestionContext } from "@/agent/bridge/question";
+import { currentUserId, sessionDirectory } from "@/utils/context";
 import { resolveWorkspacePath } from "@/utils/workspace/files";
 import { translateError, translateMessage } from "@/lib/messages";
 import { resolve } from "node:path";
 
+// 子 Agent 任务池按 (userId, 工作区) 隔离，成员之间不互相挤占并发额度。
 const workspaceTasks = new Map<string, { active: number; waiting: Set<() => void> }>();
 
 async function acquireTask(cwd: string, signal?: AbortSignal) {
   signal?.throwIfAborted();
-  const key = process.platform === "win32" ? resolve(cwd).toLowerCase() : resolve(cwd);
+  const path = process.platform === "win32" ? resolve(cwd).toLowerCase() : resolve(cwd);
+  const key = `${currentUserId()}\u0000${path}`;
   let pool = workspaceTasks.get(key);
   if (!pool) { pool = { active: 0, waiting: new Set() }; workspaceTasks.set(key, pool); }
   const current = pool;
@@ -77,7 +80,7 @@ async function executeDelegatedAgent(options: Parameters<typeof runDelegatedAgen
     questions.dispose();
     send({ type: "done" });
   }
-  const { path } = await resolveWorkspacePath(cwd, `.agent/sessions/${child.file}`);
+  const { path } = await resolveWorkspacePath(sessionDirectory(cwd), child.file);
   const entries = parseSessionEntries(await readFile(path, "utf8"));
   const usage = emptyUsage();
   for (const entry of entries) {

@@ -60,6 +60,8 @@ const prebundleDeps = [
 ];
 
 // unplugin-vue-components 按需注入的组件样式同样是运行期才出现的裸导入，需要一并提前预构建。
+// v1.1 新增界面（/login、项目台成员管理、个人账号、用户与系统管理）用到的组件已全部登记在下方清单中；
+// 新增 El* 组件时按 kebab-case 去掉 el- 前缀追加，避免首次进入该路由触发二次预构建刷新。
 const elementStyleComponents = [
   "alert",
   "button",
@@ -91,6 +93,7 @@ const elementStyleComponents = [
   "main",
   "option",
   "option-group",
+  "pagination",
   "popconfirm",
   "popover",
   "progress",

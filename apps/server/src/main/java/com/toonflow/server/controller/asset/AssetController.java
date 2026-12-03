@@ -3,6 +3,7 @@ package com.toonflow.server.controller.asset;
 import com.toonflow.server.common.ApiResponse;
 import com.toonflow.server.common.BusinessException;
 import com.toonflow.server.service.asset.AssetService;
+import com.toonflow.server.service.user.UserIdentity;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
@@ -32,23 +33,25 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/assets")
 public class AssetController {
     private final AssetService service;
+    private final UserIdentity identity;
 
-    public AssetController(AssetService service) {
+    public AssetController(AssetService service, UserIdentity identity) {
         this.service = service;
+        this.identity = identity;
     }
 
     @GetMapping("/list")
-    public ApiResponse<Map<String, List<AssetService.AssetEntry>>> list() throws IOException {
-        return ApiResponse.success(service.list());
+    public ApiResponse<Map<String, List<AssetService.AssetEntry>>> list(HttpServletRequest request) throws IOException {
+        return ApiResponse.success(service.list(identity.resolve(request)));
     }
 
     @GetMapping("/read")
     public ResponseEntity<Resource> read(@RequestParam(defaultValue = "") String path,
-            @RequestParam(required = false) String download) throws IOException {
+            @RequestParam(required = false) String download, HttpServletRequest request) throws IOException {
         if (download != null && !download.equals("true")) {
             throw new BusinessException(400, "download 仅允许为 true", null);
         }
-        Path target = service.read(path);
+        Path target = service.read(identity.resolve(request), path);
         Resource resource = new FileSystemResource(target);
         var response = ResponseEntity.ok().contentType(MediaTypeFactory.getMediaType(resource)
                 .orElse(MediaType.APPLICATION_OCTET_STREAM));
@@ -63,25 +66,25 @@ public class AssetController {
     @PutMapping(value = "/save", consumes = MediaType.APPLICATION_OCTET_STREAM_VALUE)
     public ApiResponse<Void> save(@RequestParam(defaultValue = "") String path, HttpServletRequest request)
             throws IOException {
-        service.save(path, request.getInputStream(), request.getContentLengthLong());
+        service.save(identity.resolve(request), path, request.getInputStream(), request.getContentLengthLong());
         return ApiResponse.success(null);
     }
 
     @PostMapping("/mkdir")
-    public ApiResponse<Void> mkdir(@Valid @RequestBody PathRequest request) throws IOException {
-        service.mkdir(request.path());
+    public ApiResponse<Void> mkdir(@Valid @RequestBody PathRequest request, HttpServletRequest http) throws IOException {
+        service.mkdir(identity.resolve(http), request.path());
         return ApiResponse.success(null);
     }
 
     @PostMapping("/rename")
-    public ApiResponse<Void> rename(@Valid @RequestBody RenameRequest request) throws IOException {
-        service.rename(request.path(), request.target());
+    public ApiResponse<Void> rename(@Valid @RequestBody RenameRequest request, HttpServletRequest http) throws IOException {
+        service.rename(identity.resolve(http), request.path(), request.target());
         return ApiResponse.success(null);
     }
 
     @DeleteMapping("/remove")
-    public ApiResponse<Void> remove(@Valid @RequestBody PathRequest request) throws IOException {
-        service.remove(request.path());
+    public ApiResponse<Void> remove(@Valid @RequestBody PathRequest request, HttpServletRequest http) throws IOException {
+        service.remove(identity.resolve(http), request.path());
         return ApiResponse.success(null);
     }
 

@@ -43,10 +43,14 @@ public class SkillService {
     private final ObjectMapper json;
     private final TransactionTemplate transaction;
     private final DataSnapshotSyncService snapshots;
+    /** 只读内置技能根目录（packages/skills），由配置提供、默认相对仓库根。 */
+    private final List<Path> builtinDirectories;
 
     public SkillService(SandboxedFiles files, PathSandbox sandbox, PerPathMutexQueue mutex, SkillPackage packages,
             SkillMetaMapper mapper, ObjectMapper json, PlatformTransactionManager transactionManager,
-            DataSnapshotSyncService snapshots) {
+            DataSnapshotSyncService snapshots,
+            @org.springframework.beans.factory.annotation.Value(
+                    "${toonflow.skills.builtin-dir:../../packages/skills}") String builtinDirectory) {
         this.files = files;
         this.sandbox = sandbox;
         this.mutex = mutex;
@@ -55,12 +59,18 @@ public class SkillService {
         this.json = json;
         this.transaction = new TransactionTemplate(transactionManager);
         this.snapshots = snapshots;
+        this.builtinDirectories = java.util.Arrays.stream(builtinDirectory.split(","))
+                .map(String::trim).filter(value -> !value.isEmpty())
+                .map(value -> Path.of(value).toAbsolutePath().normalize()).toList();
     }
 
-    public List<SkillSummary> get() throws IOException {
-        return locked(root -> {
+    public List<SkillSummary> get(long userId) throws IOException {
+        return locked(userId, root -> {
             Map<String, SkillMeta> metadata = new HashMap<>();
-            mapper.selectList(null).forEach(meta -> metadata.put(meta.getSkillName(), meta));
+            for (SkillMeta meta : mapper.selectList(new com.baomidou.mybatisplus.core.conditions.query
+                    .LambdaQueryWrapper<SkillMeta>().eq(SkillMeta::getUserId, userId))) {
+                metadata.put(meta.getSkillName(), meta);
+            }
             List<SkillSummary> summaries = new ArrayList<>();
             try (var children = Files.newDirectoryStream(root)) {
                 for (Path entry : children) {
@@ -68,21 +78,20 @@ public class SkillService {
                     if (name.startsWith(".")) {
                         continue;
                     }
-                    Path directory = files.resolve(root, name, 1024);
-                    if (!Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS)) {
-                        continue;
-                    }
-                    try {
-                        var manifest = manifest(directory, name);
-                        SkillMeta meta = metadata.get(name);
-                        summaries.add(manifest.summary(meta == null || !Boolean.FALSE.equals(meta.getEnabled())));
-                    } catch (BusinessException exception) {
-                        if (exception.getStatus() != 400) {
-                            throw exception;
+                    addSummary(summaries, files.resolve(root, name, 1024), name, metadata);
+                }
+            }
+            // 内置只读技能（packages/skills/*）全员可见，同名时用户私有技能优先。
+            Set<String> privateNames = new HashSet<>();
+            summaries.forEach(summary -> privateNames.add(summary.name()));
+            for (Path builtin : builtinRoots()) {
+                try (var children = Files.newDirectoryStream(builtin)) {
+                    for (Path entry : children) {
+                        String name = entry.getFileName().toString();
+                        if (name.startsWith(".") || privateNames.contains(name)) {
+                            continue;
                         }
-                        LOG.warn("event=invalid_skill_skipped skill={}", name);
-                    } catch (java.nio.file.NoSuchFileException exception) {
-                        LOG.warn("event=skill_entry_missing skill={}", name);
+                        addSummary(summaries, entry, name, metadata);
                     }
                 }
             }
@@ -91,7 +100,27 @@ public class SkillService {
         });
     }
 
-    public SkillSummary install(String fileName, String base64, String url, boolean force) throws IOException {
+    private void addSummary(List<SkillSummary> summaries, Path directory, String name,
+            Map<String, SkillMeta> metadata) throws IOException {
+        if (!Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS)) {
+            return;
+        }
+        try {
+            var manifest = manifest(directory, name);
+            SkillMeta meta = metadata.get(name);
+            summaries.add(manifest.summary(meta == null || !Boolean.FALSE.equals(meta.getEnabled())));
+        } catch (BusinessException exception) {
+            if (exception.getStatus() != 400) {
+                throw exception;
+            }
+            LOG.warn("event=invalid_skill_skipped skill={}", name);
+        } catch (java.nio.file.NoSuchFileException exception) {
+            LOG.warn("event=skill_entry_missing skill={}", name);
+        }
+    }
+
+    public SkillSummary install(long userId, String fileName, String base64, String url, boolean force)
+            throws IOException {
         boolean remote = url != null;
         if (remote ? fileName != null || base64 != null : fileName == null || base64 == null) {
             throw invalid("url 与 fileName + base64 必须二选一");
@@ -119,10 +148,11 @@ public class SkillService {
             throw new BusinessException(413, "技能包超过 20MB", null);
         }
         boolean markdown = fileName.toLowerCase(Locale.ROOT).endsWith(".md");
-        return locked(root -> installPackage(root, bytes, markdown, force));
+        return locked(userId, root -> installPackage(userId, root, bytes, markdown, force));
     }
 
-    private SkillSummary installPackage(Path root, byte[] bytes, boolean markdown, boolean force) throws IOException {
+    private SkillSummary installPackage(long userId, Path root, byte[] bytes, boolean markdown, boolean force)
+            throws IOException {
         Path stage = files.resolve(root, ".install-" + UUID.randomUUID(), 1024);
         Files.createDirectory(stage);
         try {
@@ -142,8 +172,8 @@ public class SkillService {
             if (exists && !Files.isDirectory(destination, LinkOption.NOFOLLOW_LINKS)) {
                 throw invalid("技能目标不是目录");
             }
-            SkillMeta previous = mapper.selectById(name);
-            SkillMeta meta = metadata(name, manifest.description(), previous);
+            SkillMeta previous = find(userId, name);
+            SkillMeta meta = metadata(userId, name, manifest.description(), previous);
             sandbox.writeAtomic(source, SkillPackage.ORDER_FILE, json.writeValueAsBytes(meta.getFileOrder()));
             Path backup = files.resolve(root, ".backup-" + UUID.randomUUID(), 1024);
             boolean[] moved = {false, false};
@@ -155,7 +185,7 @@ public class SkillService {
                     }
                     Files.move(source, destination);
                     moved[1] = true;
-                    persist(meta, previous);
+                    persist(userId, meta, previous);
                     return null;
                 });
             } catch (IOException | RuntimeException exception) {
@@ -173,7 +203,7 @@ public class SkillService {
             }
             // 数据库提交后的同步失败由公共恢复队列处理，不能再回滚已提交的安装。
             try {
-                snapshots.syncAfterCommit();
+                snapshots.syncAfterCommit(userId);
             } finally {
                 if (moved[0]) {
                     files.removeTree(root, backup);
@@ -187,16 +217,18 @@ public class SkillService {
         }
     }
 
-    public void uninstall(String name) throws IOException {
-        locked(root -> {
-            Path directory = skill(root, name);
+    public void uninstall(long userId, String name) throws IOException {
+        locked(userId, root -> {
+            Path directory = skill(userId, root, name);
             Path backup = files.resolve(root, ".uninstall-" + UUID.randomUUID(), 1024);
             boolean[] moved = {false};
             try {
                 transact(() -> {
                     Files.move(directory, backup);
                     moved[0] = true;
-                    mapper.deleteById(name);
+                    mapper.delete(new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<SkillMeta>()
+                            .eq(SkillMeta::getUserId, userId)
+                            .eq(SkillMeta::getSkillName, name));
                     return null;
                 });
             } catch (IOException | RuntimeException exception) {
@@ -210,7 +242,7 @@ public class SkillService {
                 throw exception;
             }
             try {
-                snapshots.syncAfterCommit();
+                snapshots.syncAfterCommit(userId);
             } finally {
                 files.removeTree(root, backup);
             }
@@ -218,30 +250,32 @@ public class SkillService {
         });
     }
 
-    public Map<String, Object> setEnabled(String name, boolean enabled) throws IOException {
-        return locked(root -> {
-            Path directory = skill(root, name);
-            var manifest = manifest(directory, name);
+    public Map<String, Object> setEnabled(long userId, String name, boolean enabled) throws IOException {
+        return locked(userId, root -> {
+            // 内置只读技能同样允许个人开关，只需校验技能存在。
+            boolean isPrivate = Files.isDirectory(files.resolve(root, name, 1024), LinkOption.NOFOLLOW_LINKS);
+            var manifest = isPrivate ? manifest(files.resolve(root, name, 1024), name)
+                    : manifest(builtinDirectory(name), name);
             transact(() -> {
-                SkillMeta previous = mapper.selectById(name);
-                SkillMeta meta = metadata(name, manifest.description(), previous);
-                if (previous == null) {
-                    meta.setFileOrder(readOrder(directory));
+                SkillMeta previous = find(userId, name);
+                SkillMeta meta = metadata(userId, name, manifest.description(), previous);
+                if (previous == null && isPrivate) {
+                    meta.setFileOrder(readOrder(files.resolve(root, name, 1024)));
                 }
                 meta.setEnabled(enabled);
-                persist(meta, previous);
+                persist(userId, meta, previous);
                 return null;
             });
-            snapshots.syncAfterCommit();
+            snapshots.syncAfterCommit(userId);
             return Map.of("name", name, "enabled", enabled);
         });
     }
 
-    public Map<String, Object> list(String name) throws IOException {
-        return locked(root -> {
-            Path directory = skill(root, name);
+    public Map<String, Object> list(long userId, String name) throws IOException {
+        return locked(userId, root -> {
+            Path directory = resolveSkillDirectory(userId, root, name);
             List<String> known = fileNames(directory);
-            SkillMeta meta = mapper.selectById(name);
+            SkillMeta meta = find(userId, name);
             JsonNode order = meta == null ? readOrder(directory) : meta.getFileOrder();
             Set<String> sorted = new LinkedHashSet<>();
             sorted.add("SKILL.md");
@@ -257,9 +291,9 @@ public class SkillService {
         });
     }
 
-    public Map<String, String> read(String name, String path) throws IOException {
-        return locked(root -> {
-            Path directory = skill(root, name);
+    public Map<String, String> read(long userId, String name, String path) throws IOException {
+        return locked(userId, root -> {
+            Path directory = resolveSkillDirectory(userId, root, name);
             Path target = editable(directory, path, false);
             String content = SkillPackage.utf8(files.read(directory, SandboxedFiles.relative(directory, target),
                     1024, SkillPackage.MAX_BYTES));
@@ -267,14 +301,14 @@ public class SkillService {
         });
     }
 
-    public void save(String name, String path, String content) throws IOException {
+    public void save(long userId, String name, String path, String content) throws IOException {
         byte[] bytes = content.getBytes(StandardCharsets.UTF_8);
         if (bytes.length > SkillPackage.MAX_BYTES) {
             throw new BusinessException(413, "技能文件超过 20MB", null);
         }
         SkillPackage.utf8(bytes);
-        locked(root -> {
-            Path directory = skill(root, name);
+        locked(userId, root -> {
+            Path directory = skill(userId, root, name);
             Path target = editable(directory, path, false);
             String relative = SandboxedFiles.relative(directory, target);
             files.regularFile(directory, relative, 1024);
@@ -284,31 +318,31 @@ public class SkillService {
                 sandbox.writeAtomic(directory, relative, bytes);
                 return null;
             }
-            SkillMeta previous = mapper.selectById(name);
-            SkillMeta meta = metadata(name, manifest.description(), previous);
+            SkillMeta previous = find(userId, name);
+            SkillMeta meta = metadata(userId, name, manifest.description(), previous);
             if (previous == null) {
                 meta.setFileOrder(readOrder(directory));
             }
             replaceWithRollback(directory, relative, bytes, () -> {
-                persist(meta, previous);
+                persist(userId, meta, previous);
             });
-            snapshots.syncAfterCommit();
+            snapshots.syncAfterCommit(userId);
             return null;
         });
     }
 
-    public void create(String name, String path) throws IOException {
-        locked(root -> {
-            Path directory = skill(root, name);
+    public void create(long userId, String name, String path) throws IOException {
+        locked(userId, root -> {
+            Path directory = skill(userId, root, name);
             Path target = editable(directory, path, true);
             files.create(directory, SandboxedFiles.relative(directory, target), new byte[0]);
             return null;
         });
     }
 
-    public void move(String name, String path, String target) throws IOException {
-        locked(root -> {
-            Path directory = skill(root, name);
+    public void move(long userId, String name, String path, String target) throws IOException {
+        locked(userId, root -> {
+            Path directory = skill(userId, root, name);
             Path source = editable(directory, path, true);
             Path destination = editable(directory, target, true);
             files.regularFile(directory, SandboxedFiles.relative(directory, source), 1024);
@@ -320,9 +354,9 @@ public class SkillService {
         });
     }
 
-    public void order(String name, List<String> order) throws IOException {
-        locked(root -> {
-            Path directory = skill(root, name);
+    public void order(long userId, String name, List<String> order) throws IOException {
+        locked(userId, root -> {
+            Path directory = skill(userId, root, name);
             Set<String> known = new HashSet<>(fileNames(directory));
             List<String> normalized = new ArrayList<>();
             for (String path : order) {
@@ -336,28 +370,75 @@ public class SkillService {
             var manifest = manifest(directory, name);
             byte[] bytes = json.writeValueAsBytes(normalized);
             replaceWithRollback(directory, SkillPackage.ORDER_FILE, bytes, () -> {
-                SkillMeta previous = mapper.selectById(name);
-                SkillMeta meta = metadata(name, manifest.description(), previous);
+                SkillMeta previous = find(userId, name);
+                SkillMeta meta = metadata(userId, name, manifest.description(), previous);
                 meta.setFileOrder(json.valueToTree(normalized));
-                persist(meta, previous);
+                persist(userId, meta, previous);
             });
             return null;
         });
     }
 
-    public byte[] export(String type, String name) throws IOException {
+    public byte[] export(long userId, String type, String name) throws IOException {
         if (!"skill".equals(type) || name == null || !name.matches("[a-zA-Z0-9][a-zA-Z0-9-]{0,95}")) {
             throw invalid("仅允许导出 skill，且名称必须为 1..96 位字母、数字或短横线");
         }
-        return locked(root -> packages.export(skill(root, name)));
+        return locked(userId, root -> packages.export(exportable(userId, root, name)));
     }
 
-    private Path skill(Path root, String name) throws IOException {
+    /** 私有技能根：data/users/&lt;userId&gt;/skills。 */
+    private Path userRoot(long userId) throws IOException {
+        return files.userRoot(userId, "skills");
+    }
+
+    /** 只读内置技能目录（packages/skills），不存在时视为空。 */
+    private List<Path> builtinRoots() {
+        return builtinDirectories.stream().filter(Files::isDirectory).toList();
+    }
+
+    private Path builtinDirectory(String name) throws IOException {
+        for (Path builtin : builtinRoots()) {
+            Path candidate = builtin.resolve(name);
+            if (Files.isDirectory(candidate, LinkOption.NOFOLLOW_LINKS)) {
+                return candidate;
+            }
+        }
+        throw new BusinessException(404, "技能不存在", Map.of("code", "ENOENT"));
+    }
+
+    /** 私有技能优先；仅内置技能时只允许列表/读取/开关，禁止编辑与卸载。 */
+    private Path resolveSkillDirectory(long userId, Path root, String name) throws IOException {
+        try {
+            return skill(userId, root, name);
+        } catch (BusinessException exception) {
+            if (exception.getStatus() != 404) {
+                throw exception;
+            }
+            return builtinDirectory(name);
+        }
+    }
+
+    private Path exportable(long userId, Path root, String name) throws IOException {
+        try {
+            return skill(userId, root, name);
+        } catch (BusinessException exception) {
+            if (exception.getStatus() != 404) {
+                throw exception;
+            }
+            return builtinDirectory(name);
+        }
+    }
+
+    /** 仅允许修改当前用户的私有技能；内置技能只读。 */
+    private Path skill(long userId, Path root, String name) throws IOException {
         if (name == null || name.isEmpty() || name.startsWith(".") || name.length() > 1024
                 || name.contains("/") || name.contains("\\")) {
             throw invalid("技能名称非法");
         }
         Path directory = files.resolve(root, name, 1024);
+        if (!Files.exists(directory, LinkOption.NOFOLLOW_LINKS)) {
+            throw new BusinessException(404, "技能不存在", Map.of("code", "ENOENT"));
+        }
         sandbox.root(directory);
         files.regularFile(directory, "SKILL.md", 1024);
         return directory;
@@ -397,8 +478,9 @@ public class SkillService {
         return packages.manifest(SkillPackage.utf8(files.read(directory, "SKILL.md", 1024, SkillPackage.MAX_BYTES)), name);
     }
 
-    private SkillMeta metadata(String name, String description, SkillMeta previous) {
+    private SkillMeta metadata(long userId, String name, String description, SkillMeta previous) {
         SkillMeta meta = new SkillMeta();
+        meta.setUserId(userId);
         meta.setSkillName(name);
         meta.setDescription(description);
         meta.setEnabled(previous == null || !Boolean.FALSE.equals(previous.getEnabled()));
@@ -408,8 +490,23 @@ public class SkillService {
         return meta;
     }
 
-    private void persist(SkillMeta meta, SkillMeta previous) {
-        int rows = previous == null ? mapper.insert(meta) : mapper.updateById(meta);
+    private SkillMeta find(long userId, String name) {
+        return mapper.selectOne(new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<SkillMeta>()
+                .eq(SkillMeta::getUserId, userId)
+                .eq(SkillMeta::getSkillName, name));
+    }
+
+    private void persist(long userId, SkillMeta meta, SkillMeta previous) {
+        int rows;
+        if (previous == null) {
+            rows = mapper.insert(meta);
+        } else {
+            meta.setUserId(userId);
+            rows = mapper.update(meta, new com.baomidou.mybatisplus.core.conditions.update
+                    .LambdaUpdateWrapper<SkillMeta>()
+                    .eq(SkillMeta::getUserId, userId)
+                    .eq(SkillMeta::getSkillName, meta.getSkillName()));
+        }
         if (rows != 1) {
             throw new BusinessException(409, "技能元数据已变更，请重试", null);
         }
@@ -457,9 +554,9 @@ public class SkillService {
         }
     }
 
-    private <T> T locked(SkillOperation<T> operation) throws IOException {
-        Path root = files.root("skills");
-        // ACT: MVP 的安装包上限为 20MB，技能操作按根目录串行；规模增大后再拆成每技能锁及扫描读锁。
+    private <T> T locked(long userId, SkillOperation<T> operation) throws IOException {
+        Path root = userRoot(userId);
+        // ACT: MVP 的安装包上限为 20MB，技能操作按用户技能根目录串行；不同用户互不阻塞。
         return mutex.execute(root, () -> operation.run(root));
     }
 

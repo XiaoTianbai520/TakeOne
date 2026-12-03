@@ -1,7 +1,7 @@
 import express from "express";
 import type { Request, Response, NextFunction } from "express";
 import { resolve } from "node:path";
-import { internalAuthentication } from "@/lib/middleware";
+import { internalAuthentication, trustedUserContext } from "@/lib/middleware";
 import { error, errorFromCause } from "@/lib/responseFormat";
 
 export async function createApp({ dataDirectory }: { dataDirectory?: string } = {}) {
@@ -11,6 +11,8 @@ export async function createApp({ dataDirectory }: { dataDirectory?: string } = 
   app.disable("x-powered-by");
   app.use(internalAuthentication);
   app.use(express.json({ limit: "100mb" }));
+  // 内部鉴权通过后按 X-TakeOne-User-Id 绑定用户上下文与文件沙箱；缺失或格式非法直接 401。
+  app.use(trustedUserContext);
   const { default: registerRoutes } = await import("@/router");
   registerRoutes(app);
   app.use((_request, response) => response.status(404).json(error("接口不存在", null, 404)));

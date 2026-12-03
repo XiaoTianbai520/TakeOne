@@ -8,7 +8,7 @@
       <button class="railItem" type="button" title="技能与模型" aria-label="技能与模型" @click="settingsVisible = true"><icon-book :size="20" /></button>
       <span class="railDivider" />
       <button class="railItem" type="button" title="快速打开" aria-label="快速打开" @click="openDocumentSearch"><icon-search :size="20" /></button>
-      <workspaceMenu class="workspaceMenu" @openSettings="settingsVisible = true" />
+      <workspaceMenu class="workspaceMenu" @openSettings="settingsVisible = true" @openAdmin="openAdminSettings" />
     </nav>
 
     <section class="workspaceMain">
@@ -114,7 +114,7 @@
     </section>
     <el-button v-if="activePanel === 'canvas' && !sidebarVisible" class="sidebarReopen" :icon="IconLayoutSidebar" aria-label="展开资源面板" title="展开资源面板" @click="sidebarVisible = true" />
     <floatingAgent v-model="agentVisible" :topOffset="56" @resize="agentWidth = $event" />
-    <settings v-model="settingsVisible" />
+    <settings v-model="settingsVisible" v-model:panel="settingsPanel" />
     <el-dialog v-model="contactVisible" :title="contactInfo.title" width="min(360px, calc(100vw - 32px))" alignCenter appendToBody>
       <div class="contactContent">
         <q-r-code :value="contactInfo.url" :size="192" type="svg" color="#000000" bgColor="#ffffff" borderless role="img" :aria-label="`${contactInfo.title}二维码`" />
@@ -159,6 +159,8 @@ const sidebarVisible = ref(true);
 const sidebarTab = ref<"assets" | "canvases">("assets");
 const assetsExpanded = computed(() => activePanel.value === "canvas" && sidebarVisible.value && sidebarTab.value === "assets");
 const settingsVisible = ref(false);
+const settingsPanel = ref("");
+function openAdminSettings() { settingsPanel.value = "admin"; settingsVisible.value = true; }
 const helpVisible = ref(false);
 const contactVisible = ref(false);
 const contactType = ref<"community" | "business">("community");

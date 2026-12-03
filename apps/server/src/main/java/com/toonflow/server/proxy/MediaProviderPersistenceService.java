@@ -17,7 +17,6 @@ import java.nio.charset.StandardCharsets;
 import java.time.OffsetDateTime;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.regex.Pattern;
 import org.slf4j.Logger;
@@ -29,9 +28,9 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
- * 媒体供应商写操作协同（DEC-05）：Bun 只负责 AST 校验与远程模型拉取，
- * ai_media_provider 表是唯一权威源，事务提交后由 DataSnapshotSyncService
- * 原子派生 data/providers/&lt;fileName&gt; 与 data/settings.json。
+ * 媒体供应商写操作协同（DEC-05 + DEC-11）：Bun 只负责 AST 校验与远程模型拉取，
+ * ai_media_provider 表按 (user_id, provider_id) 是唯一权威源，
+ * 事务提交后由 DataSnapshotSyncService 原子派生 data/users/&lt;userId&gt;/providers/ 与该用户的 settings.json。
  */
 @Service
 public class MediaProviderPersistenceService {
@@ -49,7 +48,6 @@ public class MediaProviderPersistenceService {
     private final AgentRuntimeClient runtime;
     private final ObjectMapper json;
     private final TransactionTemplate transaction;
-    private final ConcurrentHashMap<String, ReentrantLock> locks = new ConcurrentHashMap<>();
 
     public MediaProviderPersistenceService(AiMediaProviderMapper mapper, DataSnapshotSyncService snapshotSync,
             AgentRuntimeClient runtime, ObjectMapper json, PlatformTransactionManager transactionManager) {
@@ -60,17 +58,24 @@ public class MediaProviderPersistenceService {
         this.transaction = new TransactionTemplate(transactionManager);
     }
 
-    public JsonNode add(String source) {
+    /** 同一用户同名文件的写操作串行；不同用户互不影响。 */
+    public ReentrantLock lock(long userId, String fileName) {
+        return locks.computeIfAbsent(userId + "/" + fileName, key -> new ReentrantLock(true));
+    }
+
+    private final Map<String, ReentrantLock> locks = new java.util.concurrent.ConcurrentHashMap<>();
+
+    public JsonNode add(long userId, String source) {
         requireSource(source);
         ObjectNode request = json.createObjectNode();
         request.put("source", source);
-        JsonNode metadata = runtimeData(HttpMethod.POST, "/api/providers/media/validate", request);
+        JsonNode metadata = runtimeData(userId, HttpMethod.POST, "/api/providers/media/validate", request);
         String providerId = requireField(metadata, "id");
         String fileName = requireField(metadata, "fileName");
         if (!PROVIDER_ID.matcher(providerId).matches() || !fileName.equals(providerId + ".ts")) {
             throw new BusinessException(500, "内部运行时返回的供应商标识无效", null);
         }
-        // provider_id 在 V1 表结构中为 VARCHAR(64)，超长标识无法作为权威记录落库。
+        // provider_id 在表结构中为 VARCHAR(64)，超长标识无法作为权威记录落库。
         if (providerId.length() > 64) {
             throw new BusinessException(400, "供应商 ID 不能超过 64 个字符", null);
         }
@@ -82,14 +87,15 @@ public class MediaProviderPersistenceService {
             throw new BusinessException(500, "内部运行时返回的模型列表无效", null);
         }
         String label = requireLabel(metadata, providerId);
-        ReentrantLock lock = lock(fileName);
+        ReentrantLock lock = lock(userId, fileName);
         lock.lock();
         try {
             transaction.executeWithoutResult(status -> {
-                if (mapper.selectById(providerId) != null || findByFileName(fileName) != null) {
+                if (find(userId, providerId) != null || findByFileName(userId, fileName) != null) {
                     throw exists();
                 }
                 AiMediaProvider entity = new AiMediaProvider();
+                entity.setUserId(userId);
                 entity.setProviderId(providerId);
                 entity.setFileName(fileName);
                 entity.setLabel(label);
@@ -100,7 +106,7 @@ public class MediaProviderPersistenceService {
                 entity.setEnabled(Boolean.TRUE);
                 entity.setUpdatedAt(OffsetDateTime.now());
                 mapper.insert(entity);
-                snapshotSync.syncAfterCommit();
+                snapshotSync.syncAfterCommit(userId);
             });
         } catch (DuplicateKeyException exception) {
             throw exists();
@@ -110,68 +116,70 @@ public class MediaProviderPersistenceService {
         return withoutSource(metadata);
     }
 
-    public JsonNode save(String fileName, JsonNode models, String revision) {
+    public JsonNode save(long userId, String fileName, JsonNode models, String revision) {
         requireFileName(fileName);
         requireRevision(revision);
         if (models == null || !models.isArray() || models.size() > MAX_MODELS) {
             throw new BusinessException(400, "参数错误", null);
         }
-        ReentrantLock lock = lock(fileName);
+        ReentrantLock lock = lock(userId, fileName);
         lock.lock();
         try {
-            AiMediaProvider current = requireProvider(fileName);
+            AiMediaProvider current = requireProvider(userId, fileName);
             RevisionUtils.requireMatch(revision, current.getRevision());
             ObjectNode request = json.createObjectNode();
             request.put("fileName", fileName);
             request.put("revision", revision);
             request.set("models", models);
-            JsonNode metadata = commitRuntimeData(HttpMethod.PUT, "/api/providers/media/save", request);
-            persist(current, metadata, revision);
+            JsonNode metadata = commitRuntimeData(userId, HttpMethod.PUT, "/api/providers/media/save", request);
+            persist(userId, current, metadata, revision);
             return withoutSource(metadata);
         } finally {
             lock.unlock();
         }
     }
 
-    public JsonNode refreshModels(String fileName, String revision) {
+    public JsonNode refreshModels(long userId, String fileName, String revision) {
         requireFileName(fileName);
         requireRevision(revision);
-        ReentrantLock lock = lock(fileName);
+        ReentrantLock lock = lock(userId, fileName);
         lock.lock();
         try {
-            AiMediaProvider current = requireProvider(fileName);
+            AiMediaProvider current = requireProvider(userId, fileName);
             RevisionUtils.requireMatch(revision, current.getRevision());
             ObjectNode request = json.createObjectNode();
             request.put("fileName", fileName);
             request.put("revision", revision);
-            JsonNode metadata = commitRuntimeData(HttpMethod.POST, "/api/providers/media/models", request);
-            persist(current, metadata, revision);
+            JsonNode metadata = commitRuntimeData(userId, HttpMethod.POST, "/api/providers/media/models", request);
+            persist(userId, current, metadata, revision);
             return withoutSource(metadata);
         } finally {
             lock.unlock();
         }
     }
 
-    public void delete(String fileName, String revision) {
+    public void delete(long userId, String fileName, String revision) {
         requireFileName(fileName);
         requireRevision(revision);
-        ReentrantLock lock = lock(fileName);
+        ReentrantLock lock = lock(userId, fileName);
         lock.lock();
         try {
-            AiMediaProvider current = requireProvider(fileName);
+            AiMediaProvider current = requireProvider(userId, fileName);
             RevisionUtils.requireMatch(revision, current.getRevision());
             ObjectNode request = json.createObjectNode();
             request.put("fileName", fileName);
             request.put("revision", revision);
-            commitRuntimeData(HttpMethod.DELETE, "/api/providers/media/delete", request);
+            // Runtime 侧文件校验由内部调用携带的用户头定位，不会误删他人供应商。
+            commitRuntimeData(userId, HttpMethod.DELETE, "/api/providers/media/delete", request);
             transaction.executeWithoutResult(status -> {
                 int deleted = mapper.delete(new LambdaQueryWrapper<AiMediaProvider>()
+                        .eq(AiMediaProvider::getUserId, userId)
                         .eq(AiMediaProvider::getProviderId, current.getProviderId())
                         .eq(AiMediaProvider::getRevision, revision));
                 if (deleted != 1) {
                     throw stale();
                 }
-                snapshotSync.syncAfterCommit();
+                snapshotSync.syncAfterCommit(userId);
             });
         } finally {
             lock.unlock();
@@ -179,7 +187,7 @@ public class MediaProviderPersistenceService {
     }
 
     /** 数据库权威版本已校验通过后才落库，仍以 revision 做 CAS 防止并发覆盖。 */
-    private void persist(AiMediaProvider current, JsonNode metadata, String expectedRevision) {
+    private void persist(long userId, AiMediaProvider current, JsonNode metadata, String expectedRevision) {
         String source = requireField(metadata, "source");
         String revision = requireRevision(metadata);
         if (!revision.equals(RevisionUtils.sha256(source))) {
@@ -195,41 +203,43 @@ public class MediaProviderPersistenceService {
             update.setModels(models);
             update.setUpdatedAt(OffsetDateTime.now());
             int updated = mapper.update(update, new LambdaUpdateWrapper<AiMediaProvider>()
+                    .eq(AiMediaProvider::getUserId, userId)
                     .eq(AiMediaProvider::getProviderId, current.getProviderId())
                     .eq(AiMediaProvider::getRevision, expectedRevision));
             if (updated != 1) {
                 throw stale();
             }
-            snapshotSync.syncAfterCommit();
+            snapshotSync.syncAfterCommit(userId);
         });
     }
 
-    private JsonNode runtimeData(HttpMethod method, String path, JsonNode body) {
-        HttpResponse<byte[]> upstream = runtime.exchange(method, path, serialize(body));
+    private JsonNode runtimeData(long userId, HttpMethod method, String path, JsonNode body) {
+        HttpResponse<byte[]> upstream = runtime.exchange(method, path, serialize(body), userId);
         return data(upstream);
     }
 
     /**
      * 数据库版本已确认一致时，磁盘快照滞后会让 Bun 误判 404/409；
-     * 先对齐快照再重试一次，仍失败则按上游错误返回。
+     * 先对齐该用户快照再重试一次，仍失败则按上游错误返回。
      */
-    private JsonNode commitRuntimeData(HttpMethod method, String path, JsonNode body) {
+    private JsonNode commitRuntimeData(long userId, HttpMethod method, String path, JsonNode body) {
         try {
-            return runtimeData(method, path, body);
+            return runtimeData(userId, method, path, body);
         } catch (BusinessException exception) {
             if (exception.getStatus() != 404 && exception.getStatus() != 409) {
                 throw exception;
             }
-            repairSnapshot();
-            return runtimeData(method, path, body);
+            repairSnapshot(userId);
+            return runtimeData(userId, method, path, body);
         }
     }
 
-    private void repairSnapshot() {
+    private void repairSnapshot(long userId) {
         try {
-            snapshotSync.syncAfterCommit();
+            snapshotSync.syncUser(userId);
         } catch (RuntimeException exception) {
-            LOG.warn("event=media_provider_snapshot_repair_failed errorType={}", exception.getClass().getSimpleName());
+            LOG.warn("event=media_provider_snapshot_repair_failed userId={} errorType={}",
+                    userId, exception.getClass().getSimpleName());
         }
     }
 
@@ -267,16 +277,23 @@ public class MediaProviderPersistenceService {
         }
     }
 
-    private AiMediaProvider requireProvider(String fileName) {
-        AiMediaProvider provider = findByFileName(fileName);
+    public AiMediaProvider requireProvider(long userId, String fileName) {
+        AiMediaProvider provider = findByFileName(userId, fileName);
         if (provider == null) {
             throw new BusinessException(404, "媒体供应商不存在", Map.of("code", "ENOENT"));
         }
         return provider;
     }
 
-    private AiMediaProvider findByFileName(String fileName) {
+    private AiMediaProvider find(long userId, String providerId) {
+        return mapper.selectOne(new LambdaQueryWrapper<AiMediaProvider>()
+                .eq(AiMediaProvider::getUserId, userId)
+                .eq(AiMediaProvider::getProviderId, providerId));
+    }
+
+    private AiMediaProvider findByFileName(long userId, String fileName) {
         return mapper.selectList(new LambdaQueryWrapper<AiMediaProvider>()
+                .eq(AiMediaProvider::getUserId, userId)
                 .eq(AiMediaProvider::getFileName, fileName)).stream().findFirst().orElse(null);
     }
 
@@ -340,10 +357,6 @@ public class MediaProviderPersistenceService {
         if (revision == null || !REVISION.matcher(revision).matches()) {
             throw new BusinessException(400, "参数错误", null);
         }
-    }
-
-    private ReentrantLock lock(String fileName) {
-        return locks.computeIfAbsent(fileName, key -> new ReentrantLock(true));
     }
 
     private BusinessException exists() {

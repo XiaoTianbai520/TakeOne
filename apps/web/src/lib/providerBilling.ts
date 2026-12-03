@@ -3,6 +3,7 @@ import { onScopeDispose, ref, watch } from "vue";
 import type { ProviderBalance } from "@toonflow/providers";
 import { settings } from "@/stores/settings";
 import { useWorkspaceStore } from "@/stores/workspace";
+import { workspaceHeaders } from "@/lib/http";
 
 // ACT: 技能/供应商安装完成后广播，供余额与节点模型缓存刷新；类型原先寄居在已删除的桌面协议模块。
 declare global {
@@ -20,7 +21,7 @@ export async function getProviderBalance(providerId: string, options: { apiKey?:
   const matchesAccount = options.apiKey === undefined || options.apiKey === currentApiKey;
   const { data } = await axios.post<{ code: number; data: BalanceSnapshot; message?: string }>("/api/ai/media/balance", {
     providerId, ...(options.apiKey !== undefined ? { apiKey: options.apiKey } : {}),
-  }, { signal: options.signal, timeout: 25000, headers: { "x-toonflow-workspace": "1" } });
+  }, { signal: options.signal, timeout: 25000, headers: { ...workspaceHeaders } });
   if (data.code !== 200) throw new Error(data.message || "余额查询失败，请重试");
   if (entry && matchesAccount && !options.signal?.aborted && providerBalances.value.includes(entry)) {
     if (entry.accountId !== data.data.accountId) entry.revision = -1;

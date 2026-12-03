@@ -2,6 +2,7 @@ import { loadSkillsFromDir } from "@earendil-works/pi-coding-agent";
 import { lstat, readdir, readFile, realpath } from "@toonflow/file";
 import { basename, dirname, relative, resolve, sep } from "node:path";
 import conf from "@/utils/conf";
+import { userDirectory } from "@/utils/context";
 import { isWithin, writeWorkspaceFile } from "@/utils/workspace/files";
 
 export const maxBytes = 20 * 1024 * 1024;
@@ -9,7 +10,8 @@ export const maxBytes = 20 * 1024 * 1024;
 const orderFileName = ".toonflowOrder.json";
 
 export function directory() {
-  return resolve(dirname(conf.path), "skills");
+  // 自定义技能按 data/users/<userId>/skills 物理隔离。
+  return resolve(userDirectory(), "skills");
 }
 
 export function isEnabled(name: string) {

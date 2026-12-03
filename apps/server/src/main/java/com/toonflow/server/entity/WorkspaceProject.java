@@ -13,6 +13,8 @@ public class WorkspaceProject {
     private String directory;
     private OffsetDateTime lastOpenedAt;
     private OffsetDateTime createdAt;
+    /** 项目唯一所有者；与 workspace_project_member 中 role = owner 的记录在事务内保持一致。 */
+    private Long ownerUserId;
 
     public Long getId() {
         return id;
@@ -52,5 +54,13 @@ public class WorkspaceProject {
 
     public void setCreatedAt(OffsetDateTime createdAt) {
         this.createdAt = createdAt;
+    }
+
+    public Long getOwnerUserId() {
+        return ownerUserId;
+    }
+
+    public void setOwnerUserId(Long ownerUserId) {
+        this.ownerUserId = ownerUserId;
     }
 }

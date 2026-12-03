@@ -1,11 +1,14 @@
 import { z } from "zod";
 import type { QuestionAnswer, QuestionContext, QuestionRequest } from "@/tools/types";
 import type { AgentEvent } from "@/agent/runtime/types";
+import { currentUserId } from "@/utils/context";
 
 type PendingQuestion = { cwd: string; request: QuestionRequest; cancel(): void; finish(result: QuestionAnswer | Error): void };
 
 // ACT: 提问随当前流存活，不设用户答题超时；断开或停止时取消，多进程时需共享通道。
+// 挂起的提问按 (userId, 工作区, callId) 隔离，成员之间不能代答彼此的授权提问。
 const pendingQuestions = new Map<string, PendingQuestion>();
+const questionKey = (userId: string, cwd: string, callId: string) => `${userId}\0${process.platform === "win32" ? cwd.toLowerCase() : cwd}\0${callId}`;
 
 export function createQuestionContext(cwd: string, send: (event: Extract<AgentEvent, { type: "question" }>) => void, onCancel?: () => void) {
   const activeQuestions = new Set<string>();
@@ -16,15 +19,16 @@ export function createQuestionContext(cwd: string, send: (event: Extract<AgentEv
       signal?.throwIfAborted();
       const callId = crypto.randomUUID();
       return new Promise((resolve, reject) => {
+        const key = questionKey(currentUserId(), cwd, callId);
         const finish = (result: QuestionAnswer | Error) => {
-          if (!pendingQuestions.delete(callId)) return;
+          if (!pendingQuestions.delete(key)) return;
           activeQuestions.delete(callId);
           signal?.removeEventListener("abort", abort);
           if (result instanceof Error) reject(result);
           else resolve(result);
         };
         const abort = () => finish(new Error("提问已取消"));
-        pendingQuestions.set(callId, { cwd, request, finish, cancel() { onCancel?.(); abort(); } });
+        pendingQuestions.set(key, { cwd, request, finish, cancel() { onCancel?.(); abort(); } });
         activeQuestions.add(callId);
         signal?.addEventListener("abort", abort, { once: true });
         try { send({ ...request, type: "question", toolCallId, callId, questions: [request] }); }
@@ -36,13 +40,13 @@ export function createQuestionContext(cwd: string, send: (event: Extract<AgentEv
     context,
     dispose() {
       disposed = true;
-      for (const callId of activeQuestions) pendingQuestions.get(callId)?.finish(new Error("提问所属对话已结束"));
+      for (const key of activeQuestions) pendingQuestions.get(questionKey(currentUserId(), cwd, key))?.finish(new Error("提问所属对话已结束"));
     },
   };
 }
 
 export function answerQuestion(cwd: string, callId: string, response: { answer?: string; values?: unknown; cancelled?: boolean; skipped?: boolean }) {
-  const pending = pendingQuestions.get(callId);
+  const pending = pendingQuestions.get(questionKey(currentUserId(), cwd, callId));
   if (!pending || pending.cwd !== cwd) throw Object.assign(new Error("提问不存在或已结束"), { status: 404 });
   if (response.cancelled) {
     pending.cancel();

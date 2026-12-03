@@ -1,13 +1,15 @@
-import { t, translateError, translateMessage } from "@/lib/messages";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { build, createFfmpeg, downloadSources, getToolStatus, installFfmpeg, target } from "@toonflow/ffmpeg";
 import type { DownloadState, FfmpegMode, SourceId } from "@toonflow/ffmpeg";
 import conf from "@/utils/conf";
+import { currentContext } from "@/utils/context";
 import { getRuntimePlatform } from "@/lib/platform";
+import { t, translateError, translateMessage } from "@/lib/messages";
 
 export { executeRemoteFfmpeg } from "@toonflow/ffmpeg";
 
-const directory = join(dirname(conf.path), "ffmpeg", target);
+// FFmpeg 为服务器级共享二进制（data/ffmpeg），所有用户共用同一份运行环境。
+const directory = join(process.env.TOONFLOW_DATA_DIR ?? join(import.meta.dirname, "../../../../../data"), "ffmpeg", target);
 let download: DownloadState = { phase: "idle", received: 0 };
 let downloadError: unknown;
 // ACT: 沿用 server 单进程模型，每次只下载一套程序；不持久化运行中的任务。
@@ -40,7 +42,8 @@ export function getProgress() {
 }
 
 export async function getStatus() {
-  const raw = conf.get("settings", {}).ffmpeg;
+  // FFmpeg 模式属于个人偏好，读取当前用户快照；未绑定用户时按默认 auto。
+  const raw = currentContext().userId ? conf.get("settings", {}).ffmpeg : undefined;
   const value = raw && typeof raw === "object" && !Array.isArray(raw) ? raw as Record<string, unknown> : {};
   const mode: FfmpegMode = value.mode === "download" || value.mode === "system" ? value.mode : "auto";
   const source = downloadSources.find(item => item.id === value.source)?.id ?? "npmmirror";

@@ -27,8 +27,8 @@ public class AssetService {
         this.mutex = mutex;
     }
 
-    public Map<String, List<AssetEntry>> list() throws IOException {
-        Path root = files.root("assets");
+    public Map<String, List<AssetEntry>> list(long userId) throws IOException {
+        Path root = files.userRoot(userId, "assets");
         return mutex.execute(root, () -> Map.of("entries", listDirectory(root, root)));
     }
 
@@ -42,12 +42,12 @@ public class AssetService {
         return entries;
     }
 
-    public Path read(String path) throws IOException {
-        return files.regularFile(files.root("assets"), path, 4096);
+    public Path read(long userId, String path) throws IOException {
+        return files.regularFile(files.userRoot(userId, "assets"), path, 4096);
     }
 
-    public void save(String path, InputStream input, long contentLength) throws IOException {
-        Path root = files.root("assets");
+    public void save(long userId, String path, InputStream input, long contentLength) throws IOException {
+        Path root = files.userRoot(userId, "assets");
         files.resolve(root, path, 4096);
         if (contentLength > MAX_BYTES) {
             throw new BusinessException(413, "资产不能超过 100MB", null);
@@ -66,16 +66,16 @@ public class AssetService {
         });
     }
 
-    public void mkdir(String path) throws IOException {
-        Path root = files.root("assets");
+    public void mkdir(long userId, String path) throws IOException {
+        Path root = files.userRoot(userId, "assets");
         mutex.execute(root, () -> {
             Files.createDirectory(files.resolve(root, path, 4096));
             return null;
         });
     }
 
-    public void rename(String path, String target) throws IOException {
-        Path root = files.root("assets");
+    public void rename(long userId, String path, String target) throws IOException {
+        Path root = files.userRoot(userId, "assets");
         mutex.execute(root, () -> {
             Path source = files.resolve(root, path, 4096);
             Path destination = files.resolve(root, target, 4096);
@@ -90,8 +90,8 @@ public class AssetService {
         });
     }
 
-    public void remove(String path) throws IOException {
-        Path root = files.root("assets");
+    public void remove(long userId, String path) throws IOException {
+        Path root = files.userRoot(userId, "assets");
         mutex.execute(root, () -> {
             files.removeTree(root, files.resolve(root, path, 4096));
             return null;

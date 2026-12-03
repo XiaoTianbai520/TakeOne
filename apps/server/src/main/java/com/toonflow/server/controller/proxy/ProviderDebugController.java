@@ -4,6 +4,8 @@ import com.toonflow.server.proxy.AgentRuntimeClient;
 import com.toonflow.server.proxy.ProxyRequests;
 import com.toonflow.server.proxy.ProxyResponses;
 import com.toonflow.server.proxy.StreamRelay;
+import com.toonflow.server.proxy.UserStreamRegistry;
+import com.toonflow.server.proxy.WorkspaceGuard;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
@@ -12,23 +14,29 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-/** 媒体供应商在线调试台：静态解析与沙箱试运行。 */
+/** 媒体供应商在线调试台：静态解析与沙箱试运行，均绑定当前用户。 */
 @RestController
 public class ProviderDebugController {
     private static final int MAX_BODY_BYTES = 16 * 1024 * 1024;
     private final AgentRuntimeClient runtime;
     private final ProxyRequests requests;
+    private final WorkspaceGuard workspace;
+    private final UserStreamRegistry streams;
 
-    public ProviderDebugController(AgentRuntimeClient runtime, ProxyRequests requests) {
+    public ProviderDebugController(AgentRuntimeClient runtime, ProxyRequests requests, WorkspaceGuard workspace,
+            UserStreamRegistry streams) {
         this.runtime = runtime;
         this.requests = requests;
+        this.workspace = workspace;
+        this.streams = streams;
     }
 
     @PostMapping("/api/providers/debug/inspect")
     public ResponseEntity<byte[]> inspect(HttpServletRequest request) throws IOException {
         byte[] raw = requests.body(request, MAX_BODY_BYTES);
         requests.object(raw);
-        return ProxyResponses.passThrough(runtime.exchange(HttpMethod.POST, "/api/providers/debug/inspect", raw));
+        return ProxyResponses.passThrough(runtime.exchange(HttpMethod.POST, "/api/providers/debug/inspect", raw,
+                workspace.requireUser(request)));
     }
 
     /** NDJSON 流：抓包日志与结果事件逐行 flush，断开时终止沙箱执行。 */
@@ -36,7 +44,8 @@ public class ProviderDebugController {
     public void run(HttpServletRequest request, HttpServletResponse response) throws IOException {
         byte[] raw = requests.body(request, MAX_BODY_BYTES);
         requests.object(raw);
-        StreamRelay.relay(runtime.openStream(HttpMethod.POST, "/api/providers/debug/run", raw), response,
-                StreamRelay.Protocol.NDJSON);
+        long userId = workspace.requireUser(request);
+        StreamRelay.relay(runtime.openStream(HttpMethod.POST, "/api/providers/debug/run", raw, userId), response,
+                StreamRelay.Protocol.NDJSON, streams, userId);
     }
 }

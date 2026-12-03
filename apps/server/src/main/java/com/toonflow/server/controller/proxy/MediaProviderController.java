@@ -7,6 +7,7 @@ import com.toonflow.server.proxy.AgentRuntimeClient;
 import com.toonflow.server.proxy.MediaProviderPersistenceService;
 import com.toonflow.server.proxy.ProxyRequests;
 import com.toonflow.server.proxy.ProxyResponses;
+import com.toonflow.server.service.user.UserIdentity;
 import jakarta.servlet.http.HttpServletRequest;
 import java.io.IOException;
 import java.net.http.HttpResponse;
@@ -19,8 +20,8 @@ import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * 媒体供应商沙箱（6 个接口）。写操作由 Bun 完成 AST 校验与模型拉取，
- * 权威数据落 ai_media_provider，磁盘快照在事务提交后原子派生。
+ * 媒体供应商沙箱（6 个接口，契约 3.6.7 ~ 3.6.12）。写操作由 Bun 完成 AST 校验与模型拉取，
+ * 权威数据按 (user_id, provider_id) 落 ai_media_provider，事务提交后原子派生该用户的磁盘快照。
  */
 @RestController
 public class MediaProviderController {
@@ -29,25 +30,29 @@ public class MediaProviderController {
     private final MediaProviderPersistenceService providers;
     private final ProxyRequests requests;
     private final ObjectMapper json;
+    private final UserIdentity identity;
 
     public MediaProviderController(AgentRuntimeClient runtime, MediaProviderPersistenceService providers,
-            ProxyRequests requests, ObjectMapper json) {
+            ProxyRequests requests, ObjectMapper json, UserIdentity identity) {
         this.runtime = runtime;
         this.providers = providers;
         this.requests = requests;
         this.json = json;
+        this.identity = identity;
     }
 
     @GetMapping("/api/providers/media/list")
-    public ResponseEntity<byte[]> list() {
-        return ProxyResponses.passThrough(runtime.exchange(HttpMethod.GET, "/api/providers/media/list", null));
+    public ResponseEntity<byte[]> list(HttpServletRequest request) {
+        return ProxyResponses.passThrough(runtime.exchange(HttpMethod.GET, "/api/providers/media/list", null,
+                identity.resolve(request)));
     }
 
     @PostMapping("/api/providers/media/validate")
     public ResponseEntity<?> validate(HttpServletRequest request) throws IOException {
+        long userId = identity.resolve(request);
         byte[] raw = requests.body(request, MAX_BODY_BYTES);
         requests.object(raw);
-        HttpResponse<byte[]> upstream = runtime.exchange(HttpMethod.POST, "/api/providers/media/validate", raw);
+        HttpResponse<byte[]> upstream = runtime.exchange(HttpMethod.POST, "/api/providers/media/validate", raw, userId);
         if (upstream.statusCode() != 200) {
             return ProxyResponses.passThrough(upstream);
         }
@@ -57,33 +62,37 @@ public class MediaProviderController {
 
     @PostMapping("/api/providers/media/add")
     public ResponseEntity<?> add(HttpServletRequest request) throws IOException {
+        long userId = identity.resolve(request);
         JsonNode body = requests.object(requests.body(request, MAX_BODY_BYTES));
         JsonNode source = body.get("source");
         if (source == null || !source.isTextual()) {
             throw new BusinessException(400, "参数错误", null);
         }
-        return ProxyResponses.envelope(200, providers.add(source.textValue()), "媒体供应商已添加");
+        return ProxyResponses.envelope(200, providers.add(userId, source.textValue()), "媒体供应商已添加");
     }
 
     @PutMapping("/api/providers/media/save")
     public ResponseEntity<?> save(HttpServletRequest request) throws IOException {
+        long userId = identity.resolve(request);
         JsonNode body = requests.object(requests.body(request, MAX_BODY_BYTES));
         JsonNode models = body.get("models");
         return ProxyResponses.envelope(200,
-                providers.save(text(body, "fileName"), models, text(body, "revision")), "模型列表已保存");
+                providers.save(userId, text(body, "fileName"), models, text(body, "revision")), "模型列表已保存");
     }
 
     @PostMapping("/api/providers/media/models")
     public ResponseEntity<?> refreshModels(HttpServletRequest request) throws IOException {
+        long userId = identity.resolve(request);
         JsonNode body = requests.object(requests.body(request, MAX_BODY_BYTES));
         return ProxyResponses.envelope(200,
-                providers.refreshModels(text(body, "fileName"), text(body, "revision")), "模型列表已刷新");
+                providers.refreshModels(userId, text(body, "fileName"), text(body, "revision")), "模型列表已刷新");
     }
 
     @DeleteMapping("/api/providers/media/delete")
     public ResponseEntity<?> delete(HttpServletRequest request) throws IOException {
+        long userId = identity.resolve(request);
         JsonNode body = requests.object(requests.body(request, MAX_BODY_BYTES));
-        providers.delete(text(body, "fileName"), text(body, "revision"));
+        providers.delete(userId, text(body, "fileName"), text(body, "revision"));
         return ProxyResponses.envelope(200, null, "媒体供应商已删除");
     }
 

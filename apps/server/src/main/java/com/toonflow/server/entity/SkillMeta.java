@@ -1,22 +1,31 @@
 package com.toonflow.server.entity;
 
-import com.baomidou.mybatisplus.annotation.IdType;
-import com.baomidou.mybatisplus.annotation.TableId;
-import com.baomidou.mybatisplus.annotation.TableName;
 import com.baomidou.mybatisplus.annotation.TableField;
+import com.baomidou.mybatisplus.annotation.TableName;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.toonflow.server.common.JsonbTypeHandler;
 import java.time.OffsetDateTime;
 
+/** 复合主键 (user_id, skill_name)：内置技能启用状态与个人技能元数据按用户独立保存。 */
 @TableName(value = "skill_meta", autoResultMap = true)
 public class SkillMeta {
-    @TableId(value = "skill_name", type = IdType.INPUT)
+    @TableField("user_id")
+    private Long userId;
+    @TableField("skill_name")
     private String skillName;
     private String description;
     private Boolean enabled;
     @TableField(value = "file_order", typeHandler = JsonbTypeHandler.class)
     private JsonNode fileOrder;
     private OffsetDateTime updatedAt;
+
+    public Long getUserId() {
+        return userId;
+    }
+
+    public void setUserId(Long userId) {
+        this.userId = userId;
+    }
 
     public String getSkillName() {
         return skillName;

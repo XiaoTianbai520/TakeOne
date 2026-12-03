@@ -13,6 +13,7 @@ import com.toonflow.server.mapper.AiLanguageProviderMapper;
 import com.toonflow.server.mapper.AiMediaProviderMapper;
 import com.toonflow.server.mapper.SysSettingMapper;
 import com.toonflow.server.service.DataSnapshotSyncService;
+import com.toonflow.server.service.legacy.LegacyDataClaimService;
 import java.net.URI;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
@@ -37,18 +38,23 @@ public class SettingsService {
     private final AiLanguageProviderMapper languageMapper;
     private final AiMediaProviderMapper mediaMapper;
     private final DataSnapshotSyncService snapshotSync;
+    private final UserSettingStore userSettings;
+    private final LegacyDataClaimService legacyClaim;
     private final ObjectMapper json;
     private final TransactionTemplate writeTransaction;
     private final TransactionTemplate readTransaction;
     private final ReentrantLock saveLock = new ReentrantLock(true);
 
     public SettingsService(SysSettingMapper settingMapper, AiLanguageProviderMapper languageMapper,
-            AiMediaProviderMapper mediaMapper, DataSnapshotSyncService snapshotSync, ObjectMapper json,
+            AiMediaProviderMapper mediaMapper, DataSnapshotSyncService snapshotSync, UserSettingStore userSettings,
+            LegacyDataClaimService legacyClaim, ObjectMapper json,
             PlatformTransactionManager transactionManager) {
         this.settingMapper = settingMapper;
         this.languageMapper = languageMapper;
         this.mediaMapper = mediaMapper;
         this.snapshotSync = snapshotSync;
+        this.userSettings = userSettings;
+        this.legacyClaim = legacyClaim;
         this.json = json;
         this.writeTransaction = new TransactionTemplate(transactionManager);
         this.readTransaction = new TransactionTemplate(transactionManager);
@@ -56,14 +62,16 @@ public class SettingsService {
         this.readTransaction.setIsolationLevel(TransactionDefinition.ISOLATION_REPEATABLE_READ);
     }
 
-    public JsonNode get() {
-        return Objects.requireNonNull(readTransaction.execute(status -> loadSettings()));
+    /** 用户级设置：读取当前用户快照，写入后按 userId 原子同步至 data/users/&lt;userId&gt;/。 */
+public JsonNode get(long userId) {
+        return Objects.requireNonNull(readTransaction.execute(status -> loadSettings(userId)));
     }
 
-    private ObjectNode loadSettings() {
+    private ObjectNode loadSettings(long userId) {
         ObjectNode settings = json.createObjectNode();
         for (SysSetting setting : settingMapper.selectList(
-                new LambdaQueryWrapper<SysSetting>().orderByAsc(SysSetting::getSettingKey))) {
+                new LambdaQueryWrapper<SysSetting>().eq(SysSetting::getUserId, userId)
+                        .orderByAsc(SysSetting::getSettingKey))) {
             settings.set(setting.getSettingKey(), setting.getSettingValue());
         }
         stripExcluded(settings);
@@ -71,7 +79,8 @@ public class SettingsService {
         settings.remove(List.of("providers", "mediaProviders", "customProviders", "mediaProviderConfigs"));
         ArrayNode providers = json.createArrayNode();
         for (AiLanguageProvider provider : languageMapper.selectList(
-                new LambdaQueryWrapper<AiLanguageProvider>().orderByAsc(AiLanguageProvider::getProviderId))) {
+                new LambdaQueryWrapper<AiLanguageProvider>().eq(AiLanguageProvider::getUserId, userId)
+                        .orderByAsc(AiLanguageProvider::getProviderId))) {
             ObjectNode value = providers.addObject();
             value.put("id", provider.getProviderId());
             value.put("label", provider.getLabel());
@@ -86,7 +95,8 @@ public class SettingsService {
         }
         ObjectNode mediaProviders = json.createObjectNode();
         for (AiMediaProvider provider : mediaMapper.selectList(
-                new LambdaQueryWrapper<AiMediaProvider>().orderByAsc(AiMediaProvider::getProviderId))) {
+                new LambdaQueryWrapper<AiMediaProvider>().eq(AiMediaProvider::getUserId, userId)
+                        .orderByAsc(AiMediaProvider::getProviderId))) {
             ObjectNode value = mediaProviders.putObject(provider.getProviderId());
             value.set("config", provider.getConfig());
             value.put("enabled", provider.getEnabled());
@@ -98,7 +108,7 @@ public class SettingsService {
         return settings;
     }
 
-    public JsonNode save(JsonNode body) {
+    public JsonNode save(long userId, JsonNode body) {
         require(body != null && body.isObject() && body.path("settings").isObject());
         ObjectNode settings = ((ObjectNode) body.get("settings")).deepCopy();
         // DEC-03 / DEC-07：先剥离，再校验，遗留字段即使类型错误也不生效。
@@ -107,15 +117,24 @@ public class SettingsService {
         List<AiLanguageProvider> languages = parseLanguages(settings.path("providers"));
         saveLock.lock();
         try {
-            return Objects.requireNonNull(writeTransaction.execute(status -> saveSettings(settings, languages)));
+            SaveResult result = Objects.requireNonNull(
+                    writeTransaction.execute(status -> saveSettings(userId, settings, languages)));
+            return result.payload();
         } finally {
             saveLock.unlock();
         }
     }
 
-    private ObjectNode saveSettings(ObjectNode settings, List<AiLanguageProvider> languages) {
+    private SaveResult saveSettings(long userId, ObjectNode settings, List<AiLanguageProvider> languages) {
+        // 完整覆盖设置或移除模型时，保留此前已取得的引导完成状态。
+        if (userSettings.flag(userId, "helloCompleted") || legacyClaim.hasUsableLanguageModel(userId)) {
+            settings.put("helloCompleted", true);
+        } else if (settings.path("helloCompleted").asBoolean(false)) {
+            require(languages.stream().anyMatch(LegacyDataClaimService::isUsableLanguageProvider));
+        }
         JsonNode media = settings.path("mediaProviders");
-        List<AiMediaProvider> installed = mediaMapper.selectList(null);
+        List<AiMediaProvider> installed = mediaMapper.selectList(new LambdaQueryWrapper<AiMediaProvider>()
+                .eq(AiMediaProvider::getUserId, userId));
         Set<String> installedIds = new HashSet<>();
         installed.forEach(provider -> installedIds.add(provider.getProviderId()));
         media.fieldNames().forEachRemaining(id -> require(installedIds.contains(id)));
@@ -128,19 +147,22 @@ public class SettingsService {
         result.set("nodeMenu", settings.path("general").path("nodeMenu").isMissingNode()
                 ? json.nullNode() : settings.get("general").get("nodeMenu"));
 
-        settingMapper.delete(new LambdaQueryWrapper<SysSetting>());
+        settingMapper.delete(new LambdaQueryWrapper<SysSetting>().eq(SysSetting::getUserId, userId));
         ObjectNode values = settings.deepCopy();
         values.remove(List.of("providers", "mediaProviders", "customProviders", "mediaProviderConfigs"));
         OffsetDateTime now = OffsetDateTime.now();
         values.properties().forEach(entry -> {
             SysSetting setting = new SysSetting();
+            setting.setUserId(userId);
             setting.setSettingKey(entry.getKey());
             setting.setSettingValue(entry.getValue());
             setting.setUpdatedAt(now);
             settingMapper.insert(setting);
         });
-        languageMapper.delete(new LambdaQueryWrapper<AiLanguageProvider>());
+        languageMapper.delete(new LambdaQueryWrapper<AiLanguageProvider>()
+                .eq(AiLanguageProvider::getUserId, userId));
         for (AiLanguageProvider provider : languages) {
+            provider.setUserId(userId);
             provider.setUpdatedAt(now);
             languageMapper.insert(provider);
         }
@@ -148,14 +170,20 @@ public class SettingsService {
             JsonNode value = media.path(provider.getProviderId());
             // 完整覆盖配置时保留源码、revision、模型定义；安装/删除属于供应商模块。
             AiMediaProvider update = new AiMediaProvider();
-            update.setProviderId(provider.getProviderId());
             update.setConfig(value.has("config") ? value.get("config") : json.createObjectNode());
             update.setEnabled(value.path("enabled").asBoolean(false));
             update.setUpdatedAt(now);
-            mediaMapper.updateById(update);
+            mediaMapper.update(update, new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<AiMediaProvider>()
+                    .eq(AiMediaProvider::getUserId, userId)
+                    .eq(AiMediaProvider::getProviderId, provider.getProviderId()));
         }
-        snapshotSync.syncAfterCommit();
-        return result;
+        // 事务提交后由方法返回值携带同步句柄；提交前不写盘，回滚不会产生副作用快照。
+        DataSnapshotSyncService.UserSync sync = snapshotSync.synchronousAfterCommit(userId);
+        return new SaveResult(result, sync);
+    }
+
+    /** saveSettings 的返回：响应体 + 提交后同步句柄。 */
+    private record SaveResult(ObjectNode payload, DataSnapshotSyncService.UserSync sync) {
     }
 
     public Map<String, Object> systemPrompt() {
@@ -177,6 +205,7 @@ public class SettingsService {
 
     private void validateSettings(ObjectNode settings) {
         settings.fieldNames().forEachRemaining(key -> require(!key.isBlank() && key.length() <= 64));
+        require(!settings.has("helloCompleted") || settings.get("helloCompleted").isBoolean());
         if (settings.has("agentSystemPrompt")) {
             require(settings.get("agentSystemPrompt").isTextual());
             if (settings.get("agentSystemPrompt").textValue().length() > 50000) {

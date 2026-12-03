@@ -7,6 +7,7 @@
       <aside class="sidebar" aria-label="设置分类">
         <template v-for="item in settingsPanels" :key="item.id">
           <button
+            v-if="!item.adminOnly || isAdmin()"
             class="settingsItem"
             type="button"
             :aria-label="item.label"
@@ -38,19 +39,33 @@
 </template>
 
 <script setup lang="ts">
-import { defineAsyncComponent, shallowRef } from "vue";
-import { IconPalette, IconSettings, IconPhotoVideo, IconBook, IconUserCog, IconSubtitlesAi, IconCheck } from "@tabler/icons-vue";
+import { defineAsyncComponent, shallowRef, watch } from "vue";
+import { IconPalette, IconSettings, IconPhotoVideo, IconBook, IconUserCog, IconSubtitlesAi, IconCheck, IconUser, IconShieldLock } from "@tabler/icons-vue";
+import { isAdmin } from "@/stores/auth";
 
+// 个人账号面板对全体登录用户开放；“用户与系统管理”仅系统管理员可见。
 const settingsPanels = [
+  { id: "account", label: "个人账号", icon: IconUser, component: defineAsyncComponent(() => import("./panels/account.vue")) },
   { id: "ui", label: "界面设置", icon: IconPalette, component: defineAsyncComponent(() => import("./panels/ui.vue")) },
   { id: "general", label: "常规与快捷键", icon: IconSettings, component: defineAsyncComponent(() => import("./panels/general/index.vue")) },
   { id: "languageModel", label: "文本模型供应商", icon: IconSubtitlesAi, component: defineAsyncComponent(() => import("./panels/languageModel/index.vue")) },
   { id: "mediaModel", label: "媒体模型供应商", icon: IconPhotoVideo, component: defineAsyncComponent(() => import("./panels/mediaModel/index.vue")) },
   { id: "pluginMarket", label: "技能与 FFmpeg 管理", icon: IconBook, component: defineAsyncComponent(() => import("./panels/pluginMarket/index.vue")) },
   { id: "personalization", label: "个性化", icon: IconUserCog, component: defineAsyncComponent(() => import("./panels/personalization.vue")) },
+  { id: "admin", label: "用户与系统管理", icon: IconShieldLock, adminOnly: true, component: defineAsyncComponent(() => import("./panels/systemAdmin.vue")) },
 ];
 const activePanel = shallowRef(settingsPanels[0]!);
 const visible = defineModel<boolean>({ default: false });
+// 允许外部直接打开指定面板（例如账号菜单里的“用户与系统管理”）。
+const initialPanel = defineModel<string>("panel", { default: "" });
+watch(visible, open => {
+  if (!open) return;
+  const target = settingsPanels.find(item => item.id === initialPanel.value && (!item.adminOnly || isAdmin()));
+  if (target) activePanel.value = target;
+  else if (activePanel.value.adminOnly && !isAdmin()) activePanel.value = settingsPanels[0]!;
+  initialPanel.value = "";
+});
+watch(() => isAdmin(), admin => { if (!admin && activePanel.value.adminOnly) activePanel.value = settingsPanels[0]!; });
 </script>
 
 <style lang="scss">

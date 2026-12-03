@@ -23,6 +23,14 @@ mybatis-plus:
     banner: false
 toonflow:
   data-dir: ${TOONFLOW_DATA_DIR:../../data}
+  auth:
+    # auto：请求为 HTTPS 或 X-Forwarded-Proto: https 时附加 Secure；true/false 强制。
+    cookie-secure: ${TOONFLOW_COOKIE_SECURE:auto}
+    rate-limit:
+      # TBD-IMP-04：同 IP / 同用户名滑动窗口失败上限、窗口时长与冷却秒数。
+      max-failures: ${TOONFLOW_AUTH_MAX_FAILURES:10}
+      window-seconds: ${TOONFLOW_AUTH_WINDOW_SECONDS:300}
+      cooldown-seconds: ${TOONFLOW_AUTH_COOLDOWN_SECONDS:300}
   snapshot:
     max-attempts: ${TOONFLOW_SNAPSHOT_MAX_ATTEMPTS:3}
     initial-backoff-ms: ${TOONFLOW_SNAPSHOT_BACKOFF_MS:50}

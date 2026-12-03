@@ -115,6 +115,40 @@ public class PathSandbox {
         return names;
     }
 
+    /**
+     * 创建新文件并原子替换（用于服务端派生快照，路径由服务端自行拼装）。
+     * 目标文件可能尚不存在，因此基于已存在的父目录做边界校验，而不是对新文件本身调用 toRealPath()。
+     */
+    public void writeNewFileAtomic(Path directory, String relativePath, byte[] content) throws IOException {
+        Path root = root(directory);
+        Path target = resolve(root, relativePath);
+        Path parent = target.getParent();
+        if (parent == null || !parent.startsWith(root) || !Files.isDirectory(parent)) {
+            throw new java.nio.file.NoSuchFileException("目标父目录不存在");
+        }
+        Path temporary = Files.getFileStore(parent).supportsFileAttributeView("posix")
+                ? Files.createTempFile(parent, ".snapshot-", ".tmp",
+                        PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")))
+                : Files.createTempFile(parent, ".snapshot-", ".tmp");
+        try {
+            try (FileChannel channel = FileChannel.open(temporary, StandardOpenOption.WRITE)) {
+                ByteBuffer buffer = ByteBuffer.wrap(content);
+                while (buffer.hasRemaining()) {
+                    channel.write(buffer);
+                }
+                channel.force(true);
+            }
+            Files.move(temporary, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+        } finally {
+            try {
+                Files.deleteIfExists(temporary);
+            } catch (IOException exception) {
+                LOG.error("event=atomic_temp_cleanup_failed errorType={}", exception.getClass().getSimpleName());
+                throw exception;
+            }
+        }
+    }
+
     public boolean synchronizeFile(Path directory, String relativePath, byte[] content) throws IOException {
         Path target = resolve(directory, relativePath);
         return mutex.execute(target, () -> {

@@ -7,8 +7,8 @@
       </div>
       <div class="headerActions">
         <el-button class="headerButton" round :icon="IconBrandGithub" tag="a" href="https://github.com/XiaoTianbai520/TakeOne" target="_blank" rel="noopener noreferrer">GitHub</el-button>
-        <el-button class="headerButton" round :icon="IconSettings" aria-label="设置" @click="settingsVisible = true">设置</el-button>
-        <span class="avatar" aria-hidden="true">T</span>
+        <el-button class="headerButton" round :icon="IconSettings" aria-label="设置" @click="openSettings()">设置</el-button>
+        <accountMenu @logout="leaveAfterLogout" @openAdmin="openSettings('admin')" />
       </div>
     </el-header>
     <el-main class="pageContent">
@@ -48,7 +48,10 @@
       </section>
       <section class="projectList" aria-labelledby="projectListTitle">
         <div class="sectionHeader">
-          <h2 id="projectListTitle">项目列表 <span>{{ sortedProjects.length }}</span></h2>
+          <h2 id="projectListTitle">项目列表 <span>{{ filteredProjects.length }}</span></h2>
+          <div class="scopeTabs" role="tablist" aria-label="项目归属筛选">
+            <button v-for="item in scopeTabs" :key="item.value" class="scopeTab" type="button" role="tab" :aria-selected="scope === item.value" :class="{ active: scope === item.value }" @click="scope = item.value">{{ item.label }}</button>
+          </div>
           <div class="projectTools">
             <el-button class="outlineButton" :icon="IconFolderOpen" :disabled="creating || opening" @click="openProject()">导入项目</el-button>
             <el-button class="outlineButton" :icon="IconFolderPlus" :disabled="creating || opening" @click="createProject(false)">新建项目</el-button>
@@ -59,8 +62,8 @@
             </el-radio-group>
           </div>
         </div>
-        <div v-if="sortedProjects.length" class="projectItems" :class="{ listView: viewMode === 'list' }">
-          <el-card v-for="(project, index) in sortedProjects" :key="project.directory" class="projectCard" shadow="never" :bodyStyle="{ padding: '0' }">
+        <div v-if="filteredProjects.length" class="projectItems" :class="{ listView: viewMode === 'list' }">
+          <el-card v-for="(project, index) in filteredProjects" :key="project.directory" class="projectCard" shadow="never" :bodyStyle="{ padding: '0' }">
             <button class="projectEntry" type="button" :disabled="creating || opening" :aria-label="`打开项目 ${project.name}`" @click="openProject(project)">
               <span class="projectCover" :class="`tone-${index % 4 + 1}`" aria-hidden="true">
                 <span class="coverGrid" />
@@ -70,26 +73,38 @@
               </span>
               <span class="projectInfo">
                 <span class="projectName" :title="project.name">{{ project.name }}<icon-dots :size="16" /></span>
+                <span class="projectTags">
+                  <span class="roleBadge" :class="`role-${project.role}`">{{ roleLabels[project.role] }}</span>
+                  <span class="memberCount" :title="`${project.memberCount} 名成员`"><icon-users :size="11" aria-hidden="true" />{{ project.memberCount }}</span>
+                </span>
                 <span class="projectPath" :title="project.path">{{ project.path }}</span>
-                <span class="projectTime">最近打开 {{ new Date(project.lastOpenedAt).toLocaleString("zh-CN", { hour12: false }) }}</span>
+                <span class="projectTime">最近打开 {{ formatOpened(project.lastOpenedAt) }}</span>
               </span>
             </button>
             <div class="projectActions">
-              <el-button text :icon="IconEdit" :disabled="creating || opening" :aria-label="`重命名项目 ${project.name}`" title="重命名" @click="renameProject(project)" />
-              <el-button text type="danger" :icon="IconTrash" :disabled="creating || opening" :aria-label="`删除项目 ${project.name}`" title="删除项目" @click="removeProject(project)" />
+              <el-button text :icon="IconUsers" :disabled="creating || opening" :aria-label="`管理项目成员 ${project.name}`" title="成员管理" @click.stop="openMembers(project)" />
+              <el-button v-if="project.role !== 'editor'" text :icon="IconEdit" :disabled="creating || opening" :aria-label="`重命名项目 ${project.name}`" title="重命名" @click.stop="renameProject(project)" />
+              <el-button v-if="project.role === 'owner'" text type="danger" :icon="IconTrash" :disabled="creating || opening" :aria-label="`删除项目 ${project.name}`" title="删除项目" @click.stop="removeProject(project)" />
             </div>
           </el-card>
         </div>
         <div v-else class="emptyProjects">
           <icon-folder-plus :size="28" stroke="1.4" />
-          <strong>从第一个项目开始</strong>
-          <span>点击“新建项目”，或在上方描述你的故事创意。</span>
+          <template v-if="scope === 'shared'">
+            <strong>还没有共享给你的项目</strong>
+            <span>项目所有者或管理员按用户名把你添加为协作成员后，会显示在这里。</span>
+          </template>
+          <template v-else>
+            <strong>从第一个项目开始</strong>
+            <span>点击“新建项目”，或在上方描述你的故事创意。</span>
+          </template>
         </div>
       </section>
-      <footer class="homeFoot"><icon-lock :size="13" />画布与素材保存在服务器工作区 · 无需账号即可开始</footer>
+      <footer class="homeFoot"><icon-lock :size="13" />画布与素材保存在你的账号空间 · 模型 Key 与个人记忆按账号隔离</footer>
     </el-main>
-    <settings v-model="settingsVisible" />
+    <settings v-model="settingsVisible" v-model:panel="settingsPanel" />
     <workspacePicker ref="relocationPicker" hideTrigger />
+    <projectMembers v-model="membersVisible" :project="membersProject" @leave="onMemberLeft" @changed="refreshProjects" />
   </el-container>
 </template>
 
@@ -111,13 +126,16 @@ import {
 } from "@tabler/icons-vue";
 import modelPopover from "@/components/modelPopover.vue";
 import attachmentList from "@/components/agent/attachmentList.vue";
+import accountMenu from "@/components/accountMenu.vue";
 import { createPastedTextFile, readTextAttachment } from "@/components/agent/textAttachments";
 import type { AgentAttachment } from "@/components/agent/types";
 import logoUrl from "@toonflow/assets/logo.svg";
-import { useWorkspaceStore, type Project } from "@/stores/workspace";
+import { useWorkspaceStore, type Project, type ProjectRole, type ProjectScope } from "@/stores/workspace";
 import useWorkspaceFiles from "@/lib/workspaceFiles";
+import { currentUser } from "@/stores/auth";
 import settings from "@/components/settings/index.vue";
 import workspacePicker from "./workspacePicker.vue";
+import projectMembers from "./projectMembers.vue";
 
 const settingsVisible = ref(false);
 const router = useRouter();
@@ -202,6 +220,52 @@ const selectedModel = ref("");
 const reasoningEffort = ref("");
 const sortDescending = ref(true);
 const viewMode = ref("grid");
+const settingsPanel = ref("");
+const membersVisible = ref(false);
+const membersProject = ref<Project | null>(null);
+const scope = ref<ProjectScope>("all");
+const scopeTabs: { value: ProjectScope; label: string }[] = [
+  { value: "all", label: "全部" },
+  { value: "owned", label: "我拥有的" },
+  { value: "shared", label: "共享给我的" },
+];
+const roleLabels: Record<ProjectRole, string> = { owner: "所有者", manager: "项目管理员", editor: "编辑者" };
+
+function openSettings(panel = "") {
+  settingsPanel.value = panel;
+  settingsVisible.value = true;
+}
+
+function leaveAfterLogout() {
+  void router.replace("/login");
+}
+
+function formatOpened(time: number) {
+  return time ? new Date(time).toLocaleString("zh-CN", { hour12: false }) : "尚未打开";
+}
+
+function openMembers(project: Project) {
+  membersProject.value = project;
+  membersVisible.value = true;
+}
+
+async function onMemberLeft() {
+  membersProject.value = null;
+  await refreshProjects();
+}
+
+async function refreshProjects() {
+  await workspaceStore.loadProjects().catch(() => undefined);
+  const current = workspaceStore.projectList.find(item => item.id === membersProject.value?.id);
+  if (current) membersProject.value = current;
+}
+
+const filteredProjects = computed(() => {
+  const userId = currentUser.value?.id;
+  const list = projectList.value.filter(project => scope.value === "all"
+    || (scope.value === "owned" ? project.ownerUserId === userId : project.ownerUserId !== userId));
+  return list.sort((left, right) => sortDescending.value ? right.lastOpenedAt - left.lastOpenedAt : left.lastOpenedAt - right.lastOpenedAt);
+});
 const creationTemplates = [
   { title: "短剧分镜", description: "从小说章节拆解为分镜脚本与画面", icon: IconMovie, prompt: "把这段故事拆成 6 个连贯分镜，补充景别、运镜、画面描述与时长。" },
   { title: "角色设定", description: "生成三视图，锁定全剧一致形象", icon: IconUsers, prompt: "为故事主角生成角色设定与三视图，保持后续所有镜头中的形象一致。" },
@@ -211,9 +275,6 @@ function applyTemplate(value: string) {
   prompt.value = value;
   void nextTick(() => promptInput.value?.focus());
 }
-const sortedProjects = computed(() => [...projectList.value].sort((left, right) =>
-  sortDescending.value ? right.lastOpenedAt - left.lastOpenedAt : left.lastOpenedAt - right.lastOpenedAt
-));
 
 function pasteAttachments(event: ClipboardEvent) {
   if (creating.value || opening.value) return;
@@ -327,17 +388,7 @@ async function openProject(project?: Project) {
   try {
     const directory = project?.directory ?? await relocationPicker.value?.chooseDirectory();
     if (!directory) return;
-    try { await workspaceStore.openProject(directory); }
-    catch (err) {
-      if (!project || !axios.isAxiosError(err) || err.response?.status !== 404) throw err;
-      const reselect = await ElMessageBox.confirm(`项目“${project.name}”的文件夹不存在，是否重新选择文件夹？`, "工作目录不存在", {
-        confirmButtonText: "重新选择", cancelButtonText: "取消", type: "warning",
-      }).then(() => true, () => false);
-      if (!reselect) return;
-      const directory = await relocationPicker.value?.chooseDirectory();
-      if (!directory) return;
-      await workspaceStore.openProject(directory, project.directory);
-    }
+    await workspaceStore.openProject(directory);
     await router.push("/workspace");
   } catch (err) {
     ElMessage.error(axios.isAxiosError<{ message?: string }>(err)
@@ -347,7 +398,7 @@ async function openProject(project?: Project) {
 }
 
 async function renameProject(project: Project) {
-  const result = await ElMessageBox.prompt("请输入项目名称", "重命名项目", {
+  const result = await ElMessageBox.prompt("请输入项目名称（只修改显示名称，不影响磁盘目录）", "重命名项目", {
     inputValue: project.name, confirmButtonText: "保存", cancelButtonText: "取消",
     inputValidator: value => !!value?.trim() || "项目名称不能为空",
   }).catch(() => null);
@@ -360,7 +411,7 @@ async function renameProject(project: Project) {
 }
 
 async function removeProject(project: Project) {
-  const confirmed = await ElMessageBox.confirm(`将永久删除服务器上的项目目录「${project.name}」及其中的全部画布与素材，且不可恢复。`, "删除项目", {
+  const confirmed = await ElMessageBox.confirm(`将永久删除服务器上的项目目录「${project.name}」及其中的全部画布、素材与所有成员的项目数据，且不可恢复。`, "删除项目", {
     confirmButtonText: "确认删除", cancelButtonText: "取消", type: "warning",
   }).then(() => true).catch(() => false);
   if (!confirmed) return;
@@ -678,6 +729,29 @@ async function createProject(fromPrompt = true) {
         }
       }
       .projectTools { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+      .scopeTabs {
+        display: flex;
+        gap: 2px;
+        padding: 3px;
+        border-radius: 999px;
+        background: var(--tf-panel-2);
+        .scopeTab {
+          height: 26px;
+          padding: 0 12px;
+          border: 0;
+          border-radius: 999px;
+          background: transparent;
+          color: var(--tf-text-3);
+          font: inherit;
+          font-size: 12px;
+          white-space: nowrap;
+          cursor: pointer;
+          transition: background 140ms ease, color 140ms ease;
+          &:hover { color: var(--tf-text); }
+          &.active { background: var(--tf-seg-active); color: var(--tf-text); }
+          &:focus-visible { outline: 2px solid var(--tf-accent); outline-offset: 1px; }
+        }
+      }
       .outlineButton,
       .iconButton {
         height: 32px;
@@ -775,6 +849,30 @@ async function createProject(fromPrompt = true) {
       }
       .projectPath,
       .projectTime { overflow: hidden; color: var(--tf-text-3); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
+      .projectTags {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        margin-top: 6px;
+        .roleBadge {
+          padding: 1px 7px;
+          border: 1px solid var(--tf-line);
+          border-radius: 999px;
+          color: var(--tf-text-2);
+          font-size: 10.5px;
+          line-height: 1.6;
+          white-space: nowrap;
+          &.role-owner { border-color: color-mix(in srgb, var(--tf-type-text) 45%, transparent); color: var(--tf-type-text); }
+          &.role-manager { border-color: color-mix(in srgb, var(--tf-accent) 45%, transparent); color: var(--tf-accent); }
+        }
+        .memberCount {
+          display: inline-flex;
+          align-items: center;
+          gap: 3px;
+          color: var(--tf-text-3);
+          font-size: 11px;
+        }
+      }
       .projectPath { margin-top: 6px; }
       .projectTime { margin-top: 8px; }
       .projectActions {
@@ -784,8 +882,11 @@ async function createProject(fromPrompt = true) {
         display: flex;
         gap: 3px;
         opacity: 0;
+        border-radius: 7px;
+        background: rgba(10,12,18,.72);
         transition: opacity 150ms ease;
-        .el-button { width: 28px; height: 28px; margin: 0; padding: 0; border-radius: 7px; background: rgba(10,12,18,.72); color: #fff; }
+        .el-button { width: 28px; height: 28px; margin: 0; padding: 0; border-radius: 7px; background: transparent; color: #fff; }
+        .el-button--danger { color: #ff9a9f; }
       }
       .projectCard:hover .projectActions,
       .projectCard:focus-within .projectActions { opacity: 1; }
@@ -828,6 +929,7 @@ async function createProject(fromPrompt = true) {
     .pageContent .promptCard .modelSelect { margin-left: 0; }
     .pageContent .promptCard .sendButton { margin-left: auto; }
     .pageContent .projectList .sectionHeader { align-items: flex-start; flex-direction: column; }
+    .pageContent .projectList .scopeTabs { width: 100%; overflow-x: auto; }
     .pageContent .projectList .projectTools { width: 100%; margin-left: 0; flex-wrap: wrap; }
   }
   @media (max-width: 520px) {

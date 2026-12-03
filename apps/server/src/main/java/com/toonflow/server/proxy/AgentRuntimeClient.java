@@ -67,7 +67,12 @@ public class AgentRuntimeClient {
      * 响应头到达后即返回，响应体由 StreamRelay 逐帧读取、立即 flush 并按读取空闲超时管理。
      */
     public HttpResponse<InputStream> openStream(HttpMethod method, String pathAndQuery, byte[] body) {
-        HttpRequest request = request(method, pathAndQuery, body, null);
+        return openStream(method, pathAndQuery, body, null);
+    }
+
+    /** 带可信用户上下文转发：注入 X-TakeOne-User-Id，供 Runtime 路由到该用户的个人空间。 */
+    public HttpResponse<InputStream> openStream(HttpMethod method, String pathAndQuery, byte[] body, Long userId) {
+        HttpRequest request = request(method, pathAndQuery, body, null, userId);
         CompletableFuture<HttpResponse<InputStream>> upstream =
                 http.sendAsync(request, HttpResponse.BodyHandlers.ofInputStream());
         CompletableFuture<HttpResponse<InputStream>> timed =
@@ -96,11 +101,16 @@ public class AgentRuntimeClient {
 
     /** 普通 JSON 响应：体积小且需要按状态码决定是否透传，允许一次性读取。 */
     public HttpResponse<byte[]> exchange(HttpMethod method, String pathAndQuery, byte[] body) {
-        return send(request(method, pathAndQuery, body, JSON_TIMEOUT),
+        return exchange(method, pathAndQuery, body, null);
+    }
+
+    public HttpResponse<byte[]> exchange(HttpMethod method, String pathAndQuery, byte[] body, Long userId) {
+        return send(request(method, pathAndQuery, body, JSON_TIMEOUT, userId),
                 HttpResponse.BodyHandlers.ofByteArray());
     }
 
-    private HttpRequest request(HttpMethod method, String pathAndQuery, byte[] body, Duration timeout) {
+    private HttpRequest request(HttpMethod method, String pathAndQuery, byte[] body, Duration timeout,
+            Long userId) {
         if (!tokenConfigured) {
             throw new BusinessException(500, "服务间内部鉴权未配置，请设置 TOONFLOW_INTERNAL_TOKEN", null);
         }
@@ -108,6 +118,9 @@ public class AgentRuntimeClient {
                 .header("X-Toonflow-Internal-Token", internalToken)
                 .header("X-Request-Id", UUID.randomUUID().toString())
                 .header("Accept", "application/json, application/x-ndjson, text/event-stream");
+        if (userId != null) {
+            builder.header("X-TakeOne-User-Id", Long.toString(userId));
+        }
         if (timeout != null) {
             builder.timeout(timeout);
         }

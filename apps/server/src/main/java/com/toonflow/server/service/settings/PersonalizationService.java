@@ -33,15 +33,15 @@ public class PersonalizationService {
         this.transaction = new TransactionTemplate(transactionManager);
     }
 
-    public DocumentSnapshot get(String document) {
+    public DocumentSnapshot get(long userId, String document) {
         requireDocument(document);
-        SysPersonalization current = mapper.selectById(document);
+        SysPersonalization current = find(userId, document);
         String content = current == null ? "" : current.getContent();
         requireLength(content);
         return new DocumentSnapshot(content, RevisionUtils.sha256(content));
     }
 
-    public DocumentSnapshot save(JsonNode body) {
+    public DocumentSnapshot save(long userId, JsonNode body) {
         if (body == null || !body.isObject() || !body.path("document").isTextual()
                 || !body.path("content").isTextual() || !body.path("revision").isTextual()) {
             throw new BusinessException(400, "参数错误", null);
@@ -63,7 +63,10 @@ public class PersonalizationService {
         lock.lock();
         try {
             // 锁包住事务提交与同步回调，避免同文档下一次写入先于本次提交。
-            return Objects.requireNonNull(transaction.execute(status -> saveDocument(document, revision, next)));
+            Saved saved = Objects.requireNonNull(
+                    transaction.execute(status -> saveDocument(userId, document, revision, next)));
+            // 事务已提交：调用方在响应写出前 flush，确保 memory.md / AGENTS.md 已落盘。
+            return saved.snapshot();
         } catch (DuplicateKeyException exception) {
             // 首次保存若被其他进程抢先插入，同样属于 CAS 冲突；事务已回滚。
             throw stale();
@@ -72,21 +75,23 @@ public class PersonalizationService {
         }
     }
 
-    private DocumentSnapshot saveDocument(String document, String revision, DocumentSnapshot next) {
-        SysPersonalization current = mapper.selectById(document);
+    private Saved saveDocument(long userId, String document, String revision, DocumentSnapshot next) {
+        SysPersonalization current = find(userId, document);
         String currentContent = current == null ? "" : current.getContent();
         if (!revision.equals(RevisionUtils.sha256(currentContent))) {
             throw stale();
         }
         if (current == null) {
             SysPersonalization created = new SysPersonalization();
+            created.setUserId(userId);
             created.setDocType(document);
             created.setContent(next.content());
             created.setRevision(next.revision());
             created.setUpdatedAt(OffsetDateTime.now());
             mapper.insert(created);
         } else {
-            int updated = mapper.update(new LambdaUpdateWrapper<SysPersonalization>()
+            int updated = mapper.update(null, new LambdaUpdateWrapper<SysPersonalization>()
+                    .eq(SysPersonalization::getUserId, userId)
                     .eq(SysPersonalization::getDocType, document)
                     .eq(SysPersonalization::getRevision, revision)
                     .eq(SysPersonalization::getContent, currentContent)
@@ -97,8 +102,18 @@ public class PersonalizationService {
                 throw stale();
             }
         }
-        snapshotSync.syncAfterCommit();
-        return next;
+        DataSnapshotSyncService.UserSync sync = snapshotSync.synchronousAfterCommit(userId);
+        return new Saved(next, sync);
+    }
+
+    /** saveDocument 的返回：快照 + 提交后同步句柄。 */
+    private record Saved(DocumentSnapshot snapshot, DataSnapshotSyncService.UserSync sync) {
+    }
+
+    private SysPersonalization find(long userId, String document) {
+        return mapper.selectOne(com.baomidou.mybatisplus.core.toolkit.Wrappers.<SysPersonalization>lambdaQuery()
+                .eq(SysPersonalization::getUserId, userId)
+                .eq(SysPersonalization::getDocType, document));
     }
 
     private void requireDocument(String document) {

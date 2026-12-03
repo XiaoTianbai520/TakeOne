@@ -5,10 +5,13 @@ import { invalidateNodeModels } from "@/nodes/nodeCore/nodeAi";
 import { canvasShortcutFields, defaultCanvasShortcuts, getShortcutBindings, isShortcutAllowed, normalizeShortcut, type CanvasShortcuts } from "@/lib/canvasShortcuts";
 import { normalizeNodeMenu, type StoredNodeMenuItem } from "@/components/settings/nodeMenu";
 import "element-plus/es/components/message/style/css";
+import { workspaceHeaders } from "@/lib/http";
+import { currentUser } from "@/stores/auth";
 
 export const settings = ref<Record<string, unknown>>({});
 // ACT: 页面在 loadSettings 完成后才挂载，加载标记仅保留在设置初始化与自动保存内部。
 let settingsReady = false;
+let settingsRevision = 0;
 let saveQueue = Promise.resolve();
 let applyingSettings = false;
 
@@ -109,27 +112,47 @@ export const mediaProviderSettings = computed(() => (settings.value.mediaProvide
 
 export async function loadSettings() {
   if (settingsReady) return;
-  const { data } = await axios.get("/api/settings/get", { headers: { "Cache-Control": "no-cache", "x-toonflow-workspace": "1" } });
-  if (settingsReady) return;
+  const revision = settingsRevision;
+  const { data } = await axios.get("/api/settings/get", { headers: { "Cache-Control": "no-cache", ...workspaceHeaders } });
+  if (settingsReady || revision !== settingsRevision) return;
   if (data.code !== 200 || !data.data || typeof data.data !== "object" || Array.isArray(data.data)) {
     throw new Error("读取设置失败");
   }
   settings.value = cleanSettings(data.data);
   // 等初始化引发的监听执行完，再允许自动保存。
   await nextTick();
-  settingsReady = true;
+  if (revision === settingsRevision) settingsReady = true;
 }
+
+// 退出或切换账号时清空内存快照，避免上一账号的模型 Key 与设置留给新账号。
+export function resetSettings() {
+  settingsRevision++;
+  settingsReady = false;
+  applyingSettings = true;
+  try {
+    settings.value = {};
+    invalidateNodeModels("language");
+    invalidateNodeModels("media");
+  } finally {
+    applyingSettings = false;
+  }
+}
+
+watch(() => currentUser.value?.id, resetSettings, { flush: "sync" });
 
 export function saveSettings(update?: (current: Record<string, unknown>) => Record<string, unknown> | undefined) {
   // ACT: 队列内读取最新配置再计算变更，确认成功后发布；仅协调当前页面的保存。
+  const revision = settingsRevision;
   const saving = saveQueue.then(async () => {
+    if (revision !== settingsRevision) return false;
     const patch = update?.(settings.value);
     if (update && !patch) return false;
     const nextSettings = cleanSettings({ ...settings.value, ...patch });
     const requestedNodeMenu = JSON.stringify(((patch?.general ?? settings.value.general) as { nodeMenu?: unknown } | undefined)?.nodeMenu);
     const { data } = await axios.put<{ code: number; data: { models?: unknown[]; nodeMenu?: StoredNodeMenuItem[] | null } | null }>(
-      "/api/settings/save", { settings: nextSettings }, { headers: { "x-toonflow-workspace": "1" } },
+      "/api/settings/save", { settings: nextSettings }, { headers: { ...workspaceHeaders } },
     );
+    if (revision !== settingsRevision) return false;
     if (data.code !== 200) throw new Error("保存设置失败");
     if (patch && Object.hasOwn(patch, "providers")) invalidateNodeModels("language");
     applyingSettings = true;

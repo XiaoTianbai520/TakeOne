@@ -4,6 +4,7 @@ import { createAssistantMessageEventStream, type AssistantMessage, type Context,
 import { EventSourceParserStream } from "eventsource-parser/stream";
 import type { MediaGenerationRequest, MediaModel } from "./types";
 import type { NodeOutput } from "./values";
+import { guardedFetch, workspaceHeaders } from "@/lib/http";
 
 export type NodeAiModel = {
   providerId: string;
@@ -122,8 +123,8 @@ async function requestModel(input: NodeAiRequest, context: Context, model: Model
   const stream = createAssistantMessageEventStream();
   try {
     signal.throwIfAborted();
-    const response = await fetch("/api/ai/generate", {
-      method: "POST", headers: { "Content-Type": "application/json", "x-toonflow-workspace": "1" },
+    const response = await guardedFetch("/api/ai/generate", {
+      method: "POST", headers: { "Content-Type": "application/json", ...workspaceHeaders },
       body: JSON.stringify({ providerId, modelId, context, directory, references }), signal,
     });
     if (!response.ok) await readResult(response);
@@ -210,9 +211,9 @@ export function useNodeAi() {
         || ("firstFrame" in input && input.firstFrame) || ("lastFrame" in input && input.lastFrame));
       const pending = { expires: Infinity, value: Promise.resolve<NodeMediaPrice | null>(null) };
       // ACT: 最多缓存 500 条 / 30 秒；参考文件没有前端修订号，只合并进行中的查询，避免同路径覆盖后复用旧价。
-      pending.value = fetch("/api/ai/media/price", {
+      pending.value = guardedFetch("/api/ai/media/price", {
         method: "POST",
-        headers: { "Content-Type": "application/json", "x-toonflow-workspace": "1" },
+        headers: { "Content-Type": "application/json", ...workspaceHeaders },
         body: JSON.stringify(input),
         signal: AbortSignal.timeout(15000),
       }).then(readResult<NodeMediaPrice | null>).then(price => {
@@ -243,9 +244,9 @@ export function useNodeAi() {
   }
 
   async function generateMedia<T extends "image" | "video" | "audio">(mediaType: T, input: NodeImageRequest | NodeVideoRequest | NodeAudioRequest, signal?: AbortSignal) {
-    return readResult<{ path: string; mimeType: string; mediaType: T }[]>(await fetch("/api/ai/media/generate", {
+    return readResult<{ path: string; mimeType: string; mediaType: T }[]>(await guardedFetch("/api/ai/media/generate", {
       method: "POST",
-      headers: { "Content-Type": "application/json", "x-toonflow-workspace": "1" },
+      headers: { "Content-Type": "application/json", ...workspaceHeaders },
       body: JSON.stringify({ ...input, mediaType }),
       signal: requestSignal(signal),
     }));

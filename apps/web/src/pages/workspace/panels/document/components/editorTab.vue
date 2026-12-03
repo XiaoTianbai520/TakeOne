@@ -4,7 +4,7 @@
     <icon-file-text v-else :size="14" />
     <span class="tabLabel">{{ session.context.resource.label }}</span>
     <span v-if="params.params.view.description" class="tabDescription">{{ params.params.view.description }}</span>
-    <span v-if="session.context.dirty" class="dirtyMark" aria-label="尚未保存">●</span>
+    <span v-if="session.context.dirty" class="dirtyMark" :class="{ conflict: session.conflict }" :aria-label="session.conflict ? '保存冲突，尚未保存' : '尚未保存'">{{ session.conflict ? "!" : "●" }}</span>
     <button class="closeTab" :disabled="session.closing" :aria-label="`关闭 ${session.context.resource.label}`" @pointerdown.stop @mousedown.stop @click.stop="close">
       <icon-x :size="13" />
     </button>
@@ -62,7 +62,12 @@ async function openMenu(event: MouseEvent) {
   .tabLabel { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   &.previewTab .tabLabel { font-style: italic; }
   .tabDescription { max-width: 90px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--el-text-color-secondary); font-size: 10px; }
-  .dirtyMark { flex-shrink: 0; font-size: 9px; }
+  .dirtyMark {
+    flex-shrink: 0;
+    font-size: 9px;
+    /* 冲突时用警示色替换普通未保存点，提示需要先处理保存冲突。 */
+    &.conflict { color: var(--tf-warning); font-size: 12px; font-weight: 700; }
+  }
   .closeTab {
     flex-shrink: 0;
     display: inline-flex;

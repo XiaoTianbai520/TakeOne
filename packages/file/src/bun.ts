@@ -1,4 +1,5 @@
 import { acquireFileAccess, withFileAccess } from "./access.ts";
+import { assertFileSandbox } from "./sandbox.ts";
 import type { PathLike } from "node:fs";
 
 type FileContent = string | Blob | ArrayBufferLike | NodeJS.TypedArray | Bun.BlobPart[];
@@ -70,6 +71,7 @@ function wrapFile(value: Bun.BunFile, path?: PathLike): ManagedFile {
 
 export function file(path: string | URL | ArrayBufferLike | Uint8Array<ArrayBuffer>, options?: BlobPropertyBag): ManagedFile {
   if (typeof path === "number") throw new TypeError("文件对象不接受外部 fd；请使用 open 返回的句柄");
+  if (typeof path === "string" || path instanceof URL) assertFileSandbox(String(path));
   return wrapFile(Bun.file(path as string, options), pathKey(path));
 }
 
@@ -80,6 +82,7 @@ export async function write(destination: string | URL | ArrayBufferLike | NodeJS
   }
   // 固定数组成员，确保排队后写入的文件与本次收集的锁路径一致。
   if (Array.isArray(content)) content = [...content];
+  if (typeof destination === "string" || destination instanceof URL) assertFileSandbox(String(destination), "write");
   const paths = [destination, ...(Array.isArray(content) ? content : [content])].flatMap((value, index) => {
     const path = index === 0 ? pathKey(value) : typeof value === "object" && value ? filePaths.get(value) : undefined;
     return path === undefined ? [] : [path];

@@ -11,7 +11,7 @@
    - `packages/assets/logo.ico` 与 `packages/assets/logo.iconset/*`：安装包/桌面多尺寸位图；
    - `apps/web/public/favicon.svg`、`apps/web/public/favicon.ico`：浏览器页签图标，由主标导出。
    - 深色 Logo 靠底板区分，**不再使用** `filter: invert(1)` 反色，避免破坏品牌色。
-3. **文档命名**：`docs/newToonflowPrd.md` 的文件名属历史命名，正文中的产品名一律为 `TakeOne`；`docs/design.md` 标题为「TakeOne 设计规范」；新增文档禁止再以 `Toonflow` 命名。
+3. **文档命名**：当前活跃 PRD 为 `docs/takeOnePrd.md`，`docs/newToonflowPrd.md` 保留为历史快照。正文中的产品名一律为 `TakeOne`；`docs/design.md` 标题为「TakeOne 设计规范」；新增文档禁止再以 `Toonflow` 命名。
 4. **以下标识符属于代码与基础设施命名，不是品牌，禁止因改品牌而重命名**：`@toonflow/*` workspace 包作用域、`toonflowCanvas` 画布 JSON 字段、`TOONFLOW_INTERNAL_TOKEN` 与内部请求头 `X-Toonflow-Internal-Token`、`TOONFLOW_DATA_DIR`、数据库名 `toonflow`、Java 包名 `com.toonflow.server`、仓库目录 `Toonflow-app`、`package.json` 的 `name` 字段。品牌与标识符的边界以本条为准。
 5. **交付前自检**：新增或改动任何页面/组件/文档后，对改动路径执行 `grep -rni "toonflow" <改动路径>`；除第 4 条列出的标识符外不得命中，命中即视为品牌回退，必须修正后才能交付。
 
@@ -19,12 +19,12 @@
 
 1. **三端协同架构**：
    - `apps/web`：Vue 3 + TypeScript + Vite + Pinia + Vue Flow + Dockview 前端工作台（源码内聚 7 大画布节点、5 大文档扩展与 2 张 Agent 工具卡片）。
-   - `apps/server`：JDK 21（开启虚拟线程）+ Spring Boot 3 + MyBatis-Plus + PostgreSQL 16 + Flyway 核心业务后端与对外唯一网关（监听端口 `3000`，直接实现 45 个接口，流式透传/协同转发 24 个接口至 `apps/agentRuntime`）。
+   - `apps/server`：JDK 21（开启虚拟线程）+ Spring Boot 3 + MyBatis-Plus + PostgreSQL 16 + Flyway 核心业务后端与对外唯一网关（监听端口 `3000`，直接实现 63 个接口，流式透传/协同转发 24 个接口至 `apps/agentRuntime`）。
    - `apps/agentRuntime`：Bun + TypeScript + Express + Pi Agent SDK 智能体与多模态媒体沙箱运行时（仅监听本机回环 `127.0.0.1:3001`，源码内聚 11 大 Agent 工具包与 `.ts` 媒体供应商 `node:vm` 沙箱，承载 24 个内部接口）。
    - **唯一开发数据库约定**：所有开发、本地启动、接口联调与端到端验证**一律只使用远程服务器 PostgreSQL（`192.168.1.102:5432`，数据库 `toonflow`）**；**严禁 AI 启动、连接或依赖任何本机数据库**（包括 `127.0.0.1:54329`、`localhost:5432`、`data/localDevelopment/postgres`、`.tmp/localDevelopment` 中的本地 Postgres 可执行文件、以及 SQLite / H2 / 内嵌库），详细连接与隔离规范见下方「Java Server 开发规范 → 4.4」。
 2. **权威基准约束**：
-   - **产品需求唯一基准**：`docs/newToonflowPrd.md`（`C:\Users\c1338\Desktop\MyWorkplace\toonflow\Toonflow-app\docs\newToonflowPrd.md`，`v1.1.0`）——产品范围（6W 约束）、业务规则、数据库模型与架构边界严格遵循该文档；
-   - **契约基准**：`docs/apiContract.md`（`C:\Users\c1338\Desktop\MyWorkplace\toonflow\Toonflow-app\docs\apiContract.md`，`v1.1.0`）——全量 69 个 API 的路径、HTTP 方法、服务归属、请求/响应 Schema、流式协议（SSE / NDJSON / 前导 `\n` 保活 Chunked JSON）、SHA-256 `revision` 乐观锁与错误码严格遵循该接口契约；
+   - **产品需求唯一基准**：`docs/takeOnePrd.md`（`C:\Users\c1338\Desktop\MyWorkplace\toonflow\Toonflow-app\docs\takeOnePrd.md`，`v1.1.0`）——产品范围（6W 约束）、业务规则、数据库模型与架构边界严格遵循该文档；
+   - **契约基准**：`docs/apiContract.md`（`C:\Users\c1338\Desktop\MyWorkplace\toonflow\Toonflow-app\docs\apiContract.md`，`v1.2.0`）——全量 87 个 API 的路径、HTTP 方法、服务归属、会话 Cookie 与三级 RBAC 鉴权、请求/响应 Schema、流式协议（SSE / NDJSON / 前导 `\n` 保活 Chunked JSON）、SHA-256 `revision` 乐观锁与错误码严格遵循该接口契约；
    - 未经正式基准变更，不得擅自改变 API 契约、数据库表结构、业务规则、权限边界或事务行为，更不得恢复已明确排除的功能（如桌面壳 `desktop`、移动端 `mobile`/`ohos`、`mobileLink`、私有更新服务 `updateServer`、自有平台充值账本、`TF-Router`、`director3dNode`、`/api/singleAgent/*`、`/api/workspaces/files/reveal`、`MCP`、`A2A`、受控浏览器 `browser`、多国语言包 `i18n` 及外部 `.umd.js`/`.tool.js` 动态脚本体系）。
 3. **明确不开发桌面版（Desktop）**：本项目的唯一交付形态是「浏览器访问的 Web 工作台 + `apps/server` + `apps/agentRuntime`」，不存在桌面客户端，也不在本次范围内规划桌面客户端。
    - 禁止新建 `apps/desktop`，禁止引入任何桌面壳技术（Electrobun、Electron、Tauri、NW.js、CEF 内嵌浏览器等），禁止引入 NSIS / MSI / DMG / AppImage 等安装器打包链路与 `bspatch` 增量补丁自更新器。
@@ -32,7 +32,7 @@
    - 禁止恢复或新增桌面专属能力：`toonflow://` 协议唤醒、独立更新服务器 `apps/updateServer`、`desktopUpdateSource` / `desktopUpdateCustomUrl` 自动更新源字段、前端顶栏「桌面客户端下载」入口、桌面原生目录选择器以外的宿主资源管理器定位（`/api/workspaces/files/reveal`）。
    - 讨论或实现功能时，一律以「在浏览器中打开 Web 工作台」为前提；不得以「桌面端受限/无此能力」为由改变设计、降级交互或另建分支方案。
    - 注意区分：`docs/design.md` 中的「桌面优先」仅指**桌面浏览器分辨率优先（1280–1920px 为主设计区间）**的响应式策略，与桌面客户端无关，不得据此推断存在桌面版。
-   - 如未来确需桌面版，属对 `v1.0.0-baseline` 的正式基准变更：必须先修订 `docs/newToonflowPrd.md` 的产品范围与本文件第 1、2 条声明，经确认后再落地代码；未完成基准变更前，任何桌面版实现、评估结论或技术选型均不作为开发依据。
+   - 如未来确需桌面版，属对 `v1.0.0-baseline` 的正式基准变更：必须先修订 `docs/takeOnePrd.md` 的产品范围与本文件第 1、2 条声明，经确认后再落地代码；未完成基准变更前，任何桌面版实现、评估结论或技术选型均不作为开发依据。
 
 ## 通用与前端 / TypeScript 代码风格要求
 
@@ -139,7 +139,7 @@ async function renameJsonFile(path: string, target: string) {
 
 > **适用范围**：`apps/server` 中的所有 Java 代码、Maven 配置及数据库迁移脚本。
 > **已锁定技术栈**：JDK 21（开启 Virtual Threads）、Spring Boot 3、MyBatis-Plus、PostgreSQL 16、Flyway、Maven。
-> **核心原则**：优先保持项目基准约定；未知事项先检查仓库与基准文档（产品需求唯一基准 `docs/newToonflowPrd.md`、契约基准 `docs/apiContract.md`），无法确认时明确提问，不自行臆造。
+> **核心原则**：优先保持项目基准约定；未知事项先检查仓库与基准文档（产品需求唯一基准 `docs/takeOnePrd.md`、契约基准 `docs/apiContract.md`），无法确认时明确提问，不自行臆造。
 
 ### 1. 总体要求
 
@@ -148,7 +148,7 @@ async function renameJsonFile(path: string, target: string) {
 3. 采用满足需求的最小改动；不要顺手重构无关代码，也不要引入不必要的抽象。
 4. 不得编造不存在的类、方法、配置项、依赖或 API。对不确定的行为，先查代码或依赖文档。
 5. 未经明确要求，不升级 JDK、Spring Boot、MyBatis-Plus 或其他依赖，不修改构建工具，不引入新的框架。
-6. 不得擅自改变现有 API 契约（69 个接口的 URL、Method、请求/响应结构与流式协议）、数据库结构、业务规则、权限边界或事务行为。
+6. 不得擅自改变现有 API 契约（87 个接口的 URL、Method、请求/响应结构与流式协议）、数据库结构、业务规则、权限边界或事务行为。
 7. 若需求与现有实现或本规范冲突，先说明冲突、影响和可选方案；不要静默地选择高风险方案。
 8. 注释应解释业务原因、限制或非显而易见的决策，不要逐行复述代码。
 
@@ -245,7 +245,7 @@ async function renameJsonFile(path: string, target: string) {
 ### 7. AI 修改工作流与构建检查（Java）
 
 每项 Java 任务按以下 7 步流程进行：
-1. **理解需求**：确认目标、限制条件和验收标准；核对 `docs/newToonflowPrd.md` 与 `docs/apiContract.md`。
+1. **理解需求**：确认目标、限制条件和验收标准；核对 `docs/takeOnePrd.md` 与 `docs/apiContract.md`。
 2. **检查仓库**：阅读相关实现、调用方、`pom.xml` 和 `application.yml`；优先复用现有模式。
 3. **制定最小方案**：对较大或有风险的改动，先简要说明计划和影响范围。
 4. **实施修改**：只修改当前任务独占范围内的必要文件；保持命名、分层、异常处理和格式一致。

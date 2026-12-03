@@ -124,7 +124,8 @@ import { v4 } from "uuid";
 import { computed, markRaw, nextTick, onBeforeUnmount, onMounted, onScopeDispose, provide, ref, shallowReactive, shallowRef, watch } from "vue";
 import axios from "axios";
 import { debounce } from "lodash-es";
-import { ElMessage } from "element-plus";
+import { workspaceHeaders } from "@/lib/http";
+import { ElMessage, ElMessageBox } from "element-plus";
 import { isMobile, isDesktop } from "@/lib/platform";
 import { storeToRefs } from "pinia";
 import { IconUnlink } from "@tabler/icons-vue";
@@ -290,6 +291,8 @@ defineExpose({ canvasId, canvasReady, getCanvasContext, addNodeAtPointer, readDo
   getRetainedNodes: canvasHistory.getRetainedNodes,
   get canvasListReady() { return canvasMenuRef.value?.initialized ?? false; },
   get saveBusy() { return savePaused; }, get loadError() { return canvasMenuRef.value?.loadError ?? ""; },
+  get saveConflict() { return canvasConflict.value && !canvasConflictDismissed.value; },
+  reloadConflict: reloadCanvasConflict, dismissConflict: discardCanvasConflict,
 });
 
 async function prepareCanvasDelete() {
@@ -547,18 +550,64 @@ let savePaused = false;
 let saveCancelled = false;
 let changedWhilePaused = false;
 let saveRevision = 0;
+// 画布最近一次与服务端确认的内容摘要与 revision，供 SHA-256 乐观锁判断是否被其他成员修改。
+let savedCanvasSignature = "";
+let savedCanvasRevision: string | null = null;
+const canvasConflict = ref(false);
+
+function canvasSignature(payload: unknown) {
+  return JSON.stringify(payload);
+}
+
+function canvasConflictError() {
+  const error = new Error("画布已在其他位置被修改，请载入最新版本后再继续编辑");
+  error.name = "ESTALE";
+  return error;
+}
+
+async function writeCanvas(directory: string, fileName: string, payload: object, signature: string) {
+  const files = useWorkspaceFiles(directory);
+  if (savedCanvasRevision === null) {
+    try {
+      const revision = await files.writeJsonSnapshot(fileName, payload, "");
+      savedCanvasSignature = signature;
+      savedCanvasRevision = revision;
+      return;
+    } catch (error) {
+      // ACT: 文件已存在（首次保存时被其他成员抢先创建）才转为乐观锁写入；其他失败保持原样抛出。
+      if (!useWorkspaceFiles(directory).isRevisionConflict(error)) throw error;
+      savedCanvasRevision = await files.readRevision(fileName);
+      if (savedCanvasRevision === null) throw error;
+    }
+  }
+  const nextRevision = await files.writeJsonSnapshot(fileName, payload, savedCanvasRevision);
+  savedCanvasSignature = signature;
+  savedCanvasRevision = nextRevision;
+}
+
 const saveCanvas = debounce((directory: string, fileName: string) => {
   const flow = toObject();
+  const payload = { toonflowCanvas: true, nodes: flow.nodes, edges: flow.edges, viewport: flow.viewport };
+  const signature = canvasSignature(payload);
   const revision = saveRevision;
-  // ACT: 同页保存按顺序完成，防止慢请求覆盖后续修改；不处理多个客户端的并发编辑。
+  // ACT: 同页保存按顺序完成，防止慢请求覆盖后续修改；跨成员并发由 expectedRevision 乐观锁拦截。
   saving = saving.then(async () => {
+    if (canvasConflict.value) return;
     try {
-      await useWorkspaceFiles(directory).writeJson(fileName, { toonflowCanvas: true, nodes: flow.nodes, edges: flow.edges, viewport: flow.viewport });
+      await writeCanvas(directory, fileName, payload, signature);
       saveError = undefined;
       canvasSaveError.value = "";
       if (revision === saveRevision) canvasDirty.value = false;
     } catch (err) {
       saveError = err;
+      if (useWorkspaceFiles(directory).isRevisionConflict(err)) {
+        // 冲突走常驻横幅 + 载入最新版本，不再叠加“保存失败”红条，避免两条提示互相干扰。
+        canvasConflict.value = true;
+        canvasConflictDismissed.value = false;
+        canvasSaveError.value = "";
+        if (revision === saveRevision) canvasDirty.value = true;
+        return;
+      }
       canvasSaveError.value = axios.isAxiosError<{ message?: string }>(err) ? err.response?.data.message || err.message : err instanceof Error ? err.message : "画布保存失败";
       ElMessage.error(
         axios.isAxiosError<{ message?: string }>(err)
@@ -675,6 +724,58 @@ watch(() => props.active, (active) => {
   resetCanvasKeys();
 }, { flush: "sync" });
 
+// 冲突后重新载入磁盘版本：未改动时直接换成本地最新；有改动时先确认放弃本地修改。
+async function reloadCanvasConflict() {
+  const directory = project.value?.directory;
+  const fileName = canvasId.value;
+  if (!directory || !fileName || canvasReloading.value) return;
+  if (canvasDirty.value) {
+    const confirmed = await ElMessageBox.confirm("载入最新版本会放弃你尚未保存的画布修改，此操作无法撤销。", "载入最新版本", {
+      type: "warning", confirmButtonText: "载入最新版本", cancelButtonText: "取消",
+    }).then(() => true).catch(() => false);
+    if (!confirmed) return;
+  }
+  canvasReloading.value = true;
+  try {
+    const snapshot = await useWorkspaceFiles(directory).readTextSnapshot(fileName);
+    if (snapshot.revision === savedCanvasRevision) {
+      // 其他成员保存后内容又回到我们已确认的版本，说明无实质差异，直接解除冲突。
+      canvasConflict.value = false;
+      canvasConflictDismissed.value = false;
+      canvasDirty.value = false;
+      ElMessage.info("画布内容与当前版本一致，已解除冲突提示");
+      return;
+    }
+    const data = JSON.parse(snapshot.text) as { toonflowCanvas?: boolean; nodes: Node[]; edges: Edge[]; viewport: { x: number; y: number; zoom: number } };
+    if (data?.toonflowCanvas !== true || !Array.isArray(data.nodes) || !Array.isArray(data.edges) || !data.viewport) throw new Error("画布文件格式无效");
+    if (project.value?.directory !== directory || canvasId.value !== fileName) return;
+    saveCanvas.cancel();
+    flow.setNodes(data.nodes);
+    flow.setEdges(data.edges);
+    flow.setViewport(data.viewport);
+    await nextTick();
+    savedCanvasRevision = snapshot.revision;
+    savedCanvasSignature = canvasSignature({ toonflowCanvas: true, nodes: data.nodes, edges: data.edges, viewport: data.viewport });
+    canvasConflict.value = false;
+    canvasConflictDismissed.value = false;
+    canvasDirty.value = false;
+    await nextTick();
+    ElMessage.success("已载入最新版本");
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : "载入失败，请重试");
+  } finally {
+    canvasReloading.value = false;
+  }
+}
+
+function discardCanvasConflict() {
+  // 收起提示但保持“冲突未解决”：既不继续自动覆盖，也不允许执行依赖已保存的操作。
+  canvasConflictDismissed.value = true;
+}
+
+const canvasConflictDismissed = ref(false);
+const canvasReloading = ref(false);
+
 function flushCanvasSave(action?: () => Promise<void>): Promise<void> {
   // ACT: 完整保存及其文件操作串行执行，重命名暂停期间的显式保存也必须等待。
   const next = flushing.then(() => saveCanvasState(action)).then(() => { canvasSaveError.value = ""; }, error => {
@@ -687,6 +788,8 @@ function flushCanvasSave(action?: () => Promise<void>): Promise<void> {
 
 async function saveCanvasState(action?: () => Promise<void>) {
   if (saveCancelled) throw new Error("画布保存已取消");
+  // 冲突未处理时阻止删除、退出等依赖“已保存”的操作，避免带着未落盘画布继续执行。
+  if (canvasConflict.value) throw canvasConflictError();
   await Promise.all(flow.getNodes.value.map((node) => useNodeEvent(node.id, flow).emit("save")));
   await nextTick();
   if (saveCancelled) throw new Error("画布保存已取消");

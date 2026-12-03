@@ -10,6 +10,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import type { CanvasAuthorizationScope, CanvasContext, QuestionContext, ToolContext, ToolFiles } from "./types";
 import conf from "@/utils/conf";
+import { userDirectory } from "@/utils/context";
 import { isWithin, resolveWorkspacePath, writeWorkspaceFile, renameWorkspaceFile, lockWorkspaceFiles, protectWorkspaceRoot } from "@/utils/workspace/files";
 import askUser from "./askUser";
 import canvasTools from "./canvas";
@@ -43,7 +44,8 @@ export function createAgentToolContext(
   workspaceAvailable = true,
   canvasAuthorization?: CanvasAuthorizationScope,
 ): ToolContext {
-  const skillsDirectory = join(dirname(conf.path), "skills");
+  // 只读白名单仅覆盖当前用户自己的技能目录。
+  const skillsDirectory = join(userDirectory(), "skills");
   const requireWorkspace = () => { if (!workspaceAvailable) throw new Error("此对话未提供工作目录，无法使用文件或媒体操作"); };
   const resolvePath = async (path: string, readOnly = false) => {
     requireWorkspace();

@@ -25,9 +25,11 @@ public class LanguageModelCatalogService {
         this.mapper = mapper;
     }
 
-    public List<LanguageModelDtos.ConfiguredLanguageModel> list() {
+    /** 读取当前用户已启用模型；用户 A 的 Key 永不进入用户 B 的清单。 */
+    public List<LanguageModelDtos.ConfiguredLanguageModel> list(long userId) {
         List<LanguageModelDtos.ConfiguredLanguageModel> models = new ArrayList<>();
         for (AiLanguageProvider provider : mapper.selectList(new LambdaQueryWrapper<AiLanguageProvider>()
+                .eq(AiLanguageProvider::getUserId, userId)
                 .orderByAsc(AiLanguageProvider::getProviderId))) {
             if (!Boolean.TRUE.equals(provider.getEnabled())) {
                 continue;

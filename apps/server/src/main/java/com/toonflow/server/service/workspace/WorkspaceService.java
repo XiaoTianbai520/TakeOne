@@ -48,143 +48,33 @@ public class WorkspaceService {
     private static final Pattern RANGE = Pattern.compile("bytes=(\\d*)-(\\d*)");
     private final PathSandbox sandbox;
     private final PerPathMutexQueue mutex;
-    private final WorkspaceProjectMapper projectMapper;
     private final WorkspaceDirectoryPicker picker;
     private final WorkspaceImageImporter images;
     private final Path dataDirectory;
 
-    public WorkspaceService(PathSandbox sandbox, PerPathMutexQueue mutex, WorkspaceProjectMapper projectMapper,
+    public WorkspaceService(PathSandbox sandbox, PerPathMutexQueue mutex,
             WorkspaceDirectoryPicker picker, WorkspaceImageImporter images,
             @Value("${toonflow.data-dir}") String dataDirectory) {
         this.sandbox = sandbox;
         this.mutex = mutex;
-        this.projectMapper = projectMapper;
         this.picker = picker;
         this.images = images;
         this.dataDirectory = Path.of(dataDirectory).toAbsolutePath().normalize();
     }
 
-    public Map<String, String> check(String directory) throws IOException {
-        Path root = workspaceRoot(directory);
-        String key = projectKey(root);
-        return mutex.execute(root, () -> {
-            String name = projectName(root);
-            OffsetDateTime openedAt = OffsetDateTime.now();
-            if (updateProject(key, openedAt) == 0) {
-                WorkspaceProject project = new WorkspaceProject();
-                project.setDirectory(key);
-                project.setName(name);
-                project.setLastOpenedAt(openedAt);
-                project.setCreatedAt(openedAt);
-                try {
-                    projectMapper.insert(project);
-                } catch (DuplicateKeyException exception) {
-                    // 唯一约束处理其他服务进程同时首次打开同一目录的竞争。
-                    if (updateProject(key, openedAt) == 0) {
-                        throw exception;
-                    }
-                }
-            }
-            return Map.of("directory", root.toString());
-        });
-    }
-
-    public List<ProjectEntry> listProjects() throws IOException {
+    /** 按项目相对键递归删除项目目录（不跟随符号链接）；目录已不存在时幂等返回。 */
+    public void purgeProjectDirectory(String projectKey) throws IOException {
         Path workspaces = workspacesRoot();
-        return mutex.execute(workspaces, () -> {
-            Map<String, WorkspaceProject> records = new HashMap<>();
-            for (WorkspaceProject record : projectMapper.selectList(null)) {
-                records.put(record.getDirectory(), record);
-            }
-            List<ProjectEntry> projects = new ArrayList<>();
-            try (var stream = Files.newDirectoryStream(workspaces)) {
-                for (Path entry : stream) {
-                    String entryName = entry.getFileName().toString();
-                    if (entryName.startsWith(".") || Files.isSymbolicLink(entry)) {
-                        continue;
-                    }
-                    Path child;
-                    try {
-                        child = checked(workspaces, entryName);
-                    } catch (BusinessException exception) {
-                        LOG.warn("event=workspace_project_skipped name={}", entryName);
-                        continue;
-                    }
-                    if (!Files.isDirectory(child, LinkOption.NOFOLLOW_LINKS)) {
-                        continue;
-                    }
-                    String key = relative(workspaces, child);
-                    WorkspaceProject record = records.get(key);
-                    if (record == null) {
-                        // 托管目录即项目：扫描到未登记的目录就地补登记，保证列表项都能改名与删除。
-                        record = register(child, key);
-                    }
-                    projects.add(new ProjectEntry(record.getId(), record.getName(), key, child.toString(),
-                            record.getLastOpenedAt(), record.getCreatedAt()));
-                }
-            }
-            projects.sort(Comparator.comparing(ProjectEntry::lastOpenedAt,
-                    Comparator.nullsLast(Comparator.<OffsetDateTime>reverseOrder())));
-            return projects;
-        });
-    }
-
-    public ProjectEntry createProject(String name) throws IOException {
-        String requested = requireProjectName(name);
-        Path workspaces = workspacesRoot();
-        // ACT: 项目目录创建靠进程内路径锁串行；多实例部署时改由唯一约束重试兜底。
-        return mutex.execute(workspaces, () -> {
-            Path candidate = workspaces.resolve(requested);
-            int suffix = 2;
-            while (Files.exists(candidate, LinkOption.NOFOLLOW_LINKS)) {
-                candidate = workspaces.resolve(requested + "-" + suffix++);
-            }
-            Path created = sandbox.createDirectories(workspaces, candidate.getFileName().toString());
-            String key = relative(workspaces, created);
-            OffsetDateTime openedAt = OffsetDateTime.now();
-            WorkspaceProject project = new WorkspaceProject();
-            project.setDirectory(key);
-            project.setName(projectName(created));
-            project.setLastOpenedAt(openedAt);
-            project.setCreatedAt(openedAt);
-            try {
-                // 目录此前不存在，若表里残留同 key 的孤儿记录则先清理，避免阻塞新建。
-                projectMapper.delete(Wrappers.<WorkspaceProject>lambdaQuery()
-                        .eq(WorkspaceProject::getDirectory, key));
-                projectMapper.insert(project);
-            } catch (DuplicateKeyException exception) {
-                rollbackEmptyDirectory(created);
-                throw invalid("项目目录已被占用，请重试");
-            } catch (RuntimeException exception) {
-                rollbackEmptyDirectory(created);
-                throw exception;
-            }
-            return new ProjectEntry(project.getId(), project.getName(), key, created.toString(), openedAt, openedAt);
-        });
-    }
-
-    public ProjectEntry renameProject(Long id, String name) throws IOException {
-        String requested = requireProjectName(name);
-        WorkspaceProject record = projectMapper.selectById(id);
-        if (record == null) {
-            throw new BusinessException(404, "项目不存在", Map.of("code", "ENOENT"));
+        if (projectKey == null || projectKey.isBlank() || projectKey.contains("..")) {
+            throw forbidden();
         }
-        record.setName(requested);
-        projectMapper.updateById(record);
-        Path directory = workspacesRoot().resolve(record.getDirectory()).normalize();
-        return new ProjectEntry(record.getId(), requested, record.getDirectory(), directory.toString(),
-                record.getLastOpenedAt(), record.getCreatedAt());
-    }
-
-    public void removeProject(Long id) throws IOException {
-        Path workspaces = workspacesRoot();
-        // ACT: 按「托管根 → 项目目录」固定顺序加锁，与列表扫描、新建及工作区文件读写互斥；跨进程活跃任务（如 agentRuntime）暂未纳入锁。
+        // ACT: 按「托管根 → 项目目录」固定顺序加锁，与工作区文件读写互斥。
         mutex.execute(workspaces, () -> {
-            WorkspaceProject record = projectMapper.selectById(id);
-            if (record == null) {
-                throw new BusinessException(404, "项目不存在", Map.of("code", "ENOENT"));
+            Path target = sandbox.resolve(workspaces, projectKey);
+            rejectSystemPath(target);
+            if (target.equals(workspaces) || !target.startsWith(workspaces)) {
+                throw forbidden();
             }
-            Path target = resolveProjectTarget(workspaces, record.getDirectory());
             mutex.execute(target, () -> {
                 if (Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
                     if (Files.isSymbolicLink(target) || !Files.isDirectory(target, LinkOption.NOFOLLOW_LINKS)) {
@@ -194,17 +84,26 @@ public class WorkspaceService {
                 }
                 return null;
             });
-            if (projectMapper.deleteById(id) == 0) {
-                throw new BusinessException(404, "项目不存在", Map.of("code", "ENOENT"));
-            }
             return null;
         });
     }
 
-    private int updateProject(String key, OffsetDateTime openedAt) {
-        return projectMapper.update(null, Wrappers.<WorkspaceProject>lambdaUpdate()
-                .eq(WorkspaceProject::getDirectory, key)
-                .set(WorkspaceProject::getLastOpenedAt, openedAt));
+    /** 成员被移除或删号时清理其在项目内的 Agent 会话目录，共享画布与 assets 保持不变。 */
+    public void removeAgentSessions(String projectKey, long userId) throws IOException {
+        Path workspaces = workspacesRoot();
+        mutex.execute(workspaces, () -> {
+            Path project = sandbox.resolve(workspaces, projectKey);
+            if (!Files.isDirectory(project, LinkOption.NOFOLLOW_LINKS)) {
+                return null;
+            }
+            Path sessions = project.resolve(".agent").resolve("sessions").resolve(Long.toString(userId));
+            if (Files.isSymbolicLink(sessions)) {
+                Files.delete(sessions);
+            } else if (Files.isDirectory(sessions, LinkOption.NOFOLLOW_LINKS)) {
+                purgeProjectDirectory(sessions);
+            }
+            return null;
+        });
     }
 
     private Path resolveProjectTarget(Path workspaces, String storedDirectory) throws IOException {
@@ -287,62 +186,8 @@ public class WorkspaceService {
         }
     }
 
-    private void rollbackEmptyDirectory(Path created) {
-        try {
-            Files.deleteIfExists(created);
-        } catch (IOException exception) {
-            LOG.warn("event=workspace_project_rollback_failed errorType={}", exception.getClass().getSimpleName());
-        }
-    }
-
-    private String projectKey(Path root) throws IOException {
-        Path workspaces = workspacesRoot();
-        if (root.equals(workspaces)) {
-            throw invalid("工作区根目录不能作为项目");
-        }
-        return relative(workspaces, root);
-    }
-
-    private WorkspaceProject register(Path directory, String key) {
-        OffsetDateTime now = OffsetDateTime.now();
-        WorkspaceProject project = new WorkspaceProject();
-        project.setDirectory(key);
-        project.setName(projectName(directory));
-        project.setLastOpenedAt(now);
-        project.setCreatedAt(now);
-        try {
-            projectMapper.insert(project);
-            return project;
-        } catch (DuplicateKeyException exception) {
-            // 并发扫描或另一实例已登记同一目录，回读既有记录。
-            WorkspaceProject existing = projectMapper.selectOne(Wrappers.<WorkspaceProject>lambdaQuery()
-                    .eq(WorkspaceProject::getDirectory, key));
-            if (existing == null) {
-                throw exception;
-            }
-            return existing;
-        }
-    }
-
-    private String projectName(Path directory) {
-        Path fileName = directory.getFileName();
-        String name = fileName == null ? "项目" : fileName.toString();
-        return name.substring(0, name.offsetByCodePoints(0, Math.min(64, name.codePointCount(0, name.length()))));
-    }
-
-    private String requireProjectName(String name) {
-        String requested = name == null ? "" : name.trim();
-        if (requested.isEmpty() || requested.codePointCount(0, requested.length()) > 56) {
-            throw invalid("项目名称长度必须为 1..56");
-        }
-        if (!requested.matches("[^\\\\/:*?\"<>|\\u0000-\\u001F]+") || requested.equals(".") || requested.equals("..")
-                || requested.startsWith(".") || requested.endsWith(".") || requested.endsWith(" ")) {
-            throw invalid("项目名称不能包含路径分隔符或非法字符");
-        }
-        return requested;
-    }
-
-    public WorkspaceListing listWorkspaces(String path) throws IOException {
+    public WorkspaceListing listWorkspaces(String path, java.util.function.Predicate<String> projectVisible)
+            throws IOException {
         String relative = requirePath(path.trim(), true);
         Path offset = Path.of(relative.replace('\\', '/'));
         if (offset.isAbsolute() || relative.contains(":") || List.of(relative.split("[/\\\\]")).contains("..")) {
@@ -351,10 +196,16 @@ public class WorkspaceService {
         Path data = sandbox.initializeRoot(dataDirectory);
         Path root = sandbox.createDirectories(data, "workspaces");
         Path parent = checked(root, relative);
+        boolean atRoot = parent.equals(root);
         List<DirectoryEntry> directories = new ArrayList<>();
         try (var stream = Files.newDirectoryStream(parent)) {
             for (Path entry : stream) {
-                if (entry.getFileName().toString().equalsIgnoreCase(".toonflow") || Files.isSymbolicLink(entry)) {
+                String name = entry.getFileName().toString();
+                if (name.equalsIgnoreCase(".toonflow") || name.equalsIgnoreCase(".agent") || Files.isSymbolicLink(entry)) {
+                    continue;
+                }
+                // 根目录只暴露当前用户具备成员身份的项目目录，严禁列出他人私有项目名。
+                if (atRoot && !projectVisible.test(name)) {
                     continue;
                 }
                 Path child = checked(root, relative(root, entry));
@@ -374,15 +225,23 @@ public class WorkspaceService {
                 : new WorkspaceDirectoryPicker.Selection(true, workspaceRoot(selection.directory()).toString());
     }
 
-    public FileListing listFiles(String directory, String path) throws IOException {
+    public FileListing listFiles(String directory, String path, long userId) throws IOException {
         Path root = workspaceRoot(directory);
-        Path parent = checked(root, requirePath(path, true));
+        String relativeDir = requirePath(path, true);
+        Path parent = checked(root, relativeDir);
         List<FileEntry> entries = new ArrayList<>();
         boolean hasAnyEntry = false;
+        boolean atSessions = root.relativize(parent).toString().replace('\\', '/').equals(".agent/sessions");
         try (var stream = Files.newDirectoryStream(parent)) {
             for (Path entry : stream) {
                 hasAnyEntry = true;
-                if (entry.getFileName().toString().equalsIgnoreCase(".toonflow") || Files.isSymbolicLink(entry)) {
+                String name = entry.getFileName().toString();
+                if (name.equalsIgnoreCase(".toonflow") || Files.isSymbolicLink(entry)) {
+                    continue;
+                }
+                // `.agent/sessions` 下只列出本人会话目录，绝不向成员暴露他人的会话名。
+                if (atSessions && !(name.equals(Long.toString(userId))
+                        && Files.isDirectory(entry, LinkOption.NOFOLLOW_LINKS))) {
                     continue;
                 }
                 Path child = checked(root, relative(root, entry));
@@ -876,10 +735,6 @@ public class WorkspaceService {
     }
 
     public record FileEntry(String name, String path, String type) {
-    }
-
-    public record ProjectEntry(Long id, String name, String path, String directory, OffsetDateTime lastOpenedAt,
-            OffsetDateTime createdAt) {
     }
 
     private record CreatedEntry(Path path, Object fileKey) {
