@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { basename } from "node:path";
-import { readFile, stat, unlink } from "@toonflow/file";
+import { mkdir, readFile, stat, unlink } from "@toonflow/file";
 import {
   createAgentSession,
   SessionManager,
@@ -21,6 +21,7 @@ import {
   type ActiveAgentSession,
 } from "@/agent/runtime/sessions";
 import { lockWorkspaceFiles, resolveWorkspacePath } from "@/utils/workspace/files";
+import { sessionDirectory } from "@/utils/context";
 import { t } from "@/lib/messages";
 import { decodeTextFile } from "@/lib/documentFormats";
 
@@ -81,7 +82,9 @@ export async function run(
   }
   if (resendFrom && !sessionFile) throw Object.assign(new Error("重发需要指定原对话"), { status: 400 });
   signal?.throwIfAborted();
-  const { path: sessionsDir } = await resolveWorkspacePath(cwd, ".agent/sessions", true);
+  const { path: sessionsDir } = await resolveWorkspacePath(sessionDirectory(cwd), ".", true);
+  // 新建会话前先补建本人目录（首次对话时还不存在）；读取历史会话仍要求文件真实存在。
+  if (!sessionFile) await mkdir(sessionsDir, { recursive: true });
   const sessionPath = sessionFile ? (await resolveWorkspacePath(sessionsDir, sessionFile)).path : undefined;
   const active = sessionPath ? getActiveAgentSession(sessionPath) : undefined;
   if (active && hasPendingAgentQuestion(active)) {

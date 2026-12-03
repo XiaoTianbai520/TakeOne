@@ -2,6 +2,7 @@ import { open, stat, withFileAccess } from "@toonflow/file";
 import type { ProviderPriceReference } from "@toonflow/providers";
 import type { MediaReference } from "@/tools/types";
 import conf from "@/utils/conf";
+import { currentUserId } from "@/utils/context";
 import { getStatus } from "@/utils/ffmpeg";
 import { resolveWorkspacePath } from "@/utils/workspace/files";
 
@@ -92,7 +93,8 @@ async function loadPriceReference(cwd: string, reference: MediaReference, mediaT
   signal?.throwIfAborted();
   if (!info.isFile() || !info.size || info.size > 100 * 1024 * 1024) throw new Error("参考媒体须为不超过 100 MB 的非空文件");
   const config = JSON.stringify(conf.get("settings", {}).ffmpeg ?? {});
-  const key = JSON.stringify([path, reference.mimeType, mediaType, config]);
+  // 探测缓存按用户隔离：同一路径在不同成员的 FFmpeg 偏好下结论可能不同。
+  const key = JSON.stringify([currentUserId(), path, reference.mimeType, mediaType, config]);
   const revision = `${info.mtimeMs}:${info.ctimeMs}:${info.size}`;
   const now = Date.now();
   for (const [key, cached] of references) if (cached.expires <= now) references.delete(key);

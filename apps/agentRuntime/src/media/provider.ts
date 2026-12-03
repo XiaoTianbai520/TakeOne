@@ -2,12 +2,13 @@ import { t, translateMessage, validationOptions } from "@/lib/messages";
 
 import { createHash } from "node:crypto";
 import { lstat, readFile, readdir } from "@toonflow/file";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { createContext, SourceTextModule } from "node:vm";
 import type { AudioConvertOptions, Provider, ProviderTools } from "@toonflow/providers";
 import { parse, parseExpression } from "@babel/parser";
 import { z } from "zod";
 import conf from "@/utils/conf";
+import { userDirectory } from "@/utils/context";
 import { convertAudio } from "@/media/audioProcessor";
 import { createWorkspaceFfmpeg } from "@/utils/ffmpeg";
 
@@ -236,7 +237,8 @@ export function validateMediaProviderSource(source: string) {
 }
 
 async function directory() {
-  const path = join(dirname(conf.path), "providers");
+  // 媒体供应商源码与 API Key 配置按 data/users/<userId>/providers 完全隔离。
+  const path = join(userDirectory(), "providers");
   const info = await lstat(path).catch((err: NodeJS.ErrnoException) => { if (err.code === "ENOENT") return null; throw err; });
   if (info && (info.isSymbolicLink() || !info.isDirectory())) invalid("供应商目录不能是符号链接或文件", 403);
   return info ? path : null;

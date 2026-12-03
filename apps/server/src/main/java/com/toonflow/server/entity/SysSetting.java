@@ -1,20 +1,29 @@
 package com.toonflow.server.entity;
 
-import com.baomidou.mybatisplus.annotation.IdType;
-import com.baomidou.mybatisplus.annotation.TableId;
-import com.baomidou.mybatisplus.annotation.TableName;
 import com.baomidou.mybatisplus.annotation.TableField;
+import com.baomidou.mybatisplus.annotation.TableName;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.toonflow.server.common.JsonbTypeHandler;
 import java.time.OffsetDateTime;
 
+/** 复合主键 (user_id, setting_key)：用户级设置与全站 sys_system_config 严格分离。单行读写见 {@link UserScopedKey}。 */
 @TableName(value = "sys_setting", autoResultMap = true)
 public class SysSetting {
-    @TableId(value = "setting_key", type = IdType.INPUT)
+    @TableField("user_id")
+    private Long userId;
+    @TableField("setting_key")
     private String settingKey;
     @TableField(value = "setting_value", typeHandler = JsonbTypeHandler.class)
     private JsonNode settingValue;
     private OffsetDateTime updatedAt;
+
+    public Long getUserId() {
+        return userId;
+    }
+
+    public void setUserId(Long userId) {
+        this.userId = userId;
+    }
 
     public String getSettingKey() {
         return settingKey;

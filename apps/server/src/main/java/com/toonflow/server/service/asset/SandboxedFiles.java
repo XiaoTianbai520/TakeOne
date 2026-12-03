@@ -32,6 +32,14 @@ public class SandboxedFiles {
         return sandbox.createDirectories(data, name);
     }
 
+    /** 用户私有根目录（assets / skills），与 data/users/&lt;userId&gt;/ 快照同级物理隔离。 */
+    public Path userRoot(long userId, String name) throws IOException {
+        Path data = sandbox.initializeRoot(dataDirectory);
+        Path users = sandbox.createDirectories(data, "users");
+        Path user = sandbox.createDirectories(users, Long.toString(userId));
+        return sandbox.createDirectories(user, name);
+    }
+
     public Path resolve(Path root, String path, int maxLength) throws IOException {
         if (path == null || path.isEmpty() || path.length() > maxLength || path.indexOf('\0') >= 0) {
             throw new BusinessException(400, "文件路径非法", null);

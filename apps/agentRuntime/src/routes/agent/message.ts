@@ -3,6 +3,7 @@ import { z } from "zod";
 import { validateFields } from "@/lib/middleware";
 import { success } from "@/lib/responseFormat";
 import u from "@/utils";
+import { sessionDirectory } from "@/utils/context";
 
 export default Router().delete("/", validateFields({
   directory: z.string().min(1).max(4096),
@@ -13,6 +14,8 @@ export default Router().delete("/", validateFields({
   const { directory, sessionFile, entryIds, replyTo } = req.body as {
     directory: string; sessionFile: string; entryIds?: string[]; replyTo?: string;
   };
-  const { directory: cwd, path } = await u.workspaceFile.resolveWorkspaceFile(req, directory, `.agent/sessions/${sessionFile}`);
-  res.set("Cache-Control", "no-store").json(success(await u.agent.deleteAgentMessage(cwd, path, { entryIds, replyTo })));
+  // 会话文件只允许来自当前成员的 .agent/sessions/<userId>/ 目录。
+  const root = await u.workspace.resolveWorkspace(req, directory);
+  const { path } = await u.workspaceFile.resolveWorkspacePath(sessionDirectory(root), sessionFile);
+  res.set("Cache-Control", "no-store").json(success(await u.agent.deleteAgentMessage(root, path, { entryIds, replyTo })));
 });

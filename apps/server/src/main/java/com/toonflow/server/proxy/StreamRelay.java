@@ -55,7 +55,17 @@ public final class StreamRelay {
     }
 
     public static void relay(HttpResponse<InputStream> upstream, HttpServletResponse response, Protocol protocol) {
+        relay(upstream, response, protocol, null, null);
+    }
+
+    /**
+     * 带用户登记的透传：流存活期间登记到 UserStreamRegistry，账号被封禁 / 删号时可立即关闭上游。
+     */
+    public static void relay(HttpResponse<InputStream> upstream, HttpServletResponse response, Protocol protocol,
+            UserStreamRegistry registry, Long userId) {
         InputStream body = upstream.body();
+        UserStreamRegistry.Registration registration = registry == null || userId == null ? null
+                : registry.register(userId, body, null);
         try {
             if (upstream.statusCode() < 200 || upstream.statusCode() >= 300) {
                 relayFailure(upstream, body, response);
@@ -75,6 +85,9 @@ public final class StreamRelay {
             LOG.error("event=proxy_stream_failed errorType={}", exception.getClass().getSimpleName());
         } finally {
             close(body);
+            if (registration != null) {
+                registration.release();
+            }
         }
     }
 

@@ -4,7 +4,7 @@ import java.util.Set;
 
 /** message 必须是可安全返回客户端的提示，不接受底层异常原文。 */
 public class BusinessException extends RuntimeException {
-    private static final Set<Integer> STATUSES = Set.of(400, 403, 404, 409, 413, 415, 424, 500, 502);
+    private static final Set<Integer> STATUSES = Set.of(400, 401, 403, 404, 409, 413, 415, 424, 429, 500, 502);
     private final int status;
     private final Object data;
 

@@ -1,11 +1,12 @@
 import { z } from "zod";
 import { basename, dirname, resolve } from "node:path";
-import { readFile, readdir } from "@toonflow/file";
+import { mkdir, readFile, readdir } from "@toonflow/file";
 import { calculateContextTokens, estimateTokens, getLastAssistantUsage, parseSessionEntries, SessionManager } from "@earendil-works/pi-coding-agent";
 import type { AgentSession, FileEntry, SessionEntry } from "@earendil-works/pi-coding-agent";
 import type { AgentEvent, AgentMention, AgentSubAgent, AgentToolCall } from "@/agent/runtime/types";
 import { agentMentionsSchema } from "@/agent/runtime/mentions";
 import conf from "@/utils/conf";
+import { currentUserId, sessionDirectory } from "@/utils/context";
 import { providerSchema, getModelLimits } from "@/ai";
 import { lockWorkspaceFiles, resolveWorkspacePath, writeWorkspaceFile } from "@/utils/workspace/files";
 import { getReadableFileMimeType } from "@/lib/documentFormats";
@@ -35,8 +36,12 @@ type SessionMessage = {
   parts: ({ id: string; type: "text" | "thinking"; content: string; collapsed?: boolean } | { id: string; type: "tool"; tool: AgentToolCall })[];
 };
 // ACT: 复用正在运行的 SDK 会话，文件锁仍由 run 持有；多进程部署时需共享会话所有权。
+// 活跃会话池与锁按 (userId, 工作区, 会话) 复合键隔离，同一项目下不同成员各自独立并行。
 const activeSessions = new Map<string, ActiveAgentSession>();
-const sessionKey = (path: string) => process.platform === "win32" ? resolve(path).toLowerCase() : resolve(path);
+const sessionKey = (path: string, userId = currentUserId()) => {
+  const normalized = process.platform === "win32" ? resolve(path).toLowerCase() : resolve(path);
+  return `${userId}\u0000${normalized}`;
+};
 
 export function getActiveAgentSession(path: string) {
   return activeSessions.get(sessionKey(path));
@@ -60,7 +65,7 @@ export function hasPendingAgentQuestion(active: ActiveAgentSession, visited = ne
 
 export function trackAgentEvent(cwd: string, file: string | undefined, event: AgentEvent) {
   if (!file || event.type !== "question") return;
-  const active = getActiveAgentSession(resolve(cwd, ".agent/sessions", file));
+  const active = getActiveAgentSession(resolve(sessionDirectory(cwd), file));
   const tool = active?.tools.get(event.toolCallId);
   if (tool) tool.question = { callId: event.callId, title: event.title, question: event.question, options: event.options, fields: event.fields };
 }
@@ -83,7 +88,7 @@ export function getParentSessionFile(history: SessionManager) {
 
 async function updateAgentSession(cwd: string, file: string, update: (history: SessionManager, active?: ActiveAgentSession) => void | Promise<void>) {
   if (!/^[\w-]+\.jsonl$/.test(file)) throw new Error("父会话标识无效");
-  const { path } = await resolveWorkspacePath(cwd, `.agent/sessions/${file}`);
+  const { path } = await resolveWorkspacePath(sessionDirectory(cwd), file);
   const active = getActiveAgentSession(path);
   if (active) return update(active.history, active);
   const release = lockWorkspaceFiles([path]);
@@ -215,7 +220,9 @@ export async function deleteAgentMessage(cwd: string, path: string, options: { e
 }
 
 export async function createAgentConversation(cwd: string, child?: Omit<AgentSubAgent, "file" | "status">) {
-  const { path: directory } = await resolveWorkspacePath(cwd, ".agent/sessions", true);
+  const { path: directory } = await resolveWorkspacePath(sessionDirectory(cwd), ".", true);
+  // 成员首次创建会话时 `.agent/sessions/<userId>/` 尚不存在，先补建本人目录再落盘。
+  await mkdir(directory, { recursive: true });
   const history = SessionManager.create(cwd, directory, child ? { parentSession: child.parentFile } : undefined);
   const path = history.getSessionFile()!;
   if (child) {

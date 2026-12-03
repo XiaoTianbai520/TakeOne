@@ -1,4 +1,5 @@
 import axios from "axios";
+import { workspaceHeaders } from "@/lib/http";
 
 export async function installPluginFile(type: "skill", file: File, force = false) {
   if (!file.size || file.size > 20 * 1024 * 1024) throw new Error("请选择非空且不超过 20 MB 的技能文件");
@@ -9,7 +10,7 @@ export async function installPluginFile(type: "skill", file: File, force = false
     reader.onerror = () => reject(reader.error);
     reader.readAsDataURL(file);
   }) };
-  const { data } = await axios.post("/api/skills/install", { ...payload, force }, { headers: { "x-toonflow-workspace": "1" } });
+  const { data } = await axios.post("/api/skills/install", { ...payload, force }, { headers: { ...workspaceHeaders } });
   if (data.code !== 200) throw new Error(data.message || "安装技能失败");
   const name = data.data?.name;
   if (typeof name !== "string" || !name.trim()) throw new Error("安装接口未返回有效的技能名称");

@@ -132,6 +132,7 @@ import { ElMessage, ElMessageBox } from "element-plus";
 import { IconDeviceFloppy, IconEdit, IconEye, IconRefresh, IconTrash } from "@tabler/icons-vue";
 import { saveSettings, settings } from "@/stores/settings";
 import messageMarkdown from "@/components/messageMarkdown.vue";
+import { workspaceHeaders } from "@/lib/http";
 
 type DocumentContent = { content: string; revision: string };
 type DocumentState = DocumentContent & {
@@ -146,7 +147,7 @@ type DocumentResponse = { code: number; data: DocumentContent; message?: string 
 
 const props = defineProps<{ visible: boolean }>();
 const maxLength = 20000;
-const headers = { "x-toonflow-workspace": "1" };
+const headers = { ...workspaceHeaders };
 const conflictMessage = `文件已被其他操作修改。当前草稿已保留，请先复制需要保留的内容，再重新加载最新版本。`;
 const document = reactive<DocumentState>({
   content: "",

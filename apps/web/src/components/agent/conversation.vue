@@ -195,6 +195,7 @@ import xSender, { type AnyTagProps } from "x-sender";
 import "tdesign-vue-next/es/style/index.css";
 import "@tdesign-vue-next/chat/es/style/index.css";
 import "x-sender/lib/XSender.css";
+import { guardedFetch, workspaceHeaders } from "@/lib/http";
 
 const props = defineProps<{ active: boolean; initialSession: AgentConversation | null; sessionFile?: string; disabled: boolean }>();
 const emit = defineEmits<{ session: [file: string]; sent: [prompt: string]; event: [event: AgentEvent] }>();
@@ -485,7 +486,7 @@ async function deleteMessage(item: AgentMessage) {
           directory, sessionFile: props.sessionFile,
           ...(item.replyTo ? { replyTo: item.replyTo } : { entryIds: [item.entryId!] }),
         },
-        headers: { "x-toonflow-workspace": "1" },
+        headers: { ...workspaceHeaders },
       });
       if (data.code !== 200) throw new Error(data.message || "删除消息失败");
       stats.value = data.data.stats;
@@ -562,9 +563,9 @@ async function sendCanvasResult(event: Extract<AgentEvent, { type: "canvasCall" 
   }
   const cancelled = signal.aborted;
   if (cancelled) body = JSON.stringify({ directory, callId: event.callId, error: "画布操作已取消" });
-  const response = await fetch("/api/agent/canvasResult", {
+  const response = await guardedFetch("/api/agent/canvasResult", {
     method: "POST",
-    headers: { "Accept-Language": "zh-CN", "Content-Type": "application/json", "x-toonflow-workspace": "1" },
+    headers: { "Accept-Language": "zh-CN", "Content-Type": "application/json", ...workspaceHeaders },
     body,
     keepalive: cancelled,
     signal: cancelled ? AbortSignal.timeout(5000) : signal,
@@ -620,9 +621,9 @@ async function sendMessage(source?: AgentMessage) {
     if (!source) await instance.reset();
     requestController.signal.throwIfAborted();
     await uploadAttachments(attachments, directory, requestController.signal);
-    const response = await fetch("/api/agent", {
+    const response = await guardedFetch("/api/agent", {
       method: "POST",
-      headers: { "Accept-Language": "zh-CN", "Content-Type": "application/json", "x-toonflow-workspace": "1" },
+      headers: { "Accept-Language": "zh-CN", "Content-Type": "application/json", ...workspaceHeaders },
       body: JSON.stringify({ prompt, mentions, attachments: attachments.map(({ name, path, mimeType }) => ({ name, path, mimeType })), directory, providerId: model.providerId, modelId: model.modelId, thinkingLevel: reasoningEffort.value || undefined, sessionFile: props.sessionFile, resendFrom, canvas: canvasContext ? { id: canvasContext.id, tools: canvasContext.tools } : undefined }),
       signal: requestController.signal,
     });
@@ -692,8 +693,8 @@ async function sendMessage(source?: AgentMessage) {
     for (const file of activeChildFiles) emit("event", { type: "subAgentEvent", file, event: { type: "error", message: "委派连接已结束，请重新打开子会话查看结果" } });
     // ACT: Bun 的流断开事件可能不触发；主动结束仍在等待的提问，不依赖断开通知。
     for (const callId of pendingQuestions.values()) {
-      void fetch("/api/agent/answer", {
-        method: "POST", headers: { "Accept-Language": "zh-CN", "Content-Type": "application/json", "x-toonflow-workspace": "1" },
+      void guardedFetch("/api/agent/answer", {
+        method: "POST", headers: { "Accept-Language": "zh-CN", "Content-Type": "application/json", ...workspaceHeaders },
         body: JSON.stringify({ directory, callId, cancelled: true }), keepalive: true,
       }).catch(() => {});
     }

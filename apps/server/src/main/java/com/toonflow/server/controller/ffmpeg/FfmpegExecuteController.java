@@ -12,7 +12,9 @@ import com.toonflow.server.service.ffmpeg.FfmpegExecuteService;
 import com.toonflow.server.service.ffmpeg.FfmpegPathGuard;
 import com.toonflow.server.service.ffmpeg.FfmpegTask;
 import com.toonflow.server.service.ffmpeg.FfmpegToolLocator;
+import com.toonflow.server.service.workspace.ProjectAccess;
 import jakarta.annotation.PreDestroy;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.nio.file.InvalidPathException;
@@ -42,6 +44,8 @@ public class FfmpegExecuteController {
     private final FfmpegPathGuard guard;
     private final FfmpegExecuteService executeService;
     private final ObjectMapper json;
+    private final com.toonflow.server.proxy.WorkspaceGuard projects;
+    private final com.toonflow.server.service.user.UserIdentity identity;
     private final ScheduledExecutorService heartbeat = Executors.newSingleThreadScheduledExecutor(task -> {
         Thread thread = new Thread(task, "ffmpeg-execute-heartbeat");
         thread.setDaemon(true);
@@ -49,17 +53,21 @@ public class FfmpegExecuteController {
     });
 
     public FfmpegExecuteController(PathSandbox sandbox, FfmpegPathGuard guard, FfmpegExecuteService executeService,
-            ObjectMapper json) {
+            ObjectMapper json, com.toonflow.server.proxy.WorkspaceGuard projects,
+            com.toonflow.server.service.user.UserIdentity identity) {
         this.sandbox = sandbox;
         this.guard = guard;
         this.executeService = executeService;
         this.json = json;
+        this.projects = projects;
+        this.identity = identity;
     }
 
     @PostMapping("/api/ffmpeg/execute")
-    public Object execute(@RequestBody(required = false) JsonNode body, HttpServletResponse response) throws IOException {
+    public Object execute(@RequestBody(required = false) JsonNode body, HttpServletResponse response,
+            HttpServletRequest http) throws IOException {
         FfmpegExecuteRequest request = FfmpegExecuteRequest.parse(body);
-        Path root = workspace(request.directory());
+        Path root = workspace(request.directory(), http);
         String key = root + "\0" + request.requestId();
         String method = request.operation().method();
         if ("cancel".equals(method)) {
@@ -67,7 +75,7 @@ public class FfmpegExecuteController {
             return new ApiResponse<>(200, null, "成功");
         }
         if ("prepare".equals(method)) {
-            executeService.requireTools();
+            executeService.requireTools(identity.resolve(http));
             return new ApiResponse<>(200, null, "成功");
         }
         if (!FfmpegCallPlan.RUN_METHODS.contains(method) && !FfmpegCallPlan.QUERY_METHODS.contains(method)) {
@@ -78,7 +86,7 @@ public class FfmpegExecuteController {
         FfmpegTask task = executeService.register(key);
         FfmpegToolLocator.Tools tools;
         try {
-            tools = executeService.requireTools();
+            tools = executeService.requireTools(identity.resolve(http));
         } catch (RuntimeException exception) {
             executeService.unregister(key, task);
             throw exception;
@@ -117,9 +125,11 @@ public class FfmpegExecuteController {
         return emitter;
     }
 
-    private Path workspace(String directory) throws IOException {
+    /** 先校验当前用户是该项目的成员（契约 3.4.8），再做路径沙箱解析。 */
+    private Path workspace(String directory, HttpServletRequest request) throws IOException {
+        ProjectAccess access = projects.requireDirectory(directory, request);
         try {
-            return sandbox.root(Path.of(directory));
+            return sandbox.root(access.directory());
         } catch (InvalidPathException exception) {
             throw new BusinessException(400, "参数错误", null);
         }

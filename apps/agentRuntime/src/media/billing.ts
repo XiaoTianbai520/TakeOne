@@ -3,11 +3,13 @@ import type { Response } from "express";
 import { z } from "zod";
 import type { ProviderBalance, ProviderPrice, ProviderPriceRequest } from "@toonflow/providers";
 import conf from "@/utils/conf";
+import { currentUserId } from "@/utils/context";
 import { getMediaProvider, loadMediaProviderSource } from "@/media/provider";
 
 type RuntimeProvider = Awaited<ReturnType<typeof loadMediaProviderSource>>;
 type BalanceSnapshot = { accountId: string; balance: ProviderBalance | null; revision: number };
 type Account = BalanceSnapshot & {
+  ownerUserId: string;
   provider?: RuntimeProvider;
   apiKeyOverride?: string;
   epoch: number;
@@ -28,13 +30,14 @@ const balanceSchema = z.object({
   totalConsumption: z.number().finite().optional(), totalRecharge: z.number().finite().optional(),
 });
 // ACT: 单进程内存余额快照；生成结束后向供应商刷新，多进程部署时需共享刷新状态。
+// accountId 由 HMAC-SHA256(userId + 供应商 id + 配置) 派生，天然绑定创建者；订阅时再核对 ownerUserId。
 const accounts = new Map<string, Account>();
 const prices = new Map<string, { expires: number; value: Promise<ProviderPrice | null> }>();
 const accountSecret = randomBytes(32);
 
-function accountId(provider: RuntimeProvider) {
+function accountDigest(provider: RuntimeProvider, userId: string) {
   const config = { ...provider.config };
-  const data = JSON.stringify({ id: provider.id, config }, (_key, value) => value && typeof value === "object" && !Array.isArray(value)
+  const data = JSON.stringify({ userId, id: provider.id, config }, (_key, value) => value && typeof value === "object" && !Array.isArray(value)
     ? Object.fromEntries(Object.entries(value).sort(([left], [right]) => left.localeCompare(right))) : value);
   return createHmac("sha256", accountSecret).update(data).digest("hex");
 }
@@ -74,6 +77,11 @@ function publish(account: Account) {
   }
 }
 
+function expire(account: Account) {
+  accounts.delete(account.accountId);
+  for (const connection of account.connections) connection.end();
+}
+
 async function refresh(account: Account): Promise<void> {
   if (!account.provider) return;
   if (account.pending) return account.pending;
@@ -83,9 +91,8 @@ async function refresh(account: Account): Promise<void> {
     const configs = conf.get("settings", {}).mediaProviderConfigs as Record<string, Record<string, unknown>> | undefined;
     const provider = await loadMediaProviderSource(source.source, { ...configs?.[source.id],
       ...(account.apiKeyOverride === undefined ? {} : { apiKey: account.apiKeyOverride }) });
-    if (accountId(provider) !== account.accountId) {
-      accounts.delete(account.accountId);
-      for (const connection of account.connections) connection.end();
+    if (accountDigest(provider, account.ownerUserId) !== account.accountId) {
+      expire(account);
       throw Object.assign(new Error("余额账户已失效，请刷新余额"), { status: 404 });
     }
     if (account.provider!.sourceRevision !== provider.sourceRevision) account.epoch++;
@@ -112,12 +119,13 @@ async function refresh(account: Account): Promise<void> {
   }
 }
 
-function getAccount(provider: RuntimeProvider) {
-  const id = accountId(provider);
-  let account = accounts.get(id);
+function getAccount(provider: RuntimeProvider, userId = currentUserId()) {
+  const accountId = accountDigest(provider, userId);
+  let account = accounts.get(accountId);
+  // 不同用户配置同一供应商与密钥时派生出的摘要必然不同，内存条目不会跨用户共享状态。
   if (!account) {
-    account = { accountId: id, balance: null, revision: 0, epoch: 0, refreshRequested: false, connections: new Set() };
-    accounts.set(id, account);
+    account = { ownerUserId: userId, accountId, balance: null, revision: 0, epoch: 0, refreshRequested: false, connections: new Set() };
+    accounts.set(accountId, account);
   }
   return account;
 }
@@ -138,7 +146,8 @@ export async function getProviderPrice(provider: RuntimeProvider, request: Provi
   if (!provider.getPrice) return null;
   const now = Date.now();
   for (const [key, cached] of prices) if (cached.expires <= now) prices.delete(key);
-  const key = createHash("sha256").update(accountId(provider)).update(provider.sourceRevision).update(JSON.stringify(request)).digest("hex");
+  const owner = accountDigest(provider, currentUserId());
+  const key = createHash("sha256").update(owner).update(provider.sourceRevision).update(JSON.stringify(request)).digest("hex");
   const cached = prices.get(key);
   if (cached) return cached.value;
   // ACT: 报价缓存仅保留哈希与结果，最多 500 项 / 30 秒；不缓存媒体内容。
@@ -174,9 +183,11 @@ export function beginGeneration(provider: RuntimeProvider) {
 }
 
 export function connectBalanceEvents(ids: string | string[], response: Response) {
+  const userId = currentUserId();
+  // 订阅者必须是账户创建者本人；他人猜解或复用的 accountId 一律按失效处理。
   const subscribedAccounts = [...new Set(typeof ids === "string" ? [ids] : ids)].map(id => {
     const account = accounts.get(id);
-    if (!account) throw Object.assign(new Error("余额账户已失效，请刷新余额"), { status: 404 });
+    if (!account || account.ownerUserId !== userId) throw Object.assign(new Error("余额账户已失效，请刷新余额"), { status: 404 });
     return account;
   });
   response.set({ "Content-Type": "text/event-stream", "Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no" });

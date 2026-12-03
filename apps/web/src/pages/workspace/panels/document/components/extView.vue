@@ -1,11 +1,11 @@
 <template>
   <section class="extView" :aria-label="context.resource.label" @keydown.ctrl.s.capture.prevent="save" @keydown.meta.s.capture.prevent="save">
-    <div v-if="context.error || runtimeError" class="extError" role="alert">
-      <span>{{ context.error || runtimeError }}</span>
+    <div v-if="context.error || runtimeError || session.conflict" class="extError" :class="{ conflictPanel: session.conflict && !context.error && !runtimeError }" role="alert">
+      <span>{{ context.error || runtimeError || `「${context.resource.label}」已在其他位置被修改，本次保存已拒绝；你的修改仍保留在编辑器中。` }}</span>
       <span class="errorActions">
-        <el-button v-if="session.conflict" text size="small" @click="reloadDisk">载入磁盘版本</el-button>
+        <el-button v-if="session.conflict" type="warning" size="small" @click="reloadDisk">载入磁盘版本</el-button>
         <el-button v-if="context.dirty && session.extension.text" text size="small" @click="saveCopy">另存副本</el-button>
-        <el-button v-if="runtimeError || context.dirty || !session.component" text size="small" @click="retry">重试</el-button>
+        <el-button v-if="runtimeError || (!context.dirty && !session.conflict) || !session.component" text size="small" @click="retry">重试</el-button>
       </span>
     </div>
     <div v-loading="context.loading" class="extContent">
@@ -72,14 +72,23 @@ async function saveCopy() {
   background: var(--el-bg-color);
   .extError {
     display: flex;
+    flex: none;
     align-items: center;
     justify-content: space-between;
+    gap: 12px;
     padding: 8px 12px;
     color: var(--el-color-danger);
     background: var(--el-color-danger-light-9);
     font-size: 12px;
+    line-height: 1.6;
     overflow-wrap: anywhere;
-    .errorActions { display: flex; flex-shrink: 0; flex-wrap: wrap; }
+    /* 冲突与运行时异常使用不同的视觉层级：警示色、常驻直到载入最新版本。 */
+    &.conflictPanel {
+      color: var(--tf-text);
+      background: color-mix(in srgb, var(--tf-warning) 14%, var(--tf-panel));
+      border-bottom: 1px solid color-mix(in srgb, var(--tf-warning) 45%, transparent);
+    }
+    .errorActions { display: flex; flex-shrink: 0; flex-wrap: wrap; gap: 4px; }
   }
   .extContent { flex: 1; min-width: 0; min-height: 0; overflow: hidden; }
 }

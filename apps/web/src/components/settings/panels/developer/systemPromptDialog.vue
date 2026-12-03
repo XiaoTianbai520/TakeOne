@@ -30,6 +30,7 @@ import axios from "axios";
 import { onBeforeUnmount, onMounted, ref } from "vue";
 import { ElMessage } from "element-plus";
 import { saveSettings, settings } from "@/stores/settings";
+import { workspaceHeaders } from "@/lib/http";
 
 const visible = defineModel<boolean>({ default: false });
 const draft = ref("");
@@ -49,7 +50,7 @@ async function loadPrompt() {
   loadError.value = "";
   try {
     const { data } = await axios.get<{ code: number; data: { defaultSystemPrompt: string; maxLength: number }; message?: string }>("/api/settings/systemPrompt", {
-      headers: { "x-toonflow-workspace": "1", "Cache-Control": "no-cache" }, signal: controller.signal,
+      headers: { ...workspaceHeaders, "Cache-Control": "no-cache" }, signal: controller.signal,
     });
     if (data.code !== 200) throw new Error(data.message || "读取系统提示词失败");
     if (typeof data.data?.defaultSystemPrompt !== "string" || !Number.isSafeInteger(data.data.maxLength) || data.data.maxLength <= 0) {

@@ -39,7 +39,9 @@ export function createDocumentSession(resource: ExtResource, extension: ExtDefin
       context.error = "";
       revision++;
       clearTimeout(timer);
-      timer = setTimeout(() => { void flushSave().catch(() => {}); }, 400);
+      if (!session.conflict) {
+        timer = setTimeout(() => { void flushSave().catch(() => {}); }, 400);
+      }
     },
     flushSave,
   });
@@ -51,7 +53,13 @@ export function createDocumentSession(resource: ExtResource, extension: ExtDefin
     loading.value = false;
   }
 
-  async function flushSave() {
+  function conflictError() {
+  const error = new Error("文件已在其他位置被修改，请载入最新版本后再保存");
+  error.name = "ESTALE";
+  return error;
+}
+
+async function flushSave() {
     if (resource.kind === "canvasNode") {
       try { await session.ready; }
       catch (error) { if (nodeLease || context.dirty) throw error; }
@@ -59,6 +67,7 @@ export function createDocumentSession(resource: ExtResource, extension: ExtDefin
     }
     while (!disposed) {
       clearTimeout(timer);
+      if (session.conflict) throw conflictError();
       if (context.dirty && queuedRevision !== revision) {
         const currentRevision = revision;
         const text = context.text;
@@ -66,6 +75,7 @@ export function createDocumentSession(resource: ExtResource, extension: ExtDefin
         // ACT: 保存始终绑定打开时的目录和文件，排队期间切换 Tab 不改变写入目标。
         saving = saving.catch(() => {}).then(async () => {
           if (disposed) return;
+          if (session.conflict) throw conflictError();
           if (!disk) throw new Error("文件尚未读取，不能保存");
           const nextRevision = await files.writeTextSnapshot(resource.path, text, disk);
           disk = { ...disk, text, revision: nextRevision };
@@ -76,8 +86,11 @@ export function createDocumentSession(resource: ExtResource, extension: ExtDefin
           session.conflict = false;
         }).catch(error => {
           if (queuedRevision === currentRevision) queuedRevision = -1;
-          context.error = documentError(error);
+          if (session.conflict) throw error;
           session.conflict = axios.isAxiosError(error) && error.response?.status === 409 && error.response?.data?.data?.code === "ESTALE";
+          // 冲突时保留未保存内容，交由冲突横幅引导载入最新版本，而不是继续自动重试覆盖他人修改。
+          if (session.conflict) return Promise.reject(conflictError());
+          context.error = documentError(error);
           throw error;
         });
       }
@@ -144,6 +157,8 @@ export function createDocumentSession(resource: ExtResource, extension: ExtDefin
         await saving.catch(() => {});
         if (disposed || controller.signal.aborted) return;
         saving = Promise.resolve();
+        // 冲突场景下被拒绝的保存会让 context.dirty 保持 true；载入磁盘版本时按用户确认放弃本地改动。
+        context.dirty = false;
         const snapshot = await files.readTextSnapshot(resource.path, { signal: controller.signal });
         if (disposed || controller.signal.aborted) return;
         disk = snapshot;
@@ -155,6 +170,7 @@ export function createDocumentSession(resource: ExtResource, extension: ExtDefin
         queuedRevision = -1;
       } catch (error) {
         if (disposed || controller.signal.aborted) return;
+        context.dirty = true;
         context.error = documentError(error);
         throw error;
       } finally {
@@ -166,6 +182,7 @@ export function createDocumentSession(resource: ExtResource, extension: ExtDefin
       if (!extension.text || disposed || context.loading || context.dirty) return Promise.resolve();
       if (refreshing) return refreshing;
       const currentRevision = revision;
+      // ACT: 已有未保存内容时不再静默拉取磁盘内容；交给冲突横幅或用户显式“载入磁盘版本”，避免丢弃输入。
       const controller = readController = new AbortController();
       refreshing = (async () => {
         try {
@@ -174,6 +191,8 @@ export function createDocumentSession(resource: ExtResource, extension: ExtDefin
           disk = snapshot;
           context.text = snapshot.text;
           context.error = "";
+          // 磁盘内容已同步到基线，之前的保存冲突随之解除。
+          session.conflict = false;
         } catch (error) {
           if (!disposed && !controller.signal.aborted && currentRevision === revision) throw error;
         } finally {

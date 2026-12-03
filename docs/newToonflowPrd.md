@@ -1,5 +1,7 @@
 # 新版 TakeOne 产品需求文档（PRD）与工程交付标准
 
+> 历史快照。当前产品与接口基准请查阅 [TakeOne PRD](takeOnePrd.md) 与 [接口契约](apiContract.md)。
+
 > **文档版本**：`v1.1.0`（`v1.0.0-baseline` + `DEC-10` 工作区服务端托管）
 > **最后更新**：`2026-12-01`
 > **状态**：已封板（Baseline Frozen，增量变更 `DEC-10` 已登记）

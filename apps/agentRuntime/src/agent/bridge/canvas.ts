@@ -1,12 +1,15 @@
 import { canvasOperations } from "@/tools/canvas/runtime";
 import type { CanvasInfo, CanvasContext } from "@/tools/types";
 import type { AgentEvent } from "@/agent/runtime/types";
+import { currentUserId } from "@/utils/context";
 
 type CanvasResult = { result?: unknown; error?: string };
 type PendingCall = { cwd: string; finish(response: CanvasResult): void };
 
 // ACT: 回传仅在当前 Server 进程存活期间有效；多进程部署需共享请求通道。
+// 挂起的画布调用按 (userId, 工作区, callId) 隔离，其他成员无法回传或代答。
 const pendingCalls = new Map<string, PendingCall>();
+const canvasKey = (userId: string, cwd: string, callId: string) => `${userId}\0${process.platform === "win32" ? cwd.toLowerCase() : cwd}\0${callId}`;
 
 export function createCanvasContext(cwd: string, canvas: CanvasInfo, send: (event: Extract<AgentEvent, { type: "canvasCall" }>) => void) {
   const activeCalls = new Set<string>();
@@ -24,8 +27,9 @@ export function createCanvasContext(cwd: string, canvas: CanvasInfo, send: (even
         const args = operation.parameters.parse(request.args);
         const callId = crypto.randomUUID();
         return new Promise((resolve, reject) => {
+          const key = canvasKey(currentUserId(), cwd, callId);
           const finish = ({ result, error }: CanvasResult) => {
-            if (!pendingCalls.delete(callId)) return;
+            if (!pendingCalls.delete(key)) return;
             activeCalls.delete(callId);
             clearTimeout(timer);
             signal?.removeEventListener("abort", abort);
@@ -34,7 +38,7 @@ export function createCanvasContext(cwd: string, canvas: CanvasInfo, send: (even
           };
           const abort = () => finish({ error: "画布调用已取消" });
           const timer = setTimeout(() => finish({ error: "画布调用超时，请确认画布仍然打开" }), 300000);
-          pendingCalls.set(callId, { cwd, finish });
+          pendingCalls.set(key, { cwd, finish });
           activeCalls.add(callId);
           signal?.addEventListener("abort", abort, { once: true });
           try { send({ type: "canvasCall", callId, name: operation.name, args }); }
@@ -49,13 +53,13 @@ export function createCanvasContext(cwd: string, canvas: CanvasInfo, send: (even
     context,
     dispose() {
       disposed = true;
-      for (const callId of activeCalls) pendingCalls.get(callId)?.finish({ error: "画布调用所属对话已结束" });
+      for (const callId of activeCalls) pendingCalls.get(canvasKey(currentUserId(), cwd, callId))?.finish({ error: "画布调用所属对话已结束" });
     },
   };
 }
 
 export function finishCanvasCall(cwd: string, callId: string, response: CanvasResult) {
-  const pending = pendingCalls.get(callId);
+  const pending = pendingCalls.get(canvasKey(currentUserId(), cwd, callId));
   if (!pending || pending.cwd !== cwd) throw Object.assign(new Error("画布调用不存在或已结束"), { status: 404 });
   pending.finish(response);
 }

@@ -1,5 +1,16 @@
 <template>
   <section ref="panelElement" class="documentPanel" aria-label="文档工作区">
+    <!-- 冲突提示常驻渲染区：保存被服务端乐观锁拒绝时立即出现，且不依赖图层的挂载时机。 -->
+    <div v-if="conflictContainers.length" class="documentConflicts" role="region" aria-label="保存冲突">
+      <saveConflictBanner
+        v-for="container in conflictContainers"
+        :key="container.id"
+        :label="container.session.context.resource.label"
+        reload-label="载入磁盘版本"
+        :reloading="!!reloadingContainers[container.id]"
+        @reload="reloadConflict(container)"
+        @dismiss="dismissConflict(container)" />
+    </div>
     <dockview-vue class="documentLayout" :theme="theme" :disableAutoResizing="true" :disableFloatingGroups="true" @ready="onLayoutReady" />
     <openWithDialog ref="openWithRef" />
     <quickOpen v-if="directory" ref="quickOpenRef" :directory="directory" @open="selection => openSelection(selection).catch(reportError)" />
@@ -9,9 +20,9 @@
 
 <script setup lang="ts">
 import { v4 } from "uuid";
-import { onActivated, onBeforeUnmount, onDeactivated, ref, shallowReactive, shallowRef, watch } from "vue";
+import { onActivated, onBeforeUnmount, onDeactivated, reactive, ref, shallowReactive, shallowRef, watch } from "vue";
 import { DockviewVue, type DockviewApi, type DockviewReadyEvent } from "dockview-vue";
-import { ElMessage } from "element-plus";
+import { ElMessage, ElMessageBox } from "element-plus";
 import type { ExtResource } from "@/extensions/runtime";
 import { useWorkspaceStore } from "@/stores/workspace";
 import { settings, settingsStorage } from "@/stores/settings";
@@ -25,6 +36,7 @@ import quickOpen from "./components/quickOpen.vue";
 import workspaceSearch from "./components/workspaceSearch.vue";
 import editorHost from "./editorHost.vue";
 import { createDocumentSession, documentError, type DocumentSession, type EditorParams, type EditorView, type TabAction } from "./documentSession";
+import saveConflictBanner from "@/components/saveConflictBanner.vue";
 import { theme } from "./theme";
 import { extensionCandidates, resolveExtension } from "./extensions";
 import "dockview-vue/dist/styles/dockview.css";
@@ -214,6 +226,52 @@ function onEditorReady({ api }: DockviewReadyEvent) {
 }
 
 function reportError(error: unknown) { ElMessage.error(documentError(error)); }
+
+// 同文件并发保存被服务端 SHA-256 revision 拒绝时，按容器展示冲突横幅，引导载入磁盘版本而不静默覆盖。
+type ConflictContainer = { id: string; session: DocumentSession };
+const conflictContainers = ref<ConflictContainer[]>([]);
+const reloadingContainers = reactive<Record<string, boolean>>({});
+const dismissedConflicts = new Set<string>();
+
+function refreshConflicts() {
+  const seen = new Set<string>();
+  const next: ConflictContainer[] = [];
+  for (const panel of editorApi.value?.panels ?? []) {
+    const group = panel.group;
+    if (seen.has(group.id)) continue;
+    const conflicted = group.panels.map(item => sessions.get(item.id)).find(session => session && session.conflict && !dismissedConflicts.has(session.context.resource.path.toLowerCase()));
+    if (!conflicted) continue;
+    seen.add(group.id);
+    next.push({ id: group.id, session: conflicted });
+  }
+  for (const session of uniqueSessions()) if (!session.conflict) dismissedConflicts.delete(session.context.resource.path.toLowerCase());
+  conflictContainers.value = next;
+}
+
+async function reloadConflict(container: ConflictContainer) {
+  if (reloadingContainers[container.id]) return;
+  const { session } = container;
+  dismissedConflicts.delete(session.context.resource.path.toLowerCase());
+  if (session.context.dirty) {
+    const confirmed = await ElMessageBox.confirm("载入磁盘版本会放弃你尚未保存的修改，此操作无法撤销。", "载入磁盘版本", {
+      type: "warning", confirmButtonText: "载入", cancelButtonText: "取消",
+    }).then(() => true).catch(() => false);
+    if (!confirmed) return;
+  }
+  reloadingContainers[container.id] = true;
+  try {
+    await session.reloadDisk();
+  } catch (error) { ElMessage.error(documentError(error)); }
+  finally { reloadingContainers[container.id] = false; refreshConflicts(); }
+}
+
+function dismissConflict(container: ConflictContainer) {
+  dismissedConflicts.add(container.session.context.resource.path.toLowerCase());
+  refreshConflicts();
+}
+
+watch(() => editorApi.value?.panels.map(panel => panel.id).join("|"), refreshConflicts);
+watch(() => uniqueSessions().map(session => session.conflict).join("|"), refreshConflicts);
 
 function relativePath(path: string) {
   const parts = path.replaceAll("\\", "/").split("/").filter(part => part && part !== ".");
@@ -636,12 +694,15 @@ defineExpose({ flushSave, cancelSave, getDocument, openDocument, writeDocument, 
 <style lang="scss">
 .documentPanel {
   box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
   width: 100%;
   height: 100%;
   padding: 0;
   overflow: hidden;
   background: var(--tf-bg);
-  .documentLayout { width: 100%; height: 100%; }
+  .documentLayout { flex: 1; width: 100%; height: auto; min-height: 0; }
+  .documentConflicts { flex: none; max-height: 40%; overflow-y: auto; }
   .dockviewToonflow {
     --dv-background-color: var(--el-bg-color);
     --dv-group-view-background-color: var(--el-bg-color);

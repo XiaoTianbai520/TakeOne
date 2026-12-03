@@ -14,10 +14,9 @@ import "element-plus/es/components/result/style/css";
 import router from "@/router";
 import { registerDownloads } from "@/lib/saveFile";
 import { registerAnonymousData } from "@/lib/anonymousData";
-import { loadSettings, settingsStorage } from "@/stores/settings";
+import { accountStorage } from "@/lib/accountStorage";
 
 const app = createApp(appRoot);
-let isMounted = false;
 
 // form-create 内置渲染器通过 resolveComponent 解析 Element Plus 组件，必须全局注册后才能渲染为可交互控件。
 for (const [name, component] of Object.entries({
@@ -25,17 +24,19 @@ for (const [name, component] of Object.entries({
   ElRadio, ElRadioGroup, ElRadioButton, ElCheckbox, ElCheckboxGroup,
 })) app.component(name, component);
 
-loadSettings().then(async () => {
-  app.use(createPinia().use(createPersistedState({ storage: settingsStorage })));
+// ACT: 登录会话与个人设置由路由守卫按账号加载，应用外壳先挂载，避免固化账号启动链路。
+async function start() {
+  app.use(createPinia().use(createPersistedState({ storage: accountStorage })));
   app.use(router);
   await router.isReady();
-  app.onUnmount(registerAnonymousData());
   app.mount("#app");
-  isMounted = true;
+  // app.onUnmount 返回 void，必须在挂载时就注册清理函数，而不是把返回值当回调。
+  app.onUnmount(registerAnonymousData());
   app.onUnmount(registerDownloads());
-}).catch(async (error) => {
+}
+
+start().catch(async (error) => {
   console.error("页面初始化失败：", error);
-  if (isMounted) app.unmount();
   createApp({
     render: () => h(ElResult, {
       icon: "error",

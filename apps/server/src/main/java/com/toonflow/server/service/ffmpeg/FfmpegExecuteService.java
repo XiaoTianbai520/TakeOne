@@ -50,8 +50,8 @@ public class FfmpegExecuteService {
     }
 
     /** prepare 与执行前置检查：二进制未就绪时广播 required 并返回 424。 */
-    public FfmpegToolLocator.Tools requireTools() {
-        FfmpegToolLocator.Tools tools = locator.ready(install.config().mode());
+    public FfmpegToolLocator.Tools requireTools(long userId) {
+        FfmpegToolLocator.Tools tools = locator.ready(install.config(userId).mode());
         if (tools == null) {
             events.requireFfmpeg();
             throw new BusinessException(424, "当前操作需要 FFmpeg，请在插件市场下载安装或配置可用版本后重试。",

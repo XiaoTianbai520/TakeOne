@@ -6,6 +6,8 @@ import com.toonflow.server.common.BusinessException;
 import com.toonflow.server.service.model.LanguageModelCatalogService;
 import com.toonflow.server.service.model.LanguageModelDtos;
 import com.toonflow.server.service.model.LanguageModelProbeService;
+import com.toonflow.server.service.user.UserIdentity;
+import jakarta.servlet.http.HttpServletRequest;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.util.List;
@@ -24,11 +26,13 @@ public class LanguageModelController {
     private static final int MAX_API_KEY_LENGTH = 8192;
     private final LanguageModelProbeService probeService;
     private final LanguageModelCatalogService catalogService;
+    private final UserIdentity identity;
 
     public LanguageModelController(LanguageModelProbeService probeService,
-            LanguageModelCatalogService catalogService) {
+            LanguageModelCatalogService catalogService, UserIdentity identity) {
         this.probeService = probeService;
         this.catalogService = catalogService;
+        this.identity = identity;
     }
 
     @PostMapping("/api/providers/models")
@@ -41,8 +45,8 @@ public class LanguageModelController {
     }
 
     @GetMapping("/api/ai/models")
-    public ApiResponse<List<LanguageModelDtos.ConfiguredLanguageModel>> models() {
-        return ApiResponse.success(catalogService.list());
+    public ApiResponse<List<LanguageModelDtos.ConfiguredLanguageModel>> models(HttpServletRequest request) {
+        return ApiResponse.success(catalogService.list(identity.resolve(request)));
     }
 
     private JsonNode requireObject(JsonNode body) {

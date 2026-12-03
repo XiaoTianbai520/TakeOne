@@ -3,8 +3,11 @@ import * as promises from "node:fs/promises";
 import stubborn from "stubborn-fs";
 import { dirname, join } from "node:path";
 import { acquireFileAccess, withFileAccess, withSyncFileAccess } from "./access.ts";
+import { assertFileSandbox } from "./sandbox.ts";
 
 export { withFileAccess } from "./access.ts";
+export { assertFileSandbox, activeSandbox, runInSandbox, runInSandboxAsync } from "./sandbox.ts";
+export type { FileSandbox } from "./sandbox.ts";
 export { constants } from "node:fs";
 export type { Dirent, Stats, PathLike, Dir, ReadStream, WriteStream } from "node:fs";
 export type { FileHandle } from "node:fs/promises";
@@ -12,45 +15,99 @@ export type { FileHandle } from "node:fs/promises";
 const retryOptions = { timeout: 5000, interval: 100 };
 const useExclusiveRename = process.platform === "android" || (process.platform === "linux" && process.env.TOONFLOW_PLATFORM === "ohos");
 
-// 元数据查询不持有长期句柄；保留标准 API 的重载和错误语义。
+// 入站路径先过沙箱再进入队列，避免未授权路径占用文件锁；写操作允许为受控目录补建缺失的父目录。
+function guarded(path: native.PathLike, kind: "read" | "write" | "metadata" = "read") {
+  if (typeof path === "string" || path instanceof URL) assertFileSandbox(String(path), kind);
+}
+
+// 元数据查询不持有长期句柄；每个包装函数显式声明 Node 的各个重载，保留原签名与 bigint/native 重载语义。
 export const access = promises.access;
-export const stat = promises.stat;
-export const lstat = promises.lstat;
-export const realpath = promises.realpath;
+
+export function stat(path: native.PathLike): Promise<native.Stats>;
+export function stat(path: native.PathLike, options: native.StatOptions & { bigint?: false }): Promise<native.Stats>;
+export function stat(path: native.PathLike, options: native.StatOptions & { bigint: true }): Promise<native.BigIntStats>;
+export function stat(path: native.PathLike, options: native.StatOptions): Promise<native.Stats | native.BigIntStats>;
+export function stat(path: native.PathLike, options?: native.StatOptions) { guarded(path); return promises.stat(path, options); }
+
+export function lstat(path: native.PathLike): Promise<native.Stats>;
+export function lstat(path: native.PathLike, options: native.StatOptions & { bigint?: false }): Promise<native.Stats>;
+export function lstat(path: native.PathLike, options: native.StatOptions & { bigint: true }): Promise<native.BigIntStats>;
+export function lstat(path: native.PathLike, options: native.StatOptions): Promise<native.Stats | native.BigIntStats>;
+export function lstat(path: native.PathLike, options?: native.StatOptions) { guarded(path, "metadata"); return promises.lstat(path, options); }
+
+export function realpath(path: native.PathLike): Promise<string>;
+export function realpath(path: native.PathLike, options: BufferEncoding): Promise<string>;
+export function realpath(path: native.PathLike, options: native.EncodingOption): Promise<string | Buffer<ArrayBuffer>>;
+export function realpath(path: native.PathLike, options?: BufferEncoding | native.EncodingOption) { guarded(path, "metadata"); return promises.realpath(path, options); }
+
 export const chmod = promises.chmod;
 export const mkdtemp = promises.mkdtemp;
-export const existsSync = native.existsSync;
-export const statSync = native.statSync;
-export const lstatSync = native.lstatSync;
-export const realpathSync = native.realpathSync;
-export const accessSync = native.accessSync;
+
+// realpathSync 带 native 子方法：拆成独立的原生重载包装，再合并为对象，保证类型与运行时一致。
+function realpathSyncPath(path: native.PathLike): string;
+function realpathSyncPath(path: native.PathLike, options: BufferEncoding | native.EncodingOption & { encoding?: null } | null): string;
+function realpathSyncPath(path: native.PathLike, options: BufferEncoding | native.EncodingOption | null): string | Buffer;
+function realpathSyncPath(path: native.PathLike, options?: BufferEncoding | native.EncodingOption | null) {
+  guarded(path as native.PathLike);
+  return (native.realpathSync as (value: native.PathLike, settings?: BufferEncoding | native.EncodingOption | null) => string | Buffer)(path, options);
+}
+function realpathSyncNative(path: native.PathLike): string;
+function realpathSyncNative(path: native.PathLike, options: BufferEncoding | native.EncodingOption & { encoding?: null } | null): string;
+function realpathSyncNative(path: native.PathLike, options: BufferEncoding | native.EncodingOption | null): string | Buffer;
+function realpathSyncNative(path: native.PathLike, options?: BufferEncoding | native.EncodingOption | null) {
+  guarded(path as native.PathLike);
+  return (native.realpathSync.native as (value: native.PathLike, settings?: BufferEncoding | native.EncodingOption | null) => string | Buffer)(path, options);
+}
+export const realpathSync = Object.assign(realpathSyncPath, { native: realpathSyncNative });
+
+// existsSync 只接受 path（可选 throwIfNoEntry），不对 Node 声明之外的参数做透传。
+export function existsSync(path: native.PathLike): boolean;
+export function existsSync(path: native.PathLike) { guarded(path as native.PathLike); return native.existsSync(path); }
+
+export function statSync(path: native.PathLike): native.Stats;
+export function statSync(path: native.PathLike, options: native.StatSyncOptions & { bigint?: false }): native.Stats;
+export function statSync(path: native.PathLike, options: native.StatSyncOptions & { throwIfNoEntry?: false }): native.Stats | undefined;
+export function statSync(path: native.PathLike, options: native.StatSyncOptions & { bigint: true }): native.BigIntStats;
+export function statSync(path: native.PathLike, options: native.StatSyncOptions & { bigint: true; throwIfNoEntry?: false }): native.BigIntStats | undefined;
+export function statSync(path: native.PathLike, options?: native.StatSyncOptions): native.Stats | native.BigIntStats | undefined;
+export function statSync(path: native.PathLike, options?: native.StatSyncOptions) { guarded(path as native.PathLike); return native.statSync(path, options); }
+
+export function lstatSync(path: native.PathLike): native.Stats;
+export function lstatSync(path: native.PathLike, options: native.StatSyncOptions & { bigint?: false }): native.Stats;
+export function lstatSync(path: native.PathLike, options: native.StatSyncOptions & { throwIfNoEntry?: false }): native.Stats | undefined;
+export function lstatSync(path: native.PathLike, options: native.StatSyncOptions & { bigint: true }): native.BigIntStats;
+export function lstatSync(path: native.PathLike, options: native.StatSyncOptions & { bigint: true; throwIfNoEntry?: false }): native.BigIntStats | undefined;
+export function lstatSync(path: native.PathLike, options?: native.StatSyncOptions): native.Stats | native.BigIntStats | undefined;
+export function lstatSync(path: native.PathLike, options?: native.StatSyncOptions) { guarded(path as native.PathLike); return native.lstatSync(path, options); }
+
+export function accessSync(path: native.PathLike, mode?: number) { guarded(path as native.PathLike); return native.accessSync(path, mode); }
 export const chmodSync = native.chmodSync;
 export const mkdtempSync = native.mkdtempSync;
 
 export const readFile: typeof promises.readFile = ((path: native.PathLike | promises.FileHandle, options: any) =>
   typeof path === "object" && "fd" in path ? promises.readFile(path, options)
-    : withFileAccess([path as native.PathLike], openKind(options?.flag ?? "r"), () => promises.readFile(path, options), options?.signal)) as typeof promises.readFile;
+    : (guarded(path as native.PathLike, openKind(options?.flag ?? "r")), withFileAccess([path as native.PathLike], openKind(options?.flag ?? "r"), () => promises.readFile(path, options), options?.signal))) as typeof promises.readFile;
 export const readdir: typeof promises.readdir = ((path: native.PathLike, options: any) =>
-  withFileAccess([path], "read", () => promises.readdir(path, options))) as typeof promises.readdir;
+  (guarded(path), withFileAccess([path], "read", () => promises.readdir(path, options)))) as typeof promises.readdir;
 export const writeFile: typeof promises.writeFile = ((path: native.PathLike | promises.FileHandle, data: any, options: any) =>
   typeof path === "object" && "fd" in path ? promises.writeFile(path, data, options)
-    : withFileAccess([path as native.PathLike], "write", () => promises.writeFile(path, data, options), options?.signal)) as typeof promises.writeFile;
+    : (guarded(path as native.PathLike, openKind(options?.flag ?? "w")), withFileAccess([path as native.PathLike], "write", () => promises.writeFile(path, data, options), options?.signal))) as typeof promises.writeFile;
 export const appendFile: typeof promises.appendFile = ((path: native.PathLike | promises.FileHandle, data: any, options: any) =>
   typeof path === "object" && "fd" in path ? promises.appendFile(path, data, options)
-    : withFileAccess([path as native.PathLike], "write", () => promises.appendFile(path, data, options), options?.signal)) as typeof promises.appendFile;
+    : (guarded(path as native.PathLike, openKind(options?.flag ?? "a")), withFileAccess([path as native.PathLike], "write", () => promises.appendFile(path, data, options), options?.signal))) as typeof promises.appendFile;
 export const rename: typeof promises.rename = (source, target) =>
-  withFileAccess([source, target], "write", () => stubborn.retry.rename(retryOptions)(source, target));
-export const unlink: typeof promises.unlink = path => withFileAccess([path], "write", () => promises.unlink(path));
-export const link: typeof promises.link = (source, target) => withFileAccess([source, target], "write", () => promises.link(source, target));
+  (guarded(source, "write"), guarded(target, "write"), withFileAccess([source, target], "write", () => stubborn.retry.rename(retryOptions)(source, target)));
+export const unlink: typeof promises.unlink = path => (guarded(path, "write"), withFileAccess([path], "write", () => promises.unlink(path)));
+export const link: typeof promises.link = (source, target) => (guarded(source, "write"), guarded(target, "write"), withFileAccess([source, target], "write", () => promises.link(source, target)));
 export const copyFile: typeof promises.copyFile = (source, target, mode) =>
-  withFileAccess([source, target], "write", () => promises.copyFile(source, target, mode));
+  (guarded(source, "write"), guarded(target, "write"), withFileAccess([source, target], "write", () => promises.copyFile(source, target, mode)));
 export const cp: typeof promises.cp = (source, target, options) =>
-  withFileAccess([source, target], "write", () => promises.cp(source, target, options));
+  (guarded(source, "write"), guarded(target, "write"), withFileAccess([source, target], "write", () => promises.cp(source, target, options)));
 export const mkdir: typeof promises.mkdir = ((path: native.PathLike, options: any) =>
-  withFileAccess([path], "write", () => promises.mkdir(path, options))) as typeof promises.mkdir;
-export const rm: typeof promises.rm = (path, options) => withFileAccess([path], "write", () =>
-  promises.rm(path, { maxRetries: 5, retryDelay: 100, ...options }));
-export const rmdir: typeof promises.rmdir = path => withFileAccess([path], "write", () => promises.rmdir(path));
+  (guarded(path, "write"), withFileAccess([path], "write", () => promises.mkdir(path, options)))) as typeof promises.mkdir;
+export const rm: typeof promises.rm = (path, options) => (guarded(path, "write"), withFileAccess([path], "write", () =>
+  promises.rm(path, { maxRetries: 5, retryDelay: 100, ...options })));
+export const rmdir: typeof promises.rmdir = path => (guarded(path, "write"), withFileAccess([path], "write", () => promises.rmdir(path)));
 
 function openKind(flags: string | number): "read" | "write" {
   return typeof flags === "string" ? /[wa+]/.test(flags) ? "write" : "read"
@@ -58,6 +115,7 @@ function openKind(flags: string | number): "read" | "write" {
 }
 
 export const open: typeof promises.open = async (path, flags, mode) => {
+  guarded(path, openKind(flags ?? "r"));
   const release = await acquireFileAccess([path], openKind(flags ?? "r"));
   try {
     const handle = await promises.open(path, flags, mode);
@@ -71,6 +129,7 @@ export const open: typeof promises.open = async (path, flags, mode) => {
 };
 
 export const opendir: typeof promises.opendir = async (path, options) => {
+  guarded(path);
   const release = await acquireFileAccess([path], "read");
   try {
     const directory = await promises.opendir(path, options);
@@ -138,13 +197,16 @@ function createPathStream<T extends native.ReadStream | native.WriteStream>(
 }
 
 export function createReadStream(path: native.PathLike, options?: BufferEncoding | PathStreamOptions<native.ReadStreamOptions>) {
+  guarded(path);
   return createPathStream(path, options, "r", native.createReadStream);
 }
 export function createWriteStream(path: native.PathLike, options?: BufferEncoding | PathStreamOptions<native.WriteStreamOptions>) {
+  guarded(path, "write");
   return createPathStream(path, options, "w", native.createWriteStream);
 }
 
 export async function writeAtomic(path: string, content: string | Uint8Array, options: { exclusive?: boolean; mode?: number } = {}) {
+  guarded(path, "write");
   return withFileAccess([path], "write", async () => {
     const temporary = join(dirname(path), `.write-${crypto.randomUUID()}.tmp`);
     let failed = false;
@@ -176,6 +238,7 @@ export async function writeAtomic(path: string, content: string | Uint8Array, op
 }
 
 export function writeAtomicSync(path: string, content: string | Uint8Array, options: { exclusive?: boolean; mode?: number } = {}) {
+  guarded(path, "write");
   return withSyncFileAccess([path], "write", () => {
     const temporary = join(dirname(path), `.write-${crypto.randomUUID()}.tmp`);
     let failed = false;
@@ -209,18 +272,22 @@ export function writeAtomicSync(path: string, content: string | Uint8Array, opti
 }
 
 export const readFileSync: typeof native.readFileSync = ((path: native.PathOrFileDescriptor, options: any) =>
-  typeof path === "number" ? native.readFileSync(path, options) : withSyncFileAccess([path], openKind(options?.flag ?? "r"), () => native.readFileSync(path, options))) as typeof native.readFileSync;
+  typeof path === "number" ? native.readFileSync(path, options) : (guarded(path, openKind(options?.flag ?? "r")), withSyncFileAccess([path], openKind(options?.flag ?? "r"), () => native.readFileSync(path as string, options)))) as typeof native.readFileSync;
 export const readdirSync: typeof native.readdirSync = ((path: native.PathLike, options: any) =>
   withSyncFileAccess([path], "read", () => native.readdirSync(path, options))) as typeof native.readdirSync;
-export const writeFileSync: typeof native.writeFileSync = (path, data, options) =>
-  typeof path === "number" ? native.writeFileSync(path, data, options) : withSyncFileAccess([path], "write", () => native.writeFileSync(path, data, options));
+export const writeFileSync: typeof native.writeFileSync = (path, data, options) => {
+  if (typeof path === "number") return native.writeFileSync(path, data, options);
+  const flags = typeof options === "object" ? options?.flag ?? "w" : "w";
+  guarded(path, openKind(flags));
+  return withSyncFileAccess([path], "write", () => native.writeFileSync(path, data, options));
+};
 export const renameSync: typeof native.renameSync = (source, target) =>
-  withSyncFileAccess([source, target], "write", () => stubborn.retry.renameSync(retryOptions)(source, target));
+  (guarded(source, "write"), guarded(target, "write"), withSyncFileAccess([source, target], "write", () => stubborn.retry.renameSync(retryOptions)(source, target)));
 export const copyFileSync: typeof native.copyFileSync = (source, target, mode) =>
-  withSyncFileAccess([source, target], "write", () => native.copyFileSync(source, target, mode));
+  (guarded(source, "write"), guarded(target, "write"), withSyncFileAccess([source, target], "write", () => native.copyFileSync(source, target, mode)));
 export const cpSync: typeof native.cpSync = (source, target, options) =>
-  withSyncFileAccess([source, target], "write", () => native.cpSync(source, target, options));
+  (guarded(source, "write"), guarded(target, "write"), withSyncFileAccess([source, target], "write", () => native.cpSync(source, target, options)));
 export const mkdirSync: typeof native.mkdirSync = ((path: native.PathLike, options: any) =>
   withSyncFileAccess([path], "write", () => native.mkdirSync(path, options))) as typeof native.mkdirSync;
 export const rmSync: typeof native.rmSync = (path, options) =>
-  withSyncFileAccess([path], "write", () => native.rmSync(path, { maxRetries: 5, retryDelay: 100, ...options }));
+  (guarded(path, "write"), withSyncFileAccess([path], "write", () => native.rmSync(path, { maxRetries: 5, retryDelay: 100, ...options })));

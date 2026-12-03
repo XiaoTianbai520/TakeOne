@@ -61,8 +61,8 @@ public class FfmpegInstallService {
         this.settingMapper = settingMapper;
     }
 
-    public FfmpegModels.Status status() {
-        FfmpegModels.Config config = config();
+    public FfmpegModels.Status status(long userId) {
+        FfmpegModels.Config config = config(userId);
         FfmpegCatalog.Build build = catalog.build();
         return new FfmpegModels.Status(
                 catalog.platform(),
@@ -81,9 +81,12 @@ public class FfmpegInstallService {
         return state;
     }
 
-    /** 运行方式与下载线路来自 sys_setting 的 ffmpeg 记录；历史值 download 归一为 bundled。 */
-    public FfmpegModels.Config config() {
-        SysSetting setting = settingMapper.selectById("ffmpeg");
+    /** 运行方式与下载线路来自当前用户 sys_setting 的 ffmpeg 记录；历史值 download 归一为 bundled。 */
+    public FfmpegModels.Config config(long userId) {
+        SysSetting setting = settingMapper.selectOne(com.baomidou.mybatisplus.core.toolkit.Wrappers
+                .<SysSetting>lambdaQuery()
+                .eq(SysSetting::getUserId, userId)
+                .eq(SysSetting::getSettingKey, "ffmpeg"));
         String mode = "auto";
         String source = "npmmirror";
         if (setting != null && setting.getSettingValue() != null && setting.getSettingValue().isObject()) {

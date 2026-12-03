@@ -1,10 +1,11 @@
 import axios from "axios";
 import { toValue, type MaybeRefOrGetter } from "vue";
 import { useWorkspaceStore } from "@/stores/workspace";
+import { guardedFetch, workspaceHeaders } from "@/lib/http";
 
 type WorkspaceEntry = { name: string; path: string; type: "file" | "directory" };
 export type TextSnapshot = { text: string; revision: string; encoding: "utf-8" | "utf-8-bom" | "utf-16le" | "utf-16be" };
-const client = axios.create({ baseURL: "/api/workspaces/files", headers: { "x-toonflow-workspace": "1" } });
+const client = axios.create({ baseURL: "/api/workspaces/files", headers: { ...workspaceHeaders } });
 const fileUrls = new Map<string, { directory: string; path: string; url: Promise<string>; users: number }>();
 
 function cachePath(path: string) {
@@ -49,8 +50,13 @@ export default function useWorkspaceFiles(directory?: MaybeRefOrGetter<string | 
     const key = JSON.stringify([directory, path, mimeType]);
     let entry = fileUrls.get(key);
     if (!entry) {
-      const url = client.get<Blob>("/read", { params: { directory, path }, responseType: "blob" })
-        .then(({ data }) => URL.createObjectURL(mimeType ? new Blob([data], { type: mimeType }) : data));
+      // 媒体流由原生 fetch 读取，会话失效时同样触发全局 401 下线。
+      const url = guardedFetch(`${client.defaults.baseURL}/read?${new URLSearchParams({ directory, path })}`, { cache: "no-store" })
+        .then(async response => {
+          if (!response.ok) throw new Error(`读取文件失败（${response.status}）`);
+          return mimeType ? new Blob([await response.arrayBuffer()], { type: mimeType }) : response.blob();
+        })
+        .then(blob => URL.createObjectURL(blob));
       entry = { directory, path, url, users: 0 };
       fileUrls.set(key, entry);
       const current = entry;
@@ -120,6 +126,33 @@ export default function useWorkspaceFiles(directory?: MaybeRefOrGetter<string | 
     return write(path, `${JSON.stringify(data, null, 2)}\n`, exclusive);
   }
 
+  // 乐观锁写入：携带读取时的 revision，服务端内容已变化时返回 409 ESTALE，由调用方提示冲突而不是静默覆盖。
+  async function writeJsonSnapshot(path: string, data: unknown, revision: string) {
+    const directory = getDirectory();
+    const text = `${JSON.stringify(data, null, 2)}\n`;
+    const { data: response } = await client.put<{ data: { revision: string } }>("/write", text, {
+      params: { directory, path, expectedRevision: revision, encoding: "utf-8" },
+      headers: { "Content-Type": "application/octet-stream" },
+    });
+    invalidateUrls(directory, path);
+    return response.data.revision;
+  }
+
+  // 读取文件当前 revision 的成本与文件体积无关：快照模式只取文件头判断编码，完整哈希在服务端流式完成。
+  async function readRevision(path: string) {
+    try {
+      return (await readTextSnapshot(path, { maxBytes: 1 })).revision;
+    } catch (error) {
+      if (axios.isAxiosError(error) && error.response?.status === 404) return null;
+      throw error;
+    }
+  }
+
+  // 判断 409 是否为 SHA-256 revision 乐观锁冲突（而非同名占用等其他 409）。
+  function isRevisionConflict(error: unknown) {
+    return axios.isAxiosError<{ data?: { code?: string } }>(error) && error.response?.status === 409 && error.response.data?.data?.code === "ESTALE";
+  }
+
   async function rename(path: string, target: string) {
     const directory = getDirectory();
     await client.post("/rename", { directory, path, target });
@@ -144,5 +177,5 @@ export default function useWorkspaceFiles(directory?: MaybeRefOrGetter<string | 
   }
 
   // ACT: 当前目录逐次读取；跨 await 或防抖的操作传入目录字符串，固定本次目标。
-  return { list, read, importImage, acquireUrl, readText, readJson, readTextSnapshot, writeTextSnapshot, write, writeJson, rename, copy, remove, mkdir };
+  return { list, read, importImage, acquireUrl, readText, readJson, readTextSnapshot, writeTextSnapshot, write, writeJson, writeJsonSnapshot, readRevision, isRevisionConflict, rename, copy, remove, mkdir };
 }

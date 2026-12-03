@@ -1,11 +1,20 @@
 <template>
-  <main class="hello">
+  <main class="hello" :class="{ freeTier: hasModel && hello.completed }">
     <section class="setupPanel" aria-labelledby="setupTitle">
       <header class="setupHeader">
         <span class="brandMark" aria-hidden="true"><img :src="logoUrl" alt="TakeOne" /></span>
-        <h1 id="setupTitle">首次文本模型配置</h1>
+        <div class="headerText">
+          <h1 id="setupTitle">首次文本模型配置</h1>
+          <p v-if="currentUser">当前账号 <strong>{{ displayName(currentUser) }}</strong></p>
+        </div>
+        <el-button class="accountButton" text :icon="IconUserCircle" :disabled="saving" @click="logout">退出登录</el-button>
       </header>
+      <el-alert v-if="!hasModel" class="setupTip" title="配置一个文本模型后即可进入项目台；所有模型 Key 只对你的账号可见。" type="info" :closable="false" showIcon />
       <languageModel />
+      <div class="setupActions">
+        <el-button type="primary" :loading="saving" :disabled="!hasModel" @click="completeSetup">完成配置，进入项目台</el-button>
+        <el-button v-if="hasModel && hello.completed" :disabled="saving" @click="quickEnter">进入项目台</el-button>
+      </div>
       <el-alert v-if="setupError" :title="setupError" type="error" :closable="false" showIcon>
         <el-button :loading="saving" @click="completeSetup">重试</el-button>
       </el-alert>
@@ -14,24 +23,34 @@
 </template>
 
 <script setup lang="ts">
-import { ref, watch } from "vue";
+import { computed, ref } from "vue";
 import { useRouter } from "vue-router";
+import { ElMessage } from "element-plus";
+import { IconUserCircle } from "@tabler/icons-vue";
 import logoUrl from "@toonflow/assets/logo.svg";
 import languageModel from "@/components/settings/panels/languageModel/index.vue";
 import { useHelloStore } from "@/stores/hello";
+import { currentUser, displayName, logout as logoutAccount } from "@/stores/auth";
 
 const hello = useHelloStore();
 const router = useRouter();
 const saving = ref(false);
 const setupError = ref("");
+const hasModel = computed(() => hello.hasConfiguredModel);
 
 async function completeSetup() {
-  if (saving.value || !hello.hasConfiguredModel) return;
+  if (saving.value || !hasModel.value) return;
   saving.value = true;
   setupError.value = "";
   try {
+    // complete 内部会在保存后刷新 /api/auth/me，确保守卫拿到 helloCompleted=true 再跳转。
     await hello.complete();
-    await router.replace("/home");
+    const pending = router.push("/home");
+    // 守卫若仍把用户挡回 /hello，说明服务端状态未生效，直接提示而不是停在原地无反馈。
+    await pending.catch(error => {
+      setupError.value = error instanceof Error ? error.message : "进入项目台失败，请重试";
+    });
+    if (router.currentRoute.value.path !== "/home") setupError.value ||= "配置已保存，但账号引导状态尚未生效，请重试或刷新页面";
   } catch (error) {
     setupError.value = error instanceof Error ? error.message : "保存引导状态失败，请重试";
   } finally {
@@ -39,7 +58,22 @@ async function completeSetup() {
   }
 }
 
-watch(() => hello.hasConfiguredModel, configured => { if (configured) void completeSetup(); }, { immediate: true });
+function quickEnter() {
+  void router.push("/home");
+}
+
+async function logout() {
+  if (saving.value) return;
+  saving.value = true;
+  try {
+    await logoutAccount();
+    await router.replace("/login");
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : "退出登录失败");
+  } finally {
+    saving.value = false;
+  }
+}
 </script>
 
 <style lang="scss" scoped>
@@ -58,7 +92,8 @@ watch(() => hello.hasConfiguredModel, configured => { if (configured) void compl
       display: flex;
       align-items: center;
       gap: 16px;
-      margin-bottom: 32px;
+      margin-bottom: 24px;
+      a { text-decoration: none; }
 
       .brandMark {
         display: grid;
@@ -70,8 +105,23 @@ watch(() => hello.hasConfiguredModel, configured => { if (configured) void compl
         background: linear-gradient(135deg, #2b3f6e, #16213c);
         img { width: 22px; height: 22px; }
       }
-      h1 { margin: 0; font-size: 24px; font-weight: 600; }
+      .headerText {
+        min-width: 0;
+        flex: 1;
+        h1 { margin: 0; font-size: 24px; font-weight: 600; }
+        p { margin: 4px 0 0; color: var(--el-text-color-secondary); font-size: 12.5px; }
+        strong { font-weight: 500; color: var(--el-text-color-primary); }
+      }
+      .accountButton { flex-shrink: 0; }
     }
+
+    .setupTip { margin-bottom: 16px; }
+    .setupActions { display: flex; gap: 12px; margin-top: 16px; }
+  }
+
+  @media (max-width: 640px) {
+    padding: 28px 16px;
+    .setupPanel .setupHeader { flex-wrap: wrap; }
   }
 }
 </style>

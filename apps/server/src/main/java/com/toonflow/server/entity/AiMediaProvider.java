@@ -1,16 +1,17 @@
 package com.toonflow.server.entity;
 
-import com.baomidou.mybatisplus.annotation.IdType;
-import com.baomidou.mybatisplus.annotation.TableId;
-import com.baomidou.mybatisplus.annotation.TableName;
 import com.baomidou.mybatisplus.annotation.TableField;
+import com.baomidou.mybatisplus.annotation.TableName;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.toonflow.server.common.JsonbTypeHandler;
 import java.time.OffsetDateTime;
 
+/** 复合主键 (user_id, provider_id)：每个用户的 .ts 媒体供应商源码完全隔离。 */
 @TableName(value = "ai_media_provider", autoResultMap = true)
 public class AiMediaProvider {
-    @TableId(value = "provider_id", type = IdType.INPUT)
+    @TableField("user_id")
+    private Long userId;
+    @TableField("provider_id")
     private String providerId;
     private String fileName;
     private String label;
@@ -22,6 +23,14 @@ public class AiMediaProvider {
     private JsonNode models;
     private Boolean enabled;
     private OffsetDateTime updatedAt;
+
+    public Long getUserId() {
+        return userId;
+    }
+
+    public void setUserId(Long userId) {
+        this.userId = userId;
+    }
 
     public String getProviderId() {
         return providerId;

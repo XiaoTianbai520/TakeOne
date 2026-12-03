@@ -19,7 +19,7 @@
       <div class="downloadActions">
         <el-select
           :modelValue="config.source"
-          :disabled="!status || loading || saving || busy || submitting"
+          :disabled="!status || loading || saving || busy || submitting || !manageable"
           
           filterable
           placeholder="选择下载线路"
@@ -35,8 +35,9 @@
         <el-button  type="primary" :icon="IconDownload" :loading="submitting || busy" :disabled="!canDownload" @click="submitDownload('download')">
           {{ busy ? phaseLabels[download.phase] : download.phase === 'error' ? '重试安装' : downloaded || download.phase === 'completed' ? '重新安装' : '下载并安装' }}
         </el-button>
-        <el-button v-if="busy && download.phase !== 'installing'"  :disabled="submitting" @click="submitDownload('cancel')">取消</el-button>
+        <el-button v-if="manageable && busy && download.phase !== 'installing'"  :disabled="submitting" @click="submitDownload('cancel')">取消</el-button>
       </div>
+      <el-alert v-if="!manageable" class="permissionHint" :title="`FFmpeg 为服务器共享环境，下载与取消仅系统管理员可操作。${ready ? '当前版本已就绪，你可以直接使用合成功能。' : '当前尚未安装，请联系系统管理员完成安装。'}`" type="info" :closable="false" showIcon />
       <div v-if="selectedSource" class="sourceHint">
         <span>下载较慢时，可取消后切换线路。</span>
         <el-link :href="selectedSource.homepage" target="_blank" rel="noopener noreferrer" :underline="false" type="primary">来源网站<icon-external-link :size="12" aria-hidden="true" /></el-link>
@@ -96,6 +97,8 @@ import axios from "axios";
 import { ElMessage } from "element-plus";
 import { IconDownload, IconRefresh } from "@tabler/icons-vue";
 import { saveSettings, settings } from "@/stores/settings";
+import { isAdmin } from "@/stores/auth";
+import { workspaceHeaders } from "@/lib/http";
 
 type FfmpegConfig = { mode: "auto" | "download" | "system"; source: string };
 type DownloadState = { phase: "idle" | "downloading" | "verifying" | "installing" | "completed" | "error" | "cancelled"; file?: string; received: number; total?: number; error?: string };
@@ -107,7 +110,7 @@ type FfmpegStatus = {
 };
 
 const props = withDefaults(defineProps<{ visible?: boolean; downloadOnOpen?: boolean }>(), { visible: true, downloadOnOpen: false });
-const headers = { "x-toonflow-workspace": "1" };
+const headers = { ...workspaceHeaders };
 const toolNames = ["ffmpeg", "ffprobe"] as const;
 const modeDescriptions = {
   auto: "优先使用已下载的版本；未下载时，从当前 TakeOne 服务的系统 PATH 查找。",
@@ -143,7 +146,9 @@ const loading = ref(false);
 const saving = ref(false);
 const submitting = ref(false);
 const busy = computed(() => ["downloading", "verifying", "installing"].includes(download.value.phase));
-const canDownload = computed(() => status.value?.supported && status.value.sources.some(source => source.id === config.value.source && source.available) && !loading.value && !saving.value && !busy.value && !submitting.value);
+// 服务器级 FFmpeg 的下载/取消仅系统管理员可操作（契约 3.4.5 / 3.4.6），普通用户只读状态。
+const manageable = computed(() => isAdmin());
+const canDownload = computed(() => manageable.value && status.value?.supported && status.value.sources.some(source => source.id === config.value.source && source.available) && !loading.value && !saving.value && !busy.value && !submitting.value);
 const percentage = computed(() => download.value.phase === "completed" ? 100 : download.value.total ? Math.min(100, Math.round(download.value.received / download.value.total * 100)) : 0);
 let timer: ReturnType<typeof setTimeout> | undefined;
 let readController = new AbortController();
@@ -219,6 +224,7 @@ async function updateConfig(patch: Partial<FfmpegConfig>) {
 }
 
 async function submitDownload(action: "download" | "cancel") {
+  if (!manageable.value) return;
   if (submitting.value || action === "download" && !canDownload.value) return;
   stopReading();
   readController = new AbortController();
@@ -243,7 +249,7 @@ async function submitDownload(action: "download" | "cancel") {
 
 watch(() => props.visible, async visible => {
   if (!visible) return stopReading();
-  if (!await refreshStatus() || !props.downloadOnOpen || status.value?.tools.ffmpeg.version) return;
+  if (!await refreshStatus() || !props.downloadOnOpen || !manageable.value || status.value?.tools.ffmpeg.version) return;
   if (config.value.mode === "system" && !await updateConfig({ mode: "auto" })) return;
   if (props.visible && !readController.signal.aborted && !status.value?.tools.ffmpeg.version && !busy.value) await submitDownload("download");
 }, { immediate: true });
@@ -273,6 +279,8 @@ onBeforeUnmount(stopReading);
 }
 
 .ffmpegPanel {
+  .permissionHint { margin-top: 10px; }
+
   .description {
     margin: 6px 0 0;
     color: var(--el-text-color-secondary);

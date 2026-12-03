@@ -73,8 +73,12 @@ export async function resolveWorkspacePath(root: string, path: string, allowMiss
   const info = await lstat(target).catch((err: NodeJS.ErrnoException) => { if (err.code === "ENOENT") return null; throw err; });
   if (info?.isSymbolicLink()) throw Object.assign(new Error("不能通过符号链接操作文件"), { status: 403 });
   let parent = dirname(target);
-  if (!info && allowMissingParents) {
-    while (!(await lstat(parent).catch((err: NodeJS.ErrnoException) => { if (err.code === "ENOENT") return null; throw err; }))) parent = dirname(parent);
+  // 首次落盘时父目录还不存在：沿最近的真实祖先解析，并拒绝父链上指向外部的符号链接。
+  while (!info && allowMissingParents) {
+    const parentInfo = await lstat(parent).catch((err: NodeJS.ErrnoException) => { if (err.code === "ENOENT") return null; throw err; });
+    if (!parentInfo) { parent = dirname(parent); continue; }
+    if (parentInfo.isSymbolicLink()) throw Object.assign(new Error("不能通过符号链接操作文件"), { status: 403 });
+    break;
   }
   const actual = info ? await realpath(target) : resolve(await realpath(parent), relative(parent, target));
   if (!isWithin(root, actual)) throw Object.assign(new Error("只能操作当前工作区内的文件"), { status: 403 });

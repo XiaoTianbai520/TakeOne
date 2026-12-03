@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { mkdir, readFile, unlink, writeAtomic } from "@toonflow/file";
-import conf from "@/utils/conf";
+import { userDirectory } from "@/utils/context";
 import { getRequestFiles, getRequestFileReferences } from "@/ai/requestFiles";
 
 export type FileProvider = { apiUrl: string; apiKey: string; protocol: string };
@@ -145,7 +145,8 @@ export function createFileTransport(provider: FileProvider, options: { fetch?: t
   const adapter = adapters.find(adapter => adapter.accepts(provider));
   if (!adapter) return { prepare: async () => {}, fetch: request };
   const scope = hash(`${adapter.endpoint}\0${hash(provider.apiKey)}`);
-  const directory = join(dirname(conf.path), "ai", "files", scope);
+  // 上传缓存落在当前用户个人空间内，避免不同用户共用同一 API Key 时命中彼此的缓存目录。
+  const directory = join(userDirectory(), "ai", "files", scope);
   const preparedFiles = new Map<string, PreparedFile>();
   const renewedFiles = new Map<string, string>();
   let recovered = false;

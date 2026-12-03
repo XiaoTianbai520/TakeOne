@@ -2,6 +2,8 @@ package com.toonflow.server.controller.skill;
 
 import com.toonflow.server.common.ApiResponse;
 import com.toonflow.server.service.skill.SkillService;
+import com.toonflow.server.service.user.UserIdentity;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -23,72 +25,77 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 public class SkillController {
     private final SkillService service;
+    private final UserIdentity identity;
 
-    public SkillController(SkillService service) {
+    public SkillController(SkillService service, UserIdentity identity) {
         this.service = service;
+        this.identity = identity;
     }
 
     @GetMapping("/api/skills/get")
-    public ApiResponse<List<SkillService.SkillSummary>> get() throws IOException {
-        return ApiResponse.success(service.get());
+    public ApiResponse<List<SkillService.SkillSummary>> get(HttpServletRequest http) throws IOException {
+        return ApiResponse.success(service.get(identity.resolve(http)));
     }
 
     @PostMapping("/api/skills/install")
-    public ApiResponse<SkillService.SkillSummary> install(@Valid @RequestBody InstallRequest request) throws IOException {
-        return new ApiResponse<>(200, service.install(request.fileName(), request.base64(), request.url(),
+    public ApiResponse<SkillService.SkillSummary> install(@Valid @RequestBody InstallRequest request,
+            HttpServletRequest http) throws IOException {
+        return new ApiResponse<>(200, service.install(identity.resolve(http), request.fileName(), request.base64(), request.url(),
                 Boolean.TRUE.equals(request.force())), "技能已安装");
     }
 
     @DeleteMapping("/api/skills/uninstall")
-    public ApiResponse<Void> uninstall(@Valid @RequestBody NameRequest request) throws IOException {
-        service.uninstall(request.name());
+    public ApiResponse<Void> uninstall(@Valid @RequestBody NameRequest request, HttpServletRequest http) throws IOException {
+        service.uninstall(identity.resolve(http), request.name());
         return ApiResponse.success(null);
     }
 
     @PutMapping("/api/skills/setEnabled")
-    public ApiResponse<Map<String, Object>> setEnabled(@Valid @RequestBody EnabledRequest request) throws IOException {
-        return ApiResponse.success(service.setEnabled(request.name(), request.enabled()));
+    public ApiResponse<Map<String, Object>> setEnabled(@Valid @RequestBody EnabledRequest request,
+            HttpServletRequest http) throws IOException {
+        return ApiResponse.success(service.setEnabled(identity.resolve(http), request.name(), request.enabled()));
     }
 
     @GetMapping("/api/skills/list")
-    public ApiResponse<Map<String, Object>> list(@RequestParam(defaultValue = "") String name) throws IOException {
-        return ApiResponse.success(service.list(name));
+    public ApiResponse<Map<String, Object>> list(@RequestParam(defaultValue = "") String name,
+            HttpServletRequest http) throws IOException {
+        return ApiResponse.success(service.list(identity.resolve(http), name));
     }
 
     @GetMapping("/api/skills/read")
     public ApiResponse<Map<String, String>> read(@RequestParam(defaultValue = "") String name,
-            @RequestParam(required = false) String path) throws IOException {
-        return ApiResponse.success(service.read(name, path));
+            @RequestParam(required = false) String path, HttpServletRequest http) throws IOException {
+        return ApiResponse.success(service.read(identity.resolve(http), name, path));
     }
 
     @PutMapping("/api/skills/save")
-    public ApiResponse<Void> save(@Valid @RequestBody SaveRequest request) throws IOException {
-        service.save(request.name(), request.path(), request.content());
+    public ApiResponse<Void> save(@Valid @RequestBody SaveRequest request, HttpServletRequest http) throws IOException {
+        service.save(identity.resolve(http), request.name(), request.path(), request.content());
         return ApiResponse.success(null);
     }
 
     @PostMapping("/api/skills/create")
-    public ApiResponse<Void> create(@Valid @RequestBody FileRequest request) throws IOException {
-        service.create(request.name(), request.path());
+    public ApiResponse<Void> create(@Valid @RequestBody FileRequest request, HttpServletRequest http) throws IOException {
+        service.create(identity.resolve(http), request.name(), request.path());
         return ApiResponse.success(null);
     }
 
     @PutMapping("/api/skills/move")
-    public ApiResponse<Void> move(@Valid @RequestBody MoveRequest request) throws IOException {
-        service.move(request.name(), request.path(), request.target());
+    public ApiResponse<Void> move(@Valid @RequestBody MoveRequest request, HttpServletRequest http) throws IOException {
+        service.move(identity.resolve(http), request.name(), request.path(), request.target());
         return ApiResponse.success(null);
     }
 
     @PutMapping("/api/skills/order")
-    public ApiResponse<Void> order(@Valid @RequestBody OrderRequest request) throws IOException {
-        service.order(request.name(), request.order());
+    public ApiResponse<Void> order(@Valid @RequestBody OrderRequest request, HttpServletRequest http) throws IOException {
+        service.order(identity.resolve(http), request.name(), request.order());
         return ApiResponse.success(null);
     }
 
     @GetMapping("/api/plugins/export")
     public ResponseEntity<byte[]> export(@RequestParam(defaultValue = "") String type,
-            @RequestParam(defaultValue = "") String name) throws IOException {
-        byte[] bytes = service.export(type, name);
+            @RequestParam(defaultValue = "") String name, HttpServletRequest http) throws IOException {
+        byte[] bytes = service.export(identity.resolve(http), type, name);
         return ResponseEntity.ok().contentType(MediaType.parseMediaType("application/zip"))
                 .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"" + name + ".zip\"")
                 .body(bytes);
