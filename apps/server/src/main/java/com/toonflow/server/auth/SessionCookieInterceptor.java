@@ -36,30 +36,29 @@ public class SessionCookieInterceptor implements HandlerInterceptor {
     private final SysUserMapper userMapper;
     private final SessionCookieService cookies;
     private final ObjectMapper json;
-    /** 与 UserIdentity 使用的内部令牌一致；为空时禁用受信内部放行。 */
-    private final String internalToken;
+    /** 与 UserIdentity 共用的内部受信判定器：常量时间令牌比较 + 回环/显式受信主机。 */
+    private final InternalTrustVerifier internalTrust;
 
     public SessionCookieInterceptor(SysUserSessionMapper sessionMapper, SysUserMapper userMapper,
-            SessionCookieService cookies, ObjectMapper json,
-            @org.springframework.beans.factory.annotation.Value("${TOONFLOW_INTERNAL_TOKEN:}") String internalToken) {
+            SessionCookieService cookies, ObjectMapper json, InternalTrustVerifier internalTrust) {
         this.sessionMapper = sessionMapper;
         this.userMapper = userMapper;
         this.cookies = cookies;
         this.json = json;
-        this.internalToken = internalToken == null ? "" : internalToken.trim();
+        this.internalTrust = internalTrust;
     }
 
     @Override
     public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) throws IOException {
         String path = request.getRequestURI();
-        boolean trustedInternal = !LOGOUT_PATH.equals(path) && isTrustedLoopback(request);
+        boolean trustedInternal = !LOGOUT_PATH.equals(path) && internalTrust.isTrusted(request);
         if (trustedInternal && isRequestedUserDisabled(request)) {
             // 受信内部调用指向的账号已被禁用 / 删除：拒绝其继续以该身份读写个人空间。
             write(response, 401, Map.of("code", "USER_DISABLED"), "账号已被禁用，请联系管理员");
             return false;
         }
         if (trustedInternal) {
-            // 仅在回环地址 + 正确内部令牌时跳过 Cookie 校验；用户由 UserIdentity 按 X-TakeOne-User-Id 路由。
+            // 仅在受信来源 + 正确内部令牌时跳过 Cookie 校验；用户由 UserIdentity 按 X-TakeOne-User-Id 路由。
             return true;
         }
         if (PUBLIC_PATHS.contains(path) || isCorsPreflight(request)) {
@@ -111,37 +110,10 @@ public class SessionCookieInterceptor implements HandlerInterceptor {
     }
 
     /**
-     * 受信内部调用：必须同时满足「来源为回环地址」与「携带正确 TOONFLOW_INTERNAL_TOKEN」。
-     * 外部请求即使伪造同名头也不会被采信；纯 Cookie 调用（外部同名头但无内部令牌）不受影响。
-     */
-    private boolean isTrustedLoopback(HttpServletRequest request) {
-        if (internalToken.isEmpty()) {
-            return false;
-        }
-        String header = request.getHeader("X-Toonflow-Internal-Token");
-        if (header == null || !internalToken.equals(header)) {
-            return false;
-        }
-        String remote = request.getRemoteAddr();
-        if (remote == null) {
-            return false;
-        }
-        try {
-            java.net.InetAddress address = java.net.InetAddress.getByName(remote);
-            return address.isLoopbackAddress();
-        } catch (java.net.UnknownHostException exception) {
-            return false;
-        }
-    }
-
-    /**
      * 受信内部调用指向的账号已被禁用 / 删除时，返回 USER_DISABLED，
      * 避免 Runtime 以已失效的用户身份继续代其读写个人空间。
      */
     private boolean isRequestedUserDisabled(HttpServletRequest request) {
-        if (!isTrustedLoopback(request)) {
-            return false;
-        }
         String header = request.getHeader("X-TakeOne-User-Id");
         if (header == null || !header.matches("^[1-9]\\d*$")) {
             return false;

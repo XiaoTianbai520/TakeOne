@@ -228,16 +228,6 @@ onBeforeUnmount(() => {
     transition: opacity 400ms ease;
   }
 
-  @media (max-width: 700px) {
-    .flowLines {
-      opacity: 0.3;
-    }
-
-    .sparkleField .sparkle:nth-child(even) {
-      display: none;
-    }
-  }
-
   @media (prefers-reduced-motion: reduce) {
     .ambientLight {
       animation: none;

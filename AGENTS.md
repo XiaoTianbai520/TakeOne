@@ -26,13 +26,18 @@
    - **产品需求唯一基准**：`docs/takeOnePrd.md`（`C:\Users\c1338\Desktop\MyWorkplace\toonflow\Toonflow-app\docs\takeOnePrd.md`，`v1.1.0`）——产品范围（6W 约束）、业务规则、数据库模型与架构边界严格遵循该文档；
    - **契约基准**：`docs/apiContract.md`（`C:\Users\c1338\Desktop\MyWorkplace\toonflow\Toonflow-app\docs\apiContract.md`，`v1.2.0`）——全量 87 个 API 的路径、HTTP 方法、服务归属、会话 Cookie 与三级 RBAC 鉴权、请求/响应 Schema、流式协议（SSE / NDJSON / 前导 `\n` 保活 Chunked JSON）、SHA-256 `revision` 乐观锁与错误码严格遵循该接口契约；
    - 未经正式基准变更，不得擅自改变 API 契约、数据库表结构、业务规则、权限边界或事务行为，更不得恢复已明确排除的功能（如桌面壳 `desktop`、移动端 `mobile`/`ohos`、`mobileLink`、私有更新服务 `updateServer`、自有平台充值账本、`TF-Router`、`director3dNode`、`/api/singleAgent/*`、`/api/workspaces/files/reveal`、`MCP`、`A2A`、受控浏览器 `browser`、多国语言包 `i18n` 及外部 `.umd.js`/`.tool.js` 动态脚本体系）。
-3. **明确不开发桌面版（Desktop）**：本项目的唯一交付形态是「浏览器访问的 Web 工作台 + `apps/server` + `apps/agentRuntime`」，不存在桌面客户端，也不在本次范围内规划桌面客户端。
-   - 禁止新建 `apps/desktop`，禁止引入任何桌面壳技术（Electrobun、Electron、Tauri、NW.js、CEF 内嵌浏览器等），禁止引入 NSIS / MSI / DMG / AppImage 等安装器打包链路与 `bspatch` 增量补丁自更新器。
-   - 禁止在根 `package.json` 或任意子包中新增 `dev:desktop`、`build:desktop`、`package:desktop`、`release:desktop`、`publish:update` 等桌面/更新相关脚本，禁止在 CI 中加入桌面打包产物。
-   - 禁止恢复或新增桌面专属能力：`toonflow://` 协议唤醒、独立更新服务器 `apps/updateServer`、`desktopUpdateSource` / `desktopUpdateCustomUrl` 自动更新源字段、前端顶栏「桌面客户端下载」入口、桌面原生目录选择器以外的宿主资源管理器定位（`/api/workspaces/files/reveal`）。
-   - 讨论或实现功能时，一律以「在浏览器中打开 Web 工作台」为前提；不得以「桌面端受限/无此能力」为由改变设计、降级交互或另建分支方案。
+3. **只做 Web 端，严禁触碰任何移动端（Mobile）与桌面端（Desktop）**：本项目的唯一交付形态是「**桌面浏览器访问的 Web 工作台（`apps/web`，以 1280–1920px 桌面浏览器分辨率为主设计区间）+ `apps/server` + `apps/agentRuntime`**」。不存在桌面客户端与移动端应用，也不在任何迭代范围内规划桌面客户端或移动端应用；一切页面、组件、设计稿与验收标准只面向桌面浏览器。
+   - **桌面端禁令（全部保留）**：
+     - 禁止新建 `apps/desktop`，禁止引入任何桌面壳技术（Electrobun、Electron、Tauri、NW.js、CEF 内嵌浏览器等），禁止引入 NSIS / MSI / DMG / AppImage 等安装器打包链路与 `bspatch` 增量补丁自更新器。
+     - 禁止在根 `package.json` 或任意子包中新增 `dev:desktop`、`build:desktop`、`package:desktop`、`release:desktop`、`publish:update` 等桌面/更新相关脚本，禁止在 CI 中加入桌面打包产物。
+     - 禁止恢复或新增桌面专属能力：`toonflow://` 协议唤醒、独立更新服务器 `apps/updateServer`、`desktopUpdateSource` / `desktopUpdateCustomUrl` 自动更新源字段、前端顶栏「桌面客户端下载」入口、桌面原生目录选择器以外的宿主资源管理器定位（`/api/workspaces/files/reveal`）。
+   - **移动端禁令**：
+     - 禁止新建或恢复任何移动端工程与互联模块（`apps/mobile`、`compat/ohos`、`mobileLink`、Android APK、鸿蒙 APP、手机扫码互联等），禁止新增 `?mobile=1` 之类的移动端运行模式分支。
+     - **禁止在 `docs/design/` 或其他目录制作任何手机端/移动端页面设计稿或效果图**（例如 `390×844` 手机样机画框、手机状态栏/底部横条、`loginDesignMobile.png`、移动端顶部压缩品牌带等）；既有文档与设计稿中的移动端章节、视口与验收条款一律移除。
+     - **禁止在 `apps/web` 前端页面或组件中编写手机端专属响应式布局与触控断点改造**（如 `@media (max-width: 767px)` 手机布局、44px/46px 手机触控尺寸覆写等），禁止将 `390px` 等手机视口纳入开发或验收标准。窄于主设计区间的桌面窗口只允许做收起侧栏、换行等通用降级，不做手机形态重排。
+   - 讨论或实现功能时，一律以「在桌面浏览器中打开 Web 工作台」为前提；不得以「桌面端受限/无此能力」「移动端需要适配」为由改变设计、降级交互或另建分支方案。
    - 注意区分：`docs/design.md` 中的「桌面优先」仅指**桌面浏览器分辨率优先（1280–1920px 为主设计区间）**的响应式策略，与桌面客户端无关，不得据此推断存在桌面版。
-   - 如未来确需桌面版，属对 `v1.0.0-baseline` 的正式基准变更：必须先修订 `docs/takeOnePrd.md` 的产品范围与本文件第 1、2 条声明，经确认后再落地代码；未完成基准变更前，任何桌面版实现、评估结论或技术选型均不作为开发依据。
+   - 如未来确需桌面版或移动端，属对 `v1.0.0-baseline` 的正式基准变更：必须先修订 `docs/takeOnePrd.md` 的产品范围与本文件第 1、2 条声明，经确认后再落地代码；未完成基准变更前，任何桌面版/移动端实现、设计稿、评估结论或技术选型均不作为开发依据。
 
 ## 通用与前端 / TypeScript 代码风格要求
 

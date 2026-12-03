@@ -1,5 +1,6 @@
 import { ref } from "vue";
 import axios from "axios";
+import { workspaceHeaders } from "@/lib/http";
 
 export type SystemRole = "admin" | "user";
 
@@ -47,7 +48,7 @@ let accountRevision = 0;
 export async function fetchCurrentUser() {
   const revision = accountRevision;
   const { data } = await axios.get<ApiEnvelope<Omit<AuthUser, "helloCompleted"> & { helloCompleted?: boolean }>>("/api/auth/me", {
-    headers: { "Cache-Control": "no-cache", "x-toonflow-workspace": "1" },
+    headers: { "Cache-Control": "no-cache", ...workspaceHeaders },
   });
   if (data.code !== 200 || !data.data) throw new Error(data.message || "无法确认登录状态");
   if (revision !== accountRevision) {
@@ -134,13 +135,18 @@ export function isNewPasswordValid(password: string) {
 }
 
 // 全局 401：会话过期、账号被禁用或被管理员重置密码时立即退回登录页。
-export async function isUnauthorized() {
-  if (window.location.hash.startsWith("#/login")) return;
-  clearAccountCaches();
-  forgetCurrentUser();
-  const { default: router } = await import("@/router");
-  const current = router.currentRoute.value;
-  await router.replace({ path: "/login", query: { redirect: current.fullPath.startsWith("/login") ? undefined : current.fullPath } });
+// ACT: 并发请求同时 401 时只放行第一个跳转，其余复用同一次下线，避免守卫反复触发 /auth/me 形成 401 循环。
+let pendingUnauthorized: Promise<void> | null = null;
+export function isUnauthorized() {
+  if (window.location.hash.startsWith("#/login")) return Promise.resolve();
+  pendingUnauthorized ??= (async () => {
+    clearAccountCaches();
+    forgetCurrentUser();
+    const { default: router } = await import("@/router");
+    const current = router.currentRoute.value;
+    await router.replace({ path: "/login", query: { redirect: current.fullPath.startsWith("/login") ? undefined : current.fullPath } });
+  })().finally(() => { pendingUnauthorized = null; });
+  return pendingUnauthorized;
 }
 
 export function isAdmin() {

@@ -21,7 +21,7 @@
       class="canvasConflict"
       :label="`${canvasName(activeInstance.canvasId)}.json`"
       :reloading="reloading"
-      reload-label="载入最新版本"
+      reloadLabel="载入最新版本"
       @reload="reloadConflict"
       @dismiss="activeInstance?.dismissConflict()" />
   </div>

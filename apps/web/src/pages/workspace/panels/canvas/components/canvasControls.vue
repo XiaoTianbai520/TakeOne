@@ -5,8 +5,8 @@
     position="bottom-left"
     :pannable="true"
     :zoomable="true"
-    node-color="var(--el-fill-color-dark)"
-    mask-color="var(--el-mask-color-extra-light)" />
+    nodeColor="var(--el-fill-color-dark)"
+    maskColor="var(--el-mask-color-extra-light)" />
   <panel class="canvasControlsPanel" position="bottom-left">
     <el-card class="canvasControlsCard" shadow="never" :bodyStyle="{ padding: '3px 6px' }">
       <div class="canvasControls">
@@ -95,7 +95,7 @@
               <div class="zoomMenu">
                 <el-input-number
                   class="zoomInput"
-                  :model-value="zoomPercent"
+                  :modelValue="zoomPercent"
                   :min="20"
                   :max="800"
                   :controls="false"

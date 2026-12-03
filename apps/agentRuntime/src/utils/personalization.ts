@@ -67,7 +67,9 @@ export async function saveDocument(document: PersonalizationDocument, content: s
     content = content.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
     if (content.length > maxDocumentLength) throw Object.assign(new Error(t`个性化文档不能超过 ${maxDocumentLength} 个字符`), { status: 413 });
     // DEC-05/DEC-11：复用核心后端既有接口完成 CAS 与事务；Runtime 不直接写入派生快照，并透传当前用户身份。
-    const response = await fetch(`http://127.0.0.1:${process.env.TOONFLOW_SERVER_PORT || 3000}/api/settings/personalization/save`, {
+    // 双容器部署时经 TOONFLOW_SERVER_INTERNAL_URL 直达 server 容器；本机裸跑默认回环地址。
+    const serverUrl = process.env.TOONFLOW_SERVER_INTERNAL_URL || `http://127.0.0.1:${process.env.TOONFLOW_SERVER_PORT || 3000}`;
+    const response = await fetch(`${serverUrl.replace(/\/$/, "")}/api/settings/personalization/save`, {
       method: "PUT",
       headers: {
         "Content-Type": "application/json",

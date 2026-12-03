@@ -42,10 +42,5 @@ const emit = defineEmits<{ reload: []; dismiss: [] }>();
     span { color: var(--tf-text-2); font-size: 11.5px; line-height: 1.5; }
   }
   .conflictActions { display: flex; flex: none; align-items: center; gap: 6px; }
-
-  @media (max-width: 640px) {
-    flex-wrap: wrap;
-    .conflictActions { width: 100%; justify-content: flex-end; }
-  }
 }
 </style>

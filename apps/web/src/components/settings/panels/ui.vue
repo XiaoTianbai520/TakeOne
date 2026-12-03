@@ -340,20 +340,5 @@ function changeTheme(value: string) {
     display: flex;
     justify-content: flex-end;
   }
-
-  @media (max-width: 700px) {
-    .settingSection .themeOptions {
-      grid-template-columns: 1fr;
-      .themeLabel {
-        flex-direction: column;
-      }
-    }
-    .appearancePreview {
-      :deep(.el-card__body) {
-        flex-wrap: wrap;
-        padding: 12px;
-      }
-    }
-  }
 }
 </style>

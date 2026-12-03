@@ -267,16 +267,5 @@ async function addProvider() {
     }
   }
 
-  @media (max-width: 600px) {
-    grid-template-columns: 1fr;
-    grid-template-rows: auto minmax(0, 1fr);
-    gap: 16px;
-
-    .providerSidebar {
-      max-height: 128px;
-      border-right: 0;
-      border-bottom: 1px solid var(--el-border-color-lighter);
-    }
-  }
 }
 </style>

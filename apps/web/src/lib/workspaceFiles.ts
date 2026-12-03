@@ -1,11 +1,12 @@
 import axios from "axios";
 import { toValue, type MaybeRefOrGetter } from "vue";
 import { useWorkspaceStore } from "@/stores/workspace";
-import { guardedFetch, workspaceHeaders } from "@/lib/http";
+import { guardAxiosError, guardedFetch, workspaceHeaders } from "@/lib/http";
 
 type WorkspaceEntry = { name: string; path: string; type: "file" | "directory" };
 export type TextSnapshot = { text: string; revision: string; encoding: "utf-8" | "utf-8-bom" | "utf-16le" | "utf-16be" };
 const client = axios.create({ baseURL: "/api/workspaces/files", headers: { ...workspaceHeaders } });
+client.interceptors.response.use(undefined, guardAxiosError);
 const fileUrls = new Map<string, { directory: string; path: string; url: Promise<string>; users: number }>();
 
 function cachePath(path: string) {

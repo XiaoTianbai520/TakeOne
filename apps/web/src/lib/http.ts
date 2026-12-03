@@ -5,7 +5,8 @@ import { isUnauthorized } from "@/stores/auth";
 export const workspaceHeaders = { "x-takeone-workspace": "1" } as const;
 
 // 会话 Cookie 失效后，首个 401 触发全局登出，其余并发请求不再重复跳转或弹窗。
-const sessionLess = /\/api\/auth\/(bootstrap|login|register)$/;
+// /auth/me 是守卫的登录态探针，未登录返回 401 属正常分支，不触发全局下线。
+const sessionLess = /\/api\/auth\/(bootstrap|login|register|me)$/;
 
 async function handleUnauthorized(url: string) {
   if (sessionLess.test(url.split("?")[0]!)) return false;
@@ -20,9 +21,12 @@ export async function guardedFetch(input: RequestInfo | URL, init?: RequestInit)
   return response;
 }
 
-export const http = axios.create();
-
-http.interceptors.response.use(undefined, async error => {
+// 供 axios.create() 自建实例复用的同一把 401 闸门。
+export async function guardAxiosError(error: unknown) {
   if (axios.isAxiosError(error) && error.response?.status === 401) await handleUnauthorized(error.config?.url ?? "");
   return Promise.reject(error);
-});
+}
+
+// ACT: 项目内大量模块直接使用全局 axios；拦截器必须挂在默认实例上，
+// 否则 /home、设置中心等页面的 401 不会触发全局下线。
+axios.interceptors.response.use(undefined, guardAxiosError);

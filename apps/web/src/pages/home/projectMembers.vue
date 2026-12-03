@@ -1,4 +1,4 @@
-﻿<template>
+<template>
   <el-dialog v-model="visible" :title="`项目成员 · ${project?.name ?? ''}`" width="min(620px, calc(100vw - 32px))" alignCenter appendToBody @open="loadMembers" destroyOnClose>
     <p class="dialogTip">
       我的角色：<strong>{{ roleLabel(project?.role) }}</strong>
@@ -212,7 +212,4 @@ onMounted(loadMembers);
   .selfTag { color: var(--el-color-primary); font-weight: 400; }
 }
 .rowActions { display: flex; justify-content: flex-end; gap: 2px; }
-@media (max-width: 640px) {
-  .addRow { flex-direction: column; .roleField { width: 100%; } .addButton { margin-top: 0; width: 100%; } }
-}
 </style>

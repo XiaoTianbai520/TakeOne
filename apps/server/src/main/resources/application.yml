@@ -23,6 +23,9 @@ mybatis-plus:
     banner: false
 toonflow:
   data-dir: ${TOONFLOW_DATA_DIR:../../data}
+  # 内部受信调用的额外来源主机名（逗号分隔）；默认空，仅信任回环地址。
+  # Docker Compose 双容器部署时配置为 agentRuntime，按解析出的精确 IP 比对，不信任网段或转发头。
+  trusted-internal-hosts: ${TOONFLOW_TRUSTED_INTERNAL_HOSTS:}
   auth:
     # auto：请求为 HTTPS 或 X-Forwarded-Proto: https 时附加 Secure；true/false 强制。
     cookie-secure: ${TOONFLOW_COOKIE_SECURE:auto}
