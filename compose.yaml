@@ -37,20 +37,24 @@ services:
       TOONFLOW_DB_USERNAME: ${POSTGRES_USER:-toonflow}
       TOONFLOW_DB_PASSWORD: ${POSTGRES_PASSWORD:?请在 .env 中设置数据库密码}
       TOONFLOW_AGENT_RUNTIME_URL: http://agentRuntime:3001
+      # 双容器部署时 agentRuntime 的来源地址是 Docker 网桥 IP 而非回环；
+      # 仅把该服务名解析出的精确地址加入内部受信名单，不信任任何网段或转发头。
+      TOONFLOW_TRUSTED_INTERNAL_HOSTS: agentRuntime
       # 当前 Java 客户端读取 toonflow.agent-runtime.url，通过 Spring 属性适配环境变量。
       SPRING_APPLICATION_JSON: '{"toonflow":{"agent-runtime":{"url":"$${TOONFLOW_AGENT_RUNTIME_URL}"}}}'
     volumes:
       - ./data:/app/data
       - ./workspaces:/app/workspaces
     healthcheck:
-      # 同时覆盖前端静态资源、数据库读取、快照落盘及 Java -> Bun 内部鉴权链路。
+      # v1.1 快照按用户写入 data/users/<userId>/，顶层 settings.json 不再存在。
+      # 覆盖静态首页、公开认证引导端点，以及未登录访问受保护接口必须 401 的会话门禁。
       test:
         - CMD-SHELL
         - >-
-          test -s /app/data/settings.json &&
           curl --fail --silent --max-time 5 http://127.0.0.1:3000/ > /dev/null &&
-          curl --fail --silent --max-time 5 http://127.0.0.1:3000/api/settings/get > /dev/null &&
-          curl --fail --silent --max-time 5 http://127.0.0.1:3000/api/ai/media/models > /dev/null
+          curl --fail --silent --max-time 5 http://127.0.0.1:3000/api/auth/bootstrap > /dev/null &&
+          test "$$(curl --silent --output /dev/null --write-out '%{http_code}' --max-time 5
+          http://127.0.0.1:3000/api/settings/get)" = 401
       interval: 15s
       timeout: 17s
       retries: 20
@@ -75,6 +79,8 @@ services:
       TOONFLOW_DATA_DIR: /app/data
       TOONFLOW_AGENT_RUNTIME_PORT: "3001"
       TOONFLOW_INTERNAL_TOKEN: ${TOONFLOW_INTERNAL_TOKEN:?请在 .env 中设置内部鉴权密钥}
+      # Agent 保存长期记忆等内部调用直达 Java 容器，不再依赖本机回环转发。
+      TOONFLOW_SERVER_INTERNAL_URL: http://server:3000
     volumes:
       - ./data:/app/data
       - ./workspaces:/app/workspaces
@@ -82,17 +88,21 @@ services:
     expose:
       - "3001"
     healthcheck:
+      # 三段验证内部鉴权边界：无令牌 403；仅令牌缺用户头 401；令牌 + 合法用户头 200。
       test:
         - CMD-SHELL
         - >-
-          test -s /app/data/settings.json &&
+          test "$$(curl --silent --output /dev/null --write-out '%{http_code}' --max-time 5
+          http://agentRuntime:3001/api/ai/media/models)" = 403 &&
+          test "$$(curl --silent --output /dev/null --write-out '%{http_code}' --max-time 5
+          -H "X-Toonflow-Internal-Token: $${TOONFLOW_INTERNAL_TOKEN}"
+          http://agentRuntime:3001/api/ai/media/models)" = 401 &&
           curl --fail --silent --max-time 5
           -H "X-Toonflow-Internal-Token: $${TOONFLOW_INTERNAL_TOKEN}"
-          http://agentRuntime:3001/api/ai/media/models > /dev/null &&
-          test "$$(curl --silent --output /dev/null --write-out '%{http_code}' --max-time 5
-          http://agentRuntime:3001/api/ai/media/models)" = 403
+          -H "X-TakeOne-User-Id: 1"
+          http://agentRuntime:3001/api/ai/media/models > /dev/null
       interval: 15s
-      timeout: 12s
+      timeout: 17s
       retries: 20
       start_period: 60s
 

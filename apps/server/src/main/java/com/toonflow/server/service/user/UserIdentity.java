@@ -1,6 +1,7 @@
 package com.toonflow.server.service.user;
 
 import com.toonflow.server.auth.CurrentUserContext;
+import com.toonflow.server.auth.InternalTrustVerifier;
 import com.toonflow.server.common.BusinessException;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.Map;
@@ -12,7 +13,7 @@ import org.springframework.stereotype.Component;
  * <ul>
  *   <li>浏览器请求：由 SessionCookieInterceptor 校验 takeOneSession Cookie 后绑定上下文；</li>
  *   <li>内部调用：Bun agentRuntime 携带 X-Toonflow-Internal-Token 与 X-TakeOne-User-Id，
- *       只有持有内部令牌的对端才能伪造，故与 Cookie 等价可信。</li>
+ *       由 InternalTrustVerifier 统一校验「受信来源 + 常量时间令牌比较」，与 Cookie 等价可信。</li>
  * </ul>
  * 两者都不满足时返回 401。
  */
@@ -20,21 +21,19 @@ import org.springframework.stereotype.Component;
 public class UserIdentity {
     public static final String USER_HEADER = "X-TakeOne-User-Id";
 
-    private final String internalToken;
+    private final InternalTrustVerifier internalTrust;
 
-    public UserIdentity(@org.springframework.beans.factory.annotation.Value("${TOONFLOW_INTERNAL_TOKEN:}")
-            String internalToken) {
-        this.internalToken = internalToken == null ? "" : internalToken.trim();
+    public UserIdentity(InternalTrustVerifier internalTrust) {
+        this.internalTrust = internalTrust;
     }
 
     public boolean hasSession() {
         return CurrentUserContext.current() != null;
     }
 
-    /** 只有携带正确内部令牌的请求才允许用用户头指定用户。 */
+    /** 只有受信来源且携带正确内部令牌的请求才允许用用户头指定用户。 */
     public boolean isTrustedInternal(HttpServletRequest request) {
-        String header = request.getHeader("X-Toonflow-Internal-Token");
-        return !internalToken.isEmpty() && internalToken.equals(header);
+        return internalTrust.isTrusted(request);
     }
 
     public long resolve(HttpServletRequest request) {
