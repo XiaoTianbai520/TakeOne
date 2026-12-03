@@ -82,4 +82,57 @@ class InternalTrustVerifierTest {
         assertThat(verifier.isTrusted(request("127.0.0.1", TOKEN))).isTrue();
         assertThat(verifier.isTrusted(request("8.8.8.8", TOKEN))).isFalse();
     }
+
+    @Test
+    void hostBecomesResolvableAfterStartup() throws Exception {
+        // 模拟 Compose 启动顺序：server 先启动时 agentRuntime 尚未就绪（解析失败），
+        // 容器随后上线，后续请求必须能正常通过校验，而不是被启动时的空快照永久拒绝。
+        InetAddress runtimeAddress = InetAddress.getByName("172.18.0.5");
+        java.util.concurrent.atomic.AtomicReference<InetAddress[]> current =
+                new java.util.concurrent.atomic.AtomicReference<>(null);
+        InternalTrustVerifier.HostResolver resolver = host -> {
+            InetAddress[] addresses = current.get();
+            if (addresses == null) {
+                throw new java.net.UnknownHostException(host);
+            }
+            return addresses;
+        };
+        InternalTrustVerifier verifier = new InternalTrustVerifier(TOKEN, "agentRuntime", resolver);
+        // 启动时主机未就绪：非回环来源被拒绝。
+        assertThat(verifier.isTrusted(request("172.18.0.5", TOKEN))).isFalse();
+        // 容器上线后按需解析放行。
+        current.set(new InetAddress[] {runtimeAddress});
+        assertThat(verifier.isTrusted(request("172.18.0.5", TOKEN))).isTrue();
+    }
+
+    @Test
+    void containerIpChangeIsPickedUpOnLaterRequests() throws Exception {
+        // 模拟 agentRuntime 重启更换容器 IP：旧 IP 不再受信，新 IP 按需解析后受信。
+        java.util.concurrent.atomic.AtomicReference<InetAddress[]> current =
+                new java.util.concurrent.atomic.AtomicReference<>(new InetAddress[] {InetAddress.getByName("172.18.0.5")});
+        InternalTrustVerifier.HostResolver resolver = host -> current.get();
+        InternalTrustVerifier verifier = new InternalTrustVerifier(TOKEN, "agentRuntime", resolver);
+        assertThat(verifier.isTrusted(request("172.18.0.5", TOKEN))).isTrue();
+        // 重启后换 IP。
+        current.set(new InetAddress[] {InetAddress.getByName("172.18.0.9")});
+        assertThat(verifier.isTrusted(request("172.18.0.5", TOKEN))).isFalse();
+        assertThat(verifier.isTrusted(request("172.18.0.9", TOKEN))).isTrue();
+    }
+
+    @Test
+    void externalRequestWithWrongTokenNeverTriggersHostResolution() {
+        // 常量时间令牌比较短路：未持合法令牌的外部请求不会触发 DNS 解析（防放大）。
+        java.util.concurrent.atomic.AtomicInteger resolutions = new java.util.concurrent.atomic.AtomicInteger();
+        InternalTrustVerifier.HostResolver resolver = host -> {
+            resolutions.incrementAndGet();
+            return new InetAddress[] {InetAddress.getByName("172.18.0.5")};
+        };
+        InternalTrustVerifier verifier = new InternalTrustVerifier(TOKEN, "agentRuntime", resolver);
+        assertThat(verifier.isTrusted(request("172.18.0.5", "wrong-token"))).isFalse();
+        assertThat(verifier.isTrusted(request("172.18.0.5", null))).isFalse();
+        assertThat(resolutions.get()).isZero();
+        // 合法令牌才触发解析。
+        assertThat(verifier.isTrusted(request("172.18.0.5", TOKEN))).isTrue();
+        assertThat(resolutions.get()).isPositive();
+    }
 }

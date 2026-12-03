@@ -21,34 +21,47 @@ import org.springframework.stereotype.Component;
  *       显式登记内部服务主机名，按解析出的 InetAddress 精确比对远端地址；</li>
  *   <li>绝不读取 X-Forwarded-For 等转发头，也不放行任意网段。</li>
  * </ul>
+ *
+ * <p>受信主机按需实时解析而非启动时一次性快照：Compose 中 server 先于 agentRuntime 启动，
+ * 且 agentRuntime 重启可能更换容器 IP。isTrusted 先以常量时间令牌比较短路拦截外部请求，
+ * 只有持合法令牌的对端才会触发主机解析，因此按需 DNS 查询不会被外部流量放大。</p>
  */
 @Component
 public class InternalTrustVerifier {
     private static final Logger LOG = LoggerFactory.getLogger(InternalTrustVerifier.class);
     public static final String TOKEN_HEADER = "X-Toonflow-Internal-Token";
 
-    private final byte[] internalToken;
-    /** 启动时解析一次的受信内部主机地址；解析失败只告警并按不受信处理，不放宽边界。 */
-    private final List<InetAddress> trustedHostAddresses;
+    /** 可注入的主机解析器，便于测试模拟「启动时未就绪、后续上线 / 换 IP」。 */
+    @FunctionalInterface
+    public interface HostResolver {
+        InetAddress[] resolve(String host) throws UnknownHostException;
+    }
 
+    private final byte[] internalToken;
+    private final List<String> trustedHostNames;
+    private final HostResolver resolver;
+
+    @org.springframework.beans.factory.annotation.Autowired
     public InternalTrustVerifier(@Value("${TOONFLOW_INTERNAL_TOKEN:}") String internalToken,
             @Value("${toonflow.trusted-internal-hosts:}") String trustedInternalHosts) {
+        this(internalToken, trustedInternalHosts, InetAddress::getAllByName);
+    }
+
+    public InternalTrustVerifier(String internalToken, String trustedInternalHosts, HostResolver resolver) {
         this.internalToken = (internalToken == null ? "" : internalToken.trim())
                 .getBytes(StandardCharsets.UTF_8);
-        List<InetAddress> resolved = new ArrayList<>();
+        List<String> names = new ArrayList<>();
         for (String host : (trustedInternalHosts == null ? "" : trustedInternalHosts).split(",")) {
             String name = host.trim();
-            if (name.isEmpty()) {
-                continue;
-            }
-            try {
-                // getAllByName 覆盖服务名背后的全部 A/AAAA 记录（如 Compose 重启后更换的容器 IP）。
-                resolved.addAll(List.of(InetAddress.getAllByName(name)));
-            } catch (UnknownHostException exception) {
-                LOG.warn("event=trusted_internal_host_unresolved host={}", name);
+            if (!name.isEmpty()) {
+                names.add(name);
             }
         }
-        this.trustedHostAddresses = List.copyOf(resolved);
+        this.trustedHostNames = List.copyOf(names);
+        this.resolver = resolver;
+        // JVM 默认对失败解析永久负缓存（networkaddress.cache.negative.ttl），会把「启动时容器尚未就绪」
+        // 固化成永久不可解析。这里确保负缓存不永久生效；正向缓存沿用 JVM 默认短 TTL。
+        ensureNegativeCacheNotPermanent();
     }
 
     /** 请求是否来自持有内部令牌的可信对端；两个条件缺一不可。 */
@@ -67,20 +80,41 @@ public class InternalTrustVerifier {
         if (remoteAddr == null || remoteAddr.isBlank()) {
             return false;
         }
+        final InetAddress address;
         try {
             // getByName 对字面量 IP 不做 DNS 查询；remoteAddr 恒为对端真实地址。
-            InetAddress address = InetAddress.getByName(remoteAddr);
-            if (address.isLoopbackAddress()) {
-                return true;
-            }
-            for (InetAddress trusted : trustedHostAddresses) {
-                if (trusted.equals(address)) {
-                    return true;
-                }
-            }
-            return false;
+            address = InetAddress.getByName(remoteAddr);
         } catch (UnknownHostException exception) {
             return false;
+        }
+        if (address.isLoopbackAddress()) {
+            return true;
+        }
+        // 非回环来源：按需实时解析受信主机名，覆盖容器启动顺序与重启换 IP。
+        for (String host : trustedHostNames) {
+            try {
+                for (InetAddress trusted : resolver.resolve(host)) {
+                    if (trusted.equals(address)) {
+                        return true;
+                    }
+                }
+            } catch (UnknownHostException exception) {
+                // 主机暂未就绪：本次按不受信处理，下次请求重新解析，不永久放弃。
+                LOG.debug("event=trusted_internal_host_unresolved host={}", host);
+            }
+        }
+        return false;
+    }
+
+    private static void ensureNegativeCacheNotPermanent() {
+        try {
+            String ttl = java.security.Security.getProperty("networkaddress.cache.negative.ttl");
+            // 默认值 "10" 或正数均可；"-1" 表示永久负缓存，需要改为有限值。
+            if (ttl == null || Integer.parseInt(ttl.trim()) < 0) {
+                java.security.Security.setProperty("networkaddress.cache.negative.ttl", "0");
+            }
+        } catch (NumberFormatException exception) {
+            java.security.Security.setProperty("networkaddress.cache.negative.ttl", "0");
         }
     }
 }
