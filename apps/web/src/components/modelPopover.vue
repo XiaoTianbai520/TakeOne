@@ -117,12 +117,6 @@ watch(() => !props.active || props.disabled, close => { if (close) visible.value
       }
       .el-segmented {
         width: 100%;
-
-        @media (max-width: 360px) {
-          .el-segmented__item {
-            padding-inline: 6px;
-          }
-        }
       }
     }
   }

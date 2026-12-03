@@ -11,6 +11,8 @@ export {}
 /* prettier-ignore */
 declare module 'vue' {
   export interface GlobalComponents {
+    Account: typeof import('./../components/settings/panels/account.vue')['default']
+    AccountMenu: typeof import('./../components/accountMenu.vue')['default']
     Agent: typeof import('./../components/agent/index.vue')['default']
     AttachmentList: typeof import('./../components/agent/attachmentList.vue')['default']
     AttachmentPreview: typeof import('./../components/agent/attachmentPreview.vue')['default']
@@ -46,6 +48,7 @@ declare module 'vue' {
     ElMain: typeof import('element-plus/es')['ElMain']
     ElOption: typeof import('element-plus/es')['ElOption']
     ElOptionGroup: typeof import('element-plus/es')['ElOptionGroup']
+    ElPagination: typeof import('element-plus/es')['ElPagination']
     ElPopconfirm: typeof import('element-plus/es')['ElPopconfirm']
     ElPopover: typeof import('element-plus/es')['ElPopover']
     ElProgress: typeof import('element-plus/es')['ElProgress']
@@ -96,8 +99,10 @@ declare module 'vue' {
     QuestionCard: typeof import('./../components/agent/toolCards/questionCard.vue')['default']
     RouterLink: typeof import('vue-router')['RouterLink']
     RouterView: typeof import('vue-router')['RouterView']
+    SaveConflictBanner: typeof import('./../components/saveConflictBanner.vue')['default']
     Settings: typeof import('./../components/settings/index.vue')['default']
     SkillMenu: typeof import('./../components/agent/skillMenu.vue')['default']
+    SystemAdmin: typeof import('./../components/settings/panels/systemAdmin.vue')['default']
     ToolMessage: typeof import('./../components/agent/toolMessage.vue')['default']
     Ui: typeof import('./../components/settings/panels/ui.vue')['default']
   }

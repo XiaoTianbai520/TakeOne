@@ -185,22 +185,5 @@ watch(() => isAdmin(), admin => { if (!admin && activePanel.value.adminOnly) act
     }
   }
 
-  @media (max-width: 700px) {
-    grid-template-columns: 44px minmax(0, 1fr);
-
-    .sidebar {
-      .settingsItem {
-        justify-content: center;
-        padding: 12px;
-        > span:last-child {
-          display: none;
-        }
-      }
-    }
-
-    .content {
-      padding: 0 8px 0 16px;
-    }
-  }
 }
 </style>

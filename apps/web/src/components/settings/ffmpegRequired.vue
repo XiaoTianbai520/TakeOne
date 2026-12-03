@@ -8,7 +8,6 @@
 <script setup lang="ts">
 import { onBeforeUnmount, ref } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
-import { isMobile, isRemoteMobile } from "@/lib/platform";
 import { isAdmin } from "@/stores/auth";
 import ffmpeg from "./panels/pluginMarket/ffmpeg.vue";
 
@@ -23,10 +22,6 @@ events.onmessage = async event => {
   // FFmpeg 下载仅系统管理员可执行，普通成员只提示联系管理员，不弹出无权使用的安装入口。
   if (!isAdmin()) {
     ElMessage.warning("当前操作需要 FFmpeg，但服务器尚未安装。请联系系统管理员在「技能与 FFmpeg 管理」中完成安装。");
-    return;
-  }
-  if (isMobile && !isRemoteMobile) {
-    ElMessage.warning("未检测到可用 FFmpeg，当前移动端版本暂不支持在应用内安装，这项音视频处理无法继续。");
     return;
   }
   pending = true;

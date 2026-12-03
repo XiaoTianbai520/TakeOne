@@ -57,8 +57,7 @@
                 <div class="formDivider">首次使用 TakeOne？</div>
                 <button class="ghostButton" type="button" :disabled="submitting" @click="switchMode('register')">创建账号</button>
               </template>
-              <p v-else-if="bootstrap?.hasUsers" class="formHelp">管理员已关闭公开注册，如需新账号请联系系统管理员。</p>
-              <p v-else class="formHelp">遇到问题？联系工作室管理员。</p>
+              <p class="formHelp">{{ canRegister ? "遇到问题？查看部署文档，或联系工作室管理员。" : "管理员已关闭公开注册，如需新账号请联系系统管理员分配。" }}</p>
             </form>
 
             <form v-else key="register" class="authForm" novalidate @submit.prevent="submitRegister">
@@ -96,11 +95,11 @@
               <p v-if="submitError" class="formError" role="alert">{{ submitError }}</p>
               <div class="formDivider">已有账号？</div>
               <button class="ghostButton" type="button" :disabled="submitting" @click="switchMode('login')">返回登录</button>
+              <p class="formHelp">遇到问题？查看部署文档，或联系工作室管理员。</p>
             </form>
           </transition>
         </template>
       </div>
-      <footer class="formFoot"><span>私有部署 · 仅限授权成员</span><span>v1.1.0</span></footer>
     </section>
   </main>
 </template>
@@ -211,20 +210,21 @@ async function submitRegister() {
 </script>
 
 <style lang="scss" scoped>
-// 登录页固定深色品牌语境（对齐 docs/design/loginDesign.html），不随浅色主题切换。
+// 登录页固定深色品牌语境（对齐 docs/design/loginOptions.html 方案 B「双栏叙事」桌面 Web 定稿），不随浅色主题切换。
 .loginPage {
+  // 设计稿为固定深色语境：直接锁定深色 token 值，不读取全局主题变量，避免浅色主题把登录页洗白。
   --loginBg: #0e0f13;
-  --loginPanel: var(--tf-panel, #14151a);
-  --loginText: var(--tf-text, #eceef1);
-  --loginText2: var(--tf-text-2, #9aa0a8);
-  --loginText3: var(--tf-text-3, #626873);
-  --loginLine: var(--tf-line, #23242b);
-  --loginLineSoft: var(--tf-line-soft, #1c1d23);
-  --loginInset: var(--tf-inset, #101117);
-  --loginAccent: var(--tf-accent, #6e9eff);
-  --loginAccentSoft: var(--tf-accent-soft, rgba(110, 158, 255, 0.14));
-  --loginCta: var(--tf-cta, #f2f3f5);
-  --loginCtaText: var(--tf-cta-text, #101114);
+  --loginPanel: #14151a;
+  --loginText: #eceef1;
+  --loginText2: #9aa0a8;
+  --loginText3: #626873;
+  --loginLine: #23242b;
+  --loginLineSoft: #1c1d23;
+  --loginInset: #101117;
+  --loginAccent: #6e9eff;
+  --loginAccentSoft: rgba(110, 158, 255, 0.14);
+  --loginCta: #f2f3f5;
+  --loginCtaText: #101114;
   display: flex;
   min-height: 100dvh;
   background: var(--loginBg);
@@ -304,10 +304,10 @@ async function submitRegister() {
       font-size: 11.5px;
     }
     i { width: 5px; height: 5px; border-radius: 50%; }
-    .typeText { background: var(--tf-type-text, #e8a33d); }
-    .typeImage { background: var(--tf-type-image, #e56ba0); }
-    .typeVideo { background: var(--tf-type-video, #4cc38a); }
-    .typeAudio { background: var(--tf-type-audio, #9e8cff); }
+    .typeText { background: #e8a33d; }
+    .typeImage { background: #e56ba0; }
+    .typeVideo { background: #4cc38a; }
+    .typeAudio { background: #9e8cff; }
   }
   .brandFoot {
     display: flex;
@@ -320,11 +320,10 @@ async function submitRegister() {
   .formPane {
     display: flex;
     flex: 0 0 50%;
-    flex-direction: column;
     align-items: center;
     justify-content: center;
     min-width: 0;
-    padding: 44px 56px;
+    padding: 0 56px;
     border-left: 1px solid var(--loginLine);
   }
   .formCard { width: 340px; max-width: 100%; }
@@ -346,7 +345,7 @@ async function submitRegister() {
     color: var(--loginText3);
     transition: border-color 140ms ease, box-shadow 140ms ease;
     &.focus { border-color: var(--loginAccent); box-shadow: 0 0 0 3px var(--loginAccentSoft); color: var(--loginAccent); }
-    &.error { border-color: var(--el-color-danger, #e5636b); }
+    &.error { border-color: #e5636b; }
     > svg { flex: none; }
     input {
       flex: 1;
@@ -373,7 +372,7 @@ async function submitRegister() {
       &:focus-visible { outline: 2px solid var(--loginAccent); outline-offset: 2px; border-radius: 4px; }
     }
   }
-  .fieldHint { margin: 6px 0 0; color: var(--el-color-danger, #e5636b); font-size: 11.5px; }
+  .fieldHint { margin: 6px 0 0; color: #e5636b; font-size: 11.5px; }
   .formRow {
     display: flex;
     align-items: center;
@@ -422,7 +421,7 @@ async function submitRegister() {
     &:disabled { opacity: 0.4; cursor: progress; }
     &:focus-visible { outline: 2px solid var(--loginAccent); outline-offset: 2px; }
   }
-  .formError { margin: 10px 0 0; color: var(--el-color-danger, #e5636b); font-size: 12px; }
+  .formError { margin: 10px 0 0; color: #e5636b; font-size: 12px; }
   .formDivider {
     display: flex;
     align-items: center;
@@ -438,27 +437,17 @@ async function submitRegister() {
     height: 38px;
     border: 1px solid var(--loginLine);
     border-radius: 9px;
-    background: var(--tf-panel-2, rgba(23, 24, 30, 0.5));
+    background: rgba(23, 24, 30, 0.5);
     color: var(--loginText2);
     font: inherit;
     font-size: 12.5px;
     cursor: pointer;
     transition: border-color 140ms ease, color 140ms ease;
-    &:hover:not(:disabled) { border-color: var(--tf-line-strong, #2a2d38); color: var(--loginText); }
+    &:hover:not(:disabled) { border-color: #2a2d38; color: var(--loginText); }
     &:disabled { opacity: 0.5; cursor: progress; }
     &:focus-visible { outline: 2px solid var(--loginAccent); outline-offset: 2px; }
   }
   .formHelp { margin: 20px 0 0; color: var(--loginText3); font-size: 11px; line-height: 1.7; }
-  .formFoot {
-    display: flex;
-    justify-content: space-between;
-    gap: 12px;
-    width: 340px;
-    max-width: 100%;
-    margin-top: 48px;
-    color: var(--loginText3);
-    font-size: 10.5px;
-  }
 
   .spin {
     width: 14px;
@@ -474,42 +463,6 @@ async function submitRegister() {
   .paneFade-leave-active { transition: opacity 160ms ease, transform 160ms ease; }
   .paneFade-enter-from,
   .paneFade-leave-to { opacity: 0; transform: translateY(6px); }
-}
-
-// 768–1079：单列，品牌区改为顶部横带。
-@media (max-width: 1079px) {
-  .loginPage { flex-direction: column; }
-  .loginPage .brandPane,
-  .loginPage .formPane { flex: none; width: 100%; flex-basis: auto; }
-  .loginPage .brandPane { padding: 28px 32px; }
-  .loginPage .formPane { padding: 32px; border-left: 0; border-top: 1px solid var(--loginLine); }
-  .loginPage .brandFoot { flex-direction: row; gap: 16px; margin-top: 20px; }
-}
-
-// < 768：208px 品牌带 + 表单全宽，输入 44px、按钮 46px。
-@media (max-width: 767px) {
-  .loginPage {
-    .brandPane {
-      height: 208px;
-      padding: 18px 22px 0;
-      justify-content: flex-start;
-      .brandGlyph { width: 29px; height: 29px; }
-      .brandWord { font-size: 16.5px; }
-      .brandHeadline { margin: 26px 0 0; width: 300px; max-width: 100%; font-size: 22px; line-height: 1.38; letter-spacing: -0.4px; }
-      .brandEyebrow,
-      .brandDesc,
-      .brandFoot { display: none; }
-      .brandChips { gap: 5px; margin-top: 14px; span { padding: 2px 7px; font-size: 10px; } }
-    }
-    .formPane { align-items: stretch; justify-content: flex-start; padding: 22px 22px 28px; box-sizing: border-box; }
-    .formCard { width: 100%; }
-    .formTitle { font-size: 20px; letter-spacing: -0.3px; }
-    .formSub { margin-top: 4px; font-size: 12px; }
-    .field { height: 44px; }
-    .primaryButton { height: 46px; }
-    .formRow { flex-wrap: nowrap; white-space: nowrap; }
-    .formFoot { width: 100%; margin-top: 28px; }
-  }
 }
 
 @media (prefers-reduced-motion: reduce) {

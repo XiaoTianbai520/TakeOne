@@ -921,21 +921,5 @@ async function createProject(fromPrompt = true) {
   @media (max-width: 1100px) {
     .pageContent .projectList .projectItems { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   }
-  @media (max-width: 700px) {
-    .pageHeader { padding: 0 20px; }
-    .pageContent { padding: 28px 20px; }
-    .pageContent .templateGrid { grid-template-columns: 1fr; }
-    .pageContent .promptCard .composerFooter { flex-wrap: wrap; }
-    .pageContent .promptCard .modelSelect { margin-left: 0; }
-    .pageContent .promptCard .sendButton { margin-left: auto; }
-    .pageContent .projectList .sectionHeader { align-items: flex-start; flex-direction: column; }
-    .pageContent .projectList .scopeTabs { width: 100%; overflow-x: auto; }
-    .pageContent .projectList .projectTools { width: 100%; margin-left: 0; flex-wrap: wrap; }
-  }
-  @media (max-width: 520px) {
-    .pageHeader .headerButton:first-child { display: none; }
-    .pageContent .projectList .projectItems { grid-template-columns: 1fr; }
-    .pageContent .projectList .listView .projectCover { flex-basis: 104px; }
-  }
 }
 </style>

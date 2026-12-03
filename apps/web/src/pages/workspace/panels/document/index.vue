@@ -6,7 +6,7 @@
         v-for="container in conflictContainers"
         :key="container.id"
         :label="container.session.context.resource.label"
-        reload-label="载入磁盘版本"
+        reloadLabel="载入磁盘版本"
         :reloading="!!reloadingContainers[container.id]"
         @reload="reloadConflict(container)"
         @dismiss="dismissConflict(container)" />

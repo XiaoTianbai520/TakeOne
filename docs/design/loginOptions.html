@@ -157,16 +157,14 @@
   .stage { display: contents; }
   .frame { border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: #08090c; }
   .frameDesktop { grid-column: 1 / -1; margin-top: 26px; }
-  .frameMobile { grid-column: 1; }
-  .notesGrid { grid-column: 2; margin-top: 0; align-content: start; }
+  .notesGrid { grid-column: 1 / -1; margin-top: 22px; align-content: start; }
   .frameBar { height: 32px; display: flex; align-items: center; justify-content: space-between; padding: 0 12px; background: var(--chrome); border-bottom: 1px solid var(--lineSoft); font-size: 10.5px; color: var(--text3); }
   .frameBar .frameHint { color: var(--text3); opacity: 0.85; }
   .fitWrap { position: relative; width: 100%; overflow: hidden; cursor: zoom-in; }
   .fitWrap .screen { position: absolute; top: 0; left: 0; transform-origin: top left; }
-  .frameMobile .fitWrap { background: #05060a; }
 
   /* ============ 说明卡 ============ */
-  .notesGrid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-top: 0; grid-column: 2; align-content: start; }
+  .notesGrid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
   .note { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 18px; }
   .note h3 { font-size: 10.5px; letter-spacing: 0.14em; color: var(--text3); font-weight: 500; margin-bottom: 12px; display: flex; align-items: center; gap: 8px; }
   .note h3::after { content: ""; flex: 1; height: 1px; background: var(--lineSoft); }
@@ -284,7 +282,7 @@
   .bLeftMain { position: relative; z-index: 1; }
   .bEyebrow { font-size: 10.5px; letter-spacing: 0.16em; color: rgba(207, 224, 255, 0.58); }
   .bHeadline { font-size: 34px; font-weight: 600; letter-spacing: -0.6px; line-height: 1.28; color: #f2f6ff; margin: 14px 0 14px; }
-  .bDesc { font-size: 13px; line-height: 1.85; color: rgba(207, 224, 255, 0.72); max-width: 390px; }
+  .bDesc { font-size: 13px; line-height: 1.85; color: rgba(207, 224, 255, 0.72); max-width: 400px; }
   .bChips { display: flex; gap: 6px; margin-top: 24px; flex-wrap: wrap; }
   .bChip { display: flex; align-items: center; gap: 6px; font-size: 11.5px; color: rgba(232, 238, 255, 0.86); padding: 5px 10px; border: 1px solid rgba(207, 224, 255, 0.22); border-radius: 999px; background: rgba(11, 12, 15, 0.18); }
   .bChip i { width: 5px; height: 5px; border-radius: 50%; display: block; }
@@ -383,86 +381,6 @@
   .dLink .i { color: #626873; width: 13px; height: 13px; }
   .dStatusBar { height: 28px; flex: none; background: #0e0f13; border-top: 1px solid #1c1d23; display: flex; align-items: center; justify-content: space-between; padding: 0 16px; font-size: 10.5px; color: #626873; }
 
-  /* ============ 移动端 mock ============ */
-  .screenM .mStatus { height: 44px; display: flex; align-items: center; justify-content: space-between; padding: 0 22px; font-size: 11.5px; font-weight: 600; letter-spacing: 0.2px; position: relative; z-index: 4; }
-  .mSig { display: flex; align-items: flex-end; gap: 2px; }
-  .mSig i { width: 3px; background: currentColor; border-radius: 1px; display: block; opacity: 0.85; }
-  .mSig i:nth-child(1) { height: 4px; }
-  .mSig i:nth-child(2) { height: 6px; }
-  .mSig i:nth-child(3) { height: 8px; }
-  .mSig i:nth-child(4) { height: 10px; opacity: 0.4; }
-  .mBat { width: 20px; height: 10px; border: 1px solid currentColor; border-radius: 3px; padding: 1.5px; margin-left: 6px; opacity: 0.85; }
-  .mBat i { display: block; width: 76%; height: 100%; background: currentColor; border-radius: 1px; }
-  .mHome { position: absolute; bottom: 8px; left: 50%; transform: translateX(-50%); width: 122px; height: 4px; border-radius: 2px; background: rgba(255, 255, 255, 0.32); z-index: 5; }
-  .mHome.dark { background: rgba(29, 34, 43, 0.28); }
-
-  .screenMA { background-color: #0b0c0f; background-image: radial-gradient(420px 320px at 50% 24%, rgba(110, 158, 255, 0.10), rgba(110, 158, 255, 0) 72%), radial-gradient(rgba(255, 255, 255, 0.06) 1px, transparent 1px); background-size: auto, 24px 24px; color: #eceef1; }
-  .screenMA .mTop { padding: 8px 22px 0; display: flex; align-items: center; justify-content: space-between; }
-  .screenMA .mTop .mkMark { width: 28px; height: 28px; border-radius: 8px; }
-  .screenMA .mTop .mkMark svg { width: 18px; height: 18px; }
-  .screenMA .mTop .mkWord { font-size: 16px; }
-  .mV { font-size: 10.5px; color: #626873; }
-  .screenMA .mHero { padding: 46px 24px 0; }
-  .screenMA h2 { font-size: 24px; font-weight: 600; letter-spacing: -0.4px; }
-  .screenMA .mSub { font-size: 12.5px; color: #9aa0a8; margin-top: 6px; }
-  .screenMA .mForm { padding: 0 24px; margin-top: 24px; }
-  .screenMA .mkInput { height: 44px; }
-  .screenMA .mkBtn { height: 46px; }
-  .screenMA .mTerms { position: static; margin-top: 18px; font-size: 10.5px; color: #626873; text-align: center; }
-  .screenMA .mFoot { position: absolute; left: 24px; right: 24px; bottom: 28px; font-size: 10.5px; color: #626873; text-align: center; }
-
-  .screenMB { background: #0e0f13; color: #eceef1; }
-  .mBand { height: 208px; background: linear-gradient(135deg, #2b3f6e, #16213c); padding: 6px 22px 0; position: relative; overflow: hidden; }
-  .mBand::after { content: ""; position: absolute; inset: 0; background-image: linear-gradient(rgba(207, 224, 255, 0.06) 1px, transparent 1px), linear-gradient(90deg, rgba(207, 224, 255, 0.06) 1px, transparent 1px); background-size: 48px 48px; -webkit-mask-image: linear-gradient(140deg, #000, transparent 80%); mask-image: linear-gradient(140deg, #000, transparent 80%); }
-  .mBand .mkWord { color: #e8eeff; font-size: 16px; }
-  .mBand h2 { position: relative; z-index: 1; margin-top: 26px; font-size: 22px; font-weight: 600; line-height: 1.38; letter-spacing: -0.4px; color: #f2f6ff; width: 300px; }
-  .mBandChips { position: relative; z-index: 1; display: flex; gap: 5px; margin-top: 14px; }
-  .mBandChips span { font-size: 10px; color: rgba(232, 238, 255, 0.8); border: 1px solid rgba(207, 224, 255, 0.22); padding: 2px 7px; border-radius: 999px; }
-  .screenMB .mForm { padding: 22px 22px 0; }
-  .screenMB h3 { font-size: 20px; font-weight: 600; letter-spacing: -0.3px; }
-  .screenMB .mSub { font-size: 12px; color: #9aa0a8; margin-top: 4px; }
-  .screenMB .mkInput { height: 44px; }
-  .screenMB .mkBtn { height: 46px; }
-  .screenMB .mReg { text-align: center; font-size: 12.5px; color: #9aa0a8; margin-top: 16px; }
-
-  .screenMC { background: #f3f4f7; color: #1d222b; }
-  .screenMC .mTop { height: 56px; background: #fafbfc; border-bottom: 1px solid #e2e4ea; display: flex; align-items: center; justify-content: space-between; padding: 0 20px; }
-  .screenMC .mTop .mkMark { width: 26px; height: 26px; border-radius: 7px; }
-  .screenMC .mTop .mkMark svg { width: 17px; height: 17px; }
-  .screenMC .mTop .mkWord { font-size: 15.5px; color: #1d222b; }
-  .screenMC .mRegTop { font-size: 12px; color: #59616f; }
-  .screenMC .mRegTop b { font-weight: 500; color: #1d222b; border-bottom: 1px solid #1d222b; }
-  .screenMC .mBody { padding: 40px 24px 0; }
-  .screenMC .mEyebrow { font-size: 10px; letter-spacing: 0.16em; color: #8b93a1; }
-  .screenMC h2 { font-size: 30px; font-weight: 600; letter-spacing: -0.8px; line-height: 1.2; margin: 12px 0 12px; }
-  .screenMC .mSub { font-size: 12.5px; color: #59616f; line-height: 1.8; }
-  .screenMC .cForm { width: 100%; margin-top: 26px; }
-  .screenMC .cField { height: 44px; }
-  .screenMC .cBtn { height: 46px; margin-top: 0; }
-  .screenMC .mTerms { position: absolute; left: 24px; right: 24px; bottom: 30px; font-size: 10.5px; color: #8b93a1; text-align: center; }
-  .screenMC .mTerms a { color: #59616f; text-decoration: underline; }
-
-  .screenMD { background: #08090c; color: #eceef1; background-image: radial-gradient(rgba(255, 255, 255, 0.045) 1px, transparent 1px); background-size: 22px 22px; }
-  .screenMD .dMChrome { height: 48px; background: #0e0f13; border-bottom: 1px solid #23242b; display: flex; align-items: center; justify-content: space-between; padding: 0 16px; }
-  .screenMD .mkLogo { gap: 8px; }
-  .screenMD .mkMark { width: 24px; height: 24px; border-radius: 7px; }
-  .screenMD .mkMark svg { width: 16px; height: 16px; }
-  .screenMD .mkWord { font-size: 14.5px; }
-  .screenMD .dStatus { height: 22px; font-size: 10px; padding: 0 8px; }
-  .screenMD .dMBody { padding: 16px 14px 0; }
-  .screenMD .dForm { width: 100%; }
-  .screenMD .dFormHead { height: 40px; padding: 0 14px; }
-  .screenMD .dFormBody { padding: 18px 16px 20px; }
-  .screenMD .dFormBody h3 { font-size: 20px; }
-  .screenMD .dFormBody .dSub { font-size: 11.5px; margin-top: 6px; }
-  .screenMD .mkLabel { margin: 14px 0 5px; font-size: 11px; }
-  .screenMD .mkInput { height: 42px; }
-  .screenMD .mkBtn { height: 42px; }
-  .screenMD .dMInfo { margin-top: 12px; background: #101117; border: 1px solid #1c1d23; border-radius: 10px; padding: 12px 14px; }
-  .screenMD .dMInfo h4 { font-size: 10px; letter-spacing: 0.14em; color: #626873; font-weight: 500; margin-bottom: 4px; }
-  .screenMD .dKV { font-size: 10.5px; padding: 5px 0; }
-  .screenMD .dMFoot { position: absolute; left: 14px; right: 14px; bottom: 26px; display: flex; justify-content: space-between; font-size: 10px; color: #626873; }
-
   /* ============ 灯箱 ============ */
   .lbOverlay { position: fixed; inset: 0; z-index: 200; background: rgba(4, 6, 10, 0.86); backdrop-filter: blur(8px); display: flex; align-items: center; justify-content: center; padding: 48px 48px 72px; }
   .lbStage { position: relative; border: 1px solid var(--lineStrong); border-radius: 12px; overflow: hidden; box-shadow: 0 40px 120px rgba(0, 0, 0, 0.6); }
@@ -477,7 +395,6 @@
   }
   @media (max-width: 1320px) {
     .option > .wrap { grid-template-columns: minmax(0, 1fr); }
-    .frameMobile { width: 380px; justify-self: center; }
     .notesGrid { grid-column: 1; grid-template-columns: 1fr 1fr; }
   }
   @media (max-width: 900px) {
@@ -487,7 +404,6 @@
     .optHead { grid-column: 1; grid-template-columns: 34px minmax(0, 1fr); }
     .optTags { grid-column: 2; justify-content: flex-start; margin-top: 4px; }
     .notesGrid, .specList, .verdict { grid-template-columns: 1fr; }
-    .frameMobile { width: 100%; max-width: 380px; }
     .pageFoot { flex-direction: column; gap: 6px; }
   }
 </style>
@@ -518,11 +434,11 @@
       <span class="headDate">2026-12-02 · v1.0</span>
     </div>
     <h1>登录页 · 四套方案</h1>
-    <p class="lead">同一组字段（账号或邮箱、密码、记住我、忘记密码、登录、注册），四种布局骨架与气质。全部沿用 <span class="leadMono">docs/design.md</span> 的深色 token、13px 基准字号与“深色主按钮白底黑字”规则；桌面按 1280×800 出稿，移动按 390×844 适配。</p>
+    <p class="lead">同一组字段（用户名、密码、记住我、忘记密码、登录、注册），四种布局骨架与气质。全部沿用 <span class="leadMono">docs/design.md</span> 的深色 token、13px 基准字号与“深色主按钮白底黑字”规则；只做桌面 Web，统一按 1280×800 桌面浏览器视口出稿，不含任何手机端设计。</p>
     <div class="headMeta">
       <span class="metaPill"><b>4</b> 个方案</span>
-      <span class="metaPill"><b>8</b> 个视图</span>
-      <span class="metaPill">桌面 <b>1280</b> / 移动 <b>390</b></span>
+      <span class="metaPill"><b>4</b> 个视图</span>
+      <span class="metaPill">桌面 <b>1280 × 800</b></span>
       <span class="metaPill">深色默认 · 浅色一套</span>
       <span class="metaPill">静态评审稿 · 不含登录逻辑</span>
     </div>
@@ -588,7 +504,7 @@
           <div>私有化部署、环境确认</div>
         </div>
       </div>
-      <p class="secNote" style="margin-top:14px">点击任意画布可放大到 1:1 查看细节，按 Esc 关闭。移动端视图用于核对触控高度与折行，不是独立设计。</p>
+      <p class="secNote" style="margin-top:14px">点击任意画布可放大到 1:1 查看细节，按 Esc 关闭。全部为桌面浏览器视口设计稿，不含手机端视图。</p>
     </div>
   </section>
 
@@ -657,40 +573,6 @@
           </div>
         </div>
 
-        <div class="frame frameMobile">
-          <div class="frameBar"><span>移动 · 390 × 844</span><span class="frameHint">点击放大</span></div>
-          <div class="fitWrap" data-fit>
-            <div class="screen screenM screenMA" data-w="390" data-h="844" style="width:390px;height:844px">
-              <div class="mStatus"><span>9:41</span><span style="display:flex;align-items:center"><span class="mSig"><i></i><i></i><i></i><i></i></span><span class="mBat"><i></i></span></span></div>
-              <div class="mTop">
-                <div class="mkLogo">
-                  <span class="mkMark"><svg viewBox="0 0 24 24" fill="none"><circle cx="7" cy="7" r="1.7" fill="#cfe0ff"/><circle cx="17" cy="12" r="1.7" fill="#cfe0ff"/><circle cx="7" cy="17" r="1.7" fill="#cfe0ff"/><path d="M8.6 7.8 15.4 11.2M15.4 12.8 8.6 16.2" stroke="#cfe0ff" stroke-width="1.5" stroke-linecap="round"/></svg></span>
-                  <span class="mkWord">TakeOne</span>
-                </div>
-                <span class="mV">v1.1.0</span>
-              </div>
-              <div class="mHero">
-                <h2>欢迎回来</h2>
-                <p class="mSub">登录后继续你的画布与项目。</p>
-              </div>
-              <div class="mForm">
-                <label class="mkLabel">账号或邮箱</label>
-                <div class="mkInput"><svg class="i"><use href="#iMail"/></svg><span class="mkPh">name@studio.com</span></div>
-                <label class="mkLabel">密码</label>
-                <div class="mkInput"><svg class="i"><use href="#iLock"/></svg><span class="mkPh">请输入密码</span><span class="mkEye"><svg class="i"><use href="#iEye"/></svg></span></div>
-                <div class="mkRow">
-                  <span class="mkCheck"><span class="mkBox"><svg viewBox="0 0 24 24" fill="none" stroke="#fff"><path d="M4.5 12.5 9.5 17.5 19.5 6.5"/></svg></span>记住我</span>
-                  <a class="mkLink">忘记密码？</a>
-                </div>
-                <button class="mkBtn" style="margin-top:20px">登录</button>
-                <div class="aReg">还没有账号？<a class="mkLink">注册账号</a></div>
-              </div>
-              <p class="mTerms">登录即表示同意 服务条款 与 隐私政策</p>
-              <p class="mFoot">私有部署 · 仅限授权成员</p>
-              <div class="mHome"></div>
-            </div>
-          </div>
-        </div>
       </div>
 
       <div class="notesGrid">
@@ -713,7 +595,7 @@
           <ul>
             <li>卡片品牌区 44px 图形 + 19/600 字标；标题 24/600、字距 -0.4px，与工作台弹窗标题同级。</li>
             <li>正文 12.5–13px / 1.6；辅助信息 11px；卡内边距 30px，字段间距 14px。</li>
-            <li>输入高 40px、圆角 8px；按钮高 40px、圆角 10px；移动端输入抬到 44px。</li>
+            <li>输入高 40px、圆角 8px；按钮高 40px、圆角 10px。</li>
           </ul>
         </div>
         <div class="note">
@@ -728,7 +610,7 @@
           <h3>适用与取舍</h3>
           <ul>
             <li>适合内网部署、每天高频登录、追求最快落地的场景。</li>
-            <li>优点：组件最少、状态最少、移动端几乎零改动；缺点：品牌记忆点弱，无法承载对外介绍。</li>
+            <li>优点：组件最少、状态最少；缺点：品牌记忆点弱，无法承载对外介绍。</li>
             <li>建议作为保底方案，或作为深色主题的默认登录态。</li>
           </ul>
         </div>
@@ -810,37 +692,6 @@
           </div>
         </div>
 
-        <div class="frame frameMobile">
-          <div class="frameBar"><span>移动 · 390 × 844</span><span class="frameHint">点击放大</span></div>
-          <div class="fitWrap" data-fit>
-            <div class="screen screenM screenMB" data-w="390" data-h="844" style="width:390px;height:844px">
-              <div class="mStatus"><span>9:41</span><span style="display:flex;align-items:center"><span class="mSig"><i></i><i></i><i></i><i></i></span><span class="mBat"><i></i></span></span></div>
-              <div class="mBand">
-                <div class="mkLogo">
-                  <span class="mkMark"><svg viewBox="0 0 24 24" fill="none"><circle cx="7" cy="7" r="1.7" fill="#cfe0ff"/><circle cx="17" cy="12" r="1.7" fill="#cfe0ff"/><circle cx="7" cy="17" r="1.7" fill="#cfe0ff"/><path d="M8.6 7.8 15.4 11.2M15.4 12.8 8.6 16.2" stroke="#cfe0ff" stroke-width="1.5" stroke-linecap="round"/></svg></span>
-                  <span class="mkWord">TakeOne</span>
-                </div>
-                <h2>把一句话，<br>变成一整部短剧。</h2>
-                <div class="mBandChips"><span>文本</span><span>图像</span><span>视频</span><span>音频</span></div>
-              </div>
-              <div class="mForm">
-                <h3>登录工作台</h3>
-                <p class="mSub">使用工作室分配的账号继续。</p>
-                <label class="mkLabel">账号或邮箱</label>
-                <div class="mkInput"><svg class="i"><use href="#iMail"/></svg><span class="mkPh">name@studio.com</span></div>
-                <label class="mkLabel">密码</label>
-                <div class="mkInput"><svg class="i"><use href="#iLock"/></svg><span class="mkPh">请输入密码</span><span class="mkEye"><svg class="i"><use href="#iEye"/></svg></span></div>
-                <div class="mkRow">
-                  <span class="mkCheck"><span class="mkBox"><svg viewBox="0 0 24 24" fill="none" stroke="#fff"><path d="M4.5 12.5 9.5 17.5 19.5 6.5"/></svg></span>记住我</span>
-                  <a class="mkLink">忘记密码？</a>
-                </div>
-                <button class="mkBtn" style="margin-top:18px">登录</button>
-                <div class="mReg">还没有账号？<a class="mkLink">创建账号</a></div>
-              </div>
-              <div class="mHome"></div>
-            </div>
-          </div>
-        </div>
       </div>
 
       <div class="notesGrid">
@@ -860,7 +711,7 @@
         <div class="note">
           <h3>排版</h3>
           <ul>
-            <li>主张 34/600 / 1.28 / 字距 -0.6px，控制在两行；说明 13px / 1.85，宽度 390px。</li>
+            <li>主张 34/600 / 1.28 / 字距 -0.6px，控制在两行；说明 13px / 1.85，最大宽度 400px。</li>
             <li>右栏表单 340px，标题 24/600 与左侧主张拉开层级；标签在上、输入 40px。</li>
             <li>左右各 56px 内边距，中缝 1px 分隔线；表单不套卡片，避免“分屏里再放一张卡”。</li>
           </ul>
@@ -870,14 +721,14 @@
           <ul>
             <li>50 / 50 分屏，视线从“是什么”自然落到“怎么进”，阅读顺序单向不回头。</li>
             <li>密度 3/5：一句主张 + 一段说明 + 4 个能力标签 + 版本信息。</li>
-            <li>移动端品牌区压到 208px，只留字标、两行主张与标签，表单紧随其后。</li>
+            <li>右栏底部保留一行辅助说明（部署文档 / 联系管理员），右栏不再放版本页脚。</li>
           </ul>
         </div>
         <div class="note">
           <h3>适用与取舍</h3>
           <ul>
             <li>适合对外演示、工作室邀约、需要解释产品定位的入口。</li>
-            <li>优点：品牌与能力传达最完整，不需要任何截图素材；缺点：主张文案要长期维护，窄屏品牌带高度需要控制。</li>
+            <li>优点：品牌与能力传达最完整，不需要任何截图素材；缺点：主张文案要长期维护。</li>
             <li>推荐作为主方案：与“私有部署工作室”的定位最匹配。</li>
           </ul>
         </div>
@@ -957,43 +808,6 @@
           </div>
         </div>
 
-        <div class="frame frameMobile">
-          <div class="frameBar"><span>移动 · 390 × 844</span><span class="frameHint">点击放大</span></div>
-          <div class="fitWrap" data-fit>
-            <div class="screen screenM screenMC" data-w="390" data-h="844" style="width:390px;height:844px">
-              <div class="mStatus" style="color:#1d222b"><span>9:41</span><span style="display:flex;align-items:center"><span class="mSig"><i></i><i></i><i></i><i></i></span><span class="mBat"><i></i></span></span></div>
-              <div class="mTop">
-                <div class="mkLogo">
-                  <span class="mkMark"><svg viewBox="0 0 24 24" fill="none"><circle cx="7" cy="7" r="1.7" fill="#cfe0ff"/><circle cx="17" cy="12" r="1.7" fill="#cfe0ff"/><circle cx="7" cy="17" r="1.7" fill="#cfe0ff"/><path d="M8.6 7.8 15.4 11.2M15.4 12.8 8.6 16.2" stroke="#cfe0ff" stroke-width="1.5" stroke-linecap="round"/></svg></span>
-                  <span class="mkWord">TakeOne</span>
-                </div>
-                <div class="mRegTop">还没有账号？<b>注册</b></div>
-              </div>
-              <div class="mBody">
-                <p class="mEyebrow">SIGN IN · TAKEONE</p>
-                <h2>回到你的画布。</h2>
-                <p class="mSub">项目、素材与 Agent 会话都留在原处。</p>
-                <div class="cForm">
-                  <label class="cLabel">账号或邮箱</label>
-                  <div class="cField"><span>name@studio.com</span></div>
-                  <div class="cLabelRow" style="margin-top:18px">
-                    <label class="cLabel" style="margin-bottom:8px">密码</label>
-                    <a class="cForgot">忘记密码？</a>
-                  </div>
-                  <div class="cField"><span>••••••••••</span><span style="margin-left:auto;display:flex"><svg class="i sm"><use href="#iEye"/></svg></span></div>
-                  <div class="cRow" style="margin:18px 0 22px">
-                    <span class="cCheck"><span class="cBox"><svg viewBox="0 0 24 24"><path d="M4.5 12.5 9.5 17.5 19.5 6.5"/></svg></span>记住我</span>
-                    <span style="font-size:10.5px;color:#8b93a1">仅限此设备</span>
-                  </div>
-                  <div class="cBtn"><span>登录</span><svg class="i"><use href="#iArrow"/></svg></div>
-                  <p class="cTerms">登录即表示同意 <a>服务条款</a> 与 <a>隐私政策</a></p>
-                </div>
-              </div>
-              <p class="mTerms">© 2026 TakeOne</p>
-              <div class="mHome dark"></div>
-            </div>
-          </div>
-        </div>
       </div>
 
       <div class="notesGrid">
@@ -1024,7 +838,7 @@
           <ul>
             <li>顶栏 + 单列左对齐；注册入口上移顶栏，表单区只保留登录任务。</li>
             <li>密度 2/5：靠字号级差与留白建立层次，而不是边框和分割线。</li>
-            <li>移动端标题降到 30px，顶栏保留注册入口，下划线输入抬到 44px。</li>
+            <li>顶栏常驻注册入口，表单区只保留登录任务，不做第二套布局。</li>
           </ul>
         </div>
         <div class="note">
@@ -1146,48 +960,6 @@
           </div>
         </div>
 
-        <div class="frame frameMobile">
-          <div class="frameBar"><span>移动 · 390 × 844</span><span class="frameHint">点击放大</span></div>
-          <div class="fitWrap" data-fit>
-            <div class="screen screenM screenMD" data-w="390" data-h="844" style="width:390px;height:844px">
-              <div class="mStatus"><span>9:41</span><span style="display:flex;align-items:center"><span class="mSig"><i></i><i></i><i></i><i></i></span><span class="mBat"><i></i></span></span></div>
-              <div class="dMChrome">
-                <div class="mkLogo">
-                  <span class="mkMark"><svg viewBox="0 0 24 24" fill="none"><circle cx="7" cy="7" r="1.7" fill="#cfe0ff"/><circle cx="17" cy="12" r="1.7" fill="#cfe0ff"/><circle cx="7" cy="17" r="1.7" fill="#cfe0ff"/><path d="M8.6 7.8 15.4 11.2M15.4 12.8 8.6 16.2" stroke="#cfe0ff" stroke-width="1.5" stroke-linecap="round"/></svg></span>
-                  <span class="mkWord">TakeOne</span>
-                </div>
-                <span class="dStatus"><i></i>内网</span>
-              </div>
-              <div class="dMBody">
-                <div class="dForm">
-                  <div class="dFormHead"><span>账号登录</span><span class="dFormHint">仅限授权成员</span></div>
-                  <div class="dFormBody">
-                    <h3>登录你的工作台</h3>
-                    <p class="dSub">使用工作室账号登录。</p>
-                    <label class="mkLabel">账号或邮箱</label>
-                    <div class="mkInput"><svg class="i"><use href="#iMail"/></svg><span class="mkPh">name@studio.com</span></div>
-                    <label class="mkLabel">密码</label>
-                    <div class="mkInput"><svg class="i"><use href="#iLock"/></svg><span class="mkPh">请输入密码</span><span class="mkEye"><svg class="i"><use href="#iEye"/></svg></span></div>
-                    <div class="mkRow" style="margin-top:12px">
-                      <span class="mkCheck"><span class="mkBox"><svg viewBox="0 0 24 24" fill="none" stroke="#fff"><path d="M4.5 12.5 9.5 17.5 19.5 6.5"/></svg></span>记住我</span>
-                      <a class="mkLink">忘记密码？</a>
-                    </div>
-                    <button class="mkBtn" style="margin-top:14px">登录</button>
-                    <div class="dReg" style="font-size:11.5px;margin-top:12px">还没有账号？<a class="mkLink">创建账号</a></div>
-                  </div>
-                </div>
-                <div class="dMInfo">
-                  <h4>环境与安全</h4>
-                  <div class="dKV"><span>部署</span><b>私有化 · 内网</b></div>
-                  <div class="dKV"><span>Agent 运行时</span><b class="ok"><i></i>正常</b></div>
-                  <div class="dKV"><span>上次登录</span><b>12-01 21:40</b></div>
-                </div>
-              </div>
-              <div class="dMFoot"><span>仅限授权成员访问</span><span>v1.1.0</span></div>
-              <div class="mHome"></div>
-            </div>
-          </div>
-        </div>
       </div>
 
       <div class="notesGrid">
@@ -1218,7 +990,7 @@
           <ul>
             <li>窗口化三段：顶栏 + 左 rail + 主区（表单 / 环境安全栏）+ 底部状态条。</li>
             <li>密度 5/5：环境、版本、运行状态、上次登录、支持入口全部前置。</li>
-            <li>移动端隐藏 rail 与状态条，右栏折叠为表单下方一张三行信息卡。</li>
+            <li>窗口化骨架只在桌面浏览器视口成立，窄窗口按通用降级收起信息栏。</li>
           </ul>
         </div>
         <div class="note">
@@ -1256,11 +1028,11 @@
       </div>
 
       <dl class="specList">
-        <div class="spec"><dt>断点</dt><dd>≥1080 用桌面结构；768–1079 收为单列，品牌区变顶部横条；&lt;768 表单全宽，输入高 44px，按钮 46px。</dd></div>
-        <div class="spec"><dt>字段顺序</dt><dd>账号或邮箱 → 密码 → 记住我 / 忘记密码 → 登录 → 注册入口。四个方案顺序一致，只改布局。</dd></div>
+        <div class="spec"><dt>视口</dt><dd>只做桌面 Web：以 1280–1920px 为主设计区间，统一按 1280×800 出稿与验收；不制作手机端设计稿，不编写 &lt;768px 手机布局与触控尺寸覆写。</dd></div>
+        <div class="spec"><dt>字段顺序</dt><dd>用户名 → 密码 → 记住我 / 忘记密码 → 登录 → 注册入口。四个方案顺序一致，只改布局；落地时按 v1.1 契约将“账号或邮箱”收敛为“用户名”。</dd></div>
         <div class="spec"><dt>状态</dt><dd>默认 / hover / focus（1px 主色 + 3px <code>accentSoft</code> 外环）/ error（<code>#E5636B</code> 边框 + 12px 文案）/ loading（按钮定宽 + 16px spinner）/ disabled（40% 透明）。</dd></div>
         <div class="spec"><dt>键盘</dt><dd>Enter 提交；Tab 顺序 账号 → 密码 → 显隐 → 记住我 → 忘记密码 → 登录 → 注册；报错后聚焦第一个非法字段。</dd></div>
-        <div class="spec"><dt>文案</dt><dd>错误统一为“账号或密码不正确”，不暴露账号是否存在；忘记密码页说明重置链接有效期。</dd></div>
+        <div class="spec"><dt>文案</dt><dd>错误统一为“用户名或密码不正确”，不暴露账号是否存在；忘记密码展示轻量提示“请联系系统管理员在后台重置密码”。</dd></div>
         <div class="spec"><dt>安全</dt><dd>密码默认遮蔽，显隐按钮带 <code>aria-pressed</code>；“记住我”只延长会话，不在本地保存密码。</dd></div>
         <div class="spec"><dt>动效</dt><dd>120–180ms，只动 color / border / opacity / transform；<code>prefers-reduced-motion</code> 下关闭柔光与位移。</dd></div>
         <div class="spec"><dt>范围</dt><dd>不引入第三方登录、SSO 与语言切换；字段与校验以现有契约为准，本页仅为视觉评审稿。</dd></div>
@@ -1272,7 +1044,7 @@
 <footer class="pageFoot">
   <div class="wrap" style="display:flex;justify-content:space-between;gap:20px;width:100%">
     <span>TakeOne · 登录页方案评审 · 2026-12-02</span>
-    <span>基准：docs/design.md v1.0 · 1280×800 / 390×844 · 静态稿</span>
+    <span>基准：docs/design.md v1.0 · 桌面 Web 1280×800 · 静态稿</span>
   </div>
 </footer>
 

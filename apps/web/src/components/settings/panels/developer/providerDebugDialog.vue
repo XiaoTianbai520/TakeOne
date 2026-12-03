@@ -497,10 +497,6 @@ onBeforeUnmount(reset);
     }
   }
 
-  @media (max-width: 760px) {
-    .sourceBar { flex-wrap: wrap; }
-    .debugBody { grid-template-columns: minmax(0, 1fr); grid-template-rows: 1fr 1fr; gap: 16px; }
-  }
 }
 .debugFooter {
   display: flex;

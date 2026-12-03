@@ -326,11 +326,5 @@ onMounted(() => { void loadSettings(); void loadUsers(1); });
   .rowActions { display: flex; justify-content: flex-end; gap: 2px; }
   .pager { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 12px; }
   .resetTip { margin-bottom: 12px; }
-
-  @media (max-width: 700px) {
-    .filters { flex-direction: column; }
-    .filterSelect { width: 100%; }
-    .pager { flex-direction: column; align-items: flex-start; }
-  }
 }
 </style>

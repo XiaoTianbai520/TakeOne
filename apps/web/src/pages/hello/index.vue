@@ -118,10 +118,5 @@ async function logout() {
     .setupTip { margin-bottom: 16px; }
     .setupActions { display: flex; gap: 12px; margin-top: 16px; }
   }
-
-  @media (max-width: 640px) {
-    padding: 28px 16px;
-    .setupPanel .setupHeader { flex-wrap: wrap; }
-  }
 }
 </style>

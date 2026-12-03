@@ -362,12 +362,6 @@ async function addProvider() {
     width: 100%;
     margin: 16px 0;
   }
-
-  @media (max-width: 560px) {
-    .formGrid {
-      grid-template-columns: 1fr;
-    }
-  }
 }
 .modelResults {
   height: min(420px, 55dvh);
