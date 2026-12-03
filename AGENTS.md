@@ -11,7 +11,7 @@
    - `packages/assets/logo.ico` 与 `packages/assets/logo.iconset/*`：安装包/桌面多尺寸位图；
    - `apps/web/public/favicon.svg`、`apps/web/public/favicon.ico`：浏览器页签图标，由主标导出。
    - 深色 Logo 靠底板区分，**不再使用** `filter: invert(1)` 反色，避免破坏品牌色。
-3. **文档命名**：当前活跃 PRD 为 `docs/takeOnePrd.md`，`docs/newToonflowPrd.md` 保留为历史快照。正文中的产品名一律为 `TakeOne`；`docs/design.md` 标题为「TakeOne 设计规范」；新增文档禁止再以 `Toonflow` 命名。
+3. **文档命名**：当前活跃 PRD 为 `docs/takeOnePrd.md`（`v1.1.0`）；原 `docs/newToonflowPrd.md` 已归档至 `docs/archive/takeOnePrdV1.0.md`（`TakeOne v1.0` 历史基线，不再作为开发依据）。正文中的产品名一律为 `TakeOne`；`docs/design.md` 标题为「TakeOne 设计规范」；新增文档禁止再以 `Toonflow` 命名。
 4. **以下标识符属于代码与基础设施命名，不是品牌，禁止因改品牌而重命名**：`@toonflow/*` workspace 包作用域、`toonflowCanvas` 画布 JSON 字段、`TOONFLOW_INTERNAL_TOKEN` 与内部请求头 `X-Toonflow-Internal-Token`、`TOONFLOW_DATA_DIR`、数据库名 `toonflow`、Java 包名 `com.toonflow.server`、仓库目录 `Toonflow-app`、`package.json` 的 `name` 字段。品牌与标识符的边界以本条为准。
 5. **交付前自检**：新增或改动任何页面/组件/文档后，对改动路径执行 `grep -rni "toonflow" <改动路径>`；除第 4 条列出的标识符外不得命中，命中即视为品牌回退，必须修正后才能交付。
 

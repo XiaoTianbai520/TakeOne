@@ -1,13 +1,13 @@
 # TakeOne 产品需求文档（PRD）与工程交付标准（v1.1 用户系统与多用户项目协作版）
 
-> **文档版本**：`v1.1.0`（基于已完工归档的 [`takeOnePrdV1.0.md`](file:///c:/Users/c1338/Desktop/MyWorkplace/toonflow/Toonflow-app/docs/archive/takeOnePrdV1.0.md) 演进）
+> **文档版本**：`v1.1.0`（基于已完工归档的 [`takeOnePrdV1.0.md`](archive/takeOnePrdV1.0.md) 演进）
 > **最后更新**：`2026-12-03`
 > **状态**：正式生效（Active Baseline — 指导 v1.1 研发、契约修订与验收）
 > **品牌基准**：产品品牌名唯一为 **TakeOne**（Logo 资产见 `packages/assets/logo.svg` 与 `packages/assets/logoBadge.svg`）。正文所有产品名、页面文案、Agent 名称一律为 `TakeOne`；历史代码与基础设施标识符（`@toonflow/*`、`TOONFLOW_INTERNAL_TOKEN`、`X-Toonflow-Internal-Token`、`TOONFLOW_DATA_DIR`、`toonflowCanvas`、数据库 `toonflow`、Java 包 `com.toonflow.server`）按 [`AGENTS.md`](../AGENTS.md) 约定保持不变，**v1.1 新增标识符一律不再使用旧品牌词根**。
 > **配套基准文档**：
-> - 历史 v1.0 基线归档：[`docs/archive/takeOnePrdV1.0.md`](file:///c:/Users/c1338/Desktop/MyWorkplace/toonflow/Toonflow-app/docs/archive/takeOnePrdV1.0.md)
+> - 历史 v1.0 基线归档：[`docs/archive/takeOnePrdV1.0.md`](archive/takeOnePrdV1.0.md)
 > - 接口契约规范：[`docs/apiContract.md`](apiContract.md)（`v1.2.0`，已同步纳入 `DEC-11` 全量 87 个接口契约）
-> - 视觉设计规范与登录设计稿：[`docs/design.md`](file:///c:/Users/c1338/Desktop/MyWorkplace/toonflow/Toonflow-app/docs/design.md)、[`docs/design/loginOptions.html`](design/loginOptions.html)（方案 B「双栏叙事」桌面 Web 1280×800 定稿）
+> - 视觉设计规范与登录设计稿：[`docs/design.md`](design.md)、[`docs/design/loginOptions.html`](design/loginOptions.html)（方案 B「双栏叙事」桌面 Web 1280×800 定稿）
 
 | 版本号 | 日期 | 变更摘要 |
 | :--- | :--- | :--- |
@@ -16,7 +16,7 @@
 
 > [!IMPORTANT]
 > **工程基准继承与演进声明**
-> 1. **基线继承**：`TakeOne v1.0`（见 [`takeOnePrdV1.0.md`](file:///c:/Users/c1338/Desktop/MyWorkplace/toonflow/Toonflow-app/docs/archive/takeOnePrdV1.0.md)）中已建成的核心创作能力——无限画布 7 大内聚节点、文档工作台 5 大扩展、AI Agent 11 大内聚工具、`.ts` 媒体供应商 `node:vm` 沙箱、FFmpeg 成片合成、三类流式协议透传及 SHA-256 `revision` 乐观锁——在 `v1.1` 中**完整保留且不退化**。
+> 1. **基线继承**：`TakeOne v1.0`（见 [`takeOnePrdV1.0.md`](archive/takeOnePrdV1.0.md)）中已建成的核心创作能力——无限画布 7 大内聚节点、文档工作台 5 大扩展、AI Agent 11 大内聚工具、`.ts` 媒体供应商 `node:vm` 沙箱、FFmpeg 成片合成、三类流式协议透传及 SHA-256 `revision` 乐观锁——在 `v1.1` 中**完整保留且不退化**。
 > 2. **v1.1 核心演进**：解除 v1.0 阶段「4.2 延期项第 4 条（多用户账号登录与 RBAC 权限隔离）」的冻结，将系统从「单实例全员匿名共用」升级为**「多用户独立算力空间 + 项目级多成员角色协作」**架构。
 
 ---

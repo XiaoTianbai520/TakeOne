@@ -68,7 +68,7 @@ curl -s "http://127.0.0.1:3000/api/agent/list?directory=<TOONFLOW_DATA_DIR>%2Fwo
 
 ### 4.1 契约与需求基准
 
-- `docs/newToonflowPrd.md:99`（F1 引导与项目台）：同时提供「应用内的**服务端**目录浏览 `GET /api/workspaces/list`」与「**宿主原生**目录选择框 `POST /api/workspaces/selectDirectory`」。
+- `docs/archive/takeOnePrdV1.0.md` §3.4（F1 引导与项目台，原 `docs/newToonflowPrd.md:99`，已归档）：同时提供「应用内的**服务端**目录浏览 `GET /api/workspaces/list`」与「**宿主原生**目录选择框 `POST /api/workspaces/selectDirectory`」。
 - `docs/taskPlan.md:277`：`GET /api/workspaces/list` 只列 `data/workspaces` 下指定相对路径的子目录。
 - `docs/taskPlan.md:278`：`POST /api/workspaces/selectDirectory` 在无头/容器环境返回 `{ native: false, directory: null }`。
 - `docs/apiContract.md:48`：`403` 语义为「路径越界（逃逸工作区或受保护目录）、非本机请求访问本机专属管理接口、系统权限不足、禁止删除工作区根目录」。
@@ -162,7 +162,7 @@ export async function resolveWorkspace(_req: Request, path: string) {
 
 6. `workspace_project.directory` 由绝对路径改为相对 `workspaces` 的路径（如 `toonflow`），由 server 拼根：
    - 迁机、换域名、多实例部署不再失效；
-   - 需要 Flyway 迁移 + `docs/apiContract.md` + `docs/newToonflowPrd.md` 同步修订，属正式基准变更。
+   - 需要 Flyway 迁移 + `docs/apiContract.md` + `docs/takeOnePrd.md`（时为 `docs/newToonflowPrd.md`，现已归档至 `docs/archive/takeOnePrdV1.0.md`）同步修订，属正式基准变更。
 7. 项目列表从 localStorage 迁到服务端权威（`workspace_project` 表已存在，`check` 已在写它，但没有任何「列出项目」的接口返回它），前端只做缓存。
 
 ## 8. 验收清单
