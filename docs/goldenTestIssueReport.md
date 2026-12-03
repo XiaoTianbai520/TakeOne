@@ -131,7 +131,7 @@
 
 ### 2.3 修复目标与架构建议
 
-建议按以下方向进行系统改造（注意涉及 `docs/apiContract.md` 与 `docs/newToonflowPrd.md` 边界变动的部分需同步评估更新基准文档）：
+建议按以下方向进行系统改造（注意涉及 `docs/apiContract.md` 与产品需求基准 `docs/takeOnePrd.md`（时为 `docs/newToonflowPrd.md`，现已归档至 `docs/archive/takeOnePrdV1.0.md`）边界变动的部分需同步评估更新基准文档）：
 
 1. **引入“低开销阻塞等待 / 后台作业唤醒”机制（彻底替代 LLM 高频轮询）**：
    - **短期/轻量方案**：在 `apps/agentRuntime` 提供专用等待工具（例如 `waitForGeneration` 或 `awaitCanvasGeneration`，内部通过服务端定时检查或订阅完成信号阻塞等待，支持按 10s~30s 间隔静默等待、单次等待可配置长达数小时、中途不消耗 LLM 回合；前端或后端状态变化后立即唤醒返回最新 `status` 和 `outputs`）。同时更新 `workflow`、`canvasExecution` 与 `defaultSystemPrompt` 指导 Agent 在明确长等待任务时使用该等待机制，而不是“调用 15 次就放弃”或“立刻停轮等人唤醒”。

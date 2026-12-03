@@ -1,12 +1,10 @@
-# 新版 TakeOne 产品需求文档（PRD）与工程交付标准
+# TakeOne v1.0 产品需求文档（PRD）与工程交付标准（已归档）
 
-> 历史快照。当前产品与接口基准请查阅 [TakeOne PRD](takeOnePrd.md) 与 [接口契约](apiContract.md)。
-
-> **文档版本**：`v1.1.0`（`v1.0.0-baseline` + `DEC-10` 工作区服务端托管）
-> **最后更新**：`2026-12-01`
-> **状态**：已封板（Baseline Frozen，增量变更 `DEC-10` 已登记）
-> **品牌基准**：产品品牌名为 **TakeOne**（2026-11 已正式更名，Logo 见 `packages/assets/logo.svg` 与 `packages/assets/logoBadge.svg`）。本文档文件名中的 `newToonflow` 属历史命名，正文所有产品名、页面文案、Agent 名称一律为 `TakeOne`；代码与基础设施标识符（`@toonflow/*`、`TOONFLOW_INTERNAL_TOKEN`、`X-Toonflow-Internal-Token`、`toonflowCanvas`、数据库 `toonflow`、Java 包 `com.toonflow.server`）不随品牌更名而改动。
-> **配套基准文档**：[`apiContract.md`](file:///C:/Users/c1338/.gemini/antigravity/brain/c2ec26a6-8aaa-4a4e-b09d-c3dbec88d75c/apiContract.md)（`v1.1.0`）
+> **归档版本**：`TakeOne v1.0`（对应工程基准 `v1.1.0` = `v1.0.0-baseline` + `DEC-10` 工作区服务端托管）
+> **最后更新 / 归档日期**：`2026-12-02`
+> **状态**：已完成并归档（Completed & Archived — 本 PRD 定义的阶段一 M1 ~ 阶段四 M4 全部核心任务已交付闭环）
+> **品牌基准**：产品品牌名为 **TakeOne**（2026-11 已正式更名，Logo 见 `packages/assets/logo.svg` 与 `packages/assets/logoBadge.svg`）。正文所有产品名、页面文案、Agent 名称一律为 `TakeOne`；代码与基础设施标识符（`@toonflow/*`、`TOONFLOW_INTERNAL_TOKEN`、`X-Toonflow-Internal-Token`、`toonflowCanvas`、数据库 `toonflow`、Java 包 `com.toonflow.server`）不随品牌更名而改动。
+> **配套基准文档**：[`apiContract.md`](../apiContract.md)（`v1.1.0`）
 
 | 版本号 | 日期 | 变更摘要 |
 | :--- | :--- | :--- |
@@ -15,10 +13,11 @@
 | `v0.3.0` | `2026-10-28` | 落实 `DEC-01 ~ DEC-06`（清理 `/api/singleAgent/*`、保留第三方供应商余额接口、剥离废弃设置字段、收敛 `export` 仅支持 `skill`、锁定双后端配置同步与 `TOONFLOW_INTERNAL_TOKEN` 鉴权、移除 `reveal` 接口，接口总数锁定为 65 个） |
 | `v1.0.0-baseline` | `2026-10-28` | 完成最后一轮封板：落实 `DEC-07 ~ DEC-09`（`sys_personalization` 独立权威表、配置同步重试/启动对账/持续恢复/可观测性要求、`balanceEvents` 临时 `accountId` 404 有限次重刷重连机制），并基于现有源码完成全部 65 个接口 Schema 与流式协议核对 |
 | `v1.1.0` | `2026-12-01` | 落实 `DEC-10`：工作区唯一形态为服务端托管（`data/workspaces`），项目由服务端创建、列表来自 `GET /api/workspaces/projects`；新增 `POST /api/workspaces/projects` 与 `PATCH/DELETE /api/workspaces/projects/{id}`，接口总数 65 → 69 |
+| `TakeOne v1.0`（归档） | `2026-12-02` | 本阶段 PRD 规划范围全部研发落地并完成验收，正式作为 `TakeOne v1.0` 版本归档至 `docs/archive/takeOnePrdV1.0.md` |
 
 > [!IMPORTANT]
-> **工程基准与文档权威性声明（v1.0.0-baseline 封板基准）**
-> 1. 本 PRD（[`newToonflowPrd.md`](file:///C:/Users/c1338/.gemini/antigravity/brain/c2ec26a6-8aaa-4a4e-b09d-c3dbec88d75c/newToonflowPrd.md)）负责定义**产品范围（6W 约束）、业务规则、领域模型与架构决策**；独立接口规范（[`apiContract.md`](file:///C:/Users/c1338/.gemini/antigravity/brain/c2ec26a6-8aaa-4a4e-b09d-c3dbec88d75c/apiContract.md)）负责定义**全量 69 个 API 的接口细节、Schema、流式协议与错误码**。两者共同构成项目正式工程基准，发生冲突时须登记并通过正式变更流程同步修订。
+> **工程基准与文档权威性声明（TakeOne v1.0 归档基准）**
+> 1. 本 PRD（[`takeOnePrdV1.0.md`](takeOnePrdV1.0.md)）负责定义 **TakeOne v1.0 产品范围（6W 约束）、业务规则、领域模型与架构决策**；独立接口规范（[`apiContract.md`](../apiContract.md)）负责定义**全量 69 个 API 的接口细节、Schema、流式协议与错误码**。两者共同构成项目 v1.0 工程基准，发生冲突时须登记并通过正式变更流程同步修订。
 > 2. 项目中任何模块的新增、保留、修改或裁剪，均必须严格对应本文档中的「为什么做（Why）→ 给谁做（Who）→ 要做什么（What）→ 什么不做（Out of scope）→ 为什么这样做（Why this solution）→ 怎么判断做成了（Success criteria）」六大约束链条，严禁无理由的功能蔓延与过度设计。
 
 ---
@@ -32,7 +31,7 @@
 2. **盲目抽卡导致算力成本失控与高返工率**：分镜师缺乏结构化的镜头提示词约束（如站位衔接、首尾帧绑定）和生成前的实时成本预估与授权门控，往往在提示词或参考图未对齐时就批量调用昂贵的视频模型，导致废片率极高。
 3. **成片交付“最后一公里”未闭环**：单镜头视频和配音生成后，仍需人工逐个下载并导入外部软件对齐拼接，无法在创作工作台内直接预览和交付完整单集样片。
 
-#### 1.2 旧版 Toonflow 2.0（现品牌 TakeOne）无法很好解决上述问题的原因
+#### 1.2 重构前旧版 2.0 架构无法很好解决上述问题的原因
 1. **交互与认知负担过重（主干被支线淹没）**：原版在画布节点上堆砌了过多低频重度工具（如 Three.js 3D 导演台、全景图 WebGL Shader 校正、3D 球体打光、3D 多角度环绕、音频非线性波形剪辑弹窗等），不仅大幅增加了编导人员的学习成本和操作路径，反而干扰了 **「小说/剧本 → 角色场景资产 → 分镜生图生视频 → 成片合成」** 这一最高频主干流。
 2. **工程与二开维护成本极高（过度插件化与多端包袱）**：
    - 原版为了服务公开插件市场，将所有内部画布节点（`.umd.js`）、文档扩展（`ext-*.umd.js`）、Agent 工具（`.tool.js`）和智能体团队（`.agent.zip`）全部拆分为独立外部编译产物并通过全局变量注入，导致调试链路极长、类型断层；
@@ -116,7 +115,7 @@ flowchart LR
 #### 4.1 明确永久排除的能力（Never in Scope）
 1. **移动端与多操作系统原生壳**：不开发 Android 内置 Bun APK（`apps/mobile`）、不开发 HarmonyOS NEXT 鸿蒙端（`compat/ohos`）、不开发 `MobileLink` 局域网/公网手机扫码互联（`/api/mobileLink/*`）。
 2. **重度桌面打包、私有更新与宿主资源管理器定位**：不开发 Electrobun 桌面壳（`apps/desktop`）、NSIS 安装器、`bspatch` 增量补丁自更新器、ThorVG C++/ObjC 原生启动动画（`packages/startup`）、`toonflow://` 协议唤醒以及独立更新服务器（`apps/updateServer`）；首发版本不保留 `POST /api/workspaces/files/reveal`，不支持通过宿主操作系统的文件管理器（Explorer / Finder）定位文件（仅保留应用内服务端目录浏览；`POST /api/workspaces/selectDirectory` 只作兼容保留，前端不使用原生分支）。
-3. **官方商业平台强耦合模块**：不集成官方 `TF-Router` 登录授权 iframe，不开发 Toonflow 自有平台的微信/支付宝在线充值弹窗、套餐购买、扣费与余额账本模块（仅保留面向第三方媒体供应商 `.ts` 脚本可选 `getBalance` 钩子的通用余额查询能力），不开发远程赞助商展示墙与匿名遥测上报。
+3. **官方商业平台强耦合模块**：不集成官方 `TF-Router` 登录授权 iframe，不开发自有平台的微信/支付宝在线充值弹窗、套餐购买、扣费与余额账本模块（仅保留面向第三方媒体供应商 `.ts` 脚本可选 `getBalance` 钩子的通用余额查询能力），不开发远程赞助商展示墙与匿名遥测上报。
 4. **多国语言包与 RTL 工程**：不支持 21 国语言翻译词典与 AST 编译抽取插件（`packages/i18n`），不做阿拉伯语/波斯语 RTL 镜像布局适配。
 5. **公开插件市场与外部动态脚本打包体系**：不建设在线插件商店（Discover Market），不将内部节点、文档编辑器、Agent 工具编译为外部 `.umd.js` 或 `.tool.js` 动态脚本；`GET /api/plugins/export` 仅允许导出 `type=skill`，不再支持导出 `node`、`tool`、`agent`、`ext`。
 6. **重度三维与跨网智能体协议**：不开发 `director3dNode`（Three.js 3D 导演台、可动人偶与骨骼动画）、不开发独立单轮子智能体接口（`/api/singleAgent/*`）、不开发 `.agent.zip` 团队包（`Teams`）、不开发 `A2A（Agent-to-Agent）` 跨网协议与 `MCP` 服务端、不集成 `puppeteer-core` 受控无头浏览器（`browser` 工具及 CDP 画面流）、不开发「AI 自动读网页写供应商助手」。
@@ -224,7 +223,7 @@ flowchart TB
 #### 7.2 仓库目录结构规范（全小驼峰命名）
 
 ```text
-toonflowApp/
+Toonflow-app/
 ├── apps/
 │   ├── web/                          # 前端应用 (Vue 3 + Vite + Pinia + Vue Flow + Dockview)
 │   │   └── src/
@@ -336,7 +335,7 @@ toonflowApp/
 
 #### 8.4 核心后端（Spring Boot 3）与 Bun Runtime API 路由切分表（全量 69 个接口）
 
-> **接口契约权威说明**：各接口的详细入参、请求体、响应结构、错误码及流式协议以 [`apiContract.md`](file:///C:/Users/c1338/.gemini/antigravity/brain/c2ec26a6-8aaa-4a4e-b09d-c3dbec88d75c/apiContract.md) 为准。关键边界规则如下：
+> **接口契约权威说明**：各接口的详细入参、请求体、响应结构、错误码及流式协议以 [`apiContract.md`](../apiContract.md) 为准。关键边界规则如下：
 > 1. `PUT /api/settings/save` 不再校验或保存 `desktopUpdateSource`、`desktopUpdateCustomUrl`、`mcp` 字段；旧客户端若传入则直接忽略且不持久化。`GET / PUT /api/settings/personalization/*` 以 `sys_personalization` 表为唯一权威源，派生同步 `data/memories/memory.md` 与 `data/AGENTS.md`。
 > 2. 工作区模块共 15 个接口：`GET /api/workspaces/projects`、`POST /api/workspaces/projects`、`PATCH /api/workspaces/projects/{id}`、`DELETE /api/workspaces/projects/{id}` 负责服务端项目目录的创建、列表、改名与删除（删除即同步删除项目目录及其中的画布素材与数据库记录）；`/api/workspaces/*` 的 `directory` 必须落在 `data/workspaces` 内（`DEC-10`）。保留 `GET /api/workspaces/list` 与 `POST /api/workspaces/selectDirectory`（后者仅为兼容，前端不再走原生分支），首发版本不提供 `POST /api/workspaces/files/reveal`。
 > 3. `GET /api/plugins/export` 路径保持不变，`type` 参数仅允许 `"skill"`。
