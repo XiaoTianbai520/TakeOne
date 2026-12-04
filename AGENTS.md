@@ -12,8 +12,27 @@
    - `apps/web/public/favicon.svg`、`apps/web/public/favicon.ico`：浏览器页签图标，由主标导出。
    - 深色 Logo 靠底板区分，**不再使用** `filter: invert(1)` 反色，避免破坏品牌色。
 3. **文档命名**：当前活跃 PRD 为 `docs/takeOnePrd.md`（`v1.1.0`）；原 `docs/newToonflowPrd.md` 已归档至 `docs/archive/takeOnePrdV1.0.md`（`TakeOne v1.0` 历史基线，不再作为开发依据）。正文中的产品名一律为 `TakeOne`；`docs/design.md` 标题为「TakeOne 设计规范」；新增文档禁止再以 `Toonflow` 命名。
-4. **以下标识符属于代码与基础设施命名，不是品牌，禁止因改品牌而重命名**：`@toonflow/*` workspace 包作用域、`toonflowCanvas` 画布 JSON 字段、`TOONFLOW_INTERNAL_TOKEN` 与内部请求头 `X-Toonflow-Internal-Token`、`TOONFLOW_DATA_DIR`、数据库名 `toonflow`、Java 包名 `com.toonflow.server`、仓库目录 `Toonflow-app`、`package.json` 的 `name` 字段。品牌与标识符的边界以本条为准。
+4. **以下标识符属于代码与基础设施命名，不是品牌，禁止因改品牌而重命名**：`@toonflow/*` workspace 包作用域、`toonflowCanvas` / `toonflowAgent` 文件标记字段、`.toonflow` 隐藏系统目录、`TOONFLOW_INTERNAL_TOKEN` 与内部请求头 `X-Toonflow-Internal-Token`、`TOONFLOW_DATA_DIR`、`TOONFLOW_AGENT_RUNTIME_PORT`、`TOONFLOW_DB_PASSWORD`、数据库名 `toonflow`、Java 包名 `com.toonflow.server`、仓库目录 `Toonflow-app`、`package.json` 的 `name` 字段。品牌与标识符的边界以本条为准。
 5. **交付前自检**：新增或改动任何页面/组件/文档后，对改动路径执行 `grep -rni "toonflow" <改动路径>`；除第 4 条列出的标识符外不得命中，命中即视为品牌回退，必须修正后才能交付。
+
+## 仓库文档索引
+
+开发前按任务职责查阅对应活跃文档；`docs/archive/` 为历史归档只读目录，不再作为开发依据：
+
+| 文档路径 | 适用角色 | 定位与维护规则 |
+| --- | --- | --- |
+| `docs/takeOnePrd.md` | 全端 | 活跃产品需求基准（`v1.1.0`），定义产品范围（6W 约束）、业务规则、领域模型与架构边界 |
+| `docs/apiContract.md` | 全端 | 活跃接口契约基准（`v1.2.0`），定义全量 87 个接口的路径、鉴权、Schema、流式协议与错误码 |
+| `docs/design.md` | 仅前端 | TakeOne 视觉、组件、动效与网格圆点光效规范；**具体页面设计稿与归档索引统一维护在 `docs/design.md` 第 9 节**，后端与运行时任务无需阅读 |
+| `docs/userManual.md` | 前端 / 产品 | 面向终端用户的操作手册（`v1.1`）；**维护触发条件见下方说明** |
+| `docs/archive/` | 仅追溯 | 历史基线归档（含 `takeOnePrdV1.0.md` 与已闭环问题排查报告），不得作为现行开发依据 |
+
+- **`docs/userManual.md` 同步更新触发条件**：仅当平台的**用户可见交互操作或使用路径发生改动**时，才需要同步更新 `docs/userManual.md`，具体包括：
+  1. 账号登录、注册、个人资料修改、退出登录或管理员后台（账号启停/重置密码/删号/注册开关）的可见入口与操作步骤变化；
+  2. 首页创建项目、导入项目、筛选/排序/视图切换、项目成员管理、权限角色变更或删除项目的操作流程变化；
+  3. 工作台（画布节点添加/连线/生成/截取帧/素材库沉淀、文档面板预览与导出、TakeOne 助手对话与授权确认卡片、成片合成）的按钮位置或交互步骤变化；
+  4. 设置弹窗内模型供应商配置、技能安装/管理、FFmpeg 安装与检测入口、主题/个性化配置或快捷键发生变化。
+  - 纯后端重构、内部接口优化、样式配色或动效微调，以及未改变用户操作路径的缺陷修复，**不需要**修改 `docs/userManual.md`。
 
 ## 架构与工程基准声明
 
@@ -23,8 +42,8 @@
    - `apps/agentRuntime`：Bun + TypeScript + Express + Pi Agent SDK 智能体与多模态媒体沙箱运行时（仅监听本机回环 `127.0.0.1:3001`，源码内聚 11 大 Agent 工具包与 `.ts` 媒体供应商 `node:vm` 沙箱，承载 24 个内部接口）。
    - **唯一开发数据库约定**：所有开发、本地启动、接口联调与端到端验证**一律只使用远程服务器 PostgreSQL（`192.168.1.102:5432`，数据库 `toonflow`）**；**严禁 AI 启动、连接或依赖任何本机数据库**（包括 `127.0.0.1:54329`、`localhost:5432`、`data/localDevelopment/postgres`、`.tmp/localDevelopment` 中的本地 Postgres 可执行文件、以及 SQLite / H2 / 内嵌库），详细连接与隔离规范见下方「Java Server 开发规范 → 4.4」。
 2. **权威基准约束**：
-   - **产品需求唯一基准**：`docs/takeOnePrd.md`（`C:\Users\c1338\Desktop\MyWorkplace\toonflow\Toonflow-app\docs\takeOnePrd.md`，`v1.1.0`）——产品范围（6W 约束）、业务规则、数据库模型与架构边界严格遵循该文档；
-   - **契约基准**：`docs/apiContract.md`（`C:\Users\c1338\Desktop\MyWorkplace\toonflow\Toonflow-app\docs\apiContract.md`，`v1.2.0`）——全量 87 个 API 的路径、HTTP 方法、服务归属、会话 Cookie 与三级 RBAC 鉴权、请求/响应 Schema、流式协议（SSE / NDJSON / 前导 `\n` 保活 Chunked JSON）、SHA-256 `revision` 乐观锁与错误码严格遵循该接口契约；
+   - **产品需求唯一基准**：`docs/takeOnePrd.md`（`v1.1.0`）——产品范围（6W 约束）、业务规则、数据库模型与架构边界严格遵循该文档；
+   - **契约基准**：`docs/apiContract.md`（`v1.2.0`）——全量 87 个 API 的路径、HTTP 方法、服务归属、会话 Cookie 与三级 RBAC 鉴权、请求/响应 Schema、流式协议（SSE / NDJSON / 前导 `\n` 保活 Chunked JSON）、SHA-256 `revision` 乐观锁与错误码严格遵循该接口契约；
    - 未经正式基准变更，不得擅自改变 API 契约、数据库表结构、业务规则、权限边界或事务行为，更不得恢复已明确排除的功能（如桌面壳 `desktop`、移动端 `mobile`/`ohos`、`mobileLink`、私有更新服务 `updateServer`、自有平台充值账本、`TF-Router`、`director3dNode`、`/api/singleAgent/*`、`/api/workspaces/files/reveal`、`MCP`、`A2A`、受控浏览器 `browser`、多国语言包 `i18n` 及外部 `.umd.js`/`.tool.js` 动态脚本体系）。
 3. **只做 Web 端，严禁触碰任何移动端（Mobile）与桌面端（Desktop）**：本项目的唯一交付形态是「**桌面浏览器访问的 Web 工作台（`apps/web`，以 1280–1920px 桌面浏览器分辨率为主设计区间）+ `apps/server` + `apps/agentRuntime`**」。不存在桌面客户端与移动端应用，也不在任何迭代范围内规划桌面客户端或移动端应用；一切页面、组件、设计稿与验收标准只面向桌面浏览器。
    - **桌面端禁令（全部保留）**：
@@ -180,15 +199,16 @@ async function renameJsonFile(path: string, target: string) {
        java/com/toonflow/server/
          config/       # WebCors, Jackson, MyBatisPlus, VirtualThreads, AgentProxyConfig
          common/       # ApiResponse ({code, data, message}), GlobalExceptionHandler, PathSandbox
-         controller/   # 按业务域分包: settings, workspace, asset, skill, model, ffmpeg, proxy
+         controller/   # 按业务域分包: auth, admin, settings, workspace, asset, skill, model, ffmpeg, proxy
          proxy/        # 高性能流式反向代理 (转发 24 个接口至 Bun agentRuntime)
-         service/      # 业务逻辑与 DataSnapshotSyncService (data/ 目录原子快照同步器)
+         service/      # 业务逻辑与 DataSnapshotSyncService (data/users/<userId>/ 原子快照同步器)
          mapper/       # MyBatis-Plus Mapper 接口
-         entity/       # PostgreSQL 6 张核心表实体类 (含 JSONB 映射)
+         entity/       # PostgreSQL 10 张核心表实体类 (含 JSONB 映射)
        resources/
          application.yml
          db/migration/
            V1__initSchema.sql
+           V2__userSystemAndProjectAcl.sql
    ```
 2. 遵循上述分层与包结构，不擅自移动类或重构模块边界：`Controller` 负责请求接入、参数校验与协议转换，`Service` 负责业务逻辑与快照同步，`Mapper` 负责数据访问，`Proxy` 负责面向 Bun `agentRuntime` 的内部鉴权与无缓冲流式透传。
 3. 新增依赖注入时，优先使用构造器注入；如果项目已有统一且明确的注入约定，则保持一致。
@@ -200,15 +220,15 @@ async function renameJsonFile(path: string, target: string) {
 
 ### 4. MyBatis-Plus、PostgreSQL 16 与双后端配置同步规范
 
-1. **唯一权威数据源与 6 张核心表**：
-   - PostgreSQL 16 是配置、个性化文档、供应商及技能元数据的**唯一权威数据源**，Spring Boot 3 是**唯一写入口**；
-   - 数据库结构由 Flyway 迁移脚本（`src/main/resources/db/migration/V1__initSchema.sql`）统一管理，包含 6 张核心表：`sys_setting`、`sys_personalization`、`ai_language_provider`、`ai_media_provider`、`skill_meta`、`workspace_project`。
+1. **唯一权威数据源与 10 张核心表**：
+   - PostgreSQL 16 是用户、会话、项目权限、配置、个性化文档、供应商及技能元数据的**唯一权威数据源**，Spring Boot 3 是**唯一写入口**；
+   - 数据库结构由 Flyway 迁移脚本（`V1__initSchema.sql` 与 `V2__userSystemAndProjectAcl.sql`）统一管理，包含 10 张核心表：`sys_user`、`sys_user_session`、`sys_system_config`、`workspace_project_member`，以及按 `user_id` 隔离/归属的 `sys_setting`、`sys_personalization`、`ai_language_provider`、`ai_media_provider`、`skill_meta`、`workspace_project`。
    - **关键业务规则**：
      - `sys_personalization` 是 `memory` 和 `agents` 文本及其 SHA-256 `revision` 的唯一权威数据源，**严禁在 `sys_setting` 中重复存储**；
      - `PUT /api/settings/save` **不再校验或保存** `desktopUpdateSource`、`desktopUpdateCustomUrl` 和 `mcp` 字段；旧客户端若传入这些字段，服务端直接忽略剥离，不得持久化或生效；
      - `data/workspaces` 一级子目录与 `workspace_project` 表共同构成项目列表权威视图：`GET /api/workspaces/projects` 在托管根路径锁保护下扫描并就地补登记未登记目录（保证返回项必含 `id`）；`GET /api/workspaces/check` 打开已有项目时仅更新 `last_opened_at`，不得覆写用户自定义的 `name`；`DELETE /api/workspaces/projects/{id}` 必须按「托管根 → 项目目录」顺序加锁，经 `PathSandbox.resolve` 校验边界与非软链后递归删除项目目录（不跟随符号链接）并清理表记录，目录已不存在时幂等清理记录。
-2. **事务后 `data/` 目录原子快照同步与恢复机制（`DataSnapshotSyncService`）**：
-   - 当数据库事务提交后，必须将 Bun `agentRuntime` 需要读取的派生文件快照——系统配置（`data/settings.json`）、媒体供应商源码（`data/providers/<fileName>`）、长期记忆与行为准则（`data/memories/memory.md`、`data/AGENTS.md`）同步到共享 `data/` 目录；
+2. **事务后按用户隔离的 `data/users/<userId>/` 原子快照同步与恢复机制（`DataSnapshotSyncService`）**：
+   - 当数据库事务提交后，必须将 Bun `agentRuntime` 需要读取的派生文件快照——系统配置（`data/users/<userId>/settings.json`）、媒体供应商源码（`data/users/<userId>/providers/<fileName>`）、长期记忆与行为准则（`data/users/<userId>/memories/memory.md`、`data/users/<userId>/AGENTS.md`）同步到共享 `data/` 目录；
    - 所有文件更新必须采用**临时文件写入 + 原子替换（Atomic Rename）**方式；
    - **同步失败严禁静默忽略**：必须实现失败自动重试、服务启动时全量对账修复（Startup Reconciliation）、后台持续恢复（Continuous Recovery）以及同步状态可观测（结构化日志与状态记录）。
 3. **MyBatis-Plus 访问规范**：
@@ -228,8 +248,8 @@ async function renameJsonFile(path: string, target: string) {
 
 ### 5. 流式网关透传与服务间内部鉴权规范
 
-1. **内部鉴权（`TOONFLOW_INTERNAL_TOKEN`）**：
-   - Spring Boot 3 转发请求至 Bun `agentRuntime`（`127.0.0.1:3001`）时，必须在请求头注入 `X-Toonflow-Internal-Token: ${TOONFLOW_INTERNAL_TOKEN}` 与 `X-Request-Id`；**严禁将该内部 Token 暴露给前端**。
+1. **内部鉴权（`TOONFLOW_INTERNAL_TOKEN`）与可信用户上下文**：
+   - Spring Boot 3 转发请求至 Bun `agentRuntime`（`127.0.0.1:3001`）时，必须在请求头注入 `X-Toonflow-Internal-Token: ${TOONFLOW_INTERNAL_TOKEN}`、`X-TakeOne-User-Id` 与 `X-Request-Id`；**严禁将内部 Token 或伪造用户头能力暴露给前端**。
 2. **三类流式协议零缓冲透传**：
    - **NDJSON 流（`application/x-ndjson; charset=utf-8`）**：适用于 `POST /api/agent`、`POST /api/providers/debug/run`（20s `\n` 保活心跳）；
    - **SSE 流（`text/event-stream; charset=utf-8`）**：适用于 `POST /api/ai/generate`、`GET /api/ai/media/balanceEvents`、`GET /api/ffmpeg/events` 以及 `POST /api/ffmpeg/execute` 的 20 个执行/查询方法（1s `: keepalive\n\n` 心跳；注意当 `operation.method` 为 `"cancel"` 或 `"prepare"` 时走 `application/json` 模式，`prepare` 缺失依赖时返回 `424 Failed Dependency` 且 `data: { code: "FFMPEG_REQUIRED" }`）；
@@ -268,7 +288,7 @@ async function renameJsonFile(path: string, target: string) {
 
 - 使用 Bun、TypeScript、ES Modules、Express 和 Pi Agent SDK，沿用现有依赖与工具，不另建服务框架。
 - `src/index.ts` 是 `agentRuntime` 的启动入口，仅监听本机回环地址 `127.0.0.1:${TOONFLOW_AGENT_RUNTIME_PORT || 3001}`（严禁绑定 `0.0.0.0` 暴露公网）。
-- `src/app.ts` 的 `createApp(...)` 负责装配内部鉴权中间件（校验 `X-Toonflow-Internal-Token`）、路由和统一错误处理，仅承载 `docs/apiContract.md` 第 3.5 节（10 个 `/api/agent/*` 接口）与第 3.6 节（14 个 `/api/ai/*`、`/api/providers/*` 接口）共 **24 个接口**。
+- `src/app.ts` 的 `createApp(...)` 负责装配内部鉴权中间件（校验 `X-Toonflow-Internal-Token` 并提取、绑定 `X-TakeOne-User-Id` 至 `AsyncLocalStorage` 请求上下文）、路由和统一错误处理，仅承载 `docs/apiContract.md` 第 3.5 节（10 个 `/api/agent/*` 接口）与第 3.6 节（14 个 `/api/ai/*`、`/api/providers/*` 接口）共 **24 个接口**。
 
 ### 目录结构与路由规则
 
@@ -285,7 +305,7 @@ apps/agentRuntime/
     agent/                   # Pi Agent 运行时、会话管理、历史图片卸载、subAgent
     tools/                   # 源码内聚的 11 大 Agent 工具包
     utils/
-      conf/index.ts          # data/settings.json 快照读取与版本检测刷新
+      conf/index.ts          # data/users/<userId>/settings.json 快照读取与按 userId 隔离的版本检测刷新
       media/                 # .ts 媒体供应商 AST 校验、VM 沙箱、生成、估价、第三方余额与调试器
       ai/                    # LLM 流式生成与视觉缓存
     lib/
@@ -301,8 +321,8 @@ apps/agentRuntime/
 - **不要手工维护 `src/router.ts` 的 imports、注册项或 hash。** 新增、移动、重命名或删除接口文件后，在 `apps/agentRuntime` 执行 `bun run routes`。
 - `apps/agentRuntime` 的 `@/` 指向 `apps/agentRuntime/src/`，通用工具统一使用 `import u from "@/utils"`。
 - 外部输入使用 `validateFields` 与 Zod 校验；JSON 响应复用 `success`、`error`，保持 `{ code, data, message }` 结构。
-- **配置快照只读与缓存版本刷新**：`apps/agentRuntime` 不直接改写权威配置；读取 Spring Boot 同步至共享 `data/` 目录下的 `settings.json`、`providers/*.ts`、`memories/memory.md`、`AGENTS.md` 时，必须基于文件 `mtime` 或 SHA-256 `revision` 检测版本并自动刷新内存缓存，严禁长期使用过期配置。
-- **第三方供应商余额与临时 `accountId`**：`POST /api/ai/media/balance` 与 `GET /api/ai/media/balanceEvents` 仅用于调用 `.ts` 供应商可选的 `getBalance` 钩子查询第三方平台余额；保留基于进程状态的临时 `accountId`，未知或重启失效的 `accountId` 订阅 `balanceEvents` 时返回 HTTP `404`，由前端重调 `balance` 换取新 `accountId` 并限制重试次数重连。
+- **配置快照只读与按用户隔离的缓存刷新**：`apps/agentRuntime` 不直接改写权威配置；通过 `AsyncLocalStorage` 绑定当前请求 `userId`，读取 Spring Boot 同步至 `data/users/<userId>/` 下的 `settings.json`、`providers/*.ts`、`memories/memory.md`、`AGENTS.md`（以及项目内 `.agent/sessions/<userId>/`）时，必须按 `Map<userId, CachedEntry>` 隔离缓存并基于文件 `mtime` 或 SHA-256 `revision` 检测版本自动刷新，严禁跨用户串用或长期使用过期配置。
+- **第三方供应商余额与临时 `accountId`**：`POST /api/ai/media/balance` 与 `GET /api/ai/media/balanceEvents` 仅用于调用 `.ts` 供应商可选的 `getBalance` 钩子查询第三方平台余额；保留基于进程状态的临时 `accountId` 且内部结构绑定 `userId`，未知、重启失效或订阅者 `userId` 与创建者不一致的 `accountId` 订阅 `balanceEvents` 时均返回 HTTP `404`，由前端重调 `balance` 换取新 `accountId` 并限制重试次数重连。
 
 ## 输出要求
 

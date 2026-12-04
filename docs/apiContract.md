@@ -4,7 +4,7 @@
 > **最后更新**：`2026-12-03`
 > **状态**：已封板（Baseline Frozen，增量变更 `DEC-12` 已登记）
 > **品牌基准**：产品品牌名为 **TakeOne**；文档标题、示例文案中的品牌一律为 `TakeOne`，`@toonflow/*`、`TOONFLOW_INTERNAL_TOKEN`、`X-Toonflow-Internal-Token` 等属历史代码标识符不随品牌更名，v1.1+ 新增内部请求头与 Cookie 统一采用新品牌命名（`takeOneSession`、`X-TakeOne-User-Id`）。
-> **配套基准文档**：[`takeOnePrd.md`](takeOnePrd.md)（`v1.1.0` 活跃基准；v1.0 归档基线见 [`takeOnePrdV1.0.md`](file:///c:/Users/c1338/Desktop/MyWorkplace/toonflow/Toonflow-app/docs/archive/takeOnePrdV1.0.md)）
+> **配套基准文档**：[`takeOnePrd.md`](takeOnePrd.md)（`v1.1.0` 活跃基准；v1.0 归档基线见 [`takeOnePrdV1.0.md`](archive/takeOnePrdV1.0.md)）
 
 | 版本号 | 日期 | 变更摘要 |
 | :--- | :--- | :--- |
@@ -29,7 +29,7 @@
 
 ### 1.1 统一响应格式（`ApiResponse<T>`）
 
-除明确标记为**二进制文件流（Binary Stream）**、**SSE 流（`text/event-stream`）**或**NDJSON 流（`application/x-ndjson`）**的接口外，所有 REST 接口（无论由 Spring Boot 3 直接处理还是由 Bun `agentRuntime` 处理后返回）均必须返回如下 JSON 信封结构（对应源码 [`responseFormat.ts`](file:///c:/Users/c1338/Desktop/MyWorkplace/toonflow/Toonflow-app/apps/agentRuntime/src/lib/responseFormat.ts)）：
+除明确标记为**二进制文件流（Binary Stream）**、**SSE 流（`text/event-stream`）**或**NDJSON 流（`application/x-ndjson`）**的接口外，所有 REST 接口（无论由 Spring Boot 3 直接处理还是由 Bun `agentRuntime` 处理后返回）均必须返回如下 JSON 信封结构（对应源码 [`responseFormat.ts`](../apps/agentRuntime/src/lib/responseFormat.ts)）：
 
 ```ts
 export interface ApiResponse<T = unknown> {
@@ -66,7 +66,7 @@ export interface ApiResponse<T = unknown> {
 本项目存在 3 种长连接/流式响应协议，已全部根据现有服务端与客户端源码核实。Spring Boot 3 反向代理转发至 Bun `agentRuntime` 时**严禁缓冲响应体（必须开启 `flushImmediately`）**：
 
 #### 1.3.1 NDJSON 流（`application/x-ndjson; charset=utf-8`）
-- **适用接口**：`POST /api/agent`（[`routes/agent/index.ts`](file:///c:/Users/c1338/Desktop/workplace/toonflow/Toonflow-app/apps/server/src/routes/agent/index.ts)）、`POST /api/providers/debug/run`（[`routes/providers/debug/run.ts`](file:///c:/Users/c1338/Desktop/workplace/toonflow/Toonflow-app/apps/server/src/routes/providers/debug/run.ts)）。
+- **适用接口**：`POST /api/agent`（[`routes/agent/index.ts`](../apps/agentRuntime/src/routes/agent/index.ts)）、`POST /api/providers/debug/run`（[`routes/providers/debug/run.ts`](../apps/agentRuntime/src/routes/providers/debug/run.ts)）。
 - **响应头**：
   - `Content-Type: application/x-ndjson; charset=utf-8`
   - `Cache-Control: no-cache, no-transform`
@@ -89,7 +89,7 @@ export interface ApiResponse<T = unknown> {
   - 建连首帧：`GET /api/ffmpeg/events` 发送注释帧 `": connected\n\n"`；`GET /api/ai/media/balanceEvents` 建连后立即针对每个订阅的 `accountId` 发送首条 `data: ${JSON.stringify(snapshot)}\n\n`；`POST /api/ai/generate` 与 `POST /api/ffmpeg/execute` 在 `res.flushHeaders()` 后随事件产生直接发送 `data:` 帧。
   - 保活注释帧：`": keepalive\n\n"`（`POST /api/ffmpeg/execute` 间隔为 **`1,000ms`**，其余 SSE 接口间隔为 **`20,000ms`**）。
   - 数据帧：`data: ${JSON.stringify(payload)}\n\n`。
-- **`POST /api/ffmpeg/execute` 的 JSON / SSE 双模式区分规则（源码依据：[`routes/ffmpeg/execute.ts`](file:///c:/Users/c1338/Desktop/workplace/toonflow/Toonflow-app/apps/server/src/routes/ffmpeg/execute.ts)、[`packages/ffmpeg/src/remote.ts`](file:///c:/Users/c1338/Desktop/workplace/toonflow/Toonflow-app/packages/ffmpeg/src/remote.ts)、[`packages/ffmpeg/src/browser.ts`](file:///c:/Users/c1338/Desktop/workplace/toonflow/Toonflow-app/packages/ffmpeg/src/browser.ts)）**：
+- **`POST /api/ffmpeg/execute` 的 JSON / SSE 双模式区分规则（源码依据：[`FfmpegExecuteController.java`](../apps/server/src/main/java/com/toonflow/server/controller/ffmpeg/FfmpegExecuteController.java)、[`packages/ffmpeg/src/remote.ts`](../packages/ffmpeg/src/remote.ts)、[`packages/ffmpeg/src/browser.ts`](../packages/ffmpeg/src/browser.ts)）**：
   - **模式判别条件**：严格由请求体中的 `req.body.operation.method` 决定：
     1. **JSON 模式（当 `operation.method === "cancel"` 或 `"prepare"` 时）**：
        - **`operation.method === "cancel"`**：根据 `cwd + "\0" + requestId` 在进程内 `runningTasks` 中查找运行中的任务并调用 `abort()`，立即返回 `200 OK`（`Content-Type: application/json; charset=utf-8`），响应体为 `{"code":200,"data":null,"message":"成功"}`。
@@ -106,7 +106,7 @@ export interface ApiResponse<T = unknown> {
        - **异常断连检测**：客户端（`browser.ts`）若在收到 `"end"` / `"result"` / `"error"` 终结帧之前检测到流关闭且非客户端主动 `abort`，判定为 `"FFmpeg 执行连接意外中断"`。
 
 #### 1.3.3 前导空白保活 Chunked JSON（`POST /api/ai/media/generate`）
-- **源码依据**：[`routes/ai/media/generate.ts`](file:///c:/Users/c1338/Desktop/workplace/toonflow/Toonflow-app/apps/server/src/routes/ai/media/generate.ts)、[`utils/media/generation.ts`](file:///c:/Users/c1338/Desktop/workplace/toonflow/Toonflow-app/apps/server/src/utils/media/generation.ts)。
+- **源码依据**：[`routes/ai/media/generate.ts`](../apps/agentRuntime/src/routes/ai/media/generate.ts)、[`media/generation.ts`](../apps/agentRuntime/src/media/generation.ts)。
 - **实际响应头**：
   - `Content-Type: application/json; charset=utf-8`
   - `Cache-Control: no-cache, no-transform`
@@ -308,7 +308,7 @@ flowchart LR
   | `settings` | `Record<string, JSONValue>` | 是 | 顶层设置对象 |
   | `settings.helloCompleted` | `boolean` | 否 | 首次置为 `true` 时须有启用且含可用模型的文本供应商。已完成或保存前已有可用模型的账号会保留完成状态，包括移除模型、遗漏字段或传入 `false` 时。 |
   | `settings.agentSystemPrompt` | `string` | 否 | 最大长度 `50000` 字符（超出返回 400 `"系统提示词不能超过 50000 字"`） |
-  > **遗留字段忽略规则（已锁定 `DEC-03`）**：服务端不再校验或保存已排除功能的 `desktopUpdateSource`、`desktopUpdateCustomUrl` 和 `mcp` 专属字段；旧客户端若仍传入这些字段，服务端直接忽略剥离，不得持久化到 PostgreSQL 或 `data/settings.json`，也不得生效。
+  > **遗留字段忽略规则（已锁定 `DEC-03`）**：服务端不再校验或保存已排除功能的 `desktopUpdateSource`、`desktopUpdateCustomUrl` 和 `mcp` 专属字段；旧客户端若仍传入这些字段，服务端直接忽略剥离，不得持久化到 PostgreSQL 或 `data/users/<userId>/settings.json`，也不得生效。
 - **响应结构（`200 OK`）**：
   ```ts
   interface SaveSettingsData {
@@ -346,12 +346,12 @@ flowchart LR
 
 #### 3.1.4 `GET /api/settings/personalization/get`
 - **服务归属**：Spring Boot 3 (`apps/server`)
-- **用途**：从唯一权威表 `sys_personalization` 读取全局个性化文档（长期记忆 `memory` 或全局行为准则 `agents`）内容及其 SHA-256 `revision`（派生文件快照分别为 `data/memories/memory.md` 与 `data/AGENTS.md`）。
+- **用途**：从唯一权威表 `sys_personalization` 读取当前用户的个性化文档（长期记忆 `memory` 或全局行为准则 `agents`）内容及其 SHA-256 `revision`（派生文件快照分别为 `data/users/<userId>/memories/memory.md` 与 `data/users/<userId>/AGENTS.md`）。
 - **Query 参数**：
   | 参数名 | 类型 | 必填 | 校验规则与说明 |
   | :--- | :--- | :--- | :--- |
-  | `document` | `"memory" \| "agents"` | 是 | `"memory"` 对应 `data/memories/memory.md`；`"agents"` 对应 `data/AGENTS.md` |
-- **响应结构（`200 OK`，对应源码 [`routes/settings/personalization/get.ts`](file:///c:/Users/c1338/Desktop/workplace/toonflow/Toonflow-app/apps/server/src/routes/settings/personalization/get.ts)）**：
+  | `document` | `"memory" \| "agents"` | 是 | `"memory"` 对应 `data/users/<userId>/memories/memory.md`；`"agents"` 对应 `data/users/<userId>/AGENTS.md` |
+- **响应结构（`200 OK`，对应源码 [`SettingsController.java`](../apps/server/src/main/java/com/toonflow/server/controller/settings/SettingsController.java)）**：
   ```json
   {
     "code": 200,
@@ -366,14 +366,14 @@ flowchart LR
 
 #### 3.1.5 `PUT /api/settings/personalization/save`
 - **服务归属**：Spring Boot 3 (`apps/server`)
-- **用途**：基于 SHA-256 乐观锁保存全局个性化文档（`memory` 或 `agents`）至唯一权威表 `sys_personalization`，并在事务提交后原子更新派生快照文件（`data/memories/memory.md` 或 `data/AGENTS.md`）。
+- **用途**：基于 SHA-256 乐观锁保存当前用户的个性化文档（`memory` 或 `agents`）至唯一权威表 `sys_personalization`，并在事务提交后原子更新派生快照文件（`data/users/<userId>/memories/memory.md` 或 `data/users/<userId>/AGENTS.md`）。
 - **请求体（`application/json`）**：
   | 字段名 | 类型 | 必填 | 校验规则与说明 |
   | :--- | :--- | :--- | :--- |
   | `document` | `"memory" \| "agents"` | 是 | 目标文档类型 |
   | `content` | `string` | 是 | 最大长度 `20000` 字符（超出返回 400 `"内容不能超过 20000 字"`；服务端自动剥离 UTF-8 BOM 并统一换行符为 `\n`） |
   | `revision` | `string` | 是 | 64 位小写十六进制 SHA-256（`/^[a-f0-9]{64}$/`） |
-- **响应结构（`200 OK`，对应源码 [`routes/settings/personalization/save.ts`](file:///c:/Users/c1338/Desktop/workplace/toonflow/Toonflow-app/apps/server/src/routes/settings/personalization/save.ts)）**：
+- **响应结构（`200 OK`，对应源码 [`SettingsController.java`](../apps/server/src/main/java/com/toonflow/server/controller/settings/SettingsController.java)）**：
   ```json
   {
     "code": 200,
@@ -454,7 +454,7 @@ flowchart LR
 
 #### 3.2.4 `GET /api/workspaces/files/list`
 - **服务归属**：Spring Boot 3 (`apps/server`)
-- **用途**：列出工作区内指定相对路径下的一层文件与子目录（自动过滤隐藏系统目录 `.toonflow`；排序规则：目录在前、文件在后，同类型按名称排序）。
+- **用途**：列出工作区内指定相对路径下的一层文件与子目录（自动过滤隐藏系统目录 `.toonflow` 以及 `.agent/sessions/` 下其他用户的会话子目录；排序规则：目录在前、文件在后，同类型按名称排序）。
 - **Query 参数**：
   | 参数名 | 类型 | 必填 | 校验规则与说明 |
   | :--- | :--- | :--- | :--- |
@@ -722,7 +722,7 @@ flowchart LR
 
 #### 3.3.1 `GET /api/assets/list`
 - **服务归属**：Spring Boot 3 (`apps/server`)
-- **用途**：递归列出全局资产库（`data/assets`）的完整目录与文件树。
+- **用途**：递归列出当前用户的个人全局资产库（`data/users/<userId>/assets`）的完整目录与文件树。
 - **请求参数**：无。
 - **响应结构（`200 OK`）**：
   ```ts
@@ -982,7 +982,7 @@ flowchart LR
 
 #### 3.4.3 `GET /api/ffmpeg/status`
 - **服务归属**：Spring Boot 3 (`apps/server`)
-- **用途**：查询本地 FFmpeg / FFprobe 二进制就绪状态、当前工作模式、支持的下载源列表、可执行文件版本路径及下载器状态快照（对应源码 [`packages/ffmpeg/src/index.ts`](file:///c:/Users/c1338/Desktop/workplace/toonflow/Toonflow-app/packages/ffmpeg/src/index.ts) 的 `getStatus()`）。
+- **用途**：查询本地 FFmpeg / FFprobe 二进制就绪状态、当前工作模式、支持的下载源列表、可执行文件版本路径及下载器状态快照（对应源码 [`packages/ffmpeg/src/index.ts`](../packages/ffmpeg/src/index.ts) 的 `getStatus()`）。
 - **请求参数**：无。
 - **响应结构（`200 OK`）**：
   ```ts
@@ -1062,7 +1062,7 @@ flowchart LR
 #### 3.4.8 `POST /api/ffmpeg/execute`
 - **服务归属**：Spring Boot 3 (`apps/server`)
 - **用途**：在指定工作区上下文中执行流式 FFmpeg 合成指令链、预检（`prepare`）或取消正在运行的合成任务（`cancel`）。
-- **请求体（`application/json`，对应源码 [`routes/ffmpeg/execute.ts`](file:///c:/Users/c1338/Desktop/workplace/toonflow/Toonflow-app/apps/server/src/routes/ffmpeg/execute.ts)）**：
+- **请求体（`application/json`，对应源码 [`FfmpegExecuteController.java`](../apps/server/src/main/java/com/toonflow/server/controller/ffmpeg/FfmpegExecuteController.java)）**：
   | 字段名 | 类型 | 必填 | 校验规则与说明 |
   | :--- | :--- | :--- | :--- |
   | `requestId` | `string (uuid)` | 是 | 任务唯一 UUID |
@@ -1103,7 +1103,7 @@ flowchart LR
 #### 3.5.1 `POST /api/agent`
 - **服务归属**：Spring Boot 3 网关流式代理 → Bun `agentRuntime`
 - **用途**：发起主 Agent 流式对话推理（支持多模态图片附件、`@` 引用画布/节点/资产、重发历史消息、动态注入当前打开画布的 `node:*` 工具集，以及流式输出思考过程、工具调用、子 Agent 状态与 `askUser` 提问）。
-- **请求体（`application/json`，对应源码 [`routes/agent/index.ts`](file:///c:/Users/c1338/Desktop/workplace/toonflow/Toonflow-app/apps/server/src/routes/agent/index.ts)）**：
+- **请求体（`application/json`，对应源码 [`routes/agent/index.ts`](../apps/agentRuntime/src/routes/agent/index.ts)）**：
   | 字段名 | 类型 | 必填 | 校验规则与说明 |
   | :--- | :--- | :--- | :--- |
   | `prompt` | `string` | 是 | 用户输入文本（当存在非空 `attachments`、非空 `mentions` 或 `resendFrom` 时允许为空字符串 `""`，否则 `trim` 后非空） |
@@ -1113,10 +1113,10 @@ flowchart LR
   | `providerId` | `string` | 是 | 语言模型供应商 ID |
   | `modelId` | `string` | 是 | 语言模型 ID |
   | `thinkingLevel` | `"off" \| "low" \| "medium" \| "high"` | 否 | 深度思考等级 |
-  | `sessionFile` | `string` | 否 | 会话 JSONL 文件名（位于工作区 `.agent/sessions/` 下），正则 `/^[\w-]+\.jsonl$/`；省略时自动创建新会话 |
+  | `sessionFile` | `string` | 否 | 会话 JSONL 文件名（位于工作区 `.agent/sessions/<userId>/` 下），正则 `/^[\w-]+\.jsonl$/`；省略时自动创建新会话 |
   | `resendFrom` | `string` | 否 | 历史消息条目 ID，长度 `1..128`；传入时将该条目及其后续记录标记删除并重新推理 |
   | `canvas` | `{ id: string, tools: CanvasNodeTool[] }` | 否 | 当前打开画布绑定的节点工具集（最多 `1000` 个工具，`name` 正则 `/^node:[a-z][a-zA-Z0-9]*$/`） |
-- **响应协议（NDJSON `application/x-ndjson; charset=utf-8`，对应源码 [`agent/runtime/types.ts`](file:///c:/Users/c1338/Desktop/workplace/toonflow/Toonflow-app/apps/server/src/agent/runtime/types.ts)）**：
+- **响应协议（NDJSON `application/x-ndjson; charset=utf-8`，对应源码 [`agent/runtime/types.ts`](../apps/agentRuntime/src/agent/runtime/types.ts)）**：
   - 每行输出一个 `AgentEvent` JSON 对象（20s `\n` 保活心跳）：
     ```ts
     type AgentEvent =
@@ -1141,7 +1141,7 @@ flowchart LR
 
 #### 3.5.2 `POST /api/agent/create`
 - **服务归属**：Spring Boot 3 → Bun `agentRuntime`
-- **用途**：在指定工作区的 `.agent/sessions/` 下创建新的空白会话 JSONL 文件，并返回该会话详情（对应源码 [`routes/agent/create.ts`](file:///c:/Users/c1338/Desktop/workplace/toonflow/Toonflow-app/apps/server/src/routes/agent/create.ts)）。
+- **用途**：在指定工作区的 `.agent/sessions/<userId>/` 下创建新的空白会话 JSONL 文件，并返回该会话详情（对应源码 [`routes/agent/create.ts`](../apps/agentRuntime/src/routes/agent/create.ts)）。
 - **请求体（`application/json`）**：
   | 字段名 | 类型 | 必填 | 校验规则与说明 |
   | :--- | :--- | :--- | :--- |
@@ -1150,7 +1150,7 @@ flowchart LR
 
 #### 3.5.3 `GET /api/agent/list`
 - **服务归属**：Spring Boot 3 → Bun `agentRuntime`
-- **用途**：列出指定工作区 `.agent/sessions/` 下的所有主 Agent 会话摘要（按修改时间降序排列，对应源码 [`routes/agent/list.ts`](file:///c:/Users/c1338/Desktop/workplace/toonflow/Toonflow-app/apps/server/src/routes/agent/list.ts)）。
+- **用途**：列出指定工作区 `.agent/sessions/<userId>/` 下的所有当前用户主 Agent 会话摘要（按修改时间降序排列，对应源码 [`routes/agent/list.ts`](../apps/agentRuntime/src/routes/agent/list.ts)）。
 - **Query 参数**：
   | 参数名 | 类型 | 必填 | 校验规则与说明 |
   | :--- | :--- | :--- | :--- |
@@ -1168,7 +1168,7 @@ flowchart LR
 
 #### 3.5.4 `GET /api/agent/get`
 - **服务归属**：Spring Boot 3 → Bun `agentRuntime`
-- **用途**：读取指定会话的完整历史消息、Token 统计、上下文窗口占用率、模型配置、子 Agent 状态及当前是否正在运行（`running`，对应源码 [`routes/agent/get.ts`](file:///c:/Users/c1338/Desktop/workplace/toonflow/Toonflow-app/apps/server/src/routes/agent/get.ts)）。
+- **用途**：读取指定会话的完整历史消息、Token 统计、上下文窗口占用率、模型配置、子 Agent 状态及当前是否正在运行（`running`，对应源码 [`routes/agent/get.ts`](../apps/agentRuntime/src/routes/agent/get.ts)）。
 - **Query 参数**：
   | 参数名 | 类型 | 必填 | 校验规则与说明 |
   | :--- | :--- | :--- | :--- |
@@ -1194,7 +1194,7 @@ flowchart LR
 
 #### 3.5.5 `PATCH /api/agent/rename`
 - **服务归属**：Spring Boot 3 → Bun `agentRuntime`
-- **用途**：重命名指定的主 Agent 会话标题（对应源码 [`routes/agent/rename.ts`](file:///c:/Users/c1338/Desktop/workplace/toonflow/Toonflow-app/apps/server/src/routes/agent/rename.ts)）。
+- **用途**：重命名指定的主 Agent 会话标题（对应源码 [`routes/agent/rename.ts`](../apps/agentRuntime/src/routes/agent/rename.ts)）。
 - **请求体（`application/json`）**：
   | 字段名 | 类型 | 必填 | 校验规则与说明 |
   | :--- | :--- | :--- | :--- |
@@ -1219,7 +1219,7 @@ flowchart LR
 
 #### 3.5.7 `POST /api/agent/answer`
 - **服务归属**：Spring Boot 3 → Bun `agentRuntime`
-- **用途**：提交用户对 `askUser` 工具提问的回答（包括算力消耗授权确认、多选题/表单回答、跳过或取消），唤醒挂起的 Agent 工具协程（对应源码 [`routes/agent/answer.ts`](file:///c:/Users/c1338/Desktop/workplace/toonflow/Toonflow-app/apps/server/src/routes/agent/answer.ts)）。
+- **用途**：提交用户对 `askUser` 工具提问的回答（包括算力消耗授权确认、多选题/表单回答、跳过或取消），唤醒挂起的 Agent 工具协程（对应源码 [`routes/agent/answer.ts`](../apps/agentRuntime/src/routes/agent/answer.ts)）。
 - **请求体（`application/json`）**：
   | 字段名 | 类型 | 必填 | 校验规则与说明 |
   | :--- | :--- | :--- | :--- |
@@ -1317,12 +1317,12 @@ flowchart LR
 - **服务归属**：Spring Boot 3 → Bun `agentRuntime`
 - **用途**：获取所有已启用媒体供应商下的可用媒体模型列表及其扁平参数约束字段（供画布图片/视频/音频生成节点渲染动态表单）。
 - **请求参数**：无。
-- **响应结构（`200 OK`）**：`data: MediaModelItem[]`（每项包含 `providerId`、`providerLabel`、`modelId`、`label`、`type: "image" | "video" | "audio"`、`supportsPrice`，以及按类型可选的扁平约束字段：`mode`、`durationResolutionMap`、`audio`（视频模型），`imageSizes`、`imageRatios`（图片模型），`voices`（音频模型）；节点表单直接消费扁平字段，不返回嵌套 `rules` 键，对应源码 [`media/generation.ts`](file:///c:/Users/c1338/Desktop/workplace/toonflow/Toonflow-app/apps/agentRuntime/src/media/generation.ts) 的 `listMediaModels`）。
+- **响应结构（`200 OK`）**：`data: MediaModelItem[]`（每项包含 `providerId`、`providerLabel`、`modelId`、`label`、`type: "image" | "video" | "audio"`、`supportsPrice`，以及按类型可选的扁平约束字段：`mode`、`durationResolutionMap`、`audio`（视频模型），`imageSizes`、`imageRatios`（图片模型），`voices`（音频模型）；节点表单直接消费扁平字段，不返回嵌套 `rules` 键，对应源码 [`media/generation.ts`](../apps/agentRuntime/src/media/generation.ts) 的 `listMediaModels`）。
 
 #### 3.6.3 `POST /api/ai/media/generate`
 - **服务归属**：Spring Boot 3 → Bun `agentRuntime`
 - **用途**：执行图片、视频或音频多模态生成，自动将生成的远程或 Base64 媒体资产下载并原子落盘至工作区指定目录（默认 `"assets/generated"`）。
-- **请求体（`application/json`，按 `mediaType` 区分的 `z.strictObject` 联合 Schema，对应源码 [`packages/tools/mediaGeneration/src/runtime.ts`](file:///c:/Users/c1338/Desktop/workplace/toonflow/Toonflow-app/packages/tools/mediaGeneration/src/runtime.ts)）**：
+- **请求体（`application/json`，按 `mediaType` 区分的 `z.strictObject` 联合 Schema，对应源码 [`tools/mediaGeneration/runtime.ts`](../apps/agentRuntime/src/tools/mediaGeneration/runtime.ts)）**：
   - **公共字段（所有 `mediaType` 均包含）**：
     | 字段名 | 类型 | 必填 | 校验规则与说明 |
     | :--- | :--- | :--- | :--- |
@@ -1415,7 +1415,7 @@ flowchart LR
 
 #### 3.6.7 `GET /api/providers/media/list`
 - **服务归属**：Spring Boot 3 协同 Bun `agentRuntime`
-- **用途**：列出全部已安装的动态媒体供应商（`.ts`）元数据列表（包含规则、模型列表、能力标记、加载错误及 SHA-256 `revision`，对应源码 [`routes/providers/media/list.ts`](file:///c:/Users/c1338/Desktop/workplace/toonflow/Toonflow-app/apps/server/src/routes/providers/media/list.ts)）。
+- **用途**：列出全部已安装的动态媒体供应商（`.ts`）元数据列表（包含规则、模型列表、能力标记、加载错误及 SHA-256 `revision`，对应源码 [`routes/providers/media/list.ts`](../apps/agentRuntime/src/routes/providers/media/list.ts)）。
 - **请求参数**：无。
 - **响应结构（`200 OK`）**：
   ```ts
@@ -1482,7 +1482,7 @@ flowchart LR
 
 #### 3.6.12 `DELETE /api/providers/media/delete`
 - **服务归属**：Spring Boot 3 协同 Bun `agentRuntime`
-- **用途**：校验 `revision` 乐观锁后删除指定的 `.ts` 媒体供应商文件，并同步清理 `settings.mediaProviders` 中的关联配置（对应源码 [`routes/providers/media/delete.ts`](file:///c:/Users/c1338/Desktop/workplace/toonflow/Toonflow-app/apps/server/src/routes/providers/media/delete.ts)）。
+- **用途**：校验 `revision` 乐观锁后删除指定的 `.ts` 媒体供应商文件，并同步清理 `settings.mediaProviders` 中的关联配置（对应源码 [`routes/providers/media/delete.ts`](../apps/agentRuntime/src/routes/providers/media/delete.ts)）。
 - **请求体（`application/json`）**：
   | 字段名 | 类型 | 必填 | 校验规则与说明 |
   | :--- | :--- | :--- | :--- |
@@ -1502,7 +1502,7 @@ flowchart LR
 
 #### 3.6.14 `POST /api/providers/debug/run`
 - **服务归属**：Spring Boot 3 网关流式代理 → Bun `agentRuntime`
-- **用途**：在隔离沙箱中试运行当前编写的媒体供应商 `.ts` 源码，实时流式回传沙箱内每一次 `ctx.fetch` 的网络请求/响应抓包日志及最终生成的媒体资产预览（单次运行最长超时 **`30 分钟`**，生成的调试资产存入系统临时目录并在 6 小时后自动清理，对应源码 [`routes/providers/debug/run.ts`](file:///c:/Users/c1338/Desktop/workplace/toonflow/Toonflow-app/apps/server/src/routes/providers/debug/run.ts)）。
+- **用途**：在隔离沙箱中试运行当前编写的媒体供应商 `.ts` 源码，实时流式回传沙箱内每一次 `ctx.fetch` 的网络请求/响应抓包日志及最终生成的媒体资产预览（单次运行最长超时 **`30 分钟`**，生成的调试资产存入系统临时目录并在 6 小时后自动清理，对应源码 [`routes/providers/debug/run.ts`](../apps/agentRuntime/src/routes/providers/debug/run.ts)）。
 - **请求体（`application/json`）**：
   | 字段名 | 类型 | 必填 | 校验规则与说明 |
   | :--- | :--- | :--- | :--- |
@@ -1771,10 +1771,10 @@ flowchart LR
 | **DEC-04** | `GET /api/plugins/export` | 接口路径保持不变，`type` 参数仅允许 `"skill"`，不再支持 `"node"`、`"tool"`、`"agent"`、`"ext"`。 |
 | **DEC-05** | 双后端配置同步与服务间鉴权 | PostgreSQL 是配置、供应商及元数据的唯一权威数据源，Spring Boot 是唯一写入口；数据库事务提交后通过临时文件+原子替换同步至共享 `data/` 目录（失败必须支持重试与恢复，不能静默忽略；Bun Runtime 必须基于版本检测刷新内存缓存，不得长期使用过期配置）。Java 与 Bun 内部 HTTP 调用通过环境变量 `TOONFLOW_INTERNAL_TOKEN` 鉴权，严禁暴露给前端；MVP 不引入额外 RPC 同步机制。 |
 | **DEC-06** | 文件资源管理器定位 | 首发版本不保留 `POST /api/workspaces/files/reveal`，不支持通过宿主 OS 文件管理器定位文件；保留应用内的服务端目录浏览（`GET /api/workspaces/list`）与 `POST /api/workspaces/selectDirectory`。 |
-| **DEC-07** | `sys_personalization` 唯一权威表（原 `TBD-01`） | 使用 `sys_personalization` 作为 `memory` 和 `agents` 文本及其 SHA-256 `revision` 的唯一权威数据源，不在 `sys_setting` 中重复存储；`data/memories/memory.md` 和 `data/AGENTS.md` 作为派生文件快照。 |
+| **DEC-07** | `sys_personalization` 唯一权威表（原 `TBD-01`） | 使用 `sys_personalization` 作为 `memory` 和 `agents` 文本及其 SHA-256 `revision` 的唯一权威数据源，不在 `sys_setting` 中重复存储；`data/users/<userId>/memories/memory.md` 和 `data/users/<userId>/AGENTS.md` 作为派生文件快照。 |
 | **DEC-08** | 配置同步重试、启动对账、持续恢复与可观测性（原 `TBD-02`） | 保留同步失败重试、启动时全量对账、后台持续恢复和同步状态可观测的要求；具体重试次数及退避间隔属于实现参数，不在 PRD 中锁死，但必须确保同步失败不会被静默忽略，Bun 不会长期使用过期配置。 |
 | **DEC-09** | `balanceEvents` 临时 `accountId` 失效重连机制（原 `TBD-03`） | 保留基于进程状态的临时 `accountId`；当 `GET /api/ai/media/balanceEvents` 返回账户失效的 `404` 时，前端重新调用 `POST /api/ai/media/balance` 获取新的 `accountId` 后重新连接事件流，并限制自动重试次数以避免无限重连；不为此引入持久化账户或确定性密钥机制。 |
-| **DEC-10** | 工作区唯一形态为服务端托管（`data/workspaces`） | 项目目录只能由服务端在 `data/workspaces` 下创建，客户端不再提交本机路径；`/api/workspaces/*` 的 `directory` 参数必须落在 `data/workspaces` 内（出界返回 `403`），与 `apps/agentRuntime` 的 `resolveWorkspace` 沙箱边界一致。项目列表权威数据来自 `GET /api/workspaces/projects` 合并 `workspace_project` 表（扫描到未登记目录就地补登记），`workspace_project.directory` 存相对 `data/workspaces` 的路径（历史绝对路径行按绝对路径兼容）；删除项目会连同 `data/workspaces/<项目目录>` 及其中的画布与素材一并删除（不跟随符号链接，目录已不存在时幂等清理记录）。`POST /api/workspaces/selectDirectory` 保留仅为兼容，前端不再使用其 `native: true` 分支。 |
+| **DEC-10** | 工作区唯一形态为服务端托管（`data/workspaces`） | 项目目录只能由服务端在 `data/workspaces` 下创建，客户端不再提交本机路径；`/api/workspaces/*` 的 `directory` 参数必须落在 `data/workspaces` 内（出界返回 `403`），与 `apps/agentRuntime` 的 `resolveWorkspace` 沙箱边界一致。项目列表权威数据来自 `workspace_project` 与 `workspace_project_member` 关系表（仅首次管理员注册接管 v1.0 存量时扫描补登记未入库目录，日常不再暴露未登记目录，参见 `DEC-11`），`workspace_project.directory` 存相对 `data/workspaces` 的路径（历史绝对路径行按绝对路径兼容）；删除项目会连同 `data/workspaces/<项目目录>` 及其中的画布与素材一并删除（不跟随符号链接，目录已不存在时幂等清理记录）。`POST /api/workspaces/selectDirectory` 保留仅为兼容，前端不再使用其 `native: true` 分支。 |
 | **DEC-11** | 多用户账号认证、个人独立算力空间与项目三级 RBAC 协作（`takeOnePrd.md` `v1.1.0`） | 1. **认证与会话**：采用「唯一用户名 + 密码」（免邮箱/短信验证码）+ `takeOneSession` HttpOnly Cookie（服务端存 SHA-256 摘要，默认 24h / 记住我 30d），仅 `auth/bootstrap`、`auth/register`、`auth/login` 公开，其余 84 个接口强制登录校验（兼容媒体流与 SSE）。<br/>2. **系统管理员与存量迁移**：首个注册用户自动成为 `admin` 并一次性认领全部 v1.0 存量无主项目与配置；`admin` 管控公开注册开关、用户启停/改密/强制级联删号（即时吊销会话并级联清理其作为 `owner` 的项目与个人空间）及 FFmpeg 下载/取消，**严禁 `admin` 越权穿透他人私有项目与个人 API Key**。<br/>3. **个人空间与算力隔离**：模型供应商、API Key、配置、记忆、个人素材库、自定义技能全面按 `userId` 隔离至 `data/users/<userId>/`，网关剥离伪造头后注入 `X-TakeOne-User-Id` 供 Bun `AsyncLocalStorage` 路由。<br/>4. **项目三级 RBAC 与会话隔离**：项目成员分 `owner` / `manager` / `editor` 三级（新增 5 个成员管理与转让接口，日常不再把未入库目录暴露给普通用户）；同项目多人并发复用 SHA-256 `revision` 乐观锁，Agent 会话按 `<workspace>/.agent/sessions/<userId>/` 独立隔离并消耗操作者个人模型算力。接口总数锁定为 **87 个**（Spring Boot 63 + Bun 协同/代理 24）。 |
 | **DEC-12** | v1.1 会话、首次引导、项目归属和密码 | 无效 Cookie 登出清除 Cookie 后返回 `401`；引导完成按账号保留，删光模型后仍可进入工作台；`owned` 按现任 `ownerUserId` 判定，项目台显示「我拥有的」；新密码统一校验 8–72 个 Unicode 码点并存为 Argon2id，集成期 PBKDF2 仅做兼容验证和升级。 |
 

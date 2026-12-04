@@ -7,7 +7,8 @@
 > **配套基准文档**：
 > - 历史 v1.0 基线归档：[`docs/archive/takeOnePrdV1.0.md`](archive/takeOnePrdV1.0.md)
 > - 接口契约规范：[`docs/apiContract.md`](apiContract.md)（`v1.2.0`，已同步纳入 `DEC-11` 全量 87 个接口契约）
-> - 视觉设计规范与登录设计稿：[`docs/design.md`](design.md)、[`docs/design/loginOptions.html`](design/loginOptions.html)（方案 B「双栏叙事」桌面 Web 1280×800 定稿）
+> - 视觉设计规范与登录设计稿：[`docs/design.md`](design.md)（含全部设计稿索引）、[`docs/design/loginRedesignV2.html`](design/loginRedesignV2.html)（登录页 v2「双栏叙事」）、[`docs/design/loginResponsiveV2.html`](design/loginResponsiveV2.html)（分辨率与浏览器缩放适配规则）、[`docs/design/loginPrototype.html`](design/loginPrototype.html)（响应式原型）；历史方案评审归档见 [`docs/design/archive/`](design/archive/)
+> - 用户操作手册：[`docs/userManual.md`](userManual.md)（`v1.1`，面向终端用户的界面操作说明）
 
 | 版本号 | 日期 | 变更摘要 |
 | :--- | :--- | :--- |
@@ -175,7 +176,7 @@ flowchart TB
     end
 
     subgraph Disk["共享本地磁盘存储 (TOONFLOW_DATA_DIR)"]
-        SysDir[("data/system/<br/>ffmpeg/ (服务器共享二进制)")]
+        SysDir[("data/<br/>ffmpeg/ (服务器共享二进制)")]
         UserDir[("data/users/<userId>/<br/>settings.json / providers/*.ts / memories/memory.md / AGENTS.md / assets/* / skills/*")]
         ProjDir[("data/workspaces/<projectDir>/<br/>*.json / *.md / assets/* (项目成员共享)<br/>.agent/sessions/<userId>/*.jsonl (按成员隔离)")]
     end
@@ -228,13 +229,13 @@ data/
      - 属性固定开启 `HttpOnly; Path=/; SameSite=Lax`；当请求处于 HTTPS（或 `X-Forwarded-Proto: https`）时自动附加 `Secure` 属性（兼容局域网 HTTP 私有部署与公网 HTTPS 部署）。
      - `rememberMe = false`（默认）：有效期 `24 小时`；`rememberMe = true`：有效期 `30 天`。
    - **安全防爆破限流**：`POST /api/auth/login` 与 `POST /api/auth/register` 在 Spring Boot 3 内置基于客户端 IP 与目标用户名的滑动窗口限流（例如同一 IP 或同一用户名连续失败超过 10 次冷却 5 分钟，返回 `429 Too Many Requests`）。
-3. **登录页与路由守卫交互（衔接 [`loginOptions.html`](design/loginOptions.html) 方案 B「双栏叙事」桌面 Web 定稿）**：
-   - 视觉布局、50/50 桌面分屏（左品牌区深蓝渐变 + 64px 网格，右表单区 `#0E0F13` 纯净底、340px 表单垂直居中）、配色与加载/错误态完全复用 `docs/design/loginOptions.html` 方案 B 的桌面 1280×800 画布；仅面向桌面浏览器，不做任何手机端布局与视口适配；
+3. **登录页与路由守卫交互（衔接 [`loginRedesignV2.html`](design/loginRedesignV2.html)「双栏叙事」设计稿）**：
+   - 视觉布局采用 61.8% / 38.2% 黄金分割桌面分屏（左栏画布叙事区、右栏表单区），配色、圆角与状态色一律取 `docs/design.md` 的 token（禁止使用类型色做装饰）；留白、字号以及 1280–2560 分辨率与 80%–150% 浏览器缩放下的排版规则，以 [`loginResponsiveV2.html`](design/loginResponsiveV2.html) 为准；仅面向桌面浏览器，不做任何手机端布局与视口适配；
    - **文案收敛对齐**：根据极简用户名方案，将设计稿中的字段标签“账号或邮箱 / `name@studio.com`”收敛为 **“用户名 / `请输入用户名`”**；点击“创建账号”在同一右栏平滑切换为注册表单（用户名、昵称选填、密码、确认密码）；当公开注册被管理员关闭且系统已有管理员时，自动隐藏“创建账号”入口；点击“忘记密码？”展示轻量提示浮层：“请联系系统管理员在后台重置密码”。
    - **前端路由守卫链路**：
      - 新增公开路由 `/login`（已登录访问 `/login` 按当前账号的引导状态重定向至 `/home` 或 `/hello`）；
      - 访问 `/hello`、`/home`、`/workspace` 前，前端 `authStore` 先通过 `GET /api/auth/me` 确认登录态（未登录跳转 `/login?redirect=...`）；
-     - 已登录用户若尚未完成当前账号的引导且没有可用文本模型，跳转 `/hello`；否则可进入 `/home` 或目标工作区。账号级 `helloCompleted` 一旦成立，移除最后一个可用模型或重载页面后仍可进入工作台。需要模型的操作仍需按当前账号配置可用模型。
+     - 已登录用户若尚未完成当前账号的引导（`!helloCompleted`）且没有可用文本模型，跳转 `/hello`；否则可进入 `/home` 或目标工作区。账号级 `helloCompleted` 一旦成立，移除最后一个可用模型或重载页面后仍可进入工作台。需要模型的操作仍需按当前账号配置可用模型。
 
 ---
 
@@ -276,12 +277,12 @@ data/
 
 | 表名 | 结构演进内容 | 存量数据处理与约束说明 |
 | :--- | :--- | :--- |
-| `sys_setting` | 新增 `user_id BIGINT`（允许初期待认领行为 `0` 或在首个管理员注册时绑定外键），主键升级为 `PRIMARY KEY (user_id, setting_key)` | 每个用户独立存储 `helloCompleted`、`ui`、`general`、`personalization`、`toolConfigs`、`agentSystemPrompt`。 |
+| `sys_setting` | 新增 `user_id BIGINT NOT NULL DEFAULT 0`（不使用数据库外键约束，以便初期待认领行为 `0`；由服务层在删号时事务清理），主键升级为 `PRIMARY KEY (user_id, setting_key)` | 每个用户独立存储 `helloCompleted`、`ui`、`general`、`personalization`、`toolConfigs`、`agentSystemPrompt`。 |
 | `sys_personalization` | 新增 `user_id BIGINT`，主键升级为 `PRIMARY KEY (user_id, doc_type)` | 每个用户独立维护自己的 `memory` 与 `agents` 文本及 SHA-256 `revision`。 |
 | `ai_language_provider` | 新增 `user_id BIGINT`，主键升级为 `PRIMARY KEY (user_id, provider_id)` | 不同用户添加同名 `provider_id`（如 `openai`、`deepseek`）互不冲突，API Key 完全隔离。 |
 | `ai_media_provider` | 新增 `user_id BIGINT`，主键升级为 `PRIMARY KEY (user_id, provider_id)`，同用户下 `(user_id, file_name)` 唯一 | 每个用户的 `.ts` 媒体供应商独立持久化并同步至 `data/users/<userId>/providers/`。 |
 | `skill_meta` | 新增 `user_id BIGINT`，主键升级为 `PRIMARY KEY (user_id, skill_name)` | 每个用户独立管理内置技能启用状态及个人自定义技能元数据。 |
-| `workspace_project` | 新增 `owner_user_id BIGINT`（关联 `sys_user.id`） | 与 `workspace_project_member` 中 `role = 'owner'` 记录在服务层事务内强一致维护；删除项目或级联删号时按锁序安全清理。 |
+| `workspace_project` | 新增 `owner_user_id BIGINT NULL REFERENCES sys_user(id)`（初期待认领项目可为 `NULL`，首个管理员认领后绑定真实 `userId`） | 与 `workspace_project_member` 中 `role = 'owner'` 记录在服务层事务内强一致维护；删除项目或级联删号时按锁序安全清理。 |
 
 ##### 3. 两个关键数据生命周期事务规范
 
@@ -329,14 +330,14 @@ data/
 | | `POST /api/auth/register` | 公开（受开关与限流控制） | 提交 `{ username, nickname?, password, rememberMe? }` 创建账号并种下 `HttpOnly` Session Cookie；首个用户自动成为 `admin` 并触发 v1.0 存量数据认领。 |
 | | `POST /api/auth/login` | 公开（受限流控制） | 提交 `{ username, password, rememberMe? }` 校验密码与账号启用状态，种下 `HttpOnly` Session Cookie 并返回当前用户信息。 |
 | | `POST /api/auth/logout` | 已登录 | 有效会话返回 `200` 并吊销当前 Session；缺失或失效 Cookie 返回 `401`；所有结果均清除浏览器 Cookie。 |
-| | `GET /api/auth/me` | 已登录 | 获取当前登录用户信息 `{ id, username, nickname, role, status, createdAt, lastLoginAt, helloCompleted }`。 |
+| | `GET /api/auth/me` | 已登录 | 获取当前登录用户信息 `{ id, username, nickname, role, status, createdAt, lastLoginAt, helloCompleted }`（或仅包含这些核心字段的轻量资料，具体字段以 `apiContract.md` 为准）。 |
 | | `PATCH /api/auth/profile` | 已登录 | 修改当前用户个人资料（如 `nickname`）。 |
 | | `PUT /api/auth/password` | 已登录 | 校验 `oldPassword` 后更新为 `newPassword`，并自动吊销该用户除当前会话外的其他全部历史 Session。 |
 | **系统管理员后台（6）** | `GET /api/admin/settings` | 仅 `admin` | 获取全站系统级设置（如 `{ allowRegistration }`）。 |
 | | `PUT /api/admin/settings` | 仅 `admin` | 更新全站系统级设置（开关公开注册）。 |
 | | `GET /api/admin/users` | 仅 `admin` | 分页/关键词查询全站用户列表（返回用户基本信息、角色、状态、拥有项目数、最近登录时间，**不含任何密码哈希与个人 API Key**）。 |
 | | `POST /api/admin/users` | 仅 `admin` | 管理员在后台直接创建新用户账号（不受关闭公开注册限制，可指定初始 `role`）。 |
-| | `PATCH /api/admin/users/{id}` | 仅 `admin` | 修改指定用户的 `status`（`active` / `disabled`）、`role`（`admin` / `user`，保护至少留存 1 名活跃管理员）或管理员通过 `resetPassword` 重置其密码；禁用或重置密码立即吊销目标用户全部 Session。 |
+| | `PATCH /api/admin/users/{id}` | 仅 `admin` | 修改指定用户的 `nickname`、`status`（`active` / `disabled`）、`role`（`admin` / `user`，保护至少留存 1 名活跃管理员）或管理员通过 `resetPassword` 重置其密码；禁用或重置密码立即吊销目标用户全部 Session。 |
 | | `DELETE /api/admin/users/{id}` | 仅 `admin` | 提交确认参数（如 `{ confirmUsername }`），执行**强制级联删号**（退出协作项目 + 永久删除其作为 `owner` 的全部项目目录与个人空间数据）。 |
 | **项目多用户成员管理（5）** | `GET /api/workspaces/projects/{id}/members` | 项目成员（`owner`/`manager`/`editor`） | 查询该项目的所有成员列表（`userId, username, nickname, role, joinedAt`）。 |
 | | `POST /api/workspaces/projects/{id}/members` | `owner` 或 `manager` | 按 `{ username, role }` 添加已注册活跃用户进入项目（`manager` 仅允许指定 `role = "editor"`）。 |
@@ -371,7 +372,7 @@ data/
 - 升级 `AgentRuntimeProxyController` 注入 `X-TakeOne-User-Id`，改造 `apps/agentRuntime` 基于 `AsyncLocalStorage` 实现配置/供应商按用户缓存隔离、余额 `accountId` 归属校验及 `.agent/sessions/<userId>/` 会话物理隔离。
 
 ### 阶段三（M3）：前端登录流、协作项目台与管理面板（`apps/web`）
-- 按 [`loginOptions.html`](design/loginOptions.html) 方案 B「双栏叙事」桌面 Web 定稿与极简用户名规范落地 `/login` 页面（登录/注册双态切换、记住我、忘记密码提示）、`authStore`、401 全局拦截与路由守卫；
+- 按 [`loginRedesignV2.html`](design/loginRedesignV2.html)「双栏叙事」设计稿、[`loginResponsiveV2.html`](design/loginResponsiveV2.html) 响应式规则与极简用户名规范落地 `/login` 页面（登录/注册双态切换、记住我、忘记密码提示）、`authStore`、401 全局拦截与路由守卫；
 - 升级 `/home` 项目台：顶栏当前用户菜单（个人资料/修改密码/退出登录）、项目「全部 / 我拥有的 / 共享给我的」筛选标签、角色徽标与「项目成员管理弹窗」（按用户名拉人、改角色、转让 `owner`、退出项目）；
 - 在设置中心新增「个人账号」面板与仅 `admin` 可见的「用户与系统管理」面板（公开注册开关、用户搜索、启停用、重置密码、二次确认级联删号），并对普通用户隐藏/禁用 FFmpeg 下载按钮。
 
