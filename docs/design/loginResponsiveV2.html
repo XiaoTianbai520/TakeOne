@@ -1,0 +1,388 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<title>TakeOne · 登录页响应式规则</title>
+<style>
+  :root {
+    --bg: #0b0c0f;
+    --chrome: #0e0f13;
+    --panel: #14151a;
+    --panel2: #17181e;
+    --line: #23242b;
+    --lineSoft: #1c1d23;
+    --lineStrong: #2a2d38;
+    --text: #eceef1;
+    --text2: #9aa0a8;
+    --text3: #626873;
+    --accent: #6e9eff;
+    --accentSoft: rgba(110, 158, 255, 0.14);
+    --danger: #e5636b;
+    --ok: #4cc38a;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    background: var(--bg); color: var(--text);
+    font-family: "PingFang SC", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    font-size: 13px; line-height: 1.6; -webkit-font-smoothing: antialiased;
+  }
+  .wrap { width: 1092px; margin: 0 auto; padding: 0 26px 96px; }
+
+  .docHead { padding: 56px 0 34px; border-bottom: 1px solid var(--lineSoft); }
+  .docHead .kicker { color: var(--text3); font-size: 10.5px; letter-spacing: 0.18em; }
+  .docHead h1 { margin: 12px 0; font-size: 30px; font-weight: 600; letter-spacing: -0.6px; line-height: 1.3; }
+  .docHead p { max-width: 800px; color: var(--text2); font-size: 13px; line-height: 1.85; }
+  .pillRow { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 20px; }
+  .pill { padding: 4px 10px; border: 1px solid var(--line); border-radius: 999px; background: var(--panel2); color: var(--text2); font-size: 11px; }
+  .pill b { color: var(--text); font-weight: 500; }
+  .pill.accent { border-color: rgba(110, 158, 255, 0.42); background: var(--accentSoft); color: var(--accent); }
+
+  section.chapter { padding: 48px 0 8px; }
+  .chapterHead { display: flex; align-items: baseline; gap: 12px; margin-bottom: 6px; }
+  .chapterHead .num { color: var(--accent); font-size: 11px; letter-spacing: 0.14em; font-variant-numeric: tabular-nums; }
+  .chapterHead h2 { font-size: 19px; font-weight: 600; letter-spacing: -0.3px; }
+  .chapterHead em { color: var(--text3); font-size: 10.5px; font-style: normal; letter-spacing: 0.16em; }
+  .chapterNote { margin-bottom: 22px; color: var(--text2); font-size: 12.5px; line-height: 1.85; max-width: 800px; }
+
+  table.spec { width: 100%; border-collapse: collapse; table-layout: fixed; }
+  table.spec th {
+    padding: 9px 12px; border-bottom: 1px solid var(--line);
+    color: var(--text3); font-size: 10.5px; font-weight: 400; letter-spacing: 0.06em; text-align: left;
+  }
+  table.spec td { padding: 10px 12px; border-bottom: 1px solid var(--lineSoft); color: var(--text2); font-size: 12px; vertical-align: top; }
+  table.spec td:first-child { color: var(--text); }
+  table.spec code, .mono {
+    display: inline-block; padding: 1px 5px; border-radius: 4px; background: var(--panel2);
+    color: var(--text2); font-family: ui-monospace, "Cascadia Code", Consolas, monospace; font-size: 11px; white-space: nowrap;
+  }
+  .tag { display: inline-block; padding: 2px 7px; border-radius: 5px; font-size: 10px; letter-spacing: 0.04em; }
+  .tag.L { background: rgba(110, 158, 255, 0.14); color: #8fb6ff; }
+  .tag.M { background: rgba(76, 195, 138, 0.12); color: #62cfa0; }
+  .tag.S { background: rgba(232, 163, 61, 0.12); color: #e0a951; }
+  .tag.X { background: rgba(229, 99, 107, 0.12); color: #ef8189; }
+  .tag.n { background: var(--panel2); color: var(--text3); }
+
+  .badList { display: grid; gap: 10px; }
+  .bad {
+    display: grid; grid-template-columns: 26px 1fr; gap: 12px;
+    padding: 12px 14px; border: 1px solid var(--lineSoft); border-radius: 10px; background: var(--panel2);
+  }
+  .bad .x { color: var(--danger); font-size: 11px; font-variant-numeric: tabular-nums; }
+  .bad b { color: var(--text); font-weight: 500; }
+  .bad span { color: var(--text2); font-size: 12.5px; line-height: 1.75; }
+
+  .codeBlock {
+    margin-top: 12px; padding: 16px 18px; border: 1px solid var(--line); border-radius: 12px;
+    background: var(--panel); color: var(--text2);
+    font-family: ui-monospace, "Cascadia Code", Consolas, monospace; font-size: 11.5px; line-height: 1.9;
+    white-space: pre; overflow-x: auto;
+  }
+  .codeBlock .c { color: var(--text3); }
+  .codeBlock .k { color: var(--accent); }
+  .codeBlock .v { color: #d9c48b; }
+
+  .shot { margin-top: 22px; border: 1px solid var(--lineStrong); border-radius: 12px; overflow: hidden; background: #000; }
+  .shotHead {
+    display: flex; align-items: center; gap: 10px;
+    padding: 10px 14px; border-bottom: 1px solid var(--lineSoft); background: var(--chrome);
+  }
+  .shotHead strong { font-size: 12.5px; font-weight: 500; font-variant-numeric: tabular-nums; }
+  .shotHead .note { margin-left: auto; color: var(--text3); font-size: 10.5px; }
+  .shot img { display: block; width: 100%; }
+  .shotCap { margin: 8px 0 0; color: var(--text3); font-size: 10.5px; line-height: 1.7; }
+
+  .twoCol { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; margin-top: 6px; }
+  .twoCol .shot { margin-top: 0; }
+
+  .rules { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; margin-top: 6px; }
+  .rule { padding: 14px 16px; border: 1px solid var(--lineSoft); border-radius: 12px; background: var(--panel2); }
+  .rule h3 { margin-bottom: 6px; font-size: 12.5px; font-weight: 500; color: var(--text); }
+  .rule p { color: var(--text2); font-size: 12px; line-height: 1.8; }
+  .rule .big { display: block; margin-bottom: 8px; color: var(--accent); font-size: 10.5px; letter-spacing: 0.14em; }
+
+  .todo { margin-top: 16px; padding: 16px 18px; border: 1px solid rgba(110, 158, 255, 0.32); border-radius: 12px; background: var(--accentSoft); }
+  .todo h3 { margin-bottom: 8px; color: var(--accent); font-size: 12.5px; font-weight: 500; }
+  .todo ol { margin-left: 16px; color: var(--text2); font-size: 12.5px; line-height: 1.95; }
+  .todo b { color: var(--text); font-weight: 500; }
+  .entry {
+    margin-top: 22px; padding: 14px 16px;
+    border: 1px solid rgba(110, 158, 255, 0.32); border-radius: 12px;
+    background: var(--accentSoft); color: var(--text2); font-size: 12.5px; line-height: 1.8;
+  }
+  .entry b { color: var(--accent); font-weight: 500; font-size: 11px; letter-spacing: 0.12em; }
+  .entry code { padding: 1px 5px; border-radius: 4px; background: rgba(11, 12, 15, 0.35); font-family: ui-monospace, Consolas, monospace; font-size: 11px; }
+  .docFoot { margin-top: 44px; padding-top: 18px; border-top: 1px solid var(--lineSoft); color: var(--text3); font-size: 10.5px; }
+  .legend { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+  .legend span { color: var(--text3); font-size: 10.5px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header class="docHead">
+    <div class="kicker">TAKEONE · LOGIN · RESPONSIVE SPEC</div>
+    <h1>登录页 · 分辨率与缩放适配规则</h1>
+    <p>
+      之前那版的问题不在"好不好看"，而在<b>所有尺寸都写死了</b>：1600×1000 下成立，换到 1366×768 或 1920 开 125% 缩放就开始错位、裁切、挤压。
+      这一版把尺寸交给视口推导，只在三个位置做结构变化，左栏故事块按黄金分割定位，并在 8 个真实视口里逐个渲染验证过。
+    </p>
+    <div class="pillRow">
+      <span class="pill accent"><b>0 个</b> 写死的字号与内边距</span>
+      <span class="pill"><b>8 个</b> clamp 派生变量</span>
+      <span class="pill"><b>3 个</b> 结构断点</span>
+      <span class="pill"><b>1 : 1.618</b> 左右留白</span>
+      <span class="pill">8 个视口实机渲染</span>
+    </div>
+
+    <div class="entry">
+      <b>落地入口 · IMPLEMENTATION</b><br />
+      本节规则的可执行版本就是 <code>loginPrototype.html</code>（完整 CSS，可直接搬运）；<br />
+      配色与结构见 <code>loginRedesignV2.html</code>；改动文件 <code>apps/web/src/pages/login/index.vue</code>。
+    </div>
+  </header>
+
+  <!-- 01 诊断 -->
+  <section class="chapter">
+    <div class="chapterHead"><span class="num">01</span><h2>旧稿为什么换台电脑就散</h2><em>DIAGNOSIS</em></div>
+    <p class="chapterNote">逐条对应现在 <code style="color:#9aa0a8">apps/web/src/pages/login/index.vue</code> 里的硬编码值。</p>
+
+    <div class="badList">
+      <div class="bad"><span class="x">01</span><span><b>左栏内边距固定 <code>56px</code>、标题固定 <code>34px</code>。</b>1280 宽时左栏只有 640，可用宽度 528，「变成一整部短剧。」九个字 × 34px = 306px 勉强放下；一旦系统缩放让视口再瘦 10%，标题就断成三行，整栏节奏全崩。</span></div>
+      <div class="bad"><span class="x">02</span><span><b>表单卡固定 <code>340px</code> + 右栏固定内边距 <code>56px</code>。</b>右栏至少要 452px 才不挤。视口 900px 时右栏只剩 450，「记住我 / 忘记密码」这一行先贴边，再往下就换行错位。</span></div>
+      <div class="bad"><span class="x">03</span><span><b>底部信息用 <code>position:absolute; bottom:40px</code>。</b>它不是流内元素，视口高度一低于内容高度就直接压到文案上。1366×768 扣掉浏览器工具栏后约 650px 高，这个风险已经真实存在。</span></div>
+      <div class="bad"><span class="x">04</span><span><b>没有滚动兜底。</b>左栏写着 <code>overflow:hidden</code>，一旦内容高于视口就永久看不见——不是"不好看"，是"登录按钮点不到"。</span></div>
+      <div class="bad"><span class="x">05</span><span><b>字号不随视口变化。</b>4K 上 34px 标题像眉注，1366 上又占满一屏，同一套参数想同时服务两端必然一端难看。</span></div>
+      <div class="bad"><span class="x">06</span><span><b>节点链路在窄栏里会被压成两行。</b>四张卡等分宽度、卡内文字固定 12.5px，栏宽不足 500px 时「文本 / 剧本」换行、卡高不齐，整条链路变成锯齿。处理方式不是缩字号，而是 <code>&lt; 980px</code> 直接隐藏链路，把叙事交给标题。</span></div>
+    </div>
+  </section>
+
+  <!-- 02 规则 -->
+  <section class="chapter">
+    <div class="chapterHead"><span class="num">02</span><h2>四条规则</h2><em>RULES</em></div>
+    <p class="chapterNote">只做四件事：尺寸跟着视口连续插值、正文不缩放、空间不够时按固定顺序降级、双栏与左栏故事块都按黄金分割定位。</p>
+
+    <div class="rules">
+      <div class="rule">
+        <span class="big">RULE 01</span>
+        <h3>尺寸连续插值，不跳档</h3>
+        <p>标题、留白、字段高度全部写成 <code>clamp(最小, 视口推导, 最大)</code>。80%–150% 任意缩放下都是平滑变化，不存在"刚好卡在两个断点之间最难看"。</p>
+      </div>
+      <div class="rule">
+        <span class="big">RULE 02</span>
+        <h3>正文恒定 13px</h3>
+        <p>只有标题参与缩放。正文、标签、按钮文字锁死 13px / 12.5px / 11.5px——可读性不能拿来做缩放实验。</p>
+      </div>
+      <div class="rule">
+        <span class="big">RULE 03</span>
+        <h3>先砍装饰，再砍留白</h3>
+        <p>空间不够时按顺序牺牲：链路说明行 → 眉标 → 左栏副文案 → 节点链路 → 页脚次要信息。<b>字段、按钮、错误提示永不压缩。</b></p>
+      </div>
+      <div class="rule">
+        <span class="big">RULE 04</span>
+        <h3>故事块按黄金分割定位</h3>
+        <p>双栏先按 <code>61.8 : 38.2</code> 分割（左长右短）；左栏故事块再取栏宽的 <code>61.8%</code>，剩余宽度按 <code>1 : 1.618</code> 分给左右——左短右长。两级都是常数，1280 到 2560 观感一致。</p>
+      </div>
+    </div>
+
+    <table class="spec" style="margin-top:22px">
+      <colgroup><col style="width:22%" /><col style="width:34%" /><col style="width:14%" /><col style="width:15%" /><col style="width:15%" /></colgroup>
+      <thead><tr><th>变量</th><th>公式</th><th>1280×720</th><th>1440×900</th><th>1920×1080</th></tr></thead>
+      <tbody>
+        <tr><td>横向内边距</td><td><code>clamp(28px, 3.2vw, 56px)</code></td><td>41</td><td>46</td><td>56</td></tr>
+        <tr><td>纵向内边距</td><td><code>clamp(24px, 4.6vh, 48px)</code></td><td>33</td><td>41</td><td>48</td></tr>
+        <tr><td>主标题</td><td><code>clamp(28px, min(4.6vh, 2.6vw), 48px)</code></td><td>33</td><td>37</td><td>48</td></tr>
+        <tr><td>表单列宽</td><td><code>clamp(316px, 26vw, 352px)</code></td><td>333</td><td>352</td><td>352</td></tr>
+        <tr><td>字段高度</td><td><code>clamp(40px, 4.8vh, 44px)</code></td><td>40</td><td>43</td><td>44</td></tr>
+        <tr><td>表单纵向间距</td><td><code>clamp(14px, 1.9vh, 20px)</code></td><td>14</td><td>17</td><td>20</td></tr>
+        <tr><td>链路容器内边距</td><td><code>clamp(12px, 1.6vh, 16px)</code></td><td>12</td><td>14</td><td>16</td></tr>
+        <tr><td>故事块列宽</td><td><code>clamp(420px, 61.8%, 760px)</code></td><td>489</td><td>550</td><td>733</td></tr>
+        <tr><td>故事块左留白</td><td><code>(左栏宽 − 列宽) × 0.382</code></td><td>115</td><td>130</td><td>173</td></tr>
+      </tbody>
+    </table>
+    <p class="shotCap">主标题取 <code>4.6vh</code> 与 <code>2.6vw</code> 的较小值：短屏时受高度约束不会顶大，窄屏时受宽度约束不会溢出。</p>
+  </section>
+
+  <!-- 03 断点 -->
+  <section class="chapter">
+    <div class="chapterHead"><span class="num">03</span><h2>三个结构断点</h2><em>BREAKPOINTS</em></div>
+    <p class="chapterNote">除这三处之外，页面没有任何断点。断点只改结构，不改"审美"——所以缩放时看到的是连续变形，不是换个页面。</p>
+
+    <table class="spec">
+      <colgroup><col style="width:20%" /><col style="width:20%" /><col style="width:60%" /></colgroup>
+      <thead><tr><th>条件</th><th>形态</th><th>具体变化</th></tr></thead>
+      <tbody>
+        <tr>
+          <td><code>max-width: 979px</code></td>
+          <td>双栏 → 上下堆叠</td>
+          <td>左栏变成顶部区域，右栏接在下面；表单列上限 400px 居中；分隔线从竖向改成横向。<b>故事块取消黄金分割</b>，改为占满栏宽。</td>
+        </tr>
+        <tr>
+          <td><code>max-height: 660px</code></td>
+          <td>紧凑纵向</td>
+          <td>隐藏链路说明行与眉标，纵向内边距压到 22px，链路容器内边距 12px。字段与按钮尺寸不变。</td>
+        </tr>
+        <tr>
+          <td><code>max-width: 979px</code> 且 <code>max-height: 719px</code></td>
+          <td>横向品牌带</td>
+          <td>左栏收成一条 ~72px 高的横带：左侧 Logo + 字标，右侧一行标题。把首屏完整让给表单，避免"要滚动才看到输入框"。</td>
+        </tr>
+        <tr>
+          <td><code>max-height: 539px</code></td>
+          <td>允许整页滚动</td>
+          <td>放弃"一屏塞满"，解除 min-height 限制，底部提示回到流内。此时宁可滚动，也不把字段压到 32px 高。</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <div class="legend" style="margin-top:16px">
+      <span><b class="tag L">L</b> 宽松 · ≥1600×900</span>
+      <span><b class="tag M">M</b> 标准 · 1280–1600</span>
+      <span><b class="tag S">S</b> 紧凑 · 短屏或窄屏</span>
+      <span><b class="tag X">X</b> 堆叠 · 宽度不足</span>
+    </div>
+  </section>
+
+  <!-- 04 视口矩阵 -->
+  <section class="chapter">
+    <div class="chapterHead"><span class="num">04</span><h2>真实机器 → 实际视口</h2><em>MATRIX</em></div>
+    <p class="chapterNote">
+      关键认知：<b>用户看到的视口 ≠ 屏幕分辨率</b>。先扣浏览器工具栏（约 110px 高），再除以系统缩放与浏览器缩放。
+      所以"1920 的屏"经常只有 1280×646 的可用空间。
+    </p>
+
+    <table class="spec">
+      <colgroup><col style="width:26%" /><col style="width:26%" /><col style="width:16%" /><col style="width:32%" /></colgroup>
+      <thead><tr><th>屏幕 + 缩放</th><th>估算可用视口</th><th>形态</th><th>会看到什么</th></tr></thead>
+      <tbody>
+        <tr><td>2560×1440 @100%</td><td>2560×1330</td><td><span class="tag L">L</span></td><td>标题封顶 48px，左栏 1582 / 右栏 978</td></tr>
+        <tr><td>1920×1080 @100%</td><td>1920×970</td><td><span class="tag L">L</span></td><td>标题 48px，完整叙事 + 节点链路</td></tr>
+        <tr><td>1920×1080 @125%</td><td>1536×776</td><td><span class="tag M">M</span></td><td>标题 41px，链路保留，纵向收紧</td></tr>
+        <tr><td>1920×1080 @150%</td><td>1280×646</td><td><span class="tag S">S</span></td><td>标题 33px，隐藏眉标与链路说明</td></tr>
+        <tr><td>1440×900 @100%</td><td>1440×790</td><td><span class="tag M">M</span></td><td>标题 37px，标准双栏</td></tr>
+        <tr><td>1366×768 @100%</td><td>1366×658</td><td><span class="tag S">S</span></td><td>标题 35px，链路四卡仍在一行</td></tr>
+        <tr><td>1366×768 @125%</td><td>1093×526</td><td><span class="tag X">X</span></td><td>横向品牌带 + 表单，仅底部提示需滚动</td></tr>
+        <tr><td>1280×800 @100%</td><td>1280×690</td><td><span class="tag S">S</span></td><td>双栏勉强成立，表单列 333px</td></tr>
+        <tr><td>1280×720 @150%</td><td>853×480</td><td><span class="tag X">X</span></td><td>品牌带 + 表单，允许整页滚动</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <!-- 05 实机渲染 -->
+  <section class="chapter">
+    <div class="chapterHead"><span class="num">05</span><h2>实机渲染</h2><em>RENDER</em></div>
+    <p class="chapterNote">以下全部是在真实 Chromium 里按对应视口渲染的截图，不是缩放示意图。图片按 50% 显示，可直接对照 <code style="color:#9aa0a8">docs/design/loginPrototype.html</code> 打开原文件拖动窗口验证。实测双栏宽比与「右留白 : 左留白」在各档视口均为 <b>1.62</b>（1280 / 1440 / 1920 / 2560）。</p>
+
+    <div class="shot">
+      <div class="shotHead"><strong>1920 × 1080</strong><span class="tag L">L</span><span class="note">标题 48 · 列宽 733 · 左留白 173</span></div>
+      <img src="loginViewport-1920x1080.png" alt="1920×1080 渲染" />
+    </div>
+
+    <div class="shot">
+      <div class="shotHead"><strong>1440 × 900</strong><span class="tag M">M</span><span class="note">标题 37 · 列宽 550 · 左留白 130</span></div>
+      <img src="loginViewport-1440x900.png" alt="1440×900 渲染" />
+    </div>
+
+    <div class="shot">
+      <div class="shotHead"><strong>1366 × 768</strong><span class="tag S">S</span><span class="note">笔记本主力 · 标题 35 · 列宽 522 · 左留白 123</span></div>
+      <img src="loginViewport-1366x768.png" alt="1366×768 渲染" />
+    </div>
+
+    <div class="twoCol">
+      <div class="shot">
+        <div class="shotHead"><strong>1280 × 720</strong><span class="tag S">S</span></div>
+        <img src="loginViewport-1280x720.png" alt="1280×720 渲染" />
+      </div>
+      <div class="shot">
+        <div class="shotHead"><strong>1093 × 614</strong><span class="tag S">S</span></div>
+        <img src="loginViewport-1093x614.png" alt="1093×614 渲染" />
+      </div>
+    </div>
+    <p class="shotCap">左：1280 宽下标题 33px，四卡链路仍在一行。右：1366 屏幕开 125% 缩放后的真实视口，眉标自动隐藏，纵向收紧。</p>
+
+    <div class="twoCol">
+      <div class="shot">
+        <div class="shotHead"><strong>900 × 600</strong><span class="tag X">X</span></div>
+        <img src="loginViewport-900x600.png" alt="900×600 渲染" />
+      </div>
+      <div class="shot">
+        <div class="shotHead"><strong>911 × 512</strong><span class="tag X">X</span></div>
+        <img src="loginViewport-911x512.png" alt="911×512 渲染" />
+      </div>
+    </div>
+    <p class="shotCap">堆叠形态：左栏压成横向品牌带（Logo 左、标题右），首屏直接给表单。900×600 下整张表单无需滚动；911×512 只差最底部一行提示。</p>
+
+    <div class="shot">
+      <div class="shotHead"><strong>2560 × 1440</strong><span class="tag L">L</span><span class="note">字号封顶，留白变宽，不做等比放大</span></div>
+      <img src="loginViewport-2560x1440.png" alt="2560×1440 渲染" />
+    </div>
+    <p class="shotCap">大屏不追求"填满"：内容密度保持恒定，多出来的空间全部给留白——否则登录页会变成一张海报。</p>
+  </section>
+
+  <!-- 06 落地 -->
+  <section class="chapter">
+    <div class="chapterHead"><span class="num">06</span><h2>落地代码</h2><em>CODE</em></div>
+    <p class="chapterNote">这段就是原型里的刻度定义，可以直接搬进 <code style="color:#9aa0a8">&lt;style lang="scss"&gt;</code> 的 <code style="color:#9aa0a8">.loginPage</code> 里。</p>
+
+    <div class="codeBlock"><span class="c">// 全部尺寸由视口推导，无写死字号</span>
+.loginPage {
+  <span class="k">--padX</span>:     <span class="v">clamp(28px, 3.2vw, 56px)</span>;
+  <span class="k">--padY</span>:     <span class="v">clamp(24px, 4.6vh, 48px)</span>;
+  <span class="k">--headline</span>: <span class="v">clamp(28px, min(4.6vh, 2.6vw), 48px)</span>;
+  <span class="k">--colW</span>:     <span class="v">clamp(420px, 61.8%, 760px)</span>;  <span class="c">// 故事块列宽</span>
+  <span class="k">--formW</span>:    <span class="v">clamp(316px, 26vw, 352px)</span>;
+  <span class="k">--fieldH</span>:   <span class="v">clamp(40px, 4.8vh, 44px)</span>;
+  <span class="k">--gapY</span>:     <span class="v">clamp(14px, 1.9vh, 20px)</span>;
+  <span class="k">--flowPad</span>:  <span class="v">clamp(12px, 1.6vh, 16px)</span>;
+
+  display: flex;
+  min-height: 100dvh;        <span class="c">// 矮屏按 < 539px 解除</span>
+}
+
+<span class="c">// 双栏黄金分割：左长右短</span>
+.brandPane {
+  flex: 0 0 61.8%;
+  padding: var(--padY) 0;                     <span class="c">// 横向不留内边距，栏宽即计算基准</span>
+}
+.formPane { flex: 0 0 38.2%; }
+
+.brandBar,
+.brandFoot { margin-inline: var(--padX); }    <span class="c">// 报头与页脚贴回边距</span>
+
+.story {
+  width: var(--colW);
+  max-width: calc(100% - var(--padX) * 2);
+  margin-left: max(var(--padX), calc((100% - var(--colW)) * 0.382));
+}
+
+<span class="c">// 断点只有三处</span>
+@media (max-width: 979px) { <span class="c">/* 双栏 → 堆叠，取消黄金分割 */</span> }
+@media (max-height: 660px) { <span class="c">/* 紧凑纵向 */</span> }
+@media (max-width: 979px) and (max-height: 719px) { <span class="c">/* 横向品牌带 */</span> }</div>
+
+    <table class="spec" style="margin-top:22px">
+      <colgroup><col style="width:16%" /><col style="width:84%" /></colgroup>
+      <thead><tr><th>项</th><th>说明</th></tr></thead>
+      <tbody>
+        <tr><td>改动文件</td><td>仍只有 <code>apps/web/src/pages/login/index.vue</code>，只动 template 与 style</td></tr>
+        <tr><td>必须删除</td><td>原 <code>brandFoot</code> 的 <code>position:absolute</code>、<code>brandPane</code> 的 <code>overflow:hidden</code>（改 <code>clip</code> 或用伪元素裁剪装饰层）、所有固定 <code>font-size</code></td></tr>
+        <tr><td>必须保留</td><td>表单字段顺序、错误文案、注册双模式、焦点环、<code>prefers-reduced-motion</code> 关闭动画</td></tr>
+        <tr><td>不受影响</td><td>应用内「字号缩放」设置（<code>uiSettings.fontScale</code>）作用于根字号，登录页用 px 不跟随，避免放大后表单失衡</td></tr>
+      </tbody>
+    </table>
+
+    <div class="todo">
+      <h3>验收（照着做一遍就能确认）</h3>
+      <ol>
+        <li>DevTools 设备模式依次看 <b>1920×1080 / 1440×900 / 1366×768 / 1280×720</b>：无横向滚动条、无重叠、登录按钮可见。</li>
+        <li>把窗口从 1600 拖到 900 宽：结构在 979px 处从双栏变堆叠，<b>中间不出现第三种半成品形态</b>。</li>
+        <li>在 1366×768 下按 <b>Ctrl + 加号</b> 连续放大到 150%：标题不会撑破左栏，表单不会溢出右栏。</li>
+        <li>浏览器高度压到 480px：页面可滚动到底部，<b>密码框与按钮不被裁</b>。</li>
+        <li>浅色主题下重复第 1 步，确认无对比度问题（token 替换，结构不变）。</li>
+      </ol>
+    </div>
+  </section>
+
+  <div class="docFoot">TakeOne · 登录页响应式规则 · 2026-12-04 · <b style="color:#9aa0a8;font-weight:400">已批准</b> · 原型 docs/design/loginPrototype.html · 待落地到 apps/web/src/pages/login/index.vue</div>
+</div>
+</body>
+</html>

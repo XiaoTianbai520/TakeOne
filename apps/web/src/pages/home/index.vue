@@ -1,5 +1,6 @@
 <template>
   <el-container class="home">
+    <pointerGlow class="homePointerGlow" :gridSize="26" :radius="780" :dotRadius="480" :restX="50" :restY="0" />
     <el-header class="pageHeader">
       <div class="brand">
         <span class="brandMark"><el-image class="brandLogo" :src="logoUrl" fit="contain" alt="" /></span>
@@ -127,6 +128,7 @@ import {
 import modelPopover from "@/components/modelPopover.vue";
 import attachmentList from "@/components/agent/attachmentList.vue";
 import accountMenu from "@/components/accountMenu.vue";
+import pointerGlow from "@/components/pointerGlow.vue";
 import { createPastedTextFile, readTextAttachment } from "@/components/agent/textAttachments";
 import type { AgentAttachment } from "@/components/agent/types";
 import logoUrl from "@toonflow/assets/logo.svg";
@@ -494,23 +496,19 @@ async function createProject(fromPrompt = true) {
   background: var(--tf-bg);
   color: var(--tf-text);
 
-  &::before,
   &::after {
     content: "";
     position: absolute;
     inset: 0;
     z-index: -1;
     pointer-events: none;
-  }
-  &::before {
-    background: radial-gradient(ellipse 52% 52% at 50% 0%, var(--tf-glow), transparent 72%);
-  }
-  &::after {
     opacity: .8;
     background-image: radial-gradient(var(--tf-dot-color) 1px, transparent 1px);
     background-size: 26px 26px;
     mask-image: radial-gradient(ellipse at 50% 14%, #000 10%, transparent 66%);
   }
+
+  .homePointerGlow { z-index: -1; }
 
   .pageHeader {
     display: flex;

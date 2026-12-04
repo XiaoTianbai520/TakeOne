@@ -1,0 +1,805 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>TakeOne · 登录页设计稿 v2 · 双栏叙事</title>
+<style>
+  /* ===== 文档级 token（与 docs/design.md 对齐，仅用于评审页本身） ===== */
+  :root {
+    --bg: #0b0c0f;
+    --chrome: #0e0f13;
+    --panel: #14151a;
+    --panel2: #17181e;
+    --inset: #101117;
+    --line: #23242b;
+    --lineSoft: #1c1d23;
+    --lineStrong: #2a2d38;
+    --text: #eceef1;
+    --text2: #9aa0a8;
+    --text3: #626873;
+    --accent: #6e9eff;
+    --accentSoft: rgba(110, 158, 255, 0.14);
+    --cta: #f2f3f5;
+    --ctaText: #101114;
+    --danger: #e5636b;
+    --cText: #e8a33d;
+    --cImage: #e56ba0;
+    --cVideo: #4cc38a;
+    --cAudio: #9e8cff;
+  }
+
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: "PingFang SC", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    font-size: 13px;
+    line-height: 1.6;
+    -webkit-font-smoothing: antialiased;
+  }
+  .wrap { width: 1092px; margin: 0 auto; padding: 0 26px 96px; }
+
+  /* ===== 文档头 ===== */
+  .docHead { padding: 56px 0 34px; border-bottom: 1px solid var(--lineSoft); }
+  .docHead .kicker { color: var(--text3); font-size: 10.5px; letter-spacing: 0.18em; }
+  .docHead h1 { margin: 12px 0 12px; font-size: 30px; font-weight: 600; letter-spacing: -0.6px; line-height: 1.3; }
+  .docHead p { max-width: 760px; color: var(--text2); font-size: 13px; line-height: 1.85; }
+  .pillRow { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 20px; }
+  .pill {
+    padding: 4px 10px; border: 1px solid var(--line); border-radius: 999px;
+    background: var(--panel2); color: var(--text2); font-size: 11px;
+  }
+  .pill b { color: var(--text); font-weight: 500; }
+  .pill.accent { border-color: rgba(110, 158, 255, 0.42); background: var(--accentSoft); color: var(--accent); }
+
+  /* ===== 章节 ===== */
+  section.chapter { padding: 48px 0 8px; }
+  .chapterHead { display: flex; align-items: baseline; gap: 12px; margin-bottom: 6px; }
+  .chapterHead .num { color: var(--accent); font-size: 11px; letter-spacing: 0.14em; font-variant-numeric: tabular-nums; }
+  .chapterHead h2 { font-size: 19px; font-weight: 600; letter-spacing: -0.3px; }
+  .chapterHead em { color: var(--text3); font-size: 10.5px; font-style: normal; letter-spacing: 0.16em; }
+  .chapterNote { margin-bottom: 22px; color: var(--text2); font-size: 12.5px; line-height: 1.8; max-width: 780px; }
+
+  /* ===== 屏幕框 ===== */
+  .frame {
+    position: relative; width: 1040px; height: 650px; overflow: hidden;
+    border: 1px solid var(--lineStrong); border-radius: 14px; background: #000;
+  }
+  .frame > .screen { transform: scale(0.65); transform-origin: 0 0; }
+  .frameTag {
+    position: absolute; z-index: 5; top: 12px; right: 12px;
+    padding: 3px 9px; border-radius: 999px; border: 1px solid rgba(255, 255, 255, 0.16);
+    background: rgba(11, 12, 15, 0.72); color: rgba(236, 238, 241, 0.72);
+    font-size: 9.5px; letter-spacing: 0.06em; backdrop-filter: blur(6px);
+  }
+  .frame.lightFrame .frameTag { border-color: rgba(20, 30, 50, 0.16); background: rgba(255, 255, 255, 0.82); color: #59616f; }
+  .frameCap { display: flex; justify-content: space-between; margin-top: 10px; color: var(--text3); font-size: 10.5px; }
+
+  /* ===== 登录页主体（可复用的真实结构） ===== */
+  .themeDark {
+    --lgBg: #0b0c0f;
+    --lgCanvas: #0c0d11;
+    --lgPanel: #14151a;
+    --lgInset: #101117;
+    --lgLine: #23242b;
+    --lgLineSoft: #1c1d23;
+    --lgLineStrong: #2a2d38;
+    --lgText: #eceef1;
+    --lgText2: #9aa0a8;
+    --lgText3: #626873;
+    --lgAccent: #6e9eff;
+    --lgAccentSoft: rgba(110, 158, 255, 0.14);
+    --lgCta: #f2f3f5;
+    --lgCtaText: #101114;
+    --lgDot: rgba(255, 255, 255, 0.09);
+    --lgNodeBg: rgba(20, 21, 26, 0.88);
+    --lgFlowBg: rgba(16, 17, 23, 0.55);
+    --lgGlow: rgba(110, 158, 255, 0.10);
+    --lgPaneBg: #0b0c0f;
+    --lgDanger: #e5636b;
+  }
+  .themeLight {
+    --lgBg: #f3f4f7;
+    --lgCanvas: #eef0f4;
+    --lgPanel: #ffffff;
+    --lgInset: #f2f3f6;
+    --lgLine: #e2e4ea;
+    --lgLineSoft: #eceef2;
+    --lgLineStrong: #d7dbe3;
+    --lgText: #1d222b;
+    --lgText2: #59616f;
+    --lgText3: #8b93a1;
+    --lgAccent: #3d7be0;
+    --lgAccentSoft: rgba(61, 123, 224, 0.10);
+    --lgCta: #1d222b;
+    --lgCtaText: #ffffff;
+    --lgDot: rgba(20, 30, 50, 0.13);
+    --lgNodeBg: rgba(255, 255, 255, 0.92);
+    --lgFlowBg: rgba(255, 255, 255, 0.66);
+    --lgGlow: rgba(61, 123, 224, 0.10);
+    --lgPaneBg: #ffffff;
+    --lgDanger: #d45252;
+  }
+
+  .screen {
+    position: relative; display: flex;
+    width: 1600px; height: 1000px;
+    background: var(--lgBg); color: var(--lgText);
+    font-size: 13px; line-height: 1.6; overflow: hidden;
+  }
+
+  /* ---------- 左栏：产品画布叙事 ---------- */
+  /* 横向不留 padding：左栏宽度即基准，故事块按黄金分割定位；
+     Logo 与页脚各自贴回 56px 边距，形成"报头 + 缩进正文"的版式 */
+  .paneBrand {
+    position: relative; flex: 0 0 61.8%; min-width: 0;
+    display: flex; flex-direction: column; justify-content: center;
+    padding: 48px 0; overflow: hidden;
+    background: var(--lgCanvas);
+  }
+  .paneBrand::before {
+    content: ""; position: absolute; inset: 0; pointer-events: none;
+    background-image: radial-gradient(var(--lgDot) 1px, transparent 1px);
+    background-size: 24px 24px; background-position: -1px -1px;
+    mask-image: radial-gradient(125% 105% at 10% 6%, #000 0%, rgba(0, 0, 0, 0.55) 46%, transparent 86%);
+  }
+  .paneBrand::after {
+    content: ""; position: absolute; pointer-events: none;
+    top: -220px; left: -180px; width: 760px; height: 700px;
+    background: radial-gradient(circle at center, var(--lgGlow), transparent 64%);
+  }
+
+  .brandBar {
+    position: absolute; z-index: 2; top: 44px; left: 56px;
+    display: flex; align-items: center; gap: 10px;
+  }
+  .brandBar .badge { width: 36px; height: 36px; flex: none; display: block; }
+  .brandBar .word {
+    color: var(--lgText); font-size: 19px; font-weight: 600;
+    letter-spacing: -0.3px; line-height: 1.3;
+  }
+
+  /* 1600×1000 基准：双栏 61.8 : 38.2 → 左栏 988.8、右栏 611.2；
+     故事块列宽 611（栏宽 61.8%）→ 左留白 144、右 233，比例 1 : 1.618 */
+  .story { position: relative; z-index: 2; width: 611px; margin-left: 144px; }
+  .eyebrow {
+    color: var(--lgText3); font-size: 10.5px; letter-spacing: 0.18em;
+  }
+  .headline {
+    margin: 14px 0 16px; color: var(--lgText);
+    font-size: 40px; font-weight: 600; line-height: 1.2; letter-spacing: -1px;
+  }
+  .lede {
+    max-width: 440px; color: var(--lgText2);
+    font-size: 13px; line-height: 1.9;
+  }
+
+  .flow {
+    margin-top: 34px; padding: 16px;
+    border: 1px solid var(--lgLineSoft); border-radius: 16px;
+    background: var(--lgFlowBg);
+  }
+  .chain { display: flex; align-items: stretch; }
+  .nodeCard {
+    flex: 1 1 0; min-width: 0;
+    padding: 11px 12px 12px;
+    border: 1px solid var(--lgLine); border-radius: 12px;
+    background: var(--lgNodeBg);
+  }
+  .nodeType {
+    display: flex; align-items: center; gap: 5px;
+    color: var(--lgText3); font-size: 10.5px; letter-spacing: 0.02em;
+  }
+  .nodeType .dot { width: 5px; height: 5px; border-radius: 50%; flex: none; }
+  .dotText { background: #e8a33d; }
+  .dotImage { background: #e56ba0; }
+  .dotVideo { background: #4cc38a; }
+  .dotAudio { background: #9e8cff; }
+  .nodeCard .name {
+    display: block; margin-top: 6px;
+    color: var(--lgText); font-size: 12.5px; font-weight: 500;
+  }
+  .link { flex: 0 0 18px; align-self: center; height: 1px; background: var(--lgLineStrong); }
+  .flowNote {
+    display: flex; align-items: center; gap: 6px;
+    margin-top: 12px; color: var(--lgText3); font-size: 10.5px;
+  }
+  .flowNote .sep { opacity: 0.5; }
+
+  .brandFoot {
+    position: absolute; z-index: 2; bottom: 40px; left: 56px; right: 56px;
+    display: flex; justify-content: space-between;
+    color: var(--lgText3); font-size: 10.5px; font-variant-numeric: tabular-nums;
+  }
+
+  /* ---------- 右栏：表单 ---------- */
+  .paneForm {
+    position: relative; flex: 0 0 38.2%; min-width: 0;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    padding: 0 56px; border-left: 1px solid var(--lgLineSoft);
+    background: var(--lgPaneBg);
+  }
+  .formCol { width: 352px; max-width: 100%; }
+  .formTitle { margin: 0; color: var(--lgText); font-size: 24px; font-weight: 600; letter-spacing: -0.4px; }
+  .formSub { margin: 8px 0 0; color: var(--lgText2); font-size: 12.5px; }
+
+  .fieldLabel {
+    display: block; margin: 18px 0 6px;
+    color: var(--lgText2); font-size: 11.5px;
+  }
+  .field {
+    display: flex; align-items: center; gap: 9px;
+    height: 42px; padding: 0 12px;
+    border: 1px solid var(--lgLine); border-radius: 8px;
+    background: var(--lgInset); color: var(--lgText3);
+    font-size: 13px;
+  }
+  .field .ico { width: 16px; height: 16px; flex: none; }
+  .field .ph { flex: 1; min-width: 0; color: var(--lgText3); }
+  .field .val { flex: 1; min-width: 0; color: var(--lgText); }
+  .field.focus {
+    border-color: var(--lgAccent); color: var(--lgAccent);
+    box-shadow: 0 0 0 3px var(--lgAccentSoft);
+  }
+  .field.error { border-color: var(--lgDanger); }
+  .field .eye { margin-left: auto; color: var(--lgText3); }
+
+  .row { display: flex; align-items: center; justify-content: space-between; margin-top: 16px; }
+  .check { display: flex; align-items: center; gap: 7px; color: var(--lgText2); font-size: 12.5px; }
+  .box {
+    width: 14px; height: 14px; border-radius: 3px;
+    border: 1px solid var(--lgAccent); background: var(--lgAccent);
+    display: flex; align-items: center; justify-content: center; flex: none;
+  }
+  .box svg { width: 9px; height: 9px; color: #fff; }
+  .linkBtn { color: var(--lgAccent); font-size: 12.5px; }
+
+  .cta {
+    display: flex; align-items: center; justify-content: center; gap: 8px;
+    width: 100%; height: 40px; margin-top: 20px;
+    border-radius: 10px; background: var(--lgCta); color: var(--lgCtaText);
+    font-size: 13.5px; font-weight: 500;
+  }
+  .cta svg { width: 15px; height: 15px; }
+  .errText { margin: 10px 0 0; color: var(--lgDanger); font-size: 11.5px; }
+
+  .split {
+    display: flex; align-items: center; gap: 10px;
+    margin: 20px 0 14px; color: var(--lgText3); font-size: 10.5px;
+  }
+  .split::before, .split::after { content: ""; flex: 1; height: 1px; background: var(--lgLineSoft); }
+  .ghost {
+    display: flex; align-items: center; justify-content: center;
+    width: 100%; height: 38px;
+    border: 1px solid var(--lgLine); border-radius: 9px;
+    background: transparent; color: var(--lgText2);
+    font-size: 12.5px;
+  }
+  .help { margin: 20px 0 0; color: var(--lgText3); font-size: 11px; line-height: 1.7; }
+
+  .formFoot {
+    position: absolute; bottom: 28px; left: 0; right: 0;
+    display: flex; align-items: center; justify-content: center; gap: 6px;
+    color: var(--lgText3); font-size: 10.5px;
+  }
+  .formFoot svg { width: 12px; height: 12px; }
+
+  .spinner {
+    width: 14px; height: 14px; flex: none; border-radius: 50%;
+    border: 2px solid rgba(16, 17, 20, 0.22); border-top-color: #101114;
+  }
+
+  /* ===== 状态面板 ===== */
+  .stateGrid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+  .stateCard {
+    padding: 12px; border: 1px solid var(--lineSoft); border-radius: 14px; background: var(--chrome);
+  }
+  .stateCard > .label {
+    display: flex; justify-content: space-between; align-items: baseline;
+    margin-bottom: 10px; color: var(--text2); font-size: 11.5px;
+  }
+  .stateCard > .label span { color: var(--text3); font-size: 10px; }
+  .stateBody { padding: 18px; border-radius: 10px; background: var(--lgBg); }
+  .stateBody .formCol { width: 100%; }
+  .stateBody .formTitle { font-size: 17px; }
+
+  /* ===== 规格表 ===== */
+  table.spec { width: 100%; border-collapse: collapse; margin-top: 6px; table-layout: fixed; }
+  table.spec th {
+    padding: 9px 12px; border-bottom: 1px solid var(--line);
+    color: var(--text3); font-size: 10.5px; font-weight: 400;
+    letter-spacing: 0.06em; text-align: left;
+  }
+  table.spec td {
+    padding: 10px 12px; border-bottom: 1px solid var(--lineSoft);
+    color: var(--text2); font-size: 12px; vertical-align: top;
+  }
+  table.spec td:first-child { color: var(--text); }
+  table.spec code {
+    display: inline-block;
+    padding: 1px 5px; border-radius: 4px; background: var(--panel2);
+    color: var(--text2); font-family: ui-monospace, "Cascadia Code", Consolas, monospace; font-size: 11px;
+    white-space: nowrap;
+  }
+  table.spec code + code { margin-left: 3px; }
+  table.spec .swatch { display: inline-flex; align-items: center; gap: 6px; }
+  table.spec .chip {
+    width: 10px; height: 10px; border-radius: 3px; border: 1px solid rgba(255, 255, 255, 0.14); flex: none;
+  }
+  .twoCol { display: grid; grid-template-columns: 1fr 1fr; gap: 34px; }
+
+  .changes { display: grid; gap: 8px; margin-top: 6px; }
+  .change {
+    display: grid; grid-template-columns: 22px 1fr; gap: 10px;
+    padding: 11px 14px; border: 1px solid var(--lineSoft); border-radius: 10px;
+    background: var(--panel2); color: var(--text2); font-size: 12.5px; line-height: 1.7;
+  }
+  .change b { color: var(--text); font-weight: 500; }
+  .change .i { color: var(--accent); font-size: 11px; font-variant-numeric: tabular-nums; }
+  .change.del .i { color: var(--danger); }
+
+  .todo {
+    margin-top: 14px; padding: 16px 18px;
+    border: 1px solid rgba(110, 158, 255, 0.32); border-radius: 12px;
+    background: var(--accentSoft);
+  }
+  .todo h3 { margin-bottom: 8px; color: var(--accent); font-size: 12.5px; font-weight: 500; }
+  .todo ol { margin-left: 16px; color: var(--text2); font-size: 12.5px; line-height: 1.9; }
+  .todo b { color: var(--text); font-weight: 500; }
+  .entry {
+    margin-top: 22px; padding: 14px 16px;
+    border: 1px solid rgba(110, 158, 255, 0.32); border-radius: 12px;
+    background: var(--accentSoft);
+  }
+  .entry b { color: var(--accent); font-weight: 500; font-size: 11px; letter-spacing: 0.12em; }
+  .entry ol { display: grid; grid-template-columns: auto auto; justify-content: start; gap: 4px 28px; margin: 10px 0 0; padding: 0; list-style: none; color: var(--text2); font-size: 12.5px; }
+  .entry li { line-height: 1.75; }
+  .entry code { padding: 1px 5px; border-radius: 4px; background: rgba(11, 12, 15, 0.35); font-family: ui-monospace, Consolas, monospace; font-size: 11px; }
+  .docFoot { margin-top: 44px; padding-top: 18px; border-top: 1px solid var(--lineSoft); color: var(--text3); font-size: 10.5px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header class="docHead">
+    <div class="kicker">TAKEONE · LOGIN REDESIGN · V2</div>
+    <h1>登录页 · 双栏叙事（v2 设计稿）</h1>
+    <p>
+      这一版不改叙事结构，仍然左「故事」右「表单」，但把左栏从「科幻片头」拉回项目自己的画布语言：去掉橙/粉/绿/紫四色光带与胶片取景框，
+      换成画布点阵、一条从剧本走到成片的节点链路，以及唯一一处主色辉光。颜色全部取自 <code style="font-size:12px;color:#9aa0a8">docs/design.md</code> 的 token，
+      深色为默认，浅色只替换 token、不改结构。
+    </p>
+    <div class="pillRow">
+      <span class="pill accent"><b>双栏 61.8 / 38.2</b> · 黄金分割</span>
+      <span class="pill"><b>1 : 1.618</b> 左栏左右留白</span>
+      <span class="pill"><b>7 个</b> token 全部复用</span>
+      <span class="pill"><b>0</b> 处彩色装饰</span>
+      <span class="pill">深色默认 · 浅色同构</span>
+      <span class="pill">只改 template + style</span>
+    </div>
+
+    <div class="entry">
+      <b>落地入口 · IMPLEMENTATION</b>
+      <ol>
+        <li>① 本文档 —— 配色、结构与规格</li>
+        <li>② <code>loginResponsiveV2.html</code> —— 分辨率与缩放规则</li>
+        <li>③ <code>loginPrototype.html</code> —— 可直接搬运的完整 CSS</li>
+        <li>改动文件：<code>apps/web/src/pages/login/index.vue</code>（仅 template + style）</li>
+      </ol>
+    </div>
+  </header>
+
+  <!-- ================= 01 深色 ================= -->
+  <section class="chapter">
+    <div class="chapterHead"><span class="num">01</span><h2>深色（默认主题）</h2><em>DARK</em></div>
+    <p class="chapterNote">
+      左栏底色直接使用画布色 <code style="color:#9aa0a8">#0C0D11</code> + 24px 点阵，等于把工作台画布搬到登录页；节点链路用中性灰卡片，类型色只落在 5px 圆点上。
+      主色只出现在左上角一处极低透明度辉光、输入框焦点环与「忘记密码」链接，主按钮保持白底黑字。<br />
+      双栏本身按 <b>61.8 : 38.2</b> 分割（左长右短）；左栏故事块再取栏宽的 61.8%，剩余宽度按 <b>1 : 1.618</b> 分给左右（左短右长），因此整块靠近左边但保留一段可感知的留白；Logo 与页脚仍贴 56px 边距，形成「报头 + 缩进正文」的版式。
+    </p>
+    <div class="frame">
+      <span class="frameTag">1600 × 1000 · 100%</span>
+      <div class="screen themeDark">
+        <section class="paneBrand">
+          <div class="brandBar">
+            <svg class="badge" viewBox="0 0 512 512" aria-hidden="true">
+              <defs>
+                <linearGradient id="badgeBgA" x1="0%" y1="0%" x2="100%" y2="100%">
+                  <stop offset="0%" stop-color="#2B3F6E" /><stop offset="100%" stop-color="#16213C" />
+                </linearGradient>
+                <mask id="badgeMaskA">
+                  <rect x="-200" y="-200" width="1424" height="1424" fill="white" />
+                  <polygon points="418,320 454,320 384,460 348,460" fill="black" />
+                  <polygon points="528,320 564,320 494,460 458,460" fill="black" />
+                  <polygon points="638,320 674,320 604,460 568,460" fill="black" />
+                </mask>
+              </defs>
+              <rect x="2" y="2" width="508" height="508" rx="118" ry="118" fill="url(#badgeBgA)" stroke="#CFE0FF" stroke-opacity="0.16" stroke-width="2" />
+              <g transform="scale(0.8) translate(-192 -192)">
+                <g transform="rotate(-12 312 422)" mask="url(#badgeMaskA)">
+                  <rect x="312" y="364" width="400" height="58" rx="12" ry="12" fill="#CFE0FF" />
+                </g>
+                <path d="M 312 456 Q 312 444 324 444 L 554 444 L 496 502 L 370 502 L 370 670 L 654 670 L 654 534 L 506 534 L 596 444 L 700 444 Q 712 444 712 456 L 712 716 Q 712 728 700 728 L 324 728 Q 312 728 312 716 Z" fill="#CFE0FF" />
+              </g>
+            </svg>
+            <span class="word">TakeOne</span>
+          </div>
+
+          <div class="story">
+            <p class="eyebrow">AI 短剧工作台</p>
+            <h1 class="headline">把一句话，<br />变成一整部短剧。</h1>
+            <p class="lede">剧本、分镜、画面与配音在同一条画布上完成。<br />搬运交给 Agent，你只需要决定故事往哪走。</p>
+
+            <div class="flow">
+              <div class="chain">
+                <div class="nodeCard">
+                  <span class="nodeType"><i class="dot dotText"></i>文本</span>
+                  <strong class="name">剧本</strong>
+                </div>
+                <span class="link"></span>
+                <div class="nodeCard">
+                  <span class="nodeType"><i class="dot dotImage"></i>图像</span>
+                  <strong class="name">分镜</strong>
+                </div>
+                <span class="link"></span>
+                <div class="nodeCard">
+                  <span class="nodeType"><i class="dot dotVideo"></i>视频</span>
+                  <strong class="name">镜头</strong>
+                </div>
+                <span class="link"></span>
+                <div class="nodeCard">
+                  <span class="nodeType"><i class="dot dotAudio"></i>音频</span>
+                  <strong class="name">配音</strong>
+                </div>
+              </div>
+              <div class="flowNote">
+                <span>同一条画布</span><span class="sep">·</span><span>7 类节点</span><span class="sep">·</span><span>11 个 Agent 工具</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="brandFoot">
+            <span>v1.1.0 · 私有部署版</span>
+            <span>画布与素材保存在你的账号空间</span>
+          </div>
+        </section>
+
+        <section class="paneForm">
+          <div class="formCol">
+            <h2 class="formTitle">登录工作台</h2>
+            <p class="formSub">使用工作室分配的账号继续你的项目。</p>
+
+            <label class="fieldLabel">用户名</label>
+            <div class="field">
+              <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="12" cy="7.5" r="4" /><path d="M5 21v-1.5A6.5 6.5 0 0 1 11.5 13h1A6.5 6.5 0 0 1 19 19.5V21" /></svg>
+              <span class="ph">请输入用户名</span>
+            </div>
+
+            <label class="fieldLabel">密码</label>
+            <div class="field">
+              <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><rect x="4" y="10.5" width="16" height="10" rx="2.5" /><path d="M8 10.5V7a4 4 0 0 1 8 0v3.5" /></svg>
+              <span class="ph">请输入密码</span>
+              <svg class="ico eye" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z" /><circle cx="12" cy="12" r="2.75" /></svg>
+            </div>
+
+            <div class="row">
+              <span class="check">
+                <span class="box"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12.5 9.5 18 20 6.5" /></svg></span>
+                记住我
+              </span>
+              <span class="linkBtn">忘记密码？</span>
+            </div>
+
+            <div class="cta">
+              登录
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 12h14" /><path d="M13 6.5 18.5 12 13 17.5" /></svg>
+            </div>
+
+            <div class="split">首次使用 TakeOne？</div>
+            <div class="ghost">创建账号</div>
+            <p class="help">遇到问题？联系工作室管理员，或查看部署文档。</p>
+          </div>
+
+          <div class="formFoot">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><rect x="4.5" y="10.5" width="15" height="9.5" rx="2" /><path d="M8 10.5V7.5a4 4 0 0 1 8 0v3" /></svg>
+            模型 Key 与个人记忆按账号隔离
+          </div>
+        </section>
+      </div>
+    </div>
+    <div class="frameCap"><span>深色：画布底 #0C0D11 + 点阵 24px，右栏 #0B0C0F，1px 分隔线 #1C1D23</span><span>主按钮 #F2F3F5 / #101114</span></div>
+  </section>
+
+  <!-- ================= 02 浅色 ================= -->
+  <section class="chapter">
+    <div class="chapterHead"><span class="num">02</span><h2>浅色（同构，仅换 token）</h2><em>LIGHT</em></div>
+    <p class="chapterNote">
+      结构与深色完全一致，只替换 surface / line / text 三层值：画布变 <code style="color:#9aa0a8">#EEF0F4</code>，右栏转白、输入框回到 <code style="color:#9aa0a8">#F2F3F6</code> 内嵌色，主按钮翻成深底白字。
+      点阵沿用 token 值，加一层由左上向右下的渐隐蒙版，避免浅底上出现满屏灰点。
+    </p>
+    <div class="frame lightFrame">
+      <span class="frameTag">1600 × 1000 · 100%</span>
+      <div class="screen themeLight">
+        <section class="paneBrand">
+          <div class="brandBar">
+            <svg class="badge" viewBox="0 0 512 512" aria-hidden="true">
+              <defs>
+                <linearGradient id="badgeBgB" x1="0%" y1="0%" x2="100%" y2="100%">
+                  <stop offset="0%" stop-color="#2B3F6E" /><stop offset="100%" stop-color="#16213C" />
+                </linearGradient>
+                <mask id="badgeMaskB">
+                  <rect x="-200" y="-200" width="1424" height="1424" fill="white" />
+                  <polygon points="418,320 454,320 384,460 348,460" fill="black" />
+                  <polygon points="528,320 564,320 494,460 458,460" fill="black" />
+                  <polygon points="638,320 674,320 604,460 568,460" fill="black" />
+                </mask>
+              </defs>
+              <rect x="2" y="2" width="508" height="508" rx="118" ry="118" fill="url(#badgeBgB)" stroke="#CFE0FF" stroke-opacity="0.16" stroke-width="2" />
+              <g transform="scale(0.8) translate(-192 -192)">
+                <g transform="rotate(-12 312 422)" mask="url(#badgeMaskB)">
+                  <rect x="312" y="364" width="400" height="58" rx="12" ry="12" fill="#CFE0FF" />
+                </g>
+                <path d="M 312 456 Q 312 444 324 444 L 554 444 L 496 502 L 370 502 L 370 670 L 654 670 L 654 534 L 506 534 L 596 444 L 700 444 Q 712 444 712 456 L 712 716 Q 712 728 700 728 L 324 728 Q 312 728 312 716 Z" fill="#CFE0FF" />
+              </g>
+            </svg>
+            <span class="word">TakeOne</span>
+          </div>
+
+          <div class="story">
+            <p class="eyebrow">AI 短剧工作台</p>
+            <h1 class="headline">把一句话，<br />变成一整部短剧。</h1>
+            <p class="lede">剧本、分镜、画面与配音在同一条画布上完成。<br />搬运交给 Agent，你只需要决定故事往哪走。</p>
+
+            <div class="flow">
+              <div class="chain">
+                <div class="nodeCard">
+                  <span class="nodeType"><i class="dot dotText"></i>文本</span>
+                  <strong class="name">剧本</strong>
+                </div>
+                <span class="link"></span>
+                <div class="nodeCard">
+                  <span class="nodeType"><i class="dot dotImage"></i>图像</span>
+                  <strong class="name">分镜</strong>
+                </div>
+                <span class="link"></span>
+                <div class="nodeCard">
+                  <span class="nodeType"><i class="dot dotVideo"></i>视频</span>
+                  <strong class="name">镜头</strong>
+                </div>
+                <span class="link"></span>
+                <div class="nodeCard">
+                  <span class="nodeType"><i class="dot dotAudio"></i>音频</span>
+                  <strong class="name">配音</strong>
+                </div>
+              </div>
+              <div class="flowNote">
+                <span>同一条画布</span><span class="sep">·</span><span>7 类节点</span><span class="sep">·</span><span>11 个 Agent 工具</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="brandFoot">
+            <span>v1.1.0 · 私有部署版</span>
+            <span>画布与素材保存在你的账号空间</span>
+          </div>
+        </section>
+
+        <section class="paneForm">
+          <div class="formCol">
+            <h2 class="formTitle">登录工作台</h2>
+            <p class="formSub">使用工作室分配的账号继续你的项目。</p>
+
+            <label class="fieldLabel">用户名</label>
+            <div class="field">
+              <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="12" cy="7.5" r="4" /><path d="M5 21v-1.5A6.5 6.5 0 0 1 11.5 13h1A6.5 6.5 0 0 1 19 19.5V21" /></svg>
+              <span class="ph">请输入用户名</span>
+            </div>
+
+            <label class="fieldLabel">密码</label>
+            <div class="field">
+              <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><rect x="4" y="10.5" width="16" height="10" rx="2.5" /><path d="M8 10.5V7a4 4 0 0 1 8 0v3.5" /></svg>
+              <span class="ph">请输入密码</span>
+              <svg class="ico eye" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z" /><circle cx="12" cy="12" r="2.75" /></svg>
+            </div>
+
+            <div class="row">
+              <span class="check">
+                <span class="box"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12.5 9.5 18 20 6.5" /></svg></span>
+                记住我
+              </span>
+              <span class="linkBtn">忘记密码？</span>
+            </div>
+
+            <div class="cta">
+              登录
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 12h14" /><path d="M13 6.5 18.5 12 13 17.5" /></svg>
+            </div>
+
+            <div class="split">首次使用 TakeOne？</div>
+            <div class="ghost">创建账号</div>
+            <p class="help">遇到问题？联系工作室管理员，或查看部署文档。</p>
+          </div>
+
+          <div class="formFoot">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><rect x="4.5" y="10.5" width="15" height="9.5" rx="2" /><path d="M8 10.5V7.5a4 4 0 0 1 8 0v3" /></svg>
+            模型 Key 与个人记忆按账号隔离
+          </div>
+        </section>
+      </div>
+    </div>
+    <div class="frameCap"><span>浅色：画布底 #EEF0F4，卡片 #FFFFFF，边框 #E2E4EA</span><span>主按钮 #1D222B / #FFFFFF</span></div>
+  </section>
+
+  <!-- ================= 03 状态 ================= -->
+  <section class="chapter">
+    <div class="chapterHead"><span class="num">03</span><h2>字段与状态</h2><em>STATES</em></div>
+    <p class="chapterNote">同一套字段，四种状态。焦点用主色边框 + 3px 浅底外环，错误只改边框与文案、不位移元素，加载保留原按钮宽度。</p>
+    <div class="stateGrid">
+      <div class="stateCard themeDark">
+        <div class="label">默认<span>default</span></div>
+        <div class="stateBody">
+          <div class="formCol">
+            <h2 class="formTitle">登录工作台</h2>
+            <label class="fieldLabel">用户名</label>
+            <div class="field">
+              <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="12" cy="7.5" r="4" /><path d="M5 21v-1.5A6.5 6.5 0 0 1 11.5 13h1A6.5 6.5 0 0 1 19 19.5V21" /></svg>
+              <span class="ph">请输入用户名</span>
+            </div>
+            <label class="fieldLabel">密码</label>
+            <div class="field">
+              <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><rect x="4" y="10.5" width="16" height="10" rx="2.5" /><path d="M8 10.5V7a4 4 0 0 1 8 0v3.5" /></svg>
+              <span class="ph">请输入密码</span>
+            </div>
+            <div class="cta" style="margin-top:18px">登录</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="stateCard themeDark">
+        <div class="label">聚焦<span>focus-visible</span></div>
+        <div class="stateBody">
+          <div class="formCol">
+            <h2 class="formTitle">登录工作台</h2>
+            <label class="fieldLabel">用户名</label>
+            <div class="field focus">
+              <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="12" cy="7.5" r="4" /><path d="M5 21v-1.5A6.5 6.5 0 0 1 11.5 13h1A6.5 6.5 0 0 1 19 19.5V21" /></svg>
+              <span class="val">linqing</span>
+            </div>
+            <label class="fieldLabel">密码</label>
+            <div class="field">
+              <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><rect x="4" y="10.5" width="16" height="10" rx="2.5" /><path d="M8 10.5V7a4 4 0 0 1 8 0v3.5" /></svg>
+              <span class="ph">请输入密码</span>
+            </div>
+            <div class="cta" style="margin-top:18px">登录</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="stateCard themeDark">
+        <div class="label">错误 / 加载<span>error · loading</span></div>
+        <div class="stateBody">
+          <div class="formCol">
+            <h2 class="formTitle">登录工作台</h2>
+            <label class="fieldLabel">用户名</label>
+            <div class="field error">
+              <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="12" cy="7.5" r="4" /><path d="M5 21v-1.5A6.5 6.5 0 0 1 11.5 13h1A6.5 6.5 0 0 1 19 19.5V21" /></svg>
+              <span class="val">linqing</span>
+            </div>
+            <label class="fieldLabel">密码</label>
+            <div class="field error">
+              <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><rect x="4" y="10.5" width="16" height="10" rx="2.5" /><path d="M8 10.5V7a4 4 0 0 1 8 0v3.5" /></svg>
+              <span class="ph">请输入密码</span>
+            </div>
+            <p class="errText">用户名或密码不正确</p>
+            <div class="cta" style="margin-top:14px">
+              <span class="spinner"></span>登录中
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= 04 规则 ================= -->
+  <section class="chapter">
+    <div class="chapterHead"><span class="num">04</span><h2>落地规格</h2><em>SPEC</em></div>
+    <p class="chapterNote">全部数值来自 <code style="color:#9aa0a8">docs/design.md</code>，没有新增独立配色。下表的 px 是 <b>1600×1000 基准值</b>；其余分辨率与浏览器缩放下的换算规则见 <b>docs/design/loginResponsiveV2.html</b>。</p>
+
+    <table class="spec specColor">
+      <colgroup><col style="width:20%" /><col style="width:26%" /><col style="width:54%" /></colgroup>
+      <thead><tr><th>位置</th><th>Token</th><th>深色 / 浅色</th></tr></thead>
+      <tbody>
+        <tr><td>页面底 / 右栏</td><td><code>--tf-bg</code></td><td><span class="swatch"><i class="chip" style="background:#0b0c0f"></i>#0B0C0F</span> / <span class="swatch"><i class="chip" style="background:#f3f4f7"></i>#F3F4F7</span></td></tr>
+        <tr><td>左栏画布底</td><td><code>--tf-canvas-bg</code></td><td><span class="swatch"><i class="chip" style="background:#0c0d11"></i>#0C0D11</span> / <span class="swatch"><i class="chip" style="background:#eef0f4"></i>#EEF0F4</span></td></tr>
+        <tr><td>画布点阵</td><td><code>--tf-dot-color</code></td><td>rgba(255,255,255,.09) / rgba(20,30,50,.13)</td></tr>
+        <tr><td>节点卡 / 链路容器</td><td><code>--tf-panel</code></td><td><span class="swatch"><i class="chip" style="background:#14151a"></i>#14151A</span> / <span class="swatch"><i class="chip" style="background:#ffffff"></i>#FFFFFF</span></td></tr>
+        <tr><td>输入框</td><td><code>--tf-inset</code></td><td><span class="swatch"><i class="chip" style="background:#101117"></i>#101117</span> / <span class="swatch"><i class="chip" style="background:#f2f3f6"></i>#F2F3F6</span></td></tr>
+        <tr><td>常规 / 弱分隔线</td><td><code>--tf-line</code><code>--tf-line-soft</code></td><td>#23242B · #1C1D23 / #E2E4EA · #ECEEF2</td></tr>
+        <tr><td>主 / 次 / 辅文字</td><td><code>--tf-text</code><code>--tf-text-2</code><code>--tf-text-3</code></td><td>#ECEEF1 · #9AA0A8 · #626873 / #1D222B · #59616F · #8B93A1</td></tr>
+        <tr><td>焦点 / 链接</td><td><code>--tf-accent</code></td><td><span class="swatch"><i class="chip" style="background:#6e9eff"></i>#6E9EFF</span> / <span class="swatch"><i class="chip" style="background:#3d7be0"></i>#3D7BE0</span></td></tr>
+        <tr><td>主按钮</td><td><code>--tf-cta</code> / <code>--tf-cta-text</code></td><td>#F2F3F5 底 / #101114 字 · 浅色反转为 #1D222B 底 / #FFFFFF 字</td></tr>
+        <tr><td>错误</td><td><code>--tf-danger</code></td><td><span class="swatch"><i class="chip" style="background:#e5636b"></i>#E5636B</span> / <span class="swatch"><i class="chip" style="background:#d45252"></i>#D45252</span></td></tr>
+        <tr><td>类型点（仅 5px 圆点）</td><td>文本 / 图像 / 视频 / 音频</td><td>#E8A33D · #E56BA0 · #4CC38A · #9E8CFF / #C07F1D · #D4528A · #2F9E6E · #7E6AE0</td></tr>
+      </tbody>
+    </table>
+
+    <div class="twoCol" style="margin-top:26px">
+      <div>
+        <table class="spec">
+          <colgroup><col style="width:38%" /><col style="width:62%" /></colgroup>
+          <thead><tr><th colspan="2">排版</th></tr></thead>
+          <tbody>
+            <tr><td>主标题</td><td>40px / 600 / 1.2 / 字距 -1px</td></tr>
+            <tr><td>品牌字标</td><td>19px / 600 / 字距 -0.3px</td></tr>
+            <tr><td>表单标题</td><td>24px / 600 / 字距 -0.4px</td></tr>
+            <tr><td>说明正文</td><td>13px / 1.9，最大宽 440px</td></tr>
+            <tr><td>字段标签</td><td>11.5px，距上一字段 18px</td></tr>
+            <tr><td>节点名 / 类型</td><td>12.5px 500 / 10.5px</td></tr>
+            <tr><td>按钮文字</td><td>13.5px / 500</td></tr>
+            <tr><td>元信息</td><td>10.5px，tabular-nums</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div>
+        <table class="spec">
+          <colgroup><col style="width:34%" /><col style="width:66%" /></colgroup>
+          <thead><tr><th colspan="2">尺寸</th></tr></thead>
+          <tbody>
+            <tr><td>双栏 / 表单列</td><td>61.8 : 38.2，表单列 352px，栏内边距 56px</td></tr>
+            <tr><td>左栏故事块 · 列宽</td><td>611px = 左栏 988.8 × 61.8%（420–760 之间取值）</td></tr>
+            <tr><td>左栏故事块 · 左右留白</td><td>左 144 / 右 233，比例 1 : 1.618</td></tr>
+            <tr><td>输入框</td><td>高 42px，圆角 8px，内边距 12px</td></tr>
+            <tr><td>主按钮</td><td>高 40px，圆角 10px</td></tr>
+            <tr><td>次按钮</td><td>高 38px，圆角 9px</td></tr>
+            <tr><td>节点卡</td><td>圆角 12px，内边距 11 / 12px</td></tr>
+            <tr><td>链路间隔</td><td>18px，1px 描边连接</td></tr>
+            <tr><td>链路容器</td><td>圆角 16px，内边距 16px，1px 边框</td></tr>
+            <tr><td>点阵</td><td>1px 圆点，间距 24px</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="changes" style="margin-top:22px">
+      <div class="change del"><span class="i">−</span><span><b>去掉四条彩色光带与胶片取景框。</b>橙 / 粉 / 绿 / 紫同时出现在一屏里，违反「类型色只表达语义」，也把注意力从登录动作上带走。</span></div>
+      <div class="change del"><span class="i">−</span><span><b>去掉 STUDIO 徽标。</b>品牌只有 TakeOne，不再自造后缀。</span></div>
+      <div class="change del"><span class="i">−</span><span><b>去掉「16:9 / 24 FPS / TAKE 01」等拍摄参数装饰。</b>它们不承载信息，只制造噪音。</span></div>
+      <div class="change"><span class="i">+</span><span><b>左栏换成产品画布语言：</b>画布底 + 24px 点阵 + 一条「剧本 → 分镜 → 镜头 → 配音」节点链路，类型色只落在 5px 圆点上。</span></div>
+      <div class="change"><span class="i">+</span><span><b>唯一一处主色辉光</b>压在左上角（10% 透明度），不给正文降对比度。</span></div>
+      <div class="change"><span class="i">+</span><span><b>表单列 340 → 352px，输入框 40 → 42px。</b>双栏右栏此前偏窄，长用户名容易挤。</span></div>
+      <div class="change"><span class="i">+</span><span><b>底部信息收敛为一行。</b>左栏版本与账号空间说明同行右对齐，右栏只留账号隔离提示。</span></div>
+    </div>
+  </section>
+
+  <!-- ================= 05 落地范围 ================= -->
+  <section class="chapter">
+    <div class="chapterHead"><span class="num">05</span><h2>改动范围与验收</h2><em>SCOPE</em></div>
+    <p class="chapterNote">只动一个文件：<code style="color:#9aa0a8">apps/web/src/pages/login/index.vue</code>。template 与 style 重写，<code style="color:#9aa0a8">&lt;script setup&gt;</code> 里的登录 / 注册逻辑、错误文案、跳转全部保持原样。</p>
+    <table class="spec">
+      <colgroup><col style="width:16%" /><col style="width:84%" /></colgroup>
+      <thead><tr><th>项</th><th>说明</th></tr></thead>
+      <tbody>
+        <tr><td>新增类名</td><td><code>brandBar</code> <code>story</code> <code>flow</code> <code>chain</code> <code>nodeCard</code> <code>nodeType</code> <code>flowNote</code> <code>formCol</code> <code>formFoot</code>，全部小驼峰</td></tr>
+        <tr><td>新增局部变量</td><td>仅 <code>--loginCanvas</code> <code>--loginDot</code> <code>--loginNodeBg</code>，值分别取自 <code>--tf-canvas-bg</code> / <code>--tf-dot-color</code> / <code>--tf-panel</code></td></tr>
+        <tr><td>保留</td><td>用户名 / 昵称 / 密码 / 确认密码四字段、记住我、忘记密码提示、登录与注册双模式切换、加载与错误态、转场动效</td></tr>
+        <tr><td>删除</td><td>品牌栏「STUDIO」徽标、<code>brandGrid</code> / <code>brandGlow</code> / 光带装饰层、<code>brandChips</code> 类型色胶囊</td></tr>
+        <tr><td>响应式</td><td>1280–1920px 桌面浏览器；1280px 下节点卡约 110px 宽、文案不换行错位，表单列固定 352px 居中</td></tr>
+        <tr><td>验收</td><td>① 屏幕内除 4 个 5px 类型圆点外无其他彩色装饰；② 唯一主按钮为白底黑字（浅色为深底白字）；③ 键盘 Tab 全链路可见焦点；④ <code>prefers-reduced-motion</code> 下无动画；⑤ 1440 与 1280 两档截图与设计稿一致</td></tr>
+      </tbody>
+    </table>
+
+    <div class="todo">
+      <h3>批准前请确认一件事</h3>
+      <ol>
+        <li><b>浅色要不要接上主题？</b>现状是登录页锁死深色（注释写着「固定深色品牌语境」）。我建议跟随 <b>系统 / 账号主题</b>：浅色用户登录时不会先看到一屏黑再跳进浅色工作台。若你希望保留「登录页恒为深色」，我就只落地第 01 屏。</li>
+      </ol>
+    </div>
+  </section>
+
+  <div class="docFoot">TakeOne · 登录页设计稿 v2.2（双栏与左栏均为黄金分割）· 2026-12-04 · <b style="color:#9aa0a8;font-weight:400">已批准</b> · 待落地到 apps/web/src/pages/login/index.vue</div>
+</div>
+</body>
+</html>

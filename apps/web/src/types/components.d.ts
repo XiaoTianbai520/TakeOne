@@ -95,6 +95,7 @@ declare module 'vue' {
     NodeMenuSettings: typeof import('./../components/settings/panels/general/nodeMenuSettings.vue')['default']
     Personalization: typeof import('./../components/settings/panels/personalization.vue')['default']
     PluginMarket: typeof import('./../components/settings/panels/pluginMarket/index.vue')['default']
+    PointerGlow: typeof import('./../components/pointerGlow.vue')['default']
     ProviderBalance: typeof import('./../components/settings/providerBalance.vue')['default']
     QuestionCard: typeof import('./../components/agent/toolCards/questionCard.vue')['default']
     RouterLink: typeof import('vue-router')['RouterLink']
