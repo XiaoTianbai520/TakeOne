@@ -10,7 +10,7 @@
       <el-button class="toolButton" text aria-label="设置" title="设置" @click="emit('openSettings')">
         <icon-settings :size="20" aria-hidden="true" />
       </el-button>
-      <accountMenu class="accountEntry" @logout="leaveAfterLogout" @openAdmin="emit('openAdmin')" />
+      <accountMenu compact @logout="leaveAfterLogout" @openAdmin="emit('openAdmin')" />
     </div>
     <el-dialog v-model="exitVisible" title="返回项目台" width="360px" alignCenter appendToBody>
       <span>是否离开当前工作区并返回项目台？</span>
@@ -79,20 +79,6 @@ function leaveAfterLogout() {
       border-radius: 10px;
       color: var(--tf-text-3);
       &:hover { background: var(--tf-panel-2); color: var(--tf-text); }
-    }
-    .accountEntry {
-      margin-top: 6px;
-      :deep(.accountTrigger) {
-        width: 36px;
-        height: 36px;
-        padding: 0;
-        border-color: transparent;
-        background: transparent;
-        :deep(.accountName),
-        :deep(.roleTag),
-        :deep(svg) { display: none; }
-        .avatar { width: 30px; height: 30px; }
-      }
     }
   }
 }

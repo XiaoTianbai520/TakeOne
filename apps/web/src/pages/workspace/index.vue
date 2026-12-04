@@ -334,6 +334,7 @@ function saveDocumentNode(directory: string, canvasPath: string, nodeId: string,
     flex: 0 0 64px;
     flex-direction: column;
     align-items: center;
+    min-width: 0;
     padding: 14px 0 16px;
     border-right: 1px solid var(--tf-line-soft);
     background: var(--tf-chrome);

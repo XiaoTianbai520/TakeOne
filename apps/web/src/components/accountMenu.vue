@@ -1,10 +1,12 @@
 <template>
-  <el-dropdown class="accountMenu" trigger="click" placement="bottom-end" :showArrow="false" @command="handleCommand">
-    <button class="accountTrigger" type="button" :aria-label="`当前账号 ${displayText}`" aria-haspopup="menu">
+  <el-dropdown class="accountMenu" trigger="click" :placement="compact ? 'right-end' : 'bottom-end'" :showArrow="false" @command="handleCommand">
+    <button class="accountTrigger" :class="{ compact }" type="button" :title="compact ? displayText : undefined" :aria-label="`当前账号 ${displayText}`" aria-haspopup="menu">
       <span class="avatar" aria-hidden="true">{{ initial }}</span>
-      <span class="accountName">{{ displayText }}</span>
-      <el-tag v-if="user?.role === 'admin'" size="small" effect="plain" class="roleTag">管理员</el-tag>
-      <icon-chevron-down :size="14" aria-hidden="true" />
+      <template v-if="!compact">
+        <span class="accountName">{{ displayText }}</span>
+        <el-tag v-if="user?.role === 'admin'" size="small" effect="plain" class="roleTag">管理员</el-tag>
+        <icon-chevron-down :size="14" aria-hidden="true" />
+      </template>
     </button>
     <template #dropdown>
       <el-dropdown-menu>
@@ -59,6 +61,7 @@ import { ElMessage } from "element-plus";
 import { IconChevronDown, IconKey, IconLogout, IconUser, IconUsers } from "@tabler/icons-vue";
 import { changePassword, currentUser, displayName, isNewPasswordValid, logout, updateProfile } from "@/stores/auth";
 
+defineProps<{ compact?: boolean }>();
 const emit = defineEmits<{ logout: []; openAdmin: [] }>();
 const user = computed(() => currentUser.value);
 const displayText = computed(() => currentUser.value ? displayName(currentUser.value) : "未登录");
@@ -150,6 +153,17 @@ async function savePassword() {
   .accountName { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .roleTag { flex: none; }
   > svg { flex: none; }
+  &.compact {
+    justify-content: center;
+    width: 40px;
+    height: 40px;
+    padding: 0;
+    border-color: transparent;
+    border-radius: 10px;
+    background: transparent;
+    &:hover { background: var(--tf-panel-2); }
+    .avatar { width: 30px; height: 30px; }
+  }
 }
 .dialogHint { margin: 0; color: var(--el-text-color-secondary); font-size: 12px; }
 </style>
