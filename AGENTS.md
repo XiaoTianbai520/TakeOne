@@ -25,6 +25,7 @@
 | `docs/apiContract.md` | 全端 | 活跃接口契约基准（`v1.2.0`），定义全量 87 个接口的路径、鉴权、Schema、流式协议与错误码 |
 | `docs/design.md` | 仅前端 | TakeOne 视觉、组件、动效与网格圆点光效规范；**具体页面设计稿与归档索引统一维护在 `docs/design.md` 第 9 节**，后端与运行时任务无需阅读 |
 | `docs/userManual.md` | 前端 / 产品 | 面向终端用户的操作手册（`v1.1`）；**维护触发条件见下方说明** |
+| `docs/deploymentRunbook.md` | 部署 Agent | 线上发布、上线验收与回滚手册 |
 | `docs/archive/` | 仅追溯 | 历史基线归档（含 `takeOnePrdV1.0.md` 与已闭环问题排查报告），不得作为现行开发依据 |
 
 - **`docs/userManual.md` 同步更新触发条件**：仅当平台的**用户可见交互操作或使用路径发生改动**时，才需要同步更新 `docs/userManual.md`，具体包括：

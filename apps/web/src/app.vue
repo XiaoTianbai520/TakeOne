@@ -13,6 +13,7 @@
 
 <script setup lang="ts">
 import { onBeforeUnmount, ref, watchEffect } from "vue";
+import { useRoute } from "vue-router";
 import { useZIndex } from "element-plus";
 import zhCn from "element-plus/es/locale/lang/zh-cn";
 import { ConfigProvider, type GlobalConfigProvider } from "tdesign-vue-next";
@@ -33,13 +34,14 @@ const chatLocale = {
 // ACT: TDesign 自带语言包声明为 readonly，而 ConfigProvider 的只读使用接口声明为可写。
 const tdesignLocale = { ...tdesignZhCn, chat: chatLocale } as unknown as GlobalConfigProvider;
 
+const route = useRoute();
 function preventPageZoom(event: WheelEvent) {
-  if (event.ctrlKey || event.metaKey) event.preventDefault();
+  if (route.path === "/workspace" && (event.ctrlKey || event.metaKey)) event.preventDefault();
 }
 function preventPageZoomShortcut(event: KeyboardEvent) {
-  if ((event.ctrlKey || event.metaKey) && !event.altKey && ["+", "=", "-", "0"].includes(event.key)) event.preventDefault();
+  if (route.path === "/workspace" && (event.ctrlKey || event.metaKey) && !event.altKey && ["+", "=", "-", "0"].includes(event.key)) event.preventDefault();
 }
-// 仅取消浏览器默认缩放，继续传递事件供 Vue Flow 缩放画布。
+// 工作台把缩放手势留给画布，其他页面允许浏览器缩放。
 window.addEventListener("wheel", preventPageZoom, { capture: true, passive: false });
 // 画布在捕获阶段先处理自己的快捷键，再在冒泡阶段取消浏览器缩放。
 window.addEventListener("keydown", preventPageZoomShortcut);

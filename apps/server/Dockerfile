@@ -30,6 +30,11 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates curl \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=serverBuild /app/target/server-1.0.0-SNAPSHOT.jar ./server.jar
+COPY packages/skills /app/packages/skills
 ENV TOONFLOW_DATA_DIR=/app/data
+ENV TOONFLOW_SKILLS_BUILTINDIR=/app/packages/skills
+# 压缩静态前端资源，保持 API 流式响应的协议原样。
+ENV SERVER_COMPRESSION_ENABLED=true
+ENV SERVER_COMPRESSION_MIMETYPES=text/html,text/css,text/javascript,application/javascript,application/wasm
 EXPOSE 3000
 ENTRYPOINT ["java", "-jar", "/app/server.jar"]

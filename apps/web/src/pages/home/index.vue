@@ -565,7 +565,7 @@ async function createProject(fromPrompt = true) {
     overflow: visible;
 
     .creationPanel {
-      max-width: 860px;
+      max-width: clamp(860px, 37.5vw + 140px, 1100px);
       margin: 0 auto;
     }
     .heroCopy {
@@ -708,7 +708,7 @@ async function createProject(fromPrompt = true) {
     }
 
     .projectList {
-      max-width: 1080px;
+      max-width: clamp(1080px, 50vw + 120px, 1400px);
       margin: 40px auto 0;
       .sectionHeader {
         display: flex;
@@ -780,7 +780,7 @@ async function createProject(fromPrompt = true) {
       }
       .projectItems {
         display: grid;
-        grid-template-columns: repeat(4, minmax(0, 1fr));
+        grid-template-columns: repeat(auto-fill, minmax(248px, 1fr));
         gap: 14px;
         margin-top: 16px;
         &.listView { grid-template-columns: 1fr; }
