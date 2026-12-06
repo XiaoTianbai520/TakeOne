@@ -45,7 +45,6 @@ public class FfmpegExecuteController {
     private final FfmpegExecuteService executeService;
     private final ObjectMapper json;
     private final com.toonflow.server.proxy.WorkspaceGuard projects;
-    private final com.toonflow.server.service.user.UserIdentity identity;
     private final ScheduledExecutorService heartbeat = Executors.newSingleThreadScheduledExecutor(task -> {
         Thread thread = new Thread(task, "ffmpeg-execute-heartbeat");
         thread.setDaemon(true);
@@ -53,14 +52,12 @@ public class FfmpegExecuteController {
     });
 
     public FfmpegExecuteController(PathSandbox sandbox, FfmpegPathGuard guard, FfmpegExecuteService executeService,
-            ObjectMapper json, com.toonflow.server.proxy.WorkspaceGuard projects,
-            com.toonflow.server.service.user.UserIdentity identity) {
+            ObjectMapper json, com.toonflow.server.proxy.WorkspaceGuard projects) {
         this.sandbox = sandbox;
         this.guard = guard;
         this.executeService = executeService;
         this.json = json;
         this.projects = projects;
-        this.identity = identity;
     }
 
     @PostMapping("/api/ffmpeg/execute")
@@ -75,7 +72,7 @@ public class FfmpegExecuteController {
             return new ApiResponse<>(200, null, "成功");
         }
         if ("prepare".equals(method)) {
-            executeService.requireTools(identity.resolve(http));
+            executeService.requireTools();
             return new ApiResponse<>(200, null, "成功");
         }
         if (!FfmpegCallPlan.RUN_METHODS.contains(method) && !FfmpegCallPlan.QUERY_METHODS.contains(method)) {
@@ -86,7 +83,7 @@ public class FfmpegExecuteController {
         FfmpegTask task = executeService.register(key);
         FfmpegToolLocator.Tools tools;
         try {
-            tools = executeService.requireTools(identity.resolve(http));
+            tools = executeService.requireTools();
         } catch (RuntimeException exception) {
             executeService.unregister(key, task);
             throw exception;

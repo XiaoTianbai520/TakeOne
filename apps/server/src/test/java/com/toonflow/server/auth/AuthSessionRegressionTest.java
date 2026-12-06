@@ -29,7 +29,7 @@ class AuthSessionRegressionTest extends AbstractServerIntegrationTest {
                 {"GET", "/api/workspaces/projects"},
                 {"GET", "/api/assets/list"},
                 {"GET", "/api/skills/get"},
-                {"GET", "/api/ffmpeg/events"},
+                {"GET", "/api/ffmpeg/status"},
                 {"GET", "/api/ai/media/balanceEvents?accountIds=" + "a".repeat(64)},
                 {"POST", "/api/agent"},
                 {"POST", "/api/ai/generate"},

@@ -12,8 +12,6 @@ import "element-plus/es/components/button/style/css";
 import "element-plus/es/components/result/style/css";
 
 import router from "@/router";
-import { registerDownloads } from "@/lib/saveFile";
-import { registerAnonymousData } from "@/lib/anonymousData";
 import { accountStorage } from "@/lib/accountStorage";
 
 const app = createApp(appRoot);
@@ -30,9 +28,6 @@ async function start() {
   app.use(router);
   await router.isReady();
   app.mount("#app");
-  // app.onUnmount 返回 void，必须在挂载时就注册清理函数，而不是把返回值当回调。
-  app.onUnmount(registerAnonymousData());
-  app.onUnmount(registerDownloads());
 }
 
 start().catch(async (error) => {

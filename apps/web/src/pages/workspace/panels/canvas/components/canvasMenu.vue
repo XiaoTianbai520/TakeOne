@@ -2,7 +2,7 @@
   <panel class="canvasMenuPanel" position="top-left">
     <el-card class="canvasMenu" shadow="never" :bodyStyle="{ padding: '3px 6px' }">
       <div class="menuContent">
-        <el-input v-model="projectNameDraft" class="workspaceNameInput" :style="{ '--workspaceName': JSON.stringify(projectNameDraft || ' ') }" size="small" :title="directory" :disabled="!workspaceStore.project" aria-label="项目名称"
+        <el-input v-model="projectNameDraft" class="workspaceNameInput" :style="{ '--workspaceName': JSON.stringify(projectNameDraft || ' ') }" size="small" :title="workspaceName" :disabled="!workspaceStore.project" aria-label="项目名称"
           @keydown.stop @keydown.enter="saveProjectName" @keydown.esc.prevent="projectNameDraft = workspaceName" @blur="saveProjectName" />
         <el-divider direction="vertical" />
         <el-popover v-model:visible="canvasListVisible" trigger="click" placement="bottom-start" :width="320" :showArrow="false" :disabled="!directory">
@@ -39,16 +39,6 @@
     </el-card>
     <div class="menuExtension"><slot /></div>
   </panel>
-  <panel class="balanceMenuPanel" position="top-right">
-    <div class="balanceList" tabindex="0" aria-label="供应商余额">
-      <el-card v-for="item in providerBalances" :key="item.id" class="balanceCard" shadow="never" :bodyStyle="{ padding: '3px 6px' }">
-        <el-button class="balanceTrigger" text :loading="item.loading" :title="item.error || `点击刷新 ${item.label} 余额`" :aria-label="`刷新 ${item.label} 余额`" @click="refreshProviderBalance(item.id)">
-          <span class="providerLabel">{{ item.label }}</span>
-          <span>{{ item.balance ? `${balanceFormat.format(Math.min(item.balance.balance, item.balance.keyBalance ?? Infinity))} ${item.balance.unit}` : '—' }}</span>
-        </el-button>
-      </el-card>
-    </div>
-  </panel>
   <el-dropdown ref="itemMenu" trigger="contextmenu" virtualTriggering :virtualRef="menuAnchor" placement="bottom-start" :showArrow="false" :hideOnClick="false" :appendTo="canvasPicker" popperClass="canvasActionMenu" @command="handleItemCommand" @visibleChange="(opened: boolean) => { if (!opened) moveVisible = false; }">
     <template #dropdown>
       <el-dropdown-menu v-if="menuEntry">
@@ -79,8 +69,7 @@ import { ElMessage, ElMessageBox, type DropdownInstance, type FilterNodeMethodFu
 import { IconVector, IconCheck, IconChevronDown, IconChevronUp, IconChevronRight, IconDots, IconFolder, IconFolderOpen, IconFolderPlus, IconPlus, IconSearch } from "@tabler/icons-vue";
 import { useWorkspaceStore } from "@/stores/workspace";
 import useWorkspaceFiles from "@/lib/workspaceFiles";
-import { getCanvasAssetDirectories, isCanvasFile } from "@/pages/workspace/canvasFile";
-import { providerBalances, refreshProviderBalance } from "@/lib/providerBilling";
+import { getCanvasAssetDirectories, isCanvasFile, readCanvasSnapshot } from "@/pages/workspace/canvasFile";
 
 const props = defineProps<{
   directory?: string;
@@ -88,8 +77,8 @@ const props = defineProps<{
   activateCanvas?: (id: string, signal?: AbortSignal) => Promise<void>;
   flushSave: (action?: () => Promise<void>) => Promise<void>;
 }>();
+const emit = defineEmits<{ canvasLoaded: [revision: string] }>();
 const workspaceStore = useWorkspaceStore();
-const balanceFormat = computed(() => new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 6 }));
 const workspaceName = computed(() => workspaceStore.project?.name || "未命名工作区");
 const projectNameDraft = ref("");
 watch([() => workspaceStore.project?.directory, workspaceName], () => {
@@ -103,7 +92,7 @@ function saveProjectName(event: Event) {
   projectNameDraft.value = workspaceName.value;
 }
 
-type Canvas = { id: string; name: string; flow?: Pick<FlowExportObject, "nodes" | "edges" | "viewport"> };
+type Canvas = { id: string; name: string };
 const canvases = inject<ShallowRef<Canvas[]>>("canvasList", shallowRef<Canvas[]>([]));
 const getRetainedNodes = inject<(id: string) => { id: string; data?: unknown }[]>("canvasAssetNodes", () => []);
 const performFileAction = inject<(directory: string, action: "copy" | "rename" | "move" | "delete", path: string, target?: string, entryType?: "canvas" | "directory") => Promise<void>>("performWorkspaceFileAction");
@@ -122,7 +111,7 @@ const newCanvasId = ref<string | null>(null);
 const nameInput = ref<InputInstance>();
 const canvasName = ref("");
 const renameError = ref("");
-const { toObject, setNodes, setEdges, setViewport } = useVueFlow();
+const { setNodes, setEdges, setViewport } = useVueFlow();
 type CanvasEntry = { path: string; name: string; type: "file" | "directory"; children?: CanvasEntry[]; empty?: boolean; draft?: boolean };
 const folders = inject<ShallowRef<CanvasEntry[]>>("canvasFolders", shallowRef<CanvasEntry[]>([]));
 const loadedDirectories = inject<ShallowRef<string[]>>("canvasLoadedDirectories", shallowRef<string[]>([]));
@@ -371,26 +360,23 @@ async function applyCanvas(canvasId: string, directory: string, signal?: AbortSi
     checkCanvasDirectory(directory, signal);
     return;
   }
-  if (!nextCanvas.flow) {
-    const data = await useWorkspaceFiles(directory).readJson<Partial<NonNullable<Canvas["flow"]>> & { toonflowCanvas?: boolean } | null>(nextCanvas.id);
-    checkCanvasDirectory(directory, signal);
-    if (data?.toonflowCanvas !== true || !Array.isArray(data.nodes) || !Array.isArray(data.edges) || !data.viewport
-      || ![data.viewport.x, data.viewport.y, data.viewport.zoom].every(Number.isFinite) || data.viewport.zoom <= 0) throw new Error("画布文件格式无效");
-    // 旧画布可能保存了临时导出进度，重新打开时任务已不存在。
-    for (const node of data.nodes) if (["videoNode", "remote-videoNode"].includes(node.type ?? "") && node.data) delete node.data.exportProgress;
-    nextCanvas.flow = { nodes: data.nodes, edges: data.edges, viewport: data.viewport };
-  }
   await props.flushSave();
+  const snapshot = await readCanvasSnapshot(useWorkspaceFiles(directory), nextCanvas.id, signal);
   checkCanvasDirectory(directory, signal);
-  if (currentCanvas) currentCanvas.flow = toObject();
+  const data = JSON.parse(snapshot.text) as Partial<Pick<FlowExportObject, "nodes" | "edges" | "viewport">> & { toonflowCanvas?: boolean } | null;
+  if (data?.toonflowCanvas !== true || !Array.isArray(data.nodes) || !Array.isArray(data.edges) || !data.viewport
+    || ![data.viewport.x, data.viewport.y, data.viewport.zoom].every(Number.isFinite) || data.viewport.zoom <= 0) throw new Error("画布文件格式无效");
+  // 旧画布可能保存了临时导出进度，重新打开时任务已不存在。
+  for (const node of data.nodes) if (["videoNode", "remote-videoNode"].includes(node.type ?? "") && node.data) delete node.data.exportProgress;
   // 应用画布数据时暂时清空文件名，避免初始化触发自动保存。
   activeCanvasId.value = "";
-  setNodes(nextCanvas.flow.nodes);
+  setNodes(data.nodes);
   // 命中宽度由画布统一配置，不使用旧文件中的覆盖值。
-  setEdges(nextCanvas.flow.edges.map(({ interactionWidth, ...edge }) => edge));
-  await setViewport(nextCanvas.flow.viewport);
+  setEdges(data.edges.map(({ interactionWidth, ...edge }) => edge));
+  await setViewport(data.viewport);
   await nextTick();
-  checkCanvasDirectory(directory);
+  checkCanvasDirectory(directory, signal);
+  emit("canvasLoaded", snapshot.revision);
   boundCanvas.value = nextCanvas;
   activeCanvasId.value = nextCanvas.id;
   signal?.throwIfAborted();
@@ -483,7 +469,7 @@ async function createCanvasFile(directory: string, name?: string, signal?: Abort
     const id = `${canvasName}.json`;
     try {
       await files.writeJson(id, { toonflowCanvas: true, ...flow }, true);
-      return { id, name: canvasName, flow };
+      return { id, name: canvasName };
     } catch (err) {
       if (name !== undefined || !axios.isAxiosError<{ data?: { code?: string } }>(err) || err.response?.status !== 409 || err.response.data.data?.code !== "EEXIST") throw err;
     }
@@ -786,16 +772,7 @@ async function saveCanvas(event?: Event) {
   }
 }
 
-function syncDocumentNode(canvasId: string, nodeId: string, handleId: string, text: string, inline: boolean) {
-  const node = canvases.value.find(canvas => canvas.id === canvasId)?.flow?.nodes.find(node => node.id === nodeId);
-  if (!node) return;
-  const data = node.data ??= {};
-  const output = data.outputs?.[handleId];
-  if (output?.dataType === "STRING") output.value = text;
-  else if (inline) (data.outputs ??= {})[handleId] = { dataType: "STRING", value: text };
-}
-
-defineExpose({ getCanvases, peekCanvases, initialized, addCanvas, switchCanvas, renameCanvas, syncCanvasPath, syncDocumentNode, loadError });
+defineExpose({ getCanvases, peekCanvases, initialized, addCanvas, switchCanvas, renameCanvas, syncCanvasPath, loadError });
 </script>
 
 <style lang="scss" scoped>
@@ -807,36 +784,6 @@ defineExpose({ getCanvases, peekCanvases, initialized, addCanvas, switchCanvas, 
   max-width: calc(50% - 90px);
 }
 
-.balanceMenuPanel.vue-flow__panel {
-  max-width: calc(50% - 90px);
-
-  .balanceList {
-    display: flex;
-    gap: 8px;
-    max-width: 520px;
-    overflow-x: auto;
-    scrollbar-width: thin;
-
-    .balanceCard {
-      flex-shrink: 0;
-      font-variant-numeric: tabular-nums;
-      .providerLabel { color: var(--el-text-color-secondary); font-size: 12px; }
-      .balanceTrigger {
-        height: 32px;
-        padding: 0 4px;
-        font-size: 13px;
-        :deep(> span) { display: flex; align-items: center; gap: 6px; }
-      }
-    }
-  }
-}
-
-@container canvasWorkspace (max-width: 1040px) {
-  .balanceMenuPanel.vue-flow__panel {
-    top: 56px;
-    max-width: calc(100% - 30px);
-  }
-}
 
 .canvasPicker {
   .iconButton { width: 28px; height: 28px; padding: 0; margin: 0; }
@@ -871,7 +818,6 @@ defineExpose({ getCanvases, peekCanvases, initialized, addCanvas, switchCanvas, 
       .moreButton { width: 24px; height: 24px; padding: 0; margin: 0; flex-shrink: 0; opacity: 0; }
 
       &:hover, &:focus-within { .moreButton { opacity: 1; } }
-      @media (hover: none) { .moreButton { opacity: 1; } }
     }
   }
 }

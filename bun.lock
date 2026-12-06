@@ -107,7 +107,6 @@
       "dependencies": {
         "@renmu/fluent-ffmpeg": "2.3.3",
         "@toonflow/file": "workspace:*",
-        "eventsource-parser": "3.1.1",
         "uuid": "14.0.2",
       },
     },

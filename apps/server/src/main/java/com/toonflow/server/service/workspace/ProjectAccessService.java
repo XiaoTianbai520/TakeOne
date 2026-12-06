@@ -659,25 +659,6 @@ public class ProjectAccessService {
         }
     }
 
-    /** 根目录列表用：当前用户是否为该项目目录的成员（根目录只暴露自己的项目）。 */
-    public boolean isMemberOfProjectKey(long userId, String projectKey) {
-        for (WorkspaceProjectMember member : memberMapper.selectList(Wrappers.<WorkspaceProjectMember>lambdaQuery()
-                .eq(WorkspaceProjectMember::getUserId, userId))) {
-            WorkspaceProject project = projectMapper.selectById(member.getProjectId());
-            if (project == null) {
-                continue;
-            }
-            try {
-                if (projectKey.equals(projectKey(project.getDirectory()))) {
-                    return true;
-                }
-            } catch (BusinessException exception) {
-                // 非法目录记录直接忽略，不阻断列表。
-            }
-        }
-        return false;
-    }
-
     /** 只读访问校验：文件读取接口复用，避免不必要的写入。 */
     public ProjectAccess authorize(String directory, Long userId) throws IOException {
         return authorizeDirectory(directory, userId);

@@ -157,7 +157,7 @@ async function flushSave() {
         await saving.catch(() => {});
         if (disposed || controller.signal.aborted) return;
         saving = Promise.resolve();
-        // 冲突场景下被拒绝的保存会让 context.dirty 保持 true；载入磁盘版本时按用户确认放弃本地改动。
+        // 冲突场景下被拒绝的保存会让 context.dirty 保持 true；载入服务器版本时按用户确认放弃本地改动。
         context.dirty = false;
         const snapshot = await files.readTextSnapshot(resource.path, { signal: controller.signal });
         if (disposed || controller.signal.aborted) return;
@@ -182,7 +182,7 @@ async function flushSave() {
       if (!extension.text || disposed || context.loading || context.dirty) return Promise.resolve();
       if (refreshing) return refreshing;
       const currentRevision = revision;
-      // ACT: 已有未保存内容时不再静默拉取磁盘内容；交给冲突横幅或用户显式“载入磁盘版本”，避免丢弃输入。
+      // ACT: 已有未保存内容时不再静默拉取服务器版本；交给冲突横幅或用户显式“载入服务器版本”，避免丢弃输入。
       const controller = readController = new AbortController();
       refreshing = (async () => {
         try {

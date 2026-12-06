@@ -1,7 +1,7 @@
 @echo off
 setlocal EnableExtensions
 chcp 65001 >nul
-title ToonFlow Dev Launcher
+title TakeOne Dev Launcher
 
 set "ROOT=%~dp0"
 if "%ROOT:~-1%"=="\" set "ROOT=%ROOT:~0,-1%"
@@ -10,7 +10,7 @@ set "ENV_FILE=%ROOT%\.env.local"
 if /i "%~1"=="stop" goto stop
 
 echo ============================================
-echo  ToonFlow dev launcher
+echo  TakeOne dev launcher
 echo ============================================
 
 if not exist "%ENV_FILE%" (
@@ -159,7 +159,7 @@ powershell -NoProfile -Command "$u = $env:TOONFLOW_DB_URL; if ($u -match '^jdbc:
 exit /b %errorlevel%
 
 :stop
-echo Stopping ToonFlow dev services ...
+echo Stopping TakeOne dev services ...
 for %%P in (3000 3001 5173) do call :killport %%P
 echo Done.
 timeout /t 2 >nul 2>&1

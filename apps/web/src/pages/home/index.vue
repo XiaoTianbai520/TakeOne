@@ -30,14 +30,12 @@
           <el-input ref="promptInput" v-model="prompt" type="textarea" :rows="3" resize="none" :disabled="creating || opening" :placeholder="promptPlaceholder" aria-label="创作描述" @paste.capture="pasteAttachments" />
           <template #footer>
             <div class="composerFooter">
-              <span class="composerHint"><icon-folder :size="14" aria-hidden="true" />项目保存在服务器工作区</span>
               <el-button class="attachmentButton" :icon="IconPaperclip" :disabled="creating || opening" aria-label="添加附件" title="添加附件" @click="attachmentInput?.click()" />
               <modelPopover v-model="selectedModel" v-model:reasoningEffort="reasoningEffort" class="modelSelect" :disabled="creating || opening" />
               <el-button class="sendButton" :icon="IconSparkles" :loading="creating" :disabled="creating || opening" aria-label="新建项目并开始创作" @click="createProject()">
                 开始创作
               </el-button>
             </div>
-            <p class="workspaceHint" role="status">开始创作会自动在服务器工作区新建项目，画布和素材都保存在项目目录里。</p>
           </template>
         </el-card>
         <div class="templateGrid" aria-label="快捷创作模板">
@@ -54,7 +52,6 @@
             <button v-for="item in scopeTabs" :key="item.value" class="scopeTab" type="button" role="tab" :aria-selected="scope === item.value" :class="{ active: scope === item.value }" @click="scope = item.value">{{ item.label }}</button>
           </div>
           <div class="projectTools">
-            <el-button class="outlineButton" :icon="IconFolderOpen" :disabled="creating || opening" @click="openProject()">导入项目</el-button>
             <el-button class="outlineButton" :icon="IconFolderPlus" :disabled="creating || opening" @click="createProject(false)">新建项目</el-button>
             <el-button class="iconButton" :icon="sortDescending ? IconSortDescending : IconSortAscending" :aria-label="sortDescending ? '按时间降序' : '按时间升序'" @click="sortDescending = !sortDescending" />
             <el-radio-group v-model="viewMode" class="viewSwitch" aria-label="项目视图">
@@ -78,7 +75,6 @@
                   <span class="roleBadge" :class="`role-${project.role}`">{{ roleLabels[project.role] }}</span>
                   <span class="memberCount" :title="`${project.memberCount} 名成员`"><icon-users :size="11" aria-hidden="true" />{{ project.memberCount }}</span>
                 </span>
-                <span class="projectPath" :title="project.path">{{ project.path }}</span>
                 <span class="projectTime">最近打开 {{ formatOpened(project.lastOpenedAt) }}</span>
               </span>
             </button>
@@ -104,7 +100,6 @@
       <footer class="homeFoot"><icon-lock :size="13" />画布与素材保存在你的账号空间 · 模型 Key 与个人记忆按账号隔离</footer>
     </el-main>
     <settings v-model="settingsVisible" v-model:panel="settingsPanel" />
-    <workspacePicker ref="relocationPicker" hideTrigger />
     <projectMembers v-model="membersVisible" :project="membersProject" @leave="onMemberLeft" @changed="refreshProjects" />
   </el-container>
 </template>
@@ -122,7 +117,7 @@ import {
   IconLayoutGrid,
   IconList, IconSortDescending,
   IconSortAscending, IconEdit,
-  IconTrash, IconFolderPlus, IconFolderOpen, IconPaperclip,
+  IconTrash, IconFolderPlus, IconPaperclip,
   IconSparkles, IconMovie, IconPhoto, IconDots, IconLock, IconUsers, IconVideo,
 } from "@tabler/icons-vue";
 import modelPopover from "@/components/modelPopover.vue";
@@ -136,14 +131,12 @@ import { useWorkspaceStore, type Project, type ProjectRole, type ProjectScope } 
 import useWorkspaceFiles from "@/lib/workspaceFiles";
 import { currentUser } from "@/stores/auth";
 import settings from "@/components/settings/index.vue";
-import workspacePicker from "./workspacePicker.vue";
 import projectMembers from "./projectMembers.vue";
 
 const settingsVisible = ref(false);
 const router = useRouter();
 const creating = ref(false);
 const opening = ref(false);
-const relocationPicker = ref<InstanceType<typeof workspacePicker>>();
 const prompt = ref("");
 const promptInput = ref<InputInstance>();
 const promptAttachments = ref<AgentAttachment[]>([]);
@@ -384,13 +377,11 @@ async function restoreAttachment(index: number) {
   }
 }
 
-async function openProject(project?: Project) {
+async function openProject(project: Project) {
   if (creating.value || opening.value) return;
   opening.value = true;
   try {
-    const directory = project?.directory ?? await relocationPicker.value?.chooseDirectory();
-    if (!directory) return;
-    await workspaceStore.openProject(directory);
+    await workspaceStore.openProject(project.directory);
     await router.push("/workspace");
   } catch (err) {
     ElMessage.error(axios.isAxiosError<{ message?: string }>(err)
@@ -400,7 +391,7 @@ async function openProject(project?: Project) {
 }
 
 async function renameProject(project: Project) {
-  const result = await ElMessageBox.prompt("请输入项目名称（只修改显示名称，不影响磁盘目录）", "重命名项目", {
+  const result = await ElMessageBox.prompt("请输入新的项目名称", "重命名项目", {
     inputValue: project.name, confirmButtonText: "保存", cancelButtonText: "取消",
     inputValidator: value => !!value?.trim() || "项目名称不能为空",
   }).catch(() => null);
@@ -635,16 +626,6 @@ async function createProject(fromPrompt = true) {
         gap: 10px;
         padding-top: 14px;
         border-top: 1px solid var(--tf-line-soft);
-        .composerHint {
-          display: inline-flex;
-          align-items: center;
-          gap: 5px;
-          min-width: 0;
-          color: var(--tf-text-3);
-          font-size: 12.5px;
-          white-space: nowrap;
-          svg { flex-shrink: 0; }
-        }
         .attachmentButton,
         .sendButton { height: 36px; margin: 0; border-radius: 9px; }
         .attachmentButton {
@@ -665,7 +646,6 @@ async function createProject(fromPrompt = true) {
           &.is-disabled { opacity: .45; }
         }
       }
-      .workspaceHint { margin: 10px 0 0; color: var(--tf-text-3); font-size: 12px; line-height: 1.6; }
     }
 
     .templateGrid {
@@ -845,7 +825,6 @@ async function createProject(fromPrompt = true) {
         white-space: nowrap;
         svg { flex-shrink: 0; margin-left: auto; color: var(--tf-text-3); }
       }
-      .projectPath,
       .projectTime { overflow: hidden; color: var(--tf-text-3); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
       .projectTags {
         display: flex;
@@ -871,7 +850,6 @@ async function createProject(fromPrompt = true) {
           font-size: 11px;
         }
       }
-      .projectPath { margin-top: 6px; }
       .projectTime { margin-top: 8px; }
       .projectActions {
         position: absolute;

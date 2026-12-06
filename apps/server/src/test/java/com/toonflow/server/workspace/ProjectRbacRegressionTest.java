@@ -183,13 +183,9 @@ class ProjectRbacRegressionTest extends AbstractServerIntegrationTest {
 
     @Test
     @Order(7)
-    void workspaceListOnlyShowsAccessibleProjects() throws Exception {
-        TestHttp.Response ownerList = owner.request("GET", "/api/workspaces/list", null);
-        assertThat(ownerList.status()).isEqualTo(200);
-        assertThat(ownerList.raw()).contains("rbacProj");
-        TestHttp.Response outsiderList = outsider.request("GET", "/api/workspaces/list", null);
-        assertThat(outsiderList.status()).isEqualTo(200);
-        assertThat(outsiderList.raw()).doesNotContain("rbacProj");
+    void legacyWorkspaceDirectoryEndpointsRemoved() throws Exception {
+        assertThat(owner.request("GET", "/api/workspaces/list", null).status()).isEqualTo(404);
+        assertThat(owner.request("POST", "/api/workspaces/selectDirectory", Map.of()).status()).isEqualTo(404);
     }
 
     @Test

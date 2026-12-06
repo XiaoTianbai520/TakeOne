@@ -19,7 +19,6 @@ import org.springframework.stereotype.Service;
 @Service
 public class FfmpegExecuteService {
     private final FfmpegInstallService install;
-    private final FfmpegEventHub events;
     private final FfmpegToolLocator locator;
     private final FfmpegPathGuard guard;
     private final FfmpegProcessRunner runner;
@@ -35,11 +34,10 @@ public class FfmpegExecuteService {
         void send(String event, List<Object> args);
     }
 
-    public FfmpegExecuteService(FfmpegInstallService install, FfmpegEventHub events, FfmpegToolLocator locator,
+    public FfmpegExecuteService(FfmpegInstallService install, FfmpegToolLocator locator,
             FfmpegPathGuard guard, FfmpegProcessRunner runner, FfmpegProbeRunner probe,
             FfmpegCapabilityReader capabilities, FfmpegScreenshotRecipe screenshots, ObjectMapper json) {
         this.install = install;
-        this.events = events;
         this.locator = locator;
         this.guard = guard;
         this.runner = runner;
@@ -49,12 +47,11 @@ public class FfmpegExecuteService {
         this.json = json;
     }
 
-    /** prepare 与执行前置检查：二进制未就绪时广播 required 并返回 424。 */
-    public FfmpegToolLocator.Tools requireTools(long userId) {
-        FfmpegToolLocator.Tools tools = locator.ready(install.config(userId).mode());
+    /** prepare 与执行前置检查：二进制未就绪时向发起方返回 424。 */
+    public FfmpegToolLocator.Tools requireTools() {
+        FfmpegToolLocator.Tools tools = locator.ready(install.mode());
         if (tools == null) {
-            events.requireFfmpeg();
-            throw new BusinessException(424, "当前操作需要 FFmpeg，请在插件市场下载安装或配置可用版本后重试。",
+            throw new BusinessException(424, "当前操作需要 FFmpeg，请联系系统管理员配置服务器环境后重试。",
                     Map.of("code", "FFMPEG_REQUIRED"));
         }
         return tools;

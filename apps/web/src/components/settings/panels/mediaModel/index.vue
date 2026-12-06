@@ -33,9 +33,9 @@
     <div class="providerActions">
       <el-button class="addButton" :icon="IconPlus" @click="openAdd('builtin')">添加供应商</el-button>
       <el-button class="addButton" :icon="IconSettings" @click="openAdd('custom')">添加自定义供应商</el-button>
-      <el-button class="addButton" @click="debugVisible = true">供应商沙箱调试器</el-button>
+      <el-button v-if="isAdmin()" class="addButton" @click="debugVisible = true">供应商沙箱调试器</el-button>
     </div>
-    <providerDebugDialog v-if="debugVisible" v-model="debugVisible" />
+    <providerDebugDialog v-if="isAdmin() && debugVisible" v-model="debugVisible" />
     <component :is="mediaProviderDialog" v-model="providerDialogVisible" :mode="addMode" @added="saveProviderItem" />
     <component :is="editProviderDialog" v-model="editorVisible" :provider="editingProvider" @saved="saveProviderItem" />
   </div>
@@ -48,6 +48,7 @@ import { ElMessage } from "element-plus";
 import { IconPlus, IconSettings, IconEdit, IconTrash, IconDownload } from "@tabler/icons-vue";
 import type { MediaProvider } from "./types";
 import { saveSettings } from "@/stores/settings";
+import { isAdmin } from "@/stores/auth";
 import { invalidateNodeModels } from "@/nodes/nodeCore/nodeAi";
 import providerBalance from "../../providerBalance.vue";
 

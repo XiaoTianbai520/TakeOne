@@ -2,9 +2,6 @@
   "name": "@toonflow/web",
   "private": true,
   "type": "module",
-  "exports": {
-    "./browserCapabilities": "./src/lib/browserCapabilities.ts"
-  },
   "scripts": {
     "dev": "vite --host",
     "build": "vite build",

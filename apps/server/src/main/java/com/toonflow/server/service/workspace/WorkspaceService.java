@@ -48,16 +48,14 @@ public class WorkspaceService {
     private static final Pattern RANGE = Pattern.compile("bytes=(\\d*)-(\\d*)");
     private final PathSandbox sandbox;
     private final PerPathMutexQueue mutex;
-    private final WorkspaceDirectoryPicker picker;
     private final WorkspaceImageImporter images;
     private final Path dataDirectory;
 
     public WorkspaceService(PathSandbox sandbox, PerPathMutexQueue mutex,
-            WorkspaceDirectoryPicker picker, WorkspaceImageImporter images,
+            WorkspaceImageImporter images,
             @Value("${toonflow.data-dir}") String dataDirectory) {
         this.sandbox = sandbox;
         this.mutex = mutex;
-        this.picker = picker;
         this.images = images;
         this.dataDirectory = Path.of(dataDirectory).toAbsolutePath().normalize();
     }
@@ -104,32 +102,6 @@ public class WorkspaceService {
             }
             return null;
         });
-    }
-
-    private Path resolveProjectTarget(Path workspaces, String storedDirectory) throws IOException {
-        if (storedDirectory == null || storedDirectory.isBlank()) {
-            throw forbidden();
-        }
-        String relativeKey;
-        Path parsed = Path.of(storedDirectory.trim());
-        if (parsed.isAbsolute()) {
-            Path normalized = parsed.toAbsolutePath().normalize();
-            if (normalized.equals(workspaces) || !normalized.startsWith(workspaces)) {
-                throw forbidden();
-            }
-            relativeKey = relative(workspaces, normalized);
-        } else {
-            relativeKey = storedDirectory.trim();
-        }
-        if (relativeKey.isEmpty()) {
-            throw forbidden();
-        }
-        Path target = sandbox.resolve(workspaces, relativeKey);
-        rejectSystemPath(target);
-        if (target.equals(workspaces) || !target.startsWith(workspaces)) {
-            throw forbidden();
-        }
-        return target;
     }
 
     private void purgeProjectDirectory(Path target) throws IOException {
@@ -184,45 +156,6 @@ public class WorkspaceService {
             }
             Files.delete(entry);
         }
-    }
-
-    public WorkspaceListing listWorkspaces(String path, java.util.function.Predicate<String> projectVisible)
-            throws IOException {
-        String relative = requirePath(path.trim(), true);
-        Path offset = Path.of(relative.replace('\\', '/'));
-        if (offset.isAbsolute() || relative.contains(":") || List.of(relative.split("[/\\\\]")).contains("..")) {
-            throw invalid("必须使用不含 .. 的相对路径");
-        }
-        Path data = sandbox.initializeRoot(dataDirectory);
-        Path root = sandbox.createDirectories(data, "workspaces");
-        Path parent = checked(root, relative);
-        boolean atRoot = parent.equals(root);
-        List<DirectoryEntry> directories = new ArrayList<>();
-        try (var stream = Files.newDirectoryStream(parent)) {
-            for (Path entry : stream) {
-                String name = entry.getFileName().toString();
-                if (name.equalsIgnoreCase(".toonflow") || name.equalsIgnoreCase(".agent") || Files.isSymbolicLink(entry)) {
-                    continue;
-                }
-                // 根目录只暴露当前用户具备成员身份的项目目录，严禁列出他人私有项目名。
-                if (atRoot && !projectVisible.test(name)) {
-                    continue;
-                }
-                Path child = checked(root, relative(root, entry));
-                if (Files.isDirectory(child, LinkOption.NOFOLLOW_LINKS)) {
-                    directories.add(new DirectoryEntry(child.getFileName().toString(), relative(root, child)));
-                }
-            }
-        }
-        directories.sort(Comparator.comparing(DirectoryEntry::name));
-        return new WorkspaceListing(relative(root, parent), parent.toString(),
-                parent.equals(root) ? null : relative(root, parent.getParent()), directories);
-    }
-
-    public WorkspaceDirectoryPicker.Selection selectDirectory() throws IOException {
-        WorkspaceDirectoryPicker.Selection selection = picker.select();
-        return selection.directory() == null ? selection
-                : new WorkspaceDirectoryPicker.Selection(true, workspaceRoot(selection.directory()).toString());
     }
 
     public FileListing listFiles(String directory, String path, long userId) throws IOException {
@@ -538,7 +471,7 @@ public class WorkspaceService {
         return target;
     }
 
-    private void rejectSystemPath(Path path) throws IOException {
+    private void rejectSystemPath(Path path) {
         boolean windows = System.getProperty("os.name").toLowerCase(Locale.ROOT).contains("win");
         for (Path segment : path) {
             String name = segment.toString().toLowerCase(Locale.ROOT);
@@ -546,28 +479,6 @@ public class WorkspaceService {
                     "system volume information").contains(name)
                     || (windows && name.matches("(con|prn|aux|nul|com[1-9]|lpt[1-9])(\\..*)?"))) {
                 throw forbidden();
-            }
-        }
-        Path normalized = path.toAbsolutePath().normalize();
-        Path realData = Files.exists(dataDirectory) ? dataDirectory.toRealPath() : dataDirectory;
-        // 管理员显式配置的托管工作区可部署在 ProgramData 或 /var/lib 下。
-        if (normalized.startsWith(dataDirectory.resolve("workspaces"))
-                || normalized.startsWith(realData.resolve("workspaces"))) {
-            return;
-        }
-        if (windows) {
-            for (String variable : List.of("SystemRoot", "ProgramFiles", "ProgramFiles(x86)", "ProgramData")) {
-                String value = System.getenv(variable);
-                if (value != null && normalized.startsWith(Path.of(value).toAbsolutePath().normalize())) {
-                    throw forbidden();
-                }
-            }
-        } else {
-            for (String system : List.of("/etc", "/proc", "/sys", "/dev", "/bin", "/sbin", "/usr",
-                    "/boot", "/var/lib", "/var/log", "/var/run", "/var/spool", "/lib", "/lib64", "/run")) {
-                if (normalized.startsWith(Path.of(system))) {
-                    throw forbidden();
-                }
             }
         }
     }
@@ -723,12 +634,6 @@ public class WorkspaceService {
 
     private BusinessException forbidden() {
         return new BusinessException(403, "路径越界或访问受保护目录", Map.of("code", "EACCES"));
-    }
-
-    public record WorkspaceListing(String path, String absolutePath, String parent, List<DirectoryEntry> directories) {
-    }
-
-    public record DirectoryEntry(String name, String path) {
     }
 
     public record FileListing(String directory, boolean empty, List<FileEntry> entries) {

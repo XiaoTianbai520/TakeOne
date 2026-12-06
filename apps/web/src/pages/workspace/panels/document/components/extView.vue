@@ -3,7 +3,7 @@
     <div v-if="context.error || runtimeError || session.conflict" class="extError" :class="{ conflictPanel: session.conflict && !context.error && !runtimeError }" role="alert">
       <span>{{ context.error || runtimeError || `「${context.resource.label}」已在其他位置被修改，本次保存已拒绝；你的修改仍保留在编辑器中。` }}</span>
       <span class="errorActions">
-        <el-button v-if="session.conflict" type="warning" size="small" @click="reloadDisk">载入磁盘版本</el-button>
+        <el-button v-if="session.conflict" type="warning" size="small" @click="reloadDisk">载入服务器版本</el-button>
         <el-button v-if="context.dirty && session.extension.text" text size="small" @click="saveCopy">另存副本</el-button>
         <el-button v-if="runtimeError || (!context.dirty && !session.conflict) || !session.component" text size="small" @click="retry">重试</el-button>
       </span>
@@ -46,7 +46,7 @@ function retry() {
 }
 async function reloadDisk() {
   try {
-    await ElMessageBox.confirm("将用磁盘内容替换当前未保存修改。需要保留当前内容时，请先另存副本。", "载入磁盘版本", { type: "warning", confirmButtonText: "载入", cancelButtonText: "取消" });
+    await ElMessageBox.confirm("将用服务器版本替换当前未保存修改。需要保留当前内容时，请先另存副本。", "载入服务器版本", { type: "warning", confirmButtonText: "载入", cancelButtonText: "取消" });
     await session.value.reloadDisk();
   } catch (error) { if (error !== "cancel" && error !== "close") ElMessage.error(documentError(error)); }
 }

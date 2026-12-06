@@ -13,7 +13,6 @@ export type { Dirent, Stats, PathLike, Dir, ReadStream, WriteStream } from "node
 export type { FileHandle } from "node:fs/promises";
 
 const retryOptions = { timeout: 5000, interval: 100 };
-const useExclusiveRename = process.platform === "android" || (process.platform === "linux" && process.env.TOONFLOW_PLATFORM === "ohos");
 
 // 入站路径先过沙箱再进入队列，避免未授权路径占用文件锁；写操作允许为受控目录补建缺失的父目录。
 function guarded(path: native.PathLike, kind: "read" | "write" | "metadata" = "read") {
@@ -222,10 +221,7 @@ export async function writeAtomic(path: string, content: string | Uint8Array, op
           console.warn(`临时文件关闭失败：${temporary}`, error);
         });
       }
-      if (options.exclusive) {
-        if (useExclusiveRename) require("./renameExclusive.ts").renameExclusive(temporary, path);
-        else await promises.link(temporary, path);
-      }
+      if (options.exclusive) await promises.link(temporary, path);
       else await stubborn.retry.rename(retryOptions)(temporary, path);
     } finally {
       if (created) await promises.unlink(temporary).catch((error: NodeJS.ErrnoException) => {
@@ -255,10 +251,7 @@ export function writeAtomicSync(path: string, content: string | Uint8Array, opti
           console.warn(`临时文件关闭失败：${temporary}`, error);
         }
       }
-      if (options.exclusive) {
-        if (useExclusiveRename) require("./renameExclusive.ts").renameExclusive(temporary, path);
-        else native.linkSync(temporary, path);
-      }
+      if (options.exclusive) native.linkSync(temporary, path);
       else stubborn.retry.renameSync(retryOptions)(temporary, path);
     } finally {
       try { if (created) native.unlinkSync(temporary); }

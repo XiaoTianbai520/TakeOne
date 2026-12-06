@@ -22,6 +22,7 @@ services:
       dockerfile: apps/server/Dockerfile
       args:
         BUN_TARBALL_REGISTRY: ${BUN_TARBALL_REGISTRY:-}
+        VITE_TAKEONE_COMFYUI_PRESETS: ${TAKEONE_COMFYUI_PRESETS:-false}
     init: true
     restart: unless-stopped
     depends_on:
@@ -32,6 +33,7 @@ services:
     environment:
       TOONFLOW_SERVER_PORT: "3000"
       TOONFLOW_DATA_DIR: /app/data
+      TAKEONE_FFMPEG_MODE: ${TAKEONE_FFMPEG_MODE:-auto}
       TOONFLOW_INTERNAL_TOKEN: ${TOONFLOW_INTERNAL_TOKEN:?请在 .env 中设置内部鉴权密钥}
       TOONFLOW_DB_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-toonflow}
       TOONFLOW_DB_USERNAME: ${POSTGRES_USER:-toonflow}
@@ -77,6 +79,7 @@ services:
     environment:
       NODE_ENV: production
       TOONFLOW_DATA_DIR: /app/data
+      TAKEONE_FFMPEG_MODE: ${TAKEONE_FFMPEG_MODE:-auto}
       TOONFLOW_AGENT_RUNTIME_PORT: "3001"
       TOONFLOW_INTERNAL_TOKEN: ${TOONFLOW_INTERNAL_TOKEN:?请在 .env 中设置内部鉴权密钥}
       # Agent 保存长期记忆等内部调用直达 Java 容器，不再依赖本机回环转发。

@@ -6,7 +6,6 @@
           <component :is="currentComponent" />
         </transition>
       </router-view>
-      <ffmpegRequired />
     </config-provider>
   </el-config-provider>
 </template>
@@ -19,7 +18,6 @@ import zhCn from "element-plus/es/locale/lang/zh-cn";
 import { ConfigProvider, type GlobalConfigProvider } from "tdesign-vue-next";
 import tdesignZhCn from "tdesign-vue-next/es/locale/zh_CN";
 import { uiSettings } from "@/stores/settings";
-import ffmpegRequired from "@/components/settings/ffmpegRequired.vue";
 import "element-plus/theme-chalk/dark/css-vars.css";
 
 // ACT: 首发版本只服务简体中文，Element Plus 与 TDesign 直接使用官方中文语言包。

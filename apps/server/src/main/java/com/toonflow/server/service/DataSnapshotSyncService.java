@@ -650,7 +650,8 @@ public class DataSnapshotSyncService implements ApplicationRunner {
     }
 
     private boolean excludedSetting(String key) {
-        return key.equals("memory") || key.equals("agents") || key.startsWith("desktopUpdate") || key.equals("mcp");
+        return key.equals("memory") || key.equals("agents") || key.startsWith("desktopUpdate") || key.equals("mcp")
+                || key.equals("ffmpeg") || key.equals("ffmpegMode");
     }
 
     private void addDocument(Map<String, byte[]> snapshots, String path, String content, String revision) {

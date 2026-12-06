@@ -170,7 +170,7 @@ async function search() {
   scanned.value = skippedBinary.value = skippedLarge.value = skippedCanvas.value = readFailures.value = 0;
   searching.value = searched.value = true;
   previewing.value = false;
-  status.value = `正在搜索磁盘文件…`;
+  status.value = `正在搜索项目文件…`;
   const directories = [""];
   let inspected = 0;
   let listed = 0;

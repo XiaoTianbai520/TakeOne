@@ -8,7 +8,6 @@
 2. **Logo 资产唯一来源**（改品牌或做设计必须复用，禁止另画或改色）：
    - `packages/assets/logo.svg`：矢量主标（场记板图形，深蓝渐变 `linear-gradient(135deg, #2B3F6E, #16213C)`，图形色 `#CFE0FF`）；
    - `packages/assets/logoBadge.svg`：带底板的方形徽标，用于 `36px` 以内的品牌方块（如 `/hello` 引导页 `.brandMark`）；
-   - `packages/assets/logo.ico` 与 `packages/assets/logo.iconset/*`：安装包/桌面多尺寸位图；
    - `apps/web/public/favicon.svg`、`apps/web/public/favicon.ico`：浏览器页签图标，由主标导出。
    - 深色 Logo 靠底板区分，**不再使用** `filter: invert(1)` 反色，避免破坏品牌色。
 3. **文档命名**：当前活跃 PRD 为 `docs/takeOnePrd.md`（`v1.1.0`）；原 `docs/newToonflowPrd.md` 已归档至 `docs/archive/takeOnePrdV1.0.md`（`TakeOne v1.0` 历史基线，不再作为开发依据）。正文中的产品名一律为 `TakeOne`；`docs/design.md` 标题为「TakeOne 设计规范」；新增文档禁止再以 `Toonflow` 命名。
@@ -19,18 +18,18 @@
 
 开发前按任务职责查阅对应活跃文档；`docs/archive/` 为历史归档只读目录，不再作为开发依据：
 
-| 文档路径 | 适用角色 | 定位与维护规则 |
-| --- | --- | --- |
-| `docs/takeOnePrd.md` | 全端 | 活跃产品需求基准（`v1.1.0`），定义产品范围（6W 约束）、业务规则、领域模型与架构边界 |
-| `docs/apiContract.md` | 全端 | 活跃接口契约基准（`v1.2.0`），定义全量 87 个接口的路径、鉴权、Schema、流式协议与错误码 |
-| `docs/design.md` | 仅前端 | TakeOne 视觉、组件、动效与网格圆点光效规范；**具体页面设计稿与归档索引统一维护在 `docs/design.md` 第 9 节**，后端与运行时任务无需阅读 |
-| `docs/userManual.md` | 前端 / 产品 | 面向终端用户的操作手册（`v1.1`）；**维护触发条件见下方说明** |
-| `docs/deploymentRunbook.md` | 部署 Agent | 线上发布、上线验收与回滚手册 |
-| `docs/archive/` | 仅追溯 | 历史基线归档（含 `takeOnePrdV1.0.md` 与已闭环问题排查报告），不得作为现行开发依据 |
+| 文档路径                        | 适用角色     | 定位与维护规则                                                                             |
+| --------------------------- | -------- | ----------------------------------------------------------------------------------- |
+| `docs/takeOnePrd.md`        | 全端       | 活跃产品需求基准（`v1.1.0`），定义产品范围（6W 约束）、业务规则、领域模型与架构边界                                     |
+| `docs/apiContract.md`       | 全端       | 活跃接口契约基准（`v1.2.3`），定义全量 84 个接口的路径、鉴权、Schema、流式协议与错误码                                |
+| `docs/design.md`            | 仅前端      | TakeOne 视觉、组件、动效与网格圆点光效规范；**具体页面设计稿与归档索引统一维护在 `docs/design.md` 第 9 节**，后端与运行时任务无需阅读 |
+| `docs/userManual.md`        | 前端 / 产品  | 面向终端用户的操作手册（`v1.1`）；**维护触发条件见下方说明**                                                 |
+| `docs/deploymentRunbook.md` | 部署 Agent | 线上发布、上线验收与回滚手册                                                                      |
+| `docs/archive/`             | 仅追溯      | 历史基线归档（含 `takeOnePrdV1.0.md` 与已闭环问题排查报告），不得作为现行开发依据                                 |
 
 - **`docs/userManual.md` 同步更新触发条件**：仅当平台的**用户可见交互操作或使用路径发生改动**时，才需要同步更新 `docs/userManual.md`，具体包括：
   1. 账号登录、注册、个人资料修改、退出登录或管理员后台（账号启停/重置密码/删号/注册开关）的可见入口与操作步骤变化；
-  2. 首页创建项目、导入项目、筛选/排序/视图切换、项目成员管理、权限角色变更或删除项目的操作流程变化；
+  2. 首页创建项目、筛选/排序/视图切换、项目成员管理、权限角色变更或删除项目的操作流程变化；
   3. 工作台（画布节点添加/连线/生成/截取帧/素材库沉淀、文档面板预览与导出、TakeOne 助手对话与授权确认卡片、成片合成）的按钮位置或交互步骤变化；
   4. 设置弹窗内模型供应商配置、技能安装/管理、FFmpeg 安装与检测入口、主题/个性化配置或快捷键发生变化。
   - 纯后端重构、内部接口优化、样式配色或动效微调，以及未改变用户操作路径的缺陷修复，**不需要**修改 `docs/userManual.md`。
@@ -39,24 +38,24 @@
 
 1. **三端协同架构**：
    - `apps/web`：Vue 3 + TypeScript + Vite + Pinia + Vue Flow + Dockview 前端工作台（源码内聚 7 大画布节点、5 大文档扩展与 2 张 Agent 工具卡片）。
-   - `apps/server`：JDK 21（开启虚拟线程）+ Spring Boot 3 + MyBatis-Plus + PostgreSQL 16 + Flyway 核心业务后端与对外唯一网关（监听端口 `3000`，直接实现 63 个接口，流式透传/协同转发 24 个接口至 `apps/agentRuntime`）。
+   - `apps/server`：JDK 21（开启虚拟线程）+ Spring Boot 3 + MyBatis-Plus + PostgreSQL 16 + Flyway 核心业务后端与对外唯一网关（监听端口 `3000`，直接实现 60 个接口，流式透传/协同转发 24 个接口至 `apps/agentRuntime`）。
    - `apps/agentRuntime`：Bun + TypeScript + Express + Pi Agent SDK 智能体与多模态媒体沙箱运行时（仅监听本机回环 `127.0.0.1:3001`，源码内聚 11 大 Agent 工具包与 `.ts` 媒体供应商 `node:vm` 沙箱，承载 24 个内部接口）。
    - **唯一开发数据库约定**：所有开发、本地启动、接口联调与端到端验证**一律只使用远程服务器 PostgreSQL（`192.168.1.102:5432`，数据库 `toonflow`）**；**严禁 AI 启动、连接或依赖任何本机数据库**（包括 `127.0.0.1:54329`、`localhost:5432`、`data/localDevelopment/postgres`、`.tmp/localDevelopment` 中的本地 Postgres 可执行文件、以及 SQLite / H2 / 内嵌库），详细连接与隔离规范见下方「Java Server 开发规范 → 4.4」。
 2. **权威基准约束**：
    - **产品需求唯一基准**：`docs/takeOnePrd.md`（`v1.1.0`）——产品范围（6W 约束）、业务规则、数据库模型与架构边界严格遵循该文档；
-   - **契约基准**：`docs/apiContract.md`（`v1.2.0`）——全量 87 个 API 的路径、HTTP 方法、服务归属、会话 Cookie 与三级 RBAC 鉴权、请求/响应 Schema、流式协议（SSE / NDJSON / 前导 `\n` 保活 Chunked JSON）、SHA-256 `revision` 乐观锁与错误码严格遵循该接口契约；
-   - 未经正式基准变更，不得擅自改变 API 契约、数据库表结构、业务规则、权限边界或事务行为，更不得恢复已明确排除的功能（如桌面壳 `desktop`、移动端 `mobile`/`ohos`、`mobileLink`、私有更新服务 `updateServer`、自有平台充值账本、`TF-Router`、`director3dNode`、`/api/singleAgent/*`、`/api/workspaces/files/reveal`、`MCP`、`A2A`、受控浏览器 `browser`、多国语言包 `i18n` 及外部 `.umd.js`/`.tool.js` 动态脚本体系）。
+   - **契约基准**：`docs/apiContract.md`（`v1.2.3`）——全量 84 个 API 的路径、HTTP 方法、服务归属、会话 Cookie 与三级 RBAC 鉴权、请求/响应 Schema、流式协议（SSE / NDJSON / 前导 `\n` 保活 Chunked JSON）、SHA-256 `revision` 乐观锁与错误码严格遵循该接口契约；
+   - 未经正式基准变更，不得擅自改变 API 契约、数据库表结构、业务规则、权限边界或事务行为，更不得恢复已明确排除的功能（如桌面壳 `desktop`、移动端 `mobile`/`ohos`、`mobileLink`、私有更新服务 `updateServer`、自有平台充值账本、`TF-Router`、`director3dNode`、`/api/singleAgent/*`、`/api/workspaces/list`、`/api/workspaces/selectDirectory`、`/api/workspaces/files/reveal`、上游 `api.toonflow.net` 匿名遥测、`MCP`、`A2A`、受控浏览器 `browser`、多国语言包 `i18n` 及外部 `.umd.js`/`.tool.js` 动态脚本体系）。
 3. **只做 Web 端，严禁触碰任何移动端（Mobile）与桌面端（Desktop）**：本项目的唯一交付形态是「**桌面浏览器访问的 Web 工作台（`apps/web`，以 1280–1920px 桌面浏览器分辨率为主设计区间）+ `apps/server` + `apps/agentRuntime`**」。不存在桌面客户端与移动端应用，也不在任何迭代范围内规划桌面客户端或移动端应用；一切页面、组件、设计稿与验收标准只面向桌面浏览器。
    - **桌面端禁令（全部保留）**：
      - 禁止新建 `apps/desktop`，禁止引入任何桌面壳技术（Electrobun、Electron、Tauri、NW.js、CEF 内嵌浏览器等），禁止引入 NSIS / MSI / DMG / AppImage 等安装器打包链路与 `bspatch` 增量补丁自更新器。
      - 禁止在根 `package.json` 或任意子包中新增 `dev:desktop`、`build:desktop`、`package:desktop`、`release:desktop`、`publish:update` 等桌面/更新相关脚本，禁止在 CI 中加入桌面打包产物。
-     - 禁止恢复或新增桌面专属能力：`toonflow://` 协议唤醒、独立更新服务器 `apps/updateServer`、`desktopUpdateSource` / `desktopUpdateCustomUrl` 自动更新源字段、前端顶栏「桌面客户端下载」入口、桌面原生目录选择器以外的宿主资源管理器定位（`/api/workspaces/files/reveal`）。
+     - 禁止恢复或新增桌面专属能力：`toonflow://` 协议唤醒、独立更新服务器 `apps/updateServer`、`desktopUpdateSource` / `desktopUpdateCustomUrl` 自动更新源字段、前端顶栏「桌面客户端下载」入口、宿主机原生目录选择器（`POST /api/workspaces/selectDirectory`）、服务端目录树浏览（`GET /api/workspaces/list`）与宿主资源管理器定位（`/api/workspaces/files/reveal`）。
    - **移动端禁令**：
      - 禁止新建或恢复任何移动端工程与互联模块（`apps/mobile`、`compat/ohos`、`mobileLink`、Android APK、鸿蒙 APP、手机扫码互联等），禁止新增 `?mobile=1` 之类的移动端运行模式分支。
      - **禁止在 `docs/design/` 或其他目录制作任何手机端/移动端页面设计稿或效果图**（例如 `390×844` 手机样机画框、手机状态栏/底部横条、`loginDesignMobile.png`、移动端顶部压缩品牌带等）；既有文档与设计稿中的移动端章节、视口与验收条款一律移除。
      - **禁止在 `apps/web` 前端页面或组件中编写手机端专属响应式布局与触控断点改造**（如 `@media (max-width: 767px)` 手机布局、44px/46px 手机触控尺寸覆写等），禁止将 `390px` 等手机视口纳入开发或验收标准。窄于主设计区间的桌面窗口只允许做收起侧栏、换行等通用降级，不做手机形态重排。
    - 讨论或实现功能时，一律以「在桌面浏览器中打开 Web 工作台」为前提；不得以「桌面端受限/无此能力」「移动端需要适配」为由改变设计、降级交互或另建分支方案。
-   - 注意区分：`docs/design.md` 中的「桌面优先」仅指**桌面浏览器分辨率优先（1280–1920px 为主设计区间）**的响应式策略，与桌面客户端无关，不得据此推断存在桌面版。
+   - 注意区分：`docs/design.md` 中的「桌面优先」仅指**桌面浏览器分辨率优先（1280–1920px 为主设计区间）**&#x7684;响应式策略，与桌面客户端无关，不得据此推断存在桌面版。
    - 如未来确需桌面版或移动端，属对 `v1.0.0-baseline` 的正式基准变更：必须先修订 `docs/takeOnePrd.md` 的产品范围与本文件第 1、2 条声明，经确认后再落地代码；未完成基准变更前，任何桌面版/移动端实现、设计稿、评估结论或技术选型均不作为开发依据。
 
 ## 通用与前端 / TypeScript 代码风格要求
@@ -101,6 +100,7 @@
 - **Java 侧（`apps/server`）**：工作区文件、全局素材、技能文件及 `data/` 快照同步统一通过 `PathSandbox` 与原子文件操作封装完成——所有路径必须经 `Path.toRealPath()` 校验严格处于授权根目录内（拒绝 `..` 越界、拒绝符号链接逃逸、拒绝访问隐藏系统目录 `.toonflow`），覆盖写入与 `data/` 快照同步必须通过同目录临时文件 + `Files.move(..., ATOMIC_MOVE, REPLACE_EXISTING)` 原子替换完成，并发文本/配置更新必须通过进程内同路径互斥锁队列与 SHA-256 `revision` 乐观锁保护。
 - HTTP 传输适配、SDK 持久化、安装备份与回滚等事务留在所属模块，不放进底层 `file` 子包，也不全局修改原生 `fs` 或重写第三方 SDK 的磁盘协议。
 
+
 ## 前端工作区文件操作
 
 - `apps/web/src/lib/workspaceFiles.ts` 默认导出 `useWorkspaceFiles`。组件与前端工具统一复用此入口，不重复封装 Axios 或直接拼接 `/api/workspaces/files/*` 请求。
@@ -142,17 +142,17 @@ async function renameJsonFile(path: string, target: string) {
 
 所有文件操作均返回 Promise；写入、改名、删除、建目录成功时无返回内容。
 
-| 方法 | 用法与返回值 |
-| --- | --- |
-| `list(path = "")` | 列出一层目录，返回 `{ directory, entries }`；每项包含 `name`、相对 `path`、`type`（`file` 或 `directory`）。 |
-| `read(path)` | 读取二进制，返回 `ArrayBuffer`。 |
-| `readText(path, maxBytes?)` | 读取文本，返回字符串；传入正整数 `maxBytes` 时通过 HTTP Range 只读取文件头指定字节数。 |
-| `readJson<T = unknown>(path)` | 读取并解析 JSON，返回 `T`；泛型仅提供类型提示，不校验文件结构。 |
-| `write(path, content, exclusive = false)` | 写入字符串、`Blob` 或 `ArrayBuffer`；默认创建或覆盖整个文件，第三个参数传 `true` 时只允许新建。 |
-| `writeJson(path, data, exclusive = false)` | 将数据格式化为 JSON 后写入；第三个参数传 `true` 时只允许新建。 |
-| `rename(path, target)` | 在工作区内改名或移动文件、目录；目标已存在时不覆盖。 |
-| `remove(path, recursive = false)` | 删除文件或空目录；显式传 `true` 才递归删除目录内容。 |
-| `mkdir(path)` | 创建目录；父目录须存在，不自动递归创建。 |
+| 方法                                         | 用法与返回值                                                                                 |
+| ------------------------------------------ | -------------------------------------------------------------------------------------- |
+| `list(path = "")`                          | 列出一层目录，返回 `{ directory, entries }`；每项包含 `name`、相对 `path`、`type`（`file` 或 `directory`）。 |
+| `read(path)`                               | 读取二进制，返回 `ArrayBuffer`。                                                                |
+| `readText(path, maxBytes?)`                | 读取文本，返回字符串；传入正整数 `maxBytes` 时通过 HTTP Range 只读取文件头指定字节数。                                |
+| `readJson<T = unknown>(path)`              | 读取并解析 JSON，返回 `T`；泛型仅提供类型提示，不校验文件结构。                                                   |
+| `write(path, content, exclusive = false)`  | 写入字符串、`Blob` 或 `ArrayBuffer`；默认创建或覆盖整个文件，第三个参数传 `true` 时只允许新建。                         |
+| `writeJson(path, data, exclusive = false)` | 将数据格式化为 JSON 后写入；第三个参数传 `true` 时只允许新建。                                                 |
+| `rename(path, target)`                     | 在工作区内改名或移动文件、目录；目标已存在时不覆盖。                                                             |
+| `remove(path, recursive = false)`          | 删除文件或空目录；显式传 `true` 才递归删除目录内容。                                                         |
+| `mkdir(path)`                              | 创建目录；父目录须存在，不自动递归创建。                                                                   |
 
 - 文件的标记字段和业务结构由调用方负责，例如画布的 `toonflowCanvas`、对话的 `toonflowAgent`；不能因调用了 `readJson<T>` 就假定结构有效。
 - 所有请求错误原样抛给调用方处理，JSON 解析失败抛出 `SyntaxError`；不要吞掉写入失败或无条件重试。新增文件的自动编号只处理服务端明确返回的同名冲突。
@@ -162,8 +162,8 @@ async function renameJsonFile(path: string, target: string) {
 
 ## Java Server 开发规范（`apps/server`）
 
-> **适用范围**：`apps/server` 中的所有 Java 代码、Maven 配置及数据库迁移脚本。
-> **已锁定技术栈**：JDK 21（开启 Virtual Threads）、Spring Boot 3、MyBatis-Plus、PostgreSQL 16、Flyway、Maven。
+> **适用范围**：`apps/server` 中的所有 Java 代码、Maven 配置及数据库迁移脚本。  
+> **已锁定技术栈**：JDK 21（开启 Virtual Threads）、Spring Boot 3、MyBatis-Plus、PostgreSQL 16、Flyway、Maven。  
 > **核心原则**：优先保持项目基准约定；未知事项先检查仓库与基准文档（产品需求唯一基准 `docs/takeOnePrd.md`、契约基准 `docs/apiContract.md`），无法确认时明确提问，不自行臆造。
 
 ### 1. 总体要求
@@ -173,7 +173,7 @@ async function renameJsonFile(path: string, target: string) {
 3. 采用满足需求的最小改动；不要顺手重构无关代码，也不要引入不必要的抽象。
 4. 不得编造不存在的类、方法、配置项、依赖或 API。对不确定的行为，先查代码或依赖文档。
 5. 未经明确要求，不升级 JDK、Spring Boot、MyBatis-Plus 或其他依赖，不修改构建工具，不引入新的框架。
-6. 不得擅自改变现有 API 契约（87 个接口的 URL、Method、请求/响应结构与流式协议）、数据库结构、业务规则、权限边界或事务行为。
+6. 不得擅自改变现有 API 契约（84 个接口的 URL、Method、请求/响应结构与流式协议）、数据库结构、业务规则、权限边界或事务行为。
 7. 若需求与现有实现或本规范冲突，先说明冲突、影响和可选方案；不要静默地选择高风险方案。
 8. 注释应解释业务原因、限制或非显而易见的决策，不要逐行复述代码。
 
@@ -230,7 +230,7 @@ async function renameJsonFile(path: string, target: string) {
      - `data/workspaces` 一级子目录与 `workspace_project` 表共同构成项目列表权威视图：`GET /api/workspaces/projects` 在托管根路径锁保护下扫描并就地补登记未登记目录（保证返回项必含 `id`）；`GET /api/workspaces/check` 打开已有项目时仅更新 `last_opened_at`，不得覆写用户自定义的 `name`；`DELETE /api/workspaces/projects/{id}` 必须按「托管根 → 项目目录」顺序加锁，经 `PathSandbox.resolve` 校验边界与非软链后递归删除项目目录（不跟随符号链接）并清理表记录，目录已不存在时幂等清理记录。
 2. **事务后按用户隔离的 `data/users/<userId>/` 原子快照同步与恢复机制（`DataSnapshotSyncService`）**：
    - 当数据库事务提交后，必须将 Bun `agentRuntime` 需要读取的派生文件快照——系统配置（`data/users/<userId>/settings.json`）、媒体供应商源码（`data/users/<userId>/providers/<fileName>`）、长期记忆与行为准则（`data/users/<userId>/memories/memory.md`、`data/users/<userId>/AGENTS.md`）同步到共享 `data/` 目录；
-   - 所有文件更新必须采用**临时文件写入 + 原子替换（Atomic Rename）**方式；
+   - 所有文件更新必须采用**临时文件写入 + 原子替换（Atomic Rename）**&#x65B9;式；
    - **同步失败严禁静默忽略**：必须实现失败自动重试、服务启动时全量对账修复（Startup Reconciliation）、后台持续恢复（Continuous Recovery）以及同步状态可观测（结构化日志与状态记录）。
 3. **MyBatis-Plus 访问规范**：
    - 遵循现有 `Entity`、`Mapper`、`Service`、DTO/VO 命名和职责约定；仅在与数据模型和业务需求匹配时使用 `BaseMapper`、`IService`、`ServiceImpl`。
@@ -245,7 +245,7 @@ async function renameJsonFile(path: string, target: string) {
    - 连接参数：主机 `192.168.1.102`，端口 `5432`，数据库 `toonflow`，用户 `root`，密码 由环境变量 `TOONFLOW_DB_PASSWORD` 提供；
    - 对应 `application.yml` 的 `spring.datasource`：`url` 默认 `jdbc:postgresql://192.168.1.102:5432/toonflow`，`username` 默认 `root`，`password` 取环境变量 `TOONFLOW_DB_PASSWORD`（本地开发与验证时显式设为上述密码，不要硬编码进配置文件）；
    - 该口令属内网测试库凭据，是第 3 节第 7 条「敏感值不入源码/日志」的唯一显式例外：只允许出现在本文件与本地环境变量中，禁止写入业务源码、日志、示例数据、接口响应或对外文档；
-   - 验证涉及 Flyway 迁移、写库事务或快照同步等需要隔离的场景时，仍在**同一台服务器 PostgreSQL（`192.168.1.102:5432`）**上使用独立测试库或独立 Schema（验证完毕后及时清理），避免污染 `toonflow` 库中的真实配置数据，严禁因此切回本机数据库。
+   - 验证涉及 Flyway 迁移、写库事务或快照同步等需要隔离的场景时，仍在**同一台服务器 PostgreSQL（`192.168.1.102:5432`）**&#x4E0A;使用独立测试库或独立 Schema（验证完毕后及时清理），避免污染 `toonflow` 库中的真实配置数据，严禁因此切回本机数据库。
 
 ### 5. 流式网关透传与服务间内部鉴权规范
 
@@ -253,9 +253,10 @@ async function renameJsonFile(path: string, target: string) {
    - Spring Boot 3 转发请求至 Bun `agentRuntime`（`127.0.0.1:3001`）时，必须在请求头注入 `X-Toonflow-Internal-Token: ${TOONFLOW_INTERNAL_TOKEN}`、`X-TakeOne-User-Id` 与 `X-Request-Id`；**严禁将内部 Token 或伪造用户头能力暴露给前端**。
 2. **三类流式协议零缓冲透传**：
    - **NDJSON 流（`application/x-ndjson; charset=utf-8`）**：适用于 `POST /api/agent`、`POST /api/providers/debug/run`（20s `\n` 保活心跳）；
-   - **SSE 流（`text/event-stream; charset=utf-8`）**：适用于 `POST /api/ai/generate`、`GET /api/ai/media/balanceEvents`、`GET /api/ffmpeg/events` 以及 `POST /api/ffmpeg/execute` 的 20 个执行/查询方法（1s `: keepalive\n\n` 心跳；注意当 `operation.method` 为 `"cancel"` 或 `"prepare"` 时走 `application/json` 模式，`prepare` 缺失依赖时返回 `424 Failed Dependency` 且 `data: { code: "FFMPEG_REQUIRED" }`）；
+   - **SSE 流（`text/event-stream; charset=utf-8`）**：适用于 `POST /api/ai/generate`、`GET /api/ai/media/balanceEvents` 以及 `POST /api/ffmpeg/execute` 的 20 个执行/查询方法（1s `: keepalive\n\n` 心跳；注意当 `operation.method` 为 `"cancel"` 或 `"prepare"` 时走 `application/json` 模式，`prepare` 缺失依赖时返回 `424 Failed Dependency` 且 `data: { code: "FFMPEG_REQUIRED" }`）；
    - **前导 `\n` 保活 Chunked JSON（`application/json; charset=utf-8`）**：适用于 `POST /api/ai/media/generate`（前置校验通过后立即 `flushHeaders()` 发送 `200 OK`，每 20s 写入 `\n` 保活，完成后输出单段 `JSON.stringify(ApiResponse)`，流内异常通过 `body.code` 体现并自动回滚已落盘文件）。
    - Spring Boot 3 代理上述流式响应时**严禁缓冲响应体**（收到每个字节块/心跳帧必须立即 `OutputStream.flush()`），且当客户端断开 HTTP 连接时必须立即同步 abort 上游请求。
+
 
 ### 6. 异常处理、日志与安全保护
 

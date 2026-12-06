@@ -101,7 +101,9 @@ import { saveSettings, type MediaProviderSettings } from "@/stores/settings";
 const { mode = "custom" } = defineProps<{ mode?: "builtin" | "custom" }>();
 const visible = defineModel<boolean>({ default: false });
 const emit = defineEmits<{ added: [provider: MediaProvider] }>();
-const builtinProviders = mediaProviders;
+const comfyProviderIds = new Set<string>(["qwenImage21Local", "h3Local3060", "breezeTtsLocal"]);
+const builtinProviders = mediaProviders.filter(provider =>
+  import.meta.env.VITE_TAKEONE_COMFYUI_PRESETS === "true" || !comfyProviderIds.has(provider.id));
 const providerSources: Record<string, string> = { apiMart: apiMartSource, metaso: metasoSource, compshare: compshareSource, qwenImage21Local: qwenImage21LocalSource, h3Local3060: h3Local3060Source, breezeTtsLocal: breezeTtsLocalSource };
 const selectedProvider = ref<string>(builtinProviders[0]?.id ?? "");
 const activeProvider = computed(() => builtinProviders.find(provider => provider.id === selectedProvider.value));

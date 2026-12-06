@@ -6,7 +6,7 @@
         v-for="container in conflictContainers"
         :key="container.id"
         :label="container.session.context.resource.label"
-        reloadLabel="载入磁盘版本"
+        reloadLabel="载入服务器版本"
         :reloading="!!reloadingContainers[container.id]"
         @reload="reloadConflict(container)"
         @dismiss="dismissConflict(container)" />
@@ -27,7 +27,7 @@ import type { ExtResource } from "@/extensions/runtime";
 import { useWorkspaceStore } from "@/stores/workspace";
 import { settings, settingsStorage } from "@/stores/settings";
 import useWorkspaceFiles from "@/lib/workspaceFiles";
-import { waitForControlValue } from "@/lib/mcpControl";
+import { waitForControlValue } from "../canvas/waitForControlValue";
 import { isCanvasFile } from "@/pages/workspace/canvasFile";
 import type { DocumentNode, DocumentNodeOptions } from "../canvas/canvasFiles";
 import fileTree, { type FileAction, type FileTreeItem, type TreeSelection } from "./components/fileTree.vue";
@@ -227,7 +227,7 @@ function onEditorReady({ api }: DockviewReadyEvent) {
 
 function reportError(error: unknown) { ElMessage.error(documentError(error)); }
 
-// 同文件并发保存被服务端 SHA-256 revision 拒绝时，按容器展示冲突横幅，引导载入磁盘版本而不静默覆盖。
+// 同文件并发保存被服务端 SHA-256 revision 拒绝时，按容器展示冲突横幅，引导载入服务器版本而不静默覆盖。
 type ConflictContainer = { id: string; session: DocumentSession };
 const conflictContainers = ref<ConflictContainer[]>([]);
 const reloadingContainers = reactive<Record<string, boolean>>({});
@@ -253,7 +253,7 @@ async function reloadConflict(container: ConflictContainer) {
   const { session } = container;
   dismissedConflicts.delete(session.context.resource.path.toLowerCase());
   if (session.context.dirty) {
-    const confirmed = await ElMessageBox.confirm("载入磁盘版本会放弃你尚未保存的修改，此操作无法撤销。", "载入磁盘版本", {
+    const confirmed = await ElMessageBox.confirm("载入服务器版本会放弃你尚未保存的修改，此操作无法撤销。", "载入服务器版本", {
       type: "warning", confirmButtonText: "载入", cancelButtonText: "取消",
     }).then(() => true).catch(() => false);
     if (!confirmed) return;

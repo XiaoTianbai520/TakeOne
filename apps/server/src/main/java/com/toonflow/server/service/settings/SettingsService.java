@@ -193,7 +193,7 @@ public JsonNode get(long userId) {
     private void stripExcluded(ObjectNode settings) {
         List<String> excluded = new ArrayList<>();
         settings.fieldNames().forEachRemaining(key -> {
-            if (key.startsWith("desktopUpdate") || Set.of("mcp", "memory", "agents").contains(key)) {
+            if (key.startsWith("desktopUpdate") || Set.of("mcp", "memory", "agents", "ffmpeg", "ffmpegMode").contains(key)) {
                 excluded.add(key);
             }
         });
@@ -212,20 +212,8 @@ public JsonNode get(long userId) {
                 throw new BusinessException(400, "系统提示词不能超过 50000 字", null);
             }
         }
-        for (String key : List.of("general", "personalization", "ffmpeg", "mediaProviders")) {
+        for (String key : List.of("general", "personalization", "mediaProviders")) {
             require(!settings.has(key) || settings.get(key).isObject());
-        }
-        JsonNode ffmpeg = settings.path("ffmpeg");
-        if (ffmpeg.has("mode")) {
-            require(ffmpeg.get("mode").isTextual()
-                    && Set.of("auto", "download", "system").contains(ffmpeg.get("mode").textValue()));
-        }
-        if (ffmpeg.has("source")) {
-            require(ffmpeg.get("source").isTextual() && !ffmpeg.get("source").textValue().isBlank());
-        }
-        if (settings.has("ffmpegMode")) {
-            require(settings.get("ffmpegMode").isTextual()
-                    && Set.of("auto", "download", "system").contains(settings.get("ffmpegMode").textValue()));
         }
         settings.path("mediaProviders").properties().forEach(entry -> {
             require(!entry.getKey().isBlank() && entry.getKey().length() <= 64 && entry.getValue().isObject());

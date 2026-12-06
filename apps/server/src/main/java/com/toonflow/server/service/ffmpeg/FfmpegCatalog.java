@@ -38,10 +38,7 @@ public class FfmpegCatalog {
                     "https://npmmirror.com/", "https://cdn.npmmirror.com/binaries/ffmpeg-static/b6.1.1/"),
             new DownloadSource("github", "GitHub 上游", "ffmpeg-static 项目发布的预编译程序", true,
                     "https://github.com/eugeneware/ffmpeg-static/releases/tag/b6.1.1",
-                    "https://github.com/eugeneware/ffmpeg-static/releases/download/b6.1.1/"),
-            // unpkg 未提供 b6.1.1 的 .gz 构建，保持不可用，避免下载到无法校验的产物。
-            new DownloadSource("unpkg", "unpkg CDN", "该线路暂未提供已核验的同版本构建，暂不支持自动下载", false,
-                    "https://unpkg.com/", "https://unpkg.com/ffmpeg-static@5.2.0/"));
+                    "https://github.com/eugeneware/ffmpeg-static/releases/download/b6.1.1/"));
 
     private final Path dataDirectory;
 

@@ -102,7 +102,7 @@
     </el-card>
 
     <div class="settingsFooter">
-      <el-button :icon="IconRestore" @click="updateUiSettings({ ...defaultUiSettings, startupAnimation: uiSettings.startupAnimation })">恢复界面默认设置</el-button>
+      <el-button :icon="IconRestore" @click="updateUiSettings({ ...defaultUiSettings })">恢复界面默认设置</el-button>
     </div>
   </div>
 </template>
@@ -210,8 +210,6 @@ function changeTheme(value: string) {
         font-variant-numeric: tabular-nums;
       }
     }
-
-    .languageCards { margin-top: 14px; }
 
     .themeOptions {
       display: grid;

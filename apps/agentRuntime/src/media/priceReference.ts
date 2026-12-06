@@ -3,7 +3,7 @@ import type { ProviderPriceReference } from "@toonflow/providers";
 import type { MediaReference } from "@/tools/types";
 import conf from "@/utils/conf";
 import { currentUserId } from "@/utils/context";
-import { getStatus } from "@/utils/ffmpeg";
+import { getProbePath } from "@/utils/ffmpeg";
 import { resolveWorkspacePath } from "@/utils/workspace/files";
 
 const references = new Map<string, { revision: string; expires: number; value: Promise<ProviderPriceReference> }>();
@@ -47,7 +47,7 @@ function probePath(config: string) {
   if (probeStatus?.config === config && probeStatus.expires > Date.now()) return probeStatus.value;
   const entry = { config, expires: Infinity, value: Promise.resolve<string | null>(null) };
   // ACT: 合并在途版本检查，完成后缓存 10 秒；配置变化立即重查，不触发缺工具安装提示。
-  entry.value = getStatus().then(({ tools }) => tools.ffprobe.error ? null : tools.ffprobe.path).catch(() => null)
+  entry.value = getProbePath().catch(() => null)
     .finally(() => { entry.expires = Date.now() + 10000; });
   probeStatus = entry;
   return entry.value;

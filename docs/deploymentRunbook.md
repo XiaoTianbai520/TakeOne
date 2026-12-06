@@ -2,6 +2,12 @@
 
 本手册供负责发布的 Agent 使用。日常发布从已确认的 `main` 提交构建 Linux 镜像，再按同一套验收项检查本地生产构建和线上。收到发布授权后执行上线，发布结果以线上页面、接口和容器状态为准。
 
+FFmpeg 默认采用 `auto`，优先使用共享数据目录中的下载版，再查找系统版。修改 `TAKEONE_FFMPEG_MODE` 时，向 Java 与 Bun 容器传入相同值并重启两者。`download` 仅使用下载版，`system` 要求两个容器的 PATH 都有 FFmpeg 和 FFprobe。管理员在「设置 → FFmpeg」安装并核对就绪状态。
+
+部署已提供可从 Bun 访问的 ComfyUI 时，在构建时启用 `VITE_TAKEONE_COMFYUI_PRESETS=true`（使用仓库根 Compose 可通过 `TAKEONE_COMFYUI_PRESETS=true` 传入），重新构建后预设才出现在添加列表中。连接地址以 Bun 运行环境能访问的地址为准。
+
+需要续作旧版分集项目时，可将 `packages/optionalSkills/v118workflow/` 内的 `SKILL.md` 与 `references/` 一起压缩为 ZIP，在「设置 → 技能管理」按账号安装。
+
 ## 1. 确认目标与版本
 
 | 项目 | 线上部署 |

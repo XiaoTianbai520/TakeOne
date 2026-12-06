@@ -40,10 +40,10 @@
       :zoomOnPinch="active && !settingsVisible"
       :panOnScroll="active && !settingsVisible && !defaultWheelZoom"
       :panOnScrollSpeed="1"
-      :panOnDrag="handMode || isMobile ? true : defaultDragPan ? [0, 1] : [1]"
+      :panOnDrag="handMode ? true : defaultDragPan ? [0, 1] : [1]"
       :panOnScrollMode="PanOnScrollMode.Free"
       :deleteKeyCode="null"
-      :selectionKeyCode="active && !settingsVisible && !handMode && !isMobile && selectionKeyPressed"
+      :selectionKeyCode="active && !settingsVisible && !handMode && selectionKeyPressed"
       :selectionMode="SelectionMode.Partial"
       :multiSelectionKeyCode="null"
       :zoomActivationKeyCode="zoomKeyPressed ? true : null"
@@ -65,7 +65,7 @@
         v-if="active && !settingsVisible && project?.directory && canvasReady && !flow.getNodes.value.length"
         :availableNodes="availableNodes"
         @create="createEmptyNode" />
-      <canvasMenu ref="canvasMenuRef" v-model:canvasId="canvasId" :directory="project?.directory" :initialCanvasId="initialCanvasId" :activateCanvas="activateCanvas" :flushSave="flushCanvases ?? flushCanvasSave">
+      <canvasMenu ref="canvasMenuRef" v-model:canvasId="canvasId" :directory="project?.directory" :initialCanvasId="initialCanvasId" :activateCanvas="activateCanvas" :flushSave="flushCanvases ?? flushCanvasSave" @canvasLoaded="setCanvasRevision">
         <assetLibrary ref="assetLibraryRef" v-model="assetsVisible" :directory="project?.directory" />
       </canvasMenu>
       <canvasControls
@@ -126,7 +126,6 @@ import axios from "axios";
 import { debounce } from "lodash-es";
 import { workspaceHeaders } from "@/lib/http";
 import { ElMessage, ElMessageBox } from "element-plus";
-import { isMobile, isDesktop } from "@/lib/platform";
 import { storeToRefs } from "pinia";
 import { IconUnlink } from "@tabler/icons-vue";
 import "element-plus/dist/index.css";
@@ -171,7 +170,7 @@ import { useWorkspaceStore } from "@/stores/workspace";
 import { generalSettings } from "@/stores/settings";
 import { getShortcutBindings, shortcutLabel, shortcutMatches, shortcutPressed } from "@/lib/canvasShortcuts";
 import useWorkspaceFiles from "@/lib/workspaceFiles";
-import anonymousData from "@/lib/anonymousData";
+import { readCanvasSnapshot } from "@/pages/workspace/canvasFile";
 import { createClipboardMediaFile, dropCanvasFiles, getClipboardMediaFiles, importCanvasFiles, isCanvasFileDrag } from "./canvasDrop";
 import "@vue-flow/core/dist/style.css";
 import "@vue-flow/core/dist/theme-default.css";
@@ -228,9 +227,6 @@ const canvasSaveError = ref("");
 const documentObservers = new Set<() => void>();
 onScopeDispose(() => { for (const release of documentObservers) release(); });
 provide("nodeDocument", nodeDocument);
-onScopeDispose(anonymousData.observeCanvas(() => props.active && canvasId.value
-  ? { nodes: flow.nodes.value, edgeCount: flow.edges.value.length }
-  : undefined));
 let dragCopy: ReturnType<InstanceType<typeof selectionToolbar>["startDragCopy"]>;
 flow.onNodeDragStart(({ event, nodes }) => {
   dragCopy = undefined;
@@ -451,7 +447,6 @@ async function saveDocumentNode(directory: string, canvasPath: string, nodeId: s
       if (output?.dataType === "STRING") output.value = text;
       else if (textPath === undefined) (liveNode.data.outputs ??= {})[handleId] = { dataType: "STRING", value: text };
     }
-    canvasMenuRef.value?.syncDocumentNode(canvasPath, nodeId, handleId, text, textPath === undefined);
     if (textPath !== undefined) {
       await files.write(textPath, text);
     } else {
@@ -459,7 +454,11 @@ async function saveDocumentNode(directory: string, canvasPath: string, nodeId: s
       const output = data.outputs?.[handleId];
       if (output?.dataType === "STRING") output.value = text;
       else (data.outputs ??= {})[handleId] = { dataType: "STRING", value: text };
-      await files.writeJson(canvasPath, canvas);
+      if (canvasId.value === canvasPath && savedCanvasRevision !== null) {
+        savedCanvasRevision = await files.writeJsonSnapshot(canvasPath, canvas, savedCanvasRevision);
+      } else {
+        await files.writeJson(canvasPath, canvas);
+      }
     }
     checkDocumentDirectory(directory);
   });
@@ -550,13 +549,12 @@ let savePaused = false;
 let saveCancelled = false;
 let changedWhilePaused = false;
 let saveRevision = 0;
-// 画布最近一次与服务端确认的内容摘要与 revision，供 SHA-256 乐观锁判断是否被其他成员修改。
-let savedCanvasSignature = "";
+// 读取画布或成功保存后得到的版本，供后续修改使用。
 let savedCanvasRevision: string | null = null;
 const canvasConflict = ref(false);
 
-function canvasSignature(payload: unknown) {
-  return JSON.stringify(payload);
+function setCanvasRevision(revision: string) {
+  savedCanvasRevision = revision;
 }
 
 function canvasConflictError() {
@@ -565,36 +563,16 @@ function canvasConflictError() {
   return error;
 }
 
-async function writeCanvas(directory: string, fileName: string, payload: object, signature: string) {
-  const files = useWorkspaceFiles(directory);
-  if (savedCanvasRevision === null) {
-    try {
-      const revision = await files.writeJsonSnapshot(fileName, payload, "");
-      savedCanvasSignature = signature;
-      savedCanvasRevision = revision;
-      return;
-    } catch (error) {
-      // ACT: 文件已存在（首次保存时被其他成员抢先创建）才转为乐观锁写入；其他失败保持原样抛出。
-      if (!useWorkspaceFiles(directory).isRevisionConflict(error)) throw error;
-      savedCanvasRevision = await files.readRevision(fileName);
-      if (savedCanvasRevision === null) throw error;
-    }
-  }
-  const nextRevision = await files.writeJsonSnapshot(fileName, payload, savedCanvasRevision);
-  savedCanvasSignature = signature;
-  savedCanvasRevision = nextRevision;
-}
-
 const saveCanvas = debounce((directory: string, fileName: string) => {
   const flow = toObject();
   const payload = { toonflowCanvas: true, nodes: flow.nodes, edges: flow.edges, viewport: flow.viewport };
-  const signature = canvasSignature(payload);
   const revision = saveRevision;
   // ACT: 同页保存按顺序完成，防止慢请求覆盖后续修改；跨成员并发由 expectedRevision 乐观锁拦截。
   saving = saving.then(async () => {
     if (canvasConflict.value) return;
     try {
-      await writeCanvas(directory, fileName, payload, signature);
+      if (savedCanvasRevision === null) throw new Error("画布版本尚未载入，请重新打开画布");
+      savedCanvasRevision = await useWorkspaceFiles(directory).writeJsonSnapshot(fileName, payload, savedCanvasRevision);
       saveError = undefined;
       canvasSaveError.value = "";
       if (revision === saveRevision) canvasDirty.value = false;
@@ -724,7 +702,7 @@ watch(() => props.active, (active) => {
   resetCanvasKeys();
 }, { flush: "sync" });
 
-// 冲突后重新载入磁盘版本：未改动时直接换成本地最新；有改动时先确认放弃本地修改。
+// 冲突后重新载入服务器版本：未改动时直接换成服务器最新版本；有改动时先确认放弃本地修改。
 async function reloadCanvasConflict() {
   const directory = project.value?.directory;
   const fileName = canvasId.value;
@@ -737,7 +715,8 @@ async function reloadCanvasConflict() {
   }
   canvasReloading.value = true;
   try {
-    const snapshot = await useWorkspaceFiles(directory).readTextSnapshot(fileName);
+    const snapshot = await readCanvasSnapshot(useWorkspaceFiles(directory), fileName);
+    if (project.value?.directory !== directory || canvasId.value !== fileName) return;
     if (snapshot.revision === savedCanvasRevision) {
       // 其他成员保存后内容又回到我们已确认的版本，说明无实质差异，直接解除冲突。
       canvasConflict.value = false;
@@ -748,14 +727,12 @@ async function reloadCanvasConflict() {
     }
     const data = JSON.parse(snapshot.text) as { toonflowCanvas?: boolean; nodes: Node[]; edges: Edge[]; viewport: { x: number; y: number; zoom: number } };
     if (data?.toonflowCanvas !== true || !Array.isArray(data.nodes) || !Array.isArray(data.edges) || !data.viewport) throw new Error("画布文件格式无效");
-    if (project.value?.directory !== directory || canvasId.value !== fileName) return;
     saveCanvas.cancel();
     flow.setNodes(data.nodes);
     flow.setEdges(data.edges);
     flow.setViewport(data.viewport);
     await nextTick();
     savedCanvasRevision = snapshot.revision;
-    savedCanvasSignature = canvasSignature({ toonflowCanvas: true, nodes: data.nodes, edges: data.edges, viewport: data.viewport });
     canvasConflict.value = false;
     canvasConflictDismissed.value = false;
     canvasDirty.value = false;
@@ -909,8 +886,6 @@ async function pasteNode(event: ClipboardEvent) {
   const canvasSignal = canvasController.signal;
   let files = getClipboardMediaFiles(event);
   if (files.length || text.trim()) event.preventDefault();
-  // ACT: 部分 WebView 不向 paste 事件暴露剪贴板文件，桌面端回退到原生剪贴板读取。
-  if (!files.length && isDesktop) files = await readClipboardFiles().catch(() => []);
   if (canvasSignal.aborted) return;
   if (!files.length && text.trim()) files = [new File([text], "粘贴文本.txt", { type: "text/plain" })];
   if (!files.length) return;
@@ -1072,8 +1047,8 @@ function updateCanvasKeys(event: KeyboardEvent) {
   }
   if (!canvasId.value || !project.value?.directory) return;
   if (action === "copy" && (!flow.getSelectedNodes.value.length || window.getSelection()?.toString())) return;
-  // 桌面快捷键直接复用原生剪贴板桥接；浏览器 Ctrl/Cmd+V 保留原生事件，避免额外读取权限。
-  if (!isDesktop && action === "paste" && event.code === "KeyV" && (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey) return;
+  // 浏览器 Ctrl/Cmd+V 保留原生 paste 事件，避免额外剪贴板读取权限。
+  if (action === "paste" && event.code === "KeyV" && (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey) return;
   event.preventDefault();
   if (event.repeat) return;
   if (action === "delete") {

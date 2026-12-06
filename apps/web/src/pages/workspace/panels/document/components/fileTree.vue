@@ -69,7 +69,6 @@
             <el-dropdown-item command="paste" :disabled="busy || !clipboard?.items.length">粘贴</el-dropdown-item>
           </template>
           <el-dropdown-item command="copyPath" :divided="menuItem.type !== 'node'">{{ menuItem.type === 'node' ? "复制画布相对路径" : "复制路径（相对）" }}</el-dropdown-item>
-          <el-dropdown-item command="copyAbsolutePath">{{ menuItem.type === 'node' ? "复制画布绝对路径" : "复制绝对路径" }}</el-dropdown-item>
           <el-dropdown-item v-if="menuItem.type !== 'node' && menuItem.path" command="rename" :disabled="busy" divided>重命名</el-dropdown-item>
           <el-dropdown-item v-if="menuItem.path && menuItem.nodeType !== 'canvasGroup'" command="delete" :disabled="busy" :divided="menuItem.type === 'node'" class="deleteAction">删除</el-dropdown-item>
         </el-dropdown-menu>
@@ -89,7 +88,6 @@ import { IconBox, IconChevronRight, IconFile, IconFilePlus, IconFileSearch, Icon
 import useWorkspaceFiles from "@/lib/workspaceFiles";
 import { settingsStorage } from "@/stores/settings";
 import { writeClipboardText } from "@/lib/clipboard";
-import { isMobile, isRemoteConnection } from "@/lib/platform";
 import { isCanvasFile } from "@/pages/workspace/canvasFile";
 import { extensionCandidates, extensionIcon } from "../extensions";
 import { getNodeIcon } from "../../canvas/loadNodeComponent";
@@ -434,10 +432,8 @@ async function handleCommand(command: string, item = menuItem.value, source = cl
       await focusNode(currentDirectory, item.path, item.nodeId);
       return;
     }
-    if (command === "copyPath" || command === "copyAbsolutePath") {
-      const separator = currentDirectory.includes("\\") ? "\\" : "/";
-      const absolutePath = item.path ? currentDirectory.replace(/[\\/]+$/, "") + separator + item.path.replace(/[\\/]/g, separator) : currentDirectory;
-      await writeClipboardText(command === "copyPath" ? item.path || "." : absolutePath);
+    if (command === "copyPath") {
+      await writeClipboardText(item.path || ".");
       return;
     }
     if (item.type === "node" && (command !== "delete" || item.nodeType === "canvasGroup")) return;

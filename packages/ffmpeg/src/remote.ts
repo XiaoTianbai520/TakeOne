@@ -1,9 +1,9 @@
-import { chainMethods, queryMethods, runMethods } from "./browserTypes";
-import type { BrowserFfmpegRequest, FfmpegCall, FfmpegRemoteEvent } from "./browserTypes";
+import { chainMethods, queryMethods, runMethods } from "./callTypes";
+import type { FfmpegRequest, FfmpegCall, FfmpegRemoteEvent } from "./callTypes";
 import { ffmpegError } from "./errors";
 import type { FfmpegCommand, FfmpegFactory } from "./types";
 
-export { chainMethods, queryMethods, runMethods } from "./browserTypes";
+export { chainMethods, queryMethods, runMethods } from "./callTypes";
 
 const chainNames = new Set<string>(chainMethods);
 const queryNames = new Set<string>(queryMethods);
@@ -19,16 +19,16 @@ function serializeError(error: unknown) {
 
 function invoke(command: FfmpegCommand, call: FfmpegCall, extra: unknown[] = []) {
   if ((inputNames.has(call.method) || outputNames.has(call.method)) && typeof call.args[0] !== "string") {
-    throw new Error("浏览器 FFmpeg 输入、输出必须使用工作区文件路径");
+    throw new Error("FFmpeg 输入、输出必须使用工作区文件路径");
   }
   const args = call.args.map((value, index) => call.undefinedArgs?.includes(index) ? undefined : value);
   return Reflect.apply((command as unknown as Record<string, (...args: unknown[]) => unknown>)[call.method]!, command, [...args, ...extra]);
 }
 
-/** 浏览器只传链式调用数据，执行及显式路径检查仍使用原生工作区工厂。 */
+/** 使用工作区的 FFmpeg 工厂执行链式调用并发送进度。 */
 export async function executeRemoteFfmpeg(
   factory: FfmpegFactory,
-  request: BrowserFfmpegRequest,
+  request: FfmpegRequest,
   emit: (event: FfmpegRemoteEvent) => void,
   signal: AbortSignal,
 ): Promise<void> {

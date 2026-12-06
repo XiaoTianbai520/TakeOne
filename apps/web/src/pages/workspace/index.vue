@@ -23,10 +23,6 @@
             <span class="panelOption"><component :is="item.icon" :size="14" aria-hidden="true" />{{ item.label }}</span>
           </template>
         </el-segmented>
-        <div class="topbarActions">
-          <span class="saveState"><icon-check :size="13" />本地自动保存</span>
-          <button class="creditChip" type="button" aria-label="算力与模型设置" title="算力与模型设置" @click="settingsVisible = true"><icon-bolt :size="14" /><strong>{{ balanceLabel }}</strong><span>算力</span></button>
-        </div>
       </header>
 
       <div class="workspaceBody">
@@ -89,18 +85,8 @@
                     </el-button>
                   </el-tooltip>
                   <span class="toolSeparator" />
-                  <el-tooltip :showArrow="false" content="帮助" placement="top" :hideAfter="0" :enterable="false" :triggerKeys="[]" :disabled="helpVisible">
-                    <span class="toolTrigger">
-                      <el-popover v-model:visible="helpVisible" trigger="click" placement="top-end" :width="196">
-                        <template #reference><el-button class="toolButton" text aria-label="帮助"><icon-help :size="18" /></el-button></template>
-                        <div class="helpMenu">
-                          <el-button class="helpAction" tag="a" text :icon="IconBook" href="https://qcn7xdsqgc4z.feishu.cn/docx/RXFqdgR2Xo0dXZxGfd0cZCGgnwf" target="_blank" rel="noopener noreferrer" @click="helpVisible = false">使用教程</el-button>
-                          <el-button class="helpAction" tag="a" text :icon="IconBug" href="https://docs.qq.com/smartsheet/form/EmvmQBrmlPmr%2Fss_vsqk2v%2FvhiGzE?tab=ss_vsqk2v" target="_blank" rel="noopener noreferrer" @click="helpVisible = false">汇报 BUG</el-button>
-                          <el-button class="helpAction" text :icon="IconBrandWechat" @click="showContact('community')">加入交流群</el-button>
-                          <el-button class="helpAction" text :icon="IconBriefcase" @click="showContact('business')">商务合作</el-button>
-                        </div>
-                      </el-popover>
-                    </span>
+                  <el-tooltip content="使用手册" placement="top" :showArrow="false" :hideAfter="0">
+                    <el-button class="toolButton" text aria-label="使用手册" @click="manualVisible = true"><icon-help :size="18" /></el-button>
                   </el-tooltip>
                 </div>
               </el-card>
@@ -115,11 +101,8 @@
     <el-button v-if="activePanel === 'canvas' && !sidebarVisible" class="sidebarReopen" :icon="IconLayoutSidebar" aria-label="展开资源面板" title="展开资源面板" @click="sidebarVisible = true" />
     <floatingAgent v-model="agentVisible" :topOffset="56" @resize="agentWidth = $event" />
     <settings v-model="settingsVisible" v-model:panel="settingsPanel" />
-    <el-dialog v-model="contactVisible" :title="contactInfo.title" width="min(360px, calc(100vw - 32px))" alignCenter appendToBody>
-      <div class="contactContent">
-        <q-r-code :value="contactInfo.url" :size="192" type="svg" color="#000000" bgColor="#ffffff" borderless role="img" :aria-label="`${contactInfo.title}二维码`" />
-        <p class="contactTip">{{ contactInfo.tip }}</p>
-      </div>
+    <el-dialog v-model="manualVisible" title="使用手册" width="min(860px, calc(100vw - 48px))" alignCenter appendToBody destroyOnClose>
+      <div class="manualContent"><messageMarkdown :content="userManual" /></div>
     </el-dialog>
   </main>
 </template>
@@ -128,13 +111,11 @@
 import { computed, defineAsyncComponent, nextTick, onMounted, provide, ref, shallowRef, watch, type ComponentPublicInstance } from "vue";
 import { onBeforeRouteLeave } from "vue-router";
 import axios from "axios";
-import { IconVector, IconFileText, IconPointer, IconHandStop, IconPlus, IconHelp, IconBook, IconBug, IconBrandWechat, IconBriefcase, IconPhoto, IconSearch, IconChevronDown, IconChevronLeft, IconChevronRight, IconCheck, IconBolt, IconSparkles, IconLayoutSidebar } from "@tabler/icons-vue";
+import { IconVector, IconFileText, IconPointer, IconHandStop, IconPlus, IconHelp, IconPhoto, IconSearch, IconChevronDown, IconChevronLeft, IconChevronRight, IconSparkles, IconLayoutSidebar } from "@tabler/icons-vue";
 import { ElMessage, ElMessageBox } from "element-plus";
-import { QRCode } from "tdesign-vue-next";
 import settings from "@/components/settings/index.vue";
 import { useWorkspaceStore } from "@/stores/workspace";
-import anonymousData from "@/lib/anonymousData";
-import { useProviderBalances, providerBalances } from "@/lib/providerBilling";
+import userManual from "../../../../../docs/userManual.md?raw";
 import logoUrl from "@toonflow/assets/logo.svg";
 import canvasPanel from "./panels/canvas/canvasHost.vue";
 import assetLibrary from "./panels/canvas/components/assetLibrary.vue";
@@ -142,13 +123,12 @@ import type { DocumentNodeOptions } from "./panels/canvas/canvasFiles";
 import workspaceMenu from "./components/workspaceMenu.vue";
 import floatingAgent from "./components/floatingAgent.vue";
 
+const messageMarkdown = defineAsyncComponent(() => import("@/components/messageMarkdown.vue"));
 const documentPanel = defineAsyncComponent(() => import("./panels/document/index.vue"));
 
 const activePanel = ref<"canvas" | "document">("canvas");
 const selectedTool = ref<"move" | "hand">("move");
-onMounted(() => anonymousData.track("workspace.canvas"));
 const workspaceStore = useWorkspaceStore();
-useProviderBalances();
 const panelOptions = [
   { label: "画布", value: "canvas", icon: IconVector },
   { label: "文档", value: "document", icon: IconFileText },
@@ -161,32 +141,7 @@ const assetsExpanded = computed(() => activePanel.value === "canvas" && sidebarV
 const settingsVisible = ref(false);
 const settingsPanel = ref("");
 function openAdminSettings() { settingsPanel.value = "admin"; settingsVisible.value = true; }
-const helpVisible = ref(false);
-const contactVisible = ref(false);
-const contactType = ref<"community" | "business">("community");
-const contacts = {
-  community: {
-    title: "加入交流群",
-    url: "https://work.weixin.qq.com/u/vc36adcc89845edcbe?v=5.0.3.63936&bb=85b8d228e8",
-    tip: "TakeOne 是为爱发电的开源项目。欢迎文明交流、友善反馈；回复可能需要一些时间，请避免责问或命令式沟通，感谢你的理解与尊重。",
-  },
-  business: {
-    title: "商务合作",
-    url: "https://work.weixin.qq.com/u/vc0f54596c5837d05a?v=5.0.8.70675",
-    tip: "此联系方式仅用于商务合作接洽，不提供问题答疑。使用问题欢迎在交流群交流，需求与 BUG 可通过反馈表提交。感谢理解。",
-  },
-};
-const contactInfo = computed(() => contacts[contactType.value]);
-const balanceLabel = computed(() => {
-  const balance = providerBalances.value.find(item => item.balance)?.balance;
-  return balance ? `${balance.balance.toFixed(2)} ${balance.unit}` : "未配置";
-});
-
-function showContact(type: "community" | "business") {
-  contactType.value = type;
-  helpVisible.value = false;
-  contactVisible.value = true;
-}
+const manualVisible = ref(false);
 const canvasPanelRef = ref<InstanceType<typeof canvasPanel>>();
 const canvasItems = computed(() => canvasPanelRef.value?.canvases ?? []);
 const currentFileName = computed(() => activePanel.value === "canvas" ? canvasPanelRef.value?.canvasId || "画布" : "文档工作区");
@@ -259,10 +214,8 @@ async function switchPanel(value: string | number | boolean) {
   if (value !== "canvas" && value !== "document") return false;
   try {
     if (activePanel.value === "document") await documentPanelRef.value?.flushSave();
-    const changed = activePanel.value !== value;
     activePanel.value = value;
     await nextTick();
-    if (changed) anonymousData.track(value === "canvas" ? "workspace.canvas" : "workspace.document");
     return true;
   } catch (error) {
     ElMessage.error(error instanceof Error ? error.message : "文本保存失败");
@@ -423,27 +376,6 @@ function saveDocumentNode(directory: string, canvasPath: string, nodeId: string,
     transform: translate(-50%, -50%);
     .panelOption { display: flex; align-items: center; justify-content: center; gap: 6px; padding: 0 10px; line-height: 24px; }
   }
-  .topbarActions { display: flex; align-items: center; gap: 14px; margin-left: auto; }
-  .saveState { display: flex; align-items: center; gap: 5px; color: var(--tf-text-3); font-size: 12px; white-space: nowrap; }
-  .creditChip {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    height: 30px;
-    margin: 0;
-    padding: 0 11px;
-    border: 1px solid var(--tf-line);
-    border-radius: 999px;
-    background: var(--tf-panel);
-    color: var(--tf-text-2);
-    font-family: inherit;
-    font-size: 12px;
-    white-space: nowrap;
-    cursor: pointer;
-    strong { color: var(--tf-text); font-weight: 500; font-variant-numeric: tabular-nums; }
-    svg { color: var(--tf-warning); }
-  }
-
   .workspaceBody { display: flex; flex: 1; min-height: 0; }
   .workspaceSidebar {
     position: relative;
@@ -614,28 +546,14 @@ function saveDocumentNode(directory: string, canvasPath: string, nodeId: string,
 
   @media (max-width: 1100px) {
     .workspaceSidebar { flex-basis: 220px; }
-    .saveState { display: none; }
     .crumbs .projectName { max-width: 110px; }
   }
   @media (max-width: 900px) {
     .workspaceSidebar { flex-basis: 208px; }
-    .creditChip span { display: none; }
     .crumbs .projectName { display: none; }
     .crumbs .separator { display: none; }
   }
 }
 
-.helpMenu {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  .helpAction { justify-content: flex-start; margin-left: 0; }
-}
-.contactContent {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 16px;
-  .contactTip { margin: 0; color: var(--tf-text-2); font-size: 12px; line-height: 1.7; }
-}
+.manualContent { max-height: 70vh; overflow-y: auto; padding: 0 12px 12px; }
 </style>

@@ -1,35 +1,30 @@
 <template>
   <div class="skillManagement">
-    <el-tabs v-model="activeTab">
-      <el-tab-pane label="技能" name="skills">
-        <div class="skillActions">
-          <el-button :loading="installing" @click="fileInput?.click()">安装本地技能</el-button>
-          <input ref="fileInput" type="file" accept=".zip,.md" hidden @change="installFile" />
-          <el-button :loading="loading" @click="loadSkills">刷新</el-button>
+    <div class="skillActions">
+      <el-button :loading="installing" @click="fileInput?.click()">安装本地技能</el-button>
+      <input ref="fileInput" type="file" accept=".zip,.md" hidden @change="installFile" />
+      <el-button :loading="loading" @click="loadSkills">刷新</el-button>
+    </div>
+    <form class="remoteInstall" @submit.prevent="installRemote">
+      <el-input v-model="remoteUrl" type="url" :maxlength="4096" placeholder="技能包 URL" aria-label="技能包 URL" :disabled="installing" />
+      <el-button nativeType="submit" :loading="installing" :disabled="!remoteUrl.trim()">从 URL 安装</el-button>
+    </form>
+    <el-alert v-if="loadError" :title="loadError" type="error" :closable="false" showIcon />
+    <div v-loading="loading" class="skillList">
+      <el-card v-for="skill in skills" :key="skill.name" shadow="never">
+        <h3>{{ skill.displayName }}</h3>
+        <p v-if="skill.description">{{ skill.description }}</p>
+        <div class="skillControls">
+          <el-switch :modelValue="skill.enabled !== false" :disabled="!!pending" :aria-label="`启用 ${skill.displayName}`" @change="setEnabled(skill, $event === true)" />
+          <el-button :disabled="!!pending" @click="selectedSkill = skill">编辑</el-button>
+          <el-button :disabled="!!pending" @click="exportSkill(skill)">导出</el-button>
+          <el-popconfirm :title="`确定卸载“${skill.displayName}”及其附属文件？`" confirmButtonText="卸载" cancelButtonText="取消" @confirm="uninstallSkill(skill)">
+            <template #reference><el-button type="danger" :disabled="!!pending">卸载</el-button></template>
+          </el-popconfirm>
         </div>
-        <form class="remoteInstall" @submit.prevent="installRemote">
-          <el-input v-model="remoteUrl" type="url" :maxlength="4096" placeholder="技能包 URL" aria-label="技能包 URL" :disabled="installing" />
-          <el-button nativeType="submit" :loading="installing" :disabled="!remoteUrl.trim()">从 URL 安装</el-button>
-        </form>
-        <el-alert v-if="loadError" :title="loadError" type="error" :closable="false" showIcon />
-        <div v-loading="loading" class="skillList">
-          <el-card v-for="skill in skills" :key="skill.name" shadow="never">
-            <h3>{{ skill.displayName }}</h3>
-            <p v-if="skill.description">{{ skill.description }}</p>
-            <div class="skillControls">
-              <el-switch :modelValue="skill.enabled !== false" :disabled="!!pending" :aria-label="`启用 ${skill.displayName}`" @change="setEnabled(skill, $event === true)" />
-              <el-button :disabled="!!pending" @click="selectedSkill = skill">编辑</el-button>
-              <el-button :disabled="!!pending" @click="exportSkill(skill)">导出</el-button>
-              <el-popconfirm :title="`确定卸载“${skill.displayName}”及其附属文件？`" confirmButtonText="卸载" cancelButtonText="取消" @confirm="uninstallSkill(skill)">
-                <template #reference><el-button type="danger" :disabled="!!pending">卸载</el-button></template>
-              </el-popconfirm>
-            </div>
-          </el-card>
-        </div>
-        <skillEditorDialog v-if="selectedSkill" :key="selectedSkill.name" :skill="selectedSkill" @saved="loadSkills" @closed="selectedSkill = undefined" />
-      </el-tab-pane>
-      <el-tab-pane label="FFmpeg" name="ffmpeg"><ffmpeg v-if="activeTab === 'ffmpeg'" :visible="visible" /></el-tab-pane>
-    </el-tabs>
+      </el-card>
+    </div>
+    <skillEditorDialog v-if="selectedSkill" :key="selectedSkill.name" :skill="selectedSkill" @saved="loadSkills" @closed="selectedSkill = undefined" />
   </div>
 </template>
 
@@ -39,12 +34,10 @@ import { ref, watch } from "vue";
 import { ElMessage } from "element-plus";
 import { installPluginFile } from "../../installPluginFile";
 import skillEditorDialog from "./skillEditorDialog.vue";
-import ffmpeg from "./ffmpeg.vue";
 import type { Plugin } from "./types";
 
 type SkillSummary = { name: string; displayName: string; description: string; version: string; author: string; github: string; enabled: boolean };
 const { visible = true } = defineProps<{ visible?: boolean }>();
-const activeTab = ref("skills");
 const skills = ref<Plugin[]>([]);
 const selectedSkill = ref<Plugin>();
 const loading = ref(false);

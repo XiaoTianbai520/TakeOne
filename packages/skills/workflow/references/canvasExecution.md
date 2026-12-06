@@ -2,7 +2,7 @@
 
 > **模型路由与 Seedance 使用边界：** 本文件只负责画布与真实模型参数/引用的执行，不参与 Seedance prompt 的创作。若命中主 `SKILL.md`「视频模型路由总则」的本地 ComfyUI（`h3Local3060`）或非 Seedance 路线，先遵循 [本地 ComfyUI 制作规范](localComfyWorkflow.md) 与对应提示词规范，不锁存 Seedance PART A；若命中 Seedance 路由（已有可执行剧本/时间轴且未指定非 Seedance 模型），必须先由主 `SKILL.md` 的「Seedance 路由锁存」进入内嵌 PART A，**不得把五个画布读取工具、节点的 `node:getConfig` 或配置询问当作 Seedance 之前的入口步骤。** 正式提示词必须先由 PART A 规划/定稿；本文件不得重新分段、改写 A9.1/A9.2 格式、替换 Timeline、补表演/运镜/连续性规则。用户对画幅、分辨率、模式、音频等配置问题的回答只补充当前 Seedance 任务参数，不解除或重置 Seedance 路由。
 
-只用本轮实际提供的工具操作当前 Toonflow 画布。下面是当前合约；实时 `parameters` 是调用依据，宿主文档中的旧例不覆盖它。制作流程见入口，版本和结果记录见[状态与交付](stateAndDelivery.md)。
+只用本轮实际提供的工具操作当前 TakeOne 画布。下面是当前合约；实时 `parameters` 是调用依据，宿主文档中的旧例不覆盖它。制作流程见入口，版本和结果记录见[状态与交付](stateAndDelivery.md)。
 
 ## 发现与绑定
 

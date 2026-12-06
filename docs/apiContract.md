@@ -1,8 +1,8 @@
 # TakeOne Next-Gen API 接口契约规范（API Contract Specification）
 
-> **文档版本**：`v1.2.0`（对应活跃产品需求基准 `v1.1.0`，含 `DEC-01 ~ DEC-12` 多用户系统与项目三级 RBAC 契约）
-> **最后更新**：`2026-12-03`
-> **状态**：已封板（Baseline Frozen，增量变更 `DEC-12` 已登记）
+> **文档版本**：`v1.2.3`（对应活跃产品需求基准 `v1.1.0`，含 `DEC-01 ~ DEC-15`）
+> **最后更新**：`2026-12-06`
+> **状态**：已封板（增量变更 `DEC-15` 已登记）
 > **品牌基准**：产品品牌名为 **TakeOne**；文档标题、示例文案中的品牌一律为 `TakeOne`，`@toonflow/*`、`TOONFLOW_INTERNAL_TOKEN`、`X-Toonflow-Internal-Token` 等属历史代码标识符不随品牌更名，v1.1+ 新增内部请求头与 Cookie 统一采用新品牌命名（`takeOneSession`、`X-TakeOne-User-Id`）。
 > **配套基准文档**：[`takeOnePrd.md`](takeOnePrd.md)（`v1.1.0` 活跃基准；v1.0 归档基线见 [`takeOnePrdV1.0.md`](archive/takeOnePrdV1.0.md)）
 
@@ -14,6 +14,9 @@
 | `v1.0.0-baseline` | `2026-10-28` | 完成最后一轮封板：落实 `DEC-07 ~ DEC-09`（`sys_personalization` 独立权威表、配置同步重试/启动对账/持续恢复/可观测性要求、`balanceEvents` 临时 `accountId` 404 有限次重刷重连机制），并基于现有源码完成全部 65 个接口 Schema 与流式协议核对 |
 | `v1.1.0` | `2026-12-01` | 落实 `DEC-10`：工作区唯一形态为服务端托管（`data/workspaces`），新增 `GET/POST /api/workspaces/projects` 与 `PATCH/DELETE /api/workspaces/projects/{id}`，`/api/workspaces/*` 的 `directory` 必须位于 `data/workspaces` 下，接口总数 65 → 69 |
 | `v1.2.0` | `2026-12-02` | 落实 `DEC-11`（对应 `takeOnePrd.md` `v1.1.0`）：引入用户认证与个人资料（`/api/auth/*` 7 个接口）、系统管理员后台（`/api/admin/*` 6 个接口）、项目多用户三级 RBAC 成员管理与转让（`/api/workspaces/projects/{id}/members*` 与 `transfer` 5 个接口）；既有 69 个接口全面纳入 `takeOneSession` HttpOnly Cookie 鉴权、用户级独立空间隔离与项目成员权限校验，新增内部可信用户头 `X-TakeOne-User-Id`，全量接口总数 `69 → 87` |
+| `v1.2.1` | `2026-12-05` | 落实 `DEC-13`：首页「导入项目」入口下线（项目一律由服务端在 `data/workspaces` 下创建与托管，磁盘目录纳管不再作为面向用户的创作入口）；前端移除 `workspacePicker` 组件与 `GET /api/workspaces/list` 调用，服务端接口按 `DEC-06` 保留但当前无调用方，接口总数仍为 **87 个**（无接口删除、无契约字段变更） |
+| `v1.2.2` | `2026-12-05` | 落实 `DEC-14`：彻底下线桌面/本地目录遗留接口 `GET /api/workspaces/list` 与 `POST /api/workspaces/selectDirectory`，全量接口总数 `87 → 85`（Spring Boot 61 + Bun 协同/代理 24）；同步清理前端桌面/移动端平台桥接、绝对路径复制与上游遥测上报 |
+| `v1.2.3` | `2026-12-06` | 落实 `DEC-15`：FFmpeg 采用部署级运行方式，限制安装详情与进度，退役全站通知；供应商在线调试仅限系统管理员。接口总数 `85 → 84`（Spring Boot 60 + Bun 协同/代理 24） |
 
 > [!IMPORTANT]
 > **文档命名与权威性声明（Document Authority & Governance）**
@@ -54,7 +57,7 @@ export interface ApiResponse<T = unknown> {
 | `409 Conflict` | `409` | `{ code?: "EEXIST" \| "ENOTEMPTY" \| "ESTALE" } \| null` | 1. `EEXIST`：注册/创建用户时用户名已被占用（大小写不敏感）、重复添加已存在的项目成员、`exclusive=true` 新建文件或重命名/移动/复制时目标已存在；<br>2. `ENOTEMPTY`：非递归删除非空目录；<br>3. `ESTALE`：**SHA-256 `revision` 乐观锁版本冲突**（目标文件或配置已被其他端修改或删除）；<br>4. 同一工作区下当前用户存在运行中的主 Agent 会话，或存在同名 `requestId` 的 FFmpeg 任务 |
 | `413 Payload Too Large` | `413` | `null` | 上传或读取的文件超过接口上限（如快照读取超过 `maxBytes`、技能文件超过 `20MB`、文件写入超过 `100MB`、图片导入超过 `20MB`） |
 | `415 Unsupported Media Type` | `415` | `null` | 快照模式读取了含空字节的二进制文件/非受支持文本编码，或导入的图片魔数（Magic Bytes）校验不合法 |
-| `424 Failed Dependency` | `424` | `{ code: "FFMPEG_REQUIRED" }` | `POST /api/ffmpeg/execute` 调用时本地 FFmpeg 或 FFprobe 二进制未安装/不可用（同时触发 `/api/ffmpeg/events` 广播 `{"type":"required"}`） |
+| `424 Failed Dependency` | `424` | `{ code: "FFMPEG_REQUIRED" }` | `POST /api/ffmpeg/execute` 调用时服务器 FFmpeg 或 FFprobe 二进制未安装或不可用 |
 | `429 Too Many Requests` | `429` | `{ retryAfterSeconds?: number } \| null` | `POST /api/auth/login` 或 `POST /api/auth/register` 触发防暴力破解滑动窗口频率限制 |
 | `500 Internal Server Error` | `500` | `{ code?: string, partial?: boolean, target?: string } \| null` | 服务端内部异常、磁盘写入失败、上游模型调用异常或目录递归复制中断且回滚未完全清理（`ECOPYINCOMPLETE`） |
 | `502 Bad Gateway` | `502` | `null` | `POST /api/providers/models` 请求上游供应商 `/v1/models` 失败或上游返回非预期结构 |
@@ -79,21 +82,21 @@ export interface ApiResponse<T = unknown> {
   - **流内错误与结束标志**：响应头一旦以 `200 OK` 发出，后续异常不再修改 HTTP 状态码，而是向流中写入 `{"type":"error","message":"..."}\n`（`debug/run` 若已启动执行还会携带 `duration: number`），最后固定写入终结帧 `{"type":"done"}\n` 并调用 `res.end()` 关闭连接。
 
 #### 1.3.2 Server-Sent Events 流（`text/event-stream; charset=utf-8`）与 `POST /api/ffmpeg/execute` 双模式区分机制
-- **适用接口**：`POST /api/ai/generate`、`GET /api/ai/media/balanceEvents`、`GET /api/ffmpeg/events`、`POST /api/ffmpeg/execute`（执行/查询态）。
+- **适用接口**：`POST /api/ai/generate`、`GET /api/ai/media/balanceEvents`、`POST /api/ffmpeg/execute`（执行/查询态）。
 - **通用 SSE 响应头**：
   - `Content-Type: text/event-stream; charset=utf-8`
   - `Cache-Control: no-cache, no-transform`
   - `Connection: keep-alive`
   - `X-Accel-Buffering: no`
 - **通用帧格式**：
-  - 建连首帧：`GET /api/ffmpeg/events` 发送注释帧 `": connected\n\n"`；`GET /api/ai/media/balanceEvents` 建连后立即针对每个订阅的 `accountId` 发送首条 `data: ${JSON.stringify(snapshot)}\n\n`；`POST /api/ai/generate` 与 `POST /api/ffmpeg/execute` 在 `res.flushHeaders()` 后随事件产生直接发送 `data:` 帧。
+  - 建连首帧：`GET /api/ai/media/balanceEvents` 建连后立即针对每个订阅的 `accountId` 发送首条 `data: ${JSON.stringify(snapshot)}\n\n`；`POST /api/ai/generate` 与 `POST /api/ffmpeg/execute` 在 `res.flushHeaders()` 后随事件产生直接发送 `data:` 帧。
   - 保活注释帧：`": keepalive\n\n"`（`POST /api/ffmpeg/execute` 间隔为 **`1,000ms`**，其余 SSE 接口间隔为 **`20,000ms`**）。
   - 数据帧：`data: ${JSON.stringify(payload)}\n\n`。
-- **`POST /api/ffmpeg/execute` 的 JSON / SSE 双模式区分规则（源码依据：[`FfmpegExecuteController.java`](../apps/server/src/main/java/com/toonflow/server/controller/ffmpeg/FfmpegExecuteController.java)、[`packages/ffmpeg/src/remote.ts`](../packages/ffmpeg/src/remote.ts)、[`packages/ffmpeg/src/browser.ts`](../packages/ffmpeg/src/browser.ts)）**：
+- **`POST /api/ffmpeg/execute` 的 JSON / SSE 双模式区分规则（源码依据：[`FfmpegExecuteController.java`](../apps/server/src/main/java/com/toonflow/server/controller/ffmpeg/FfmpegExecuteController.java)、[`packages/ffmpeg/src/remote.ts`](../packages/ffmpeg/src/remote.ts)）**：
   - **模式判别条件**：严格由请求体中的 `req.body.operation.method` 决定：
     1. **JSON 模式（当 `operation.method === "cancel"` 或 `"prepare"` 时）**：
        - **`operation.method === "cancel"`**：根据 `cwd + "\0" + requestId` 在进程内 `runningTasks` 中查找运行中的任务并调用 `abort()`，立即返回 `200 OK`（`Content-Type: application/json; charset=utf-8`），响应体为 `{"code":200,"data":null,"message":"成功"}`。
-       - **`operation.method === "prepare"`**：校验工作区路径及 `options`/`calls` 参数后，调用 `createWorkspaceFfmpeg(cwd)` 检查本地 FFmpeg/FFprobe 二进制是否可用。就绪时返回 `200 OK` JSON `{"code":200,"data":null,"message":"成功"}`；未就绪时触发 `/api/ffmpeg/events` 推送 `{"type":"required"}` 并返回 HTTP `424 Failed Dependency`（`{"code":424,"data":{"code":"FFMPEG_REQUIRED"},"message":"..."}`）。
+       - **`operation.method === "prepare"`**：校验工作区成员权限与请求结构后，按部署运行方式检查服务器 FFmpeg / FFprobe。就绪时返回 `200 OK` JSON `{"code":200,"data":null,"message":"成功"}`；未就绪时向请求方返回 HTTP `424 Failed Dependency`（`{"code":424,"data":{"code":"FFMPEG_REQUIRED"},"message":"..."}`）。
     2. **SSE 模式（当 `operation.method` 为其余 20 个受支持方法之一时）**：
        - **方法集合**：
          - `runMethods`（11 个）：`"run" | "save" | "saveToFile" | "takeScreenshots" | "thumbnail" | "thumbnails" | "screenshot" | "screenshots" | "mergeToFile" | "concatenate" | "concat"`；
@@ -103,7 +106,7 @@ export interface ApiResponse<T = unknown> {
          - `runMethods` 成功：`data: {"event":"end","args":[stdout, stderr]}\n\n`
          - `queryMethods` 成功：`data: {"event":"result","args":[data]}\n\n`
          - 执行失败：`data: {"event":"error","args":[{"name":"...","message":"...","code":"..."}, stdout, stderr]}\n\n`
-       - **异常断连检测**：客户端（`browser.ts`）若在收到 `"end"` / `"result"` / `"error"` 终结帧之前检测到流关闭且非客户端主动 `abort`，判定为 `"FFmpeg 执行连接意外中断"`。
+       - **异常断连检测**：请求方若在收到 `"end"` / `"result"` / `"error"` 终结帧之前检测到流关闭且非客户端主动 `abort`，判定为 `"FFmpeg 执行连接意外中断"`。
 
 #### 1.3.3 前导空白保活 Chunked JSON（`POST /api/ai/media/generate`）
 - **源码依据**：[`routes/ai/media/generate.ts`](../apps/agentRuntime/src/routes/ai/media/generate.ts)、[`media/generation.ts`](../apps/agentRuntime/src/media/generation.ts)。
@@ -193,11 +196,11 @@ sequenceDiagram
 ### 1.8 用户会话认证、Cookie 协议与项目三级 RBAC 守卫规范（`DEC-11`）
 
 1. **全局登录门槛与公开端点白名单**：
-   - 全量 **87 个 API** 中，仅以下 **3 个接口**允许未登录公开调用：
+   - 全量 **84 个 API** 中，仅以下 **3 个接口**允许未登录公开调用：
      - `GET /api/auth/bootstrap`
      - `POST /api/auth/register`
      - `POST /api/auth/login`
-   - 其余 **84 个接口**（涵盖 REST JSON、二进制文件/Range 媒体流、SSE 流、NDJSON 流与 Chunked JSON 流）一律强制校验 `takeOneSession` Cookie：
+   - 其余 **81 个接口**（涵盖 REST JSON、二进制文件/Range 媒体流、SSE 流、NDJSON 流与 Chunked JSON 流）一律强制校验 `takeOneSession` Cookie：
      - 未携带 Cookie、数据库 `sys_user_session` 中无对应 `SHA-256(token)` 记录或 `expires_at <= now()`：返回 HTTP `401 Unauthorized`（`{"code":401,"data":{"code":"UNAUTHENTICATED"},"message":"未登录或登录已过期"}`）。`POST /api/auth/logout` 即使缺少 Cookie 也发送清除 Cookie 的响应头；
      - 关联用户不存在或 `sys_user.status === "disabled"`：立即清除响应 Cookie 并返回 HTTP `401 Unauthorized`（`{"code":401,"data":{"code":"USER_DISABLED"},"message":"账号已被禁用，请联系管理员"}`）。
 2. **`takeOneSession` Cookie 传输与存储约定**：
@@ -207,7 +210,7 @@ sequenceDiagram
      - 默认有效期 `86,400` 秒（24 小时）；`rememberMe = true` 时有效期 `2,592,000` 秒（30 天）。
    - **全协议透明携带**：浏览器对 Axios 请求、画布 `<img/video/audio src="/api/...">` 媒体流、原生 `EventSource` SSE 与 `fetch` NDJSON 请求均自动携带同源 `takeOneSession` Cookie，**严禁在 URL Query 中拼接会话 Token**。
 3. **双层权限模型与无超管穿透原则**：
-   - **系统角色（`sys_user.role`）**：`"admin" | "user"`。`"admin"` 仅授权访问 `/api/admin/*`（6 个接口）及 `/api/ffmpeg/download`、`/api/ffmpeg/cancel`（2 个接口）；**`"admin"` 不具备越权访问他人个人配置/模型 Key 或未授权私有项目的后门权限**。
+   - **系统角色（`sys_user.role`）**：`"admin" | "user"`。`"admin"` 额外授权访问 `/api/admin/*`、FFmpeg 安装详情及管理接口、供应商在线调试接口；**`"admin"` 不具备越权访问他人个人配置/模型 Key 或未授权私有项目的后门权限**。
    - **个人空间强隔离**：`/api/settings/*`、`/api/assets/*`、`/api/skills/*`、`/api/plugins/export`、`/api/providers/*`、`/api/ai/*` 一律从服务端鉴权上下文提取 `currentUser.id` 定位至该用户专属数据库记录与 `data/users/<userId>/` 目录，客户端无需且不得传入 `userId` 覆盖目标用户。
    - **项目三级 RBAC（`workspace_project_member.role`）**：`"owner" | "manager" | "editor"`。所有携带工作区 `directory` 参数的接口（`/api/workspaces/*`、`/api/agent/*`、`/api/ffmpeg/execute`、`/api/ai/generate` 含 `references` 时、`/api/ai/media/generate`）均由 Spring Boot 3 网关统一执行：
      1. `PathSandbox` 校验 `directory` 真实路径位于 `data/workspaces` 下的一级项目目录内；
@@ -236,11 +239,11 @@ flowchart LR
 ```
 
 1. **对外唯一入口**：前端 `apps/web` 仅与 **Spring Boot 3 (`apps/server`)** 通信，所有对外路径保持 `/api/*` 不变。
-2. **Spring Boot 3 (`apps/server`) 独立承载的模块（共 63 个接口）**：
+2. **Spring Boot 3 (`apps/server`) 独立承载的模块（共 60 个接口）**：
    - 第 1 组：个人系统设置与个性化（5 个接口，按 `userId` 隔离落库 `sys_setting` / `ai_language_provider` / `ai_media_provider` / `sys_personalization`，事务提交后原子同步至 `data/users/<userId>/`）
-   - 第 2 组：工作区、项目与多用户成员管理（20 个接口，含文件乐观锁读写、项目 CRUD 及三级 RBAC 成员增删改/转让/退出）
+   - 第 2 组：工作区、项目与多用户成员管理（18 个接口，含文件乐观锁读写、项目 CRUD 及三级 RBAC 成员增删改/转让/退出）
    - 第 3 组：个人资产库与个人技能管理（17 个接口，按 `userId` 隔离操作 `data/users/<userId>/assets`、`data/users/<userId>/skills` 及 `skill_meta`，合并只读内置技能 `packages/skills/*`；`GET /api/plugins/export` 仅支持 `type=skill`）
-   - 第 4 组：语言模型探测与 FFmpeg 引擎（8 个接口，`/api/ai/models` 读取当前用户已启用模型，FFmpeg 下载与取消仅限系统 `admin` 操作）
+   - 第 4 组：语言模型探测与 FFmpeg 引擎（7 个接口，`/api/ai/models` 读取当前用户已启用模型，FFmpeg 下载、取消和进度仅限系统 `admin` 操作）
    - 第 7 组：账号认证与个人资料（7 个接口，`/api/auth/*`，负责初始化探测、注册、登录、登出、当前用户会话、昵称与密码修改）
    - 第 8 组：系统管理员后台（6 个接口，`/api/admin/*`，仅限系统 `admin` 操作，负责注册开关、用户查询/创建/启停用/重置密码与强制级联删号）
 3. **Spring Boot 3 代理转发或协同 Bun `agentRuntime` 的模块（共 24 个接口）**：
@@ -271,7 +274,7 @@ flowchart LR
 
 ---
 
-## 3. 全量接口契约明细（共 87 个接口）
+## 3. 全量接口契约明细（共 84 个接口）
 
 ---
 
@@ -281,7 +284,7 @@ flowchart LR
 
 #### 3.1.1 `GET /api/settings/get`
 - **服务归属**：Spring Boot 3 (`apps/server`)
-- **用途**：读取当前登录用户的系统设置完整快照（含个人配置的语言模型供应商、媒体供应商启用及 API Key 配置、Agent 系统提示词、FFmpeg 模式等）。
+- **用途**：读取当前登录用户的系统设置完整快照（含个人配置的语言模型供应商、媒体供应商启用及 API Key 配置、Agent 系统提示词等）。
 - **请求参数**：无。
 - **响应结构（`200 OK`）**：
   ```json
@@ -291,8 +294,7 @@ flowchart LR
       "providers": [],
       "mediaProviders": {},
       "helloCompleted": true,
-      "agentSystemPrompt": "...",
-      "ffmpegMode": "auto"
+      "agentSystemPrompt": "..."
     },
     "message": "成功"
   }
@@ -308,7 +310,7 @@ flowchart LR
   | `settings` | `Record<string, JSONValue>` | 是 | 顶层设置对象 |
   | `settings.helloCompleted` | `boolean` | 否 | 首次置为 `true` 时须有启用且含可用模型的文本供应商。已完成或保存前已有可用模型的账号会保留完成状态，包括移除模型、遗漏字段或传入 `false` 时。 |
   | `settings.agentSystemPrompt` | `string` | 否 | 最大长度 `50000` 字符（超出返回 400 `"系统提示词不能超过 50000 字"`） |
-  > **遗留字段忽略规则（已锁定 `DEC-03`）**：服务端不再校验或保存已排除功能的 `desktopUpdateSource`、`desktopUpdateCustomUrl` 和 `mcp` 专属字段；旧客户端若仍传入这些字段，服务端直接忽略剥离，不得持久化到 PostgreSQL 或 `data/users/<userId>/settings.json`，也不得生效。
+  > **遗留字段忽略规则（已锁定 `DEC-03`）**：服务端不再校验或保存已排除功能的 `desktopUpdateSource`、`desktopUpdateCustomUrl`、`mcp` 及个人 `ffmpeg` / `ffmpegMode` 字段（见 DEC-15）；旧客户端若仍传入这些字段，服务端直接忽略剥离，不得持久化到 PostgreSQL 或 `data/users/<userId>/settings.json`，也不得生效。
 - **响应结构（`200 OK`）**：
   ```ts
   interface SaveSettingsData {
@@ -326,7 +328,7 @@ flowchart LR
   }
   ```
   - `message`: `"设置已保存"`。
-- **错误处理**：`400` 参数错误（如 `providers` / `mediaProviders` / `ffmpeg` 结构非法或系统提示词超长）。
+- **错误处理**：`400` 参数错误（如 `providers` / `mediaProviders` 结构非法或系统提示词超长）。
 
 #### 3.1.3 `GET /api/settings/systemPrompt`
 - **服务归属**：Spring Boot 3 (`apps/server`)
@@ -388,10 +390,10 @@ flowchart LR
 
 ---
 
-### 3.2 第二组：工作区、项目与多用户成员管理（20 个接口，归属：Spring Boot 3）
+### 3.2 第二组：工作区、项目与多用户成员管理（18 个接口，归属：Spring Boot 3）
 
-> **鉴权与项目三级 RBAC 守卫规则（`DEC-10` + `DEC-11`）**：
-> 1. 本组全部 20 个接口均须登录鉴权（未登录返回 `401`）。
+> **鉴权与项目三级 RBAC 守卫规则（`DEC-10` + `DEC-11` + `DEC-14`）**：
+> 1. 本组全部 18 个接口均须登录鉴权（未登录返回 `401`）。原 `3.2.2 GET /api/workspaces/list` 与 `3.2.3 POST /api/workspaces/selectDirectory` 已按 `DEC-14` 下线移除。
 > 2. `3.2.1` 及 `3.2.4 ~ 3.2.11` 接收的 `directory` 参数必须落在 `data/workspaces` 下某个已登记项目中，且当前用户必须是该项目的成员（`owner` / `manager` / `editor`），否则一律返回 `403 Forbidden`（系统 `admin` 若非该项目成员同样返回 `403`）。
 > 3. 普通文件读写列表接口（`3.2.4 ~ 3.2.10`）自动隐藏并禁止访问 `.toonflow` 以及 `.agent/sessions/<otherUserId>`（防止跨成员读取或篡改他人私有 Agent 会话）。
 
@@ -416,41 +418,8 @@ flowchart LR
   ```
 - **错误处理**：`400` 参数错误；`401` 未登录；`403` 目录不在 `data/workspaces` 内（`DEC-10`）、当前用户非该项目成员或路径指向受保护目录；`404` 工作目录或项目不存在。
 
-#### 3.2.2 `GET /api/workspaces/list`
-- **服务归属**：Spring Boot 3 (`apps/server`)
-- **用途**：在多用户隔离边界内列出服务端托管工作区目录列表：当 `path` 为 `""`（根目录）时，**仅返回当前登录用户具备成员身份（`owner` / `manager` / `editor`）的一级项目目录**（严禁暴露他人私有项目目录名）；当 `path` 指向某项目内部相对路径时，校验当前用户为该项目成员后返回其子目录列表（过滤 `.toonflow` 与 `.agent`）。
-- **Query 参数**：
-  | 参数名 | 类型 | 必填 | 校验规则与说明 |
-  | :--- | :--- | :--- | :--- |
-  | `path` | `string` | 否 | 相对路径，`trim` 后最大长度 `4096`，默认 `""` |
-- **响应结构（`200 OK`）**：
-  ```ts
-  interface WorkspaceListData {
-    path: string;
-    absolutePath: string;
-    parent: string | null;
-    directories: Array<{
-      name: string;
-      path: string;
-    }>;
-  }
-  ```
-- **错误处理**：`400` 路径非法（含 `..` 或绝对路径）；`404` 目录不存在。
-
-#### 3.2.3 `POST /api/workspaces/selectDirectory`
-- **服务归属**：Spring Boot 3 (`apps/server`)
-- **用途**：在支持本地图形界面的宿主环境（Windows / macOS / Linux GUI）唤起操作系统原生文件夹选择器；在无头容器/远程服务器模式下返回 `native: false` 引导前端使用服务端目录树弹窗。
-- **请求体**：无。
-- **响应结构（`200 OK`）**：
-  ```ts
-  interface SelectDirectoryData {
-    /** 当前服务端是否支持唤起原生 OS 目录选择框 */
-    native: boolean;
-    /** 用户选中的绝对路径；取消选择或 native=false 时为 null */
-    directory: string | null;
-  }
-  ```
-- **错误处理**：`500` 唤起系统文件夹选择器失败。
+#### 3.2.2 `GET /api/workspaces/list`（已按 `DEC-14` 下线移除）
+#### 3.2.3 `POST /api/workspaces/selectDirectory`（已按 `DEC-14` 下线移除）
 
 #### 3.2.4 `GET /api/workspaces/files/list`
 - **服务归属**：Spring Boot 3 (`apps/server`)
@@ -934,12 +903,12 @@ flowchart LR
 
 ---
 
-### 3.4 第四组：语言模型与 FFmpeg 引擎（8 个接口，归属：Spring Boot 3）
+### 3.4 第四组：语言模型与 FFmpeg 引擎（7 个接口，归属：Spring Boot 3）
 
 > **鉴权与角色边界规则（`DEC-11`）**：
-> 1. 本组全部 8 个接口均须登录鉴权（未登录返回 `401`）。
+> 1. 本组全部 7 个接口均须登录鉴权（未登录返回 `401`）。
 > 2. `GET /api/ai/models` 读取**当前登录用户个人配置**中已启用的语言模型列表。
-> 3. FFmpeg 为服务器级共享二进制环境：`GET /api/ffmpeg/status`、`progress`、`events` 对全体登录用户开放；`POST /api/ffmpeg/execute` 开放给具备目标 `directory` 项目成员权限（`owner` / `manager` / `editor`）的用户；**`POST /api/ffmpeg/download` 与 `POST /api/ffmpeg/cancel` 严格仅限系统管理员（`sys_user.role === "admin"`）调用**，普通用户调用返回 `403 Forbidden`（`{ code: "FORBIDDEN_ROLE" }`）。
+> 3. FFmpeg 为服务器级共享环境。所有登录用户可查询就绪状态，项目成员可执行合成。安装详情、下载进度、下载与取消需要系统管理员权限。
 
 #### 3.4.1 `POST /api/providers/models`
 - **服务归属**：Spring Boot 3 (`apps/server`)
@@ -982,7 +951,7 @@ flowchart LR
 
 #### 3.4.3 `GET /api/ffmpeg/status`
 - **服务归属**：Spring Boot 3 (`apps/server`)
-- **用途**：查询本地 FFmpeg / FFprobe 二进制就绪状态、当前工作模式、支持的下载源列表、可执行文件版本路径及下载器状态快照（对应源码 [`packages/ffmpeg/src/index.ts`](../packages/ffmpeg/src/index.ts) 的 `getStatus()`）。
+- **用途**：查询服务器 FFmpeg / FFprobe 二进制就绪状态。普通成员仅得到 `{ ready: boolean }`，管理员得到下方完整诊断。
 - **请求参数**：无。
 - **响应结构（`200 OK`）**：
   ```ts
@@ -995,27 +964,28 @@ flowchart LR
   }
   interface ToolBinaryStatus {
     path?: string;
-    origin?: "bundled" | "system";
+    origin?: "download" | "system";
     version?: string;
     error?: string;
   }
   interface FfmpegStatusData {
+    ready: boolean;
     platform: string;
     arch: string;
-    target?: string;
+    target: string;
     supported: boolean;
     directory: string;
     version: string;
     sources: Array<{
-      id: "github" | "npmmirror" | "unpkg";
+      id: "github" | "npmmirror";
       label: string;
       description: string;
       available: boolean;
       homepage: string;
     }>;
     config: {
-      mode: "auto" | "system" | "bundled";
-      source: "github" | "npmmirror" | "unpkg";
+      mode: "auto" | "system" | "download";
+      source: "github" | "npmmirror";
     };
     tools: {
       ffmpeg: ToolBinaryStatus;
@@ -1027,7 +997,8 @@ flowchart LR
 
 #### 3.4.4 `GET /api/ffmpeg/progress`
 - **服务归属**：Spring Boot 3 (`apps/server`)
-- **用途**：查询 FFmpeg 二进制包当前的下载进度快照（对应源码 `getProgress()`）。
+- **权限要求**：仅系统管理员。普通成员请求返回 `403 FORBIDDEN_ROLE`。
+- **用途**：查询 FFmpeg 二进制包当前的下载进度快照。
 - **请求参数**：无。
 - **响应结构（`200 OK`）**：`data` 为 `DownloadState`（结构同 3.4.3 节：`{ phase, file?, received, total?, error? }`）。
 
@@ -1038,7 +1009,7 @@ flowchart LR
 - **请求体（`application/json`）**：
   | 字段名 | 类型 | 必填 | 校验规则与说明 |
   | :--- | :--- | :--- | :--- |
-  | `source` | `string` | 是 | 下载源 ID（`"github" \| "npmmirror" \| "unpkg"`），长度 `1..40` |
+  | `source` | `string` | 是 | 下载源 ID（`"github" \| "npmmirror"`），长度 `1..40` |
 - **响应结构（`200 OK`）**：`data` 为 `DownloadState`，`message: "已开始下载 FFmpeg"`。
 - **错误处理**：`400` 不支持的平台或无效下载源；`401` 未登录；`403` `{ code: "FORBIDDEN_ROLE" }` 非系统管理员。
 
@@ -1050,14 +1021,7 @@ flowchart LR
 - **响应结构（`200 OK`）**：`data` 为取消后的 `DownloadState`，`message: "已取消下载"`。
 - **错误处理**：`401` 未登录；`403` `{ code: "FORBIDDEN_ROLE" }` 非系统管理员。
 
-#### 3.4.7 `GET /api/ffmpeg/events`
-- **服务归属**：Spring Boot 3 (`apps/server`)
-- **用途**：建立全局 FFmpeg 状态通知 SSE 流；当后端工具或节点尝试调用 FFmpeg 但本地二进制未就绪时，主动向前端推送弹窗引导事件。
-- **请求参数**：无。
-- **响应协议（SSE `text/event-stream; charset=utf-8`）**：
-  - 建连首帧：`": connected\n\n"`
-  - 保活帧（每 20s）：`": keepalive\n\n"`
-  - 缺失唤醒帧：`data: {"type":"required"}\n\n`
+#### 3.4.7 `GET /api/ffmpeg/events`（已按 DEC-15 下线）
 
 #### 3.4.8 `POST /api/ffmpeg/execute`
 - **服务归属**：Spring Boot 3 (`apps/server`)
@@ -1074,7 +1038,7 @@ flowchart LR
   - **模式 A（JSON 模式，当 `operation.method === "cancel"` 或 `"prepare"` 时）**：
     - `Content-Type: application/json; charset=utf-8`
     - 成功返回 `200 OK`：`{"code": 200, "data": null, "message": "成功"}`。
-    - 若 `prepare` 时本地 FFmpeg/FFprobe 未就绪，触发 `/api/ffmpeg/events` 推送 `{"type":"required"}` 并返回 **HTTP `424 Failed Dependency`**：`{"code": 424, "data": {"code": "FFMPEG_REQUIRED"}, "message": "..."}`。
+    - 若 `prepare` 时本地 FFmpeg/FFprobe 未就绪，向请求方返回 **HTTP `424 Failed Dependency`**：`{"code": 424, "data": {"code": "FFMPEG_REQUIRED"}, "message": "..."}`。
   - **模式 B（SSE 模式，当 `operation.method` 为 11 个 `runMethods` 或 9 个 `queryMethods` 之一时）**：
     - `Content-Type: text/event-stream; charset=utf-8`
     - 每 `1,000ms`（1 秒）发送保活帧 `": keepalive\n\n"`。
@@ -1493,6 +1457,7 @@ flowchart LR
 
 #### 3.6.13 `POST /api/providers/debug/inspect`
 - **服务归属**：Spring Boot 3 → Bun `agentRuntime`
+- **权限要求**：仅系统管理员。未登录返回 `401`，普通成员返回 `403 FORBIDDEN_ROLE`。
 - **用途**：在媒体供应商在线调试台中，静态解析当前编辑器内的 `.ts` 源码，返回其供应商元数据（`id`、`label`、`rules`、`models`、`supportsPrice`、`supportsBalance` 等），供调试台动态生成测试入参表单。
 - **请求体（`application/json`）**：
   | 字段名 | 类型 | 必填 | 校验规则与说明 |
@@ -1502,6 +1467,7 @@ flowchart LR
 
 #### 3.6.14 `POST /api/providers/debug/run`
 - **服务归属**：Spring Boot 3 网关流式代理 → Bun `agentRuntime`
+- **权限要求**：仅系统管理员。未登录返回 `401`，普通成员返回 `403 FORBIDDEN_ROLE`。
 - **用途**：在隔离沙箱中试运行当前编写的媒体供应商 `.ts` 源码，实时流式回传沙箱内每一次 `ctx.fetch` 的网络请求/响应抓包日志及最终生成的媒体资产预览（单次运行最长超时 **`30 分钟`**，生成的调试资产存入系统临时目录并在 6 小时后自动清理，对应源码 [`routes/providers/debug/run.ts`](../apps/agentRuntime/src/routes/providers/debug/run.ts)）。
 - **请求体（`application/json`）**：
   | 字段名 | 类型 | 必填 | 校验规则与说明 |
@@ -1775,8 +1741,11 @@ flowchart LR
 | **DEC-08** | 配置同步重试、启动对账、持续恢复与可观测性（原 `TBD-02`） | 保留同步失败重试、启动时全量对账、后台持续恢复和同步状态可观测的要求；具体重试次数及退避间隔属于实现参数，不在 PRD 中锁死，但必须确保同步失败不会被静默忽略，Bun 不会长期使用过期配置。 |
 | **DEC-09** | `balanceEvents` 临时 `accountId` 失效重连机制（原 `TBD-03`） | 保留基于进程状态的临时 `accountId`；当 `GET /api/ai/media/balanceEvents` 返回账户失效的 `404` 时，前端重新调用 `POST /api/ai/media/balance` 获取新的 `accountId` 后重新连接事件流，并限制自动重试次数以避免无限重连；不为此引入持久化账户或确定性密钥机制。 |
 | **DEC-10** | 工作区唯一形态为服务端托管（`data/workspaces`） | 项目目录只能由服务端在 `data/workspaces` 下创建，客户端不再提交本机路径；`/api/workspaces/*` 的 `directory` 参数必须落在 `data/workspaces` 内（出界返回 `403`），与 `apps/agentRuntime` 的 `resolveWorkspace` 沙箱边界一致。项目列表权威数据来自 `workspace_project` 与 `workspace_project_member` 关系表（仅首次管理员注册接管 v1.0 存量时扫描补登记未入库目录，日常不再暴露未登记目录，参见 `DEC-11`），`workspace_project.directory` 存相对 `data/workspaces` 的路径（历史绝对路径行按绝对路径兼容）；删除项目会连同 `data/workspaces/<项目目录>` 及其中的画布与素材一并删除（不跟随符号链接，目录已不存在时幂等清理记录）。`POST /api/workspaces/selectDirectory` 保留仅为兼容，前端不再使用其 `native: true` 分支。 |
-| **DEC-11** | 多用户账号认证、个人独立算力空间与项目三级 RBAC 协作（`takeOnePrd.md` `v1.1.0`） | 1. **认证与会话**：采用「唯一用户名 + 密码」（免邮箱/短信验证码）+ `takeOneSession` HttpOnly Cookie（服务端存 SHA-256 摘要，默认 24h / 记住我 30d），仅 `auth/bootstrap`、`auth/register`、`auth/login` 公开，其余 84 个接口强制登录校验（兼容媒体流与 SSE）。<br/>2. **系统管理员与存量迁移**：首个注册用户自动成为 `admin` 并一次性认领全部 v1.0 存量无主项目与配置；`admin` 管控公开注册开关、用户启停/改密/强制级联删号（即时吊销会话并级联清理其作为 `owner` 的项目与个人空间）及 FFmpeg 下载/取消，**严禁 `admin` 越权穿透他人私有项目与个人 API Key**。<br/>3. **个人空间与算力隔离**：模型供应商、API Key、配置、记忆、个人素材库、自定义技能全面按 `userId` 隔离至 `data/users/<userId>/`，网关剥离伪造头后注入 `X-TakeOne-User-Id` 供 Bun `AsyncLocalStorage` 路由。<br/>4. **项目三级 RBAC 与会话隔离**：项目成员分 `owner` / `manager` / `editor` 三级（新增 5 个成员管理与转让接口，日常不再把未入库目录暴露给普通用户）；同项目多人并发复用 SHA-256 `revision` 乐观锁，Agent 会话按 `<workspace>/.agent/sessions/<userId>/` 独立隔离并消耗操作者个人模型算力。接口总数锁定为 **87 个**（Spring Boot 63 + Bun 协同/代理 24）。 |
+| **DEC-11** | 多用户账号认证、个人独立算力空间与项目三级 RBAC 协作（`takeOnePrd.md` `v1.1.0`） | 1. **认证与会话**：采用「唯一用户名 + 密码」（免邮箱/短信验证码）+ `takeOneSession` HttpOnly Cookie（服务端存 SHA-256 摘要，默认 24h / 记住我 30d），仅 `auth/bootstrap`、`auth/register`、`auth/login` 公开，其余接口强制登录校验（兼容媒体流与 SSE）。<br/>2. **系统管理员与存量迁移**：首个注册用户自动成为 `admin` 并一次性认领全部 v1.0 存量无主项目与配置；`admin` 管控公开注册开关、用户启停/改密/强制级联删号（即时吊销会话并级联清理其作为 `owner` 的项目与个人空间）及 FFmpeg 下载/取消，**严禁 `admin` 越权穿透他人私有项目与个人 API Key**。<br/>3. **个人空间与算力隔离**：模型供应商、API Key、配置、记忆、个人素材库、自定义技能全面按 `userId` 隔离至 `data/users/<userId>/`，网关剥离伪造头后注入 `X-TakeOne-User-Id` 供 Bun `AsyncLocalStorage` 路由。<br/>4. **项目三级 RBAC 与会话隔离**：项目成员分 `owner` / `manager` / `editor` 三级（新增 5 个成员管理与转让接口，日常不再把未入库目录暴露给普通用户）；同项目多人并发复用 SHA-256 `revision` 乐观锁，Agent 会话按 `<workspace>/.agent/sessions/<userId>/` 独立隔离并消耗操作者个人模型算力。接口总数锁定为 **87 个**（Spring Boot 63 + Bun 协同/代理 24）。 |
 | **DEC-12** | v1.1 会话、首次引导、项目归属和密码 | 无效 Cookie 登出清除 Cookie 后返回 `401`；引导完成按账号保留，删光模型后仍可进入工作台；`owned` 按现任 `ownerUserId` 判定，项目台显示「我拥有的」；新密码统一校验 8–72 个 Unicode 码点并存为 Argon2id，集成期 PBKDF2 仅做兼容验证和升级。 |
+| **DEC-13** | 首页「导入项目」入口下线 | 项目唯一创建路径为服务端在 `data/workspaces` 下新建（`POST /api/workspaces/projects`），首页不再提供「选择服务器已有目录并打开为项目」的入口：前端删除「导入项目」按钮、`workspacePicker` 组件及 `openProject()` 的目录选择分支，不再调用 `GET /api/workspaces/list`。磁盘目录纳管如确有运维需要，由管理员在服务端侧处理，不作为面向终端用户的产品功能。 |
+| **DEC-14** | 彻底清理桌面/移动端遗留接口与桥接 | 下线移除服务端目录浏览接口 `GET /api/workspaces/list` 与宿主机原生文件夹选择接口 `POST /api/workspaces/selectDirectory`（删除 `WorkspaceDirectoryPicker`），全量接口总数锁定为 **85 个**（Spring Boot 61 + Bun 协同/代理 24，其中公开 3 个、需登录 82 个）。前端同步移除桌面/移动端平台桥接（`platform.ts`、`clipboard.ts` 桌面分支、`saveFile.ts` 桌面/移动分支、`browserCapabilities.ts`）、文件树「复制绝对路径」、上游 `api.toonflow.net` 匿名遥测上报及孤立废弃模块；共享包与根目录移除 Android/OHOS 兼容、桌面/移动端 CI 流水线与旧单容器 `Dockerfile`。 |
+| **DEC-15** | FFmpeg 系统运维与供应商在线调试权限 | FFmpeg 由 Java 与 Bun 统一读取部署变量 `TAKEONE_FFMPEG_MODE`（默认 `auto`，另支持 `download`、`system`），个人设置中的遗留字段忽略。普通成员的状态响应只含 `ready`，管理员可读取安装详情和进度并下载、取消。移除全站通知接口，执行依赖缺失返回发起方。供应商 `/api/providers/debug/inspect` 与 `/api/providers/debug/run` 仅限系统管理员。接口共 84 个，其中 3 个公开。 |
 
 ### 4.2 剩余待确认实现细节（Remaining Implementation-Level TBD Items）
 

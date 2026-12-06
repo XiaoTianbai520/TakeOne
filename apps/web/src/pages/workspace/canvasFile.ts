@@ -1,7 +1,25 @@
+import { Sha256 } from "@aws-crypto/sha256-browser";
 import axios from "axios";
 import type useWorkspaceFiles from "@/lib/workspaceFiles";
 
 type CanvasAssetNode = { id: string; data?: unknown };
+
+export async function readCanvasSnapshot(files: ReturnType<typeof useWorkspaceFiles>, path: string, signal?: AbortSignal) {
+  try {
+    return await files.readTextSnapshot(path, { signal });
+  } catch (error) {
+    if (!axios.isAxiosError(error) || error.response?.status !== 413) throw error;
+  }
+  // 大画布可能超过文本快照上限，用同一次读取的原始字节计算版本并解码。
+  const bytes = new Uint8Array(await files.read(path, signal));
+  const hash = new Sha256();
+  hash.update(bytes);
+  const digest = await hash.digest();
+  signal?.throwIfAborted();
+  const revision = Array.from(digest, byte => byte.toString(16).padStart(2, "0")).join("");
+  const encoding = bytes[0] === 0xff && bytes[1] === 0xfe ? "utf-16le" : bytes[0] === 0xfe && bytes[1] === 0xff ? "utf-16be" : "utf-8";
+  return { text: new TextDecoder(encoding).decode(bytes), revision };
+}
 
 export function getCanvasAssetDirectories(nodes: CanvasAssetNode[], retainedNodes: CanvasAssetNode[]) {
   const retained = new Set(retainedNodes.map(node => node.id.toLowerCase()));

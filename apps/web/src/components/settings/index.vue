@@ -28,7 +28,7 @@
               <component
                 :is="activePanel.component"
                 v-bind="
-                  ['pluginMarket', 'languageModel', 'mediaModel', 'personalization'].includes(activePanel.id) ? { visible } : {}
+                  ['pluginMarket', 'ffmpeg', 'languageModel', 'mediaModel', 'personalization'].includes(activePanel.id) ? { visible } : {}
                 " />
             </keep-alive>
           </transition>
@@ -40,7 +40,7 @@
 
 <script setup lang="ts">
 import { defineAsyncComponent, shallowRef, watch } from "vue";
-import { IconPalette, IconSettings, IconPhotoVideo, IconBook, IconUserCog, IconSubtitlesAi, IconCheck, IconUser, IconShieldLock } from "@tabler/icons-vue";
+import { IconPalette, IconSettings, IconPhotoVideo, IconBook, IconUserCog, IconSubtitlesAi, IconCheck, IconUser, IconShieldLock, IconMovie } from "@tabler/icons-vue";
 import { isAdmin } from "@/stores/auth";
 
 // 个人账号面板对全体登录用户开放；“用户与系统管理”仅系统管理员可见。
@@ -50,7 +50,8 @@ const settingsPanels = [
   { id: "general", label: "常规与快捷键", icon: IconSettings, component: defineAsyncComponent(() => import("./panels/general/index.vue")) },
   { id: "languageModel", label: "文本模型供应商", icon: IconSubtitlesAi, component: defineAsyncComponent(() => import("./panels/languageModel/index.vue")) },
   { id: "mediaModel", label: "媒体模型供应商", icon: IconPhotoVideo, component: defineAsyncComponent(() => import("./panels/mediaModel/index.vue")) },
-  { id: "pluginMarket", label: "技能与 FFmpeg 管理", icon: IconBook, component: defineAsyncComponent(() => import("./panels/pluginMarket/index.vue")) },
+  { id: "pluginMarket", label: "技能管理", icon: IconBook, component: defineAsyncComponent(() => import("./panels/pluginMarket/index.vue")) },
+  { id: "ffmpeg", label: "FFmpeg", icon: IconMovie, component: defineAsyncComponent(() => import("./panels/pluginMarket/ffmpeg.vue")) },
   { id: "personalization", label: "个性化", icon: IconUserCog, component: defineAsyncComponent(() => import("./panels/personalization.vue")) },
   { id: "admin", label: "用户与系统管理", icon: IconShieldLock, adminOnly: true, component: defineAsyncComponent(() => import("./panels/systemAdmin.vue")) },
 ];

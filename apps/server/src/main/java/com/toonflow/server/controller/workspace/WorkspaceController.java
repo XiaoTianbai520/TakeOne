@@ -24,7 +24,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * 第二组：工作区、项目与多用户成员管理（契约 3.2，20 个接口）。
+ * 第二组：工作区、项目与多用户成员管理（契约 3.2，18 个接口）。
  * 每个携带 directory 的接口都先由 ProjectAccessService 校验「当前用户是该目录所属项目成员」。
  */
 @RestController
@@ -49,14 +49,6 @@ public class WorkspaceController {
                 "projectId", access.projectId(), "role", access.role().value()));
     }
 
-    /** 根目录只列出当前用户是成员的项目目录；项目内子目录需先通过成员校验。 */
-    @GetMapping("/list")
-    public ApiResponse<?> list(@RequestParam(defaultValue = "") String path, HttpServletRequest request)
-            throws IOException {
-        long userId = identity.resolve(request);
-        return ApiResponse.success(workspace.listWorkspaces(path, key -> projects.isMemberOfProjectKey(userId, key)));
-    }
-
     @GetMapping("/projects")
     public ApiResponse<?> listProjects(@RequestParam(required = false) String scope, HttpServletRequest request)
             throws IOException {
@@ -79,12 +71,6 @@ public class WorkspaceController {
     public ApiResponse<Void> removeProject(@PathVariable Long id, HttpServletRequest request) throws IOException {
         projects.delete(id, identity.resolve(request));
         return ApiResponse.success(null);
-    }
-
-    @PostMapping("/selectDirectory")
-    public ApiResponse<?> selectDirectory(HttpServletRequest request) throws IOException {
-        identity.resolve(request);
-        return ApiResponse.success(workspace.selectDirectory());
     }
 
     @GetMapping("/files/list")

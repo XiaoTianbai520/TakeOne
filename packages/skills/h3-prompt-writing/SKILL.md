@@ -5,11 +5,11 @@ description: Write MiniMax H3 video generation prompts for T2VA, I2VA, FL2VA, L2
 
 # H3 Prompt Writing
 
-## Toonflow `h3Local3060` 5-Model Mapping & Asset Routing
+## TakeOne `h3Local3060` 5-Model Mapping & Asset Routing
 
-When working in Toonflow with local ComfyUI `h3Local3060`, map canvas inputs to the exact model and prompt reference:
+When working in TakeOne with local ComfyUI `h3Local3060`, map canvas inputs to the exact model and prompt reference:
 
-| Toonflow Model ID | H3 Mode | Canvas Mode | Allowed Visual Inputs | Prompt Guide |
+| TakeOne Model ID | H3 Mode | Canvas Mode | Allowed Visual Inputs | Prompt Guide |
 |---|---|---|---|---|
 | `h3T2v` | T2VA | `text` | None (text only) | `references/base-en.txt` |
 | `h3I2v` | I2VA | `singleImage` | **Single-frame storyboard shot or previous clip tail frame ONLY (0.00s anchor)** | `references/base-en.txt` |

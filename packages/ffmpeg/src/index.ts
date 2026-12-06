@@ -10,7 +10,7 @@ import { ffmpegError } from "./errors";
 
 export { createFfmpeg } from "./runtime";
 export { executeRemoteFfmpeg } from "./remote";
-export type { BrowserFfmpegRequest } from "./browserTypes";
+export type { FfmpegRequest } from "./callTypes";
 export type * from "./types";
 export { downloadSources };
 export type SourceId = typeof downloadSources[number]["id"];
@@ -23,9 +23,7 @@ export type DownloadState = {
   error?: string;
 };
 
-// OHOS Bun 目前报告 linux，宿主显式标识平台，避免下载不能运行的 Linux FFmpeg。
-const platform = process.platform === "linux" && process.env.TOONFLOW_PLATFORM === "ohos" ? "ohos" : process.platform;
-export const target = `${platform}-${process.arch}`;
+export const target = `${process.platform}-${process.arch}`;
 export const build = Object.hasOwn(builds, target) ? builds[target as keyof typeof builds] : undefined;
 const toolNames = ["ffmpeg", "ffprobe"] as const;
 

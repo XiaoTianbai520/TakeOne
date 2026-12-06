@@ -1,8 +1,6 @@
 package com.toonflow.server.service.ffmpeg;
 
 import com.toonflow.server.common.BusinessException;
-import com.toonflow.server.entity.SysSetting;
-import com.toonflow.server.mapper.SysSettingMapper;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -26,6 +24,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.zip.GZIPInputStream;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 /**
@@ -43,7 +42,7 @@ public class FfmpegInstallService {
 
     private final FfmpegCatalog catalog;
     private final FfmpegToolLocator locator;
-    private final SysSettingMapper settingMapper;
+    private final String mode;
     private final HttpClient http = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(30))
             .followRedirects(HttpClient.Redirect.NORMAL)
@@ -55,16 +54,21 @@ public class FfmpegInstallService {
     private volatile Thread worker;
     private volatile InputStream activeStream;
 
-    public FfmpegInstallService(FfmpegCatalog catalog, FfmpegToolLocator locator, SysSettingMapper settingMapper) {
+    public FfmpegInstallService(FfmpegCatalog catalog, FfmpegToolLocator locator,
+            @Value("${toonflow.ffmpeg.mode}") String mode) {
         this.catalog = catalog;
         this.locator = locator;
-        this.settingMapper = settingMapper;
+        this.mode = switch (mode) {
+            case "download", "system" -> mode;
+            default -> "auto";
+        };
     }
 
-    public FfmpegModels.Status status(long userId) {
-        FfmpegModels.Config config = config(userId);
+    public FfmpegModels.Status status() {
         FfmpegCatalog.Build build = catalog.build();
+        var tools = locator.statuses(mode);
         return new FfmpegModels.Status(
+                tools.values().stream().allMatch(tool -> tool.path() != null && tool.error() == null),
                 catalog.platform(),
                 catalog.arch(),
                 catalog.target(),
@@ -72,36 +76,21 @@ public class FfmpegInstallService {
                 catalog.installDirectory().toString(),
                 build == null ? "" : build.version(),
                 catalog.sources().stream().map(FfmpegCatalog.DownloadSource::toPublic).toList(),
-                config,
-                locator.statuses(config.mode()),
+                new FfmpegModels.Config(mode, "npmmirror"),
+                tools,
                 state);
+    }
+
+    public boolean ready() {
+        return locator.ready(mode) != null;
+    }
+
+    public String mode() {
+        return mode;
     }
 
     public FfmpegModels.DownloadState progress() {
         return state;
-    }
-
-    /** 运行方式与下载线路来自当前用户 sys_setting 的 ffmpeg 记录；历史值 download 归一为 bundled。 */
-    public FfmpegModels.Config config(long userId) {
-        SysSetting setting = settingMapper.selectOne(com.baomidou.mybatisplus.core.toolkit.Wrappers
-                .<SysSetting>lambdaQuery()
-                .eq(SysSetting::getUserId, userId)
-                .eq(SysSetting::getSettingKey, "ffmpeg"));
-        String mode = "auto";
-        String source = "npmmirror";
-        if (setting != null && setting.getSettingValue() != null && setting.getSettingValue().isObject()) {
-            var value = setting.getSettingValue();
-            mode = switch (value.path("mode").asText("")) {
-                case "system" -> "system";
-                case "bundled", "download" -> "bundled";
-                default -> "auto";
-            };
-            String configured = value.path("source").asText("");
-            if (catalog.source(configured) != null) {
-                source = configured;
-            }
-        }
-        return new FfmpegModels.Config(mode, source);
     }
 
     public synchronized FfmpegModels.DownloadState download(String sourceId) {

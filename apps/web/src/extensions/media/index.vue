@@ -58,7 +58,7 @@ function stopPlayback() {
   player.value?.load();
 }
 function showPlaybackError() {
-  playbackError.value = `无法播放：${props.context.resource.label}。文件可能损坏，或当前客户端不支持其编码。`;
+  playbackError.value = `无法播放：${props.context.resource.label}。文件可能损坏，或当前浏览器不支持其编码。`;
 }
 
 watch(() => props.context.active, active => { if (!active) player.value?.pause(); });

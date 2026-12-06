@@ -13,7 +13,7 @@ import org.springframework.stereotype.Component;
 
 /**
  * 定位 FFmpeg / FFprobe 可执行文件并读取版本。
- * bundled 只接受下载目录内的程序，system 只查 PATH，auto 优先下载版再回退系统安装版。
+ * download 只接受下载目录内的程序，system 只查 PATH，auto 优先下载版再回退系统安装版。
  */
 @Component
 public class FfmpegToolLocator {
@@ -52,11 +52,11 @@ public class FfmpegToolLocator {
         String executable = FfmpegCatalog.executableName(tool);
         Path bundled = catalog.installDirectory().resolve(executable);
         boolean hasBundled = !"system".equals(mode) && Files.isRegularFile(bundled) && Files.isExecutable(bundled);
-        Path path = hasBundled ? bundled : "bundled".equals(mode) ? null : which(executable);
+        Path path = hasBundled ? bundled : "download".equals(mode) ? null : which(executable);
         if (path == null) {
             return new FfmpegModels.ToolBinary(null, null, null, "未找到可用程序");
         }
-        String origin = hasBundled ? "bundled" : "system";
+        String origin = hasBundled ? "download" : "system";
         try {
             return new FfmpegModels.ToolBinary(path.toString(), origin, readVersion(path, tool), null);
         } catch (IOException exception) {

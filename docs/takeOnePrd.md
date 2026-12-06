@@ -1,12 +1,12 @@
 # TakeOne 产品需求文档（PRD）与工程交付标准（v1.1 用户系统与多用户项目协作版）
 
 > **文档版本**：`v1.1.0`（基于已完工归档的 [`takeOnePrdV1.0.md`](archive/takeOnePrdV1.0.md) 演进）
-> **最后更新**：`2026-12-03`
+> **最后更新**：`2026-12-06`
 > **状态**：正式生效（Active Baseline — 指导 v1.1 研发、契约修订与验收）
 > **品牌基准**：产品品牌名唯一为 **TakeOne**（Logo 资产见 `packages/assets/logo.svg` 与 `packages/assets/logoBadge.svg`）。正文所有产品名、页面文案、Agent 名称一律为 `TakeOne`；历史代码与基础设施标识符（`@toonflow/*`、`TOONFLOW_INTERNAL_TOKEN`、`X-Toonflow-Internal-Token`、`TOONFLOW_DATA_DIR`、`toonflowCanvas`、数据库 `toonflow`、Java 包 `com.toonflow.server`）按 [`AGENTS.md`](../AGENTS.md) 约定保持不变，**v1.1 新增标识符一律不再使用旧品牌词根**。
 > **配套基准文档**：
 > - 历史 v1.0 基线归档：[`docs/archive/takeOnePrdV1.0.md`](archive/takeOnePrdV1.0.md)
-> - 接口契约规范：[`docs/apiContract.md`](apiContract.md)（`v1.2.0`，已同步纳入 `DEC-11` 全量 87 个接口契约）
+> - 接口契约规范：[`docs/apiContract.md`](apiContract.md)（`v1.2.3`，含 `DEC-15`）
 > - 视觉设计规范与登录设计稿：[`docs/design.md`](design.md)（含全部设计稿索引）、[`docs/design/loginRedesignV2.html`](design/loginRedesignV2.html)（登录页 v2「双栏叙事」）、[`docs/design/loginResponsiveV2.html`](design/loginResponsiveV2.html)（分辨率与浏览器缩放适配规则）、[`docs/design/loginPrototype.html`](design/loginPrototype.html)（响应式原型）；历史方案评审归档见 [`docs/design/archive/`](design/archive/)
 > - 用户操作手册：[`docs/userManual.md`](userManual.md)（`v1.1`，面向终端用户的界面操作说明）
 
@@ -19,6 +19,7 @@
 > **工程基准继承与演进声明**
 > 1. **基线继承**：`TakeOne v1.0`（见 [`takeOnePrdV1.0.md`](archive/takeOnePrdV1.0.md)）中已建成的核心创作能力——无限画布 7 大内聚节点、文档工作台 5 大扩展、AI Agent 11 大内聚工具、`.ts` 媒体供应商 `node:vm` 沙箱、FFmpeg 成片合成、三类流式协议透传及 SHA-256 `revision` 乐观锁——在 `v1.1` 中**完整保留且不退化**。
 > 2. **v1.1 核心演进**：解除 v1.0 阶段「4.2 延期项第 4 条（多用户账号登录与 RBAC 权限隔离）」的冻结，将系统从「单实例全员匿名共用」升级为**「多用户独立算力空间 + 项目级多成员角色协作」**架构。
+> 3. **系统运维边界（DEC-15）**：FFmpeg 运行方式由部署统一指定。系统管理员在 Web 设置中管理下载并查看诊断，普通成员查看可用状态，依赖缺失只反馈给发起方。媒体供应商在线调试器仅供系统管理员使用，个人供应商仍遵循 U3 的归属规则。
 
 ---
 
@@ -85,9 +86,9 @@ flowchart LR
 | 模块编号 | 功能点 | 刚性验收标准（Pass / Fail 判定依据） |
 | :--- | :--- | :--- |
 | **U1. 账号认证与会话安全**<br/>(`/login` & Auth API) | 注册、登录、记住我、登出、修改昵称与密码 | 1. 未登录访问 `/hello`、`/home`、`/workspace` 或任何受保护 `/api/*`（含文件流、SSE、NDJSON）一律返回 `401 Unauthorized`，前端自动跳转 `/login`（登录成功后跳回原目标页或 `/home`）。<br/>2. 注册仅需「唯一用户名 + 密码（可选昵称）」，无需配置 SMTP 邮件验证码；用户名大小写不敏感判重，新密码统一使用 Argon2id 加盐哈希存储，按 8–72 个 Unicode 码点校验，严禁明文落库或写日志。<br/>3. 登录错误统一提示“用户名或密码不正确”（不区分账号不存在与密码错误）；点击“忘记密码”弹出引导提示“请联系系统管理员在后台重置密码”。<br/>4. 默认会话有效期 24 小时，勾选“记住我”延长至 30 天；通过 `HttpOnly` Cookie 承载会话，确保画布 `<img/video/audio>` 媒体流与 `EventSource` SSE 原生鉴权通过。<br/>5. 有效会话登出成功并吊销当前会话；Cookie 缺失、过期或已失效时返回 `401`。两者均清除浏览器 Cookie。 |
-| **U2. 系统管理员后台**<br/>(System Admin) | 首个管理员产生、注册开关、账号启停/改密/强制级联删号、FFmpeg 管控 | 1. 数据库无任何用户时，第 1 个成功注册的账号自动赋予 `admin` 身份（不受“关闭公开注册”开关限制）。<br/>2. 关闭“允许新用户公开注册”后，登录页隐藏或禁用注册入口，`POST /api/auth/register` 直接拒绝返回 `403`（管理员仍可在后台手动创建新用户账号）。<br/>3. 管理员禁用某账号或重置其密码后，服务端必须**立即吊销该用户全部活跃 Session**，使其正在操作的页面下一个请求立即返回 `401` 下线。<br/>4. **强制级联删号**：管理员删除其他用户账号时（禁止删除自身或系统唯一管理员），须经二次强确认，在服务端事务与文件清理中：① 吊销其全部会话；② 自动移除其在他人协作项目中的成员记录；③ 永久级联删除其作为 `owner` 的所有项目目录与数据库记录；④ 永久清理其个人模型配置、记忆、素材库与自定义技能目录。<br/>5. FFmpeg 下载与取消（`POST /api/ffmpeg/download`、`POST /api/ffmpeg/cancel`）仅限 `admin` 调用；状态查询与执行合成（`status/progress/events/execute`）对所有登录用户开放。<br/>6. **隐私红线**：`admin` 调用项目列表或文件接口时，同样只能访问自己作为成员的项目，严禁越权读取他人私有项目或他人 API Key。 |
+| **U2. 系统管理员后台**<br/>(System Admin) | 首个管理员产生、注册开关、账号启停/改密/强制级联删号、FFmpeg 管控 | 1. 数据库无任何用户时，第 1 个成功注册的账号自动赋予 `admin` 身份（不受“关闭公开注册”开关限制）。<br/>2. 关闭“允许新用户公开注册”后，登录页隐藏或禁用注册入口，`POST /api/auth/register` 直接拒绝返回 `403`（管理员仍可在后台手动创建新用户账号）。<br/>3. 管理员禁用某账号或重置其密码后，服务端必须**立即吊销该用户全部活跃 Session**，使其正在操作的页面下一个请求立即返回 `401` 下线。<br/>4. **强制级联删号**：管理员删除其他用户账号时（禁止删除自身或系统唯一管理员），须经二次强确认，在服务端事务与文件清理中：① 吊销其全部会话；② 自动移除其在他人协作项目中的成员记录；③ 永久级联删除其作为 `owner` 的所有项目目录与数据库记录；④ 永久清理其个人模型配置、记忆、素材库与自定义技能目录。<br/>5. 普通成员可查询 FFmpeg 就绪状态，项目成员可执行合成。安装详情、进度、下载和取消仅限系统管理员。<br/>6. **隐私红线**：`admin` 调用项目列表或文件接口时，同样只能访问自己作为成员的项目，严禁越权读取他人私有项目或他人 API Key。 |
 | **U3. 个人空间与算力隔离**<br/>(Per-User Isolation) | 模型供应商、API Key、`/hello`、系统设置、记忆、个人素材库、个人技能 | 1. 新用户首次登录若名下无有效语言模型供应商，自动进入 `/hello` 完成个人模型配置；已配模型的老用户登录后直达 `/home`。<br/>2. 用户 A 添加/修改/删除语言模型、`.ts` 媒体供应商、界面主题、快捷键、`memory.md`、`AGENTS.md`、个人素材（`/api/assets/*`）与自定义技能（`/api/skills/*`），对用户 B **100% 不可见、零影响**（内置技能 `packages/skills/*` 全员只读可见，但每人可独立开关启用状态与排序）。<br/>3. 在共享协作项目中，无论项目 `owner` 是谁，当成员 B 在画布节点或 Agent 中触发 LLM 生成、生图、生视频、生音频或查询价格/余额时，**100% 调用并消耗成员 B 自己账号下配置的供应商与 API Key**。 |
-| **U4. 多用户项目管理**<br/>(Project RBAC) | 项目归属过滤、按用户名加人、三级角色管理、转让归属、退出与删除 | 1. `/home` 项目台仅展示当前用户具备成员身份（`owner` / `manager` / `editor`）的项目，支持按「全部 / 我拥有的 / 共享给我的」筛选，卡片显示项目角色标签与成员数。「我拥有的」以当前 `ownerUserId` 为准；转让后新所有者归入该筛选，原所有者以 `manager` 归入「共享给我的」。<br/>2. `owner` 与 `manager` 可在项目成员管理弹窗输入精确用户名将其添加为协作人并设定角色（`owner` 可设 `manager` / `editor`；`manager` 可添加/移除 `editor`），被添加者刷新或进入 `/home` 立即可见。<br/>3. `owner` 可将项目所有权转让给项目内任意现有成员（原 `owner` 自动降为 `manager`）；非 `owner` 成员可随时主动「退出项目」；仅 `owner` 可执行永久删除项目（连同服务端项目目录与全员成员关系一并清理）。<br/>4. 非项目成员直接构造 `directory` 参数请求 `/api/workspaces/*`、`/api/agent/*`、`/api/ai/media/generate` 或 `/api/ffmpeg/execute` 时，后端必须拦截返回 `403 Forbidden`。原 `/api/workspaces/list` 不再允许跨项目列出 `data/workspaces` 根目录下的他人项目文件夹。 |
+| **U4. 多用户项目管理**<br/>(Project RBAC) | 项目归属过滤、按用户名加人、三级角色管理、转让归属、退出与删除 | 1. `/home` 项目台仅展示当前用户具备成员身份（`owner` / `manager` / `editor`）的项目，支持按「全部 / 我拥有的 / 共享给我的」筛选，卡片显示项目角色标签与成员数。「我拥有的」以当前 `ownerUserId` 为准；转让后新所有者归入该筛选，原所有者以 `manager` 归入「共享给我的」。<br/>2. `owner` 与 `manager` 可在项目成员管理弹窗输入精确用户名将其添加为协作人并设定角色（`owner` 可设 `manager` / `editor`；`manager` 可添加/移除 `editor`），被添加者刷新或进入 `/home` 立即可见。<br/>3. `owner` 可将项目所有权转让给项目内任意现有成员（原 `owner` 自动降为 `manager`）；非 `owner` 成员可随时主动「退出项目」；仅 `owner` 可执行永久删除项目（连同服务端项目目录与全员成员关系一并清理）。<br/>4. 非项目成员直接构造 `directory` 参数请求 `/api/workspaces/*`、`/api/agent/*`、`/api/ai/media/generate` 或 `/api/ffmpeg/execute` 时，后端必须拦截返回 `403 Forbidden`。原目录浏览与宿主机目录选择接口已按 DEC-14 下线。 |
 | **U5. 项目内多人分工与会话隔离**<br/>(Workspace Collaboration) | 并发编辑乐观锁保护、按用户独立 Agent 会话 | 1. 多名成员同时打开同一项目：编辑不同画布（`画布1.json` vs `画布2.json`）或不同文档互不阻塞；同时保存同一文件时触发既有 `409 Conflict (ESTALE)` 乐观锁冲突横幅，绝不静默覆盖他人成果。<br/>2. 同一项目内，成员 A 与成员 B 打开右侧 AI Agent 面板时，各自仅看到并操作自己的会话列表（物理隔离于 `.agent/sessions/<userId>/`），A 与 B 可同时用各自的模型和个人记忆指挥 Agent 干活，Agent 写入工作区的 `.md`、画布节点与 `assets/` 由全项目成员共享。 |
 | **U6. v1.0 存量无损升级**<br/>(Migration) | 首个管理员注册自动认领 v1.0 存量资产 | 1. 在已有 v1.0 数据的服务器升级至 v1.1 后，当第 1 个用户完成注册成为系统管理员时，系统在同一事务及快照迁移中自动将所有未绑定用户的存量 `workspace_project`（含 `data/workspaces` 下已有未登记目录）设为该管理员 `owner`，并将原全局 `sys_setting`、`sys_personalization`、`ai_language_provider`、`ai_media_provider`、`skill_meta` 及磁盘 `data/providers`、`data/memories`、`data/AGENTS.md`、`data/assets`、`data/skills` 迁移归属至该管理员个人空间下，原有项目、画布、提示词与 API Key 零丢失。 |
 
@@ -352,8 +353,8 @@ data/
    - `GET /api/workspaces/projects` 返回项新增字段：`role: "owner" | "manager" | "editor"`、`ownerUserId: number`、`ownerUsername: string`、`memberCount: number`，并支持可选筛选参数 `scope=all|owned|shared`。`owned` 以现任 `ownerUserId` 为准，`shared` 返回非所有者的协作项目；
    - `PATCH /api/workspaces/projects/{id}` 校验 `owner` 或 `manager`；`DELETE /api/workspaces/projects/{id}` 严格校验仅 `owner` 可执行；
    - `/api/workspaces/check`、`/api/workspaces/files/*`、`/api/agent/*`、`/api/ffmpeg/execute` 均校验 `directory` 必须归属当前用户具备成员身份的项目，且子路径禁止直接越界读写 `.agent/sessions/<otherUserId>`；
-   - `GET /api/workspaces/list` 收敛为仅列出当前用户有权访问的项目目录及其内部子目录，禁止列出 `data/workspaces` 根下无关他人的项目目录。
-4. **FFmpeg 写操作权限收敛**：`POST /api/ffmpeg/download` 与 `POST /api/ffmpeg/cancel` 校验 `currentUser.role === 'admin'`，普通用户调用返回 `403 Forbidden`。
+   - 项目在 Web 首页创建和管理。原服务端目录浏览与宿主机目录选择接口已下线。
+4. **系统权限收敛**：FFmpeg 安装详情、进度、下载、取消与供应商在线调试均需要系统管理员权限（DEC-15）。
 
 ---
 

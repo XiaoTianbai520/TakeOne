@@ -25,17 +25,21 @@ public final class FfmpegModels {
     public record Source(String id, String label, String description, boolean available, String homepage) {
     }
 
-    /** 单个可执行文件的状态；origin 为 bundled（下载版）或 system（系统安装版）。 */
+    /** 单个可执行文件的状态；origin 为 download（下载版）或 system（系统安装版）。 */
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record ToolBinary(String path, String origin, String version, String error) {
     }
 
-    /** FFmpeg 运行方式与下载线路配置；mode 为 auto/system/bundled。 */
+    /** FFmpeg 运行方式与默认下载线路；mode 为 auto/system/download。 */
     public record Config(String mode, String source) {
     }
 
-    /** GET /api/ffmpeg/status 的完整响应体。 */
+    public record Readiness(boolean ready) {
+    }
+
+    /** GET /api/ffmpeg/status 的管理员响应体。 */
     public record Status(
+            boolean ready,
             String platform,
             String arch,
             String target,

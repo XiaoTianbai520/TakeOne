@@ -36,8 +36,8 @@ export default function useWorkspaceFiles(directory?: MaybeRefOrGetter<string | 
     return data.data;
   }
 
-  async function read(path: string) {
-    const { data } = await client.get<ArrayBuffer>("/read", { params: { directory: getDirectory(), path }, responseType: "arraybuffer" });
+  async function read(path: string, signal?: AbortSignal) {
+    const { data } = await client.get<ArrayBuffer>("/read", { params: { directory: getDirectory(), path }, responseType: "arraybuffer", signal });
     return data;
   }
 
@@ -139,16 +139,6 @@ export default function useWorkspaceFiles(directory?: MaybeRefOrGetter<string | 
     return response.data.revision;
   }
 
-  // 读取文件当前 revision 的成本与文件体积无关：快照模式只取文件头判断编码，完整哈希在服务端流式完成。
-  async function readRevision(path: string) {
-    try {
-      return (await readTextSnapshot(path, { maxBytes: 1 })).revision;
-    } catch (error) {
-      if (axios.isAxiosError(error) && error.response?.status === 404) return null;
-      throw error;
-    }
-  }
-
   // 判断 409 是否为 SHA-256 revision 乐观锁冲突（而非同名占用等其他 409）。
   function isRevisionConflict(error: unknown) {
     return axios.isAxiosError<{ data?: { code?: string } }>(error) && error.response?.status === 409 && error.response.data?.data?.code === "ESTALE";
@@ -178,5 +168,5 @@ export default function useWorkspaceFiles(directory?: MaybeRefOrGetter<string | 
   }
 
   // ACT: 当前目录逐次读取；跨 await 或防抖的操作传入目录字符串，固定本次目标。
-  return { list, read, importImage, acquireUrl, readText, readJson, readTextSnapshot, writeTextSnapshot, write, writeJson, writeJsonSnapshot, readRevision, isRevisionConflict, rename, copy, remove, mkdir };
+  return { list, read, importImage, acquireUrl, readText, readJson, readTextSnapshot, writeTextSnapshot, write, writeJson, writeJsonSnapshot, isRevisionConflict, rename, copy, remove, mkdir };
 }

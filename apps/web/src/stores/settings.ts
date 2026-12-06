@@ -3,7 +3,7 @@ import { computed, nextTick, onScopeDispose, ref, watch } from "vue";
 import { ElMessage } from "element-plus";
 import { invalidateNodeModels } from "@/nodes/nodeCore/nodeAi";
 import { canvasShortcutFields, defaultCanvasShortcuts, getShortcutBindings, isShortcutAllowed, normalizeShortcut, type CanvasShortcuts } from "@/lib/canvasShortcuts";
-import { normalizeNodeMenu, type StoredNodeMenuItem } from "@/components/settings/nodeMenu";
+import { normalizeNodeMenu, type StoredNodeMenuItem } from "@/lib/nodeMenu";
 import "element-plus/es/components/message/style/css";
 import { workspaceHeaders } from "@/lib/http";
 import { currentUser } from "@/stores/auth";
@@ -29,18 +29,15 @@ export const settingsStorage = {
   },
 };
 
-export const defaultUiSettings = { theme: "dark", language: "system", primaryColor: "#6e9eff", fontScale: 100, mobileScale: 75, radius: 8, startupAnimation: true };
+export const defaultUiSettings = { theme: "dark", primaryColor: "#6e9eff", fontScale: 100, radius: 8 };
 export const uiSettings = computed(() => {
   const raw = settings.value.ui;
   const ui = raw && typeof raw === "object" && !Array.isArray(raw) ? raw as Record<string, unknown> : {};
   return {
-    language: "zh-CN" as const,
     theme: ui.theme === "light" || ui.theme === "dark" || ui.theme === "system" ? ui.theme : defaultUiSettings.theme,
     primaryColor: typeof ui.primaryColor === "string" && /^#[\da-f]{6}$/i.test(ui.primaryColor) ? ui.primaryColor : defaultUiSettings.primaryColor,
     fontScale: typeof ui.fontScale === "number" && Number.isFinite(ui.fontScale) ? Math.min(125, Math.max(85, ui.fontScale)) : defaultUiSettings.fontScale,
-    mobileScale: typeof ui.mobileScale === "number" && Number.isFinite(ui.mobileScale) ? Math.min(100, Math.max(50, ui.mobileScale)) : defaultUiSettings.mobileScale,
     radius: typeof ui.radius === "number" && Number.isFinite(ui.radius) ? Math.min(16, Math.max(0, ui.radius)) : defaultUiSettings.radius,
-    startupAnimation: ui.startupAnimation !== false,
   };
 });
 
@@ -80,15 +77,6 @@ export function updateGeneralSettings(patch: Omit<Partial<typeof generalSettings
   settings.value = { ...settings.value, general: { ...(current && typeof current === "object" && !Array.isArray(current) ? current : {}), ...patch } };
 }
 
-export const privacySettings = computed(() => {
-  const raw = settings.value.privacy;
-  const privacy = raw && typeof raw === "object" && !Array.isArray(raw) ? raw as Record<string, unknown> : {};
-  return {
-    dataCollectionEnabled: privacy.dataCollectionEnabled !== false,
-    anonymousId: typeof privacy.anonymousId === "string" ? privacy.anonymousId : "",
-  };
-});
-
 export type CustomProviderModel = { id: string; label: string; contextWindow?: number; maxOutputTokens?: number };
 export type CustomProvider = { id: string; label: string; icon?: string; version?: string; apiUrl: string; apiKey: string; protocol: string; enabled?: boolean; models: CustomProviderModel[] };
 export const customProviders = computed<CustomProvider[]>(() => Array.isArray(settings.value.providers)
@@ -102,7 +90,7 @@ export const modelChoices = computed(() => customProviders.value.filter(provider
 
 function cleanSettings(value: Record<string, unknown>) {
   const result = { ...value };
-  for (const key of ["desktopUpdateSource", "desktopUpdateCustomUrl", "mcp", "memory", "agents", "customProviders", "mediaProviderConfigs"])
+  for (const key of ["desktopUpdateSource", "desktopUpdateCustomUrl", "mcp", "memory", "agents", "customProviders", "mediaProviderConfigs", "ffmpeg", "ffmpegMode"])
     delete result[key];
   return result;
 }

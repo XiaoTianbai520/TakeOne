@@ -44,33 +44,33 @@
       <div class="memoryOptions">
         <div class="settingHeader">
           <div class="settingInfo">
-            <h4>启用本地记忆</h4>
+            <h4>启用个人记忆</h4>
             <p class="description">记住你的偏好，在后续聊天中使用。关闭后仍保留已保存的内容。</p>
           </div>
           <el-switch
             :modelValue="memoryEnabled"
             :loading="savingMemorySetting"
-            aria-label="启用本地记忆"
+            aria-label="启用个人记忆"
             @change="(value) => setMemoryEnabled(value === true)" />
         </div>
         <div class="settingHeader">
           <div class="settingInfo">
-            <h4>删除本地记忆</h4>
+            <h4>删除个人记忆</h4>
           </div>
           <el-button
             :icon="IconTrash"
             :loading="memoryAction === 'delete'"
             :disabled="!!memoryAction || memoryDocument.loading || memoryDocument.saving"
-            aria-label="删除本地记忆"
+            aria-label="删除个人记忆"
             @click="deleteMemory">
             删除
           </el-button>
         </div>
         <div class="settingHeader">
           <div class="settingInfo">
-            <h4>查看本地记忆</h4>
+            <h4>查看个人记忆</h4>
           </div>
-          <el-button :icon="IconEye" :loading="memoryAction === 'view'" :disabled="!!memoryAction || memoryDocument.loading || memoryDocument.saving" aria-label="查看本地记忆" @click="viewMemory">
+          <el-button :icon="IconEye" :loading="memoryAction === 'view'" :disabled="!!memoryAction || memoryDocument.loading || memoryDocument.saving" aria-label="查看个人记忆" @click="viewMemory">
             查看
           </el-button>
         </div>
@@ -87,9 +87,9 @@
           :maxlength="maxLength"
           :disabled="memoryDocument.loading"
           resize="none"
-          aria-label="本地记忆内容" />
+          aria-label="个人记忆内容" />
         <messageMarkdown v-else-if="memoryDocument.content.trim()" :content="memoryDocument.content" />
-        <el-empty v-else description="暂无本地记忆" :imageSize="80" />
+        <el-empty v-else description="暂无个人记忆" :imageSize="80" />
       </div>
       <template #footer>
         <div class="memoryFooter">
@@ -101,7 +101,7 @@
               :icon="IconRefresh"
               :loading="memoryDocument.loading"
               :disabled="memoryDocument.saving"
-              aria-label="重新加载本地记忆"
+              aria-label="重新加载个人记忆"
               @click="reloadDocument(memoryDocument, 'memory')">
               重新加载
             </el-button>
@@ -111,11 +111,11 @@
               :icon="IconDeviceFloppy"
               :loading="memoryDocument.saving"
               :disabled="memoryDocument.loading || memoryDocument.conflict || !isDirty(memoryDocument) || memoryDocument.content.length > maxLength"
-              aria-label="保存本地记忆"
+              aria-label="保存个人记忆"
               @click="saveMemory">
               保存
             </el-button>
-            <el-button v-else type="primary" :icon="IconEdit" :disabled="memoryDocument.loading" aria-label="编辑本地记忆" @click="memoryEditing = true">
+            <el-button v-else type="primary" :icon="IconEdit" :disabled="memoryDocument.loading" aria-label="编辑个人记忆" @click="memoryEditing = true">
               编辑
             </el-button>
           </div>
@@ -246,7 +246,7 @@ async function saveDocument(document: DocumentState, name: "agents" | "memory") 
     document.savedContent = data.data.content;
     document.revision = data.data.revision;
     if (document.content === content) document.content = data.data.content;
-    ElMessage.success(`${name === "agents" ? "AGENTS.md 行为准则" : "本地记忆"}已保存`);
+    ElMessage.success(`${name === "agents" ? "AGENTS.md 行为准则" : "个人记忆"}已保存`);
     return true;
   } catch (error) {
     if (axios.isAxiosError(error) && error.response?.status === 409) document.conflict = true;
@@ -274,7 +274,7 @@ async function setMemoryEnabled(memoryEnabled: boolean) {
 
 async function readMemory() {
   const { data } = await axios.get<DocumentResponse>("/api/settings/personalization/get", { params: { document: "memory" }, headers });
-  if (data.code !== 200) throw new Error(data.message || "读取本地记忆失败，请重试");
+  if (data.code !== 200) throw new Error(data.message || "读取个人记忆失败，请重试");
   return data.data;
 }
 
@@ -302,11 +302,11 @@ async function deleteMemory() {
   try {
     const memory = await readMemory();
     if (!memory.content && !isDirty(memoryDocument)) {
-      ElMessage.info("暂无本地记忆");
+      ElMessage.info("暂无个人记忆");
       return;
     }
     try {
-      await ElMessageBox.confirm("将删除所有工作区共用的本地记忆及未保存的记忆修改，此操作无法撤销。AGENTS.md 行为准则会保留。", "删除本地记忆", {
+      await ElMessageBox.confirm("将删除所有工作区共用的个人记忆及未保存的记忆修改，此操作无法撤销。AGENTS.md 行为准则会保留。", "删除个人记忆", {
         confirmButtonText: "删除",
         cancelButtonText: "取消",
         type: "warning",
@@ -319,14 +319,14 @@ async function deleteMemory() {
       { document: "memory", content: "", revision: memory.revision },
       { headers }
     );
-    if (data.code === 409) throw new Error("本地记忆已更新，未删除任何内容。请重新查看后重试。");
-    if (data.code !== 200) throw new Error(data.message || "删除本地记忆失败，请重试");
+    if (data.code === 409) throw new Error("个人记忆已更新，未删除任何内容。请重新查看后重试。");
+    if (data.code !== 200) throw new Error(data.message || "删除个人记忆失败，请重试");
     Object.assign(memoryDocument, data.data, { savedContent: data.data.content, loaded: true, conflict: false, error: "" });
     memoryEditing.value = false;
-    ElMessage.success("本地记忆已删除");
+    ElMessage.success("个人记忆已删除");
   } catch (error) {
     ElMessage.error(
-      axios.isAxiosError(error) && error.response?.status === 409 ? "本地记忆已更新，未删除任何内容。请重新查看后重试。" : errorMessage(error)
+      axios.isAxiosError(error) && error.response?.status === 409 ? "个人记忆已更新，未删除任何内容。请重新查看后重试。" : errorMessage(error)
     );
   } finally {
     memoryAction.value = "";
