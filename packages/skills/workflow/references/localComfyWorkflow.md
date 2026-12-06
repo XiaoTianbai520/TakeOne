@@ -39,7 +39,7 @@
    - 将**该单帧分镜图（或上段尾帧）**连入视频节点，选用 **`h3I2v`**（`mode: "singleImage"`，首帧模式）或 **`h3Fl2v`**（首尾帧同时提供）。
    - 如果画布上同时存在“角色设定图”和“该镜单帧分镜图”，**只能连接单帧分镜图，绝对不能连角色设定图**。
 3. **提示词格式（Base 三字段）**：
-   - 必须读取 `h3-prompt-writing/references/base-en.txt`（中文优先润色可配合 `minimax-h3-prompt-optimizer`）。
+   - 读取 `h3-prompt-writing` 技能的 [Base 格式](../../h3-prompt-writing/references/base-en.txt)。需要完善表演或音画时，再用 `minimax-h3-prompt-optimizer` 的优化方法。
    - 写入首帧对齐行 + 完整三字段：`integrated_multimodal_description`、`overall_soundscape`、`non_diegetic_music`。
    - `h3I2v` 首行对齐示例：`For the target video, at 0.00 seconds into the target video, <Picture 1> (from [Shot 1]) is fully referenced.`
 
@@ -51,7 +51,7 @@
    - **必须选用 `h3R2v`**（`mode: ["imageReference:9", "videoReference:3", "audioReference:3"]`），绝不可选 `h3I2v`。
    - RTX 3060 12GB 显存下，单节点建议优先接入 **1–2 张最核心参考图**（如 1 张角色设定图 + 1 张场景设定图），确保稳定出片；若需接入参考视频（仅 MP4）或独立音频（仅 WAV），每段须在 2–15 秒且同类合计不超过 15 秒。
 2. **提示词格式（Full-Reference 六字段）**：
-   - **必须读取 `h3-prompt-writing/references/ref-en.txt`**（中文优先润色与质检配合 `minimax-h3-prompt-optimizer`）。
+   - 读取 `h3-prompt-writing` 技能的 [Ref2VA 格式](../../h3-prompt-writing/references/ref-en.txt)。相同的语言与润色规则适用于六段式提示词。
    - 必须包含完整六个字段（缺一不可，否则供应商直接报错）：
      1. `subject_definitions:` — 明确定义 `<Subject N>` 对应的 `<Picture N>`（说明是角色外观/服装身份参考或场景空间参考，**不复制设定板的多视图拼版布局与文字标签**）；
      2. `summary:` — 任务类型与核心参考关系；
@@ -107,4 +107,4 @@
   - `waitForCanvasGeneration` 返回后，读取每个节点的 `status` 与 `outputs` / `error`：
     - `succeeded`：核对新输出路径非空且已更新，继续推进下一节点；
     - `failed` 或 `idle`：读取错误详情，定位原因（如模型/参数错误或 ComfyUI 服务重启），修正并重新确认授权后再试，绝不静默跳过或盲目死循环重试；
-    - `timedOut: true`：仅在超过数小时上限仍未完成时出现，汇报已等待时长与当前状态，请用户检查本机 ComfyUI 控制台。
+    - `timedOut: true`：到达本次等待上限后仍未完成，汇报已等待时长与当前状态，请管理员检查运行时连接的 ComfyUI 服务。

@@ -19,14 +19,14 @@ const toolPackage: ToolPackage = {
     const requestSchema = z.object({
       action: z.enum(actions),
       name: z.string().trim().min(1).max(128).optional().describe("技能名称，read/create/update 必填；新技能使用小驼峰名称"),
-      scope: z.enum(["workspace", "global"]).optional().describe("workspace 为当前工作区 skill，global 为全局技能；新建默认 workspace，其他操作默认按同名技能优先级选择"),
+      scope: z.enum(["workspace", "global"]).optional().describe("workspace 为当前项目技能，global 为个人与只读内置技能；同名时依次使用项目、个人、内置版本。新建默认 workspace"),
       path: z.string().min(1).max(4096).optional().describe("相对于该技能目录的文件路径，默认 SKILL.md；可指定 references 中的资料文件，不带章节锚点"),
       content: z.string().max(200000).optional().describe("create/update 必填：文件完整内容；SKILL.md 必须包含 name 和 description 的 YAML frontmatter"),
     }).strict();
     return [{
       name: "skillOperator",
       label: "Skill 操作器",
-      description: `统一管理技能。当前允许的操作：${actions.join("、")}。list 实时返回技能目录，可用 scope 查询被同名工作区技能覆盖的全局版本；read 读取正文或资料；create 新建技能或资料且不覆盖；update 用完整内容修改已有文件。除 list 外必填 name，写入还需 content。新建技能先创建 SKILL.md。`,
+      description: `统一管理项目、个人与内置技能。当前允许的操作：${actions.join("、")}。list 实时返回技能目录，可用 scope 查询全局版本；read 读取正文或资料；create 新建技能或资料且不覆盖；update 用完整内容修改已有文件。仅可编辑项目和个人技能。除 list 外必填 name，写入还需 content。新建技能先创建 SKILL.md。`,
       promptSnippet: "按需查询技能目录，读取并维护技能及其附带资料。",
       promptGuidelines: allowRead ? [
         "每次接到任务，先用 skillOperator(action=list) 检查技能名称和描述。任务匹配技能时，先用 action=read 读取 SKILL.md 再开始实质工作；disableModelInvocation=true 的技能仅在用户明确指定时读取使用。普通聊天或没有匹配项时不强行套用技能。",

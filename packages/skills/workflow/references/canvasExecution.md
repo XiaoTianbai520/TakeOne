@@ -1,6 +1,6 @@
 # 画布执行
 
-> **模型路由与 Seedance 使用边界：** 本文件只负责画布与真实模型参数/引用的执行，不参与 Seedance prompt 的创作。若命中主 `SKILL.md`「视频模型路由总则」的本地 ComfyUI（`h3Local3060`）或非 Seedance 路线，先遵循 [本地 ComfyUI 制作规范](localComfyWorkflow.md) 与对应提示词规范，不锁存 Seedance PART A；若命中 Seedance 路由（已有可执行剧本/时间轴且未指定非 Seedance 模型），必须先由主 `SKILL.md` 的「Seedance 路由锁存」进入内嵌 PART A，**不得把五个画布读取工具、节点的 `node:getConfig` 或配置询问当作 Seedance 之前的入口步骤。** 正式提示词必须先由 PART A 规划/定稿；本文件不得重新分段、改写 A9.1/A9.2 格式、替换 Timeline、补表演/运镜/连续性规则。用户对画幅、分辨率、模式、音频等配置问题的回答只补充当前 Seedance 任务参数，不解除或重置 Seedance 路由。
+> **模型路由与 Seedance 使用边界：** 本文件只负责画布与真实模型参数/引用的执行，不参与 Seedance prompt 的创作。若命中主 `SKILL.md`「视频模型路由总则」的本地 ComfyUI、其他 H3 或其他非 Seedance 路线，按所选模型的规范完成提示词；若命中 Seedance 路由（已有可执行剧本/时间轴且未指定非 Seedance 模型），必须先由主 `SKILL.md` 的「Seedance 路由锁存」进入 [PART A](seedanceDirection.md)，**不得把五个画布读取工具、节点的 `node:getConfig` 或配置询问当作 Seedance 之前的入口步骤。** 正式提示词必须先由 PART A 规划/定稿；本文件不得重新分段、改写 A9.1/A9.2 格式、替换 Timeline、补表演/运镜/连续性规则。用户对画幅、分辨率、模式、音频等配置问题的回答只补充当前 Seedance 任务参数，不解除或重置 Seedance 路由。
 
 只用本轮实际提供的工具操作当前 TakeOne 画布。下面是当前合约；实时 `parameters` 是调用依据，宿主文档中的旧例不覆盖它。制作流程见入口，版本和结果记录见[状态与交付](stateAndDelivery.md)。
 
@@ -75,7 +75,7 @@
 1. 调用当前节点的 `node:getConfig`，核实可用模型、模式、参考类型与数量、画幅、图片尺寸或视频时长/分辨率、原生声音及音频输入能力。音频另核实声线、语速、语种、采样率和格式；三类媒体的规格分开判断，不沿用不相关的默认值。
 2. 先接好实际素材，再读取当前匹配模式。通过 `node:setConfig` 设置配置：图片字段按 schema 使用 `providerId/modelId/size/ratio`；视频使用 `providerId/modelId/duration/resolution/ratio/mode/generateAudio`；音频按实时 schema 设置模型与声线等字段。只传所需且支持的字段，`providerId` 与 `modelId` 成对提供，mode 使用实际返回值。
 3. 写入完整提示词，再读配置与画布，核对实际 prompt、引用、规格和调用前 output。缺必要参考就停该生成并继续文稿；不能静默将图生图或多参改成无参考模式。
-4. 固定本次方案：对象、数量、完整提示词、参数、参考文件与用途/顺序、执行次数。严格执行主 `SKILL.md` 的「askUser 算力授权硬门控指令」：多节点画布生成且宿主提供 `authorizeCanvasGenerationBatch` 时，优先在全部节点搭建、连线、配置与提示词完成后，调用一次 `authorizeCanvasGenerationBatch({ nodeIds })` 汇总展示模型名称、参数、提示词摘要与预计消耗，由用户一次性点击确认整批放行（批准后在会话内按 SHA-256 指纹与次数自动放行，不再逐节点重复弹窗）；单节点或未提供批次工具时先获取或可靠估算价格，再用 `askUser` 卡片等待用户点击确认。实时价格为空或失败不等于免费；无可靠估算或未获卡片确认时禁止生成，不把对话 Token 当媒体消耗。
+4. 固定本次对象、数量、提示词、参数、参考文件与顺序。多节点先完成配置与连线，再调用 `authorizeCanvasGenerationBatch({ nodeIds })`。单节点调用实际生成函数，由工具计算报价和出卡，按主技能的[算力报价与授权](../SKILL.md#算力报价与授权)处理。
 5. **临执行复核。** 用户回复后再次读取当前画布与配置，比对授权方案，包含节点、提示词、模式、声音、引用与数量。若发生变化，沿用仍匹配的对象；受影响对象重新展示差异并核对授权。不要以“已确认”执行界面后来被修改的配置。
 6. 前置和授权满足时，经 `nodeTools` 调用实际 `node:generateImage`、`node:generateVideo` 或 `node:generateAudio`，参数以 `getNodeTools` 的真实 schema 为准（无参数时为 `{}`）。不绕过画布改走直接媒体工具；用户明确要求直接工具时，`generateImage`、`generateVideo`、`generateAudio` 也必须经过相同硬门控。
 

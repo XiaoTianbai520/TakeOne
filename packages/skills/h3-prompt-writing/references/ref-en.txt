@@ -2,7 +2,7 @@
 
 This guide explains how rewrite outputs are organized and written in full-reference mode.
 
-Write all six rewrite sections in English. Preserve the original language only for dialogue and lyrics inside `<d>` and for text visibly present in the scene.
+Use the user's requested language for descriptive prose in all six sections, with Chinese as the default. Preserve dialogue, lyrics, and visible text in their original language. Field names, reference labels, and fixed relationship values retain the template format.
 
 **Description detail:** Make `detailed_description` as detailed and explicit as possible. For each shot, clearly establish the current composition, subject appearance and position, environment and lighting, actions and state changes, camera movement, current sound, and the points where referenced content actually appears or takes effect. Avoid reducing the description to a plot summary or a list of reference relationships.
 
@@ -120,7 +120,7 @@ An `<Audio N>` definition primarily states the audio's role and does not have to
 
 ## 3. `summary`
 
-This section uses one short English paragraph to summarize the target video and its reference relationships. It begins with a square-bracketed task-type prefix:
+This section uses one short paragraph in the selected prompt language to summarize the target video and its reference relationships. It begins with a square-bracketed task-type prefix:
 
 ```text
 [reference generation] ...
@@ -214,9 +214,9 @@ This is the main body of a full-reference rewrite. It describes visuals, actions
 
 The basic format follows the Video Prompt Writing Guide (T2VA / I2VA / FL2VA / L2VA):
 
-- Write the body in English. Preserve the original language of dialogue, lyrics, and visible text.
+- Use the selected prompt language for the body. Preserve the original language of dialogue, lyrics, and visible text.
 - `[Shot 1]` marks the opening shot and has no timestamp. Later shots use `[Shot N] At MM:SS.mmm, ...` to mark cut times.
-- Write camera movement as natural English within the current shot, including movement type, amplitude, and speed when they need to be expressed.
+- Describe camera movement naturally within the current shot in the selected prompt language, including movement type, amplitude, and speed when they need to be expressed.
 - Give vocal sources stable `(S1)`, `(S2)`, and subsequent IDs. Write dialogue and lyrics as `<d>[Language] ...</d>`.
 - Use `<scenetrans>`, `<cutoff>`, and the corresponding continuity descriptions for dialogue crossing a cut, speech truncated by the video ending, and continuous audio across shots.
 
@@ -227,7 +227,7 @@ For complete rules and examples covering camera vocabulary, group speech, voice-
 | Dimension | T2VA | Full-reference mode |
 | --- | --- | --- |
 | Main field | `integrated_multimodal_description` | `detailed_description` |
-| Style opening | Written after `[Shot 1]` | Established in one or two English sentences before `[Shot 1]` |
+| Style opening | Written after `[Shot 1]` | Established in one or two sentences before `[Shot 1]` |
 | Reference information | Does not use full-reference labels | Inserts `<Subject N>`, `<Picture N>`, `<Video N>`, and `<Audio N>` at their first appearance and where their roles apply |
 | Audio relationships | Describes the target video's own sound | Cites `<Audio N>` in the corresponding shot or audio phase and states whether the signal is copied or referenced |
 
@@ -239,7 +239,7 @@ The target video is in a cinematic, literary music-video style with soft lightin
 [Shot 2] At 00:09.000, the shot cuts to an extreme close-up...
 ```
 
-For generation tasks, `detailed_description` is normally 350-500 English words. Dialogue-dense content prioritizes fitting the complete spoken timeline rather than mechanically reaching a word count. Video-editing descriptions scale with the complexity of the source video and do not have to follow the generation-task range. A single shot does not automatically justify a shorter description; distribute detail across multiple shots according to their information load.
+For generation tasks, `detailed_description` normally uses about 350-500 Chinese characters or 350-500 English words when writing in those languages. Dialogue-dense content prioritizes fitting the complete spoken timeline rather than mechanically reaching a word count. Video-editing descriptions scale with the complexity of the source video and do not have to follow the generation-task range. A single shot does not automatically justify a shorter description; distribute detail across multiple shots according to their information load.
 
 ### 5.3 Using Reference Labels in Shots
 

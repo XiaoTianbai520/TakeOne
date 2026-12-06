@@ -5,6 +5,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 /** 入站文件沙箱：所有入站路径必须落在任一 root 内，且不得落在 deny 内（如他人的 Agent 会话目录）。 */
 export type FileSandbox = {
   roots: string[];
+  readOnly?: string[];
   deny?: string[];
   /**
    * 可创建的父目录：仅用于首次落盘时（个人空间、本人会话目录）缺目录自动建，
@@ -75,7 +76,8 @@ export function assertFileSandbox(path: string, kind: "read" | "write" | "metada
   if (sandbox.deny?.some(deny => contains(deny, path) || (kind !== "metadata" && contains(path, deny)))) {
     throw Object.assign(new Error("禁止访问该目录"), { code: "EACCES", path });
   }
-  if (!sandbox.roots.some(root => contains(root, path))) {
+  const readOnly = sandbox.readOnly?.some(root => contains(root, path));
+  if ((kind === "write" && readOnly) || (!readOnly && !sandbox.roots.some(root => contains(root, path)))) {
     throw Object.assign(new Error("只能操作当前授权范围内的文件"), { code: "EACCES", path });
   }
   if (kind === "write") prepareDirectory(sandbox, path);

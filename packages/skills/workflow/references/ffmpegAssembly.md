@@ -1,8 +1,8 @@
 # FFmpeg 自动合成单集成片
 
-用户要求完整单集且视频与配音已生成、核验并采用后执行。这里只处理媒体合成，不改写主 `SKILL.md` PART A 的剧情与提示词；需要补生成或重抽时，先回到主技能的 `askUser` 算力硬门控。
+用户要求完整单集且视频与配音已生成、核验并采用后执行。需要补生成或重抽时，回到主技能的[算力报价与授权](../SKILL.md#算力报价与授权)。
 
-滤镜语义参照 [FFmpeg 官方文档](https://ffmpeg.org/ffmpeg-filters.html)，具体可用参数以本机版本和工具实时 schema 为准。
+滤镜语义参照 [FFmpeg 官方文档](https://ffmpeg.org/ffmpeg-filters.html)，可用参数以服务端 FFmpeg 版本和工具实时 schema 为准。
 
 ## 1. 固定本集顺序与真实输入
 
@@ -27,7 +27,7 @@
 { "steps": [], "operation": { "method": "availableEncoders", "args": [] } }
 ```
 
-滤镜查询使用 `availableFilters`。所有 `ffmpeg` 请求采用工具真实的 `steps` / `operation` schema；`steps` 按序调用 fluent 方法，不是命令行字符串，不传 JavaScript、shell 或回调。宿主负责转为网关 `calls`，Agent 不手工请求网关。依赖缺失（如 `424` / `FFMPEG_REQUIRED`）时停止合成，说明需先使 FFmpeg/FFprobe 就绪；不循环重试、擅自安装或假报成功。
+用 `availableFilters` 查询滤镜。`ffmpeg` 工具接受 `steps` 和 `operation`，按序执行 fluent 方法。依赖缺失（如 `424` / `FFMPEG_REQUIRED`）时暂停合成，请服务器管理员检查 FFmpeg 和 FFprobe 状态。
 
 ## 3. 按镜头对齐角色配音并统一规格
 

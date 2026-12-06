@@ -2,6 +2,7 @@ import { lstat, realpath, readdir, stat } from "@toonflow/file";
 import { dirname, join, relative } from "node:path";
 import type { FileSandbox } from "@toonflow/file";
 import { sessionDirectory } from "@/utils/context";
+import { builtinSkillDirectories } from "@/utils/skills/files";
 
 async function optionalDirectory(path: string) {
   const info = await lstat(path).catch((cause: NodeJS.ErrnoException) => {
@@ -61,5 +62,5 @@ export async function requestSandbox(userId: string, dataDirectory: string, cwd:
   }
   const names = (await optionalDirectory(sessions)) ? await readdir(sessions) : [];
   deny.push(...names.filter(name => name !== userId).map(name => join(sessions, name)));
-  return { roots, deny, prepare };
+  return { roots, readOnly: builtinSkillDirectories, deny, prepare };
 }

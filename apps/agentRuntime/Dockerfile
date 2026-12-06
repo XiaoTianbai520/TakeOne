@@ -16,6 +16,7 @@ RUN if [ -n "$BUN_TARBALL_REGISTRY" ]; then \
     fi && bun install --frozen-lockfile
 ENV NODE_ENV=production
 ENV TOONFLOW_DATA_DIR=/app/data
+ENV TOONFLOW_SKILLS_BUILTINDIR=/app/packages/skills
 ENV TOONFLOW_AGENT_RUNTIME_PORT=3001
 WORKDIR /app/apps/agentRuntime
 EXPOSE 3001

@@ -53,7 +53,7 @@ export interface CanvasGenerationGrant {
 
 export interface CanvasAuthorizationScope {
   grant(entries: Omit<CanvasGenerationGrant, "remaining">[], count?: number): void;
-  consume(canvasId: string, nodeId: string, mediaType: CanvasMediaType, fingerprint: string): boolean;
+  consume(canvasId: string, nodeId: string, mediaType: CanvasMediaType, readFingerprint: () => Promise<string>): Promise<boolean>;
   clear(): void;
 }
 
@@ -156,7 +156,7 @@ export type SkillLocation = { name: string; scope?: SkillScope; path?: string };
 export type SkillDocument = { name: string; scope: SkillScope; path: string; content: string };
 
 export interface SkillContext {
-  list(scope?: SkillScope): { name: string; description: string; scope: SkillScope; filePath: string; disableModelInvocation: boolean }[];
+  list(scope?: SkillScope): { name: string; description: string; scope: SkillScope; filePath: string; disableModelInvocation: boolean; readOnly: boolean }[];
   read(request: SkillLocation, signal?: AbortSignal): Promise<SkillDocument>;
   create(request: SkillLocation & { content: string }, signal?: AbortSignal): Promise<Omit<SkillDocument, "content">>;
   update(request: SkillLocation & { content: string }, signal?: AbortSignal): Promise<Omit<SkillDocument, "content">>;

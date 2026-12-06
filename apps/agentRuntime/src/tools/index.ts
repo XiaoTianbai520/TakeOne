@@ -10,7 +10,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import type { CanvasAuthorizationScope, CanvasContext, QuestionContext, ToolContext, ToolFiles } from "./types";
 import conf from "@/utils/conf";
-import { userDirectory } from "@/utils/context";
+import { builtinSkillDirectories, directory as personalSkillsDirectory } from "@/utils/skills/files";
 import { isWithin, resolveWorkspacePath, writeWorkspaceFile, renameWorkspaceFile, lockWorkspaceFiles, protectWorkspaceRoot } from "@/utils/workspace/files";
 import askUser from "./askUser";
 import canvasTools from "./canvas";
@@ -44,13 +44,12 @@ export function createAgentToolContext(
   workspaceAvailable = true,
   canvasAuthorization?: CanvasAuthorizationScope,
 ): ToolContext {
-  // 只读白名单仅覆盖当前用户自己的技能目录。
-  const skillsDirectory = join(userDirectory(), "skills");
+  const skillReadRoots = [personalSkillsDirectory(), ...builtinSkillDirectories];
   const requireWorkspace = () => { if (!workspaceAvailable) throw new Error("此对话未提供工作目录，无法使用文件或媒体操作"); };
   const resolvePath = async (path: string, readOnly = false) => {
     requireWorkspace();
     const absolute = resolve(cwd, path);
-    const root = readOnly && isWithin(skillsDirectory, absolute) ? skillsDirectory : cwd;
+    const root = (readOnly ? skillReadRoots.find(directory => isWithin(directory, absolute)) : undefined) ?? cwd;
     return (await resolveWorkspacePath(root, relative(root, absolute), true)).path;
   };
   const withWritePaths = async (paths: string[], operation: (targets: string[]) => Promise<void>) => {

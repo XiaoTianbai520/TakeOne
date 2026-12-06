@@ -46,6 +46,7 @@ Read `references/ref-en.txt` for label rules, retention analysis, and complete e
 
 ## Output Rules
 
-- Write rewrite sections in English; preserve dialogue, lyrics, and visible scene text in their original language.
+- Follow the user's requested prompt language for descriptive prose, with Chinese as the default. Keep field names, reference labels, timing notation, relationship values and fixed alignment sentences in their template form. Preserve dialogue, lyrics, and visible scene text in their original language.
+- The Base and Ref2VA references define the output structure. When `minimax-h3-prompt-optimizer` is available, use its techniques for performance, camera movement, and sound within that structure.
 - Describe each shot by composition, subjects, environment, actions, camera, sound, and the exact point where referenced content appears.
 - Avoid plot summaries, unresolved reference labels, and timing that does not match the requested duration.

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { getMediaPrice, listMediaModels } from "@/media/generation";
+import { listMediaModels } from "@/media/generation";
 import type {
   CanvasAuthorizationScope,
   CanvasContext,
@@ -12,7 +12,7 @@ import type {
   ToolDefinition,
 } from "../types";
 import { audioGenerationSchema, imageGenerationSchema, videoGenerationSchema } from "../mediaGeneration/runtime";
-import { authorizeMediaGeneration, computeMediaGenerationFingerprint } from "../mediaGeneration/authorization";
+import { authorizeMediaGeneration, describeMediaPrice, prepareMediaAuthorization } from "../mediaGeneration/authorization";
 import { canvasSchemas } from "./runtime";
 
 const nodeSchema = z.object({
@@ -72,12 +72,11 @@ export function createCanvasAuthorizationScope(): CanvasAuthorizationScope {
         grants.set(entry.nodeId, { ...entry, remaining: count });
       }
     },
-    consume(canvasId, nodeId, mediaType, fingerprint) {
+    async consume(canvasId, nodeId, mediaType, readFingerprint) {
       const entry = grants.get(nodeId);
-      if (!entry) return false;
-      if (entry.canvasId !== canvasId || entry.mediaType !== mediaType || entry.fingerprint !== fingerprint || entry.remaining <= 0) {
-        return false;
-      }
+      if (!entry || entry.canvasId !== canvasId || entry.mediaType !== mediaType) return false;
+      const fingerprint = await readFingerprint();
+      if (grants.get(nodeId) !== entry || entry.fingerprint !== fingerprint || entry.remaining <= 0) return false;
       entry.remaining -= 1;
       if (entry.remaining <= 0) grants.delete(nodeId);
       return true;
@@ -272,7 +271,9 @@ function excerptPrompt(prompt: string, maxLength = 240) {
   return `${normalized.slice(0, maxLength)}…（共 ${normalized.length} 字）`;
 }
 
-function summarizeBatchPrices(items: { price: { price: string; tips: string } | null }[]) {
+type MediaAuthorization = Awaited<ReturnType<typeof prepareMediaAuthorization>>;
+
+function summarizeBatchPrices(items: MediaAuthorization[]) {
   const counts = new Map<string, number>();
   let unknownCount = 0;
   for (const item of items) {
@@ -287,14 +288,12 @@ function summarizeBatchPrices(items: { price: { price: string; tips: string } | 
   return parts.join("；") || "算力消耗未知";
 }
 
-interface PreparedBatchItem {
+interface PreparedBatchItem extends MediaAuthorization {
   nodeId: string;
   label?: string;
   mediaType: CanvasMediaType;
   model: MediaModel;
   snapshot: CanvasNodeSnapshot;
-  fingerprint: string;
-  price: { price: string; tips: string } | null;
 }
 
 export async function authorizeCanvasGenerationBatch(
@@ -324,29 +323,31 @@ export async function authorizeCanvasGenerationBatch(
         && candidate.type === snapshot.mediaType,
     );
     if (!model) throw new Error(`节点 ${nodeId} 所选媒体模型不存在或类型不匹配，请重新查询模型`);
-    const fingerprint = await computeMediaGenerationFingerprint(cwd, snapshot.request, signal);
-    const price = await getMediaPrice(cwd, snapshot.mediaType, snapshot.request, signal);
+    const approval = await prepareMediaAuthorization(cwd, snapshot.mediaType, snapshot.request, signal);
     items.push({
+      ...approval,
       nodeId,
       label: snapshot.label,
       mediaType: snapshot.mediaType,
       model,
       snapshot,
-      fingerprint,
-      price,
     });
   }
 
   const lines = items.map((item, index) => {
     const title = item.label && item.label !== item.nodeId ? `${item.label}（${item.nodeId}）` : item.nodeId;
-    const costText = item.price
-      ? `${item.price.price}${item.price.tips ? `；${item.price.tips}` : ""}`
-      : "算力消耗未知，供应商未提供报价";
+    const { firstFrame, lastFrame, images, videos, audios } = item.snapshot.request;
+    const references = [
+      ...(firstFrame ? [`首帧：${firstFrame.path}`] : []),
+      ...(lastFrame ? [`尾帧：${lastFrame.path}`] : []),
+      ...[...(images ?? []), ...(videos ?? []), ...(audios ?? [])].map(reference => reference.path),
+    ];
     return [
       `${index + 1}. ${title} [${mediaTypeLabels[item.mediaType]}]`,
       `   模型：${item.model.providerLabel} / ${item.model.label}（${item.snapshot.request.providerId}/${item.snapshot.request.modelId}）`,
       `   规格：${summarizeSpecs(item.snapshot.request)}`,
-      `   预估消耗：${costText}`,
+      `   预估消耗：${describeMediaPrice(item.price)}`,
+      ...(references.length ? [`   参考文件：${references.join("、")}`] : []),
       `   提示词摘要：${excerptPrompt(item.snapshot.request.prompt)}`,
     ].join("\n");
   });
@@ -379,13 +380,8 @@ export async function authorizeCanvasGenerationBatch(
     if (JSON.stringify(afterSnapshot) !== JSON.stringify(item.snapshot)) {
       throw new Error("等待确认期间画布或节点输入已变化，请重新确认整批方案");
     }
-    const afterFingerprint = await computeMediaGenerationFingerprint(cwd, afterSnapshot.request, signal);
-    if (afterFingerprint !== item.fingerprint) {
-      throw new Error("等待确认期间模型、参数或参考素材发生变化，请重新确认整批方案");
-    }
-    const afterPrice = await getMediaPrice(cwd, item.mediaType, afterSnapshot.request, signal);
-    if (JSON.stringify(afterPrice) !== JSON.stringify(item.price)) {
-      throw new Error("等待确认期间预估价格发生变化，请重新确认整批方案");
+    if ((await prepareMediaAuthorization(cwd, item.mediaType, afterSnapshot.request, signal)).fingerprint !== item.fingerprint) {
+      throw new Error("等待确认期间模型、参数、参考素材或报价发生变化，请重新确认整批方案");
     }
   }
 
@@ -422,11 +418,11 @@ export function createAuthorizeCanvasGenerationBatchTool(
   return {
     name: "authorizeCanvasGenerationBatch",
     label: "批量授权节点生成",
-    description: "一次性读取 1..32 个画布生成节点的实时配置、提示词、参考素材和预估报价，通过单次 askUser 卡片汇总确认整批算力消耗。用户确认后在当前会话（含子 Agent）内为每个节点授予 1 次与快照严格绑定的生成凭证，后续调用 node:generateImage / node:generateVideo / node:generateAudio 不再逐个弹窗；若节点提示词、模型、规格、参考素材被修改或重试超次，将自动回退单节点重新确认。",
+    description: "一次性读取 1..32 个画布生成节点的实时配置、提示词、参考素材和报价，由工具弹出一张整批算力确认卡；供应商未报价时卡片标明算力消耗未知。用户确认后为每个节点授权 1 次；报价、提示词、模型、规格或参考素材变化，或重试超出次数时，生成调用会重新出卡。",
     promptSnippet: "一次性汇总确认多个画布生成节点的方案与算力消耗，批准后同会话内按范围直接执行。",
     promptGuidelines: [
       ...baseGuidelines,
-      "需要生成多个画布节点时，先完成全部节点配置与连线，再调用 authorizeCanvasGenerationBatch 一次性确认整批方案；未改动的节点在批准后可直接调用 node:generate*，改动或重试会自动重新确认。",
+      "需要生成多个画布节点时，先完成节点配置与连线，再调用 authorizeCanvasGenerationBatch 让工具出卡确认；无需先用 askUser 重复询问算力授权。单节点直接调用 node:generate*，由工具在实际生成之前确认。",
     ],
     parameters: z.toJSONSchema(authorizeCanvasGenerationBatchSchema, { io: "input", target: "draft-07" }),
     executionMode: "sequential",
@@ -464,17 +460,19 @@ export function createAuthorizedCanvas(
       if (!mediaType) return canvas.call(operation, signal);
       const args = canvasSchemas.nodeTools.parse(operation.args);
       const before = await snapshotCanvasGenerationNode(canvas, args.nodeId, mediaType, signal);
-      if (authorizationScope) {
-        const fingerprint = await computeMediaGenerationFingerprint(cwd, before.request, signal);
-        if (authorizationScope.consume(before.canvasId, args.nodeId, mediaType, fingerprint)) {
-          signal?.throwIfAborted();
-          return canvas.call(operation, signal);
+      const confirmSnapshot = async () => {
+        if (JSON.stringify(await snapshotCanvasGenerationNode(canvas, args.nodeId, mediaType, signal)) !== JSON.stringify(before)) {
+          throw new Error("等待授权期间画布或节点输入已变化，请重新估价并确认");
         }
-      }
-      if (!question) throw new Error("节点生成必须通过 askUser 确认，当前会话没有回答通道");
-      await authorizeMediaGeneration(cwd, question, toolCallId, mediaType, before.request, signal);
-      if (JSON.stringify(await snapshotCanvasGenerationNode(canvas, args.nodeId, mediaType, signal)) !== JSON.stringify(before)) {
-        throw new Error("等待授权期间画布或节点输入已变化，请重新估价并确认");
+      };
+      const approved = await authorizationScope?.consume(before.canvasId, args.nodeId, mediaType, async () => {
+        const { fingerprint } = await prepareMediaAuthorization(cwd, mediaType, before.request, signal);
+        await confirmSnapshot();
+        return fingerprint;
+      });
+      if (!approved) {
+        await authorizeMediaGeneration(cwd, question, toolCallId, mediaType, before.request, signal);
+        await confirmSnapshot();
       }
       signal?.throwIfAborted();
       return canvas.call(operation, signal);

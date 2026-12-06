@@ -34,7 +34,7 @@ const toolPackage: ToolPackage = {
     return [listTool, ...generationTools.map<ToolDefinition>(operation => ({
       name: operation.name,
       label: operation.label,
-      description: `${operation.description}providerId 和 modelId 必须来自 listMediaModels。引用素材的 path 及 outputDirectory 均为工作区相对路径；省略输出目录使用默认媒体目录。等待生成完成后返回已保存的文件路径，不返回 Base64。`,
+      description: `${operation.description}providerId 和 modelId 必须来自 listMediaModels。引用素材的 path 及 outputDirectory 均为工作区相对路径；省略输出目录使用默认媒体目录。工具在生成前查询报价并弹出算力确认卡，无需先调用 askUser 确认费用；供应商未报价时卡片标明算力消耗未知。等待生成完成后返回已保存的文件路径，不返回 Base64。`,
       promptSnippet: "生成媒体前先查询 listMediaModels，复用实际模型和工作区参考素材。",
       parameters: z.toJSONSchema(operation.parameters, { io: "input", target: "draft-07" }),
       executionMode: "sequential",

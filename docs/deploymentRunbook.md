@@ -92,7 +92,7 @@ docker run --rm --network none --entrypoint sh "takeone-preflight-runtime:$sha" 
 | 版本与持久化 | `currentRelease`、容器镜像和发布记录吻合。Java 网关和 Agent Runtime 均为 `healthy`，端口和持久化挂载符合第 1 节 |
 | 页面与登录边界 | 从局域网入口访问首页和 `/api/auth/bootstrap` 返回 200，未登录访问 `/api/settings/get`、`/api/skills/get` 返回 401 |
 | 桌面布局 | 同第 2 节条件对比线上与本地生产产物。当前首页从 1920 到 2560 CSS 像素时，创作区从 860 扩到 1100，项目区从 1080 扩到 1400。若两页整体呈固定倍率差异，检查浏览器的站点缩放和账号字号 |
-| 内置技能 | 在最终镜像中核对内置技能目录与本次源码清单。使用已有测试账号打开设置中的技能页或读取 `GET /api/skills/get`，应包含本次发布的全部内置技能。当前基线为 5 个，包含 `canvas` 和 `workflow` |
+| 内置技能 | 核对两张最终镜像的内置技能目录。使用已有测试账号打开技能设置页，再在测试项目查询 `GET /api/agent/skills`，确认启用的内置技能可见。当前有 4 个内置技能。用 Agent 读取 `workflow` 的 `SKILL.md` 与一份 `references/` 文件，确认正文和引用均可打开 |
 | 静态资源 | 线上 HTML 引用的哈希 JS/CSS 返回 200。对工作台 JS 请求 gzip 时，响应应有 `Content-Encoding: gzip` |
 | Agent 与媒体 | 涉及运行时、代理或 FFmpeg 的发布，用已有测试账号验证相应入口。流式响应应按 [接口契约](apiContract.md) 逐段到达。先选只读检查，带费用的生成使用事先授权的测试用例 |
 | 数据回归 | 涉及账号、项目或存量迁移时，用既定测试账号和测试项目验证权限、读取与打开流程。相关日志和记录只含排查所需信息 |

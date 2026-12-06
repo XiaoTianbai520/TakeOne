@@ -9,6 +9,9 @@ export const maxBytes = 20 * 1024 * 1024;
 // 记录附属文件的手动排序；不改动真实文件名，避免影响 SKILL.md 内部的相对链接。
 const orderFileName = ".toonflowOrder.json";
 
+export const builtinSkillDirectories = (process.env.TOONFLOW_SKILLS_BUILTINDIR ?? resolve(import.meta.dirname, "../../../../../packages/skills"))
+  .split(",").map(path => path.trim()).filter(Boolean).map(path => resolve(path));
+
 export function directory() {
   // 自定义技能按 data/users/<userId>/skills 物理隔离。
   return resolve(userDirectory(), "skills");

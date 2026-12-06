@@ -1,7 +1,7 @@
 ---
 name: minimax-h3-prompt-optimizer
 description: >-
-  MiniMax H3（Hailuo 3.0）视频提示词的写作、优化与质检。把一份短剧分镜/参考生成提示词（summary / retention_analysis / detailed_description / overall_soundscape / non_diegetic_music 等）改写成 H3 能稳定读取的高质量提示词，或从零起草。适用场景：写一条 H3 的 T2VA/I2VA/FL2VA/L2VA 提示词；把已有分镜脚本转成 H3 官方格式；优化动作/表情/运镜/音频描述（动作物理化、表情变化链、运镜类型+幅度+速度自然语句、说话人 (S1) 绑定、声音三层分离、prose negation 负面约束）；**口型对准专项：台词进 &lt;d&gt; 引号、一句一镜、Closing Beat 收尾动作、无对白锁嘴、音频参考修剪与时长匹配**；诊断"生成出来动作不对/表情僵硬/口型乱/口型漂移/声音变画外音/角色漂移/镜头切错"等 H3 失败问题。配合 ComfyUI MiniMax H3 工作流、MiniMax 平台、fal 或 Hailuo AI 使用。只要任务出现"MiniMax H3 / H3 提示词 / Hailuo 03 / 导演台提示词 / reference generation / retention_analysis / non_diegetic_music / overall_soundscape / 口型 / 对嘴 / lip sync"等任意一项即触发。
+  优化明确使用 MiniMax H3（Hailuo 3.0）的提示词。用于润色或诊断动作、表情、运镜、音画同步、说话人和口型问题，适用于本地 ComfyUI 或采用 H3 的远程供应商。字段和参考结构以 h3-prompt-writing 的 Base 或 Ref2VA 模板为准。
 license: 内部方法论，整合自 MiniMax H3 官方手册、官方提示词指南与社区（fal / Pixo / minimaxh3.co / X 创作者）实测经验。
 ---
 
@@ -13,13 +13,13 @@ license: 内部方法论，整合自 MiniMax H3 官方手册、官方提示词�
 
 H3 是"按提示词字面执行的时间线生成器"：它把提示词当**时间轴**读，按顺序生成；没有见过的括号指令会失效；写抽象情绪词等于把表演交给模型猜。所有规则都从这一点出发：**把抽象意图翻译成模型可执行的物理/镜头/声音指令，并写进正确的位置。**
 
-## 语言策略（中文优先）
+## 语言策略
 
-H3 的文本编码器（Qwen3-VL 32B）原生支持中英双语，正文用中文写完全可读，稳定性和英文一致。统一规则：
+先按 `h3-prompt-writing` 的 Base 或 Ref2VA 模板选好字段和顺序，再用本技能优化动作、表演、运镜和声音。
 
-- **叙述语言用中文**：风格、主体、环境、动作、表情、运镜意图、配乐描述全部用中文写。
+- **叙述语言**：风格、主体、环境、动作、表情、运镜和配乐按用户指定语言撰写，默认使用中文。
 - **格式元素保留英文**（这是 H3 的格式标识，不能翻译）：字段名（`integrated_multimodal_description` / `overall_soundscape` / `non_diegetic_music` / `subject_definitions` / `summary` / `retention_analysis` / `detailed_description`）、镜头结构（`[Shot 1]`、`[Shot N] At MM:SS.mmm`）、运镜动词（Push In / Truck Left / Arc Shot / Static Shot 等）、保留词（fully_preserved / partially_preserved / attribute_transfer / weak_reference / fully_copy / reference 等）、说话人标签（(S1)/(S2)）、`<d>[语言]`、`<scenetrans>`、`<cutoff>`。
-- **固定指令句式保留英文**（官方/社区验证过 H3 稳定识别的整句指令，与字段名同类，不算违反中文优先）：对齐行（`For the target video, at 0.00 seconds, <Picture 1> from [Shot 1] is fully referenced.` 等四类）、动作迁移句（`Use Image 1 for the subject's appearance and identity. Use Video 1 for the body movement only.`）。中文注释跟在英文句后，正文其余叙述仍用中文。
+- **固定指令句式保留英文**：沿用模式模板中的对齐行（如 `For the target video, at 0.00 seconds, <Picture 1> from [Shot 1] is fully referenced.`）和动作迁移句式。其余叙述使用本次选定的语言。
 - **台词、歌词、屏幕文字保留原语言**，用英文双引号引住：`(S1)：<d>[Chinese] 别怕，我不碰你。</d>`、`灯牌写着 "OPEN"`。
 - 量级：中文叙述按 350–500 字量级，英文按 350–500 词，不超 7000 字符。
 
