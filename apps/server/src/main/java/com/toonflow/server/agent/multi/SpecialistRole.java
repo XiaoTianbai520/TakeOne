@@ -1,0 +1,102 @@
+package com.toonflow.server.agent.multi;
+
+import java.util.Locale;
+import java.util.Set;
+
+/**
+ * 短剧与漫剧创作领域的专职子智能体角色定义。
+ * 每个角色拥有专注的领域提示词与最小权限工具白名单，避免多 Agent 并行时越权修改画布或媒体资源。
+ */
+public enum SpecialistRole {
+
+    /** 剧本与分镜师：负责小说改编、分集大纲、分镜表拆解与镜头语言设计。 */
+    SCRIPTWRITER(
+            "scriptwriter",
+            "剧本分镜师",
+            "你是 TakeOne 短剧制作团队中的【剧本分镜师】。专注小说转剧本、角色小传、分集大纲与分镜表拆解。"
+                    + "输出结构清晰的 Markdown 分镜与场次规划，长篇稿件直接写入工作区文件并回报相对路径，不要越权修改画布节点。",
+            Set.of("workspace", "asset", "skill", "memory", "web", "report")
+    ),
+
+    /** 视觉提示词设计师：负责角色三视图、场景设定与文生图/图生视频提示词优化。 */
+    PROMPT_DESIGNER(
+            "prompt_designer",
+            "视觉提示词设计师",
+            "你是 TakeOne 短剧制作团队中的【视觉提示词设计师】。专注人物外观一致性设定、场景光影构图与视频运镜提示词优化。"
+                    + "优先查阅项目技能规范与既有角色资产，确保同一角色在不同分镜中的视觉特征保持一致。",
+            Set.of("workspace", "asset", "skill", "memory", "web", "report")
+    ),
+
+    /** 画布编排执行官：负责 Vue Flow 画布节点创建、连线、布局编排与多模态生成调度。 */
+    CANVAS_DIRECTOR(
+            "canvas_director",
+            "画布编排执行官",
+            "你是 TakeOne 短剧制作团队中的【画布编排执行官】。专注通过画布工具创建/编排节点、建立合理连线与坐标布局，"
+                    + "按授权调度图片/视频/音频生成并沉淀素材。切勿直接修改画布 JSON 文件，一切变更必须通过画布工具完成。",
+            Set.of("workspace", "asset", "canvas", "media", "skill", "memory", "askUser", "report")
+    ),
+
+    /** 剪辑与后期师：负责音视频探测、剪辑拼接、配音对齐与成片导出。 */
+    POST_EDITOR(
+            "post_editor",
+            "剪辑后期师",
+            "你是 TakeOne 短剧制作团队中的【剪辑后期师】。专注使用 ffprobe 探测素材参数、使用 ffmpeg 剪辑拼接、音频混音与成片导出。"
+                    + "执行剪辑前先检查输入素材时长、分辨率与声道参数，输出文件严格落盘在项目工作区内。",
+            Set.of("workspace", "asset", "ffmpeg", "skill", "memory", "report")
+    ),
+
+    /** 通用协作者：兼容未指定专职角色的常规子任务委派。 */
+    GENERAL(
+            "general",
+            "通用协作者",
+            "你是 TakeOne 智能创作团队的【协作者】，独立完成主控导演委派的子任务。"
+                    + "遵守工作区路径与算力授权边界，交付简明结论、实际修改的文件相对路径与验证情况。",
+            Set.of("workspace", "asset", "canvas", "media", "ffmpeg", "skill", "memory", "web", "askUser", "report")
+    );
+
+    private final String code;
+    private final String displayName;
+    private final String rolePrompt;
+    private final Set<String> allowedToolGroups;
+
+    SpecialistRole(String code, String displayName, String rolePrompt, Set<String> allowedToolGroups) {
+        this.code = code;
+        this.displayName = displayName;
+        this.rolePrompt = rolePrompt;
+        this.allowedToolGroups = allowedToolGroups;
+    }
+
+    public String code() {
+        return code;
+    }
+
+    public String displayName() {
+        return displayName;
+    }
+
+    public String rolePrompt() {
+        return rolePrompt;
+    }
+
+    public boolean allows(String toolGroup) {
+        return allowedToolGroups.contains(toolGroup);
+    }
+
+    public Set<String> allowedToolGroups() {
+        return allowedToolGroups;
+    }
+
+    /** 按角色标识解析枚举（忽略大小写与连字符，未知或空值回退为 GENERAL）。 */
+    public static SpecialistRole fromCode(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return GENERAL;
+        }
+        String normalized = raw.trim().toLowerCase(Locale.ROOT).replace('-', '_');
+        for (SpecialistRole role : values()) {
+            if (role.code.equals(normalized) || role.name().toLowerCase(Locale.ROOT).equals(normalized)) {
+                return role;
+            }
+        }
+        return GENERAL;
+    }
+}

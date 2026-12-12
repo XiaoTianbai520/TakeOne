@@ -476,6 +476,21 @@ public class AgentSessionService {
             String modelId,
             String thinkingLevel,
             JsonNode stats) {
+        updateSessionState(userId, projectId, sessionFile, status, providerId, modelId, thinkingLevel, stats, null);
+    }
+
+    /** 更新会话运行状态、模型选择、累计统计与扩展元数据（子 Agent 任务/结果等）。 */
+    @Transactional
+    public void updateSessionState(
+            long userId,
+            long projectId,
+            String sessionFile,
+            String status,
+            String providerId,
+            String modelId,
+            String thinkingLevel,
+            JsonNode stats,
+            JsonNode metadata) {
         AgentSession session = requireOwnedSession(userId, projectId, sessionFile);
         AgentSession patch = new AgentSession();
         patch.setUpdatedAt(OffsetDateTime.now());
@@ -495,6 +510,9 @@ public class AgentSessionService {
         }
         if (stats != null && stats.isObject()) {
             patch.setStats(stats);
+        }
+        if (metadata != null && metadata.isObject()) {
+            patch.setMetadata(metadata);
         }
         sessionMapper.update(patch, new LambdaUpdateWrapper<AgentSession>()
                 .eq(AgentSession::getId, session.getId())

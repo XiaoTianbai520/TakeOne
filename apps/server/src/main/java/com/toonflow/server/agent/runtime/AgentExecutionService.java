@@ -11,6 +11,8 @@ import com.toonflow.server.agent.bridge.BridgeModels.QuestionRequest;
 import com.toonflow.server.agent.bridge.CanvasCallBridge;
 import com.toonflow.server.agent.bridge.UserQuestionBridge;
 import com.toonflow.server.agent.entity.AgentMessage;
+import com.toonflow.server.agent.multi.MultiAgentOrchestrator;
+import com.toonflow.server.agent.multi.SubAgentToolkit;
 import com.toonflow.server.agent.tools.AgentToolContext;
 import com.toonflow.server.agent.tools.AgentToolkitAssembler;
 import com.toonflow.server.agent.tools.CanvasToolkit;
@@ -68,6 +70,7 @@ public class AgentExecutionService {
     private final AgentModelFactory modelFactory;
     private final AgentSessionService sessionService;
     private final AgentToolkitAssembler toolkitAssembler;
+    private final MultiAgentOrchestrator multiAgentOrchestrator;
     private final CanvasCallBridge canvasBridge;
     private final UserQuestionBridge questionBridge;
     private final UserStreamRegistry streamRegistry;
@@ -79,6 +82,7 @@ public class AgentExecutionService {
             AgentModelFactory modelFactory,
             AgentSessionService sessionService,
             AgentToolkitAssembler toolkitAssembler,
+            MultiAgentOrchestrator multiAgentOrchestrator,
             CanvasCallBridge canvasBridge,
             UserQuestionBridge questionBridge,
             UserStreamRegistry streamRegistry,
@@ -88,6 +92,7 @@ public class AgentExecutionService {
         this.modelFactory = modelFactory;
         this.sessionService = sessionService;
         this.toolkitAssembler = toolkitAssembler;
+        this.multiAgentOrchestrator = multiAgentOrchestrator;
         this.canvasBridge = canvasBridge;
         this.questionBridge = questionBridge;
         this.streamRegistry = streamRegistry;
@@ -123,10 +128,15 @@ public class AgentExecutionService {
         AtomicReference<ReActAgent> agentRef = new AtomicReference<>();
         AtomicReference<CanvasCallBridge.CanvasSession> canvasSessionRef = new AtomicReference<>();
         AtomicReference<UserQuestionBridge.QuestionSession> questionSessionRef = new AtomicReference<>();
+        AtomicReference<MultiAgentOrchestrator.OrchestrationScope> orchestrationScopeRef = new AtomicReference<>();
         CountDownLatch finished = new CountDownLatch(1);
 
         Runnable cancelAll = () -> {
             if (cancelled.compareAndSet(false, true)) {
+                MultiAgentOrchestrator.OrchestrationScope scope = orchestrationScopeRef.get();
+                if (scope != null) {
+                    scope.cancelAll();
+                }
                 Disposable disposable = subscriptionRef.getAndSet(null);
                 if (disposable != null && !disposable.isDisposed()) {
                     disposable.dispose();
@@ -227,6 +237,20 @@ public class AgentExecutionService {
                     .build();
 
             Toolkit toolkit = toolkitAssembler.assemble(toolContext, dynamicNodeTools);
+            MultiAgentOrchestrator.OrchestrationScope orchestrationScope =
+                    new MultiAgentOrchestrator.OrchestrationScope(
+                            userId,
+                            projectId,
+                            workspaceDir,
+                            resolvedSessionFile,
+                            resolvedModel,
+                            request.thinkingLevel(),
+                            canvasSession != null,
+                            initialCanvasId,
+                            dynamicNodeTools,
+                            emitter);
+            orchestrationScopeRef.set(orchestrationScope);
+            toolkit.registerTool(new SubAgentToolkit(multiAgentOrchestrator, orchestrationScope, objectMapper));
 
             // 5. 构建 ReActAgent 并注入历史消息
             String systemPrompt = buildSystemPrompt(userId, workspaceDir, initialCanvasId);
@@ -291,33 +315,60 @@ public class AgentExecutionService {
         } finally {
             accumulator.finishOpenBlocks();
 
-            // 持久化助手消息与会话统计
+            // 清除线程中断标志后再执行终态持久化（并带 1 次短退避重试），防止封号/断连中断标志污染 Hikari 连接池
+            boolean wasInterrupted = Thread.interrupted();
             try {
                 if (userMessageId != null && (accumulator.hasAssistantOutput() || errorMessage != null)) {
-                    sessionService.appendMessage(userId, projectId, resolvedSessionFile,
-                            new AgentSessionService.AppendMessageCommand(
-                                    null,
-                                    "assistant",
-                                    userMessageId,
-                                    accumulator.fullText(),
-                                    accumulator.partsNode(),
-                                    null,
-                                    null,
-                                    null,
-                                    accumulator.usageNode(),
-                                    errorMessage,
-                                    request.providerId(),
-                                    request.modelId(),
-                                    request.thinkingLevel()));
+                    try {
+                        sessionService.appendMessage(userId, projectId, resolvedSessionFile,
+                                new AgentSessionService.AppendMessageCommand(
+                                        null,
+                                        "assistant",
+                                        userMessageId,
+                                        accumulator.fullText(),
+                                        accumulator.partsNode(),
+                                        null,
+                                        null,
+                                        null,
+                                        accumulator.usageNode(),
+                                        errorMessage,
+                                        request.providerId(),
+                                        request.modelId(),
+                                        request.thinkingLevel()));
+                    } catch (RuntimeException appendErr) {
+                        LOG.warn("event=agent_message_persist_failed userId={} sessionFile={} errorType={}",
+                                userId, resolvedSessionFile, appendErr.getClass().getSimpleName());
+                    }
                 }
-                sessionService.updateSessionState(userId, projectId, resolvedSessionFile,
-                        finalStatus, request.providerId(), request.modelId(), request.thinkingLevel(),
-                        accumulator.statsNode());
-            } catch (RuntimeException persistError) {
-                LOG.warn("event=agent_session_persist_failed userId={} sessionFile={} errorType={}",
-                        userId, resolvedSessionFile, persistError.getClass().getSimpleName());
+                for (int attempt = 1; attempt <= 2; attempt++) {
+                    try {
+                        sessionService.updateSessionState(userId, projectId, resolvedSessionFile,
+                                finalStatus, request.providerId(), request.modelId(), request.thinkingLevel(),
+                                accumulator.statsNode());
+                        break;
+                    } catch (RuntimeException persistError) {
+                        if (attempt == 2) {
+                            LOG.warn("event=agent_session_persist_failed userId={} sessionFile={} errorType={}",
+                                    userId, resolvedSessionFile, persistError.getClass().getSimpleName());
+                        } else {
+                            try {
+                                Thread.sleep(50L);
+                            } catch (InterruptedException ignored) {
+                                // 忽略重试退避中断
+                            }
+                        }
+                    }
+                }
+            } finally {
+                if (wasInterrupted) {
+                    Thread.currentThread().interrupt();
+                }
             }
 
+            MultiAgentOrchestrator.OrchestrationScope scope = orchestrationScopeRef.getAndSet(null);
+            if (scope != null) {
+                scope.cancelAll();
+            }
             CanvasCallBridge.CanvasSession cs = canvasSessionRef.getAndSet(null);
             if (cs != null) {
                 cs.dispose();
@@ -410,12 +461,19 @@ public class AgentExecutionService {
 
     private String buildSystemPrompt(long userId, String workspaceDir, String activeCanvasId) {
         StringBuilder sb = new StringBuilder();
-        sb.append("你是 TakeOne 智能创作助手，协助用户在动画与视频创作工作台中规划分镜、管理素材、操作画布、调用多模态生成和剪辑成片。\n");
+        sb.append("你是 TakeOne 短剧与漫剧工作台的总控导演助手，协助用户规划分镜、管理素材、编排画布、调用多模态生成和剪辑成片。\n");
         sb.append("当前项目工作区目录：").append(workspaceDir).append("\n");
         if (activeCanvasId != null && !activeCanvasId.isBlank()) {
             sb.append("当前激活画布：").append(activeCanvasId).append("\n");
         }
         sb.append("请优先复用已注册工具读取或修改工作区文件、操作画布与素材库，切勿直接修改画布 JSON 文件。\n");
+        sb.append("【多智能体协作编排能力】\n");
+        sb.append("- 简单单步任务直接自行完成；遇到复杂多阶段制作或相互独立的并行子任务，可调用 subAgent（并行委派）或 runPipeline（串行流水线）调度专职子 Agent：\n");
+        sb.append("  1. scriptwriter（剧本分镜师）：小说改编、分集大纲与分镜拆解；\n");
+        sb.append("  2. prompt_designer（视觉提示词设计师）：角色三视图、场景光影与运镜提示词优化；\n");
+        sb.append("  3. canvas_director（画布编排执行官）：画布节点创建连线、批量排布与多模态生成；\n");
+        sb.append("  4. post_editor（剪辑后期师）：ffprobe 探测、ffmpeg 剪辑拼接与成片导出。\n");
+        sb.append("- 并行委派时禁止多个子 Agent 同时写同一文件或同一画布；有先后依赖的工作请使用 runPipeline 顺序衔接。\n");
         try {
             List<SkillService.SkillSummary> skills = skillService.get(userId);
             List<SkillService.SkillSummary> enabled = skills.stream().filter(SkillService.SkillSummary::enabled).toList();

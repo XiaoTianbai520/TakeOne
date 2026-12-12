@@ -2,6 +2,8 @@ package com.toonflow.server.agent.tools;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.toonflow.server.agent.mapper.AgentMemoryMapper;
+import com.toonflow.server.agent.multi.ReportToolkit;
+import com.toonflow.server.agent.multi.SpecialistRole;
 import com.toonflow.server.common.PathSandbox;
 import com.toonflow.server.proxy.AgentRuntimeClient;
 import com.toonflow.server.service.asset.AssetService;
@@ -89,6 +91,59 @@ public class AgentToolkitAssembler {
         if (context.questionSession() != null) {
             toolkit.registerTool(new AskUserToolkit(
                     context.questionSession(), objectMapper, context.activeToolCallIdSupplier()));
+        }
+        return toolkit;
+    }
+
+    /**
+     * 为专职子 Agent 按角色白名单组装隔离 {@link Toolkit}（最小权限原则，绝不注入递归委派工具）。
+     */
+    public Toolkit assembleForRole(
+            AgentToolContext context,
+            List<CanvasToolkit.DynamicNodeToolSpec> dynamicNodeTools,
+            SpecialistRole role,
+            ReportToolkit reportToolkit
+    ) {
+        Objects.requireNonNull(context, "context 不能为空");
+        SpecialistRole effectiveRole = role == null ? SpecialistRole.GENERAL : role;
+        Toolkit toolkit = new Toolkit();
+
+        if (effectiveRole.allows("workspace")) {
+            toolkit.registerTool(new WorkspaceToolkit(context, workspaceService, pathSandbox, objectMapper));
+        }
+        if (effectiveRole.allows("asset")) {
+            toolkit.registerTool(new AssetToolkit(context, assetService, workspaceService, pathSandbox, objectMapper));
+        }
+        if (effectiveRole.allows("ffmpeg")) {
+            toolkit.registerTool(new FfmpegToolkit(context, ffmpegExecuteService, ffmpegPathGuard, pathSandbox, objectMapper));
+        }
+        if (effectiveRole.allows("skill")) {
+            toolkit.registerTool(new SkillToolkit(context, skillService, pathSandbox, objectMapper));
+        }
+        if (effectiveRole.allows("memory") && context.memoryEnabled()) {
+            toolkit.registerTool(new MemoryToolkit(context, agentMemoryMapper, objectMapper));
+        }
+        if (effectiveRole.allows("web")) {
+            toolkit.registerTool(new WebToolkit(objectMapper));
+        }
+        if (effectiveRole.allows("media")) {
+            toolkit.registerTool(new MediaGenerationToolkit(context, agentRuntimeClient, objectMapper));
+        }
+        if (effectiveRole.allows("canvas") && context.canvasSession() != null) {
+            CanvasToolkit canvasToolkit = new CanvasToolkit(context.canvasSession(), objectMapper);
+            toolkit.registerTool(canvasToolkit);
+            if (dynamicNodeTools != null) {
+                for (CanvasToolkit.DynamicNodeToolSpec spec : dynamicNodeTools) {
+                    canvasToolkit.registerDynamicNodeTool(toolkit, spec);
+                }
+            }
+        }
+        if (effectiveRole.allows("askUser") && context.questionSession() != null) {
+            toolkit.registerTool(new AskUserToolkit(
+                    context.questionSession(), objectMapper, context.activeToolCallIdSupplier()));
+        }
+        if (effectiveRole.allows("report") && reportToolkit != null) {
+            toolkit.registerTool(reportToolkit);
         }
         return toolkit;
     }

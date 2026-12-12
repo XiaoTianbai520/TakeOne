@@ -13,6 +13,7 @@ import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.Consumer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -28,6 +29,7 @@ public class AgentNdjsonEmitter implements AutoCloseable {
     private static final ScheduledThreadPoolExecutor HEARTBEAT_EXECUTOR = createHeartbeatExecutor();
 
     private final OutputStream output;
+    private final Consumer<Map<String, Object>> eventForwarder;
     private final ObjectMapper objectMapper;
     private final Runnable onDisconnect;
     private final ReentrantLock writeLock = new ReentrantLock();
@@ -52,12 +54,29 @@ public class AgentNdjsonEmitter implements AutoCloseable {
     public AgentNdjsonEmitter(OutputStream output, ObjectMapper objectMapper, Runnable onDisconnect,
             long heartbeatIntervalMs) {
         this.output = output;
+        this.eventForwarder = null;
         this.objectMapper = objectMapper;
         this.onDisconnect = onDisconnect;
         if (heartbeatIntervalMs > 0) {
             this.heartbeatTask = HEARTBEAT_EXECUTOR.scheduleAtFixedRate(
                     this::sendHeartbeat, heartbeatIntervalMs, heartbeatIntervalMs, TimeUnit.MILLISECONDS);
         }
+    }
+
+    private AgentNdjsonEmitter(Consumer<Map<String, Object>> eventForwarder, ObjectMapper objectMapper) {
+        this.output = null;
+        this.eventForwarder = eventForwarder;
+        this.objectMapper = objectMapper;
+        this.onDisconnect = null;
+    }
+
+    /** 创建子 Agent 转发视图：子流发出的所有事件自动包装为 {@code subAgentEvent} 透传到父流；父流关闭后静默丢弃。 */
+    public AgentNdjsonEmitter forSubAgent(String childFile) {
+        return new AgentNdjsonEmitter(inner -> {
+            if (!this.isClosed()) {
+                emitSubAgentEvent(childFile, inner);
+            }
+        }, objectMapper);
     }
 
     /** 初始化 HTTP NDJSON 流式响应头并立刻 flushBuffer，使前端立即进入读流状态。 */
@@ -80,6 +99,14 @@ public class AgentNdjsonEmitter implements AutoCloseable {
     public boolean emit(Map<String, Object> event) {
         if (closed.get() || event == null) {
             return false;
+        }
+        if (eventForwarder != null) {
+            try {
+                eventForwarder.accept(event);
+                return true;
+            } catch (RuntimeException ignored) {
+                return false;
+            }
         }
         byte[] payload;
         try {
@@ -241,6 +268,38 @@ public class AgentNdjsonEmitter implements AutoCloseable {
         if (contextUsage != null) {
             event.put("contextUsage", contextUsage);
         }
+        emit(event);
+    }
+
+    public void emitSubAgent(Map<String, Object> agent) {
+        if (agent == null) {
+            return;
+        }
+        Map<String, Object> event = new LinkedHashMap<>();
+        event.put("type", "subAgent");
+        event.put("agent", agent);
+        emit(event);
+    }
+
+    public void emitSubAgentEvent(String childFile, Map<String, Object> innerEvent) {
+        if (childFile == null || childFile.isBlank() || innerEvent == null) {
+            return;
+        }
+        Map<String, Object> event = new LinkedHashMap<>();
+        event.put("type", "subAgentEvent");
+        event.put("file", childFile);
+        event.put("event", innerEvent);
+        emit(event);
+    }
+
+    public void emitReport(String parentFile, String childFile, String name, String content, String id) {
+        Map<String, Object> event = new LinkedHashMap<>();
+        event.put("type", "report");
+        event.put("parentFile", parentFile);
+        event.put("file", childFile);
+        event.put("name", name == null ? "" : name);
+        event.put("content", content == null ? "" : content);
+        event.put("id", id == null ? "" : id);
         emit(event);
     }
 
