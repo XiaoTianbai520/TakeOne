@@ -1,0 +1,859 @@
+package com.toonflow.server.media.service;
+
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.toonflow.server.common.BusinessException;
+import com.toonflow.server.common.PathSandbox;
+import com.toonflow.server.common.RevisionUtils;
+import com.toonflow.server.entity.AiMediaProvider;
+import com.toonflow.server.mapper.AiMediaProviderMapper;
+import java.io.IOException;
+import java.net.InetAddress;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.time.OffsetDateTime;
+import java.util.ArrayList;
+import java.util.Base64;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.function.Consumer;
+import java.util.function.IntConsumer;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Service;
+
+/**
+ * 声明式 HTTP 媒体供应商引擎（Phase 3）。
+ * 用安全的 JSON 声明式模板取代原 Bun {@code node:vm} 任意脚本执行，内置 SSRF 校验、
+ * 模板变量渲染、同步/异步轮询执行、密钥脱敏与 PathSandbox 原子落盘。
+ */
+@Service
+public class DeclarativeMediaProviderEngine {
+
+    private static final Pattern PROVIDER_ID_PATTERN = Pattern.compile("^[a-z][a-zA-Z0-9]{0,63}$");
+    private static final Pattern RESERVED_NAMES = Pattern.compile("^(con|prn|aux|nul|com[1-9]|lpt[1-9])$", Pattern.CASE_INSENSITIVE);
+    private static final Pattern PLACEHOLDER_PATTERN = Pattern.compile("\\{\\{([a-zA-Z0-9_.]+)\\}\\}");
+    private static final Set<String> VALID_MEDIA_TYPES = Set.of("image", "video", "audio", "text");
+    private static final int MAX_MODELS = 500;
+    private static final int MAX_SOURCE_BYTES = 2 * 1024 * 1024;
+    private static final int MAX_POLL_ATTEMPTS = 120;
+
+    private final AiMediaProviderMapper providerMapper;
+    private final PathSandbox pathSandbox;
+    private final ObjectMapper objectMapper;
+    private final HttpClient httpClient;
+    private final boolean allowPrivateNetwork;
+
+    public DeclarativeMediaProviderEngine(
+            AiMediaProviderMapper providerMapper,
+            PathSandbox pathSandbox,
+            ObjectMapper objectMapper,
+            @Value("${toonflow.media.allow-private-network:false}") boolean allowPrivateNetwork) {
+        this.providerMapper = providerMapper;
+        this.pathSandbox = pathSandbox;
+        this.objectMapper = objectMapper;
+        this.allowPrivateNetwork = allowPrivateNetwork;
+        this.httpClient = HttpClient.newBuilder()
+                .connectTimeout(Duration.ofSeconds(15))
+                .followRedirects(HttpClient.Redirect.NORMAL)
+                .build();
+    }
+
+    /** 校验声明式供应商 JSON 模板并返回标准化元数据（含 SHA-256 revision）。 */
+    public ValidatedProvider validateTemplate(String source) {
+        if (source == null || source.isBlank()) {
+            throw new BusinessException(400, "供应商模板不能为空", null);
+        }
+        if (source.getBytes(StandardCharsets.UTF_8).length > MAX_SOURCE_BYTES) {
+            throw new BusinessException(413, "供应商模板超过 2MB 上限", null);
+        }
+        JsonNode root;
+        try {
+            root = objectMapper.readTree(source);
+        } catch (IOException ex) {
+            throw new BusinessException(400, "声明式媒体供应商模板必须是合法 JSON 格式", null);
+        }
+        if (root == null || !root.isObject()) {
+            throw new BusinessException(400, "供应商模板根节点必须为 JSON 对象", null);
+        }
+
+        String id = root.path("id").asText("").trim();
+        if (!PROVIDER_ID_PATTERN.matcher(id).matches() || RESERVED_NAMES.matcher(id).matches()) {
+            throw new BusinessException(400, "供应商 id 非法（须为小驼峰字母数字且不能是保留名）", null);
+        }
+        String label = root.path("label").asText("").trim();
+        if (label.isEmpty()) {
+            label = id;
+        }
+        if (label.length() > 128) {
+            throw new BusinessException(400, "供应商名称不能超过 128 字符", null);
+        }
+
+        String baseUrl = root.path("baseUrl").asText("").trim();
+        if (baseUrl.isEmpty()) {
+            throw new BusinessException(400, "供应商模板缺少 baseUrl", null);
+        }
+        validateExternalUrl(baseUrl);
+
+        JsonNode endpoints = root.get("endpoints");
+        if (endpoints == null || !endpoints.isObject() || endpoints.isEmpty()) {
+            throw new BusinessException(400, "供应商模板至少需要配置一个 endpoints（image/video/audio）", null);
+        }
+
+        ArrayNode normalizedModels = normalizeModels(root.get("models"));
+        String fileName = id + ".json";
+        String revision = RevisionUtils.sha256(source);
+        return new ValidatedProvider(id, fileName, label, baseUrl, revision, normalizedModels, root);
+    }
+
+    /** 列出当前用户所有已启用媒体供应商下的模型目录。 */
+    public List<Map<String, Object>> listModels(long userId) {
+        List<AiMediaProvider> providers = providerMapper.selectList(new LambdaQueryWrapper<AiMediaProvider>()
+                .eq(AiMediaProvider::getUserId, userId)
+                .eq(AiMediaProvider::getEnabled, true)
+                .orderByAsc(AiMediaProvider::getProviderId));
+        List<Map<String, Object>> result = new ArrayList<>();
+        for (AiMediaProvider provider : providers) {
+            JsonNode models = provider.getModels();
+            if (models == null || !models.isArray()) {
+                continue;
+            }
+            for (JsonNode model : models) {
+                if (!model.isObject()) {
+                    continue;
+                }
+                Map<String, Object> item = objectMapper.convertValue(model, LinkedHashMap.class);
+                item.put("providerId", provider.getProviderId());
+                item.put("providerLabel", provider.getLabel() == null ? provider.getProviderId() : provider.getLabel());
+                result.add(item);
+            }
+        }
+        return result;
+    }
+
+    /** 列出当前用户的全部媒体供应商（不含敏感密钥）。 */
+    public List<Map<String, Object>> listProviders(long userId) {
+        List<AiMediaProvider> providers = providerMapper.selectList(new LambdaQueryWrapper<AiMediaProvider>()
+                .eq(AiMediaProvider::getUserId, userId)
+                .orderByAsc(AiMediaProvider::getProviderId));
+        List<Map<String, Object>> list = new ArrayList<>(providers.size());
+        for (AiMediaProvider p : providers) {
+            list.add(toProviderView(p));
+        }
+        return list;
+    }
+
+    /** 估算媒体生成价格（依据模型配置中的 unitPrice / pricePerSecond 等声明字段）。 */
+    public Map<String, Object> estimatePrice(long userId, String providerId, String modelId, JsonNode params) {
+        AiMediaProvider provider = requireProvider(userId, providerId);
+        JsonNode model = findModel(provider.getModels(), modelId);
+        if (model == null) {
+            throw new BusinessException(404, "媒体模型不存在", null);
+        }
+        double unitPrice = model.path("unitPrice").asDouble(0.0);
+        double pricePerSecond = model.path("pricePerSecond").asDouble(0.0);
+        int duration = params != null ? params.path("duration").asInt(0) : 0;
+        double amount = pricePerSecond > 0 && duration > 0 ? pricePerSecond * duration : unitPrice;
+        String currency = model.path("currency").asText("CNY");
+
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("providerId", providerId);
+        result.put("modelId", modelId);
+        result.put("amount", amount);
+        result.put("currency", currency);
+        result.put("estimated", true);
+        return result;
+    }
+
+    /** 查询第三方媒体供应商余额（若模板声明了 balance 端点则请求，否则返回 unsupported）。 */
+    public Map<String, Object> queryBalance(long userId, String providerId) {
+        AiMediaProvider provider = requireProvider(userId, providerId);
+        JsonNode template = parseStoredTemplate(provider);
+        JsonNode balanceSpec = template.get("balance");
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("providerId", providerId);
+        if (balanceSpec == null || !balanceSpec.isObject() || balanceSpec.path("path").asText("").isBlank()) {
+            result.put("supported", false);
+            return result;
+        }
+        Map<String, Object> vars = buildContextVars(provider, Map.of());
+        String url = resolveUrl(template.path("baseUrl").asText(), renderString(balanceSpec.path("path").asText(), vars));
+        validateExternalUrl(url);
+
+        HttpRequest.Builder reqBuilder = HttpRequest.newBuilder(URI.create(url))
+                .timeout(Duration.ofSeconds(20))
+                .GET();
+        applyAuthAndHeaders(reqBuilder, template.get("auth"), balanceSpec.get("headers"), vars);
+
+        try {
+            HttpResponse<byte[]> resp = httpClient.send(reqBuilder.build(), HttpResponse.BodyHandlers.ofByteArray());
+            if (resp.statusCode() < 200 || resp.statusCode() >= 300) {
+                throw new BusinessException(502, "查询余额失败（HTTP " + resp.statusCode() + "）", null);
+            }
+            JsonNode body = objectMapper.readTree(resp.body());
+            JsonNode balanceNode = readJsonPath(body, balanceSpec.path("balancePath").asText("balance"));
+            result.put("supported", true);
+            result.put("balance", balanceNode == null || balanceNode.isMissingNode() ? null : balanceNode.asDouble());
+            result.put("currency", balanceSpec.path("currency").asText("CNY"));
+            return result;
+        } catch (BusinessException ex) {
+            throw ex;
+        } catch (Exception ex) {
+            throw new BusinessException(502, sanitizeSecrets("查询供应商余额失败：" + ex.getMessage(), provider.getConfig()), null);
+        }
+    }
+
+    /**
+     * 执行多模态生成（同步直出或异步提交+轮询），将产物原子写入工作区并返回相对路径列表。
+     */
+    public List<String> executeGeneration(
+            long userId,
+            Path workspaceRoot,
+            String mediaType,
+            JsonNode requestPayload,
+            IntConsumer progressCallback,
+            Consumer<String> externalTaskIdCallback,
+            Consumer<Map<String, Object>> debugTrace) {
+        String providerId = requestPayload.path("providerId").asText("").trim();
+        String modelId = requestPayload.path("modelId").asText("").trim();
+        if (providerId.isEmpty() || modelId.isEmpty()) {
+            throw new BusinessException(400, "缺少 providerId 或 modelId", null);
+        }
+        AiMediaProvider provider = requireProvider(userId, providerId);
+        if (Boolean.FALSE.equals(provider.getEnabled())) {
+            throw new BusinessException(400, "该媒体供应商未启用", null);
+        }
+        JsonNode template = parseStoredTemplate(provider);
+        JsonNode endpoint = template.path("endpoints").get(mediaType);
+        if (endpoint == null || !endpoint.isObject()) {
+            throw new BusinessException(400, "供应商 " + providerId + " 未配置 " + mediaType + " 生成端点", null);
+        }
+
+        Map<String, Object> reqMap = objectMapper.convertValue(requestPayload, LinkedHashMap.class);
+        Map<String, Object> vars = buildContextVars(provider, reqMap);
+        vars.put("model", modelId);
+        vars.put("modelId", modelId);
+        vars.put("mediaType", mediaType);
+
+        String method = endpoint.path("method").asText("POST").toUpperCase(Locale.ROOT);
+        String url = resolveUrl(template.path("baseUrl").asText(), renderString(endpoint.path("path").asText(""), vars));
+        validateExternalUrl(url);
+
+        JsonNode renderedBody = endpoint.has("body") ? renderJsonNode(endpoint.get("body"), vars) : null;
+        if (debugTrace != null) {
+            debugTrace.accept(Map.of("stage", "submit", "method", method, "url", sanitizeSecrets(url, provider.getConfig())));
+        }
+
+        if (progressCallback != null) {
+            progressCallback.accept(10);
+        }
+
+        HttpResponse<byte[]> submitResp = sendHttp(method, url, template.get("auth"), endpoint.get("headers"),
+                renderedBody, vars, provider.getConfig());
+        if (submitResp.statusCode() < 200 || submitResp.statusCode() >= 300) {
+            String errText = sanitizeSecrets(new String(submitResp.body(), StandardCharsets.UTF_8), provider.getConfig());
+            throw new BusinessException(502, "媒体生成请求失败（HTTP " + submitResp.statusCode() + "）：" + truncate(errText, 500), null);
+        }
+
+        String outputDir = requestPayload.path("outputDirectory").asText("").trim();
+        if (endpoint.path("binaryResponse").asBoolean(false)) {
+            if (progressCallback != null) {
+                progressCallback.accept(90);
+            }
+            String relPath = saveBinaryToWorkspace(workspaceRoot, outputDir, mediaType, submitResp.body(),
+                    submitResp.headers().firstValue("content-type").orElse(""));
+            if (progressCallback != null) {
+                progressCallback.accept(100);
+            }
+            return List.of(relPath);
+        }
+
+        JsonNode responseJson = parseJsonResponse(submitResp.body(), provider.getConfig());
+        JsonNode pollSpec = endpoint.get("poll");
+        JsonNode finalJson = responseJson;
+
+        if (pollSpec != null && pollSpec.isObject() && !pollSpec.path("path").asText("").isBlank()) {
+            String taskIdPath = pollSpec.path("taskIdPath").asText("id");
+            JsonNode taskIdNode = readJsonPath(responseJson, taskIdPath);
+            if (taskIdNode == null || taskIdNode.isMissingNode() || taskIdNode.asText("").isBlank()) {
+                throw new BusinessException(502, "异步媒体接口未返回任务 ID（路径：" + taskIdPath + "）", null);
+            }
+            String externalTaskId = taskIdNode.asText();
+            if (externalTaskIdCallback != null) {
+                externalTaskIdCallback.accept(externalTaskId);
+            }
+            finalJson = pollUntilComplete(template, pollSpec, externalTaskId, vars, provider.getConfig(), progressCallback, debugTrace);
+        }
+
+        List<String> savedPaths = extractAndSaveOutputs(workspaceRoot, outputDir, mediaType, endpoint, finalJson, provider.getConfig());
+        if (progressCallback != null) {
+            progressCallback.accept(100);
+        }
+        return savedPaths;
+    }
+
+    private JsonNode pollUntilComplete(
+            JsonNode template,
+            JsonNode pollSpec,
+            String externalTaskId,
+            Map<String, Object> baseVars,
+            JsonNode providerConfig,
+            IntConsumer progressCallback,
+            Consumer<Map<String, Object>> debugTrace) {
+        Map<String, Object> pollVars = new LinkedHashMap<>(baseVars);
+        pollVars.put("taskId", externalTaskId);
+        String method = pollSpec.path("method").asText("GET").toUpperCase(Locale.ROOT);
+        String pollUrl = resolveUrl(template.path("baseUrl").asText(), renderString(pollSpec.path("path").asText(), pollVars));
+        validateExternalUrl(pollUrl);
+
+        String statusPath = pollSpec.path("statusPath").asText("status");
+        Set<String> completedValues = toLowerSet(pollSpec.get("completedValues"), Set.of("succeeded", "completed", "success", "done"));
+        Set<String> failedValues = toLowerSet(pollSpec.get("failedValues"), Set.of("failed", "error", "cancelled", "canceled"));
+        long intervalMs = Math.max(500L, Math.min(30_000L, pollSpec.path("intervalMs").asLong(3000L)));
+        int maxAttempts = Math.max(1, Math.min(MAX_POLL_ATTEMPTS, pollSpec.path("maxAttempts").asInt(60)));
+
+        for (int attempt = 1; attempt <= maxAttempts; attempt++) {
+            if (Thread.currentThread().isInterrupted()) {
+                throw new BusinessException(499, "媒体生成任务已取消", null);
+            }
+            HttpResponse<byte[]> resp = sendHttp(method, pollUrl, template.get("auth"), pollSpec.get("headers"),
+                    null, pollVars, providerConfig);
+            if (resp.statusCode() < 200 || resp.statusCode() >= 300) {
+                throw new BusinessException(502, "轮询任务状态失败（HTTP " + resp.statusCode() + "）", null);
+            }
+            JsonNode body = parseJsonResponse(resp.body(), providerConfig);
+            String status = readJsonPath(body, statusPath).asText("").trim().toLowerCase(Locale.ROOT);
+            if (debugTrace != null) {
+                debugTrace.accept(Map.of("stage", "poll", "attempt", attempt, "status", status));
+            }
+            if (completedValues.contains(status)) {
+                return body;
+            }
+            if (failedValues.contains(status)) {
+                String reason = sanitizeSecrets(body.toString(), providerConfig);
+                throw new BusinessException(502, "第三方媒体任务执行失败：" + truncate(reason, 400), null);
+            }
+            if (progressCallback != null) {
+                int pct = Math.min(90, 15 + (attempt * 75) / maxAttempts);
+                progressCallback.accept(pct);
+            }
+            try {
+                Thread.sleep(intervalMs);
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+                throw new BusinessException(499, "媒体生成任务已取消", null);
+            }
+        }
+        throw new BusinessException(504, "媒体生成轮询超时", null);
+    }
+
+    private List<String> extractAndSaveOutputs(
+            Path workspaceRoot,
+            String outputDir,
+            String mediaType,
+            JsonNode endpoint,
+            JsonNode finalJson,
+            JsonNode providerConfig) {
+        List<String> files = new ArrayList<>();
+        String b64Path = endpoint.path("b64Path").asText("");
+        if (!b64Path.isBlank()) {
+            JsonNode node = readJsonPath(finalJson, b64Path);
+            for (String b64 : extractStringValues(node)) {
+                String clean = b64.contains(",") ? b64.substring(b64.indexOf(',') + 1) : b64;
+                byte[] bytes = Base64.getDecoder().decode(clean);
+                files.add(saveBinaryToWorkspace(workspaceRoot, outputDir, mediaType, bytes, ""));
+            }
+        }
+
+        String urlPath = endpoint.path("resultUrlPath").asText("data.0.url");
+        if (files.isEmpty() && !urlPath.isBlank()) {
+            JsonNode node = readJsonPath(finalJson, urlPath);
+            for (String mediaUrl : extractStringValues(node)) {
+                validateExternalUrl(mediaUrl);
+                try {
+                    HttpRequest dlReq = HttpRequest.newBuilder(URI.create(mediaUrl))
+                            .timeout(Duration.ofMinutes(2))
+                            .GET().build();
+                    HttpResponse<byte[]> dlResp = httpClient.send(dlReq, HttpResponse.BodyHandlers.ofByteArray());
+                    if (dlResp.statusCode() < 200 || dlResp.statusCode() >= 300) {
+                        throw new BusinessException(502, "下载生成产物失败（HTTP " + dlResp.statusCode() + "）", null);
+                    }
+                    String ct = dlResp.headers().firstValue("content-type").orElse("");
+                    files.add(saveBinaryToWorkspace(workspaceRoot, outputDir, mediaType, dlResp.body(), ct));
+                } catch (BusinessException ex) {
+                    throw ex;
+                } catch (Exception ex) {
+                    throw new BusinessException(502, sanitizeSecrets("下载生成产物失败：" + ex.getMessage(), providerConfig), null);
+                }
+            }
+        }
+
+        if (files.isEmpty()) {
+            throw new BusinessException(502, "未能从响应中提取媒体产物（请检查 resultUrlPath / b64Path 配置）", null);
+        }
+        return files;
+    }
+
+    private String saveBinaryToWorkspace(Path workspaceRoot, String outputDir, String mediaType, byte[] bytes, String contentType) {
+        String ext = inferExtension(mediaType, contentType);
+        String fileName = mediaType + "-" + UUID.randomUUID().toString().substring(0, 8) + ext;
+        String cleanDir = outputDir == null ? "" : outputDir.replace('\\', '/').replaceAll("^/+|/+$", "");
+        String relPath = cleanDir.isEmpty() ? ("assets/" + fileName) : (cleanDir + "/" + fileName);
+        try {
+            Path resolved = pathSandbox.resolve(workspaceRoot, relPath);
+            Path parent = resolved.getParent();
+            if (parent != null && !Files.exists(parent)) {
+                Files.createDirectories(parent);
+            }
+            pathSandbox.writeAtomic(workspaceRoot, relPath, bytes);
+            return relPath;
+        } catch (IOException ex) {
+            throw new BusinessException(500, "保存生成媒体文件失败", null);
+        }
+    }
+
+    /** SSRF 防护：仅允许 http/https，并默认阻止回环、链路本地（云元数据）与私有网段。 */
+    public void validateExternalUrl(String rawUrl) {
+        URI uri;
+        try {
+            uri = URI.create(rawUrl);
+        } catch (IllegalArgumentException ex) {
+            throw new BusinessException(400, "URL 格式非法：" + rawUrl, null);
+        }
+        String scheme = uri.getScheme() == null ? "" : uri.getScheme().toLowerCase(Locale.ROOT);
+        if (!"http".equals(scheme) && !"https".equals(scheme)) {
+            throw new BusinessException(400, "仅允许 http/https 协议 URL", null);
+        }
+        String host = uri.getHost();
+        if (host == null || host.isBlank()) {
+            throw new BusinessException(400, "URL 缺少主机名", null);
+        }
+        if (allowPrivateNetwork) {
+            return;
+        }
+        String lowerHost = host.toLowerCase(Locale.ROOT);
+        if ("localhost".equals(lowerHost) || lowerHost.endsWith(".local") || "169.254.169.254".equals(lowerHost)) {
+            throw new BusinessException(403, "禁止访问内网或元数据地址", null);
+        }
+        try {
+            for (InetAddress addr : InetAddress.getAllByName(host)) {
+                if (addr.isLoopbackAddress() || addr.isLinkLocalAddress()
+                        || addr.isSiteLocalAddress() || addr.isAnyLocalAddress()) {
+                    throw new BusinessException(403, "禁止访问内网或保留 IP 地址", null);
+                }
+            }
+        } catch (BusinessException ex) {
+            throw ex;
+        } catch (Exception ignored) {
+            // 离线校验/单测环境下 DNS 不可达时放行域名语法校验，真实发包时再解析
+        }
+    }
+
+    /** 简单 JSON 路径读取（支持 dot.notation 与数组下标，如 data.0.url）。 */
+    public static JsonNode readJsonPath(JsonNode root, String path) {
+        if (root == null || path == null || path.isBlank()) {
+            return root;
+        }
+        JsonNode current = root;
+        for (String segment : path.split("\\.")) {
+            if (current == null || current.isMissingNode() || current.isNull()) {
+                return current;
+            }
+            if (current.isArray()) {
+                try {
+                    int idx = Integer.parseInt(segment);
+                    current = current.path(idx);
+                } catch (NumberFormatException ex) {
+                    return current.path(segment);
+                }
+            } else {
+                current = current.path(segment);
+            }
+        }
+        return current;
+    }
+
+    /** 渲染模板字符串中的 {{key}} 占位符。 */
+    public static String renderString(String template, Map<String, Object> vars) {
+        if (template == null || !template.contains("{{")) {
+            return template == null ? "" : template;
+        }
+        Matcher matcher = PLACEHOLDER_PATTERN.matcher(template);
+        StringBuffer sb = new StringBuffer();
+        while (matcher.find()) {
+            Object val = resolveVar(vars, matcher.group(1));
+            matcher.appendReplacement(sb, Matcher.quoteReplacement(val == null ? "" : String.valueOf(val)));
+        }
+        matcher.appendTail(sb);
+        return sb.toString();
+    }
+
+    /** 递归渲染 JSON 模板节点中的占位符（纯值占位符保留原始数字/布尔/对象类型）。 */
+    public JsonNode renderJsonNode(JsonNode node, Map<String, Object> vars) {
+        if (node == null || node.isNull()) {
+            return node;
+        }
+        if (node.isTextual()) {
+            String text = node.textValue();
+            Matcher full = PLACEHOLDER_PATTERN.matcher(text);
+            if (full.matches()) {
+                Object val = resolveVar(vars, full.group(1));
+                return objectMapper.valueToTree(val);
+            }
+            return objectMapper.getNodeFactory().textNode(renderString(text, vars));
+        }
+        if (node.isObject()) {
+            ObjectNode out = objectMapper.createObjectNode();
+            Iterator<Map.Entry<String, JsonNode>> fields = node.fields();
+            while (fields.hasNext()) {
+                Map.Entry<String, JsonNode> entry = fields.next();
+                JsonNode rendered = renderJsonNode(entry.getValue(), vars);
+                if (rendered != null && !rendered.isNull()) {
+                    out.set(entry.getKey(), rendered);
+                }
+            }
+            return out;
+        }
+        if (node.isArray()) {
+            ArrayNode out = objectMapper.createArrayNode();
+            for (JsonNode item : node) {
+                out.add(renderJsonNode(item, vars));
+            }
+            return out;
+        }
+        return node;
+    }
+
+    /** 脱敏错误信息中的 API Key、Bearer Token 与 query 敏感参数。 */
+    public static String sanitizeSecrets(String text, JsonNode config) {
+        if (text == null || text.isEmpty()) {
+            return "";
+        }
+        String sanitized = text;
+        if (config != null && config.isObject()) {
+            Iterator<Map.Entry<String, JsonNode>> it = config.fields();
+            while (it.hasNext()) {
+                Map.Entry<String, JsonNode> entry = it.next();
+                if (entry.getKey().toLowerCase(Locale.ROOT).matches(".*(key|secret|token|password|auth|cookie).*")
+                        && entry.getValue().isTextual()) {
+                    String secret = entry.getValue().textValue().trim();
+                    if (secret.length() >= 4) {
+                        sanitized = sanitized.replace(secret, "••••••");
+                    }
+                }
+            }
+        }
+        sanitized = sanitized.replaceAll("(?i)(Bearer\\s+)[^\\s\"'<>]+", "$1••••••");
+        return sanitized;
+    }
+
+    public Map<String, Object> toProviderView(AiMediaProvider p) {
+        Map<String, Object> view = new LinkedHashMap<>();
+        view.put("id", p.getProviderId());
+        view.put("fileName", p.getFileName());
+        view.put("label", p.getLabel() == null ? p.getProviderId() : p.getLabel());
+        view.put("revision", p.getRevision());
+        view.put("models", p.getModels() == null ? objectMapper.createArrayNode() : p.getModels());
+        view.put("enabled", !Boolean.FALSE.equals(p.getEnabled()));
+        view.put("updatedAt", p.getUpdatedAt() == null ? OffsetDateTime.now().toString() : p.getUpdatedAt().toString());
+
+        JsonNode template = tryParseTemplate(p.getSourceCode());
+        if (template == null) {
+            view.put("rules", List.of());
+            view.put("supportsPrice", false);
+            view.put("supportsBalance", false);
+            view.put("loadError", "非声明式 JSON 模板，请重新导入或迁移");
+        } else {
+            view.put("rules", extractRules(template));
+            view.put("supportsPrice", true);
+            JsonNode balanceSpec = template.get("balance");
+            boolean supportsBalance = balanceSpec != null && balanceSpec.isObject()
+                    && !balanceSpec.path("path").asText("").isBlank();
+            view.put("supportsBalance", supportsBalance);
+            view.put("loadError", null);
+        }
+        return view;
+    }
+
+    private JsonNode tryParseTemplate(String sourceCode) {
+        if (sourceCode == null || sourceCode.isBlank()) {
+            return null;
+        }
+        try {
+            JsonNode node = objectMapper.readTree(sourceCode);
+            return node != null && node.isObject() ? node : null;
+        } catch (IOException ignored) {
+            return null;
+        }
+    }
+
+    private List<Map<String, Object>> extractRules(JsonNode template) {
+        JsonNode rulesNode = template.get("rules");
+        if (rulesNode != null && rulesNode.isArray()) {
+            List<Map<String, Object>> list = new ArrayList<>();
+            for (JsonNode item : rulesNode) {
+                if (item.isObject()) {
+                    list.add(objectMapper.convertValue(item, LinkedHashMap.class));
+                }
+            }
+            return list;
+        }
+        String keyField = template.path("auth").path("apiKeyField").asText("apiKey");
+        Map<String, Object> defaultRule = new LinkedHashMap<>();
+        defaultRule.put("field", keyField);
+        defaultRule.put("label", "API Key");
+        defaultRule.put("type", "password");
+        defaultRule.put("required", true);
+        return List.of(defaultRule);
+    }
+
+    private HttpResponse<byte[]> sendHttp(
+            String method,
+            String url,
+            JsonNode authSpec,
+            JsonNode headersSpec,
+            JsonNode body,
+            Map<String, Object> vars,
+            JsonNode providerConfig) {
+        HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(url))
+                .timeout(Duration.ofMinutes(3));
+        applyAuthAndHeaders(builder, authSpec, headersSpec, vars);
+        try {
+            if ("GET".equals(method) || "DELETE".equals(method)) {
+                builder.method(method, HttpRequest.BodyPublishers.noBody());
+            } else {
+                String jsonStr = body == null ? "{}" : objectMapper.writeValueAsString(body);
+                builder.header("Content-Type", "application/json; charset=utf-8");
+                builder.method(method, HttpRequest.BodyPublishers.ofString(jsonStr, StandardCharsets.UTF_8));
+            }
+            return httpClient.send(builder.build(), HttpResponse.BodyHandlers.ofByteArray());
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            throw new BusinessException(499, "请求已取消", null);
+        } catch (IOException ex) {
+            throw new BusinessException(502, sanitizeSecrets("调用媒体供应商网络异常：" + ex.getMessage(), providerConfig), null);
+        }
+    }
+
+    private void applyAuthAndHeaders(
+            HttpRequest.Builder builder,
+            JsonNode authSpec,
+            JsonNode headersSpec,
+            Map<String, Object> vars) {
+        if (authSpec != null && authSpec.isObject()) {
+            String type = authSpec.path("type").asText("bearer").toLowerCase(Locale.ROOT);
+            String keyField = authSpec.path("apiKeyField").asText("apiKey");
+            Object keyObj = resolveVar(vars, "config." + keyField);
+            if (keyObj == null) {
+                keyObj = resolveVar(vars, keyField);
+            }
+            String apiKey = keyObj == null ? "" : String.valueOf(keyObj).trim();
+            if (!apiKey.isEmpty()) {
+                if ("bearer".equals(type)) {
+                    builder.header("Authorization", "Bearer " + apiKey);
+                } else if ("header".equals(type)) {
+                    String headerName = authSpec.path("headerName").asText("X-API-Key");
+                    builder.header(headerName, apiKey);
+                }
+            }
+        }
+        if (headersSpec != null && headersSpec.isObject()) {
+            Iterator<Map.Entry<String, JsonNode>> it = headersSpec.fields();
+            while (it.hasNext()) {
+                Map.Entry<String, JsonNode> entry = it.next();
+                if (entry.getValue().isTextual()) {
+                    builder.header(entry.getKey(), renderString(entry.getValue().textValue(), vars));
+                }
+            }
+        }
+    }
+
+    private AiMediaProvider requireProvider(long userId, String providerId) {
+        AiMediaProvider provider = providerMapper.selectOne(new LambdaQueryWrapper<AiMediaProvider>()
+                .eq(AiMediaProvider::getUserId, userId)
+                .eq(AiMediaProvider::getProviderId, providerId)
+                .last("LIMIT 1"));
+        if (provider == null) {
+            throw new BusinessException(404, "媒体供应商不存在：" + providerId, null);
+        }
+        return provider;
+    }
+
+    private JsonNode parseStoredTemplate(AiMediaProvider provider) {
+        try {
+            JsonNode node = objectMapper.readTree(provider.getSourceCode());
+            if (node == null || !node.isObject()) {
+                throw new BusinessException(400, "该媒体供应商尚未迁移为声明式 JSON 模板", null);
+            }
+            return node;
+        } catch (IOException ex) {
+            throw new BusinessException(400, "该媒体供应商为旧版 TS 脚本，请更新为声明式 JSON 模板或切回 legacy 引擎", null);
+        }
+    }
+
+    private JsonNode parseJsonResponse(byte[] body, JsonNode config) {
+        try {
+            return objectMapper.readTree(body);
+        } catch (IOException ex) {
+            throw new BusinessException(502, sanitizeSecrets("媒体供应商返回非 JSON 响应", config), null);
+        }
+    }
+
+    private ArrayNode normalizeModels(JsonNode rawModels) {
+        ArrayNode array = objectMapper.createArrayNode();
+        if (rawModels == null || rawModels.isNull()) {
+            return array;
+        }
+        if (!rawModels.isArray()) {
+            throw new BusinessException(400, "models 必须为数组", null);
+        }
+        if (rawModels.size() > MAX_MODELS) {
+            throw new BusinessException(400, "单供应商最多声明 " + MAX_MODELS + " 个模型", null);
+        }
+        Set<String> seen = new java.util.HashSet<>();
+        for (JsonNode item : rawModels) {
+            if (!item.isObject()) {
+                throw new BusinessException(400, "models 元素必须为对象", null);
+            }
+            String id = item.path("id").asText("").trim();
+            String label = item.path("label").asText("").trim();
+            String type = item.path("type").asText("").trim();
+            if (id.isEmpty() || label.isEmpty() || !VALID_MEDIA_TYPES.contains(type)) {
+                throw new BusinessException(400, "模型定义缺少合法的 id / label / type", null);
+            }
+            if (!seen.add(id)) {
+                throw new BusinessException(400, "模型 ID 重复：" + id, null);
+            }
+            array.add(item);
+        }
+        return array;
+    }
+
+    private static JsonNode findModel(JsonNode models, String modelId) {
+        if (models == null || !models.isArray() || modelId == null) {
+            return null;
+        }
+        for (JsonNode m : models) {
+            if (modelId.equals(m.path("id").asText(""))) {
+                return m;
+            }
+        }
+        return null;
+    }
+
+    private Map<String, Object> buildContextVars(AiMediaProvider provider, Map<String, Object> reqMap) {
+        Map<String, Object> vars = new LinkedHashMap<>(reqMap);
+        Map<String, Object> cfg = provider.getConfig() != null && provider.getConfig().isObject()
+                ? objectMapper.convertValue(provider.getConfig(), LinkedHashMap.class)
+                : Map.of();
+        vars.put("config", cfg);
+        for (Map.Entry<String, Object> e : cfg.entrySet()) {
+            vars.putIfAbsent(e.getKey(), e.getValue());
+        }
+        return vars;
+    }
+
+    private static Object resolveVar(Map<String, Object> vars, String key) {
+        if (vars == null || key == null) {
+            return null;
+        }
+        if (vars.containsKey(key)) {
+            return vars.get(key);
+        }
+        Object current = vars;
+        for (String part : key.split("\\.")) {
+            if (current instanceof Map<?, ?> map) {
+                current = map.get(part);
+            } else {
+                return null;
+            }
+        }
+        return current;
+    }
+
+    private static String resolveUrl(String baseUrl, String path) {
+        if (path != null && (path.startsWith("http://") || path.startsWith("https://"))) {
+            return path;
+        }
+        String cleanBase = baseUrl == null ? "" : baseUrl.replaceAll("/+$", "");
+        String cleanPath = path == null ? "" : (path.startsWith("/") ? path : "/" + path);
+        return cleanBase + cleanPath;
+    }
+
+    private static List<String> extractStringValues(JsonNode node) {
+        List<String> list = new ArrayList<>();
+        if (node == null || node.isMissingNode() || node.isNull()) {
+            return list;
+        }
+        if (node.isTextual() && !node.textValue().isBlank()) {
+            list.add(node.textValue().trim());
+        } else if (node.isArray()) {
+            for (JsonNode item : node) {
+                if (item.isTextual() && !item.textValue().isBlank()) {
+                    list.add(item.textValue().trim());
+                } else if (item.isObject() && item.path("url").isTextual()) {
+                    list.add(item.path("url").textValue().trim());
+                }
+            }
+        }
+        return list;
+    }
+
+    private static Set<String> toLowerSet(JsonNode node, Set<String> fallback) {
+        if (node == null || !node.isArray() || node.isEmpty()) {
+            return fallback;
+        }
+        Set<String> set = new java.util.HashSet<>();
+        for (JsonNode item : node) {
+            if (item.isTextual()) {
+                set.add(item.textValue().trim().toLowerCase(Locale.ROOT));
+            }
+        }
+        return set.isEmpty() ? fallback : set;
+    }
+
+    private static String inferExtension(String mediaType, String contentType) {
+        String ct = contentType == null ? "" : contentType.toLowerCase(Locale.ROOT);
+        if (ct.contains("jpeg") || ct.contains("jpg")) return ".jpg";
+        if (ct.contains("webp")) return ".webp";
+        if (ct.contains("png")) return ".png";
+        if (ct.contains("mp4")) return ".mp4";
+        if (ct.contains("webm")) return ".webm";
+        if (ct.contains("mpeg") || ct.contains("mp3")) return ".mp3";
+        if (ct.contains("wav")) return ".wav";
+        return switch (mediaType) {
+            case "video" -> ".mp4";
+            case "audio" -> ".mp3";
+            default -> ".png";
+        };
+    }
+
+    private static String truncate(String text, int maxLen) {
+        return text == null || text.length() <= maxLen ? (text == null ? "" : text) : text.substring(0, maxLen);
+    }
+
+    public record ValidatedProvider(
+            String id,
+            String fileName,
+            String label,
+            String baseUrl,
+            String revision,
+            ArrayNode models,
+            JsonNode template) {
+    }
+}

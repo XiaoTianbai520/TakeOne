@@ -25,6 +25,7 @@ import org.springframework.web.bind.annotation.RestController;
  * 生成与计价一律使用当前登录用户自己的供应商与 API Key；携带 directory 时先校验项目成员身份。
  */
 @RestController
+@org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(name = "toonflow.media.engine", havingValue = "legacy")
 public class MediaProxyController {
     private static final int MAX_BODY_BYTES = 16 * 1024 * 1024;
     private static final Set<String> MEDIA_TYPES = Set.of("image", "video", "audio");

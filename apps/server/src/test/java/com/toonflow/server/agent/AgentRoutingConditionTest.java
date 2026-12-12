@@ -15,6 +15,9 @@ import com.toonflow.server.agent.runtime.MentionSourceService;
 import com.toonflow.server.common.PathSandbox;
 import com.toonflow.server.controller.proxy.AgentProxyController;
 import com.toonflow.server.controller.proxy.MediaProxyController;
+import com.toonflow.server.media.controller.MediaGenerationController;
+import com.toonflow.server.media.service.DeclarativeMediaProviderEngine;
+import com.toonflow.server.media.service.MediaTaskService;
 import com.toonflow.server.proxy.AgentRuntimeClient;
 import com.toonflow.server.proxy.ProxyRequests;
 import com.toonflow.server.proxy.UserStreamRegistry;
@@ -105,6 +108,16 @@ class AgentRoutingConditionTest {
         ObjectMapper objectMapper() {
             return new ObjectMapper();
         }
+
+        @Bean
+        DeclarativeMediaProviderEngine declarativeMediaProviderEngine() {
+            return mock(DeclarativeMediaProviderEngine.class);
+        }
+
+        @Bean
+        MediaTaskService mediaTaskService() {
+            return mock(MediaTaskService.class);
+        }
     }
 
     private ApplicationContextRunner baseRunner() {
@@ -113,42 +126,46 @@ class AgentRoutingConditionTest {
                         StubDependenciesConfig.class,
                         AgentController.class,
                         AiGenerateController.class,
+                        MediaGenerationController.class,
                         AgentProxyController.class,
                         MediaProxyController.class,
                         MediaProxyController.LegacyAiGenerateProxyController.class);
     }
 
     @Test
-    void defaultsToAgentScopeEngineAndKeepsMediaProxy() {
+    void defaultsToAgentScopeAndJavaMediaEngines() {
         baseRunner().run(context -> {
             assertThat(context).hasSingleBean(AgentController.class);
             assertThat(context).hasSingleBean(AiGenerateController.class);
+            assertThat(context).hasSingleBean(MediaGenerationController.class);
             assertThat(context).doesNotHaveBean(AgentProxyController.class);
             assertThat(context).doesNotHaveBean(MediaProxyController.LegacyAiGenerateProxyController.class);
-            assertThat(context).hasSingleBean(MediaProxyController.class);
+            assertThat(context).doesNotHaveBean(MediaProxyController.class);
         });
     }
 
     @Test
     void explicitAgentScopePropertyEnablesJavaControllers() {
         baseRunner()
-                .withPropertyValues("toonflow.agent.engine=agentscope")
+                .withPropertyValues("toonflow.agent.engine=agentscope", "toonflow.media.engine=java")
                 .run(context -> {
                     assertThat(context).hasSingleBean(AgentController.class);
                     assertThat(context).hasSingleBean(AiGenerateController.class);
+                    assertThat(context).hasSingleBean(MediaGenerationController.class);
                     assertThat(context).doesNotHaveBean(AgentProxyController.class);
                     assertThat(context).doesNotHaveBean(MediaProxyController.LegacyAiGenerateProxyController.class);
-                    assertThat(context).hasSingleBean(MediaProxyController.class);
+                    assertThat(context).doesNotHaveBean(MediaProxyController.class);
                 });
     }
 
     @Test
-    void legacyPropertySwitchesBackToBunProxyControllersAndKeepsMediaProxy() {
+    void legacyPropertiesSwitchBackToBunProxyControllers() {
         baseRunner()
-                .withPropertyValues("toonflow.agent.engine=legacy")
+                .withPropertyValues("toonflow.agent.engine=legacy", "toonflow.media.engine=legacy")
                 .run(context -> {
                     assertThat(context).doesNotHaveBean(AgentController.class);
                     assertThat(context).doesNotHaveBean(AiGenerateController.class);
+                    assertThat(context).doesNotHaveBean(MediaGenerationController.class);
                     assertThat(context).hasSingleBean(AgentProxyController.class);
                     assertThat(context).hasSingleBean(MediaProxyController.LegacyAiGenerateProxyController.class);
                     assertThat(context).hasSingleBean(MediaProxyController.class);

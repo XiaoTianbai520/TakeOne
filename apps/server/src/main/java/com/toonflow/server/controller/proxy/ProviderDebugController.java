@@ -17,6 +17,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 /** 管理员媒体供应商在线调试台，解析与试运行均绑定当前管理员。 */
 @RestController
+@org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(name = "toonflow.media.engine", havingValue = "legacy")
 public class ProviderDebugController {
     private static final int MAX_BODY_BYTES = 16 * 1024 * 1024;
     private final AgentRuntimeClient runtime;

@@ -5,6 +5,8 @@ import com.toonflow.server.agent.mapper.AgentMemoryMapper;
 import com.toonflow.server.agent.multi.ReportToolkit;
 import com.toonflow.server.agent.multi.SpecialistRole;
 import com.toonflow.server.common.PathSandbox;
+import com.toonflow.server.media.service.DeclarativeMediaProviderEngine;
+import com.toonflow.server.media.service.MediaTaskService;
 import com.toonflow.server.proxy.AgentRuntimeClient;
 import com.toonflow.server.service.asset.AssetService;
 import com.toonflow.server.service.ffmpeg.FfmpegExecuteService;
@@ -12,6 +14,7 @@ import com.toonflow.server.service.ffmpeg.FfmpegPathGuard;
 import com.toonflow.server.service.skill.SkillService;
 import com.toonflow.server.service.workspace.WorkspaceService;
 import io.agentscope.core.tool.Toolkit;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 import java.util.List;
@@ -29,7 +32,10 @@ public class AgentToolkitAssembler {
     private final FfmpegPathGuard ffmpegPathGuard;
     private final SkillService skillService;
     private final AgentMemoryMapper agentMemoryMapper;
+    private final DeclarativeMediaProviderEngine mediaEngine;
+    private final MediaTaskService mediaTaskService;
     private final AgentRuntimeClient agentRuntimeClient;
+    private final boolean useJavaMediaEngine;
     private final PathSandbox pathSandbox;
     private final ObjectMapper objectMapper;
 
@@ -40,9 +46,12 @@ public class AgentToolkitAssembler {
             FfmpegPathGuard ffmpegPathGuard,
             SkillService skillService,
             AgentMemoryMapper agentMemoryMapper,
+            DeclarativeMediaProviderEngine mediaEngine,
+            MediaTaskService mediaTaskService,
             AgentRuntimeClient agentRuntimeClient,
             PathSandbox pathSandbox,
-            ObjectMapper objectMapper
+            ObjectMapper objectMapper,
+            @Value("${toonflow.media.engine:java}") String mediaEngineMode
     ) {
         this.workspaceService = workspaceService;
         this.assetService = assetService;
@@ -50,7 +59,10 @@ public class AgentToolkitAssembler {
         this.ffmpegPathGuard = ffmpegPathGuard;
         this.skillService = skillService;
         this.agentMemoryMapper = agentMemoryMapper;
+        this.mediaEngine = mediaEngine;
+        this.mediaTaskService = mediaTaskService;
         this.agentRuntimeClient = agentRuntimeClient;
+        this.useJavaMediaEngine = !"legacy".equalsIgnoreCase(mediaEngineMode);
         this.pathSandbox = pathSandbox;
         this.objectMapper = objectMapper;
     }
@@ -77,7 +89,8 @@ public class AgentToolkitAssembler {
             toolkit.registerTool(new MemoryToolkit(context, agentMemoryMapper, objectMapper));
         }
         toolkit.registerTool(new WebToolkit(objectMapper));
-        toolkit.registerTool(new MediaGenerationToolkit(context, agentRuntimeClient, objectMapper));
+        toolkit.registerTool(new MediaGenerationToolkit(
+                context, mediaEngine, mediaTaskService, agentRuntimeClient, useJavaMediaEngine, objectMapper));
 
         if (context.canvasSession() != null) {
             CanvasToolkit canvasToolkit = new CanvasToolkit(context.canvasSession(), objectMapper);
@@ -127,7 +140,8 @@ public class AgentToolkitAssembler {
             toolkit.registerTool(new WebToolkit(objectMapper));
         }
         if (effectiveRole.allows("media")) {
-            toolkit.registerTool(new MediaGenerationToolkit(context, agentRuntimeClient, objectMapper));
+            toolkit.registerTool(new MediaGenerationToolkit(
+                context, mediaEngine, mediaTaskService, agentRuntimeClient, useJavaMediaEngine, objectMapper));
         }
         if (effectiveRole.allows("canvas") && context.canvasSession() != null) {
             CanvasToolkit canvasToolkit = new CanvasToolkit(context.canvasSession(), objectMapper);

@@ -89,12 +89,6 @@ import { mediaProviders } from "@toonflow/providers";
 import { modelIcon } from "@toonflow/model-icons";
 import messageMarkdown from "@/components/messageMarkdown.vue";
 import { invalidateNodeModels } from "@/nodes/nodeCore/nodeAi";
-import apiMartSource from "@toonflow/providers/media/apiMart?raw";
-import metasoSource from "@toonflow/providers/media/metaso?raw";
-import compshareSource from "@toonflow/providers/media/compshare?raw";
-import qwenImage21LocalSource from "@toonflow/providers/media/qwenImage21Local?raw";
-import h3Local3060Source from "@toonflow/providers/media/h3Local3060?raw";
-import breezeTtsLocalSource from "@toonflow/providers/media/breezeTtsLocal?raw";
 import type { MediaProvider } from "./types";
 import { saveSettings, type MediaProviderSettings } from "@/stores/settings";
 
@@ -104,7 +98,6 @@ const emit = defineEmits<{ added: [provider: MediaProvider] }>();
 const comfyProviderIds = new Set<string>(["qwenImage21Local", "h3Local3060", "breezeTtsLocal"]);
 const builtinProviders = mediaProviders.filter(provider =>
   import.meta.env.VITE_TAKEONE_COMFYUI_PRESETS === "true" || !comfyProviderIds.has(provider.id));
-const providerSources: Record<string, string> = { apiMart: apiMartSource, metaso: metasoSource, compshare: compshareSource, qwenImage21Local: qwenImage21LocalSource, h3Local3060: h3Local3060Source, breezeTtsLocal: breezeTtsLocalSource };
 const selectedProvider = ref<string>(builtinProviders[0]?.id ?? "");
 const activeProvider = computed(() => builtinProviders.find(provider => provider.id === selectedProvider.value));
 const models = computed<MediaProvider["models"]>(() => activeProvider.value?.models ?? []);
@@ -127,7 +120,32 @@ const formApi = shallowRef<Api>();
 const addedProvider = shallowRef<MediaProvider>();
 const formOptions = computed<Options>(() => ({ form: { labelPosition: "top", disabled: saving.value }, submitBtn: false, resetBtn: false }));
 const providerRules = computed(() => formCreate.copyRules([...(activeProvider.value?.rules ?? [])]));
-const source = computed(() => mode === "builtin" ? providerSources[selectedProvider.value] ?? "" : activeTab.value === "file" ? fileSource.value : code.value);
+const builtinBaseUrls: Record<string, string> = {
+  apiMart: "https://api.apimart.ai/v1",
+  metaso: "https://api.metaso.cn/v1",
+  compshare: "https://api.compshare.cn/v1",
+  qwenImage21Local: "http://127.0.0.1:8188",
+  h3Local3060: "http://127.0.0.1:8188",
+  breezeTtsLocal: "http://127.0.0.1:8188",
+};
+function buildDeclarativeBuiltinSource(provider: (typeof mediaProviders)[number] | undefined) {
+  if (!provider) return "";
+  const baseUrl = builtinBaseUrls[provider.id] ?? "https://api.example.com/v1";
+  return JSON.stringify({
+    id: provider.id,
+    label: provider.label,
+    baseUrl,
+    auth: { type: "bearer", apiKeyField: "apiKey" },
+    rules: provider.rules ?? [],
+    endpoints: {
+      image: { method: "POST", path: "/images/generations", body: { model: "{{model}}", prompt: "{{prompt}}" }, resultUrlPath: "data.0.url" },
+      video: { method: "POST", path: "/videos/generations", body: { model: "{{model}}", prompt: "{{prompt}}" }, resultUrlPath: "data.0.url" },
+      audio: { method: "POST", path: "/audio/speech", body: { model: "{{model}}", input: "{{prompt}}" }, binaryResponse: true },
+    },
+    models: provider.models ?? [],
+  }, null, 2);
+}
+const source = computed(() => mode === "builtin" ? buildDeclarativeBuiltinSource(activeProvider.value) : activeTab.value === "file" ? fileSource.value : code.value);
 
 watch([activeTab, selectedProvider], () => {
   formError.value = "";

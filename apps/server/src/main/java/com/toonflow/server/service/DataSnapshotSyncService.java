@@ -68,6 +68,7 @@ public class DataSnapshotSyncService implements ApplicationRunner {
     private final Path configuredRoot;
     private final int maxAttempts;
     private final long initialBackoffMs;
+    private final boolean enabled;
     // ACT: MVP 规模小，对账串行执行；用户量显著增长后再按 userId 分片。
     private final ReentrantLock syncLock = new ReentrantLock(true);
     /** 待对账用户（-1 表示全量巡检），按 userId 去重。 */
@@ -94,10 +95,12 @@ public class DataSnapshotSyncService implements ApplicationRunner {
             PathSandbox sandbox, PlatformTransactionManager transactionManager,
             @Value("${toonflow.data-dir}") String dataDirectory,
             @Value("${toonflow.snapshot.max-attempts}") int maxAttempts,
-            @Value("${toonflow.snapshot.initial-backoff-ms}") long initialBackoffMs) {
+            @Value("${toonflow.snapshot.initial-backoff-ms}") long initialBackoffMs,
+            @Value("${toonflow.snapshot.enabled:false}") boolean enabled) {
         if (maxAttempts < 1 || maxAttempts > 10 || initialBackoffMs < 1 || initialBackoffMs > 5000) {
             throw new IllegalArgumentException("快照重试次数须为 1~10，初始退避须为 1~5000ms");
         }
+        this.enabled = enabled;
         this.userMapper = userMapper;
         this.settingMapper = settingMapper;
         this.personalizationMapper = personalizationMapper;
@@ -129,6 +132,9 @@ public class DataSnapshotSyncService implements ApplicationRunner {
      */
     public UserSync synchronousAfterCommit(long userId) {
         UserSync sync = new UserSync(userId);
+        if (!enabled) {
+            return sync;
+        }
         if (TransactionSynchronizationManager.isActualTransactionActive()) {
             TransactionSynchronizationManager.registerSynchronization(sync);
         } else {
@@ -144,6 +150,9 @@ public class DataSnapshotSyncService implements ApplicationRunner {
 
     /** 事务提交后的磁盘迁移等场景使用：只登记意图，下次对账统一处理。 */
     public void requestUserSync(long userId) {
+        if (!enabled) {
+            return;
+        }
         requested.incrementAndGet();
         pendingUsers.add(userId);
         recoverPending();
@@ -282,6 +291,11 @@ public class DataSnapshotSyncService implements ApplicationRunner {
 
     @Override
     public void run(ApplicationArguments args) {
+        if (!enabled) {
+            started = true;
+            LOG.info("event=snapshot_sync_disabled reason=java_native_engine");
+            return;
+        }
         requested.incrementAndGet();
         pendingUsers.add(-1L);
         try {
@@ -295,7 +309,7 @@ public class DataSnapshotSyncService implements ApplicationRunner {
     @Scheduled(initialDelayString = "${toonflow.snapshot.reconciliation-delay-ms}",
             fixedDelayString = "${toonflow.snapshot.reconciliation-delay-ms}")
     public void reconcilePeriodically() {
-        if (started) {
+        if (enabled && started) {
             requested.incrementAndGet();
             pendingUsers.add(-1L);
             recoverPending();
@@ -305,7 +319,7 @@ public class DataSnapshotSyncService implements ApplicationRunner {
     @Scheduled(initialDelayString = "${toonflow.snapshot.recovery-delay-ms}",
             fixedDelayString = "${toonflow.snapshot.recovery-delay-ms}")
     public void recoverContinuously() {
-        if (started && (!pendingUsers.isEmpty() || requested.get() > completed.get())) {
+        if (enabled && started && (!pendingUsers.isEmpty() || requested.get() > completed.get())) {
             recoverPending();
         }
     }

@@ -24,6 +24,7 @@ import org.springframework.web.bind.annotation.RestController;
  * 权威数据按 (user_id, provider_id) 落 ai_media_provider，事务提交后原子派生该用户的磁盘快照。
  */
 @RestController
+@org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(name = "toonflow.media.engine", havingValue = "legacy")
 public class MediaProviderController {
     private static final int MAX_BODY_BYTES = 4 * 1024 * 1024;
     private final AgentRuntimeClient runtime;

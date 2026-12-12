@@ -3,6 +3,8 @@ package com.toonflow.server.agent.tools;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.toonflow.server.media.service.DeclarativeMediaProviderEngine;
+import com.toonflow.server.media.service.MediaTaskService;
 import com.toonflow.server.proxy.AgentRuntimeClient;
 import io.agentscope.core.tool.Tool;
 import io.agentscope.core.tool.ToolParam;
@@ -12,6 +14,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -19,13 +22,16 @@ import java.util.Objects;
 
 /**
  * 多模态媒体生成工具包（listMediaModels / generateImage / generateVideo / generateAudio）。
- * Phase 1 通过 {@link AgentRuntimeClient} 转发调用 Bun 的 /api/ai/media/models 与 /api/ai/media/generate
- * （携带 X-TakeOne-User-Id 保持多用户供应商隔离），长耗时生成走流式读取以兼容前导 \n 保活 Chunked JSON。
+ * Phase 3 默认直连 Java 原生 {@link DeclarativeMediaProviderEngine} 与 {@link MediaTaskService}（零跨进程转发）；
+ * 当 {@code toonflow.media.engine=legacy} 时平滑退回 {@link AgentRuntimeClient} 转发 Bun。
  */
 public class MediaGenerationToolkit {
 
     private final AgentToolContext context;
+    private final DeclarativeMediaProviderEngine mediaEngine;
+    private final MediaTaskService mediaTaskService;
     private final AgentRuntimeClient runtimeClient;
+    private final boolean useJavaEngine;
     private final ObjectMapper objectMapper;
 
     public MediaGenerationToolkit(
@@ -33,13 +39,34 @@ public class MediaGenerationToolkit {
             AgentRuntimeClient runtimeClient,
             ObjectMapper objectMapper
     ) {
+        this(context, null, null, runtimeClient, false, objectMapper);
+    }
+
+    public MediaGenerationToolkit(
+            AgentToolContext context,
+            DeclarativeMediaProviderEngine mediaEngine,
+            MediaTaskService mediaTaskService,
+            AgentRuntimeClient runtimeClient,
+            boolean useJavaEngine,
+            ObjectMapper objectMapper
+    ) {
         this.context = Objects.requireNonNull(context, "context 不能为空");
-        this.runtimeClient = Objects.requireNonNull(runtimeClient, "runtimeClient 不能为空");
+        this.mediaEngine = mediaEngine;
+        this.mediaTaskService = mediaTaskService;
+        this.runtimeClient = runtimeClient;
+        this.useJavaEngine = useJavaEngine && mediaEngine != null && mediaTaskService != null;
         this.objectMapper = Objects.requireNonNull(objectMapper, "objectMapper 不能为空");
     }
 
     @Tool(name = "listMediaModels", description = "查询当前用户可用的多模态媒体生成模型，返回 providerId、modelId、类型、画幅、时长、分辨率或音色。生成前先查询，不能猜测模型 ID。", readOnly = true)
     public String listMediaModels() {
+        if (useJavaEngine) {
+            try {
+                return objectMapper.writeValueAsString(mediaEngine.listModels(context.userId()));
+            } catch (JsonProcessingException ex) {
+                throw new IllegalStateException("序列化媒体模型列表失败", ex);
+            }
+        }
         HttpResponse<byte[]> response = runtimeClient.exchange(
                 HttpMethod.GET,
                 "/api/ai/media/models",
@@ -130,6 +157,18 @@ public class MediaGenerationToolkit {
     }
 
     private String callGenerate(Map<String, Object> payload) {
+        if (useJavaEngine) {
+            String mediaType = String.valueOf(payload.get("mediaType"));
+            JsonNode payloadNode = objectMapper.valueToTree(payload);
+            long projectId = context.projectId() == null ? 0L : context.projectId();
+            List<String> files = mediaTaskService.executeSync(
+                    context.userId(), projectId, Path.of(context.workspaceDir()), mediaType, payloadNode);
+            try {
+                return objectMapper.writeValueAsString(files);
+            } catch (JsonProcessingException ex) {
+                throw new IllegalStateException("序列化生成文件列表失败", ex);
+            }
+        }
         byte[] bodyBytes;
         try {
             bodyBytes = objectMapper.writeValueAsBytes(payload);
