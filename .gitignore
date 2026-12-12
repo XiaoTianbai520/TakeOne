@@ -8,13 +8,6 @@ dist/
 .playwright-cli/
 playwright-report/
 test-results/
-/compat/macIntel/generated/
-/packages/startup/assets/macX64/
-/packages/startup/assets/macArm64/
-/apps/updateServer/public/
-/apps/updateServer/releases/
-/.hutch/
-/.cottontail-tmp/
 coverage/
 *.tsbuildinfo
 *.log
@@ -24,12 +17,5 @@ Thumbs.db
 .env
 .env.*
 !.env.example
-/apps/updateServer/build/
-/apps/mobile/native/.gradle/
 .vscode
-*.p12
-*.pfx
-*.p8
-*.keychain
-*.keychain-db
 .tmp/
