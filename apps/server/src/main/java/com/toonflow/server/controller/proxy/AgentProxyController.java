@@ -10,6 +10,7 @@ import com.toonflow.server.service.workspace.ProjectAccess;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -19,10 +20,11 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * 第 5 组：主 Agent 会话与推理（10 个接口），全部转发至 Bun agentRuntime。
+ * 第 5 组：主 Agent 会话与推理（10 个接口），仅在 toonflow.agent.engine=legacy 时转发至 Bun agentRuntime。
  * 转发前完成项目成员校验，并注入 X-TakeOne-User-Id，由 Runtime 隔离到该成员的会话目录与个人算力。
  */
 @RestController
+@ConditionalOnProperty(name = "toonflow.agent.engine", havingValue = "legacy")
 public class AgentProxyController {
     private static final int MAX_BODY_BYTES = 32 * 1024 * 1024;
     private final AgentRuntimeClient runtime;

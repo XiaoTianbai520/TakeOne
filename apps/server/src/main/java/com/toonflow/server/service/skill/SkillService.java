@@ -59,9 +59,17 @@ public class SkillService {
         this.json = json;
         this.transaction = new TransactionTemplate(transactionManager);
         this.snapshots = snapshots;
-        this.builtinDirectories = java.util.Arrays.stream(builtinDirectory.split(","))
+        List<Path> configured = java.util.Arrays.stream(builtinDirectory.split(","))
                 .map(String::trim).filter(value -> !value.isEmpty())
                 .map(value -> Path.of(value).toAbsolutePath().normalize()).toList();
+        boolean hasExisting = configured.stream().anyMatch(Files::isDirectory);
+        if (!hasExisting && "../../packages/skills".equals(builtinDirectory.trim())) {
+            Path repoRootFallback = Path.of("packages/skills").toAbsolutePath().normalize();
+            if (Files.isDirectory(repoRootFallback)) {
+                configured = List.of(repoRootFallback);
+            }
+        }
+        this.builtinDirectories = configured;
     }
 
     public List<SkillSummary> get(long userId) throws IOException {

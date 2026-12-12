@@ -13,6 +13,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.util.Set;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -38,17 +39,6 @@ public class MediaProxyController {
         this.requests = requests;
         this.workspace = workspace;
         this.streams = streams;
-    }
-
-    /** SSE 流：文本/思考增量帧逐帧 flush，20s 保活帧原样透传。 */
-    @PostMapping("/api/ai/generate")
-    public void generate(HttpServletRequest request, HttpServletResponse response) throws IOException {
-        byte[] raw = requests.body(request, MAX_BODY_BYTES);
-        JsonNode body = requests.object(raw);
-        ProjectAccess access = workspace.requireIfPresent(body, request);
-        long userId = access == null ? workspace.requireUser(request) : access.userId();
-        StreamRelay.relay(runtime.openStream(HttpMethod.POST, requests.target(request), raw, userId), response,
-                StreamRelay.Protocol.SSE, streams, userId);
     }
 
     @GetMapping("/api/ai/media/models")
@@ -93,5 +83,34 @@ public class MediaProxyController {
         long userId = workspace.requireUser(request);
         StreamRelay.relay(runtime.openStream(HttpMethod.GET, requests.target(request), null, userId), response,
                 StreamRelay.Protocol.SSE, streams, userId);
+    }
+
+    /** 仅在 toonflow.agent.engine=legacy 时将 /api/ai/generate 转发至 Bun agentRuntime。 */
+    @RestController
+    @ConditionalOnProperty(name = "toonflow.agent.engine", havingValue = "legacy")
+    public static class LegacyAiGenerateProxyController {
+        private final AgentRuntimeClient runtime;
+        private final ProxyRequests requests;
+        private final WorkspaceGuard workspace;
+        private final UserStreamRegistry streams;
+
+        public LegacyAiGenerateProxyController(AgentRuntimeClient runtime, ProxyRequests requests,
+                WorkspaceGuard workspace, UserStreamRegistry streams) {
+            this.runtime = runtime;
+            this.requests = requests;
+            this.workspace = workspace;
+            this.streams = streams;
+        }
+
+        /** SSE 流：文本/思考增量帧逐帧 flush，20s 保活帧原样透传。 */
+        @PostMapping("/api/ai/generate")
+        public void generate(HttpServletRequest request, HttpServletResponse response) throws IOException {
+            byte[] raw = requests.body(request, MAX_BODY_BYTES);
+            JsonNode body = requests.object(raw);
+            ProjectAccess access = workspace.requireIfPresent(body, request);
+            long userId = access == null ? workspace.requireUser(request) : access.userId();
+            StreamRelay.relay(runtime.openStream(HttpMethod.POST, requests.target(request), raw, userId), response,
+                    StreamRelay.Protocol.SSE, streams, userId);
+        }
     }
 }

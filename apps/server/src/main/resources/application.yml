@@ -23,6 +23,8 @@ mybatis-plus:
     banner: false
 toonflow:
   data-dir: ${TOONFLOW_DATA_DIR:../../data}
+  agent:
+    engine: ${TOONFLOW_AGENT_ENGINE:agentscope}
   ffmpeg:
     mode: ${TAKEONE_FFMPEG_MODE:auto}
   # 内部受信调用的额外来源主机名（逗号分隔）；默认空，仅信任回环地址。
