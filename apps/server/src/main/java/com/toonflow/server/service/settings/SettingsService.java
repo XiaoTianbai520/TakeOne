@@ -31,7 +31,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 @Service
 public class SettingsService {
     private static final Set<String> PROTOCOLS = Set.of(
-            "openai-completions", "openai-responses", "anthropic-messages");
+            "openai-completions", "openai-responses", "anthropic-messages",
+            "dashscope", "dashscope-compatible");
     private static final Set<String> NODE_TYPES = Set.of("textNode", "imageNode", "imageGenerationNode",
             "videoNode", "videoGenerationNode", "audioNode", "audioGenerationNode");
     private final SysSettingMapper settingMapper;

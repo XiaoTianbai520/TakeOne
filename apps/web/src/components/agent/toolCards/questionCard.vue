@@ -3,7 +3,7 @@
     <div class="questionHeader">
       <icon-message-question :size="18" />
       <span class="questionTitle">{{ title }}</span>
-      <el-tag size="small" :type="answer && !skipped ? 'success' : 'info'">{{ statusText }}</el-tag>
+      <el-tag size="small" :type="answer && !skipped && !cancelled ? 'success' : cancelled ? 'warning' : 'info'">{{ statusText }}</el-tag>
     </div>
     <template v-if="tool.status === 'error'">
       <p class="questionText">表单暂时未生成，请 AI 重新整理。</p>
@@ -32,10 +32,11 @@
         <el-text v-if="draftAnswer.length > 8000" type="danger">回答（含选项）不能超过 8000 字</el-text>
       </template>
       <div class="questionActions">
-        <el-button type="primary" :loading="submitting" :disabled="!directory || !!formError || (formRules.length ? !formApi : !draftAnswer || draftAnswer.length > 8000)" @click="submitAnswer(false)">
+        <el-button type="primary" :loading="submitting" :disabled="!directory || !!formError || (formRules.length ? !formApi : !draftAnswer || draftAnswer.length > 8000)" @click="submitAnswer('answer')">
           提交回答
         </el-button>
-        <el-button :disabled="!directory || submitting" @click="submitAnswer(true)">跳过</el-button>
+        <el-button :disabled="!directory || submitting" @click="submitAnswer('skip')">跳过</el-button>
+        <el-button type="danger" plain :disabled="!directory || submitting" @click="submitAnswer('cancel')">取消</el-button>
       </div>
     </template>
     <p v-else-if="answer" class="answerText">{{ answer }}</p>
@@ -69,6 +70,7 @@ const text = ref("");
 const submitting = ref(false);
 const submittedAnswer = ref("");
 const submittedSkipped = ref(false);
+const submittedCancelled = ref(false);
 const formApi = shallowRef<Api>();
 const formValues = ref<Record<string, unknown>>({});
 watch(() => [props.tool.id, props.tool.question?.callId, props.directory], () => {
@@ -76,6 +78,7 @@ watch(() => [props.tool.id, props.tool.question?.callId, props.directory], () =>
   text.value = "";
   submittedAnswer.value = "";
   submittedSkipped.value = false;
+  submittedCancelled.value = false;
   submitting.value = false;
   formValues.value = {};
   formApi.value?.resetFields();
@@ -114,40 +117,51 @@ const toolResult = computed(() => {
   } catch { return; }
 });
 const skipped = computed(() => submittedSkipped.value || toolResult.value?.skipped === true);
+const cancelled = computed(() => submittedCancelled.value || props.tool.status === "interrupted");
 const answer = computed(() => {
   if (submittedAnswer.value) return submittedAnswer.value;
   if (!completed.value) return "";
   return typeof toolResult.value?.answer === "string" ? toolResult.value.answer : toolContent.value;
 });
-const waiting = computed(() => props.tool.status === "running" && !!props.tool.question?.callId && !answer.value);
+const waiting = computed(() => props.tool.status === "running" && !!props.tool.question?.callId && !answer.value && !cancelled.value);
 const draftAnswer = computed(() => [selected.value, text.value.trim()].filter(Boolean).join("\n"));
 const statusText = computed(() => {
   if (props.tool.status === "error") return "待重新生成";
+  if (cancelled.value) return "已取消";
   if (skipped.value) return "已跳过";
   if (answer.value) return "已回答";
-  if (props.tool.status === "interrupted") return "已停止";
   return waiting.value ? "等待回答" : "提问记录";
 });
 
-async function submitAnswer(skip: boolean) {
+async function submitAnswer(action: "answer" | "skip" | "cancel") {
   const callId = props.tool.question?.callId;
   const directory = props.directory;
   const value = draftAnswer.value;
   if (!waiting.value || submitting.value || !props.directory || !callId) return;
-  if (!skip && (formError.value || !formRules.value.length && (!value || value.length > 8000))) return;
+  if (action === "answer" && (formError.value || !formRules.value.length && (!value || value.length > 8000))) return;
   submitting.value = true;
   try {
-    if (!skip && formRules.value.length && !(await formApi.value?.validate().catch(() => false))) return;
+    if (action === "answer" && formRules.value.length && !(await formApi.value?.validate().catch(() => false))) return;
     if (props.tool.question?.callId !== callId || props.directory !== directory) return;
+    const payload = action === "cancel"
+      ? { cancelled: true }
+      : action === "skip"
+        ? { skipped: true }
+        : formRules.value.length ? { values: formApi.value!.formData() } : { answer: value };
     const response = await axios.post("/api/agent/answer", {
       directory,
       callId,
-      ...(skip ? { skipped: true } : formRules.value.length ? { values: formApi.value!.formData() } : { answer: value }),
+      ...payload,
     }, { headers: { ...workspaceHeaders } });
     if (props.tool.question?.callId !== callId || props.directory !== directory) return;
     if (response.data.code !== 200) throw new Error(response.data.message || "提交回答失败");
-    submittedAnswer.value = response.data.data.answer;
-    submittedSkipped.value = response.data.data.skipped === true;
+    if (action === "cancel") {
+      submittedCancelled.value = true;
+      submittedAnswer.value = "已取消本次提问";
+      return;
+    }
+    submittedAnswer.value = response.data.data?.answer ?? "";
+    submittedSkipped.value = response.data.data?.skipped === true;
   } catch (error) {
     if (props.tool.question?.callId !== callId || props.directory !== directory) return;
     const message = axios.isAxiosError(error) ? error.response?.data?.message : undefined;

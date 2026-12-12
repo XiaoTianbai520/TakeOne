@@ -187,7 +187,7 @@ public class AgentExecutionService {
                 }
                 userMessageId = anchor.getId();
                 priorHistoryMsgs = buildHistoryMsgsBefore(existingHistory, anchor.getSeq());
-                currentUserMsg = buildUserMsg(anchor.getContent(), anchor.getAttachments(), anchor.getMentions(),
+                currentUserMsg = buildUserMsg(userId, anchor.getContent(), anchor.getAttachments(), anchor.getMentions(),
                         access.directory());
             } else {
                 AgentMessage persistedUser = sessionService.appendMessage(userId, projectId, resolvedSessionFile,
@@ -202,7 +202,7 @@ public class AgentExecutionService {
                         toListOrNull(request.attachments()),
                         toListOrNull(request.mentions()));
                 priorHistoryMsgs = buildHistoryMsgs(existingHistory);
-                currentUserMsg = buildUserMsg(request.prompt(), request.attachments(), request.mentions(),
+                currentUserMsg = buildUserMsg(userId, request.prompt(), request.attachments(), request.mentions(),
                         access.directory());
             }
 
@@ -493,10 +493,64 @@ public class AgentExecutionService {
         return sb.toString();
     }
 
-    private Msg buildUserMsg(String prompt, JsonNode attachments, JsonNode mentions, Path workspaceRoot) {
+    private static final java.util.regex.Pattern SLASH_SKILL_PATTERN =
+            java.util.regex.Pattern.compile("^/([a-zA-Z0-9_-]{1,64})(?:\\s+([\\s\\S]*))?$");
+
+    /** 检测用户消息是否以 /skillName 开头；若命中已启用技能，自动读取 SKILL.md 展开注入上下文。 */
+    public String expandSlashSkillCommand(long userId, String prompt) {
+        if (prompt == null || prompt.isBlank()) {
+            return "";
+        }
+        String trimmed = prompt.trim();
+        java.util.regex.Matcher matcher = SLASH_SKILL_PATTERN.matcher(trimmed);
+        if (!matcher.matches()) {
+            return trimmed;
+        }
+        String skillName = matcher.group(1);
+        String remainder = matcher.group(2) == null ? "" : matcher.group(2).trim();
+        try {
+            List<SkillService.SkillSummary> allSkills = skillService.get(userId);
+            boolean enabled = allSkills.stream()
+                    .anyMatch(s -> s.enabled() && skillName.equals(s.name()));
+            if (!enabled) {
+                return trimmed;
+            }
+            Map<String, String> file = skillService.read(userId, skillName, "SKILL.md");
+            String skillContent = file == null ? null : file.get("content");
+            if (skillContent == null || skillContent.isBlank()) {
+                return trimmed;
+            }
+            StringBuilder expanded = new StringBuilder();
+            expanded.append("<skill name=\"").append(skillName).append("\">\n")
+                    .append(skillContent.trim())
+                    .append("\n</skill>");
+            if (!remainder.isEmpty()) {
+                expanded.append("\n\n").append(remainder);
+            }
+            return expanded.toString();
+        } catch (IOException | RuntimeException ex) {
+            LOG.debug("event=slash_skill_expand_skipped skill={} errorType={}",
+                    skillName, ex.getClass().getSimpleName());
+            return trimmed;
+        }
+    }
+
+    private static boolean isInteractiveQuestionTool(String toolName) {
+        if (toolName == null || toolName.isBlank()) {
+            return false;
+        }
+        return "askUser".equals(toolName)
+                || "generateImage".equals(toolName)
+                || "generateVideo".equals(toolName)
+                || "generateAudio".equals(toolName)
+                || "authorizeCanvasGenerationBatch".equals(toolName)
+                || toolName.startsWith("node:generate");
+    }
+
+    private Msg buildUserMsg(long userId, String prompt, JsonNode attachments, JsonNode mentions, Path workspaceRoot) {
         List<ContentBlock> blocks = new ArrayList<>();
         StringBuilder textBuilder = new StringBuilder();
-        String normalizedPrompt = prompt == null ? "" : prompt;
+        String normalizedPrompt = expandSlashSkillCommand(userId, prompt);
         if (mentions != null && mentions.isArray() && !mentions.isEmpty()) {
             Map<String, String> labelById = new LinkedHashMap<>();
             for (JsonNode mention : mentions) {
@@ -720,7 +774,7 @@ public class AgentExecutionService {
                         String toolName = tu.getName() == null ? "" : tu.getName();
                         Map<String, Object> args = tu.getInput() == null ? Map.of() : tu.getInput();
                         toolArgsById.put(toolId, args);
-                        if ("askUser".equals(toolName)) {
+                        if (isInteractiveQuestionTool(toolName)) {
                             pendingAskUserToolIds.add(toolId);
                         }
                         emitter.emitTool(toolId, toolId, toolName, args, "running", null, null);

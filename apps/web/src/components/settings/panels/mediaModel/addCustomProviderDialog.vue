@@ -89,6 +89,7 @@ import { mediaProviders } from "@toonflow/providers";
 import { modelIcon } from "@toonflow/model-icons";
 import messageMarkdown from "@/components/messageMarkdown.vue";
 import { invalidateNodeModels } from "@/nodes/nodeCore/nodeAi";
+import { buildComfyUiDeclarativeTemplate } from "./comfyUiPresets";
 import type { MediaProvider } from "./types";
 import { saveSettings, type MediaProviderSettings } from "@/stores/settings";
 
@@ -130,6 +131,8 @@ const builtinBaseUrls: Record<string, string> = {
 };
 function buildDeclarativeBuiltinSource(provider: (typeof mediaProviders)[number] | undefined) {
   if (!provider) return "";
+  const comfyTemplate = buildComfyUiDeclarativeTemplate(provider);
+  if (comfyTemplate) return comfyTemplate;
   const baseUrl = builtinBaseUrls[provider.id] ?? "https://api.example.com/v1";
   return JSON.stringify({
     id: provider.id,

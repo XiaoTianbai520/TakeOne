@@ -56,6 +56,7 @@ public class DeclarativeMediaProviderEngine {
     private final AiMediaProviderMapper providerMapper;
     private final PathSandbox pathSandbox;
     private final ObjectMapper objectMapper;
+    private final ComfyUiMediaAdapter comfyUiAdapter;
     private final HttpClient httpClient;
     private final boolean allowPrivateNetwork;
 
@@ -63,10 +64,21 @@ public class DeclarativeMediaProviderEngine {
             AiMediaProviderMapper providerMapper,
             PathSandbox pathSandbox,
             ObjectMapper objectMapper,
+            boolean allowPrivateNetwork) {
+        this(providerMapper, pathSandbox, objectMapper, new ComfyUiMediaAdapter(pathSandbox, objectMapper), allowPrivateNetwork);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public DeclarativeMediaProviderEngine(
+            AiMediaProviderMapper providerMapper,
+            PathSandbox pathSandbox,
+            ObjectMapper objectMapper,
+            ComfyUiMediaAdapter comfyUiAdapter,
             @Value("${toonflow.media.allow-private-network:false}") boolean allowPrivateNetwork) {
         this.providerMapper = providerMapper;
         this.pathSandbox = pathSandbox;
         this.objectMapper = objectMapper;
+        this.comfyUiAdapter = comfyUiAdapter;
         this.allowPrivateNetwork = allowPrivateNetwork;
         this.httpClient = HttpClient.newBuilder()
                 .connectTimeout(Duration.ofSeconds(15))
@@ -110,9 +122,14 @@ public class DeclarativeMediaProviderEngine {
         }
         validateExternalUrl(baseUrl);
 
-        JsonNode endpoints = root.get("endpoints");
-        if (endpoints == null || !endpoints.isObject() || endpoints.isEmpty()) {
-            throw new BusinessException(400, "供应商模板至少需要配置一个 endpoints（image/video/audio）", null);
+        String protocol = root.path("protocol").asText("http").trim().toLowerCase(Locale.ROOT);
+        if ("comfyui".equals(protocol)) {
+            comfyUiAdapter.validateTemplate(root);
+        } else {
+            JsonNode endpoints = root.get("endpoints");
+            if (endpoints == null || !endpoints.isObject() || endpoints.isEmpty()) {
+                throw new BusinessException(400, "供应商模板至少需要配置一个 endpoints（image/video/audio）", null);
+            }
         }
 
         ArrayNode normalizedModels = normalizeModels(root.get("models"));
@@ -158,12 +175,25 @@ public class DeclarativeMediaProviderEngine {
         return list;
     }
 
-    /** 估算媒体生成价格（依据模型配置中的 unitPrice / pricePerSecond 等声明字段）。 */
+    /** 估算媒体生成价格（支持模板级 priceHint 与模型级 unitPrice / pricePerSecond）。 */
     public Map<String, Object> estimatePrice(long userId, String providerId, String modelId, JsonNode params) {
         AiMediaProvider provider = requireProvider(userId, providerId);
         JsonNode model = findModel(provider.getModels(), modelId);
         if (model == null) {
             throw new BusinessException(404, "媒体模型不存在", null);
+        }
+        JsonNode template = tryParseTemplate(provider.getSourceCode());
+        JsonNode priceHint = template != null ? template.get("priceHint") : null;
+        if (priceHint != null && priceHint.isObject() && !priceHint.path("price").asText("").isBlank()) {
+            Map<String, Object> hintResult = new LinkedHashMap<>();
+            hintResult.put("providerId", providerId);
+            hintResult.put("modelId", modelId);
+            hintResult.put("price", priceHint.path("price").asText());
+            hintResult.put("tips", priceHint.path("tips").asText(""));
+            hintResult.put("amount", 0.0);
+            hintResult.put("currency", "CNY");
+            hintResult.put("estimated", true);
+            return hintResult;
         }
         double unitPrice = model.path("unitPrice").asDouble(0.0);
         double pricePerSecond = model.path("pricePerSecond").asDouble(0.0);
@@ -176,6 +206,7 @@ public class DeclarativeMediaProviderEngine {
         result.put("modelId", modelId);
         result.put("amount", amount);
         result.put("currency", currency);
+        result.put("price", amount > 0 ? String.format(Locale.ROOT, "%.2f %s", amount, currency) : "算力消耗未知");
         result.put("estimated", true);
         return result;
     }
@@ -239,6 +270,11 @@ public class DeclarativeMediaProviderEngine {
             throw new BusinessException(400, "该媒体供应商未启用", null);
         }
         JsonNode template = parseStoredTemplate(provider);
+        if ("comfyui".equalsIgnoreCase(template.path("protocol").asText(""))) {
+            return comfyUiAdapter.execute(
+                    provider, template, workspaceRoot, mediaType, requestPayload,
+                    this::validateExternalUrl, progressCallback, externalTaskIdCallback, debugTrace);
+        }
         JsonNode endpoint = template.path("endpoints").get(mediaType);
         if (endpoint == null || !endpoint.isObject()) {
             throw new BusinessException(400, "供应商 " + providerId + " 未配置 " + mediaType + " 生成端点", null);

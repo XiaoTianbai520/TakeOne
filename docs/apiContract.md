@@ -188,9 +188,9 @@ sequenceDiagram
 
 当主 Agent 调用 `canvas` 工具（`read` / `edit` / `executeNode`）或画布暴露的 `node:*` 节点工具时，若目标画布已在前端打开，通过如下异步回路完成实时操作与 `revision` 同步：
 
-1. Bun `agentRuntime` 在 `POST /api/agent` 的 NDJSON 流中下发 `{"type":"canvasCall","call":{ callId, canvasId, action, ... }}`，并在内存中挂起 `callId` 对应的 Promise（超时时间：**`300,000ms` / 5 分钟**）。
+1. 服务端 `AgentExecutionService` 在 `POST /api/agent` 的 NDJSON 流中下发扁平事件 `{"type":"canvasCall","callId":"...","name":"...","args":{...}}`，并通过 `CanvasCallBridge` 在内存中挂起 `callId` 对应的 `CompletableFuture`（超时时间：**`300,000ms` / 5 分钟**）。
 2. 前端接收 `canvasCall` 事件，在内存中执行画布读取、节点增删改连线或运行指定节点，并将最新画布 JSON 通过 `PUT /api/workspaces/files/write` 落盘取得最新 `revision`。
-3. 前端调用 `POST /api/agent/canvasResult` 提交 `{ directory, callId, result }`（若失败则提交 `error`），唤醒 Bun `agentRuntime` 继续后续推理。
+3. 前端调用 `POST /api/agent/canvasResult` 提交 `{ directory, callId, result }`（若失败则提交 `error`），唤醒 `CanvasCallBridge` 继续后续推理。
 
 ---
 
@@ -1091,7 +1091,7 @@ flowchart LR
       | { type: "thinking"; delta: string }
       | { type: "text"; delta: string }
       | { type: "tool"; tool: { id: string; name: string; label: string; arguments: Record<string, unknown>; status: "streaming" | "running" | "completed" | "error"; content: string; startedAt?: number; finishedAt?: number } }
-      | { type: "canvasCall"; call: { callId: string; canvasId: string; action: "read" | "edit" | "executeNode"; operations?: unknown[]; nodeId?: string; toolName?: string; inputs?: Record<string, unknown> } }
+      | { type: "canvasCall"; callId: string; name: string; args: Record<string, unknown> }
       | { type: "question"; callId: string; questions: AgentQuestionItem[] }
       | { type: "subAgent"; subAgent: AgentSubAgent }
       | { type: "subAgentEvent"; subAgentId: string; event: AgentSubAgentStreamEvent }

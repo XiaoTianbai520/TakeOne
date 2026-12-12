@@ -13,24 +13,29 @@ const props = withDefaults(defineProps<MarkdownProps>(), { active: true });
 const content = ref<HTMLElement>();
 const error = ref("");
 let frame: number | undefined;
+let fallbackTimer: ReturnType<typeof setTimeout> | undefined;
 let releases: (() => void)[] = [];
 let displayed: HTMLElement | undefined;
-function clearPreview() {
+function cancelScheduledPreview() {
   if (frame !== undefined) cancelAnimationFrame(frame);
   frame = undefined;
+  if (fallbackTimer !== undefined) clearTimeout(fallbackTimer);
+  fallbackTimer = undefined;
+}
+function clearPreview() {
+  cancelScheduledPreview();
   releases.forEach(release => release());
   releases = [];
   displayed?.replaceChildren();
   displayed = undefined;
 }
 watch([content, () => props.modelValue, () => props.path, () => props.files, () => props.active], () => {
-  if (frame !== undefined) cancelAnimationFrame(frame);
-  frame = undefined;
+  cancelScheduledPreview();
   const element = content.value;
   error.value = "";
   if (!element || !props.active) { clearPreview(); return; }
-  frame = requestAnimationFrame(() => {
-    frame = undefined;
+  const flushPreview = () => {
+    cancelScheduledPreview();
     if (!props.active || content.value !== element) { clearPreview(); return; }
     const nextReleases: (() => void)[] = [];
     try {
@@ -47,7 +52,10 @@ watch([content, () => props.modelValue, () => props.path, () => props.files, () 
       clearPreview();
       error.value = cause instanceof Error ? cause.message : "Markdown 预览失败";
     }
-  });
+  };
+  frame = requestAnimationFrame(flushPreview);
+  // ACT: 标签页隐藏或 rAF 被浏览器节流时，通过短定时器兜底刷新，避免节点生成完成后预览停留在旧文本。
+  fallbackTimer = setTimeout(flushPreview, 60);
 }, { immediate: true, flush: "post" });
 onBeforeUnmount(clearPreview);
 

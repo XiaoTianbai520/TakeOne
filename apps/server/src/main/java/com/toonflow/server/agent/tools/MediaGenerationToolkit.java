@@ -32,6 +32,7 @@ public class MediaGenerationToolkit {
     private final MediaTaskService mediaTaskService;
     private final AgentRuntimeClient runtimeClient;
     private final boolean useJavaEngine;
+    private final GenerationAuthorizationGate authorizationGate;
     private final ObjectMapper objectMapper;
 
     public MediaGenerationToolkit(
@@ -39,7 +40,7 @@ public class MediaGenerationToolkit {
             AgentRuntimeClient runtimeClient,
             ObjectMapper objectMapper
     ) {
-        this(context, null, null, runtimeClient, false, objectMapper);
+        this(context, null, null, runtimeClient, false, null, objectMapper);
     }
 
     public MediaGenerationToolkit(
@@ -48,6 +49,7 @@ public class MediaGenerationToolkit {
             MediaTaskService mediaTaskService,
             AgentRuntimeClient runtimeClient,
             boolean useJavaEngine,
+            GenerationAuthorizationGate authorizationGate,
             ObjectMapper objectMapper
     ) {
         this.context = Objects.requireNonNull(context, "context 不能为空");
@@ -55,6 +57,7 @@ public class MediaGenerationToolkit {
         this.mediaTaskService = mediaTaskService;
         this.runtimeClient = runtimeClient;
         this.useJavaEngine = useJavaEngine && mediaEngine != null && mediaTaskService != null;
+        this.authorizationGate = authorizationGate;
         this.objectMapper = Objects.requireNonNull(objectMapper, "objectMapper 不能为空");
     }
 
@@ -157,6 +160,14 @@ public class MediaGenerationToolkit {
     }
 
     private String callGenerate(Map<String, Object> payload) {
+        if (authorizationGate != null) {
+            authorizationGate.authorizeMedia(
+                    String.valueOf(payload.getOrDefault("mediaType", "")),
+                    String.valueOf(payload.getOrDefault("providerId", "")),
+                    String.valueOf(payload.getOrDefault("modelId", "")),
+                    String.valueOf(payload.getOrDefault("prompt", "")),
+                    payload);
+        }
         if (useJavaEngine) {
             String mediaType = String.valueOf(payload.get("mediaType"));
             JsonNode payloadNode = objectMapper.valueToTree(payload);

@@ -160,7 +160,7 @@
 
 <script setup lang="ts">
 import { v4 } from "uuid";
-import { computed, inject, nextTick, reactive, ref, shallowRef, watch, type ComponentPublicInstance } from "vue";
+import { computed, inject, nextTick, onBeforeUnmount, reactive, ref, shallowRef, watch, type ComponentPublicInstance } from "vue";
 import { defaultRangeExtractor, measureElement, observeElementRect, useVirtualizer } from "@tanstack/vue-virtual";
 import axios from "axios";
 import {
@@ -256,27 +256,52 @@ const messageVirtualizer = useVirtualizer<HTMLDivElement, HTMLDivElement>(comput
   };
 }));
 const visibleMessages = computed(() => messageVirtualizer.value.getVirtualItems().map(row => ({ row, item: displayedMessages.value[row.index]! })));
-let messageMeasurePending = false;
+let messageMeasureFrame = 0;
+const pendingMeasureElements = new Set<HTMLDivElement>();
+
+function flushMeasuredMessages() {
+  messageMeasureFrame = 0;
+  if (!pendingMeasureElements.size) return;
+  const elements = [...pendingMeasureElements];
+  pendingMeasureElements.clear();
+  const instance = messageVirtualizer.value;
+  let shouldScrollToEnd = false;
+  for (const element of elements) {
+    if (!element.isConnected) continue;
+    if (!props.active || !atLatestMessage.value || !element.dataset.liveMessage) {
+      instance.measureElement(element);
+      continue;
+    }
+    const index = instance.indexFromElement(element);
+    if (index < 0) continue;
+    const height = element.offsetHeight;
+    if (!height) continue;
+    const key = instance.options.getItemKey(index);
+    const cached = instance.itemSizeCache.get(key);
+    if (cached === height) continue;
+    instance.measureElement(element);
+    instance.resizeItem(index, height);
+    shouldScrollToEnd = true;
+  }
+  if (shouldScrollToEnd && props.active && atLatestMessage.value) {
+    instance.scrollToEnd();
+  }
+}
 
 function measureMessage(element: Element | ComponentPublicInstance | null) {
-  const instance = messageVirtualizer.value;
-  if (!(element instanceof HTMLDivElement) || !props.active || !atLatestMessage.value || !element.dataset.liveMessage) {
-    instance.measureElement(element instanceof HTMLDivElement ? element : null);
-    return;
-  }
-  const index = instance.indexFromElement(element);
-  const height = element.offsetHeight;
-  const changed = instance.itemSizeCache.get(instance.options.getItemKey(index)) !== height;
-  instance.measureElement(element);
-  // 自动滚动时库会跳过同步测量；在本次 DOM 提交内校正，避免画面随换行先下移再被拉回。
-  instance.resizeItem(index, height);
-  if (!changed || messageMeasurePending) return;
-  messageMeasurePending = true;
-  void nextTick(() => {
-    messageMeasurePending = false;
-    if (props.active && atLatestMessage.value) instance.scrollToEnd();
-  });
+  if (!(element instanceof HTMLDivElement)) return;
+  pendingMeasureElements.add(element);
+  if (messageMeasureFrame) return;
+  messageMeasureFrame = window.requestAnimationFrame(flushMeasuredMessages);
 }
+
+onBeforeUnmount(() => {
+  if (messageMeasureFrame) {
+    window.cancelAnimationFrame(messageMeasureFrame);
+    messageMeasureFrame = 0;
+  }
+  pendingMeasureElements.clear();
+});
 
 watch([() => props.active, messageList], async ([active, element]) => {
   if (!active || !element) return;

@@ -67,6 +67,11 @@ public class AskUserToolkit {
         if (parsedFields != null && !parsedFields.isEmpty() && parsedOptions != null) {
             throw new IllegalArgumentException("动态表单不能同时提供顶层选项 options");
         }
+        // ACT: 既无选项也无表单字段的提问在前端渲染为空白卡片，用户无从作答，流会一直挂到超时。
+        // 这里强制模型必须给出可交互内容，缺失时由框架把错误回喂给模型重试。
+        if ((parsedOptions == null || parsedOptions.isEmpty()) && (parsedFields == null || parsedFields.isEmpty())) {
+            throw new IllegalArgumentException("必须提供非空 options（单题选项）或 fields（多问题表单），否则用户无法作答");
+        }
 
         QuestionRequest request = new QuestionRequest(cleanTitle, cleanQuestion, parsedOptions, parsedFields);
         String activeToolCallId = toolCallIdSupplier == null ? null : toolCallIdSupplier.get();
@@ -101,7 +106,8 @@ public class AskUserToolkit {
             String fieldTitle = requireTrimmed(asString(raw.get("title")), 200, "字段 title 非法");
             String type = asString(raw.get("type"));
             if (type == null || !VALID_FIELD_TYPES.contains(type)) {
-                throw new IllegalArgumentException("不支持的字段类型：" + type);
+                throw new IllegalArgumentException("不支持的字段类型：" + type + "，可选值：" + String.join("/",
+                        VALID_FIELD_TYPES.stream().sorted().toList()));
             }
             Boolean required = raw.get("required") instanceof Boolean b ? b : null;
             List<String> fieldOptions = parseOptions(asStringList(raw.get("options")), 20);

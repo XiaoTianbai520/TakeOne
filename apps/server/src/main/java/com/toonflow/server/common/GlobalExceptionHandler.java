@@ -21,6 +21,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.validation.BindException;
 import org.springframework.web.HttpMediaTypeNotSupportedException;
+import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
@@ -94,6 +95,12 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(HttpMediaTypeNotSupportedException.class)
     public ResponseEntity<byte[]> unsupported(HttpMediaTypeNotSupportedException exception) {
         return response(415, null, "不支持的媒体类型");
+    }
+
+    /** 方法与路径存在但动词不匹配：契约语义是 405，不能落进兜底 500。 */
+    @ExceptionHandler(HttpRequestMethodNotSupportedException.class)
+    public ResponseEntity<byte[]> methodNotSupported(HttpRequestMethodNotSupportedException exception) {
+        return response(405, null, "不支持的请求方法");
     }
 
     @ExceptionHandler(IOException.class)

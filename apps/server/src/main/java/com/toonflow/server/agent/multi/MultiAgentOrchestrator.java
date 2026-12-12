@@ -720,7 +720,12 @@ public class MultiAgentOrchestrator {
                         String toolName = tu.getName() == null ? "" : tu.getName();
                         Map<String, Object> args = tu.getInput() == null ? Map.of() : tu.getInput();
                         toolArgsById.put(toolId, args);
-                        if ("askUser".equals(toolName)) {
+                        if ("askUser".equals(toolName)
+                                || "generateImage".equals(toolName)
+                                || "generateVideo".equals(toolName)
+                                || "generateAudio".equals(toolName)
+                                || "authorizeCanvasGenerationBatch".equals(toolName)
+                                || toolName.startsWith("node:generate")) {
                             pendingAskUserToolIds.add(toolId);
                         }
                         emitter.emitTool(toolId, toolId, toolName, args, "running", null, null);

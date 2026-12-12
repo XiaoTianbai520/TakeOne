@@ -111,7 +111,7 @@ import { storeToRefs } from "pinia";
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import { ElMessage, ElMessageBox, type InputInstance } from "element-plus";
-import { getReadableFileMimeType, readableFileAccept } from "../../../../agentRuntime/src/lib/documentFormats";
+import { getReadableFileMimeType, readableFileAccept } from "@/extensions/documentFormats";
 import {
   IconSettings, IconBrandGithub,
   IconLayoutGrid,

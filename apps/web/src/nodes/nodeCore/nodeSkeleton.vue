@@ -71,8 +71,12 @@
     </div>
     <div
       v-if="$slots.bottom && (documentTarget || (bottomVisible && slotsVisible))"
+      ref="bottomSlotElement"
       class="floatingSlot bottomSlot nodrag nopan nowheel"
-      :style="{ width: typeof bottomWidth === 'number' ? `${bottomWidth}px` : bottomWidth }"
+      :style="{
+        width: typeof bottomWidth === 'number' ? `${bottomWidth}px` : bottomWidth,
+        transform: bottomShiftX ? `translateX(calc(-50% + ${bottomShiftX}px))` : undefined,
+      }"
       @pointerdown.stop
       @mousedown.stop
       @dblclick.stop
@@ -214,6 +218,8 @@ const { id: nodeId, node } = useNode();
 const documentContext = inject<NodeDocumentContext | undefined>("nodeDocument", undefined);
 const documentTarget = computed(() => documentContext?.targets.get(nodeId));
 const skeletonElement = ref<HTMLElement>();
+const bottomSlotElement = ref<HTMLElement>();
+const bottomShiftX = ref(0);
 const canvasSize = shallowRef<{ width: string; height: string }>();
 let documentLease: symbol | undefined;
 function mountDocument(target: HTMLElement) {
@@ -336,6 +342,52 @@ function zoomCanvas(event: WheelEvent) {
 const slotsHiddenByInteraction = ref(false);
 // ACT: 多选只操作节点；未选中的节点仍可通过 v-model 主动打开槽位。
 const slotsVisible = computed(() => !slotsHiddenByInteraction.value && (!node.selected || getSelectedNodes.value.length <= 1));
+function updateBottomShift() {
+  if (documentTarget.value || !bottomVisible.value || !slotsVisible.value) {
+    bottomShiftX.value = 0;
+    return;
+  }
+  const slot = bottomSlotElement.value;
+  const host = skeletonElement.value;
+  const flow = vueFlowRef.value;
+  if (!slot || !host || !flow) {
+    bottomShiftX.value = 0;
+    return;
+  }
+  const zoom = viewport.value.zoom || 1;
+  const flowRect = flow.getBoundingClientRect();
+  const hostRect = host.getBoundingClientRect();
+  const slotWidth = slot.offsetWidth * zoom;
+  if (!slotWidth || flowRect.width <= 0) {
+    bottomShiftX.value = 0;
+    return;
+  }
+  const margin = 12;
+  const centerX = hostRect.left + hostRect.width / 2;
+  const halfWidth = slotWidth / 2;
+  const minLeft = flowRect.left + margin;
+  const maxRight = flowRect.right - margin;
+  let deltaScreen = 0;
+  if (slotWidth > maxRight - minLeft) deltaScreen = minLeft - (centerX - halfWidth);
+  else if (centerX - halfWidth < minLeft) deltaScreen = minLeft - (centerX - halfWidth);
+  else if (centerX + halfWidth > maxRight) deltaScreen = maxRight - (centerX + halfWidth);
+  bottomShiftX.value = Math.abs(deltaScreen) < 0.5 ? 0 : deltaScreen / zoom;
+}
+watch(
+  [
+    () => documentTarget.value,
+    () => bottomVisible.value,
+    () => slotsVisible.value,
+    () => viewport.value.x,
+    () => viewport.value.y,
+    () => viewport.value.zoom,
+    () => node.position.x,
+    () => node.position.y,
+    bottomSlotElement,
+  ],
+  updateBottomShift,
+  { flush: "post" }
+);
 onSelectionStart(() => {
   slotsHiddenByInteraction.value = true;
 });

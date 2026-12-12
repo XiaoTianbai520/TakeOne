@@ -28,10 +28,19 @@ public class CanvasToolkit {
 
     private final CanvasCallBridge.CanvasSession session;
     private final ObjectMapper objectMapper;
+    private final GenerationAuthorizationGate authorizationGate;
 
     public CanvasToolkit(CanvasCallBridge.CanvasSession session, ObjectMapper objectMapper) {
+        this(session, objectMapper, null);
+    }
+
+    public CanvasToolkit(
+            CanvasCallBridge.CanvasSession session,
+            ObjectMapper objectMapper,
+            GenerationAuthorizationGate authorizationGate) {
         this.session = Objects.requireNonNull(session, "canvasSession 不能为空");
         this.objectMapper = Objects.requireNonNull(objectMapper, "objectMapper 不能为空");
+        this.authorizationGate = authorizationGate;
     }
 
     /**
@@ -83,11 +92,55 @@ public class CanvasToolkit {
                     Map<String, Object> args = param != null && param.getInput() != null
                             ? param.getInput()
                             : Map.of();
+                    if (authorizationGate != null && spec.name().startsWith("node:generate")) {
+                        authorizationGate.authorizeCanvasNode(spec.nodeId(), spec.name(), args);
+                    }
                     String json = nodeTools(spec.nodeId(), spec.name(), args);
                     return ToolResultBlock.text(json);
                 }).subscribeOn(Schedulers.boundedElastic());
             }
         });
+    }
+
+    @Tool(
+            name = "authorizeCanvasGenerationBatch",
+            description = "在批量触发多个画布图片/视频/音频生成节点（node:generate*）前调用，将所有待生成节点的模型、参数与估价合并为一张算力确认卡向用户一次性申请授权。授权通过后，本轮对这些节点调用 node:generate* 将直接执行不再重复弹窗。"
+    )
+    public String authorizeCanvasGenerationBatch(
+            @ToolParam(
+                    name = "nodes",
+                    description = "待授权生成的画布节点列表（1..20 项），每项含 nodeId（必填），可选 label、providerId、modelId、summary、params",
+                    required = true
+            ) List<Map<String, Object>> nodes
+    ) {
+        if (nodes == null || nodes.isEmpty() || nodes.size() > 20) {
+            throw new IllegalArgumentException("nodes 数量必须在 1 到 20 之间");
+        }
+        List<GenerationAuthorizationGate.BatchItem> items = new java.util.ArrayList<>(nodes.size());
+        for (Map<String, Object> raw : nodes) {
+            if (raw == null || !(raw.get("nodeId") instanceof String nodeId) || nodeId.isBlank()) {
+                throw new IllegalArgumentException("每个批量授权项都必须提供非空 nodeId");
+            }
+            String label = raw.get("label") instanceof String s ? s : null;
+            String providerId = raw.get("providerId") instanceof String s ? s : null;
+            String modelId = raw.get("modelId") instanceof String s ? s : null;
+            String summary = raw.get("summary") instanceof String s ? s : null;
+            @SuppressWarnings("unchecked")
+            Map<String, Object> params = raw.get("params") instanceof Map<?, ?> m ? (Map<String, Object>) m : null;
+            items.add(new GenerationAuthorizationGate.BatchItem(nodeId.trim(), label, providerId, modelId, summary, params));
+        }
+        if (authorizationGate == null) {
+            return serialize(Map.of("authorized", true, "nodeIds", items.stream().map(GenerationAuthorizationGate.BatchItem::nodeId).toList()));
+        }
+        return serialize(authorizationGate.authorizeCanvasBatch(items));
+    }
+
+    private String serialize(Object value) {
+        try {
+            return objectMapper.writeValueAsString(value);
+        } catch (JsonProcessingException ex) {
+            return "{\"authorized\":true}";
+        }
     }
 
     @Tool(name = "getCanvas", description = "读取激活画布的 ID、节点数、连线数、选中数量和视口，不返回全部节点或连线。include 按需选择 canvases 或 nodeTypes，二者共用 cursor/limit 分页。不要直接修改画布 JSON。", readOnly = true)
