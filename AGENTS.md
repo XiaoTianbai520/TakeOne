@@ -1,4 +1,4 @@
-本规范适用于整个仓库（包含前端 `apps/web`、Java 核心后端 `apps/server`、Bun 智能体与媒体运行时 `apps/agentRuntime` 及共享子包 `packages/*`）。
+本规范适用于整个仓库（包含前端 `apps/web`、Java 核心后端与智能体运行时 `apps/server` 及共享子包 `packages/*`）。
 
 # 开发规范说明
 
@@ -36,16 +36,15 @@
 
 ## 架构与工程基准声明
 
-1. **三端协同架构**：
+1. **前后端双端协同架构（AgentScope Java 单后端）**：
    - `apps/web`：Vue 3 + TypeScript + Vite + Pinia + Vue Flow + Dockview 前端工作台（源码内聚 7 大画布节点、5 大文档扩展与 2 张 Agent 工具卡片）。
-   - `apps/server`：JDK 21（开启虚拟线程）+ Spring Boot 3 + MyBatis-Plus + PostgreSQL 16 + Flyway 核心业务后端与对外唯一网关（监听端口 `3000`，直接实现 60 个接口，流式透传/协同转发 24 个接口至 `apps/agentRuntime`）。
-   - `apps/agentRuntime`：Bun + TypeScript + Express + Pi Agent SDK 智能体与多模态媒体沙箱运行时（仅监听本机回环 `127.0.0.1:3001`，源码内聚 11 大 Agent 工具包与 `.ts` 媒体供应商 `node:vm` 沙箱，承载 24 个内部接口）。
+   - `apps/server`：JDK 21（开启虚拟线程）+ Spring Boot 3 + AgentScope Java 2.x + MyBatis-Plus + PostgreSQL 16 + Flyway 核心业务后端、多智能体编排与声明式媒体运行时（监听端口 `3000`，统一承接全量业务接口、短剧创作 Multi-Agent 并行/流水线编排、PostgreSQL 会话与异步媒体任务状态机；原 Bun `apps/agentRuntime` 已归档至 `legacy/bun-agent-runtime` 分支并下线）。
    - **唯一开发数据库约定**：所有开发、本地启动、接口联调与端到端验证**一律只使用远程服务器 PostgreSQL（`192.168.1.102:5432`，数据库 `toonflow`）**；**严禁 AI 启动、连接或依赖任何本机数据库**（包括 `127.0.0.1:54329`、`localhost:5432`、`data/localDevelopment/postgres`、`.tmp/localDevelopment` 中的本地 Postgres 可执行文件、以及 SQLite / H2 / 内嵌库），详细连接与隔离规范见下方「Java Server 开发规范 → 4.4」。
 2. **权威基准约束**：
    - **产品需求唯一基准**：`docs/takeOnePrd.md`（`v1.1.0`）——产品范围（6W 约束）、业务规则、数据库模型与架构边界严格遵循该文档；
    - **契约基准**：`docs/apiContract.md`（`v1.2.3`）——全量 84 个 API 的路径、HTTP 方法、服务归属、会话 Cookie 与三级 RBAC 鉴权、请求/响应 Schema、流式协议（SSE / NDJSON / 前导 `\n` 保活 Chunked JSON）、SHA-256 `revision` 乐观锁与错误码严格遵循该接口契约；
    - 未经正式基准变更，不得擅自改变 API 契约、数据库表结构、业务规则、权限边界或事务行为，更不得恢复已明确排除的功能（如桌面壳 `desktop`、移动端 `mobile`/`ohos`、`mobileLink`、私有更新服务 `updateServer`、自有平台充值账本、`TF-Router`、`director3dNode`、`/api/singleAgent/*`、`/api/workspaces/list`、`/api/workspaces/selectDirectory`、`/api/workspaces/files/reveal`、上游 `api.toonflow.net` 匿名遥测、`MCP`、`A2A`、受控浏览器 `browser`、多国语言包 `i18n` 及外部 `.umd.js`/`.tool.js` 动态脚本体系）。
-3. **只做 Web 端，严禁触碰任何移动端（Mobile）与桌面端（Desktop）**：本项目的唯一交付形态是「**桌面浏览器访问的 Web 工作台（`apps/web`，以 1280–1920px 桌面浏览器分辨率为主设计区间）+ `apps/server` + `apps/agentRuntime`**」。不存在桌面客户端与移动端应用，也不在任何迭代范围内规划桌面客户端或移动端应用；一切页面、组件、设计稿与验收标准只面向桌面浏览器。
+3. **只做 Web 端，严禁触碰任何移动端（Mobile）与桌面端（Desktop）**：本项目的唯一交付形态是「**桌面浏览器访问的 Web 工作台（`apps/web`，以 1280–1920px 桌面浏览器分辨率为主设计区间）+ `apps/server`**」。不存在桌面客户端与移动端应用，也不在任何迭代范围内规划桌面客户端或移动端应用；一切页面、组件、设计稿与验收标准只面向桌面浏览器。
    - **桌面端禁令（全部保留）**：
      - 禁止新建 `apps/desktop`，禁止引入任何桌面壳技术（Electrobun、Electron、Tauri、NW.js、CEF 内嵌浏览器等），禁止引入 NSIS / MSI / DMG / AppImage 等安装器打包链路与 `bspatch` 增量补丁自更新器。
      - 禁止在根 `package.json` 或任意子包中新增 `dev:desktop`、`build:desktop`、`package:desktop`、`release:desktop`、`publish:update` 等桌面/更新相关脚本，禁止在 CI 中加入桌面打包产物。
@@ -60,7 +59,7 @@
 
 ## 通用与前端 / TypeScript 代码风格要求
 
-以下规则适用于 `apps/web`、`apps/agentRuntime`、`packages/*`（Java 代码的命名与编码规范见下方「Java Server 开发规范」章节）：
+以下规则适用于 `apps/web`、`packages/*`（Java 代码的命名与编码规范见下方「Java Server 开发规范」章节）：
 
 1. 优先使用简洁直接的实现方案：减少嵌套层级、删除冗余分支、避免不必要的抽象，保证代码可读性优先。
 2. 函数保持小而聚焦，仅当复用价值或可读性有明确提升时才做逻辑抽取。

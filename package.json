@@ -22,12 +22,10 @@
     "packages/*"
   ],
   "scripts": {
-    "dev": "bun run --filter '@toonflow/web' --filter '@toonflow/agent-runtime' dev",
+    "dev": "bun run --filter '@toonflow/web' dev",
     "dev:web": "bun run --filter '@toonflow/web' dev",
-    "dev:agentRuntime": "bun run --filter '@toonflow/agent-runtime' dev",
-    "build": "bun run --filter '@toonflow/web' --filter '@toonflow/agent-runtime' build",
+    "build": "bun run --filter '@toonflow/web' build",
     "build:web": "bun run --filter '@toonflow/web' build",
-    "build:agentRuntime": "bun run --filter '@toonflow/agent-runtime' build",
     "typecheck": "bun run --filter '@toonflow/*' typecheck"
   },
   "devDependencies": {

@@ -80,29 +80,13 @@ if errorlevel 1 (
 )
 echo [ok] Remote PostgreSQL reachable
 
-rem ---------- 2. Bun agentRuntime :3001 ----------
-call :port 3001
-if not errorlevel 1 (
-  echo [=] agentRuntime already running
-) else (
-  echo [^>] starting agentRuntime ...
-  start "ToonFlow Runtime :3001" /D "%ROOT%\apps\agentRuntime" cmd /k ""%BUN_EXE%" run dev"
-  call :wait 3001 60
-  if errorlevel 1 (
-    echo [x] agentRuntime not ready in 60s - check the Runtime window
-    pause
-    exit /b 1
-  )
-  echo [ok] agentRuntime ready
-)
-
-rem ---------- 3. Java :3000 ----------
+rem ---------- 2. Java :3000 (Spring Boot + AgentScope Java) ----------
 call :port 3000
 if not errorlevel 1 (
   echo [=] Java server already running
 ) else (
   echo [^>] starting Java server ^(first compile 20-60s^) ...
-  start "ToonFlow Server :3000" /D "%ROOT%\apps\server" cmd /k mvn spring-boot:run
+  start "TakeOne Server :3000" /D "%ROOT%\apps\server" cmd /k mvn spring-boot:run
   call :wait 3000 180
   if errorlevel 1 (
     echo [x] Java server not ready in 180s - check the Server window
@@ -112,13 +96,13 @@ if not errorlevel 1 (
   echo [ok] Java server ready
 )
 
-rem ---------- 4. Vite :5173 ----------
+rem ---------- 3. Vite :5173 ----------
 call :port 5173
 if not errorlevel 1 (
   echo [=] Web already running
 ) else (
   echo [^>] starting Vite ...
-  start "ToonFlow Web :5173" /D "%ROOT%" cmd /k ""%BUN_EXE%" run dev:web"
+  start "TakeOne Web :5173" /D "%ROOT%" cmd /k ""%BUN_EXE%" run dev:web"
   call :wait 5173 120
   if errorlevel 1 (
     echo [x] Vite not ready in 120s
@@ -160,7 +144,7 @@ exit /b %errorlevel%
 
 :stop
 echo Stopping TakeOne dev services ...
-for %%P in (3000 3001 5173) do call :killport %%P
+for %%P in (3000 5173) do call :killport %%P
 echo Done.
 timeout /t 2 >nul 2>&1
 exit /b 0
