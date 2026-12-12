@@ -1,25 +1,26 @@
-# TakeOne 产品需求文档（PRD）与工程交付标准（v1.1 用户系统与多用户项目协作版）
+# TakeOne 产品需求文档（PRD）与工程交付标准（v1.2 AgentScope Java 单后端与多智能体协作版）
 
-> **文档版本**：`v1.1.0`（基于已完工归档的 [`takeOnePrdV1.0.md`](archive/takeOnePrdV1.0.md) 演进）
-> **最后更新**：`2026-12-06`
-> **状态**：正式生效（Active Baseline — 指导 v1.1 研发、契约修订与验收）
-> **品牌基准**：产品品牌名唯一为 **TakeOne**（Logo 资产见 `packages/assets/logo.svg` 与 `packages/assets/logoBadge.svg`）。正文所有产品名、页面文案、Agent 名称一律为 `TakeOne`；历史代码与基础设施标识符（`@toonflow/*`、`TOONFLOW_INTERNAL_TOKEN`、`X-Toonflow-Internal-Token`、`TOONFLOW_DATA_DIR`、`toonflowCanvas`、数据库 `toonflow`、Java 包 `com.toonflow.server`）按 [`AGENTS.md`](../AGENTS.md) 约定保持不变，**v1.1 新增标识符一律不再使用旧品牌词根**。
+> **文档版本**：`v1.2.0`（基于 `v1.1.0` 多用户协作基线与已归档的 [`takeOnePrdV1.0.md`](archive/takeOnePrdV1.0.md) 演进）
+> **最后更新**：`2026-12-12`
+> **状态**：正式生效（Active Baseline — 指导研发、契约修订与验收）
+> **品牌基准**：产品品牌名唯一为 **TakeOne**（Logo 资产见 `packages/assets/logo.svg` 与 `packages/assets/logoBadge.svg`）。正文所有产品名、页面文案、Agent 名称一律为 `TakeOne`；历史代码与基础设施标识符（`@toonflow/*`、`TOONFLOW_DATA_DIR`、`toonflowCanvas`、数据库 `toonflow`、Java 包 `com.toonflow.server`）按 [`AGENTS.md`](../AGENTS.md) 约定保持不变，**新增标识符一律不再使用旧品牌词根**。
 > **配套基准文档**：
 > - 历史 v1.0 基线归档：[`docs/archive/takeOnePrdV1.0.md`](archive/takeOnePrdV1.0.md)
-> - 接口契约规范：[`docs/apiContract.md`](apiContract.md)（`v1.2.3`，含 `DEC-15`）
+> - 接口契约规范：[`docs/apiContract.md`](apiContract.md)（`v1.3.0`，含 `DEC-15` 与异步媒体任务端点）
 > - 视觉设计规范与登录设计稿：[`docs/design.md`](design.md)（含全部设计稿索引）、[`docs/design/loginRedesignV2.html`](design/loginRedesignV2.html)（登录页 v2「双栏叙事」）、[`docs/design/loginResponsiveV2.html`](design/loginResponsiveV2.html)（分辨率与浏览器缩放适配规则）、[`docs/design/loginPrototype.html`](design/loginPrototype.html)（响应式原型）；历史方案评审归档见 [`docs/design/archive/`](design/archive/)
 > - 用户操作手册：[`docs/userManual.md`](userManual.md)（`v1.1`，面向终端用户的界面操作说明）
 
 | 版本号 | 日期 | 变更摘要 |
 | :--- | :--- | :--- |
-| `TakeOne v1.0`（已归档） | `2026-12-02` | 完成三端协同底座（Vue 3 + Spring Boot 3 / PostgreSQL 16 + Bun AgentRuntime）、7 大内聚画布节点、5 大文档扩展、11 大 Agent 工具与服务端托管工作区闭环，归档至 `docs/archive/takeOnePrdV1.0.md` |
-| `v1.1.0` | `2026-12-02` | 新增**多用户账号体系与多用户项目协作管理**：支持极简用户名+密码注册登录、系统管理员后台（账号启停/重置密码/强制级联删号/开放注册开关/FFmpeg 管理）、用户级完全独立的模型算力与个人空间隔离、项目三级协作权限（`Owner` / `Manager` / `Editor`）、项目内按用户隔离 Agent 会话及 v1.0 存量数据首个管理员无损接管 |
+| `TakeOne v1.0`（已归档） | `2026-12-02` | 完成初始多端协同底座、7 大内聚画布节点、5 大文档扩展、Agent 工具与服务端托管工作区闭环，归档至 `docs/archive/takeOnePrdV1.0.md` |
+| `v1.1.0` | `2026-12-02` | 新增**多用户账号体系与多用户项目协作管理**：极简用户名+密码注册登录、系统管理员后台、用户级完全独立的模型算力与个人空间隔离、项目三级协作权限（`Owner` / `Manager` / `Editor`） |
+| `v1.2.0` | `2026-12-12` | **架构收敛为纯 `Vue 3 + Spring Boot 3 (Java 21 + AgentScope Java) + PostgreSQL 16` 单后端**：引入 AgentScope Java 2.x 接管主 Agent 运行时与短剧 Multi-Agent 并行/流水线编排（`scriptwriter` / `prompt_designer` / `canvas_director` / `post_editor`），会话与长期记忆入库（`V3`）；以声明式 HTTP JSON 模板 + SSRF 防护 + PostgreSQL 异步媒体任务状态机（`V4`）取代 `node:vm` 任意脚本执行；下线 Bun `apps/agentRuntime`（归档至 `legacy/bun-agent-runtime`）并默认关闭磁盘快照双写 |
 
 > [!IMPORTANT]
 > **工程基准继承与演进声明**
-> 1. **基线继承**：`TakeOne v1.0`（见 [`takeOnePrdV1.0.md`](archive/takeOnePrdV1.0.md)）中已建成的核心创作能力——无限画布 7 大内聚节点、文档工作台 5 大扩展、AI Agent 11 大内聚工具、`.ts` 媒体供应商 `node:vm` 沙箱、FFmpeg 成片合成、三类流式协议透传及 SHA-256 `revision` 乐观锁——在 `v1.1` 中**完整保留且不退化**。
-> 2. **v1.1 核心演进**：解除 v1.0 阶段「4.2 延期项第 4 条（多用户账号登录与 RBAC 权限隔离）」的冻结，将系统从「单实例全员匿名共用」升级为**「多用户独立算力空间 + 项目级多成员角色协作」**架构。
-> 3. **系统运维边界（DEC-15）**：FFmpeg 运行方式由部署统一指定。系统管理员在 Web 设置中管理下载并查看诊断，普通成员查看可用状态，依赖缺失只反馈给发起方。媒体供应商在线调试器仅供系统管理员使用，个人供应商仍遵循 U3 的归属规则。
+> 1. **基线继承**：`TakeOne v1.0/v1.1` 中已建成的核心创作能力与多用户 RBAC 隔离——无限画布 7 大内聚节点、文档工作台 5 大扩展、画布与提问反向 RPC、FFmpeg 成片合成、三类流式协议及 SHA-256 `revision` 乐观锁——在 `v1.2` 中**完整保留且不退化**。
+> 2. **v1.2 单后端收敛**：彻底消除双语言运行时分裂与 `DataSnapshotSyncService` 磁盘双写包袱，所有智能体推理、多智能体编排、声明式媒体生成与异步任务均在 `apps/server`（JDK 21 虚拟线程）内原生执行并直读写 PostgreSQL 16。
+> 3. **系统运维边界（DEC-15）**：FFmpeg 运行方式由部署统一指定。系统管理员在 Web 设置中管理下载并查看诊断，普通成员查看可用状态，依赖缺失只反馈给发起方。媒体供应商在线调试器仅供系统管理员使用，个人供应商仍遵循 U3 的归属规则。账号封禁须走管理 API 以触发 `UserStreamRegistry.abortAll()` 即时断流。
 
 ---
 
@@ -143,9 +144,9 @@ flowchart LR
 
 ## 第二部分：系统架构、数据模型与权限规格
 
-### 7. 多用户三端工程架构与安全隔离设计
+### 7. 多用户双端单后端工程架构与安全隔离设计
 
-#### 7.1 多用户三端拓扑与磁盘隔离结构
+#### 7.1 单后端拓扑与受管存储结构（v1.2）
 
 ```mermaid
 flowchart TB
@@ -153,43 +154,34 @@ flowchart TB
         LoginUI["/login 登录与注册页<br/>(唯一用户名 + 密码 + 记住我)"]
         HelloUI["/hello 个人模型引导页<br/>(按当前用户模型状态判定)"]
         HomeUI["/home 多用户项目台<br/>(全部 / 我拥有的 / 共享给我的 + 成员管理弹窗)"]
-        WorkUI["/workspace 协作工作台<br/>(共享画布与文档 + 独立 Agent 会话)"]
+        WorkUI["/workspace 协作工作台<br/>(共享画布与文档 + 多智能体协作流)"]
         AdminUI["设置中心: 个人资料 + 系统管理面板(仅 admin 可见)<br/>(注册开关 / 用户启停 / 重置密码 / 级联删号)"]
     end
 
-    subgraph JavaServer["核心业务与鉴权网关: apps/server (Spring Boot 3, 端口 3000)"]
-        AuthFilter["Session Cookie 鉴权过滤器 + 登录限流器<br/>解析 currentUser (userId, username, role)"]
+    subgraph JavaServer["统一核心后端与智能体运行时: apps/server (JDK 21 + Spring Boot 3 + AgentScope Java, 端口 3000)"]
+        AuthFilter["Session Cookie 鉴权过滤器 + 滑动窗口登录限流<br/>解析 currentUser (userId, username, role)"]
         AdminAcl["系统管理与角色守卫<br/>(/api/auth/*, /api/admin/*, FFmpeg 管控)"]
         ProjectAcl["项目成员三级 RBAC 守卫<br/>校验 directory -> project -> memberRole (owner/manager/editor)"]
         UserSvc["用户隔离业务服务<br/>(Settings / Providers / Personalization / Assets / Skills 按 userId 隔离)"]
-        SyncSvc["按用户原子快照同步器 (DataSnapshotSyncService)<br/>按 userId 增量/全量对账同步至 data/users/<userId>/"]
-        ProxySvc["流式反向代理网关<br/>注入 X-Toonflow-Internal-Token + X-TakeOne-User-Id"]
+        AgentEngine["AgentScope Java 执行引擎 & Multi-Agent 编排<br/>ReActAgent + 并行 Fan-out / 串行 Pipeline + 反向 RPC 桥接"]
+        MediaEngine["声明式 HTTP 媒体供应商引擎 & 异步任务状态机<br/>JSON 模板 + SSRF 防护 + 幂等任务队列"]
     end
 
-    subgraph DB["PostgreSQL 16 (唯一权威数据源)"]
-        Tables[("新增: sys_user / sys_user_session / sys_system_config / workspace_project_member<br/>按 user_id 隔离: sys_setting / sys_personalization / ai_language_provider / ai_media_provider / skill_meta<br/>扩展归属: workspace_project (owner_user_id)")]
+    subgraph DB["PostgreSQL 16 (唯一权威数据源, Flyway V1–V4)"]
+        Tables[("基础与权限 (V1/V2): sys_user / sys_user_session / sys_system_config / workspace_project_member / sys_setting / sys_personalization / ai_language_provider / ai_media_provider / skill_meta / workspace_project<br/>智能体持久化 (V3): agent_session / agent_message / agent_memory<br/>异步媒体任务 (V4): media_generation_task")]
     end
 
-    subgraph BunRuntime["智能体与媒体运行时: apps/agentRuntime (Bun, 127.0.0.1:3001)"]
-        Ctx["AsyncLocalStorage 请求上下文<br/>提取并绑定 X-TakeOne-User-Id"]
-        AgentIso["按用户隔离 Agent 引擎<br/>读取用户专属快照 + 读写项目 .agent/sessions/<userId>/"]
-        SandboxIso["按用户隔离媒体沙箱<br/>加载 data/users/<userId>/providers/*.ts + 绑定用户级 balance accountId"]
+    subgraph Disk["受管本地存储 (TOONFLOW_DATA_DIR)"]
+        SysDir[("data/ffmpeg/ (服务器共享二进制)")]
+        UserDir[("data/users/<userId>/<br/>assets/* / skills/* (个人素材与自定义技能)")]
+        ProjDir[("data/workspaces/<projectDir>/<br/>*.json / *.md / assets/* (项目成员共享)")]
     end
 
-    subgraph Disk["共享本地磁盘存储 (TOONFLOW_DATA_DIR)"]
-        SysDir[("data/<br/>ffmpeg/ (服务器共享二进制)")]
-        UserDir[("data/users/<userId>/<br/>settings.json / providers/*.ts / memories/memory.md / AGENTS.md / assets/* / skills/*")]
-        ProjDir[("data/workspaces/<projectDir>/<br/>*.json / *.md / assets/* (项目成员共享)<br/>.agent/sessions/<userId>/*.jsonl (按成员隔离)")]
-    end
-
-    Browser -->|"REST / Range 媒体流 / SSE / NDJSON (自动携带 HttpOnly Cookie)"| AuthFilter
+    Browser -->|"REST / Range 媒体流 / SSE / NDJSON / Chunked JSON"| AuthFilter
     AuthFilter --> AdminAcl & ProjectAcl & UserSvc
-    ProjectAcl --> ProxySvc
-    AdminAcl & UserSvc & ProjectAcl <--> Tables
-    UserSvc --> SyncSvc --> UserDir
-    ProxySvc -->|"内部回环 HTTP + X-TakeOne-User-Id"| Ctx
-    Ctx --> AgentIso & SandboxIso
-    AgentIso & SandboxIso <--> UserDir & ProjDir & SysDir
+    ProjectAcl --> AgentEngine & MediaEngine
+    AdminAcl & UserSvc & ProjectAcl & AgentEngine & MediaEngine <--> Tables
+    UserSvc & AgentEngine & MediaEngine <--> UserDir & ProjDir & SysDir
 ```
 
 **受管磁盘目录标准结构（`data/`）**：
@@ -197,23 +189,13 @@ flowchart TB
 data/
 ├── ffmpeg/                              # [全站共享] 服务器级 FFmpeg 二进制目录（仅 admin 可触发下载/取消，全员可执行）
 ├── users/                               # [按用户严格物理隔离]
-│   └── <userId>/                        # 以数据库 sys_user.id 数字主键命名，避免用户名改名或特殊字符问题
-│       ├── settings.json                # 该用户的系统配置、LLM Key 与工具配置派生快照
-│       ├── AGENTS.md                    # 该用户的全局 Agent 行为准则派生快照
-│       ├── memories/
-│       │   └── memory.md                # 该用户的全局长期记忆派生快照
-│       ├── providers/
-│       │   └── *.ts                     # 该用户私有的媒体模型供应商沙箱源码快照
+│   └── <userId>/                        # 以数据库 sys_user.id 数字主键命名
 │       ├── assets/                      # 该用户私有的跨项目个人素材库
 │       └── skills/                      # 该用户私有的自定义安装技能包
 └── workspaces/                          # [按项目成员 RBAC 授权共享]
     └── <projectDir>/                    # 服务端托管项目目录
         ├── 画布1.json                    # 项目全员共享读写（乐观锁保护）
-        ├── assets/                      # 项目级角色/场景/分镜产物（项目全员共享读写）
-        └── .agent/
-            └── sessions/
-                └── <userId>/            # [项目内按用户隔离] 各成员独立的 Agent 会话 JSONL 与树索引
-                    └── *.jsonl
+        └── assets/                      # 项目级角色/场景/分镜产物（含媒体生成自动落盘）
 ```
 
 ---

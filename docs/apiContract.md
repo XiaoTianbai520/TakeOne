@@ -1,10 +1,10 @@
 # TakeOne Next-Gen API 接口契约规范（API Contract Specification）
 
-> **文档版本**：`v1.2.3`（对应活跃产品需求基准 `v1.1.0`，含 `DEC-01 ~ DEC-15`）
-> **最后更新**：`2026-12-06`
-> **状态**：已封板（增量变更 `DEC-15` 已登记）
-> **品牌基准**：产品品牌名为 **TakeOne**；文档标题、示例文案中的品牌一律为 `TakeOne`，`@toonflow/*`、`TOONFLOW_INTERNAL_TOKEN`、`X-Toonflow-Internal-Token` 等属历史代码标识符不随品牌更名，v1.1+ 新增内部请求头与 Cookie 统一采用新品牌命名（`takeOneSession`、`X-TakeOne-User-Id`）。
-> **配套基准文档**：[`takeOnePrd.md`](takeOnePrd.md)（`v1.1.0` 活跃基准；v1.0 归档基线见 [`takeOnePrdV1.0.md`](archive/takeOnePrdV1.0.md)）
+> **文档版本**：`v1.3.0`（对应活跃产品需求基准 `v1.2.0`，含 `DEC-01 ~ DEC-16`）
+> **最后更新**：`2026-12-12`
+> **状态**：已封板（增量变更 `DEC-16` 已登记：AgentScope Java 单后端收敛与异步媒体任务状态机）
+> **品牌基准**：产品品牌名为 **TakeOne**；文档标题、示例文案中的品牌一律为 `TakeOne`，`@toonflow/*` 等属历史代码标识符不随品牌更名，新增 Cookie 与会话字段统一采用新品牌命名（`takeOneSession`）。
+> **配套基准文档**：[`takeOnePrd.md`](takeOnePrd.md)（`v1.2.0` 活跃基准；v1.0 归档基线见 [`takeOnePrdV1.0.md`](archive/takeOnePrdV1.0.md)）
 
 | 版本号 | 日期 | 变更摘要 |
 | :--- | :--- | :--- |
@@ -17,6 +17,7 @@
 | `v1.2.1` | `2026-12-05` | 落实 `DEC-13`：首页「导入项目」入口下线（项目一律由服务端在 `data/workspaces` 下创建与托管，磁盘目录纳管不再作为面向用户的创作入口）；前端移除 `workspacePicker` 组件与 `GET /api/workspaces/list` 调用，服务端接口按 `DEC-06` 保留但当前无调用方，接口总数仍为 **87 个**（无接口删除、无契约字段变更） |
 | `v1.2.2` | `2026-12-05` | 落实 `DEC-14`：彻底下线桌面/本地目录遗留接口 `GET /api/workspaces/list` 与 `POST /api/workspaces/selectDirectory`，全量接口总数 `87 → 85`（Spring Boot 61 + Bun 协同/代理 24）；同步清理前端桌面/移动端平台桥接、绝对路径复制与上游遥测上报 |
 | `v1.2.3` | `2026-12-06` | 落实 `DEC-15`：FFmpeg 采用部署级运行方式，限制安装详情与进度，退役全站通知；供应商在线调试仅限系统管理员。接口总数 `85 → 84`（Spring Boot 60 + Bun 协同/代理 24） |
+| `v1.3.0` | `2026-12-12` | 落实 `DEC-16`：**全量接口收敛至单一 `apps/server`（JDK 21 + Spring Boot 3 + AgentScope Java 2.x）**，下线独立 Bun `apps/agentRuntime`（归档至 `legacy/bun-agent-runtime`）并默认关闭磁盘快照双写；新增 4 个异步媒体任务状态机端点（`/api/ai/media/tasks/**`），原 `/api/providers/media/*` 升级为声明式 HTTP JSON 模板（含 SSRF 防护），原 `/api/agent/*` 新增短剧 Multi-Agent 并行与流水线编排。接口总数 `84 → 88`（全部由 `apps/server` 原生提供，公开 3 个、需登录 85 个） |
 
 > [!IMPORTANT]
 > **文档命名与权威性声明（Document Authority & Governance）**
@@ -24,7 +25,7 @@
 > 2. **双基准职责边界**：
 >    - [`takeOnePrd.md`](takeOnePrd.md)（`docs/takeOnePrd.md`，v1.0 基线见 `docs/archive/takeOnePrdV1.0.md`）负责定义**产品范围（6W 约束）、业务规则、领域模型与架构决策**；
 >    - [`apiContract.md`](apiContract.md)（本文档）负责定义**接口路径、HTTP 方法、服务归属、请求/响应 Schema、流式协议、错误码与跨服务调用约定**。
-> 3. **冲突解决机制**：两份文档共同构成项目正式工程基准。任何前后端开发、网关迁移（Spring Boot 3）或运行时重构（Bun AgentRuntime）不得单方面偏离契约；当实现或需求与任一基准发生冲突时，必须先在本文档第 4 节登记变更单，并同步修订 `docs/takeOnePrd.md` 与 `docs/apiContract.md` 后方可合入代码。
+> 3. **冲突解决机制**：两份文档共同构成项目正式工程基准。任何前后端开发不得单方面偏离契约；当实现或需求与任一基准发生冲突时，必须先在本文档第 4 节登记变更单，并同步修订 `docs/takeOnePrd.md` 与 `docs/apiContract.md` 后方可合入代码。
 
 ---
 
@@ -32,7 +33,7 @@
 
 ### 1.1 统一响应格式（`ApiResponse<T>`）
 
-除明确标记为**二进制文件流（Binary Stream）**、**SSE 流（`text/event-stream`）**或**NDJSON 流（`application/x-ndjson`）**的接口外，所有 REST 接口（无论由 Spring Boot 3 直接处理还是由 Bun `agentRuntime` 处理后返回）均必须返回如下 JSON 信封结构（对应源码 [`responseFormat.ts`](../apps/agentRuntime/src/lib/responseFormat.ts)）：
+除明确标记为**二进制文件流（Binary Stream）**、**SSE 流（`text/event-stream`）**或**NDJSON 流（`application/x-ndjson`）**的接口外，所有 REST 接口均由 `apps/server` 原生返回如下 JSON 信封结构（对应源码 [`ApiResponse.java`](../apps/server/src/main/java/com/toonflow/server/common/ApiResponse.java)）：
 
 ```ts
 export interface ApiResponse<T = unknown> {
@@ -1746,15 +1747,14 @@ flowchart LR
 | **DEC-12** | v1.1 会话、首次引导、项目归属和密码 | 无效 Cookie 登出清除 Cookie 后返回 `401`；引导完成按账号保留，删光模型后仍可进入工作台；`owned` 按现任 `ownerUserId` 判定，项目台显示「我拥有的」；新密码统一校验 8–72 个 Unicode 码点并存为 Argon2id，集成期 PBKDF2 仅做兼容验证和升级。 |
 | **DEC-13** | 首页「导入项目」入口下线 | 项目唯一创建路径为服务端在 `data/workspaces` 下新建（`POST /api/workspaces/projects`），首页不再提供「选择服务器已有目录并打开为项目」的入口：前端删除「导入项目」按钮、`workspacePicker` 组件及 `openProject()` 的目录选择分支，不再调用 `GET /api/workspaces/list`。磁盘目录纳管如确有运维需要，由管理员在服务端侧处理，不作为面向终端用户的产品功能。 |
 | **DEC-14** | 彻底清理桌面/移动端遗留接口与桥接 | 下线移除服务端目录浏览接口 `GET /api/workspaces/list` 与宿主机原生文件夹选择接口 `POST /api/workspaces/selectDirectory`（删除 `WorkspaceDirectoryPicker`），全量接口总数锁定为 **85 个**（Spring Boot 61 + Bun 协同/代理 24，其中公开 3 个、需登录 82 个）。前端同步移除桌面/移动端平台桥接（`platform.ts`、`clipboard.ts` 桌面分支、`saveFile.ts` 桌面/移动分支、`browserCapabilities.ts`）、文件树「复制绝对路径」、上游 `api.toonflow.net` 匿名遥测上报及孤立废弃模块；共享包与根目录移除 Android/OHOS 兼容、桌面/移动端 CI 流水线与旧单容器 `Dockerfile`。 |
-| **DEC-15** | FFmpeg 系统运维与供应商在线调试权限 | FFmpeg 由 Java 与 Bun 统一读取部署变量 `TAKEONE_FFMPEG_MODE`（默认 `auto`，另支持 `download`、`system`），个人设置中的遗留字段忽略。普通成员的状态响应只含 `ready`，管理员可读取安装详情和进度并下载、取消。移除全站通知接口，执行依赖缺失返回发起方。供应商 `/api/providers/debug/inspect` 与 `/api/providers/debug/run` 仅限系统管理员。接口共 84 个，其中 3 个公开。 |
+| **DEC-15** | FFmpeg 系统运维与供应商在线调试权限 | FFmpeg 统一读取部署变量 `TAKEONE_FFMPEG_MODE`（默认 `auto`，另支持 `download`、`system`），个人设置中的遗留字段忽略。普通成员的状态响应只含 `ready`，管理员可读取安装详情和进度并下载、取消。移除全站通知接口，执行依赖缺失返回发起方。供应商 `/api/providers/debug/inspect` 与 `/api/providers/debug/run` 仅限系统管理员。接口共 84 个，其中 3 个公开。 |
+| **DEC-16** | AgentScope Java 单后端收敛与异步媒体任务状态机（`takeOnePrd.md` `v1.2.0`） | 1. **单后端收敛**：原由 Bun `apps/agentRuntime` 承载的 24 个接口全部收敛进 `apps/server`（JDK 21 虚拟线程 + Spring Boot 3 + AgentScope Java 2.x），原 Bun 代码归档至 `legacy/bun-agent-runtime` 分支并下线；`DataSnapshotSyncService` 默认关闭（`toonflow.snapshot.enabled=false`），不再依赖共享卷双写。<br/>2. **会话与 Multi-Agent**：`/api/agent/*` 会话与长期记忆落 PostgreSQL（`V3`: `agent_session` / `agent_message` / `agent_memory`），支持跨轮工具调用历史回灌与短剧领域 4 大专职子 Agent 并行/流水线编排。<br/>3. **声明式媒体引擎与异步状态机**：以声明式 JSON 模板 + SSRF 防护取代 `node:vm` 任意脚本执行；新增 4 个异步媒体任务端点：`POST /api/ai/media/tasks`（支持 `Idempotency-Key` 幂等提交）、`GET /api/ai/media/tasks/{id}`、`GET /api/ai/media/tasks`、`POST /api/ai/media/tasks/{id}/cancel`（落库 `V4`: `media_generation_task`），并完整保留原 `POST /api/ai/media/generate` 前导 `\n` 保活 Chunked JSON 兼容。全量接口总数锁定为 **88 个**（全部由 `apps/server` 原生提供，公开 3 个、需登录 85 个）。 |
 
 ### 4.2 剩余待确认实现细节（Remaining Implementation-Level TBD Items）
 
-上一轮架构与协议级的 `TBD-01 ~ TBD-03` 已全部转化为正式基准决议 `DEC-07 ~ DEC-09`。遵循“不编造未定义参数、将实现级可调参数与基准约束解耦”的原则，以下 4 项属于**工程编码阶段确定的实现参数（Implementation Parameters）**，保留 `TBD` 标记供研发阶段配置：
+随着 `DEC-16` 落地，原 `TBD-IMP-01`（磁盘快照同步）与 `TBD-IMP-03`（Spring Boot ↔ Bun 内部转发）均已随单后端收敛而退役；保留以下实现级可调参数：
 
-| 编号 | 关联模块 | 待编码阶段确定的实现参数说明 | 基准约束边界 |
+| 编号 | 关联模块 | 实现参数说明 | 基准约束边界 |
 | :--- | :--- | :--- | :--- |
-| **`TBD-IMP-01`** | Spring Boot 3 → `data/users/<userId>/` 派生快照同步器 | 事务提交后同步重试的具体次数（如 3 次）、指数退避间隔（如 `50ms / 150ms / 450ms`）及后台持续恢复队列的轮询周期。 | 必须满足 `DEC-08` & `DEC-11`：严禁静默忽略失败，具备启动全量对账、按 `userId` 持续恢复与状态可观测日志。 |
 | **`TBD-IMP-02`** | 前端 `GET /api/ai/media/balanceEvents` 404 重连控制器 | 前端在收到 `404` 后自动调用 `POST /api/ai/media/balance` 换取新 `accountId` 并重连的最大连续重试次数阈值与冷却时间窗口。 | 必须满足 `DEC-09`：存在明确的重试上限，严禁出现无限 `404 -> balance -> balanceEvents` 死循环。 |
-| **`TBD-IMP-03`** | Spring Boot 3 ↔ Bun `agentRuntime` 内部转发路径映射 | Spring Boot 3 转发 24 个接口至 `127.0.0.1:${TOONFLOW_AGENT_RUNTIME_PORT}` 时，Bun 侧是直接保持同路径 `/api/*` 还是挂载于 `/internal/api/*`（当前 Bun 源码直接注册在 `/api/*`）。 | 对外契约（前端访问路径 `/api/*`）与 `X-Toonflow-Internal-Token`、`X-TakeOne-User-Id` 内部头已 100% 锁定；建议 Bun 侧保持 `/api/*` 原路径以实现零路由重写开销。 |
-| **`TBD-IMP-04`** | `/api/auth/login` 与 `/api/auth/register` 防爆破限流器 | 单 IP / 单用户名滑动窗口的最大允许失败次数（如默认 10 次）、统计窗口时长与触发 `429` 后的冷却秒数，以及 Bun 侧多用户内存缓存的 LRU 上限大小。 | 通过 `application.yml` 可配置化，触发限流时统一返回 HTTP `429` 与 `{ retryAfterSeconds }`。 |
+| **`TBD-IMP-04`** | `/api/auth/login` 与 `/api/auth/register` 防爆破限流器 | 单 IP / 单用户名滑动窗口的最大允许失败次数（默认 10 次）、统计窗口时长（300s）与触发 `429` 后的冷却秒数（300s）。 | 通过 `application.yml` 可配置化，触发限流时统一返回 HTTP `429` 与 `{ retryAfterSeconds }`。 |

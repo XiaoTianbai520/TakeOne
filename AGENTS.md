@@ -10,7 +10,7 @@
    - `packages/assets/logoBadge.svg`：带底板的方形徽标，用于 `36px` 以内的品牌方块（如 `/hello` 引导页 `.brandMark`）；
    - `apps/web/public/favicon.svg`、`apps/web/public/favicon.ico`：浏览器页签图标，由主标导出。
    - 深色 Logo 靠底板区分，**不再使用** `filter: invert(1)` 反色，避免破坏品牌色。
-3. **文档命名**：当前活跃 PRD 为 `docs/takeOnePrd.md`（`v1.1.0`）；原 `docs/newToonflowPrd.md` 已归档至 `docs/archive/takeOnePrdV1.0.md`（`TakeOne v1.0` 历史基线，不再作为开发依据）。正文中的产品名一律为 `TakeOne`；`docs/design.md` 标题为「TakeOne 设计规范」；新增文档禁止再以 `Toonflow` 命名。
+3. **文档命名**：当前活跃 PRD 为 `docs/takeOnePrd.md`（`v1.2.0`）；原 `docs/newToonflowPrd.md` 已归档至 `docs/archive/takeOnePrdV1.0.md`（`TakeOne v1.0` 历史基线，不再作为开发依据）。正文中的产品名一律为 `TakeOne`；`docs/design.md` 标题为「TakeOne 设计规范」；新增文档禁止再以 `Toonflow` 命名。
 4. **以下标识符属于代码与基础设施命名，不是品牌，禁止因改品牌而重命名**：`@toonflow/*` workspace 包作用域、`toonflowCanvas` / `toonflowAgent` 文件标记字段、`.toonflow` 隐藏系统目录、`TOONFLOW_INTERNAL_TOKEN` 与内部请求头 `X-Toonflow-Internal-Token`、`TOONFLOW_DATA_DIR`、`TOONFLOW_AGENT_RUNTIME_PORT`、`TOONFLOW_DB_PASSWORD`、数据库名 `toonflow`、Java 包名 `com.toonflow.server`、仓库目录 `Toonflow-app`、`package.json` 的 `name` 字段。品牌与标识符的边界以本条为准。
 5. **交付前自检**：新增或改动任何页面/组件/文档后，对改动路径执行 `grep -rni "toonflow" <改动路径>`；除第 4 条列出的标识符外不得命中，命中即视为品牌回退，必须修正后才能交付。
 
@@ -20,8 +20,8 @@
 
 | 文档路径                        | 适用角色     | 定位与维护规则                                                                             |
 | --------------------------- | -------- | ----------------------------------------------------------------------------------- |
-| `docs/takeOnePrd.md`        | 全端       | 活跃产品需求基准（`v1.1.0`），定义产品范围（6W 约束）、业务规则、领域模型与架构边界                                     |
-| `docs/apiContract.md`       | 全端       | 活跃接口契约基准（`v1.2.3`），定义全量 84 个接口的路径、鉴权、Schema、流式协议与错误码                                |
+| `docs/takeOnePrd.md`        | 全端       | 活跃产品需求基准（`v1.2.0`），定义产品范围（6W 约束）、业务规则、领域模型与 AgentScope 单后端架构边界                             |
+| `docs/apiContract.md`       | 全端       | 活跃接口契约基准（`v1.3.0`），定义全量 88 个接口的路径、鉴权、Schema、流式协议与错误码                                |
 | `docs/design.md`            | 仅前端      | TakeOne 视觉、组件、动效与网格圆点光效规范；**具体页面设计稿与归档索引统一维护在 `docs/design.md` 第 9 节**，后端与运行时任务无需阅读 |
 | `docs/userManual.md`        | 前端 / 产品  | 面向终端用户的操作手册（`v1.1`）；**维护触发条件见下方说明**                                                 |
 | `docs/deploymentRunbook.md` | 部署 Agent | 线上发布、上线验收与回滚手册                                                                      |
@@ -41,8 +41,8 @@
    - `apps/server`：JDK 21（开启虚拟线程）+ Spring Boot 3 + AgentScope Java 2.x + MyBatis-Plus + PostgreSQL 16 + Flyway 核心业务后端、多智能体编排与声明式媒体运行时（监听端口 `3000`，统一承接全量业务接口、短剧创作 Multi-Agent 并行/流水线编排、PostgreSQL 会话与异步媒体任务状态机；原 Bun `apps/agentRuntime` 已归档至 `legacy/bun-agent-runtime` 分支并下线）。
    - **唯一开发数据库约定**：所有开发、本地启动、接口联调与端到端验证**一律只使用远程服务器 PostgreSQL（`192.168.1.102:5432`，数据库 `toonflow`）**；**严禁 AI 启动、连接或依赖任何本机数据库**（包括 `127.0.0.1:54329`、`localhost:5432`、`data/localDevelopment/postgres`、`.tmp/localDevelopment` 中的本地 Postgres 可执行文件、以及 SQLite / H2 / 内嵌库），详细连接与隔离规范见下方「Java Server 开发规范 → 4.4」。
 2. **权威基准约束**：
-   - **产品需求唯一基准**：`docs/takeOnePrd.md`（`v1.1.0`）——产品范围（6W 约束）、业务规则、数据库模型与架构边界严格遵循该文档；
-   - **契约基准**：`docs/apiContract.md`（`v1.2.3`）——全量 84 个 API 的路径、HTTP 方法、服务归属、会话 Cookie 与三级 RBAC 鉴权、请求/响应 Schema、流式协议（SSE / NDJSON / 前导 `\n` 保活 Chunked JSON）、SHA-256 `revision` 乐观锁与错误码严格遵循该接口契约；
+   - **产品需求唯一基准**：`docs/takeOnePrd.md`（`v1.2.0`）——产品范围（6W 约束）、业务规则、数据库模型与架构边界严格遵循该文档；
+   - **契约基准**：`docs/apiContract.md`（`v1.3.0`）——全量 88 个 API 的路径、HTTP 方法、会话 Cookie 与三级 RBAC 鉴权、请求/响应 Schema、流式协议（SSE / NDJSON / 前导 `\n` 保活 Chunked JSON）、SHA-256 `revision` 乐观锁与错误码严格遵循该接口契约；
    - 未经正式基准变更，不得擅自改变 API 契约、数据库表结构、业务规则、权限边界或事务行为，更不得恢复已明确排除的功能（如桌面壳 `desktop`、移动端 `mobile`/`ohos`、`mobileLink`、私有更新服务 `updateServer`、自有平台充值账本、`TF-Router`、`director3dNode`、`/api/singleAgent/*`、`/api/workspaces/list`、`/api/workspaces/selectDirectory`、`/api/workspaces/files/reveal`、上游 `api.toonflow.net` 匿名遥测、`MCP`、`A2A`、受控浏览器 `browser`、多国语言包 `i18n` 及外部 `.umd.js`/`.tool.js` 动态脚本体系）。
 3. **只做 Web 端，严禁触碰任何移动端（Mobile）与桌面端（Desktop）**：本项目的唯一交付形态是「**桌面浏览器访问的 Web 工作台（`apps/web`，以 1280–1920px 桌面浏览器分辨率为主设计区间）+ `apps/server`**」。不存在桌面客户端与移动端应用，也不在任何迭代范围内规划桌面客户端或移动端应用；一切页面、组件、设计稿与验收标准只面向桌面浏览器。
    - **桌面端禁令（全部保留）**：
@@ -88,15 +88,15 @@
 
 - **画布节点源码内聚**：7 大核心画布节点（`textNode`、`imageNode`、`imageGenerationNode`、`videoNode`、`videoGenerationNode`、`audioNode`、`audioGenerationNode`）及通用节点底座（`nodeCore/`）统一源码内聚于 `apps/web/src/nodes/`，不再编译为外部 `.umd.js` 脚本；首发版本不包含图片 6 大重度精修工作台弹窗与音视频波形剪辑子弹窗（保留视频一键截取首/尾/当前帧与 128 柱 SVG 动态声波播放）。
 - **文档扩展与聊天卡片源码内聚**：5 大文档工作台视图（`canvasNode`、`md`、`image`、`media`、`txt`）统一源码内聚于 `apps/web/src/extensions/`；Agent 交互式提问卡片（`questionCard.vue`）与画布聚焦卡片（`nodeFocusCard.vue`）统一源码内聚于 `apps/web/src/components/agent/toolCards/`。
-- **Agent 工具源码内聚**：11 大 Agent 工具包（`memory`、`subAgent`、`askUser`、`canvas`、`mediaGeneration`、`workspace`、`assetOperator`、`skillOperator`、`ffmpeg`、`webSearch`、`webFetch`）统一源码内聚于 `apps/agentRuntime/src/tools/`，不再使用 `.tool.js` 动态加载。
+- **Agent 工具与多智能体编排源码内聚**：领域工具包（`WorkspaceToolkit`、`AssetToolkit`、`CanvasToolkit`、`AskUserToolkit`、`FfmpegToolkit`、`SkillToolkit`、`MemoryToolkit`、`WebToolkit`、`MediaGenerationToolkit`）与短剧创作 Multi-Agent 编排（`SpecialistRole`、`MultiAgentOrchestrator`、`SubAgentToolkit`、`ReportToolkit`）统一源码内聚于 `apps/server/src/main/java/com/toonflow/server/agent/`，不再使用外部 `.tool.js` 动态加载或独立 Bun 运行时。
 - **保留的两类热插拔扩展机制**：
-  1. **动态媒体供应商（`data/providers/*.ts`）**：通过 Babel AST 静态安全检查后在 Bun `node:vm` 沙箱中隔离加载运行，支持模型定义、`generate`、`getPrice` 实时估价与可选的 `getBalance` 第三方供应商自身余额查询。
-  2. **Markdown 技能包（`data/skills/*/SKILL.md` 及内置 `packages/skills/*`）**：支持在线安装、编辑与导出（`GET /api/plugins/export` 的 `type` 参数仅允许 `"skill"`）。
+  1. **声明式媒体供应商（JSON 模板，存库 `ai_media_provider`）**：由 Java 原生 `DeclarativeMediaProviderEngine` 解析校验与执行，内置 SSRF 防护、模板变量渲染、同步直出/异步轮询与密钥脱敏，支持 `generate`、异步任务状态机（`/api/ai/media/tasks/**`）、`price` 实时估价与可选 `balance` 余额查询（彻底替代原 `node:vm` 任意脚本执行）。
+  2. **Markdown 技能包（`data/users/<userId>/skills/*/SKILL.md` 及内置 `packages/skills/*`）**：支持在线安装、编辑与导出（`GET /api/plugins/export` 的 `type` 参数仅允许 `"skill"`）。
 
 ## 统一文件操作入口
 
-- **Bun 侧（`apps/agentRuntime`、`packages/*`）**：自有代码的磁盘操作统一使用 `@toonflow/file`；Bun 文件对象与写入使用 `@toonflow/file/bun`。直接调用原生 `fs`、`fs/promises`、`Bun.file`、`Bun.write` 仅限 `packages/file` 的实现，不在各模块重复封装底层操作。覆盖保存 JSON、画布、配置记录等完整快照时显式使用 `writeAtomic`；必须同步保存时使用 `writeAtomicSync`。仅新建使用 `exclusive` 或保留原有 `flag: "wx"`，不能用先检查存在再覆盖代替。
-- **Java 侧（`apps/server`）**：工作区文件、全局素材、技能文件及 `data/` 快照同步统一通过 `PathSandbox` 与原子文件操作封装完成——所有路径必须经 `Path.toRealPath()` 校验严格处于授权根目录内（拒绝 `..` 越界、拒绝符号链接逃逸、拒绝访问隐藏系统目录 `.toonflow`），覆盖写入与 `data/` 快照同步必须通过同目录临时文件 + `Files.move(..., ATOMIC_MOVE, REPLACE_EXISTING)` 原子替换完成，并发文本/配置更新必须通过进程内同路径互斥锁队列与 SHA-256 `revision` 乐观锁保护。
+- **Workspace 共享包侧（`packages/*`）**：自有代码的磁盘操作统一使用 `@toonflow/file`；覆盖保存完整快照时显式使用 `writeAtomic`。
+- **Java 侧（`apps/server`）**：工作区文件、全局素材、技能文件及生成媒体落盘统一通过 `PathSandbox` 与原子文件操作封装完成——所有路径必须经 `Path.toRealPath()` 校验严格处于授权根目录内（拒绝 `..` 越界、拒绝符号链接逃逸、拒绝访问隐藏系统目录 `.toonflow`），覆盖写入必须通过同目录临时文件 + `Files.move(..., ATOMIC_MOVE, REPLACE_EXISTING)` 原子替换完成，并发文本/配置更新必须通过进程内同路径互斥锁队列与 SHA-256 `revision` 乐观锁保护。
 - HTTP 传输适配、SDK 持久化、安装备份与回滚等事务留在所属模块，不放进底层 `file` 子包，也不全局修改原生 `fs` 或重写第三方 SDK 的磁盘协议。
 
 
@@ -162,7 +162,7 @@ async function renameJsonFile(path: string, target: string) {
 ## Java Server 开发规范（`apps/server`）
 
 > **适用范围**：`apps/server` 中的所有 Java 代码、Maven 配置及数据库迁移脚本。  
-> **已锁定技术栈**：JDK 21（开启 Virtual Threads）、Spring Boot 3、MyBatis-Plus、PostgreSQL 16、Flyway、Maven。  
+> **已锁定技术栈**：JDK 21（开启 Virtual Threads）、Spring Boot 3、AgentScope Java 2.x、MyBatis-Plus、PostgreSQL 16、Flyway、Maven。  
 > **核心原则**：优先保持项目基准约定；未知事项先检查仓库与基准文档（产品需求唯一基准 `docs/takeOnePrd.md`、契约基准 `docs/apiContract.md`），无法确认时明确提问，不自行臆造。
 
 ### 1. 总体要求
@@ -197,20 +197,24 @@ async function renameJsonFile(path: string, target: string) {
      pom.xml
      src/main/
        java/com/toonflow/server/
-         config/       # WebCors, Jackson, MyBatisPlus, VirtualThreads, AgentProxyConfig
+         agent/        # AgentScope Java 运行时: controller, runtime, bridge, tools, multi, entity, mapper
+         media/        # 声明式媒体供应商引擎与 PostgreSQL 异步媒体任务状态机: controller, service, entity, mapper
+         auth/         # 会话 Cookie、滑动窗口登录限流、RBAC 与密码策略
+         config/       # WebCors, Jackson, MyBatisPlus, VirtualThreads
          common/       # ApiResponse ({code, data, message}), GlobalExceptionHandler, PathSandbox
-         controller/   # 按业务域分包: auth, admin, settings, workspace, asset, skill, model, ffmpeg, proxy
-         proxy/        # 高性能流式反向代理 (转发 24 个接口至 Bun agentRuntime)
-         service/      # 业务逻辑与 DataSnapshotSyncService (data/users/<userId>/ 原子快照同步器)
+         controller/   # 核心业务域: auth, admin, settings, workspace, asset, skill, model, ffmpeg (proxy 仅保留 legacy 灰度条件)
+         service/      # 核心业务服务（DataSnapshotSyncService 默认关闭 toonflow.snapshot.enabled=false）
          mapper/       # MyBatis-Plus Mapper 接口
-         entity/       # PostgreSQL 10 张核心表实体类 (含 JSONB 映射)
+         entity/       # PostgreSQL 核心表实体类 (含 JSONB 映射)
        resources/
          application.yml
          db/migration/
            V1__initSchema.sql
            V2__userSystemAndProjectAcl.sql
+           V3__agentSessionsAndMessages.sql
+           V4__mediaGenerationTasks.sql
    ```
-2. 遵循上述分层与包结构，不擅自移动类或重构模块边界：`Controller` 负责请求接入、参数校验与协议转换，`Service` 负责业务逻辑与快照同步，`Mapper` 负责数据访问，`Proxy` 负责面向 Bun `agentRuntime` 的内部鉴权与无缓冲流式透传。
+2. 遵循上述分层与包结构，不擅自移动类或重构模块边界：`Controller` 负责请求接入、参数校验与协议转换，`Service`/`Runtime` 负责业务逻辑与智能体编排，`Mapper` 负责数据访问。
 3. 新增依赖注入时，优先使用构造器注入；如果项目已有统一且明确的注入约定，则保持一致。
 4. 请求参数校验应沿用项目统一方式，校验失败统一返回 HTTP `400 Bad Request` 及 `ApiResponse`（`code: 400`），与 `docs/apiContract.md` 第 1.2 节错误码映射保持一致。
 5. 统一响应格式固定为 `ApiResponse<T>`（`{ code, data, message }`），不得擅自引入新的响应包装、异常体系、权限框架或全局拦截器。
@@ -218,19 +222,17 @@ async function renameJsonFile(path: string, target: string) {
 7. 配置项应放在 `application.yml` 及环境变量体系中（如 `TOONFLOW_DATA_DIR`、`TOONFLOW_INTERNAL_TOKEN`、`TOONFLOW_AGENT_RUNTIME_PORT`）。不要把密码、令牌、私钥或其他敏感值写入源码或日志。
 8. 修改配置时检查默认值、环境覆盖方式和对 Docker Compose 部署的影响。
 
-### 4. MyBatis-Plus、PostgreSQL 16 与双后端配置同步规范
+### 4. MyBatis-Plus、PostgreSQL 16 与数据持久化规范
 
-1. **唯一权威数据源与 10 张核心表**：
-   - PostgreSQL 16 是用户、会话、项目权限、配置、个性化文档、供应商及技能元数据的**唯一权威数据源**，Spring Boot 3 是**唯一写入口**；
-   - 数据库结构由 Flyway 迁移脚本（`V1__initSchema.sql` 与 `V2__userSystemAndProjectAcl.sql`）统一管理，包含 10 张核心表：`sys_user`、`sys_user_session`、`sys_system_config`、`workspace_project_member`，以及按 `user_id` 隔离/归属的 `sys_setting`、`sys_personalization`、`ai_language_provider`、`ai_media_provider`、`skill_meta`、`workspace_project`。
+1. **唯一权威数据源与核心表结构（V1–V4）**：
+   - PostgreSQL 16 是用户、会话、项目权限、配置、个性化文档、供应商、技能元数据、Agent 会话记忆及异步媒体任务的**唯一权威数据源**，Spring Boot 3 是**唯一写入口**；
+   - 数据库结构由 Flyway 迁移脚本（`V1`–`V4`）统一管理，包含 14 张核心表：基础与权限 10 张表（`sys_user`、`sys_user_session`、`sys_system_config`、`workspace_project_member`、`sys_setting`、`sys_personalization`、`ai_language_provider`、`ai_media_provider`、`skill_meta`、`workspace_project`），以及 `V3` 的 `agent_session`、`agent_message`、`agent_memory` 与 `V4` 的 `media_generation_task`。
    - **关键业务规则**：
      - `sys_personalization` 是 `memory` 和 `agents` 文本及其 SHA-256 `revision` 的唯一权威数据源，**严禁在 `sys_setting` 中重复存储**；
      - `PUT /api/settings/save` **不再校验或保存** `desktopUpdateSource`、`desktopUpdateCustomUrl` 和 `mcp` 字段；旧客户端若传入这些字段，服务端直接忽略剥离，不得持久化或生效；
      - `data/workspaces` 一级子目录与 `workspace_project` 表共同构成项目列表权威视图：`GET /api/workspaces/projects` 在托管根路径锁保护下扫描并就地补登记未登记目录（保证返回项必含 `id`）；`GET /api/workspaces/check` 打开已有项目时仅更新 `last_opened_at`，不得覆写用户自定义的 `name`；`DELETE /api/workspaces/projects/{id}` 必须按「托管根 → 项目目录」顺序加锁，经 `PathSandbox.resolve` 校验边界与非软链后递归删除项目目录（不跟随符号链接）并清理表记录，目录已不存在时幂等清理记录。
-2. **事务后按用户隔离的 `data/users/<userId>/` 原子快照同步与恢复机制（`DataSnapshotSyncService`）**：
-   - 当数据库事务提交后，必须将 Bun `agentRuntime` 需要读取的派生文件快照——系统配置（`data/users/<userId>/settings.json`）、媒体供应商源码（`data/users/<userId>/providers/<fileName>`）、长期记忆与行为准则（`data/users/<userId>/memories/memory.md`、`data/users/<userId>/AGENTS.md`）同步到共享 `data/` 目录；
-   - 所有文件更新必须采用**临时文件写入 + 原子替换（Atomic Rename）**&#x65B9;式；
-   - **同步失败严禁静默忽略**：必须实现失败自动重试、服务启动时全量对账修复（Startup Reconciliation）、后台持续恢复（Continuous Recovery）以及同步状态可观测（结构化日志与状态记录）。
+2. **磁盘快照同步已默认下线（`toonflow.snapshot.enabled=false`）**：
+   - AgentScope Java 与声明式媒体引擎均直接读写 PostgreSQL，不再依赖 `DataSnapshotSyncService` 向磁盘双写 `data/users/<userId>/` 快照；仅在显式回切 `legacy` 兼容模式时才开启。
 3. **MyBatis-Plus 访问规范**：
    - 遵循现有 `Entity`、`Mapper`、`Service`、DTO/VO 命名和职责约定；仅在与数据模型和业务需求匹配时使用 `BaseMapper`、`IService`、`ServiceImpl`。
    - 字段映射以 `V1__initSchema.sql` 真实表结构为依据，准确声明 `@TableName`、`@TableId`、`@TableField`（含 JSONB 类型处理器）。
@@ -246,15 +248,15 @@ async function renameJsonFile(path: string, target: string) {
    - 该口令属内网测试库凭据，是第 3 节第 7 条「敏感值不入源码/日志」的唯一显式例外：只允许出现在本文件与本地环境变量中，禁止写入业务源码、日志、示例数据、接口响应或对外文档；
    - 验证涉及 Flyway 迁移、写库事务或快照同步等需要隔离的场景时，仍在**同一台服务器 PostgreSQL（`192.168.1.102:5432`）**&#x4E0A;使用独立测试库或独立 Schema（验证完毕后及时清理），避免污染 `toonflow` 库中的真实配置数据，严禁因此切回本机数据库。
 
-### 5. 流式网关透传与服务间内部鉴权规范
+### 5. 流式响应协议与中断治理规范
 
-1. **内部鉴权（`TOONFLOW_INTERNAL_TOKEN`）与可信用户上下文**：
-   - Spring Boot 3 转发请求至 Bun `agentRuntime`（`127.0.0.1:3001`）时，必须在请求头注入 `X-Toonflow-Internal-Token: ${TOONFLOW_INTERNAL_TOKEN}`、`X-TakeOne-User-Id` 与 `X-Request-Id`；**严禁将内部 Token 或伪造用户头能力暴露给前端**。
-2. **三类流式协议零缓冲透传**：
-   - **NDJSON 流（`application/x-ndjson; charset=utf-8`）**：适用于 `POST /api/agent`、`POST /api/providers/debug/run`（20s `\n` 保活心跳）；
-   - **SSE 流（`text/event-stream; charset=utf-8`）**：适用于 `POST /api/ai/generate`、`GET /api/ai/media/balanceEvents` 以及 `POST /api/ffmpeg/execute` 的 20 个执行/查询方法（1s `: keepalive\n\n` 心跳；注意当 `operation.method` 为 `"cancel"` 或 `"prepare"` 时走 `application/json` 模式，`prepare` 缺失依赖时返回 `424 Failed Dependency` 且 `data: { code: "FFMPEG_REQUIRED" }`）；
-   - **前导 `\n` 保活 Chunked JSON（`application/json; charset=utf-8`）**：适用于 `POST /api/ai/media/generate`（前置校验通过后立即 `flushHeaders()` 发送 `200 OK`，每 20s 写入 `\n` 保活，完成后输出单段 `JSON.stringify(ApiResponse)`，流内异常通过 `body.code` 体现并自动回滚已落盘文件）。
-   - Spring Boot 3 代理上述流式响应时**严禁缓冲响应体**（收到每个字节块/心跳帧必须立即 `OutputStream.flush()`），且当客户端断开 HTTP 连接时必须立即同步 abort 上游请求。
+1. **三类流式协议零缓冲输出**：
+   - **NDJSON 流（`application/x-ndjson; charset=utf-8`）**：适用于 `POST /api/agent`（`AgentNdjsonEmitter`，20s `\n` 保活心跳，实时透传主 Agent 与 `subAgentEvent` / `report` 事件）、`POST /api/providers/debug/run`；
+   - **SSE 流（`text/event-stream; charset=utf-8`）**：适用于 `POST /api/ai/generate`、`GET /api/ai/media/balanceEvents` 以及 `POST /api/ffmpeg/execute` 的执行/查询方法（心跳保活；`cancel`/`prepare` 走 `application/json`）；
+   - **前导 `\n` 保活 Chunked JSON（`application/json; charset=utf-8`）**：适用于 `POST /api/ai/media/generate`（前置校验通过后立即 `flushBuffer()` 发送 `200 OK`，每 20s 写入 `\n` 保活，底层经 `MediaTaskService` 落库状态机，完成后输出 `ApiResponse<List<String>>`）。
+2. **流中断与 JDBC 事务隔离**：
+   - 所有长耗时流必须登记到 `UserStreamRegistry`，当客户端断连或管理员通过管理 API 封禁/删除账号时，必须级联中断主 Agent、子 Agent（`OrchestrationScope.cancelAll()`）与反向 RPC 桥接；
+   - 在 `finally` 终态落库前必须临时清除当前线程中断标志（`Thread.interrupted()`），避免中断标志污染 Hikari / PostgreSQL JDBC 连接池导致会话永久滞留 `running`。
 
 
 ### 6. 异常处理、日志与安全保护

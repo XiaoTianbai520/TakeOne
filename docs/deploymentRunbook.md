@@ -2,9 +2,11 @@
 
 本手册供负责发布的 Agent 使用。日常发布从已确认的 `main` 提交构建 Linux 镜像，再按同一套验收项检查本地生产构建和线上。收到发布授权后执行上线，发布结果以线上页面、接口和容器状态为准。
 
-FFmpeg 默认采用 `auto`，优先使用共享数据目录中的下载版，再查找系统版。修改 `TAKEONE_FFMPEG_MODE` 时，向 Java 与 Bun 容器传入相同值并重启两者。`download` 仅使用下载版，`system` 要求两个容器的 PATH 都有 FFmpeg 和 FFprobe。管理员在「设置 → FFmpeg」安装并核对就绪状态。
+FFmpeg 默认采用 `auto`，优先使用数据目录中的下载版，再查找系统版。修改 `TAKEONE_FFMPEG_MODE` 时，向 Java 服务容器传入对应值并重启。`download` 仅使用下载版，`system` 要求容器 PATH 中具备 FFmpeg 和 FFprobe。管理员在「设置 → FFmpeg」安装并核对就绪状态。
 
-部署已提供可从 Bun 访问的 ComfyUI 时，在构建时启用 `VITE_TAKEONE_COMFYUI_PRESETS=true`（使用仓库根 Compose 可通过 `TAKEONE_COMFYUI_PRESETS=true` 传入），重新构建后预设才出现在添加列表中。连接地址以 Bun 运行环境能访问的地址为准。
+部署已提供可从服务端访问的 ComfyUI 时，在构建时启用 `VITE_TAKEONE_COMFYUI_PRESETS=true`（使用仓库根 Compose 可通过 `TAKEONE_COMFYUI_PRESETS=true` 传入），同时按需配置 `TOONFLOW_MEDIA_ALLOW_PRIVATE_NETWORK=true`，重新构建后预设才出现在添加列表中。
+
+> **账号封禁运维约定**：封禁或停用用户账号时，**必须通过管理员后台或管理 API 操作**，严禁绕过应用层直接裸改 `sys_user.status` SQL——只有走管理接口才会触发 `UserStreamRegistry.abortAll()` 即时中断该用户正在进行的流式推理与子 Agent 会话。
 
 需要续作旧版分集项目时，可将 `packages/optionalSkills/v118workflow/` 内的 `SKILL.md` 与 `references/` 一起压缩为 ZIP，在「设置 → 技能管理」按账号安装。
 
@@ -16,13 +18,13 @@ FFmpeg 默认采用 `auto`，优先使用共享数据目录中的下载版，再
 | Compose 项目 | `toonflow-live` |
 | 宿主机部署目录 | `/opt/apps/toonflow/deployment` |
 | Jenkins 入口 | `TakeOne` 任务，管理入口 `http://192.168.1.102:18081/job/TakeOne/` |
-| 容器与持久化 | `toonflow-live-server-1` 和 `toonflow-live-agentRuntime-1` 共用宿主机 `/data/toonflow`，挂载到容器内 `/app/data` |
+| 容器与持久化 | 单后端容器 `toonflow-live-server-1` 挂载宿主机 `/data/toonflow` 到容器内 `/app/data`（原 Bun `agentRuntime` 容器已下线） |
 | 数据库 | 复用服务器现有的 `192.168.1.102:5432` 上的 `toonflow` 库 |
 | 版本记录 | 部署目录下的 `currentRelease` 记录最近通过发布脚本基础检查的版本，业务验收结果另存于该次发布记录 |
 
 使用 MyUbuntu 已配置的 SSH 入口。若 `ssh myServer` 的域名解析失败，沿用已核验的 SSH 主机密钥，通过局域网连接。Jenkins 在发布工具容器内把部署目录挂载为 `/deploy`，因此容器标签里的 `/deploy/compose.yaml` 对应宿主机部署目录内的文件。宿主机 `/opt/apps/toonflow/compose.yaml` 是旧的回环服务配置，生产操作使用 `deployment/compose.yaml`。仓库根目录的 `compose.yaml` 会编排独立的 PostgreSQL 和相对宿主机路径挂载，仅作为独立栈配置，线上发布及需要使用服务器数据库的验证均按各自的既有配置执行。
 
-发布前记录目标提交、`currentRelease`、两个生产容器实际使用的镜像标签及 ID，并核对端口、数据挂载。旧版本的两张镜像都应可用于回滚。部署目录下的 `.env` 由现有流程读取，排查时只输出所需的非敏感字段。容器检查使用指定字段的 `docker inspect --format`，发布记录中只保留状态、标识与诊断结果。
+发布前记录目标提交、`currentRelease`、生产容器实际使用的镜像标签及 ID，并核对端口、数据挂载。旧版本镜像应保留用于回滚。部署目录下的 `.env` 由现有流程读取，排查时只输出所需的非敏感字段。容器检查使用指定字段的 `docker inspect --format`，发布记录中只保留状态、标识与诊断结果。
 
 ```bash
 cd /opt/apps/toonflow/deployment
@@ -30,14 +32,14 @@ cat currentRelease
 docker ps --filter label=com.docker.compose.project=toonflow-live \
   --format '{{.Names}} {{.Image}} {{.Ports}} {{.Status}}'
 docker inspect --format '{{.Name}} {{.Config.Image}} {{.Image}} {{range .Mounts}}{{.Source}} -> {{.Destination}} {{end}}' \
-  toonflow-live-server-1 toonflow-live-agentRuntime-1
+  toonflow-live-server-1
 ```
 
 ## 2. 上线前验证同一份代码
 
 1. **固定发布来源。** 在新的检出或独立工作树验证已纳入正式发布的改动，记录完整 SHA，避免本地忽略文件或环境覆盖混入生产验证。触发 Jenkins 前核对部署脚本实际使用的 Git 仓库和分支，可用 `git ls-remote <部署脚本中的仓库地址> refs/heads/main` 对照目标 SHA。现有任务在执行时读取 `main` 的头部，发布方需要暂停合并或直接推送，直至 Jenkins 日志的 `Building <SHA>` 确认检出目标提交。若无法保持分支稳定，等到可确认的发布窗口再触发。工作区临时版若尚未进 `main`，先核对这次提交是否已包含需要保留的线上修复。
 2. **跑生产构建。** 使用仓库锁定的 Bun、JDK 和依赖，在开发机运行下面的检查。验证前端时使用 `vite preview` 打开的生产产物，另外用 Linux 镜像验证依赖安装、路径大小写、文件权限和运行时资源。需要数据库的测试沿用服务器 PostgreSQL 的独立测试 Schema，浏览器布局也可用固定测试数据验证，避免改动真实项目。
-3. **验证镜像内容。** Java 网关生产镜像由 [服务端 Dockerfile](../apps/server/Dockerfile) 构建，内含编译后的 Web 静态资源和 `/app/packages/skills`。Agent Runtime 由 [运行时 Dockerfile](../apps/agentRuntime/Dockerfile) 构建。修改 Dockerfile、锁文件或内置技能时，发布前在现有 Linux 构建环境上先构建受影响的镜像，至少检查最终镜像中的资源路径和可读性。预检以线上 `linux/amd64` 平台和 Jenkins 的非敏感构建参数为准。
+3. **验证镜像内容。** 生产单后端镜像由 [服务端 Dockerfile](../apps/server/Dockerfile) 构建，内含编译后的 Web 静态资源、Java 21 AgentScope 单后端 Jar 和 `/app/packages/skills`。修改 Dockerfile、锁文件或内置技能时，发布前在现有 Linux 构建环境上先构建镜像，至少检查最终镜像中的资源路径和可读性。预检以线上 `linux/amd64` 平台和 Jenkins 的非敏感构建参数为准。
 4. **识别迁移。** 检查本次是否修改 Flyway 脚本、共享数据格式或生产挂载。涉及迁移时，按 Ubuntu 服务器规范备份相关数据库和持久化文件，核对恢复方式与新旧版本的兼容性，再执行发布。镜像回滚解决的是应用版本，已执行的数据库迁移需要按该变更的回退方案处理。
 
 ```bash
@@ -61,19 +63,12 @@ registry=https://registry.npmjs.org
 docker build --platform linux/amd64 --network host \
   --build-arg "BUN_TARBALL_REGISTRY=$registry" \
   -t "takeone-preflight-server:$sha" -f apps/server/Dockerfile .
-docker build --platform linux/amd64 --network host \
-  --build-arg "BUN_TARBALL_REGISTRY=$registry" \
-  -t "takeone-preflight-runtime:$sha" -f apps/agentRuntime/Dockerfile .
 
 docker run --rm --network none --entrypoint sh "takeone-preflight-server:$sha" -ec '
   test -s /app/server.jar
   test "$TOONFLOW_SKILLS_BUILTINDIR" = /app/packages/skills
   test -r "$TOONFLOW_SKILLS_BUILTINDIR/canvas/SKILL.md"
   test -r "$TOONFLOW_SKILLS_BUILTINDIR/workflow/SKILL.md"
-'
-docker run --rm --network none --entrypoint sh "takeone-preflight-runtime:$sha" -ec '
-  test -r /app/apps/agentRuntime/src/index.ts
-  command -v bun
 '
 ```
 
@@ -89,7 +84,7 @@ docker run --rm --network none --entrypoint sh "takeone-preflight-runtime:$sha" 
 
 | 验收项 | 通过标准 |
 | --- | --- |
-| 版本与持久化 | `currentRelease`、容器镜像和发布记录吻合。Java 网关和 Agent Runtime 均为 `healthy`，端口和持久化挂载符合第 1 节 |
+| 版本与持久化 | `currentRelease`、容器镜像和发布记录吻合。`toonflow-live-server-1` 为 `healthy`，端口和持久化挂载符合第 1 节 |
 | 页面与登录边界 | 从局域网入口访问首页和 `/api/auth/bootstrap` 返回 200，未登录访问 `/api/settings/get`、`/api/skills/get` 返回 401 |
 | 桌面布局 | 同第 2 节条件对比线上与本地生产产物。当前首页从 1920 到 2560 CSS 像素时，创作区从 860 扩到 1100，项目区从 1080 扩到 1400。若两页整体呈固定倍率差异，检查浏览器的站点缩放和账号字号 |
 | 内置技能 | 核对两张最终镜像的内置技能目录。使用已有测试账号打开技能设置页，再在测试项目查询 `GET /api/agent/skills`，确认启用的内置技能可见。当前有 4 个内置技能。用 Agent 读取 `workflow` 的 `SKILL.md` 与一份 `references/` 文件，确认正文和引用均可打开 |
