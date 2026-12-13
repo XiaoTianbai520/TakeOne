@@ -56,7 +56,7 @@
         </div>
       </div>
     </div>
-    <el-dropdown ref="menu" trigger="contextmenu" virtualTriggering :virtualRef="menuAnchor" placement="bottom-start" :showArrow="false" @command="command => handleCommand(command)">
+    <el-dropdown ref="menu" trigger="contextmenu" virtualTriggering :virtualRef="menuAnchor" placement="bottom-start" :showArrow="false" @command="handleCommand($event)">
       <template #dropdown>
         <el-dropdown-menu v-if="menuItem" class="fileActionMenu" :aria-label="menuItem.name">
           <el-dropdown-item v-if="menuItem.type === 'node'" command="focusNode" :disabled="busy">在画布上聚焦</el-dropdown-item>
@@ -86,7 +86,8 @@ import { ElMessage, ElMessageBox } from "element-plus";
 import { defaultRangeExtractor, useVirtualizer } from "@tanstack/vue-virtual";
 import { IconBox, IconChevronRight, IconFile, IconFilePlus, IconFileSearch, IconFocus2, IconFolder, IconFolderOpen, IconFolderPlus, IconVector, IconListCheck, IconLoader2, IconRefresh, IconSearch } from "@tabler/icons-vue";
 import useWorkspaceFiles from "@/lib/workspaceFiles";
-import { settingsStorage } from "@/stores/settings";
+import { settings, settingsStorage } from "@/stores/settings";
+import { useWorkspaceStore } from "@/stores/workspace";
 import { writeClipboardText } from "@/lib/clipboard";
 import { isCanvasFile } from "@/pages/workspace/canvasFile";
 import { extensionCandidates, extensionIcon } from "../extensions";
@@ -145,7 +146,8 @@ const clipboard = shallowRef<{ directory: string; items: FileTreeItem[]; cut: bo
 const dragged = shallowRef<typeof clipboard.value>();
 const draggedKey = ref<string>();
 const dropTargetKey = ref<string>();
-const treeDragType = "application/x-toonflow-file-tree";
+const treeDragType = "application/x-takeone-file-tree";
+const workspace = useWorkspaceStore();
 let expandTimer: ReturnType<typeof setTimeout> | undefined;
 const multiple = ref(false);
 const checkedItems = shallowRef<FileTreeItem[]>([]);
@@ -202,20 +204,30 @@ function pathIdentity(path: string) {
   const normalized = path.replaceAll("\\", "/").replace(/\/+$/, "");
   return /^(?:[a-z]:[\\/]|\\\\|\/\/)/i.test(directory.value ?? "") ? normalized.toLowerCase() : normalized;
 }
-function storageKey(workspaceDirectory = directory.value ?? "") {
-  const normalized = workspaceDirectory.replaceAll("\\", "/").replace(/\/+$/, "");
-  return `toonflow:documentTree:${/^(?:[a-z]:[\\/]|\\\\|\/\/)/i.test(workspaceDirectory) ? normalized.toLowerCase() : normalized}`;
+function storageKey() {
+  const project = workspace.project;
+  if (!project?.id || project.directory !== directory.value) return;
+  return `takeOne:documentTree:${project.id}`;
 }
-function persistTreeState(workspaceDirectory = directory.value) {
-  if (!workspaceDirectory) return;
-  try { settingsStorage.setItem(storageKey(workspaceDirectory), JSON.stringify({ expandedKeys: expandedKeys.value })); }
+function persistTreeState() {
+  const key = storageKey();
+  if (!key) return;
+  try { settingsStorage.setItem(key, JSON.stringify({ expandedKeys: expandedKeys.value })); }
   catch { ElMessage.warning("无法保存文件树展开状态"); }
 }
 function loadTreeState() {
   expandedKeys.value = [];
-  if (!directory.value) return;
+  const key = storageKey();
+  if (!key || !directory.value) return;
   try {
-    const state = JSON.parse(settingsStorage.getItem(storageKey()) ?? "{}");
+    // M1 只读兼容旧版按目录保存的展开状态，后续更新统一按项目 ID 保存。
+    let saved = settingsStorage.getItem(key);
+    if (saved === null) {
+      const suffix = `:documentTree:${pathIdentity(directory.value)}`;
+      const legacy = Object.keys(settings.value.stores ?? {}).find(name => name.endsWith(suffix));
+      if (legacy) saved = settingsStorage.getItem(legacy);
+    }
+    const state = JSON.parse(saved ?? "{}");
     if (Array.isArray(state.expandedKeys)) expandedKeys.value = state.expandedKeys.filter((key: unknown) => typeof key === "string");
   } catch { /* 无效的本地状态不影响文件读取。 */ }
 }

@@ -17,7 +17,7 @@
             :type="assetsVisible ? 'primary' : 'default'"
             :aria-pressed="assetsVisible"
             aria-label="素材库"
-            @click="assetsVisible = !assetsVisible">
+            @click="logical ? emit('openAssets') : assetsVisible = !assetsVisible">
             <icon-folders :size="18" />
           </el-button>
         </el-tooltip>
@@ -124,12 +124,14 @@ import { ElMessage } from "element-plus";
 import { arrangeCanvas } from "../arrangeCanvas";
 
 const props = defineProps<{
+  logical?: boolean;
   canvasId: string;
   directory: string | undefined;
   batchHistory: (action: () => Promise<void>) => Promise<void>;
 }>();
 const snapEnabled = defineModel<boolean>("snapEnabled", { required: true });
 const showEdges = defineModel<boolean>("showEdges", { required: true });
+const emit = defineEmits<{ openAssets: [] }>();
 const assetsVisible = defineModel<boolean>("assetsVisible", { default: false });
 const showMap = ref(false);
 const zoomMenuVisible = ref(false);
@@ -144,7 +146,7 @@ const canArrange = computed(() => {
   const nodes = getNodes.value.filter((node) => !node.parentNode);
   return (
     !!props.canvasId &&
-    !!props.directory &&
+    (props.logical || !!props.directory) &&
     !arranging.value &&
     nodes.length > 0 &&
     nodes.every((node) => node.dimensions.width > 0 && node.dimensions.height > 0)

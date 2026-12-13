@@ -9,6 +9,7 @@ dist/
 playwright-report/
 test-results/
 coverage/
+qa/assetLibrary/reports/
 *.tsbuildinfo
 *.log
 .DS_Store

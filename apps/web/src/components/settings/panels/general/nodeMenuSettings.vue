@@ -56,7 +56,7 @@
                   :persistent="false"
                   :hideAfter="0"
                   :popperStyle="{ padding: '14px', borderRadius: '12px' }"
-                  @update:visible="visible => setEditingVisible(item.id, visible)"
+                  @update:visible="setEditingVisible(item.id, $event)"
                   @afterEnter="focusName">
                   <template #reference>
                     <button class="rowAction" type="button" :aria-label="`编辑${item.label}`" title="编辑" @click.stop>

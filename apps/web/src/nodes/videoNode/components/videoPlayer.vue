@@ -56,6 +56,7 @@ import { inject, onBeforeUnmount, ref, watch } from "vue";
 import { useNode, useVueFlow } from "@vue-flow/core";
 import { ElButton, ElDropdown, ElDropdownMenu, ElDropdownItem, ElMessage, ElPopover, ElSlider } from "element-plus";
 import { IconPlayerPlay, IconPlayerPause, IconVolume, IconVolumeOff, IconPhotoScan, IconPlayerSkipBack, IconPlayerSkipForward } from "@tabler/icons-vue";
+import { useProjectMedia } from "@/nodes/nodeCore/projectMedia";
 import { useNodeFiles } from "@/nodes/nodeCore/runtime";
 
 const { src, label = "节点视频" } = defineProps<{ src: string; label?: string }>();
@@ -75,6 +76,7 @@ const captureMenuVisible = ref(false);
 const { node } = useNode();
 const { addNodes, findNode, getNodes, nodeTypes } = useVueFlow();
 const files = useNodeFiles();
+const projectMedia = useProjectMedia();
 const getCanvas = inject<(() => { id: string } | undefined) | undefined>("canvas", undefined);
 let captureController: AbortController | undefined;
 
@@ -233,9 +235,13 @@ async function captureFrame(command: "current" | "first" | "last") {
     const frameLabel = { current: "当前帧", first: "首帧", last: "尾帧" }[command];
     const name = `${node.data.label || label} · ${frameLabel}`;
     if (findNode(node.id) !== node) throw new Error("画布节点已变化，请重新截帧");
-    workspace = files.getWorkspaceFiles();
-    uploadStarted = true;
-    const path = await files.uploadFile(id, new File([blob], "frame.png", { type: "image/png" }));
+    const file = new File([blob], name.replace(/[\\/]/g, " ").slice(0, 155) + ".png", { type: "image/png" });
+    const value = files.binding ? await projectMedia.upload(files.binding.projectId, file, controller.signal) : await uploadLegacyFrame();
+    async function uploadLegacyFrame() {
+      workspace = files.getWorkspaceFiles();
+      uploadStarted = true;
+      return { url: await files.uploadFile(id, file), mimeType: file.type };
+    }
     controller.signal.throwIfAborted();
     if (findNode(node.id) !== node || !nodeTypes?.value?.["imageNode"]) throw new Error("画布节点已变化，请重新截帧");
     const x = node.computedPosition.x + node.dimensions.width + 40;
@@ -245,7 +251,7 @@ async function captureFrame(command: "current" | "first" | "last") {
       const position = other.computedPosition;
       if (position.x < x + width && position.x + other.dimensions.width > x && position.y < y + 300 && position.y + other.dimensions.height > y) y = position.y + other.dimensions.height + 24;
     }
-    addNodes({ id, type: "imageNode", position: { x, y }, data: { label: name, outputs: { image: { dataType: "IMAGE", value: { url: path, mimeType: "image/png" } } } } });
+    addNodes({ id, type: "imageNode", position: { x, y }, data: { label: name, outputs: { image: { dataType: "IMAGE", value } } } });
     committed = true;
     ElMessage.success("已截取为图片节点");
   } catch (error) {

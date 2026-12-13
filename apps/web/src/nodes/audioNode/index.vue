@@ -4,7 +4,7 @@
     :topVisible="node.selected"
     topWidth="max-content"
     :downloadUrl="previewUrl"
-    :downloadName="outputFile?.url.split(/[\\/]/).at(-1)"
+    :downloadName="outputFile?.url?.split(/[\\/]/).at(-1)"
     :fullscreenVisible="false"
     style="width: 360px">
     <template #topActions>
@@ -17,8 +17,9 @@
         @click.stop="fileInput?.click()">替换音频</el-button>
     </template>
     <div class="audioContent nopan">
+      <deletedAsset v-if="outputFile?.assetId && assetStatus === 'deleted'" />
       <audioPlayer
-        v-if="previewUrl"
+        v-else-if="previewUrl"
         ref="player"
         class="audioPreview"
         :src="previewUrl"
@@ -40,6 +41,8 @@
 </template>
 
 <script setup lang="ts">
+import deletedAsset from "@/nodes/nodeCore/components/deletedAsset.vue";
+import { useProjectMedia } from "@/nodes/nodeCore/projectMedia";
 import { toolDefinitions } from "./toolDefinitions";
 import { computed, ref } from "vue";
 import { IconMusic, IconUpload, IconTransfer } from "@tabler/icons-vue";
@@ -55,6 +58,7 @@ defineOptions({
 const { node, nodeProps, outputs, nodeEvent, files, updateNodeInternals } = useNode({
   label: "音频",
 });
+const projectMedia = useProjectMedia();
 const fileInput = ref<HTMLInputElement>();
 const uploading = ref(false);
 const player = ref<InstanceType<typeof audioPlayer>>();
@@ -64,6 +68,8 @@ const previewUrl = files.useFileUrl(
   outputFile,
   (error) => showError(error, "音频读取失败")
 );
+
+const assetStatus = previewUrl.assetStatus;
 
 nodeEvent.on("save", () => {
   if (uploading.value) throw new Error("音频处理中，请完成后再切换或刷新节点");
@@ -78,7 +84,7 @@ nodeEvent.on("delete", async () => {
   }
 });
 
-nodeTools.register({
+if (!files.binding) nodeTools.register({
     ...toolDefinitions.setAudio,
   async execute({ path, mimeType }, { signal }) {
     signal?.throwIfAborted();
@@ -87,7 +93,7 @@ nodeTools.register({
     try {
       const content = await files.getWorkspaceFiles().read(path);
       signal?.throwIfAborted();
-      if (!content.byteLength || content.byteLength > 100 * 1024 * 1024) throw new Error("音频不能为空且不能超过 100 MB");
+      if (!content.byteLength || content.byteLength > 100 * 1024 * 1024) throw new Error("音频不能为空且不能超过 500 MB");
       outputs.value.audio = { dataType: "AUDIO", value: { url: path, mimeType } };
       return outputs.value.audio;
     } finally {
@@ -102,12 +108,12 @@ async function uploadAudio(event: Event) {
   input.value = "";
   if (!file || uploading.value) return;
   if (!file.type.startsWith("audio/")) return void ElMessage.error("请选择音频文件");
-  if (!file.size || file.size > 100 * 1024 * 1024) return void ElMessage.error("音频不能为空且不能超过 100 MB");
+  if (!file.size || file.size > 500 * 1024 * 1024) return void ElMessage.error("音频不能为空且不能超过 500 MB");
   uploading.value = true;
   try {
-    const url = await files.uploadFile(file);
+    const value = files.binding ? await projectMedia.upload(files.binding.projectId, file) : { url: await files.uploadFile(file), mimeType: file.type };
     // ACT: 复制节点可能仍引用旧音频，替换输出不删除共享文件。
-    outputs.value.audio = { dataType: "AUDIO", value: { url, mimeType: file.type } };
+    outputs.value.audio = { dataType: "AUDIO", value };
   } catch (error) {
     showError(error, "音频替换失败");
   } finally {

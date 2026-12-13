@@ -5,7 +5,9 @@ import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.toonflow.server.common.JsonbTypeHandler;
+import com.toonflow.server.service.asset.AssetLibraryModels.AssetItemVO;
 import java.time.OffsetDateTime;
+import java.util.List;
 
 /** 多模态媒体生成异步任务状态机实体（media_generation_task）。 */
 @TableName(value = "media_generation_task", autoResultMap = true)
@@ -33,6 +35,8 @@ public class MediaGenerationTask {
     private JsonNode requestPayload;
     @TableField(value = "result_files", typeHandler = JsonbTypeHandler.class)
     private JsonNode resultFiles;
+    @TableField(exist = false)
+    private List<AssetItemVO> assets;
     @TableField("external_task_id")
     private String externalTaskId;
     @TableField("error_message")
@@ -68,6 +72,8 @@ public class MediaGenerationTask {
     public void setRequestPayload(JsonNode requestPayload) { this.requestPayload = requestPayload; }
     public JsonNode getResultFiles() { return resultFiles; }
     public void setResultFiles(JsonNode resultFiles) { this.resultFiles = resultFiles; }
+    public List<AssetItemVO> getAssets() { return assets; }
+    public void setAssets(List<AssetItemVO> assets) { this.assets = assets; }
     public String getExternalTaskId() { return externalTaskId; }
     public void setExternalTaskId(String externalTaskId) { this.externalTaskId = externalTaskId; }
     public String getErrorMessage() { return errorMessage; }

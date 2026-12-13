@@ -109,7 +109,7 @@
 
 <script setup lang="ts">
 import { computed, defineAsyncComponent, nextTick, onMounted, provide, ref, shallowRef, watch, type ComponentPublicInstance } from "vue";
-import { onBeforeRouteLeave } from "vue-router";
+import { onBeforeRouteLeave, onBeforeRouteUpdate } from "vue-router";
 import axios from "axios";
 import { IconVector, IconFileText, IconPointer, IconHandStop, IconPlus, IconHelp, IconPhoto, IconSearch, IconChevronDown, IconChevronLeft, IconChevronRight, IconSparkles, IconLayoutSidebar } from "@tabler/icons-vue";
 import { ElMessage, ElMessageBox } from "element-plus";
@@ -179,7 +179,10 @@ async function flushSave() {
   await canvasPanelRef.value?.flushSave();
 }
 
-onBeforeRouteLeave(async () => {
+onBeforeRouteLeave(confirmLeave);
+onBeforeRouteUpdate((to, from) => to.params.projectId === from.params.projectId || confirmLeave());
+
+async function confirmLeave() {
   if (canvasPanelRef.value?.saveBusy) {
     ElMessage.warning("画布操作尚未完成，请稍后退出");
     return false;
@@ -208,7 +211,7 @@ onBeforeRouteLeave(async () => {
     }
     return leave;
   }
-});
+}
 
 async function switchPanel(value: string | number | boolean) {
   if (value !== "canvas" && value !== "document") return false;

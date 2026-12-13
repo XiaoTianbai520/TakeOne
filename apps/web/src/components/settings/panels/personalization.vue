@@ -51,7 +51,7 @@
             :modelValue="memoryEnabled"
             :loading="savingMemorySetting"
             aria-label="启用个人记忆"
-            @change="(value) => setMemoryEnabled(value === true)" />
+            @change="setMemoryEnabled($event === true)" />
         </div>
         <div class="settingHeader">
           <div class="settingInfo">

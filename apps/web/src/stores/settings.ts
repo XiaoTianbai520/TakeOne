@@ -159,7 +159,7 @@ export function saveSettings(update?: (current: Record<string, unknown>) => Reco
     }
     if (patch && Object.hasOwn(patch, "mediaProviders")) {
       invalidateNodeModels("media");
-      window.dispatchEvent(new Event("toonflow:provider-config-changed"));
+      window.dispatchEvent(new Event("takeone:provider-config-changed"));
     }
     return true;
   });

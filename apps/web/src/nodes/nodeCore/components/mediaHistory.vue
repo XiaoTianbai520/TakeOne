@@ -9,19 +9,21 @@
           <div class="historyList" aria-label="历史文件">
             <button
               v-for="item in pageItems"
-              :key="item.url"
+              :key="identity(item)"
               type="button"
               class="historyItem"
-              :class="{ selected: selected?.url === item.url }"
-              :aria-pressed="selected?.url === item.url"
-              :title="item.url"
+              :class="{ selected: selected && identity(selected) === identity(item) }"
+              :aria-pressed="selected?.url === identity(item)"
+              :title="itemLabel(item)"
               @click="selected = item">
-              <span class="fileName">{{ item.url.split('/').at(-1) }}</span>
-              <span v-if="item.url === current?.url.replaceAll('\\', '/')" class="currentLabel">当前结果</span>
+              <span class="fileName">{{ itemLabel(item) }}</span>
+              <span v-if="current && identity(item) === identity(current)" class="currentLabel">当前结果</span>
             </button>
           </div>
-          <div class="historyPreview" v-loading="!!selected && !previewReady && !previewError">
-            <el-alert v-if="previewError" :title="previewError" type="error" :closable="false" />
+          <div class="historyPreview" v-loading="!!selected && !previewReady && !previewError && (!selected.assetId || assetStatus === 'checking' || assetStatus === 'available')">
+            <deletedAsset v-if="selected?.assetId && assetStatus === 'deleted'" />
+            <el-alert v-else-if="selected?.assetId && assetStatus === 'unavailable'" title="无法读取此资产" type="error" :closable="false" />
+            <el-alert v-else-if="previewError" :title="previewError" type="error" :closable="false" />
             <img v-else-if="previewUrl && mediaType === 'image'" :src="previewUrl" alt="历史图片预览" @load="previewReady = true" @error="previewError = '无法预览该图片'" />
             <audio v-else-if="previewUrl && mediaType === 'audio'" :src="previewUrl" controls preload="auto" aria-label="历史音频预览" @loadeddata="previewReady = true" @error="previewError = '无法预览该音频'" />
             <video v-else-if="previewUrl" :src="previewUrl" controls playsinline preload="auto" aria-label="历史视频预览" @loadeddata="previewReady = true" @error="previewError = '无法预览该视频'" />
@@ -42,10 +44,11 @@ import { computed, ref, watch } from "vue";
 import { useNode } from "@vue-flow/core";
 import { ElAlert, ElButton, ElDialog, ElEmpty, ElLoading, ElPagination } from "element-plus";
 import { IconHistory } from "@tabler/icons-vue";
+import deletedAsset from "./deletedAsset.vue";
 import { useNodeFiles } from "@/nodes/nodeCore/workspaceFiles";
 import type { NodeMediaValue } from "@/nodes/nodeCore/values";
 
-const props = defineProps<{ mediaType: "image" | "video" | "audio"; current?: NodeMediaValue; disabled?: boolean }>();
+const props = defineProps<{ mediaType: "image" | "video" | "audio"; current?: NodeMediaValue; assets?: NodeMediaValue[]; disabled?: boolean }>();
 const emit = defineEmits<{ select: [value: NodeMediaValue] }>();
 const vLoading = ElLoading.directive;
 const { id } = useNode();
@@ -70,6 +73,7 @@ const previewFile = computed(() => visible.value ? selected.value : undefined);
 watch(previewFile, () => { previewError.value = ""; }, { flush: "sync" });
 // ACT: 目录列表仅保存路径，每页显示 20 条，只读取选中文件；海量目录需服务端分页时再扩展 list。
 const previewUrl = files.useFileUrl(previewFile, () => { previewError.value = "历史文件读取失败，文件可能已被移动或删除"; });
+const assetStatus = previewUrl.assetStatus;
 watch([previewFile, previewUrl], () => { previewReady.value = false; }, { flush: "sync" });
 
 watch(() => props.disabled, disabled => { if (disabled) visible.value = false; });
@@ -83,6 +87,13 @@ watch(visible, async (open, _previous, onCleanup) => {
   if (!open) return;
   loading.value = true;
   try {
+    if (files.binding) {
+      const current = props.current?.assetId ? props.current : undefined;
+      items.value = [...new Map([...(props.assets ?? []), ...(current ? [current] : [])].filter(item => item.assetId).map(item => [item.assetId, item])).values()];
+      selected.value = current ?? items.value[0];
+      page.value = Math.floor(Math.max(0, items.value.findIndex(item => selected.value && identity(item) === identity(selected.value))) / pageSize) + 1;
+      return;
+    }
     const { entries } = await files.getWorkspaceFiles().list(`assets/${id}`).catch((error: { response?: { data?: { data?: { code?: string } } } }) => {
       if (error.response?.data?.data?.code !== "ENOENT") throw error;
       return { entries: [] };
@@ -97,11 +108,11 @@ watch(visible, async (open, _previous, onCleanup) => {
       }
     }
     // ACT: 副本使用新 ID，但当前结果仍可能引用原节点文件；只补当前结果，不继承原目录的全部历史。
-    const current = props.current && { ...props.current, url: props.current.url.replaceAll("\\", "/") };
-    if (current) results.set(current.url, current);
-    items.value = [...results.values()].sort((left, right) => left.url.localeCompare(right.url, "zh-CN", { numeric: true }));
+    const current = props.current && { ...props.current, url: props.current.url?.replaceAll("\\", "/") };
+    if (current?.url) results.set(current.url, current);
+    items.value = [...results.values()].sort((left, right) => identity(left).localeCompare(identity(right), "zh-CN", { numeric: true }));
     selected.value = current ?? items.value[0];
-    page.value = Math.floor(Math.max(0, items.value.findIndex(item => item.url === selected.value?.url)) / pageSize) + 1;
+    page.value = Math.floor(Math.max(0, items.value.findIndex(item => identity(item) === (selected.value && identity(selected.value)))) / pageSize) + 1;
   } catch (error) {
     if (!cancelled) {
       const message = (error as { response?: { data?: { message?: string } } })?.response?.data?.message;
@@ -112,6 +123,10 @@ watch(visible, async (open, _previous, onCleanup) => {
   }
 });
 
+function identity(item: NodeMediaValue) { return item.assetId ?? item.url ?? ""; }
+function itemLabel(item: NodeMediaValue) {
+  return item.assetId ? "生成结果 " + (items.value.findIndex(result => result.assetId === item.assetId) + 1) : item.url?.split("/").at(-1) ?? "历史结果";
+}
 function selectOutput() {
   if (props.disabled || loading.value || !selected.value || !previewUrl.value || !previewReady.value || previewError.value) return;
   emit("select", { ...selected.value });

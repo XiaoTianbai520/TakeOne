@@ -4,12 +4,15 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.toonflow.server.common.ApiResponse;
 import com.toonflow.server.common.BusinessException;
+import com.toonflow.server.entity.WorkspaceProject;
 import com.toonflow.server.media.entity.MediaGenerationTask;
 import com.toonflow.server.media.service.DeclarativeMediaProviderEngine;
 import com.toonflow.server.media.service.MediaTaskService;
 import com.toonflow.server.proxy.ProxyRequests;
 import com.toonflow.server.proxy.WorkspaceGuard;
+import com.toonflow.server.service.asset.AssetLibraryModels.AssetItemVO;
 import com.toonflow.server.service.workspace.ProjectAccess;
+import com.toonflow.server.service.workspace.ProjectAccessService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
@@ -23,6 +26,7 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.ReentrantLock;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -49,6 +53,7 @@ public class MediaGenerationController {
     private final DeclarativeMediaProviderEngine providerEngine;
     private final MediaTaskService taskService;
     private final WorkspaceGuard workspaceGuard;
+    private final ObjectProvider<ProjectAccessService> projectAccessProvider;
     private final ProxyRequests requests;
     private final ObjectMapper objectMapper;
 
@@ -56,11 +61,13 @@ public class MediaGenerationController {
             DeclarativeMediaProviderEngine providerEngine,
             MediaTaskService taskService,
             WorkspaceGuard workspaceGuard,
+            ObjectProvider<ProjectAccessService> projectAccessProvider,
             ProxyRequests requests,
             ObjectMapper objectMapper) {
         this.providerEngine = providerEngine;
         this.taskService = taskService;
         this.workspaceGuard = workspaceGuard;
+        this.projectAccessProvider = projectAccessProvider;
         this.requests = requests;
         this.objectMapper = objectMapper;
     }
@@ -72,15 +79,27 @@ public class MediaGenerationController {
         return ApiResponse.success(providerEngine.listModels(userId));
     }
 
-    /** 2. POST /api/ai/media/generate — 兼容前导 \n 保活 Chunked JSON，底层走 PostgreSQL 任务状态机落库。 */
+    /** 2. POST /api/ai/media/generate — 支持新契约 projectId + assetId 自动入库返回 assets，兼顾旧 directory 兼容。 */
     @PostMapping("/api/ai/media/generate")
     public void generateMedia(HttpServletRequest request, HttpServletResponse response) throws IOException {
         byte[] raw = requests.body(request, MAX_BODY_BYTES);
         JsonNode body = requests.object(raw);
-        ProjectAccess access = workspaceGuard.requireDirectory(requests.directory(body), request);
         String mediaType = body.path("mediaType").asText("");
         if (!MEDIA_TYPES.contains(mediaType)) {
             throw new BusinessException(400, "参数错误", null);
+        }
+
+        boolean useAssetMode = body.has("projectId") && !body.get("projectId").isNull();
+        long userId;
+        long projectId;
+        ProjectAccess legacyAccess = null;
+        if (useAssetMode) {
+            userId = workspaceGuard.requireUser(request);
+            projectId = requireProjectMember(body.get("projectId"), userId);
+        } else {
+            legacyAccess = workspaceGuard.requireDirectory(requests.directory(body), request);
+            userId = legacyAccess.userId();
+            projectId = legacyAccess.projectId();
         }
 
         response.setStatus(HttpServletResponse.SC_OK);
@@ -104,9 +123,14 @@ public class MediaGenerationController {
         }, 20, 20, TimeUnit.SECONDS);
 
         try {
-            List<String> files = taskService.executeSync(
-                    access.userId(), access.projectId(), access.directory(), mediaType, body);
-            writeJson(out, writeLock, ApiResponse.success(files));
+            if (useAssetMode) {
+                List<AssetItemVO> assets = taskService.executeSyncToAssets(userId, projectId, mediaType, body);
+                writeJson(out, writeLock, ApiResponse.success(Map.of("assets", assets)));
+            } else {
+                List<String> files = taskService.executeSync(
+                        legacyAccess.userId(), legacyAccess.projectId(), legacyAccess.directory(), mediaType, body);
+                writeJson(out, writeLock, ApiResponse.success(files));
+            }
         } catch (BusinessException ex) {
             writeJson(out, writeLock, new ApiResponse<>(ex.getStatus(), ex.getData(), ex.getMessage()));
         } catch (RuntimeException ex) {
@@ -156,14 +180,20 @@ public class MediaGenerationController {
         response.flushBuffer();
     }
 
-    /** 新增：POST /api/ai/media/tasks — 幂等提交异步媒体生成任务，立即返回 taskId。 */
+    /** 新增：POST /api/ai/media/tasks — 幂等提交异步媒体生成任务（支持 projectId + assetId 模式与旧 directory 模式）。 */
     @PostMapping("/api/ai/media/tasks")
     public ApiResponse<MediaGenerationTask> submitTask(HttpServletRequest request) throws IOException {
         JsonNode body = requests.object(requests.body(request, MAX_BODY_BYTES));
-        ProjectAccess access = workspaceGuard.requireDirectory(requests.directory(body), request);
         String mediaType = body.path("mediaType").asText("");
         String idempotencyKey = body.path("idempotencyKey").isTextual()
                 ? body.path("idempotencyKey").textValue() : request.getHeader("Idempotency-Key");
+        if (body.has("projectId") && !body.get("projectId").isNull()) {
+            long userId = workspaceGuard.requireUser(request);
+            long projectId = requireProjectMember(body.get("projectId"), userId);
+            return ApiResponse.success(taskService.submitAsyncToAssets(
+                    userId, projectId, mediaType, body, idempotencyKey));
+        }
+        ProjectAccess access = workspaceGuard.requireDirectory(requests.directory(body), request);
         return ApiResponse.success(taskService.submitAsync(
                 access.userId(), access.projectId(), access.directory(), mediaType, body, idempotencyKey));
     }
@@ -175,11 +205,19 @@ public class MediaGenerationController {
         return ApiResponse.success(taskService.getTask(userId, id));
     }
 
-    /** 新增：GET /api/ai/media/tasks — 列出项目近期媒体任务。 */
+    /** 新增：GET /api/ai/media/tasks — 列出项目近期媒体任务（支持 ?projectId= 与旧 ?directory=）。 */
     @GetMapping("/api/ai/media/tasks")
     public ApiResponse<List<MediaGenerationTask>> listTasks(
+            @RequestParam(value = "projectId", required = false) Long projectId,
             @RequestParam(value = "limit", defaultValue = "20") int limit,
             HttpServletRequest request) {
+        if (projectId != null) {
+            long userId = workspaceGuard.requireUser(request);
+            ProjectAccessService accessService = requireProjectAccessService();
+            WorkspaceProject project = accessService.requireProject(projectId);
+            accessService.roleOf(project, accessService.requireMember(projectId, userId));
+            return ApiResponse.success(taskService.listTasks(userId, projectId, limit));
+        }
         ProjectAccess access = workspaceGuard.requireDirectory(requests.directoryParameter(request), request);
         return ApiResponse.success(taskService.listTasks(access.userId(), access.projectId(), limit));
     }
@@ -189,6 +227,25 @@ public class MediaGenerationController {
     public ApiResponse<MediaGenerationTask> cancelTask(@PathVariable("id") String id, HttpServletRequest request) {
         long userId = workspaceGuard.requireUser(request);
         return ApiResponse.success(taskService.cancelTask(userId, id));
+    }
+
+    private long requireProjectMember(JsonNode projectIdNode, long userId) {
+        if (projectIdNode == null || !projectIdNode.isIntegralNumber() || projectIdNode.asLong() <= 0) {
+            throw new BusinessException(400, "projectId 必须为正整数", null);
+        }
+        long projectId = projectIdNode.asLong();
+        ProjectAccessService accessService = requireProjectAccessService();
+        WorkspaceProject project = accessService.requireProject(projectId);
+        accessService.roleOf(project, accessService.requireMember(projectId, userId));
+        return projectId;
+    }
+
+    private ProjectAccessService requireProjectAccessService() {
+        ProjectAccessService service = projectAccessProvider.getIfAvailable();
+        if (service == null) {
+            throw new BusinessException(500, "项目权限服务未就绪", null);
+        }
+        return service;
     }
 
     private void writeJson(OutputStream out, ReentrantLock lock, Object payload) throws IOException {

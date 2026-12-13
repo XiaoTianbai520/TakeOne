@@ -14,7 +14,7 @@
         <el-button text size="small" :disabled="generating" :loading="textReloading" @click="reloadText">重新加载</el-button>
       </el-alert>
       <div v-if="outputs.text.value.trim() && previewReady" class="textPreview nopan nowheel" aria-label="文本内容">
-        <markdownPreview :modelValue="outputs.text.value" :files="textReady ? textFiles : undefined" :path="textPath" :active="previewReady" />
+        <markdownPreview :modelValue="outputs.text.value" :files="textReady && !files.binding ? textFiles : undefined" :path="textPath" :active="previewReady" />
       </div>
       <el-button class="editButton nodrag nopan" :icon="IconEdit" :disabled="generating || !textReady" text @dblclick.stop @click.stop="editing = true">编辑</el-button>
     </div>
@@ -43,7 +43,7 @@
   </nodeSkeleton>
   <el-dialog v-model="editing" title="编辑文本" width="min(860px, calc(100vw - 32px))" :fullscreen="fullscreen" alignCenter appendToBody @closed="fullscreen = false">
     <div class="textEditor" :class="{ fullscreen }">
-      <markdownEditor v-model="outputs.text.value" :files="textReady ? textFiles : undefined" :path="textPath" :active="editing" :disabled="generating || textReloading" :readonly="!!documentState.error" ariaLabel="编辑文本内容" />
+      <markdownEditor v-model="outputs.text.value" :files="textReady && !files.binding ? textFiles : undefined" :path="textPath" :active="editing" :disabled="generating || textReloading" :readonly="!!documentState.error" ariaLabel="编辑文本内容" />
     </div>
   </el-dialog>
 </template>
@@ -106,6 +106,7 @@ let textSnapshot: Awaited<ReturnType<typeof textFiles.readTextSnapshot>> | undef
 let textRevision = 0;
 const documentState = useNodeDocumentState();
 function saveText(value: string) {
+  if (files.binding) return Promise.resolve();
   const revision = ++textRevision;
   documentState.dirty = true;
   textSaving = textSaving.catch(() => {}).then(async () => {
@@ -125,8 +126,9 @@ function saveText(value: string) {
 }
 nodeEvent.on("save", async (reason) => {
   await textLoading;
-  if (!textReady.value) throw new Error("文本尚未加载，无法保存");
   if (reason === "reload" && generating.value) throw new Error("文本正在生成，请完成后再刷新节点");
+  if (files.binding) return;
+  if (!textReady.value) throw new Error("文本尚未加载，无法保存");
   // 普通编辑已由 watcher 入队；生成中补存当前片段，不因画布保存重复写未改动的文本。
   if (generating.value) saveText(outputs.value.text.value);
   let pending: Promise<void>;
@@ -139,6 +141,12 @@ nodeEvent.on("save", async (reason) => {
 });
 onMounted(() => { textLoading = loadText(); });
 async function loadText(fromDisk = false) {
+  if (files.binding) {
+    if (typeof data.value.textSnapshot === "string") outputs.value.text.value = data.value.textSnapshot;
+    delete data.value.textSnapshot;
+    textReady.value = true;
+    return;
+  }
   textReloading.value = true;
   textReady.value = false;
   try {
@@ -194,7 +202,7 @@ async function reloadText() {
 }
 
 watch(() => outputs.value.text.value, async (value) => {
-  if (!textReady.value) return;
+  if (!textReady.value || files.binding) return;
   documentState.dirty = true;
   if (generating.value) return;
   try { await saveText(value); }
@@ -234,6 +242,7 @@ async function generateText() {
       .filter(item => item.value !== undefined && (item.dataType === "STRING" || item.dataType === "IMAGE" || item.dataType === "VIDEO" || item.dataType === "FILE"))
       .map(item => item.dataType === "STRING" ? { dataType: item.dataType, value: item.value } : { dataType: item.dataType, value: { ...item.value } });
     const input = { providerId: choice.providerId, modelId: choice.modelId, prompt: prompt.value.trim(), references };
+    if (files.binding && references.some(item => item.dataType !== "STRING")) throw new Error("文本生成暂不支持项目媒体引用");
     const directory = references.some(item => item.dataType !== "STRING") ? (await textFiles.list()).directory : undefined;
     const result = await ai.generate({
       ...input,

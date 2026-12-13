@@ -7,7 +7,7 @@
           <strong>允许新用户公开注册</strong>
           <span>关闭后登录页隐藏“创建账号”，未登录用户无法自助注册；管理员仍可在下方手动创建账号。</span>
         </div>
-        <el-switch :modelValue="allowRegistration" :loading="savingSettings" :disabled="savingSettings || loadingSettings" aria-label="允许新用户公开注册" @change="(value) => updateSettings(value === true)" />
+        <el-switch :modelValue="allowRegistration" :loading="savingSettings" :disabled="savingSettings || loadingSettings" aria-label="允许新用户公开注册" @change="updateSettings($event === true)" />
       </div>
     </el-card>
 
@@ -42,7 +42,7 @@
         </el-table-column>
         <el-table-column label="状态" width="100">
           <template #default="{ row }">
-            <el-switch :modelValue="row.status === 'active'" :disabled="row.id === currentUser?.id || !!pendingId" :aria-label="`${row.status === 'active' ? '禁用' : '启用'} ${row.username}`" @change="(value) => toggleStatus(asUser(row), value === true)" />
+            <el-switch :modelValue="row.status === 'active'" :disabled="row.id === currentUser?.id || !!pendingId" :aria-label="`${row.status === 'active' ? '禁用' : '启用'} ${row.username}`" @change="toggleStatus(asUser(row), $event === true)" />
           </template>
         </el-table-column>
         <el-table-column label="项目" width="140">

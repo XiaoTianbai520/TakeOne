@@ -1,4 +1,4 @@
-import axios from "axios";
+import axios, { type AxiosRequestConfig } from "axios";
 import { isUnauthorized } from "@/stores/auth";
 
 // v1.1 新增头统一使用 TakeOne 词根；工作区请求携带该标记，供网关区分流式与普通请求。
@@ -30,3 +30,9 @@ export async function guardAxiosError(error: unknown) {
 // ACT: 项目内大量模块直接使用全局 axios；拦截器必须挂在默认实例上，
 // 否则 /home、设置中心等页面的 401 不会触发全局下线。
 axios.interceptors.response.use(undefined, guardAxiosError);
+
+export async function requestData<T>(config: AxiosRequestConfig) {
+  const { data } = await axios.request<{ code: number; data: T }>(config);
+  if (data.code !== 200) throw new Error("请求未成功");
+  return data.data;
+}

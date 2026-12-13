@@ -11,7 +11,19 @@ import java.util.regex.Pattern;
 /**
  * POST /api/ffmpeg/execute 的请求体。字段与 apiContract 3.4.8 一致，未知字段直接拒绝。
  */
-public record FfmpegExecuteRequest(String requestId, String directory, Options options, List<Call> calls,
+public record FfmpegExecuteRequest(
+        String requestId,
+        String directory,
+        Long projectId,
+        List<String> inputAssetIds,
+        String outputName,
+        String outputExtension,
+        String folderId,
+        List<String> tagIds,
+        String sourceCanvasId,
+        String sourceNodeId,
+        Options options,
+        List<Call> calls,
         Call operation) {
     private static final Pattern UUID = Pattern.compile(
             "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$");
@@ -19,9 +31,19 @@ public record FfmpegExecuteRequest(String requestId, String directory, Options o
             "source", "cwd", "niceness", "priority", "stdoutLines", "timeout");
     private static final Set<String> CALL_KEYS = Set.of("method", "args", "undefinedArgs");
     private static final Set<String> ROOT_KEYS = Set.of(
-            "requestId", "directory", "options", "calls", "operation");
+            "requestId", "directory", "projectId", "inputAssetIds", "outputName", "outputExtension",
+            "folderId", "tagIds", "sourceCanvasId", "sourceNodeId", "options", "calls", "operation");
     private static final int MAX_CALLS = 2048;
     private static final int MAX_ARGS = 128;
+
+    public FfmpegExecuteRequest(String requestId, String directory, Options options, List<Call> calls,
+            Call operation) {
+        this(requestId, directory, null, List.of(), null, null, null, List.of(), null, null, options, calls, operation);
+    }
+
+    public boolean isAssetMode() {
+        return projectId != null;
+    }
 
     public record Options(String source, String cwd, Integer niceness, Integer priority, Integer stdoutLines,
             Double timeout) {
@@ -70,11 +92,54 @@ public record FfmpegExecuteRequest(String requestId, String directory, Options o
         if (!UUID.matcher(requestId).matches()) {
             throw invalid();
         }
-        String directory = requireText(body.get("directory"), 1, 4096);
-        Options options = parseOptions(body.get("options"));
-        List<Call> calls = parseCalls(body.get("calls"));
+        Long projectId = optionalPositiveLong(body.get("projectId"));
+        String directory = optionalText(body.get("directory"), 1, 4096);
+        if (projectId == null && directory == null) {
+            throw invalid();
+        }
+        List<String> inputAssetIds = optionalStringList(body.get("inputAssetIds"), 200);
+        String outputName = optionalText(body.get("outputName"), 1, 160);
+        String outputExtension = optionalText(body.get("outputExtension"), 1, 16);
+        String folderId = optionalText(body.get("folderId"), 1, 36);
+        List<String> tagIds = optionalStringList(body.get("tagIds"), 50);
+        String sourceCanvasId = optionalText(body.get("sourceCanvasId"), 1, 36);
+        String sourceNodeId = optionalText(body.get("sourceNodeId"), 1, 128);
+        Options options = (projectId != null && (body.get("options") == null || body.get("options").isNull()))
+                ? new Options(null, null, null, null, null, null)
+                : parseOptions(body.get("options"));
+        List<Call> calls = (projectId != null && (body.get("calls") == null || body.get("calls").isNull()))
+                ? List.of()
+                : parseCalls(body.get("calls"));
         Call operation = parseCall(body.get("operation"));
-        return new FfmpegExecuteRequest(requestId, directory, options, calls, operation);
+        return new FfmpegExecuteRequest(requestId, directory, projectId, inputAssetIds, outputName, outputExtension,
+                folderId, tagIds, sourceCanvasId, sourceNodeId, options, calls, operation);
+    }
+
+    private static Long optionalPositiveLong(JsonNode node) {
+        if (node == null || node.isNull()) {
+            return null;
+        }
+        if (!node.isIntegralNumber() || node.asLong() <= 0) {
+            throw invalid();
+        }
+        return node.asLong();
+    }
+
+    private static List<String> optionalStringList(JsonNode node, int max) {
+        if (node == null || node.isNull()) {
+            return List.of();
+        }
+        if (!node.isArray() || node.size() > max) {
+            throw invalid();
+        }
+        List<String> result = new ArrayList<>(node.size());
+        for (JsonNode elem : node) {
+            if (!elem.isTextual() || elem.asText().isBlank() || elem.asText().length() > 64) {
+                throw invalid();
+            }
+            result.add(elem.asText().trim());
+        }
+        return List.copyOf(result);
     }
 
     private static Options parseOptions(JsonNode node) {

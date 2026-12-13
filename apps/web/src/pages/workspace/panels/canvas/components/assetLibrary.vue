@@ -210,7 +210,7 @@ const extension = computed(() => {
   const output = outputs.value[selectedOutput.value]?.output;
   if (!output) return "";
   if (typeof output.value !== "object") return output.dataType === "STRING" ? ".txt" : ".json";
-  return output.value.url.match(/\.[^./\\]+$/)?.[0] ?? "";
+  return output.value.url?.match(/\.[^./\\]+$/)?.[0] ?? "";
 });
 
 function directoryEntries(items: AssetEntry[]): AssetEntry[] {
@@ -300,8 +300,9 @@ async function saveAsset() {
   const path = saveDirectory.value === "." ? name : `${saveDirectory.value}/${name}`;
   saving.value = true;
   try {
+    if (typeof output.value === "object" && !output.value.url) throw new Error("此资产应在项目资产库中管理");
     const content = typeof output.value === "object"
-      ? await useWorkspaceFiles(() => sourceDirectory).read(output.value.url)
+      ? await useWorkspaceFiles(() => sourceDirectory).read(output.value.url!)
       : new Blob([String(output.value)]);
     await axios.put("/api/assets/save", content, { params: { path }, headers: { "Content-Type": "application/octet-stream" } });
     saveVisible.value = false;

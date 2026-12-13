@@ -1,3 +1,5 @@
+import type { GenerationReference } from "./projectMedia";
+
 export interface NodeToolInfo {
   nodeId: string;
   name: `node:${string}`;
@@ -34,10 +36,7 @@ export interface MediaModel {
   voices?: { title: string; voice: string }[];
 }
 
-export interface MediaReference {
-  path: string;
-  mimeType: string;
-}
+export type MediaReference = GenerationReference;
 
 export interface MediaGenerationRequest {
   providerId: string;

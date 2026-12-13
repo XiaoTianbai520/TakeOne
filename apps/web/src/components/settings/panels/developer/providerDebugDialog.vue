@@ -369,7 +369,7 @@ async function install() {
       const { data } = await axios.post("/api/providers/media/add", { source: source.value });
       if (data.code !== 200 || typeof data.data?.id !== "string") throw new Error(data.message || "安装供应商失败");
       installation.value = { source: source.value, id: data.data.id };
-      window.dispatchEvent(new CustomEvent("toonflow:plugin-installed", { detail: { type: "provider", name: data.data.id } }));
+      window.dispatchEvent(new CustomEvent("takeone:plugin-installed", { detail: { type: "provider", name: data.data.id } }));
     }
     const id = installation.value.id;
     await saveSettings(current => {

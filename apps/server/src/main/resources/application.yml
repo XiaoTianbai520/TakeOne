@@ -14,8 +14,8 @@ spring:
     enabled: true
   servlet:
     multipart:
-      max-file-size: 100MB
-      max-request-size: 100MB
+      max-file-size: 520MB
+      max-request-size: 520MB
 mybatis-plus:
   configuration:
     map-underscore-to-camel-case: true
@@ -23,6 +23,10 @@ mybatis-plus:
     banner: false
 toonflow:
   data-dir: ${TOONFLOW_DATA_DIR:../../data}
+  assets:
+    max-image-bytes: ${TOONFLOW_ASSETS_MAX_IMAGE_BYTES:52428800}
+    max-media-bytes: ${TOONFLOW_ASSETS_MAX_MEDIA_BYTES:524288000}
+    trash-cleanup-cron: ${TOONFLOW_ASSETS_TRASH_CLEANUP_CRON:0 0 3 * * *}
   agent:
     engine: ${TOONFLOW_AGENT_ENGINE:agentscope}
   ffmpeg:

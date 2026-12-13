@@ -24,7 +24,7 @@ export type NodeImageRequest = {
   modelId: string;
   prompt: string;
   outputDirectory: string;
-  images?: { path: string; mimeType: string }[];
+  images?: MediaGenerationRequest["images"];
   ratio?: string;
   size?: string;
 };
@@ -76,11 +76,11 @@ const mediaPriceCache = (() => {
   const cache: MediaPriceCache = { prices: new Map(), requestedAt: new Map() };
   if (typeof window !== "undefined") {
     const invalidate = (event: Event) => {
-      if (event.type === "toonflow:plugin-installed" && (event as CustomEvent<{ type?: string }>).detail?.type !== "provider") return;
+      if (event.type === "takeone:plugin-installed" && (event as CustomEvent<{ type?: string }>).detail?.type !== "provider") return;
       cache.prices.clear();
     };
-    window.addEventListener("toonflow:provider-config-changed", invalidate);
-    window.addEventListener("toonflow:plugin-installed", invalidate);
+    window.addEventListener("takeone:provider-config-changed", invalidate);
+    window.addEventListener("takeone:plugin-installed", invalidate);
   }
   return cache;
 })();

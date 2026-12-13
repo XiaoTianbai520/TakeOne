@@ -1,17 +1,7 @@
 <template>
-  <el-container class="home">
+  <el-container class="home" direction="vertical">
     <pointerGlow class="homePointerGlow" :gridSize="26" :radius="780" :dotRadius="480" :restX="50" :restY="0" />
-    <el-header class="pageHeader">
-      <div class="brand">
-        <span class="brandMark"><el-image class="brandLogo" :src="logoUrl" fit="contain" alt="" /></span>
-        <span>TakeOne</span>
-      </div>
-      <div class="headerActions">
-        <el-button class="headerButton" round :icon="IconBrandGithub" tag="a" href="https://github.com/XiaoTianbai520/TakeOne" target="_blank" rel="noopener noreferrer">GitHub</el-button>
-        <el-button class="headerButton" round :icon="IconSettings" aria-label="设置" @click="openSettings()">设置</el-button>
-        <accountMenu @logout="leaveAfterLogout" @openAdmin="openSettings('admin')" />
-      </div>
-    </el-header>
+    <projectHeader />
     <el-main class="pageContent">
       <section class="creationPanel" aria-label="创建项目">
         <div class="heroCopy">
@@ -99,7 +89,6 @@
       </section>
       <footer class="homeFoot"><icon-lock :size="13" />画布与素材保存在你的账号空间 · 模型 Key 与个人记忆按账号隔离</footer>
     </el-main>
-    <settings v-model="settingsVisible" v-model:panel="settingsPanel" />
     <projectMembers v-model="membersVisible" :project="membersProject" @leave="onMemberLeft" @changed="refreshProjects" />
   </el-container>
 </template>
@@ -113,7 +102,6 @@ import { useRouter } from "vue-router";
 import { ElMessage, ElMessageBox, type InputInstance } from "element-plus";
 import { getReadableFileMimeType, readableFileAccept } from "@/extensions/documentFormats";
 import {
-  IconSettings, IconBrandGithub,
   IconLayoutGrid,
   IconList, IconSortDescending,
   IconSortAscending, IconEdit,
@@ -122,18 +110,15 @@ import {
 } from "@tabler/icons-vue";
 import modelPopover from "@/components/modelPopover.vue";
 import attachmentList from "@/components/agent/attachmentList.vue";
-import accountMenu from "@/components/accountMenu.vue";
+import projectHeader from "./projectHeader.vue";
 import pointerGlow from "@/components/pointerGlow.vue";
 import { createPastedTextFile, readTextAttachment } from "@/components/agent/textAttachments";
 import type { AgentAttachment } from "@/components/agent/types";
-import logoUrl from "@toonflow/assets/logo.svg";
 import { useWorkspaceStore, type Project, type ProjectRole, type ProjectScope } from "@/stores/workspace";
 import useWorkspaceFiles from "@/lib/workspaceFiles";
 import { currentUser } from "@/stores/auth";
-import settings from "@/components/settings/index.vue";
 import projectMembers from "./projectMembers.vue";
 
-const settingsVisible = ref(false);
 const router = useRouter();
 const creating = ref(false);
 const opening = ref(false);
@@ -215,7 +200,6 @@ const selectedModel = ref("");
 const reasoningEffort = ref("");
 const sortDescending = ref(true);
 const viewMode = ref("grid");
-const settingsPanel = ref("");
 const membersVisible = ref(false);
 const membersProject = ref<Project | null>(null);
 const scope = ref<ProjectScope>("all");
@@ -225,15 +209,6 @@ const scopeTabs: { value: ProjectScope; label: string }[] = [
   { value: "shared", label: "共享给我的" },
 ];
 const roleLabels: Record<ProjectRole, string> = { owner: "所有者", manager: "项目管理员", editor: "编辑者" };
-
-function openSettings(panel = "") {
-  settingsPanel.value = panel;
-  settingsVisible.value = true;
-}
-
-function leaveAfterLogout() {
-  void router.replace("/login");
-}
 
 function formatOpened(time: number) {
   return time ? new Date(time).toLocaleString("zh-CN", { hour12: false }) : "尚未打开";
@@ -381,8 +356,8 @@ async function openProject(project: Project) {
   if (creating.value || opening.value) return;
   opening.value = true;
   try {
-    await workspaceStore.openProject(project.directory);
-    await router.push("/workspace");
+    if (!project.id) throw new Error("项目 ID 尚未同步，请刷新后重试");
+    await router.push({ name: "workspaceProject", params: { projectId: project.id } });
   } catch (err) {
     ElMessage.error(axios.isAxiosError<{ message?: string }>(err)
       ? err.response?.data.message || "无法打开项目，请重试"
@@ -404,7 +379,7 @@ async function renameProject(project: Project) {
 }
 
 async function removeProject(project: Project) {
-  const confirmed = await ElMessageBox.confirm(`将永久删除服务器上的项目目录「${project.name}」及其中的全部画布、素材与所有成员的项目数据，且不可恢复。`, "删除项目", {
+  const confirmed = await ElMessageBox.confirm(`将永久删除项目「${project.name}」及其中的全部画布、素材与所有成员的项目数据，且不可恢复。`, "删除项目", {
     confirmButtonText: "确认删除", cancelButtonText: "取消", type: "warning",
   }).then(() => true).catch(() => false);
   if (!confirmed) return;
@@ -420,7 +395,7 @@ async function removeProject(project: Project) {
 async function createProject(fromPrompt = true) {
   if (creating.value || opening.value) return;
   // 项目目录由服务端在 data/workspaces 下创建，用户只提供项目名称。
-  const input = await ElMessageBox.prompt("项目会创建在服务器工作区，画布和素材都保存在其中。", "新建项目", {
+  const input = await ElMessageBox.prompt("请输入项目名称。", "新建项目", {
     inputValue: prompt.value.trim().split("\n")[0]?.slice(0, 24) ?? "",
     confirmButtonText: "创建", cancelButtonText: "取消",
     inputValidator: value => {
@@ -435,11 +410,11 @@ async function createProject(fromPrompt = true) {
   const createdPaths: string[] = [];
   let projectReady = false;
   try {
-    const directory = (await workspaceStore.createProject(input.value.trim())).directory;
-    files = useWorkspaceFiles(directory);
-    await files.writeJson("画布1.json", { toonflowCanvas: true, nodes: [], edges: [], viewport: { x: 0, y: 0, zoom: 1 } }, true);
-    createdPaths.push("画布1.json");
+    const created = await workspaceStore.createProject(input.value.trim());
+    if (!created.id) throw new Error("项目 ID 尚未同步，请刷新后重试");
+    const { directory } = created;
     if (fromPrompt && message.attachments.some(item => item.file)) {
+      files = useWorkspaceFiles(directory);
       for (const path of ["assets", "assets/chat"]) {
         await files.mkdir(path);
         createdPaths.push(path);
@@ -454,12 +429,12 @@ async function createProject(fromPrompt = true) {
         attachment.file = undefined;
       }
     }
-    await workspaceStore.openProject(directory);
+    workspaceStore.project = created;
     projectReady = true;
     if (fromPrompt && (message.prompt.trim() || message.attachments.length)) {
       workspaceStore.pendingAgentMessage = { directory, ...message };
     }
-    await router.push("/workspace");
+    await router.push({ name: "workspaceProject", params: { projectId: created.id } });
   } catch (err) {
     const rollbackErrors: string[] = [];
     // 只回滚本次独占创建的文件与空目录，不递归删除服务端已建好的项目目录。
@@ -500,56 +475,6 @@ async function createProject(fromPrompt = true) {
   }
 
   .homePointerGlow { z-index: -1; }
-
-  .pageHeader {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    height: 64px;
-    padding: 0 40px;
-
-    .brand {
-      display: flex;
-      align-items: center;
-      gap: 11px;
-      font-size: 19px;
-      font-weight: 600;
-      letter-spacing: -.3px;
-    }
-    .brandMark {
-      display: grid;
-      place-items: center;
-      width: 34px;
-      height: 34px;
-      border-radius: 10px;
-      background: linear-gradient(135deg, #2b3f6e, #16213c);
-    }
-    .brandLogo { width: 21px; height: 21px; }
-    .headerActions { display: flex; align-items: center; gap: 10px; }
-    .headerButton {
-      height: 34px;
-      margin: 0;
-      padding: 0 15px;
-      border-color: var(--tf-line);
-      background: var(--tf-panel);
-      color: var(--tf-text-2);
-      font-size: 12.5px;
-      text-decoration: none;
-      &:hover { border-color: var(--tf-line-strong); background: var(--tf-panel-2); color: var(--tf-text); }
-    }
-    .avatar {
-      display: grid;
-      place-items: center;
-      width: 30px;
-      height: 30px;
-      margin-left: 2px;
-      border-radius: 50%;
-      background: linear-gradient(135deg, #3a4d7a, #5b3f6e);
-      color: #fff;
-      font-size: 12px;
-      font-weight: 500;
-    }
-  }
 
   .pageContent {
     padding: 34px 32px 34px;

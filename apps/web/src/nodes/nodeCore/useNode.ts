@@ -40,7 +40,7 @@ export function useNode<T extends NodeOutputs = NodeOutputs>(options: NodeOption
     outputs: outputs.value,
   }));
   const nodeEvent = useNodeEvent();
-  const { getWorkspaceFiles, uploadFile, removeNodeFiles, useFileUrl } = useNodeFiles();
+  const { getWorkspaceFiles, binding, uploadFile, removeNodeFiles, useFileUrl } = useNodeFiles();
 
   return {
     id,
@@ -55,6 +55,7 @@ export function useNode<T extends NodeOutputs = NodeOutputs>(options: NodeOption
     ai: useNodeAi(),
     files: {
       getWorkspaceFiles,
+      binding,
       useFileUrl,
       uploadFile: (file: File) => uploadFile(id, file),
       removeNodeFiles: () => removeNodeFiles(id),

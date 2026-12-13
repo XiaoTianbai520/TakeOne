@@ -9,7 +9,7 @@
         <el-switch
           :modelValue="generalSettings.canvasCompositingEnabled"
           aria-label="画布合成优化"
-          @change="(value) => updateGeneralSettings({ canvasCompositingEnabled: value === true })" />
+          @change="updateGeneralSettings({ canvasCompositingEnabled: $event === true })" />
       </div>
     </section>
     <section class="settingSection" aria-labelledby="canvasEdgeAnimationTitle">
@@ -21,7 +21,7 @@
         <el-switch
           :modelValue="generalSettings.canvasEdgeAnimationEnabled"
           aria-label="节点连线动画"
-          @change="(value) => updateGeneralSettings({ canvasEdgeAnimationEnabled: value === true })" />
+          @change="updateGeneralSettings({ canvasEdgeAnimationEnabled: $event === true })" />
       </div>
     </section>
     <section class="settingSection" aria-labelledby="canvasEdgeColorTitle">
@@ -34,7 +34,7 @@
           <el-select
             :modelValue="generalSettings.canvasEdgeColorMode"
             aria-label="节点连线颜色模式"
-            @change="(value) => updateGeneralSettings({ canvasEdgeColorMode: value })">
+            @change="updateGeneralSettings({ canvasEdgeColorMode: $event })">
             <el-option label="不使用高亮颜色" value="none" />
             <el-option label="跟随主题色" value="theme" />
             <el-option label="自选颜色" value="custom" />
@@ -44,7 +44,7 @@
             :modelValue="generalSettings.canvasEdgeColor"
             colorFormat="hex"
             aria-label="节点连线自选颜色"
-            @change="(value) => updateGeneralSettings({ canvasEdgeColor: value || defaultUiSettings.primaryColor })" />
+            @change="updateGeneralSettings({ canvasEdgeColor: $event || defaultUiSettings.primaryColor })" />
         </div>
       </div>
     </section>

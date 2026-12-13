@@ -12,7 +12,7 @@
         :modelValue="uiSettings.theme"
         aria-label="外观模式"
         @click="captureThemeClickPoint"
-        @change="(value) => changeTheme(String(value))">
+        @change="changeTheme(String($event))">
         <el-radio v-for="item in themes" :key="item.value" :value="item.value" border>
           <span class="themeLabel">
             <span class="themePreview" :class="item.value" aria-hidden="true"><i /><b /></span>
@@ -70,7 +70,7 @@
         :step="5"
         :marks="{ 85: '较小', 100: '默认', 125: '较大' }"
         aria-label="字体大小"
-        @change="(value) => typeof value === 'number' && updateUiSettings({ fontScale: value })" />
+        @change="typeof $event === 'number' && updateUiSettings({ fontScale: $event })" />
     </section>
 
     <section class="settingSection" aria-labelledby="radiusTitle">
@@ -89,7 +89,7 @@
         :step="2"
         :marks="{ 0: '直角', 8: '默认', 16: '圆润' }"
         aria-label="界面圆角"
-        @change="(value) => typeof value === 'number' && updateUiSettings({ radius: value })" />
+        @change="typeof $event === 'number' && updateUiSettings({ radius: $event })" />
     </section>
 
     <el-card class="appearancePreview" shadow="never">

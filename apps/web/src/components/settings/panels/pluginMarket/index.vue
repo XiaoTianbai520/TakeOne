@@ -85,7 +85,7 @@ async function installRemote() {
     installing.value = true;
     const { data } = await axios.post("/api/skills/install", { url: url.href });
     if (data.code !== 200) throw new Error(data.message || "安装技能失败");
-    window.dispatchEvent(new CustomEvent("toonflow:plugin-installed", { detail: { type: "skill", name: data.data.name } }));
+    window.dispatchEvent(new CustomEvent("takeone:plugin-installed", { detail: { type: "skill", name: data.data.name } }));
     remoteUrl.value = "";
     await loadSkills();
   } catch (error) { ElMessage.error(errorMessage(error)); }

@@ -4,7 +4,7 @@
     :topVisible="node.selected"
     topWidth="max-content"
     :downloadUrl="exporting ? '' : previewUrl"
-    :downloadName="outputFile?.url.split(/[\\/]/).at(-1)"
+    :downloadName="outputFile?.url?.split(/[\\/]/).at(-1)"
     :style="{ width: previewUrl && videoWidth ? `${videoWidth + 18}px` : undefined }"
     @fullscreen="player?.enterFullscreen()">
     <template #topActions>
@@ -34,6 +34,7 @@
         <el-progress type="circle" :percentage="exportProgress" :width="64" :strokeWidth="3" />
         <span>正在导出视频</span>
       </div>
+      <deletedAsset v-else-if="outputFile?.assetId && assetStatus === 'deleted'" />
       <videoPlayer
         v-else-if="previewUrl"
         ref="player"
@@ -56,6 +57,8 @@
 </template>
 
 <script setup lang="ts">
+import deletedAsset from "@/nodes/nodeCore/components/deletedAsset.vue";
+import { useProjectMedia } from "@/nodes/nodeCore/projectMedia";
 import { toolDefinitions } from "./toolDefinitions";
 import { computed, nextTick, ref } from "vue";
 import { IconVideo, IconUpload, IconTransfer, IconPhotoScan, IconPlayerSkipBack, IconPlayerSkipForward } from "@tabler/icons-vue";
@@ -71,6 +74,7 @@ defineOptions({
 const { node, nodeProps, outputs, nodeEvent, files, updateNodeInternals } = useNode({
   label: "视频",
 });
+const projectMedia = useProjectMedia();
 const fileInput = ref<HTMLInputElement>();
 const uploading = ref(false);
 const player = ref<InstanceType<typeof videoPlayer>>();
@@ -84,6 +88,8 @@ const previewUrl = files.useFileUrl(
   (error) => showError(error, "视频读取失败")
 );
 
+const assetStatus = previewUrl.assetStatus;
+
 nodeEvent.on("save", (reason) => {
   if (uploading.value) throw new Error("视频处理中，请完成后再切换或刷新节点");
   if (reason === "reload" && exporting.value) throw new Error("视频正在导出，请完成后再刷新节点");
@@ -96,7 +102,7 @@ nodeEvent.on("delete", () => {
   });
 });
 
-nodeTools.register({
+if (!files.binding) nodeTools.register({
     ...toolDefinitions.setVideo,
   async execute({ path, mimeType }, { signal }) {
     signal?.throwIfAborted();
@@ -105,7 +111,7 @@ nodeTools.register({
     try {
       const content = await files.getWorkspaceFiles().read(path);
       signal?.throwIfAborted();
-      if (!content.byteLength || content.byteLength > 100 * 1024 * 1024) throw new Error("视频不能为空且不能超过 100 MB");
+      if (!content.byteLength || content.byteLength > 100 * 1024 * 1024) throw new Error("视频不能为空且不能超过 500 MB");
       outputs.value.video = { dataType: "VIDEO", value: { url: path, mimeType } };
       return outputs.value.video;
     } finally {
@@ -128,12 +134,12 @@ async function uploadVideo(event: Event) {
   input.value = "";
   if (!file || uploading.value || exporting.value) return;
   if (!file.type.startsWith("video/")) return void ElMessage.error("请选择视频文件");
-  if (!file.size || file.size > 100 * 1024 * 1024) return void ElMessage.error("视频不能为空且不能超过 100 MB");
+  if (!file.size || file.size > 500 * 1024 * 1024) return void ElMessage.error("视频不能为空且不能超过 500 MB");
   uploading.value = true;
   try {
-    const url = await files.uploadFile(file);
+    const value = files.binding ? await projectMedia.upload(files.binding.projectId, file) : { url: await files.uploadFile(file), mimeType: file.type };
     // ACT: 复制节点可能仍引用旧视频，替换输出不删除共享文件。
-    outputs.value.video = { dataType: "VIDEO", value: { url, mimeType: file.type } };
+    outputs.value.video = { dataType: "VIDEO", value };
   } catch (error) {
     showError(error, "视频替换失败");
   } finally {

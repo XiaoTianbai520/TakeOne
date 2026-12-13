@@ -62,10 +62,10 @@
       </template>
       <background :gap="16" patternColor="var(--el-border-color)" />
       <canvasEmpty
-        v-if="active && !settingsVisible && project?.directory && canvasReady && !flow.getNodes.value.length"
+        v-if="active && !settingsVisible && workspaceReady && canvasReady && !flow.getNodes.value.length"
         :availableNodes="availableNodes"
         @create="createEmptyNode" />
-      <canvasMenu ref="canvasMenuRef" v-model:canvasId="canvasId" :directory="project?.directory" :initialCanvasId="initialCanvasId" :activateCanvas="activateCanvas" :flushSave="flushCanvases ?? flushCanvasSave" @canvasLoaded="setCanvasRevision">
+      <canvasMenu v-if="!logicalCanvas" ref="canvasMenuRef" v-model:canvasId="canvasId" :directory="project?.directory" :initialCanvasId="initialCanvasId" :activateCanvas="activateCanvas" :flushSave="flushCanvases ?? flushCanvasSave" @canvasLoaded="setCanvasRevision">
         <assetLibrary ref="assetLibraryRef" v-model="assetsVisible" :directory="project?.directory" />
       </canvasMenu>
       <canvasControls
@@ -74,15 +74,17 @@
         v-model:snapEnabled="snapEnabled"
         v-model:showEdges="showEdges"
         :canvasId="canvasId"
-        :directory="project?.directory"
+        :directory="logicalCanvas ? undefined : project?.directory"
+        :logical="!!logicalCanvas"
+        @openAssets="emit('openAssets')"
         :batchHistory="canvasHistory.batch"
         @update:showEdges="edgeDisconnect = undefined" />
       <nodeMenu
-        :key="JSON.stringify(['nodeMenu', project?.directory, canvasId])"
+        :key="JSON.stringify(['nodeMenu', workspaceKey, canvasId])"
         ref="nodeMenuRef"
         :remoteNodes="availableNodes"
         :pasteNode="pasteClipboardNode"
-        :uploadFiles="canvasId && project?.directory ? selectFiles : undefined"
+        :uploadFiles="canvasId && workspaceReady ? selectFiles : undefined"
         :canUndo="canUndo"
         :canRedo="canRedo"
         :selectionBusy="selectionToolbarRef?.busy"
@@ -96,8 +98,8 @@
         ref="selectionToolbarRef"
         :batchHistory="canvasHistory.batch"
         :getSignal="() => canvasController.signal"
-        :disabled="!canvasId || !project?.directory" />
-      <nodeSearch ref="nodeSearchRef" :disabled="!active || settingsVisible || !canvasId || !project?.directory" />
+        :disabled="!canvasId || !workspaceReady" />
+      <nodeSearch ref="nodeSearchRef" :disabled="!active || settingsVisible || !canvasId || !workspaceReady" />
     </vue-flow>
     <teleport to="body">
       <el-button
@@ -170,6 +172,12 @@ import { useWorkspaceStore } from "@/stores/workspace";
 import { generalSettings } from "@/stores/settings";
 import { getShortcutBindings, shortcutLabel, shortcutMatches, shortcutPressed } from "@/lib/canvasShortcuts";
 import useWorkspaceFiles from "@/lib/workspaceFiles";
+import { canvasApi, type CanvasDetail } from "@/lib/canvasApi";
+import { assetDragType, assetValue, canvasMediaKey } from "@/lib/canvasMedia";
+import { assetsApi, type AssetItemVO } from "@/lib/assetsApi";
+import { useCreativeObjectsStore } from "@/stores/creativeObjects";
+import { useAssetLibraryStore } from "@/stores/assetLibrary";
+import { assetError, displayName } from "@/pages/assets/assetDisplay";
 import { readCanvasSnapshot } from "@/pages/workspace/canvasFile";
 import { createClipboardMediaFile, dropCanvasFiles, getClipboardMediaFiles, importCanvasFiles, isCanvasFileDrag } from "./canvasDrop";
 import "@vue-flow/core/dist/style.css";
@@ -177,6 +185,8 @@ import "@vue-flow/core/dist/theme-default.css";
 import "@vue-flow/minimap/dist/style.css";
 
 const props = withDefaults(defineProps<{
+  logicalCanvas?: { projectId: number; canvasId: string };
+  selectLogicalCanvas?: (id: string) => Promise<boolean>;
   active?: boolean;
   settingsVisible?: boolean;
   runtimeKey?: string;
@@ -186,6 +196,14 @@ const props = withDefaults(defineProps<{
   flushCanvases?: (action?: () => Promise<void>) => Promise<void>;
 }>(), { active: true, settingsVisible: false });
 const { project } = storeToRefs(useWorkspaceStore());
+const emit = defineEmits<{ openAssets: []; openTrash: [] }>();
+const workspaceKey = computed(() => props.logicalCanvas ? String(props.logicalCanvas.projectId) : project.value?.directory);
+const workspaceReady = computed(() => !!workspaceKey.value);
+const assetStore = useAssetLibraryStore();
+const creativeStore = useCreativeObjectsStore();
+const logicalError = ref("");
+const logicalLoading = ref(!!props.logicalCanvas);
+if (props.logicalCanvas) provide(canvasMediaKey, { ...props.logicalCanvas, openTrash: () => emit("openTrash") });
 
 const canvasElement = ref<HTMLElement>();
 const flowData = ref<(Node | Edge)[]>([]);
@@ -245,27 +263,47 @@ flow.onNodeDragStop(({ nodes }) => {
   else finishGroupDrag(flow.getNodes.value, nodes);
 });
 const canvasHistory = useCanvasHistory(flow, () =>
-  project.value?.directory && canvasId.value ? JSON.stringify([project.value.directory, canvasId.value]) : ""
+  workspaceKey.value && canvasId.value ? JSON.stringify([workspaceKey.value, canvasId.value]) : ""
 );
 const { canUndo, canRedo } = canvasHistory;
 provide("batchCanvasHistory", canvasHistory.batch);
 const getNodeTools = useNodeToolsContext();
 const { addNodes, addEdges, removeEdges, findEdge, findNode, toObject, viewport, screenToFlowCoordinate } = flow;
 provide("copyNodeToClipboard", async (node: Parameters<typeof copyNodeToClipboard>[0]) => {
-  const directory = project.value?.directory;
-  if (!directory) throw new Error("请先选择工作目录");
+  const directory = workspaceKey.value;
+  if (!directory) throw new Error("请先打开项目");
   if (await copyImageNodeToClipboard(directory, node)) return;
   await copyNodeToClipboard(node, directory);
 });
 provide("retainNodeFiles", true);
 provide("selectionConnection", shallowRef<NodeConnectionFeedback>());
-provide("saveNodeToAssets", (label: string, outputs: { label: string; output: NodeOutput }[]) => assetLibraryRef.value?.openSave(label, outputs));
+if (!props.logicalCanvas) provide("saveNodeToAssets", (label: string, outputs: { label: string; output: NodeOutput }[]) => assetLibraryRef.value?.openSave(label, outputs));
 let canvasController = new AbortController();
 let workspaceController = new AbortController();
 const createCanvasContext = useCanvasTools({
   availableNodes,
   flushSave: flushCanvasSave,
   menu() {
+    const logical = props.logicalCanvas;
+    if (logical) {
+      const api = canvasApi(logical.projectId);
+      return {
+        getCanvases: api.list,
+        peekCanvases: () => creativeStore.projectFor(logical.projectId).canvases,
+        async addCanvas(name?: string) {
+          const result = await api.create(name);
+          await creativeStore.loadCanvases(logical.projectId);
+          return result.id;
+        },
+        async switchCanvas(id: string) {
+          if (!await props.selectLogicalCanvas?.(id)) throw new Error("无法切换画布");
+        },
+        async renameCanvas(id: string, name: string) {
+          await api.update(id, { name });
+          await creativeStore.loadCanvases(logical.projectId);
+        },
+      };
+    }
     if (!canvasMenuRef.value) throw new Error("画布菜单尚未就绪");
     return canvasMenuRef.value;
   },
@@ -277,7 +315,7 @@ function getCanvasContext() {
 }
 const canvasReady = computed(() => !!canvasId.value);
 provide("canvas", getCanvasContext);
-defineExpose({ canvasId, canvasReady, getCanvasContext, addNodeAtPointer, readDocumentNode, saveDocumentNode, mountDocumentNode, observeDocumentNode, prepareCanvasDelete, flushSave: flushCanvasSave, cancelSave: cancelCanvasSave,
+defineExpose({ canvasId, canvasReady, logicalLoading, loadLogical, focusNode, getCanvasContext, addNodeAtPointer, readDocumentNode, saveDocumentNode, mountDocumentNode, observeDocumentNode, prepareCanvasDelete, flushSave: flushCanvasSave, cancelSave: cancelCanvasSave,
   getCanvases: (signal?: AbortSignal) => {
     if (!canvasMenuRef.value) throw new Error("画布菜单尚未就绪");
     return canvasMenuRef.value.getCanvases(signal);
@@ -286,9 +324,11 @@ defineExpose({ canvasId, canvasReady, getCanvasContext, addNodeAtPointer, readDo
   getMentionNodes: () => flow.nodes.value, findMentionNode: flow.findNode,
   getRetainedNodes: canvasHistory.getRetainedNodes,
   get canvasListReady() { return canvasMenuRef.value?.initialized ?? false; },
-  get saveBusy() { return savePaused; }, get loadError() { return canvasMenuRef.value?.loadError ?? ""; },
+  get saveBusy() { return savePaused; }, get loadError() { return props.logicalCanvas ? logicalError.value : canvasMenuRef.value?.loadError ?? ""; },
   get saveConflict() { return canvasConflict.value && !canvasConflictDismissed.value; },
+  get conflictPending() { return canvasConflict.value; },
   reloadConflict: reloadCanvasConflict, dismissConflict: discardCanvasConflict,
+  reopenConflict: () => { canvasConflictDismissed.value = false; },
 });
 
 async function prepareCanvasDelete() {
@@ -470,8 +510,119 @@ function showEdgeDisconnect({ event, edge }: EdgeMouseEvent) {
   edgeDisconnect.value = { id: edge.id, x: event.clientX, y: event.clientY };
 }
 
+async function loadLogical() {
+  const target = props.logicalCanvas;
+  if (!target) return;
+  logicalLoading.value = true;
+  logicalError.value = "";
+  const signal = workspaceController.signal;
+  try {
+    const item = await canvasApi(target.projectId).get(target.canvasId);
+    signal.throwIfAborted();
+    await applyLogical(item);
+  } catch {
+    if (!signal.aborted) logicalError.value = "画布载入失败，请重试";
+  } finally { logicalLoading.value = false; }
+}
+
+async function applyLogical(item: CanvasDetail) {
+  const content = item.content;
+  const view = content.viewport as { x: number; y: number; zoom: number } | undefined;
+  const nodes = content.nodes ?? [];
+  const edges = content.edges ?? [];
+  if (!Array.isArray(nodes) || !Array.isArray(edges)) throw new Error("画布内容格式无效");
+  saveCanvas.cancel();
+  await saving;
+  if (canvasId.value) {
+    flow.setEdges([]);
+    flow.setNodes([]);
+    canvasId.value = "";
+    await nextTick();
+  }
+  flow.setNodes(nodes as Node[]);
+  flow.setEdges(edges as Edge[]);
+  await flow.setViewport(view && [view.x, view.y, view.zoom].every(Number.isFinite) && view.zoom > 0 ? view : { x: 0, y: 0, zoom: 1 });
+  canvasId.value = item.id;
+  savedCanvasRevision = item.revision;
+  canvasDirty.value = false;
+  canvasConflict.value = false;
+  canvasConflictDismissed.value = false;
+  saveError = undefined;
+  canvasSaveError.value = "";
+  await nextTick();
+}
+
+async function focusNode(id: string) {
+  const node = findNode(id);
+  if (!node || node.hidden) throw new Error("来源节点已删除或隐藏");
+  flow.removeSelectedElements();
+  flow.addSelectedNodes([node]);
+  await flow.fitView({ nodes: [id], duration: 200, maxZoom: 1.25, padding: .3 });
+}
+
+function addAssetNode(item: Pick<AssetItemVO, "id" | "name" | "mimeType" | "mediaType">, position: XYPosition) {
+  const dataType = { image: "IMAGE", video: "VIDEO", audio: "AUDIO" }[item.mediaType];
+  addNodes({ id: v4(), type: item.mediaType + "Node", position, data: {
+    label: displayName(item.name), outputs: { [item.mediaType]: { dataType, value: assetValue(item) } },
+  } });
+}
+
+async function dropAsset(raw: string, position: XYPosition) {
+  const target = props.logicalCanvas;
+  if (!target) return;
+  const signal = canvasController.signal;
+  try {
+    const source = JSON.parse(raw) as AssetItemVO;
+    if (!source.id || !["image", "video", "audio"].includes(source.mediaType)) return;
+    if (source.scope !== "personal" && (source.scope !== "project" || source.projectId !== target.projectId)) throw new Error("只能拖入本项目或个人资产");
+    const item = source.scope === "personal"
+      ? await assetsApi.transfer(source.id, { targetScope: "project", targetProjectId: target.projectId }) : source;
+    if (source.scope === "personal") assetStore.invalidate({ scope: "project", projectId: target.projectId });
+    signal.throwIfAborted();
+    if (!props.active) return;
+    await canvasHistory.batch(async () => addAssetNode(item, position));
+  } catch (error) {
+    if (!signal.aborted) ElMessage.error(axios.isAxiosError(error) ? assetError(error) : error instanceof Error ? error.message : "无法添加资产");
+  }
+}
+
+async function importLogicalFiles(files: File[], position: XYPosition) {
+  const target = props.logicalCanvas;
+  if (!target || !files.length) return false;
+  const signal = canvasController.signal;
+  let uploaded = false;
+  let count = 0;
+  await canvasHistory.batch(async () => {
+    for (const file of files) {
+      if (signal.aborted) break;
+      const point = { x: position.x + count * 40, y: position.y + count * 40 };
+      try {
+        if (file.type === "text/plain" || /\\.(txt|md)$/i.test(file.name)) {
+          const text = await file.text();
+          signal.throwIfAborted();
+          addNodes({ id: v4(), type: "textNode", position: point, data: { label: "文本", outputs: { text: { dataType: "STRING", value: text } } } });
+        } else {
+          const item = await assetsApi.upload({ scope: "project", projectId: target.projectId }, file, { signal });
+          uploaded = true;
+          signal.throwIfAborted();
+          addAssetNode(item, point);
+        }
+        count++;
+      } catch (error) {
+        if (!signal.aborted) ElMessage.error(assetError(error));
+      }
+    }
+  });
+  if (uploaded) {
+    assetStore.invalidate({ scope: "project", projectId: target.projectId });
+    ElMessage.success("媒体已加入项目资产库");
+  }
+  return count > 0;
+}
+
 function dragFilesOver(event: DragEvent) {
-  if (!props.active || props.settingsVisible || !canvasId.value || !project.value?.directory || !isCanvasFileDrag(event)) return;
+  const isAsset = props.logicalCanvas && event.dataTransfer?.types.includes(assetDragType);
+  if (!props.active || props.settingsVisible || !canvasId.value || !workspaceReady.value || (!isAsset && !isCanvasFileDrag(event))) return;
   if (!(event.target instanceof Element) || !event.target.closest(".vue-flow__pane")) return;
   event.preventDefault();
   event.dataTransfer!.dropEffect = "copy";
@@ -479,8 +630,16 @@ function dragFilesOver(event: DragEvent) {
 }
 
 async function dropFiles(event: DragEvent) {
+  if (!dragFilesOver(event)) return;
+  if (props.logicalCanvas) {
+    const point = screenToFlowCoordinate({ x: event.clientX, y: event.clientY });
+    const raw = event.dataTransfer?.getData(assetDragType);
+    if (raw) await dropAsset(raw, point);
+    else await importCanvasContent(Array.from(event.dataTransfer?.files ?? []), point);
+    return;
+  }
   const directory = project.value?.directory;
-  if (!directory || !dragFilesOver(event)) return;
+  if (!directory) return;
   try {
     await canvasHistory.batch(() => dropCanvasFiles(event, { directory, availableNodes: availableNodes.value, signal: canvasController.signal, flow }));
   } catch (error) {
@@ -490,7 +649,7 @@ async function dropFiles(event: DragEvent) {
 
 function selectFiles(position: { x: number; y: number }) {
   const directory = project.value?.directory;
-  if (!props.active || props.settingsVisible || !canvasId.value || !directory) return;
+  if (!props.active || props.settingsVisible || !canvasId.value || !workspaceReady.value) return;
   const context = { directory, availableNodes: availableNodes.value, signal: canvasController.signal, flow };
   const input = document.createElement("input");
   input.type = "file";
@@ -498,8 +657,10 @@ function selectFiles(position: { x: number; y: number }) {
   input.onchange = async () => {
     const files = Array.from(input.files ?? []);
     if (!files.length || context.signal.aborted) return;
+    if (props.logicalCanvas) { await importCanvasContent(files, position); return; }
+    if (!context.directory) return;
     try {
-      await canvasHistory.batch(() => importCanvasFiles(files, position, context));
+      await canvasHistory.batch(() => importCanvasFiles(files, position, { ...context, directory: context.directory! }));
     } catch (error) {
       ElMessage.error(error instanceof Error ? error.message : "文件导入失败");
     }
@@ -512,7 +673,7 @@ function openNodeMenu(event: MouseEvent) {
 }
 
 function createEmptyNode(type: string) {
-  if (!props.active || props.settingsVisible || !project.value?.directory || !canvasReady.value || flow.getNodes.value.length) return;
+  if (!props.active || props.settingsVisible || !workspaceReady.value || !canvasReady.value || flow.getNodes.value.length) return;
   const rect = canvasElement.value?.getBoundingClientRect();
   if (!rect) return;
   const center = screenToFlowCoordinate({ x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 });
@@ -520,7 +681,7 @@ function createEmptyNode(type: string) {
 }
 
 function addNodeAtPointer() {
-  if (!props.active || props.settingsVisible || !project.value?.directory || !canvasReady.value) return;
+  if (!props.active || props.settingsVisible || !workspaceReady.value || !canvasReady.value) return;
   const rect = canvasElement.value?.getBoundingClientRect();
   if (!rect) return;
   const position = pointerPosition ?? { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
@@ -565,20 +726,24 @@ function canvasConflictError() {
 
 const saveCanvas = debounce((directory: string, fileName: string) => {
   const flow = toObject();
-  const payload = { toonflowCanvas: true, nodes: flow.nodes, edges: flow.edges, viewport: flow.viewport };
+  const content = { nodes: flow.nodes, edges: flow.edges, viewport: flow.viewport };
+  const logical = props.logicalCanvas;
+  const payload = logical ? content : { toonflowCanvas: true, ...content };
   const revision = saveRevision;
   // ACT: 同页保存按顺序完成，防止慢请求覆盖后续修改；跨成员并发由 expectedRevision 乐观锁拦截。
   saving = saving.then(async () => {
-    if (canvasConflict.value) return;
+    if (saveCancelled || canvasConflict.value) return;
     try {
       if (savedCanvasRevision === null) throw new Error("画布版本尚未载入，请重新打开画布");
-      savedCanvasRevision = await useWorkspaceFiles(directory).writeJsonSnapshot(fileName, payload, savedCanvasRevision);
+      savedCanvasRevision = logical
+        ? (await canvasApi(logical.projectId).save(logical.canvasId, payload, savedCanvasRevision)).revision
+        : await useWorkspaceFiles(directory).writeJsonSnapshot(fileName, payload, savedCanvasRevision);
       saveError = undefined;
       canvasSaveError.value = "";
       if (revision === saveRevision) canvasDirty.value = false;
     } catch (err) {
       saveError = err;
-      if (useWorkspaceFiles(directory).isRevisionConflict(err)) {
+      if (axios.isAxiosError(err) && err.response?.status === 409 && err.response.data?.data?.code === "ESTALE") {
         // 冲突走常驻横幅 + 载入最新版本，不再叠加“保存失败”红条，避免两条提示互相干扰。
         canvasConflict.value = true;
         canvasConflictDismissed.value = false;
@@ -586,10 +751,10 @@ const saveCanvas = debounce((directory: string, fileName: string) => {
         if (revision === saveRevision) canvasDirty.value = true;
         return;
       }
-      canvasSaveError.value = axios.isAxiosError<{ message?: string }>(err) ? err.response?.data.message || err.message : err instanceof Error ? err.message : "画布保存失败";
+      canvasSaveError.value = logical ? "画布保存失败，请重试" : axios.isAxiosError<{ message?: string }>(err) ? err.response?.data.message || err.message : err instanceof Error ? err.message : "画布保存失败";
       ElMessage.error(
         axios.isAxiosError<{ message?: string }>(err)
-          ? err.response?.data.message || "画布保存失败"
+          ? (logical ? "画布保存失败" : err.response?.data.message || "画布保存失败")
           : err instanceof Error
           ? err.message
           : "画布保存失败"
@@ -599,15 +764,15 @@ const saveCanvas = debounce((directory: string, fileName: string) => {
 }, 500);
 
 function scheduleCanvasSave() {
-  if (saveCancelled) return;
+  if (saveCancelled || (props.logicalCanvas && (logicalLoading.value || !canvasId.value))) return;
   canvasDirty.value = true;
   saveRevision++;
   if (savePaused) {
     changedWhilePaused = true;
     return;
   }
-  const directory = project.value?.directory;
-  if (directory && canvasId.value) saveCanvas(directory, canvasId.value);
+  const key = workspaceKey.value;
+  if (key && canvasId.value) saveCanvas(key, canvasId.value);
 }
 
 function scheduleCanvasChange() {
@@ -673,7 +838,7 @@ onScopeDispose(() => elementSaveWatchers.forEach((stop) => stop()));
 watch(() => [viewport.value.x, viewport.value.y, viewport.value.zoom], scheduleCanvasSave, { flush: "post" });
 
 watch(
-  [() => project.value?.directory, canvasId],
+  [workspaceKey, canvasId],
   ([directory, fileName], [previousDirectory, previousFileName]) => {
     if (directory !== previousDirectory) {
       workspaceController.abort(new Error("工作区已切换，本轮画布操作已停止"));
@@ -704,7 +869,7 @@ watch(() => props.active, (active) => {
 
 // 冲突后重新载入服务器版本：未改动时直接换成服务器最新版本；有改动时先确认放弃本地修改。
 async function reloadCanvasConflict() {
-  const directory = project.value?.directory;
+  const directory = workspaceKey.value;
   const fileName = canvasId.value;
   if (!directory || !fileName || canvasReloading.value) return;
   if (canvasDirty.value) {
@@ -715,6 +880,11 @@ async function reloadCanvasConflict() {
   }
   canvasReloading.value = true;
   try {
+    if (props.logicalCanvas) {
+      for (const node of flow.getNodes.value) await useNodeEvent(node.id, flow).emit("save", "reload");
+      await loadLogical();
+      return;
+    }
     const snapshot = await readCanvasSnapshot(useWorkspaceFiles(directory), fileName);
     if (project.value?.directory !== directory || canvasId.value !== fileName) return;
     if (snapshot.revision === savedCanvasRevision) {
@@ -767,18 +937,22 @@ async function saveCanvasState(action?: () => Promise<void>) {
   if (saveCancelled) throw new Error("画布保存已取消");
   // 冲突未处理时阻止删除、退出等依赖“已保存”的操作，避免带着未落盘画布继续执行。
   if (canvasConflict.value) throw canvasConflictError();
+  if (logicalLoading.value || !canvasId.value && props.logicalCanvas) {
+    await action?.();
+    return;
+  }
   await Promise.all(flow.getNodes.value.map((node) => useNodeEvent(node.id, flow).emit("save")));
   await nextTick();
   if (saveCancelled) throw new Error("画布保存已取消");
-  if (saveError && project.value?.directory && canvasId.value) saveCanvas(project.value.directory, canvasId.value);
+  if (saveError && workspaceKey.value && canvasId.value) saveCanvas(workspaceKey.value, canvasId.value);
   if (action) savePaused = true;
   try {
     let revision: number;
     do {
       if (saveCancelled) throw new Error("画布保存已取消");
       revision = saveRevision;
-      if (changedWhilePaused && project.value?.directory && canvasId.value) {
-        saveCanvas(project.value.directory, canvasId.value);
+      if (changedWhilePaused && workspaceKey.value && canvasId.value) {
+        saveCanvas(workspaceKey.value, canvasId.value);
         changedWhilePaused = false;
       }
       saveCanvas.flush();
@@ -793,7 +967,7 @@ async function saveCanvasState(action?: () => Promise<void>) {
   } finally {
     if (action && !saveCancelled) {
       savePaused = false;
-      if (changedWhilePaused && project.value?.directory && canvasId.value) saveCanvas(project.value.directory, canvasId.value);
+      if (changedWhilePaused && workspaceKey.value && canvasId.value) saveCanvas(workspaceKey.value, canvasId.value);
       changedWhilePaused = false;
     }
   }
@@ -807,7 +981,7 @@ function cancelCanvasSave() {
 }
 function canUseCanvasClipboard(event: Event) {
   const target = event.target;
-  return props.active && !event.defaultPrevented && !props.settingsVisible && !!canvasId.value && !!project.value?.directory
+  return props.active && !event.defaultPrevented && !props.settingsVisible && !!canvasId.value && workspaceReady.value
     && target instanceof Element
     && !target.closest("input, textarea, select, button, [contenteditable]:not([contenteditable='false']), [role='textbox'], [role='slider'], [role='dialog'], #agentPanel")
     && (target === document.body || target === document.documentElement || canvasElement.value?.contains(target));
@@ -829,23 +1003,30 @@ function copyNode(event: ClipboardEvent) {
 function imageOutput(data: { outputs?: Record<string, NodeOutput | undefined> } | undefined) {
   for (const output of Object.values(data?.outputs ?? {})) {
     if (output?.dataType !== "IMAGE" || !output.value || typeof output.value !== "object") continue;
-    if (typeof output.value.url === "string" && output.value.url) return output.value;
+    if (output.value.assetId || output.value.url) return output.value;
   }
 }
 
 async function copyImageNodeToClipboard(directory: string, node: Parameters<typeof copyNodeToClipboard>[0]) {
   const output = imageOutput(node.data);
   if (!output) return false;
+  if (output.assetId) {
+    const response = await fetch(assetsApi.contentUrl(output.assetId));
+    if (!response.ok || response.headers.get("X-TakeOne-Asset-Deleted") === "true") throw new Error("图片已移入回收站或无法访问");
+    await writeClipboardImage(await response.blob());
+    return true;
+  }
+  if (!output.url || props.logicalCanvas) return false;
   const content = await useWorkspaceFiles(directory).read(output.url);
   await writeClipboardImage(new Blob([content], { type: output.mimeType || "image/png" }));
   return true;
 }
 
 async function copySelectedNodes() {
-  if (copyingNodes || !project.value?.directory) return;
+  if (copyingNodes || !workspaceReady.value) return;
   const nodes = getSelectionTree(flow.getSelectedNodes.value, flow.getNodes.value);
   if (!nodes.length) return;
-  const directory = project.value.directory;
+  const directory = workspaceKey.value!;
   const signal = canvasController.signal;
   copyingNodes = true;
   try {
@@ -909,6 +1090,7 @@ async function pasteNodeAtCenter(command?: string) {
 }
 
 async function importCanvasContent(files: File[], position: { x: number; y: number }) {
+  if (props.logicalCanvas) return importLogicalFiles(files, position);
   const directory = project.value?.directory;
   if (!directory) return false;
   const canvasSignal = canvasController.signal;
@@ -922,10 +1104,10 @@ async function importCanvasContent(files: File[], position: { x: number; y: numb
 }
 
 async function pasteClipboardNode(position: { x: number; y: number }, command?: string) {
-  if (!props.active || !canvasId.value || !project.value?.directory) return false;
+  if (!props.active || !canvasId.value || !workspaceReady.value) return false;
   const canvasSignal = canvasController.signal;
   try {
-    const directory = project.value.directory;
+    const directory = workspaceKey.value!;
     const text = command ?? (await readClipboardText());
     const snapshot = await readClipboardNodes(text, directory);
     if (canvasSignal.aborted) return false;
@@ -1045,7 +1227,7 @@ function updateCanvasKeys(event: KeyboardEvent) {
     if (panKeyPressed.value || nativeClipboardKey) event.preventDefault();
     return;
   }
-  if (!canvasId.value || !project.value?.directory) return;
+  if (!canvasId.value || !workspaceReady.value) return;
   if (action === "copy" && (!flow.getSelectedNodes.value.length || window.getSelection()?.toString())) return;
   // 浏览器 Ctrl/Cmd+V 保留原生 paste 事件，避免额外剪贴板读取权限。
   if (action === "paste" && event.code === "KeyV" && (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey) return;
@@ -1087,6 +1269,7 @@ function resetCanvasKeys() {
 watch([() => props.active, () => props.settingsVisible, () => generalSettings.value.canvasShortcuts], resetCanvasKeys, { deep: true, flush: "sync", immediate: true });
 
 onMounted(() => {
+  if (props.logicalCanvas) void loadLogical();
   // 在捕获阶段同步修饰键，避免节点编辑器截断 keydown/keyup 后缩放状态丢失或卡住。
   window.addEventListener("keydown", updateCanvasKeys, true);
   window.addEventListener("keyup", updateCanvasKeys, true);
@@ -1109,12 +1292,12 @@ onBeforeUnmount(() => {
   saveCanvas.flush();
 });
 
-provide("workspaceFiles", () => {
+if (!props.logicalCanvas) provide("workspaceFiles", () => {
   const directory = project.value?.directory;
   if (!directory) throw new Error("请先选择工作目录");
   return useWorkspaceFiles(directory);
 });
-provide("workspaceDirectory", () => {
+if (!props.logicalCanvas) provide("workspaceDirectory", () => {
   const directory = project.value?.directory;
   if (!directory) throw new Error("请先选择工作目录");
   return directory;

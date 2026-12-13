@@ -36,8 +36,9 @@
       <slot name="top">
         <el-card class="mediaToolbar" shadow="never" :bodyStyle="{ padding: '6px' }">
           <el-button
+            v-if="saveNodeToAssets"
             :icon="IconFolderPlus"
-            :disabled="!assetOutputs.length || !saveNodeToAssets"
+            :disabled="!assetOutputs.length"
             text
             title="添加到素材库"
             aria-label="添加到素材库"

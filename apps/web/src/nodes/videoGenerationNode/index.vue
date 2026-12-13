@@ -5,12 +5,12 @@
     :topVisible="node.selected"
     topWidth="max-content"
     :downloadUrl="previewUrl"
-    :downloadName="outputFile?.url.split(/[\\/]/).at(-1)"
+    :downloadName="outputFile?.url?.split(/[\\/]/).at(-1)"
     @fullscreen="player?.enterFullscreen()"
     :bottomWidth="660"
     :style="{ width: previewUrl && videoWidth ? `${videoWidth + 18}px` : undefined }">
     <template #topActions>
-      <mediaHistory mediaType="video" :current="outputFile" :disabled="generating || deleting || uploading" @select="outputs.video = { dataType: 'VIDEO', value: $event }" />
+      <mediaHistory :assets="history" mediaType="video" :current="outputFile" :disabled="generating || deleting || uploading" @select="outputs.video = { dataType: 'VIDEO', value: $event }" />
       <el-button :icon="IconTransfer" :loading="uploading" :disabled="generating || deleting" text title="替换视频" aria-label="替换视频" @click.stop="fileInput?.click()">替换视频</el-button>
       <input ref="fileInput" type="file" accept="video/*" hidden aria-label="选择替换视频" :disabled="generating || deleting || uploading" @change="replaceOutput" />
     </template>
@@ -27,8 +27,8 @@
       </el-dropdown>
     </template>
     <div v-loading="generating || uploading" class="videoContent nopan" :aria-busy="generating || uploading">
-      <videoPlayer
-        v-if="previewUrl"
+      <deletedAsset v-if="outputFile?.assetId && assetStatus === 'deleted'" />
+      <videoPlayer v-else-if="previewUrl"
         ref="player"
         :src="previewUrl"
         label="生成视频"
@@ -45,6 +45,15 @@
           @preview="setReferencePreview"
           @remove="removeReference" />
         <div v-if="frameMode" class="referenceHint">{{ referenceHint }}</div>
+        <div v-if="files.binding" class="assetInputs nodrag nopan">
+          <el-button size="small" text :disabled="generating || deleting" @click="picker = 'reference'">从资产库选择</el-button>
+          <template v-if="supportsFrames">
+            <el-button size="small" text :disabled="generating || deleting" @click="picker = 'firstFrame'">{{ selectedFrames.firstFrame ? "更换首帧" : "选择首帧" }}</el-button>
+            <el-button v-if="selectedFrames.firstFrame" size="small" text :disabled="generating" aria-label="清除首帧" @click="clearFrame('firstFrame')">×</el-button>
+            <el-button size="small" text :disabled="generating || deleting" @click="picker = 'lastFrame'">{{ selectedFrames.lastFrame ? "更换尾帧" : "选择尾帧" }}</el-button>
+            <el-button v-if="selectedFrames.lastFrame" size="small" text :disabled="generating" aria-label="清除尾帧" @click="clearFrame('lastFrame')">×</el-button>
+          </template>
+        </div>
         <promptInput v-model="data.promptModel" v-model:text="data.prompt" :references="referenceMentions" expandable />
         <div class="promptFooter">
           <el-select
@@ -77,7 +86,7 @@
             :model="selectedModel"
             :disabled="generating || deleting || !selectedModel" />
           <div class="generationActions">
-            <mediaPrice v-if="generationInput" :input="{ ...generationInput, mediaType: 'video' }" :supported="selectedModel?.supportsPrice === true" />
+            <mediaPrice v-if="!files.binding && generationInput" :input="{ ...generationInput, mediaType: 'video' }" :supported="selectedModel?.supportsPrice === true" />
             <el-button
               class="sendButton"
               :icon="generating ? IconPlayerStop : IconArrowUp"
@@ -90,9 +99,16 @@
       </el-card>
     </template>
   </nodeSkeleton>
+  <assetPicker v-if="picker && files.binding" :projectId="files.binding.projectId" :types="picker === 'reference' ? pickerTypes : ['image']" @select="pickAsset" @close="picker = ''" />
 </template>
 
 <script setup lang="ts">
+import { assetValue } from "@/lib/canvasMedia";
+import type { AssetItemVO } from "@/lib/assetsApi";
+import { generationReference, useProjectMedia } from "@/nodes/nodeCore/projectMedia";
+import type { NodeMediaValue } from "@/nodes/nodeCore/values";
+import assetPicker from "@/nodes/nodeCore/components/assetPicker.vue";
+import deletedAsset from "@/nodes/nodeCore/components/deletedAsset.vue";
 import { toolDefinitions, ratioOptions } from "./toolDefinitions";
 import { computed, nextTick, onMounted, onScopeDispose, ref, watch } from "vue";
 import { ElButton, ElCard, ElSelect, ElOption, ElOptionGroup, ElLoading, ElDropdown, ElDropdownMenu, ElDropdownItem } from "element-plus";
@@ -122,6 +138,28 @@ const { id, node, nodeProps, nodeEvent, outputs, files, ai, updateNodeInternals 
   label: "视频生成",
 });
 type PromptModel = NonNullable<InstanceType<typeof promptInput>["$props"]["modelValue"]>;
+const projectMedia = useProjectMedia();
+const history = computed(() => (node.data as { assetHistory?: NodeMediaValue[] }).assetHistory ?? []);
+type FrameSlot = "firstFrame" | "lastFrame";
+const picker = ref<"" | "reference" | FrameSlot>("");
+const frameData = node.data as typeof node.data & { selectedFrames?: Partial<Record<FrameSlot, NodeMediaValue>> };
+const selectedFrames = computed(() => frameData.selectedFrames ?? {});
+const hasPickedFrames = computed(() => !!(selectedFrames.value.firstFrame || selectedFrames.value.lastFrame));
+function pickAsset(item: AssetItemVO) {
+  const slot = picker.value;
+  if (slot === "reference") addAsset(item);
+  else if (slot) frameData.selectedFrames = { ...selectedFrames.value, [slot]: assetValue(item) };
+}
+function clearFrame(slot: FrameSlot) {
+  const next = { ...selectedFrames.value };
+  delete next[slot];
+  frameData.selectedFrames = next;
+}
+const pickerTypes: AssetItemVO["mediaType"][] = ["image", "video", "audio"];
+function record(asset: NodeMediaValue) {
+  if (!asset.assetId) return;
+  (node.data as { assetHistory?: NodeMediaValue[] }).assetHistory = [asset, ...history.value.filter(item => item.assetId !== asset.assetId)];
+}
 const data = computed(() => node.data as { prompt: string; promptModel: PromptModel; model: string; duration?: number; resolution: string; ratio: string; mode: string; generateAudio: boolean });
 data.value.prompt ??= "";
 data.value.promptModel ??= [];
@@ -130,7 +168,7 @@ data.value.resolution ??= "";
 data.value.mode ??= "";
 data.value.generateAudio ??= true;
 data.value.ratio ??= "9:16";
-const { refList, referenceMentions, setReferencePreview, removeReference } = useNodeReferences();
+const { addAsset, refList, referenceMentions, setReferencePreview, removeReference } = useNodeReferences();
 const models = ref<NodeMediaModel[]>([]);
 const modelsLoading = ref(false);
 const uploading = ref(false);
@@ -155,6 +193,7 @@ const modeSemantics = {
   referenceArray: "数组模式（如 [\"imageReference:9\", ...]）为主体/场景/音视频参考生视频，可安全接入多视角角色设定图、场景设定图与参考素材",
 };
 const selectedModel = computed(() => models.value.find((item) => JSON.stringify([item.providerId, item.modelId]) === data.value.model));
+const supportsFrames = computed(() => selectedModel.value?.mode?.some(mode => frameModes.includes(String(mode))));
 const selectedMode = computed(() => selectedModel.value?.mode?.find((item) => JSON.stringify(item) === data.value.mode) as NodeVideoRequest["mode"]);
 const frameMode = computed(() => frameModes.includes(String(selectedMode.value)));
 const referenceHint = computed(() => {
@@ -172,6 +211,14 @@ const matchingModes = computed(() => getMatchingModes(selectedModel.value));
 function getMatchingModes(choice?: NodeMediaModel) {
   return (choice?.mode ?? []).filter((mode) => {
     const { image, video, audio } = mediaCounts.value;
+    if (hasPickedFrames.value) {
+      if (video || audio) return false;
+      const { firstFrame, lastFrame } = selectedFrames.value;
+      if (mode === "singleImage") return !!firstFrame && !lastFrame;
+      if (mode === "startEndRequired") return !!firstFrame && !!lastFrame;
+      if (mode === "endFrameOptional") return !!firstFrame;
+      return mode === "startFrameOptional" && !!lastFrame;
+    }
     if (Array.isArray(mode)) return image + video + audio > 0 && Object.entries(mediaCounts.value).every(([type, count]) =>
       count <= Number(mode.find((item) => item.startsWith(`${type}Reference:`))?.split(":")[1] ?? 0)
     );
@@ -223,7 +270,7 @@ const generationPrompt = computed(() =>
 const generationInput = computed<Omit<NodeVideoRequest, "directory"> | undefined>(() => {
   const choice = selectedModel.value;
   if (!choice) return;
-  const images = refList.value.flatMap(item => item.dataType === "IMAGE" && item.value ? [{ path: item.value.url, mimeType: item.value.mimeType }] : []);
+  const images = refList.value.flatMap(item => item.dataType === "IMAGE" && item.value ? [generationReference(item.value)] : []);
   return {
     providerId: choice.providerId,
     modelId: choice.modelId,
@@ -233,12 +280,16 @@ const generationInput = computed<Omit<NodeVideoRequest, "directory"> | undefined
     resolution: data.value.resolution || undefined,
     ratio: data.value.ratio,
     generateAudio: choice.audio === "optional" ? data.value.generateAudio : choice.audio,
-    outputDirectory: `assets/${id}`,
-    images: frameMode.value ? undefined : images,
-    firstFrame: frameMode.value && (selectedMode.value !== "startFrameOptional" || images.length > 1) ? images[0] : undefined,
-    lastFrame: frameMode.value && selectedMode.value !== "singleImage" ? images[selectedMode.value === "startFrameOptional" && images.length === 1 ? 0 : 1] : undefined,
-    videos: refList.value.flatMap(item => item.dataType === "VIDEO" && item.value ? [{ path: item.value.url, mimeType: item.value.mimeType }] : []),
-    audios: refList.value.flatMap(item => item.dataType === "AUDIO" && item.value ? [{ path: item.value.url, mimeType: item.value.mimeType }] : []),
+    outputDirectory: files.binding ? "" : `assets/${id}`,
+    images: frameMode.value || hasPickedFrames.value ? undefined : images,
+    firstFrame: hasPickedFrames.value
+      ? selectedFrames.value.firstFrame && generationReference(selectedFrames.value.firstFrame)
+      : frameMode.value && (selectedMode.value !== "startFrameOptional" || images.length > 1) ? images[0] : undefined,
+    lastFrame: hasPickedFrames.value
+      ? selectedFrames.value.lastFrame && generationReference(selectedFrames.value.lastFrame)
+      : frameMode.value && selectedMode.value !== "singleImage" ? images[selectedMode.value === "startFrameOptional" && images.length === 1 ? 0 : 1] : undefined,
+    videos: refList.value.flatMap(item => item.dataType === "VIDEO" && item.value ? [generationReference(item.value)] : []),
+    audios: refList.value.flatMap(item => item.dataType === "AUDIO" && item.value ? [generationReference(item.value)] : []),
   };
 });
 const outputFile = computed(() => outputs.value.video?.dataType === "VIDEO" ? outputs.value.video.value : undefined);
@@ -247,20 +298,22 @@ const previewUrl = files.useFileUrl(
   (error) => showNodeError(error, "视频读取失败")
 );
 
+const assetStatus = previewUrl.assetStatus;
+
 onMounted(() => {
-  window.addEventListener("toonflow:plugin-installed", refreshProviderModels);
-  window.addEventListener("toonflow:provider-config-changed", refreshProviderModels);
+  window.addEventListener("takeone:plugin-installed", refreshProviderModels);
+  window.addEventListener("takeone:provider-config-changed", refreshProviderModels);
   void loadModels().catch(error => { if (!disposed) showNodeError(error, "模型读取失败"); });
 });
 onScopeDispose(() => {
   disposed = true;
-  window.removeEventListener("toonflow:plugin-installed", refreshProviderModels);
-  window.removeEventListener("toonflow:provider-config-changed", refreshProviderModels);
+  window.removeEventListener("takeone:plugin-installed", refreshProviderModels);
+  window.removeEventListener("takeone:provider-config-changed", refreshProviderModels);
   generationController?.abort();
 });
 
 async function refreshProviderModels(event: Event) {
-  if (event.type === "toonflow:plugin-installed" && (event as CustomEvent<{ type?: string }>).detail?.type !== "provider") return;
+  if (event.type === "takeone:plugin-installed" && (event as CustomEvent<{ type?: string }>).detail?.type !== "provider") return;
   try {
     await generation;
     if (!disposed && !deleting.value) await loadModels();
@@ -275,9 +328,17 @@ async function replaceOutput(event: Event) {
   input.value = "";
   if (!file || generating.value || deleting.value || uploading.value || disposed) return;
   if (!file.type.startsWith("video/")) return void showNodeError("请选择视频文件", "视频替换失败");
-  if (!file.size || file.size > 100 * 1024 * 1024) return void showNodeError("视频不能为空且不能超过 100 MB", "视频替换失败");
+  if (!file.size || file.size > 500 * 1024 * 1024) return void showNodeError("视频不能为空且不能超过 500 MB", "视频替换失败");
   uploading.value = true;
   try {
+    if (files.binding) {
+      const value = await projectMedia.upload(files.binding.projectId, file);
+      if (!disposed) {
+        record(value);
+        outputs.value.video = { dataType: "VIDEO", value };
+      }
+      return;
+    }
     const workspace = files.getWorkspaceFiles();
     const url = await files.uploadFile(file);
     if (disposed) {
@@ -321,25 +382,25 @@ async function startGeneration() {
   if (!generationPrompt.value) throw new Error("请输入生成提示词");
   if (refList.value.some(item => item.value === undefined)) throw new Error("引用节点暂无内容，请先补充引用内容");
   if (choice.mode?.length && !matchingModes.value.length) throw new Error("当前模型没有适合这些参考素材的生成模式，请更换模型或调整引用");
-  const workspace = files.getWorkspaceFiles();
+  const binding = files.binding;
   const controller = new AbortController();
   generationController = controller;
   // ACT: 工具立即返回，任务由节点持有，停止或卸载时取消。
-  generation = generationState.run(() => workspace
-    .list()
-    .then(({ directory }) => {
+  generation = generationState.run(async () => {
+    if (binding) {
+      const results = await projectMedia.generate(binding, id, "video", input, controller.signal);
       controller.signal.throwIfAborted();
-      return ai.generateVideo({ ...input, directory }, controller.signal);
-    })
-    .then(([result]) => {
-      controller.signal.throwIfAborted();
-      if (!result) throw new Error("供应商未返回视频");
-      outputs.value.video = { dataType: "VIDEO", value: { url: result.path, mimeType: result.mimeType } };
-    }))
-    .catch((error) => showNodeError(error, "视频生成失败"))
-    .finally(() => {
-      generationController = undefined;
-    });
+      for (const item of [...results].reverse()) record(assetValue(item));
+      outputs.value.video = { dataType: "VIDEO", value: assetValue(results[0]!) };
+      return;
+    }
+    const { directory } = await files.getWorkspaceFiles().list();
+    controller.signal.throwIfAborted();
+    const [result] = await ai.generateVideo({ ...input, directory }, controller.signal);
+    controller.signal.throwIfAborted();
+    if (!result) throw new Error("供应商未返回视频");
+    outputs.value.video = { dataType: "VIDEO", value: { url: result.path, mimeType: result.mimeType } };
+  }).catch(error => showNodeError(error, "视频生成失败")).finally(() => { generationController = undefined; });
   return { status: "generating" };
 }
 

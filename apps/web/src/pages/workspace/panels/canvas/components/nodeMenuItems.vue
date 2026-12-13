@@ -29,7 +29,7 @@
           :triggerKeys="[]"
           :appendTo="menuHost ?? appendTo"
           :popperStyle="{ padding: '5px 0', maxWidth: 'calc(100vw - 16px)' }"
-          @update:visible="visible => updateVisible(item.id, visible)">
+          @update:visible="updateVisible(item.id, $event)">
           <template #reference>
             <button
               type="button"

@@ -5,12 +5,16 @@ import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.toonflow.server.common.BusinessException;
 import com.toonflow.server.common.PathSandbox;
 import com.toonflow.server.common.PerPathMutexQueue;
+import com.toonflow.server.common.RevisionUtils;
 import com.toonflow.server.entity.SysUser;
+import com.toonflow.server.entity.WorkspaceCanvas;
 import com.toonflow.server.entity.WorkspaceProject;
 import com.toonflow.server.entity.WorkspaceProjectMember;
 import com.toonflow.server.mapper.SysUserMapper;
+import com.toonflow.server.mapper.WorkspaceCanvasMapper;
 import com.toonflow.server.mapper.WorkspaceProjectMapper;
 import com.toonflow.server.mapper.WorkspaceProjectMemberMapper;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.toonflow.server.service.DataSnapshotSyncService;
 import com.toonflow.server.service.user.UserIdentity;
 import java.io.IOException;
@@ -50,25 +54,29 @@ public class ProjectAccessService {
     private final PerPathMutexQueue mutex;
     private final WorkspaceProjectMapper projectMapper;
     private final WorkspaceProjectMemberMapper memberMapper;
+    private final WorkspaceCanvasMapper canvasMapper;
     private final SysUserMapper userMapper;
     private final UserIdentity identity;
     private final WorkspaceService workspace;
     private final DataSnapshotSyncService snapshots;
+    private final ObjectMapper json;
     private final TransactionTemplate transaction;
     private final Path dataDirectory;
 
     public ProjectAccessService(PathSandbox sandbox, PerPathMutexQueue mutex, WorkspaceProjectMapper projectMapper,
-            WorkspaceProjectMemberMapper memberMapper, SysUserMapper userMapper, UserIdentity identity,
-            WorkspaceService workspace, DataSnapshotSyncService snapshots,
+            WorkspaceProjectMemberMapper memberMapper, WorkspaceCanvasMapper canvasMapper, SysUserMapper userMapper,
+            UserIdentity identity, WorkspaceService workspace, DataSnapshotSyncService snapshots, ObjectMapper json,
             PlatformTransactionManager transactionManager, @Value("${toonflow.data-dir}") String dataDirectory) {
         this.sandbox = sandbox;
         this.mutex = mutex;
         this.projectMapper = projectMapper;
         this.memberMapper = memberMapper;
+        this.canvasMapper = canvasMapper;
         this.userMapper = userMapper;
         this.identity = identity;
         this.workspace = workspace;
         this.snapshots = snapshots;
+        this.json = json;
         this.transaction = new TransactionTemplate(transactionManager);
         this.dataDirectory = Path.of(dataDirectory).toAbsolutePath().normalize();
     }
@@ -242,6 +250,19 @@ public class ProjectAccessService {
                     member.setJoinedAt(now);
                     member.setLastOpenedAt(now);
                     memberMapper.insert(member);
+                    // Spec v1.1.0 §4.1：新建项目同事务自动创建 1 张默认画布「画布 1」
+                    WorkspaceCanvas defaultCanvas = new WorkspaceCanvas();
+                    defaultCanvas.setId(java.util.UUID.randomUUID().toString());
+                    defaultCanvas.setProjectId(record.getId());
+                    defaultCanvas.setName("画布 1");
+                    defaultCanvas.setContent(json.createObjectNode());
+                    defaultCanvas.setRevision(RevisionUtils.sha256("{}"));
+                    defaultCanvas.setSortOrder(0);
+                    defaultCanvas.setCreatedBy(userId);
+                    defaultCanvas.setUpdatedBy(userId);
+                    defaultCanvas.setCreatedAt(now);
+                    defaultCanvas.setUpdatedAt(now);
+                    canvasMapper.insert(defaultCanvas);
                     return record;
                 }));
                 SysUser owner = userMapper.selectById(userId);

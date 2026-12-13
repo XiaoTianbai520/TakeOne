@@ -1,6 +1,8 @@
 import { createRouter, createWebHashHistory, type RouteLocationNormalized } from "vue-router";
 import { ensureCurrentUser, fetchBootstrap } from "@/stores/auth";
 import { loadSettings, resetSettings } from "@/stores/settings";
+import { useWorkspaceStore } from "@/stores/workspace";
+import { ElMessage } from "element-plus";
 
 const router = createRouter({
   history: createWebHashHistory(),
@@ -22,12 +24,25 @@ const router = createRouter({
       component: () => import("@/pages/home/index.vue"),
     },
     {
+      path: "/assets",
+      component: () => import("@/pages/assets/index.vue"),
+    },
+    {
       path: "/canvas",
       redirect: "/workspace",
     },
     {
       path: "/workspace",
-      component: () => import("@/pages/workspace/index.vue"),
+      name: "workspace",
+      redirect: () => {
+        const id = useWorkspaceStore().project?.id;
+        return id ? { name: "workspaceProject", params: { projectId: id } } : "/home";
+      },
+    },
+    {
+      path: "/workspace/:projectId(\\d+)",
+      name: "workspaceProject",
+      component: () => import("@/pages/workspace/logicalWorkspace.vue"),
     },
     {
       path: "/:pathMatch(.*)*",
@@ -62,5 +77,29 @@ export async function authGuard(to: RouteLocationNormalized) {
 }
 
 router.beforeEach(authGuard);
+
+// M1 工作台仍消费原项目缓存。深链接只接受成员列表中的项目，导航完成前不切换编辑上下文。
+router.beforeResolve(async to => {
+  if (to.name !== "workspaceProject") return;
+  const id = Number(to.params.projectId);
+  if (!Number.isSafeInteger(id) || id <= 0) return "/home";
+  const workspace = useWorkspaceStore();
+  try {
+    await workspace.loadProjects();
+    if (workspace.projectList.some(project => project.id === id)) return;
+    ElMessage.warning("项目不存在或无权访问");
+  } catch {
+    ElMessage.error("无法读取项目列表，请重试");
+  }
+  return "/home";
+});
+
+router.afterEach((to, _from, failure) => {
+  if (failure || to.name !== "workspaceProject") return;
+  const workspace = useWorkspaceStore();
+  const project = workspace.projectList.find(item => item.id === Number(to.params.projectId));
+  if (workspace.project?.id !== project?.id) workspace.pendingAgentMessage = null;
+  workspace.project = project ?? null;
+});
 
 export default router;

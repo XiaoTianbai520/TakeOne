@@ -73,11 +73,11 @@ function refreshInstalled(event: Event) {
 }
 onMounted(() => {
   void loadProviders();
-  window.addEventListener("toonflow:plugin-installed", refreshInstalled);
+  window.addEventListener("takeone:plugin-installed", refreshInstalled);
 });
 onBeforeUnmount(() => {
   loadRequest++;
-  window.removeEventListener("toonflow:plugin-installed", refreshInstalled);
+  window.removeEventListener("takeone:plugin-installed", refreshInstalled);
 });
 
 async function loadProviders() {

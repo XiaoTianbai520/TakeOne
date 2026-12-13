@@ -3,14 +3,14 @@ import type { Edge, GraphEdge, GraphNode, Node } from "@vue-flow/core";
 import { isNodeOutput } from "@/nodes/nodeCore/values";
 import { writeClipboardText } from "@/lib/clipboard";
 
-export const nodeClipboardCommand = /^toonflow:paste-node:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+export const nodeClipboardCommand = /^takeone:paste-node:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 type ClipboardNode = { type: string; data: Record<string, unknown> };
-type ClipboardEntry = { command: string; directory: string; node?: ClipboardNode; nodes?: Node[]; edges?: Edge[] };
+type ClipboardEntry = { command: string; workspaceId?: string; node?: ClipboardNode; nodes?: Node[]; edges?: Edge[] };
 
 async function openClipboardDatabase() {
   return new Promise<IDBDatabase>((resolve, reject) => {
-    const request = indexedDB.open("toonflow.nodeClipboard", 1);
+    const request = indexedDB.open("takeOne.nodeClipboard", 1);
     request.onupgradeneeded = () => request.result.createObjectStore("nodes");
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error);
@@ -33,14 +33,14 @@ async function accessClipboard(entry?: ClipboardEntry) {
   }
 }
 
-export function copyNodeToClipboard(node: Pick<Node, "type" | "data">, directory: string) {
-  return copyNodesToClipboard([{ ...node, id: v4(), position: { x: 0, y: 0 } }], [], directory);
+export function copyNodeToClipboard(node: Pick<Node, "type" | "data">, workspaceId: string) {
+  return copyNodesToClipboard([{ ...node, id: v4(), position: { x: 0, y: 0 } }], [], workspaceId);
 }
 
-export async function copyNodesToClipboard(nodes: Node[], edges: Edge[], directory: string) {
-  if (!directory) throw new Error("请先打开项目");
+export async function copyNodesToClipboard(nodes: Node[], edges: Edge[], workspaceId: string) {
+  if (!workspaceId) throw new Error("请先打开项目");
   if (!nodes.length || nodes.some(node => !node.type)) throw new Error("节点类型无效");
-  const command = `toonflow:paste-node:${v4()}`;
+  const command = `takeone:paste-node:${v4()}`;
   const ids = new Set(nodes.map(node => node.id));
   // ACT: 与画布序列化一样移除运行态字段，保留分组、尺寸及节点自定义持久配置。
   const snapshot = JSON.parse(JSON.stringify({
@@ -53,11 +53,11 @@ export async function copyNodesToClipboard(nodes: Node[], edges: Edge[], directo
       return saved;
     }),
   })) as { nodes: Node[]; edges: Edge[] };
-  await accessClipboard({ command, directory, ...snapshot });
+  await accessClipboard({ command, workspaceId, ...snapshot });
   await writeClipboardText(command);
 }
 
-export async function readClipboardNodes(command: string, directory: string) {
+export async function readClipboardNodes(command: string, workspaceId: string) {
   if (!nodeClipboardCommand.test(command)) return;
   const entry = await accessClipboard();
   if (!entry || entry.command !== command) throw new Error("节点剪贴数据已失效，请重新复制");
@@ -91,9 +91,9 @@ export async function readClipboardNodes(command: string, directory: string) {
     path.forEach(id => checked.add(id));
   }
   const hasWorkspaceFile = nodes.some(node => Object.values(node.data.outputs ?? {}).some(output => isNodeOutput(output)
-    && typeof output.value === "object" && !/^(?:[a-z][a-z\d+.-]*:|\/\/)/i.test(output.value.url)));
-  if (hasWorkspaceFile && entry.directory !== directory) {
-    throw new Error(entry.directory ? "此节点引用工作区文件，不能跨项目粘贴" : "节点剪贴数据缺少工作目录，请重新复制");
+    && typeof output.value === "object" && (output.value.assetId || output.value.url && !/^(?:[a-z][a-z\d+.-]*:|\/\/)/i.test(output.value.url))));
+  if (hasWorkspaceFile && entry.workspaceId !== workspaceId) {
+    throw new Error(entry.workspaceId ? "此节点引用项目资产，不能跨项目粘贴" : "节点剪贴数据缺少项目标识，请重新复制");
   }
   return { nodes, edges };
 }

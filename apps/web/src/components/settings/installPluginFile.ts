@@ -14,6 +14,6 @@ export async function installPluginFile(type: "skill", file: File, force = false
   if (data.code !== 200) throw new Error(data.message || "安装技能失败");
   const name = data.data?.name;
   if (typeof name !== "string" || !name.trim()) throw new Error("安装接口未返回有效的技能名称");
-  window.dispatchEvent(new CustomEvent("toonflow:plugin-installed", { detail: { type, name } }));
+  window.dispatchEvent(new CustomEvent("takeone:plugin-installed", { detail: { type, name } }));
   return name;
 }

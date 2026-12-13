@@ -1,6 +1,8 @@
 import { v4 } from "uuid";
-import { inject, ref, toValue, watch, type MaybeRefOrGetter } from "vue";
+import { computed, inject, ref, toValue, watch, type MaybeRefOrGetter } from "vue";
 import type { NodeMediaValue } from "./values";
+import { assetsApi } from "@/lib/assetsApi";
+import { useAssetStatus, useCanvasMedia } from "@/lib/canvasMedia";
 import { useNodePreviewReady } from "./useNodePreviewReady";
 
 export interface WorkspaceFiles {
@@ -38,6 +40,7 @@ export async function uploadNodeFile(files: WorkspaceFiles, nodeId: string, file
 
 export function useNodeFiles() {
   const createFiles = inject<(() => WorkspaceFiles) | undefined>("workspaceFiles", undefined);
+  const binding = useCanvasMedia();
   const retainNodeFiles = inject("retainNodeFiles", false);
 
   function getWorkspaceFiles() {
@@ -61,6 +64,8 @@ export function useNodeFiles() {
 
   function useFileUrl(file: MaybeRefOrGetter<NodeMediaValue | undefined>, onError: (error: unknown) => void) {
     const fileUrl = ref("");
+    const assetId = computed(() => toValue(file)?.assetId);
+    const assetStatus = useAssetStatus(assetId, binding?.projectId);
     const previewReady = useNodePreviewReady();
     watch([() => toValue(file), previewReady], async ([value, ready], _previous, onCleanup) => {
       let cancelled = false;
@@ -72,7 +77,7 @@ export function useNodeFiles() {
         if (url) URL.revokeObjectURL(url);
       });
       fileUrl.value = "";
-      if (!value || !ready) return;
+      if (!value?.url || value.assetId || !ready) return;
       try {
         const files = getWorkspaceFiles();
         shared = files.acquireUrl?.(value.url, value.mimeType);
@@ -88,8 +93,9 @@ export function useNodeFiles() {
         if (!cancelled) onError(error);
       }
     }, { immediate: true });
-    return fileUrl;
+    const url = computed(() => assetId.value ? (assetStatus.value === "available" ? new URL(assetsApi.contentUrl(assetId.value), window.location.origin).href : "") : fileUrl.value);
+    return Object.assign(url, { assetStatus });
   }
 
-  return { getWorkspaceFiles, uploadFile, removeNodeFiles, useFileUrl };
+  return { getWorkspaceFiles, binding, uploadFile, removeNodeFiles, useFileUrl };
 }

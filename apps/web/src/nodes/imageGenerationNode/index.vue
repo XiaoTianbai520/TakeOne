@@ -5,17 +5,18 @@
     :topVisible="node.selected"
     topWidth="max-content"
     :downloadUrl="previewUrl"
-    :downloadName="outputFile?.url.split(/[\\/]/).at(-1)"
+    :downloadName="outputFile?.url?.split(/[\\/]/).at(-1)"
     @fullscreen="previewVisible = true"
     :bottomWidth="660"
     :style="{ width: previewUrl && imageWidth ? `${imageWidth + 18}px` : undefined }">
     <template #topActions>
-      <mediaHistory mediaType="image" :current="outputFile" :disabled="generating || deleting || uploading" @select="outputs.image = { dataType: 'IMAGE', value: $event }" />
+      <mediaHistory :assets="history" mediaType="image" :current="outputFile" :disabled="generating || deleting || uploading" @select="outputs.image = { dataType: 'IMAGE', value: $event }" />
       <el-button :icon="IconTransfer" :loading="uploading" :disabled="generating || deleting" text title="替换图片" aria-label="替换图片" @click.stop="fileInput?.click()">替换图片</el-button>
       <input ref="fileInput" type="file" accept="image/*" hidden aria-label="选择替换图片" :disabled="generating || deleting || uploading" @change="replaceOutput" />
     </template>
     <div v-loading="generating || uploading" class="imageContent nopan" :aria-busy="generating || uploading">
-      <img v-if="previewUrl" :src="previewUrl" alt="生成图片" draggable="false" @load="resizeImage" @error="showNodeError('无法预览该图片', '图片预览失败')" />
+      <deletedAsset v-if="outputFile?.assetId && assetStatus === 'deleted'" />
+      <img v-else-if="previewUrl" :src="previewUrl" alt="生成图片" draggable="false" @load="resizeImage" @error="showNodeError('无法预览该图片', '图片预览失败')" />
       <div v-else class="imageEmpty" role="img" aria-label="暂无生成图片">
         <icon-photo-ai :size="48" stroke="1.25" aria-hidden="true" />
       </div>
@@ -27,6 +28,7 @@
           v-model="refList"
           @preview="setReferencePreview"
           @remove="removeReference" />
+        <el-button v-if="files.binding" class="nodrag nopan" size="small" text :disabled="generating || deleting" @click="picker = true">从资产库选择</el-button>
         <promptInput v-model="data.promptModel" v-model:text="data.prompt" :references="referenceMentions" expandable />
         <div class="promptFooter">
           <el-select
@@ -56,7 +58,7 @@
             :ratios="ratioOptions"
             :disabled="generating || deleting || !selectedModel" />
           <div class="generationActions">
-            <mediaPrice v-if="priceInput" :input="{ ...priceInput, mediaType: 'image' }" :supported="selectedModel?.supportsPrice === true" />
+            <mediaPrice v-if="!files.binding && priceInput" :input="{ ...priceInput, mediaType: 'image' }" :supported="selectedModel?.supportsPrice === true" />
             <el-button
               class="sendButton"
               :icon="generating ? IconPlayerStop : IconArrowUp"
@@ -69,6 +71,7 @@
       </el-card>
     </template>
   </nodeSkeleton>
+  <assetPicker v-if="picker && files.binding" :projectId="files.binding.projectId" :types="pickerTypes" @select="addAsset" @close="picker = false" />
   <el-image-viewer
     v-if="previewVisible && previewUrl"
     :urlList="[previewUrl]"
@@ -77,6 +80,12 @@
 </template>
 
 <script setup lang="ts">
+import { assetValue } from "@/lib/canvasMedia";
+import type { AssetItemVO } from "@/lib/assetsApi";
+import { generationReference, useProjectMedia } from "@/nodes/nodeCore/projectMedia";
+import type { NodeMediaValue } from "@/nodes/nodeCore/values";
+import assetPicker from "@/nodes/nodeCore/components/assetPicker.vue";
+import deletedAsset from "@/nodes/nodeCore/components/deletedAsset.vue";
 import { toolDefinitions } from "./toolDefinitions";
 import { computed, nextTick, onMounted, onScopeDispose, ref, watch } from "vue";
 import { ElButton, ElCard, ElSelect, ElOption, ElOptionGroup, ElLoading, ElImageViewer } from "element-plus";
@@ -105,13 +114,21 @@ const { id, node, nodeProps, nodeEvent, outputs, files, ai, updateNodeInternals 
   label: "图片生成",
 });
 type PromptModel = NonNullable<InstanceType<typeof promptInput>["$props"]["modelValue"]>;
+const projectMedia = useProjectMedia();
+const history = computed(() => (node.data as { assetHistory?: NodeMediaValue[] }).assetHistory ?? []);
+const picker = ref(false);
+const pickerTypes: AssetItemVO["mediaType"][] = ["image"];
+function record(asset: NodeMediaValue) {
+  if (!asset.assetId) return;
+  (node.data as { assetHistory?: NodeMediaValue[] }).assetHistory = [asset, ...history.value.filter(item => item.assetId !== asset.assetId)];
+}
 const data = computed(() => node.data as { prompt: string; promptModel: PromptModel; model: string; size: string; ratio: string });
 data.value.prompt ??= "";
 data.value.promptModel ??= [];
 data.value.model ??= "";
 data.value.size ??= "";
 data.value.ratio ??= "16:9";
-const { refList, referenceMentions, setReferencePreview, removeReference } = useNodeReferences();
+const { addAsset, refList, referenceMentions, setReferencePreview, removeReference } = useNodeReferences();
 const models = ref<NodeMediaModel[]>([]);
 const modelsLoading = ref(false);
 const uploading = ref(false);
@@ -159,8 +176,8 @@ const generationInput = computed<Omit<NodeImageRequest, "directory"> | undefined
     prompt: generationPrompt.value,
     size: data.value.size,
     ratio: data.value.ratio,
-    outputDirectory: `assets/${id}`,
-    images: references.flatMap(item => item.dataType === "IMAGE" && item.value ? [{ path: item.value.url, mimeType: item.value.mimeType }] : []),
+    outputDirectory: files.binding ? "" : `assets/${id}`,
+    images: references.flatMap(item => item.dataType === "IMAGE" && item.value ? [generationReference(item.value)] : []),
   };
   return input;
 });
@@ -171,20 +188,22 @@ const previewUrl = files.useFileUrl(
   (error) => showNodeError(error, "图片读取失败")
 );
 
+const assetStatus = previewUrl.assetStatus;
+
 onMounted(() => {
-  window.addEventListener("toonflow:plugin-installed", refreshProviderModels);
-  window.addEventListener("toonflow:provider-config-changed", refreshProviderModels);
+  window.addEventListener("takeone:plugin-installed", refreshProviderModels);
+  window.addEventListener("takeone:provider-config-changed", refreshProviderModels);
   void loadModels().catch(error => { if (!disposed) showNodeError(error, "模型读取失败"); });
 });
 onScopeDispose(() => {
   disposed = true;
-  window.removeEventListener("toonflow:plugin-installed", refreshProviderModels);
-  window.removeEventListener("toonflow:provider-config-changed", refreshProviderModels);
+  window.removeEventListener("takeone:plugin-installed", refreshProviderModels);
+  window.removeEventListener("takeone:provider-config-changed", refreshProviderModels);
   generationController?.abort();
 });
 
 async function refreshProviderModels(event: Event) {
-  if (event.type === "toonflow:plugin-installed" && (event as CustomEvent<{ type?: string }>).detail?.type !== "provider") return;
+  if (event.type === "takeone:plugin-installed" && (event as CustomEvent<{ type?: string }>).detail?.type !== "provider") return;
   try {
     await generation;
     if (!disposed && !deleting.value) await loadModels();
@@ -199,9 +218,17 @@ async function replaceOutput(event: Event) {
   input.value = "";
   if (!file || generating.value || deleting.value || uploading.value || disposed) return;
   if (!file.type.startsWith("image/")) return void showNodeError("请选择图片文件", "图片替换失败");
-  if (!file.size || file.size > 100 * 1024 * 1024) return void showNodeError("图片不能为空且不能超过 100 MB", "图片替换失败");
+  if (!file.size || file.size > 50 * 1024 * 1024) return void showNodeError("图片不能为空且不能超过 50 MB", "图片替换失败");
   uploading.value = true;
   try {
+    if (files.binding) {
+      const value = await projectMedia.upload(files.binding.projectId, file);
+      if (!disposed) {
+        record(value);
+        outputs.value.image = { dataType: "IMAGE", value };
+      }
+      return;
+    }
     const workspace = files.getWorkspaceFiles();
     const url = await files.uploadFile(file);
     if (disposed) {
@@ -244,24 +271,25 @@ async function startGeneration() {
   const references = refList.value;
   if (references.some(item => item.value === undefined)) throw new Error("引用节点暂无内容，请先补充引用内容");
   if (!input) throw new Error("请先选择图片模型");
-  const workspace = files.getWorkspaceFiles();
+  const binding = files.binding;
   const controller = new AbortController();
   generationController = controller;
   // ACT: 工具立即返回，任务由节点持有，停止或卸载时取消。
-  generation = generationState.run(() => workspace.list()
-    .then(({ directory }) => {
+  generation = generationState.run(async () => {
+    if (binding) {
+      const results = await projectMedia.generate(binding, id, "image", input, controller.signal);
       controller.signal.throwIfAborted();
-      return ai.generateImage({ ...input, directory }, controller.signal);
-    })
-    .then(([result]) => {
-      controller.signal.throwIfAborted();
-      if (!result) throw new Error("供应商未返回图片");
-      outputs.value.image = { dataType: "IMAGE", value: { url: result.path, mimeType: result.mimeType } };
-    }))
-    .catch((error) => showNodeError(error, "图片生成失败"))
-    .finally(() => {
-      generationController = undefined;
-    });
+      for (const item of [...results].reverse()) record(assetValue(item));
+      outputs.value.image = { dataType: "IMAGE", value: assetValue(results[0]!) };
+      return;
+    }
+    const { directory } = await files.getWorkspaceFiles().list();
+    controller.signal.throwIfAborted();
+    const [result] = await ai.generateImage({ ...input, directory }, controller.signal);
+    controller.signal.throwIfAborted();
+    if (!result) throw new Error("供应商未返回图片");
+    outputs.value.image = { dataType: "IMAGE", value: { url: result.path, mimeType: result.mimeType } };
+  }).catch(error => showNodeError(error, "图片生成失败")).finally(() => { generationController = undefined; });
   return { status: "generating" };
 }
 

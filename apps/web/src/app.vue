@@ -3,7 +3,7 @@
     <config-provider :globalConfig="tdesignLocale">
       <router-view v-slot="{ Component: currentComponent }">
         <transition name="el-fade-in">
-          <component :is="currentComponent" />
+          <component :is="currentComponent" :key="route.params.projectId" />
         </transition>
       </router-view>
     </config-provider>
@@ -34,10 +34,13 @@ const tdesignLocale = { ...tdesignZhCn, chat: chatLocale } as unknown as GlobalC
 
 const route = useRoute();
 function preventPageZoom(event: WheelEvent) {
-  if (route.path === "/workspace" && (event.ctrlKey || event.metaKey)) event.preventDefault();
+  if (isWorkspace() && (event.ctrlKey || event.metaKey)) event.preventDefault();
 }
 function preventPageZoomShortcut(event: KeyboardEvent) {
-  if (route.path === "/workspace" && (event.ctrlKey || event.metaKey) && !event.altKey && ["+", "=", "-", "0"].includes(event.key)) event.preventDefault();
+  if (isWorkspace() && (event.ctrlKey || event.metaKey) && !event.altKey && ["+", "=", "-", "0"].includes(event.key)) event.preventDefault();
+}
+function isWorkspace() {
+  return route.name === "workspace" || route.name === "workspaceProject";
 }
 // 工作台把缩放手势留给画布，其他页面允许浏览器缩放。
 window.addEventListener("wheel", preventPageZoom, { capture: true, passive: false });
