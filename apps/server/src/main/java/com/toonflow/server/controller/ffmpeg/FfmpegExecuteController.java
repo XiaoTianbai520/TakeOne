@@ -39,6 +39,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.regex.Pattern;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
@@ -181,6 +182,8 @@ public class FfmpegExecuteController {
         final long actorUserId = userId;
         final Path finalTempDir = tempAssetDir;
         final String expectedOutputFile = assetMode ? resolveExpectedOutputName(effectiveRequest) : null;
+        // SSE 帧要回吐 ffmpeg 命令行与 stderr，必须先把服务器绝对路径抹成占位符（Spec 零泄露红线）。
+        final Path frameRoot = root;
         FfmpegExecuteService.Sink sink = (event, args) -> {
             if (assetMode && "end".equals(event) && expectedOutputFile != null) {
                 Path outputFile = root.resolve(expectedOutputFile).normalize();
@@ -205,7 +208,7 @@ public class FfmpegExecuteController {
                                 isScreenshot ? null : "final_cut");
                         List<Object> enrichedArgs = new ArrayList<>(args);
                         enrichedArgs.add(Map.of("outputAsset", outputAsset));
-                        write(emitter, event, enrichedArgs, outputAsset);
+                        write(emitter, event, sanitizeArgs(enrichedArgs, frameRoot), outputAsset);
                         return;
                     } catch (IOException ex) {
                         writeQuietly(emitter, "合成产物入库失败");
@@ -213,7 +216,7 @@ public class FfmpegExecuteController {
                     }
                 }
             }
-            write(emitter, event, args, null);
+            write(emitter, event, sanitizeArgs(args, frameRoot), null);
         };
         ScheduledFuture<?> beat = heartbeat.scheduleAtFixedRate(() -> keepalive(emitter, task),
                 HEARTBEAT_MILLIS, HEARTBEAT_MILLIS, TimeUnit.MILLISECONDS);
@@ -341,6 +344,50 @@ public class FfmpegExecuteController {
         } catch (IOException exception) {
             throw new BusinessException(400, "FFmpeg 工作目录无效", null);
         }
+    }
+
+    private static final Pattern WINDOWS_ABS_PATH = Pattern.compile("[A-Za-z]:\\\\[^\\s\"']*");
+    private static final Pattern POSIX_ABS_PATH =
+            Pattern.compile("(?<![\\w\"'])/(?:var|home|tmp|opt|srv|root|data|Users)/[^\\s\"']*");
+
+    /** SSE 帧内容脱敏：工作根目录与任何绝对路径都替换为占位符，避免把服务器磁盘布局回吐给前端。 */
+    private static List<Object> sanitizeArgs(List<Object> args, Path root) {
+        List<Object> sanitized = new ArrayList<>(args.size());
+        for (Object arg : args) {
+            sanitized.add(sanitizeValue(arg, root));
+        }
+        return sanitized;
+    }
+
+    private static Object sanitizeValue(Object value, Path root) {
+        if (value instanceof String text) {
+            return sanitizeText(text, root);
+        }
+        if (value instanceof Map<?, ?> map) {
+            Map<Object, Object> copy = new LinkedHashMap<>();
+            map.forEach((key, item) -> copy.put(key, sanitizeValue(item, root)));
+            return copy;
+        }
+        if (value instanceof List<?> list) {
+            List<Object> copy = new ArrayList<>(list.size());
+            for (Object item : list) {
+                copy.add(sanitizeValue(item, root));
+            }
+            return copy;
+        }
+        return value;
+    }
+
+    private static String sanitizeText(String text, Path root) {
+        String cleaned = text;
+        String absolute = root.toString();
+        if (!absolute.isEmpty()) {
+            cleaned = cleaned.replace(absolute, ".");
+            cleaned = cleaned.replace(absolute.replace('\\', '/'), ".");
+            cleaned = cleaned.replace(absolute.replace('/', '\\'), ".");
+        }
+        cleaned = WINDOWS_ABS_PATH.matcher(cleaned).replaceAll("<data>");
+        return POSIX_ABS_PATH.matcher(cleaned).replaceAll("<data>");
     }
 
     private void write(SseEmitter emitter, String event, List<Object> args, AssetItemVO outputAsset) {

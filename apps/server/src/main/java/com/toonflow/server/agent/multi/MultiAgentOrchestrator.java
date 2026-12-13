@@ -281,7 +281,7 @@ public class MultiAgentOrchestrator {
 
             AgentToolContext childContext = AgentToolContext.builder(scope.userId(), scope.workspaceDir())
                     .projectId(scope.projectId())
-                    .readOnly(false)
+                    .readOnly(scope.readOnly())
                     .memoryEnabled(true)
                     .initialCanvasId(scope.initialCanvasId())
                     .canvasSession(canvasSession)
@@ -480,7 +480,7 @@ public class MultiAgentOrchestrator {
     private String buildSubAgentSystemPrompt(OrchestrationScope scope, SpecialistRole role) {
         StringBuilder sb = new StringBuilder();
         sb.append(role.rolePrompt()).append("\n");
-        sb.append("当前项目工作区目录：").append(scope.workspaceDir()).append("\n");
+        sb.append("当前项目 ID：").append(scope.projectId()).append("\n");
         if (scope.initialCanvasId() != null && !scope.initialCanvasId().isBlank()) {
             sb.append("当前激活画布：").append(scope.initialCanvasId()).append("\n");
         }
@@ -556,6 +556,7 @@ public class MultiAgentOrchestrator {
         private final String initialCanvasId;
         private final List<CanvasToolkit.DynamicNodeToolSpec> dynamicNodeTools;
         private final AgentNdjsonEmitter parentEmitter;
+        private final boolean readOnly;
         private final AtomicBoolean cancelled = new AtomicBoolean(false);
         private final CopyOnWriteArrayList<Runnable> cancelHooks = new CopyOnWriteArrayList<>();
 
@@ -570,6 +571,22 @@ public class MultiAgentOrchestrator {
                 String initialCanvasId,
                 List<CanvasToolkit.DynamicNodeToolSpec> dynamicNodeTools,
                 AgentNdjsonEmitter parentEmitter) {
+            this(userId, projectId, workspaceDir, parentSessionFile, resolvedModel, thinkingLevel,
+                    hasCanvas, initialCanvasId, dynamicNodeTools, parentEmitter, false);
+        }
+
+        public OrchestrationScope(
+                long userId,
+                long projectId,
+                String workspaceDir,
+                String parentSessionFile,
+                AgentModelFactory.ResolvedModel resolvedModel,
+                String thinkingLevel,
+                boolean hasCanvas,
+                String initialCanvasId,
+                List<CanvasToolkit.DynamicNodeToolSpec> dynamicNodeTools,
+                AgentNdjsonEmitter parentEmitter,
+                boolean readOnly) {
             this.userId = userId;
             this.projectId = projectId;
             this.workspaceDir = workspaceDir;
@@ -580,6 +597,7 @@ public class MultiAgentOrchestrator {
             this.initialCanvasId = initialCanvasId;
             this.dynamicNodeTools = dynamicNodeTools == null ? List.of() : dynamicNodeTools;
             this.parentEmitter = parentEmitter;
+            this.readOnly = readOnly;
         }
 
         public long userId() { return userId; }
@@ -592,6 +610,7 @@ public class MultiAgentOrchestrator {
         public String initialCanvasId() { return initialCanvasId; }
         public List<CanvasToolkit.DynamicNodeToolSpec> dynamicNodeTools() { return dynamicNodeTools; }
         public AgentNdjsonEmitter parentEmitter() { return parentEmitter; }
+        public boolean readOnly() { return readOnly; }
         public boolean isCancelled() { return cancelled.get(); }
 
         void registerCancelHook(Runnable hook) {

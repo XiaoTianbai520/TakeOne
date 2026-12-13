@@ -2,13 +2,11 @@ package com.toonflow.server.agent.tools;
 
 import com.toonflow.server.agent.bridge.CanvasCallBridge;
 import com.toonflow.server.agent.bridge.UserQuestionBridge;
-
-import java.util.Objects;
 import java.util.function.Supplier;
 
 /**
- * 单次 Agent 执行会话的工具运行上下文：封装用户身份、项目 ID、工作区路径、权限只读标记及反向 RPC 会话句柄。
- * 每个 Toolkit 在构造时绑定该上下文，确保多用户与多工作区严格隔离。
+ * 单次 Agent 执行会话的工具运行上下文（Spec §5）：
+ * 统一通过 userId + projectId 逻辑寻址，不再强制依赖物理 workspaceDir。
  */
 public record AgentToolContext(
         long userId,
@@ -39,17 +37,26 @@ public record AgentToolContext(
         if (userId <= 0) {
             throw new IllegalArgumentException("userId 必须为正整数");
         }
-        if (workspaceDir == null || workspaceDir.isBlank()) {
-            throw new IllegalArgumentException("workspaceDir 不能为空");
+        workspaceDir = workspaceDir == null ? "" : workspaceDir;
+    }
+
+    public long requireProjectId() {
+        if (projectId == null || projectId <= 0) {
+            throw new IllegalStateException("当前会话缺少有效的 projectId");
         }
+        return projectId;
     }
 
     public String userIdString() {
         return Long.toString(userId);
     }
 
+    public static Builder builder(long userId, long projectId) {
+        return new Builder(userId, projectId, "");
+    }
+
     public static Builder builder(long userId, String workspaceDir) {
-        return new Builder(userId, workspaceDir);
+        return new Builder(userId, null, workspaceDir == null ? "" : workspaceDir);
     }
 
     public static final class Builder {
@@ -63,9 +70,10 @@ public record AgentToolContext(
         private UserQuestionBridge.QuestionSession questionSession;
         private Supplier<String> activeToolCallIdSupplier;
 
-        private Builder(long userId, String workspaceDir) {
+        private Builder(long userId, Long projectId, String workspaceDir) {
             this.userId = userId;
-            this.workspaceDir = Objects.requireNonNull(workspaceDir, "workspaceDir 不能为空");
+            this.projectId = projectId;
+            this.workspaceDir = workspaceDir == null ? "" : workspaceDir;
         }
 
         public Builder projectId(Long projectId) {

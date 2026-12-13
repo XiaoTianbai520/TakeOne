@@ -49,7 +49,7 @@ class MultiAgentOrchestrationTest {
         assertEquals(SpecialistRole.POST_EDITOR, SpecialistRole.fromCode("post_editor"));
         assertEquals(SpecialistRole.GENERAL, SpecialistRole.fromCode("unknown"));
 
-        assertTrue(SpecialistRole.SCRIPTWRITER.allows("workspace"));
+        assertTrue(SpecialistRole.SCRIPTWRITER.allows("document"));
         assertFalse(SpecialistRole.SCRIPTWRITER.allows("canvas"));
         assertFalse(SpecialistRole.SCRIPTWRITER.allows("ffmpeg"));
 
@@ -59,6 +59,27 @@ class MultiAgentOrchestrationTest {
 
         assertTrue(SpecialistRole.POST_EDITOR.allows("ffmpeg"));
         assertFalse(SpecialistRole.POST_EDITOR.allows("canvas"));
+    }
+
+    @Test
+    void orchestrationScopeAndChatRequestPropagateReadOnlyFlag() {
+        MultiAgentOrchestrator.OrchestrationScope defaultScope = new MultiAgentOrchestrator.OrchestrationScope(
+                1L, 10L, "project:10", "s1.jsonl", null, null, false, null, List.of(), null);
+        assertFalse(defaultScope.readOnly());
+
+        MultiAgentOrchestrator.OrchestrationScope readOnlyScope = new MultiAgentOrchestrator.OrchestrationScope(
+                1L, 10L, "project:10", "s1.jsonl", null, null, false, null, List.of(), null, true);
+        assertTrue(readOnlyScope.readOnly());
+
+        com.toonflow.server.agent.runtime.AgentExecutionService.ChatRequest reqDefault =
+                new com.toonflow.server.agent.runtime.AgentExecutionService.ChatRequest(
+                        "hi", "p1", "m1", null, null, null, null, null, null);
+        assertFalse(reqDefault.readOnly());
+
+        com.toonflow.server.agent.runtime.AgentExecutionService.ChatRequest reqRo =
+                new com.toonflow.server.agent.runtime.AgentExecutionService.ChatRequest(
+                        "hi", "p1", "m1", null, null, null, null, null, null, true);
+        assertTrue(reqRo.readOnly());
     }
 
     @Test

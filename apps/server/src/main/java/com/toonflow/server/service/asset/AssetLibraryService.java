@@ -156,11 +156,22 @@ public class AssetLibraryService {
 
     @Transactional
     public AssetItemVO upload(MultipartFile file, String scope, Long projectId, String folderId, String requestedName,
-            String tagIdsCsv, long userId) throws IOException {
+            String tagIdsCsv, String requestedSourceType, String sourceVideoAssetId, String sourceCanvasId,
+            String sourceNodeId, long userId) throws IOException {
         ScopeTarget target = organization.authorizeScope(scope, projectId, userId);
         String normalizedFolderId = normalizeOptionalId(folderId);
         if (normalizedFolderId != null) {
             organization.requireFolderInScope(normalizedFolderId, target);
+        }
+        String effectiveSourceType = (requestedSourceType == null || requestedSourceType.isBlank())
+                ? "upload" : requestedSourceType.trim();
+        if (!"upload".equals(effectiveSourceType) && !"video_frame".equals(effectiveSourceType)) {
+            throw new BusinessException(400, "sourceType 仅允许为 upload 或 video_frame", null);
+        }
+        String normalizedSourceVideoId = normalizeOptionalId(sourceVideoAssetId);
+        if (normalizedSourceVideoId != null) {
+            // 校验关联来源视频资产存在且当前用户有读权限
+            requireAssetWithAccess(normalizedSourceVideoId, userId);
         }
         List<AssetTag> tags = organization.validateTagsForScope(parseCsv(tagIdsCsv), target);
 
@@ -169,6 +180,11 @@ public class AssetLibraryService {
         String name = (requestedName == null || requestedName.isBlank())
                 ? truncateName(MediaFormatDetector.stripExtension(file.getOriginalFilename()))
                 : validateName(requestedName);
+
+        var generationMeta = json.createObjectNode();
+        if (normalizedSourceVideoId != null) {
+            generationMeta.put("sourceVideoAssetId", normalizedSourceVideoId);
+        }
 
         OffsetDateTime now = OffsetDateTime.now();
         AssetItem item = new AssetItem();
@@ -180,8 +196,10 @@ public class AssetLibraryService {
         item.setObjectId(stored.object().getId());
         item.setMediaType(stored.mediaType());
         item.setName(name);
-        item.setSourceType("upload");
-        item.setGenerationMeta(json.createObjectNode());
+        item.setSourceType(effectiveSourceType);
+        item.setGenerationMeta(generationMeta);
+        item.setSourceCanvasId(normalizeOptionalId(sourceCanvasId));
+        item.setSourceNodeId(normalizeOptionalId(sourceNodeId));
         item.setCreatedBy(userId);
         item.setCreatedAt(now);
         item.setUpdatedAt(now);

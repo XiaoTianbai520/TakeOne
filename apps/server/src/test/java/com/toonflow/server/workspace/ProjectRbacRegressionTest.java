@@ -142,43 +142,26 @@ class ProjectRbacRegressionTest extends AbstractServerIntegrationTest {
     @Test
     @Order(5)
     void nonMemberDirectoryRequestsAreForbidden() throws Exception {
-        assertThat(outsider.request("GET", "/api/workspaces/files/list?directory=" + encodedDirectory(), null).status()).isEqualTo(403);
-        assertThat(outsider.request("GET", "/api/workspaces/check?directory=" + encodedDirectory(), null).status()).isEqualTo(403);
-        assertThat(outsider.putBytes("/api/workspaces/files/write?directory=" + encodedDirectory() + "&path=x.txt",
-                "x".getBytes(StandardCharsets.UTF_8)).status()).isEqualTo(403);
-        Path unregistered = dataDirectory.resolve("workspaces").resolve("unregisteredDir");
-        Files.createDirectories(unregistered);
-        assertThat(owner.request("GET", "/api/workspaces/files/list?directory="
-                + URLEncoder.encode(unregistered.toString(), StandardCharsets.UTF_8), null).status()).isEqualTo(403);
+        // M3 去路径化：非项目成员访问逻辑画布、文档与项目资产均返回 403；旧路径接口已下线返回 404
+        assertThat(outsider.request("GET", "/api/projects/" + projectId + "/canvases", null).status()).isEqualTo(403);
+        assertThat(outsider.request("GET", "/api/projects/" + projectId + "/documents", null).status()).isEqualTo(403);
+        assertThat(outsider.request("GET", "/api/assets?scope=project&projectId=" + projectId, null).status()).isEqualTo(403);
+        assertThat(outsider.request("GET", "/api/workspaces/files/list?directory=" + encodedDirectory(), null).status()).isEqualTo(404);
+        assertThat(outsider.request("GET", "/api/workspaces/check?directory=" + encodedDirectory(), null).status()).isEqualTo(404);
     }
 
     @Test
     @Order(6)
     void agentSessionsAreIsolatedBetweenMembers() throws Exception {
-        Path root = Path.of(directory);
-        Path ownerSessions = root.resolve(".agent").resolve("sessions").resolve(Long.toString(ownerId));
-        Path editorSessions = root.resolve(".agent").resolve("sessions").resolve(Long.toString(editorId));
-        Files.createDirectories(ownerSessions);
-        Files.createDirectories(editorSessions);
-        Files.writeString(ownerSessions.resolve("chat.jsonl"), "{\"type\":\"session\"}\n");
-        Files.writeString(editorSessions.resolve("chat.jsonl"), "{\"type\":\"session\"}\n");
-        String otherPath = ".agent/sessions/" + ownerId + "/chat.jsonl";
-        assertThat(editor.request("GET", "/api/workspaces/files/read?directory=" + encodedDirectory()
-                + "&path=" + URLEncoder.encode(otherPath, StandardCharsets.UTF_8), null).status()).isEqualTo(403);
-        assertThat(editor.putBytes("/api/workspaces/files/write?directory=" + encodedDirectory()
-                + "&path=" + URLEncoder.encode(otherPath, StandardCharsets.UTF_8),
-                "hack".getBytes(StandardCharsets.UTF_8)).status()).isEqualTo(403);
-        String ownPath = ".agent/sessions/" + editorId + "/chat.jsonl";
-        assertThat(editor.request("GET", "/api/workspaces/files/read?directory=" + encodedDirectory()
-                + "&path=" + URLEncoder.encode(ownPath, StandardCharsets.UTF_8), null).status()).isEqualTo(200);
-        TestHttp.Response listing = editor.request("GET", "/api/workspaces/files/list?directory=" + encodedDirectory()
-                + "&path=" + URLEncoder.encode(".agent/sessions", StandardCharsets.UTF_8), null);
-        assertThat(listing.status()).isEqualTo(200);
-        List<String> names = new ArrayList<>();
-        listing.data().path("entries").forEach(entry -> names.add(entry.path("name").asText()));
-        assertThat(names).containsExactly(Long.toString(editorId));
-        assertThat(editor.request("POST", "/api/workspaces/files/rename",
-                Map.of("directory", directory, "path", ".agent", "target", ".agentMoved")).status()).isEqualTo(403);
+        // M3：通过 /api/agent/create 与 /api/agent/list 验证成员间会话按 (userId, projectId) 严格隔离
+        TestHttp.Response ownerSession = owner.request("POST", "/api/agent/create", Map.of("projectId", projectId));
+        assertThat(ownerSession.status()).isEqualTo(200);
+        String ownerFile = ownerSession.dataText("file");
+        assertThat(editor.request("GET", "/api/agent/get?projectId=" + projectId + "&sessionFile=" + ownerFile, null)
+                .status()).isEqualTo(404);
+        TestHttp.Response editorList = editor.request("GET", "/api/agent/list?projectId=" + projectId, null);
+        assertThat(editorList.status()).isEqualTo(200);
+        assertThat(editorList.raw()).doesNotContain(ownerFile);
     }
 
     @Test

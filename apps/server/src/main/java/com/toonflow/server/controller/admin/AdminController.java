@@ -6,6 +6,7 @@ import com.toonflow.server.common.ApiResponse;
 import com.toonflow.server.common.BusinessException;
 import com.toonflow.server.service.admin.AdminUserService;
 import com.toonflow.server.service.auth.SystemConfigService;
+import com.toonflow.server.service.legacy.LegacyWorkspaceMigrationService;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.Map;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -26,10 +27,13 @@ import org.springframework.web.bind.annotation.RestController;
 public class AdminController {
     private final AdminUserService users;
     private final SystemConfigService systemConfig;
+    private final LegacyWorkspaceMigrationService migrationService;
 
-    public AdminController(AdminUserService users, SystemConfigService systemConfig) {
+    public AdminController(AdminUserService users, SystemConfigService systemConfig,
+            LegacyWorkspaceMigrationService migrationService) {
         this.users = users;
         this.systemConfig = systemConfig;
+        this.migrationService = migrationService;
     }
 
     @GetMapping("/settings")
@@ -81,5 +85,14 @@ public class AdminController {
                 ? null : body.get("confirmUsername").textValue();
         users.delete(current.id(), id, confirm);
         return new ApiResponse<>(200, null, "用户及其关联数据已永久删除");
+    }
+
+    /** 手动触发存量物理工作区与个人素材幂等迁移（Spec v1.2.1 A30，仅 admin 可调）。 */
+    @PostMapping("/assets/migration")
+    public ApiResponse<LegacyWorkspaceMigrationService.MigrationReport> migrateAssets(
+            @RequestAttribute(CurrentUser.ATTRIBUTE) CurrentUser current,
+            @RequestParam(defaultValue = "false") boolean force) {
+        current.requireAdmin();
+        return ApiResponse.success(migrationService.migrateAll(force));
     }
 }

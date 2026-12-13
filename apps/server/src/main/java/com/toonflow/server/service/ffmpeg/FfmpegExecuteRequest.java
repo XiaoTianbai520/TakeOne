@@ -31,7 +31,7 @@ public record FfmpegExecuteRequest(
             "source", "cwd", "niceness", "priority", "stdoutLines", "timeout");
     private static final Set<String> CALL_KEYS = Set.of("method", "args", "undefinedArgs");
     private static final Set<String> ROOT_KEYS = Set.of(
-            "requestId", "directory", "projectId", "inputAssetIds", "outputName", "outputExtension",
+            "requestId", "projectId", "inputAssetIds", "outputName", "outputExtension",
             "folderId", "tagIds", "sourceCanvasId", "sourceNodeId", "options", "calls", "operation");
     private static final int MAX_CALLS = 2048;
     private static final int MAX_ARGS = 128;
@@ -93,10 +93,10 @@ public record FfmpegExecuteRequest(
             throw invalid();
         }
         Long projectId = optionalPositiveLong(body.get("projectId"));
-        String directory = optionalText(body.get("directory"), 1, 4096);
-        if (projectId == null && directory == null) {
+        if (projectId == null) {
             throw invalid();
         }
+        String directory = null;
         List<String> inputAssetIds = optionalStringList(body.get("inputAssetIds"), 200);
         String outputName = optionalText(body.get("outputName"), 1, 160);
         String outputExtension = optionalText(body.get("outputExtension"), 1, 16);

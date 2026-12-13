@@ -64,15 +64,14 @@ class AdminGovernanceRegressionTest extends AbstractServerIntegrationTest {
             }
         });
         Path userRoot = dataDirectory.resolve("users").resolve(Long.toString(adminId));
-        // 磁盘迁移在注册事务 afterCommit 执行：旧顶层 memories/ 整体移入个人空间。
+        // 磁盘迁移在注册事务 afterCommit 执行：旧顶层 memories/ 整体移入个人空间；
+        // 主干已默认关闭磁盘快照同步（toonflow.snapshot.enabled=false），权威配置由 PostgreSQL 直接承接。
         awaitFile(userRoot.resolve("memories").resolve("memory.md"));
         assertThat(Files.exists(dataDirectory.resolve("memories").resolve("memory.md"))).isFalse();
         awaitFile(legacyProject.resolve(".agent").resolve("sessions").resolve(Long.toString(adminId)).resolve("old.jsonl"));
-        awaitFile(userRoot.resolve("settings.json"));
+        assertThat(admin.request("GET", "/api/settings/get", null).status()).isEqualTo(200);
         assertThat(Files.exists(dataDirectory.resolve("settings.json"))).isFalse();
-        // 旧顶层 AGENTS.md 移入个人空间后，快照对账按权威表（无 agents 文档）清理该派生文件。
         assertThat(Files.exists(dataDirectory.resolve("AGENTS.md"))).isFalse();
-        assertThat(Files.exists(userRoot.resolve("AGENTS.md"))).isFalse();
         TestHttp second = register("claim_second", PASSWORD);
         assertThat(second.request("GET", "/api/auth/me", null).dataText("role")).isEqualTo("user");
     }
@@ -148,8 +147,10 @@ class AdminGovernanceRegressionTest extends AbstractServerIntegrationTest {
         Path targetSessions = sharedPath.resolve(".agent").resolve("sessions").resolve(Long.toString(targetId));
         Files.createDirectories(targetSessions);
         Files.writeString(targetSessions.resolve("chat.jsonl"), "{\"type\":\"session\"}\n");
-        target.putBytes("/api/assets/save?path=a.txt", "资产".getBytes(java.nio.charset.StandardCharsets.UTF_8));
         Path personal = dataDirectory.resolve("users").resolve(Long.toString(targetId));
+        Files.createDirectories(personal);
+        assertThat(target.request("POST", "/api/assets/folders",
+                Map.of("scope", "personal", "name", "待级联清理目录")).status()).isEqualTo(200);
         assertThat(Files.exists(personal)).isTrue();
 
         assertThat(admin.request("DELETE", "/api/admin/users/" + targetId,
@@ -196,9 +197,8 @@ class AdminGovernanceRegressionTest extends AbstractServerIntegrationTest {
         assertThat(admin.request("GET", "/api/workspaces/projects/" + projectId + "/members", null).status()).isEqualTo(403);
         assertThat(admin.request("PATCH", "/api/workspaces/projects/" + projectId,
                 Map.of("name", "renamed")).status()).isEqualTo(403);
-        TestHttp.Response files = admin.request("GET",
-                "/api/workspaces/files/list?directory=" + java.net.URLEncoder.encode(directory, java.nio.charset.StandardCharsets.UTF_8), null);
-        assertThat(files.status()).isEqualTo(403);
+        assertThat(admin.request("GET", "/api/projects/" + projectId + "/canvases", null).status()).isEqualTo(403);
+        assertThat(admin.request("GET", "/api/assets?scope=project&projectId=" + projectId, null).status()).isEqualTo(403);
         assertThat(admin.request("GET", "/api/workspaces/projects", null).raw()).doesNotContain("privateProj");
     }
 

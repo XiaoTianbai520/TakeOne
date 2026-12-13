@@ -80,9 +80,13 @@ public class AssetLibraryController {
             @RequestParam(required = false) String folderId,
             @RequestParam(required = false) String name,
             @RequestParam(required = false) String tagIds,
+            @RequestParam(required = false) String sourceType,
+            @RequestParam(required = false) String sourceVideoAssetId,
+            @RequestParam(required = false) String sourceCanvasId,
+            @RequestParam(required = false) String sourceNodeId,
             HttpServletRequest request) throws IOException {
         return ApiResponse.success(libraryService.upload(file, scope, projectId, folderId, name, tagIds,
-                identity.resolve(request)));
+                sourceType, sourceVideoAssetId, sourceCanvasId, sourceNodeId, identity.resolve(request)));
     }
 
     @GetMapping("/{assetId}")

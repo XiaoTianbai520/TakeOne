@@ -27,6 +27,7 @@ toonflow:
     max-image-bytes: ${TOONFLOW_ASSETS_MAX_IMAGE_BYTES:52428800}
     max-media-bytes: ${TOONFLOW_ASSETS_MAX_MEDIA_BYTES:524288000}
     trash-cleanup-cron: ${TOONFLOW_ASSETS_TRASH_CLEANUP_CRON:0 0 3 * * *}
+    auto-migrate-on-startup: ${TOONFLOW_ASSETS_AUTO_MIGRATE_ON_STARTUP:true}
   agent:
     engine: ${TOONFLOW_AGENT_ENGINE:agentscope}
   ffmpeg:

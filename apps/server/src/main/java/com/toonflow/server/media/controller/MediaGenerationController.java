@@ -79,7 +79,7 @@ public class MediaGenerationController {
         return ApiResponse.success(providerEngine.listModels(userId));
     }
 
-    /** 2. POST /api/ai/media/generate — 支持新契约 projectId + assetId 自动入库返回 assets，兼顾旧 directory 兼容。 */
+    /** 2. POST /api/ai/media/generate — projectId + assetId 自动入库并返回 assets: AssetItemVO[]。 */
     @PostMapping("/api/ai/media/generate")
     public void generateMedia(HttpServletRequest request, HttpServletResponse response) throws IOException {
         byte[] raw = requests.body(request, MAX_BODY_BYTES);
@@ -88,19 +88,8 @@ public class MediaGenerationController {
         if (!MEDIA_TYPES.contains(mediaType)) {
             throw new BusinessException(400, "参数错误", null);
         }
-
-        boolean useAssetMode = body.has("projectId") && !body.get("projectId").isNull();
-        long userId;
-        long projectId;
-        ProjectAccess legacyAccess = null;
-        if (useAssetMode) {
-            userId = workspaceGuard.requireUser(request);
-            projectId = requireProjectMember(body.get("projectId"), userId);
-        } else {
-            legacyAccess = workspaceGuard.requireDirectory(requests.directory(body), request);
-            userId = legacyAccess.userId();
-            projectId = legacyAccess.projectId();
-        }
+        long userId = workspaceGuard.requireUser(request);
+        long projectId = requireProjectMember(body.get("projectId"), userId);
 
         response.setStatus(HttpServletResponse.SC_OK);
         response.setContentType("application/json; charset=utf-8");
@@ -123,14 +112,8 @@ public class MediaGenerationController {
         }, 20, 20, TimeUnit.SECONDS);
 
         try {
-            if (useAssetMode) {
-                List<AssetItemVO> assets = taskService.executeSyncToAssets(userId, projectId, mediaType, body);
-                writeJson(out, writeLock, ApiResponse.success(Map.of("assets", assets)));
-            } else {
-                List<String> files = taskService.executeSync(
-                        legacyAccess.userId(), legacyAccess.projectId(), legacyAccess.directory(), mediaType, body);
-                writeJson(out, writeLock, ApiResponse.success(files));
-            }
+            List<AssetItemVO> assets = taskService.executeSyncToAssets(userId, projectId, mediaType, body);
+            writeJson(out, writeLock, ApiResponse.success(Map.of("assets", assets)));
         } catch (BusinessException ex) {
             writeJson(out, writeLock, new ApiResponse<>(ex.getStatus(), ex.getData(), ex.getMessage()));
         } catch (RuntimeException ex) {
@@ -141,13 +124,15 @@ public class MediaGenerationController {
         }
     }
 
-    /** 3. POST /api/ai/media/price — 实时估价。 */
+    /** 3. POST /api/ai/media/price — 实时估价（支持可选 projectId 校验，去路径化）。 */
     @PostMapping("/api/ai/media/price")
     public ApiResponse<Map<String, Object>> price(HttpServletRequest request) throws IOException {
         byte[] raw = requests.body(request, MAX_BODY_BYTES);
         JsonNode body = requests.object(raw);
-        ProjectAccess access = workspaceGuard.requireIfPresent(body, request);
-        long userId = access == null ? workspaceGuard.requireUser(request) : access.userId();
+        long userId = workspaceGuard.requireUser(request);
+        if (body.has("projectId") && !body.get("projectId").isNull()) {
+            requireProjectMember(body.get("projectId"), userId);
+        }
         String providerId = body.path("providerId").asText("").trim();
         String modelId = body.path("modelId").asText("").trim();
         if (providerId.isEmpty() || modelId.isEmpty()) {
@@ -180,46 +165,37 @@ public class MediaGenerationController {
         response.flushBuffer();
     }
 
-    /** 新增：POST /api/ai/media/tasks — 幂等提交异步媒体生成任务（支持 projectId + assetId 模式与旧 directory 模式）。 */
+    /** POST /api/ai/media/tasks — 幂等提交异步媒体生成任务（纯 projectId + assetId）。 */
     @PostMapping("/api/ai/media/tasks")
     public ApiResponse<MediaGenerationTask> submitTask(HttpServletRequest request) throws IOException {
         JsonNode body = requests.object(requests.body(request, MAX_BODY_BYTES));
         String mediaType = body.path("mediaType").asText("");
         String idempotencyKey = body.path("idempotencyKey").isTextual()
                 ? body.path("idempotencyKey").textValue() : request.getHeader("Idempotency-Key");
-        if (body.has("projectId") && !body.get("projectId").isNull()) {
-            long userId = workspaceGuard.requireUser(request);
-            long projectId = requireProjectMember(body.get("projectId"), userId);
-            return ApiResponse.success(taskService.submitAsyncToAssets(
-                    userId, projectId, mediaType, body, idempotencyKey));
-        }
-        ProjectAccess access = workspaceGuard.requireDirectory(requests.directory(body), request);
-        return ApiResponse.success(taskService.submitAsync(
-                access.userId(), access.projectId(), access.directory(), mediaType, body, idempotencyKey));
+        long userId = workspaceGuard.requireUser(request);
+        long projectId = requireProjectMember(body.get("projectId"), userId);
+        return ApiResponse.success(taskService.submitAsyncToAssets(
+                userId, projectId, mediaType, body, idempotencyKey));
     }
 
-    /** 新增：GET /api/ai/media/tasks/{id} — 查询单个异步任务进度与产物。 */
+    /** GET /api/ai/media/tasks/{id} — 查询单个异步任务进度与产物。 */
     @GetMapping("/api/ai/media/tasks/{id}")
     public ApiResponse<MediaGenerationTask> getTask(@PathVariable("id") String id, HttpServletRequest request) {
         long userId = workspaceGuard.requireUser(request);
         return ApiResponse.success(taskService.getTask(userId, id));
     }
 
-    /** 新增：GET /api/ai/media/tasks — 列出项目近期媒体任务（支持 ?projectId= 与旧 ?directory=）。 */
+    /** GET /api/ai/media/tasks — 列出项目近期媒体任务（纯 ?projectId=）。 */
     @GetMapping("/api/ai/media/tasks")
     public ApiResponse<List<MediaGenerationTask>> listTasks(
-            @RequestParam(value = "projectId", required = false) Long projectId,
+            @RequestParam(value = "projectId") Long projectId,
             @RequestParam(value = "limit", defaultValue = "20") int limit,
             HttpServletRequest request) {
-        if (projectId != null) {
-            long userId = workspaceGuard.requireUser(request);
-            ProjectAccessService accessService = requireProjectAccessService();
-            WorkspaceProject project = accessService.requireProject(projectId);
-            accessService.roleOf(project, accessService.requireMember(projectId, userId));
-            return ApiResponse.success(taskService.listTasks(userId, projectId, limit));
-        }
-        ProjectAccess access = workspaceGuard.requireDirectory(requests.directoryParameter(request), request);
-        return ApiResponse.success(taskService.listTasks(access.userId(), access.projectId(), limit));
+        long userId = workspaceGuard.requireUser(request);
+        ProjectAccessService accessService = requireProjectAccessService();
+        WorkspaceProject project = accessService.requireProject(projectId);
+        accessService.roleOf(project, accessService.requireMember(projectId, userId));
+        return ApiResponse.success(taskService.listTasks(userId, projectId, limit));
     }
 
     /** 新增：POST /api/ai/media/tasks/{id}/cancel — 取消异步媒体任务。 */

@@ -101,15 +101,21 @@ class PersonalSpaceIsolationRegressionTest extends AbstractServerIntegrationTest
     @Test
     @Order(5)
     void personalAssetsAreIsolated() throws Exception {
-        assertThat(userA.putBytes("/api/assets/save?path=note.txt",
-                "Alice 资产".getBytes(java.nio.charset.StandardCharsets.UTF_8)).status()).isEqualTo(200);
-        assertThat(userB.putBytes("/api/assets/save?path=note.txt",
-                "Bob 资产".getBytes(java.nio.charset.StandardCharsets.UTF_8)).status()).isEqualTo(200);
-        assertThat(userA.request("GET", "/api/assets/read?path=note.txt", null).raw()).contains("Alice 资产");
-        assertThat(userB.request("GET", "/api/assets/read?path=note.txt", null).raw()).contains("Bob 资产");
-        assertThat(userA.request("GET", "/api/assets/list", null).raw()).contains("note.txt");
-        assertThat(Files.exists(dataDirectory.resolve("users").resolve(Long.toString(idA)).resolve("assets").resolve("note.txt"))).isTrue();
-        assertThat(Files.exists(dataDirectory.resolve("users").resolve(Long.toString(idB)).resolve("assets").resolve("note.txt"))).isTrue();
+        // M3：个人资产库已全面切换为受管对象与逻辑 ID 接口，校验文件夹与标签按用户严格隔离
+        TestHttp.Response folderA = userA.request("POST", "/api/assets/folders",
+                Map.of("scope", "personal", "name", "Alice私有目录"));
+        assertThat(folderA.status()).isEqualTo(200);
+        String folderAId = folderA.dataText("id");
+        TestHttp.Response folderB = userB.request("POST", "/api/assets/folders",
+                Map.of("scope", "personal", "name", "Bob私有目录"));
+        assertThat(folderB.status()).isEqualTo(200);
+        assertThat(userA.request("GET", "/api/assets/folders?scope=personal", null).raw())
+                .contains("Alice私有目录").doesNotContain("Bob私有目录");
+        assertThat(userB.request("GET", "/api/assets/folders?scope=personal", null).raw())
+                .contains("Bob私有目录").doesNotContain("Alice私有目录");
+        // 跨用户篡改个人文件夹返回 403
+        assertThat(userB.request("PATCH", "/api/assets/folders/" + folderAId,
+                Map.of("name", "越权改名")).status()).isEqualTo(403);
     }
 
     @Test

@@ -6,10 +6,12 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.toonflow.server.agent.runtime.AgentModelFactory;
 import com.toonflow.server.common.BusinessException;
 import com.toonflow.server.common.PathSandbox;
+import com.toonflow.server.entity.WorkspaceProject;
 import com.toonflow.server.proxy.ProxyRequests;
 import com.toonflow.server.proxy.UserStreamRegistry;
 import com.toonflow.server.proxy.WorkspaceGuard;
-import com.toonflow.server.service.workspace.ProjectAccess;
+import com.toonflow.server.service.asset.AssetLibraryService;
+import com.toonflow.server.service.workspace.ProjectAccessService;
 import io.agentscope.core.message.Base64Source;
 import io.agentscope.core.message.ContentBlock;
 import io.agentscope.core.message.ImageBlock;
@@ -44,6 +46,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.ReentrantLock;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -67,7 +70,8 @@ public class AiGenerateController {
     private final ProxyRequests requests;
     private final WorkspaceGuard workspaceGuard;
     private final UserStreamRegistry streamRegistry;
-    private final PathSandbox pathSandbox;
+    private final ObjectProvider<ProjectAccessService> projectAccessProvider;
+    private final ObjectProvider<AssetLibraryService> assetLibraryProvider;
     private final ObjectMapper objectMapper;
 
     private static ScheduledThreadPoolExecutor createHeartbeatExecutor() {
@@ -82,12 +86,15 @@ public class AiGenerateController {
 
     public AiGenerateController(AgentModelFactory modelFactory, ProxyRequests requests,
             WorkspaceGuard workspaceGuard, UserStreamRegistry streamRegistry,
-            PathSandbox pathSandbox, ObjectMapper objectMapper) {
+            ObjectProvider<ProjectAccessService> projectAccessProvider,
+            ObjectProvider<AssetLibraryService> assetLibraryProvider,
+            ObjectMapper objectMapper) {
         this.modelFactory = modelFactory;
         this.requests = requests;
         this.workspaceGuard = workspaceGuard;
         this.streamRegistry = streamRegistry;
-        this.pathSandbox = pathSandbox;
+        this.projectAccessProvider = projectAccessProvider;
+        this.assetLibraryProvider = assetLibraryProvider;
         this.objectMapper = objectMapper;
     }
 
@@ -104,11 +111,22 @@ public class AiGenerateController {
             throw new BusinessException(400, "参数错误", null);
         }
 
-        ProjectAccess access = workspaceGuard.requireIfPresent(body, request);
-        long userId = access == null ? workspaceGuard.requireUser(request) : access.userId();
+        long userId = workspaceGuard.requireUser(request);
+        if (body.has("projectId") && !body.get("projectId").isNull()) {
+            JsonNode pidNode = body.get("projectId");
+            if (!pidNode.isIntegralNumber() || pidNode.asLong() <= 0) {
+                throw new BusinessException(400, "projectId 必须为正整数", null);
+            }
+            ProjectAccessService accessService = projectAccessProvider.getIfAvailable();
+            if (accessService != null) {
+                long projectId = pidNode.asLong();
+                WorkspaceProject project = accessService.requireProject(projectId);
+                accessService.roleOf(project, accessService.requireMember(projectId, userId));
+            }
+        }
 
         AgentModelFactory.ResolvedModel resolved = modelFactory.resolve(userId, providerId, modelId);
-        List<Msg> messages = buildMessages(context, body.get("references"), access);
+        List<Msg> messages = buildMessages(context, body.get("references"), userId);
         List<ToolSchema> tools = buildToolSchemas(context.get("tools"));
 
         response.setStatus(HttpServletResponse.SC_OK);
@@ -318,7 +336,7 @@ public class AiGenerateController {
         return message;
     }
 
-    private List<Msg> buildMessages(JsonNode context, JsonNode references, ProjectAccess access) throws IOException {
+    private List<Msg> buildMessages(JsonNode context, JsonNode references, long userId) throws IOException {
         List<Msg> messages = new ArrayList<>();
         String systemPrompt = textField(context, "systemPrompt");
         if (systemPrompt != null) {
@@ -344,7 +362,7 @@ public class AiGenerateController {
             }
         }
         if (references != null && references.isArray() && !references.isEmpty() && !messages.isEmpty()) {
-            List<ContentBlock> refBlocks = buildReferenceBlocks(references, access);
+            List<ContentBlock> refBlocks = buildReferenceBlocks(references, userId);
             if (!refBlocks.isEmpty()) {
                 int lastIndex = messages.size() - 1;
                 Msg last = messages.get(lastIndex);
@@ -437,8 +455,9 @@ public class AiGenerateController {
         return Msg.builder().role(MsgRole.TOOL).name("tool").content(List.of(resultBlock)).build();
     }
 
-    private List<ContentBlock> buildReferenceBlocks(JsonNode references, ProjectAccess access) throws IOException {
+    private List<ContentBlock> buildReferenceBlocks(JsonNode references, long userId) throws IOException {
         List<ContentBlock> blocks = new ArrayList<>();
+        AssetLibraryService assetLibrary = assetLibraryProvider.getIfAvailable();
         for (JsonNode ref : references) {
             if (!ref.isObject()) {
                 continue;
@@ -448,12 +467,13 @@ public class AiGenerateController {
             if ("STRING".equals(dataType) && ref.path("value").isTextual()) {
                 String prefix = label.isBlank() ? "" : "[" + label + "]\n";
                 blocks.add(TextBlock.builder().text(prefix + ref.path("value").textValue()).build());
-            } else if ("IMAGE".equals(dataType) && access != null) {
-                String relativePath = ref.path("value").path("url").asText(ref.path("path").asText(""));
-                String mimeType = ref.path("value").path("mimeType").asText("image/png");
-                if (!relativePath.isBlank()) {
-                    Path file = pathSandbox.resolve(access.directory(), relativePath);
+            } else if ("IMAGE".equals(dataType) || ref.has("assetId")) {
+                String assetId = ref.path("assetId").asText(ref.path("value").path("assetId").asText("")).trim();
+                if (!assetId.isEmpty() && assetLibrary != null) {
+                    AssetLibraryService.ResolvedAsset resolved = assetLibrary.resolveReadableObject(assetId, userId);
+                    Path file = resolved.file();
                     if (Files.isRegularFile(file) && Files.size(file) <= 10 * 1024 * 1024) {
+                        String mimeType = resolved.object().getMimeType();
                         String b64 = Base64.getEncoder().encodeToString(Files.readAllBytes(file));
                         blocks.add(new ImageBlock(new Base64Source(mimeType, b64)));
                     }
