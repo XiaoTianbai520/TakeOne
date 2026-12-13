@@ -145,6 +145,7 @@ watch([() => state.filters, () => state.page, () => state.trash], () => {
   void store.loadPage(state);
 }, { deep: true });
 onMounted(refresh);
+defineExpose({ openDetail: (item: AssetItemVO) => { preview.value = item; } });
 
 function refresh() {
   void store.loadCatalog(state);

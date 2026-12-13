@@ -3,7 +3,7 @@
     <markdown
       v-for="(chunk, index) in chunks"
       :key="index + '-' + !!definitions"
-      v-memo="[chunk, streaming && index === chunks.length - 1, codeOptions, directory, markdownLocale]"
+      v-memo="[chunk, streaming && index === chunks.length - 1, codeOptions, markdownLocale]"
       class="markdownChunk"
       :content="chunk"
       :mode="streaming && index === chunks.length - 1 ? 'streaming' : 'static'"
@@ -52,9 +52,9 @@ const markdownLocale: LocaleConfig = {
   dialog: { fullscreen: "全屏预览", imagePreview: "图片预览" },
 };
 
-const { content, streaming = false, codeOptions, directory } = defineProps<{ content: string; streaming?: boolean; codeOptions?: CodeOptions; directory?: string }>();
-const renderImage = (image: ImageNodeRendererProps) => h(markdownImage, { image, directory: directory! });
-const nodeRenderers = computed(() => directory ? { image: renderImage, link: renderLink } : {});
+const { content, streaming = false, codeOptions } = defineProps<{ content: string; streaming?: boolean; codeOptions?: CodeOptions }>();
+const renderImage = (image: ImageNodeRendererProps) => h(markdownImage, { image });
+const nodeRenderers = { image: renderImage, link: renderLink };
 const shikiOptions: ShikiOptions = { theme: ["github-light", "github-dark"] };
 const cdnOptions = { shiki: false } as const;
 const keepChunk = (value: string) => [value];

@@ -3,7 +3,6 @@ import { runAgentLoop, type AgentTool, type AgentToolResult } from "@earendil-wo
 import { createAssistantMessageEventStream, type AssistantMessage, type Context, type Message, type Model } from "@earendil-works/pi-ai";
 import { EventSourceParserStream } from "eventsource-parser/stream";
 import type { MediaGenerationRequest, MediaModel } from "./types";
-import type { NodeOutput } from "./values";
 import { guardedFetch, workspaceHeaders } from "@/lib/http";
 
 export type NodeAiModel = {
@@ -18,30 +17,18 @@ export type NodeAiModel = {
 export type NodeMediaModel = Omit<MediaModel, "mode"> & {
   mode?: (string | string[])[];
 };
-export type NodeImageRequest = {
-  directory: string;
-  providerId: string;
-  modelId: string;
-  prompt: string;
-  outputDirectory: string;
-  images?: MediaGenerationRequest["images"];
-  ratio?: string;
-  size?: string;
-};
-export type NodeImageResult = { path: string; mimeType: string; mediaType: "image" };
-export type NodeVideoRequest = Omit<MediaGenerationRequest, "size"> & { directory: string; outputDirectory: string };
-export type NodeVideoResult = { path: string; mimeType: string; mediaType: "video" };
-export type NodeMediaPriceRequest = (NodeImageRequest & { mediaType: "image" }) | (NodeVideoRequest & { mediaType: "video" }) | (NodeAudioRequest & { mediaType: "audio" });
+export type NodeImageRequest = Pick<MediaGenerationRequest, "providerId" | "modelId" | "prompt" | "images" | "ratio" | "size">;
+export type NodeVideoRequest = Omit<MediaGenerationRequest, "size">;
+export type NodeAudioRequest = Pick<MediaGenerationRequest, "providerId" | "modelId" | "prompt" | "images" | "audios" | "voice" | "speed" | "volume" | "pitch" | "language" | "format" | "sampleRate">;
+export type NodeMediaPriceRequest = MediaGenerationRequest & { projectId: number; mediaType: "image" | "video" | "audio" };
 export type NodeMediaPrice = { price: string; tips: string };
-export type NodeAudioRequest = Pick<MediaGenerationRequest, "providerId" | "modelId" | "prompt" | "images" | "audios" | "voice" | "speed" | "volume" | "pitch" | "language" | "format" | "sampleRate"> & { directory: string; outputDirectory: string };
-export type NodeAudioResult = { path: string; mimeType: string; mediaType: "audio" };
 export type NodeAiRequest = {
   providerId: string;
   modelId: string;
   prompt: string;
   systemPrompt?: string;
-  directory?: string;
-  references?: Extract<NodeOutput, { dataType: "STRING" | "IMAGE" | "VIDEO" | "FILE" }>[];
+  projectId?: number;
+  references?: ({ dataType: "STRING"; value: string } | { dataType: "IMAGE"; value: { assetId: string } })[];
   tools?: NodeAiTool[];
   onEvent?: (event: NodeAiEvent) => void;
   signal?: AbortSignal;
@@ -119,13 +106,13 @@ async function readModels<T>(url: string, signal: AbortSignal): Promise<T[]> {
 }
 
 async function requestModel(input: NodeAiRequest, context: Context, model: Model<NodeAiModel["protocol"]>, signal: AbortSignal) {
-  const { providerId, modelId, references, directory, onEvent } = input;
+  const { providerId, modelId, references, projectId, onEvent } = input;
   const stream = createAssistantMessageEventStream();
   try {
     signal.throwIfAborted();
     const response = await guardedFetch("/api/ai/generate", {
       method: "POST", headers: { "Content-Type": "application/json", ...workspaceHeaders },
-      body: JSON.stringify({ providerId, modelId, context, directory, references }), signal,
+      body: JSON.stringify({ providerId, modelId, context, projectId, references }), signal,
     });
     if (!response.ok) await readResult(response);
     if (!response.body || !response.headers.get("content-type")?.includes("text/event-stream")) throw new Error("AI 未返回 SSE 数据流");
@@ -176,18 +163,18 @@ export function useNodeAi() {
     return readModels<NodeMediaModel>("/api/ai/media/models", requestSignal(signal));
   }
 
-  async function getMediaPrice(input: NodeMediaPriceRequest, signal?: AbortSignal): Promise<NodeMediaPrice | null> {
+  async function getMediaPrice(input: NodeMediaPriceRequest, nodeId: string, signal?: AbortSignal): Promise<NodeMediaPrice | null> {
     const waitingSignal = requestSignal(signal);
     waitingSignal.throwIfAborted();
     const now = Date.now();
     const { prices, requestedAt } = mediaPriceCache;
     for (const [key, entry] of prices) if (entry.expires <= now) prices.delete(key);
     for (const [key, time] of requestedAt) if (time + 2000 <= now) requestedAt.delete(key);
-    const key = JSON.stringify({ ...input, outputDirectory: undefined });
+    const key = JSON.stringify(input);
     let entry = prices.get(key);
     if (!entry) {
       // ACT: 节流状态跨节点面板重建保留；每个节点最多每 2 秒发起一次新报价。
-      const nodeKey = JSON.stringify([input.directory, input.outputDirectory, input.providerId]);
+      const nodeKey = JSON.stringify([input.projectId, nodeId, input.providerId]);
       const delay = (requestedAt.get(nodeKey) ?? 0) + 2000 - now;
       if (delay > 0) {
         let timer: ReturnType<typeof setTimeout> | undefined;
@@ -198,7 +185,7 @@ export function useNodeAi() {
             cancel = () => reject(waitingSignal.reason);
             waitingSignal.addEventListener("abort", cancel, { once: true });
           });
-          return await getMediaPrice(input, signal);
+          return await getMediaPrice(input, nodeId, signal);
         } finally {
           clearTimeout(timer);
           waitingSignal.removeEventListener("abort", cancel);
@@ -210,7 +197,7 @@ export function useNodeAi() {
       const hasReferences = !!(input.images?.length || ("videos" in input && input.videos?.length) || ("audios" in input && input.audios?.length)
         || ("firstFrame" in input && input.firstFrame) || ("lastFrame" in input && input.lastFrame));
       const pending = { expires: Infinity, value: Promise.resolve<NodeMediaPrice | null>(null) };
-      // ACT: 最多缓存 500 条 / 30 秒；参考文件没有前端修订号，只合并进行中的查询，避免同路径覆盖后复用旧价。
+      // ACT: 最多缓存 500 条 / 30 秒；带参考资产的查询只合并进行中的请求。
       pending.value = guardedFetch("/api/ai/media/price", {
         method: "POST",
         headers: { "Content-Type": "application/json", ...workspaceHeaders },
@@ -237,31 +224,10 @@ export function useNodeAi() {
         waitingSignal.addEventListener("abort", cancel, { once: true });
       })]);
       waitingSignal.throwIfAborted();
-      return prices.get(key) === entry ? price : getMediaPrice(input, signal);
+      return prices.get(key) === entry ? price : getMediaPrice(input, nodeId, signal);
     } finally {
       waitingSignal.removeEventListener("abort", cancel);
     }
-  }
-
-  async function generateMedia<T extends "image" | "video" | "audio">(mediaType: T, input: NodeImageRequest | NodeVideoRequest | NodeAudioRequest, signal?: AbortSignal) {
-    return readResult<{ path: string; mimeType: string; mediaType: T }[]>(await guardedFetch("/api/ai/media/generate", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", ...workspaceHeaders },
-      body: JSON.stringify({ ...input, mediaType }),
-      signal: requestSignal(signal),
-    }));
-  }
-
-  function generateImage(input: NodeImageRequest, signal?: AbortSignal) {
-    return generateMedia("image", input, signal);
-  }
-
-  function generateVideo(input: NodeVideoRequest, signal?: AbortSignal) {
-    return generateMedia("video", input, signal);
-  }
-
-  function generateAudio(input: NodeAudioRequest, signal?: AbortSignal) {
-    return generateMedia("audio", input, signal);
   }
 
   async function generate(input: NodeAiRequest): Promise<NodeAiResult> {
@@ -314,5 +280,5 @@ export function useNodeAi() {
     return { text, ...(reasoning ? { reasoning } : {}) };
   }
 
-  return { getModels, getMediaModels, getMediaPrice, generateImage, generateVideo, generateAudio, generate };
+  return { getModels, getMediaModels, getMediaPrice, generate };
 }

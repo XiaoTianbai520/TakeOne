@@ -1,6 +1,5 @@
 import { v4 } from "uuid";
 import type { Edge, GraphEdge, GraphNode, Node } from "@vue-flow/core";
-import { isNodeOutput } from "@/nodes/nodeCore/values";
 import { writeClipboardText } from "@/lib/clipboard";
 
 export const nodeClipboardCommand = /^takeone:paste-node:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -90,10 +89,19 @@ export async function readClipboardNodes(command: string, workspaceId: string) {
     }
     path.forEach(id => checked.add(id));
   }
-  const hasWorkspaceFile = nodes.some(node => Object.values(node.data.outputs ?? {}).some(output => isNodeOutput(output)
-    && typeof output.value === "object" && (output.value.assetId || output.value.url && !/^(?:[a-z][a-z\d+.-]*:|\/\/)/i.test(output.value.url))));
-  if (hasWorkspaceFile && entry.workspaceId !== workspaceId) {
+  const hasProjectAsset = nodes.some(node => referencesProjectAsset(node.data));
+  if (hasProjectAsset && entry.workspaceId !== workspaceId) {
     throw new Error(entry.workspaceId ? "此节点引用项目资产，不能跨项目粘贴" : "节点剪贴数据缺少项目标识，请重新复制");
   }
   return { nodes, edges };
+}
+
+function referencesProjectAsset(value: unknown): boolean {
+  if (!value || typeof value !== "object") return false;
+  if (Array.isArray(value)) return value.some(referencesProjectAsset);
+  return Object.entries(value).some(([key, item]) => {
+    if (key === "assetId") return typeof item === "string" && !!item;
+    if (key === "assetIds") return Array.isArray(item) && item.some(id => typeof id === "string" && !!id);
+    return referencesProjectAsset(item);
+  });
 }

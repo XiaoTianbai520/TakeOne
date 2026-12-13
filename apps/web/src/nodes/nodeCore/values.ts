@@ -1,4 +1,4 @@
-export type NodeMediaValue = { url?: string; assetId?: string; mimeType: string };
+export type NodeMediaValue = { assetId: string; mimeType: string };
 
 export type NodeValueMap = {
   STRING: string;
@@ -33,8 +33,7 @@ export function isNodeOutput(output: unknown): output is NodeOutput {
     case "AUDIO":
     case "FILE": {
       const mediaType = dataType === "MASK" ? "image" : dataType.toLowerCase();
-      return !!value && typeof value === "object" && (("assetId" in value && typeof value.assetId === "string" && !!value.assetId.trim())
-          || ("url" in value && typeof value.url === "string" && !!value.url.trim()))
+      return !!value && typeof value === "object" && "assetId" in value && typeof value.assetId === "string" && !!value.assetId.trim()
         && "mimeType" in value && typeof value.mimeType === "string"
         && (dataType === "FILE" ? /^[^/\s]+\/[^/\s]+$/.test(value.mimeType)
           : value.mimeType.startsWith(`${mediaType}/`) && value.mimeType.length > mediaType.length + 1);

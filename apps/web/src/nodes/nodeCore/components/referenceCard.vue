@@ -46,7 +46,7 @@
 import { computed, ref, watch } from "vue";
 import { ElButton, ElImage } from "element-plus";
 import { IconX, IconFileText, IconPhoto, IconVideo, IconMusic, IconPlayerPlay } from "@tabler/icons-vue";
-import { useNodeFiles } from "@/nodes/nodeCore/workspaceFiles";
+import { useNodeMedia } from "@/nodes/nodeCore/nodeMedia";
 import type { NodeInputValue } from "@/nodes/nodeCore/values";
 
 const props = defineProps<{ item: NodeInputValue; index: number }>();
@@ -58,7 +58,7 @@ const videoThumbnail = ref("");
 const media = computed(() => props.item.value !== undefined && (props.item.dataType === "IMAGE" || props.item.dataType === "VIDEO") ? { ...props.item.value } : undefined);
 const itemIcon = computed(() => props.item.dataType === "IMAGE" ? IconPhoto : props.item.dataType === "VIDEO" ? IconVideo : props.item.dataType === "AUDIO" ? IconMusic : IconFileText);
 const title = computed(() => {
-  const content = props.item.value === undefined ? "暂无内容" : props.item.dataType === "STRING" ? props.item.value : props.item.dataType === "FILE" ? props.item.value.url?.split(/[\\/]/).pop() || "文件" : props.item.dataType === "VIDEO" ? "视频" : props.item.dataType === "AUDIO" ? "音频" : "图片";
+  const content = props.item.value === undefined ? "暂无内容" : props.item.dataType === "STRING" ? props.item.value : props.item.dataType === "FILE" ? "文件" : props.item.dataType === "VIDEO" ? "视频" : props.item.dataType === "AUDIO" ? "音频" : "图片";
   return `引用 ${props.index}：${content}${previewError.value ? `（${previewError.value}）` : ""}`;
 });
 
@@ -67,10 +67,7 @@ watch(media, () => {
   duration.value = "";
   videoThumbnail.value = "";
 });
-const { useFileUrl } = useNodeFiles();
-const previewUrl = useFileUrl(media, error => {
-  previewError.value = error instanceof Error ? error.message : "读取引用文件失败";
-});
+const previewUrl = useNodeMedia().useAssetUrl(media);
 
 watch([previewUrl, previewError, videoThumbnail], ([url, error, thumbnail]) => {
   emit("preview", error ? "" : props.item.dataType === "VIDEO" ? thumbnail : url);

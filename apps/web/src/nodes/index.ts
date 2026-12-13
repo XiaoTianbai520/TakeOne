@@ -19,7 +19,7 @@ import { toolDefinitions as generationTools } from "./nodeCore/toolDefinitions";
 
 export { textNode, imageNode, imageGenerationNode, videoNode, videoGenerationNode, audioNode, audioGenerationNode };
 export * from "./nodeCore/runtime";
-export * from "./nodeCore/nodeDocument";
+
 
 export type NodeType = "textNode" | "imageNode" | "imageGenerationNode" | "videoNode" | "videoGenerationNode" | "audioNode" | "audioGenerationNode";
 export type NodeToolDeclaration = { name: `node:${string}`; description: string; parameters: Record<string, unknown> };

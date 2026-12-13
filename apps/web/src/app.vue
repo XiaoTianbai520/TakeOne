@@ -40,7 +40,7 @@ function preventPageZoomShortcut(event: KeyboardEvent) {
   if (isWorkspace() && (event.ctrlKey || event.metaKey) && !event.altKey && ["+", "=", "-", "0"].includes(event.key)) event.preventDefault();
 }
 function isWorkspace() {
-  return route.name === "workspace" || route.name === "workspaceProject";
+  return route.name === "workspaceProject";
 }
 // 工作台把缩放手势留给画布，其他页面允许浏览器缩放。
 window.addEventListener("wheel", preventPageZoom, { capture: true, passive: false });

@@ -10,14 +10,14 @@
   <panel class="canvasControlsPanel" position="bottom-left">
     <el-card class="canvasControlsCard" shadow="never" :bodyStyle="{ padding: '3px 6px' }">
       <div class="canvasControls">
-        <el-tooltip :showArrow="false" :content="assetsVisible ? '关闭素材库' : '打开素材库'" placement="top" :hideAfter="0" :enterable="false" :triggerKeys="[]">
+        <el-tooltip :showArrow="false" content="打开项目资产" placement="top" :hideAfter="0" :enterable="false" :triggerKeys="[]">
           <el-button
             class="toolButton"
             text
-            :type="assetsVisible ? 'primary' : 'default'"
-            :aria-pressed="assetsVisible"
+
+
             aria-label="素材库"
-            @click="logical ? emit('openAssets') : assetsVisible = !assetsVisible">
+            @click="emit('openAssets')">
             <icon-folders :size="18" />
           </el-button>
         </el-tooltip>
@@ -124,15 +124,15 @@ import { ElMessage } from "element-plus";
 import { arrangeCanvas } from "../arrangeCanvas";
 
 const props = defineProps<{
-  logical?: boolean;
+
   canvasId: string;
-  directory: string | undefined;
+
   batchHistory: (action: () => Promise<void>) => Promise<void>;
 }>();
 const snapEnabled = defineModel<boolean>("snapEnabled", { required: true });
 const showEdges = defineModel<boolean>("showEdges", { required: true });
 const emit = defineEmits<{ openAssets: [] }>();
-const assetsVisible = defineModel<boolean>("assetsVisible", { default: false });
+
 const showMap = ref(false);
 const zoomMenuVisible = ref(false);
 const flow = useVueFlow();
@@ -146,7 +146,7 @@ const canArrange = computed(() => {
   const nodes = getNodes.value.filter((node) => !node.parentNode);
   return (
     !!props.canvasId &&
-    (props.logical || !!props.directory) &&
+
     !arranging.value &&
     nodes.length > 0 &&
     nodes.every((node) => node.dimensions.width > 0 && node.dimensions.height > 0)
@@ -155,7 +155,7 @@ const canArrange = computed(() => {
 defineExpose({ arrangeNodes });
 
 watch(
-  () => [props.canvasId, props.directory],
+  () => props.canvasId,
   () => {
     arrangeController?.abort();
     layoutSnapshot.value = undefined;

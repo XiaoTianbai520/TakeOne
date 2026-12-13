@@ -20,7 +20,7 @@
                   <icon-arrow-up-right class="suggestionArrow" :size="15" aria-hidden="true" />
                 </el-button>
               </div>
-              <p class="welcomeHint">点击填入提示，也可以直接输入，或添加图片、视频和文档。</p>
+              <p class="welcomeHint">点击填入提示，也可以直接输入，或添加图片、视频和文本。</p>
             </section>
           </template>
         </chat-item>
@@ -49,13 +49,13 @@
                           <span v-if="part.duration !== undefined" class="thinkingDuration">{{ part.duration.toFixed(1) }} 秒</span>
                         </span>
                       </template>
-                      <messageMarkdown v-if="!(part.collapsed ?? true)" :content="part.content" :streaming="!!item.streaming" :directory="directory" />
+                      <messageMarkdown v-if="!(part.collapsed ?? true)" :content="part.content" :streaming="!!item.streaming" />
                     </chat-reasoning>
-                    <toolMessage v-else-if="part.type === 'tool'" v-model:collapsed="part.collapsed" :tool="part.tool" :directory="directory" @copy="copyMessage" />
-                    <messageMarkdown v-else-if="part.type === 'text' && part.content" :content="part.content" :streaming="!!item.streaming" :directory="directory" />
+                    <toolMessage v-else-if="part.type === 'tool'" v-model:collapsed="part.collapsed" :tool="part.tool" :projectId="projectId" @copy="copyMessage" />
+                    <messageMarkdown v-else-if="part.type === 'text' && part.content" :content="part.content" :streaming="!!item.streaming" />
                   </template>
-                  <attachmentList v-if="item.attachments?.length" :attachments="item.attachments" :directory="directory" />
-                  <div v-if="item.role === 'user'" class="messageText"><mentionContent :content="item.content" :mentions="item.mentions" :directory="directory" /></div>
+                  <attachmentList v-if="item.attachments?.length" :attachments="item.attachments" />
+                  <div v-if="item.role === 'user'" class="messageText"><mentionContent :content="item.content" :mentions="item.mentions" /></div>
                   <div v-if="item.error" class="messageError" role="alert">{{ item.error }}</div>
                 </div>
               </template>
@@ -86,7 +86,7 @@
       <div v-if="draggingAttachments" class="attachmentDropHint" role="status">
         <icon-paperclip :size="20" aria-hidden="true" />
         <span>松开添加附件</span>
-        <small>图片、视频、文档或代码文件</small>
+        <small>图片、视频或文本文件</small>
       </div>
       <div v-if="editingId" class="editingBanner"><span>编辑消息</span><el-button text size="small" :disabled="busy" @click="cancelEdit">取消</el-button></div>
       <div
@@ -107,16 +107,16 @@
         @lostpointercapture="stopSenderResize"
         @keydown.up.prevent="setSenderHeight((sender?.chatElement.rollBox.clientHeight ?? 44) + 16)"
         @keydown.down.prevent="setSenderHeight((sender?.chatElement.rollBox.clientHeight ?? 44) - 16)" />
-      <attachmentList v-if="draftAttachments.length" class="draftAttachments" :attachments="draftAttachments" :directory="directory" removable restorable :disabled="locked" @remove="draftAttachments.splice($event, 1)" @restore="restoreTextAttachment" />
+      <attachmentList v-if="draftAttachments.length" class="draftAttachments" :attachments="draftAttachments" removable restorable :disabled="locked" @remove="draftAttachments.splice($event, 1)" @restore="restoreTextAttachment" />
       <div ref="senderElement" class="senderEditor" @keydown.capture="handleSenderKeydown"></div>
-      <teleport v-for="target in draftMentionTargets" :key="target.key" :to="target.element"><mentionThumbnail v-bind="mentionThumbnailProps(target.mention)" :directory="directory"><icon-photo :size="14" /></mentionThumbnail></teleport>
-      <mentionContent ref="draftMentionPreview" :mentions="draftMentions" :directory="directory" removable @remove="removeDraftMention" />
+      <teleport v-for="target in draftMentionTargets" :key="target.key" :to="target.element"><mentionThumbnail v-bind="mentionThumbnailProps(target.mention)"><icon-photo :size="14" /></mentionThumbnail></teleport>
+      <mentionContent ref="draftMentionPreview" :mentions="draftMentions" removable @remove="removeDraftMention" />
       <div class="senderActions">
         <modelPopover v-model="selectedModel" v-model:reasoningEffort="reasoningEffort" :active="active" :disabled="disabled" />
         <input ref="attachmentInput" type="file" :accept="attachmentAccept" multiple hidden :disabled="locked" @change="selectAttachments" />
         <el-button text circle :disabled="locked" aria-label="添加附件" title="添加附件" @click="attachmentInput?.click()"><icon-paperclip :size="16" /></el-button>
-        <mentionMenu ref="mentionMenuRef" :directory="directory" :active="active" :disabled="locked || !directory" :query="mentionQuery" :editor="senderElement" :currentCanvasId="createCanvasContext?.()?.id" @open="captureMentionPosition" @select="insertMentions" @dismiss="mentionQuery = undefined" />
-        <skillMenu ref="skillMenuRef" :directory="directory" :active="active" :disabled="locked || !directory" :query="skillQuery" :editor="senderElement" @select="selectSkill" @dismiss="skillQuery = undefined" />
+        <mentionMenu ref="mentionMenuRef" :projectId="projectId" :active="active" :disabled="locked || !projectId" :query="mentionQuery" :editor="senderElement" :currentCanvasId="createCanvasContext?.()?.id" @open="captureMentionPosition" @select="insertMentions" @dismiss="mentionQuery = undefined" />
+        <skillMenu ref="skillMenuRef" :projectId="projectId" :active="active" :disabled="locked || !projectId" :query="skillQuery" :editor="senderElement" @select="selectSkill" @dismiss="skillQuery = undefined" />
         <el-popover
           v-model:visible="contextMenuVisible"
           trigger="click"
@@ -169,18 +169,20 @@ import {
   IconTrash, IconVector, IconMovie, IconPhoto, IconArrowUpRight, IconUsersGroup, IconPaperclip,
 } from "@tabler/icons-vue";
 import { ElMessage } from "element-plus";
-import { getReadableFileExtension, getReadableFileMimeType, readableFileAccept } from "@/extensions/documentFormats";
+import { assetsApi } from "@/lib/assetsApi";
+import { assetError } from "@/pages/assets/assetDisplay";
+import { useAssetLibraryStore } from "@/stores/assetLibrary";
+import { getTextMimeType, textFileAccept } from "@/extensions/documentFormats";
 import logoUrl from "@toonflow/assets/logo.svg";
 import modelPopover from "@/components/modelPopover.vue";
 import skillMenu from "./skillMenu.vue";
 import mentionMenu from "./mentionMenu.vue";
 import mentionContent from "./mentionContent.vue";
 import mentionThumbnail from "./mentionThumbnail.vue";
-import { mentionName, mentionParts, mentionPlainText, mentionThumbnailProps } from "./mentionText";
+import { logicalMention, mentionName, mentionParts, mentionPlainText, mentionThumbnailProps } from "./mentionText";
 import toolMessage from "./toolMessage.vue";
 import attachmentList from "./attachmentList.vue";
 import { createPastedTextFile, readTextAttachment } from "./textAttachments";
-import useWorkspaceFiles from "@/lib/workspaceFiles";
 import { writeClipboardText } from "@/lib/clipboard";
 import { modelChoices } from "@/stores/settings";
 import { useWorkspaceStore } from "@/stores/workspace";
@@ -196,15 +198,16 @@ import "@tdesign-vue-next/chat/es/style/index.css";
 import "x-sender/lib/XSender.css";
 import { guardedFetch, workspaceHeaders } from "@/lib/http";
 
-const props = defineProps<{ active: boolean; initialSession: AgentConversation | null; sessionFile?: string; disabled: boolean }>();
+const props = defineProps<{ projectId: number; active: boolean; initialSession: AgentConversation | null; sessionFile?: string; disabled: boolean }>();
 const emit = defineEmits<{ session: [file: string]; sent: [prompt: string]; event: [event: AgentEvent] }>();
 const workspaceStore = useWorkspaceStore();
-const directory = workspaceStore.project?.directory;
+const { projectId } = props;
+const assetStore = useAssetLibraryStore();
 const draftAttachments = ref<AgentAttachment[]>([]);
 const attachmentInput = ref<HTMLInputElement>();
 const draggingAttachments = ref(false);
 let attachmentDragDepth = 0;
-const attachmentAccept = `image/*,video/*,${readableFileAccept}`;
+const attachmentAccept = `image/*,video/*,${textFileAccept}`;
 const createCanvasContext = inject<(() => CanvasContext | undefined) | undefined>("canvas", undefined);
 const messages = ref<AgentMessage[]>((props.initialSession?.messages ?? []).map(message => ({ ...message })));
 const displayedMessages = computed(() => messages.value);
@@ -360,6 +363,10 @@ function applyEvent(event: AgentEvent) {
     case "compaction": compacting.value = event.active; break;
     case "session": emit("session", event.file); break;
     case "stats": stats.value = event.stats; contextUsage.value = event.contextUsage; break;
+    case "tool":
+      stream.receive(event);
+      emit("event", event);
+      break;
     default: stream.receive(event);
   }
 }
@@ -504,10 +511,10 @@ async function deleteMessage(item: AgentMessage) {
   deletingId.value = item.id;
   try {
     if (item.entryId || item.replyTo) {
-      if (!directory || !props.sessionFile) throw new Error("请重新打开对话后再删除");
+      if (!projectId || !props.sessionFile) throw new Error("请重新打开对话后再删除");
       const { data } = await axios.delete<{ code: number; data: AgentConversation; message?: string }>("/api/agent/message", {
         data: {
-          directory, sessionFile: props.sessionFile,
+          projectId, sessionFile: props.sessionFile,
           ...(item.replyTo ? { replyTo: item.replyTo } : { entryIds: [item.entryId!] }),
         },
         headers: { ...workspaceHeaders },
@@ -554,26 +561,31 @@ function stopMessage() {
   controller?.abort();
 }
 
-async function uploadAttachments(attachments: AgentAttachment[], directory: string, signal: AbortSignal) {
-  if (!attachments.some(item => item.file)) return;
-  const files = useWorkspaceFiles(directory);
-  for (const path of ["assets", "assets/chat"]) {
-    await files.mkdir(path).catch(error => {
-      if (error?.response?.data?.data?.code !== "EEXIST") throw error;
-    });
-    signal.throwIfAborted();
-  }
+async function prepareAttachments(attachments: AgentAttachment[], signal: AbortSignal) {
+  const text: string[] = [];
   for (const attachment of attachments) {
-    if (!attachment.file) continue;
-    attachment.mimeType = getReadableFileMimeType(attachment.name, attachment.mimeType) ?? attachment.mimeType;
-    const readableExtension = getReadableFileExtension(attachment.name, attachment.mimeType);
-    const extension = readableExtension ? `.${readableExtension}` : attachment.name.match(/\.[a-zA-Z0-9]{1,10}$/)?.[0].toLowerCase() ?? "";
-    const path = `assets/chat/${v4()}${extension}`;
-    await files.write(path, attachment.file, true, signal);
-    attachment.path = path;
-    attachment.file = undefined;
     signal.throwIfAborted();
+    if (!attachment.file) {
+      if (!attachment.assetId) throw new Error("请重新添加旧对话中的附件");
+      continue;
+    }
+    if (getTextMimeType(attachment.name, attachment.mimeType)) {
+      const content = await readTextAttachment(attachment);
+      text.push(`[附件 ${attachment.name}]\n${content}`);
+      continue;
+    }
+    try {
+      const item = await assetsApi.upload({ scope: "project", projectId }, attachment.file, { signal });
+      attachment.assetId = item.id;
+      attachment.mimeType = item.mimeType;
+      attachment.file = undefined;
+      assetStore.invalidate({ scope: "project", projectId });
+    } catch (error) {
+      signal.throwIfAborted();
+      throw new Error(`${attachment.name}：${assetError(error)}`);
+    }
   }
+  return text;
 }
 
 async function sendCanvasResult(event: Extract<AgentEvent, { type: "canvasCall" }>, canvasContext: CanvasContext | undefined, signal: AbortSignal) {
@@ -581,12 +593,12 @@ async function sendCanvasResult(event: Extract<AgentEvent, { type: "canvasCall" 
   try {
     if (!canvasContext) throw new Error("当前页面没有激活的画布");
     const result = await canvasContext.call(event, signal);
-    body = JSON.stringify({ directory, callId: event.callId, result: result ?? null });
+    body = JSON.stringify({ projectId, callId: event.callId, result: result ?? null });
   } catch (error) {
-    body = JSON.stringify({ directory, callId: event.callId, error: (error instanceof Error && error.message ? error.message : "画布操作失败").slice(0, 8000) });
+    body = JSON.stringify({ projectId, callId: event.callId, error: (error instanceof Error && error.message ? error.message : "画布操作失败").slice(0, 8000) });
   }
   const cancelled = signal.aborted;
-  if (cancelled) body = JSON.stringify({ directory, callId: event.callId, error: "画布操作已取消" });
+  if (cancelled) body = JSON.stringify({ projectId, callId: event.callId, error: "画布操作已取消" });
   const response = await guardedFetch("/api/agent/canvasResult", {
     method: "POST",
     headers: { "Accept-Language": "zh-CN", "Content-Type": "application/json", ...workspaceHeaders },
@@ -608,15 +620,20 @@ async function sendMessage(source?: AgentMessage) {
   const mentionedIds = source && !editing ? (source.mentions ?? []).filter(mention => prompt.includes(`{{mention:${mention.id}}}`)).map(mention => mention.id)
     : instance?.getTagData().mention.map(mention => mention.id) ?? [];
   const references = source && !editing ? source.mentions ?? [] : draftMentions.value;
-  const mentions = references.filter(mention => mentionedIds.includes(mention.id)).map(mention => ({ ...mention }));
-  if (mentionedIds.some(id => !mentions.some(mention => mention.id === id))) return ElMessage.warning("存在无法读取的提及，请删除后重新选择");
+  let mentions: AgentMention[];
+  try {
+    mentions = references.filter(mention => mentionedIds.includes(mention.id)).map(logicalMention);
+    if (mentionedIds.length !== mentions.length) throw new Error("存在无法读取的提及，请删除后重新选择");
+  } catch (error) {
+    return ElMessage.warning(error instanceof Error ? error.message : "引用不可用");
+  }
   if (!source && editingId.value !== undefined) return;
   const resendIndex = source ? messages.value.findIndex(item => item.id === source.id) : -1;
   if (source && (source.role !== "user" || resendIndex < 0)) return;
   const resendFrom = source ? source.entryId ?? messages.value.slice(resendIndex + 1).find(item => item.role === "user" && item.entryId)?.entryId : undefined;
-  if (locked.value || !instance || (!prompt && !attachments.length)) return;
+  if (!props.active || locked.value || !instance || (!prompt && !attachments.length && !mentions.length)) return;
   const model = selectedModelChoice.value;
-  if (!directory) return ElMessage.warning("请先打开项目");
+  if (!projectId) return ElMessage.warning("请先打开项目");
   if (!model) return ElMessage.warning("请先选择模型");
 
   const requestController = new AbortController();
@@ -643,11 +660,14 @@ async function sendMessage(source?: AgentMessage) {
   try {
     if (!source) await instance.reset();
     requestController.signal.throwIfAborted();
-    await uploadAttachments(attachments, directory, requestController.signal);
+    const text = await prepareAttachments(attachments, requestController.signal);
+    const sentPrompt = [prompt, ...text].filter(Boolean).join("\n\n");
+    userMessage.content = sentPrompt;
+    userMessage.attachments = attachments.filter(attachment => !!attachment.assetId);
     const response = await guardedFetch("/api/agent", {
       method: "POST",
       headers: { "Accept-Language": "zh-CN", "Content-Type": "application/json", ...workspaceHeaders },
-      body: JSON.stringify({ prompt, mentions, attachments: attachments.map(({ name, path, mimeType }) => ({ name, path, mimeType })), directory, providerId: model.providerId, modelId: model.modelId, thinkingLevel: reasoningEffort.value || undefined, sessionFile: props.sessionFile, resendFrom, canvas: canvasContext ? { id: canvasContext.id, tools: canvasContext.tools } : undefined }),
+      body: JSON.stringify({ prompt: sentPrompt, mentions, attachments: userMessage.attachments?.map(({ name, assetId, mimeType }) => ({ name, assetId, mimeType })), projectId, providerId: model.providerId, modelId: model.modelId, thinkingLevel: reasoningEffort.value || undefined, sessionFile: props.sessionFile, resendFrom, canvas: canvasContext ? { id: canvasContext.id, tools: canvasContext.tools } : undefined }),
       signal: requestController.signal,
     });
     for await (const event of readAgentEvents(response, requestController.signal)) {
@@ -712,11 +732,11 @@ async function sendMessage(source?: AgentMessage) {
     }
   } finally {
     for (const file of activeChildFiles) emit("event", { type: "subAgentEvent", file, event: { type: "error", message: "委派连接已结束，请重新打开子会话查看结果" } });
-    // ACT: Bun 的流断开事件可能不触发；主动结束仍在等待的提问，不依赖断开通知。
+    // 结束仍在等待的提问，避免断开连接后保留挂起状态。
     for (const callId of pendingQuestions.values()) {
       void guardedFetch("/api/agent/answer", {
         method: "POST", headers: { "Accept-Language": "zh-CN", "Content-Type": "application/json", ...workspaceHeaders },
-        body: JSON.stringify({ directory, callId, cancelled: true }), keepalive: true,
+        body: JSON.stringify({ projectId, callId, cancelled: true }), keepalive: true,
       }).catch(() => {});
     }
     if (ownsStream && !forwarded) stream.finish();
@@ -729,10 +749,10 @@ async function sendMessage(source?: AgentMessage) {
 async function restoreTextAttachment(index: number) {
   const instance = sender;
   const attachment = draftAttachments.value[index];
-  if (!instance || locked.value || !props.active || attachment?.mimeType !== "text/plain") return;
+  if (!instance || locked.value || !props.active || !attachment?.file || !getTextMimeType(attachment.name, attachment.mimeType)) return;
   restoringAttachment.value = true;
   try {
-    const text = await readTextAttachment(attachment, directory);
+    const text = await readTextAttachment(attachment);
     if (sender !== instance || !props.active || props.disabled || !draftAttachments.value.includes(attachment)) return;
     instance.focus("last");
     await instance.setText(`${instance.isEmpty(false) ? "" : "\n"}${text}`);
@@ -807,17 +827,18 @@ function dropAttachments(event: DragEvent) {
 function addAttachments(files: File[]) {
   if (locked.value) return;
   for (const file of files) {
-    const readableMimeType = getReadableFileMimeType(file.name, file.type);
+    const readableMimeType = getTextMimeType(file.name, file.type);
     const mimeType = readableMimeType ?? file.type.split(";")[0]!.trim().toLowerCase();
     if (!readableMimeType && !/^(image|video)\//.test(mimeType)) {
-      ElMessage.warning("只支持图片、视频和受支持的文本或文档文件");
+      ElMessage.warning("只支持图片、视频和受支持的文本文件");
       continue;
     }
-    if (!file.size || file.size > 100 * 1024 * 1024) {
-      ElMessage.warning("附件不能为空且不能超过 100 MB");
+    const limit = mimeType.startsWith("image/") ? 50 : 100;
+    if (!file.size || file.size > limit * 1024 * 1024) {
+      ElMessage.warning(`附件不能为空且不能超过 ${limit} MB`);
       continue;
     }
-    if (mimeType === "text/plain" && file.size > 400000) {
+    if (readableMimeType && file.size > 400000) {
       ElMessage.warning("文本附件不能超过 400000 字节");
       continue;
     }
@@ -825,7 +846,7 @@ function addAttachments(files: File[]) {
       ElMessage.warning("每条消息最多添加 20 个附件");
       break;
     }
-    draftAttachments.value.push({ name: file.name, path: "", mimeType, file });
+    draftAttachments.value.push({ name: file.name, mimeType, file });
   }
 }
 
@@ -833,7 +854,7 @@ watch(senderElement, (element, _previous, onCleanup) => {
   if (!element) return;
   const instance = new xSender(element, {
     autoFocus: props.active,
-    placeholder: "输入消息，@ 提及节点输出或全局素材…",
+    placeholder: "输入消息，@ 提及节点输出、项目资产或个人资产…",
     chatStyle: { minHeight: "44px", maxHeight: "50vh", fontSize: "14px", lineHeight: "24px" },
     keyboardSendFun: event => event.key === "Enter" && !event.shiftKey && !event.isComposing,
     keyboardWrapFun: event => event.key === "Enter" && event.shiftKey && !event.isComposing,
@@ -901,7 +922,7 @@ watch(senderElement, (element, _previous, onCleanup) => {
 watch(() => !props.initialSession?.parentFile && !!workspaceStore.pendingAgentMessage && props.active && !locked.value && !!senderElement.value && !!createCanvasContext?.(), async ready => {
   const message = workspaceStore.pendingAgentMessage;
   const instance = sender;
-  if (!ready || !message || !instance || message.directory !== directory) return;
+  if (!ready || !message || !instance || message.projectId !== projectId) return;
   workspaceStore.pendingAgentMessage = null;
   draftAttachments.value = [...message.attachments ?? []];
   await fillPrompt(message.prompt);

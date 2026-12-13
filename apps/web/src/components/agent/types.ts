@@ -1,5 +1,4 @@
-// 前端 Agent 契约：与 apps/agentRuntime/src/agent/runtime/types.ts 的 NDJSON 事件帧严格一一对应。
-// 这里只放浏览器可直接使用的纯类型，禁止引入 Bun / Node 运行时依赖，供会话、流式回复、@ 引用与工具卡片共用。
+// 助手会话及流式消息使用项目、资产和画布的逻辑标识。
 
 export type AgentQuestionField = {
   field: string;
@@ -33,7 +32,7 @@ export type AgentMention = {
   label: string;
   source:
     | { kind: "canvas"; canvasId: string; canvasName: string; nodeId: string; nodeName: string; outputId: string; outputName: string }
-    | { kind: "asset"; path: string };
+    | { kind: "asset"; assetId: string; scope: "project" | "personal" };
   dataType: string;
   value: unknown;
 };
@@ -65,7 +64,7 @@ export type AgentEvent =
   | ({ type: "question"; callId: string; toolCallId: string } & AgentQuestionRequest)
   | { type: "error"; message: string }
   | { type: "session"; file: string }
-  | { type: "userMessage"; id: string; content?: string; attachments?: { name: string; path: string; mimeType: string }[]; mentions?: AgentMention[] }
+  | { type: "userMessage"; id: string; content?: string; attachments?: AgentAttachment[]; mentions?: AgentMention[] }
   | { type: "subAgent"; agent: AgentSubAgent }
   | { type: "subAgentEvent"; file: string; event: AgentEvent }
   | { type: "report"; parentFile: string; file: string; name: string; content: string; id: string }
@@ -73,7 +72,7 @@ export type AgentEvent =
   | { type: "stats"; stats: AgentStats; contextUsage?: AgentContext }
   | { type: "done" };
 
-export type AgentAttachment = { name: string; path: string; mimeType: string; file?: File };
+export type AgentAttachment = { name: string; assetId?: string; mimeType: string; file?: File };
 
 export type AgentMessagePart =
   | { id: string; type: "text"; content: string }

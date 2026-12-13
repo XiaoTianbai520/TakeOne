@@ -5,6 +5,6 @@ export * from "./values";
 export * from "./nodeInputs";
 export * from "./nodeEvent";
 export * from "./nodeTools";
-export * from "./workspaceFiles";
+export * from "./nodeMedia";
 
 export * from "./nodeAi";

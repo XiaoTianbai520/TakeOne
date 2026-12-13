@@ -42,7 +42,6 @@ export interface MediaGenerationRequest {
   providerId: string;
   modelId: string;
   prompt: string;
-  outputDirectory?: string;
   images?: MediaReference[];
   videos?: MediaReference[];
   audios?: MediaReference[];

@@ -4,7 +4,7 @@
       <router-link to="/home" class="brand" aria-label="返回 TakeOne 项目台"><img :src="logo" alt="TakeOne" />项目台</router-link>
       <span class="projectName">{{ workspace.project?.name }}</span>
       <el-button text :aria-pressed="sidebarOpen" @click="sidebarOpen = !sidebarOpen">资源面板</el-button>
-      <el-button text :aria-pressed="agentOpen" @click="agentOpen = !agentOpen">TakeOne Agent</el-button>
+      <el-button text :aria-pressed="agentOpen" @click="agentOpen = !agentOpen">TakeOne 助手</el-button>
       <workspaceMenu @openSettings="settingsOpen = true" @openAdmin="settingsTab = 'admin'; settingsOpen = true" />
     </header>
     <div class="workspaceBody" :style="{ paddingRight: agentWidth + 'px' }">
@@ -14,9 +14,9 @@
         </nav>
         <creativeObjects v-if="section === 'objects'" :projectId="projectId" :canvasId="activeCanvas" :docId="activeDocument" :flush="flush"
           @canvas="openCanvas" @document="openDocument" @removed="removeObject" />
-        <workspaceAssets v-if="projectAssetsOpened" v-show="section === 'project'" :projectId="projectId" :personal="false" :allowPurge="canPurge"
+        <workspaceAssets ref="projectAssetPanel" v-if="projectAssetsOpened" v-show="section === 'project'" :projectId="projectId" :personal="false" :allowPurge="canPurge"
           :flush="flushCanvases" @locate="(canvasId, nodeId) => openCanvas(canvasId, nodeId)" />
-        <workspaceAssets v-if="personalAssetsOpened" v-show="section === 'personal'" :projectId="projectId" :personal="true" :allowPurge="true" :flush="flushCanvases" />
+        <workspaceAssets ref="personalAssetPanel" v-if="personalAssetsOpened" v-show="section === 'personal'" :projectId="projectId" :personal="true" :allowPurge="true" :flush="flushCanvases" />
       </aside>
       <section class="stage" aria-label="创作工作区">
         <nav class="openObjects" aria-label="已打开的创作对象">
@@ -43,7 +43,7 @@
           :projectId="projectId" :docId="activeDocument" :title="docTitle" />
       </section>
     </div>
-    <floatingAgent v-model="agentOpen" :topOffset="56" @resize="agentWidth = $event" />
+    <floatingAgent v-model="agentOpen" :projectId="projectId" :topOffset="56" @tool="handleAgentTool" @resize="agentWidth = $event" />
     <settings v-model="settingsOpen" v-model:panel="settingsTab" />
   </main>
 </template>
@@ -53,6 +53,9 @@ import { computed, nextTick, onBeforeUnmount, onMounted, provide, ref, shallowRe
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute } from "vue-router";
 import { ElMessage, ElMessageBox } from "element-plus";
 import logo from "@toonflow/assets/logo.svg";
+import { assetsApi } from "@/lib/assetsApi";
+import type { AgentToolCall } from "@/components/agent/types";
+import { semanticToolRows, toolProjectChanges } from "@/components/agent/toolCards/semanticTools";
 import { documentApi } from "@/lib/documentApi";
 import { useWorkspaceStore } from "@/stores/workspace";
 import { useCreativeObjectsStore } from "@/stores/creativeObjects";
@@ -78,7 +81,7 @@ const surface = ref<"canvas" | "document">("canvas");
 const sidebarOpen = ref(true);
 const projectAssetsOpened = ref(false);
 const personalAssetsOpened = ref(false);
-const agentOpen = ref(!!workspace.pendingAgentMessage);
+const agentOpen = ref(workspace.pendingAgentMessage?.projectId === projectId);
 const agentWidth = ref(0);
 const settingsOpen = ref(false);
 const settingsTab = ref("");
@@ -93,6 +96,8 @@ const docTitle = computed(() => objects.documents.find(item => item.id === activ
 const canvasInstances = shallowReactive(new Map<string, InstanceType<typeof canvasPanel>>());
 const activeInstance = computed(() => canvasInstances.get(activeCanvas.value));
 const editor = ref<InstanceType<typeof documentEditor>>();
+const projectAssetPanel = ref<InstanceType<typeof workspaceAssets>>();
+const personalAssetPanel = ref<InstanceType<typeof workspaceAssets>>();
 const canPurge = computed(() => workspace.project?.role === "owner" || workspace.project?.role === "manager");
 const loading = ref(false);
 const loadFailed = ref(false);
@@ -100,8 +105,41 @@ const lifetime = new AbortController();
 let switching = false;
 onBeforeUnmount(() => lifetime.abort());
 function resolveCanvasContext(id: string) { return canvasInstances.get(id)?.getCanvasContext(); }
+provide("inspectCanvas", (id: string) => {
+  const panel = canvasInstances.get(id);
+  return panel?.canvasReady ? panel.getMentionNodes() : undefined;
+});
+provide("canvasLabel", canvasName);
+provide("openAgentDocument", openDocument);
+provide("openAgentAsset", openAgentAsset);
 provide("canvas", () => activeInstance.value?.getCanvasContext());
 provide("activateCanvasPanel", () => activeCanvas.value ? openCanvas(activeCanvas.value) : false);
+
+async function openAgentAsset(id: string) {
+  try {
+    const item = await assetsApi.get(id);
+    lifetime.signal.throwIfAborted();
+    if (item.scope === "project" && item.projectId !== projectId) throw new Error("资产不在当前项目中");
+    sidebarOpen.value = true;
+    chooseSection(item.scope);
+    await nextTick();
+    (item.scope === "project" ? projectAssetPanel : personalAssetPanel).value?.openDetail(item);
+  } catch {
+    if (!lifetime.signal.aborted) ElMessage.warning("无法打开资产，资产可能已删除或无权访问");
+  }
+}
+
+function handleAgentTool(tool: AgentToolCall) {
+  const changes = toolProjectChanges(tool);
+  if (!changes || lifetime.signal.aborted) return;
+  if (changes.projectAssets) assetStore.invalidate({ scope: "project", projectId });
+  if (changes.personalAssets) assetStore.invalidate({ scope: "personal" });
+  if (changes.documents) {
+    void objectsStore.loadDocuments(projectId).catch(() => ElMessage.warning("无法刷新文档列表，请稍后重试"));
+    const changed = semanticToolRows(tool).find(row => row.docId === activeDocument.value);
+    if (changed) void editor.value?.refreshAfterAgentEdit();
+  }
+}
 
 onMounted(initialize);
 onBeforeRouteLeave(confirmLeave);

@@ -28,25 +28,13 @@ const router = createRouter({
       component: () => import("@/pages/assets/index.vue"),
     },
     {
-      path: "/canvas",
-      redirect: "/workspace",
-    },
-    {
-      path: "/workspace",
-      name: "workspace",
-      redirect: () => {
-        const id = useWorkspaceStore().project?.id;
-        return id ? { name: "workspaceProject", params: { projectId: id } } : "/home";
-      },
-    },
-    {
       path: "/workspace/:projectId(\\d+)",
       name: "workspaceProject",
       component: () => import("@/pages/workspace/logicalWorkspace.vue"),
     },
     {
       path: "/:pathMatch(.*)*",
-      redirect: "/home",
+      redirect: { path: "/home", query: {} },
     },
   ],
 });
@@ -78,7 +66,7 @@ export async function authGuard(to: RouteLocationNormalized) {
 
 router.beforeEach(authGuard);
 
-// M1 工作台仍消费原项目缓存。深链接只接受成员列表中的项目，导航完成前不切换编辑上下文。
+// 深链接只接受成员列表中的项目，导航完成前不切换编辑上下文。
 router.beforeResolve(async to => {
   if (to.name !== "workspaceProject") return;
   const id = Number(to.params.projectId);
@@ -98,7 +86,7 @@ router.afterEach((to, _from, failure) => {
   if (failure || to.name !== "workspaceProject") return;
   const workspace = useWorkspaceStore();
   const project = workspace.projectList.find(item => item.id === Number(to.params.projectId));
-  if (workspace.project?.id !== project?.id) workspace.pendingAgentMessage = null;
+  if (workspace.pendingAgentMessage?.projectId !== project?.id) workspace.pendingAgentMessage = null;
   workspace.project = project ?? null;
 });
 

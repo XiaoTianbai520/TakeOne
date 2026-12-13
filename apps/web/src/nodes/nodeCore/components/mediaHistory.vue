@@ -1,26 +1,25 @@
 <template>
   <el-button :icon="IconHistory" :disabled="disabled" text title="历史记录" aria-label="历史记录" @click.stop="visible = true">历史记录</el-button>
   <el-dialog v-model="visible" :title="`${mediaType === 'image' ? '图片' : mediaType === 'audio' ? '音频' : '视频'}历史记录`" width="min(760px, calc(100vw - 32px))" appendToBody destroyOnClose>
-    <div v-loading="loading" class="mediaHistory nodrag nopan nowheel" @pointerdown.stop @mousedown.stop @dblclick.stop @keydown.stop>
-      <el-alert v-if="loadError" :title="loadError" type="error" :closable="false" />
-      <el-empty v-else-if="!loading && !items.length" description="暂无历史记录" />
-      <template v-else-if="items.length">
+    <div class="mediaHistory nodrag nopan nowheel" @pointerdown.stop @mousedown.stop @dblclick.stop @keydown.stop>
+      <el-empty v-if="!items.length" description="暂无历史记录" />
+      <template v-else>
         <div class="historyContent">
-          <div class="historyList" aria-label="历史文件">
+          <div class="historyList" aria-label="历史资产">
             <button
               v-for="item in pageItems"
               :key="identity(item)"
               type="button"
               class="historyItem"
               :class="{ selected: selected && identity(selected) === identity(item) }"
-              :aria-pressed="selected?.url === identity(item)"
+              :aria-pressed="selected?.assetId === identity(item)"
               :title="itemLabel(item)"
               @click="selected = item">
               <span class="fileName">{{ itemLabel(item) }}</span>
               <span v-if="current && identity(item) === identity(current)" class="currentLabel">当前结果</span>
             </button>
           </div>
-          <div class="historyPreview" v-loading="!!selected && !previewReady && !previewError && (!selected.assetId || assetStatus === 'checking' || assetStatus === 'available')">
+          <div class="historyPreview" v-loading="!!selected && !previewReady && !previewError && (assetStatus === 'checking' || assetStatus === 'available')">
             <deletedAsset v-if="selected?.assetId && assetStatus === 'deleted'" />
             <el-alert v-else-if="selected?.assetId && assetStatus === 'unavailable'" title="无法读取此资产" type="error" :closable="false" />
             <el-alert v-else-if="previewError" :title="previewError" type="error" :closable="false" />
@@ -34,28 +33,24 @@
     </div>
     <template #footer>
       <el-button @click="visible = false">关闭</el-button>
-      <el-button type="primary" :disabled="disabled || loading || !selected || !previewUrl || !previewReady || !!previewError" @click="selectOutput">设为当前结果</el-button>
+      <el-button type="primary" :disabled="disabled || !selected || !previewUrl || !previewReady || !!previewError" @click="selectOutput">设为当前结果</el-button>
     </template>
   </el-dialog>
 </template>
 
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
-import { useNode } from "@vue-flow/core";
 import { ElAlert, ElButton, ElDialog, ElEmpty, ElLoading, ElPagination } from "element-plus";
 import { IconHistory } from "@tabler/icons-vue";
 import deletedAsset from "./deletedAsset.vue";
-import { useNodeFiles } from "@/nodes/nodeCore/workspaceFiles";
+import { useNodeMedia } from "@/nodes/nodeCore/nodeMedia";
 import type { NodeMediaValue } from "@/nodes/nodeCore/values";
 
 const props = defineProps<{ mediaType: "image" | "video" | "audio"; current?: NodeMediaValue; assets?: NodeMediaValue[]; disabled?: boolean }>();
-const emit = defineEmits<{ select: [value: NodeMediaValue] }>();
 const vLoading = ElLoading.directive;
-const { id } = useNode();
-const files = useNodeFiles();
+const emit = defineEmits<{ select: [value: NodeMediaValue] }>();
+const { useAssetUrl } = useNodeMedia();
 const visible = ref(false);
-const loading = ref(false);
-const loadError = ref("");
 const previewError = ref("");
 const previewReady = ref(false);
 const items = ref<NodeMediaValue[]>([]);
@@ -63,72 +58,28 @@ const selected = ref<NodeMediaValue>();
 const page = ref(1);
 const pageSize = 20;
 const pageItems = computed(() => items.value.slice((page.value - 1) * pageSize, page.value * pageSize));
-const mimeTypes: Record<string, string> = {
-  png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp", gif: "image/gif",
-  avif: "image/avif", apng: "image/apng", bmp: "image/bmp", svg: "image/svg+xml", ico: "image/x-icon", tif: "image/tiff", tiff: "image/tiff",
-  mp4: "video/mp4", m4v: "video/mp4", webm: "video/webm", mov: "video/quicktime", mkv: "video/x-matroska", avi: "video/x-msvideo", ogv: "video/ogg",
-  wav: "audio/wav", mp3: "audio/mpeg", m4a: "audio/mp4", aac: "audio/aac", ogg: "audio/ogg", opus: "audio/ogg", flac: "audio/flac", pcm: "audio/pcm",
-};
 const previewFile = computed(() => visible.value ? selected.value : undefined);
 watch(previewFile, () => { previewError.value = ""; }, { flush: "sync" });
-// ACT: 目录列表仅保存路径，每页显示 20 条，只读取选中文件；海量目录需服务端分页时再扩展 list。
-const previewUrl = files.useFileUrl(previewFile, () => { previewError.value = "历史文件读取失败，文件可能已被移动或删除"; });
+const previewUrl = useAssetUrl(previewFile);
 const assetStatus = previewUrl.assetStatus;
 watch([previewFile, previewUrl], () => { previewReady.value = false; }, { flush: "sync" });
 
 watch(() => props.disabled, disabled => { if (disabled) visible.value = false; });
-watch(visible, async (open, _previous, onCleanup) => {
-  let cancelled = false;
-  onCleanup(() => { cancelled = true; });
-  items.value = [];
-  selected.value = undefined;
-  loadError.value = "";
-  page.value = 1;
+watch(visible, open => {
   if (!open) return;
-  loading.value = true;
-  try {
-    if (files.binding) {
-      const current = props.current?.assetId ? props.current : undefined;
-      items.value = [...new Map([...(props.assets ?? []), ...(current ? [current] : [])].filter(item => item.assetId).map(item => [item.assetId, item])).values()];
-      selected.value = current ?? items.value[0];
-      page.value = Math.floor(Math.max(0, items.value.findIndex(item => selected.value && identity(item) === identity(selected.value))) / pageSize) + 1;
-      return;
-    }
-    const { entries } = await files.getWorkspaceFiles().list(`assets/${id}`).catch((error: { response?: { data?: { data?: { code?: string } } } }) => {
-      if (error.response?.data?.data?.code !== "ENOENT") throw error;
-      return { entries: [] };
-    });
-    if (cancelled) return;
-    const results = new Map<string, NodeMediaValue>();
-    for (const entry of entries) {
-      const mimeType = mimeTypes[entry.name.split(".").at(-1)?.toLowerCase() ?? ""];
-      if (entry.type === "file" && mimeType?.startsWith(`${props.mediaType}/`)) {
-        const url = entry.path.replaceAll("\\", "/");
-        results.set(url, { url, mimeType });
-      }
-    }
-    // ACT: 副本使用新 ID，但当前结果仍可能引用原节点文件；只补当前结果，不继承原目录的全部历史。
-    const current = props.current && { ...props.current, url: props.current.url?.replaceAll("\\", "/") };
-    if (current?.url) results.set(current.url, current);
-    items.value = [...results.values()].sort((left, right) => identity(left).localeCompare(identity(right), "zh-CN", { numeric: true }));
-    selected.value = current ?? items.value[0];
-    page.value = Math.floor(Math.max(0, items.value.findIndex(item => identity(item) === (selected.value && identity(selected.value)))) / pageSize) + 1;
-  } catch (error) {
-    if (!cancelled) {
-      const message = (error as { response?: { data?: { message?: string } } })?.response?.data?.message;
-      loadError.value = message || (error instanceof Error ? error.message : "历史记录读取失败");
-    }
-  } finally {
-    if (!cancelled) loading.value = false;
-  }
+  const current = props.current;
+  const history = [...(props.assets ?? []), ...(current ? [current] : [])];
+  items.value = [...new Map(history.filter(item => item.assetId).map(item => [item.assetId, item])).values()];
+  selected.value = current ?? items.value[0];
+  page.value = Math.floor(Math.max(0, items.value.findIndex(item => item.assetId === selected.value?.assetId)) / pageSize) + 1;
 });
 
-function identity(item: NodeMediaValue) { return item.assetId ?? item.url ?? ""; }
+function identity(item: NodeMediaValue) { return item.assetId; }
 function itemLabel(item: NodeMediaValue) {
-  return item.assetId ? "生成结果 " + (items.value.findIndex(result => result.assetId === item.assetId) + 1) : item.url?.split("/").at(-1) ?? "历史结果";
+  return "生成结果 " + (items.value.findIndex(result => result.assetId === item.assetId) + 1);
 }
 function selectOutput() {
-  if (props.disabled || loading.value || !selected.value || !previewUrl.value || !previewReady.value || previewError.value) return;
+  if (props.disabled || !selected.value || !previewUrl.value || !previewReady.value || previewError.value) return;
   emit("select", { ...selected.value });
   visible.value = false;
 }

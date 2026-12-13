@@ -22,7 +22,7 @@ import { IconBook } from "@tabler/icons-vue";
 import { ClickOutside as vClickOutside } from "element-plus";
 import { workspaceHeaders } from "@/lib/http";
 
-const props = defineProps<{ directory?: string; active: boolean; disabled: boolean; query?: string; editor?: HTMLElement }>();
+const props = defineProps<{ projectId: number; active: boolean; disabled: boolean; query?: string; editor?: HTMLElement }>();
 const emit = defineEmits<{ select: [name: string]; dismiss: [] }>();
 const listId = useId();
 const buttonVisible = ref(false);
@@ -82,7 +82,7 @@ watch(visible, async (open, _previous, onCleanup) => {
   loadError.value = "";
   try {
     const { data } = await axios.get("/api/agent/skills", {
-      params: { directory: props.directory }, signal: controller.signal,
+      params: { projectId: props.projectId }, signal: controller.signal,
       headers: { ...workspaceHeaders },
     });
     if (data.code !== 200) throw new Error(data.message || "加载技能失败");

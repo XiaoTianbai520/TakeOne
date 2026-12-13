@@ -44,7 +44,7 @@ function rebuild() {
   try {
     lastMarkdown = props.modelValue;
     editor.value = new Editor({
-      extensions: markdownExtensions({ files: props.files, resource: { path: props.path || "" } }),
+      extensions: markdownExtensions(),
       content: parseMarkdownContent(props.modelValue),
       editable: !locked.value,
       editorProps: {
@@ -70,7 +70,7 @@ function rebuild() {
   }
 }
 
-watch([() => props.active, sourceMode, () => props.files, () => props.path], rebuild, { immediate: true, flush: "post" });
+watch([() => props.active, sourceMode], rebuild, { immediate: true, flush: "post" });
 watch(() => props.modelValue, value => {
   if (!editor.value || !props.active || value === lastMarkdown) return;
   try {

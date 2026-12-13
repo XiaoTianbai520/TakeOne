@@ -44,13 +44,14 @@
 import { computed, ref, watch } from "vue";
 import type { ImageInstance } from "element-plus";
 import { IconFileText, IconPhoto, IconVideo, IconX } from "@tabler/icons-vue";
-import useWorkspaceFiles from "@/lib/workspaceFiles";
+import { assetsApi } from "@/lib/assetsApi";
+import { getTextMimeType } from "@/extensions/documentFormats";
 import type { AgentAttachment } from "./types";
 import { readTextAttachment } from "./textAttachments";
 
-const props = defineProps<{ attachment: AgentAttachment; directory?: string; removable?: boolean; restorable?: boolean; disabled?: boolean }>();
+const props = defineProps<{ attachment: AgentAttachment; removable?: boolean; restorable?: boolean; disabled?: boolean }>();
 const emit = defineEmits<{ remove: []; restore: [] }>();
-const isText = computed(() => props.attachment.mimeType === "text/plain");
+const isText = computed(() => !!props.attachment.file && !!getTextMimeType(props.attachment.name, props.attachment.mimeType));
 const isMedia = computed(() => /^(image|video)\//.test(props.attachment.mimeType));
 const textPreviewVisible = ref(false);
 const textContent = ref("");
@@ -60,39 +61,27 @@ const imageRef = ref<ImageInstance>();
 const videoPreviewVisible = ref(false);
 const thumbnailUrl = ref("");
 
-watch(() => [props.directory, props.attachment.file, props.attachment.path, props.attachment.mimeType] as const, async ([directory, file, path, mimeType], _previous, onCleanup) => {
+watch(() => [props.attachment.file, props.attachment.assetId, props.attachment.mimeType] as const, ([file, assetId, mimeType], _previous, onCleanup) => {
   videoPreviewVisible.value = false;
   thumbnailUrl.value = "";
   if (!/^(image|video)\//.test(mimeType)) return;
-  let cancelled = false;
-  let release = () => {};
-  onCleanup(() => { cancelled = true; release(); });
-  try {
-    if (file) {
-      const url = URL.createObjectURL(file);
-      release = () => URL.revokeObjectURL(url);
-      thumbnailUrl.value = url;
-    } else if (directory) {
-      const preview = useWorkspaceFiles(directory).acquireUrl(path, mimeType);
-      release = preview.release;
-      const url = await preview.url;
-      if (!cancelled) thumbnailUrl.value = url;
-    }
-  } catch {
-    if (!cancelled) thumbnailUrl.value = "";
-  }
+  if (file) {
+    const url = URL.createObjectURL(file);
+    onCleanup(() => URL.revokeObjectURL(url));
+    thumbnailUrl.value = url;
+  } else if (assetId) thumbnailUrl.value = assetsApi.contentUrl(assetId);
 }, { immediate: true });
 
-watch([textPreviewVisible, () => props.attachment, () => props.directory], async ([visible, attachment, directory], _previous, onCleanup) => {
+watch([textPreviewVisible, () => props.attachment], async ([visible, attachment], _previous, onCleanup) => {
   textContent.value = "";
   textError.value = "";
   textLoading.value = false;
-  if (!visible || attachment.mimeType !== "text/plain") return;
+  if (!visible || !isText.value) return;
   let cancelled = false;
   onCleanup(() => { cancelled = true; });
   textLoading.value = true;
   try {
-    const text = await readTextAttachment(attachment, directory);
+    const text = await readTextAttachment(attachment);
     if (!cancelled) textContent.value = text;
   } catch {
     if (!cancelled) textError.value = "无法读取文本附件，请重试";

@@ -4,7 +4,7 @@
     :topVisible="node.selected"
     topWidth="max-content"
     :downloadUrl="previewUrl"
-    :downloadName="outputFile?.url?.split(/[\\/]/).at(-1)"
+
     @fullscreen="previewVisible = true"
     :style="{ width: previewUrl && imageWidth ? `${imageWidth + 18}px` : undefined }">
     <template #topActions>
@@ -42,6 +42,8 @@
 
 <script setup lang="ts">
 import deletedAsset from "@/nodes/nodeCore/components/deletedAsset.vue";
+import { assetsApi } from "@/lib/assetsApi";
+import { assetValue } from "@/lib/canvasMedia";
 import { useProjectMedia } from "@/nodes/nodeCore/projectMedia";
 import { toolDefinitions } from "./toolDefinitions";
 import { computed, nextTick, ref } from "vue";
@@ -57,7 +59,7 @@ defineOptions({
     { id: "image", type: "source", dataType: "IMAGE", label: "图片输出" },
   ] satisfies NodeHandle[],
 });
-const { node, nodeProps, outputs, nodeEvent, files, updateNodeInternals } = useNode({
+const { node, nodeProps, outputs, nodeEvent, media, updateNodeInternals } = useNode({
   label: "图片",
 });
 const projectMedia = useProjectMedia();
@@ -67,10 +69,8 @@ const previewVisible = ref(false);
 const imageWidth = ref(0);
 
 const outputFile = computed(() => outputs.value.image?.dataType === "IMAGE" ? outputs.value.image.value : undefined);
-const previewUrl = files.useFileUrl(
-  outputFile,
-  (error) => showError(error, "图片读取失败")
-);
+const previewUrl = media.useAssetUrl(
+  outputFile);
 
 const assetStatus = previewUrl.assetStatus;
 
@@ -79,23 +79,20 @@ nodeEvent.on("save", () => {
 });
 nodeEvent.on("delete", () => {
   if (uploading.value) throw new Error("图片处理中，请稍后删除节点");
-  uploading.value = true;
-  return files.removeNodeFiles().finally(() => {
-    uploading.value = false;
-  });
 });
 
-if (!files.binding) nodeTools.register({
-    ...toolDefinitions.setImage,
-  async execute({ path, mimeType }, { signal }) {
+nodeTools.register({
+  ...toolDefinitions.setImage,
+  async execute({ assetId }, { signal }) {
     signal?.throwIfAborted();
     if (uploading.value) throw new Error("图片处理中，请稍后重试");
     uploading.value = true;
     try {
-      const content = await files.getWorkspaceFiles().read(path);
-      signal?.throwIfAborted();
-      if (!content.byteLength || content.byteLength > 100 * 1024 * 1024) throw new Error("图片不能为空且不能超过 50 MB");
-      outputs.value.image = { dataType: "IMAGE", value: { url: path, mimeType } };
+      const item = await assetsApi.get(assetId, signal);
+      if (item.projectId !== media.binding.projectId || item.mediaType !== "image" || item.deletedAt) {
+        throw new Error("请选择当前项目中的可用图片资产");
+      }
+      outputs.value.image = { dataType: "IMAGE", value: assetValue(item) };
       return outputs.value.image;
     } finally {
       uploading.value = false;
@@ -120,7 +117,7 @@ async function uploadImage(event: Event) {
   if (!file.size || file.size > 50 * 1024 * 1024) return void ElMessage.error("图片不能为空且不能超过 50 MB");
   uploading.value = true;
   try {
-    const value = files.binding ? await projectMedia.upload(files.binding.projectId, file) : { url: await files.uploadFile(file), mimeType: file.type };
+    const value = await projectMedia.upload(media.binding.projectId, file);
     // ACT: 复制节点可能仍引用旧图片，替换输出不删除共享文件。
     outputs.value.image = { dataType: "IMAGE", value };
   } catch (error) {

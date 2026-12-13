@@ -1,45 +1,4 @@
-// 文档工作台与 Agent 附件共用的文件格式注册表：只做纯数据映射与文本解码，不依赖 Vue / Node / Bun。
-// 与 DataSnapshot 无关，浏览器可直接引用；`.docx/.xlsx/.pptx/.pdf/.epub` 等文档格式由 Agent 侧转 Markdown 阅读。
-export const documentFormats: Record<string, string> = {
-  doc: "application/msword",
-  docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-  docm: "application/vnd.ms-word.document.macroenabled.12",
-  xls: "application/vnd.ms-excel",
-  xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-  xlsm: "application/vnd.ms-excel.sheet.macroenabled.12",
-  xlsb: "application/vnd.ms-excel.sheet.binary.macroenabled.12",
-  ppt: "application/vnd.ms-powerpoint",
-  pps: "application/vnd.ms-powerpoint",
-  pot: "application/vnd.ms-powerpoint",
-  pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-  pptm: "application/vnd.ms-powerpoint.presentation.macroenabled.12",
-  ppsx: "application/vnd.openxmlformats-officedocument.presentationml.slideshow",
-  ppsm: "application/vnd.ms-powerpoint.slideshow.macroenabled.12",
-  odt: "application/vnd.oasis.opendocument.text",
-  ods: "application/vnd.oasis.opendocument.spreadsheet",
-  odp: "application/vnd.oasis.opendocument.presentation",
-  rtf: "application/rtf",
-  epub: "application/epub+zip",
-  csv: "text/csv",
-  pdf: "application/pdf",
-};
-
-export const documentAccept = Object.keys(documentFormats).map(extension => `.${extension}`).join(",");
-
-export function getDocumentExtension(name: string, mimeType = ""): string | undefined {
-  const extension = name.split(/[\\/]/).pop()?.match(/\.([^.]+)$/)?.[1].toLowerCase() ?? "";
-  if (Object.hasOwn(documentFormats, extension)) return extension;
-  const normalized = mimeType.split(";")[0].trim().toLowerCase();
-  if (normalized === "text/rtf") return "rtf";
-  if (normalized === "application/csv") return "csv";
-  return Object.keys(documentFormats).find(extension => documentFormats[extension] === normalized);
-}
-
-export function getDocumentMimeType(name: string, mimeType = ""): string | undefined {
-  const extension = getDocumentExtension(name, mimeType);
-  return extension ? documentFormats[extension] : undefined;
-}
-
+// 助手附件支持直接解码的文本格式。
 export const textFormats: Record<string, string> = {
   txt: "text/plain", text: "text/plain", log: "text/x-log",
   html: "text/html", htm: "text/html", xhtml: "application/xhtml+xml",
@@ -78,23 +37,7 @@ export function getTextMimeType(name: string, mimeType = ""): string | undefined
   if (/^text\/[\w.+-]+$/.test(normalized) || /^application\/(?:[\w.-]+\+(?:json|xml)|(?:x-)?(?:json|jsonc|json5|ndjson|xml|yaml|toml|javascript|typescript|sql|graphql|sh|shellscript|python|php|subrip))$/.test(normalized)) return normalized;
 }
 
-export function getReadableFileMimeType(name: string, mimeType = ""): string | undefined {
-  return getDocumentMimeType(name) ?? getTextMimeType(name) ?? getDocumentMimeType("", mimeType) ?? getTextMimeType("", mimeType);
-}
-
-export function getReadableFileExtension(name: string, mimeType = ""): string | undefined {
-  const documentExtension = getDocumentExtension(name);
-  if (documentExtension) return documentExtension;
-  const textMimeType = getTextMimeType(name);
-  const extension = name.split(/[\\/]/).pop()?.match(/\.([^.]+)$/)?.[1].toLowerCase() ?? "";
-  if (textMimeType && Object.hasOwn(textFormats, extension)) return extension;
-  const inferredDocumentExtension = textMimeType ? undefined : getDocumentExtension("", mimeType);
-  if (inferredDocumentExtension) return inferredDocumentExtension;
-  const normalized = textMimeType ?? getTextMimeType("", mimeType);
-  return normalized ? Object.keys(textFormats).find(extension => textFormats[extension] === normalized) ?? "txt" : undefined;
-}
-
-export const readableFileAccept = `${documentAccept},${Object.keys(textFormats).map(extension => `.${extension}`).join(",")},text/*,application/json,application/xml,application/yaml`;
+export const textFileAccept = `${Object.keys(textFormats).map(extension => `.${extension}`).join(",")},text/*,application/json,application/xml,application/yaml`;
 
 export function decodeTextFile(bytes: Uint8Array): string {
   const encoding = bytes[0] === 0xff && bytes[1] === 0xfe ? "utf-16le"

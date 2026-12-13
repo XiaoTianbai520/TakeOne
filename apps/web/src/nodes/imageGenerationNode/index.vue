@@ -5,7 +5,7 @@
     :topVisible="node.selected"
     topWidth="max-content"
     :downloadUrl="previewUrl"
-    :downloadName="outputFile?.url?.split(/[\\/]/).at(-1)"
+
     @fullscreen="previewVisible = true"
     :bottomWidth="660"
     :style="{ width: previewUrl && imageWidth ? `${imageWidth + 18}px` : undefined }">
@@ -28,7 +28,7 @@
           v-model="refList"
           @preview="setReferencePreview"
           @remove="removeReference" />
-        <el-button v-if="files.binding" class="nodrag nopan" size="small" text :disabled="generating || deleting" @click="picker = true">从资产库选择</el-button>
+        <el-button class="nodrag nopan" size="small" text :disabled="generating || deleting" @click="picker = true">从资产库选择</el-button>
         <promptInput v-model="data.promptModel" v-model:text="data.prompt" :references="referenceMentions" expandable />
         <div class="promptFooter">
           <el-select
@@ -58,7 +58,7 @@
             :ratios="ratioOptions"
             :disabled="generating || deleting || !selectedModel" />
           <div class="generationActions">
-            <mediaPrice v-if="!files.binding && priceInput" :input="{ ...priceInput, mediaType: 'image' }" :supported="selectedModel?.supportsPrice === true" />
+            <mediaPrice v-if="priceInput" :input="{ ...priceInput, projectId: media.binding.projectId, mediaType: 'image' }" :supported="selectedModel?.supportsPrice === true" />
             <el-button
               class="sendButton"
               :icon="generating ? IconPlayerStop : IconArrowUp"
@@ -71,7 +71,7 @@
       </el-card>
     </template>
   </nodeSkeleton>
-  <assetPicker v-if="picker && files.binding" :projectId="files.binding.projectId" :types="pickerTypes" @select="addAsset" @close="picker = false" />
+  <assetPicker v-if="picker" :projectId="media.binding.projectId" :types="pickerTypes" @select="addAsset" @close="picker = false" />
   <el-image-viewer
     v-if="previewVisible && previewUrl"
     :urlList="[previewUrl]"
@@ -110,7 +110,7 @@ defineOptions({
   ] satisfies NodeHandle[],
 });
 const vLoading = ElLoading.directive;
-const { id, node, nodeProps, nodeEvent, outputs, files, ai, updateNodeInternals } = useNode({
+const { id, node, nodeProps, nodeEvent, outputs, media, ai, updateNodeInternals } = useNode({
   label: "图片生成",
 });
 type PromptModel = NonNullable<InstanceType<typeof promptInput>["$props"]["modelValue"]>;
@@ -166,7 +166,7 @@ const generationPrompt = computed(() =>
     .filter(Boolean)
     .join("\n\n")
 );
-const generationInput = computed<Omit<NodeImageRequest, "directory"> | undefined>(() => {
+const generationInput = computed<NodeImageRequest | undefined>(() => {
   const choice = selectedModel.value;
   if (!choice) return;
   const references = refList.value;
@@ -176,17 +176,15 @@ const generationInput = computed<Omit<NodeImageRequest, "directory"> | undefined
     prompt: generationPrompt.value,
     size: data.value.size,
     ratio: data.value.ratio,
-    outputDirectory: files.binding ? "" : `assets/${id}`,
+
     images: references.flatMap(item => item.dataType === "IMAGE" && item.value ? [generationReference(item.value)] : []),
   };
   return input;
 });
 const priceInput = generationInput;
 const outputFile = computed(() => outputs.value.image?.dataType === "IMAGE" ? outputs.value.image.value : undefined);
-const previewUrl = files.useFileUrl(
-  outputFile,
-  (error) => showNodeError(error, "图片读取失败")
-);
+const previewUrl = media.useAssetUrl(
+  outputFile);
 
 const assetStatus = previewUrl.assetStatus;
 
@@ -221,22 +219,11 @@ async function replaceOutput(event: Event) {
   if (!file.size || file.size > 50 * 1024 * 1024) return void showNodeError("图片不能为空且不能超过 50 MB", "图片替换失败");
   uploading.value = true;
   try {
-    if (files.binding) {
-      const value = await projectMedia.upload(files.binding.projectId, file);
-      if (!disposed) {
-        record(value);
-        outputs.value.image = { dataType: "IMAGE", value };
-      }
-      return;
+    const value = await projectMedia.upload(media.binding.projectId, file);
+    if (!disposed) {
+      record(value);
+      outputs.value.image = { dataType: "IMAGE", value };
     }
-    const workspace = files.getWorkspaceFiles();
-    const url = await files.uploadFile(file);
-    if (disposed) {
-      await workspace.remove(url);
-      return;
-    }
-    // ACT: 保留历史输出文件，避免破坏撤销记录和复制节点的引用。
-    outputs.value.image = { dataType: "IMAGE", value: { url, mimeType: file.type } };
   } catch (error) {
     showNodeError(error, "图片替换失败");
   } finally {
@@ -271,24 +258,15 @@ async function startGeneration() {
   const references = refList.value;
   if (references.some(item => item.value === undefined)) throw new Error("引用节点暂无内容，请先补充引用内容");
   if (!input) throw new Error("请先选择图片模型");
-  const binding = files.binding;
+  const binding = media.binding;
   const controller = new AbortController();
   generationController = controller;
   // ACT: 工具立即返回，任务由节点持有，停止或卸载时取消。
   generation = generationState.run(async () => {
-    if (binding) {
-      const results = await projectMedia.generate(binding, id, "image", input, controller.signal);
-      controller.signal.throwIfAborted();
-      for (const item of [...results].reverse()) record(assetValue(item));
-      outputs.value.image = { dataType: "IMAGE", value: assetValue(results[0]!) };
-      return;
-    }
-    const { directory } = await files.getWorkspaceFiles().list();
+    const results = await projectMedia.generate(binding, id, "image", input, controller.signal);
     controller.signal.throwIfAborted();
-    const [result] = await ai.generateImage({ ...input, directory }, controller.signal);
-    controller.signal.throwIfAborted();
-    if (!result) throw new Error("供应商未返回图片");
-    outputs.value.image = { dataType: "IMAGE", value: { url: result.path, mimeType: result.mimeType } };
+    for (const item of [...results].reverse()) record(assetValue(item));
+    outputs.value.image = { dataType: "IMAGE", value: assetValue(results[0]!) };
   }).catch(error => showNodeError(error, "图片生成失败")).finally(() => { generationController = undefined; });
   return { status: "generating" };
 }
@@ -302,7 +280,7 @@ nodeEvent.on("delete", async () => {
   generationController?.abort();
   try {
     await generation;
-    await files.removeNodeFiles();
+
   } finally {
     deleting.value = false;
   }

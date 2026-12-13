@@ -54,7 +54,7 @@
             :indeterminate="busy && !download.total"
             :status="download.phase === 'error' ? 'exception' : download.phase === 'completed' ? 'success' : undefined" />
         </div>
-        <el-alert v-if="operationError || download.error" :title="operationError || download.error" type="error" :closable="false" showIcon />
+        <el-alert v-if="operationError || download.phase === 'error'" :title="operationError || '下载或安装失败，请重试'"" type="error" :closable="false" showIcon />
       </template>
     </el-card>
 
@@ -65,15 +65,14 @@
           <p class="description">运行环境：{{ status.platform }} / {{ status.arch }}</p>
           <p class="description">下载版本：{{ status.version }} · {{ status.target }}</p>
           <p class="description">保存在当前 TakeOne 服务的数据目录，下载后自动复用。</p>
-          <code class="toolPath">{{ status.directory }}</code>
+
           <div v-for="name in toolNames" :key="name" class="toolInfo">
             <strong>{{ name }}</strong>
             <el-tag :type="status.tools[name].version ? 'success' : 'info'"  effect="plain">
               {{ status.tools[name].version ? (status.tools[name].origin === 'download' ? '下载版' : '系统安装版') : '不可用' }}
             </el-tag>
             <p v-if="status.tools[name].version" class="description">{{ status.tools[name].version }}</p>
-            <code v-if="status.tools[name].path" class="toolPath">{{ status.tools[name].path }}</code>
-            <p v-if="status.tools[name].error" class="description">{{ status.tools[name].error }}</p>
+
           </div>
         </template>
       </el-collapse-item>
@@ -91,10 +90,10 @@ import { workspaceHeaders } from "@/lib/http";
 
 type FfmpegConfig = { mode: "auto" | "download" | "system"; source: string };
 type DownloadState = { phase: "idle" | "downloading" | "verifying" | "installing" | "completed" | "error" | "cancelled"; file?: string; received: number; total?: number; error?: string };
-type ToolStatus = { path: string | null; version: string | null; error: string | null; origin: "download" | "system" | null };
+type ToolStatus = { version: string | null; origin: "download" | "system" | null };
 type FfmpegStatus = {
   ready: boolean;
-  platform: string; arch: string; target: string; supported: boolean; directory: string; version: string;
+  platform: string; arch: string; target: string; supported: boolean; version: string;
   sources: { id: FfmpegConfig["source"]; label: string; description: string; available: boolean; homepage: string }[];
   config: FfmpegConfig; tools: { ffmpeg: ToolStatus; ffprobe: ToolStatus }; download: DownloadState;
 };
@@ -355,14 +354,6 @@ onBeforeUnmount(stopReading);
       strong { margin-right: 12px; }
     }
 
-    .toolPath {
-      display: block;
-      margin-top: 8px;
-      color: var(--el-text-color-regular);
-      font-size: 12px;
-      overflow-wrap: anywhere;
-      user-select: text;
-    }
   }
 
   .el-alert { margin: 12px 0; }

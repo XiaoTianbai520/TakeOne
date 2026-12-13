@@ -7,14 +7,13 @@
 
 <script setup lang="ts">
 import { onBeforeUnmount, ref, watch } from "vue";
-import { loadMarkdownImage, markdownDom, resolveMarkdownPath, type MarkdownProps } from "./markdownContent";
+import { setMarkdownImage, markdownDom, type MarkdownProps } from "./markdownContent";
 
 const props = withDefaults(defineProps<MarkdownProps>(), { active: true });
 const content = ref<HTMLElement>();
 const error = ref("");
 let frame: number | undefined;
 let fallbackTimer: ReturnType<typeof setTimeout> | undefined;
-let releases: (() => void)[] = [];
 let displayed: HTMLElement | undefined;
 function cancelScheduledPreview() {
   if (frame !== undefined) cancelAnimationFrame(frame);
@@ -24,12 +23,10 @@ function cancelScheduledPreview() {
 }
 function clearPreview() {
   cancelScheduledPreview();
-  releases.forEach(release => release());
-  releases = [];
   displayed?.replaceChildren();
   displayed = undefined;
 }
-watch([content, () => props.modelValue, () => props.path, () => props.files, () => props.active], () => {
+watch([content, () => props.modelValue, () => props.active], () => {
   cancelScheduledPreview();
   const element = content.value;
   error.value = "";
@@ -37,18 +34,14 @@ watch([content, () => props.modelValue, () => props.path, () => props.files, () 
   const flushPreview = () => {
     cancelScheduledPreview();
     if (!props.active || content.value !== element) { clearPreview(); return; }
-    const nextReleases: (() => void)[] = [];
     try {
       const dom = markdownDom(props.modelValue);
       for (const checkbox of dom.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')) checkbox.disabled = true;
-      for (const image of dom.querySelectorAll<HTMLImageElement>("img")) nextReleases.push(loadMarkdownImage(image, image.getAttribute("src") || "", props.path || "", props.files));
-      // 新批次先持有图片，再释放旧预览，避免同一路径的共享缓存归零后重取。
+      for (const image of dom.querySelectorAll<HTMLImageElement>("img")) setMarkdownImage(image, image.getAttribute("src") || "");
       clearPreview();
       element.replaceChildren(...dom.childNodes);
-      releases = nextReleases;
       displayed = element;
     } catch (cause) {
-      nextReleases.forEach(release => release());
       clearPreview();
       error.value = cause instanceof Error ? cause.message : "Markdown 预览失败";
     }
@@ -59,17 +52,13 @@ watch([content, () => props.modelValue, () => props.path, () => props.files, () 
 }, { immediate: true, flush: "post" });
 onBeforeUnmount(clearPreview);
 
-async function openLink(event: MouseEvent) {
+function openLink(event: MouseEvent) {
   const link = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>("a[href]") : null;
   if (!link) return;
   const source = link.getAttribute("href") || "";
   if (/^(https?:|mailto:|#)/i.test(source)) return;
   event.preventDefault();
-  try {
-    const path = resolveMarkdownPath(source, props.path);
-    if (path && props.openFile) await props.openFile(path);
-    else error.value = "请从文件树打开工作区内的链接";
-  } catch (cause) { error.value = cause instanceof Error ? cause.message : "无法打开链接"; }
+  error.value = "链接不可用";
 }
 </script>
 

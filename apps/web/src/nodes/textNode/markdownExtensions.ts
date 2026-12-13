@@ -10,9 +10,7 @@ import { Superscript } from "@tiptap/extension-superscript";
 import { Subscript } from "@tiptap/extension-subscript";
 import { TextAlign } from "@tiptap/extension-text-align";
 import { FindAndReplace } from "@tiptap/extension-find-and-replace";
-import { loadMarkdownImage, markdownDom, resolveMarkdownPath, type MarkdownFiles } from "./markdownContent";
-
-export const resolveDocumentPath = resolveMarkdownPath;
+import { setMarkdownImage, markdownDom } from "./markdownContent";
 
 // 兼容已保存的富文本 HTML 和普通 Markdown，始终保留原始图片 src。
 export function parseMarkdownContent(text: string): string {
@@ -59,26 +57,23 @@ export function parseMarkdownContent(text: string): string {
   return dom.innerHTML;
 }
 
-export default function markdownExtensions(context: { files?: MarkdownFiles; resource: { path: string } }) {
-  const workspaceImage = Image.configure({ inline: true }).extend({
+export default function markdownExtensions() {
+  const previewImage = Image.configure({ inline: true }).extend({
     addNodeView() {
       return ({ node }) => {
         const element = document.createElement("img");
-        let release = () => {};
         let source: string | undefined;
         const render = (current: typeof node) => {
           element.alt = current.attrs.alt || "";
           element.title = current.attrs.title || "";
           if (source === current.attrs.src) return;
           source = current.attrs.src;
-          release();
-          release = loadMarkdownImage(element, source || "", context.resource.path, context.files);
+          setMarkdownImage(element, source || "");
         };
         render(node);
         return {
           dom: element,
           update(current) { if (current.type !== node.type) return false; render(current); return true; },
-          destroy() { release(); },
         };
       };
     },
@@ -86,7 +81,7 @@ export default function markdownExtensions(context: { files?: MarkdownFiles; res
   return [
     StarterKit.configure({ link: { openOnClick: false } }),
     Markdown.configure({ markedOptions: { gfm: true } }),
-    TaskList, TaskItem.configure({ nested: true }), TableKit, workspaceImage,
+    TaskList, TaskItem.configure({ nested: true }), TableKit, previewImage,
     Highlight, Superscript, Subscript, TextAlign.configure({ types: ["heading", "paragraph"] }), FindAndReplace,
   ];
 }

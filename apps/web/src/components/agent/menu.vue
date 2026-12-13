@@ -15,7 +15,7 @@
       @blur="saveName" />
     <span v-else class="conversationName">
       <span class="conversationTitle" :class="{ readOnly: parentFile }" :title="name" :tabindex="sessionFile && !parentFile ? 0 : -1" @dblclick="editName" @keydown.enter.prevent="editName">{{ name }}</span>
-      <small v-if="!parentFile">TakeOne Agent · 当前工作区</small>
+      <small v-if="!parentFile">TakeOne 助手 · 当前项目</small>
     </span>
     <div class="menuActions">
       <el-popover v-if="subAgents?.length" v-model:visible="subAgentsVisible" trigger="click" placement="bottom-end" :width="340" :showArrow="false" :popperStyle="{ maxWidth: 'calc(100vw - 24px)' }">
@@ -71,9 +71,6 @@
             <el-button class="historyAction" text circle :aria-label="`重命名对话 ${item.name}`" title="重命名对话" @click.stop="renameHistory(item)">
               <icon-pencil :size="14" />
             </el-button>
-            <el-button v-if="history.length > 1" class="historyAction" text circle :aria-label="`移除历史对话 ${item.name}`" title="移除历史对话" @click.stop="emit('remove', item.file)">
-              <icon-trash :size="14" />
-            </el-button>
           </div>
         </div>
       </el-popover>
@@ -90,7 +87,7 @@ import type { AgentHistory, AgentSubAgent } from "./types";
 import logoUrl from "@toonflow/assets/logo.svg";
 import {
   IconMessagePlus, IconHistory,
-  IconX, IconPencil, IconTrash,
+  IconX, IconPencil,
   IconMessageCircle, IconCheck,
   IconArrowLeft, IconUsersGroup,
 } from "@tabler/icons-vue";
@@ -103,7 +100,7 @@ const props = defineProps<{
   subAgents?: AgentSubAgent[];
   parentFile?: string;
 }>();
-const emit = defineEmits<{ newChat: []; history: []; select: [file: string]; rename: [file: string, name: string]; remove: [file: string]; close: []; openSubAgent: [file: string]; back: [] }>();
+const emit = defineEmits<{ newChat: []; history: []; select: [file: string]; rename: [file: string, name: string]; close: []; openSubAgent: [file: string]; back: [] }>();
 const historyVisible = ref(false);
 const subAgentsVisible = ref(false);
 const editingName = ref(false);

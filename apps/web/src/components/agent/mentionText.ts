@@ -1,16 +1,25 @@
 import type { AgentMention } from "./types";
 
 export function mentionName(mention: AgentMention) {
-  return `${mention.source.kind === "asset" ? "全局素材" : mention.source.canvasName} / ${mention.label}`;
+  return `${mention.source.kind === "asset" ? (mention.source.scope === "personal" ? "个人资产" : "项目资产") : mention.source.canvasName} / ${mention.label}`;
 }
 
 export function mentionThumbnailProps(mention: AgentMention) {
-  const value = mention.value as { url?: unknown; mimeType?: unknown } | null;
+  const value = mention.value as { assetId?: unknown; mimeType?: unknown } | null;
   return {
-    thumbnail: ["IMAGE", "MASK", "VIDEO"].includes(mention.dataType) && typeof value?.url === "string" && typeof value.mimeType === "string"
-      ? { url: value.url, mimeType: value.mimeType } : undefined,
-    globalAsset: mention.source.kind === "asset" && value?.url === mention.source.path,
+    thumbnail: ["IMAGE", "MASK", "VIDEO"].includes(mention.dataType) && typeof value?.assetId === "string" && typeof value.mimeType === "string"
+      ? { assetId: value.assetId, mimeType: value.mimeType } : undefined,
   };
+}
+
+export function logicalMention(mention: AgentMention): AgentMention {
+  const { id, label, dataType, value, source } = mention;
+  const media = value && typeof value === "object" ? value as { assetId?: string; mimeType?: string } : undefined;
+  if ((source.kind === "asset" && !source.assetId) || (media && !media.assetId)) {
+    throw new Error("请重新选择旧对话中的引用");
+  }
+  return { id, label, dataType, source: source.kind === "asset" ? { kind: "asset", assetId: source.assetId, scope: source.scope } : source,
+    value: media ? { assetId: media.assetId, mimeType: media.mimeType } : value };
 }
 
 export function mentionParts(content: string, mentions: AgentMention[] = []) {

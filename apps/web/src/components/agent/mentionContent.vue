@@ -1,9 +1,9 @@
 <template>
-  <span class="mentionContent"><template v-for="(part, index) in parts" :key="index"><el-tooltip v-if="part.mention" :content="sourceLabel(part.mention)" :showArrow="false"><button class="mentionTag" type="button" :aria-label="`预览 ${mentionName(part.mention)}`" @click="preview(part.mention.id)"><mentionThumbnail v-if="mentionThumbnailProps(part.mention).thumbnail" class="inlineMentionThumbnail" v-bind="mentionThumbnailProps(part.mention)" :directory="directory"><icon-at :size="13" /></mentionThumbnail><icon-at v-else :size="13" /><span class="mentionLabel">{{ mentionName(part.mention) }}</span></button></el-tooltip><template v-else>{{ part.text }}</template></template></span>
+  <span class="mentionContent"><template v-for="(part, index) in parts" :key="index"><el-tooltip v-if="part.mention" :content="sourceLabel(part.mention)" :showArrow="false"><button class="mentionTag" type="button" :aria-label="`预览 ${mentionName(part.mention)}`" @click="preview(part.mention.id)"><mentionThumbnail v-if="mentionThumbnailProps(part.mention).thumbnail" class="inlineMentionThumbnail" v-bind="mentionThumbnailProps(part.mention)"><icon-at :size="13" /></mentionThumbnail><icon-at v-else :size="13" /><span class="mentionLabel">{{ mentionName(part.mention) }}</span></button></el-tooltip><template v-else>{{ part.text }}</template></template></span>
   <el-dialog v-model="previewVisible" :title="selected?.label || '提及内容'" width="min(720px, 90vw)" alignCenter appendToBody destroyOnClose>
     <div v-if="selected" class="mentionPreview">
       <p class="mentionSource">{{ sourceLabel(selected) }}</p>
-      <p v-if="loading || error" :role="error ? 'alert' : 'status'">{{ loading ? '正在读取…' : error }}</p>
+      <p v-if="loading || error || unavailable" :role="error || unavailable ? 'alert' : 'status'">{{ loading ? '正在读取…' : error || unavailable }}</p>
       <img v-else-if="previewUrl && ['IMAGE', 'MASK'].includes(selected.dataType)" :src="previewUrl" :alt="selected.label" @error="error = '无法预览该图片'" />
       <video v-else-if="previewUrl && selected.dataType === 'VIDEO'" :src="previewUrl" controls playsinline preload="metadata" @error="error = '无法预览该视频'" />
       <audio v-else-if="previewUrl && selected.dataType === 'AUDIO'" :src="previewUrl" controls preload="metadata" @error="error = '无法预览该音频'" />
@@ -19,29 +19,32 @@
 
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
-import axios from "axios";
+import { assetsApi } from "@/lib/assetsApi";
+import { useAssetStatus } from "@/lib/canvasMedia";
 import { IconAt, IconFile } from "@tabler/icons-vue";
 import type { AgentMention } from "./types";
-import useWorkspaceFiles from "@/lib/workspaceFiles";
 import { mentionName, mentionParts, mentionThumbnailProps } from "./mentionText";
 import mentionThumbnail from "./mentionThumbnail.vue";
 
-const props = defineProps<{ content?: string; mentions?: AgentMention[]; directory?: string; removable?: boolean }>();
+const props = defineProps<{ content?: string; mentions?: AgentMention[]; removable?: boolean }>();
 const emit = defineEmits<{ remove: [id: string] }>();
 const parts = computed(() => mentionParts(props.content ?? "", props.mentions));
 const previewVisible = ref(false);
 const selectedId = ref("");
 const selected = computed(() => props.mentions?.find(mention => mention.id === selectedId.value));
-const previewUrl = ref("");
-const loading = ref(false);
+const assetId = computed(() => previewVisible.value ? (selected.value?.value as { assetId?: string } | null)?.assetId : undefined);
+const status = useAssetStatus(assetId);
+const loading = computed(() => !!assetId.value && status.value === "checking");
+const previewUrl = computed(() => assetId.value && status.value === "available" ? assetsApi.contentUrl(assetId.value) : "");
 const error = ref("");
+const unavailable = computed(() => selected.value && ["IMAGE", "MASK", "VIDEO", "AUDIO"].includes(selected.value.dataType) && (!assetId.value || ["deleted", "unavailable"].includes(status.value)) ? "引用资产已移入回收站或无法访问" : "");
 const textValue = computed(() => {
   const value = selected.value?.value;
   return typeof value === "string" ? value : JSON.stringify(value, null, 2) ?? "";
 });
 
 function sourceLabel(mention: AgentMention) {
-  return mention.source.kind === "asset" ? `全局素材 / ${mention.source.path}`
+  return mention.source.kind === "asset" ? mentionName(mention)
     : `${mention.source.canvasName} / ${mention.source.nodeName} / ${mention.source.outputName}（${mention.source.nodeId}）`;
 }
 
@@ -55,35 +58,7 @@ function removeSelected() {
   previewVisible.value = false;
 }
 
-watch([previewVisible, selected, () => props.directory], async ([visible, mention, directory], _old, onCleanup) => {
-  previewUrl.value = "";
-  error.value = "";
-  loading.value = false;
-  if (!visible || !mention || !["IMAGE", "MASK", "VIDEO", "AUDIO"].includes(mention.dataType)) return;
-  const value = mention.value as { url?: string; mimeType?: string } | null;
-  let release = () => {};
-  const controller = new AbortController();
-  onCleanup(() => { controller.abort(); release(); });
-  loading.value = true;
-  try {
-    if (mention.source.kind === "asset" && mentionThumbnailProps(mention).globalAsset) {
-      const { data } = await axios.get<Blob>("/api/assets/read", { params: { path: mention.source.path }, responseType: "blob", signal: controller.signal });
-      controller.signal.throwIfAborted();
-      previewUrl.value = URL.createObjectURL(data);
-      const url = previewUrl.value;
-      release = () => URL.revokeObjectURL(url);
-    } else if (directory && value?.url) {
-      const preview = useWorkspaceFiles(directory).acquireUrl(value.url, value.mimeType);
-      release = preview.release;
-      const url = await preview.url;
-      if (!controller.signal.aborted) previewUrl.value = url;
-    } else throw new Error("引用文件不存在");
-  } catch (cause) {
-    if (!controller.signal.aborted) error.value = axios.isAxiosError(cause) ? cause.response?.data?.message || "无法读取引用文件，文件可能已被删除" : cause instanceof Error ? cause.message : "无法读取引用";
-  } finally {
-    if (!controller.signal.aborted) loading.value = false;
-  }
-});
+watch([previewVisible, selected], () => { error.value = ""; });
 
 defineExpose({ preview });
 </script>

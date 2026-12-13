@@ -4,7 +4,7 @@
     :topVisible="node.selected"
     topWidth="max-content"
     :downloadUrl="previewUrl"
-    :downloadName="outputFile?.url?.split(/[\\/]/).at(-1)"
+
     :fullscreenVisible="false"
     style="width: 360px">
     <template #topActions>
@@ -42,6 +42,8 @@
 
 <script setup lang="ts">
 import deletedAsset from "@/nodes/nodeCore/components/deletedAsset.vue";
+import { assetsApi } from "@/lib/assetsApi";
+import { assetValue } from "@/lib/canvasMedia";
 import { useProjectMedia } from "@/nodes/nodeCore/projectMedia";
 import { toolDefinitions } from "./toolDefinitions";
 import { computed, ref } from "vue";
@@ -55,7 +57,7 @@ defineOptions({
   icon: IconMusic,
   handles: [{ id: "audio", type: "source", dataType: "AUDIO", label: "音频输出" }] satisfies NodeHandle[],
 });
-const { node, nodeProps, outputs, nodeEvent, files, updateNodeInternals } = useNode({
+const { node, nodeProps, outputs, nodeEvent, media, updateNodeInternals } = useNode({
   label: "音频",
 });
 const projectMedia = useProjectMedia();
@@ -64,37 +66,30 @@ const uploading = ref(false);
 const player = ref<InstanceType<typeof audioPlayer>>();
 
 const outputFile = computed(() => outputs.value.audio?.dataType === "AUDIO" ? outputs.value.audio.value : undefined);
-const previewUrl = files.useFileUrl(
-  outputFile,
-  (error) => showError(error, "音频读取失败")
-);
+const previewUrl = media.useAssetUrl(
+  outputFile);
 
 const assetStatus = previewUrl.assetStatus;
 
 nodeEvent.on("save", () => {
   if (uploading.value) throw new Error("音频处理中，请完成后再切换或刷新节点");
 });
-nodeEvent.on("delete", async () => {
-  if (uploading.value) throw new Error("音频上传中，请稍后删除节点");
-  uploading.value = true;
-  try {
-    await files.removeNodeFiles();
-  } finally {
-    uploading.value = false;
-  }
+nodeEvent.on("delete", () => {
+  if (uploading.value) throw new Error("音频处理中，请稍后删除节点");
 });
 
-if (!files.binding) nodeTools.register({
-    ...toolDefinitions.setAudio,
-  async execute({ path, mimeType }, { signal }) {
+nodeTools.register({
+  ...toolDefinitions.setAudio,
+  async execute({ assetId }, { signal }) {
     signal?.throwIfAborted();
     if (uploading.value) throw new Error("音频处理中，请稍后重试");
     uploading.value = true;
     try {
-      const content = await files.getWorkspaceFiles().read(path);
-      signal?.throwIfAborted();
-      if (!content.byteLength || content.byteLength > 100 * 1024 * 1024) throw new Error("音频不能为空且不能超过 500 MB");
-      outputs.value.audio = { dataType: "AUDIO", value: { url: path, mimeType } };
+      const item = await assetsApi.get(assetId, signal);
+      if (item.projectId !== media.binding.projectId || item.mediaType !== "audio" || item.deletedAt) {
+        throw new Error("请选择当前项目中的可用音频资产");
+      }
+      outputs.value.audio = { dataType: "AUDIO", value: assetValue(item) };
       return outputs.value.audio;
     } finally {
       uploading.value = false;
@@ -111,7 +106,7 @@ async function uploadAudio(event: Event) {
   if (!file.size || file.size > 500 * 1024 * 1024) return void ElMessage.error("音频不能为空且不能超过 500 MB");
   uploading.value = true;
   try {
-    const value = files.binding ? await projectMedia.upload(files.binding.projectId, file) : { url: await files.uploadFile(file), mimeType: file.type };
+    const value = await projectMedia.upload(media.binding.projectId, file);
     // ACT: 复制节点可能仍引用旧音频，替换输出不删除共享文件。
     outputs.value.audio = { dataType: "AUDIO", value };
   } catch (error) {

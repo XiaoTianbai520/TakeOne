@@ -13,7 +13,7 @@
           <div v-if="draggingAttachments" class="attachmentDropOverlay" role="status" aria-live="polite">
             <icon-paperclip :size="20" aria-hidden="true" />
             <strong>松开添加附件</strong>
-            <span>图片、视频、文档或代码文件</span>
+            <span>图片、视频或文本文件</span>
           </div>
           <input ref="attachmentInput" type="file" :accept="attachmentAccept" multiple hidden :disabled="creating || opening" @change="selectAttachments" />
           <attachmentList v-if="promptAttachments.length" class="promptAttachments" :attachments="promptAttachments" removable restorable :disabled="creating || opening" @remove="promptAttachments.splice($event, 1)" @restore="restoreAttachment" />
@@ -51,7 +51,7 @@
           </div>
         </div>
         <div v-if="filteredProjects.length" class="projectItems" :class="{ listView: viewMode === 'list' }">
-          <el-card v-for="(project, index) in filteredProjects" :key="project.directory" class="projectCard" shadow="never" :bodyStyle="{ padding: '0' }">
+          <el-card v-for="(project, index) in filteredProjects" :key="project.id" class="projectCard" shadow="never" :bodyStyle="{ padding: '0' }">
             <button class="projectEntry" type="button" :disabled="creating || opening" :aria-label="`打开项目 ${project.name}`" @click="openProject(project)">
               <span class="projectCover" :class="`tone-${index % 4 + 1}`" aria-hidden="true">
                 <span class="coverGrid" />
@@ -94,13 +94,12 @@
 </template>
 
 <script setup lang="ts">
-import { v4 } from "uuid";
 import axios from "axios";
 import { storeToRefs } from "pinia";
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import { ElMessage, ElMessageBox, type InputInstance } from "element-plus";
-import { getReadableFileMimeType, readableFileAccept } from "@/extensions/documentFormats";
+import { getTextMimeType, textFileAccept } from "@/extensions/documentFormats";
 import {
   IconLayoutGrid,
   IconList, IconSortDescending,
@@ -115,7 +114,6 @@ import pointerGlow from "@/components/pointerGlow.vue";
 import { createPastedTextFile, readTextAttachment } from "@/components/agent/textAttachments";
 import type { AgentAttachment } from "@/components/agent/types";
 import { useWorkspaceStore, type Project, type ProjectRole, type ProjectScope } from "@/stores/workspace";
-import useWorkspaceFiles from "@/lib/workspaceFiles";
 import { currentUser } from "@/stores/auth";
 import projectMembers from "./projectMembers.vue";
 
@@ -126,7 +124,7 @@ const prompt = ref("");
 const promptInput = ref<InputInstance>();
 const promptAttachments = ref<AgentAttachment[]>([]);
 const attachmentInput = ref<HTMLInputElement>();
-const attachmentAccept = `image/*,video/*,${readableFileAccept}`;
+const attachmentAccept = `image/*,video/*,${textFileAccept}`;
 const draggingAttachments = ref(false);
 let attachmentDragDepth = 0;
 const workspaceStore = useWorkspaceStore();
@@ -313,17 +311,18 @@ function dropAttachments(event: DragEvent) {
 function addAttachments(files: File[]) {
   if (creating.value || opening.value) return;
   for (const file of files) {
-    const readableMimeType = getReadableFileMimeType(file.name, file.type);
+    const readableMimeType = getTextMimeType(file.name, file.type);
     const mimeType = readableMimeType ?? file.type.split(";")[0]!.trim().toLowerCase();
     if (!readableMimeType && !/^(image|video)\//.test(mimeType)) {
-      ElMessage.warning("只支持图片、视频和受支持的文本或文档文件");
+      ElMessage.warning("只支持图片、视频和受支持的文本文件");
       continue;
     }
-    if (!file.size || file.size > 100 * 1024 * 1024) {
-      ElMessage.warning("附件不能为空且不能超过 100 MB");
+    const limit = mimeType.startsWith("image/") ? 50 : 100;
+    if (!file.size || file.size > limit * 1024 * 1024) {
+      ElMessage.warning(`附件不能为空且不能超过 ${limit} MB`);
       continue;
     }
-    if (mimeType === "text/plain" && file.size > 400000) {
+    if (readableMimeType && file.size > 400000) {
       ElMessage.warning("文本附件不能超过 400000 字节");
       continue;
     }
@@ -331,13 +330,13 @@ function addAttachments(files: File[]) {
       ElMessage.warning("每条消息最多添加 20 个附件");
       break;
     }
-    promptAttachments.value.push({ name: file.name, path: "", mimeType, file });
+    promptAttachments.value.push({ name: file.name, mimeType, file });
   }
 }
 
 async function restoreAttachment(index: number) {
   const attachment = promptAttachments.value[index];
-  if (attachment?.mimeType !== "text/plain" || creating.value || opening.value) return;
+  if (!attachment?.file || !getTextMimeType(attachment.name, attachment.mimeType) || creating.value || opening.value) return;
   try {
     const text = await readTextAttachment(attachment);
     const currentIndex = promptAttachments.value.indexOf(attachment);
@@ -371,7 +370,7 @@ async function renameProject(project: Project) {
     inputValidator: value => !!value?.trim() || "项目名称不能为空",
   }).catch(() => null);
   if (!result) return;
-  try { await workspaceStore.renameProject(project.directory, result.value); }
+  try { await workspaceStore.renameProject(project.id, result.value); }
   catch (err) {
     ElMessage.error(axios.isAxiosError<{ message?: string }>(err)
       ? err.response?.data?.message || "重命名失败，请重试" : "重命名失败，请重试");
@@ -384,7 +383,7 @@ async function removeProject(project: Project) {
   }).then(() => true).catch(() => false);
   if (!confirmed) return;
   try {
-    await workspaceStore.removeProject(project.directory);
+    await workspaceStore.removeProject(project.id);
     await workspaceStore.loadProjects();
   } catch (err) {
     ElMessage.error(axios.isAxiosError<{ message?: string }>(err)
@@ -394,7 +393,6 @@ async function removeProject(project: Project) {
 
 async function createProject(fromPrompt = true) {
   if (creating.value || opening.value) return;
-  // 项目目录由服务端在 data/workspaces 下创建，用户只提供项目名称。
   const input = await ElMessageBox.prompt("请输入项目名称。", "新建项目", {
     inputValue: prompt.value.trim().split("\n")[0]?.slice(0, 24) ?? "",
     confirmButtonText: "创建", cancelButtonText: "取消",
@@ -406,46 +404,18 @@ async function createProject(fromPrompt = true) {
   if (!input) return;
   creating.value = true;
   const message = { prompt: prompt.value, attachments: promptAttachments.value.map(item => ({ ...item })), model: selectedModel.value, reasoningEffort: reasoningEffort.value };
-  let files: ReturnType<typeof useWorkspaceFiles> | undefined;
-  const createdPaths: string[] = [];
-  let projectReady = false;
   try {
     const created = await workspaceStore.createProject(input.value.trim());
     if (!created.id) throw new Error("项目 ID 尚未同步，请刷新后重试");
-    const { directory } = created;
-    if (fromPrompt && message.attachments.some(item => item.file)) {
-      files = useWorkspaceFiles(directory);
-      for (const path of ["assets", "assets/chat"]) {
-        await files.mkdir(path);
-        createdPaths.push(path);
-      }
-      for (const attachment of message.attachments) {
-        if (!attachment.file) continue;
-        const extension = attachment.name.match(/\.[a-zA-Z0-9]{1,10}$/)?.[0].toLowerCase() ?? "";
-        const path = `assets/chat/${v4()}${extension}`;
-        await files.write(path, attachment.file, true);
-        createdPaths.push(path);
-        attachment.path = path;
-        attachment.file = undefined;
-      }
-    }
-    workspaceStore.project = created;
-    projectReady = true;
     if (fromPrompt && (message.prompt.trim() || message.attachments.length)) {
-      workspaceStore.pendingAgentMessage = { directory, ...message };
+      workspaceStore.pendingAgentMessage = { projectId: created.id, ...message };
     }
     await router.push({ name: "workspaceProject", params: { projectId: created.id } });
   } catch (err) {
-    const rollbackErrors: string[] = [];
-    // 只回滚本次独占创建的文件与空目录，不递归删除服务端已建好的项目目录。
-    if (files && !projectReady) for (const path of createdPaths.reverse()) {
-      try { await files.remove(path); }
-      catch { rollbackErrors.push(path); }
-    }
     const errorMessage = axios.isAxiosError<{ message?: string }>(err)
       ? err.response?.data?.message || "创建项目失败，请重试"
       : err instanceof Error ? err.message : "创建项目失败，请重试";
-    ElMessage.error(rollbackErrors.length ? `${errorMessage}；部分新建文件未清理，请检查：${rollbackErrors.join("、")}` : errorMessage);
+    ElMessage.error(errorMessage);
   } finally {
     creating.value = false;
   }

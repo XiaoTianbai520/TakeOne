@@ -25,7 +25,7 @@ import "element-plus/es/components/message/style/css";
 import { IconFocus2 } from "@tabler/icons-vue";
 import type { ToolCall, CanvasContext } from "./runtime";
 
-const props = defineProps<{ tool: ToolCall; directory?: string }>();
+const props = defineProps<{ tool: ToolCall }>();
 const statusText = computed(() => ({ streaming: "准备中", running: "执行中", success: "已完成", completed: "已完成", error: "执行失败", interrupted: "已停止" })[props.tool.status]);
 
 type NodeSummary = { nodeId: string; label: string };

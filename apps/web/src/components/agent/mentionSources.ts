@@ -1,224 +1,92 @@
 import { v4 } from "uuid";
-import axios from "axios";
 import { inject } from "vue";
-import { getDocumentMimeType, getTextMimeType } from "@/extensions/documentFormats";
+import { requestData } from "@/lib/http";
+import { assetsApi, type AssetItemVO } from "@/lib/assetsApi";
+import type { CanvasDetail, CanvasSummary } from "@/lib/canvasApi";
+import { displayName } from "@/pages/assets/assetDisplay";
+import { isNodeOutput, type NodeOutput } from "@/nodes/nodeCore/values";
+import type { CanvasContext } from "@/pages/workspace/panels/canvas/canvasSchemas";
 import type { AgentMention } from "./types";
-import { workspaceHeaders } from "@/lib/http";
 
-// @ 引用契约：与 agentRuntime 的 mentionSource 接口响应一一对应，纯类型 + 纯函数，浏览器可直接使用。
-export type MentionNode = { id: string; name: string; outputCount: number; available: boolean; dataType?: string; thumbnail?: { url: string; mimeType: string } };
-export type MentionOutput = { id: string; name: string; dataType: string; preview: string; available: boolean; thumbnail?: { url: string; mimeType: string } };
-export type MentionAsset = { path: string; name: string; type: "file" | "directory"; dataType?: string; preview?: string };
-export type MentionPage<T> = { items: T[]; nextCursor?: string };
-export type MentionCanvasNode = { id: string; type?: string; label?: unknown; data?: unknown };
-export type MentionQuery = { query?: string; cursor?: string; limit?: number; signal?: AbortSignal };
-export type MentionCanvasSource = {
-  currentCanvasId(): string;
-  canvases(signal?: AbortSignal): Promise<{ id: string; name: string }[]>;
-  nodes(canvasId: string, options: MentionQuery): Promise<MentionPage<MentionNode>> | undefined;
-  outputs(canvasId: string, nodeId: string): MentionOutput[] | undefined;
-  selectCanvas(canvasId: string, nodeId: string, outputId: string): Promise<AgentMention> | undefined;
-};
+type Thumbnail = { assetId: string; mimeType: string };
+export type MentionAsset = AssetItemVO;
+export type MentionOutput = { id: string; name: string; available: boolean; dataType: string; preview: string; thumbnail?: Thumbnail };
+export type MentionNode = { id: string; name: string; outputCount: number; available: boolean; dataType?: string; thumbnail?: Thumbnail };
+type CanvasNode = { id: string; type?: string; data?: { label?: string; outputs?: Record<string, unknown>; handles?: { id: string; label?: string }[] } };
 
-export function mentionRecord(value: unknown): value is Record<string, unknown> {
-  return !!value && typeof value === "object" && !Array.isArray(value);
+function mediaThumbnail(output: NodeOutput): Thumbnail | undefined {
+  if ((output.dataType === "IMAGE" || output.dataType === "VIDEO" || output.dataType === "MASK") && output.value.assetId) return output.value;
 }
 
-function nodeData(node: MentionCanvasNode) {
-  return mentionRecord(node.data) ? node.data : {};
-}
-
-// ACT: 旧画布仍保存 remote- 前缀的类型名，与新内聚的 textNode 共用同一份组件与输出规则。
-function isTextNode(node: MentionCanvasNode) {
-  return node.type === "textNode" || node.type === "remote-textNode";
-}
-
-export function mentionNodeName(node: MentionCanvasNode) {
-  const label = nodeData(node).label ?? node.label;
-  return (typeof label === "string" && label.trim() ? label : node.id).slice(0, 255);
-}
-
-export function mentionOutputValue(node: MentionCanvasNode, outputId: string) {
-  const data = nodeData(node);
-  const outputs = mentionRecord(data.outputs) ? data.outputs : {};
-  const output = outputs[outputId];
-  if (mentionRecord(output)) {
-    const { dataType, value } = output;
-    if ((dataType === "STRING" && typeof value === "string") || (dataType === "BOOLEAN" && typeof value === "boolean")
-      || (dataType === "INT" && typeof value === "number" && Number.isSafeInteger(value))
-      || (dataType === "FLOAT" && typeof value === "number" && Number.isFinite(value))) {
-      return { dataType, value };
-    }
-    if (["IMAGE", "MASK", "VIDEO", "AUDIO", "FILE"].includes(String(dataType)) && mentionRecord(value)
-      && typeof value.url === "string" && value.url.trim() && typeof value.mimeType === "string") {
-      return { dataType: String(dataType), value: { url: value.url, mimeType: value.mimeType } };
-    }
-  }
-  const handles = Array.isArray(data.handles) ? data.handles : [];
-  const handle = handles.find(handle => mentionRecord(handle) && handle.id === outputId && handle.type === "source");
-  const isText = mentionRecord(handle) && (Array.isArray(handle.dataType) ? handle.dataType : [handle.dataType]).includes("STRING");
-  if (isText || (isTextNode(node) && outputId === "text")) {
-    if (typeof data.textSnapshot === "string") return { dataType: "STRING", value: data.textSnapshot };
-    if (typeof data.textPath === "string" && data.textPath) return { dataType: "STRING", textPath: data.textPath };
-  }
-}
-
-export function mentionNodeOutputs(node: MentionCanvasNode): MentionOutput[] {
-  const data = nodeData(node);
-  const handles = Array.isArray(data.handles) ? data.handles : [];
-  const names = new Map<string, { name: string; dataType: string }>();
-  for (const handle of handles) {
-    if (!mentionRecord(handle) || handle.type !== "source" || typeof handle.id !== "string") continue;
-    names.set(handle.id, { name: typeof handle.label === "string" ? handle.label.slice(0, 160) : handle.id,
-      dataType: String(Array.isArray(handle.dataType) ? handle.dataType[0] : handle.dataType ?? "") });
-  }
-  if (mentionRecord(data.outputs)) for (const id in data.outputs) {
-    if (!Object.hasOwn(data.outputs, id) || id === "toJSON" || names.has(id)) continue;
-    const output = data.outputs[id];
-    if (mentionRecord(output)) names.set(id, { name: id, dataType: String(output.dataType ?? "") });
-  }
-  if (!names.size && isTextNode(node) && (data.textPath || data.textSnapshot)) names.set("text", { name: "文本输出", dataType: "STRING" });
-  return [...names].map(([id, item]) => {
-    const output = mentionOutputValue(node, id);
-    const available = !!output && (output.textPath !== undefined || (typeof output.value === "string" ? !!output.value.length : output.value !== undefined));
-    const preview = output?.textPath ? "文本内容" : mentionRecord(output?.value) ? String(output.value.url).slice(-160).split(/[\\/]/).pop() ?? ""
-      : output?.value === undefined ? "暂无输出" : String(output.value).slice(0, 160);
-    const media = output?.value;
-    const thumbnail = output && ["IMAGE", "MASK", "VIDEO"].includes(output.dataType) && mentionRecord(media)
-      && typeof media.url === "string" && media.url.length <= 4096 && typeof media.mimeType === "string" && media.mimeType.length <= 128
-      ? { url: media.url, mimeType: media.mimeType } : undefined;
-    return { id, ...item, dataType: output?.dataType ?? item.dataType, preview, available, ...(thumbnail ? { thumbnail } : {}) };
+function nodeOutputs(node: CanvasNode) {
+  return Object.entries(node.data?.outputs ?? {}).flatMap(([id, output]) => {
+    if (!isNodeOutput(output)) return [];
+    const name = node.data?.handles?.find(handle => handle.id === id)?.label ?? ({ image: "图片", video: "视频", audio: "音频", text: "文本" } as Record<string, string>)[id] ?? "节点输出";
+    return [{ id, name, output, dataType: output.dataType, available: true,
+      preview: typeof output.value === "object" ? "" : String(output.value).slice(0, 160), thumbnail: mediaThumbnail(output) }];
   });
 }
 
-export async function queryMentionNodes(nodes: readonly MentionCanvasNode[], revision: string, options: MentionQuery = {}): Promise<MentionPage<MentionNode>> {
-  const query = options.query?.trim().toLocaleLowerCase() ?? "";
-  const limit = Math.max(1, Math.min(50, options.limit ?? 20));
-  let offset = 0;
-  if (options.cursor) {
-    let cursor: unknown;
-    try { cursor = JSON.parse(options.cursor); } catch { throw new Error("分页已失效，请重新搜索"); }
-    if (!Array.isArray(cursor) || cursor[0] !== revision || cursor[1] !== query || !Number.isSafeInteger(cursor[2]) || cursor[2] < 0) throw new Error("分页已失效，请重新搜索");
-    offset = cursor[2];
-  }
-  const items: MentionNode[] = [];
-  const end = Math.min(nodes.length, offset + 2000);
-  // ACT: 名称搜索每页最多扫描 2000 节点；不复制画布，不读输出正文，不为所有节点建立深响应对象。
-  for (; offset < end && items.length < limit; offset++) {
-    options.signal?.throwIfAborted();
-    const node = nodes[offset];
-    if (!node || typeof node.id !== "string") continue;
-    const name = mentionNodeName(node);
-    if (query && !`${node.id} ${name}`.toLocaleLowerCase().includes(query)) continue;
-    const outputs = mentionNodeOutputs(node);
-    const available = outputs.find(output => output.available);
-    const media = outputs.find(output => output.thumbnail);
-    const thumbnail = media?.thumbnail;
-    items.push({ id: node.id, name, outputCount: outputs.length, available: !!available,
-      dataType: (media ?? available ?? outputs[0])?.dataType, ...(thumbnail ? { thumbnail } : {}) });
-  }
-  return { items, ...(offset < nodes.length ? { nextCursor: JSON.stringify([revision, query, offset]) } : {}) };
+function nodeName(node: CanvasNode) {
+  return node.data?.label || "画布节点";
 }
 
-export async function createCanvasMention(node: MentionCanvasNode, canvasId: string, outputId: string, readText: (path: string) => Promise<string>): Promise<AgentMention> {
-  const output = mentionNodeOutputs(node).find(output => output.id === outputId);
-  const selected = mentionOutputValue(node, outputId);
-  if (!output?.available || !selected) throw new Error("这个输出暂无内容，请重新选择");
-  const value = selected.textPath === undefined ? selected.value : await readText(selected.textPath);
-  if (typeof value === "string" && value.length > 100000) throw new Error("文本引用最多支持 100000 个字符，请缩小内容后重试");
-  if (typeof value === "string" && !value.trim()) throw new Error("这个输出暂无内容，请重新选择");
-  const canvasName = canvasId.replace(/\.json$/i, "").slice(0, 255);
-  const nodeName = mentionNodeName(node);
-  return { id: v4(), label: `${nodeName} · ${output.name}`.slice(0, 500), source: { kind: "canvas", canvasId, canvasName, nodeId: node.id,
-    nodeName, outputId, outputName: output.name }, dataType: selected.dataType, value };
-}
-
-export function mentionAssetType(path: string) {
-  const documentMimeType = getDocumentMimeType(path);
-  if (documentMimeType) return { mimeType: documentMimeType, dataType: "FILE" };
-  const textMimeType = getTextMimeType(path);
-  if (textMimeType) return { mimeType: textMimeType, dataType: "STRING" };
-  const extension = path.split(".").pop()?.toLowerCase() ?? "";
-  const types: Record<string, string> = {
-    png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp", gif: "image/gif", avif: "image/avif", apng: "image/apng", bmp: "image/bmp", svg: "image/svg+xml", ico: "image/x-icon",
-    mp4: "video/mp4", m4v: "video/mp4", webm: "video/webm", mov: "video/quicktime", mkv: "video/x-matroska", avi: "video/x-msvideo", ogv: "video/ogg",
-    mp3: "audio/mpeg", wav: "audio/wav", ogg: "audio/ogg", opus: "audio/ogg", flac: "audio/flac", m4a: "audio/mp4", aac: "audio/aac",
-  };
-  const mimeType = types[extension] ?? "application/octet-stream";
-  const dataType = !types[extension] ? "FILE" : mimeType.startsWith("image/") ? "IMAGE" : mimeType.startsWith("video/") ? "VIDEO" : mimeType.startsWith("audio/") ? "AUDIO" : "STRING";
-  return { mimeType, dataType };
-}
-
-export function useMentionSources(getDirectory: () => string | undefined) {
-  const getCanvasSource = inject<(() => MentionCanvasSource | undefined) | undefined>("mentionCanvas", undefined);
-
-  async function request<T>(operation: string, args: Record<string, unknown> = {}, signal?: AbortSignal): Promise<T> {
-    const directory = getDirectory();
-    if (!directory) throw new Error("请先打开工作区");
-    const { data } = await axios.get<{ data: T }>("/api/agent/mentionSource", {
-      params: { directory, operation, ...args }, signal, headers: { ...workspaceHeaders },
-    }).catch(error => {
-      const message = axios.isAxiosError<{ message?: string }>(error) ? error.response?.data?.message : undefined;
-      if (message) throw new Error(message, { cause: error });
-      throw error;
-    });
-    signal?.throwIfAborted();
-    if (directory !== getDirectory()) throw new Error("工作区已切换，请重新选择");
-    return data.data;
+export function useMentionSources(projectId: number) {
+  const getCanvas = inject<() => CanvasContext | undefined>("canvas");
+  const inspectCanvas = inject<(id: string) => CanvasNode[] | undefined>("inspectCanvas");
+  const canvasLabel = inject<(id: string) => string>("canvasLabel");
+  function query<T>(operation: string, signal: AbortSignal, canvasId?: string) {
+    return requestData<T>({ url: "/api/agent/mentionSource", params: { projectId, operation, canvasId }, signal });
   }
 
-  async function requestItems<T>(operation: string, args: Record<string, unknown>, signal?: AbortSignal) {
-    const items: T[] = [];
-    let cursor: string | null | undefined;
-    do {
-      const page = await request<{ items: T[]; nextCursor: string | null }>(operation, { ...args, limit: 50, cursor: cursor ?? undefined }, signal);
-      items.push(...page.items);
-      cursor = page.nextCursor;
-    } while (cursor);
-    return items;
+  async function getCanvasData(id: string, signal: AbortSignal) {
+    const live = inspectCanvas?.(id);
+    if (live) return { name: canvasLabel?.(id) || "画布", nodes: live };
+    const result = await query<CanvasDetail>("getCanvas", signal, id);
+    return { name: result.name, nodes: (result.content.nodes ?? []) as CanvasNode[] };
+  }
+
+  async function getNode(canvasId: string, nodeId: string, signal: AbortSignal) {
+    const canvas = await getCanvasData(canvasId, signal);
+    const node = canvas.nodes.find(item => item.id === nodeId);
+    if (!node) throw new Error("该画布节点已不存在");
+    return { node, canvasName: canvas.name };
   }
 
   return {
-    currentCanvasId: () => getCanvasSource?.()?.currentCanvasId() ?? "",
-    async canvases(signal?: AbortSignal) {
-      signal?.throwIfAborted();
-      const directory = getDirectory();
-      const canvases = await getCanvasSource?.()?.canvases(signal);
-      signal?.throwIfAborted();
-      if (directory !== getDirectory()) throw new Error("工作区已切换，请重新选择");
-      return canvases ?? requestItems<{ id: string; name: string }>("canvases", {}, signal);
+    currentCanvasId: () => getCanvas?.()?.id,
+    canvases: (signal: AbortSignal) => query<CanvasSummary[]>("listCanvases", signal),
+    async assets({ scope, query, cursor, signal }: { scope: "project" | "personal"; query: string; cursor?: string; signal: AbortSignal }) {
+      const library = scope === "project" ? { scope, projectId } as const : { scope } as const;
+      const page = Number(cursor) || 1;
+      const result = await assetsApi.list(library, { query }, page, 30, signal);
+      return { items: result.items, nextCursor: page * result.pageSize < result.total ? String(page + 1) : undefined };
     },
-    async nodes({ canvasId, ...options }: MentionQuery & { canvasId: string }) {
-      options.signal?.throwIfAborted();
-      const directory = getDirectory();
-      const live = getCanvasSource?.()?.nodes(canvasId, options);
-      if (live) {
-        const result = await live;
-        options.signal?.throwIfAborted();
-        if (directory !== getDirectory()) throw new Error("工作区已切换，请重新选择");
-        return result;
-      }
-      const { signal, ...args } = options;
-      return request<MentionPage<MentionNode>>("nodes", { canvasId, ...args }, signal);
+    async nodes({ canvasId, query, signal }: { canvasId: string; query: string; signal: AbortSignal }) {
+      const canvas = await getCanvasData(canvasId, signal);
+      const keyword = query.trim().toLocaleLowerCase();
+      return canvas.nodes.filter(item => item.type !== "canvasGroup" && `${nodeName(item)} ${item.id}`.toLocaleLowerCase().includes(keyword)).map(item => {
+        const outputs = nodeOutputs(item);
+        return { id: item.id, name: nodeName(item), outputCount: outputs.length, available: !!outputs.length,
+          dataType: outputs[0]?.dataType, thumbnail: outputs[0]?.thumbnail };
+      });
     },
-    async outputs({ canvasId, nodeId, signal }: { canvasId: string; nodeId: string; signal?: AbortSignal }) {
-      signal?.throwIfAborted();
-      return getCanvasSource?.()?.outputs(canvasId, nodeId) ?? requestItems<MentionOutput>("outputs", { canvasId, nodeId }, signal);
+    async outputs({ canvasId, nodeId, signal }: { canvasId: string; nodeId: string; signal: AbortSignal }) {
+      const { node } = await getNode(canvasId, nodeId, signal);
+      return nodeOutputs(node);
     },
-    assets({ signal, ...options }: MentionQuery & { path?: string } = {}) {
-      return request<MentionPage<MentionAsset>>("assets", options, signal);
+    selectAsset(item: AssetItemVO): AgentMention {
+      return { id: v4(), label: displayName(item.name), source: { kind: "asset", assetId: item.id, scope: item.scope },
+        dataType: item.mediaType.toUpperCase(), value: { assetId: item.id, mimeType: item.mimeType } };
     },
-    async selectCanvas({ canvasId, nodeId, outputId, signal }: { canvasId: string; nodeId: string; outputId: string; signal?: AbortSignal }) {
-      signal?.throwIfAborted();
-      const directory = getDirectory();
-      const selected = await (getCanvasSource?.()?.selectCanvas(canvasId, nodeId, outputId)
-        ?? request<AgentMention>("selectCanvas", { canvasId, nodeId, outputId }, signal));
-      signal?.throwIfAborted();
-      if (directory !== getDirectory()) throw new Error("工作区已切换，请重新选择");
-      return selected;
-    },
-    selectAsset({ path, signal }: { path: string; signal?: AbortSignal }) {
-      return request<AgentMention>("selectAsset", { path }, signal);
+    async selectCanvas({ canvasId, nodeId, outputId, signal }: { canvasId: string; nodeId: string; outputId: string; signal: AbortSignal }): Promise<AgentMention> {
+      const { node, canvasName } = await getNode(canvasId, nodeId, signal);
+      const entry = nodeOutputs(node).find(item => item.id === outputId);
+      if (!entry) throw new Error("该节点输出已不可用，请重新选择");
+      const { value } = entry.output;
+      return { id: v4(), label: `${nodeName(node)} · ${entry.name}`,
+        source: { kind: "canvas", canvasId, canvasName, nodeId, nodeName: nodeName(node), outputId, outputName: entry.name },
+        dataType: entry.dataType, value: typeof value === "object" ? { assetId: value.assetId, mimeType: value.mimeType } : value };
     },
   };
 }

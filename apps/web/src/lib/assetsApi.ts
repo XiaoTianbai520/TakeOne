@@ -62,7 +62,15 @@ type AssetPatch = { name?: string; folderId?: string | null; tagIds?: string[] }
 type TransferTarget = ({ targetScope: "personal"; targetProjectId?: never } | { targetScope: "project"; targetProjectId: number }) & { targetFolderId?: string };
 type BatchAction = { action: "move"; folderId: string | null } | { action: "addTags" | "removeTags"; tagIds: string[] } | { action: "delete" };
 type AssetRef = { assetId: string; refCount: number; canvases: { canvasId: string; canvasName: string; nodeIds: string[] }[] };
+export type VideoFrameSource = {
+  sourceType: "video_frame";
+  sourceVideoAssetId: string;
+  sourceCanvasId: string;
+  sourceNodeId: string;
+};
+
 type UploadOptions = {
+  source?: VideoFrameSource;
   folderId?: string;
   tagIds?: string[];
   name?: string;
@@ -96,6 +104,7 @@ export const assetsApi = {
     if (options.folderId) data.append("folderId", options.folderId);
     if (options.name) data.append("name", options.name);
     if (options.tagIds?.length) data.append("tagIds", options.tagIds.join(","));
+    if (options.source) for (const [key, value] of Object.entries(options.source)) data.append(key, value);
     return requestData<AssetItemVO>({
       url: url + "/upload", method: "POST", data, signal: options.signal,
       onUploadProgress({ loaded, total }) {

@@ -254,10 +254,10 @@ async function handleNodeDrop(draggingNode: { data: Record<string, unknown> }, d
 
 async function createFile() {
   if (creating.value || saving.value || !isDirectorySkill.value) return;
-  const directory = selectedPath.value.includes("/") ? selectedPath.value.slice(0, selectedPath.value.lastIndexOf("/")) : "";
+  const parent = selectedPath.value.includes("/") ? selectedPath.value.slice(0, selectedPath.value.lastIndexOf("/")) : "";
   let fileName: string;
   try {
-    const { value } = await ElMessageBox.prompt(directory ? `新文件将创建在“${directory}”目录` : "新文件将创建在技能根目录", "新建文件", {
+    const { value } = await ElMessageBox.prompt(parent ? `新文件将创建在“${parent.split("/").at(-1)}”文件夹` : "新文件将创建在技能根目录", "新建文件", {
       inputPattern: /^[^\\/]+$/,
       inputValidator: value => !!value?.trim() || "请输入文件名称",
       inputErrorMessage: "名称不能包含斜杠",
@@ -266,7 +266,7 @@ async function createFile() {
     });
     fileName = value.trim();
   } catch { return; }
-  const path = directory ? `${directory}/${fileName}` : fileName;
+  const path = parent ? `${parent}/${fileName}` : fileName;
   creating.value = true;
   try {
     const { data } = await axios.post("/api/skills/create", { name: skill.name, path }, { headers });

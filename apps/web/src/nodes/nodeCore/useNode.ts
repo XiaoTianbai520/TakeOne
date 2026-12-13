@@ -4,10 +4,9 @@ import { isTypeCompatible, type NodeData, type NodeHandle } from "./connection";
 import { isNodeOutput, type NodeOutputs } from "./values";
 import { useNodeEvent } from "./nodeEvent";
 import { nodeTools } from "./nodeTools";
-import { useNodeFiles } from "./workspaceFiles";
+import { useNodeMedia } from "./nodeMedia";
 import { useNodeAi } from "./nodeAi";
 import { useNodePreviewReady } from "./useNodePreviewReady";
-import type { NodeDocumentContext } from "./nodeDocument";
 
 export type NodeOptions<T extends NodeOutputs = NodeOutputs> = {
   label?: string;
@@ -18,7 +17,6 @@ export type NodeOptions<T extends NodeOutputs = NodeOutputs> = {
 
 export function useNode<T extends NodeOutputs = NodeOutputs>(options: NodeOptions<T> = {}) {
   const { id, node } = useFlowNode<NodeData>();
-  const documentContext = inject<NodeDocumentContext | undefined>("nodeDocument", undefined);
   const getNodeConfig = inject<((nodeType: string) => Record<string, unknown>) | undefined>("nodeConfig", undefined);
   const config = computed(() => readonly(getNodeConfig?.(node.type ?? "") ?? {}));
   const previewReady = useNodePreviewReady();
@@ -40,7 +38,6 @@ export function useNode<T extends NodeOutputs = NodeOutputs>(options: NodeOption
     outputs: outputs.value,
   }));
   const nodeEvent = useNodeEvent();
-  const { getWorkspaceFiles, binding, uploadFile, removeNodeFiles, useFileUrl } = useNodeFiles();
 
   return {
     id,
@@ -53,15 +50,7 @@ export function useNode<T extends NodeOutputs = NodeOutputs>(options: NodeOption
     nodeEvent,
     nodeTools,
     ai: useNodeAi(),
-    files: {
-      getWorkspaceFiles,
-      binding,
-      useFileUrl,
-      uploadFile: (file: File) => uploadFile(id, file),
-      removeNodeFiles: () => removeNodeFiles(id),
-    },
-    updateNodeInternals: () => {
-      if (!documentContext?.targets.has(id)) updateNodeInternals([id]);
-    },
+    media: useNodeMedia(),
+    updateNodeInternals: () => updateNodeInternals([id]),
   };
 }

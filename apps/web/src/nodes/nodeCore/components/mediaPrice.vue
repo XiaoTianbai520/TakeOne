@@ -8,14 +8,15 @@
 </template>
 
 <script setup lang="ts">
-import { computed, inject, onScopeDispose, ref, watch } from "vue";
+import { computed, onScopeDispose, ref, watch } from "vue";
+import { useNode } from "@vue-flow/core";
 import { ElTooltip } from "element-plus";
 import { IconInfoCircle } from "@tabler/icons-vue";
 import { useNodeAi, type NodeMediaPrice, type NodeMediaPriceRequest } from "@/nodes/nodeCore/nodeAi";
 
-const props = defineProps<{ input: Omit<NodeMediaPriceRequest, "directory">; supported: boolean }>();
+const props = defineProps<{ input: NodeMediaPriceRequest; supported: boolean }>();
 const ai = useNodeAi();
-const getDirectory = inject<(() => string) | undefined>("workspaceDirectory", undefined);
+const { id } = useNode();
 const price = ref<NodeMediaPrice | null>();
 const infoVisible = ref(false);
 const loading = ref(false);
@@ -36,23 +37,17 @@ onScopeDispose(() => {
   window.removeEventListener("takeone:plugin-installed", refreshPrice);
 });
 
-function currentDirectory() {
-  try { return getDirectory?.(); }
-  catch { return undefined; }
-}
-
-watch([() => JSON.stringify(props.input), () => props.supported, currentDirectory, revision], ([serialized, supported, directory], _previous, onCleanup) => {
+watch([() => JSON.stringify(props.input), () => props.supported, revision], ([serialized, supported], _previous, onCleanup) => {
   price.value = undefined;
   error.value = "";
   loading.value = false;
   if (!supported) return;
   const controller = new AbortController();
   loading.value = true;
-  // ACT: 仅底部设置挂载时查询；合并连续输入，素材只传路径，不在节点端读取文件。
+  // ACT: 合并连续参数修改，只提交项目和参考资产标识。
   const timer = setTimeout(async () => {
     try {
-      if (!directory) throw new Error("请先选择工作目录");
-      const result = await ai.getMediaPrice({ ...JSON.parse(serialized), directory }, controller.signal);
+      const result = await ai.getMediaPrice(JSON.parse(serialized) as NodeMediaPriceRequest, id, controller.signal);
       if (!controller.signal.aborted) price.value = result;
     } catch (failure) {
       if (!controller.signal.aborted) error.value = failure instanceof Error ? failure.message : "价格查询失败";

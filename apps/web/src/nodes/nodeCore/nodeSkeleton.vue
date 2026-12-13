@@ -1,7 +1,5 @@
 <template>
-  <div v-if="documentTarget" class="nodeDocumentPlaceholder" :style="canvasSize" aria-hidden="true" />
-  <teleport :to="documentTarget ?? 'body'" :disabled="!documentTarget">
-  <div ref="skeletonElement" v-bind="$attrs" class="nodeSkeleton" :class="{ documentNode: documentTarget }" @wheel.capture="zoomCanvas" @dblclick.stop="focusNode" @contextmenu="documentTarget && openMenu($event)">
+  <div ref="skeletonElement" v-bind="$attrs" class="nodeSkeleton" @wheel.capture="zoomCanvas" @dblclick.stop="focusNode">
     <el-dropdown
       ref="menu"
       trigger="contextmenu"
@@ -14,8 +12,7 @@
       @command="handleCommand">
       <template #dropdown>
         <el-dropdown-menu>
-          <el-dropdown-item v-if="assetOutputs.length && saveNodeToAssets" command="saveAsset" :icon="IconFolderPlus">保存到素材库</el-dropdown-item>
-          <el-dropdown-item :divided="!!(assetOutputs.length && saveNodeToAssets)" command="copy" :icon="IconCopy">复制节点</el-dropdown-item>
+          <el-dropdown-item command="copy" :icon="IconCopy">复制节点</el-dropdown-item>
           <el-dropdown-item command="duplicate" :icon="IconCopyPlus">创建副本</el-dropdown-item>
           <el-dropdown-item command="delete" :icon="IconTrash">删除节点</el-dropdown-item>
           <el-dropdown-item divided command="clipboard" :icon="IconCopy" :disabled="!copyNodeToClipboard || copyingToClipboard">
@@ -25,7 +22,7 @@
       </template>
     </el-dropdown>
     <div
-      v-if="documentTarget || (topVisible && slotsVisible)"
+      v-if="topVisible && slotsVisible"
       class="floatingSlot topSlot nodrag nopan nowheel"
       :style="{ width: typeof topWidth === 'number' ? `${topWidth}px` : topWidth }"
       @pointerdown.stop
@@ -35,14 +32,6 @@
       @contextmenu.stop>
       <slot name="top">
         <el-card class="mediaToolbar" shadow="never" :bodyStyle="{ padding: '6px' }">
-          <el-button
-            v-if="saveNodeToAssets"
-            :icon="IconFolderPlus"
-            :disabled="!assetOutputs.length"
-            text
-            title="添加到素材库"
-            aria-label="添加到素材库"
-            @click.stop="handleCommand('saveAsset')">添加到素材库</el-button>
           <slot name="topActions" />
           <el-divider direction="vertical" />
           <slot name="topRightActions" />
@@ -71,7 +60,7 @@
       </slot>
     </div>
     <div
-      v-if="$slots.bottom && (documentTarget || (bottomVisible && slotsVisible))"
+      v-if="$slots.bottom && bottomVisible && slotsVisible"
       ref="bottomSlotElement"
       class="floatingSlot bottomSlot nodrag nopan nowheel"
       :style="{
@@ -85,7 +74,7 @@
       @contextmenu.stop>
       <slot name="bottom" />
     </div>
-    <div v-show="!documentTarget" class="titleBar">
+    <div class="titleBar">
       <component :is="icon ?? IconBox" class="titleIcon" :size="16" aria-hidden="true" />
       <input
         v-if="editingLabel"
@@ -124,14 +113,14 @@
           <icon-loader2 class="loadingIcon" :size="24" aria-hidden="true" />
           <span>加载中...</span>
         </div>
-        <slot v-else-if="previewReady || documentTarget" />
+        <slot v-else-if="previewReady" />
       </el-card>
       <template v-for="group in handleGroups" :key="group.type">
         <handle
           v-for="(item, index) in group.items"
           :id="item.id"
           :key="item.id"
-          v-show="!documentTarget"
+
           class="nodeHandle"
           :class="{
             connected: isHandleConnected(item),
@@ -154,18 +143,16 @@
       </template>
     </div>
   </div>
-  </teleport>
 </template>
 
 <script setup lang="ts">
 import { v4 } from "uuid";
-import { computed, inject, nextTick, onScopeDispose, ref, shallowRef, watch, watchEffect, type Component, type ShallowRef } from "vue";
+import { computed, inject, nextTick, ref, shallowRef, watch, watchEffect, type Component, type ShallowRef } from "vue";
 import { Handle, Position, getTransformForBounds, pointToRendererPoint, useNode, useVueFlow, wheelDelta, type NodeDragEvent, type NodeMouseEvent } from "@vue-flow/core";
 import {
   IconTrash,
   IconCopy,
   IconCopyPlus,
-  IconFolderPlus,
   IconDownload,
   IconMaximize,
   IconBox,
@@ -178,8 +165,6 @@ import type { DropdownInstance } from "element-plus";
 import { validateConnection } from "./connection";
 import { useNodeEvent } from "./nodeEvent";
 import type { NodeConnectionFeedback, NodeData, NodeHandle } from "./connection";
-import type { NodeOutput } from "./values";
-import type { NodeDocumentContext } from "./nodeDocument";
 
 defineOptions({ inheritAttrs: false });
 
@@ -216,44 +201,9 @@ const handleGroups = computed(() => [
 ]);
 const cardHeight = computed(() => Math.max(100, ...handleGroups.value.map((group) => (group.items.length + 1) * 44)));
 const { id: nodeId, node } = useNode();
-const documentContext = inject<NodeDocumentContext | undefined>("nodeDocument", undefined);
-const documentTarget = computed(() => documentContext?.targets.get(nodeId));
 const skeletonElement = ref<HTMLElement>();
 const bottomSlotElement = ref<HTMLElement>();
 const bottomShiftX = ref(0);
-const canvasSize = shallowRef<{ width: string; height: string }>();
-let documentLease: symbol | undefined;
-function mountDocument(target: HTMLElement) {
-  const element = skeletonElement.value;
-  if (!documentContext || !element || !target.isConnected) throw new Error("节点视图尚未就绪");
-  if (!documentTarget.value) canvasSize.value = {
-    width: `${element.offsetWidth || node.dimensions.width || 220}px`,
-    height: `${element.offsetHeight || node.dimensions.height || 128}px`,
-  };
-  const lease = Symbol();
-  documentLease = lease;
-  // ACT: 只移动原节点的界面，保留画布中的运行实例和尺寸；同一节点仅允许一个文档显示位置。
-  documentContext.targets.set(nodeId, target);
-  return () => {
-    if (documentLease !== lease) return;
-    documentLease = undefined;
-    documentContext.targets.delete(nodeId);
-    void nextTick(() => {
-      if (!documentTarget.value) updateNodeInternals([nodeId]);
-    });
-  };
-}
-watch(() => props.loading, loading => {
-  if (loading) {
-    if (documentContext?.mounts.get(nodeId) === mountDocument) documentContext.mounts.delete(nodeId);
-  } else documentContext?.mounts.set(nodeId, mountDocument);
-}, { immediate: true });
-onScopeDispose(() => {
-  documentLease = undefined;
-  if (documentContext?.mounts.get(nodeId) !== mountDocument) return;
-  documentContext.mounts.delete(nodeId);
-  documentContext.targets.delete(nodeId);
-});
 const selectionConnection = inject<ShallowRef<NodeConnectionFeedback | undefined>>("selectionConnection");
 const nodeEvent = useNodeEvent();
 node.isValidTargetPos = (...args) => nodeEvent.emit("canConnect", ...args);
@@ -303,7 +253,6 @@ const connectedHandles = computed<Set<string>>((previous) => {
 });
 
 async function focusNode(event: MouseEvent) {
-  if (documentTarget.value) return;
   const element = event.currentTarget as HTMLElement;
   await nextTick();
   const flowElement = vueFlowRef.value;
@@ -330,7 +279,6 @@ async function focusNode(event: MouseEvent) {
 }
 
 function zoomCanvas(event: WheelEvent) {
-  if (documentTarget.value) return;
   if (document.fullscreenElement) return;
   if (!(zoomActivationKeyCode.value === true || (event.ctrlKey && zoomOnPinch.value)) || !d3Zoom.value || !d3Selection.value) return;
   const bounds = d3Selection.value.node()?.getBoundingClientRect();
@@ -344,7 +292,7 @@ const slotsHiddenByInteraction = ref(false);
 // ACT: 多选只操作节点；未选中的节点仍可通过 v-model 主动打开槽位。
 const slotsVisible = computed(() => !slotsHiddenByInteraction.value && (!node.selected || getSelectedNodes.value.length <= 1));
 function updateBottomShift() {
-  if (documentTarget.value || !bottomVisible.value || !slotsVisible.value) {
+  if (!bottomVisible.value || !slotsVisible.value) {
     bottomShiftX.value = 0;
     return;
   }
@@ -376,7 +324,6 @@ function updateBottomShift() {
 }
 watch(
   [
-    () => documentTarget.value,
     () => bottomVisible.value,
     () => slotsVisible.value,
     () => viewport.value.x,
@@ -417,7 +364,6 @@ onNodeContextMenu(({ event, node }: NodeMouseEvent) => {
 
 async function openMenu(event: MouseEvent | TouchEvent) {
   event.preventDefault();
-  if (documentTarget.value) event.stopPropagation();
   menu.value?.handleClose();
   const point = "changedTouches" in event ? event.changedTouches[0] : event;
   if (!point) return;
@@ -442,20 +388,7 @@ async function deleteNode() {
 
 const copyNodeToClipboard = inject<((node: { type?: string; data: NodeData }) => Promise<void>) | undefined>("copyNodeToClipboard", undefined);
 const copyingToClipboard = ref(false);
-const saveNodeToAssets = inject<((label: string, outputs: { label: string; output: NodeOutput }[]) => void) | undefined>(
-  "saveNodeToAssets",
-  undefined
-);
-const assetOutputs = computed(() =>
-  props.handles.flatMap((handle) => {
-    const output = props.outputs[handle.id];
-    if (handle.type !== "source" || !output || (output.dataType === "STRING" && !output.value.trim())) return [];
-    return [{ label: handle.label ?? handle.id, output }];
-  })
-);
-
 async function handleCommand(command: string) {
-  if (command === "saveAsset") saveNodeToAssets?.(props.label, assetOutputs.value);
   if (command === "clipboard" && copyNodeToClipboard && !copyingToClipboard.value) {
     copyingToClipboard.value = true;
     try {
@@ -593,7 +526,7 @@ watch(
           (edge.target === nodeId && !props.handles.some((item) => item.type === "target" && item.id === edge.targetHandle))
       )
     );
-    if (!documentTarget.value) updateNodeInternals([nodeId]);
+    updateNodeInternals([nodeId]);
   },
   { flush: "post" }
 );
@@ -606,27 +539,6 @@ watch(
   color: var(--el-text-color-primary);
   text-align: left;
 
-  &.documentNode {
-    display: flex;
-    flex-direction: column;
-    gap: 16px;
-    width: 100% !important;
-    min-width: 0;
-
-    .floatingSlot {
-      position: static;
-      width: 100% !important;
-      transform: none;
-
-      &.topSlot { order: 0; }
-      &.bottomSlot { order: 2; }
-    }
-
-    .cardContainer {
-      order: 1;
-      min-width: 0;
-    }
-  }
 
   &:hover .cardContainer .nodeHandle .handleIcon {
     opacity: 1;

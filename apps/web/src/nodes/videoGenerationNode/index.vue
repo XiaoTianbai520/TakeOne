@@ -5,7 +5,7 @@
     :topVisible="node.selected"
     topWidth="max-content"
     :downloadUrl="previewUrl"
-    :downloadName="outputFile?.url?.split(/[\\/]/).at(-1)"
+
     @fullscreen="player?.enterFullscreen()"
     :bottomWidth="660"
     :style="{ width: previewUrl && videoWidth ? `${videoWidth + 18}px` : undefined }">
@@ -28,7 +28,7 @@
     </template>
     <div v-loading="generating || uploading" class="videoContent nopan" :aria-busy="generating || uploading">
       <deletedAsset v-if="outputFile?.assetId && assetStatus === 'deleted'" />
-      <videoPlayer v-else-if="previewUrl"
+      <videoPlayer v-else-if="previewUrl && outputFile" :assetId="outputFile.assetId"
         ref="player"
         :src="previewUrl"
         label="生成视频"
@@ -45,7 +45,7 @@
           @preview="setReferencePreview"
           @remove="removeReference" />
         <div v-if="frameMode" class="referenceHint">{{ referenceHint }}</div>
-        <div v-if="files.binding" class="assetInputs nodrag nopan">
+        <div class="assetInputs nodrag nopan">
           <el-button size="small" text :disabled="generating || deleting" @click="picker = 'reference'">从资产库选择</el-button>
           <template v-if="supportsFrames">
             <el-button size="small" text :disabled="generating || deleting" @click="picker = 'firstFrame'">{{ selectedFrames.firstFrame ? "更换首帧" : "选择首帧" }}</el-button>
@@ -86,7 +86,7 @@
             :model="selectedModel"
             :disabled="generating || deleting || !selectedModel" />
           <div class="generationActions">
-            <mediaPrice v-if="!files.binding && generationInput" :input="{ ...generationInput, mediaType: 'video' }" :supported="selectedModel?.supportsPrice === true" />
+            <mediaPrice v-if="generationInput" :input="{ ...generationInput, projectId: media.binding.projectId, mediaType: 'video' }" :supported="selectedModel?.supportsPrice === true" />
             <el-button
               class="sendButton"
               :icon="generating ? IconPlayerStop : IconArrowUp"
@@ -99,7 +99,7 @@
       </el-card>
     </template>
   </nodeSkeleton>
-  <assetPicker v-if="picker && files.binding" :projectId="files.binding.projectId" :types="picker === 'reference' ? pickerTypes : ['image']" @select="pickAsset" @close="picker = ''" />
+  <assetPicker v-if="picker" :projectId="media.binding.projectId" :types="picker === 'reference' ? pickerTypes : ['image']" @select="pickAsset" @close="picker = ''" />
 </template>
 
 <script setup lang="ts">
@@ -134,7 +134,7 @@ defineOptions({
   ] satisfies NodeHandle[],
 });
 const vLoading = ElLoading.directive;
-const { id, node, nodeProps, nodeEvent, outputs, files, ai, updateNodeInternals } = useNode({
+const { id, node, nodeProps, nodeEvent, outputs, media, ai, updateNodeInternals } = useNode({
   label: "视频生成",
 });
 type PromptModel = NonNullable<InstanceType<typeof promptInput>["$props"]["modelValue"]>;
@@ -267,7 +267,7 @@ const generationPrompt = computed(() =>
     .filter(Boolean)
     .join("\n\n")
 );
-const generationInput = computed<Omit<NodeVideoRequest, "directory"> | undefined>(() => {
+const generationInput = computed<NodeVideoRequest | undefined>(() => {
   const choice = selectedModel.value;
   if (!choice) return;
   const images = refList.value.flatMap(item => item.dataType === "IMAGE" && item.value ? [generationReference(item.value)] : []);
@@ -280,7 +280,7 @@ const generationInput = computed<Omit<NodeVideoRequest, "directory"> | undefined
     resolution: data.value.resolution || undefined,
     ratio: data.value.ratio,
     generateAudio: choice.audio === "optional" ? data.value.generateAudio : choice.audio,
-    outputDirectory: files.binding ? "" : `assets/${id}`,
+
     images: frameMode.value || hasPickedFrames.value ? undefined : images,
     firstFrame: hasPickedFrames.value
       ? selectedFrames.value.firstFrame && generationReference(selectedFrames.value.firstFrame)
@@ -293,10 +293,8 @@ const generationInput = computed<Omit<NodeVideoRequest, "directory"> | undefined
   };
 });
 const outputFile = computed(() => outputs.value.video?.dataType === "VIDEO" ? outputs.value.video.value : undefined);
-const previewUrl = files.useFileUrl(
-  outputFile,
-  (error) => showNodeError(error, "视频读取失败")
-);
+const previewUrl = media.useAssetUrl(
+  outputFile);
 
 const assetStatus = previewUrl.assetStatus;
 
@@ -331,22 +329,11 @@ async function replaceOutput(event: Event) {
   if (!file.size || file.size > 500 * 1024 * 1024) return void showNodeError("视频不能为空且不能超过 500 MB", "视频替换失败");
   uploading.value = true;
   try {
-    if (files.binding) {
-      const value = await projectMedia.upload(files.binding.projectId, file);
-      if (!disposed) {
-        record(value);
-        outputs.value.video = { dataType: "VIDEO", value };
-      }
-      return;
+    const value = await projectMedia.upload(media.binding.projectId, file);
+    if (!disposed) {
+      record(value);
+      outputs.value.video = { dataType: "VIDEO", value };
     }
-    const workspace = files.getWorkspaceFiles();
-    const url = await files.uploadFile(file);
-    if (disposed) {
-      await workspace.remove(url);
-      return;
-    }
-    // ACT: 保留历史输出文件，避免破坏撤销记录和复制节点的引用。
-    outputs.value.video = { dataType: "VIDEO", value: { url, mimeType: file.type } };
   } catch (error) {
     showNodeError(error, "视频替换失败");
   } finally {
@@ -382,24 +369,15 @@ async function startGeneration() {
   if (!generationPrompt.value) throw new Error("请输入生成提示词");
   if (refList.value.some(item => item.value === undefined)) throw new Error("引用节点暂无内容，请先补充引用内容");
   if (choice.mode?.length && !matchingModes.value.length) throw new Error("当前模型没有适合这些参考素材的生成模式，请更换模型或调整引用");
-  const binding = files.binding;
+  const binding = media.binding;
   const controller = new AbortController();
   generationController = controller;
   // ACT: 工具立即返回，任务由节点持有，停止或卸载时取消。
   generation = generationState.run(async () => {
-    if (binding) {
-      const results = await projectMedia.generate(binding, id, "video", input, controller.signal);
-      controller.signal.throwIfAborted();
-      for (const item of [...results].reverse()) record(assetValue(item));
-      outputs.value.video = { dataType: "VIDEO", value: assetValue(results[0]!) };
-      return;
-    }
-    const { directory } = await files.getWorkspaceFiles().list();
+    const results = await projectMedia.generate(binding, id, "video", input, controller.signal);
     controller.signal.throwIfAborted();
-    const [result] = await ai.generateVideo({ ...input, directory }, controller.signal);
-    controller.signal.throwIfAborted();
-    if (!result) throw new Error("供应商未返回视频");
-    outputs.value.video = { dataType: "VIDEO", value: { url: result.path, mimeType: result.mimeType } };
+    for (const item of [...results].reverse()) record(assetValue(item));
+    outputs.value.video = { dataType: "VIDEO", value: assetValue(results[0]!) };
   }).catch(error => showNodeError(error, "视频生成失败")).finally(() => { generationController = undefined; });
   return { status: "generating" };
 }
@@ -413,7 +391,7 @@ nodeEvent.on("delete", async () => {
   generationController?.abort();
   try {
     await generation;
-    await files.removeNodeFiles();
+
   } finally {
     deleting.value = false;
   }

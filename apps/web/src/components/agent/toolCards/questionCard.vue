@@ -32,11 +32,11 @@
         <el-text v-if="draftAnswer.length > 8000" type="danger">回答（含选项）不能超过 8000 字</el-text>
       </template>
       <div class="questionActions">
-        <el-button type="primary" :loading="submitting" :disabled="!directory || !!formError || (formRules.length ? !formApi : !draftAnswer || draftAnswer.length > 8000)" @click="submitAnswer('answer')">
+        <el-button type="primary" :loading="submitting" :disabled="!projectId || !!formError || (formRules.length ? !formApi : !draftAnswer || draftAnswer.length > 8000)" @click="submitAnswer('answer')">
           提交回答
         </el-button>
-        <el-button :disabled="!directory || submitting" @click="submitAnswer('skip')">跳过</el-button>
-        <el-button type="danger" plain :disabled="!directory || submitting" @click="submitAnswer('cancel')">取消</el-button>
+        <el-button :disabled="!projectId || submitting" @click="submitAnswer('skip')">跳过</el-button>
+        <el-button type="danger" plain :disabled="!projectId || submitting" @click="submitAnswer('cancel')">取消</el-button>
       </div>
     </template>
     <p v-else-if="answer" class="answerText">{{ answer }}</p>
@@ -60,7 +60,7 @@ import { IconMessageQuestion } from "@tabler/icons-vue";
 import type { ToolCall } from "./runtime";
 import { workspaceHeaders } from "@/lib/http";
 
-const props = defineProps<{ tool: ToolCall; directory?: string }>();
+const props = defineProps<{ tool: ToolCall; projectId: number }>();
 const toolArgs = computed(() => props.tool.args ?? props.tool.arguments ?? {});
 const toolContent = computed(() => props.tool.result ?? props.tool.content ?? "");
 const completed = computed(() => ["success", "completed"].includes(props.tool.status));
@@ -73,7 +73,7 @@ const submittedSkipped = ref(false);
 const submittedCancelled = ref(false);
 const formApi = shallowRef<Api>();
 const formValues = ref<Record<string, unknown>>({});
-watch(() => [props.tool.id, props.tool.question?.callId, props.directory], () => {
+watch(() => [props.tool.id, props.tool.question?.callId, props.projectId], () => {
   selected.value = "";
   text.value = "";
   submittedAnswer.value = "";
@@ -135,25 +135,25 @@ const statusText = computed(() => {
 
 async function submitAnswer(action: "answer" | "skip" | "cancel") {
   const callId = props.tool.question?.callId;
-  const directory = props.directory;
+  const projectId = props.projectId;
   const value = draftAnswer.value;
-  if (!waiting.value || submitting.value || !props.directory || !callId) return;
+  if (!waiting.value || submitting.value || !props.projectId || !callId) return;
   if (action === "answer" && (formError.value || !formRules.value.length && (!value || value.length > 8000))) return;
   submitting.value = true;
   try {
     if (action === "answer" && formRules.value.length && !(await formApi.value?.validate().catch(() => false))) return;
-    if (props.tool.question?.callId !== callId || props.directory !== directory) return;
+    if (props.tool.question?.callId !== callId || props.projectId !== projectId) return;
     const payload = action === "cancel"
       ? { cancelled: true }
       : action === "skip"
         ? { skipped: true }
         : formRules.value.length ? { values: formApi.value!.formData() } : { answer: value };
     const response = await axios.post("/api/agent/answer", {
-      directory,
+      projectId,
       callId,
       ...payload,
     }, { headers: { ...workspaceHeaders } });
-    if (props.tool.question?.callId !== callId || props.directory !== directory) return;
+    if (props.tool.question?.callId !== callId || props.projectId !== projectId) return;
     if (response.data.code !== 200) throw new Error(response.data.message || "提交回答失败");
     if (action === "cancel") {
       submittedCancelled.value = true;
@@ -163,11 +163,11 @@ async function submitAnswer(action: "answer" | "skip" | "cancel") {
     submittedAnswer.value = response.data.data?.answer ?? "";
     submittedSkipped.value = response.data.data?.skipped === true;
   } catch (error) {
-    if (props.tool.question?.callId !== callId || props.directory !== directory) return;
+    if (props.tool.question?.callId !== callId || props.projectId !== projectId) return;
     const message = axios.isAxiosError(error) ? error.response?.data?.message : undefined;
     ElMessage.error(message || (error instanceof Error ? error.message : "提交回答失败"));
   } finally {
-    if (props.tool.question?.callId === callId && props.directory === directory) submitting.value = false;
+    if (props.tool.question?.callId === callId && props.projectId === projectId) submitting.value = false;
   }
 }
 </script>

@@ -107,7 +107,28 @@ async function exportDocument() {
   catch { ElMessage.error("文档导出失败"); }
 }
 
-defineExpose({ flush, dirty });
+async function refreshAfterAgentEdit() {
+  if (!ready.value || reloading.value || disposed) return;
+  if (dirty.value || pending) {
+    clearTimeout(timer);
+    conflict.value = "stale";
+    return;
+  }
+  const previous = revision.value;
+  try {
+    const item = await api.get(props.docId);
+    if (disposed || revision.value !== previous || item.revision === previous) return;
+    if (dirty.value || pending) { clearTimeout(timer); conflict.value = "stale"; }
+    else {
+      saved.value = draft.value = item.content;
+      revision.value = item.revision;
+      error.value = "";
+      failed.value = false;
+    }
+  } catch { if (!disposed) ElMessage.warning("无法刷新文档，请重新打开"); }
+}
+
+defineExpose({ flush, dirty, refreshAfterAgentEdit });
 </script>
 
 <style scoped lang="scss">
@@ -122,6 +143,6 @@ defineExpose({ flush, dirty });
     flex: 1; min-height: 0; resize: none; padding: 20px 24px; font: inherit; line-height: 1.8;
     color: var(--tf-text); background: var(--tf-panel); border: 0;
   }
-  :deep(.markdownEditor) { flex: 1; min-height: 0; }
+  :deep(.nodeMarkdownEditor) { flex: 1; min-height: 0; }
 }
 </style>

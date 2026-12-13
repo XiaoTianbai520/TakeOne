@@ -1,18 +1,13 @@
-import { inject, ref, watch, type Ref } from "vue";
+import { ref, watch, type Ref } from "vue";
 import { useNode, useNodeId } from "@vue-flow/core";
-import type { NodeDocumentContext } from "./nodeDocument";
 
 type PreviewObserver = { observer: IntersectionObserver; targets: Map<Element, Set<Ref<boolean>>> };
 let previewObserver: PreviewObserver | undefined;
 
 export function useNodePreviewReady() {
   const nodeId = useNodeId();
-  const documentContext = inject<NodeDocumentContext | undefined>("nodeDocument", undefined);
   const ready = ref(!nodeId || typeof IntersectionObserver === "undefined");
   if (ready.value) return ready;
-  watch(() => documentContext?.targets.has(nodeId), visible => {
-    if (visible) ready.value = true;
-  }, { immediate: true, flush: "sync" });
   const { nodeEl } = useNode();
   if (!previewObserver) {
     const targets: PreviewObserver["targets"] = new Map();

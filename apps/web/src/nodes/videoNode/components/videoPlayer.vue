@@ -57,9 +57,9 @@ import { useNode, useVueFlow } from "@vue-flow/core";
 import { ElButton, ElDropdown, ElDropdownMenu, ElDropdownItem, ElMessage, ElPopover, ElSlider } from "element-plus";
 import { IconPlayerPlay, IconPlayerPause, IconVolume, IconVolumeOff, IconPhotoScan, IconPlayerSkipBack, IconPlayerSkipForward } from "@tabler/icons-vue";
 import { useProjectMedia } from "@/nodes/nodeCore/projectMedia";
-import { useNodeFiles } from "@/nodes/nodeCore/runtime";
+import { useNodeMedia } from "@/nodes/nodeCore/runtime";
 
-const { src, label = "节点视频" } = defineProps<{ src: string; label?: string }>();
+const { src, assetId, label = "节点视频" } = defineProps<{ src: string; assetId: string; label?: string }>();
 const emit = defineEmits<{ loadedmetadata: [event: Event] }>();
 const video = ref<HTMLVideoElement>();
 const fullscreen = ref(false);
@@ -75,7 +75,7 @@ const capturing = ref(false);
 const captureMenuVisible = ref(false);
 const { node } = useNode();
 const { addNodes, findNode, getNodes, nodeTypes } = useVueFlow();
-const files = useNodeFiles();
+const { binding } = useNodeMedia();
 const projectMedia = useProjectMedia();
 const getCanvas = inject<(() => { id: string } | undefined) | undefined>("canvas", undefined);
 let captureController: AbortController | undefined;
@@ -210,9 +210,6 @@ async function captureFrame(command: "current" | "first" | "last") {
   const controller = captureController = new AbortController();
   const id = v4();
   let frameVideo: HTMLVideoElement | undefined;
-  let uploadStarted = false;
-  let committed = false;
-  let workspace: ReturnType<typeof files.getWorkspaceFiles> | undefined;
   try {
     let source = video.value;
     if (command !== "current") {
@@ -236,12 +233,12 @@ async function captureFrame(command: "current" | "first" | "last") {
     const name = `${node.data.label || label} · ${frameLabel}`;
     if (findNode(node.id) !== node) throw new Error("画布节点已变化，请重新截帧");
     const file = new File([blob], name.replace(/[\\/]/g, " ").slice(0, 155) + ".png", { type: "image/png" });
-    const value = files.binding ? await projectMedia.upload(files.binding.projectId, file, controller.signal) : await uploadLegacyFrame();
-    async function uploadLegacyFrame() {
-      workspace = files.getWorkspaceFiles();
-      uploadStarted = true;
-      return { url: await files.uploadFile(id, file), mimeType: file.type };
-    }
+    const value = await projectMedia.upload(binding.projectId, file, {
+      signal: controller.signal,
+      source: {
+        sourceType: "video_frame", sourceVideoAssetId: assetId, sourceCanvasId: binding.canvasId, sourceNodeId: node.id,
+      },
+    });
     controller.signal.throwIfAborted();
     if (findNode(node.id) !== node || !nodeTypes?.value?.["imageNode"]) throw new Error("画布节点已变化，请重新截帧");
     const x = node.computedPosition.x + node.dimensions.width + 40;
@@ -252,17 +249,11 @@ async function captureFrame(command: "current" | "first" | "last") {
       if (position.x < x + width && position.x + other.dimensions.width > x && position.y < y + 300 && position.y + other.dimensions.height > y) y = position.y + other.dimensions.height + 24;
     }
     addNodes({ id, type: "imageNode", position: { x, y }, data: { label: name, outputs: { image: { dataType: "IMAGE", value } } } });
-    committed = true;
     ElMessage.success("已截取为图片节点");
   } catch (error) {
     if (!controller.signal.aborted) ElMessage.error(error instanceof Error ? error.message : "截帧失败");
   } finally {
     if (frameVideo) { frameVideo.removeAttribute("src"); frameVideo.load(); }
-    if (uploadStarted && !committed) {
-      await workspace!.remove(`assets/${id}`, true).catch(error => {
-        if (error?.response?.data?.data?.code !== "ENOENT") ElMessage.error("截帧中断，临时图片清理失败");
-      });
-    }
     capturing.value = false;
     captureController = undefined;
   }

@@ -6,7 +6,7 @@
     :bottomWidth="660"
     topWidth="max-content"
     :downloadUrl="previewUrl"
-    :downloadName="outputFile?.url?.split(/[\\/]/).at(-1)"
+
     :fullscreenVisible="false"
     style="width: 360px">
     <template #topActions>
@@ -22,7 +22,7 @@
     <template #bottom>
       <el-card class="promptCard" shadow="never" :bodyStyle="{ padding: '14px 16px 12px' }">
         <referenceItem v-if="refList.length" v-model="refList" @preview="setReferencePreview" @remove="removeReference" />
-        <el-button v-if="files.binding" class="nodrag nopan" size="small" text :disabled="generating || deleting" @click="picker = true">从资产库选择</el-button>
+        <el-button class="nodrag nopan" size="small" text :disabled="generating || deleting" @click="picker = true">从资产库选择</el-button>
         <promptInput v-model="data.promptModel" v-model:text="data.prompt" :references="referenceMentions" placeholder="描述您想要的音频效果或输入待朗读文本" expandable />
         <div class="promptFooter">
           <el-select
@@ -43,7 +43,7 @@
           </el-select>
           <generationSettings v-model:voice="data.voice" v-model:language="data.language" v-model:sampleRate="data.sampleRate" v-model:format="data.format" :voices="selectedModel?.voices ?? []" :disabled="busy || !selectedModel" />
           <div class="generationActions">
-            <mediaPrice v-if="!files.binding && generationInput" :input="{ ...generationInput, mediaType: 'audio' }" :supported="selectedModel?.supportsPrice === true" />
+            <mediaPrice v-if="generationInput" :input="{ ...generationInput, projectId: media.binding.projectId, mediaType: 'audio' }" :supported="selectedModel?.supportsPrice === true" />
             <el-button
               class="sendButton"
               :icon="generating ? IconPlayerStop : IconArrowUp"
@@ -56,7 +56,7 @@
       </el-card>
     </template>
   </nodeSkeleton>
-  <assetPicker v-if="picker && files.binding" :projectId="files.binding.projectId" :types="pickerTypes" @select="addAsset" @close="picker = false" />
+  <assetPicker v-if="picker" :projectId="media.binding.projectId" :types="pickerTypes" @select="addAsset" @close="picker = false" />
 </template>
 
 <script setup lang="ts">
@@ -92,7 +92,7 @@ defineOptions({
   ] satisfies NodeHandle[],
 });
 const vLoading = ElLoading.directive;
-const { id, node, nodeProps, nodeEvent, outputs, files, ai, updateNodeInternals } = useNode({ label: "音频生成" });
+const { id, node, nodeProps, nodeEvent, outputs, media, ai, updateNodeInternals } = useNode({ label: "音频生成" });
 type PromptModel = NonNullable<InstanceType<typeof promptInput>["$props"]["modelValue"]>;
 const projectMedia = useProjectMedia();
 const history = computed(() => (node.data as { assetHistory?: NodeMediaValue[] }).assetHistory ?? []);
@@ -130,7 +130,7 @@ const selectedModel = computed(() => models.value.find(item => JSON.stringify([i
 const modelGroups = computed(() => groupNodeModels(models.value));
 const generationPrompt = computed(() => [data.value.prompt.trim(), ...refList.value.flatMap((item, index) =>
   item.dataType === "STRING" && item.value?.trim() ? [`参考 ${index + 1}：\n${item.value.trim()}`] : [])].filter(Boolean).join("\n\n"));
-const generationInput = computed<Omit<NodeAudioRequest, "directory"> | undefined>(() => {
+const generationInput = computed<NodeAudioRequest | undefined>(() => {
   const choice = selectedModel.value;
   if (!choice) return;
   return {
@@ -141,13 +141,13 @@ const generationInput = computed<Omit<NodeAudioRequest, "directory"> | undefined
     language: data.value.language,
     sampleRate: data.value.sampleRate,
     format: data.value.format,
-    outputDirectory: files.binding ? "" : `assets/${id}`,
+
     images: refList.value.flatMap(item => item.dataType === "IMAGE" && item.value ? [generationReference(item.value)] : []),
     audios: refList.value.flatMap(item => item.dataType === "AUDIO" && item.value ? [generationReference(item.value)] : []),
   };
 });
 const outputFile = computed(() => outputs.value.audio?.dataType === "AUDIO" ? outputs.value.audio.value : undefined);
-const previewUrl = files.useFileUrl(outputFile, error => showNodeError(error, "音频读取失败"));
+const previewUrl = media.useAssetUrl(outputFile);
 
 function referencesAllowed(values: NodeInputValue[]) {
   return values.filter(item => isTypeCompatible(item.dataType, ["IMAGE", "AUDIO"])).length <= 1;
@@ -218,23 +218,14 @@ async function startGeneration() {
   if (!referencesAllowed(refList.value)) throw new Error("图片和音频不能同时引用，且合计最多引用一个；文本数量不限");
   if (refList.value.some(item => item.value === undefined)) throw new Error("引用节点暂无内容，请先补充引用内容");
   if (!languageOptions.some(item => item.value === data.value.language) || !sampleRateOptions.includes(data.value.sampleRate) || !formatOptions.includes(data.value.format)) throw new Error("请重新选择有效的语种、采样率和输出格式");
-  const binding = files.binding;
+  const binding = media.binding;
   const controller = new AbortController();
   generationController = controller;
   generation = generationState.run(async () => {
-    if (binding) {
-      const results = await projectMedia.generate(binding, id, "audio", input, controller.signal);
-      controller.signal.throwIfAborted();
-      for (const item of [...results].reverse()) record(assetValue(item));
-      outputs.value.audio = { dataType: "AUDIO", value: assetValue(results[0]!) };
-      return;
-    }
-    const { directory } = await files.getWorkspaceFiles().list();
+    const results = await projectMedia.generate(binding, id, "audio", input, controller.signal);
     controller.signal.throwIfAborted();
-    const [result] = await ai.generateAudio({ ...input, directory }, controller.signal);
-    controller.signal.throwIfAborted();
-    if (!result) throw new Error("供应商未返回音频");
-    outputs.value.audio = { dataType: "AUDIO", value: { url: result.path, mimeType: result.mimeType } };
+    for (const item of [...results].reverse()) record(assetValue(item));
+    outputs.value.audio = { dataType: "AUDIO", value: assetValue(results[0]!) };
   }).catch(error => showNodeError(error, "音频生成失败")).finally(() => { generationController = undefined; });
   return { status: "generating" };
 }
@@ -248,22 +239,11 @@ async function replaceOutput(event: Event) {
   if (!file.size || file.size > 500 * 1024 * 1024) return void showNodeError("音频不能为空且不能超过 500 MB", "音频替换失败");
   uploading.value = true;
   try {
-    if (files.binding) {
-      const value = await projectMedia.upload(files.binding.projectId, file);
-      if (!disposed) {
-        record(value);
-        outputs.value.audio = { dataType: "AUDIO", value };
-      }
-      return;
+    const value = await projectMedia.upload(media.binding.projectId, file);
+    if (!disposed) {
+      record(value);
+      outputs.value.audio = { dataType: "AUDIO", value };
     }
-    const workspace = files.getWorkspaceFiles();
-    const url = await files.uploadFile(file);
-    if (disposed) {
-      await workspace.remove(url);
-      return;
-    }
-    // ACT: 替换不删除旧音频，保留复制节点与撤销记录的文件引用。
-    outputs.value.audio = { dataType: "AUDIO", value: { url, mimeType: file.type } };
   } catch (error) {
     showNodeError(error, "音频替换失败");
   } finally {
@@ -280,7 +260,7 @@ nodeEvent.on("delete", async () => {
   generationController?.abort();
   try {
     await generation;
-    await files.removeNodeFiles();
+
   } finally {
     deleting.value = false;
   }

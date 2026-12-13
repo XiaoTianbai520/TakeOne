@@ -1,19 +1,18 @@
 <template>
   <span ref="element" class="mentionThumbnail" aria-hidden="true">
-    <video v-if="previewUrl && !failed && thumbnail?.mimeType.startsWith('video/')" :src="previewUrl" preload="metadata" muted playsinline @error="failed = true" />
-    <img v-else-if="previewUrl && !failed" :src="previewUrl" alt="" draggable="false" @error="failed = true" />
+    <img v-if="previewUrl && !failed" :src="previewUrl" alt="" draggable="false" @error="failed = true" />
     <slot v-else />
   </span>
 </template>
 
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref, watch } from "vue";
-import useWorkspaceFiles from "@/lib/workspaceFiles";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { assetsApi } from "@/lib/assetsApi";
 
-const props = defineProps<{ thumbnail?: { url: string; mimeType: string }; directory?: string; globalAsset?: boolean }>();
+const props = defineProps<{ thumbnail?: { assetId: string; mimeType: string } }>();
 const element = ref<HTMLElement>();
 const inView = ref(false);
-const previewUrl = ref("");
+const previewUrl = computed(() => inView.value && props.thumbnail ? assetsApi.thumbnailUrl(props.thumbnail.assetId) : "");
 const failed = ref(false);
 let observer: IntersectionObserver | undefined;
 
@@ -23,26 +22,7 @@ onMounted(() => {
 });
 onBeforeUnmount(() => observer?.disconnect());
 
-watch([inView, () => props.thumbnail?.url, () => props.thumbnail?.mimeType, () => props.directory, () => props.globalAsset], async ([visible, path, mimeType, directory, globalAsset], _old, onCleanup) => {
-  previewUrl.value = "";
-  failed.value = false;
-  if (!visible || !path) return;
-  if (globalAsset) {
-    previewUrl.value = `/api/assets/read?path=${encodeURIComponent(path)}`;
-    return;
-  }
-  if (!directory) return;
-  let cancelled = false;
-  // ACT: 仅加载可见项并复用文件缓存；视频仍读取完整 Blob，大文件可改为服务端缩略图。
-  const preview = useWorkspaceFiles(directory).acquireUrl(path, mimeType);
-  onCleanup(() => { cancelled = true; preview.release(); });
-  try {
-    const url = await preview.url;
-    if (!cancelled) previewUrl.value = url;
-  } catch {
-    if (!cancelled) failed.value = true;
-  }
-});
+watch(previewUrl, () => { failed.value = false; });
 </script>
 
 <style scoped lang="scss">

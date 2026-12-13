@@ -26,7 +26,7 @@
         tabindex="0"
         @pointerdown.stop="startInteraction($event, handle.edge)"
         @keydown="resizeWithKeyboard($event, handle.edge)" />
-      <agent v-model="visible">
+      <agent v-model="visible" :projectId="projectId" @tool="emit('tool', $event)">
         <template #menuActions>
           <el-button
             text
@@ -46,11 +46,12 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, reactive, ref, shallowRef, watch } from "vue";
 import { IconLayoutSidebarRight, IconAppWindowBottomRight } from "@tabler/icons-vue";
+import type { AgentToolCall } from "@/components/agent/types";
 import agent from "@/components/agent/index.vue";
 
 const visible = defineModel<boolean>({ default: false });
-const props = withDefaults(defineProps<{ topOffset?: number }>(), { topOffset: 0 });
-const emit = defineEmits<{ resize: [width: number] }>();
+const props = withDefaults(defineProps<{ projectId: number; topOffset?: number }>(), { topOffset: 0 });
+const emit = defineEmits<{ resize: [width: number]; tool: [tool: AgentToolCall] }>();
 const docked = ref(true);
 const viewport = reactive({ width: window.innerWidth, height: window.innerHeight });
 const gap = computed(() => Math.min(15, viewport.width / 2, viewport.height / 2));
