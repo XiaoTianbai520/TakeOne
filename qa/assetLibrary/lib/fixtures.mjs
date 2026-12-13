@@ -1,6 +1,9 @@
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+
 /**
- * 测试媒体样本：只满足服务端「扩展名白名单 + Magic Bytes」校验与体积上限用例，
- * 不追求可播放性（媒体解码不在 M1 验收范围内）。
+ * 测试媒体样本：图片/音频只需满足「扩展名白名单 + Magic Bytes」校验；
+ * 视频需要真实可解码（FFmpeg 合成与首帧缩略图链路会真正解码），故读取旁置的 1 秒 testsrc 短片。
  */
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 /** 1x1 PNG（含 IHDR/IDAT/IEND），用于详情与缩略图链路。 */
@@ -24,6 +27,15 @@ export function mp4Buffer() {
   box.write('iso2', 16, 'ascii');
   box.write('mp41', 20, 'ascii');
   return box;
+}
+
+/** 真实可解码的 1 秒测试短片（96x96、10fps、H.264）；缺失时回退到 ftyp 盒。 */
+export function qaClipBuffer() {
+  try {
+    return readFileSync(fileURLToPath(new URL('../fixtures/qaClip.mp4', import.meta.url)));
+  } catch {
+    return mp4Buffer();
+  }
 }
 
 export function mp3Buffer() {
@@ -74,11 +86,24 @@ export function oversizedVideo(limitBytes = 500 * 1024 * 1024) {
 }
 
 export function mediaSample(kind) {
+  if (kind === 'videoUnique' || kind === 'clipUnique') {
+    // QA 数据目录被清理后，库里的 storage_object 行仍可能指向已不存在的文件；
+    // 视频样本追加一个合法的 free 盒让内容每次唯一，避免 SHA-256 去重命中这些孤儿对象。
+    const base = qaClipBuffer();
+    const payload = Buffer.from(`qa-${Date.now()}-${Math.random().toString(36).slice(2)}`);
+    const size = Buffer.alloc(4);
+    size.writeUInt32BE(payload.length + 8);
+    return {
+      buffer: Buffer.concat([base, size, Buffer.from('free', 'ascii'), payload]),
+      filename: kind === 'clipUnique' ? 'qaClip.mp4' : 'sample.mp4',
+      type: 'video/mp4',
+    };
+  }
   switch (kind) {
     case 'image':
       return { buffer: pngBuffer(), filename: 'sample.png', type: 'image/png' };
     case 'video':
-      return { buffer: mp4Buffer(), filename: 'sample.mp4', type: 'video/mp4' };
+      return { buffer: qaClipBuffer(), filename: 'sample.mp4', type: 'video/mp4' };
     case 'audio':
       return { buffer: mp3Buffer(), filename: 'sample.mp3', type: 'audio/mpeg' };
     case 'wav':
@@ -86,6 +111,8 @@ export function mediaSample(kind) {
     case 'mismatch':
       // 扩展名合法（.mp4）但内容为 GIF：用于错误分支的路径零泄露探针。
       return { buffer: gifContentNamedPng(), filename: 'mismatch.mp4', type: 'video/mp4' };
+    case 'clip':
+      return { buffer: qaClipBuffer(), filename: 'qaClip.mp4', type: 'video/mp4' };
     default:
       throw new Error(`未知媒体样本: ${kind}`);
   }

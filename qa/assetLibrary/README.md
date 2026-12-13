@@ -70,6 +70,8 @@ node qa/assetLibrary/run.mjs --suite=perf
 | `ASSET_QA_DB_URL` / `ASSET_QA_DB_USER` / `ASSET_QA_DB_PASSWORD` | 远程测试库 / `root` / 空 | EXP-03 回拨 `deleted_at` 用；密码留空则该用例 skip |
 | `ASSET_QA_PG_JDBC_JAR` | 空（自动搜 `~/.m2`） | EXP-03 调起 `tools/backdateTrash.java` 所需驱动 |
 | `ASSET_QA_PERF` / `ASSET_QA_PERF_COUNT` | 空 / `1000` | 开启性能套件与造数规模 |
+| `ASSET_QA_MOCK_MEDIA_URL` | 空 | `tools/mockMediaServer.mjs` 地址（默认 `http://127.0.0.1:4599`）；开启 GEN-01..03 与 FF-01/02 |
+| `ASSET_QA_MOCK_LLM_URL` | 空 | `tools/mockLlmServer.mjs` 地址（默认 `http://127.0.0.1:4600`）；开启 AGT-01..05 |
 
 ## 4. 退出码与产物
 
@@ -99,11 +101,24 @@ node qa/assetLibrary/run.mjs --suite=perf
 
 新增接口时，只要走 `ApiClient`，扫描自动生效；`suites/06_pathLeak.mjs` 额外对 15 个错误分支与 11 个成功响应做独立复核，并校验扫描规则本身（正样本必命中、负样本必干净）。
 
-## 7. 已知限制
+## 7. 桌面浏览器 E2E（`e2e/desktopE2E.mjs`）
+
+```powershell
+node qa/assetLibrary/e2e/desktopE2E.mjs                  # 1280/1440/1920 依次跑
+node qa/assetLibrary/e2e/desktopE2E.mjs --viewport=1920  # 单视口
+node qa/assetLibrary/e2e/desktopE2E.mjs --headed         # 可视化
+```
+
+- 前置：前端 dev server（默认 `http://127.0.0.1:5173`，`ASSET_QA_WEB_URL` 可改）、后端 `ASSET_TEST_BASE_URL`、Mock LLM 与媒体服务；Chromium 可执行文件优先取 `ASSET_QA_CHROMIUM`，否则用本机 Playwright 缓存。
+- 账号：每个视口注册独立账号（`qa_<runId>_<width>`），并通过 `tools/seedLanguageProvider.java` + `PUT /api/settings/save` 写入可用模型与 `helloCompleted`，以便直接登录而非走引导页。
+- 断言：登录、无横向溢出、上传图片、搜索过滤、建子文件夹并上传视频、批量移入回收站（剩余天数）、卡片内联还原、页面文本零泄露、网络抓包零泄露（URL + 响应体 + `Set-Cookie`）、控制台无 error、项目工作台「项目资产」页签可取用。
+- 产物：`reports/e2e-<runId>.json`（逐视口用例结果与 `leaks`）。
+
+## 8. 已知限制
 
 - 缩略图仅校验 M1 回退与 M2 webp 命中，不校验转码质量与首帧正确性。
 - 性能套件默认关闭；`PERF-*` 阈值由测试侧定义（Spec 尚未收录，见 `m2Plan.md` A22）。
-- 生成/FFmpeg 用例依赖真实供应商与 FFmpeg 安装，缺失时 SKIP 并在报告注明探测结论。
+- 生成/FFmpeg 用例依赖本机 FFmpeg 静态包与本地 Mock 供应商，缺失时 SKIP 并在报告注明探测结论；`m3Plan.md` §1 记录安装位置。
 - `lib/zip.mjs` 只解析 store/deflate，不支持 ZIP64 与加密 ZIP；后端输出 ZIP64 时明确报错。
 - 并发仅覆盖画布/文档「同 revision 双请求」竞态与批量上传造数，不做容量/洪峰压测。
 - `assetCount`、`remainingDays` 等派生值按响应声明断言，不做跨服务端时钟的边界推演。

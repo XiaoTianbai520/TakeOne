@@ -2,7 +2,11 @@
  * M1 资产库验收测试的运行期配置。
  * 所有可变量走环境变量，脚本本身不含任何服务器地址/口令硬编码。
  */
+import { fileURLToPath } from 'node:url';
+
 const runId = process.env.ASSET_TEST_RUN_ID ?? `m1${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+// 报告目录按脚本位置解析，避免在不同工作目录下启动时生成重复层级（qa/assetLibrary/qa/assetLibrary/...）。
+const defaultReportDir = fileURLToPath(new URL('../reports', import.meta.url));
 
 export const config = {
   runId,
@@ -19,7 +23,7 @@ export const config = {
   /** 单个请求超时（毫秒）。 */
   timeoutMs: Number(process.env.ASSET_TEST_TIMEOUT_MS ?? 120000),
   /** 报告输出目录。 */
-  reportDir: process.env.ASSET_TEST_REPORT_DIR ?? 'qa/assetLibrary/reports',
+  reportDir: process.env.ASSET_TEST_REPORT_DIR ?? defaultReportDir,
   /** 失败即停（默认跑完所有用例）。 */
   failFast: process.env.ASSET_TEST_FAIL_FAST === '1',
   /**
@@ -39,6 +43,14 @@ export const config = {
   dbUser: process.env.ASSET_QA_DB_USER ?? 'root',
   dbPassword: process.env.ASSET_QA_DB_PASSWORD ?? process.env.TOONFLOW_DB_PASSWORD ?? '',
   pgJdbcJar: process.env.ASSET_QA_PG_JDBC_JAR ?? '',
+  /**
+   * 本地轻量 Mock 媒体供应商地址（tools/mockMediaServer.mjs）。
+   * 服务端需 `toonflow.media.allow-private-network=true` 才允许 127.0.0.1 供应商；
+   * 留空时 GEN-02/03 仍会跳过，不会把环境缺失记成后端缺陷。
+   */
+  mockMediaUrl: (process.env.ASSET_QA_MOCK_MEDIA_URL ?? '').trim(),
+  /** Mock 供应商 id（模板 id，需匹配 ^[a-z][a-zA-Z0-9]{0,63}$）。 */
+  mockProviderId: process.env.ASSET_QA_MOCK_PROVIDER_ID ?? 'qamock',
   /** 性能阈值与批量造数的规模。 */
   perf: {
     listMs: Number(process.env.ASSET_QA_PERF_LIST_MS ?? 1500),

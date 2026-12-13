@@ -25,6 +25,9 @@ const SUITES = [
   { id: 'mediaIngest', title: 'M2 媒体生成/FFmpeg 自动入库与缩略图', load: () => import('./suites/08_mediaIngest.mjs') },
   { id: 'trashExpiry', title: 'M2 回收站过期与物理回收', load: () => import('./suites/09_trashExpiry.mjs') },
   { id: 'perf', title: 'M2 性能门槛（默认关闭）', load: () => import('./suites/10_performance.mjs') },
+  { id: 'legacy', title: 'M3 旧路径接口下线', load: () => import('./suites/11_legacyEndpoints.mjs') },
+  { id: 'agent', title: 'M3 Agent 语义化工具端到端', load: () => import('./suites/12_agentTools.mjs') },
+  { id: 'legacyMigration', title: 'M3 存量物理工作区迁移', load: () => import('./suites/13_legacyMigration.mjs') },
   // 路径零泄露放最后：LEAK-05 是终局门禁，读取全程累积的 leaks。
   { id: 'pathLeak', title: '路径零泄露与错误信息安全', load: () => import('./suites/06_pathLeak.mjs') },
 ];
@@ -118,6 +121,7 @@ async function main() {
     runId: config.runId,
     projectId: provisioned.projectId,
     projectName: provisioned.projectName,
+    projectDirectory: provisioned.projectDirectory,
     clients: provisioned.clients,
     session: provisioned.session,
     mode: provisioned.mode,

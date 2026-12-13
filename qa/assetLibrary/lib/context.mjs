@@ -126,6 +126,8 @@ export async function provision(leaks) {
     mode,
     projectId: projectView.id,
     projectName,
+    // 迁移套件要在物理目录里铺「旧世界」夹具，直接复用服务端返回的规范目录。
+    projectDirectory: projectView.directory ?? null,
     clients,
     session: accounts,
     async relogin() {

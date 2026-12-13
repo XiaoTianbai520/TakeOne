@@ -27,6 +27,24 @@ function classify(res) {
   return { kind: 'unexpected', reason: `未预期响应 ${effective}（HTTP ${res.status}）：${text.slice(0, 200)}` };
 }
 
+/** 解析 SSE 帧（`data: {json}`），忽略保活注释与空行；解析失败的帧丢弃。 */
+function parseSseFrames(text) {
+  const frames = [];
+  for (const line of String(text ?? '').split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed.startsWith('data:')) continue;
+    const payload = trimmed.slice(5).trim();
+    if (!payload || payload === '[DONE]') continue;
+    try {
+      const parsed = JSON.parse(payload);
+      if (parsed && typeof parsed === 'object') frames.push(parsed);
+    } catch {
+      // 非 JSON 帧（例如纯文本心跳）不参与断言
+    }
+  }
+  return frames;
+}
+
 const DONE_STATES = new Set(['succeeded', 'success', 'completed', 'done', 'finished']);
 
 /** 兼容同步返回 assets 与异步 taskId 两种形态；超时返回 null 而不是抛错。 */
@@ -75,13 +93,14 @@ export default {
     });
 
     test('GEN-01', '媒体生成改用 projectId + assetId 参考素材', 'P0', async (ctx, assert) => {
+      const provider = ctx.state.provider;
       const res = await ctx.clients.owner.post('/api/ai/media/generate', {
         json: {
           mediaType: 'image',
           projectId: ctx.projectId,
           prompt: `qa_gen_${ctx.runId}`,
-          providerId: 'qa_probe_missing',
-          model: 'qa-probe',
+          providerId: provider?.providerId ?? 'qa_probe_missing',
+          modelId: provider?.imageModelId ?? 'qa-probe',
           images: [{ assetId: ctx.state.imageAsset.id }],
           sourceCanvasId: ctx.state.canvasId,
           sourceNodeId: `qa_node_${ctx.runId}`,
@@ -95,33 +114,63 @@ export default {
       if (verdict.kind === 'not-ready') assert.ok(false, `M2 未落地（仍要求 directory/cwd）：${verdict.reason}`);
       if (verdict.kind === 'no-ffmpeg') assert.ok(false, `生成接口返回 FFmpeg 错误，端点疑似串台：${verdict.reason}`);
       if (verdict.kind === 'no-provider') {
-        // 环境无媒体供应商时，本用例仍证明契约已接受 projectId + assetId 参考素材（不再索要 directory），
-        // 真实出图 + 自动入库留给 GEN-02/03，由供应商可用性决定是否跳过。
+        // 只配了探测用的假 providerId 时，本条仅证明契约已接受 projectId + assetId（不再索要 directory），
+        // 真实出图/出视频的自动入库由 GEN-02/03 覆盖，取决于 Mock 供应商是否就绪。
         ctx.generationNote = verdict.reason;
-        ctx.generatedAssets = null;
+        ctx.generatedImage = null;
         return;
       }
-      ctx.generatedAssets = await pollGeneration(ctx, ctx.clients.owner, res);
+      assert.eq(verdict.kind, 'ok', `生成接口应接受 projectId + assetId：${verdict.reason ?? ''}`);
+      const assets = await pollGeneration(ctx, ctx.clients.owner, res);
+      if (!assets?.length) assert.ok(false, `生成接口成功但未返回 assets：${res.text.slice(0, 240)}`);
+      ctx.generatedImage = assets[0];
+      ctx.generatedAssets = assets;
     });
 
-    test('GEN-02', '生成成功自动入库：sourceType/generationMeta/sourceCanvasId/sourceNodeId', 'P0', async (ctx, assert) => {
-      const asset = ctx.generatedAssets?.[0];
+    test('GEN-02', '生图自动入库：sourceType/generationMeta/sourceCanvasId/sourceNodeId + 落位', 'P0', async (ctx, assert) => {
+      const asset = ctx.generatedImage;
       if (!asset) assert.skip(`生成产物不可得（${ctx.generationNote ?? '生成超时'}），自动入库链路未实测`);
+      assert.eq(asset.mediaType, 'image', '生图产物 mediaType');
       assert.eq(asset.sourceType, 'ai_generated', 'sourceType');
       assert.ok(asset.generationMeta && typeof asset.generationMeta === 'object', 'generationMeta 应为对象');
       assert.eq(asset.sourceCanvasId, ctx.state.canvasId, 'sourceCanvasId 应回写请求值');
       assert.eq(asset.sourceNodeId, `qa_node_${ctx.runId}`, 'sourceNodeId 应回写请求值');
       assert.match(asset.contentSha256, /^[0-9a-f]{64}$/, 'contentSha256 必填');
+      assert.eq(asset.generationMeta.modelId, ctx.state.provider.imageModelId, 'generationMeta.modelId 应记录实际模型');
+      assert.eq(asset.folderId, ctx.state.folderId, '应落入请求的 folderId');
+      assert.includes((asset.tags ?? []).map((tag) => tag.id), ctx.state.tagId, '应带请求的标签');
       const read = await ctx.clients.owner.get(`/api/assets/${asset.id}`);
       assert.status(read, 200, '生成资产可读');
     });
 
-    test('GEN-03', '生成产物按 folderId/tagIds 落位并进入统一列表', 'P1', async (ctx, assert) => {
-      const asset = ctx.generatedAssets?.[0];
-      if (!asset) assert.skip('无自动入库产物可验证');
-      assert.eq(asset.folderId, ctx.state.folderId, '应落入请求的 folderId');
-      const tagIds = (asset.tags ?? []).map((tag) => tag.id);
-      assert.includes(tagIds, ctx.state.tagId, '应带请求的标签');
+    test('GEN-03', '生视频自动入库并进入统一列表', 'P0', async (ctx, assert) => {
+      const provider = ctx.state.provider;
+      if (!provider) assert.skip(`无可用媒体供应商（${ctx.generationNote ?? '未配置 Mock 供应商'}），生视频自动入库未实测`);
+      const res = await ctx.clients.owner.post('/api/ai/media/generate', {
+        json: {
+          mediaType: 'video',
+          projectId: ctx.projectId,
+          prompt: `qa_gen_video_${ctx.runId}`,
+          providerId: provider.providerId,
+          modelId: provider.videoModelId,
+          sourceCanvasId: ctx.state.canvasId,
+          sourceNodeId: `qa_vnode_${ctx.runId}`,
+          folderId: ctx.state.folderId,
+          tagIds: [ctx.state.tagId],
+        },
+        label: '生成视频',
+      });
+      const verdict = classify(res);
+      assert.eq(verdict.kind, 'ok', `生视频接口应成功：${verdict.reason ?? ''}`);
+      const assets = await pollGeneration(ctx, ctx.clients.owner, res);
+      if (!assets?.length) assert.ok(false, `生视频成功但未返回 assets：${res.text.slice(0, 240)}`);
+      const asset = assets[0];
+      assert.eq(asset.mediaType, 'video', '生视频产物 mediaType');
+      assert.eq(asset.sourceType, 'ai_generated', 'sourceType');
+      assert.eq(asset.sourceNodeId, `qa_vnode_${ctx.runId}`, 'sourceNodeId 应回写请求值');
+      assert.eq(asset.generationMeta?.modelId, provider.videoModelId, 'generationMeta.modelId 应记录实际模型');
+      const content = await ctx.clients.owner.raw(`/api/assets/${asset.id}/content`);
+      assert.status(content, 200, '生成视频内容可下载');
       const list = await ctx.clients.owner.get('/api/assets', {
         query: { scope: 'project', projectId: ctx.projectId, folderId: ctx.state.folderId, pageSize: config.maxBatchDownload },
       });
@@ -154,11 +203,17 @@ export default {
       if (verdict.kind === 'not-ready') assert.skip(`M2 未落地：${verdict.reason}`);
       if (verdict.kind === 'no-ffmpeg') assert.skip(verdict.reason);
       if (verdict.kind === 'unexpected') assert.ok(false, `FFmpeg 接口异常：${verdict.reason}`);
-      const data = res.body?.data ?? {};
-      ctx.outputAsset = data.outputAsset ?? (Array.isArray(data.assets) ? data.assets[0] : null);
+      // 该接口是 SSE：帧形如 data: {"event":"end","args":[...],"outputAsset":{...}}
+      const frames = parseSseFrames(res.text);
+      const withAsset = frames.find((frame) => frame.outputAsset);
+      ctx.outputAsset = withAsset?.outputAsset ?? null;
+      ctx.state.ffmpegFrames = frames.map((frame) => frame.event);
       if (!ctx.outputAsset) {
-        assert.skip(`响应未携带 outputAsset（疑似流式协议或参数未生效）：${res.text.slice(0, 200)}`);
+        assert.skip(`SSE 未携带 outputAsset（事件：${frames.map((f) => f.event).join(',') || '无'}）：${res.text.slice(0, 200)}`);
       }
+      const assetId = ctx.outputAsset.id;
+      assert.ok(typeof ctx.outputAsset.sourceType === 'string' && ctx.outputAsset.sourceType.length > 0, 'outputAsset 应含 sourceType');
+      assert.ok(assetId, 'outputAsset 应含 id');
     });
 
     test('FF-02', '成片自动入库为 ffmpeg_export 并自动打 final_cut 预设标签', 'P0', async (ctx, assert) => {
@@ -183,7 +238,8 @@ export default {
       return res.body.data;
     };
     ctx.state.imageAsset = await upload('image', { name: `qa_gen_img_${ctx.runId}` });
-    ctx.state.videoAsset = await upload('video', { name: `qa_gen_vid_${ctx.runId}` });
+    // 视频内容按运行唯一（追加 free 盒），避免命中历史孤儿 storage_object（数据目录清理后留下）。
+    ctx.state.videoAsset = await upload('videoUnique', { name: `qa_gen_vid_${ctx.runId}` });
 
     const folder = await ctx.clients.owner.post('/api/assets/folders', {
       json: { scope: 'project', projectId: ctx.projectId, name: `qa_gen_dir_${ctx.runId}` },
@@ -199,5 +255,40 @@ export default {
 
     const canvases = await ctx.clients.owner.get(`/api/projects/${ctx.projectId}/canvases`);
     ctx.state.canvasId = canvases.body?.data?.[0]?.id ?? null;
+
+    // Mock 供应商：只在显式给了 ASSET_QA_MOCK_MEDIA_URL 时注册，避免把「没配环境」写成「后端缺陷」。
+    // 模板走 binaryResponse，引擎会把固定字节直接落盘，等价于「模型出图/出视频」。
+    ctx.state.provider = null;
+    if (config.mockMediaUrl) {
+      const source = JSON.stringify({
+        id: config.mockProviderId,
+        label: 'QA Mock 媒体供应商',
+        baseUrl: config.mockMediaUrl,
+        protocol: 'http',
+        endpoints: {
+          image: { method: 'GET', path: '/mock/image.png', binaryResponse: true },
+          video: { method: 'GET', path: '/mock/video.mp4', binaryResponse: true },
+        },
+        models: [
+          { id: 'mock-image', label: 'Mock 图像', type: 'image' },
+          { id: 'mock-video', label: 'Mock 视频', type: 'video' },
+        ],
+      });
+      const added = await ctx.clients.owner.post('/api/providers/media/add', { json: { source }, label: '注册 Mock 供应商' });
+      if (added.status !== 200 && added.status !== 409) {
+        ctx.generationNote = `Mock 供应商注册失败：${added.status} ${added.text.slice(0, 200)}`;
+      } else {
+        const models = await ctx.clients.owner.get('/api/ai/media/models');
+        const list = Array.isArray(models.body?.data) ? models.body.data : [];
+        const own = list.filter((item) => item.providerId === config.mockProviderId);
+        const imageModelId = own.find((item) => item.type === 'image')?.id;
+        const videoModelId = own.find((item) => item.type === 'video')?.id;
+        if (!imageModelId || !videoModelId) {
+          ctx.generationNote = `Mock 供应商模型目录不完整：${JSON.stringify(own).slice(0, 200)}`;
+        } else {
+          ctx.state.provider = { providerId: config.mockProviderId, imageModelId, videoModelId };
+        }
+      }
+    }
   },
 };

@@ -211,5 +211,41 @@ export default {
       });
       assert.status(res, 400, '空文件');
     });
+
+    test('UP-13', '视频截帧上传：sourceType=video_frame + sourceVideoAssetId 落 generationMeta', 'P0', async (ctx, assert) => {
+      const video = assert.data(
+        await ctx.clients.owner.upload('/api/assets/upload', {
+          fields: { scope: 'personal', name: `qa_frame_src_${ctx.runId}` },
+          file: { ...mediaSample('video'), filename: `qa_frame_src_${ctx.runId}.mp4` },
+        }),
+        '上传源视频',
+      );
+      const frame = assert.data(
+        await ctx.clients.owner.upload('/api/assets/upload', {
+          fields: {
+            scope: 'personal',
+            name: `qa_frame_${ctx.runId}`,
+            sourceType: 'video_frame',
+            sourceVideoAssetId: video.id,
+          },
+          file: { ...mediaSample('image'), filename: `qa_frame_${ctx.runId}.png` },
+        }),
+        '截帧上传',
+      );
+      assert.eq(frame.sourceType, 'video_frame', 'sourceType 应保留 video_frame');
+      assert.eq(frame.mediaType, 'image', '截帧产物应为图片');
+      assert.eq(frame.generationMeta?.sourceVideoAssetId, video.id, 'generationMeta.sourceVideoAssetId 应回写源视频');
+      const detail = assert.data(await ctx.clients.owner.get(`/api/assets/${frame.id}`), '截帧详情');
+      assert.eq(detail.sourceType, 'video_frame', '详情应保持截帧语义');
+    });
+
+    test('UP-14', 'sourceType 非法取值返回 400', 'P1', async (ctx, assert) => {
+      const res = await ctx.clients.owner.upload('/api/assets/upload', {
+        fields: { scope: 'personal', name: `qa_bad_st_${ctx.runId}`, sourceType: 'ffmpeg_export' },
+        file: { ...mediaSample('image') },
+      });
+      assert.status(res, 400, '非法 sourceType');
+      assert.match(String(res.text), /sourceType/i, '错误信息应指明 sourceType');
+    });
   },
 };
