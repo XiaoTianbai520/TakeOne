@@ -1,26 +1,29 @@
-# TakeOne 产品需求文档（PRD）与工程交付标准（v1.2 AgentScope Java 单后端与多智能体协作版）
+# TakeOne 产品需求文档（PRD）与工程交付标准（v1.3 去路径化资产库与逻辑创作对象版）
 
-> **文档版本**：`v1.2.0`（基于 `v1.1.0` 多用户协作基线与已归档的 [`takeOnePrdV1.0.md`](archive/takeOnePrdV1.0.md) 演进）
-> **最后更新**：`2026-12-12`
+> **文档版本**：`v1.3.0`（基于 `v1.2.0` AgentScope Java 单后端基线与已归档的 [`takeOnePrdV1.0.md`](archive/takeOnePrdV1.0.md) 演进）
+> **最后更新**：`2026-12-13`
 > **状态**：正式生效（Active Baseline — 指导研发、契约修订与验收）
 > **品牌基准**：产品品牌名唯一为 **TakeOne**（Logo 资产见 `packages/assets/logo.svg` 与 `packages/assets/logoBadge.svg`）。正文所有产品名、页面文案、Agent 名称一律为 `TakeOne`；历史代码与基础设施标识符（`@toonflow/*`、`TOONFLOW_DATA_DIR`、`toonflowCanvas`、数据库 `toonflow`、Java 包 `com.toonflow.server`）按 [`AGENTS.md`](../AGENTS.md) 约定保持不变，**新增标识符一律不再使用旧品牌词根**。
 > **配套基准文档**：
 > - 历史 v1.0 基线归档：[`docs/archive/takeOnePrdV1.0.md`](archive/takeOnePrdV1.0.md)
-> - 接口契约规范：[`docs/apiContract.md`](apiContract.md)（`v1.3.0`，含 `DEC-15` 与异步媒体任务端点）
+> - 接口契约规范：[`docs/apiContract.md`](apiContract.md)（`v1.4.0`，含 `DEC-17` 去路径化资产库与逻辑对象接口契约）
+> - 资产库专题 PRD 与工程技术规范：[`docs/assetLibraryPrd.md`](assetLibraryPrd.md)、[`docs/assetLibrarySpec.md`](assetLibrarySpec.md)（`v1.2.1`）
 > - 视觉设计规范与登录设计稿：[`docs/design.md`](design.md)（含全部设计稿索引）、[`docs/design/loginRedesignV2.html`](design/loginRedesignV2.html)（登录页 v2「双栏叙事」）、[`docs/design/loginResponsiveV2.html`](design/loginResponsiveV2.html)（分辨率与浏览器缩放适配规则）、[`docs/design/loginPrototype.html`](design/loginPrototype.html)（响应式原型）；历史方案评审归档见 [`docs/design/archive/`](design/archive/)
-> - 用户操作手册：[`docs/userManual.md`](userManual.md)（`v1.1`，面向终端用户的界面操作说明）
+> - 用户操作手册：[`docs/userManual.md`](userManual.md)（面向终端用户的界面操作说明，已同步双层资产库与逻辑工作台交互）
 
 | 版本号 | 日期 | 变更摘要 |
 | :--- | :--- | :--- |
 | `TakeOne v1.0`（已归档） | `2026-12-02` | 完成初始多端协同底座、7 大内聚画布节点、5 大文档扩展、Agent 工具与服务端托管工作区闭环，归档至 `docs/archive/takeOnePrdV1.0.md` |
 | `v1.1.0` | `2026-12-02` | 新增**多用户账号体系与多用户项目协作管理**：极简用户名+密码注册登录、系统管理员后台、用户级完全独立的模型算力与个人空间隔离、项目三级协作权限（`Owner` / `Manager` / `Editor`） |
 | `v1.2.0` | `2026-12-12` | **架构收敛为纯 `Vue 3 + Spring Boot 3 (Java 21 + AgentScope Java) + PostgreSQL 16` 单后端**：引入 AgentScope Java 2.x 接管主 Agent 运行时与短剧 Multi-Agent 并行/流水线编排（`scriptwriter` / `prompt_designer` / `canvas_director` / `post_editor`），会话与长期记忆入库（`V3`）；以声明式 HTTP JSON 模板 + SSRF 防护 + PostgreSQL 异步媒体任务状态机（`V4`）取代 `node:vm` 任意脚本执行；下线 Bun `apps/agentRuntime`（归档至 `legacy/bun-agent-runtime`）并默认关闭磁盘快照双写 |
+| `v1.3.0` | `2026-12-13` | **彻底去路径化与双层可视化资产库重构（`V5` + `DEC-17`）**：以逻辑创作对象（`workspace_canvas` / `workspace_document`）和双层资产库（项目共享资产 + 个人私有资产，配内容哈希去重受管对象存储 `storage_object`、5 层虚拟文件夹、5 大短剧预设标签 + 自定义标签、画布引用索引 `asset_canvas_ref`、30 天回收站与批量 ZIP 下载）全面替代原工作区物理文件树；媒体生成、视频截帧、FFmpeg 成片与 Agent 四大工具包全部切换为 `projectId` + `assetId` / `docId` 逻辑标识，彻底下线旧 `/api/workspaces/files/*` 与旧路径版 `/api/assets/*` 接口；新增存量项目幂等迁移器与管理员触发接口 |
 
 > [!IMPORTANT]
 > **工程基准继承与演进声明**
-> 1. **基线继承**：`TakeOne v1.0/v1.1` 中已建成的核心创作能力与多用户 RBAC 隔离——无限画布 7 大内聚节点、文档工作台 5 大扩展、画布与提问反向 RPC、FFmpeg 成片合成、三类流式协议及 SHA-256 `revision` 乐观锁——在 `v1.2` 中**完整保留且不退化**。
+> 1. **基线继承**：`TakeOne v1.0/v1.1` 中已建成的核心创作能力与多用户 RBAC 隔离——无限画布 7 大内聚节点、文档工作台 5 大扩展、画布与提问反向 RPC、FFmpeg 成片合成、三类流式协议及 SHA-256 `revision` 乐观锁——在 `v1.3` 中**完整保留且不退化**。
 > 2. **v1.2 单后端收敛**：彻底消除双语言运行时分裂与 `DataSnapshotSyncService` 磁盘双写包袱，所有智能体推理、多智能体编排、声明式媒体生成与异步任务均在 `apps/server`（JDK 21 虚拟线程）内原生执行并直读写 PostgreSQL 16。
-> 3. **系统运维边界（DEC-15）**：FFmpeg 运行方式由部署统一指定。系统管理员在 Web 设置中管理下载并查看诊断，普通成员查看可用状态，依赖缺失只反馈给发起方。媒体供应商在线调试器仅供系统管理员使用，个人供应商仍遵循 U3 的归属规则。账号封禁须走管理 API 以触发 `UserStreamRegistry.abortAll()` 即时断流。
+> 3. **v1.3 资产库与去路径化（DEC-17）**：全站页面、路由（`/assets`、`/workspace/:projectId`）、REST 接口与 Agent 工具 100% 移除服务器物理目录 `directory` 与相对路径 `path`，媒体文件统一落盘于受管对象存储 `data/objects/` 并通过逻辑 ID 鉴权与 Range 流式访问；详细产品需求与工程契约见 [`docs/assetLibraryPrd.md`](assetLibraryPrd.md) 与 [`docs/assetLibrarySpec.md`](assetLibrarySpec.md)。
+> 4. **系统运维边界（DEC-15）**：FFmpeg 运行方式由部署统一指定。系统管理员在 Web 设置中管理下载并查看诊断，普通成员查看可用状态，依赖缺失只反馈给发起方。媒体供应商在线调试器仅供系统管理员使用，个人供应商仍遵循 U3 的归属规则。账号封禁须走管理 API 以触发 `UserStreamRegistry.abortAll()` 即时断流。
 
 ---
 

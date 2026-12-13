@@ -1,10 +1,10 @@
 # TakeOne Next-Gen API 接口契约规范（API Contract Specification）
 
-> **文档版本**：`v1.3.0`（对应活跃产品需求基准 `v1.2.0`，含 `DEC-01 ~ DEC-16`）
-> **最后更新**：`2026-12-12`
-> **状态**：已封板（增量变更 `DEC-16` 已登记：AgentScope Java 单后端收敛与异步媒体任务状态机）
+> **文档版本**：`v1.4.0`（对应活跃产品需求基准 `v1.3.0`，含 `DEC-01 ~ DEC-17`）
+> **最后更新**：`2026-12-13`
+> **状态**：已封板（增量变更 `DEC-17` 已登记：彻底去路径化双层资产库、逻辑创作对象、语义化 Agent 工具与存量迁移）
 > **品牌基准**：产品品牌名为 **TakeOne**；文档标题、示例文案中的品牌一律为 `TakeOne`，`@toonflow/*` 等属历史代码标识符不随品牌更名，新增 Cookie 与会话字段统一采用新品牌命名（`takeOneSession`）。
-> **配套基准文档**：[`takeOnePrd.md`](takeOnePrd.md)（`v1.2.0` 活跃基准；v1.0 归档基线见 [`takeOnePrdV1.0.md`](archive/takeOnePrdV1.0.md)）
+> **配套基准文档**：[`takeOnePrd.md`](takeOnePrd.md)（`v1.3.0` 活跃基准；v1.0 归档基线见 [`takeOnePrdV1.0.md`](archive/takeOnePrdV1.0.md)）、[`assetLibraryPrd.md`](assetLibraryPrd.md)（资产库专题 PRD）、[`assetLibrarySpec.md`](assetLibrarySpec.md)（`v1.2.1` 资产库与逻辑对象接口详规）
 
 | 版本号 | 日期 | 变更摘要 |
 | :--- | :--- | :--- |
@@ -18,6 +18,7 @@
 | `v1.2.2` | `2026-12-05` | 落实 `DEC-14`：彻底下线桌面/本地目录遗留接口 `GET /api/workspaces/list` 与 `POST /api/workspaces/selectDirectory`，全量接口总数 `87 → 85`（Spring Boot 61 + Bun 协同/代理 24）；同步清理前端桌面/移动端平台桥接、绝对路径复制与上游遥测上报 |
 | `v1.2.3` | `2026-12-06` | 落实 `DEC-15`：FFmpeg 采用部署级运行方式，限制安装详情与进度，退役全站通知；供应商在线调试仅限系统管理员。接口总数 `85 → 84`（Spring Boot 60 + Bun 协同/代理 24） |
 | `v1.3.0` | `2026-12-12` | 落实 `DEC-16`：**全量接口收敛至单一 `apps/server`（JDK 21 + Spring Boot 3 + AgentScope Java 2.x）**，下线独立 Bun `apps/agentRuntime`（归档至 `legacy/bun-agent-runtime`）并默认关闭磁盘快照双写；新增 4 个异步媒体任务状态机端点（`/api/ai/media/tasks/**`），原 `/api/providers/media/*` 升级为声明式 HTTP JSON 模板（含 SSRF 防护），原 `/api/agent/*` 新增短剧 Multi-Agent 并行与流水线编排。接口总数 `84 → 88`（全部由 `apps/server` 原生提供，公开 3 个、需登录 85 个） |
+| `v1.4.0` | `2026-12-13` | 落实 `DEC-17`（对应 `takeOnePrd.md` `v1.3.0` 与 [`assetLibrarySpec.md`](assetLibrarySpec.md) `v1.2.1`）：**全面去路径化重构**，彻底下线旧 `/api/workspaces/check`、`/api/workspaces/files/*`（10 个）与旧路径版 `/api/assets/{list,read,save,mkdir,rename,remove}`（6 个）；新增逻辑画布（`/api/projects/{projectId}/canvases/**`，7 个）、逻辑文档（`/api/projects/{projectId}/documents/**`，6 个）、双层资产库/文件夹/标签/回收站/ZIP 打包下载（`/api/assets/**`，22 个）及管理员存量迁移接口 `POST /api/admin/assets/migration`（1 个）；`/api/ai/media/**`、`/api/ai/generate`、`/api/ffmpeg/execute` 与 `/api/agent/**` 全面由 `directory` 切换为 `projectId` + `assetId`（含 `POST /api/agent` 可选 `readOnly` 透传），全量接口总数 `88 → 108`（全部由 `apps/server` 原生提供，公开 3 个、需登录 105 个） |
 
 > [!IMPORTANT]
 > **文档命名与权威性声明（Document Authority & Governance）**
@@ -1749,6 +1750,7 @@ flowchart LR
 | **DEC-14** | 彻底清理桌面/移动端遗留接口与桥接 | 下线移除服务端目录浏览接口 `GET /api/workspaces/list` 与宿主机原生文件夹选择接口 `POST /api/workspaces/selectDirectory`（删除 `WorkspaceDirectoryPicker`），全量接口总数锁定为 **85 个**（Spring Boot 61 + Bun 协同/代理 24，其中公开 3 个、需登录 82 个）。前端同步移除桌面/移动端平台桥接（`platform.ts`、`clipboard.ts` 桌面分支、`saveFile.ts` 桌面/移动分支、`browserCapabilities.ts`）、文件树「复制绝对路径」、上游 `api.toonflow.net` 匿名遥测上报及孤立废弃模块；共享包与根目录移除 Android/OHOS 兼容、桌面/移动端 CI 流水线与旧单容器 `Dockerfile`。 |
 | **DEC-15** | FFmpeg 系统运维与供应商在线调试权限 | FFmpeg 统一读取部署变量 `TAKEONE_FFMPEG_MODE`（默认 `auto`，另支持 `download`、`system`），个人设置中的遗留字段忽略。普通成员的状态响应只含 `ready`，管理员可读取安装详情和进度并下载、取消。移除全站通知接口，执行依赖缺失返回发起方。供应商 `/api/providers/debug/inspect` 与 `/api/providers/debug/run` 仅限系统管理员。接口共 84 个，其中 3 个公开。 |
 | **DEC-16** | AgentScope Java 单后端收敛与异步媒体任务状态机（`takeOnePrd.md` `v1.2.0`） | 1. **单后端收敛**：原由 Bun `apps/agentRuntime` 承载的 24 个接口全部收敛进 `apps/server`（JDK 21 虚拟线程 + Spring Boot 3 + AgentScope Java 2.x），原 Bun 代码归档至 `legacy/bun-agent-runtime` 分支并下线；`DataSnapshotSyncService` 默认关闭（`toonflow.snapshot.enabled=false`），不再依赖共享卷双写。<br/>2. **会话与 Multi-Agent**：`/api/agent/*` 会话与长期记忆落 PostgreSQL（`V3`: `agent_session` / `agent_message` / `agent_memory`），支持跨轮工具调用历史回灌与短剧领域 4 大专职子 Agent 并行/流水线编排。<br/>3. **声明式媒体引擎与异步状态机**：以声明式 JSON 模板 + SSRF 防护取代 `node:vm` 任意脚本执行；新增 4 个异步媒体任务端点：`POST /api/ai/media/tasks`（支持 `Idempotency-Key` 幂等提交）、`GET /api/ai/media/tasks/{id}`、`GET /api/ai/media/tasks`、`POST /api/ai/media/tasks/{id}/cancel`（落库 `V4`: `media_generation_task`），并完整保留原 `POST /api/ai/media/generate` 前导 `\n` 保活 Chunked JSON 兼容。全量接口总数锁定为 **88 个**（全部由 `apps/server` 原生提供，公开 3 个、需登录 85 个）。 |
+| **DEC-17** | 彻底去路径化、双层可视化资产库与逻辑创作对象重构（`takeOnePrd.md` `v1.3.0` / `assetLibrarySpec.md` `v1.2.1`） | 1. **下线旧路径接口（-16）**：彻底下线 `/api/workspaces/check`、`/api/workspaces/files/{list,read,write,mkdir,rename,copy,remove,importImage,search}`（共 10 个）与旧路径版 `/api/assets/{list,read,save,mkdir,rename,remove}`（共 6 个），全站接口、前端路由与错误体 100% 移除服务器物理路径 `directory` 与相对路径 `path`。<br/>2. **新增逻辑对象与双层资产库接口（+36）**：落库 Flyway `V5`（8 张表 + 5 条预置短剧标签），新增 `/api/projects/{projectId}/canvases/**`（7 个，新建项目自动建默认「画布 1」、最后 1 张禁删 `400 LAST_CANVAS_FORBIDDEN`、保存同事务同步 `asset_canvas_ref`）、`/api/projects/{projectId}/documents/**`（6 个，含全文检索与 SHA-256 乐观锁）、统一双层 `/api/assets/**`（22 个，含受管内容哈希对象存储、50MB/500MB 可配置上限与魔数校验、5 层虚拟文件夹、5 预设+自定义标签、Range 206 + `X-TakeOne-Asset-Deleted: true`、跨库 `transfer`、`checkRefs`、30 天软删回收站定时清理与 `POST /api/assets/batchDownload` ZIP 打包）以及仅限 `admin` 调用的 `POST /api/admin/assets/migration`（1 个，配合启动期幂等 `ApplicationRunner`）。<br/>3. **存量接口语义化升级**：`/api/ai/media/{generate,tasks,price}`、`/api/ai/generate`、`/api/ffmpeg/execute`（`requestId` 须为 UUID、SSE 帧路径脱敏、自动入库与 `.webp` 首帧缩略图）及 `/api/agent/**`（新增可选 `readOnly` 透传与四大语义化工具包 `DocumentToolkit`/`AssetToolkit`/`MediaGenerationToolkit`/`FfmpegToolkit`）全部切换为 `projectId` + `assetId` / `docId` 驱动。全量接口总数锁定为 **108 个**（公开 3 个、需登录 105 个），详规见 [`assetLibrarySpec.md`](assetLibrarySpec.md)。 |
 
 ### 4.2 剩余待确认实现细节（Remaining Implementation-Level TBD Items）
 

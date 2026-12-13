@@ -1,6 +1,6 @@
 # TakeOne 资产库重构技术规范与多 Agent 协同契约（Spec v1.0）
 
-> **状态**：生效中（`feat/asset-library` 分支协同唯一技术基准，M1/M2 已验收通过，当前为 M3 收口基准 v1.2.0）
+> **状态**：生效中（`feat/asset-library` 分支协同唯一技术基准，M1/M2 已验收通过，M3 终局收口补丁 v1.2.1）
 > **产品基准**：[`docs/assetLibraryPrd.md`](assetLibraryPrd.md)
 > **架构与风格基准**：[`AGENTS.md`](../AGENTS.md)（严格遵守 TakeOne 品牌规范、前端小驼峰命名、仅桌面浏览器 Web 端、唯一远程 PostgreSQL `192.168.1.102:5432/toonflow` 约定）
 > **协同角色**：
@@ -260,7 +260,7 @@ export interface AssetItemVO {
 
 ## 5. Agent 工具包语义化契约（M3 阶段）
 
-彻底废除基于物理路径的 `WorkspaceToolkit`（`ls/read/write/edit`）与旧 `AssetToolkit`，升级为四大语义化工具包（所有工具均自动从 `AgentToolContext` 获取 `projectId` 与 `userId`，**零物理路径参数与输出**）：
+彻底废除基于物理路径的 `WorkspaceToolkit`（`ls/read/write/edit`）与旧 `AssetToolkit`，升级为四大语义化工具包（所有工具均自动从 `AgentToolContext` 获取 `projectId`、`userId` 与 `readOnly`，**零物理路径参数与输出**；`POST /api/agent` 支持可选请求字段 `readOnly: boolean`，默认 `false`，透传至单智能体与多智能体上下文）：
 
 1. **`DocumentToolkit`**：
    - `listDocuments(query?)` → 返回 `[{ docId, title, docType, updatedAt }]`
@@ -290,7 +290,8 @@ export interface AssetItemVO {
      - 项目内媒体文件 → 计算 SHA-256 迁入 `storage_object` + `asset_item (scope='project', source_type='migrated')`，原目录层级（超过 5 层截断并入第 5 层）映射为 `asset_folder`；
      - 扫描画布 JSON 内所有相对路径引用，替换为新生成的 `assetId`，并回填 `asset_canvas_ref`；
    - 扫描 `data/users/<userId>/assets/` → 迁入 `storage_object` + `asset_item (scope='personal', source_type='migrated')` + `asset_folder`；
-   - 在 `sys_system_config` 记录 `assetLibraryMigrationV1Completed: true`，支持幂等重跑，迁移过程只读源目录不删除原文件以便回滚。
+   - 在 `sys_system_config` 记录 `assetLibraryMigrationV1Completed: true`，支持幂等重跑，迁移过程只读源目录不删除原文件以便回滚；
+   - **触发入口（A30）**：① 启动期幂等 `ApplicationRunner`（受 `toonflow.assets.auto-migrate-on-startup` 控制，默认 `true`，启动时调用 `migrateIfNeeded()`）；② 系统管理员手动触发端点 `POST /api/admin/assets/migration`（仅 `admin` 可调，非管理员返回 `403`，Query `?force=true|false` 默认 `false`，返回迁移统计摘要）。
 
 ---
 
