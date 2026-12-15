@@ -34,9 +34,9 @@
     "verify:all": "bun run verify && bun run test:integration && bun run test:e2e:built",
     "dev": "bun run --filter '@toonflow/web' dev",
     "dev:web": "bun run --filter '@toonflow/web' dev",
-    "build": "bun run --filter '@toonflow/web' build",
-    "build:web": "bun run --filter '@toonflow/web' build",
-    "typecheck": "bun run --filter '@toonflow/*' typecheck"
+    "build": "bun run --cwd apps/web build",
+    "build:web": "bun run build",
+    "typecheck": "bun run --cwd packages/file typecheck && bun run --cwd packages/ffmpeg typecheck && bun run --cwd apps/web typecheck"
   },
   "devDependencies": {
     "@playwright/test": "^1.66.0",
