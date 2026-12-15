@@ -18,10 +18,10 @@ RUN VITE_TAKEONE_COMFYUI_PRESETS="$VITE_TAKEONE_COMFYUI_PRESETS" bun run --cwd a
 FROM maven:3.9-eclipse-temurin-21 AS serverBuild
 WORKDIR /app
 COPY apps/server/pom.xml ./pom.xml
-RUN mvn -B -ntp dependency:go-offline
+RUN --mount=type=secret,id=maven_settings,target=/root/.m2/settings.xml mvn -B -ntp dependency:go-offline
 COPY apps/server/src ./src
 COPY --from=webBuild /app/build/web ./src/main/resources/static
-RUN mvn -B -ntp package -DskipTests
+RUN --mount=type=secret,id=maven_settings,target=/root/.m2/settings.xml mvn -B -ntp package -DskipTests
 
 FROM eclipse-temurin:21-jre-jammy
 WORKDIR /app

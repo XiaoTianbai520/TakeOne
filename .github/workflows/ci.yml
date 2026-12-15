@@ -30,6 +30,10 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+          cache: maven
+          cache-dependency-path: apps/server/pom.xml
+      - name: Configure Maven Central mirror
+        run: install -Dm644 .github/mavenSettings.xml "$HOME/.m2/settings.xml"
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version-file: package.json
@@ -45,6 +49,7 @@ jobs:
         run: |
           image="takeone-preflight-server:$GITHUB_SHA"
           docker build --platform linux/amd64 --build-arg BUN_TARBALL_REGISTRY=https://registry.npmjs.org \
+            --secret id=maven_settings,src=.github/mavenSettings.xml \
             -f apps/server/Dockerfile -t "$image" .
           docker run --rm --network none --entrypoint sh "$image" -ec '
             test -s /app/server.jar
