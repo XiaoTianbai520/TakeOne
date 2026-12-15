@@ -68,11 +68,13 @@ class AdminGovernanceRegressionTest extends AbstractServerIntegrationTest {
         awaitFile(userRoot.resolve("memories").resolve("memory.md"));
         assertThat(Files.exists(dataDirectory.resolve("memories").resolve("memory.md"))).isFalse();
         awaitFile(legacyProject.resolve(".agent").resolve("sessions").resolve(Long.toString(adminId)).resolve("old.jsonl"));
-        awaitFile(userRoot.resolve("settings.json"));
+        // 默认模式从数据库读取个人配置，迁移保留原始文件，不生成派生快照。
+        assertThat(userRoot.resolve("settings.json")).doesNotExist();
         assertThat(Files.exists(dataDirectory.resolve("settings.json"))).isFalse();
-        // 旧顶层 AGENTS.md 移入个人空间后，快照对账按权威表（无 agents 文档）清理该派生文件。
         assertThat(Files.exists(dataDirectory.resolve("AGENTS.md"))).isFalse();
-        assertThat(Files.exists(userRoot.resolve("AGENTS.md"))).isFalse();
+        assertThat(Files.readString(userRoot.resolve("AGENTS.md"))).isEqualTo("旧行为准则");
+        assertThat(Files.readString(userRoot.resolve("memories/memory.md"))).isEqualTo("旧记忆");
+        assertThat(Files.readString(userRoot.resolve("providers/demo.ts"))).isEqualTo("export default {};");
         TestHttp second = register("claim_second", PASSWORD);
         assertThat(second.request("GET", "/api/auth/me", null).dataText("role")).isEqualTo("user");
     }
@@ -239,7 +241,7 @@ class AdminGovernanceRegressionTest extends AbstractServerIntegrationTest {
         return com.toonflow.server.common.RevisionUtils.sha256(text);
     }
 
-    /** 等待异步磁盘迁移/快照落盘完成（最多 5 秒）。 */
+    /** 等待异步磁盘迁移完成（最多 5 秒）。 */
     private static void awaitFile(Path path) throws InterruptedException {
         long deadline = System.currentTimeMillis() + 5000;
         while (!Files.exists(path) && System.currentTimeMillis() < deadline) {

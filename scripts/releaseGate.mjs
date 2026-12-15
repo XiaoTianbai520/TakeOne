@@ -1,0 +1,59 @@
+import { execFileSync } from "node:child_process";
+
+const repo = "XiaoTianbai520/TakeOne";
+
+async function github(path) {
+  const response = await fetch(`https://api.github.com/repos/${repo}/${path}`, {
+    headers: { Accept: "application/vnd.github+json", "User-Agent": "TakeOne-release-gate" },
+    signal: AbortSignal.timeout(15000),
+  });
+  if (!response.ok) throw new Error(`GitHub 查询失败 HTTP ${response.status}`);
+  return response.json();
+}
+
+export async function checkMain(sha, read = github) {
+  if (!/^[0-9a-f]{40}$/.test(sha)) throw new Error("需要完整的目标提交 SHA");
+  const { workflow_runs: runs } = await read(
+    `actions/workflows/ci.yml/runs?branch=main&event=push&head_sha=${sha}&per_page=1`,
+  );
+  const run = runs[0];
+  if (!run || run.head_sha !== sha || run.head_branch !== "main" || run.event !== "push" ||
+      run.status !== "completed" || run.conclusion !== "success") {
+    throw new Error("目标提交缺少成功的 main 推送检查");
+  }
+  const { jobs } = await read(`actions/runs/${run.id}/attempts/${run.run_attempt}/jobs`);
+  const job = jobs.find(item => item.name === "TakeOne / verify");
+  if (job?.conclusion !== "success" || !job.steps?.some(step =>
+    step.name === "Build and inspect production image" && step.conclusion === "success")) {
+    throw new Error("目标提交未通过构建及生产镜像检查");
+  }
+  if ((await read("git/ref/heads/main")).object.sha !== sha) throw new Error("main 已变更，必须重新验证");
+  return run.html_url;
+}
+
+function checkCheckout(sha) {
+  const git = (...args) => execFileSync("git", args, { encoding: "utf8" }).trim();
+  if (git("rev-parse", "HEAD") !== sha || git("status", "--porcelain", "--untracked-files=all")) {
+    throw new Error("发布目录必须是目标 SHA 的干净检出");
+  }
+}
+
+export async function verifyRelease(sha, checkout = checkCheckout, check = checkMain, run = execFileSync) {
+  checkout(sha);
+  await check(sha);
+  run("bun", ["install", "--frozen-lockfile"], { stdio: "inherit" });
+  run("bun", ["run", "verify:all"], { stdio: "inherit" });
+  checkout(sha);
+  return check(sha);
+}
+
+if (import.meta.main) {
+  try {
+    const sha = process.argv[2];
+    const url = await verifyRelease(sha);
+    console.log(`发布检查通过 ${sha} ${url}`);
+  } catch (error) {
+    console.error(error.message);
+    process.exitCode = 1;
+  }
+}

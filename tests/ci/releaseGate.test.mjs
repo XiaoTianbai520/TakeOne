@@ -1,0 +1,52 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { checkMain, verifyRelease } from "../../scripts/releaseGate.mjs";
+
+const sha = "a".repeat(40);
+const other = "b".repeat(40);
+const run = {
+  id: 7, run_attempt: 2, event: "push", head_branch: "main", head_sha: sha,
+  status: "completed", conclusion: "success", html_url: "https://github.com/example/run/7",
+};
+const job = {
+  name: "TakeOne / verify", conclusion: "success",
+  steps: [{ name: "Build and inspect production image", conclusion: "success" }],
+};
+
+function github({ runs = [run], jobs = [job], head = sha } = {}) {
+  return async path => {
+    if (path === `actions/workflows/ci.yml/runs?branch=main&event=push&head_sha=${sha}&per_page=1`) return { workflow_runs: runs };
+    if (path === "actions/runs/7/attempts/2/jobs") return { jobs };
+    assert.equal(path, "git/ref/heads/main");
+    return { object: { sha: head } };
+  };
+}
+
+test("只接受目标提交最近一次成功的 main 检查", async () => {
+  assert.equal(await checkMain(sha, github()), run.html_url);
+  for (const runs of [[], [{ ...run, head_sha: other }], [{ ...run, event: "pull_request" }],
+    [{ ...run, status: "queued" }], [{ ...run, conclusion: "failure" }, run]]) {
+    await assert.rejects(checkMain(sha, github({ runs })), /缺少成功/);
+  }
+});
+
+test("检查缺失、跳过镜像预检或 GitHub 不可达时拒绝发布", async () => {
+  await assert.rejects(checkMain(sha, github({ jobs: [] })), /镜像检查/);
+  const steps = [{ ...job.steps[0], conclusion: "skipped" }];
+  await assert.rejects(checkMain(sha, github({ jobs: [{ ...job, steps }] })), /镜像检查/);
+  await assert.rejects(checkMain(sha, async () => { throw new Error("offline"); }), /offline/);
+});
+
+test("完整验证期间 main 前移则旧结果失效", async () => {
+  const commands = [];
+  const check = () => checkMain(sha, github({ head: commands.length ? other : sha }));
+  await assert.rejects(verifyRelease(sha, () => {}, check, (cmd, args) => commands.push([cmd, ...args])), /main 已变更/);
+  assert.deepEqual(commands, [["bun", "install", "--frozen-lockfile"], ["bun", "run", "verify:all"]]);
+});
+
+test("工作区不干净或完整测试失败时终止", async () => {
+  await assert.rejects(verifyRelease(sha, () => { throw new Error("dirty"); }, assert.fail, assert.fail), /dirty/);
+  await assert.rejects(verifyRelease(sha, () => {}, () => checkMain(sha, github()), (_, args) => {
+    if (args.includes("verify:all")) throw new Error("tests failed");
+  }), /tests failed/);
+});

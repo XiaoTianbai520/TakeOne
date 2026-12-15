@@ -6,6 +6,7 @@ import java.sql.SQLException;
 import java.util.Map;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.boot.SpringApplication;
@@ -14,9 +15,10 @@ import org.springframework.context.ConfigurableApplicationContext;
 
 /**
  * 集成测试基类：每个测试类独占一个远程库临时 Schema 与 @TempDir 数据目录。
- * Flyway 在临时 Schema 内执行 V1/V2；应用以随机端口启动，静态资源目录指向空临时目录。
+ * Flyway 在临时 Schema 内执行全部迁移；应用以随机端口启动，静态资源目录指向空临时目录。
  * PER_CLASS 生命周期使 @BeforeAll/@AfterAll 与字段均为实例级，避免静态继承串扰。
  */
+@Tag("integration")
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 public abstract class AbstractServerIntegrationTest {
     protected static final String INTERNAL_TOKEN = "it-test-internal-token-0123456789abcdef";
@@ -27,8 +29,12 @@ public abstract class AbstractServerIntegrationTest {
     private TestDatabase.Remote remote;
     private String schema;
     private ConfigurableApplicationContext context;
-    private int port;
+    protected int port;
     protected Path dataDirectory;
+
+    protected Path staticDirectory() {
+        return tempDirectory.resolve("static");
+    }
 
     @BeforeAll
     void startServer() throws SQLException {
@@ -43,6 +49,7 @@ public abstract class AbstractServerIntegrationTest {
         // Flyway 显式锁定临时 Schema，迁移历史与业务表全部落在其中，public 零污染。
         context = application.run(
                 "--server.port=0",
+                "--server.address=127.0.0.1",
                 "--spring.datasource.url=" + jdbcUrl,
                 "--spring.datasource.username=" + remote.username(),
                 "--spring.datasource.password=" + remote.password(),
@@ -51,22 +58,21 @@ public abstract class AbstractServerIntegrationTest {
                 "--spring.flyway.create-schemas=false",
                 "--toonflow.data-dir=" + dataDirectory,
                 "--TOONFLOW_INTERNAL_TOKEN=" + INTERNAL_TOKEN,
-                // 静态首页由前端构建产物提供；测试只验证门禁与 API，静态目录置空避免依赖 web 构建。
-                "--spring.web.resources.static-locations=file:" + tempDirectory.resolve("static") + "/",
-                "--toonflow.snapshot.recovery-delay-ms=3600000",
-                "--toonflow.snapshot.reconciliation-delay-ms=3600000");
+                "--spring.web.resources.static-locations=" + staticDirectory().toUri(),
+                "--toonflow.snapshot.enabled=false");
         port = Integer.parseInt(context.getEnvironment().getProperty("local.server.port"));
     }
 
     @AfterAll
     void stopServer() throws SQLException {
-        if (context != null) {
-            context.close();
-            context = null;
-        }
-        if (schema != null) {
-            TestDatabase.dropSchema(remote, schema);
-            schema = null;
+        try {
+            if (context != null) {
+                context.close();
+            }
+        } finally {
+            if (schema != null) {
+                TestDatabase.dropSchema(remote, schema);
+            }
         }
     }
 
