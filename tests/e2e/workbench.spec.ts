@@ -101,26 +101,33 @@ test("项目创建、改名、重新打开和确认删除", async ({ page }) => 
 test("画布自动保存文本节点，重新打开能恢复正文", async ({ page }) => {
   await createProject(page, "分镜");
   await page.getByRole("button", { name: "添加节点", exact: true }).first().click();
-  await Promise.all([
-    waitForWrite(page, "textNode"),
+  // 节点初始化可能先保存一版空画布，需等到正文文件与画布建立关联。
+  const [canvas] = await Promise.all([
+    waitForWrite(page, "画布1.json", body => body.includes('"textPath"')),
     page.getByRole("menuitem", { name: "文本", exact: true }).click(),
   ]);
+  const [node] = JSON.parse(canvas).nodes;
+  expect(node.type).toBe("textNode");
+  expect(node.data.textPath).toBe(`assets/${node.id}/content.md`);
   await page.locator(".textContent").hover();
   await page.getByRole("button", { name: "编辑", exact: true }).click();
   const text = "第一幕，港口起雾。";
   await Promise.all([
-    waitForWrite(page, text),
+    waitForWrite(page, node.data.textPath, body => body.trim() === text),
     page.getByRole("textbox", { name: "编辑文本内容" }).fill(text),
   ]);
   await page.reload();
   await expect(page.getByLabel("文本内容", { exact: true })).toHaveText(text);
 });
 
-async function waitForWrite(page: Page, content: string) {
-  const response = await page.waitForResponse(response =>
-    new URL(response.url()).pathname === "/api/workspaces/files/write" &&
-    response.request().method() === "PUT" && response.request().postData()?.includes(content) === true);
+async function waitForWrite(page: Page, path: string, matches: (body: string) => boolean) {
+  const response = await page.waitForResponse(response => {
+    const url = new URL(response.url());
+    return url.pathname === "/api/workspaces/files/write" && url.searchParams.get("path") === path &&
+      response.request().method() === "PUT" && matches(response.request().postData() ?? "");
+  });
   expect(response.status()).toBe(200);
+  return response.request().postData()!;
 }
 
 test("助手显示流式回复，刷新后恢复历史对话", async ({ page }) => {
