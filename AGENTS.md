@@ -243,9 +243,8 @@ async function renameJsonFile(path: string, target: string) {
    - 涉及数据库结构变更时，必须同步更新 Flyway SQL 迁移脚本与基准文档，不得只改 Java 实体而忽略真实 DDL，也不得执行未经确认的破坏性数据操作。
 4. **开发、测试与联调唯一使用的数据库（服务器 PostgreSQL，严禁使用本地库）**：
    - 日常开发、本地启动、接口联调与端到端验证**一律只连接服务器上的 PostgreSQL**；**严禁 AI 启动、连接、读写或依赖任何本机 PostgreSQL 实例**（包括但不限于 `127.0.0.1:54329`、`localhost:5432`、`data/localDevelopment/postgres`、`.tmp/localDevelopment` 中的本机 `postgres.exe`，即使 `.env.local` 或 `start.bat` 中存在本机库配置也不得沿用），也不得另建 SQLite / H2 / 内嵌数据库或本地临时容器数据库；
-   - 连接参数：主机 `192.168.1.102`，端口 `5432`，数据库 `toonflow`，用户 `root`，密码 由环境变量 `TOONFLOW_DB_PASSWORD` 提供；
-   - 对应 `application.yml` 的 `spring.datasource`：`url` 默认 `jdbc:postgresql://192.168.1.102:5432/toonflow`，`username` 默认 `root`，`password` 取环境变量 `TOONFLOW_DB_PASSWORD`（本地开发与验证时显式设为上述密码，不要硬编码进配置文件）；
-   - 该口令属内网测试库凭据，是第 3 节第 7 条「敏感值不入源码/日志」的唯一显式例外：只允许出现在本文件与本地环境变量中，禁止写入业务源码、日志、示例数据、接口响应或对外文档；
+   - 连接参数沿用指定服务器，数据库凭据通过本地环境或受信任的凭据管理服务提供。
+   - 对应 `application.yml` 的 `spring.datasource`：`url` 默认 `jdbc:postgresql://192.168.1.102:5432/toonflow`，`username` 默认 `root`，`password` 取环境变量 `TOONFLOW_DB_PASSWORD`（禁止写入版本库、测试报告或日志）；
    - 验证涉及 Flyway 迁移、写库事务或快照同步等需要隔离的场景时，仍在**同一台服务器 PostgreSQL（`192.168.1.102:5432`）**&#x4E0A;使用独立测试库或独立 Schema（验证完毕后及时清理），避免污染 `toonflow` 库中的真实配置数据，严禁因此切回本机数据库。
 
 ### 5. 流式响应协议与中断治理规范
@@ -278,7 +277,7 @@ async function renameJsonFile(path: string, target: string) {
 3. **制定最小方案**：对较大或有风险的改动，先简要说明计划和影响范围。
 4. **实施修改**：只修改当前任务独占范围内的必要文件；保持命名、分层、异常处理和格式一致。
 5. **自查**：检查编译风险、空值、异常处理、SQL 安全、路径沙箱、事务与快照同步边界、流式 flush 及无关改动。
-6. **验证**：在 `apps/server` 下运行 Maven 编译与打包检查（如 `mvn compile`、`mvn package -DskipTests`，若存在 Wrapper 则优先使用 `./mvnw` / `mvnw.cmd`）以及使用临时目录的实际 HTTP 验证。
+6. **验证**：在 `apps/server` 下运行相关测试和打包检查（如 `mvn test`、`mvn package`，若存在 Wrapper 则优先使用 `./mvnw` / `mvnw.cmd`）以及使用临时目录的实际 HTTP 验证。
 7. **汇报**：如实总结修改内容、验证命令及结果、未执行的检查、已知风险和待确认项。**严禁虚报编译、静态检查或运行结果**；未执行时必须明确说明原因。
 
 ---
@@ -366,10 +365,12 @@ apps/agentRuntime/
 
 这些事上不省：搞懂问题（选台阶之前先完整读一遍、把真实链路走一遍，不理解就上手改的小 diff，只是给草率套了层高效的皮）、信任边界上的入参校验、防止数据丢失的错误处理、安全、无障碍、真机需要的校准（平台从来不是规格里的理想状态，时钟会飘，传感器会偏）、以及任何被明确点名要的东西。
 
-## 测试与检查边界
+## 测试与验证
 
-- **软件测试由软测人员负责，项目代码中不新增测试模块。** 禁止编写或新增 `.test.ts`、`.spec.ts`、`*Test.java`、`*Tests.java`、`scripts/check.ts`、`check*.ts` 等测试或自检文件；无论文件叫什么、放在哪里，按实际用途判断。
-- 不得通过改名、临时测试文件、mock/fixture、测试专用导出或封装绕过限制；不在业务源码或注释中嵌入测试断言、自检脚本和 DevTools 自检代码。
-- 不新增测试框架、测试专用依赖、package scripts / Maven plugins 中的测试或自检命令，以及 CI 自动测试入口。不把检查、依赖安装和环境准备隐式绑定到开发、构建或其他命令。
-- 开发时可按当前任务显式执行已有的 `typecheck`（`bun run typecheck`）、Maven 编译检查（`mvn compile` / `mvn package -DskipTests`）、构建和必要的手动 HTTP/UI 验证（验证时需覆盖正常路径、边界条件、错误码与事务回滚场景，涉及配置或文件读写时使用临时目录避免污染真实数据），但不因此新增或保留测试代码；验证结果如实说明，**不得虚报编译、静态检查或运行结果**，不把编译通过当成功能测试通过。
-- **运行时业务校验必须保留。** 入参校验、权限与路径沙箱边界、文件 SHA-256 `revision` 乐观锁冲突保护、双后端快照同步对账、FFmpeg 环境检测和媒体供应商沙箱调试功能不属于测试模块，不能因为名称包含 `check`、`assert`、`validate` 或 `debug` 就删除。
+- 在仓库根目录运行 `bun run test` 执行快速测试，单端可用 `bun run test:web` 或 `bun run test:server`。前端用例放在 `apps/web/tests/`，Java 用例放在 `apps/server/src/test/java/`。
+- 需要数据库的 Java 用例继承 `AbstractServerIntegrationTest`，自动获得 `integration` 标签和独立临时 Schema。运行 `bun run test:integration` 前按第 4.4 节配置远程库凭据。
+- 运行 `bun run test:e2e` 构建 Web 并执行 `tests/e2e/` 下的 Playwright 桌面浏览器用例。需要 Node.js、远程库凭据和 Chromium（`bunx playwright install chromium`，Windows 也可使用已安装的 Edge）。测试使用独立临时 Schema 和目录，失败截图位于 `output/playwright/`。
+- `bun run verify` 执行类型检查、快速测试和前后端构建。`bun run verify:all` 额外运行集成测试和浏览器测试。直接运行 Maven 的 `test` 或 `package` 默认包含集成测试，浏览器测试单独启动。
+- 修复可复现的缺陷时，新增或扩充回归测试，先确认测试能复现原问题，再验证修复后通过。无法自动化时，说明原因和实际验证方式。
+- 如实报告测试结果及未执行的检查。编译、类型检查或打包通过不能代替功能测试。
+- **运行时业务校验必须保留。** 入参校验、权限与路径沙箱边界、文件 SHA-256 `revision` 乐观锁冲突保护、旧版兼容模式下的快照对账、FFmpeg 环境检测和媒体供应商沙箱调试功能不属于测试模块，不能因为名称包含 `check`、`assert`、`validate` 或 `debug` 就删除。

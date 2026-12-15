@@ -11,7 +11,7 @@ ARG VITE_TAKEONE_COMFYUI_PRESETS=false
 # 可选：离线/内网部署时把 bun.lock 锁定的 tarball 源改写为可达镜像源，仓库锁文件保持不变。
 RUN if [ -n "$BUN_TARBALL_REGISTRY" ]; then \
       sed -i "s|https://registry.npmmirror.com|$BUN_TARBALL_REGISTRY|g" bun.lock; \
-    fi && bun install
+    fi && bun install --frozen-lockfile
 COPY docs/userManual.md ./docs/userManual.md
 RUN VITE_TAKEONE_COMFYUI_PRESETS="$VITE_TAKEONE_COMFYUI_PRESETS" bun run --cwd apps/web build
 
