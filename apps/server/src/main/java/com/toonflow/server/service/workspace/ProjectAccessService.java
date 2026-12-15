@@ -14,6 +14,7 @@ import com.toonflow.server.mapper.WorkspaceProjectMemberMapper;
 import com.toonflow.server.service.DataSnapshotSyncService;
 import com.toonflow.server.service.user.UserIdentity;
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.AccessDeniedException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
@@ -216,25 +217,27 @@ public class ProjectAccessService {
     public ProjectView create(String name, long userId) throws IOException {
         String requested = requireProjectName(name);
         Path workspaces = workspacesRoot();
-        // ACT: 目录创建靠进程内路径锁串行；多实例部署时由唯一约束兜底。
+        // ACT: 目录使用项目自增 ID，创建靠进程内路径锁串行；多实例部署时由唯一约束兜底。
         return mutex.execute(workspaces, () -> {
-            Path candidate = workspaces.resolve(requested);
-            int suffix = 2;
-            while (Files.exists(candidate, LinkOption.NOFOLLOW_LINKS)) {
-                candidate = workspaces.resolve(requested + "-" + suffix++);
-            }
-            Path created = sandbox.createDirectories(workspaces, candidate.getFileName().toString());
-            String key = workspaces.relativize(created).toString().replace('\\', '/');
-            OffsetDateTime now = OffsetDateTime.now();
+            Path[] created = new Path[1];
+            WorkspaceProject project;
             try {
-                WorkspaceProject project = Objects.requireNonNull(transaction.execute(status -> {
+                project = Objects.requireNonNull(transaction.execute(status -> {
+                    OffsetDateTime now = OffsetDateTime.now();
                     WorkspaceProject record = new WorkspaceProject();
-                    record.setName(projectName(created));
-                    record.setDirectory(key);
+                    record.setName(requested);
                     record.setCreatedAt(now);
                     record.setLastOpenedAt(now);
                     record.setOwnerUserId(userId);
                     projectMapper.insert(record);
+                    String key = Long.toString(record.getId());
+                    try {
+                        created[0] = sandbox.createDirectoryExclusive(workspaces, key);
+                    } catch (IOException exception) {
+                        throw new UncheckedIOException(exception);
+                    }
+                    record.setDirectory(key);
+                    projectMapper.updateById(record);
                     WorkspaceProjectMember member = new WorkspaceProjectMember();
                     member.setProjectId(record.getId());
                     member.setUserId(userId);
@@ -244,18 +247,27 @@ public class ProjectAccessService {
                     memberMapper.insert(member);
                     return record;
                 }));
-                SysUser owner = userMapper.selectById(userId);
-                return new ProjectView(project.getId(), project.getName(), key, created.toString(),
-                        ProjectRole.OWNER.value(), userId, owner == null ? null : owner.getUsername(),
-                        owner == null ? null : owner.getNickname(), 1, now.toString(), now.toString());
             } catch (RuntimeException exception) {
-                try {
-                    Files.deleteIfExists(created);
-                } catch (IOException cleanup) {
-                    exception.addSuppressed(cleanup);
+                Throwable failure = exception instanceof UncheckedIOException
+                        && exception.getCause() instanceof IOException io ? io : exception;
+                if (created[0] != null) {
+                    try {
+                        Files.deleteIfExists(created[0]);
+                    } catch (IOException cleanup) {
+                        failure.addSuppressed(cleanup);
+                    }
                 }
-                throw exception;
+                if (failure instanceof IOException io) {
+                    throw io;
+                }
+                throw (RuntimeException) failure;
             }
+            String key = project.getDirectory();
+            SysUser owner = userMapper.selectById(userId);
+            return new ProjectView(project.getId(), project.getName(), key, created[0].toString(),
+                    ProjectRole.OWNER.value(), userId, owner == null ? null : owner.getUsername(),
+                    owner == null ? null : owner.getNickname(), 1,
+                    project.getLastOpenedAt().toString(), project.getCreatedAt().toString());
         });
     }
 
@@ -533,7 +545,7 @@ public class ProjectAccessService {
         }
     }
 
-    private Path workspacesRoot() throws IOException {
+    Path workspacesRoot() throws IOException {
         Path data = sandbox.initializeRoot(dataDirectory);
         return sandbox.createDirectories(data, "workspaces");
     }
@@ -543,18 +555,10 @@ public class ProjectAccessService {
         if (requested.isEmpty() || requested.codePointCount(0, requested.length()) > NAME_MAX_CODEPOINTS) {
             throw new BusinessException(400, "项目名称长度必须为 1..56", null);
         }
-        if (!requested.matches("[^\\\\/:*?\"<>|\\u0000-\\u001F]+") || requested.equals(".")
-                || requested.equals("..") || requested.startsWith(".") || requested.endsWith(".")
-                || requested.endsWith(" ")) {
-            throw new BusinessException(400, "项目名称不能包含路径分隔符或非法字符", null);
+        if (requested.codePoints().anyMatch(Character::isISOControl)) {
+            throw new BusinessException(400, "项目名称不能包含控制字符", null);
         }
         return requested;
-    }
-
-    private String projectName(Path directory) {
-        Path fileName = directory.getFileName();
-        String name = fileName == null ? "项目" : fileName.toString();
-        return name.substring(0, name.offsetByCodePoints(0, Math.min(64, name.codePointCount(0, name.length()))));
     }
 
     private static int roleRank(String role) {

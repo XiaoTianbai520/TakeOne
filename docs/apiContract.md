@@ -1,8 +1,8 @@
 # TakeOne Next-Gen API 接口契约规范（API Contract Specification）
 
-> **文档版本**：`v1.3.0`（对应活跃产品需求基准 `v1.2.0`，含 `DEC-01 ~ DEC-16`）
-> **最后更新**：`2026-12-12`
-> **状态**：已封板（增量变更 `DEC-16` 已登记：AgentScope Java 单后端收敛与异步媒体任务状态机）
+> **文档版本**：`v1.3.1`（对应活跃产品需求基准 `v1.2.0`，含 `DEC-01 ~ DEC-17`）
+> **最后更新**：`2026-12-15`
+> **状态**：已封板（增量变更 `DEC-17` 已登记：项目物理目录 ID 化与存量迁移）
 > **品牌基准**：产品品牌名为 **TakeOne**；文档标题、示例文案中的品牌一律为 `TakeOne`，`@toonflow/*` 等属历史代码标识符不随品牌更名，新增 Cookie 与会话字段统一采用新品牌命名（`takeOneSession`）。
 > **配套基准文档**：[`takeOnePrd.md`](takeOnePrd.md)（`v1.2.0` 活跃基准；v1.0 归档基线见 [`takeOnePrdV1.0.md`](archive/takeOnePrdV1.0.md)）
 
@@ -18,6 +18,7 @@
 | `v1.2.2` | `2026-12-05` | 落实 `DEC-14`：彻底下线桌面/本地目录遗留接口 `GET /api/workspaces/list` 与 `POST /api/workspaces/selectDirectory`，全量接口总数 `87 → 85`（Spring Boot 61 + Bun 协同/代理 24）；同步清理前端桌面/移动端平台桥接、绝对路径复制与上游遥测上报 |
 | `v1.2.3` | `2026-12-06` | 落实 `DEC-15`：FFmpeg 采用部署级运行方式，限制安装详情与进度，退役全站通知；供应商在线调试仅限系统管理员。接口总数 `85 → 84`（Spring Boot 60 + Bun 协同/代理 24） |
 | `v1.3.0` | `2026-12-12` | 落实 `DEC-16`：**全量接口收敛至单一 `apps/server`（JDK 21 + Spring Boot 3 + AgentScope Java 2.x）**，下线独立 Bun `apps/agentRuntime`（归档至 `legacy/bun-agent-runtime`）并默认关闭磁盘快照双写；新增 4 个异步媒体任务状态机端点（`/api/ai/media/tasks/**`），原 `/api/providers/media/*` 升级为声明式 HTTP JSON 模板（含 SSRF 防护），原 `/api/agent/*` 新增短剧 Multi-Agent 并行与流水线编排。接口总数 `84 → 88`（全部由 `apps/server` 原生提供，公开 3 个、需登录 85 个） |
+| `v1.3.1` | `2026-12-15` | 落实 `DEC-17`：新项目物理目录统一为 `data/workspaces/<projectId>`，项目名称与目录解耦；项目名称沿用 `trim` 后 `1..56` 个 Unicode 字符，仅额外禁止控制字符；改名、成员加入、转让均不移动目录；存量项目目录在服务启动时迁移为项目 ID。无接口数量与请求/响应结构变更，接口总数仍为 **88 个**（全部由 `apps/server` 原生提供，公开 3 个、需登录 85 个） |
 
 > [!IMPORTANT]
 > **文档命名与权威性声明（Document Authority & Governance）**
@@ -570,7 +571,7 @@ flowchart LR
     id: number;
     /** 项目显示名 */
     name: string;
-    /** 相对 data/workspaces 的项目路径，作为工作区标识 key */
+    /** 相对 data/workspaces 的项目路径，等于项目 id 的十进制字符串，作为工作区标识 key */
     path: string;
     /** 规范化后的绝对路径，作为 /api/workspaces/* 的 directory 参数 */
     directory: string;
@@ -598,10 +599,10 @@ flowchart LR
 - **请求体（`application/json`）**：
   | 字段名 | 类型 | 必填 | 校验规则与说明 |
   | :--- | :--- | :--- | :--- |
-  | `name` | `string` | 是 | `trim` 后 `1..56` 个字符；禁止 `/ \ : * ? " < > \|` 与控制字符；不得以 `.` 开头或以 `.`、空格结尾 |
+  | `name` | `string` | 是 | `trim` 后 `1..56` 个 Unicode 字符；仅作为显示名称，允许 `/ \ : * ? " < > \|` 等文件名特殊字符，禁止控制字符 |
 - **响应结构（`200 OK`）**：`data` 为单个 `WorkspaceProjectData`（其中 `role: "owner"`, `memberCount: 1`）。
-- **行为约定**：物理目录名基于 `name` 生成，磁盘同名目录已存在时自动追加 `-2`、`-3`… 直到唯一（避免不同用户创建同名项目时物理目录冲突）。
-- **错误处理**：`400` 名称为空、超长或含非法字符；`401` 未登录；`403` 目标路径越界；`500` 目录创建或入库失败。
+- **行为约定**：服务端先写入项目记录获取自增 `id`，再独占创建物理目录 `data/workspaces/<projectId>`（项目 ID 的十进制字符串）；`workspace_project.directory` 与响应 `path` 均写入该 ID 字符串，响应 `directory` 返回规范化绝对路径。项目名称仅作显示，允许不同用户创建同名项目；事务失败时只清理本次新建目录。
+- **错误处理**：`400` 名称为空、超长或含控制字符；`401` 未登录；`403` 目标路径越界；`500` 目录创建或入库失败。
 
 #### 3.2.14 `PATCH /api/workspaces/projects/{id}`
 - **服务归属**：Spring Boot 3 (`apps/server`)
@@ -1715,7 +1716,7 @@ flowchart LR
   1. 校验不可删除当前登录管理员自身，且删除后系统中仍至少保留 1 名活跃 `admin`；校验请求体 `confirmUsername` 与目标用户的 `username` 精确一致（防误删）；
   2. 立即吊销该用户全部 `sys_user_session` 会话并中断其关联后台任务；
   3. 自动移除该用户在他人项目中作为 `manager` / `editor` 的协作关系及对应的 `.agent/sessions/<id>/` 会话目录（不影响他人项目本身）；
-  4. **永久级联删除**该用户作为 `owner` 拥有的全部 `workspace_project` 数据库记录与物理目录 `data/workspaces/<projectDir>`；
+  4. **永久级联删除**该用户作为 `owner` 拥有的全部 `workspace_project` 数据库记录与物理目录 `data/workspaces/<projectId>`；
   5. 永久删除该用户的个人配置、记忆、供应商、技能数据库记录及物理个人空间目录 `data/users/<id>/`，最后删除 `sys_user` 主记录。
 - **Path 参数**：`id`（`number`，待删除用户 ID）。
 - **请求体（`application/json`）**：
@@ -1742,13 +1743,14 @@ flowchart LR
 | **DEC-07** | `sys_personalization` 唯一权威表（原 `TBD-01`） | 使用 `sys_personalization` 作为 `memory` 和 `agents` 文本及其 SHA-256 `revision` 的唯一权威数据源，不在 `sys_setting` 中重复存储；`data/users/<userId>/memories/memory.md` 和 `data/users/<userId>/AGENTS.md` 作为派生文件快照。 |
 | **DEC-08** | 配置同步重试、启动对账、持续恢复与可观测性（原 `TBD-02`） | 保留同步失败重试、启动时全量对账、后台持续恢复和同步状态可观测的要求；具体重试次数及退避间隔属于实现参数，不在 PRD 中锁死，但必须确保同步失败不会被静默忽略，Bun 不会长期使用过期配置。 |
 | **DEC-09** | `balanceEvents` 临时 `accountId` 失效重连机制（原 `TBD-03`） | 保留基于进程状态的临时 `accountId`；当 `GET /api/ai/media/balanceEvents` 返回账户失效的 `404` 时，前端重新调用 `POST /api/ai/media/balance` 获取新的 `accountId` 后重新连接事件流，并限制自动重试次数以避免无限重连；不为此引入持久化账户或确定性密钥机制。 |
-| **DEC-10** | 工作区唯一形态为服务端托管（`data/workspaces`） | 项目目录只能由服务端在 `data/workspaces` 下创建，客户端不再提交本机路径；`/api/workspaces/*` 的 `directory` 参数必须落在 `data/workspaces` 内（出界返回 `403`），与 `apps/agentRuntime` 的 `resolveWorkspace` 沙箱边界一致。项目列表权威数据来自 `workspace_project` 与 `workspace_project_member` 关系表（仅首次管理员注册接管 v1.0 存量时扫描补登记未入库目录，日常不再暴露未登记目录，参见 `DEC-11`），`workspace_project.directory` 存相对 `data/workspaces` 的路径（历史绝对路径行按绝对路径兼容）；删除项目会连同 `data/workspaces/<项目目录>` 及其中的画布与素材一并删除（不跟随符号链接，目录已不存在时幂等清理记录）。`POST /api/workspaces/selectDirectory` 保留仅为兼容，前端不再使用其 `native: true` 分支。 |
+| **DEC-10** | 工作区唯一形态为服务端托管（`data/workspaces`） | 项目目录只能由服务端在 `data/workspaces` 下创建，客户端不再提交本机路径；`/api/workspaces/*` 的 `directory` 参数必须落在 `data/workspaces` 内（出界返回 `403`），与 `apps/agentRuntime` 的 `resolveWorkspace` 沙箱边界一致。项目列表权威数据来自 `workspace_project` 与 `workspace_project_member` 关系表（仅首次管理员注册接管 v1.0 存量时扫描补登记未入库目录，日常不再暴露未登记目录，参见 `DEC-11`），`workspace_project.directory` 存相对 `data/workspaces` 的路径（历史绝对路径行按绝对路径兼容，目录命名按 `DEC-17`）；删除项目会连同 `data/workspaces/<projectId>` 及其中的画布与素材一并删除（不跟随符号链接，目录已不存在时幂等清理记录）。`POST /api/workspaces/selectDirectory` 保留仅为兼容，前端不再使用其 `native: true` 分支。 |
 | **DEC-11** | 多用户账号认证、个人独立算力空间与项目三级 RBAC 协作（`takeOnePrd.md` `v1.1.0`） | 1. **认证与会话**：采用「唯一用户名 + 密码」（免邮箱/短信验证码）+ `takeOneSession` HttpOnly Cookie（服务端存 SHA-256 摘要，默认 24h / 记住我 30d），仅 `auth/bootstrap`、`auth/register`、`auth/login` 公开，其余接口强制登录校验（兼容媒体流与 SSE）。<br/>2. **系统管理员与存量迁移**：首个注册用户自动成为 `admin` 并一次性认领全部 v1.0 存量无主项目与配置；`admin` 管控公开注册开关、用户启停/改密/强制级联删号（即时吊销会话并级联清理其作为 `owner` 的项目与个人空间）及 FFmpeg 下载/取消，**严禁 `admin` 越权穿透他人私有项目与个人 API Key**。<br/>3. **个人空间与算力隔离**：模型供应商、API Key、配置、记忆、个人素材库、自定义技能全面按 `userId` 隔离至 `data/users/<userId>/`，网关剥离伪造头后注入 `X-TakeOne-User-Id` 供 Bun `AsyncLocalStorage` 路由。<br/>4. **项目三级 RBAC 与会话隔离**：项目成员分 `owner` / `manager` / `editor` 三级（新增 5 个成员管理与转让接口，日常不再把未入库目录暴露给普通用户）；同项目多人并发复用 SHA-256 `revision` 乐观锁，Agent 会话按 `<workspace>/.agent/sessions/<userId>/` 独立隔离并消耗操作者个人模型算力。接口总数锁定为 **87 个**（Spring Boot 63 + Bun 协同/代理 24）。 |
 | **DEC-12** | v1.1 会话、首次引导、项目归属和密码 | 无效 Cookie 登出清除 Cookie 后返回 `401`；引导完成按账号保留，删光模型后仍可进入工作台；`owned` 按现任 `ownerUserId` 判定，项目台显示「我拥有的」；新密码统一校验 8–72 个 Unicode 码点并存为 Argon2id，集成期 PBKDF2 仅做兼容验证和升级。 |
 | **DEC-13** | 首页「导入项目」入口下线 | 项目唯一创建路径为服务端在 `data/workspaces` 下新建（`POST /api/workspaces/projects`），首页不再提供「选择服务器已有目录并打开为项目」的入口：前端删除「导入项目」按钮、`workspacePicker` 组件及 `openProject()` 的目录选择分支，不再调用 `GET /api/workspaces/list`。磁盘目录纳管如确有运维需要，由管理员在服务端侧处理，不作为面向终端用户的产品功能。 |
 | **DEC-14** | 彻底清理桌面/移动端遗留接口与桥接 | 下线移除服务端目录浏览接口 `GET /api/workspaces/list` 与宿主机原生文件夹选择接口 `POST /api/workspaces/selectDirectory`（删除 `WorkspaceDirectoryPicker`），全量接口总数锁定为 **85 个**（Spring Boot 61 + Bun 协同/代理 24，其中公开 3 个、需登录 82 个）。前端同步移除桌面/移动端平台桥接（`platform.ts`、`clipboard.ts` 桌面分支、`saveFile.ts` 桌面/移动分支、`browserCapabilities.ts`）、文件树「复制绝对路径」、上游 `api.toonflow.net` 匿名遥测上报及孤立废弃模块；共享包与根目录移除 Android/OHOS 兼容、桌面/移动端 CI 流水线与旧单容器 `Dockerfile`。 |
 | **DEC-15** | FFmpeg 系统运维与供应商在线调试权限 | FFmpeg 统一读取部署变量 `TAKEONE_FFMPEG_MODE`（默认 `auto`，另支持 `download`、`system`），个人设置中的遗留字段忽略。普通成员的状态响应只含 `ready`，管理员可读取安装详情和进度并下载、取消。移除全站通知接口，执行依赖缺失返回发起方。供应商 `/api/providers/debug/inspect` 与 `/api/providers/debug/run` 仅限系统管理员。接口共 84 个，其中 3 个公开。 |
 | **DEC-16** | AgentScope Java 单后端收敛与异步媒体任务状态机（`takeOnePrd.md` `v1.2.0`） | 1. **单后端收敛**：原由 Bun `apps/agentRuntime` 承载的 24 个接口全部收敛进 `apps/server`（JDK 21 虚拟线程 + Spring Boot 3 + AgentScope Java 2.x），原 Bun 代码归档至 `legacy/bun-agent-runtime` 分支并下线；`DataSnapshotSyncService` 默认关闭（`toonflow.snapshot.enabled=false`），不再依赖共享卷双写。<br/>2. **会话与 Multi-Agent**：`/api/agent/*` 会话与长期记忆落 PostgreSQL（`V3`: `agent_session` / `agent_message` / `agent_memory`），支持跨轮工具调用历史回灌与短剧领域 4 大专职子 Agent 并行/流水线编排。<br/>3. **声明式媒体引擎与异步状态机**：以声明式 JSON 模板 + SSRF 防护取代 `node:vm` 任意脚本执行；新增 4 个异步媒体任务端点：`POST /api/ai/media/tasks`（支持 `Idempotency-Key` 幂等提交）、`GET /api/ai/media/tasks/{id}`、`GET /api/ai/media/tasks`、`POST /api/ai/media/tasks/{id}/cancel`（落库 `V4`: `media_generation_task`），并完整保留原 `POST /api/ai/media/generate` 前导 `\n` 保活 Chunked JSON 兼容。全量接口总数锁定为 **88 个**（全部由 `apps/server` 原生提供，公开 3 个、需登录 85 个）。 |
+| **DEC-17** | 项目物理目录命名与存量迁移 | 项目物理目录统一采用 `data/workspaces/<projectId>`，`workspace_project.directory` 与接口 `path` 返回项目 ID 的十进制字符串，`directory` 仍返回规范化绝对路径。项目名称与物理目录解耦：`name` 仅作为显示名称，`trim` 后为 `1..56` 个 Unicode 字符且不得含控制字符，允许 Windows 文件名特殊字符与同名项目；项目 ID 唯一保证物理目录唯一。改名、成员加入和转让不移动目录。已有项目在服务启动时按数据库记录 `id` 迁移到 `<projectId>` 并同步更新 `workspace_project.directory`；数字目录冲突或互换时先使用 `data/workspaces/.project-migration-<projectId>` 暂存再完成迁移，目录已迁移但数据库未更新时按目标目录恢复。接口数量与字段不变。 |
 
 ### 4.2 剩余待确认实现细节（Remaining Implementation-Level TBD Items）
 

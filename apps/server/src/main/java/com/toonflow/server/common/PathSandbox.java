@@ -97,6 +97,14 @@ public class PathSandbox {
         return current;
     }
 
+    /** 仅创建本次独占的新目录；目标已存在时直接失败，避免误复用遗留目录。 */
+    public Path createDirectoryExclusive(Path directory, String relativePath) throws IOException {
+        Path authorizedRoot = root(directory);
+        Path target = resolve(authorizedRoot, relativePath);
+        Files.createDirectory(target);
+        return resolve(authorizedRoot, authorizedRoot.relativize(target).toString());
+    }
+
     public byte[] read(Path directory, String relativePath) throws IOException {
         return Files.readAllBytes(resolve(directory, relativePath));
     }
