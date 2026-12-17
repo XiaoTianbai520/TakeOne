@@ -1,7 +1,6 @@
 package com.toonflow.server.support;
 
 import java.io.IOException;
-import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Connection;
@@ -10,15 +9,13 @@ import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
-import java.util.List;
 import java.util.Map;
-import java.util.Properties;
 import java.security.SecureRandom;
 
 /**
  * 测试数据库环境（AGENTS.md 4.4 铁律）：只连接远程开发 PostgreSQL（默认 192.168.1.102:5432/toonflow），
- * 凭据优先取环境变量 TOONFLOW_DB_*，其次读取仓库根 .env；绝不使用任何本机数据库。
- * 每次测试运行创建独立临时 Schema（test_v11_<随机后缀>），由 Flyway 在其中执行 V1/V2 迁移，
+ * 凭据优先取环境变量 TOONFLOW_DB_*，其次读取仓库根 .env.local 或 .env。
+ * 每次测试运行创建独立临时 Schema（test_v11_<随机后缀>），由 Flyway 在其中执行全部迁移，
  * 测试结束 DROP SCHEMA ... CASCADE，保证 public Schema 与真实数据零污染。
  */
 public final class TestDatabase {
@@ -46,18 +43,12 @@ public final class TestDatabase {
                 DEFAULT_USERNAME);
         String password = firstNonBlank(System.getenv("TOONFLOW_DB_PASSWORD"), dotenv.get("TOONFLOW_DB_PASSWORD"));
         if (password == null) {
-            throw new IllegalStateException("缺少 TOONFLOW_DB_PASSWORD：请设置环境变量或在仓库根 .env 中配置远程开发库凭据");
+            throw new IllegalStateException("缺少 TOONFLOW_DB_PASSWORD，请设置环境变量或配置仓库根 .env.local");
         }
-        URI uri = URI.create(url.substring("jdbc:".length()));
-        String host = uri.getHost();
-        if (host == null || List.of("localhost", "127.0.0.1", "::1", "0.0.0.0").contains(host)
-                || host.endsWith(".local")) {
-            throw new IllegalStateException("测试严禁连接本机数据库：" + host);
+        if (!DEFAULT_URL.equals(url.split("\\?", 2)[0])) {
+            throw new IllegalStateException("集成测试仅允许连接项目指定的远程开发库");
         }
-        // 去掉可能携带的查询串，schema 由每个测试类自行附加。
-        String baseUrl = "jdbc:postgresql://" + uri.getHost() + (uri.getPort() < 0 ? "" : ":" + uri.getPort())
-                + (uri.getPath() == null || uri.getPath().isEmpty() ? "/toonflow" : uri.getPath());
-        return new Remote(baseUrl, username, password);
+        return new Remote(DEFAULT_URL, username, password);
     }
 
     /** 创建独立临时 Schema；返回 schema 名。调用方负责在 @AfterAll 中 drop。 */
@@ -80,15 +71,17 @@ public final class TestDatabase {
         }
     }
 
-    /** 从仓库根向上查找 .env（worktree 或主检出均可），只读取 TOONFLOW_DB_* 三个键。 */
+    /** 从 Maven 模块向上定位仓库根，避免读取仓库外的配置。 */
     private static Map<String, String> readDotEnv() {
         Map<String, String> values = new LinkedHashMap<>();
         Path directory = Path.of("").toAbsolutePath();
         for (int depth = 0; depth < 6 && directory != null; depth++, directory = directory.getParent()) {
-            Path candidate = directory.resolve(".env");
-            if (!Files.isRegularFile(candidate)) {
+            if (!Files.isRegularFile(directory.resolve("bun.lock"))) {
                 continue;
             }
+            Path candidate = directory.resolve(".env.local");
+            if (!Files.isRegularFile(candidate)) candidate = directory.resolve(".env");
+            if (!Files.isRegularFile(candidate)) break;
             try {
                 for (String line : Files.readAllLines(candidate)) {
                     String trimmed = line.trim();

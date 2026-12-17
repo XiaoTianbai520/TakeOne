@@ -7,14 +7,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
-/**
- * 按用户登记仍在进行的长连接上游流（Agent NDJSON、SSE、Chunked JSON 代理），
- * 供账号封禁 / 强制删号时立即关闭上游连接。关闭响应体即触发 java.net.http 取消底层交换，
- * Bun 侧据此进入既有的断连取消（AbortController），无需新增任何对外接口。
- *
- * <p>ACT: 登记仅覆盖「经 Java 代理且仍在读流」的请求；进程内且不经过 HTTP 的任务（如由
- * agentRuntime 内部排程、客户端已断连后仍在收尾的逻辑）不在此表内，由 Runtime 自身按用户清理。</p>
- */
+/** 按用户登记活跃流，供管理操作关闭上游输入流或中断当前订阅。 */
 @Component
 public class UserStreamRegistry {
     private static final Logger LOG = LoggerFactory.getLogger(UserStreamRegistry.class);
@@ -24,7 +17,11 @@ public class UserStreamRegistry {
     /** 登记用户的一条上游流；返回句柄用于在流结束时注销。 */
     public Registration register(long userId, InputStream upstream, Runnable abort) {
         Registration registration = new Registration(userId, upstream, abort);
-        byUser.computeIfAbsent(userId, key -> ConcurrentHashMap.newKeySet()).add(registration);
+        byUser.compute(userId, (key, existing) -> {
+            Set<Registration> active = existing == null ? ConcurrentHashMap.newKeySet() : existing;
+            active.add(registration);
+            return active;
+        });
         return registration;
     }
 
@@ -62,7 +59,7 @@ public class UserStreamRegistry {
         }
 
         /** 中止本轮上游（幂等）；Java 流通过关闭响应体取消底层交换。 */
-        public boolean abort() {
+        public synchronized boolean abort() {
             if (closed) {
                 return false;
             }
@@ -81,15 +78,12 @@ public class UserStreamRegistry {
             return true;
         }
 
-        public void release() {
+        public synchronized void release() {
             closed = true;
-            Set<Registration> registrations = byUser.get(userId);
-            if (registrations != null) {
-                registrations.remove(this);
-                if (registrations.isEmpty()) {
-                    byUser.remove(userId, registrations);
-                }
-            }
+            byUser.computeIfPresent(userId, (key, active) -> {
+                active.remove(this);
+                return active.isEmpty() ? null : active;
+            });
         }
     }
 }

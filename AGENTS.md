@@ -20,12 +20,15 @@
 
 | 文档路径                        | 适用角色     | 定位与维护规则                                                                             |
 | --------------------------- | -------- | ----------------------------------------------------------------------------------- |
-| `docs/takeOnePrd.md`        | 全端       | 活跃产品需求基准（`v1.2.0`），定义产品范围（6W 约束）、业务规则、领域模型与 AgentScope 单后端架构边界                             |
+| `docs/takeOnePrd.md` | 产品 / 全端 | 产品基准 v1.2.0，仅维护项目概述、功能与验收标准、界面原型、体验要求。使用 prd-writer 四章格式 |
+| `docs/technicalDesign.md` | 架构 / 研发 | 技术基准，维护系统拓扑、认证与权限实现、数据模型、存储边界和智能体运行时 |
 | `docs/apiContract.md`       | 全端       | 活跃接口契约基准（`v1.3.0`），定义全量 88 个接口的路径、鉴权、Schema、流式协议与错误码                                |
 | `docs/design.md`            | 仅前端      | TakeOne 视觉、组件、动效与网格圆点光效规范；**具体页面设计稿与归档索引统一维护在 `docs/design.md` 第 9 节**，后端与运行时任务无需阅读 |
 | `docs/userManual.md`        | 前端 / 产品  | 面向终端用户的操作手册（`v1.1`）；**维护触发条件见下方说明**                                                 |
 | `docs/deploymentRunbook.md` | 部署 Agent | 线上发布、上线验收与回滚手册                                                                      |
 | `docs/archive/`             | 仅追溯      | 历史基线归档（含 `takeOnePrdV1.0.md` 与已闭环问题排查报告），不得作为现行开发依据                                 |
+
+- **旧编号查阅**：旧版本代码注释和已发布迁移脚本中的 PRD 7.2、7.3、7.4、7.5 依次对应 `docs/technicalDesign.md` 第 2–5 章。原 U1–U6 分别见现行 PRD 的 2.1、2.10、2.2 与 2.9、2.3 与 2.4、2.4 与 2.8、2.10.1。旧版文档扩展说明见 PRD 2.7.2。
 
 - **`docs/userManual.md` 同步更新触发条件**：仅当平台的**用户可见交互操作或使用路径发生改动**时，才需要同步更新 `docs/userManual.md`，具体包括：
   1. 账号登录、注册、个人资料修改、退出登录或管理员后台（账号启停/重置密码/删号/注册开关）的可见入口与操作步骤变化；
@@ -34,6 +37,16 @@
   4. 设置弹窗内模型供应商配置、技能安装/管理、FFmpeg 安装与检测入口、主题/个性化配置或快捷键发生变化。
   - 纯后端重构、内部接口优化、样式配色或动效微调，以及未改变用户操作路径的缺陷修复，**不需要**修改 `docs/userManual.md`。
 
+## 需求变更管理规范
+
+1. **讨论需求**：讨论阶段先澄清目标、业务边界和验收标准。需求未经用户确认，不修改正式基准文档。
+2. **分析影响**：需求确认后，按仓库文档索引判断哪些文档和章节受影响，仅对相关内容做增量更新。
+3. **维护产品需求**：使用 `prd-writer` 技能维护 `docs/takeOnePrd.md`，保持四章结构。修改后运行技能的格式校验脚本，编号变化时同步检查交叉引用。
+4. **明确权威来源**：每类信息只在一份权威文档中维护，其他文档通过链接引用，避免重复定义同一规则。
+5. **先更新基准再开发**：涉及产品行为、接口契约或技术架构变化时，先更新对应的产品需求、接口契约或技术设计，确认相关约束一致后再实施。
+6. **开发后核对**：按验收标准检查实现与相关文档是否一致。用户操作路径变化时按上方触发条件同步用户手册，部署、上线验收或回滚步骤变化时同步部署手册。
+7. **限制改动范围**：不得因单个需求重写整份文档、重排无关章节或修改无关内容。
+
 ## 架构与工程基准声明
 
 1. **前后端双端协同架构（AgentScope Java 单后端）**：
@@ -41,7 +54,8 @@
    - `apps/server`：JDK 21（开启虚拟线程）+ Spring Boot 3 + AgentScope Java 2.x + MyBatis-Plus + PostgreSQL 16 + Flyway 核心业务后端、多智能体编排与声明式媒体运行时（监听端口 `3000`，统一承接全量业务接口、短剧创作 Multi-Agent 并行/流水线编排、PostgreSQL 会话与异步媒体任务状态机；原 Bun `apps/agentRuntime` 已归档至 `legacy/bun-agent-runtime` 分支并下线）。
    - **唯一开发数据库约定**：所有开发、本地启动、接口联调与端到端验证**一律只使用远程服务器 PostgreSQL（`192.168.1.102:5432`，数据库 `toonflow`）**；**严禁 AI 启动、连接或依赖任何本机数据库**（包括 `127.0.0.1:54329`、`localhost:5432`、`data/localDevelopment/postgres`、`.tmp/localDevelopment` 中的本地 Postgres 可执行文件、以及 SQLite / H2 / 内嵌库），详细连接与隔离规范见下方「Java Server 开发规范 → 4.4」。
 2. **权威基准约束**：
-   - **产品需求唯一基准**：`docs/takeOnePrd.md`（`v1.2.0`）——产品范围（6W 约束）、业务规则、数据库模型与架构边界严格遵循该文档；
+   - **产品需求唯一基准**：`docs/takeOnePrd.md`（`v1.2.0`）——产品范围、用户行为和验收标准以该文档为准；
+   - **技术实现基准**：`docs/technicalDesign.md` 负责架构、数据模型与实现决策。仅更新受变更影响的文档，跨文档通过链接引用，不复制完整规则；
    - **契约基准**：`docs/apiContract.md`（`v1.3.0`）——全量 88 个 API 的路径、HTTP 方法、会话 Cookie 与三级 RBAC 鉴权、请求/响应 Schema、流式协议（SSE / NDJSON / 前导 `\n` 保活 Chunked JSON）、SHA-256 `revision` 乐观锁与错误码严格遵循该接口契约；
    - 未经正式基准变更，不得擅自改变 API 契约、数据库表结构、业务规则、权限边界或事务行为，更不得恢复已明确排除的功能（如桌面壳 `desktop`、移动端 `mobile`/`ohos`、`mobileLink`、私有更新服务 `updateServer`、自有平台充值账本、`TF-Router`、`director3dNode`、`/api/singleAgent/*`、`/api/workspaces/list`、`/api/workspaces/selectDirectory`、`/api/workspaces/files/reveal`、上游 `api.toonflow.net` 匿名遥测、`MCP`、`A2A`、受控浏览器 `browser`、多国语言包 `i18n` 及外部 `.umd.js`/`.tool.js` 动态脚本体系）。
 3. **只做 Web 端，严禁触碰任何移动端（Mobile）与桌面端（Desktop）**：本项目的唯一交付形态是「**桌面浏览器访问的 Web 工作台（`apps/web`，以 1280–1920px 桌面浏览器分辨率为主设计区间）+ `apps/server`**」。不存在桌面客户端与移动端应用，也不在任何迭代范围内规划桌面客户端或移动端应用；一切页面、组件、设计稿与验收标准只面向桌面浏览器。
@@ -163,7 +177,7 @@ async function renameJsonFile(path: string, target: string) {
 
 > **适用范围**：`apps/server` 中的所有 Java 代码、Maven 配置及数据库迁移脚本。  
 > **已锁定技术栈**：JDK 21（开启 Virtual Threads）、Spring Boot 3、AgentScope Java 2.x、MyBatis-Plus、PostgreSQL 16、Flyway、Maven。  
-> **核心原则**：优先保持项目基准约定；未知事项先检查仓库与基准文档（产品需求唯一基准 `docs/takeOnePrd.md`、契约基准 `docs/apiContract.md`），无法确认时明确提问，不自行臆造。
+> **核心原则**：优先保持项目基准约定；未知事项先检查仓库与基准文档（产品需求唯一基准 `docs/takeOnePrd.md`、技术基准 `docs/technicalDesign.md`、契约基准 `docs/apiContract.md`），无法确认时明确提问，不自行臆造。
 
 ### 1. 总体要求
 
@@ -172,7 +186,7 @@ async function renameJsonFile(path: string, target: string) {
 3. 采用满足需求的最小改动；不要顺手重构无关代码，也不要引入不必要的抽象。
 4. 不得编造不存在的类、方法、配置项、依赖或 API。对不确定的行为，先查代码或依赖文档。
 5. 未经明确要求，不升级 JDK、Spring Boot、MyBatis-Plus 或其他依赖，不修改构建工具，不引入新的框架。
-6. 不得擅自改变现有 API 契约（84 个接口的 URL、Method、请求/响应结构与流式协议）、数据库结构、业务规则、权限边界或事务行为。
+6. 不得擅自改变现有 API 契约（88 个接口的 URL、Method、请求/响应结构与流式协议）、数据库结构、业务规则、权限边界或事务行为。
 7. 若需求与现有实现或本规范冲突，先说明冲突、影响和可选方案；不要静默地选择高风险方案。
 8. 注释应解释业务原因、限制或非显而易见的决策，不要逐行复述代码。
 
@@ -243,9 +257,8 @@ async function renameJsonFile(path: string, target: string) {
    - 涉及数据库结构变更时，必须同步更新 Flyway SQL 迁移脚本与基准文档，不得只改 Java 实体而忽略真实 DDL，也不得执行未经确认的破坏性数据操作。
 4. **开发、测试与联调唯一使用的数据库（服务器 PostgreSQL，严禁使用本地库）**：
    - 日常开发、本地启动、接口联调与端到端验证**一律只连接服务器上的 PostgreSQL**；**严禁 AI 启动、连接、读写或依赖任何本机 PostgreSQL 实例**（包括但不限于 `127.0.0.1:54329`、`localhost:5432`、`data/localDevelopment/postgres`、`.tmp/localDevelopment` 中的本机 `postgres.exe`，即使 `.env.local` 或 `start.bat` 中存在本机库配置也不得沿用），也不得另建 SQLite / H2 / 内嵌数据库或本地临时容器数据库；
-   - 连接参数：主机 `192.168.1.102`，端口 `5432`，数据库 `toonflow`，用户 `root`，密码 由环境变量 `TOONFLOW_DB_PASSWORD` 提供；
-   - 对应 `application.yml` 的 `spring.datasource`：`url` 默认 `jdbc:postgresql://192.168.1.102:5432/toonflow`，`username` 默认 `root`，`password` 取环境变量 `TOONFLOW_DB_PASSWORD`（本地开发与验证时显式设为上述密码，不要硬编码进配置文件）；
-   - 该口令属内网测试库凭据，是第 3 节第 7 条「敏感值不入源码/日志」的唯一显式例外：只允许出现在本文件与本地环境变量中，禁止写入业务源码、日志、示例数据、接口响应或对外文档；
+   - 连接参数沿用指定服务器，数据库凭据通过本地环境或受信任的凭据管理服务提供。
+   - 对应 `application.yml` 的 `spring.datasource`：`url` 默认 `jdbc:postgresql://192.168.1.102:5432/toonflow`，`username` 默认 `root`，`password` 取环境变量 `TOONFLOW_DB_PASSWORD`（禁止写入版本库、测试报告或日志）；
    - 验证涉及 Flyway 迁移、写库事务或快照同步等需要隔离的场景时，仍在**同一台服务器 PostgreSQL（`192.168.1.102:5432`）**&#x4E0A;使用独立测试库或独立 Schema（验证完毕后及时清理），避免污染 `toonflow` 库中的真实配置数据，严禁因此切回本机数据库。
 
 ### 5. 流式响应协议与中断治理规范
@@ -253,7 +266,7 @@ async function renameJsonFile(path: string, target: string) {
 1. **三类流式协议零缓冲输出**：
    - **NDJSON 流（`application/x-ndjson; charset=utf-8`）**：适用于 `POST /api/agent`（`AgentNdjsonEmitter`，20s `\n` 保活心跳，实时透传主 Agent 与 `subAgentEvent` / `report` 事件）、`POST /api/providers/debug/run`；
    - **SSE 流（`text/event-stream; charset=utf-8`）**：适用于 `POST /api/ai/generate`、`GET /api/ai/media/balanceEvents` 以及 `POST /api/ffmpeg/execute` 的执行/查询方法（心跳保活；`cancel`/`prepare` 走 `application/json`）；
-   - **前导 `\n` 保活 Chunked JSON（`application/json; charset=utf-8`）**：适用于 `POST /api/ai/media/generate`（前置校验通过后立即 `flushBuffer()` 发送 `200 OK`，每 20s 写入 `\n` 保活，底层经 `MediaTaskService` 落库状态机，完成后输出 `ApiResponse<List<String>>`）。
+   - **前导 `\n` 保活 Chunked JSON（`application/json; charset=utf-8`）**：适用于 `POST /api/ai/media/generate`（前置校验通过后立即 `flushBuffer()` 发送 `200 OK`，每 20s 写入 `\n` 保活，底层经 `MediaTaskService` 落库状态机，完成后输出第 3.6.3 节规定的 JSON 信封）。
 2. **流中断与 JDBC 事务隔离**：
    - 所有长耗时流必须登记到 `UserStreamRegistry`，当客户端断连或管理员通过管理 API 封禁/删除账号时，必须级联中断主 Agent、子 Agent（`OrchestrationScope.cancelAll()`）与反向 RPC 桥接；
    - 在 `finally` 终态落库前必须临时清除当前线程中断标志（`Thread.interrupted()`），避免中断标志污染 Hikari / PostgreSQL JDBC 连接池导致会话永久滞留 `running`。
@@ -273,64 +286,26 @@ async function renameJsonFile(path: string, target: string) {
 ### 7. AI 修改工作流与构建检查（Java）
 
 每项 Java 任务按以下 7 步流程进行：
-1. **理解需求**：确认目标、限制条件和验收标准；核对 `docs/takeOnePrd.md` 与 `docs/apiContract.md`。
+1. **理解需求**：确认目标、限制条件和验收标准；核对 `docs/takeOnePrd.md`、`docs/technicalDesign.md` 与 `docs/apiContract.md`。
 2. **检查仓库**：阅读相关实现、调用方、`pom.xml` 和 `application.yml`；优先复用现有模式。
 3. **制定最小方案**：对较大或有风险的改动，先简要说明计划和影响范围。
 4. **实施修改**：只修改当前任务独占范围内的必要文件；保持命名、分层、异常处理和格式一致。
 5. **自查**：检查编译风险、空值、异常处理、SQL 安全、路径沙箱、事务与快照同步边界、流式 flush 及无关改动。
-6. **验证**：在 `apps/server` 下运行 Maven 编译与打包检查（如 `mvn compile`、`mvn package -DskipTests`，若存在 Wrapper 则优先使用 `./mvnw` / `mvnw.cmd`）以及使用临时目录的实际 HTTP 验证。
+6. **验证**：在 `apps/server` 下运行相关测试和打包检查（如 `mvn test`、`mvn package`，若存在 Wrapper 则优先使用 `./mvnw` / `mvnw.cmd`）以及使用临时目录的实际 HTTP 验证。
 7. **汇报**：如实总结修改内容、验证命令及结果、未执行的检查、已知风险和待确认项。**严禁虚报编译、静态检查或运行结果**；未执行时必须明确说明原因。
 
 ---
 
-## Bun AgentRuntime 开发规范（`apps/agentRuntime`）
+## Java 智能体与媒体运行时
 
-以下规则适用于 `apps/agentRuntime`，与上面的通用 TypeScript 代码规范同时遵守。
-
-### 技术栈与职责
-
-- 使用 Bun、TypeScript、ES Modules、Express 和 Pi Agent SDK，沿用现有依赖与工具，不另建服务框架。
-- `src/index.ts` 是 `agentRuntime` 的启动入口，仅监听本机回环地址 `127.0.0.1:${TOONFLOW_AGENT_RUNTIME_PORT || 3001}`（严禁绑定 `0.0.0.0` 暴露公网）。
-- `src/app.ts` 的 `createApp(...)` 负责装配内部鉴权中间件（校验 `X-Toonflow-Internal-Token` 并提取、绑定 `X-TakeOne-User-Id` 至 `AsyncLocalStorage` 请求上下文）、路由和统一错误处理，仅承载 `docs/apiContract.md` 第 3.5 节（10 个 `/api/agent/*` 接口）与第 3.6 节（14 个 `/api/ai/*`、`/api/providers/*` 接口）共 **24 个接口**。
-
-### 目录结构与路由规则
-
-```text
-apps/agentRuntime/
-  package.json
-  tsconfig.json
-  src/
-    index.ts                 # 内部回环服务启动 (127.0.0.1:3001)
-    app.ts                   # Express 应用装配与 X-Toonflow-Internal-Token 鉴权
-    core.ts                  # 根据 routes/ 目录自动生成路由
-    router.ts                # 自动生成的路由注册文件 (24 个接口)
-    utils.ts                 # 通用工具统一出口
-    agent/                   # Pi Agent 运行时、会话管理、历史图片卸载、subAgent
-    tools/                   # 源码内聚的 11 大 Agent 工具包
-    utils/
-      conf/index.ts          # data/users/<userId>/settings.json 快照读取与按 userId 隔离的版本检测刷新
-      media/                 # .ts 媒体供应商 AST 校验、VM 沙箱、生成、估价、第三方余额与调试器
-      ai/                    # LLM 流式生成与视觉缓存
-    lib/
-      middleware.ts          # validateFields 参数校验与内部鉴权中间件
-      responseFormat.ts      # 统一响应格式 { code, data, message }
-    routes/
-      agent/                 # 第 5 组: 10 个主 Agent 会话与推理接口
-      ai/                    # 第 6 组部分: generate 及 media/* (models, generate, price, balance, balanceEvents)
-      providers/             # 第 6 组部分: media/* (list, validate, add, save, models, delete) 与 debug/* (inspect, run)
-```
-
-- 文件、目录、变量和函数统一小驼峰命名。**一个接口一个文件**，每个路由文件只注册一个 HTTP 方法与路径。
-- **不要手工维护 `src/router.ts` 的 imports、注册项或 hash。** 新增、移动、重命名或删除接口文件后，在 `apps/agentRuntime` 执行 `bun run routes`。
-- `apps/agentRuntime` 的 `@/` 指向 `apps/agentRuntime/src/`，通用工具统一使用 `import u from "@/utils"`。
-- 外部输入使用 `validateFields` 与 Zod 校验；JSON 响应复用 `success`、`error`，保持 `{ code, data, message }` 结构。
-- **配置快照只读与按用户隔离的缓存刷新**：`apps/agentRuntime` 不直接改写权威配置；通过 `AsyncLocalStorage` 绑定当前请求 `userId`，读取 Spring Boot 同步至 `data/users/<userId>/` 下的 `settings.json`、`providers/*.ts`、`memories/memory.md`、`AGENTS.md`（以及项目内 `.agent/sessions/<userId>/`）时，必须按 `Map<userId, CachedEntry>` 隔离缓存并基于文件 `mtime` 或 SHA-256 `revision` 检测版本自动刷新，严禁跨用户串用或长期使用过期配置。
-- **第三方供应商余额与临时 `accountId`**：`POST /api/ai/media/balance` 与 `GET /api/ai/media/balanceEvents` 仅用于调用 `.ts` 供应商可选的 `getBalance` 钩子查询第三方平台余额；保留基于进程状态的临时 `accountId` 且内部结构绑定 `userId`，未知、重启失效或订阅者 `userId` 与创建者不一致的 `accountId` 订阅 `balanceEvents` 时均返回 HTTP `404`，由前端重调 `balance` 换取新 `accountId` 并限制重试次数重连。
+- 当前运行时位于 `apps/server`。第 3.5 组 10 个智能体接口和第 3.6 组 18 个生成、供应商与任务接口均由 Spring Boot 3 处理。前端构建仍使用仓库既有工具。
+- 依据当前登录用户与项目权限隔离会话、工具调用和任务。会话兼容标识 `sessionFile` 不代表磁盘路径。媒体供应商只允许声明式 JSON 模板，凭据仅在当前用户的授权范围内使用。
+- **第三方余额**：`POST /api/ai/media/balance` 返回余额快照。`GET /api/ai/media/balanceEvents` 在发送 SSE 响应头前校验全部临时账户的归属。标识未知、重启失效或不属于当前用户均返回 HTTP `404`，前端重新获取标识并限制重连次数。不得引入平台余额账本。
 
 ## 输出要求
 
 - 所有回答使用中文，思考过程也需用中文表述
-- 前端与 `agentRuntime` 使用 TypeScript 编写，`apps/server` 使用 Java 21 编写
+- 前端使用 TypeScript，后端与智能体运行时使用 Java 21
 - 代码实现优先提供最小可运行案例，除非用户要求完整实现
 - **只实现用户当前明确要求的内容，不主动完善或扩展功能。** 用户要求新建组件、弹窗或面板时，仅搭建指定结构与交互；未要求的内部内容保持空白，不自行添加占位文案、空状态、输入框、按钮、示例数据、模拟回复或后端逻辑。
 - **按用户指定的阶段推进。** 完成当前要求并做必要验证后停止，等待用户明确提出下一步；清空组件内容时，仅保留用户已要求的外壳与交互。
@@ -366,13 +341,15 @@ apps/agentRuntime/
 
 这些事上不省：搞懂问题（选台阶之前先完整读一遍、把真实链路走一遍，不理解就上手改的小 diff，只是给草率套了层高效的皮）、信任边界上的入参校验、防止数据丢失的错误处理、安全、无障碍、真机需要的校准（平台从来不是规格里的理想状态，时钟会飘，传感器会偏）、以及任何被明确点名要的东西。
 
-## 测试与检查边界
+## 测试与验证
 
-- **软件测试由软测人员负责，项目代码中不新增测试模块。** 禁止编写或新增 `.test.ts`、`.spec.ts`、`*Test.java`、`*Tests.java`、`scripts/check.ts`、`check*.ts` 等测试或自检文件；无论文件叫什么、放在哪里，按实际用途判断。
-- 不得通过改名、临时测试文件、mock/fixture、测试专用导出或封装绕过限制；不在业务源码或注释中嵌入测试断言、自检脚本和 DevTools 自检代码。
-- 不新增测试框架、测试专用依赖、package scripts / Maven plugins 中的测试或自检命令，以及 CI 自动测试入口。不把检查、依赖安装和环境准备隐式绑定到开发、构建或其他命令。
-- 开发时可按当前任务显式执行已有的 `typecheck`（`bun run typecheck`）、Maven 编译检查（`mvn compile` / `mvn package -DskipTests`）、构建和必要的手动 HTTP/UI 验证（验证时需覆盖正常路径、边界条件、错误码与事务回滚场景，涉及配置或文件读写时使用临时目录避免污染真实数据），但不因此新增或保留测试代码；验证结果如实说明，**不得虚报编译、静态检查或运行结果**，不把编译通过当成功能测试通过。
-- **运行时业务校验必须保留。** 入参校验、权限与路径沙箱边界、文件 SHA-256 `revision` 乐观锁冲突保护、双后端快照同步对账、FFmpeg 环境检测和媒体供应商沙箱调试功能不属于测试模块，不能因为名称包含 `check`、`assert`、`validate` 或 `debug` 就删除。
+- 在仓库根目录运行 `bun run test` 执行快速测试，单端可用 `bun run test:web` 或 `bun run test:server`。前端用例放在 `apps/web/tests/`，Java 用例放在 `apps/server/src/test/java/`。
+- 需要数据库的 Java 用例继承 `AbstractServerIntegrationTest`，自动获得 `integration` 标签和独立临时 Schema。运行 `bun run test:integration` 前按第 4.4 节配置远程库凭据。
+- 运行 `bun run test:e2e` 构建 Web 并执行 `tests/e2e/` 下的 Playwright 桌面浏览器用例。需要 Node.js、远程库凭据和 Chromium（`bunx playwright install chromium`，Windows 也可使用已安装的 Edge）。测试使用独立临时 Schema 和目录，失败截图位于 `output/playwright/`。
+- `bun run verify` 执行类型检查、快速测试和前后端构建。`bun run verify:all` 额外运行集成测试和浏览器测试。直接运行 Maven 的 `test` 或 `package` 默认包含集成测试，浏览器测试单独启动。
+- 修复可复现的缺陷时，新增或扩充回归测试，先确认测试能复现原问题，再验证修复后通过。无法自动化时，说明原因和实际验证方式。
+- 如实报告测试结果及未执行的检查。编译、类型检查或打包通过不能代替功能测试。
+- **运行时业务校验必须保留。** 入参校验、权限与路径沙箱边界、文件 SHA-256 `revision` 乐观锁冲突保护、旧版兼容模式下的快照对账、FFmpeg 环境检测和媒体供应商沙箱调试功能不属于测试模块，不能因为名称包含 `check`、`assert`、`validate` 或 `debug` 就删除。
 
 ## Agent skills
 

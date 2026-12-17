@@ -140,6 +140,8 @@ public class MediaTaskService {
                     extId -> updateRunningProgress(taskId, userId, 15, extId),
                     null);
             updateTerminalState(taskId, userId, "completed", 100, objectMapper.valueToTree(files), null);
+            String providerId = requestPayload.path("providerId").asText().trim();
+            executor.execute(() -> providerEngine.refreshSubscribedBalance(userId, providerId));
             return files;
         } catch (BusinessException ex) {
             String status = ex.getStatus() == 499 ? "cancelled" : "failed";

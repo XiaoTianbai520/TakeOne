@@ -1,0 +1,60 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { ref } from "vue";
+import useWorkspaceFiles from "@/lib/workspaceFiles";
+
+const { put, workspace } = vi.hoisted(() => ({
+  put: vi.fn(),
+  workspace: { project: { directory: "/active" } },
+}));
+
+vi.mock("@/stores/workspace", () => ({ useWorkspaceStore: () => workspace }));
+vi.mock("axios", async importOriginal => {
+  const { default: axios } = await importOriginal<typeof import("axios")>();
+  const client = axios.create();
+  client.put = put;
+  return { default: { ...axios, create: () => client } };
+});
+
+describe("工作区文件保存", () => {
+  beforeEach(() => {
+    workspace.project.directory = "/active";
+    put.mockReset();
+  });
+
+  it("切换项目后，固定目录仍写回原项目，默认实例跟随当前项目", async () => {
+    const files = useWorkspaceFiles();
+    const fixed = useWorkspaceFiles(workspace.project.directory);
+    workspace.project.directory = "/next";
+    await fixed.write("script.md", "原稿");
+    await files.write("script.md", "新稿");
+    expect(put.mock.calls.map(call => call[2].params.directory)).toEqual(["/active", "/next"]);
+  });
+
+  it("显式目录失效时拒绝写入，避免误写当前项目", async () => {
+    const directory = ref("/draft");
+    const files = useWorkspaceFiles(directory);
+    directory.value = "";
+    await expect(files.write("script.md", "内容")).rejects.toThrow("请先选择工作目录");
+    expect(put).not.toHaveBeenCalled();
+  });
+
+  it("保存文本时保留编码并使用服务端返回的新版本", async () => {
+    put.mockResolvedValueOnce({ data: { data: { revision: "next" } } });
+    const files = useWorkspaceFiles("/draft");
+    const revision = await files.writeTextSnapshot("script.md", "内容", { revision: "base", encoding: "utf-16le" });
+    expect(put.mock.calls[0][2].params).toEqual({
+      directory: "/draft", path: "script.md", expectedRevision: "base", encoding: "utf-16le",
+    });
+    expect(revision).toBe("next");
+  });
+
+  it("画布版本冲突时原样返回错误，不重试覆盖", async () => {
+    const error = { isAxiosError: true, response: { status: 409, data: { data: { code: "ESTALE" } } } };
+    put.mockRejectedValueOnce(error);
+    const files = useWorkspaceFiles("/draft");
+    await expect(files.writeJsonSnapshot("canvas.json", {}, "old")).rejects.toBe(error);
+    expect(put).toHaveBeenCalledTimes(1);
+    expect(put.mock.calls[0][2].params.expectedRevision).toBe("old");
+    expect(files.isRevisionConflict(error)).toBe(true);
+  });
+});

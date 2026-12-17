@@ -1,0 +1,2241 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>TakeOne 项目对象关系图</title>
+<link rel="icon" href="../packages/assets/logoBadge.svg" type="image/svg+xml" />
+<style>
+  :root {
+    --bg: #0B0C0F;
+    --chrome: #0E0F13;
+    --panel: #14151A;
+    --panel2: #17181E;
+    --panel3: #1B1D24;
+    --inset: #101117;
+    --line: #23242B;
+    --lineSoft: #1C1D23;
+    --lineStrong: #2A2D38;
+    --text: #ECEEF1;
+    --text2: #9AA0A8;
+    --text3: #626873;
+    --body: #D5D9DF;
+    --accent: #6E9EFF;
+    --accentSoft: rgba(110, 158, 255, .14);
+    --font: "PingFang SC", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    --mono: "Cascadia Code", "JetBrains Mono", Consolas, "SFMono-Regular", monospace;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    background-image: radial-gradient(circle, rgba(255, 255, 255, .045) 1px, transparent 1px);
+    background-size: 24px 24px;
+    color: var(--text);
+    font-family: var(--font);
+    font-size: 14px;
+    line-height: 1.55;
+    -webkit-font-smoothing: antialiased;
+  }
+  button { font-family: inherit; }
+  .shell { max-width: 1720px; margin: 0 auto; padding: 0 24px 56px; }
+
+  /* ---------- Hero ---------- */
+  .hero {
+    display: flex; justify-content: space-between; align-items: flex-end; gap: 28px;
+    padding: 28px 0 18px;
+  }
+  .heroBrand { display: flex; align-items: center; gap: 16px; min-width: 0; }
+  .heroLogo {
+    width: 46px; height: 46px; border-radius: 12px; flex: 0 0 auto;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, .35);
+  }
+  .hero h1 { margin: 0; font-size: 24px; font-weight: 700; letter-spacing: .02em; }
+  .heroSub { margin: 4px 0 0; color: var(--text2); font-size: 13px; max-width: 760px; }
+  .heroSub code { font-family: var(--mono); font-size: 12px; color: #B9C9E8; }
+  .heroStats { display: flex; gap: 10px; flex-wrap: wrap; justify-content: flex-end; }
+  .stat {
+    min-width: 92px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 10px;
+    background: var(--panel); text-align: left;
+  }
+  .stat b { display: block; font-size: 18px; line-height: 1.15; font-weight: 700; color: #F3F5F8; }
+  .stat span { font-size: 10.5px; color: var(--text2); }
+
+  /* ---------- Tabs ---------- */
+  .tabBar {
+    position: sticky; top: 0; z-index: 40;
+    display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+    padding: 10px 0; margin: 0 -4px;
+    background: linear-gradient(180deg, rgba(11, 12, 15, .96) 70%, rgba(11, 12, 15, 0));
+  }
+  .tabBtn {
+    display: inline-flex; align-items: center; gap: 8px;
+    height: 36px; padding: 0 15px; border-radius: 999px;
+    border: 1px solid var(--line); background: var(--panel); color: var(--text2);
+    font-size: 13px; cursor: pointer; transition: all .15s ease;
+  }
+  .tabBtn:hover { color: var(--text); border-color: var(--lineStrong); }
+  .tabBtn .tabIdx {
+    font-family: var(--mono); font-size: 10.5px; color: var(--text3);
+  }
+  .tabBtn.active {
+    background: var(--accentSoft); border-color: rgba(110, 158, 255, .55); color: #D3E0FF;
+    box-shadow: 0 0 0 1px rgba(110, 158, 255, .12) inset;
+  }
+  .tabBtn.active .tabIdx { color: var(--accent); }
+  .tabHint { margin-left: auto; color: var(--text3); font-size: 11.5px; padding-right: 4px; }
+
+  .layout { display: flex; gap: 20px; align-items: flex-start; margin-top: 10px; }
+  .content { flex: 1; min-width: 0; }
+  .inspector { width: 344px; flex: 0 0 344px; position: sticky; top: 66px; max-height: calc(100vh - 86px); overflow: auto; scrollbar-width: thin; }
+
+  /* ---------- Diagram card ---------- */
+  .diagramCard {
+    background: var(--panel); border: 1px solid var(--line); border-radius: 14px;
+    margin-bottom: 22px; overflow: hidden;
+    box-shadow: 0 14px 40px rgba(0, 0, 0, .22);
+  }
+  .diagramHead {
+    display: flex; justify-content: space-between; align-items: flex-start; gap: 18px;
+    padding: 16px 18px 13px; border-bottom: 1px solid var(--lineSoft);
+  }
+  .diagramHead h2 { margin: 0 0 4px; font-size: 16px; font-weight: 650; letter-spacing: .02em; }
+  .diagramHead p { margin: 0; color: var(--text2); font-size: 12.5px; max-width: 900px; }
+  .diagramHead p code { font-family: var(--mono); font-size: 11.5px; color: #B9C9E8; }
+  .zoomTools { display: flex; align-items: center; gap: 4px; flex: 0 0 auto; }
+  .zoomBtn {
+    height: 28px; min-width: 28px; padding: 0 8px; border-radius: 7px;
+    border: 1px solid var(--line); background: var(--panel2); color: var(--text2);
+    font-size: 11.5px; cursor: pointer; transition: all .12s;
+  }
+  .zoomBtn:hover { color: var(--text); border-color: var(--lineStrong); background: var(--panel3); }
+  .zoomLabel { min-width: 42px; text-align: center; font-family: var(--mono); font-size: 11px; color: var(--text2); }
+
+  .viewport {
+    position: relative; overflow: auto; padding: 14px;
+    background: var(--inset);
+    background-image: radial-gradient(circle, rgba(255, 255, 255, .05) 1px, transparent 1px);
+    background-size: 24px 24px;
+    scrollbar-width: thin;
+  }
+  .stageWrap { position: relative; margin: 0 auto; }
+  .stage { position: absolute; left: 0; top: 0; transform-origin: top left; }
+  .stage svg.edgeLayer { position: absolute; left: 0; top: 0; z-index: 2; pointer-events: none; overflow: visible; }
+
+  /* lanes & notes */
+  .lane {
+    position: absolute; z-index: 1; pointer-events: none;
+    border: 1px dashed var(--lineStrong); border-radius: 14px;
+    background: rgba(255, 255, 255, .012);
+  }
+  .laneLabel {
+    position: absolute; left: 14px; top: 9px; right: 12px;
+    font-size: 11.5px; font-weight: 600; letter-spacing: .03em; color: var(--text2);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .laneLabel b { color: #C9D4E6; font-weight: 650; }
+  .laneTag {
+    position: absolute; z-index: 3; pointer-events: none;
+    font-size: 11.5px; font-weight: 600; letter-spacing: .03em; color: var(--text2);
+    background: rgba(11, 12, 15, .86); padding: 1px 7px; border-radius: 5px;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .laneTag b { color: #CDD8EA; font-weight: 650; }
+  .legendRow.inlineLegend { flex-wrap: wrap; gap: 5px 16px; margin-top: 9px; font-size: 10.8px; color: var(--text3); }
+  .legendChip { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+  .legendChip i { display: inline-block; width: 15px; height: 3px; border-radius: 2px; flex: 0 0 auto; }
+  .noteBox {
+    position: absolute; z-index: 2; padding: 12px 14px; border-radius: 12px;
+    border: 1px solid var(--line); background: rgba(232, 163, 61, .05);
+    color: var(--text2); font-size: 10.5px; line-height: 1.65;
+  }
+  .noteBox h4 { margin: 0 0 6px; font-size: 11.5px; color: #EDC582; font-weight: 650; letter-spacing: .02em; }
+  .noteBox code { font-family: var(--mono); font-size: 10px; color: #C9D4E6; }
+  .noteBox ul { margin: 0; padding-left: 14px; }
+  .noteBox li { margin: 1.5px 0; }
+
+  /* nodes */
+  .node {
+    position: absolute; z-index: 3; display: flex; flex-direction: column; justify-content: center; gap: 3px;
+    padding: 9px 12px 9px 14px; border-radius: 10px;
+    border: 1px solid var(--lineStrong); background: var(--panel2);
+    color: var(--text); text-align: left; cursor: pointer; overflow: hidden;
+    box-shadow: 0 1px 0 rgba(255, 255, 255, .025), 0 6px 16px rgba(0, 0, 0, .18);
+    transition: border-color .15s, box-shadow .15s, opacity .2s, background .15s;
+  }
+  .node::before {
+    content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px;
+    background: var(--catColor, #8B93A1); opacity: .92;
+  }
+  .node:hover { border-color: var(--catColor, #8B93A1); box-shadow: 0 0 0 3px color-mix(in srgb, var(--catColor, #8B93A1) 16%, transparent), 0 8px 20px rgba(0, 0, 0, .28); }
+  .node:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .node[data-cat="web"] { --catColor: #5BC8D6; }
+  .node[data-cat="auth"] { --catColor: #6E9EFF; }
+  .node[data-cat="project"] { --catColor: #4CC38A; }
+  .node[data-cat="config"] { --catColor: #E8A33D; }
+  .node[data-cat="agent"] { --catColor: #9E8CFF; }
+  .node[data-cat="media"] { --catColor: #E56BA0; }
+  .node[data-cat="infra"] { --catColor: #8B93A1; }
+  .nodeTitle { font-size: 12.5px; font-weight: 650; line-height: 1.3; color: #F2F4F7; padding-left: 2px; word-break: normal; overflow-wrap: break-word; }
+  .nodeSub { font-size: 10.3px; line-height: 1.42; color: var(--text2); padding-left: 2px; word-break: normal; overflow-wrap: break-word; }
+  .nodeTop { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; }
+  .nodeTag {
+    flex: 0 0 auto; max-width: 48%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    font-family: var(--mono); font-size: 8.8px; color: var(--text3);
+    border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; line-height: 13px;
+  }
+  .node.narrow .nodeTop { flex-direction: column-reverse; align-items: flex-start; gap: 1px; }
+  .node.narrow .nodeTag { align-self: flex-start; max-width: 100%; }
+
+  /* table nodes */
+  .node.table { padding: 0; justify-content: flex-start; background: var(--panel); border-radius: 11px; }
+  .tableHead {
+    padding: 7px 10px 6px 14px; font-size: 12.5px; font-weight: 650; letter-spacing: .01em;
+    border-bottom: 1px solid var(--line);
+    background: color-mix(in srgb, var(--catColor, #8B93A1) 10%, var(--panel));
+    font-family: var(--mono);
+  }
+  .tableRows { display: flex; flex-direction: column; padding: 4px 8px 4px 10px; gap: 1px; }
+  .fieldRow {
+    display: flex; align-items: center; gap: 5px; font-size: 10.2px; line-height: 16px;
+    color: var(--text2); font-family: var(--mono); white-space: nowrap; overflow: hidden;
+  }
+  .fieldText { overflow: hidden; text-overflow: ellipsis; }
+  .badge {
+    flex: 0 0 auto; font-family: var(--font); font-size: 8.3px; font-weight: 700; line-height: 12.5px;
+    padding: 0 3.5px; border-radius: 3px; letter-spacing: .02em;
+  }
+  .badge.pk { background: rgba(110, 158, 255, .2); color: #B4CCFF; }
+  .badge.fk { background: rgba(232, 163, 61, .18); color: #F2C27A; }
+  .badge.uq { background: rgba(139, 147, 161, .2); color: #BAC2CF; }
+
+  /* container / mini / notes */
+  .node.container {
+    z-index: 2; justify-content: flex-start; padding: 10px 14px; background: rgba(232, 163, 61, .035);
+    border-style: dashed; border-color: rgba(232, 163, 61, .42); box-shadow: none;
+  }
+  .node.container::before { display: none; }
+  .node.container:hover { background: rgba(232, 163, 61, .06); }
+  .containerLabel { font-size: 11.5px; font-weight: 650; color: #E8C48C; letter-spacing: .02em; padding-right: 46px; }
+  .containerSub { font-size: 10px; color: var(--text3); margin-top: 2px; }
+  .node.mini { z-index: 4; padding: 7px 9px 7px 11px; border-radius: 8px; gap: 2px; background: var(--panel2); }
+  .node.mini::before { width: 2px; }
+  .node.mini .nodeTitle { font-size: 10.8px; font-family: var(--mono); }
+  .node.mini .nodeSub { font-size: 9.3px; line-height: 1.35; }
+
+  /* selection states */
+  .node.isDim { opacity: .26; }
+  .node.isRelated { border-color: color-mix(in srgb, var(--catColor, #8B93A1) 65%, #fff 0%); }
+  .node.isSelected {
+    border-color: var(--accent) !important; opacity: 1 !important;
+    box-shadow: 0 0 0 3px rgba(110, 158, 255, .3), 0 10px 26px rgba(0, 0, 0, .4);
+  }
+  .edgeGroup { transition: opacity .2s; }
+  .edgeGroup .edgeLine { fill: none; stroke-width: 1.35; stroke-linecap: round; stroke-linejoin: round; opacity: .86; }
+  .edgeGroup .edgeLabel text { font-family: var(--font); font-size: 9.5px; letter-spacing: .01em; }
+  .edgeGroup.isDim { opacity: .09; }
+  .edgeGroup.isHot .edgeLine { stroke-width: 2.1; opacity: 1; }
+  .edgeGroup.isHot .edgeLabel rect { stroke-width: 1.1; }
+
+  /* ---------- Inspector ---------- */
+  .insCard {
+    background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 16px 16px 18px;
+    box-shadow: 0 14px 40px rgba(0, 0, 0, .22);
+  }
+  .insKicker { display: flex; align-items: center; gap: 8px; font-size: 10.5px; letter-spacing: .08em; color: var(--text3); text-transform: uppercase; margin-bottom: 8px; }
+  .catChip {
+    display: inline-flex; align-items: center; gap: 5px; padding: 1px 8px; border-radius: 999px;
+    font-size: 10.5px; font-weight: 600; letter-spacing: 0; text-transform: none;
+    border: 1px solid var(--lineStrong); color: var(--text2); background: var(--panel2);
+  }
+  .catDot { width: 7px; height: 7px; border-radius: 50%; background: var(--catColor, #8B93A1); }
+  .insTitle { margin: 0 0 6px; font-size: 17px; font-weight: 700; line-height: 1.35; word-break: break-word; }
+  .insRole { margin: 0 0 12px; font-size: 12.5px; color: var(--body); }
+  .insSection { margin-top: 12px; }
+  .insSectionTitle { font-size: 10.5px; font-weight: 700; letter-spacing: .06em; color: var(--text3); margin-bottom: 5px; }
+  .insPoints { margin: 0; padding-left: 16px; font-size: 12px; color: var(--body); }
+  .insPoints li { margin: 3px 0; }
+  .insJava {
+    margin-top: 12px; padding: 10px 12px; border-radius: 10px;
+    border: 1px solid rgba(158, 140, 255, .22); background: rgba(158, 140, 255, .07);
+    font-size: 11.8px; color: #D6D0F5; line-height: 1.6;
+  }
+  .insJava b { display: block; font-size: 10px; letter-spacing: .07em; color: #AFA2F0; margin-bottom: 3px; }
+  .fileLine {
+    display: block; font-family: var(--mono); font-size: 10.2px; line-height: 1.5; color: #B9C9E8;
+    background: var(--inset); border: 1px solid var(--lineSoft); border-radius: 6px;
+    padding: 4px 7px; margin: 3px 0; word-break: break-all;
+  }
+  .relList { display: flex; flex-direction: column; gap: 4px; }
+  .relItem {
+    display: flex; align-items: baseline; gap: 6px; font-size: 11.3px; color: var(--text2);
+    padding: 4px 7px; border-radius: 6px; background: var(--inset); border: 1px solid var(--lineSoft);
+  }
+  .relItem b { color: #DCE2EC; font-weight: 600; }
+  .relArrow { color: var(--text3); font-family: var(--mono); }
+  .relLabel { margin-left: auto; flex: 0 0 auto; font-size: 9.8px; color: var(--text3); max-width: 110px; text-align: right; }
+  .guideBlock { margin-top: 14px; }
+  .guideBlock h4 { margin: 0 0 6px; font-size: 11px; letter-spacing: .05em; color: var(--text3); }
+  .legendRow { display: flex; align-items: center; gap: 8px; font-size: 11.5px; color: var(--text2); padding: 2.5px 0; }
+  .legendSwatch { width: 16px; height: 3px; border-radius: 2px; flex: 0 0 auto; }
+  .legendDot { width: 8px; height: 8px; border-radius: 50%; flex: 0 0 auto; margin: 0 4px; }
+  .insTip { margin-top: 12px; padding: 9px 11px; border-radius: 10px; background: var(--panel2); border: 1px solid var(--lineSoft); font-size: 11.5px; color: var(--text2); }
+  .insTip kbd { font-family: var(--mono); font-size: 10px; border: 1px solid var(--lineStrong); border-radius: 4px; padding: 0 4px; color: var(--text); background: var(--panel3); }
+
+  /* ---------- Flows ---------- */
+  .flowCard { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; margin-bottom: 20px; overflow: hidden; }
+  .flowHead { padding: 16px 20px 13px; border-bottom: 1px solid var(--lineSoft); }
+  .flowHead h2 { margin: 0 0 4px; font-size: 16px; font-weight: 650; }
+  .flowHead p { margin: 0; color: var(--text2); font-size: 12.5px; max-width: 980px; }
+  .flowSteps { list-style: none; margin: 0; padding: 14px 20px 18px; position: relative; }
+  .flowStep { position: relative; display: flex; gap: 12px; padding: 0 0 14px 0; }
+  .flowStep:last-child { padding-bottom: 0; }
+  .flowStep::before { content: ""; position: absolute; left: 12px; top: 24px; bottom: -2px; width: 1px; background: linear-gradient(var(--lineStrong), var(--lineSoft)); }
+  .flowStep:last-child::before { display: none; }
+  .stepNum {
+    flex: 0 0 auto; width: 25px; height: 25px; border-radius: 50%; display: grid; place-items: center;
+    font-family: var(--mono); font-size: 10.5px; color: var(--catColor, var(--accent));
+    border: 1px solid color-mix(in srgb, var(--catColor, var(--accent)) 55%, transparent);
+    background: color-mix(in srgb, var(--catColor, var(--accent)) 12%, var(--panel)); position: relative; z-index: 1;
+  }
+  .flowStep[data-cat="web"] { --catColor: #5BC8D6; }
+  .flowStep[data-cat="auth"] { --catColor: #6E9EFF; }
+  .flowStep[data-cat="project"] { --catColor: #4CC38A; }
+  .flowStep[data-cat="config"] { --catColor: #E8A33D; }
+  .flowStep[data-cat="agent"] { --catColor: #9E8CFF; }
+  .flowStep[data-cat="media"] { --catColor: #E56BA0; }
+  .flowStep[data-cat="infra"] { --catColor: #8B93A1; }
+  .stepBody { min-width: 0; padding-top: 1px; }
+  .stepTop { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 2px; }
+  .actorChip {
+    display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; border-radius: 6px;
+    background: var(--panel2); border: 1px solid var(--lineStrong); font-size: 11.5px; font-weight: 600; color: #E3E8F0;
+  }
+  .actorChip i { width: 6px; height: 6px; border-radius: 50%; background: var(--catColor, #8B93A1); }
+  .stepArrow { color: var(--text3); font-family: var(--mono); font-size: 12px; }
+  .targetChip {
+    display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 6px;
+    background: var(--inset); border: 1px solid var(--lineSoft); font-family: var(--mono); font-size: 10.8px; color: #B9C9E8;
+  }
+  .stepText { margin: 2px 0 0; font-size: 12.3px; color: var(--text2); }
+  .stepText code { font-family: var(--mono); font-size: 11px; color: #C4D2EA; background: var(--inset); padding: 0 4px; border-radius: 4px; }
+
+  .pageFoot { margin-top: 26px; padding-top: 14px; border-top: 1px solid var(--lineSoft); color: var(--text3); font-size: 11.5px; display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+  .pageFoot code { font-family: var(--mono); font-size: 10.8px; }
+
+  @media (max-width: 1180px) {
+    .inspector { width: 300px; flex-basis: 300px; }
+    .hero { flex-direction: column; align-items: flex-start; }
+    .heroStats { justify-content: flex-start; }
+  }
+  @media (max-width: 960px) {
+    .layout { flex-wrap: wrap; }
+    .inspector { width: 100%; flex-basis: 100%; position: static; max-height: none; }
+    .tabHint { display: none; }
+  }
+</style>
+</head>
+<body>
+<div class="shell">
+  <header class="hero">
+    <div class="heroBrand">
+      <img class="heroLogo" src="../packages/assets/logoBadge.svg" alt="TakeOne" />
+      <div>
+        <h1>TakeOne 项目对象关系图</h1>
+        <p class="heroSub">
+          以「对象」为线索梳理 <code>apps/web</code>（Vue 3 + Pinia + Vue Flow + Dockview）与
+          <code>apps/server</code>（Spring Boot 3 + AgentScope Java 2.x + MyBatis-Plus + PostgreSQL 16）的归属、调用与数据关系。
+          点击图中任意对象查看职责、字段与对应源码位置。
+        </p>
+      </div>
+    </div>
+    <div class="heroStats">
+      <div class="stat"><b>14</b><span>PostgreSQL 表（Flyway V1–V4）</span></div>
+      <div class="stat"><b>7 + 5</b><span>画布节点 / 文档扩展</span></div>
+      <div class="stat"><b>5</b><span>专职子智能体角色</span></div>
+      <div class="stat"><b>4</b><span>Pinia Store</span></div>
+    </div>
+  </header>
+
+  <nav class="tabBar" id="tabBar" role="tablist" aria-label="对象关系图视图"></nav>
+
+  <main class="layout">
+    <section class="content" id="stageHost" aria-live="polite"></section>
+    <aside class="inspector" id="inspector" aria-label="对象详情"></aside>
+  </main>
+
+  <footer class="pageFoot">
+    <span>基于当前仓库源码梳理 · 2026-12-15 · 以源码与 <code>docs/takeOnePrd.md</code> / <code>docs/apiContract.md</code> 为准</span>
+    <span>交互：点击对象高亮关系 · <kbd>Esc</kbd> 取消选中 · 图区可滚动 / 缩放</span>
+  </footer>
+</div>
+
+<script>
+/* ================= 数据 ================= */
+const DIAGRAMS = {};
+const FLOWS = [];
+/* ================= 01 全景分层 ================= */
+DIAGRAMS.overview = {
+  id: "overview",
+  title: "全景分层：一次创作请求穿过的对象地图",
+  desc: '自上而下五层：<b>浏览器端对象</b> → <b>会话与项目护栏</b> → <b>核心引擎</b> → <b>数据与磁盘</b>。悬停/点击任意对象可看它在 Java 世界里的对应物。',
+  width: 1240,
+  height: 760,
+  lanes: [
+    { x: 16, y: 16, w: 1208, h: 150, label: '<b>① 浏览器端</b> · apps/web（Vue 3 + TypeScript + Vite + Pinia）' },
+    { x: 16, y: 182, w: 1208, h: 136, label: '<b>② 接入与护栏</b> · Spring Boot 3.5（JDK 21 虚拟线程）· 端口 3000' },
+    { x: 16, y: 334, w: 1208, h: 192, label: '<b>③ 核心业务与引擎</b> · Service / AgentScope Java 2.x / 声明式媒体 / FFmpeg' },
+    { x: 16, y: 544, w: 1208, h: 196, label: '<b>④ 数据与磁盘</b> · PostgreSQL 16（远程 192.168.1.102）· 受管 data/ 目录' }
+  ],
+  nodes: [
+    { id: "routeGuard", cat: "web", x: 40, y: 64, w: 196, h: 68, title: "路由守卫 authGuard", tag: "router", sub: "5 条路由 · 未登录 → /login · 未引导 → /hello",
+      detail: {
+        role: "前端导航的统一闸门：进入任何页面之前先确认登录态、设置与新手引导状态。",
+        points: ["beforeEach 调用 ensureCurrentUser() → GET /api/auth/me", "引导未完成时强制跳 /hello；已完成访问 /hello 会跳回 /home", "登录成功后回跳 redirect，401 时统一回登录页"],
+        java: "相当于 Spring Security 的 FilterSecurityInterceptor，或 Spring MVC HandlerInterceptor 的登录检查。",
+        files: ["apps/web/src/router/index.ts", "apps/web/src/stores/auth.ts"]
+      }
+    },
+    { id: "webPages", cat: "web", x: 262, y: 64, w: 206, h: 68, title: "页面对象 × 4", tag: "views", sub: "login · hello · home · workspace",
+      detail: {
+        role: "四个路由级页面对象：登录页、模型引导页、项目台首页、工作台。",
+        points: ["/login 负责 bootstrap 探测 + 登录/注册", "/hello 在首个可用文本模型配置完成后放行", "/home 管理项目列表、成员弹窗与新建项目", "/workspace 是画布 / 文档 / Agent / 设置的工作台宿主"],
+        files: ["apps/web/src/pages/login/index.vue", "apps/web/src/pages/hello/index.vue", "apps/web/src/pages/home/index.vue", "apps/web/src/pages/workspace/index.vue"]
+      }
+    },
+    { id: "webPanels", cat: "web", x: 494, y: 64, w: 270, h: 68, title: "工作台组件群", tag: "panels", sub: "画布 Vue Flow · 文档 Dockview · Agent 面板 · 设置中心 · 节点×7 · 扩展×5",
+      detail: {
+        role: "工作台里的四大面板 + 其下的节点体系与文档扩展体系。",
+        points: ["画布面板：vue-flow 画布、canvasMenu、nodeMenu、selectionToolbar、assetLibrary", "文档面板：dockview-vue 多标签、documentSession、editorHost、5 个文档扩展", "Agent 面板：floatingAgent → components/agent（conversation / toolCards / replyStream）", "设置中心：9 个账号/模型/技能/FFmpeg/管理类面板"],
+        files: ["apps/web/src/pages/workspace/index.vue", "apps/web/src/pages/workspace/panels/canvas/index.vue", "apps/web/src/pages/workspace/panels/document/index.vue", "apps/web/src/components/agent/index.vue"]
+      }
+    },
+    { id: "webStores", cat: "web", x: 790, y: 64, w: 206, h: 68, title: "Pinia Store × 4", tag: "stores", sub: "auth · settings · hello · workspace",
+      detail: {
+        role: "浏览器端的全局响应式单例状态，跨页面共享登录用户、设置、新手引导与项目上下文。",
+        points: ["auth.ts：currentUser、bootstrapState、login/register/logout、401 统一下线", "settings.ts：settings 快照、uiSettings、generalSettings、customProviders、mediaProviderSettings", "hello.ts：hasConfiguredModel / completed 引导判断", "workspace.ts：project、projectList、pendingAgentMessage 与项目成员操作"],
+        java: "类似 Spring 单例 Bean（@Service）持有会话级状态；区别是 Pinia 状态自带响应式依赖追踪，并在切换账号时整体 reset，类比 ThreadLocal + 用户维度缓存。",
+        files: ["apps/web/src/stores/auth.ts", "apps/web/src/stores/settings.ts", "apps/web/src/stores/hello.ts", "apps/web/src/stores/workspace.ts"]
+      }
+    },
+    { id: "webHttp", cat: "web", x: 1022, y: 64, w: 194, h: 68, title: "API 适配层", tag: "lib/http", sub: "axios 实例 · guardedFetch · x-takeone-workspace 头",
+      detail: {
+        role: "前端所有 HTTP / SSE / NDJSON 请求的统一出口与 401 闸门。",
+        points: ["axios 默认实例挂 401 响应拦截器 → isUnauthorized() 全局下线", "guardedFetch 给原生 fetch（流式协议）挂同一把闸门", "workspaceHeaders 注入 x-takeone-workspace: 1，供网关识别工作区请求"],
+        java: "相当于客户端版的 RestTemplate + 全局异常拦截；401 处理类似前端自己的 AuthenticationEntryPoint。",
+        files: ["apps/web/src/lib/http.ts"]
+      }
+    },
+
+    { id: "sessionFilter", cat: "auth", x: 40, y: 222, w: 206, h: 68, title: "SessionCookieInterceptor", tag: "preHandle", sub: "takeOneSession Cookie → 实时查会话/用户 → 绑定上下文",
+      detail: {
+        role: "全站登录门槛：除 bootstrap / login / register 三个公开端点外，/api/** 的每个请求都要通过它。",
+        points: ["Cookie 取 token → SHA-256 → 查 sys_user_session", "过期 / 账号禁用 / 被删除立即吊销会话并返回 401", "通过后把 CurrentUser 写入 CurrentUserContext（ThreadLocal）", "受信内部请求（内部令牌 + 受信主机）可跳过 Cookie，改由 X-TakeOne-User-Id 路由"],
+        java: "就是 Spring MVC 的 HandlerInterceptor.preHandle，注册在 AuthWebConfig，覆盖 /api/**。",
+        files: ["apps/server/src/main/java/com/toonflow/server/auth/SessionCookieInterceptor.java", "apps/server/src/main/java/com/toonflow/server/config/AuthWebConfig.java"]
+      }
+    },
+    { id: "userIdentity", cat: "auth", x: 274, y: 222, w: 190, h: 68, title: "UserIdentity", tag: "resolve", sub: "取可信 userId（会话上下文 / 受信内部头）",
+      detail: {
+        role: "服务端唯一的用户身份解析器：所有个人域接口都从它拿到当前 userId，客户端传参无法覆盖。",
+        points: ["resolve(request)：优先 CurrentUserContext，其次受信内部请求的 X-TakeOne-User-Id", "都不满足直接 401 UNAUTHENTICATED", "被 WorkspaceGuard、AdminController、AgentController 等共同调用"],
+        java: "类似 Spring Security 的 SecurityContextHolder + Authentication 解析，或者一个只暴露当前用户的 @Component。",
+        files: ["apps/server/src/main/java/com/toonflow/server/service/user/UserIdentity.java"]
+      }
+    },
+    { id: "workspaceGuard", cat: "auth", x: 492, y: 222, w: 222, h: 68, title: "WorkspaceGuard", tag: "网关守卫", sub: "requireDirectory · requireUser · requireIfPresent",
+      detail: {
+        role: "项目成员校验入口：凡是携带 directory 的业务请求、Agent 请求、媒体任务、FFmpeg 执行，都要先过它。",
+        points: ["requireDirectory：解析当前用户 + 校验 directory 所属项目成员身份", "requireUser：不带目录的接口只解析用户（模型列表、余额）", "requireIfPresent：请求体 directory 可选，存在时必须通过项目成员校验"],
+        java: "相当于业务层的 @PreAuthorize 切面 / 网关鉴权过滤器；内部委托 ProjectAccessService.authorize。",
+        files: ["apps/server/src/main/java/com/toonflow/server/proxy/WorkspaceGuard.java"]
+      }
+    },
+    { id: "projectAccess", cat: "project", x: 742, y: 222, w: 232, h: 68, title: "ProjectAccessService", tag: "RBAC", sub: "目录 → 项目 → 成员角色 → ProjectAccess(record)",
+      detail: {
+        role: "三级 RBAC（owner / manager / editor）与项目归属解析：一次请求内产出 ProjectAccess 授权上下文。",
+        points: ["ProjectAccess(projectId, projectName, projectKey, directory, userId, role, owner)", "requireManager()：owner 或 manager 才能改项目配置/成员", "requireOwner()：仅所有者可转让或删除项目", "系统 admin 不穿透项目权限；工作区必须落在 data/workspaces 下已登记项目"],
+        java: "ProjectAccess 是 Java record（不可变 DTO，等价于请求级 SecurityContext）；ProjectAccessService 是 @Component。",
+        files: ["apps/server/src/main/java/com/toonflow/server/service/workspace/ProjectAccessService.java", "apps/server/src/main/java/com/toonflow/server/service/workspace/ProjectAccess.java", "apps/server/src/main/java/com/toonflow/server/service/workspace/ProjectRole.java"]
+      }
+    },
+    { id: "controllers", cat: "auth", x: 1000, y: 222, w: 216, h: 68, title: "Controller 接入层", tag: "@RestController", sub: "默认生效 14 个 @RestController · 88 个契约接口 · REST / SSE / NDJSON / Range 流",
+      detail: {
+        role: "HTTP 协议适配层：解析参数、做大小上限检查、调用 Service / Engine，并返回统一 ApiResponse 或流式响应。",
+        points: ["默认引擎：AgentController（10 个 /api/agent/*，agentscope）、MediaGenerationController（/api/ai/media/* 含 tasks）、DeclarativeMediaProviderController", "legacy 分支（engine=legacy 时才装配）：AgentProxyController、MediaProviderController、MediaProxyController、ProviderDebugController", "其余业务入口：Auth / Admin / Workspace / Settings / LanguageModel / Asset / Skill / Ffmpeg / AiGenerate"],
+        java: "标准 @RestController + @RequestMapping；legacy 那批用 @ConditionalOnProperty 做装配期开关。",
+        files: ["apps/server/src/main/java/com/toonflow/server/agent/controller/AgentController.java", "apps/server/src/main/java/com/toonflow/server/media/controller/MediaGenerationController.java", "apps/server/src/main/java/com/toonflow/server/controller/workspace/WorkspaceController.java", "apps/server/src/main/java/com/toonflow/server/controller/auth/AuthController.java"]
+      }
+    },
+
+    { id: "bizServices", cat: "project", x: 40, y: 380, w: 216, h: 116, title: "业务服务群", tag: "@Service", sub: "Auth · Admin · Workspace · Settings · Asset · Skill · LanguageModel · FFmpeg 安装",
+      detail: {
+        role: "账号、项目、设置、资产、技能、模型目录与 FFmpeg 安装等经典业务服务，所有方法以 userId / ProjectAccess 为边界。",
+        points: ["AuthService / SessionService / SystemConfigService / AdminUserService / LegacyDataClaimService", "WorkspaceService（文件树/读写/复制/导入图片）+ WorkspaceImageImporter + WorkspaceTextCodec", "SettingsService + PersonalizationService + UserSettingStore + DefaultSystemPrompt", "AssetService（全局素材库）+ SandboxedFiles；SkillService（技能包、斜杠命令）", "LanguageModelCatalogService + LanguageModelProbeService；FfmpegInstallService（管理员下载/校验/安装）"],
+        java: "典型 @Service + 构造器注入；WorkspaceService 等通过 PathSandbox 做路径穿越防护，相当于把 java.nio.file 操作收口到一个受控门面。",
+        files: ["apps/server/src/main/java/com/toonflow/server/service/workspace/WorkspaceService.java", "apps/server/src/main/java/com/toonflow/server/service/settings/SettingsService.java", "apps/server/src/main/java/com/toonflow/server/service/auth/AuthService.java", "apps/server/src/main/java/com/toonflow/server/service/skill/SkillService.java"]
+      }
+    },
+    { id: "agentRuntime", cat: "agent", x: 282, y: 380, w: 232, h: 116, title: "AgentScope 运行时", tag: "ReActAgent", sub: "AgentExecutionService · 10 类领域 Toolkit · AgentModelFactory · Session/Message 持久化",
+      detail: {
+        role: "一次 Agent 对话的执行核心：解析模型 → 装配工具包 → 运行 AgentScope ReActAgent → 流式输出并持久化消息。",
+        points: ["POST /api/agent 进入 AgentController → AgentExecutionService.execute(ProjectAccess, ChatRequest)", "AgentSessionService 负责 agent_session / agent_message 与子会话文件", "AgentToolkitAssembler 按上下文装配 Workspace / Asset / Canvas / Media / Ffmpeg / Skill / Memory / Web / AskUser 等工具包", "CanvasCallBridge、UserQuestionBridge 把工具调用反向 RPC 到浏览器渲染卡片"],
+        java: "AgentExecutionService 像每次对话新建的任务处理器；AgentToolkitAssembler 像按请求作用域创建的 BeanFactory，为本次对话 new 一组隔离的工具对象。",
+        files: ["apps/server/src/main/java/com/toonflow/server/agent/runtime/AgentExecutionService.java", "apps/server/src/main/java/com/toonflow/server/agent/tools/AgentToolkitAssembler.java", "apps/server/src/main/java/com/toonflow/server/agent/runtime/AgentModelFactory.java"]
+      }
+    },
+    { id: "multiAgent", cat: "agent", x: 540, y: 380, w: 206, h: 116, title: "多智能体编排", tag: "SubAgent", sub: "MultiAgentOrchestrator · 并行/流水线 · 5 专职角色 · 工作区信号量 4",
+      detail: {
+        role: "把主 Agent 委派的子任务分发给专职子智能体：支持并行 fan-out 与 pipeline 逐阶段交接。",
+        points: ["runParallel(scope, specs)：每个子任务一个虚拟线程 + 子会话", "runPipeline(scope, name, stages)：上一阶段结果作为下一阶段 handoff 上下文", "SpecialistRole：scriptwriter / prompt_designer / canvas_director / post_editor / general", "同一工作区最多 4 个并发子智能体（Semaphore），子会话 parent_session_id 指向父会话", "ReportToolkit 把子智能体报告回传成父流中的 report 事件"],
+        java: "类似 CompletableFuture + 线程池 + 枚举策略；每个阶段有独立最小权限工具白名单，避免子 Agent 越权操作画布或素材。",
+        files: ["apps/server/src/main/java/com/toonflow/server/agent/multi/MultiAgentOrchestrator.java", "apps/server/src/main/java/com/toonflow/server/agent/multi/SpecialistRole.java", "apps/server/src/main/java/com/toonflow/server/agent/multi/SubAgentToolkit.java"]
+      }
+    },
+    { id: "mediaEngine", cat: "media", x: 772, y: 380, w: 206, h: 116, title: "声明式媒体引擎", tag: "Phase 3", sub: "MediaTaskService 任务状态机 · DeclarativeMediaProviderEngine 模板渲染 · ComfyUI 适配",
+      detail: {
+        role: "Java 原生接管多模态生成：把供应商模板（source_code JSON）按请求变量渲染为 HTTP 调用，并把长耗时任务落库为 media_generation_task 状态机。",
+        points: ["MediaTaskService.submitAsync：幂等键 + 虚拟线程执行 + progress / resultFiles 更新", "DeclarativeMediaProviderEngine：校验模板、渲染 JSON 变量、SSRF 私网拦截、密钥脱敏、计价/余额查询", "ComfyUiMediaAdapter：ComfyUI 工作流型供应商的提交/轮询适配", "toonflow.media.engine=java（默认）；legacy 时回退到 Bun 时代代理实现"],
+        java: "MediaTaskService ≈ 带数据库状态机的工作流服务；DeclarativeMediaProviderEngine ≈ 用 JSON 模板驱动 HTTP 客户端策略，配合 SSRF 白名单校验。",
+        files: ["apps/server/src/main/java/com/toonflow/server/media/service/MediaTaskService.java", "apps/server/src/main/java/com/toonflow/server/media/service/DeclarativeMediaProviderEngine.java", "apps/server/src/main/java/com/toonflow/server/media/service/ComfyUiMediaAdapter.java"]
+      }
+    },
+    { id: "ffmpegEngine", cat: "media", x: 1004, y: 380, w: 212, h: 116, title: "FFmpeg 引擎", tag: "Process", sub: "FfmpegExecuteService · 探测/合成/截图 · 任务注册与取消 · 路径白名单",
+      detail: {
+        role: "服务端媒体处理能力：使用 FFMpeg 执行探测、剪辑拼接、混音与成片导出，所有参数先校验再执行。",
+        points: ["FfmpegExecuteController POST /api/ffmpeg/execute → FfmpegExecuteService", "FfmpegCallPlan → FfmpegPathGuard（输入输出必须在当前项目工作区内）→ FfmpegProcessRunner", "FfmpegProbeRunner / FfmpegCapabilityReader 读时长/分辨率/声道；FfmpegScreenshotRecipe 生成截图参数", "FfmpegTask 记录进程并支持按 key 取消；FfmpegOutputParser 解析 stderr 进度"],
+        java: "可类比一个受控的 ProcessBuilder 编排器：参数计划（值对象）+ 路径守卫 + 进程运行器 + 输出解析器，四件套职责分离。",
+        files: ["apps/server/src/main/java/com/toonflow/server/service/ffmpeg/FfmpegExecuteService.java", "apps/server/src/main/java/com/toonflow/server/service/ffmpeg/FfmpegPathGuard.java", "apps/server/src/main/java/com/toonflow/server/service/ffmpeg/FfmpegProcessRunner.java"]
+      }
+    },
+
+    { id: "pgDb", cat: "infra", x: 40, y: 594, w: 244, h: 108, title: "PostgreSQL 16", tag: "14 表", sub: "Flyway V1–V4 · JSONB 字段 · 部分唯一索引 · MyBatis-Plus Mapper ×14",
+      detail: {
+        role: "唯一权威业务库：账号会话、项目协作、个人配置、Agent 会话消息记忆、媒体任务全部落在这里。",
+        points: ["库 toonflow，默认远程 192.168.1.102:5432（TOONFLOW_DB_URL）", "V1 初始配置与项目；V2 多用户与项目三级 RBAC；V3 Agent 会话/消息/记忆；V4 媒体任务状态机", "JSONB 统一通过 JsonbTypeHandler 映射为 Jackson JsonNode", "开发/联调/验收只允许使用远程库，禁止本机数据库"],
+        java: "Mapper 接口继承 MyBatis-Plus BaseMapper<T>，实体用 @TableName / @TableField 映射；复杂归属关系见「领域对象 ER」。",
+        files: ["apps/server/src/main/resources/db/migration/V1__initSchema.sql", "apps/server/src/main/resources/db/migration/V2__userSystemAndProjectAcl.sql", "apps/server/src/main/resources/db/migration/V3__agentSessionsAndMessages.sql", "apps/server/src/main/resources/db/migration/V4__mediaGenerationTasks.sql"]
+      }
+    },
+    { id: "snapshot", cat: "infra", x: 312, y: 594, w: 190, h: 108, title: "快照同步（可选）", tag: "默认关", sub: "DataSnapshotSyncService · 提交后派生 data/users/<id>/settings.json",
+      detail: {
+        role: "把数据库中的用户配置按账号派生为磁盘 JSON 快照，供旧版文件读取或离线对账使用；toonflow.snapshot.enabled 默认 false。",
+        points: ["监听事务提交后按 userId 排队同步，带重试与对账（reconciliation）", "输出目录 data/users/<userId>/settings.json 等", "与数据库权威数据保持一致；启用前需确认部署配置"],
+        java: "相当于 @TransactionalEventListener(AFTER_COMMIT) + 异步补偿任务，最终一致的派生视图。",
+        files: ["apps/server/src/main/java/com/toonflow/server/service/DataSnapshotSyncService.java"]
+      }
+    },
+    { id: "userSpace", cat: "infra", x: 530, y: 594, w: 204, h: 108, title: "用户个人空间", tag: "data/users", sub: "data/users/<userId>/ · assets/ 全局素材 · skills/ 技能包 · settings.json 快照",
+      detail: {
+        role: "按 userId 隔离的个人磁盘空间：全局素材库、技能安装目录、可选设置快照都落在这里。",
+        points: ["AssetService 读写全局素材库；SkillService 安装/保存技能包", "所有路径经 PathSandbox 规范化，越界即拒绝", "删除用户时级联清理个人空间与会话"],
+        files: ["apps/server/src/main/java/com/toonflow/server/service/asset/AssetService.java", "apps/server/src/main/java/com/toonflow/server/service/skill/SkillService.java"]
+      }
+    },
+    { id: "projectSpace", cat: "infra", x: 762, y: 594, w: 222, h: 108, title: "项目工作区", tag: "data/workspaces", sub: "data/workspaces/<projectDir>/ · 画布 .json · 文档 .md/.txt · assets/ 图片视频音频",
+      detail: {
+        role: "一个项目的全部创作文件：画布 JSON、文档、生成产物与素材都在项目目录内，目录与 workspace_project 记录一一对应。",
+        points: ["workspace_project.directory 唯一登记项目目录", "WorkspaceService 提供文件树、读写（带 revision 乐观锁）、复制/移动/删除", "Agent 工具、媒体任务结果文件与 FFmpeg 输出都受 workspace 边界约束", "删除项目时 WorkspaceService.purgeProjectDirectory 清理目录"],
+        files: ["apps/server/src/main/java/com/toonflow/server/service/workspace/WorkspaceService.java", "apps/server/src/main/java/com/toonflow/server/service/workspace/WorkspaceImageImporter.java"]
+      }
+    },
+    { id: "ffmpegShared", cat: "infra", x: 1012, y: 594, w: 204, h: 108, title: "共享 FFmpeg 目录", tag: "data/ffmpeg", sub: "服务端共享二进制 · 管理员安装/升级 · 成员执行复用",
+      detail: {
+        role: "FFmpeg 二进制与配套工具的共享存放位置，由管理员在设置中心安装/检测，项目成员执行时直接复用。",
+        points: ["FfmpegInstallService：下载、校验、解压到 data/ffmpeg", "FfmpegToolLocator 定位 ffmpeg / ffprobe 可执行文件", "FfmpegPathGuard 只放行工作区内的输入输出路径"],
+        files: ["apps/server/src/main/java/com/toonflow/server/service/ffmpeg/FfmpegInstallService.java", "apps/server/src/main/java/com/toonflow/server/service/ffmpeg/FfmpegToolLocator.java"]
+      }
+    }
+  ],
+  edges: [
+    { from: "routeGuard", to: "webPages", fs: "r", ts: "l", type: "own" },
+    { from: "webPages", to: "webPanels", fs: "r", ts: "l", type: "own" },
+    { from: "webPanels", to: "webStores", fs: "r", ts: "l", type: "call", label: "" },
+    { from: "webStores", to: "webHttp", fs: "r", ts: "l", type: "call" },
+    { from: "webHttp", to: "sessionFilter", fs: "b", ts: "t", fo: 0.5, toOff: 0.5, type: "call",
+      via: [[1119, 174], [143, 174]], label: "HTTP / SSE / NDJSON / Range", lx: 640, ly: 173 },
+    { from: "sessionFilter", to: "userIdentity", fs: "r", ts: "l", type: "call" },
+    { from: "userIdentity", to: "workspaceGuard", fs: "r", ts: "l", type: "call" },
+    { from: "workspaceGuard", to: "projectAccess", fs: "r", ts: "l", type: "call" },
+    { from: "projectAccess", to: "controllers", fs: "r", ts: "l", type: "call" },
+    { from: "controllers", to: "bizServices", fs: "b", ts: "t", fo: 0.5, toOff: 0.5, type: "call" },
+    { from: "controllers", to: "agentRuntime", fs: "b", ts: "t", fo: 0.5, toOff: 0.5, type: "call" },
+    { from: "controllers", to: "multiAgent", fs: "b", ts: "t", fo: 0.5, toOff: 0.5, type: "call" },
+    { from: "controllers", to: "mediaEngine", fs: "b", ts: "t", fo: 0.5, toOff: 0.5, type: "call" },
+    { from: "controllers", to: "ffmpegEngine", fs: "b", ts: "t", fo: 0.5, toOff: 0.5, type: "call" },
+    { from: "bizServices", to: "pgDb", fs: "b", ts: "t", fo: 0.7, toOff: 0.45, type: "data", label: "Mapper ×14" },
+    { from: "bizServices", to: "snapshot", fs: "b", ts: "t", fo: 0.88, toOff: 0.3, type: "cond" },
+    { from: "snapshot", to: "userSpace", fs: "r", ts: "l", type: "data" },
+    { from: "agentRuntime", to: "pgDb", fs: "b", ts: "t", fo: 0.5, toOff: 0.86, type: "data", label: "会话/消息/记忆" },
+    { from: "agentRuntime", to: "projectSpace", fs: "b", ts: "t", fo: 0.5, toOff: 0.14, type: "data", label: "读写工作区文件" },
+    { from: "mediaEngine", to: "projectSpace", fs: "b", ts: "t", fo: 0.5, toOff: 0.5, type: "data", label: "产物落盘" },
+    { from: "ffmpegEngine", to: "projectSpace", fs: "b", ts: "t", fo: 0.4, toOff: 0.88, type: "data", label: "合成输出" },
+    { from: "ffmpegEngine", to: "ffmpegShared", fs: "b", ts: "t", fo: 0.72, toOff: 0.5, type: "data", label: "二进制" }
+  ]
+};
+
+/* ================= 02 领域对象 ER ================= */
+DIAGRAMS.er = {
+  id: "er",
+  title: "领域对象 ER：PostgreSQL 14 张表与归属关系",
+  desc: '五组对象：<b>账号与系统</b>（蓝）· <b>项目协作</b>（绿）· <b>用户级配置</b>（橙）· <b>Agent 会话</b>（紫）· <b>媒体任务</b>（粉）。卡片中标注 PK / FK / UQ 字段，点击表看完整说明。',
+  width: 1240,
+  height: 860,
+  nodes: [
+    { id: "sys_user", cat: "auth", x: 24, y: 34, w: 196, title: "sys_user", fields: [
+      ["PK", "id BIGSERIAL"], ["UQ", "username (lower)"], ["", "nickname VARCHAR(32)"], ["", "password_hash (Argon2id)"],
+      ["", "role admin|user"], ["", "status active|disabled"], ["", "last_login_at"], ["", "created_at / updated_at"]
+    ], detail: {
+      role: "系统账号表：登录身份 + 系统级角色 + 启停状态。",
+      points: ["username 3–32 位，大小写不敏感唯一（LOWER(username) 唯一索引）", "role 仅 admin / user；status 仅 active / disabled", "退出登录、改密、封禁、删号会级联处理 sys_user_session"],
+      files: ["apps/server/src/main/java/com/toonflow/server/entity/SysUser.java", "apps/server/src/main/resources/db/migration/V2__userSystemAndProjectAcl.sql"]
+    } },
+    { id: "sys_user_session", cat: "auth", x: 24, y: 260, w: 206, title: "sys_user_session", fields: [
+      ["PK", "id BIGSERIAL"], ["FK", "user_id → sys_user"], ["UQ", "token_hash VARCHAR(64)"], ["", "remember_me BOOLEAN"],
+      ["", "user_agent · ip_address"], ["", "expires_at · created_at"]
+    ], detail: {
+      role: "登录会话表：只保存 Cookie token 的 SHA-256，不存明文 token。",
+      points: ["SessionService.issue 签发 takeOneSession Cookie 并写入本表", "每次请求由 SessionCookieInterceptor 实时查库，封禁/改密下一个请求立即生效", "user_id 外键 ON DELETE CASCADE；过期会话惰性清理或 purgeExpired 批量清理"],
+      files: ["apps/server/src/main/java/com/toonflow/server/service/auth/SessionService.java", "apps/server/src/main/java/com/toonflow/server/auth/SessionCookieInterceptor.java"]
+    } },
+    { id: "sys_system_config", cat: "auth", x: 24, y: 444, w: 206, title: "sys_system_config", fields: [
+      ["PK", "config_key VARCHAR(64)"], ["", "config_value JSONB"], ["", "updated_at TIMESTAMPTZ"]
+    ], detail: {
+      role: "全站级系统开关（与用户无关）：如 allowRegistration。管理员后台修改。",
+      points: ["默认 allowRegistration = true", "AuthService.bootstrap 读取它决定登录页是否展示注册入口", "与用户级的 sys_setting 区分：这里只存全局开关"],
+      files: ["apps/server/src/main/java/com/toonflow/server/entity/SysSystemConfig.java", "apps/server/src/main/java/com/toonflow/server/service/auth/SystemConfigService.java"]
+    } },
+    { id: "configGroup", cat: "config", kind: "container", x: 24, y: 590, w: 500, h: 248, title: "用户级配置表 ×5（逻辑归属 sys_user.user_id）", sub: "复合主键均以 user_id 开头，无外键；v1.0 存量行 user_id = 0，由首个管理员注册时认领改写",
+      detail: {
+        role: "五张按用户隔离的配置表：联合主键的第一列都是 user_id，查询天然按用户过滤；不加外键是为了兼容 v1.0 存量占位 user_id = 0。",
+        points: ["sys_setting：(user_id, setting_key) → JSONB setting_value，存 UI / general / helloCompleted 等设置", "sys_personalization：(user_id, doc_type) → content + revision，存 memory.md / AGENTS.md 个性化文档", "ai_language_provider：(user_id, provider_id) → 文本模型供应商（api_url / protocol / api_key / models）", "ai_media_provider：(user_id, provider_id) → 声明式媒体模板（file_name / source_code / revision / config / models）", "skill_meta：(user_id, skill_name) → 技能启停 enabled 与 file_order 排序", "LegacyDataClaimService 在新库首个管理员注册时把占位行改写到真实 userId"],
+        files: ["apps/server/src/main/java/com/toonflow/server/entity/SysSetting.java", "apps/server/src/main/java/com/toonflow/server/entity/SysPersonalization.java", "apps/server/src/main/java/com/toonflow/server/entity/AiLanguageProvider.java", "apps/server/src/main/java/com/toonflow/server/entity/AiMediaProvider.java", "apps/server/src/main/java/com/toonflow/server/entity/SkillMeta.java", "apps/server/src/main/java/com/toonflow/server/service/legacy/LegacyDataClaimService.java"]
+      }
+    },
+    { id: "sys_setting", cat: "config", mini: true, x: 40, y: 648, w: 148, h: 82, title: "sys_setting", sub: "PK user_id + setting_key · JSONB 个人设置快照",
+      detail: {
+        role: "个人设置快照表：GET/PUT /api/settings 直接读写这里（用户级，JSONB）。",
+        points: ["setting_value 包含 ui、general（快捷键 / 节点菜单 / 连线样式）、providers 等", "SettingsService.get/save 聚合多张配置表为前端 settings 对象", "旧版 localStorage 迁移值会合并回该表"],
+        files: ["apps/server/src/main/java/com/toonflow/server/service/settings/SettingsService.java", "apps/server/src/main/java/com/toonflow/server/entity/SysSetting.java"]
+      }
+    },
+    { id: "sys_personalization", cat: "config", mini: true, x: 200, y: 648, w: 148, h: 82, title: "sys_personalization", sub: "PK user_id + doc_type · content + revision（乐观锁）",
+      detail: {
+        role: "个人级提示词文档：按 doc_type 保存 memory.md / AGENTS.md 等内容，并带 SHA-256 revision 防并发覆盖。",
+        points: ["GET /api/settings/personalization/get 与 PUT /save", "PersonalizationService 校验 doc_type 与 revision", "Agent 对话上下文可引用这些个性化文档"],
+        files: ["apps/server/src/main/java/com/toonflow/server/service/settings/PersonalizationService.java", "apps/server/src/main/java/com/toonflow/server/entity/SysPersonalization.java"]
+      }
+    },
+    { id: "ai_language_provider", cat: "config", mini: true, x: 360, y: 648, w: 148, h: 82, title: "ai_language_provider", sub: "PK user_id + provider_id · 文本模型接入口与密钥",
+      detail: {
+        role: "每个用户自己的文本模型供应商配置：模型实时目录通过探测/目录服务拉取。",
+        points: ["字段：provider_id、label、api_url、protocol、api_key、models JSONB、enabled", "protocol 支持 openai-completions / openai-responses / anthropic-messages / dashscope 等", "AgentModelFactory.resolve(userId, providerId, modelId) 读取并构造 AgentScope 模型对象", "写入后同步派生用户磁盘快照（如启用）"],
+        files: ["apps/server/src/main/java/com/toonflow/server/entity/AiLanguageProvider.java", "apps/server/src/main/java/com/toonflow/server/agent/runtime/AgentModelFactory.java", "apps/server/src/main/java/com/toonflow/server/service/model/LanguageModelCatalogService.java"]
+      }
+    },
+    { id: "ai_media_provider", cat: "config", mini: true, x: 40, y: 742, w: 148, h: 82, title: "ai_media_provider", sub: "PK user_id + provider_id · 声明式模板 source_code + config",
+      detail: {
+        role: "声明式媒体供应商模板存库：一段 JSON 模板描述如何调用外部图片/视频/音频生成服务。",
+        points: ["字段：provider_id、file_name、label、source_code、revision、config、models、enabled", "(user_id, file_name) 唯一；file_name 对应磁盘上的模板文件名", "revision 为模板内容乐观锁；DeclarativeMediaProviderEngine.validateTemplate 做结构校验", "旧表 ai_media_provider 由 MediaProviderPersistenceService 兼容写入"],
+        files: ["apps/server/src/main/java/com/toonflow/server/entity/AiMediaProvider.java", "apps/server/src/main/java/com/toonflow/server/proxy/MediaProviderPersistenceService.java", "apps/server/src/main/java/com/toonflow/server/media/controller/DeclarativeMediaProviderController.java"]
+      }
+    },
+    { id: "skill_meta", cat: "config", mini: true, x: 200, y: 742, w: 148, h: 82, title: "skill_meta", sub: "PK user_id + skill_name · enabled 启停 + file_order 排序",
+      detail: {
+        role: "用户已安装技能（Skill）的元数据与启停排序；技能正文以 SKILL.md 等形式落在 data/users/<id>/skills/。",
+        points: ["GET /api/skills/get、/api/skills/list、PUT /api/skills/setEnabled、/api/skills/order", "SkillService 还支持 /<skill> 斜杠命令展开，Agent 侧由 SkillToolkit 读取", "file_order 为 JSONB 保存自定义顺序"],
+        files: ["apps/server/src/main/java/com/toonflow/server/service/skill/SkillService.java", "apps/server/src/main/java/com/toonflow/server/entity/SkillMeta.java"]
+      }
+    },
+
+    { id: "workspace_project", cat: "project", x: 286, y: 34, w: 214, title: "workspace_project", fields: [
+      ["PK", "id BIGSERIAL"], ["", "name VARCHAR(64)"], ["UQ", "directory TEXT"], ["FK", "owner_user_id → sys_user"],
+      ["", "last_opened_at"], ["", "created_at"]
+    ], detail: {
+      role: "项目表：一个项目 = 一条记录 + data/workspaces 下一个登记目录。",
+      points: ["directory 全局唯一；历史 v1.0 项目的 owner_user_id 可由首个管理员注册时认领", "owner_user_id 外键指向 sys_user（可空，兼容存量）", "删除项目会级联删除成员、会话、消息、记忆与媒体任务（ON DELETE CASCADE）", "ProjectAccessService 按 directory 反查项目并校验当前用户是否成员"],
+      files: ["apps/server/src/main/java/com/toonflow/server/entity/WorkspaceProject.java", "apps/server/src/main/java/com/toonflow/server/service/workspace/ProjectAccessService.java"]
+    } },
+    { id: "workspace_project_member", cat: "project", x: 286, y: 236, w: 214, title: "workspace_project_member", fields: [
+      ["PK", "project_id → project"], ["PK", "user_id → sys_user"], ["", "role owner|manager|editor"], ["", "last_opened_at"], ["", "joined_at"], ["FK", "×2 · ON DELETE CASCADE"]
+    ], detail: {
+      role: "项目成员与三级 RBAC 角色表：决定当前用户在某个项目里能做什么。",
+      points: ["联合主键 (project_id, user_id)；project_id / user_id 均为外键", "role：owner（所有者）> manager（管理员）> editor（编辑者）", "owner 可转让所有权、删除项目、管理成员；manager 可管理成员与项目设置；editor 只能创作", "仅成员可访问项目目录、文件、Agent、媒体与 FFmpeg 执行接口；系统 admin 不穿透"],
+      files: ["apps/server/src/main/java/com/toonflow/server/entity/WorkspaceProjectMember.java", "apps/server/src/main/java/com/toonflow/server/service/workspace/ProjectAccessService.java", "apps/server/src/main/java/com/toonflow/server/service/workspace/ProjectRole.java"]
+    } },
+
+    { id: "agent_session", cat: "agent", x: 566, y: 34, w: 226, title: "agent_session", fields: [
+      ["PK", "id VARCHAR(64)"], ["FK", "user_id → sys_user"], ["FK", "project_id → workspace_project"], ["FK", "parent_session_id → self"],
+      ["", "workspace_dir TEXT"], ["", "name · provider · model_id"], ["", "thinking_level · status"], ["", "stats · metadata JSONB"], ["", "message_count · timestamps"]
+    ], detail: {
+      role: "一次 Agent 对话（会话）对象：主对话与子智能体会话共用此表，靠 parent_session_id 组成会话树。",
+      points: ["id 由服务端生成的字符串主键；可按 (user_id, project_id, updated_at) 列出项目会话", "status：idle / running / completed / error / cancelled；thinking_level：off / low / medium / high", "parent_session_id 自引用：多智能体子会话挂在父会话下，ON DELETE SET NULL", "同时记录本次对话选择的 provider_id / model_id 与 token 统计 stats", "AgentSessionService 负责创建/列表/重命名/追加消息/取消", "user_id / project_id 外键 ON DELETE CASCADE"],
+      files: ["apps/server/src/main/java/com/toonflow/server/agent/entity/AgentSession.java", "apps/server/src/main/java/com/toonflow/server/agent/runtime/AgentSessionService.java", "apps/server/src/main/resources/db/migration/V3__agentSessionsAndMessages.sql"]
+    } },
+    { id: "agent_message", cat: "agent", x: 566, y: 300, w: 226, title: "agent_message", fields: [
+      ["PK", "id VARCHAR(64)"], ["FK", "session_id → session"], ["FK", "user_id · project_id"], ["UQ", "seq (session_id, seq)"],
+      ["", "role user|assistant|…"], ["", "content TEXT · parts JSONB"], ["", "attachments · mentions"], ["", "report · usage · reply_to"], ["", "deleted · error_message"]
+    ], detail: {
+      role: "会话中的每条消息：用户输入、助手回复、工具调用与系统消息；parts 保存结构化分块（文本/思考/工具）。",
+      points: ["(session_id, seq) 唯一保证会话内消息顺序；seq 由服务端递增分配", "role：user / assistant / tool / system", "attachments：上传附件引用；mentions：@ 引用的画布节点或素材；report：子智能体报告", "reply_to 关联被回复消息 id；deleted 软删除；usage 记录 token 统计", "user_id / project_id 为冗余归属列，便于按用户+项目批量查询/清理"],
+      files: ["apps/server/src/main/java/com/toonflow/server/agent/entity/AgentMessage.java", "apps/server/src/main/java/com/toonflow/server/agent/controller/AgentController.java"]
+    } },
+    { id: "agent_memory", cat: "agent", x: 566, y: 566, w: 226, title: "agent_memory", fields: [
+      ["PK", "id BIGSERIAL"], ["FK", "user_id → sys_user"], ["FK", "project_id → project 可空"], ["UQ", "(user_id,project_id,key)"],
+      ["", "category · revision"], ["", "content TEXT"], ["", "metadata JSONB · timestamps"]
+    ], detail: {
+      role: "Agent 长期记忆：按用户 + 项目维度保存可复用的偏好、约定与事实，由 MemoryToolkit 读写。",
+      points: ["唯一键 (user_id, project_id, memory_key)，NULLS NOT DISTINCT：project_id 为空表示用户级全局记忆", "category 默认 general；content 为记忆正文，revision 为乐观锁", "MemoryToolkit 只在上下文 memoryEnabled 时注册", "外键 user_id / project_id 均 ON DELETE CASCADE"],
+      files: ["apps/server/src/main/java/com/toonflow/server/agent/entity/AgentMemory.java", "apps/server/src/main/java/com/toonflow/server/agent/tools/MemoryToolkit.java"]
+    } },
+
+    { id: "media_generation_task", cat: "media", x: 980, y: 34, w: 236, title: "media_generation_task", fields: [
+      ["PK", "id VARCHAR(64)"], ["FK", "user_id → sys_user"], ["FK", "project_id → project"], ["", "workspace_dir TEXT"],
+      ["", "media_type image|video|audio"], ["", "provider_id · model_id"], ["UQ", "user_id + idempotency_key"], ["", "status pending|running|…"],
+      ["", "progress · external_task_id"], ["", "request_payload JSONB"], ["", "result_files JSONB"], ["", "error_message · timestamps"]
+    ], detail: {
+      role: "多模态媒体生成异步任务状态机：提交、进度、外部任务号、结果文件与取消都落库，刷新页面可恢复。",
+      points: ["status：pending / running / completed / failed / cancelled；progress 0–100", "(user_id, idempotency_key) 部分唯一索引（idempotency_key 非空时）防止重复提交", "MediaTaskService 用虚拟线程执行任务，并把结果文件路径写入 result_files", "接口：POST /api/ai/media/tasks 查询状态、GET /api/ai/media/tasks/{id}、GET 列表、POST /cancel 取消", "result_files 指向项目工作区内产物，请求参数原文保存在 request_payload"],
+      files: ["apps/server/src/main/java/com/toonflow/server/media/entity/MediaGenerationTask.java", "apps/server/src/main/java/com/toonflow/server/media/service/MediaTaskService.java", "apps/server/src/main/java/com/toonflow/server/media/controller/MediaGenerationController.java"]
+    } }
+  ],
+  notes: [
+    { x: 980, y: 330, w: 236, title: "关系速记", html: '<ul>' +
+      '<li><code>sys_user</code> 1—N 会话 / 记忆 / 项目 / 任务；<code>workspace_project</code> 1—N 会话 / 消息 / 记忆 / 任务。</li>' +
+      '<li>项目归属：<code>owner_user_id</code> 记录所有者；成员与角色由 <code>workspace_project_member</code> 维护（owner / manager / editor）。</li>' +
+      '<li>用户级配置 5 表以 <code>user_id</code> 为联合主键前缀，无外键；存量行 <code>user_id = 0</code> 由认领事务改写。</li>' +
+      '<li><code>agent_session.parent_session_id</code> 自引用：子智能体会话挂在父会话下。</li>' +
+      '<li><code>agent_message</code> 与 <code>media_generation_task</code> 的 <code>user_id</code> / <code>project_id</code> 是冗余归属列；为免连线交叉未画线，FK 以字段标记为准。</li>' +
+      '<li><code>ai_media_provider</code> 在 (user_id, file_name) 上唯一，<code>file_name</code> 是声明式模板的磁盘文件名。</li>' +
+      '</ul>' }
+  ],
+  edges: [
+    { from: "sys_user", to: "sys_user_session", fs: "b", ts: "t", fo: 0.5, toOff: 0.5, type: "fk", label: "1 : N" },
+    { from: "sys_user", to: "workspace_project", fs: "r", ts: "l", fo: 0.45, toOff: 0.5, type: "fk", label: "1 : N", lx: 258, ly: 112 },
+    { from: "workspace_project", to: "workspace_project_member", fs: "b", ts: "t", fo: 0.5, toOff: 0.5, type: "fk", label: "1 : N" },
+    { from: "sys_user", to: "workspace_project_member", fs: "r", ts: "l", fo: 0.86, toOff: 0.32, type: "fk" },
+    { from: "sys_user", to: "agent_session", fs: "t", ts: "t", fo: 0.78, toOff: 0.5, type: "fk",
+      via: [[177, 14], [679, 14]], label: "user_id 1 : N", lx: 440, ly: 14 },
+    { from: "workspace_project", to: "agent_session", fs: "r", ts: "l", fo: 0.55, toOff: 0.42, type: "fk", label: "1 : N", lx: 533, ly: 96 },
+    { from: "agent_session", to: "agent_session", fs: "r", ts: "r", fo: 0.18, toOff: 0.5, type: "fk",
+      via: [[842, 70], [842, 134]], label: "parent_session_id", lx: 896, ly: 102 },
+    { from: "agent_session", to: "agent_message", fs: "b", ts: "t", fo: 0.5, toOff: 0.5, type: "fk", label: "1 : N" },
+    { from: "sys_user", to: "configGroup", fs: "l", ts: "l", fo: 0.5, toOff: 0.25, type: "cond",
+      via: [[10, 126], [10, 652]], label: "user_id（无 FK）", lx: 12, ly: 390, rot: -90 }
+  ]
+};
+/* ================= 03-1 后端业务主干 ================= */
+DIAGRAMS.backendCore = {
+  id: "backendCore",
+  title: "后端业务主干：护栏 → Controller → Service → Mapper → PostgreSQL",
+  desc: '所有请求先过会话闸门与身份解析；携带 <code>directory</code> 的接口再经 WorkspaceGuard / ProjectAccessService 校验项目成员。业务 Service 通过 MyBatis-Plus Mapper 读写 14 张表，文件类操作经 PathSandbox 落受管磁盘。',
+  width: 1240,
+  height: 750,
+  lanes: [
+    { x: 16, y: 16, w: 1208, h: 132, label: '<b>① 请求前置 · 会话与项目护栏</b> · 默认引擎：toonflow.agent.engine=agentscope · toonflow.media.engine=java' },
+    { x: 16, y: 172, w: 1212, h: 150, label: '<b>② Controller 接入层</b> · 默认生效 14 个 @RestController（图中 8 组业务入口；Agent / 媒体 / 调试见后两张图）' },
+    { x: 16, y: 344, w: 1212, h: 200, label: '<b>③ Service 层</b> · 业务服务 + 安装/执行引擎' },
+    { x: 16, y: 560, w: 1212, h: 166, label: '<b>④ 数据与磁盘</b> · MyBatis-Plus Mapper · PostgreSQL 16 · PathSandbox 受管目录' }
+  ],
+  nodes: [
+    { id: "bcSessionFilter", cat: "auth", x: 40, y: 56, w: 206, h: 66, title: "SessionCookieInterceptor", tag: "preHandle", sub: "校验 takeOneSession → 实时查会话/账号状态",
+      detail: {
+        role: "请求进入 /api/** 前的第一道闸门：验证 Cookie 会话并把 CurrentUser 绑定到请求线程。",
+        points: ["公开端点仅 /api/auth/bootstrap、/login、/register", "被封禁或删除账号返回 401 USER_DISABLED；过期/吊销返回 401 UNAUTHENTICATED", "受信内部调用（内部令牌 + 受信来源主机）可跳过 Cookie，按 X-TakeOne-User-Id 路由"],
+        java: "HandlerInterceptor.preHandle + afterCompletion 清理 ThreadLocal。",
+        files: ["apps/server/src/main/java/com/toonflow/server/auth/SessionCookieInterceptor.java"]
+      }
+    },
+    { id: "bcCurrentUser", cat: "auth", x: 274, y: 56, w: 190, h: 66, title: "CurrentUserContext", tag: "ThreadLocal", sub: "静态 ThreadLocal<CurrentUser> · set / clear / userId()",
+      detail: {
+        role: "请求级当前用户上下文；Service 层通过 CurrentUserContext.userId() 拿唯一可信身份。",
+        points: ["由 SessionCookieInterceptor 在 preHandle 中 set，在 afterCompletion 中 clear", "没有上下文直接抛异常，不静默回退匿名身份", "虚拟线程同样按请求独立，不跨请求泄漏"],
+        java: "等价于 Spring SecurityContextHolder 的 ThreadLocal 实现，一个纯静态工具类。"
+      }
+    },
+    { id: "bcUserIdentity", cat: "auth", x: 492, y: 56, w: 222, h: 66, title: "UserIdentity", tag: "resolve()", sub: "会话上下文 / 受信内部头 → userId，否则 401",
+      detail: {
+        role: "身份解析组件：UserIdentity.resolve(request) 是 WorkspaceGuard、AdminController、AgentProxy 等获取当前用户的统一入口。",
+        points: ["hasSession() 为真时取 CurrentUserContext.require().id()", "否则仅当 isTrustedInternal(request) 且带合法 X-TakeOne-User-Id 才接受", "resolveOrNull 用于可选用户的场景"],
+        files: ["apps/server/src/main/java/com/toonflow/server/service/user/UserIdentity.java"]
+      }
+    },
+    { id: "bcWorkspaceGuard", cat: "auth", x: 742, y: 56, w: 232, h: 66, title: "WorkspaceGuard", tag: "require*", sub: "directory 必填 / 可选的成员校验入口",
+      detail: {
+        role: "把「当前用户 + 项目目录」解析为 ProjectAccess 的组件，供所有携带 directory 的接口调用。",
+        points: ["requireDirectory(directory, request)：解析用户并校验目录所属项目成员身份", "requireUser(request)：只解析用户（不带目录的接口）", "requireIfPresent(body, request)：请求体 directory 存在时才校验"],
+        files: ["apps/server/src/main/java/com/toonflow/server/proxy/WorkspaceGuard.java"]
+      }
+    },
+    { id: "bcProjectAccess", cat: "project", x: 1000, y: 56, w: 216, h: 66, title: "ProjectAccessService", tag: "RBAC", sub: "directory → 项目 → 成员角色 → ProjectAccess",
+      detail: {
+        role: "项目目录解析 + 成员角色校验，产出不可变 record ProjectAccess。",
+        points: ["authorize(directory, userId)：只允许 data/workspaces 下已登记且当前用户为成员的项目", "role：owner / manager / editor；canManage() / requireManager() / requireOwner()", "access(projectId, userId)：成员管理接口按项目 ID 解析", "系统 admin 不穿透项目权限"],
+        files: ["apps/server/src/main/java/com/toonflow/server/service/workspace/ProjectAccessService.java", "apps/server/src/main/java/com/toonflow/server/service/workspace/ProjectAccess.java"]
+      }
+    },
+
+    { id: "bcAuthCtl", cat: "auth", x: 24, y: 220, w: 139, h: 80, title: "AuthController", tag: "/api/auth", sub: "登录 / 注册 / 资料 / 改密",
+      detail: {
+        role: "认证入口：登录注册、会话查询、资料修改、密码修改、登出。",
+        points: ["GET /bootstrap、POST /register、POST /login、POST /logout", "GET /me、PATCH /profile、PUT /password", "调用 AuthService / SessionService / SystemConfigService"],
+        files: ["apps/server/src/main/java/com/toonflow/server/controller/auth/AuthController.java"]
+      }
+    },
+    { id: "bcAdminCtl", cat: "auth", x: 175, y: 220, w: 139, h: 80, title: "AdminController", tag: "/api/admin", sub: "用户治理 · 注册开关",
+      detail: {
+        role: "管理员后台入口，仅系统 role=admin 可访问。",
+        points: ["GET/PUT /api/admin/settings（allowRegistration 等全局开关）", "GET/POST /users、PATCH/DELETE /users/{id}（启停、重置密码、删号）", "首个管理员注册时触发 LegacyDataClaimService 认领 v1.0 存量数据"],
+        files: ["apps/server/src/main/java/com/toonflow/server/controller/admin/AdminController.java", "apps/server/src/main/java/com/toonflow/server/service/admin/AdminUserService.java"]
+      }
+    },
+    { id: "bcWorkspaceCtl", cat: "project", x: 326, y: 220, w: 139, h: 80, title: "WorkspaceController", tag: "/api/workspaces", sub: "项目 CRUD · 成员 · 文件读写",
+      detail: {
+        role: "项目与工作区文件入口：项目 CRUD、成员管理、目录校验与文件读写。",
+        points: ["/check、/projects 增删改查、/projects/{id}/members、/projects/{id}/transfer", "/files/list|read|write|mkdir|rename|copy|remove|importImage", "调用 WorkspaceService + ProjectAccessService；写文件走 revision 乐观锁"], 
+        files: ["apps/server/src/main/java/com/toonflow/server/controller/workspace/WorkspaceController.java"]
+      }
+    },
+    { id: "bcSettingsCtl", cat: "config", x: 477, y: 220, w: 139, h: 80, title: "SettingsController", tag: "/api/settings", sub: "设置 · 个性化 · 系统提示词",
+      detail: {
+        role: "个人设置与个性化入口，全部按当前登录 userId 隔离。",
+        points: ["GET /get、PUT /save：聚合读写 sys_setting / providers 等配置", "GET /systemPrompt：默认系统提示词", "GET /personalization/get、PUT /personalization/save：带 revision 乐观锁"],
+        files: ["apps/server/src/main/java/com/toonflow/server/controller/settings/SettingsController.java"]
+      }
+    },
+    { id: "bcLanguageCtl", cat: "config", x: 628, y: 220, w: 139, h: 80, title: "LanguageModelController", tag: "/api/providers/models", sub: "文本模型目录 · 探测",
+      detail: {
+        role: "文本模型目录入口：列出当前用户可用模型、探测供应商模型列表。",
+        points: ["POST /api/providers/models：使用用户自己的 api_url / api_key 拉取模型目录", "GET /api/ai/models：聚合用户已启用供应商的可用模型"],
+        files: ["apps/server/src/main/java/com/toonflow/server/controller/model/LanguageModelController.java"]
+      }
+    },
+    { id: "bcAssetCtl", cat: "project", x: 779, y: 220, w: 139, h: 80, title: "AssetController", tag: "/api/assets", sub: "全局素材库文件",
+      detail: {
+        role: "个人全局素材库的文件入口，边界固定为 data/users/<userId>/assets。",
+        points: ["GET /list、GET /read、PUT /save（application/octet-stream）", "POST /mkdir、POST /rename、DELETE /remove", "全部经 AssetService + SandboxedFiles 做路径沙箱校验"],
+        files: ["apps/server/src/main/java/com/toonflow/server/controller/asset/AssetController.java"]
+      }
+    },
+    { id: "bcSkillCtl", cat: "config", x: 930, y: 220, w: 139, h: 80, title: "SkillController", tag: "/api/skills", sub: "技能安装 · 启停 · 排序",
+      detail: {
+        role: "技能（Skill）安装、启停、编辑、排序与导出入口。",
+        points: ["GET /api/skills/get|list|read；POST /install；DELETE /uninstall", "PUT /setEnabled|save|move|order；POST /create", "GET /api/plugins/export：导出技能包"],
+        files: ["apps/server/src/main/java/com/toonflow/server/controller/skill/SkillController.java"]
+      }
+    },
+    { id: "bcFfmpegCtl", cat: "media", x: 1081, y: 220, w: 139, h: 80, title: "Ffmpeg*Controller", tag: "/api/ffmpeg", sub: "安装管控 · 成员执行",
+      detail: {
+        role: "两个 Controller 合看：FfmpegController 管安装/状态（管理员），FfmpegExecuteController 提供媒体处理执行（项目成员）。",
+        points: ["GET /status|/progress、POST /download|/cancel：管理员安装/取消 FFmpeg", "POST /api/ffmpeg/execute：FfmpegExecuteService 执行探测/剪辑/截图", "执行前通过 WorkspaceGuard 校验项目成员 + FfmpegPathGuard 限制工作区路径"],
+        files: ["apps/server/src/main/java/com/toonflow/server/controller/ffmpeg/FfmpegController.java", "apps/server/src/main/java/com/toonflow/server/controller/ffmpeg/FfmpegExecuteController.java"]
+      }
+    },
+
+    { id: "bcAuthSvc", cat: "auth", x: 24, y: 396, w: 139, h: 112, title: "AuthService", tag: "@Service", sub: "SessionService · SystemConfigService · PasswordHasher · RateLimiter",
+      detail: {
+        role: "账号与登录业务：注册/登录/改密/资料更新、会话签发与吊销、登录限流。",
+        points: ["AuthService.register/login/logout/me/updateProfile/changePassword", "SessionService.issue / revoke / revokeAll / revokeOthers / purgeExpired", "PasswordHasher（Argon2id 风格哈希）+ PasswordPolicy 长度与非法字符校验", "AuthRateLimiter 按 IP/用户名滑动窗口失败计数与冷却；AuthUserProfile 为返回 DTO"],
+        java: "经典 @Service 组合：AuthService 编排 SessionService、SystemConfigService 与 Mapper；DTO 用 record（AuthUserProfile）。",
+        files: ["apps/server/src/main/java/com/toonflow/server/service/auth/AuthService.java", "apps/server/src/main/java/com/toonflow/server/service/auth/SessionService.java", "apps/server/src/main/java/com/toonflow/server/auth/AuthRateLimiter.java"]
+      }
+    },
+    { id: "bcAdminSvc", cat: "auth", x: 175, y: 396, w: 139, h: 112, title: "AdminUserService", tag: "@Service", sub: "用户治理 · LegacyDataClaimService 存量认领",
+      detail: {
+        role: "管理员侧用户管理与首次初始化认领逻辑。",
+        points: ["用户列表、创建、启停、重置密码、删除；删除/封禁联动吊销会话", "LegacyDataClaimService：首个管理员注册时把 user_id=0 的旧配置/项目归属于管理员并同步快照", "系统配置读写委托 SystemConfigService"],
+        files: ["apps/server/src/main/java/com/toonflow/server/service/admin/AdminUserService.java", "apps/server/src/main/java/com/toonflow/server/service/legacy/LegacyDataClaimService.java"]
+      }
+    },
+    { id: "bcWorkspaceSvc", cat: "project", x: 326, y: 396, w: 139, h: 112, title: "WorkspaceService", tag: "@Service", sub: "文件树/读写 · ProjectAccess · ImageImporter · TextCodec",
+      detail: {
+        role: "工作区文件系统门面 + 项目权限协作：所有画布/文档/素材文件操作都在这里收口。",
+        points: ["listFiles / readSnapshot / readBinary（支持 Range）/ write（带 expectedRevision 校验）/ mkdir / rename / copy / remove", "importImage：从工作区外导入图片到项目目录；purgeProjectDirectory 清理项目目录", "WorkspaceTextCodec 处理文本编解码；WorkspaceImageImporter 处理图片导入细节", "ProjectAccessService 负责成员与角色校验，PerPathMutexQueue 串行化同一路径写操作"],
+        files: ["apps/server/src/main/java/com/toonflow/server/service/workspace/WorkspaceService.java", "apps/server/src/main/java/com/toonflow/server/service/workspace/ProjectAccessService.java"]
+      }
+    },
+    { id: "bcSettingsSvc", cat: "config", x: 477, y: 396, w: 139, h: 112, title: "SettingsService", tag: "@Service", sub: "PersonalizationService · UserSettingStore · DefaultSystemPrompt",
+      detail: {
+        role: "个人设置的聚合读写：一次组装 UI/常规/供应商/媒体配置，一次保存拆分回各表。",
+        points: ["get(userId) 汇总 sys_setting + 供应商 + 技能等为前端 settings JSON", "save(userId, body) 校验并拆分写库；保存 providers 后失效节点模型缓存 / 触发事件", "PersonalizationService 管理 sys_personalization（doc_type + revision 乐观锁）", "UserSettingStore 封装 user_id 维度的 setting 存取；DefaultSystemPrompt 提供默认提示词", "提交后可按配置触发 DataSnapshotSyncService 派生快照（默认关闭）"],
+        files: ["apps/server/src/main/java/com/toonflow/server/service/settings/SettingsService.java", "apps/server/src/main/java/com/toonflow/server/service/settings/PersonalizationService.java"]
+      }
+    },
+    { id: "bcLanguageSvc", cat: "config", x: 628, y: 396, w: 139, h: 112, title: "LanguageModelCatalogService", tag: "@Service", sub: "+ LanguageModelProbeService · 模型目录探测",
+      detail: {
+        role: "文本模型目录服务：按用户配置查询/探测上游模型列表并缓存能力信息。",
+        points: ["LanguageModelProbeService 实际请求供应商接口（超时/错误映射为契约错误码）", "LanguageModelCatalogService 汇总列表、按 provider 取模型", "LanguageModelDtos 定义目录/探测的请求响应结构", "相关表：ai_language_provider（models JSONB）"],
+        files: ["apps/server/src/main/java/com/toonflow/server/service/model/LanguageModelCatalogService.java", "apps/server/src/main/java/com/toonflow/server/service/model/LanguageModelProbeService.java"]
+      }
+    },
+    { id: "bcAssetSvc", cat: "project", x: 779, y: 396, w: 139, h: 112, title: "AssetService", tag: "@Service", sub: "+ SandboxedFiles · 全局素材库",
+      detail: {
+        role: "全局素材库服务：按 userId 隔离，支持目录树、读写、重命名、移动与删除。",
+        points: ["数据根：data/users/<userId>/assets", "SandboxedFiles 负责真实路径校验（拒绝越界、符号链接逃逸）", "Agent 的 AssetToolkit 与前端 assetLibrary 使用同一服务语义", "与项目工作区素材（data/workspaces/...）是两套空间，可互相导入"],
+        files: ["apps/server/src/main/java/com/toonflow/server/service/asset/AssetService.java", "apps/server/src/main/java/com/toonflow/server/service/asset/SandboxedFiles.java"]
+      }
+    },
+    { id: "bcSkillSvc", cat: "config", x: 930, y: 396, w: 139, h: 112, title: "SkillService", tag: "@Service", sub: "SkillPackage · 技能解析 · /<skill> 命令",
+      detail: {
+        role: "技能包管理与解析：读取 SKILL.md 元数据、校验技能包结构、提供斜杠命令展开。",
+        points: ["安装/卸载/启停/保存/排序/导出；技能文件存于 data/users/<userId>/skills", "SkillPackage 是解析后的技能包值对象（name/version/displayName/description/author/fileOrder）", "AgentExecutionService 通过 SkillService 展开 /<skill> 斜杠命令并注入提示词", "SkillToolkit 供子智能体按需读取技能正文"],
+        files: ["apps/server/src/main/java/com/toonflow/server/service/skill/SkillService.java", "apps/server/src/main/java/com/toonflow/server/service/skill/SkillPackage.java"]
+      }
+    },
+    { id: "bcFfmpegSvc", cat: "media", x: 1081, y: 396, w: 139, h: 112, title: "FfmpegInstallService + FfmpegExecuteService", tag: "@Service", sub: "安装探测 · 执行编排 · PathGuard · ProcessRunner",
+      detail: {
+        role: "FFmpeg 的安装管控与执行编排：一个负责共享二进制下载/校验，一个负责受控命令执行。",
+        points: ["FfmpegInstallService：下载/解压/检测到 data/ffmpeg，FfmpegCatalog/FfmpegModels 提供元数据", "FfmpegExecuteService：FfmpegCallPlan → FfmpegPathGuard → FfmpegProcessRunner/ProbeRunner", "FfmpegCapabilityReader / FfmpegScreenshotRecipe / FfmpegOutputParser 处理能力探测、截图与进度解析", "FfmpegTask 注册正在运行的进程以支持按 key 取消"],
+        files: ["apps/server/src/main/java/com/toonflow/server/service/ffmpeg/FfmpegInstallService.java", "apps/server/src/main/java/com/toonflow/server/service/ffmpeg/FfmpegExecuteService.java"]
+      }
+    },
+
+    { id: "bcMappers", cat: "infra", x: 40, y: 604, w: 380, h: 88, title: "Mapper ×14（MyBatis-Plus BaseMapper）", tag: "@Mapper", sub: "14 个 Mapper 接口 · 2 个独立 MapperConfig（Agent / 媒体）· JSONB → JsonbTypeHandler",
+      detail: {
+        role: "数据访问层：14 个实体各对应一个 Mapper，绝大多数继承 BaseMapper 即可完成 CRUD，复杂查询用 LambdaQueryWrapper。",
+        points: ["账号/项目：SysUserMapper、SysUserSessionMapper、SysSystemConfigMapper、WorkspaceProjectMapper、WorkspaceProjectMemberMapper", "配置：SysSettingMapper、SysPersonalizationMapper、AiLanguageProviderMapper、AiMediaProviderMapper、SkillMetaMapper", "Agent：AgentSessionMapper、AgentMessageMapper、AgentMemoryMapper（AgentMapperConfig 注册）", "媒体：MediaGenerationTaskMapper（MediaMapperConfig 注册）", "JSONB 字段统一用 @TableField(typeHandler = JsonbTypeHandler.class) 映射为 JsonNode"],
+        java: "Mapper 接口 ≈ Spring Data Repository / MyBatis Mapper；Entity 用 @TableName 标注表名，UserScopedKey 辅助 user_id 复合主键的键对象。",
+        files: ["apps/server/src/main/java/com/toonflow/server/mapper/", "apps/server/src/main/java/com/toonflow/server/agent/mapper/AgentMapperConfig.java", "apps/server/src/main/java/com/toonflow/server/media/mapper/MediaMapperConfig.java"]
+      }
+    },
+    { id: "bcPg", cat: "infra", x: 480, y: 604, w: 320, h: 88, title: "PostgreSQL 16", tag: "toonflow", sub: "14 张表 · Flyway V1–V4 迁移 · 唯一开发/运行数据库",
+      detail: {
+        role: "业务权威存储：所有持久化状态都在这里，磁盘只保存文件产物与个人素材/技能文件。",
+        points: ["连接串默认 jdbc:postgresql://192.168.1.102:5432/toonflow（环境变量 TOONFLOW_DB_URL）", "Flyway 启动自动执行 V1–V4；开启虚拟线程（spring.threads.virtual.enabled=true）", "严禁使用本机/内嵌数据库做开发联调", "表间归属关系见「领域对象 ER」"],
+        files: ["apps/server/src/main/resources/application.yml", "apps/server/src/main/resources/db/migration/"]
+      }
+    },
+    { id: "bcDisk", cat: "infra", x: 860, y: 604, w: 340, h: 88, title: "受管磁盘 data/（PathSandbox）", tag: "toonflow.data-dir", sub: "users/<userId>/ · workspaces/<projectKey>/ · ffmpeg/ · 路径规范化 + 越界拒绝",
+      detail: {
+        role: "所有文件类数据的根目录：用户个人空间、项目工作区、共享 FFmpeg 目录，统一经 PathSandbox 做真实路径校验。",
+        points: ["data/users/<userId>/：assets（素材）、skills（技能）、可选 settings.json 快照", "data/workspaces/<projectKey>/：画布 JSON、文档、生成产物", "data/ffmpeg/：管理员安装的共享 FFmpeg 二进制", "WorkspaceService / AssetService / SkillService / FfmpegInstallService 各自封装所辖子目录的读写", "config 里 toonflow.data-dir 默认 ../../data，可用 TOONFLOW_DATA_DIR 覆盖"],
+        files: ["apps/server/src/main/java/com/toonflow/server/common/PathSandbox.java", "apps/server/src/main/java/com/toonflow/server/service/workspace/WorkspaceService.java"]
+      }
+    }
+  ],
+  edges: [
+    { from: "bcSessionFilter", to: "bcCurrentUser", fs: "r", ts: "l", type: "call" },
+    { from: "bcCurrentUser", to: "bcUserIdentity", fs: "r", ts: "l", type: "call" },
+    { from: "bcUserIdentity", to: "bcWorkspaceGuard", fs: "r", ts: "l", type: "call" },
+    { from: "bcWorkspaceGuard", to: "bcProjectAccess", fs: "r", ts: "l", type: "call" },
+    { from: "bcProjectAccess", to: "bcWorkspaceCtl", fs: "b", ts: "t", fo: 0.5, toOff: 0.5, type: "call",
+      via: [[1108, 162], [395, 162]], label: "authorize(directory) 成员校验", lx: 940, ly: 160 },
+
+    { from: "bcAuthCtl", to: "bcAuthSvc", fs: "b", ts: "t", fo: 0.5, toOff: 0.5, type: "call" },
+    { from: "bcAdminCtl", to: "bcAdminSvc", fs: "b", ts: "t", fo: 0.5, toOff: 0.5, type: "call" },
+    { from: "bcWorkspaceCtl", to: "bcWorkspaceSvc", fs: "b", ts: "t", fo: 0.5, toOff: 0.5, type: "call" },
+    { from: "bcSettingsCtl", to: "bcSettingsSvc", fs: "b", ts: "t", fo: 0.5, toOff: 0.5, type: "call" },
+    { from: "bcLanguageCtl", to: "bcLanguageSvc", fs: "b", ts: "t", fo: 0.5, toOff: 0.5, type: "call" },
+    { from: "bcAssetCtl", to: "bcAssetSvc", fs: "b", ts: "t", fo: 0.5, toOff: 0.5, type: "call" },
+    { from: "bcSkillCtl", to: "bcSkillSvc", fs: "b", ts: "t", fo: 0.5, toOff: 0.5, type: "call" },
+    { from: "bcFfmpegCtl", to: "bcFfmpegSvc", fs: "b", ts: "t", fo: 0.5, toOff: 0.5, type: "call" },
+
+    { from: "bcLanguageSvc", to: "bcMappers", fs: "b", ts: "t", fo: 0.5, toOff: 0.82, type: "data", label: "模型目录", lx: 545, ly: 574 },
+    { from: "bcSkillSvc", to: "bcMappers", fs: "b", ts: "t", fo: 0.5, toOff: 0.35, type: "data", label: "技能元数据", lx: 705, ly: 574 },
+    { from: "bcFfmpegSvc", to: "bcDisk", fs: "b", ts: "t", fo: 0.7, toOff: 0.55, type: "data", label: "安装/执行", lx: 1055, ly: 574 },
+    { from: "bcMappers", to: "bcPg", fs: "r", ts: "l", type: "data", label: "SQL", lx: 450, ly: 632 }
+  ]
+};
+
+/* ================= 03-2 Agent 运行时 ================= */
+DIAGRAMS.agentRuntime = {
+  id: "agentRuntime",
+  title: "Agent 运行时：执行器 · 工具包 · 多智能体 · 反向 RPC",
+  desc: '主 Agent 每次对话由 <code>AgentExecutionService</code> 组装隔离的工具包并驱动 AgentScope ReActAgent；<code>CanvasCallBridge</code> / <code>UserQuestionBridge</code> 把工具调用反向 RPC 到浏览器渲染卡片，用户应答后再唤醒挂起的 CompletableFuture。子任务交给 <code>MultiAgentOrchestrator</code> 按 <code>SpecialistRole</code> 白名单执行。',
+  width: 1240,
+  height: 660,
+  nodes: [
+    { id: "arController", cat: "auth", x: 24, y: 34, w: 220, h: 70, title: "AgentController", tag: "/api/agent", sub: "POST /api/agent（NDJSON 流）· create/list/get/rename · answer · canvasResult · mentionSource · skills",
+      detail: {
+        role: "Agent 对话的 HTTP 入口：校验项目成员后把请求交给 AgentExecutionService，直接向响应流写 NDJSON 帧。",
+        points: ["toonflow.agent.engine=agentscope（默认）时启用；legacy 时由 AgentProxyController 转发到旧 Bun 运行时", "10 个接口：/api/agent、/api/agent/create、/list、/get、/rename、/message、/answer、/canvasResult、/mentionSource、/skills", "所有接口经 WorkspaceGuard.requireDirectory / requireIfPresent 校验 directory 归属", "NDJSON 响应逐帧 flush；取消/断开连接级联取消推理"],
+        files: ["apps/server/src/main/java/com/toonflow/server/agent/controller/AgentController.java"]
+      }
+    },
+    { id: "arMention", cat: "agent", x: 24, y: 126, w: 220, h: 58, title: "MentionSourceService", tag: "@Component", sub: "解析 @ 引用的画布节点 / 素材来源",
+      detail: {
+        role: "为 @ 提及提供可引用的来源数据：把画布节点输出或素材路径解析为前端 mention 菜单/引用内容。",
+        points: ["GET /api/agent/mentionSource → AgentController 调用", "按当前用户与项目工作区解析，避免前端越权读取其他项目"],
+        files: ["apps/server/src/main/java/com/toonflow/server/agent/runtime/MentionSourceService.java"]
+      }
+    },
+    { id: "arExecution", cat: "agent", x: 280, y: 34, w: 250, h: 88, title: "AgentExecutionService", tag: "@Component", sub: "每次对话：解析模型 → 装配 Toolkit → 运行 ReActAgent → 输出事件帧并持久化",
+      detail: {
+        role: "单次 Agent 对话的总执行器：串联模型解析、工具装配、主 Agent 循环、流式事件输出与消息落库。",
+        points: ["execute(ProjectAccess, ChatRequest, response)：校验/创建会话、解析模型、注册取消钩子", "StreamAccumulator 汇总 text / thinking / tool / stats 分块，经 AgentNdjsonEmitter 逐帧写出", "AgentToolkitAssembler.assemble(context, dynamicNodeTools) 按需装配工具；注册 SubAgentToolkit 以便委派", "完成后通过 AgentSessionService 追加用户/助手消息；异常/取消写入错误状态", "contextWindow 与 token 统计用于上下文用量展示"],
+        java: "像每次对话新建的「任务处理器」：依赖的 Service 由 Spring 注入，但工具包/桥接会话/流累积器都是每次请求作用域 new 出来的，互不串话。",
+        files: ["apps/server/src/main/java/com/toonflow/server/agent/runtime/AgentExecutionService.java"]
+      }
+    },
+    { id: "arModelFactory", cat: "agent", x: 580, y: 34, w: 270, h: 70, title: "AgentModelFactory", tag: "resolve()", sub: "按 (userId, providerId, modelId) 读取个人供应商 → AgentScope Model",
+      detail: {
+        role: "把用户配置的文本供应商解析成 AgentScope 可直接调用的模型对象。",
+        points: ["resolve(userId, providerId, modelId, thinkingLevel) → ResolvedModel（model / protocol / contextWindow / thinkingLevel）", "支持协议：openai-completions、openai-responses、anthropic-messages、dashscope 系列", "读取 ai_language_provider 的 api_url / api_key / protocol；密钥不落日志", "thinkingLevel 决定推理强度与输出预算"],
+        java: "工厂方法 + ResolvedModel record；类似按租户配置动态构建 RestClient/WebClient 的策略工厂。",
+        files: ["apps/server/src/main/java/com/toonflow/server/agent/runtime/AgentModelFactory.java"]
+      }
+    },
+    { id: "arAssembler", cat: "agent", x: 580, y: 130, w: 270, h: 70, title: "AgentToolkitAssembler", tag: "assemble()", sub: "为本次对话按需组装隔离的 AgentScope Toolkit / 子角色白名单工具包",
+      detail: {
+        role: "领域工具包总装入口：根据上下文（是否有画布会话、提问会话、记忆开关、媒体引擎模式）决定注册哪些工具。",
+        points: ["assemble(context, dynamicNodeTools)：全部领域工具包 + 画布节点动态工具（node:<fn>__<nodeId>）", "assembleForRole(context, nodeTools, SpecialistRole, ReportToolkit)：子智能体只拿到角色白名单工具 + report", "依赖 WorkspaceService / AssetService / FfmpegExecuteService / SkillService / AgentMemoryMapper / DeclarativeMediaProviderEngine / MediaTaskService"],
+        files: ["apps/server/src/main/java/com/toonflow/server/agent/tools/AgentToolkitAssembler.java"]
+      }
+    },
+    { id: "arToolkit", cat: "agent", x: 580, y: 236, w: 270, h: 130, title: "领域 Toolkit ×10 + 授权闸门", tag: "Toolkit", sub: "Workspace · Asset · Canvas · Media · Ffmpeg · Skill · Memory · Web · AskUser · SubAgent；生成类工具先过 GenerationAuthorizationGate",
+      detail: {
+        role: "Agent 可以调用的领域能力集合。每个 Toolkit 都是「本次请求 + 当前用户 + 当前项目目录」作用域的薄封装，底层复用 Service。",
+        points: ["WorkspaceToolkit / AssetToolkit：工作区文件读写、全局素材库（复用 WorkspaceService / AssetService）", "CanvasToolkit：画布/节点/连线 CRUD + 动态节点工具；FfmpegToolkit：媒体探测与处理", "MediaGenerationToolkit：提交媒体任务（Java 引擎或 legacy）；SkillToolkit：读技能正文；MemoryToolkit：长期记忆（context.memoryEnabled 时注册）", "WebToolkit：联网检索；AskUserToolkit：向用户弹提问/授权卡片", "GenerationAuthorizationGate：付费/生成类动作先经 AskUser 卡片确认，用户同意才执行", "SubAgentToolkit：委派子任务给 MultiAgentOrchestrator（仅主 Agent 持有）"],
+        java: "AgentScope Toolkit 类似一组带 @Tool 注解方法的 Bean，但这里是每次对话 new 出来的原型对象，持有用户/工作区上下文，避免越权与并发串话。",
+        files: ["apps/server/src/main/java/com/toonflow/server/agent/tools/", "apps/server/src/main/java/com/toonflow/server/agent/tools/GenerationAuthorizationGate.java", "apps/server/src/main/java/com/toonflow/server/agent/tools/CanvasToolkit.java"]
+      }
+    },
+    { id: "arGate", cat: "agent", x: 930, y: 240, w: 286, h: 78, title: "GenerationAuthorizationGate", tag: "授权确认", sub: "付费生成 / 画布节点生成前弹用户确认卡片，确认后才放行",
+      detail: {
+        role: "生成类操作的授权闸门：把「是否允许消耗算力」变成一次可追踪的用户确认。",
+        points: ["通过 UserQuestionBridge 发起 AskUser 会话，记录当前 activeToolCallId", "用户确认/拒绝后决定是否继续调用媒体引擎或节点生成", "避免 Agent 在用户不知情时直接产生费用"],
+        files: ["apps/server/src/main/java/com/toonflow/server/agent/tools/GenerationAuthorizationGate.java"]
+      }
+    },
+    { id: "arStreamRegistry", cat: "infra", x: 930, y: 34, w: 286, h: 70, title: "UserStreamRegistry", tag: "活跃流", sub: "按 userId 注册 / 中止正在进行的对话流",
+      detail: {
+        role: "记录每个用户当前活跃的流式请求，用于账号被禁用、改密、删号或主动取消时立即中止推理。",
+        points: ["AgentExecutionService 在执行期间注册流，结束时注销", "管理员封禁/改密等路径调用中止，避免旧会话继续消耗算力", "与前端断开连接触发的取消一起构成完整取消链路"],
+        files: ["apps/server/src/main/java/com/toonflow/server/proxy/UserStreamRegistry.java"]
+      }
+    },
+    { id: "arSessionSvc", cat: "agent", x: 24, y: 214, w: 220, h: 80, title: "AgentSessionService", tag: "@Service", sub: "会话 / 消息 CRUD · 追加消息分配 seq · 会话树与取消",
+      detail: {
+        role: "Agent 会话与消息的持久化服务：建会话、读详情、追加消息、重命名、取消、统计。",
+        points: ["create / load / appendMessage / rename / cancel / listSummaries", "AppendMessageCommand 传入消息角色、正文、parts、attachments、mentions、report、usage 等", "消息 seq 在会话内递增并保证唯一；子智能体会话通过 parent_session_id 挂到父会话", "同时维护磁盘会话文件与数据库记录的行数/统计"],
+        files: ["apps/server/src/main/java/com/toonflow/server/agent/runtime/AgentSessionService.java"]
+      }
+    },
+    { id: "arSessionTables", cat: "infra", x: 24, y: 318, w: 220, h: 66, title: "agent_session · agent_message", tag: "PostgreSQL", sub: "会话树 + (session_id, seq) 唯一消息；记忆另存 agent_memory",
+      detail: {
+        role: "Agent 运行时的三张持久化表（会话、消息、记忆）中的会话与消息部分。",
+        points: ["agent_session：user_id / project_id / workspace_dir / parent_session_id / status / stats", "agent_message：session_id / seq / role / content / parts / attachments / mentions / report / usage", "agent_memory 由 MemoryToolkit 直接使用 AgentMemoryMapper 读写", "详细字段与关系见「领域对象 ER」"],
+        files: ["apps/server/src/main/resources/db/migration/V3__agentSessionsAndMessages.sql"]
+      }
+    },
+    { id: "arOrchestrator", cat: "agent", x: 280, y: 150, w: 250, h: 76, title: "MultiAgentOrchestrator", tag: "并行 / 流水线", sub: "runParallel · runPipeline · 同工作区 Semaphore(4) · 子会话独立虚拟线程",
+      detail: {
+        role: "多智能体调度器：把主 Agent 委派的子任务按角色并行执行或按阶段流水线交接。",
+        points: ["runParallel(scope, specs)：各子任务独立虚拟线程并发，结果汇总为 SubTaskResult", "runPipeline(scope, name, stages)：上一阶段结果作为下一阶段 handoff 上下文", "同一工作区最多 4 个并发子智能体（ConcurrentHashMap<String, Semaphore>）", "每个子任务有自己的子会话（parent_session_id）、工具白名单与 ReportToolkit", "子任务事件以 subAgent / subAgentEvent 折叠回父流"],
+        java: "类似 CompletableFuture.allOf + 有界 Semaphore 的并行任务编排；Pipeline 是顺序依赖的任务链。",
+        files: ["apps/server/src/main/java/com/toonflow/server/agent/multi/MultiAgentOrchestrator.java", "apps/server/src/main/java/com/toonflow/server/agent/multi/SubAgentToolkit.java"]
+      }
+    },
+    { id: "arRoles", cat: "agent", x: 280, y: 254, w: 250, h: 84, title: "SpecialistRole ×5", tag: "enum", sub: "scriptwriter · prompt_designer · canvas_director · post_editor · general（各自最小权限工具白名单）",
+      detail: {
+        role: "短剧/漫剧创作领域的专职子智能体角色枚举：每个角色有专属提示词与允许使用的工具分组。",
+        points: ["SCRIPTWRITER 剧本分镜师：workspace / asset / skill / memory / web / report", "PROMPT_DESIGNER 视觉提示词设计师：workspace / asset / skill / memory / web / report", "CANVAS_DIRECTOR 画布编排执行官：+ canvas / media / askUser", "POST_EDITOR 剪辑后期师：+ ffmpeg", "GENERAL 通用协作者：全部工具分组（不含递归委派）"],
+        files: ["apps/server/src/main/java/com/toonflow/server/agent/multi/SpecialistRole.java"]
+      }
+    },
+    { id: "arSubAgentCtx", cat: "agent", x: 280, y: 366, w: 250, h: 72, title: "子会话上下文与报告回传", tag: "SubAgent", sub: "parent_session_id 挂载子会话 · ReportToolkit 把子报告折叠成 report 事件",
+      detail: {
+        role: "子智能体生命周期与结果回传：子会话挂在父会话下，子任务报告以事件形式写回主对话流。",
+        points: ["子会话 file/parentFile 记录归属；前端显示 subAgents 状态", "ReportToolkit 接收子 Agent 的报告内容，经父 emitter 发送 report 帧", "子任务状态：running / completed / error / limited / cancelled / inputRequired"],
+        files: ["apps/server/src/main/java/com/toonflow/server/agent/multi/ReportToolkit.java", "apps/server/src/main/java/com/toonflow/server/agent/multi/MultiAgentOrchestrator.java"]
+      }
+    },
+    { id: "arEmitter", cat: "agent", x: 280, y: 470, w: 250, h: 72, title: "AgentNdjsonEmitter", tag: "NDJSON", sub: "把 text / thinking / tool / question / subAgent / report / stats 帧逐行 flush 到响应流",
+      detail: {
+        role: "Agent 与前端的流式协议出口：每个 AgentEvent 序列化为一行 JSON 写入 HttpServletResponse 并 flush。",
+        points: ["前端 components/agent/replyStream.ts 按行解析为 AgentEvent", "主会话与子会话共用 emitter；子事件类型为 subAgentEvent", "断开连接时写失败，触发上游取消"],
+        files: ["apps/server/src/main/java/com/toonflow/server/agent/runtime/AgentNdjsonEmitter.java", "apps/web/src/components/agent/replyStream.ts"]
+      }
+    },
+    { id: "arBridge", cat: "agent", x: 580, y: 410, w: 270, h: 86, title: "CanvasCallBridge + UserQuestionBridge", tag: "反向 RPC", sub: "按 (userId, workspaceDir, callId) 隔离 · CompletableFuture 挂起/完成 · 画布调用 300s 超时",
+      detail: {
+        role: "服务端工具 → 浏览器 → 服务端应答的反向调用桥：把需要前端配合的操作（画布调用、向用户提问/授权）变成一次挂起等待。",
+        points: ["CanvasCallBridge.openSession 打开单会话画布调用句柄，单会话顺序排队执行，默认 300s 超时", "UserQuestionBridge 按会话保存挂起的提问/授权，随当前流存活，无默认超时", "前端收到 question / canvasCall 事件渲染卡片，POST /api/agent/answer 或 /api/agent/canvasResult 应答", "跨用户/跨工作区 callId 不可代答；会话结束统一清理挂起项"],
+        java: "本质是服务端发起的异步请求-响应：ConcurrentHashMap<callId, CompletableFuture<Answer>> + ReentrantLock，类似把 HTTP 回调封装成阻塞式 Future.get(timeout)。",
+        files: ["apps/server/src/main/java/com/toonflow/server/agent/bridge/CanvasCallBridge.java", "apps/server/src/main/java/com/toonflow/server/agent/bridge/UserQuestionBridge.java", "apps/server/src/main/java/com/toonflow/server/agent/bridge/BridgeModels.java"]
+      }
+    },
+    { id: "arBrowser", cat: "web", x: 580, y: 540, w: 270, h: 80, title: "浏览器 Agent 面板", tag: "components/agent", sub: "conversation · toolCards（questionCard / nodeFocusCard）· replyStream · POST answer / canvasResult",
+      detail: {
+        role: "前端 Agent 面板对象群：解析 NDJSON 事件流、渲染消息与工具卡片、把用户作答回传服务端。",
+        points: ["components/agent/index.vue 管理会话列表、当前 AgentConversation、发送/停止", "conversation.vue + toolMessage.vue 渲染 text / thinking / tool 分块与 AgentToolCall", "toolCards/questionCard.vue 渲染提问/授权表单 → POST /api/agent/answer", "toolCards/nodeFocusCard.vue 渲染画布节点聚焦卡片；canvasCall 事件驱动画布操作后回传 /api/agent/canvasResult", "types.ts 定义与后端 NDJSON 事件严格对应的 AgentEvent / AgentMessage / AgentSubAgent 类型"],
+        files: ["apps/web/src/components/agent/types.ts", "apps/web/src/components/agent/index.vue", "apps/web/src/components/agent/replyStream.ts", "apps/web/src/components/agent/toolCards/"]
+      }
+    }
+  ],
+  notes: [
+    { x: 930, y: 350, w: 286, title: "NDJSON 事件帧（AgentEvent）", html: '<ul>' +
+      '<li><code>text</code> / <code>thinking</code>：文本与思考增量（blockId, delta）</li>' +
+      '<li><code>tool</code>：工具调用状态 running / success / error / interrupted</li>' +
+      '<li><code>question</code> / <code>canvasCall</code>：反向 RPC 卡片事件</li>' +
+      '<li><code>subAgent</code> / <code>subAgentEvent</code> / <code>report</code>：子智能体状态、折叠事件与报告</li>' +
+      '<li><code>userMessage</code> / <code>session</code> / <code>stats</code> / <code>compaction</code> / <code>done</code> / <code>error</code></li>' +
+      '</ul>' }
+  ],
+  edges: [
+    { from: "arController", to: "arExecution", fs: "r", ts: "l", fo: 0.5, toOff: 0.4, type: "call" },
+    { from: "arController", to: "arMention", fs: "b", ts: "t", fo: 0.5, toOff: 0.5, type: "call" },
+    { from: "arExecution", to: "arModelFactory", fs: "r", ts: "l", fo: 0.5, toOff: 0.5, type: "call" },
+    { from: "arExecution", to: "arAssembler", fs: "r", ts: "l", fo: 0.9, toOff: 0.4, type: "call" },
+    { from: "arAssembler", to: "arToolkit", fs: "b", ts: "t", fo: 0.5, toOff: 0.5, type: "call" },
+    { from: "arToolkit", to: "arBridge", fs: "b", ts: "t", fo: 0.5, toOff: 0.5, type: "rpc", label: "canvasCall / question" },
+    { from: "arToolkit", to: "arGate", fs: "r", ts: "l", fo: 0.5, toOff: 0.5, type: "call" },
+    { from: "arBridge", to: "arBrowser", fs: "b", ts: "t", fo: 0.5, toOff: 0.5, type: "rpc", label: "事件下发 ↔ POST 应答" },
+    { from: "arExecution", to: "arStreamRegistry", fs: "t", ts: "t", fo: 0.7, toOff: 0.5, type: "rpc",
+      via: [[455, 14], [1073, 14]], label: "注册 / 中止活跃流", lx: 780, ly: 14 },
+    { from: "arExecution", to: "arSessionSvc", fs: "l", ts: "r", fo: 0.35, toOff: 0.5, type: "call",
+      via: [[256, 65], [256, 254]] },
+    { from: "arExecution", to: "arEmitter", fs: "l", ts: "l", fo: 0.85, toOff: 0.5, type: "call",
+      via: [[270, 109], [270, 506], [280, 506]] },
+    { from: "arSessionSvc", to: "arSessionTables", fs: "b", ts: "t", fo: 0.5, toOff: 0.5, type: "data" },
+    { from: "arExecution", to: "arOrchestrator", fs: "b", ts: "t", fo: 0.5, toOff: 0.5, type: "call", label: "SubAgentToolkit 委派" },
+    { from: "arOrchestrator", to: "arRoles", fs: "b", ts: "t", fo: 0.5, toOff: 0.5, type: "call" },
+    { from: "arRoles", to: "arSubAgentCtx", fs: "b", ts: "t", fo: 0.5, toOff: 0.5, type: "call" },
+    { from: "arSubAgentCtx", to: "arEmitter", fs: "b", ts: "t", fo: 0.5, toOff: 0.5, type: "call" },
+    { from: "arOrchestrator", to: "arSessionSvc", fs: "l", ts: "r", fo: 0.5, toOff: 0.35, type: "call" },
+    { from: "arOrchestrator", to: "arEmitter", fs: "r", ts: "r", fo: 0.55, toOff: 0.5, type: "call",
+      via: [[556, 192], [556, 506]] },
+    { from: "arEmitter", to: "arBrowser", fs: "r", ts: "l", fo: 0.8, toOff: 0.45, type: "rpc", label: "NDJSON 帧" }
+  ]
+};
+
+/* ================= 03-3 媒体与 FFmpeg 管线 ================= */
+DIAGRAMS.mediaPipeline = {
+  id: "mediaPipeline",
+  title: "媒体与 FFmpeg 管线：任务状态机 · 声明式模板引擎 · 受控进程执行",
+  desc: '上半部分：多模态生成走 <code>media_generation_task</code> 异步状态机，供应商由个人声明式模板驱动；下半部分：FFmpeg 使用服务端共享二进制，执行受项目工作区与路径白名单约束。',
+  width: 1240,
+  height: 740,
+  lanes: [
+    { x: 16, y: 16, w: 1208, h: 390, label: '<b>① 多模态媒体生成</b> · toonflow.media.engine=java（默认）· Phase 3 原生任务状态机 + 声明式模板引擎' },
+    { x: 16, y: 426, w: 1208, h: 292, label: '<b>② FFmpeg 媒体处理</b> · 共享二进制 data/ffmpeg · 执行受当前项目工作区与 FfmpegPathGuard 约束' }
+  ],
+  nodes: [
+    { id: "mpGenCtl", cat: "media", x: 40, y: 64, w: 250, h: 76, title: "MediaGenerationController", tag: "/api/ai/media/*", sub: "models · generate · price · balance · balanceEvents · tasks 列表 / 查询 / 取消",
+      detail: {
+        role: "多模态生成与异步任务接口入口：兼容旧前端的计价/余额/生成，同时新增 tasks 状态机端点。",
+        points: ["GET /api/ai/media/models、POST /api/ai/media/generate（兼容前导 \\n 保活 Chunked JSON）、POST /price、POST /balance、GET /balanceEvents（SSE）", "POST /api/ai/media/tasks、GET /api/ai/media/tasks/{id}、GET /api/ai/media/tasks、POST /api/ai/media/tasks/{id}/cancel", "先经 WorkspaceGuard 校验项目成员，再调用 MediaTaskService / DeclarativeMediaProviderEngine", "仅当 toonflow.media.engine=java（默认）时启用；legacy 走 MediaProxyController"],
+        files: ["apps/server/src/main/java/com/toonflow/server/media/controller/MediaGenerationController.java"]
+      }
+    },
+    { id: "mpTaskSvc", cat: "media", x: 340, y: 64, w: 260, h: 88, title: "MediaTaskService", tag: "状态机", sub: "submitAsync（幂等键）· 虚拟线程执行 · 进度/结果落库 · getTask / listTasks / cancelTask",
+      detail: {
+        role: "异步媒体任务的调度与状态机：把一次生成请求落库为 media_generation_task，再在虚拟线程里推进状态。",
+        points: ["submitAsync：校验幂等键 → 插入 pending 任务 → 提交到 newVirtualThreadPerTaskExecutor", "执行中更新 running / progress，成功写 resultFiles + completed_at，失败写 failed + errorMessage，取消置 cancelled", "runningTasks 保存运行中 Future 以支持 cancelTask；实例重启后可按数据库状态恢复/对账", "执行函数委托 DeclarativeMediaProviderEngine.executeGeneration，结果文件由路径沙箱约束落工作区"],
+        java: "类似带 DB 持久化的 @Async 任务服务：任务表是状态机，ExecutorService 只是执行手段；幂等键是防重复提交的业务唯一索引。",
+        files: ["apps/server/src/main/java/com/toonflow/server/media/service/MediaTaskService.java", "apps/server/src/main/java/com/toonflow/server/media/entity/MediaGenerationTask.java"]
+      }
+    },
+    { id: "mpTaskMapper", cat: "infra", x: 660, y: 64, w: 220, h: 66, title: "MediaGenerationTaskMapper", tag: "@Mapper", sub: "media_generation_task 表 CRUD · JsonbTypeHandler",
+      detail: {
+        role: "媒体任务表的 MyBatis-Plus Mapper。",
+        points: ["读写 request_payload / result_files 两个 JSONB 字段", "按 (user_id, project_id, created_at) 查询任务列表；幂等键部分唯一索引防重", "由 MediaMapperConfig 注册扫描"],
+        files: ["apps/server/src/main/java/com/toonflow/server/media/mapper/MediaGenerationTaskMapper.java"]
+      }
+    },
+    { id: "mpTaskTable", cat: "infra", x: 930, y: 64, w: 280, h: 66, title: "media_generation_task", tag: "PostgreSQL", sub: "pending → running → completed / failed / cancelled · progress 0–100",
+      detail: {
+        role: "异步媒体任务状态机表：刷新页面后可凭任务 id 恢复进度与结果。",
+        points: ["字段：id、user_id、project_id、workspace_dir、media_type、provider_id、model_id、idempotency_key、status、progress、request_payload、result_files、external_task_id、error_message、时间戳", "(user_id, idempotency_key) 部分唯一；外键 user_id / project_id 级联删除", "详细字段见「领域对象 ER」"],
+        files: ["apps/server/src/main/resources/db/migration/V4__mediaGenerationTasks.sql"]
+      }
+    },
+    { id: "mpProviderCtl", cat: "media", x: 40, y: 190, w: 250, h: 84, title: "DeclarativeMediaProviderController", tag: "6 接口", sub: "/api/providers/media/* · 模板校验 / 增删改 / 模型拉取 / 调试",
+      detail: {
+        role: "声明式媒体供应商模板的管理入口（Phase 3 Java 原生接管，不再经 Bun 沙箱双写）。",
+        points: ["GET /list、POST /validate、POST /add、PUT /save、POST /models、DELETE /delete", "读写 ai_media_provider（按 user_id 隔离，file_name 唯一）", "toonflow.media.engine=java 时启用；legacy 时由 MediaProviderController / ProviderDebugController 处理", "管理员调试台：DeclarativeProviderDebugController（/api/providers/debug/inspect|run）"],
+        files: ["apps/server/src/main/java/com/toonflow/server/media/controller/DeclarativeMediaProviderController.java", "apps/server/src/main/java/com/toonflow/server/media/controller/DeclarativeProviderDebugController.java"]
+      }
+    },
+    { id: "mpEngine", cat: "media", x: 340, y: 190, w: 260, h: 96, title: "DeclarativeMediaProviderEngine", tag: "模板引擎", sub: "校验模板 · 变量渲染 · HTTP 调用 · SSRF 私网拦截 · 计价 / 余额 / 密钥脱敏 · ComfyUI 适配",
+      detail: {
+        role: "声明式媒体供应商运行时：把一段 JSON 模板（source_code）按请求参数渲染成真实上游 HTTP 调用，并解析响应。",
+        points: ["validateTemplate(source)：结构校验 + 模板变量检查；listModels / listProviders / toProviderView", "executeGeneration：渲染请求 → 校验 URL（allowPrivateNetwork 默认 false，防 SSRF）→ HTTP 调用 → 解析结果文件", "estimatePrice / queryBalance：计价与余额查询，密钥在日志与回显中脱敏（sanitizeSecrets）", "ComfyUiMediaAdapter 处理 ComfyUI 工作流型模板的提交与轮询", "读取 AiMediaProviderMapper → ai_media_provider"],
+        java: "类似一个按配置驱动的 HTTP 客户端引擎：模板 = 配置，渲染器 = 字符串/JSON 模板函数，validate + execute 是两段式校验后执行。",
+        files: ["apps/server/src/main/java/com/toonflow/server/media/service/DeclarativeMediaProviderEngine.java", "apps/server/src/main/java/com/toonflow/server/media/service/ComfyUiMediaAdapter.java"]
+      }
+    },
+    { id: "mpProviderMapper", cat: "infra", x: 660, y: 190, w: 220, h: 66, title: "AiMediaProviderMapper", tag: "@Mapper", sub: "ai_media_provider · (user_id, provider_id) 模板存库",
+      detail: {
+        role: "个人媒体供应商模板表的 Mapper；引擎每次校验/生成前读取当前用户的模板与 config / models。",
+        points: ["表 ai_media_provider：source_code、revision、config JSONB、models JSONB、enabled", "旧代理链路下由 MediaProviderPersistenceService 兼容写入", "与 ai_language_provider（文本模型）分开"],
+        files: ["apps/server/src/main/java/com/toonflow/server/mapper/AiMediaProviderMapper.java", "apps/server/src/main/java/com/toonflow/server/proxy/MediaProviderPersistenceService.java"]
+      }
+    },
+    { id: "mpProviderTable", cat: "infra", x: 930, y: 190, w: 280, h: 70, title: "ai_media_provider", tag: "PostgreSQL", sub: "个人声明式模板：file_name · source_code · revision · config / models JSONB",
+      detail: {
+        role: "个人媒体供应商表：每个用户可用 provider_id 唯一，file_name 在同用户内唯一。",
+        points: ["联合主键 (user_id, provider_id)；部分唯一 (user_id, file_name)", "source_code 即声明式模板 JSON，revision 乐观锁", "config / models 为 JSONB（供应商级参数与模型能力）"],
+        files: ["apps/server/src/main/resources/db/migration/V1__initSchema.sql", "apps/server/src/main/java/com/toonflow/server/entity/AiMediaProvider.java"]
+      }
+    },
+    { id: "mpToolkit", cat: "agent", x: 40, y: 310, w: 250, h: 74, title: "MediaGenerationToolkit", tag: "Agent 工具", sub: "经 GenerationAuthorizationGate 授权后调用 MediaTaskService / 引擎；与前端手动作业共用状态机",
+      detail: {
+        role: "Agent 侧的媒体生成工具：让智能体能在用户授权后提交图片/视频/音频生成任务并查询结果。",
+        points: ["由 AgentToolkitAssembler 在 assemble / assembleForRole 中按权限注册", "useJavaMediaEngine 决定走 Java 状态机还是 legacy 运行时", "生成前经 GenerationAuthorizationGate 弹用户确认；任务落库到 media_generation_task 后可查进度/取消"],
+        files: ["apps/server/src/main/java/com/toonflow/server/agent/tools/MediaGenerationToolkit.java"]
+      }
+    },
+
+    { id: "mpFfmpegAdmin", cat: "media", x: 40, y: 476, w: 240, h: 72, title: "FfmpegController", tag: "管理员", sub: "GET /status · /progress · POST /download · /cancel · 安装与检测",
+      detail: {
+        role: "FFmpeg 安装管控入口：管理员在设置中心下载、检测、取消安装服务端共享 FFmpeg。",
+        points: ["状态/进度查询，下载安装由 FfmpegInstallService 执行", "仅系统管理员可用（AdminController 同级权限语义）", "安装产物落 data/ffmpeg，供所有项目成员执行复用"],
+        files: ["apps/server/src/main/java/com/toonflow/server/controller/ffmpeg/FfmpegController.java"]
+      }
+    },
+    { id: "mpInstall", cat: "media", x: 320, y: 476, w: 220, h: 72, title: "FfmpegInstallService", tag: "@Service", sub: "下载 · 校验 · 解压安装 · 能力探测",
+      detail: {
+        role: "FFmpeg 安装服务：负责共享二进制的下载、校验、解压与安装过程进度回报。",
+        points: ["FfmpegCatalog / FfmpegModels 提供平台与版本元数据", "安装到 data/ffmpeg，FfmpegToolLocator 解析可执行文件路径", "toonflow.ffmpeg.mode=auto 决定安装/检测模式"],
+        files: ["apps/server/src/main/java/com/toonflow/server/service/ffmpeg/FfmpegInstallService.java", "apps/server/src/main/java/com/toonflow/server/service/ffmpeg/FfmpegCatalog.java"]
+      }
+    },
+    { id: "mpShared", cat: "infra", x: 580, y: 476, w: 200, h: 72, title: "data/ffmpeg/", tag: "共享目录", sub: "ffmpeg / ffprobe 二进制 · FfmpegToolLocator",
+      detail: {
+        role: "服务端共享 FFmpeg 二进制目录：安装一次，所有项目成员执行共享。",
+        points: ["FfmpegInstallService 写入；FfmpegToolLocator 定位；FfmpegExecuteService.requireTools 判断是否已安装", "与项目工作区隔离，成员只能通过受控执行接口调用", "不在工作区目录内，PathSandbox 单独管理"],
+        files: ["apps/server/src/main/java/com/toonflow/server/service/ffmpeg/FfmpegToolLocator.java"]
+      }
+    },
+    { id: "mpExecCtl", cat: "media", x: 860, y: 476, w: 350, h: 72, title: "FfmpegExecuteController + FfmpegToolkit", tag: "成员执行", sub: "POST /api/ffmpeg/execute（项目成员）· Agent 侧 FfmpegToolkit 复用同一执行服务",
+      detail: {
+        role: "FFmpeg 执行入口：前端/Agent 发起探测、剪辑、混音、截图、成片合成等受控操作的统一入口。",
+        points: ["先经 WorkspaceGuard 校验当前用户是 directory 对应项目成员", "请求体映射为 FfmpegExecuteRequest，由 FfmpegExecuteService 校验并执行", "FfmpegToolkit 让子智能体（如 POST_EDITOR）能调用同一能力"],
+        files: ["apps/server/src/main/java/com/toonflow/server/controller/ffmpeg/FfmpegExecuteController.java", "apps/server/src/main/java/com/toonflow/server/agent/tools/FfmpegToolkit.java"]
+      }
+    },
+    { id: "mpExecSvc", cat: "media", x: 40, y: 596, w: 250, h: 100, title: "FfmpegExecuteService", tag: "@Service", sub: "requireTools · validate(plan) · execute · 任务注册 / 取消 · 进度回调",
+      detail: {
+        role: "FFmpeg 执行编排核心：校验工具是否可用、校验参数计划、创建任务、运行进程并通过 Sink 回传日志/进度。",
+        points: ["requireTools() 确认 ffmpeg/ffprobe 可用；validate(root, plan, call) 做参数与路径前置校验", "execute(root, request, plan, task, sink)：FfmpegCallPlan → FfmpegPathGuard → FfmpegProcessRunner", "register / unregister / cancel 管理 FfmpegTask；running Map 按 key 保存运行中任务", "依赖 FfmpegProbeRunner、FfmpegCapabilityReader、FfmpegScreenshotRecipe、FfmpegOutputParser"],
+        files: ["apps/server/src/main/java/com/toonflow/server/service/ffmpeg/FfmpegExecuteService.java"]
+      }
+    },
+    { id: "mpPlan", cat: "media", x: 310, y: 596, w: 190, h: 100, title: "FfmpegCallPlan", tag: "值对象", sub: "把操作映射为参数化命令计划：探测 / 剪辑 / 合成 / 截图",
+      detail: {
+        role: "FFmpeg 命令计划：将操作类型与请求参数转换为一组可校验的调用步骤。",
+        points: ["FfmpegCallPlan 是不可变计划；FfmpegExecuteRequest.Call 描述单次调用", "FfmpegScreenshotRecipe 专门生成截图类参数", "计划先 validate 再 execute，避免拼接任意命令"],
+        files: ["apps/server/src/main/java/com/toonflow/server/service/ffmpeg/FfmpegCallPlan.java", "apps/server/src/main/java/com/toonflow/server/service/ffmpeg/FfmpegScreenshotRecipe.java"]
+      }
+    },
+    { id: "mpGuard", cat: "media", x: 520, y: 596, w: 180, h: 100, title: "FfmpegPathGuard", tag: "路径守卫", sub: "输入 / 输出必须位于当前项目工作区内 · 拒绝越界与参数注入",
+      detail: {
+        role: "FFmpeg 路径白名单守卫：保证命令只能读写当前项目工作区内的文件。",
+        points: ["校验每个输入/输出路径规范化后仍在给定 root 内", "对输出路径与临时路径做同样限制；拒绝绝对路径越界与符号链接逃逸", "由 FfmpegExecuteService 与 FfmpegToolkit 共用"],
+        files: ["apps/server/src/main/java/com/toonflow/server/service/ffmpeg/FfmpegPathGuard.java"]
+      }
+    },
+    { id: "mpRunners", cat: "media", x: 720, y: 596, w: 180, h: 100, title: "Process / Probe Runner", tag: "进程层", sub: "FfmpegProcessRunner · FfmpegProbeRunner · FfmpegCapabilityReader",
+      detail: {
+        role: "真正执行外部进程的底层封装：启动 ProcessBuilder、收集 stdout/stderr、解析媒体能力。",
+        points: ["FfmpegProcessRunner：启动进程、读 stderr、回调日志与进度", "FfmpegProbeRunner：ffprobe 探测时长/分辨率/声道/编码", "FfmpegCapabilityReader：读取可用编码器/能力信息，判断是否支持某操作"],
+        files: ["apps/server/src/main/java/com/toonflow/server/service/ffmpeg/FfmpegProcessRunner.java", "apps/server/src/main/java/com/toonflow/server/service/ffmpeg/FfmpegProbeRunner.java", "apps/server/src/main/java/com/toonflow/server/service/ffmpeg/FfmpegCapabilityReader.java"]
+      }
+    },
+    { id: "mpTask", cat: "media", x: 920, y: 596, w: 290, h: 100, title: "FfmpegTask + FfmpegOutputParser", tag: "任务句柄", sub: "进程句柄 · 取消 · stderr 进度解析（codec_data / progress）· 结果文件",
+      detail: {
+        role: "单个 FFmpeg 执行任务的句柄与输出解析：支持中途取消并把 stderr 行解析为结构化进度。",
+        points: ["FfmpegTask 记录进程与状态，cancel 时终止子进程", "FfmpegOutputParser 解析 ffmpeg 进度输出（如 time= / frame= / speed=）并上报 Sink.progress", "输出文件落在项目工作区（由 FfmpegPathGuard 校验）"],
+        files: ["apps/server/src/main/java/com/toonflow/server/service/ffmpeg/FfmpegTask.java", "apps/server/src/main/java/com/toonflow/server/service/ffmpeg/FfmpegOutputParser.java"]
+      }
+    }
+  ],
+  notes: [
+    { x: 340, y: 312, w: 870, title: "任务恢复与兼容要点", html: 'POST /api/ai/media/generate 兼容前导 <code>\\n</code> 保活 Chunked JSON；异步任务用 <code>GET /api/ai/media/tasks/{id}</code> 或列表刷新恢复，取消走 <code>POST /api/ai/media/tasks/{id}/cancel</code>。声明式供应商模板保存在 <code>ai_media_provider.source_code</code>，按 <code>user_id</code> 隔离；<code>toonflow.media.engine=legacy</code> 时整条媒体链路回退到兼容代理 Controller。' }
+  ],
+  edges: [
+    { from: "mpGenCtl", to: "mpTaskSvc", fs: "r", ts: "l", type: "call", label: "提交" },
+    { from: "mpTaskSvc", to: "mpTaskMapper", fs: "r", ts: "l", type: "data", label: "落库" },
+    { from: "mpTaskMapper", to: "mpTaskTable", fs: "r", ts: "l", type: "data" },
+    { from: "mpTaskSvc", to: "mpEngine", fs: "b", ts: "t", fo: 0.35, toOff: 0.5, type: "call", label: "executeGeneration" },
+    { from: "mpEngine", to: "mpProviderMapper", fs: "r", ts: "l", fo: 0.5, toOff: 0.5, type: "data", label: "读模板" },
+    { from: "mpProviderMapper", to: "mpProviderTable", fs: "r", ts: "l", type: "data" },
+    { from: "mpProviderCtl", to: "mpEngine", fs: "r", ts: "l", fo: 0.5, toOff: 0.35, type: "call" },
+    { from: "mpToolkit", to: "mpTaskSvc", fs: "r", ts: "l", fo: 0.3, toOff: 0.82, type: "call",
+      via: [[315, 332], [315, 136]] },
+
+    { from: "mpFfmpegAdmin", to: "mpInstall", fs: "r", ts: "l", type: "call" },
+    { from: "mpInstall", to: "mpShared", fs: "r", ts: "l", type: "data" },
+    { from: "mpExecCtl", to: "mpExecSvc", fs: "b", ts: "t", fo: 0.45, toOff: 0.5, type: "call", label: "execute(request, plan)", lx: 640, ly: 566 },
+    { from: "mpExecSvc", to: "mpPlan", fs: "r", ts: "l", type: "call" },
+    { from: "mpPlan", to: "mpGuard", fs: "r", ts: "l", type: "call" },
+    { from: "mpGuard", to: "mpRunners", fs: "r", ts: "l", type: "call" },
+    { from: "mpRunners", to: "mpTask", fs: "r", ts: "l", type: "data" }
+  ]
+};
+/* ================= 04-1 前端页面 / Store / 面板 ================= */
+DIAGRAMS.frontendApp = {
+  id: "frontendApp",
+  title: "前端对象协作：路由守卫 → 页面 → Pinia Store / 面板 → HTTP 适配 → 后端",
+  desc: 'Vue 3 组合式 API + Pinia。路由守卫决定能进入哪个页面；页面与工作台面板读写 4 个 Store（或直接发请求）；所有请求统一经 <code>lib/http.ts</code> 的 401 闸门发往同源 <code>/api/*</code>。',
+  width: 1240,
+  height: 700,
+  lanes: [
+    { x: 16, y: 16, w: 1208, h: 142, label: '<b>① 路由守卫与页面</b> · apps/web/src/router/index.ts · pages/*' },
+    { x: 16, y: 176, w: 1208, h: 250, label: '<b>② Pinia Store 与请求出口</b> · stores/auth.ts · settings.ts · hello.ts · workspace.ts · lib/http.ts' },
+    { x: 16, y: 450, w: 1208, h: 216, label: '<b>③ 工作台面板对象</b> · 由 workspace 页面挂载（画布 / 文档 / Agent / 设置中心）' }
+  ],
+  nodes: [
+    { id: "feRouter", cat: "web", x: 40, y: 56, w: 200, h: 72, title: "router / authGuard", tag: "router/index.ts", sub: "hash 路由（/login /hello /home /workspace）· beforeEach：登录态 → 设置加载 → 引导检查",
+      detail: {
+        role: "前端导航守卫：在进入任何页面前确认登录态、加载个人设置，并检查是否完成模型引导。",
+        points: ["/login 公开；进入前 fetchBootstrap() 获取 hasUsers / allowRegistration", "其余页面 ensureCurrentUser()（并发合并为一次 /api/auth/me）→ loadSettings()", "未完成引导且不在 /hello → 重定向 /hello；已完成却访问 /hello → 重定向 /home", "未登录时保留 redirect 参数，登录成功后可回到原页面"],
+        java: "相当于前端的 HandlerInterceptor 链：每个导航都要过一遍认证、初始化与引导状态检查。",
+        files: ["apps/web/src/router/index.ts"]
+      }
+    },
+    { id: "feLogin", cat: "web", x: 270, y: 56, w: 164, h: 72, title: "login 页面", tag: "pages/login", sub: "登录 / 注册双模式 · bootstrap 开关控制注册入口",
+      detail: {
+        role: "登录与注册页：展示品牌与产品叙事，调用 auth.ts 的 login/register。",
+        points: ["成功后按 helloCompleted 跳 /hello 或 /home（并尊重 redirect）", "密码规则来自 PasswordPolicy 的前端镜像 isNewPasswordValid", "bootstrap.allowRegistration 控制注册入口显隐"],
+        files: ["apps/web/src/pages/login/index.vue"]
+      }
+    },
+    { id: "feHello", cat: "web", x: 464, y: 56, w: 164, h: 72, title: "hello 页面", tag: "pages/hello", sub: "新手引导：配置首个可用文本模型后完成",
+      detail: {
+        role: "首次登录的引导页：引导用户配置一个可用文本模型供应商，完成后写 helloCompleted 并刷新用户快照。",
+        points: ["useHelloStore 的 hasConfiguredModel 判断是否存在启用且配置了 apiUrl/protocol/models 的供应商", "complete() → saveSettings({ helloCompleted: true }) → refreshCurrentUser()", "完成状态同时存于用户快照与个人设置"],
+        files: ["apps/web/src/pages/hello/index.vue", "apps/web/src/stores/hello.ts"]
+      }
+    },
+    { id: "feHome", cat: "web", x: 658, y: 56, w: 190, h: 72, title: "home 页面", tag: "pages/home", sub: "项目台：新建/模板/筛选/视图 · projectMembers 成员弹窗 · accountMenu",
+      detail: {
+        role: "项目台首页：创建项目并带入初始创作指令、筛选项目范围、管理成员与进入工作台。",
+        points: ["创建项目调用 useWorkspaceStore.createProject(name)，再 openProject(directory) 进入 /workspace", "支持所有/我拥有/我参与筛选、网格/列表视图、时间排序", "projectMembers.vue 弹窗调用 listProjectMembers / addProjectMember / updateProjectMember / leaveProject / transferProject", "accountMenu 提供账号菜单、设置入口、管理员入口、退出登录"],
+        files: ["apps/web/src/pages/home/index.vue", "apps/web/src/pages/home/projectMembers.vue", "apps/web/src/components/accountMenu.vue"]
+      }
+    },
+    { id: "feWorkspace", cat: "web", x: 878, y: 56, w: 200, h: 72, title: "workspace 页面", tag: "pages/workspace", sub: "工作台宿主：侧栏 rail · 顶栏 · 面板切换 · 底部工具栏 · 使用手册弹窗",
+      detail: {
+        role: "工作台外壳：组织画布/素材/文档/技能入口、当前项目与文件名面包屑，并挂载四个面板。",
+        points: ["左 rail：画布、素材库、文档、技能与模型（打开设置）、快速打开、workspaceMenu", "workspaceBody：资源侧栏（素材 / 画布列表）+ canvasPanel + keep-alive documentPanel", "floatingAgent 浮动 Agent 面板（可拖拽/停靠/调整宽度）与 settings 弹窗", "快捷键拦截：工作台内 Ctrl+滚轮/±0 缩放留给画布"],
+        files: ["apps/web/src/pages/workspace/index.vue", "apps/web/src/pages/workspace/components/floatingAgent.vue"]
+      }
+    },
+
+    { id: "feAuthStore", cat: "web", x: 40, y: 216, w: 200, h: 88, title: "auth.ts（模块级状态）", tag: "stores/auth.ts", sub: "currentUser · bootstrapState · login / register / logout / refreshCurrentUser · isUnauthorized()",
+      detail: {
+        role: "登录态与账号缓存管理：模块级 ref + 一组导出函数（并非 defineStore，但作用等同全局单例 Store）。",
+        points: ["currentUser: Ref<AuthUser | null>；bootstrapState: hasUsers / allowRegistration", "ensureCurrentUser() 合并并发 /api/auth/me；refreshCurrentUser() 强制刷新", "login/register 成功清理上一账号 localStorage 缓存并标记新账号归属", "isUnauthorized() 是全局 401 去重闸门：清缓存 → forgetCurrentUser → router.replace('/login')", "displayName / isAdmin 等辅助函数"],
+        java: "类似一个「会话单例 Bean + 静态工具方法」：currentUser 是共享可变状态，400/401 统一处理像全局异常处理器。",
+        files: ["apps/web/src/stores/auth.ts"]
+      }
+    },
+    { id: "feSettingsStore", cat: "config", x: 270, y: 216, w: 220, h: 88, title: "settings.ts", tag: "stores/settings.ts", sub: "settings 快照 · uiSettings · generalSettings · customProviders · modelChoices · mediaProviderSettings",
+      detail: {
+        role: "个人设置的状态中枢：从 /api/settings/get 加载，修改后自动防抖保存，并派生 UI、快捷键、模型选项等计算属性。",
+        points: ["settings 是 Record<string, unknown> 快照；loadSettings / saveSettings 串行队列、按 revision 防陈旧覆盖", "uiSettings：theme / primaryColor / fontScale / radius（带默认值与范围裁剪）", "generalSettings：nodeMenu、连线动画/颜色、canvasShortcuts 冲突消解", "customProviders → modelChoices（文本模型下拉）；mediaProviderSettings：媒体供应商配置", "useMediaProviderBalance：查询余额 + SSE /api/ai/media/balanceEvents 订阅（重试 3 次后停止）", "切换账号时 watch currentUser.id → resetSettings 并失效节点模型缓存"],
+        java: "类似带自动持久化的配置单例 + 若干 derived getter；saveQueue 相当于单线程串行执行器。",
+        files: ["apps/web/src/stores/settings.ts", "apps/web/src/lib/canvasShortcuts.ts", "apps/web/src/lib/nodeMenu.ts"]
+      }
+    },
+    { id: "feHelloStore", cat: "web", x: 520, y: 216, w: 170, h: 88, title: "useHelloStore", tag: "stores/hello.ts", sub: "hasConfiguredModel · completed · load() · complete()",
+      detail: {
+        role: "新手引导状态 Store：判断是否已有可用文本模型，并提供「完成引导」动作。",
+        points: ["hasConfiguredModel：customProviders 中存在启用、有 apiUrl、协议受支持且至少一个模型 id 的供应商", "completed：currentUser.helloCompleted 或 settings.helloCompleted", "complete()：saveSettings({ helloCompleted: true }) 后 refreshCurrentUser()"],
+        files: ["apps/web/src/stores/hello.ts"]
+      }
+    },
+    { id: "feWorkspaceStore", cat: "web", x: 720, y: 216, w: 230, h: 88, title: "useWorkspaceStore", tag: "stores/workspace.ts", sub: "project · projectList · pendingAgentMessage · 项目/成员/转让 API · persist projectList",
+      detail: {
+        role: "项目上下文 Store：保存当前打开项目、项目列表、跨页面待发送的 Agent 消息，以及项目成员操作。",
+        points: ["loadProjects(scope) / createProject / openProject（/api/workspaces/check）/ renameProject / removeProject", "成员：listProjectMembers / addProjectMember / updateProjectMember / leaveProject / transferProject", "pendingAgentMessage：首页新建项目时携带的首条创作指令与附件，进入工作台后由 Agent 消费", "pinia 持久化 pick [project, projectList]，storage 为 accountStorage（按账号命名空间隔离）", "reset()：登出/切换账号时清空状态"],
+        files: ["apps/web/src/stores/workspace.ts", "apps/web/src/lib/accountStorage.ts"]
+      }
+    },
+    { id: "feHttp", cat: "web", x: 340, y: 332, w: 360, h: 66, title: "lib/http.ts（统一请求出口）", tag: "axios + fetch", sub: "axios 默认实例 401 拦截器 · guardedFetch · workspaceHeaders（x-takeone-workspace: 1）· 会话失效去重",
+      detail: {
+        role: "前端 HTTP 请求的统一 401 闸门与公共头工具：普通 axios 请求与原生 fetch 流式请求都走同一套下线逻辑。",
+        points: ["axios.interceptors.response 统一挂 guardAxiosError；guardedFetch 给 fetch 流（NDJSON / SSE）挂同一把闸门", "sessionLess 正则排除 /api/auth/bootstrap|login|register|me，避免登录页 401 触发死循环", "401 → isUnauthorized()：清缓存、清用户、带 redirect 跳 /login（并发只执行一次）", "workspaceHeaders 供工作区请求携带 x-takeone-workspace: 1"],
+        java: "类似客户端版的 RestTemplate 拦截器 / 过滤器：所有请求出口集中一处，统一处理会话过期。",
+        files: ["apps/web/src/lib/http.ts"]
+      }
+    },
+    { id: "feBackend", cat: "infra", x: 720, y: 332, w: 490, h: 66, title: "Spring Boot /api/*（同源 + Cookie 会话）", tag: "/api", sub: "auth · admin · workspaces · settings · providers/models · assets · skills · agent · ai/media · ffmpeg · providers/debug",
+      detail: {
+        role: "同源后端 API 群：所有请求由浏览器自动带 takeOneSession Cookie，由 SessionCookieInterceptor 与 WorkspaceGuard 校验后再进入业务层。",
+        points: ["同源部署（或反向代理同源）时无需额外鉴权头；流式接口使用 SSE / NDJSON / 前导 \\n Chunked JSON", "Agent 面板请求 /api/agent*；画布与文档文件请求 /api/workspaces/files/*", "后端 88 个契约接口的详细对象见「后端对象」与「关键链路」"],
+        files: ["docs/apiContract.md", "apps/server/src/main/java/com/toonflow/server/controller/"]
+      }
+    },
+
+    { id: "feCanvasPanel", cat: "web", x: 40, y: 492, w: 250, h: 108, title: "canvasPanel（Vue Flow 画布）", tag: "panels/canvas", sub: "vue-flow · nodeDefinitions · nodeMenu · canvasControls · selectionToolbar · assetLibrary · useCanvasHistory · canvasMenu · nodeSearch",
+      detail: {
+        role: "画布面板：渲染项目画布 JSON 中的节点与连线，提供添加节点、复制粘贴、撤销重做、对齐、分组、截图与素材拖入。",
+        points: ["vue-flow + @vue-flow/background；节点组件由 loadNodeComponent 按 nodeDefinitions 动态加载", "canvasMenu 切换/新建/重命名画布，读写 .json 文件（/api/workspaces/files/*）", "canvasFiles / canvasQueries / canvasSchemas：画布文件加载、查询、Schema", "useCanvasHistory 撤销栈；nodeClipboard 复制节点；arrangeCanvas / arrangeSelection 对齐；selectionConnections 连线操作", "assetLibrary / assetMenu 素材库面板；remoteNode 渲染其他客户端产生的远端节点"],
+        java: "画布面板 ≈ 一个带撤销栈的图形编辑器 Controller；节点组件相当于可插拔策略实现。",
+        files: ["apps/web/src/pages/workspace/panels/canvas/index.vue", "apps/web/src/pages/workspace/panels/canvas/loadNodeComponent.ts", "apps/web/src/pages/workspace/panels/canvas/useCanvasHistory.ts"]
+      }
+    },
+    { id: "feDocPanel", cat: "web", x: 314, y: 492, w: 250, h: 108, title: "documentPanel（Dockview 文档）", tag: "panels/document", sub: "dockview-vue · documentSession · editorHost · fileTree · quickOpen · workspaceSearch · openWithDialog · 5 个扩展",
+      detail: {
+        role: "文档面板：以多标签/分屏方式打开并编辑工作区文件，扩展决定资源如何渲染（Markdown、图片、音视频、文本、画布节点文档）。",
+        points: ["dockview-vue 提供 DockviewApi（面板关闭/拆分/重排）；editorHost.vue 承载扩展组件", "documentSession.ts：createDocumentSession(resource, extension, mountNode, observeNode…) 管理加载/脏标记/保存/冲突", "fileTree + quickOpen + workspaceSearch 提供文件树、快速打开与全文搜索替换", "saveConflictBanner 展示 revision 冲突；openWithDialog 选择扩展打开", "extensions.ts 负责 extensionCandidates / resolveExtension；扩展列表见「画布节点与文档扩展」"],
+        files: ["apps/web/src/pages/workspace/panels/document/index.vue", "apps/web/src/pages/workspace/panels/document/documentSession.ts", "apps/web/src/pages/workspace/panels/document/extensions.ts"]
+      }
+    },
+    { id: "feAgentPanel", cat: "web", x: 588, y: 492, w: 290, h: 108, title: "浮动 Agent 面板", tag: "floatingAgent → components/agent", sub: "index.vue · conversation.vue · menu / skillMenu / mentionMenu · toolMessage · toolCards（questionCard / nodeFocusCard）· replyStream · attachment*",
+      detail: {
+        role: "TakeOne 助手的对话界面：会话列表、消息流、NDJSON 解析、工具调用卡片、@ 提及与附件、模型/思考强度选择。",
+        points: ["index.vue：加载/创建/重命名会话，发送消息与中止；维护 AgentConversation 当前对话", "conversation.vue / toolMessage.vue：渲染 text / thinking / tool 分块与 AgentToolCall 状态", "replyStream.ts：逐行解析 NDJSON 帧并派发 AgentEvent", "toolCards/questionCard.vue 收集用户对提问/授权的回答 → POST /api/agent/answer", "toolCards/nodeFocusCard.vue 聚焦画布节点；nodeFocusCard/runtime.ts 协调画布定位", "mentionMenu / mentionContent / mentionText / mentionThumbnail：@ 引用画布节点或素材", "attachmentList / attachmentPreview / textAttachments：附件上传与预览"],
+        files: ["apps/web/src/components/agent/index.vue", "apps/web/src/components/agent/types.ts", "apps/web/src/components/agent/replyStream.ts", "apps/web/src/components/agent/toolCards/runtime.ts"]
+      }
+    },
+    { id: "feSettingsPanel", cat: "config", x: 902, y: 492, w: 308, h: 108, title: "设置中心（弹窗）", tag: "components/settings", sub: "account · ui · general（快捷键 / 节点菜单）· languageModel · mediaModel · pluginMarket（技能 / ffmpeg）· personalization · systemAdmin · developer",
+      detail: {
+        role: "设置弹窗：9 个设置面板按权限展示，覆盖账号、界面、常规快捷键、文本/媒体供应商、技能与 FFmpeg、个性化与管理员后台。",
+        points: ["settings/index.vue 左侧分类 + 右侧异步加载面板组件；admin 面板仅管理员可见", "languageModel：供应商列表/添加/自定义模型；mediaModel：声明式模板编辑、预设、余额；providerBalance 订阅余额", "general：canvasShortcuts 快捷键录制、nodeMenuSettings 节点菜单自定义", "pluginMarket：技能安装/编辑器对话框（skillEditorDialog）与 ffmpeg 安装进度", "personalization：memory.md / AGENTS.md 个性化文档编辑", "systemAdmin：用户启停/重置密码/删号/注册开关；developer/providerDebugDialog：管理员供应商调试台"],
+        files: ["apps/web/src/components/settings/index.vue", "apps/web/src/components/settings/panels/"]
+      }
+    }
+  ],
+  edges: [
+    { from: "feRouter", to: "feLogin", fs: "r", ts: "l", type: "call", label: "未登录" },
+    { from: "feLogin", to: "feAuthStore", fs: "b", ts: "t", fo: 0.5, toOff: 0.5, type: "call", label: "login()" },
+    { from: "feHello", to: "feHelloStore", fs: "b", ts: "t", fo: 0.5, toOff: 0.5, type: "call" },
+    { from: "feHome", to: "feWorkspaceStore", fs: "b", ts: "t", fo: 0.5, toOff: 0.5, type: "call" },
+    { from: "feWorkspace", to: "feWorkspaceStore", fs: "b", ts: "t", fo: 0.35, toOff: 0.8, type: "call", label: "project.directory" },
+    { from: "feHelloStore", to: "feSettingsStore", fs: "l", ts: "r", fo: 0.5, toOff: 0.5, type: "call", label: "saveSettings" },
+    { from: "feAuthStore", to: "feHttp", fs: "b", ts: "t", fo: 0.5, toOff: 0.06, type: "call" },
+    { from: "feSettingsStore", to: "feHttp", fs: "b", ts: "t", fo: 0.5, toOff: 0.2, type: "call" },
+    { from: "feWorkspaceStore", to: "feHttp", fs: "l", ts: "r", fo: 0.5, toOff: 0.5, type: "call",
+      via: [[710, 260], [710, 365]] },
+    { from: "feCanvasPanel", to: "feHttp", fs: "t", ts: "b", fo: 0.5, toOff: 0.04, type: "call" },
+    { from: "feDocPanel", to: "feHttp", fs: "t", ts: "b", fo: 0.5, toOff: 0.28, type: "call" },
+    { from: "feAgentPanel", to: "feHttp", fs: "t", ts: "b", fo: 0.5, toOff: 0.62, type: "call" },
+    { from: "feSettingsPanel", to: "feHttp", fs: "t", ts: "b", fo: 0.5, toOff: 0.93, type: "call" },
+    { from: "feHttp", to: "feBackend", fs: "r", ts: "l", fo: 0.5, toOff: 0.5, type: "call" }
+  ]
+};
+
+/* ================= 04-2 画布节点与文档扩展 ================= */
+DIAGRAMS.frontendNodes = {
+  id: "frontendNodes",
+  title: "画布节点体系与文档扩展：7 大节点 + 5 大扩展",
+  desc: '左侧：<code>nodes/index.ts</code> 用 <code>defineNode()</code> 把 7 个节点组件、端口（handles）与工具声明注册为 <code>NodeDefinition</code>，全部基于 <code>nodeCore</code> 通用运行时；Agent 侧再经 <code>CanvasToolkit</code> 映射为 <code>node:函数名__节点ID</code>。右侧：<code>defineExt()</code> 注册 5 个文档扩展，由 <code>documentSession</code> 与 <code>editorHost</code> 按资源类型/后缀解析并挂载。',
+  width: 1240,
+  height: 732,
+  lanes: [
+    { x: 16, y: 16, w: 710, h: 700, label: '<b>① 画布节点体系</b> · apps/web/src/nodes · nodeCore 通用运行时' },
+    { x: 736, y: 16, w: 488, h: 700, label: '<b>② 文档扩展与文档宿主</b> · apps/web/src/extensions · panels/document' }
+  ],
+  nodes: [
+    { id: "fnRegistry", cat: "web", x: 40, y: 56, w: 290, h: 70, title: "nodes/index.ts（节点注册表）", tag: "defineNode", sub: "7 个 NodeDefinition · nodeTypes · nodeToolDefinitions · defaultNodeMenu（zod → JSON Schema）",
+      detail: {
+        role: "画布节点注册中心：把每个节点组件与其端口、工具声明绑定为一个 NodeDefinition，供画布渲染与 Agent 工具目录共用。",
+        points: ["defineNode(type, label, component, tools) → { type, label, component, icon, handles, tools }", "component 用 markRaw 避免被 Vue 深度代理；handles 从组件静态属性读取", "工具名统一加前缀 node:，parameters 用 zod 定义后 z.toJSONSchema(draft-07) 导出", "nodeDefinitions 汇总 7 种节点；defaultNodeMenu 生成「添加节点」菜单顺序"],
+        java: "类似一个静态 ServiceRegistry / PluginRegistry：NodeDefinition 是描述符（Descriptor），component 是实现类。",
+        files: ["apps/web/src/nodes/index.ts"]
+      }
+    },
+    { id: "fnCore", cat: "web", x: 360, y: 56, w: 340, h: 70, title: "nodeCore 通用运行时", tag: "nodes/nodeCore", sub: "types · runtime · nodeDocument · connection（handles）· nodeInputs · nodeValues · useNode · useNodeGeneration · nodeAi · nodeTools · workspaceFiles · showNodeError · nodeEvent",
+      detail: {
+        role: "7 类节点共享的通用能力层：节点数据读写、连线端口、输入引用解析、生成状态机、节点工具桥接与错误展示。",
+        points: ["connection.ts 定义 NodeHandle 端口；nodeInputs / nodeValues / useNodeReferences 解析输入与参考素材", "useNode / runtime / nodeDocument：节点数据、文档与运行时上下文", "useNodeGeneration / useNodePreviewReady：后台生成状态（idle / running / succeeded / failed）与预览就绪", "nodeAi：按语言/媒体模型能力失效缓存；nodeTools：节点侧工具执行分发", "workspaceFiles：节点读写工作区文件；showNodeError / nodeError.vue 统一错误展示", "nodeEvent：节点事件总线；groupNodeModels：分组节点模型"],
+        java: "类似抽象基类 + 一组公共 Helper：节点组件是具体实现，nodeCore 提供模板方法式的公共生命周期与工具能力。",
+        files: ["apps/web/src/nodes/nodeCore/", "apps/web/src/nodes/nodeCore/types.ts", "apps/web/src/nodes/nodeCore/useNodeGeneration.ts"]
+      }
+    },
+    { id: "ndText", cat: "web", x: 40, y: 170, w: 150, h: 100, title: "textNode", tag: "文本", sub: "工具 node:setText · markdown 编辑 / 预览（markdownContent / markdownEditor / markdownPreview）",
+      detail: {
+        role: "文本节点：承载纯文本与 Markdown 内容，可作为创作提示词或剧本载体。",
+        points: ["工具：setText（修改节点文本输出）", "组件内复用 markdownContent.ts / markdownExtensions.ts / markdownPreview.vue", "对应扩展 canvasNode 负责节点文档化预览（见右侧）"],
+        files: ["apps/web/src/nodes/textNode/index.vue", "apps/web/src/nodes/textNode/toolDefinitions.ts"]
+      }
+    },
+    { id: "ndImage", cat: "web", x: 204, y: 170, w: 150, h: 100, title: "imageNode", tag: "图片", sub: "工具 node:setImage · 从工作区选择已有图片文件作为输出",
+      detail: {
+        role: "图片节点：展示/引用工作区内的一张图片（非生成节点，只负责选择与承载输出）。",
+        points: ["工具：setImage(path) 选择工作区已有图片作为输出", "图片资源展示走 image 文档扩展的预览能力", "生成能力由 imageGenerationNode 承担"],
+        files: ["apps/web/src/nodes/imageNode/index.vue", "apps/web/src/nodes/imageNode/toolDefinitions.ts"]
+      }
+    },
+    { id: "ndImageGen", cat: "web", x: 368, y: 170, w: 150, h: 100, title: "imageGenerationNode", tag: "图片生成", sub: "getConfig · setConfig · setPrompt · generateImage + 通用状态工具",
+      detail: {
+        role: "图片生成节点：选择图片模型、分辨率、比例与提示词，触发后台生成并通过通用状态工具查询结果或取消。",
+        points: ["getConfig / setConfig：读写模型、分辨率、比例（未声明时默认 2K、16:9），providerId 与 modelId 必须同时提供", "setPrompt：修改提示词，支持 {{ref 1}} 等引用标记；不启动生成", "generateImage：启动后台生成；getGenerationStatus / cancelGeneration 来自 nodeCore 通用生成工具", "生成前在 Agent 侧要经 GenerationAuthorizationGate 授权"],
+        files: ["apps/web/src/nodes/imageGenerationNode/index.vue", "apps/web/src/nodes/imageGenerationNode/toolDefinitions.ts", "apps/web/src/nodes/nodeCore/toolDefinitions.ts"]
+      }
+    },
+    { id: "ndVideo", cat: "web", x: 532, y: 170, w: 150, h: 100, title: "videoNode", tag: "视频", sub: "工具 node:setVideo · 从工作区选择已有视频文件作为输出",
+      detail: {
+        role: "视频节点：承载/选择工作区内已有视频文件作为输出或预览。",
+        points: ["工具：setVideo(path) 选择工作区视频", "播放与流式读取走 /api/workspaces/files/read（支持 Range）"],
+        files: ["apps/web/src/nodes/videoNode/index.vue", "apps/web/src/nodes/videoNode/toolDefinitions.ts"]
+      }
+    },
+    { id: "ndVideoGen", cat: "web", x: 40, y: 300, w: 150, h: 100, title: "videoGenerationNode", tag: "视频生成", sub: "getConfig · setConfig · setPrompt · generateVideo + 通用状态工具 · mode 校验",
+      detail: {
+        role: "视频生成节点：配置视频模型、时长、分辨率、比例、模式与声音，按引用素材类型选择首尾帧或参考生视频模式。",
+        points: ["getConfig 返回可选模型能力、durationResolutionMap 与 modeSemantics 模式语义说明", "setConfig：mode 使用返回的原始字符串/数组并须匹配当前引用；singleImage 等首尾帧模式必须接单帧画面或上段尾帧", "generateVideo 启动后台生成，getGenerationStatus / cancelGeneration 查询与取消"],
+        files: ["apps/web/src/nodes/videoGenerationNode/index.vue", "apps/web/src/nodes/videoGenerationNode/toolDefinitions.ts"]
+      }
+    },
+    { id: "ndAudio", cat: "web", x: 204, y: 300, w: 150, h: 100, title: "audioNode", tag: "音频", sub: "工具 node:setAudio · 从工作区选择已有音频文件作为输出",
+      detail: {
+        role: "音频节点：承载/选择工作区已有音频文件；音频波形展示由 audioWaveform.ts 处理。",
+        points: ["工具：setAudio(path) 选择工作区音频", "音频预览走 media 文档扩展（含 pcmPreview）"],
+        files: ["apps/web/src/nodes/audioNode/index.vue", "apps/web/src/nodes/audioNode/toolDefinitions.ts", "apps/web/src/nodes/audioNode/audioWaveform.ts"]
+      }
+    },
+    { id: "ndAudioGen", cat: "web", x: 368, y: 300, w: 150, h: 100, title: "audioGenerationNode", tag: "音频生成", sub: "getConfig · setConfig · setPrompt · generateAudio + 通用状态工具",
+      detail: {
+        role: "音频生成节点：配置音频模型、音色、语种、采样率、输出格式与输入限制，用提示词/待朗读文本启动后台生成。",
+        points: ["getConfig 返回音频模型可选能力与输入数量限制（文本不限，图片与音频互斥且合计最多一个）", "setConfig 修改模型/音色/语种/采样率/格式；setPrompt 修改提示词或待朗读文本（支持 {{ref 1}}）", "generateAudio 启动后台生成，依赖 getGenerationStatus / cancelGeneration 查询与取消", "音频设置面板 audioSettings.ts 管理模型与参数"],
+        files: ["apps/web/src/nodes/audioGenerationNode/index.vue", "apps/web/src/nodes/audioGenerationNode/toolDefinitions.ts", "apps/web/src/nodes/audioGenerationNode/audioSettings.ts"]
+      }
+    },
+    { id: "fnCoreTools", cat: "web", x: 40, y: 440, w: 290, h: 84, title: "生成节点通用工具", tag: "nodeCore/toolDefinitions.ts", sub: "getGenerationStatus · cancelGeneration；被 3 个生成节点合并进 tools 声明",
+      detail: {
+        role: "所有生成型节点共享的两个状态工具：查询本次打开节点后的生成状态、请求取消当前后台生成。",
+        points: ["getGenerationStatus 返回 idle / running / succeeded / failed、当前输出与最近一次错误", "cancelGeneration 请求停止当前后台生成，cancelled 后仍需查询终止状态；不保证供应商撤销任务或费用", "在 nodes/index.ts 中与各生成节点工具展开合并（{ ...imageGenerationTools, ...generationTools }）"],
+        files: ["apps/web/src/nodes/nodeCore/toolDefinitions.ts", "apps/web/src/nodes/index.ts"]
+      }
+    },
+    { id: "fnCanvasTool", cat: "agent", x: 360, y: 440, w: 340, h: 84, title: "Agent 侧：CanvasToolkit 动态节点工具", tag: "node:<fn>__<nodeId>", sub: "按画布会话把节点工具注册为 node:函数名__节点ID，经 CanvasCallBridge 反向 RPC 到浏览器节点执行",
+      detail: {
+        role: "把前端节点声明的工具暴露给 Agent 的桥梁：Agent 看到的是 node:generateImage__n_123 这类工具名，执行时反向 RPC 回浏览器操作真实节点。",
+        points: ["后端 CanvasToolkit.DynamicNodeToolSpec 来自画布会话的节点工具清单（名称 / 描述 / schema / nodeId）", "工具名规则：spec.name + '__' + spec.nodeId；generate 开头的工具过 GenerationAuthorizationGate", "执行时经 CanvasCallBridge 下发 canvasCall 事件，前端节点执行后 POST /api/agent/canvasResult 回传结果", "与 nodes/index.ts 的 nodeToolDefinitions 同源，保证 Agent 与人工操作等价"],
+        files: ["apps/server/src/main/java/com/toonflow/server/agent/tools/CanvasToolkit.java", "apps/web/src/nodes/index.ts", "apps/web/src/components/agent/toolCards/nodeFocusCard.vue"]
+      }
+    },
+    { id: "fnExtRegistry", cat: "web", x: 760, y: 56, w: 220, h: 70, title: "extensions/index.ts", tag: "extensions ×5", sub: "extensionCandidates(resource) · resolveExtension(resource, id) · extensions[]",
+      detail: {
+        role: "文档扩展注册中心：根据资源类型（file / canvasNode）与文件后缀筛出可用扩展，并解析出最终扩展。",
+        points: ["extensions = [canvasNode, md, image, media, txt]", "extensionCandidates：先按 resourceKind 过滤，文件类再按后缀匹配；canvasNode 资源匹配 canvasNode 扩展", "resolveExtension(resource, id)：指定 id 时精确匹配，否则取第一个候选；无候选抛出「没有支持此资源的内置扩展」", "打开方式由 openWithDialog 让用户选择候选扩展"],
+        files: ["apps/web/src/extensions/index.ts"]
+      }
+    },
+    { id: "fnExtRuntime", cat: "web", x: 1000, y: 56, w: 192, h: 70, title: "defineExt / ExtContext", tag: "runtime.ts", sub: "ExtDefinition（id / displayName / extensions / resourceKind / load）· ExtResource（file / canvasNode）· ExtFiles",
+      detail: {
+        role: "扩展的契约定义：每个扩展用 defineExt 声明 ID、后缀、资源类型与懒加载组件；运行时以 ExtContext 把宿主能力注入扩展组件。",
+        points: ["id 必须匹配 ^ext-[a-z][a-zA-Z0-9]*$；非 canvasNode 资源必须至少声明一个后缀", "ExtContext 提供：resource / files / text / loading / error / dirty / active / config / saveConfig / updateText / flushSave / openFile / location / mountNode", "files 为 useWorkspaceFiles 的文件操作子集，扩展不直接接触网络细节"],
+        files: ["apps/web/src/extensions/runtime.ts"]
+      }
+    },
+    { id: "exCanvasNode", cat: "web", x: 760, y: 170, w: 210, h: 76, title: "canvasNode 扩展", tag: "ext-canvasNode", sub: "resourceKind: canvasNode · 把画布节点打开为文档视图（节点 JSON 查看/编辑）",
+      detail: {
+        role: "画布节点扩展：将画布上的某个节点作为可打开的文档资源，在 Dockview 标签中编辑节点数据。",
+        points: ["extensions 为空数组（只服务 canvasNode 资源）", "ExtContext.mountNode(element) 让宿主静默激活对应画布与节点，并把节点 teleport 目标设为文档面板元素", "文件路径对应画布 .json + nodeId"],
+        files: ["apps/web/src/extensions/canvasNode/index.ts", "apps/web/src/extensions/canvasNode/metadata.ts"]
+      }
+    },
+    { id: "exMd", cat: "web", x: 984, y: 170, w: 208, h: 76, title: "md 扩展", tag: "ext-md", sub: ".md · .markdown · Markdown 编辑 / 预览（复用 markdownContent / markdownExtensions）",
+      detail: {
+        role: "Markdown 文档扩展：打开项目里的 .md / .markdown 文件，提供编辑与预览。",
+        points: ["复用 nodes/textNode 的 markdownContent.ts 与 markdownExtensions.ts", "通过 ExtContext.updateText / flushSave 参与脏标记与保存"],
+        files: ["apps/web/src/extensions/md/index.ts", "apps/web/src/extensions/md/metadata.ts"]
+      }
+    },
+    { id: "exImage", cat: "web", x: 760, y: 278, w: 210, h: 76, title: "image 扩展", tag: "ext-image", sub: "jpg / jpeg / png / webp / gif / bmp / svg / avif / ico 图片预览",
+      detail: {
+        role: "图片文档扩展：预览工作区中的常见位图/矢量图文件，支持缩放与适配视图。",
+        points: ["后缀：jpg、jpeg、png、webp、gif、bmp、svg、avif、ico", "与 imageNode 的区别：本扩展负责「文档面板里打开图片文件」"],
+        files: ["apps/web/src/extensions/image/index.ts", "apps/web/src/extensions/image/metadata.ts"]
+      }
+    },
+    { id: "exMedia", cat: "web", x: 984, y: 278, w: 208, h: 76, title: "media 扩展", tag: "ext-media", sub: "mp4 / mp3 / wav / pcm / opus 音视频播放（pcmPreview 解码预览）",
+      detail: {
+        role: "媒体文档扩展：播放工作区中的视频与音频文件。",
+        points: ["后缀：mp4、mp3、wav、pcm、opus", "pcmPreview.ts 把裸 PCM 数据解码/生成可播放预览", "视频/音频节点生成产物可直接用此扩展打开"],
+        files: ["apps/web/src/extensions/media/index.ts", "apps/web/src/extensions/media/metadata.ts", "apps/web/src/extensions/media/pcmPreview.ts"]
+      }
+    },
+    { id: "exTxt", cat: "web", x: 760, y: 372, w: 210, h: 76, title: "txt 扩展", tag: "ext-txt", sub: "txt / log / json / jsonc / csv / tsv / yaml / yml / xml / toml / ini 纯文本查看与编辑",
+      detail: {
+        role: "纯文本/结构化文本扩展：兜底打开各类文本与配置文件。",
+        points: ["后缀：txt、log、json、jsonc、csv、tsv、yaml、yml、xml、toml、ini", "可与 md 扩展做「打开方式」切换（openWithDialog）"],
+        files: ["apps/web/src/extensions/txt/index.ts", "apps/web/src/extensions/txt/metadata.ts"]
+      }
+    },
+    { id: "fnDocSession", cat: "web", x: 760, y: 492, w: 210, h: 84, title: "documentSession", tag: "会话对象", sub: "createDocumentSession(resource, extension, mountNode, observeNode…) · 加载 / 脏标记 / 保存 / 删除监听",
+      detail: {
+        role: "单个文档标签的会话对象：把「资源 + 扩展组件 + 文件读写」绑定成可加载、可保存、可关闭的编辑器会话。",
+        points: ["返回 DocumentSession：包含加载状态、错误、脏标记、flushSave、切换预览等", "observeNode 监听画布节点变化（对齐保存冲突与外部删除）", "documentError 统一错误包装；sessions / views 两个 Map 由 documentPanel 管理"],
+        files: ["apps/web/src/pages/workspace/panels/document/documentSession.ts", "apps/web/src/pages/workspace/panels/document/editorHost.vue"]
+      }
+    },
+    { id: "fnEditorHost", cat: "web", x: 984, y: 492, w: 208, h: 84, title: "editorHost + Dockview", tag: "panels/document", sub: "dockview-vue 多标签 · fileTree / quickOpen / workspaceSearch / openWithDialog / saveConflictBanner",
+      detail: {
+        role: "文档宿主视图：管理 Dockview 标签布局、文件树、快速打开、全文搜索替换与保存冲突提示。",
+        points: ["editorHost.vue 挂载扩展组件并注入 ExtContext", "fileTree.vue 处理文件操作（copy / rename / move / delete）", "saveConflictBanner 处理 revision 冲突（外部改动/双端编辑）", "documentPanel 通过 keep-alive 保留画布面板状态"],
+        files: ["apps/web/src/pages/workspace/panels/document/index.vue", "apps/web/src/pages/workspace/panels/document/editorHost.vue"]
+      }
+    }
+  ],
+  notes: [
+    { x: 984, y: 372, w: 208, title: "扩展解析规则", html: '<code>extensionCandidates</code> 按 <code>resourceKind</code> + 后缀匹配；<code>resolveExtension</code> 可指定 id，否则取首个候选。' },
+    { x: 40, y: 542, w: 660, title: "NodeDefinition 与工具声明约定", html: '<ul>' +
+      '<li><code>defineNode(type, label, component, tools)</code> 产出描述符：<code>{ type, label, component, icon, handles, tools }</code>；<code>handles</code> 声明输入/输出端口。</li>' +
+      '<li><code>tools</code> 来自各节点 <code>toolDefinitions.ts</code> 的 zod 定义，经 <code>z.toJSONSchema(..., { target: "draft-07" })</code> 生成 Agent 可用的参数 Schema。</li>' +
+      '<li>工具名前缀统一 <code>node:</code>；3 个生成节点合并 <code>nodeCore/toolDefinitions.ts</code> 的 <code>getGenerationStatus</code> / <code>cancelGeneration</code>。</li>' +
+      '<li>Agent 侧 <code>CanvasToolkit</code> 再按节点实例生成 <code>node:&lt;函数名&gt;__&lt;nodeId&gt;</code>，执行经 <code>CanvasCallBridge</code> 回到浏览器。</li>' +
+      '<li>文档扩展统一用 <code>defineExt</code> 注册，<code>resourceKind</code> 为 <code>file</code> 或 <code>canvasNode</code>，组件懒加载。</li>' +
+      '</ul>' }
+  ],
+  edges: [
+    { from: "fnRegistry", to: "fnCore", fs: "r", ts: "l", fo: 0.5, toOff: 0.5, type: "call" },
+    { from: "fnRegistry", to: "ndText", fs: "b", ts: "t", fo: 0.5, toOff: 0.5, type: "own", via: [[185, 148], [115, 148]] },
+    { from: "fnRegistry", to: "ndImage", fs: "b", ts: "t", fo: 0.5, toOff: 0.5, type: "own", via: [[185, 148], [279, 148]] },
+    { from: "fnRegistry", to: "ndImageGen", fs: "b", ts: "t", fo: 0.5, toOff: 0.5, type: "own", via: [[185, 148], [443, 148]] },
+    { from: "fnRegistry", to: "ndVideo", fs: "b", ts: "t", fo: 0.5, toOff: 0.5, type: "own", via: [[185, 148], [607, 148]] },
+    { from: "fnRegistry", to: "ndVideoGen", fs: "b", ts: "t", fo: 0.5, toOff: 0.5, type: "own", via: [[185, 148], [115, 148], [115, 286]] },
+    { from: "fnRegistry", to: "ndAudio", fs: "b", ts: "t", fo: 0.5, toOff: 0.5, type: "own", via: [[185, 148], [279, 148], [279, 286]] },
+    { from: "fnRegistry", to: "ndAudioGen", fs: "b", ts: "t", fo: 0.5, toOff: 0.5, type: "own", via: [[185, 148], [443, 148], [443, 286]] },
+    { from: "fnCoreTools", to: "fnCanvasTool", fs: "r", ts: "l", fo: 0.5, toOff: 0.5, type: "call" },
+    { from: "fnCore", to: "fnCoreTools", fs: "l", ts: "l", fo: 0.2, toOff: 0.5, type: "call",
+      via: [[18, 73], [18, 482]] },
+
+    { from: "fnExtRegistry", to: "fnExtRuntime", fs: "r", ts: "l", fo: 0.5, toOff: 0.5, type: "call" },
+    { from: "fnExtRegistry", to: "exCanvasNode", fs: "b", ts: "t", fo: 0.5, toOff: 0.5, type: "own", via: [[870, 156], [865, 156]] },
+    { from: "fnExtRegistry", to: "exMd", fs: "b", ts: "t", fo: 0.5, toOff: 0.5, type: "own", via: [[870, 156], [1088, 156]] },
+    { from: "fnExtRegistry", to: "exImage", fs: "b", ts: "t", fo: 0.5, toOff: 0.5, type: "own", via: [[870, 156], [865, 156], [865, 278]] },
+    { from: "fnExtRegistry", to: "exMedia", fs: "b", ts: "t", fo: 0.5, toOff: 0.5, type: "own", via: [[870, 156], [1088, 156], [1088, 278]] },
+    { from: "fnExtRegistry", to: "exTxt", fs: "b", ts: "t", fo: 0.5, toOff: 0.5, type: "own", via: [[870, 156], [865, 156], [865, 372]] },
+    { from: "fnExtRuntime", to: "fnDocSession", fs: "r", ts: "b", fo: 0.5, toOff: 0.5, type: "call",
+      via: [[1208, 91], [1208, 626], [865, 626]], label: "ExtContext 注入", lx: 1050, ly: 626 },
+    { from: "fnDocSession", to: "fnEditorHost", fs: "r", ts: "l", fo: 0.5, toOff: 0.5, type: "own" }
+  ]
+};
+
+/* ================= 05 关键链路 ================= */
+FLOWS.push(
+  {
+    id: "flowAuth",
+    title: "① 登录与鉴权：一次请求如何确定「你是谁、能在哪个项目里做什么」",
+    desc: "前端 <code>auth.ts</code> 模块级状态 + 后端 Cookie 会话；每次请求实时查库，使封禁 / 改密 / 删号在下一个请求立即生效，项目内权限则由三级 RBAC 决定。",
+    steps: [
+      { cat: "web", actor: "login 页面", target: "POST /api/auth/login", text: "提交 <code>username / password / rememberMe</code>，由 AuthController 交给 AuthService.login。" },
+      { cat: "auth", actor: "AuthService", target: "SysUserMapper", text: "按用户名（大小写不敏感）查 <code>sys_user</code>，校验 Argon2id 密码哈希与 <code>status</code>；AuthRateLimiter 统计失败次数并冷却。" },
+      { cat: "auth", actor: "SessionService", target: "sys_user_session", text: "生成随机 token，仅保存 <code>SHA-256(token_hash)</code>、过期时间与 UA/IP；写出 <code>Set-Cookie: takeOneSession</code>。" },
+      { cat: "web", actor: "前端 auth.ts", target: "currentUser", text: "登录成功写入 <code>currentUser</code>，清理上一账号的 localStorage 缓存并标记归属，跳转 <code>/home</code>（或 <code>redirect</code>）。" },
+      { cat: "web", actor: "任意后续请求", target: "Cookie + axios / guardedFetch", text: "浏览器自动携带 takeOneSession；若响应 401，全局闸门去重后统一跳转登录页。" },
+      { cat: "auth", actor: "SessionCookieInterceptor", target: "CurrentUserContext", text: "preHandle：Cookie → SHA-256 → 实时查 <code>sys_user_session</code> 与 <code>sys_user</code> 状态；通过后绑定 CurrentUser，afterCompletion 清理。" },
+      { cat: "auth", actor: "WorkspaceGuard", target: "ProjectAccessService", text: "带 <code>directory</code> 的接口先校验成员：directory → workspace_project → workspace_project_member → role。" },
+      { cat: "project", actor: "ProjectAccess", target: "Controller / Service", text: "产出 <code>record(projectId, directory, userId, role, owner)</code>；<code>requireManager()</code> / <code>requireOwner()</code> 执行三级 RBAC 判定。" },
+      { cat: "infra", actor: "PostgreSQL", target: "sys_user_session", text: "每个请求都实时查库而非只信 JWT：封禁、改密、删号或吊销会话后，下一个请求立刻返回 401。" }
+    ]
+  },
+  {
+    id: "flowAgent",
+    title: "② 一次 Agent 对话：主 Agent、工具包、反向 RPC 与子智能体",
+    desc: "<code>POST /api/agent</code> 返回 NDJSON 流；服务端 ReActAgent 循环调用领域工具，需要前端配合时通过 CanvasCallBridge / UserQuestionBridge 挂起等待，子任务按 SpecialistRole 白名单委派。",
+    steps: [
+      { cat: "web", actor: "前端 Agent 面板", target: "POST /api/agent", text: "发送 prompt + attachments + mentions + model / thinkingLevel；<code>directory</code> 来自 <code>workspaceStore.project.directory</code>。" },
+      { cat: "auth", actor: "AgentController", target: "WorkspaceGuard.requireDirectory", text: "校验当前用户是该项目成员；设置 NDJSON 响应头并调用 AgentExecutionService.execute。" },
+      { cat: "agent", actor: "AgentExecutionService", target: "AgentSessionService", text: "创建/加载 <code>agent_session</code>，追加用户消息（seq 递增），在 UserStreamRegistry 注册活跃流与取消钩子。" },
+      { cat: "agent", actor: "AgentExecutionService", target: "AgentModelFactory.resolve", text: "读取 <code>ai_language_provider</code>，按协议构造 AgentScope Model、contextWindow 与 thinkingLevel。" },
+      { cat: "agent", actor: "AgentToolkitAssembler", target: "Toolkit ×10", text: "按上下文注册 Workspace / Asset / Canvas / Media / Ffmpeg / Skill / Memory / Web / AskUser 及画布节点动态工具。" },
+      { cat: "agent", actor: "AgentScope ReActAgent", target: "LLM 流式输出", text: "思考 → 调工具 → 观察 → 再推理；StreamAccumulator 汇总 text / thinking / tool 分块，AgentNdjsonEmitter 逐帧 flush。" },
+      { cat: "agent", actor: "CanvasToolkit / MediaGenerationToolkit", target: "GenerationAuthorizationGate → AskUser", text: "涉及生成或付费时先向用户弹授权卡片；用户确认前不执行实际生成。" },
+      { cat: "agent", actor: "CanvasCallBridge / UserQuestionBridge", target: "NdjsonEmitter → 前端", text: "发送 <code>question</code> / <code>canvasCall</code> 事件帧；工具线程在 CompletableFuture 上等待应答（画布调用默认 300s 超时）。" },
+      { cat: "web", actor: "前端 toolCards", target: "POST /api/agent/answer | canvasResult", text: "渲染 questionCard / nodeFocusCard，用户作答或画布执行完毕后回传 callId 与结果。" },
+      { cat: "agent", actor: "Bridge", target: "CompletableFuture.complete", text: "按 <code>(userId, workspaceDir, callId)</code> 找到挂起项并唤醒等待线程，工具继续执行。" },
+      { cat: "agent", actor: "SubAgentToolkit → MultiAgentOrchestrator", target: "SpecialistRole", text: "可选：按角色白名单（剧本分镜 / 视觉提示词 / 画布编排 / 剪辑后期 / 通用）并行或流水线运行子智能体；同工作区最多 4 并发。" },
+      { cat: "agent", actor: "子智能体", target: "ReportToolkit / 子会话", text: "子会话 <code>parent_session_id</code> 指向父会话；报告以 <code>report</code> 事件写回父流，状态折叠为 subAgent 卡片。" },
+      { cat: "web", actor: "前端 replyStream", target: "conversation.vue", text: "逐行解析 NDJSON 为 AgentEvent，实时渲染消息分块、工具状态与 token 统计。" },
+      { cat: "agent", actor: "AgentSessionService", target: "agent_message", text: "结束时追加助手消息（parts / usage / report），更新 session 状态、message_count 与 stats。" }
+    ]
+  },
+  {
+    id: "flowMedia",
+    title: "③ 一次媒体生成任务：幂等提交、状态机推进与刷新恢复",
+    desc: "Agent 与前端手动作业共用同一条媒体管线：请求先落库为 <code>media_generation_task</code>，再由虚拟线程推进；FFmpeg 执行遵循同一项目边界与路径白名单。",
+    steps: [
+      { cat: "web", actor: "前端 / Agent 工具", target: "POST /api/ai/media/generate", text: "提交 <code>media_type、providerId、modelId、params</code> 与可选 <code>idempotencyKey</code>；Agent 侧先过 GenerationAuthorizationGate 授权。" },
+      { cat: "auth", actor: "MediaGenerationController", target: "WorkspaceGuard", text: "校验当前用户是 directory 对应项目的成员。" },
+      { cat: "media", actor: "MediaTaskService.submitAsync", target: "MediaGenerationTaskMapper", text: "按 <code>(user_id, idempotency_key)</code> 判重，插入 <code>media_generation_task</code>（status=pending, progress=0, request_payload）。" },
+      { cat: "media", actor: "MediaTaskService", target: "虚拟线程执行", text: "提交到 <code>newVirtualThreadPerTaskExecutor</code>，<code>runningTasks</code> 记录 Future 以支持取消。" },
+      { cat: "media", actor: "DeclarativeMediaProviderEngine", target: "AiMediaProviderMapper", text: "读取个人 <code>ai_media_provider</code> 模板 source_code / config / models，校验并渲染模板变量。" },
+      { cat: "media", actor: "声明式引擎", target: "外部媒体供应商", text: "HTTP 调用前做 URL / SSRF 私网校验与密钥脱敏；ComfyUI 型走 ComfyUiMediaAdapter 提交与轮询。" },
+      { cat: "media", actor: "声明式引擎", target: "结果文件", text: "按返回或异步轮询更新 progress / external_task_id / result_files；文件由路径沙箱约束落入项目工作区。" },
+      { cat: "media", actor: "MediaTaskService", target: "media_generation_task", text: "成功写 completed + completed_at；失败写 failed + error_message；取消置 cancelled。" },
+      { cat: "web", actor: "前端", target: "GET /api/ai/media/tasks/{id}", text: "轮询或刷新恢复任务进度与 result_files；取消走 <code>POST /api/ai/media/tasks/{id}/cancel</code>。" },
+      { cat: "media", actor: "FFmpeg 支路", target: "FfmpegExecuteService", text: "成片合成 / 剪辑 / 截图走 <code>POST /api/ffmpeg/execute</code>：FfmpegCallPlan → FfmpegPathGuard → Process/Probe Runner → FfmpegTask 进度解析，产物写回工作区。" }
+    ]
+  }
+);
+</script>
+
+<script>
+(function () {
+  "use strict";
+
+  const CATS = {
+    web:     { label: "浏览器端对象", color: "#5BC8D6" },
+    auth:    { label: "账号与鉴权", color: "#6E9EFF" },
+    project: { label: "项目与工作区", color: "#4CC38A" },
+    config:  { label: "个人配置与模型", color: "#E8A33D" },
+    agent:   { label: "智能体运行时", color: "#9E8CFF" },
+    media:   { label: "媒体与 FFmpeg", color: "#E56BA0" },
+    infra:   { label: "数据与基础设施", color: "#8B93A1" }
+  };
+
+  const EDGE_STYLES = {
+    call: { label: "调用 / 依赖", color: "#6E9EFF", dash: "", marker: "arrowCall" },
+    fk:   { label: "外键关联 1:N", color: "#7C8798", dash: "", marker: "arrowFk" },
+    data: { label: "数据读写 / 持久化", color: "#E8A33D", dash: "6 4", marker: "arrowData" },
+    own:  { label: "包含 / 宿主关系", color: "#4CC38A", dash: "", marker: "arrowOwn" },
+    rpc:  { label: "异步事件 / 反向 RPC", color: "#9E8CFF", dash: "5 4", marker: "arrowRpc" },
+    cond: { label: "可选 / 条件启用", color: "#8B93A1", dash: "1 5", marker: "arrowCond" }
+  };
+
+  const TABS = [
+    { id: "overview", label: "全景分层", idx: "01", hint: "20 个关键对象的全局地图：浏览器 → 接入护栏 → 引擎 → 存储", diagrams: ["overview"] },
+    { id: "domain",   label: "领域对象 ER", idx: "02", hint: "PostgreSQL 14 张表：账号 · 项目协作 · 用户配置 · Agent 会话 · 媒体任务", diagrams: ["er"] },
+    { id: "backend",  label: "后端对象", idx: "03", hint: "Spring Boot 业务主干 · Agent 运行时与反向 RPC · 媒体与 FFmpeg 管线", diagrams: ["backendCore", "agentRuntime", "mediaPipeline"] },
+    { id: "frontend", label: "前端对象", idx: "04", hint: "路由 / Store / 面板协作 · 7 大画布节点与 5 大文档扩展", diagrams: ["frontendApp", "frontendNodes"] },
+    { id: "flows",    label: "关键链路", idx: "05", hint: "3 条端到端对象协作时序：登录鉴权 · Agent 对话 · 媒体生成任务", flows: true }
+  ];
+
+  const NS = "http://www.w3.org/2000/svg";
+  const state = { activeTab: TABS[0].id, selected: null, scales: {}, scaleMode: {}, rendered: false };
+
+  const tabBar = document.getElementById("tabBar");
+  const stageHost = document.getElementById("stageHost");
+  const inspector = document.getElementById("inspector");
+
+  const esc = (v) => String(v == null ? "" : v)
+    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  const titleBreaks = (v) => esc(v).replace(/([a-z0-9])([A-Z])/g, "$1<wbr>$2").replace(/\//g, "/<wbr>");
+
+  /* ---------- 预处理：表节点高度 / 边默认值 / 文本自适应高度 ---------- */
+  function preprocess() {
+    const probe = document.createElement("div");
+    probe.style.cssText = "position:absolute;left:-99999px;top:0;visibility:hidden;pointer-events:none;";
+    document.body.appendChild(probe);
+    Object.values(DIAGRAMS).forEach(d => {
+      d.edges.forEach(e => { if (!e.type) e.type = "call"; });
+      d.nodes.forEach(n => {
+        if (Array.isArray(n.fields) && !n.h) n.h = 36 + n.fields.length * 17 + 12;
+        if (Array.isArray(n.fields) && !n.mini) return;
+        if (n.kind === "container") return;
+        n.narrow = n.w < 176;
+        // 用真实渲染测量文本所需高度，避免标题/副标题换行后被裁切
+        probe.innerHTML = '<button class="node' + (n.mini ? " mini" : "") + (n.narrow && !n.mini ? " narrow" : "") + '" data-cat="' + (n.cat || "infra") + '" ' +
+          'style="position:static;width:' + n.w + 'px;height:auto;overflow:visible">' + nodeHtml(n) + "</button>";
+        const el = probe.firstElementChild;
+        if (el) {
+          const need = Math.ceil(el.getBoundingClientRect().height);
+          if (need > n.h) n.h = need;
+        }
+      });
+    });
+    probe.remove();
+  }
+
+  /* ---------- 几何计算 ---------- */
+  function anchor(n, side, off) {
+    const o = off == null ? 0.5 : off;
+    switch (side) {
+      case "l": return { x: n.x, y: n.y + n.h * o };
+      case "r": return { x: n.x + n.w, y: n.y + n.h * o };
+      case "t": return { x: n.x + n.w * o, y: n.y };
+      default:  return { x: n.x + n.w * o, y: n.y + n.h };
+    }
+  }
+  function normal(side) {
+    switch (side) {
+      case "l": return { x: -1, y: 0 };
+      case "r": return { x: 1, y: 0 };
+      case "t": return { x: 0, y: -1 };
+      default:  return { x: 0, y: 1 };
+    }
+  }
+  function roundedPath(points, radius) {
+    const r = radius == null ? 10 : radius;
+    const pts = [];
+    points.forEach(p => {
+      const last = pts[pts.length - 1];
+      if (!last || Math.hypot(p[0] - last[0], p[1] - last[1]) > 0.6) pts.push([p[0], p[1]]);
+    });
+    if (pts.length < 3) return "M " + pts.map(p => p.join(" ")).join(" L ");
+    let d = "M " + pts[0][0] + " " + pts[0][1];
+    for (let i = 1; i < pts.length - 1; i++) {
+      const prev = pts[i - 1], cur = pts[i], next = pts[i + 1];
+      const v1x = prev[0] - cur[0], v1y = prev[1] - cur[1];
+      const v2x = next[0] - cur[0], v2y = next[1] - cur[1];
+      const l1 = Math.hypot(v1x, v1y) || 1, l2 = Math.hypot(v2x, v2y) || 1;
+      const rr = Math.min(r, l1 / 2, l2 / 2);
+      const ax = cur[0] + (v1x / l1) * rr, ay = cur[1] + (v1y / l1) * rr;
+      const bx = cur[0] + (v2x / l2) * rr, by = cur[1] + (v2y / l2) * rr;
+      d += " L " + ax + " " + ay + " Q " + cur[0] + " " + cur[1] + " " + bx + " " + by;
+    }
+    const end = pts[pts.length - 1];
+    return d + " L " + end[0] + " " + end[1];
+  }
+  function polylineMid(pts) {
+    let total = 0;
+    const segs = [];
+    for (let i = 1; i < pts.length; i++) {
+      const len = Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
+      segs.push([pts[i - 1], pts[i], len]);
+      total += len;
+    }
+    let acc = 0;
+    for (const s of segs) {
+      if (acc + s[2] >= total / 2 && s[2] > 0) {
+        const t = (total / 2 - acc) / s[2];
+        return {
+          x: s[0][0] + (s[1][0] - s[0][0]) * t,
+          y: s[0][1] + (s[1][1] - s[0][1]) * t,
+          seg: s
+        };
+      }
+      acc += s[2];
+    }
+    return { x: pts[0][0], y: pts[0][1], seg: segs[0] };
+  }
+  function edgeGeometry(e, byId) {
+    const from = byId[e.from], to = byId[e.to];
+    if (!from || !to) return null;
+    const fs = e.fs || "r", ts = e.ts || "l";
+    const A = anchor(from, fs, e.fo);
+    const B = anchor(to, ts, e.toOff);
+    if (e.via && e.via.length) {
+      const pts = [[A.x, A.y], ...e.via.map(p => [p[0], p[1]]), [B.x, B.y]];
+      const mid = polylineMid(pts);
+      let label = { x: mid.x, y: mid.y };
+      if (e.lx != null || e.ly != null) label = { x: e.lx != null ? e.lx : mid.x, y: e.ly != null ? e.ly : mid.y };
+      if (e.rot) label.rot = e.rot;
+      return { d: roundedPath(pts, e.r == null ? 10 : e.r), label };
+    }
+    const dist = Math.hypot(B.x - A.x, B.y - A.y);
+    const vertical = (fs === "t" || fs === "b") && (ts === "t" || ts === "b");
+    const horizontal = (fs === "l" || fs === "r") && (ts === "l" || ts === "r");
+    let C1, C2;
+    if (vertical && Math.abs(B.y - A.y) > 4) {
+      const k = Math.max(22, Math.abs(B.y - A.y) * 0.5);
+      const dir = Math.sign(B.y - A.y);
+      C1 = { x: A.x, y: A.y + dir * k };
+      C2 = { x: B.x, y: B.y - dir * k };
+    } else if (horizontal && Math.abs(B.x - A.x) > 4) {
+      const k = Math.max(18, Math.abs(B.x - A.x) * 0.5);
+      const dir = Math.sign(B.x - A.x);
+      C1 = { x: A.x + dir * k, y: A.y };
+      C2 = { x: B.x - dir * k, y: B.y };
+    } else {
+      const k = Math.min(120, Math.max(26, dist * 0.42));
+      const na = normal(fs), nb = normal(ts);
+      C1 = { x: A.x + na.x * k, y: A.y + na.y * k };
+      C2 = { x: B.x + nb.x * k, y: B.y + nb.y * k };
+    }
+    const d = "M " + A.x + " " + A.y + " C " + C1.x + " " + C1.y + ", " + C2.x + " " + C2.y + ", " + B.x + " " + B.y;
+    let label = { x: (A.x + 3 * C1.x + 3 * C2.x + B.x) / 8, y: (A.y + 3 * C1.y + 3 * C2.y + B.y) / 8 };
+    if (e.lx != null || e.ly != null) label = { x: e.lx != null ? e.lx : label.x, y: e.ly != null ? e.ly : label.y };
+    if (e.rot) label.rot = e.rot;
+    return { d, label };
+  }
+
+  /* ---------- 构建图 ---------- */
+  function nodeHtml(n) {
+    const cat = n.cat || "infra";
+    if (n.kind === "container") {
+      return '<span class="containerLabel">' + esc(n.title) + '</span>' +
+        (n.sub ? '<span class="containerSub">' + esc(n.sub) + '</span>' : "");
+    }
+    if (n.fields && !n.mini) {
+      const rows = n.fields.map(f => {
+        const badge = Array.isArray(f) ? f[0] : f.k;
+        const text = Array.isArray(f) ? f[1] : f.t;
+        const badgeHtml = badge ? '<span class="badge ' + badge.toLowerCase() + '">' + esc(badge) + '</span>' : "";
+        return '<span class="fieldRow">' + badgeHtml + '<span class="fieldText">' + esc(text) + '</span></span>';
+      }).join("");
+      return '<span class="tableHead">' + titleBreaks(n.title) + '</span><span class="tableRows">' + rows + "</span>";
+    }
+    if (n.mini) {
+      return '<span class="nodeTop"><span class="nodeTitle">' + titleBreaks(n.title) + '</span></span>' +
+        '<span class="nodeSub">' + esc(n.sub || "") + '</span>';
+    }
+    return '<span class="nodeTop"><span class="nodeTitle">' + titleBreaks(n.title) + '</span>' +
+      (n.tag ? '<span class="nodeTag">' + esc(n.tag) + '</span>' : "") + '</span>' +
+      '<span class="nodeSub">' + esc(n.sub || "") + '</span>';
+  }
+
+  function buildDiagram(d) {
+    const byId = {};
+    d.nodes.forEach(n => { byId[n.id] = n; });
+
+    const card = document.createElement("article");
+    card.className = "diagramCard";
+    card.dataset.diagram = d.id;
+
+    const usedTypes = [];
+    d.edges.forEach(e => { if (!usedTypes.includes(e.type)) usedTypes.push(e.type); });
+    const legendHtml = usedTypes.map(t => {
+      const s = EDGE_STYLES[t] || EDGE_STYLES.call;
+      return '<span class="legendChip"><i style="background:' + s.color + (s.dash ? ';background-image:linear-gradient(90deg,' + s.color + ' 55%,transparent 55%);background-size:7px 3px' : '') + '"></i>' + esc(s.label) + "</span>";
+    }).join("");
+
+    card.innerHTML =
+      '<div class="diagramHead">' +
+        '<div><h2>' + esc(d.title) + '</h2><p>' + (d.desc || "") + '</p>' +
+          '<div class="legendRow inlineLegend">' + legendHtml + '</div>' +
+        '</div>' +
+        '<div class="zoomTools">' +
+          '<button type="button" class="zoomBtn" data-act="fit" title="适应宽度">适应</button>' +
+          '<button type="button" class="zoomBtn" data-act="minus" title="缩小">−</button>' +
+          '<span class="zoomLabel" data-zoom-label>100%</span>' +
+          '<button type="button" class="zoomBtn" data-act="plus" title="放大">+</button>' +
+          '<button type="button" class="zoomBtn" data-act="reset" title="恢复 100%">100</button>' +
+        '</div>' +
+      '</div>' +
+      '<div class="viewport" data-vp><div class="stageWrap"><div class="stage" style="width:' + d.width + 'px;height:' + d.height + 'px"></div></div></div>';
+
+    const stage = card.querySelector(".stage");
+
+    // 分区分组（标签单独在 SVG 之上绘制，避免被连线穿过）
+    const laneTags = [];
+    (d.lanes || []).forEach(l => {
+      const div = document.createElement("div");
+      div.className = "lane";
+      div.style.cssText = "left:" + l.x + "px;top:" + l.y + "px;width:" + l.w + "px;height:" + l.h + "px";
+      stage.appendChild(div);
+      if (l.label) {
+        laneTags.push({ x: l.x + 12, y: l.y + 8, maxW: l.w - 24, html: l.label });
+      }
+    });
+    (d.notes || []).forEach(n => {
+      const div = document.createElement("div");
+      div.className = "noteBox";
+      div.style.cssText = "left:" + n.x + "px;top:" + n.y + "px;width:" + n.w + "px;";
+      div.innerHTML = (n.title ? "<h4>" + esc(n.title) + "</h4>" : "") + (n.html || "");
+      stage.appendChild(div);
+    });
+
+    // SVG 边
+    const svg = document.createElementNS(NS, "svg");
+    svg.setAttribute("class", "edgeLayer");
+    svg.setAttribute("width", d.width);
+    svg.setAttribute("height", d.height);
+    svg.setAttribute("viewBox", "0 0 " + d.width + " " + d.height);
+
+    const defs = usedTypes.map(t => {
+      const s = EDGE_STYLES[t] || EDGE_STYLES.call;
+      return '<marker id="' + d.id + "-" + s.marker + '" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse" markerUnits="userSpaceOnUse">' +
+        '<path d="M0,0.6 L7.4,4 L0,7.4 z" fill="' + s.color + '"/></marker>';
+    }).join("");
+    svg.innerHTML = "<defs>" + defs + "</defs>";
+
+    d.edges.forEach((e, index) => {
+      const geom = edgeGeometry(e, byId);
+      if (!geom) return;
+      const style = EDGE_STYLES[e.type] || EDGE_STYLES.call;
+      const g = document.createElementNS(NS, "g");
+      g.setAttribute("class", "edgeGroup");
+      g.dataset.from = e.from;
+      g.dataset.to = e.to;
+      g.dataset.index = String(index);
+      const dash = style.dash ? ' stroke-dasharray="' + style.dash + '"' : "";
+      let inner = '<path class="edgeLine" d="' + geom.d + '" stroke="' + style.color + '"' + dash +
+        ' marker-end="url(#' + d.id + "-" + style.marker + ')" />';
+      if (e.label) {
+        const text = String(e.label);
+        const w = Math.max(24, text.length * 6.4 + 12);
+        const h = 15;
+        const rot = geom.label.rot;
+        const transform = (rot ? "rotate(" + rot + " " + geom.label.x + " " + geom.label.y + ") " : "");
+        inner += '<g class="edgeLabel" transform="' + transform + '">' +
+          '<rect x="' + (geom.label.x - w / 2) + '" y="' + (geom.label.y - h / 2) + '" width="' + w + '" height="' + h + '" rx="5" ' +
+          'fill="#0E0F13" stroke="' + style.color + '" stroke-opacity=".42"/>' +
+          '<text x="' + geom.label.x + '" y="' + (geom.label.y + 3.4) + '" text-anchor="middle" fill="#CBD4E2">' + esc(text) + '</text></g>';
+      }
+      g.innerHTML = inner;
+      svg.appendChild(g);
+    });
+    stage.appendChild(svg);
+
+    laneTags.forEach(t => {
+      const tag = document.createElement("div");
+      tag.className = "laneTag";
+      tag.style.cssText = "left:" + t.x + "px;top:" + t.y + "px;max-width:" + t.maxW + "px";
+      tag.innerHTML = t.html;
+      stage.appendChild(tag);
+    });
+
+    // 节点（容器先插入，mini 后插入以覆盖容器）
+    const ordered = d.nodes.slice().sort((a, b) => {
+      const rank = n => (n.kind === "container" ? 0 : n.mini ? 2 : 1);
+      return rank(a) - rank(b);
+    });
+    ordered.forEach(n => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "node" + (n.fields && !n.mini ? " table" : "") + (n.kind === "container" ? " container" : "") + (n.mini ? " mini" : "") + (n.narrow && !n.mini && !(n.fields && !n.mini) && n.kind !== "container" ? " narrow" : "");
+      btn.dataset.node = n.id;
+      btn.dataset.cat = n.cat || "infra";
+      btn.style.cssText = "left:" + n.x + "px;top:" + n.y + "px;width:" + n.w + "px;height:" + n.h + "px";
+      btn.innerHTML = nodeHtml(n);
+      btn.setAttribute("aria-label", n.title);
+      stage.appendChild(btn);
+    });
+
+    // 交互绑定
+    stage.addEventListener("click", ev => {
+      const nodeEl = ev.target.closest(".node");
+      if (nodeEl && stage.contains(nodeEl)) {
+        selectNode(d.id, nodeEl.dataset.node);
+        return;
+      }
+      if (ev.target === stage || ev.target.closest(".lane") || ev.target.closest(".noteBox")) clearSelection();
+    });
+
+    card.querySelector(".zoomTools").addEventListener("click", ev => {
+      const btn = ev.target.closest(".zoomBtn");
+      if (!btn) return;
+      const act = btn.dataset.act;
+      if (act === "fit") { state.scaleMode[d.id] = "fit"; }
+      else if (act === "reset") { state.scaleMode[d.id] = "manual"; state.scales[d.id] = 1; }
+      else {
+        const cur = state.scales[d.id] || 1;
+        state.scaleMode[d.id] = "manual";
+        state.scales[d.id] = Math.max(0.5, Math.min(2, cur + (act === "plus" ? 0.1 : -0.1)));
+      }
+      applyScale(d.id);
+    });
+
+    return card;
+  }
+
+  function computeFit(d, vp) {
+    const available = Math.max(240, vp.clientWidth - 30);
+    return Math.max(0.5, Math.min(1, available / d.width));
+  }
+  function applyScale(id) {
+    const d = DIAGRAMS[id];
+    const card = document.querySelector('.diagramCard[data-diagram="' + id + '"]');
+    if (!card) return;
+    const vp = card.querySelector("[data-vp]");
+    const wrap = vp.querySelector(".stageWrap");
+    const stage = vp.querySelector(".stage");
+    if (state.scaleMode[id] === "fit" || !state.scales[id]) {
+      state.scales[id] = computeFit(d, vp);
+      state.scaleMode[id] = state.scaleMode[id] || "fit";
+    }
+    const s = state.scales[id];
+    stage.style.transform = "scale(" + s + ")";
+    wrap.style.width = (d.width * s) + "px";
+    wrap.style.height = (d.height * s) + "px";
+    const label = card.querySelector("[data-zoom-label]");
+    if (label) label.textContent = Math.round(s * 100) + "%";
+  }
+
+  /* ---------- 选中与详情 ---------- */
+  function selectNode(diagramId, nodeId) {
+    if (state.selected && state.selected.diagram === diagramId && state.selected.node === nodeId) {
+      clearSelection();
+      return;
+    }
+    state.selected = { diagram: diagramId, node: nodeId };
+    applySelection();
+    renderInspector();
+  }
+  function clearSelection() {
+    if (!state.selected) return;
+    state.selected = null;
+    applySelection();
+    renderInspector();
+  }
+  function applySelection() {
+    document.querySelectorAll(".diagramCard").forEach(card => {
+      const id = card.dataset.diagram;
+      const d = DIAGRAMS[id];
+      const active = state.selected && state.selected.diagram === id;
+      const sel = active ? state.selected.node : null;
+      const neighbors = new Set();
+      if (sel) {
+        d.edges.forEach(e => {
+          if (e.from === sel) neighbors.add(e.to);
+          if (e.to === sel) neighbors.add(e.from);
+        });
+      }
+      card.querySelectorAll(".node").forEach(el => {
+        el.classList.remove("isSelected", "isRelated", "isDim");
+        if (!sel) return;
+        if (el.dataset.node === sel) el.classList.add("isSelected");
+        else if (neighbors.has(el.dataset.node)) el.classList.add("isRelated");
+        else el.classList.add("isDim");
+      });
+      card.querySelectorAll(".edgeGroup").forEach(g => {
+        g.classList.remove("isHot", "isDim");
+        if (!sel) return;
+        if (g.dataset.from === sel || g.dataset.to === sel) g.classList.add("isHot");
+        else g.classList.add("isDim");
+      });
+    });
+  }
+
+  function relatedList(d, nodeId) {
+    const byId = {};
+    d.nodes.forEach(n => { byId[n.id] = n; });
+    const items = [];
+    d.edges.forEach(e => {
+      if (e.from === nodeId && byId[e.to]) {
+        items.push({ dir: "→", other: byId[e.to], label: e.label || "", type: e.type });
+      } else if (e.to === nodeId && byId[e.from]) {
+        items.push({ dir: "←", other: byId[e.from], label: e.label || "", type: e.type });
+      }
+    });
+    return items;
+  }
+
+  function renderInspector() {
+    if (!state.selected) {
+      inspector.innerHTML = '<div class="insCard">' +
+        '<div class="insKicker">对象详情</div>' +
+        '<h3 class="insTitle" style="font-size:15px">点击图中任意对象</h3>' +
+        '<p class="insRole" style="margin-bottom:6px">这里会显示它的职责、关键成员、对应源码文件，以及与相邻对象的关系。再次点击同一对象或按 <kbd>Esc</kbd> 可取消选中。</p>' +
+        '<div class="guideBlock"><h4>颜色 · 对象所属领域</h4>' +
+          Object.keys(CATS).map(k => '<div class="legendRow"><span class="legendDot" style="background:' + CATS[k].color + '"></span>' + CATS[k].label + '</div>').join("") +
+        '</div>' +
+        '<div class="guideBlock"><h4>线型 · 关系类型</h4>' +
+          Object.keys(EDGE_STYLES).map(k => {
+            const s = EDGE_STYLES[k];
+            return '<div class="legendRow"><span class="legendSwatch" style="background:' + s.color + (s.dash ? ';background-image:linear-gradient(90deg,' + s.color + ' 55%,transparent 55%);background-size:7px 3px' : '') + '"></span>' + s.label + '</div>';
+          }).join("") +
+        '</div>' +
+        '<div class="guideBlock"><h4>图例 · 字段徽标（ER 图）</h4>' +
+          '<div class="legendRow"><span class="badge pk">PK</span>主键 / 复合主键组成</div>' +
+          '<div class="legendRow"><span class="badge fk">FK</span>外键引用（ON DELETE 策略以迁移脚本为准）</div>' +
+          '<div class="legendRow"><span class="badge uq">UQ</span>唯一约束 / 部分唯一索引</div>' +
+        '</div>' +
+        '<div class="guideBlock"><h4>阅读顺序建议</h4>' +
+          '<div class="legendRow">01 全景分层 → 02 领域对象 → 03 后端对象 → 04 前端对象 → 05 关键链路</div>' +
+        '</div>' +
+        '<div class="insTip">图区默认按宽度自适应；可用图右上角「适应 / 100 / + / −」缩放。放大后可拖动横向滚动条细看。</div>' +
+      '</div>';
+      return;
+    }
+
+    const d = DIAGRAMS[state.selected.diagram];
+    const node = d.nodes.find(n => n.id === state.selected.node);
+    if (!node) { state.selected = null; renderInspector(); return; }
+    const cat = CATS[node.cat || "infra"] || CATS.infra;
+    const detail = node.detail || {};
+    const rels = relatedList(d, node.id);
+    const byId = {};
+    d.nodes.forEach(n => { byId[n.id] = n; });
+
+    let html = '<div class="insCard">' +
+      '<div class="insKicker">对象详情 <span style="flex:1"></span><span class="catChip"><span class="catDot" style="background:' + cat.color + '"></span>' + cat.label + '</span></div>' +
+      '<h3 class="insTitle">' + esc(node.title) + '</h3>' +
+      (detail.role ? '<p class="insRole">' + esc(detail.role) + '</p>' : (node.sub ? '<p class="insRole">' + esc(node.sub) + '</p>' : ""));
+
+    if (detail.points && detail.points.length) {
+      html += '<div class="insSection"><div class="insSectionTitle">关键职责 / 成员</div><ul class="insPoints">' +
+        detail.points.map(p => "<li>" + esc(p) + "</li>").join("") + "</ul></div>";
+    }
+    if (detail.java) {
+      html += '<div class="insJava"><b>JAVA 视角</b>' + esc(detail.java) + "</div>";
+    }
+    if (detail.files && detail.files.length) {
+      html += '<div class="insSection"><div class="insSectionTitle">源码位置</div>' +
+        detail.files.map(f => '<code class="fileLine">' + esc(f) + "</code>").join("") + "</div>";
+    }
+    if (detail.note) {
+      html += '<div class="insSection"><div class="insSectionTitle">补充说明</div><div class="insRole" style="margin:0;font-size:11.8px;color:var(--text2)">' + esc(detail.note) + "</div></div>";
+    }
+    if (rels.length) {
+      html += '<div class="insSection"><div class="insSectionTitle">直接关系（' + rels.length + '）</div><div class="relList">' +
+        rels.map(r => '<div class="relItem"><span class="relArrow">' + r.dir + '</span><b>' + esc(r.other.title) + '</b>' +
+          (r.label ? '<span class="relLabel">' + esc(r.label) + "</span>" : "") + "</div>").join("") + "</div></div>";
+    }
+    html += "</div>";
+    inspector.innerHTML = html;
+  }
+
+  /* ---------- 关键链路 ---------- */
+  function renderFlows() {
+    stageHost.innerHTML = FLOWS.map(flow => {
+      const steps = flow.steps.map((s, i) => {
+        return '<li class="flowStep" data-cat="' + (s.cat || "infra") + '">' +
+          '<span class="stepNum">' + String(i + 1).padStart(2, "0") + '</span>' +
+          '<div class="stepBody">' +
+            '<div class="stepTop">' +
+              '<span class="actorChip"><i></i>' + esc(s.actor) + '</span>' +
+              (s.target ? '<span class="stepArrow">→</span><span class="targetChip">' + esc(s.target) + '</span>' : "") +
+            '</div>' +
+            '<p class="stepText">' + (s.html || s.text || "") + '</p>' +
+          '</div></li>';
+      }).join("");
+      return '<article class="flowCard"><div class="flowHead"><h2>' + esc(flow.title) + '</h2><p>' + (flow.desc || "") + '</p></div>' +
+        '<ol class="flowSteps">' + steps + "</ol></article>";
+    }).join("");
+    requestAnimationFrame(() => { window.scrollTo({ top: 0, behavior: "auto" }); });
+  }
+
+  /* ---------- Tabs & 启动 ---------- */
+  function renderTabs() {
+    tabBar.innerHTML = TABS.map(t =>
+      '<button type="button" class="tabBtn' + (t.id === state.activeTab ? " active" : "") + '" role="tab" data-tab="' + t.id + '" aria-selected="' + (t.id === state.activeTab) + '">' +
+        '<span class="tabIdx">' + t.idx + '</span>' + esc(t.label) + '</button>'
+    ).join("") + '<span class="tabHint" id="tabHint"></span>';
+    tabBar.querySelectorAll(".tabBtn").forEach(btn => {
+      btn.addEventListener("click", () => switchTab(btn.dataset.tab));
+    });
+  }
+  function updateHint() {
+    const t = TABS.find(x => x.id === state.activeTab);
+    const hint = document.getElementById("tabHint");
+    if (hint && t) hint.textContent = t.hint || "";
+  }
+  function switchTab(tabId, opts) {
+    if (!TABS.some(t => t.id === tabId)) tabId = TABS[0].id;
+    state.activeTab = tabId;
+    if (!(opts && opts.silent) && location.hash !== "#" + tabId) {
+      try { history.replaceState(null, "", "#" + tabId); } catch (e) { /* file:// 下忽略 */ }
+    }
+    state.selected = null;
+    applySelection();
+    renderTabs();
+    updateHint();
+    stageHost.innerHTML = "";
+    if (tabId === "flows") {
+      renderFlows();
+    } else {
+      const tab = TABS.find(t => t.id === tabId);
+      tab.diagrams.forEach(id => {
+        const d = DIAGRAMS[id];
+        if (d) stageHost.appendChild(buildDiagram(d));
+      });
+      requestAnimationFrame(() => {
+        tab.diagrams.forEach(id => applyScale(id));
+      });
+    }
+    renderInspector();
+  }
+
+  document.addEventListener("keydown", ev => {
+    if (ev.key === "Escape" && state.selected) clearSelection();
+  });
+  let resizeTimer = null;
+  window.addEventListener("resize", () => {
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(() => {
+      const tab = TABS.find(t => t.id === state.activeTab);
+      if (!tab || tab.flows) return;
+      tab.diagrams.forEach(id => {
+        if (state.scaleMode[id] === "fit") {
+          state.scales[id] = undefined;
+          applyScale(id);
+        }
+      });
+    }, 120);
+  });
+
+  preprocess();
+  const hashTab = decodeURIComponent(location.hash.replace(/^#/, "").trim());
+  if (TABS.some(t => t.id === hashTab)) state.activeTab = hashTab;
+  renderTabs();
+  updateHint();
+  switchTab(state.activeTab, { silent: true });
+  window.addEventListener("hashchange", () => {
+    const id = decodeURIComponent(location.hash.replace(/^#/, "").trim());
+    if (TABS.some(t => t.id === id) && id !== state.activeTab) switchTab(id, { silent: true });
+  });
+})();
+</script>
+</body>
+</html>

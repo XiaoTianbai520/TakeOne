@@ -7,6 +7,7 @@ dist/
 .playwright-mcp/
 .playwright-cli/
 playwright-report/
+/output/playwright/
 test-results/
 coverage/
 *.tsbuildinfo

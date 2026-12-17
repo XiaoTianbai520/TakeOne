@@ -5,9 +5,11 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.toonflow.server.common.ApiResponse;
 import com.toonflow.server.common.BusinessException;
 import com.toonflow.server.media.entity.MediaGenerationTask;
+import com.toonflow.server.media.service.BalanceRegistry;
 import com.toonflow.server.media.service.DeclarativeMediaProviderEngine;
 import com.toonflow.server.media.service.MediaTaskService;
 import com.toonflow.server.proxy.ProxyRequests;
+import com.toonflow.server.proxy.UserStreamRegistry;
 import com.toonflow.server.proxy.WorkspaceGuard;
 import com.toonflow.server.service.workspace.ProjectAccess;
 import jakarta.servlet.http.HttpServletRequest;
@@ -29,6 +31,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.context.request.async.AsyncRequestNotUsableException;
 
 /**
  * Phase 3 Java 原生多模态媒体生成与异步任务状态机控制器。
@@ -51,13 +54,16 @@ public class MediaGenerationController {
     private final WorkspaceGuard workspaceGuard;
     private final ProxyRequests requests;
     private final ObjectMapper objectMapper;
+    private final UserStreamRegistry streams;
 
     public MediaGenerationController(
             DeclarativeMediaProviderEngine providerEngine,
             MediaTaskService taskService,
             WorkspaceGuard workspaceGuard,
             ProxyRequests requests,
-            ObjectMapper objectMapper) {
+            ObjectMapper objectMapper,
+            UserStreamRegistry streams) {
+        this.streams = streams;
         this.providerEngine = providerEngine;
         this.taskService = taskService;
         this.workspaceGuard = workspaceGuard;
@@ -134,26 +140,52 @@ public class MediaGenerationController {
 
     /** 4. POST /api/ai/media/balance — 查询第三方供应商余额。 */
     @PostMapping("/api/ai/media/balance")
-    public ApiResponse<Map<String, Object>> balance(HttpServletRequest request) throws IOException {
+    public ApiResponse<BalanceRegistry.Snapshot> balance(HttpServletRequest request) throws IOException {
         long userId = workspaceGuard.requireUser(request);
         JsonNode body = requests.object(requests.body(request, MAX_BODY_BYTES));
-        String providerId = body.path("providerId").asText("").trim();
-        if (providerId.isEmpty()) {
-            throw new BusinessException(400, "缺少 providerId", null);
+        String providerId = body.path("providerId").asText("");
+        if (!body.path("providerId").isTextual() || !providerId.matches("[a-z][a-zA-Z0-9]{0,95}")) {
+            throw new BusinessException(400, "供应商 ID 格式错误", null);
         }
-        return ApiResponse.success(providerEngine.queryBalance(userId, providerId));
+        JsonNode key = body.get("apiKey");
+        if (key != null && (!key.isTextual() || key.textValue().length() > 16384)) {
+            throw new BusinessException(400, "供应商密钥格式错误", null);
+        }
+        return ApiResponse.success(providerEngine.queryBalance(userId, providerId, key == null ? null : key.textValue()));
     }
 
-    /** 5. GET /api/ai/media/balanceEvents — 兼容余额 SSE 保活流。 */
     @GetMapping("/api/ai/media/balanceEvents")
     public void balanceEvents(HttpServletRequest request, HttpServletResponse response) throws IOException {
-        workspaceGuard.requireUser(request);
-        response.setStatus(HttpServletResponse.SC_OK);
-        response.setContentType("text/event-stream; charset=utf-8");
-        response.setHeader("Cache-Control", "no-cache, no-transform");
-        response.setHeader("X-Accel-Buffering", "no");
-        response.getOutputStream().write(": connected\n\n".getBytes(StandardCharsets.UTF_8));
-        response.flushBuffer();
+        long userId = workspaceGuard.requireUser(request);
+        // 整批校验通过才发送响应头，失效或跨用户订阅仍能返回 JSON 404。
+        try (var subscription = providerEngine.subscribeBalance(userId, request.getParameter("accountIds"))) {
+            response.setContentType("text/event-stream; charset=utf-8");
+            response.setHeader("Cache-Control", "no-cache, no-transform");
+            response.setHeader("X-Accel-Buffering", "no");
+            OutputStream out = response.getOutputStream();
+            Thread worker = Thread.currentThread();
+            var registration = streams.register(userId, null, worker::interrupt);
+            try {
+                while (!worker.isInterrupted()) {
+                    var updates = subscription.next();
+                    if (updates.isEmpty()) {
+                        out.write(": keepalive\n\n".getBytes(StandardCharsets.UTF_8));
+                    }
+                    for (var snapshot : updates) {
+                        out.write(("data: " + objectMapper.writeValueAsString(snapshot) + "\n\n")
+                                .getBytes(StandardCharsets.UTF_8));
+                    }
+                    out.flush();
+                }
+            } catch (AsyncRequestNotUsableException ex) {
+                // 客户端已关闭 SSE，不能再向已提交的响应写入错误信封。
+                return;
+            } catch (InterruptedException ex) {
+                worker.interrupt();
+            } finally {
+                registration.release();
+            }
+        }
     }
 
     /** 新增：POST /api/ai/media/tasks — 幂等提交异步媒体生成任务，立即返回 taskId。 */

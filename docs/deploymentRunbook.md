@@ -37,6 +37,36 @@ docker inspect --format '{{.Name}} {{.Config.Image}} {{.Image}} {{range .Mounts}
 
 ## 2. 上线前验证同一份代码
 
+### 2.1 首次接入门禁
+
+GitHub 托管运行器在目标为 `main` 的 PR、合并队列和 `main` 推送时执行 [CI 工作流](../.github/workflows/ci.yml)。检查覆盖门禁用例、类型检查、快速测试、前后端构建和 Linux 镜像内容。公开工作流不接收内网凭据。数据库和浏览器测试仅在受信任的内网环境中执行。
+
+**合并门禁**需要管理员单独启用。确认 PR 上的 `TakeOne / verify` 已成功且工作流已进入主分支后，在仓库根目录核对远端规则。首次安装时运行以下命令。已有同名规则时先对比配置，避免重复创建。
+
+```bash
+repo=XiaoTianbai520/TakeOne
+gh api "repos/$repo/rulesets" --jq '.[] | [.id,.name,.enforcement]'
+gh api --method POST "repos/$repo/rulesets" --input .github/mainRuleset.json
+gh api "repos/$repo/rules/branches/main" --jq '.[].type'
+```
+
+[规则模板](../.github/mainRuleset.json) 要求经 PR 合并、解决未完成讨论、保持分支最新并通过指定 GitHub Actions 检查，禁止删除和强推。默认不要求额外审批人数。安装后用草稿 PR 核对 `gh pr checks <编号> --required`，确认失败或未完成的检查会阻止合并。
+
+**发布门禁**需要在现有 Jenkins 任务中单独接入。将下面的步骤放在获取部署锁、固定检出目标提交之后，构建镜像或切换容器之前。使用一次性干净目录和可信的 `main`，准备 Git、Bun、Node.js 24、JDK 21、Maven、Playwright Chromium 和指定远程库的隔离测试凭据。禁止在该节点运行外部 PR。用 Jenkins 凭据绑定注入测试库环境变量，关闭命令跟踪。
+
+```bash
+set -eu
+: "${RELEASE_SHA:?需要审批时记录的完整提交 SHA}"
+bun run release:check "$RELEASE_SHA"
+test "$(git rev-parse HEAD)" = "$RELEASE_SHA"
+```
+
+检查脚本要求当前目录与指定 SHA 一致，校验 GitHub 最新一次对应的 `main` 推送及镜像检查，然后执行锁定安装和 `bun run verify:all`，结束后再次检查工作区和远端分支。GitHub 不可达、结果缺失、测试失败或分支前移均返回非零状态。Jenkins 必须在非零时中止，后续构建复用已验证的提交，不得再次拉取浮动分支。若旧脚本自行检出 `main`，先将检查移入其检出步骤之后。保留手动发布授权和原回滚路径。
+
+接入验收时只运行检查阶段。先用错误 SHA 验证失败后不会进入构建，再用已通过推送检查的当前 SHA 验证通过，核对日志中的提交和运行链接。仓库中的配置文件不会自动修改远端规则或 Jenkins 任务。
+
+### 2.2 每次发布
+
 1. **固定发布来源。** 在新的检出或独立工作树验证已纳入正式发布的改动，记录完整 SHA，避免本地忽略文件或环境覆盖混入生产验证。触发 Jenkins 前核对部署脚本实际使用的 Git 仓库和分支，可用 `git ls-remote <部署脚本中的仓库地址> refs/heads/main` 对照目标 SHA。现有任务在执行时读取 `main` 的头部，发布方需要暂停合并或直接推送，直至 Jenkins 日志的 `Building <SHA>` 确认检出目标提交。若无法保持分支稳定，等到可确认的发布窗口再触发。工作区临时版若尚未进 `main`，先核对这次提交是否已包含需要保留的线上修复。
 2. **跑生产构建。** 使用仓库锁定的 Bun、JDK 和依赖，在开发机运行下面的检查。验证前端时使用 `vite preview` 打开的生产产物，另外用 Linux 镜像验证依赖安装、路径大小写、文件权限和运行时资源。需要数据库的测试沿用服务器 PostgreSQL 的独立测试 Schema，浏览器布局也可用固定测试数据验证，避免改动真实项目。
 3. **验证镜像内容。** 生产单后端镜像由 [服务端 Dockerfile](../apps/server/Dockerfile) 构建，内含编译后的 Web 静态资源、Java 21 AgentScope 单后端 Jar 和 `/app/packages/skills`。修改 Dockerfile、锁文件或内置技能时，发布前在现有 Linux 构建环境上先构建镜像，至少检查最终镜像中的资源路径和可读性。预检以线上 `linux/amd64` 平台和 Jenkins 的非敏感构建参数为准。
@@ -45,10 +75,7 @@ docker inspect --format '{{.Name}} {{.Config.Image}} {{.Image}} {{range .Mounts}
 ```bash
 git status --short
 git rev-parse HEAD
-bun install --frozen-lockfile
-bun run --cwd apps/web typecheck --noEmit
-bun run --cwd apps/web build
-(cd apps/server && mvn -B -ntp package -DskipTests)
+bun run release:check "$RELEASE_SHA"
 bun run --cwd apps/web preview --host 127.0.0.1
 ```
 

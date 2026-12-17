@@ -1,258 +1,631 @@
+---
+version: alpha
+name: TakeOne-web-design-system
+description: "TakeOne 桌面浏览器 AI 短剧创作工作台设计系统：深色默认、双主题同构的 --tf-* 语义令牌体系，以画布与内容优先的四区工作台布局为核心，仅面向桌面浏览器（1280–2560px）。"
+colors:
+  bg: "#0B0C0F"
+  chrome: "#0E0F13"
+  panel: "#14151A"
+  panel-2: "#17181E"
+  panel-3: "#1B1D24"
+  inset: "#101117"
+  canvas: "#0C0D11"
+  text: "#ECEEF1"
+  text-secondary: "#9AA0A8"
+  text-muted: "#626873"
+  text-message: "#D5D9DF"
+  line: "#23242B"
+  line-soft: "#1C1D23"
+  line-strong: "#2A2D38"
+  accent: "#6E9EFF"
+  accent-soft: "rgba(110, 158, 255, 0.14)"
+  cta: "#F2F3F5"
+  on-cta: "#101114"
+  type-text: "#E8A33D"
+  type-image: "#E56BA0"
+  type-video: "#4CC38A"
+  type-audio: "#9E8CFF"
+  success: "#4CC38A"
+  success-soft: "rgba(76, 195, 138, 0.12)"
+  warning: "#E8A33D"
+  danger: "#E5636B"
+  dot: "rgba(255, 255, 255, 0.09)"
+  bubble: "#23262F"
+  bubble-border: "#2C303B"
+  pill-bg: "rgba(23, 24, 30, 0.92)"
+  seg-active: "#262933"
+  mini-node: "#2A2D38"
+  glow: "rgba(110, 158, 255, 0.12)"
+  scrim: "rgba(4, 6, 10, 0.55)"
+  brand-gradient-start: "#2B3F6E"
+  brand-gradient-end: "#16213C"
+  brand-glyph: "#CFE0FF"
+typography:
+  hero:
+    fontFamily: '"PingFang SC", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif'
+    fontSize: 44px
+    fontWeight: 600
+    lineHeight: 1.2
+    letterSpacing: -1px
+  doc-h1:
+    fontFamily: '"PingFang SC", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif'
+    fontSize: 24px
+    fontWeight: 600
+    lineHeight: 1.35
+    letterSpacing: -0.4px
+  brand-word:
+    fontFamily: '"PingFang SC", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif'
+    fontSize: 19px
+    fontWeight: 600
+    lineHeight: 1.3
+    letterSpacing: -0.3px
+  dialog-title:
+    fontFamily: '"PingFang SC", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif'
+    fontSize: 17px
+    fontWeight: 600
+    lineHeight: 1.4
+    letterSpacing: 0
+  section-title:
+    fontFamily: '"PingFang SC", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif'
+    fontSize: 16px
+    fontWeight: 600
+    lineHeight: 1.5
+    letterSpacing: 0
+  card-title:
+    fontFamily: '"PingFang SC", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif'
+    fontSize: 13px
+    fontWeight: 500
+    lineHeight: 1.5
+    letterSpacing: 0
+  body:
+    fontFamily: '"PingFang SC", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif'
+    fontSize: 13px
+    fontWeight: 400
+    lineHeight: 1.6
+    letterSpacing: 0
+  workspace-body:
+    fontFamily: '"PingFang SC", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif'
+    fontSize: 12.5px
+    fontWeight: 400
+    lineHeight: 1.8
+    letterSpacing: 0
+  doc-body:
+    fontFamily: '"PingFang SC", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif'
+    fontSize: 13px
+    fontWeight: 400
+    lineHeight: 2
+    letterSpacing: 0
+  button:
+    fontFamily: '"PingFang SC", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif'
+    fontSize: 13.5px
+    fontWeight: 500
+    lineHeight: 1.2
+    letterSpacing: 0
+  meta:
+    fontFamily: '"PingFang SC", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif'
+    fontSize: 12px
+    fontWeight: 400
+    lineHeight: 1.5
+    letterSpacing: 0
+  chip:
+    fontFamily: '"PingFang SC", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif'
+    fontSize: 10.5px
+    fontWeight: 400
+    lineHeight: 1.4
+    letterSpacing: 0
+  mono:
+    fontFamily: "ui-monospace, SFMono-Regular, Consolas, monospace"
+    fontSize: 12px
+    fontWeight: 400
+    lineHeight: 1.5
+    letterSpacing: 0
+rounded:
+  xs: 4px
+  chip: 7px
+  sm: 8px
+  md: 10px
+  card: 12px
+  panel: 14px
+  dialog: 18px
+  pill: 999px
+  full: 50%
+spacing:
+  space-1: 4px
+  space-2: 6px
+  space-3: 8px
+  space-4: 10px
+  space-5: 12px
+  space-6: 14px
+  space-7: 16px
+  space-8: 20px
+  space-9: 24px
+  space-10: 32px
+  space-11: 44px
+  space-12: 64px
+components:
+  button-primary:
+    backgroundColor: "{colors.cta}"
+    textColor: "{colors.on-cta}"
+    typography: "{typography.button}"
+    rounded: "{rounded.md}"
+    padding: "0 {spacing.space-7}"
+    minHeight: 36px
+  button-secondary:
+    backgroundColor: "{colors.panel}"
+    textColor: "{colors.text-secondary}"
+    borderColor: "{colors.line}"
+    typography: "{typography.meta}"
+    rounded: "{rounded.sm}"
+    padding: "0 {spacing.space-5}"
+    minHeight: 32px
+  button-icon:
+    backgroundColor: transparent
+    hoverBackgroundColor: "{colors.panel-2}"
+    textColor: "{colors.text-secondary}"
+    rounded: "{rounded.sm}"
+    size: 32px
+  button-danger:
+    backgroundColor: transparent
+    textColor: "{colors.danger}"
+    confirmBackgroundColor: "{colors.danger}"
+    confirmTextColor: "#FFFFFF"
+    rounded: "{rounded.sm}"
+    size: 32px
+  input-field:
+    backgroundColor: "{colors.inset}"
+    textColor: "{colors.text}"
+    placeholderColor: "{colors.text-muted}"
+    borderColor: "{colors.line}"
+    focusBorderColor: "{colors.accent}"
+    focusRingColor: "{colors.accent-soft}"
+    typography: "{typography.body}"
+    rounded: "{rounded.sm}"
+    padding: "{spacing.space-3} {spacing.space-5}"
+    minHeight: 40px
+  prompt-card:
+    backgroundColor: "{colors.panel}"
+    borderColor: "{colors.line-strong}"
+    focusBorderColor: "{colors.accent}"
+    ringColor: "{colors.accent-soft}"
+    rounded: "{rounded.dialog}"
+    padding: 18px
+  project-card:
+    backgroundColor: "{colors.panel}"
+    borderColor: "{colors.line}"
+    hoverBorderColor: "{colors.line-strong}"
+    rounded: "{rounded.panel}"
+    coverHeight: 88px
+    infoPadding: "{spacing.space-5} 13px"
+  template-card:
+    backgroundColor: "{colors.panel}"
+    borderColor: "{colors.line}"
+    hoverBorderColor: "{colors.line-strong}"
+    rounded: "{rounded.panel}"
+    coverHeight: 76px
+    infoPadding: "{spacing.space-5} {spacing.space-6} {spacing.space-6}"
+  node-card:
+    backgroundColor: "{colors.panel}"
+    borderColor: "{colors.line}"
+    selectedBorderColor: "{colors.accent}"
+    selectedRingColor: "{colors.accent-soft}"
+    rounded: "{rounded.card}"
+    width: 240px
+    padding: "{spacing.space-3}"
+  workspace-rail:
+    backgroundColor: "{colors.chrome}"
+    borderColor: "{colors.line-soft}"
+    width: 64px
+    itemSize: 40px
+    itemRounded: "{rounded.md}"
+    itemGap: "{spacing.space-2}"
+  workspace-topbar:
+    backgroundColor: "{colors.chrome}"
+    borderColor: "{colors.line-soft}"
+    height: 56px
+    paddingX: 18px
+  segmented-control:
+    backgroundColor: "{colors.panel-2}"
+    activeBackgroundColor: "{colors.seg-active}"
+    textColor: "{colors.text-muted}"
+    activeTextColor: "{colors.text}"
+    borderColor: "{colors.line}"
+    rounded: "{rounded.pill}"
+    padding: 3px
+  floating-toolbar:
+    backgroundColor: "{colors.pill-bg}"
+    borderColor: "{colors.line}"
+    rounded: "{rounded.card}"
+    padding: 5px
+    bottomOffset: 22px
+  agent-panel:
+    backgroundColor: "{colors.panel}"
+    borderColor: "{colors.line-soft}"
+    floatingBorderColor: "{colors.line}"
+    floatingRounded: "{rounded.panel}"
+    defaultWidth: 340px
+    minWidth: 320px
+  agent-composer:
+    backgroundColor: "{colors.inset}"
+    borderColor: "{colors.line}"
+    focusBorderColor: "{colors.accent}"
+    rounded: "{rounded.panel}"
+    padding: "{spacing.space-5}"
+    sendButtonSize: 32px
+  user-bubble:
+    backgroundColor: "{colors.bubble}"
+    borderColor: "{colors.bubble-border}"
+    textColor: "{colors.text-message}"
+    typography: "{typography.body}"
+    rounded: "12px 12px 4px 12px"
+    padding: "{spacing.space-4} {spacing.space-5}"
+  agent-tool-card:
+    backgroundColor: "{colors.inset}"
+    borderColor: "{colors.line-soft}"
+    rounded: "{rounded.md}"
+    rowPadding: "{spacing.space-4} {spacing.space-5}"
+  settings-dialog:
+    backgroundColor: "{colors.panel}"
+    sidebarBackgroundColor: "{colors.panel-2}"
+    borderColor: "{colors.line-strong}"
+    dividerColor: "{colors.line-soft}"
+    rounded: "{rounded.dialog}"
+    width: 1080px
+    sidebarWidth: 208px
+    headerPadding: "18px {spacing.space-9}"
+---
+
 # TakeOne 设计规范
 
-> 版本：1.0 · 适用范围：TakeOne Web 全部新页面、弹窗与组件  
-> 使用规则：每次设计或制作新页面前，必须先阅读本文；新增样式优先复用本文 token，不得另起一套配色、圆角或阴影。本文与第 9 节索引的现行设计稿共同作为前端视觉验收基准。
+> 版本：2.0（Awesome Design MD 规范重构版） · 适用范围：TakeOne Web 全部页面、弹窗与组件  
+> 使用规则：每次设计或实现新页面、新组件前，必须先阅读本文；新增样式必须优先复用 YAML 与 `--tf-*` 语义令牌，禁止另起配色、圆角或阴影体系。本文与文末「Design Artifacts Index」索引的现行设计稿共同作为前端视觉验收基准。
 
-## 1. 设计原则
+## Overview
 
-- **画布与内容优先**：界面 chrome 保持安静，视觉焦点留给创意输入、节点内容和生成结果。
-- **四区工作台**：左侧窄导航栏、资源/文件面板、中央画布或文档、右侧 Agent/检查器；面板可收起，不挤压核心内容。
-- **单一视觉焦点**：每个操作区最多一个主按钮。深色主题主按钮使用白底黑字，浅色主题使用深底白字。
-- **类型色只表达语义**：文本、图像、视频、音频颜色用于端口、连线、类型图标和状态，不作为大面积装饰。
-- **只做桌面 Web**：以 1280–1920px 桌面浏览器分辨率为主设计区间；窄于该区间的桌面窗口只允许收起侧栏、换行等通用降级。严禁制作任何手机端/移动端设计稿与效果图（如 390×844 手机样机画框），严禁编写手机端专属响应式布局与触控断点（详见 `AGENTS.md`「架构与工程基准声明」第 3 条）。
+TakeOne 是面向短剧与视频创作团队的 **桌面浏览器 Web 工作台**（`apps/web`），围绕「一句话创意 → 剧本 → 分镜 → 镜头 → 配音 → 成片」的多模态创作链路，提供登录与账号隔离（`/login`）、首次文本模型引导（`/hello`）、创意发起与项目台（`/home`）以及节点画布/文档/Agent 协同工作台（`/workspace`）。
 
-## 2. 配色
+### 核心视觉原则
 
-所有颜色必须通过 CSS 变量使用。深色为默认主题；浅色只替换 token，不改变组件结构。
+1. **画布与内容优先**：导航、顶栏与边框保持低饱和、安静克制，将视觉焦点让给创意输入、节点内容、媒体预览和生成结果；媒体预览图保留原始色彩，不得施加主题滤镜。
+2. **高对比单焦点 CTA**：每个操作区最多一个主操作按钮；深色主题主按钮采用白底黑字（`{colors.cta}` / `{colors.on-cta}`），浅色主题采用深底白字，主色 `{colors.accent}` 专用于选中态、焦点环、链接与运行中反馈，不作默认主按钮底色。
+3. **语义化四色媒体编码 + 桌面优先四区工作台**：文本（琥珀）、图像（玫红）、视频（翠绿）、音频（紫罗兰）仅用于端口、连线、类型图标与状态点；工作台由左侧窄导航栏、资源/文件侧栏、中央画布/文档舞台、右侧可停靠/悬浮 Agent 组成，仅面向桌面浏览器（主设计区间 `1280–1920px`，大屏扩展至 `2560px`），严禁任何移动端/手机端设计稿与手机断点改造。
 
-### 2.1 品牌与操作色
+### 范围与证据声明
 
-| Token / 用途 | 深色 | 浅色 | 使用规则 |
+- **覆盖路由（源码确认）**：`/login`（`apps/web/src/pages/login/index.vue`）、`/hello`（`apps/web/src/pages/hello/index.vue`）、`/home`（`apps/web/src/pages/home/index.vue`）、`/workspace`（`apps/web/src/pages/workspace/index.vue` 及其画布/文档面板）、全局设置弹窗（`apps/web/src/components/settings/index.vue`）与右侧 Agent 面板（`apps/web/src/pages/workspace/components/floatingAgent.vue`、`apps/web/src/components/agent/`）。
+- **主题与缩放范围**：默认深色主题（`html.dark`，`defaultUiSettings.theme = "dark"`），支持浅色（`html:root`）与跟随系统（`system`）；支持用户自定义主色（`primaryColor`）、字号缩放（`fontScale: 85–125%`）与基础圆角（`radius: 0–16px`）。`/login` 页通过自定义 px 变量锁定字号，避免被应用内 `fontScale` 偏移。
+- **证据等级说明**：
+  - `Measured`（源码声明）：取自 `apps/web/src/assets/main.scss`、`apps/web/src/app.vue`、`apps/web/src/stores/settings.ts`、`apps/web/src/components/pointerGlow.vue` 及各页面/组件 `.vue` 样式块。YAML 中全部 `colors`、`spacing`、多数 `rounded` 与组件默认尺寸均为 `Measured`。
+  - `Recommended`（规范补全/目标基准）：用于统一新页面与重构组件的字号规范、节点卡片推荐宽度、统一焦点环策略、低于 `900px` 桌面窗口的友好提示，以及尚未在所有旧组件中统一落地的细节（具体差异列于 `Known Gaps`）。
+  - `Estimated`：无纯截图盲猜值；所有基础色值、阴影与间距均有源码依据，仅在源码与旧设计稿存在小幅差异处标明建议实现值。
+
+## Colors
+
+所有颜色必须通过 `--tf-*` CSS 变量使用，并在 `apps/web/src/assets/main.scss` 与 `apps/web/src/app.vue` 中统一桥接至 Element Plus（`--el-*`）、TDesign（`--td-*`）、Vue Flow（`--vf-*`）与 Dockview（`--dv-*`）。YAML 前置区存放默认 **深色主题（`html.dark`）** 色值；切换浅色主题（`html:root` 无 `.dark` 类，`theme-mode="light"`）时仅替换令牌值，不改变组件结构。
+
+### 主题条件与全量令牌映射（`Measured` · `apps/web/src/assets/main.scss`）
+
+| YAML Token | CSS 变量 | 深色（默认 `html.dark`） | 浅色（`html:root`） | 允许用途与搭配约束 |
+| --- | --- | --- | --- | --- |
+| `{colors.bg}` | `--tf-bg` | `#0B0C0F` | `#F3F4F7` | 全局页面最底层底色；与 `{colors.text}` 搭配 |
+| `{colors.chrome}` | `--tf-chrome` | `#0E0F13` | `#FAFBFC` | 工作台左侧 Rail、顶栏导航底色 |
+| `{colors.panel}` | `--tf-panel` | `#14151A` | `#FFFFFF` | 主面板、卡片、设置弹窗、Agent 停靠区底色 |
+| `{colors.panel-2}` | `--tf-panel-2` | `#17181E` | `#F7F8FA` | 次级面板、设置侧栏、分段控件槽、按钮 hover 底色 |
+| `{colors.panel-3}` | `--tf-panel-3` | `#1B1D24` | `#EEF0F4` | 悬浮工具条、次级列表 hover 底色 |
+| `{colors.inset}` | `--tf-inset` | `#101117` | `#F2F3F6` | 输入框、搜索框、Agent composer、内嵌代码块底色 |
+| `{colors.canvas}` | `--tf-canvas-bg` | `#0C0D11` | `#EEF0F4` | 画布底色、登录页左栏底色 |
+| `{colors.text}` | `--tf-text` | `#ECEEF1` | `#1D222B` | 主标题、主正文、激活项文字 |
+| `{colors.text-secondary}` | `--tf-text-2` | `#9AA0A8` | `#59616F` | 次级说明、副标题、未激活按钮与图标 |
+| `{colors.text-muted}` | `--tf-text-3` | `#626873` | `#8B93A1` | 占位符、元信息、时间戳；禁用于长正文与关键操作 |
+| `{colors.text-message}` | `--tf-message-text` | `#D5D9DF` | `#333A47` | Agent 对话长正文、文档段落与常规控件文字 |
+| `{colors.line}` | `--tf-line` | `#23242B` | `#E2E4EA` | 普通卡片、输入框、按钮、悬浮条外边框 |
+| `{colors.line-soft}` | `--tf-line-soft` | `#1C1D23` | `#ECEEF2` | 面板单边分隔线、内部分割线 |
+| `{colors.line-strong}` | `--tf-line-strong` | `#2A2D38` | `#D7DBE3` | 首页 Prompt 卡、设置弹窗、hover 态强调边框 |
+| `{colors.accent}` | `--tf-accent` | `#6E9EFF` | `#3D7BE0` | 选中态、链接、焦点环、运行中状态、关键数据；**不作默认主按钮底色** |
+| `{colors.accent-soft}` | `--tf-accent-soft` | `rgba(110, 158, 255, 0.14)` | `rgba(61, 123, 224, 0.10)` | 导航选中底、焦点外环、标签浅底、运行中徽章底 |
+| `{colors.cta}` | `--tf-cta` | `#F2F3F5` | `#1D222B` | 主操作按钮底色（开始创作、添加节点、登录、发送） |
+| `{colors.on-cta}` | `--tf-cta-text` | `#101114` | `#FFFFFF` | 主操作按钮文字/图标，必须与 `{colors.cta}` 成对使用 |
+| `{colors.type-text}` | `--tf-type-text` | `#E8A33D` | `#C07F1D` | 文本节点端口、连线、类型标识、`owner` 角色描边 |
+| `{colors.type-image}` | `--tf-type-image` | `#E56BA0` | `#D4528A` | 图像节点端口、连线、类型标识 |
+| `{colors.type-video}` | `--tf-type-video` | `#4CC38A` | `#2F9E6E` | 视频节点端口、连线、类型标识 |
+| `{colors.type-audio}` | `--tf-type-audio` | `#9E8CFF` | `#7E6AE0` | 音频节点端口、连线、类型标识 |
+| `{colors.success}` | `--tf-success` | `#4CC38A` | `#2F9E6E` | 成功状态图标、已完成提示 |
+| `{colors.success-soft}` | *(按需混合)* | `rgba(76, 195, 138, 0.12)` | `rgba(47, 158, 110, 0.10)` | 成功标签浅底（`Recommended` 配合 `{colors.success}` 文字） |
+| `{colors.warning}` | `--tf-warning` | `#E8A33D` | `#C07F1D` | 警告提示、冲突提示 |
+| `{colors.danger}` | `--tf-danger` | `#E5636B` | `#D45252` | 错误文案、非法连线端口、删除/危险操作 |
+| `{colors.dot}` | `--tf-dot-color` | `rgba(255, 255, 255, 0.09)` | `rgba(20, 30, 50, 0.13)` | 网格圆点底纹（`1px` 圆点） |
+| `{colors.bubble}` | `--tf-bubble` | `#23262F` | `#EEF1F6` | Agent 面板内用户消息气泡底色 |
+| `{colors.bubble-border}` | `--tf-bubble-border` | `#2C303B` | `#E2E6EE` | 用户消息气泡描边 |
+| `{colors.pill-bg}` | `--tf-pill-bg` | `rgba(23, 24, 30, 0.92)` | `rgba(255, 255, 255, 0.94)` | 底部悬浮工具条、侧栏重新展开按钮的半透明玻璃底 |
+| `{colors.seg-active}` | `--tf-seg-active` | `#262933` | `#FFFFFF` | 分段控件与筛选胶囊激活滑块底色 |
+| `{colors.mini-node}` | `--tf-mini-node` | `#2A2D38` | `#D9DEE7` | 画布小地图内缩略节点底色 |
+| `{colors.glow}` | `--tf-glow` | `rgba(110, 158, 255, 0.12)` | `rgba(61, 123, 224, 0.10)` | 局部强调微光 |
+| `{colors.scrim}` | `--tf-scrim` | `rgba(4, 6, 10, 0.55)` | `rgba(238, 240, 245, 0.60)` | 弹窗背景遮罩 |
+
+### 品牌资产、动态主色与例外色（`Measured`）
+
+- **品牌标与底板**：主标 `packages/assets/logo.svg`、36px 以内方形徽标 `packages/assets/logoBadge.svg`、页签图标 `apps/web/public/favicon.svg` 与 `favicon.ico`。品牌底板统一使用 `linear-gradient(135deg, {colors.brand-gradient-start}, {colors.brand-gradient-end})`（`#2B3F6E` → `#16213C`），图形色 `{colors.brand-glyph}`（`#CFE0FF`）；严禁另画、改色或使用 `filter: invert(1)` 反色。
+- **用户自定义主色联动**（`apps/web/src/app.vue`）：当用户未改默认主色（`#6e9eff`）且处于浅色模式时，运行时自动映射为 `#3d7be0`；其余自定义主色同步写入 `--tf-accent`、`--tf-accent-soft`（深色 `14%` / 浅色 `10%`）以及 `--el-color-primary` 及其 `light-1..9`、`dark-2` 阶梯。
+- **首页封面渐变例外**（`apps/web/src/pages/home/index.vue`）：模板卡与项目卡占位封面采用 4 组低明度深色渐变（`#101d36→#23445e`、`#3a2450→#c97a4a`、`#0f2b33→#1c4a4a`、`#141c3f→#4a2c66`）叠加 `rgba(255,255,255,.75)` 图标与 `16%` 透视网格；悬浮操作条底色固定 `rgba(10, 12, 18, 0.72)` 配 `#FFFFFF` / `#FF9A9F` 图标，确保在任意封面图上具备清晰可读性。
+- **对比度兜底规则**（`Recommended`）：正文与底色对比不足时，只能上调一级现有文字令牌（`{colors.text-muted}` → `{colors.text-secondary}` → `{colors.text}`），禁止临时新增未登记的灰色值。
+
+## Typography
+
+### 字体栈与全局排印（`Measured` · `apps/web/src/assets/main.scss`）
+
+- **主界面无衬线字体栈**：`"PingFang SC", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`（启用 `-webkit-font-smoothing: antialiased`）。
+- **等宽字体栈**：`ui-monospace, SFMono-Regular, Consolas, monospace`，用于工具日志、JSON/代码片段、接口路径与快捷键标识。
+- **等宽数字**：价格、时长、版本号、Token 计数、页脚构建信息与时间统一加 `font-variant-numeric: tabular-nums`。
+- **根字号与缩放机制**：`html` 基准 `16px`，受 `uiSettings.fontScale`（`85%–125%`）驱动；业务控件与正文默认采用 `13px / 400`；`/login` 显式用 px 自定义变量锁定字号，避免被应用内字号缩放破坏黄金分割版式。
+
+### 字号层级规范（`Measured` + `Recommended`）
+
+| YAML Token | 适用场景 | 字号 | 字重 | 行高 | 字距 | 换行与截断策略 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `{typography.hero}` | 首页与登录页主标题 | `44px`（流体 `clamp(34px, 3.2vw, 44px)`；登录页 `clamp(28px, min(4.6vh, 2.6vw), 48px)`） | `600` | `1.2` | `-1px`（`-0.025em`） | 允许手工断行，不截断 |
+| `{typography.doc-h1}` | 文档一级标题、引导页标题、登录表单标题 | `24px`（登录表单 `clamp(20px, 2.6vh, 24px)`） | `600` | `1.35` | `-0.4px` | 自然换行 |
+| `{typography.brand-word}` | 顶栏与登录页品牌字标 `TakeOne` | `19px` | `600` | `1.3` | `-0.3px` | `white-space: nowrap` |
+| `{typography.dialog-title}` | 设置弹窗与通用对话框标题 | `17px` | `600` | `1.4` | `0` | 单行不换行 |
+| `{typography.section-title}` | 区块标题（项目列表、设置右侧面板标题） | `16px` | `500–600` | `1.5` | `0` | 单行或自然换行 |
+| `{typography.card-title}` | 项目卡/模板卡/面板标题、节点标题 | `13px`（节点标题栏 `14px`） | `500` | `1.5` | `0` | 单行 `text-overflow: ellipsis` |
+| `{typography.body}` | 默认正文、表单输入、常规控件 | `13px` | `400` | `1.6` | `0` | 表单单行省略，段落正常换行 |
+| `{typography.workspace-body}` | 工作台次级列表、引导说明、Agent 辅助文本 | `12.5px` | `400` | `1.8`（`1.75–1.85`） | `0` | 列表项单行省略，消息 `overflow-wrap: anywhere` |
+| `{typography.doc-body}` | 长文档阅读与编辑正文 | `13px` | `400` | `2` | `0` | 自然换行，长链接 `overflow-wrap: anywhere` |
+| `{typography.button}` | 主按钮与重点操作按钮 | `13.5px`（小按钮 `12–13px`） | `500` | `1.2` | `0` | `white-space: nowrap` |
+| `{typography.meta}` | 标签、元信息、工具栏说明、侧栏小标题 | `12px`（`11–12px`） | `400` | `1.5` | `0` | 辅助信息单行省略 |
+| `{typography.chip}` | 角色徽章、节点芯片、眉标、页脚标注 | `10.5px` | `400` | `1.4` | `0`（眉标 `0.18em`） | `white-space: nowrap` |
+| `{typography.mono}` | 工具调用输出、代码块、参数日志 | `12px` | `400` | `1.5` | `0` | `white-space: pre` + 容器横向滚动 |
+
+- **字重封顶规则（`Recommended`）**：任何标题不得超过 `600`；正文不使用粗体，局部强调最多使用 `500`。
+
+## Layout
+
+### 间距阶梯（`Measured` · `apps/web/src/assets/main.scss`）
+
+仅使用以下 12 级 `--tf-space-*` 令牌，扩展大间距按 `4px` 倍数递增：
+
+| YAML Token | CSS 变量 | 数值 | 典型用途 |
 | --- | --- | --- | --- |
-| `--tf-accent` 主色 | `#6E9EFF` | `#3D7BE0` | 选中态、链接、焦点、运行中、关键数据；不作默认主按钮底色 |
-| `--tf-accent-soft` 主色浅底 | `rgba(110,158,255,.14)` | `rgba(61,123,224,.10)` | 导航选中、焦点外环、标签底色 |
-| `--tf-cta` 主操作底色 | `#F2F3F5` | `#1D222B` | 开始创作、添加节点、发送等主操作 |
-| `--tf-cta-text` 主操作文字 | `#101114` | `#FFFFFF` | 必须与主操作底色配套 |
+| `{spacing.space-1}` | `--tf-space-1` | `4px` | 图标与文字微距、小控件内部 |
+| `{spacing.space-2}` | `--tf-space-2` | `6px` | chips、Rail 导航项、标签组间距 |
+| `{spacing.space-3}` | `--tf-space-3` | `8px` | 表单行项、按钮内部、紧凑网格、节点内容内边距 |
+| `{spacing.space-4}` | `--tf-space-4` | `10px` | 小卡片内边距、工具栏按钮组、素材卡间距 |
+| `{spacing.space-5}` | `--tf-space-5` | `12px` | 节点头部、输入框、Agent 消息与输入区内边距 |
+| `{spacing.space-6}` | `--tf-space-6` | `14px` | 面板内边距、首页项目卡与模板卡网格间距 |
+| `{spacing.space-7}` | `--tf-space-7` | `16px` | 模块间距、标准面板水平内边距 |
+| `{spacing.space-8}` | `--tf-space-8` | `20px` | 弹窗标题与面板大间距 |
+| `{spacing.space-9}` | `--tf-space-9` | `24px` | 设置内容区、引导页头部下间距、文档标题间距 |
+| `{spacing.space-10}` | `--tf-space-10` | `32px` | 页面内容水平边距、大区块分隔 |
+| `{spacing.space-11}` | `--tf-space-11` | `44px` | 首页大区块纵向间距 |
+| `{spacing.space-12}` | `--tf-space-12` | `64px` | 首页顶栏高度、左侧 Rail 宽度 |
 
-品牌标志可使用深蓝渐变：`linear-gradient(135deg, #2B3F6E, #16213C)`，标志图形使用 `#CFE0FF`。
+### 页面骨架与区域顺序（`Measured` · 按路由列出）
 
-**品牌名一律写 `TakeOne`**；Logo 只能用 `packages/assets/logo.svg`（主标）、`packages/assets/logoBadge.svg`（36px 以内方形徽标，带深蓝底板）与 `apps/web/public/favicon.svg`，不得另画、改色或用 `filter: invert(1)` 反色。设计稿里所有出现品牌的位置——顶栏字标、登录页标题、页脚版权、评审页标题——都必须替换为 `TakeOne`，`Toonflow` / `TOONFLOW` 视为品牌回退。
+#### 1. 工作台页面 `/workspace`（四区协同主架构）
 
-### 2.2 背景与表面色
+整页为 `100dvh`、`overflow: hidden` 的水平 Flex 容器（`.workspacePage`），不产生整页滚动，各分区独立管理滚动：
 
-| Token / 用途 | 深色 | 浅色 |
+1. **左侧窄导航栏（`.workspaceRail`，`{components.workspace-rail}`）**：固定宽 `64px`（`flex: 0 0 64px`）、`z-index: 60`、右侧 `1px solid {colors.line-soft}`；内含顶部 `34×34px` 品牌 Logo 块（下距 `22px`）→ `40×40px` 图标导航项（画布、素材库、文档、技能与模型，项间距 `6px`）→ `24×1px` 分隔线 → 快速打开 → 底部 `margin-top: auto` 的账号与设置菜单。
+2. **主工作列（`.workspaceMain`，`flex: 1; min-width: 0`）**：纵向 Flex，自上而下分为：
+   - **工作台顶栏（`.workspaceTopbar`，`{components.workspace-topbar}`）**：高 `56px`、水平内边距 `18px`、`z-index: 55`、底部 `1px solid {colors.line-soft}`；左为项目/当前画布面包屑（项目名最大宽 `180px` 省略），绝对居中为「画布 / 文档」胶囊分段控件（`{components.segmented-control}`）。
+   - **工作区主体（`.workspaceBody`，`flex: 1; min-height: 0`）**：水平 Flex，包含：
+     - **左侧资源面板（`.workspaceSidebar`，仅画布态可展开）**：宽 `250px`、`z-index: 20`、右侧 `1px solid {colors.line-soft}`；由 `47px` 高下划线 Tabs（素材 / 画布）→ 全宽 `38px`「添加节点」主按钮 → 独立滚动内容区（素材网格间距 `10px` 或画布列表）→ 底部 `40px`「收起面板」按钮组成；收起后左下角（`left: 78px; bottom: 22px; z-index: 30`）显示 `36×36px` 展开按钮。
+     - **中央舞台（`.workspaceStage`，`flex: 1; position: relative`）**：铺满剩余区域，宽度按 `calc(100% - var(--agentWidth, 0px))` 为右侧停靠 Agent 让出空间；挂载 Vue Flow 节点画布（或 Dockview 多页签文档工作区，标签栏高 `35px`）以及距底部 `22px` 水平居中的悬浮工具条（`{components.floating-toolbar}`）与右侧紧邻的 `40×40px` 圆形 Agent 唤起按钮（`left: calc(100% + 10px)`）；画布小地图位于左下角 `16px / 22px`。
+3. **右侧 Agent 面板（`#agentPanel`，`{components.agent-panel}`）**：通过 `Teleport` 挂载于 `body`（`z-index: 1001`），支持 **停靠（docked，默认）** 与 **悬浮（floating）** 双态。停靠态紧贴右侧、`top: 56px`、宽 `340px`（可拖拽左边缘在 `320px` 至 `45vw` 间缩放）；悬浮态四角圆角 `14px`、默认高 `80vh`、距视口安全边距 `15px`、可拖拽标题栏移动并支持左/右/下三边缩放。
+
+#### 2. 首页与项目台 `/home`
+
+整页 `min-height: 100dvh` 纵向自然滚动，底层铺设 `26px` 点阵 + 全宽指针跟随蓝光层（`pointerGlow`：`gridSize=26, radius=780, dotRadius=480, restX=50, restY=0`）：
+
+1. **首页顶栏（`.pageHeader`）**：高 `64px`，水平内边距 `40px`，左右两端对齐；左为 `34×34px` 品牌徽标 + `19px` `TakeOne` 字标，右为 `GitHub`、`设置` 胶囊次按钮（高 `34px`）与 `accountMenu`（`30×30px` 头像）。
+2. **创意发起区（`.creationPanel`）**：水平居中，最大宽度 `clamp(860px, 37.5vw + 140px, 1100px)`（`1920px` 以下约 `860px`，随视口增至 `2560px` 平滑扩展到 `1100px`），容器外内边距 `34px 32px`：
+   - 居中 Hero 区块：胶囊徽标 `AI 短剧工作台` → `h1` 主标题 → `15px` 副标题；
+   - 首页 Prompt 卡（`{components.prompt-card}`）：上距 `30px`，内含拖拽附件遮罩、附件列表、最小高 `76px` 的无边框多行输入框与底部操作栏（附件按钮 + `172px` 模型选择器 + 「开始创作」主按钮）；
+   - 快捷创作模板网格（`.templateGrid`）：上距 `26px`，固定 `3` 列等宽（`repeat(3, minmax(0, 1fr))`），间距 `14px`。
+3. **项目列表区（`.projectList`）**：上距 `40px`，最大宽度 `clamp(1080px, 50vw + 120px, 1400px)`（`1920px` 以下 `1080px`，`2560px` 扩展至 `1400px`）：
+   - 区块头（`.sectionHeader`）：底边 `1px solid {colors.line-soft}`、下内边距 `14px`；依次为 `项目列表 + 数量`、归属筛选胶囊（全部 / 我拥有的 / 共享给我的）、右对齐工具组（新建项目、排序、网格/列表视图切换）；
+   - 项目网格（`.projectItems`）：网格视图 `repeat(auto-fill, minmax(248px, 1fr))`、间距 `14px`；列表视图单列 `1fr`，封面固定 `142×86px` 左置。
+4. **页脚声明（`.homeFoot`）**：上距 `30px`，居中 `12px` 辅助文字。
+
+#### 3. 登录与注册页 `/login`
+
+全屏 `100dvh` 黄金分割双栏布局（`.loginPage`），全局内边距 `--padX: clamp(28px, 3.2vw, 56px)`、`--padY: clamp(24px, 4.6vh, 48px)`：
+
+1. **左栏品牌叙事区（`.brandPane`，`flex: 0 0 61.8%`）**：`{colors.canvas}` 底色 + `24px / -1px` 偏移静态圆点阵 + `pointerGlow`（`gridSize=24, gridOffset=-1, radius=640, dotRadius=400, restX=22, restY=12`）。纵向依次为顶栏 `TakeOne` 徽标与字标 → 垂直居中的叙事列（宽 `clamp(420px, 61.8%, 760px)`，含眉标、主标题、引导文案与 4 节点创作链路卡片：文本/剧本 → 图像/分镜 → 视频/镜头 → 音频/配音）→ 底部版本与私有化说明。
+2. **右栏认证表单区（`.formPane`，`flex: 0 0 38.2%`）**：左边界 `1px solid {colors.line-soft}`，深色用 `{colors.bg}`、浅色用 `{colors.panel}`；居中表单列宽 `clamp(316px, 26vw, 352px)`，支持登录/注册同栏平滑切换（`paneFade`），底部固定账号隔离安全提示。
+
+#### 4. 首次文本模型引导页 `/hello`
+
+单栏居中容器（`.setupPanel`，`max-width: 900px`，页边距 `48px 24px`）：顶部 `36×36px` 品牌块 + 标题/当前账号 + 退出登录按钮 → 提示条 → 复用的文本模型供应商配置面板 → 底部完成/进入操作区。
+
+### 媒体几何、滚动与网格圆点指针光效（`Measured`）
+
+- **媒体比例与裁切**：项目与模板封面统一 `overflow: hidden` 固定高度裁切；画布内图片/视频预览按原始宽高比自适应展示，不拉伸变形、不叠加主题滤镜。
+- **自定义滚动条**：全站细滚动条 `6px × 6px`，滑块 `{colors.line-strong}`（hover `{colors.text-muted}`）、圆角 `4px`、轨道透明。
+- **网格圆点区域指针蓝光跟随（`apps/web/src/components/pointerGlow.vue`）**：
+  - 凡带网格圆点背景的区域（登录左栏、首页背景及同类新页面），必须复用 `pointerGlow.vue`，禁止页面重复实现或叠加静态蓝黑双层渐变。
+  - **双层结构与对齐**：由大半径径向光晕（`.glowHalo`）与局部点亮圆点层（`.glowDots`）组成；`gridSize` / `gridOffset` 必须与静态点阵像素级对齐（登录页 `24px / -1px`、首页 `26px / 0px`）。
+  - **色值混合**：严格由 `--tf-accent` 派生——深色主光晕 `18% → 9% → 2.5% → 0%`（`0% / 34% / 64% / 100%`），点亮圆点 `color-mix(in srgb, var(--tf-accent) 48%, rgba(255,255,255,.22))`；浅色主光晕 `14% → 7% → 2% → 0%`，点亮圆点 `color-mix(in srgb, var(--tf-accent) 44%, rgba(20,30,50,.14))`。
+  - **尺度与追踪**：分栏区主光晕半径 `640px` / 圆点照亮半径 `400px`；全宽页 `780px` / `480px`。`pointermove` 挂于 `window` 捕获阶段，跨容器边缘自然外溢并由父容器 `overflow: hidden / clip` 物理裁切；初始停靠于 `(restX%, restY%)`（光晕 `opacity: 0.78`，圆点层隐藏），移动后按帧率无关阻尼（60Hz 等效 `lerp = 0.12`）跟随，收敛误差 `< 0.4px` 自动停帧；忽略触控事件；`prefers-reduced-motion: reduce` 下退化为初始停靠位的静态光晕并隐藏圆点层。
+
+## Elevation & Depth
+
+TakeOne 采用「**明度分层 + 1px 细边框优先、阴影仅用于浮层**」的克制深度体系。普通容器与卡片禁止使用厚重阴影，悬浮层必须保留细边框而不能仅靠阴影区分边界。
+
+| 层级 | 表面 / 遮罩 Token | 边框规则 | 深色阴影（`Measured`） | 浅色阴影（`Measured`） | 典型 z-index 与适用组件 |
+| --- | --- | --- | --- | --- | --- |
+| L0 页面底座 | `{colors.bg}` / `{colors.canvas}` | 无 | 无 | 无 | `0`；页面根背景、画布底板、指针光效层 |
+| L1 壳体与侧栏 | `{colors.chrome}` / `{colors.panel}` / `{colors.panel-2}` | 单边 `1px solid {colors.line-soft}` | 无 | 无 | `20–60`；左 Rail（`60`）、顶栏（`55`）、资源侧栏（`20`）、停靠态 Agent |
+| L2 常规卡片与输入 | `{colors.panel}` / `{colors.inset}` | `1px solid {colors.line}` | 无 | 无 | 普通内容流；项目卡、模板卡、输入框、工具折叠卡 |
+| L3 画布节点与轻浮层 | `{colors.panel}` | `1px solid {colors.line}`（选中叠加 `{colors.accent}` + `0 0 0 3px {colors.accent-soft}`） | `--tf-shadow-node`: `0 8px 28px rgba(0, 0, 0, 0.35)` | `0 6px 20px rgba(30, 40, 60, 0.08)` | 画布节点卡、轻提示 |
+| L4 悬浮工具条与浮窗 | `{colors.pill-bg}` / `{colors.panel}`（加 `backdrop-filter: blur(12px)`） | `1px solid {colors.line}` 或 `{colors.line-strong}` | `--tf-shadow-float`: `0 12px 32px rgba(0, 0, 0, 0.50)` | `0 12px 32px rgba(30, 40, 60, 0.14)` | `5–1001`；首页 Prompt 卡（额外 `+ 0 0 0 4px {colors.accent-soft}`）、底部悬浮工具条、展开按钮、下拉菜单、悬浮态 Agent（`1001`） |
+| L5 模态弹窗 | `{colors.panel}` + `{colors.scrim}` 遮罩 | `1px solid {colors.line-strong}` | `--tf-shadow-modal`: `0 40px 120px rgba(0, 0, 0, 0.45)` | `0 40px 120px rgba(30, 40, 60, 0.18)` | Element Plus Dialog 动态层级（`useZIndex`）；设置弹窗、使用手册、成员管理与确认对话框 |
+
+## Shapes
+
+### 圆角映射（`Measured` · `main.scss` 与页面组件）
+
+`--ui-radius`（默认 `8px`，可在设置内调整 `0–16px`）驱动基础组件圆角，衍生 `--ui-radius-small: calc(var(--ui-radius) * 0.5)` 与 `--ui-radius-large: calc(var(--ui-radius) * 1.5)`；关键品牌容器与卡片采用固定语义阶梯：
+
+| YAML Token | 数值 | 映射组件 |
 | --- | --- | --- |
-| `--tf-bg` 页面底色 | `#0B0C0F` | `#F3F4F7` |
-| `--tf-chrome` 顶栏/导航底色 | `#0E0F13` | `#FAFBFC` |
-| `--tf-panel` 主面板/卡片 | `#14151A` | `#FFFFFF` |
-| `--tf-panel-2` 次级面板/输入区 | `#17181E` | `#F7F8FA` |
-| `--tf-panel-3` 悬浮工具条 | `#1B1D24` | `#EEF0F4` |
-| `--tf-inset` 内嵌区域 | `#101117` | `#F2F3F6` |
-| `--tf-canvas-bg` 画布底色 | `#0C0D11` | `#EEF0F4` |
-| `--tf-dot-color` 点阵 | `rgba(255,255,255,.09)` | `rgba(20,30,50,.13)` |
-| `--tf-bubble` 用户消息气泡 | `#23262F` | `#EEF1F6` |
-| `--tf-scrim` 弹窗遮罩 | `rgba(4,6,10,.55)` | `rgba(238,240,245,.60)` |
+| `{rounded.xs}` | `4px` | 滚动条滑块、行内标签、焦点微框、节点名称编辑框 |
+| `{rounded.chip}` | `7px` | 悬浮小操作条、紧凑图标按钮、小型 chips |
+| `{rounded.sm}` | `8px` | 输入框、图标按钮、画布/文件列表项、节点预览内框、代码块、次级按钮 |
+| `{rounded.md}` | `10px` | 左侧 Rail 导航项、品牌徽标块、素材卡、主按钮、Agent 工具卡、侧栏展开按钮 |
+| `{rounded.card}` | `12px` | 画布节点卡、底部悬浮工具条、普通卡片 |
+| `{rounded.panel}` | `14px` | 项目卡、模板卡、悬浮态 Agent 窗口、Agent 输入框、空状态虚线框 |
+| `{rounded.dialog}` | `18px` | 首页 Prompt 卡、设置弹窗及全局 `el-dialog` |
+| `{rounded.pill}` | `999px` | 分段控件、归属筛选胶囊、顶部胶囊按钮、角色徽章、Hero 徽标、建议项 |
+| `{rounded.full}` | `50%` | 发送按钮、Agent 唤起圆形按钮、用户头像、节点类型色点 |
 
-画布点阵为 `1px` 圆点、间距 `24px`；首页点阵间距可用 `26px`。背景装饰不得降低正文对比度；凡使用网格圆点背景的区域，统一按第 `7.1` 节配置指针蓝光跟随光效。
+### 图标与连线规范（`Measured`）
 
-### 2.3 文字与边框
+- **图标库**：统一使用 Tabler 线性图标（`@tabler/icons-vue`），保持一致的线性视觉权重。
+- **尺寸分级**：导航 Rail 与主唤起入口 `20px`；悬浮工具条与设置分类 `18px`；常规操作、输入框前缀与列表图标 `16px`；面包屑箭头、页脚安全锁、自动保存勾与辅助状态 `12–13px`；项目/模板占位封面图标 `34px`（`stroke="1.2–1.25"`）。
 
-| Token / 用途 | 深色 | 浅色 |
-| --- | --- | --- |
-| `--tf-text` 主文字 | `#ECEEF1` | `#1D222B` |
-| `--tf-text-2` 次级文字 | `#9AA0A8` | `#59616F` |
-| `--tf-text-3` 辅助/占位文字 | `#626873` | `#8B93A1` |
-| `--tf-message-text` 长正文 | `#D5D9DF` | `#333A47` |
-| `--tf-line` 常规边框 | `#23242B` | `#E2E4EA` |
-| `--tf-line-soft` 分隔线 | `#1C1D23` | `#ECEEF2` |
-| `--tf-line-strong` 强调边框 | `#2A2D38` | `#D7DBE3` |
-| `--tf-bubble-border` 气泡边框 | `#2C303B` | `#E2E6EE` |
+## Components
 
-辅助文字只用于次要信息，不用于长正文或关键操作。正文与背景对比度不足时，提升一个文字层级，不随意新增灰色。
+### `button-primary` / `button-secondary` / `button-icon` / `button-danger`
 
-### 2.4 类型色与状态色
+- **用途**：主按钮用于区域内唯一主行动（开始创作、登录、添加节点、发送）；次按钮用于辅助入口（新建项目、创建账号、顶部设置）；图标按钮用于高频工具；危险按钮用于删除节点/项目。
+- **尺寸与样式**：
+  - `button-primary`：高 `36–40px`（登录页 `clamp(40px, 4.6vh, 44px)`，侧栏宽按钮 `38px`，首页发送 `36px`），水平内边距 `16–20px`，圆角 `9–10px`（`{rounded.md}`），底色 `{colors.cta}`、文字 `{colors.on-cta}`、字重 `500`。
+  - `button-secondary`：高 `32–36px`，底色 `transparent` 或 `{colors.panel}`，`1px solid {colors.line}`，文字 `{colors.text-secondary}`，圆角 `{rounded.sm}`（顶栏可用 `{rounded.pill}`）。
+  - `button-icon`：常规 `30–34px`（工具栏 `32×32px`），紧凑 `24–28px`（消息操作 `24×24px`、项目卡操作 `28×28px`），默认透明背景，hover `{colors.panel-2}`。
+  - `button-danger`：常规态与普通图标按钮一致，仅图标/文字使用 `{colors.danger}`；二次确认对话框的主确认动作才使用实心 `{colors.danger}` 配白字。
+- **状态与可访问性**：hover 降低主按钮不透明度至 `0.85–0.90` 或切换边框至 `{colors.line-strong}`；active 轻压 `scale(0.985)`；disabled 降透明度至 `0.45–0.55` 并取消阴影；loading 保持原宽防抖动；`:focus-visible` 统一 `outline: 2px solid {colors.accent}; outline-offset: 2px`。
 
-| 语义 | 深色 | 浅色 |
-| --- | --- | --- |
-| 文本 `--tf-type-text` | `#E8A33D` | `#C07F1D` |
-| 图像 `--tf-type-image` | `#E56BA0` | `#D4528A` |
-| 视频 `--tf-type-video` | `#4CC38A` | `#2F9E6E` |
-| 音频 `--tf-type-audio` | `#9E8CFF` | `#7E6AE0` |
-| 成功 `--tf-success` | `#4CC38A` | `#2F9E6E` |
-| 警告 `--tf-warning` | `#E8A33D` | `#C07F1D` |
-| 错误 `--tf-danger` | `#E5636B` | `#D45252` |
+### `input-field`
 
-成功标签底色：深色 `rgba(76,195,138,.12)`，浅色 `rgba(47,158,110,.10)`。运行中使用主色浅底与主色文字。
+- **用途**：登录表单、搜索框、常规配置表单输入框。
+- **解剖与尺寸**：左前缀 `16px` 图标（颜色 `{colors.text-muted}`）→ `flex: 1; min-width: 0` 输入本体 → 可选右侧密码显隐图标按钮；高 `40–44px`（登录页 `clamp(40px, 4.8vh, 44px)`，紧凑表单 `32–36px`），内边距 `{spacing.space-3} {spacing.space-5}`，底色 `{colors.inset}`，边框 `1px solid {colors.line}`，圆角 `{rounded.sm}`。
+- **状态**：focus 切换边框至 `{colors.accent}`、外环 `0 0 0 3px {colors.accent-soft}` 且前缀图标变 `{colors.accent}`；error 切边框为 `{colors.danger}` 并下方展示 `11.5–12px` 错误提示（登录页可伴随 `280ms` `fieldShake` 水平微颤）；disabled 降不透明度至 `0.6`；自动填充覆写 `-webkit-autofill` 背景与文字色防止浏览器发白。
 
-## 3. 字体与排版
+### `prompt-card`
 
-### 3.1 字体族
+- **用途**：首页核心创意输入卡，承载文字描述、拖拽/粘贴附件与模型选择。
+- **解剖与尺寸**：圆角 `{rounded.dialog}`（`18px`），边框 `1px solid {colors.line-strong}`，底色 `{colors.panel}`，阴影 `--tf-shadow-float` + `0 0 0 4px {colors.accent-soft}` 外环；主体内边距 `18px`（附件列表 + `min-height: 76px` 无边框文本域），底栏 `padding: 0 18px 18px`、上边 `1px solid {colors.line-soft}`、内含 `36×36px` 附件按钮、`172px` 模型选择器（`margin-left: auto`）与 `36px` 高主操作按钮。
+- **状态**：`:focus-within` 或拖拽附件时边框切 `{colors.accent}`；拖拽进入展示全覆盖 `attachmentDropOverlay`；提交期间整体禁用防重复建项。
 
-```css
-font-family: "PingFang SC", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-```
+### `project-card` 与 `template-card`
 
-数字、价格、时长、版本号使用 `font-variant-numeric: tabular-nums`。代码使用系统等宽字体。全局默认字号 `13px`，字重 `400`，启用抗锯齿。
+- **用途**：首页项目台卡片与快捷创作模板卡。
+- **解剖与尺寸**：均采用 `{colors.panel}` 底、`1px solid {colors.line}`、`{rounded.panel}`（`14px`）与无默认阴影。
+  - `project-card`：封面高 `88px`（源码实测；列表视图左置 `142×86px`），信息区内边距 `12px 13px`，纵向依次为单行省略项目名（`13px / 500`）→ 距上 `6px` 的角色胶囊徽章（`owner` 琥珀描边、`manager` 主色描边、`editor` 常规描边）与成员数 → 距上 `8px` 的最近打开时间（`11px`）。右上角 `8px` 处挂载 hover / `:focus-within` 显现的悬浮操作条（成员、重命名、删除）。
+  - `template-card`：封面高 `76px`（源码实测），信息区内边距 `12px 14px 14px`，标题 `13px / 500` + 单行省略副标题 `11.5px`。
+- **交互**：hover 上浮 `translateY(-2px)` 且边框切 `{colors.line-strong}`；`:focus-visible` 显示 `2px solid {colors.accent}` 焦点环。
 
-### 3.2 字号、字重、行高
+### `node-card`（`apps/web/src/nodes/nodeCore/nodeSkeleton.vue`）
 
-| 场景 | 字号 | 字重 | 行高 |
-| --- | --- | --- | --- |
-| 首页主标题 | `40–44px` | `600` | `1.2`，字距 `-1px` |
-| 文档一级标题 | `24px` | `600` | `1.35`，字距 `-.4px` |
-| 品牌字标 | `19px` | `600` | `1.3`，字距 `-.3px` |
-| 弹窗标题 | `17px` | `600` | `1.4` |
-| 区块标题 | `16px` | `500–600` | `1.5` |
-| 卡片/面板标题 | `13–13.5px` | `500` | `1.5` |
-| 默认正文/控件 | `13px` | `400` | `1.6` |
-| 工作台正文/消息 | `12.5px` | `400` | `1.75–1.85` |
-| 长文档正文 | `13px` | `400` | `2` |
-| 按钮 | `13–13.5px` | `500` | `1.2` |
-| 标签/元信息 | `11–12px` | `400` | `1.5` |
-| 节点 chips/状态 | `10.5px` | `400` | `1.4` |
+- **用途**：画布内 7 类核心节点（文本、图像、图像生成、视频、视频生成、音频、音频生成）的统一外壳，亦支持 `Teleport` 嵌入文档面板。
+- **解剖与尺寸**：
+  - 节点外宽：底座默认 `220px`（`Measured`），常规内容/生成节点推荐 `240–280px`（`Recommended`）；文档嵌入模式自动撑满 `100%`。
+  - 顶部外置标题栏（`.titleBar`）：`16px` 类型图标 + 可双击/回车行内重命名的标题文本（`14px`，单行省略，拖拽光标 `grab`）+ hover 显隐的 `24×24px` 删除按钮。
+  - 卡片主体（`.contentCard`）：底色 `{colors.panel}`，圆角 `{rounded.card}`，内边距 `8px`（生成节点底部参数区内边距 `12px`），最小高度按端口数量动态计算 `max(100px, (count + 1) * 44px)`；加载态居中显示旋转 `IconLoader2` + `加载中...`。
+  - 左右输入/输出端口（`.nodeHandle`）：视觉 `18×18px`（外扩 `13px` 隐藏热区），距边缘 `-12px`，默认隐藏，节点 hover / 已连接 / 拖拽连线时显示；合法目标呈 `{colors.accent}`，非法连接呈 `{colors.danger}` 与 `not-allowed` 光标；支持 `6px` 半径磁吸微偏移（`prefers-reduced-motion` 下关闭）。
+  - 上下悬浮槽位（`.topSlot` / `.bottomSlot`）：距卡片上下 `12px` 水平居中，承载媒体工具栏（添加到素材库、下载、全屏等）或生成参数条；多选或拖拽节点时自动隐藏；底部槽位自动检测画布左右边界并做防溢出平移。
+- **状态**：选中态切边框至主色并建议叠加 `0 0 0 3px {colors.accent-soft}`；右键弹出虚拟定位上下文菜单（保存到素材库、复制节点、创建副本、删除节点、复制到剪贴板）。
 
-标题不得使用超过 `600` 的字重；正文不使用粗体，强调时字重最多 `500`。
+### `workspace-rail`、`workspace-topbar` 与 `segmented-control`
 
-## 4. 间距与布局
+- **`workspace-rail`**：`64px` 固定宽，`{colors.chrome}` 底；`40×40px` 按钮圆角 `10px`，激活态使用 `{colors.accent-soft}` 底、`{colors.accent}` 图标，并在左侧 `-12px` 处渲染 `3px` 宽垂直主色指示条。
+- **`workspace-topbar`**：`56px` 高，`{colors.chrome}` 底，底部 `1px solid {colors.line-soft}`；左面包屑、中分段控件。
+- **`segmented-control`**：用于顶栏画布/文档切换及首页归属筛选；`3px` 内边距、`{rounded.pill}` 外形、槽底 `{colors.panel-2}`、`1px solid {colors.line}`；激活项 `{colors.seg-active}` + `{colors.text}`，未激活 `{colors.text-muted}`。
 
-### 4.1 间距阶梯
+### `floating-toolbar`
 
-仅使用以下基础间距，必要时可按 4px 倍数扩展：
+- **用途**：画布底部悬浮快捷工具栏，距底 `22px` 水平居中。
+- **解剖与尺寸**：`{colors.pill-bg}` + `backdrop-filter: blur(12px)`、`1px solid {colors.line}`、`{rounded.card}`、`--tf-shadow-float`、内边距 `5px`；内含 `32×32px`（圆角 `8px`）工具按钮，首项「添加节点」使用 `{colors.cta}` / `{colors.on-cta}` 突出，抓手/移动切换通过 `aria-pressed="true"` 切为 `{colors.accent-soft}` / `{colors.accent}`，使用 `1×18px` `{colors.line}` 分隔线分组。
 
-| Token | 数值 | 典型用途 |
-| --- | --- | --- |
-| `--tf-space-1` | `4px` | 图标与文字、小控件内部 |
-| `--tf-space-2` | `6px` | chips、工具按钮间距 |
-| `--tf-space-3` | `8px` | 表单项、按钮内部、紧凑模块 |
-| `--tf-space-4` | `10px` | 小卡片内边距、列表行距 |
-| `--tf-space-5` | `12px` | 节点、输入框、消息内边距 |
-| `--tf-space-6` | `14px` | 面板内边距、卡片网格间距 |
-| `--tf-space-7` | `16px` | 模块间距、标准面板内边距 |
-| `--tf-space-8` | `20px` | 大卡片内边距、弹窗标题区 |
-| `--tf-space-9` | `24px` | 设置内容区、文档标题间距 |
-| `--tf-space-10` | `30–32px` | 大区块间距、文档正文内边距 |
-| `--tf-space-11` | `40–44px` | 首页模块间距 |
-| `--tf-space-12` | `56–64px` | 首页顶部留白、大区块分隔 |
+### `agent-panel`、`agent-composer`、`user-bubble` 与 `agent-tool-card`
 
-### 4.2 固定尺寸
+- **`agent-panel`**：停靠态宽 `340px`（最小 `320px`，上限 `45vw`），左边框 `1px solid {colors.line-soft}` 无阴影；悬浮态加 `1px solid {colors.line}`、`{rounded.panel}`、`--tf-shadow-float` 与标题栏 `grab` 拖拽；边缘 `5px` 缩放手柄支持鼠标拖拽与方向键 `16px` 步进键盘调节（`role="separator"`）。
+- **消息流与 `user-bubble`**：虚拟滚动列表，每条消息水平内边距 `12px`。用户消息使用气泡卡片（圆角 `12px 12px 4px 12px`、底色 `{colors.bubble}`、描边 `{colors.bubble-border}`）；Agent 回复直接排版在面板表面上，**不使用气泡卡片**，Markdown 正文 `13px / 1.6`。空会话展示欢迎头 + 快捷建议项。
+- **`agent-tool-card`**：工具调用折叠卡与交互式提问卡片（`questionCard.vue`）/ 画布聚焦卡片（`nodeFocusCard.vue`）；内嵌底色 `{colors.inset}`、细分隔线 `{colors.line-soft}`、圆角 `{rounded.md}`，错误态状态字与代码框切 `{colors.danger}`，纯文本输出限高 `240px` 内滚。
+- **`agent-composer`**：底部输入区，圆角 `{rounded.panel}`、底色 `{colors.inset}`、边框 `1px solid {colors.line}`（`:focus-within` 切 `{colors.accent}` + `0 0 0 3px {colors.accent-soft}`），支持顶部 `8px` 手柄上下拉高、附件拖拽、`@` 引用胶囊标签（`{colors.accent-soft}` + 主色字）与右下角 `32×32px` 圆形发送按钮（`{colors.cta}` / `{colors.on-cta}`）。
 
-- 左导航栏：`64px`；导航项 `40×40px`，圆角 `10px`，项间距 `6px`。
-- 工作台顶栏：`56px`，左右内边距 `18px`；首页顶栏：`64px`，左右内边距 `40px`。
-- 左资源/文件面板：`250px`；右 Agent 面板：`340px`。
-- 首页在 `1920px` 及以下的浏览器视口中，创意区和项目区的最大宽度分别为 `860px` 和 `1080px`。视口从 `1920px` 增至 `2560px` 时，两区平滑扩展到 `1100px` 和 `1400px`，项目卡片按可用宽度增减列数。
-- 设置弹窗：推荐 `1080px` 宽，最大高度不超过视口减 `64px`；左分类栏 `208px`。
-- 常规节点宽 `240–280px`；节点头部左右内边距 `12px`，节点内容底部内边距 `12px`。
-- 卡片网格：首页项目卡间距 `14px`；素材卡间距 `10px`。
-- 底部悬浮工具条距画布底部 `22px`；小地图位于左下 `16px / 22px`。
+### `settings-dialog`
 
-## 5. 圆角、边框与阴影
+- **用途**：全局与账号级设置中心（个人账号、界面设置、常规与快捷键、文本模型供应商、媒体模型供应商、技能管理、FFmpeg、个性化，以及仅管理员可见的用户与系统管理）。
+- **解剖与尺寸**：`width: min(1080px, calc(100vw - 32px))`、主体高 `min(680px, calc(100dvh - 150px))`，圆角 `{rounded.dialog}`，边框 `1px solid {colors.line-strong}`，阴影 `--tf-shadow-modal`。顶部 `18px 24px` 标题栏（`17px / 600` 标题 + `更改会自动保存` 辅助提示）；主体双列网格 `208px minmax(0, 1fr)`——左栏 `{colors.panel-2}`、菜单项圆角 `9px`、激活态 `[aria-pressed="true"]` 切 `{colors.accent-soft}` / `{colors.accent}`；右栏独立滚动（`padding: 24px 30px 0`，底部留白 `50px`），切换动画 `100ms` 淡入淡出。
 
-### 5.1 圆角
+## Do's and Don'ts
 
-| 场景 | 数值 |
-| --- | --- |
-| 小标签、chips、小按钮 | `6–7px` |
-| 输入框、图标按钮、列表项 | `8–9px` |
-| 导航项、素材卡、工具条 | `10px` |
-| 节点、普通卡片 | `12px` |
-| 模板卡、项目卡、Agent 输入框 | `14px` |
-| 首页 prompt 卡、设置弹窗 | `18px` |
-| 分段控件、额度、建议项 | `999px` |
-| 发送按钮、头像、色板 | `50%` |
+- **Do（品牌唯一性）**：所有用户可见字标、标题、空状态、版权与导出文件一律使用 `TakeOne`；Logo 严格复用 `packages/assets/logo.svg`、`packages/assets/logoBadge.svg` 与 `apps/web/public/favicon.*`。
+- **Don't（品牌回退与反色）**：严禁在任何用户可见文案或设计稿中出现历史旧品牌名（见 `AGENTS.md` 品牌与命名基准声明）；严禁对 Logo 使用 `filter: invert(1)` 反色或私自改色重绘。
+- **Do（单焦点 CTA）**：每个操作区仅保留 1 个主按钮，严格使用 `{colors.cta}` + `{colors.on-cta}`；主色 `{colors.accent}` 留给选中态、焦点环、链接与运行中指示。
+- **Don't（滥用主色与类型色）**：不得把 `{colors.accent}` 当默认主按钮底色；不得把文本/图像/视频/音频 4 类语义色铺作大面积装饰背景；不得给用户生成的图片/视频预览叠加主题蓝滤镜。
+- **Do（桌面优先约束）**：所有布局、设计稿与验收以 `1280–2560px` 桌面浏览器为准；窄桌面窗口仅做面板收起、宽度压缩或双栏堆叠。
+- **Don't（移动端与桌面壳禁令）**：严禁制作手机样机设计稿（如 `390×844`），严禁编写 `@media (max-width: 767px)` 等手机专属布局或触控尺寸覆写，严禁设计桌面客户端下载入口或宿主目录选择器。
+- **Do（克制动效与可访问性）**：普通状态过渡 `120–180ms`，面板/弹窗 `180–240ms`，仅动画 `color / background / border-color / opacity / transform`；必须完整响应 `prefers-reduced-motion: reduce`（`main.scss` 已做全局兜底，`pointerGlow.vue` 与 `login/index.vue` 有精细静态降级）。
+- **Don't（干扰性装饰）**：不使用大面积弹跳、循环闪烁或无意义粒子；生成中仅允许进度条、轻量旋转与状态点呼吸；网格圆点背景页不得在 `pointerGlow.vue` 之外叠加第二层静态蓝光渐变。
+- **Do（令牌统一入口）**：新增样式必须使用 `var(--tf-*)` 及桥接变量；普通卡片保持无阴影，外边距由父容器布局或 `gap` 控制，不在复用组件根部硬编码上下文外边距。
 
-### 5.2 边框
+## Responsive Behavior
 
-- 普通卡片：`1px solid var(--tf-line)`。
-- 面板分隔：`1px solid var(--tf-line-soft)`，优先使用单边分隔，不叠加完整边框。
-- 强调输入/首页 prompt：`1px solid var(--tf-line-strong)`。
-- 选中卡片/节点：主色边框 + `0 0 0 3px var(--tf-accent-soft)`。
-- 悬浮工具条与弹窗：保留细边框，不能只靠阴影区分层级。
+本产品**仅支持桌面浏览器**，所有断点均为桌面窗口宽度/高度区间，按从宽到窄覆盖全部有效桌面视口，无间隙且不含手机断点。
 
-### 5.3 阴影
+### 桌面视口区间矩阵（`Measured` 源码断点 + `Recommended` 兜底规则）
 
-```css
-/* 深色 */
---tf-shadow-node: 0 8px 28px rgba(0,0,0,.35);
---tf-shadow-float: 0 12px 32px rgba(0,0,0,.50);
---tf-shadow-modal: 0 40px 120px rgba(0,0,0,.45);
+| 视口区间（含边界规则） | 来源 | 适用页面 | 边距与容器约束 | 列数与面板形态 | 导航与溢出策略 |
+| --- | --- | --- | --- | --- | --- |
+| `> 1920px`（最高参考 `2560px`） | `Measured`（`/home`） | `/home`、`/workspace`、`/login` | 首页创意区平滑扩展至 `1100px`、项目区至 `1400px`；登录页 `--padX` 封顶 `56px` | 首页项目网格自动增至 `4–5` 列（`minmax(248px, 1fr)`）；工作台四区全展开；登录页维持 `61.8% / 38.2%` | 无横向溢出；画布无限延展 |
+| `1280px – 1920px`（**主设计区间**） | `Measured` | 全站 | 首页创意区 `860px`、项目区 `1080px`、页边 `32–40px`；工作台顶栏内边距 `18px` | 首页模板 `3` 列、项目 `3–4` 列；工作台 Rail `64px` + 资源栏 `250px` + 舞台 + Agent `340px`；设置弹窗 `1080px` | 所有主功能默认可见，无遮挡与横向滚动 |
+| `1101px – 1279px` | `Recommended` | `/workspace`、`/home`、设置弹窗 | 设置弹窗自动收缩为 `calc(100vw - 32px)` | 优先压缩中央画布/文档区与可调 Agent 宽度；首页项目网格自然减至 `3` 列 | 保持桌面四区，不换行折断顶栏 |
+| `980px – 1100px`（`@media (max-width: 1100px)`） | `Measured`（`/workspace`、`/home`）+ `Recommended` | `/workspace`、`/home`、`/login` | 保持桌面边距 | 工作台左资源栏收窄至 `220px`，面包屑项目名限宽 `110px`；首页项目网格固定 `2` 列；推荐将右侧 Agent 切为可收起抽屉/悬浮态以保障画布宽度 | 登录页仍维持双栏；工作台隐藏溢出文本为省略号 |
+| `901px – 979px`（`@media (max-width: 979px)`） | `Measured`（`/login`） | `/login` | 登录页取消黄金分割改为纵向双栏堆叠，隐藏 4 节点创作链路卡片，表单列宽 `min(400px, 100%)` | 单列纵向排列；若同时满足 `max-height: 719px`，左栏压缩为单行横向品牌带（隐藏眉标、副文案、链路与页脚），首屏让给表单 | 整页纵向自然滚动，绝不裁切表单字段 |
+| `<= 900px`（`@media (max-width: 900px)`） | `Measured`（`/workspace`）+ `Recommended` | `/workspace` | 工作台左资源栏收窄至 `208px`，顶栏隐藏项目名与分隔符仅保留当前文件名 | 不强行重排节点画布；`Recommended` 在 `< 900px` 时显示轻量横幅提示「建议在 1280px 以上桌面浏览器中使用」 | 保持基础可操作，禁止进入手机形态重排 |
+| 短屏高度 `<= 660px` / `<= 539px` | `Measured`（`/login`） | `/login` | `<= 660px` 缩减 `--padY: 22px`、`--gapY: 13px`，隐藏眉标与链路脚注；`<= 539px` 解除 `min-height: 100dvh` 限制 | 保留全部表单输入与提交按钮完整可见 | 允许整页自然纵向滚动 |
 
-/* 浅色 */
---tf-shadow-node: 0 6px 20px rgba(30,40,60,.08);
---tf-shadow-float: 0 12px 32px rgba(30,40,60,.14);
---tf-shadow-modal: 0 40px 120px rgba(30,40,60,.18);
-```
+## Iteration Guide
 
-普通卡片默认不使用厚重阴影；仅节点、悬浮工具条、dropdown、dialog 使用对应层级阴影。
+下游 Agent 按以下顺序基于本文档落地新页面或重构组件：
 
-## 6. 组件规范
+1. **接入语义令牌**：直接引用 `apps/web/src/assets/main.scss` 的 `--tf-*` 与桥接后的 `--el-*` / `--td-*` 变量，严禁硬编码十六进制色值（品牌渐变与既定封面渐变例外除外）；确认深色（`html.dark`）与浅色（`html:root`）双主题均无需改结构即可可读。
+2. **搭建页面骨架**：按 `Layout` 章节选择对应模板——工作台扩展嵌入四区结构、独立内容页参照 `/home` 或 `/hello` 的居中容器宽度、全屏叙事页参照 `/login` 的 `61.8% / 38.2%` 分栏并接入 `pointerGlow.vue`。
+3. **组装核心组件**：套用 YAML `components` 定义的尺寸、圆角、边框与阴影层级；每个操作区严格控制最多 1 个 `button-primary`；统一使用 `@tabler/icons-vue` 图标并遵守小驼峰命名与 `<template> → <script> → <style>` 顺序（见 `AGENTS.md`）。
+4. **补齐交互与可访问状态**：覆盖 `hover`、`active`、`:focus-visible`（`2px solid {colors.accent}`）、`disabled`、`loading`、空状态、长文本截断/换行与 `prefers-reduced-motion: reduce`。
+5. **验收清单（桌面浏览器实测）**：
+   - `1440×900`（深色 + 浅色）：检查品牌名均为 `TakeOne` 且 Logo 未反色；检查顶栏高度（首页 `64px` / 工作台 `56px`）、左 Rail `64px`、资源栏 `250px`、Agent `340px`、Prompt 卡外环与指针蓝光圆点对齐无漂移。
+   - `1920×1080` 与 `2560×1440`：检查首页创意区（`860px → 1100px`）和项目区（`1080px → 1400px`）平滑扩展，项目网格自动增加列数且无横向滚动条。
+   - `1280×720` 与 `1024×768`：检查工作台侧栏压缩（`220px`）、面包屑省略、画布与 Agent 不互相遮挡；检查 `/login` 在 `1280×720`（双栏）、`1024×640`（短屏隐藏眉标与链路注）与 `960×680`（顶部横向品牌带）下全部表单字段和按钮可完整操作。
+   - 键盘与无障碍检查：Tab 遍历主要按钮、输入框、分段控件、设置侧栏与 Agent 缩放手柄，确认焦点环清晰可见；在系统开启「减少动态效果」时确认动画与指针圆点动态层全部静默。
 
-### 6.1 按钮
+## Known Gaps
 
-- **主按钮**：高 `36–40px`，水平内边距 `16–20px`，圆角 `9–10px`；使用 `--tf-cta` 与 `--tf-cta-text`，字重 `500`。
-- **次按钮/描边按钮**：透明或 `--tf-panel` 底，`1px` 常规边框，次级文字；圆角 `8–9px`。首页顶部可用胶囊圆角。
-- **图标按钮**：常规 `30–34px`，紧凑 `24–28px`；圆角 `8–9px`，默认无背景，hover 使用 `--tf-panel-2`。
-- **危险按钮**：默认保持普通图标按钮样式，仅图标使用错误色；危险确认操作才使用实心错误色。
-- 禁用态降低不透明度并取消阴影；loading 保留原宽度，避免布局跳动。
+本次规范基于 `apps/web` 全量核心样式源码与既有设计文档提炼，**未执行无头浏览器实时 `getComputedStyle` 运行期采样**；以下源码现实现状与设计目标的差异需在后续迭代中逐步对齐：
 
-### 6.2 卡片
+1. **节点默认宽度与画布点阵间距差异**：
+   - 源码现状：`nodeSkeleton.vue` 默认 `.nodeSkeleton { width: 220px }`，`pages/workspace/panels/canvas/index.vue` 中 Vue Flow 背景为 `<background :gap="16" patternColor="var(--el-border-color)" />`。
+   - 规范实现值（`Recommended`）：新节点或重构画布时，常规节点宽建议 `240–280px`（YAML `node-card.width: 240px`），画布背景点阵建议统一为 `24px` 间距与 `--tf-dot-color` 保持与首页/登录页一致；节点选中态在 `border-color` 之外建议补齐 `box-shadow: 0 0 0 3px var(--tf-accent-soft)`。
+2. **首页卡片封面高度微差**：
+   - 源码现状：`home/index.vue` 中 `.projectCover` 为 `88px`、`.templateCover` 为 `76px`（早先规范曾记为 `96px` / `86px`）。
+   - 规范实现值（`Measured`）：本文 YAML 已以现行线上代码 `88px` / `76px` 为权威基准，后续改版如需增高需同步更新 YAML。
+3. **窄桌面窗口下的工作台降级与 Agent 自动抽屉**：
+   - 源码现状：`floatingAgent.vue` 在 `<= 1100px` 时尚未自动将 `docked` 切换为悬浮抽屉；`workspace/index.vue` 在 `<= 900px` 时仅收窄侧栏至 `208px` 并隐藏项目面包屑，尚未渲染「建议使用桌面大屏」提示条。
+   - 规范实现值（`Recommended`）：下游重构工作台响应式时，按 `Responsive Behavior` 表格在 `<= 1100px` 默认自动折叠或转悬浮 Agent，在 `<= 900px` 展示可关闭的轻量宽度提示。
+4. **Element Plus / TDesign 组件焦点环与字号微调一致性**：
+   - 源码现状：`login/index.vue`、`home/index.vue` 与 `workspace/index.vue` 的原生按钮已显式声明 `:focus-visible { outline: 2px solid var(--tf-accent) }`，但部分内部表单、侧栏按钮与第三方封装仍沿用浏览器默认焦点轮廓或 `14px` 控件字号。
+   - 规范实现值（`Recommended`）：所有新增交互控件统一补齐 `outline: 2px solid var(--tf-accent); outline-offset: 2px`，常规控件正文统一收敛至 `13px`。
+5. **运行期动态对比度与自定义主色校验**：
+   - 现状：`uiSettings.primaryColor` 允许任意 6 位 Hex，尚未在运行时计算与 `--tf-panel` / `--tf-bg` 的 WCAG 对比度。
+   - 规范实现值（`Recommended`）：默认主色深浅映射（`#6E9EFF` / `#3D7BE0`）作为基线；后续如需开放高自由度取色，建议对自定义主色在浅/深模式下增加明度钳位。
 
-- **普通卡片**：面板底色、`12–14px` 圆角、常规边框，无默认阴影。
-- **首页 prompt 卡**：`18px` 圆角、强调边框、`18px` 内边距、悬浮阴影 + `4px` 主色浅底外环。
-- **节点卡**：`12px` 圆角、节点阴影；头部高度约 `46px`，预览圆角 `8px`，chips 间距 `6px`，底部操作区上间距与内边距均为 `10px`。
-- **项目卡**：封面高 `96px`，信息区内边距 `12px 13px`；名称、路径、时间的垂直间距分别为 `6px / 8px`。
-- **模板卡**：封面高 `86px`，信息区内边距 `12px 14px 14px`。
-- **Agent 工具卡**：内嵌底色、`10px` 圆角、细分隔线；每行 `10px 12px`。
+## Design Artifacts Index
 
-### 6.3 导航栏
+前端页面视觉与响应式实现以本节索引的现行设计稿为准；`docs/design/archive/` 为历史版本归档（只读），仅作追溯，不再作为新开发验收依据。
 
-- **左侧 rail**：固定在窗口左侧，导航底色，右侧细分隔线；激活项使用主色浅底、主色图标和左侧 `3px` 指示条。
-- **顶栏**：导航底色、底部细分隔线；左为面包屑，中间为画布/文档分段控件，右为保存状态和全局操作。
-- **分段控件**：`3px` 内边距、胶囊外形；激活项使用 `--tf-seg-active`，未激活项使用次级文字。
-- **面板 tabs**：文字式下划线，不使用厚重按钮样式；激活下划线 `2px` 主色。
-- **文件树/设置侧栏**：行高 `34–38px`，圆角 `7–9px`；选中使用主色浅底与主色文字。
-
-### 6.4 输入与消息
-
-- 搜索/普通输入：内嵌底色、常规边框、`8px` 圆角、垂直内边距 `8px`。
-- Agent composer：`14px` 圆角、`12px` 内边距；发送按钮 `32px` 圆形。
-- 用户气泡：`12px 12px 4px 12px` 圆角，气泡底色与边框；Agent 消息不使用气泡卡片。
-- 建议项：胶囊边框，面板 2 底色，`7px 11px` 内边距。
-
-## 7. 动效与响应式
-
-- 普通过渡 `120–180ms`，面板/弹窗 `180–240ms`；仅使用 `color / background / border-color / opacity / transform`。
-- 不使用大面积弹跳、循环闪烁或无意义粒子动效；生成中只允许进度条、轻量旋转和状态点呼吸。
-- 必须支持 `prefers-reduced-motion: reduce`，关闭非必要动画。
-- `1280px` 以下优先压缩面板宽度；`1100px` 以下右侧 Agent 改为可收起抽屉；`900px` 以下提示使用桌面端，不强行重排节点画布。
-- 所有可点击控件提供 hover、active、focus-visible、disabled；键盘焦点使用主色外环。
-
-### 7.1 网格圆点区域指针光效
-
-凡包含网格圆点背景的区域（如登录页左栏、首页背景及后续新增的同类网格圆点页面/分区），统一配备**主题蓝光指针跟随光效**并直接复用共享组件 `apps/web/src/components/pointerGlow.vue`，取代固定的静态蓝黑渐变背景，禁止各页面重复实现或叠加双层背景蓝光：
-
-- **双层结构与网格对齐**：由「大半径主题蓝黑径向光晕」与「局部点亮圆点层」组成；圆点层的间距与偏移（`gridSize`、`gridOffset`）必须与所在区域静态点阵像素级对齐（例如登录页左栏 `24px / -1px`、首页 `26px / 0px`）。
-- **色值与深浅主题**：统一基于 `--tf-accent` 生成，不单独硬编码蓝光色。
-  - 深色主题：主光晕径向多段渐隐 `18% → 9% → 2.5% → 0%`（`0% / 34% / 64% / 100%`）；点亮圆点色为 `color-mix(in srgb, var(--tf-accent) 48%, rgba(255,255,255,.22))`。
-  - 浅色主题：主光晕径向多段渐隐 `14% → 7% → 2% → 0%`；点亮圆点色为 `color-mix(in srgb, var(--tf-accent) 44%, rgba(20,30,50,.14))`。
-- **光圈尺度**：分栏式网格区推荐主光晕半径 `640px`、圆点照亮半径 `400px`；全宽页面推荐主光晕半径 `780px`、圆点照亮半径 `480px`，保持柔和宽广的黑蓝渐变过渡，不出现紧缩光斑或硬边缘。
-- **层级与跨区物理裁切**：
-  - 光效严格置于背景层（`pointer-events: none`，位于文字、表单、卡片等前景内容之下），由网格圆点容器通过 `overflow: hidden` / `overflow: clip` 做边界裁切。
-  - 指针追踪挂在 `window`（捕获阶段）：鼠标移出网格圆点区域（例如从登录页左栏移入右栏表单）时，蓝光晕与圆点照亮层继续同步跟随指针，落在网格区域内的部分自然外溢显示、超出容器的部分自然被遮挡；移动至距离边界超过光圈半径时自然完全移出，不回弹、不突兀消失。
-- **初始停靠、手感与性能**：
-  - 首次进页且指针尚未移动前，光晕停靠在区域默认锚点（如登录页左栏 `22%, 12%`、首页 `50%, 0%`，`opacity: 0.78`），圆点动态层隐藏；一旦移动鼠标即平滑跟手（帧率无关阻尼，等效 60Hz `lerp = 0.12`）。
-  - 指针移出浏览器窗口或窗口失焦时停留在最后位置不动，不自动回流到初始角；页面滚动时按最后视口坐标同步偏移；动画收敛后自动停止 `requestAnimationFrame`，空闲零开销。
-  - 忽略触控事件；在 `prefers-reduced-motion: reduce` 下保持初始停靠位的静态蓝黑渐变，仅关闭指针跟随并隐藏圆点动态层。
-
-## 8. 落地约束
-
-- 新组件优先使用 `var(--tf-*)` token；Element Plus 与 TDesign 通过变量桥接，不在业务页面分别定义主题。
-- 媒体预览图可保留自身色彩；不得为了匹配主题给生成结果加蓝色滤镜。
-- 图标统一使用 Tabler 线性图标，常规 `16px`，导航 `20px`，辅助 `13px`，线宽视觉保持一致。
-- 页面新增 token 前，先检查本文是否已有同语义变量；确需新增时同步更新本文与深浅两套色值。
-
-## 9. 设计稿索引
-
-前端页面视觉与响应式实现以本节索引的现行设计稿为准；`docs/design/archive/` 内为历史版本归档，仅作追溯，不再作为新开发验收依据。
-
-### 9.1 现行设计稿（`docs/design/`）
+### 现行设计稿（`docs/design/`）
 
 | 文件 | 用途说明 |
 | --- | --- |
-| [`docs/design/loginRedesignV2.html`](design/loginRedesignV2.html) | 登录页 v2「双栏叙事」视觉设计稿（61.8% / 38.2% 黄金分割、4 节点创作链路） |
-| [`docs/design/loginResponsiveV2.html`](design/loginResponsiveV2.html) | 登录页 v2 桌面分辨率（1280–2560px）与 80%–150% 浏览器缩放适配规则 |
+| [`docs/design/loginRedesignV2.html`](design/loginRedesignV2.html) | 登录页 v2「双栏叙事」视觉设计稿（`61.8% / 38.2%` 黄金分割、4 节点创作链路） |
+| [`docs/design/loginResponsiveV2.html`](design/loginResponsiveV2.html) | 登录页 v2 桌面分辨率（`1280–2560px`）与 `80%–150%` 浏览器缩放适配规则 |
 | [`docs/design/loginPrototype.html`](design/loginPrototype.html) | 登录页 v2 交互与响应式参考原型 |
 
-### 9.2 历史归档（`docs/design/archive/`，只读）
+- 登录与注册在右栏切换；设计稿中的邮箱示例统一替换为「用户名」与「请输入用户名」；忘记密码提示统一为「请联系系统管理员在后台重置密码」。
+
+### 历史归档（`docs/design/archive/`，只读）
 
 | 文件 | 归档说明 |
 | --- | --- |

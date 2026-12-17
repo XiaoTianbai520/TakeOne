@@ -34,6 +34,8 @@ import java.util.function.Consumer;
 import java.util.function.IntConsumer;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
@@ -53,6 +55,8 @@ public class DeclarativeMediaProviderEngine {
     private static final int MAX_SOURCE_BYTES = 2 * 1024 * 1024;
     private static final int MAX_POLL_ATTEMPTS = 120;
 
+    private static final Logger LOG = LoggerFactory.getLogger(DeclarativeMediaProviderEngine.class);
+    private final BalanceRegistry balances = new BalanceRegistry();
     private final AiMediaProviderMapper providerMapper;
     private final PathSandbox pathSandbox;
     private final ObjectMapper objectMapper;
@@ -211,41 +215,71 @@ public class DeclarativeMediaProviderEngine {
         return result;
     }
 
-    /** 查询第三方媒体供应商余额（若模板声明了 balance 端点则请求，否则返回 unsupported）。 */
-    public Map<String, Object> queryBalance(long userId, String providerId) {
+    public BalanceRegistry.Subscription subscribeBalance(long userId, String ids) {
+        return balances.subscribe(userId, ids);
+    }
+
+    public BalanceRegistry.Snapshot queryBalance(long userId, String providerId, String apiKey) {
         AiMediaProvider provider = requireProvider(userId, providerId);
         JsonNode template = parseStoredTemplate(provider);
+        if (apiKey != null) {
+            // 临时密钥只覆盖本次查询的配置副本，不落库、不保留在订阅中。
+            ObjectNode config = provider.getConfig() instanceof ObjectNode saved
+                    ? saved.deepCopy() : objectMapper.createObjectNode();
+            config.put(template.path("auth").path("apiKeyField").asText("apiKey"), apiKey);
+            provider.setConfig(config);
+        }
+        return fetchBalance(provider, template, balances.accountId(provider));
+    }
+
+    void refreshSubscribedBalance(long userId, String providerId) {
+        try {
+            AiMediaProvider provider = requireProvider(userId, providerId);
+            String id = balances.accountId(provider);
+            if (balances.subscribed(id)) {
+                fetchBalance(provider, parseStoredTemplate(provider), id);
+            }
+        } catch (RuntimeException ex) {
+            // 余额刷新独立于已完成的生成任务，保留最后一次有效快照。
+            LOG.warn("event=balance_refresh_failed userId={} errorType={}", userId, ex.getClass().getSimpleName());
+        }
+    }
+
+    private BalanceRegistry.Snapshot fetchBalance(AiMediaProvider provider, JsonNode template, String id) {
         JsonNode balanceSpec = template.get("balance");
-        Map<String, Object> result = new LinkedHashMap<>();
-        result.put("providerId", providerId);
         if (balanceSpec == null || !balanceSpec.isObject() || balanceSpec.path("path").asText("").isBlank()) {
-            result.put("supported", false);
-            return result;
+            return balances.publish(provider.getUserId(), id, null);
         }
         Map<String, Object> vars = buildContextVars(provider, Map.of());
         String url = resolveUrl(template.path("baseUrl").asText(), renderString(balanceSpec.path("path").asText(), vars));
-        validateExternalUrl(url);
-
-        HttpRequest.Builder reqBuilder = HttpRequest.newBuilder(URI.create(url))
-                .timeout(Duration.ofSeconds(20))
-                .GET();
-        applyAuthAndHeaders(reqBuilder, template.get("auth"), balanceSpec.get("headers"), vars);
+        try {
+            validateExternalUrl(url);
+        } catch (BusinessException ex) {
+            throw new BusinessException(ex.getStatus(), "余额查询地址无效或不允许访问", null);
+        }
 
         try {
+            HttpRequest.Builder reqBuilder = HttpRequest.newBuilder(URI.create(url))
+                    .timeout(Duration.ofSeconds(20)).GET();
+            applyAuthAndHeaders(reqBuilder, template.get("auth"), balanceSpec.get("headers"), vars);
             HttpResponse<byte[]> resp = httpClient.send(reqBuilder.build(), HttpResponse.BodyHandlers.ofByteArray());
             if (resp.statusCode() < 200 || resp.statusCode() >= 300) {
-                throw new BusinessException(502, "查询余额失败（HTTP " + resp.statusCode() + "）", null);
+                throw new BusinessException(500, "查询余额失败（HTTP " + resp.statusCode() + "）", null);
             }
             JsonNode body = objectMapper.readTree(resp.body());
-            JsonNode balanceNode = readJsonPath(body, balanceSpec.path("balancePath").asText("balance"));
-            result.put("supported", true);
-            result.put("balance", balanceNode == null || balanceNode.isMissingNode() ? null : balanceNode.asDouble());
-            result.put("currency", balanceSpec.path("currency").asText("CNY"));
-            return result;
-        } catch (BusinessException ex) {
-            throw ex;
-        } catch (Exception ex) {
-            throw new BusinessException(502, sanitizeSecrets("查询供应商余额失败：" + ex.getMessage(), provider.getConfig()), null);
+            JsonNode value = readJsonPath(body, balanceSpec.path("balancePath").asText("balance"));
+            double amount = value != null && (value.isNumber() || value.isTextual())
+                    ? value.asDouble(Double.NaN) : Double.NaN;
+            String unit = balanceSpec.path("currency").asText("CNY").trim();
+            if (!Double.isFinite(amount) || unit.isEmpty() || unit.length() > 64) {
+                throw new BusinessException(500, "供应商余额格式错误", null);
+            }
+            return balances.publish(provider.getUserId(), id, Map.of("balance", amount, "unit", unit));
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            throw new BusinessException(500, "余额查询已中断", null);
+        } catch (IOException | IllegalArgumentException ex) {
+            throw new BusinessException(500, "查询供应商余额失败", null);
         }
     }
 
@@ -738,7 +772,7 @@ public class DeclarativeMediaProviderEngine {
             }
             return node;
         } catch (IOException ex) {
-            throw new BusinessException(400, "该媒体供应商为旧版 TS 脚本，请更新为声明式 JSON 模板或切回 legacy 引擎", null);
+            throw new BusinessException(400, "该媒体供应商为旧版 TS 脚本，请更新为声明式 JSON 模板", null);
         }
     }
 

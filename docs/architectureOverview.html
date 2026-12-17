@@ -1,0 +1,1994 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>TakeOne 系统架构全景图</title>
+<link rel="icon" href="../packages/assets/logoBadge.svg" type="image/svg+xml" />
+<style>
+  :root {
+    --bg: #0B0C0F;
+    --chrome: rgba(14, 15, 19, .86);
+    --panel: #14151A;
+    --panel2: #17181E;
+    --panel3: #1B1D24;
+    --inset: #0F1015;
+    --line: #23242B;
+    --lineSoft: #1C1D23;
+    --lineStrong: #2E3140;
+    --text: #ECEEF1;
+    --text2: #9AA0A8;
+    --text3: #666C78;
+    --body: #D5D9DF;
+    --blue: #6E9EFF;
+    --blueSoft: rgba(110, 158, 255, .13);
+    --teal: #4FD1C5;
+    --tealSoft: rgba(79, 209, 197, .12);
+    --amber: #F5B759;
+    --amberSoft: rgba(245, 183, 89, .12);
+    --purple: #B794F4;
+    --purpleSoft: rgba(183, 148, 244, .12);
+    --green: #68D391;
+    --greenSoft: rgba(104, 211, 145, .12);
+    --rose: #F687B3;
+    --roseSoft: rgba(246, 135, 179, .12);
+    --red: #F87171;
+    --redSoft: rgba(248, 113, 113, .12);
+    --font: "PingFang SC", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    --mono: "Cascadia Code", "JetBrains Mono", Consolas, "SFMono-Regular", monospace;
+    --radius: 14px;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; scroll-padding-top: 78px; }
+  body {
+    margin: 0;
+    background-color: var(--bg);
+    background-image: radial-gradient(circle, rgba(255, 255, 255, .04) 1px, transparent 1px);
+    background-size: 24px 24px;
+    color: var(--text);
+    font-family: var(--font);
+    font-size: 14px;
+    line-height: 1.62;
+    -webkit-font-smoothing: antialiased;
+  }
+  button { font-family: inherit; }
+  code, .mono { font-family: var(--mono); font-size: .9em; }
+  code {
+    color: #B9C9E8;
+    background: rgba(110, 158, 255, .08);
+    border: 1px solid rgba(110, 158, 255, .14);
+    border-radius: 5px;
+    padding: 1px 5px;
+    word-break: break-word;
+  }
+  a { color: var(--blue); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+
+  /* ---------- Topbar ---------- */
+  .topbar {
+    position: sticky; top: 0; z-index: 50;
+    background: var(--chrome);
+    backdrop-filter: blur(14px);
+    border-bottom: 1px solid var(--line);
+  }
+  .topbarIn {
+    max-width: 1480px; margin: 0 auto; padding: 10px 24px;
+    display: flex; align-items: center; gap: 18px;
+  }
+  .brand { display: flex; align-items: center; gap: 10px; flex: 0 0 auto; }
+  .brand img { width: 30px; height: 30px; border-radius: 8px; }
+  .brandName { font-weight: 700; letter-spacing: .02em; font-size: 14.5px; }
+  .brandName small { display: block; font-weight: 400; color: var(--text3); font-size: 11px; letter-spacing: .04em; }
+  .navLinks { display: flex; align-items: center; gap: 2px; margin-left: 12px; flex-wrap: wrap; }
+  .navLinks a {
+    color: var(--text2); text-decoration: none; font-size: 13px; padding: 6px 10px; border-radius: 8px;
+    transition: background .15s, color .15s; white-space: nowrap;
+  }
+  .navLinks a:hover { color: var(--text); background: var(--panel3); }
+  .navLinks a.active { color: var(--text); background: var(--blueSoft); }
+  .topMeta { margin-left: auto; display: flex; align-items: center; gap: 8px; }
+  .pill {
+    display: inline-flex; align-items: center; gap: 5px;
+    border: 1px solid var(--line); background: var(--panel); color: var(--text2);
+    padding: 3px 9px; border-radius: 999px; font-size: 11.5px; white-space: nowrap;
+  }
+  .pill strong { color: var(--text); font-weight: 600; }
+  .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--green); box-shadow: 0 0 0 3px var(--greenSoft); }
+
+  /* ---------- Shell ---------- */
+  .shell { max-width: 1480px; margin: 0 auto; padding: 0 24px 72px; }
+  section { padding-top: 46px; }
+  .secHead { display: flex; align-items: flex-end; gap: 16px; margin-bottom: 20px; flex-wrap: wrap; }
+  .secNum {
+    font-family: var(--mono); font-size: 12px; color: var(--blue);
+    border: 1px solid rgba(110, 158, 255, .28); background: var(--blueSoft);
+    border-radius: 8px; padding: 4px 8px; flex: 0 0 auto;
+  }
+  .secHead h2 { margin: 0; font-size: 22px; letter-spacing: .01em; font-weight: 700; }
+  .secHead p { margin: 0; color: var(--text2); font-size: 13px; max-width: 780px; }
+  .secHead .grow { flex: 1 1 320px; min-width: 0; }
+
+  /* ---------- Hero ---------- */
+  .hero {
+    position: relative; overflow: hidden;
+    margin-top: 18px; padding: 34px 32px 28px;
+    border: 1px solid var(--line); border-radius: 20px;
+    background:
+      radial-gradient(720px 260px at 12% -10%, rgba(110, 158, 255, .20), transparent 65%),
+      radial-gradient(520px 240px at 92% 0%, rgba(79, 209, 197, .12), transparent 60%),
+      linear-gradient(180deg, #14161C, #101116);
+  }
+  .heroTop { display: flex; align-items: center; gap: 14px; }
+  .heroLogo { width: 46px; height: 46px; border-radius: 13px; box-shadow: 0 10px 28px rgba(0, 0, 0, .4); }
+  .heroEyebrow { color: var(--blue); font-size: 12px; letter-spacing: .16em; text-transform: uppercase; font-weight: 600; }
+  .hero h1 { margin: 6px 0 0; font-size: 32px; line-height: 1.25; letter-spacing: .01em; }
+  .heroSub { margin: 10px 0 0; color: var(--body); max-width: 980px; font-size: 14px; }
+  .heroSub b { color: var(--text); font-weight: 600; }
+  .heroChips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+  .stats {
+    display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 10px; margin-top: 22px;
+  }
+  .stat {
+    background: rgba(20, 21, 26, .72); border: 1px solid var(--line); border-radius: 12px;
+    padding: 12px 14px; position: relative; overflow: hidden;
+  }
+  .stat::before {
+    content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 2px;
+    background: var(--stat, var(--blue)); opacity: .8;
+  }
+  .statNum { font-size: 22px; font-weight: 700; letter-spacing: .01em; font-variant-numeric: tabular-nums; }
+  .statNum small { font-size: 12px; font-weight: 500; color: var(--text2); margin-left: 3px; }
+  .statLabel { color: var(--text2); font-size: 12px; margin-top: 2px; }
+  @media (max-width: 1240px) { .stats { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+
+  /* ---------- Cards & general ---------- */
+  .card {
+    background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius);
+  }
+  .cardPad { padding: 18px 20px; }
+  .cardTitle { margin: 0 0 6px; font-size: 14px; font-weight: 600; display: flex; align-items: center; gap: 8px; }
+  .cardTitle .tag {
+    font-size: 10.5px; font-weight: 600; letter-spacing: .04em; color: var(--accent, var(--blue));
+    background: var(--accentBg, var(--blueSoft)); border: 1px solid transparent; border-radius: 5px; padding: 1px 6px;
+  }
+  .muted { color: var(--text2); }
+  .small { font-size: 12px; }
+
+  /* ---------- Topology ---------- */
+  .topo { display: flex; flex-direction: column; }
+  .tier {
+    border: 1px solid var(--line); border-radius: 16px; background: linear-gradient(180deg, #14161B, #111217);
+    padding: 16px 18px 18px; position: relative;
+  }
+  .tierHead { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
+  .tierBadge {
+    font-family: var(--mono); font-size: 11px; padding: 2px 7px; border-radius: 6px;
+    border: 1px solid var(--lineStrong); color: var(--text2); background: var(--panel3);
+  }
+  .tierTitle { font-size: 14.5px; font-weight: 700; }
+  .tierPath { font-family: var(--mono); font-size: 11.5px; color: var(--text3); }
+  .tierHint { margin-left: auto; color: var(--text3); font-size: 12px; }
+  .tier.client { border-color: rgba(110, 158, 255, .30); }
+  .tier.server { border-color: rgba(79, 209, 197, .26); }
+  .tier.storage { border-color: rgba(183, 148, 244, .26); }
+
+  .clientGrid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+  .miniCard {
+    background: var(--panel2); border: 1px solid var(--lineSoft); border-radius: 11px; padding: 12px 14px;
+  }
+  .miniCard h4 { margin: 0 0 8px; font-size: 12.5px; font-weight: 600; color: var(--text); display: flex; align-items: center; gap: 6px; }
+  .miniCard h4 i { width: 7px; height: 7px; border-radius: 2px; background: var(--c, var(--blue)); display: inline-block; }
+  .chipRow { display: flex; flex-wrap: wrap; gap: 6px; }
+  .chip {
+    font-size: 11.5px; color: var(--text2); background: var(--inset); border: 1px solid var(--line);
+    border-radius: 6px; padding: 2px 7px; white-space: nowrap;
+  }
+  .chip.mono { font-family: var(--mono); font-size: 11px; }
+  .chip.b { color: #A9C3FF; border-color: rgba(110, 158, 255, .25); background: rgba(110, 158, 255, .08); }
+  .chip.t { color: #8FE3DA; border-color: rgba(79, 209, 197, .25); background: rgba(79, 209, 197, .08); }
+  .chip.a { color: #F7CD8B; border-color: rgba(245, 183, 89, .25); background: rgba(245, 183, 89, .08); }
+  .chip.p { color: #D2BDF8; border-color: rgba(183, 148, 244, .25); background: rgba(183, 148, 244, .08); }
+  .chip.g { color: #A4E5BE; border-color: rgba(104, 211, 145, .25); background: rgba(104, 211, 145, .08); }
+
+  /* vertical connector */
+  .vLink { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 10px 0; }
+  .vStem {
+    width: 2px; height: 22px;
+    background: repeating-linear-gradient(180deg, var(--lineStrong) 0 5px, transparent 5px 10px);
+    background-size: 2px 10px;
+    animation: stemMove 1.4s linear infinite;
+  }
+  @keyframes stemMove { to { background-position: 0 10px; } }
+  .vLabel {
+    font-size: 11.5px; color: var(--text2); border: 1px solid var(--line); background: var(--panel2);
+    border-radius: 999px; padding: 4px 12px; text-align: center; max-width: 100%;
+  }
+  .vLabel code { font-size: 11px; }
+  .vArrow { width: 0; height: 0; border-left: 5px solid transparent; border-right: 5px solid transparent; border-top: 7px solid var(--lineStrong); }
+  @media (prefers-reduced-motion: reduce) { .vStem { animation: none; } }
+
+  /* access layer bar */
+  .accessBar {
+    display: grid; grid-template-columns: 1.4fr 1fr 1fr; gap: 10px;
+    background: linear-gradient(180deg, #1A1712, #14151A);
+    border: 1px solid rgba(245, 183, 89, .28); border-radius: 12px; padding: 12px 14px; margin-bottom: 14px;
+  }
+  .accessItem { display: flex; flex-direction: column; gap: 4px; padding-left: 12px; border-left: 2px solid rgba(245, 183, 89, .5); }
+  .accessItem b { font-size: 12.5px; font-weight: 600; color: #F7CD8B; }
+  .accessItem span { font-size: 11.5px; color: var(--text2); }
+  .accessItem code { font-size: 11px; }
+
+  .engineGrid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; }
+  .engineCard {
+    text-align: left; cursor: pointer; color: inherit;
+    background: var(--panel2); border: 1px solid var(--line); border-radius: 12px; padding: 13px 14px 12px;
+    display: flex; flex-direction: column; gap: 8px; position: relative; overflow: hidden;
+    transition: transform .16s ease, border-color .16s ease, background .16s ease;
+  }
+  .engineCard::before { content: ""; position: absolute; top: 0; left: 0; right: 0; height: 2px; background: var(--ec, var(--blue)); opacity: .9; }
+  .engineCard:hover { transform: translateY(-2px); border-color: var(--lineStrong); background: var(--panel3); }
+  .engineCard:focus-visible { outline: 2px solid var(--ec, var(--blue)); outline-offset: 2px; }
+  .engineTop { display: flex; align-items: center; gap: 8px; }
+  .engineNum { font-family: var(--mono); font-size: 10.5px; color: var(--ec, var(--blue)); border: 1px solid color-mix(in srgb, var(--ec, var(--blue)) 40%, transparent); border-radius: 5px; padding: 1px 5px; }
+  .engineTitle { font-weight: 700; font-size: 13.5px; }
+  .enginePath { font-family: var(--mono); font-size: 10.5px; color: var(--text3); margin-top: -4px; }
+  .engineList { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 4px; }
+  .engineList li { font-size: 11.5px; color: var(--text2); padding-left: 10px; position: relative; }
+  .engineList li::before { content: ""; position: absolute; left: 0; top: .62em; width: 4px; height: 4px; border-radius: 50%; background: var(--ec, var(--blue)); opacity: .8; }
+  .engineFoot { margin-top: auto; font-size: 11px; color: var(--text3); display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+  .engineFoot span.go { color: var(--ec, var(--blue)); white-space: nowrap; }
+
+  .storageGrid { display: grid; grid-template-columns: 1.15fr 1.2fr 1fr; gap: 12px; }
+  .storageCard { background: var(--panel2); border: 1px solid var(--lineSoft); border-radius: 12px; padding: 13px 15px; }
+  .storageCard h4 { margin: 0 0 3px; font-size: 13px; font-weight: 600; display: flex; align-items: center; gap: 7px; }
+  .storageCard h4 i { width: 7px; height: 7px; border-radius: 50%; background: var(--sc, var(--purple)); display: inline-block; }
+  .storageCard .sub { color: var(--text3); font-size: 11.5px; margin-bottom: 9px; }
+  .tree { margin: 0; font-family: var(--mono); font-size: 11px; color: var(--text2); line-height: 1.75; white-space: pre; overflow-x: auto; }
+  .tree b { color: #D2BDF8; font-weight: 600; }
+
+  @media (max-width: 1240px) {
+    .clientGrid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .engineGrid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .storageGrid { grid-template-columns: 1fr; }
+    .topbarIn { flex-wrap: wrap; }
+    .topMeta { margin-left: 0; }
+  }
+
+  /* ---------- Flow / lifecycle ---------- */
+  .lifecycle {
+    display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 0;
+    background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 18px 16px 16px;
+  }
+  .step { position: relative; padding: 0 12px; border-left: 1px solid var(--lineSoft); }
+  .step:first-child { border-left: 0; }
+  .stepNum {
+    width: 24px; height: 24px; border-radius: 8px; display: inline-flex; align-items: center; justify-content: center;
+    font-family: var(--mono); font-size: 11px; color: var(--sc, var(--blue)); background: color-mix(in srgb, var(--sc, var(--blue)) 14%, transparent);
+    border: 1px solid color-mix(in srgb, var(--sc, var(--blue)) 32%, transparent); margin-bottom: 8px;
+  }
+  .step h4 { margin: 0 0 4px; font-size: 12.5px; font-weight: 600; }
+  .step p { margin: 0; font-size: 11.5px; color: var(--text2); line-height: 1.55; }
+  .step p code { font-size: 10.5px; }
+  .step::after {
+    content: "→"; position: absolute; top: 2px; right: -7px; color: var(--text3); font-size: 13px; z-index: 2;
+  }
+  .step:last-child::after { display: none; }
+  @media (max-width: 1240px) {
+    .lifecycle { grid-template-columns: repeat(4, minmax(0, 1fr)); row-gap: 16px; }
+    .step::after { display: none; }
+  }
+
+  .protoGrid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; margin-top: 12px; }
+  .proto {
+    background: var(--panel2); border: 1px solid var(--lineSoft); border-radius: 11px; padding: 12px 13px;
+  }
+  .proto h5 { margin: 0 0 4px; font-size: 12.5px; font-weight: 600; display: flex; align-items: center; gap: 6px; }
+  .proto h5 i { width: 6px; height: 6px; border-radius: 50%; background: var(--pc, var(--blue)); }
+  .proto p { margin: 0; font-size: 11.5px; color: var(--text2); }
+  .proto .ep { font-family: var(--mono); font-size: 10.5px; color: var(--text3); margin-top: 6px; display: block; line-height: 1.6; word-break: break-all; }
+  @media (max-width: 1240px) { .protoGrid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+  .factStrip { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+  .fact { font-size: 11.5px; color: var(--text2); background: var(--panel2); border: 1px solid var(--lineSoft); border-radius: 8px; padding: 6px 10px; }
+  .fact b { color: var(--text); font-weight: 600; }
+
+  /* ---------- Module architecture ---------- */
+  .segmented {
+    display: inline-flex; gap: 3px; padding: 3px; border-radius: 10px; background: var(--panel2); border: 1px solid var(--line);
+  }
+  .segBtn {
+    cursor: pointer; border: 0; background: transparent; color: var(--text2); font-size: 12.5px;
+    padding: 7px 13px; border-radius: 8px; display: inline-flex; align-items: center; gap: 7px; transition: background .15s, color .15s;
+  }
+  .segBtn:hover { color: var(--text); }
+  .segBtn.active { background: var(--blueSoft); color: var(--text); box-shadow: inset 0 0 0 1px rgba(110, 158, 255, .28); }
+  .segBtn small { color: var(--text3); font-size: 11px; }
+  .stackPanel { display: none; margin-top: 14px; }
+  .stackPanel.active { display: block; animation: fadeUp .22s ease; }
+  @keyframes fadeUp { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+  .modGrid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+  @media (max-width: 1240px) { .modGrid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  .modCard {
+    background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px 13px;
+    display: flex; flex-direction: column; gap: 7px; transition: border-color .15s, transform .15s;
+  }
+  .modCard:hover { border-color: var(--lineStrong); transform: translateY(-1px); }
+  .modHead { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .modHead h4 { margin: 0; font-size: 13.5px; font-weight: 650; }
+  .modHead .idx {
+    font-family: var(--mono); font-size: 10px; color: var(--mc, var(--blue)); background: color-mix(in srgb, var(--mc, var(--blue)) 12%, transparent);
+    border: 1px solid color-mix(in srgb, var(--mc, var(--blue)) 30%, transparent); border-radius: 5px; padding: 1px 5px;
+  }
+  .modPath { font-family: var(--mono); font-size: 11px; color: var(--text3); word-break: break-word; }
+  .modCard p { margin: 0; font-size: 12.5px; color: var(--body); line-height: 1.6; }
+  .modTags { margin-top: 2px; display: flex; flex-wrap: wrap; gap: 6px; }
+
+  /* ---------- Module detail tabs ---------- */
+  .moduleLayout { display: grid; grid-template-columns: 268px minmax(0, 1fr); gap: 16px; align-items: start; }
+  .moduleTabs { position: sticky; top: 78px; display: flex; flex-direction: column; gap: 4px; }
+  .modTab {
+    text-align: left; cursor: pointer; border: 1px solid transparent; background: transparent; color: var(--text2);
+    padding: 10px 12px; border-radius: 10px; display: flex; align-items: flex-start; gap: 10px; font-size: 13px;
+    transition: background .15s, color .15s, border-color .15s;
+  }
+  .modTab:hover { background: var(--panel2); color: var(--text); }
+  .modTab.active { background: var(--panel2); color: var(--text); border-color: var(--lineStrong); box-shadow: inset 2px 0 0 var(--tc, var(--blue)); }
+  .modTab .n { font-family: var(--mono); font-size: 10.5px; color: var(--tc, var(--blue)); margin-top: 2px; flex: 0 0 auto; }
+  .modTab small { display: block; color: var(--text3); font-size: 11px; margin-top: 1px; font-weight: 400; }
+  .modulePanels { min-width: 0; }
+  .modPanel { display: none; }
+  .modPanel.active { display: block; animation: fadeUp .22s ease; }
+  .panelCard {
+    background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 22px 24px 24px;
+  }
+  .panelHead { display: flex; align-items: flex-start; gap: 12px; flex-wrap: wrap; margin-bottom: 6px; }
+  .panelHead h3 { margin: 0; font-size: 18px; letter-spacing: .01em; }
+  .panelHead .badge { margin-top: 3px; }
+  .panelLead { color: var(--body); font-size: 13.5px; margin: 8px 0 16px; max-width: 1040px; }
+  .pathChips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 16px; }
+  .pathChips span { font-family: var(--mono); font-size: 11px; color: var(--text2); background: var(--inset); border: 1px solid var(--line); border-radius: 6px; padding: 3px 7px; }
+  .subHead { font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: var(--text3); font-weight: 600; margin: 20px 0 9px; display: flex; align-items: center; gap: 8px; }
+  .subHead::after { content: ""; height: 1px; flex: 1; background: var(--lineSoft); }
+  .flow { display: flex; flex-wrap: wrap; align-items: stretch; gap: 8px; }
+  .flowStep {
+    background: var(--panel3); border: 1px solid var(--line); border-radius: 10px; padding: 9px 12px;
+    font-size: 12px; color: var(--body); flex: 0 1 auto; max-width: 100%;
+  }
+  .flowStep b { display: block; font-size: 12px; color: var(--text); font-weight: 600; margin-bottom: 2px; }
+  .flowStep small { display: block; color: var(--text2); font-size: 11px; line-height: 1.5; }
+  .flowArrow { display: flex; align-items: center; color: var(--text3); font-size: 14px; }
+  .flowStack { display: flex; flex-direction: column; gap: 8px; }
+  .flowStack .flowStep { width: 100%; }
+  .arrowDown { text-align: center; color: var(--text3); font-size: 13px; line-height: 1; }
+  .grid2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  @media (max-width: 1100px) { .grid2 { grid-template-columns: 1fr; } }
+  .infoBox { background: var(--panel2); border: 1px solid var(--lineSoft); border-radius: 11px; padding: 13px 15px; }
+  .infoBox h5 { margin: 0 0 6px; font-size: 12.5px; font-weight: 600; color: var(--text); display: flex; align-items: center; gap: 6px; }
+  .infoBox h5 i { width: 6px; height: 6px; border-radius: 50%; background: var(--ic, var(--blue)); }
+  .infoBox p { margin: 0; font-size: 12px; color: var(--text2); line-height: 1.62; }
+  .infoBox ul { margin: 0; padding-left: 16px; font-size: 12px; color: var(--text2); line-height: 1.7; }
+  .infoBox li::marker { color: var(--ic, var(--blue)); }
+  .bullets { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 6px; font-size: 12.8px; color: var(--body); }
+  .bullets li::marker { color: var(--blue); }
+  .bullets code { font-size: 11.5px; }
+  .srcList { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 14px; margin: 0; padding: 0; list-style: none; }
+  .srcList li { font-family: var(--mono); font-size: 11.5px; color: var(--text2); padding: 5px 8px; background: var(--inset); border: 1px solid var(--lineSoft); border-radius: 7px; word-break: break-all; }
+  .srcList li b { color: #B9C9E8; font-weight: 500; }
+  @media (max-width: 1100px) { .moduleLayout { grid-template-columns: 1fr; } .moduleTabs { position: static; flex-direction: row; flex-wrap: wrap; } .modTab { flex: 1 1 200px; } }
+  .callout {
+    border: 1px solid rgba(245, 183, 89, .26); background: rgba(245, 183, 89, .07); border-radius: 11px;
+    padding: 11px 14px; font-size: 12.3px; color: #EBD6B4; margin-top: 14px;
+  }
+  .callout b { color: #F7CD8B; }
+
+  /* ---------- Data model ---------- */
+  .dmGrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  @media (max-width: 1100px) { .dmGrid { grid-template-columns: 1fr; } }
+  .dmGroup { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px 16px 14px; }
+  .dmGroupHead { display: flex; align-items: center; gap: 9px; margin-bottom: 11px; }
+  .dmGroupHead h4 { margin: 0; font-size: 13.5px; font-weight: 650; }
+  .dmGroupHead .count { margin-left: auto; font-family: var(--mono); font-size: 11px; color: var(--text3); }
+  .dmGroupHead i { width: 8px; height: 8px; border-radius: 3px; background: var(--gc, var(--blue)); }
+  .tableGrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  @media (max-width: 640px) { .tableGrid { grid-template-columns: 1fr; } }
+  .tableCard { background: var(--panel2); border: 1px solid var(--lineSoft); border-radius: 10px; padding: 9px 11px; }
+  .tableCard .tn { font-family: var(--mono); font-size: 11.5px; color: var(--tc, var(--blue)); font-weight: 600; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .tableCard .tn em { font-style: normal; font-family: var(--font); font-size: 10px; color: var(--text3); border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; }
+  .tableCard .tf { margin-top: 4px; font-size: 11px; color: var(--text2); line-height: 1.6; }
+  .tableCard .tf code { font-size: 10.5px; padding: 0 4px; }
+  .relList { display: flex; flex-direction: column; gap: 7px; margin-top: 14px; }
+  .relItem { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text2); flex-wrap: wrap; }
+  .relItem .node { font-family: var(--mono); font-size: 11px; color: #C7D4EE; background: var(--inset); border: 1px solid var(--line); border-radius: 6px; padding: 2px 7px; }
+  .relItem .rel { color: var(--text3); font-family: var(--mono); font-size: 11px; }
+
+  /* ---------- Mechanisms ---------- */
+  .mechGrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  @media (max-width: 1100px) { .mechGrid { grid-template-columns: 1fr; } }
+  .mech { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px 18px 16px; display: flex; flex-direction: column; gap: 10px; }
+  .mech h4 { margin: 0; font-size: 13.5px; font-weight: 650; display: flex; align-items: center; gap: 8px; }
+  .mech h4 .tag { font-family: var(--mono); font-size: 10px; color: var(--mc, var(--blue)); background: color-mix(in srgb, var(--mc, var(--blue)) 12%, transparent); border: 1px solid color-mix(in srgb, var(--mc, var(--blue)) 28%, transparent); border-radius: 5px; padding: 1px 6px; }
+  .mech > p { margin: 0; font-size: 12.3px; color: var(--text2); }
+  table.matrix { width: 100%; border-collapse: collapse; font-size: 11.8px; }
+  table.matrix th, table.matrix td { border-bottom: 1px solid var(--lineSoft); padding: 7px 8px; text-align: left; vertical-align: top; }
+  table.matrix th { color: var(--text3); font-weight: 600; font-size: 11px; white-space: nowrap; }
+  table.matrix td { color: var(--text2); }
+  table.matrix td:first-child { color: var(--text); }
+  table.matrix tr:last-child td { border-bottom: 0; }
+  .yes { color: var(--green) !important; }
+  .no { color: var(--red) !important; }
+  .stateRow { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+  .state { font-family: var(--mono); font-size: 11.5px; padding: 4px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel2); color: var(--text2); }
+  .state.pending { color: var(--amber); border-color: rgba(245, 183, 89, .3); background: var(--amberSoft); }
+  .state.running { color: var(--blue); border-color: rgba(110, 158, 255, .3); background: var(--blueSoft); }
+  .state.completed { color: var(--green); border-color: rgba(104, 211, 145, .3); background: var(--greenSoft); }
+  .state.failed { color: var(--red); border-color: rgba(248, 113, 113, .3); background: var(--redSoft); }
+  .state.cancelled { color: var(--text2); }
+  .stateArrow { color: var(--text3); font-size: 12px; }
+  .mech .flowStep { font-size: 11.5px; padding: 7px 10px; }
+
+  /* ---------- Runbook / footer ---------- */
+  .runGrid { display: grid; grid-template-columns: 1.25fr 1fr; gap: 12px; }
+  @media (max-width: 1100px) { .runGrid { grid-template-columns: 1fr; } }
+  pre.cmd {
+    margin: 0; background: var(--inset); border: 1px solid var(--line); border-radius: 11px; padding: 14px 16px;
+    font-family: var(--mono); font-size: 11.8px; color: #C9D6F0; line-height: 1.8; overflow-x: auto;
+  }
+  pre.cmd .c { color: var(--text3); }
+  .kv { display: grid; grid-template-columns: 238px minmax(0, 1fr); gap: 7px 14px; font-size: 12px; }
+  .kv dt { color: var(--text3); font-family: var(--mono); font-size: 11px; margin: 0; overflow-wrap: anywhere; }
+  .kv dd { margin: 0; color: var(--text2); }
+  .pathGrid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+  @media (max-width: 1000px) { .pathGrid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .kv { grid-template-columns: 1fr; gap: 2px 0; } .kv dd { margin-bottom: 8px; } }
+  .pathStep { background: var(--panel2); border: 1px solid var(--lineSoft); border-radius: 10px; padding: 11px 13px; }
+  .pathStep b { display: block; font-size: 12.5px; margin-bottom: 3px; }
+  .pathStep span { display: block; font-size: 11.5px; color: var(--text2); line-height: 1.6; }
+  .pathStep .pn { font-family: var(--mono); font-size: 10px; color: var(--blue); margin-right: 6px; }
+  footer.pageFoot {
+    margin-top: 44px; padding-top: 18px; border-top: 1px solid var(--line);
+    display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap; color: var(--text3); font-size: 12px;
+  }
+  .toTop {
+    position: fixed; right: 22px; bottom: 22px; z-index: 60;
+    width: 40px; height: 40px; border-radius: 12px; border: 1px solid var(--lineStrong);
+    background: var(--panel2); color: var(--text2); cursor: pointer; font-size: 15px;
+    opacity: 0; pointer-events: none; transition: opacity .2s, transform .2s;
+  }
+  .toTop.show { opacity: 1; pointer-events: auto; }
+  .toTop:hover { color: var(--text); transform: translateY(-2px); }
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="topbarIn">
+    <div class="brand">
+      <img src="../packages/assets/logoBadge.svg" alt="TakeOne" />
+      <div class="brandName">TakeOne 架构全景<small>ARCHITECTURE OVERVIEW</small></div>
+    </div>
+    <nav class="navLinks" id="navLinks">
+      <a href="#overview" class="active">总览</a>
+      <a href="#system">系统架构</a>
+      <a href="#lifecycle">请求链路</a>
+      <a href="#modules">模块架构</a>
+      <a href="#details">模块详解</a>
+      <a href="#data">数据模型</a>
+      <a href="#mechanisms">关键机制</a>
+      <a href="#runbook">运行导览</a>
+    </nav>
+    <div class="topMeta">
+      <span class="pill"><span class="dot"></span>PRD <strong>v1.2.0</strong></span>
+      <span class="pill">API <strong>v1.3.0</strong></span>
+    </div>
+  </div>
+</header>
+
+<main class="shell">
+
+  <!-- ================= HERO ================= -->
+  <section id="overview" style="padding-top: 0">
+    <div class="hero">
+      <div class="heroTop">
+        <img class="heroLogo" src="../packages/assets/logoBadge.svg" alt="TakeOne" />
+        <div>
+          <div class="heroEyebrow">System · Module · Detailed Design</div>
+          <h1>TakeOne 系统架构全景图</h1>
+        </div>
+      </div>
+      <p class="heroSub">
+        TakeOne 是面向短剧 / 漫剧团队的 <b>AI 协作创作工作台</b>：桌面浏览器里的 <code>apps/web</code>（Vue 3 + TypeScript）负责画布、文档与助手交互；
+        单一 Java 进程 <code>apps/server</code>（Spring Boot 3 + AgentScope Java + JDK 21 虚拟线程，端口 3000）统一承接鉴权、项目协作、多智能体编排与声明式媒体运行时；
+        数据落到 <b>PostgreSQL 16</b> 与 <b>受管本地磁盘</b>。本页从系统拓扑一路拆到各模块的职责、流程与关键设计，所有内容依据仓库源码与现行基准文档整理。
+      </p>
+      <div class="heroChips">
+        <span class="pill">Monorepo：<strong>apps/* + packages/*</strong>（Bun workspace）</span>
+        <span class="pill">前端：<strong>Vue 3 · Vite 8 · Pinia · Vue Flow · Dockview · TipTap</strong></span>
+        <span class="pill">后端：<strong>Spring Boot 3.5.7 · MyBatis-Plus · Flyway · AgentScope 2.0.5</strong></span>
+        <span class="pill">存储：<strong>PostgreSQL 16 · 本地受管目录</strong></span>
+      </div>
+      <div class="stats">
+        <div class="stat" style="--stat: var(--blue)"><div class="statNum">2<small>个应用</small></div><div class="statLabel">apps/web · apps/server</div></div>
+        <div class="stat" style="--stat: var(--blue)"><div class="statNum">88<small>个接口</small></div><div class="statLabel">8 组 REST / 流式端点</div></div>
+        <div class="stat" style="--stat: var(--purple)"><div class="statNum">14<small>张表</small></div><div class="statLabel">Flyway V1–V4</div></div>
+        <div class="stat" style="--stat: var(--teal)"><div class="statNum">7<small>种节点</small></div><div class="statLabel">文本 / 图片 / 视频 / 音频</div></div>
+        <div class="stat" style="--stat: var(--teal)"><div class="statNum">5<small>种扩展</small></div><div class="statLabel">文档工作台视图</div></div>
+        <div class="stat" style="--stat: var(--amber)"><div class="statNum">10<small>工具包</small></div><div class="statLabel">Agent 领域能力</div></div>
+        <div class="stat" style="--stat: var(--amber)"><div class="statNum">5<small>子代理角色</small></div><div class="statLabel">4 专职 + 1 通用</div></div>
+        <div class="stat" style="--stat: var(--green)"><div class="statNum">1<small>后端进程</small></div><div class="statLabel">无跨进程运行时依赖</div></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= 01 SYSTEM ================= -->
+  <section id="system">
+    <div class="secHead">
+      <span class="secNum">01</span>
+      <div class="grow">
+        <h2>系统架构：分层拓扑</h2>
+        <p>浏览器只与单一 Java 后端通信；后端在同一进程内完成「鉴权拦截 → 权限守卫 → 业务服务 → 智能体 / 媒体引擎 → 数据与文件持久化」。点击下方引擎卡片可直达对应模块详解。</p>
+      </div>
+    </div>
+
+    <div class="topo">
+      <!-- Client tier -->
+      <div class="tier client">
+        <div class="tierHead">
+          <span class="tierBadge">CLIENT</span>
+          <span class="tierTitle">浏览器客户端</span>
+          <span class="tierPath">apps/web · Vue 3 + TypeScript + Vite</span>
+          <span class="tierHint">桌面浏览器 1280–1920px 为主设计区间 · 仅 Web 端</span>
+        </div>
+        <div class="clientGrid">
+          <div class="miniCard">
+            <h4><i style="--c: var(--blue)"></i>页面路由</h4>
+            <div class="chipRow">
+              <span class="chip mono">/login</span>
+              <span class="chip mono">/hello</span>
+              <span class="chip mono">/home</span>
+              <span class="chip mono">/workspace</span>
+              <span class="chip">设置中心</span>
+            </div>
+            <p class="small muted" style="margin:8px 0 0">authGuard：先 <code>/api/auth/me</code>，再按 <code>helloCompleted</code> 分流。</p>
+          </div>
+          <div class="miniCard">
+            <h4><i style="--c: var(--teal)"></i>工作台主舞台</h4>
+            <div class="chipRow">
+              <span class="chip t">画布面板</span>
+              <span class="chip t">文档面板</span>
+              <span class="chip t">素材库</span>
+              <span class="chip t">TakeOne 助手</span>
+              <span class="chip t">设置弹窗</span>
+            </div>
+            <p class="small muted" style="margin:8px 0 0">Vue Flow 画布 + Dockview / 标签分屏文档 + 右侧可收起助手栏。</p>
+          </div>
+          <div class="miniCard">
+            <h4><i style="--c: var(--amber)"></i>节点与扩展</h4>
+            <div class="chipRow">
+              <span class="chip a">7 种画布节点</span>
+              <span class="chip a">nodeCore 公共内核</span>
+              <span class="chip a">5 种文档扩展</span>
+              <span class="chip a">node:* 工具声明</span>
+            </div>
+            <p class="small muted" style="margin:8px 0 0">节点组件同时是 Agent 可调用的工具声明来源。</p>
+          </div>
+          <div class="miniCard">
+            <h4><i style="--c: var(--purple)"></i>通信方式</h4>
+            <div class="chipRow">
+              <span class="chip p mono">Cookie takeOneSession</span>
+              <span class="chip p mono">REST JSON</span>
+              <span class="chip p mono">Range 媒体流</span>
+              <span class="chip p mono">SSE</span>
+              <span class="chip p mono">NDJSON</span>
+              <span class="chip p mono">Chunked JSON</span>
+            </div>
+            <p class="small muted" style="margin:8px 0 0">Pinia 管状态（auth / hello / settings / workspace）；Axios 管普通请求。</p>
+          </div>
+        </div>
+      </div>
+
+      <div class="vLink">
+        <span class="vStem"></span>
+        <div class="vLabel">HTTPS · 同源 Cookie <code>takeOneSession</code>（HttpOnly · SameSite=Lax）· 除 3 个公开端点外 85 个接口全部校验</div>
+        <span class="vArrow"></span>
+      </div>
+
+      <!-- Server tier -->
+      <div class="tier server">
+        <div class="tierHead">
+          <span class="tierBadge">SERVER</span>
+          <span class="tierTitle">统一核心后端与智能体运行时</span>
+          <span class="tierPath">apps/server · Spring Boot 3.5.7 · JDK 21 虚拟线程 · AgentScope Java 2.0.5 · :3000</span>
+          <span class="tierHint">单进程 · 无跨进程运行时依赖</span>
+        </div>
+
+        <div class="accessBar">
+          <div class="accessItem">
+            <b>SessionCookieInterceptor</b>
+            <span>拦截 <code>/api/**</code>；仅 <code>/api/auth/bootstrap</code>、<code>register</code>、<code>login</code> 公开；解析 Cookie → SHA-256 查会话表 → 校验过期与账号状态 → 写入 <code>CurrentUserContext</code></span>
+          </div>
+          <div class="accessItem">
+            <b>AuthRateLimiter + 异常处理</b>
+            <span>按 IP / 用户名双维度滑动窗口限流（默认 10 次失败 / 300s，冷却 300s）；<code>GlobalExceptionHandler</code> 统一收敛为 <code>ApiResponse&lt;T&gt;</code> 信封</span>
+          </div>
+          <div class="accessItem">
+            <b>WorkspaceGuard + 三级 RBAC</b>
+            <span>所有带 <code>directory</code> 的接口：<code>PathSandbox</code> 校验路径 → 查项目成员表 → 按 <code>owner / manager / editor</code> 最低角色放行或 403</span>
+          </div>
+        </div>
+
+        <div class="engineGrid">
+          <button class="engineCard" style="--ec: var(--amber)" data-module="m-auth" title="查看认证模块详解">
+            <div class="engineTop"><span class="engineNum">01</span><span class="engineTitle">认证与系统管理</span></div>
+            <div class="enginePath">auth/ · service/auth · controller/admin</div>
+            <ul class="engineList">
+              <li>Argon2id 密码散列 + PBKDF2 兼容升级</li>
+              <li>256-bit 会话令牌，仅存 SHA-256 摘要</li>
+              <li>注册开关 / 用户启停 / 重置密码 / 级联删号</li>
+              <li>首管理员一次性认领 v1.0 存量数据</li>
+            </ul>
+            <div class="engineFoot"><span>认证 7 · 管理 6 个接口</span><span class="go">查看详解 →</span></div>
+          </button>
+
+          <button class="engineCard" style="--ec: var(--blue)" data-module="m-workspace" title="查看工作区模块详解">
+            <div class="engineTop"><span class="engineNum">02</span><span class="engineTitle">工作区与项目协作</span></div>
+            <div class="enginePath">controller/workspace · service/workspace</div>
+            <ul class="engineList">
+              <li>项目 CRUD、成员管理、转让与退出</li>
+              <li>文件树读写 / 复制 / 移动 / 图片导入 / Range</li>
+              <li>SHA-256 revision 乐观锁 + 同路径互斥</li>
+              <li>目录按项目 ID 托管与启动迁移</li>
+            </ul>
+            <div class="engineFoot"><span>18 个接口</span><span class="go">查看详解 →</span></div>
+          </button>
+
+          <button class="engineCard" style="--ec: var(--teal)" data-module="m-personal" title="查看个人域模块详解">
+            <div class="engineTop"><span class="engineNum">03</span><span class="engineTitle">个人域</span></div>
+            <div class="enginePath">settings · asset · skill · model</div>
+            <ul class="engineList">
+              <li>设置 / 个性化文档 / 个人记忆与行为准则</li>
+              <li>个人素材库、自定义技能安装与导出</li>
+              <li>语言 / 媒体模型供应商与密钥（按用户隔离）</li>
+              <li>全部由 <code>currentUser.id</code> 定位，不接受 userId 入参</li>
+            </ul>
+            <div class="engineFoot"><span>设置 5 · 资产与技能 17 · 模型 7</span><span class="go">查看详解 →</span></div>
+          </button>
+
+          <button class="engineCard" style="--ec: var(--purple)" data-module="m-agent" title="查看智能体运行时详解">
+            <div class="engineTop"><span class="engineNum">04</span><span class="engineTitle">多智能体运行时</span></div>
+            <div class="enginePath">agent/{runtime,multi,tools,bridge}</div>
+            <ul class="engineList">
+              <li>AgentScope ReActAgent（默认最多 50 轮）</li>
+              <li>10 个领域工具包 + 动态 <code>node:*</code> 工具</li>
+              <li>并行 Fan-out / 串行 Pipeline 调度子代理</li>
+              <li><code>askUser</code> 授权门控 + <code>canvasCall</code> 反向桥</li>
+            </ul>
+            <div class="engineFoot"><span>10 个接口 · NDJSON 流</span><span class="go">查看详解 →</span></div>
+          </button>
+
+          <button class="engineCard" style="--ec: var(--rose)" data-module="m-media" title="查看媒体引擎详解">
+            <div class="engineTop"><span class="engineNum">05</span><span class="engineTitle">媒体引擎与合成</span></div>
+            <div class="enginePath">media/* · proxy/* · controller/ffmpeg</div>
+            <ul class="engineList">
+              <li>声明式 JSON 模板 + SSRF 防护 + 凭据脱敏</li>
+              <li>同步生成（Chunked 保活）/ 异步任务状态机</li>
+              <li>余额订阅注册表（进程内快照，1500ms 重试）</li>
+              <li>FFmpeg 安装管理、探针、剪辑拼接与截图</li>
+            </ul>
+            <div class="engineFoot"><span>媒体 18 个接口 · FFmpeg 5 个</span><span class="go">查看详解 →</span></div>
+          </button>
+        </div>
+      </div>
+
+      <div class="vLink">
+        <span class="vStem"></span>
+        <div class="vLabel">MyBatis-Plus 3.5.14 · Flyway V1–V4 自动迁移 · <code>PathSandbox</code> 受管目录 · 同路径互斥队列</div>
+        <span class="vArrow"></span>
+      </div>
+
+      <!-- Storage tier -->
+      <div class="tier storage">
+        <div class="tierHead">
+          <span class="tierBadge">STORAGE</span>
+          <span class="tierTitle">唯一权威数据源与外部依赖</span>
+          <span class="tierPath">PostgreSQL 16 · TOONFLOW_DATA_DIR · 外部模型供应商</span>
+          <span class="tierHint">文件内容留在受管磁盘，元数据与权限落在数据库</span>
+        </div>
+        <div class="storageGrid">
+          <div class="storageCard" style="--sc: var(--purple)">
+            <h4><i></i>PostgreSQL 16</h4>
+            <div class="sub">唯一权威数据源 · Flyway V1–V4 · 共 14 张表</div>
+            <div class="chipRow">
+              <span class="chip p">账号与配置 8</span>
+              <span class="chip p">项目与成员 2</span>
+              <span class="chip p">智能体会话 3</span>
+              <span class="chip p">媒体任务 1</span>
+            </div>
+            <p class="small muted" style="margin:8px 0 0">个人域表主键统一带 <code>user_id</code>；会话表只存令牌摘要；V3/V4 记录按外键级联清理。</p>
+          </div>
+          <div class="storageCard" style="--sc: var(--teal)">
+            <h4><i></i>受管本地磁盘</h4>
+            <div class="sub">TOONFLOW_DATA_DIR（默认 <code>../../data</code>），所有路径经 PathSandbox 校验</div>
+            <pre class="tree"><b>data/</b>
+├── ffmpeg/                    <span style="color:var(--text3)"># 全站共享二进制</span>
+├── users/&lt;userId&gt;/
+│   ├── assets/                <span style="color:var(--text3)"># 个人素材库</span>
+│   └── skills/                <span style="color:var(--text3)"># 个人自定义技能</span>
+└── workspaces/&lt;projectId&gt;/
+    ├── 画布N.json / *.md      <span style="color:var(--text3)"># 成员共享</span>
+    └── assets/                <span style="color:var(--text3)"># 项目产物</span></pre>
+          </div>
+          <div class="storageCard" style="--sc: var(--blue)">
+            <h4><i></i>外部能力</h4>
+            <div class="sub">凭据与配置均来自发起用户本人</div>
+            <div class="chipRow" style="margin-bottom:8px">
+              <span class="chip b">OpenAI 兼容</span>
+              <span class="chip b">DashScope</span>
+              <span class="chip b">Anthropic</span>
+              <span class="chip b">声明式 HTTP 媒体供应商</span>
+              <span class="chip b">ComfyUI 适配</span>
+              <span class="chip b">FFmpeg / FFprobe</span>
+            </div>
+            <p class="small muted" style="margin:0">媒体引擎出站前校验目标 URL（默认禁止私网）；语言模型支持 <code>/v1/models</code> 探测与在线调试（仅 admin 调试本人配置）。</p>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= 02 LIFECYCLE ================= -->
+  <section id="lifecycle">
+    <div class="secHead">
+      <span class="secNum">02</span>
+      <div class="grow">
+        <h2>一次请求的完整生命周期</h2>
+        <p>所有接口（JSON、媒体流、SSE、NDJSON、Chunked）共用同一条入口链路：先鉴权，再校验项目成员与角色，然后进入业务服务，最终以对应协议形态输出。</p>
+      </div>
+    </div>
+
+    <div class="lifecycle">
+      <div class="step" style="--sc: var(--blue)">
+        <span class="stepNum">1</span>
+        <h4>浏览器发起请求</h4>
+        <p>Axios / <code>fetch</code> / 媒体标签 / <code>EventSource</code> 同源自动携带 <code>takeOneSession</code> Cookie（URL 中不拼 Token）。</p>
+      </div>
+      <div class="step" style="--sc: var(--amber)">
+        <span class="stepNum">2</span>
+        <h4>会话拦截与解析</h4>
+        <p><code>SessionCookieInterceptor</code> 拦截 <code>/api/**</code>：公开端点直接放行；其余校验会话是否存在、是否过期、账号是否 <code>active</code>，写入 <code>CurrentUserContext</code>。</p>
+      </div>
+      <div class="step" style="--sc: var(--amber)">
+        <span class="stepNum">3</span>
+        <h4>Controller 参数校验</h4>
+        <p>88 个接口按 8 组划分；解析请求体、multipart 或流式参数；同步异常由 <code>GlobalExceptionHandler</code> 转为统一错误码与 <code>ApiResponse</code>。</p>
+      </div>
+      <div class="step" style="--sc: var(--green)">
+        <span class="stepNum">4</span>
+        <h4>项目权限守卫</h4>
+        <p><code>WorkspaceGuard</code> / <code>ProjectAccessService</code>：<code>PathSandbox</code> 校验 <code>directory</code> 在 <code>data/workspaces/&lt;id&gt;</code> 内 → 查成员表 → 按操作所需最低角色放行。</p>
+      </div>
+      <div class="step" style="--sc: var(--teal)">
+        <span class="stepNum">5</span>
+        <h4>Service 业务处理</h4>
+        <p>事务与乐观锁（<code>PerPathMutexQueue</code> + SHA-256 <code>revision</code>）、模板校验、任务状态机、智能体编排等核心逻辑。</p>
+      </div>
+      <div class="step" style="--sc: var(--purple)">
+        <span class="stepNum">6</span>
+        <h4>数据与文件持久化</h4>
+        <p>MyBatis-Plus 读写 PostgreSQL；受管目录同目录临时文件 + 原子 <code>rename</code> 写入；个人域数据按 <code>userId</code> 物理隔离。</p>
+      </div>
+      <div class="step" style="--sc: var(--rose)">
+        <span class="stepNum">7</span>
+        <h4>按协议输出响应</h4>
+        <p>普通 JSON 信封、二进制 Range、NDJSON 事件流、SSE 事件流或 Chunked JSON；流式接口持续 flush 并发送保活心跳。</p>
+      </div>
+    </div>
+
+    <div class="protoGrid">
+      <div class="proto" style="--pc: var(--blue)">
+        <h5><i></i>JSON 信封</h5>
+        <p><code>{ code, data, message }</code>；错误码与 HTTP 状态语义一致（400/401/403/404/409/413/415/424/429/500/502）。</p>
+        <span class="ep">除流式与二进制接口外的全部 REST</span>
+      </div>
+      <div class="proto" style="--pc: var(--purple)">
+        <h5><i></i>Binary Range</h5>
+        <p>图片 / 视频 / 音频读取支持 Range，浏览器媒体标签可直接拖动播放与截帧。</p>
+        <span class="ep">GET /api/workspaces/files/read ...</span>
+      </div>
+      <div class="proto" style="--pc: var(--teal)">
+        <h5><i></i>NDJSON</h5>
+        <p>每行一个紧凑 JSON 帧；20s 写入单独换行保活；终结帧 <code>{"type":"done"}</code>，错误写 <code>{"type":"error"}</code>。</p>
+        <span class="ep">POST /api/agent<br/>POST /api/providers/debug/run</span>
+      </div>
+      <div class="proto" style="--pc: var(--green)">
+        <h5><i></i>SSE</h5>
+        <p><code>text/event-stream</code>；注释帧 <code>: keepalive</code> 20s（FFmpeg 为 1s）；终结事件 end / result / error。</p>
+        <span class="ep">POST /api/ai/generate<br/>GET /api/ai/media/balanceEvents<br/>POST /api/ffmpeg/execute</span>
+      </div>
+      <div class="proto" style="--pc: var(--amber)">
+        <h5><i></i>Chunked JSON</h5>
+        <p>先 flush 200 响应头，等待生成期间每 20s 写一个前导 <code>\n</code>；结束时一次性写入单个 JSON。客户端须检查 <code>body.code === 200</code>。</p>
+        <span class="ep">POST /api/ai/media/generate</span>
+      </div>
+    </div>
+
+    <div class="factStrip">
+      <span class="fact">会话有效期：<b>24 小时</b>，勾选记住我 <b>30 天</b></span>
+      <span class="fact">Token：<b>256-bit</b> 随机 → Base64URL；库中只存 <b>SHA-256</b></span>
+      <span class="fact">公开接口仅 <b>3 个</b>：bootstrap / register / login</span>
+      <span class="fact">限流默认：<b>10 次失败 / 300s</b>，冷却 <b>300s</b> → 429 + <code>retryAfterSeconds</code></span>
+      <span class="fact">上传上限：<b>100MB</b> / 文件；图片导入 <b>20MB</b> 且校验魔数</span>
+      <span class="fact">并发会话锁冲突：<b>409</b>；版本冲突：<b>409 ESTALE</b>；FFmpeg 缺失：<b>424</b></span>
+    </div>
+  </section>
+
+  <!-- ================= 03 MODULES ================= -->
+  <section id="modules">
+    <div class="secHead">
+      <span class="secNum">03</span>
+      <div class="grow">
+        <h2>模块架构：代码组织与职责边界</h2>
+        <p>仓库是一个 Bun workspace：前端 <code>apps/web</code>、后端 <code>apps/server</code> 与 6 个共享子包。切换下方视图查看各模块的路径、职责与关键标签。</p>
+      </div>
+      <div class="segmented" role="tablist" aria-label="模块分层">
+        <button class="segBtn active" data-stack="stackWeb" role="tab">前端 apps/web <small>10 模块</small></button>
+        <button class="segBtn" data-stack="stackServer" role="tab">后端 apps/server <small>9 模块</small></button>
+        <button class="segBtn" data-stack="stackShared" role="tab">共享包与门禁 <small>6 模块</small></button>
+      </div>
+    </div>
+
+    <div class="stackPanel active" id="stackWeb">
+      <div class="modGrid">
+        <div class="modCard" style="--mc: var(--blue)">
+          <div class="modHead"><span class="idx">W01</span><h4>应用入口与路由</h4></div>
+          <div class="modPath">src/main.ts · app.vue · router/index.ts</div>
+          <p>装配 Pinia 与路由；hash 路由 5 条；<code>authGuard</code> 先确认登录态并加载设置，再按 <code>helloCompleted</code> 重定向 <code>/login</code> → <code>/hello</code> / <code>/home</code>。</p>
+          <div class="modTags"><span class="chip b">Vue Router 5</span><span class="chip b">按需懒加载</span><span class="chip b">redirect 保留目标</span></div>
+        </div>
+        <div class="modCard" style="--mc: var(--blue)">
+          <div class="modHead"><span class="idx">W02</span><h4>登录 · 引导 · 首页</h4></div>
+          <div class="modPath">src/pages/login · hello · home</div>
+          <p>登录注册双栏页；按账号模型状态展示首次引导；首页提供创意输入、模板/附件/模型选择与项目列表（全部 / 我拥有的 / 共享给我的，网格或列表视图）+ 成员管理弹窗。</p>
+          <div class="modTags"><span class="chip b">3 个页面</span><span class="chip b">成员三级角色</span><span class="chip b">项目排序/筛选</span></div>
+        </div>
+        <div class="modCard" style="--mc: var(--teal)">
+          <div class="modHead"><span class="idx">W03</span><h4>工作台外壳</h4></div>
+          <div class="modPath">src/pages/workspace/index.vue</div>
+          <p>左侧导航栏（画布 / 素材库 / 文档 / 技能与模型 / 快速打开 / 设置）+ 顶栏面包屑与面板切换 + 主舞台（画布 keep-alive 隐藏、文档按需挂载）+ 右侧助手栏（可收起、可拖宽）+ 底部工具条与使用手册。</p>
+          <div class="modTags"><span class="chip t">三面板布局</span><span class="chip t">切换不打断任务</span><span class="chip t">浮动助手</span></div>
+        </div>
+        <div class="modCard" style="--mc: var(--teal)">
+          <div class="modHead"><span class="idx">W04</span><h4>画布面板</h4></div>
+          <div class="modPath">src/pages/workspace/panels/canvas</div>
+          <p>Vue Flow 画布宿主：节点拖挂与连线兼容、框选与对齐、撤销历史、节点菜单与搜索、画布文件切换、素材拖入、远程节点与分组节点、选区工具条。</p>
+          <div class="modTags"><span class="chip t">Vue Flow 1.48</span><span class="chip t">useCanvasHistory</span><span class="chip t">画布 JSON 文件</span></div>
+        </div>
+        <div class="modCard" style="--mc: var(--teal)">
+          <div class="modHead"><span class="idx">W05</span><h4>文档面板</h4></div>
+          <div class="modPath">src/pages/workspace/panels/document</div>
+          <p>左文件树 + 多标签编辑区 + 分屏；支持快速打开、全文搜索替换、批量操作、打开方式选择；通过扩展宿主（extView / editorHost）渲染画布节点、Markdown、纯文本、图片与音视频。</p>
+          <div class="modTags"><span class="chip t">多标签 / 分屏</span><span class="chip t">documentSession</span><span class="chip t">保存冲突横幅</span></div>
+        </div>
+        <div class="modCard" style="--mc: var(--amber)">
+          <div class="modHead"><span class="idx">W06</span><h4>节点体系</h4></div>
+          <div class="modPath">src/nodes/* · src/nodes/nodeCore</div>
+          <p>7 类节点：文本、图片、图片生成、视频、视频生成、音频、音频生成。每类由 <code>index.vue</code> + <code>toolDefinitions.ts</code> 组成；<code>nodeCore</code> 提供连接兼容、生成调用、媒体历史/价格、预览就绪、节点文档同步等公共内核。</p>
+          <div class="modTags"><span class="chip a">7 种节点</span><span class="chip a">左侧输出 / 右侧输入句柄</span><span class="chip a">暴露 node:* 工具</span></div>
+        </div>
+        <div class="modCard" style="--mc: var(--amber)">
+          <div class="modHead"><span class="idx">W07</span><h4>文档扩展</h4></div>
+          <div class="modPath">src/extensions/{canvasNode,md,image,media,txt}</div>
+          <p>以统一 <code>ExtDefinition</code> 声明资源类型、后缀与视图组件；<code>getExtensions</code> 按资源类型与后缀解析候选。画布节点也可作为文档资源被内联编辑，改完同步回画布。</p>
+          <div class="modTags"><span class="chip a">5 种扩展</span><span class="chip a">TipTap 3.31</span><span class="chip a">Shiki 代码高亮</span></div>
+        </div>
+        <div class="modCard" style="--mc: var(--purple)">
+          <div class="modHead"><span class="idx">W08</span><h4>TakeOne 助手</h4></div>
+          <div class="modPath">src/components/agent</div>
+          <p>会话列表与消息流；Markdown 渲染、@ 文档引用、附件与缩略图、斜杠技能菜单；解析 NDJSON 帧渲染思考、文本与工具调用；工具卡片包含授权提问卡与节点定位卡；对话可新建/切换/重命名。</p>
+          <div class="modTags"><span class="chip p">NDJSON 解析</span><span class="chip p">questionCard</span><span class="chip p">nodeFocusCard</span></div>
+        </div>
+        <div class="modCard" style="--mc: var(--purple)">
+          <div class="modHead"><span class="idx">W09</span><h4>设置中心</h4></div>
+          <div class="modPath">src/components/settings</div>
+          <p>个人账号、界面与快捷键、个性化（记忆 / 行为准则）、语言模型、媒体模型（含声明式 JSON 编辑器）、插件市场（技能与 FFmpeg）、开发者调试（仅 admin）、系统管理（仅 admin）。</p>
+          <div class="modTags"><span class="chip p">分面板弹窗</span><span class="chip p">余额查询</span><span class="chip p">系统管理</span></div>
+        </div>
+        <div class="modCard" style="--mc: var(--green)">
+          <div class="modHead"><span class="idx">W10</span><h4>状态与基础库</h4></div>
+          <div class="modPath">src/stores · src/lib</div>
+          <p>Pinia Store：auth / hello / settings / workspace；基础库：http 封装、工作区文件读写、保存冲突横幅、画布快捷键、剪贴板、节点菜单、tiptap 宿主与账户存储。</p>
+          <div class="modTags"><span class="chip g">Pinia 4</span><span class="chip g">Axios</span><span class="chip g">Zod 校验</span></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="stackPanel" id="stackServer">
+      <div class="modGrid">
+        <div class="modCard" style="--mc: var(--green)">
+          <div class="modHead"><span class="idx">S01</span><h4>启动与配置</h4></div>
+          <div class="modPath">ToonflowServerApplication · config/ · application.yml</div>
+          <p>Spring Boot 3.5.7 + JDK 21 虚拟线程；端口默认 3000；Flyway 启动时自动执行 V1–V4；<code>toonflow.*</code> 配置覆盖数据目录、Agent / 媒体引擎、鉴权与快照开关。</p>
+          <div class="modTags"><span class="chip g">server.port 3000</span><span class="chip g">multipart 100MB</span><span class="chip g">Flyway</span></div>
+        </div>
+        <div class="modCard" style="--mc: var(--amber)">
+          <div class="modHead"><span class="idx">S02</span><h4>鉴权与账号</h4></div>
+          <div class="modPath">auth/ · service/auth · controller/auth</div>
+          <p>会话拦截器、Cookie 服务、Argon2id 散列、密码策略、限流器；认证服务处理注册/登录/退出/资料/改密；首个注册用户成为 admin 并触发存量认领。</p>
+          <div class="modTags"><span class="chip a">7 个接口</span><span class="chip a">HttpOnly Cookie</span><span class="chip a">滑动窗口限流</span></div>
+        </div>
+        <div class="modCard" style="--mc: var(--amber)">
+          <div class="modHead"><span class="idx">S03</span><h4>系统管理</h4></div>
+          <div class="modPath">controller/admin · service/admin · service/legacy</div>
+          <p>注册开关、用户搜索/创建、资料与角色调整、启停、重置密码、强制级联删号；删号/停用时经 <code>UserStreamRegistry</code> 中止活跃流并吊销会话。</p>
+          <div class="modTags"><span class="chip a">6 个接口</span><span class="chip a">仅 admin</span><span class="chip a">级联删号</span></div>
+        </div>
+        <div class="modCard" style="--mc: var(--blue)">
+          <div class="modHead"><span class="idx">S04</span><h4>工作区与项目协作</h4></div>
+          <div class="modPath">controller/workspace · service/workspace</div>
+          <p>项目列表/创建/改名/删除；成员列表、添加、改角色、移除、转让、退出；文件树读写、mkdir、rename、copy、remove、importImage；启动时目录迁移。</p>
+          <div class="modTags"><span class="chip b">18 个接口</span><span class="chip b">三级 RBAC</span><span class="chip b">SHA-256 revision</span></div>
+        </div>
+        <div class="modCard" style="--mc: var(--teal)">
+          <div class="modHead"><span class="idx">S05</span><h4>个人域服务</h4></div>
+          <div class="modPath">controller/{settings,asset,skill,model} · service/*</div>
+          <p>设置读写与个性化文档（带 revision）；个人素材库文件操作；技能包安装/读取/保存/创建/移动/排序/启停/卸载/导出；语言模型目录探测与模型列表。</p>
+          <div class="modTags"><span class="chip t">设置 5</span><span class="chip t">资产与技能 17</span><span class="chip t">模型 4</span></div>
+        </div>
+        <div class="modCard" style="--mc: var(--purple)">
+          <div class="modHead"><span class="idx">S06</span><h4>多智能体运行时</h4></div>
+          <div class="modPath">agent/{controller,runtime,multi,tools,bridge}</div>
+          <p>AgentScope 执行引擎、会话与消息持久化、NDJSON 事件发射；多代理编排器（并行 / 流水线）；工具包装配与算力授权门控；提问与画布反向桥。</p>
+          <div class="modTags"><span class="chip p">10 个接口</span><span class="chip p">ReActAgent</span><span class="chip p">4+1 子代理</span></div>
+        </div>
+        <div class="modCard" style="--mc: var(--rose)">
+          <div class="modHead"><span class="idx">S07</span><h4>声明式媒体引擎</h4></div>
+          <div class="modPath">media/{controller,service,entity,mapper}</div>
+          <p>供应商模板校验与渲染、外部 URL 校验、凭据脱敏；同步生成与异步任务提交/查询/取消；余额注册表；ComfyUI 适配；媒体供应商配置持久化。</p>
+          <div class="modTags"><span class="chip p">18 个接口</span><span class="chip p">异步状态机</span><span class="chip p">SSRF 防护</span></div>
+        </div>
+        <div class="modCard" style="--mc: var(--rose)">
+          <div class="modHead"><span class="idx">S08</span><h4>FFmpeg 合成工具链</h4></div>
+          <div class="modPath">controller/ffmpeg · service/ffmpeg</div>
+          <p>服务器二进制定位、安装下载与取消、状态和进度查询；<code>ffmpeg/execute</code> 支持探针与 20 个剪辑/拼接/截图方法，JSON 与 SSE 双模式；进程内任务取消。</p>
+          <div class="modTags"><span class="chip p">5 个接口</span><span class="chip p">SSE 1s 心跳</span><span class="chip p">管理员管安装</span></div>
+        </div>
+        <div class="modCard" style="--mc: var(--green)">
+          <div class="modHead"><span class="idx">S09</span><h4>公共基础设施与流控制</h4></div>
+          <div class="modPath">common/ · proxy/</div>
+          <p>统一响应与异常、JSONB 类型处理、路径沙箱、同路径互斥队列、版本工具；工作区守卫、流中继、用户流注册表、内部信任校验、外部运行时兼容代理（默认不启用）。</p>
+          <div class="modTags"><span class="chip g">PathSandbox</span><span class="chip g">PerPathMutexQueue</span><span class="chip g">UserStreamRegistry</span></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="stackPanel" id="stackShared">
+      <div class="modGrid">
+        <div class="modCard" style="--mc: var(--blue)">
+          <div class="modHead"><span class="idx">P01</span><h4>文件与路径</h4></div>
+          <div class="modPath">packages/file/src</div>
+          <p>前后端共享的路径沙箱与访问语义：<code>sandbox.ts</code>、<code>access.ts</code>、<code>bun.ts</code>、<code>index.ts</code>，用于约束受管目录访问边界。</p>
+          <div class="modTags"><span class="chip b">@toonflow/file</span><span class="chip b">路径校验</span></div>
+        </div>
+        <div class="modCard" style="--mc: var(--amber)">
+          <div class="modHead"><span class="idx">P02</span><h4>FFmpeg 调用协议</h4></div>
+          <div class="modPath">packages/ffmpeg/src</div>
+          <p>调用类型、能力目录、错误模型、远程执行封装；对接后端 <code>/api/ffmpeg/execute</code> 的 JSON / SSE 双模式与事件流解析。</p>
+          <div class="modTags"><span class="chip a">@toonflow/ffmpeg</span><span class="chip a">20 个方法</span><span class="chip a">能力目录</span></div>
+        </div>
+        <div class="modCard" style="--mc: var(--teal)">
+          <div class="modHead"><span class="idx">P03</span><h4>模型供应商目录</h4></div>
+          <div class="modPath">packages/providers/src</div>
+          <p>语言模型与媒体供应商的目录数据、模型清单与类型定义，供设置中心与节点参数面板复用。</p>
+          <div class="modTags"><span class="chip t">@toonflow/providers</span><span class="chip t">language / media</span></div>
+        </div>
+        <div class="modCard" style="--mc: var(--teal)">
+          <div class="modHead"><span class="idx">P04</span><h4>内置技能包</h4></div>
+          <div class="modPath">packages/skills · packages/optionalSkills</div>
+          <p>Markdown 技能包（canvas、h3-prompt-writing、minimax-h3-prompt-optimizer、workflow、v118workflow 等）；内置内容只读，启用状态与排序按用户保存。</p>
+          <div class="modTags"><span class="chip t">Markdown 技能</span><span class="chip t">只读内容</span><span class="chip t">不加载外部脚本</span></div>
+        </div>
+        <div class="modCard" style="--mc: var(--purple)">
+          <div class="modHead"><span class="idx">P05</span><h4>图标与品牌资产</h4></div>
+          <div class="modPath">packages/modelIcons · packages/assets</div>
+          <p>模型图标映射与组件；TakeOne 唯一 Logo 资产：主标、方形徽标与浏览器 favicon，页面与文档复用同一来源。</p>
+          <div class="modTags"><span class="chip p">@toonflow/model-icons</span><span class="chip p">logo.svg</span><span class="chip p">logoBadge.svg</span></div>
+        </div>
+        <div class="modCard" style="--mc: var(--green)">
+          <div class="modHead"><span class="idx">P06</span><h4>质量与发布门禁</h4></div>
+          <div class="modPath">tests/ · scripts/releaseGate.mjs</div>
+          <p>Vitest 前端单测、Maven 单元/集成测试、Playwright 工作台端到端（BrowserIT）；<code>bun run verify</code> 串联门禁、类型检查、测试、后端打包与前端构建。</p>
+          <div class="modTags"><span class="chip g">Playwright</span><span class="chip g">releaseGate</span><span class="chip g">verify:all</span></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= 04 DETAILS ================= -->
+  <section id="details">
+    <div class="secHead">
+      <span class="secNum">04</span>
+      <div class="grow">
+        <h2>核心模块详细设计</h2>
+        <p>按左侧目录切换 8 个核心模块：每个模块给出职责、关键流程、设计要点与对应源码位置。</p>
+      </div>
+    </div>
+
+    <div class="moduleLayout">
+      <div class="moduleTabs" id="moduleTabs" role="tablist" aria-label="模块详解">
+        <button class="modTab active" style="--tc: var(--amber)" data-target="m-auth" role="tab"><span class="n">01</span><span>认证、会话与限流<small>Cookie · Argon2id · 滑动窗口</small></span></button>
+        <button class="modTab" style="--tc: var(--amber)" data-target="m-rbac" role="tab"><span class="n">02</span><span>系统管理与三级 RBAC<small>系统角色 × 项目角色</small></span></button>
+        <button class="modTab" style="--tc: var(--blue)" data-target="m-workspace" role="tab"><span class="n">03</span><span>工作区、文件与乐观锁<small>PathSandbox · revision</small></span></button>
+        <button class="modTab" style="--tc: var(--teal)" data-target="m-personal" role="tab"><span class="n">04</span><span>个人域<small>设置 · 素材 · 技能 · 模型</small></span></button>
+        <button class="modTab" style="--tc: var(--purple)" data-target="m-agent" role="tab"><span class="n">05</span><span>多智能体运行时<small>工具包 · 编排 · 反向桥</small></span></button>
+        <button class="modTab" style="--tc: var(--rose)" data-target="m-media" role="tab"><span class="n">06</span><span>声明式媒体引擎<small>模板 · 任务 · 余额</small></span></button>
+        <button class="modTab" style="--tc: var(--rose)" data-target="m-ffmpeg" role="tab"><span class="n">07</span><span>FFmpeg 合成工具链<small>安装 · 执行 · 截图</small></span></button>
+        <button class="modTab" style="--tc: var(--green)" data-target="m-frontend" role="tab"><span class="n">08</span><span>前端工作台<small>画布 · 文档 · 助手</small></span></button>
+      </div>
+
+      <div class="modulePanels">
+
+        <!-- M-AUTH -->
+        <article class="modPanel active" id="m-auth">
+          <div class="panelCard">
+            <div class="panelHead">
+              <h3>认证、会话与限流</h3>
+              <span class="badge pill">认证组 · 7 个接口</span>
+            </div>
+            <p class="panelLead">用「唯一用户名 + 密码」完成内网身份认证，服务端持久化会话并支持即时吊销；登录与注册入口共用滑动窗口限流，抵御暴力尝试。</p>
+            <div class="pathChips">
+              <span>auth/SessionCookieInterceptor.java</span>
+              <span>auth/SessionCookieService.java</span>
+              <span>auth/PasswordHasher.java</span>
+              <span>auth/AuthRateLimiter.java</span>
+              <span>service/auth/AuthService.java</span>
+              <span>service/auth/SessionService.java</span>
+              <span>controller/auth/AuthController.java</span>
+            </div>
+
+            <div class="subHead">核心流程</div>
+            <div class="flow">
+              <div class="flowStep"><b>注册 / 登录</b><small>bootstrap 取注册开关；校验用户名规则与密码码点长度</small></div>
+              <span class="flowArrow">→</span>
+              <div class="flowStep"><b>凭据校验</b><small>Argon2id + 随机盐；旧 PBKDF2 哈希验证成功后升级</small></div>
+              <span class="flowArrow">→</span>
+              <div class="flowStep"><b>签发会话</b><small>32 字节随机 → Base64URL Token；表内只写 SHA-256 摘要</small></div>
+              <span class="flowArrow">→</span>
+              <div class="flowStep"><b>Set-Cookie</b><small><code>takeOneSession</code>；HttpOnly、SameSite=Lax，HTTPS 自动 Secure；24h / 记住我 30d</small></div>
+              <span class="flowArrow">→</span>
+              <div class="flowStep"><b>后续请求</b><small>拦截器哈希 Cookie → 查会话 → 校验过期与账号状态 → 注入 CurrentUser</small></div>
+            </div>
+
+            <div class="subHead">设计要点</div>
+            <ul class="bullets">
+              <li><b>用户名规则</b>：3–32 位字母 / 数字 / 下划线 / 连字符；保留原始大小写，用 <code>UNIQUE (LOWER(username))</code> 判重，因此大小写不同的同名账号不能重复注册。</li>
+              <li><b>密码规则</b>：按 Unicode 码点计数 8–72，不裁剪、不做 Unicode 规范化；UTF-8 编码后经 Argon2id + 随机盐生成 PHC 格式散列，仅验证存量哈希时兼容 PBKDF2。</li>
+              <li><b>会话存储</b>：数据库仅保存令牌的 64 位十六进制 SHA-256 摘要；Cookie 为 256-bit 随机值，无填充 Base64URL；登出、改密、禁用或删号均可立即失效。</li>
+              <li><b>限流</b>：按客户端 IP 与目标用户名分别维护滑动窗口；默认 10 次失败 / 300 秒，触发后冷却 300 秒并返回 <code>429</code> 与 <code>retryAfterSeconds</code>。配置项为 <code>TOONFLOW_AUTH_MAX_FAILURES / WINDOW_SECONDS / COOLDOWN_SECONDS</code>。</li>
+              <li><b>公开白名单</b>：仅 <code>GET /api/auth/bootstrap</code>、<code>POST /api/auth/register</code>、<code>POST /api/auth/login</code> 免登录；<code>logout</code> 即使无 Cookie 也返回清除 Cookie 的响应头。</li>
+              <li><b>首管理员认领</b>：系统无用户时允许注册首个账号并设为 <code>admin</code>；同一事务内把 <code>user_id = 0</code> 的旧版配置、供应商、技能元数据与无主项目归到该管理员名下，并用 <code>legacyV1ClaimedByUserId</code> 防止重复认领。</li>
+            </ul>
+
+            <div class="subHead">关键源码</div>
+            <ul class="srcList">
+              <li><b>apps/server/.../auth/SessionCookieInterceptor.java</b></li>
+              <li><b>apps/server/.../auth/SessionCookieService.java</b></li>
+              <li><b>apps/server/.../service/auth/AuthService.java</b></li>
+              <li><b>apps/server/.../service/auth/SessionService.java</b></li>
+              <li><b>apps/server/.../auth/AuthRateLimiter.java</b></li>
+              <li><b>apps/server/.../service/legacy/LegacyDataClaimService.java</b></li>
+            </ul>
+          </div>
+        </article>
+
+        <!-- M-RBAC -->
+        <article class="modPanel" id="m-rbac">
+          <div class="panelCard">
+            <div class="panelHead">
+              <h3>系统管理与三级 RBAC</h3>
+              <span class="badge pill">管理组 6 个接口 · 贯穿所有项目接口</span>
+            </div>
+            <p class="panelLead">权限分成互不穿透的两层：系统角色（<code>admin / user</code>）只决定后台与全站配置能力；项目角色（<code>owner / manager / editor</code>）决定对某个项目的操作范围。管理员不能借此读取他人密钥或进入未加入的项目。</p>
+            <div class="pathChips">
+              <span>controller/admin/AdminController.java</span>
+              <span>service/admin/AdminUserService.java</span>
+              <span>service/workspace/ProjectAccessService.java</span>
+              <span>proxy/WorkspaceGuard.java</span>
+              <span>common/PathSandbox.java</span>
+            </div>
+
+            <div class="subHead">权限校验管线</div>
+            <div class="flow">
+              <div class="flowStep"><b>取当前用户</b><small>从 <code>CurrentUserContext</code> 取 userId / role；忽略客户端传入身份</small></div>
+              <span class="flowArrow">→</span>
+              <div class="flowStep"><b>路径归一化</b><small><code>PathSandbox</code> 校验 directory 落在 <code>data/workspaces/&lt;id&gt;</code></small></div>
+              <span class="flowArrow">→</span>
+              <div class="flowStep"><b>成员查询</b><small>联查 <code>workspace_project</code> 与 <code>workspace_project_member</code></small></div>
+              <span class="flowArrow">→</span>
+              <div class="flowStep"><b>角色判定</b><small>按接口要求的最低角色比较；不满足统一 403</small></div>
+            </div>
+
+            <div class="subHead">权限矩阵（节选）</div>
+            <div class="card cardPad" style="padding: 4px 12px">
+              <table class="matrix">
+                <thead>
+                  <tr><th>操作</th><th>Owner</th><th>Manager</th><th>Editor</th><th>非成员 / admin（未加入）</th></tr>
+                </thead>
+                <tbody>
+                  <tr><td>系统管理：注册开关 / 用户启停 / 重置密码 / 删号 / FFmpeg 安装 / 在线调试</td><td class="no">仅 admin</td><td class="no">仅 admin</td><td class="no">仅 admin</td><td>admin ✅ / 普通用户 ❌</td></tr>
+                  <tr><td>读写本人设置、模型密钥、记忆、个人素材与技能</td><td class="yes">仅本人 ✅</td><td class="yes">仅本人 ✅</td><td class="yes">仅本人 ✅</td><td class="yes">本人 ✅ / 他人 ❌</td></tr>
+                  <tr><td>查看与编辑项目画布、文档、项目素材；使用本人算力生成 / 合成</td><td class="yes">✅</td><td class="yes">✅</td><td class="yes">✅</td><td class="no">❌</td></tr>
+                  <tr><td>修改项目名称</td><td class="yes">✅</td><td class="yes">✅</td><td class="no">❌</td><td class="no">❌</td></tr>
+                  <tr><td>添加 / 移除 Editor 成员</td><td class="yes">✅</td><td class="yes">✅</td><td class="no">❌</td><td class="no">❌</td></tr>
+                  <tr><td>任命 / 降级 / 移除 Manager 成员</td><td class="yes">✅</td><td class="no">❌</td><td class="no">❌</td><td class="no">❌</td></tr>
+                  <tr><td>退出项目</td><td class="no">须先转让 Owner</td><td class="yes">✅</td><td class="yes">✅</td><td class="no">—</td></tr>
+                  <tr><td>转让 Owner / 永久删除项目</td><td class="yes">✅</td><td class="no">❌</td><td class="no">❌</td><td class="no">❌</td></tr>
+                </tbody>
+              </table>
+            </div>
+
+            <div class="subHead">账号管理与删除边界</div>
+            <div class="grid2">
+              <div class="infoBox" style="--ic: var(--amber)">
+                <h5><i></i>系统管理能力</h5>
+                <ul>
+                  <li>公开注册开关 <code>allowRegistration</code>（存 <code>sys_system_config</code>）</li>
+                  <li>用户搜索 / 创建 / 编辑昵称与系统角色</li>
+                  <li>启停账号、重置密码：立即吊销全部旧会话并中止活跃流</li>
+                  <li>禁止禁用或降级自己，系统至少保留一名启用中的 admin</li>
+                  <li>删除前必须再次输入目标用户名确认</li>
+                </ul>
+              </div>
+              <div class="infoBox" style="--ic: var(--red)">
+                <h5><i></i>强制级联删号顺序</h5>
+                <ul>
+                  <li>吊销目标用户全部会话 → 禁用账号 → 关闭其活跃流</li>
+                  <li>移除其在他人项目中的成员关系，保留他人会话与成果</li>
+                  <li>对其拥有的每个项目：按「托管根目录 → 项目目录」锁序加锁，经 <code>PathSandbox</code> 清理目录与项目记录（不跟随符号链接）</li>
+                  <li>事务内删除个人设置、个性化、供应商、技能元数据与账号；V3/V4 记录随外键级联</li>
+                  <li>清理 <code>data/users/&lt;userId&gt;/</code> 并分别核验数据库与磁盘结果</li>
+                </ul>
+              </div>
+            </div>
+
+            <div class="subHead">关键源码</div>
+            <ul class="srcList">
+              <li><b>apps/server/.../controller/admin/AdminController.java</b></li>
+              <li><b>apps/server/.../service/admin/AdminUserService.java</b></li>
+              <li><b>apps/server/.../service/workspace/ProjectAccessService.java</b></li>
+              <li><b>apps/server/.../service/workspace/ProjectRole.java</b></li>
+              <li><b>apps/server/.../proxy/WorkspaceGuard.java</b></li>
+              <li><b>apps/server/.../service/auth/SystemConfigService.java</b></li>
+            </ul>
+          </div>
+        </article>
+
+        <!-- M-WORKSPACE -->
+        <article class="modPanel" id="m-workspace">
+          <div class="panelCard">
+            <div class="panelHead">
+              <h3>工作区、文件与乐观锁</h3>
+              <span class="badge pill">项目组 · 18 个接口</span>
+            </div>
+            <p class="panelLead">每个项目对应受管磁盘上的一个目录，物理目录名等于数据库自增 <code>projectId</code>；项目名与目录解耦，改名、加成员、转让都不移动目录。文件内容留在磁盘，并发写入靠「同路径互斥 + SHA-256 revision」防止静默覆盖。</p>
+            <div class="pathChips">
+              <span>controller/workspace/WorkspaceController.java</span>
+              <span>service/workspace/WorkspaceService.java</span>
+              <span>service/workspace/WorkspaceDirectoryMigrationService.java</span>
+              <span>common/PathSandbox.java</span>
+              <span>common/PerPathMutexQueue.java</span>
+              <span>common/RevisionUtils.java</span>
+              <span>service/workspace/WorkspaceImageImporter.java</span>
+            </div>
+
+            <div class="subHead">项目能力清单</div>
+            <div class="grid2">
+              <div class="infoBox" style="--ic: var(--blue)">
+                <h5><i></i>项目与成员</h5>
+                <ul>
+                  <li>项目列表按当前用户成员身份与 <code>last_opened_at</code> 返回，支持全部 / 我拥有的 / 共享给我的</li>
+                  <li><code>GET /api/workspaces/check</code> 校验目录可用性与当前角色</li>
+                  <li>创建项目：事务内取自增 ID 后独占创建 <code>&lt;projectId&gt;</code> 目录，创建者为 owner</li>
+                  <li>成员：查看、按精确用户名添加、改角色、移除、转让、退出</li>
+                  <li>删除项目：确认后清理目录、成员关系与会话；仅 owner</li>
+                </ul>
+              </div>
+              <div class="infoBox" style="--ic: var(--blue)">
+                <h5><i></i>文件操作</h5>
+                <ul>
+                  <li><code>files/list</code> 文件树；<code>files/read</code> 支持快照文本（返回 encoding + revision）与二进制 Range 流</li>
+                  <li><code>files/write</code> 支持 <code>exclusive</code>、<code>expectedRevision</code> 与多种文本编码</li>
+                  <li><code>mkdir / rename / copy / remove</code>（copy 目录递归，失败回滚并报告未清理项）</li>
+                  <li><code>files/importImage</code> 从 URL 拉取图片，限 20MB 并校验图片魔数</li>
+                  <li><code>.toonflow</code> 与旧版 <code>.agent/sessions/&lt;otherUserId&gt;</code> 禁止跨用户访问</li>
+                </ul>
+              </div>
+            </div>
+
+            <div class="subHead">受管磁盘布局</div>
+            <pre class="cmd"><span class="c"># TOONFLOW_DATA_DIR（application.yml 默认 ../../data）</span>
+data/
+├── ffmpeg/                        <span class="c"># 服务器共享二进制目录（管理员安装，成员在授权项目执行）</span>
+├── users/&lt;userId&gt;/                <span class="c"># 按用户物理隔离（sys_user.id）</span>
+│   ├── assets/                    <span class="c"># 个人素材库（跨项目）</span>
+│   └── skills/                    <span class="c"># 个人自定义技能包</span>
+└── workspaces/&lt;projectId&gt;/        <span class="c"># 按项目成员 RBAC 共享</span>
+    ├── 画布1.json / *.md          <span class="c"># 画布与文档（乐观锁保护）</span>
+    └── assets/                    <span class="c"># 角色 / 场景 / 分镜 / 合成产物</span></pre>
+
+            <div class="subHead">SHA-256 revision 乐观锁写入流程</div>
+            <div class="flow">
+              <div class="flowStep"><b>读取</b><small><code>snapshot=true</code> 返回 <code>{ text, encoding, revision }</code>；revision 为原始字节 SHA-256（含 BOM）</small></div>
+              <span class="flowArrow">→</span>
+              <div class="flowStep"><b>本地编辑</b><small>画布自动保存、文档编辑或 Agent 工具写入都基于同一 revision</small></div>
+              <span class="flowArrow">→</span>
+              <div class="flowStep"><b>携带版本写入</b><small>请求体传 <code>expectedRevision</code>，进入 <code>PerPathMutexQueue</code> 同路径串行</small></div>
+              <span class="flowArrow">→</span>
+              <div class="flowStep"><b>重算并比较</b><small>哈希不一致或文件已删除 → <code>409 ESTALE</code>；前端弹出保存冲突横幅</small></div>
+              <span class="flowArrow">→</span>
+              <div class="flowStep"><b>原子落盘</b><small>按原 encoding 还原字节（补 BOM / UTF-16）→ 同目录临时文件 + <code>rename</code> → 返回新 revision</small></div>
+            </div>
+
+            <div class="subHead">设计要点</div>
+            <ul class="bullets">
+              <li><b>路径沙箱</b>：所有目录与文件参数先做真实路径归一化并限制在受管根内；删除项目或用户的锁序固定为「托管根目录 → 项目目录」，避免死锁。</li>
+              <li><b>目录迁移</b>：启动时 <code>WorkspaceDirectoryMigrationService</code> 把旧目录统一为 <code>&lt;projectId&gt;</code>；目标被占用时使用 <code>.project-migration-&lt;projectId&gt;</code> 暂存，重试可根据数据库记录或目标目录恢复。</li>
+              <li><b>项目名规则</b>：仅校验 <code>trim</code> 后 1–56 个 Unicode 字符且不含控制字符；新建项目在事务内独占创建目录。</li>
+              <li><b>上传与流</b>：单文件上限 100MB（multipart 与 write 同限）；二进制读取支持 Range，供 <code>&lt;video&gt;/&lt;audio&gt;</code> 拖动播放与前端截帧。</li>
+              <li><b>并发协作</b>：不同文件各自独立写入互不阻塞；同一文件后保存者收到 409，先保存内容不会被覆盖；刷新后可见其他成员已保存的成果。</li>
+            </ul>
+
+            <div class="subHead">关键源码</div>
+            <ul class="srcList">
+              <li><b>apps/server/.../service/workspace/WorkspaceService.java</b></li>
+              <li><b>apps/server/.../controller/workspace/WorkspaceController.java</b></li>
+              <li><b>apps/server/.../common/PathSandbox.java</b></li>
+              <li><b>apps/server/.../common/PerPathMutexQueue.java</b></li>
+              <li><b>apps/server/.../service/workspace/ProjectAccessService.java</b></li>
+              <li><b>apps/server/.../service/workspace/WorkspaceDirectoryMigrationService.java</b></li>
+            </ul>
+          </div>
+        </article>
+
+        <!-- M-PERSONAL -->
+        <article class="modPanel" id="m-personal">
+          <div class="panelCard">
+            <div class="panelHead">
+              <h3>个人域：设置、素材、技能与模型</h3>
+              <span class="badge pill">设置 5 · 资产与技能 17 · 模型 4 个接口</span>
+            </div>
+            <p class="panelLead">所有个人数据都以服务端鉴权上下文中的 <code>currentUser.id</code> 为归属键：数据库表主键带 <code>user_id</code>，文件放在 <code>data/users/&lt;userId&gt;/</code>。客户端不能也不需要传 <code>userId</code>，因此同名供应商、同名技能在不同用户之间互不影响。</p>
+            <div class="pathChips">
+              <span>service/settings/SettingsService.java</span>
+              <span>service/settings/PersonalizationService.java</span>
+              <span>service/asset/AssetService.java</span>
+              <span>service/skill/SkillService.java</span>
+              <span>service/model/LanguageModelCatalogService.java</span>
+              <span>proxy/MediaProviderPersistenceService.java</span>
+              <span>controller/settings · asset · skill · model</span>
+            </div>
+
+            <div class="subHead">子模块职责</div>
+            <div class="grid2">
+              <div class="infoBox" style="--ic: var(--teal)">
+                <h5><i></i>设置与偏好（sys_setting）</h5>
+                <p><code>(user_id, setting_key)</code> 复合主键，保存 <code>helloCompleted</code>、UI 主题与快捷键、通用偏好、个性化开关、<code>toolConfigs</code>、<code>agentSystemPrompt</code> 等；<code>UserSettingStore</code> 统一读写。</p>
+              </div>
+              <div class="infoBox" style="--ic: var(--teal)">
+                <h5><i></i>个性化文档（sys_personalization）</h5>
+                <p>每用户两份文本：长期记忆 <code>memory</code> 与行为准则 <code>agents</code>，各带 SHA-256 <code>revision</code>；保存时校验版本，过期返回 409 冲突。与 Agent 的 <code>agent_memory</code> 分开管理。</p>
+              </div>
+              <div class="infoBox" style="--ic: var(--teal)">
+                <h5><i></i>个人素材库（data/users/&lt;id&gt;/assets）</h5>
+                <p>文件树列目录、读取、上传保存、新建文件夹、重命名、删除；画布图片/视频/音频节点可把已有内容沉淀为素材，在另一项目拖入后生成对应节点。</p>
+              </div>
+              <div class="infoBox" style="--ic: var(--teal)">
+                <h5><i></i>技能包（skill_meta + users/&lt;id&gt;/skills）</h5>
+                <p>内置技能内容只读（启用状态与排序存数据库）；自定义技能支持从本地文件或网址安装（解析 Markdown / 压缩包）、读取、编辑保存、新建、移动、排序、启停、卸载与导出；单文件上限 20MB。不加载任何可执行脚本。</p>
+              </div>
+              <div class="infoBox" style="--ic: var(--teal)">
+                <h5><i></i>语言模型供应商</h5>
+                <p><code>(user_id, provider_id)</code> 主键；支持 OpenAI 兼容 / DashScope / Anthropic 类型与 <code>/v1/models</code> 探测；<code>GET /api/ai/models</code> 汇总当前用户启用模型，供首页、节点与 Agent 选择。</p>
+              </div>
+              <div class="infoBox" style="--ic: var(--teal)">
+                <h5><i></i>媒体供应商模板</h5>
+                <p><code>ai_media_provider</code> 按用户保存声明式 JSON 模板与配置，同用户下文件名唯一；列表返回 <code>revision</code>，保存走版本校验；模板合法性与能力由媒体引擎校验。</p>
+              </div>
+            </div>
+
+            <div class="subHead">关键约束</div>
+            <ul class="bullets">
+              <li>个人数据接口全部从 <code>CurrentUserContext</code> 取 <code>userId</code>；即使系统管理员也不能读写他人的个人配置、模型密钥、记忆或素材。</li>
+              <li>个人素材与自定义技能只存在个人目录，不随项目共享；共享的只有已经放进项目目录的成果或 Agent 写入的文件。</li>
+              <li>模型配置与密钥按用户隔离，因此共享项目中的每次生成都使用「发起人」自己的模型、额度与费用归属。</li>
+            </ul>
+
+            <div class="subHead">关键源码</div>
+            <ul class="srcList">
+              <li><b>apps/server/.../service/settings/SettingsService.java</b></li>
+              <li><b>apps/server/.../service/settings/PersonalizationService.java</b></li>
+              <li><b>apps/server/.../service/asset/AssetService.java</b></li>
+              <li><b>apps/server/.../service/skill/SkillService.java · SkillPackage.java</b></li>
+              <li><b>apps/server/.../service/model/LanguageModelCatalogService.java</b></li>
+              <li><b>apps/server/.../proxy/MediaProviderPersistenceService.java</b></li>
+            </ul>
+          </div>
+        </article>
+
+        <!-- M-AGENT -->
+        <article class="modPanel" id="m-agent">
+          <div class="panelCard">
+            <div class="panelHead">
+              <h3>多智能体运行时</h3>
+              <span class="badge pill">智能体组 · 10 个接口 · NDJSON 流</span>
+            </div>
+            <p class="panelLead">基于进程内 AgentScope Java 2.x 构建：主助手是一个 ReActAgent，按需要装配领域工具包；复杂任务由 <code>MultiAgentOrchestrator</code> 拆给 4 类专职子代理或通用协作者，支持并行 Fan-out 与串行 Pipeline。前端通过 NDJSON 流接收文本、思考、工具调用与两类反向请求（提问授权、画布操作）。</p>
+            <div class="pathChips">
+              <span>agent/controller/AgentController.java</span>
+              <span>agent/runtime/AgentExecutionService.java</span>
+              <span>agent/runtime/AgentModelFactory.java</span>
+              <span>agent/runtime/AgentNdjsonEmitter.java</span>
+              <span>agent/multi/MultiAgentOrchestrator.java</span>
+              <span>agent/tools/AgentToolkitAssembler.java</span>
+              <span>agent/bridge/CanvasCallBridge.java</span>
+              <span>agent/bridge/UserQuestionBridge.java</span>
+            </div>
+
+            <div class="subHead">运行时结构</div>
+            <div class="flowStack">
+              <div class="flowStep">
+                <b>① 会话入口：POST /api/agent（NDJSON）</b>
+                <small>WorkspaceGuard 校验成员身份 → 同一工作区同用户会话锁（冲突 409）→ 加载或创建 <code>agent_session</code> → 回灌 <code>agent_message</code> 历史 → 解析 @ 引用、附件、斜杠技能命令 → 以当前用户模型配置构建模型。</small>
+              </div>
+              <div class="arrowDown">▼</div>
+              <div class="flowStep">
+                <b>② 主 Agent：AgentScope ReActAgent（默认最多 50 轮迭代）</b>
+                <small>系统提示词 = 默认人格 + 用户 <code>agentSystemPrompt</code> + 个性化 <code>agents</code> 文本 + 相关记忆 + 技能内容 + 画布上下文。流式事件经 <code>AgentNdjsonEmitter</code> 输出：text / thinking / tool / question / canvasCall / done / error，每 20s 写换行保活。</small>
+              </div>
+              <div class="arrowDown">▼</div>
+              <div class="flowStep">
+                <b>③ 工具层：<code>AgentToolkitAssembler</code> 按需装配 10 个领域工具包</b>
+                <small><code>workspace</code> 文件读写 · <code>asset</code> 个人素材 · <code>canvas</code> 画布节点/连线/执行 + 动态 <code>node:*</code> 工具 · <code>media</code> 生成 · <code>ffmpeg</code> 剪辑合成 · <code>skill</code> 技能 · <code>memory</code> 记忆 · <code>web</code> 网页 · <code>askUser</code> 提问与授权 · <code>report</code> 子代理回传。所有路径与权限经 <code>PathSandbox</code> 与项目访问校验。</small>
+              </div>
+              <div class="arrowDown">▼</div>
+              <div class="flowStep">
+                <b>④ 编排层：<code>MultiAgentOrchestrator.runParallel</code> / <code>runPipeline</code></b>
+                <small>并行：多个子任务同时跑（按用户+工作区信号量限流）；流水线：前序产物交给后序。每个子代理按 <code>SpecialistRole</code> 白名单装配最小工具集，绝不注入递归委派工具；子流事件汇总进主 NDJSON 流并以卡片事件展示进度。</small>
+              </div>
+              <div class="arrowDown">▼</div>
+              <div class="flowStep">
+                <b>⑤ 反向桥：挂起等待前端回答，再继续推理</b>
+                <small><code>askUser</code> → <code>UserQuestionBridge</code> 挂起 <code>callId</code> → 前端渲染授权/提问卡片 → <code>POST /api/agent/answer</code> 唤醒（可 <code>cancelled: true</code> 取消）。<code>canvas</code> 工具 → <code>CanvasCallBridge</code>（默认 300s 超时）→ 前端本地操作画布、写盘取得新 revision → <code>POST /api/agent/canvasResult</code> 回传结果。</small>
+              </div>
+            </div>
+
+            <div class="subHead">专职子代理角色</div>
+            <div class="grid2">
+              <div class="infoBox" style="--ic: var(--purple)">
+                <h5><i></i>scriptwriter · 剧本分镜师</h5>
+                <p>小说改编、角色小传、分集大纲、分镜表拆解；工具白名单：workspace / asset / skill / memory / web / report。长稿写入工作区文件并回报路径，不直接改画布。</p>
+              </div>
+              <div class="infoBox" style="--ic: var(--purple)">
+                <h5><i></i>prompt_designer · 视觉提示词设计师</h5>
+                <p>角色三视图、场景设定、文生图 / 图生视频提示词优化，优先查阅项目技能规范与既有角色资产保持视觉一致。</p>
+              </div>
+              <div class="infoBox" style="--ic: var(--purple)">
+                <h5><i></i>canvas_director · 画布编排执行官</h5>
+                <p>通过画布工具创建/编排节点、连线、布局并调度授权后的媒体生成；工具含 canvas、media、askUser；禁止直接手改画布 JSON。</p>
+              </div>
+              <div class="infoBox" style="--ic: var(--purple)">
+                <h5><i></i>post_editor · 剪辑后期师</h5>
+                <p>ffprobe 探测时长/分辨率/声道，ffmpeg 剪辑拼接、配音对齐与成片导出，产物落盘项目工作区。</p>
+              </div>
+            </div>
+            <div class="infoBox" style="--ic: var(--purple); margin-top: 10px">
+              <h5><i></i>general · 通用协作者</h5>
+              <p>未指定专职角色时的常规子任务委派；遵守工作区路径与算力授权边界，交付结论、修改的文件相对路径与验证情况。</p>
+            </div>
+
+            <div class="subHead">关键设计</div>
+            <ul class="bullets">
+              <li><b>按用户与会话隔离</b>：<code>agent_session</code> / <code>agent_message</code> 按 <code>(user_id, project_id)</code> 归属；同项目两名成员可并行对话且互相不可见；成员只能操作自己的会话，而 Agent 写入项目的剧本、画布与媒体文件按项目权限共享。</li>
+              <li><b>算力授权门控</b>：<code>GenerationAuthorizationGate</code> 要求主/子 Agent 在收费生成或批量重绘前调用 <code>askUser</code>，卡片展示模型、参数、提示词摘要、数量与预计消耗；拒绝或取消则生成次数为 0；报价失败时暂停；批量确认后再次复核模型、参数、引用与报价，每个获准节点只生成 1 次。</li>
+              <li><b>取消与中断传播</b>：HTTP 连接断开触发 <code>OrchestrationScope.cancelAll()</code>，停止模型调用、工具等待、同步媒体轮询与 FFmpeg 进程，并释放会话锁；管理员禁用/删除用户时 <code>UserStreamRegistry.abortAll</code> 关闭该用户所有活跃流。</li>
+              <li><b>动态节点工具</b>：前端/服务端将当前画布可用节点能力（<code>node:*</code>）作为动态工具注入，Agent 调用节点等同于用户在画布上点击生成，仍受授权门控与模型归属约束。</li>
+              <li><b>配置开关</b>：<code>toonflow.agent.engine=agentscope</code>（默认）启用 Java 原生实现；<code>legacy</code> 仅保留历史代理转发分支，不作为当前运行路径。</li>
+            </ul>
+
+            <div class="subHead">关键源码</div>
+            <ul class="srcList">
+              <li><b>apps/server/.../agent/runtime/AgentExecutionService.java</b></li>
+              <li><b>apps/server/.../agent/controller/AgentController.java</b></li>
+              <li><b>apps/server/.../agent/multi/MultiAgentOrchestrator.java</b></li>
+              <li><b>apps/server/.../agent/multi/SpecialistRole.java</b></li>
+              <li><b>apps/server/.../agent/tools/AgentToolkitAssembler.java</b></li>
+              <li><b>apps/server/.../agent/tools/GenerationAuthorizationGate.java</b></li>
+              <li><b>apps/server/.../agent/bridge/CanvasCallBridge.java</b></li>
+              <li><b>apps/server/.../agent/runtime/AgentNdjsonEmitter.java</b></li>
+            </ul>
+          </div>
+        </article>
+
+        <!-- M-MEDIA -->
+        <article class="modPanel" id="m-media">
+          <div class="panelCard">
+            <div class="panelHead">
+              <h3>声明式媒体引擎与异步任务</h3>
+              <span class="badge pill">媒体组 · 18 个接口</span>
+            </div>
+            <p class="panelLead">媒体供应商不再靠外挂脚本扩展，而是以声明式 JSON 模板描述「请求如何构造、轮询如何判断、结果如何提取」。引擎负责模板校验、变量渲染、SSRF 防护、凭据脱敏、同步 / 异步两条执行路径，以及按用户与供应商维度维护的余额订阅。</p>
+            <div class="pathChips">
+              <span>media/service/DeclarativeMediaProviderEngine.java</span>
+              <span>media/service/MediaTaskService.java</span>
+              <span>media/service/BalanceRegistry.java</span>
+              <span>media/service/ComfyUiMediaAdapter.java</span>
+              <span>media/controller/MediaGenerationController.java</span>
+              <span>media/controller/DeclarativeMediaProviderController.java</span>
+              <span>media/entity/MediaGenerationTask.java</span>
+            </div>
+
+            <div class="subHead">能力分层</div>
+            <div class="grid2">
+              <div class="infoBox" style="--ic: var(--rose)">
+                <h5><i></i>供应商模板管理</h5>
+                <p>按用户维护 <code>ai_media_provider</code>：列表、校验模板（<code>validateTemplate</code>）、新增、保存（带 revision）、刷新模型列表、删除。模板来源与配置按用户隔离，凭据只在服务端保存与使用。</p>
+              </div>
+              <div class="infoBox" style="--ic: var(--rose)">
+                <h5><i></i>声明式引擎</h5>
+                <p><code>validateTemplate</code> 校验结构；<code>renderString / renderJsonNode</code> 渲染变量模板；<code>validateExternalUrl</code> 做 SSRF 校验（默认禁止私网，可由 <code>TOONFLOW_MEDIA_ALLOW_PRIVATE_NETWORK</code> 开启内网如本地 ComfyUI）；<code>sanitizeSecrets</code> 在错误信息中脱敏。</p>
+              </div>
+              <div class="infoBox" style="--ic: var(--rose)">
+                <h5><i></i>生成入口</h5>
+                <p><code>GET /api/ai/media/models</code> 列当前用户启用模型（图片/视频/音频）；<code>POST /api/ai/media/generate</code> 同步生成并落盘项目；<code>POST /api/ai/media/price</code> 估价，无有效报价返回「算力消耗未知」；<code>POST /api/ai/media/balance</code> 手动查余额。</p>
+              </div>
+              <div class="infoBox" style="--ic: var(--rose)">
+                <h5><i></i>异步任务</h5>
+                <p><code>POST /api/ai/media/tasks</code> 提交；<code>GET /tasks</code> 列出本人本项目任务；<code>GET /tasks/{id}</code> 查进度；<code>POST /tasks/{id}/cancel</code> 取消。提交与列表校验项目成员；查询与取消校验发起人，其他成员不能查看或取消。</p>
+              </div>
+            </div>
+
+            <div class="subHead">异步任务状态机</div>
+            <div class="stateRow">
+              <span class="state pending">pending</span>
+              <span class="stateArrow">→</span>
+              <span class="state running">running</span>
+              <span class="stateArrow">→</span>
+              <span class="state completed">completed</span>
+              <span class="stateArrow" style="margin-left:10px">或</span>
+              <span class="state failed">failed</span>
+              <span class="stateArrow">/</span>
+              <span class="state cancelled">cancelled</span>
+            </div>
+            <p class="small muted" style="margin-top:8px">表 <code>media_generation_task</code>（V4）记录发起用户、项目、状态、进度（0–100%）、产物与错误；<code>(user_id, idempotency_key)</code> 部分唯一索引保证同一用户重试同一次提交只创建一个任务。终态任务不可再取消，已结束的任务保留原结果。</p>
+
+            <div class="subHead">余额订阅模型</div>
+            <ul class="bullets">
+              <li>订阅按「进程内临时密钥 + 用户 + 供应商版本 + 配置」派生账户摘要；<code>BalanceRegistry</code> 只保留最新快照，慢连接按版本读取变更。</li>
+              <li>余额变化通过 SSE <code>GET /api/ai/media/balanceEvents</code> 推送；未订阅的旧快照可淘汰，活跃订阅关闭后释放。</li>
+              <li>发送首帧前一次性校验全部账户归属；生成成功后异步刷新余额，刷新失败保留最后一次有效余额；自动重试间隔 1500ms，连续 3 次失败后停止并提示手动刷新。</li>
+            </ul>
+
+            <div class="subHead">设计要点</div>
+            <ul class="bullets">
+              <li>同步 <code>POST /api/ai/media/generate</code> 采用 Chunked JSON + 20s 前导换行保活；响应头发出后的异常以 JSON 信封内 <code>code</code> 表达，客户端必须检查 <code>body.code === 200</code>。</li>
+              <li>产物自动写入项目 <code>assets/</code>，其他成员可复用已保存文件，但不能据此查看或取消发起人的任务。</li>
+              <li>生成、估价、余额查询都使用发起人的配置与算力；共享项目不会混用他人密钥或额度。</li>
+              <li>ComfyUI 通过专门适配器接入，预设可经构建参数注入；不引入任意外部可执行脚本供应商。</li>
+            </ul>
+
+            <div class="subHead">关键源码</div>
+            <ul class="srcList">
+              <li><b>apps/server/.../media/service/DeclarativeMediaProviderEngine.java</b></li>
+              <li><b>apps/server/.../media/service/MediaTaskService.java</b></li>
+              <li><b>apps/server/.../media/service/BalanceRegistry.java</b></li>
+              <li><b>apps/server/.../media/service/ComfyUiMediaAdapter.java</b></li>
+              <li><b>apps/server/.../media/controller/MediaGenerationController.java</b></li>
+              <li><b>apps/server/.../media/entity/MediaGenerationTask.java</b></li>
+            </ul>
+          </div>
+        </article>
+
+        <!-- M-FFMPEG -->
+        <article class="modPanel" id="m-ffmpeg">
+          <div class="panelCard">
+            <div class="panelHead">
+              <h3>FFmpeg 合成工具链</h3>
+              <span class="badge pill">服务器共享二进制 · 5 个接口</span>
+            </div>
+            <p class="panelLead">FFmpeg / FFprobe 是服务器级共享工具：管理员负责查看安装详情、触发下载与取消；普通用户只看就绪状态；加入项目的成员可以在该项目内用助手或接口执行探测、剪辑、拼接与截图。工具缺失只向发起操作者返回 <code>424 FFMPEG_REQUIRED</code>，不向全站广播。</p>
+            <div class="pathChips">
+              <span>controller/ffmpeg/FfmpegController.java</span>
+              <span>controller/ffmpeg/FfmpegExecuteController.java</span>
+              <span>service/ffmpeg/FfmpegInstallService.java</span>
+              <span>service/ffmpeg/FfmpegExecuteService.java</span>
+              <span>service/ffmpeg/FfmpegProcessRunner.java</span>
+              <span>service/ffmpeg/FfmpegPathGuard.java</span>
+              <span>service/ffmpeg/FfmpegScreenshotRecipe.java</span>
+            </div>
+
+            <div class="subHead">接口与权限</div>
+            <div class="card cardPad" style="padding: 4px 12px">
+              <table class="matrix">
+                <thead><tr><th>接口</th><th>用途</th><th>权限</th></tr></thead>
+                <tbody>
+                  <tr><td><code>GET /api/ffmpeg/status</code></td><td>是否就绪与版本信息</td><td>已登录用户可查看就绪状态；安装详情仅 admin</td></tr>
+                  <tr><td><code>GET /api/ffmpeg/progress</code></td><td>下载进度</td><td>仅 admin</td></tr>
+                  <tr><td><code>POST /api/ffmpeg/download</code></td><td>下载服务器二进制</td><td>仅 admin</td></tr>
+                  <tr><td><code>POST /api/ffmpeg/cancel</code></td><td>取消下载</td><td>仅 admin</td></tr>
+                  <tr><td><code>POST /api/ffmpeg/execute</code></td><td>探测 / 执行 FFmpeg 调用链</td><td>项目成员（在已加入项目中）</td></tr>
+                </tbody>
+              </table>
+            </div>
+
+            <div class="subHead">POST /api/ffmpeg/execute 双模式协议</div>
+            <div class="flow">
+              <div class="flowStep"><b>判别入口</b><small>严格按请求体 <code>operation.method</code> 分流</small></div>
+              <span class="flowArrow">→</span>
+              <div class="flowStep"><b>JSON 模式</b><small><code>prepare</code> 校验就绪（未就绪 424）；<code>cancel</code> 按 <code>cwd + "\0" + requestId</code> 终止进程并立即返回</small></div>
+              <span class="flowArrow">→</span>
+              <div class="flowStep"><b>SSE 模式</b><small>11 个执行方法（run / save / takeScreenshots / mergeToFile / concatenate …）+ 9 个查询方法（ffprobe / availableFilters / availableEncoders …）</small></div>
+              <span class="flowArrow">→</span>
+              <div class="flowStep"><b>事件流</b><small>每 1s 发送 <code>: keepalive</code>；中间帧 <code>start / codecData / progress / stderr / filenames</code>；唯一终结帧 <code>end / result / error</code> 后立即结束流</small></div>
+            </div>
+
+            <div class="subHead">设计要点</div>
+            <ul class="bullets">
+              <li><b>前置同步错误</b>：参数或调用链非法 400；工作区越界/不存在 403/404；同一 <code>cwd + "\0" + requestId</code> 已在运行 409；FFmpeg 未就绪 424。这些错误在 flush 之前直接返回 JSON，不进入 SSE。</li>
+              <li><b>进程内任务表</b>：运行中的任务以 <code>requestId</code> 登记，支持 cancel 与连接断开时的级联取消，并清理临时资源。</li>
+              <li><b>路径与模板</b>：<code>FfmpegPathGuard</code> + <code>PathSandbox</code> 约束输入输出只能位于项目工作区；<code>FfmpegScreenshotRecipe</code> 封装首帧 / 尾帧 / 当前时间截图配方，供画布视频节点截帧。</li>
+              <li><b>能力发现</b>：<code>FfmpegCapabilityReader</code> 读取可用滤镜 / 编码器 / 格式，供前端与 Agent 判断能否执行特定合成方案。</li>
+              <li><b>调用封装</b>：前端通过 <code>packages/ffmpeg</code> 的 remote 封装解析 JSON / SSE 双模式；Agent 通过 <code>FfmpegToolkit</code> 调用同一执行服务。</li>
+            </ul>
+
+            <div class="subHead">关键源码</div>
+            <ul class="srcList">
+              <li><b>apps/server/.../controller/ffmpeg/FfmpegExecuteController.java</b></li>
+              <li><b>apps/server/.../service/ffmpeg/FfmpegExecuteService.java</b></li>
+              <li><b>apps/server/.../service/ffmpeg/FfmpegInstallService.java</b></li>
+              <li><b>apps/server/.../service/ffmpeg/FfmpegScreenshotRecipe.java</b></li>
+              <li><b>apps/server/.../agent/tools/FfmpegToolkit.java</b></li>
+              <li><b>packages/ffmpeg/src/remote.ts</b></li>
+            </ul>
+          </div>
+        </article>
+
+        <!-- M-FRONTEND -->
+        <article class="modPanel" id="m-frontend">
+          <div class="panelCard">
+            <div class="panelHead">
+              <h3>前端工作台：画布、文档与助手</h3>
+              <span class="badge pill">apps/web · Vue 3 + TypeScript</span>
+            </div>
+            <p class="panelLead">工作台是单页应用的核心：左侧导航栏切换功能，顶栏显示项目与当前文件，主舞台在「画布面板」与「文档面板」之间切换（画布用 keep-alive 保持运行状态），右侧是 TakeOne 助手面板。切换主视图或文档标签不会打断已启动的生成与助手任务。</p>
+            <div class="pathChips">
+              <span>src/pages/workspace/index.vue</span>
+              <span>src/pages/workspace/panels/canvas/</span>
+              <span>src/pages/workspace/panels/document/</span>
+              <span>src/components/agent/</span>
+              <span>src/nodes/</span>
+              <span>src/extensions/</span>
+              <span>src/stores/</span>
+            </div>
+
+            <div class="subHead">工作台布局与页面骨架</div>
+            <div class="flow">
+              <div class="flowStep"><b>左侧导航栏</b><small>画布 · 素材库 · 文档 · 技能与模型 · 快速打开 · 工作区菜单 · 设置 / 系统管理入口</small></div>
+              <span class="flowArrow">→</span>
+              <div class="flowStep"><b>顶栏</b><small>项目名 / 当前文件名面包屑；画布 ↔ 文档 segmented 切换</small></div>
+              <span class="flowArrow">→</span>
+              <div class="flowStep"><b>主舞台</b><small><code>canvasPanel</code>（常驻 keep-alive）+ <code>documentPanel</code>（按需挂载）</small></div>
+              <span class="flowArrow">→</span>
+              <div class="flowStep"><b>右侧助手栏</b><small>可收起、可拖宽；浮动助手组件在需要时出现</small></div>
+            </div>
+
+            <div class="subHead">三个核心子系统</div>
+            <div class="grid2">
+              <div class="infoBox" style="--ic: var(--teal)">
+                <h5><i></i>画布面板（Vue Flow）</h5>
+                <ul>
+                  <li>7 种节点定义统一注册在 <code>src/nodes/index.ts</code>：文本、图片、图片生成、视频、视频生成、音频、音频生成；每类声明组件、句柄、标签与 <code>node:*</code> 工具声明。</li>
+                  <li><code>nodeCore</code> 提供连接兼容判断、生成调用与状态、预览就绪、媒体历史与价格组件、节点文档读写、错误展示。</li>
+                  <li>画布文件以 JSON 形式存于项目目录并通过工作区文件接口读写（携带 revision）；<code>useCanvasHistory</code> 管理撤销/重做，<code>arrangeCanvas / arrangeSelection</code> 负责自动布局与选中整理。</li>
+                  <li>拖线到空白处只列兼容节点并自动建连线；删除连线保留两端节点；视频节点可通过 FFmpeg 截图首帧 / 尾帧 / 当前帧为图片节点。</li>
+                </ul>
+              </div>
+              <div class="infoBox" style="--ic: var(--teal)">
+                <h5><i></i>文档面板（文件树 + 分屏标签）</h5>
+                <ul>
+                  <li>文件树支持新建、上传、重命名、复制、剪切、删除、搜索；快速打开可定位文件与画布节点。</li>
+                  <li>多标签 + 左右/上下分屏；<code>documentSession</code> 管理打开文件与会话状态，<code>editorHost / extView</code> 作为扩展宿主渲染内容。</li>
+                  <li>5 类扩展：<code>canvasNode</code>（内联编辑画布节点并同步回画布）、<code>md</code>（TipTap + Shiki）、<code>txt</code>、<code>image</code>、<code>media</code>（音频波形与音视频播放）。</li>
+                  <li>文本修改自动保存；保存时携带 revision，若版本过期则显示 <code>saveConflictBanner</code>，提示刷新而不会覆盖他人修改。</li>
+                </ul>
+              </div>
+              <div class="infoBox" style="--ic: var(--teal)">
+                <h5><i></i>TakeOne 助手面板</h5>
+                <ul>
+                  <li>会话管理：新建、切换、重命名；消息支持复制、编辑重发与删除；切换对话不中断正在运行的任务。</li>
+                  <li>输入区支持 <code>@</code> 引用文档/节点、附件（单次最多 20 个，单个 ≤100MB）、斜杠技能命令。</li>
+                  <li>流式渲染：解析 <code>POST /api/agent</code> 的 NDJSON 帧（20s 心跳空行被忽略），展示思考、文本、工具调用与子代理进度卡片。</li>
+                  <li>工具卡片：<code>questionCard</code> 展示模型/参数/预计消耗并调用 <code>/api/agent/answer</code>；<code>nodeFocusCard</code> 定位到画布节点；收到 <code>canvasCall</code> 时在本地执行画布操作、写盘取得新 revision 后调用 <code>/api/agent/canvasResult</code>。</li>
+                </ul>
+              </div>
+              <div class="infoBox" style="--ic: var(--teal)">
+                <h5><i></i>状态、路由与设置</h5>
+                <ul>
+                  <li>Pinia Store：<code>auth</code>（bootstrap / 当前用户 / 引导状态）、<code>hello</code>、<code>settings</code>（按用户加载与重置）、<code>workspace</code>（项目列表、当前项目、成员、待发送助手消息）。</li>
+                  <li>路由守卫：<code>/login</code> 已登录时按引导状态重定向；其他页面先调 <code>/api/auth/me</code>，未登录跳登录页并保留 <code>redirect</code>；未完成引导且无可用文本模型跳 <code>/hello</code>。</li>
+                  <li>设置中心读取/保存个人配置：主题、画布快捷键、个人记忆与行为准则（带版本冲突提示）、模型供应商与密钥、媒体模板、技能管理、FFmpeg 状态；管理员可见系统管理面板。</li>
+                </ul>
+              </div>
+            </div>
+
+            <div class="subHead">组件与文件命名约定</div>
+            <ul class="bullets">
+              <li>项目内自研组件文件、文件夹、绑定名与模板标签统一使用小驼峰（如 <code>saveConflictBanner.vue</code>、<code>nodeFocusCard.vue</code>、<code>workspaceMenu.vue</code>）；DOM 类名与样式选择器同样小驼峰。</li>
+              <li>新增节点需要同时补齐：组件 <code>index.vue</code>、<code>toolDefinitions.ts</code>（供 Agent 动态工具使用）、节点注册表登记，以及必要的 <code>nodeCore</code> 连接与生成适配。</li>
+              <li>新增文档类型通过扩展定义（<code>metadata</code> + 组件）接入，由 <code>resolveExtension</code> 按资源类型与后缀解析，不需要改文档面板主流程。</li>
+            </ul>
+
+            <div class="subHead">关键源码</div>
+            <ul class="srcList">
+              <li><b>apps/web/src/pages/workspace/index.vue</b></li>
+              <li><b>apps/web/src/pages/workspace/panels/canvas/index.vue</b></li>
+              <li><b>apps/web/src/pages/workspace/panels/document/index.vue</b></li>
+              <li><b>apps/web/src/components/agent/conversation.vue</b></li>
+              <li><b>apps/web/src/nodes/index.ts · nodeCore/runtime.ts</b></li>
+              <li><b>apps/web/src/extensions/index.ts</b></li>
+              <li><b>apps/web/src/stores/workspace.ts · auth.ts</b></li>
+              <li><b>apps/web/src/router/index.ts</b></li>
+            </ul>
+          </div>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= 05 DATA MODEL ================= -->
+  <section id="data">
+    <div class="secHead">
+      <span class="secNum">05</span>
+      <div class="grow">
+        <h2>数据模型：14 张表按业务域分组</h2>
+        <p>Flyway V1 建立 6 张基础表，V2 新增 4 张并扩展原表，V3 新增 3 张智能体持久化表，V4 新增 1 张异步媒体任务表。个人域旧表主键统一升级为含 <code>user_id</code> 的复合主键。</p>
+      </div>
+    </div>
+
+    <div class="dmGrid">
+      <div class="dmGroup" style="--gc: var(--purple)">
+        <div class="dmGroupHead"><i></i><h4>账号与个人域</h4><span class="count">8 张表 · V1 / V2</span></div>
+        <div class="tableGrid">
+          <div class="tableCard" style="--tc: var(--purple)">
+            <div class="tn">sys_user <em>V2</em></div>
+            <div class="tf"><code>id BIGSERIAL PK</code> · <code>UNIQUE(LOWER(username))</code>；username / nickname / password_hash / role(admin|user) / status(active|disabled) / last_login_at</div>
+          </div>
+          <div class="tableCard" style="--tc: var(--purple)">
+            <div class="tn">sys_user_session <em>V2</em></div>
+            <div class="tf"><code>UNIQUE(token_hash)</code>；user_id → sys_user CASCADE；remember_me / expires_at / ip_address / user_agent；只存 Token 的 SHA-256</div>
+          </div>
+          <div class="tableCard" style="--tc: var(--purple)">
+            <div class="tn">sys_system_config <em>V2</em></div>
+            <div class="tf"><code>config_key PK</code>；config_value JSONB；存 allowRegistration、legacyV1ClaimedByUserId 等全站配置</div>
+          </div>
+          <div class="tableCard" style="--tc: var(--purple)">
+            <div class="tn">sys_setting <em>V1→V2</em></div>
+            <div class="tf"><code>PK(user_id, setting_key)</code>；helloCompleted / ui / general / toolConfigs / agentSystemPrompt；user_id 初始占位 0 供认领</div>
+          </div>
+          <div class="tableCard" style="--tc: var(--purple)">
+            <div class="tn">sys_personalization <em>V1→V2</em></div>
+            <div class="tf"><code>PK(user_id, doc_type)</code>；memory / agents 文本与 SHA-256 revision</div>
+          </div>
+          <div class="tableCard" style="--tc: var(--purple)">
+            <div class="tn">ai_language_provider <em>V1→V2</em></div>
+            <div class="tf"><code>PK(user_id, provider_id)</code>；模型列表、启用状态、密钥（按用户隔离）</div>
+          </div>
+          <div class="tableCard" style="--tc: var(--purple)">
+            <div class="tn">ai_media_provider <em>V1→V2</em></div>
+            <div class="tf"><code>PK(user_id, provider_id)</code> · 同用户 <code>UNIQUE(user_id, file_name)</code>；声明式 JSON 模板与配置</div>
+          </div>
+          <div class="tableCard" style="--tc: var(--purple)">
+            <div class="tn">skill_meta <em>V1→V2</em></div>
+            <div class="tf"><code>PK(user_id, skill_name)</code>；内置技能启用状态与个人自定义技能元数据</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="dmGroup" style="--gc: var(--blue)">
+        <div class="dmGroupHead"><i></i><h4>项目与协作</h4><span class="count">2 张表 · V1 / V2</span></div>
+        <div class="tableGrid">
+          <div class="tableCard" style="--tc: var(--blue)">
+            <div class="tn">workspace_project <em>V1→V2</em></div>
+            <div class="tf"><code>id BIGSERIAL PK</code>；name（1–56 字符）· directory（ID 十进制字符串）· owner_user_id（首管理员认领前可空）· 时间戳</div>
+          </div>
+          <div class="tableCard" style="--tc: var(--blue)">
+            <div class="tn">workspace_project_member <em>V2</em></div>
+            <div class="tf"><code>PK(project_id, user_id)</code>；role(owner|manager|editor) · last_opened_at · joined_at；两侧外键 CASCADE</div>
+          </div>
+          <div class="tableCard" style="--tc: var(--blue)">
+            <div class="tn">design note</div>
+            <div class="tf">owner_user_id 与成员表 <code>role = 'owner'</code> 记录在服务层事务内强一致维护；每项目始终只有 1 名 owner。</div>
+          </div>
+          <div class="tableCard" style="--tc: var(--blue)">
+            <div class="tn">design note</div>
+            <div class="tf">项目显示名与目录解耦：改名、加入成员、转让所有权都不移动目录；删除项目时按锁序清理目录与成员记录。</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="dmGroup" style="--gc: var(--green)">
+        <div class="dmGroupHead"><i></i><h4>智能体持久化</h4><span class="count">3 张表 · V3</span></div>
+        <div class="tableGrid">
+          <div class="tableCard" style="--tc: var(--green)">
+            <div class="tn">agent_session</div>
+            <div class="tf">主键会话 ID；<code>user_id → sys_user CASCADE</code>；project_id；status(idle|running|completed|error|cancelled)；按 (user_id, project_id, updated_at) 建索引</div>
+          </div>
+          <div class="tableCard" style="--tc: var(--green)">
+            <div class="tn">agent_message</div>
+            <div class="tf">会话消息（角色、内容、工具结果等）；user_id / project_id 归属，按 (user_id, project_id) 查历史并回灌上下文</div>
+          </div>
+          <div class="tableCard" style="--tc: var(--green)">
+            <div class="tn">agent_memory</div>
+            <div class="tf">user_id / 可选 project_id / memory_key / revision；<code>UNIQUE NULLS NOT DISTINCT (user_id, project_id, memory_key)</code>，与 sys_personalization 分开</div>
+          </div>
+          <div class="tableCard" style="--tc: var(--green)">
+            <div class="tn">design note</div>
+            <div class="tf">会话与消息严格按用户隔离，同一项目成员彼此看不到对方对话；Agent 写入项目的画布 / 文档 / 媒体文件则按项目共享。</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="dmGroup" style="--gc: var(--rose)">
+        <div class="dmGroupHead"><i></i><h4>异步媒体任务</h4><span class="count">1 张表 · V4</span></div>
+        <div class="tableGrid">
+          <div class="tableCard" style="--tc: var(--rose)">
+            <div class="tn">media_generation_task</div>
+            <div class="tf">user_id → sys_user CASCADE；project_id；idempotency_key；status(pending|running|completed|failed|cancelled)；进度、产物、错误信息；按 (user_id, project_id, created_at) 建索引</div>
+          </div>
+          <div class="tableCard" style="--tc: var(--rose)">
+            <div class="tn">唯一幂等索引</div>
+            <div class="tf"><code>UNIQUE (user_id, idempotency_key) WHERE idempotency_key IS NOT NULL</code>；同一用户重试同一次任务提交只创建一个任务</div>
+          </div>
+        </div>
+        <div class="relList">
+          <div class="relItem"><span class="node">sys_user</span><span class="rel">1 ── N</span><span class="node">sys_user_session</span><span class="muted small">CASCADE</span></div>
+          <div class="relItem"><span class="node">sys_user</span><span class="rel">1 ── N</span><span class="node">workspace_project_member</span><span class="rel">N ── 1</span><span class="node">workspace_project</span></div>
+          <div class="relItem"><span class="node">sys_user</span><span class="rel">1 ── N</span><span class="node">workspace_project</span><span class="muted small">owner_user_id</span></div>
+          <div class="relItem"><span class="node">workspace_project</span><span class="rel">1 ── N</span><span class="node">agent_session</span><span class="rel">1 ── N</span><span class="node">agent_message</span></div>
+          <div class="relItem"><span class="node">sys_user</span><span class="rel">1 ── N</span><span class="node">agent_memory</span><span class="muted small">project_id 可空</span></div>
+          <div class="relItem"><span class="node">sys_user / workspace_project</span><span class="rel">1 ── N</span><span class="node">media_generation_task</span></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= 06 MECHANISMS ================= -->
+  <section id="mechanisms">
+    <div class="secHead">
+      <span class="secNum">06</span>
+      <div class="grow">
+        <h2>贯穿全系统的关键机制</h2>
+        <p>这五套机制定义了协作、流式交互、权限与算力的核心边界，也是阅读源码时最值得先理解的约定。</p>
+      </div>
+    </div>
+
+    <div class="mechGrid">
+      <div class="mech" style="--mc: var(--blue)">
+        <h4><span class="tag">CONCURRENCY</span>并发写入：同路径互斥 + SHA-256 乐观锁</h4>
+        <p>写入保护覆盖画布 JSON、文档、用户个性化文本与媒体供应商模板；任何静默覆盖都会被拒绝而不是覆盖。</p>
+        <div class="flowStack">
+          <div class="flowStep"><b>GET 读取</b><small>返回 <code>text / encoding / revision</code>（原始字节的 SHA-256）</small></div>
+          <div class="arrowDown">▼</div>
+          <div class="flowStep"><b>PUT 写入</b><small>携带上次读取的 <code>expectedRevision</code>，进入同路径互斥队列</small></div>
+          <div class="arrowDown">▼</div>
+          <div class="flowStep"><b>校验并落盘</b><small>一致 → 临时文件 + rename 原子替换并返回新 revision；不一致 → <code>409 ESTALE</code></small></div>
+        </div>
+        <p class="small muted">前端保存冲突时显示提示横幅：明确告知当前修改未覆盖他人内容，刷新后可合并后再保存。</p>
+      </div>
+
+      <div class="mech" style="--mc: var(--teal)">
+        <h4><span class="tag">STREAMING</span>四种流式 / 长响应协议</h4>
+        <table class="matrix">
+          <thead><tr><th>协议</th><th>端点</th><th>保活</th><th>终结</th></tr></thead>
+          <tbody>
+            <tr><td>NDJSON</td><td><code>POST /api/agent</code>、<code>/api/providers/debug/run</code></td><td>20s 空行 <code>\n</code></td><td><code>{"type":"done"}</code></td></tr>
+            <tr><td>SSE</td><td><code>/api/ai/generate</code>、<code>/api/ai/media/balanceEvents</code></td><td>20s <code>: keepalive</code></td><td>事件流结束</td></tr>
+            <tr><td>SSE</td><td><code>POST /api/ffmpeg/execute</code></td><td>1s <code>: keepalive</code></td><td><code>end</code> / <code>result</code> / <code>error</code></td></tr>
+            <tr><td>Chunked</td><td><code>POST /api/ai/media/generate</code></td><td>20s 前导 <code>\n</code></td><td>单段 JSON 后关闭</td></tr>
+          </tbody>
+        </table>
+        <p class="small muted">部署层必须关闭缓冲（响应头带 <code>X-Accel-Buffering: no</code>）；断连触发取消传播。</p>
+      </div>
+
+      <div class="mech" style="--mc: var(--purple)">
+        <h4><span class="tag">AUTH GATE</span>算力消耗授权门控（askUser 回路）</h4>
+        <div class="flowStack">
+          <div class="flowStep"><b>1. 执行挂起</b><small>主/子 Agent 调 <code>askUser</code>，<code>UserQuestionBridge</code> 以 <code>callId</code> 挂起协程</small></div>
+          <div class="arrowDown">▼</div>
+          <div class="flowStep"><b>2. 下发卡片</b><small>NDJSON 发送 question 事件：模型、参数、提示词摘要、数量、预计消耗</small></div>
+          <div class="arrowDown">▼</div>
+          <div class="flowStep"><b>3. 前端答复</b><small><code>POST /api/agent/answer</code> 提交 values 或 <code>cancelled: true</code>；后端校验用户、工作区、callId</small></div>
+          <div class="arrowDown">▼</div>
+          <div class="flowStep"><b>4. 复核并执行</b><small>批量确认后复核模型、参数、引用与报价；拒绝/取消则生成 0 次；报价失败暂停生成</small></div>
+        </div>
+      </div>
+
+      <div class="mech" style="--mc: var(--amber)">
+        <h4><span class="tag">REVERSE RPC</span>画布实时双向桥（canvasCall 回路）</h4>
+        <div class="flowStack">
+          <div class="flowStep"><b>1. 后端下发</b><small>Agent 调用 canvas 工具或 <code>node:*</code> 工具 → NDJSON 发 <code>canvasCall { callId, name, args }</code>，内存挂起 <code>CompletableFuture</code>（默认 300s）</small></div>
+          <div class="arrowDown">▼</div>
+          <div class="flowStep"><b>2. 前端本地执行</b><small>在前端打开的画布上读取 / 增删改节点 / 连线 / 运行指定节点</small></div>
+          <div class="arrowDown">▼</div>
+          <div class="flowStep"><b>3. 落盘取版本</b><small><code>PUT /api/workspaces/files/write</code> 携带 expectedRevision 保存画布 JSON，得到新 revision</small></div>
+          <div class="arrowDown">▼</div>
+          <div class="flowStep"><b>4. 回传唤醒</b><small><code>POST /api/agent/canvasResult</code> 提交结果或 error → 唤醒桥接，Agent 继续推理</small></div>
+        </div>
+        <p class="small muted">画布未在前端打开时，Agent 仍可通过服务端画布工具读写项目文件，保证后台任务可继续。</p>
+      </div>
+
+      <div class="mech" style="--mc: var(--rose)">
+        <h4><span class="tag">ASYNC STATE</span>媒体异步任务与取消传播</h4>
+        <div class="stateRow">
+          <span class="state pending">pending</span><span class="stateArrow">→</span>
+          <span class="state running">running</span><span class="stateArrow">→</span>
+          <span class="state completed">completed</span>
+          <span class="stateArrow">/</span><span class="state failed">failed</span>
+          <span class="stateArrow">/</span><span class="state cancelled">cancelled</span>
+        </div>
+        <ul class="bullets">
+          <li>连接断开：级联取消关联的流式推理、工具等待、同步媒体轮询或 FFmpeg 进程，并释放会话锁与订阅。</li>
+          <li>独立提交的媒体任务：关闭进度查询不会取消已提交任务，只能通过取消接口或任务自身终态结束。</li>
+          <li>显式取消：<code>POST /api/ffmpeg/cancel</code> 停下载；ffmpeg execute 的 <code>cancel</code> 停进程；<code>/api/agent/answer cancelled</code> 中断提问等待。</li>
+        </ul>
+      </div>
+
+      <div class="mech" style="--mc: var(--green)">
+        <h4><span class="tag">BOUNDARY</span>明确的产品与实现边界</h4>
+        <ul class="bullets">
+          <li><b>仅 Web 端</b>：只交付桌面浏览器工作台；不提供桌面客户端、移动端 App、设备互联或宿主机目录浏览。</li>
+          <li><b>仅授权成员</b>：不提供游客访问、邀请链接、二维码分享、只读审片角色或实时同屏光标。</li>
+          <li><b>仅用户名密码</b>：不接入第三方登录、邮件/短信验证、滑块验证；管理员不能查看他人私有内容。</li>
+          <li><b>仅个人算力</b>：不提供团队共享密钥、额度分摊、平台充值或套餐扣费；生成始终归因发起人。</li>
+          <li><b>不加载外部脚本</b>：媒体扩展用声明式 JSON 模板，技能用 Markdown 包；不恢复外部 <code>.umd.js</code> / <code>.tool.js</code> 动态脚本体系。</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= 07 RUNBOOK ================= -->
+  <section id="runbook">
+    <div class="secHead">
+      <span class="secNum">07</span>
+      <div class="grow">
+        <h2>运行方式与源码导览</h2>
+        <p>本地开发的常用入口、关键配置与推荐阅读顺序。</p>
+      </div>
+    </div>
+
+    <div class="runGrid">
+      <div class="card cardPad">
+        <h3 class="cardTitle"><span class="tag" style="--accent: var(--green); --accentBg: var(--greenSoft)">COMMANDS</span>启动、构建与验证</h3>
+        <pre class="cmd"><span class="c"># 1. 安装依赖（Bun workspace：apps/* + packages/*）</span>
+bun install
+
+<span class="c"># 2. 开发启动（一键脚本：先检查远程 PostgreSQL，再起 Java :3000 与 Vite :5173）</span>
+start.bat
+
+<span class="c"># 或手动启动</span>
+cd apps/server && mvn spring-boot:run          <span class="c"># 后端 :3000</span>
+bun run dev                                    <span class="c"># 前端 Vite（默认 :5173）</span>
+
+<span class="c"># 3. 构建与质量门禁</span>
+bun run build                                  <span class="c"># 构建 apps/web</span>
+bun run typecheck                              <span class="c"># packages/file · packages/ffmpeg · apps/web</span>
+bun run test                                   <span class="c"># Vitest + Maven 单元测试</span>
+bun run test:integration                       <span class="c"># Maven 集成测试</span>
+bun run test:e2e                               <span class="c"># 构建后跑 Playwright 工作台端到端</span>
+bun run verify:all                             <span class="c"># 门禁 + 类型 + 测试 + 打包 + 构建 + 集成 + E2E</span>
+
+<span class="c"># 4. 容器化部署</span>
+docker compose up --build -d --wait            <span class="c"># postgres:16-alpine + server :3000</span></pre>
+      </div>
+
+      <div class="card cardPad">
+        <h3 class="cardTitle"><span class="tag" style="--accent: var(--amber); --accentBg: var(--amberSoft)">CONFIG</span>关键配置项（环境变量）</h3>
+        <dl class="kv">
+          <dt>TOONFLOW_SERVER_PORT</dt><dd>后端监听端口，默认 <code>3000</code></dd>
+          <dt>TOONFLOW_DB_URL</dt><dd>PostgreSQL JDBC 地址；开发默认指向远程 <code>toonflow</code> 库</dd>
+          <dt>TOONFLOW_DB_USERNAME / PASSWORD</dt><dd>数据库账号密码（由本地环境或 .env 提供）</dd>
+          <dt>TOONFLOW_DATA_DIR</dt><dd>受管磁盘根目录，默认 <code>../../data</code></dd>
+          <dt>TOONFLOW_AGENT_ENGINE</dt><dd><code>agentscope</code>（默认）启用 Java 原生智能体运行时</dd>
+          <dt>TOONFLOW_MEDIA_ENGINE</dt><dd><code>java</code>（默认）启用 Java 声明式媒体引擎</dd>
+          <dt>TOONFLOW_MEDIA_ALLOW_PRIVATE_NETWORK</dt><dd>是否允许媒体请求访问内网地址（默认 <code>false</code>，本地 ComfyUI 等场景按需开启）</dd>
+          <dt>TOONFLOW_COOKIE_SECURE</dt><dd><code>auto</code>：HTTPS 或 <code>X-Forwarded-Proto: https</code> 时给 Cookie 加 Secure</dd>
+          <dt>TOONFLOW_AUTH_*</dt><dd>限流失败上限、窗口秒数、冷却秒数（默认 10 / 300 / 300）</dd>
+          <dt>TOONFLOW_SNAPSHOT_ENABLED</dt><dd>旧版兼容快照同步开关，默认关闭</dd>
+        </dl>
+      </div>
+    </div>
+
+    <div class="card cardPad" style="margin-top: 12px">
+      <h3 class="cardTitle"><span class="tag" style="--accent: var(--blue); --accentBg: var(--blueSoft)">READING PATH</span>推荐源码阅读顺序</h3>
+      <div class="pathGrid">
+        <div class="pathStep"><b><span class="pn">01</span>路由与页面</b><span><code>apps/web/src/router/index.ts</code> → <code>pages/workspace/index.vue</code></span></div>
+        <div class="pathStep"><b><span class="pn">02</span>入口与鉴权</b><span><code>auth/SessionCookieInterceptor.java</code> → <code>config/AuthWebConfig.java</code></span></div>
+        <div class="pathStep"><b><span class="pn">03</span>一条完整业务线</b><span><code>controller/workspace/WorkspaceController.java</code> → <code>service/workspace/WorkspaceService.java</code></span></div>
+        <div class="pathStep"><b><span class="pn">04</span>智能体主线</b><span><code>agent/controller/AgentController.java</code> → <code>AgentExecutionService.java</code> → <code>MultiAgentOrchestrator.java</code></span></div>
+        <div class="pathStep"><b><span class="pn">05</span>媒体与合成</b><span><code>media/service/DeclarativeMediaProviderEngine.java</code> → <code>MediaTaskService.java</code></span></div>
+        <div class="pathStep"><b><span class="pn">06</span>契约与基准</b><span><code>docs/apiContract.md</code> → <code>docs/takeOnePrd.md</code> → <code>docs/technicalDesign.md</code></span></div>
+      </div>
+    </div>
+  </section>
+
+  <footer class="pageFoot">
+    <span>TakeOne 架构全景 · 依据仓库源码结构与 <code>docs/takeOnePrd.md</code> v1.2.0、<code>docs/apiContract.md</code> v1.3.0、<code>docs/technicalDesign.md</code> 整理</span>
+    <span>生成日期：2026-12-16 · 仅面向桌面浏览器工作台 · 品牌：TakeOne</span>
+  </footer>
+</main>
+
+<button class="toTop" id="toTop" type="button" aria-label="返回顶部" title="返回顶部">↑</button>
+
+<script>
+(function () {
+  // ---- Module detail tabs ----
+  var tabs = document.querySelectorAll("#moduleTabs .modTab");
+  var panels = document.querySelectorAll(".modulePanels .modPanel");
+  function showModule(id) {
+    panels.forEach(function (p) { p.classList.toggle("active", p.id === id); });
+    tabs.forEach(function (t) { t.classList.toggle("active", t.dataset.target === id); });
+  }
+  tabs.forEach(function (t) {
+    t.addEventListener("click", function () { showModule(t.dataset.target); });
+  });
+  // Engine cards jump to the module section and open the matching detail tab
+  document.querySelectorAll("[data-module]").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      showModule(btn.dataset.module);
+      var target = document.getElementById("details");
+      if (target) target.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+  });
+
+  // ---- Stack switcher ----
+  var segBtns = document.querySelectorAll(".segBtn");
+  var stackPanels = document.querySelectorAll(".stackPanel");
+  segBtns.forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      segBtns.forEach(function (b) { b.classList.toggle("active", b === btn); });
+      stackPanels.forEach(function (p) { p.classList.toggle("active", p.id === btn.dataset.stack); });
+    });
+  });
+
+  // ---- Scroll spy ----
+  var navLinks = Array.prototype.slice.call(document.querySelectorAll("#navLinks a"));
+  var sections = navLinks
+    .map(function (a) { return document.querySelector(a.getAttribute("href")); })
+    .filter(Boolean);
+  function updateNav() {
+    var y = window.scrollY + 120;
+    var current = sections[0];
+    sections.forEach(function (s) { if (s.offsetTop <= y) current = s; });
+    navLinks.forEach(function (a) {
+      a.classList.toggle("active", current && a.getAttribute("href") === "#" + current.id);
+    });
+    var topBtn = document.getElementById("toTop");
+    if (topBtn) topBtn.classList.toggle("show", window.scrollY > 600);
+  }
+  window.addEventListener("scroll", updateNav, { passive: true });
+  updateNav();
+
+  var toTop = document.getElementById("toTop");
+  if (toTop) toTop.addEventListener("click", function () { window.scrollTo({ top: 0, behavior: "smooth" }); });
+
+  // ---- Keyboard: arrow keys switch modules when focus is inside tabs ----
+  document.getElementById("moduleTabs").addEventListener("keydown", function (e) {
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+    var list = Array.prototype.slice.call(tabs);
+    var idx = list.findIndex(function (t) { return t.classList.contains("active"); });
+    if (idx < 0) return;
+    e.preventDefault();
+    var next = e.key === "ArrowDown" ? (idx + 1) % list.length : (idx - 1 + list.length) % list.length;
+    showModule(list[next].dataset.target);
+    list[next].focus();
+  });
+})();
+</script>
+</body>
+</html>

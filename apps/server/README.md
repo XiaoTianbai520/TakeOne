@@ -1,13 +1,13 @@
 # TakeOne Java Server
 
-JDK 21（开启虚拟线程）、Spring Boot 3.5.7、MyBatis-Plus 3.5.14、PostgreSQL 16、Flyway 核心业务后端与对外唯一 HTTP 网关。对外监听 `3000` 端口，直接实现 63 个 REST/SSE 接口，并将 24 个 Agent 与媒体生成接口以零缓冲流式代理透传至本机回环 `apps/agentRuntime`（`127.0.0.1:3001`）。
+Java 21（虚拟线程）与 Spring Boot 3 统一提供 88 个接口，默认端口为 `3000`。AgentScope Java 负责智能体会话和多智能体编排，声明式媒体引擎负责生成、估价、余额订阅及异步任务。3 个公开接口用于初始化、注册与登录，其余 85 个接口需要有效会话。
 
-完整业务与契约约束以仓库 [`docs/takeOnePrd.md`](../../docs/takeOnePrd.md) 与 [`docs/apiContract.md`](../../docs/apiContract.md) 为准。
+业务需求、架构设计与接口约束分别见仓库 [`docs/takeOnePrd.md`](../../docs/takeOnePrd.md)、[技术设计](../../docs/technicalDesign.md) 与 [`docs/apiContract.md`](../../docs/apiContract.md)。
 
 ## 编译与运行
 
 在本目录执行 `mvn package -DskipTests`，然后执行 `java -jar target/server-1.0.0-SNAPSHOT.jar`。
-启动前准备 PostgreSQL 16 数据库与对应用户。Flyway 自动执行 `V1__initSchema.sql` 与 `V2__userSystemAndProjectAcl.sql`，管理 10 张核心表（用户、会话、系统配置、用户级设置/个性化/模型供应商/技能、项目与项目成员）；不写入演示数据。
+开发与联调只连接下方指定的远程 PostgreSQL 16，隔离验证使用独立 Schema。Flyway 执行 V1–V4，管理 14 张核心表。切换分支后建议使用 `mvn clean package -DskipTests` 清除旧构建中残留的迁移脚本。
 
 | 环境变量 | 默认值 / 说明 |
 | --- | --- |
@@ -15,28 +15,16 @@ JDK 21（开启虚拟线程）、Spring Boot 3.5.7、MyBatis-Plus 3.5.14、Postg
 | `TOONFLOW_DB_URL` | `jdbc:postgresql://192.168.1.102:5432/toonflow` |
 | `TOONFLOW_DB_USERNAME` | `root` |
 | `TOONFLOW_DB_PASSWORD` | 空；部署或本地启动时注入数据库密码 |
-| `TOONFLOW_INTERNAL_TOKEN` | 服务间内部鉴权令牌，转发至 `agentRuntime` 时写入 `X-Toonflow-Internal-Token` |
-| `TOONFLOW_AGENT_RUNTIME_PORT` | `3001` |
-| `TOONFLOW_DATA_DIR` | `../../data`，相对于进程工作目录；容器部署应传入共享目录绝对路径 |
-| `TOONFLOW_SNAPSHOT_MAX_ATTEMPTS` | `3`，单轮 1~10 次 |
-| `TOONFLOW_SNAPSHOT_BACKOFF_MS` | `50`，首次退避 1~5000ms，后续指数递增，最高 5000ms |
-| `TOONFLOW_SNAPSHOT_RECOVERY_DELAY_MS` | `5000`，待恢复队列轮询间隔，应大于零 |
-| `TOONFLOW_SNAPSHOT_RECONCILIATION_DELAY_MS` | `60000`，全量对账间隔，应大于零 |
+| `TOONFLOW_DATA_DIR` | `../../data`，相对于进程工作目录。部署时指向受管数据根目录 |
+| `TOONFLOW_AGENT_ENGINE` | `agentscope` |
+| `TOONFLOW_MEDIA_ENGINE` | `java` |
+| `TOONFLOW_SNAPSHOT_ENABLED` | `false`，旧版快照同步默认关闭 |
 
-## 按用户隔离的快照同步（`DataSnapshotSyncService`）
+## 数据归属
 
-数据库写服务在 Spring 事务内调用 `DataSnapshotSyncService.syncAfterCommit(...)`，事务提交成功后将对应用户的权威配置同步至 `data/users/<userId>/` 供 `agentRuntime` 只读消费；事务回滚不写文件。
-
-| 权威数据（按 `user_id` 隔离） | 派生文件（`data/users/<userId>/` 下） |
-| --- | --- |
-| `sys_setting`、语言/媒体供应商表、`skill_meta` 禁用状态 | `settings.json` |
-| `ai_media_provider.source_code`、`revision` | `providers/<fileName>` |
-| `sys_personalization` 的 `memory` | `memories/memory.md` |
-| `sys_personalization` 的 `agents` | `AGENTS.md` |
-
-- 所有覆盖写入经 `PathSandbox`，比较原始字节 SHA-256，仅在缺失或不一致时重写；同目录临时文件写完并 `force(true)` 后通过 `ATOMIC_MOVE + REPLACE_EXISTING` 原子替换。
-- 首次启动通过 `ApplicationRunner` 全量对账；单轮重试耗尽后保留待恢复队列由后台调度持续恢复；请求触发的同步失败抛出 HTTP 500 业务异常并附带 `{ code: "SNAPSHOT_SYNC_PENDING", partial: true }`。
-- 日志仅记录 `event=...`、`file=...`、`revision=...` 等元信息，不输出配置正文、SQL 或凭据。
+- PostgreSQL 是设置、供应商、个性化文档、技能元数据、智能体会话和媒体任务的权威数据源。Java 引擎直接读取当前用户的数据。
+- 个人素材与技能文件位于 `data/users/<userId>/`。项目文件位于 `data/workspaces/<projectDir>/`，按项目成员权限共享。
+- 仅旧版兼容模式显式开启 `DataSnapshotSyncService` 时才执行派生快照写入、重试与恢复。默认运行无需第二个服务或共享配置卷。
 
 ## 路径沙箱与并发保护
 

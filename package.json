@@ -22,13 +22,24 @@
     "packages/*"
   ],
   "scripts": {
+    "test": "bun run test:web && bun run test:server",
+    "test:web": "bun run --cwd apps/web test",
+    "test:server": "mvn -B -ntp -f apps/server/pom.xml test -DexcludedGroups=integration -DfailIfNoTests=true",
+    "test:integration": "mvn -B -ntp -f apps/server/pom.xml test -Dgroups=integration -DfailIfNoTests=true",
+    "test:gate": "node --test tests/ci/releaseGate.test.mjs",
+    "release:check": "bun scripts/releaseGate.mjs",
+    "verify": "bun run test:gate && bun run typecheck && bun run test:web && mvn -B -ntp -f apps/server/pom.xml package -DexcludedGroups=integration -DfailIfNoTests=true && bun run build",
+    "test:e2e": "bun run build && bun run test:e2e:built",
+    "test:e2e:built": "tsc -p tests/e2e && mvn -B -ntp -f apps/server/pom.xml test -Dtest=BrowserIT",
+    "verify:all": "bun run verify && bun run test:integration && bun run test:e2e:built",
     "dev": "bun run --filter '@toonflow/web' dev",
     "dev:web": "bun run --filter '@toonflow/web' dev",
-    "build": "bun run --filter '@toonflow/web' build",
-    "build:web": "bun run --filter '@toonflow/web' build",
-    "typecheck": "bun run --filter '@toonflow/*' typecheck"
+    "build": "bun run --cwd apps/web build",
+    "build:web": "bun run build",
+    "typecheck": "bun run --cwd packages/file typecheck && bun run --cwd packages/ffmpeg typecheck && bun run --cwd apps/web typecheck"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.0",
     "@toonflow/file": "workspace:*",
     "@types/bun": "^1.4.2",
     "@types/postcss-pxtorem": "^6.1.0",
