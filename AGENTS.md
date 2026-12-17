@@ -373,3 +373,17 @@ apps/agentRuntime/
 - 不新增测试框架、测试专用依赖、package scripts / Maven plugins 中的测试或自检命令，以及 CI 自动测试入口。不把检查、依赖安装和环境准备隐式绑定到开发、构建或其他命令。
 - 开发时可按当前任务显式执行已有的 `typecheck`（`bun run typecheck`）、Maven 编译检查（`mvn compile` / `mvn package -DskipTests`）、构建和必要的手动 HTTP/UI 验证（验证时需覆盖正常路径、边界条件、错误码与事务回滚场景，涉及配置或文件读写时使用临时目录避免污染真实数据），但不因此新增或保留测试代码；验证结果如实说明，**不得虚报编译、静态检查或运行结果**，不把编译通过当成功能测试通过。
 - **运行时业务校验必须保留。** 入参校验、权限与路径沙箱边界、文件 SHA-256 `revision` 乐观锁冲突保护、双后端快照同步对账、FFmpeg 环境检测和媒体供应商沙箱调试功能不属于测试模块，不能因为名称包含 `check`、`assert`、`validate` 或 `debug` 就删除。
+
+## Agent skills
+
+### Issue tracker
+
+工单在 `XiaoTianbai520/TakeOne` 的 GitHub Issues 跟踪。见 `docs/agents/issue-tracker.md`。
+
+### Triage labels
+
+使用五个默认分诊标签。见 `docs/agents/triage-labels.md`。
+
+### Domain docs
+
+使用单一上下文（single-context）布局。见 `docs/agents/domain.md`。
