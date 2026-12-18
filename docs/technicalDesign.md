@@ -1,6 +1,6 @@
-# TakeOne 技术架构与实现设计
+# TakeOne 技术概览
 
-对应产品基准 v1.2.0。用户行为见[产品需求](takeOnePrd.md)，请求与响应见[接口契约](apiContract.md)。本文件维护系统边界、数据归属和实现约束。
+本文帮助定位系统结构、权限与数据边界。当前实现以源码、迁移、配置和测试核实，长期架构取舍见 [ADR](adr/)。产品规则见[产品基准](takeOnePrd.md)，请求与响应见[接口契约](apiContract.md)。架构或长期边界发生变化时增量更新本概览。
 
 ## 1. 系统拓扑与存储
 
@@ -56,7 +56,7 @@ data/
 
 项目物理目录名统一为数据库自增 `workspace_project.id` 的十进制字符串，`workspace_project.directory` 存相对 `data/workspaces` 的该字符串，接口 `path` 与之一致，接口 `directory` 为对应绝对路径。项目显示名称 `name` 与目录解耦，仅校验 `trim` 后 `1..56` 个 Unicode 字符且不含控制字符；改名、加入成员与转让所有权均不移动目录。新建项目由服务端在事务内取得自增 ID 后独占创建 `<projectId>` 目录。已有项目在启动时由 `WorkspaceDirectoryMigrationService` 按记录 ID 将旧目录重命名为 `<projectId>` 并更新数据库；数字目录被其他项目占用时使用 `data/workspaces/.project-migration-<projectId>` 暂存后继续，迁移中断重试会依据数据库记录或目标目录恢复。
 
-前端使用 Vue 3、Pinia、Vue Flow 和 Dockview，画布节点与文档视图均随 Web 源码发布。后端以 JDK 21 虚拟线程承载 Spring Boot 3 与 AgentScope Java 2.x。媒体供应商扩展采用声明式 JSON，技能采用 Markdown 技能包，不加载外部可执行脚本。旧运行时已退役，禁止恢复跨进程运行时依赖。
+前端使用 Vue 3、Pinia、Vue Flow 和 Dockview，画布节点与文档视图均随 Web 源码发布。后端以 JDK 21 虚拟线程承载 Spring Boot 3 与 AgentScope Java 2.x。媒体供应商扩展采用声明式 JSON，技能采用 Markdown 技能包，不加载外部可执行脚本。单后端收敛的背景见 [ADR 0001](adr/0001-single-java-backend.md)。
 
 ## 2. 身份认证与前端路由
 
@@ -153,7 +153,9 @@ data/
 
 ## 6. 设计取舍
 
-- 按用户隔离模型配置使个人费用可追溯，避免维护团队额度池和内部账本。
-- 内网部署采用用户名和密码，减少对外部邮件与认证服务的依赖。服务端会话允许立即撤销访问权，并支持浏览器原生媒体请求和事件流。
-- 三种项目角色均可创作，成员管理与所有权分别授权。当前编辑器不引入全局只读模式。
-- Java 运行时直接访问数据库，避免跨进程传递身份和读取过期配置快照。文件内容保留在受管目录，覆盖写入使用同路径互斥、版本校验和同目录原子替换。
+- [单一 Java 后端](adr/0001-single-java-backend.md)
+- [个人算力与项目共享独立](adr/0002-personal-compute-and-project-sharing.md)
+- [服务端托管项目与稳定目录标识](adr/0003-managed-project-storage.md)
+- [声明式媒体供应商](adr/0004-declarative-media-providers.md)
+
+内网采用用户名和密码，减少外部邮件和认证服务依赖；服务端会话支持即时撤销和浏览器原生媒体请求。
