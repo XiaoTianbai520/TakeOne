@@ -24,6 +24,11 @@ class BrowserIT extends AbstractServerIntegrationTest {
         assertTrue(Files.isRegularFile(staticDirectory().resolve("index.html")), "请先运行 bun run build");
         ProcessBuilder runner = new ProcessBuilder("node", "node_modules/@playwright/test/cli.js",
                 "test", "--config=tests/e2e/playwright.config.ts");
+        String grep = System.getProperty("e2e.grep", "");
+        if (!grep.isBlank()) {
+            runner.command().add("--grep");
+            runner.command().add(grep);
+        }
         runner.directory(root.toFile()).redirectErrorStream(true);
         var env = runner.environment();
         env.keySet().removeIf(key -> key.startsWith("TOONFLOW_"));

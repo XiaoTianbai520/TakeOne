@@ -65,12 +65,9 @@
         v-if="active && !settingsVisible && project?.directory && canvasReady && !flow.getNodes.value.length"
         :availableNodes="availableNodes"
         @create="createEmptyNode" />
-      <canvasMenu ref="canvasMenuRef" v-model:canvasId="canvasId" :directory="project?.directory" :initialCanvasId="initialCanvasId" :activateCanvas="activateCanvas" :flushSave="flushCanvases ?? flushCanvasSave" @canvasLoaded="setCanvasRevision">
-        <assetLibrary ref="assetLibraryRef" v-model="assetsVisible" :directory="project?.directory" />
-      </canvasMenu>
+      <canvasMenu ref="canvasMenuRef" v-model:canvasId="canvasId" :directory="project?.directory" :initialCanvasId="initialCanvasId" :activateCanvas="activateCanvas" :flushSave="flushCanvases ?? flushCanvasSave" @canvasLoaded="setCanvasRevision" />
       <canvasControls
         ref="canvasControlsRef"
-        v-model:assetsVisible="assetsVisible"
         v-model:snapEnabled="snapEnabled"
         v-model:showEdges="showEdges"
         :canvasId="canvasId"
@@ -80,7 +77,7 @@
       <nodeMenu
         :key="JSON.stringify(['nodeMenu', project?.directory, canvasId])"
         ref="nodeMenuRef"
-        :remoteNodes="availableNodes"
+        :remoteNodes="manualNodeMenu"
         :pasteNode="pasteClipboardNode"
         :uploadFiles="canvasId && project?.directory ? selectFiles : undefined"
         :canUndo="canUndo"
@@ -147,7 +144,8 @@ import {
 import { Background } from "@vue-flow/background";
 import { useCanvasTools } from "./useCanvasTools";
 import type { CanvasContext } from "./canvasSchemas";
-import { nodeDefinitions, defaultNodeMenu } from "@/nodes";
+import { nodeDefinitions, registeredNodes } from "@/nodes";
+import { manualNodeMenu } from "@/lib/nodeMenu";
 import { useCanvasHistory } from "./useCanvasHistory";
 import { copyNodeToClipboard, copyNodesToClipboard, nodeClipboardCommand, readClipboardNodes } from "./nodeClipboard";
 import { readClipboardFiles, readClipboardText, writeClipboardImage } from "@/lib/clipboard";
@@ -156,7 +154,6 @@ import remoteNode from "./components/remoteNode.vue";
 import canvasMenu from "./components/canvasMenu.vue";
 import canvasControls from "./components/canvasControls.vue";
 import canvasEmpty from "./components/canvasEmpty.vue";
-import assetLibrary from "./components/assetLibrary.vue";
 import groupNode from "./components/groupNode.vue";
 import selectionToolbar from "./components/selectionToolbar.vue";
 import nodeSearch from "./components/nodeSearch.vue";
@@ -200,7 +197,7 @@ const nodeTypes = shallowRef<NodeTypesObject>({
   canvasGroup: markRaw(groupNode),
   ...Object.fromEntries(Object.values(nodeDefinitions).flatMap(({ type, component }) => [[type, component], [`remote-${type}`, component]])),
 });
-const availableNodes = computed(() => defaultNodeMenu);
+const availableNodes = computed(() => registeredNodes);
 const nodeErrors = ref<Record<string, string>>({});
 const remoteNodeTypes = computed(() => [...new Set((flowData.value as { type?: string }[])
   .map(item => item.type).filter((type): type is string => !!type && type !== "canvasGroup"))]);
@@ -217,8 +214,6 @@ const pressedCodes = new Set<string>();
 let gestureScale: number | undefined;
 let copyingNodes = false;
 const showEdges = ref(true);
-const assetsVisible = ref(false);
-const assetLibraryRef = ref<InstanceType<typeof assetLibrary>>();
 const edgeDisconnect = ref<{ id: string; x: number; y: number }>();
 const flow = useVueFlow(props.runtimeKey);
 const nodeDocument: NodeDocumentContext = { targets: shallowReactive(new Map()), mounts: new Map(), states: shallowReactive(new Map()) };
@@ -259,7 +254,6 @@ provide("copyNodeToClipboard", async (node: Parameters<typeof copyNodeToClipboar
 });
 provide("retainNodeFiles", true);
 provide("selectionConnection", shallowRef<NodeConnectionFeedback>());
-provide("saveNodeToAssets", (label: string, outputs: { label: string; output: NodeOutput }[]) => assetLibraryRef.value?.openSave(label, outputs));
 let canvasController = new AbortController();
 let workspaceController = new AbortController();
 const createCanvasContext = useCanvasTools({
@@ -694,8 +688,7 @@ watch(
 );
 
 // ACT: 切换显示面板不会卸载画布；仅清理交互，不中断本轮工具调用。
-watch(() => props.active, (active) => {
-  if (!active) assetsVisible.value = false;
+watch(() => props.active, () => {
   edgeDisconnect.value = undefined;
   dragCopy = undefined;
   pointerPosition = undefined;

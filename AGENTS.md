@@ -6,6 +6,7 @@
 
 - 先理解用户目标、验收标准及真实调用链。通过代码、配置、测试核实当前行为；发现需求与实现不一致时明确指出。
 - 新需求用 `grill-with-docs` 澄清业务边界；需要验证交互或状态模型时使用 `prototype`。
+- 精简界面时，同时确认保留的操作入口、面板展示形态和外围布局容器。
 - 能在一个会话完成的明确任务直接实施。跨会话的需求用 `to-spec`、`to-tickets`，再用 `implement` 或 `implement-spec` 实现。缺陷优先复现，复杂缺陷使用 `diagnosing-bugs`。
 - 在约定的行为边界上使用 TDD，优先复用现有测试。开发结束后按风险验证并使用 `code-review` 评审变更；需要时使用 `retro` 改进开发环境。
 - Agent 自主选择合理实现、抽象边界与验证方法，优先复用，兼顾完整性、可读性和现有行为。涉及产品范围、权限、兼容性、数据归属或难以撤销的决策变化时，先与用户明确方案。单个任务无需重复修改全部长期文档。
@@ -26,6 +27,7 @@
 | --- | --- |
 | [产品基准](docs/takeOnePrd.md) | 产品目标、范围、跨功能业务规则 |
 | [领域词汇](GLOSSARY.md)、[ADR](docs/adr/) | 术语、领域边界及重要架构取舍 |
+| [对象关系与领域架构](docs/objectRelationship.html) | 对象归属、模块职责、协作关系梳理与重构候选 |
 | [技术概览](docs/technicalDesign.md) | 后端与全栈任务的系统结构、权限、持久化、流式运行时 |
 | [接口契约](docs/apiContract.md) | HTTP 接口、鉴权、流协议或兼容性变更 |
 | [设计规范](docs/design.md) | Web 页面、组件、视觉与交互 |
@@ -55,7 +57,7 @@
 - `bun run test` 快速测试，单端使用 `test:web` 或 `test:server`。
 - `bun run verify` 类型检查、快速测试、构建与发布门禁。
 - `bun run test:integration` 使用远程数据库隔离 Schema；Java 用例复用 `AbstractServerIntegrationTest`。
-- `bun run test:e2e` 浏览器端到端测试；`bun run verify:all` 全量验证。按变更风险选择检查，复现缺陷优先增加回归测试。
+- `bun run test:e2e` 浏览器端到端测试；已有前端构建时，开发期间可用 `bun run test:e2e:built "-De2e.grep=测试名称"` 按名称筛选。`bun run verify:all` 全量验证。按变更风险选择检查，复现缺陷优先增加回归测试。
 - 运行时的权限、参数、路径、并发、环境检测与供应商调试保护属于产品行为。验证后如实报告结果及未执行项。
 
 ## Agent skills

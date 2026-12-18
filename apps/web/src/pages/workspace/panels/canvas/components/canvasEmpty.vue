@@ -23,14 +23,15 @@
 
 <script setup lang="ts">
 import { IconBox, IconClick } from "@tabler/icons-vue";
+import { nodeLabels } from "@/nodes/catalog";
 import { getNodeIcon } from "../loadNodeComponent";
 
 defineProps<{ availableNodes: { type: string }[] }>();
 const emit = defineEmits<{ create: [type: string] }>();
 const actions = [
-  { type: "imageGenerationNode", label: "图片生成" },
-  { type: "videoGenerationNode", label: "视频生成" },
-  { type: "audioGenerationNode", label: "音频生成" },
+  { type: "imageGenerationNode", label: nodeLabels.imageGenerationNode },
+  { type: "videoGenerationNode", label: nodeLabels.videoGenerationNode },
+  { type: "audioGenerationNode", label: nodeLabels.audioGenerationNode },
 ];
 </script>
 

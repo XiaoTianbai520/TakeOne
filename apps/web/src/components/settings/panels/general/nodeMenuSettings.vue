@@ -115,8 +115,8 @@
 import { v4 } from "uuid";
 import { computed, ref, watch, type Component } from "vue";
 import { ElMessage, type InputInstance } from "element-plus";
-import { IconBox, IconFolder, IconFolderOpen, IconFolderMinus, IconRestore, IconChevronRight, IconEdit, IconEye, IconEyeOff, IconPlus, IconDragDrop, IconFileText, IconPhoto, IconVideo, IconMusic, IconMusicBolt, IconPhotoAi, IconCameraAi } from "@tabler/icons-vue";
-import { normalizeNodeMenu, resolveNodeMenu, serializeNodeMenu, type NodeMenuItem } from "@/lib/nodeMenu";
+import { IconBox, IconFolder, IconFolderOpen, IconFolderMinus, IconRestore, IconChevronRight, IconEdit, IconEye, IconEyeOff, IconPlus, IconDragDrop, IconFileText, IconMusicBolt, IconPhotoAi, IconCameraAi } from "@tabler/icons-vue";
+import { manualNodeMenu, normalizeNodeMenu, resolveNodeMenu, serializeNodeMenu, type NodeMenuItem } from "@/lib/nodeMenu";
 import { generalSettings, updateGeneralSettings } from "@/stores/settings";
 
 type MenuEntry = { item: NodeMenuItem; parentId: string; depth: number; siblings: NodeMenuItem[]; index: number; path: string[] };
@@ -125,25 +125,13 @@ type DropTarget = { parentId: string; index: number; itemId?: string; mode: "bef
 const levelNames = ["一级", "二级", "三级"];
 const nodeIcons: Record<string, Component> = {
   "textNode": IconFileText,
-  "imageNode": IconPhoto,
-  "videoNode": IconVideo,
-  "audioNode": IconMusic,
   "audioGenerationNode": IconMusicBolt,
   "imageGenerationNode": IconPhotoAi,
   "videoGenerationNode": IconCameraAi,
 };
-// ACT: 节点已源码内聚，菜单只引用固定的 7 种类型，不再请求动态节点插件接口。
-const installedNodes = ref([
-  { type: "textNode", label: "文本", enabled: true },
-  { type: "imageNode", label: "图片", enabled: true },
-  { type: "imageGenerationNode", label: "图片生成", enabled: true },
-  { type: "videoNode", label: "视频", enabled: true },
-  { type: "videoGenerationNode", label: "视频生成", enabled: true },
-  { type: "audioNode", label: "音频", enabled: true },
-  { type: "audioGenerationNode", label: "音频生成", enabled: true },
-]);
+const installedNodes = ref(manualNodeMenu.map(node => ({ ...node, enabled: true })));
 const installedTypes = computed(() => new Set(installedNodes.value.map(node => node.type)));
-const disabledTypes = computed(() => new Set(installedNodes.value.filter(node => !node.enabled).map(node => node.type)));
+const disabledTypes = computed(() => new Set<string>(installedNodes.value.filter(node => !node.enabled).map(node => node.type)));
 const menuItems = ref<NodeMenuItem[]>([]);
 const selectedId = ref("");
 const editingId = ref("");

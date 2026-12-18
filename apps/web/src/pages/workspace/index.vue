@@ -2,8 +2,7 @@
   <main class="workspacePage" :style="{ '--agentWidth': `${agentVisible ? agentWidth : 0}px` }">
     <nav class="workspaceRail" aria-label="工作区导航">
       <span class="railLogo" aria-hidden="true"><img :src="logoUrl" alt="" /></span>
-      <button class="railItem" :class="{ active: activePanel === 'canvas' }" type="button" title="画布" aria-label="画布" @click="switchPanel('canvas')"><icon-vector :size="20" /></button>
-      <button class="railItem" :class="{ active: assetsExpanded }" type="button" title="素材库" aria-label="素材库" :aria-expanded="assetsExpanded" aria-controls="workspaceResources" @click="toggleAssets"><icon-photo :size="20" /></button>
+      <button class="railItem" :class="{ active: assetsVisible }" type="button" title="素材库" aria-label="素材库" :aria-expanded="assetsVisible" aria-controls="workspaceAssets" @click="toggleAssets"><icon-photo :size="20" /></button>
       <button class="railItem" :class="{ active: activePanel === 'document' }" type="button" title="文档" aria-label="文档" @click="switchPanel('document')"><icon-file-text :size="20" /></button>
       <button class="railItem" type="button" title="技能与模型" aria-label="技能与模型" @click="settingsVisible = true"><icon-book :size="20" /></button>
       <span class="railDivider" />
@@ -26,25 +25,6 @@
       </header>
 
       <div class="workspaceBody">
-        <aside v-show="activePanel === 'canvas' && sidebarVisible" id="workspaceResources" class="workspaceSidebar">
-          <div class="sidebarTabs" role="tablist" aria-label="资源面板">
-            <button type="button" role="tab" :aria-selected="sidebarTab === 'assets'" :class="{ active: sidebarTab === 'assets' }" @click="sidebarTab = 'assets'">素材</button>
-            <button type="button" role="tab" :aria-selected="sidebarTab === 'canvases'" :class="{ active: sidebarTab === 'canvases' }" @click="sidebarTab = 'canvases'">画布</button>
-          </div>
-          <el-button class="addNodeWide" :icon="IconPlus" :disabled="!canvasPanelRef?.canvasReady || settingsVisible" @click="canvasPanelRef?.addNodeAtPointer()">添加节点</el-button>
-          <div class="sidebarContent">
-            <assetLibrary v-if="sidebarTab === 'assets'" :modelValue="assetsExpanded" :directory="workspaceStore.project?.directory" embedded />
-            <div v-else class="canvasList">
-              <div class="sidebarSectionTitle"><span>项目画布</span><small>{{ canvasItems.length }}</small></div>
-              <button v-for="item in canvasItems" :key="item.id" class="canvasListItem" :class="{ active: item.id === canvasPanelRef?.canvasId }" type="button" @click="canvasPanelRef?.activateCanvas(item.id)">
-                <icon-vector :size="16" /><span>{{ item.name }}</span><icon-chevron-right v-if="item.id === canvasPanelRef?.canvasId" :size="14" />
-              </button>
-              <div v-if="!canvasItems.length" class="sidebarEmpty">画布加载后会显示在这里</div>
-            </div>
-          </div>
-          <button class="sidebarCollapse" type="button" @click="sidebarVisible = false"><icon-chevron-left :size="13" />收起面板</button>
-        </aside>
-
         <section class="workspaceStage">
           <canvasPanel
             :key="workspaceStore.project?.directory"
@@ -56,6 +36,9 @@
             :aria-hidden="activePanel !== 'canvas'"
             :active="activePanel === 'canvas'"
             :settingsVisible="settingsVisible" />
+          <div id="workspaceAssets" class="workspaceAssets">
+            <assetLibrary ref="assetLibraryRef" :key="workspaceStore.project?.directory" v-model="assetsVisible" :directory="workspaceStore.project?.directory" />
+          </div>
           <keep-alive :max="1">
             <documentPanel
               v-if="activePanel === 'document'"
@@ -98,7 +81,6 @@
         </section>
       </div>
     </section>
-    <el-button v-if="activePanel === 'canvas' && !sidebarVisible" class="sidebarReopen" :icon="IconLayoutSidebar" aria-label="展开资源面板" title="展开资源面板" @click="sidebarVisible = true" />
     <floatingAgent v-model="agentVisible" :topOffset="56" @resize="agentWidth = $event" />
     <settings v-model="settingsVisible" v-model:panel="settingsPanel" />
     <el-dialog v-model="manualVisible" title="使用手册" width="min(860px, calc(100vw - 48px))" alignCenter appendToBody destroyOnClose>
@@ -111,7 +93,7 @@
 import { computed, defineAsyncComponent, nextTick, onMounted, provide, ref, shallowRef, watch, type ComponentPublicInstance } from "vue";
 import { onBeforeRouteLeave } from "vue-router";
 import axios from "axios";
-import { IconVector, IconFileText, IconPointer, IconHandStop, IconPlus, IconHelp, IconPhoto, IconSearch, IconChevronDown, IconChevronLeft, IconChevronRight, IconSparkles, IconLayoutSidebar } from "@tabler/icons-vue";
+import { IconVector, IconFileText, IconPointer, IconHandStop, IconPlus, IconHelp, IconPhoto, IconSearch, IconChevronDown, IconSparkles } from "@tabler/icons-vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import settings from "@/components/settings/index.vue";
 import { useWorkspaceStore } from "@/stores/workspace";
@@ -119,6 +101,7 @@ import userManual from "../../../../../docs/userManual.md?raw";
 import logoUrl from "@toonflow/assets/logo.svg";
 import canvasPanel from "./panels/canvas/canvasHost.vue";
 import assetLibrary from "./panels/canvas/components/assetLibrary.vue";
+import type { NodeOutput } from "@/nodes/nodeCore/values";
 import type { DocumentNodeOptions } from "./panels/canvas/canvasFiles";
 import workspaceMenu from "./components/workspaceMenu.vue";
 import floatingAgent from "./components/floatingAgent.vue";
@@ -135,24 +118,21 @@ const panelOptions = [
 ];
 const agentVisible = ref(true);
 const agentWidth = ref(0);
-const sidebarVisible = ref(true);
-const sidebarTab = ref<"assets" | "canvases">("assets");
-const assetsExpanded = computed(() => activePanel.value === "canvas" && sidebarVisible.value && sidebarTab.value === "assets");
+const assetsVisible = ref(false);
+const assetLibraryRef = ref<InstanceType<typeof assetLibrary>>();
 const settingsVisible = ref(false);
 const settingsPanel = ref("");
 function openAdminSettings() { settingsPanel.value = "admin"; settingsVisible.value = true; }
 const manualVisible = ref(false);
 const canvasPanelRef = ref<InstanceType<typeof canvasPanel>>();
-const canvasItems = computed(() => canvasPanelRef.value?.canvases ?? []);
 const currentFileName = computed(() => activePanel.value === "canvas" ? canvasPanelRef.value?.canvasId || "画布" : "文档工作区");
 async function toggleAssets() {
-  if (assetsExpanded.value) {
-    sidebarVisible.value = false;
+  if (assetsVisible.value) {
+    assetsVisible.value = false;
     return;
   }
   if (activePanel.value !== "canvas" && !await switchPanel("canvas")) return;
-  sidebarTab.value = "assets";
-  sidebarVisible.value = true;
+  assetsVisible.value = true;
 }
 async function openDocumentSearch() {
   if (await switchPanel("document")) {
@@ -169,6 +149,7 @@ function setDocumentPanel(value: Element | ComponentPublicInstance | null) {
   if (value && directory) documentPanelCache.value = { directory, instance: value as InstanceType<typeof documentPanel> };
 }
 provide("canvas", () => canvasPanelRef.value?.getCanvasContext());
+provide("saveNodeToAssets", (label: string, outputs: { label: string; output: NodeOutput }[]) => assetLibraryRef.value?.openSave(label, outputs));
 provide("mentionCanvas", () => canvasPanelRef.value?.mentionSource);
 provide("activateCanvasPanel", () => switchPanel("canvas"));
 provide("performWorkspaceFileAction", (directory: string, action: "copy" | "rename" | "move" | "delete", path: string, target?: string, entryType: "canvas" | "directory" = "canvas") =>
@@ -214,6 +195,7 @@ async function switchPanel(value: string | number | boolean) {
   if (value !== "canvas" && value !== "document") return false;
   try {
     if (activePanel.value === "document") await documentPanelRef.value?.flushSave();
+    if (value === "document") assetsVisible.value = false;
     activePanel.value = value;
     await nextTick();
     return true;
@@ -377,92 +359,9 @@ function saveDocumentNode(directory: string, canvasPath: string, nodeId: string,
     .panelOption { display: flex; align-items: center; justify-content: center; gap: 6px; padding: 0 10px; line-height: 24px; }
   }
   .workspaceBody { display: flex; flex: 1; min-height: 0; }
-  .workspaceSidebar {
-    position: relative;
-    z-index: 20;
-    display: flex;
-    flex: 0 0 250px;
-    flex-direction: column;
-    min-height: 0;
-    border-right: 1px solid var(--tf-line-soft);
-    background: var(--tf-panel);
-  }
-  .sidebarTabs {
-    display: flex;
-    flex: 0 0 47px;
-    gap: 20px;
-    align-items: flex-end;
-    padding: 0 16px;
-    button {
-      height: 38px;
-      padding: 0 1px;
-      border: 0;
-      border-bottom: 2px solid transparent;
-      background: transparent;
-      color: var(--tf-text-3);
-      font-size: 13px;
-      cursor: pointer;
-      &.active { border-bottom-color: var(--tf-accent); color: var(--tf-text); }
-    }
-  }
-  .addNodeWide {
-    flex: 0 0 38px;
-    margin: 10px 14px 12px;
-    border-color: transparent;
-    border-radius: 9px;
-    background: var(--tf-cta);
-    color: var(--tf-cta-text);
-    font-weight: 500;
-    &:hover { opacity: .86; }
-    &.is-disabled { opacity: .45; }
-  }
-  .sidebarContent { flex: 1; min-height: 0; padding: 0 12px 10px; overflow: hidden; }
-  .sidebarCollapse {
-    display: flex;
-    flex: 0 0 40px;
-    align-items: center;
-    justify-content: center;
-    gap: 6px;
-    border: 0;
-    border-top: 1px solid var(--tf-line-soft);
-    background: transparent;
-    color: var(--tf-text-3);
-    font-size: 12px;
-    cursor: pointer;
-    &:hover { background: var(--tf-panel-2); color: var(--tf-text-2); }
-  }
-  .canvasList { height: 100%; overflow-y: auto; }
-  .sidebarSectionTitle {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 5px 4px 10px;
-    color: var(--tf-text-2);
-    font-size: 12px;
-    small { color: var(--tf-text-3); }
-  }
-  .canvasListItem {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    width: 100%;
-    padding: 9px 10px;
-    border: 0;
-    border-radius: 8px;
-    background: transparent;
-    color: var(--tf-text-2);
-    font-size: 12.5px;
-    text-align: left;
-    cursor: pointer;
-    span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    svg { flex-shrink: 0; color: var(--tf-text-3); }
-    &:hover { background: var(--tf-panel-2); color: var(--tf-text); }
-    &.active { background: var(--tf-accent-soft); color: var(--tf-accent); }
-    &.active svg { color: var(--tf-accent); }
-  }
-  .sidebarEmpty { padding: 24px 8px; color: var(--tf-text-3); font-size: 12px; text-align: center; }
 
   .workspaceStage { position: relative; flex: 1; min-width: 0; min-height: 0; overflow: hidden; }
+  .workspaceAssets { position: absolute; top: 63px; left: 15px; z-index: 6; }
   .canvasPanel,
   .documentPanelHost {
     position: absolute;
@@ -528,28 +427,10 @@ function saveDocumentNode(directory: string, canvasPath: string, nodeId: string,
     &.standalone { position: relative; left: auto; }
     &:hover { transform: translateY(-1px); }
   }
-  .sidebarReopen {
-    position: fixed;
-    bottom: 22px;
-    left: 78px;
-    z-index: 30;
-    width: 36px;
-    height: 36px;
-    margin: 0;
-    padding: 0;
-    border-color: var(--tf-line);
-    border-radius: 10px;
-    background: var(--tf-pill-bg);
-    color: var(--tf-text-2);
-    box-shadow: var(--tf-shadow-float);
-  }
-
   @media (max-width: 1100px) {
-    .workspaceSidebar { flex-basis: 220px; }
     .crumbs .projectName { max-width: 110px; }
   }
   @media (max-width: 900px) {
-    .workspaceSidebar { flex-basis: 208px; }
     .crumbs .projectName { display: none; }
     .crumbs .separator { display: none; }
   }

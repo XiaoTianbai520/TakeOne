@@ -404,12 +404,11 @@ TakeOne 是面向短剧与视频创作团队的 **桌面浏览器 Web 工作台*
 
 整页为 `100dvh`、`overflow: hidden` 的水平 Flex 容器（`.workspacePage`），不产生整页滚动，各分区独立管理滚动：
 
-1. **左侧窄导航栏（`.workspaceRail`，`{components.workspace-rail}`）**：固定宽 `64px`（`flex: 0 0 64px`）、`z-index: 60`、右侧 `1px solid {colors.line-soft}`；内含顶部 `34×34px` 品牌 Logo 块（下距 `22px`）→ `40×40px` 图标导航项（画布、素材库、文档、技能与模型，项间距 `6px`）→ `24×1px` 分隔线 → 快速打开 → 底部 `margin-top: auto` 的账号与设置菜单。
+1. **左侧窄导航栏（`.workspaceRail`，`{components.workspace-rail}`）**：固定宽 `64px`（`flex: 0 0 64px`）、`z-index: 60`、右侧 `1px solid {colors.line-soft}`；内含顶部 `34×34px` 品牌 Logo 块（下距 `22px`）→ `40×40px` 图标导航项（素材库、文档、技能与模型，项间距 `6px`）→ `24×1px` 分隔线 → 快速打开 → 底部 `margin-top: auto` 的账号与设置菜单。
 2. **主工作列（`.workspaceMain`，`flex: 1; min-width: 0`）**：纵向 Flex，自上而下分为：
    - **工作台顶栏（`.workspaceTopbar`，`{components.workspace-topbar}`）**：高 `56px`、水平内边距 `18px`、`z-index: 55`、底部 `1px solid {colors.line-soft}`；左为项目/当前画布面包屑（项目名最大宽 `180px` 省略），绝对居中为「画布 / 文档」胶囊分段控件（`{components.segmented-control}`）。
-   - **工作区主体（`.workspaceBody`，`flex: 1; min-height: 0`）**：水平 Flex，包含：
-     - **左侧资源面板（`.workspaceSidebar`，仅画布态可展开）**：宽 `250px`、`z-index: 20`、右侧 `1px solid {colors.line-soft}`；由 `47px` 高下划线 Tabs（素材 / 画布）→ 全宽 `38px`「添加节点」主按钮 → 独立滚动内容区（素材网格间距 `10px` 或画布列表）→ 底部 `40px`「收起面板」按钮组成；收起后左下角（`left: 78px; bottom: 22px; z-index: 30`）显示 `36×36px` 展开按钮。
-     - **中央舞台（`.workspaceStage`，`flex: 1; position: relative`）**：铺满剩余区域，宽度按 `calc(100% - var(--agentWidth, 0px))` 为右侧停靠 Agent 让出空间；挂载 Vue Flow 节点画布（或 Dockview 多页签文档工作区，标签栏高 `35px`）以及距底部 `22px` 水平居中的悬浮工具条（`{components.floating-toolbar}`）与右侧紧邻的 `40×40px` 圆形 Agent 唤起按钮（`left: calc(100% + 10px)`）；画布小地图位于左下角 `16px / 22px`。
+   - **工作区主体（`.workspaceBody`，`flex: 1; min-height: 0`）**：水平 Flex，中央舞台紧邻左侧窄导航栏：
+     - **中央舞台（`.workspaceStage`，`flex: 1; position: relative`）**：铺满剩余区域，宽度按 `calc(100% - var(--agentWidth, 0px))` 为右侧停靠 Agent 让出空间；挂载 Vue Flow 节点画布（或 Dockview 多页签文档工作区，标签栏高 `35px`）以及距底部 `22px` 水平居中的悬浮工具条（`{components.floating-toolbar}`）与右侧紧邻的 `40×40px` 圆形 Agent 唤起按钮（`left: calc(100% + 10px)`）；画布小地图位于左下角 `16px / 22px`。左侧窄导航栏的素材库图标控制画布左上角、画布选择器下方的悬浮素材库，支持浏览、搜索、预览、拖入画布和节点素材保存。
 3. **右侧 Agent 面板（`#agentPanel`，`{components.agent-panel}`）**：通过 `Teleport` 挂载于 `body`（`z-index: 1001`），支持 **停靠（docked，默认）** 与 **悬浮（floating）** 双态。停靠态紧贴右侧、`top: 56px`、宽 `340px`（可拖拽左边缘在 `320px` 至 `45vw` 间缩放）；悬浮态四角圆角 `14px`、默认高 `80vh`、距视口安全边距 `15px`、可拖拽标题栏移动并支持左/右/下三边缩放。
 
 #### 2. 首页与项目台 `/home`
@@ -454,7 +453,7 @@ TakeOne 采用「**明度分层 + 1px 细边框优先、阴影仅用于浮层**�
 | 层级 | 表面 / 遮罩 Token | 边框规则 | 深色阴影（`Measured`） | 浅色阴影（`Measured`） | 典型 z-index 与适用组件 |
 | --- | --- | --- | --- | --- | --- |
 | L0 页面底座 | `{colors.bg}` / `{colors.canvas}` | 无 | 无 | 无 | `0`；页面根背景、画布底板、指针光效层 |
-| L1 壳体与侧栏 | `{colors.chrome}` / `{colors.panel}` / `{colors.panel-2}` | 单边 `1px solid {colors.line-soft}` | 无 | 无 | `20–60`；左 Rail（`60`）、顶栏（`55`）、资源侧栏（`20`）、停靠态 Agent |
+| L1 壳体与侧栏 | `{colors.chrome}` / `{colors.panel}` / `{colors.panel-2}` | 单边 `1px solid {colors.line-soft}` | 无 | 无 | `20–60`；左 Rail（`60`）、顶栏（`55`）、停靠态 Agent |
 | L2 常规卡片与输入 | `{colors.panel}` / `{colors.inset}` | `1px solid {colors.line}` | 无 | 无 | 普通内容流；项目卡、模板卡、输入框、工具折叠卡 |
 | L3 画布节点与轻浮层 | `{colors.panel}` | `1px solid {colors.line}`（选中叠加 `{colors.accent}` + `0 0 0 3px {colors.accent-soft}`） | `--tf-shadow-node`: `0 8px 28px rgba(0, 0, 0, 0.35)` | `0 6px 20px rgba(30, 40, 60, 0.08)` | 画布节点卡、轻提示 |
 | L4 悬浮工具条与浮窗 | `{colors.pill-bg}` / `{colors.panel}`（加 `backdrop-filter: blur(12px)`） | `1px solid {colors.line}` 或 `{colors.line-strong}` | `--tf-shadow-float`: `0 12px 32px rgba(0, 0, 0, 0.50)` | `0 12px 32px rgba(30, 40, 60, 0.14)` | `5–1001`；首页 Prompt 卡（额外 `+ 0 0 0 4px {colors.accent-soft}`）、底部悬浮工具条、展开按钮、下拉菜单、悬浮态 Agent（`1001`） |
