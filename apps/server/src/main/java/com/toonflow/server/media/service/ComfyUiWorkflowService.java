@@ -65,6 +65,16 @@ public class ComfyUiWorkflowService {
             ComfyUiWorkflowVersion version) {
     }
 
+    public record PreparedDryRun(
+            ResolvedComfyUiInstance instance,
+            ComfyUiWorkflow workflow,
+            String versionId,
+            int versionNumber,
+            boolean usedDraft,
+            JsonNode definitionSnapshot,
+            CompiledWorkflow compiled) {
+    }
+
     private final ComfyUiInstanceService instanceService;
     private final ComfyUiWorkflowMapper workflowMapper;
     private final ComfyUiWorkflowVersionMapper versionMapper;
@@ -418,6 +428,76 @@ public class ComfyUiWorkflowService {
 
         transaction.executeWithoutResult(tx -> workflowMapper.insert(copy));
         return toWorkflowView(copy, null, false, current);
+    }
+
+    /**
+     * 校验试运行权限、版本快照与参数编译结果，供统一任务队列按实例串行执行。
+     */
+    public PreparedDryRun prepareDryRun(
+            CurrentUser current,
+            String workflowId,
+            JsonNode requestParam) {
+        ComfyUiWorkflow wf = requireVisibleWorkflow(current, workflowId);
+        ResolvedComfyUiInstance resolvedInstance = instanceService.requireAccessibleInstance(current, wf.getInstanceId());
+
+        boolean canEdit = canManageWorkflow(current, wf);
+        boolean requestDraft = requestParam == null || !requestParam.has("useDraft") || requestParam.path("useDraft").asBoolean(true);
+        boolean useDraft = canEdit && requestDraft;
+
+        JsonNode definition;
+        String versionId;
+        int versionNumber;
+        if (useDraft) {
+            definition = wf.getDraftDefinition();
+            versionId = null;
+            versionNumber = wf.getPublishedVersionNumber() == null ? 0 : wf.getPublishedVersionNumber();
+            ValidationResult staticCheck = validator.validateStaticOnly(definition);
+            if (!staticCheck.valid()) {
+                throw new BusinessException(400, buildValidationFailureMessage(staticCheck),
+                        Map.of("code", CODE_WORKFLOW_VALIDATION_FAILED, "validation", objectMapper.valueToTree(staticCheck)));
+            }
+        } else {
+            if (!STATUS_PUBLISHED.equals(wf.getStatus()) || wf.getPublishedVersionId() == null) {
+                throw new BusinessException(400, "该工作流尚未发布，无可执行版本", null);
+            }
+            ComfyUiWorkflowVersion ver = versionMapper.selectById(wf.getPublishedVersionId());
+            if (ver == null || ver.getDefinitionJson() == null) {
+                throw new BusinessException(404, "已发布的工作流版本不存在", null);
+            }
+            definition = ver.getDefinitionJson();
+            versionId = ver.getId();
+            versionNumber = ver.getVersionNumber();
+        }
+
+        CompiledWorkflow compiled = compiler.compile(definition, requestParam);
+        return new PreparedDryRun(
+                resolvedInstance,
+                wf,
+                versionId,
+                versionNumber,
+                useDraft,
+                definition.deepCopy(),
+                compiled);
+    }
+
+    /** 供任务队列与对账恢复按用户权限解析 ComfyUI 实例凭据上下文。 */
+    public ResolvedComfyUiInstance resolveAccessibleInstanceForUser(long userId, String instanceId) {
+        return instanceService.requireAccessibleInstanceByUserId(userId, instanceId);
+    }
+
+    /** 批量查询工作流显示名称（用于实例任务队列视图丰富信息）。 */
+    public Map<String, String> findWorkflowNamesByIds(java.util.Collection<String> workflowIds) {
+        if (workflowIds == null || workflowIds.isEmpty()) {
+            return Map.of();
+        }
+        List<ComfyUiWorkflow> rows = workflowMapper.selectBatchIds(workflowIds);
+        Map<String, String> result = new HashMap<>(rows.size());
+        for (ComfyUiWorkflow each : rows) {
+            if (each != null && each.getId() != null) {
+                result.put(each.getId(), each.getName());
+            }
+        }
+        return result;
     }
 
     /**

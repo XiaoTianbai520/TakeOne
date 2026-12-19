@@ -68,8 +68,15 @@
                     text
                     :icon="IconAdjustments"
                     :disabled="!!testingInstanceId || !!deletingInstanceId"
-                    @click="openInstanceWorkflows(item)">
+                    @click="openInstanceWorkflows(item, 'workflows')">
                     管理工作流
+                  </el-button>
+                  <el-button
+                    text
+                    :icon="IconListCheck"
+                    :disabled="!!testingInstanceId || !!deletingInstanceId"
+                    @click="openInstanceWorkflows(item, 'tasks')">
+                    任务队列
                   </el-button>
                   <el-button
                     text
@@ -158,8 +165,15 @@
                     text
                     :icon="IconAdjustments"
                     :disabled="!!testingInstanceId || !!deletingInstanceId"
-                    @click="openInstanceWorkflows(item)">
+                    @click="openInstanceWorkflows(item, 'workflows')">
                     管理工作流
+                  </el-button>
+                  <el-button
+                    text
+                    :icon="IconListCheck"
+                    :disabled="!!testingInstanceId || !!deletingInstanceId"
+                    @click="openInstanceWorkflows(item, 'tasks')">
+                    任务队列
                   </el-button>
                   <el-button
                     text
@@ -285,7 +299,8 @@
     <component
       :is="comfyUiWorkflowsDialog"
       v-model="workflowsDialogVisible"
-      :instance="activeWorkflowInstance" />
+      :instance="activeWorkflowInstance"
+      :initialTab="workflowsInitialTab" />
     <component
       :is="comfyUiAuthorizedEndpointsDialog"
       v-if="isAdmin()"
@@ -304,6 +319,7 @@ import {
   IconAdjustments,
   IconDownload,
   IconEdit,
+  IconListCheck,
   IconPlugConnected,
   IconPlus,
   IconSettings,
@@ -347,6 +363,7 @@ const instanceDialogVisible = ref(false);
 const instanceDialogScope = ref<ComfyUiInstanceScope>("personal");
 const editingInstance = ref<ComfyUiInstance>();
 const workflowsDialogVisible = ref(false);
+const workflowsInitialTab = ref<"workflows" | "tasks">("workflows");
 const activeWorkflowInstance = ref<ComfyUiInstance>();
 const authorizedEndpointsVisible = ref(false);
 const testingInstanceId = ref("");
@@ -414,9 +431,10 @@ function openEditInstance(instance: ComfyUiInstance) {
   instanceDialogVisible.value = true;
 }
 
-function openInstanceWorkflows(instance: ComfyUiInstance) {
+function openInstanceWorkflows(instance: ComfyUiInstance, tab: "workflows" | "tasks" = "workflows") {
   comfyUiWorkflowsDialog.value ??= defineAsyncComponent(() => import("./comfyUiWorkflowsDialog.vue"));
   activeWorkflowInstance.value = instance;
+  workflowsInitialTab.value = tab;
   workflowsDialogVisible.value = true;
 }
 

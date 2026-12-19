@@ -5,6 +5,8 @@ import com.toonflow.server.auth.CurrentUser;
 import com.toonflow.server.common.ApiResponse;
 import com.toonflow.server.common.BusinessException;
 import com.toonflow.server.media.service.ComfyUiWorkflowService;
+import com.toonflow.server.media.service.ComfyUiWorkflowService.PreparedDryRun;
+import com.toonflow.server.media.service.MediaTaskService;
 import com.toonflow.server.proxy.ProxyRequests;
 import com.toonflow.server.proxy.WorkspaceGuard;
 import com.toonflow.server.service.workspace.ProjectAccess;
@@ -31,14 +33,17 @@ public class ComfyUiWorkflowController {
     private static final int MAX_BODY_BYTES = 4 * 1024 * 1024;
 
     private final ComfyUiWorkflowService workflowService;
+    private final MediaTaskService mediaTaskService;
     private final WorkspaceGuard workspaceGuard;
     private final ProxyRequests requests;
 
     public ComfyUiWorkflowController(
             ComfyUiWorkflowService workflowService,
+            MediaTaskService mediaTaskService,
             WorkspaceGuard workspaceGuard,
             ProxyRequests requests) {
         this.workflowService = workflowService;
+        this.mediaTaskService = mediaTaskService;
         this.workspaceGuard = workspaceGuard;
         this.requests = requests;
     }
@@ -135,6 +140,9 @@ public class ComfyUiWorkflowController {
             HttpServletRequest request) throws IOException {
         JsonNode body = requests.object(requests.body(request, MAX_BODY_BYTES));
         ProjectAccess access = workspaceGuard.requireIfPresent(body, request);
-        return ApiResponse.success(workflowService.dryRunWorkflow(current, workflowId, body, access));
+        PreparedDryRun prepared = workflowService.prepareDryRun(current, workflowId, body);
+        boolean async = body.path("async").asBoolean(false);
+        return ApiResponse.success(mediaTaskService.executeComfyUiDryRun(
+                current.requireId(), prepared, body, access, async));
     }
 }

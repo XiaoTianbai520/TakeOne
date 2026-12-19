@@ -27,9 +27,11 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.IntConsumer;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 /**
@@ -72,16 +74,9 @@ public class ComfyUiWorkflowExecutionService {
     public ComfyUiWorkflowExecutionService(
             PathSandbox pathSandbox,
             MediaNetworkGuard networkGuard,
-            ObjectMapper objectMapper) {
-        this(pathSandbox, networkGuard, objectMapper, 1000L, 1800);
-    }
-
-    public ComfyUiWorkflowExecutionService(
-            PathSandbox pathSandbox,
-            MediaNetworkGuard networkGuard,
             ObjectMapper objectMapper,
-            long pollIntervalMs,
-            int maxPollAttempts) {
+            @Value("${toonflow.comfyui.poll-interval-ms:500}") long pollIntervalMs,
+            @Value("${toonflow.comfyui.max-poll-attempts:3600}") int maxPollAttempts) {
         this.pathSandbox = pathSandbox;
         this.networkGuard = networkGuard;
         this.objectMapper = objectMapper;
@@ -134,6 +129,106 @@ public class ComfyUiWorkflowExecutionService {
                 first.fileName(),
                 dataUrl,
                 first.bytes().length);
+    }
+
+    /** 仅向 ComfyUI 提交 /prompt 并返回远端 prompt_id（供队列调度器先落盘外键再轮询）。 */
+    public String submitCompiledPrompt(ResolvedComfyUiInstance instance, CompiledWorkflow compiled) {
+        HttpClient client = selectClient(instance);
+        return submitPrompt(client, instance, compiled.promptGraph());
+    }
+
+    /** 针对已提交的 prompt_id 持续轮询、下载产物并原子保存到授权项目工作区。 */
+    public List<String> pollAndSaveToWorkspace(
+            ResolvedComfyUiInstance instance,
+            CompiledWorkflow compiled,
+            String promptId,
+            Path workspaceRoot,
+            String outputDirectory,
+            IntConsumer progressCallback,
+            BooleanSupplier shouldStop) {
+        HttpClient client = selectClient(instance);
+        JsonNode historyRecord = pollHistory(client, instance, promptId, progressCallback, shouldStop);
+        return saveHistoryToWorkspace(instance, compiled, historyRecord, workspaceRoot, outputDirectory, progressCallback);
+    }
+
+    /** 将已完成的 ComfyUI /history 记录下载并原子保存到授权项目工作区（供重启对账复用）。 */
+    public List<String> saveHistoryToWorkspace(
+            ResolvedComfyUiInstance instance,
+            CompiledWorkflow compiled,
+            JsonNode historyRecord,
+            Path workspaceRoot,
+            String outputDirectory,
+            IntConsumer progressCallback) {
+        HttpClient client = selectClient(instance);
+        List<DownloadedAsset> assets = downloadOutputsFromHistory(client, instance, compiled, historyRecord);
+        List<String> savedPaths = new ArrayList<>(assets.size());
+        for (DownloadedAsset asset : assets) {
+            String relPath = saveAtomicToWorkspace(workspaceRoot, outputDirectory, compiled.mediaType(), asset);
+            savedPaths.add(relPath);
+        }
+        if (progressCallback != null) {
+            progressCallback.accept(100);
+        }
+        return savedPaths;
+    }
+
+    /** 针对已提交的 prompt_id 持续轮询并构建试运行内存预览（不写入项目磁盘）。 */
+    public DryRunOutput pollAndBuildDryRun(
+            ResolvedComfyUiInstance instance,
+            CompiledWorkflow compiled,
+            String promptId,
+            IntConsumer progressCallback,
+            BooleanSupplier shouldStop) {
+        HttpClient client = selectClient(instance);
+        JsonNode historyRecord = pollHistory(client, instance, promptId, progressCallback, shouldStop);
+        return buildDryRunFromHistory(instance, compiled, promptId, historyRecord, progressCallback);
+    }
+
+    /** 将已完成的 ComfyUI /history 记录构建为试运行内存预览。 */
+    public DryRunOutput buildDryRunFromHistory(
+            ResolvedComfyUiInstance instance,
+            CompiledWorkflow compiled,
+            String promptId,
+            JsonNode historyRecord,
+            IntConsumer progressCallback) {
+        HttpClient client = selectClient(instance);
+        List<DownloadedAsset> assets = downloadOutputsFromHistory(client, instance, compiled, historyRecord);
+        DownloadedAsset first = assets.get(0);
+        if (progressCallback != null) {
+            progressCallback.accept(100);
+        }
+        String dataUrl = "data:" + first.mimeType() + ";base64," + Base64.getEncoder().encodeToString(first.bytes());
+        return new DryRunOutput(
+                promptId,
+                compiled.mediaType(),
+                first.mimeType(),
+                first.fileName(),
+                dataUrl,
+                first.bytes().length);
+    }
+
+    private HttpClient selectClient(ResolvedComfyUiInstance instance) {
+        NormalizedEndpoint endpoint = networkGuard.normalizeComfyUiEndpoint(instance.endpointUrl());
+        return networkGuard.isPrivateOrLocalTarget(endpoint, true) ? directClient : publicClient;
+    }
+
+    private List<DownloadedAsset> downloadOutputsFromHistory(
+            HttpClient client,
+            ResolvedComfyUiInstance instance,
+            CompiledWorkflow compiled,
+            JsonNode historyRecord) {
+        List<OutputFileRef> refs = extractOutputFiles(
+                historyRecord, compiled.outputNodeId(), compiled.outputField(), compiled.mediaType());
+        if (refs.isEmpty()) {
+            throw new BusinessException(502, "ComfyUI 任务已完成，但输出节点 " + compiled.outputNodeId() + " 未返回有效产物", null);
+        }
+        List<DownloadedAsset> assets = new ArrayList<>(refs.size());
+        for (OutputFileRef ref : refs) {
+            byte[] bytes = downloadViewFile(client, instance, ref);
+            String mimeType = validateAndInferMediaMime(bytes, ref.filename(), compiled.mediaType());
+            assets.add(new DownloadedAsset(ref.filename(), mimeType, bytes));
+        }
+        return assets;
     }
 
     private ExecutionBundle executeAndDownload(
@@ -201,11 +296,20 @@ public class ComfyUiWorkflowExecutionService {
             ResolvedComfyUiInstance instance,
             String promptId,
             IntConsumer progressCallback) {
+        return pollHistory(client, instance, promptId, progressCallback, () -> false);
+    }
+
+    private JsonNode pollHistory(
+            HttpClient client,
+            ResolvedComfyUiInstance instance,
+            String promptId,
+            IntConsumer progressCallback,
+            BooleanSupplier shouldStop) {
         String encodedId = URLEncoder.encode(promptId, StandardCharsets.UTF_8);
         String url = instance.endpointUrl() + "/history/" + encodedId;
 
         for (int attempt = 1; attempt <= maxPollAttempts; attempt++) {
-            if (Thread.currentThread().isInterrupted()) {
+            if (Thread.currentThread().isInterrupted() || (shouldStop != null && shouldStop.getAsBoolean())) {
                 throw new BusinessException(499, "ComfyUI 生成任务已取消", null);
             }
             HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(url))
@@ -231,7 +335,7 @@ public class ComfyUiWorkflowExecutionService {
                 }
             }
             if (progressCallback != null) {
-                progressCallback.accept(Math.min(85, 15 + (attempt * 70 / Math.max(1, maxPollAttempts))));
+                progressCallback.accept(Math.min(85, 15 + Math.min(70, attempt * 5)));
             }
             try {
                 Thread.sleep(pollIntervalMs);

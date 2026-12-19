@@ -80,6 +80,17 @@
         </template>
       </el-form>
 
+      <div v-if="activeTask && running" class="dryRunTaskStatus">
+        <div class="statusHeader">
+          <el-tag size="small" :type="getComfyUiTaskStatusMeta(activeTask.status).type" effect="light">
+            {{ getComfyUiTaskStatusMeta(activeTask.status).label }}
+          </el-tag>
+          <el-text size="small" type="info" class="numericMeta">{{ activeTask.progress || 0 }}%</el-text>
+        </div>
+        <el-progress :percentage="Math.max(0, Math.min(100, activeTask.progress || 0))" :strokeWidth="6" :showText="false" />
+      </div>
+
+      <el-alert v-if="cancelNotice" class="dryRunAlert" :title="cancelNotice" type="warning" :closable="false" showIcon />
       <el-alert v-if="errorMessage" class="dryRunAlert" :title="errorMessage" type="error" :closable="false" showIcon />
 
       <div v-if="result" class="dryRunPreview">
@@ -101,14 +112,17 @@
     </div>
 
     <template #footer>
-      <el-button :disabled="running" @click="visible = false">关闭</el-button>
+      <el-button @click="visible = false">关闭</el-button>
+      <el-button v-if="running && activeTask" type="danger" plain :loading="cancelling" @click="cancelDryRun">
+        取消试运行
+      </el-button>
       <el-button type="primary" :loading="running" @click="runDry">开始试运行</el-button>
     </template>
   </el-dialog>
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { extractApiError } from "./comfyUiApi";
 import {
   dryRunComfyUiWorkflow,
@@ -117,6 +131,14 @@ import {
   type ComfyUiDryRunResult,
   type ComfyUiWorkflow,
 } from "./comfyUiWorkflowApi";
+import {
+  cancelComfyUiTask,
+  getComfyUiTask,
+  getComfyUiTaskStatusMeta,
+  isComfyUiTaskActive,
+  summarizeCancelFeedback,
+  type ComfyUiTaskItem,
+} from "./comfyUiTaskApi";
 
 const visible = defineModel<boolean>({ required: true });
 const props = defineProps<{
@@ -130,8 +152,12 @@ const size = ref("1K");
 const ratio = ref("1:1");
 const customValues = ref<Record<string, unknown>>({});
 const running = ref(false);
+const cancelling = ref(false);
 const errorMessage = ref("");
+const cancelNotice = ref("");
 const result = ref<ComfyUiDryRunResult | null>(null);
+const activeTask = ref<ComfyUiTaskItem | null>(null);
+let pollController: AbortController | null = null;
 
 const activeDefinition = computed(() => {
   if (!props.workflow) return null;
@@ -150,12 +176,28 @@ const imageRatios = computed(() =>
 const customParameters = computed<ComfyUiCustomParameter[]>(() =>
   activeDefinition.value?.inputs?.customParameters ?? []);
 
+function stopDryPoll() {
+  pollController?.abort();
+  pollController = null;
+}
+
+onBeforeUnmount(() => {
+  stopDryPoll();
+});
+
 watch(
   [visible, () => props.workflow?.id, () => props.useDraft],
   ([open]) => {
-    if (!open || !props.workflow) return;
+    if (!open) {
+      stopDryPoll();
+      running.value = false;
+      return;
+    }
+    if (!props.workflow) return;
     errorMessage.value = "";
+    cancelNotice.value = "";
     result.value = null;
+    activeTask.value = null;
     negativePrompt.value = activeDefinition.value?.inputs?.negativePrompt?.default ?? "";
     size.value = imageSizes.value[0] ?? "1K";
     ratio.value = imageRatios.value[0] ?? "1:1";
@@ -166,13 +208,19 @@ watch(
 
 async function runDry() {
   if (!props.workflow || running.value) return;
+  stopDryPoll();
   running.value = true;
   errorMessage.value = "";
+  cancelNotice.value = "";
   result.value = null;
+  activeTask.value = null;
+  const controller = new AbortController();
+  pollController = controller;
   try {
     const payload: Record<string, unknown> = {
       prompt: prompt.value,
       useDraft: Boolean(props.useDraft && props.workflow.canEdit),
+      async: true,
       other: { ...customValues.value },
     };
     if (negativePromptEnabled.value && negativePrompt.value.trim()) {
@@ -182,11 +230,82 @@ async function runDry() {
       payload.size = size.value;
       payload.ratio = ratio.value;
     }
-    result.value = await dryRunComfyUiWorkflow(props.workflow.id, payload);
+    const submitted = await dryRunComfyUiWorkflow(props.workflow.id, payload) as ComfyUiDryRunResult & {
+      taskId?: string;
+      task?: ComfyUiTaskItem;
+    };
+    if (!submitted.taskId) {
+      result.value = submitted;
+      return;
+    }
+    activeTask.value = submitted.task ?? null;
+    while (!controller.signal.aborted) {
+      const task = await getComfyUiTask(submitted.taskId);
+      activeTask.value = task;
+      if (task.cancelState === "uncertain" && task.cancelMessage) {
+        cancelNotice.value = task.cancelMessage;
+      }
+      if (!isComfyUiTaskActive(task.status)) {
+        if (task.status === "completed") {
+          const preview = task.previewResult;
+          result.value = {
+            workflowId: task.workflowId || props.workflow.id,
+            instanceId: task.comfyuiInstanceId || props.workflow.instanceId,
+            modelId: task.modelId,
+            mediaType: task.mediaType,
+            usedDraft: Boolean(props.useDraft && props.workflow.canEdit),
+            versionNumber: task.workflowVersionNumber ?? 0,
+            promptId: preview?.promptId || task.externalTaskId || undefined,
+            mimeType: preview?.mimeType,
+            fileName: preview?.fileName,
+            dataUrl: preview?.dataUrl,
+            byteSize: preview?.byteSize,
+          };
+        } else if (task.status === "cancelled") {
+          cancelNotice.value = task.cancelMessage || "试运行任务已取消";
+        } else {
+          errorMessage.value = task.errorMessage || "试运行失败";
+        }
+        return;
+      }
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, 350);
+        controller.signal.addEventListener("abort", () => {
+          clearTimeout(timer);
+          resolve();
+        }, { once: true });
+      });
+    }
   } catch (error) {
-    errorMessage.value = extractApiError(error, "试运行失败");
+    if (!controller.signal.aborted) {
+      errorMessage.value = extractApiError(error, "试运行失败");
+    }
   } finally {
+    if (pollController === controller) {
+      pollController = null;
+    }
     running.value = false;
+  }
+}
+
+async function cancelDryRun() {
+  if (!activeTask.value || cancelling.value) return;
+  cancelling.value = true;
+  try {
+    const updated = await cancelComfyUiTask(activeTask.value.id);
+    activeTask.value = updated;
+    const feedback = summarizeCancelFeedback(updated);
+    if (updated.status === "cancelled") {
+      cancelNotice.value = feedback.message;
+      stopDryPoll();
+      running.value = false;
+    } else {
+      cancelNotice.value = feedback.message;
+    }
+  } catch (error) {
+    errorMessage.value = extractApiError(error, "取消试运行失败");
+  } finally {
+    cancelling.value = false;
   }
 }
 </script>
@@ -212,6 +331,26 @@ async function runDry() {
 
   .fullWidth {
     width: 100%;
+  }
+
+  .dryRunTaskStatus {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 10px 12px;
+    border: 1px solid var(--el-border-color-lighter);
+    border-radius: var(--el-border-radius-base);
+
+    .statusHeader {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .numericMeta {
+      font-variant-numeric: tabular-nums;
+    }
   }
 
   .dryRunPreview {

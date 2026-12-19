@@ -17,6 +17,7 @@ declare module 'vue' {
     AttachmentList: typeof import('./../components/agent/attachmentList.vue')['default']
     AttachmentPreview: typeof import('./../components/agent/attachmentPreview.vue')['default']
     CanvasShortcuts: typeof import('./../components/settings/panels/general/canvasShortcuts.vue')['default']
+    ComfyUiTaskQueuePanel: typeof import('./../components/settings/panels/mediaModel/comfyUiTaskQueuePanel.vue')['default']
     Conversation: typeof import('./../components/agent/conversation.vue')['default']
     ElAlert: typeof import('element-plus/es')['ElAlert']
     ElAutoResizer: typeof import('element-plus/es')['ElAutoResizer']

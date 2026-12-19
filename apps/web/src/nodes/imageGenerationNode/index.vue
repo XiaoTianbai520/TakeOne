@@ -14,7 +14,11 @@
       <el-button :icon="IconTransfer" :loading="uploading" :disabled="generating || deleting" text title="替换图片" aria-label="替换图片" @click.stop="fileInput?.click()">替换图片</el-button>
       <input ref="fileInput" type="file" accept="image/*" hidden aria-label="选择替换图片" :disabled="generating || deleting || uploading" @change="replaceOutput" />
     </template>
-    <div v-loading="generating || uploading" class="imageContent nopan" :aria-busy="generating || uploading">
+    <div
+      v-loading="generating || uploading"
+      :element-loading-text="taskStatusText || undefined"
+      class="imageContent nopan"
+      :aria-busy="generating || uploading">
       <img v-if="previewUrl" :src="previewUrl" alt="生成图片" draggable="false" @load="resizeImage" @error="showNodeError('无法预览该图片', '图片预览失败')" />
       <div v-else class="imageEmpty" role="img" aria-label="暂无生成图片">
         <icon-photo-ai :size="48" stroke="1.25" aria-hidden="true" />
@@ -75,7 +79,7 @@
               :disabled="deleting || uploading || (!generating && (!generationPrompt || !selectedModel))"
               :title="generating ? '停止生成' : '生成图片'"
               :aria-label="generating ? '停止生成' : '生成图片'"
-              @click="generating ? generationController?.abort() : startGeneration().catch((error) => showNodeError(error, '图片生成失败'))" />
+              @click="generating ? void mediaTask.cancel() : startGeneration().catch((error) => showNodeError(error, '图片生成失败'))" />
           </div>
         </div>
       </el-card>
@@ -91,12 +95,13 @@
 <script setup lang="ts">
 import { toolDefinitions } from "./toolDefinitions";
 import { computed, nextTick, onMounted, onScopeDispose, ref, watch } from "vue";
-import { ElButton, ElCard, ElSelect, ElOption, ElOptionGroup, ElLoading, ElImageViewer, ElTag, ElTooltip } from "element-plus";
+import { ElButton, ElCard, ElSelect, ElOption, ElOptionGroup, ElLoading, ElImageViewer, ElMessage, ElTag, ElTooltip } from "element-plus";
 import { IconPhotoAi, IconSparkles, IconArrowUp, IconPlayerStop, IconTransfer } from "@tabler/icons-vue";
 import { nodeSkeleton, nodeTools, useNode, type NodeMediaModel, type NodeImageRequest, type NodeHandle } from "@/nodes/nodeCore/runtime";
 import { groupNodeModels } from "@/nodes/nodeCore/groupNodeModels";
 import { showNodeError } from "@/nodes/nodeCore/showNodeError";
 import { useNodeGeneration } from "@/nodes/nodeCore/useNodeGeneration";
+import { useMediaNodeTask } from "@/nodes/nodeCore/useMediaNodeTask";
 import { useNodeReferences } from "@/nodes/nodeCore/useNodeReferences";
 import {
   parseCanvasModelSelection,
@@ -146,8 +151,20 @@ let disposed = false;
 const deleting = ref(false);
 const previewVisible = ref(false);
 const imageWidth = ref(0);
-let generationController: AbortController | undefined;
-const generationState = useNodeGeneration(outputs, () => generationController?.abort());
+const mediaTask = useMediaNodeTask({
+  mediaType: "image",
+  nodeId: id,
+  getWorkspaceDirectory: async () => (await files.getWorkspaceFiles().list()).directory,
+  onResult: ([result]) => {
+    if (!result) return;
+    outputs.value.image = { dataType: "IMAGE", value: { url: result.path, mimeType: result.mimeType } };
+  },
+  onNotice: (message) => ElMessage.warning(message),
+});
+const { taskStatusText } = mediaTask;
+const generationState = useNodeGeneration(outputs, () => {
+  void mediaTask.cancel();
+});
 const { generating } = generationState;
 let generation: Promise<void> | undefined;
 let modelsRequest: Promise<void> | undefined;
@@ -224,12 +241,17 @@ onMounted(() => {
   window.addEventListener("toonflow:plugin-installed", refreshProviderModels);
   window.addEventListener("toonflow:provider-config-changed", refreshProviderModels);
   void loadModels().catch(error => { if (!disposed) showNodeError(error, "模型读取失败"); });
+  void mediaTask.reconnect((fn) => {
+    generation = generationState.run(fn).catch((error) => showNodeError(error, "图片生成失败"));
+    return generation;
+  });
 });
 onScopeDispose(() => {
   disposed = true;
   window.removeEventListener("toonflow:plugin-installed", refreshProviderModels);
   window.removeEventListener("toonflow:provider-config-changed", refreshProviderModels);
-  generationController?.abort();
+  // 刷新或切换项目时仅停止本地轮询，不取消后端正在执行的任务
+  mediaTask.detach();
 });
 
 async function refreshProviderModels(event: Event) {
@@ -294,23 +316,11 @@ async function startGeneration() {
   if (references.some(item => item.value === undefined)) throw new Error("引用节点暂无内容，请先补充引用内容");
   if (!input) throw new Error("请先选择图片模型");
   const workspace = files.getWorkspaceFiles();
-  const controller = new AbortController();
-  generationController = controller;
-  // ACT: 工具立即返回，任务由节点持有，停止或卸载时取消。
-  generation = generationState.run(() => workspace.list()
-    .then(({ directory }) => {
-      controller.signal.throwIfAborted();
-      return ai.generateImage({ ...input, directory }, controller.signal);
-    })
-    .then(([result]) => {
-      controller.signal.throwIfAborted();
-      if (!result) throw new Error("供应商未返回图片");
-      outputs.value.image = { dataType: "IMAGE", value: { url: result.path, mimeType: result.mimeType } };
-    }))
-    .catch((error) => showNodeError(error, "图片生成失败"))
-    .finally(() => {
-      generationController = undefined;
-    });
+  // ACT: 通过统一异步任务端点提交，支持排队进度、显式取消与刷新/切项目重连恢复。
+  generation = generationState.run(async () => {
+    const { directory } = await workspace.list();
+    await mediaTask.execute(input, directory);
+  }).catch((error) => showNodeError(error, "图片生成失败"));
   return { status: "generating" };
 }
 
@@ -320,7 +330,7 @@ nodeEvent.on("save", (reason) => {
 nodeEvent.on("delete", async () => {
   if (uploading.value) throw new Error("图片处理中，请稍后删除节点");
   deleting.value = true;
-  generationController?.abort();
+  await mediaTask.cancel();
   try {
     await generation;
     await files.removeNodeFiles();
