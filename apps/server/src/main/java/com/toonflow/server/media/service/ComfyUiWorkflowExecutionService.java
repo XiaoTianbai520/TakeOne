@@ -147,7 +147,7 @@ public class ComfyUiWorkflowExecutionService {
             IntConsumer progressCallback,
             BooleanSupplier shouldStop) {
         HttpClient client = selectClient(instance);
-        JsonNode historyRecord = pollHistory(client, instance, promptId, progressCallback, shouldStop);
+        JsonNode historyRecord = pollHistory(client, instance, promptId, progressCallback, shouldStop, compiled.timeoutSeconds());
         return saveHistoryToWorkspace(instance, compiled, historyRecord, workspaceRoot, outputDirectory, progressCallback);
     }
 
@@ -180,7 +180,7 @@ public class ComfyUiWorkflowExecutionService {
             IntConsumer progressCallback,
             BooleanSupplier shouldStop) {
         HttpClient client = selectClient(instance);
-        JsonNode historyRecord = pollHistory(client, instance, promptId, progressCallback, shouldStop);
+        JsonNode historyRecord = pollHistory(client, instance, promptId, progressCallback, shouldStop, compiled.timeoutSeconds());
         return buildDryRunFromHistory(instance, compiled, promptId, historyRecord, progressCallback);
     }
 
@@ -247,7 +247,7 @@ public class ComfyUiWorkflowExecutionService {
             externalTaskIdCallback.accept(promptId);
         }
 
-        JsonNode historyRecord = pollHistory(client, instance, promptId, progressCallback);
+        JsonNode historyRecord = pollHistory(client, instance, promptId, progressCallback, () -> false, compiled.timeoutSeconds());
         List<OutputFileRef> refs = extractOutputFiles(
                 historyRecord, compiled.outputNodeId(), compiled.outputField(), compiled.mediaType());
         if (refs.isEmpty()) {
@@ -295,20 +295,14 @@ public class ComfyUiWorkflowExecutionService {
             HttpClient client,
             ResolvedComfyUiInstance instance,
             String promptId,
-            IntConsumer progressCallback) {
-        return pollHistory(client, instance, promptId, progressCallback, () -> false);
-    }
-
-    private JsonNode pollHistory(
-            HttpClient client,
-            ResolvedComfyUiInstance instance,
-            String promptId,
             IntConsumer progressCallback,
-            BooleanSupplier shouldStop) {
+            BooleanSupplier shouldStop,
+            Integer timeoutSeconds) {
         String encodedId = URLEncoder.encode(promptId, StandardCharsets.UTF_8);
         String url = instance.endpointUrl() + "/history/" + encodedId;
+        int effectiveMaxAttempts = resolveMaxPollAttempts(timeoutSeconds);
 
-        for (int attempt = 1; attempt <= maxPollAttempts; attempt++) {
+        for (int attempt = 1; attempt <= effectiveMaxAttempts; attempt++) {
             if (Thread.currentThread().isInterrupted() || (shouldStop != null && shouldStop.getAsBoolean())) {
                 throw new BusinessException(499, "ComfyUI 生成任务已取消", null);
             }
@@ -345,6 +339,14 @@ public class ComfyUiWorkflowExecutionService {
             }
         }
         throw new BusinessException(504, "ComfyUI 生成任务轮询超时", null);
+    }
+
+    private int resolveMaxPollAttempts(Integer timeoutSeconds) {
+        if (timeoutSeconds == null || timeoutSeconds <= 0 || maxPollAttempts < 1000) {
+            return maxPollAttempts;
+        }
+        long computed = (long) Math.ceil((timeoutSeconds * 1000.0) / pollIntervalMs);
+        return (int) Math.min(Integer.MAX_VALUE, Math.max(maxPollAttempts, computed));
     }
 
     private byte[] downloadViewFile(HttpClient client, ResolvedComfyUiInstance instance, OutputFileRef ref) {

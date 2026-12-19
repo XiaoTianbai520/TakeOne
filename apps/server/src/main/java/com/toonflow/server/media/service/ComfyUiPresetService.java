@@ -271,6 +271,10 @@ public class ComfyUiPresetService {
         JsonNode inputs = def.path("inputs");
         view.put("imageSizes", inputs.path("imageSizes"));
         view.put("imageRatios", inputs.path("imageRatios"));
+        view.put("voices", inputs.path("voices"));
+        view.put("supportedFormats", inputs.path("supportedFormats"));
+        view.put("supportedSampleRates", inputs.path("supportedSampleRates"));
+        view.put("acceptsAudioTranscript", inputs.path("referenceInputs").path("audios").path("acceptsTranscript").asBoolean(false));
         view.put("customParameters", inputs.path("customParameters"));
         view.put("referenceInputs", inputs.path("referenceInputs"));
         return view;

@@ -430,12 +430,13 @@ class ComfyUiLegacyMigrationIntegrationTest extends AbstractServerIntegrationTes
         assertThat(qwenItem.path("errorMessage").asText()).isNotBlank();
         assertThat(qwenItem.path("canRetry").asBoolean()).isTrue();
 
-        // 未适配供应商标记为 unadapted 且绝不误映射到 Qwen
+        // 未适配供应商（h3Local3060）标记为 unadapted 且绝不误映射到 Qwen；已适配的 breezeTtsLocal 因未授权而优雅失败待重试
         JsonNode h3Item = findMigrationItem(initialData.path("items"), "h3Local3060");
         assertThat(h3Item.path("status").asText()).isEqualTo("unadapted");
         assertThat(h3Item.path("aliases").size()).isZero();
         JsonNode breezeItem = findMigrationItem(initialData.path("items"), "breezeTtsLocal");
-        assertThat(breezeItem.path("status").asText()).isEqualTo("unadapted");
+        assertThat(breezeItem.path("status").asText()).isEqualTo("failed");
+        assertThat(breezeItem.path("canRetry").asBoolean()).isTrue();
         assertThat(breezeItem.path("aliases").size()).isZero();
 
         // 云供应商保留且脱敏快照不泄露密钥原文
@@ -467,7 +468,8 @@ class ComfyUiLegacyMigrationIntegrationTest extends AbstractServerIntegrationTes
         int workflowsBefore = json(creatorA.request("GET", "/api/comfyui/instances/" + migratedInstanceId + "/workflows", null))
                 .path("data").size();
 
-        var rerunResp = creatorA.request("POST", "/api/comfyui/migrations/auto", Map.of());
+        var rerunResp = creatorA.request("POST", "/api/comfyui/migrations/auto",
+                Map.of("legacyProviderIds", List.of("qwenImage21Local")));
         assertThat(rerunResp.status()).isEqualTo(200);
         String localhostAliasUrl = comfyOrigin.replace("127.0.0.1", "localhost");
         var mergeRetryResp = creatorA.request("POST", "/api/comfyui/migrations/qwenImage21Local/retry",
