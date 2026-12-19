@@ -34,7 +34,7 @@
         <promptInput v-model="data.promptModel" v-model:text="data.prompt" :references="referenceMentions" expandable />
         <div class="promptFooter">
           <el-select
-            v-model="data.model"
+            :modelValue="selectedModelKey"
             class="modelSelect"
             filterable
             :loading="modelsLoading"
@@ -43,6 +43,7 @@
             aria-label="生成模型"
             noDataText="请先在设置中添加图片模型"
             placement="top-start"
+            @update:modelValue="(val: string) => (data.model = val)"
             @visibleChange="(visible: boolean) => visible && loadModels().catch((error) => showNodeError(error, '模型读取失败'))">
             <template #prefix><icon-sparkles :size="17" /></template>
             <el-option-group v-for="provider in modelGroups" :key="provider.id" :label="provider.label">
@@ -108,6 +109,10 @@ import {
   resolveCanvasCustomParamValues,
   validateModelReferencesForCanvas,
 } from "@/components/settings/panels/mediaModel/comfyUiWorkflowApi";
+import {
+  findCanvasMediaModel,
+  resolveCanvasModelSelectValue,
+} from "@/components/settings/panels/mediaModel/comfyUiPresetMigrationApi";
 import promptInput from "@/nodes/nodeCore/components/promptInput.vue";
 import referenceItem from "@/nodes/nodeCore/components/referenceItem.vue";
 import mediaHistory from "@/nodes/nodeCore/components/mediaHistory.vue";
@@ -169,7 +174,8 @@ const generationState = useNodeGeneration(outputs, () => {
 const { generating } = generationState;
 let generation: Promise<void> | undefined;
 let modelsRequest: Promise<void> | undefined;
-const selectedModel = computed(() => models.value.find((item) => JSON.stringify([item.providerId, item.modelId]) === data.value.model));
+const selectedModel = computed(() => findCanvasMediaModel(models.value, data.value.model));
+const selectedModelKey = computed(() => resolveCanvasModelSelectValue(models.value, data.value.model));
 const unavailableSavedModel = computed(() => {
   if (selectedModel.value || !data.value.model) return null;
   return parseCanvasModelSelection(data.value.model);
@@ -385,7 +391,7 @@ nodeTools.register({
     signal?.throwIfAborted();
     if (generating.value || deleting.value) throw new Error("节点正在生成或删除，请稍后修改配置");
     const choice = args.modelId === undefined ? selectedModel.value
-      : models.value.find((item) => item.providerId === args.providerId && item.modelId === args.modelId);
+      : findCanvasMediaModel(models.value, JSON.stringify([args.providerId, args.modelId]));
     if (!choice) throw new Error("请选择 getConfig 返回的有效图片模型");
     const sizes = choice.imageSizes?.length ? choice.imageSizes : ["2K"];
     const ratios = choice.imageRatios?.length ? choice.imageRatios : ["16:9"];

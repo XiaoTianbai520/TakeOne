@@ -18,6 +18,7 @@
           <el-text size="small" type="info">{{ instance.endpointUrl }}</el-text>
         </div>
         <div class="summaryActions">
+          <el-button :icon="IconDownload" @click="presetInstallVisible = true">安装内置预设</el-button>
           <el-button type="primary" :icon="IconPlus" @click="openImportEditor">导入 ComfyUI API JSON</el-button>
         </div>
       </div>
@@ -162,6 +163,13 @@
       @published="onWorkflowPublished"
       @dryRun="(wf) => openDryRun(wf, true)" />
 
+    <comfyUiPresetInstallDialog
+      v-if="instance"
+      v-model="presetInstallVisible"
+      :instance="instance"
+      :existingWorkflows="workflows"
+      @installed="onPresetInstalled" />
+
     <comfyUiWorkflowDryRunDialog
       v-model="dryRunVisible"
       :workflow="dryRunWorkflow"
@@ -175,6 +183,7 @@ import { ElMessage } from "element-plus";
 import {
   IconCheck,
   IconCopy,
+  IconDownload,
   IconEdit,
   IconPlayerPlay,
   IconPlus,
@@ -197,6 +206,7 @@ import comfyUiTaskQueuePanel from "./comfyUiTaskQueuePanel.vue";
 
 const comfyUiWorkflowEditorDialog = defineAsyncComponent(() => import("./comfyUiWorkflowEditorDialog.vue"));
 const comfyUiWorkflowDryRunDialog = defineAsyncComponent(() => import("./comfyUiWorkflowDryRunDialog.vue"));
+const comfyUiPresetInstallDialog = defineAsyncComponent(() => import("./comfyUiPresetInstallDialog.vue"));
 
 const visible = defineModel<boolean>({ required: true });
 const props = defineProps<{
@@ -217,6 +227,7 @@ const deletingId = ref("");
 
 const editorVisible = ref(false);
 const editingWorkflow = ref<ComfyUiWorkflow | undefined>();
+const presetInstallVisible = ref(false);
 const dryRunVisible = ref(false);
 const dryRunWorkflow = ref<ComfyUiWorkflow | undefined>();
 const dryRunUseDraft = ref(true);
@@ -273,6 +284,11 @@ function onWorkflowMutated(updated: ComfyUiWorkflow) {
 
 function onWorkflowPublished(updated: ComfyUiWorkflow) {
   upsertWorkflowInList(updated);
+  notifyCatalogChanged();
+}
+
+function onPresetInstalled() {
+  void loadWorkflows();
   notifyCatalogChanged();
 }
 
