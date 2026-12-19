@@ -41,6 +41,7 @@ toonflow:
   media:
     engine: ${TOONFLOW_MEDIA_ENGINE:java}
     allow-private-network: ${TOONFLOW_MEDIA_ALLOW_PRIVATE_NETWORK:false}
+    credential-secret: ${TOONFLOW_MEDIA_CREDENTIAL_SECRET:}
   snapshot:
     enabled: ${TOONFLOW_SNAPSHOT_ENABLED:false}
     max-attempts: ${TOONFLOW_SNAPSHOT_MAX_ATTEMPTS:3}
