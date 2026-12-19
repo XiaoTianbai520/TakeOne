@@ -49,6 +49,14 @@ public class MediaGenerationTask {
     private Integer workflowVersionNumber;
     @TableField(value = "workflow_definition_snapshot", typeHandler = JsonbTypeHandler.class)
     private JsonNode workflowDefinitionSnapshot;
+    @TableField("task_source")
+    private String taskSource;
+    @TableField("cancel_state")
+    private String cancelState;
+    @TableField("cancel_message")
+    private String cancelMessage;
+    @TableField(value = "preview_result", typeHandler = JsonbTypeHandler.class)
+    private JsonNode previewResult;
     @TableField("created_at")
     private OffsetDateTime createdAt;
     @TableField("updated_at")
@@ -96,6 +104,14 @@ public class MediaGenerationTask {
     public void setWorkflowVersionNumber(Integer workflowVersionNumber) { this.workflowVersionNumber = workflowVersionNumber; }
     public JsonNode getWorkflowDefinitionSnapshot() { return workflowDefinitionSnapshot; }
     public void setWorkflowDefinitionSnapshot(JsonNode workflowDefinitionSnapshot) { this.workflowDefinitionSnapshot = workflowDefinitionSnapshot; }
+    public String getTaskSource() { return taskSource; }
+    public void setTaskSource(String taskSource) { this.taskSource = taskSource; }
+    public String getCancelState() { return cancelState; }
+    public void setCancelState(String cancelState) { this.cancelState = cancelState; }
+    public String getCancelMessage() { return cancelMessage; }
+    public void setCancelMessage(String cancelMessage) { this.cancelMessage = cancelMessage; }
+    public JsonNode getPreviewResult() { return previewResult; }
+    public void setPreviewResult(JsonNode previewResult) { this.previewResult = previewResult; }
     public OffsetDateTime getCreatedAt() { return createdAt; }
     public void setCreatedAt(OffsetDateTime createdAt) { this.createdAt = createdAt; }
     public OffsetDateTime getUpdatedAt() { return updatedAt; }

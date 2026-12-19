@@ -22,17 +22,20 @@
         </div>
       </div>
 
-      <el-alert v-if="loadError" :title="loadError" type="error" :closable="false" showIcon />
+      <el-tabs v-model="activeTab" class="instanceDetailTabs">
+        <el-tab-pane label="工作流" name="workflows">
+          <div class="workflowsTabBody">
+            <el-alert v-if="loadError" :title="loadError" type="error" :closable="false" showIcon />
 
-      <div v-if="loading" class="loadingState">
-        <el-text type="info">正在加载工作流...</el-text>
-      </div>
+            <div v-if="loading" class="loadingState">
+              <el-text type="info">正在加载工作流...</el-text>
+            </div>
 
-      <div v-else-if="workflows.length === 0" class="emptyWorkflows">
-        <el-empty description="该实例尚未注册 ComfyUI 工作流，请先导入 API 格式 JSON" :imageSize="56" />
-      </div>
+            <div v-else-if="workflows.length === 0" class="emptyWorkflows">
+              <el-empty description="该实例尚未注册 ComfyUI 工作流，请先导入 API 格式 JSON" :imageSize="56" />
+            </div>
 
-      <div v-else class="workflowList">
+            <div v-else class="workflowList">
         <el-card
           v-for="wf in workflows"
           :key="wf.id"
@@ -140,7 +143,14 @@
             </el-space>
           </div>
         </el-card>
-      </div>
+            </div>
+          </div>
+        </el-tab-pane>
+
+        <el-tab-pane label="任务队列" name="tasks">
+          <comfyUiTaskQueuePanel :instance="instance" :active="visible && activeTab === 'tasks'" />
+        </el-tab-pane>
+      </el-tabs>
     </div>
 
     <comfyUiWorkflowEditorDialog
@@ -183,14 +193,19 @@ import {
   type ComfyUiWorkflow,
 } from "./comfyUiWorkflowApi";
 import { invalidateNodeModels } from "@/nodes/nodeCore/nodeAi";
+import comfyUiTaskQueuePanel from "./comfyUiTaskQueuePanel.vue";
 
 const comfyUiWorkflowEditorDialog = defineAsyncComponent(() => import("./comfyUiWorkflowEditorDialog.vue"));
 const comfyUiWorkflowDryRunDialog = defineAsyncComponent(() => import("./comfyUiWorkflowDryRunDialog.vue"));
 
 const visible = defineModel<boolean>({ required: true });
-const props = defineProps<{ instance?: ComfyUiInstance }>();
+const props = defineProps<{
+  instance?: ComfyUiInstance;
+  initialTab?: "workflows" | "tasks";
+}>();
 const emit = defineEmits<{ changed: [] }>();
 
+const activeTab = ref<"workflows" | "tasks">("workflows");
 const workflows = ref<ComfyUiWorkflow[]>([]);
 const loading = ref(false);
 const loadError = ref("");
@@ -207,9 +222,10 @@ const dryRunWorkflow = ref<ComfyUiWorkflow | undefined>();
 const dryRunUseDraft = ref(true);
 
 watch(
-  [visible, () => props.instance?.id],
+  [visible, () => props.instance?.id, () => props.initialTab],
   ([open]) => {
     if (open && props.instance) {
+      activeTab.value = props.initialTab === "tasks" ? "tasks" : "workflows";
       void loadWorkflows();
     }
   },

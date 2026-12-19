@@ -14,7 +14,11 @@
       <el-button :icon="IconTransfer" :loading="uploading" :disabled="busy" text title="替换音频" aria-label="替换音频" @click.stop="fileInput?.click()">替换音频</el-button>
       <input ref="fileInput" type="file" accept="audio/*" hidden aria-label="选择替换音频" :disabled="busy" @change="replaceOutput" />
     </template>
-    <div v-loading="generating || uploading" class="audioContent nopan" :aria-busy="generating || uploading">
+    <div
+      v-loading="generating || uploading"
+      :element-loading-text="taskStatusText || undefined"
+      class="audioContent nopan"
+      :aria-busy="generating || uploading">
       <audioPlayer v-if="previewUrl" ref="player" class="audioPreview" :src="previewUrl" @loadedmetadata="updateNodeInternals" />
       <div v-else class="audioEmpty" role="img" aria-label="暂无生成音频"><icon-music-bolt :size="48" stroke="1.25" aria-hidden="true" /></div>
     </div>
@@ -48,7 +52,7 @@
               :disabled="deleting || uploading || (!generating && (!generationPrompt || !selectedModel))"
               :title="generating ? '停止生成' : '生成音频'"
               :aria-label="generating ? '停止生成' : '生成音频'"
-              @click="generating ? generationController?.abort() : startGeneration().catch(error => showNodeError(error, '音频生成失败'))" />
+              @click="generating ? void mediaTask.cancel() : startGeneration().catch(error => showNodeError(error, '音频生成失败'))" />
           </div>
         </div>
       </el-card>
@@ -59,12 +63,13 @@
 <script setup lang="ts">
 import { toolDefinitions } from "./toolDefinitions";
 import { computed, onMounted, onScopeDispose, ref, watch } from "vue";
-import { ElButton, ElCard, ElLoading, ElOption, ElOptionGroup, ElSelect } from "element-plus";
+import { ElButton, ElCard, ElLoading, ElMessage, ElOption, ElOptionGroup, ElSelect } from "element-plus";
 import { IconArrowUp, IconMusicBolt, IconPlayerStop, IconTransfer } from "@tabler/icons-vue";
 import { getTargetValues, isTypeCompatible, nodeSkeleton, nodeTools, useNode, type NodeAudioRequest, type NodeHandle, type NodeInputValue, type NodeMediaModel } from "@/nodes/nodeCore/runtime";
 import { groupNodeModels } from "@/nodes/nodeCore/groupNodeModels";
 import { showNodeError } from "@/nodes/nodeCore/showNodeError";
 import { useNodeGeneration } from "@/nodes/nodeCore/useNodeGeneration";
+import { useMediaNodeTask } from "@/nodes/nodeCore/useMediaNodeTask";
 import { useNodeReferences } from "@/nodes/nodeCore/useNodeReferences";
 import audioPlayer from "@/nodes/audioNode/components/audioPlayer.vue";
 import promptInput from "@/nodes/nodeCore/components/promptInput.vue";
@@ -101,11 +106,23 @@ const deleting = ref(false);
 const fileInput = ref<HTMLInputElement>();
 const player = ref<InstanceType<typeof audioPlayer>>();
 let disposed = false;
-let generationController: AbortController | undefined;
 let generation: Promise<void> | undefined;
 let modelsRequest: Promise<void> | undefined;
 let modelsRefreshPending = false;
-const generationState = useNodeGeneration(outputs, () => generationController?.abort());
+const mediaTask = useMediaNodeTask({
+  mediaType: "audio",
+  nodeId: id,
+  getWorkspaceDirectory: async () => (await files.getWorkspaceFiles().list()).directory,
+  onResult: ([result]) => {
+    if (!result) return;
+    outputs.value.audio = { dataType: "AUDIO", value: { url: result.path, mimeType: result.mimeType } };
+  },
+  onNotice: (message) => ElMessage.warning(message),
+});
+const { taskStatusText } = mediaTask;
+const generationState = useNodeGeneration(outputs, () => {
+  void mediaTask.cancel();
+});
 const { generating } = generationState;
 const busy = computed(() => generating.value || uploading.value || deleting.value);
 watch(busy, value => { if (!value && modelsRefreshPending) void refreshProviderModels(); });
@@ -147,12 +164,16 @@ onMounted(() => {
   window.addEventListener("toonflow:plugin-installed", refreshProviderModels);
   window.addEventListener("toonflow:provider-config-changed", refreshProviderModels);
   void refreshProviderModels();
+  void mediaTask.reconnect((fn) => {
+    generation = generationState.run(fn).catch(error => showNodeError(error, "音频生成失败"));
+    return generation;
+  });
 });
 onScopeDispose(() => {
   disposed = true;
   window.removeEventListener("toonflow:plugin-installed", refreshProviderModels);
   window.removeEventListener("toonflow:provider-config-changed", refreshProviderModels);
-  generationController?.abort();
+  mediaTask.detach();
 });
 
 async function refreshProviderModels(event?: Event) {
@@ -200,18 +221,10 @@ async function startGeneration() {
   if (refList.value.some(item => item.value === undefined)) throw new Error("引用节点暂无内容，请先补充引用内容");
   if (!languageOptions.some(item => item.value === data.value.language) || !sampleRateOptions.includes(data.value.sampleRate) || !formatOptions.includes(data.value.format)) throw new Error("请重新选择有效的语种、采样率和输出格式");
   const workspace = files.getWorkspaceFiles();
-  const controller = new AbortController();
-  generationController = controller;
   generation = generationState.run(async () => {
     const { directory } = await workspace.list();
-    controller.signal.throwIfAborted();
-    const [result] = await ai.generateAudio({ ...input, directory }, controller.signal);
-    controller.signal.throwIfAborted();
-    if (!result) throw new Error("供应商未返回音频");
-    outputs.value.audio = { dataType: "AUDIO", value: { url: result.path, mimeType: result.mimeType } };
-  }).catch(error => showNodeError(error, "音频生成失败")).finally(() => {
-    generationController = undefined;
-  });
+    await mediaTask.execute(input, directory);
+  }).catch(error => showNodeError(error, "音频生成失败"));
   return { status: "generating" };
 }
 
@@ -245,7 +258,7 @@ nodeEvent.on("save", reason => {
 nodeEvent.on("delete", async () => {
   if (uploading.value) throw new Error("音频正在替换，请稍后删除节点");
   deleting.value = true;
-  generationController?.abort();
+  await mediaTask.cancel();
   try {
     await generation;
     await files.removeNodeFiles();

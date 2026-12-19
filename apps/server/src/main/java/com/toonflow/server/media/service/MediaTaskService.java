@@ -6,35 +6,67 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.toonflow.server.common.BusinessException;
 import com.toonflow.server.media.entity.MediaGenerationTask;
 import com.toonflow.server.media.mapper.MediaGenerationTaskMapper;
+import com.toonflow.server.media.service.ComfyUiInstanceQueueManager.ExecutionHandle;
+import com.toonflow.server.media.service.ComfyUiInstanceService.ResolvedComfyUiInstance;
+import com.toonflow.server.media.service.ComfyUiRemoteControlService.CancelResult;
+import com.toonflow.server.media.service.ComfyUiRemoteControlService.RemoteStatus;
+import com.toonflow.server.media.service.ComfyUiWorkflowCompiler.CompiledWorkflow;
+import com.toonflow.server.media.service.ComfyUiWorkflowExecutionService.DryRunOutput;
+import com.toonflow.server.media.service.ComfyUiWorkflowService.PreparedDryRun;
 import com.toonflow.server.media.service.ComfyUiWorkflowService.ResolvedWorkflowExecution;
+import com.toonflow.server.proxy.UserStreamRegistry;
+import com.toonflow.server.service.workspace.ProjectAccess;
 import java.nio.file.Path;
 import java.time.OffsetDateTime;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.event.EventListener;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 
 /**
- * 多模态媒体生成异步任务状态机（PostgreSQL 权威落库 + JDK 21 虚拟线程执行）。
- * 状态流转：pending -> running -> completed | failed | cancelled。
- * 支持幂等提交（user_id + idempotency_key）、异步进度查询、主动取消及同步阻塞等待兼容模式。
+ * 多模态媒体生成统一任务生命周期与实例队列调度服务。
+ *
+ * <p>ComfyUI 任务（画布、AgentScope 助手与工作流试运行）统一经由 PostgreSQL 持久化与按物理
+ * {@code service_key} 隔离的 FIFO 串行队列执行，支持版本快照固定、幂等提交、安全定向取消及
+ * 后端重启后对账恢复（严禁对提交结果未知或远端已丢失的任务自动重复提交）。</p>
  */
 @Service
 public class MediaTaskService {
 
     private static final Logger LOG = LoggerFactory.getLogger(MediaTaskService.class);
     private static final Set<String> VALID_TYPES = Set.of("image", "video", "audio");
+    private static final Set<String> VALID_SOURCES = Set.of("canvas", "agent", "dry_run");
+    private static final Set<String> TERMINAL_STATUSES = Set.of("completed", "failed", "cancelled");
+    private static final List<String> ACTIVE_STATUSES = List.of("pending", "submitting", "running");
+
+    public static final String SOURCE_CANVAS = "canvas";
+    public static final String SOURCE_AGENT = "agent";
+    public static final String SOURCE_DRY_RUN = "dry_run";
 
     private final MediaGenerationTaskMapper taskMapper;
     private final DeclarativeMediaProviderEngine providerEngine;
     private final ComfyUiWorkflowService comfyUiWorkflowService;
+    private final ComfyUiWorkflowExecutionService comfyUiExecutionService;
+    private final ComfyUiInstanceQueueManager queueManager;
+    private final ComfyUiRemoteControlService remoteControlService;
+    private final UserStreamRegistry userStreamRegistry;
     private final ObjectMapper objectMapper;
     private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
     private final ConcurrentHashMap<String, Future<?>> runningTasks = new ConcurrentHashMap<>();
@@ -43,22 +75,30 @@ public class MediaTaskService {
             MediaGenerationTaskMapper taskMapper,
             DeclarativeMediaProviderEngine providerEngine,
             ObjectMapper objectMapper) {
-        this(taskMapper, providerEngine, null, objectMapper);
+        this(taskMapper, providerEngine, null, null, null, null, null, objectMapper);
     }
 
-    @org.springframework.beans.factory.annotation.Autowired
+    @Autowired
     public MediaTaskService(
             MediaGenerationTaskMapper taskMapper,
             DeclarativeMediaProviderEngine providerEngine,
             ComfyUiWorkflowService comfyUiWorkflowService,
+            ComfyUiWorkflowExecutionService comfyUiExecutionService,
+            ComfyUiInstanceQueueManager queueManager,
+            ComfyUiRemoteControlService remoteControlService,
+            UserStreamRegistry userStreamRegistry,
             ObjectMapper objectMapper) {
         this.taskMapper = taskMapper;
         this.providerEngine = providerEngine;
         this.comfyUiWorkflowService = comfyUiWorkflowService;
+        this.comfyUiExecutionService = comfyUiExecutionService;
+        this.queueManager = queueManager;
+        this.remoteControlService = remoteControlService;
+        this.userStreamRegistry = userStreamRegistry;
         this.objectMapper = objectMapper;
     }
 
-    /** 幂等提交异步媒体生成任务：同用户同 idempotencyKey 直接返回既有任务，不重复扣费。 */
+    /** 幂等提交异步媒体生成任务（默认来源 canvas）。 */
     public MediaGenerationTask submitAsync(
             long userId,
             long projectId,
@@ -66,76 +106,616 @@ public class MediaTaskService {
             String mediaType,
             JsonNode requestPayload,
             String idempotencyKey) {
+        return submitAsync(userId, projectId, workspaceRoot, mediaType, requestPayload, idempotencyKey, SOURCE_CANVAS);
+    }
+
+    /** 幂等提交异步媒体生成任务：同用户同 idempotencyKey 直接返回既有任务，不重复入队。 */
+    public MediaGenerationTask submitAsync(
+            long userId,
+            Long projectId,
+            Path workspaceRoot,
+            String mediaType,
+            JsonNode requestPayload,
+            String idempotencyKey,
+            String taskSource) {
         validateTypeAndModel(mediaType, requestPayload);
-        String cleanKey = (idempotencyKey == null || idempotencyKey.isBlank()) ? null : idempotencyKey.trim();
+        String cleanSource = normalizeTaskSource(taskSource);
+        String cleanKey = normalizeIdempotencyKey(idempotencyKey);
         if (cleanKey != null) {
-            if (cleanKey.length() > 128) {
-                throw new BusinessException(400, "idempotencyKey 长度不能超过 128 字符", null);
-            }
             MediaGenerationTask existing = findByIdempotencyKey(userId, cleanKey);
             if (existing != null) {
                 return existing;
             }
         }
 
-        MediaGenerationTask task = createTaskRow(userId, projectId, workspaceRoot.toString(), mediaType, requestPayload, cleanKey);
-        Future<?> future = executor.submit(() -> runTaskBody(task, userId, workspaceRoot, mediaType, requestPayload));
-        runningTasks.put(task.getId(), future);
+        CreatedTask created = createTaskRow(
+                userId,
+                projectId,
+                workspaceRoot == null ? null : workspaceRoot.toString(),
+                mediaType,
+                requestPayload,
+                cleanKey,
+                cleanSource);
+        MediaGenerationTask task = created.task();
+        if (!created.newlyInserted()) {
+            return task;
+        }
+
+        if (isQueuedComfyUiTask(task)) {
+            enqueueComfyUiPendingTask(task);
+        } else {
+            Future<?> future = executor.submit(() -> runLegacyTaskBody(task, userId, workspaceRoot, mediaType, requestPayload));
+            runningTasks.put(task.getId(), future);
+        }
         return task;
     }
 
-    /**
-     * 同步执行（兼容 POST /api/ai/media/generate 与 Agent 工具直连）：
-     * 同样完整记录 PostgreSQL 状态机生命周期，便于审计与排错。
-     */
+    /** 同步执行兼容接口（默认来源 canvas）。 */
     public List<String> executeSync(
             long userId,
             long projectId,
             Path workspaceRoot,
             String mediaType,
             JsonNode requestPayload) {
-        validateTypeAndModel(mediaType, requestPayload);
-        MediaGenerationTask task = createTaskRow(userId, projectId, workspaceRoot.toString(), mediaType, requestPayload, null);
-        return runTaskBody(task, userId, workspaceRoot, mediaType, requestPayload);
+        return executeSync(userId, projectId, workspaceRoot, mediaType, requestPayload, SOURCE_CANVAS);
     }
 
-    /** 查询单个任务状态与结果（严格按 userId 隔离）。 */
+    /**
+     * 同步执行（兼容 POST /api/ai/media/generate 与 AgentScope MediaGenerationToolkit）：
+     * ComfyUI 任务同样进入按物理 service_key 隔离的串行队列并落库完整生命周期。
+     */
+    public List<String> executeSync(
+            long userId,
+            long projectId,
+            Path workspaceRoot,
+            String mediaType,
+            JsonNode requestPayload,
+            String taskSource) {
+        validateTypeAndModel(mediaType, requestPayload);
+        String cleanSource = normalizeTaskSource(taskSource);
+        CreatedTask created = createTaskRow(
+                userId, projectId, workspaceRoot.toString(), mediaType, requestPayload, null, cleanSource);
+        MediaGenerationTask task = created.task();
+
+        if (!isQueuedComfyUiTask(task)) {
+            return runLegacyTaskBody(task, userId, workspaceRoot, mediaType, requestPayload);
+        }
+
+        ExecutionHandle handle = enqueueComfyUiPendingTask(task);
+        awaitHandleWithCancelOnInterrupt(userId, task.getId(), handle);
+        MediaGenerationTask finished = getTask(userId, task.getId());
+        if ("completed".equals(finished.getStatus())) {
+            return extractResultFileList(finished.getResultFiles());
+        }
+        if ("cancelled".equals(finished.getStatus())) {
+            throw new BusinessException(499,
+                    finished.getErrorMessage() != null ? finished.getErrorMessage() : "媒体生成任务已取消", null);
+        }
+        throw new BusinessException(502,
+                finished.getErrorMessage() != null ? finished.getErrorMessage() : "媒体生成失败", null);
+    }
+
+    /**
+     * 通过统一任务生命周期与物理实例串行队列执行 ComfyUI 工作流试运行。
+     * 传入授权项目时原子保存至该项目目录；未传项目时仅写入任务预览结果，不写盘至任何项目。
+     */
+    public Map<String, Object> executeComfyUiDryRun(
+            long userId,
+            PreparedDryRun prepared,
+            JsonNode requestParam,
+            ProjectAccess projectAccess,
+            boolean async) {
+        String cleanKey = requestParam != null && requestParam.path("idempotencyKey").isTextual()
+                ? normalizeIdempotencyKey(requestParam.path("idempotencyKey").textValue())
+                : null;
+        if (cleanKey != null) {
+            MediaGenerationTask existing = findByIdempotencyKey(userId, cleanKey);
+            if (existing != null) {
+                return buildDryRunResponse(existing, prepared.usedDraft(), async);
+            }
+        }
+
+        OffsetDateTime now = OffsetDateTime.now();
+        MediaGenerationTask task = new MediaGenerationTask();
+        task.setId(UUID.randomUUID().toString());
+        task.setUserId(userId);
+        task.setProjectId(projectAccess == null ? null : projectAccess.projectId());
+        task.setWorkspaceDir(projectAccess == null ? null : projectAccess.directory().toString());
+        task.setMediaType(prepared.compiled().mediaType());
+        task.setProviderId(prepared.instance().id());
+        task.setModelId(prepared.workflow().getModelId());
+        task.setIdempotencyKey(cleanKey);
+        task.setStatus("pending");
+        task.setProgress(0);
+        task.setRequestPayload(requestParam == null ? objectMapper.createObjectNode() : requestParam.deepCopy());
+        task.setResultFiles(objectMapper.createArrayNode());
+        task.setComfyuiInstanceId(prepared.instance().id());
+        task.setServiceKey(prepared.instance().serviceKey());
+        task.setWorkflowId(prepared.workflow().getId());
+        task.setWorkflowVersionId(prepared.versionId());
+        task.setWorkflowVersionNumber(prepared.versionNumber());
+        task.setWorkflowDefinitionSnapshot(prepared.definitionSnapshot().deepCopy());
+        task.setTaskSource(SOURCE_DRY_RUN);
+        task.setCreatedAt(now);
+        task.setUpdatedAt(now);
+
+        boolean inserted = true;
+        try {
+            taskMapper.insert(task);
+        } catch (DuplicateKeyException ex) {
+            if (cleanKey != null) {
+                MediaGenerationTask existing = findByIdempotencyKey(userId, cleanKey);
+                if (existing != null) {
+                    task = existing;
+                    inserted = false;
+                } else {
+                    throw new BusinessException(409, "重复提交的试运行任务", null);
+                }
+            } else {
+                throw new BusinessException(409, "重复提交的试运行任务", null);
+            }
+        }
+
+        if (!inserted) {
+            return buildDryRunResponse(task, prepared.usedDraft(), async);
+        }
+
+        ExecutionHandle handle = enqueueComfyUiPendingTask(task);
+        if (async) {
+            return buildDryRunResponse(task, prepared.usedDraft(), true);
+        }
+
+        awaitHandleWithCancelOnInterrupt(userId, task.getId(), handle);
+        MediaGenerationTask finished = getTask(userId, task.getId());
+        if ("completed".equals(finished.getStatus())) {
+            return buildDryRunResponse(finished, prepared.usedDraft(), false);
+        }
+        if ("cancelled".equals(finished.getStatus())) {
+            throw new BusinessException(499,
+                    finished.getErrorMessage() != null ? finished.getErrorMessage() : "试运行任务已取消", null);
+        }
+        throw new BusinessException(502,
+                finished.getErrorMessage() != null ? finished.getErrorMessage() : "试运行执行失败", null);
+    }
+
+    /** 查询单个任务状态与结果（严格按 userId 隔离，非本人任务一律 404）。 */
     public MediaGenerationTask getTask(long userId, String taskId) {
-        MediaGenerationTask task = taskMapper.selectOne(new LambdaQueryWrapper<MediaGenerationTask>()
-                .eq(MediaGenerationTask::getId, taskId)
-                .eq(MediaGenerationTask::getUserId, userId)
-                .last("LIMIT 1"));
+        MediaGenerationTask task = getTaskOrNull(userId, taskId);
         if (task == null) {
             throw new BusinessException(404, "媒体生成任务不存在", null);
         }
         return task;
     }
 
-    /** 列出当前用户在指定项目下的近期媒体任务（按创建时间倒序）。 */
-    public List<MediaGenerationTask> listTasks(long userId, long projectId, int limit) {
-        int safeLimit = Math.max(1, Math.min(100, limit));
-        return taskMapper.selectList(new LambdaQueryWrapper<MediaGenerationTask>()
-                .eq(MediaGenerationTask::getUserId, userId)
-                .eq(MediaGenerationTask::getProjectId, projectId)
-                .orderByDesc(MediaGenerationTask::getCreatedAt)
-                .last("LIMIT " + safeLimit));
+    /** 查询单个任务详情视图（包含工作流名与排队前方任务数，严格按 userId 隔离）。 */
+    public Map<String, Object> getTaskView(long userId, String taskId) {
+        MediaGenerationTask task = getTask(userId, taskId);
+        Map<String, String> names = loadWorkflowNames(List.of(task));
+        return toTaskView(task, names.get(task.getWorkflowId()));
     }
 
-    /** 主动取消排队中或运行中的任务。 */
+    /** 列出当前用户在指定项目下的近期媒体任务（按创建时间倒序）。 */
+    public List<MediaGenerationTask> listTasks(long userId, long projectId, int limit) {
+        return listTasks(userId, Long.valueOf(projectId), null, null, limit);
+    }
+
+    /** 列出当前用户按项目、实例或活跃状态筛选的近期媒体任务（严格按 userId 隔离）。 */
+    public List<MediaGenerationTask> listTasks(
+            long userId,
+            Long projectId,
+            String instanceId,
+            String statusFilter,
+            int limit) {
+        int safeLimit = Math.max(1, Math.min(100, limit));
+        LambdaQueryWrapper<MediaGenerationTask> query = new LambdaQueryWrapper<MediaGenerationTask>()
+                .eq(MediaGenerationTask::getUserId, userId);
+        if (projectId != null) {
+            query.eq(MediaGenerationTask::getProjectId, projectId);
+        }
+        if (instanceId != null && !instanceId.isBlank()) {
+            query.eq(MediaGenerationTask::getComfyuiInstanceId, instanceId.trim());
+        }
+        if ("active".equalsIgnoreCase(statusFilter)) {
+            query.in(MediaGenerationTask::getStatus, ACTIVE_STATUSES);
+        } else if (statusFilter != null && !statusFilter.isBlank()) {
+            query.eq(MediaGenerationTask::getStatus, statusFilter.trim().toLowerCase());
+        }
+        query.orderByDesc(MediaGenerationTask::getCreatedAt)
+                .last("LIMIT " + safeLimit);
+        return taskMapper.selectList(query);
+    }
+
+    /** 列出当前创作者在指定 ComfyUI 实例下的任务队列视图（严格隔离，不暴露他人任务）。 */
+    public List<Map<String, Object>> listInstanceTaskViews(long userId, String instanceId, int limit) {
+        List<MediaGenerationTask> tasks = listTasks(userId, null, instanceId, null, limit);
+        Map<String, String> workflowNames = loadWorkflowNames(tasks);
+        List<Map<String, Object>> views = new ArrayList<>(tasks.size());
+        for (MediaGenerationTask each : tasks) {
+            views.add(toTaskView(each, workflowNames.get(each.getWorkflowId())));
+        }
+        return views;
+    }
+
+    /**
+     * 主动取消本人排队中或运行中的任务。
+     * <ul>
+     *   <li>排队中（pending）：先移出内存队列并 CAS 更新为 cancelled，绝不提交至 ComfyUI；</li>
+     *   <li>提交中（submitting）：登记取消请求并短等 prompt_id 落盘后执行定向取消；</li>
+     *   <li>运行中（running）：通过 {@link ComfyUiRemoteControlService} 执行定向取消或归属核验后中断，
+     *       无法确认取消时如实回写 {@code cancelState = "uncertain"} 与原因，绝不虚假宣称已取消。</li>
+     * </ul>
+     */
     public MediaGenerationTask cancelTask(long userId, String taskId) {
         MediaGenerationTask task = getTask(userId, taskId);
-        if ("completed".equals(task.getStatus()) || "failed".equals(task.getStatus()) || "cancelled".equals(task.getStatus())) {
+        if (isTerminalStatus(task.getStatus())) {
             return task;
         }
-        Future<?> future = runningTasks.remove(taskId);
-        if (future != null) {
-            future.cancel(true);
+
+        // 非 ComfyUI 通用 HTTP 任务保留原有取消路径
+        if (!isQueuedComfyUiTask(task)) {
+            Future<?> future = runningTasks.remove(taskId);
+            if (future != null) {
+                future.cancel(true);
+            }
+            updateTerminalState(taskId, userId, "cancelled", task.getProgress(), null, null,
+                    "用户已取消任务", "confirmed", "任务已取消");
+            return getTask(userId, taskId);
         }
-        updateTerminalState(taskId, userId, "cancelled", task.getProgress(), null, "用户已取消任务");
+
+        // 1. 排队中任务：尝试在提交前直接移除
+        if ("pending".equals(task.getStatus())) {
+            queueManager.tryCancelQueued(task.getServiceKey(), taskId);
+            int updated = casCancelPendingTask(taskId, userId, task.getProgress(),
+                    "任务已在排队阶段取消，未提交至 ComfyUI");
+            if (updated > 0) {
+                return getTask(userId, taskId);
+            }
+            // 发生出队竞态：重新读取最新状态后继续处理
+            task = getTask(userId, taskId);
+            if (isTerminalStatus(task.getStatus())) {
+                return task;
+            }
+        }
+
+        // 2. 提交中竞态：登记取消请求并等待 /prompt 返回 prompt_id，不中断正在进行的提交响应读取
+        if ("submitting".equals(task.getStatus())) {
+            ExecutionHandle handle = queueManager.getHandle(taskId);
+            if (handle != null) {
+                handle.requestCancel();
+                updateCancelMetadata(taskId, userId, "requested", "已登记取消请求，等待远端提交确认后执行定向取消");
+                handle.awaitSubmitSettled(3, TimeUnit.SECONDS);
+                task = getTask(userId, taskId);
+                if (isTerminalStatus(task.getStatus())) {
+                    return task;
+                }
+                if ("submitting".equals(task.getStatus())) {
+                    return task;
+                }
+            } else {
+                updateCancelMetadata(taskId, userId, "uncertain",
+                        "任务处于提交确认窗口且无活跃执行线程，无法向 ComfyUI 发起定向取消");
+                return getTask(userId, taskId);
+            }
+        }
+
+        // 3. 运行中任务：必须基于本人已登记的 prompt_id 执行安全定向取消
+        String promptId = task.getExternalTaskId();
+        if (promptId == null || promptId.isBlank()) {
+            updateCancelMetadata(taskId, userId, "uncertain", "任务缺少远端任务标识，无法确认 ComfyUI 取消状态");
+            return getTask(userId, taskId);
+        }
+
+        ExecutionHandle handle = queueManager.getHandle(taskId);
+        if (handle != null) {
+            handle.requestCancel();
+        }
+
+        ResolvedComfyUiInstance resolvedInstance;
+        try {
+            resolvedInstance = comfyUiWorkflowService.resolveAccessibleInstanceForUser(userId, task.getComfyuiInstanceId());
+        } catch (BusinessException ex) {
+            updateCancelMetadata(taskId, userId, "uncertain",
+                    "无法解析 ComfyUI 实例连接（" + ex.getMessage() + "），无法确认远端任务是否已取消");
+            return getTask(userId, taskId);
+        }
+
+        CancelResult cancelResult = remoteControlService.cancelRemotePrompt(resolvedInstance, promptId);
+        if (cancelResult.confirmed()) {
+            if (handle != null) {
+                handle.confirmCancelAndInterrupt();
+            }
+            updateTerminalIfActive(taskId, userId, "cancelled", task.getProgress(), null, null,
+                    "用户已取消任务", "confirmed", cancelResult.message());
+            return getTask(userId, taskId);
+        }
+
+        // 无法确认取消时严禁虚假宣称 cancelled：保留真实状态并记录 cancelState=uncertain 与原因
+        updateCancelMetadata(taskId, userId, "uncertain", cancelResult.message());
         return getTask(userId, taskId);
     }
 
-    private List<String> runTaskBody(
+    /**
+     * 后端启动自动触发（同时公开供集成测试确定性验证重启恢复与对账）：
+     * <ul>
+     *   <li>{@code submitting}（崩溃在提交至 ComfyUI 与落库 prompt_id 之间）：直接标记 failed，严禁自动重复提交；</li>
+     *   <li>{@code running}（已落库 external_task_id）：优先插队到对应 service_key 串行队列执行 /history 与 /queue 对账；</li>
+     *   <li>{@code pending}（尚未提交）：按创建时间顺序重新入队到对应 service_key 串行队列，沿用固定版本快照。</li>
+     * </ul>
+     */
+    @EventListener(ApplicationReadyEvent.class)
+    public void recoverPendingAndRunningTasks() {
+        if (queueManager == null || comfyUiWorkflowService == null || comfyUiExecutionService == null || remoteControlService == null) {
+            return;
+        }
+        List<MediaGenerationTask> unfinished = taskMapper.selectList(
+                new LambdaQueryWrapper<MediaGenerationTask>()
+                        .in(MediaGenerationTask::getStatus, ACTIVE_STATUSES)
+                        .orderByAsc(MediaGenerationTask::getCreatedAt));
+        if (unfinished == null || unfinished.isEmpty()) {
+            return;
+        }
+        List<MediaGenerationTask> runningToRecover = new ArrayList<>();
+        List<MediaGenerationTask> pendingToRecover = new ArrayList<>();
+        for (MediaGenerationTask each : unfinished) {
+            if (each == null || each.getId() == null || queueManager.isTracked(each.getId())) {
+                continue;
+            }
+            String status = each.getStatus();
+            if ("submitting".equals(status)) {
+                updateTerminalIfActive(each.getId(), each.getUserId(), "failed", each.getProgress(), null, null,
+                        "后端重启前提交结果无法确认，避免自动重复生成，请确认后手动重试",
+                        each.getCancelState(), each.getCancelMessage());
+                continue;
+            }
+            if (!isQueuedComfyUiTask(each)) {
+                String msg = "running".equals(status)
+                        ? "后端重启前任务状态无法确认，避免自动重复生成"
+                        : "后端重启中断了待执行任务，请手动重试";
+                updateTerminalIfActive(each.getId(), each.getUserId(), "failed", each.getProgress(), null, null,
+                        msg, each.getCancelState(), each.getCancelMessage());
+                continue;
+            }
+            if ("running".equals(status)) {
+                String promptId = each.getExternalTaskId();
+                if (promptId == null || promptId.isBlank()) {
+                    updateTerminalIfActive(each.getId(), each.getUserId(), "failed", each.getProgress(), null, null,
+                            "任务缺少远端任务标识，提交结果无法确认，避免自动重复生成",
+                            each.getCancelState(), each.getCancelMessage());
+                } else {
+                    runningToRecover.add(each);
+                }
+            } else if ("pending".equals(status)) {
+                pendingToRecover.add(each);
+            }
+        }
+        // 先按创建时间 FIFO 恢复运行中任务对账，再按创建时间 FIFO 恢复排队中任务
+        for (MediaGenerationTask each : runningToRecover) {
+            String taskId = each.getId();
+            long userId = each.getUserId();
+            queueManager.enqueueAndTrack(
+                    each.getServiceKey(), taskId, userId, false,
+                    handle -> reconcileRunningComfyUiTask(taskId, userId, handle));
+        }
+        for (MediaGenerationTask each : pendingToRecover) {
+            enqueueComfyUiPendingTask(each);
+        }
+    }
+
+    // ==================== ComfyUI 串行队列执行与恢复对账 ====================
+
+    private ExecutionHandle enqueueComfyUiPendingTask(MediaGenerationTask task) {
+        String taskId = task.getId();
+        long userId = task.getUserId();
+        return queueManager.enqueueAndTrack(
+                task.getServiceKey(),
+                taskId,
+                userId,
+                false,
+                handle -> executeQueuedComfyUiTask(taskId, userId, handle));
+    }
+
+    private void executeQueuedComfyUiTask(String taskId, long userId, ExecutionHandle handle) {
+        MediaGenerationTask task = getTaskOrNull(userId, taskId);
+        if (task == null || !"pending".equals(task.getStatus()) || handle.isCancelRequested()) {
+            handle.markSubmitEndedWithoutPromptId();
+            return;
+        }
+
+        // 原子 CAS：pending -> submitting，彻底消除排队取消与提交之间的竞态
+        int claimed = casTransitionPendingToSubmitting(taskId, userId);
+        if (claimed <= 0) {
+            handle.markSubmitEndedWithoutPromptId();
+            return;
+        }
+
+        UserStreamRegistry.Registration streamReg = registerStreamAbort(userId, taskId);
+        try {
+            ResolvedComfyUiInstance resolvedInstance = comfyUiWorkflowService.resolveAccessibleInstanceForUser(
+                    userId, task.getComfyuiInstanceId());
+            CompiledWorkflow compiled = comfyUiWorkflowService.compileForRequest(
+                    task.getWorkflowDefinitionSnapshot(), task.getRequestPayload());
+
+            handle.markSubmitting();
+            String promptId;
+            try {
+                promptId = comfyUiExecutionService.submitCompiledPrompt(resolvedInstance, compiled);
+            } catch (RuntimeException ex) {
+                handle.markSubmitEndedWithoutPromptId();
+                throw ex;
+            }
+
+            // 先落库 external_task_id 并切到 running，再通知等待中的取消协同句柄
+            markSubmittedRunning(taskId, userId, promptId);
+            handle.recordRemotePromptId(promptId);
+
+            // 若提交期间收到取消请求，立刻基于新获取的 prompt_id 执行定向取消
+            if (handle.isCancelRequested() && !handle.isCancelConfirmed()) {
+                CancelResult earlyCancel = remoteControlService.cancelRemotePrompt(resolvedInstance, promptId);
+                if (earlyCancel.confirmed()) {
+                    handle.confirmCancelAndInterrupt();
+                    updateTerminalIfActive(taskId, userId, "cancelled", 15, null, null,
+                            "用户已取消任务", "confirmed", earlyCancel.message());
+                    return;
+                }
+                updateCancelMetadata(taskId, userId, "uncertain", earlyCancel.message());
+            }
+            if (handle.isCancelConfirmed()) {
+                updateTerminalIfActive(taskId, userId, "cancelled", 15, null, null,
+                        "用户已取消任务", "confirmed", "任务已取消");
+                return;
+            }
+
+            pollAndFinalizeComfyUiTask(task, resolvedInstance, compiled, promptId, handle);
+        } catch (BusinessException ex) {
+            handleComfyUiFailure(taskId, userId, handle, ex.getStatus(), ex.getMessage());
+        } catch (RuntimeException ex) {
+            boolean cancelled = handle.isCancelConfirmed() || Thread.currentThread().isInterrupted();
+            String msg = cancelled ? "媒体生成任务已取消"
+                    : (ex.getMessage() != null ? ex.getMessage() : "ComfyUI 生成失败");
+            handleComfyUiFailure(taskId, userId, handle, cancelled ? 499 : 500, msg);
+        } finally {
+            if (streamReg != null) {
+                streamReg.release();
+            }
+        }
+    }
+
+    private void reconcileRunningComfyUiTask(String taskId, long userId, ExecutionHandle handle) {
+        MediaGenerationTask task = getTaskOrNull(userId, taskId);
+        if (task == null || !"running".equals(task.getStatus())) {
+            handle.markSubmitEndedWithoutPromptId();
+            return;
+        }
+        String promptId = task.getExternalTaskId();
+        if (promptId == null || promptId.isBlank()) {
+            handle.markSubmitEndedWithoutPromptId();
+            updateTerminalIfActive(taskId, userId, "failed", task.getProgress(), null, null,
+                    "任务缺少远端任务标识，提交结果无法确认，避免自动重复生成",
+                    task.getCancelState(), task.getCancelMessage());
+            return;
+        }
+        handle.recordRemotePromptId(promptId);
+
+        UserStreamRegistry.Registration streamReg = registerStreamAbort(userId, taskId);
+        try {
+            ResolvedComfyUiInstance resolvedInstance = comfyUiWorkflowService.resolveAccessibleInstanceForUser(
+                    userId, task.getComfyuiInstanceId());
+            CompiledWorkflow compiled = comfyUiWorkflowService.compileForRequest(
+                    task.getWorkflowDefinitionSnapshot(), task.getRequestPayload());
+
+            RemoteStatus remote = remoteControlService.inspectRemoteStatus(resolvedInstance, promptId);
+            switch (remote.state()) {
+                case COMPLETED -> finalizeFromCompletedHistory(task, resolvedInstance, compiled, promptId, remote.historyRecord());
+                case ERROR -> updateTerminalIfActive(taskId, userId, "failed", task.getProgress(), null, null,
+                        "ComfyUI 执行失败：" + remote.message(), task.getCancelState(), task.getCancelMessage());
+                case RUNNING, PENDING -> pollAndFinalizeComfyUiTask(task, resolvedInstance, compiled, promptId, handle);
+                case MISSING -> updateTerminalIfActive(taskId, userId, "failed", task.getProgress(), null, null,
+                        "后端恢复对账时未在 ComfyUI 队列或历史中找到远端任务（可能已重启或丢失），已停止以避免自动重复生成",
+                        task.getCancelState(), task.getCancelMessage());
+                case UNREACHABLE -> updateTerminalIfActive(taskId, userId, "failed", task.getProgress(), null, null,
+                        "后端恢复对账时无法连接 ComfyUI 实例，无法确认远端任务状态，避免自动重复生成：" + remote.message(),
+                        task.getCancelState(), task.getCancelMessage());
+            }
+        } catch (BusinessException ex) {
+            handleComfyUiFailure(taskId, userId, handle, ex.getStatus(), ex.getMessage());
+        } catch (RuntimeException ex) {
+            boolean cancelled = handle.isCancelConfirmed() || Thread.currentThread().isInterrupted();
+            String msg = cancelled ? "媒体生成任务已取消"
+                    : (ex.getMessage() != null ? ex.getMessage() : "后端恢复对账失败");
+            handleComfyUiFailure(taskId, userId, handle, cancelled ? 499 : 500, msg);
+        } finally {
+            if (streamReg != null) {
+                streamReg.release();
+            }
+        }
+    }
+
+    private void pollAndFinalizeComfyUiTask(
+            MediaGenerationTask task,
+            ResolvedComfyUiInstance resolvedInstance,
+            CompiledWorkflow compiled,
+            String promptId,
+            ExecutionHandle handle) {
+        String taskId = task.getId();
+        long userId = task.getUserId();
+        if (task.getWorkspaceDir() != null && !task.getWorkspaceDir().isBlank()) {
+            String outputDir = task.getRequestPayload() == null
+                    ? ""
+                    : task.getRequestPayload().path("outputDirectory").asText("").trim();
+            List<String> files = comfyUiExecutionService.pollAndSaveToWorkspace(
+                    resolvedInstance,
+                    compiled,
+                    promptId,
+                    Path.of(task.getWorkspaceDir()),
+                    outputDir,
+                    pct -> updateRunningProgress(taskId, userId, pct, null),
+                    handle::isCancelConfirmed);
+            updateTerminalIfActive(taskId, userId, "completed", 100, objectMapper.valueToTree(files), null,
+                    null, null, null);
+        } else {
+            DryRunOutput dry = comfyUiExecutionService.pollAndBuildDryRun(
+                    resolvedInstance,
+                    compiled,
+                    promptId,
+                    pct -> updateRunningProgress(taskId, userId, pct, null),
+                    handle::isCancelConfirmed);
+            updateTerminalIfActive(taskId, userId, "completed", 100, null, objectMapper.valueToTree(dry),
+                    null, null, null);
+        }
+    }
+
+    private void finalizeFromCompletedHistory(
+            MediaGenerationTask task,
+            ResolvedComfyUiInstance resolvedInstance,
+            CompiledWorkflow compiled,
+            String promptId,
+            JsonNode historyRecord) {
+        String taskId = task.getId();
+        long userId = task.getUserId();
+        if (task.getWorkspaceDir() != null && !task.getWorkspaceDir().isBlank()) {
+            String outputDir = task.getRequestPayload() == null
+                    ? ""
+                    : task.getRequestPayload().path("outputDirectory").asText("").trim();
+            List<String> files = comfyUiExecutionService.saveHistoryToWorkspace(
+                    resolvedInstance,
+                    compiled,
+                    historyRecord,
+                    Path.of(task.getWorkspaceDir()),
+                    outputDir,
+                    pct -> updateRunningProgress(taskId, userId, pct, null));
+            updateTerminalIfActive(taskId, userId, "completed", 100, objectMapper.valueToTree(files), null,
+                    null, null, null);
+        } else {
+            DryRunOutput dry = comfyUiExecutionService.buildDryRunFromHistory(
+                    resolvedInstance,
+                    compiled,
+                    promptId,
+                    historyRecord,
+                    pct -> updateRunningProgress(taskId, userId, pct, null));
+            updateTerminalIfActive(taskId, userId, "completed", 100, null, objectMapper.valueToTree(dry),
+                    null, null, null);
+        }
+    }
+
+    private void handleComfyUiFailure(
+            String taskId,
+            long userId,
+            ExecutionHandle handle,
+            int statusCode,
+            String message) {
+        boolean isCancel = handle.isCancelConfirmed() || statusCode == 499;
+        if (isCancel) {
+            updateTerminalIfActive(taskId, userId, "cancelled", null, null, null,
+                    message == null ? "用户已取消任务" : message, "confirmed", null);
+        } else {
+            updateTerminalIfActive(taskId, userId, "failed", null, null, null,
+                    message == null ? "ComfyUI 生成失败" : message, null, null);
+        }
+    }
+
+    // ==================== 通用 HTTP 媒体供应商执行路径 ====================
+
+    private List<String> runLegacyTaskBody(
             MediaGenerationTask task,
             long userId,
             Path workspaceRoot,
@@ -153,7 +733,7 @@ public class MediaTaskService {
                     pct -> updateRunningProgress(taskId, userId, pct, null),
                     extId -> updateRunningProgress(taskId, userId, 15, extId),
                     null);
-            updateTerminalState(taskId, userId, "completed", 100, objectMapper.valueToTree(files), null);
+            updateTerminalState(taskId, userId, "completed", 100, objectMapper.valueToTree(files), null, null, null, null);
             if (task.getComfyuiInstanceId() == null) {
                 String providerId = requestPayload.path("providerId").asText().trim();
                 executor.execute(() -> providerEngine.refreshSubscribedBalance(userId, providerId));
@@ -161,34 +741,40 @@ public class MediaTaskService {
             return files;
         } catch (BusinessException ex) {
             String status = ex.getStatus() == 499 ? "cancelled" : "failed";
-            updateTerminalState(taskId, userId, status, null, null, ex.getMessage());
+            updateTerminalState(taskId, userId, status, null, null, null, ex.getMessage(), null, null);
             throw ex;
         } catch (RuntimeException ex) {
             boolean interrupted = Thread.currentThread().isInterrupted();
             String status = interrupted ? "cancelled" : "failed";
             String msg = interrupted ? "媒体生成任务已取消"
                     : (ex.getMessage() != null ? ex.getMessage() : "媒体生成失败");
-            updateTerminalState(taskId, userId, status, null, null, msg);
+            updateTerminalState(taskId, userId, status, null, null, null, msg, null, null);
             throw new BusinessException(interrupted ? 499 : 500, msg, null);
         } finally {
             runningTasks.remove(taskId);
         }
     }
 
-    private MediaGenerationTask createTaskRow(
+    // ==================== 辅助方法与视图转换 ====================
+
+    private record CreatedTask(MediaGenerationTask task, boolean newlyInserted) {
+    }
+
+    private CreatedTask createTaskRow(
             long userId,
-            long projectId,
+            Long projectId,
             String workspaceDir,
             String mediaType,
             JsonNode requestPayload,
-            String idempotencyKey) {
+            String idempotencyKey,
+            String taskSource) {
         String providerId = requestPayload.path("providerId").asText("").trim();
         String modelId = requestPayload.path("modelId").asText("").trim();
 
         ResolvedWorkflowExecution comfyTarget = null;
         if (comfyUiWorkflowService != null && comfyUiWorkflowService.isComfyUiInstance(providerId)) {
             comfyTarget = comfyUiWorkflowService.resolveExecutionTarget(userId, providerId, modelId, mediaType);
-            // 提交前先校验通用提示词与自定义参数，非法请求不入库
+            // 提交前先校验通用提示词与自定义参数，非法请求不入库、不入队
             comfyUiWorkflowService.compileForRequest(comfyTarget.version().getDefinitionJson(), requestPayload);
         }
 
@@ -206,6 +792,7 @@ public class MediaTaskService {
         task.setProgress(0);
         task.setRequestPayload(requestPayload);
         task.setResultFiles(objectMapper.createArrayNode());
+        task.setTaskSource(taskSource);
         if (comfyTarget != null) {
             task.setComfyuiInstanceId(comfyTarget.instance().id());
             task.setServiceKey(comfyTarget.instance().serviceKey());
@@ -218,16 +805,144 @@ public class MediaTaskService {
         task.setUpdatedAt(now);
         try {
             taskMapper.insert(task);
-            return task;
+            return new CreatedTask(task, true);
         } catch (DuplicateKeyException ex) {
             if (idempotencyKey != null) {
                 MediaGenerationTask existing = findByIdempotencyKey(userId, idempotencyKey);
                 if (existing != null) {
-                    return existing;
+                    return new CreatedTask(existing, false);
                 }
             }
             throw new BusinessException(409, "重复提交的媒体生成任务", null);
         }
+    }
+
+    private Map<String, Object> buildDryRunResponse(MediaGenerationTask task, boolean usedDraft, boolean async) {
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("taskId", task.getId());
+        result.put("status", task.getStatus());
+        result.put("workflowId", task.getWorkflowId());
+        result.put("instanceId", task.getComfyuiInstanceId());
+        result.put("modelId", task.getModelId());
+        result.put("mediaType", task.getMediaType());
+        result.put("usedDraft", usedDraft);
+        result.put("versionNumber", task.getWorkflowVersionNumber() == null ? 0 : task.getWorkflowVersionNumber());
+        if (async) {
+            Map<String, String> names = loadWorkflowNames(List.of(task));
+            result.put("task", toTaskView(task, names.get(task.getWorkflowId())));
+            return result;
+        }
+        if (task.getWorkspaceDir() != null && !task.getWorkspaceDir().isBlank()) {
+            List<String> paths = extractResultFileList(task.getResultFiles());
+            List<Map<String, String>> files = new ArrayList<>(paths.size());
+            for (String p : paths) {
+                files.add(Map.of(
+                        "path", p,
+                        "mimeType", ComfyUiWorkflowExecutionService.inferMimeType(p, task.getMediaType()),
+                        "mediaType", task.getMediaType()));
+            }
+            result.put("files", files);
+        } else if (task.getPreviewResult() != null && task.getPreviewResult().isObject()) {
+            JsonNode preview = task.getPreviewResult();
+            result.put("promptId", preview.path("promptId").asText(task.getExternalTaskId()));
+            result.put("mimeType", preview.path("mimeType").asText(""));
+            result.put("fileName", preview.path("fileName").asText(""));
+            result.put("dataUrl", preview.path("dataUrl").asText(""));
+            result.put("byteSize", preview.path("byteSize").asInt(0));
+        }
+        return result;
+    }
+
+    private Map<String, Object> toTaskView(MediaGenerationTask task, String workflowName) {
+        Map<String, Object> view = new LinkedHashMap<>();
+        view.put("id", task.getId());
+        view.put("userId", task.getUserId());
+        view.put("projectId", task.getProjectId());
+        view.put("mediaType", task.getMediaType());
+        view.put("providerId", task.getProviderId());
+        view.put("modelId", task.getModelId());
+        view.put("comfyuiInstanceId", task.getComfyuiInstanceId());
+        view.put("serviceKey", task.getServiceKey());
+        view.put("workflowId", task.getWorkflowId());
+        view.put("workflowName", workflowName);
+        view.put("workflowVersionId", task.getWorkflowVersionId());
+        view.put("workflowVersionNumber", task.getWorkflowVersionNumber());
+        view.put("taskSource", task.getTaskSource() == null ? SOURCE_CANVAS : task.getTaskSource());
+        view.put("status", task.getStatus());
+        view.put("progress", task.getProgress() == null ? 0 : task.getProgress());
+        view.put("externalTaskId", task.getExternalTaskId());
+        view.put("errorMessage", task.getErrorMessage());
+        view.put("cancelState", task.getCancelState());
+        view.put("cancelMessage", task.getCancelMessage());
+        view.put("resultFiles", task.getResultFiles());
+        view.put("previewResult", task.getPreviewResult());
+        view.put("promptPreview", extractPromptPreview(task.getRequestPayload()));
+        view.put("canCancel", !isTerminalStatus(task.getStatus()));
+        int ahead = (queueManager != null && "pending".equals(task.getStatus()) && task.getServiceKey() != null)
+                ? queueManager.countAhead(task.getServiceKey(), task.getId())
+                : 0;
+        view.put("queueAheadCount", ahead);
+        view.put("createdAt", task.getCreatedAt() == null ? null : task.getCreatedAt().toString());
+        view.put("updatedAt", task.getUpdatedAt() == null ? null : task.getUpdatedAt().toString());
+        view.put("completedAt", task.getCompletedAt() == null ? null : task.getCompletedAt().toString());
+        return view;
+    }
+
+    private Map<String, String> loadWorkflowNames(List<MediaGenerationTask> tasks) {
+        if (comfyUiWorkflowService == null || tasks == null || tasks.isEmpty()) {
+            return Map.of();
+        }
+        Set<String> ids = new LinkedHashSet<>();
+        for (MediaGenerationTask each : tasks) {
+            if (each.getWorkflowId() != null && !each.getWorkflowId().isBlank()) {
+                ids.add(each.getWorkflowId());
+            }
+        }
+        if (ids.isEmpty()) {
+            return Map.of();
+        }
+        return comfyUiWorkflowService.findWorkflowNamesByIds(ids);
+    }
+
+    private void awaitHandleWithCancelOnInterrupt(long userId, String taskId, ExecutionHandle handle) {
+        if (handle == null) {
+            return;
+        }
+        try {
+            handle.completionFuture().get();
+        } catch (InterruptedException ex) {
+            // 同步请求断连或账号被中止时，先清除中断标志再执行安全定向取消，随后恢复中断标志
+            Thread.interrupted();
+            try {
+                cancelTask(userId, taskId);
+            } catch (RuntimeException ignored) {
+                // 取消失败不掩盖客户端中断语义
+            }
+            Thread.currentThread().interrupt();
+            throw new BusinessException(499, "媒体生成任务已取消", null);
+        } catch (ExecutionException ex) {
+            throw new BusinessException(500, "等待媒体生成任务完成时发生异常", null);
+        }
+    }
+
+    private UserStreamRegistry.Registration registerStreamAbort(long userId, String taskId) {
+        if (userStreamRegistry == null) {
+            return null;
+        }
+        return userStreamRegistry.register(userId, null, () -> {
+            try {
+                cancelTask(userId, taskId);
+            } catch (RuntimeException ignored) {
+                // 账号封禁/删除时的清理不中断其他流回收
+            }
+        });
+    }
+
+    private MediaGenerationTask getTaskOrNull(long userId, String taskId) {
+        return taskMapper.selectOne(new LambdaQueryWrapper<MediaGenerationTask>()
+                .eq(MediaGenerationTask::getId, taskId)
+                .eq(MediaGenerationTask::getUserId, userId)
+                .last("LIMIT 1"));
     }
 
     private MediaGenerationTask findByIdempotencyKey(long userId, String idempotencyKey) {
@@ -235,6 +950,99 @@ public class MediaTaskService {
                 .eq(MediaGenerationTask::getUserId, userId)
                 .eq(MediaGenerationTask::getIdempotencyKey, idempotencyKey)
                 .last("LIMIT 1"));
+    }
+
+    private boolean isQueuedComfyUiTask(MediaGenerationTask task) {
+        return queueManager != null
+                && comfyUiWorkflowService != null
+                && comfyUiExecutionService != null
+                && remoteControlService != null
+                && task != null
+                && task.getComfyuiInstanceId() != null
+                && !task.getComfyuiInstanceId().isBlank()
+                && task.getServiceKey() != null
+                && !task.getServiceKey().isBlank();
+    }
+
+    private int casTransitionPendingToSubmitting(String taskId, long userId) {
+        boolean wasInterrupted = Thread.interrupted();
+        try {
+            MediaGenerationTask patch = new MediaGenerationTask();
+            patch.setStatus("submitting");
+            patch.setProgress(5);
+            patch.setUpdatedAt(OffsetDateTime.now());
+            return taskMapper.update(patch, new LambdaQueryWrapper<MediaGenerationTask>()
+                    .eq(MediaGenerationTask::getId, taskId)
+                    .eq(MediaGenerationTask::getUserId, userId)
+                    .eq(MediaGenerationTask::getStatus, "pending"));
+        } finally {
+            if (wasInterrupted) {
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
+
+    private int casCancelPendingTask(String taskId, long userId, Integer progress, String cancelMessage) {
+        boolean wasInterrupted = Thread.interrupted();
+        try {
+            OffsetDateTime now = OffsetDateTime.now();
+            MediaGenerationTask patch = new MediaGenerationTask();
+            patch.setStatus("cancelled");
+            patch.setProgress(progress == null ? 0 : progress);
+            patch.setErrorMessage("用户已取消任务");
+            patch.setCancelState("confirmed");
+            patch.setCancelMessage(cancelMessage);
+            patch.setUpdatedAt(now);
+            patch.setCompletedAt(now);
+            return taskMapper.update(patch, new LambdaQueryWrapper<MediaGenerationTask>()
+                    .eq(MediaGenerationTask::getId, taskId)
+                    .eq(MediaGenerationTask::getUserId, userId)
+                    .eq(MediaGenerationTask::getStatus, "pending"));
+        } finally {
+            if (wasInterrupted) {
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
+
+    private void markSubmittedRunning(String taskId, long userId, String promptId) {
+        boolean wasInterrupted = Thread.interrupted();
+        try {
+            MediaGenerationTask patch = new MediaGenerationTask();
+            patch.setStatus("running");
+            patch.setProgress(15);
+            patch.setExternalTaskId(promptId);
+            patch.setUpdatedAt(OffsetDateTime.now());
+            taskMapper.update(patch, new LambdaQueryWrapper<MediaGenerationTask>()
+                    .eq(MediaGenerationTask::getId, taskId)
+                    .eq(MediaGenerationTask::getUserId, userId)
+                    .in(MediaGenerationTask::getStatus, ACTIVE_STATUSES));
+        } finally {
+            if (wasInterrupted) {
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
+
+    private void updateCancelMetadata(String taskId, long userId, String cancelState, String cancelMessage) {
+        boolean wasInterrupted = Thread.interrupted();
+        try {
+            MediaGenerationTask patch = new MediaGenerationTask();
+            patch.setCancelState(cancelState);
+            patch.setCancelMessage(cancelMessage);
+            patch.setUpdatedAt(OffsetDateTime.now());
+            taskMapper.update(patch, new LambdaQueryWrapper<MediaGenerationTask>()
+                    .eq(MediaGenerationTask::getId, taskId)
+                    .eq(MediaGenerationTask::getUserId, userId)
+                    .in(MediaGenerationTask::getStatus, ACTIVE_STATUSES));
+        } catch (RuntimeException ex) {
+            LOG.debug("event=media_task_cancel_meta_update_failed taskId={} errorType={}",
+                    taskId, ex.getClass().getSimpleName());
+        } finally {
+            if (wasInterrupted) {
+                Thread.currentThread().interrupt();
+            }
+        }
     }
 
     private void updateRunningProgress(String taskId, long userId, int progress, String externalTaskId) {
@@ -250,10 +1058,39 @@ public class MediaTaskService {
             taskMapper.update(patch, new LambdaQueryWrapper<MediaGenerationTask>()
                     .eq(MediaGenerationTask::getId, taskId)
                     .eq(MediaGenerationTask::getUserId, userId)
-                    .in(MediaGenerationTask::getStatus, List.of("pending", "running")));
+                    .in(MediaGenerationTask::getStatus, ACTIVE_STATUSES));
         } catch (RuntimeException ex) {
             LOG.debug("event=media_task_progress_update_failed taskId={} errorType={}",
                     taskId, ex.getClass().getSimpleName());
+        } finally {
+            if (wasInterrupted) {
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
+
+    private void updateTerminalIfActive(
+            String taskId,
+            long userId,
+            String status,
+            Integer progress,
+            JsonNode resultFiles,
+            JsonNode previewResult,
+            String errorMessage,
+            String cancelState,
+            String cancelMessage) {
+        boolean wasInterrupted = Thread.interrupted();
+        try {
+            OffsetDateTime now = OffsetDateTime.now();
+            MediaGenerationTask patch = buildTerminalPatch(
+                    status, progress, resultFiles, previewResult, errorMessage, cancelState, cancelMessage, now);
+            taskMapper.update(patch, new LambdaQueryWrapper<MediaGenerationTask>()
+                    .eq(MediaGenerationTask::getId, taskId)
+                    .eq(MediaGenerationTask::getUserId, userId)
+                    .in(MediaGenerationTask::getStatus, ACTIVE_STATUSES));
+        } catch (RuntimeException ex) {
+            LOG.warn("event=media_task_terminal_update_failed taskId={} status={} errorType={}",
+                    taskId, status, ex.getClass().getSimpleName());
         } finally {
             if (wasInterrupted) {
                 Thread.currentThread().interrupt();
@@ -267,23 +1104,15 @@ public class MediaTaskService {
             String status,
             Integer progress,
             JsonNode resultFiles,
-            String errorMessage) {
+            JsonNode previewResult,
+            String errorMessage,
+            String cancelState,
+            String cancelMessage) {
         boolean wasInterrupted = Thread.interrupted();
         try {
             OffsetDateTime now = OffsetDateTime.now();
-            MediaGenerationTask patch = new MediaGenerationTask();
-            patch.setStatus(status);
-            if (progress != null) {
-                patch.setProgress(Math.max(0, Math.min(100, progress)));
-            }
-            if (resultFiles != null) {
-                patch.setResultFiles(resultFiles);
-            }
-            if (errorMessage != null) {
-                patch.setErrorMessage(errorMessage);
-            }
-            patch.setUpdatedAt(now);
-            patch.setCompletedAt(now);
+            MediaGenerationTask patch = buildTerminalPatch(
+                    status, progress, resultFiles, previewResult, errorMessage, cancelState, cancelMessage, now);
             taskMapper.update(patch, new LambdaQueryWrapper<MediaGenerationTask>()
                     .eq(MediaGenerationTask::getId, taskId)
                     .eq(MediaGenerationTask::getUserId, userId));
@@ -295,6 +1124,88 @@ public class MediaTaskService {
                 Thread.currentThread().interrupt();
             }
         }
+    }
+
+    private static MediaGenerationTask buildTerminalPatch(
+            String status,
+            Integer progress,
+            JsonNode resultFiles,
+            JsonNode previewResult,
+            String errorMessage,
+            String cancelState,
+            String cancelMessage,
+            OffsetDateTime now) {
+        MediaGenerationTask patch = new MediaGenerationTask();
+        patch.setStatus(status);
+        if (progress != null) {
+            patch.setProgress(Math.max(0, Math.min(100, progress)));
+        }
+        if (resultFiles != null) {
+            patch.setResultFiles(resultFiles);
+        }
+        if (previewResult != null) {
+            patch.setPreviewResult(previewResult);
+        }
+        if (errorMessage != null) {
+            patch.setErrorMessage(errorMessage);
+        }
+        if (cancelState != null) {
+            patch.setCancelState(cancelState);
+        }
+        if (cancelMessage != null) {
+            patch.setCancelMessage(cancelMessage);
+        }
+        patch.setUpdatedAt(now);
+        patch.setCompletedAt(now);
+        return patch;
+    }
+
+    private static List<String> extractResultFileList(JsonNode resultFiles) {
+        if (resultFiles == null || !resultFiles.isArray()) {
+            return List.of();
+        }
+        List<String> files = new ArrayList<>(resultFiles.size());
+        for (JsonNode each : resultFiles) {
+            String text = each.asText("").trim();
+            if (!text.isEmpty()) {
+                files.add(text);
+            }
+        }
+        return files;
+    }
+
+    private static String extractPromptPreview(JsonNode requestPayload) {
+        if (requestPayload == null || !requestPayload.isObject()) {
+            return "";
+        }
+        String raw = requestPayload.path("prompt").asText("").trim();
+        return raw.length() <= 120 ? raw : raw.substring(0, 120) + "...";
+    }
+
+    private static boolean isTerminalStatus(String status) {
+        return status != null && TERMINAL_STATUSES.contains(status);
+    }
+
+    private static String normalizeIdempotencyKey(String idempotencyKey) {
+        if (idempotencyKey == null || idempotencyKey.isBlank()) {
+            return null;
+        }
+        String clean = idempotencyKey.trim();
+        if (clean.length() > 128) {
+            throw new BusinessException(400, "idempotencyKey 长度不能超过 128 字符", null);
+        }
+        return clean;
+    }
+
+    private static String normalizeTaskSource(String taskSource) {
+        if (taskSource == null || taskSource.isBlank()) {
+            return SOURCE_CANVAS;
+        }
+        String clean = taskSource.trim().toLowerCase();
+        if (!VALID_SOURCES.contains(clean)) {
+            return SOURCE_CANVAS;
+        }
+        return clean;
     }
 
     private static void validateTypeAndModel(String mediaType, JsonNode requestPayload) {

@@ -217,13 +217,21 @@ public class MediaGenerationController {
         return ApiResponse.success(taskService.getTask(userId, id));
     }
 
-    /** 新增：GET /api/ai/media/tasks — 列出项目近期媒体任务。 */
+    /** 新增：GET /api/ai/media/tasks — 列出当前用户在项目或实例下的近期媒体任务。 */
     @GetMapping("/api/ai/media/tasks")
     public ApiResponse<List<MediaGenerationTask>> listTasks(
+            @RequestParam(value = "directory", required = false) String directory,
+            @RequestParam(value = "instanceId", required = false) String instanceId,
+            @RequestParam(value = "status", required = false) String status,
             @RequestParam(value = "limit", defaultValue = "20") int limit,
             HttpServletRequest request) {
-        ProjectAccess access = workspaceGuard.requireDirectory(requests.directoryParameter(request), request);
-        return ApiResponse.success(taskService.listTasks(access.userId(), access.projectId(), limit));
+        if (directory != null && !directory.isBlank()) {
+            ProjectAccess access = workspaceGuard.requireDirectory(directory, request);
+            return ApiResponse.success(taskService.listTasks(
+                    access.userId(), access.projectId(), instanceId, status, limit));
+        }
+        long userId = workspaceGuard.requireUser(request);
+        return ApiResponse.success(taskService.listTasks(userId, null, instanceId, status, limit));
     }
 
     /** 新增：POST /api/ai/media/tasks/{id}/cancel — 取消异步媒体任务。 */

@@ -26,7 +26,11 @@
         </template>
       </el-dropdown>
     </template>
-    <div v-loading="generating || uploading" class="videoContent nopan" :aria-busy="generating || uploading">
+    <div
+      v-loading="generating || uploading"
+      :element-loading-text="taskStatusText || undefined"
+      class="videoContent nopan"
+      :aria-busy="generating || uploading">
       <videoPlayer
         v-if="previewUrl"
         ref="player"
@@ -84,7 +88,7 @@
               :disabled="deleting || uploading || (!generating && (!generationPrompt || !selectedModel))"
               :title="generating ? '停止生成' : '生成视频'"
               :aria-label="generating ? '停止生成' : '生成视频'"
-              @click="generating ? generationController?.abort() : startGeneration().catch((error) => showNodeError(error, '视频生成失败'))" />
+              @click="generating ? void mediaTask.cancel() : startGeneration().catch((error) => showNodeError(error, '视频生成失败'))" />
           </div>
         </div>
       </el-card>
@@ -95,12 +99,13 @@
 <script setup lang="ts">
 import { toolDefinitions, ratioOptions } from "./toolDefinitions";
 import { computed, nextTick, onMounted, onScopeDispose, ref, watch } from "vue";
-import { ElButton, ElCard, ElSelect, ElOption, ElOptionGroup, ElLoading, ElDropdown, ElDropdownMenu, ElDropdownItem } from "element-plus";
+import { ElButton, ElCard, ElSelect, ElOption, ElOptionGroup, ElLoading, ElDropdown, ElDropdownMenu, ElDropdownItem, ElMessage } from "element-plus";
 import { IconCameraAi, IconSparkles, IconArrowUp, IconPlayerStop, IconTransfer, IconPhotoScan, IconPlayerSkipBack, IconPlayerSkipForward } from "@tabler/icons-vue";
 import { nodeSkeleton, nodeTools, useNode, type NodeMediaModel, type NodeVideoRequest, type NodeHandle } from "@/nodes/nodeCore/runtime";
 import { groupNodeModels } from "@/nodes/nodeCore/groupNodeModels";
 import { showNodeError } from "@/nodes/nodeCore/showNodeError";
 import { useNodeGeneration } from "@/nodes/nodeCore/useNodeGeneration";
+import { useMediaNodeTask } from "@/nodes/nodeCore/useMediaNodeTask";
 import { useNodeReferences } from "@/nodes/nodeCore/useNodeReferences";
 import promptInput from "@/nodes/nodeCore/components/promptInput.vue";
 import videoPlayer from "@/nodes/videoNode/components/videoPlayer.vue";
@@ -139,8 +144,20 @@ let disposed = false;
 const deleting = ref(false);
 const player = ref<InstanceType<typeof videoPlayer>>();
 const videoWidth = ref(0);
-let generationController: AbortController | undefined;
-const generationState = useNodeGeneration(outputs, () => generationController?.abort());
+const mediaTask = useMediaNodeTask({
+  mediaType: "video",
+  nodeId: id,
+  getWorkspaceDirectory: async () => (await files.getWorkspaceFiles().list()).directory,
+  onResult: ([result]) => {
+    if (!result) return;
+    outputs.value.video = { dataType: "VIDEO", value: { url: result.path, mimeType: result.mimeType } };
+  },
+  onNotice: (message) => ElMessage.warning(message),
+});
+const { taskStatusText } = mediaTask;
+const generationState = useNodeGeneration(outputs, () => {
+  void mediaTask.cancel();
+});
 const { generating } = generationState;
 let generation: Promise<void> | undefined;
 let modelsRequest: Promise<void> | undefined;
@@ -251,12 +268,16 @@ onMounted(() => {
   window.addEventListener("toonflow:plugin-installed", refreshProviderModels);
   window.addEventListener("toonflow:provider-config-changed", refreshProviderModels);
   void loadModels().catch(error => { if (!disposed) showNodeError(error, "模型读取失败"); });
+  void mediaTask.reconnect((fn) => {
+    generation = generationState.run(fn).catch((error) => showNodeError(error, "视频生成失败"));
+    return generation;
+  });
 });
 onScopeDispose(() => {
   disposed = true;
   window.removeEventListener("toonflow:plugin-installed", refreshProviderModels);
   window.removeEventListener("toonflow:provider-config-changed", refreshProviderModels);
-  generationController?.abort();
+  mediaTask.detach();
 });
 
 async function refreshProviderModels(event: Event) {
@@ -322,24 +343,10 @@ async function startGeneration() {
   if (refList.value.some(item => item.value === undefined)) throw new Error("引用节点暂无内容，请先补充引用内容");
   if (choice.mode?.length && !matchingModes.value.length) throw new Error("当前模型没有适合这些参考素材的生成模式，请更换模型或调整引用");
   const workspace = files.getWorkspaceFiles();
-  const controller = new AbortController();
-  generationController = controller;
-  // ACT: 工具立即返回，任务由节点持有，停止或卸载时取消。
-  generation = generationState.run(() => workspace
-    .list()
-    .then(({ directory }) => {
-      controller.signal.throwIfAborted();
-      return ai.generateVideo({ ...input, directory }, controller.signal);
-    })
-    .then(([result]) => {
-      controller.signal.throwIfAborted();
-      if (!result) throw new Error("供应商未返回视频");
-      outputs.value.video = { dataType: "VIDEO", value: { url: result.path, mimeType: result.mimeType } };
-    }))
-    .catch((error) => showNodeError(error, "视频生成失败"))
-    .finally(() => {
-      generationController = undefined;
-    });
+  generation = generationState.run(async () => {
+    const { directory } = await workspace.list();
+    await mediaTask.execute(input, directory);
+  }).catch((error) => showNodeError(error, "视频生成失败"));
   return { status: "generating" };
 }
 
@@ -349,7 +356,7 @@ nodeEvent.on("save", (reason) => {
 nodeEvent.on("delete", async () => {
   if (uploading.value) throw new Error("视频正在替换，请稍后删除节点");
   deleting.value = true;
-  generationController?.abort();
+  await mediaTask.cancel();
   try {
     await generation;
     await files.removeNodeFiles();
