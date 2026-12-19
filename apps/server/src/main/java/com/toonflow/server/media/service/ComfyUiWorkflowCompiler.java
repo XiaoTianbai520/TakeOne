@@ -390,11 +390,14 @@ public class ComfyUiWorkflowCompiler {
         List<String> allowedOutputMimeTypes = extractAllowedOutputMimeTypes(primaryOutput);
         Long executionTimeoutMs = extractExecutionTimeoutMs(definition);
         List<ModelPreference> modelPreferences = extractModelPreferences(definition);
-        Integer timeoutSeconds = definition.has("timeoutSeconds")
+        Integer timeoutSeconds = null;
+        if (definition.has("timeoutSeconds")
                 && definition.get("timeoutSeconds").isIntegralNumber()
-                && definition.get("timeoutSeconds").asInt() > 0
-                ? definition.get("timeoutSeconds").asInt()
-                : (executionTimeoutMs != null ? (int) (executionTimeoutMs / 1000L) : null);
+                && definition.get("timeoutSeconds").asInt() > 0) {
+            timeoutSeconds = definition.get("timeoutSeconds").asInt();
+        } else if (executionTimeoutMs != null) {
+            timeoutSeconds = (int) (executionTimeoutMs / 1000L);
+        }
         if (executionTimeoutMs == null && timeoutSeconds != null) {
             executionTimeoutMs = timeoutSeconds * 1000L;
         }
