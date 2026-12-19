@@ -67,6 +67,7 @@ export function inferMediaMimeType(pathOrName: string, mediaType: "image" | "vid
   if (lower.endsWith(".mp3")) return "audio/mpeg";
   if (lower.endsWith(".flac")) return "audio/flac";
   if (lower.endsWith(".ogg") || lower.endsWith(".opus")) return "audio/ogg";
+  if (lower.endsWith(".m4a")) return "audio/mp4";
   if (mediaType === "video") return "video/mp4";
   if (mediaType === "audio") return "audio/wav";
   return "image/png";

@@ -42,14 +42,36 @@
             <el-option-group v-for="provider in modelGroups" :key="provider.id" :label="provider.label">
               <el-option v-for="item in provider.models" :key="item.modelId" :label="item.label" :value="JSON.stringify([item.providerId, item.modelId])" />
             </el-option-group>
+            <el-option
+              v-if="unavailableSavedModel"
+              :label="`暂不可用：${unavailableSavedModel.modelId}`"
+              :value="data.model"
+              disabled />
           </el-select>
-          <generationSettings v-model:voice="data.voice" v-model:language="data.language" v-model:sampleRate="data.sampleRate" v-model:format="data.format" :voices="selectedModel?.voices ?? []" :disabled="busy || !selectedModel" />
+          <el-tooltip v-if="modelStatusNotice" :content="modelStatusNotice" placement="top">
+            <el-tag size="small" type="warning" effect="light">状态异常</el-tag>
+          </el-tooltip>
+          <generationSettings
+            v-model:voice="data.voice"
+            v-model:language="data.language"
+            v-model:sampleRate="data.sampleRate"
+            v-model:format="data.format"
+            v-model:referenceAudioTranscript="data.referenceAudioTranscript"
+            v-model:other="data.other"
+            :voices="selectedModel?.voices ?? []"
+            :allowCustomVoice="selectedModel?.allowCustomVoice === true"
+            :acceptsAudioTranscript="selectedModel?.acceptsAudioTranscript === true"
+            :supportedFormats="selectedModel?.supportedFormats"
+            :supportedSampleRates="selectedModel?.supportedSampleRates"
+            :supportedLanguages="selectedModel?.supportedLanguages"
+            :customParameters="selectedModel?.customParameters"
+            :disabled="busy || !selectedModel" />
           <div class="generationActions">
             <mediaPrice v-if="generationInput" :input="{ ...generationInput, mediaType: 'audio' }" :supported="selectedModel?.supportsPrice === true" />
             <el-button
               class="sendButton"
               :icon="generating ? IconPlayerStop : IconArrowUp"
-              :disabled="deleting || uploading || (!generating && (!generationPrompt || !selectedModel))"
+              :disabled="deleting || uploading || (!generating && ((!generationPrompt && selectedModel?.promptRequired !== false) || !selectedModel))"
               :title="generating ? '停止生成' : '生成音频'"
               :aria-label="generating ? '停止生成' : '生成音频'"
               @click="generating ? void mediaTask.cancel() : startGeneration().catch(error => showNodeError(error, '音频生成失败'))" />
@@ -63,7 +85,7 @@
 <script setup lang="ts">
 import { toolDefinitions } from "./toolDefinitions";
 import { computed, onMounted, onScopeDispose, ref, watch } from "vue";
-import { ElButton, ElCard, ElLoading, ElMessage, ElOption, ElOptionGroup, ElSelect } from "element-plus";
+import { ElButton, ElCard, ElLoading, ElMessage, ElOption, ElOptionGroup, ElSelect, ElTag, ElTooltip } from "element-plus";
 import { IconArrowUp, IconMusicBolt, IconPlayerStop, IconTransfer } from "@tabler/icons-vue";
 import { getTargetValues, isTypeCompatible, nodeSkeleton, nodeTools, useNode, type NodeAudioRequest, type NodeHandle, type NodeInputValue, type NodeMediaModel } from "@/nodes/nodeCore/runtime";
 import { groupNodeModels } from "@/nodes/nodeCore/groupNodeModels";
@@ -71,6 +93,11 @@ import { showNodeError } from "@/nodes/nodeCore/showNodeError";
 import { useNodeGeneration } from "@/nodes/nodeCore/useNodeGeneration";
 import { useMediaNodeTask } from "@/nodes/nodeCore/useMediaNodeTask";
 import { useNodeReferences } from "@/nodes/nodeCore/useNodeReferences";
+import {
+  parseCanvasModelSelection,
+  resolveCanvasCustomParamValues,
+  validateModelReferencesForCanvas,
+} from "@/components/settings/panels/mediaModel/comfyUiWorkflowApi";
 import audioPlayer from "@/nodes/audioNode/components/audioPlayer.vue";
 import promptInput from "@/nodes/nodeCore/components/promptInput.vue";
 import referenceItem from "@/nodes/nodeCore/components/referenceItem.vue";
@@ -90,7 +117,17 @@ defineOptions({
 const vLoading = ElLoading.directive;
 const { id, node, nodeProps, nodeEvent, outputs, files, ai, updateNodeInternals } = useNode({ label: "音频生成" });
 type PromptModel = NonNullable<InstanceType<typeof promptInput>["$props"]["modelValue"]>;
-const data = computed(() => node.data as { prompt: string; promptModel: PromptModel; model: string; voice: string; language: string; sampleRate: number; format: string });
+const data = computed(() => node.data as {
+  prompt: string;
+  promptModel: PromptModel;
+  model: string;
+  voice: string;
+  language: string;
+  sampleRate: number;
+  format: string;
+  referenceAudioTranscript: string;
+  other: Record<string, unknown>;
+});
 data.value.prompt ??= "";
 data.value.promptModel ??= [];
 data.value.model ??= "";
@@ -98,6 +135,8 @@ data.value.voice ??= "";
 data.value.language ??= "zh-CN";
 data.value.sampleRate ??= 24000;
 data.value.format ??= "wav";
+data.value.referenceAudioTranscript ??= "";
+data.value.other ??= {};
 const { refList, referenceMentions, setReferencePreview, removeReference } = useNodeReferences();
 const models = ref<NodeMediaModel[]>([]);
 const modelsLoading = ref(false);
@@ -127,13 +166,55 @@ const { generating } = generationState;
 const busy = computed(() => generating.value || uploading.value || deleting.value);
 watch(busy, value => { if (!value && modelsRefreshPending) void refreshProviderModels(); });
 const selectedModel = computed(() => models.value.find(item => JSON.stringify([item.providerId, item.modelId]) === data.value.model));
+const unavailableSavedModel = computed(() => {
+  if (selectedModel.value || !data.value.model) return null;
+  return parseCanvasModelSelection(data.value.model);
+});
+const modelStatusNotice = computed(() => {
+  if (unavailableSavedModel.value) {
+    return `模型「${unavailableSavedModel.value.modelId}」当前不可用（实例离线、已停用或工作流未启用），已保留原画布选择`;
+  }
+  const status = selectedModel.value?.instanceStatus;
+  if (status && status !== "reachable") {
+    return selectedModel.value?.instanceStatusMessage || `ComfyUI 实例当前状态异常（${status}），已保留所选模型`;
+  }
+  return "";
+});
+watch(
+  selectedModel,
+  (choice) => {
+    if (!choice) return;
+    if (choice.supportedFormats?.length && !choice.supportedFormats.includes(data.value.format)) {
+      data.value.format = choice.supportedFormats[0]!;
+    }
+    if (choice.supportedSampleRates?.length && !choice.supportedSampleRates.includes(data.value.sampleRate)) {
+      data.value.sampleRate = choice.supportedSampleRates[0]!;
+    }
+    if (choice.supportedLanguages?.length && !choice.supportedLanguages.includes(data.value.language)) {
+      data.value.language = choice.supportedLanguages[0]!;
+    }
+    if (choice.customParameters?.length) {
+      data.value.other = resolveCanvasCustomParamValues(choice.customParameters, data.value.other);
+    }
+  },
+  { flush: "sync" },
+);
 const modelGroups = computed(() => groupNodeModels(models.value));
 const generationPrompt = computed(() => [data.value.prompt.trim(), ...refList.value.flatMap((item, index) =>
   item.dataType === "STRING" && item.value?.trim() ? [`参考 ${index + 1}：\n${item.value.trim()}`] : [])].filter(Boolean).join("\n\n"));
 const generationInput = computed<Omit<NodeAudioRequest, "directory"> | undefined>(() => {
   const choice = selectedModel.value;
   if (!choice) return;
-  return {
+  const transcript = data.value.referenceAudioTranscript?.trim();
+  const audios = refList.value.flatMap((item, idx) =>
+    item.dataType === "AUDIO" && item.value
+      ? [{
+          path: item.value.url,
+          mimeType: item.value.mimeType,
+          ...(idx === 0 && transcript && choice.acceptsAudioTranscript ? { text: transcript } : {}),
+        }]
+      : []);
+  const input: Omit<NodeAudioRequest, "directory"> = {
     providerId: choice.providerId,
     modelId: choice.modelId,
     voice: data.value.voice || undefined,
@@ -143,13 +224,26 @@ const generationInput = computed<Omit<NodeAudioRequest, "directory"> | undefined
     format: data.value.format,
     outputDirectory: `assets/${id}`,
     images: refList.value.flatMap(item => item.dataType === "IMAGE" && item.value ? [{ path: item.value.url, mimeType: item.value.mimeType }] : []),
-    audios: refList.value.flatMap(item => item.dataType === "AUDIO" && item.value ? [{ path: item.value.url, mimeType: item.value.mimeType }] : []),
+    audios,
   };
+  if (choice.customParameters?.length && data.value.other && Object.keys(data.value.other).length > 0) {
+    input.other = { ...data.value.other };
+  }
+  return input;
 });
 const outputFile = computed(() => outputs.value.audio?.dataType === "AUDIO" ? outputs.value.audio.value : undefined);
 const previewUrl = files.useFileUrl(outputFile, error => showNodeError(error, "音频读取失败"));
 
 function referencesAllowed(values: NodeInputValue[]) {
+  const refSpec = selectedModel.value?.referenceInputs;
+  if (refSpec) {
+    const imgCount = values.filter(item => isTypeCompatible(item.dataType, ["IMAGE"])).length;
+    const audCount = values.filter(item => isTypeCompatible(item.dataType, ["AUDIO"])).length;
+    const maxImg = refSpec.images?.enabled ? (refSpec.images.maxCount ?? 16) : 0;
+    const maxAud = refSpec.audios?.enabled ? (refSpec.audios.maxCount ?? 16) : 0;
+    const maxTotal = refSpec.maxTotalCount ?? (maxImg + maxAud);
+    return imgCount <= maxImg && audCount <= maxAud && (imgCount + audCount) <= maxTotal;
+  }
   return values.filter(item => isTypeCompatible(item.dataType, ["IMAGE", "AUDIO"])).length <= 1;
 }
 
@@ -216,10 +310,26 @@ async function startGeneration() {
   if (busy.value || disposed) throw new Error("音频正在处理或节点已关闭，请稍后重试");
   const input = generationInput.value;
   if (!input) throw new Error("请先选择音频模型");
-  if (!generationPrompt.value) throw new Error("请输入生成提示词或待朗读文本");
-  if (!referencesAllowed(refList.value)) throw new Error("图片和音频不能同时引用，且合计最多引用一个；文本数量不限");
+  if (!generationPrompt.value && selectedModel.value?.promptRequired !== false) throw new Error("请输入生成提示词或待朗读文本");
+  const refError = validateModelReferencesForCanvas(selectedModel.value?.referenceInputs, {
+    images: input.images?.length ?? 0,
+    audios: input.audios?.length ?? 0,
+  });
+  if (refError) throw new Error(refError);
+  if (!selectedModel.value?.referenceInputs && !referencesAllowed(refList.value)) throw new Error("图片和音频不能同时引用，且合计最多引用一个；文本数量不限");
   if (refList.value.some(item => item.value === undefined)) throw new Error("引用节点暂无内容，请先补充引用内容");
-  if (!languageOptions.some(item => item.value === data.value.language) || !sampleRateOptions.includes(data.value.sampleRate) || !formatOptions.includes(data.value.format)) throw new Error("请重新选择有效的语种、采样率和输出格式");
+  const allowedLangs = selectedModel.value?.supportedLanguages?.length
+    ? selectedModel.value.supportedLanguages
+    : languageOptions.map(item => item.value);
+  const allowedRates = selectedModel.value?.supportedSampleRates?.length
+    ? selectedModel.value.supportedSampleRates
+    : sampleRateOptions;
+  const allowedFormats = selectedModel.value?.supportedFormats?.length
+    ? selectedModel.value.supportedFormats
+    : formatOptions;
+  if (!allowedLangs.includes(data.value.language) || !allowedRates.includes(data.value.sampleRate) || !allowedFormats.includes(data.value.format)) {
+    throw new Error("请重新选择有效的语种、采样率和输出格式");
+  }
   const workspace = files.getWorkspaceFiles();
   generation = generationState.run(async () => {
     const { directory } = await workspace.list();
@@ -269,7 +379,16 @@ nodeEvent.on("delete", async () => {
 
 function getConfig() {
   return {
-    config: { providerId: selectedModel.value?.providerId ?? "", modelId: selectedModel.value?.modelId ?? "", voice: data.value.voice, language: data.value.language, sampleRate: data.value.sampleRate, format: data.value.format },
+    config: {
+      providerId: selectedModel.value?.providerId ?? "",
+      modelId: selectedModel.value?.modelId ?? "",
+      voice: data.value.voice,
+      language: data.value.language,
+      sampleRate: data.value.sampleRate,
+      format: data.value.format,
+      referenceAudioTranscript: data.value.referenceAudioTranscript,
+      other: data.value.other,
+    },
     models: models.value,
     languages: languageOptions,
     sampleRates: sampleRateOptions,
@@ -297,7 +416,7 @@ nodeTools.register({
     if (busy.value || disposed) throw new Error("音频正在处理或节点已关闭，请稍后修改配置");
     const choice = args.modelId === undefined ? selectedModel.value : models.value.find(item => item.providerId === args.providerId && item.modelId === args.modelId);
     if (!choice) throw new Error("请选择 getConfig 返回的有效音频模型");
-    if (args.voice && choice.voices?.length && !choice.voices.some(item => item.voice === args.voice)) throw new Error("请选择当前模型的有效音色");
+    if (args.voice && !choice.allowCustomVoice && choice.voices?.length && !choice.voices.some(item => item.voice === args.voice)) throw new Error("请选择当前模型的有效音色");
     if (args.language !== undefined && !languageOptions.some(item => item.value === args.language)) throw new Error("请选择 getConfig 返回的有效语种");
     if (args.sampleRate !== undefined && !sampleRateOptions.includes(args.sampleRate)) throw new Error("请选择 getConfig 返回的有效采样率");
     if (args.format !== undefined && !formatOptions.includes(args.format)) throw new Error("请选择 getConfig 返回的有效输出格式");
@@ -306,6 +425,8 @@ nodeTools.register({
     if (args.language !== undefined) data.value.language = args.language;
     if (args.sampleRate !== undefined) data.value.sampleRate = args.sampleRate;
     if (args.format !== undefined) data.value.format = args.format;
+    if (args.referenceAudioTranscript !== undefined) data.value.referenceAudioTranscript = args.referenceAudioTranscript;
+    if (args.other !== undefined) data.value.other = { ...data.value.other, ...args.other };
     return getConfig();
   },
 });

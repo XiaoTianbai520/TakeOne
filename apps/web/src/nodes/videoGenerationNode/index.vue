@@ -70,14 +70,24 @@
                 :label="item.label"
                 :value="JSON.stringify([item.providerId, item.modelId])" />
             </el-option-group>
+            <el-option
+              v-if="unavailableSavedModel"
+              :label="`暂不可用：${unavailableSavedModel.modelId}`"
+              :value="data.model"
+              disabled />
           </el-select>
+          <el-tooltip v-if="modelStatusNotice" :content="modelStatusNotice" placement="top">
+            <el-tag size="small" type="warning" effect="light">状态异常</el-tag>
+          </el-tooltip>
           <generationSettings
             v-model:duration="data.duration"
             v-model:resolution="data.resolution"
             v-model:ratio="data.ratio"
             v-model:mode="data.mode"
             v-model:generateAudio="data.generateAudio"
-            :ratios="ratioOptions"
+            v-model:negativePrompt="data.negativePrompt"
+            v-model:other="data.other"
+            :ratios="activeRatios"
             :model="selectedModel"
             :disabled="generating || deleting || !selectedModel" />
           <div class="generationActions">
@@ -85,7 +95,7 @@
             <el-button
               class="sendButton"
               :icon="generating ? IconPlayerStop : IconArrowUp"
-              :disabled="deleting || uploading || (!generating && (!generationPrompt || !selectedModel))"
+              :disabled="deleting || uploading || (!generating && ((!generationPrompt && selectedModel?.promptRequired !== false) || !selectedModel))"
               :title="generating ? '停止生成' : '生成视频'"
               :aria-label="generating ? '停止生成' : '生成视频'"
               @click="generating ? void mediaTask.cancel() : startGeneration().catch((error) => showNodeError(error, '视频生成失败'))" />
@@ -99,7 +109,7 @@
 <script setup lang="ts">
 import { toolDefinitions, ratioOptions } from "./toolDefinitions";
 import { computed, nextTick, onMounted, onScopeDispose, ref, watch } from "vue";
-import { ElButton, ElCard, ElSelect, ElOption, ElOptionGroup, ElLoading, ElDropdown, ElDropdownMenu, ElDropdownItem, ElMessage } from "element-plus";
+import { ElButton, ElCard, ElSelect, ElOption, ElOptionGroup, ElLoading, ElDropdown, ElDropdownMenu, ElDropdownItem, ElMessage, ElTag, ElTooltip } from "element-plus";
 import { IconCameraAi, IconSparkles, IconArrowUp, IconPlayerStop, IconTransfer, IconPhotoScan, IconPlayerSkipBack, IconPlayerSkipForward } from "@tabler/icons-vue";
 import { nodeSkeleton, nodeTools, useNode, type NodeMediaModel, type NodeVideoRequest, type NodeHandle } from "@/nodes/nodeCore/runtime";
 import { groupNodeModels } from "@/nodes/nodeCore/groupNodeModels";
@@ -107,6 +117,11 @@ import { showNodeError } from "@/nodes/nodeCore/showNodeError";
 import { useNodeGeneration } from "@/nodes/nodeCore/useNodeGeneration";
 import { useMediaNodeTask } from "@/nodes/nodeCore/useMediaNodeTask";
 import { useNodeReferences } from "@/nodes/nodeCore/useNodeReferences";
+import {
+  parseCanvasModelSelection,
+  resolveCanvasCustomParamValues,
+  validateModelReferencesForCanvas,
+} from "@/components/settings/panels/mediaModel/comfyUiWorkflowApi";
 import promptInput from "@/nodes/nodeCore/components/promptInput.vue";
 import videoPlayer from "@/nodes/videoNode/components/videoPlayer.vue";
 import referenceItem from "@/nodes/nodeCore/components/referenceItem.vue";
@@ -127,7 +142,18 @@ const { id, node, nodeProps, nodeEvent, outputs, files, ai, updateNodeInternals 
   label: "视频生成",
 });
 type PromptModel = NonNullable<InstanceType<typeof promptInput>["$props"]["modelValue"]>;
-const data = computed(() => node.data as { prompt: string; promptModel: PromptModel; model: string; duration?: number; resolution: string; ratio: string; mode: string; generateAudio: boolean });
+const data = computed(() => node.data as {
+  prompt: string;
+  promptModel: PromptModel;
+  model: string;
+  duration?: number;
+  resolution: string;
+  ratio: string;
+  mode: string;
+  generateAudio: boolean;
+  negativePrompt: string;
+  other: Record<string, unknown>;
+});
 data.value.prompt ??= "";
 data.value.promptModel ??= [];
 data.value.model ??= "";
@@ -135,6 +161,8 @@ data.value.resolution ??= "";
 data.value.mode ??= "";
 data.value.generateAudio ??= true;
 data.value.ratio ??= "9:16";
+data.value.negativePrompt ??= "";
+data.value.other ??= {};
 const { refList, referenceMentions, setReferencePreview, removeReference } = useNodeReferences();
 const models = ref<NodeMediaModel[]>([]);
 const modelsLoading = ref(false);
@@ -172,6 +200,21 @@ const modeSemantics = {
   referenceArray: "数组模式（如 [\"imageReference:9\", ...]）为主体/场景/音视频参考生视频，可安全接入多视角角色设定图、场景设定图与参考素材",
 };
 const selectedModel = computed(() => models.value.find((item) => JSON.stringify([item.providerId, item.modelId]) === data.value.model));
+const unavailableSavedModel = computed(() => {
+  if (selectedModel.value || !data.value.model) return null;
+  return parseCanvasModelSelection(data.value.model);
+});
+const modelStatusNotice = computed(() => {
+  if (unavailableSavedModel.value) {
+    return `模型「${unavailableSavedModel.value.modelId}」当前不可用（实例离线、已停用或工作流未启用），已保留原画布选择`;
+  }
+  const status = selectedModel.value?.instanceStatus;
+  if (status && status !== "reachable") {
+    return selectedModel.value?.instanceStatusMessage || `ComfyUI 实例当前状态异常（${status}），已保留所选模型`;
+  }
+  return "";
+});
+const activeRatios = computed(() => selectedModel.value?.supportedRatios?.length ? selectedModel.value.supportedRatios : ratioOptions);
 const selectedMode = computed(() => selectedModel.value?.mode?.find((item) => JSON.stringify(item) === data.value.mode) as NodeVideoRequest["mode"]);
 const frameMode = computed(() => frameModes.includes(String(selectedMode.value)));
 const referenceHint = computed(() => {
@@ -225,8 +268,11 @@ watch([selectedModel, () => data.value.duration], ([choice]) => {
   if (!durations.includes(data.value.duration!)) data.value.duration = durations[0];
   const resolutions = getResolutions(choice, data.value.duration);
   if (!resolutions.includes(data.value.resolution)) data.value.resolution = resolutions[0] ?? "";
-  if (!ratioOptions.includes(data.value.ratio)) data.value.ratio = "9:16";
+  if (!activeRatios.value.includes(data.value.ratio)) data.value.ratio = activeRatios.value[0] ?? "9:16";
   if (choice.audio !== "optional") data.value.generateAudio = choice.audio === true;
+  if (choice.customParameters?.length) {
+    data.value.other = resolveCanvasCustomParamValues(choice.customParameters, data.value.other);
+  }
 }, { flush: "sync" });
 const modelGroups = computed(() => groupNodeModels(models.value));
 const generationPrompt = computed(() =>
@@ -241,7 +287,7 @@ const generationInput = computed<Omit<NodeVideoRequest, "directory"> | undefined
   const choice = selectedModel.value;
   if (!choice) return;
   const images = refList.value.flatMap(item => item.dataType === "IMAGE" && item.value ? [{ path: item.value.url, mimeType: item.value.mimeType }] : []);
-  return {
+  const input: Omit<NodeVideoRequest, "directory"> = {
     providerId: choice.providerId,
     modelId: choice.modelId,
     prompt: generationPrompt.value,
@@ -257,6 +303,13 @@ const generationInput = computed<Omit<NodeVideoRequest, "directory"> | undefined
     videos: refList.value.flatMap(item => item.dataType === "VIDEO" && item.value ? [{ path: item.value.url, mimeType: item.value.mimeType }] : []),
     audios: refList.value.flatMap(item => item.dataType === "AUDIO" && item.value ? [{ path: item.value.url, mimeType: item.value.mimeType }] : []),
   };
+  if (choice.negativePromptEnabled && data.value.negativePrompt?.trim()) {
+    input.negativePrompt = data.value.negativePrompt.trim();
+  }
+  if (choice.customParameters?.length && data.value.other && Object.keys(data.value.other).length > 0) {
+    input.other = { ...data.value.other };
+  }
+  return input;
 });
 const outputFile = computed(() => outputs.value.video?.dataType === "VIDEO" ? outputs.value.video.value : undefined);
 const previewUrl = files.useFileUrl(
@@ -339,8 +392,16 @@ async function startGeneration() {
   if (uploading.value) throw new Error("视频正在替换，请等待完成");
   if (deleting.value) throw new Error("节点正在删除");
   if (!choice || !input) throw new Error("请先选择视频模型");
-  if (!generationPrompt.value) throw new Error("请输入生成提示词");
+  if (!generationPrompt.value && choice.promptRequired !== false) throw new Error("请输入生成提示词");
   if (refList.value.some(item => item.value === undefined)) throw new Error("引用节点暂无内容，请先补充引用内容");
+  const refError = validateModelReferencesForCanvas(choice.referenceInputs, {
+    images: input.images?.length ?? 0,
+    firstFrame: input.firstFrame ? 1 : 0,
+    lastFrame: input.lastFrame ? 1 : 0,
+    videos: input.videos?.length ?? 0,
+    audios: input.audios?.length ?? 0,
+  });
+  if (refError) throw new Error(refError);
   if (choice.mode?.length && !matchingModes.value.length) throw new Error("当前模型没有适合这些参考素材的生成模式，请更换模型或调整引用");
   const workspace = files.getWorkspaceFiles();
   generation = generationState.run(async () => {
@@ -383,9 +444,11 @@ function getConfig() {
       ratio: data.value.ratio,
       mode: selectedMode.value,
       generateAudio: data.value.generateAudio,
+      negativePrompt: data.value.negativePrompt,
+      other: data.value.other,
     },
     models: models.value,
-    ratios: ratioOptions,
+    ratios: activeRatios.value,
     matchingModes: matchingModes.value,
     modeSemantics,
   };
@@ -426,6 +489,8 @@ nodeTools.register({
     if (args.ratio !== undefined) data.value.ratio = args.ratio;
     if (args.mode !== undefined) data.value.mode = JSON.stringify(args.mode);
     if (args.generateAudio !== undefined) data.value.generateAudio = args.generateAudio;
+    if (args.negativePrompt !== undefined) data.value.negativePrompt = args.negativePrompt;
+    if (args.other !== undefined) data.value.other = { ...data.value.other, ...args.other };
     return getConfig();
   },
 });

@@ -9,6 +9,9 @@ import {
   resolveCanvasCustomParamValues,
   setComfyUiWorkflowEnabled,
   validateComfyUiWorkflow,
+  validateModelReferencesForCanvas,
+  workflowToDraftForm,
+  type ComfyUiWorkflow,
   type ComfyUiWorkflowDraftForm,
 } from "@/components/settings/panels/mediaModel/comfyUiWorkflowApi";
 
@@ -125,5 +128,125 @@ describe("ComfyUI 工作流声明式解析、参数初始化与接口客户端",
     });
     const toggled = await setComfyUiWorkflowEnabled("cwf_1", true);
     expect(toggled.enabled).toBe(true);
+  });
+
+  it("支持 derived、conditional、repeat 绑定与 referenceInputs 往返转换", () => {
+    const mockWf = {
+      id: "cwf_r2v",
+      instanceId: "cui_1",
+      scope: "personal",
+      ownerUserId: 1,
+      modelId: "h3R2vUi",
+      name: "H3 多参考视频",
+      mediaType: "video",
+      generationMode: "reference2video",
+      status: "draft",
+      publishedVersionId: null,
+      publishedVersionNumber: 0,
+      enabled: false,
+      hasUnpublishedChanges: false,
+      lastValidation: null,
+      copiedFromWorkflowId: null,
+      revision: "rev-1",
+      canEdit: true,
+      canDelete: true,
+      canPublish: true,
+      canCopy: true,
+      canToggleEnabled: false,
+      publishedDefinition: null,
+      createdAt: null,
+      updatedAt: null,
+      draftDefinition: {
+        name: "H3 多参考视频",
+        modelId: "h3R2vUi",
+        mediaType: "video",
+        generationMode: "reference2video",
+        workflowJson: {
+          "5": { class_type: "MiniMaxH3ReferenceToVideo", inputs: { prompt: "", length: 124 } },
+          "14": { class_type: "SaveVideo", inputs: { video: ["5", 0] } },
+        },
+        inputs: {
+          prompt: { enabled: true, required: true },
+          supportedRatios: ["16:9", "9:16", "4:3"],
+          supportedResolutions: ["352p", "480p"],
+          supportedDurations: [5, 8, 10],
+          supportsAudio: true,
+          customParameters: [
+            { name: "profile", label: "档位", type: "select", default: "turbo4", options: ["official", "turbo4"] },
+          ],
+          referenceInputs: {
+            images: { enabled: true, required: false, minCount: 0, maxCount: 9 },
+            videos: { enabled: true, required: false, minCount: 0, maxCount: 3 },
+            audios: { enabled: true, required: false, minCount: 0, maxCount: 3, acceptsTranscript: true },
+            maxTotalCount: 12,
+            requireAtLeastOneOf: ["images", "videos"],
+          },
+        },
+        bindings: [
+          {
+            nodeId: "5",
+            inputName: "length",
+            as: "frames",
+            kind: "derived",
+            operator: "durationToFrames",
+            params: { source: "duration", mode: "grid", fps: 24, step: 17, offset: 5 },
+          },
+          {
+            kind: "conditional",
+            when: { source: "custom.profile", op: "equals", value: "turbo4" },
+            then: { setInputs: [{ nodeId: "5", inputName: "length", value: 124 }] },
+          },
+          {
+            kind: "repeat",
+            source: "ref.images",
+            maxRepeat: 9,
+            baseNodeId: 100,
+            nodeTemplate: { class_type: "LoadImage", inputs: { image: "{{item.filename}}" } },
+            targetNodeId: "5",
+            targetInputPattern: "ref_images.ref_image_${index}",
+            outputSlot: 0,
+          },
+        ],
+        outputs: [{ nodeId: "14", mediaType: "video", field: "videos" }],
+      },
+    } as unknown as ComfyUiWorkflow;
+
+    const draftForm = workflowToDraftForm(mockWf);
+    expect(draftForm.supportedDurations).toEqual([5, 8, 10]);
+    expect(draftForm.referenceInputs?.images?.maxCount).toBe(9);
+    expect(draftForm.bindings).toHaveLength(3);
+    expect(draftForm.bindings[0]?.kind).toBe("derived");
+    expect(draftForm.bindings[1]?.kind).toBe("conditional");
+    expect(draftForm.bindings[2]?.kind).toBe("repeat");
+
+    const rebuilt = buildComfyUiWorkflowPayload(draftForm, "rev-1");
+    const def = rebuilt.definition as Record<string, unknown>;
+    const bindings = def.bindings as Array<Record<string, unknown>>;
+    expect(bindings[0]?.operator).toBe("durationToFrames");
+    expect((bindings[1]?.when as Record<string, unknown>)?.op).toBe("equals");
+    expect(bindings[2]?.baseNodeId).toBe(100);
+    expect(((def.inputs as Record<string, unknown>).referenceInputs as Record<string, unknown>).maxTotalCount).toBe(12);
+  });
+
+  it("在画布提交前按模型 referenceInputs 约束校验必填、上限与跨槽位组合规则", () => {
+    const refInputs = {
+      images: { enabled: true, required: false, minCount: 0, maxCount: 2 },
+      videos: { enabled: true, required: false, minCount: 0, maxCount: 1 },
+      audios: { enabled: true, required: false, minCount: 0, maxCount: 1 },
+      firstFrame: { enabled: false, required: false },
+      maxTotalCount: 3,
+      requireAtLeastOneOf: ["images", "videos"] as const,
+    };
+
+    expect(validateModelReferencesForCanvas(refInputs, { images: 0, videos: 0, audios: 1 }))
+      .toContain("至少需要提供");
+    expect(validateModelReferencesForCanvas(refInputs, { images: 3, videos: 0, audios: 0 }))
+      .toContain("超出限制");
+    expect(validateModelReferencesForCanvas(refInputs, { images: 1, firstFrame: 1 }))
+      .toContain("不支持");
+    expect(validateModelReferencesForCanvas(refInputs, { images: 2, videos: 1, audios: 1 }))
+      .toContain("总数量");
+    expect(validateModelReferencesForCanvas(refInputs, { images: 2, videos: 1, audios: 0 }))
+      .toBeNull();
   });
 });

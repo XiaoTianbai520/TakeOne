@@ -76,7 +76,7 @@
             <el-button
               class="sendButton"
               :icon="generating ? IconPlayerStop : IconArrowUp"
-              :disabled="deleting || uploading || (!generating && (!generationPrompt || !selectedModel))"
+              :disabled="deleting || uploading || (!generating && ((!generationPrompt && selectedModel?.promptRequired !== false) || !selectedModel))"
               :title="generating ? '停止生成' : '生成图片'"
               :aria-label="generating ? '停止生成' : '生成图片'"
               @click="generating ? void mediaTask.cancel() : startGeneration().catch((error) => showNodeError(error, '图片生成失败'))" />
@@ -106,6 +106,7 @@ import { useNodeReferences } from "@/nodes/nodeCore/useNodeReferences";
 import {
   parseCanvasModelSelection,
   resolveCanvasCustomParamValues,
+  validateModelReferencesForCanvas,
 } from "@/components/settings/panels/mediaModel/comfyUiWorkflowApi";
 import promptInput from "@/nodes/nodeCore/components/promptInput.vue";
 import referenceItem from "@/nodes/nodeCore/components/referenceItem.vue";
@@ -311,10 +312,14 @@ async function startGeneration() {
   if (generating.value) throw new Error("图片正在生成，请等待完成");
   if (uploading.value) throw new Error("图片正在替换，请等待完成");
   if (deleting.value) throw new Error("节点正在删除");
-  if (!generationPrompt.value) throw new Error("请输入生成提示词");
+  if (!generationPrompt.value && selectedModel.value?.promptRequired !== false) throw new Error("请输入生成提示词");
   const references = refList.value;
   if (references.some(item => item.value === undefined)) throw new Error("引用节点暂无内容，请先补充引用内容");
   if (!input) throw new Error("请先选择图片模型");
+  const refError = validateModelReferencesForCanvas(selectedModel.value?.referenceInputs, {
+    images: input.images?.length ?? 0,
+  });
+  if (refError) throw new Error(refError);
   const workspace = files.getWorkspaceFiles();
   // ACT: 通过统一异步任务端点提交，支持排队进度、显式取消与刷新/切项目重连恢复。
   generation = generationState.run(async () => {

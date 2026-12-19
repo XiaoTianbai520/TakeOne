@@ -206,4 +206,120 @@ class ComfyUiWorkflowValidatorTest {
         assertTrue(result.errors().stream().anyMatch(e -> "SCRIPT_NOT_ALLOWED".equals(e.code())));
         assertTrue(result.errors().stream().anyMatch(e -> "INVALID_WORKFLOW_GRAPH".equals(e.code())));
     }
+
+    @Test
+    void rejectsInvalidReferenceConstraintsAndCustomParamBounds() throws Exception {
+        ComfyUiWorkflowValidator validator = new ComfyUiWorkflowValidator(
+                new MediaNetworkGuard(true), objectMapper);
+
+        JsonNode badDef = objectMapper.readTree("""
+                {
+                  "name": "非法参考约束工作流",
+                  "modelId": "badRefConstraint",
+                  "mediaType": "video",
+                  "generationMode": "reference2video",
+                  "workflowJson": {
+                    "5": { "class_type": "MiniMaxH3ReferenceToVideo", "inputs": { "prompt": "" } },
+                    "14": { "class_type": "SaveVideo", "inputs": { "video": ["5", 0] } }
+                  },
+                  "inputs": {
+                    "customParameters": [
+                      { "name": "steps", "type": "integer", "min": 1, "max": 50, "step": 0 }
+                    ],
+                    "referenceInputs": {
+                      "images": { "enabled": true, "minCount": 5, "maxCount": 2 },
+                      "videos": { "enabled": true, "minCount": 0, "maxCount": 32 },
+                      "requireAtLeastOneOf": ["unknownSlot"]
+                    }
+                  },
+                  "bindings": [],
+                  "outputs": [{ "nodeId": "14", "mediaType": "video", "field": "videos" }]
+                }
+                """);
+
+        ValidationResult result = validator.validateStaticOnly(badDef);
+        assertFalse(result.valid());
+        assertTrue(result.errors().stream().anyMatch(e -> "INVALID_CUSTOM_PARAM_STEP".equals(e.code())), "errors: " + result.errors());
+        assertTrue(result.errors().stream().anyMatch(e -> "INVALID_REFERENCE_CONSTRAINT".equals(e.code())), "errors: " + result.errors());
+    }
+
+    @Test
+    void rejectsUnknownDerivedOperatorsDivByZeroAndOutOfBoundsParams() throws Exception {
+        ComfyUiWorkflowValidator validator = new ComfyUiWorkflowValidator(
+                new MediaNetworkGuard(true), objectMapper);
+
+        JsonNode badDerived = objectMapper.readTree("""
+                {
+                  "name": "非法派生规则",
+                  "modelId": "badDerivedRules",
+                  "mediaType": "video",
+                  "generationMode": "text2video",
+                  "workflowJson": {
+                    "5": { "class_type": "MiniMaxH3ImageToVideo", "inputs": { "length": 0, "width": 0 } },
+                    "14": { "class_type": "SaveVideo", "inputs": { "video": ["5", 0] } }
+                  },
+                  "inputs": { "customParameters": [] },
+                  "bindings": [
+                    { "nodeId": "5", "inputName": "length", "kind": "derived", "operator": "evalJs", "params": {} },
+                    { "nodeId": "5", "inputName": "width", "kind": "derived", "operator": "math", "params": { "op": "div", "source": "duration", "operand": 0 } },
+                    { "nodeId": "5", "inputName": "length", "kind": "derived", "operator": "durationToFrames", "params": { "source": "duration", "mode": "grid", "fps": 9999, "step": 0 } },
+                    { "nodeId": "5", "inputName": "width", "kind": "derived", "operator": "template", "params": { "template": "{{custom.missingVar}}" } }
+                  ],
+                  "outputs": [{ "nodeId": "14", "mediaType": "video", "field": "videos" }]
+                }
+                """);
+
+        ValidationResult result = validator.validateStaticOnly(badDerived);
+        assertFalse(result.valid());
+        assertTrue(result.errors().stream().anyMatch(e -> "INVALID_DERIVED_OPERATOR".equals(e.code())), "errors: " + result.errors());
+        assertTrue(result.errors().stream().anyMatch(e -> "INVALID_DERIVED_PARAMS".equals(e.code())), "errors: " + result.errors());
+        assertTrue(result.errors().stream().anyMatch(e -> "BINDING_SOURCE_NOT_FOUND".equals(e.code())), "errors: " + result.errors());
+    }
+
+    @Test
+    void rejectsInvalidConditionalPredicatesOutOfRangeRepeatCapAndNodeCollisions() throws Exception {
+        ComfyUiWorkflowValidator validator = new ComfyUiWorkflowValidator(
+                new MediaNetworkGuard(true), objectMapper);
+
+        JsonNode badDef = objectMapper.readTree("""
+                {
+                  "name": "非法条件与重复子图",
+                  "modelId": "badCondRepeat",
+                  "mediaType": "video",
+                  "generationMode": "reference2video",
+                  "workflowJson": {
+                    "5": { "class_type": "MiniMaxH3ReferenceToVideo", "inputs": { "prompt": "" } },
+                    "100": { "class_type": "LoadImage", "inputs": { "image": "" } },
+                    "14": { "class_type": "SaveVideo", "inputs": { "video": ["5", 0] } }
+                  },
+                  "inputs": { "customParameters": [] },
+                  "bindings": [
+                    {
+                      "kind": "conditional",
+                      "when": { "source": "prompt", "op": "regexEval", "value": ".*" },
+                      "then": { "removeNodes": ["14"] }
+                    },
+                    {
+                      "kind": "repeat",
+                      "source": "ref.images",
+                      "maxRepeat": 99,
+                      "baseNodeId": 100,
+                      "nodeTemplate": { "class_type": "LoadImage", "inputs": { "image": "{{item.filename}}" } },
+                      "targetNodeId": "5",
+                      "targetInputPattern": "invalid_pattern_without_index",
+                      "outputSlot": 0
+                    }
+                  ],
+                  "outputs": [{ "nodeId": "14", "mediaType": "video", "field": "videos" }]
+                }
+                """);
+
+        ValidationResult result = validator.validateStaticOnly(badDef);
+        assertFalse(result.valid());
+        assertTrue(result.errors().stream().anyMatch(e -> "INVALID_PREDICATE".equals(e.code())), "errors: " + result.errors());
+        assertTrue(result.errors().stream().anyMatch(e -> "INVALID_CONDITIONAL_ACTION".equals(e.code())), "errors: " + result.errors());
+        assertTrue(result.errors().stream().anyMatch(e -> "INVALID_REPEAT_BOUND".equals(e.code())), "errors: " + result.errors());
+        assertTrue(result.errors().stream().anyMatch(e -> "REPEAT_NODE_COLLISION".equals(e.code())), "errors: " + result.errors());
+        assertTrue(result.errors().stream().anyMatch(e -> "INVALID_REPEAT_PATTERN".equals(e.code())), "errors: " + result.errors());
+    }
 }

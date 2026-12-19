@@ -530,14 +530,27 @@ public class MediaTaskService {
 
         UserStreamRegistry.Registration streamReg = registerStreamAbort(userId, taskId);
         try {
-            ResolvedComfyUiInstance resolvedInstance = comfyUiWorkflowService.resolveAccessibleInstanceForUser(
-                    userId, task.getComfyuiInstanceId());
-            CompiledWorkflow compiled = comfyUiWorkflowService.compileForRequest(
-                    task.getWorkflowDefinitionSnapshot(), task.getRequestPayload());
-
-            handle.markSubmitting();
+            ResolvedComfyUiInstance resolvedInstance;
+            CompiledWorkflow compiled;
             String promptId;
             try {
+                resolvedInstance = comfyUiWorkflowService.resolveAccessibleInstanceForUser(
+                        userId, task.getComfyuiInstanceId());
+                Path workspaceRoot = (task.getWorkspaceDir() == null || task.getWorkspaceDir().isBlank())
+                        ? null
+                        : Path.of(task.getWorkspaceDir());
+                compiled = comfyUiWorkflowService.uploadReferencesAndCompile(
+                        resolvedInstance,
+                        task.getWorkflowDefinitionSnapshot(),
+                        task.getRequestPayload(),
+                        workspaceRoot);
+                if (handle.isCancelRequested()) {
+                    handle.markSubmitEndedWithoutPromptId();
+                    updateTerminalIfActive(taskId, userId, "cancelled", 5, null, null,
+                            "用户已取消任务", "confirmed", "任务在提交 ComfyUI 前已取消");
+                    return;
+                }
+                handle.markSubmitting();
                 promptId = comfyUiExecutionService.submitCompiledPrompt(resolvedInstance, compiled);
             } catch (RuntimeException ex) {
                 handle.markSubmitEndedWithoutPromptId();
@@ -774,8 +787,11 @@ public class MediaTaskService {
         ResolvedWorkflowExecution comfyTarget = null;
         if (comfyUiWorkflowService != null && comfyUiWorkflowService.isComfyUiInstance(providerId)) {
             comfyTarget = comfyUiWorkflowService.resolveExecutionTarget(userId, providerId, modelId, mediaType);
-            // 提交前先校验通用提示词与自定义参数，非法请求不入库、不入队
+            // 提交前先校验通用提示词、自定义参数及参考素材授权路径/魔数/时长，非法请求不入库、不入队
             comfyUiWorkflowService.compileForRequest(comfyTarget.version().getDefinitionJson(), requestPayload);
+            Path workspacePath = (workspaceDir == null || workspaceDir.isBlank()) ? null : Path.of(workspaceDir);
+            comfyUiWorkflowService.validateReferencesBeforeEnqueue(
+                    comfyTarget.version().getDefinitionJson(), requestPayload, workspacePath);
         }
 
         OffsetDateTime now = OffsetDateTime.now();

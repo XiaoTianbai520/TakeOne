@@ -61,7 +61,7 @@ public class MediaGenerationToolkit {
         this.objectMapper = Objects.requireNonNull(objectMapper, "objectMapper 不能为空");
     }
 
-    @Tool(name = "listMediaModels", description = "查询当前用户可用的多模态媒体生成模型，返回 providerId、modelId、类型、画幅、时长、分辨率或音色。生成前先查询，不能猜测模型 ID。", readOnly = true)
+    @Tool(name = "listMediaModels", description = "查询当前用户可用的多模态媒体生成模型，返回 providerId、modelId、类型、画幅、时长、分辨率、音色、customParameters 自定义参数及 referenceInputs 参考素材约束。生成前先查询，不能猜测模型 ID。", readOnly = true)
     public String listMediaModels() {
         if (useJavaEngine) {
             try {
@@ -147,8 +147,8 @@ public class MediaGenerationToolkit {
             @ToolParam(name = "modelId", description = "媒体模型 ID", required = true) String modelId,
             @ToolParam(name = "prompt", description = "文本或音频生成提示词", required = true) String prompt,
             @ToolParam(name = "outputDirectory", description = "可选，工作区输出相对目录", required = false) String outputDirectory,
-            @ToolParam(name = "audios", description = "可选参考音频列表", required = false) List<Map<String, Object>> audios,
-            @ToolParam(name = "voice", description = "可选音色", required = false) String voice,
+            @ToolParam(name = "audios", description = "可选参考音频列表 [{path, mimeType, text?}]，其中 text 为可选转写文本", required = false) List<Map<String, Object>> audios,
+            @ToolParam(name = "voice", description = "可选音色或表演指令", required = false) String voice,
             @ToolParam(name = "speed", description = "可选语速", required = false) Double speed,
             @ToolParam(name = "volume", description = "可选音量", required = false) Double volume,
             @ToolParam(name = "pitch", description = "可选音调", required = false) Double pitch,
