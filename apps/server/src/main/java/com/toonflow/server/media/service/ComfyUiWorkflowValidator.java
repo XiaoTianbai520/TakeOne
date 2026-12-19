@@ -46,7 +46,7 @@ public class ComfyUiWorkflowValidator {
     private static final Set<String> MODEL_INPUT_EXACT_NAMES = Set.of(
             "ckpt_name", "unet_name", "clip_name", "clip_name1", "clip_name2", "clip_name3",
             "vae_name", "lora_name", "model_name", "control_net_name", "style_model_name",
-            "upscale_model_name", "audio_encoder_name", "checkpoint", "diffusion_model");
+            "upscale_model_name", "audio_encoder_name", "checkpoint", "diffusion_model", "model");
     private static final Set<String> MODEL_EXTENSIONS = Set.of(
             ".safetensors", ".ckpt", ".pt", ".pth", ".gguf", ".bin", ".onnx", ".sft");
 
@@ -132,12 +132,13 @@ public class ComfyUiWorkflowValidator {
             List<ValidationIssue> warnings) {
         Set<String> nodeIds = new LinkedHashSet<>();
         Map<String, JsonNode> fixedOverrides = new HashMap<>();
+        Set<String> refBoundInputs = new HashSet<>();
         List<DynamicNodeSpec> dynamicNodes = new ArrayList<>();
         int bindingCount = 0;
 
         if (definition == null || !definition.isObject()) {
             errors.add(new ValidationIssue("INVALID_DEFINITION", "$", "工作流定义必须是 JSON 对象"));
-            return new StaticContext(nodeIds, Set.of(), fixedOverrides, dynamicNodes, 0);
+            return new StaticContext(nodeIds, Set.of(), fixedOverrides, refBoundInputs, dynamicNodes, 0);
         }
 
         // 1. 脚本键扫描（严禁脚本执行）
@@ -256,7 +257,8 @@ public class ComfyUiWorkflowValidator {
                     }
                     switch (kind) {
                         case "fixed" -> validateFixedBinding(b, basePath, nodeIds, fixedOverrides, errors);
-                        case "input" -> validateInputBinding(b, basePath, nodeIds, declaredCustomParams, declaredDerivedVars, errors);
+                        case "input" -> validateInputBinding(
+                                b, basePath, nodeIds, declaredCustomParams, declaredDerivedVars, refBoundInputs, errors);
                         case "derived" -> validateDerivedBinding(b, basePath, nodeIds, declaredCustomParams, declaredDerivedVars, errors);
                         case "conditional" -> validateConditionalBinding(
                                 b, basePath, nodeIds, outputNodeIds, declaredCustomParams, declaredDerivedVars, dynamicNodes, errors);
@@ -298,7 +300,7 @@ public class ComfyUiWorkflowValidator {
             }
         }
 
-        return new StaticContext(nodeIds, declaredCustomParams, fixedOverrides, dynamicNodes, bindingCount);
+        return new StaticContext(nodeIds, declaredCustomParams, fixedOverrides, refBoundInputs, dynamicNodes, bindingCount);
     }
 
     private void validateFixedBinding(
@@ -327,12 +329,16 @@ public class ComfyUiWorkflowValidator {
             Set<String> nodeIds,
             Set<String> declaredCustomParams,
             Set<String> declaredDerivedVars,
+            Set<String> refBoundInputs,
             List<ValidationIssue> errors) {
         String nodeId = b.path("nodeId").asText("").trim();
         String inputName = b.path("inputName").asText("").trim();
         validateTargetNodeAndInput(nodeId, inputName, basePath, nodeIds, errors);
         String source = b.path("source").asText("").trim();
         validateSourceReference(source, basePath + ".source", declaredCustomParams, declaredDerivedVars, errors);
+        if (!nodeId.isEmpty() && !inputName.isEmpty() && source.startsWith("ref.")) {
+            refBoundInputs.add(nodeId + "." + inputName);
+        }
     }
 
     private void validateDerivedBinding(
@@ -1114,6 +1120,10 @@ public class ComfyUiWorkflowValidator {
                     // 数组表示为 ComfyUI 节点连线 [sourceNodeId, outputIndex]，跳过字面量枚举校验
                     continue;
                 }
+                if (ctx.refBoundInputs().contains(nodeId + "." + inputKey) || isUploadFileComboSpec(spec)) {
+                    // 运行时经 /upload/image 动态上传替换的 LoadImage/LoadAudio 占位文件名不与静态 input 目录枚举比对
+                    continue;
+                }
                 Set<String> allowedChoices = extractComboChoices(spec);
                 if (allowedChoices != null && !allowedChoices.isEmpty()) {
                     String literal = effectiveVal.asText();
@@ -1327,6 +1337,16 @@ public class ComfyUiWorkflowValidator {
         return null;
     }
 
+    private static boolean isUploadFileComboSpec(JsonNode spec) {
+        if (spec == null || !spec.isArray() || spec.size() < 2 || !spec.get(1).isObject()) {
+            return false;
+        }
+        JsonNode opts = spec.get(1);
+        return opts.path("image_upload").asBoolean(false)
+                || opts.path("audio_upload").asBoolean(false)
+                || opts.path("video_upload").asBoolean(false);
+    }
+
     private static boolean isModelFileInput(String inputKey, Set<String> allowedChoices) {
         String lower = inputKey.toLowerCase(Locale.ROOT);
         if (MODEL_INPUT_EXACT_NAMES.contains(lower)
@@ -1400,6 +1420,7 @@ public class ComfyUiWorkflowValidator {
             Set<String> nodeIds,
             Set<String> declaredCustomParams,
             Map<String, JsonNode> fixedOverrides,
+            Set<String> refBoundInputs,
             List<DynamicNodeSpec> dynamicNodes,
             int bindingCount) {
     }

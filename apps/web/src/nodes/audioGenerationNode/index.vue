@@ -109,7 +109,7 @@ import referenceItem from "@/nodes/nodeCore/components/referenceItem.vue";
 import mediaPrice from "@/nodes/nodeCore/components/mediaPrice.vue";
 import mediaHistory from "@/nodes/nodeCore/components/mediaHistory.vue";
 import generationSettings from "./components/generationSettings.vue";
-import { formatOptions, languageOptions, sampleRateOptions } from "./audioSettings";
+import { buildAudioReferencePayload, formatOptions, languageOptions, sampleRateOptions } from "./audioSettings";
 
 defineOptions({
   inheritAttrs: false,
@@ -211,15 +211,11 @@ const generationPrompt = computed(() => [data.value.prompt.trim(), ...refList.va
 const generationInput = computed<Omit<NodeAudioRequest, "directory"> | undefined>(() => {
   const choice = selectedModel.value;
   if (!choice) return;
-  const transcript = data.value.referenceAudioTranscript?.trim();
-  const audios = refList.value.flatMap((item, idx) =>
-    item.dataType === "AUDIO" && item.value
-      ? [{
-          path: item.value.url,
-          mimeType: item.value.mimeType,
-          ...(idx === 0 && transcript && choice.acceptsAudioTranscript ? { text: transcript } : {}),
-        }]
-      : []);
+  const audios = buildAudioReferencePayload(
+    refList.value,
+    data.value.referenceAudioTranscript,
+    choice.acceptsAudioTranscript === true,
+  );
   const input: Omit<NodeAudioRequest, "directory"> = {
     providerId: choice.providerId,
     modelId: choice.modelId,
@@ -423,9 +419,12 @@ nodeTools.register({
     const choice = args.modelId === undefined ? selectedModel.value : findCanvasMediaModel(models.value, JSON.stringify([args.providerId, args.modelId]));
     if (!choice) throw new Error("请选择 getConfig 返回的有效音频模型");
     if (args.voice && !choice.allowCustomVoice && choice.voices?.length && !choice.voices.some(item => item.voice === args.voice)) throw new Error("请选择当前模型的有效音色");
-    if (args.language !== undefined && !languageOptions.some(item => item.value === args.language)) throw new Error("请选择 getConfig 返回的有效语种");
-    if (args.sampleRate !== undefined && !sampleRateOptions.includes(args.sampleRate)) throw new Error("请选择 getConfig 返回的有效采样率");
-    if (args.format !== undefined && !formatOptions.includes(args.format)) throw new Error("请选择 getConfig 返回的有效输出格式");
+    const allowedLangs = choice.supportedLanguages?.length ? choice.supportedLanguages : languageOptions.map(item => item.value);
+    const allowedRates = choice.supportedSampleRates?.length ? choice.supportedSampleRates : sampleRateOptions;
+    const allowedFormats = choice.supportedFormats?.length ? choice.supportedFormats : formatOptions;
+    if (args.language !== undefined && !allowedLangs.includes(args.language)) throw new Error("请选择 getConfig 返回的有效语种");
+    if (args.sampleRate !== undefined && !allowedRates.includes(args.sampleRate)) throw new Error("请选择 getConfig 返回的有效采样率");
+    if (args.format !== undefined && !allowedFormats.includes(args.format)) throw new Error("请选择 getConfig 返回的有效输出格式");
     data.value.model = JSON.stringify([choice.providerId, choice.modelId]);
     if (args.voice !== undefined) data.value.voice = args.voice;
     if (args.language !== undefined) data.value.language = args.language;
