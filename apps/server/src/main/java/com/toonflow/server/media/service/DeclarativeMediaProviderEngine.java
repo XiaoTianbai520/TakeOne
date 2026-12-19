@@ -61,15 +61,25 @@ public class DeclarativeMediaProviderEngine {
     private final PathSandbox pathSandbox;
     private final ObjectMapper objectMapper;
     private final ComfyUiMediaAdapter comfyUiAdapter;
+    private final MediaNetworkGuard networkGuard;
     private final HttpClient httpClient;
-    private final boolean allowPrivateNetwork;
 
     public DeclarativeMediaProviderEngine(
             AiMediaProviderMapper providerMapper,
             PathSandbox pathSandbox,
             ObjectMapper objectMapper,
             boolean allowPrivateNetwork) {
-        this(providerMapper, pathSandbox, objectMapper, new ComfyUiMediaAdapter(pathSandbox, objectMapper), allowPrivateNetwork);
+        this(providerMapper, pathSandbox, objectMapper, new ComfyUiMediaAdapter(pathSandbox, objectMapper),
+                new MediaNetworkGuard(allowPrivateNetwork));
+    }
+
+    public DeclarativeMediaProviderEngine(
+            AiMediaProviderMapper providerMapper,
+            PathSandbox pathSandbox,
+            ObjectMapper objectMapper,
+            ComfyUiMediaAdapter comfyUiAdapter,
+            boolean allowPrivateNetwork) {
+        this(providerMapper, pathSandbox, objectMapper, comfyUiAdapter, new MediaNetworkGuard(allowPrivateNetwork));
     }
 
     @org.springframework.beans.factory.annotation.Autowired
@@ -78,15 +88,15 @@ public class DeclarativeMediaProviderEngine {
             PathSandbox pathSandbox,
             ObjectMapper objectMapper,
             ComfyUiMediaAdapter comfyUiAdapter,
-            @Value("${toonflow.media.allow-private-network:false}") boolean allowPrivateNetwork) {
+            MediaNetworkGuard networkGuard) {
         this.providerMapper = providerMapper;
         this.pathSandbox = pathSandbox;
         this.objectMapper = objectMapper;
         this.comfyUiAdapter = comfyUiAdapter;
-        this.allowPrivateNetwork = allowPrivateNetwork;
+        this.networkGuard = networkGuard;
         this.httpClient = HttpClient.newBuilder()
                 .connectTimeout(Duration.ofSeconds(15))
-                .followRedirects(HttpClient.Redirect.NORMAL)
+                .followRedirects(HttpClient.Redirect.NEVER)
                 .build();
     }
 
@@ -499,39 +509,7 @@ public class DeclarativeMediaProviderEngine {
 
     /** SSRF 防护：仅允许 http/https，并默认阻止回环、链路本地（云元数据）与私有网段。 */
     public void validateExternalUrl(String rawUrl) {
-        URI uri;
-        try {
-            uri = URI.create(rawUrl);
-        } catch (IllegalArgumentException ex) {
-            throw new BusinessException(400, "URL 格式非法：" + rawUrl, null);
-        }
-        String scheme = uri.getScheme() == null ? "" : uri.getScheme().toLowerCase(Locale.ROOT);
-        if (!"http".equals(scheme) && !"https".equals(scheme)) {
-            throw new BusinessException(400, "仅允许 http/https 协议 URL", null);
-        }
-        String host = uri.getHost();
-        if (host == null || host.isBlank()) {
-            throw new BusinessException(400, "URL 缺少主机名", null);
-        }
-        if (allowPrivateNetwork) {
-            return;
-        }
-        String lowerHost = host.toLowerCase(Locale.ROOT);
-        if ("localhost".equals(lowerHost) || lowerHost.endsWith(".local") || "169.254.169.254".equals(lowerHost)) {
-            throw new BusinessException(403, "禁止访问内网或元数据地址", null);
-        }
-        try {
-            for (InetAddress addr : InetAddress.getAllByName(host)) {
-                if (addr.isLoopbackAddress() || addr.isLinkLocalAddress()
-                        || addr.isSiteLocalAddress() || addr.isAnyLocalAddress()) {
-                    throw new BusinessException(403, "禁止访问内网或保留 IP 地址", null);
-                }
-            }
-        } catch (BusinessException ex) {
-            throw ex;
-        } catch (Exception ignored) {
-            // 离线校验/单测环境下 DNS 不可达时放行域名语法校验，真实发包时再解析
-        }
+        networkGuard.validateGenericHttpUrl(rawUrl, true);
     }
 
     /** 简单 JSON 路径读取（支持 dot.notation 与数组下标，如 data.0.url）。 */
