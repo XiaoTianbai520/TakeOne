@@ -152,6 +152,17 @@ class ComfyUiInstanceIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(listA.data().get(0).path("canManageAccess").asBoolean()).isFalse();
         assertThat(listA.data().get(0).has("grantedUserIds")).isFalse();
 
+        // 回归验证 [Spec c-1]：创建受限公共内网实例不得自动写入全局内网白名单；
+        // creatorA 可测试该公共实例，而未被授权的 creatorB 既不能访问公共实例，也不能创建同地址个人实例绕过访问控制
+        TestHttp.Response authListAfterPublic = admin.request("GET", "/api/comfyui/authorized-endpoints", null);
+        assertThat(authListAfterPublic.status()).isEqualTo(200);
+        assertThat(authListAfterPublic.raw()).doesNotContain(comfyIpv4Url);
+
+        TestHttp.Response publicTestByCreatorA = creatorA.request(
+                "POST", "/api/comfyui/instances/" + publicInstanceId + "/test", Map.of());
+        assertThat(publicTestByCreatorA.status()).isEqualTo(200);
+        assertThat(publicTestByCreatorA.data().path("probe").path("status").asText()).isEqualTo("reachable");
+
         TestHttp.Response listB = creatorB.request("GET", "/api/comfyui/instances", null);
         assertThat(listB.status()).isEqualTo(200);
         assertThat(listB.data()).isEmpty();
@@ -159,6 +170,28 @@ class ComfyUiInstanceIntegrationTest extends AbstractServerIntegrationTest {
                 .isEqualTo(403);
         assertThat(creatorB.request("POST", "/api/comfyui/instances/" + publicInstanceId + "/test", Map.of()).status())
                 .isEqualTo(403);
+
+        TestHttp.Response bypassPersonal = creatorB.request("POST", "/api/comfyui/instances", Map.of(
+                "name", "尝试借个人实例绕过受限公共内网地址",
+                "scope", "personal",
+                "endpointUrl", comfyIpv4Url));
+        assertThat(bypassPersonal.status()).isEqualTo(403);
+        assertThat(bypassPersonal.errorCode()).isEqualTo("ENDPOINT_NOT_AUTHORIZED");
+
+        // 管理员在编辑态未保存时测试公共内网地址仍被允许（且云元数据地址始终被拒绝）
+        TestHttp.Response adminUnsavedPublicProbe = admin.request("POST", "/api/comfyui/instances/test-connection", Map.of(
+                "scope", "public",
+                "endpointUrl", comfyIpv4Url,
+                "authType", "bearer",
+                "auth", Map.of("token", EXPECTED_PUBLIC_TOKEN)));
+        assertThat(adminUnsavedPublicProbe.status()).isEqualTo(200);
+        assertThat(adminUnsavedPublicProbe.data().path("status").asText()).isEqualTo("reachable");
+
+        TestHttp.Response adminMetadataProbe = admin.request("POST", "/api/comfyui/instances/test-connection", Map.of(
+                "scope", "public",
+                "endpointUrl", "http://169.254.169.254:80"));
+        assertThat(adminMetadataProbe.status()).isEqualTo(200);
+        assertThat(adminMetadataProbe.data().path("status").asText()).isEqualTo("endpoint_not_authorized");
 
         // creatorA 不能编辑、删除或修改公共实例授权
         assertThat(creatorA.request("PUT", "/api/comfyui/instances/" + publicInstanceId, Map.of("name", "篡改"))
@@ -206,12 +239,21 @@ class ComfyUiInstanceIntegrationTest extends AbstractServerIntegrationTest {
         // 与公共实例的 http://127.0.0.1:<port> 共享同一稳定 serviceKey
         assertThat(createdA.data().path("serviceKey").asText()).isEqualTo("comfyui:" + comfyIpv4Url);
 
-        // 编辑名称但不重填凭据时，原凭据保持不变并通过真实连接验证
+        // 编辑名称但不重填凭据时，原凭据保持不变并通过真实连接验证，同时验证 revision CAS 乐观锁
+        String initialRevA = createdA.dataText("revision");
         TestHttp.Response updatedA = creatorA.request("PUT", "/api/comfyui/instances/" + creatorAPersonalId, Map.of(
-                "name", "创作者A个人算力（已重命名）"));
+                "name", "创作者A个人算力（已重命名）",
+                "revision", initialRevA));
         assertThat(updatedA.status()).isEqualTo(200);
         assertThat(updatedA.raw()).doesNotContain(EXPECTED_PERSONAL_TOKEN);
         assertThat(updatedA.data().path("hasCredentials").asBoolean()).isTrue();
+        assertThat(updatedA.dataText("revision")).isNotEqualTo(initialRevA);
+
+        TestHttp.Response staleUpdateA = creatorA.request("PUT", "/api/comfyui/instances/" + creatorAPersonalId, Map.of(
+                "name", "过期版本覆盖尝试",
+                "revision", initialRevA));
+        assertThat(staleUpdateA.status()).isEqualTo(409);
+        assertThat(staleUpdateA.errorCode()).isEqualTo("ESTALE");
 
         TestHttp.Response testA = creatorA.request("POST", "/api/comfyui/instances/" + creatorAPersonalId + "/test",
                 Map.of());
@@ -294,6 +336,11 @@ class ComfyUiInstanceIntegrationTest extends AbstractServerIntegrationTest {
     @Test
     @Order(4)
     void connectionProbeFailureStatesPreserveSavedConfiguration() throws Exception {
+        // 管理员显式将该内网地址加入白名单后，创作者才可创建指向该地址的个人实例
+        assertThat(admin.request("POST", "/api/comfyui/authorized-endpoints", Map.of(
+                "endpointUrl", comfyIpv4Url,
+                "description", "显式授权供个人实例连接探测测试")).status()).isEqualTo(200);
+
         // 1. 认证失败后保留已保存配置
         TestHttp.Response createdB = creatorB.request("POST", "/api/comfyui/instances", Map.of(
                 "name", "创作者B错密实例",

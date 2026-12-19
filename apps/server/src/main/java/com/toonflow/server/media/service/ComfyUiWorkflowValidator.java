@@ -3,9 +3,7 @@ package com.toonflow.server.media.service;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.toonflow.server.media.service.ComfyUiInstanceService.ResolvedComfyUiInstance;
-import com.toonflow.server.media.service.MediaNetworkGuard.NormalizedEndpoint;
 import java.io.IOException;
-import java.net.ProxySelector;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -24,6 +22,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 /**
@@ -50,7 +49,6 @@ public class ComfyUiWorkflowValidator {
     private static final Set<String> MODEL_EXTENSIONS = Set.of(
             ".safetensors", ".ckpt", ".pt", ".pth", ".gguf", ".bin", ".onnx", ".sft");
 
-    private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(5);
     private static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(12);
 
     public record ValidationIssue(String code, String path, String message) {
@@ -65,23 +63,17 @@ public class ComfyUiWorkflowValidator {
             Map<String, Object> summary) {
     }
 
-    private final MediaNetworkGuard networkGuard;
     private final ObjectMapper objectMapper;
-    private final HttpClient directClient;
-    private final HttpClient publicClient;
+    private final ComfyUiHttpSupport httpSupport;
 
     public ComfyUiWorkflowValidator(MediaNetworkGuard networkGuard, ObjectMapper objectMapper) {
-        this.networkGuard = networkGuard;
+        this(objectMapper, new ComfyUiHttpSupport(networkGuard));
+    }
+
+    @Autowired
+    public ComfyUiWorkflowValidator(ObjectMapper objectMapper, ComfyUiHttpSupport httpSupport) {
         this.objectMapper = objectMapper;
-        this.directClient = HttpClient.newBuilder()
-                .connectTimeout(CONNECT_TIMEOUT)
-                .followRedirects(HttpClient.Redirect.NEVER)
-                .proxy(ProxySelector.of(null))
-                .build();
-        this.publicClient = HttpClient.newBuilder()
-                .connectTimeout(CONNECT_TIMEOUT)
-                .followRedirects(HttpClient.Redirect.NEVER)
-                .build();
+        this.httpSupport = httpSupport;
     }
 
     /** 仅执行静态声明式 JSON 与结构校验（不连接 ComfyUI 实例）。 */
@@ -1289,21 +1281,14 @@ public class ComfyUiWorkflowValidator {
     }
 
     private ObjectInfoFetch fetchObjectInfo(ResolvedComfyUiInstance instance) {
-        NormalizedEndpoint endpoint = networkGuard.normalizeComfyUiEndpoint(instance.endpointUrl());
-        HttpClient client = networkGuard.isPrivateOrLocalTarget(endpoint, true) ? directClient : publicClient;
+        HttpClient client = httpSupport.selectClient(instance);
         String url = instance.endpointUrl() + "/object_info";
         try {
             HttpRequest.Builder req = HttpRequest.newBuilder(URI.create(url))
                     .timeout(REQUEST_TIMEOUT)
                     .header("Accept", "application/json")
                     .GET();
-            if (instance.authHeaders() != null) {
-                for (Map.Entry<String, String> h : instance.authHeaders().entrySet()) {
-                    if (h.getKey() != null && !h.getKey().isBlank() && h.getValue() != null) {
-                        req.header(h.getKey(), h.getValue());
-                    }
-                }
-            }
+            ComfyUiHttpSupport.applyAuthHeaders(req, instance.authHeaders());
             HttpResponse<byte[]> resp = client.send(req.build(), HttpResponse.BodyHandlers.ofByteArray());
             int status = resp.statusCode();
             if (status == 401 || status == 403) {
@@ -1352,32 +1337,7 @@ public class ComfyUiWorkflowValidator {
     }
 
     private static Set<String> extractComboChoices(JsonNode spec) {
-        if (spec == null || !spec.isArray() || spec.isEmpty()) {
-            return null;
-        }
-        JsonNode first = spec.get(0);
-        // ComfyUI 经典格式：[["modelA.safetensors", "modelB.safetensors"], {...}]
-        if (first.isArray()) {
-            Set<String> choices = new LinkedHashSet<>();
-            for (JsonNode item : first) {
-                if (item.isTextual() || item.isNumber()) {
-                    choices.add(item.asText());
-                }
-            }
-            return choices;
-        }
-        // ComfyUI V3 COMBO 格式：["COMBO", {"options": ["modelA.safetensors"]}]
-        if (first.isTextual() && "COMBO".equalsIgnoreCase(first.textValue())
-                && spec.size() >= 2 && spec.get(1).isObject() && spec.get(1).path("options").isArray()) {
-            Set<String> choices = new LinkedHashSet<>();
-            for (JsonNode item : spec.get(1).path("options")) {
-                if (item.isTextual() || item.isNumber()) {
-                    choices.add(item.asText());
-                }
-            }
-            return choices;
-        }
-        return null;
+        return ComfyUiHttpSupport.extractComboChoices(spec);
     }
 
     private static boolean isUploadFileComboSpec(JsonNode spec) {
@@ -1445,15 +1405,7 @@ public class ComfyUiWorkflowValidator {
     }
 
     private static String sanitize(String message, Set<String> secretValues) {
-        String sanitized = DeclarativeMediaProviderEngine.sanitizeSecrets(message, null);
-        if (secretValues != null) {
-            for (String each : secretValues) {
-                if (each != null && each.length() >= 3) {
-                    sanitized = sanitized.replace(each, "••••••");
-                }
-            }
-        }
-        return sanitized;
+        return ComfyUiHttpSupport.sanitize(message, secretValues);
     }
 
     private void validateModelPreferencesSpec(

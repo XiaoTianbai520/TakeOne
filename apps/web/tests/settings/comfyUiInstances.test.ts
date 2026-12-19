@@ -82,6 +82,7 @@ describe("ComfyUI 实例表单与连接状态逻辑", () => {
     expect(savePayload.auth).toEqual({ headerName: "X-API-Key" });
 
     const probePayload = buildComfyUiProbePayload(publicForm, "cui_existing");
+    expect(probePayload.scope).toBe("public");
     expect(probePayload.instanceId).toBe("cui_existing");
     expect(probePayload.endpointUrl).toBe("http://192.168.1.50:8188");
     expect(probePayload.authType).toBe("header");

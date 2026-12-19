@@ -47,6 +47,7 @@ class QwenImagePresetContributorTest {
             assertEquals("image", preset.mediaType());
             assertEquals("qwenImage21Local", preset.legacyProviderId());
             assertEquals(preset.modelId(), preset.legacyModelId());
+            assertEquals(7_200_000L, preset.definition().path("executionTimeoutMs").asLong());
         }
     }
 
@@ -111,6 +112,7 @@ class QwenImagePresetContributorTest {
         assertEquals("9", compiled.outputNodeId());
         assertEquals("images", compiled.outputField());
         assertEquals(List.of("image/png"), compiled.allowedOutputMimeTypes());
+        assertEquals(7_200_000L, compiled.executionTimeoutMs());
     }
 
     @Test

@@ -163,9 +163,12 @@ class ComfyUiReferenceAssetUploaderTest {
             assertEquals("takeone/remote_2.bin", uploaded.videos().get(0).remoteFilename());
             assertEquals("takeone/remote_3.bin", uploaded.audios().get(0).remoteFilename());
             assertEquals("台词转写", uploaded.audios().get(0).transcript());
-            assertTrue(uploadedBodies.get(0).contains("name=\"image\"; filename=\"char.png\""));
-            assertTrue(uploadedBodies.get(1).contains("name=\"image\"; filename=\"clip.mp4\""));
-            assertTrue(uploadedBodies.get(2).contains("name=\"image\"; filename=\"voice.wav\""));
+            assertTrue(uploadedBodies.get(0).matches("(?s).*name=\"image\"; filename=\"toonflow_[0-9a-f]{8}_char\\.png\".*"));
+            assertTrue(uploadedBodies.get(1).matches("(?s).*name=\"image\"; filename=\"toonflow_[0-9a-f]{8}_clip\\.mp4\".*"));
+            assertTrue(uploadedBodies.get(2).matches("(?s).*name=\"image\"; filename=\"toonflow_[0-9a-f]{8}_voice\\.wav\".*"));
+            for (String body : uploadedBodies) {
+                assertTrue(!body.contains("name=\"overwrite\""), "上传参考素材不得发送 overwrite=true");
+            }
         } finally {
             server.stop(0);
         }
@@ -239,5 +242,39 @@ class ComfyUiReferenceAssetUploaderTest {
         } finally {
             server.stop(0);
         }
+    }
+
+    @Test
+    void rejectsEmptyDataUrlWith400AndOversizedBase64With413BeforeDecode() throws Exception {
+        ComfyUiReferenceAssetUploader uploader = new ComfyUiReferenceAssetUploader(
+                new PathSandbox(new PerPathMutexQueue()),
+                new MediaNetworkGuard(true),
+                objectMapper);
+        JsonNode def = objectMapper.readTree("""
+                {
+                  "inputs": {
+                    "referenceInputs": {
+                      "images": { "enabled": true, "minCount": 1, "maxCount": 1 }
+                    }
+                  }
+                }
+                """);
+
+        // 空 base64 载荷返回 400（而非 413）
+        JsonNode emptyPayload = objectMapper.readTree("""
+                { "images": [{ "dataUrl": "data:image/png;base64," }] }
+                """);
+        BusinessException emptyEx = assertThrows(BusinessException.class,
+                () -> uploader.validateOnly(def, emptyPayload, null));
+        assertEquals(400, emptyEx.getStatus());
+
+        // 超大 base64（超过 20MB 对应编码长度，含非法字符证明解码前即被拦截返回 413）
+        String oversized = "data:image/png;base64," + "!".repeat(28 * 1024 * 1024);
+        JsonNode oversizedPayload = objectMapper.createObjectNode()
+                .set("images", objectMapper.createArrayNode()
+                        .add(objectMapper.createObjectNode().put("dataUrl", oversized)));
+        BusinessException tooLargeEx = assertThrows(BusinessException.class,
+                () -> uploader.validateOnly(def, oversizedPayload, null));
+        assertEquals(413, tooLargeEx.getStatus());
     }
 }

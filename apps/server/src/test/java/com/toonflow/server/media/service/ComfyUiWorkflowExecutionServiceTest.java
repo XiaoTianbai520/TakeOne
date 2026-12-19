@@ -309,4 +309,112 @@ class ComfyUiWorkflowExecutionServiceTest {
             server.stop(0);
         }
     }
+
+    @Test
+    void failsFastWhenPromptDisappearsFromQueueAndDegradesGracefullyWhenQueueUnavailable() throws Exception {
+        String lostPromptId = "lost-job-001";
+        AtomicInteger queueChecks = new AtomicInteger(0);
+        AtomicInteger lastProgress = new AtomicInteger(-1);
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        try {
+            server.createContext("/prompt", exchange -> {
+                byte[] resp = ("{\"prompt_id\":\"" + lostPromptId + "\"}").getBytes(StandardCharsets.UTF_8);
+                exchange.sendResponseHeaders(200, resp.length);
+                exchange.getResponseBody().write(resp);
+                exchange.close();
+            });
+            server.createContext("/history/" + lostPromptId, exchange -> {
+                byte[] resp = "{}".getBytes(StandardCharsets.UTF_8);
+                exchange.sendResponseHeaders(200, resp.length);
+                exchange.getResponseBody().write(resp);
+                exchange.close();
+            });
+            server.createContext("/queue", exchange -> {
+                queueChecks.incrementAndGet();
+                byte[] resp = "{\"queue_running\":[],\"queue_pending\":[]}".getBytes(StandardCharsets.UTF_8);
+                exchange.sendResponseHeaders(200, resp.length);
+                exchange.getResponseBody().write(resp);
+                exchange.close();
+            });
+            server.start();
+
+            String baseUrl = "http://127.0.0.1:" + server.getAddress().getPort();
+            ResolvedComfyUiInstance instance = new ResolvedComfyUiInstance(
+                    "cui_lost", "丢任务实例", "personal", 1L, baseUrl, baseUrl, "comfyui:" + baseUrl,
+                    Map.of(), Set.of());
+            // 即使超时上限很大，连续 3 次 /queue 均不见该任务时也应立即快失败而非挂死
+            ComfyUiWorkflowExecutionService service = new ComfyUiWorkflowExecutionService(
+                    new PathSandbox(new PerPathMutexQueue()), new MediaNetworkGuard(true), objectMapper,
+                    20L, 1000, 3);
+            CompiledWorkflow compiled = new CompiledWorkflow(
+                    objectMapper.createObjectNode(), "9", "images", "image", Map.of(),
+                    List.of("image/png"), 14_400_000L, List.of());
+
+            BusinessException ex = assertThrows(BusinessException.class,
+                    () -> service.pollAndBuildDryRun(instance, compiled, lostPromptId, lastProgress::set, () -> false));
+            assertEquals(502, ex.getStatus());
+            assertTrue(ex.getMessage().contains("ComfyUI 远端任务已丢失"));
+            assertEquals(3, queueChecks.get());
+            assertEquals(-1, lastProgress.get(), "任务丢失期间不应虚构假进度");
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void enforcesBoundedStreamingDownloadCapAndRejectsOversizedViewPayloadWith413() throws Exception {
+        String promptId = "oversized-img-001";
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        try {
+            server.createContext("/prompt", exchange -> {
+                byte[] resp = ("{\"prompt_id\":\"" + promptId + "\"}").getBytes(StandardCharsets.UTF_8);
+                exchange.sendResponseHeaders(200, resp.length);
+                exchange.getResponseBody().write(resp);
+                exchange.close();
+            });
+            server.createContext("/history/" + promptId, exchange -> {
+                String json = "{\"" + promptId + "\":{\"status\":{\"completed\":true,\"status_str\":\"success\"},"
+                        + "\"outputs\":{\"9\":{\"images\":[{\"filename\":\"huge.png\",\"subfolder\":\"\",\"type\":\"output\"}]}}}}";
+                byte[] resp = json.getBytes(StandardCharsets.UTF_8);
+                exchange.sendResponseHeaders(200, resp.length);
+                exchange.getResponseBody().write(resp);
+                exchange.close();
+            });
+            server.createContext("/view", exchange -> {
+                exchange.getResponseHeaders().set("Content-Type", "image/png");
+                long total = 21L * 1024 * 1024;
+                exchange.sendResponseHeaders(200, total);
+                byte[] chunk = new byte[64 * 1024];
+                try (var out = exchange.getResponseBody()) {
+                    out.write(TINY_PNG);
+                    long written = TINY_PNG.length;
+                    while (written < total) {
+                        int n = (int) Math.min(chunk.length, total - written);
+                        out.write(chunk, 0, n);
+                        written += n;
+                    }
+                } catch (Exception ignored) {
+                    // 客户端在达到 20MB 上限时主动中止流读取属于预期行为
+                } finally {
+                    exchange.close();
+                }
+            });
+            server.start();
+
+            String baseUrl = "http://127.0.0.1:" + server.getAddress().getPort();
+            ResolvedComfyUiInstance instance = new ResolvedComfyUiInstance(
+                    "cui_big", "超大响应实例", "personal", 1L, baseUrl, baseUrl, "comfyui:" + baseUrl,
+                    Map.of(), Set.of());
+            ComfyUiWorkflowExecutionService service = new ComfyUiWorkflowExecutionService(
+                    new PathSandbox(new PerPathMutexQueue()), new MediaNetworkGuard(true), objectMapper, 20L, 10);
+            CompiledWorkflow compiled = new CompiledWorkflow(
+                    objectMapper.createObjectNode(), "9", "images", "image", Map.of());
+
+            BusinessException ex = assertThrows(BusinessException.class,
+                    () -> service.executeDryRun(instance, compiled));
+            assertEquals(413, ex.getStatus());
+        } finally {
+            server.stop(0);
+        }
+    }
 }

@@ -183,9 +183,8 @@ public class MediaGenerationToolkit {
         if (useJavaEngine) {
             String mediaType = String.valueOf(payload.get("mediaType"));
             JsonNode payloadNode = objectMapper.valueToTree(payload);
-            long projectId = context.projectId() == null ? 0L : context.projectId();
             List<String> files = mediaTaskService.executeSync(
-                    context.userId(), projectId, Path.of(context.workspaceDir()), mediaType, payloadNode,
+                    context.userId(), context.projectId(), Path.of(context.workspaceDir()), mediaType, payloadNode,
                     MediaTaskService.SOURCE_AGENT);
             try {
                 return objectMapper.writeValueAsString(files);

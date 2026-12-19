@@ -196,10 +196,8 @@ watch(
   selectedModel,
   (choice) => {
     if (!choice) return;
-    // ACT: 现有分辨率使用 K 单位；出现其他单位时再统一换算，未知名称排在数值选项之后。
-    if (!sizeOptions.value.includes(data.value.size)) data.value.size = sizeOptions.value.toSorted((left, right) =>
-      (Number.parseFloat(left) || Infinity) - (Number.parseFloat(right) || Infinity)
-    )[0]!;
+    // 保留模型声明的默认分辨率顺序（例如 Qwen 声明 ["1K", "0.5MP", "2K"] 时默认选中 "1K"）。
+    if (!sizeOptions.value.includes(data.value.size)) data.value.size = sizeOptions.value[0]!;
     if (!ratioOptions.value.includes(data.value.ratio)) data.value.ratio = ratioOptions.value.includes("16:9") ? "16:9" : ratioOptions.value[0]!;
     if (choice.customParameters?.length) {
       data.value.other = resolveCanvasCustomParamValues(choice.customParameters, data.value.other);

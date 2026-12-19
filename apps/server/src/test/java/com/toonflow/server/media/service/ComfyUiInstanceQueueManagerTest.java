@@ -153,4 +153,52 @@ class ComfyUiInstanceQueueManagerTest {
         assertTrue(task3Done.await(5, TimeUnit.SECONDS));
         assertEquals(List.of("task-1", "task-3"), executed);
     }
+
+    @Test
+    void singleFlightRemoteCancelInvokesActionAtMostOnceAndPreservesConfirmedResult() throws Exception {
+        ComfyUiInstanceQueueManager.ExecutionHandle handle =
+                new ComfyUiInstanceQueueManager.ExecutionHandle("task-sf", "comfyui:http://127.0.0.1:8188", 1L);
+        AtomicInteger invocations = new AtomicInteger(0);
+        CountDownLatch entered = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+
+        var t1Result = new java.util.concurrent.atomic.AtomicReference<ComfyUiRemoteControlService.CancelResult>();
+        var t2Result = new java.util.concurrent.atomic.AtomicReference<ComfyUiRemoteControlService.CancelResult>();
+
+        Thread t1 = new Thread(() -> t1Result.set(handle.executeSingleFlightRemoteCancel(() -> {
+            invocations.incrementAndGet();
+            entered.countDown();
+            try {
+                release.await(5, TimeUnit.SECONDS);
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+            }
+            return new ComfyUiRemoteControlService.CancelResult(true, "confirmed", "cancelled_via_api", "已取消");
+        })));
+        t1.start();
+        assertTrue(entered.await(5, TimeUnit.SECONDS));
+
+        Thread t2 = new Thread(() -> t2Result.set(handle.executeSingleFlightRemoteCancel(() -> {
+            invocations.incrementAndGet();
+            return new ComfyUiRemoteControlService.CancelResult(false, "uncertain", "not_found", "二次调用不应发生");
+        })));
+        t2.start();
+        Thread.sleep(50);
+        release.countDown();
+        t1.join(5000);
+        t2.join(5000);
+
+        assertEquals(1, invocations.get(), "并发取消只能触发一次远端取消调用");
+        assertTrue(t1Result.get().confirmed());
+        assertTrue(t2Result.get().confirmed());
+        assertEquals("confirmed", t2Result.get().cancelState());
+
+        // 已确认取消后再次调用仍复用确认结果，不会再次打向远端
+        var t3Result = handle.executeSingleFlightRemoteCancel(() -> {
+            invocations.incrementAndGet();
+            return new ComfyUiRemoteControlService.CancelResult(false, "uncertain", "not_found", "不应触发");
+        });
+        assertEquals(1, invocations.get());
+        assertTrue(t3Result.confirmed());
+    }
 }

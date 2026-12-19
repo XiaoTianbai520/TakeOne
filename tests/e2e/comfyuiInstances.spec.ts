@@ -99,6 +99,15 @@ test("ComfyUI 实例管理：管理员添加公共实例，创作者查看、添
   await expect(publicCard.getByText(/ComfyUI 0\.3\.30/)).toBeVisible();
   await expect(page.locator("body")).not.toContainText(publicToken);
 
+  // 公共实例不会自动加入全局内网白名单；管理员需显式在授权内网地址中登记后，创作者才能创建指向该内网地址的个人实例
+  const authListBefore = await page.request.get("/api/comfyui/authorized-endpoints");
+  await expect(authListBefore).toBeOK();
+  expect(await authListBefore.text()).not.toContain(comfyUrl);
+
+  await expect(await page.request.post("/api/comfyui/authorized-endpoints", {
+    data: { endpointUrl: comfyUrl, description: "E2E 显式授权个人实例内网地址" },
+  })).toBeOK();
+
   // 2. 切换为普通创作者，验证公共实例只读展示、个人实例连接测试与配置保留
   await page.context().clearCookies();
   const creator = await registerUser(page, "e2e_creator");

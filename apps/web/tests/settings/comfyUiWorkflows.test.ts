@@ -14,6 +14,7 @@ import {
   type ComfyUiWorkflow,
   type ComfyUiWorkflowDraftForm,
 } from "@/components/settings/panels/mediaModel/comfyUiWorkflowApi";
+import { toolDefinitions as videoToolDefinitions } from "@/nodes/videoGenerationNode/toolDefinitions";
 
 vi.mock("axios", () => ({
   default: {
@@ -281,5 +282,218 @@ describe("ComfyUI 工作流声明式解析、参数初始化与接口客户端",
     expect(validateModelReferencesForCanvas(h3L2vRefs, { firstFrame: 1, lastFrame: 1 })).toContain("首帧");
     expect(validateModelReferencesForCanvas(h3L2vRefs, { lastFrame: 0 })).toContain("尾帧");
     expect(validateModelReferencesForCanvas(h3L2vRefs, { lastFrame: 1 })).toBeNull();
+  });
+
+  it("复制并编辑保存 h3T2v、qwenImage21Edit 与 breezeTtsClone 草稿时无损保留所有高级声明字段", () => {
+    const makeWorkflow = (draftDefinition: Record<string, unknown>, mediaType: "image" | "video" | "audio"): ComfyUiWorkflow => ({
+      id: `cwf_${String(draftDefinition.modelId)}`,
+      instanceId: "cui_1",
+      scope: "personal",
+      ownerUserId: 1,
+      modelId: String(draftDefinition.modelId),
+      name: String(draftDefinition.name),
+      mediaType,
+      generationMode: String(draftDefinition.generationMode),
+      status: "draft",
+      publishedVersionId: null,
+      publishedVersionNumber: 0,
+      enabled: false,
+      hasUnpublishedChanges: false,
+      lastValidation: null,
+      copiedFromWorkflowId: "cwf_public_src",
+      revision: "rev-preset",
+      canEdit: true,
+      canDelete: true,
+      canPublish: true,
+      canCopy: true,
+      canToggleEnabled: false,
+      publishedDefinition: null,
+      createdAt: null,
+      updatedAt: null,
+      draftDefinition: draftDefinition as ComfyUiWorkflow["draftDefinition"],
+    });
+
+    // 1. MiniMax H3 T2V: optional 分支、executionTimeoutMs、modelPreferences、durationResolutionMap、modes、outputs format/mimeTypes
+    const h3T2v = makeWorkflow({
+      name: "H3 T2V 副本",
+      modelId: "h3T2vCopy",
+      mediaType: "video",
+      generationMode: "text2video",
+      executionTimeoutMs: 14_400_000,
+      modelPreferences: [
+        { nodeId: "2", inputName: "clip_name", preferred: ["nvfp4.safetensors", "int8.safetensors"] },
+      ],
+      workflowJson: {
+        "2": { class_type: "CLIPLoader", inputs: { clip_name: "int8.safetensors" } },
+        "14": { class_type: "SaveVideo", inputs: { video: ["2", 0] } },
+      },
+      inputs: {
+        prompt: { enabled: true, required: true, maxLength: 4000 },
+        supportedRatios: ["16:9", "9:16", "21:9"],
+        supportedResolutions: ["352p", "480p"],
+        supportedDurations: [5, 8, 10],
+        durationResolutionMap: [{ duration: [5, 8, 10], resolution: ["352p", "480p"] }],
+        modes: ["text"],
+        supportsAudio: true,
+        allowWatermark: false,
+        strictCustomParameters: true,
+        customParameters: [
+          { name: "profile", label: "加速档位", type: "select", default: "turbo8", options: ["official", "turbo8"] },
+        ],
+      },
+      bindings: [
+        {
+          kind: "conditional",
+          optional: true,
+          when: { source: "custom.profile", op: "equals", value: "turbo8" },
+          then: { addNodes: { "24": { class_type: "BlockSparseAttention", inputs: {} } } },
+        },
+      ],
+      outputs: [{ nodeId: "14", mediaType: "video", field: "videos", format: "mp4", mimeTypes: ["video/mp4"] }],
+    }, "video");
+
+    const h3Form = workflowToDraftForm(h3T2v);
+    h3Form.name = "H3 T2V 个人修改版";
+    const h3Rebuilt = buildComfyUiWorkflowPayload(h3Form, "rev-preset").definition as Record<string, unknown>;
+    expect(h3Rebuilt.name).toBe("H3 T2V 个人修改版");
+    expect(h3Rebuilt.executionTimeoutMs).toBe(14_400_000);
+    expect(h3Rebuilt.modelPreferences).toEqual([
+      { nodeId: "2", inputName: "clip_name", preferred: ["nvfp4.safetensors", "int8.safetensors"] },
+    ]);
+    const h3Inputs = h3Rebuilt.inputs as Record<string, unknown>;
+    expect((h3Inputs.prompt as Record<string, unknown>).maxLength).toBe(4000);
+    expect(h3Inputs.durationResolutionMap).toEqual([{ duration: [5, 8, 10], resolution: ["352p", "480p"] }]);
+    expect(h3Inputs.modes).toEqual(["text"]);
+    expect(h3Inputs.allowWatermark).toBe(false);
+    expect(h3Inputs.strictCustomParameters).toBe(true);
+    expect((h3Rebuilt.bindings as Array<Record<string, unknown>>)[0]?.optional).toBe(true);
+    expect((h3Rebuilt.outputs as Array<Record<string, unknown>>)[0]).toEqual({
+      nodeId: "14",
+      mediaType: "video",
+      field: "videos",
+      format: "mp4",
+      mimeTypes: ["video/mp4"],
+    });
+
+    // 2. Qwen 2.1 Edit: fallback、allowMask/maxBatchSize/allowQuality/supportedOutputFormats、acceptMimeTypes、imageSizes/imageRatios 编辑
+    const qwenEdit = makeWorkflow({
+      name: "Qwen Edit 副本",
+      modelId: "qwenEditCopy",
+      mediaType: "image",
+      generationMode: "image2image",
+      executionTimeoutMs: 7_200_000,
+      workflowJson: {
+        "7": { class_type: "KSampler", inputs: { steps: 25 } },
+        "9": { class_type: "SaveImage", inputs: { images: ["7", 0] } },
+      },
+      inputs: {
+        prompt: { enabled: true, required: true },
+        imageSizes: ["1K", "0.5MP", "2K"],
+        supportedSizes: ["1K", "0.5MP", "2K"],
+        imageRatios: ["1:1", "16:9"],
+        supportedRatios: ["1:1", "16:9"],
+        modes: ["singleImage"],
+        allowMask: false,
+        maxBatchSize: 1,
+        allowQuality: false,
+        supportedOutputFormats: ["png"],
+        referenceInputs: {
+          images: { enabled: true, required: true, minCount: 1, maxCount: 1, acceptMimeTypes: ["image/png", "image/jpeg", "image/webp"] },
+          maxTotalCount: 1,
+        },
+        customParameters: [],
+      },
+      bindings: [
+        { kind: "input", nodeId: "7", inputName: "steps", source: "custom.steps", fallback: 25 },
+      ],
+      outputs: [{ nodeId: "9", mediaType: "image", field: "images", format: "png", mimeTypes: ["image/png"] }],
+    }, "image");
+
+    const qwenForm = workflowToDraftForm(qwenEdit);
+    qwenForm.imageSizes = ["1K", "2K"];
+    qwenForm.imageRatios = ["1:1", "16:9", "21:9"];
+    const qwenRebuilt = buildComfyUiWorkflowPayload(qwenForm).definition as Record<string, unknown>;
+    expect(qwenRebuilt.executionTimeoutMs).toBe(7_200_000);
+    const qwenInputs = qwenRebuilt.inputs as Record<string, unknown>;
+    expect(qwenInputs.imageSizes).toEqual(["1K", "2K"]);
+    expect(qwenInputs.supportedSizes).toEqual(["1K", "2K"]);
+    expect(qwenInputs.imageRatios).toEqual(["1:1", "16:9", "21:9"]);
+    expect(qwenInputs.allowMask).toBe(false);
+    expect(qwenInputs.maxBatchSize).toBe(1);
+    expect(qwenInputs.allowQuality).toBe(false);
+    expect(qwenInputs.supportedOutputFormats).toEqual(["png"]);
+    expect(((qwenInputs.referenceInputs as Record<string, Record<string, unknown>>).images)?.acceptMimeTypes)
+      .toEqual(["image/png", "image/jpeg", "image/webp"]);
+    expect((qwenRebuilt.bindings as Array<Record<string, unknown>>)[0]?.fallback).toBe(25);
+    expect((qwenRebuilt.outputs as Array<Record<string, unknown>>)[0]).toEqual({
+      nodeId: "9",
+      mediaType: "image",
+      field: "images",
+      format: "png",
+      mimeTypes: ["image/png"],
+    });
+
+    // 3. Breeze TTS Clone: allowCustomVoice=false、timeoutSeconds、allowSpeed/Volume/Pitch/Emotion、supportedSampleRates/Languages、audio acceptMimeTypes
+    const breezeClone = makeWorkflow({
+      name: "Breeze Clone 副本",
+      modelId: "breezeCloneCopy",
+      mediaType: "audio",
+      generationMode: "voice_clone",
+      timeoutSeconds: 3600,
+      workflowJson: {
+        "4": { class_type: "BreezeTTS", inputs: { cfg_scale: 4.0 } },
+        "9": { class_type: "SaveAudioAdvanced", inputs: { audio: ["4", 0] } },
+      },
+      inputs: {
+        prompt: { enabled: true, required: true },
+        allowCustomVoice: false,
+        allowSpeed: false,
+        allowVolume: false,
+        allowPitch: false,
+        allowEmotion: false,
+        supportedFormats: ["wav", "mp3", "ogg_opus"],
+        supportedSampleRates: [24000],
+        supportedLanguages: ["zh", "en"],
+        referenceInputs: {
+          audios: {
+            enabled: true,
+            required: true,
+            minCount: 1,
+            maxCount: 1,
+            acceptsTranscript: true,
+            acceptMimeTypes: ["audio/wav", "audio/flac", "audio/mpeg", "audio/ogg"],
+          },
+        },
+        customParameters: [],
+      },
+      bindings: [
+        { kind: "input", nodeId: "4", inputName: "cfg_scale", source: "custom.cfgScale", fallback: 4.0 },
+      ],
+      outputs: [{ nodeId: "9", mediaType: "audio", field: "audio", mimeTypes: ["audio/flac", "audio/mpeg", "audio/ogg"] }],
+    }, "audio");
+
+    const breezeForm = workflowToDraftForm(breezeClone);
+    const breezeRebuilt = buildComfyUiWorkflowPayload(breezeForm).definition as Record<string, unknown>;
+    expect(breezeRebuilt.timeoutSeconds).toBe(3600);
+    const breezeInputs = breezeRebuilt.inputs as Record<string, unknown>;
+    expect(breezeInputs.allowCustomVoice).toBe(false);
+    expect(breezeInputs.allowSpeed).toBe(false);
+    expect(breezeInputs.allowVolume).toBe(false);
+    expect(breezeInputs.allowPitch).toBe(false);
+    expect(breezeInputs.allowEmotion).toBe(false);
+    expect(breezeInputs.supportedSampleRates).toEqual([24000]);
+    expect(breezeInputs.supportedLanguages).toEqual(["zh", "en"]);
+    expect(((breezeInputs.referenceInputs as Record<string, Record<string, unknown>>).audios)?.acceptMimeTypes)
+      .toEqual(["audio/wav", "audio/flac", "audio/mpeg", "audio/ogg"]);
+    expect((breezeRebuilt.bindings as Array<Record<string, unknown>>)[0]?.fallback).toBe(4.0);
+    expect((breezeRebuilt.outputs as Array<Record<string, unknown>>)[0]?.mimeTypes)
+      .toEqual(["audio/flac", "audio/mpeg", "audio/ogg"]);
+  });
+
+  it("视频节点 setConfig 工具允许自定义工作流声明的扩展画幅比例（如 21:9）", () => {
+    const parsed = videoToolDefinitions.setConfig.parameters.safeParse({ ratio: "21:9" });
+    expect(parsed.success).toBe(true);
+    const emptyRatio = videoToolDefinitions.setConfig.parameters.safeParse({ ratio: "" });
+    expect(emptyRatio.success).toBe(false);
   });
 });

@@ -20,7 +20,6 @@ import com.toonflow.server.media.mapper.ComfyUiWorkflowVersionMapper;
 import com.toonflow.server.media.service.ComfyUiInstanceService.ResolvedComfyUiInstance;
 import com.toonflow.server.media.service.ComfyUiWorkflowCompiler.CompiledWorkflow;
 import com.toonflow.server.media.service.ComfyUiWorkflowCompiler.UploadedReferences;
-import com.toonflow.server.media.service.ComfyUiWorkflowExecutionService.DryRunOutput;
 import com.toonflow.server.media.service.ComfyUiWorkflowValidator.ValidationIssue;
 import com.toonflow.server.media.service.ComfyUiWorkflowValidator.ValidationResult;
 import com.toonflow.server.service.workspace.ProjectAccess;
@@ -229,6 +228,7 @@ public class ComfyUiWorkflowService {
             throw new BusinessException(400, "请求参数必须为 JSON 对象", null);
         }
         ComfyUiWorkflow existing = requireManageableWorkflow(current, workflowId);
+        String oldRevision = existing.getRevision();
         checkRevision(existing, optionalText(requestParam, "revision"));
 
         ObjectNode definition = extractAndNormalizeDefinition(requestParam, existing.getDraftDefinition());
@@ -255,8 +255,21 @@ public class ComfyUiWorkflowService {
         existing.setUpdatedAt(OffsetDateTime.now());
         existing.setRevision(computeRevision(existing));
 
+        final String expectedRevision = oldRevision;
         try {
-            transaction.executeWithoutResult(tx -> workflowMapper.updateById(existing));
+            transaction.executeWithoutResult(tx -> {
+                var casWrapper = Wrappers.<ComfyUiWorkflow>lambdaQuery()
+                        .eq(ComfyUiWorkflow::getId, existing.getId());
+                if (expectedRevision == null) {
+                    casWrapper.isNull(ComfyUiWorkflow::getRevision);
+                } else {
+                    casWrapper.eq(ComfyUiWorkflow::getRevision, expectedRevision);
+                }
+                int affected = workflowMapper.update(existing, casWrapper);
+                if (affected == 0) {
+                    throw new BusinessException(409, "工作流草稿已被他人修改，请刷新后重试", Map.of("code", "ESTALE"));
+                }
+            });
         } catch (DuplicateKeyException ex) {
             throw new BusinessException(409, "同一实例下模型 ID「" + modelId + "」已存在", Map.of("code", "EEXIST"));
         }
@@ -518,80 +531,6 @@ public class ComfyUiWorkflowService {
             if (each != null && each.getId() != null) {
                 result.put(each.getId(), each.getName());
             }
-        }
-        return result;
-    }
-
-    /**
-     * 试运行工作流（遵循实例访问权限、输入校验与项目 RBAC）。
-     * 若传入授权项目目录则原子保存产物至项目目录；否则返回脱敏内存预览，避免未授权磁盘写入。
-     */
-    public Map<String, Object> dryRunWorkflow(
-            CurrentUser current,
-            String workflowId,
-            JsonNode requestParam,
-            ProjectAccess projectAccess) {
-        ComfyUiWorkflow wf = requireVisibleWorkflow(current, workflowId);
-        ResolvedComfyUiInstance resolvedInstance = instanceService.requireAccessibleInstance(current, wf.getInstanceId());
-
-        boolean canEdit = canManageWorkflow(current, wf);
-        boolean requestDraft = requestParam == null || !requestParam.has("useDraft") || requestParam.path("useDraft").asBoolean(true);
-        boolean useDraft = canEdit && requestDraft;
-
-        JsonNode definition;
-        int versionNumber;
-        if (useDraft) {
-            definition = wf.getDraftDefinition();
-            versionNumber = wf.getPublishedVersionNumber() == null ? 0 : wf.getPublishedVersionNumber();
-            ValidationResult staticCheck = validator.validateStaticOnly(definition);
-            if (!staticCheck.valid()) {
-                throw new BusinessException(400, buildValidationFailureMessage(staticCheck),
-                        Map.of("code", CODE_WORKFLOW_VALIDATION_FAILED, "validation", objectMapper.valueToTree(staticCheck)));
-            }
-        } else {
-            if (!STATUS_PUBLISHED.equals(wf.getStatus()) || wf.getPublishedVersionId() == null) {
-                throw new BusinessException(400, "该工作流尚未发布，无可执行版本", null);
-            }
-            ComfyUiWorkflowVersion ver = versionMapper.selectById(wf.getPublishedVersionId());
-            if (ver == null || ver.getDefinitionJson() == null) {
-                throw new BusinessException(404, "已发布的工作流版本不存在", null);
-            }
-            definition = ver.getDefinitionJson();
-            versionNumber = ver.getVersionNumber();
-        }
-
-        // 先执行纯参数/约束校验（快速失败），再经授权路径上传参考素材并编译最终图
-        compiler.compile(definition, requestParam);
-        Path workspaceRoot = projectAccess == null ? null : projectAccess.directory();
-        UploadedReferences uploadedRefs = referenceUploader.uploadAll(resolvedInstance, definition, requestParam, workspaceRoot);
-        CompiledWorkflow compiled = compiler.compile(definition, requestParam, uploadedRefs);
-        Map<String, Object> result = new LinkedHashMap<>();
-        result.put("workflowId", wf.getId());
-        result.put("instanceId", wf.getInstanceId());
-        result.put("modelId", wf.getModelId());
-        result.put("mediaType", compiled.mediaType());
-        result.put("usedDraft", useDraft);
-        result.put("versionNumber", versionNumber);
-
-        if (projectAccess != null) {
-            String outputDir = requestParam != null ? requestParam.path("outputDirectory").asText("").trim() : "";
-            List<String> paths = executionService.executeToWorkspace(
-                    resolvedInstance, compiled, projectAccess.directory(), outputDir, null, null);
-            List<Map<String, String>> files = new ArrayList<>(paths.size());
-            for (String p : paths) {
-                files.add(Map.of(
-                        "path", p,
-                        "mimeType", ComfyUiWorkflowExecutionService.inferMimeType(p, compiled.mediaType()),
-                        "mediaType", compiled.mediaType()));
-            }
-            result.put("files", files);
-        } else {
-            DryRunOutput dry = executionService.executeDryRun(resolvedInstance, compiled);
-            result.put("promptId", dry.promptId());
-            result.put("mimeType", dry.mimeType());
-            result.put("fileName", dry.fileName());
-            result.put("dataUrl", dry.dataUrl());
-            result.put("byteSize", dry.byteSize());
         }
         return result;
     }
@@ -859,20 +798,6 @@ public class ComfyUiWorkflowService {
         String outputDir = requestPayload == null ? "" : requestPayload.path("outputDirectory").asText("").trim();
         return executionService.executeToWorkspace(
                 resolvedInstance, compiled, workspaceRoot, outputDir, progressCallback, externalTaskIdCallback);
-    }
-
-    /** 估算 ComfyUI 工作流生成费用（固定返回本地/实例算力说明，符合前端 tips 契约）。 */
-    public Map<String, Object> estimateComfyUiPrice(long userId, String instanceId, String modelId) {
-        ResolvedWorkflowExecution target = resolveExecutionTarget(userId, instanceId, modelId, null);
-        Map<String, Object> result = new LinkedHashMap<>();
-        result.put("providerId", target.instance().id());
-        result.put("modelId", target.version().getModelId());
-        result.put("price", "本地算力");
-        result.put("tips", "使用 ComfyUI 实例「" + target.instance().name() + "」算力，无平台额外费用");
-        result.put("amount", 0.0);
-        result.put("currency", "CNY");
-        result.put("estimated", true);
-        return result;
     }
 
     // ==================== 内部权限与序列化辅助 ====================
@@ -1206,7 +1131,7 @@ public class ComfyUiWorkflowService {
         item.put("type", ver.getMediaType());
         item.put("protocol", "comfyui");
         item.put("generationMode", ver.getGenerationMode());
-        item.put("supportsPrice", false);
+        item.put("supportsPrice", true);
         item.put("workflowId", wf.getId());
         item.put("workflowScope", wf.getScope());
         item.put("workflowVersionId", ver.getId());

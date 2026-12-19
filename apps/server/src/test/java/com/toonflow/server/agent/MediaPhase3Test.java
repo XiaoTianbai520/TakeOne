@@ -194,4 +194,24 @@ class MediaPhase3Test {
         sandbox.writeAtomic(tempDir, rel, Base64.getDecoder().decode("iVBORw0KGgo="));
         assertTrue(Files.isRegularFile(tempDir.resolve(rel)));
     }
+
+    @Test
+    void sanitizesUnexpectedRuntimeExceptionMessagesInMediaTaskService() {
+        MediaGenerationTaskMapper mapper = mock(MediaGenerationTaskMapper.class);
+        DeclarativeMediaProviderEngine engine = mock(DeclarativeMediaProviderEngine.class);
+        when(engine.executeGeneration(
+                any(Long.class), any(), any(), any(), any(), any(), any(), any()))
+                .thenThrow(new IllegalStateException("FATAL: password authentication failed for jdbc://secret-db-pass"));
+
+        MediaTaskService service = new MediaTaskService(mapper, engine, objectMapper);
+        ObjectNode req = objectMapper.createObjectNode();
+        req.put("providerId", "demoImage");
+        req.put("modelId", "img-1");
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> service.executeSync(7L, null, Path.of("/ws/demo"), "image", req));
+        assertEquals(500, ex.getStatus());
+        assertEquals("媒体生成失败", ex.getMessage());
+        assertFalse(ex.getMessage().contains("secret-db-pass"));
+    }
 }

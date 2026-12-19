@@ -98,6 +98,7 @@ public class QwenImagePresetContributor implements ComfyUiBuiltinPresetContribut
         def.put("description", edit
                 ? "Qwen-Image-2.1 单图指令编辑（25步/CFG1/Euler/simple，32对齐像素预算，不支持蒙版，输出 PNG）"
                 : "Qwen-Image-2.1 文生图（25步/CFG1/Euler/simple，32对齐像素预算，输出 PNG）");
+        def.put("executionTimeoutMs", 7_200_000L);
 
         def.set("workflowJson", buildWorkflowGraph(edit));
         def.set("inputs", buildInputsSpec(edit));
