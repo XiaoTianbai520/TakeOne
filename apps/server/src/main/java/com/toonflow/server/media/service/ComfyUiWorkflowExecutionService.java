@@ -225,7 +225,7 @@ public class ComfyUiWorkflowExecutionService {
         List<DownloadedAsset> assets = new ArrayList<>(refs.size());
         for (OutputFileRef ref : refs) {
             byte[] bytes = downloadViewFile(client, instance, ref);
-            String mimeType = validateAndInferMediaMime(bytes, ref.filename(), compiled.mediaType());
+            String mimeType = validateAndInferMediaMime(bytes, ref.filename(), compiled.mediaType(), compiled.allowedOutputMimeTypes());
             assets.add(new DownloadedAsset(ref.filename(), mimeType, bytes));
         }
         return assets;
@@ -257,7 +257,7 @@ public class ComfyUiWorkflowExecutionService {
         List<DownloadedAsset> assets = new ArrayList<>(refs.size());
         for (OutputFileRef ref : refs) {
             byte[] bytes = downloadViewFile(client, instance, ref);
-            String mimeType = validateAndInferMediaMime(bytes, ref.filename(), compiled.mediaType());
+            String mimeType = validateAndInferMediaMime(bytes, ref.filename(), compiled.mediaType(), compiled.allowedOutputMimeTypes());
             assets.add(new DownloadedAsset(ref.filename(), mimeType, bytes));
         }
         return new ExecutionBundle(promptId, assets);
@@ -536,7 +536,11 @@ public class ComfyUiWorkflowExecutionService {
         out.addAll(pool);
     }
 
-    private static String validateAndInferMediaMime(byte[] bytes, String fileName, String mediaType) {
+    private static String validateAndInferMediaMime(
+            byte[] bytes,
+            String fileName,
+            String mediaType,
+            List<String> allowedOutputMimeTypes) {
         if (bytes == null || bytes.length == 0) {
             throw new BusinessException(502, "ComfyUI 返回的媒体产物为空", null);
         }
@@ -552,6 +556,12 @@ public class ComfyUiWorkflowExecutionService {
                 default -> "图片";
             };
             throw new BusinessException(502, "ComfyUI 返回的文件不是有效的" + typeLabel + "格式", null);
+        }
+        if (allowedOutputMimeTypes != null && !allowedOutputMimeTypes.isEmpty()
+                && !allowedOutputMimeTypes.contains(detected.toLowerCase(Locale.ROOT))) {
+            throw new BusinessException(502,
+                    "ComfyUI 返回产物类型（" + detected + "）不符合工作流输出约束（要求：" + String.join("、", allowedOutputMimeTypes) + "）",
+                    null);
         }
         return detected;
     }

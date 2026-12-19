@@ -28,7 +28,7 @@
         <promptInput v-model="data.promptModel" v-model:text="data.prompt" :references="referenceMentions" placeholder="描述您想要的音频效果或输入待朗读文本" expandable />
         <div class="promptFooter">
           <el-select
-            v-model="data.model"
+            :modelValue="selectedModelKey"
             class="modelSelect"
             filterable
             :loading="modelsLoading"
@@ -37,6 +37,7 @@
             aria-label="音频生成模型"
             noDataText="请先在设置中添加音频模型"
             placement="top-start"
+            @update:modelValue="(val: string) => (data.model = val)"
             @visibleChange="(visible: boolean) => visible && loadModels().catch(error => showNodeError(error, '模型读取失败'))">
             <template #prefix><icon-music-bolt :size="17" /></template>
             <el-option-group v-for="provider in modelGroups" :key="provider.id" :label="provider.label">
@@ -98,6 +99,10 @@ import {
   resolveCanvasCustomParamValues,
   validateModelReferencesForCanvas,
 } from "@/components/settings/panels/mediaModel/comfyUiWorkflowApi";
+import {
+  findCanvasMediaModel,
+  resolveCanvasModelSelectValue,
+} from "@/components/settings/panels/mediaModel/comfyUiPresetMigrationApi";
 import audioPlayer from "@/nodes/audioNode/components/audioPlayer.vue";
 import promptInput from "@/nodes/nodeCore/components/promptInput.vue";
 import referenceItem from "@/nodes/nodeCore/components/referenceItem.vue";
@@ -165,7 +170,8 @@ const generationState = useNodeGeneration(outputs, () => {
 const { generating } = generationState;
 const busy = computed(() => generating.value || uploading.value || deleting.value);
 watch(busy, value => { if (!value && modelsRefreshPending) void refreshProviderModels(); });
-const selectedModel = computed(() => models.value.find(item => JSON.stringify([item.providerId, item.modelId]) === data.value.model));
+const selectedModel = computed(() => findCanvasMediaModel(models.value, data.value.model));
+const selectedModelKey = computed(() => resolveCanvasModelSelectValue(models.value, data.value.model));
 const unavailableSavedModel = computed(() => {
   if (selectedModel.value || !data.value.model) return null;
   return parseCanvasModelSelection(data.value.model);
@@ -414,7 +420,7 @@ nodeTools.register({
     await loadModels();
     signal?.throwIfAborted();
     if (busy.value || disposed) throw new Error("音频正在处理或节点已关闭，请稍后修改配置");
-    const choice = args.modelId === undefined ? selectedModel.value : models.value.find(item => item.providerId === args.providerId && item.modelId === args.modelId);
+    const choice = args.modelId === undefined ? selectedModel.value : findCanvasMediaModel(models.value, JSON.stringify([args.providerId, args.modelId]));
     if (!choice) throw new Error("请选择 getConfig 返回的有效音频模型");
     if (args.voice && !choice.allowCustomVoice && choice.voices?.length && !choice.voices.some(item => item.voice === args.voice)) throw new Error("请选择当前模型的有效音色");
     if (args.language !== undefined && !languageOptions.some(item => item.value === args.language)) throw new Error("请选择 getConfig 返回的有效语种");

@@ -122,7 +122,17 @@ public class ComfyUiWorkflowCompiler {
             String outputNodeId,
             String outputField,
             String mediaType,
-            Map<String, Object> resolvedInputs) {
+            Map<String, Object> resolvedInputs,
+            List<String> allowedOutputMimeTypes) {
+
+        public CompiledWorkflow(
+                ObjectNode promptGraph,
+                String outputNodeId,
+                String outputField,
+                String mediaType,
+                Map<String, Object> resolvedInputs) {
+            this(promptGraph, outputNodeId, outputField, mediaType, resolvedInputs, List.of());
+        }
     }
 
     private final ObjectMapper objectMapper;
@@ -179,6 +189,9 @@ public class ComfyUiWorkflowCompiler {
             }
         }
 
+        // 1.1 校验通用声明式输入约束（蒙版、批次数量、画质、输出格式）
+        validateDeclarativeInputConstraints(inputsSpec, payload);
+
         // 2. 校验参考素材数量与组合约束（提交前快速失败）
         UploadedReferences effectiveRefs = uploadedReferences != null
                 ? uploadedReferences
@@ -195,6 +208,13 @@ public class ComfyUiWorkflowCompiler {
         resolvedInputs.put("text", text);
 
         String negativeDefault = inputsSpec.path("negativePrompt").path("default").asText("");
+        if (payload.has("negativePrompt") && !payload.get("negativePrompt").isNull() && !payload.get("negativePrompt").isTextual()) {
+            throw new BusinessException(400, "negativePrompt 须为字符串", null);
+        }
+        if (otherNode.isObject() && otherNode.has("negativePrompt")
+                && !otherNode.get("negativePrompt").isNull() && !otherNode.get("negativePrompt").isTextual()) {
+            throw new BusinessException(400, "negativePrompt 须为字符串", null);
+        }
         String negativePrompt = payload.has("negativePrompt") && payload.get("negativePrompt").isTextual()
                 ? payload.get("negativePrompt").textValue()
                 : (otherNode.has("negativePrompt") && otherNode.get("negativePrompt").isTextual()
@@ -314,8 +334,89 @@ public class ComfyUiWorkflowCompiler {
         if (outputField.isEmpty()) {
             outputField = defaultOutputField(mediaType);
         }
+        List<String> allowedOutputMimeTypes = extractAllowedOutputMimeTypes(primaryOutput);
 
-        return new CompiledWorkflow(compiledGraph, outputNodeId, outputField, mediaType, resolvedInputs);
+        return new CompiledWorkflow(compiledGraph, outputNodeId, outputField, mediaType, resolvedInputs, allowedOutputMimeTypes);
+    }
+
+    private static void validateDeclarativeInputConstraints(JsonNode inputsSpec, JsonNode payload) {
+        if (inputsSpec == null || !inputsSpec.isObject() || payload == null || !payload.isObject()) {
+            return;
+        }
+        if (inputsSpec.has("allowMask") && inputsSpec.get("allowMask").isBoolean()
+                && !inputsSpec.get("allowMask").asBoolean()) {
+            JsonNode mask = payload.get("mask");
+            if (mask != null && !mask.isNull() && !(mask.isTextual() && mask.textValue().isBlank())) {
+                throw new BusinessException(400, "此工作流不支持蒙版，请使用整图编辑指令", null);
+            }
+        }
+        if (inputsSpec.has("maxBatchSize") && inputsSpec.get("maxBatchSize").isIntegralNumber()) {
+            int maxBatch = Math.max(1, inputsSpec.get("maxBatchSize").asInt());
+            JsonNode nNode = payload.get("n");
+            if (nNode != null && !nNode.isNull()) {
+                if (!nNode.isIntegralNumber() || nNode.asInt() < 1 || nNode.asInt() > maxBatch) {
+                    throw new BusinessException(400, "此工作流每次仅支持生成 1.." + maxBatch + " 个产物", null);
+                }
+            }
+        }
+        if (inputsSpec.has("allowQuality") && inputsSpec.get("allowQuality").isBoolean()
+                && !inputsSpec.get("allowQuality").asBoolean()) {
+            JsonNode quality = payload.get("quality");
+            if (quality != null && !quality.isNull() && !(quality.isTextual() && quality.textValue().isBlank())) {
+                throw new BusinessException(400, "此工作流使用固定画质配置，不支持传入 quality", null);
+            }
+        }
+        JsonNode allowedOutputFormats = inputsSpec.path("supportedOutputFormats");
+        if (allowedOutputFormats.isArray() && !allowedOutputFormats.isEmpty()) {
+            JsonNode outputFormat = payload.get("outputFormat");
+            if (outputFormat != null && !outputFormat.isNull()) {
+                String actual = outputFormat.asText("").trim().toLowerCase(Locale.ROOT);
+                if (!actual.isEmpty()) {
+                    Set<String> allowed = new LinkedHashSet<>();
+                    for (JsonNode item : allowedOutputFormats) {
+                        String t = item.asText("").trim().toLowerCase(Locale.ROOT);
+                        if (!t.isEmpty()) {
+                            allowed.add(t);
+                        }
+                    }
+                    if (!allowed.isEmpty() && !allowed.contains(actual)) {
+                        throw new BusinessException(400,
+                                "此工作流仅支持输出格式：" + String.join("、", allowed) + "，不支持：" + actual, null);
+                    }
+                }
+            }
+        }
+    }
+
+    private static List<String> extractAllowedOutputMimeTypes(JsonNode primaryOutput) {
+        if (primaryOutput == null || !primaryOutput.isObject()) {
+            return List.of();
+        }
+        List<String> mimes = new ArrayList<>();
+        JsonNode mimeTypesNode = primaryOutput.get("mimeTypes");
+        if (mimeTypesNode != null && mimeTypesNode.isArray()) {
+            for (JsonNode each : mimeTypesNode) {
+                String m = each.asText("").trim().toLowerCase(Locale.ROOT);
+                if (!m.isEmpty()) {
+                    mimes.add(m);
+                }
+            }
+        }
+        if (mimes.isEmpty() && primaryOutput.has("format") && primaryOutput.get("format").isTextual()) {
+            String fmt = primaryOutput.get("format").textValue().trim().toLowerCase(Locale.ROOT);
+            switch (fmt) {
+                case "png" -> mimes.add("image/png");
+                case "jpg", "jpeg" -> mimes.add("image/jpeg");
+                case "webp" -> mimes.add("image/webp");
+                case "mp4" -> mimes.add("video/mp4");
+                case "flac" -> mimes.add("audio/flac");
+                case "wav" -> mimes.add("audio/wav");
+                case "mp3" -> mimes.add("audio/mpeg");
+                default -> {
+                }
+            }
+        }
+        return List.copyOf(mimes);
     }
 
     private record BindingContext(

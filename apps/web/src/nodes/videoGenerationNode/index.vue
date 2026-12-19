@@ -52,7 +52,7 @@
         <promptInput v-model="data.promptModel" v-model:text="data.prompt" :references="referenceMentions" expandable />
         <div class="promptFooter">
           <el-select
-            v-model="data.model"
+            :modelValue="selectedModelKey"
             class="modelSelect"
             filterable
             :loading="modelsLoading"
@@ -61,6 +61,7 @@
             aria-label="生成模型"
             noDataText="请先在设置中添加视频模型"
             placement="top-start"
+            @update:modelValue="(val: string) => (data.model = val)"
             @visibleChange="(visible: boolean) => visible && loadModels().catch((error) => showNodeError(error, '模型读取失败'))">
             <template #prefix><icon-sparkles :size="17" /></template>
             <el-option-group v-for="provider in modelGroups" :key="provider.id" :label="provider.label">
@@ -122,6 +123,10 @@ import {
   resolveCanvasCustomParamValues,
   validateModelReferencesForCanvas,
 } from "@/components/settings/panels/mediaModel/comfyUiWorkflowApi";
+import {
+  findCanvasMediaModel,
+  resolveCanvasModelSelectValue,
+} from "@/components/settings/panels/mediaModel/comfyUiPresetMigrationApi";
 import promptInput from "@/nodes/nodeCore/components/promptInput.vue";
 import videoPlayer from "@/nodes/videoNode/components/videoPlayer.vue";
 import referenceItem from "@/nodes/nodeCore/components/referenceItem.vue";
@@ -199,7 +204,8 @@ const modeSemantics = {
   startFrameOptional: "尾帧必填、首帧可选（仅一张图时作为尾帧，两张图按顺序作为首帧、尾帧），仅接入单帧画面，严禁接入多视角角色设定板",
   referenceArray: "数组模式（如 [\"imageReference:9\", ...]）为主体/场景/音视频参考生视频，可安全接入多视角角色设定图、场景设定图与参考素材",
 };
-const selectedModel = computed(() => models.value.find((item) => JSON.stringify([item.providerId, item.modelId]) === data.value.model));
+const selectedModel = computed(() => findCanvasMediaModel(models.value, data.value.model));
+const selectedModelKey = computed(() => resolveCanvasModelSelectValue(models.value, data.value.model));
 const unavailableSavedModel = computed(() => {
   if (selectedModel.value || !data.value.model) return null;
   return parseCanvasModelSelection(data.value.model);
@@ -473,7 +479,7 @@ nodeTools.register({
     signal?.throwIfAborted();
     if (generating.value || deleting.value) throw new Error("节点正在生成或删除，请稍后修改配置");
     const choice = args.modelId === undefined ? selectedModel.value
-      : models.value.find((item) => item.providerId === args.providerId && item.modelId === args.modelId);
+      : findCanvasMediaModel(models.value, JSON.stringify([args.providerId, args.modelId]));
     if (!choice) throw new Error("请选择 getConfig 返回的有效视频模型");
     const durations = getDurations(choice);
     if (args.duration !== undefined && !durations.includes(args.duration)) throw new Error(`当前模型不支持时长 ${args.duration}，可选：${durations.join("、")}`);

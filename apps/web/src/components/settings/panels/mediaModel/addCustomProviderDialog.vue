@@ -59,11 +59,11 @@
           <el-form-item v-if="activeTab === 'file'" class="sourceField" label="供应商文件">
             <div class="fileImport">
               <div class="fileSource">
-                <input ref="fileInput" type="file" accept=".ts" hidden :disabled="saving" @change="readSourceFile" />
+                <input ref="fileInput" type="file" accept=".json" hidden :disabled="saving" @change="readSourceFile" />
                 <el-input :modelValue="fileName" :prefixIcon="IconFileCode" placeholder="尚未选择文件" readonly aria-label="已选择的供应商文件" />
                 <el-button :icon="IconFolderOpen" @click="fileInput?.click()">选择文件</el-button>
               </div>
-              <el-text class="fieldHint" type="info" size="small">支持 .ts 文件，最大 1 MB。</el-text>
+              <el-text class="fieldHint" type="info" size="small">支持声明式 .json 模板文件，最大 2 MB（ComfyUI 工作流请在上方实例详情中添加）。</el-text>
             </div>
           </el-form-item>
           <el-form-item v-else class="sourceField" label="供应商代码">
@@ -89,16 +89,15 @@ import { mediaProviders } from "@toonflow/providers";
 import { modelIcon } from "@toonflow/model-icons";
 import messageMarkdown from "@/components/messageMarkdown.vue";
 import { invalidateNodeModels } from "@/nodes/nodeCore/nodeAi";
-import { buildComfyUiDeclarativeTemplate } from "./comfyUiPresets";
 import type { MediaProvider } from "./types";
 import { saveSettings, type MediaProviderSettings } from "@/stores/settings";
 
 const { mode = "custom" } = defineProps<{ mode?: "builtin" | "custom" }>();
 const visible = defineModel<boolean>({ default: false });
 const emit = defineEmits<{ added: [provider: MediaProvider] }>();
+// ComfyUI 预设（Qwen/H3/Breeze TTS）已迁移至后端 ComfyUI 服务实例内置预设目录
 const comfyProviderIds = new Set<string>(["qwenImage21Local", "h3Local3060", "breezeTtsLocal"]);
-const builtinProviders = mediaProviders.filter(provider =>
-  import.meta.env.VITE_TAKEONE_COMFYUI_PRESETS === "true" || !comfyProviderIds.has(provider.id));
+const builtinProviders = mediaProviders.filter(provider => !comfyProviderIds.has(provider.id));
 const selectedProvider = ref<string>(builtinProviders[0]?.id ?? "");
 const activeProvider = computed(() => builtinProviders.find(provider => provider.id === selectedProvider.value));
 const models = computed<MediaProvider["models"]>(() => activeProvider.value?.models ?? []);
@@ -125,14 +124,9 @@ const builtinBaseUrls: Record<string, string> = {
   apiMart: "https://api.apimart.ai/v1",
   metaso: "https://api.metaso.cn/v1",
   compshare: "https://api.compshare.cn/v1",
-  qwenImage21Local: "http://127.0.0.1:8188",
-  h3Local3060: "http://127.0.0.1:8188",
-  breezeTtsLocal: "http://127.0.0.1:8188",
 };
 function buildDeclarativeBuiltinSource(provider: (typeof mediaProviders)[number] | undefined) {
   if (!provider) return "";
-  const comfyTemplate = buildComfyUiDeclarativeTemplate(provider);
-  if (comfyTemplate) return comfyTemplate;
   const baseUrl = builtinBaseUrls[provider.id] ?? "https://api.example.com/v1";
   return JSON.stringify({
     id: provider.id,
@@ -171,7 +165,7 @@ async function readSourceFile(event: Event) {
   if (!file) return;
   formError.value = "";
   try {
-    if (!/\.ts$/i.test(file.name) || file.size > 1024 * 1024) throw new Error("请选择不超过 1 MB 的 .ts 文件");
+    if (!/\.json$/i.test(file.name) || file.size > 2 * 1024 * 1024) throw new Error("请选择不超过 2 MB 的声明式 .json 模板文件");
     fileSource.value = await file.text();
     fileName.value = file.name;
   } catch (error) {

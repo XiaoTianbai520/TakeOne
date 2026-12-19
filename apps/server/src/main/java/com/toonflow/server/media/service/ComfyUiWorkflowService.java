@@ -9,9 +9,11 @@ import com.toonflow.server.auth.CurrentUser;
 import com.toonflow.server.common.BusinessException;
 import com.toonflow.server.common.RevisionUtils;
 import com.toonflow.server.media.entity.ComfyUiInstance;
+import com.toonflow.server.media.entity.ComfyUiLegacyModelAlias;
 import com.toonflow.server.media.entity.ComfyUiWorkflow;
 import com.toonflow.server.media.entity.ComfyUiWorkflowUserConfig;
 import com.toonflow.server.media.entity.ComfyUiWorkflowVersion;
+import com.toonflow.server.media.mapper.ComfyUiLegacyModelAliasMapper;
 import com.toonflow.server.media.mapper.ComfyUiWorkflowMapper;
 import com.toonflow.server.media.mapper.ComfyUiWorkflowUserConfigMapper;
 import com.toonflow.server.media.mapper.ComfyUiWorkflowVersionMapper;
@@ -80,6 +82,7 @@ public class ComfyUiWorkflowService {
     private final ComfyUiWorkflowMapper workflowMapper;
     private final ComfyUiWorkflowVersionMapper versionMapper;
     private final ComfyUiWorkflowUserConfigMapper userConfigMapper;
+    private final ComfyUiLegacyModelAliasMapper legacyAliasMapper;
     private final ComfyUiWorkflowValidator validator;
     private final ComfyUiWorkflowCompiler compiler;
     private final ComfyUiReferenceAssetUploader referenceUploader;
@@ -92,6 +95,7 @@ public class ComfyUiWorkflowService {
             ComfyUiWorkflowMapper workflowMapper,
             ComfyUiWorkflowVersionMapper versionMapper,
             ComfyUiWorkflowUserConfigMapper userConfigMapper,
+            ComfyUiLegacyModelAliasMapper legacyAliasMapper,
             ComfyUiWorkflowValidator validator,
             ComfyUiWorkflowCompiler compiler,
             ComfyUiReferenceAssetUploader referenceUploader,
@@ -102,6 +106,7 @@ public class ComfyUiWorkflowService {
         this.workflowMapper = workflowMapper;
         this.versionMapper = versionMapper;
         this.userConfigMapper = userConfigMapper;
+        this.legacyAliasMapper = legacyAliasMapper;
         this.validator = validator;
         this.compiler = compiler;
         this.referenceUploader = referenceUploader;
@@ -653,6 +658,7 @@ public class ComfyUiWorkflowService {
                 .filter(Objects::nonNull)
                 .toList();
         Map<String, ComfyUiWorkflowVersion> versionMap = loadVersionsByIds(verIds);
+        Map<String, List<Map<String, String>>> aliasesByWorkflow = loadLegacyAliasesByWorkflow(userId);
 
         List<Map<String, Object>> result = new ArrayList<>(dedupByKey.size());
         for (ComfyUiWorkflow wf : dedupByKey.values()) {
@@ -661,9 +667,101 @@ public class ComfyUiWorkflowService {
             if (inst == null || ver == null || ver.getDefinitionJson() == null) {
                 continue;
             }
-            result.add(toCatalogModelItem(inst, wf, ver));
+            Map<String, Object> item = toCatalogModelItem(inst, wf, ver);
+            List<Map<String, String>> aliases = aliasesByWorkflow.getOrDefault(wf.getId(), List.of());
+            if (!aliases.isEmpty()) {
+                item.put("legacyAliases", aliases);
+            }
+            result.add(item);
         }
         return result;
+    }
+
+    /** 按实例、作用域与模型 ID 精确查找已有工作流（供内置预设安装与幂等迁移复用）。 */
+    public ComfyUiWorkflow findWorkflowByScopeAndModelId(
+            String instanceId,
+            String scope,
+            Long ownerUserId,
+            String modelId) {
+        var wrapper = Wrappers.<ComfyUiWorkflow>lambdaQuery()
+                .eq(ComfyUiWorkflow::getInstanceId, instanceId)
+                .eq(ComfyUiWorkflow::getScope, scope)
+                .eq(ComfyUiWorkflow::getModelId, modelId);
+        if (SCOPE_PERSONAL.equals(scope)) {
+            wrapper.eq(ComfyUiWorkflow::getOwnerUserId, ownerUserId);
+        }
+        return workflowMapper.selectOne(wrapper.last("LIMIT 1"));
+    }
+
+    /** 查找用户级旧供应商/模型引用别名（不存在时返回 null，绝不静默回退到其他工作流）。 */
+    public ComfyUiLegacyModelAlias resolveLegacyAlias(long userId, String providerId, String modelId) {
+        if (legacyAliasMapper == null || userId <= 0
+                || providerId == null || providerId.isBlank()
+                || modelId == null || modelId.isBlank()) {
+            return null;
+        }
+        return legacyAliasMapper.selectOne(Wrappers.<ComfyUiLegacyModelAlias>lambdaQuery()
+                .eq(ComfyUiLegacyModelAlias::getUserId, userId)
+                .eq(ComfyUiLegacyModelAlias::getLegacyProviderId, providerId.trim())
+                .eq(ComfyUiLegacyModelAlias::getLegacyModelId, modelId.trim())
+                .last("LIMIT 1"));
+    }
+
+    /**
+     * 按直接 ComfyUI 实例 ID 或已迁移的旧供应商/模型别名解析可执行工作流与最新发布版本。
+     * 既不是 ComfyUI 实例又无别名映射时返回 null（交由通用 HTTP 供应商处理）。
+     */
+    public ResolvedWorkflowExecution resolveExecutionTargetOrLegacyAlias(
+            long userId,
+            String providerId,
+            String modelId,
+            String mediaType) {
+        if (isComfyUiInstance(providerId)) {
+            return resolveExecutionTarget(userId, providerId, modelId, mediaType);
+        }
+        ComfyUiLegacyModelAlias alias = resolveLegacyAlias(userId, providerId, modelId);
+        if (alias == null) {
+            return null;
+        }
+        return resolveExecutionTarget(userId, alias.getTargetInstanceId(), alias.getTargetModelId(), mediaType);
+    }
+
+    /** 估算 ComfyUI 实例工作流或已迁移旧引用的生成费用（未匹配返回 null）。 */
+    public Map<String, Object> estimateComfyUiPriceOrLegacyAlias(long userId, String providerId, String modelId) {
+        ResolvedWorkflowExecution target = resolveExecutionTargetOrLegacyAlias(userId, providerId, modelId, null);
+        if (target == null) {
+            return null;
+        }
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("providerId", target.instance().id());
+        result.put("modelId", target.version().getModelId());
+        result.put("price", "本地算力");
+        result.put("tips", "使用 ComfyUI 实例「" + target.instance().name() + "」算力，无平台额外费用");
+        result.put("amount", 0.0);
+        result.put("currency", "CNY");
+        result.put("estimated", true);
+        return result;
+    }
+
+    private Map<String, List<Map<String, String>>> loadLegacyAliasesByWorkflow(long userId) {
+        if (legacyAliasMapper == null || userId <= 0) {
+            return Map.of();
+        }
+        List<ComfyUiLegacyModelAlias> rows = legacyAliasMapper.selectList(Wrappers.<ComfyUiLegacyModelAlias>lambdaQuery()
+                .eq(ComfyUiLegacyModelAlias::getUserId, userId)
+                .orderByAsc(ComfyUiLegacyModelAlias::getLegacyProviderId)
+                .orderByAsc(ComfyUiLegacyModelAlias::getLegacyModelId));
+        if (rows == null || rows.isEmpty()) {
+            return Map.of();
+        }
+        Map<String, List<Map<String, String>>> byWorkflow = new HashMap<>();
+        for (ComfyUiLegacyModelAlias row : rows) {
+            byWorkflow.computeIfAbsent(row.getTargetWorkflowId(), ignored -> new ArrayList<>())
+                    .add(Map.of(
+                            "providerId", row.getLegacyProviderId(),
+                            "modelId", row.getLegacyModelId()));
+        }
+        return byWorkflow;
     }
 
     /** 判断 providerId 是否指向已登记的 ComfyUI 服务实例。 */
@@ -1107,6 +1205,10 @@ public class ComfyUiWorkflowService {
             JsonNode ratiosNode = inputs.has("supportedRatios") ? inputs.get("supportedRatios") : inputs.path("imageRatios");
             item.put("imageSizes", extractStringList(sizesNode, List.of("1K", "2K")));
             item.put("imageRatios", extractStringList(ratiosNode, List.of("1:1", "16:9", "9:16", "4:3", "3:4")));
+            JsonNode explicitModes = inputs.has("modes") ? inputs.get("modes") : inputs.get("mode");
+            if (explicitModes != null && explicitModes.isArray() && !explicitModes.isEmpty()) {
+                item.put("mode", objectMapper.convertValue(explicitModes, List.class));
+            }
         } else if ("video".equals(ver.getMediaType())) {
             JsonNode ratiosNode = inputs.has("supportedRatios") ? inputs.get("supportedRatios") : inputs.path("imageRatios");
             List<String> ratios = extractStringList(ratiosNode, List.of("16:9", "9:16", "1:1", "4:3", "3:4"));

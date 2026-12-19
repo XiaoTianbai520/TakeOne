@@ -785,13 +785,19 @@ public class MediaTaskService {
         String modelId = requestPayload.path("modelId").asText("").trim();
 
         ResolvedWorkflowExecution comfyTarget = null;
-        if (comfyUiWorkflowService != null && comfyUiWorkflowService.isComfyUiInstance(providerId)) {
-            comfyTarget = comfyUiWorkflowService.resolveExecutionTarget(userId, providerId, modelId, mediaType);
-            // 提交前先校验通用提示词、自定义参数及参考素材授权路径/魔数/时长，非法请求不入库、不入队
-            comfyUiWorkflowService.compileForRequest(comfyTarget.version().getDefinitionJson(), requestPayload);
-            Path workspacePath = (workspaceDir == null || workspaceDir.isBlank()) ? null : Path.of(workspaceDir);
-            comfyUiWorkflowService.validateReferencesBeforeEnqueue(
-                    comfyTarget.version().getDefinitionJson(), requestPayload, workspacePath);
+        if (comfyUiWorkflowService != null) {
+            if (!comfyUiWorkflowService.isComfyUiInstance(providerId)
+                    && comfyUiWorkflowService.resolveLegacyAlias(userId, providerId, modelId) == null) {
+                providerEngine.ensureLegacyAutoMigrated(userId);
+            }
+            comfyTarget = comfyUiWorkflowService.resolveExecutionTargetOrLegacyAlias(userId, providerId, modelId, mediaType);
+            if (comfyTarget != null) {
+                // 提交前先校验通用提示词、自定义参数及参考素材授权路径/魔数/时长，非法请求不入库、不入队
+                comfyUiWorkflowService.compileForRequest(comfyTarget.version().getDefinitionJson(), requestPayload);
+                Path workspacePath = (workspaceDir == null || workspaceDir.isBlank()) ? null : Path.of(workspaceDir);
+                comfyUiWorkflowService.validateReferencesBeforeEnqueue(
+                        comfyTarget.version().getDefinitionJson(), requestPayload, workspacePath);
+            }
         }
 
         OffsetDateTime now = OffsetDateTime.now();
