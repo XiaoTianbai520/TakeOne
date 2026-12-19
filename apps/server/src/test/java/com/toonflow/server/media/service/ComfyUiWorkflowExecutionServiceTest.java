@@ -236,4 +236,77 @@ class ComfyUiWorkflowExecutionServiceTest {
             server.stop(0);
         }
     }
+
+    @Test
+    void upgradesPreferredClipModelAndPreflightsCompiledNodesBeforeSubmit() throws Exception {
+        AtomicReference<JsonNode> submittedPrompt = new AtomicReference<>();
+        String objectInfoJson = """
+                {
+                  "CLIPLoader": {
+                    "input": {
+                      "required": {
+                        "clip_name": [["qwen3vl_32b_minimax_h3_int8_convrot.safetensors", "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors"]]
+                      }
+                    }
+                  },
+                  "SaveVideo": { "input": { "required": {} } }
+                }
+                """;
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        try {
+            server.createContext("/object_info", exchange -> {
+                byte[] resp = objectInfoJson.getBytes(StandardCharsets.UTF_8);
+                exchange.getResponseHeaders().set("Content-Type", "application/json");
+                exchange.sendResponseHeaders(200, resp.length);
+                exchange.getResponseBody().write(resp);
+                exchange.close();
+            });
+            server.createContext("/prompt", exchange -> {
+                submittedPrompt.set(objectMapper.readTree(exchange.getRequestBody()));
+                byte[] resp = "{\"prompt_id\":\"pref-upgrade-001\"}".getBytes(StandardCharsets.UTF_8);
+                exchange.sendResponseHeaders(200, resp.length);
+                exchange.getResponseBody().write(resp);
+                exchange.close();
+            });
+            server.start();
+
+            String baseUrl = "http://127.0.0.1:" + server.getAddress().getPort();
+            ResolvedComfyUiInstance instance = new ResolvedComfyUiInstance(
+                    "cui_pref", "优选实例", "personal", 1L, baseUrl, baseUrl, "comfyui:" + baseUrl,
+                    Map.of(), Set.of());
+            ComfyUiWorkflowExecutionService service = new ComfyUiWorkflowExecutionService(
+                    new PathSandbox(new PerPathMutexQueue()), new MediaNetworkGuard(true), objectMapper, 30L, 10);
+
+            ObjectNode graph = (ObjectNode) objectMapper.readTree("""
+                    {
+                      "2": { "class_type": "CLIPLoader", "inputs": { "clip_name": "qwen3vl_32b_minimax_h3_int8_convrot.safetensors" } },
+                      "14": { "class_type": "SaveVideo", "inputs": {} }
+                    }
+                    """);
+            CompiledWorkflow compiled = new CompiledWorkflow(
+                    graph, "14", "videos", "video", Map.of(), List.of("video/mp4"), 14_400_000L,
+                    List.of(new ComfyUiWorkflowCompiler.ModelPreference(
+                            "2", "clip_name",
+                            List.of("qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
+                                    "qwen3vl_32b_minimax_h3_int8_convrot.safetensors"))));
+
+            String promptId = service.submitCompiledPrompt(instance, compiled);
+            assertEquals("pref-upgrade-001", promptId);
+            assertEquals("qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
+                    submittedPrompt.get().path("prompt").path("2").path("inputs").path("clip_name").asText());
+
+            // 缺少动态节点时提交前直接报 400 明确错误
+            ObjectNode missingNodeGraph = graph.deepCopy();
+            missingNodeGraph.putObject("24").put("class_type", "BlockSparseAttention").putObject("inputs");
+            CompiledWorkflow missingCompiled = new CompiledWorkflow(
+                    missingNodeGraph, "14", "videos", "video", Map.of(), List.of("video/mp4"), 14_400_000L,
+                    compiled.modelPreferences());
+            BusinessException missingEx = assertThrows(BusinessException.class,
+                    () -> service.submitCompiledPrompt(instance, missingCompiled));
+            assertEquals(400, missingEx.getStatus());
+            assertTrue(missingEx.getMessage().contains("BlockSparseAttention"));
+        } finally {
+            server.stop(0);
+        }
+    }
 }

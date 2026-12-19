@@ -626,4 +626,148 @@ class ComfyUiWorkflowCompilerTest {
         assertEquals("bgm_1.wav", graph.path("140").path("inputs").path("audio").asText());
         assertEquals("140", graph.path("5").path("inputs").path("ref_audios.ref_audio_0").get(0).asText());
     }
+
+    @Test
+    void formatsH3PromptsEnforcesWatermarkStrictParamsModeMatchAndPropagatesTimeoutAndModelPreferences() throws Exception {
+        JsonNode fl2vDef = objectMapper.readTree("""
+                {
+                  "name": "H3 首尾帧测试",
+                  "modelId": "h3Fl2vTest",
+                  "mediaType": "video",
+                  "generationMode": "firstLastFrame2video",
+                  "executionTimeoutMs": 14400000,
+                  "modelPreferences": [
+                    {
+                      "nodeId": "2",
+                      "inputName": "clip_name",
+                      "preferred": ["qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors", "qwen3vl_32b_minimax_h3_int8_convrot.safetensors"]
+                    }
+                  ],
+                  "workflowJson": {
+                    "2": { "class_type": "CLIPLoader", "inputs": { "clip_name": "qwen3vl_32b_minimax_h3_int8_convrot.safetensors" } },
+                    "5": { "class_type": "MiniMaxH3ImageToVideo", "inputs": { "prompt": "", "length": 124 } },
+                    "14": { "class_type": "SaveVideo", "inputs": { "video": ["5", 0] } }
+                  },
+                  "inputs": {
+                    "prompt": { "enabled": true, "required": true },
+                    "modes": ["startEndRequired"],
+                    "supportedDurations": [5, 8, 10, 15],
+                    "supportsAudio": true,
+                    "allowWatermark": false,
+                    "strictCustomParameters": true,
+                    "customParameters": [
+                      { "name": "profile", "type": "select", "default": "turbo8", "options": ["official", "turbo8"] }
+                    ]
+                  },
+                  "bindings": [
+                    {
+                      "nodeId": "5", "inputName": "length", "as": "frameLength", "kind": "derived",
+                      "operator": "durationToFrames",
+                      "params": { "source": "duration", "mode": "grid", "fps": 24, "step": 17, "offset": 5 }
+                    },
+                    {
+                      "nodeId": "5", "inputName": "prompt", "kind": "derived",
+                      "operator": "h3FormatPrompt",
+                      "params": { "mode": "fl2v", "promptSource": "prompt", "framesSource": "derived.frameLength" }
+                    }
+                  ],
+                  "outputs": [{ "nodeId": "14", "mediaType": "video", "field": "videos", "format": "mp4" }]
+                }
+                """);
+
+        // 1. 普通提示词自动封装为 3 字段 + 首尾帧对齐声明（5s -> 124 帧 -> 5.17 秒）
+        CompiledWorkflow plain = compiler.compile(fl2vDef, objectMapper.readTree(
+                "{\"prompt\":\"红色玩具车向前缓慢滑动\",\"duration\":5,\"mode\":\"startEndRequired\"}"));
+        String formatted = plain.promptGraph().path("5").path("inputs").path("prompt").asText();
+        assertTrue(formatted.startsWith("How the reference pictures align with the target video — Picture 1 (from Shot 1) aligns with the 0.00-second mark of the target video; Picture 2 (from Shot 1) aligns with the 5.17-second mark of the target video."));
+        assertTrue(formatted.contains("integrated_multimodal_description: [Shot 1] 红色玩具车向前缓慢滑动"));
+        assertTrue(formatted.contains("overall_soundscape:"));
+        assertTrue(formatted.contains("non_diegetic_music: N/A"));
+        assertEquals(14400000L, plain.executionTimeoutMs());
+        assertEquals(1, plain.modelPreferences().size());
+        assertEquals("qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors", plain.modelPreferences().get(0).preferred().get(0));
+
+        // 2. 多镜头结构化提示词提取末镜头 Shot 3 与 8s=192帧=8.00s
+        CompiledWorkflow multiShot = compiler.compile(fl2vDef, objectMapper.readTree("""
+                {
+                  "prompt": "integrated_multimodal_description: [Shot 1] Opening. [Shot 3] Ending.\\n\\noverall_soundscape: Wind.\\n\\nnon_diegetic_music: N/A",
+                  "duration": 8
+                }
+                """));
+        assertTrue(multiShot.promptGraph().path("5").path("inputs").path("prompt").asText()
+                .contains("Picture 2 (from Shot 3) aligns with the 8.00-second mark"));
+
+        // 3. 缺字段的结构化提示词 -> 400
+        assertThrows(BusinessException.class, () -> compiler.compile(fl2vDef, objectMapper.readTree(
+                "{\"prompt\":\"integrated_multimodal_description: [Shot 1] Missing fields\"}")));
+
+        // 4. 水印 / 未知 other 字段 / mode 不匹配 -> 400
+        assertThrows(BusinessException.class, () -> compiler.compile(fl2vDef, objectMapper.readTree(
+                "{\"prompt\":\"test\",\"watermark\":true}")));
+        assertThrows(BusinessException.class, () -> compiler.compile(fl2vDef, objectMapper.readTree(
+                "{\"prompt\":\"test\",\"other\":{\"unknownKey\":123}}")));
+        assertThrows(BusinessException.class, () -> compiler.compile(fl2vDef, objectMapper.readTree(
+                "{\"prompt\":\"test\",\"mode\":\"text\"}")));
+
+        // 5. R2V 6 字段封装与 referenceVideoAudio 强制 6 字段校验
+        JsonNode r2vDef = objectMapper.readTree("""
+                {
+                  "name": "H3 R2V 测试",
+                  "modelId": "h3R2vPromptTest",
+                  "mediaType": "video",
+                  "generationMode": "reference2video",
+                  "workflowJson": {
+                    "5": { "class_type": "MiniMaxH3ReferenceToVideo", "inputs": { "prompt": "", "length": 124 } },
+                    "14": { "class_type": "SaveVideo", "inputs": { "video": ["5", 0] } }
+                  },
+                  "inputs": {
+                    "prompt": { "enabled": true, "required": true },
+                    "modes": [["imageReference:9", "videoReference:3", "audioReference:3"]],
+                    "supportedDurations": [5, 8, 10, 15],
+                    "customParameters": [
+                      { "name": "referenceVideoAudio", "type": "boolean", "default": false }
+                    ]
+                  },
+                  "bindings": [
+                    {
+                      "nodeId": "5", "inputName": "length", "as": "frameLength", "kind": "derived",
+                      "operator": "durationToFrames",
+                      "params": { "source": "duration", "mode": "grid", "fps": 24, "step": 17, "offset": 5 }
+                    },
+                    {
+                      "nodeId": "5", "inputName": "prompt", "kind": "derived",
+                      "operator": "h3FormatPrompt",
+                      "params": {
+                        "mode": "r2v",
+                        "promptSource": "prompt",
+                        "framesSource": "derived.frameLength",
+                        "referenceVideoAudioSource": "custom.referenceVideoAudio"
+                      }
+                    }
+                  ],
+                  "outputs": [{ "nodeId": "14", "mediaType": "video", "field": "videos" }]
+                }
+                """);
+
+        ComfyUiWorkflowCompiler.UploadedReferences r2vRefs = new ComfyUiWorkflowCompiler.UploadedReferences(
+                null, null,
+                java.util.List.of(new ComfyUiWorkflowCompiler.UploadedReferenceItem("i1.png", null, "image/png", null)),
+                java.util.List.of(new ComfyUiWorkflowCompiler.UploadedReferenceItem("v1.mp4", null, "video/mp4", 4.0)),
+                java.util.List.of(new ComfyUiWorkflowCompiler.UploadedReferenceItem("a1.wav", null, "audio/wav", 4.0)));
+
+        CompiledWorkflow r2vPlain = compiler.compile(r2vDef, objectMapper.readTree(
+                "{\"prompt\":\"角色转身\",\"duration\":5,\"mode\":[\"imageReference:9\"]}"), r2vRefs);
+        String r2vPrompt = r2vPlain.promptGraph().path("5").path("inputs").path("prompt").asText();
+        assertTrue(r2vPrompt.contains("subject_definitions: <Picture 1> is reference image 1; <Video 1> provides motion and temporal structure; <Audio 1> provides the standalone audio reference."));
+        assertTrue(r2vPrompt.contains("summary: Generate a 5.17-second video"));
+        assertTrue(r2vPrompt.contains("detailed_description: [Shot 1] 角色转身"));
+
+        // referenceVideoAudio=true 必须提供完整 6 字段提示词
+        assertThrows(BusinessException.class, () -> compiler.compile(r2vDef, objectMapper.readTree(
+                "{\"prompt\":\"普通提示词\",\"other\":{\"referenceVideoAudio\":true}}"), r2vRefs));
+
+        // 缺少部分 6 字段的结构化 R2V 提示词 -> 400
+        assertThrows(BusinessException.class, () -> compiler.compile(r2vDef, objectMapper.readTree(
+                "{\"prompt\":\"subject_definitions: <Picture 1>\\n\\nsummary: only two fields\"}"), r2vRefs));
+    }
 }

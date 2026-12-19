@@ -63,7 +63,12 @@ public class ComfyUiWorkflowCompiler {
             "resolveSeed",
             "template",
             "joinParts",
-            "math");
+            "math",
+            "h3FormatPrompt");
+
+    public static final Set<String> H3_PROMPT_MODES = Set.of("t2v", "i2v", "fl2v", "l2v", "r2v");
+    private static final Pattern H3_SHOT_PATTERN = Pattern.compile("\\[Shot (\\d+)\\]");
+    private static final Pattern H3_ALIGNMENT_PREFIX_PATTERN = Pattern.compile("^(For the target video|How the reference pictures align)");
 
     public static final Set<String> MATH_OPS = Set.of(
             "add", "sub", "mul", "div", "ceil", "floor", "round", "clamp");
@@ -117,6 +122,12 @@ public class ComfyUiWorkflowCompiler {
         }
     }
 
+    public record ModelPreference(
+            String nodeId,
+            String inputName,
+            List<String> preferred) {
+    }
+
     public record CompiledWorkflow(
             ObjectNode promptGraph,
             String outputNodeId,
@@ -124,6 +135,8 @@ public class ComfyUiWorkflowCompiler {
             String mediaType,
             Map<String, Object> resolvedInputs,
             List<String> allowedOutputMimeTypes,
+            Long executionTimeoutMs,
+            List<ModelPreference> modelPreferences,
             Integer timeoutSeconds) {
 
         public CompiledWorkflow(
@@ -132,7 +145,7 @@ public class ComfyUiWorkflowCompiler {
                 String outputField,
                 String mediaType,
                 Map<String, Object> resolvedInputs) {
-            this(promptGraph, outputNodeId, outputField, mediaType, resolvedInputs, List.of(), null);
+            this(promptGraph, outputNodeId, outputField, mediaType, resolvedInputs, List.of(), null, List.of(), null);
         }
 
         public CompiledWorkflow(
@@ -142,7 +155,34 @@ public class ComfyUiWorkflowCompiler {
                 String mediaType,
                 Map<String, Object> resolvedInputs,
                 List<String> allowedOutputMimeTypes) {
-            this(promptGraph, outputNodeId, outputField, mediaType, resolvedInputs, allowedOutputMimeTypes, null);
+            this(promptGraph, outputNodeId, outputField, mediaType, resolvedInputs, allowedOutputMimeTypes, null, List.of(), null);
+        }
+
+        public CompiledWorkflow(
+                ObjectNode promptGraph,
+                String outputNodeId,
+                String outputField,
+                String mediaType,
+                Map<String, Object> resolvedInputs,
+                List<String> allowedOutputMimeTypes,
+                Integer timeoutSeconds) {
+            this(promptGraph, outputNodeId, outputField, mediaType, resolvedInputs, allowedOutputMimeTypes,
+                    timeoutSeconds != null && timeoutSeconds > 0 ? timeoutSeconds * 1000L : null,
+                    List.of(), timeoutSeconds);
+        }
+
+        public CompiledWorkflow(
+                ObjectNode promptGraph,
+                String outputNodeId,
+                String outputField,
+                String mediaType,
+                Map<String, Object> resolvedInputs,
+                List<String> allowedOutputMimeTypes,
+                Long executionTimeoutMs,
+                List<ModelPreference> modelPreferences) {
+            this(promptGraph, outputNodeId, outputField, mediaType, resolvedInputs, allowedOutputMimeTypes,
+                    executionTimeoutMs, modelPreferences,
+                    executionTimeoutMs != null && executionTimeoutMs > 0 ? (int) (executionTimeoutMs / 1000L) : null);
         }
     }
 
@@ -212,6 +252,7 @@ public class ComfyUiWorkflowCompiler {
 
         // 3. 解析并校验自定义参数
         JsonNode otherNode = payload.path("other");
+        validateStrictCustomParameters(inputsSpec, otherNode);
         Map<String, Object> customValues = resolveAndValidateCustomParameters(inputsSpec.path("customParameters"), otherNode);
 
         // 4. 组装通用变量上下文并校验通用约束
@@ -347,14 +388,30 @@ public class ComfyUiWorkflowCompiler {
             outputField = defaultOutputField(mediaType);
         }
         List<String> allowedOutputMimeTypes = extractAllowedOutputMimeTypes(primaryOutput);
-        Integer timeoutSeconds = definition.has("timeoutSeconds")
+        Long executionTimeoutMs = extractExecutionTimeoutMs(definition);
+        List<ModelPreference> modelPreferences = extractModelPreferences(definition);
+        Integer timeoutSeconds = null;
+        if (definition.has("timeoutSeconds")
                 && definition.get("timeoutSeconds").isIntegralNumber()
-                && definition.get("timeoutSeconds").asInt() > 0
-                ? definition.get("timeoutSeconds").asInt()
-                : null;
+                && definition.get("timeoutSeconds").asInt() > 0) {
+            timeoutSeconds = definition.get("timeoutSeconds").asInt();
+        } else if (executionTimeoutMs != null) {
+            timeoutSeconds = (int) (executionTimeoutMs / 1000L);
+        }
+        if (executionTimeoutMs == null && timeoutSeconds != null) {
+            executionTimeoutMs = timeoutSeconds * 1000L;
+        }
 
         return new CompiledWorkflow(
-                compiledGraph, outputNodeId, outputField, mediaType, resolvedInputs, allowedOutputMimeTypes, timeoutSeconds);
+                compiledGraph,
+                outputNodeId,
+                outputField,
+                mediaType,
+                resolvedInputs,
+                allowedOutputMimeTypes,
+                executionTimeoutMs,
+                modelPreferences,
+                timeoutSeconds);
     }
 
     private static void validateDeclarativeInputConstraints(JsonNode inputsSpec, JsonNode payload) {
@@ -382,6 +439,33 @@ public class ComfyUiWorkflowCompiler {
             JsonNode quality = payload.get("quality");
             if (quality != null && !quality.isNull() && !(quality.isTextual() && quality.textValue().isBlank())) {
                 throw new BusinessException(400, "此工作流使用固定画质配置，不支持传入 quality", null);
+            }
+        }
+        if (inputsSpec.has("allowWatermark") && inputsSpec.get("allowWatermark").isBoolean()
+                && !inputsSpec.get("allowWatermark").asBoolean()) {
+            JsonNode watermark = payload.get("watermark");
+            if (watermark != null && watermark.isBoolean() && watermark.asBoolean()) {
+                throw new BusinessException(400, "当前工作流不支持添加水印", null);
+            }
+        }
+        JsonNode allowedModes = inputsSpec.has("modes") ? inputsSpec.get("modes") : inputsSpec.get("mode");
+        if (allowedModes != null && allowedModes.isArray() && !allowedModes.isEmpty()
+                && payload.has("mode") && !payload.get("mode").isNull()) {
+            JsonNode reqMode = payload.get("mode");
+            boolean matchedMode = false;
+            for (JsonNode allowed : allowedModes) {
+                if (allowed.isArray() && reqMode.isArray()) {
+                    matchedMode = true;
+                    break;
+                }
+                if (allowed.isTextual() && reqMode.isTextual()
+                        && allowed.textValue().equals(reqMode.textValue())) {
+                    matchedMode = true;
+                    break;
+                }
+            }
+            if (!matchedMode) {
+                throw new BusinessException(400, "请求模式与所选模型不匹配", null);
             }
         }
         if (inputsSpec.has("allowSpeed") && inputsSpec.get("allowSpeed").isBoolean()
@@ -954,8 +1038,189 @@ public class ComfyUiWorkflowCompiler {
             case "template" -> evalTemplate(params, ctx);
             case "joinParts" -> evalJoinParts(params, ctx);
             case "math" -> evalMath(params, ctx);
+            case "h3FormatPrompt" -> evalH3FormatPrompt(params, ctx);
             default -> throw new BusinessException(400, "不支持的派生算子：" + operator, null);
         };
+    }
+
+    private String evalH3FormatPrompt(JsonNode params, BindingContext ctx) {
+        String mode = params.path("mode").asText("t2v").trim().toLowerCase(Locale.ROOT);
+        if (!H3_PROMPT_MODES.contains(mode)) {
+            throw new BusinessException(400, "不支持的 H3 提示词模式：" + mode, null);
+        }
+        String promptSource = params.path("promptSource").asText("prompt").trim();
+        Object rawPrompt = resolveSource(promptSource, ctx);
+        String text = rawPrompt == null ? "" : String.valueOf(rawPrompt).trim();
+
+        String framesSource = params.path("framesSource").asText("derived.frameLength").trim();
+        Object rawFrames = resolveSource(framesSource, ctx);
+        double frames = rawFrames instanceof Number n ? n.doubleValue() : 124.0;
+        double fps = params.path("fps").asDouble(24.0);
+        if (!Double.isFinite(fps) || fps <= 0) {
+            fps = 24.0;
+        }
+        String duration = String.format(Locale.ROOT, "%.2f", frames / fps);
+
+        boolean referenceVideoAudio = false;
+        String refAudioSrc = params.path("referenceVideoAudioSource").asText("").trim();
+        if (!refAudioSrc.isEmpty()) {
+            Object rawFlag = resolveSource(refAudioSrc, ctx);
+            if (rawFlag instanceof Boolean b) {
+                referenceVideoAudio = b;
+            }
+        }
+        if (referenceVideoAudio && (!"r2v".equals(mode) || !text.contains("subject_definitions:"))) {
+            throw new BusinessException(400,
+                    "使用参考视频原声需选R2V并填写完整六段提示词；视频原声的<Audio N>标签排在独立音频之前", null);
+        }
+
+        if ("r2v".equals(mode)) {
+            if (text.contains("subject_definitions:")) {
+                List<String> requiredFields = List.of(
+                        "retention_analysis:",
+                        "detailed_description:",
+                        "overall_soundscape:",
+                        "non_diegetic_music:",
+                        "summary:");
+                for (String field : requiredFields) {
+                    if (!text.contains(field)) {
+                        throw new BusinessException(400, "R2V结构化提示词需要完整六个字段", null);
+                    }
+                }
+                return text;
+            }
+            UploadedReferences refs = ctx.references() == null ? UploadedReferences.empty() : ctx.references();
+            List<String> sources = new ArrayList<>();
+            for (int i = 0; i < refs.images().size(); i++) {
+                sources.add("<Picture " + (i + 1) + "> is reference image " + (i + 1));
+            }
+            for (int i = 0; i < refs.videos().size(); i++) {
+                sources.add("<Video " + (i + 1) + "> provides motion and temporal structure");
+            }
+            for (int i = 0; i < refs.audios().size(); i++) {
+                sources.add("<Audio " + (i + 1) + "> provides the standalone audio reference");
+            }
+            return "subject_definitions: " + String.join("; ", sources) + ".\n\n"
+                    + "summary: Generate a " + duration + "-second video following the description and references.\n\n"
+                    + "retention_analysis: Preserve the appearance of reference subjects and follow the supplied motion and audio references where relevant.\n\n"
+                    + "detailed_description: [Shot 1] " + text + "\n\n"
+                    + "overall_soundscape: Natural synchronized sounds appropriate to the described scene.\n\n"
+                    + "non_diegetic_music: N/A";
+        }
+
+        Matcher shotMatcher = H3_SHOT_PATTERN.matcher(text);
+        String finalShot = "1";
+        while (shotMatcher.find()) {
+            finalShot = shotMatcher.group(1);
+        }
+        String body = text;
+        if (!body.contains("integrated_multimodal_description:")) {
+            body = "integrated_multimodal_description: [Shot 1] " + body
+                    + "\n\noverall_soundscape: Natural synchronized sounds appropriate to the described scene.\n\nnon_diegetic_music: N/A";
+        } else if (!body.contains("overall_soundscape:") || !body.contains("non_diegetic_music:")) {
+            throw new BusinessException(400, "H3 结构化提示词需要完整的三个字段", null);
+        }
+        if ("t2v".equals(mode) || H3_ALIGNMENT_PREFIX_PATTERN.matcher(body).find()) {
+            return body;
+        }
+        String instruction = switch (mode) {
+            case "i2v" -> "For the target video, at 0.00 seconds into the target video, <Picture 1> (from [Shot 1]) is fully referenced.";
+            case "fl2v" -> "How the reference pictures align with the target video — Picture 1 (from Shot 1) aligns with the 0.00-second mark of the target video; Picture 2 (from Shot "
+                    + finalShot + ") aligns with the " + duration + "-second mark of the target video.";
+            default -> "How the reference pictures align with the target video — <Picture 1> (from [Shot "
+                    + finalShot + "]) aligns with the " + duration + "-second mark of the target video.";
+        };
+        return instruction + "\n\n" + body;
+    }
+
+    private static void validateStrictCustomParameters(JsonNode inputsSpec, JsonNode otherNode) {
+        if (inputsSpec == null || !inputsSpec.isObject()
+                || !inputsSpec.path("strictCustomParameters").asBoolean(false)
+                || otherNode == null || !otherNode.isObject() || otherNode.isEmpty()) {
+            return;
+        }
+        Set<String> allowed = new LinkedHashSet<>();
+        JsonNode customParams = inputsSpec.path("customParameters");
+        if (customParams.isArray()) {
+            for (JsonNode p : customParams) {
+                String name = p.path("name").asText("").trim();
+                if (!name.isEmpty()) {
+                    allowed.add(name);
+                }
+            }
+        }
+        if (inputsSpec.path("negativePrompt").path("enabled").asBoolean(false)) {
+            allowed.add("negativePrompt");
+        }
+        var fields = otherNode.fields();
+        while (fields.hasNext()) {
+            var entry = fields.next();
+            String key = entry.getKey();
+            JsonNode val = entry.getValue();
+            if (val == null || val.isNull()) {
+                continue;
+            }
+            if (!allowed.contains(key)) {
+                if ("referenceVideoAudio".equals(key)) {
+                    if (!val.isBoolean()) {
+                        throw new BusinessException(400, "referenceVideoAudio 必须为布尔值", null);
+                    }
+                    if (val.asBoolean()) {
+                        throw new BusinessException(400,
+                                "使用参考视频原声需选R2V并填写完整六段提示词；视频原声的<Audio N>标签排在独立音频之前", null);
+                    }
+                    continue;
+                }
+                throw new BusinessException(400, "不支持的自定义参数：" + key, null);
+            }
+        }
+    }
+
+    private static Long extractExecutionTimeoutMs(JsonNode definition) {
+        if (definition == null || !definition.isObject()) {
+            return null;
+        }
+        JsonNode node = definition.get("executionTimeoutMs");
+        if (node != null && node.isIntegralNumber()) {
+            long val = node.asLong();
+            if (val >= 1_000L && val <= 86_400_000L) {
+                return val;
+            }
+        }
+        return null;
+    }
+
+    private static List<ModelPreference> extractModelPreferences(JsonNode definition) {
+        if (definition == null || !definition.isObject()) {
+            return List.of();
+        }
+        JsonNode arr = definition.get("modelPreferences");
+        if (arr == null || !arr.isArray() || arr.isEmpty()) {
+            return List.of();
+        }
+        List<ModelPreference> result = new ArrayList<>();
+        for (JsonNode item : arr) {
+            if (!item.isObject()) {
+                continue;
+            }
+            String nodeId = item.path("nodeId").asText("").trim();
+            String inputName = item.path("inputName").asText("").trim();
+            JsonNode prefArr = item.get("preferred");
+            if (nodeId.isEmpty() || inputName.isEmpty() || prefArr == null || !prefArr.isArray()) {
+                continue;
+            }
+            List<String> preferred = new ArrayList<>();
+            for (JsonNode p : prefArr) {
+                String t = p.asText("").trim();
+                if (!t.isEmpty()) {
+                    preferred.add(t);
+                }
+            }
+            if (!preferred.isEmpty()) {
+                result.add(new ModelPreference(nodeId, inputName, List.copyOf(preferred)));
+            }
+        }
+        return List.copyOf(result);
     }
 
     private int evalDimensionAlign(JsonNode params, BindingContext ctx) {

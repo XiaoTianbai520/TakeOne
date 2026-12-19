@@ -116,4 +116,23 @@ describe("comfyUiPresetMigrationApi helpers", () => {
     });
     expect(validateManualHttpTemplateJson(validHttp, "customLegacy")).toBe("");
   });
+
+  it("matches all five migrated MiniMax H3 legacy canvas references transparently", () => {
+    const h3Models = ["h3T2v", "h3I2v", "h3Fl2v", "h3L2v", "h3R2v"].map((modelId) => ({
+      providerId: "cui_h3_inst",
+      providerLabel: "本地 ComfyUI（127.0.0.1:8188）",
+      modelId,
+      label: `H3 ${modelId}`,
+      type: "video" as const,
+      legacyAliases: [{ providerId: "h3Local3060", modelId }],
+    }));
+
+    for (const modelId of ["h3T2v", "h3I2v", "h3Fl2v", "h3L2v", "h3R2v"]) {
+      const legacyKey = JSON.stringify(["h3Local3060", modelId]);
+      const matched = findCanvasMediaModel(h3Models, legacyKey);
+      expect(matched?.providerId).toBe("cui_h3_inst");
+      expect(matched?.modelId).toBe(modelId);
+      expect(resolveCanvasModelSelectValue(h3Models, legacyKey)).toBe(JSON.stringify(["cui_h3_inst", modelId]));
+    }
+  });
 });
