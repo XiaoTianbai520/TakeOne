@@ -32,6 +32,7 @@ export type ComfyUiReferenceSlotConfig = {
   maxDurationSec?: number;
   maxTotalDurationSec?: number;
   acceptMimeTypes?: string[];
+  [key: string]: unknown;
 };
 
 export type ComfyUiReferenceInputsConfig = {
@@ -42,6 +43,7 @@ export type ComfyUiReferenceInputsConfig = {
   audios?: ComfyUiReferenceSlotConfig;
   maxTotalCount?: number;
   requireAtLeastOneOf?: readonly ComfyUiReferenceSlotKey[];
+  [key: string]: unknown;
 };
 
 export type ComfyUiWorkflowBinding = {
@@ -49,6 +51,7 @@ export type ComfyUiWorkflowBinding = {
   inputName?: string;
   as?: string;
   kind: ComfyUiBindingKind;
+  optional?: boolean;
   source?: string;
   value?: unknown;
   fallback?: unknown;
@@ -79,12 +82,22 @@ export type ComfyUiWorkflowBinding = {
     outputSlot?: number;
     when?: Record<string, unknown>;
   }[];
+  [key: string]: unknown;
 };
 
 export type ComfyUiWorkflowOutput = {
   nodeId: string;
   mediaType: ComfyUiWorkflowMediaType;
   field?: string;
+  format?: string;
+  mimeTypes?: string[];
+  [key: string]: unknown;
+};
+
+export type ComfyUiModelPreference = {
+  nodeId: string;
+  inputName: string;
+  preferred: string[];
 };
 
 export type ComfyUiWorkflowDefinition = {
@@ -93,16 +106,32 @@ export type ComfyUiWorkflowDefinition = {
   mediaType: ComfyUiWorkflowMediaType;
   generationMode: string;
   description?: string;
+  executionTimeoutMs?: number;
+  timeoutSeconds?: number;
+  modelPreferences?: ComfyUiModelPreference[];
   workflowJson: Record<string, { class_type: string; inputs?: Record<string, unknown> }>;
   inputs?: {
-    prompt?: { enabled?: boolean; required?: boolean; maxLength?: number };
-    negativePrompt?: { enabled?: boolean; required?: boolean; default?: string };
+    prompt?: { enabled?: boolean; required?: boolean; maxLength?: number; [key: string]: unknown };
+    negativePrompt?: { enabled?: boolean; required?: boolean; default?: string; [key: string]: unknown };
     imageSizes?: string[];
+    supportedSizes?: string[];
     imageRatios?: string[];
     supportedRatios?: string[];
     supportedResolutions?: string[];
     supportedDurations?: number[];
+    durationResolutionMap?: unknown[];
     supportsAudio?: boolean | "optional";
+    modes?: string[];
+    allowMask?: boolean;
+    maxBatchSize?: number;
+    allowQuality?: boolean;
+    allowWatermark?: boolean;
+    strictCustomParameters?: boolean;
+    allowSpeed?: boolean;
+    allowVolume?: boolean;
+    allowPitch?: boolean;
+    allowEmotion?: boolean;
+    supportedOutputFormats?: string[];
     voices?: { title: string; voice: string }[];
     allowCustomVoice?: boolean;
     supportedFormats?: string[];
@@ -110,9 +139,11 @@ export type ComfyUiWorkflowDefinition = {
     supportedLanguages?: string[];
     customParameters?: ComfyUiCustomParameter[];
     referenceInputs?: ComfyUiReferenceInputsConfig;
+    [key: string]: unknown;
   };
   bindings: ComfyUiWorkflowBinding[];
   outputs: ComfyUiWorkflowOutput[];
+  [key: string]: unknown;
 };
 
 export type ComfyUiValidationIssue = {
@@ -241,6 +272,8 @@ export type ComfyUiBindingFormItem = {
   targetInputPattern?: string;
   outputSlot?: number;
   extraConfigJson?: string;
+  /** 保留未被可视化表单直接编辑的绑定扩展字段（如 optional、fallback、omitNodesWhenTrue 等） */
+  preservedBinding?: Record<string, unknown>;
 };
 
 export type ComfyUiWorkflowDraftForm = {
@@ -266,6 +299,12 @@ export type ComfyUiWorkflowDraftForm = {
   bindings: ComfyUiBindingFormItem[];
   outputNodeId: string;
   outputField: string;
+  /** 保留未被表单覆盖的根节点元数据（executionTimeoutMs、timeoutSeconds、modelPreferences 等） */
+  preservedRoot?: Record<string, unknown>;
+  /** 保留未被表单覆盖的高级 inputs 约束字段（allowMask、modes、durationResolutionMap、allowCustomVoice 等） */
+  preservedInputs?: Record<string, unknown>;
+  /** 保留未被表单覆盖的 outputs 扩展字段（format、mimeTypes 及额外输出节点） */
+  preservedOutputs?: ComfyUiWorkflowOutput[];
 };
 
 export const COMMON_BINDING_SOURCES: { value: string; label: string }[] = [
@@ -462,6 +501,26 @@ export function createEmptyWorkflowDraftForm(scope: ComfyUiWorkflowScope): Comfy
   };
 }
 
+function clonePlain<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value)) as T;
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+const EDITOR_MANAGED_ROOT_KEYS = new Set([
+  "name",
+  "modelId",
+  "mediaType",
+  "generationMode",
+  "description",
+  "workflowJson",
+  "inputs",
+  "bindings",
+  "outputs",
+]);
+
 export function workflowToDraftForm(workflow: ComfyUiWorkflow): ComfyUiWorkflowDraftForm {
   const def = workflow.draftDefinition ?? workflow.publishedDefinition;
   const inputs = def?.inputs ?? {};
@@ -494,6 +553,7 @@ export function workflowToDraftForm(workflow: ComfyUiWorkflow): ComfyUiWorkflowD
       valueText: b.value === undefined || b.value === null
         ? ""
         : (typeof b.value === "object" ? JSON.stringify(b.value) : String(b.value)),
+      preservedBinding: clonePlain(b as Record<string, unknown>),
     };
     if (kind === "derived") {
       item.operator = b.operator ?? "dimensionAlign";
@@ -529,19 +589,32 @@ export function workflowToDraftForm(workflow: ComfyUiWorkflow): ComfyUiWorkflowD
   const baseRef = createEmptyReferenceInputs();
   const srcRef = inputs.referenceInputs;
   const referenceInputs: ComfyUiReferenceInputsConfig = {
-    images: { ...baseRef.images, ...(srcRef?.images ?? {}) },
-    firstFrame: { ...baseRef.firstFrame, ...(srcRef?.firstFrame ?? {}) },
-    lastFrame: { ...baseRef.lastFrame, ...(srcRef?.lastFrame ?? {}) },
-    videos: { ...baseRef.videos, ...(srcRef?.videos ?? {}) },
-    audios: { ...baseRef.audios, ...(srcRef?.audios ?? {}) },
+    ...(srcRef ? clonePlain(srcRef) : {}),
+    images: { ...baseRef.images, ...(srcRef?.images ? clonePlain(srcRef.images) : {}) },
+    firstFrame: { ...baseRef.firstFrame, ...(srcRef?.firstFrame ? clonePlain(srcRef.firstFrame) : {}) },
+    lastFrame: { ...baseRef.lastFrame, ...(srcRef?.lastFrame ? clonePlain(srcRef.lastFrame) : {}) },
+    videos: { ...baseRef.videos, ...(srcRef?.videos ? clonePlain(srcRef.videos) : {}) },
+    audios: { ...baseRef.audios, ...(srcRef?.audios ? clonePlain(srcRef.audios) : {}) },
     maxTotalCount: srcRef?.maxTotalCount,
     requireAtLeastOneOf: srcRef?.requireAtLeastOneOf ? [...srcRef.requireAtLeastOneOf] : [],
   };
 
   const primaryOut = def?.outputs?.[0];
+  const sizes = inputs.imageSizes?.length
+    ? [...inputs.imageSizes]
+    : (inputs.supportedSizes?.length ? [...inputs.supportedSizes] : ["1K", "2K"]);
   const ratios = inputs.supportedRatios?.length
     ? [...inputs.supportedRatios]
     : (inputs.imageRatios?.length ? [...inputs.imageRatios] : ["1:1", "16:9", "9:16", "4:3", "3:4"]);
+
+  const preservedRoot: Record<string, unknown> = {};
+  if (def && isPlainObject(def)) {
+    for (const [key, value] of Object.entries(def)) {
+      if (!EDITOR_MANAGED_ROOT_KEYS.has(key) && value !== undefined) {
+        preservedRoot[key] = clonePlain(value);
+      }
+    }
+  }
 
   return {
     scope: workflow.scope,
@@ -554,7 +627,7 @@ export function workflowToDraftForm(workflow: ComfyUiWorkflow): ComfyUiWorkflowD
     promptRequired: inputs.prompt?.required !== false,
     negativePromptEnabled: Boolean(inputs.negativePrompt?.enabled),
     negativePromptDefault: inputs.negativePrompt?.default ?? "",
-    imageSizes: inputs.imageSizes?.length ? [...inputs.imageSizes] : ["1K", "2K"],
+    imageSizes: sizes,
     imageRatios: ratios,
     supportedResolutions: inputs.supportedResolutions?.length ? [...inputs.supportedResolutions] : ["352p", "480p", "544p"],
     supportedDurations: inputs.supportedDurations?.length ? [...inputs.supportedDurations] : [5, 8, 10],
@@ -566,6 +639,9 @@ export function workflowToDraftForm(workflow: ComfyUiWorkflow): ComfyUiWorkflowD
     bindings,
     outputNodeId: primaryOut?.nodeId ?? "",
     outputField: primaryOut?.field ?? defaultOutputFieldForType(workflow.mediaType),
+    preservedRoot: Object.keys(preservedRoot).length > 0 ? preservedRoot : undefined,
+    preservedInputs: def?.inputs ? clonePlain(def.inputs as Record<string, unknown>) : undefined,
+    preservedOutputs: def?.outputs?.length ? clonePlain(def.outputs) : undefined,
   };
 }
 
@@ -626,23 +702,57 @@ function normalizeCustomParamDefault(param: ComfyUiCustomParamFormItem): unknown
   return String(param.default);
 }
 
-function compactReferenceInputs(raw: ComfyUiReferenceInputsConfig | undefined): ComfyUiReferenceInputsConfig | undefined {
+function compactReferenceInputs(
+  raw: ComfyUiReferenceInputsConfig | undefined,
+  preserveWhenDisabled = false,
+): ComfyUiReferenceInputsConfig | undefined {
   if (!raw) return undefined;
   const slots: ComfyUiReferenceSlotKey[] = ["images", "firstFrame", "lastFrame", "videos", "audios"];
   const hasAnyEnabled = slots.some((slot) => raw[slot]?.enabled);
   const hasAnyConstraint = Boolean(raw.maxTotalCount) || Boolean(raw.requireAtLeastOneOf?.length);
-  if (!hasAnyEnabled && !hasAnyConstraint) {
+  if (!hasAnyEnabled && !hasAnyConstraint && !preserveWhenDisabled) {
     return undefined;
   }
   const cleaned: ComfyUiReferenceInputsConfig = {};
+  for (const [key, val] of Object.entries(raw)) {
+    if (!slots.includes(key as ComfyUiReferenceSlotKey)
+      && key !== "maxTotalCount"
+      && key !== "requireAtLeastOneOf"
+      && val !== undefined) {
+      cleaned[key] = clonePlain(val);
+    }
+  }
   for (const slot of slots) {
     const cfg = raw[slot];
     if (!cfg) continue;
     const isSingle = slot === "firstFrame" || slot === "lastFrame";
     if (cfg.enabled) {
+      const slotCopy = clonePlain(cfg as Record<string, unknown>);
+      delete slotCopy.enabled;
+      delete slotCopy.required;
+      delete slotCopy.minCount;
+      delete slotCopy.maxCount;
+      delete slotCopy.fallbackFromImages;
+      delete slotCopy.acceptsTranscript;
+      delete slotCopy.minDurationSec;
+      delete slotCopy.maxDurationSec;
+      delete slotCopy.maxTotalDurationSec;
+      delete slotCopy.acceptMimeTypes;
+
+      const acceptMimeTypes = Array.isArray(cfg.acceptMimeTypes) && cfg.acceptMimeTypes.length > 0
+        ? [...cfg.acceptMimeTypes]
+        : undefined;
+
       cleaned[slot] = isSingle
-        ? { enabled: true, required: Boolean(cfg.required), ...(cfg.fallbackFromImages ? { fallbackFromImages: true } : {}) }
+        ? {
+            ...slotCopy,
+            enabled: true,
+            required: Boolean(cfg.required),
+            ...(cfg.fallbackFromImages ? { fallbackFromImages: true } : {}),
+            ...(acceptMimeTypes ? { acceptMimeTypes } : {}),
+          }
         : {
+            ...slotCopy,
             enabled: true,
             required: Boolean(cfg.required),
             minCount: typeof cfg.minCount === "number" ? cfg.minCount : (cfg.required ? 1 : 0),
@@ -651,6 +761,7 @@ function compactReferenceInputs(raw: ComfyUiReferenceInputsConfig | undefined): 
             ...(typeof cfg.minDurationSec === "number" ? { minDurationSec: cfg.minDurationSec } : {}),
             ...(typeof cfg.maxDurationSec === "number" ? { maxDurationSec: cfg.maxDurationSec } : {}),
             ...(typeof cfg.maxTotalDurationSec === "number" ? { maxTotalDurationSec: cfg.maxTotalDurationSec } : {}),
+            ...(acceptMimeTypes ? { acceptMimeTypes } : {}),
           };
     } else {
       cleaned[slot] = { enabled: false, required: false };
@@ -708,9 +819,17 @@ export function buildComfyUiWorkflowPayload(
   const bindings: ComfyUiWorkflowBinding[] = [];
   for (let i = 0; i < form.bindings.length; i++) {
     const b = form.bindings[i]!;
+    const preservedBase: Record<string, unknown> = b.preservedBinding && b.preservedBinding.kind === b.kind
+      ? clonePlain(b.preservedBinding)
+      : {};
+    if (b.preservedBinding && b.preservedBinding.kind !== b.kind && typeof b.preservedBinding.optional === "boolean") {
+      preservedBase.optional = b.preservedBinding.optional;
+    }
+
     if (b.kind === "fixed") {
       if (!b.nodeId.trim() || !b.inputName.trim()) continue;
       bindings.push({
+        ...preservedBase,
         nodeId: b.nodeId.trim(),
         inputName: b.inputName.trim(),
         kind: "fixed",
@@ -719,6 +838,7 @@ export function buildComfyUiWorkflowPayload(
     } else if (b.kind === "input") {
       if (!b.nodeId.trim() || !b.inputName.trim()) continue;
       bindings.push({
+        ...preservedBase,
         nodeId: b.nodeId.trim(),
         inputName: b.inputName.trim(),
         kind: "input",
@@ -728,35 +848,50 @@ export function buildComfyUiWorkflowPayload(
       if (!b.nodeId.trim() && !b.asVar?.trim()) continue;
       const paramsObj = parseOptionalJsonObject(b.paramsJson, `第 ${i + 1} 条派生绑定参数`) ?? {};
       const entry: ComfyUiWorkflowBinding = {
+        ...preservedBase,
         kind: "derived",
         operator: (b.operator ?? "").trim(),
         params: paramsObj,
       };
       if (b.nodeId.trim()) entry.nodeId = b.nodeId.trim();
+      else delete entry.nodeId;
       if (b.inputName.trim()) entry.inputName = b.inputName.trim();
+      else delete entry.inputName;
       if (b.asVar?.trim()) entry.as = b.asVar.trim();
+      else delete entry.as;
       bindings.push(entry);
     } else if (b.kind === "conditional") {
       const when: Record<string, unknown> = {
+        ...(isPlainObject(preservedBase.when) ? preservedBase.when : {}),
         source: (b.whenSource ?? "").trim(),
         op: (b.whenOp ?? "isNotBlank").trim(),
       };
       if ((b.whenValueText ?? "").trim() !== "") {
         when.value = parseScalarOrJsonValue(b.whenValueText!);
+      } else {
+        delete when.value;
       }
       const thenBranch = parseOptionalJsonObject(b.thenJson, `第 ${i + 1} 条条件绑定 then 分支`);
       const elseBranch = parseOptionalJsonObject(b.elseJson, `第 ${i + 1} 条条件绑定 else 分支`);
       const entry: ComfyUiWorkflowBinding = {
+        ...preservedBase,
         kind: "conditional",
         when,
       };
       if (thenBranch) entry.then = thenBranch;
+      else delete entry.then;
       if (elseBranch) entry.else = elseBranch;
+      else delete entry.else;
       bindings.push(entry);
     } else if (b.kind === "repeat") {
       const templateInputs = parseOptionalJsonObject(b.templateInputsJson, `第 ${i + 1} 条重复子图节点输入`) ?? {};
       const extraCfg = parseOptionalJsonObject(b.extraConfigJson, `第 ${i + 1} 条重复子图高级配置`) ?? {};
+      delete preservedBase.removeTemplateNodes;
+      delete preservedBase.removeTargetInputs;
+      delete preservedBase.itemBindings;
+      delete preservedBase.extraTargets;
       bindings.push({
+        ...preservedBase,
         kind: "repeat",
         source: (b.repeatSource ?? "ref.images").trim(),
         maxRepeat: typeof b.maxRepeat === "number" ? b.maxRepeat : 9,
@@ -774,25 +909,42 @@ export function buildComfyUiWorkflowPayload(
   }
 
   const outputs: ComfyUiWorkflowOutput[] = form.outputNodeId.trim()
-    ? [{
-        nodeId: form.outputNodeId.trim(),
-        mediaType: form.mediaType,
-        field: form.outputField.trim() || defaultOutputFieldForType(form.mediaType),
-      }]
+    ? [
+        {
+          ...(form.preservedOutputs?.[0] ? clonePlain(form.preservedOutputs[0]) : {}),
+          nodeId: form.outputNodeId.trim(),
+          mediaType: form.mediaType,
+          field: form.outputField.trim() || defaultOutputFieldForType(form.mediaType),
+        },
+        ...(form.preservedOutputs && form.preservedOutputs.length > 1
+          ? clonePlain(form.preservedOutputs.slice(1))
+          : []),
+      ]
     : [];
 
+  const preservedInputs = form.preservedInputs ? clonePlain(form.preservedInputs) : {};
+  const preservedPrompt = isPlainObject(preservedInputs.prompt) ? preservedInputs.prompt : {};
+  const preservedNegative = isPlainObject(preservedInputs.negativePrompt) ? preservedInputs.negativePrompt : {};
+  const resolvedSizes = form.imageSizes.length ? [...form.imageSizes] : ["1K", "2K"];
+  const resolvedRatios = form.imageRatios.length ? [...form.imageRatios] : ["1:1", "16:9"];
+
   const inputsBlock: NonNullable<ComfyUiWorkflowDefinition["inputs"]> = {
-    prompt: { enabled: true, required: form.promptRequired },
+    ...preservedInputs,
+    prompt: { ...preservedPrompt, enabled: true, required: form.promptRequired },
     negativePrompt: {
+      ...preservedNegative,
       enabled: form.negativePromptEnabled,
       required: false,
       default: form.negativePromptDefault,
     },
-    imageSizes: form.imageSizes.length ? form.imageSizes : ["1K", "2K"],
-    imageRatios: form.imageRatios.length ? form.imageRatios : ["1:1", "16:9"],
-    supportedRatios: form.imageRatios.length ? form.imageRatios : ["1:1", "16:9"],
+    imageSizes: resolvedSizes,
+    imageRatios: resolvedRatios,
+    supportedRatios: resolvedRatios,
     customParameters,
   };
+  if (preservedInputs.supportedSizes !== undefined) {
+    inputsBlock.supportedSizes = [...resolvedSizes];
+  }
   if (form.mediaType === "video") {
     inputsBlock.supportedResolutions = form.supportedResolutions?.length ? form.supportedResolutions : ["480p"];
     inputsBlock.supportedDurations = form.supportedDurations?.length ? form.supportedDurations : [5];
@@ -800,7 +952,9 @@ export function buildComfyUiWorkflowPayload(
   }
   if (form.mediaType === "audio") {
     inputsBlock.supportedFormats = form.supportedFormats?.length ? form.supportedFormats : ["wav", "mp3", "ogg_opus"];
-    inputsBlock.allowCustomVoice = true;
+    if (preservedInputs.allowCustomVoice === undefined) {
+      inputsBlock.allowCustomVoice = true;
+    }
     if (form.voicesJson?.trim()) {
       let parsedVoices: unknown;
       try {
@@ -812,14 +966,22 @@ export function buildComfyUiWorkflowPayload(
         throw new Error("预设音色列表必须是 JSON 数组");
       }
       inputsBlock.voices = parsedVoices as { title: string; voice: string }[];
+    } else {
+      delete inputsBlock.voices;
     }
   }
-  const compactedRefs = compactReferenceInputs(form.referenceInputs);
+  const compactedRefs = compactReferenceInputs(
+    form.referenceInputs,
+    Boolean(preservedInputs.referenceInputs),
+  );
   if (compactedRefs) {
     inputsBlock.referenceInputs = compactedRefs;
+  } else {
+    delete inputsBlock.referenceInputs;
   }
 
   const definition: ComfyUiWorkflowDefinition = {
+    ...(form.preservedRoot ? clonePlain(form.preservedRoot) : {}),
     name: form.name.trim(),
     modelId: form.modelId.trim(),
     mediaType: form.mediaType,

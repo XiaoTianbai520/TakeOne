@@ -222,9 +222,6 @@ public class ComfyUiInstanceService {
 
         final List<Long> finalGrants = grantedUserIds;
         transaction.executeWithoutResult(tx -> {
-            if (SCOPE_PUBLIC.equals(scope) && networkGuard.isPrivateOrLocalTarget(endpoint, true)) {
-                ensureAuthorizedEndpoint(endpoint.endpointOrigin(), "公共实例「" + name + "」自动登记", userId, now);
-            }
             instanceMapper.insert(entity);
             if (SCOPE_PUBLIC.equals(scope) && POLICY_SELECTED_CREATORS.equals(accessPolicy)) {
                 replaceAccessGrants(entity.getId(), finalGrants, userId, now);
@@ -243,6 +240,7 @@ public class ComfyUiInstanceService {
             throw new BusinessException(400, "请求参数格式错误", null);
         }
         ComfyUiInstance existing = requireManageableInstance(current, instanceId);
+        String oldRevision = existing.getRevision();
         checkRevision(existing, optionalText(requestParam, "revision"));
 
         String nextName = requestParam.has("name")
@@ -303,13 +301,19 @@ public class ComfyUiInstanceService {
 
         final boolean finalUpdateAccess = updateAccess;
         final List<Long> finalGrants = nextGrants;
-        final boolean endpointChanged = requestParam.has("endpointUrl");
+        final String expectedRevision = oldRevision;
         transaction.executeWithoutResult(tx -> {
-            if (SCOPE_PUBLIC.equals(existing.getScope()) && endpointChanged
-                    && networkGuard.isPrivateOrLocalTarget(nextEndpoint, true)) {
-                ensureAuthorizedEndpoint(nextEndpoint.endpointOrigin(), "公共实例「" + nextName + "」自动登记", userId, now);
+            var casWrapper = Wrappers.<ComfyUiInstance>lambdaQuery()
+                    .eq(ComfyUiInstance::getId, existing.getId());
+            if (expectedRevision == null) {
+                casWrapper.isNull(ComfyUiInstance::getRevision);
+            } else {
+                casWrapper.eq(ComfyUiInstance::getRevision, expectedRevision);
             }
-            instanceMapper.updateById(existing);
+            int affected = instanceMapper.update(existing, casWrapper);
+            if (affected == 0) {
+                throw new BusinessException(409, "ComfyUI 实例已被他人修改，请刷新后重试", Map.of("code", "ESTALE"));
+            }
             if (finalUpdateAccess) {
                 replaceAccessGrants(existing.getId(), finalGrants, userId, now);
             }
@@ -370,7 +374,7 @@ public class ComfyUiInstanceService {
         ProbeResult probe = connectionProbe.probe(
                 instance.getEndpointUrl(),
                 resolvedAuth.headers(),
-                loadAuthorizedOrigins(),
+                authorizedOriginsForInstance(instance),
                 resolvedAuth.secretValues());
 
         instance.setLastCheckStatus(probe.status());
@@ -405,10 +409,11 @@ public class ComfyUiInstanceService {
         String existingInstanceId = optionalText(requestParam, "instanceId");
 
         JsonNode priorAuth = null;
-        if (existingInstanceId != null && !clearCredentials) {
-            ComfyUiInstance existing = requireManageableInstance(current, existingInstanceId);
-            if (Objects.equals(existing.getAuthType(), authType)) {
-                priorAuth = existing.getAuthConfig();
+        ComfyUiInstance existingInstance = null;
+        if (existingInstanceId != null) {
+            existingInstance = requireManageableInstance(current, existingInstanceId);
+            if (!clearCredentials && Objects.equals(existingInstance.getAuthType(), authType)) {
+                priorAuth = existingInstance.getAuthConfig();
             }
         }
         ObjectNode mergedAuth = AUTH_NONE.equals(authType) || clearCredentials
@@ -416,10 +421,24 @@ public class ComfyUiInstanceService {
                 : buildAuthConfig(authType, requestParam.get("auth"), priorAuth, true);
         ResolvedAuth resolvedAuth = resolveAuth(authType, mergedAuth);
 
+        String requestedScope = optionalText(requestParam, "scope");
+        boolean testingPublicInstance = current.isAdmin()
+                && (SCOPE_PUBLIC.equals(requestedScope)
+                        || (existingInstance != null && SCOPE_PUBLIC.equals(existingInstance.getScope())));
+        Set<String> allowedOrigins = loadAuthorizedOrigins();
+        if (testingPublicInstance && endpointUrl != null && !endpointUrl.isBlank()) {
+            try {
+                NormalizedEndpoint normalized = networkGuard.normalizeComfyUiEndpoint(endpointUrl);
+                allowedOrigins = Set.of(normalized.endpointOrigin());
+            } catch (BusinessException ignored) {
+                // 非法地址交由 connectionProbe 统一返回 invalid_response
+            }
+        }
+
         ProbeResult probe = connectionProbe.probe(
                 endpointUrl,
                 resolvedAuth.headers(),
-                loadAuthorizedOrigins(),
+                allowedOrigins,
                 resolvedAuth.secretValues());
         return toProbeView(probe);
     }
@@ -499,7 +518,7 @@ public class ComfyUiInstanceService {
             throw new BusinessException(403, "该 ComfyUI 实例已停用", Map.of("code", "INSTANCE_DISABLED"));
         }
         NormalizedEndpoint endpoint = networkGuard.validateComfyUiTarget(
-                instance.getEndpointUrl(), loadAuthorizedOrigins(), true);
+                instance.getEndpointUrl(), authorizedOriginsForInstance(instance), true);
         ResolvedAuth resolvedAuth = resolveAuth(instance.getAuthType(), instance.getAuthConfig());
         return new ResolvedComfyUiInstance(
                 instance.getId(),
@@ -591,35 +610,18 @@ public class ComfyUiInstanceService {
     private NormalizedEndpoint validateEndpointForSave(String scope, String rawEndpointUrl) {
         NormalizedEndpoint normalized = networkGuard.normalizeComfyUiEndpoint(rawEndpointUrl);
         if (SCOPE_PUBLIC.equals(scope)) {
-            if (networkGuard.isPrivateOrLocalTarget(normalized, true)) {
-                // 仍然禁止云元数据/链路本地地址
-                networkGuard.validateComfyUiTarget(
-                        normalized.endpointUrl(), Set.of(normalized.endpointOrigin()), true);
-            }
-            return normalized;
+            // 公共实例允许连接自身规范化地址，同时仍严格禁止云元数据与链路本地地址，且绝不自动写入全局内网白名单
+            return networkGuard.validateComfyUiTarget(
+                    normalized.endpointUrl(), Set.of(normalized.endpointOrigin()), true);
         }
         return networkGuard.validateComfyUiTarget(rawEndpointUrl, loadAuthorizedOrigins(), true);
     }
 
-    private void ensureAuthorizedEndpoint(String endpointOrigin, String description, long actorId, OffsetDateTime now) {
-        ComfyUiAuthorizedEndpoint existing = authorizedEndpointMapper.selectOne(
-                Wrappers.<ComfyUiAuthorizedEndpoint>lambdaQuery()
-                        .eq(ComfyUiAuthorizedEndpoint::getEndpointOrigin, endpointOrigin)
-                        .last("LIMIT 1"));
-        if (existing != null) {
-            return;
+    private Set<String> authorizedOriginsForInstance(ComfyUiInstance instance) {
+        if (SCOPE_PUBLIC.equals(instance.getScope()) && instance.getEndpointOrigin() != null) {
+            return Set.of(instance.getEndpointOrigin());
         }
-        ComfyUiAuthorizedEndpoint entity = new ComfyUiAuthorizedEndpoint();
-        entity.setId("cae_" + UUID.randomUUID().toString().replace("-", "").substring(0, 20));
-        entity.setEndpointOrigin(endpointOrigin);
-        entity.setDescription(description.length() > DESCRIPTION_MAX ? description.substring(0, DESCRIPTION_MAX) : description);
-        entity.setCreatedBy(actorId);
-        entity.setCreatedAt(now);
-        try {
-            authorizedEndpointMapper.insert(entity);
-        } catch (DuplicateKeyException ignored) {
-            // 并发创建相同公共地址时忽略重复登记
-        }
+        return loadAuthorizedOrigins();
     }
 
     private ComfyUiInstance requireById(String instanceId) {

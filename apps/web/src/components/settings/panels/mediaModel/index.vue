@@ -128,7 +128,7 @@
               <div class="instanceHeader">
                 <div class="instanceTitleGroup">
                   <div class="instanceHeading">
-                    <el-text class="instanceName" tag="strong">{{ item.name }}</el-text>
+                    <span class="instanceName">{{ item.name }}</span>
                     <el-tag size="small" type="primary" effect="plain">公共实例</el-tag>
                     <el-tag v-if="!item.enabled" size="small" type="info" effect="plain">已停用</el-tag>
                     <el-tag size="small" :type="getComfyUiStatusMeta(item.lastCheckStatus).type" effect="light">
@@ -225,7 +225,7 @@
               <div class="instanceHeader">
                 <div class="instanceTitleGroup">
                   <div class="instanceHeading">
-                    <el-text class="instanceName" tag="strong">{{ item.name }}</el-text>
+                    <span class="instanceName">{{ item.name }}</span>
                     <el-tag size="small" type="info" effect="plain">个人实例</el-tag>
                     <el-tag v-if="!item.enabled" size="small" type="info" effect="plain">已停用</el-tag>
                     <el-tag size="small" :type="getComfyUiStatusMeta(item.lastCheckStatus).type" effect="light">
@@ -634,6 +634,11 @@ function openAuthorizedEndpoints() {
   authorizedEndpointsVisible.value = true;
 }
 
+function notifyMediaCatalogChanged() {
+  invalidateNodeModels("media");
+  window.dispatchEvent(new CustomEvent("toonflow:provider-config-changed"));
+}
+
 function saveInstanceItem(saved: ComfyUiInstance) {
   const index = comfyInstances.value.findIndex((each) => each.id === saved.id);
   if (index < 0) comfyInstances.value = [...comfyInstances.value, saved];
@@ -642,6 +647,7 @@ function saveInstanceItem(saved: ComfyUiInstance) {
     next.splice(index, 1, saved);
     comfyInstances.value = next;
   }
+  notifyMediaCatalogChanged();
 }
 
 async function checkInstanceConnection(instance: ComfyUiInstance) {
@@ -668,6 +674,7 @@ async function removeInstance(instance: ComfyUiInstance) {
   try {
     await deleteComfyUiInstance(instance.id);
     comfyInstances.value = comfyInstances.value.filter((each) => each.id !== instance.id);
+    notifyMediaCatalogChanged();
     ElMessage.success("ComfyUI 实例已删除");
   } catch (error) {
     ElMessage.error(extractApiError(error, "删除 ComfyUI 实例失败"));
@@ -880,6 +887,7 @@ function saveProviderItem(provider: MediaProvider) {
                   .instanceName {
                     color: var(--el-text-color-primary);
                     font-size: 15px;
+                    font-weight: 600;
                     line-height: 1.5;
                     overflow-wrap: anywhere;
                   }

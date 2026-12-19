@@ -49,7 +49,7 @@
               size="small"
               :disabled="disabled"
               :modelValue="typeof other[param.name] === 'number' ? (other[param.name] as number) : undefined"
-              :step="param.type === 'integer' ? 1 : 0.5"
+              :step="param.step ?? (param.type === 'integer' ? 1 : 0.5)"
               :precision="param.type === 'integer' ? 0 : undefined"
               :min="param.min"
               :max="param.max"
@@ -65,6 +65,7 @@
             <el-select
               v-else-if="param.type === 'select'"
               size="small"
+              :teleported="false"
               :disabled="disabled"
               :modelValue="other[param.name] as string"
               :aria-label="param.label || param.name"

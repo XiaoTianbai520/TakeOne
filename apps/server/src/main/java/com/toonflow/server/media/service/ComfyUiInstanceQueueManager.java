@@ -8,12 +8,15 @@ import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -37,6 +40,9 @@ public class ComfyUiInstanceQueueManager {
         private final AtomicBoolean cancelRequested = new AtomicBoolean(false);
         private final AtomicBoolean cancelConfirmed = new AtomicBoolean(false);
         private final AtomicBoolean submitting = new AtomicBoolean(false);
+        private final AtomicBoolean earlyCancelHandled = new AtomicBoolean(false);
+        private final AtomicReference<CompletableFuture<ComfyUiRemoteControlService.CancelResult>> remoteCancelFuture =
+                new AtomicReference<>();
         private final CountDownLatch submitSettled = new CountDownLatch(1);
         private final CompletableFuture<Void> completion = new CompletableFuture<>();
         private volatile Thread workerThread;
@@ -110,6 +116,53 @@ public class ComfyUiInstanceQueueManager {
             } catch (InterruptedException ex) {
                 Thread.currentThread().interrupt();
                 return false;
+            }
+        }
+
+        public boolean isEarlyCancelHandled() {
+            return earlyCancelHandled.get();
+        }
+
+        public void markEarlyCancelHandled() {
+            earlyCancelHandled.set(true);
+        }
+
+        /**
+         * 单飞协调远端取消调用：并发触发的早取消与主动取消共享同一调用结果，
+         * 已确认取消永久保留避免二次调用误判为 uncertain；未确认时释放槽位允许后续手动重试。
+         */
+        public ComfyUiRemoteControlService.CancelResult executeSingleFlightRemoteCancel(
+                Supplier<ComfyUiRemoteControlService.CancelResult> action) {
+            while (true) {
+                CompletableFuture<ComfyUiRemoteControlService.CancelResult> existing = remoteCancelFuture.get();
+                if (existing != null) {
+                    try {
+                        return existing.get();
+                    } catch (InterruptedException ex) {
+                        Thread.currentThread().interrupt();
+                        return new ComfyUiRemoteControlService.CancelResult(
+                                false, "uncertain", "interrupted", "等待远端取消结果时被中断");
+                    } catch (ExecutionException ex) {
+                        return new ComfyUiRemoteControlService.CancelResult(
+                                false, "uncertain", "remote_error", "执行远端取消时发生异常");
+                    }
+                }
+                CompletableFuture<ComfyUiRemoteControlService.CancelResult> mine = new CompletableFuture<>();
+                if (remoteCancelFuture.compareAndSet(null, mine)) {
+                    ComfyUiRemoteControlService.CancelResult result = null;
+                    try {
+                        result = action.get();
+                        mine.complete(result);
+                        return result;
+                    } catch (RuntimeException ex) {
+                        mine.completeExceptionally(ex);
+                        throw ex;
+                    } finally {
+                        if (result == null || !result.confirmed()) {
+                            remoteCancelFuture.compareAndSet(mine, null);
+                        }
+                    }
+                }
             }
         }
 

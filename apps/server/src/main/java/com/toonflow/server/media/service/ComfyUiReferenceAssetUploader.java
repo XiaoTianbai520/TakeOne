@@ -7,10 +7,8 @@ import com.toonflow.server.common.PathSandbox;
 import com.toonflow.server.media.service.ComfyUiInstanceService.ResolvedComfyUiInstance;
 import com.toonflow.server.media.service.ComfyUiWorkflowCompiler.UploadedReferenceItem;
 import com.toonflow.server.media.service.ComfyUiWorkflowCompiler.UploadedReferences;
-import com.toonflow.server.media.service.MediaNetworkGuard.NormalizedEndpoint;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
-import java.net.ProxySelector;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -26,9 +24,9 @@ import java.util.Base64;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 /**
@@ -41,31 +39,27 @@ public class ComfyUiReferenceAssetUploader {
 
     private static final long MAX_IMAGE_UPLOAD_BYTES = 20L * 1024 * 1024;
     private static final long MAX_MEDIA_UPLOAD_BYTES = 100L * 1024 * 1024;
-    private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(10);
     private static final Duration UPLOAD_TIMEOUT = Duration.ofMinutes(2);
 
     private final PathSandbox pathSandbox;
-    private final MediaNetworkGuard networkGuard;
     private final ObjectMapper objectMapper;
-    private final HttpClient directClient;
-    private final HttpClient publicClient;
+    private final ComfyUiHttpSupport httpSupport;
 
     public ComfyUiReferenceAssetUploader(
             PathSandbox pathSandbox,
             MediaNetworkGuard networkGuard,
             ObjectMapper objectMapper) {
+        this(pathSandbox, objectMapper, new ComfyUiHttpSupport(networkGuard));
+    }
+
+    @Autowired
+    public ComfyUiReferenceAssetUploader(
+            PathSandbox pathSandbox,
+            ObjectMapper objectMapper,
+            ComfyUiHttpSupport httpSupport) {
         this.pathSandbox = pathSandbox;
-        this.networkGuard = networkGuard;
         this.objectMapper = objectMapper;
-        this.directClient = HttpClient.newBuilder()
-                .connectTimeout(CONNECT_TIMEOUT)
-                .followRedirects(HttpClient.Redirect.NEVER)
-                .proxy(ProxySelector.of(null))
-                .build();
-        this.publicClient = HttpClient.newBuilder()
-                .connectTimeout(CONNECT_TIMEOUT)
-                .followRedirects(HttpClient.Redirect.NEVER)
-                .build();
+        this.httpSupport = httpSupport;
     }
 
     /**
@@ -89,8 +83,7 @@ public class ComfyUiReferenceAssetUploader {
         }
 
         // 4. 全部通过后执行 ComfyUI /upload/image 上传
-        NormalizedEndpoint endpoint = networkGuard.normalizeComfyUiEndpoint(instance.endpointUrl());
-        HttpClient client = networkGuard.isPrivateOrLocalTarget(endpoint, true) ? directClient : publicClient;
+        HttpClient client = httpSupport.selectClient(instance);
 
         UploadedReferenceItem uploadedFirst = batch.firstFrame() == null
                 ? null : uploadSingle(client, instance, batch.firstFrame());
@@ -265,7 +258,9 @@ public class ComfyUiReferenceAssetUploader {
             }
         }
 
-        return new PreparedAsset(sanitizeFileName(fileName), detectedMime, bytes, transcript, durationSec);
+        String uniqueFileName = "toonflow_" + UUID.randomUUID().toString().replace("-", "").substring(0, 8)
+                + "_" + sanitizeFileName(fileName);
+        return new PreparedAsset(uniqueFileName, detectedMime, bytes, transcript, durationSec);
     }
 
     private List<UploadedReferenceItem> uploadList(
@@ -293,13 +288,7 @@ public class ComfyUiReferenceAssetUploader {
                 .header("Content-Type", "multipart/form-data; boundary=" + boundary)
                 .header("Accept", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofByteArray(multipartBody));
-        if (instance.authHeaders() != null) {
-            for (Map.Entry<String, String> h : instance.authHeaders().entrySet()) {
-                if (h.getKey() != null && !h.getKey().isBlank() && h.getValue() != null) {
-                    builder.header(h.getKey(), h.getValue());
-                }
-            }
-        }
+        ComfyUiHttpSupport.applyAuthHeaders(builder, instance.authHeaders());
         try {
             HttpResponse<byte[]> resp = client.send(builder.build(), HttpResponse.BodyHandlers.ofByteArray());
             int status = resp.statusCode();
@@ -341,9 +330,6 @@ public class ComfyUiReferenceAssetUploader {
         String tailParts = "\r\n--" + boundary + "\r\n"
                 + "Content-Disposition: form-data; name=\"type\"\r\n\r\n"
                 + "input\r\n"
-                + "--" + boundary + "\r\n"
-                + "Content-Disposition: form-data; name=\"overwrite\"\r\n\r\n"
-                + "true\r\n"
                 + "--" + boundary + "--\r\n";
         out.writeBytes(tailParts.getBytes(StandardCharsets.UTF_8));
         return out.toByteArray();
@@ -535,14 +521,26 @@ public class ComfyUiReferenceAssetUploader {
             throw new BusinessException(400, slotLabel(slot) + "仅支持 base64 编码的 data URL", null);
         }
         String mime = header.substring(0, header.length() - ";base64".length()).trim().toLowerCase(Locale.ROOT);
+        String encoded = dataUrl.substring(comma + 1).trim();
+        if (encoded.isEmpty()) {
+            throw new BusinessException(400, slotLabel(slot) + "文件内容为空", null);
+        }
+        // 在 Base64 解码分配内存前预检编码长度上限，防止超大载荷触发 JVM 堆溢出
+        long maxEncodedLength = ((maxBytes + 2L) / 3L) * 4L;
+        if (encoded.length() > maxEncodedLength) {
+            throw new BusinessException(413, slotLabel(slot) + "文件超过体积上限", null);
+        }
         byte[] bytes;
         try {
-            bytes = Base64.getDecoder().decode(dataUrl.substring(comma + 1).trim());
+            bytes = Base64.getDecoder().decode(encoded);
         } catch (IllegalArgumentException ex) {
             throw new BusinessException(400, slotLabel(slot) + " base64 内容无效", null);
         }
-        if (bytes.length == 0 || bytes.length > maxBytes) {
-            throw new BusinessException(413, slotLabel(slot) + "内容为空或超过体积上限", null);
+        if (bytes.length == 0) {
+            throw new BusinessException(400, slotLabel(slot) + "文件内容为空", null);
+        }
+        if (bytes.length > maxBytes) {
+            throw new BusinessException(413, slotLabel(slot) + "文件超过体积上限", null);
         }
         String ext = switch (mime) {
             case "image/jpeg" -> ".jpg";
@@ -625,15 +623,7 @@ public class ComfyUiReferenceAssetUploader {
     }
 
     private static String sanitize(String message, Set<String> secretValues) {
-        String sanitized = DeclarativeMediaProviderEngine.sanitizeSecrets(message, null);
-        if (secretValues != null) {
-            for (String each : secretValues) {
-                if (each != null && each.length() >= 3) {
-                    sanitized = sanitized.replace(each, "••••••");
-                }
-            }
-        }
-        return sanitized;
+        return ComfyUiHttpSupport.sanitize(message, secretValues);
     }
 
     private static String truncate(String text, int max) {

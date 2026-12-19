@@ -87,7 +87,16 @@
           <el-input v-model="form.negativePromptDefault" placeholder="可选默认反向提示词" aria-label="默认反向提示词" />
         </el-form-item>
 
-        <div v-if="form.mediaType === 'video'" class="capabilityGrid">
+        <div v-if="form.mediaType === 'image'" class="capabilityGrid">
+          <el-form-item label="支持分辨率档位（逗号分隔）">
+            <el-input v-model="imageSizesText" placeholder="例如：1K, 0.5MP, 2K" aria-label="支持图片分辨率档位" />
+          </el-form-item>
+          <el-form-item label="支持画幅比例（逗号分隔）">
+            <el-input v-model="ratiosText" placeholder="例如：1:1, 16:9, 9:16, 4:3, 3:4" aria-label="支持画幅比例" />
+          </el-form-item>
+        </div>
+
+        <div v-else-if="form.mediaType === 'video'" class="capabilityGrid">
           <el-form-item label="支持分辨率（逗号分隔）">
             <el-input v-model="resolutionsText" placeholder="例如：352p, 480p, 544p" aria-label="支持分辨率" />
           </el-form-item>
@@ -500,6 +509,13 @@ const dialogTitle = computed(() =>
   editingWorkflow.value ? `编辑工作流：${editingWorkflow.value.name}` : "导入 ComfyUI 工作流 JSON");
 
 const parsedGraph = computed(() => parseComfyUiApiGraph(form.value.workflowJsonText));
+
+const imageSizesText = computed({
+  get: () => form.value.imageSizes.join(", "),
+  set: (val: string) => {
+    form.value.imageSizes = val.split(/[,，\s]+/).map((s) => s.trim()).filter(Boolean);
+  },
+});
 
 const resolutionsText = computed({
   get: () => (form.value.supportedResolutions ?? []).join(", "),

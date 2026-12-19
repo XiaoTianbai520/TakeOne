@@ -5,7 +5,6 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.toonflow.server.common.BusinessException;
 import com.toonflow.server.media.service.MediaNetworkGuard.NormalizedEndpoint;
 import java.io.IOException;
-import java.net.ProxySelector;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -16,6 +15,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 /**
@@ -33,7 +33,6 @@ public class ComfyUiConnectionProbe {
     public static final String STATUS_OFFLINE = "offline";
     public static final String STATUS_INVALID_RESPONSE = "invalid_response";
 
-    private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(5);
     private static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(8);
 
     public record ProbeResult(
@@ -49,21 +48,20 @@ public class ComfyUiConnectionProbe {
 
     private final MediaNetworkGuard networkGuard;
     private final ObjectMapper objectMapper;
-    private final HttpClient directClient;
-    private final HttpClient publicClient;
+    private final ComfyUiHttpSupport httpSupport;
 
     public ComfyUiConnectionProbe(MediaNetworkGuard networkGuard, ObjectMapper objectMapper) {
+        this(networkGuard, objectMapper, new ComfyUiHttpSupport(networkGuard));
+    }
+
+    @Autowired
+    public ComfyUiConnectionProbe(
+            MediaNetworkGuard networkGuard,
+            ObjectMapper objectMapper,
+            ComfyUiHttpSupport httpSupport) {
         this.networkGuard = networkGuard;
         this.objectMapper = objectMapper;
-        this.directClient = HttpClient.newBuilder()
-                .connectTimeout(CONNECT_TIMEOUT)
-                .followRedirects(HttpClient.Redirect.NEVER)
-                .proxy(ProxySelector.of(null))
-                .build();
-        this.publicClient = HttpClient.newBuilder()
-                .connectTimeout(CONNECT_TIMEOUT)
-                .followRedirects(HttpClient.Redirect.NEVER)
-                .build();
+        this.httpSupport = httpSupport;
     }
 
     /**
@@ -104,7 +102,7 @@ public class ComfyUiConnectionProbe {
                     checkedAt);
         }
 
-        HttpClient client = networkGuard.isPrivateOrLocalTarget(endpoint, true) ? directClient : publicClient;
+        HttpClient client = httpSupport.selectClient(endpoint);
         try {
             HttpResponse<byte[]> statsResponse = sendGet(client, endpoint.endpointUrl() + "/system_stats", authHeaders);
             int statusCode = statsResponse.statusCode();
@@ -294,13 +292,7 @@ public class ComfyUiConnectionProbe {
                 .timeout(REQUEST_TIMEOUT)
                 .header("Accept", "application/json")
                 .GET();
-        if (authHeaders != null) {
-            for (Map.Entry<String, String> entry : authHeaders.entrySet()) {
-                if (entry.getKey() != null && !entry.getKey().isBlank() && entry.getValue() != null) {
-                    builder.header(entry.getKey(), entry.getValue());
-                }
-            }
-        }
+        ComfyUiHttpSupport.applyAuthHeaders(builder, authHeaders);
         return client.send(builder.build(), HttpResponse.BodyHandlers.ofByteArray());
     }
 
@@ -316,14 +308,6 @@ public class ComfyUiConnectionProbe {
     }
 
     private static String sanitize(String message, Set<String> secretValues) {
-        String sanitized = DeclarativeMediaProviderEngine.sanitizeSecrets(message, null);
-        if (secretValues != null) {
-            for (String each : secretValues) {
-                if (each != null && each.length() >= 3) {
-                    sanitized = sanitized.replace(each, "••••••");
-                }
-            }
-        }
-        return sanitized;
+        return ComfyUiHttpSupport.sanitize(message, secretValues);
     }
 }

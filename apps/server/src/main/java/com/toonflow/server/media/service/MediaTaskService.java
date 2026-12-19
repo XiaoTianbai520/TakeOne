@@ -16,6 +16,7 @@ import com.toonflow.server.media.service.ComfyUiWorkflowService.PreparedDryRun;
 import com.toonflow.server.media.service.ComfyUiWorkflowService.ResolvedWorkflowExecution;
 import com.toonflow.server.proxy.UserStreamRegistry;
 import com.toonflow.server.service.workspace.ProjectAccess;
+import jakarta.annotation.PreDestroy;
 import java.nio.file.Path;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
@@ -153,7 +154,7 @@ public class MediaTaskService {
     /** 同步执行兼容接口（默认来源 canvas）。 */
     public List<String> executeSync(
             long userId,
-            long projectId,
+            Long projectId,
             Path workspaceRoot,
             String mediaType,
             JsonNode requestPayload) {
@@ -166,7 +167,7 @@ public class MediaTaskService {
      */
     public List<String> executeSync(
             long userId,
-            long projectId,
+            Long projectId,
             Path workspaceRoot,
             String mediaType,
             JsonNode requestPayload,
@@ -174,7 +175,13 @@ public class MediaTaskService {
         validateTypeAndModel(mediaType, requestPayload);
         String cleanSource = normalizeTaskSource(taskSource);
         CreatedTask created = createTaskRow(
-                userId, projectId, workspaceRoot.toString(), mediaType, requestPayload, null, cleanSource);
+                userId,
+                projectId,
+                workspaceRoot == null ? null : workspaceRoot.toString(),
+                mediaType,
+                requestPayload,
+                null,
+                cleanSource);
         MediaGenerationTask task = created.task();
 
         if (!isQueuedComfyUiTask(task)) {
@@ -385,10 +392,9 @@ public class MediaTaskService {
                 updateCancelMetadata(taskId, userId, "requested", "已登记取消请求，等待远端提交确认后执行定向取消");
                 handle.awaitSubmitSettled(3, TimeUnit.SECONDS);
                 task = getTask(userId, taskId);
-                if (isTerminalStatus(task.getStatus())) {
-                    return task;
-                }
-                if ("submitting".equals(task.getStatus())) {
+                if (isTerminalStatus(task.getStatus())
+                        || "submitting".equals(task.getStatus())
+                        || handle.isEarlyCancelHandled()) {
                     return task;
                 }
             } else {
@@ -419,7 +425,10 @@ public class MediaTaskService {
             return getTask(userId, taskId);
         }
 
-        CancelResult cancelResult = remoteControlService.cancelRemotePrompt(resolvedInstance, promptId);
+        CancelResult cancelResult = handle != null
+                ? handle.executeSingleFlightRemoteCancel(
+                        () -> remoteControlService.cancelRemotePrompt(resolvedInstance, promptId))
+                : remoteControlService.cancelRemotePrompt(resolvedInstance, promptId);
         if (cancelResult.confirmed()) {
             if (handle != null) {
                 handle.confirmCancelAndInterrupt();
@@ -557,20 +566,25 @@ public class MediaTaskService {
                 throw ex;
             }
 
-            // 先落库 external_task_id 并切到 running，再通知等待中的取消协同句柄
+            // 先落库 external_task_id 并切到 running
             markSubmittedRunning(taskId, userId, promptId);
-            handle.recordRemotePromptId(promptId);
 
-            // 若提交期间收到取消请求，立刻基于新获取的 prompt_id 执行定向取消
-            if (handle.isCancelRequested() && !handle.isCancelConfirmed()) {
-                CancelResult earlyCancel = remoteControlService.cancelRemotePrompt(resolvedInstance, promptId);
-                if (earlyCancel.confirmed()) {
-                    handle.confirmCancelAndInterrupt();
-                    updateTerminalIfActive(taskId, userId, "cancelled", 15, null, null,
-                            "用户已取消任务", "confirmed", earlyCancel.message());
-                    return;
+            // 若提交期间收到取消请求，先在单飞保护下执行定向取消再唤醒 awaitSubmitSettled，避免双线程重复取消
+            try {
+                if (handle.isCancelRequested() && !handle.isCancelConfirmed()) {
+                    CancelResult earlyCancel = handle.executeSingleFlightRemoteCancel(
+                            () -> remoteControlService.cancelRemotePrompt(resolvedInstance, promptId));
+                    handle.markEarlyCancelHandled();
+                    if (earlyCancel.confirmed()) {
+                        handle.confirmCancelAndInterrupt();
+                        updateTerminalIfActive(taskId, userId, "cancelled", 15, null, null,
+                                "用户已取消任务", "confirmed", earlyCancel.message());
+                        return;
+                    }
+                    updateCancelMetadata(taskId, userId, "uncertain", earlyCancel.message());
                 }
-                updateCancelMetadata(taskId, userId, "uncertain", earlyCancel.message());
+            } finally {
+                handle.recordRemotePromptId(promptId);
             }
             if (handle.isCancelConfirmed()) {
                 updateTerminalIfActive(taskId, userId, "cancelled", 15, null, null,
@@ -583,8 +597,11 @@ public class MediaTaskService {
             handleComfyUiFailure(taskId, userId, handle, ex.getStatus(), ex.getMessage());
         } catch (RuntimeException ex) {
             boolean cancelled = handle.isCancelConfirmed() || Thread.currentThread().isInterrupted();
-            String msg = cancelled ? "媒体生成任务已取消"
-                    : (ex.getMessage() != null ? ex.getMessage() : "ComfyUI 生成失败");
+            if (!cancelled) {
+                LOG.warn("event=comfyui_task_unexpected_error taskId={} errorType={}",
+                        taskId, ex.getClass().getSimpleName());
+            }
+            String msg = cancelled ? "媒体生成任务已取消" : "ComfyUI 生成失败";
             handleComfyUiFailure(taskId, userId, handle, cancelled ? 499 : 500, msg);
         } finally {
             if (streamReg != null) {
@@ -633,8 +650,11 @@ public class MediaTaskService {
             handleComfyUiFailure(taskId, userId, handle, ex.getStatus(), ex.getMessage());
         } catch (RuntimeException ex) {
             boolean cancelled = handle.isCancelConfirmed() || Thread.currentThread().isInterrupted();
-            String msg = cancelled ? "媒体生成任务已取消"
-                    : (ex.getMessage() != null ? ex.getMessage() : "后端恢复对账失败");
+            if (!cancelled) {
+                LOG.warn("event=comfyui_reconcile_unexpected_error taskId={} errorType={}",
+                        taskId, ex.getClass().getSimpleName());
+            }
+            String msg = cancelled ? "媒体生成任务已取消" : "后端恢复对账失败";
             handleComfyUiFailure(taskId, userId, handle, cancelled ? 499 : 500, msg);
         } finally {
             if (streamReg != null) {
@@ -759,8 +779,11 @@ public class MediaTaskService {
         } catch (RuntimeException ex) {
             boolean interrupted = Thread.currentThread().isInterrupted();
             String status = interrupted ? "cancelled" : "failed";
-            String msg = interrupted ? "媒体生成任务已取消"
-                    : (ex.getMessage() != null ? ex.getMessage() : "媒体生成失败");
+            if (!interrupted) {
+                LOG.warn("event=media_task_unexpected_error taskId={} errorType={}",
+                        taskId, ex.getClass().getSimpleName());
+            }
+            String msg = interrupted ? "媒体生成任务已取消" : "媒体生成失败";
             updateTerminalState(taskId, userId, status, null, null, null, msg, null, null);
             throw new BusinessException(interrupted ? 499 : 500, msg, null);
         } finally {
@@ -1239,5 +1262,10 @@ public class MediaTaskService {
                 || requestPayload.path("modelId").asText("").isBlank()) {
             throw new BusinessException(400, "缺少 providerId 或 modelId", null);
         }
+    }
+
+    @PreDestroy
+    public void shutdown() {
+        executor.shutdown();
     }
 }

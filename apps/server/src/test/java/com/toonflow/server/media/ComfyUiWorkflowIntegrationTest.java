@@ -534,6 +534,11 @@ class ComfyUiWorkflowIntegrationTest extends AbstractServerIntegrationTest {
         TestHttp.Response updV2 = admin.request("PUT", "/api/comfyui/workflows/" + publicWorkflowId, v2Payload);
         assertThat(updV2.status()).isEqualTo(200);
 
+        // 过期 revision 的草稿更新应被 CAS 乐观锁拒绝（409 ESTALE）
+        TestHttp.Response staleDraftUpdate = admin.request("PUT", "/api/comfyui/workflows/" + publicWorkflowId, v2Payload);
+        assertThat(staleDraftUpdate.status()).isEqualTo(409);
+        assertThat(staleDraftUpdate.errorCode()).isEqualTo("ESTALE");
+
         // 修改已发布工作流的 modelId 应被明确拒绝
         Map<String, Object> badModelRename = new java.util.LinkedHashMap<>(
                 buildWorkflowPayload("public", "SDXL 公共文生图", "renamedModelId", "sd_xl_base_1.0.safetensors", null, "v2Prefix"));
@@ -573,7 +578,7 @@ class ComfyUiWorkflowIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(offlineTest.status()).isEqualTo(200);
         TestHttp.Response catalogOffline = creatorA.request("GET", "/api/ai/media/models", null);
         assertThat(catalogOffline.status()).isEqualTo(200);
-        assertThat(catalogOffline.data().toString()).contains("sdxlPublic").contains("sdxlAnime");
+        assertThat(catalogOffline.data().toString()).contains("sdxlPublic").contains("sdxlAnime").contains("\"supportsPrice\":true");
         simulateOffline.set(false);
 
         // 5. 删号级联清理个人工作流与启用配置

@@ -21,7 +21,7 @@
           placeholder="例如：http://127.0.0.1:8188 或 https://comfy.example.com"
           aria-label="服务地址" />
         <div class="fieldHint">
-          <span v-if="form.scope === 'public'">公共实例填写本机或内网地址时，将自动登记为系统管理员授权地址。</span>
+          <span v-if="form.scope === 'public'">公共实例可直接连接本机或局域网 ComfyUI 服务，不会自动写入个人实例的内网授权白名单。</span>
           <span v-else>连接本机或局域网 ComfyUI 前，需先由系统管理员在“授权内网地址”中登记精确地址。</span>
         </div>
       </el-form-item>

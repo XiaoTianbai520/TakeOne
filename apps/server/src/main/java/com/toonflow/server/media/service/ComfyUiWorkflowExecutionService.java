@@ -8,22 +8,19 @@ import com.toonflow.server.common.PathSandbox;
 import com.toonflow.server.media.service.ComfyUiInstanceService.ResolvedComfyUiInstance;
 import com.toonflow.server.media.service.ComfyUiWorkflowCompiler.CompiledWorkflow;
 import com.toonflow.server.media.service.ComfyUiWorkflowCompiler.ModelPreference;
-import com.toonflow.server.media.service.MediaNetworkGuard.NormalizedEndpoint;
 import java.io.IOException;
-import java.net.ProxySelector;
+import java.io.InputStream;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Iterator;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -48,7 +45,7 @@ public class ComfyUiWorkflowExecutionService {
 
     private static final long MAX_IMAGE_BYTES = 20L * 1024 * 1024;
     private static final long MAX_MEDIA_BYTES = 500L * 1024 * 1024;
-    private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(10);
+    private static final int DEFAULT_MAX_MISSING_QUEUE_CHECKS = 10;
     private static final Duration SUBMIT_TIMEOUT = Duration.ofSeconds(30);
     private static final Duration POLL_TIMEOUT = Duration.ofSeconds(15);
     private static final Duration DOWNLOAD_TIMEOUT = Duration.ofMinutes(2);
@@ -66,34 +63,47 @@ public class ComfyUiWorkflowExecutionService {
     }
 
     private final PathSandbox pathSandbox;
-    private final MediaNetworkGuard networkGuard;
+    private final ComfyUiHttpSupport httpSupport;
     private final ObjectMapper objectMapper;
-    private final HttpClient directClient;
-    private final HttpClient publicClient;
     private final long pollIntervalMs;
     private final int maxPollAttempts;
+    private final int maxMissingQueueChecks;
 
-    @Autowired
     public ComfyUiWorkflowExecutionService(
             PathSandbox pathSandbox,
             MediaNetworkGuard networkGuard,
             ObjectMapper objectMapper,
+            long pollIntervalMs,
+            int maxPollAttempts) {
+        this(pathSandbox, new ComfyUiHttpSupport(networkGuard), objectMapper,
+                pollIntervalMs, maxPollAttempts, DEFAULT_MAX_MISSING_QUEUE_CHECKS);
+    }
+
+    public ComfyUiWorkflowExecutionService(
+            PathSandbox pathSandbox,
+            MediaNetworkGuard networkGuard,
+            ObjectMapper objectMapper,
+            long pollIntervalMs,
+            int maxPollAttempts,
+            int maxMissingQueueChecks) {
+        this(pathSandbox, new ComfyUiHttpSupport(networkGuard), objectMapper,
+                pollIntervalMs, maxPollAttempts, maxMissingQueueChecks);
+    }
+
+    @Autowired
+    public ComfyUiWorkflowExecutionService(
+            PathSandbox pathSandbox,
+            ComfyUiHttpSupport httpSupport,
+            ObjectMapper objectMapper,
             @Value("${toonflow.comfyui.poll-interval-ms:500}") long pollIntervalMs,
-            @Value("${toonflow.comfyui.max-poll-attempts:3600}") int maxPollAttempts) {
+            @Value("${toonflow.comfyui.max-poll-attempts:3600}") int maxPollAttempts,
+            @Value("${toonflow.comfyui.max-missing-queue-checks:10}") int maxMissingQueueChecks) {
         this.pathSandbox = pathSandbox;
-        this.networkGuard = networkGuard;
+        this.httpSupport = httpSupport;
         this.objectMapper = objectMapper;
         this.pollIntervalMs = Math.max(20L, pollIntervalMs);
         this.maxPollAttempts = Math.max(1, maxPollAttempts);
-        this.directClient = HttpClient.newBuilder()
-                .connectTimeout(CONNECT_TIMEOUT)
-                .followRedirects(HttpClient.Redirect.NEVER)
-                .proxy(ProxySelector.of(null))
-                .build();
-        this.publicClient = HttpClient.newBuilder()
-                .connectTimeout(CONNECT_TIMEOUT)
-                .followRedirects(HttpClient.Redirect.NEVER)
-                .build();
+        this.maxMissingQueueChecks = Math.max(1, maxMissingQueueChecks);
     }
 
     /**
@@ -214,8 +224,7 @@ public class ComfyUiWorkflowExecutionService {
     }
 
     private HttpClient selectClient(ResolvedComfyUiInstance instance) {
-        NormalizedEndpoint endpoint = networkGuard.normalizeComfyUiEndpoint(instance.endpointUrl());
-        return networkGuard.isPrivateOrLocalTarget(endpoint, true) ? directClient : publicClient;
+        return httpSupport.selectClient(instance);
     }
 
     private List<DownloadedAsset> downloadOutputsFromHistory(
@@ -228,9 +237,10 @@ public class ComfyUiWorkflowExecutionService {
         if (refs.isEmpty()) {
             throw new BusinessException(502, "ComfyUI 任务已完成，但输出节点 " + compiled.outputNodeId() + " 未返回有效产物", null);
         }
+        long maxBytes = maxBytesForMediaType(compiled.mediaType());
         List<DownloadedAsset> assets = new ArrayList<>(refs.size());
         for (OutputFileRef ref : refs) {
-            byte[] bytes = downloadViewFile(client, instance, ref);
+            byte[] bytes = downloadViewFile(client, instance, ref, maxBytes);
             String mimeType = validateAndInferMediaMime(bytes, ref.filename(), compiled.mediaType(), compiled.allowedOutputMimeTypes());
             assets.add(new DownloadedAsset(ref.filename(), mimeType, bytes));
         }
@@ -242,8 +252,7 @@ public class ComfyUiWorkflowExecutionService {
             CompiledWorkflow compiled,
             IntConsumer progressCallback,
             Consumer<String> externalTaskIdCallback) {
-        NormalizedEndpoint endpoint = networkGuard.normalizeComfyUiEndpoint(instance.endpointUrl());
-        HttpClient client = networkGuard.isPrivateOrLocalTarget(endpoint, true) ? directClient : publicClient;
+        HttpClient client = selectClient(instance);
 
         if (progressCallback != null) {
             progressCallback.accept(10);
@@ -256,18 +265,7 @@ public class ComfyUiWorkflowExecutionService {
 
         JsonNode historyRecord = pollHistory(
                 client, instance, promptId, progressCallback, () -> false, resolveEffectiveTimeoutMs(compiled));
-        List<OutputFileRef> refs = extractOutputFiles(
-                historyRecord, compiled.outputNodeId(), compiled.outputField(), compiled.mediaType());
-        if (refs.isEmpty()) {
-            throw new BusinessException(502, "ComfyUI 任务已完成，但输出节点 " + compiled.outputNodeId() + " 未返回有效产物", null);
-        }
-
-        List<DownloadedAsset> assets = new ArrayList<>(refs.size());
-        for (OutputFileRef ref : refs) {
-            byte[] bytes = downloadViewFile(client, instance, ref);
-            String mimeType = validateAndInferMediaMime(bytes, ref.filename(), compiled.mediaType(), compiled.allowedOutputMimeTypes());
-            assets.add(new DownloadedAsset(ref.filename(), mimeType, bytes));
-        }
+        List<DownloadedAsset> assets = downloadOutputsFromHistory(client, instance, compiled, historyRecord);
         return new ExecutionBundle(promptId, assets);
     }
 
@@ -402,37 +400,7 @@ public class ComfyUiWorkflowExecutionService {
     }
 
     private static Set<String> extractComboChoices(JsonNode inputBlock, String fieldName) {
-        if (inputBlock == null || !inputBlock.isObject()) {
-            return null;
-        }
-        JsonNode spec = inputBlock.path("required").get(fieldName);
-        if (spec == null) {
-            spec = inputBlock.path("optional").get(fieldName);
-        }
-        if (spec == null || !spec.isArray() || spec.isEmpty()) {
-            return null;
-        }
-        JsonNode first = spec.get(0);
-        if (first.isArray()) {
-            Set<String> choices = new LinkedHashSet<>();
-            for (JsonNode item : first) {
-                if (item.isTextual() || item.isNumber()) {
-                    choices.add(item.asText());
-                }
-            }
-            return choices;
-        }
-        if (first.isTextual() && "COMBO".equalsIgnoreCase(first.textValue())
-                && spec.size() >= 2 && spec.get(1).isObject() && spec.get(1).path("options").isArray()) {
-            Set<String> choices = new LinkedHashSet<>();
-            for (JsonNode item : spec.get(1).path("options")) {
-                if (item.isTextual() || item.isNumber()) {
-                    choices.add(item.asText());
-                }
-            }
-            return choices;
-        }
-        return null;
+        return ComfyUiHttpSupport.extractComboChoices(inputBlock, fieldName);
     }
 
     private JsonNode pollHistory(
@@ -448,6 +416,7 @@ public class ComfyUiWorkflowExecutionService {
         long deadlineNanos = useDeadline
                 ? System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(executionTimeoutMs)
                 : 0L;
+        int missingQueueCount = 0;
 
         for (int attempt = 1; useDeadline || attempt <= maxPollAttempts; attempt++) {
             if (Thread.currentThread().isInterrupted() || (shouldStop != null && shouldStop.getAsBoolean())) {
@@ -456,29 +425,28 @@ public class ComfyUiWorkflowExecutionService {
             if (useDeadline && attempt > 1 && System.nanoTime() >= deadlineNanos) {
                 break;
             }
-            HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(url))
-                    .timeout(POLL_TIMEOUT)
-                    .header("Accept", "application/json")
-                    .GET();
-            applyAuthHeaders(builder, instance.authHeaders());
-            JsonNode history = sendJson(client, builder.build(), "查询 /history", instance.secretValues());
-            JsonNode record = history.get(promptId);
-            if (record != null && record.isObject()) {
-                JsonNode status = record.path("status");
-                String statusStr = status.path("status_str").asText("").toLowerCase(Locale.ROOT);
-                boolean completed = status.path("completed").asBoolean(false);
-                if ("error".equals(statusStr)) {
-                    String errMsg = sanitize(extractComfyError(status), instance.secretValues());
-                    throw new BusinessException(502, "ComfyUI 执行失败：" + truncate(errMsg, 400), null);
-                }
-                if (completed || "success".equals(statusStr) || record.path("outputs").isObject() && !record.path("outputs").isEmpty()) {
-                    if (progressCallback != null) {
-                        progressCallback.accept(90);
+            JsonNode completedRecord = fetchAndCheckHistory(client, instance, url, promptId, progressCallback);
+            if (completedRecord != null) {
+                return completedRecord;
+            }
+
+            // /history 为空时探测 /queue，若连续多次确认远端已不在运行/排队队列中则快速失败，避免阻塞实例串行队列
+            Boolean inQueue = checkPromptInQueue(client, instance, promptId);
+            if (Boolean.TRUE.equals(inQueue)) {
+                missingQueueCount = 0;
+            } else if (Boolean.FALSE.equals(inQueue)) {
+                missingQueueCount++;
+                if (missingQueueCount >= maxMissingQueueChecks) {
+                    // 判丢前再复核一次 /history，消除任务刚好在 /history 与 /queue 间隙完成时的竞态
+                    JsonNode rechecked = fetchAndCheckHistory(client, instance, url, promptId, progressCallback);
+                    if (rechecked != null) {
+                        return rechecked;
                     }
-                    return record;
+                    throw new BusinessException(502, "ComfyUI 远端任务已丢失，请检查实例状态", null);
                 }
             }
-            if (progressCallback != null) {
+
+            if (progressCallback != null && missingQueueCount == 0) {
                 progressCallback.accept(Math.min(85, 15 + Math.min(70, attempt * 5)));
             }
             try {
@@ -491,24 +459,95 @@ public class ComfyUiWorkflowExecutionService {
         throw new BusinessException(504, "ComfyUI 生成任务轮询超时", null);
     }
 
-    private byte[] downloadViewFile(HttpClient client, ResolvedComfyUiInstance instance, OutputFileRef ref) {
+    private JsonNode fetchAndCheckHistory(
+            HttpClient client,
+            ResolvedComfyUiInstance instance,
+            String historyUrl,
+            String promptId,
+            IntConsumer progressCallback) {
+        HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(historyUrl))
+                .timeout(POLL_TIMEOUT)
+                .header("Accept", "application/json")
+                .GET();
+        ComfyUiHttpSupport.applyAuthHeaders(builder, instance.authHeaders());
+        JsonNode history = sendJson(client, builder.build(), "查询 /history", instance.secretValues());
+        JsonNode record = history.get(promptId);
+        if (record != null && record.isObject()) {
+            JsonNode status = record.path("status");
+            String statusStr = status.path("status_str").asText("").toLowerCase(Locale.ROOT);
+            boolean completed = status.path("completed").asBoolean(false);
+            if ("error".equals(statusStr)) {
+                String errMsg = sanitize(extractComfyError(status), instance.secretValues());
+                throw new BusinessException(502, "ComfyUI 执行失败：" + truncate(errMsg, 400), null);
+            }
+            if (completed || "success".equals(statusStr)
+                    || (record.path("outputs").isObject() && !record.path("outputs").isEmpty())) {
+                if (progressCallback != null) {
+                    progressCallback.accept(90);
+                }
+                return record;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * 探测 ComfyUI /queue 确认 promptId 是否仍在运行或排队；
+     * 若接口不可用（404/405/非 2xx）或临时网络异常返回 null 以优雅降级，不误杀兼容服务。
+     */
+    private Boolean checkPromptInQueue(HttpClient client, ResolvedComfyUiInstance instance, String promptId) {
+        HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(instance.endpointUrl() + "/queue"))
+                .timeout(POLL_TIMEOUT)
+                .header("Accept", "application/json")
+                .GET();
+        ComfyUiHttpSupport.applyAuthHeaders(builder, instance.authHeaders());
+        try {
+            HttpResponse<byte[]> resp = client.send(builder.build(), HttpResponse.BodyHandlers.ofByteArray());
+            if (resp.statusCode() < 200 || resp.statusCode() >= 300) {
+                return null;
+            }
+            JsonNode tree = objectMapper.readTree(resp.body());
+            if (tree == null || !tree.isObject()
+                    || (!tree.has("queue_running") && !tree.has("queue_pending"))) {
+                return null;
+            }
+            Set<String> running = ComfyUiHttpSupport.extractQueuePromptIds(tree.get("queue_running"));
+            Set<String> pending = ComfyUiHttpSupport.extractQueuePromptIds(tree.get("queue_pending"));
+            return running.contains(promptId) || pending.contains(promptId);
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            throw new BusinessException(499, "ComfyUI 生成任务已取消", null);
+        } catch (IOException ex) {
+            return null;
+        }
+    }
+
+    private byte[] downloadViewFile(
+            HttpClient client,
+            ResolvedComfyUiInstance instance,
+            OutputFileRef ref,
+            long maxBytes) {
         String query = "filename=" + URLEncoder.encode(ref.filename(), StandardCharsets.UTF_8)
                 + "&subfolder=" + URLEncoder.encode(ref.subfolder(), StandardCharsets.UTF_8)
                 + "&type=" + URLEncoder.encode(ref.type(), StandardCharsets.UTF_8);
         HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(instance.endpointUrl() + "/view?" + query))
                 .timeout(DOWNLOAD_TIMEOUT)
                 .GET();
-        applyAuthHeaders(builder, instance.authHeaders());
+        ComfyUiHttpSupport.applyAuthHeaders(builder, instance.authHeaders());
         try {
-            HttpResponse<byte[]> resp = client.send(builder.build(), HttpResponse.BodyHandlers.ofByteArray());
+            HttpResponse<InputStream> resp = client.send(builder.build(), HttpResponse.BodyHandlers.ofInputStream());
             int status = resp.statusCode();
             if (status >= 300 && status < 400) {
+                closeQuietly(resp.body());
                 throw new BusinessException(502, "ComfyUI /view 返回重定向（HTTP " + status + "），已拒绝跟随跳转", null);
             }
             if (status < 200 || status >= 300) {
+                closeQuietly(resp.body());
                 throw new BusinessException(502, "下载 ComfyUI 产物失败（HTTP " + status + "）", null);
             }
-            return resp.body();
+            return ComfyUiHttpSupport.readBounded(resp.body(), maxBytes, "ComfyUI 返回的媒体产物超过体积上限");
+        } catch (BusinessException ex) {
+            throw ex;
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
             throw new BusinessException(499, "下载 ComfyUI 产物已取消", null);
@@ -516,6 +555,20 @@ public class ComfyUiWorkflowExecutionService {
             throw new BusinessException(502,
                     sanitize("下载 ComfyUI 产物网络异常", instance.secretValues()), null);
         }
+    }
+
+    private static void closeQuietly(InputStream in) {
+        if (in != null) {
+            try {
+                in.close();
+            } catch (IOException ignored) {
+                // 忽略错误分支关闭流异常
+            }
+        }
+    }
+
+    private static long maxBytesForMediaType(String mediaType) {
+        return "image".equals(mediaType) ? MAX_IMAGE_BYTES : MAX_MEDIA_BYTES;
     }
 
     private JsonNode sendJson(
@@ -560,13 +613,10 @@ public class ComfyUiWorkflowExecutionService {
         String ext = extensionFromFileOrMime(asset.fileName(), asset.mimeType(), mediaType);
         String fileName = mediaType + "-" + UUID.randomUUID().toString().substring(0, 8) + ext;
         String cleanDir = outputDirectory == null ? "" : outputDirectory.replace('\\', '/').replaceAll("^/+|/+$", "");
-        String relPath = cleanDir.isEmpty() ? ("assets/" + fileName) : (cleanDir + "/" + fileName);
+        String parentRelPath = cleanDir.isEmpty() ? "assets" : cleanDir;
+        String relPath = parentRelPath + "/" + fileName;
         try {
-            Path resolved = pathSandbox.resolve(workspaceRoot, relPath);
-            Path parent = resolved.getParent();
-            if (parent != null && !Files.exists(parent)) {
-                Files.createDirectories(parent);
-            }
+            pathSandbox.createDirectories(workspaceRoot, parentRelPath);
             pathSandbox.writeAtomic(workspaceRoot, relPath, asset.bytes());
             return relPath;
         } catch (IOException ex) {
@@ -761,41 +811,15 @@ public class ComfyUiWorkflowExecutionService {
     }
 
     private static void applyAuthHeaders(HttpRequest.Builder builder, Map<String, String> authHeaders) {
-        if (authHeaders == null) {
-            return;
-        }
-        for (Map.Entry<String, String> entry : authHeaders.entrySet()) {
-            if (entry.getKey() != null && !entry.getKey().isBlank() && entry.getValue() != null) {
-                builder.header(entry.getKey(), entry.getValue());
-            }
-        }
+        ComfyUiHttpSupport.applyAuthHeaders(builder, authHeaders);
     }
 
     private static String extractComfyError(JsonNode status) {
-        JsonNode messages = status.path("messages");
-        if (messages.isArray()) {
-            for (JsonNode item : messages) {
-                if (item.isArray() && item.size() >= 2 && "execution_error".equals(item.get(0).asText())) {
-                    String msg = item.get(1).path("exception_message").asText("");
-                    if (!msg.isBlank()) {
-                        return msg;
-                    }
-                }
-            }
-        }
-        return status.toString();
+        return ComfyUiHttpSupport.extractComfyError(status);
     }
 
     private static String sanitize(String message, Set<String> secretValues) {
-        String sanitized = DeclarativeMediaProviderEngine.sanitizeSecrets(message, null);
-        if (secretValues != null) {
-            for (String each : secretValues) {
-                if (each != null && each.length() >= 3) {
-                    sanitized = sanitized.replace(each, "••••••");
-                }
-            }
-        }
-        return sanitized;
+        return ComfyUiHttpSupport.sanitize(message, secretValues);
     }
 
     private static String truncate(String text, int max) {

@@ -426,7 +426,7 @@ test("ComfyUI Breeze TTS 预设与旧供应商迁移：三种模式安装迁移�
   await designNode.click();
 
   await expect(page.getByText(/暂不可用/)).toHaveCount(0);
-  await expect(page.locator(".promptCard .modelSelect")).toContainText("Breeze 声音设计");
+  await expect(page.locator(".promptCard .el-select.modelSelect")).toContainText("Breeze 声音设计");
 
   const promptsBeforeDesign = submittedPrompts.length;
   await page.getByRole("button", { name: "生成音频", exact: true }).click();
@@ -446,7 +446,7 @@ test("ComfyUI Breeze TTS 预设与旧供应商迁移：三种模式安装迁移�
   // 6. 选中声音导演节点（连线了参考音频并带参考逐字稿）-> 生成，验证上传参考音频、跳过 Whisper 并提交 BreezeTTS2VoiceDirection
   const directionNode = page.locator(".vue-flow__node-audioGenerationNode").nth(1);
   await directionNode.click();
-  await expect(page.locator(".promptCard .modelSelect")).toContainText("Breeze 声音导演");
+  await expect(page.locator(".promptCard .el-select.modelSelect")).toContainText("Breeze 声音导演");
 
   const uploadsBeforeDir = uploadCount;
   const promptsBeforeDir = submittedPrompts.length;

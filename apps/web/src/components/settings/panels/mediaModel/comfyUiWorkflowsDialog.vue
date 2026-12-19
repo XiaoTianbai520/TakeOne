@@ -46,7 +46,7 @@
           <div class="workflowCardHeader">
             <div class="workflowTitleBlock">
               <div class="workflowHeading">
-                <el-text tag="strong">{{ wf.name }}</el-text>
+                <span class="workflowTitle">{{ wf.name }}</span>
                 <el-tag size="small" :type="wf.scope === 'public' ? 'primary' : 'info'" effect="plain">
                   {{ wf.scope === "public" ? "公共" : "个人" }}
                 </el-tag>
@@ -431,6 +431,12 @@ async function removeWorkflow(wf: ComfyUiWorkflow) {
           align-items: center;
           flex-wrap: wrap;
           gap: 6px;
+
+          .workflowTitle {
+            font-size: 14px;
+            font-weight: 600;
+            color: var(--el-text-color-primary);
+          }
         }
       }
     }

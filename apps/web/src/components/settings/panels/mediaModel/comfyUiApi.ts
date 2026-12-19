@@ -205,6 +205,7 @@ export function buildComfyUiProbePayload(
   existingInstanceId?: string,
 ): Record<string, unknown> {
   const payload: Record<string, unknown> = {
+    scope: form.scope,
     endpointUrl: form.endpointUrl.trim(),
     authType: form.authType,
     clearCredentials: form.clearCredentials,

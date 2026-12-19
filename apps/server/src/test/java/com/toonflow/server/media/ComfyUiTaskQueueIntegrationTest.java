@@ -645,6 +645,64 @@ class ComfyUiTaskQueueIntegrationTest extends AbstractServerIntegrationTest {
         TestHttp.Response instTasks = creatorA.request("GET", "/api/comfyui/instances/" + publicInstanceAId + "/tasks?limit=10", null);
         assertThat(instTasks.status()).isEqualTo(200);
         assertThat(instTasks.data().toString()).contains("\"taskSource\":\"agent\"");
+
+        // 回归验证 [Spec c-6]：AgentToolContext 无 projectId (null) 时 executeSync 不应传 0L 触发外键约束异常
+        AgentToolContext nullProjectCtx = AgentToolContext.builder(creatorAId, projectA1Dir)
+                .memoryEnabled(false)
+                .activeToolCallIdSupplier(() -> "tc-queue-agent-null-project")
+                .build();
+        MediaGenerationToolkit nullProjectToolkit = new MediaGenerationToolkit(
+                nullProjectCtx, bean(DeclarativeMediaProviderEngine.class), taskService, null, true, null, objectMapper);
+        String nullProjFilesJson = nullProjectToolkit.generateImage(
+                publicInstanceAId, "queuePublicImg", "无项目上下文助手任务", "assets/agentQueueNullProj",
+                null, "1:1", "1K", null, null);
+        JsonNode nullProjFiles = objectMapper.readTree(nullProjFilesJson);
+        assertThat(nullProjFiles).hasSize(1);
+        assertThat(Files.readAllBytes(Path.of(projectA1Dir).resolve(nullProjFiles.get(0).asText()))).isEqualTo(TINY_PNG);
+    }
+
+    @Test
+    @Order(6)
+    void droppedRemoteJobFailsPromptlyViaQueueLivenessAndReleasesSerialLane() throws Exception {
+        // 回归验证 [Spec c-3]：任务运行中被 ComfyUI 丢弃（/history 为空且 /queue 为空）时应快速失败并释放串行队列
+        CountDownLatch holdDropped = new CountDownLatch(1);
+        holdNextPromptA.set(holdDropped);
+        TestHttp.Response droppedSubmit = creatorA.request("POST", "/api/ai/media/tasks", Map.of(
+                "directory", projectA1Dir,
+                "mediaType", "image",
+                "providerId", publicInstanceAId,
+                "modelId", "queuePublicImg",
+                "prompt", "远端丢失快速失败测试",
+                "outputDirectory", "assets/qDropped"));
+        assertThat(droppedSubmit.status()).isEqualTo(200);
+        String droppedTaskId = droppedSubmit.dataText("id");
+        JsonNode runningDropped = waitUntilStatus(creatorA, droppedTaskId, "running");
+        String droppedPromptId = runningDropped.path("externalTaskId").asText();
+        assertThat(droppedPromptId).isNotBlank();
+
+        // 在同一串行队列后追加后续正常任务，验证前序丢任务快失败后队列不会卡死
+        TestHttp.Response followupSubmit = creatorA.request("POST", "/api/ai/media/tasks", Map.of(
+                "directory", projectA1Dir,
+                "mediaType", "image",
+                "providerId", publicInstanceAId,
+                "modelId", "queuePublicImg",
+                "prompt", "丢任务后的正常后续任务",
+                "outputDirectory", "assets/qDropped"));
+        assertThat(followupSubmit.status()).isEqualTo(200);
+        String followupTaskId = followupSubmit.dataText("id");
+
+        // 模拟 ComfyUI 远端重启清空队列（保留 /history 为空，将运行中队列清空）
+        String cleared = currentRunningPromptA.getAndUpdate(cur -> droppedPromptId.equals(cur) ? null : cur);
+        assertThat(cleared).isEqualTo(droppedPromptId);
+        activeOnA.updateAndGet(v -> Math.max(0, v - 1));
+
+        JsonNode droppedTerminal = waitTerminal(creatorA, droppedTaskId);
+        assertThat(droppedTerminal.path("status").asText()).isEqualTo("failed");
+        assertThat(droppedTerminal.path("errorMessage").asText()).contains("ComfyUI 远端任务已丢失");
+        holdDropped.countDown();
+
+        JsonNode followupTerminal = waitTerminal(creatorA, followupTaskId);
+        assertThat(followupTerminal.path("status").asText()).isEqualTo("completed");
     }
 
     private MediaGenerationTask buildRecoveredRow(

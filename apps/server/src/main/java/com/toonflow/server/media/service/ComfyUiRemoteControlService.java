@@ -5,9 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.toonflow.server.media.service.ComfyUiInstanceService.ResolvedComfyUiInstance;
-import com.toonflow.server.media.service.MediaNetworkGuard.NormalizedEndpoint;
 import java.io.IOException;
-import java.net.ProxySelector;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.net.http.HttpClient;
@@ -15,10 +13,9 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
-import java.util.LinkedHashSet;
 import java.util.Locale;
-import java.util.Map;
 import java.util.Set;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 /**
@@ -28,7 +25,6 @@ import org.springframework.stereotype.Service;
 @Service
 public class ComfyUiRemoteControlService {
 
-    private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(10);
     private static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(10);
 
     public record CancelResult(
@@ -60,23 +56,17 @@ public class ComfyUiRemoteControlService {
             String errorMessage) {
     }
 
-    private final MediaNetworkGuard networkGuard;
     private final ObjectMapper objectMapper;
-    private final HttpClient directClient;
-    private final HttpClient publicClient;
+    private final ComfyUiHttpSupport httpSupport;
 
     public ComfyUiRemoteControlService(MediaNetworkGuard networkGuard, ObjectMapper objectMapper) {
-        this.networkGuard = networkGuard;
+        this(objectMapper, new ComfyUiHttpSupport(networkGuard));
+    }
+
+    @Autowired
+    public ComfyUiRemoteControlService(ObjectMapper objectMapper, ComfyUiHttpSupport httpSupport) {
         this.objectMapper = objectMapper;
-        this.directClient = HttpClient.newBuilder()
-                .connectTimeout(CONNECT_TIMEOUT)
-                .followRedirects(HttpClient.Redirect.NEVER)
-                .proxy(ProxySelector.of(null))
-                .build();
-        this.publicClient = HttpClient.newBuilder()
-                .connectTimeout(CONNECT_TIMEOUT)
-                .followRedirects(HttpClient.Redirect.NEVER)
-                .build();
+        this.httpSupport = httpSupport;
     }
 
     /**
@@ -230,7 +220,8 @@ public class ComfyUiRemoteControlService {
                 String statusStr = status.path("status_str").asText("").toLowerCase(Locale.ROOT);
                 boolean completed = status.path("completed").asBoolean(false);
                 if ("error".equals(statusStr)) {
-                    String errMsg = sanitize(extractComfyError(status), instance.secretValues());
+                    String errMsg = ComfyUiHttpSupport.sanitize(
+                            ComfyUiHttpSupport.extractComfyError(status), instance.secretValues());
                     return new RemoteStatus(RemoteStatus.State.ERROR, record, errMsg);
                 }
                 if (completed || "success".equals(statusStr)
@@ -263,38 +254,12 @@ public class ComfyUiRemoteControlService {
             if (tree == null || !tree.isObject()) {
                 return new QueueSnapshot(false, Set.of(), Set.of(), "ComfyUI /queue 响应格式非法");
             }
-            Set<String> running = extractPromptIds(tree.get("queue_running"));
-            Set<String> pending = extractPromptIds(tree.get("queue_pending"));
+            Set<String> running = ComfyUiHttpSupport.extractQueuePromptIds(tree.get("queue_running"));
+            Set<String> pending = ComfyUiHttpSupport.extractQueuePromptIds(tree.get("queue_pending"));
             return new QueueSnapshot(true, running, pending, null);
         } catch (IOException ex) {
             return new QueueSnapshot(false, Set.of(), Set.of(), "解析 ComfyUI /queue 响应失败");
         }
-    }
-
-    private static Set<String> extractPromptIds(JsonNode listNode) {
-        Set<String> ids = new LinkedHashSet<>();
-        if (listNode == null || !listNode.isArray()) {
-            return ids;
-        }
-        for (JsonNode each : listNode) {
-            if (each.isArray() && each.size() >= 2 && each.get(1).isTextual()) {
-                String id = each.get(1).textValue().trim();
-                if (!id.isEmpty()) {
-                    ids.add(id);
-                }
-            } else if (each.isObject()) {
-                String id = each.path("prompt_id").asText("").trim();
-                if (!id.isEmpty()) {
-                    ids.add(id);
-                }
-            } else if (each.isTextual()) {
-                String id = each.textValue().trim();
-                if (!id.isEmpty()) {
-                    ids.add(id);
-                }
-            }
-        }
-        return ids;
     }
 
     private HttpResponse<byte[]> postQueueDelete(
@@ -312,7 +277,7 @@ public class ComfyUiRemoteControlService {
                 .timeout(REQUEST_TIMEOUT)
                 .header("Accept", "application/json")
                 .GET();
-        applyAuthHeaders(builder, instance.authHeaders());
+        ComfyUiHttpSupport.applyAuthHeaders(builder, instance.authHeaders());
         return sendSafely(client, builder.build());
     }
 
@@ -338,7 +303,7 @@ public class ComfyUiRemoteControlService {
         } else {
             builder.POST(HttpRequest.BodyPublishers.noBody());
         }
-        applyAuthHeaders(builder, instance.authHeaders());
+        ComfyUiHttpSupport.applyAuthHeaders(builder, instance.authHeaders());
         return sendSafely(client, builder.build());
     }
 
@@ -354,49 +319,10 @@ public class ComfyUiRemoteControlService {
     }
 
     private HttpClient selectClient(ResolvedComfyUiInstance instance) {
-        NormalizedEndpoint endpoint = networkGuard.normalizeComfyUiEndpoint(instance.endpointUrl());
-        return networkGuard.isPrivateOrLocalTarget(endpoint, true) ? directClient : publicClient;
-    }
-
-    private static void applyAuthHeaders(HttpRequest.Builder builder, Map<String, String> authHeaders) {
-        if (authHeaders == null) {
-            return;
-        }
-        for (Map.Entry<String, String> entry : authHeaders.entrySet()) {
-            if (entry.getKey() != null && !entry.getKey().isBlank() && entry.getValue() != null) {
-                builder.header(entry.getKey(), entry.getValue());
-            }
-        }
+        return httpSupport.selectClient(instance);
     }
 
     private static boolean is2xx(int status) {
         return status >= 200 && status < 300;
-    }
-
-    private static String extractComfyError(JsonNode status) {
-        JsonNode messages = status.path("messages");
-        if (messages.isArray()) {
-            for (JsonNode each : messages) {
-                if (each.isArray() && each.size() >= 2 && "execution_error".equals(each.get(0).asText())) {
-                    String msg = each.get(1).path("exception_message").asText("");
-                    if (!msg.isBlank()) {
-                        return msg;
-                    }
-                }
-            }
-        }
-        return status.toString();
-    }
-
-    private static String sanitize(String message, Set<String> secretValues) {
-        String sanitized = DeclarativeMediaProviderEngine.sanitizeSecrets(message, null);
-        if (secretValues != null) {
-            for (String each : secretValues) {
-                if (each != null && each.length() >= 3) {
-                    sanitized = sanitized.replace(each, "••••••");
-                }
-            }
-        }
-        return sanitized;
     }
 }

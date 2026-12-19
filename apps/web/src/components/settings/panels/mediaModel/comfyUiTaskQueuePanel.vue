@@ -48,7 +48,7 @@
                 class="numericMeta">
                 前方 {{ task.queueAheadCount }} 个任务
               </el-tag>
-              <el-text tag="strong">{{ task.workflowName || task.modelId }}</el-text>
+              <span class="taskTitle">{{ task.workflowName || task.modelId }}</span>
             </div>
             <el-text v-if="task.promptPreview" class="promptPreview" size="small" type="info">
               {{ task.promptPreview }}
@@ -157,6 +157,7 @@ const loading = ref(false);
 const loadError = ref("");
 const cancellingId = ref("");
 let pollTimer: ReturnType<typeof setInterval> | null = null;
+let loadSeq = 0;
 
 const activeCount = computed(() => tasks.value.filter((item) => isComfyUiTaskActive(item.status)).length);
 
@@ -181,11 +182,16 @@ function startPolling() {
 
 watch(
   [() => props.active, () => props.instance?.id],
-  ([isActive, instanceId]) => {
+  ([isActive, instanceId], [, prevInstanceId]) => {
     stopPolling();
+    if (instanceId !== prevInstanceId) {
+      loadSeq++;
+      tasks.value = [];
+      loadError.value = "";
+    }
     if (isActive && instanceId) {
       void loadTasks().then(() => {
-        if (props.active) {
+        if (props.active && props.instance?.id === instanceId) {
           startPolling();
         }
       });
@@ -195,21 +201,27 @@ watch(
 );
 
 onBeforeUnmount(() => {
+  loadSeq++;
   stopPolling();
 });
 
 async function loadTasks(silent = false) {
-  if (!props.instance) return;
+  const targetInstanceId = props.instance?.id;
+  if (!targetInstanceId) return;
+  const seq = ++loadSeq;
   if (!silent) {
     loading.value = true;
   }
   loadError.value = "";
   try {
-    tasks.value = await listComfyUiInstanceTasks(props.instance.id, 30);
+    const result = await listComfyUiInstanceTasks(targetInstanceId, 30);
+    if (seq !== loadSeq || props.instance?.id !== targetInstanceId) return;
+    tasks.value = result;
   } catch (error) {
+    if (seq !== loadSeq || props.instance?.id !== targetInstanceId) return;
     loadError.value = extractApiError(error, "读取实例任务队列失败");
   } finally {
-    if (!silent) {
+    if (!silent && seq === loadSeq && props.instance?.id === targetInstanceId) {
       loading.value = false;
     }
   }
@@ -310,6 +322,12 @@ function formatTime(iso: string): string {
           align-items: center;
           flex-wrap: wrap;
           gap: 6px;
+
+          .taskTitle {
+            font-size: 14px;
+            font-weight: 600;
+            color: var(--el-text-color-primary);
+          }
         }
 
         .promptPreview {
