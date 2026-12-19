@@ -247,7 +247,7 @@ test("ComfyUI Qwen 预设与旧供应商迁移：失败重试、再次迁移幂�
 
   const h3MigCard = page.locator(".migrationCard[data-legacy-provider-id='h3Local3060']");
   await expect(h3MigCard).toBeVisible();
-  await expect(h3MigCard.getByText("待后续适配")).toBeVisible();
+  await expect(h3MigCard.getByText("迁移失败")).toBeVisible();
 
   const apiMartMigCard = page.locator(".migrationCard[data-legacy-provider-id='apiMart']");
   await expect(apiMartMigCard).toBeVisible();

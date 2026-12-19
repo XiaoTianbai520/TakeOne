@@ -338,6 +338,11 @@ export const DERIVED_OPERATOR_OPTIONS: { value: string; label: string; defaultPa
     label: "受限数值计算 (math)",
     defaultParams: { op: "mul", source: "duration", operand: 24, integer: true, min: 1, max: 2000 },
   },
+  {
+    value: "h3FormatPrompt",
+    label: "H3 结构化提示词封装 (h3FormatPrompt)",
+    defaultParams: { mode: "t2v", promptSource: "prompt", framesSource: "derived.frameLength", fps: 24 },
+  },
 ];
 
 export const PREDICATE_OPERATOR_OPTIONS: { value: string; label: string }[] = [
@@ -914,12 +919,22 @@ export function resolveCanvasCustomParamValues(
   params: ComfyUiCustomParameter[] | undefined,
   existing: Record<string, unknown> | undefined,
 ): Record<string, unknown> {
-  const result: Record<string, unknown> = { ...(existing ?? {}) };
-  if (!Array.isArray(params)) return result;
+  if (!Array.isArray(params) || params.length === 0) {
+    return {};
+  }
+  const source = existing ?? {};
+  const result: Record<string, unknown> = {};
   for (const param of params) {
     if (!param?.name) continue;
     const defVal = param.default !== undefined ? param.default : param.defaultValue;
-    if (result[param.name] === undefined && defVal !== undefined) {
+    const prev = source[param.name];
+    let validPrev = prev !== undefined;
+    if (validPrev && param.type === "select" && Array.isArray(param.options) && param.options.length > 0) {
+      validPrev = param.options.includes(String(prev));
+    }
+    if (validPrev) {
+      result[param.name] = prev;
+    } else if (defVal !== undefined) {
       result[param.name] = defVal;
     }
   }

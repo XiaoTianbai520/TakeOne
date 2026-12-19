@@ -322,4 +322,102 @@ class ComfyUiWorkflowValidatorTest {
         assertTrue(result.errors().stream().anyMatch(e -> "REPEAT_NODE_COLLISION".equals(e.code())), "errors: " + result.errors());
         assertTrue(result.errors().stream().anyMatch(e -> "INVALID_REPEAT_PATTERN".equals(e.code())), "errors: " + result.errors());
     }
+
+    @Test
+    void validatesModelPreferencesAlternativesAndOptionalConditionalNodesAsWarnings() throws Exception {
+        String h3ObjectInfo = """
+                {
+                  "CLIPLoader": {
+                    "input": {
+                      "required": {
+                        "clip_name": [["qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors"]]
+                      }
+                    },
+                    "output_node": false
+                  },
+                  "MiniMaxH3ImageToVideo": {
+                    "input": { "required": { "prompt": ["STRING", {}], "length": ["INT", {}] } },
+                    "output_node": false
+                  },
+                  "SaveVideo": {
+                    "input": { "required": { "video": ["VIDEO"] } },
+                    "output_node": true
+                  }
+                }
+                """;
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        try {
+            server.createContext("/object_info", exchange -> {
+                byte[] resp = h3ObjectInfo.getBytes(StandardCharsets.UTF_8);
+                exchange.getResponseHeaders().set("Content-Type", "application/json");
+                exchange.sendResponseHeaders(200, resp.length);
+                exchange.getResponseBody().write(resp);
+                exchange.close();
+            });
+            server.start();
+
+            String baseUrl = "http://127.0.0.1:" + server.getAddress().getPort();
+            ResolvedComfyUiInstance instance = new ResolvedComfyUiInstance(
+                    "cui_h3", "H3 实例", "personal", 1L, baseUrl, baseUrl, "comfyui:" + baseUrl,
+                    Map.of(), Set.of());
+            ComfyUiWorkflowValidator validator = new ComfyUiWorkflowValidator(
+                    new MediaNetworkGuard(true), objectMapper);
+
+            JsonNode def = objectMapper.readTree("""
+                    {
+                      "name": "H3 CLIP 自动优选与可选加速分支",
+                      "modelId": "h3PrefTest",
+                      "mediaType": "video",
+                      "generationMode": "text2video",
+                      "modelPreferences": [
+                        {
+                          "nodeId": "2",
+                          "inputName": "clip_name",
+                          "preferred": ["qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors", "qwen3vl_32b_minimax_h3_int8_convrot.safetensors"]
+                        }
+                      ],
+                      "workflowJson": {
+                        "2": { "class_type": "CLIPLoader", "inputs": { "clip_name": "qwen3vl_32b_minimax_h3_int8_convrot.safetensors" } },
+                        "5": { "class_type": "MiniMaxH3ImageToVideo", "inputs": { "prompt": "", "length": 124 } },
+                        "14": { "class_type": "SaveVideo", "inputs": { "video": ["5", 0] } }
+                      },
+                      "inputs": {
+                        "customParameters": [
+                          { "name": "profile", "type": "select", "default": "official", "options": ["official", "sparse"] }
+                        ]
+                      },
+                      "bindings": [
+                        {
+                          "nodeId": "5", "inputName": "length", "as": "frameLength", "kind": "derived",
+                          "operator": "durationToFrames",
+                          "params": { "source": "duration", "mode": "grid", "fps": 24, "step": 17, "offset": 5 }
+                        },
+                        {
+                          "nodeId": "5", "inputName": "prompt", "kind": "derived",
+                          "operator": "h3FormatPrompt",
+                          "params": { "mode": "t2v", "promptSource": "prompt", "framesSource": "derived.frameLength" }
+                        },
+                        {
+                          "kind": "conditional",
+                          "optional": true,
+                          "when": { "source": "custom.profile", "op": "equals", "value": "sparse" },
+                          "then": {
+                            "addNodes": {
+                              "24": { "class_type": "BlockSparseAttention", "inputs": {} }
+                            }
+                          }
+                        }
+                      ],
+                      "outputs": [{ "nodeId": "14", "mediaType": "video", "field": "videos" }]
+                    }
+                    """);
+
+            ValidationResult result = validator.validate(def, instance);
+            assertTrue(result.valid(), "应通过（NVFP4 替代命中，可选分支缺失仅告警）：" + result.errors());
+            assertTrue(result.warnings().stream().anyMatch(w -> "MISSING_OPTIONAL_NODE_TYPE".equals(w.code())),
+                    "warnings: " + result.warnings());
+        } finally {
+            server.stop(0);
+        }
+    }
 }

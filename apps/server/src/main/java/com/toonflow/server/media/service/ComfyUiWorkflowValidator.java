@@ -132,12 +132,13 @@ public class ComfyUiWorkflowValidator {
             List<ValidationIssue> warnings) {
         Set<String> nodeIds = new LinkedHashSet<>();
         Map<String, JsonNode> fixedOverrides = new HashMap<>();
+        Map<String, List<String>> modelPreferences = new HashMap<>();
         List<DynamicNodeSpec> dynamicNodes = new ArrayList<>();
         int bindingCount = 0;
 
         if (definition == null || !definition.isObject()) {
             errors.add(new ValidationIssue("INVALID_DEFINITION", "$", "工作流定义必须是 JSON 对象"));
-            return new StaticContext(nodeIds, Set.of(), fixedOverrides, dynamicNodes, 0);
+            return new StaticContext(nodeIds, Set.of(), fixedOverrides, modelPreferences, dynamicNodes, 0);
         }
 
         // 1. 脚本键扫描（严禁脚本执行）
@@ -271,6 +272,8 @@ public class ComfyUiWorkflowValidator {
         }
 
         // 6. 输出节点校验
+        validateModelPreferencesSpec(definition.get("modelPreferences"), nodeIds, modelPreferences, errors);
+
         JsonNode outputs = definition.get("outputs");
         if (outputs == null || !outputs.isArray() || outputs.isEmpty()) {
             errors.add(new ValidationIssue("MISSING_OUTPUT", "outputs", "至少需要声明一个输出节点"));
@@ -298,7 +301,7 @@ public class ComfyUiWorkflowValidator {
             }
         }
 
-        return new StaticContext(nodeIds, declaredCustomParams, fixedOverrides, dynamicNodes, bindingCount);
+        return new StaticContext(nodeIds, declaredCustomParams, fixedOverrides, modelPreferences, dynamicNodes, bindingCount);
     }
 
     private void validateFixedBinding(
@@ -480,6 +483,20 @@ public class ComfyUiWorkflowValidator {
                     errors.add(new ValidationIssue("INVALID_DERIVED_PARAMS", paramsPath, "math 边界 min 不能大于 max"));
                 }
             }
+            case "h3FormatPrompt" -> {
+                String mode = params.path("mode").asText("t2v").trim().toLowerCase(Locale.ROOT);
+                if (!ComfyUiWorkflowCompiler.H3_PROMPT_MODES.contains(mode)) {
+                    errors.add(new ValidationIssue("INVALID_DERIVED_PARAMS", paramsPath + ".mode",
+                            "h3FormatPrompt 的 mode 必须为 t2v、i2v、fl2v、l2v 或 r2v"));
+                }
+                validateOptionalSource(params, "promptSource", paramsPath, declaredCustomParams, declaredDerivedVars, errors);
+                validateOptionalSource(params, "framesSource", paramsPath, declaredCustomParams, declaredDerivedVars, errors);
+                validateOptionalSource(params, "referenceVideoAudioSource", paramsPath, declaredCustomParams, declaredDerivedVars, errors);
+                double fps = params.path("fps").asDouble(24.0);
+                if (!Double.isFinite(fps) || fps <= 0 || fps > 240) {
+                    errors.add(new ValidationIssue("INVALID_DERIVED_PARAMS", paramsPath + ".fps", "fps 必须在 (0, 240] 范围内"));
+                }
+            }
             default -> {
             }
         }
@@ -519,15 +536,16 @@ public class ComfyUiWorkflowValidator {
             validateRemoveNodesList(b.get("omitNodesWhenTrue"), basePath + ".omitNodesWhenTrue", nodeIds, outputNodeIds, errors);
             validateRemoveNodesList(b.get("omitNodesWhenFalse"), basePath + ".omitNodesWhenFalse", nodeIds, outputNodeIds, errors);
         }
+        boolean optional = b.path("optional").asBoolean(false);
         if (b.has("then") && !b.get("then").isNull()) {
             hasAction = true;
             validateConditionalBranch(b.get("then"), basePath + ".then", nodeIds, outputNodeIds,
-                    declaredCustomParams, declaredDerivedVars, dynamicNodes, errors);
+                    declaredCustomParams, declaredDerivedVars, dynamicNodes, optional, errors);
         }
         if (b.has("else") && !b.get("else").isNull()) {
             hasAction = true;
             validateConditionalBranch(b.get("else"), basePath + ".else", nodeIds, outputNodeIds,
-                    declaredCustomParams, declaredDerivedVars, dynamicNodes, errors);
+                    declaredCustomParams, declaredDerivedVars, dynamicNodes, optional, errors);
         }
         if (!hasAction) {
             errors.add(new ValidationIssue("INVALID_CONDITIONAL_ACTION", basePath,
@@ -543,6 +561,7 @@ public class ComfyUiWorkflowValidator {
             Set<String> declaredCustomParams,
             Set<String> declaredDerivedVars,
             List<DynamicNodeSpec> dynamicNodes,
+            boolean optional,
             List<ValidationIssue> errors) {
         if (!branch.isObject()) {
             errors.add(new ValidationIssue("INVALID_CONDITIONAL_ACTION", path, "条件分支必须为 JSON 对象"));
@@ -564,7 +583,7 @@ public class ComfyUiWorkflowValidator {
                                 "条件新增节点 " + addId + " 必须包含有效 class_type"));
                     } else {
                         branchNodes.add(addId);
-                        dynamicNodes.add(new DynamicNodeSpec(path + ".addNodes." + addId, addId, addNode));
+                        dynamicNodes.add(new DynamicNodeSpec(path + ".addNodes." + addId, addId, addNode, optional));
                     }
                 }
             }
@@ -770,7 +789,7 @@ public class ComfyUiWorkflowValidator {
             errors.add(new ValidationIssue("INVALID_REPEAT_TEMPLATE", basePath + ".nodeTemplate",
                     "重复子图必须提供包含 class_type 的 nodeTemplate"));
         } else {
-            dynamicNodes.add(new DynamicNodeSpec(basePath + ".nodeTemplate", String.valueOf(baseNodeId), nodeTemplate));
+            dynamicNodes.add(new DynamicNodeSpec(basePath + ".nodeTemplate", String.valueOf(baseNodeId), nodeTemplate, false));
         }
 
         JsonNode itemBindings = b.get("itemBindings");
@@ -1116,6 +1135,20 @@ public class ComfyUiWorkflowValidator {
                 }
                 Set<String> allowedChoices = extractComboChoices(spec);
                 if (allowedChoices != null && !allowedChoices.isEmpty()) {
+                    String prefKey = nodeId + "." + inputKey;
+                    List<String> preferred = ctx.modelPreferences().get(prefKey);
+                    if (preferred != null && !preferred.isEmpty()) {
+                        String matched = preferred.stream().filter(allowedChoices::contains).findFirst().orElse(null);
+                        if (matched != null) {
+                            checkedModels.add(matched);
+                        } else {
+                            errors.add(new ValidationIssue("MISSING_MODEL_FILE",
+                                    "workflowJson." + nodeId + ".inputs." + inputKey,
+                                    "ComfyUI 实例缺少模型文件：" + String.join(" 或 ", preferred)
+                                            + "（节点 " + nodeId + "." + inputKey + "）"));
+                        }
+                        continue;
+                    }
                     String literal = effectiveVal.asText();
                     boolean looksLikeModel = isModelFileInput(inputKey, allowedChoices);
                     if (looksLikeModel) {
@@ -1144,8 +1177,13 @@ public class ComfyUiWorkflowValidator {
             }
             JsonNode nodeMeta = objectInfo.get(classType);
             if (nodeMeta == null || !nodeMeta.isObject()) {
-                errors.add(new ValidationIssue("MISSING_NODE_TYPE", dyn.path(),
-                        "ComfyUI 实例缺少动态绑定所需节点类型：" + classType));
+                if (dyn.optional()) {
+                    warnings.add(new ValidationIssue("MISSING_OPTIONAL_NODE_TYPE", dyn.path(),
+                            "ComfyUI 实例缺少可选加速分支节点类型：" + classType + "（选择对应档位时将不可用）"));
+                } else {
+                    errors.add(new ValidationIssue("MISSING_NODE_TYPE", dyn.path(),
+                            "ComfyUI 实例缺少动态绑定所需节点类型：" + classType));
+                }
                 continue;
             }
             Map<String, JsonNode> inputSpecs = collectInputSpecs(nodeMeta.path("input"));
@@ -1174,7 +1212,12 @@ public class ComfyUiWorkflowValidator {
                             checkedModels.add(literal);
                         }
                         if (!allowedChoices.contains(literal)) {
-                            if (looksLikeModel) {
+                            if (dyn.optional()) {
+                                warnings.add(new ValidationIssue(
+                                        looksLikeModel ? "MISSING_OPTIONAL_MODEL_FILE" : "INVALID_OPTIONAL_NODE_INPUT_VALUE",
+                                        dyn.path() + ".inputs." + inputKey,
+                                        "ComfyUI 实例缺少可选加速分支所需" + (looksLikeModel ? "模型文件：" : "选项：") + literal));
+                            } else if (looksLikeModel) {
                                 errors.add(new ValidationIssue("MISSING_MODEL_FILE",
                                         dyn.path() + ".inputs." + inputKey,
                                         "ComfyUI 实例缺少动态绑定所需模型文件：" + literal));
@@ -1393,13 +1436,59 @@ public class ComfyUiWorkflowValidator {
         return sanitized;
     }
 
-    private record DynamicNodeSpec(String path, String nodeId, JsonNode node) {
+    private void validateModelPreferencesSpec(
+            JsonNode prefsNode,
+            Set<String> nodeIds,
+            Map<String, List<String>> modelPreferences,
+            List<ValidationIssue> errors) {
+        if (prefsNode == null || prefsNode.isNull() || prefsNode.isMissingNode()) {
+            return;
+        }
+        if (!prefsNode.isArray()) {
+            errors.add(new ValidationIssue("INVALID_MODEL_PREFERENCES", "modelPreferences",
+                    "modelPreferences 必须为数组"));
+            return;
+        }
+        for (int i = 0; i < prefsNode.size(); i++) {
+            JsonNode item = prefsNode.get(i);
+            String basePath = "modelPreferences[" + i + "]";
+            if (!item.isObject()) {
+                errors.add(new ValidationIssue("INVALID_MODEL_PREFERENCES", basePath, "模型优选规则必须为对象"));
+                continue;
+            }
+            String nodeId = item.path("nodeId").asText("").trim();
+            String inputName = item.path("inputName").asText("").trim();
+            validateTargetNodeAndInput(nodeId, inputName, basePath, nodeIds, errors);
+            JsonNode preferredArr = item.get("preferred");
+            if (preferredArr == null || !preferredArr.isArray() || preferredArr.isEmpty()) {
+                errors.add(new ValidationIssue("INVALID_MODEL_PREFERENCES", basePath + ".preferred",
+                        "preferred 必须为非空模型文件名数组"));
+                continue;
+            }
+            List<String> list = new ArrayList<>();
+            for (JsonNode p : preferredArr) {
+                String name = p.asText("").trim();
+                if (!name.isEmpty()) {
+                    list.add(name);
+                }
+            }
+            if (list.isEmpty()) {
+                errors.add(new ValidationIssue("INVALID_MODEL_PREFERENCES", basePath + ".preferred",
+                        "preferred 必须包含至少一个非空模型文件名"));
+            } else if (!nodeId.isEmpty() && !inputName.isEmpty()) {
+                modelPreferences.put(nodeId + "." + inputName, List.copyOf(list));
+            }
+        }
+    }
+
+    private record DynamicNodeSpec(String path, String nodeId, JsonNode node, boolean optional) {
     }
 
     private record StaticContext(
             Set<String> nodeIds,
             Set<String> declaredCustomParams,
             Map<String, JsonNode> fixedOverrides,
+            Map<String, List<String>> modelPreferences,
             List<DynamicNodeSpec> dynamicNodes,
             int bindingCount) {
     }

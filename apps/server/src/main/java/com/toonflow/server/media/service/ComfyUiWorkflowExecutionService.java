@@ -7,6 +7,7 @@ import com.toonflow.server.common.BusinessException;
 import com.toonflow.server.common.PathSandbox;
 import com.toonflow.server.media.service.ComfyUiInstanceService.ResolvedComfyUiInstance;
 import com.toonflow.server.media.service.ComfyUiWorkflowCompiler.CompiledWorkflow;
+import com.toonflow.server.media.service.ComfyUiWorkflowCompiler.ModelPreference;
 import com.toonflow.server.media.service.MediaNetworkGuard.NormalizedEndpoint;
 import java.io.IOException;
 import java.net.ProxySelector;
@@ -22,11 +23,13 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Iterator;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.IntConsumer;
@@ -134,7 +137,8 @@ public class ComfyUiWorkflowExecutionService {
     /** 仅向 ComfyUI 提交 /prompt 并返回远端 prompt_id（供队列调度器先落盘外键再轮询）。 */
     public String submitCompiledPrompt(ResolvedComfyUiInstance instance, CompiledWorkflow compiled) {
         HttpClient client = selectClient(instance);
-        return submitPrompt(client, instance, compiled.promptGraph());
+        ObjectNode finalGraph = applyModelPreferencesAndPreflight(client, instance, compiled);
+        return submitPrompt(client, instance, finalGraph);
     }
 
     /** 针对已提交的 prompt_id 持续轮询、下载产物并原子保存到授权项目工作区。 */
@@ -147,7 +151,8 @@ public class ComfyUiWorkflowExecutionService {
             IntConsumer progressCallback,
             BooleanSupplier shouldStop) {
         HttpClient client = selectClient(instance);
-        JsonNode historyRecord = pollHistory(client, instance, promptId, progressCallback, shouldStop);
+        JsonNode historyRecord = pollHistory(
+                client, instance, promptId, progressCallback, shouldStop, compiled.executionTimeoutMs());
         return saveHistoryToWorkspace(instance, compiled, historyRecord, workspaceRoot, outputDirectory, progressCallback);
     }
 
@@ -180,7 +185,8 @@ public class ComfyUiWorkflowExecutionService {
             IntConsumer progressCallback,
             BooleanSupplier shouldStop) {
         HttpClient client = selectClient(instance);
-        JsonNode historyRecord = pollHistory(client, instance, promptId, progressCallback, shouldStop);
+        JsonNode historyRecord = pollHistory(
+                client, instance, promptId, progressCallback, shouldStop, compiled.executionTimeoutMs());
         return buildDryRunFromHistory(instance, compiled, promptId, historyRecord, progressCallback);
     }
 
@@ -242,12 +248,14 @@ public class ComfyUiWorkflowExecutionService {
         if (progressCallback != null) {
             progressCallback.accept(10);
         }
-        String promptId = submitPrompt(client, instance, compiled.promptGraph());
+        ObjectNode finalGraph = applyModelPreferencesAndPreflight(client, instance, compiled);
+        String promptId = submitPrompt(client, instance, finalGraph);
         if (externalTaskIdCallback != null) {
             externalTaskIdCallback.accept(promptId);
         }
 
-        JsonNode historyRecord = pollHistory(client, instance, promptId, progressCallback);
+        JsonNode historyRecord = pollHistory(
+                client, instance, promptId, progressCallback, () -> false, compiled.executionTimeoutMs());
         List<OutputFileRef> refs = extractOutputFiles(
                 historyRecord, compiled.outputNodeId(), compiled.outputField(), compiled.mediaType());
         if (refs.isEmpty()) {
@@ -291,12 +299,130 @@ public class ComfyUiWorkflowExecutionService {
         return promptId;
     }
 
-    private JsonNode pollHistory(
+    private ObjectNode applyModelPreferencesAndPreflight(
             HttpClient client,
             ResolvedComfyUiInstance instance,
-            String promptId,
-            IntConsumer progressCallback) {
-        return pollHistory(client, instance, promptId, progressCallback, () -> false);
+            CompiledWorkflow compiled) {
+        ObjectNode graph = (ObjectNode) compiled.promptGraph().deepCopy();
+        List<ModelPreference> prefs = compiled.modelPreferences();
+        if (prefs == null || prefs.isEmpty()) {
+            return graph;
+        }
+        HttpRequest.Builder reqBuilder = HttpRequest.newBuilder(URI.create(instance.endpointUrl() + "/object_info"))
+                .timeout(POLL_TIMEOUT)
+                .header("Accept", "application/json")
+                .GET();
+        applyAuthHeaders(reqBuilder, instance.authHeaders());
+        JsonNode objectInfo;
+        try {
+            HttpResponse<byte[]> resp = client.send(reqBuilder.build(), HttpResponse.BodyHandlers.ofByteArray());
+            if (resp.statusCode() < 200 || resp.statusCode() >= 300) {
+                return graph;
+            }
+            objectInfo = objectMapper.readTree(resp.body());
+            if (objectInfo == null || !objectInfo.isObject()) {
+                return graph;
+            }
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            throw new BusinessException(499, "ComfyUI 生成任务已取消", null);
+        } catch (IOException ex) {
+            throw new BusinessException(502, "无法连接到 ComfyUI 服务，请确认实例在线且地址可达", null);
+        }
+
+        // 1. 按声明优先级自动选择已安装模型（例如 H3 优先使用 NVFP4 AWQ CLIP 编码器）
+        for (ModelPreference pref : prefs) {
+            JsonNode node = graph.get(pref.nodeId());
+            if (node == null || !node.isObject()) {
+                continue;
+            }
+            String classType = node.path("class_type").asText("").trim();
+            JsonNode meta = objectInfo.get(classType);
+            if (meta == null || !meta.isObject()) {
+                throw new BusinessException(400, "ComfyUI 缺少节点：" + classType, null);
+            }
+            Set<String> choices = extractComboChoices(meta.path("input"), pref.inputName());
+            if (choices != null && !choices.isEmpty()) {
+                String chosen = pref.preferred().stream().filter(choices::contains).findFirst().orElse(null);
+                if (chosen == null) {
+                    throw new BusinessException(400,
+                            "ComfyUI 实例缺少模型文件：" + String.join(" 或 ", pref.preferred()), null);
+                }
+                ObjectNode nodeObj = (ObjectNode) node;
+                ObjectNode inputsObj = nodeObj.has("inputs") && nodeObj.get("inputs").isObject()
+                        ? (ObjectNode) nodeObj.get("inputs")
+                        : nodeObj.putObject("inputs");
+                inputsObj.put(pref.inputName(), chosen);
+            }
+        }
+
+        // 2. 提交前核对最终编译图中的每个节点与核心模型文件，提前给出清晰中文报错
+        Set<String> modelFields = Set.of("unet_name", "clip_name", "vae_name", "lora_name");
+        Iterator<Map.Entry<String, JsonNode>> it = graph.fields();
+        while (it.hasNext()) {
+            Map.Entry<String, JsonNode> entry = it.next();
+            JsonNode node = entry.getValue();
+            if (node == null || !node.isObject()) {
+                continue;
+            }
+            String classType = node.path("class_type").asText("").trim();
+            if (classType.isEmpty()) {
+                continue;
+            }
+            JsonNode meta = objectInfo.get(classType);
+            if (meta == null || !meta.isObject()) {
+                throw new BusinessException(400, "ComfyUI 缺少节点：" + classType, null);
+            }
+            JsonNode nodeInputs = node.path("inputs");
+            if (!nodeInputs.isObject()) {
+                continue;
+            }
+            for (String field : modelFields) {
+                JsonNode val = nodeInputs.get(field);
+                if (val == null || !val.isTextual() || val.textValue().isBlank()) {
+                    continue;
+                }
+                Set<String> choices = extractComboChoices(meta.path("input"), field);
+                if (choices != null && !choices.isEmpty() && !choices.contains(val.textValue())) {
+                    throw new BusinessException(400, "ComfyUI 实例缺少模型文件：" + val.textValue(), null);
+                }
+            }
+        }
+        return graph;
+    }
+
+    private static Set<String> extractComboChoices(JsonNode inputBlock, String fieldName) {
+        if (inputBlock == null || !inputBlock.isObject()) {
+            return null;
+        }
+        JsonNode spec = inputBlock.path("required").get(fieldName);
+        if (spec == null) {
+            spec = inputBlock.path("optional").get(fieldName);
+        }
+        if (spec == null || !spec.isArray() || spec.isEmpty()) {
+            return null;
+        }
+        JsonNode first = spec.get(0);
+        if (first.isArray()) {
+            Set<String> choices = new LinkedHashSet<>();
+            for (JsonNode item : first) {
+                if (item.isTextual() || item.isNumber()) {
+                    choices.add(item.asText());
+                }
+            }
+            return choices;
+        }
+        if (first.isTextual() && "COMBO".equalsIgnoreCase(first.textValue())
+                && spec.size() >= 2 && spec.get(1).isObject() && spec.get(1).path("options").isArray()) {
+            Set<String> choices = new LinkedHashSet<>();
+            for (JsonNode item : spec.get(1).path("options")) {
+                if (item.isTextual() || item.isNumber()) {
+                    choices.add(item.asText());
+                }
+            }
+            return choices;
+        }
+        return null;
     }
 
     private JsonNode pollHistory(
@@ -304,13 +430,21 @@ public class ComfyUiWorkflowExecutionService {
             ResolvedComfyUiInstance instance,
             String promptId,
             IntConsumer progressCallback,
-            BooleanSupplier shouldStop) {
+            BooleanSupplier shouldStop,
+            Long executionTimeoutMs) {
         String encodedId = URLEncoder.encode(promptId, StandardCharsets.UTF_8);
         String url = instance.endpointUrl() + "/history/" + encodedId;
+        boolean useDeadline = executionTimeoutMs != null && executionTimeoutMs > 0;
+        long deadlineNanos = useDeadline
+                ? System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(executionTimeoutMs)
+                : 0L;
 
-        for (int attempt = 1; attempt <= maxPollAttempts; attempt++) {
+        for (int attempt = 1; useDeadline || attempt <= maxPollAttempts; attempt++) {
             if (Thread.currentThread().isInterrupted() || (shouldStop != null && shouldStop.getAsBoolean())) {
                 throw new BusinessException(499, "ComfyUI 生成任务已取消", null);
+            }
+            if (useDeadline && attempt > 1 && System.nanoTime() >= deadlineNanos) {
+                break;
             }
             HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(url))
                     .timeout(POLL_TIMEOUT)

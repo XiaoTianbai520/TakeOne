@@ -23,6 +23,10 @@ export type ComfyUiBuiltinPreset = {
   legacyModelId: string | null;
   imageSizes?: string[];
   imageRatios?: string[];
+  supportedRatios?: string[];
+  supportedResolutions?: string[];
+  supportedDurations?: number[];
+  supportsAudio?: boolean | "optional";
   customParameters?: ComfyUiCustomParameter[];
   referenceInputs?: ComfyUiReferenceInputsConfig;
 };

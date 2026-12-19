@@ -430,9 +430,9 @@ class ComfyUiLegacyMigrationIntegrationTest extends AbstractServerIntegrationTes
         assertThat(qwenItem.path("errorMessage").asText()).isNotBlank();
         assertThat(qwenItem.path("canRetry").asBoolean()).isTrue();
 
-        // 未适配供应商标记为 unadapted 且绝不误映射到 Qwen
+        // 已适配的 h3Local3060 因实例尚未授权同样优雅失败并保留原配置；未适配的 breezeTtsLocal 标记为 unadapted 且绝不误映射到 Qwen
         JsonNode h3Item = findMigrationItem(initialData.path("items"), "h3Local3060");
-        assertThat(h3Item.path("status").asText()).isEqualTo("unadapted");
+        assertThat(h3Item.path("status").asText()).isEqualTo("failed");
         assertThat(h3Item.path("aliases").size()).isZero();
         JsonNode breezeItem = findMigrationItem(initialData.path("items"), "breezeTtsLocal");
         assertThat(breezeItem.path("status").asText()).isEqualTo("unadapted");
@@ -467,7 +467,8 @@ class ComfyUiLegacyMigrationIntegrationTest extends AbstractServerIntegrationTes
         int workflowsBefore = json(creatorA.request("GET", "/api/comfyui/instances/" + migratedInstanceId + "/workflows", null))
                 .path("data").size();
 
-        var rerunResp = creatorA.request("POST", "/api/comfyui/migrations/auto", Map.of());
+        var rerunResp = creatorA.request("POST", "/api/comfyui/migrations/auto",
+                Map.of("legacyProviderIds", List.of("qwenImage21Local")));
         assertThat(rerunResp.status()).isEqualTo(200);
         String localhostAliasUrl = comfyOrigin.replace("127.0.0.1", "localhost");
         var mergeRetryResp = creatorA.request("POST", "/api/comfyui/migrations/qwenImage21Local/retry",
@@ -604,7 +605,7 @@ class ComfyUiLegacyMigrationIntegrationTest extends AbstractServerIntegrationTes
         JsonNode agentEditFiles = om.readTree(agentEditOut);
         assertThat(Files.exists(Path.of(projectADir, agentEditFiles.get(0).asText()))).isTrue();
 
-        // 5. 未适配的 h3Local3060 绝不会被误路由到 Qwen 或其他工作流
+        // 5. 未通过校验发布的 h3Local3060 绝不会被误路由到 Qwen 或其他工作流
         var unadaptedCall = creatorA.request("POST", "/api/ai/media/tasks", Map.of(
                 "directory", projectADir,
                 "mediaType", "video",

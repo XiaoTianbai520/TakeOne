@@ -249,4 +249,37 @@ describe("ComfyUI 工作流声明式解析、参数初始化与接口客户端",
     expect(validateModelReferencesForCanvas(refInputs, { images: 2, videos: 1, audios: 0 }))
       .toBeNull();
   });
+
+  it("切换 H3 模型时清理未声明参数并将越界 select 重置为新模型默认值", () => {
+    const h3R2vParams = [
+      { name: "profile", label: "加速档位", type: "select" as const, default: "turbo4", options: ["official", "balanced", "sparse", "turbo4"] },
+      { name: "seed", label: "随机种子", type: "integer" as const, min: 0, max: 2147483647 },
+      { name: "referenceVideoAudio", label: "启用参考视频原声", type: "boolean" as const, default: false },
+    ];
+    const h3T2vParams = [
+      { name: "profile", label: "加速档位", type: "select" as const, default: "turbo8", options: ["official", "balanced", "sparse", "turbo4", "turbo8"] },
+      { name: "seed", label: "随机种子", type: "integer" as const, min: 0, max: 2147483647 },
+    ];
+
+    // 从 h3T2v (turbo8) 切换到 h3R2v（不支持 turbo8）-> profile 自动回退为 turbo4，保留 seed
+    const switchedToR2v = resolveCanvasCustomParamValues(h3R2vParams, { profile: "turbo8", seed: 1338 });
+    expect(switchedToR2v).toEqual({ profile: "turbo4", seed: 1338, referenceVideoAudio: false });
+
+    // 从 h3R2v 切换回 h3T2v -> 清除未声明的 referenceVideoAudio，保留合法的 turbo4 与 seed
+    const switchedToT2v = resolveCanvasCustomParamValues(h3T2vParams, { profile: "turbo4", seed: 1338, referenceVideoAudio: true });
+    expect(switchedToT2v).toEqual({ profile: "turbo4", seed: 1338 });
+
+    // h3L2v 参考素材约束：必须有尾帧且不能有首帧
+    const h3L2vRefs = {
+      firstFrame: { enabled: false, required: false },
+      lastFrame: { enabled: true, required: true },
+      images: { enabled: false, required: false },
+      videos: { enabled: false, required: false },
+      audios: { enabled: false, required: false },
+      maxTotalCount: 1,
+    };
+    expect(validateModelReferencesForCanvas(h3L2vRefs, { firstFrame: 1, lastFrame: 1 })).toContain("首帧");
+    expect(validateModelReferencesForCanvas(h3L2vRefs, { lastFrame: 0 })).toContain("尾帧");
+    expect(validateModelReferencesForCanvas(h3L2vRefs, { lastFrame: 1 })).toBeNull();
+  });
 });
