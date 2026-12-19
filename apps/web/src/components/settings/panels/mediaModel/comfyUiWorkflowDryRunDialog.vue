@@ -1,0 +1,241 @@
+<template>
+  <el-dialog
+    v-model="visible"
+    :title="dialogTitle"
+    width="min(620px, calc(100vw - 32px))"
+    alignCenter
+    appendToBody
+    destroyOnClose>
+    <div v-if="workflow" class="dryRunBody">
+      <div class="dryRunMeta">
+        <el-tag size="small" type="info" effect="plain">模型 ID：{{ workflow.modelId }}</el-tag>
+        <el-tag size="small" :type="useDraft ? 'warning' : 'success'" effect="plain">
+          {{ useDraft ? "试运行当前草稿" : `试运行发布版本 v${workflow.publishedVersionNumber}` }}
+        </el-tag>
+      </div>
+
+      <el-form labelPosition="top" class="dryRunForm" @submit.prevent="runDry">
+        <el-form-item label="提示词">
+          <el-input
+            v-model="prompt"
+            type="textarea"
+            :rows="3"
+            placeholder="输入测试提示词，例如：赛博朋克雨夜街道，电影级光影"
+            aria-label="试运行提示词" />
+        </el-form-item>
+
+        <el-form-item v-if="negativePromptEnabled" label="反向提示词">
+          <el-input
+            v-model="negativePrompt"
+            placeholder="可选，不希望出现的元素"
+            aria-label="试运行反向提示词" />
+        </el-form-item>
+
+        <div v-if="workflow.mediaType === 'image'" class="inlineFields">
+          <el-form-item label="分辨率档位">
+            <el-select v-model="size" class="fullWidth" aria-label="试运行分辨率">
+              <el-option v-for="item in imageSizes" :key="item" :label="item" :value="item" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="画幅比例">
+            <el-select v-model="ratio" class="fullWidth" aria-label="试运行比例">
+              <el-option v-for="item in imageRatios" :key="item" :label="item" :value="item" />
+            </el-select>
+          </el-form-item>
+        </div>
+
+        <template v-if="customParameters.length > 0">
+          <el-divider contentPosition="left">自定义参数</el-divider>
+          <div class="customGrid">
+            <el-form-item
+              v-for="param in customParameters"
+              :key="param.name"
+              :label="param.label || param.name">
+              <el-input-number
+                v-if="param.type === 'integer' || param.type === 'number'"
+                :modelValue="typeof customValues[param.name] === 'number' ? (customValues[param.name] as number) : undefined"
+                :step="param.type === 'integer' ? 1 : 0.5"
+                :precision="param.type === 'integer' ? 0 : undefined"
+                :min="param.min"
+                :max="param.max"
+                class="fullWidth"
+                @update:modelValue="(val: number | undefined) => { customValues[param.name] = val; }" />
+              <el-switch
+                v-else-if="param.type === 'boolean'"
+                :modelValue="Boolean(customValues[param.name])"
+                @update:modelValue="(val: string | number | boolean) => { customValues[param.name] = Boolean(val); }" />
+              <el-select
+                v-else-if="param.type === 'select'"
+                :modelValue="customValues[param.name] as string"
+                class="fullWidth"
+                @update:modelValue="(val: string) => { customValues[param.name] = val; }">
+                <el-option v-for="opt in param.options || []" :key="opt" :label="opt" :value="opt" />
+              </el-select>
+              <el-input
+                v-else
+                :modelValue="String(customValues[param.name] ?? '')"
+                @update:modelValue="(val: string) => { customValues[param.name] = val; }" />
+            </el-form-item>
+          </div>
+        </template>
+      </el-form>
+
+      <el-alert v-if="errorMessage" class="dryRunAlert" :title="errorMessage" type="error" :closable="false" showIcon />
+
+      <div v-if="result" class="dryRunPreview">
+        <div class="previewHeader">
+          <el-text type="success" size="small">试运行成功（任务 {{ result.promptId || "-" }}）</el-text>
+          <el-text type="info" size="small">{{ result.fileName || "" }}</el-text>
+        </div>
+        <img
+          v-if="result.dataUrl && result.mediaType === 'image'"
+          class="previewImage"
+          :src="result.dataUrl"
+          alt="试运行生成预览" />
+        <el-alert
+          v-else
+          :title="`已生成 ${result.mediaType} 产物（${result.byteSize ?? 0} 字节）`"
+          type="success"
+          :closable="false" />
+      </div>
+    </div>
+
+    <template #footer>
+      <el-button :disabled="running" @click="visible = false">关闭</el-button>
+      <el-button type="primary" :loading="running" @click="runDry">开始试运行</el-button>
+    </template>
+  </el-dialog>
+</template>
+
+<script setup lang="ts">
+import { computed, ref, watch } from "vue";
+import { extractApiError } from "./comfyUiApi";
+import {
+  dryRunComfyUiWorkflow,
+  resolveCanvasCustomParamValues,
+  type ComfyUiCustomParameter,
+  type ComfyUiDryRunResult,
+  type ComfyUiWorkflow,
+} from "./comfyUiWorkflowApi";
+
+const visible = defineModel<boolean>({ required: true });
+const props = defineProps<{
+  workflow?: ComfyUiWorkflow;
+  useDraft?: boolean;
+}>();
+
+const prompt = ref("一只水墨风格的橘猫坐在窗台看雨");
+const negativePrompt = ref("");
+const size = ref("1K");
+const ratio = ref("1:1");
+const customValues = ref<Record<string, unknown>>({});
+const running = ref(false);
+const errorMessage = ref("");
+const result = ref<ComfyUiDryRunResult | null>(null);
+
+const activeDefinition = computed(() => {
+  if (!props.workflow) return null;
+  if (props.useDraft && props.workflow.canEdit && props.workflow.draftDefinition) {
+    return props.workflow.draftDefinition;
+  }
+  return props.workflow.publishedDefinition ?? props.workflow.draftDefinition;
+});
+
+const dialogTitle = computed(() => (props.workflow ? `试运行工作流：${props.workflow.name}` : "试运行工作流"));
+const negativePromptEnabled = computed(() => Boolean(activeDefinition.value?.inputs?.negativePrompt?.enabled));
+const imageSizes = computed(() =>
+  activeDefinition.value?.inputs?.imageSizes?.length ? activeDefinition.value.inputs.imageSizes : ["1K", "2K"]);
+const imageRatios = computed(() =>
+  activeDefinition.value?.inputs?.imageRatios?.length ? activeDefinition.value.inputs.imageRatios : ["1:1", "16:9"]);
+const customParameters = computed<ComfyUiCustomParameter[]>(() =>
+  activeDefinition.value?.inputs?.customParameters ?? []);
+
+watch(
+  [visible, () => props.workflow?.id, () => props.useDraft],
+  ([open]) => {
+    if (!open || !props.workflow) return;
+    errorMessage.value = "";
+    result.value = null;
+    negativePrompt.value = activeDefinition.value?.inputs?.negativePrompt?.default ?? "";
+    size.value = imageSizes.value[0] ?? "1K";
+    ratio.value = imageRatios.value[0] ?? "1:1";
+    customValues.value = resolveCanvasCustomParamValues(customParameters.value, {});
+  },
+  { immediate: true },
+);
+
+async function runDry() {
+  if (!props.workflow || running.value) return;
+  running.value = true;
+  errorMessage.value = "";
+  result.value = null;
+  try {
+    const payload: Record<string, unknown> = {
+      prompt: prompt.value,
+      useDraft: Boolean(props.useDraft && props.workflow.canEdit),
+      other: { ...customValues.value },
+    };
+    if (negativePromptEnabled.value && negativePrompt.value.trim()) {
+      payload.negativePrompt = negativePrompt.value;
+    }
+    if (props.workflow.mediaType === "image") {
+      payload.size = size.value;
+      payload.ratio = ratio.value;
+    }
+    result.value = await dryRunComfyUiWorkflow(props.workflow.id, payload);
+  } catch (error) {
+    errorMessage.value = extractApiError(error, "试运行失败");
+  } finally {
+    running.value = false;
+  }
+}
+</script>
+
+<style scoped lang="scss">
+.dryRunBody {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+
+  .dryRunMeta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .inlineFields,
+  .customGrid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+
+  .fullWidth {
+    width: 100%;
+  }
+
+  .dryRunPreview {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 12px;
+    border: 1px solid var(--el-border-color-lighter);
+    border-radius: var(--el-border-radius-base);
+    background: var(--el-fill-color-blank);
+
+    .previewHeader {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .previewImage {
+      max-width: 100%;
+      max-height: 280px;
+      object-fit: contain;
+      border-radius: var(--el-border-radius-small);
+    }
+  }
+}
+</style>

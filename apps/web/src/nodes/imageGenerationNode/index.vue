@@ -48,12 +48,24 @@
                 :label="item.label"
                 :value="JSON.stringify([item.providerId, item.modelId])" />
             </el-option-group>
+            <el-option
+              v-if="unavailableSavedModel"
+              :label="`暂不可用：${unavailableSavedModel.modelId}`"
+              :value="data.model"
+              disabled />
           </el-select>
+          <el-tooltip v-if="modelStatusNotice" :content="modelStatusNotice" placement="top">
+            <el-tag size="small" type="warning" effect="light">状态异常</el-tag>
+          </el-tooltip>
           <generationSettings
             v-model:size="data.size"
             v-model:ratio="data.ratio"
+            v-model:negativePrompt="data.negativePrompt"
+            v-model:other="data.other"
             :sizes="sizeOptions"
             :ratios="ratioOptions"
+            :negativePromptEnabled="selectedModel?.negativePromptEnabled === true"
+            :customParameters="selectedModel?.customParameters"
             :disabled="generating || deleting || !selectedModel" />
           <div class="generationActions">
             <mediaPrice v-if="priceInput" :input="{ ...priceInput, mediaType: 'image' }" :supported="selectedModel?.supportsPrice === true" />
@@ -79,13 +91,17 @@
 <script setup lang="ts">
 import { toolDefinitions } from "./toolDefinitions";
 import { computed, nextTick, onMounted, onScopeDispose, ref, watch } from "vue";
-import { ElButton, ElCard, ElSelect, ElOption, ElOptionGroup, ElLoading, ElImageViewer } from "element-plus";
+import { ElButton, ElCard, ElSelect, ElOption, ElOptionGroup, ElLoading, ElImageViewer, ElTag, ElTooltip } from "element-plus";
 import { IconPhotoAi, IconSparkles, IconArrowUp, IconPlayerStop, IconTransfer } from "@tabler/icons-vue";
 import { nodeSkeleton, nodeTools, useNode, type NodeMediaModel, type NodeImageRequest, type NodeHandle } from "@/nodes/nodeCore/runtime";
 import { groupNodeModels } from "@/nodes/nodeCore/groupNodeModels";
 import { showNodeError } from "@/nodes/nodeCore/showNodeError";
 import { useNodeGeneration } from "@/nodes/nodeCore/useNodeGeneration";
 import { useNodeReferences } from "@/nodes/nodeCore/useNodeReferences";
+import {
+  parseCanvasModelSelection,
+  resolveCanvasCustomParamValues,
+} from "@/components/settings/panels/mediaModel/comfyUiWorkflowApi";
 import promptInput from "@/nodes/nodeCore/components/promptInput.vue";
 import referenceItem from "@/nodes/nodeCore/components/referenceItem.vue";
 import mediaHistory from "@/nodes/nodeCore/components/mediaHistory.vue";
@@ -105,12 +121,22 @@ const { id, node, nodeProps, nodeEvent, outputs, files, ai, updateNodeInternals 
   label: "图片生成",
 });
 type PromptModel = NonNullable<InstanceType<typeof promptInput>["$props"]["modelValue"]>;
-const data = computed(() => node.data as { prompt: string; promptModel: PromptModel; model: string; size: string; ratio: string });
+const data = computed(() => node.data as {
+  prompt: string;
+  promptModel: PromptModel;
+  model: string;
+  size: string;
+  ratio: string;
+  negativePrompt: string;
+  other: Record<string, unknown>;
+});
 data.value.prompt ??= "";
 data.value.promptModel ??= [];
 data.value.model ??= "";
 data.value.size ??= "";
 data.value.ratio ??= "16:9";
+data.value.negativePrompt ??= "";
+data.value.other ??= {};
 const { refList, referenceMentions, setReferencePreview, removeReference } = useNodeReferences();
 const models = ref<NodeMediaModel[]>([]);
 const modelsLoading = ref(false);
@@ -126,6 +152,20 @@ const { generating } = generationState;
 let generation: Promise<void> | undefined;
 let modelsRequest: Promise<void> | undefined;
 const selectedModel = computed(() => models.value.find((item) => JSON.stringify([item.providerId, item.modelId]) === data.value.model));
+const unavailableSavedModel = computed(() => {
+  if (selectedModel.value || !data.value.model) return null;
+  return parseCanvasModelSelection(data.value.model);
+});
+const modelStatusNotice = computed(() => {
+  if (unavailableSavedModel.value) {
+    return `模型「${unavailableSavedModel.value.modelId}」当前不可用（实例离线、已停用或工作流未启用），已保留原画布选择`;
+  }
+  const status = selectedModel.value?.instanceStatus;
+  if (status && status !== "reachable") {
+    return selectedModel.value?.instanceStatusMessage || `ComfyUI 实例当前状态异常（${status}），已保留所选模型`;
+  }
+  return "";
+});
 const sizeOptions = computed(() => (selectedModel.value?.imageSizes?.length ? selectedModel.value.imageSizes : ["2K"]));
 const ratioOptions = computed(() => (selectedModel.value?.imageRatios?.length ? selectedModel.value.imageRatios : ["16:9"]));
 watch(
@@ -137,6 +177,9 @@ watch(
       (Number.parseFloat(left) || Infinity) - (Number.parseFloat(right) || Infinity)
     )[0]!;
     if (!ratioOptions.value.includes(data.value.ratio)) data.value.ratio = ratioOptions.value.includes("16:9") ? "16:9" : ratioOptions.value[0]!;
+    if (choice.customParameters?.length) {
+      data.value.other = resolveCanvasCustomParamValues(choice.customParameters, data.value.other);
+    }
   },
   { flush: "sync" }
 );
@@ -153,7 +196,7 @@ const generationInput = computed<Omit<NodeImageRequest, "directory"> | undefined
   const choice = selectedModel.value;
   if (!choice) return;
   const references = refList.value;
-  const input = {
+  const input: Omit<NodeImageRequest, "directory"> = {
     providerId: choice.providerId,
     modelId: choice.modelId,
     prompt: generationPrompt.value,
@@ -162,6 +205,12 @@ const generationInput = computed<Omit<NodeImageRequest, "directory"> | undefined
     outputDirectory: `assets/${id}`,
     images: references.flatMap(item => item.dataType === "IMAGE" && item.value ? [{ path: item.value.url, mimeType: item.value.mimeType }] : []),
   };
+  if (choice.negativePromptEnabled && data.value.negativePrompt?.trim()) {
+    input.negativePrompt = data.value.negativePrompt.trim();
+  }
+  if (choice.customParameters?.length && data.value.other && Object.keys(data.value.other).length > 0) {
+    input.other = { ...data.value.other };
+  }
   return input;
 });
 const priceInput = generationInput;
@@ -295,6 +344,8 @@ function getConfig() {
       modelId: selectedModel.value?.modelId ?? "",
       size: data.value.size,
       ratio: data.value.ratio,
+      negativePrompt: data.value.negativePrompt,
+      other: data.value.other,
     },
     models: models.value,
   };
@@ -328,6 +379,8 @@ nodeTools.register({
     data.value.model = JSON.stringify([choice.providerId, choice.modelId]);
     if (args.size !== undefined) data.value.size = args.size;
     if (args.ratio !== undefined) data.value.ratio = args.ratio;
+    if (args.negativePrompt !== undefined) data.value.negativePrompt = args.negativePrompt;
+    if (args.other !== undefined) data.value.other = { ...data.value.other, ...args.other };
     return getConfig();
   },
 });

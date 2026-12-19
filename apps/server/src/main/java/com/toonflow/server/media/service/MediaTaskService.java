@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.toonflow.server.common.BusinessException;
 import com.toonflow.server.media.entity.MediaGenerationTask;
 import com.toonflow.server.media.mapper.MediaGenerationTaskMapper;
+import com.toonflow.server.media.service.ComfyUiWorkflowService.ResolvedWorkflowExecution;
 import java.nio.file.Path;
 import java.time.OffsetDateTime;
 import java.util.List;
@@ -33,6 +34,7 @@ public class MediaTaskService {
 
     private final MediaGenerationTaskMapper taskMapper;
     private final DeclarativeMediaProviderEngine providerEngine;
+    private final ComfyUiWorkflowService comfyUiWorkflowService;
     private final ObjectMapper objectMapper;
     private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
     private final ConcurrentHashMap<String, Future<?>> runningTasks = new ConcurrentHashMap<>();
@@ -41,8 +43,18 @@ public class MediaTaskService {
             MediaGenerationTaskMapper taskMapper,
             DeclarativeMediaProviderEngine providerEngine,
             ObjectMapper objectMapper) {
+        this(taskMapper, providerEngine, null, objectMapper);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public MediaTaskService(
+            MediaGenerationTaskMapper taskMapper,
+            DeclarativeMediaProviderEngine providerEngine,
+            ComfyUiWorkflowService comfyUiWorkflowService,
+            ObjectMapper objectMapper) {
         this.taskMapper = taskMapper;
         this.providerEngine = providerEngine;
+        this.comfyUiWorkflowService = comfyUiWorkflowService;
         this.objectMapper = objectMapper;
     }
 
@@ -67,7 +79,7 @@ public class MediaTaskService {
         }
 
         MediaGenerationTask task = createTaskRow(userId, projectId, workspaceRoot.toString(), mediaType, requestPayload, cleanKey);
-        Future<?> future = executor.submit(() -> runTaskBody(task.getId(), userId, workspaceRoot, mediaType, requestPayload));
+        Future<?> future = executor.submit(() -> runTaskBody(task, userId, workspaceRoot, mediaType, requestPayload));
         runningTasks.put(task.getId(), future);
         return task;
     }
@@ -84,7 +96,7 @@ public class MediaTaskService {
             JsonNode requestPayload) {
         validateTypeAndModel(mediaType, requestPayload);
         MediaGenerationTask task = createTaskRow(userId, projectId, workspaceRoot.toString(), mediaType, requestPayload, null);
-        return runTaskBody(task.getId(), userId, workspaceRoot, mediaType, requestPayload);
+        return runTaskBody(task, userId, workspaceRoot, mediaType, requestPayload);
     }
 
     /** 查询单个任务状态与结果（严格按 userId 隔离）。 */
@@ -124,11 +136,12 @@ public class MediaTaskService {
     }
 
     private List<String> runTaskBody(
-            String taskId,
+            MediaGenerationTask task,
             long userId,
             Path workspaceRoot,
             String mediaType,
             JsonNode requestPayload) {
+        String taskId = task.getId();
         updateRunningProgress(taskId, userId, 5, null);
         try {
             List<String> files = providerEngine.executeGeneration(
@@ -136,12 +149,15 @@ public class MediaTaskService {
                     workspaceRoot,
                     mediaType,
                     requestPayload,
+                    task,
                     pct -> updateRunningProgress(taskId, userId, pct, null),
                     extId -> updateRunningProgress(taskId, userId, 15, extId),
                     null);
             updateTerminalState(taskId, userId, "completed", 100, objectMapper.valueToTree(files), null);
-            String providerId = requestPayload.path("providerId").asText().trim();
-            executor.execute(() -> providerEngine.refreshSubscribedBalance(userId, providerId));
+            if (task.getComfyuiInstanceId() == null) {
+                String providerId = requestPayload.path("providerId").asText().trim();
+                executor.execute(() -> providerEngine.refreshSubscribedBalance(userId, providerId));
+            }
             return files;
         } catch (BusinessException ex) {
             String status = ex.getStatus() == 499 ? "cancelled" : "failed";
@@ -166,6 +182,16 @@ public class MediaTaskService {
             String mediaType,
             JsonNode requestPayload,
             String idempotencyKey) {
+        String providerId = requestPayload.path("providerId").asText("").trim();
+        String modelId = requestPayload.path("modelId").asText("").trim();
+
+        ResolvedWorkflowExecution comfyTarget = null;
+        if (comfyUiWorkflowService != null && comfyUiWorkflowService.isComfyUiInstance(providerId)) {
+            comfyTarget = comfyUiWorkflowService.resolveExecutionTarget(userId, providerId, modelId, mediaType);
+            // 提交前先校验通用提示词与自定义参数，非法请求不入库
+            comfyUiWorkflowService.compileForRequest(comfyTarget.version().getDefinitionJson(), requestPayload);
+        }
+
         OffsetDateTime now = OffsetDateTime.now();
         MediaGenerationTask task = new MediaGenerationTask();
         task.setId(UUID.randomUUID().toString());
@@ -173,13 +199,21 @@ public class MediaTaskService {
         task.setProjectId(projectId);
         task.setWorkspaceDir(workspaceDir);
         task.setMediaType(mediaType);
-        task.setProviderId(requestPayload.path("providerId").asText("").trim());
-        task.setModelId(requestPayload.path("modelId").asText("").trim());
+        task.setProviderId(providerId);
+        task.setModelId(modelId);
         task.setIdempotencyKey(idempotencyKey);
         task.setStatus("pending");
         task.setProgress(0);
         task.setRequestPayload(requestPayload);
         task.setResultFiles(objectMapper.createArrayNode());
+        if (comfyTarget != null) {
+            task.setComfyuiInstanceId(comfyTarget.instance().id());
+            task.setServiceKey(comfyTarget.instance().serviceKey());
+            task.setWorkflowId(comfyTarget.workflow().getId());
+            task.setWorkflowVersionId(comfyTarget.version().getId());
+            task.setWorkflowVersionNumber(comfyTarget.version().getVersionNumber());
+            task.setWorkflowDefinitionSnapshot(comfyTarget.version().getDefinitionJson().deepCopy());
+        }
         task.setCreatedAt(now);
         task.setUpdatedAt(now);
         try {

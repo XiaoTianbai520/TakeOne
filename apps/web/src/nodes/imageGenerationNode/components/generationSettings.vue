@@ -1,5 +1,5 @@
 <template>
-  <el-popover v-model:visible="settingsVisible" trigger="click" placement="top-start" width="min(340px, calc(100vw - 24px))" :disabled="disabled" :showArrow="false" :popperStyle="{ padding: '14px' }">
+  <el-popover v-model:visible="settingsVisible" trigger="click" placement="top-start" width="min(360px, calc(100vw - 24px))" :disabled="disabled" :showArrow="false" :popperStyle="{ padding: '14px' }">
     <template #reference>
       <el-button class="settingsButton" text size="small" :disabled="disabled" :aria-expanded="settingsVisible" aria-label="图片生成设置">
         <span class="ratioShape" :style="ratioStyle(ratio)" aria-hidden="true" />
@@ -28,19 +28,85 @@
           </span>
         </el-button>
       </div>
+
+      <template v-if="negativePromptEnabled">
+        <div class="sectionLabel extraLabel">反向提示词</div>
+        <el-input
+          v-model="negativePrompt"
+          size="small"
+          :disabled="disabled"
+          placeholder="不希望出现的元素"
+          aria-label="反向提示词" />
+      </template>
+
+      <template v-if="customParameters && customParameters.length > 0">
+        <div class="sectionLabel extraLabel">工作流参数</div>
+        <div class="customParamsList">
+          <div v-for="param in customParameters" :key="param.name" class="customParamField">
+            <span class="customParamLabel">{{ param.label || param.name }}</span>
+            <el-input-number
+              v-if="param.type === 'integer' || param.type === 'number'"
+              size="small"
+              :disabled="disabled"
+              :modelValue="typeof other[param.name] === 'number' ? (other[param.name] as number) : undefined"
+              :step="param.type === 'integer' ? 1 : 0.5"
+              :precision="param.type === 'integer' ? 0 : undefined"
+              :min="param.min"
+              :max="param.max"
+              :aria-label="param.label || param.name"
+              @update:modelValue="(val: number | undefined) => updateCustomParam(param.name, val)" />
+            <el-switch
+              v-else-if="param.type === 'boolean'"
+              size="small"
+              :disabled="disabled"
+              :modelValue="Boolean(other[param.name])"
+              :aria-label="param.label || param.name"
+              @update:modelValue="(val: string | number | boolean) => updateCustomParam(param.name, Boolean(val))" />
+            <el-select
+              v-else-if="param.type === 'select'"
+              size="small"
+              :disabled="disabled"
+              :modelValue="other[param.name] as string"
+              :aria-label="param.label || param.name"
+              @update:modelValue="(val: string) => updateCustomParam(param.name, val)">
+              <el-option v-for="opt in param.options || []" :key="opt" :label="opt" :value="opt" />
+            </el-select>
+            <el-input
+              v-else
+              size="small"
+              :disabled="disabled"
+              :modelValue="String(other[param.name] ?? '')"
+              :aria-label="param.label || param.name"
+              @update:modelValue="(val: string) => updateCustomParam(param.name, val)" />
+          </div>
+        </div>
+      </template>
     </div>
   </el-popover>
 </template>
 
 <script setup lang="ts">
 import { ref } from "vue";
-import { ElButton, ElPopover, ElRadioGroup, ElRadioButton } from "element-plus";
+import { ElButton, ElInput, ElInputNumber, ElOption, ElPopover, ElRadioButton, ElRadioGroup, ElSelect, ElSwitch } from "element-plus";
 import { IconChevronDown, IconChevronUp } from "@tabler/icons-vue";
+import type { MediaCustomParameter } from "@/nodes/nodeCore/types";
 
-defineProps<{ sizes: string[]; ratios: string[]; disabled?: boolean }>();
+defineProps<{
+  sizes: string[];
+  ratios: string[];
+  disabled?: boolean;
+  negativePromptEnabled?: boolean;
+  customParameters?: MediaCustomParameter[];
+}>();
 const settingsVisible = ref(false);
 const size = defineModel<string>("size", { required: true });
 const ratio = defineModel<string>("ratio", { required: true });
+const negativePrompt = defineModel<string>("negativePrompt", { default: "" });
+const other = defineModel<Record<string, unknown>>("other", { default: () => ({}) });
+
+function updateCustomParam(name: string, value: unknown) {
+  other.value = { ...other.value, [name]: value };
+}
 
 function ratioStyle(value: string) {
   const [width = 1, height = 1] = value.split(":").map(Number);
@@ -69,6 +135,10 @@ function ratioStyle(value: string) {
     color: var(--el-text-color-secondary);
     font-size: 12px;
     font-weight: 500;
+
+    &.extraLabel {
+      margin-top: 12px;
+    }
   }
 
   .sizeOptions {
@@ -124,6 +194,27 @@ function ratioStyle(value: string) {
         align-items: center;
         gap: 8px;
         font-size: 12px;
+      }
+    }
+  }
+
+  .customParamsList {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+
+    .customParamField {
+      display: grid;
+      grid-template-columns: 96px minmax(0, 1fr);
+      align-items: center;
+      gap: 8px;
+
+      .customParamLabel {
+        font-size: 12px;
+        color: var(--el-text-color-regular);
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
       }
     }
   }

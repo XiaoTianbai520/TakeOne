@@ -22,8 +22,12 @@ import com.toonflow.server.mapper.SysUserMapper;
 import com.toonflow.server.mapper.WorkspaceProjectMapper;
 import com.toonflow.server.media.entity.ComfyUiInstance;
 import com.toonflow.server.media.entity.ComfyUiInstanceAccess;
+import com.toonflow.server.media.entity.ComfyUiWorkflow;
+import com.toonflow.server.media.entity.ComfyUiWorkflowUserConfig;
 import com.toonflow.server.media.mapper.ComfyUiInstanceAccessMapper;
 import com.toonflow.server.media.mapper.ComfyUiInstanceMapper;
+import com.toonflow.server.media.mapper.ComfyUiWorkflowMapper;
+import com.toonflow.server.media.mapper.ComfyUiWorkflowUserConfigMapper;
 import com.toonflow.server.service.DataSnapshotSyncService;
 import com.toonflow.server.proxy.UserStreamRegistry;
 import com.toonflow.server.service.auth.SessionService;
@@ -73,6 +77,8 @@ public class AdminUserService {
     private final AiMediaProviderMapper mediaMapper;
     private final ComfyUiInstanceMapper comfyUiInstanceMapper;
     private final ComfyUiInstanceAccessMapper comfyUiInstanceAccessMapper;
+    private final ComfyUiWorkflowMapper comfyUiWorkflowMapper;
+    private final ComfyUiWorkflowUserConfigMapper comfyUiWorkflowUserConfigMapper;
     private final SkillMetaMapper skillMapper;
     private final UserStreamRegistry streams;
     private final java.nio.file.Path dataDirectory;
@@ -83,7 +89,8 @@ public class AdminUserService {
             WorkspaceProjectMapper projectMapper, SysSettingMapper settingMapper,
             SysPersonalizationMapper personalizationMapper, AiLanguageProviderMapper languageMapper,
             AiMediaProviderMapper mediaMapper, ComfyUiInstanceMapper comfyUiInstanceMapper,
-            ComfyUiInstanceAccessMapper comfyUiInstanceAccessMapper, SkillMetaMapper skillMapper,
+            ComfyUiInstanceAccessMapper comfyUiInstanceAccessMapper, ComfyUiWorkflowMapper comfyUiWorkflowMapper,
+            ComfyUiWorkflowUserConfigMapper comfyUiWorkflowUserConfigMapper, SkillMetaMapper skillMapper,
             UserStreamRegistry streams, PlatformTransactionManager transactionManager,
             @org.springframework.beans.factory.annotation.Value("${toonflow.data-dir}") String dataDirectory) {
         this.userMapper = userMapper;
@@ -99,6 +106,8 @@ public class AdminUserService {
         this.mediaMapper = mediaMapper;
         this.comfyUiInstanceMapper = comfyUiInstanceMapper;
         this.comfyUiInstanceAccessMapper = comfyUiInstanceAccessMapper;
+        this.comfyUiWorkflowMapper = comfyUiWorkflowMapper;
+        this.comfyUiWorkflowUserConfigMapper = comfyUiWorkflowUserConfigMapper;
         this.skillMapper = skillMapper;
         this.streams = streams;
         this.dataDirectory = java.nio.file.Path.of(dataDirectory).toAbsolutePath().normalize();
@@ -410,6 +419,10 @@ public class AdminUserService {
                 .eq(SysPersonalization::getUserId, userId));
         languageMapper.delete(Wrappers.<AiLanguageProvider>lambdaQuery().eq(AiLanguageProvider::getUserId, userId));
         mediaMapper.delete(Wrappers.<AiMediaProvider>lambdaQuery().eq(AiMediaProvider::getUserId, userId));
+        comfyUiWorkflowUserConfigMapper.delete(Wrappers.<ComfyUiWorkflowUserConfig>lambdaQuery()
+                .eq(ComfyUiWorkflowUserConfig::getUserId, userId));
+        comfyUiWorkflowMapper.delete(Wrappers.<ComfyUiWorkflow>lambdaQuery()
+                .eq(ComfyUiWorkflow::getOwnerUserId, userId));
         comfyUiInstanceAccessMapper.delete(Wrappers.<ComfyUiInstanceAccess>lambdaQuery()
                 .eq(ComfyUiInstanceAccess::getUserId, userId));
         comfyUiInstanceMapper.delete(Wrappers.<ComfyUiInstance>lambdaQuery()

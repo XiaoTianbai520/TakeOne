@@ -66,6 +66,13 @@
                 <el-space class="instanceActions" wrap>
                   <el-button
                     text
+                    :icon="IconAdjustments"
+                    :disabled="!!testingInstanceId || !!deletingInstanceId"
+                    @click="openInstanceWorkflows(item)">
+                    管理工作流
+                  </el-button>
+                  <el-button
+                    text
                     :icon="IconPlugConnected"
                     :loading="testingInstanceId === item.id"
                     :disabled="!!testingInstanceId || !!deletingInstanceId"
@@ -147,6 +154,13 @@
                   </el-text>
                 </div>
                 <el-space class="instanceActions" wrap>
+                  <el-button
+                    text
+                    :icon="IconAdjustments"
+                    :disabled="!!testingInstanceId || !!deletingInstanceId"
+                    @click="openInstanceWorkflows(item)">
+                    管理工作流
+                  </el-button>
                   <el-button
                     text
                     :icon="IconPlugConnected"
@@ -269,6 +283,10 @@
       :instance="editingInstance"
       @saved="saveInstanceItem" />
     <component
+      :is="comfyUiWorkflowsDialog"
+      v-model="workflowsDialogVisible"
+      :instance="activeWorkflowInstance" />
+    <component
       :is="comfyUiAuthorizedEndpointsDialog"
       v-if="isAdmin()"
       v-model="authorizedEndpointsVisible" />
@@ -283,6 +301,7 @@ import axios from "axios";
 import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, shallowRef, type Component } from "vue";
 import { ElMessage } from "element-plus";
 import {
+  IconAdjustments,
   IconDownload,
   IconEdit,
   IconPlugConnected,
@@ -311,6 +330,7 @@ import providerBalance from "../../providerBalance.vue";
 
 const providerDebugDialog = defineAsyncComponent(() => import("../developer/providerDebugDialog.vue"));
 const comfyUiInstanceDialog = shallowRef<Component>();
+const comfyUiWorkflowsDialog = shallowRef<Component>();
 const comfyUiAuthorizedEndpointsDialog = shallowRef<Component>();
 const mediaProviderDialog = shallowRef<Component>();
 const editProviderDialog = shallowRef<Component>();
@@ -326,6 +346,8 @@ const comfyLoadError = ref("");
 const instanceDialogVisible = ref(false);
 const instanceDialogScope = ref<ComfyUiInstanceScope>("personal");
 const editingInstance = ref<ComfyUiInstance>();
+const workflowsDialogVisible = ref(false);
+const activeWorkflowInstance = ref<ComfyUiInstance>();
 const authorizedEndpointsVisible = ref(false);
 const testingInstanceId = ref("");
 const deletingInstanceId = ref("");
@@ -390,6 +412,12 @@ function openEditInstance(instance: ComfyUiInstance) {
   instanceDialogScope.value = instance.scope;
   editingInstance.value = instance;
   instanceDialogVisible.value = true;
+}
+
+function openInstanceWorkflows(instance: ComfyUiInstance) {
+  comfyUiWorkflowsDialog.value ??= defineAsyncComponent(() => import("./comfyUiWorkflowsDialog.vue"));
+  activeWorkflowInstance.value = instance;
+  workflowsDialogVisible.value = true;
 }
 
 function openAuthorizedEndpoints() {
