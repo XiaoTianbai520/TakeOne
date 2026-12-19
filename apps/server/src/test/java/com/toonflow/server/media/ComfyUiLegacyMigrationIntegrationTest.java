@@ -430,12 +430,13 @@ class ComfyUiLegacyMigrationIntegrationTest extends AbstractServerIntegrationTes
         assertThat(qwenItem.path("errorMessage").asText()).isNotBlank();
         assertThat(qwenItem.path("canRetry").asBoolean()).isTrue();
 
-        // 已适配的 h3Local3060 因实例尚未授权同样优雅失败并保留原配置；未适配的 breezeTtsLocal 标记为 unadapted 且绝不误映射到 Qwen
+        // 已适配的 h3Local3060 与 breezeTtsLocal 因实例尚未授权同样优雅失败待重试，且绝不误映射到 Qwen
         JsonNode h3Item = findMigrationItem(initialData.path("items"), "h3Local3060");
         assertThat(h3Item.path("status").asText()).isEqualTo("failed");
         assertThat(h3Item.path("aliases").size()).isZero();
         JsonNode breezeItem = findMigrationItem(initialData.path("items"), "breezeTtsLocal");
-        assertThat(breezeItem.path("status").asText()).isEqualTo("unadapted");
+        assertThat(breezeItem.path("status").asText()).isEqualTo("failed");
+        assertThat(breezeItem.path("canRetry").asBoolean()).isTrue();
         assertThat(breezeItem.path("aliases").size()).isZero();
 
         // 云供应商保留且脱敏快照不泄露密钥原文

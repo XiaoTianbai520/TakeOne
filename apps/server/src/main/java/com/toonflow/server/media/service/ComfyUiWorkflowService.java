@@ -1027,6 +1027,13 @@ public class ComfyUiWorkflowService {
                 def.remove("executionTimeoutMs");
             }
         }
+        if (rawDef.has("timeoutSeconds")) {
+            if (rawDef.get("timeoutSeconds").isIntegralNumber()) {
+                def.put("timeoutSeconds", rawDef.get("timeoutSeconds").asInt());
+            } else {
+                def.remove("timeoutSeconds");
+            }
+        }
         if (rawDef.has("modelPreferences")) {
             if (rawDef.get("modelPreferences").isArray()) {
                 def.set("modelPreferences", rawDef.get("modelPreferences").deepCopy());

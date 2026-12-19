@@ -136,7 +136,8 @@ public class ComfyUiWorkflowCompiler {
             Map<String, Object> resolvedInputs,
             List<String> allowedOutputMimeTypes,
             Long executionTimeoutMs,
-            List<ModelPreference> modelPreferences) {
+            List<ModelPreference> modelPreferences,
+            Integer timeoutSeconds) {
 
         public CompiledWorkflow(
                 ObjectNode promptGraph,
@@ -144,7 +145,7 @@ public class ComfyUiWorkflowCompiler {
                 String outputField,
                 String mediaType,
                 Map<String, Object> resolvedInputs) {
-            this(promptGraph, outputNodeId, outputField, mediaType, resolvedInputs, List.of(), null, List.of());
+            this(promptGraph, outputNodeId, outputField, mediaType, resolvedInputs, List.of(), null, List.of(), null);
         }
 
         public CompiledWorkflow(
@@ -154,7 +155,34 @@ public class ComfyUiWorkflowCompiler {
                 String mediaType,
                 Map<String, Object> resolvedInputs,
                 List<String> allowedOutputMimeTypes) {
-            this(promptGraph, outputNodeId, outputField, mediaType, resolvedInputs, allowedOutputMimeTypes, null, List.of());
+            this(promptGraph, outputNodeId, outputField, mediaType, resolvedInputs, allowedOutputMimeTypes, null, List.of(), null);
+        }
+
+        public CompiledWorkflow(
+                ObjectNode promptGraph,
+                String outputNodeId,
+                String outputField,
+                String mediaType,
+                Map<String, Object> resolvedInputs,
+                List<String> allowedOutputMimeTypes,
+                Integer timeoutSeconds) {
+            this(promptGraph, outputNodeId, outputField, mediaType, resolvedInputs, allowedOutputMimeTypes,
+                    timeoutSeconds != null && timeoutSeconds > 0 ? timeoutSeconds * 1000L : null,
+                    List.of(), timeoutSeconds);
+        }
+
+        public CompiledWorkflow(
+                ObjectNode promptGraph,
+                String outputNodeId,
+                String outputField,
+                String mediaType,
+                Map<String, Object> resolvedInputs,
+                List<String> allowedOutputMimeTypes,
+                Long executionTimeoutMs,
+                List<ModelPreference> modelPreferences) {
+            this(promptGraph, outputNodeId, outputField, mediaType, resolvedInputs, allowedOutputMimeTypes,
+                    executionTimeoutMs, modelPreferences,
+                    executionTimeoutMs != null && executionTimeoutMs > 0 ? (int) (executionTimeoutMs / 1000L) : null);
         }
     }
 
@@ -196,9 +224,10 @@ public class ComfyUiWorkflowCompiler {
         boolean promptEnabled = inputsSpec.path("prompt").path("enabled").asBoolean(true);
         boolean promptRequired = inputsSpec.path("prompt").path("required").asBoolean(true);
         String prompt = payload.path("prompt").asText("").trim();
-        String text = payload.has("text") && payload.get("text").isTextual()
+        String rawText = payload.has("text") && payload.get("text").isTextual()
                 ? payload.get("text").textValue().trim()
-                : prompt;
+                : "";
+        String text = rawText.isEmpty() ? prompt : rawText;
         if (prompt.isEmpty() && !text.isEmpty()) {
             prompt = text;
         }
@@ -207,7 +236,7 @@ public class ComfyUiWorkflowCompiler {
         }
         if (inputsSpec.path("prompt").has("maxLength") && inputsSpec.path("prompt").get("maxLength").isIntegralNumber()) {
             int maxLen = inputsSpec.path("prompt").get("maxLength").asInt();
-            if (maxLen > 0 && prompt.length() > maxLen) {
+            if (maxLen > 0 && Math.max(prompt.length(), text.length()) > maxLen) {
                 throw new BusinessException(400, "提示词长度不能超过 " + maxLen + " 个字符", null);
             }
         }
@@ -361,6 +390,14 @@ public class ComfyUiWorkflowCompiler {
         List<String> allowedOutputMimeTypes = extractAllowedOutputMimeTypes(primaryOutput);
         Long executionTimeoutMs = extractExecutionTimeoutMs(definition);
         List<ModelPreference> modelPreferences = extractModelPreferences(definition);
+        Integer timeoutSeconds = definition.has("timeoutSeconds")
+                && definition.get("timeoutSeconds").isIntegralNumber()
+                && definition.get("timeoutSeconds").asInt() > 0
+                ? definition.get("timeoutSeconds").asInt()
+                : (executionTimeoutMs != null ? (int) (executionTimeoutMs / 1000L) : null);
+        if (executionTimeoutMs == null && timeoutSeconds != null) {
+            executionTimeoutMs = timeoutSeconds * 1000L;
+        }
 
         return new CompiledWorkflow(
                 compiledGraph,
@@ -370,7 +407,8 @@ public class ComfyUiWorkflowCompiler {
                 resolvedInputs,
                 allowedOutputMimeTypes,
                 executionTimeoutMs,
-                modelPreferences);
+                modelPreferences,
+                timeoutSeconds);
     }
 
     private static void validateDeclarativeInputConstraints(JsonNode inputsSpec, JsonNode payload) {
@@ -425,6 +463,37 @@ public class ComfyUiWorkflowCompiler {
             }
             if (!matchedMode) {
                 throw new BusinessException(400, "请求模式与所选模型不匹配", null);
+            }
+        }
+        if (inputsSpec.has("allowSpeed") && inputsSpec.get("allowSpeed").isBoolean()
+                && !inputsSpec.get("allowSpeed").asBoolean()) {
+            JsonNode speed = payload.get("speed");
+            if (speed != null && !speed.isNull()
+                    && (!speed.isNumber() || Double.compare(speed.asDouble(), 1.0) != 0)) {
+                throw new BusinessException(400, "此工作流不支持调整语速（请留空或保持默认值 1）", null);
+            }
+        }
+        if (inputsSpec.has("allowVolume") && inputsSpec.get("allowVolume").isBoolean()
+                && !inputsSpec.get("allowVolume").asBoolean()) {
+            JsonNode volume = payload.get("volume");
+            if (volume != null && !volume.isNull()
+                    && (!volume.isNumber() || Double.compare(volume.asDouble(), 0.0) != 0)) {
+                throw new BusinessException(400, "此工作流不支持音量增益（请留空或保持默认值 0）", null);
+            }
+        }
+        if (inputsSpec.has("allowPitch") && inputsSpec.get("allowPitch").isBoolean()
+                && !inputsSpec.get("allowPitch").asBoolean()) {
+            JsonNode pitch = payload.get("pitch");
+            if (pitch != null && !pitch.isNull()
+                    && (!pitch.isNumber() || Double.compare(pitch.asDouble(), 0.0) != 0)) {
+                throw new BusinessException(400, "此工作流不支持变调（请留空或保持默认值 0）", null);
+            }
+        }
+        if (inputsSpec.has("allowEmotion") && inputsSpec.get("allowEmotion").isBoolean()
+                && !inputsSpec.get("allowEmotion").asBoolean()) {
+            JsonNode emotion = payload.get("emotion");
+            if (emotion != null && !emotion.isNull() && !(emotion.isTextual() && emotion.textValue().isBlank())) {
+                throw new BusinessException(400, "此工作流不支持 emotion 参数，请通过音色或表演指令表达情绪", null);
             }
         }
         JsonNode allowedOutputFormats = inputsSpec.path("supportedOutputFormats");
@@ -1591,7 +1660,7 @@ public class ComfyUiWorkflowCompiler {
 
     private static void copyTextIfPresent(JsonNode payload, Map<String, Object> target, String key) {
         if (payload.has(key) && payload.get(key).isTextual() && !payload.get(key).textValue().isBlank()) {
-            target.put(key, payload.get(key).textValue());
+            target.put(key, payload.get(key).textValue().trim());
         }
     }
 

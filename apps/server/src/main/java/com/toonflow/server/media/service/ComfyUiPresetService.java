@@ -275,6 +275,10 @@ public class ComfyUiPresetService {
         view.put("supportedResolutions", inputs.path("supportedResolutions"));
         view.put("supportedDurations", inputs.path("supportedDurations"));
         view.put("supportsAudio", inputs.path("supportsAudio"));
+        view.put("voices", inputs.path("voices"));
+        view.put("supportedFormats", inputs.path("supportedFormats"));
+        view.put("supportedSampleRates", inputs.path("supportedSampleRates"));
+        view.put("acceptsAudioTranscript", inputs.path("referenceInputs").path("audios").path("acceptsTranscript").asBoolean(false));
         view.put("customParameters", inputs.path("customParameters"));
         view.put("referenceInputs", inputs.path("referenceInputs"));
         return view;

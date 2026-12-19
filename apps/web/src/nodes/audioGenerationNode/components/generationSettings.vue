@@ -131,7 +131,7 @@ const format = defineModel<string>("format", { required: true });
 const referenceAudioTranscript = defineModel<string>("referenceAudioTranscript", { default: "" });
 const other = defineModel<Record<string, unknown>>("other", { default: () => ({}) });
 
-const formatLabels: Record<string, string> = { wav: "WAV", mp3: "MP3", pcm: "PCM", ogg_opus: "Ogg Opus" };
+const formatLabels: Record<string, string> = { wav: "WAV", mp3: "MP3", pcm: "PCM", ogg_opus: "Ogg Opus", flac: "FLAC" };
 const activeLanguages = computed(() => {
   if (!props.supportedLanguages?.length) return languageOptions;
   return props.supportedLanguages.map((value) => languageOptions.find((o) => o.value === value) ?? { label: value, value });

@@ -152,7 +152,7 @@ public class ComfyUiWorkflowExecutionService {
             BooleanSupplier shouldStop) {
         HttpClient client = selectClient(instance);
         JsonNode historyRecord = pollHistory(
-                client, instance, promptId, progressCallback, shouldStop, compiled.executionTimeoutMs());
+                client, instance, promptId, progressCallback, shouldStop, resolveEffectiveTimeoutMs(compiled));
         return saveHistoryToWorkspace(instance, compiled, historyRecord, workspaceRoot, outputDirectory, progressCallback);
     }
 
@@ -186,7 +186,7 @@ public class ComfyUiWorkflowExecutionService {
             BooleanSupplier shouldStop) {
         HttpClient client = selectClient(instance);
         JsonNode historyRecord = pollHistory(
-                client, instance, promptId, progressCallback, shouldStop, compiled.executionTimeoutMs());
+                client, instance, promptId, progressCallback, shouldStop, resolveEffectiveTimeoutMs(compiled));
         return buildDryRunFromHistory(instance, compiled, promptId, historyRecord, progressCallback);
     }
 
@@ -255,7 +255,7 @@ public class ComfyUiWorkflowExecutionService {
         }
 
         JsonNode historyRecord = pollHistory(
-                client, instance, promptId, progressCallback, () -> false, compiled.executionTimeoutMs());
+                client, instance, promptId, progressCallback, () -> false, resolveEffectiveTimeoutMs(compiled));
         List<OutputFileRef> refs = extractOutputFiles(
                 historyRecord, compiled.outputNodeId(), compiled.outputField(), compiled.mediaType());
         if (refs.isEmpty()) {
@@ -297,6 +297,16 @@ public class ComfyUiWorkflowExecutionService {
             throw new BusinessException(502, "ComfyUI /prompt 未返回有效的 prompt_id", null);
         }
         return promptId;
+    }
+
+    private static Long resolveEffectiveTimeoutMs(CompiledWorkflow compiled) {
+        if (compiled.executionTimeoutMs() != null && compiled.executionTimeoutMs() > 0) {
+            return compiled.executionTimeoutMs();
+        }
+        if (compiled.timeoutSeconds() != null && compiled.timeoutSeconds() > 0) {
+            return compiled.timeoutSeconds() * 1000L;
+        }
+        return null;
     }
 
     private ObjectNode applyModelPreferencesAndPreflight(
@@ -434,7 +444,7 @@ public class ComfyUiWorkflowExecutionService {
             Long executionTimeoutMs) {
         String encodedId = URLEncoder.encode(promptId, StandardCharsets.UTF_8);
         String url = instance.endpointUrl() + "/history/" + encodedId;
-        boolean useDeadline = executionTimeoutMs != null && executionTimeoutMs > 0;
+        boolean useDeadline = executionTimeoutMs != null && executionTimeoutMs > 0 && maxPollAttempts >= 1000;
         long deadlineNanos = useDeadline
                 ? System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(executionTimeoutMs)
                 : 0L;
