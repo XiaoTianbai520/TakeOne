@@ -323,7 +323,7 @@
       </div>
 
       <div class="itemList">
-        <el-card v-for="item in sortedProviders" :key="item.fileName" class="providerItem" shadow="never">
+        <el-card v-for="item in httpProviders" :key="item.fileName" class="providerItem" shadow="never">
           <div class="providerHeader">
             <div v-if="item.icon" class="providerMark" aria-hidden="true">
               <img class="providerLogo" :src="item.icon" alt="" />
@@ -489,7 +489,15 @@ const testingInstanceId = ref("");
 const deletingInstanceId = ref("");
 
 const providers = ref<MediaProvider[]>([]);
-const sortedProviders = computed(() => providers.value);
+const httpProviders = computed(() => {
+  // 旧记录保留用于兼容画布引用，迁移成功后只在迁移区展示。
+  const migratedIds = new Set(
+    legacyMigrations.value
+      .filter((item) => item.status === "migrated" && item.targetInstanceId)
+      .map((item) => item.legacyProviderId),
+  );
+  return providers.value.filter((provider) => !migratedIds.has(provider.id));
+});
 const providerDialogVisible = ref(false);
 const editorVisible = ref(false);
 const addMode = ref<"builtin" | "custom">("builtin");

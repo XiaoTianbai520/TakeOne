@@ -244,6 +244,9 @@ test("ComfyUI Qwen 预设与旧供应商迁移：失败重试、再次迁移幂�
   const qwenMigCard = page.locator(".migrationCard[data-legacy-provider-id='qwenImage21Local']");
   await expect(qwenMigCard).toBeVisible({ timeout: 15000 });
   await expect(qwenMigCard.getByText("迁移失败")).toBeVisible();
+  const httpProviders = page.getByRole("region", { name: "HTTP 与声明式媒体供应商" });
+  const legacyQwen = httpProviders.getByText("本地 Qwen-Image-2.1 · RTX3060", { exact: true });
+  await expect(legacyQwen).toBeVisible();
 
   const h3MigCard = page.locator(".migrationCard[data-legacy-provider-id='h3Local3060']");
   await expect(h3MigCard).toBeVisible();
@@ -262,6 +265,8 @@ test("ComfyUI Qwen 预设与旧供应商迁移：失败重试、再次迁移幂�
 
   await qwenMigCard.getByRole("button", { name: "重试迁移" }).click();
   await expect(qwenMigCard.getByText("已迁移")).toBeVisible({ timeout: 20000 });
+  await expect(legacyQwen).toHaveCount(0);
+  await expect(httpProviders.getByText("APIMart 云端", { exact: true })).toBeVisible();
   await expect(qwenMigCard.getByText(/qwenImage21Local \/ qwenImage21Text → qwenImage21Text/)).toBeVisible();
   await expect(qwenMigCard.getByText(/qwenImage21Local \/ qwenImage21Edit → qwenImage21Edit/)).toBeVisible();
 
@@ -340,7 +345,7 @@ test("ComfyUI Qwen 预设与旧供应商迁移：失败重试、再次迁移幂�
 
   // 下拉框已自动解析并显示迁移后的 Qwen 2.1 文生图，而非「暂不可用」
   await expect(page.getByText(/暂不可用/)).toHaveCount(0);
-  await expect(page.locator(".promptCard .modelSelect")).toContainText("Qwen 2.1 文生图");
+  await expect(page.locator(".promptCard .el-select.modelSelect")).toContainText("Qwen 2.1 文生图");
 
   const promptsBefore = submittedPrompts.length;
   await page.getByRole("button", { name: "生成图片", exact: true }).click();
