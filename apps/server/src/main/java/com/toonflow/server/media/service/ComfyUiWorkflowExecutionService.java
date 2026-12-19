@@ -349,47 +349,87 @@ public class ComfyUiWorkflowExecutionService {
         }
 
         if (outputNodeId != null && !outputNodeId.isBlank() && outputs.has(outputNodeId)) {
-            collectFromNodeOutput(outputs.get(outputNodeId), preferredFields, out);
+            collectFromNodeOutput(outputs.get(outputNodeId), preferredFields, mediaType, out);
         }
         return out;
     }
 
-    private static void collectFromNodeOutput(JsonNode nodeOut, List<String> fields, List<OutputFileRef> out) {
+    private static void collectFromNodeOutput(
+            JsonNode nodeOut,
+            List<String> fields,
+            String mediaType,
+            List<OutputFileRef> out) {
         if (nodeOut == null || !nodeOut.isObject()) {
             return;
         }
+        List<OutputFileRef> candidates = new ArrayList<>();
         for (String field : fields) {
             JsonNode arr = nodeOut.get(field);
             if (arr != null && arr.isArray()) {
                 for (JsonNode item : arr) {
                     String fn = item.path("filename").asText("").trim();
                     if (!fn.isEmpty()) {
-                        out.add(new OutputFileRef(
+                        candidates.add(new OutputFileRef(
                                 fn,
                                 item.path("subfolder").asText(""),
                                 item.path("type").asText("output")));
                     }
                 }
-                if (!out.isEmpty()) {
-                    return;
+                if (!candidates.isEmpty()) {
+                    break;
                 }
             }
         }
-        Iterator<Map.Entry<String, JsonNode>> it = nodeOut.fields();
-        while (it.hasNext() && out.isEmpty()) {
-            JsonNode arr = it.next().getValue();
-            if (arr.isArray()) {
-                for (JsonNode item : arr) {
-                    String fn = item.path("filename").asText("").trim();
-                    if (!fn.isEmpty()) {
-                        out.add(new OutputFileRef(
-                                fn,
-                                item.path("subfolder").asText(""),
-                                item.path("type").asText("output")));
+        if (candidates.isEmpty()) {
+            Iterator<Map.Entry<String, JsonNode>> it = nodeOut.fields();
+            while (it.hasNext() && candidates.isEmpty()) {
+                JsonNode arr = it.next().getValue();
+                if (arr.isArray()) {
+                    for (JsonNode item : arr) {
+                        String fn = item.path("filename").asText("").trim();
+                        if (!fn.isEmpty()) {
+                            candidates.add(new OutputFileRef(
+                                    fn,
+                                    item.path("subfolder").asText(""),
+                                    item.path("type").asText("output")));
+                        }
                     }
                 }
             }
         }
+        if (candidates.isEmpty()) {
+            return;
+        }
+        // 优先保留 type == "output" 且匹配媒体扩展名的产物
+        List<OutputFileRef> outputTyped = candidates.stream()
+                .filter(ref -> "output".equalsIgnoreCase(ref.type()))
+                .toList();
+        List<OutputFileRef> pool = outputTyped.isEmpty() ? candidates : outputTyped;
+        if ("video".equals(mediaType)) {
+            List<OutputFileRef> videoExt = pool.stream()
+                    .filter(ref -> {
+                        String lower = ref.filename().toLowerCase(Locale.ROOT);
+                        return lower.endsWith(".mp4") || lower.endsWith(".webm") || lower.endsWith(".mov") || lower.endsWith(".gif");
+                    })
+                    .toList();
+            if (!videoExt.isEmpty()) {
+                out.addAll(videoExt);
+                return;
+            }
+        } else if ("audio".equals(mediaType)) {
+            List<OutputFileRef> audioExt = pool.stream()
+                    .filter(ref -> {
+                        String lower = ref.filename().toLowerCase(Locale.ROOT);
+                        return lower.endsWith(".wav") || lower.endsWith(".flac") || lower.endsWith(".mp3")
+                                || lower.endsWith(".ogg") || lower.endsWith(".opus") || lower.endsWith(".m4a");
+                    })
+                    .toList();
+            if (!audioExt.isEmpty()) {
+                out.addAll(audioExt);
+                return;
+            }
+        }
+        out.addAll(pool);
     }
 
     private static String validateAndInferMediaMime(byte[] bytes, String fileName, String mediaType) {
@@ -400,40 +440,16 @@ public class ComfyUiWorkflowExecutionService {
         if (bytes.length > maxBytes) {
             throw new BusinessException(413, "ComfyUI 返回的媒体产物超过体积上限", null);
         }
-        if ("image".equals(mediaType)) {
-            String detected = detectImageMime(bytes);
-            if (detected == null) {
-                throw new BusinessException(502, "ComfyUI 返回的文件不是有效的图片格式", null);
-            }
-            return detected;
+        String detected = ComfyUiReferenceAssetUploader.detectMediaMime(bytes, mediaType);
+        if (detected == null) {
+            String typeLabel = switch (mediaType) {
+                case "video" -> "视频";
+                case "audio" -> "音频";
+                default -> "图片";
+            };
+            throw new BusinessException(502, "ComfyUI 返回的文件不是有效的" + typeLabel + "格式", null);
         }
-        return inferMimeType(fileName, mediaType);
-    }
-
-    private static String detectImageMime(byte[] bytes) {
-        if (bytes.length >= 8
-                && (bytes[0] & 0xFF) == 0x89 && bytes[1] == 0x50 && bytes[2] == 0x4E && bytes[3] == 0x47
-                && bytes[4] == 0x0D && bytes[5] == 0x0A && bytes[6] == 0x1A && bytes[7] == 0x0A) {
-            return "image/png";
-        }
-        if (bytes.length >= 3
-                && (bytes[0] & 0xFF) == 0xFF && (bytes[1] & 0xFF) == 0xD8 && (bytes[2] & 0xFF) == 0xFF) {
-            return "image/jpeg";
-        }
-        if (bytes.length >= 12
-                && bytes[0] == 'R' && bytes[1] == 'I' && bytes[2] == 'F' && bytes[3] == 'F'
-                && bytes[8] == 'W' && bytes[9] == 'E' && bytes[10] == 'B' && bytes[11] == 'P') {
-            return "image/webp";
-        }
-        if (bytes.length >= 6
-                && bytes[0] == 'G' && bytes[1] == 'I' && bytes[2] == 'F' && bytes[3] == '8'
-                && (bytes[4] == '7' || bytes[4] == '9') && bytes[5] == 'a') {
-            return "image/gif";
-        }
-        if (bytes.length >= 2 && bytes[0] == 'B' && bytes[1] == 'M') {
-            return "image/bmp";
-        }
-        return null;
+        return detected;
     }
 
     public static String inferMimeType(String pathOrName, String mediaType) {
@@ -449,6 +465,7 @@ public class ComfyUiWorkflowExecutionService {
         if (lower.endsWith(".mp3")) return "audio/mpeg";
         if (lower.endsWith(".flac")) return "audio/flac";
         if (lower.endsWith(".ogg") || lower.endsWith(".opus")) return "audio/ogg";
+        if (lower.endsWith(".m4a")) return "audio/mp4";
         return switch (mediaType == null ? "" : mediaType) {
             case "video" -> "video/mp4";
             case "audio" -> "audio/wav";
@@ -461,6 +478,14 @@ public class ComfyUiWorkflowExecutionService {
         if ("image/jpeg".equals(mimeType)) return ".jpg";
         if ("image/webp".equals(mimeType)) return ".webp";
         if ("image/gif".equals(mimeType)) return ".gif";
+        if ("video/mp4".equals(mimeType)) return ".mp4";
+        if ("video/webm".equals(mimeType)) return ".webm";
+        if ("video/quicktime".equals(mimeType)) return ".mov";
+        if ("audio/wav".equals(mimeType)) return ".wav";
+        if ("audio/flac".equals(mimeType)) return ".flac";
+        if ("audio/mpeg".equals(mimeType)) return ".mp3";
+        if ("audio/ogg".equals(mimeType)) return ".ogg";
+        if ("audio/mp4".equals(mimeType)) return ".m4a";
         if (fileName != null) {
             int dot = fileName.lastIndexOf('.');
             if (dot > 0 && dot < fileName.length() - 1) {

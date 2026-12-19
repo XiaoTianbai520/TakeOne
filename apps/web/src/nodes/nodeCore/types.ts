@@ -1,3 +1,5 @@
+import type { ComfyUiReferenceInputsConfig } from "@/components/settings/panels/mediaModel/comfyUiWorkflowApi";
+
 export interface NodeToolInfo {
   nodeId: string;
   name: `node:${string}`;
@@ -25,8 +27,10 @@ export interface MediaCustomParameter {
   type: "string" | "integer" | "number" | "boolean" | "select";
   required?: boolean;
   default?: unknown;
+  defaultValue?: unknown;
   min?: number;
   max?: number;
+  step?: number;
   options?: string[];
   description?: string;
 }
@@ -45,19 +49,28 @@ export interface MediaModel {
   workflowVersionNumber?: number;
   instanceStatus?: string | null;
   instanceStatusMessage?: string | null;
+  promptRequired?: boolean;
   negativePromptEnabled?: boolean;
   customParameters?: MediaCustomParameter[];
+  referenceInputs?: ComfyUiReferenceInputsConfig;
   mode?: unknown;
   imageSizes?: string[];
   imageRatios?: string[];
+  supportedRatios?: string[];
   durationResolutionMap?: { duration: number[]; resolution: string[] }[];
   audio?: boolean | "optional";
   voices?: { title: string; voice: string }[];
+  allowCustomVoice?: boolean;
+  supportedFormats?: string[];
+  supportedSampleRates?: number[];
+  supportedLanguages?: string[];
+  acceptsAudioTranscript?: boolean;
 }
 
 export interface MediaReference {
   path: string;
   mimeType: string;
+  text?: string;
 }
 
 export interface MediaGenerationRequest {

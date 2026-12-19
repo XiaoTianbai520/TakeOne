@@ -12,6 +12,8 @@ export const toolDefinitions = {
     ratio: z.enum(ratioOptions).optional(),
     mode: z.union([z.string().min(1), z.array(z.string().min(1)).min(1)]).optional(),
     generateAudio: z.boolean().optional(),
+    negativePrompt: z.string().optional(),
+    other: z.record(z.string(), z.unknown()).optional(),
   }).refine((args) => (args.providerId === undefined) === (args.modelId === undefined), "providerId 与 modelId 必须同时提供") },
   setPrompt: { name: "setPrompt", description: "修改此节点的视频生成提示词，支持 {{ref 1}} 等参考标记；只修改提示词，不启动生成", parameters: z.strictObject({ prompt: z.string() }) },
   generateVideo: { name: "generateVideo", description: "启动此节点的后台视频生成，使用当前提示词、模型、模式、时长、分辨率、比例和参考素材；立即返回已开始，用 getGenerationStatus 查询完成结果，cancelGeneration 停止生成", parameters: z.strictObject({}) },

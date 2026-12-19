@@ -4,7 +4,8 @@ export type ComfyUiWorkflowScope = "public" | "personal";
 export type ComfyUiWorkflowMediaType = "image" | "video" | "audio";
 export type ComfyUiWorkflowStatus = "draft" | "published";
 export type ComfyUiCustomParamType = "string" | "integer" | "number" | "boolean" | "select";
-export type ComfyUiBindingKind = "fixed" | "input";
+export type ComfyUiBindingKind = "fixed" | "input" | "derived" | "conditional" | "repeat";
+export type ComfyUiReferenceSlotKey = "images" | "firstFrame" | "lastFrame" | "videos" | "audios";
 
 export type ComfyUiCustomParameter = {
   name: string;
@@ -12,18 +13,72 @@ export type ComfyUiCustomParameter = {
   type: ComfyUiCustomParamType;
   required?: boolean;
   default?: unknown;
+  defaultValue?: unknown;
   min?: number;
   max?: number;
+  step?: number;
   options?: string[];
   description?: string;
 };
 
+export type ComfyUiReferenceSlotConfig = {
+  enabled?: boolean;
+  required?: boolean;
+  minCount?: number;
+  maxCount?: number;
+  acceptsTranscript?: boolean;
+  fallbackFromImages?: boolean;
+  minDurationSec?: number;
+  maxDurationSec?: number;
+  maxTotalDurationSec?: number;
+  acceptMimeTypes?: string[];
+};
+
+export type ComfyUiReferenceInputsConfig = {
+  images?: ComfyUiReferenceSlotConfig;
+  firstFrame?: ComfyUiReferenceSlotConfig;
+  lastFrame?: ComfyUiReferenceSlotConfig;
+  videos?: ComfyUiReferenceSlotConfig;
+  audios?: ComfyUiReferenceSlotConfig;
+  maxTotalCount?: number;
+  requireAtLeastOneOf?: readonly ComfyUiReferenceSlotKey[];
+};
+
 export type ComfyUiWorkflowBinding = {
-  nodeId: string;
-  inputName: string;
+  nodeId?: string;
+  inputName?: string;
+  as?: string;
   kind: ComfyUiBindingKind;
   source?: string;
   value?: unknown;
+  fallback?: unknown;
+  // derived
+  operator?: string;
+  params?: Record<string, unknown>;
+  // conditional
+  when?: Record<string, unknown>;
+  then?: Record<string, unknown>;
+  else?: Record<string, unknown>;
+  thenValue?: unknown;
+  elseValue?: unknown;
+  omitNodesWhenTrue?: string[];
+  omitNodesWhenFalse?: string[];
+  // repeat
+  maxRepeat?: number;
+  baseNodeId?: number;
+  removeTemplateNodes?: string[];
+  removeTargetInputs?: { nodeId: string; inputName: string }[];
+  nodeTemplate?: { class_type: string; inputs?: Record<string, unknown> };
+  itemBindings?: { inputName: string; source: string }[];
+  targetNodeId?: string;
+  targetInputPattern?: string;
+  outputSlot?: number;
+  extraTargets?: {
+    targetNodeId: string;
+    targetInputPattern: string;
+    outputSlot?: number;
+    when?: Record<string, unknown>;
+  }[];
 };
 
 export type ComfyUiWorkflowOutput = {
@@ -40,11 +95,21 @@ export type ComfyUiWorkflowDefinition = {
   description?: string;
   workflowJson: Record<string, { class_type: string; inputs?: Record<string, unknown> }>;
   inputs?: {
-    prompt?: { enabled?: boolean; required?: boolean };
+    prompt?: { enabled?: boolean; required?: boolean; maxLength?: number };
     negativePrompt?: { enabled?: boolean; required?: boolean; default?: string };
     imageSizes?: string[];
     imageRatios?: string[];
+    supportedRatios?: string[];
+    supportedResolutions?: string[];
+    supportedDurations?: number[];
+    supportsAudio?: boolean | "optional";
+    voices?: { title: string; voice: string }[];
+    allowCustomVoice?: boolean;
+    supportedFormats?: string[];
+    supportedSampleRates?: number[];
+    supportedLanguages?: string[];
     customParameters?: ComfyUiCustomParameter[];
+    referenceInputs?: ComfyUiReferenceInputsConfig;
   };
   bindings: ComfyUiWorkflowBinding[];
   outputs: ComfyUiWorkflowOutput[];
@@ -145,15 +210,37 @@ export type ComfyUiCustomParamFormItem = {
   default: string | number;
   min?: number;
   max?: number;
+  step?: number;
   optionsText?: string;
+  description?: string;
 };
 
 export type ComfyUiBindingFormItem = {
   nodeId: string;
   inputName: string;
+  asVar?: string;
   kind: ComfyUiBindingKind;
   source: string;
   valueText: string;
+  // derived
+  operator?: string;
+  paramsJson?: string;
+  // conditional
+  whenSource?: string;
+  whenOp?: string;
+  whenValueText?: string;
+  thenJson?: string;
+  elseJson?: string;
+  // repeat
+  repeatSource?: string;
+  maxRepeat?: number;
+  baseNodeId?: number;
+  templateClassType?: string;
+  templateInputsJson?: string;
+  targetNodeId?: string;
+  targetInputPattern?: string;
+  outputSlot?: number;
+  extraConfigJson?: string;
 };
 
 export type ComfyUiWorkflowDraftForm = {
@@ -169,6 +256,12 @@ export type ComfyUiWorkflowDraftForm = {
   negativePromptDefault: string;
   imageSizes: string[];
   imageRatios: string[];
+  supportedResolutions?: string[];
+  supportedDurations?: number[];
+  supportsAudio?: boolean | "optional";
+  supportedFormats?: string[];
+  voicesJson?: string;
+  referenceInputs?: ComfyUiReferenceInputsConfig;
   customParameters: ComfyUiCustomParamFormItem[];
   bindings: ComfyUiBindingFormItem[];
   outputNodeId: string;
@@ -177,6 +270,7 @@ export type ComfyUiWorkflowDraftForm = {
 
 export const COMMON_BINDING_SOURCES: { value: string; label: string }[] = [
   { value: "prompt", label: "提示词 (prompt)" },
+  { value: "text", label: "文本内容 (text)" },
   { value: "negativePrompt", label: "反向提示词 (negativePrompt)" },
   { value: "width", label: "计算宽度 (width)" },
   { value: "height", label: "计算高度 (height)" },
@@ -185,13 +279,93 @@ export const COMMON_BINDING_SOURCES: { value: string; label: string }[] = [
   { value: "seed", label: "随机种子 (seed)" },
   { value: "resolution", label: "视频分辨率 (resolution)" },
   { value: "duration", label: "视频时长 (duration)" },
-  { value: "voice", label: "音色 (voice)" },
+  { value: "generateAudio", label: "生成音轨 (generateAudio)" },
+  { value: "voice", label: "音色/表演指令 (voice)" },
   { value: "language", label: "语种 (language)" },
   { value: "format", label: "音频格式 (format)" },
   { value: "sampleRate", label: "采样率 (sampleRate)" },
+  { value: "ref.firstFrame", label: "参考首帧文件名 (ref.firstFrame)" },
+  { value: "ref.lastFrame", label: "参考尾帧文件名 (ref.lastFrame)" },
+  { value: "ref.images[0]", label: "第 1 张参考图 (ref.images[0])" },
+  { value: "ref.videos[0]", label: "第 1 个参考视频 (ref.videos[0])" },
+  { value: "ref.audios[0]", label: "第 1 个参考音频 (ref.audios[0])" },
+  { value: "ref.audios[0].transcript", label: "参考音频转写 (ref.audios[0].transcript)" },
 ];
 
-const OUTPUT_CLASS_HINTS = ["SaveImage", "PreviewImage", "VHS_VideoCombine", "SaveVideo", "SaveAudio", "SaveAudioFLAC", "SaveAudioMP3"];
+export const DERIVED_OPERATOR_OPTIONS: { value: string; label: string; defaultParams: Record<string, unknown> }[] = [
+  {
+    value: "dimensionAlign",
+    label: "32对齐尺寸计算 (dimensionAlign)",
+    defaultParams: { sizeSource: "size", ratioSource: "ratio", axis: "width", align: 32, sizeMap: { "0.5MP": 736, "1K": 1024, "2K": 2048 } },
+  },
+  {
+    value: "dimensionLookup",
+    label: "分辨率/比例查表 (dimensionLookup)",
+    defaultParams: { resolutionSource: "resolution", ratioSource: "ratio", axis: "width", align: 32, resolutionMap: { "352p": [608, 352], "480p": [864, 480], "544p": [960, 544] } },
+  },
+  {
+    value: "durationToFrames",
+    label: "时长转帧数 (durationToFrames)",
+    defaultParams: { source: "duration", mode: "grid", fps: 24, step: 17, offset: 5 },
+  },
+  {
+    value: "textFrameBudget",
+    label: "文本长度帧预算 (textFrameBudget)",
+    defaultParams: { source: "prompt", multiplier: 3, min: 400, max: 3000 },
+  },
+  {
+    value: "mapLookup",
+    label: "枚举映射查表 (mapLookup)",
+    defaultParams: { source: "format", map: { wav: "flac", mp3: "mp3", ogg_opus: "opus" }, fallback: "flac" },
+  },
+  {
+    value: "resolveSeed",
+    label: "随机种子归一化 (resolveSeed)",
+    defaultParams: { source: "seed", max: 2147483647 },
+  },
+  {
+    value: "template",
+    label: "安全文本模板 (template)",
+    defaultParams: { template: "TakeOne/{{ratio}}" },
+  },
+  {
+    value: "joinParts",
+    label: "多段文本拼接 (joinParts)",
+    defaultParams: { separator: "\n", parts: [{ source: "prompt" }] },
+  },
+  {
+    value: "math",
+    label: "受限数值计算 (math)",
+    defaultParams: { op: "mul", source: "duration", operand: 24, integer: true, min: 1, max: 2000 },
+  },
+];
+
+export const PREDICATE_OPERATOR_OPTIONS: { value: string; label: string }[] = [
+  { value: "isNotBlank", label: "非空文本 (isNotBlank)" },
+  { value: "isBlank", label: "为空文本 (isBlank)" },
+  { value: "exists", label: "已提供 (exists)" },
+  { value: "notExists", label: "未提供 (notExists)" },
+  { value: "equals", label: "等于 (equals)" },
+  { value: "notEquals", label: "不等于 (notEquals)" },
+  { value: "in", label: "在列表中 (in)" },
+  { value: "gt", label: "大于 (gt)" },
+  { value: "gte", label: "大于等于 (gte)" },
+  { value: "lt", label: "小于 (lt)" },
+  { value: "lte", label: "小于等于 (lte)" },
+  { value: "countGt", label: "数量大于 (countGt)" },
+  { value: "countEq", label: "数量等于 (countEq)" },
+];
+
+const OUTPUT_CLASS_HINTS = [
+  "SaveImage",
+  "PreviewImage",
+  "VHS_VideoCombine",
+  "SaveVideo",
+  "SaveAudioAdvanced",
+  "SaveAudio",
+  "SaveAudioFLAC",
+  "SaveAudioMP3",
+];
 const noCacheHeaders = { "Cache-Control": "no-cache" };
 
 export function parseComfyUiApiGraph(rawText: string): ParsedComfyUiGraphResult {
@@ -244,6 +418,18 @@ export function parseComfyUiApiGraph(rawText: string): ParsedComfyUiGraphResult 
   return { graph, nodes, suggestedOutputNodeId: suggestedOutput, error: "" };
 }
 
+export function createEmptyReferenceInputs(): ComfyUiReferenceInputsConfig {
+  return {
+    images: { enabled: false, required: false, minCount: 0, maxCount: 9 },
+    firstFrame: { enabled: false, required: false },
+    lastFrame: { enabled: false, required: false },
+    videos: { enabled: false, required: false, minCount: 0, maxCount: 3 },
+    audios: { enabled: false, required: false, minCount: 0, maxCount: 3, acceptsTranscript: false },
+    maxTotalCount: undefined,
+    requireAtLeastOneOf: [],
+  };
+}
+
 export function createEmptyWorkflowDraftForm(scope: ComfyUiWorkflowScope): ComfyUiWorkflowDraftForm {
   return {
     scope,
@@ -258,6 +444,12 @@ export function createEmptyWorkflowDraftForm(scope: ComfyUiWorkflowScope): Comfy
     negativePromptDefault: "",
     imageSizes: ["1K", "2K"],
     imageRatios: ["1:1", "16:9", "9:16", "4:3", "3:4"],
+    supportedResolutions: ["352p", "480p", "544p"],
+    supportedDurations: [5, 8, 10],
+    supportsAudio: false,
+    supportedFormats: ["wav", "mp3", "ogg_opus"],
+    voicesJson: "",
+    referenceInputs: createEmptyReferenceInputs(),
     customParameters: [],
     bindings: [],
     outputNodeId: "",
@@ -268,24 +460,84 @@ export function createEmptyWorkflowDraftForm(scope: ComfyUiWorkflowScope): Comfy
 export function workflowToDraftForm(workflow: ComfyUiWorkflow): ComfyUiWorkflowDraftForm {
   const def = workflow.draftDefinition ?? workflow.publishedDefinition;
   const inputs = def?.inputs ?? {};
-  const customParameters: ComfyUiCustomParamFormItem[] = (inputs.customParameters ?? []).map((p) => ({
-    name: p.name ?? "",
-    label: p.label ?? "",
-    type: p.type ?? "string",
-    required: Boolean(p.required),
-    default: p.default === undefined || p.default === null ? "" : String(p.default),
-    min: typeof p.min === "number" ? p.min : undefined,
-    max: typeof p.max === "number" ? p.max : undefined,
-    optionsText: Array.isArray(p.options) ? p.options.join(", ") : "",
-  }));
-  const bindings: ComfyUiBindingFormItem[] = (def?.bindings ?? []).map((b) => ({
-    nodeId: b.nodeId ?? "",
-    inputName: b.inputName ?? "",
-    kind: b.kind === "fixed" ? "fixed" : "input",
-    source: b.source ?? "",
-    valueText: b.value === undefined || b.value === null ? "" : String(b.value),
-  }));
+  const customParameters: ComfyUiCustomParamFormItem[] = (inputs.customParameters ?? []).map((p) => {
+    const rawDef = p.default !== undefined ? p.default : p.defaultValue;
+    return {
+      name: p.name ?? "",
+      label: p.label ?? "",
+      type: p.type ?? "string",
+      required: Boolean(p.required),
+      default: rawDef === undefined || rawDef === null ? "" : String(rawDef),
+      min: typeof p.min === "number" ? p.min : undefined,
+      max: typeof p.max === "number" ? p.max : undefined,
+      step: typeof p.step === "number" ? p.step : undefined,
+      optionsText: Array.isArray(p.options) ? p.options.join(", ") : "",
+      description: p.description ?? "",
+    };
+  });
+
+  const bindings: ComfyUiBindingFormItem[] = (def?.bindings ?? []).map((b) => {
+    const kind: ComfyUiBindingKind = (["fixed", "input", "derived", "conditional", "repeat"] as const).includes(b.kind)
+      ? b.kind
+      : "input";
+    const item: ComfyUiBindingFormItem = {
+      nodeId: b.nodeId ?? "",
+      inputName: b.inputName ?? "",
+      asVar: b.as ?? "",
+      kind,
+      source: b.source ?? "",
+      valueText: b.value === undefined || b.value === null
+        ? ""
+        : (typeof b.value === "object" ? JSON.stringify(b.value) : String(b.value)),
+    };
+    if (kind === "derived") {
+      item.operator = b.operator ?? "dimensionAlign";
+      item.paramsJson = b.params ? JSON.stringify(b.params, null, 2) : "{}";
+    } else if (kind === "conditional") {
+      const when = b.when ?? {};
+      item.whenSource = typeof when.source === "string" ? when.source : "prompt";
+      item.whenOp = typeof when.op === "string" ? when.op : "isNotBlank";
+      item.whenValueText = when.value === undefined || when.value === null
+        ? ""
+        : (typeof when.value === "object" ? JSON.stringify(when.value) : String(when.value));
+      item.thenJson = b.then ? JSON.stringify(b.then, null, 2) : "{}";
+      item.elseJson = b.else ? JSON.stringify(b.else, null, 2) : "";
+    } else if (kind === "repeat") {
+      item.repeatSource = b.source ?? "ref.images";
+      item.maxRepeat = typeof b.maxRepeat === "number" ? b.maxRepeat : 9;
+      item.baseNodeId = typeof b.baseNodeId === "number" ? b.baseNodeId : 100;
+      item.templateClassType = b.nodeTemplate?.class_type ?? "LoadImage";
+      item.templateInputsJson = b.nodeTemplate?.inputs ? JSON.stringify(b.nodeTemplate.inputs, null, 2) : '{"image":"{{item.filename}}"}';
+      item.targetNodeId = b.targetNodeId ?? "";
+      item.targetInputPattern = b.targetInputPattern ?? "ref_images.ref_image_${index}";
+      item.outputSlot = typeof b.outputSlot === "number" ? b.outputSlot : 0;
+      const extras: Record<string, unknown> = {};
+      if (b.removeTemplateNodes?.length) extras.removeTemplateNodes = b.removeTemplateNodes;
+      if (b.removeTargetInputs?.length) extras.removeTargetInputs = b.removeTargetInputs;
+      if (b.itemBindings?.length) extras.itemBindings = b.itemBindings;
+      if (b.extraTargets?.length) extras.extraTargets = b.extraTargets;
+      item.extraConfigJson = Object.keys(extras).length > 0 ? JSON.stringify(extras, null, 2) : "";
+    }
+    return item;
+  });
+
+  const baseRef = createEmptyReferenceInputs();
+  const srcRef = inputs.referenceInputs;
+  const referenceInputs: ComfyUiReferenceInputsConfig = {
+    images: { ...baseRef.images, ...(srcRef?.images ?? {}) },
+    firstFrame: { ...baseRef.firstFrame, ...(srcRef?.firstFrame ?? {}) },
+    lastFrame: { ...baseRef.lastFrame, ...(srcRef?.lastFrame ?? {}) },
+    videos: { ...baseRef.videos, ...(srcRef?.videos ?? {}) },
+    audios: { ...baseRef.audios, ...(srcRef?.audios ?? {}) },
+    maxTotalCount: srcRef?.maxTotalCount,
+    requireAtLeastOneOf: srcRef?.requireAtLeastOneOf ? [...srcRef.requireAtLeastOneOf] : [],
+  };
+
   const primaryOut = def?.outputs?.[0];
+  const ratios = inputs.supportedRatios?.length
+    ? [...inputs.supportedRatios]
+    : (inputs.imageRatios?.length ? [...inputs.imageRatios] : ["1:1", "16:9", "9:16", "4:3", "3:4"]);
+
   return {
     scope: workflow.scope,
     name: def?.name || workflow.name,
@@ -298,7 +550,13 @@ export function workflowToDraftForm(workflow: ComfyUiWorkflow): ComfyUiWorkflowD
     negativePromptEnabled: Boolean(inputs.negativePrompt?.enabled),
     negativePromptDefault: inputs.negativePrompt?.default ?? "",
     imageSizes: inputs.imageSizes?.length ? [...inputs.imageSizes] : ["1K", "2K"],
-    imageRatios: inputs.imageRatios?.length ? [...inputs.imageRatios] : ["1:1", "16:9", "9:16", "4:3", "3:4"],
+    imageRatios: ratios,
+    supportedResolutions: inputs.supportedResolutions?.length ? [...inputs.supportedResolutions] : ["352p", "480p", "544p"],
+    supportedDurations: inputs.supportedDurations?.length ? [...inputs.supportedDurations] : [5, 8, 10],
+    supportsAudio: inputs.supportsAudio ?? false,
+    supportedFormats: inputs.supportedFormats?.length ? [...inputs.supportedFormats] : ["wav", "mp3", "ogg_opus"],
+    voicesJson: inputs.voices?.length ? JSON.stringify(inputs.voices, null, 2) : "",
+    referenceInputs,
     customParameters,
     bindings,
     outputNodeId: primaryOut?.nodeId ?? "",
@@ -312,7 +570,7 @@ export function defaultOutputFieldForType(mediaType: ComfyUiWorkflowMediaType): 
   return "images";
 }
 
-function parseFixedScalarValue(raw: string): string | number | boolean {
+function parseScalarOrJsonValue(raw: string): unknown {
   const trimmed = raw.trim();
   if (trimmed === "true") return true;
   if (trimmed === "false") return false;
@@ -320,7 +578,29 @@ function parseFixedScalarValue(raw: string): string | number | boolean {
     const num = Number(trimmed);
     if (Number.isFinite(num)) return num;
   }
+  if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
+    try {
+      return JSON.parse(trimmed);
+    } catch {
+      return raw;
+    }
+  }
   return raw;
+}
+
+function parseOptionalJsonObject(raw: string | undefined, fieldLabel: string): Record<string, unknown> | undefined {
+  const trimmed = (raw ?? "").trim();
+  if (!trimmed) return undefined;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(trimmed);
+  } catch {
+    throw new Error(`${fieldLabel} 不是合法的 JSON 对象`);
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error(`${fieldLabel} 必须是 JSON 对象`);
+  }
+  return parsed as Record<string, unknown>;
 }
 
 function normalizeCustomParamDefault(param: ComfyUiCustomParamFormItem): unknown {
@@ -339,6 +619,45 @@ function normalizeCustomParamDefault(param: ComfyUiCustomParamFormItem): unknown
     return Number.isFinite(n) ? n : undefined;
   }
   return String(param.default);
+}
+
+function compactReferenceInputs(raw: ComfyUiReferenceInputsConfig | undefined): ComfyUiReferenceInputsConfig | undefined {
+  if (!raw) return undefined;
+  const slots: ComfyUiReferenceSlotKey[] = ["images", "firstFrame", "lastFrame", "videos", "audios"];
+  const hasAnyEnabled = slots.some((slot) => raw[slot]?.enabled);
+  const hasAnyConstraint = Boolean(raw.maxTotalCount) || Boolean(raw.requireAtLeastOneOf?.length);
+  if (!hasAnyEnabled && !hasAnyConstraint) {
+    return undefined;
+  }
+  const cleaned: ComfyUiReferenceInputsConfig = {};
+  for (const slot of slots) {
+    const cfg = raw[slot];
+    if (!cfg) continue;
+    const isSingle = slot === "firstFrame" || slot === "lastFrame";
+    if (cfg.enabled) {
+      cleaned[slot] = isSingle
+        ? { enabled: true, required: Boolean(cfg.required), ...(cfg.fallbackFromImages ? { fallbackFromImages: true } : {}) }
+        : {
+            enabled: true,
+            required: Boolean(cfg.required),
+            minCount: typeof cfg.minCount === "number" ? cfg.minCount : (cfg.required ? 1 : 0),
+            maxCount: typeof cfg.maxCount === "number" ? cfg.maxCount : 9,
+            ...(slot === "audios" && cfg.acceptsTranscript ? { acceptsTranscript: true } : {}),
+            ...(typeof cfg.minDurationSec === "number" ? { minDurationSec: cfg.minDurationSec } : {}),
+            ...(typeof cfg.maxDurationSec === "number" ? { maxDurationSec: cfg.maxDurationSec } : {}),
+            ...(typeof cfg.maxTotalDurationSec === "number" ? { maxTotalDurationSec: cfg.maxTotalDurationSec } : {}),
+          };
+    } else {
+      cleaned[slot] = { enabled: false, required: false };
+    }
+  }
+  if (typeof raw.maxTotalCount === "number" && raw.maxTotalCount > 0) {
+    cleaned.maxTotalCount = raw.maxTotalCount;
+  }
+  if (raw.requireAtLeastOneOf && raw.requireAtLeastOneOf.length > 0) {
+    cleaned.requireAtLeastOneOf = [...raw.requireAtLeastOneOf];
+  }
+  return cleaned;
 }
 
 export function buildComfyUiWorkflowPayload(
@@ -366,30 +685,88 @@ export function buildComfyUiWorkflowPayload(
       if ((p.type === "integer" || p.type === "number") && typeof p.max === "number" && Number.isFinite(p.max)) {
         item.max = p.max;
       }
+      if ((p.type === "integer" || p.type === "number") && typeof p.step === "number" && Number.isFinite(p.step)) {
+        item.step = p.step;
+      }
       if (p.type === "select") {
         item.options = (p.optionsText ?? "")
           .split(/[,，\n]/)
           .map((s) => s.trim())
           .filter(Boolean);
       }
+      if (p.description?.trim()) {
+        item.description = p.description.trim();
+      }
       return item;
     });
 
-  const bindings: ComfyUiWorkflowBinding[] = form.bindings
-    .filter((b) => b.nodeId.trim() && b.inputName.trim())
-    .map((b) => (b.kind === "fixed"
-      ? {
-          nodeId: b.nodeId.trim(),
-          inputName: b.inputName.trim(),
-          kind: "fixed",
-          value: parseFixedScalarValue(b.valueText),
-        }
-      : {
-          nodeId: b.nodeId.trim(),
-          inputName: b.inputName.trim(),
-          kind: "input",
-          source: b.source.trim(),
-        }));
+  const bindings: ComfyUiWorkflowBinding[] = [];
+  for (let i = 0; i < form.bindings.length; i++) {
+    const b = form.bindings[i]!;
+    if (b.kind === "fixed") {
+      if (!b.nodeId.trim() || !b.inputName.trim()) continue;
+      bindings.push({
+        nodeId: b.nodeId.trim(),
+        inputName: b.inputName.trim(),
+        kind: "fixed",
+        value: parseScalarOrJsonValue(b.valueText),
+      });
+    } else if (b.kind === "input") {
+      if (!b.nodeId.trim() || !b.inputName.trim()) continue;
+      bindings.push({
+        nodeId: b.nodeId.trim(),
+        inputName: b.inputName.trim(),
+        kind: "input",
+        source: b.source.trim(),
+      });
+    } else if (b.kind === "derived") {
+      if (!b.nodeId.trim() && !b.asVar?.trim()) continue;
+      const paramsObj = parseOptionalJsonObject(b.paramsJson, `第 ${i + 1} 条派生绑定参数`) ?? {};
+      const entry: ComfyUiWorkflowBinding = {
+        kind: "derived",
+        operator: (b.operator ?? "").trim(),
+        params: paramsObj,
+      };
+      if (b.nodeId.trim()) entry.nodeId = b.nodeId.trim();
+      if (b.inputName.trim()) entry.inputName = b.inputName.trim();
+      if (b.asVar?.trim()) entry.as = b.asVar.trim();
+      bindings.push(entry);
+    } else if (b.kind === "conditional") {
+      const when: Record<string, unknown> = {
+        source: (b.whenSource ?? "").trim(),
+        op: (b.whenOp ?? "isNotBlank").trim(),
+      };
+      if ((b.whenValueText ?? "").trim() !== "") {
+        when.value = parseScalarOrJsonValue(b.whenValueText!);
+      }
+      const thenBranch = parseOptionalJsonObject(b.thenJson, `第 ${i + 1} 条条件绑定 then 分支`);
+      const elseBranch = parseOptionalJsonObject(b.elseJson, `第 ${i + 1} 条条件绑定 else 分支`);
+      const entry: ComfyUiWorkflowBinding = {
+        kind: "conditional",
+        when,
+      };
+      if (thenBranch) entry.then = thenBranch;
+      if (elseBranch) entry.else = elseBranch;
+      bindings.push(entry);
+    } else if (b.kind === "repeat") {
+      const templateInputs = parseOptionalJsonObject(b.templateInputsJson, `第 ${i + 1} 条重复子图节点输入`) ?? {};
+      const extraCfg = parseOptionalJsonObject(b.extraConfigJson, `第 ${i + 1} 条重复子图高级配置`) ?? {};
+      bindings.push({
+        kind: "repeat",
+        source: (b.repeatSource ?? "ref.images").trim(),
+        maxRepeat: typeof b.maxRepeat === "number" ? b.maxRepeat : 9,
+        baseNodeId: typeof b.baseNodeId === "number" ? b.baseNodeId : 100,
+        nodeTemplate: {
+          class_type: (b.templateClassType ?? "").trim(),
+          inputs: templateInputs,
+        },
+        targetNodeId: (b.targetNodeId ?? "").trim(),
+        targetInputPattern: (b.targetInputPattern ?? "").trim(),
+        outputSlot: typeof b.outputSlot === "number" ? b.outputSlot : 0,
+        ...(extraCfg as Partial<ComfyUiWorkflowBinding>),
+      });
+    }
+  }
 
   const outputs: ComfyUiWorkflowOutput[] = form.outputNodeId.trim()
     ? [{
@@ -399,6 +776,44 @@ export function buildComfyUiWorkflowPayload(
       }]
     : [];
 
+  const inputsBlock: NonNullable<ComfyUiWorkflowDefinition["inputs"]> = {
+    prompt: { enabled: true, required: form.promptRequired },
+    negativePrompt: {
+      enabled: form.negativePromptEnabled,
+      required: false,
+      default: form.negativePromptDefault,
+    },
+    imageSizes: form.imageSizes.length ? form.imageSizes : ["1K", "2K"],
+    imageRatios: form.imageRatios.length ? form.imageRatios : ["1:1", "16:9"],
+    supportedRatios: form.imageRatios.length ? form.imageRatios : ["1:1", "16:9"],
+    customParameters,
+  };
+  if (form.mediaType === "video") {
+    inputsBlock.supportedResolutions = form.supportedResolutions?.length ? form.supportedResolutions : ["480p"];
+    inputsBlock.supportedDurations = form.supportedDurations?.length ? form.supportedDurations : [5];
+    inputsBlock.supportsAudio = form.supportsAudio ?? false;
+  }
+  if (form.mediaType === "audio") {
+    inputsBlock.supportedFormats = form.supportedFormats?.length ? form.supportedFormats : ["wav", "mp3", "ogg_opus"];
+    inputsBlock.allowCustomVoice = true;
+    if (form.voicesJson?.trim()) {
+      let parsedVoices: unknown;
+      try {
+        parsedVoices = JSON.parse(form.voicesJson);
+      } catch {
+        throw new Error("预设音色列表必须是合法的 JSON 数组");
+      }
+      if (!Array.isArray(parsedVoices)) {
+        throw new Error("预设音色列表必须是 JSON 数组");
+      }
+      inputsBlock.voices = parsedVoices as { title: string; voice: string }[];
+    }
+  }
+  const compactedRefs = compactReferenceInputs(form.referenceInputs);
+  if (compactedRefs) {
+    inputsBlock.referenceInputs = compactedRefs;
+  }
+
   const definition: ComfyUiWorkflowDefinition = {
     name: form.name.trim(),
     modelId: form.modelId.trim(),
@@ -406,17 +821,7 @@ export function buildComfyUiWorkflowPayload(
     generationMode: form.generationMode.trim() || "text2image",
     description: form.description.trim() || undefined,
     workflowJson: parsed.graph,
-    inputs: {
-      prompt: { enabled: true, required: form.promptRequired },
-      negativePrompt: {
-        enabled: form.negativePromptEnabled,
-        required: false,
-        default: form.negativePromptDefault,
-      },
-      imageSizes: form.imageSizes.length ? form.imageSizes : ["1K", "2K"],
-      imageRatios: form.imageRatios.length ? form.imageRatios : ["1:1", "16:9"],
-      customParameters,
-    },
+    inputs: inputsBlock,
     bindings,
     outputs,
   };
@@ -431,6 +836,80 @@ export function buildComfyUiWorkflowPayload(
   return payload;
 }
 
+const REF_SLOT_LABELS: Record<ComfyUiReferenceSlotKey, string> = {
+  images: "参考图",
+  firstFrame: "首帧图片",
+  lastFrame: "尾帧图片",
+  videos: "参考视频",
+  audios: "参考音频",
+};
+
+/**
+ * 画布提交前的客户端参考素材预校验（与后端 ComfyUiWorkflowCompiler 语义保持一致）。
+ * 返回中文错误原因字符串；通过则返回 null。
+ */
+export function validateModelReferencesForCanvas(
+  refInputs: ComfyUiReferenceInputsConfig | undefined,
+  counts: Partial<Record<ComfyUiReferenceSlotKey, number>>,
+): string | null {
+  if (!refInputs) return null;
+  const c: Record<ComfyUiReferenceSlotKey, number> = {
+    images: counts.images ?? 0,
+    firstFrame: counts.firstFrame ?? 0,
+    lastFrame: counts.lastFrame ?? 0,
+    videos: counts.videos ?? 0,
+    audios: counts.audios ?? 0,
+  };
+  // 兼容 i2v fallbackFromImages
+  if (c.firstFrame === 0 && c.images === 1 && refInputs.firstFrame?.enabled && refInputs.firstFrame.fallbackFromImages && !refInputs.images?.enabled) {
+    c.firstFrame = 1;
+    c.images = 0;
+  }
+
+  for (const slot of ["firstFrame", "lastFrame"] as const) {
+    const spec = refInputs[slot];
+    const actual = c[slot];
+    if (!spec?.enabled) {
+      if (actual > 0) return `当前工作流不支持传入${REF_SLOT_LABELS[slot]}`;
+      continue;
+    }
+    if (spec.required && actual === 0) {
+      return `缺少必填参考素材：${REF_SLOT_LABELS[slot]}`;
+    }
+  }
+
+  for (const slot of ["images", "videos", "audios"] as const) {
+    const spec = refInputs[slot];
+    const actual = c[slot];
+    if (!spec?.enabled) {
+      if (actual > 0) return `当前工作流不支持传入${REF_SLOT_LABELS[slot]}`;
+      continue;
+    }
+    const min = Math.max(spec.required ? 1 : 0, spec.minCount ?? 0);
+    const max = spec.maxCount ?? 16;
+    if (actual < min) {
+      return `缺少必填参考素材：${REF_SLOT_LABELS[slot]}（至少需要 ${min} 个，当前 ${actual} 个）`;
+    }
+    if (actual > max) {
+      return `${REF_SLOT_LABELS[slot]}数量超出限制（最多 ${max} 个，当前 ${actual} 个）`;
+    }
+  }
+
+  const total = c.images + c.firstFrame + c.lastFrame + c.videos + c.audios;
+  if (typeof refInputs.maxTotalCount === "number" && total > refInputs.maxTotalCount) {
+    return `参考素材总数量超出限制（最多 ${refInputs.maxTotalCount} 个，当前 ${total} 个）`;
+  }
+
+  if (refInputs.requireAtLeastOneOf?.length) {
+    const satisfied = refInputs.requireAtLeastOneOf.some((slot) => c[slot] > 0);
+    if (!satisfied) {
+      const names = refInputs.requireAtLeastOneOf.map((slot) => REF_SLOT_LABELS[slot] ?? slot);
+      return `至少需要提供以下参考素材之一：${names.join("、")}`;
+    }
+  }
+  return null;
+}
+
 export function resolveCanvasCustomParamValues(
   params: ComfyUiCustomParameter[] | undefined,
   existing: Record<string, unknown> | undefined,
@@ -439,8 +918,9 @@ export function resolveCanvasCustomParamValues(
   if (!Array.isArray(params)) return result;
   for (const param of params) {
     if (!param?.name) continue;
-    if (result[param.name] === undefined && param.default !== undefined) {
-      result[param.name] = param.default;
+    const defVal = param.default !== undefined ? param.default : param.defaultValue;
+    if (result[param.name] === undefined && defVal !== undefined) {
+      result[param.name] = defVal;
     }
   }
   return result;

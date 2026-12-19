@@ -44,6 +44,35 @@
           </el-form-item>
         </div>
 
+        <div v-else-if="workflow.mediaType === 'video'" class="inlineFields">
+          <el-form-item label="分辨率">
+            <el-select v-model="resolution" class="fullWidth" aria-label="试运行视频分辨率">
+              <el-option v-for="item in videoResolutions" :key="item" :label="item" :value="item" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="时长（秒）">
+            <el-select v-model="duration" class="fullWidth" aria-label="试运行视频时长">
+              <el-option v-for="item in videoDurations" :key="item" :label="`${item} 秒`" :value="item" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="画幅比例">
+            <el-select v-model="ratio" class="fullWidth" aria-label="试运行视频比例">
+              <el-option v-for="item in imageRatios" :key="item" :label="item" :value="item" />
+            </el-select>
+          </el-form-item>
+        </div>
+
+        <div v-else-if="workflow.mediaType === 'audio'" class="inlineFields">
+          <el-form-item label="音色 / 表演指令（可选）">
+            <el-input v-model="voice" placeholder="可选音色或表演指令" aria-label="试运行音色" />
+          </el-form-item>
+          <el-form-item label="音频格式">
+            <el-select v-model="audioFormat" class="fullWidth" aria-label="试运行音频格式">
+              <el-option v-for="item in audioFormats" :key="item" :label="item" :value="item" />
+            </el-select>
+          </el-form-item>
+        </div>
+
         <template v-if="customParameters.length > 0">
           <el-divider contentPosition="left">自定义参数</el-divider>
           <div class="customGrid">
@@ -92,6 +121,16 @@
           class="previewImage"
           :src="result.dataUrl"
           alt="试运行生成预览" />
+        <video
+          v-else-if="result.dataUrl && result.mediaType === 'video'"
+          class="previewImage"
+          :src="result.dataUrl"
+          controls />
+        <audio
+          v-else-if="result.dataUrl && result.mediaType === 'audio'"
+          class="fullWidth"
+          :src="result.dataUrl"
+          controls />
         <el-alert
           v-else
           :title="`已生成 ${result.mediaType} 产物（${result.byteSize ?? 0} 字节）`"
@@ -128,6 +167,10 @@ const prompt = ref("一只水墨风格的橘猫坐在窗台看雨");
 const negativePrompt = ref("");
 const size = ref("1K");
 const ratio = ref("1:1");
+const resolution = ref("480p");
+const duration = ref(5);
+const voice = ref("");
+const audioFormat = ref("wav");
 const customValues = ref<Record<string, unknown>>({});
 const running = ref(false);
 const errorMessage = ref("");
@@ -146,7 +189,15 @@ const negativePromptEnabled = computed(() => Boolean(activeDefinition.value?.inp
 const imageSizes = computed(() =>
   activeDefinition.value?.inputs?.imageSizes?.length ? activeDefinition.value.inputs.imageSizes : ["1K", "2K"]);
 const imageRatios = computed(() =>
-  activeDefinition.value?.inputs?.imageRatios?.length ? activeDefinition.value.inputs.imageRatios : ["1:1", "16:9"]);
+  activeDefinition.value?.inputs?.supportedRatios?.length
+    ? activeDefinition.value.inputs.supportedRatios
+    : (activeDefinition.value?.inputs?.imageRatios?.length ? activeDefinition.value.inputs.imageRatios : ["1:1", "16:9"]));
+const videoResolutions = computed(() =>
+  activeDefinition.value?.inputs?.supportedResolutions?.length ? activeDefinition.value.inputs.supportedResolutions : ["352p", "480p"]);
+const videoDurations = computed(() =>
+  activeDefinition.value?.inputs?.supportedDurations?.length ? activeDefinition.value.inputs.supportedDurations : [5, 8]);
+const audioFormats = computed(() =>
+  activeDefinition.value?.inputs?.supportedFormats?.length ? activeDefinition.value.inputs.supportedFormats : ["wav", "mp3", "ogg_opus"]);
 const customParameters = computed<ComfyUiCustomParameter[]>(() =>
   activeDefinition.value?.inputs?.customParameters ?? []);
 
@@ -159,6 +210,10 @@ watch(
     negativePrompt.value = activeDefinition.value?.inputs?.negativePrompt?.default ?? "";
     size.value = imageSizes.value[0] ?? "1K";
     ratio.value = imageRatios.value[0] ?? "1:1";
+    resolution.value = videoResolutions.value[0] ?? "480p";
+    duration.value = videoDurations.value[0] ?? 5;
+    voice.value = "";
+    audioFormat.value = audioFormats.value[0] ?? "wav";
     customValues.value = resolveCanvasCustomParamValues(customParameters.value, {});
   },
   { immediate: true },
@@ -181,6 +236,15 @@ async function runDry() {
     if (props.workflow.mediaType === "image") {
       payload.size = size.value;
       payload.ratio = ratio.value;
+    } else if (props.workflow.mediaType === "video") {
+      payload.resolution = resolution.value;
+      payload.duration = duration.value;
+      payload.ratio = ratio.value;
+    } else if (props.workflow.mediaType === "audio") {
+      payload.format = audioFormat.value;
+      if (voice.value.trim()) {
+        payload.voice = voice.value.trim();
+      }
     }
     result.value = await dryRunComfyUiWorkflow(props.workflow.id, payload);
   } catch (error) {

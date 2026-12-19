@@ -146,4 +146,94 @@ class ComfyUiWorkflowExecutionServiceTest {
             server.stop(0);
         }
     }
+
+    @Test
+    void downloadsValidatesAndSavesVideoAndAudioOutputsAtomically(@TempDir Path tempDir) throws Exception {
+        byte[] validMp4 = new byte[]{
+                0x00, 0x00, 0x00, 0x14, 'f', 't', 'y', 'p', 'i', 's', 'o', 'm',
+                0x00, 0x00, 0x02, 0x00, 'i', 's', 'o', 'm'
+        };
+        byte[] validFlac = new byte[]{
+                'f', 'L', 'a', 'C', 0x00, 0x00, 0x00, 0x22, 0x10, 0x00, 0x10, 0x00,
+                0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+        };
+
+        AtomicInteger reqNum = new AtomicInteger(0);
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        try {
+            server.createContext("/prompt", exchange -> {
+                int id = reqNum.incrementAndGet();
+                byte[] resp = ("{\"prompt_id\":\"media-out-" + id + "\"}").getBytes(StandardCharsets.UTF_8);
+                exchange.sendResponseHeaders(200, resp.length);
+                exchange.getResponseBody().write(resp);
+                exchange.close();
+            });
+            server.createContext("/history/media-out-1", exchange -> {
+                // ComfyUI SaveVideo 有时把 mp4 放在 images 字段中，应准确提取
+                String json = "{\"media-out-1\":{\"status\":{\"completed\":true,\"status_str\":\"success\"},"
+                        + "\"outputs\":{\"14\":{\"images\":[{\"filename\":\"clip_001.mp4\",\"subfolder\":\"\",\"type\":\"output\"}]}}}}";
+                byte[] resp = json.getBytes(StandardCharsets.UTF_8);
+                exchange.sendResponseHeaders(200, resp.length);
+                exchange.getResponseBody().write(resp);
+                exchange.close();
+            });
+            server.createContext("/history/media-out-2", exchange -> {
+                String json = "{\"media-out-2\":{\"status\":{\"completed\":true,\"status_str\":\"success\"},"
+                        + "\"outputs\":{\"9\":{\"audio\":[{\"filename\":\"voice_001.flac\",\"subfolder\":\"\",\"type\":\"output\"}]}}}}";
+                byte[] resp = json.getBytes(StandardCharsets.UTF_8);
+                exchange.sendResponseHeaders(200, resp.length);
+                exchange.getResponseBody().write(resp);
+                exchange.close();
+            });
+            server.createContext("/history/media-out-3", exchange -> {
+                String json = "{\"media-out-3\":{\"status\":{\"completed\":true,\"status_str\":\"success\"},"
+                        + "\"outputs\":{\"14\":{\"videos\":[{\"filename\":\"corrupt.mp4\",\"subfolder\":\"\",\"type\":\"output\"}]}}}}";
+                byte[] resp = json.getBytes(StandardCharsets.UTF_8);
+                exchange.sendResponseHeaders(200, resp.length);
+                exchange.getResponseBody().write(resp);
+                exchange.close();
+            });
+            server.createContext("/view", exchange -> {
+                String query = exchange.getRequestURI().getQuery();
+                byte[] payload;
+                if (query.contains("clip_001.mp4")) {
+                    payload = validMp4;
+                } else if (query.contains("voice_001.flac")) {
+                    payload = validFlac;
+                } else {
+                    payload = "<html>not a video</html>".getBytes(StandardCharsets.UTF_8);
+                }
+                exchange.sendResponseHeaders(200, payload.length);
+                exchange.getResponseBody().write(payload);
+                exchange.close();
+            });
+            server.start();
+
+            String baseUrl = "http://127.0.0.1:" + server.getAddress().getPort();
+            ResolvedComfyUiInstance instance = new ResolvedComfyUiInstance(
+                    "cui_multi", "多模态输出实例", "personal", 1L, baseUrl, baseUrl, "comfyui:" + baseUrl,
+                    Map.of(), Set.of());
+            ComfyUiWorkflowExecutionService service = new ComfyUiWorkflowExecutionService(
+                    new PathSandbox(new PerPathMutexQueue()), new MediaNetworkGuard(true), objectMapper, 30L, 10);
+
+            CompiledWorkflow videoCompiled = new CompiledWorkflow(objectMapper.createObjectNode(), "14", "videos", "video", Map.of());
+            List<String> videoFiles = service.executeToWorkspace(instance, videoCompiled, tempDir, "assets/v1", null, null);
+            assertEquals(1, videoFiles.size());
+            assertTrue(videoFiles.get(0).endsWith(".mp4"));
+            assertEquals(validMp4.length, Files.size(tempDir.resolve(videoFiles.get(0))));
+
+            CompiledWorkflow audioCompiled = new CompiledWorkflow(objectMapper.createObjectNode(), "9", "audio", "audio", Map.of());
+            List<String> audioFiles = service.executeToWorkspace(instance, audioCompiled, tempDir, "assets/a1", null, null);
+            assertEquals(1, audioFiles.size());
+            assertTrue(audioFiles.get(0).endsWith(".flac"));
+            assertEquals("audio/flac", ComfyUiWorkflowExecutionService.inferMimeType(audioFiles.get(0), "audio"));
+
+            // 损坏的非视频字节必须被拒绝
+            BusinessException corruptEx = assertThrows(BusinessException.class,
+                    () -> service.executeToWorkspace(instance, videoCompiled, tempDir, "assets/v2", null, null));
+            assertEquals(502, corruptEx.getStatus());
+        } finally {
+            server.stop(0);
+        }
+    }
 }

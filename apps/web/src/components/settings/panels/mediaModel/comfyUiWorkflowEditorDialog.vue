@@ -2,7 +2,7 @@
   <el-dialog
     v-model="visible"
     :title="dialogTitle"
-    width="min(920px, calc(100vw - 32px))"
+    width="min(980px, calc(100vw - 32px))"
     alignCenter
     appendToBody
     destroyOnClose>
@@ -17,7 +17,9 @@
         <template v-if="!validationResult.valid && validationResult.errors.length > 0" #default>
           <ul class="validationErrorList">
             <li v-for="(err, idx) in validationResult.errors" :key="`${err.code}-${idx}`">
-              <strong>[{{ err.code }}]</strong> {{ err.message }}
+              <strong>[{{ err.code }}]</strong>
+              <span v-if="err.path" class="errorPath"> ({{ err.path }})</span>
+              {{ err.message }}
             </li>
           </ul>
         </template>
@@ -47,7 +49,7 @@
           </el-form-item>
 
           <el-form-item label="生成模式">
-            <el-input v-model="form.generationMode" maxlength="64" placeholder="例如：text2image" aria-label="生成模式" />
+            <el-input v-model="form.generationMode" maxlength="64" placeholder="例如：text2image / reference2video / voice_clone" aria-label="生成模式" />
           </el-form-item>
 
           <el-form-item v-if="!editingWorkflow && allowPublicScope" label="工作流作用域">
@@ -76,7 +78,7 @@
             aria-label="ComfyUI API JSON" />
         </el-form-item>
 
-        <el-divider contentPosition="left">2. 通用输入与自定义参数</el-divider>
+        <el-divider contentPosition="left">2. 通用输入、参考素材约束与自定义参数</el-divider>
         <div class="commonInputsRow">
           <el-checkbox v-model="form.promptRequired">提示词必填</el-checkbox>
           <el-checkbox v-model="form.negativePromptEnabled">启用反向提示词</el-checkbox>
@@ -84,6 +86,103 @@
         <el-form-item v-if="form.negativePromptEnabled" label="默认反向提示词">
           <el-input v-model="form.negativePromptDefault" placeholder="可选默认反向提示词" aria-label="默认反向提示词" />
         </el-form-item>
+
+        <div v-if="form.mediaType === 'video'" class="capabilityGrid">
+          <el-form-item label="支持分辨率（逗号分隔）">
+            <el-input v-model="resolutionsText" placeholder="例如：352p, 480p, 544p" aria-label="支持分辨率" />
+          </el-form-item>
+          <el-form-item label="支持时长秒数（逗号分隔）">
+            <el-input v-model="durationsText" placeholder="例如：5, 8, 10, 15" aria-label="支持时长" />
+          </el-form-item>
+          <el-form-item label="支持画幅比例（逗号分隔）">
+            <el-input v-model="ratiosText" placeholder="例如：16:9, 9:16, 1:1, 4:3, 3:4" aria-label="支持画幅比例" />
+          </el-form-item>
+          <el-form-item label="音频输出能力">
+            <el-select v-model="supportsAudioValue" class="fullWidth" aria-label="视频音轨能力">
+              <el-option label="无音频" value="false" />
+              <el-option label="固定含原生音频" value="true" />
+              <el-option label="可选开启音频" value="optional" />
+            </el-select>
+          </el-form-item>
+        </div>
+
+        <div v-else-if="form.mediaType === 'audio'" class="capabilityGrid">
+          <el-form-item label="支持音频格式（逗号分隔）">
+            <el-input v-model="formatsText" placeholder="例如：wav, mp3, ogg_opus" aria-label="支持音频格式" />
+          </el-form-item>
+          <el-form-item label="预设音色/指令 JSON（可选）">
+            <el-input
+              v-model="form.voicesJson"
+              placeholder='例如：[{"title":"温柔女声","voice":"一位温柔自信的年轻女性"}]'
+              aria-label="预设音色列表" />
+          </el-form-item>
+        </div>
+
+        <div class="refInputsBox">
+          <div class="subSectionHeader">
+            <span class="subSectionTitle">参考素材输入约束（提交前校验并通过项目授权路径上传）</span>
+          </div>
+          <div v-if="form.referenceInputs" class="refSlotsGrid">
+            <div class="refSlotRow">
+              <el-checkbox v-model="form.referenceInputs.images!.enabled">参考图 (images)</el-checkbox>
+              <template v-if="form.referenceInputs.images!.enabled">
+                <el-checkbox v-model="form.referenceInputs.images!.required">必填</el-checkbox>
+                <el-input-number v-model="form.referenceInputs.images!.minCount" size="small" :min="0" :max="16" controlsPosition="right" aria-label="参考图最小数量" />
+                <span class="rangeSep">至</span>
+                <el-input-number v-model="form.referenceInputs.images!.maxCount" size="small" :min="1" :max="16" controlsPosition="right" aria-label="参考图最大数量" />
+              </template>
+            </div>
+            <div class="refSlotRow">
+              <el-checkbox v-model="form.referenceInputs.firstFrame!.enabled">首帧图 (firstFrame)</el-checkbox>
+              <template v-if="form.referenceInputs.firstFrame!.enabled">
+                <el-checkbox v-model="form.referenceInputs.firstFrame!.required">必填</el-checkbox>
+                <el-checkbox v-model="form.referenceInputs.firstFrame!.fallbackFromImages">兼容单图回退</el-checkbox>
+              </template>
+            </div>
+            <div class="refSlotRow">
+              <el-checkbox v-model="form.referenceInputs.lastFrame!.enabled">尾帧图 (lastFrame)</el-checkbox>
+              <template v-if="form.referenceInputs.lastFrame!.enabled">
+                <el-checkbox v-model="form.referenceInputs.lastFrame!.required">必填</el-checkbox>
+              </template>
+            </div>
+            <div class="refSlotRow">
+              <el-checkbox v-model="form.referenceInputs.videos!.enabled">参考视频 (videos)</el-checkbox>
+              <template v-if="form.referenceInputs.videos!.enabled">
+                <el-checkbox v-model="form.referenceInputs.videos!.required">必填</el-checkbox>
+                <el-input-number v-model="form.referenceInputs.videos!.minCount" size="small" :min="0" :max="16" controlsPosition="right" aria-label="参考视频最小数量" />
+                <span class="rangeSep">至</span>
+                <el-input-number v-model="form.referenceInputs.videos!.maxCount" size="small" :min="1" :max="16" controlsPosition="right" aria-label="参考视频最大数量" />
+              </template>
+            </div>
+            <div class="refSlotRow">
+              <el-checkbox v-model="form.referenceInputs.audios!.enabled">参考音频 (audios)</el-checkbox>
+              <template v-if="form.referenceInputs.audios!.enabled">
+                <el-checkbox v-model="form.referenceInputs.audios!.required">必填</el-checkbox>
+                <el-input-number v-model="form.referenceInputs.audios!.minCount" size="small" :min="0" :max="16" controlsPosition="right" aria-label="参考音频最小数量" />
+                <span class="rangeSep">至</span>
+                <el-input-number v-model="form.referenceInputs.audios!.maxCount" size="small" :min="1" :max="16" controlsPosition="right" aria-label="参考音频最大数量" />
+                <el-checkbox v-model="form.referenceInputs.audios!.acceptsTranscript">支持转写文本</el-checkbox>
+              </template>
+            </div>
+            <div class="refComboRow">
+              <span class="comboLabel">素材总数上限</span>
+              <el-input-number v-model="form.referenceInputs.maxTotalCount" size="small" :min="1" :max="48" controlsPosition="right" placeholder="不限" aria-label="参考素材总数上限" />
+              <span class="comboLabel">至少提供其一</span>
+              <el-select
+                v-model="requireAtLeastOneOfValue"
+                size="small"
+                multiple
+                placeholder="可选槽位组合"
+                aria-label="至少提供参考素材槽位">
+                <el-option label="参考图 (images)" value="images" />
+                <el-option label="首帧 (firstFrame)" value="firstFrame" />
+                <el-option label="尾帧 (lastFrame)" value="lastFrame" />
+                <el-option label="参考视频 (videos)" value="videos" />
+                <el-option label="参考音频 (audios)" value="audios" />
+              </el-select>
+            </div>
+          </div>
+        </div>
 
         <div class="subSectionHeader">
           <span class="subSectionTitle">自定义参数（将同步呈现到画布、助手与试运行）</span>
@@ -105,6 +204,7 @@
             <template v-if="param.type === 'integer' || param.type === 'number'">
               <el-input-number v-model="param.min" size="small" placeholder="最小" controlsPosition="right" />
               <el-input-number v-model="param.max" size="small" placeholder="最大" controlsPosition="right" />
+              <el-input-number v-model="param.step" size="small" :min="0.01" placeholder="步长" controlsPosition="right" />
             </template>
             <el-input
               v-else-if="param.type === 'select'"
@@ -118,65 +218,176 @@
           </div>
         </div>
 
-        <el-divider contentPosition="left">3. 节点参数绑定（固定值 / 动态输入）</el-divider>
+        <el-divider contentPosition="left">3. 节点参数绑定（固定值 / 动态输入 / 派生计算 / 条件绑定 / 重复子图）</el-divider>
         <div class="subSectionHeader">
-          <span class="subSectionTitle">声明式绑定（纯 JSON，不执行脚本）</span>
+          <span class="subSectionTitle">声明式绑定（白名单安全算子与规则，禁止脚本执行）</span>
           <el-button size="small" :icon="IconPlus" @click="addBinding">添加绑定</el-button>
         </div>
-        <div v-if="form.bindings.length === 0" class="emptyRowHint">暂无绑定，点击“添加绑定”将提示词或参数映射到 ComfyUI 节点</div>
+        <div v-if="form.bindings.length === 0" class="emptyRowHint">暂无绑定，点击“添加绑定”将提示词、参数、派生值或参考素材映射到 ComfyUI 节点</div>
         <div v-else class="rowList">
-          <div v-for="(binding, index) in form.bindings" :key="index" class="bindingRow">
-            <el-select
-              v-model="binding.nodeId"
-              size="small"
-              filterable
-              allowCreate
-              placeholder="目标节点"
-              aria-label="绑定目标节点">
-              <el-option
-                v-for="node in parsedGraph.nodes"
-                :key="node.nodeId"
-                :label="`#${node.nodeId} ${node.classType}`"
-                :value="node.nodeId" />
-            </el-select>
-            <el-select
-              v-model="binding.inputName"
-              size="small"
-              filterable
-              allowCreate
-              placeholder="节点输入字段"
-              aria-label="绑定输入字段">
-              <el-option
-                v-for="key in nodeInputKeys(binding.nodeId)"
-                :key="key"
-                :label="key"
-                :value="key" />
-            </el-select>
-            <el-select v-model="binding.kind" size="small" aria-label="绑定类型">
-              <el-option label="动态输入" value="input" />
-              <el-option label="固定值" value="fixed" />
-            </el-select>
-            <el-select
-              v-if="binding.kind === 'input'"
-              v-model="binding.source"
-              size="small"
-              filterable
-              allowCreate
-              placeholder="输入来源"
-              aria-label="输入来源">
-              <el-option
-                v-for="src in availableBindingSources"
-                :key="src.value"
-                :label="src.label"
-                :value="src.value" />
-            </el-select>
-            <el-input
-              v-else
-              v-model="binding.valueText"
-              size="small"
-              placeholder="固定标量值"
-              aria-label="固定绑定值" />
-            <el-button text type="danger" :icon="IconTrash" aria-label="删除绑定" @click="form.bindings.splice(index, 1)" />
+          <div v-for="(binding, index) in form.bindings" :key="index" class="bindingCard">
+            <div class="bindingRow">
+              <el-select
+                v-model="binding.nodeId"
+                size="small"
+                filterable
+                allowCreate
+                :disabled="binding.kind === 'conditional' || binding.kind === 'repeat'"
+                placeholder="目标节点"
+                aria-label="绑定目标节点">
+                <el-option
+                  v-for="node in parsedGraph.nodes"
+                  :key="node.nodeId"
+                  :label="`#${node.nodeId} ${node.classType}`"
+                  :value="node.nodeId" />
+              </el-select>
+              <el-select
+                v-model="binding.inputName"
+                size="small"
+                filterable
+                allowCreate
+                :disabled="binding.kind === 'conditional' || binding.kind === 'repeat'"
+                placeholder="节点输入字段"
+                aria-label="绑定输入字段">
+                <el-option
+                  v-for="key in nodeInputKeys(binding.nodeId)"
+                  :key="key"
+                  :label="key"
+                  :value="key" />
+              </el-select>
+              <el-select v-model="binding.kind" size="small" aria-label="绑定类型" @change="onBindingKindChange(binding)">
+                <el-option label="动态输入" value="input" />
+                <el-option label="固定值" value="fixed" />
+                <el-option label="派生计算" value="derived" />
+                <el-option label="条件绑定" value="conditional" />
+                <el-option label="重复子图" value="repeat" />
+              </el-select>
+              <el-select
+                v-if="binding.kind === 'input'"
+                v-model="binding.source"
+                size="small"
+                filterable
+                allowCreate
+                placeholder="输入来源"
+                aria-label="输入来源">
+                <el-option
+                  v-for="src in availableBindingSources"
+                  :key="src.value"
+                  :label="src.label"
+                  :value="src.value" />
+              </el-select>
+              <el-input
+                v-else-if="binding.kind === 'fixed'"
+                v-model="binding.valueText"
+                size="small"
+                placeholder='固定标量值或连线 ["3",1]'
+                aria-label="固定绑定值" />
+              <el-select
+                v-else-if="binding.kind === 'derived'"
+                v-model="binding.operator"
+                size="small"
+                placeholder="选择白名单派生算子"
+                aria-label="派生算子"
+                @change="onDerivedOperatorChange(binding)">
+                <el-option
+                  v-for="op in DERIVED_OPERATOR_OPTIONS"
+                  :key="op.value"
+                  :label="op.label"
+                  :value="op.value" />
+              </el-select>
+              <el-select
+                v-else-if="binding.kind === 'conditional'"
+                v-model="binding.whenOp"
+                size="small"
+                placeholder="条件谓词"
+                aria-label="条件谓词">
+                <el-option
+                  v-for="op in PREDICATE_OPERATOR_OPTIONS"
+                  :key="op.value"
+                  :label="op.label"
+                  :value="op.value" />
+              </el-select>
+              <el-select
+                v-else
+                v-model="binding.repeatSource"
+                size="small"
+                placeholder="重复参考列表"
+                aria-label="重复素材来源">
+                <el-option label="参考图列表 (ref.images)" value="ref.images" />
+                <el-option label="参考视频列表 (ref.videos)" value="ref.videos" />
+                <el-option label="参考音频列表 (ref.audios)" value="ref.audios" />
+              </el-select>
+              <el-button text type="danger" :icon="IconTrash" aria-label="删除绑定" @click="form.bindings.splice(index, 1)" />
+            </div>
+
+            <div v-if="binding.kind === 'derived'" class="bindingExtra">
+              <div class="extraRow">
+                <el-input v-model="binding.asVar" size="small" placeholder="可选派生变量名（供 derived.xxx 复用）" aria-label="派生变量名" />
+              </div>
+              <el-input
+                v-model="binding.paramsJson"
+                type="textarea"
+                :rows="3"
+                size="small"
+                placeholder='派生算子参数 JSON，例如 {"source":"duration","mode":"grid","fps":24,"step":17,"offset":5}'
+                aria-label="派生参数 JSON" />
+            </div>
+
+            <div v-else-if="binding.kind === 'conditional'" class="bindingExtra">
+              <div class="extraGrid">
+                <el-select v-model="binding.whenSource" size="small" filterable allowCreate placeholder="判断来源" aria-label="条件来源">
+                  <el-option v-for="src in availableBindingSources" :key="src.value" :label="src.label" :value="src.value" />
+                </el-select>
+                <el-input v-model="binding.whenValueText" size="small" placeholder="比较值（isBlank/isNotBlank 可留空）" aria-label="条件比较值" />
+              </div>
+              <div class="extraGrid">
+                <el-input
+                  v-model="binding.thenJson"
+                  type="textarea"
+                  :rows="3"
+                  size="small"
+                  placeholder='then 分支 JSON，如 {"setInputs":[{"nodeId":"4","inputName":"reference_text","source":"ref.audios[0].transcript"}],"removeNodes":["3"]}'
+                  aria-label="条件 then 分支 JSON" />
+                <el-input
+                  v-model="binding.elseJson"
+                  type="textarea"
+                  :rows="3"
+                  size="small"
+                  placeholder='else 分支 JSON（可选），如 {"setInputs":[{"nodeId":"4","inputName":"reference_text","link":["3",1]}]}'
+                  aria-label="条件 else 分支 JSON" />
+              </div>
+            </div>
+
+            <div v-else-if="binding.kind === 'repeat'" class="bindingExtra">
+              <div class="extraGridThree">
+                <el-input-number v-model="binding.maxRepeat" size="small" :min="1" :max="16" controlsPosition="right" placeholder="上限(1-16)" aria-label="重复上限" />
+                <el-input-number v-model="binding.baseNodeId" size="small" :min="1" :max="999999" controlsPosition="right" placeholder="起始节点ID" aria-label="起始节点 ID" />
+                <el-input v-model="binding.templateClassType" size="small" placeholder="模板节点 class_type（如 LoadImage）" aria-label="模板节点类型" />
+              </div>
+              <div class="extraGridThree">
+                <el-select v-model="binding.targetNodeId" size="small" filterable allowCreate placeholder="目标收集节点" aria-label="重复目标节点">
+                  <el-option v-for="node in parsedGraph.nodes" :key="node.nodeId" :label="`#${node.nodeId} ${node.classType}`" :value="node.nodeId" />
+                </el-select>
+                <el-input v-model="binding.targetInputPattern" size="small" placeholder="连线字段模式（如 ref_images.ref_image_${index}）" aria-label="重复连线字段模式" />
+                <el-input-number v-model="binding.outputSlot" size="small" :min="0" :max="16" controlsPosition="right" placeholder="输出槽位" aria-label="输出槽位" />
+              </div>
+              <div class="extraGrid">
+                <el-input
+                  v-model="binding.templateInputsJson"
+                  type="textarea"
+                  :rows="2"
+                  size="small"
+                  placeholder='模板节点 inputs JSON，如 {"image":"{{item.filename}}"}'
+                  aria-label="重复节点输入 JSON" />
+                <el-input
+                  v-model="binding.extraConfigJson"
+                  type="textarea"
+                  :rows="2"
+                  size="small"
+                  placeholder='可选高级配置 JSON（removeTemplateNodes / itemBindings / extraTargets）'
+                  aria-label="重复高级配置 JSON" />
+              </div>
+            </div>
           </div>
         </div>
 
@@ -188,7 +399,7 @@
               class="fullWidth"
               filterable
               allowCreate
-              placeholder="选择 SaveImage 等输出节点"
+              placeholder="选择 SaveImage / SaveVideo / SaveAudioAdvanced 等输出节点"
               aria-label="输出节点">
               <el-option
                 v-for="node in parsedGraph.nodes"
@@ -243,14 +454,19 @@ import { extractApiError, type ComfyUiInstance } from "./comfyUiApi";
 import {
   buildComfyUiWorkflowPayload,
   COMMON_BINDING_SOURCES,
+  createEmptyReferenceInputs,
   createEmptyWorkflowDraftForm,
   createComfyUiWorkflow,
   defaultOutputFieldForType,
+  DERIVED_OPERATOR_OPTIONS,
   parseComfyUiApiGraph,
+  PREDICATE_OPERATOR_OPTIONS,
   publishComfyUiWorkflow,
   updateComfyUiWorkflowDraft,
   validateComfyUiWorkflow,
   workflowToDraftForm,
+  type ComfyUiBindingFormItem,
+  type ComfyUiReferenceSlotKey,
   type ComfyUiValidationResult,
   type ComfyUiWorkflow,
   type ComfyUiWorkflowDraftForm,
@@ -285,6 +501,52 @@ const dialogTitle = computed(() =>
 
 const parsedGraph = computed(() => parseComfyUiApiGraph(form.value.workflowJsonText));
 
+const resolutionsText = computed({
+  get: () => (form.value.supportedResolutions ?? []).join(", "),
+  set: (val: string) => {
+    form.value.supportedResolutions = val.split(/[,，\s]+/).map((s) => s.trim()).filter(Boolean);
+  },
+});
+
+const durationsText = computed({
+  get: () => (form.value.supportedDurations ?? []).join(", "),
+  set: (val: string) => {
+    form.value.supportedDurations = val
+      .split(/[,，\s]+/)
+      .map((s) => Number(s.trim()))
+      .filter((n) => Number.isInteger(n) && n > 0);
+  },
+});
+
+const ratiosText = computed({
+  get: () => form.value.imageRatios.join(", "),
+  set: (val: string) => {
+    form.value.imageRatios = val.split(/[,，\s]+/).map((s) => s.trim()).filter(Boolean);
+  },
+});
+
+const formatsText = computed({
+  get: () => (form.value.supportedFormats ?? []).join(", "),
+  set: (val: string) => {
+    form.value.supportedFormats = val.split(/[,，\s]+/).map((s) => s.trim()).filter(Boolean);
+  },
+});
+
+const supportsAudioValue = computed({
+  get: () => String(form.value.supportsAudio ?? false),
+  set: (val: string) => {
+    form.value.supportsAudio = val === "optional" ? "optional" : val === "true";
+  },
+});
+
+const requireAtLeastOneOfValue = computed<ComfyUiReferenceSlotKey[]>({
+  get: () => [...(form.value.referenceInputs?.requireAtLeastOneOf ?? [])],
+  set: (val) => {
+    form.value.referenceInputs ??= createEmptyReferenceInputs();
+    form.value.referenceInputs.requireAtLeastOneOf = val;
+  },
+});
+
 const availableBindingSources = computed(() => [
   ...COMMON_BINDING_SOURCES,
   ...form.value.customParameters
@@ -292,6 +554,12 @@ const availableBindingSources = computed(() => [
     .map((p) => ({
       value: `custom.${p.name.trim()}`,
       label: `自定义：${p.label.trim() || p.name.trim()} (custom.${p.name.trim()})`,
+    })),
+  ...form.value.bindings
+    .filter((b) => b.kind === "derived" && b.asVar?.trim())
+    .map((b) => ({
+      value: `derived.${b.asVar!.trim()}`,
+      label: `派生变量：${b.asVar!.trim()} (derived.${b.asVar!.trim()})`,
     })),
 ]);
 
@@ -307,6 +575,7 @@ watch(
       form.value = createEmptyWorkflowDraftForm(allowPublicScope.value ? "public" : "personal");
       validationResult.value = null;
     }
+    form.value.referenceInputs ??= createEmptyReferenceInputs();
   },
   { immediate: true },
 );
@@ -328,6 +597,36 @@ function onMediaTypeChange() {
   form.value.outputField = defaultOutputFieldForType(form.value.mediaType);
   if (!form.value.generationMode || form.value.generationMode.startsWith("text2")) {
     form.value.generationMode = `text2${form.value.mediaType}`;
+  }
+}
+
+function onBindingKindChange(binding: ComfyUiBindingFormItem) {
+  if (binding.kind === "derived") {
+    binding.operator ||= "dimensionAlign";
+    const preset = DERIVED_OPERATOR_OPTIONS.find((op) => op.value === binding.operator);
+    if (!binding.paramsJson?.trim()) {
+      binding.paramsJson = JSON.stringify(preset?.defaultParams ?? {}, null, 2);
+    }
+  } else if (binding.kind === "conditional") {
+    binding.whenSource ||= "ref.audios[0].transcript";
+    binding.whenOp ||= "isNotBlank";
+    binding.thenJson ||= JSON.stringify({ setInputs: [] }, null, 2);
+  } else if (binding.kind === "repeat") {
+    binding.repeatSource ||= "ref.images";
+    binding.maxRepeat ||= 9;
+    binding.baseNodeId ||= 100;
+    binding.templateClassType ||= "LoadImage";
+    binding.templateInputsJson ||= JSON.stringify({ image: "{{item.filename}}" }, null, 2);
+    binding.targetNodeId ||= parsedGraph.value.nodes[0]?.nodeId ?? "";
+    binding.targetInputPattern ||= "ref_images.ref_image_${index}";
+    binding.outputSlot ??= 0;
+  }
+}
+
+function onDerivedOperatorChange(binding: ComfyUiBindingFormItem) {
+  const preset = DERIVED_OPERATOR_OPTIONS.find((op) => op.value === binding.operator);
+  if (preset) {
+    binding.paramsJson = JSON.stringify(preset.defaultParams, null, 2);
   }
 }
 
@@ -459,7 +758,7 @@ async function saveAndPublish() {
   display: flex;
   flex-direction: column;
   gap: 12px;
-  max-height: 68vh;
+  max-height: 70vh;
   overflow-y: auto;
   padding-right: 4px;
 
@@ -468,18 +767,19 @@ async function saveAndPublish() {
     padding-left: 18px;
     font-size: 12px;
     line-height: 1.6;
+
+    .errorPath {
+      color: var(--el-text-color-secondary);
+      font-family: monospace;
+    }
   }
 
-  .metaGrid {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 10px 14px;
-  }
-
+  .metaGrid,
+  .capabilityGrid,
   .outputGrid {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 12px;
+    gap: 10px 14px;
   }
 
   .fullWidth {
@@ -498,6 +798,59 @@ async function saveAndPublish() {
     align-items: center;
     gap: 20px;
     margin-bottom: 10px;
+  }
+
+  .refInputsBox {
+    margin: 8px 0 12px;
+    padding: 10px 12px;
+    border: 1px solid var(--el-border-color-lighter);
+    border-radius: var(--el-border-radius-base);
+    background: var(--el-fill-color-blank);
+
+    .refSlotsGrid {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+
+      .refSlotRow {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 10px;
+
+        .rangeSep {
+          font-size: 12px;
+          color: var(--el-text-color-secondary);
+        }
+
+        .el-input-number {
+          width: 96px;
+        }
+      }
+
+      .refComboRow {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 10px;
+        padding-top: 6px;
+        border-top: 1px dashed var(--el-border-color-lighter);
+
+        .comboLabel {
+          font-size: 12px;
+          color: var(--el-text-color-secondary);
+        }
+
+        .el-input-number {
+          width: 100px;
+        }
+
+        .el-select {
+          min-width: 220px;
+          flex: 1 1 220px;
+        }
+      }
+    }
   }
 
   .subSectionHeader {
@@ -539,7 +892,7 @@ async function saveAndPublish() {
       border-radius: var(--el-border-radius-base);
 
       > * {
-        flex: 1 1 110px;
+        flex: 1 1 100px;
       }
 
       .optionsInput {
@@ -552,11 +905,45 @@ async function saveAndPublish() {
       }
     }
 
-    .bindingRow {
-      display: grid;
-      grid-template-columns: 1.2fr 1.1fr 0.85fr 1.3fr auto;
-      align-items: center;
+    .bindingCard {
+      display: flex;
+      flex-direction: column;
       gap: 8px;
+      padding: 8px;
+      border: 1px solid var(--el-border-color-lighter);
+      border-radius: var(--el-border-radius-base);
+
+      .bindingRow {
+        display: grid;
+        grid-template-columns: 1.1fr 1fr 0.9fr 1.3fr auto;
+        align-items: center;
+        gap: 8px;
+      }
+
+      .bindingExtra {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        padding-top: 6px;
+        border-top: 1px dashed var(--el-border-color-lighter);
+
+        .extraRow {
+          display: flex;
+          gap: 8px;
+        }
+
+        .extraGrid {
+          display: grid;
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+          gap: 8px;
+        }
+
+        .extraGridThree {
+          display: grid;
+          grid-template-columns: repeat(3, minmax(0, 1fr));
+          gap: 8px;
+        }
+      }
     }
   }
 }

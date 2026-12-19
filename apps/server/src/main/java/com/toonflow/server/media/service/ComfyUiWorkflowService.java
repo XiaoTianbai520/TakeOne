@@ -17,6 +17,7 @@ import com.toonflow.server.media.mapper.ComfyUiWorkflowUserConfigMapper;
 import com.toonflow.server.media.mapper.ComfyUiWorkflowVersionMapper;
 import com.toonflow.server.media.service.ComfyUiInstanceService.ResolvedComfyUiInstance;
 import com.toonflow.server.media.service.ComfyUiWorkflowCompiler.CompiledWorkflow;
+import com.toonflow.server.media.service.ComfyUiWorkflowCompiler.UploadedReferences;
 import com.toonflow.server.media.service.ComfyUiWorkflowExecutionService.DryRunOutput;
 import com.toonflow.server.media.service.ComfyUiWorkflowValidator.ValidationIssue;
 import com.toonflow.server.media.service.ComfyUiWorkflowValidator.ValidationResult;
@@ -71,6 +72,7 @@ public class ComfyUiWorkflowService {
     private final ComfyUiWorkflowUserConfigMapper userConfigMapper;
     private final ComfyUiWorkflowValidator validator;
     private final ComfyUiWorkflowCompiler compiler;
+    private final ComfyUiReferenceAssetUploader referenceUploader;
     private final ComfyUiWorkflowExecutionService executionService;
     private final ObjectMapper objectMapper;
     private final TransactionTemplate transaction;
@@ -82,6 +84,7 @@ public class ComfyUiWorkflowService {
             ComfyUiWorkflowUserConfigMapper userConfigMapper,
             ComfyUiWorkflowValidator validator,
             ComfyUiWorkflowCompiler compiler,
+            ComfyUiReferenceAssetUploader referenceUploader,
             ComfyUiWorkflowExecutionService executionService,
             ObjectMapper objectMapper,
             PlatformTransactionManager transactionManager) {
@@ -91,6 +94,7 @@ public class ComfyUiWorkflowService {
         this.userConfigMapper = userConfigMapper;
         this.validator = validator;
         this.compiler = compiler;
+        this.referenceUploader = referenceUploader;
         this.executionService = executionService;
         this.objectMapper = objectMapper;
         this.transaction = new TransactionTemplate(transactionManager);
@@ -458,7 +462,11 @@ public class ComfyUiWorkflowService {
             versionNumber = ver.getVersionNumber();
         }
 
-        CompiledWorkflow compiled = compiler.compile(definition, requestParam);
+        // 先执行纯参数/约束校验（快速失败），再经授权路径上传参考素材并编译最终图
+        compiler.compile(definition, requestParam);
+        Path workspaceRoot = projectAccess == null ? null : projectAccess.directory();
+        UploadedReferences uploadedRefs = referenceUploader.uploadAll(resolvedInstance, definition, requestParam, workspaceRoot);
+        CompiledWorkflow compiled = compiler.compile(definition, requestParam, uploadedRefs);
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("workflowId", wf.getId());
         result.put("instanceId", wf.getInstanceId());
@@ -632,7 +640,12 @@ public class ComfyUiWorkflowService {
             IntConsumer progressCallback,
             Consumer<String> externalTaskIdCallback) {
         ResolvedComfyUiInstance resolvedInstance = instanceService.requireAccessibleInstanceByUserId(userId, instanceId);
-        CompiledWorkflow compiled = compiler.compile(pinnedDefinition, requestPayload);
+        // 1. 先执行参数与引用约束快速校验
+        compiler.compile(pinnedDefinition, requestPayload);
+        // 2. 通过项目授权目录 + PathSandbox 读取并上传所有参考素材至 ComfyUI
+        UploadedReferences uploadedRefs = referenceUploader.uploadAll(resolvedInstance, pinnedDefinition, requestPayload, workspaceRoot);
+        // 3. 使用真实远端文件名编译最终图（含派生/条件/重复子图）
+        CompiledWorkflow compiled = compiler.compile(pinnedDefinition, requestPayload, uploadedRefs);
         String outputDir = requestPayload == null ? "" : requestPayload.path("outputDirectory").asText("").trim();
         return executionService.executeToWorkspace(
                 resolvedInstance, compiled, workspaceRoot, outputDir, progressCallback, externalTaskIdCallback);
@@ -969,20 +982,140 @@ public class ComfyUiWorkflowService {
         item.put("workflowVersionNumber", ver.getVersionNumber());
         item.put("instanceStatus", inst.getLastCheckStatus());
         item.put("instanceStatusMessage", inst.getLastCheckMessage());
+        item.put("promptRequired", inputs.path("prompt").path("required").asBoolean(true));
         item.put("negativePromptEnabled", inputs.path("negativePrompt").path("enabled").asBoolean(false));
 
+        JsonNode refInputs = inputs.path("referenceInputs");
+        if (refInputs.isObject() && !refInputs.isEmpty()) {
+            item.put("referenceInputs", objectMapper.convertValue(refInputs, LinkedHashMap.class));
+        }
+
         if ("image".equals(ver.getMediaType())) {
-            item.put("imageSizes", extractStringList(inputs.path("imageSizes"), List.of("1K", "2K")));
-            item.put("imageRatios", extractStringList(inputs.path("imageRatios"), List.of("1:1", "16:9", "9:16", "4:3", "3:4")));
+            JsonNode sizesNode = inputs.has("supportedSizes") ? inputs.get("supportedSizes") : inputs.path("imageSizes");
+            JsonNode ratiosNode = inputs.has("supportedRatios") ? inputs.get("supportedRatios") : inputs.path("imageRatios");
+            item.put("imageSizes", extractStringList(sizesNode, List.of("1K", "2K")));
+            item.put("imageRatios", extractStringList(ratiosNode, List.of("1:1", "16:9", "9:16", "4:3", "3:4")));
+        } else if ("video".equals(ver.getMediaType())) {
+            JsonNode ratiosNode = inputs.has("supportedRatios") ? inputs.get("supportedRatios") : inputs.path("imageRatios");
+            List<String> ratios = extractStringList(ratiosNode, List.of("16:9", "9:16", "1:1", "4:3", "3:4"));
+            item.put("supportedRatios", ratios);
+
+            JsonNode durResMap = inputs.path("durationResolutionMap");
+            if (durResMap.isArray() && !durResMap.isEmpty()) {
+                item.put("durationResolutionMap", objectMapper.convertValue(durResMap, List.class));
+            } else {
+                List<Integer> durations = extractIntList(inputs.path("supportedDurations"), List.of(5));
+                List<String> resolutions = extractStringList(inputs.path("supportedResolutions"), List.of("480p"));
+                item.put("durationResolutionMap", List.of(Map.of(
+                        "duration", durations,
+                        "resolution", resolutions)));
+            }
+
+            JsonNode supportsAudio = inputs.has("supportsAudio") ? inputs.get("supportsAudio") : inputs.get("audio");
+            if (supportsAudio != null && supportsAudio.isBoolean()) {
+                item.put("audio", supportsAudio.asBoolean());
+            } else if (supportsAudio != null && supportsAudio.isTextual() && "optional".equalsIgnoreCase(supportsAudio.textValue())) {
+                item.put("audio", "optional");
+            } else {
+                item.put("audio", false);
+            }
+
+            JsonNode explicitModes = inputs.has("modes") ? inputs.get("modes") : inputs.get("mode");
+            if (explicitModes != null && explicitModes.isArray() && !explicitModes.isEmpty()) {
+                item.put("mode", objectMapper.convertValue(explicitModes, List.class));
+            } else {
+                item.put("mode", deriveVideoModesFromReferenceInputs(refInputs));
+            }
+        } else if ("audio".equals(ver.getMediaType())) {
+            JsonNode voices = inputs.path("voices");
+            if (voices.isArray()) {
+                item.put("voices", objectMapper.convertValue(voices, List.class));
+            } else {
+                item.put("voices", List.of());
+            }
+            item.put("allowCustomVoice", inputs.path("allowCustomVoice").asBoolean(true));
+            item.put("supportedFormats", extractStringList(inputs.path("supportedFormats"), List.of("wav", "mp3", "ogg_opus")));
+            item.put("supportedSampleRates", extractIntList(inputs.path("supportedSampleRates"), List.of(24000)));
+            item.put("supportedLanguages", extractStringList(inputs.path("supportedLanguages"), List.of("zh-CN", "en")));
+            item.put("acceptsAudioTranscript", refInputs.path("audios").path("acceptsTranscript").asBoolean(false));
         }
 
         JsonNode customParams = inputs.path("customParameters");
         if (customParams.isArray()) {
-            item.put("customParameters", objectMapper.convertValue(customParams, List.class));
+            List<Map<String, Object>> normalizedParams = new ArrayList<>(customParams.size());
+            for (JsonNode p : customParams) {
+                if (!p.isObject()) {
+                    continue;
+                }
+                @SuppressWarnings("unchecked")
+                Map<String, Object> copy = objectMapper.convertValue(p, LinkedHashMap.class);
+                if (!copy.containsKey("default") && copy.containsKey("defaultValue")) {
+                    copy.put("default", copy.get("defaultValue"));
+                }
+                normalizedParams.add(copy);
+            }
+            item.put("customParameters", normalizedParams);
         } else {
             item.put("customParameters", List.of());
         }
         return item;
+    }
+
+    private static List<Object> deriveVideoModesFromReferenceInputs(JsonNode refInputs) {
+        if (refInputs == null || !refInputs.isObject() || refInputs.isEmpty()) {
+            return List.of("text");
+        }
+        boolean firstEnabled = refInputs.path("firstFrame").path("enabled").asBoolean(false);
+        boolean firstRequired = refInputs.path("firstFrame").path("required").asBoolean(false);
+        boolean lastEnabled = refInputs.path("lastFrame").path("enabled").asBoolean(false);
+        boolean lastRequired = refInputs.path("lastFrame").path("required").asBoolean(false);
+        if (firstEnabled && lastEnabled) {
+            if (firstRequired && lastRequired) {
+                return List.of("startEndRequired");
+            }
+            if (!firstRequired && lastRequired) {
+                return List.of("startFrameOptional");
+            }
+            return List.of("endFrameOptional");
+        }
+        if (firstEnabled) {
+            return List.of("singleImage");
+        }
+        if (lastEnabled) {
+            return List.of("startFrameOptional");
+        }
+        List<String> refSpecs = new ArrayList<>();
+        if (refInputs.path("images").path("enabled").asBoolean(false)) {
+            int max = refInputs.path("images").path("maxCount").asInt(ComfyUiWorkflowCompiler.MAX_REPEAT_CAP);
+            refSpecs.add("imageReference:" + Math.max(1, max));
+        }
+        if (refInputs.path("videos").path("enabled").asBoolean(false)) {
+            int max = refInputs.path("videos").path("maxCount").asInt(ComfyUiWorkflowCompiler.MAX_REPEAT_CAP);
+            refSpecs.add("videoReference:" + Math.max(1, max));
+        }
+        if (refInputs.path("audios").path("enabled").asBoolean(false)) {
+            int max = refInputs.path("audios").path("maxCount").asInt(ComfyUiWorkflowCompiler.MAX_REPEAT_CAP);
+            refSpecs.add("audioReference:" + Math.max(1, max));
+        }
+        if (!refSpecs.isEmpty()) {
+            return List.of(refSpecs);
+        }
+        return List.of("text");
+    }
+
+    private static List<Integer> extractIntList(JsonNode arrayNode, List<Integer> fallback) {
+        if (arrayNode != null && arrayNode.isArray() && !arrayNode.isEmpty()) {
+            List<Integer> out = new ArrayList<>(arrayNode.size());
+            for (JsonNode n : arrayNode) {
+                if (n.isIntegralNumber()) {
+                    out.add(n.asInt());
+                }
+            }
+            if (!out.isEmpty()) {
+                return out;
+            }
+        }
+        return fallback;
     }
 
     private static List<String> extractStringList(JsonNode arrayNode, List<String> fallback) {
