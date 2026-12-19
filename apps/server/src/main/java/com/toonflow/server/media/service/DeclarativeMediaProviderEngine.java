@@ -10,6 +10,8 @@ import com.toonflow.server.common.PathSandbox;
 import com.toonflow.server.common.RevisionUtils;
 import com.toonflow.server.entity.AiMediaProvider;
 import com.toonflow.server.mapper.AiMediaProviderMapper;
+import com.toonflow.server.media.entity.MediaGenerationTask;
+import com.toonflow.server.media.service.ComfyUiWorkflowService.ResolvedWorkflowExecution;
 import java.io.IOException;
 import java.net.InetAddress;
 import java.net.URI;
@@ -62,6 +64,7 @@ public class DeclarativeMediaProviderEngine {
     private final ObjectMapper objectMapper;
     private final ComfyUiMediaAdapter comfyUiAdapter;
     private final MediaNetworkGuard networkGuard;
+    private final ComfyUiWorkflowService comfyUiWorkflowService;
     private final HttpClient httpClient;
 
     public DeclarativeMediaProviderEngine(
@@ -70,7 +73,7 @@ public class DeclarativeMediaProviderEngine {
             ObjectMapper objectMapper,
             boolean allowPrivateNetwork) {
         this(providerMapper, pathSandbox, objectMapper, new ComfyUiMediaAdapter(pathSandbox, objectMapper),
-                new MediaNetworkGuard(allowPrivateNetwork));
+                new MediaNetworkGuard(allowPrivateNetwork), null);
     }
 
     public DeclarativeMediaProviderEngine(
@@ -79,7 +82,16 @@ public class DeclarativeMediaProviderEngine {
             ObjectMapper objectMapper,
             ComfyUiMediaAdapter comfyUiAdapter,
             boolean allowPrivateNetwork) {
-        this(providerMapper, pathSandbox, objectMapper, comfyUiAdapter, new MediaNetworkGuard(allowPrivateNetwork));
+        this(providerMapper, pathSandbox, objectMapper, comfyUiAdapter, new MediaNetworkGuard(allowPrivateNetwork), null);
+    }
+
+    public DeclarativeMediaProviderEngine(
+            AiMediaProviderMapper providerMapper,
+            PathSandbox pathSandbox,
+            ObjectMapper objectMapper,
+            ComfyUiMediaAdapter comfyUiAdapter,
+            MediaNetworkGuard networkGuard) {
+        this(providerMapper, pathSandbox, objectMapper, comfyUiAdapter, networkGuard, null);
     }
 
     @org.springframework.beans.factory.annotation.Autowired
@@ -88,12 +100,14 @@ public class DeclarativeMediaProviderEngine {
             PathSandbox pathSandbox,
             ObjectMapper objectMapper,
             ComfyUiMediaAdapter comfyUiAdapter,
-            MediaNetworkGuard networkGuard) {
+            MediaNetworkGuard networkGuard,
+            ComfyUiWorkflowService comfyUiWorkflowService) {
         this.providerMapper = providerMapper;
         this.pathSandbox = pathSandbox;
         this.objectMapper = objectMapper;
         this.comfyUiAdapter = comfyUiAdapter;
         this.networkGuard = networkGuard;
+        this.comfyUiWorkflowService = comfyUiWorkflowService;
         this.httpClient = HttpClient.newBuilder()
                 .connectTimeout(Duration.ofSeconds(15))
                 .followRedirects(HttpClient.Redirect.NEVER)
@@ -152,25 +166,43 @@ public class DeclarativeMediaProviderEngine {
         return new ValidatedProvider(id, fileName, label, baseUrl, revision, normalizedModels, root);
     }
 
-    /** 列出当前用户所有已启用媒体供应商下的模型目录。 */
+    /** 列出当前用户所有已启用媒体供应商（含已发布并启用的 ComfyUI 工作流与声明式 HTTP 供应商）下的模型目录。 */
     public List<Map<String, Object>> listModels(long userId) {
+        List<Map<String, Object>> result = new ArrayList<>();
+        if (comfyUiWorkflowService != null) {
+            result.addAll(comfyUiWorkflowService.listCatalogModelsForUser(userId));
+        }
         List<AiMediaProvider> providers = providerMapper.selectList(new LambdaQueryWrapper<AiMediaProvider>()
                 .eq(AiMediaProvider::getUserId, userId)
                 .eq(AiMediaProvider::getEnabled, true)
                 .orderByAsc(AiMediaProvider::getProviderId));
-        List<Map<String, Object>> result = new ArrayList<>();
         for (AiMediaProvider provider : providers) {
             JsonNode models = provider.getModels();
             if (models == null || !models.isArray()) {
                 continue;
             }
+            JsonNode template = tryParseTemplate(provider.getSourceCode());
+            boolean hasPriceHint = template != null && template.path("priceHint").isObject()
+                    && !template.path("priceHint").path("price").asText("").isBlank();
             for (JsonNode model : models) {
                 if (!model.isObject()) {
                     continue;
                 }
                 Map<String, Object> item = objectMapper.convertValue(model, LinkedHashMap.class);
+                String modelId = model.path("modelId").asText("").trim();
+                if (modelId.isEmpty()) {
+                    modelId = model.path("id").asText("").trim();
+                }
+                if (!modelId.isEmpty()) {
+                    item.put("id", modelId);
+                    item.put("modelId", modelId);
+                }
                 item.put("providerId", provider.getProviderId());
                 item.put("providerLabel", provider.getLabel() == null ? provider.getProviderId() : provider.getLabel());
+                boolean supportsPrice = hasPriceHint
+                        || model.path("unitPrice").asDouble(0.0) > 0
+                        || model.path("pricePerSecond").asDouble(0.0) > 0;
+                item.putIfAbsent("supportsPrice", supportsPrice);
                 result.add(item);
             }
         }
@@ -189,8 +221,11 @@ public class DeclarativeMediaProviderEngine {
         return list;
     }
 
-    /** 估算媒体生成价格（支持模板级 priceHint 与模型级 unitPrice / pricePerSecond）。 */
+    /** 估算媒体生成价格（支持 ComfyUI 实例工作流、模板级 priceHint 与模型级 unitPrice / pricePerSecond）。 */
     public Map<String, Object> estimatePrice(long userId, String providerId, String modelId, JsonNode params) {
+        if (comfyUiWorkflowService != null && comfyUiWorkflowService.isComfyUiInstance(providerId)) {
+            return comfyUiWorkflowService.estimateComfyUiPrice(userId, providerId, modelId);
+        }
         AiMediaProvider provider = requireProvider(userId, providerId);
         JsonNode model = findModel(provider.getModels(), modelId);
         if (model == null) {
@@ -221,6 +256,7 @@ public class DeclarativeMediaProviderEngine {
         result.put("amount", amount);
         result.put("currency", currency);
         result.put("price", amount > 0 ? String.format(Locale.ROOT, "%.2f %s", amount, currency) : "算力消耗未知");
+        result.put("tips", "");
         result.put("estimated", true);
         return result;
     }
@@ -304,10 +340,52 @@ public class DeclarativeMediaProviderEngine {
             IntConsumer progressCallback,
             Consumer<String> externalTaskIdCallback,
             Consumer<Map<String, Object>> debugTrace) {
+        return executeGeneration(userId, workspaceRoot, mediaType, requestPayload, null,
+                progressCallback, externalTaskIdCallback, debugTrace);
+    }
+
+    /**
+     * 执行多模态生成，优先使用任务已固定的 ComfyUI 工作流版本快照。
+     */
+    public List<String> executeGeneration(
+            long userId,
+            Path workspaceRoot,
+            String mediaType,
+            JsonNode requestPayload,
+            MediaGenerationTask pinnedTask,
+            IntConsumer progressCallback,
+            Consumer<String> externalTaskIdCallback,
+            Consumer<Map<String, Object>> debugTrace) {
         String providerId = requestPayload.path("providerId").asText("").trim();
         String modelId = requestPayload.path("modelId").asText("").trim();
         if (providerId.isEmpty() || modelId.isEmpty()) {
             throw new BusinessException(400, "缺少 providerId 或 modelId", null);
+        }
+        if (comfyUiWorkflowService != null) {
+            if (pinnedTask != null
+                    && pinnedTask.getComfyuiInstanceId() != null
+                    && pinnedTask.getWorkflowDefinitionSnapshot() != null) {
+                return comfyUiWorkflowService.executePinnedWorkflow(
+                        userId,
+                        pinnedTask.getComfyuiInstanceId(),
+                        pinnedTask.getWorkflowDefinitionSnapshot(),
+                        workspaceRoot,
+                        requestPayload,
+                        progressCallback,
+                        externalTaskIdCallback);
+            }
+            if (comfyUiWorkflowService.isComfyUiInstance(providerId)) {
+                ResolvedWorkflowExecution resolved = comfyUiWorkflowService.resolveExecutionTarget(
+                        userId, providerId, modelId, mediaType);
+                return comfyUiWorkflowService.executePinnedWorkflow(
+                        userId,
+                        resolved.instance().id(),
+                        resolved.version().getDefinitionJson(),
+                        workspaceRoot,
+                        requestPayload,
+                        progressCallback,
+                        externalTaskIdCallback);
+            }
         }
         AiMediaProvider provider = requireProvider(userId, providerId);
         if (Boolean.FALSE.equals(provider.getEnabled())) {

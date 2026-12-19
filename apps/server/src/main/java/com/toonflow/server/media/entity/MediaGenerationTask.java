@@ -37,6 +37,18 @@ public class MediaGenerationTask {
     private String externalTaskId;
     @TableField("error_message")
     private String errorMessage;
+    @TableField("comfyui_instance_id")
+    private String comfyuiInstanceId;
+    @TableField("service_key")
+    private String serviceKey;
+    @TableField("workflow_id")
+    private String workflowId;
+    @TableField("workflow_version_id")
+    private String workflowVersionId;
+    @TableField("workflow_version_number")
+    private Integer workflowVersionNumber;
+    @TableField(value = "workflow_definition_snapshot", typeHandler = JsonbTypeHandler.class)
+    private JsonNode workflowDefinitionSnapshot;
     @TableField("created_at")
     private OffsetDateTime createdAt;
     @TableField("updated_at")
@@ -72,6 +84,18 @@ public class MediaGenerationTask {
     public void setExternalTaskId(String externalTaskId) { this.externalTaskId = externalTaskId; }
     public String getErrorMessage() { return errorMessage; }
     public void setErrorMessage(String errorMessage) { this.errorMessage = errorMessage; }
+    public String getComfyuiInstanceId() { return comfyuiInstanceId; }
+    public void setComfyuiInstanceId(String comfyuiInstanceId) { this.comfyuiInstanceId = comfyuiInstanceId; }
+    public String getServiceKey() { return serviceKey; }
+    public void setServiceKey(String serviceKey) { this.serviceKey = serviceKey; }
+    public String getWorkflowId() { return workflowId; }
+    public void setWorkflowId(String workflowId) { this.workflowId = workflowId; }
+    public String getWorkflowVersionId() { return workflowVersionId; }
+    public void setWorkflowVersionId(String workflowVersionId) { this.workflowVersionId = workflowVersionId; }
+    public Integer getWorkflowVersionNumber() { return workflowVersionNumber; }
+    public void setWorkflowVersionNumber(Integer workflowVersionNumber) { this.workflowVersionNumber = workflowVersionNumber; }
+    public JsonNode getWorkflowDefinitionSnapshot() { return workflowDefinitionSnapshot; }
+    public void setWorkflowDefinitionSnapshot(JsonNode workflowDefinitionSnapshot) { this.workflowDefinitionSnapshot = workflowDefinitionSnapshot; }
     public OffsetDateTime getCreatedAt() { return createdAt; }
     public void setCreatedAt(OffsetDateTime createdAt) { this.createdAt = createdAt; }
     public OffsetDateTime getUpdatedAt() { return updatedAt; }

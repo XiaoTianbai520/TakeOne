@@ -538,6 +538,56 @@ public class ComfyUiInstanceService {
         return result;
     }
 
+    /**
+     * 供统一媒体目录与生成引擎按 userId 解析用户可见且已启用的 ComfyUI 实例实体。
+     */
+    public List<ComfyUiInstance> listAccessibleEntitiesByUserId(long userId) {
+        CurrentUser user = resolveActiveUser(userId);
+        if (user == null) {
+            return List.of();
+        }
+        return listAccessibleEntities(user);
+    }
+
+    /**
+     * 供统一媒体生成服务按 userId 校验并解析 ComfyUI 实例运行时上下文。
+     */
+    public ResolvedComfyUiInstance requireAccessibleInstanceByUserId(long userId, String instanceId) {
+        CurrentUser user = resolveActiveUser(userId);
+        if (user == null) {
+            throw new BusinessException(401, "未登录或账号不可用", Map.of("code", "UNAUTHENTICATED"));
+        }
+        return requireAccessibleInstance(user, instanceId);
+    }
+
+    /**
+     * 校验当前用户可见（但不要求一定在线）的 ComfyUI 实例实体，供工作流列表与草稿管理复用。
+     */
+    public ComfyUiInstance requireVisibleEntity(CurrentUser current, String instanceId) {
+        return requireVisibleInstance(current, instanceId);
+    }
+
+    /**
+     * 按 ID 判断是否为已登记的 ComfyUI 实例（不存在时返回 null，供统一媒体生成路由使用）。
+     */
+    public ComfyUiInstance findInstanceById(String instanceId) {
+        if (instanceId == null || instanceId.isBlank()) {
+            return null;
+        }
+        return instanceMapper.selectById(instanceId.trim());
+    }
+
+    public CurrentUser resolveActiveUser(long userId) {
+        if (userId <= 0) {
+            return null;
+        }
+        SysUser user = userMapper.selectById(userId);
+        if (user == null || !"active".equals(user.getStatus())) {
+            return null;
+        }
+        return new CurrentUser(user.getId(), user.getUsername(), user.getNickname(), user.getRole(), null);
+    }
+
     private NormalizedEndpoint validateEndpointForSave(String scope, String rawEndpointUrl) {
         NormalizedEndpoint normalized = networkGuard.normalizeComfyUiEndpoint(rawEndpointUrl);
         if (SCOPE_PUBLIC.equals(scope)) {

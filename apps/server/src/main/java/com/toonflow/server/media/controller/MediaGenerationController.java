@@ -6,6 +6,7 @@ import com.toonflow.server.common.ApiResponse;
 import com.toonflow.server.common.BusinessException;
 import com.toonflow.server.media.entity.MediaGenerationTask;
 import com.toonflow.server.media.service.BalanceRegistry;
+import com.toonflow.server.media.service.ComfyUiWorkflowExecutionService;
 import com.toonflow.server.media.service.DeclarativeMediaProviderEngine;
 import com.toonflow.server.media.service.MediaTaskService;
 import com.toonflow.server.proxy.ProxyRequests;
@@ -109,10 +110,18 @@ public class MediaGenerationController {
             }
         }, 20, 20, TimeUnit.SECONDS);
 
+        Thread worker = Thread.currentThread();
+        var registration = streams.register(access.userId(), null, worker::interrupt);
         try {
             List<String> files = taskService.executeSync(
                     access.userId(), access.projectId(), access.directory(), mediaType, body);
-            writeJson(out, writeLock, ApiResponse.success(files));
+            List<Map<String, String>> resultItems = files.stream()
+                    .map(path -> Map.of(
+                            "path", path,
+                            "mimeType", ComfyUiWorkflowExecutionService.inferMimeType(path, mediaType),
+                            "mediaType", mediaType))
+                    .toList();
+            writeJson(out, writeLock, ApiResponse.success(resultItems));
         } catch (BusinessException ex) {
             writeJson(out, writeLock, new ApiResponse<>(ex.getStatus(), ex.getData(), ex.getMessage()));
         } catch (RuntimeException ex) {
@@ -120,6 +129,7 @@ public class MediaGenerationController {
                     ex.getMessage() == null ? "媒体生成失败" : ex.getMessage()));
         } finally {
             heartbeat.cancel(false);
+            registration.release();
         }
     }
 

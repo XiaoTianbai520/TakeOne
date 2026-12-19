@@ -91,13 +91,17 @@ public class MediaGenerationToolkit {
             @ToolParam(name = "outputDirectory", description = "可选，工作区输出相对目录", required = false) String outputDirectory,
             @ToolParam(name = "images", description = "可选，工作区参考图列表 [{path, mimeType}]", required = false) List<Map<String, Object>> images,
             @ToolParam(name = "ratio", description = "可选画幅比例，例如 16:9", required = false) String ratio,
-            @ToolParam(name = "size", description = "可选图片尺寸", required = false) String size
+            @ToolParam(name = "size", description = "可选图片尺寸", required = false) String size,
+            @ToolParam(name = "negativePrompt", description = "可选反向提示词", required = false) String negativePrompt,
+            @ToolParam(name = "other", description = "可选，工作流自定义参数对象（按 listMediaModels 的 customParameters 传入）", required = false) Map<String, Object> other
     ) {
         requireWritable();
         Map<String, Object> payload = basePayload("image", providerId, modelId, prompt, outputDirectory);
         putIfNotNull(payload, "images", images);
         putIfNotNull(payload, "ratio", ratio);
         putIfNotNull(payload, "size", size);
+        putIfNotNull(payload, "negativePrompt", negativePrompt);
+        putIfNotNull(payload, "other", other);
         return callGenerate(payload);
     }
 
@@ -116,7 +120,9 @@ public class MediaGenerationToolkit {
             @ToolParam(name = "resolution", description = "可选分辨率", required = false) String resolution,
             @ToolParam(name = "duration", description = "可选时长（秒）", required = false) Integer duration,
             @ToolParam(name = "generateAudio", description = "可选是否生成音轨", required = false) Boolean generateAudio,
-            @ToolParam(name = "mode", description = "可选生成模式", required = false) Object mode
+            @ToolParam(name = "mode", description = "可选生成模式", required = false) Object mode,
+            @ToolParam(name = "negativePrompt", description = "可选反向提示词", required = false) String negativePrompt,
+            @ToolParam(name = "other", description = "可选，工作流自定义参数对象（按 listMediaModels 的 customParameters 传入）", required = false) Map<String, Object> other
     ) {
         requireWritable();
         Map<String, Object> payload = basePayload("video", providerId, modelId, prompt, outputDirectory);
@@ -130,6 +136,8 @@ public class MediaGenerationToolkit {
         putIfNotNull(payload, "duration", duration);
         putIfNotNull(payload, "generateAudio", generateAudio);
         putIfNotNull(payload, "mode", mode);
+        putIfNotNull(payload, "negativePrompt", negativePrompt);
+        putIfNotNull(payload, "other", other);
         return callGenerate(payload);
     }
 
@@ -139,16 +147,19 @@ public class MediaGenerationToolkit {
             @ToolParam(name = "modelId", description = "媒体模型 ID", required = true) String modelId,
             @ToolParam(name = "prompt", description = "文本或音频生成提示词", required = true) String prompt,
             @ToolParam(name = "outputDirectory", description = "可选，工作区输出相对目录", required = false) String outputDirectory,
+            @ToolParam(name = "audios", description = "可选参考音频列表", required = false) List<Map<String, Object>> audios,
             @ToolParam(name = "voice", description = "可选音色", required = false) String voice,
             @ToolParam(name = "speed", description = "可选语速", required = false) Double speed,
             @ToolParam(name = "volume", description = "可选音量", required = false) Double volume,
             @ToolParam(name = "pitch", description = "可选音调", required = false) Double pitch,
             @ToolParam(name = "language", description = "可选语种", required = false) String language,
             @ToolParam(name = "format", description = "可选音频格式", required = false) String format,
-            @ToolParam(name = "sampleRate", description = "可选采样率", required = false) Integer sampleRate
+            @ToolParam(name = "sampleRate", description = "可选采样率", required = false) Integer sampleRate,
+            @ToolParam(name = "other", description = "可选，工作流自定义参数对象（按 listMediaModels 的 customParameters 传入）", required = false) Map<String, Object> other
     ) {
         requireWritable();
         Map<String, Object> payload = basePayload("audio", providerId, modelId, prompt, outputDirectory);
+        putIfNotNull(payload, "audios", audios);
         putIfNotNull(payload, "voice", voice);
         putIfNotNull(payload, "speed", speed);
         putIfNotNull(payload, "volume", volume);
@@ -156,6 +167,7 @@ public class MediaGenerationToolkit {
         putIfNotNull(payload, "language", language);
         putIfNotNull(payload, "format", format);
         putIfNotNull(payload, "sampleRate", sampleRate);
+        putIfNotNull(payload, "other", other);
         return callGenerate(payload);
     }
 

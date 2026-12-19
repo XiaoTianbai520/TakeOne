@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import { expect, test, type Page } from "@playwright/test";
+import { loginOrBootstrapAdmin } from "./e2eAdmin";
 
 const publicToken = "e2e-public-secret-998877";
 const personalToken = "e2e-personal-secret-445566";
@@ -72,7 +73,7 @@ async function openMediaSettings(page: Page) {
 }
 
 test("ComfyUI 实例管理：管理员添加公共实例，创作者查看、添加个人实例并验证连接", async ({ page }) => {
-  const admin = await registerUser(page, "e2e_admin");
+  const admin = await loginOrBootstrapAdmin(page);
   expect(admin.role).toBe("admin");
 
   await openMediaSettings(page);

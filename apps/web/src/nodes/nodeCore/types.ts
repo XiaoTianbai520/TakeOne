@@ -19,6 +19,18 @@ export interface NodeToolsContext {
   call(request: NodeToolCall, signal?: AbortSignal): Promise<unknown>;
 }
 
+export interface MediaCustomParameter {
+  name: string;
+  label?: string;
+  type: "string" | "integer" | "number" | "boolean" | "select";
+  required?: boolean;
+  default?: unknown;
+  min?: number;
+  max?: number;
+  options?: string[];
+  description?: string;
+}
+
 export interface MediaModel {
   supportsPrice?: boolean;
   providerId: string;
@@ -26,6 +38,15 @@ export interface MediaModel {
   modelId: string;
   label: string;
   type: "image" | "video" | "audio";
+  protocol?: string;
+  generationMode?: string;
+  workflowId?: string;
+  workflowVersionId?: string;
+  workflowVersionNumber?: number;
+  instanceStatus?: string | null;
+  instanceStatusMessage?: string | null;
+  negativePromptEnabled?: boolean;
+  customParameters?: MediaCustomParameter[];
   mode?: unknown;
   imageSizes?: string[];
   imageRatios?: string[];
@@ -63,4 +84,6 @@ export interface MediaGenerationRequest {
   sampleRate?: number;
   mode?: "singleImage" | "startEndRequired" | "endFrameOptional" | "startFrameOptional" | "text"
     | (`${"image" | "video" | "audio"}Reference:${number}`)[];
+  negativePrompt?: string;
+  other?: Record<string, unknown>;
 }
