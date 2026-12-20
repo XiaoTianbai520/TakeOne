@@ -256,7 +256,7 @@ test("ComfyUI Qwen 预设与旧供应商迁移：失败重试、再次迁移幂�
   await expect(apiMartMigCard).toBeVisible();
   await expect(apiMartMigCard.getByText("已保留")).toBeVisible();
 
-  // 3. 管理员授权本机 mock ComfyUI 地址后点击「重试迁移」-> 成功迁移并展示旧画布引用别名
+  // 3. Qwen 重试成功后移除旧卡片，其他失败项及云供应商不受影响。
   const authEndpointRes = await request.post("/api/comfyui/authorized-endpoints", {
     headers: { Cookie: `takeOneSession=${adminSessionCookie!.value}` },
     data: { endpointUrl: comfyUrl, description: "E2E Qwen Mock ComfyUI" },
@@ -264,22 +264,28 @@ test("ComfyUI Qwen 预设与旧供应商迁移：失败重试、再次迁移幂�
   await expect(authEndpointRes).toBeOK();
 
   await qwenMigCard.getByRole("button", { name: "重试迁移" }).click();
-  await expect(qwenMigCard.getByText("已迁移")).toBeVisible({ timeout: 20000 });
+  await expect(qwenMigCard).toHaveCount(0, { timeout: 20000 });
   await expect(legacyQwen).toHaveCount(0);
+  await expect(h3MigCard.getByRole("button", { name: "重试迁移" })).toBeVisible();
   await expect(httpProviders.getByText("APIMart 云端", { exact: true })).toBeVisible();
-  await expect(qwenMigCard.getByText(/qwenImage21Local \/ qwenImage21Text → qwenImage21Text/)).toBeVisible();
-  await expect(qwenMigCard.getByText(/qwenImage21Local \/ qwenImage21Edit → qwenImage21Edit/)).toBeVisible();
 
-  // 4. 再次点击「重新检查迁移」验证幂等性（不会重复创建实例）
+  // 4. 重新检查只处理仍显示的供应商，不再触发 Qwen 迁移。
+  const migratedCard = page.locator(".instanceCard", { hasText: comfyUrl }).first();
+  await expect(migratedCard).toBeVisible();
   const instanceCards = page.locator(".instanceCard");
   const instanceCountBefore = await instanceCards.count();
-  expect(instanceCountBefore).toBeGreaterThanOrEqual(1);
+  const recheck = page.waitForResponse("**/api/comfyui/migrations/auto");
   await page.getByRole("button", { name: "重新检查迁移" }).click();
-  await expect(qwenMigCard.getByText("已迁移")).toBeVisible();
+  const recheckResponse = await recheck;
+  expect(recheckResponse.ok()).toBe(true);
+  const { legacyProviderIds } = recheckResponse.request().postDataJSON();
+  expect(legacyProviderIds).toContain("h3Local3060");
+  expect(legacyProviderIds).not.toContain("qwenImage21Local");
+  await expect(page.getByText("已完成旧供应商迁移检查")).toBeVisible();
+  await expect(qwenMigCard).toHaveCount(0);
   await expect(instanceCards).toHaveCount(instanceCountBefore);
 
   // 5. 打开迁移后的 ComfyUI 实例详情 -> 打开「安装内置预设」核实 Qwen 预设入口
-  const migratedCard = page.locator(".instanceCard", { hasText: comfyUrl }).first();
   await expect(migratedCard).toBeVisible();
   await migratedCard.getByRole("button", { name: "管理工作流" }).click();
 

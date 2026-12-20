@@ -1,6 +1,6 @@
 <template>
   <div v-if="loaded" class="mediaProviderPanel">
-    <section v-if="legacyMigrations.length > 0 || migrationLoadError" class="protocolSection" aria-labelledby="legacyMigrationsHeading">
+    <section v-if="showMigrations" class="protocolSection" aria-labelledby="legacyMigrationsHeading">
       <div class="sectionHeader">
         <div class="sectionHeading">
           <h3 id="legacyMigrationsHeading">旧供应商迁移与兼容</h3>
@@ -23,7 +23,7 @@
 
       <div class="migrationList">
         <el-card
-          v-for="item in legacyMigrations"
+          v-for="item in visibleMigrations"
           :key="item.legacyProviderId"
           class="migrationCard"
           shadow="never"
@@ -94,7 +94,7 @@
       </div>
     </section>
 
-    <el-divider v-if="legacyMigrations.length > 0 || migrationLoadError" />
+    <el-divider v-if="showMigrations" />
 
     <section class="protocolSection" aria-labelledby="comfyUiInstancesHeading">
       <div class="sectionHeader">
@@ -473,6 +473,16 @@ const groupedInstances = computed(() => groupComfyUiInstances(comfyInstances.val
 const comfyLoadError = ref("");
 const legacyMigrations = ref<LegacyProviderMigrationItem[]>([]);
 const migrationLoadError = ref("");
+// 已迁入实例的供应商只通过实例管理，旧标识仍用于解析已有画布。
+const migratedComfyProviderIds = computed(() => new Set(
+  legacyMigrations.value
+    .filter((item) => item.status === "migrated" && item.targetInstanceId)
+    .map((item) => item.legacyProviderId),
+));
+const visibleMigrations = computed(() =>
+  legacyMigrations.value.filter((item) => !migratedComfyProviderIds.value.has(item.legacyProviderId)),
+);
+const showMigrations = computed(() => visibleMigrations.value.length > 0 || !!migrationLoadError.value);
 const rerunningMigrations = ref(false);
 const retryingProviderId = ref("");
 const retryEndpointOverrides = ref<Record<string, string>>({});
@@ -489,15 +499,9 @@ const testingInstanceId = ref("");
 const deletingInstanceId = ref("");
 
 const providers = ref<MediaProvider[]>([]);
-const httpProviders = computed(() => {
-  // 旧记录保留用于兼容画布引用，迁移成功后只在迁移区展示。
-  const migratedIds = new Set(
-    legacyMigrations.value
-      .filter((item) => item.status === "migrated" && item.targetInstanceId)
-      .map((item) => item.legacyProviderId),
-  );
-  return providers.value.filter((provider) => !migratedIds.has(provider.id));
-});
+const httpProviders = computed(() =>
+  providers.value.filter((provider) => !migratedComfyProviderIds.value.has(provider.id)),
+);
 const providerDialogVisible = ref(false);
 const editorVisible = ref(false);
 const addMode = ref<"builtin" | "custom">("builtin");
@@ -557,7 +561,13 @@ async function rerunAutoMigrations() {
   if (rerunningMigrations.value) return;
   rerunningMigrations.value = true;
   try {
-    const res = await runAutoLegacyMigration();
+    if (migrationLoadError.value) {
+      await loadAll();
+      return;
+    }
+    const legacyProviderIds = visibleMigrations.value.map((item) => item.legacyProviderId);
+    if (!legacyProviderIds.length) return;
+    const res = await runAutoLegacyMigration({ legacyProviderIds });
     legacyMigrations.value = res.items ?? [];
     comfyInstances.value = await listComfyUiInstances();
     invalidateNodeModels("media");

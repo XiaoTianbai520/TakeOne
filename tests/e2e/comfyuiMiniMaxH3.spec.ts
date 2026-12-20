@@ -254,22 +254,19 @@ test("ComfyUI MiniMax H3 五模式预设、旧 h3Local3060 自动迁移与旧视
     },
   })).toBeOK();
 
-  // 2. 打开设置 -> 媒体模型供应商：旧 h3Local3060 自动迁移成功，展示 5 个模型别名
+  // 2. 自动迁移成功后直接展示实例，不再保留旧供应商区和分隔线。
   await page.goto("/#/home");
   await page.reload();
   await page.getByRole("button", { name: "设置", exact: true }).click();
   await page.getByRole("button", { name: "媒体模型供应商", exact: true }).click();
 
-  const h3MigCard = page.locator(".migrationCard[data-legacy-provider-id='h3Local3060']");
-  await expect(h3MigCard).toBeVisible({ timeout: 20000 });
-  await expect(h3MigCard.getByText("已迁移")).toBeVisible({ timeout: 20000 });
-  for (const modelId of ["h3T2v", "h3I2v", "h3Fl2v", "h3L2v", "h3R2v"]) {
-    await expect(h3MigCard.getByText(new RegExp(`h3Local3060 / ${modelId} → ${modelId}`))).toBeVisible();
-  }
+  const migratedCard = page.locator(".instanceCard", { hasText: comfyUrl }).first();
+  await expect(migratedCard).toBeVisible({ timeout: 20000 });
+  await expect(page.locator(".mediaProviderPanel > :first-child")).toHaveAccessibleName("ComfyUI 服务实例");
+  await expect(page.getByRole("heading", { name: "旧供应商迁移与兼容" })).toHaveCount(0);
+  await expect(page.locator(".mediaProviderPanel")).not.toContainText("h3Local3060");
 
   // 3. 打开迁移后的 ComfyUI 实例工作流与「安装内置预设」，核实 MiniMax H3 家族 5 种预设
-  const migratedCard = page.locator(".instanceCard", { hasText: comfyUrl }).first();
-  await expect(migratedCard).toBeVisible();
   await migratedCard.getByRole("button", { name: "管理工作流" }).click();
 
   const workflowsDialog = page.getByRole("dialog", { name: /ComfyUI 工作流/ });

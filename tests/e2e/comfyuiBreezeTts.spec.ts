@@ -294,7 +294,7 @@ test("ComfyUI Breeze TTS 预设与旧供应商迁移：三种模式安装迁移�
     },
   })).toBeOK();
 
-  // 2. 打开设置 -> 媒体模型供应商：未授权时 breezeTtsLocal 显示迁移失败；授权后重试成功并保留 3 个旧画布别名
+  // 2. 未授权时保留迁移入口，重试成功后直接显示 ComfyUI 实例。
   await page.goto("/#/home");
   await page.reload();
   await page.getByRole("button", { name: "设置", exact: true }).click();
@@ -310,10 +310,9 @@ test("ComfyUI Breeze TTS 预设与旧供应商迁移：三种模式安装迁移�
   })).toBeOK();
 
   await breezeMigCard.getByRole("button", { name: "重试迁移" }).click();
-  await expect(breezeMigCard.getByText("已迁移")).toBeVisible({ timeout: 20000 });
-  await expect(breezeMigCard.getByText(/breezeTtsLocal \/ breezeTtsDesign → breezeTtsDesign/)).toBeVisible();
-  await expect(breezeMigCard.getByText(/breezeTtsLocal \/ breezeTtsClone → breezeTtsClone/)).toBeVisible();
-  await expect(breezeMigCard.getByText(/breezeTtsLocal \/ breezeTtsDirection → breezeTtsDirection/)).toBeVisible();
+  await expect(breezeMigCard).toHaveCount(0, { timeout: 20000 });
+  await expect(page.getByRole("region", { name: "旧供应商迁移与兼容" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "重新检查迁移" })).toHaveCount(0);
 
   // 3. 在实例工作流弹窗与内置预设弹窗中核实 3 个 Breeze TTS 预设
   const migratedCard = page.locator(".instanceCard", { hasText: comfyUrl }).first();
