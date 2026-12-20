@@ -209,8 +209,8 @@ components:
     selectedBorderColor: "{colors.accent}"
     selectedRingColor: "{colors.accent-soft}"
     rounded: "{rounded.card}"
-    width: 240px
-    padding: "{spacing.space-3}"
+    width: 248px
+    padding: 0
   workspace-rail:
     backgroundColor: "{colors.chrome}"
     borderColor: "{colors.line-soft}"
@@ -277,7 +277,7 @@ components:
 # TakeOne 设计规范
 
 > 版本：3.0（macOS 原生深色毛玻璃 + 轻弹润物理动效体系，参见 [ADR 0006](adr/0006-macos-glass-ui-and-motion-architecture.md)） · 适用范围：TakeOne Web 全部页面、弹窗与组件  
-> 使用规则：每次设计或实现新页面、新组件前，必须先阅读本文与 ADR 0006；新增样式必须优先复用 `--tf-*` 语义令牌、严格嵌套圆角与动效原语（`tfButton` / `tfSegmented` / `motion-v`），关键页面遵循「先交互 HTML 原型验收，再写 Vue」流程。
+> 使用规则：每次设计或实现新页面、新组件前，必须先阅读本文与 ADR 0006；新增样式必须优先复用 `--tf-*` 语义令牌、严格嵌套圆角与动效原语（`liquidButton.vue` / `springSegmented.vue` / `motionTokens.ts` / `motion-v`），关键页面遵循「先交互 HTML 原型验收，再写 Vue」流程。
 
 ## Overview
 
@@ -559,7 +559,27 @@ TakeOne 采用「**明度分层 + 1px 细边框优先、阴影仅用于浮层**�
 - **Don't（移动端与桌面壳禁令）**：严禁制作手机样机设计稿（如 `390×844`），严禁编写 `@media (max-width: 767px)` 等手机专属布局或触控尺寸覆写，严禁设计桌面客户端下载入口或宿主目录选择器。
 - **Do（轻弹润物理动效与五维按钮手感）**：胶囊滑块（`layoutId`）、列表重排（FLIP）、面板展开与停靠↔悬浮形变使用 `motion-v` 轻弹润弹簧（默认 `stiffness: 360, damping: 21`）；按钮具备悬停弹簧微浮、光标追踪液态镜面高光、微磁吸、语义图标微动与点击波纹；全部动效必须完整响应 `prefers-reduced-motion: reduce`。
 - **Don't（低效滥用与视觉噪音）**：不在超过 24 节点的大画布上对每个节点无上限开启实时 `backdrop-filter`；不使用无交互意义的循环闪烁或高饱和霓虹特效；网格圆点背景页统一复用 `pointerGlow.vue`。
-- **Do（严格嵌套圆角与双轨边界）**：外容器圆角统一由 `--ui-radius` 按 `外圆角 = 内圆角 + 内边距` 派生；首页与工作台核心交互面使用轻量自研原语（`tfButton` / `tfSegmented` / `tfCard`），设置/表格/复杂表单继续复用 Element Plus。
+- **Do（严格嵌套圆角与双轨边界）**：外容器圆角统一由 `--ui-radius` 按 `外圆角 = 内圆角 + 内边距` 派生；首页与工作台核心交互面使用轻量自研原语（`liquidButton.vue` / `springSegmented.vue` / `modelPickerButton.vue` / `motionTokens.ts`），设置/表格/复杂表单继续复用 Element Plus（全站浮层已在 `main.scss` 统一毛玻璃化）。
+
+### UI 原语真实路径与导出速查
+
+| 原语 / 组件 | 源码路径 | 核心导出与用途 |
+| --- | --- | --- |
+| 弹簧与液态表面原语 | `apps/web/src/components/ui/motionTokens.ts` | `springBouncy` / `springLayout` / `springPanel` / `springSnappy`、`useLiquidSurface`、`prefersReducedMotion` |
+| 五维液态玻璃按钮 | `apps/web/src/components/ui/liquidButton.vue` | `variant`（`primary`/`secondary`/`ghost`/`danger`）、光标追踪高光、微磁吸、语义图标微动、双主题波纹 |
+| 弹簧分段胶囊 | `apps/web/src/components/ui/springSegmented.vue` | 基于 `motion-v` `LayoutGroup` + `layoutId` 的平滑形变胶囊；若需绝对定位必须外包 slot 容器 |
+| 节点按钮化模型选择器 | `apps/web/src/nodes/nodeCore/components/modelPickerButton.vue` | 胶囊按钮触发 + 毛玻璃分组弹层 + 顶部搜索，保留 `.el-select.modelSelect` 兼容 E2E |
+
+### Web E2E 不可破坏的 DOM / ARIA 契约
+
+修改 `/workspace` 壳体、画布节点或素材库时必须保留以下被 `tests/e2e/*.spec.ts` 直接断言的契约：
+
+| 区域 | 必须保持的契约 | 对应测试 |
+| --- | --- | --- |
+| 工作台零缝隙布局 | `navigation[aria-label="工作区导航"]` 右边缘贴合 `.vue-flow__pane` 左边缘（`<= 2px`）；`.vue-flow__pane` 右边缘贴合停靠态 `aside[aria-label="AI 对话"]` 左边缘（`<= 2px`）；顶栏高 `56px`（`topOffset: 56`） | `tests/e2e/workbench.spec.ts` |
+| 导航与顶栏标识 | 左导航栏不得出现名为「画布」的按钮；`.crumbs .projectName` 显示项目名；页面中「添加节点」按钮唯一 | `tests/e2e/workbench.spec.ts` |
+| 悬浮素材库 | `role="region" aria-label="素材库"` 悬浮于 `canvasMenu` 下方（`left: 15px, top: 63px`），关闭时必须从 DOM 卸载（`toHaveCount(0)`，用 `v-if` + `AnimatePresence`，不用 `v-show`） | `tests/e2e/workbench.spec.ts` |
+| 生成节点 `promptCard` | 模型选择保留 `.promptCard .el-select.modelSelect` 且文本含模型名；输入区保留 `[contenteditable='true']`；生成按钮保留精确 `aria-label`（`生成视频` / `生成图片` / `生成音频` / `生成` / `停止生成`） | `tests/e2e/comfyui*.spec.ts` |
 
 ## Responsive Behavior
 

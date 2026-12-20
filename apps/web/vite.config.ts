@@ -65,6 +65,7 @@ const prebundleDeps = [
 // 新增 El* 组件时按 kebab-case 去掉 el- 前缀追加，避免首次进入该路由触发二次预构建刷新。
 const elementStyleComponents = [
   "alert",
+  "auto-resizer",
   "button",
   "card",
   "checkbox",
