@@ -124,14 +124,15 @@ function showError(error: unknown, fallback: string) {
 <style scoped lang="scss">
 .audioContent {
   position: relative;
-  min-height: 144px;
+  min-height: 152px;
   display: flex;
   align-items: center;
+  overflow: hidden;
 
   .audioPreview {
     display: block;
     width: 100%;
-    border-radius: var(--el-border-radius-base);
+    padding: 12px;
   }
 
   .fileInput {
@@ -140,12 +141,16 @@ function showError(error: unknown, fallback: string) {
 
   .uploadButton {
     width: 100%;
-    height: 144px;
+    height: 152px;
     padding: 0;
-    color: var(--el-text-color-placeholder);
+    border: 0;
+    background: transparent !important;
+    color: color-mix(in srgb, var(--tf-text) 52%, transparent);
+    transition: color var(--tf-dur-fast) ease, transform var(--tf-dur-spring) var(--tf-ease-bouncy);
 
     &:hover {
-      color: var(--el-color-primary);
+      color: var(--tf-text);
+      transform: scale(1.04);
     }
   }
 }

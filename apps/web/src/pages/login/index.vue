@@ -736,26 +736,29 @@ async function submitRegister() {
           width: 100%;
           height: clamp(40px, 4.6vh, 44px);
           margin-top: var(--gapY);
-          border: 0;
-          border-radius: 10px;
-          background: var(--loginCta);
+          border: 1px solid color-mix(in srgb, var(--loginCta) 68%, #fff 32%);
+          border-radius: var(--tf-r-control);
+          background: linear-gradient(180deg, color-mix(in srgb, var(--loginCta) 88%, #fff 12%) 0%, var(--loginCta) 100%);
           color: var(--loginCtaText);
           font: inherit;
           font-size: var(--textBtn);
           font-weight: 500;
           cursor: pointer;
-          transition: opacity 150ms ease, transform 140ms var(--easeOut);
+          box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.34), var(--tf-shadow-cta);
+          transition: transform var(--tf-dur-spring) var(--tf-ease-bouncy), box-shadow 220ms ease, filter 160ms ease;
 
-          > svg { transition: transform 180ms var(--easeOut); }
+          > svg { transition: transform var(--tf-dur-spring) var(--tf-ease-bouncy); }
 
           &:hover:not(:disabled) {
-            opacity: 0.9;
+            transform: translateY(-1px) scale(1.015);
+            filter: brightness(1.06);
+            box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.42), 0 12px 28px var(--tf-accent-glow);
 
             > svg { transform: translateX(3px); }
           }
 
-          &:active:not(:disabled) { transform: scale(0.985); }
-          &:disabled { opacity: 0.45; cursor: progress; }
+          &:active:not(:disabled) { transform: scale(0.965); }
+          &:disabled { opacity: 0.45; cursor: progress; box-shadow: none; }
           &:focus-visible { outline: 2px solid var(--loginAccent); outline-offset: 2px; }
         }
 

@@ -76,9 +76,26 @@ function leaveAfterLogout() {
       height: 40px;
       margin: 0;
       padding: 0;
-      border-radius: 10px;
+      border: 1px solid transparent;
+      border-radius: var(--tf-r-control);
       color: var(--tf-text-3);
-      &:hover { background: var(--tf-panel-2); color: var(--tf-text); }
+      transition:
+        transform var(--tf-dur-spring) var(--tf-ease-bouncy),
+        background-color var(--tf-dur-fast) ease,
+        border-color var(--tf-dur-fast) ease,
+        color var(--tf-dur-fast) ease;
+
+      &:hover {
+        border-color: var(--tf-line-soft);
+        background: var(--tf-glass-pill-active);
+        color: var(--tf-text);
+        transform: scale(1.05);
+      }
+
+      &:active {
+        transform: scale(0.93);
+        transition-duration: 90ms;
+      }
     }
   }
 }

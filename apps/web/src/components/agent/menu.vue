@@ -172,8 +172,10 @@ async function renameHistory(item: AgentHistory) {
     flex-shrink: 0;
     width: 28px;
     height: 28px;
-    border-radius: 9px;
-    background: linear-gradient(135deg, #2b3f6e, #16213c);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: 8px;
+    background: linear-gradient(145deg, #2b3f6e, #16213c);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2);
     img { width: 17px; height: 17px; }
   }
 
@@ -239,7 +241,23 @@ async function renameHistory(item: AgentHistory) {
       height: 28px;
       margin: 0;
       padding: 0;
-      color: var(--el-text-color-secondary);
+      color: var(--tf-text-2);
+      transition:
+        transform var(--tf-dur-spring) var(--tf-ease-bouncy),
+        background-color var(--tf-dur-fast) ease,
+        color var(--tf-dur-fast) ease;
+
+      &:hover:not(:disabled) {
+        background: var(--tf-glass-pill-active);
+        color: var(--tf-text);
+        transform: scale(1.06);
+      }
+
+      &:active:not(:disabled) {
+        transform: scale(0.92);
+        transition-duration: 90ms;
+      }
+
       .el-icon { font-size: 16px; }
     }
   }

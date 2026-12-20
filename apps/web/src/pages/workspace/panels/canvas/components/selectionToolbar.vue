@@ -1,31 +1,33 @@
 <template>
-  <el-card
-    v-if="visible"
-    ref="toolbar"
-    class="selectionToolbar nodrag nopan nowheel"
-    shadow="never"
-    :bodyStyle="{ padding: '4px' }"
-    :style="toolbarStyle"
-    @pointerdown.stop
-    @mousedown.stop
-    @click.stop
-    @dblclick.stop
-    @contextmenu.stop
-    @keydown.stop>
-    <div class="toolbarActions">
-      <el-button
-        v-for="action in layoutActions"
-        :key="action.mode"
-        text
-        :icon="action.icon"
-        :disabled="!canArrangeSelection"
-        @click="operate(action.mode)">{{ action.label }}</el-button>
-      <span class="toolbarDivider" aria-hidden="true" />
-      <el-button text :icon="IconCopyPlus" :disabled="busy || disabled" @click="operate('duplicate')">创建副本</el-button>
-      <el-button text :icon="IconBoxMultiple" :disabled="busy || disabled" @click="operate('group')">打组</el-button>
-      <el-button text :icon="IconDeselect" :disabled="busy || disabled || !hasGroup" @click="operate('ungroup')">解组</el-button>
-    </div>
-  </el-card>
+  <Transition name="selectionBarPop">
+    <el-card
+      v-if="visible"
+      ref="toolbar"
+      class="selectionToolbar nodrag nopan nowheel"
+      shadow="never"
+      :bodyStyle="{ padding: '5px' }"
+      :style="toolbarStyle"
+      @pointerdown.stop
+      @mousedown.stop
+      @click.stop
+      @dblclick.stop
+      @contextmenu.stop
+      @keydown.stop>
+      <div class="toolbarActions">
+        <el-button
+          v-for="action in layoutActions"
+          :key="action.mode"
+          text
+          :icon="action.icon"
+          :disabled="!canArrangeSelection"
+          @click="operate(action.mode)">{{ action.label }}</el-button>
+        <span class="toolbarDivider" aria-hidden="true" />
+        <el-button text :icon="IconCopyPlus" :disabled="busy || disabled" @click="operate('duplicate')">创建副本</el-button>
+        <el-button text :icon="IconBoxMultiple" :disabled="busy || disabled" @click="operate('group')">打组</el-button>
+        <el-button text :icon="IconDeselect" :disabled="busy || disabled || !hasGroup" @click="operate('ungroup')">解组</el-button>
+      </div>
+    </el-card>
+  </Transition>
 </template>
 
 <script setup lang="ts">
@@ -307,6 +309,12 @@ defineExpose({ operate, startDragCopy, busy });
   position: absolute;
   z-index: 6;
   width: max-content;
+  border: 1px solid var(--tf-line);
+  border-radius: var(--tf-r-card);
+  background: var(--tf-glass-elevated);
+  backdrop-filter: var(--tf-blur-popover);
+  -webkit-backdrop-filter: var(--tf-blur-popover);
+  box-shadow: inset 0 1px 0 var(--tf-specular-top), var(--tf-shadow-float);
   transform: translate(-50%, -100%);
 
   .toolbarActions {
@@ -319,14 +327,33 @@ defineExpose({ operate, startDragCopy, busy });
     .el-button {
       height: 28px;
       margin: 0;
-      padding: 0 8px;
+      padding: 0 9px;
+      border-radius: var(--tf-r-control);
+      color: var(--tf-text-2);
+      transition: background-color var(--tf-dur-fast) ease, color var(--tf-dur-fast) ease, transform var(--tf-dur-spring) var(--tf-ease-bouncy);
+
+      &:hover:not(:disabled) {
+        background: var(--tf-glass-pill-active);
+        color: var(--tf-text);
+        transform: translateY(-1px);
+      }
     }
 
     .toolbarDivider {
       height: 16px;
       margin: 0 4px;
-      border-left: 1px solid var(--el-border-color-lighter);
+      border-left: 1px solid var(--tf-line);
     }
   }
+}
+
+.selectionBarPop-enter-active,
+.selectionBarPop-leave-active {
+  transition: opacity 180ms ease, transform 300ms var(--tf-ease-bouncy);
+}
+.selectionBarPop-enter-from,
+.selectionBarPop-leave-to {
+  opacity: 0;
+  transform: translate(-50%, calc(-100% + 8px)) scale(0.95);
 }
 </style>

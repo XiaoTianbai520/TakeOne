@@ -1,0 +1,2285 @@
+<!DOCTYPE html>
+<html lang="zh-CN" class="dark" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TakeOne v3.1 — macOS 侧栏工作台布局 & 液态玻璃弹簧动效原型</title>
+  <style>
+    /* =========================================================
+       TakeOne Design System v3.1 Prototype Tokens
+       - macOS Native Dark Glass Sidebar App (Raycast / Serein)
+       - Monochrome Base + Single Apple Blue (#0A84FF / #007AFF)
+       - Strict Concentric Radii: outer = inner + padding
+       - Bouncy Physical Spring + Liquid Glass Button Micro-Interactions
+       ========================================================= */
+    :root {
+      --ui-radius: 10px;
+      --tf-r-chip: max(4px, calc(var(--ui-radius) - 3px));
+      --tf-r-control: var(--ui-radius);
+      --tf-r-inner: calc(var(--ui-radius) + 2px);
+      --tf-r-card: calc(var(--ui-radius) + 6px);
+      --tf-r-panel: calc(var(--ui-radius) + 10px);
+      --tf-r-dialog: calc(var(--ui-radius) + 14px);
+      --tf-r-pill: 999px;
+
+      /* Light Theme */
+      --tf-bg: #eef1f6;
+      --tf-bg-deep: #e4e8f0;
+      --tf-sidebar-bg: rgba(246, 248, 252, 0.72);
+      --tf-ambient-1: rgba(120, 155, 220, 0.18);
+      --tf-ambient-2: rgba(165, 175, 198, 0.22);
+      --tf-ambient-3: rgba(0, 122, 255, 0.08);
+      --tf-dot: rgba(18, 28, 45, 0.085);
+      --tf-watermark-dot: rgba(18, 28, 45, 0.14);
+
+      --tf-glass-bar: rgba(248, 250, 253, 0.74);
+      --tf-glass-card: rgba(255, 255, 255, 0.72);
+      --tf-glass-card-hover: rgba(255, 255, 255, 0.88);
+      --tf-glass-elevated: rgba(255, 255, 255, 0.84);
+      --tf-glass-inset: rgba(15, 23, 42, 0.045);
+      --tf-glass-pill-track: rgba(15, 23, 42, 0.06);
+      --tf-glass-pill-active: rgba(255, 255, 255, 0.94);
+      --tf-node-sim: rgba(255, 255, 255, 0.88);
+
+      --tf-border: rgba(15, 23, 42, 0.09);
+      --tf-border-strong: rgba(15, 23, 42, 0.16);
+      --tf-border-soft: rgba(15, 23, 42, 0.06);
+      --tf-specular-top: rgba(255, 255, 255, 0.92);
+      --tf-specular-ring: rgba(255, 255, 255, 0.65);
+      --tf-glare-color: rgba(255, 255, 255, 0.55);
+
+      --tf-text: #111318;
+      --tf-text-2: #525965;
+      --tf-text-3: #838b98;
+
+      --tf-accent: #007AFF;
+      --tf-accent-hover: #0066D6;
+      --tf-accent-soft: rgba(0, 122, 255, 0.12);
+      --tf-accent-ring: rgba(0, 122, 255, 0.28);
+      --tf-accent-glow: rgba(0, 122, 255, 0.28);
+      --tf-on-accent: #FFFFFF;
+
+      --tf-type-text: #D98A16;
+      --tf-type-image: #D94B8A;
+      --tf-type-video: #28A76E;
+      --tf-type-audio: #7A63E6;
+      --tf-danger: #FF3B30;
+      --tf-danger-soft: rgba(255, 59, 48, 0.12);
+
+      --tf-shadow-card: 0 2px 10px rgba(15, 23, 42, 0.04), 0 12px 32px rgba(15, 23, 42, 0.06);
+      --tf-shadow-float: 0 10px 34px rgba(15, 23, 42, 0.10), 0 2px 8px rgba(15, 23, 42, 0.05);
+      --tf-shadow-pill: 0 2px 8px rgba(15, 23, 42, 0.10), 0 1px 2px rgba(15, 23, 42, 0.06);
+      --tf-shadow-cta: 0 6px 20px rgba(0, 122, 255, 0.28), 0 1px 2px rgba(0, 0, 0, 0.12);
+
+      --tf-ease-standard: cubic-bezier(0.22, 1, 0.36, 1);
+      --tf-ease-bouncy: cubic-bezier(0.34, 1.48, 0.64, 1);
+      --tf-dur-fast: 160ms;
+      --tf-dur-base: 260ms;
+
+      --tf-blur-bar: blur(24px) saturate(180%);
+      --tf-blur-card: blur(28px) saturate(175%);
+      --tf-blur-popover: blur(34px) saturate(190%);
+      --sidebar-w: 224px;
+    }
+
+    html.dark {
+      --tf-bg: #08090C;
+      --tf-bg-deep: #050608;
+      --tf-sidebar-bg: rgba(14, 15, 20, 0.64);
+      --tf-ambient-1: rgba(132, 152, 192, 0.11);
+      --tf-ambient-2: rgba(190, 202, 224, 0.06);
+      --tf-ambient-3: rgba(10, 132, 255, 0.10);
+      --tf-dot: rgba(255, 255, 255, 0.072);
+      --tf-watermark-dot: rgba(255, 255, 255, 0.13);
+
+      --tf-glass-bar: rgba(16, 18, 24, 0.64);
+      --tf-glass-card: rgba(26, 28, 35, 0.56);
+      --tf-glass-card-hover: rgba(34, 37, 46, 0.72);
+      --tf-glass-elevated: rgba(28, 30, 38, 0.78);
+      --tf-glass-inset: rgba(0, 0, 0, 0.28);
+      --tf-glass-pill-track: rgba(255, 255, 255, 0.055);
+      --tf-glass-pill-active: rgba(255, 255, 255, 0.125);
+      --tf-node-sim: rgba(24, 26, 33, 0.90);
+
+      --tf-border: rgba(255, 255, 255, 0.085);
+      --tf-border-strong: rgba(255, 255, 255, 0.16);
+      --tf-border-soft: rgba(255, 255, 255, 0.055);
+      --tf-specular-top: rgba(255, 255, 255, 0.16);
+      --tf-specular-ring: rgba(255, 255, 255, 0.055);
+      --tf-glare-color: rgba(255, 255, 255, 0.24);
+
+      --tf-text: #F2F4F8;
+      --tf-text-2: #9CA3B0;
+      --tf-text-3: #646B78;
+
+      --tf-accent: #0A84FF;
+      --tf-accent-hover: #2C96FF;
+      --tf-accent-soft: rgba(10, 132, 255, 0.16);
+      --tf-accent-ring: rgba(10, 132, 255, 0.34);
+      --tf-accent-glow: rgba(10, 132, 255, 0.38);
+      --tf-on-accent: #FFFFFF;
+
+      --tf-type-text: #F0AE4A;
+      --tf-type-image: #F073AB;
+      --tf-type-video: #4FD194;
+      --tf-type-audio: #A794FF;
+      --tf-danger: #FF453A;
+      --tf-danger-soft: rgba(255, 69, 58, 0.16);
+
+      --tf-shadow-card: 0 2px 12px rgba(0, 0, 0, 0.28), 0 14px 36px rgba(0, 0, 0, 0.26);
+      --tf-shadow-float: 0 18px 50px rgba(0, 0, 0, 0.52), 0 2px 10px rgba(0, 0, 0, 0.32);
+      --tf-shadow-pill: 0 2px 10px rgba(0, 0, 0, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+      --tf-shadow-cta: 0 8px 24px rgba(10, 132, 255, 0.36), 0 1px 2px rgba(0, 0, 0, 0.45);
+    }
+
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      height: 100%;
+      background: var(--tf-bg);
+      color: var(--tf-text);
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "PingFang SC", "Microsoft YaHei", sans-serif;
+      font-size: 13px;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+      overflow: hidden;
+      transition: background-color 300ms ease, color 240ms ease;
+    }
+
+    button, input, textarea { font-family: inherit; color: inherit; }
+    button { -webkit-tap-highlight-color: transparent; }
+    ::selection { background: var(--tf-accent-soft); color: var(--tf-text); }
+    button:focus-visible, input:focus-visible, textarea:focus-visible {
+      outline: 2px solid var(--tf-accent);
+      outline-offset: 2px;
+    }
+
+    *::-webkit-scrollbar { width: 6px; height: 6px; }
+    *::-webkit-scrollbar-thumb { background: var(--tf-border-strong); border-radius: 4px; }
+    *::-webkit-scrollbar-track { background: transparent; }
+
+    /* =========================================================
+       Ambient Stage + Dot-Matrix TakeOne Clapperboard Watermark
+       ========================================================= */
+    .ambientStage {
+      position: fixed;
+      inset: 0;
+      z-index: 0;
+      pointer-events: none;
+      overflow: hidden;
+      background:
+        radial-gradient(900px 480px at 60% -10%, var(--tf-ambient-1), transparent 72%),
+        radial-gradient(640px 420px at 22% 76%, var(--tf-ambient-2), transparent 72%),
+        radial-gradient(720px 480px at 88% 24%, var(--tf-ambient-3), transparent 74%),
+        var(--tf-bg);
+    }
+
+    .ambientDots {
+      position: absolute;
+      inset: 0;
+      background-image: radial-gradient(var(--tf-dot) 1px, transparent 1px);
+      background-size: 24px 24px;
+      mask-image: radial-gradient(96% 88% at 56% 42%, #000 0%, rgba(0,0,0,0.45) 60%, transparent 100%);
+      -webkit-mask-image: radial-gradient(96% 88% at 56% 42%, #000 0%, rgba(0,0,0,0.45) 60%, transparent 100%);
+    }
+
+    /* Subtle Dot-Matrix Clapperboard Watermark (Right Backdrop) */
+    .watermarkCanvas {
+      position: absolute;
+      right: -20px;
+      bottom: 4%;
+      width: 560px;
+      height: 560px;
+      opacity: 0.72;
+      pointer-events: none;
+    }
+
+    .pointerGlowHalo, .pointerGlowDots { position: absolute; inset: 0; }
+    .pointerGlowHalo {
+      opacity: var(--haloOpacity, 0.70);
+      transition: opacity 420ms ease;
+      background: radial-gradient(
+        740px circle at var(--pointerX, 60%) var(--pointerY, 20%),
+        color-mix(in srgb, var(--tf-accent) 12%, transparent) 0%,
+        color-mix(in srgb, var(--tf-accent) 4.5%, transparent) 38%,
+        transparent 72%
+      );
+    }
+    .pointerGlowDots {
+      opacity: var(--dotOpacity, 0);
+      transition: opacity 380ms ease;
+      background-image: radial-gradient(color-mix(in srgb, var(--tf-accent) 46%, rgba(255,255,255,0.22)) 1px, transparent 1px);
+      background-size: 24px 24px;
+      mask-image: radial-gradient(340px circle at var(--pointerX, 60%) var(--pointerY, 20%), #000 0%, rgba(0,0,0,0.4) 50%, transparent 100%);
+      -webkit-mask-image: radial-gradient(340px circle at var(--pointerX, 60%) var(--pointerY, 20%), #000 0%, rgba(0,0,0,0.4) 50%, transparent 100%);
+    }
+    .ambientNoise {
+      position: absolute;
+      inset: 0;
+      opacity: 0.026;
+      background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+    }
+
+    /* =========================================================
+       Glass Surface Primitives
+       ========================================================= */
+    .glassSurface {
+      background: var(--tf-glass-card);
+      backdrop-filter: var(--tf-blur-card);
+      -webkit-backdrop-filter: var(--tf-blur-card);
+      border: 1px solid var(--tf-border);
+      box-shadow: inset 0 1px 0 var(--tf-specular-top), inset 0 0 0 1px var(--tf-specular-ring), var(--tf-shadow-card);
+    }
+    .glassElevated {
+      background: var(--tf-glass-elevated);
+      backdrop-filter: var(--tf-blur-popover);
+      -webkit-backdrop-filter: var(--tf-blur-popover);
+      border: 1px solid var(--tf-border-strong);
+      box-shadow: inset 0 1px 0 var(--tf-specular-top), var(--tf-shadow-float);
+    }
+
+    /* =========================================================
+       UPGRADED LIQUID GLASS BUTTONS (5-Dimensional Motion!)
+       1. Hover Bouncy Spring Lift + Micro-Scale
+       2. Cursor-Tracking Specular Glare across Glass Surface
+       3. Subtle Magnetic Cursor Pull (2-3px)
+       4. Icon Semantic Micro-Motion (+ spin, sparkle shift, danger shake)
+       5. Tactile Press Ripple + Deep Press Bounce-Back
+       ========================================================= */
+    .tfBtn {
+      --mx: 50%;
+      --my: 50%;
+      --glareOpacity: 0;
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      overflow: hidden;
+      cursor: pointer;
+      user-select: none;
+      will-change: transform;
+      transition: background-color 180ms ease, border-color 180ms ease, color 180ms ease, box-shadow 260ms var(--tf-ease-standard);
+    }
+
+    /* Cursor-Tracking Liquid Specular Glare Layer */
+    .tfBtn::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      border-radius: inherit;
+      opacity: var(--glareOpacity);
+      pointer-events: none;
+      background: radial-gradient(
+        110px circle at var(--mx) var(--my),
+        var(--tf-glare-color) 0%,
+        transparent 70%
+      );
+      transition: opacity 220ms ease;
+      z-index: 0;
+    }
+
+    /* One-shot Specular Sweep on Hover for Primary Buttons */
+    .tfBtn.btnPrimary::after {
+      content: "";
+      position: absolute;
+      inset: -40% -20%;
+      background: linear-gradient(112deg, transparent 36%, rgba(255, 255, 255, 0.34) 50%, transparent 64%);
+      transform: translateX(-115%);
+      pointer-events: none;
+      z-index: 0;
+    }
+    .tfBtn.btnPrimary:hover::after {
+      transform: translateX(115%);
+      transition: transform 640ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    .tfBtn > * { position: relative; z-index: 1; }
+
+    /* Ripple Flash on Click */
+    .btnRipple {
+      position: absolute;
+      border-radius: 50%;
+      pointer-events: none;
+      transform: translate(-50%, -50%) scale(0);
+      background: radial-gradient(circle, rgba(255, 255, 255, 0.42) 0%, rgba(255, 255, 255, 0) 72%);
+      animation: rippleOut 540ms var(--tf-ease-standard) forwards;
+      z-index: 0 !important;
+    }
+    @keyframes rippleOut {
+      0% { transform: translate(-50%, -50%) scale(0); opacity: 0.9; }
+      100% { transform: translate(-50%, -50%) scale(2.8); opacity: 0; }
+    }
+
+    /* Semantic Icon Micro-Motion inside Buttons */
+    .tfBtn .btnIconGlyph {
+      display: inline-flex;
+      transition: transform 420ms var(--tf-ease-bouncy);
+    }
+    .tfBtn:hover .glyphRotate { transform: rotate(90deg) scale(1.1); }
+    .tfBtn:hover .glyphSend { transform: translate(1.5px, -1.5px) scale(1.08); }
+    .tfBtn:hover .glyphSpark { transform: rotate(-14deg) scale(1.14); }
+    .tfBtn:hover .glyphTrash { transform: rotate(-10deg) scale(1.08); }
+
+    @keyframes dangerNudge {
+      0%, 100% { transform: translateX(0); }
+      25% { transform: translateX(-3px); }
+      55% { transform: translateX(3px); }
+      80% { transform: translateX(-1.5px); }
+    }
+    .tfBtn.nudging { animation: dangerNudge 320ms ease; }
+
+    /* Button Variants */
+    .btnPrimary {
+      height: 36px;
+      padding: 0 18px;
+      border: 1px solid color-mix(in srgb, var(--tf-accent) 68%, #fff 32%);
+      border-radius: var(--tf-r-control);
+      background: linear-gradient(180deg, color-mix(in srgb, var(--tf-accent) 88%, #fff 12%) 0%, var(--tf-accent) 100%);
+      color: var(--tf-on-accent);
+      font-size: 13px;
+      font-weight: 500;
+      letter-spacing: -0.01em;
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.36), var(--tf-shadow-cta);
+      white-space: nowrap;
+    }
+    .btnPrimary:hover {
+      background: linear-gradient(180deg, color-mix(in srgb, var(--tf-accent-hover) 86%, #fff 14%) 0%, var(--tf-accent-hover) 100%);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45), 0 12px 30px var(--tf-accent-glow);
+    }
+
+    .btnPrimaryCircle {
+      width: 34px;
+      height: 34px;
+      padding: 0;
+      border-radius: 50%;
+    }
+
+    .btnGlass {
+      height: 36px;
+      padding: 0 15px;
+      border: 1px solid var(--tf-border);
+      border-radius: var(--tf-r-control);
+      background: var(--tf-glass-card);
+      backdrop-filter: var(--tf-blur-bar);
+      -webkit-backdrop-filter: var(--tf-blur-bar);
+      color: var(--tf-text-2);
+      font-size: 12.5px;
+      font-weight: 500;
+      box-shadow: inset 0 1px 0 var(--tf-specular-top), 0 2px 8px rgba(0, 0, 0, 0.16);
+      white-space: nowrap;
+      text-decoration: none;
+    }
+    .btnGlass:hover {
+      border-color: var(--tf-border-strong);
+      background: var(--tf-glass-card-hover);
+      color: var(--tf-text);
+      box-shadow: inset 0 1px 0 var(--tf-specular-top), 0 8px 22px rgba(0, 0, 0, 0.28);
+    }
+    .btnGlass.pill { border-radius: var(--tf-r-pill); height: 32px; padding: 0 13px; }
+
+    .btnIcon {
+      width: 36px;
+      height: 36px;
+      padding: 0;
+      border: 1px solid var(--tf-border);
+      border-radius: var(--tf-r-control);
+      background: var(--tf-glass-card);
+      color: var(--tf-text-2);
+      box-shadow: inset 0 1px 0 var(--tf-specular-top);
+    }
+    .btnIcon:hover {
+      border-color: var(--tf-border-strong);
+      background: var(--tf-glass-card-hover);
+      color: var(--tf-text);
+      box-shadow: inset 0 1px 0 var(--tf-specular-top), 0 8px 20px rgba(0, 0, 0, 0.26);
+    }
+
+    .btnDanger {
+      height: 36px;
+      padding: 0 15px;
+      border: 1px solid color-mix(in srgb, var(--tf-danger) 30%, var(--tf-border));
+      border-radius: var(--tf-r-control);
+      background: var(--tf-glass-card);
+      color: var(--tf-danger);
+      font-size: 12.5px;
+      font-weight: 500;
+      box-shadow: inset 0 1px 0 rgba(255, 110, 100, 0.14);
+      white-space: nowrap;
+    }
+    .btnDanger:hover {
+      border-color: color-mix(in srgb, var(--tf-danger) 58%, transparent);
+      background: var(--tf-danger-soft);
+      box-shadow: inset 0 1px 0 rgba(255, 140, 130, 0.22), 0 8px 24px rgba(255, 69, 58, 0.20);
+    }
+
+    /* =========================================================
+       Physics Spring Segmented Control (Horizontal)
+       ========================================================= */
+    .springSeg {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      padding: 3px;
+      border: 1px solid var(--tf-border);
+      border-radius: var(--tf-r-pill);
+      background: var(--tf-glass-pill-track);
+      backdrop-filter: var(--tf-blur-bar);
+      -webkit-backdrop-filter: var(--tf-blur-bar);
+      box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.16);
+      user-select: none;
+    }
+    .springSeg.compact { border-radius: calc(var(--tf-r-control) + 3px); }
+    .springSegThumb {
+      position: absolute;
+      top: 3px;
+      left: 0;
+      height: calc(100% - 6px);
+      border-radius: var(--tf-r-pill);
+      background: var(--tf-glass-pill-active);
+      border: 1px solid var(--tf-border-strong);
+      box-shadow: var(--tf-shadow-pill);
+      pointer-events: none;
+      will-change: transform, width;
+      z-index: 0;
+    }
+    .springSeg.compact .springSegThumb { border-radius: var(--tf-r-control); }
+    .springSegBtn {
+      position: relative;
+      z-index: 1;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      height: 28px;
+      padding: 0 13px;
+      border: 0;
+      border-radius: var(--tf-r-pill);
+      background: transparent;
+      color: var(--tf-text-2);
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: color 180ms ease;
+    }
+    .springSegBtn:hover, .springSegBtn[aria-selected="true"] { color: var(--tf-text); }
+    .springSeg.compact .springSegBtn { width: 30px; height: 26px; padding: 0; border-radius: var(--tf-r-control); }
+
+    /* =========================================================
+       DESKTOP SIDEBAR APP SHELL (Inspired by Screenshot 1)
+       ========================================================= */
+    .desktopShell {
+      position: relative;
+      z-index: 1;
+      display: flex;
+      height: 100dvh;
+      width: 100vw;
+      overflow: hidden;
+    }
+
+    /* Left Collapsible Frosted Sidebar */
+    .sidebar {
+      width: var(--sidebar-w);
+      flex: 0 0 var(--sidebar-w);
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+      padding: 14px 12px;
+      background: var(--tf-sidebar-bg);
+      backdrop-filter: var(--tf-blur-bar);
+      -webkit-backdrop-filter: var(--tf-blur-bar);
+      border-right: 1px solid var(--tf-border-soft);
+      z-index: 20;
+      transition: width 440ms var(--tf-ease-bouncy), flex-basis 440ms var(--tf-ease-bouncy), padding 360ms ease;
+    }
+    .desktopShell.collapsed {
+      --sidebar-w: 68px;
+    }
+    .desktopShell.collapsed .sidebar {
+      padding: 14px 11px;
+    }
+
+    .sidebarHeader {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      height: 40px;
+      padding: 0 4px 0 8px;
+      margin-bottom: 14px;
+    }
+    .desktopShell.collapsed .sidebarHeader {
+      justify-content: center;
+      padding: 0;
+    }
+
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 16.5px;
+      font-weight: 600;
+      letter-spacing: -0.025em;
+      overflow: hidden;
+    }
+    .brandMark {
+      display: grid;
+      place-items: center;
+      width: 28px;
+      height: 28px;
+      border-radius: calc(var(--ui-radius) - 2px);
+      background: linear-gradient(135deg, #2B3F6E, #16213C);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24), 0 4px 14px rgba(10, 20, 45, 0.36);
+      flex-shrink: 0;
+    }
+    .brandMark svg { width: 17px; height: 17px; display: block; }
+    .brandText {
+      white-space: nowrap;
+      transition: opacity 180ms ease, width 240ms ease;
+    }
+    .desktopShell.collapsed .brandText,
+    .desktopShell.collapsed .collapseBtn {
+      display: none;
+    }
+
+    .collapseBtn {
+      width: 28px;
+      height: 28px;
+      border: 1px solid transparent;
+      border-radius: var(--tf-r-chip);
+      background: transparent;
+      color: var(--tf-text-3);
+      display: grid;
+      place-items: center;
+      cursor: pointer;
+    }
+    .collapseBtn:hover {
+      background: var(--tf-glass-pill-track);
+      border-color: var(--tf-border-soft);
+      color: var(--tf-text);
+    }
+
+    /* Vertical Spring Navigation Track */
+    .navGroup {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .navSpringIndicator {
+      position: absolute;
+      left: 0;
+      right: 0;
+      top: 0;
+      height: 38px;
+      border-radius: var(--tf-r-control);
+      background: var(--tf-glass-pill-active);
+      border: 1px solid var(--tf-border-strong);
+      box-shadow: inset 0 1px 0 var(--tf-specular-top), 0 4px 14px rgba(0, 0, 0, 0.22);
+      pointer-events: none;
+      will-change: transform, height;
+      z-index: 0;
+    }
+
+    .navItem {
+      position: relative;
+      z-index: 1;
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: flex-start;
+      gap: 10px;
+      height: 38px;
+      padding: 0 10px 0 8px;
+      border: 0;
+      border-radius: var(--tf-r-control);
+      background: transparent;
+      color: var(--tf-text-2);
+      font-size: 13px;
+      font-weight: 500;
+      text-align: left;
+      cursor: pointer;
+      white-space: nowrap;
+      overflow: hidden;
+      transition: color 180ms ease, background-color 160ms ease;
+    }
+    .navItem:hover { color: var(--tf-text); }
+    .navItem[aria-current="page"] { color: var(--tf-text); }
+    .navIconSlot {
+      width: 28px;
+      height: 28px;
+      flex: 0 0 28px;
+      display: grid;
+      place-items: center;
+    }
+    .navItem svg { flex-shrink: 0; transition: transform 360ms var(--tf-ease-bouncy); }
+    .navItem:hover svg { transform: scale(1.1); }
+
+    .navLabel {
+      transition: opacity 180ms ease;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .navBadge {
+      margin-left: auto;
+      padding: 1px 7px;
+      border-radius: var(--tf-r-pill);
+      background: var(--tf-glass-pill-track);
+      color: var(--tf-text-3);
+      font-size: 10.5px;
+      font-variant-numeric: tabular-nums;
+    }
+    .desktopShell.collapsed .navItem { justify-content: center; padding: 0; }
+    .desktopShell.collapsed .navLabel,
+    .desktopShell.collapsed .navBadge { display: none; }
+
+    .navDivider {
+      height: 1px;
+      margin: 12px 8px;
+      background: var(--tf-border-soft);
+    }
+
+    .sidebarFooter {
+      margin-top: auto;
+      padding-top: 12px;
+      border-top: 1px solid var(--tf-border-soft);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .accountCard {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: flex-start;
+      gap: 10px;
+      padding: 7px 10px 7px 7px;
+      border-radius: var(--tf-r-card);
+      border: 1px solid var(--tf-border-soft);
+      background: var(--tf-glass-pill-track);
+      cursor: pointer;
+      text-align: left;
+      overflow: hidden;
+    }
+    .accountCard:hover {
+      border-color: var(--tf-border-strong);
+      background: var(--tf-glass-card-hover);
+    }
+    .desktopShell.collapsed .accountCard { justify-content: center; padding: 6px; }
+
+    .avatarCircle {
+      width: 28px;
+      height: 28px;
+      border-radius: 50%;
+      flex-shrink: 0;
+      display: grid;
+      place-items: center;
+      background: linear-gradient(145deg, color-mix(in srgb, var(--tf-accent) 72%, #fff 28%), color-mix(in srgb, var(--tf-accent) 75%, #000 25%));
+      color: #fff;
+      font-size: 12px;
+      font-weight: 600;
+      box-shadow: inset 0 1px 0 rgba(255,255,255,0.32);
+    }
+    .accountMeta {
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+    }
+    .accountMeta strong { font-size: 12.5px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .accountMeta span { font-size: 10.5px; color: var(--tf-text-3); }
+    .desktopShell.collapsed .accountMeta { display: none; }
+
+    /* =========================================================
+       RIGHT MAIN STAGE (Scrollable Content + Minimal Utility Bar)
+       ========================================================= */
+    .mainColumn {
+      flex: 1;
+      min-width: 0;
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    .utilityBar {
+      height: 54px;
+      flex: 0 0 54px;
+      padding: 0 28px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      border-bottom: 1px solid var(--tf-border-soft);
+      background: color-mix(in srgb, var(--tf-glass-bar) 70%, transparent);
+      backdrop-filter: var(--tf-blur-bar);
+      -webkit-backdrop-filter: var(--tf-blur-bar);
+    }
+
+    .utilityLeft {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .expandSidebarBtn {
+      display: none;
+    }
+    .desktopShell.collapsed .expandSidebarBtn {
+      display: inline-flex;
+    }
+    .pageCrumb {
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--tf-text-2);
+    }
+
+    .utilityRight {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .radiusPill {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      height: 32px;
+      padding: 0 11px;
+      border-radius: var(--tf-r-pill);
+      border: 1px solid var(--tf-border);
+      background: var(--tf-glass-card);
+      color: var(--tf-text-2);
+      font-size: 11.5px;
+      font-variant-numeric: tabular-nums;
+    }
+    .radiusPill input[type="range"] { width: 58px; accent-color: var(--tf-accent); cursor: pointer; }
+
+    .stageScroll {
+      flex: 1;
+      overflow-y: auto;
+      padding: 36px 40px 56px;
+    }
+
+    .stagePanel {
+      display: none;
+      opacity: 0;
+    }
+    .stagePanel.active {
+      display: block;
+      animation: stageEnter 460ms var(--tf-ease-bouncy) forwards;
+    }
+    @keyframes stageEnter {
+      from { opacity: 0; transform: translateY(12px) scale(0.99); }
+      to { opacity: 1; transform: translateY(0) scale(1); }
+    }
+
+    /* =========================================================
+       HOME OVERVIEW STAGE (Screenshot 1 Architecture, TakeOne Content)
+       ========================================================= */
+    .homeCanvas {
+      max-width: 920px;
+      margin: 0 auto;
+    }
+
+    .compactGreeting {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 18px;
+    }
+    .greetingMark {
+      width: 32px;
+      height: 32px;
+      border-radius: var(--tf-r-control);
+      background: linear-gradient(135deg, #2B3F6E, #16213C);
+      border: 1px solid rgba(255,255,255,0.16);
+      display: grid;
+      place-items: center;
+      box-shadow: inset 0 1px 0 rgba(255,255,255,0.22);
+    }
+    .greetingMark svg { width: 19px; height: 19px; }
+    .compactGreeting h1 {
+      margin: 0;
+      font-size: 24px;
+      font-weight: 600;
+      letter-spacing: -0.025em;
+    }
+
+    /* Concentric Frosted Prompt Card */
+    .promptCard {
+      position: relative;
+      border-radius: var(--tf-r-dialog);
+      padding: 14px 14px 12px;
+      background: var(--tf-glass-elevated);
+      backdrop-filter: var(--tf-blur-popover);
+      -webkit-backdrop-filter: var(--tf-blur-popover);
+      border: 1px solid var(--tf-border-strong);
+      box-shadow: inset 0 1px 0 var(--tf-specular-top), var(--tf-shadow-float);
+      transition: border-color 220ms ease, box-shadow 300ms var(--tf-ease-standard);
+    }
+    .promptCard:focus-within {
+      border-color: color-mix(in srgb, var(--tf-accent) 74%, var(--tf-border-strong));
+      box-shadow: inset 0 1px 0 var(--tf-specular-top), 0 0 0 4px var(--tf-accent-soft), 0 22px 58px rgba(0, 0, 0, 0.44);
+    }
+    .promptCard.dragging {
+      border-color: var(--tf-accent);
+      box-shadow: inset 0 1px 0 var(--tf-specular-top), 0 0 0 4px var(--tf-accent-ring), var(--tf-shadow-float);
+    }
+
+    .promptDropOverlay {
+      position: absolute;
+      inset: 6px;
+      z-index: 8;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      border-radius: calc(var(--tf-r-dialog) - 6px);
+      border: 1.5px dashed var(--tf-accent);
+      background: color-mix(in srgb, var(--tf-glass-elevated) 92%, var(--tf-accent) 8%);
+      backdrop-filter: blur(18px);
+      opacity: 0;
+      transform: scale(0.95);
+      pointer-events: none;
+      transition: opacity 200ms ease, transform 340ms var(--tf-ease-bouncy);
+    }
+    .promptCard.dragging .promptDropOverlay { opacity: 1; transform: scale(1); }
+
+    .attachmentRow { display: flex; flex-wrap: wrap; gap: 7px; margin-bottom: 8px; }
+    .attachmentRow:empty { display: none; }
+    .attachmentChip {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      height: 28px;
+      padding: 0 8px 0 10px;
+      border-radius: var(--tf-r-control);
+      border: 1px solid var(--tf-border);
+      background: var(--tf-glass-pill-track);
+      font-size: 12px;
+      animation: chipPop 360ms var(--tf-ease-bouncy) both;
+    }
+    .attachmentChip .chipDot { width: 6px; height: 6px; border-radius: 50%; }
+    .attachmentChip button {
+      width: 18px; height: 18px; border: 0; border-radius: 50%;
+      background: transparent; color: var(--tf-text-3); cursor: pointer;
+    }
+    .attachmentChip button:hover { background: var(--tf-glass-pill-active); color: var(--tf-text); }
+    @keyframes chipPop {
+      from { opacity: 0; transform: scale(0.76) translateY(4px); }
+      to { opacity: 1; transform: scale(1) translateY(0); }
+    }
+
+    .promptTextarea {
+      width: 100%;
+      min-height: 82px;
+      padding: 4px 6px;
+      border: 0;
+      outline: none !important;
+      resize: none;
+      background: transparent;
+      color: var(--tf-text);
+      font-size: 14.5px;
+      line-height: 1.7;
+    }
+    .promptTextarea::placeholder { color: var(--tf-text-3); }
+
+    .promptFooter {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-top: 8px;
+      padding-top: 10px;
+      border-top: 1px solid var(--tf-border-soft);
+    }
+
+    .subtleChipBtn {
+      height: 30px;
+      padding: 0 10px;
+      border-radius: var(--tf-r-pill);
+      border: 1px solid var(--tf-border-soft);
+      background: var(--tf-glass-pill-track);
+      color: var(--tf-text-2);
+      font-size: 12px;
+      font-weight: 500;
+      gap: 6px;
+    }
+    .subtleChipBtn:hover {
+      border-color: var(--tf-border-strong);
+      color: var(--tf-text);
+      background: var(--tf-glass-card-hover);
+    }
+
+    .modelSelectWrap { position: relative; margin-left: auto; }
+    .glassPopover {
+      position: absolute;
+      right: 0;
+      bottom: calc(100% + 10px);
+      width: 248px;
+      padding: 7px;
+      border-radius: var(--tf-r-panel);
+      z-index: 30;
+      opacity: 0;
+      transform: translateY(8px) scale(0.93);
+      transform-origin: bottom right;
+      pointer-events: none;
+      transition: opacity 180ms ease, transform 360ms var(--tf-ease-bouncy);
+    }
+    .glassPopover.open { opacity: 1; transform: translateY(0) scale(1); pointer-events: auto; }
+    .popoverItem {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 8px 10px;
+      border: 0;
+      border-radius: var(--tf-r-control);
+      background: transparent;
+      color: var(--tf-text-2);
+      font-size: 12.5px;
+      cursor: pointer;
+      transition: background-color 140ms ease, color 140ms ease;
+    }
+    .popoverItem:hover { background: var(--tf-glass-pill-track); color: var(--tf-text); }
+    .popoverItem.active { background: var(--tf-accent-soft); color: var(--tf-accent); font-weight: 500; }
+
+    /* Section Rows inside Home Overview */
+    .homeBlock {
+      margin-top: 32px;
+    }
+    .blockHeader {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 14px;
+    }
+    .blockHeader h2 {
+      margin: 0;
+      font-size: 15px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+    }
+    .moreLink {
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      padding: 4px 10px;
+      border: 0;
+      border-radius: var(--tf-r-pill);
+      background: transparent;
+      color: var(--tf-accent);
+      font-size: 12.5px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+    .moreLink:hover { background: var(--tf-accent-soft); }
+
+    /* Recent Projects Row (First Card = + 新建项目 like Screenshot 1!) */
+    .recentRow {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 14px;
+    }
+
+    .createProjectCard {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      min-height: 186px;
+      padding: 18px;
+      border-radius: var(--tf-r-panel);
+      border: 1px dashed var(--tf-border-strong);
+      background: color-mix(in srgb, var(--tf-glass-card) 70%, transparent);
+      backdrop-filter: var(--tf-blur-card);
+      -webkit-backdrop-filter: var(--tf-blur-card);
+      text-align: center;
+      cursor: pointer;
+      transition: border-color 200ms ease, background-color 200ms ease, box-shadow 260ms ease;
+    }
+    .createProjectCard:hover {
+      border-color: color-mix(in srgb, var(--tf-accent) 68%, var(--tf-border-strong));
+      background: var(--tf-glass-card-hover);
+      box-shadow: inset 0 1px 0 var(--tf-specular-top), 0 12px 32px rgba(0, 0, 0, 0.30);
+    }
+    .createPlusOrb {
+      width: 42px;
+      height: 42px;
+      border-radius: 50%;
+      display: grid;
+      place-items: center;
+      background: linear-gradient(180deg, color-mix(in srgb, var(--tf-accent) 88%, #fff 12%) 0%, var(--tf-accent) 100%);
+      color: #fff;
+      box-shadow: inset 0 1px 0 rgba(255,255,255,0.36), var(--tf-shadow-cta);
+      transition: transform 420ms var(--tf-ease-bouncy), box-shadow 260ms ease;
+    }
+    .createProjectCard:hover .createPlusOrb {
+      transform: scale(1.12) rotate(90deg);
+      box-shadow: inset 0 1px 0 rgba(255,255,255,0.44), 0 10px 28px var(--tf-accent-glow);
+    }
+    .createProjectCard strong { font-size: 13.5px; font-weight: 500; }
+    .createProjectCard span { font-size: 11.5px; color: var(--tf-text-3); }
+
+    /* Concentric macOS Project Card */
+    .projectCard {
+      position: relative;
+      border-radius: var(--tf-r-panel);
+      padding: 8px;
+      cursor: pointer;
+      will-change: transform, opacity;
+      transition: border-color 180ms ease, background-color 180ms ease, box-shadow 260ms ease;
+    }
+    .projectCard:hover {
+      border-color: var(--tf-border-strong);
+      background: var(--tf-glass-card-hover);
+      box-shadow: inset 0 1px 0 var(--tf-specular-top), var(--tf-shadow-float);
+    }
+    .projectEntry {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      width: 100%;
+      padding: 0;
+      border: 0;
+      background: transparent;
+      text-align: left;
+      cursor: pointer;
+    }
+    .projectGrid.listView .projectEntry { flex-direction: row; align-items: center; gap: 14px; }
+
+    .projectTray {
+      position: relative;
+      height: 102px;
+      border-radius: var(--tf-r-inner);
+      background: var(--tf-glass-inset);
+      border: 1px solid var(--tf-border-soft);
+      overflow: hidden;
+      display: grid;
+      place-items: center;
+    }
+    .projectGrid.listView .projectTray { width: 148px; height: 72px; flex-shrink: 0; }
+    .trayGlow {
+      position: absolute;
+      inset: 0;
+      background: radial-gradient(140px 80px at 50% 0%, rgba(255,255,255,0.065), transparent 72%);
+      opacity: 0.7;
+    }
+    .trayWireframe {
+      position: relative;
+      z-index: 1;
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      opacity: 0.64;
+      transition: transform 400ms var(--tf-ease-bouncy), opacity 220ms ease;
+    }
+    .projectCard:hover .trayWireframe { opacity: 0.96; transform: scale(1.06); }
+    .wireNode {
+      width: 30px; height: 22px;
+      border-radius: 6px;
+      border: 1px solid var(--tf-border-strong);
+      background: var(--tf-glass-card);
+      display: flex; flex-direction: column; justify-content: space-between;
+      padding: 4px 5px;
+      box-shadow: inset 0 1px 0 var(--tf-specular-top);
+    }
+    .wireNode.tall { width: 38px; height: 28px; }
+    .wireDot { width: 4px; height: 4px; border-radius: 50%; }
+    .wireBar { height: 2px; border-radius: 2px; background: var(--tf-border-strong); width: 70%; }
+    .wireLink { width: 12px; height: 1.5px; background: var(--tf-border-strong); border-radius: 2px; }
+
+    .projectBody { padding: 2px 6px 4px; min-width: 0; flex: 1; }
+    .projectGrid.listView .projectBody { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 0 8px 0 0; }
+    .projectName { font-size: 13px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; }
+    .projectMetaRow { display: flex; align-items: center; gap: 7px; margin-top: 6px; }
+    .projectGrid.listView .projectMetaRow { margin-top: 0; }
+    .rolePill {
+      display: inline-flex; align-items: center; height: 19px; padding: 0 7px;
+      border-radius: var(--tf-r-pill); border: 1px solid var(--tf-border);
+      background: var(--tf-glass-pill-track); color: var(--tf-text-2); font-size: 10.5px;
+    }
+    .rolePill.owner { border-color: color-mix(in srgb, var(--tf-accent) 36%, var(--tf-border)); color: var(--tf-accent); background: var(--tf-accent-soft); }
+    .metaMuted { display: inline-flex; align-items: center; gap: 3px; color: var(--tf-text-3); font-size: 11px; font-variant-numeric: tabular-nums; }
+    .projectTime { margin-top: 6px; color: var(--tf-text-3); font-size: 11px; font-variant-numeric: tabular-nums; }
+    .projectGrid.listView .projectTime { margin-top: 0; }
+
+    .projectActions {
+      position: absolute;
+      top: 13px;
+      right: 13px;
+      display: inline-flex;
+      gap: 2px;
+      padding: 3px;
+      border-radius: var(--tf-r-control);
+      background: var(--tf-glass-elevated);
+      backdrop-filter: var(--tf-blur-bar);
+      border: 1px solid var(--tf-border-strong);
+      box-shadow: inset 0 1px 0 var(--tf-specular-top), var(--tf-shadow-pill);
+      opacity: 0;
+      transform: translateY(6px) scale(0.88);
+      pointer-events: none;
+      transition: opacity 180ms ease, transform 360ms var(--tf-ease-bouncy);
+    }
+    .projectCard:hover .projectActions, .projectCard:focus-within .projectActions {
+      opacity: 1; transform: translateY(0) scale(1); pointer-events: auto;
+    }
+    .actionMini {
+      width: 25px; height: 25px; border: 0; border-radius: var(--tf-r-chip);
+      background: transparent; color: var(--tf-text-2); display: grid; place-items: center; cursor: pointer;
+    }
+    .actionMini:hover { background: var(--tf-glass-pill-active); color: var(--tf-text); }
+    .actionMini.danger:hover { background: var(--tf-danger-soft); color: var(--tf-danger); }
+
+    /* Quick Creation Templates (Replaces "探索" with TakeOne's Real Feature!) */
+    .templateRow {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 14px;
+    }
+    .templateCard {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      min-height: 122px;
+      padding: 16px;
+      border-radius: var(--tf-r-panel);
+      text-align: left;
+      cursor: pointer;
+      overflow: hidden;
+    }
+    .templateTop {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .templateIconBox {
+      width: 38px; height: 38px;
+      border-radius: var(--tf-r-control);
+      background: var(--tf-glass-inset);
+      border: 1px solid var(--tf-border);
+      display: grid; place-items: center;
+      color: var(--tf-text);
+      box-shadow: inset 0 1px 0 var(--tf-specular-top);
+      transition: transform 400ms var(--tf-ease-bouncy), color 180ms ease, border-color 180ms ease;
+    }
+    .templateCard:hover .templateIconBox {
+      transform: scale(1.1) rotate(-4deg);
+      color: var(--tf-accent);
+      border-color: color-mix(in srgb, var(--tf-accent) 46%, var(--tf-border));
+    }
+    .templateArrow {
+      color: var(--tf-text-3);
+      transition: transform 360ms var(--tf-ease-bouncy), color 180ms ease;
+    }
+    .templateCard:hover .templateArrow {
+      color: var(--tf-accent);
+      transform: translate(3px, -3px);
+    }
+    .templateBottom strong { display: block; font-size: 13.5px; font-weight: 500; margin-bottom: 3px; }
+    .templateBottom span { display: block; font-size: 11.5px; color: var(--tf-text-3); }
+
+    /* =========================================================
+       PROJECTS FULL VIEW (/home -> 项目)
+       ========================================================= */
+    .projectsCanvas { max-width: 1160px; margin: 0 auto; }
+    .sectionToolbar {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      padding-bottom: 16px;
+      border-bottom: 1px solid var(--tf-border-soft);
+    }
+    .sectionToolbar h2 { margin: 0; font-size: 18px; font-weight: 600; display: inline-flex; align-items: center; gap: 8px; }
+    .countPill {
+      padding: 1px 8px; border-radius: var(--tf-r-pill);
+      background: var(--tf-glass-pill-track); border: 1px solid var(--tf-border-soft);
+      font-size: 11px; color: var(--tf-text-2); font-variant-numeric: tabular-nums;
+    }
+    .toolbarRight { margin-left: auto; display: flex; align-items: center; gap: 8px; }
+    .projectGrid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+      gap: 14px;
+      margin-top: 18px;
+    }
+    .projectGrid.listView { grid-template-columns: 1fr; gap: 10px; }
+
+    /* =========================================================
+       BUTTON & MOTION LAB VIEW
+       ========================================================= */
+    .labCanvas { max-width: 1100px; margin: 0 auto; display: grid; gap: 18px; }
+    .labHeader {
+      display: flex; align-items: center; justify-content: space-between; gap: 16px;
+      padding: 18px 22px; border-radius: var(--tf-r-panel);
+    }
+    .labHeader h2 { margin: 0; font-size: 18px; font-weight: 600; }
+    .labHeader p { margin: 4px 0 0; color: var(--tf-text-2); font-size: 12.5px; }
+    .labGrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+    .labCard { border-radius: var(--tf-r-panel); padding: 20px; display: flex; flex-direction: column; gap: 14px; }
+    .labCardHead { display: flex; align-items: center; justify-content: space-between; }
+    .labCardHead h3 { margin: 0; font-size: 14px; font-weight: 600; }
+    .labBadge { padding: 2px 9px; border-radius: var(--tf-r-pill); background: var(--tf-accent-soft); color: var(--tf-accent); font-size: 11px; font-weight: 500; }
+    .labHint { margin: -6px 0 0; font-size: 12px; color: var(--tf-text-2); }
+
+    .btnShowcaseBox {
+      padding: 20px;
+      border-radius: var(--tf-r-card);
+      background: var(--tf-glass-inset);
+      border: 1px solid var(--tf-border-soft);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .morphSandbox {
+      position: relative;
+      height: 196px;
+      border-radius: var(--tf-r-card);
+      border: 1px solid var(--tf-border);
+      background:
+        radial-gradient(180px circle at 32% 45%, color-mix(in srgb, var(--tf-accent) 16%, transparent), transparent 72%),
+        radial-gradient(var(--tf-dot) 1px, transparent 1px),
+        var(--tf-bg-deep);
+      background-size: auto, 18px 18px;
+      overflow: hidden;
+    }
+    .miniAgentPanel {
+      position: absolute; right: 0; top: 0; width: 156px; height: 100%;
+      border-left: 1px solid var(--tf-border-strong);
+      background: var(--tf-glass-elevated);
+      backdrop-filter: blur(20px) saturate(180%);
+      padding: 10px;
+      display: flex; flex-direction: column; justify-content: space-between;
+      transition: all 460ms var(--tf-ease-bouncy);
+    }
+    .miniAgentPanel.floating {
+      top: 12px; right: 12px; width: 164px; height: calc(100% - 24px);
+      border-radius: var(--tf-r-card); border: 1px solid var(--tf-border-strong);
+      box-shadow: inset 0 1px 0 var(--tf-specular-top), var(--tf-shadow-float);
+    }
+
+    /* Toast */
+    .toastStack {
+      position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%);
+      z-index: 90; display: flex; flex-direction: column; gap: 8px; pointer-events: none;
+    }
+    .glassToast {
+      display: inline-flex; align-items: center; gap: 8px;
+      padding: 9px 16px; border-radius: var(--tf-r-pill); font-size: 12.5px; font-weight: 500;
+      animation: toastIn 420ms var(--tf-ease-bouncy) forwards;
+    }
+    @keyframes toastIn {
+      from { opacity: 0; transform: translateY(16px) scale(0.86); }
+      to { opacity: 1; transform: translateY(0) scale(1); }
+    }
+
+    html.reduced-motion *, html.reduced-motion *::before, html.reduced-motion *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+    }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+      .pointerGlowDots { display: none; }
+    }
+  </style>
+</head>
+<body>
+  <!-- Ambient Backdrop + Dot-Matrix Watermark -->
+  <div class="ambientStage" aria-hidden="true">
+    <div class="ambientDots"></div>
+    <canvas class="watermarkCanvas" id="watermarkCanvas" width="560" height="560"></canvas>
+    <div class="pointerGlowHalo" id="glowHalo"></div>
+    <div class="pointerGlowDots" id="glowDots"></div>
+    <div class="ambientNoise"></div>
+  </div>
+
+  <div class="desktopShell" id="desktopShell">
+    <!-- ==================== LEFT FROSTED SIDEBAR ==================== -->
+    <aside class="sidebar" aria-label="主导航">
+      <div class="sidebarHeader">
+        <div class="brand">
+          <span class="brandMark" aria-hidden="true">
+            <!-- Exact packages/assets/logo.svg untouched -->
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+              <g transform="translate(256 260) scale(1.05) translate(-512 -512)">
+                <defs>
+                  <mask id="takeoneClapperStripes">
+                    <rect x="-200" y="-200" width="1424" height="1424" fill="white"/>
+                    <polygon points="418,320 454,320 384,460 348,460" fill="black"/>
+                    <polygon points="528,320 564,320 494,460 458,460" fill="black"/>
+                    <polygon points="638,320 674,320 604,460 568,460" fill="black"/>
+                  </mask>
+                </defs>
+                <g transform="rotate(-12 312 422)" mask="url(#takeoneClapperStripes)">
+                  <rect x="312" y="364" width="400" height="58" rx="12" ry="12" fill="#CFE0FF"/>
+                </g>
+                <path d="M 312 456 Q 312 444 324 444 L 554 444 L 496 502 L 370 502 L 370 670 L 654 670 L 654 534 L 506 534 L 596 444 L 700 444 Q 712 444 712 456 L 712 716 Q 712 728 700 728 L 324 728 Q 312 728 312 716 Z" fill="#CFE0FF"/>
+              </g>
+            </svg>
+          </span>
+          <span class="brandText">TakeOne</span>
+        </div>
+        <button class="collapseBtn tfBtn" id="collapseSidebarBtn" type="button" title="收起侧栏" aria-label="收起侧栏">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/></svg>
+        </button>
+      </div>
+
+      <!-- Primary Views (Unified Vertical Alignment: 首页 / 项目 / 设置 + Prototype Lab) -->
+      <nav class="navGroup" id="sidebarNav" aria-label="视图切换">
+        <div class="navSpringIndicator" id="navSpringIndicator"></div>
+        <button class="navItem" type="button" data-stage="home" aria-current="page" title="首页">
+          <span class="navIconSlot"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg></span>
+          <span class="navLabel">首页</span>
+        </button>
+        <button class="navItem" type="button" data-stage="projects" title="项目">
+          <span class="navIconSlot"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg></span>
+          <span class="navLabel">项目</span>
+          <span class="navBadge" id="sidebarProjectCount">6</span>
+        </button>
+        <button class="navItem" type="button" data-action="settings" title="设置">
+          <span class="navIconSlot"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg></span>
+          <span class="navLabel">设置</span>
+        </button>
+        <div class="navDivider"></div>
+        <button class="navItem" type="button" data-stage="lab" title="按钮与弹簧实验室（原型演示）">
+          <span class="navIconSlot"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.8L20 11l-6.1 2.2L12 19l-1.9-5.8L4 11l6.1-2.2z"/></svg></span>
+          <span class="navLabel">弹簧实验室</span>
+          <span class="navBadge">原型</span>
+        </button>
+      </nav>
+
+      <div class="sidebarFooter">
+        <button class="accountCard tfBtn" type="button" onclick="showToast('账号菜单：个人账号 · 管理员后台 · 退出登录')">
+          <span class="avatarCircle">白</span>
+          <span class="accountMeta">
+            <strong>XiaoTianbai</strong>
+            <span>系统管理员</span>
+          </span>
+        </button>
+      </div>
+    </aside>
+
+    <!-- ==================== RIGHT MAIN COLUMN ==================== -->
+    <div class="mainColumn">
+      <header class="utilityBar">
+        <div class="utilityLeft">
+          <button class="btnIcon tfBtn expandSidebarBtn" id="expandSidebarBtn" type="button" title="展开侧栏" aria-label="展开侧栏" style="width:32px;height:32px;">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/></svg>
+          </button>
+          <span class="pageCrumb" id="pageCrumb">首页 · 创意与最近项目</span>
+        </div>
+
+        <div class="utilityRight">
+          <label class="radiusPill" title="拖动测试嵌套圆角法则">
+            <span>圆角</span>
+            <input id="radiusSlider" type="range" min="4" max="14" value="10" />
+            <span id="radiusValue">10px</span>
+          </label>
+          <button class="btnGlass pill tfBtn" id="themeToggleBtn" type="button">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
+            <span id="themeLabel">深色旗舰</span>
+          </button>
+        </div>
+      </header>
+
+      <main class="stageScroll">
+        <!-- ==================== STAGE 1: HOME OVERVIEW ==================== -->
+        <section class="stagePanel active" id="stage-home" aria-label="首页">
+          <div class="homeCanvas">
+            <div class="compactGreeting">
+              <span class="greetingMark" aria-hidden="true">
+                <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+                  <g transform="translate(256 260) scale(1.05) translate(-512 -512)">
+                    <defs>
+                      <mask id="takeoneClapperStripes2">
+                        <rect x="-200" y="-200" width="1424" height="1424" fill="white"/>
+                        <polygon points="418,320 454,320 384,460 348,460" fill="black"/>
+                        <polygon points="528,320 564,320 494,460 458,460" fill="black"/>
+                        <polygon points="638,320 674,320 604,460 568,460" fill="black"/>
+                      </mask>
+                    </defs>
+                    <g transform="rotate(-12 312 422)" mask="url(#takeoneClapperStripes2)">
+                      <rect x="312" y="364" width="400" height="58" rx="12" ry="12" fill="#CFE0FF"/>
+                    </g>
+                    <path d="M 312 456 Q 312 444 324 444 L 554 444 L 496 502 L 370 502 L 370 670 L 654 670 L 654 534 L 506 534 L 596 444 L 700 444 Q 712 444 712 456 L 712 716 Q 712 728 700 728 L 324 728 Q 312 728 312 716 Z" fill="#CFE0FF"/>
+                  </g>
+                </svg>
+              </span>
+              <h1>今天要做点什么？</h1>
+            </div>
+
+            <!-- Frosted Prompt Card (Screenshot 1 Compact Proportions + Liquid Glass) -->
+            <div class="promptCard" id="promptCard">
+              <div class="promptDropOverlay">
+                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" style="color:var(--tf-accent)"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
+                <strong>松开添加参考素材</strong>
+                <span style="color:var(--tf-text-2);font-size:12px;">图片、视频、剧本或分镜文档</span>
+              </div>
+
+              <div class="attachmentRow" id="attachmentRow"></div>
+              <textarea id="promptInput" class="promptTextarea" rows="3" placeholder="把这段文字拆解成连贯的分镜画面…" aria-label="创作描述"></textarea>
+
+              <div class="promptFooter">
+                <button class="btnIcon tfBtn" id="addAttachmentBtn" type="button" style="width:32px;height:32px;border-radius:50%;" title="添加参考附件（也可拖拽文件）" aria-label="添加附件">
+                  <svg class="btnIconGlyph glyphSpark" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
+                </button>
+
+                <button class="subtleChipBtn tfBtn" type="button" onclick="showToast('默认新建项目并在画布中启动 TakeOne 助手')">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>
+                  <span>新建项目并开始</span>
+                </button>
+
+                <div class="modelSelectWrap">
+                  <button class="subtleChipBtn tfBtn" id="modelTrigger" type="button" aria-expanded="false">
+                    <span style="width:6px;height:6px;border-radius:50%;background:var(--tf-accent);"></span>
+                    <span id="selectedModelLabel">Claude Sonnet 4.5</span>
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m6 9 6 6 6-6"/></svg>
+                  </button>
+                  <div class="glassPopover glassElevated" id="modelPopover" role="menu">
+                    <button class="popoverItem active" type="button" data-model="Claude Sonnet 4.5"><span>Claude Sonnet 4.5</span><small>推荐</small></button>
+                    <button class="popoverItem" type="button" data-model="Gemini 2.5 Pro"><span>Gemini 2.5 Pro</span><small>长剧本</small></button>
+                    <button class="popoverItem" type="button" data-model="DeepSeek V3.1"><span>DeepSeek V3.1</span><small>高性价比</small></button>
+                  </div>
+                </div>
+
+                <button class="btnPrimary btnPrimaryCircle tfBtn magnetic" id="startCreateBtn" type="button" title="开始创作" aria-label="开始创作">
+                  <svg class="btnIconGlyph glyphSend" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg>
+                </button>
+              </div>
+            </div>
+
+            <!-- Block 1: Projects (First Card = + 新建项目 + Recent 3) -->
+            <div class="homeBlock">
+              <div class="blockHeader">
+                <h2>项目</h2>
+                <button class="moreLink tfBtn" id="moreProjectsBtn" type="button">
+                  <span>更多</span>
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m9 18 6-6-6-6"/></svg>
+                </button>
+              </div>
+
+              <div class="recentRow" id="recentProjectsRow"></div>
+            </div>
+
+            <!-- Block 2: Quick Creation Templates (TakeOne's Real Feature) -->
+            <div class="homeBlock">
+              <div class="blockHeader">
+                <h2>快捷创作模板</h2>
+              </div>
+
+              <div class="templateRow">
+                <button class="templateCard glassSurface tfBtn" type="button" data-prompt="把这段雨夜重逢的故事拆成 6 个连贯分镜，补充景别、运镜、画面描述与时长。">
+                  <div class="templateTop">
+                    <span class="templateIconBox">
+                      <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="M7 4v16M17 4v16M2 9h5M17 9h5M2 15h5M17 15h5"/></svg>
+                    </span>
+                    <svg class="templateArrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M7 17 17 7M7 7h10v10"/></svg>
+                  </div>
+                  <div class="templateBottom">
+                    <strong>短剧分镜</strong>
+                    <span>从小说章节拆解为分镜脚本与画面</span>
+                  </div>
+                </button>
+
+                <button class="templateCard glassSurface tfBtn" type="button" data-prompt="为赛博古风悬疑主角生成角色设定与三视图，锁定后续所有镜头中的面部与服饰一致。">
+                  <div class="templateTop">
+                    <span class="templateIconBox">
+                      <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+                    </span>
+                    <svg class="templateArrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M7 17 17 7M7 7h10v10"/></svg>
+                  </div>
+                  <div class="templateBottom">
+                    <strong>角色设定</strong>
+                    <span>生成三视图，锁定全剧一致形象</span>
+                  </div>
+                </button>
+
+                <button class="templateCard glassSurface tfBtn" type="button" data-prompt="创作一支 30 秒极简工业设计产品宣传片，拆成 5 个镜头，光影克制有质感。">
+                  <div class="templateTop">
+                    <span class="templateIconBox">
+                      <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65"><path d="m16 13 5.223 3.482a.5.5 0 0 0 .777-.416V7.87a.5.5 0 0 0-.752-.432L16 10.5"/><rect x="2" y="6" width="14" height="12" rx="2.5"/></svg>
+                    </span>
+                    <svg class="templateArrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M7 17 17 7M7 7h10v10"/></svg>
+                  </div>
+                  <div class="templateBottom">
+                    <strong>产品宣传片</strong>
+                    <span>一句话生成 30 秒产品短片</span>
+                  </div>
+                </button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ==================== STAGE 2: ALL PROJECTS ==================== -->
+        <section class="stagePanel" id="stage-projects" aria-label="全部项目">
+          <div class="projectsCanvas">
+            <div class="sectionToolbar">
+              <h2>全部项目 <span class="countPill" id="projectCount">6</span></h2>
+
+              <div class="springSeg" id="scopeSeg" role="tablist">
+                <div class="springSegThumb"></div>
+                <button class="springSegBtn" type="button" role="tab" data-val="all" aria-selected="true">全部</button>
+                <button class="springSegBtn" type="button" role="tab" data-val="owned" aria-selected="false">我拥有的</button>
+                <button class="springSegBtn" type="button" role="tab" data-val="shared" aria-selected="false">共享给我的</button>
+              </div>
+
+              <div class="toolbarRight">
+                <button class="btnPrimary tfBtn magnetic" id="newProjectTopBtn" type="button">
+                  <svg class="btnIconGlyph glyphRotate" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 5v14M5 12h14"/></svg>
+                  <span>新建项目</span>
+                </button>
+                <button class="btnIcon tfBtn magnetic" id="sortBtn" type="button" title="切换排序（FLIP 重排）">
+                  <svg id="sortIcon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 6h9M4 12h7M4 18h5M15 15l3 3 3-3M18 6v12"/></svg>
+                </button>
+                <div class="springSeg compact" id="viewModeSeg" role="tablist">
+                  <div class="springSegThumb"></div>
+                  <button class="springSegBtn" type="button" role="tab" data-val="grid" aria-selected="true" title="网格视图">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+                  </button>
+                  <button class="springSegBtn" type="button" role="tab" data-val="list" aria-selected="false" title="列表视图">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div class="projectGrid" id="fullProjectGrid"></div>
+          </div>
+        </section>
+
+        <!-- ==================== STAGE 3: BUTTON & MOTION LAB ==================== -->
+        <section class="stagePanel" id="stage-lab" aria-label="按钮与弹簧实验室">
+          <div class="labCanvas">
+            <div class="labHeader glassSurface">
+              <div>
+                <h2>按钮微交互升级 & 轻弹润弹簧实验室</h2>
+                <p>重点试玩下面这 4 个按钮：悬停弹簧轻浮 + 光标追踪液态镜面高光 + 极微磁吸 + 图标语义微动 + 点击液态波纹。</p>
+              </div>
+              <div class="springSeg" id="springPresetSeg" role="tablist">
+                <div class="springSegThumb"></div>
+                <button class="springSegBtn" type="button" role="tab" data-val="bouncy" aria-selected="true">轻弹润 (默认)</button>
+                <button class="springSegBtn" type="button" role="tab" data-val="snappy" aria-selected="false">利落阻尼</button>
+                <button class="springSegBtn" type="button" role="tab" data-val="reduced" aria-selected="false">减少动效</button>
+              </div>
+            </div>
+
+            <div class="labGrid">
+              <!-- Upgraded 4-Button Showcase (Directly addressing Screenshot 2!) -->
+              <div class="labCard glassSurface">
+                <div class="labCardHead">
+                  <h3>1. 你截图里的 4 个按钮（五维液态动效升级版）</h3>
+                  <span class="labBadge">悬浮 + 移动 + 点击都试一下</span>
+                </div>
+                <p class="labHint">把鼠标缓缓扫过每个按钮表面、再按下松开：高光跟手滑过、按钮微磁吸抬起、加号弹性旋转 90°、危险按钮点击带微颤确认。</p>
+
+                <div class="btnShowcaseBox">
+                  <button class="btnPrimary tfBtn magnetic" type="button" onclick="showToast('开始生成：苹果蓝主按钮 + 镜面扫光 + 轻弹回弹')">
+                    <svg class="btnIconGlyph glyphSpark" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3l1.9 5.8L20 11l-6.1 2.2L12 19l-1.9-5.8L4 11l6.1-2.2z"/></svg>
+                    <span>开始生成</span>
+                  </button>
+
+                  <button class="btnGlass tfBtn magnetic" type="button" onclick="showToast('新建画布：光标追踪液态高光 + 弹簧微浮')">
+                    <svg class="btnIconGlyph glyphRotate" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>
+                    <span>新建画布</span>
+                  </button>
+
+                  <button class="btnIcon tfBtn magnetic" type="button" aria-label="添加节点" onclick="showToast('图标按钮：微磁吸 + 90° 弹簧旋动')">
+                    <svg class="btnIconGlyph glyphRotate" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>
+                  </button>
+
+                  <button class="btnDanger tfBtn magnetic" id="dangerDemoBtn" type="button">
+                    <svg class="btnIconGlyph glyphTrash" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
+                    <span>移除节点</span>
+                  </button>
+                </div>
+
+                <div style="display:flex; flex-wrap:wrap; gap:10px; align-items:center;">
+                  <div class="springSeg" id="labStageSeg" role="tablist">
+                    <div class="springSegThumb"></div>
+                    <button class="springSegBtn" type="button" role="tab" data-val="script" aria-selected="true">剧本</button>
+                    <button class="springSegBtn" type="button" role="tab" data-val="board" aria-selected="false">分镜画布</button>
+                    <button class="springSegBtn" type="button" role="tab" data-val="doc" aria-selected="false">文档工作区</button>
+                    <button class="springSegBtn" type="button" role="tab" data-val="render" aria-selected="false">成片</button>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Mini Workspace Agent Morph Preview -->
+              <div class="labCard glassSurface">
+                <div class="labCardHead">
+                  <h3>2. 工作台形变预览（Agent 停靠 ↔ 悬浮）</h3>
+                  <span class="labBadge">二期核心交互</span>
+                </div>
+                <p class="labHint">点击按钮查看停靠态与悬浮毛玻璃卡片之间的轻弹润平滑形变。</p>
+
+                <div style="display:flex; gap:8px;">
+                  <button class="btnGlass tfBtn magnetic" id="toggleMiniDockBtn" type="button" style="height:32px;padding:0 12px;">切换 停靠 ↔ 悬浮</button>
+                </div>
+
+                <div class="morphSandbox">
+                  <div class="miniAgentPanel" id="miniAgentPanel">
+                    <div>
+                      <div style="display:flex; justify-content:space-between; align-items:center; font-size:11.5px; font-weight:600;">
+                        <span>TakeOne 助手</span>
+                        <span id="miniAgentBadge" style="font-size:10px; color:var(--tf-accent);">停靠态</span>
+                      </div>
+                      <div style="margin-top:10px; padding:7px 9px; border-radius:8px; background:var(--tf-glass-pill-track); font-size:11px; color:var(--tf-text-2);">
+                        已拆解 6 个镜头并同步至画布节点。
+                      </div>
+                    </div>
+                    <div style="height:28px; border-radius:8px; background:var(--tf-glass-inset); border:1px solid var(--tf-border); padding:0 8px; display:flex; align-items:center; justify-content:space-between; font-size:10.5px; color:var(--tf-text-3);">
+                      <span>继续描述…</span>
+                      <span style="width:16px;height:16px;border-radius:50%;background:var(--tf-accent);display:inline-block;"></span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <div class="toastStack" id="toastStack" aria-live="polite"></div>
+
+  <script>
+    /* =========================================================
+       1. Interruptible Physical Spring Solver (Bouncy Default)
+       ========================================================= */
+    const SPRING_PRESETS = {
+      bouncy:  { stiffness: 360, damping: 21, mass: 1.0, css: "cubic-bezier(0.34, 1.48, 0.64, 1)" },
+      snappy:  { stiffness: 490, damping: 37, mass: 0.9, css: "cubic-bezier(0.22, 1, 0.36, 1)" },
+      reduced: { stiffness: 2000, damping: 200, mass: 1, css: "linear" }
+    };
+    let activePreset = "bouncy";
+
+    function animateSpring({ from, to, velocity = 0, preset = activePreset, onUpdate, onDone }) {
+      if (preset === "reduced" || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        onUpdate(to, 0);
+        if (onDone) onDone();
+        return { stop() {}, state: () => ({ x: to, v: 0 }) };
+      }
+      const { stiffness, damping, mass } = SPRING_PRESETS[preset];
+      let x = from, v = velocity, last = performance.now(), raf = 0, stopped = false;
+
+      function tick(now) {
+        if (stopped) return;
+        const dt = Math.min((now - last) / 1000, 0.032);
+        last = now;
+        const a = (-stiffness * (x - to) - damping * v) / mass;
+        v += a * dt;
+        x += v * dt;
+        onUpdate(x, v);
+        if (Math.abs(x - to) < 0.002 && Math.abs(v) < 0.02) {
+          onUpdate(to, 0);
+          if (onDone) onDone();
+          return;
+        }
+        raf = requestAnimationFrame(tick);
+      }
+      raf = requestAnimationFrame(tick);
+      return { stop() { stopped = true; cancelAnimationFrame(raf); }, state: () => ({ x, v }) };
+    }
+
+    /* =========================================================
+       2. Upgraded 5D Liquid Glass Button Controller (.tfBtn)
+       Hover Spring Lift + Cursor Glare + Magnetic Pull + Click Ripple + Press Bounce
+       ========================================================= */
+    function bindLiquidButtons(root = document) {
+      root.querySelectorAll(".tfBtn").forEach(el => {
+        if (el.dataset.liquidBound) return;
+        el.dataset.liquidBound = "1";
+
+        const isMagnetic = el.classList.contains("magnetic");
+        let hovered = false;
+        let pressed = false;
+        let scale = 1, vScale = 0;
+        let tx = 0, ty = 0, vTx = 0, vTy = 0;
+        let targetTx = 0, targetTy = 0;
+        let raf = 0;
+        let last = 0;
+
+        function targetScale() {
+          if (pressed) return 0.935;
+          if (hovered) return isMagnetic ? 1.045 : 1.02;
+          return 1;
+        }
+
+        function startPhysics() {
+          if (raf) return;
+          last = performance.now();
+          raf = requestAnimationFrame(stepPhysics);
+        }
+
+        function stepPhysics(now) {
+          if (activePreset === "reduced" || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+            scale = 1; tx = 0; ty = 0; el.style.transform = "";
+            raf = 0; return;
+          }
+          const dt = Math.min((now - last) / 1000, 0.032);
+          last = now;
+          const { stiffness, damping, mass } = SPRING_PRESETS[activePreset];
+          const ts = targetScale();
+          const liftY = hovered && !pressed ? (isMagnetic ? -1.8 : -1) : 0;
+          const tty = targetTy + liftY;
+
+          vScale += ((-stiffness * (scale - ts) - damping * vScale) / mass) * dt;
+          scale += vScale * dt;
+
+          vTx += ((-stiffness * 0.9 * (tx - targetTx) - damping * 1.1 * vTx) / mass) * dt;
+          tx += vTx * dt;
+          vTy += ((-stiffness * 0.9 * (ty - tty) - damping * 1.1 * vTy) / mass) * dt;
+          ty += vTy * dt;
+
+          el.style.transform = `translate3d(${tx.toFixed(2)}px, ${ty.toFixed(2)}px, 0) scale(${scale.toFixed(4)})`;
+
+          const settled =
+            Math.abs(scale - ts) < 0.001 && Math.abs(vScale) < 0.01 &&
+            Math.abs(tx - targetTx) < 0.05 && Math.abs(vTx) < 0.1 &&
+            Math.abs(ty - tty) < 0.05 && Math.abs(vTy) < 0.1;
+
+          if (settled) {
+            if (!hovered && !pressed) el.style.transform = "";
+            raf = 0;
+            return;
+          }
+          raf = requestAnimationFrame(stepPhysics);
+        }
+
+        el.addEventListener("pointerenter", () => {
+          hovered = true;
+          el.style.setProperty("--glareOpacity", "1");
+          startPhysics();
+        });
+
+        el.addEventListener("pointermove", e => {
+          const rect = el.getBoundingClientRect();
+          const rx = e.clientX - rect.left;
+          const ry = e.clientY - rect.top;
+          el.style.setProperty("--mx", `${rx.toFixed(1)}px`);
+          el.style.setProperty("--my", `${ry.toFixed(1)}px`);
+          if (isMagnetic && activePreset !== "reduced") {
+            const nx = (rx / rect.width - 0.5) * 2;
+            const ny = (ry / rect.height - 0.5) * 2;
+            targetTx = nx * 3.2;
+            targetTy = ny * 2.4;
+            startPhysics();
+          }
+        });
+
+        el.addEventListener("pointerleave", () => {
+          hovered = false;
+          pressed = false;
+          targetTx = 0; targetTy = 0;
+          el.style.setProperty("--glareOpacity", "0");
+          startPhysics();
+        });
+
+        el.addEventListener("pointerdown", e => {
+          pressed = true;
+          startPhysics();
+          if (activePreset !== "reduced") {
+            const rect = el.getBoundingClientRect();
+            const r = document.createElement("span");
+            r.className = "btnRipple";
+            const size = Math.max(rect.width, rect.height);
+            r.style.width = `${size}px`;
+            r.style.height = `${size}px`;
+            r.style.left = `${e.clientX - rect.left}px`;
+            r.style.top = `${e.clientY - rect.top}px`;
+            el.appendChild(r);
+            setTimeout(() => r.remove(), 560);
+          }
+        });
+
+        el.addEventListener("pointerup", () => { pressed = false; startPhysics(); });
+        el.addEventListener("pointercancel", () => { pressed = false; targetTx = 0; targetTy = 0; startPhysics(); });
+      });
+    }
+
+    /* =========================================================
+       3. Vertical Sidebar Spring Indicator + Horizontal Segmented
+       ========================================================= */
+    const segRegistry = [];
+
+    function initHorizontalSeg(container, onChange) {
+      const thumb = container.querySelector(".springSegThumb");
+      const buttons = [...container.querySelectorAll(".springSegBtn")];
+      let xAnim = null, wAnim = null, curX = 0, velX = 0, curW = 0, velW = 0;
+
+      function moveThumb(btn, immediate = false) {
+        if (!btn || !btn.offsetWidth) return;
+        const tx = btn.offsetLeft, tw = btn.offsetWidth;
+        if (immediate) {
+          if (xAnim) xAnim.stop(); if (wAnim) wAnim.stop();
+          curX = tx; curW = tw; velX = 0; velW = 0;
+          thumb.style.transform = `translate3d(${curX}px, 0, 0)`;
+          thumb.style.width = `${curW}px`;
+          return;
+        }
+        if (xAnim) { const s = xAnim.state(); curX = s.x; velX = s.v; xAnim.stop(); }
+        if (wAnim) { const s = wAnim.state(); curW = s.x; velW = s.v; wAnim.stop(); }
+        xAnim = animateSpring({
+          from: curX, to: tx, velocity: velX,
+          onUpdate(val, v) {
+            curX = val; velX = v;
+            const stretch = activePreset === "bouncy" ? Math.min(0.06, Math.abs(v) * 0.000085) : 0;
+            thumb.style.transform = `translate3d(${val.toFixed(2)}px, 0, 0) scaleX(${(1 + stretch).toFixed(4)}) scaleY(${(1 - stretch * 0.45).toFixed(4)})`;
+          }
+        });
+        wAnim = animateSpring({
+          from: curW, to: tw, velocity: velW,
+          onUpdate(val, v) { curW = val; velW = v; thumb.style.width = `${val.toFixed(2)}px`; }
+        });
+      }
+
+      buttons.forEach(btn => btn.addEventListener("click", () => {
+        buttons.forEach(b => b.setAttribute("aria-selected", String(b === btn)));
+        moveThumb(btn, false);
+        if (onChange) onChange(btn.dataset.val);
+      }));
+
+      const initial = buttons.find(b => b.getAttribute("aria-selected") === "true") || buttons[0];
+      requestAnimationFrame(() => moveThumb(initial, true));
+      const rec = { recalc: () => moveThumb(buttons.find(b => b.getAttribute("aria-selected") === "true") || buttons[0], true) };
+      segRegistry.push(rec);
+      return rec;
+    }
+
+    // Vertical Sidebar Indicator with Spring Stretch
+    const sidebarNav = document.getElementById("sidebarNav");
+    const navIndicator = document.getElementById("navSpringIndicator");
+    const navButtons = [...sidebarNav.querySelectorAll(".navItem")];
+    let navYAnim = null, navY = 0, navVY = 0;
+
+    function selectStage(stageName, immediate = false) {
+      const targetBtn = navButtons.find(b => b.dataset.stage === stageName) || navButtons[0];
+      navButtons.forEach(b => b.setAttribute("aria-current", b === targetBtn ? "page" : "false"));
+
+      const targetY = targetBtn.offsetTop;
+      if (immediate) {
+        if (navYAnim) navYAnim.stop();
+        navY = targetY; navVY = 0;
+        navIndicator.style.transform = `translate3d(0, ${navY}px, 0)`;
+      } else {
+        if (navYAnim) { const s = navYAnim.state(); navY = s.x; navVY = s.v; navYAnim.stop(); }
+        navYAnim = animateSpring({
+          from: navY, to: targetY, velocity: navVY,
+          onUpdate(val, v) {
+            navY = val; navVY = v;
+            const stretch = activePreset === "bouncy" ? Math.min(0.08, Math.abs(v) * 0.0001) : 0;
+            navIndicator.style.transform = `translate3d(0, ${val.toFixed(2)}px, 0) scaleY(${(1 + stretch).toFixed(4)}) scaleX(${(1 - stretch * 0.35).toFixed(4)})`;
+          }
+        });
+      }
+
+      document.querySelectorAll(".stagePanel").forEach(p => p.classList.remove("active"));
+      document.getElementById(`stage-${stageName}`).classList.add("active");
+      const crumbs = {
+        home: "首页 · 创意与最近项目",
+        projects: "项目 · 全部与协作项目",
+        lab: "按钮与弹簧实验室 · 五维液态交互测试"
+      };
+      document.getElementById("pageCrumb").textContent = crumbs[stageName];
+      requestAnimationFrame(() => segRegistry.forEach(s => s.recalc()));
+    }
+
+    navButtons.forEach(b => b.addEventListener("click", () => {
+      if (b.dataset.action === "settings") {
+        showToast("打开全局设置弹窗（模型供应商 / 技能管理 / 界面 / 账号）");
+        return;
+      }
+      selectStage(b.dataset.stage);
+    }));
+    document.getElementById("moreProjectsBtn").addEventListener("click", () => selectStage("projects"));
+    requestAnimationFrame(() => selectStage("home", true));
+
+    /* =========================================================
+       4. Dot-Matrix TakeOne Clapperboard Backdrop Watermark
+       ========================================================= */
+    function drawDotWatermark() {
+      const canvas = document.getElementById("watermarkCanvas");
+      const ctx = canvas.getContext("2d");
+      const w = canvas.width, h = canvas.height;
+      ctx.clearRect(0, 0, w, h);
+
+      // Draw TakeOne clapperboard silhouette offscreen, then sample into fine monochrome dot matrix
+      const off = document.createElement("canvas");
+      off.width = w; off.height = h;
+      const octx = off.getContext("2d");
+      octx.save();
+      octx.translate(w * 0.56, h * 0.56);
+      octx.rotate(-0.18);
+      octx.fillStyle = "#fff";
+      // Top clapper bar
+      octx.save();
+      octx.rotate(-0.18);
+      octx.beginPath();
+      octx.roundRect(-140, -142, 280, 40, 10);
+      octx.fill();
+      octx.restore();
+      // Main clapper body with T-frame cutout
+      octx.beginPath();
+      octx.roundRect(-140, -84, 280, 200, 18);
+      octx.fill();
+      octx.globalCompositeOperation = "destination-out";
+      octx.beginPath();
+      octx.roundRect(-100, -40, 200, 120, 10);
+      octx.fill();
+      octx.restore();
+
+      const data = octx.getImageData(0, 0, w, h).data;
+      const isDark = document.documentElement.classList.contains("dark");
+      const step = 10;
+      for (let y = 0; y < h; y += step) {
+        for (let x = 0; x < w; x += step) {
+          const alpha = data[(y * w + x) * 4 + 3];
+          if (alpha > 40) {
+            const dx = (x - w * 0.55) / (w * 0.55);
+            const dy = (y - h * 0.55) / (h * 0.55);
+            const fade = Math.max(0.18, 1 - Math.hypot(dx, dy) * 0.82);
+            ctx.fillStyle = isDark
+              ? `rgba(210, 224, 255, ${(fade * 0.14).toFixed(3)})`
+              : `rgba(20, 35, 65, ${(fade * 0.12).toFixed(3)})`;
+            ctx.beginPath();
+            ctx.arc(x, y, 1.35, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+      }
+    }
+    drawDotWatermark();
+
+    /* =========================================================
+       5. Smooth Pointer Ambient Glow
+       ========================================================= */
+    (() => {
+      const halo = document.getElementById("glowHalo");
+      const dots = document.getElementById("glowDots");
+      let curX = window.innerWidth * 0.6, curY = window.innerHeight * 0.2;
+      let tarX = curX, tarY = curY, raf = 0;
+      function step() {
+        curX += (tarX - curX) * 0.10; curY += (tarY - curY) * 0.10;
+        halo.style.setProperty("--pointerX", `${curX.toFixed(1)}px`);
+        halo.style.setProperty("--pointerY", `${curY.toFixed(1)}px`);
+        dots.style.setProperty("--pointerX", `${curX.toFixed(1)}px`);
+        dots.style.setProperty("--pointerY", `${curY.toFixed(1)}px`);
+        if (Math.abs(tarX - curX) > 0.5 || Math.abs(tarY - curY) > 0.5) raf = requestAnimationFrame(step);
+        else raf = 0;
+      }
+      window.addEventListener("pointermove", e => {
+        if (e.pointerType === "touch") return;
+        tarX = e.clientX; tarY = e.clientY;
+        halo.style.setProperty("--haloOpacity", "1");
+        dots.style.setProperty("--dotOpacity", "0.95");
+        if (!raf) raf = requestAnimationFrame(step);
+      }, { passive: true });
+    })();
+
+    /* =========================================================
+       6. Projects Data, Home Recent Row & Full FLIP Grid
+       ========================================================= */
+    const projects = [
+      { id: "p1", name: "雨夜长安 · 第一集分镜", role: "owner", roleLabel: "所有者", members: 3, updated: 1734678200000, timeText: "今天 12:18", nodes: ["text", "image", "video"] },
+      { id: "p2", name: "星港快递员 · 主角设定集", role: "owner", roleLabel: "所有者", members: 1, updated: 1734669000000, timeText: "今天 09:42", nodes: ["text", "image", "image"] },
+      { id: "p3", name: "霓虹茶馆 · 先导预告片", role: "manager", roleLabel: "项目管理员", members: 5, updated: 1734650000000, timeText: "昨天 22:15", nodes: ["text", "video", "audio"] },
+      { id: "p4", name: "青铜纪元 · 第三幕配音", role: "editor", roleLabel: "编辑者", members: 4, updated: 1734620000000, timeText: "昨天 16:04", nodes: ["text", "audio", "video"] },
+      { id: "p5", name: "极简耳机 30s 概念片", role: "owner", roleLabel: "所有者", members: 2, updated: 1734580000000, timeText: "12-18 19:30", nodes: ["image", "video", "audio"] },
+      { id: "p6", name: "雪山民宿 · 漫剧试播集", role: "editor", roleLabel: "编辑者", members: 6, updated: 1734510000000, timeText: "12-17 11:20", nodes: ["text", "image", "video"] }
+    ];
+
+    let currentScope = "all", sortDesc = true, viewMode = "grid";
+
+    function typeColorVar(kind) { return `var(--tf-type-${kind})`; }
+
+    function buildProjectCard(item) {
+      const card = document.createElement("article");
+      card.className = "projectCard glassSurface";
+      card.dataset.id = item.id;
+      const wireHtml = item.nodes.map((n, idx) => `
+        <div class="wireNode ${idx === 1 ? "tall" : ""}">
+          <span class="wireDot" style="background:${typeColorVar(n)}"></span>
+          <span class="wireBar"></span>
+        </div>${idx < item.nodes.length - 1 ? '<span class="wireLink"></span>' : ""}
+      `).join("");
+
+      card.innerHTML = `
+        <button class="projectEntry" type="button">
+          <div class="projectTray"><div class="trayGlow"></div><div class="trayWireframe">${wireHtml}</div></div>
+          <div class="projectBody">
+            <div>
+              <span class="projectName" title="${item.name}">${item.name}</span>
+              <div class="projectMetaRow">
+                <span class="rolePill ${item.role === "owner" ? "owner" : ""}">${item.roleLabel}</span>
+                <span class="metaMuted">${item.members} 人</span>
+              </div>
+            </div>
+            <div class="projectTime">最近打开 ${item.timeText}</div>
+          </div>
+        </button>
+        <div class="projectActions">
+          <button class="actionMini" type="button" title="成员管理" onclick="event.stopPropagation(); showToast('管理「${item.name}」的协作成员')">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/></svg>
+          </button>
+          <button class="actionMini danger" type="button" title="删除项目" onclick="event.stopPropagation(); removeProject('${item.id}')">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/></svg>
+          </button>
+        </div>
+      `;
+      card.querySelector(".projectEntry").addEventListener("click", () => showToast(`打开项目工作台：${item.name}`));
+      return card;
+    }
+
+    function renderHomeRecent() {
+      const row = document.getElementById("recentProjectsRow");
+      row.innerHTML = "";
+
+      const createCard = document.createElement("button");
+      createCard.type = "button";
+      createCard.className = "createProjectCard tfBtn";
+      createCard.innerHTML = `
+        <span class="createPlusOrb">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M12 5v14M5 12h14"/></svg>
+        </span>
+        <strong>新建项目</strong>
+        <span>创建空白画布与剧本空间</span>
+      `;
+      createCard.addEventListener("click", () => addNewProject());
+      row.appendChild(createCard);
+
+      projects.slice(0, 3).forEach(item => row.appendChild(buildProjectCard(item)));
+      bindLiquidButtons(row);
+    }
+
+    function renderFullProjects(withFlip = true) {
+      const grid = document.getElementById("fullProjectGrid");
+      const firstRects = new Map();
+      if (withFlip) grid.querySelectorAll(".projectCard").forEach(el => firstRects.set(el.dataset.id, el.getBoundingClientRect()));
+
+      const filtered = projects
+        .filter(p => currentScope === "all" || (currentScope === "owned" ? p.role === "owner" : p.role !== "owner"))
+        .sort((a, b) => sortDesc ? b.updated - a.updated : a.updated - b.updated);
+
+      document.getElementById("projectCount").textContent = String(filtered.length);
+      document.getElementById("sidebarProjectCount").textContent = String(projects.length);
+      grid.classList.toggle("listView", viewMode === "list");
+
+      const existing = new Map();
+      grid.querySelectorAll(".projectCard").forEach(el => existing.set(el.dataset.id, el));
+      grid.innerHTML = "";
+      const fresh = [];
+      filtered.forEach(item => {
+        const el = existing.get(item.id) || buildProjectCard(item);
+        grid.appendChild(el);
+        if (!firstRects.has(item.id)) fresh.push(el);
+      });
+
+      if (!withFlip || activePreset === "reduced") return;
+      grid.querySelectorAll(".projectCard").forEach(el => {
+        const first = firstRects.get(el.dataset.id);
+        if (first) {
+          const last = el.getBoundingClientRect();
+          const dx = first.left - last.left, dy = first.top - last.top;
+          if (Math.abs(dx) > 0.5 || Math.abs(dy) > 0.5) {
+            el.style.transition = "none";
+            el.style.transform = `translate3d(${dx}px, ${dy}px, 0)`;
+            requestAnimationFrame(() => {
+              el.style.transition = `transform 460ms ${SPRING_PRESETS[activePreset].css}`;
+              el.style.transform = "translate3d(0, 0, 0)";
+            });
+          }
+        }
+      });
+      fresh.forEach((el, idx) => {
+        el.style.transition = "none"; el.style.opacity = "0"; el.style.transform = "translateY(14px) scale(0.92)";
+        requestAnimationFrame(() => setTimeout(() => {
+          el.style.transition = `opacity 240ms ease, transform 440ms ${SPRING_PRESETS[activePreset].css}`;
+          el.style.opacity = "1"; el.style.transform = "translateY(0) scale(1)";
+        }, idx * 28));
+      });
+    }
+
+    function addNewProject(title) {
+      const now = Date.now();
+      const name = title || `新短剧灵感 #${projects.length + 1}`;
+      projects.unshift({
+        id: `p_${now}`, name, role: "owner", roleLabel: "所有者",
+        members: 1, updated: now, timeText: "刚刚", nodes: ["text", "image", "video"]
+      });
+      renderHomeRecent();
+      renderFullProjects(true);
+      showToast(`已创建项目「${name}」`);
+    }
+
+    window.removeProject = function(id) {
+      const idx = projects.findIndex(p => p.id === id);
+      if (idx > -1) {
+        const [removed] = projects.splice(idx, 1);
+        renderHomeRecent();
+        renderFullProjects(true);
+        showToast(`已移除演示项目「${removed.name}」`);
+      }
+    };
+
+    /* =========================================================
+       7. Toast & Prompt / Sidebar / Lab Wiring
+       ========================================================= */
+    const toastStack = document.getElementById("toastStack");
+    window.showToast = function(msg) {
+      const el = document.createElement("div");
+      el.className = "glassToast glassElevated";
+      el.innerHTML = `<span style="width:7px;height:7px;border-radius:50%;background:var(--tf-accent);"></span><span>${msg}</span>`;
+      toastStack.appendChild(el);
+      setTimeout(() => {
+        el.style.transition = "opacity 200ms ease, transform 220ms ease";
+        el.style.opacity = "0"; el.style.transform = "translateY(8px) scale(0.94)";
+        setTimeout(() => el.remove(), 220);
+      }, 2200);
+    };
+
+    // Sidebar Collapse / Expand
+    const desktopShell = document.getElementById("desktopShell");
+    document.getElementById("collapseSidebarBtn").addEventListener("click", () => desktopShell.classList.add("collapsed"));
+    document.getElementById("expandSidebarBtn").addEventListener("click", () => desktopShell.classList.remove("collapsed"));
+
+    // Prompt Card & Attachments
+    const promptCard = document.getElementById("promptCard");
+    const promptInput = document.getElementById("promptInput");
+    const attachmentRow = document.getElementById("attachmentRow");
+    const demoAtts = [
+      { name: "雨夜分镜参考.png", kind: "image" },
+      { name: "第一集大纲.md", kind: "text" },
+      { name: "旁白情绪.wav", kind: "audio" }
+    ];
+    let attIdx = 0;
+    function addAttachment(name, kind) {
+      const pick = name ? { name, kind: kind || "text" } : demoAtts[attIdx++ % demoAtts.length];
+      const chip = document.createElement("span");
+      chip.className = "attachmentChip";
+      chip.innerHTML = `<span class="chipDot" style="background:${typeColorVar(pick.kind)}"></span><span>${pick.name}</span><button type="button">×</button>`;
+      chip.querySelector("button").addEventListener("click", () => {
+        chip.style.transition = "opacity 160ms ease, transform 180ms ease";
+        chip.style.opacity = "0"; chip.style.transform = "scale(0.8)";
+        setTimeout(() => chip.remove(), 170);
+      });
+      attachmentRow.appendChild(chip);
+    }
+    document.getElementById("addAttachmentBtn").addEventListener("click", () => addAttachment());
+
+    let dragDepth = 0;
+    promptCard.addEventListener("dragenter", e => { e.preventDefault(); dragDepth++; promptCard.classList.add("dragging"); });
+    promptCard.addEventListener("dragover", e => e.preventDefault());
+    promptCard.addEventListener("dragleave", () => { dragDepth = Math.max(0, dragDepth - 1); if (!dragDepth) promptCard.classList.remove("dragging"); });
+    promptCard.addEventListener("drop", e => {
+      e.preventDefault(); dragDepth = 0; promptCard.classList.remove("dragging");
+      const files = [...(e.dataTransfer?.files || [])];
+      if (files.length) files.forEach(f => addAttachment(f.name, f.type.startsWith("image") ? "image" : "text"));
+      else addAttachment();
+    });
+
+    // Model Popover
+    const modelTrigger = document.getElementById("modelTrigger");
+    const modelPopover = document.getElementById("modelPopover");
+    modelTrigger.addEventListener("click", e => {
+      e.stopPropagation();
+      modelPopover.classList.toggle("open");
+    });
+    modelPopover.querySelectorAll(".popoverItem").forEach(item => item.addEventListener("click", () => {
+      modelPopover.querySelectorAll(".popoverItem").forEach(i => i.classList.remove("active"));
+      item.classList.add("active");
+      document.getElementById("selectedModelLabel").textContent = item.dataset.model;
+      modelPopover.classList.remove("open");
+      showToast(`已切换文本模型：${item.dataset.model}`);
+    }));
+    document.addEventListener("click", () => modelPopover.classList.remove("open"));
+
+    document.getElementById("startCreateBtn").addEventListener("click", () => {
+      const txt = promptInput.value.trim();
+      addNewProject(txt ? txt.slice(0, 14) + (txt.length > 14 ? "…" : "") : "未命名创意短片");
+      promptInput.value = "";
+      attachmentRow.innerHTML = "";
+    });
+    document.getElementById("newProjectTopBtn").addEventListener("click", () => addNewProject());
+
+    document.querySelectorAll(".templateCard").forEach(card => card.addEventListener("click", () => {
+      promptInput.value = card.dataset.prompt;
+      promptInput.focus();
+      animateSpring({
+        from: 0.986, to: 1, velocity: 1.4,
+        onUpdate(v) { promptCard.style.transform = `scale(${v.toFixed(4)})`; },
+        onDone() { promptCard.style.transform = ""; }
+      });
+    }));
+
+    // Danger button tactile nudge feedback
+    const dangerDemoBtn = document.getElementById("dangerDemoBtn");
+    dangerDemoBtn.addEventListener("click", () => {
+      dangerDemoBtn.classList.remove("nudging");
+      void dangerDemoBtn.offsetWidth;
+      dangerDemoBtn.classList.add("nudging");
+      showToast("移除节点：克制红字 + 悬浮红晕 + 点击微颤确认");
+    });
+
+    // Theme & Concentric Radius Controls
+    document.getElementById("themeToggleBtn").addEventListener("click", () => {
+      const html = document.documentElement;
+      const nextDark = !html.classList.contains("dark");
+      const apply = () => {
+        html.classList.toggle("dark", nextDark);
+        html.dataset.theme = nextDark ? "dark" : "light";
+        document.getElementById("themeLabel").textContent = nextDark ? "深色旗舰" : "浅色兼容";
+        drawDotWatermark();
+      };
+      if (document.startViewTransition && activePreset !== "reduced") document.startViewTransition(apply);
+      else apply();
+    });
+
+    document.getElementById("radiusSlider").addEventListener("input", e => {
+      const r = Number(e.target.value);
+      document.documentElement.style.setProperty("--ui-radius", `${r}px`);
+      document.getElementById("radiusValue").textContent = `${r}px`;
+      segRegistry.forEach(s => s.recalc());
+    });
+
+    document.getElementById("sortBtn").addEventListener("click", () => {
+      sortDesc = !sortDesc;
+      const icon = document.getElementById("sortIcon");
+      icon.style.transition = `transform 380ms ${SPRING_PRESETS[activePreset].css}`;
+      icon.style.transform = sortDesc ? "rotate(0deg)" : "rotate(180deg)";
+      renderFullProjects(true);
+    });
+
+    document.getElementById("toggleMiniDockBtn").addEventListener("click", () => {
+      const p = document.getElementById("miniAgentPanel");
+      const floating = p.classList.toggle("floating");
+      document.getElementById("miniAgentBadge").textContent = floating ? "悬浮态" : "停靠态";
+    });
+
+    // Wire Segmented Controls
+    initHorizontalSeg(document.getElementById("scopeSeg"), val => { currentScope = val; renderFullProjects(true); });
+    initHorizontalSeg(document.getElementById("viewModeSeg"), val => { viewMode = val; renderFullProjects(true); });
+    initHorizontalSeg(document.getElementById("springPresetSeg"), val => {
+      activePreset = val;
+      document.documentElement.classList.toggle("reduced-motion", val === "reduced");
+      document.documentElement.style.setProperty("--tf-ease-bouncy", SPRING_PRESETS[val].css);
+      showToast(val === "bouncy" ? "当前手感：轻弹润（Bouncy · 灵动岛风）" : val === "snappy" ? "当前手感：利落阻尼" : "减少动效降级态");
+    });
+    initHorizontalSeg(document.getElementById("labStageSeg"), val => showToast(`切换工作区阶段：${val}`));
+
+    window.addEventListener("resize", () => segRegistry.forEach(s => s.recalc()));
+
+    renderHomeRecent();
+    renderFullProjects(false);
+    bindLiquidButtons();
+  </script>
+</body>
+</html>

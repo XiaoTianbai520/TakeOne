@@ -12,8 +12,8 @@
       <el-alert v-if="!hasModel" class="setupTip" title="配置一个文本模型后即可进入项目台；所有模型 Key 只对你的账号可见。" type="info" :closable="false" showIcon />
       <languageModel />
       <div class="setupActions">
-        <el-button type="primary" :loading="saving" :disabled="!hasModel" @click="completeSetup">完成配置，进入项目台</el-button>
-        <el-button v-if="hasModel && hello.completed" :disabled="saving" @click="quickEnter">进入项目台</el-button>
+        <liquidButton variant="primary" magnetic :loading="saving" :disabled="!hasModel" @click="completeSetup">完成配置，进入项目台</liquidButton>
+        <liquidButton v-if="hasModel && hello.completed" variant="glass" :disabled="saving" @click="quickEnter">进入项目台</liquidButton>
       </div>
       <el-alert v-if="setupError" :title="setupError" type="error" :closable="false" showIcon>
         <el-button :loading="saving" @click="completeSetup">重试</el-button>
@@ -29,6 +29,7 @@ import { ElMessage } from "element-plus";
 import { IconUserCircle } from "@tabler/icons-vue";
 import logoUrl from "@toonflow/assets/logo.svg";
 import languageModel from "@/components/settings/panels/languageModel/index.vue";
+import liquidButton from "@/components/ui/liquidButton.vue";
 import { useHelloStore } from "@/stores/hello";
 import { currentUser, displayName, logout as logoutAccount } from "@/stores/auth";
 
@@ -81,12 +82,22 @@ async function logout() {
   min-height: 100dvh;
   padding: 48px 24px;
   box-sizing: border-box;
-  background: var(--el-bg-color);
-  color: var(--el-text-color-primary);
+  background:
+    radial-gradient(900px 460px at 50% -10%, var(--tf-ambient-1), transparent 72%),
+    radial-gradient(640px 420px at 86% 24%, var(--tf-ambient-3), transparent 74%),
+    var(--tf-bg);
+  color: var(--tf-text);
 
   .setupPanel {
     max-width: 900px;
     margin: 0 auto;
+    padding: 28px 32px;
+    border: 1px solid var(--tf-line);
+    border-radius: var(--tf-r-dialog);
+    background: var(--tf-glass-card);
+    backdrop-filter: var(--tf-blur-card);
+    -webkit-backdrop-filter: var(--tf-blur-card);
+    box-shadow: inset 0 1px 0 var(--tf-specular-top), var(--tf-shadow-float);
 
     .setupHeader {
       display: flex;

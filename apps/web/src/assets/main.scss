@@ -1,44 +1,96 @@
 html:root {
-  /* Toonflow design tokens — see /design.md. */
-  --ui-radius: 8px;
+  /* TakeOne Design System v3.0 tokens — see docs/design.md & ADR 0006. */
+  --ui-radius: 10px;
   --ui-radius-small: calc(var(--ui-radius) * 0.5);
   --ui-radius-large: calc(var(--ui-radius) * 1.5);
-  --tf-bg: #f3f4f7;
-  --tf-chrome: #fafbfc;
+  /* Concentric Radii Ladder (outer = inner + padding) */
+  --tf-r-chip: max(4px, calc(var(--ui-radius) - 3px));
+  --tf-r-control: var(--ui-radius);
+  --tf-r-inner: calc(var(--ui-radius) + 2px);
+  --tf-r-card: calc(var(--ui-radius) + 6px);
+  --tf-r-panel: calc(var(--ui-radius) + 10px);
+  --tf-r-dialog: calc(var(--ui-radius) + 14px);
+  --tf-r-pill: 999px;
+
+  /* Motion Tokens (Bouncy Default) */
+  --tf-ease-standard: cubic-bezier(0.22, 1, 0.36, 1);
+  --tf-ease-bouncy: cubic-bezier(0.34, 1.48, 0.64, 1);
+  --tf-dur-fast: 160ms;
+  --tf-dur-base: 260ms;
+  --tf-dur-spring: 400ms;
+
+  /* macOS Glass Blur Tiers */
+  --tf-blur-bar: blur(24px) saturate(180%);
+  --tf-blur-card: blur(28px) saturate(175%);
+  --tf-blur-popover: blur(34px) saturate(190%);
+  --tf-blur-node: blur(14px) saturate(145%);
+
+  /* Light Theme (Clean Compatibility) */
+  --tf-bg: #eef1f6;
+  --tf-bg-deep: #e4e8f0;
+  --tf-chrome: #f6f8fc;
   --tf-panel: #ffffff;
-  --tf-panel-2: #f7f8fa;
-  --tf-panel-3: #eef0f4;
-  --tf-inset: #f2f3f6;
-  --tf-canvas-bg: #eef0f4;
-  --tf-text: #1d222b;
-  --tf-text-2: #59616f;
-  --tf-text-3: #8b93a1;
-  --tf-message-text: #333a47;
-  --tf-line: #e2e4ea;
-  --tf-line-soft: #eceef2;
-  --tf-line-strong: #d7dbe3;
-  --tf-accent: #3d7be0;
-  --tf-accent-soft: rgba(61, 123, 224, 0.1);
-  --tf-cta: #1d222b;
+  --tf-panel-2: #f4f6fa;
+  --tf-panel-3: #eaedf4;
+  --tf-inset: #edf0f6;
+  --tf-canvas-bg: #ebeff5;
+  --tf-sidebar-bg: rgba(246, 248, 252, 0.72);
+  --tf-ambient-1: rgba(120, 155, 220, 0.18);
+  --tf-ambient-2: rgba(165, 175, 198, 0.22);
+  --tf-ambient-3: rgba(0, 122, 255, 0.08);
+
+  --tf-glass-bar: rgba(248, 250, 253, 0.74);
+  --tf-glass-card: rgba(255, 255, 255, 0.72);
+  --tf-glass-card-hover: rgba(255, 255, 255, 0.88);
+  --tf-glass-elevated: rgba(255, 255, 255, 0.86);
+  --tf-glass-inset: rgba(15, 23, 42, 0.045);
+  --tf-glass-pill-track: rgba(15, 23, 42, 0.06);
+  --tf-glass-pill-active: rgba(255, 255, 255, 0.94);
+  --tf-node-glass: linear-gradient(155deg, rgba(255, 255, 255, 0.72) 0%, rgba(238, 243, 252, 0.6) 52%, rgba(248, 250, 255, 0.7) 100%);
+  --tf-node-sim: linear-gradient(155deg, rgba(255, 255, 255, 0.94) 0%, rgba(242, 245, 251, 0.94) 100%);
+  --tf-node-border: rgba(15, 23, 42, 0.12);
+  --tf-node-specular: inset 0 1px 0 rgba(255, 255, 255, 0.96), inset 0 -1px 0 rgba(15, 23, 42, 0.04), inset 0 0 22px rgba(255, 255, 255, 0.42);
+
+  --tf-text: #111318;
+  --tf-text-2: #525965;
+  --tf-text-3: #838b98;
+  --tf-message-text: #2c3340;
+  --tf-line: rgba(15, 23, 42, 0.09);
+  --tf-line-soft: rgba(15, 23, 42, 0.06);
+  --tf-line-strong: rgba(15, 23, 42, 0.16);
+  --tf-specular-top: rgba(255, 255, 255, 0.92);
+  --tf-specular-ring: rgba(255, 255, 255, 0.65);
+  --tf-glare-color: rgba(255, 255, 255, 0.58);
+
+  --tf-accent: #007aff;
+  --tf-accent-hover: #0066d6;
+  --tf-accent-soft: rgba(0, 122, 255, 0.12);
+  --tf-accent-ring: rgba(0, 122, 255, 0.28);
+  --tf-accent-glow: rgba(0, 122, 255, 0.28);
+  --tf-cta: #007aff;
   --tf-cta-text: #ffffff;
-  --tf-type-text: #c07f1d;
-  --tf-type-image: #d4528a;
-  --tf-type-video: #2f9e6e;
-  --tf-type-audio: #7e6ae0;
-  --tf-success: #2f9e6e;
-  --tf-warning: #c07f1d;
-  --tf-danger: #d45252;
-  --tf-dot-color: rgba(20, 30, 50, 0.13);
+  --tf-type-text: #d98a16;
+  --tf-type-image: #d94b8a;
+  --tf-type-video: #28a76e;
+  --tf-type-audio: #7a63e6;
+  --tf-success: #28a76e;
+  --tf-warning: #d98a16;
+  --tf-danger: #ff3b30;
+  --tf-danger-soft: rgba(255, 59, 48, 0.12);
+  --tf-dot-color: rgba(18, 28, 45, 0.09);
   --tf-bubble: #eef1f6;
   --tf-bubble-border: #e2e6ee;
-  --tf-pill-bg: rgba(255, 255, 255, 0.94);
-  --tf-seg-active: #ffffff;
+  --tf-pill-bg: rgba(255, 255, 255, 0.86);
+  --tf-seg-active: rgba(255, 255, 255, 0.94);
   --tf-mini-node: #d9dee7;
-  --tf-glow: rgba(61, 123, 224, 0.1);
+  --tf-glow: rgba(0, 122, 255, 0.12);
   --tf-scrim: rgba(238, 240, 245, 0.6);
-  --tf-shadow-node: 0 6px 20px rgba(30, 40, 60, 0.08);
-  --tf-shadow-float: 0 12px 32px rgba(30, 40, 60, 0.14);
-  --tf-shadow-modal: 0 40px 120px rgba(30, 40, 60, 0.18);
+  --tf-shadow-node: 0 6px 20px rgba(15, 23, 42, 0.08);
+  --tf-shadow-card: 0 2px 10px rgba(15, 23, 42, 0.04), 0 12px 32px rgba(15, 23, 42, 0.06);
+  --tf-shadow-float: 0 10px 34px rgba(15, 23, 42, 0.1), 0 2px 8px rgba(15, 23, 42, 0.05);
+  --tf-shadow-pill: 0 2px 8px rgba(15, 23, 42, 0.1), 0 1px 2px rgba(15, 23, 42, 0.06);
+  --tf-shadow-cta: 0 6px 20px rgba(0, 122, 255, 0.28), 0 1px 2px rgba(0, 0, 0, 0.12);
+  --tf-shadow-modal: 0 40px 120px rgba(15, 23, 42, 0.18);
   --tf-space-1: 4px;
   --tf-space-2: 6px;
   --tf-space-3: 8px;
@@ -99,42 +151,71 @@ html:root {
 }
 
 html.dark {
-  --tf-bg: #0b0c0f;
-  --tf-chrome: #0e0f13;
-  --tf-panel: #14151a;
-  --tf-panel-2: #17181e;
-  --tf-panel-3: #1b1d24;
-  --tf-inset: #101117;
-  --tf-canvas-bg: #0c0d11;
-  --tf-text: #eceef1;
-  --tf-text-2: #9aa0a8;
-  --tf-text-3: #626873;
+  --tf-bg: #08090c;
+  --tf-bg-deep: #050608;
+  --tf-chrome: #0d0e13;
+  --tf-panel: #14161c;
+  --tf-panel-2: #191b23;
+  --tf-panel-3: #1f222c;
+  --tf-inset: #0f1016;
+  --tf-canvas-bg: #090a0e;
+  --tf-sidebar-bg: rgba(14, 15, 20, 0.64);
+  --tf-ambient-1: rgba(132, 152, 192, 0.11);
+  --tf-ambient-2: rgba(190, 202, 224, 0.06);
+  --tf-ambient-3: rgba(10, 132, 255, 0.1);
+
+  --tf-glass-bar: rgba(16, 18, 24, 0.64);
+  --tf-glass-card: rgba(26, 28, 35, 0.56);
+  --tf-glass-card-hover: rgba(34, 37, 46, 0.72);
+  --tf-glass-elevated: rgba(28, 30, 38, 0.78);
+  --tf-glass-inset: rgba(0, 0, 0, 0.28);
+  --tf-glass-pill-track: rgba(255, 255, 255, 0.055);
+  --tf-glass-pill-active: rgba(255, 255, 255, 0.125);
+  --tf-node-glass: linear-gradient(155deg, rgba(164, 176, 200, 0.24) 0%, rgba(56, 63, 79, 0.34) 48%, rgba(76, 86, 106, 0.28) 100%);
+  --tf-node-sim: linear-gradient(155deg, rgba(64, 70, 84, 0.86) 0%, rgba(30, 33, 42, 0.92) 52%, rgba(42, 46, 58, 0.9) 100%);
+  --tf-node-border: rgba(255, 255, 255, 0.22);
+  --tf-node-specular: inset 0 1px 0 rgba(255, 255, 255, 0.34), inset 0 -1px 0 rgba(255, 255, 255, 0.08), inset 0 0 28px rgba(214, 228, 255, 0.06);
+
+  --tf-text: #f2f4f8;
+  --tf-text-2: #9ca3b0;
+  --tf-text-3: #646b78;
   --tf-message-text: #d5d9df;
-  --tf-line: #23242b;
-  --tf-line-soft: #1c1d23;
-  --tf-line-strong: #2a2d38;
-  --tf-accent: #6e9eff;
-  --tf-accent-soft: rgba(110, 158, 255, 0.14);
-  --tf-cta: #f2f3f5;
-  --tf-cta-text: #101114;
-  --tf-type-text: #e8a33d;
-  --tf-type-image: #e56ba0;
-  --tf-type-video: #4cc38a;
-  --tf-type-audio: #9e8cff;
-  --tf-success: #4cc38a;
-  --tf-warning: #e8a33d;
-  --tf-danger: #e5636b;
-  --tf-dot-color: rgba(255, 255, 255, 0.09);
+  --tf-line: rgba(255, 255, 255, 0.085);
+  --tf-line-soft: rgba(255, 255, 255, 0.055);
+  --tf-line-strong: rgba(255, 255, 255, 0.16);
+  --tf-specular-top: rgba(255, 255, 255, 0.16);
+  --tf-specular-ring: rgba(255, 255, 255, 0.055);
+  --tf-glare-color: rgba(255, 255, 255, 0.24);
+
+  --tf-accent: #0a84ff;
+  --tf-accent-hover: #2c96ff;
+  --tf-accent-soft: rgba(10, 132, 255, 0.16);
+  --tf-accent-ring: rgba(10, 132, 255, 0.34);
+  --tf-accent-glow: rgba(10, 132, 255, 0.38);
+  --tf-cta: #0a84ff;
+  --tf-cta-text: #ffffff;
+  --tf-type-text: #f0ae4a;
+  --tf-type-image: #f073ab;
+  --tf-type-video: #4fd194;
+  --tf-type-audio: #a794ff;
+  --tf-success: #4fd194;
+  --tf-warning: #f0ae4a;
+  --tf-danger: #ff453a;
+  --tf-danger-soft: rgba(255, 69, 58, 0.16);
+  --tf-dot-color: rgba(255, 255, 255, 0.072);
   --tf-bubble: #23262f;
   --tf-bubble-border: #2c303b;
-  --tf-pill-bg: rgba(23, 24, 30, 0.92);
-  --tf-seg-active: #262933;
+  --tf-pill-bg: rgba(24, 26, 34, 0.76);
+  --tf-seg-active: rgba(255, 255, 255, 0.125);
   --tf-mini-node: #2a2d38;
-  --tf-glow: rgba(110, 158, 255, 0.12);
+  --tf-glow: rgba(10, 132, 255, 0.16);
   --tf-scrim: rgba(4, 6, 10, 0.55);
-  --tf-shadow-node: 0 8px 28px rgba(0, 0, 0, 0.35);
-  --tf-shadow-float: 0 12px 32px rgba(0, 0, 0, 0.5);
-  --tf-shadow-modal: 0 40px 120px rgba(0, 0, 0, 0.45);
+  --tf-shadow-node: 0 8px 28px rgba(0, 0, 0, 0.38);
+  --tf-shadow-card: 0 2px 12px rgba(0, 0, 0, 0.28), 0 14px 36px rgba(0, 0, 0, 0.26);
+  --tf-shadow-float: 0 18px 50px rgba(0, 0, 0, 0.52), 0 2px 10px rgba(0, 0, 0, 0.32);
+  --tf-shadow-pill: 0 2px 10px rgba(0, 0, 0, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  --tf-shadow-cta: 0 8px 24px rgba(10, 132, 255, 0.36), 0 1px 2px rgba(0, 0, 0, 0.45);
+  --tf-shadow-modal: 0 40px 120px rgba(0, 0, 0, 0.72);
 }
 
 html,

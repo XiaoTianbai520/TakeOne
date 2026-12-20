@@ -76,13 +76,14 @@ async function openMenu(event: MouseEvent) {
     width: 20px;
     height: 20px;
     border: 0;
-    border-radius: 3px;
+    border-radius: var(--tf-r-chip);
     padding: 0;
     color: inherit;
     background: transparent;
     cursor: pointer;
-    &:hover { background: var(--el-fill-color-dark); }
-    &:focus-visible { outline: 1px solid var(--el-color-primary); }
+    transition: background-color var(--tf-dur-fast) ease, transform var(--tf-dur-spring) var(--tf-ease-bouncy);
+    &:hover { background: var(--tf-glass-pill-active); transform: scale(1.08); }
+    &:focus-visible { outline: 1px solid var(--tf-accent); }
   }
 }
 </style>

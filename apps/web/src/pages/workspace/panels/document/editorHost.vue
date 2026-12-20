@@ -14,5 +14,19 @@ defineProps<{ params: IDockviewPanelProps<{ ready: (event: DockviewReadyEvent) =
 </script>
 
 <style scoped lang="scss">
-.editorHost { width: 100%; height: 100%; min-width: 0; min-height: 0; }
+.editorHost {
+  box-sizing: border-box;
+  width: calc(100% - 12px);
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  margin-left: 12px;
+  overflow: hidden;
+  border: 1px solid var(--tf-line);
+  border-radius: var(--tf-r-panel);
+  background: var(--tf-glass-card);
+  backdrop-filter: var(--tf-blur-card);
+  -webkit-backdrop-filter: var(--tf-blur-card);
+  box-shadow: inset 0 1px 0 var(--tf-specular-top), var(--tf-shadow-card);
+}
 </style>

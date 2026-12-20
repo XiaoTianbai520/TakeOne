@@ -87,7 +87,7 @@
         :min="0"
         :max="16"
         :step="2"
-        :marks="{ 0: '直角', 8: '默认', 16: '圆润' }"
+        :marks="{ 0: '直角', 10: '默认', 16: '圆润' }"
         aria-label="界面圆角"
         @change="(value) => typeof value === 'number' && updateUiSettings({ radius: value })" />
     </section>
@@ -134,7 +134,7 @@ const themes = [
   { value: "system", label: "跟随系统", description: "自动切换", icon: IconDeviceDesktop },
 ];
 const colors = [
-  { value: "#6e9eff", label: "天空蓝" },
+  { value: "#0a84ff", label: "苹果蓝" },
   { value: "#6366f1", label: "鸢尾紫" },
   { value: "#a855f7", label: "薰衣紫" },
   { value: "#e34b83", label: "蔷薇粉" },

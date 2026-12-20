@@ -19,7 +19,7 @@
       <el-button class="editButton nodrag nopan" :icon="IconEdit" :disabled="generating || !textReady" text @dblclick.stop @click.stop="editing = true">编辑</el-button>
     </div>
     <template #bottom>
-      <el-card class="promptCard" shadow="never" :bodyStyle="{ padding: '14px 16px 12px' }">
+      <el-card class="promptCard" shadow="never" :bodyStyle="{ padding: '12px' }">
         <div class="promptHeader" v-if="refList.length">
           <referenceItem
             v-model="refList"
@@ -28,14 +28,21 @@
         </div>
         <promptInput v-model="promptModel" v-model:text="prompt" :references="referenceMentions" />
         <div class="promptFooter">
-          <el-select v-model="model" class="modelSelect" filterable :loading="modelsLoading" :disabled="generating" placeholder="选择模型" aria-label="生成模型" noDataText="请先在设置中添加模型" placement="top-start" @visibleChange="(visible: boolean) => visible && loadModels()">
-            <template #prefix><icon-sparkles :size="17" /></template>
-            <el-option-group v-for="provider in modelGroups" :key="provider.id" :label="provider.label">
-              <el-option v-for="item in provider.models" :key="item.modelId" :label="item.label" :value="JSON.stringify([item.providerId, item.modelId])" />
-            </el-option-group>
-          </el-select>
+          <modelPickerButton
+            v-model="model"
+            :groups="modelGroups"
+            category="text"
+            :loading="modelsLoading"
+            :disabled="generating"
+            placeholder="选择模型"
+            ariaLabel="生成模型"
+            noDataText="请先在设置中添加模型"
+            @open="loadModels()" />
           <div class="promptActions">
-            <el-button class="sendButton" :icon="IconArrowUp" :loading="generating" :disabled="!prompt.trim() || !selectedModel || generating || !textReady" title="生成" aria-label="生成" @click="generateText" />
+            <el-button class="sendButton" :loading="generating" :disabled="!prompt.trim() || !selectedModel || generating || !textReady" title="生成" aria-label="生成" @click="generateText">
+              <icon-sparkles v-if="!generating" :size="14" aria-hidden="true" />
+              <span>{{ generating ? "生成中…" : "开始生成" }}</span>
+            </el-button>
           </div>
         </div>
       </el-card>
@@ -51,8 +58,8 @@
 <script setup lang="ts">
 import { toolDefinitions } from "./toolDefinitions";
 import { computed, inject, onMounted, ref, watch } from "vue";
-import { ElAlert, ElButton, ElCard, ElSelect, ElDialog, ElOption, ElOptionGroup, ElMessage, ElMessageBox } from "element-plus";
-import { IconEdit, IconFileText, IconSparkles, IconArrowUp } from "@tabler/icons-vue";
+import { ElAlert, ElButton, ElCard, ElDialog, ElMessage, ElMessageBox } from "element-plus";
+import { IconEdit, IconFileText, IconSparkles } from "@tabler/icons-vue";
 import { nodeSkeleton, nodeTools, useNode, type NodeAiModel, type NodeHandle } from "@/nodes/nodeCore/runtime";
 import { groupNodeModels } from "@/nodes/nodeCore/groupNodeModels";
 import { useNodeReferences } from "@/nodes/nodeCore/useNodeReferences";
@@ -60,6 +67,7 @@ import markdownEditor from "./markdownEditor.vue";
 import markdownPreview from "./markdownPreview.vue";
 import referenceItem from "@/nodes/nodeCore/components/referenceItem.vue";
 import promptInput from "@/nodes/nodeCore/components/promptInput.vue";
+import modelPickerButton from "@/nodes/nodeCore/components/modelPickerButton.vue";
 import { useNodeDocumentState, type NodeDocumentContext } from "@/nodes/nodeCore/nodeDocument";
 
 type PromptModel = NonNullable<InstanceType<typeof promptInput>["$props"]["modelValue"]>;
@@ -277,7 +285,8 @@ nodeTools.register({
 }
 
 .textContent {
-  min-height: 110px;
+  min-height: 140px;
+  padding: 12px 14px;
 
   &.empty {
     display: flex;
@@ -290,7 +299,7 @@ nodeTools.register({
   }
 
   .textPreview {
-    min-height: 110px;
+    min-height: 100px;
     max-height: 240px;
     overflow: auto;
     overflow-wrap: anywhere;
@@ -299,7 +308,13 @@ nodeTools.register({
 
   .editButton {
     display: flex;
+    margin-top: 6px;
     margin-left: auto;
+    color: var(--tf-text-2);
+
+    &:hover {
+      color: var(--tf-text);
+    }
   }
 }
 
@@ -308,57 +323,19 @@ nodeTools.register({
     display: flex;
     align-items: flex-start;
     gap: 12px;
+    margin-bottom: 8px;
   }
 
   .promptFooter {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 16px;
-
-    .modelSelect {
-      width: 190px;
-      min-width: 0;
-
-      &:deep(.el-select__wrapper) {
-        gap: 6px;
-        padding: 0;
-        box-shadow: none;
-        background: transparent;
-      }
-    }
+    gap: 12px;
 
     .promptActions {
       display: flex;
       align-items: center;
-      gap: 12px;
-
-      .toolButton {
-        width: 28px;
-        height: 28px;
-        padding: 0;
-      }
-
-      .generationCount {
-        display: inline-flex;
-        align-items: center;
-        gap: 6px;
-        color: var(--el-text-color-secondary);
-        font-size: 12px;
-      }
-
-      .sendButton {
-        width: 32px;
-        height: 32px;
-        margin: 0;
-        padding: 0;
-        --el-button-bg-color: var(--el-text-color-primary);
-        --el-button-border-color: transparent;
-        --el-button-text-color: var(--el-bg-color);
-        --el-button-hover-bg-color: var(--el-text-color-regular);
-        --el-button-hover-border-color: transparent;
-        --el-button-hover-text-color: var(--el-bg-color);
-      }
+      gap: 10px;
     }
   }
 }

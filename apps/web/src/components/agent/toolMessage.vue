@@ -77,20 +77,49 @@ function formatToolData(value: unknown) {
     align-items: center;
     gap: 6px;
     min-width: 0;
-    color: var(--el-text-color-secondary);
+    color: var(--tf-text-2);
 
     .toolName {
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
+      font-weight: 500;
     }
 
     .toolState {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      margin-left: auto;
       flex-shrink: 0;
-      font-size: 12px;
+      font-size: 11.5px;
+      color: var(--tf-text-3);
+
+      &::before {
+        content: "";
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        background: var(--tf-text-3);
+      }
     }
 
-    &[data-status="error"] .toolState { color: var(--el-color-danger); }
+    &[data-status="running"] .toolState {
+      color: var(--tf-accent);
+      &::before {
+        background: var(--tf-accent);
+        animation: toolStatusPulse 1.4s ease-in-out infinite;
+      }
+    }
+
+    &[data-status="success"] .toolState::before {
+      background: var(--tf-success);
+    }
+
+    &[data-status="error"] .toolState {
+      color: var(--tf-danger);
+      &::before { background: var(--tf-danger); }
+    }
   }
 
   .toolDetails {
@@ -145,6 +174,17 @@ function formatToolData(value: unknown) {
         &.toolError { border-color: var(--el-color-danger-light-5); }
       }
     }
+  }
+}
+
+@keyframes toolStatusPulse {
+  0%, 100% {
+    opacity: 0.45;
+    transform: scale(0.85);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.15);
   }
 }
 </style>

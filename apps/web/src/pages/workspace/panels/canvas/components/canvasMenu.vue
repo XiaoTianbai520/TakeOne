@@ -850,13 +850,19 @@ defineExpose({ getCanvases, peekCanvases, initialized, addCanvas, switchCanvas, 
 
 .canvasMenu {
   min-width: 0;
+  border: 1px solid var(--tf-line);
+  border-radius: var(--tf-r-card);
+  background: var(--tf-glass-elevated);
+  backdrop-filter: var(--tf-blur-bar);
+  -webkit-backdrop-filter: var(--tf-blur-bar);
+  box-shadow: inset 0 1px 0 var(--tf-specular-top), var(--tf-shadow-float);
 
   .menuContent {
     display: flex;
     align-items: center;
     gap: 4px;
 
-    .el-divider { margin: 0 4px; }
+    .el-divider { margin: 0 4px; border-color: var(--tf-line); }
 
     .workspaceNameInput {
       width: auto;
@@ -875,12 +881,24 @@ defineExpose({ getCanvases, peekCanvases, initialized, addCanvas, switchCanvas, 
       :deep(.el-input__wrapper) {
         position: absolute;
         inset: 0;
+        border-radius: var(--tf-r-control);
+        background: transparent;
         box-shadow: none;
+        transition: background-color var(--tf-dur-fast) ease, box-shadow var(--tf-dur-fast) ease;
+
+        &:hover {
+          background: var(--tf-glass-pill-track);
+        }
+
+        &.is-focus {
+          background: var(--tf-glass-inset);
+          box-shadow: 0 0 0 1px var(--tf-accent) inset;
+        }
       }
 
       :deep(.el-input__inner) {
         font-family: inherit;
-        font-weight: inherit;
+        font-weight: 500;
         letter-spacing: inherit;
       }
     }
@@ -888,8 +906,15 @@ defineExpose({ getCanvases, peekCanvases, initialized, addCanvas, switchCanvas, 
     .canvasTrigger {
       min-width: 0;
       height: 32px;
-      padding: 0 4px;
+      padding: 0 8px;
+      border-radius: var(--tf-r-control);
       font-size: 13px;
+      transition: background-color var(--tf-dur-fast) ease, color var(--tf-dur-fast) ease;
+
+      &:hover {
+        background: var(--tf-glass-pill-active);
+      }
+
       :deep(> span) { display: flex; align-items: center; gap: 6px; min-width: 0; }
       span { min-width: 0; max-width: 160px; overflow: hidden; text-overflow: ellipsis; }
     }

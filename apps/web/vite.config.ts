@@ -45,6 +45,7 @@ const prebundleDeps = [
   "eventsource-parser/stream",
   "lodash-es",
   "marked",
+  "motion-v",
   "pinia",
   "pinia-plugin-persistedstate",
   "shiki/bundle/web",

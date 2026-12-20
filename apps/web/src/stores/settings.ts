@@ -29,7 +29,7 @@ export const settingsStorage = {
   },
 };
 
-export const defaultUiSettings = { theme: "dark", primaryColor: "#6e9eff", fontScale: 100, radius: 8 };
+export const defaultUiSettings = { theme: "dark", primaryColor: "#0a84ff", fontScale: 100, radius: 10 };
 export const uiSettings = computed(() => {
   const raw = settings.value.ui;
   const ui = raw && typeof raw === "object" && !Array.isArray(raw) ? raw as Record<string, unknown> : {};

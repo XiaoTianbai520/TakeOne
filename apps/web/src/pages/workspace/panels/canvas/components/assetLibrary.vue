@@ -1,40 +1,51 @@
 <template>
-  <el-card v-if="visible" class="assetLibrary" shadow="never" :bodyStyle="{ padding: '8px' }" role="region" aria-label="素材库" @dblclick.stop>
-    <div class="libraryToolbar">
-      <el-input v-model="searchQuery" class="searchInput" :prefixIcon="IconSearch" placeholder="搜索素材" aria-label="搜索素材" clearable @keydown.esc.stop="searchQuery = ''" />
-      <el-button class="toolbarButton" text :icon="IconFolderPlus" title="新建文件夹" aria-label="新建文件夹" :disabled="newFolderParent !== undefined" @click="startFolder" />
-      <el-button class="toolbarButton" text :icon="IconX" title="关闭素材库" aria-label="关闭素材库" @click="visible = false" />
-    </div>
-    <el-scrollbar class="libraryScroll" maxHeight="min(440px, calc(100dvh - 198px))">
-      <el-tree ref="assetTree" class="assetTree" :data="displayEntries" nodeKey="path" :props="{ label: 'name' }" :icon="IconChevronRight" :currentNodeKey="folder === '.' ? undefined : folder" :filterNodeMethod="filterEntry" defaultExpandAll highlightCurrent :emptyText="entriesLoaded ? (entries.length ? '没有匹配的素材' : '素材库为空') : ''" @nodeClick="selectFolder">
-        <template #default="{ data, node }">
-          <div class="assetEntry" :title="data.name" :draggable="data.type === 'file'" @dragstart.stop="startAssetDrag($event, data)" @dblclick.stop="openPreview(data)" @contextmenu="openItemMenu($event, data)">
-            <span v-if="data.type === 'directory'" class="fileIcon"><component :is="node.expanded && !node.isLeaf ? IconFolderOpen : IconFolder" :size="18" aria-hidden="true" /></span>
-            <el-image v-else-if="mediaKind(data) === 'image'" class="assetThumbnail" :src="assetUrl(data.path)" fit="cover" loading="lazy" draggable="false" @click.stop="openPreview(data)">
-              <template #error><icon-photo :size="18" /></template>
-            </el-image>
-            <span v-else class="fileIcon">
-              <icon-music v-if="mediaKind(data) === 'audio'" :size="18" />
-              <icon-video v-else-if="mediaKind(data) === 'video'" :size="18" />
-              <icon-file v-else :size="18" />
-            </span>
-            <el-input v-if="data.draft" ref="folderInput" v-model="newFolderName" class="folderNameInput" size="small" aria-label="文件夹名称" :disabled="folderSaving" @click.stop @keydown.stop @keydown.enter.prevent="saveFolder" @keydown.esc.prevent="cancelFolder" @blur="saveFolder" />
-            <span v-else class="assetName">{{ data.name }}</span>
-            <el-button v-if="mediaKind(data)" class="moreButton" text :icon="IconEye" :aria-label="'预览 ' + data.name" title="预览（也可双击素材）" @click.stop="openPreview(data)" />
-            <el-button v-if="!data.draft" class="moreButton" text :icon="IconDots" :aria-label="'更多 ' + data.name" title="更多" @click.stop="openItemMenu($event, data)" />
+  <AnimatePresence>
+    <Motion
+      v-if="visible"
+      key="asset-library-drawer"
+      class="assetLibraryMotion"
+      :initial="{ opacity: 0, x: -14, scale: 0.96 }"
+      :animate="{ opacity: 1, x: 0, scale: 1 }"
+      :exit="{ opacity: 0, x: -10, scale: 0.96, transition: { duration: 0.16 } }"
+      :transition="springBouncy">
+      <el-card class="assetLibrary" shadow="never" :bodyStyle="{ padding: '10px' }" role="region" aria-label="素材库" @dblclick.stop>
+        <div class="libraryToolbar">
+          <el-input v-model="searchQuery" class="searchInput" :prefixIcon="IconSearch" placeholder="搜索素材" aria-label="搜索素材" clearable @keydown.esc.stop="searchQuery = ''" />
+          <el-button class="toolbarButton" text :icon="IconFolderPlus" title="新建文件夹" aria-label="新建文件夹" :disabled="newFolderParent !== undefined" @click="startFolder" />
+          <el-button class="toolbarButton" text :icon="IconX" title="关闭素材库" aria-label="关闭素材库" @click="visible = false" />
+        </div>
+        <el-scrollbar class="libraryScroll" maxHeight="min(440px, calc(100dvh - 198px))">
+          <el-tree ref="assetTree" class="assetTree" :data="displayEntries" nodeKey="path" :props="{ label: 'name' }" :icon="IconChevronRight" :currentNodeKey="folder === '.' ? undefined : folder" :filterNodeMethod="filterEntry" defaultExpandAll highlightCurrent :emptyText="entriesLoaded ? (entries.length ? '没有匹配的素材' : '素材库为空') : ''" @nodeClick="selectFolder">
+            <template #default="{ data, node }">
+              <div class="assetEntry" :title="data.name" :draggable="data.type === 'file'" @dragstart.stop="startAssetDrag($event, data)" @dblclick.stop="openPreview(data)" @contextmenu="openItemMenu($event, data)">
+                <span v-if="data.type === 'directory'" class="fileIcon"><component :is="node.expanded && !node.isLeaf ? IconFolderOpen : IconFolder" :size="18" aria-hidden="true" /></span>
+                <el-image v-else-if="mediaKind(data) === 'image'" class="assetThumbnail" :src="assetUrl(data.path)" fit="cover" loading="lazy" draggable="false" @click.stop="openPreview(data)">
+                  <template #error><icon-photo :size="18" /></template>
+                </el-image>
+                <span v-else class="fileIcon">
+                  <icon-music v-if="mediaKind(data) === 'audio'" :size="18" />
+                  <icon-video v-else-if="mediaKind(data) === 'video'" :size="18" />
+                  <icon-file v-else :size="18" />
+                </span>
+                <el-input v-if="data.draft" ref="folderInput" v-model="newFolderName" class="folderNameInput" size="small" aria-label="文件夹名称" :disabled="folderSaving" @click.stop @keydown.stop @keydown.enter.prevent="saveFolder" @keydown.esc.prevent="cancelFolder" @blur="saveFolder" />
+                <span v-else class="assetName">{{ data.name }}</span>
+                <el-button v-if="mediaKind(data)" class="moreButton" text :icon="IconEye" :aria-label="'预览 ' + data.name" title="预览（也可双击素材）" @click.stop="openPreview(data)" />
+                <el-button v-if="!data.draft" class="moreButton" text :icon="IconDots" :aria-label="'更多 ' + data.name" title="更多" @click.stop="openItemMenu($event, data)" />
+              </div>
+            </template>
+          </el-tree>
+        </el-scrollbar>
+        <div v-if="previewAsset?.kind === 'audio'" class="audioPreview">
+          <div class="audioHeader">
+            <span :title="previewAsset.name">{{ previewAsset.name }}</span>
+            <el-button text :icon="IconX" aria-label="关闭音频预览" @click="previewAsset = undefined" />
           </div>
-        </template>
-      </el-tree>
-    </el-scrollbar>
-    <div v-if="previewAsset?.kind === 'audio'" class="audioPreview">
-      <div class="audioHeader">
-        <span :title="previewAsset.name">{{ previewAsset.name }}</span>
-        <el-button text :icon="IconX" aria-label="关闭音频预览" @click="previewAsset = undefined" />
-      </div>
-      <el-alert v-if="previewError" :title="previewError" type="error" :closable="false" showIcon />
-      <audio v-else :key="previewAsset.url" :src="previewAsset.url" :aria-label="previewAsset.name" controls preload="metadata" @error="previewError = '音频无法播放，文件可能已损坏或当前浏览器不支持其编码。'" />
-    </div>
-  </el-card>
+          <el-alert v-if="previewError" :title="previewError" type="error" :closable="false" showIcon />
+          <audio v-else :key="previewAsset.url" :src="previewAsset.url" :aria-label="previewAsset.name" controls preload="metadata" @error="previewError = '音频无法播放，文件可能已损坏或当前浏览器不支持其编码。'" />
+        </div>
+      </el-card>
+    </Motion>
+  </AnimatePresence>
 
   <assetMenu v-if="visible" ref="assetMenuRef" :entries="entries" @changed="refreshAssets" />
 
@@ -87,8 +98,10 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import axios from "axios";
+import { AnimatePresence, Motion } from "motion-v";
 import { ElMessage, ElTree, type InputInstance, type TreeNodeData } from "element-plus";
 import { IconChevronRight, IconDots, IconEye, IconFile, IconFolder, IconFolderOpen, IconFolderPlus, IconMusic, IconPhoto, IconSearch, IconVideo, IconX } from "@tabler/icons-vue";
+import { springBouncy } from "@/components/ui/motionTokens";
 import type { NodeOutput } from "@/nodes/nodeCore/values";
 import { startAssetDrag } from "../canvasDrop";
 import useWorkspaceFiles from "@/lib/workspaceFiles";
@@ -318,9 +331,19 @@ defineExpose({ openSave });
 </script>
 
 <style lang="scss" scoped>
+.assetLibraryMotion {
+  transform-origin: top left;
+}
+
 .assetLibrary {
   width: min(320px, calc(100vw - 30px));
   max-height: calc(100dvh - 140px);
+  border: 1px solid var(--tf-line);
+  border-radius: var(--tf-r-panel);
+  background: var(--tf-glass-elevated);
+  backdrop-filter: var(--tf-blur-popover);
+  -webkit-backdrop-filter: var(--tf-blur-popover);
+  box-shadow: inset 0 1px 0 var(--tf-specular-top), var(--tf-shadow-float);
 
   :deep(.el-card__body) {
     display: flex;
@@ -336,7 +359,7 @@ defineExpose({ openSave });
     flex-shrink: 0;
     gap: 8px;
     height: 32px;
-    margin-bottom: 8px;
+    margin-bottom: 10px;
 
     .toolbarButton {
       flex-shrink: 0;
@@ -344,11 +367,26 @@ defineExpose({ openSave });
       height: 28px;
       margin: 0;
       padding: 0;
+      border-radius: var(--tf-r-control);
+      color: var(--tf-text-2);
+      transition: transform var(--tf-dur-spring) var(--tf-ease-bouncy), background-color var(--tf-dur-fast) ease, color var(--tf-dur-fast) ease;
+
+      &:hover:not(:disabled) {
+        background: var(--tf-glass-pill-active);
+        color: var(--tf-text);
+        transform: scale(1.06);
+      }
     }
 
     .searchInput {
       flex: 1;
       min-width: 0;
+
+      :deep(.el-input__wrapper) {
+        border-radius: var(--tf-r-control);
+        background: var(--tf-glass-inset);
+        box-shadow: 0 0 0 1px var(--tf-line) inset;
+      }
     }
   }
 
@@ -379,10 +417,17 @@ defineExpose({ openSave });
   }
 
   .assetTree {
+    background: transparent;
+
     :deep(.el-tree-node__content) {
       height: 36px;
       padding-right: 6px;
-      border-radius: var(--el-border-radius-base);
+      border-radius: var(--tf-r-control);
+      transition: background-color var(--tf-dur-fast) ease, transform var(--tf-dur-base) var(--tf-ease-bouncy);
+
+      &:hover {
+        background: var(--tf-glass-pill-active);
+      }
     }
 
     .assetEntry {

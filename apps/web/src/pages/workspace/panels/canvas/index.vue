@@ -11,10 +11,11 @@
     @gestureend.capture="zoomCanvas"
     @pointerdown.capture="updateCanvasSelection"
     @click.capture="updateCanvasSelection"
-    @pointermove="pointerPosition = { x: $event.clientX, y: $event.clientY }; if (!$event.buttons) updateCanvasSelection($event)"
-    @pointerleave="pointerPosition = undefined"
+    @pointermove="handleCanvasPointerMove"
+    @pointerleave="handleCanvasPointerLeave"
     @dragover="dragFilesOver"
     @drop="dropFiles">
+    <div ref="pointerGlowElement" class="canvasPointerGlow" aria-hidden="true" />
     <vue-flow
       :id="runtimeKey"
       :onlyRenderVisibleElements="false"
@@ -60,7 +61,7 @@
           :component="nodeTypes[type]"
           :error="nodeErrors[type]" />
       </template>
-      <background :gap="16" patternColor="var(--el-border-color)" />
+      <background :gap="20" :size="1.4" patternColor="var(--tf-dot-color)" />
       <canvasEmpty
         v-if="active && !settingsVisible && project?.directory && canvasReady && !flow.getNodes.value.length"
         :availableNodes="availableNodes"
@@ -118,7 +119,7 @@
 
 <script setup lang="ts">
 import { v4 } from "uuid";
-import { computed, markRaw, nextTick, onBeforeUnmount, onMounted, onScopeDispose, provide, ref, shallowReactive, shallowRef, watch } from "vue";
+import { computed, markRaw, nextTick, onBeforeUnmount, onMounted, onScopeDispose, provide, ref, shallowReactive, shallowRef, watch, type Ref } from "vue";
 import axios from "axios";
 import { debounce } from "lodash-es";
 import { workspaceHeaders } from "@/lib/http";
@@ -185,7 +186,8 @@ const props = withDefaults(defineProps<{
 const { project } = storeToRefs(useWorkspaceStore());
 
 const canvasElement = ref<HTMLElement>();
-const flowData = ref<(Node | Edge)[]>([]);
+// motion-v 扩展了 HTMLAttributes.dragControls（含 private 字段的类），显式标注 Ref 防止 UnwrapRef 剥离私有成员。
+const flowData = ref<(Node | Edge)[]>([]) as Ref<(Node | Edge)[]>;
 const canvasId = ref("");
 const nodeMenuRef = ref<InstanceType<typeof nodeMenu>>();
 const canvasMenuRef = ref<InstanceType<typeof canvasMenu>>();
@@ -1112,6 +1114,23 @@ provide("workspaceDirectory", () => {
   if (!directory) throw new Error("请先选择工作目录");
   return directory;
 });
+const pointerGlowElement = ref<HTMLElement>();
+
+function handleCanvasPointerMove(event: PointerEvent) {
+  pointerPosition = { x: event.clientX, y: event.clientY };
+  if (!event.buttons) updateCanvasSelection(event);
+  const glow = pointerGlowElement.value;
+  const host = canvasElement.value;
+  if (!glow || !host || event.pointerType === "touch") return;
+  const rect = host.getBoundingClientRect();
+  glow.style.setProperty("--px", `${(event.clientX - rect.left).toFixed(1)}px`);
+  glow.style.setProperty("--py", `${(event.clientY - rect.top).toFixed(1)}px`);
+}
+
+function handleCanvasPointerLeave() {
+  pointerPosition = undefined;
+}
+
 const defaultEdgeOptions = markRaw({
   type: "simplebezier",
   animated: false,
@@ -1128,8 +1147,42 @@ const defaultEdgeOptions = markRaw({
 
 <style lang="scss" scoped>
 .canvas {
+  position: relative;
   width: 100%;
   height: 100%;
+  background: transparent;
+
+  .canvasPointerGlow {
+    position: absolute;
+    inset: 0;
+    z-index: 0;
+    pointer-events: none;
+    background: radial-gradient(
+      480px circle at var(--px, 50%) var(--py, 50%),
+      color-mix(in srgb, var(--tf-accent) 9%, transparent) 0%,
+      transparent 62%
+    );
+    opacity: 0;
+    transition: opacity 320ms ease;
+
+    @media (prefers-reduced-motion: reduce) {
+      display: none;
+    }
+  }
+
+  &:hover .canvasPointerGlow {
+    opacity: 1;
+  }
+
+  :deep(.vue-flow) {
+    position: relative;
+    z-index: 1;
+    background: transparent;
+  }
+
+  :deep(.vue-flow__background) {
+    background: transparent;
+  }
 
   &.compositingEnabled :deep(.vue-flow__transformationpane) {
     will-change: transform;
@@ -1152,8 +1205,26 @@ const defaultEdgeOptions = markRaw({
     visibility: hidden !important;
   }
 
+  :deep(.vue-flow__edge-path) {
+    stroke: var(--tf-line-strong);
+    stroke-width: 1.8;
+    transition: stroke var(--tf-dur-fast) ease, stroke-width var(--tf-dur-fast) ease, filter var(--tf-dur-base) ease;
+  }
+
   :deep(.vue-flow__edge.edgeActive .vue-flow__edge-path) {
     stroke: var(--canvasEdgeColor);
+    stroke-width: 2.2;
+    filter: drop-shadow(0 0 6px var(--tf-accent-glow));
+  }
+
+  :deep(.vue-flow__edge.animated .vue-flow__edge-path) {
+    stroke-dasharray: 6 6;
+    animation: canvasEdgeFlow 1.1s linear infinite;
+
+    @media (prefers-reduced-motion: reduce) {
+      stroke-dasharray: none;
+      animation: none;
+    }
   }
 
   &:has(.selectionConnection) :deep(.vue-flow__node:not(.selected) .nodeHandle.target .handleIcon) {
@@ -1164,7 +1235,9 @@ const defaultEdgeOptions = markRaw({
     box-sizing: content-box;
     padding: 8px;
     margin: -8px;
-    border-radius: 4px;
+    border-color: var(--tf-accent-ring);
+    border-radius: var(--tf-r-control);
+    background: var(--tf-accent-soft);
   }
 
   &.multiSelectionMode :deep(.vue-flow__nodesselection-rect) {
@@ -1177,6 +1250,16 @@ const defaultEdgeOptions = markRaw({
   width: 32px;
   height: 32px;
   padding: 0;
+  box-shadow: var(--tf-shadow-float);
   transform: translate(-50%, -50%);
+}
+
+@keyframes canvasEdgeFlow {
+  from {
+    stroke-dashoffset: 24;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
 }
 </style>

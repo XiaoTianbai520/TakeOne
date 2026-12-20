@@ -6,7 +6,7 @@
     :downloadUrl="previewUrl"
     :downloadName="outputFile?.url.split(/[\\/]/).at(-1)"
     @fullscreen="previewVisible = true"
-    :style="{ width: previewUrl && imageWidth ? `${imageWidth + 18}px` : undefined }">
+    :style="{ width: previewUrl && imageWidth ? `${imageWidth + 2}px` : undefined }">
     <template #topActions>
       <el-button
         :icon="IconTransfer"
@@ -132,7 +132,8 @@ function showError(error: unknown, fallback: string) {
 
 <style scoped lang="scss">
 .imageContent {
-  min-height: 144px;
+  min-height: 164px;
+  overflow: hidden;
 
   img { display: block; width: 100%; }
 
@@ -142,12 +143,16 @@ function showError(error: unknown, fallback: string) {
 
   .uploadButton {
     width: 100%;
-    height: 144px;
+    height: 164px;
     padding: 0;
-    color: var(--el-text-color-placeholder);
+    border: 0;
+    background: transparent !important;
+    color: color-mix(in srgb, var(--tf-text) 52%, transparent);
+    transition: color var(--tf-dur-fast) ease, transform var(--tf-dur-spring) var(--tf-ease-bouncy);
 
     &:hover {
-      color: var(--el-color-primary);
+      color: var(--tf-text);
+      transform: scale(1.04);
     }
   }
 }

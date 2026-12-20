@@ -698,30 +698,81 @@ defineExpose({ flushSave, cancelSave, getDocument, openDocument, writeDocument, 
   flex-direction: column;
   width: 100%;
   height: 100%;
-  padding: 0;
+  padding: 14px;
   overflow: hidden;
-  background: var(--tf-bg);
-  .documentLayout { flex: 1; width: 100%; height: auto; min-height: 0; }
-  .documentConflicts { flex: none; max-height: 40%; overflow-y: auto; }
+  background: transparent;
+
+  .documentLayout {
+    flex: 1;
+    width: 100%;
+    height: auto;
+    min-height: 0;
+  }
+
+  .documentConflicts {
+    flex: none;
+    max-height: 40%;
+    margin-bottom: 10px;
+    overflow-y: auto;
+  }
+
   .dockviewToonflow {
-    --dv-background-color: var(--el-bg-color);
-    --dv-group-view-background-color: var(--el-bg-color);
-    --dv-tabs-and-actions-container-background-color: var(--el-fill-color-light);
-    --dv-activegroup-visiblepanel-tab-background-color: var(--el-bg-color);
-    --dv-activegroup-hiddenpanel-tab-background-color: var(--el-fill-color-light);
-    --dv-inactivegroup-visiblepanel-tab-background-color: var(--el-bg-color);
-    --dv-inactivegroup-hiddenpanel-tab-background-color: var(--el-fill-color-light);
-    --dv-activegroup-visiblepanel-tab-color: var(--el-text-color-primary);
-    --dv-activegroup-hiddenpanel-tab-color: var(--el-text-color-secondary);
-    --dv-inactivegroup-visiblepanel-tab-color: var(--el-text-color-regular);
-    --dv-inactivegroup-hiddenpanel-tab-color: var(--el-text-color-secondary);
-    --dv-tab-divider-color: var(--el-border-color);
-    --dv-separator-border: var(--el-border-color);
-    --dv-tabs-and-actions-container-height: 35px;
-    --dv-drag-over-background-color: var(--el-color-primary-light-8);
-    --dv-drag-over-border-color: var(--el-color-primary);
-    .dv-tab { padding: 0; }
-    .dv-tab.dv-active-tab { border-top: 2px solid var(--el-color-primary); }
+    --dv-background-color: transparent;
+    --dv-group-view-background-color: transparent;
+    --dv-tabs-and-actions-container-background-color: var(--tf-glass-inset);
+    --dv-activegroup-visiblepanel-tab-background-color: var(--tf-glass-pill-active);
+    --dv-activegroup-hiddenpanel-tab-background-color: transparent;
+    --dv-inactivegroup-visiblepanel-tab-background-color: var(--tf-glass-pill-track);
+    --dv-inactivegroup-hiddenpanel-tab-background-color: transparent;
+    --dv-activegroup-visiblepanel-tab-color: var(--tf-text);
+    --dv-activegroup-hiddenpanel-tab-color: var(--tf-text-2);
+    --dv-inactivegroup-visiblepanel-tab-color: var(--tf-text-2);
+    --dv-inactivegroup-hiddenpanel-tab-color: var(--tf-text-3);
+    --dv-tab-divider-color: transparent;
+    --dv-separator-border: transparent;
+    --dv-tabs-and-actions-container-height: 40px;
+    --dv-drag-over-background-color: var(--tf-accent-soft);
+    --dv-drag-over-border-color: var(--tf-accent);
+
+    .dv-tabs-and-actions-container {
+      padding: 4px 6px 0;
+      border-bottom: 1px solid var(--tf-line-soft);
+      gap: 4px;
+    }
+
+    .dv-tab {
+      padding: 0;
+      border: 1px solid transparent;
+      border-bottom: 0;
+      border-radius: var(--tf-r-control) var(--tf-r-control) 0 0;
+      transition: background-color var(--tf-dur-fast) ease, color var(--tf-dur-fast) ease, border-color var(--tf-dur-fast) ease;
+
+      &:hover:not(.dv-active-tab) {
+        background: var(--tf-glass-pill-track);
+        color: var(--tf-text);
+      }
+    }
+
+    .dv-tab.dv-active-tab {
+      position: relative;
+      border-color: var(--tf-line);
+      box-shadow: inset 0 1px 0 var(--tf-specular-top);
+
+      &::before {
+        content: "";
+        position: absolute;
+        top: 0;
+        right: 10px;
+        left: 10px;
+        height: 2px;
+        border-radius: 0 0 2px 2px;
+        background: var(--tf-accent);
+      }
+    }
+
+    .dv-sash:hover {
+      background: var(--tf-accent-ring);
+    }
   }
 }
 </style>

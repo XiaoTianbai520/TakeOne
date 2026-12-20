@@ -841,25 +841,35 @@ function loadChildren(item: FileTreeItem): Promise<void> {
   min-width: 0;
   min-height: 0;
   overflow: hidden;
-  background: var(--el-bg-color-overlay);
-  color: var(--el-text-color-regular);
+  border: 1px solid var(--tf-line);
+  border-radius: var(--tf-r-panel);
+  background: var(--tf-glass-card);
+  backdrop-filter: var(--tf-blur-card);
+  -webkit-backdrop-filter: var(--tf-blur-card);
+  box-shadow: inset 0 1px 0 var(--tf-specular-top), var(--tf-shadow-card);
+  color: var(--tf-text-2);
 
-  .dropTarget { outline: 1px solid var(--el-color-primary); outline-offset: -1px; background: var(--el-color-primary-light-9); }
+  .dropTarget {
+    outline: 1px solid var(--tf-accent);
+    outline-offset: -1px;
+    background: var(--tf-accent-soft);
+  }
 
   .treeHeader {
     display: flex;
     align-items: center;
     justify-content: space-between;
     flex-shrink: 0;
-    padding: 8px 10px 6px;
+    padding: 12px 12px 8px;
     font-size: 12px;
 
     .treeTitle {
       display: flex;
       align-items: center;
       gap: 7px;
-      color: var(--el-text-color-primary);
+      color: var(--tf-text);
       font-weight: 600;
+      letter-spacing: 0.01em;
     }
 
     .treeActions {
@@ -869,9 +879,18 @@ function loadChildren(item: FileTreeItem): Promise<void> {
     }
 
     .el-button {
-      width: 24px;
-      height: 24px;
+      width: 26px;
+      height: 26px;
       padding: 0;
+      border-radius: var(--tf-r-chip);
+      color: var(--tf-text-2);
+      transition: transform var(--tf-dur-spring) var(--tf-ease-bouncy), background-color var(--tf-dur-fast) ease, color var(--tf-dur-fast) ease;
+
+      &:hover:not(:disabled) {
+        background: var(--tf-glass-pill-active);
+        color: var(--tf-text);
+        transform: scale(1.06);
+      }
     }
   }
 
@@ -885,9 +904,18 @@ function loadChildren(item: FileTreeItem): Promise<void> {
     flex-wrap: wrap;
     align-items: center;
     gap: 2px;
-    padding: 4px 8px 8px;
-    :deep(.el-input) { flex: 1 1 100%; min-width: 0; margin-bottom: 3px; }
-    :deep(.el-button) { margin-left: 0; flex-shrink: 0; }
+    padding: 2px 10px 8px;
+    :deep(.el-input) {
+      flex: 1 1 100%;
+      min-width: 0;
+      margin-bottom: 4px;
+      .el-input__wrapper {
+        border-radius: var(--tf-r-control);
+        background: var(--tf-glass-inset);
+        box-shadow: 0 0 0 1px var(--tf-line) inset;
+      }
+    }
+    :deep(.el-button) { margin-left: 0; flex-shrink: 0; border-radius: var(--tf-r-chip); }
   }
   .batchActions {
     display: flex;
@@ -903,11 +931,11 @@ function loadChildren(item: FileTreeItem): Promise<void> {
     flex: 1;
     min-height: 0;
     overflow: auto;
-    padding: 0 4px 6px;
+    padding: 0 8px 10px;
     overscroll-behavior: contain;
     outline: none;
 
-    .emptyTree { padding: 18px 8px; text-align: center; font-size: 12px; color: var(--el-text-color-secondary); }
+    .emptyTree { padding: 24px 8px; text-align: center; font-size: 12px; color: var(--tf-text-3); }
     .treeRows { position: relative; width: 100%; }
     .treeRow {
       position: absolute;
@@ -918,10 +946,27 @@ function loadChildren(item: FileTreeItem): Promise<void> {
       width: 100%;
       height: 28px;
       box-sizing: border-box;
+      border-radius: var(--tf-r-chip);
+      color: var(--tf-text-2);
       cursor: pointer;
       user-select: none;
-      &:hover { background: var(--el-fill-color-light); }
-      &.current { background: var(--el-color-primary-light-9); }
+      transition: background-color var(--tf-dur-fast) ease, color var(--tf-dur-fast) ease;
+
+      &:hover {
+        background: var(--tf-glass-pill-active);
+        color: var(--tf-text);
+      }
+
+      &.current {
+        background: var(--tf-accent-soft);
+        color: var(--tf-accent);
+        font-weight: 500;
+
+        .fileItem svg {
+          color: var(--tf-accent);
+        }
+      }
+
       :deep(.el-checkbox) { height: 28px; margin-right: 7px; }
       .expandIcon {
         display: flex;
@@ -930,12 +975,13 @@ function loadChildren(item: FileTreeItem): Promise<void> {
         width: 24px;
         height: 28px;
         flex-shrink: 0;
-        color: var(--el-text-color-placeholder);
+        color: var(--tf-text-3);
+        svg { transition: transform var(--tf-dur-base) var(--tf-ease-bouncy); }
         &.expanded:not(.loading) svg { transform: rotate(90deg); }
         &.loading svg { animation: treeLoading 1s linear infinite; }
       }
     }
-    &:focus-visible .treeRow.focused { outline: 1px solid var(--el-color-primary); outline-offset: -1px; }
+    &:focus-visible .treeRow.focused { outline: 1px solid var(--tf-accent); outline-offset: -1px; }
 
     .fileItem {
       display: flex;

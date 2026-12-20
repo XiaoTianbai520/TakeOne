@@ -1,12 +1,14 @@
 <template>
-  <mini-map
-    v-if="showMap"
-    class="canvasMiniMap"
-    position="bottom-left"
-    :pannable="true"
-    :zoomable="true"
-    nodeColor="var(--el-fill-color-dark)"
-    maskColor="var(--el-mask-color-extra-light)" />
+  <Transition name="miniMapPop">
+    <mini-map
+      v-if="showMap"
+      class="canvasMiniMap"
+      position="bottom-left"
+      :pannable="true"
+      :zoomable="true"
+      nodeColor="var(--tf-mini-node)"
+      maskColor="var(--tf-scrim)" />
+  </Transition>
   <panel class="canvasControlsPanel" position="bottom-left">
     <el-card class="canvasControlsCard" shadow="never" :bodyStyle="{ padding: '3px 6px' }">
       <div class="canvasControls">
@@ -195,14 +197,43 @@ async function undoArrange() {
 </script>
 
 <style lang="scss" scoped>
-.canvasMiniMap.vue-flow__minimap { bottom: 52px; }
+.canvasMiniMap.vue-flow__minimap {
+  bottom: 52px;
+  overflow: hidden;
+  border: 1px solid var(--tf-line);
+  border-radius: var(--tf-r-card);
+  background: var(--tf-glass-elevated);
+  backdrop-filter: var(--tf-blur-card);
+  -webkit-backdrop-filter: var(--tf-blur-card);
+  box-shadow: inset 0 1px 0 var(--tf-specular-top), var(--tf-shadow-float);
+  transform-origin: bottom left;
+}
+
+.miniMapPop-enter-active,
+.miniMapPop-leave-active {
+  transition: opacity 200ms ease, transform 320ms var(--tf-ease-bouncy);
+}
+.miniMapPop-enter-from,
+.miniMapPop-leave-to {
+  opacity: 0;
+  transform: translateY(10px) scale(0.92);
+}
 
 @container canvasWorkspace (max-width: 1040px) {
   .canvasControlsPanel.vue-flow__panel { bottom: 52px; }
   .canvasMiniMap.vue-flow__minimap { bottom: 104px; }
 }
 
-.canvasControlsCard { height: 40px; box-sizing: border-box; }
+.canvasControlsCard {
+  height: 40px;
+  box-sizing: border-box;
+  border: 1px solid var(--tf-line);
+  border-radius: var(--tf-r-card);
+  background: var(--tf-glass-elevated);
+  backdrop-filter: var(--tf-blur-bar);
+  -webkit-backdrop-filter: var(--tf-blur-bar);
+  box-shadow: inset 0 1px 0 var(--tf-specular-top), var(--tf-shadow-float);
+}
 
 .canvasControls {
   display: flex;
@@ -219,8 +250,28 @@ async function undoArrange() {
     flex-shrink: 0;
     margin-left: 0;
     padding: 0;
+    border-radius: var(--tf-r-control);
     font-size: 12px;
     font-variant-numeric: tabular-nums;
+    transition:
+      transform var(--tf-dur-spring) var(--tf-ease-bouncy),
+      background-color var(--tf-dur-fast) ease,
+      color var(--tf-dur-fast) ease;
+
+    &:hover:not(:disabled) {
+      background: var(--tf-glass-pill-active);
+      transform: translateY(-1px) scale(1.05);
+    }
+
+    &:active:not(:disabled) {
+      transform: scale(0.93);
+      transition-duration: 90ms;
+    }
+
+    &[aria-pressed="true"] {
+      background: var(--tf-accent-soft);
+      color: var(--tf-accent);
+    }
   }
 }
 

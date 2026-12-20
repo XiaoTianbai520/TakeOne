@@ -5,7 +5,7 @@
     topWidth="max-content"
     :downloadUrl="exporting ? '' : previewUrl"
     :downloadName="outputFile?.url.split(/[\\/]/).at(-1)"
-    :style="{ width: previewUrl && videoWidth ? `${videoWidth + 18}px` : undefined }"
+    :style="{ width: previewUrl && videoWidth ? `${videoWidth + 2}px` : undefined }"
     @fullscreen="player?.enterFullscreen()">
     <template #topActions>
       <el-button
@@ -152,9 +152,8 @@ function showError(error: unknown, fallback: string) {
   position: relative;
   display: grid;
   place-items: center;
-  min-height: 144px;
+  min-height: 164px;
   overflow: hidden;
-  border-radius: var(--el-border-radius-base);
 
   .exportLoading {
     display: flex;
@@ -162,7 +161,7 @@ function showError(error: unknown, fallback: string) {
     align-items: center;
     gap: 12px;
     padding: 20px;
-    color: var(--el-text-color-secondary);
+    color: var(--tf-text-2);
   }
 
   .fileInput {
@@ -171,12 +170,16 @@ function showError(error: unknown, fallback: string) {
 
   .uploadButton {
     width: 100%;
-    height: 144px;
+    height: 164px;
     padding: 0;
-    color: var(--el-text-color-placeholder);
+    border: 0;
+    background: transparent !important;
+    color: color-mix(in srgb, var(--tf-text) 52%, transparent);
+    transition: color var(--tf-dur-fast) ease, transform var(--tf-dur-spring) var(--tf-ease-bouncy);
 
     &:hover {
-      color: var(--el-color-primary);
+      color: var(--tf-text);
+      transform: scale(1.04);
     }
   }
 }

@@ -23,32 +23,22 @@
       <div v-else class="audioEmpty" role="img" aria-label="暂无生成音频"><icon-music-bolt :size="48" stroke="1.25" aria-hidden="true" /></div>
     </div>
     <template #bottom>
-      <el-card class="promptCard" shadow="never" :bodyStyle="{ padding: '14px 16px 12px' }">
-        <referenceItem v-if="refList.length" v-model="refList" @preview="setReferencePreview" @remove="removeReference" />
+      <el-card class="promptCard" shadow="never" :bodyStyle="{ padding: '12px' }">
+        <referenceItem v-if="refList.length" v-model="refList" class="promptRefs" @preview="setReferencePreview" @remove="removeReference" />
         <promptInput v-model="data.promptModel" v-model:text="data.prompt" :references="referenceMentions" placeholder="描述您想要的音频效果或输入待朗读文本" expandable />
         <div class="promptFooter">
-          <el-select
+          <modelPickerButton
             :modelValue="selectedModelKey"
-            class="modelSelect"
-            filterable
+            :groups="modelGroups"
+            category="audio"
             :loading="modelsLoading"
             :disabled="busy"
             placeholder="选择模型"
-            aria-label="音频生成模型"
+            ariaLabel="音频生成模型"
             noDataText="请先在设置中添加音频模型"
-            placement="top-start"
+            :unavailableLabel="unavailableSavedModel ? `暂不可用：${unavailableSavedModel.modelId}` : ''"
             @update:modelValue="(val: string) => (data.model = val)"
-            @visibleChange="(visible: boolean) => visible && loadModels().catch(error => showNodeError(error, '模型读取失败'))">
-            <template #prefix><icon-music-bolt :size="17" /></template>
-            <el-option-group v-for="provider in modelGroups" :key="provider.id" :label="provider.label">
-              <el-option v-for="item in provider.models" :key="item.modelId" :label="item.label" :value="JSON.stringify([item.providerId, item.modelId])" />
-            </el-option-group>
-            <el-option
-              v-if="unavailableSavedModel"
-              :label="`暂不可用：${unavailableSavedModel.modelId}`"
-              :value="data.model"
-              disabled />
-          </el-select>
+            @open="loadModels().catch(error => showNodeError(error, '模型读取失败'))" />
           <el-tooltip v-if="modelStatusNotice" :content="modelStatusNotice" placement="top">
             <el-tag size="small" type="warning" effect="light">状态异常</el-tag>
           </el-tooltip>
@@ -71,11 +61,14 @@
             <mediaPrice v-if="generationInput" :input="{ ...generationInput, mediaType: 'audio' }" :supported="selectedModel?.supportsPrice === true" />
             <el-button
               class="sendButton"
-              :icon="generating ? IconPlayerStop : IconArrowUp"
+              :class="{ isStopping: generating }"
               :disabled="deleting || uploading || (!generating && ((!generationPrompt && selectedModel?.promptRequired !== false) || !selectedModel))"
               :title="generating ? '停止生成' : '生成音频'"
               :aria-label="generating ? '停止生成' : '生成音频'"
-              @click="generating ? void mediaTask.cancel() : startGeneration().catch(error => showNodeError(error, '音频生成失败'))" />
+              @click="generating ? void mediaTask.cancel() : startGeneration().catch(error => showNodeError(error, '音频生成失败'))">
+              <component :is="generating ? IconPlayerStop : IconSparkles" :size="14" aria-hidden="true" />
+              <span>{{ generating ? "停止生成" : "开始生成" }}</span>
+            </el-button>
           </div>
         </div>
       </el-card>
@@ -86,8 +79,8 @@
 <script setup lang="ts">
 import { toolDefinitions } from "./toolDefinitions";
 import { computed, onMounted, onScopeDispose, ref, watch } from "vue";
-import { ElButton, ElCard, ElLoading, ElMessage, ElOption, ElOptionGroup, ElSelect, ElTag, ElTooltip } from "element-plus";
-import { IconArrowUp, IconMusicBolt, IconPlayerStop, IconTransfer } from "@tabler/icons-vue";
+import { ElButton, ElCard, ElLoading, ElMessage, ElTag, ElTooltip } from "element-plus";
+import { IconMusicBolt, IconPlayerStop, IconSparkles, IconTransfer } from "@tabler/icons-vue";
 import { getTargetValues, isTypeCompatible, nodeSkeleton, nodeTools, useNode, type NodeAudioRequest, type NodeHandle, type NodeInputValue, type NodeMediaModel } from "@/nodes/nodeCore/runtime";
 import { groupNodeModels } from "@/nodes/nodeCore/groupNodeModels";
 import { showNodeError } from "@/nodes/nodeCore/showNodeError";
@@ -105,6 +98,7 @@ import {
 } from "@/components/settings/panels/mediaModel/comfyUiPresetMigrationApi";
 import audioPlayer from "@/nodes/audioNode/components/audioPlayer.vue";
 import promptInput from "@/nodes/nodeCore/components/promptInput.vue";
+import modelPickerButton from "@/nodes/nodeCore/components/modelPickerButton.vue";
 import referenceItem from "@/nodes/nodeCore/components/referenceItem.vue";
 import mediaPrice from "@/nodes/nodeCore/components/mediaPrice.vue";
 import mediaHistory from "@/nodes/nodeCore/components/mediaHistory.vue";
@@ -456,43 +450,39 @@ nodeTools.register({
 <style scoped lang="scss">
 .audioContent {
   position: relative;
-  min-height: 144px;
+  min-height: 152px;
   display: flex;
   align-items: center;
+  overflow: hidden;
 
-  .audioPreview { display: block; width: 100%; border-radius: var(--el-border-radius-base); }
-  .audioEmpty { display: grid; place-items: center; width: 100%; min-height: 144px; color: var(--el-text-color-placeholder); }
-  :deep(.el-loading-mask) { pointer-events: none; }
+  .audioPreview { display: block; width: 100%; padding: 12px; }
+  .audioEmpty {
+    display: grid;
+    place-items: center;
+    width: 100%;
+    min-height: 152px;
+    color: color-mix(in srgb, var(--tf-text) 52%, transparent);
+  }
+  :deep(.el-loading-mask) {
+    background: color-mix(in srgb, var(--tf-bg) 56%, transparent);
+    pointer-events: none;
+  }
 }
 .promptCard {
+  .promptRefs {
+    margin-bottom: 8px;
+  }
+
   .promptFooter {
     display: flex;
     align-items: center;
-    gap: 12px;
+    gap: 8px;
 
-    .modelSelect {
-      width: 190px;
-      min-width: 0;
-      &:deep(.el-select__wrapper) { gap: 6px; padding: 0; box-shadow: none; background: transparent; }
-    }
     .generationActions {
       display: flex;
       align-items: center;
-      gap: 8px;
+      gap: 10px;
       margin-left: auto;
-
-      .sendButton {
-        width: 32px;
-        height: 32px;
-        margin-left: 0;
-        padding: 0;
-        --el-button-bg-color: var(--el-text-color-primary);
-        --el-button-border-color: transparent;
-        --el-button-text-color: var(--el-bg-color);
-        --el-button-hover-bg-color: var(--el-text-color-regular);
-        --el-button-hover-border-color: transparent;
-        --el-button-hover-text-color: var(--el-bg-color);
-      }
     }
   }
 }

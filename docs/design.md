@@ -1,41 +1,41 @@
 ---
-version: alpha
+version: "3.0"
 name: TakeOne-web-design-system
-description: "TakeOne 桌面浏览器 AI 短剧创作工作台设计系统：深色默认、双主题同构的 --tf-* 语义令牌体系，以画布与内容优先的四区工作台布局为核心，仅面向桌面浏览器（1280–2560px）。"
+description: "TakeOne 桌面浏览器 AI 短剧创作工作台设计系统 v3.0：macOS 原生深色毛玻璃旗舰基调（双主题同构）、黑白灰底色配单一高饱和苹果蓝主按钮与焦点高亮、严格嵌套圆角与轻弹润（Bouncy）物理弹簧动效体系，仅面向桌面浏览器（1280–2560px）。"
 colors:
-  bg: "#0B0C0F"
-  chrome: "#0E0F13"
-  panel: "#14151A"
-  panel-2: "#17181E"
-  panel-3: "#1B1D24"
-  inset: "#101117"
-  canvas: "#0C0D11"
-  text: "#ECEEF1"
-  text-secondary: "#9AA0A8"
-  text-muted: "#626873"
+  bg: "#08090C"
+  chrome: "rgba(14, 15, 20, 0.64)"
+  panel: "rgba(26, 28, 35, 0.56)"
+  panel-2: "rgba(28, 30, 38, 0.78)"
+  panel-3: "rgba(34, 37, 46, 0.72)"
+  inset: "rgba(0, 0, 0, 0.28)"
+  canvas: "#090A0E"
+  text: "#F2F4F8"
+  text-secondary: "#9CA3B0"
+  text-muted: "#646B78"
   text-message: "#D5D9DF"
-  line: "#23242B"
-  line-soft: "#1C1D23"
-  line-strong: "#2A2D38"
-  accent: "#6E9EFF"
-  accent-soft: "rgba(110, 158, 255, 0.14)"
-  cta: "#F2F3F5"
-  on-cta: "#101114"
-  type-text: "#E8A33D"
-  type-image: "#E56BA0"
-  type-video: "#4CC38A"
-  type-audio: "#9E8CFF"
-  success: "#4CC38A"
-  success-soft: "rgba(76, 195, 138, 0.12)"
-  warning: "#E8A33D"
-  danger: "#E5636B"
-  dot: "rgba(255, 255, 255, 0.09)"
+  line: "rgba(255, 255, 255, 0.085)"
+  line-soft: "rgba(255, 255, 255, 0.055)"
+  line-strong: "rgba(255, 255, 255, 0.16)"
+  accent: "#0A84FF"
+  accent-soft: "rgba(10, 132, 255, 0.16)"
+  cta: "#0A84FF"
+  on-cta: "#FFFFFF"
+  type-text: "#F0AE4A"
+  type-image: "#F073AB"
+  type-video: "#4FD194"
+  type-audio: "#A794FF"
+  success: "#4FD194"
+  success-soft: "rgba(79, 209, 148, 0.14)"
+  warning: "#F0AE4A"
+  danger: "#FF453A"
+  dot: "rgba(255, 255, 255, 0.072)"
   bubble: "#23262F"
   bubble-border: "#2C303B"
-  pill-bg: "rgba(23, 24, 30, 0.92)"
-  seg-active: "#262933"
+  pill-bg: "rgba(24, 26, 34, 0.76)"
+  seg-active: "rgba(255, 255, 255, 0.125)"
   mini-node: "#2A2D38"
-  glow: "rgba(110, 158, 255, 0.12)"
+  glow: "rgba(10, 132, 255, 0.16)"
   scrim: "rgba(4, 6, 10, 0.55)"
   brand-gradient-start: "#2B3F6E"
   brand-gradient-end: "#16213C"
@@ -276,18 +276,18 @@ components:
 
 # TakeOne 设计规范
 
-> 版本：2.0（Awesome Design MD 规范重构版） · 适用范围：TakeOne Web 全部页面、弹窗与组件  
-> 使用规则：每次设计或实现新页面、新组件前，必须先阅读本文；新增样式必须优先复用 YAML 与 `--tf-*` 语义令牌，禁止另起配色、圆角或阴影体系。本文与文末「Design Artifacts Index」索引的现行设计稿共同作为前端视觉验收基准。
+> 版本：3.0（macOS 原生深色毛玻璃 + 轻弹润物理动效体系，参见 [ADR 0006](adr/0006-macos-glass-ui-and-motion-architecture.md)） · 适用范围：TakeOne Web 全部页面、弹窗与组件  
+> 使用规则：每次设计或实现新页面、新组件前，必须先阅读本文与 ADR 0006；新增样式必须优先复用 `--tf-*` 语义令牌、严格嵌套圆角与动效原语（`tfButton` / `tfSegmented` / `motion-v`），关键页面遵循「先交互 HTML 原型验收，再写 Vue」流程。
 
 ## Overview
 
-TakeOne 是面向短剧与视频创作团队的 **桌面浏览器 Web 工作台**（`apps/web`），围绕「一句话创意 → 剧本 → 分镜 → 镜头 → 配音 → 成片」的多模态创作链路，提供登录与账号隔离（`/login`）、首次文本模型引导（`/hello`）、创意发起与项目台（`/home`）以及节点画布/文档/Agent 协同工作台（`/workspace`）。
+TakeOne 是面向短剧与视频创作团队的 **桌面浏览器 Web 工作台**（`apps/web`），围绕「一句话创意 → 剧本 → 分镜 → 镜头 → 配音 → 成片」的多模态创作链路，提供登录与账号隔离（`/login`）、首次文本模型引导（`/hello`）、可折叠侧栏项目与创意台（`/home`）以及节点画布/文档/Agent 协同工作台（`/workspace`）。
 
 ### 核心视觉原则
 
-1. **画布与内容优先**：导航、顶栏与边框保持低饱和、安静克制，将视觉焦点让给创意输入、节点内容、媒体预览和生成结果；媒体预览图保留原始色彩，不得施加主题滤镜。
-2. **高对比单焦点 CTA**：每个操作区最多一个主操作按钮；深色主题主按钮采用白底黑字（`{colors.cta}` / `{colors.on-cta}`），浅色主题采用深底白字，主色 `{colors.accent}` 专用于选中态、焦点环、链接与运行中反馈，不作默认主按钮底色。
-3. **语义化四色媒体编码 + 桌面优先四区工作台**：文本（琥珀）、图像（玫红）、视频（翠绿）、音频（紫罗兰）仅用于端口、连线、类型图标与状态点；工作台由左侧窄导航栏、资源/文件侧栏、中央画布/文档舞台、右侧可停靠/悬浮 Agent 组成，仅面向桌面浏览器（主设计区间 `1280–1920px`，大屏扩展至 `2560px`），严禁任何移动端/手机端设计稿与手机断点改造。
+1. **macOS 原生深色毛玻璃 + 动态性能分层**：底层铺设极克制的冷灰/微蓝漫反射环境光与细点阵，使壳体与悬浮层毛玻璃（`backdrop-filter` + 顶部 `1px` 微高光描边）自然透光；画布节点本体采用无网格、全出血的磨砂玻璃卡并按 `<= 24` 节点阈值动态分级（`<= 24` 节点开启轻量真毛玻璃透出底层点阵，超出自动降级同色调模拟玻璃保障大画布帧率）；媒体预览图保留原始色彩，不叠加滤镜。
+2. **黑白灰主基调 + 单一高饱和苹果蓝焦点**：去杂乱彩色渐变；每个操作区保留单一焦点主操作，主按钮统一使用高饱和主题蓝（深色 `#0A84FF` / 浅色 `#007AFF` 配白字与顶部微高光），焦点环、选中高亮与运行中状态与主题蓝同源。
+3. **严格嵌套圆角 + 轻弹润物理手感 + 双轨组件边界**：全站容器遵守「`外圆角 = 内圆角 + 内边距`」（随 `--ui-radius` 自动派生）；高频主界面（首页侧栏、卡片、Prompt 卡、分段胶囊、工作台壳体与浮窗）采用轻量自研组件 + `motion-v` 轻弹润（Bouncy，类似 iOS 灵动岛）物理弹簧与五维液态按钮交互；设置中心、复杂表单与管理员表格继续沿用 Element Plus。四类媒体语义色（文本琥珀、图像玫红、视频翠绿、音频紫罗兰）严格收敛为极小面积的端口点、图标与连线点缀。仅面向桌面浏览器（`1280–2560px`），严禁移动端布局。
 
 ### 范围与证据声明
 
@@ -518,9 +518,10 @@ TakeOne 采用「**明度分层 + 1px 细边框优先、阴影仅用于浮层**�
 
 - **用途**：画布内 7 类核心节点（文本、图像、图像生成、视频、视频生成、音频、音频生成）的统一外壳，亦支持 `Teleport` 嵌入文档面板。
 - **解剖与尺寸**：
-  - 节点外宽：底座默认 `220px`（`Measured`），常规内容/生成节点推荐 `240–280px`（`Recommended`）；文档嵌入模式自动撑满 `100%`。
-  - 顶部外置标题栏（`.titleBar`）：`16px` 类型图标 + 可双击/回车行内重命名的标题文本（`14px`，单行省略，拖拽光标 `grab`）+ hover 显隐的 `24×24px` 删除按钮。
-  - 卡片主体（`.contentCard`）：底色 `{colors.panel}`，圆角 `{rounded.card}`，内边距 `8px`（生成节点底部参数区内边距 `12px`），最小高度按端口数量动态计算 `max(100px, (count + 1) * 44px)`；加载态居中显示旋转 `IconLoader2` + `加载中...`。
+  - 节点外宽：底座默认 `248px`（`Measured`），有媒体预览时按宽高比自适应；文档嵌入模式自动撑满 `100%`。
+  - 顶部外置标题栏（`.titleBar`）：`7px` 媒体语义色点（文本琥珀 / 图像玫红 / 视频翠绿 / 音频紫罗兰）+ 可双击/回车行内重命名的标题文本（`12.5px`，单行省略，拖拽光标 `grab`）+ 运行态脉动徽章 + hover 显隐的 `24×24px` 删除按钮。
+  - 卡片主体（`.contentCard`）：`padding: 0` 无网格全出血磨砂玻璃面板（`<= 24` 节点启用轻量 `backdrop-filter: blur(14px) saturate(145%)` 透出底层点阵，`> 24` 节点自动降级同色调模拟玻璃），圆角 `var(--tf-r-card)`，媒体预览直接贴边铺满，文本预览与音频播放器内部留 `12px` 呼吸内边距；加载态居中显示旋转 `IconLoader2` + `加载中...`。
+  - 底部生成输入弹窗（`.promptCard`）：三层结构——外层毛玻璃悬浮卡（`12px` 内边距）→ 中层深色凹陷圆角提示词盒（`--tf-glass-inset` + 聚焦苹果蓝微光环）→ 底层统一胶囊操作栏（真正的按钮触发式 `modelPickerButton` 胶囊 + 参数设置胶囊按钮 + 右侧苹果蓝发光胶囊主按钮 `开始生成`）。
   - 左右输入/输出端口（`.nodeHandle`）：视觉 `18×18px`（外扩 `13px` 隐藏热区），距边缘 `-12px`，默认隐藏，节点 hover / 已连接 / 拖拽连线时显示；合法目标呈 `{colors.accent}`，非法连接呈 `{colors.danger}` 与 `not-allowed` 光标；支持 `6px` 半径磁吸微偏移（`prefers-reduced-motion` 下关闭）。
   - 上下悬浮槽位（`.topSlot` / `.bottomSlot`）：距卡片上下 `12px` 水平居中，承载媒体工具栏（添加到素材库、下载、全屏等）或生成参数条；多选或拖拽节点时自动隐藏；底部槽位自动检测画布左右边界并做防溢出平移。
 - **状态**：选中态切边框至主色并建议叠加 `0 0 0 3px {colors.accent-soft}`；右键弹出虚拟定位上下文菜单（保存到素材库、复制节点、创建副本、删除节点、复制到剪贴板）。
@@ -552,13 +553,13 @@ TakeOne 采用「**明度分层 + 1px 细边框优先、阴影仅用于浮层**�
 
 - **Do（品牌唯一性）**：所有用户可见字标、标题、空状态、版权与导出文件一律使用 `TakeOne`；Logo 严格复用 `packages/assets/logo.svg`、`packages/assets/logoBadge.svg` 与 `apps/web/public/favicon.*`。
 - **Don't（品牌回退与反色）**：严禁在任何用户可见文案或设计稿中出现历史旧品牌名（见 `AGENTS.md` 品牌与命名基准声明）；严禁对 Logo 使用 `filter: invert(1)` 反色或私自改色重绘。
-- **Do（单焦点 CTA）**：每个操作区仅保留 1 个主按钮，严格使用 `{colors.cta}` + `{colors.on-cta}`；主色 `{colors.accent}` 留给选中态、焦点环、链接与运行中指示。
-- **Don't（滥用主色与类型色）**：不得把 `{colors.accent}` 当默认主按钮底色；不得把文本/图像/视频/音频 4 类语义色铺作大面积装饰背景；不得给用户生成的图片/视频预览叠加主题蓝滤镜。
+- **Do（单一苹果蓝焦点 CTA）**：每个操作区保留 1 个主按钮，采用高饱和苹果蓝（深色 `#0A84FF` / 浅色 `#007AFF`）配白字与顶部 `1px` 镜面内高光；焦点环与关键激活态同源。
+- **Don't（滥用彩色渐变与大面积类型色）**：不在首页项目卡/模板卡铺设杂乱彩色渐变占位封面；不得把文本/图像/视频/音频 4 类语义色铺作大面积装饰背景；不得给用户生成的图片/视频预览叠加主题滤镜。
 - **Do（桌面优先约束）**：所有布局、设计稿与验收以 `1280–2560px` 桌面浏览器为准；窄桌面窗口仅做面板收起、宽度压缩或双栏堆叠。
 - **Don't（移动端与桌面壳禁令）**：严禁制作手机样机设计稿（如 `390×844`），严禁编写 `@media (max-width: 767px)` 等手机专属布局或触控尺寸覆写，严禁设计桌面客户端下载入口或宿主目录选择器。
-- **Do（克制动效与可访问性）**：普通状态过渡 `120–180ms`，面板/弹窗 `180–240ms`，仅动画 `color / background / border-color / opacity / transform`；必须完整响应 `prefers-reduced-motion: reduce`（`main.scss` 已做全局兜底，`pointerGlow.vue` 与 `login/index.vue` 有精细静态降级）。
-- **Don't（干扰性装饰）**：不使用大面积弹跳、循环闪烁或无意义粒子；生成中仅允许进度条、轻量旋转与状态点呼吸；网格圆点背景页不得在 `pointerGlow.vue` 之外叠加第二层静态蓝光渐变。
-- **Do（令牌统一入口）**：新增样式必须使用 `var(--tf-*)` 及桥接变量；普通卡片保持无阴影，外边距由父容器布局或 `gap` 控制，不在复用组件根部硬编码上下文外边距。
+- **Do（轻弹润物理动效与五维按钮手感）**：胶囊滑块（`layoutId`）、列表重排（FLIP）、面板展开与停靠↔悬浮形变使用 `motion-v` 轻弹润弹簧（默认 `stiffness: 360, damping: 21`）；按钮具备悬停弹簧微浮、光标追踪液态镜面高光、微磁吸、语义图标微动与点击波纹；全部动效必须完整响应 `prefers-reduced-motion: reduce`。
+- **Don't（低效滥用与视觉噪音）**：不在超过 24 节点的大画布上对每个节点无上限开启实时 `backdrop-filter`；不使用无交互意义的循环闪烁或高饱和霓虹特效；网格圆点背景页统一复用 `pointerGlow.vue`。
+- **Do（严格嵌套圆角与双轨边界）**：外容器圆角统一由 `--ui-radius` 按 `外圆角 = 内圆角 + 内边距` 派生；首页与工作台核心交互面使用轻量自研原语（`tfButton` / `tfSegmented` / `tfCard`），设置/表格/复杂表单继续复用 Element Plus。
 
 ## Responsive Behavior
 
@@ -594,9 +595,8 @@ TakeOne 采用「**明度分层 + 1px 细边框优先、阴影仅用于浮层**�
 
 本次规范基于 `apps/web` 全量核心样式源码与既有设计文档提炼，**未执行无头浏览器实时 `getComputedStyle` 运行期采样**；以下源码现实现状与设计目标的差异需在后续迭代中逐步对齐：
 
-1. **节点默认宽度与画布点阵间距差异**：
-   - 源码现状：`nodeSkeleton.vue` 默认 `.nodeSkeleton { width: 220px }`，`pages/workspace/panels/canvas/index.vue` 中 Vue Flow 背景为 `<background :gap="16" patternColor="var(--el-border-color)" />`。
-   - 规范实现值（`Recommended`）：新节点或重构画布时，常规节点宽建议 `240–280px`（YAML `node-card.width: 240px`），画布背景点阵建议统一为 `24px` 间距与 `--tf-dot-color` 保持与首页/登录页一致；节点选中态在 `border-color` 之外建议补齐 `box-shadow: 0 0 0 3px var(--tf-accent-soft)`。
+1. **节点玻璃分级与输入弹窗层次（Phase 2 已对齐设计稿与图 1/3 细节）**：
+   - 源码现状：`nodeSkeleton.vue` 默认宽 `248px`，本体采用 `<= 24` 节点轻量真毛玻璃 / `> 24` 节点模拟玻璃动态分级 + 无网格全出血媒体展示 + 苹果蓝选中光环；底部 `.promptCard` 采用外层磨砂卡 + 内层凹陷提示词盒 + 按钮化 `modelPickerButton` 胶囊 + 胶囊参数按钮 + 苹果蓝发光 `开始生成` 胶囊主按钮；画布背景点阵使用 `gap=20` 与 `--tf-dot-color`。
 2. **首页卡片封面高度微差**：
    - 源码现状：`home/index.vue` 中 `.projectCover` 为 `88px`、`.templateCover` 为 `76px`（早先规范曾记为 `96px` / `86px`）。
    - 规范实现值（`Measured`）：本文 YAML 已以现行线上代码 `88px` / `76px` 为权威基准，后续改版如需增高需同步更新 YAML。
@@ -618,6 +618,9 @@ TakeOne 采用「**明度分层 + 1px 细边框优先、阴影仅用于浮层**�
 
 | 文件 | 用途说明 |
 | --- | --- |
+| [`docs/design/homeRedesignV3.html`](design/homeRedesignV3.html) | TakeOne v3.0 首页可折叠毛玻璃侧栏布局 + 五维液态玻璃按钮与轻弹润弹簧交互原型 |
+| [`docs/design/workspaceRedesignV3.html`](design/workspaceRedesignV3.html) | TakeOne v3.0 工作区、画布节点（模拟毛玻璃与悬浮槽位）、悬浮素材库与停靠↔悬浮 Agent 面板原型 |
+| [`docs/adr/0006-macos-glass-ui-and-motion-architecture.md`](adr/0006-macos-glass-ui-and-motion-architecture.md) | macOS 毛玻璃性能分层、双轨 UI 组件边界与 `motion-v` 物理动效架构决策 |
 | [`docs/design/loginRedesignV2.html`](design/loginRedesignV2.html) | 登录页 v2「双栏叙事」视觉设计稿（`61.8% / 38.2%` 黄金分割、4 节点创作链路） |
 | [`docs/design/loginResponsiveV2.html`](design/loginResponsiveV2.html) | 登录页 v2 桌面分辨率（`1280–2560px`）与 `80%–150%` 浏览器缩放适配规则 |
 | [`docs/design/loginPrototype.html`](design/loginPrototype.html) | 登录页 v2 交互与响应式参考原型 |

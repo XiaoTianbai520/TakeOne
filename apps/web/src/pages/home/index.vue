@@ -1,107 +1,476 @@
 <template>
-  <el-container class="home">
-    <pointerGlow class="homePointerGlow" :gridSize="26" :radius="780" :dotRadius="480" :restX="50" :restY="0" />
-    <el-header class="pageHeader">
-      <div class="brand">
-        <span class="brandMark"><el-image class="brandLogo" :src="logoUrl" fit="contain" alt="" /></span>
-        <span>TakeOne</span>
+  <div class="home" :class="{ sidebarCollapsed }">
+    <!-- macOS Ambient Depth Backdrop + Pointer Glow + Subtle Clapperboard Dot Watermark -->
+    <div class="ambientStage" aria-hidden="true">
+      <div class="ambientDots" />
+      <canvas ref="watermarkCanvas" class="watermarkCanvas" width="560" height="560" />
+      <pointerGlow class="homePointerGlow" :gridSize="24" :radius="740" :dotRadius="380" :restX="60" :restY="16" />
+    </div>
+
+    <!-- Collapsible Frosted Left Sidebar -->
+    <aside class="homeSidebar" aria-label="主导航">
+      <div class="sidebarHeader">
+        <div class="brand">
+          <span class="brandMark"><img class="brandLogo" :src="logoUrl" alt="" /></span>
+          <span v-if="!sidebarCollapsed" class="brandWord">TakeOne</span>
+        </div>
+        <button
+          v-if="!sidebarCollapsed"
+          class="sidebarToggleButton"
+          type="button"
+          title="收起侧栏"
+          aria-label="收起侧栏"
+          @click="sidebarCollapsed = true">
+          <icon-layout-sidebar-left-collapse :size="16" aria-hidden="true" />
+        </button>
       </div>
-      <div class="headerActions">
-        <el-button class="headerButton" round :icon="IconBrandGithub" tag="a" href="https://github.com/XiaoTianbai520/TakeOne" target="_blank" rel="noopener noreferrer">GitHub</el-button>
-        <el-button class="headerButton" round :icon="IconSettings" aria-label="设置" @click="openSettings()">设置</el-button>
-        <accountMenu @logout="leaveAfterLogout" @openAdmin="openSettings('admin')" />
+
+      <nav class="sidebarNav" aria-label="视图切换">
+        <springSegmented
+          v-model="activeView"
+          orientation="vertical"
+          :collapsed="sidebarCollapsed"
+          :options="sidebarNavOptions"
+          :iconSize="17"
+          ariaLabel="首页视图" />
+
+        <button
+          class="sidebarActionItem"
+          :class="{ collapsed: sidebarCollapsed }"
+          type="button"
+          aria-label="设置"
+          :title="sidebarCollapsed ? '设置' : undefined"
+          @click="openSettings()">
+          <span class="navIconSlot" aria-hidden="true"><icon-settings :size="17" /></span>
+          <span v-if="!sidebarCollapsed" class="navLabel">设置</span>
+        </button>
+      </nav>
+
+      <div class="sidebarFooter">
+        <accountMenu sidebar :compact="sidebarCollapsed" @logout="leaveAfterLogout" @openAdmin="openSettings('admin')" />
       </div>
-    </el-header>
-    <el-main class="pageContent">
-      <section class="creationPanel" aria-label="创建项目">
-        <div class="heroCopy">
-          <span class="heroBadge"><icon-sparkles :size="14" />AI 短剧工作台</span>
-          <h1>把故事，变成画面</h1>
-          <p>从剧本到分镜，从角色到成片，一张画布完成。</p>
+    </aside>
+
+    <!-- Main Scrollable Stage -->
+    <div class="mainColumn">
+      <header class="utilityBar">
+        <div class="utilityLeft">
+          <liquidButton
+            v-if="sidebarCollapsed"
+            variant="icon"
+            title="展开侧栏"
+            aria-label="展开侧栏"
+            @click="sidebarCollapsed = false">
+            <template #icon><icon-layout-sidebar-left-expand :size="16" /></template>
+          </liquidButton>
+          <span class="pageCrumb">{{ activeView === "home" ? "首页 · 创意与最近项目" : "项目 · 全部与协作项目" }}</span>
         </div>
-        <el-card class="promptCard" :class="{ draggingAttachments }" shadow="never" :bodyStyle="{ padding: '18px' }" :footerStyle="{ padding: '0 18px 18px' }" @dragenter.capture="dragEnterAttachments" @dragover.capture="dragOverAttachments" @dragleave.capture="dragLeaveAttachments" @drop.capture="dropAttachments">
-          <div v-if="draggingAttachments" class="attachmentDropOverlay" role="status" aria-live="polite">
-            <icon-paperclip :size="20" aria-hidden="true" />
-            <strong>松开添加附件</strong>
-            <span>图片、视频、文档或代码文件</span>
-          </div>
-          <input ref="attachmentInput" type="file" :accept="attachmentAccept" multiple hidden :disabled="creating || opening" @change="selectAttachments" />
-          <attachmentList v-if="promptAttachments.length" class="promptAttachments" :attachments="promptAttachments" removable restorable :disabled="creating || opening" @remove="promptAttachments.splice($event, 1)" @restore="restoreAttachment" />
-          <el-input ref="promptInput" v-model="prompt" type="textarea" :rows="3" resize="none" :disabled="creating || opening" :placeholder="promptPlaceholder" aria-label="创作描述" @paste.capture="pasteAttachments" />
-          <template #footer>
-            <div class="composerFooter">
-              <el-button class="attachmentButton" :icon="IconPaperclip" :disabled="creating || opening" aria-label="添加附件" title="添加附件" @click="attachmentInput?.click()" />
-              <modelPopover v-model="selectedModel" v-model:reasoningEffort="reasoningEffort" class="modelSelect" :disabled="creating || opening" />
-              <el-button class="sendButton" :icon="IconSparkles" :loading="creating" :disabled="creating || opening" aria-label="新建项目并开始创作" @click="createProject()">
-                开始创作
-              </el-button>
-            </div>
-          </template>
-        </el-card>
-        <div class="templateGrid" aria-label="快捷创作模板">
-          <button v-for="(item, index) in creationTemplates" :key="item.title" class="templateCard" :class="`tone-${index + 1}`" type="button" :disabled="creating || opening" @click="applyTemplate(item.prompt)">
-            <span class="templateCover" aria-hidden="true"><component :is="item.icon" :size="34" stroke="1.25" /></span>
-            <span class="templateInfo"><strong>{{ item.title }}</strong><span>{{ item.description }}</span></span>
-          </button>
+
+        <div class="utilityRight">
+          <liquidButton
+            variant="glass"
+            shape="pill"
+            tag="a"
+            href="https://github.com/XiaoTianbai520/TakeOne"
+            target="_blank"
+            rel="noopener noreferrer">
+            <template #icon><icon-brand-github :size="15" /></template>
+            GitHub
+          </liquidButton>
+          <liquidButton
+            variant="glass"
+            shape="pill"
+            :aria-label="isDarkTheme ? '切换为浅色主题' : '切换为深色主题'"
+            @click="toggleTheme">
+            <template #icon>
+              <icon-moon v-if="isDarkTheme" :size="15" />
+              <icon-sun v-else :size="15" />
+            </template>
+            {{ isDarkTheme ? "深色" : "浅色" }}
+          </liquidButton>
         </div>
-      </section>
-      <section class="projectList" aria-labelledby="projectListTitle">
-        <div class="sectionHeader">
-          <h2 id="projectListTitle">项目列表 <span>{{ filteredProjects.length }}</span></h2>
-          <div class="scopeTabs" role="tablist" aria-label="项目归属筛选">
-            <button v-for="item in scopeTabs" :key="item.value" class="scopeTab" type="button" role="tab" :aria-selected="scope === item.value" :class="{ active: scope === item.value }" @click="scope = item.value">{{ item.label }}</button>
-          </div>
-          <div class="projectTools">
-            <el-button class="outlineButton" :icon="IconFolderPlus" :disabled="creating || opening" @click="createProject(false)">新建项目</el-button>
-            <el-button class="iconButton" :icon="sortDescending ? IconSortDescending : IconSortAscending" :aria-label="sortDescending ? '按时间降序' : '按时间升序'" @click="sortDescending = !sortDescending" />
-            <el-radio-group v-model="viewMode" class="viewSwitch" aria-label="项目视图">
-              <el-radio-button value="grid" aria-label="网格视图"><icon-layout-grid :size="15" /></el-radio-button>
-              <el-radio-button value="list" aria-label="列表视图"><icon-list :size="15" /></el-radio-button>
-            </el-radio-group>
-          </div>
-        </div>
-        <div v-if="filteredProjects.length" class="projectItems" :class="{ listView: viewMode === 'list' }">
-          <el-card v-for="(project, index) in filteredProjects" :key="project.directory" class="projectCard" shadow="never" :bodyStyle="{ padding: '0' }">
-            <button class="projectEntry" type="button" :disabled="creating || opening" :aria-label="`打开项目 ${project.name}`" @click="openProject(project)">
-              <span class="projectCover" :class="`tone-${index % 4 + 1}`" aria-hidden="true">
-                <span class="coverGrid" />
-                <icon-folder v-if="index % 3 === 0" :size="34" stroke="1.2" />
-                <icon-movie v-else-if="index % 3 === 1" :size="34" stroke="1.2" />
-                <icon-photo v-else :size="34" stroke="1.2" />
-              </span>
-              <span class="projectInfo">
-                <span class="projectName" :title="project.name">{{ project.name }}<icon-dots :size="16" /></span>
-                <span class="projectTags">
-                  <span class="roleBadge" :class="`role-${project.role}`">{{ roleLabels[project.role] }}</span>
-                  <span class="memberCount" :title="`${project.memberCount} 名成员`"><icon-users :size="11" aria-hidden="true" />{{ project.memberCount }}</span>
-                </span>
-                <span class="projectTime">最近打开 {{ formatOpened(project.lastOpenedAt) }}</span>
-              </span>
-            </button>
-            <div class="projectActions">
-              <el-button text :icon="IconUsers" :disabled="creating || opening" :aria-label="`管理项目成员 ${project.name}`" title="成员管理" @click.stop="openMembers(project)" />
-              <el-button v-if="project.role !== 'editor'" text :icon="IconEdit" :disabled="creating || opening" :aria-label="`重命名项目 ${project.name}`" title="重命名" @click.stop="renameProject(project)" />
-              <el-button v-if="project.role === 'owner'" text type="danger" :icon="IconTrash" :disabled="creating || opening" :aria-label="`删除项目 ${project.name}`" title="删除项目" @click.stop="removeProject(project)" />
-            </div>
-          </el-card>
-        </div>
-        <div v-else class="emptyProjects">
-          <icon-folder-plus :size="28" stroke="1.4" />
-          <template v-if="scope === 'shared'">
-            <strong>还没有共享给你的项目</strong>
-            <span>项目所有者或管理员按用户名把你添加为协作成员后，会显示在这里。</span>
-          </template>
-          <template v-else>
-            <strong>从第一个项目开始</strong>
-            <span>点击“新建项目”，或在上方描述你的故事创意。</span>
-          </template>
-        </div>
-      </section>
-      <footer class="homeFoot"><icon-lock :size="13" />画布与素材保存在你的账号空间 · 模型 Key 与个人记忆按账号隔离</footer>
-    </el-main>
+      </header>
+
+      <main class="stageScroll">
+        <AnimatePresence mode="wait">
+          <!-- ==================== VIEW 1: HOME OVERVIEW ==================== -->
+          <Motion
+            v-if="activeView === 'home'"
+            key="home"
+            :initial="{ opacity: 0, y: 10, scale: 0.992 }"
+            :animate="{ opacity: 1, y: 0, scale: 1 }"
+            :exit="{ opacity: 0, y: -6, scale: 0.992 }"
+            :transition="springBouncy"
+            class="homeCanvas">
+            <section class="creationPanel" aria-label="创建项目">
+              <div class="compactGreeting">
+                <span class="greetingMark" aria-hidden="true"><img class="greetingLogo" :src="logoUrl" alt="" /></span>
+                <h1>今天要做点什么？</h1>
+              </div>
+
+              <div
+                ref="promptCardRef"
+                class="promptCard"
+                :class="{ draggingAttachments }"
+                @dragenter.capture="dragEnterAttachments"
+                @dragover.capture="dragOverAttachments"
+                @dragleave.capture="dragLeaveAttachments"
+                @drop.capture="dropAttachments">
+                <div v-if="draggingAttachments" class="attachmentDropOverlay" role="status" aria-live="polite">
+                  <icon-paperclip :size="22" aria-hidden="true" />
+                  <strong>松开添加参考素材</strong>
+                  <span>图片、视频、文档或代码文件</span>
+                </div>
+                <input
+                  ref="attachmentInput"
+                  type="file"
+                  :accept="attachmentAccept"
+                  multiple
+                  hidden
+                  :disabled="creating || opening"
+                  @change="selectAttachments" />
+                <attachmentList
+                  v-if="promptAttachments.length"
+                  class="promptAttachments"
+                  :attachments="promptAttachments"
+                  removable
+                  restorable
+                  :disabled="creating || opening"
+                  @remove="promptAttachments.splice($event, 1)"
+                  @restore="restoreAttachment" />
+                <textarea
+                  ref="promptInput"
+                  v-model="prompt"
+                  class="promptTextarea"
+                  rows="3"
+                  :disabled="creating || opening"
+                  :placeholder="promptPlaceholder"
+                  aria-label="创作描述"
+                  @paste.capture="pasteAttachments"
+                  @keydown.ctrl.enter.prevent="createProject()"
+                  @keydown.meta.enter.prevent="createProject()" />
+                <div class="composerFooter">
+                  <liquidButton
+                    class="attachmentButton"
+                    variant="icon"
+                    shape="circle"
+                    iconMotion="spark"
+                    :disabled="creating || opening"
+                    aria-label="添加附件"
+                    title="添加附件"
+                    @click="attachmentInput?.click()">
+                    <template #icon><icon-paperclip :size="15" /></template>
+                  </liquidButton>
+
+                  <span class="composerModeHint">
+                    <icon-sparkles :size="13" aria-hidden="true" />
+                    <span>新建项目并在画布启动助手</span>
+                  </span>
+
+                  <modelPopover
+                    v-model="selectedModel"
+                    v-model:reasoningEffort="reasoningEffort"
+                    class="modelSelect"
+                    :disabled="creating || opening" />
+
+                  <liquidButton
+                    class="sendButton"
+                    variant="primary"
+                    shape="circle"
+                    iconMotion="send"
+                    magnetic
+                    :loading="creating"
+                    :disabled="creating || opening"
+                    aria-label="新建项目并开始创作"
+                    title="开始创作 (Ctrl/⌘ + Enter)"
+                    @click="createProject()">
+                    <template #icon><icon-arrow-up :size="16" /></template>
+                  </liquidButton>
+                </div>
+              </div>
+            </section>
+
+            <!-- Recent Projects Block (First Card = + 新建项目) -->
+            <section class="homeBlock" aria-labelledby="homeRecentTitle">
+              <div class="blockHeader">
+                <h2 id="homeRecentTitle">项目</h2>
+                <liquidButton variant="subtle" shape="pill" @click="activeView = 'projects'">
+                  <span>更多</span>
+                  <icon-chevron-right :size="14" aria-hidden="true" />
+                </liquidButton>
+              </div>
+
+              <div class="recentGrid">
+                <button
+                  class="createProjectCard"
+                  type="button"
+                  :disabled="creating || opening"
+                  aria-label="新建项目"
+                  @click="createProject(false)">
+                  <span class="createPlusOrb" aria-hidden="true">
+                    <icon-plus :size="20" stroke="2.2" />
+                  </span>
+                  <strong>新建项目</strong>
+                  <span>创建空白画布与剧本空间</span>
+                </button>
+
+                <article
+                  v-for="(project, index) in recentProjects"
+                  :key="project.directory"
+                  class="projectCard glassSurface">
+                  <button
+                    class="projectEntry"
+                    type="button"
+                    :disabled="creating || opening"
+                    :aria-label="`打开项目 ${project.name}`"
+                    @click="openProject(project)">
+                    <span class="projectTray" aria-hidden="true">
+                      <span class="trayGlow" />
+                      <span class="trayWireframe">
+                        <span
+                          v-for="(nodeKind, nodeIndex) in wireframeKinds(index)"
+                          :key="nodeIndex"
+                          class="wireCluster">
+                          <span class="wireNode" :class="{ tall: nodeIndex === 1 }">
+                            <i class="wireDot" :class="`type-${nodeKind}`" />
+                            <i class="wireBar" />
+                          </span>
+                          <span v-if="nodeIndex < 2" class="wireLink" />
+                        </span>
+                      </span>
+                    </span>
+                    <span class="projectInfo">
+                      <span class="projectName" :title="project.name">{{ project.name }}</span>
+                      <span class="projectTags">
+                        <span class="roleBadge" :class="`role-${project.role}`">{{ roleLabels[project.role] }}</span>
+                        <span class="memberCount" :title="`${project.memberCount} 名成员`">
+                          <icon-users :size="11" aria-hidden="true" />{{ project.memberCount }}
+                        </span>
+                      </span>
+                      <span class="projectTime">最近打开 {{ formatOpened(project.lastOpenedAt) }}</span>
+                    </span>
+                  </button>
+                  <div class="projectActions">
+                    <button
+                      class="actionMini"
+                      type="button"
+                      :disabled="creating || opening"
+                      :aria-label="`管理项目成员 ${project.name}`"
+                      title="成员管理"
+                      @click.stop="openMembers(project)">
+                      <icon-users :size="14" />
+                    </button>
+                    <button
+                      v-if="project.role !== 'editor'"
+                      class="actionMini"
+                      type="button"
+                      :disabled="creating || opening"
+                      :aria-label="`重命名项目 ${project.name}`"
+                      title="重命名"
+                      @click.stop="renameProject(project)">
+                      <icon-edit :size="14" />
+                    </button>
+                    <button
+                      v-if="project.role === 'owner'"
+                      class="actionMini danger"
+                      type="button"
+                      :disabled="creating || opening"
+                      :aria-label="`删除项目 ${project.name}`"
+                      title="删除项目"
+                      @click.stop="removeProject(project)">
+                      <icon-trash :size="14" />
+                    </button>
+                  </div>
+                </article>
+              </div>
+            </section>
+
+            <!-- Quick Creation Templates -->
+            <section class="homeBlock" aria-label="快捷创作模板">
+              <div class="blockHeader">
+                <h2>快捷创作模板</h2>
+              </div>
+              <div class="templateGrid">
+                <button
+                  v-for="item in creationTemplates"
+                  :key="item.title"
+                  class="templateCard glassSurface"
+                  type="button"
+                  :disabled="creating || opening"
+                  @click="applyTemplate(item.prompt)">
+                  <span class="templateTop">
+                    <span class="templateIconBox" aria-hidden="true">
+                      <component :is="item.icon" :size="19" stroke="1.65" />
+                    </span>
+                    <icon-arrow-up-right class="templateArrow" :size="16" aria-hidden="true" />
+                  </span>
+                  <span class="templateInfo">
+                    <strong>{{ item.title }}</strong>
+                    <span>{{ item.description }}</span>
+                  </span>
+                </button>
+              </div>
+            </section>
+
+            <footer class="homeFoot">
+              <icon-lock :size="13" />
+              <span>画布与素材保存在你的账号空间 · 模型 Key 与个人记忆按账号隔离</span>
+            </footer>
+          </Motion>
+
+          <!-- ==================== VIEW 2: FULL PROJECTS LIST ==================== -->
+          <Motion
+            v-else
+            key="projects"
+            :initial="{ opacity: 0, y: 10, scale: 0.992 }"
+            :animate="{ opacity: 1, y: 0, scale: 1 }"
+            :exit="{ opacity: 0, y: -6, scale: 0.992 }"
+            :transition="springBouncy"
+            class="projectsCanvas">
+            <section class="projectList" aria-labelledby="projectListTitle">
+              <div class="sectionHeader">
+                <h2 id="projectListTitle">
+                  项目列表
+                  <span class="countPill">{{ filteredProjects.length }}</span>
+                </h2>
+
+                <springSegmented
+                  v-model="scope"
+                  :options="scopeTabOptions"
+                  ariaLabel="项目归属筛选" />
+
+                <div class="projectTools">
+                  <liquidButton
+                    variant="primary"
+                    iconMotion="rotate"
+                    magnetic
+                    :disabled="creating || opening"
+                    aria-label="新建项目"
+                    @click="createProject(false)">
+                    <template #icon><icon-plus :size="15" /></template>
+                    新建项目
+                  </liquidButton>
+
+                  <liquidButton
+                    variant="icon"
+                    magnetic
+                    :aria-label="sortDescending ? '按时间降序' : '按时间升序'"
+                    :title="sortDescending ? '按时间降序' : '按时间升序'"
+                    @click="sortDescending = !sortDescending">
+                    <template #icon>
+                      <icon-sort-descending v-if="sortDescending" :size="16" />
+                      <icon-sort-ascending v-else :size="16" />
+                    </template>
+                  </liquidButton>
+
+                  <springSegmented
+                    v-model="viewMode"
+                    compact
+                    :options="viewModeOptions"
+                    :iconSize="15"
+                    ariaLabel="项目视图" />
+                </div>
+              </div>
+
+              <div v-if="filteredProjects.length" class="projectItems" :class="{ listView: viewMode === 'list' }">
+                <AnimatePresence mode="popLayout">
+                  <Motion
+                    v-for="(project, index) in filteredProjects"
+                    :key="project.directory"
+                    as="article"
+                    layout
+                    :initial="{ opacity: 0, y: 12, scale: 0.94 }"
+                    :animate="{ opacity: 1, y: 0, scale: 1 }"
+                    :exit="{ opacity: 0, scale: 0.92 }"
+                    :transition="springLayout"
+                    class="projectCard glassSurface">
+                    <button
+                      class="projectEntry"
+                      type="button"
+                      :disabled="creating || opening"
+                      :aria-label="`打开项目 ${project.name}`"
+                      @click="openProject(project)">
+                      <span class="projectTray" aria-hidden="true">
+                        <span class="trayGlow" />
+                        <span class="trayWireframe">
+                          <span
+                            v-for="(nodeKind, nodeIndex) in wireframeKinds(index)"
+                            :key="nodeIndex"
+                            class="wireCluster">
+                            <span class="wireNode" :class="{ tall: nodeIndex === 1 }">
+                              <i class="wireDot" :class="`type-${nodeKind}`" />
+                              <i class="wireBar" />
+                            </span>
+                            <span v-if="nodeIndex < 2" class="wireLink" />
+                          </span>
+                        </span>
+                      </span>
+                      <span class="projectInfo">
+                        <span class="projectName" :title="project.name">{{ project.name }}</span>
+                        <span class="projectTags">
+                          <span class="roleBadge" :class="`role-${project.role}`">{{ roleLabels[project.role] }}</span>
+                          <span class="memberCount" :title="`${project.memberCount} 名成员`">
+                            <icon-users :size="11" aria-hidden="true" />{{ project.memberCount }}
+                          </span>
+                        </span>
+                        <span class="projectTime">最近打开 {{ formatOpened(project.lastOpenedAt) }}</span>
+                      </span>
+                    </button>
+                    <div class="projectActions">
+                      <button
+                        class="actionMini"
+                        type="button"
+                        :disabled="creating || opening"
+                        :aria-label="`管理项目成员 ${project.name}`"
+                        title="成员管理"
+                        @click.stop="openMembers(project)">
+                        <icon-users :size="14" />
+                      </button>
+                      <button
+                        v-if="project.role !== 'editor'"
+                        class="actionMini"
+                        type="button"
+                        :disabled="creating || opening"
+                        :aria-label="`重命名项目 ${project.name}`"
+                        title="重命名"
+                        @click.stop="renameProject(project)">
+                        <icon-edit :size="14" />
+                      </button>
+                      <button
+                        v-if="project.role === 'owner'"
+                        class="actionMini danger"
+                        type="button"
+                        :disabled="creating || opening"
+                        :aria-label="`删除项目 ${project.name}`"
+                        title="删除项目"
+                        @click.stop="removeProject(project)">
+                        <icon-trash :size="14" />
+                      </button>
+                    </div>
+                  </Motion>
+                </AnimatePresence>
+              </div>
+
+              <div v-else class="emptyProjects glassSurface">
+                <icon-folder-plus :size="28" stroke="1.4" />
+                <template v-if="scope === 'shared'">
+                  <strong>还没有共享给你的项目</strong>
+                  <span>项目所有者或管理员按用户名把你添加为协作成员后，会显示在这里。</span>
+                </template>
+                <template v-else>
+                  <strong>从第一个项目开始</strong>
+                  <span>点击“新建项目”，或切回首页描述你的故事创意。</span>
+                </template>
+              </div>
+            </section>
+          </Motion>
+        </AnimatePresence>
+      </main>
+    </div>
+
     <settings v-model="settingsVisible" v-model:panel="settingsPanel" />
     <projectMembers v-model="membersVisible" :project="membersProject" @leave="onMemberLeft" @changed="refreshProjects" />
-  </el-container>
+  </div>
 </template>
 
 <script setup lang="ts">
@@ -110,48 +479,92 @@ import axios from "axios";
 import { storeToRefs } from "pinia";
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
-import { ElMessage, ElMessageBox, type InputInstance } from "element-plus";
+import { ElMessage, ElMessageBox } from "element-plus";
+import { AnimatePresence, Motion } from "motion-v";
 import { getReadableFileMimeType, readableFileAccept } from "@/extensions/documentFormats";
 import {
-  IconSettings, IconBrandGithub,
-  IconLayoutGrid,
-  IconList, IconSortDescending,
-  IconSortAscending, IconEdit,
-  IconTrash, IconFolderPlus, IconPaperclip,
-  IconSparkles, IconMovie, IconPhoto, IconDots, IconLock, IconUsers, IconVideo,
+  IconSettings, IconBrandGithub, IconLayoutGrid, IconList,
+  IconSortDescending, IconSortAscending, IconEdit, IconTrash,
+  IconFolderPlus, IconPaperclip, IconSparkles, IconMovie,
+  IconLock, IconUsers, IconVideo, IconHome, IconFolder,
+  IconPlus, IconArrowUp, IconArrowUpRight, IconChevronRight,
+  IconMoon, IconSun, IconLayoutSidebarLeftCollapse, IconLayoutSidebarLeftExpand,
 } from "@tabler/icons-vue";
 import modelPopover from "@/components/modelPopover.vue";
 import attachmentList from "@/components/agent/attachmentList.vue";
 import accountMenu from "@/components/accountMenu.vue";
 import pointerGlow from "@/components/pointerGlow.vue";
+import liquidButton from "@/components/ui/liquidButton.vue";
+import springSegmented, { type SpringSegmentOption } from "@/components/ui/springSegmented.vue";
+import { springBouncy, springLayout } from "@/components/ui/motionTokens";
 import { createPastedTextFile, readTextAttachment } from "@/components/agent/textAttachments";
 import type { AgentAttachment } from "@/components/agent/types";
 import logoUrl from "@toonflow/assets/logo.svg";
 import { useWorkspaceStore, type Project, type ProjectRole, type ProjectScope } from "@/stores/workspace";
 import useWorkspaceFiles from "@/lib/workspaceFiles";
 import { currentUser } from "@/stores/auth";
+import { uiSettings, updateUiSettings } from "@/stores/settings";
 import settings from "@/components/settings/index.vue";
 import projectMembers from "./projectMembers.vue";
 
-const settingsVisible = ref(false);
 const router = useRouter();
+const workspaceStore = useWorkspaceStore();
+const { projectList } = storeToRefs(workspaceStore);
+
+const activeView = ref<"home" | "projects">("home");
+const sidebarCollapsed = ref(false);
+const settingsVisible = ref(false);
+const settingsPanel = ref("");
+const membersVisible = ref(false);
+const membersProject = ref<Project | null>(null);
 const creating = ref(false);
 const opening = ref(false);
 const prompt = ref("");
-const promptInput = ref<InputInstance>();
+const promptInput = ref<HTMLTextAreaElement>();
+const promptCardRef = ref<HTMLElement>();
 const promptAttachments = ref<AgentAttachment[]>([]);
 const attachmentInput = ref<HTMLInputElement>();
+const watermarkCanvas = ref<HTMLCanvasElement>();
 const attachmentAccept = `image/*,video/*,${readableFileAccept}`;
 const draggingAttachments = ref(false);
 let attachmentDragDepth = 0;
-const workspaceStore = useWorkspaceStore();
-const { project, projectList } = storeToRefs(workspaceStore);
+
+const selectedModel = ref("");
+const reasoningEffort = ref("");
+const sortDescending = ref(true);
+const viewMode = ref<"grid" | "list">("grid");
+const scope = ref<ProjectScope>("all");
+
+const isDarkTheme = computed(() => {
+  if (uiSettings.value.theme === "dark") return true;
+  if (uiSettings.value.theme === "light") return false;
+  return typeof window !== "undefined" && window.matchMedia("(prefers-color-scheme: dark)").matches;
+});
+
+const sidebarNavOptions = computed<SpringSegmentOption[]>(() => [
+  { value: "home", label: "首页", icon: IconHome },
+  { value: "projects", label: "项目", icon: IconFolder, badge: projectList.value.length || undefined },
+]);
+
+const scopeTabOptions: SpringSegmentOption[] = [
+  { value: "all", label: "全部" },
+  { value: "owned", label: "我拥有的" },
+  { value: "shared", label: "共享给我的" },
+];
+
+const viewModeOptions: SpringSegmentOption[] = [
+  { value: "grid", ariaLabel: "网格视图", title: "网格视图", icon: IconLayoutGrid },
+  { value: "list", ariaLabel: "列表视图", title: "列表视图", icon: IconList },
+];
+
+const roleLabels: Record<ProjectRole, string> = { owner: "所有者", manager: "项目管理员", editor: "编辑者" };
+
 const placeholderPhrases = [
+  "把这段文字拆解成连贯的分镜画面…",
   "描述你想创作的内容，让灵感从这里开始…",
   "把一个故事灵感，变成一段精彩的短片…",
   "为你的主角设计独特的外形和性格…",
   "创作一段雨夜街头的电影感镜头…",
-  "把这段文字拆解成连贯的分镜画面…",
   "为一场奇幻冒险生成场景和角色…",
   "为你的画面配上一段合适的音乐…",
   "写一段温暖的旁白，讲述这个故事…",
@@ -160,7 +573,116 @@ const placeholderPhrases = [
 ];
 const promptPlaceholder = ref(placeholderPhrases[0]!);
 
+const creationTemplates = [
+  { title: "短剧分镜", description: "从小说章节拆解为分镜脚本与画面", icon: IconMovie, prompt: "把这段故事拆成 6 个连贯分镜，补充景别、运镜、画面描述与时长。" },
+  { title: "角色设定", description: "生成三视图，锁定全剧一致形象", icon: IconUsers, prompt: "为故事主角生成角色设定与三视图，保持后续所有镜头中的形象一致。" },
+  { title: "产品宣传片", description: "一句话生成 30 秒产品短片", icon: IconVideo, prompt: "创作一支 30 秒产品宣传片，拆成 5 个镜头，风格简洁、现代、有质感。" },
+];
+
+const wireframePatterns: ("text" | "image" | "video" | "audio")[][] = [
+  ["text", "image", "video"],
+  ["text", "image", "audio"],
+  ["image", "video", "audio"],
+  ["text", "video", "audio"],
+];
+
+function wireframeKinds(index: number) {
+  return wireframePatterns[index % wireframePatterns.length]!;
+}
+
+const sortedProjects = computed(() =>
+  [...projectList.value].sort((left, right) => right.lastOpenedAt - left.lastOpenedAt),
+);
+
+// 首页展示最近打开的项目（最多 7 个，确保新创建或测试项目立即可见且版面清爽）。
+const recentProjects = computed(() => sortedProjects.value.slice(0, 7));
+
+const filteredProjects = computed(() => {
+  const userId = currentUser.value?.id;
+  const list = projectList.value.filter(project =>
+    scope.value === "all" || (scope.value === "owned" ? project.ownerUserId === userId : project.ownerUserId !== userId),
+  );
+  return list.sort((left, right) =>
+    sortDescending.value ? right.lastOpenedAt - left.lastOpenedAt : left.lastOpenedAt - right.lastOpenedAt,
+  );
+});
+
+function drawDotWatermark() {
+  const canvas = watermarkCanvas.value;
+  if (!canvas) return;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+  const w = canvas.width;
+  const h = canvas.height;
+  ctx.clearRect(0, 0, w, h);
+
+  const off = document.createElement("canvas");
+  off.width = w;
+  off.height = h;
+  const octx = off.getContext("2d");
+  if (!octx) return;
+  octx.save();
+  octx.translate(w * 0.56, h * 0.56);
+  octx.rotate(-0.18);
+  octx.fillStyle = "#fff";
+  octx.save();
+  octx.rotate(-0.18);
+  octx.beginPath();
+  octx.roundRect(-140, -142, 280, 40, 10);
+  octx.fill();
+  octx.restore();
+  octx.beginPath();
+  octx.roundRect(-140, -84, 280, 200, 18);
+  octx.fill();
+  octx.globalCompositeOperation = "destination-out";
+  octx.beginPath();
+  octx.roundRect(-100, -40, 200, 120, 10);
+  octx.fill();
+  octx.restore();
+
+  const pixels = octx.getImageData(0, 0, w, h).data;
+  const dark = isDarkTheme.value;
+  const step = 10;
+  for (let y = 0; y < h; y += step) {
+    for (let x = 0; x < w; x += step) {
+      const alpha = pixels[(y * w + x) * 4 + 3] ?? 0;
+      if (alpha > 40) {
+        const dx = (x - w * 0.55) / (w * 0.55);
+        const dy = (y - h * 0.55) / (h * 0.55);
+        const fade = Math.max(0.18, 1 - Math.hypot(dx, dy) * 0.82);
+        ctx.fillStyle = dark
+          ? `rgba(210, 224, 255, ${(fade * 0.13).toFixed(3)})`
+          : `rgba(20, 35, 65, ${(fade * 0.11).toFixed(3)})`;
+        ctx.beginPath();
+        ctx.arc(x, y, 1.35, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  }
+}
+
+watch(isDarkTheme, () => { void nextTick(drawDotWatermark); });
+
+function toggleTheme(event: MouseEvent) {
+  const nextTheme = isDarkTheme.value ? "light" : "dark";
+  const x = event.clientX || window.innerWidth / 2;
+  const y = event.clientY || window.innerHeight / 2;
+  const root = document.documentElement;
+  root.style.setProperty("--themeX", `${x}px`);
+  root.style.setProperty("--themeY", `${y}px`);
+  root.style.setProperty("--themeR", `${Math.hypot(Math.max(x, window.innerWidth - x), Math.max(y, window.innerHeight - y))}px`);
+  if (!document.startViewTransition || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    updateUiSettings({ theme: nextTheme });
+    return;
+  }
+  document.startViewTransition(async () => {
+    updateUiSettings({ theme: nextTheme });
+    await nextTick();
+  });
+}
+
 onMounted(() => {
+  drawDotWatermark();
   void workspaceStore.loadProjects().catch(error => ElMessage.error(axios.isAxiosError<{ message?: string }>(error)
     ? error.response?.data?.message || "读取项目列表失败" : "读取项目列表失败"));
   window.addEventListener("dragend", clearAttachmentDrag, true);
@@ -207,24 +729,10 @@ onUnmounted(() => {
   window.removeEventListener("drop", clearAttachmentDrag, true);
   window.removeEventListener("blur", clearAttachmentDrag);
 });
-watch([creating, opening], ([creating, opening]) => {
-  if (creating || opening) clearAttachmentDrag();
-}, { flush: "sync" });
 
-const selectedModel = ref("");
-const reasoningEffort = ref("");
-const sortDescending = ref(true);
-const viewMode = ref("grid");
-const settingsPanel = ref("");
-const membersVisible = ref(false);
-const membersProject = ref<Project | null>(null);
-const scope = ref<ProjectScope>("all");
-const scopeTabs: { value: ProjectScope; label: string }[] = [
-  { value: "all", label: "全部" },
-  { value: "owned", label: "我拥有的" },
-  { value: "shared", label: "共享给我的" },
-];
-const roleLabels: Record<ProjectRole, string> = { owner: "所有者", manager: "项目管理员", editor: "编辑者" };
+watch([creating, opening], ([isCreating, isOpening]) => {
+  if (isCreating || isOpening) clearAttachmentDrag();
+}, { flush: "sync" });
 
 function openSettings(panel = "") {
   settingsPanel.value = panel;
@@ -255,20 +763,17 @@ async function refreshProjects() {
   if (current) membersProject.value = current;
 }
 
-const filteredProjects = computed(() => {
-  const userId = currentUser.value?.id;
-  const list = projectList.value.filter(project => scope.value === "all"
-    || (scope.value === "owned" ? project.ownerUserId === userId : project.ownerUserId !== userId));
-  return list.sort((left, right) => sortDescending.value ? right.lastOpenedAt - left.lastOpenedAt : left.lastOpenedAt - right.lastOpenedAt);
-});
-const creationTemplates = [
-  { title: "短剧分镜", description: "从小说章节拆解为分镜脚本与画面", icon: IconMovie, prompt: "把这段故事拆成 6 个连贯分镜，补充景别、运镜、画面描述与时长。" },
-  { title: "角色设定", description: "生成三视图，锁定全剧一致形象", icon: IconUsers, prompt: "为故事主角生成角色设定与三视图，保持后续所有镜头中的形象一致。" },
-  { title: "产品宣传片", description: "一句话生成 30 秒产品短片", icon: IconVideo, prompt: "创作一支 30 秒产品宣传片，拆成 5 个镜头，风格简洁、现代、有质感。" },
-];
 function applyTemplate(value: string) {
   prompt.value = value;
-  void nextTick(() => promptInput.value?.focus());
+  void nextTick(() => {
+    promptInput.value?.focus();
+    const card = promptCardRef.value;
+    if (card && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      card.classList.remove("promptPulse");
+      void card.offsetWidth;
+      card.classList.add("promptPulse");
+    }
+  });
 }
 
 function pasteAttachments(event: ClipboardEvent) {
@@ -371,7 +876,7 @@ async function restoreAttachment(index: number) {
     promptAttachments.value.splice(currentIndex, 1);
     await nextTick();
     promptInput.value?.focus();
-    promptInput.value?.textarea?.setSelectionRange(prompt.value.length, prompt.value.length);
+    promptInput.value?.setSelectionRange(prompt.value.length, prompt.value.length);
   } catch (error) {
     ElMessage.error(error instanceof Error ? error.message : "取回文本失败，请重试");
   }
@@ -475,427 +980,954 @@ async function createProject(fromPrompt = true) {
     creating.value = false;
   }
 }
-
 </script>
 
 <style lang="scss" scoped>
 .home {
+  --sidebarWidth: 224px;
   position: relative;
   isolation: isolate;
-  min-height: 100dvh;
+  display: flex;
+  height: 100dvh;
+  width: 100%;
   overflow: hidden;
   background: var(--tf-bg);
   color: var(--tf-text);
 
-  &::after {
-    content: "";
-    position: absolute;
+  &.sidebarCollapsed {
+    --sidebarWidth: 68px;
+  }
+
+  .ambientStage {
+    position: fixed;
     inset: 0;
     z-index: -1;
     pointer-events: none;
-    opacity: .8;
-    background-image: radial-gradient(var(--tf-dot-color) 1px, transparent 1px);
-    background-size: 26px 26px;
-    mask-image: radial-gradient(ellipse at 50% 14%, #000 10%, transparent 66%);
+    overflow: hidden;
+    background:
+      radial-gradient(900px 480px at 60% -10%, var(--tf-ambient-1), transparent 72%),
+      radial-gradient(640px 420px at 22% 76%, var(--tf-ambient-2), transparent 72%),
+      radial-gradient(720px 480px at 88% 24%, var(--tf-ambient-3), transparent 74%),
+      var(--tf-bg);
+
+    .ambientDots {
+      position: absolute;
+      inset: 0;
+      background-image: radial-gradient(var(--tf-dot-color) 1px, transparent 1px);
+      background-size: 24px 24px;
+      mask-image: radial-gradient(96% 88% at 56% 42%, #000 0%, rgba(0, 0, 0, 0.45) 60%, transparent 100%);
+      -webkit-mask-image: radial-gradient(96% 88% at 56% 42%, #000 0%, rgba(0, 0, 0, 0.45) 60%, transparent 100%);
+    }
+
+    .watermarkCanvas {
+      position: absolute;
+      right: -20px;
+      bottom: 4%;
+      width: 560px;
+      height: 560px;
+      opacity: 0.72;
+    }
+
+    .homePointerGlow {
+      z-index: 1;
+    }
   }
 
-  .homePointerGlow { z-index: -1; }
+  .glassSurface {
+    background: var(--tf-glass-card);
+    backdrop-filter: var(--tf-blur-card);
+    -webkit-backdrop-filter: var(--tf-blur-card);
+    border: 1px solid var(--tf-line);
+    box-shadow:
+      inset 0 1px 0 var(--tf-specular-top),
+      inset 0 0 0 1px var(--tf-specular-ring),
+      var(--tf-shadow-card);
+  }
 
-  .pageHeader {
+  .homeSidebar {
+    position: relative;
+    z-index: 20;
     display: flex;
-    align-items: center;
-    justify-content: space-between;
-    height: 64px;
-    padding: 0 40px;
+    flex-direction: column;
+    flex: 0 0 var(--sidebarWidth);
+    width: var(--sidebarWidth);
+    height: 100%;
+    padding: 14px 12px;
+    background: var(--tf-sidebar-bg);
+    backdrop-filter: var(--tf-blur-bar);
+    -webkit-backdrop-filter: var(--tf-blur-bar);
+    border-right: 1px solid var(--tf-line-soft);
+    transition: width 440ms var(--tf-ease-bouncy), flex-basis 440ms var(--tf-ease-bouncy), padding 320ms ease;
 
-    .brand {
+    .sidebarHeader {
       display: flex;
       align-items: center;
-      gap: 11px;
-      font-size: 19px;
-      font-weight: 600;
-      letter-spacing: -.3px;
+      justify-content: space-between;
+      height: 40px;
+      padding: 0 4px 0 8px;
+      margin-bottom: 14px;
     }
+
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 16.5px;
+      font-weight: 600;
+      letter-spacing: -0.025em;
+      overflow: hidden;
+    }
+
     .brandMark {
       display: grid;
       place-items: center;
-      width: 34px;
-      height: 34px;
-      border-radius: 10px;
+      flex: none;
+      width: 28px;
+      height: 28px;
+      border-radius: calc(var(--ui-radius) - 2px);
       background: linear-gradient(135deg, #2b3f6e, #16213c);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24), 0 4px 14px rgba(10, 20, 45, 0.36);
     }
-    .brandLogo { width: 21px; height: 21px; }
-    .headerActions { display: flex; align-items: center; gap: 10px; }
-    .headerButton {
-      height: 34px;
-      margin: 0;
-      padding: 0 15px;
-      border-color: var(--tf-line);
-      background: var(--tf-panel);
-      color: var(--tf-text-2);
-      font-size: 12.5px;
-      text-decoration: none;
-      &:hover { border-color: var(--tf-line-strong); background: var(--tf-panel-2); color: var(--tf-text); }
+
+    .brandLogo {
+      width: 17px;
+      height: 17px;
+      display: block;
     }
-    .avatar {
+
+    .brandWord {
+      white-space: nowrap;
+    }
+
+    .sidebarToggleButton {
       display: grid;
       place-items: center;
-      width: 30px;
-      height: 30px;
-      margin-left: 2px;
-      border-radius: 50%;
-      background: linear-gradient(135deg, #3a4d7a, #5b3f6e);
-      color: #fff;
-      font-size: 12px;
+      width: 28px;
+      height: 28px;
+      padding: 0;
+      border: 1px solid transparent;
+      border-radius: var(--tf-r-chip);
+      background: transparent;
+      color: var(--tf-text-3);
+      cursor: pointer;
+      transition: background-color 160ms ease, border-color 160ms ease, color 160ms ease;
+
+      &:hover {
+        border-color: var(--tf-line-soft);
+        background: var(--tf-glass-pill-track);
+        color: var(--tf-text);
+      }
+
+      &:focus-visible {
+        outline: 2px solid var(--tf-accent);
+        outline-offset: 2px;
+      }
+    }
+
+    .sidebarNav {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .sidebarActionItem {
+      display: flex;
+      align-items: center;
+      justify-content: flex-start;
+      gap: 10px;
+      width: 100%;
+      height: 38px;
+      padding: 0 10px 0 8px;
+      border: 1px solid transparent;
+      border-radius: var(--tf-r-control);
+      background: transparent;
+      color: var(--tf-text-2);
+      font: inherit;
+      font-size: 13px;
       font-weight: 500;
+      text-align: left;
+      white-space: nowrap;
+      cursor: pointer;
+      transition: background-color 160ms ease, border-color 160ms ease, color 160ms ease;
+
+      .navIconSlot {
+        display: inline-grid;
+        place-items: center;
+        flex: 0 0 28px;
+        width: 28px;
+        height: 28px;
+        transition: transform var(--tf-dur-spring) var(--tf-ease-bouncy);
+      }
+
+      &:hover {
+        border-color: var(--tf-line-soft);
+        background: var(--tf-glass-pill-track);
+        color: var(--tf-text);
+
+        .navIconSlot {
+          transform: scale(1.08);
+        }
+      }
+
+      &:focus-visible {
+        outline: 2px solid var(--tf-accent);
+        outline-offset: 1px;
+      }
+
+      &.collapsed {
+        justify-content: center;
+        padding: 0;
+      }
+    }
+
+    .sidebarFooter {
+      margin-top: auto;
+      padding-top: 12px;
+      border-top: 1px solid var(--tf-line-soft);
     }
   }
 
-  .pageContent {
-    padding: 34px 32px 34px;
-    overflow: visible;
+  &.sidebarCollapsed .homeSidebar {
+    padding: 14px 11px;
 
-    .creationPanel {
-      max-width: clamp(860px, 37.5vw + 140px, 1100px);
-      margin: 0 auto;
+    .sidebarHeader {
+      justify-content: center;
+      padding: 0;
     }
-    .heroCopy {
-      text-align: center;
-      .heroBadge {
-        display: inline-flex;
-        align-items: center;
-        gap: 7px;
-        padding: 6px 14px;
-        border: 1px solid var(--tf-accent-soft);
-        border-radius: 999px;
-        background: var(--tf-accent-soft);
-        color: var(--tf-accent);
-        font-size: 12px;
-      }
-      h1 {
-        margin: 20px 0 0;
-        font-size: clamp(34px, 3.2vw, 44px);
-        font-weight: 600;
-        line-height: 1.2;
-        letter-spacing: -1px;
-      }
-      p { margin: 14px 0 0; color: var(--tf-text-2); font-size: 15px; }
-    }
+  }
 
-    .promptCard {
-      position: relative;
-      margin-top: 30px;
-      border: 1px solid var(--tf-line-strong);
-      border-radius: 18px;
-      background: var(--tf-panel);
-      box-shadow: var(--tf-shadow-float), 0 0 0 4px var(--tf-accent-soft);
-      &:focus-within { border-color: var(--tf-accent); }
-      &.draggingAttachments { border-color: var(--tf-accent); }
-      :deep(.el-card__footer) { border: 0; background: transparent; }
-      .attachmentDropOverlay {
-        position: absolute;
-        inset: 0;
-        z-index: 2;
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        justify-content: center;
-        gap: 5px;
-        border-radius: inherit;
-        background: var(--tf-panel);
-        color: var(--tf-text);
-        pointer-events: none;
-        > svg { color: var(--tf-accent); }
-        strong { font-size: 14px; font-weight: 500; }
-        span { color: var(--tf-text-2); font-size: 12px; }
-      }
-      .promptAttachments { margin-bottom: 12px; }
-      :deep(.el-textarea__inner) {
-        min-height: 76px !important;
-        padding: 4px 0;
-        box-shadow: none;
-        background: transparent;
-        color: var(--tf-text);
-        font-size: 15px;
-        line-height: 1.8;
-        &::placeholder { color: var(--tf-text-3); }
-      }
-      .composerFooter {
+  .mainColumn {
+    flex: 1;
+    min-width: 0;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+
+    .utilityBar {
+      flex: 0 0 54px;
+      height: 54px;
+      padding: 0 28px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      border-bottom: 1px solid var(--tf-line-soft);
+      background: color-mix(in srgb, var(--tf-glass-bar) 72%, transparent);
+      backdrop-filter: var(--tf-blur-bar);
+      -webkit-backdrop-filter: var(--tf-blur-bar);
+
+      .utilityLeft,
+      .utilityRight {
         display: flex;
         align-items: center;
         gap: 10px;
-        padding-top: 14px;
-        border-top: 1px solid var(--tf-line-soft);
-        .attachmentButton,
-        .sendButton { height: 36px; margin: 0; border-radius: 9px; }
-        .attachmentButton {
-          width: 36px;
-          padding: 0;
-          border-color: var(--tf-line);
-          background: var(--tf-panel-2);
-          color: var(--tf-text-2);
+      }
+
+      .pageCrumb {
+        color: var(--tf-text-2);
+        font-size: 13px;
+        font-weight: 500;
+      }
+    }
+
+    .stageScroll {
+      flex: 1;
+      overflow-y: auto;
+      padding: 36px 40px 56px;
+    }
+  }
+
+  .homeCanvas {
+    max-width: clamp(860px, 46vw + 120px, 1080px);
+    margin: 0 auto;
+  }
+
+  .projectsCanvas {
+    max-width: clamp(1040px, 54vw + 120px, 1340px);
+    margin: 0 auto;
+  }
+
+  .compactGreeting {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 18px;
+
+    .greetingMark {
+      display: grid;
+      place-items: center;
+      width: 32px;
+      height: 32px;
+      border-radius: var(--tf-r-control);
+      background: linear-gradient(135deg, #2b3f6e, #16213c);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24);
+    }
+
+    .greetingLogo {
+      width: 19px;
+      height: 19px;
+      display: block;
+    }
+
+    h1 {
+      margin: 0;
+      font-size: 24px;
+      font-weight: 600;
+      letter-spacing: -0.025em;
+    }
+  }
+
+  .promptCard {
+    position: relative;
+    padding: 14px 14px 12px;
+    border: 1px solid var(--tf-line-strong);
+    border-radius: var(--tf-r-dialog);
+    background: var(--tf-glass-elevated);
+    backdrop-filter: var(--tf-blur-popover);
+    -webkit-backdrop-filter: var(--tf-blur-popover);
+    box-shadow: inset 0 1px 0 var(--tf-specular-top), var(--tf-shadow-float);
+    transition: border-color 220ms ease, box-shadow 300ms var(--tf-ease-standard);
+
+    &:focus-within,
+    &.draggingAttachments {
+      border-color: color-mix(in srgb, var(--tf-accent) 76%, var(--tf-line-strong));
+      box-shadow:
+        inset 0 1px 0 var(--tf-specular-top),
+        0 0 0 4px var(--tf-accent-soft),
+        var(--tf-shadow-float);
+    }
+
+    &.promptPulse {
+      animation: promptCardPulse 360ms var(--tf-ease-bouncy);
+    }
+
+    .attachmentDropOverlay {
+      position: absolute;
+      inset: 6px;
+      z-index: 4;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      border: 1.5px dashed var(--tf-accent);
+      border-radius: calc(var(--tf-r-dialog) - 6px);
+      background: color-mix(in srgb, var(--tf-glass-elevated) 92%, var(--tf-accent) 8%);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      pointer-events: none;
+
+      > svg { color: var(--tf-accent); }
+      strong { font-size: 14px; font-weight: 600; }
+      span { color: var(--tf-text-2); font-size: 12px; }
+    }
+
+    .promptAttachments {
+      margin-bottom: 10px;
+    }
+
+    .promptTextarea {
+      display: block;
+      width: 100%;
+      min-height: 82px;
+      padding: 4px 6px;
+      border: 0;
+      outline: none;
+      resize: none;
+      background: transparent;
+      color: var(--tf-text);
+      font: inherit;
+      font-size: 14.5px;
+      line-height: 1.72;
+
+      &::placeholder { color: var(--tf-text-3); }
+      &:disabled { opacity: 0.6; cursor: wait; }
+    }
+
+    .composerFooter {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin-top: 8px;
+      padding-top: 10px;
+      border-top: 1px solid var(--tf-line-soft);
+
+      .composerModeHint {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        height: 30px;
+        padding: 0 10px;
+        border: 1px solid var(--tf-line-soft);
+        border-radius: var(--tf-r-pill);
+        background: var(--tf-glass-pill-track);
+        color: var(--tf-text-3);
+        font-size: 12px;
+        white-space: nowrap;
+      }
+
+      .modelSelect {
+        margin-left: auto;
+      }
+    }
+  }
+
+  .homeBlock {
+    margin-top: 32px;
+
+    .blockHeader {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 14px;
+
+      h2 {
+        margin: 0;
+        font-size: 15px;
+        font-weight: 600;
+        letter-spacing: -0.01em;
+      }
+    }
+  }
+
+  .recentGrid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(212px, 1fr));
+    gap: 14px;
+  }
+
+  .createProjectCard {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    min-height: 186px;
+    padding: 18px;
+    border: 1px dashed var(--tf-line-strong);
+    border-radius: var(--tf-r-panel);
+    background: color-mix(in srgb, var(--tf-glass-card) 72%, transparent);
+    backdrop-filter: var(--tf-blur-card);
+    -webkit-backdrop-filter: var(--tf-blur-card);
+    color: var(--tf-text);
+    font: inherit;
+    text-align: center;
+    cursor: pointer;
+    transition:
+      border-color 200ms ease,
+      background-color 200ms ease,
+      box-shadow 260ms ease,
+      transform var(--tf-dur-spring) var(--tf-ease-bouncy);
+
+    .createPlusOrb {
+      display: grid;
+      place-items: center;
+      width: 42px;
+      height: 42px;
+      border-radius: 50%;
+      background: linear-gradient(180deg, color-mix(in srgb, var(--tf-cta) 88%, #fff 12%) 0%, var(--tf-cta) 100%);
+      color: var(--tf-cta-text);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.36), var(--tf-shadow-cta);
+      transition: transform 420ms var(--tf-ease-bouncy), box-shadow 260ms ease;
+    }
+
+    strong {
+      font-size: 13.5px;
+      font-weight: 500;
+    }
+
+    span {
+      color: var(--tf-text-3);
+      font-size: 11.5px;
+    }
+
+    &:hover:not(:disabled) {
+      transform: translateY(-2px);
+      border-color: color-mix(in srgb, var(--tf-accent) 70%, var(--tf-line-strong));
+      background: var(--tf-glass-card-hover);
+      box-shadow: inset 0 1px 0 var(--tf-specular-top), var(--tf-shadow-float);
+
+      .createPlusOrb {
+        transform: scale(1.12) rotate(90deg);
+        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.44), 0 12px 28px var(--tf-accent-glow);
+      }
+    }
+
+    &:active:not(:disabled) {
+      transform: scale(0.96);
+    }
+
+    &:focus-visible {
+      outline: 2px solid var(--tf-accent);
+      outline-offset: 2px;
+    }
+
+    &:disabled {
+      opacity: 0.55;
+      cursor: wait;
+    }
+  }
+
+  .projectCard {
+    position: relative;
+    padding: 8px;
+    border-radius: var(--tf-r-panel);
+    transition: border-color 180ms ease, background-color 180ms ease, box-shadow 260ms ease;
+
+    &:hover {
+      border-color: var(--tf-line-strong);
+      background: var(--tf-glass-card-hover);
+      box-shadow: inset 0 1px 0 var(--tf-specular-top), var(--tf-shadow-float);
+    }
+
+    .projectEntry {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      width: 100%;
+      padding: 0;
+      border: 0;
+      background: transparent;
+      color: inherit;
+      font: inherit;
+      text-align: left;
+      cursor: pointer;
+
+      &:focus-visible {
+        outline: 2px solid var(--tf-accent);
+        outline-offset: 2px;
+        border-radius: var(--tf-r-inner);
+      }
+
+      &:disabled {
+        opacity: 0.6;
+        cursor: wait;
+      }
+    }
+
+    .projectTray {
+      position: relative;
+      display: grid;
+      place-items: center;
+      height: 100px;
+      overflow: hidden;
+      border: 1px solid var(--tf-line-soft);
+      border-radius: var(--tf-r-inner);
+      background: var(--tf-glass-inset);
+
+      .trayGlow {
+        position: absolute;
+        inset: 0;
+        background: radial-gradient(140px 80px at 50% 0%, rgba(255, 255, 255, 0.065), transparent 72%);
+      }
+
+      .trayWireframe {
+        position: relative;
+        z-index: 1;
+        display: flex;
+        align-items: center;
+        opacity: 0.65;
+        transition: transform 400ms var(--tf-ease-bouncy), opacity 220ms ease;
+      }
+
+      .wireCluster {
+        display: inline-flex;
+        align-items: center;
+      }
+
+      .wireNode {
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        width: 30px;
+        height: 22px;
+        padding: 4px 5px;
+        border: 1px solid var(--tf-line-strong);
+        border-radius: 6px;
+        background: var(--tf-glass-card);
+        box-shadow: inset 0 1px 0 var(--tf-specular-top);
+
+        &.tall {
+          width: 38px;
+          height: 28px;
         }
-        .modelSelect { width: 172px; margin-left: auto; }
-        .sendButton {
-          padding: 0 18px;
-          border-color: transparent;
-          background: var(--tf-cta);
-          color: var(--tf-cta-text);
-          font-weight: 500;
-          &:hover { opacity: .86; }
-          &.is-disabled { opacity: .45; }
+      }
+
+      .wireDot {
+        display: block;
+        width: 4px;
+        height: 4px;
+        border-radius: 50%;
+
+        &.type-text { background: var(--tf-type-text); }
+        &.type-image { background: var(--tf-type-image); }
+        &.type-video { background: var(--tf-type-video); }
+        &.type-audio { background: var(--tf-type-audio); }
+      }
+
+      .wireBar {
+        display: block;
+        width: 70%;
+        height: 2px;
+        border-radius: 2px;
+        background: var(--tf-line-strong);
+      }
+
+      .wireLink {
+        display: inline-block;
+        width: 11px;
+        height: 1.5px;
+        margin: 0 3px;
+        border-radius: 2px;
+        background: var(--tf-line-strong);
+      }
+    }
+
+    &:hover .trayWireframe {
+      opacity: 0.96;
+      transform: scale(1.06);
+    }
+
+    .projectInfo {
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+      padding: 2px 6px 4px;
+    }
+
+    .projectName {
+      overflow: hidden;
+      font-size: 13px;
+      font-weight: 500;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .projectTags {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      margin-top: 6px;
+
+      .roleBadge {
+        display: inline-flex;
+        align-items: center;
+        height: 19px;
+        padding: 0 7px;
+        border: 1px solid var(--tf-line);
+        border-radius: var(--tf-r-pill);
+        background: var(--tf-glass-pill-track);
+        color: var(--tf-text-2);
+        font-size: 10.5px;
+        white-space: nowrap;
+
+        &.role-owner {
+          border-color: color-mix(in srgb, var(--tf-accent) 36%, var(--tf-line));
+          background: var(--tf-accent-soft);
+          color: var(--tf-accent);
+        }
+
+        &.role-manager {
+          border-color: color-mix(in srgb, var(--tf-type-text) 40%, var(--tf-line));
+          color: var(--tf-type-text);
+        }
+      }
+
+      .memberCount {
+        display: inline-flex;
+        align-items: center;
+        gap: 3px;
+        color: var(--tf-text-3);
+        font-size: 11px;
+        font-variant-numeric: tabular-nums;
+      }
+    }
+
+    .projectTime {
+      margin-top: 6px;
+      overflow: hidden;
+      color: var(--tf-text-3);
+      font-size: 11px;
+      font-variant-numeric: tabular-nums;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .projectActions {
+      position: absolute;
+      top: 13px;
+      right: 13px;
+      display: inline-flex;
+      gap: 2px;
+      padding: 3px;
+      border: 1px solid var(--tf-line-strong);
+      border-radius: var(--tf-r-control);
+      background: var(--tf-glass-elevated);
+      backdrop-filter: var(--tf-blur-bar);
+      -webkit-backdrop-filter: var(--tf-blur-bar);
+      box-shadow: inset 0 1px 0 var(--tf-specular-top), var(--tf-shadow-pill);
+      opacity: 0;
+      transform: translateY(6px) scale(0.9);
+      pointer-events: none;
+      transition: opacity 180ms ease, transform 360ms var(--tf-ease-bouncy);
+
+      .actionMini {
+        display: grid;
+        place-items: center;
+        width: 26px;
+        height: 26px;
+        padding: 0;
+        border: 0;
+        border-radius: var(--tf-r-chip);
+        background: transparent;
+        color: var(--tf-text-2);
+        cursor: pointer;
+        transition: background-color 140ms ease, color 140ms ease;
+
+        &:hover {
+          background: var(--tf-glass-pill-active);
+          color: var(--tf-text);
+        }
+
+        &.danger:hover {
+          background: var(--tf-danger-soft);
+          color: var(--tf-danger);
+        }
+
+        &:focus-visible {
+          outline: 2px solid var(--tf-accent);
+          outline-offset: 1px;
         }
       }
     }
 
-    .templateGrid {
-      display: grid;
-      grid-template-columns: repeat(3, minmax(0, 1fr));
-      gap: 14px;
-      margin-top: 26px;
-      .templateCard {
-        min-width: 0;
-        padding: 0;
-        overflow: hidden;
-        border: 1px solid var(--tf-line);
-        border-radius: 14px;
-        background: var(--tf-panel);
-        color: var(--tf-text);
-        text-align: left;
-        cursor: pointer;
-        transition: transform 160ms ease, border-color 160ms ease;
-        &:hover { transform: translateY(-2px); border-color: var(--tf-line-strong); }
-        &:focus-visible { outline: 2px solid var(--tf-accent); outline-offset: 3px; }
-        &:disabled { cursor: wait; opacity: .55; }
+    &:hover .projectActions,
+    &:focus-within .projectActions {
+      opacity: 1;
+      transform: translateY(0) scale(1);
+      pointer-events: auto;
+    }
+  }
+
+  .templateGrid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 14px;
+
+    .templateCard {
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      min-height: 120px;
+      padding: 16px;
+      border-radius: var(--tf-r-panel);
+      color: var(--tf-text);
+      font: inherit;
+      text-align: left;
+      cursor: pointer;
+      transition:
+        transform var(--tf-dur-spring) var(--tf-ease-bouncy),
+        border-color 180ms ease,
+        background-color 180ms ease,
+        box-shadow 260ms ease;
+
+      .templateTop {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
       }
-      .templateCover {
+
+      .templateIconBox {
         display: grid;
         place-items: center;
-        height: 76px;
-        color: rgba(255,255,255,.78);
-        background: linear-gradient(135deg, #1a2447, #3c2a5e);
+        width: 38px;
+        height: 38px;
+        border: 1px solid var(--tf-line);
+        border-radius: var(--tf-r-control);
+        background: var(--tf-glass-inset);
+        color: var(--tf-text);
+        box-shadow: inset 0 1px 0 var(--tf-specular-top);
+        transition: transform 400ms var(--tf-ease-bouncy), color 180ms ease, border-color 180ms ease;
       }
-      .tone-2 .templateCover { background: linear-gradient(135deg, #3a2450, #c97a4a); }
-      .tone-3 .templateCover { background: linear-gradient(135deg, #0f2b33, #1c4a4a); }
+
+      .templateArrow {
+        color: var(--tf-text-3);
+        transition: transform 360ms var(--tf-ease-bouncy), color 180ms ease;
+      }
+
       .templateInfo {
         display: flex;
         flex-direction: column;
-        gap: 5px;
-        padding: 12px 14px 14px;
-        strong { font-size: 13px; font-weight: 500; }
-        span { overflow: hidden; color: var(--tf-text-3); font-size: 11.5px; line-height: 1.7; text-overflow: ellipsis; white-space: nowrap; }
+        gap: 3px;
+        margin-top: 14px;
+
+        strong { font-size: 13.5px; font-weight: 500; }
+        span { color: var(--tf-text-3); font-size: 11.5px; line-height: 1.5; }
+      }
+
+      &:hover:not(:disabled) {
+        transform: translateY(-2px);
+        border-color: var(--tf-line-strong);
+        background: var(--tf-glass-card-hover);
+        box-shadow: inset 0 1px 0 var(--tf-specular-top), var(--tf-shadow-float);
+
+        .templateIconBox {
+          transform: scale(1.08) rotate(-4deg);
+          border-color: color-mix(in srgb, var(--tf-accent) 46%, var(--tf-line));
+          color: var(--tf-accent);
+        }
+
+        .templateArrow {
+          color: var(--tf-accent);
+          transform: translate(3px, -3px);
+        }
+      }
+
+      &:active:not(:disabled) {
+        transform: scale(0.97);
+      }
+
+      &:focus-visible {
+        outline: 2px solid var(--tf-accent);
+        outline-offset: 2px;
+      }
+
+      &:disabled {
+        opacity: 0.55;
+        cursor: wait;
+      }
+    }
+  }
+
+  .projectList {
+    .sectionHeader {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      padding-bottom: 16px;
+      border-bottom: 1px solid var(--tf-line-soft);
+
+      h2 {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        margin: 0;
+        font-size: 17px;
+        font-weight: 600;
+      }
+
+      .countPill {
+        padding: 1px 8px;
+        border: 1px solid var(--tf-line-soft);
+        border-radius: var(--tf-r-pill);
+        background: var(--tf-glass-pill-track);
+        color: var(--tf-text-2);
+        font-size: 11px;
+        font-weight: 500;
+        font-variant-numeric: tabular-nums;
+      }
+
+      .projectTools {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        margin-left: auto;
       }
     }
 
-    .projectList {
-      max-width: clamp(1080px, 50vw + 120px, 1400px);
-      margin: 40px auto 0;
-      .sectionHeader {
-        display: flex;
-        align-items: center;
-        gap: 12px;
-        padding-bottom: 14px;
-        border-bottom: 1px solid var(--tf-line-soft);
-        h2 {
-          display: flex;
+    .projectItems {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(248px, 1fr));
+      gap: 14px;
+      margin-top: 18px;
+
+      &.listView {
+        grid-template-columns: 1fr;
+        gap: 10px;
+
+        .projectEntry {
+          flex-direction: row;
           align-items: center;
-          gap: 8px;
-          margin: 0;
-          font-size: 16px;
-          font-weight: 500;
-          span { color: var(--tf-text-3); font-size: 11px; font-weight: 400; }
+          gap: 14px;
         }
-      }
-      .projectTools { display: flex; align-items: center; gap: 8px; margin-left: auto; }
-      .scopeTabs {
-        display: flex;
-        gap: 2px;
-        padding: 3px;
-        border-radius: 999px;
-        background: var(--tf-panel-2);
-        .scopeTab {
-          height: 26px;
-          padding: 0 12px;
-          border: 0;
-          border-radius: 999px;
-          background: transparent;
-          color: var(--tf-text-3);
-          font: inherit;
-          font-size: 12px;
-          white-space: nowrap;
-          cursor: pointer;
-          transition: background 140ms ease, color 140ms ease;
-          &:hover { color: var(--tf-text); }
-          &.active { background: var(--tf-seg-active); color: var(--tf-text); }
-          &:focus-visible { outline: 2px solid var(--tf-accent); outline-offset: 1px; }
+
+        .projectTray {
+          flex: 0 0 146px;
+          height: 74px;
         }
-      }
-      .outlineButton,
-      .iconButton {
-        height: 32px;
-        margin: 0;
-        border-color: var(--tf-line);
-        background: var(--tf-panel);
-        color: var(--tf-text-2);
-        font-size: 12px;
-      }
-      .outlineButton { padding: 0 12px; }
-      .iconButton { width: 32px; padding: 0; }
-      .viewSwitch {
-        :deep(.el-radio-button__inner) {
-          display: grid;
-          place-items: center;
-          width: 32px;
-          height: 30px;
-          padding: 0;
-          border-color: var(--tf-line);
-          background: var(--tf-panel);
-          color: var(--tf-text-3);
-          box-shadow: none;
-        }
-        :deep(.el-radio-button__original-radio:checked + .el-radio-button__inner) {
-          background: var(--tf-seg-active);
-          color: var(--tf-text);
-        }
-      }
-      .projectItems {
-        display: grid;
-        grid-template-columns: repeat(auto-fill, minmax(248px, 1fr));
-        gap: 14px;
-        margin-top: 16px;
-        &.listView { grid-template-columns: 1fr; }
-      }
-      .projectCard {
-        position: relative;
-        overflow: hidden;
-        border: 1px solid var(--tf-line);
-        border-radius: 14px;
-        background: var(--tf-panel);
-        transition: transform 160ms ease, border-color 160ms ease;
-        &:hover { transform: translateY(-2px); border-color: var(--tf-line-strong); }
-      }
-      .projectEntry {
-        display: block;
-        width: 100%;
-        padding: 0;
-        border: 0;
-        background: transparent;
-        color: inherit;
-        font: inherit;
-        text-align: left;
-        cursor: pointer;
-        &:focus-visible { outline: 2px solid var(--tf-accent); outline-offset: -3px; }
-        &:disabled { cursor: wait; opacity: .6; }
-      }
-      .projectCover {
-        position: relative;
-        display: grid;
-        place-items: center;
-        height: 88px;
-        overflow: hidden;
-        color: rgba(255,255,255,.75);
-        background: linear-gradient(135deg, #101d36, #23445e);
-        &.tone-2 { background: linear-gradient(135deg, #3a2450, #c97a4a); }
-        &.tone-3 { background: linear-gradient(135deg, #0f2b33, #1c4a4a); }
-        &.tone-4 { background: linear-gradient(135deg, #141c3f, #4a2c66); }
-        > svg { position: relative; z-index: 1; }
-        .coverGrid {
-          position: absolute;
-          inset: 0;
-          opacity: .16;
-          background-image: linear-gradient(rgba(255,255,255,.25) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,.25) 1px, transparent 1px);
-          background-size: 20px 20px;
-          transform: perspective(180px) rotateX(55deg) scale(1.5) translateY(24px);
-        }
-      }
-      .projectInfo {
-        display: flex;
-        flex-direction: column;
-        min-width: 0;
-        padding: 12px 13px;
-      }
-      .projectName {
-        display: flex;
-        align-items: center;
-        gap: 7px;
-        overflow: hidden;
-        font-size: 13px;
-        font-weight: 500;
-        text-overflow: ellipsis;
-        white-space: nowrap;
-        svg { flex-shrink: 0; margin-left: auto; color: var(--tf-text-3); }
-      }
-      .projectTime { overflow: hidden; color: var(--tf-text-3); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
-      .projectTags {
-        display: flex;
-        align-items: center;
-        gap: 6px;
-        margin-top: 6px;
-        .roleBadge {
-          padding: 1px 7px;
-          border: 1px solid var(--tf-line);
-          border-radius: 999px;
-          color: var(--tf-text-2);
-          font-size: 10.5px;
-          line-height: 1.6;
-          white-space: nowrap;
-          &.role-owner { border-color: color-mix(in srgb, var(--tf-type-text) 45%, transparent); color: var(--tf-type-text); }
-          &.role-manager { border-color: color-mix(in srgb, var(--tf-accent) 45%, transparent); color: var(--tf-accent); }
-        }
-        .memberCount {
-          display: inline-flex;
+
+        .projectInfo {
+          flex: 1;
+          flex-direction: row;
           align-items: center;
-          gap: 3px;
-          color: var(--tf-text-3);
-          font-size: 11px;
+          gap: 16px;
+          padding: 0 88px 0 0;
         }
-      }
-      .projectTime { margin-top: 8px; }
-      .projectActions {
-        position: absolute;
-        top: 8px;
-        right: 8px;
-        display: flex;
-        gap: 3px;
-        opacity: 0;
-        border-radius: 7px;
-        background: rgba(10,12,18,.72);
-        transition: opacity 150ms ease;
-        .el-button { width: 28px; height: 28px; margin: 0; padding: 0; border-radius: 7px; background: transparent; color: #fff; }
-        .el-button--danger { color: #ff9a9f; }
-      }
-      .projectCard:hover .projectActions,
-      .projectCard:focus-within .projectActions { opacity: 1; }
-      .listView .projectEntry { display: flex; align-items: center; }
-      .listView .projectCover { flex: 0 0 142px; height: 86px; }
-      .listView .projectInfo { flex: 1; }
-      .emptyProjects {
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        gap: 8px;
-        margin-top: 16px;
-        padding: 34px;
-        border: 1px dashed var(--tf-line-strong);
-        border-radius: 14px;
-        color: var(--tf-text-3);
-        strong { color: var(--tf-text-2); font-size: 13px; font-weight: 500; }
-        span { font-size: 12px; }
+
+        .projectTags {
+          margin-top: 0;
+        }
+
+        .projectTime {
+          margin-top: 0;
+          margin-left: auto;
+        }
+
+        .projectActions {
+          top: 50%;
+          transform: translateY(calc(-50% + 4px)) scale(0.92);
+        }
+
+        .projectCard:hover .projectActions,
+        .projectCard:focus-within .projectActions {
+          transform: translateY(-50%) scale(1);
+        }
       }
     }
-    .homeFoot {
+
+    .emptyProjects {
       display: flex;
+      flex-direction: column;
       align-items: center;
-      justify-content: center;
-      gap: 7px;
-      margin-top: 30px;
+      gap: 8px;
+      margin-top: 18px;
+      padding: 40px;
+      border-style: dashed;
+      border-radius: var(--tf-r-panel);
       color: var(--tf-text-3);
-      font-size: 12px;
+
+      strong { color: var(--tf-text-2); font-size: 13.5px; font-weight: 500; }
+      span { font-size: 12px; }
     }
+  }
+
+  .homeFoot {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    margin-top: 38px;
+    color: var(--tf-text-3);
+    font-size: 12px;
   }
 
   @media (max-width: 1100px) {
-    .pageContent .projectList .projectItems { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .mainColumn .stageScroll {
+      padding: 28px 24px 44px;
+    }
+
+    .templateGrid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
   }
+}
+
+@keyframes promptCardPulse {
+  0% { transform: scale(0.986); }
+  55% { transform: scale(1.008); }
+  100% { transform: scale(1); }
 }
 </style>

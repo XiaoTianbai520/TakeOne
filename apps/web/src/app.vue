@@ -1,11 +1,13 @@
 <template>
   <el-config-provider :locale="zhCn">
     <config-provider :globalConfig="tdesignLocale">
-      <router-view v-slot="{ Component: currentComponent }">
-        <transition name="el-fade-in">
-          <component :is="currentComponent" />
-        </transition>
-      </router-view>
+      <MotionConfig reducedMotion="user">
+        <router-view v-slot="{ Component: currentComponent }">
+          <transition name="el-fade-in">
+            <component :is="currentComponent" />
+          </transition>
+        </router-view>
+      </MotionConfig>
     </config-provider>
   </el-config-provider>
 </template>
@@ -13,6 +15,7 @@
 <script setup lang="ts">
 import { onBeforeUnmount, ref, watchEffect } from "vue";
 import { useRoute } from "vue-router";
+import { MotionConfig } from "motion-v";
 import { useZIndex } from "element-plus";
 import zhCn from "element-plus/es/locale/lang/zh-cn";
 import { ConfigProvider, type GlobalConfigProvider } from "tdesign-vue-next";
@@ -68,9 +71,14 @@ watchEffect(() => {
   root.style.colorScheme = dark ? "dark" : "light";
   root.style.fontSize = `${(16 * fontScale) / 100}px`;
   root.style.setProperty("--ui-radius", `${radius}px`);
-  const accent = !dark && primaryColor.toLowerCase() === "#6e9eff" ? "#3d7be0" : primaryColor;
+  const accent = !dark && primaryColor.toLowerCase() === "#0a84ff" ? "#007aff" : primaryColor;
   root.style.setProperty("--tf-accent", accent);
-  root.style.setProperty("--tf-accent-soft", `color-mix(in srgb, ${accent} ${dark ? 14 : 10}%, transparent)`);
+  root.style.setProperty("--tf-accent-hover", `color-mix(in srgb, ${accent} ${dark ? 86 : 88}%, ${dark ? "#fff" : "#000"})`);
+  root.style.setProperty("--tf-accent-soft", `color-mix(in srgb, ${accent} ${dark ? 16 : 12}%, transparent)`);
+  root.style.setProperty("--tf-accent-ring", `color-mix(in srgb, ${accent} ${dark ? 34 : 28}%, transparent)`);
+  root.style.setProperty("--tf-accent-glow", `color-mix(in srgb, ${accent} ${dark ? 38 : 28}%, transparent)`);
+  root.style.setProperty("--tf-cta", accent);
+  root.style.setProperty("--tf-cta-text", "#ffffff");
   root.style.setProperty("--el-color-primary", accent);
   for (let level = 1; level <= 9; level++) {
     root.style.setProperty(

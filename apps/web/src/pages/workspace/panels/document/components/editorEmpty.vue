@@ -1,8 +1,10 @@
 <template>
   <div class="editorEmpty" role="status" aria-label="文档空状态">
-    <icon-file-text class="emptyIcon" :size="48" stroke="1.2" aria-hidden="true" />
+    <span class="emptyIconBadge" aria-hidden="true">
+      <icon-file-text class="emptyIcon" :size="30" stroke="1.5" />
+    </span>
     <p class="emptyTitle">尚未打开文档</p>
-    <p class="emptyDescription">从左侧文件树选择文件或画布节点</p>
+    <p class="emptyDescription">从左侧玻璃文件树选择文档或画布节点开始创作</p>
   </div>
 </template>
 
@@ -19,12 +21,23 @@ import { IconFileText } from "@tabler/icons-vue";
   width: 100%;
   height: 100%;
   box-sizing: border-box;
-  padding: 24px;
+  padding: 28px;
   text-align: center;
-  color: var(--el-text-color-secondary);
+  color: var(--tf-text-2);
 
-  .emptyIcon { color: var(--el-text-color-placeholder); }
-  .emptyTitle { margin: 18px 0 8px; font-size: 16px; font-weight: 500; color: var(--el-text-color-regular); }
-  .emptyDescription { margin: 0; font-size: 13px; line-height: 1.6; }
+  .emptyIconBadge {
+    display: grid;
+    place-items: center;
+    width: 64px;
+    height: 64px;
+    border: 1px solid var(--tf-line);
+    border-radius: var(--tf-r-card);
+    background: var(--tf-glass-inset);
+    box-shadow: inset 0 1px 0 var(--tf-specular-top), var(--tf-shadow-card);
+  }
+
+  .emptyIcon { color: var(--tf-text-2); }
+  .emptyTitle { margin: 18px 0 6px; font-size: 16px; font-weight: 600; color: var(--tf-text); letter-spacing: -0.01em; }
+  .emptyDescription { margin: 0; font-size: 13px; line-height: 1.6; color: var(--tf-text-2); }
 }
 </style>

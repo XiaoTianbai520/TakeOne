@@ -76,7 +76,9 @@
           </div>
         </div>
       </div>
-      <el-button v-if="messages.length && !atLatestMessage" class="scrollBottom" circle aria-label="回到最新消息" title="回到最新消息" @click="messageVirtualizer.scrollToEnd()"><icon-arrow-down :size="18" /></el-button>
+      <Transition name="scrollBottomPop">
+        <el-button v-if="messages.length && !atLatestMessage" class="scrollBottom" circle aria-label="回到最新消息" title="回到最新消息" @click="messageVirtualizer.scrollToEnd()"><icon-arrow-down :size="18" /></el-button>
+      </Transition>
     </div>
     <div v-if="compacting" class="compactionStatus" role="status">
       <el-icon class="is-loading" aria-hidden="true"><icon-loader-2 :size="14" /></el-icon>
@@ -935,7 +937,29 @@ watch(() => !props.initialSession?.parentFile && !!workspaceStore.pendingAgentMe
       position: absolute;
       right: 16px;
       bottom: 12px;
-      z-index: 1;
+      z-index: 2;
+      border: 1px solid var(--tf-line);
+      background: var(--tf-glass-elevated);
+      backdrop-filter: var(--tf-blur-bar);
+      -webkit-backdrop-filter: var(--tf-blur-bar);
+      box-shadow: inset 0 1px 0 var(--tf-specular-top), var(--tf-shadow-float);
+      color: var(--tf-text);
+      transition: transform var(--tf-dur-spring) var(--tf-ease-bouncy), background-color var(--tf-dur-fast) ease;
+
+      &:hover {
+        background: var(--tf-glass-card-hover);
+        transform: translateY(-2px) scale(1.06);
+      }
+    }
+
+    .scrollBottomPop-enter-active,
+    .scrollBottomPop-leave-active {
+      transition: opacity 180ms ease, transform 300ms var(--tf-ease-bouncy);
+    }
+    .scrollBottomPop-enter-from,
+    .scrollBottomPop-leave-to {
+      opacity: 0;
+      transform: translateY(12px) scale(0.82);
     }
 
     .welcomeMessage {
@@ -985,22 +1009,44 @@ watch(() => !props.initialSession?.parentFile && !!workspaceStore.pendingAgentMe
           height: auto;
           margin: 0;
           padding: 12px;
+          border: 1px solid var(--tf-line);
+          border-radius: var(--tf-r-inner);
+          background: var(--tf-glass-card);
+          box-shadow: inset 0 1px 0 var(--tf-specular-top);
           text-align: left;
           white-space: normal;
           line-height: 1.5;
+          transition:
+            transform var(--tf-dur-spring) var(--tf-ease-bouncy),
+            background-color var(--tf-dur-fast) ease,
+            border-color var(--tf-dur-fast) ease;
+
+          &:hover:not(:disabled) {
+            border-color: var(--tf-line-strong);
+            background: var(--tf-glass-card-hover);
+            transform: translateY(-1.5px);
+
+            .suggestionArrow {
+              color: var(--tf-accent);
+              transform: translate(2px, -2px);
+            }
+          }
 
           > span { display: flex; align-items: center; gap: 12px; width: 100%; min-width: 0; }
-          svg { flex-shrink: 0; color: var(--el-text-color-secondary); }
+          svg { flex-shrink: 0; color: var(--tf-text-2); }
           .suggestionContent {
             display: flex;
             flex: 1;
             flex-direction: column;
             gap: 2px;
             min-width: 0;
-            strong { font-size: 13px; font-weight: 500; }
-            span { font-size: 12px; color: var(--el-text-color-secondary); }
+            strong { font-size: 13px; font-weight: 500; color: var(--tf-text); }
+            span { font-size: 12px; color: var(--tf-text-2); }
           }
-          .suggestionArrow { color: var(--el-text-color-placeholder); }
+          .suggestionArrow {
+            color: var(--tf-text-3);
+            transition: transform var(--tf-dur-spring) var(--tf-ease-bouncy), color var(--tf-dur-fast) ease;
+          }
         }
       }
 
@@ -1067,9 +1113,10 @@ watch(() => !props.initialSession?.parentFile && !!workspaceStore.pendingAgentMe
         width: auto;
         max-width: 84%;
         padding: 10px 12px;
-        border: 1px solid var(--tf-bubble-border);
-        border-radius: 12px 12px 4px 12px;
-        background: var(--tf-bubble);
+        border: 1px solid color-mix(in srgb, var(--tf-accent) 28%, var(--tf-bubble-border));
+        border-radius: 13px 13px 4px 13px;
+        background: color-mix(in srgb, var(--tf-accent) 14%, var(--tf-bubble));
+        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1);
         color: var(--tf-text);
       }
     }
@@ -1084,13 +1131,21 @@ watch(() => !props.initialSession?.parentFile && !!workspaceStore.pendingAgentMe
 
       .messageReasoning {
         padding-top: 0;
+        border: 1px solid var(--tf-line-soft);
+        border-radius: var(--tf-r-control);
+        background: var(--tf-glass-inset);
+        transition: border-color var(--tf-dur-fast) ease;
+
+        &:hover {
+          border-color: var(--tf-line);
+        }
 
         .t-collapse-panel__wrapper {
           background: transparent;
 
           .t-collapse-panel__header {
-            padding: 2px 0;
-            font-size: 13px;
+            padding: 6px 10px;
+            font-size: 12.5px;
             line-height: 20px;
           }
 
@@ -1098,16 +1153,17 @@ watch(() => !props.initialSession?.parentFile && !!workspaceStore.pendingAgentMe
             width: 16px;
             height: 20px;
             margin-right: 6px;
-            color: var(--el-text-color-secondary);
+            color: var(--tf-text-3);
+            transition: transform var(--tf-dur-base) var(--tf-ease-bouncy);
           }
 
           .t-collapse-panel__body {
             background: transparent;
 
             .t-collapse-panel__content {
-              padding: 4px 0 4px 22px;
+              padding: 2px 10px 10px 28px;
               background: transparent;
-              color: var(--el-text-color-secondary);
+              color: var(--tf-text-2);
             }
           }
         }
@@ -1172,9 +1228,10 @@ watch(() => !props.initialSession?.parentFile && !!workspaceStore.pendingAgentMe
     flex-shrink: 0;
     margin: 0 12px 8px;
     border: 1px solid var(--tf-line);
-    border-radius: 14px;
-    background: var(--tf-inset);
-    box-shadow: none;
+    border-radius: var(--tf-r-card);
+    background: var(--tf-glass-inset);
+    box-shadow: inset 0 1px 0 var(--tf-specular-ring);
+    transition: border-color var(--tf-dur-fast) ease, box-shadow var(--tf-dur-base) ease;
 
     &:focus-within {
       border-color: var(--tf-accent);
@@ -1302,12 +1359,23 @@ watch(() => !props.initialSession?.parentFile && !!workspaceStore.pendingAgentMe
       .sendButton {
         width: 32px;
         height: 32px;
-        border: none;
-        background: var(--tf-cta);
+        border: 1px solid color-mix(in srgb, var(--tf-cta) 68%, #fff 32%);
+        background: linear-gradient(180deg, color-mix(in srgb, var(--tf-cta) 88%, #fff 12%) 0%, var(--tf-cta) 100%);
         color: var(--tf-cta-text);
+        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.36), var(--tf-shadow-cta);
         transform: translateY(-2px);
-        &:hover { opacity: .85; }
-        &.is-disabled { opacity: .4; }
+        transition:
+          transform var(--tf-dur-spring) var(--tf-ease-bouncy),
+          box-shadow var(--tf-dur-base) var(--tf-ease-standard);
+        &:hover:not(.is-disabled) {
+          box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.44), 0 10px 26px var(--tf-accent-glow);
+          transform: translateY(-3px) scale(1.06);
+        }
+        &:active:not(.is-disabled) {
+          transform: translateY(-1px) scale(0.94);
+          transition-duration: 90ms;
+        }
+        &.is-disabled { opacity: .4; box-shadow: none; }
       }
     }
   }

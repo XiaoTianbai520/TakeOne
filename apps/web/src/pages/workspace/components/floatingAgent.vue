@@ -1,45 +1,47 @@
 <template>
   <teleport to="body">
-    <aside
-      v-show="visible"
-      id="agentPanel"
-      class="floatingAgent"
-      :class="{ docked, dragging: interaction?.mode === 'move' }"
-      :style="panelStyle"
-      aria-label="AI 对话"
-      @pointerdown="startMenuMove"
-      @pointermove="moveInteraction"
-      @pointerup="stopInteraction"
-      @pointercancel="stopInteraction"
-      @lostpointercapture="stopInteraction">
-      <div
-        v-for="handle in resizeHandles"
-        :key="handle.edge"
-        class="resizeHandle"
-        :class="handle.edge"
-        role="separator"
-        :aria-label="handle.label"
-        :aria-orientation="handle.edge === 'bottom' ? 'horizontal' : 'vertical'"
-        :aria-valuemin="Math.min(handle.edge === 'bottom' ? 240 : 320, resizeLimit(handle.edge))"
-        :aria-valuemax="resizeLimit(handle.edge)"
-        :aria-valuenow="handle.edge === 'bottom' ? height : width"
-        tabindex="0"
-        @pointerdown.stop="startInteraction($event, handle.edge)"
-        @keydown="resizeWithKeyboard($event, handle.edge)" />
-      <agent v-model="visible">
-        <template #menuActions>
-          <el-button
-            text
-            circle
-            :aria-label="docked ? '切换为悬浮' : '停靠到右侧'"
-            :title="docked ? '切换为悬浮' : '停靠到右侧'"
-            @click="docked = !docked">
-            <icon-app-window-bottom-right v-if="docked" :size="17" aria-hidden="true" />
-            <icon-layout-sidebar-right v-else :size="17" aria-hidden="true" />
-          </el-button>
-        </template>
-      </agent>
-    </aside>
+    <Transition name="agentSlide">
+      <aside
+        v-show="visible"
+        id="agentPanel"
+        class="floatingAgent"
+        :class="{ docked, morphing, dragging: interaction?.mode === 'move', resizing: interaction && interaction.mode !== 'move' }"
+        :style="panelStyle"
+        aria-label="AI 对话"
+        @pointerdown="startMenuMove"
+        @pointermove="moveInteraction"
+        @pointerup="stopInteraction"
+        @pointercancel="stopInteraction"
+        @lostpointercapture="stopInteraction">
+        <div
+          v-for="handle in resizeHandles"
+          :key="handle.edge"
+          class="resizeHandle"
+          :class="handle.edge"
+          role="separator"
+          :aria-label="handle.label"
+          :aria-orientation="handle.edge === 'bottom' ? 'horizontal' : 'vertical'"
+          :aria-valuemin="Math.min(handle.edge === 'bottom' ? 240 : 320, resizeLimit(handle.edge))"
+          :aria-valuemax="resizeLimit(handle.edge)"
+          :aria-valuenow="handle.edge === 'bottom' ? height : width"
+          tabindex="0"
+          @pointerdown.stop="startInteraction($event, handle.edge)"
+          @keydown="resizeWithKeyboard($event, handle.edge)" />
+        <agent v-model="visible">
+          <template #menuActions>
+            <el-button
+              text
+              circle
+              :aria-label="docked ? '切换为悬浮' : '停靠到右侧'"
+              :title="docked ? '切换为悬浮' : '停靠到右侧'"
+              @click="toggleDocked">
+              <icon-app-window-bottom-right v-if="docked" :size="17" aria-hidden="true" />
+              <icon-layout-sidebar-right v-else :size="17" aria-hidden="true" />
+            </el-button>
+          </template>
+        </agent>
+      </aside>
+    </Transition>
   </teleport>
 </template>
 
@@ -52,6 +54,26 @@ const visible = defineModel<boolean>({ default: false });
 const props = withDefaults(defineProps<{ topOffset?: number }>(), { topOffset: 0 });
 const emit = defineEmits<{ resize: [width: number] }>();
 const docked = ref(true);
+const morphing = ref(false);
+let morphTimer = 0;
+
+function clearMorph() {
+  if (morphTimer) {
+    window.clearTimeout(morphTimer);
+    morphTimer = 0;
+  }
+  morphing.value = false;
+}
+
+function toggleDocked() {
+  clearMorph();
+  morphing.value = true;
+  docked.value = !docked.value;
+  morphTimer = window.setTimeout(() => {
+    morphing.value = false;
+    morphTimer = 0;
+  }, 420);
+}
 const viewport = reactive({ width: window.innerWidth, height: window.innerHeight });
 const gap = computed(() => Math.min(15, viewport.width / 2, viewport.height / 2));
 const maxWidth = computed(() => Math.max(0, docked.value ? viewport.width * 0.45 : viewport.width - gap.value * 2));
@@ -139,6 +161,7 @@ function startMenuMove(event: PointerEvent) {
 
 function startInteraction(event: PointerEvent, mode: "move" | ResizeEdge) {
   if (event.button !== 0 || interaction.value || (docked.value && mode !== "left")) return;
+  clearMorph();
   event.preventDefault();
   const element = event.currentTarget as HTMLElement;
   element.setPointerCapture(event.pointerId);
@@ -174,6 +197,7 @@ function stopInteraction(event?: PointerEvent) {
 }
 
 function resizeViewport() {
+  clearMorph();
   stopInteraction();
   viewport.width = window.innerWidth;
   viewport.height = window.innerHeight;
@@ -187,6 +211,7 @@ watch(
 );
 window.addEventListener("resize", resizeViewport);
 onBeforeUnmount(() => {
+  clearMorph();
   stopInteraction();
   window.removeEventListener("resize", resizeViewport);
 });
@@ -200,17 +225,29 @@ onBeforeUnmount(() => {
   max-width: 100vw;
   max-height: 100dvh;
   border: 1px solid var(--tf-line);
-  border-radius: 14px;
-  background: var(--tf-panel);
-  backdrop-filter: blur(12px);
-  box-shadow: var(--tf-shadow-float);
+  border-radius: var(--tf-r-panel);
+  background: var(--tf-glass-elevated);
+  backdrop-filter: var(--tf-blur-popover);
+  -webkit-backdrop-filter: var(--tf-blur-popover);
+  box-shadow: inset 0 1px 0 var(--tf-specular-top), var(--tf-shadow-float);
+
+  &.morphing {
+    transition:
+      left 380ms cubic-bezier(0.28, 1.32, 0.56, 1),
+      top 380ms cubic-bezier(0.28, 1.32, 0.56, 1),
+      width 380ms cubic-bezier(0.28, 1.32, 0.56, 1),
+      height 380ms cubic-bezier(0.28, 1.32, 0.56, 1),
+      border-radius 360ms var(--tf-ease-standard),
+      box-shadow 300ms ease,
+      background-color 240ms ease;
+  }
 
   &.docked {
     border-width: 0 0 0 1px;
     border-color: var(--tf-line-soft);
     border-radius: 0;
-    background: var(--tf-panel);
-    box-shadow: none;
+    background: var(--tf-glass-bar);
+    box-shadow: inset 1px 0 0 var(--tf-specular-ring);
   }
 
   :deep(.agent) {
@@ -219,6 +256,11 @@ onBeforeUnmount(() => {
   &:not(.docked) :deep(.agentMenu) {
     cursor: grab;
     touch-action: none;
+  }
+
+  &.dragging,
+  &.resizing {
+    transition: none;
   }
 
   &.dragging {
@@ -232,6 +274,7 @@ onBeforeUnmount(() => {
     position: absolute;
     z-index: 1;
     touch-action: none;
+    transition: background-color var(--tf-dur-fast) ease;
 
     &.left,
     &.right {
@@ -257,8 +300,19 @@ onBeforeUnmount(() => {
 
     &:hover,
     &:focus-visible {
-      background: var(--el-color-primary-light-5);
+      background: var(--tf-accent-ring);
     }
   }
+}
+
+.agentSlide-enter-active,
+.agentSlide-leave-active {
+  transition: opacity 220ms ease, transform 340ms var(--tf-ease-bouncy);
+}
+
+.agentSlide-enter-from,
+.agentSlide-leave-to {
+  opacity: 0;
+  transform: translateX(28px) scale(0.97);
 }
 </style>

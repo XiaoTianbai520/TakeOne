@@ -1,10 +1,42 @@
 <template>
   <main class="workspacePage" :style="{ '--agentWidth': `${agentVisible ? agentWidth : 0}px` }">
+    <div class="ambientBackdrop" aria-hidden="true">
+      <div class="ambientOrb orb1" />
+      <div class="ambientOrb orb2" />
+      <div class="ambientOrb orb3" />
+    </div>
+
     <nav class="workspaceRail" aria-label="工作区导航">
       <span class="railLogo" aria-hidden="true"><img :src="logoUrl" alt="" /></span>
-      <button class="railItem" :class="{ active: assetsVisible }" type="button" title="素材库" aria-label="素材库" :aria-expanded="assetsVisible" aria-controls="workspaceAssets" @click="toggleAssets"><icon-photo :size="20" /></button>
-      <button class="railItem" :class="{ active: activePanel === 'document' }" type="button" title="文档" aria-label="文档" @click="switchPanel('document')"><icon-file-text :size="20" /></button>
-      <button class="railItem" type="button" title="技能与模型" aria-label="技能与模型" @click="settingsVisible = true"><icon-book :size="20" /></button>
+      <LayoutGroup id="workspace-rail-nav">
+        <div class="railGroup">
+          <button
+            class="railItem"
+            :class="{ active: assetsVisible }"
+            type="button"
+            title="素材库"
+            aria-label="素材库"
+            :aria-expanded="assetsVisible"
+            aria-controls="workspaceAssets"
+            @click="toggleAssets">
+            <Motion v-if="assetsVisible" layoutId="workspace-rail-indicator" class="railIndicator" :transition="springBouncy" />
+            <icon-photo :size="20" />
+          </button>
+          <button
+            class="railItem"
+            :class="{ active: activePanel === 'document' }"
+            type="button"
+            title="文档"
+            aria-label="文档"
+            @click="switchPanel('document')">
+            <Motion v-if="!assetsVisible && activePanel === 'document'" layoutId="workspace-rail-indicator" class="railIndicator" :transition="springBouncy" />
+            <icon-file-text :size="20" />
+          </button>
+          <button class="railItem" type="button" title="技能与模型" aria-label="技能与模型" @click="settingsVisible = true">
+            <icon-book :size="20" />
+          </button>
+        </div>
+      </LayoutGroup>
       <span class="railDivider" />
       <button class="railItem" type="button" title="快速打开" aria-label="快速打开" @click="openDocumentSearch"><icon-search :size="20" /></button>
       <workspaceMenu class="workspaceMenu" @openSettings="settingsVisible = true" @openAdmin="openAdminSettings" />
@@ -17,11 +49,15 @@
           <span class="separator">/</span>
           <span class="fileName">{{ currentFileName }}<icon-chevron-down :size="13" /></span>
         </div>
-        <el-segmented :modelValue="activePanel" class="panelSwitcher" :options="panelOptions" size="small" aria-label="切换面板" @change="switchPanel">
-          <template #default="{ item }">
-            <span class="panelOption"><component :is="item.icon" :size="14" aria-hidden="true" />{{ item.label }}</span>
-          </template>
-        </el-segmented>
+        <div class="panelSwitcherSlot">
+          <springSegmented
+            :modelValue="activePanel"
+            class="panelSwitcher"
+            :options="panelOptions"
+            :iconSize="14"
+            ariaLabel="切换面板"
+            @update:modelValue="switchPanel" />
+        </div>
       </header>
 
       <div class="workspaceBody">
@@ -57,25 +93,61 @@
           </keep-alive>
           <div class="workspaceTools">
             <div class="bottomTools">
-              <el-card v-if="activePanel === 'canvas'" class="toolMenu" shadow="never" :bodyStyle="{ padding: '5px' }">
-                <div class="toolMenuContent" role="toolbar" aria-label="画布工具">
-                  <el-tooltip content="添加节点" placement="top" :showArrow="false" :hideAfter="0" :enterable="false" :triggerKeys="[]">
-                    <el-button class="toolButton addNodeButton" :disabled="!canvasPanelRef?.canvasReady || settingsVisible" aria-label="添加节点" aria-haspopup="menu" @click="canvasPanelRef?.addNodeAtPointer()"><icon-plus :size="18" /></el-button>
+              <div v-if="activePanel === 'canvas'" class="toolMenu" role="toolbar" aria-label="画布工具">
+                <el-tooltip content="添加节点" placement="top" :showArrow="false" :hideAfter="0" :enterable="false" :triggerKeys="[]">
+                  <liquidButton
+                    class="toolButton addNodeButton"
+                    variant="primary"
+                    iconMotion="rotate"
+                    :disabled="!canvasPanelRef?.canvasReady || settingsVisible"
+                    aria-label="添加节点"
+                    aria-haspopup="menu"
+                    @click="canvasPanelRef?.addNodeAtPointer()">
+                    <template #icon><icon-plus :size="18" /></template>
+                  </liquidButton>
+                </el-tooltip>
+                <el-tooltip :content="selectedTool === 'move' ? '移动工具，点击切换为抓手' : '抓手工具，点击切换为移动'" placement="top" :showArrow="false" :hideAfter="0" :enterable="false" :triggerKeys="[]">
+                  <liquidButton
+                    class="toolButton"
+                    :class="{ activeTool: selectedTool === 'hand' }"
+                    variant="subtle"
+                    :aria-pressed="selectedTool === 'hand'"
+                    aria-label="切换抓手/移动工具"
+                    @click="selectedTool = selectedTool === 'move' ? 'hand' : 'move'">
+                    <template #icon><component :is="selectedTool === 'move' ? IconPointer : IconHandStop" :size="17" /></template>
+                  </liquidButton>
+                </el-tooltip>
+                <span class="toolSeparator" />
+                <el-tooltip content="使用手册" placement="top" :showArrow="false" :hideAfter="0">
+                  <liquidButton class="toolButton" variant="subtle" aria-label="使用手册" @click="manualVisible = true">
+                    <template #icon><icon-help :size="17" /></template>
+                  </liquidButton>
+                </el-tooltip>
+              </div>
+              <AnimatePresence>
+                <Motion
+                  v-if="!agentVisible"
+                  key="agent-launch"
+                  class="agentButtonWrap"
+                  :class="{ standalone: activePanel !== 'canvas' }"
+                  :initial="{ opacity: 0, scale: 0.65, y: 6 }"
+                  :animate="{ opacity: 1, scale: 1, y: 0 }"
+                  :exit="{ opacity: 0, scale: 0.65, y: 6 }"
+                  :transition="springBouncy">
+                  <el-tooltip content="TakeOne Agent" placement="top" :showArrow="false" :hideAfter="0">
+                    <liquidButton
+                      class="agentButton"
+                      variant="primary"
+                      shape="circle"
+                      iconMotion="spark"
+                      aria-label="TakeOne Agent"
+                      aria-controls="agentPanel"
+                      @click="agentVisible = true">
+                      <template #icon><icon-sparkles :size="19" /></template>
+                    </liquidButton>
                   </el-tooltip>
-                  <el-tooltip :content="selectedTool === 'move' ? '移动工具，点击切换为抓手' : '抓手工具，点击切换为移动'" placement="top" :showArrow="false" :hideAfter="0" :enterable="false" :triggerKeys="[]">
-                    <el-button class="toolButton" text :aria-pressed="selectedTool === 'hand'" aria-label="切换抓手/移动工具" @click="selectedTool = selectedTool === 'move' ? 'hand' : 'move'">
-                      <component :is="selectedTool === 'move' ? IconPointer : IconHandStop" :size="18" />
-                    </el-button>
-                  </el-tooltip>
-                  <span class="toolSeparator" />
-                  <el-tooltip content="使用手册" placement="top" :showArrow="false" :hideAfter="0">
-                    <el-button class="toolButton" text aria-label="使用手册" @click="manualVisible = true"><icon-help :size="18" /></el-button>
-                  </el-tooltip>
-                </div>
-              </el-card>
-              <el-tooltip v-if="!agentVisible" content="TakeOne Agent" placement="top" :showArrow="false" :hideAfter="0">
-                <el-button class="agentButton" :class="{ standalone: activePanel !== 'canvas' }" aria-label="TakeOne Agent" aria-controls="agentPanel" @click="agentVisible = true"><icon-sparkles :size="20" /></el-button>
-              </el-tooltip>
+                </Motion>
+              </AnimatePresence>
             </div>
           </div>
         </section>
@@ -93,8 +165,12 @@
 import { computed, defineAsyncComponent, nextTick, onMounted, provide, ref, shallowRef, watch, type ComponentPublicInstance } from "vue";
 import { onBeforeRouteLeave } from "vue-router";
 import axios from "axios";
+import { AnimatePresence, LayoutGroup, Motion } from "motion-v";
 import { IconVector, IconFileText, IconPointer, IconHandStop, IconPlus, IconHelp, IconPhoto, IconSearch, IconChevronDown, IconSparkles } from "@tabler/icons-vue";
 import { ElMessage, ElMessageBox } from "element-plus";
+import liquidButton from "@/components/ui/liquidButton.vue";
+import springSegmented, { type SpringSegmentOption } from "@/components/ui/springSegmented.vue";
+import { springBouncy } from "@/components/ui/motionTokens";
 import settings from "@/components/settings/index.vue";
 import { useWorkspaceStore } from "@/stores/workspace";
 import userManual from "../../../../../docs/userManual.md?raw";
@@ -112,7 +188,7 @@ const documentPanel = defineAsyncComponent(() => import("./panels/document/index
 const activePanel = ref<"canvas" | "document">("canvas");
 const selectedTool = ref<"move" | "hand">("move");
 const workspaceStore = useWorkspaceStore();
-const panelOptions = [
+const panelOptions: SpringSegmentOption<"canvas" | "document">[] = [
   { label: "画布", value: "canvas", icon: IconVector },
   { label: "文档", value: "document", icon: IconFileText },
 ];
@@ -255,12 +331,31 @@ function saveDocumentNode(directory: string, canvasPath: string, nodeId: string,
 
 <style scoped lang="scss">
 .workspacePage {
+  position: relative;
   display: flex;
   width: 100%;
   height: 100dvh;
   overflow: hidden;
   background: var(--tf-bg);
   color: var(--tf-text);
+
+  .ambientBackdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 0;
+    overflow: hidden;
+    pointer-events: none;
+
+    .ambientOrb {
+      position: absolute;
+      border-radius: 50%;
+      filter: blur(110px);
+      opacity: 1;
+    }
+    .orb1 { top: -160px; left: 10%; width: 680px; height: 560px; background: var(--tf-ambient-1); }
+    .orb2 { right: 14%; bottom: -180px; width: 600px; height: 520px; background: var(--tf-ambient-3); }
+    .orb3 { top: 34%; left: 46%; width: 460px; height: 460px; background: var(--tf-ambient-2); }
+  }
 
   .workspaceRail {
     position: relative;
@@ -270,19 +365,33 @@ function saveDocumentNode(directory: string, canvasPath: string, nodeId: string,
     flex-direction: column;
     align-items: center;
     min-width: 0;
-    padding: 14px 0 16px;
+    padding: 11px 0 14px;
     border-right: 1px solid var(--tf-line-soft);
-    background: var(--tf-chrome);
+    background: var(--tf-glass-bar);
+    backdrop-filter: var(--tf-blur-bar);
+    -webkit-backdrop-filter: var(--tf-blur-bar);
+    box-shadow: inset -1px 0 0 var(--tf-specular-ring);
   }
   .railLogo {
     display: grid;
     place-items: center;
-    width: 34px;
-    height: 34px;
-    margin-bottom: 22px;
-    border-radius: 10px;
-    background: linear-gradient(135deg, #2b3f6e, #16213c);
+    width: 36px;
+    height: 36px;
+    margin-bottom: 18px;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: calc(var(--tf-r-control) + 1px);
+    background: linear-gradient(145deg, #2b3f6e, #16213c);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 6px 16px rgba(10, 20, 45, 0.28);
+    transition: transform var(--tf-dur-spring) var(--tf-ease-bouncy);
+    &:hover { transform: scale(1.06) rotate(-3deg); }
     img { width: 21px; height: 21px; }
+  }
+  .railGroup {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+    width: 100%;
   }
   .railItem {
     position: relative;
@@ -290,25 +399,45 @@ function saveDocumentNode(directory: string, canvasPath: string, nodeId: string,
     place-items: center;
     width: 40px;
     height: 40px;
-    margin-bottom: 6px;
+    margin: 0;
     padding: 0;
-    border: 0;
-    border-radius: 10px;
+    border: 1px solid transparent;
+    border-radius: var(--tf-r-control);
     background: transparent;
     color: var(--tf-text-3);
     cursor: pointer;
-    transition: background 150ms ease, color 150ms ease;
-    &:hover { background: var(--tf-panel-2); color: var(--tf-text); }
-    &.active { background: var(--tf-accent-soft); color: var(--tf-accent); }
-    &.active::before {
-      content: "";
+    transition:
+      transform var(--tf-dur-spring) var(--tf-ease-bouncy),
+      background-color var(--tf-dur-fast) ease,
+      border-color var(--tf-dur-fast) ease,
+      color var(--tf-dur-fast) ease,
+      box-shadow var(--tf-dur-base) ease;
+    &:hover {
+      border-color: var(--tf-line-soft);
+      background: var(--tf-glass-pill-active);
+      color: var(--tf-text);
+      transform: scale(1.05);
+    }
+    &:active {
+      transform: scale(0.93);
+      transition-duration: 90ms;
+    }
+    &.active {
+      border-color: var(--tf-accent-ring);
+      background: var(--tf-accent-soft);
+      color: var(--tf-accent);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+    }
+    .railIndicator {
       position: absolute;
-      top: 10px;
-      bottom: 10px;
-      left: -12px;
+      top: 9px;
+      bottom: 9px;
+      left: -13px;
       width: 3px;
-      border-radius: 2px;
+      border-radius: 0 3px 3px 0;
       background: var(--tf-accent);
+      box-shadow: 0 0 12px var(--tf-accent-glow);
+      pointer-events: none;
     }
     &:focus-visible { outline: 2px solid var(--tf-accent); outline-offset: 2px; }
   }
@@ -316,6 +445,8 @@ function saveDocumentNode(directory: string, canvasPath: string, nodeId: string,
   .workspaceMenu { margin-top: auto; }
 
   .workspaceMain {
+    position: relative;
+    z-index: 1;
     display: flex;
     flex: 1;
     flex-direction: column;
@@ -331,7 +462,10 @@ function saveDocumentNode(directory: string, canvasPath: string, nodeId: string,
     gap: 16px;
     padding: 0 18px;
     border-bottom: 1px solid var(--tf-line-soft);
-    background: var(--tf-chrome);
+    background: var(--tf-glass-bar);
+    backdrop-filter: var(--tf-blur-bar);
+    -webkit-backdrop-filter: var(--tf-blur-bar);
+    box-shadow: inset 0 -1px 0 var(--tf-specular-ring);
   }
   .crumbs {
     display: flex;
@@ -339,24 +473,16 @@ function saveDocumentNode(directory: string, canvasPath: string, nodeId: string,
     gap: 8px;
     min-width: 0;
     font-size: 13px;
-    .projectName { overflow: hidden; max-width: 180px; color: var(--tf-text-2); text-overflow: ellipsis; white-space: nowrap; }
+    .projectName { overflow: hidden; max-width: 180px; color: var(--tf-text-2); font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
     .separator { color: var(--tf-text-3); }
     .fileName { display: flex; align-items: center; gap: 6px; font-weight: 500; white-space: nowrap; }
   }
-  .panelSwitcher {
-    --el-border-radius-base: 999px;
-    --el-segmented-bg-color: var(--tf-panel-2);
-    --el-segmented-item-selected-color: var(--tf-text);
-    --el-segmented-item-selected-bg-color: var(--tf-seg-active);
+  .panelSwitcherSlot {
     position: absolute;
     top: 50%;
     left: 50%;
-    min-height: 32px;
-    padding: 3px;
-    border: 1px solid var(--tf-line);
-    font-size: 12px;
+    z-index: 2;
     transform: translate(-50%, -50%);
-    .panelOption { display: flex; align-items: center; justify-content: center; gap: 6px; padding: 0 10px; line-height: 24px; }
   }
   .workspaceBody { display: flex; flex: 1; min-height: 0; }
 
@@ -389,43 +515,53 @@ function saveDocumentNode(directory: string, canvasPath: string, nodeId: string,
     pointer-events: auto;
   }
   .toolMenu {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
     flex-shrink: 0;
+    padding: 5px;
     border: 1px solid var(--tf-line);
-    border-radius: 12px;
-    background: var(--tf-pill-bg);
-    box-shadow: var(--tf-shadow-float);
-    backdrop-filter: blur(12px);
-    .toolMenuContent { display: flex; align-items: center; gap: 3px; }
+    border-radius: calc(var(--tf-r-card) + 2px);
+    background: var(--tf-glass-elevated);
+    box-shadow: inset 0 1px 0 var(--tf-specular-top), var(--tf-shadow-float);
+    backdrop-filter: var(--tf-blur-popover);
+    -webkit-backdrop-filter: var(--tf-blur-popover);
+
     .toolButton {
-      width: 32px;
-      height: 32px;
+      width: 34px;
+      height: 34px;
       margin: 0;
       padding: 0;
-      border-radius: 8px;
+      border-radius: var(--tf-r-control);
       color: var(--tf-text-2);
-      &.addNodeButton { margin-right: 4px; border-color: transparent; background: var(--tf-cta); color: var(--tf-cta-text); }
-      &.addNodeButton:hover { opacity: .85; }
-      &[aria-pressed="true"] { background: var(--tf-accent-soft); color: var(--tf-accent); }
+
+      &.addNodeButton {
+        margin-right: 2px;
+        color: var(--tf-cta-text);
+      }
+
+      &.activeTool {
+        border-color: var(--tf-accent-ring);
+        background: var(--tf-accent-soft);
+        color: var(--tf-accent);
+      }
     }
-    .toolTrigger { display: inline-flex; }
-    .toolSeparator { width: 1px; height: 18px; margin: 0 4px; background: var(--tf-line); }
+    .toolSeparator { width: 1px; height: 18px; margin: 0 3px; background: var(--tf-line); }
   }
-  .agentButton {
+  .agentButtonWrap {
     position: absolute;
     left: calc(100% + 10px);
-    display: grid;
-    place-items: center;
-    width: 40px;
-    height: 40px;
-    margin: 0;
-    padding: 0;
-    border: 1px solid var(--tf-line-strong);
-    border-radius: 50%;
-    background: linear-gradient(135deg, #2b3f6e, #4a3267);
-    box-shadow: var(--tf-shadow-float);
-    color: #e5ecff;
+    display: inline-flex;
     &.standalone { position: relative; left: auto; }
-    &:hover { transform: translateY(-1px); }
+  }
+  .agentButton {
+    width: 42px;
+    height: 42px;
+    padding: 0;
+    border-color: rgba(255, 255, 255, 0.24);
+    background: linear-gradient(145deg, #2b3f6e, #1a2d57 52%, var(--tf-cta));
+    color: #fff;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.34), var(--tf-shadow-cta);
   }
   @media (max-width: 1100px) {
     .crumbs .projectName { max-width: 110px; }

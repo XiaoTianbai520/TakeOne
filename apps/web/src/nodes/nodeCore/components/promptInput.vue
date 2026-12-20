@@ -203,7 +203,7 @@ watch(senderElement, (element, _previous, onCleanup) => {
   const instance = new xSender(element, {
     autoFocus: false,
     placeholder: props.placeholder ?? "描述一下生成风格提示词，输入 @ 引用参考",
-    chatStyle: { minHeight: "70px", maxHeight: "180px", fontSize: "14px", lineHeight: "1.6" },
+    chatStyle: { minHeight: "54px", maxHeight: "160px", fontSize: "13.5px", lineHeight: "1.6" },
     getPopupContainer: () => popup,
     mentionConfig: { dialogTitle: "选择参考", callEvery: false, options: props.references },
     keyboardSendFun: () => false,
@@ -213,7 +213,7 @@ watch(senderElement, (element, _previous, onCleanup) => {
   // ACT: 弹窗只移动现有编辑器，保留参考标签、光标与撤销记录。
   const stopExpandedWatch = watch([expanded, expandedTarget], async ([visible, target]) => {
     instance.bus.emit(xSender.EventSet.EVENT_COMMON_DIALOG_CLOSE);
-    instance.updateConfig({ chatStyle: { minHeight: visible ? "100%" : "70px", maxHeight: visible ? "100%" : "180px" } });
+    instance.updateConfig({ chatStyle: { minHeight: visible ? "100%" : "54px", maxHeight: visible ? "100%" : "160px" } });
     if (!visible || !target) return;
     await nextTick();
     if (sender !== instance || !expanded.value) return;
@@ -336,22 +336,47 @@ function handleMentionKey(event: KeyboardEvent) {
 <style scoped lang="scss">
 .promptInputWrap {
   position: relative;
-  margin: 12px 0 16px;
+  margin: 0 0 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--tf-line-soft);
+  border-radius: var(--tf-r-control);
+  background: var(--tf-glass-inset);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.16);
+  transition:
+    border-color var(--tf-dur-fast) ease,
+    background-color var(--tf-dur-fast) ease,
+    box-shadow var(--tf-dur-fast) ease;
+
+  &:focus-within {
+    border-color: var(--tf-accent-ring);
+    box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.12), 0 0 0 3px var(--tf-accent-soft);
+  }
 
   .expandButton {
     position: absolute;
-    top: 2px;
-    right: 10px;
+    top: 7px;
+    right: 7px;
     z-index: 11;
-    width: 24px;
-    height: 24px;
-    padding: 4px;
-    color: var(--el-text-color-secondary);
+    width: 26px;
+    height: 26px;
+    padding: 0;
+    border-radius: var(--tf-r-chip);
+    color: var(--tf-text-3);
+    transition:
+      background-color var(--tf-dur-fast) ease,
+      color var(--tf-dur-fast) ease,
+      transform var(--tf-dur-spring) var(--tf-ease-bouncy);
+
+    &:hover {
+      background: var(--tf-glass-pill-active);
+      color: var(--tf-text);
+      transform: scale(1.06);
+    }
   }
 
   &:has(.expandButton) .promptInput {
     :deep(.chat-rich-text > [contenteditable]),
-    :deep(.chat-placeholder-wrap) { padding-right: 34px; }
+    :deep(.chat-placeholder-wrap) { padding-right: 32px; }
   }
 }
 

@@ -24,68 +24,73 @@
         </el-dropdown-menu>
       </template>
     </el-dropdown>
-    <div
-      v-if="documentTarget || (topVisible && slotsVisible)"
-      class="floatingSlot topSlot nodrag nopan nowheel"
-      :style="{ width: typeof topWidth === 'number' ? `${topWidth}px` : topWidth }"
-      @pointerdown.stop
-      @mousedown.stop
-      @dblclick.stop
-      @keydown.stop
-      @contextmenu.stop>
-      <slot name="top">
-        <el-card class="mediaToolbar" shadow="never" :bodyStyle="{ padding: '6px' }">
-          <el-button
-            :icon="IconFolderPlus"
-            :disabled="!assetOutputs.length || !saveNodeToAssets"
-            text
-            title="添加到素材库"
-            aria-label="添加到素材库"
-            @click.stop="handleCommand('saveAsset')">添加到素材库</el-button>
-          <slot name="topActions" />
-          <el-divider direction="vertical" />
-          <slot name="topRightActions" />
-          <el-button
-            :tag="downloadUrl ? 'a' : 'button'"
-            :href="downloadUrl || undefined"
-            :download="downloadName"
-            :icon="IconDownload"
-            :disabled="!downloadUrl"
-            :loading="downloading"
-            :aria-busy="downloading"
-            text
-            :title="downloading ? '正在保存…' : '下载'"
-            aria-label="下载"
-            @downloadstate="downloading = $event.detail"
-            @click.stop />
-          <el-button
-            v-if="fullscreenVisible"
-            :icon="IconMaximize"
-            :disabled="!downloadUrl"
-            text
-            title="全屏"
-            aria-label="全屏"
-            @click.stop="emit('fullscreen')" />
-        </el-card>
-      </slot>
-    </div>
-    <div
-      v-if="$slots.bottom && (documentTarget || (bottomVisible && slotsVisible))"
-      ref="bottomSlotElement"
-      class="floatingSlot bottomSlot nodrag nopan nowheel"
-      :style="{
-        width: typeof bottomWidth === 'number' ? `${bottomWidth}px` : bottomWidth,
-        transform: bottomShiftX ? `translateX(calc(-50% + ${bottomShiftX}px))` : undefined,
-      }"
-      @pointerdown.stop
-      @mousedown.stop
-      @dblclick.stop
-      @keydown.stop
-      @contextmenu.stop>
-      <slot name="bottom" />
-    </div>
+    <Transition name="slotFloatTop">
+      <div
+        v-if="documentTarget || (topVisible && slotsVisible)"
+        class="floatingSlot topSlot nodrag nopan nowheel"
+        :style="{ width: typeof topWidth === 'number' ? `${topWidth}px` : topWidth }"
+        @pointerdown.stop
+        @mousedown.stop
+        @dblclick.stop
+        @keydown.stop
+        @contextmenu.stop>
+        <slot name="top">
+          <el-card class="mediaToolbar" shadow="never" :bodyStyle="{ padding: '5px' }">
+            <el-button
+              :icon="IconFolderPlus"
+              :disabled="!assetOutputs.length || !saveNodeToAssets"
+              text
+              title="添加到素材库"
+              aria-label="添加到素材库"
+              @click.stop="handleCommand('saveAsset')">添加到素材库</el-button>
+            <slot name="topActions" />
+            <el-divider direction="vertical" />
+            <slot name="topRightActions" />
+            <el-button
+              :tag="downloadUrl ? 'a' : 'button'"
+              :href="downloadUrl || undefined"
+              :download="downloadName"
+              :icon="IconDownload"
+              :disabled="!downloadUrl"
+              :loading="downloading"
+              :aria-busy="downloading"
+              text
+              :title="downloading ? '正在保存…' : '下载'"
+              aria-label="下载"
+              @downloadstate="downloading = $event.detail"
+              @click.stop />
+            <el-button
+              v-if="fullscreenVisible"
+              :icon="IconMaximize"
+              :disabled="!downloadUrl"
+              text
+              title="全屏"
+              aria-label="全屏"
+              @click.stop="emit('fullscreen')" />
+          </el-card>
+        </slot>
+      </div>
+    </Transition>
+    <Transition name="slotFloatBottom">
+      <div
+        v-if="$slots.bottom && (documentTarget || (bottomVisible && slotsVisible))"
+        ref="bottomSlotElement"
+        class="floatingSlot bottomSlot nodrag nopan nowheel"
+        :style="{
+          width: typeof bottomWidth === 'number' ? `${bottomWidth}px` : bottomWidth,
+          '--bottomShiftX': bottomShiftX ? `${bottomShiftX}px` : '0px',
+        }"
+        @pointerdown.stop
+        @mousedown.stop
+        @dblclick.stop
+        @keydown.stop
+        @contextmenu.stop>
+        <slot name="bottom" />
+      </div>
+    </Transition>
     <div v-show="!documentTarget" class="titleBar">
-      <component :is="icon ?? IconBox" class="titleIcon" :size="16" aria-hidden="true" />
+      <span v-if="nodeCategory" class="nodeTypeDot" :class="`type-${nodeCategory}`" aria-hidden="true" />
+      <component v-else :is="icon ?? IconBox" class="titleIcon" :size="15" aria-hidden="true" />
       <input
         v-if="editingLabel"
         ref="labelInput"
@@ -108,6 +113,7 @@
         @keydown.enter.stop.prevent="editLabel">
         {{ label }}
       </span>
+      <span class="nodeStatusBadge" aria-hidden="true"><span class="pulseDot" />生成中</span>
       <div class="nodeActions nodrag nopan" @pointerdown.stop @mousedown.stop @dblclick.stop>
         <el-button :icon="IconTrash" text title="移除节点" aria-label="移除节点" @click.stop="deleteNode" :loading="deleting" />
       </div>
@@ -115,9 +121,9 @@
     <div class="cardContainer">
       <el-card
         class="contentCard"
-        :class="{ selected: node.selected }"
+        :class="{ selected: node.selected, dragging: node.dragging, liveGlass: liveGlassEnabled }"
         shadow="never"
-        :bodyStyle="{ padding: '8px' }"
+        :bodyStyle="{ padding: '0px' }"
         :style="{ minHeight: `${cardHeight}px` }">
         <div v-if="loading" class="loadingContent" role="status" aria-label="节点加载中">
           <icon-loader2 class="loadingIcon" :size="24" aria-hidden="true" />
@@ -148,7 +154,7 @@
           @pointermove="moveHandle"
           @pointerleave="resetHandle"
           @pointercancel="resetHandle">
-          <component :is="isHandleConnected(item) ? IconCircleDot : IconCircleDashed" class="handleIcon" :size="18" aria-hidden="true" />
+          <span class="handleIcon handleCore" aria-hidden="true" />
         </handle>
       </template>
     </div>
@@ -168,8 +174,6 @@ import {
   IconDownload,
   IconMaximize,
   IconBox,
-  IconCircleDashed,
-  IconCircleDot,
   IconLoader2,
 } from "@tabler/icons-vue";
 import { ElCard, ElButton, ElDivider, ElDropdown, ElDropdownMenu, ElDropdownItem, ElMessage } from "element-plus";
@@ -215,6 +219,14 @@ const handleGroups = computed(() => [
 ]);
 const cardHeight = computed(() => Math.max(100, ...handleGroups.value.map((group) => (group.items.length + 1) * 44)));
 const { id: nodeId, node } = useNode();
+const nodeCategory = computed<"text" | "image" | "video" | "audio" | undefined>(() => {
+  const type = (node.type ?? "").toLowerCase();
+  if (type.includes("text")) return "text";
+  if (type.includes("image")) return "image";
+  if (type.includes("video")) return "video";
+  if (type.includes("audio")) return "audio";
+  return undefined;
+});
 const documentContext = inject<NodeDocumentContext | undefined>("nodeDocument", undefined);
 const documentTarget = computed(() => documentContext?.targets.get(nodeId));
 const skeletonElement = ref<HTMLElement>();
@@ -294,6 +306,8 @@ const {
 const localStartHandle = computed(() => (connectionStartHandle.value?.nodeId === nodeId ? connectionStartHandle.value : undefined));
 const localEndHandle = computed(() => (connectionEndHandle.value?.nodeId === nodeId ? connectionEndHandle.value : undefined));
 const localSelectionConnection = computed(() => (selectionConnection?.value?.nodeId === nodeId ? selectionConnection.value : undefined));
+// 动态毛玻璃性能分级：常规画布（<= 24 节点）启用轻量真毛玻璃透出底层点阵，超出自动降级模拟玻璃保帧率（见 ADR 0006）。
+const liveGlassEnabled = computed(() => !documentTarget.value && getNodes.value.length <= 24);
 const connectedHandles = computed<Set<string>>((previous) => {
   const connected = new Set(
     props.handles.filter((item) => connectionLookup.value.get(`${nodeId}-${item.type}-${item.id}`)?.size).map((item) => `${item.type}-${item.id}`)
@@ -598,11 +612,11 @@ watch(
 );
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .nodeSkeleton {
   position: relative;
-  width: 220px;
-  color: var(--el-text-color-primary);
+  width: 248px;
+  color: var(--tf-text);
   text-align: left;
 
   &.documentNode {
@@ -627,12 +641,25 @@ watch(
     }
   }
 
-  &:hover .cardContainer .nodeHandle .handleIcon {
+  &:hover .cardContainer .nodeHandle .handleCore,
+  &:has(.contentCard.selected) .cardContainer .nodeHandle .handleCore {
     opacity: 1;
+    transform: translate(var(--handleX, 0px), var(--handleY, 0px)) scale(1);
   }
 
-  &:hover .titleBar .nodeActions {
+  &:hover .titleBar,
+  &:has(.contentCard.selected) .titleBar {
+    color: var(--tf-text);
+  }
+
+  &:hover .titleBar .nodeActions,
+  &:has(.contentCard.selected) .titleBar .nodeActions {
+    opacity: 1;
     visibility: visible;
+  }
+
+  &:has(.contentCard [aria-busy="true"]) .titleBar .nodeStatusBadge {
+    display: inline-flex;
   }
 
   .floatingSlot {
@@ -644,32 +671,176 @@ watch(
     &.topSlot {
       bottom: calc(100% + 12px);
     }
+
     &.bottomSlot {
       top: calc(100% + 12px);
+      transform: translateX(calc(-50% + var(--bottomShiftX, 0px)));
     }
 
     .mediaToolbar {
+      --el-card-bg-color: var(--tf-glass-elevated);
+      --el-card-border-color: var(--tf-line);
+      border: 1px solid var(--tf-line);
+      border-radius: var(--tf-r-card);
+      background: var(--tf-glass-elevated);
+      backdrop-filter: var(--tf-blur-popover);
+      -webkit-backdrop-filter: var(--tf-blur-popover);
+      box-shadow: inset 0 1px 0 var(--tf-specular-top), var(--tf-shadow-float);
+
       &:deep(.el-button) {
         width: auto;
         min-width: 32px;
         height: 32px;
         margin: 0;
-        padding: 0 8px;
+        padding: 0 9px;
+        border-radius: var(--tf-r-control);
+        color: var(--tf-text-2);
         text-decoration: none;
+        transition:
+          background-color var(--tf-dur-fast) ease,
+          color var(--tf-dur-fast) ease,
+          transform var(--tf-dur-spring) var(--tf-ease-bouncy);
+
+        &:hover:not(:disabled) {
+          background: var(--tf-glass-pill-active);
+          color: var(--tf-text);
+          transform: translateY(-1px);
+        }
       }
     }
+
+    :deep(.promptCard) {
+      --el-card-bg-color: var(--tf-glass-elevated);
+      --el-card-border-color: var(--tf-line);
+      border: 1px solid var(--tf-line);
+      border-radius: var(--tf-r-panel);
+      background: var(--tf-glass-elevated);
+      backdrop-filter: var(--tf-blur-popover);
+      -webkit-backdrop-filter: var(--tf-blur-popover);
+      box-shadow: inset 0 1px 0 var(--tf-specular-top), var(--tf-shadow-float);
+
+      .sendButton {
+        --el-button-bg-color: var(--tf-cta);
+        --el-button-border-color: color-mix(in srgb, var(--tf-cta) 68%, #fff 32%);
+        --el-button-text-color: var(--tf-cta-text);
+        --el-button-hover-bg-color: var(--tf-accent-hover);
+        --el-button-hover-border-color: color-mix(in srgb, var(--tf-cta) 55%, #fff 45%);
+        --el-button-hover-text-color: var(--tf-cta-text);
+        height: 32px;
+        padding: 0 14px;
+        border: 1px solid color-mix(in srgb, var(--tf-cta) 68%, #fff 32%);
+        border-radius: var(--tf-r-pill);
+        background: linear-gradient(180deg, color-mix(in srgb, var(--tf-cta) 88%, #fff 12%) 0%, var(--tf-cta) 100%);
+        color: var(--tf-cta-text);
+        font-size: 12.5px;
+        font-weight: 500;
+        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.36), var(--tf-shadow-cta);
+        transition:
+          transform var(--tf-dur-spring) var(--tf-ease-bouncy),
+          box-shadow var(--tf-dur-base) var(--tf-ease-standard),
+          background-color var(--tf-dur-fast) ease,
+          border-color var(--tf-dur-fast) ease;
+
+        > span {
+          display: inline-flex;
+          align-items: center;
+          gap: 5px;
+        }
+
+        &:hover:not(.is-disabled) {
+          box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.44), 0 10px 26px var(--tf-accent-glow);
+          transform: translateY(-1px) scale(1.03);
+        }
+
+        &:active:not(.is-disabled) {
+          transform: scale(0.96);
+          transition-duration: 90ms;
+        }
+
+        &.is-disabled {
+          opacity: 0.48;
+          box-shadow: none;
+        }
+
+        &.isStopping {
+          --el-button-bg-color: var(--tf-danger);
+          --el-button-border-color: color-mix(in srgb, var(--tf-danger) 70%, #fff 30%);
+          --el-button-hover-bg-color: color-mix(in srgb, var(--tf-danger) 88%, #fff 12%);
+          border-color: color-mix(in srgb, var(--tf-danger) 70%, #fff 30%);
+          background: linear-gradient(180deg, color-mix(in srgb, var(--tf-danger) 88%, #fff 12%) 0%, var(--tf-danger) 100%);
+          box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.32), 0 8px 22px var(--tf-danger-soft);
+        }
+      }
+    }
+  }
+
+  .slotFloatTop-enter-active,
+  .slotFloatTop-leave-active,
+  .slotFloatBottom-enter-active,
+  .slotFloatBottom-leave-active {
+    transition: opacity 180ms ease, transform 300ms var(--tf-ease-bouncy);
+  }
+
+  .slotFloatTop-enter-from,
+  .slotFloatTop-leave-to {
+    opacity: 0;
+    transform: translateX(-50%) translateY(8px) scale(0.95);
+  }
+
+  .slotFloatBottom-enter-from,
+  .slotFloatBottom-leave-to {
+    opacity: 0;
+    transform: translateX(calc(-50% + var(--bottomShiftX, 0px))) translateY(-8px) scale(0.96);
   }
 
   .titleBar {
     display: flex;
     align-items: center;
-    gap: 6px;
-    padding: 0 4px 8px;
-    font-size: 14px;
+    gap: 7px;
+    padding: 0 4px 7px;
+    color: var(--tf-text-2);
+    font-size: 12.5px;
+    font-weight: 500;
     line-height: 20px;
+    transition: color var(--tf-dur-fast) ease;
+
+    .nodeTypeDot {
+      width: 7px;
+      height: 7px;
+      flex-shrink: 0;
+      border-radius: 50%;
+
+      &.type-text { background: var(--tf-type-text); }
+      &.type-image { background: var(--tf-type-image); }
+      &.type-video { background: var(--tf-type-video); }
+      &.type-audio { background: var(--tf-type-audio); }
+    }
 
     .titleIcon {
       flex-shrink: 0;
+      opacity: 0.85;
+    }
+
+    .nodeStatusBadge {
+      display: none;
+      align-items: center;
+      gap: 5px;
+      flex-shrink: 0;
+      padding: 1px 7px;
+      border-radius: var(--tf-r-pill);
+      background: var(--tf-accent-soft);
+      color: var(--tf-accent);
+      font-size: 10.5px;
+      font-weight: 600;
+      line-height: 16px;
+
+      .pulseDot {
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        background: var(--tf-accent);
+        animation: nodeStatusPulse 1.4s ease-in-out infinite;
+      }
     }
 
     .labelText {
@@ -690,27 +861,37 @@ watch(
       flex: 1;
       min-width: 0;
       width: 100%;
-      padding: 0 4px;
-      border: 1px solid var(--el-color-primary);
-      border-radius: var(--el-border-radius-small);
+      padding: 0 6px;
+      border: 1px solid var(--tf-accent);
+      border-radius: var(--tf-r-chip);
       outline: none;
-      background: var(--el-bg-color);
-      color: inherit;
+      background: var(--tf-glass-inset);
+      color: var(--tf-text);
       font: inherit;
       line-height: inherit;
+      box-shadow: 0 0 0 3px var(--tf-accent-soft);
     }
 
     .nodeActions {
+      opacity: 0;
       visibility: hidden;
       display: flex;
       flex-shrink: 0;
       gap: 2px;
+      transition: opacity var(--tf-dur-fast) ease;
 
       .el-button {
         width: 24px;
         height: 24px;
         margin: 0;
         padding: 0;
+        border-radius: var(--tf-r-chip);
+        color: var(--tf-text-2);
+
+        &:hover {
+          color: var(--tf-danger);
+          background: var(--tf-danger-soft);
+        }
       }
     }
   }
@@ -718,8 +899,70 @@ watch(
   .cardContainer {
     position: relative;
 
-    .contentCard.selected {
-      border-color: color-mix(in srgb, var(--el-color-primary) 50%, var(--el-border-color-light));
+    /* Tiered Glass for Canvas Nodes (<= 24 nodes: lightweight live frosted glass; > 24 nodes: simulated glass) */
+    .contentCard {
+      --el-card-bg-color: transparent;
+      --el-card-border-color: var(--tf-node-border);
+      position: relative;
+      overflow: hidden;
+      border: 1px solid var(--tf-node-border);
+      border-radius: var(--tf-r-card);
+      background: var(--tf-node-sim);
+      box-shadow: var(--tf-node-specular), var(--tf-shadow-node);
+      transition:
+        border-color var(--tf-dur-fast) ease,
+        background-color var(--tf-dur-fast) ease,
+        box-shadow var(--tf-dur-base) var(--tf-ease-standard),
+        transform 280ms var(--tf-ease-bouncy);
+
+      &.liveGlass {
+        background: var(--tf-node-glass);
+        backdrop-filter: var(--tf-blur-node);
+        -webkit-backdrop-filter: var(--tf-blur-node);
+      }
+
+      &::after {
+        content: "";
+        position: absolute;
+        inset: 0;
+        z-index: 3;
+        background: linear-gradient(110deg, transparent 30%, color-mix(in srgb, var(--tf-accent) 16%, transparent) 50%, transparent 70%);
+        transform: translateX(-120%);
+        opacity: 0;
+        pointer-events: none;
+      }
+
+      &:hover {
+        border-color: color-mix(in srgb, var(--tf-node-border) 65%, #fff 35%);
+      }
+
+      &.selected {
+        border-color: var(--tf-accent);
+        box-shadow:
+          var(--tf-node-specular),
+          0 0 0 1.5px var(--tf-accent),
+          0 0 0 5px var(--tf-accent-soft),
+          var(--tf-shadow-float);
+      }
+
+      &.dragging {
+        transform: scale(1.015);
+        box-shadow: var(--tf-node-specular), 0 24px 56px rgba(0, 0, 0, 0.5);
+      }
+
+      &:has([aria-busy="true"]) {
+        border-color: var(--tf-accent-ring);
+
+        &::after {
+          opacity: 1;
+          animation: nodeRunShimmer 1.9s var(--tf-ease-standard) infinite;
+
+          @media (prefers-reduced-motion: reduce) {
+            animation: none;
+            opacity: 0;
+          }
+        }
+      }
     }
 
     .contentCard .loadingContent {
@@ -728,11 +971,11 @@ watch(
       align-items: center;
       justify-content: center;
       gap: 8px;
-      color: var(--el-text-color-secondary);
+      color: var(--tf-text-2);
       font-size: 12px;
 
       .loadingIcon {
-        color: var(--el-color-primary);
+        color: var(--tf-accent);
         animation: nodeLoading 1s linear infinite;
         @media (prefers-reduced-motion: reduce) {
           animation: none;
@@ -744,55 +987,97 @@ watch(
       display: flex;
       align-items: center;
       justify-content: center;
-      width: 18px;
-      height: 18px;
+      width: 20px;
+      height: 20px;
       border: 0;
       background: transparent;
-      color: var(--el-text-color-secondary);
+      color: var(--tf-text-2);
 
       &.vue-flow__handle-left {
-        left: -12px;
+        left: -11px;
       }
 
       &.vue-flow__handle-right {
-        right: -12px;
+        right: -11px;
       }
 
       &::before {
         content: "";
         position: absolute;
-        inset: -13px;
+        inset: -12px;
         border-radius: 50%;
       }
 
-      .handleIcon {
+      .handleCore {
+        position: relative;
+        display: grid;
+        place-items: center;
+        width: 14px;
+        height: 14px;
+        border: 1.5px solid var(--tf-line-strong);
+        border-radius: 50%;
+        background: var(--tf-bg);
         pointer-events: none;
-        opacity: 0;
-        transform: translate(var(--handleX, 0px), var(--handleY, 0px));
-        transition: transform 120ms ease-out, opacity 120ms ease-out;
+        opacity: 0.35;
+        transform: translate(var(--handleX, 0px), var(--handleY, 0px)) scale(0.9);
+        transition:
+          transform 200ms var(--tf-ease-bouncy),
+          opacity 150ms ease,
+          border-color 150ms ease,
+          box-shadow 150ms ease;
+
+        &::after {
+          content: "";
+          width: 5px;
+          height: 5px;
+          border-radius: 50%;
+          background: transparent;
+          transition: background-color 150ms ease;
+        }
       }
 
-      &.connected .handleIcon,
-      &.linking .handleIcon,
-      &.connecting .handleIcon,
-      &[data-connection-status] .handleIcon {
+      &.connected .handleCore,
+      &.linking .handleCore,
+      &.connecting .handleCore,
+      &[data-connection-status] .handleCore {
         opacity: 1;
+        transform: translate(var(--handleX, 0px), var(--handleY, 0px)) scale(1);
       }
 
-      &:hover,
-      &.linking,
-      &.connecting,
-      &[data-connection-status="valid"] {
-        color: var(--el-color-primary);
+      &.connected .handleCore::after {
+        background: var(--tf-text-2);
+      }
+
+      &:hover .handleCore,
+      &.linking .handleCore,
+      &.connecting .handleCore,
+      &.connectedNodeActive .handleCore,
+      &[data-connection-status="valid"] .handleCore {
+        opacity: 1;
+        border-color: var(--tf-accent);
+        box-shadow: 0 0 0 3px var(--tf-accent-soft);
+        transform: translate(var(--handleX, 0px), var(--handleY, 0px)) scale(1.22);
+
+        &::after {
+          background: var(--tf-accent);
+        }
       }
 
       &[data-connection-status="invalid"] {
-        color: var(--el-color-danger);
         cursor: not-allowed;
+
+        .handleCore {
+          border-color: var(--tf-danger);
+          box-shadow: 0 0 0 3px var(--tf-danger-soft);
+
+          &::after {
+            background: var(--tf-danger);
+          }
+        }
       }
 
       @media (prefers-reduced-motion: reduce) {
-        .handleIcon {
+        .handleCore {
           transform: none;
           transition: none;
         }
@@ -803,6 +1088,24 @@ watch(
 @keyframes nodeLoading {
   to {
     transform: rotate(360deg);
+  }
+}
+@keyframes nodeRunShimmer {
+  0% {
+    transform: translateX(-115%);
+  }
+  100% {
+    transform: translateX(130%);
+  }
+}
+@keyframes nodeStatusPulse {
+  0%, 100% {
+    opacity: 0.45;
+    transform: scale(0.85);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.15);
   }
 }
 </style>
