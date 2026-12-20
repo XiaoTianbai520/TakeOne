@@ -148,40 +148,6 @@ function ratioStyle(value: string) {
   box-sizing: border-box;
 }
 
-.settingsButton {
-  flex-shrink: 0;
-  height: 32px;
-  padding: 0 11px !important;
-  border: 1px solid var(--tf-line) !important;
-  border-radius: var(--tf-r-pill) !important;
-  background: var(--tf-glass-pill-track) !important;
-  box-shadow: inset 0 1px 0 var(--tf-specular-ring);
-  color: var(--tf-text-2) !important;
-  font-size: 12.5px;
-  transition:
-    background-color var(--tf-dur-fast) ease,
-    border-color var(--tf-dur-fast) ease,
-    color var(--tf-dur-fast) ease,
-    box-shadow var(--tf-dur-fast) ease,
-    transform var(--tf-dur-spring) var(--tf-ease-bouncy);
-
-  :deep(> span) { gap: 6px; }
-
-  &:hover:not(.is-disabled) {
-    background: var(--tf-glass-pill-active) !important;
-    border-color: var(--tf-line-strong) !important;
-    color: var(--tf-text) !important;
-    transform: translateY(-1px);
-  }
-
-  &[aria-expanded="true"] {
-    background: var(--tf-glass-pill-active) !important;
-    border-color: var(--tf-accent-ring) !important;
-    color: var(--tf-text) !important;
-    box-shadow: inset 0 1px 0 var(--tf-specular-ring), 0 0 0 3px var(--tf-accent-soft);
-  }
-}
-
 .generationSettings {
   text-align: left;
 

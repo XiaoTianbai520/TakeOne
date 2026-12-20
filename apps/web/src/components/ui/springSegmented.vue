@@ -6,16 +6,19 @@
       role="tablist"
       :aria-label="ariaLabel">
       <button
-        v-for="item in options"
+        v-for="(item, index) in options"
         :key="item.value"
+        :ref="el => setOptionRef(index, el)"
         class="segmentOption"
         :class="{ active: modelValue === item.value }"
         type="button"
         role="tab"
+        :tabindex="tabIndexFor(item.value, index)"
         :aria-selected="modelValue === item.value"
         :aria-label="item.ariaLabel ?? item.label"
         :title="item.title ?? (collapsed ? item.label : undefined)"
-        @click="selectOption(item.value)">
+        @click="selectOption(item.value)"
+        @keydown="onOptionKeydown($event, index)">
         <Motion
           v-if="modelValue === item.value"
           :layoutId="indicatorId"
@@ -32,7 +35,7 @@
 </template>
 
 <script setup lang="ts" generic="T extends string = string">
-import { computed, useId, type Component } from "vue";
+import { computed, nextTick, useId, type Component, type ComponentPublicInstance } from "vue";
 import { LayoutGroup, Motion } from "motion-v";
 import { springBouncy } from "./motionTokens";
 
@@ -68,8 +71,39 @@ const uid = useId();
 const groupId = computed(() => `seg-group-${uid}`);
 const indicatorId = computed(() => `seg-pill-${uid}`);
 
+const optionRefs: (HTMLButtonElement | null)[] = [];
+
+const hasActiveOption = computed(() => props.options.some(item => item.value === props.modelValue));
+
+function setOptionRef(index: number, el: Element | ComponentPublicInstance | null) {
+  optionRefs[index] = el instanceof HTMLButtonElement ? el : null;
+}
+
+function tabIndexFor(value: T, index: number) {
+  if (props.modelValue === value) return 0;
+  return !hasActiveOption.value && index === 0 ? 0 : -1;
+}
+
 function selectOption(value: T) {
   if (value !== props.modelValue) emit("update:modelValue", value);
+}
+
+function onOptionKeydown(event: KeyboardEvent, index: number) {
+  const count = props.options.length;
+  if (count <= 1) return;
+  const nextKey = props.orientation === "vertical" ? "ArrowDown" : "ArrowRight";
+  const prevKey = props.orientation === "vertical" ? "ArrowUp" : "ArrowLeft";
+  let targetIndex = -1;
+  if (event.key === nextKey) targetIndex = (index + 1) % count;
+  else if (event.key === prevKey) targetIndex = (index - 1 + count) % count;
+  else if (event.key === "Home") targetIndex = 0;
+  else if (event.key === "End") targetIndex = count - 1;
+  if (targetIndex < 0) return;
+  event.preventDefault();
+  const target = props.options[targetIndex];
+  if (!target) return;
+  selectOption(target.value);
+  void nextTick(() => optionRefs[targetIndex]?.focus());
 }
 </script>
 

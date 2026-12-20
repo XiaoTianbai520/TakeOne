@@ -155,7 +155,16 @@ async function attachApiMocks(page, state) {
     if (p === "/api/auth/bootstrap") return ok({ hasUsers: true, allowRegistration: false });
     if (p === "/api/settings/get") return ok(state.settings);
     if (p === "/api/settings/save") return ok(state.settings);
-    if (p === "/api/workspaces/projects") return ok([state.project]);
+    if (p === "/api/workspaces/projects") {
+      const now = Date.now();
+      return ok([
+        { ...state.project, lastOpenedAt: now },
+        { ...state.project, id: 2, name: "历史项目二", directory: "smoke-project-2", lastOpenedAt: now - 1000 },
+        { ...state.project, id: 3, name: "历史项目三", directory: "smoke-project-3", lastOpenedAt: now - 2000 },
+        { ...state.project, id: 4, name: "历史项目四", directory: "smoke-project-4", lastOpenedAt: now - 3000 },
+        { ...state.project, id: 5, name: "历史项目五", directory: "smoke-project-5", lastOpenedAt: now - 4000 },
+      ]);
+    }
     if (p === "/api/workspaces/check") return ok({ directory: state.project.directory, projectId: state.project.id, role: "owner" });
     if (p === "/api/workspaces/files/list") {
       const sub = url.searchParams.get("path") || "";
@@ -215,6 +224,8 @@ async function verifyTheme(browser, baseUrl, theme) {
   await page.waitForTimeout(350);
   const homeOverflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
   assertCondition(homeOverflow <= 2, `[${theme}] /home 出现横向溢出 (${homeOverflow}px)`);
+  const recentCardCount = await page.locator(".recentGrid .projectCard").count();
+  assertCondition(recentCardCount === 3, `[${theme}] /home 最近项目应仅显示 3 个，实际为 ${recentCardCount}`);
   await page.screenshot({ path: path.join(outDir, `home-${theme}.png`) });
 
   // 2. Enter /workspace via project card click
@@ -247,6 +258,17 @@ async function verifyTheme(browser, baseUrl, theme) {
   await videoNode.click();
   await page.waitForSelector(".promptCard .modelPickerTrigger", { timeout: 8000 });
   await page.waitForTimeout(300);
+
+  const modelTrigger = page.locator(".promptCard .modelPickerTrigger");
+  const hasPopup = await modelTrigger.getAttribute("aria-haspopup");
+  assertCondition(hasPopup === "listbox", `[${theme}] modelPickerTrigger 缺少 aria-haspopup="listbox"`);
+  await modelTrigger.click();
+  await page.waitForSelector(".modelPickerPopover .modelList", { timeout: 5000 });
+  const listEl = page.locator(".modelPickerPopover .modelList");
+  await listEl.focus().catch(() => {});
+  await page.locator(".modelPickerPopover button.modelItem").first().focus();
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(150);
 
   const modelSelectText = await page.locator(".promptCard .el-select.modelSelect").innerText();
   assertCondition(modelSelectText.includes("H3 文生视频"), `[${theme}] 模型选择器未显示预期模型，实际为 "${modelSelectText}"`);

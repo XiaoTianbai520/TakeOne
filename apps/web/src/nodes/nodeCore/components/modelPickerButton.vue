@@ -2,6 +2,7 @@
   <div class="modelPickerWrap el-select modelSelect">
     <el-popover
       v-model:visible="open"
+      role="listbox"
       trigger="click"
       placement="top-start"
       :width="292"
@@ -11,12 +12,15 @@
       @beforeEnter="handleBeforeOpen">
       <template #reference>
         <button
+          ref="triggerRef"
           type="button"
           class="modelPickerTrigger"
           :class="{ open, placeholder: !displayLabel, unavailable: Boolean(unavailableLabel) }"
           :disabled="disabled"
           :title="displayLabel || placeholder"
           :aria-label="ariaLabel"
+          aria-haspopup="listbox"
+          :aria-controls="open ? listboxId : undefined"
           :aria-expanded="open"
           @pointerdown.stop
           @mousedown.stop>
@@ -43,7 +47,13 @@
             placeholder="搜索模型或供应商..."
             aria-label="搜索模型" />
         </div>
-        <div class="modelList" role="listbox" :aria-label="ariaLabel">
+        <div
+          :id="listboxId"
+          ref="listRef"
+          class="modelList"
+          role="listbox"
+          :aria-label="ariaLabel"
+          @keydown="onListKeydown">
           <div v-if="unavailableLabel && !normalizedKeyword" class="modelItem disabled" role="option" aria-disabled="true" aria-selected="true">
             <span class="itemLabel">{{ unavailableLabel }}</span>
           </div>
@@ -73,11 +83,7 @@
   </div>
 </template>
 
-<script setup lang="ts">
-import { computed, nextTick, ref, watch } from "vue";
-import { ElPopover } from "element-plus";
-import { IconCheck, IconChevronDown, IconLoader2, IconSearch } from "@tabler/icons-vue";
-
+<script lang="ts">
 export interface ModelPickerItem {
   providerId: string;
   modelId: string;
@@ -89,6 +95,16 @@ export interface ModelPickerGroup {
   label: string;
   models: ModelPickerItem[];
 }
+
+export function modelKey(item: Pick<ModelPickerItem, "providerId" | "modelId">) {
+  return JSON.stringify([item.providerId, item.modelId]);
+}
+</script>
+
+<script setup lang="ts">
+import { computed, nextTick, ref, useId, watch } from "vue";
+import { ElPopover } from "element-plus";
+import { IconCheck, IconChevronDown, IconLoader2, IconSearch } from "@tabler/icons-vue";
 
 const props = withDefaults(
   defineProps<{
@@ -119,7 +135,10 @@ const emit = defineEmits<{
 
 const open = ref(false);
 const keyword = ref("");
+const triggerRef = ref<HTMLButtonElement>();
 const searchInput = ref<HTMLInputElement>();
+const listRef = ref<HTMLElement>();
+const listboxId = `model-picker-list-${useId()}`;
 
 const totalModelCount = computed(() => props.groups.reduce((sum, group) => sum + group.models.length, 0));
 const showSearch = computed(() => totalModelCount.value > 6);
@@ -128,7 +147,7 @@ const normalizedKeyword = computed(() => keyword.value.trim().toLowerCase());
 const selectedItem = computed(() => {
   for (const group of props.groups) {
     for (const item of group.models) {
-      if (JSON.stringify([item.providerId, item.modelId]) === props.modelValue) {
+      if (modelKey(item) === props.modelValue) {
         return item;
       }
     }
@@ -168,12 +187,33 @@ function handleBeforeOpen() {
 }
 
 function isSelected(item: ModelPickerItem) {
-  return JSON.stringify([item.providerId, item.modelId]) === props.modelValue;
+  return modelKey(item) === props.modelValue;
 }
 
 function selectModel(item: ModelPickerItem) {
-  emit("update:modelValue", JSON.stringify([item.providerId, item.modelId]));
+  emit("update:modelValue", modelKey(item));
   open.value = false;
+  void nextTick(() => triggerRef.value?.focus());
+}
+
+function onListKeydown(event: KeyboardEvent) {
+  if (event.key === "Escape") {
+    event.preventDefault();
+    open.value = false;
+    void nextTick(() => triggerRef.value?.focus());
+    return;
+  }
+  if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+  const items = Array.from(listRef.value?.querySelectorAll<HTMLButtonElement>("button.modelItem:not(:disabled)") ?? []);
+  if (!items.length) return;
+  event.preventDefault();
+  const currentIndex = items.indexOf(document.activeElement as HTMLButtonElement);
+  let nextIndex = 0;
+  if (event.key === "ArrowDown") nextIndex = currentIndex < 0 ? 0 : (currentIndex + 1) % items.length;
+  else if (event.key === "ArrowUp") nextIndex = currentIndex <= 0 ? items.length - 1 : currentIndex - 1;
+  else if (event.key === "Home") nextIndex = 0;
+  else if (event.key === "End") nextIndex = items.length - 1;
+  items[nextIndex]?.focus();
 }
 </script>
 
@@ -220,6 +260,11 @@ function selectModel(item: ModelPickerItem) {
   &:active:not(:disabled) {
     transform: scale(0.97);
     transition-duration: 90ms;
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--tf-accent);
+    outline-offset: 2px;
   }
 
   &.open {
@@ -322,6 +367,7 @@ function selectModel(item: ModelPickerItem) {
 
   .modelList {
     max-height: 264px;
+    padding: 2px;
     overflow-y: auto;
     display: flex;
     flex-direction: column;
@@ -374,6 +420,11 @@ function selectModel(item: ModelPickerItem) {
     &:hover:not(.disabled) {
       background: var(--tf-glass-pill-active);
       color: var(--tf-text);
+    }
+
+    &:focus-visible {
+      outline: 2px solid var(--tf-accent);
+      outline-offset: 2px;
     }
 
     &.active {

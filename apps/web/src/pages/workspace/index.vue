@@ -380,7 +380,7 @@ function saveDocumentNode(directory: string, canvasPath: string, nodeId: string,
     margin-bottom: 18px;
     border: 1px solid rgba(255, 255, 255, 0.14);
     border-radius: calc(var(--tf-r-control) + 1px);
-    background: linear-gradient(145deg, #2b3f6e, #16213c);
+    background: var(--tf-brand-gradient);
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 6px 16px rgba(10, 20, 45, 0.28);
     transition: transform var(--tf-dur-spring) var(--tf-ease-bouncy);
     &:hover { transform: scale(1.06) rotate(-3deg); }
@@ -559,8 +559,8 @@ function saveDocumentNode(directory: string, canvasPath: string, nodeId: string,
     height: 42px;
     padding: 0;
     border-color: rgba(255, 255, 255, 0.24);
-    background: linear-gradient(145deg, #2b3f6e, #1a2d57 52%, var(--tf-cta));
-    color: #fff;
+    background: var(--tf-brand-agent-gradient);
+    color: var(--tf-cta-text);
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.34), var(--tf-shadow-cta);
   }
   @media (max-width: 1100px) {

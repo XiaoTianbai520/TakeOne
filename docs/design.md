@@ -194,15 +194,14 @@ components:
     borderColor: "{colors.line}"
     hoverBorderColor: "{colors.line-strong}"
     rounded: "{rounded.panel}"
-    coverHeight: 88px
-    infoPadding: "{spacing.space-5} 13px"
+    trayHeight: 100px
+    infoPadding: "0 4px 4px"
   template-card:
     backgroundColor: "{colors.panel}"
     borderColor: "{colors.line}"
     hoverBorderColor: "{colors.line-strong}"
     rounded: "{rounded.panel}"
-    coverHeight: 76px
-    infoPadding: "{spacing.space-5} {spacing.space-6} {spacing.space-6}"
+    padding: "14px 16px"
   node-card:
     backgroundColor: "{colors.panel}"
     borderColor: "{colors.line}"
@@ -252,12 +251,12 @@ components:
     padding: "{spacing.space-5}"
     sendButtonSize: 32px
   user-bubble:
-    backgroundColor: "{colors.bubble}"
-    borderColor: "{colors.bubble-border}"
-    textColor: "{colors.text-message}"
+    backgroundColor: "color-mix(in srgb, {colors.accent} 14%, {colors.bubble})"
+    borderColor: "color-mix(in srgb, {colors.accent} 28%, {colors.bubble-border})"
+    textColor: "{colors.text}"
     typography: "{typography.body}"
-    rounded: "12px 12px 4px 12px"
-    padding: "{spacing.space-4} {spacing.space-5}"
+    rounded: "13px 13px 4px 13px"
+    padding: "10px 12px"
   agent-tool-card:
     backgroundColor: "{colors.inset}"
     borderColor: "{colors.line-soft}"
@@ -270,8 +269,10 @@ components:
     dividerColor: "{colors.line-soft}"
     rounded: "{rounded.dialog}"
     width: 1080px
-    sidebarWidth: 208px
-    headerPadding: "18px {spacing.space-9}"
+    sidebarWidth: 212px
+    headerPadding: "16px {spacing.space-9}"
+    titleSize: 16px
+    contentPadding: "22px 28px 0"
 ---
 
 # TakeOne 设计规范
@@ -306,46 +307,47 @@ TakeOne 是面向短剧与视频创作团队的 **桌面浏览器 Web 工作台*
 
 | YAML Token | CSS 变量 | 深色（默认 `html.dark`） | 浅色（`html:root`） | 允许用途与搭配约束 |
 | --- | --- | --- | --- | --- |
-| `{colors.bg}` | `--tf-bg` | `#0B0C0F` | `#F3F4F7` | 全局页面最底层底色；与 `{colors.text}` 搭配 |
-| `{colors.chrome}` | `--tf-chrome` | `#0E0F13` | `#FAFBFC` | 工作台左侧 Rail、顶栏导航底色 |
-| `{colors.panel}` | `--tf-panel` | `#14151A` | `#FFFFFF` | 主面板、卡片、设置弹窗、Agent 停靠区底色 |
-| `{colors.panel-2}` | `--tf-panel-2` | `#17181E` | `#F7F8FA` | 次级面板、设置侧栏、分段控件槽、按钮 hover 底色 |
-| `{colors.panel-3}` | `--tf-panel-3` | `#1B1D24` | `#EEF0F4` | 悬浮工具条、次级列表 hover 底色 |
-| `{colors.inset}` | `--tf-inset` | `#101117` | `#F2F3F6` | 输入框、搜索框、Agent composer、内嵌代码块底色 |
-| `{colors.canvas}` | `--tf-canvas-bg` | `#0C0D11` | `#EEF0F4` | 画布底色、登录页左栏底色 |
-| `{colors.text}` | `--tf-text` | `#ECEEF1` | `#1D222B` | 主标题、主正文、激活项文字 |
-| `{colors.text-secondary}` | `--tf-text-2` | `#9AA0A8` | `#59616F` | 次级说明、副标题、未激活按钮与图标 |
-| `{colors.text-muted}` | `--tf-text-3` | `#626873` | `#8B93A1` | 占位符、元信息、时间戳；禁用于长正文与关键操作 |
-| `{colors.text-message}` | `--tf-message-text` | `#D5D9DF` | `#333A47` | Agent 对话长正文、文档段落与常规控件文字 |
-| `{colors.line}` | `--tf-line` | `#23242B` | `#E2E4EA` | 普通卡片、输入框、按钮、悬浮条外边框 |
-| `{colors.line-soft}` | `--tf-line-soft` | `#1C1D23` | `#ECEEF2` | 面板单边分隔线、内部分割线 |
-| `{colors.line-strong}` | `--tf-line-strong` | `#2A2D38` | `#D7DBE3` | 首页 Prompt 卡、设置弹窗、hover 态强调边框 |
-| `{colors.accent}` | `--tf-accent` | `#6E9EFF` | `#3D7BE0` | 选中态、链接、焦点环、运行中状态、关键数据；**不作默认主按钮底色** |
-| `{colors.accent-soft}` | `--tf-accent-soft` | `rgba(110, 158, 255, 0.14)` | `rgba(61, 123, 224, 0.10)` | 导航选中底、焦点外环、标签浅底、运行中徽章底 |
-| `{colors.cta}` | `--tf-cta` | `#F2F3F5` | `#1D222B` | 主操作按钮底色（开始创作、添加节点、登录、发送） |
-| `{colors.on-cta}` | `--tf-cta-text` | `#101114` | `#FFFFFF` | 主操作按钮文字/图标，必须与 `{colors.cta}` 成对使用 |
-| `{colors.type-text}` | `--tf-type-text` | `#E8A33D` | `#C07F1D` | 文本节点端口、连线、类型标识、`owner` 角色描边 |
-| `{colors.type-image}` | `--tf-type-image` | `#E56BA0` | `#D4528A` | 图像节点端口、连线、类型标识 |
-| `{colors.type-video}` | `--tf-type-video` | `#4CC38A` | `#2F9E6E` | 视频节点端口、连线、类型标识 |
-| `{colors.type-audio}` | `--tf-type-audio` | `#9E8CFF` | `#7E6AE0` | 音频节点端口、连线、类型标识 |
-| `{colors.success}` | `--tf-success` | `#4CC38A` | `#2F9E6E` | 成功状态图标、已完成提示 |
-| `{colors.success-soft}` | *(按需混合)* | `rgba(76, 195, 138, 0.12)` | `rgba(47, 158, 110, 0.10)` | 成功标签浅底（`Recommended` 配合 `{colors.success}` 文字） |
-| `{colors.warning}` | `--tf-warning` | `#E8A33D` | `#C07F1D` | 警告提示、冲突提示 |
-| `{colors.danger}` | `--tf-danger` | `#E5636B` | `#D45252` | 错误文案、非法连线端口、删除/危险操作 |
-| `{colors.dot}` | `--tf-dot-color` | `rgba(255, 255, 255, 0.09)` | `rgba(20, 30, 50, 0.13)` | 网格圆点底纹（`1px` 圆点） |
-| `{colors.bubble}` | `--tf-bubble` | `#23262F` | `#EEF1F6` | Agent 面板内用户消息气泡底色 |
-| `{colors.bubble-border}` | `--tf-bubble-border` | `#2C303B` | `#E2E6EE` | 用户消息气泡描边 |
-| `{colors.pill-bg}` | `--tf-pill-bg` | `rgba(23, 24, 30, 0.92)` | `rgba(255, 255, 255, 0.94)` | 底部悬浮工具条、侧栏重新展开按钮的半透明玻璃底 |
-| `{colors.seg-active}` | `--tf-seg-active` | `#262933` | `#FFFFFF` | 分段控件与筛选胶囊激活滑块底色 |
+| `{colors.bg}` | `--tf-bg` | `#08090C` | `#EEF1F6` | 全局页面最底层底色；与 `{colors.text}` 搭配 |
+| `{colors.chrome}` | `--tf-chrome` / `--tf-glass-bar` | `#0D0E13` / `rgba(16, 18, 24, 0.64)` | `#F6F8FC` / `rgba(248, 250, 253, 0.74)` | 工作台左侧 Rail、顶栏导航、毛玻璃栏底色 |
+| `{colors.panel}` | `--tf-panel` / `--tf-glass-card` | `#14161C` / `rgba(26, 28, 35, 0.56)` | `#FFFFFF` / `rgba(255, 255, 255, 0.72)` | 主面板、卡片、设置弹窗、Agent 停靠区底色 |
+| `{colors.panel-2}` | `--tf-panel-2` / `--tf-glass-elevated` | `#191B23` / `rgba(28, 30, 38, 0.78)` | `#F4F6FA` / `rgba(255, 255, 255, 0.86)` | 次级面板、浮层弹层、设置弹窗、高浮层毛玻璃底色 |
+| `{colors.panel-3}` | `--tf-panel-3` / `--tf-glass-card-hover` | `#1F222C` / `rgba(34, 37, 46, 0.72)` | `#EAEDF4` / `rgba(255, 255, 255, 0.88)` | 悬浮工具条、卡片/列表 hover 底色 |
+| `{colors.inset}` | `--tf-inset` / `--tf-glass-inset` | `#0F1016` / `rgba(0, 0, 0, 0.28)` | `#EDF0F6` / `rgba(15, 23, 42, 0.045)` | 输入框、搜索框、节点凹陷提示词盒、Agent composer |
+| `{colors.canvas}` | `--tf-canvas-bg` | `#090A0E` | `#EBEFF5` | 画布底色、登录页左栏底色 |
+| `{colors.text}` | `--tf-text` | `#F2F4F8` | `#111318` | 主标题、主正文、激活项文字 |
+| `{colors.text-secondary}` | `--tf-text-2` | `#9CA3B0` | `#525965` | 次级说明、副标题、未激活按钮与图标 |
+| `{colors.text-muted}` | `--tf-text-3` | `#646B78` | `#838B98` | 占位符、元信息、时间戳；禁用于长正文与关键操作 |
+| `{colors.text-message}` | `--tf-message-text` | `#D5D9DF` | `#2C3340` | Agent 对话长正文、文档段落与常规控件文字 |
+| `{colors.line}` | `--tf-line` | `rgba(255, 255, 255, 0.085)` | `rgba(15, 23, 42, 0.09)` | 普通卡片、输入框、按钮、悬浮条外边框 |
+| `{colors.line-soft}` | `--tf-line-soft` | `rgba(255, 255, 255, 0.055)` | `rgba(15, 23, 42, 0.06)` | 面板单边分隔线、内部分割线 |
+| `{colors.line-strong}` | `--tf-line-strong` | `rgba(255, 255, 255, 0.16)` | `rgba(15, 23, 42, 0.16)` | 首页 Prompt 卡、设置弹窗、hover 态强调边框 |
+| `{colors.accent}` | `--tf-accent` | `#0A84FF` | `#007AFF` | 选中态、链接、焦点环、运行中状态、主操作主题蓝同源 |
+| `{colors.accent-soft}` | `--tf-accent-soft` | `rgba(10, 132, 255, 0.16)` | `rgba(0, 122, 255, 0.12)` | 导航选中底、焦点外环、标签浅底、运行中徽章底 |
+| `{colors.cta}` | `--tf-cta` | `#0A84FF` | `#007AFF` | 主操作按钮底色（开始创作、添加节点、登录、开始生成） |
+| `{colors.on-cta}` | `--tf-cta-text` | `#FFFFFF` | `#FFFFFF` | 主操作按钮文字/图标，必须与 `{colors.cta}` 成对使用 |
+| `{colors.type-text}` | `--tf-type-text` | `#F0AE4A` | `#D98A16` | 文本节点端口、连线、类型标识、`owner` 角色描边 |
+| `{colors.type-image}` | `--tf-type-image` | `#F073AB` | `#D94B8A` | 图像节点端口、连线、类型标识 |
+| `{colors.type-video}` | `--tf-type-video` | `#4FD194` | `#28A76E` | 视频节点端口、连线、类型标识 |
+| `{colors.type-audio}` | `--tf-type-audio` | `#A794FF` | `#7A63E6` | 音频节点端口、连线、类型标识 |
+| `{colors.success}` | `--tf-success` | `#4FD194` | `#28A76E` | 成功状态图标、已完成提示 |
+| `{colors.success-soft}` | *(按需混合)* | `rgba(79, 209, 148, 0.14)` | `rgba(40, 167, 110, 0.10)` | 成功标签浅底（配合 `{colors.success}` 文字） |
+| `{colors.warning}` | `--tf-warning` | `#F0AE4A` | `#D98A16` | 警告提示、冲突提示 |
+| `{colors.danger}` | `--tf-danger` | `#FF453A` | `#FF3B30` | 错误文案、非法连线端口、删除/停止/危险操作 |
+| `{colors.dot}` | `--tf-dot-color` | `rgba(255, 255, 255, 0.072)` | `rgba(18, 28, 45, 0.09)` | 网格圆点底纹（`1px` 圆点） |
+| `{colors.bubble}` | `--tf-bubble` | `#23262F` | `#EEF1F6` | Agent 用户消息气泡基色（叠加 `14% --tf-accent` 微透） |
+| `{colors.bubble-border}` | `--tf-bubble-border` | `#2C303B` | `#E2E6EE` | 用户消息气泡基边（叠加 `28% --tf-accent`） |
+| `{colors.pill-bg}` | `--tf-pill-bg` | `rgba(24, 26, 34, 0.76)` | `rgba(255, 255, 255, 0.86)` | 悬浮工具条、浮层胶囊底色 |
+| `{colors.seg-active}` | `--tf-seg-active` / `--tf-glass-pill-active` | `rgba(255, 255, 255, 0.125)` | `rgba(255, 255, 255, 0.94)` | 分段控件与筛选胶囊激活滑块底色 |
 | `{colors.mini-node}` | `--tf-mini-node` | `#2A2D38` | `#D9DEE7` | 画布小地图内缩略节点底色 |
-| `{colors.glow}` | `--tf-glow` | `rgba(110, 158, 255, 0.12)` | `rgba(61, 123, 224, 0.10)` | 局部强调微光 |
+| `{colors.glow}` | `--tf-glow` | `rgba(10, 132, 255, 0.16)` | `rgba(0, 122, 255, 0.12)` | 局部强调微光 |
 | `{colors.scrim}` | `--tf-scrim` | `rgba(4, 6, 10, 0.55)` | `rgba(238, 240, 245, 0.60)` | 弹窗背景遮罩 |
+| *(玻璃模糊阶梯)* | `--tf-blur-bar` / `--tf-blur-card` / `--tf-blur-popover` / `--tf-blur-node` | `24px/180%` · `28px/175%` · `34px/190%` · `14px/145%` | 同左 | 壳体栏 / 卡片 / 浮层弹窗 / `<= 24` 节点轻量真毛玻璃 |
+| *(节点材质)* | `--tf-node-glass` / `--tf-node-sim` / `--tf-node-border` / `--tf-node-specular` | 见 `main.scss` 深色段 | 见 `main.scss` 浅色段 | 节点本体动态分级材质（`<= 24` 真毛玻璃 / `> 24` 模拟玻璃） |
 
 ### 品牌资产、动态主色与例外色（`Measured`）
 
-- **品牌标与底板**：主标 `packages/assets/logo.svg`、36px 以内方形徽标 `packages/assets/logoBadge.svg`、页签图标 `apps/web/public/favicon.svg` 与 `favicon.ico`。品牌底板统一使用 `linear-gradient(135deg, {colors.brand-gradient-start}, {colors.brand-gradient-end})`（`#2B3F6E` → `#16213C`），图形色 `{colors.brand-glyph}`（`#CFE0FF`）；严禁另画、改色或使用 `filter: invert(1)` 反色。
-- **用户自定义主色联动**（`apps/web/src/app.vue`）：当用户未改默认主色（`#6e9eff`）且处于浅色模式时，运行时自动映射为 `#3d7be0`；其余自定义主色同步写入 `--tf-accent`、`--tf-accent-soft`（深色 `14%` / 浅色 `10%`）以及 `--el-color-primary` 及其 `light-1..9`、`dark-2` 阶梯。
-- **首页封面渐变例外**（`apps/web/src/pages/home/index.vue`）：模板卡与项目卡占位封面采用 4 组低明度深色渐变（`#101d36→#23445e`、`#3a2450→#c97a4a`、`#0f2b33→#1c4a4a`、`#141c3f→#4a2c66`）叠加 `rgba(255,255,255,.75)` 图标与 `16%` 透视网格；悬浮操作条底色固定 `rgba(10, 12, 18, 0.72)` 配 `#FFFFFF` / `#FF9A9F` 图标，确保在任意封面图上具备清晰可读性。
+- **品牌标与底板**：主标 `packages/assets/logo.svg`、36px 以内方形徽标 `packages/assets/logoBadge.svg`、页签图标 `apps/web/public/favicon.svg` 与 `favicon.ico`。品牌底板统一通过 `--tf-brand-gradient`（`linear-gradient(135deg, #2B3F6E, #16213C)`）与工作台 Agent 唤起球 `--tf-brand-agent-gradient`（`linear-gradient(145deg, #2B3F6E, #1A2D57 52%, var(--tf-cta))`）复用，图形色 `{colors.brand-glyph}`（`#CFE0FF`）；严禁另画、改色或使用 `filter: invert(1)` 反色。
+- **用户自定义主色联动**（`apps/web/src/app.vue`）：当用户未改默认主色（`#0A84FF`）且处于浅色模式时，运行时自动映射为 `#007AFF`；其余自定义主色同步写入 `--tf-accent`、`--tf-cta`（始终配白字 `--tf-cta-text: #FFFFFF`）、`--tf-accent-soft`（深色 `16%` / 浅色 `12%`）以及 `--el-color-primary` 及其 `light-1..9`、`dark-2` 阶梯。
 - **对比度兜底规则**（`Recommended`）：正文与底色对比不足时，只能上调一级现有文字令牌（`{colors.text-muted}` → `{colors.text-secondary}` → `{colors.text}`），禁止临时新增未登记的灰色值。
 
 ## Typography
@@ -413,17 +415,16 @@ TakeOne 是面向短剧与视频创作团队的 **桌面浏览器 Web 工作台*
 
 #### 2. 首页与项目台 `/home`
 
-整页 `min-height: 100dvh` 纵向自然滚动，底层铺设 `26px` 点阵 + 全宽指针跟随蓝光层（`pointerGlow`：`gridSize=26, radius=780, dotRadius=480, restX=50, restY=0`）：
+整页为 `height: 100dvh; overflow: hidden` 的可折叠侧栏壳内滚动布局，底层铺设 `24px` 静态点阵 + `pointerGlow`（`gridSize=24, radius=740, dotRadius=380, restX=60, restY=16`）与右侧点阵品牌水印：
 
-1. **首页顶栏（`.pageHeader`）**：高 `64px`，水平内边距 `40px`，左右两端对齐；左为 `34×34px` 品牌徽标 + `19px` `TakeOne` 字标，右为 `GitHub`、`设置` 胶囊次按钮（高 `34px`）与 `accountMenu`（`30×30px` 头像）。
-2. **创意发起区（`.creationPanel`）**：水平居中，最大宽度 `clamp(860px, 37.5vw + 140px, 1100px)`（`1920px` 以下约 `860px`，随视口增至 `2560px` 平滑扩展到 `1100px`），容器外内边距 `34px 32px`：
-   - 居中 Hero 区块：胶囊徽标 `AI 短剧工作台` → `h1` 主标题 → `15px` 副标题；
-   - 首页 Prompt 卡（`{components.prompt-card}`）：上距 `30px`，内含拖拽附件遮罩、附件列表、最小高 `76px` 的无边框多行输入框与底部操作栏（附件按钮 + `172px` 模型选择器 + 「开始创作」主按钮）；
-   - 快捷创作模板网格（`.templateGrid`）：上距 `26px`，固定 `3` 列等宽（`repeat(3, minmax(0, 1fr))`），间距 `14px`。
-3. **项目列表区（`.projectList`）**：上距 `40px`，最大宽度 `clamp(1080px, 50vw + 120px, 1400px)`（`1920px` 以下 `1080px`，`2560px` 扩展至 `1400px`）：
-   - 区块头（`.sectionHeader`）：底边 `1px solid {colors.line-soft}`、下内边距 `14px`；依次为 `项目列表 + 数量`、归属筛选胶囊（全部 / 我拥有的 / 共享给我的）、右对齐工具组（新建项目、排序、网格/列表视图切换）；
-   - 项目网格（`.projectItems`）：网格视图 `repeat(auto-fill, minmax(248px, 1fr))`、间距 `14px`；列表视图单列 `1fr`，封面固定 `142×86px` 左置。
-4. **页脚声明（`.homeFoot`）**：上距 `30px`，居中 `12px` 辅助文字。
+1. **可折叠毛玻璃左侧栏（`.homeSidebar`）**：展开宽 `232px` / 折叠宽 `64px`，`--tf-sidebar-bg` + `--tf-blur-bar`；顶部品牌徽标与折叠按钮 → 主导航垂直分段胶囊（首页、项目 + 数量徽标）+ 设置入口 → 底部主题切换、GitHub 入口与 `accountMenu`。展开态下所有文字图标左对齐于统一竖线。
+2. **主内容滚动区（`.homeMain`，两种视图平滑切换）**：
+   - **首页视图（`home`）**：
+     - 居中问候头（品牌徽标 + 标题）与毛玻璃 Prompt 卡（`{components.prompt-card}`）：内含拖拽附件遮罩、附件列表、最小高 `82px` 多行输入框与底栏（圆形附件按钮 + 静态状态提示 `新建项目并在画布启动助手` + `modelPopover` + 圆形苹果蓝主发送按钮）；
+     - **最近项目区块（`.recentGrid`）**：首卡为 `+ 新建项目` 虚线玻璃卡，紧邻最近打开的 **3 个**项目卡片（与首卡构成桌面首屏 1 行 4 卡；无项目时右侧展示空态引导卡，完整列表通过「更多」或侧栏「项目」进入）；
+     - **快捷创作模板（`.templateGrid`）**：固定 `3` 列简洁毛玻璃卡片（图标框 + 右上箭头 + 标题与描述，无彩色渐变封面）；
+     - 底部隐私与账号隔离声明（`.homeFoot`）。
+   - **项目列表视图（`projects`）**：区块头（`项目列表 + 数量`、归属筛选胶囊 `全部 / 我拥有的 / 共享给我的`、右对齐工具组：新建项目、时间排序、网格/列表视图切换）+ 支持 FLIP 动画的项目网格/列表与空状态引导。
 
 #### 3. 登录与注册页 `/login`
 
@@ -442,9 +443,9 @@ TakeOne 是面向短剧与视频创作团队的 **桌面浏览器 Web 工作台*
 - **自定义滚动条**：全站细滚动条 `6px × 6px`，滑块 `{colors.line-strong}`（hover `{colors.text-muted}`）、圆角 `4px`、轨道透明。
 - **网格圆点区域指针蓝光跟随（`apps/web/src/components/pointerGlow.vue`）**：
   - 凡带网格圆点背景的区域（登录左栏、首页背景及同类新页面），必须复用 `pointerGlow.vue`，禁止页面重复实现或叠加静态蓝黑双层渐变。
-  - **双层结构与对齐**：由大半径径向光晕（`.glowHalo`）与局部点亮圆点层（`.glowDots`）组成；`gridSize` / `gridOffset` 必须与静态点阵像素级对齐（登录页 `24px / -1px`、首页 `26px / 0px`）。
+  - **双层结构与对齐**：由大半径径向光晕（`.glowHalo`）与局部点亮圆点层（`.glowDots`）组成；`gridSize` / `gridOffset` 必须与静态点阵像素级对齐（登录页 `24px / -1px`、首页 `24px / 0px`）。
   - **色值混合**：严格由 `--tf-accent` 派生——深色主光晕 `18% → 9% → 2.5% → 0%`（`0% / 34% / 64% / 100%`），点亮圆点 `color-mix(in srgb, var(--tf-accent) 48%, rgba(255,255,255,.22))`；浅色主光晕 `14% → 7% → 2% → 0%`，点亮圆点 `color-mix(in srgb, var(--tf-accent) 44%, rgba(20,30,50,.14))`。
-  - **尺度与追踪**：分栏区主光晕半径 `640px` / 圆点照亮半径 `400px`；全宽页 `780px` / `480px`。`pointermove` 挂于 `window` 捕获阶段，跨容器边缘自然外溢并由父容器 `overflow: hidden / clip` 物理裁切；初始停靠于 `(restX%, restY%)`（光晕 `opacity: 0.78`，圆点层隐藏），移动后按帧率无关阻尼（60Hz 等效 `lerp = 0.12`）跟随，收敛误差 `< 0.4px` 自动停帧；忽略触控事件；`prefers-reduced-motion: reduce` 下退化为初始停靠位的静态光晕并隐藏圆点层。
+  - **尺度与追踪**：分栏区主光晕半径 `640px` / 圆点照亮半径 `400px`；首页主区域 `740px` / `380px`。`pointermove` 挂于 `window` 捕获阶段，跨容器边缘自然外溢并由父容器 `overflow: hidden / clip` 物理裁切；初始停靠于 `(restX%, restY%)`（光晕 `opacity: 0.78`，圆点层隐藏），移动后按帧率无关阻尼（60Hz 等效 `lerp = 0.12`）跟随，收敛误差 `< 0.4px` 自动停帧；忽略触控事件；`prefers-reduced-motion: reduce` 下退化为初始停靠位的静态光晕并隐藏圆点层。
 
 ## Elevation & Depth
 
@@ -463,7 +464,7 @@ TakeOne 采用「**明度分层 + 1px 细边框优先、阴影仅用于浮层**�
 
 ### 圆角映射（`Measured` · `main.scss` 与页面组件）
 
-`--ui-radius`（默认 `8px`，可在设置内调整 `0–16px`）驱动基础组件圆角，衍生 `--ui-radius-small: calc(var(--ui-radius) * 0.5)` 与 `--ui-radius-large: calc(var(--ui-radius) * 1.5)`；关键品牌容器与卡片采用固定语义阶梯：
+`--ui-radius`（默认 `10px`，可在设置内调整 `0–16px`）驱动全站同心嵌套圆角阶梯：`--tf-r-chip: max(4px, calc(var(--ui-radius) - 3px))`、`--tf-r-control: var(--ui-radius)`、`--tf-r-inner: calc(var(--ui-radius) + 2px)`、`--tf-r-card: calc(var(--ui-radius) + 6px)`、`--tf-r-panel: calc(var(--ui-radius) + 10px)`、`--tf-r-dialog: calc(var(--ui-radius) + 14px)`、`--tf-r-pill: 999px`（同时派生 `--ui-radius-small` / `--ui-radius-large` 供 Element Plus / TDesign 桥接）：
 
 | YAML Token | 数值 | 映射组件 |
 | --- | --- | --- |
@@ -509,9 +510,9 @@ TakeOne 采用「**明度分层 + 1px 细边框优先、阴影仅用于浮层**�
 ### `project-card` 与 `template-card`
 
 - **用途**：首页项目台卡片与快捷创作模板卡。
-- **解剖与尺寸**：均采用 `{colors.panel}` 底、`1px solid {colors.line}`、`{rounded.panel}`（`14px`）与无默认阴影。
-  - `project-card`：封面高 `88px`（源码实测；列表视图左置 `142×86px`），信息区内边距 `12px 13px`，纵向依次为单行省略项目名（`13px / 500`）→ 距上 `6px` 的角色胶囊徽章（`owner` 琥珀描边、`manager` 主色描边、`editor` 常规描边）与成员数 → 距上 `8px` 的最近打开时间（`11px`）。右上角 `8px` 处挂载 hover / `:focus-within` 显现的悬浮操作条（成员、重命名、删除）。
-  - `template-card`：封面高 `76px`（源码实测），信息区内边距 `12px 14px 14px`，标题 `13px / 500` + 单行省略副标题 `11.5px`。
+- **解剖与尺寸**：均采用毛玻璃表面（`--tf-glass-card`）+ `1px solid {colors.line}` + `var(--tf-r-panel)`。
+  - `project-card`：顶部为 `100px` 高线性画布微缩托盘（`.projectTray`，含 3 节点微缩连线与媒体语义点，列表视图左置紧凑托盘），信息区纵向依次为单行省略项目名（`13px / 500`）→ 角色胶囊徽章（`owner` 琥珀描边、`manager` 主色描边、`editor` 常规描边）与成员数 → 最近打开时间（`11px`）。右上角挂载 hover / `:focus-within` 显现的悬浮操作条（成员、重命名、删除）。
+  - `template-card`：内边距 `14px 16px`，顶部为 `36×36px` 线性图标框 + 右上角斜向箭头，下方为标题（`13.5px / 500`）+ 单行省略副标题（`12px`）。
 - **交互**：hover 上浮 `translateY(-2px)` 且边框切 `{colors.line-strong}`；`:focus-visible` 显示 `2px solid {colors.accent}` 焦点环。
 
 ### `node-card`（`apps/web/src/nodes/nodeCore/nodeSkeleton.vue`）
@@ -540,14 +541,14 @@ TakeOne 采用「**明度分层 + 1px 细边框优先、阴影仅用于浮层**�
 ### `agent-panel`、`agent-composer`、`user-bubble` 与 `agent-tool-card`
 
 - **`agent-panel`**：停靠态宽 `340px`（最小 `320px`，上限 `45vw`），左边框 `1px solid {colors.line-soft}` 无阴影；悬浮态加 `1px solid {colors.line}`、`{rounded.panel}`、`--tf-shadow-float` 与标题栏 `grab` 拖拽；边缘 `5px` 缩放手柄支持鼠标拖拽与方向键 `16px` 步进键盘调节（`role="separator"`）。
-- **消息流与 `user-bubble`**：虚拟滚动列表，每条消息水平内边距 `12px`。用户消息使用气泡卡片（圆角 `12px 12px 4px 12px`、底色 `{colors.bubble}`、描边 `{colors.bubble-border}`）；Agent 回复直接排版在面板表面上，**不使用气泡卡片**，Markdown 正文 `13px / 1.6`。空会话展示欢迎头 + 快捷建议项。
+- **消息流与 `user-bubble`**：虚拟滚动列表，每条消息水平内边距 `12px`。用户消息使用微透苹果蓝毛玻璃气泡（圆角 `13px 13px 4px 13px`、内边距 `10px 12px`、底色 `color-mix(in srgb, var(--tf-accent) 14%, var(--tf-bubble))`、描边 `color-mix(in srgb, var(--tf-accent) 28%, var(--tf-bubble-border))`、顶部 `1px` 微高光）；Agent 回复直接排版在面板表面上，**不使用气泡卡片**，Markdown 正文 `13px / 1.6`。空会话展示欢迎头 + 快捷建议项。
 - **`agent-tool-card`**：工具调用折叠卡与交互式提问卡片（`questionCard.vue`）/ 画布聚焦卡片（`nodeFocusCard.vue`）；内嵌底色 `{colors.inset}`、细分隔线 `{colors.line-soft}`、圆角 `{rounded.md}`，错误态状态字与代码框切 `{colors.danger}`，纯文本输出限高 `240px` 内滚。
 - **`agent-composer`**：底部输入区，圆角 `{rounded.panel}`、底色 `{colors.inset}`、边框 `1px solid {colors.line}`（`:focus-within` 切 `{colors.accent}` + `0 0 0 3px {colors.accent-soft}`），支持顶部 `8px` 手柄上下拉高、附件拖拽、`@` 引用胶囊标签（`{colors.accent-soft}` + 主色字）与右下角 `32×32px` 圆形发送按钮（`{colors.cta}` / `{colors.on-cta}`）。
 
 ### `settings-dialog`
 
 - **用途**：全局与账号级设置中心（个人账号、界面设置、常规与快捷键、文本模型供应商、媒体模型供应商、技能管理、FFmpeg、个性化，以及仅管理员可见的用户与系统管理）。
-- **解剖与尺寸**：`width: min(1080px, calc(100vw - 32px))`、主体高 `min(680px, calc(100dvh - 150px))`，圆角 `{rounded.dialog}`，边框 `1px solid {colors.line-strong}`，阴影 `--tf-shadow-modal`。顶部 `18px 24px` 标题栏（`17px / 600` 标题 + `更改会自动保存` 辅助提示）；主体双列网格 `208px minmax(0, 1fr)`——左栏 `{colors.panel-2}`、菜单项圆角 `9px`、激活态 `[aria-pressed="true"]` 切 `{colors.accent-soft}` / `{colors.accent}`；右栏独立滚动（`padding: 24px 30px 0`，底部留白 `50px`），切换动画 `100ms` 淡入淡出。
+- **解剖与尺寸**：`width: min(1080px, calc(100vw - 32px))`、主体高 `min(680px, calc(100dvh - 150px))`，圆角 `var(--tf-r-dialog)`，毛玻璃底 `--tf-glass-elevated` + `--tf-blur-popover`，边框 `1px solid {colors.line-strong}`，阴影 `--tf-shadow-modal`。顶部 `16px 24px` 标题栏（`16px / 600` 标题 + 胶囊式 `更改会自动保存` 提示）；主体双列网格 `212px minmax(0, 1fr)`——左栏 `--tf-glass-bar`、菜单项圆角 `var(--tf-r-control)`、激活态 `[aria-pressed="true"]` 挂载 `motion-v` `layoutId` 弹簧滑块（`{colors.accent-soft}` / `{colors.accent}`），侧栏按钮 `:focus-visible` 使用 `outline-offset: -2px` 避免被滚动容器裁切；右栏独立滚动（`padding: 22px 28px 0`，底部留白 `50px`），切换采用轻弹淡入淡出过渡。
 
 ## Do's and Don'ts
 
@@ -566,9 +567,9 @@ TakeOne 采用「**明度分层 + 1px 细边框优先、阴影仅用于浮层**�
 | 原语 / 组件 | 源码路径 | 核心导出与用途 |
 | --- | --- | --- |
 | 弹簧与液态表面原语 | `apps/web/src/components/ui/motionTokens.ts` | `springBouncy` / `springLayout` / `springPanel` / `springSnappy`、`useLiquidSurface`、`prefersReducedMotion` |
-| 五维液态玻璃按钮 | `apps/web/src/components/ui/liquidButton.vue` | `variant`（`primary`/`secondary`/`ghost`/`danger`）、光标追踪高光、微磁吸、语义图标微动、双主题波纹 |
-| 弹簧分段胶囊 | `apps/web/src/components/ui/springSegmented.vue` | 基于 `motion-v` `LayoutGroup` + `layoutId` 的平滑形变胶囊；若需绝对定位必须外包 slot 容器 |
-| 节点按钮化模型选择器 | `apps/web/src/nodes/nodeCore/components/modelPickerButton.vue` | 胶囊按钮触发 + 毛玻璃分组弹层 + 顶部搜索，保留 `.el-select.modelSelect` 兼容 E2E |
+| 五维液态玻璃按钮 | `apps/web/src/components/ui/liquidButton.vue` | `variant`（`primary` / `glass` / `icon` / `subtle` / `danger`，默认 `glass`）、光标追踪高光、微磁吸、语义图标微动、双主题波纹 |
+| 弹簧分段胶囊 | `apps/web/src/components/ui/springSegmented.vue` | 基于 `motion-v` `LayoutGroup` + `layoutId` 的平滑形变胶囊，支持 roving tabindex 与方向键切换；若需绝对定位必须外包 slot 容器 |
+| 节点按钮化模型选择器 | `apps/web/src/nodes/nodeCore/components/modelPickerButton.vue` | 胶囊按钮触发 + 毛玻璃分组弹层 + 顶部搜索（总模型数 `> 6` 时显示）+ 键盘方向键导航与焦点环，保留 `.el-select.modelSelect` 兼容 E2E |
 
 ### Web E2E 不可破坏的 DOM / ARIA 契约
 
@@ -617,18 +618,15 @@ TakeOne 采用「**明度分层 + 1px 细边框优先、阴影仅用于浮层**�
 
 1. **节点玻璃分级、输入弹窗层次与全站浮层闭环（Phase 2 & 3 已落地）**：
    - 源码现状：`nodeSkeleton.vue` 默认宽 `248px`，本体采用 `<= 24` 节点轻量真毛玻璃 / `> 24` 节点模拟玻璃动态分级 + 无网格全出血媒体展示 + 苹果蓝选中光环；底部 `.promptCard` 采用外层磨砂卡 + 内层凹陷提示词盒 + 按钮化 `modelPickerButton` 胶囊 + 胶囊参数按钮 + 苹果蓝发光 `开始生成` 胶囊主按钮；画布背景点阵使用 `gap=20` 与 `--tf-dot-color`；设置中心（`settings/index.vue`）、全局 Element Plus 浮层（`el-dialog` / `el-dropdown` / `el-popover` / `el-select` / `el-message-box` / `el-message`）以及工作台弹层（`groupNode` / `nodeSearch` / `quickOpen` / `workspaceSearch` / `openWithDialog`）均已统一 macOS 毛玻璃与轻弹润交互。
-2. **首页卡片封面高度微差**：
-   - 源码现状：`home/index.vue` 中 `.projectCover` 为 `88px`、`.templateCover` 为 `76px`（早先规范曾记为 `96px` / `86px`）。
-   - 规范实现值（`Measured`）：本文 YAML 已以现行线上代码 `88px` / `76px` 为权威基准，后续改版如需增高需同步更新 YAML。
-3. **窄桌面窗口下的工作台降级与 Agent 自动抽屉**：
+2. **窄桌面窗口下的工作台降级与 Agent 自动抽屉**：
    - 源码现状：`floatingAgent.vue` 在 `<= 1100px` 时尚未自动将 `docked` 切换为悬浮抽屉；`workspace/index.vue` 在 `<= 900px` 时仅收窄侧栏至 `208px` 并隐藏项目面包屑，尚未渲染「建议使用桌面大屏」提示条。
    - 规范实现值（`Recommended`）：下游重构工作台响应式时，按 `Responsive Behavior` 表格在 `<= 1100px` 默认自动折叠或转悬浮 Agent，在 `<= 900px` 展示可关闭的轻量宽度提示。
-4. **Element Plus / TDesign 组件焦点环与字号微调一致性**：
-   - 源码现状：`login/index.vue`、`home/index.vue` 与 `workspace/index.vue` 的原生按钮已显式声明 `:focus-visible { outline: 2px solid var(--tf-accent) }`，但部分内部表单、侧栏按钮与第三方封装仍沿用浏览器默认焦点轮廓或 `14px` 控件字号。
-   - 规范实现值（`Recommended`）：所有新增交互控件统一补齐 `outline: 2px solid var(--tf-accent); outline-offset: 2px`，常规控件正文统一收敛至 `13px`。
-5. **运行期动态对比度与自定义主色校验**：
+3. **Element Plus / TDesign 组件焦点环与字号微调一致性**：
+   - 源码现状：`login/index.vue`、`home/index.vue`、`workspace/index.vue`、`liquidButton.vue`、`springSegmented.vue`、`modelPickerButton.vue` 与 `settings/index.vue`（侧栏采用 `outline-offset: -2px` 防滚动容器裁切）均已显式声明 `:focus-visible { outline: 2px solid var(--tf-accent) }`，部分旧第三方表单内部仍沿用框架默认焦点轮廓或 `14px` 控件字号。
+   - 规范实现值（`Recommended`）：所有新增交互控件统一补齐 `outline: 2px solid var(--tf-accent); outline-offset: 2px`（溢出裁剪滚动容器内允许 `-2px` 例外），常规控件正文统一收敛至 `13px`。
+4. **运行期动态对比度与自定义主色校验**：
    - 现状：`uiSettings.primaryColor` 允许任意 6 位 Hex，尚未在运行时计算与 `--tf-panel` / `--tf-bg` 的 WCAG 对比度。
-   - 规范实现值（`Recommended`）：默认主色深浅映射（`#6E9EFF` / `#3D7BE0`）作为基线；后续如需开放高自由度取色，建议对自定义主色在浅/深模式下增加明度钳位。
+   - 规范实现值（`Recommended`）：默认主色深浅映射（深色 `#0A84FF` / 浅色 `#007AFF`）作为基线；后续如需开放高自由度取色，建议对自定义主色在浅/深模式下增加明度钳位。
 
 ## Design Artifacts Index
 

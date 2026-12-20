@@ -282,6 +282,12 @@
                     </button>
                   </div>
                 </article>
+
+                <div v-if="!recentProjects.length" class="recentEmptyGuide glassSurface">
+                  <icon-folder-plus :size="24" stroke="1.4" aria-hidden="true" />
+                  <strong>从第一个项目开始</strong>
+                  <span>点击“新建项目”，或在上方直接输入创意开启你的第一条创作工作流。</span>
+                </div>
               </div>
             </section>
 
@@ -594,8 +600,8 @@ const sortedProjects = computed(() =>
   [...projectList.value].sort((left, right) => right.lastOpenedAt - left.lastOpenedAt),
 );
 
-// 首页展示最近打开的项目（最多 7 个，确保新创建或测试项目立即可见且版面清爽）。
-const recentProjects = computed(() => sortedProjects.value.slice(0, 7));
+// 首页展示最近打开的 3 个项目（与“+ 新建项目”组成首屏 1 行 4 卡，完整列表见「项目」视图）。
+const recentProjects = computed(() => sortedProjects.value.slice(0, 3));
 
 const filteredProjects = computed(() => {
   const userId = currentUser.value?.id;
@@ -1085,7 +1091,7 @@ async function createProject(fromPrompt = true) {
       width: 28px;
       height: 28px;
       border-radius: calc(var(--ui-radius) - 2px);
-      background: linear-gradient(135deg, #2b3f6e, #16213c);
+      background: var(--tf-brand-gradient);
       border: 1px solid rgba(255, 255, 255, 0.16);
       box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24), 0 4px 14px rgba(10, 20, 45, 0.36);
     }
@@ -1261,7 +1267,7 @@ async function createProject(fromPrompt = true) {
       width: 32px;
       height: 32px;
       border-radius: var(--tf-r-control);
-      background: linear-gradient(135deg, #2b3f6e, #16213c);
+      background: var(--tf-brand-gradient);
       border: 1px solid rgba(255, 255, 255, 0.16);
       box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24);
     }
@@ -1316,8 +1322,8 @@ async function createProject(fromPrompt = true) {
       border: 1.5px dashed var(--tf-accent);
       border-radius: calc(var(--tf-r-dialog) - 6px);
       background: color-mix(in srgb, var(--tf-glass-elevated) 92%, var(--tf-accent) 8%);
-      backdrop-filter: blur(18px);
-      -webkit-backdrop-filter: blur(18px);
+      backdrop-filter: var(--tf-blur-bar);
+      -webkit-backdrop-filter: var(--tf-blur-bar);
       pointer-events: none;
 
       > svg { color: var(--tf-accent); }
@@ -1395,8 +1401,34 @@ async function createProject(fromPrompt = true) {
 
   .recentGrid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(212px, 1fr));
+    grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: 14px;
+  }
+
+  .recentEmptyGuide {
+    grid-column: 2 / -1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    min-height: 186px;
+    padding: 20px 24px;
+    border-radius: var(--tf-r-panel);
+    color: var(--tf-text-2);
+    text-align: center;
+
+    strong {
+      color: var(--tf-text);
+      font-size: 13.5px;
+      font-weight: 500;
+    }
+
+    span {
+      color: var(--tf-text-3);
+      font-size: 12px;
+      line-height: 1.6;
+    }
   }
 
   .createProjectCard {
@@ -1919,6 +1951,7 @@ async function createProject(fromPrompt = true) {
       padding: 28px 24px 44px;
     }
 
+    .recentGrid,
     .templateGrid {
       grid-template-columns: repeat(2, minmax(0, 1fr));
     }

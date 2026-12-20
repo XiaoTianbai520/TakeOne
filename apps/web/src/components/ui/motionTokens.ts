@@ -149,6 +149,14 @@ export function useLiquidSurface(targetRef: Ref<HTMLElement | undefined>, option
     startPhysics();
   }
 
+  const rippleTimers = new Set<number>();
+
+  function clearRipples() {
+    for (const timer of rippleTimers) window.clearTimeout(timer);
+    rippleTimers.clear();
+    targetRef.value?.querySelectorAll(".liquidRipple").forEach(node => node.remove());
+  }
+
   function onPointerDown(event: PointerEvent) {
     const el = targetRef.value;
     if (!el || isDisabled()) return;
@@ -164,7 +172,11 @@ export function useLiquidSurface(targetRef: Ref<HTMLElement | undefined>, option
       ripple.style.left = `${event.clientX - rect.left}px`;
       ripple.style.top = `${event.clientY - rect.top}px`;
       el.appendChild(ripple);
-      window.setTimeout(() => ripple.remove(), 560);
+      const timer = window.setTimeout(() => {
+        rippleTimers.delete(timer);
+        ripple.remove();
+      }, 560);
+      rippleTimers.add(timer);
     }
   }
 
@@ -180,7 +192,10 @@ export function useLiquidSurface(targetRef: Ref<HTMLElement | undefined>, option
     startPhysics();
   }
 
-  onScopeDispose(stopFrame);
+  onScopeDispose(() => {
+    stopFrame();
+    clearRipples();
+  });
 
   return {
     hovered,
