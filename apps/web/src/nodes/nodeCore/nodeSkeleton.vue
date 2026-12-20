@@ -933,7 +933,7 @@ watch(
       }
 
       &:hover {
-        border-color: color-mix(in srgb, var(--tf-node-border) 65%, #fff 35%);
+        border-color: var(--tf-line-strong);
       }
 
       &.selected {

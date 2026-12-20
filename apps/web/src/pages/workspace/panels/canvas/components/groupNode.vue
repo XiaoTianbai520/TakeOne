@@ -155,12 +155,19 @@ watch(
   box-sizing: border-box;
   width: 100%;
   height: 100%;
-  border: 1px solid var(--el-border-color);
-  border-radius: var(--el-border-radius-base);
-  background: color-mix(in srgb, var(--el-fill-color-light) 25%, transparent);
+  border: 1px dashed var(--tf-line-strong);
+  border-radius: var(--tf-r-panel);
+  background: color-mix(in srgb, var(--tf-glass-card) 42%, transparent);
+  box-shadow: inset 0 1px 0 var(--tf-specular-ring);
+  transition:
+    border-color var(--tf-dur-fast) ease,
+    background-color var(--tf-dur-fast) ease,
+    box-shadow var(--tf-dur-base) var(--tf-ease-standard);
 
   &.selected {
-    border-color: color-mix(in srgb, var(--el-color-primary) 50%, var(--el-border-color));
+    border-style: solid;
+    border-color: var(--tf-accent-ring);
+    box-shadow: inset 0 1px 0 var(--tf-specular-top), 0 0 0 3px var(--tf-accent-soft);
   }
 
   &:hover,
@@ -174,16 +181,21 @@ watch(
     position: absolute;
     left: 0;
     bottom: calc(100% + 8px);
-    height: 22px;
+    height: 24px;
     max-width: 100%;
-    line-height: 20px;
+    line-height: 22px;
   }
 
   .groupLabel {
-    color: var(--el-text-color-secondary);
-    font-size: 12px;
-    user-select: none;
     display: inline-block;
+    padding: 0 9px;
+    border: 1px solid var(--tf-line);
+    border-radius: var(--tf-r-pill);
+    background: var(--tf-glass-bar);
+    color: var(--tf-text-2);
+    font-size: 12px;
+    font-weight: 500;
+    user-select: none;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -192,27 +204,31 @@ watch(
   .groupLabelInput {
     box-sizing: border-box;
     width: 100%;
-    padding: 0 3px;
-    border: 1px solid var(--el-color-primary);
-    border-radius: var(--el-border-radius-small);
+    padding: 0 8px;
+    border: 1px solid var(--tf-accent);
+    border-radius: var(--tf-r-chip);
     outline: none;
-    background: var(--el-bg-color);
-    color: var(--el-text-color-primary);
+    background: var(--tf-glass-inset);
+    color: var(--tf-text);
+    box-shadow: 0 0 0 3px var(--tf-accent-soft);
     font-family: inherit;
     font-size: 12px;
   }
 
   .resizeCorner {
     position: absolute;
-    width: 9px;
-    height: 9px;
+    width: 10px;
+    height: 10px;
     padding: 0;
-    border: 1px solid var(--el-color-primary);
-    border-radius: 2px;
-    background: var(--el-bg-color);
+    border: 1.5px solid var(--tf-accent);
+    border-radius: 50%;
+    background: var(--tf-bg);
+    box-shadow: 0 0 0 2px var(--tf-accent-soft);
     opacity: 0;
     touch-action: none;
+    transition: opacity var(--tf-dur-fast) ease, transform var(--tf-dur-spring) var(--tf-ease-bouncy);
 
+    &:hover { transform: scale(1.25); }
     &:focus-visible { opacity: 1; }
     &.topLeft { top: -5px; left: -5px; cursor: nwse-resize; }
     &.topRight { top: -5px; right: -5px; cursor: nesw-resize; }

@@ -99,15 +99,44 @@ defineExpose({ open });
 
 <style scoped lang="scss">
 .quickOpen {
-  .status { color: var(--el-text-color-secondary); font-size: 12px; }
+  .status { margin: 10px 0 4px; color: var(--tf-text-3); font-size: 12px; }
   .resultList {
-    max-height: 50vh; overflow: auto; margin-top: 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    max-height: 50vh;
+    overflow: auto;
+    margin-top: 8px;
+
     .resultItem {
-      display: flex; align-items: center; gap: 8px; width: 100%; border: 0; padding: 9px; text-align: left; background: transparent; color: var(--el-text-color-primary); cursor: pointer;
-      &.selected, &:hover { background: var(--el-fill-color); }
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      width: 100%;
+      padding: 9px 11px;
+      border: 1px solid transparent;
+      border-radius: var(--tf-r-control);
+      text-align: left;
+      background: transparent;
+      color: var(--tf-text-2);
+      font-size: 13px;
+      cursor: pointer;
+      transition: background-color var(--tf-dur-fast) ease, border-color var(--tf-dur-fast) ease, color var(--tf-dur-fast) ease;
+
+      &:hover {
+        background: var(--tf-glass-pill-track);
+        color: var(--tf-text);
+      }
+
+      &.selected {
+        border-color: var(--tf-accent-ring);
+        background: var(--tf-accent-soft);
+        color: var(--tf-text);
+      }
+
       img { width: 16px; height: 16px; object-fit: contain; }
-      .label { flex-shrink: 0; max-width: 50%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-      small { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--el-text-color-secondary); }
+      .label { flex-shrink: 0; max-width: 50%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+      small { min-width: 0; margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--tf-text-3); font-size: 11.5px; }
     }
   }
 }

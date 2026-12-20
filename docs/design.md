@@ -595,8 +595,8 @@ TakeOne 采用「**明度分层 + 1px 细边框优先、阴影仅用于浮层**�
 
 本次规范基于 `apps/web` 全量核心样式源码与既有设计文档提炼，**未执行无头浏览器实时 `getComputedStyle` 运行期采样**；以下源码现实现状与设计目标的差异需在后续迭代中逐步对齐：
 
-1. **节点玻璃分级与输入弹窗层次（Phase 2 已对齐设计稿与图 1/3 细节）**：
-   - 源码现状：`nodeSkeleton.vue` 默认宽 `248px`，本体采用 `<= 24` 节点轻量真毛玻璃 / `> 24` 节点模拟玻璃动态分级 + 无网格全出血媒体展示 + 苹果蓝选中光环；底部 `.promptCard` 采用外层磨砂卡 + 内层凹陷提示词盒 + 按钮化 `modelPickerButton` 胶囊 + 胶囊参数按钮 + 苹果蓝发光 `开始生成` 胶囊主按钮；画布背景点阵使用 `gap=20` 与 `--tf-dot-color`。
+1. **节点玻璃分级、输入弹窗层次与全站浮层闭环（Phase 2 & 3 已落地）**：
+   - 源码现状：`nodeSkeleton.vue` 默认宽 `248px`，本体采用 `<= 24` 节点轻量真毛玻璃 / `> 24` 节点模拟玻璃动态分级 + 无网格全出血媒体展示 + 苹果蓝选中光环；底部 `.promptCard` 采用外层磨砂卡 + 内层凹陷提示词盒 + 按钮化 `modelPickerButton` 胶囊 + 胶囊参数按钮 + 苹果蓝发光 `开始生成` 胶囊主按钮；画布背景点阵使用 `gap=20` 与 `--tf-dot-color`；设置中心（`settings/index.vue`）、全局 Element Plus 浮层（`el-dialog` / `el-dropdown` / `el-popover` / `el-select` / `el-message-box` / `el-message`）以及工作台弹层（`groupNode` / `nodeSearch` / `quickOpen` / `workspaceSearch` / `openWithDialog`）均已统一 macOS 毛玻璃与轻弹润交互。
 2. **首页卡片封面高度微差**：
    - 源码现状：`home/index.vue` 中 `.projectCover` 为 `88px`、`.templateCover` 为 `76px`（早先规范曾记为 `96px` / `86px`）。
    - 规范实现值（`Measured`）：本文 YAML 已以现行线上代码 `88px` / `76px` 为权威基准，后续改版如需增高需同步更新 YAML。

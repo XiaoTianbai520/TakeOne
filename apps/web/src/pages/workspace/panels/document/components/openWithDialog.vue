@@ -80,7 +80,28 @@ defineExpose({ choose });
     .extensionOption {
       height: auto;
       margin: 0;
-      padding: 12px;
+      padding: 12px 14px;
+      border-color: var(--tf-line);
+      border-radius: var(--tf-r-card);
+      background: var(--tf-glass-card);
+      box-shadow: inset 0 1px 0 var(--tf-specular-ring);
+      transition:
+        border-color var(--tf-dur-fast) ease,
+        background-color var(--tf-dur-fast) ease,
+        box-shadow var(--tf-dur-fast) ease,
+        transform var(--tf-dur-spring) var(--tf-ease-bouncy);
+
+      &:hover {
+        border-color: var(--tf-line-strong);
+        background: var(--tf-glass-card-hover);
+        transform: translateY(-1px);
+      }
+
+      &.is-checked {
+        border-color: var(--tf-accent);
+        background: var(--tf-accent-soft);
+        box-shadow: inset 0 1px 0 var(--tf-specular-ring), 0 0 0 3px var(--tf-accent-soft);
+      }
 
       :deep(.el-radio__label) {
         min-width: 0;

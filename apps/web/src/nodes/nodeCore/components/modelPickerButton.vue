@@ -178,9 +178,11 @@ function selectModel(item: ModelPickerItem) {
 </script>
 
 <style lang="scss" scoped>
-.modelPickerWrap {
+.modelPickerWrap.el-select {
   display: inline-flex;
   align-items: center;
+  width: auto;
+  flex: 0 1 auto;
   min-width: 0;
   max-width: 228px;
 }

@@ -94,6 +94,9 @@ defineExpose({ open });
   gap: 12px;
 
   .resultList {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
     max-height: min(360px, 50vh);
     overflow-y: auto;
 
@@ -103,20 +106,35 @@ defineExpose({ open });
       justify-content: space-between;
       gap: 12px;
       width: 100%;
-      padding: 10px 12px;
-      border: 0;
-      border-radius: var(--el-border-radius-base);
+      padding: 9px 12px;
+      border: 1px solid transparent;
+      border-radius: var(--tf-r-control);
       background: transparent;
-      color: var(--el-text-color-primary);
+      color: var(--tf-text-2);
       font: inherit;
+      font-size: 13px;
       text-align: left;
       cursor: pointer;
+      transition: background-color var(--tf-dur-fast) ease, border-color var(--tf-dur-fast) ease, color var(--tf-dur-fast) ease;
 
-      &[aria-selected="true"] { background: var(--el-color-primary-light-9); }
-      .nodeLabel { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-      .nodeType { flex-shrink: 0; color: var(--el-text-color-secondary); font-size: 12px; }
+      &[aria-selected="true"] {
+        border-color: var(--tf-accent-ring);
+        background: var(--tf-accent-soft);
+        color: var(--tf-text);
+      }
+
+      .nodeLabel { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+      .nodeType {
+        flex-shrink: 0;
+        padding: 2px 8px;
+        border: 1px solid var(--tf-line-soft);
+        border-radius: var(--tf-r-pill);
+        background: var(--tf-glass-pill-track);
+        color: var(--tf-text-3);
+        font-size: 11px;
+      }
     }
-    .empty { margin: 24px 0; color: var(--el-text-color-secondary); text-align: center; }
+    .empty { margin: 24px 0; color: var(--tf-text-3); font-size: 13px; text-align: center; }
   }
 }
 </style>

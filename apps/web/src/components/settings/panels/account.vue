@@ -125,8 +125,9 @@ async function signOut() {
   .sessionCard {
     padding: 16px 18px;
     border: 1px solid var(--tf-line);
-    border-radius: 12px;
-    background: var(--tf-panel);
+    border-radius: var(--tf-r-card);
+    background: var(--tf-glass-card);
+    box-shadow: inset 0 1px 0 var(--tf-specular-ring);
   }
   .profileHead {
     display: flex;
@@ -140,9 +141,11 @@ async function signOut() {
       width: 44px;
       height: 44px;
       border-radius: 50%;
-      background: linear-gradient(135deg, #3a4d7a, #5b3f6e);
+      background: linear-gradient(135deg, var(--tf-accent), color-mix(in srgb, var(--tf-accent) 62%, #1d2638));
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.34), 0 6px 16px var(--tf-accent-soft);
       color: #fff;
       font-size: 18px;
+      font-weight: 600;
     }
     .profileText { flex: 1; min-width: 0; }
     p { margin: 4px 0 0; color: var(--el-text-color-secondary); font-size: 12px; }

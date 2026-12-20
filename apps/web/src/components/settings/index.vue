@@ -5,25 +5,32 @@
     </template>
     <div class="settings">
       <aside class="sidebar" aria-label="设置分类">
-        <template v-for="item in settingsPanels" :key="item.id">
-          <button
-            v-if="!item.adminOnly || isAdmin()"
-            class="settingsItem"
-            type="button"
-            :aria-label="item.label"
-            :aria-pressed="activePanel.id === item.id"
-            @click="activePanel = item">
-            <span class="panelIcon">
-              <component :is="item.icon" :size="18" aria-hidden="true" />
-            </span>
-            <span>{{ item.label }}</span>
-          </button>
-        </template>
+        <LayoutGroup id="settings-sidebar-nav">
+          <template v-for="item in settingsPanels" :key="item.id">
+            <button
+              v-if="!item.adminOnly || isAdmin()"
+              class="settingsItem"
+              type="button"
+              :aria-label="item.label"
+              :aria-pressed="activePanel.id === item.id"
+              @click="activePanel = item">
+              <Motion
+                v-if="activePanel.id === item.id"
+                layoutId="settings-active-pill"
+                class="activeBg"
+                :transition="springBouncy" />
+              <span class="panelIcon">
+                <component :is="item.icon" :size="18" aria-hidden="true" />
+              </span>
+              <span class="panelLabel">{{ item.label }}</span>
+            </button>
+          </template>
+        </LayoutGroup>
       </aside>
       <section class="content" :aria-label="activePanel.label" tabindex="0">
         <h2 class="panelTitle">{{ activePanel.label }}</h2>
         <div class="panelContent">
-          <transition name="el-fade-in" mode="out-in">
+          <transition name="settingsPane" mode="out-in">
             <keep-alive include="personalization">
               <component
                 :is="activePanel.component"
@@ -40,8 +47,10 @@
 
 <script setup lang="ts">
 import { defineAsyncComponent, shallowRef, watch } from "vue";
+import { LayoutGroup, Motion } from "motion-v";
 import { IconPalette, IconSettings, IconPhotoVideo, IconBook, IconUserCog, IconSubtitlesAi, IconCheck, IconUser, IconShieldLock, IconMovie } from "@tabler/icons-vue";
 import { isAdmin } from "@/stores/auth";
+import { springBouncy } from "@/components/ui/motionTokens";
 
 // 个人账号面板对全体登录用户开放；“用户与系统管理”仅系统管理员可见。
 const settingsPanels = [
@@ -73,14 +82,17 @@ watch(() => isAdmin(), admin => { if (!admin && activePanel.value.adminOnly) act
 .el-dialog.settingsDialog {
   overflow: hidden;
   border: 1px solid var(--tf-line-strong);
-  border-radius: 18px;
-  background: var(--tf-panel);
-  box-shadow: var(--tf-shadow-modal);
+  border-radius: var(--tf-r-dialog);
+  background: var(--tf-glass-elevated);
+  backdrop-filter: var(--tf-blur-popover);
+  -webkit-backdrop-filter: var(--tf-blur-popover);
+  box-shadow: inset 0 1px 0 var(--tf-specular-top), var(--tf-shadow-modal);
 
   .el-dialog__header {
     margin: 0;
-    padding: 18px 24px;
+    padding: 16px 24px;
     border-bottom: 1px solid var(--tf-line-soft);
+    background: var(--tf-glass-bar);
   }
   .el-dialog__headerbtn {
     top: 14px;
@@ -93,9 +105,20 @@ watch(() => isAdmin(), admin => { if (!admin && activePanel.value.adminOnly) act
   .dialogTitle {
     display: flex;
     align-items: center;
-    gap: 14px;
-    h2 { margin: 0; color: var(--tf-text); font-size: 17px; font-weight: 600; }
-    span { display: flex; align-items: center; gap: 5px; color: var(--tf-text-3); font-size: 12px; font-weight: 400; }
+    gap: 12px;
+    h2 { margin: 0; color: var(--tf-text); font-size: 16px; font-weight: 600; letter-spacing: -0.01em; }
+    span {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 2px 9px;
+      border: 1px solid var(--tf-line-soft);
+      border-radius: var(--tf-r-pill);
+      background: var(--tf-glass-pill-track);
+      color: var(--tf-text-3);
+      font-size: 11.5px;
+      font-weight: 400;
+    }
   }
 }
 </style>
@@ -103,7 +126,7 @@ watch(() => isAdmin(), admin => { if (!admin && activePanel.value.adminOnly) act
 <style lang="scss" scoped>
 .settings {
   display: grid;
-  grid-template-columns: 208px minmax(0, 1fr);
+  grid-template-columns: 212px minmax(0, 1fr);
   height: min(680px, calc(100dvh - 150px));
   overflow: hidden;
 
@@ -112,44 +135,73 @@ watch(() => isAdmin(), admin => { if (!admin && activePanel.value.adminOnly) act
     overflow-y: auto;
     padding: 14px 10px;
     border-right: 1px solid var(--tf-line-soft);
-    background: var(--tf-panel-2);
+    background: var(--tf-glass-bar);
 
     .settingsItem {
+      position: relative;
       display: flex;
       align-items: center;
       gap: 10px;
       width: 100%;
-      padding: 10px 12px;
-      margin-bottom: 4px;
+      padding: 9px 12px;
+      margin-bottom: 3px;
       border: 0;
-      border-radius: 9px;
+      border-radius: var(--tf-r-control);
       background: transparent;
       color: var(--tf-text-2);
       font: inherit;
+      font-size: 13px;
+      font-weight: 500;
       text-align: start;
       cursor: pointer;
+      transition:
+        background-color var(--tf-dur-fast) ease,
+        color var(--tf-dur-fast) ease,
+        transform var(--tf-dur-spring) var(--tf-ease-bouncy);
+
+      .activeBg {
+        position: absolute;
+        inset: 0;
+        border: 1px solid var(--tf-accent-ring);
+        border-radius: var(--tf-r-control);
+        background: var(--tf-accent-soft);
+        box-shadow: inset 0 1px 0 var(--tf-specular-ring);
+        pointer-events: none;
+      }
+
+      .panelIcon,
+      .panelLabel {
+        position: relative;
+        z-index: 1;
+      }
 
       .panelIcon {
         display: inline-flex;
         flex-shrink: 0;
       }
 
-      > span {
+      .panelLabel {
         min-width: 0;
         overflow-wrap: anywhere;
       }
 
-      &:hover {
-        background: var(--tf-panel-3);
+      &:hover:not([aria-pressed="true"]) {
+        background: var(--tf-glass-pill-track);
+        color: var(--tf-text);
+      }
+
+      &:active {
+        transform: scale(0.98);
+        transition-duration: 90ms;
       }
 
       &[aria-pressed="true"] {
-        background: var(--tf-accent-soft);
         color: var(--tf-accent);
       }
 
       &:focus-visible {
-        outline: 2px solid var(--el-color-primary);
+        outline: 2px solid var(--tf-accent);
+        outline-offset: -2px;
       }
     }
   }
@@ -158,15 +210,16 @@ watch(() => isAdmin(), admin => { if (!admin && activePanel.value.adminOnly) act
     display: flex;
     flex-direction: column;
     min-height: 0;
-    padding: 24px 30px 0;
+    padding: 22px 28px 0;
     overflow: hidden;
 
     .panelTitle {
       flex-shrink: 0;
-      margin: 0 0 20px;
+      margin: 0 0 18px;
       color: var(--tf-text);
       font-size: 16px;
       font-weight: 600;
+      letter-spacing: -0.01em;
     }
 
     .panelContent {
@@ -179,12 +232,21 @@ watch(() => isAdmin(), admin => { if (!admin && activePanel.value.adminOnly) act
       padding-right: 5px;
       padding-bottom: 50px;
 
-      > :deep(.el-fade-in-enter-active),
-      > :deep(.el-fade-in-leave-active) {
-        transition-duration: 100ms;
+      > :deep(.settingsPane-enter-active),
+      > :deep(.settingsPane-leave-active) {
+        transition: opacity 150ms ease, transform 220ms var(--tf-ease-standard);
+      }
+
+      > :deep(.settingsPane-enter-from) {
+        opacity: 0;
+        transform: translateY(6px);
+      }
+
+      > :deep(.settingsPane-leave-to) {
+        opacity: 0;
+        transform: translateY(-4px);
       }
     }
   }
-
 }
 </style>

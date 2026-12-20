@@ -223,13 +223,25 @@ function changeTheme(value: string) {
         padding: 12px;
         align-items: flex-start;
         border: 1px solid var(--tf-line);
-        border-radius: 12px;
-        background: var(--tf-panel-2);
+        border-radius: var(--tf-r-card);
+        background: var(--tf-glass-card);
+        box-shadow: inset 0 1px 0 var(--tf-specular-ring);
+        transition:
+          border-color var(--tf-dur-fast) ease,
+          background-color var(--tf-dur-fast) ease,
+          box-shadow var(--tf-dur-base) var(--tf-ease-standard),
+          transform var(--tf-dur-spring) var(--tf-ease-bouncy);
+
+        &:hover {
+          border-color: var(--tf-line-strong);
+          background: var(--tf-glass-card-hover);
+          transform: translateY(-2px);
+        }
 
         &.is-checked {
           border-color: var(--tf-accent);
-          background: var(--tf-panel-2);
-          box-shadow: 0 0 0 3px var(--tf-accent-soft);
+          background: var(--tf-glass-card-hover);
+          box-shadow: inset 0 1px 0 var(--tf-specular-top), 0 0 0 3px var(--tf-accent-soft);
         }
         .el-radio__input { display: none; }
         .el-radio__label { min-width: 0; width: 100%; padding: 0; }
@@ -272,9 +284,14 @@ function changeTheme(value: string) {
         width: 30px;
         height: 30px;
         margin: 0;
-        border: 0;
+        border: 1px solid rgba(255, 255, 255, 0.24);
         color: #fff;
         background: var(--swatchColor);
+        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35), 0 4px 12px rgba(0, 0, 0, 0.22);
+
+        &:hover {
+          transform: scale(1.12);
+        }
 
         &[aria-pressed="true"] {
           outline: 2px solid var(--swatchColor);
@@ -299,7 +316,10 @@ function changeTheme(value: string) {
   }
 
   .appearancePreview {
-    background: var(--el-fill-color-extra-light);
+    border: 1px solid var(--tf-line);
+    border-radius: var(--tf-r-card);
+    background: var(--tf-glass-card);
+    box-shadow: inset 0 1px 0 var(--tf-specular-ring);
 
     :deep(.el-card__body) {
       display: flex;

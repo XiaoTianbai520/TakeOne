@@ -354,6 +354,11 @@ onActivated(refreshDocument);
     flex-direction: column;
     min-width: 0;
     gap: 12px;
+    padding: 16px 18px;
+    border: 1px solid var(--tf-line);
+    border-radius: var(--tf-r-card);
+    background: var(--tf-glass-card);
+    box-shadow: inset 0 1px 0 var(--tf-specular-ring);
 
     h3,
     h4 {

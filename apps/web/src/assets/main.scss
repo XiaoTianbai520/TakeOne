@@ -249,6 +249,228 @@ button, a { -webkit-tap-highlight-color: transparent; }
 }
 *::-webkit-scrollbar-track { background-color: transparent; }
 
+/* =========================================================
+   TakeOne v3.0 — Global macOS Glass Chrome for Element Plus
+   Dialogs, Popovers, Menus, MessageBoxes, Inputs & Primary CTAs
+   ========================================================= */
+.el-overlay {
+  background-color: var(--tf-scrim) !important;
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+.el-dialog {
+  border: 1px solid var(--tf-line-strong);
+  border-radius: var(--tf-r-dialog) !important;
+  background: var(--tf-glass-elevated) !important;
+  backdrop-filter: var(--tf-blur-popover);
+  -webkit-backdrop-filter: var(--tf-blur-popover);
+  box-shadow: inset 0 1px 0 var(--tf-specular-top), var(--tf-shadow-modal) !important;
+
+  .el-dialog__header {
+    padding-bottom: 14px;
+  }
+
+  .el-dialog__title {
+    color: var(--tf-text);
+    font-weight: 600;
+  }
+
+  .el-dialog__headerbtn {
+    border-radius: var(--tf-r-control);
+    transition: background-color var(--tf-dur-fast) ease, transform var(--tf-dur-spring) var(--tf-ease-bouncy);
+
+    &:hover {
+      background: var(--tf-glass-pill-active);
+      transform: scale(1.06);
+
+      .el-dialog__close {
+        color: var(--tf-text);
+      }
+    }
+  }
+}
+
+.dialog-fade-enter-active .el-dialog {
+  animation: tfDialogIn 300ms var(--tf-ease-bouncy);
+}
+
+.dialog-fade-leave-active .el-dialog {
+  animation: tfDialogOut 170ms var(--tf-ease-standard);
+}
+
+@keyframes tfDialogIn {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes tfDialogOut {
+  from {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(6px) scale(0.97);
+  }
+}
+
+.el-message-box {
+  border: 1px solid var(--tf-line-strong) !important;
+  border-radius: var(--tf-r-dialog) !important;
+  background: var(--tf-glass-elevated) !important;
+  backdrop-filter: var(--tf-blur-popover);
+  -webkit-backdrop-filter: var(--tf-blur-popover);
+  box-shadow: inset 0 1px 0 var(--tf-specular-top), var(--tf-shadow-modal) !important;
+
+  .el-message-box__title {
+    color: var(--tf-text);
+    font-weight: 600;
+  }
+
+  .el-message-box__message {
+    color: var(--tf-text-2);
+  }
+}
+
+.el-popper.el-dropdown__popper,
+.el-popper.el-popover,
+.el-popper.el-select__popper {
+  border: 1px solid var(--tf-line) !important;
+  border-radius: var(--tf-r-card) !important;
+  background: var(--tf-glass-elevated) !important;
+  backdrop-filter: var(--tf-blur-popover);
+  -webkit-backdrop-filter: var(--tf-blur-popover);
+  box-shadow: inset 0 1px 0 var(--tf-specular-top), var(--tf-shadow-float) !important;
+
+  .el-popper__arrow::before {
+    border-color: var(--tf-line) !important;
+    background: var(--tf-glass-elevated) !important;
+  }
+}
+
+.el-dropdown-menu {
+  padding: 5px !important;
+  background: transparent !important;
+
+  .el-dropdown-menu__item {
+    gap: 8px;
+    border-radius: var(--tf-r-chip);
+    color: var(--tf-text-2);
+    font-size: 13px;
+    transition: background-color var(--tf-dur-fast) ease, color var(--tf-dur-fast) ease;
+
+    &:not(.is-disabled):hover,
+    &:not(.is-disabled):focus {
+      background: var(--tf-glass-pill-active) !important;
+      color: var(--tf-text) !important;
+    }
+
+    &.el-dropdown-menu__item--divided {
+      margin-top: 5px;
+      border-top-color: var(--tf-line-soft);
+
+      &::before {
+        background: transparent;
+      }
+    }
+  }
+}
+
+.el-select-dropdown {
+  .el-select-dropdown__list {
+    padding: 5px !important;
+  }
+
+  .el-select-dropdown__item {
+    border-radius: var(--tf-r-chip);
+    color: var(--tf-text-2);
+    transition: background-color var(--tf-dur-fast) ease, color var(--tf-dur-fast) ease;
+
+    &.is-hovering {
+      background: var(--tf-glass-pill-active) !important;
+      color: var(--tf-text);
+    }
+
+    &.is-selected {
+      background: var(--tf-accent-soft) !important;
+      color: var(--tf-accent);
+      font-weight: 500;
+    }
+  }
+}
+
+.el-message {
+  border: 1px solid var(--tf-line) !important;
+  border-radius: var(--tf-r-card) !important;
+  background: var(--tf-glass-elevated) !important;
+  backdrop-filter: var(--tf-blur-popover);
+  -webkit-backdrop-filter: var(--tf-blur-popover);
+  box-shadow: inset 0 1px 0 var(--tf-specular-top), var(--tf-shadow-float) !important;
+}
+
+.el-card {
+  --el-card-bg-color: var(--tf-glass-card);
+  --el-card-border-color: var(--tf-line);
+  border-radius: var(--tf-r-card);
+  box-shadow: inset 0 1px 0 var(--tf-specular-ring);
+}
+
+.el-input__wrapper,
+.el-textarea__inner {
+  background-color: var(--tf-glass-inset) !important;
+  box-shadow: 0 0 0 1px var(--tf-line) inset !important;
+  transition: box-shadow var(--tf-dur-fast) ease, background-color var(--tf-dur-fast) ease;
+
+  &:hover {
+    box-shadow: 0 0 0 1px var(--tf-line-strong) inset !important;
+  }
+
+  &.is-focus,
+  &:focus {
+    box-shadow: 0 0 0 1px var(--tf-accent) inset, 0 0 0 3px var(--tf-accent-soft) !important;
+  }
+}
+
+.el-button {
+  transition:
+    background-color var(--tf-dur-fast) ease,
+    border-color var(--tf-dur-fast) ease,
+    color var(--tf-dur-fast) ease,
+    box-shadow var(--tf-dur-base) var(--tf-ease-standard),
+    transform var(--tf-dur-spring) var(--tf-ease-bouncy);
+
+  &:active:not(.is-disabled) {
+    transform: scale(0.97);
+    transition-duration: 90ms;
+  }
+
+  &.el-button--primary:not(.is-text):not(.is-link):not(.is-plain) {
+    border-color: color-mix(in srgb, var(--tf-cta) 68%, #fff 32%);
+    background: linear-gradient(180deg, color-mix(in srgb, var(--tf-cta) 88%, #fff 12%) 0%, var(--tf-cta) 100%);
+    color: var(--tf-cta-text);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.32), var(--tf-shadow-cta);
+
+    &:hover:not(.is-disabled) {
+      border-color: color-mix(in srgb, var(--tf-cta) 55%, #fff 45%);
+      background: linear-gradient(180deg, color-mix(in srgb, var(--tf-accent-hover) 88%, #fff 12%) 0%, var(--tf-accent-hover) 100%);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.4), 0 10px 26px var(--tf-accent-glow);
+      transform: translateY(-1px);
+    }
+
+    &.is-disabled {
+      opacity: 0.5;
+      box-shadow: none;
+    }
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     scroll-behavior: auto !important;

@@ -303,28 +303,40 @@ defineExpose({ open });
   .searchStatus { margin: 10px 0; font-size: 13px; }
   .previewHeader { display: flex; align-items: center; justify-content: space-between; margin-top: 14px; }
   .searchResults {
-    max-height: min(52vh, 560px); overflow: auto; margin-top: 12px; border-top: 1px solid var(--el-border-color-lighter);
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    max-height: min(52vh, 560px);
+    overflow: auto;
+    margin-top: 12px;
+    padding-top: 12px;
+    border-top: 1px solid var(--tf-line-soft);
+
     .fileResult {
-      padding: 10px 0; border-bottom: 1px solid var(--el-border-color-lighter);
-      .fileHeader { display: flex; align-items: center; gap: 10px; padding: 0 8px; font-size: 12px;
-        .filePath { flex: 1; min-width: 0; overflow-wrap: anywhere; font-weight: 600; }
-        .savedStatus { color: var(--el-color-success); }
+      padding: 10px 12px;
+      border: 1px solid var(--tf-line);
+      border-radius: var(--tf-r-card);
+      background: var(--tf-glass-card);
+
+      .fileHeader { display: flex; align-items: center; gap: 10px; padding: 0 4px 6px; font-size: 12px;
+        .filePath { flex: 1; min-width: 0; overflow-wrap: anywhere; color: var(--tf-text); font-weight: 600; }
+        .savedStatus { color: var(--tf-success); }
       }
-      .fileNotice, .fileError { margin: 6px 8px; font-size: 12px; color: var(--el-color-warning); overflow-wrap: anywhere; }
-      .fileError { color: var(--el-color-danger); }
+      .fileNotice, .fileError { margin: 6px 4px; font-size: 12px; color: var(--tf-warning); overflow-wrap: anywhere; }
+      .fileError { color: var(--tf-danger); }
       .matchResult {
-        .matchButton, .matchPreview { display: flex; width: 100%; gap: 10px; padding: 5px 8px; box-sizing: border-box; text-align: left; font: 12px/1.7 Consolas, monospace; }
-        .matchButton { border: 0; background: transparent; color: var(--el-text-color-primary); cursor: pointer;
-          &:hover { background: var(--el-fill-color-light); }
-          &:focus-visible { outline: 1px solid var(--el-color-primary); }
+        .matchButton, .matchPreview { display: flex; width: 100%; gap: 10px; padding: 5px 8px; box-sizing: border-box; border-radius: var(--tf-r-chip); text-align: left; font: 12px/1.7 Consolas, monospace; }
+        .matchButton { border: 0; background: transparent; color: var(--tf-text-2); cursor: pointer; transition: background-color var(--tf-dur-fast) ease, color var(--tf-dur-fast) ease;
+          &:hover { background: var(--tf-glass-pill-active); color: var(--tf-text); }
+          &:focus-visible { outline: 1px solid var(--tf-accent); }
           &:disabled { cursor: default; opacity: .6; }
         }
-        .matchPosition { flex-shrink: 0; min-width: 48px; color: var(--el-text-color-secondary); }
+        .matchPosition { flex-shrink: 0; min-width: 48px; color: var(--tf-text-3); }
         .matchSnippet, .previewLines { min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
-        mark { background: var(--el-color-warning-light-5); color: inherit; }
+        mark { padding: 0 2px; border-radius: 3px; background: var(--tf-accent-soft); color: var(--tf-accent); }
         .previewLines { flex: 1;
-          .beforeLine { background: var(--el-color-danger-light-9); }
-          .afterLine { background: var(--el-color-success-light-9); }
+          .beforeLine { background: var(--tf-danger-soft); border-radius: 4px; padding: 0 4px; }
+          .afterLine { background: color-mix(in srgb, var(--tf-success) 16%, transparent); border-radius: 4px; padding: 0 4px; }
         }
       }
     }

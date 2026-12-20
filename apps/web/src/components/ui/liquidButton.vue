@@ -271,9 +271,17 @@ function handleClick(event: MouseEvent) {
     z-index: 0;
     border-radius: 50%;
     pointer-events: none;
-    background: radial-gradient(circle, rgba(255, 255, 255, 0.42) 0%, rgba(255, 255, 255, 0) 72%);
+    background: radial-gradient(
+      circle,
+      color-mix(in srgb, var(--tf-text) 20%, transparent) 0%,
+      transparent 72%
+    );
     transform: translate(-50%, -50%) scale(0);
     animation: liquidRippleOut 540ms var(--tf-ease-standard) forwards;
+  }
+
+  &.variant-primary :deep(.liquidRipple) {
+    background: radial-gradient(circle, rgba(255, 255, 255, 0.44) 0%, rgba(255, 255, 255, 0) 72%);
   }
 }
 

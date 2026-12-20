@@ -326,5 +326,15 @@ onMounted(() => { void loadSettings(); void loadUsers(1); });
   .rowActions { display: flex; justify-content: flex-end; gap: 2px; }
   .pager { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 12px; }
   .resetTip { margin-bottom: 12px; }
+
+  .userTable {
+    --el-table-bg-color: transparent;
+    --el-table-tr-bg-color: transparent;
+    --el-table-header-bg-color: var(--tf-glass-inset);
+    --el-table-row-hover-bg-color: var(--tf-glass-pill-track);
+    --el-table-border-color: var(--tf-line-soft);
+    border-radius: var(--tf-r-control);
+    overflow: hidden;
+  }
 }
 </style>
