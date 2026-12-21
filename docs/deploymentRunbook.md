@@ -22,6 +22,7 @@ FFmpeg 默认采用 `auto`，优先使用数据目录中的下载版，再查找
 | 后端容器 | `toonflow-live-server-1`，镜像 `toonflow-server:<提交SHA>`，`network_mode: host`，`SERVER_ADDRESS=127.0.0.1`，`TOONFLOW_SERVER_PORT=3100` |
 | 前端 | 宿主 `/var/www/takeone/releases/<提交SHA>/`，`/var/www/takeone/current` 为原子切换的符号链接 |
 | Nginx 站点 | `/etc/nginx/sites-available/takeone.conf` → `/etc/nginx/sites-enabled/takeone.conf` |
+| 外网入口（宿主既有） | cpolar `takeone` 隧道 → 宿主既有 `/etc/nginx/toonflow-public.conf`（`127.0.0.1:13002`）→ 宿主 Nginx `:80`；随机公网域名以 cpolar 在线隧道为准，不写入发布脚本 |
 | 数据库 | 复用服务器现有 `192.168.1.102:5432` 上的 `toonflow` 库 |
 | 数据与备份 | `/data/toonflow` → 容器 `/app/data`；迁移前备份在 `/data/backup/postgres/takeone-toonflow-<运行ID>.dump` |
 | 版本记录 | `currentRelease`（后端 SHA）、`currentWebRelease`（前端 SHA）、`currentMigrationsHash`（Flyway 脚本集指纹） |
@@ -168,6 +169,14 @@ curl -fsS --max-time 10 http://127.0.0.1:3100/api/auth/bootstrap >/dev/null
 | 内置技能 | 打开技能设置页，在测试项目查询 `GET /api/agent/skills` 确认启用的内置技能可见；用 Agent 只读打开 `workflow` 的 `SKILL.md` 与一份 `references/` |
 | Agent 与媒体 | 涉及运行时、代理或 FFmpeg 的发布，用已有测试账号验证相应入口；流式响应逐段到达；带费用的生成使用事先授权用例 |
 | 数据回归 | 涉及账号、项目或存量迁移时，用既定测试账号与测试项目验证权限、读取与打开流程；日志不输出凭据或完整项目内容 |
+
+### 6.1 外网入口验证
+
+宿主已安装并常驻 cpolar 服务，`takeone` 隧道只回送到本机回环代理 `127.0.0.1:13002`，再由该代理转发到 TakeOne 宿主 Nginx `:80`；部署脚本不管理 cpolar 隧道，也不改动机密配置。公网随机域名可能随隧道重启或套餐周期变化，以 cpolar 在线隧道或日志中的 `Tunnel established at` 为准。
+
+- 外层代理只信任本机回环投递的 `X-Forwarded-For`（取末端真实客户端），转发时重写 `X-Real-IP`、`X-Forwarded-For`、`X-Forwarded-Proto: https`，并保留 `Authorization` 与流式响应所需头部。
+- 宿主 `takeone.conf` 仅信任回环来源的 `X-Real-IP`，并且仅在回环来源声明 HTTPS 时向后端传递 `X-Forwarded-Proto: https`；局域网直连仍使用真实 TCP 来源与 `http`。
+- 验收：从外网请求公网地址的 `/` 与 `/api/auth/bootstrap` 均为 200；未登录取 `/api/settings/get` 应为 401；外层代理日志应记录真实客户端 IP，而宿主 Nginx 的转发头仍应为公网正常值，不因穿透退化成回环地址。若公网地址返回旧的 401，先检查外层代理运行配置是否落后于磁盘配置（`systemctl reload toonflow-public-nginx`）。
 
 ## 7. 回滚与恢复
 
