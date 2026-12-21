@@ -295,7 +295,7 @@ cleanup_old() {
 main() {
     [[ "$RELEASE" =~ ^[0-9a-f]{40}$ ]] || die "需要完整 40 位提交 SHA"
     [[ -d "$WORKSPACE/.git" ]] || die "工作区不存在：$WORKSPACE"
-    [[ "$(git -C "$WORKSPACE" rev-parse HEAD)" == "$RELEASE" ]] || die "工作区 HEAD 不是目标提交 $RELEASE"
+    [[ "$(git -c safe.directory="$WORKSPACE" -C "$WORKSPACE" rev-parse HEAD)" == "$RELEASE" ]] || die "工作区 HEAD 不是目标提交 $RELEASE"
     [[ -d "$APP_ROOT" ]] || die "部署目录不存在：$APP_ROOT"
     [[ -f "$APP_ENV" ]] || die "缺少环境文件：$APP_ENV"
     [[ -d "$DATA_ROOT" ]] || die "数据目录不存在：$DATA_ROOT"
