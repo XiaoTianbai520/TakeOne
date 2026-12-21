@@ -66,6 +66,9 @@ pipeline {
                         -w /workspace \
                         -e CI=true \
                         -e RELEASE_SHA="$RELEASE_SHA" \
+                        -e GIT_CONFIG_COUNT=1 \
+                        -e GIT_CONFIG_KEY_0=safe.directory \
+                        -e GIT_CONFIG_VALUE_0=/workspace \
                         "takeone-ci:$RELEASE_SHA" \
                         bun run release:check "$RELEASE_SHA"
                 '''
