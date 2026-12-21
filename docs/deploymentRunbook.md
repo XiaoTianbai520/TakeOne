@@ -53,7 +53,7 @@ ALTER ROLE takeone_ci SET idle_in_transaction_session_timeout = '5min';
 SQL
 ```
 
-测试凭据放在宿主机 `/opt/apps/takeone-ci/ci.env`，权限 `0600`，由 Jenkins 以 Docker `--env-file` 注入测试容器：
+测试凭据放在宿主机 `/opt/apps/takeone-ci/ci.env`，权限 `0600`，由 Jenkins 以 Docker `--env-file` 注入测试容器。Jenkins 进程以 uid `1000` 运行：`ci.env` 必须对该 uid 可读（`chown 1000:1000 /opt/apps/takeone-ci/ci.env`），并让该 uid 对 `/opt/apps/takeone-ci` 有写权限（例如 `chown 1000:1000 /opt/apps/takeone-ci`），否则会在读取 env 文件或创建工作区 `workspace@tmp` 时失败：
 
 ```dotenv
 TOONFLOW_DB_URL=jdbc:postgresql://192.168.1.102:5432/toonflow
@@ -78,7 +78,7 @@ TOONFLOW_DB_PASSWORD=<与数据库角色一致的密码>
 
 1. **Checkout main**：固定记录完整 `RELEASE_SHA`。
 2. **Build CI toolchain image**：`docker build --network host -f deploy/ci/Dockerfile -t takeone-ci:<SHA>`，只基于服务器已有的 `oven/bun`、`maven` 镜像。
-3. **Release gate, build and full verification**：注入 `ci.env`，在 `takeone-ci:<SHA>` 中执行 `bun run release:check <SHA>`。发布闸门要求：工作区干净且 HEAD 等于目标 SHA；GitHub Actions `ci.yml` 针对该 SHA 的 `main` 推送成功且包含镜像构建检查；远端 `main` 仍指向同一 SHA；随后执行锁定安装与 `bun run verify:all`，结束后再次核对。镜像源偶发返回损坏 tarball 时，冻结安装最多重试两次（不跳过完整性校验），仍失败则中止，不进入部署。
+3. **Release gate, build and full verification**：注入 `ci.env`，在 `takeone-ci:<SHA>` 中执行 `bun run release:check <SHA>`。闸门容器以 root 运行、工作区由 Jenkins uid `1000` 检出，因此通过 `GIT_CONFIG_COUNT=1`、`GIT_CONFIG_KEY_0=safe.directory`、`GIT_CONFIG_VALUE_0=/workspace` 仅对该工作区放行 Git `safe.directory`。发布闸门要求：工作区干净且 HEAD 等于目标 SHA；GitHub Actions `ci.yml` 针对该 SHA 的 `main` 推送成功且包含镜像构建检查；远端 `main` 仍指向同一 SHA；随后执行锁定安装与 `bun run verify:all`，结束后再次核对。镜像源偶发返回损坏 tarball 时，冻结安装最多重试两次（不跳过完整性校验），仍失败则中止，不进入部署。
 4. **Deploy on host**：`nsenter` 进入宿主，从已验证的工作区执行 `/bin/bash /opt/apps/takeone-ci/workspace/deploy/deploy.sh <SHA> /opt/apps/takeone-ci/workspace`；参数 `CONFIRM_MIGRATIONS` 映射为 `TAKEONE_MIGRATIONS_CONFIRMED=true|false`。无需预先覆盖宿主旧脚本，首次成功后脚本会把自身与 `rollback.sh` 安装到部署目录。
 
 首次接入先手动触发一次 `TakeOne`。若这是首次建立迁移基线，脚本在构建前以退出码 3 停下并提示需确认；核对后勾选 `CONFIRM_MIGRATIONS` 再跑一次。非迁移变更成功后，才启用 Poll SCM 实现 `main` 提交自动发布。
