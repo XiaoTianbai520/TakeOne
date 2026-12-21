@@ -50,3 +50,37 @@ test("工作区不干净或完整测试失败时终止", async () => {
     if (args.includes("verify:all")) throw new Error("tests failed");
   }), /tests failed/);
 });
+
+test("依赖下载校验失败时重新执行冻结安装，成功后才进入完整验证", async () => {
+  let installs = 0;
+  const commands = [];
+  const waits = [];
+  await verifyRelease(sha, () => {}, () => checkMain(sha, github()), (cmd, args) => {
+    commands.push([cmd, ...args]);
+    if (args.includes("--frozen-lockfile")) {
+      installs += 1;
+      if (installs === 1) throw new Error("IntegrityCheckFailed");
+    }
+  }, ms => waits.push(ms));
+  assert.equal(installs, 2);
+  assert.deepEqual(commands, [
+    ["bun", "install", "--frozen-lockfile"],
+    ["bun", "install", "--frozen-lockfile"],
+    ["bun", "run", "verify:all"],
+  ]);
+  assert.deepEqual(waits, [15000]);
+});
+
+test("依赖安装连续失败三次后终止，不进入完整验证", async () => {
+  let installs = 0;
+  let verified = false;
+  await assert.rejects(verifyRelease(sha, () => {}, () => checkMain(sha, github()), (_, args) => {
+    if (args.includes("--frozen-lockfile")) {
+      installs += 1;
+      throw new Error("IntegrityCheckFailed");
+    }
+    verified = true;
+  }, () => {}), /IntegrityCheckFailed/);
+  assert.equal(installs, 3);
+  assert.equal(verified, false);
+});

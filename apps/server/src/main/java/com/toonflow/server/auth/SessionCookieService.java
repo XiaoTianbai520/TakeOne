@@ -13,7 +13,8 @@ import org.springframework.stereotype.Component;
 /**
  * takeOneSession Cookie 的唯一读写入口。
  * HttpOnly + SameSite=Lax 让 <img>/<video>/EventSource 同源请求自动携带会话；
- * Secure 仅在 HTTPS（含反向代理 X-Forwarded-Proto）时开启，以兼容局域网 HTTP 部署。
+ * Secure 仅在 HTTPS 时开启，以兼容局域网 HTTP 部署。
+ * 反向代理场景由 Tomcat 受信代理阀门还原协议（forward-headers-strategy=native），这里不直读转发头。
  */
 @Component
 public class SessionCookieService {
@@ -75,7 +76,6 @@ public class SessionCookieService {
         if (!AUTO.equals(secureMode)) {
             return "true".equals(secureMode);
         }
-        String forwarded = request.getHeader("X-Forwarded-Proto");
-        return request.isSecure() || (forwarded != null && forwarded.split(",")[0].trim().equalsIgnoreCase("https"));
+        return request.isSecure();
     }
 }

@@ -1,5 +1,12 @@
 server:
   port: ${TOONFLOW_SERVER_PORT:3000}
+  # 前后端分离：宿主 Nginx 经回环地址反代。仅由 Tomcat 内置阀门处理受信代理写入的
+  # X-Forwarded-For / X-Forwarded-Proto，使 getRemoteAddr()/getScheme() 还原真实客户端；
+  # 默认只信任回环代理，直连或非回环来源伪造的转发头不会被采信。
+  forward-headers-strategy: native
+  tomcat:
+    remoteip:
+      internal-proxies: '${TOONFLOW_INTERNAL_PROXIES:127\.0\.0\.1|::1|0:0:0:0:0:0:0:1}'
 spring:
   application:
     name: toonflow-server
@@ -28,10 +35,11 @@ toonflow:
   ffmpeg:
     mode: ${TAKEONE_FFMPEG_MODE:auto}
   # 内部受信调用的额外来源主机名（逗号分隔）；默认空，仅信任回环地址。
-  # Docker Compose 双容器部署时配置为 agentRuntime，按解析出的精确 IP 比对，不信任网段或转发头。
+  # Docker Compose 双容器部署时配置为 agentRuntime，按解析出的精确 IP 比对，不信任网段。
+  # 注意：远程地址已由 Tomcat 阀门按受信代理还原，仅回环 Nginx 写入的转发头会生效。
   trusted-internal-hosts: ${TOONFLOW_TRUSTED_INTERNAL_HOSTS:}
   auth:
-    # auto：请求为 HTTPS 或 X-Forwarded-Proto: https 时附加 Secure；true/false 强制。
+    # auto：按还原后的请求协议附加 Secure（HTTPS 或受信代理声明 X-Forwarded-Proto: https）；true/false 强制。
     cookie-secure: ${TOONFLOW_COOKIE_SECURE:auto}
     rate-limit:
       # TBD-IMP-04：同 IP / 同用户名滑动窗口失败上限、窗口时长与冷却秒数。

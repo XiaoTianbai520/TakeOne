@@ -79,6 +79,8 @@ test("登录拒绝错误密码，成功后刷新保留会话", async ({ page }) 
 test("项目创建、改名、重新打开和确认删除", async ({ page }) => {
   await createProject(page, "初稿");
   await page.goto("/#/home");
+  const firstCard = page.locator(".projectCard").filter({ has: page.getByRole("button", { name: "打开项目 初稿" }) });
+  await firstCard.hover();
   await page.getByRole("button", { name: "重命名项目 初稿" }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByRole("textbox").fill("第二稿");
@@ -87,10 +89,13 @@ test("项目创建、改名、重新打开和确认删除", async ({ page }) => 
   await open.click();
   await expect(page.locator(".crumbs .projectName")).toHaveText("第二稿");
   await page.goto("/#/home");
+  const renamedCard = page.locator(".projectCard").filter({ has: open });
+  await renamedCard.hover();
   const remove = page.getByRole("button", { name: "删除项目 第二稿" });
   await remove.click();
   await dialog.getByRole("button", { name: "取消" }).click();
   await expect(open).toBeVisible();
+  await renamedCard.hover();
   await remove.click();
   await dialog.getByRole("button", { name: "确认删除" }).click();
   await expect(open).toHaveCount(0);

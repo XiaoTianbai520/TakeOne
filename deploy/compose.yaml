@@ -1,0 +1,44 @@
+name: toonflow-live
+
+# TakeOne 前后端分离部署：本文件只运行纯后端 Java 服务。
+# 前端静态文件由宿主 Nginx 从 /var/www/takeone/current 提供，不再打入后端镜像。
+services:
+  server:
+    image: toonflow-server:${TOONFLOW_RELEASE:?release SHA is required}
+    init: true
+    restart: unless-stopped
+    # 使用宿主网络并把 Spring Boot 限制在回环地址：Nginx 从 127.0.0.1 直连后端，
+    # Tomcat RemoteIpValve 才能从受信代理还原 X-Forwarded-For / X-Forwarded-Proto。
+    # 普通 bridge 端口映射会把来源改写成网桥网关，破坏客户端 IP 限流与 Cookie Secure 判定。
+    network_mode: host
+    environment:
+      TZ: Asia/Shanghai
+      SERVER_ADDRESS: 127.0.0.1
+      TOONFLOW_SERVER_PORT: "3000"
+      TOONFLOW_DATA_DIR: /app/data
+      TOONFLOW_DB_URL: jdbc:postgresql://192.168.1.102:5432/toonflow
+      TOONFLOW_DB_USERNAME: ${TOONFLOW_DB_USERNAME:?TOONFLOW_DB_USERNAME is required}
+      TOONFLOW_DB_PASSWORD: ${TOONFLOW_DB_PASSWORD:?TOONFLOW_DB_PASSWORD is required}
+      TOONFLOW_INTERNAL_TOKEN: ${TOONFLOW_INTERNAL_TOKEN:?TOONFLOW_INTERNAL_TOKEN is required}
+    volumes:
+      - type: bind
+        source: /data/toonflow
+        target: /app/data
+        bind:
+          create_host_path: false
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          curl --fail --silent --max-time 5 http://127.0.0.1:3000/api/auth/bootstrap > /dev/null &&
+          test "$$(curl --silent --output /dev/null --write-out '%{http_code}' --max-time 5
+          http://127.0.0.1:3000/api/settings/get)" = 401
+      interval: 10s
+      timeout: 15s
+      retries: 5
+      start_period: 50s
+    logging:
+      driver: local
+      options:
+        max-size: "10m"
+        max-file: "3"

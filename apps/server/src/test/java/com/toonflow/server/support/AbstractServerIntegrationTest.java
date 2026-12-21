@@ -3,6 +3,8 @@ package com.toonflow.server.support;
 import com.toonflow.server.ToonflowServerApplication;
 import java.nio.file.Path;
 import java.sql.SQLException;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -47,7 +49,7 @@ public abstract class AbstractServerIntegrationTest {
         application.setWebApplicationType(WebApplicationType.SERVLET);
         // 以命令行参数注入（最高优先级），确保覆盖 application.yml 的 ${TOONFLOW_DB_URL:...} 占位符；
         // Flyway 显式锁定临时 Schema，迁移历史与业务表全部落在其中，public 零污染。
-        context = application.run(
+        List<String> arguments = new ArrayList<>(List.of(
                 "--server.port=0",
                 "--server.address=127.0.0.1",
                 "--spring.datasource.url=" + jdbcUrl,
@@ -59,8 +61,15 @@ public abstract class AbstractServerIntegrationTest {
                 "--toonflow.data-dir=" + dataDirectory,
                 "--TOONFLOW_INTERNAL_TOKEN=" + INTERNAL_TOKEN,
                 "--spring.web.resources.static-locations=" + staticDirectory().toUri(),
-                "--toonflow.snapshot.enabled=false");
+                "--toonflow.snapshot.enabled=false"));
+        arguments.addAll(additionalServerArguments());
+        context = application.run(arguments.toArray(String[]::new));
         port = Integer.parseInt(context.getEnvironment().getProperty("local.server.port"));
+    }
+
+    /** 测试类可在基类启动参数之后追加仅属于本类的覆盖项。 */
+    protected List<String> additionalServerArguments() {
+        return List.of();
     }
 
     @AfterAll

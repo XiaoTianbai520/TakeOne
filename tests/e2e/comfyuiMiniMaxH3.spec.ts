@@ -379,10 +379,10 @@ test("ComfyUI MiniMax H3 五模式预设、旧 h3Local3060 自动迁移与旧视
   await t2vNode.click();
 
   await expect(page.getByText(/暂不可用/)).toHaveCount(0);
-  await expect(page.locator(".promptCard .el-select.modelSelect")).toContainText("H3 文生视频");
+  await expect(t2vNode.locator(".promptCard .el-select.modelSelect")).toContainText("H3 文生视频");
 
   const promptsBeforeT2v = submittedPrompts.length;
-  await page.getByRole("button", { name: "生成视频", exact: true }).click();
+  await t2vNode.getByRole("button", { name: "生成视频", exact: true }).click();
   await expect.poll(() => submittedPrompts.length, { timeout: 20000 }).toBeGreaterThan(promptsBeforeT2v);
 
   const submittedT2v = submittedPrompts[submittedPrompts.length - 1];
@@ -399,10 +399,10 @@ test("ComfyUI MiniMax H3 五模式预设、旧 h3Local3060 自动迁移与旧视
   // 6. 选中旧版 H3 L2V 节点（连着 1 张尾帧图片）-> 直接生成并验证尾帧精确放在节点 16 / last_frame
   const l2vNode = page.locator(".vue-flow__node-videoGenerationNode", { hasText: "旧版 H3 尾帧视频节点" }).first();
   await l2vNode.click();
-  await expect(page.locator(".promptCard .el-select.modelSelect")).toContainText("H3 尾帧生视频");
+  await expect(l2vNode.locator(".promptCard .el-select.modelSelect")).toContainText("H3 尾帧生视频");
 
   const promptsBeforeL2v = submittedPrompts.length;
-  await page.getByRole("button", { name: "生成视频", exact: true }).click();
+  await l2vNode.getByRole("button", { name: "生成视频", exact: true }).click();
   await expect.poll(() => submittedPrompts.length, { timeout: 20000 }).toBeGreaterThan(promptsBeforeL2v);
 
   const submittedL2v = submittedPrompts[submittedPrompts.length - 1];

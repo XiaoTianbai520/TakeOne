@@ -351,10 +351,10 @@ test("ComfyUI Qwen 预设与旧供应商迁移：失败重试、再次迁移幂�
 
   // 下拉框已自动解析并显示迁移后的 Qwen 2.1 文生图，而非「暂不可用」
   await expect(page.getByText(/暂不可用/)).toHaveCount(0);
-  await expect(page.locator(".promptCard .el-select.modelSelect")).toContainText("Qwen 2.1 文生图");
+  await expect(legacyNode.locator(".promptCard .el-select.modelSelect")).toContainText("Qwen 2.1 文生图");
 
   const promptsBefore = submittedPrompts.length;
-  await page.getByRole("button", { name: "生成图片", exact: true }).click();
+  await legacyNode.getByRole("button", { name: "生成图片", exact: true }).click();
 
   // 8. 验证模拟 ComfyUI 收到精确的 Qwen 节点图（1K + 21:9 => 1568x672）并且节点渲染生成的 PNG 图片
   await expect.poll(() => submittedPrompts.length, { timeout: 20000 }).toBeGreaterThan(promptsBefore);

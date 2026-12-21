@@ -38,10 +38,24 @@ function checkCheckout(sha) {
   }
 }
 
-export async function verifyRelease(sha, checkout = checkCheckout, check = checkMain, run = execFileSync) {
+function pause(ms) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+export async function verifyRelease(sha, checkout = checkCheckout, check = checkMain, run = execFileSync, wait = pause) {
   checkout(sha);
   await check(sha);
-  run("bun", ["install", "--frozen-lockfile"], { stdio: "inherit" });
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      run("bun", ["install", "--frozen-lockfile"], { stdio: "inherit" });
+      break;
+    } catch (error) {
+      // 镜像源偶发返回损坏的 tarball（IntegrityCheckFailed），仅重试依赖安装，不跳过校验。
+      if (attempt >= 3) throw error;
+      console.warn(`依赖安装失败（第 ${attempt} 次），15 秒后重试：${error.message}`);
+      wait(15000);
+    }
+  }
   run("bun", ["run", "verify:all"], { stdio: "inherit" });
   checkout(sha);
   return check(sha);

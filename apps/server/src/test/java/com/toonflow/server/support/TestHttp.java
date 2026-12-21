@@ -43,12 +43,29 @@ public final class TestHttp {
 
     /** 会话用户请求：自动携带并更新 Cookie。 */
     public Response request(String method, String path, Object jsonBody) throws IOException {
-        return send(method, path, jsonBody, cookie == null ? Map.of() : Map.of("Cookie", "takeOneSession=" + cookie), true);
+        return request(method, path, jsonBody, Map.of());
+    }
+
+    /** 会话用户请求（附加请求头）：自动携带并更新 Cookie，extraHeaders 可覆盖同名头。 */
+    public Response request(String method, String path, Object jsonBody, Map<String, String> extraHeaders)
+            throws IOException {
+        Map<String, String> headers = new LinkedHashMap<>();
+        if (cookie != null) {
+            headers.put("Cookie", "takeOneSession=" + cookie);
+        }
+        headers.putAll(extraHeaders);
+        return send(method, path, jsonBody, headers, true);
     }
 
     /** 匿名请求：不带 Cookie（用于验证 401 门禁与公开端点）。 */
     public Response anonymous(String method, String path, Object jsonBody) throws IOException {
-        return send(method, path, jsonBody, Map.of(), false);
+        return anonymous(method, path, jsonBody, Map.of());
+    }
+
+    /** 匿名请求（附加请求头）：用于模拟反向代理写入的转发头等场景。 */
+    public Response anonymous(String method, String path, Object jsonBody, Map<String, String> extraHeaders)
+            throws IOException {
+        return send(method, path, jsonBody, extraHeaders, false);
     }
 
     /** 内部受信调用：注入令牌与用户头，可覆盖 remoteAddr 场景由服务端判定。 */

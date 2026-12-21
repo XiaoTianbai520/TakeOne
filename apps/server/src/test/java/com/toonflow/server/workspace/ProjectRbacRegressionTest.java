@@ -228,9 +228,15 @@ class ProjectRbacRegressionTest extends AbstractServerIntegrationTest {
         assertThat(wrongToken.status()).isEqualTo(401);
         assertThat(client().internal("GET", "/api/settings/get", null,
                 null, Long.toString(ownerId), Map.of()).status()).isEqualTo(401);
+        // Tomcat 受信代理阀门只信任回环代理写入的转发头：回环直连声明外部客户端后，
+        // 内部调用的来源判定必须以还原后的 8.8.8.8 为准并拒绝，而不是继续当作回环放行。
         TestHttp.Response spoofed = client().internal("GET", "/api/settings/get", null,
                 INTERNAL_TOKEN, Long.toString(ownerId), Map.of("X-Forwarded-For", "8.8.8.8"));
-        assertThat(spoofed.status()).isEqualTo(200);
+        assertThat(spoofed.status()).isEqualTo(401);
+        // 代理声明的客户端仍是回环时，内部调用保持可用。
+        TestHttp.Response loopbackClient = client().internal("GET", "/api/settings/get", null,
+                INTERNAL_TOKEN, Long.toString(ownerId), Map.of("X-Forwarded-For", "127.0.0.1"));
+        assertThat(loopbackClient.status()).isEqualTo(200);
     }
 
     @Test

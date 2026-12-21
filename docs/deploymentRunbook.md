@@ -1,6 +1,6 @@
 # TakeOne Agent 部署手册
 
-本手册供负责发布的 Agent 使用。日常发布从已确认的 `main` 提交构建 Linux 镜像，再按同一套验收项检查本地生产构建和线上。收到发布授权后执行上线，发布结果以线上页面、接口和容器状态为准。
+本手册供负责发布的 Agent 与维护者使用。TakeOne 在 `192.168.1.102` 上采用**前后端分离**部署：宿主 Nginx 在 80 端口提供 Web 静态资源并反向代理 `/api/`；单个 Java 后端容器只监听回环地址 `127.0.0.1:3000`。日常发布由 Jenkins 从 `main` 检出后，先通过发布闸门和全量自动测试，再由宿主脚本原子切换后端镜像与前端目录；任何切换后验收失败都会自动回滚。
 
 FFmpeg 默认采用 `auto`，优先使用数据目录中的下载版，再查找系统版。修改 `TAKEONE_FFMPEG_MODE` 时，向 Java 服务容器传入对应值并重启。`download` 仅使用下载版，`system` 要求容器 PATH 中具备 FFmpeg 和 FFprobe。管理员在「设置 → FFmpeg」安装并核对就绪状态。
 
@@ -10,162 +10,169 @@ FFmpeg 默认采用 `auto`，优先使用数据目录中的下载版，再查找
 
 需要续作旧版分集项目时，可将 `packages/optionalSkills/v118workflow/` 内的 `SKILL.md` 与 `references/` 一起压缩为 ZIP，在「设置 → 技能管理」按账号安装。
 
-## 1. 确认目标与版本
+## 1. 拓扑与版本
 
 | 项目 | 线上部署 |
 | --- | --- |
-| 服务入口 | `http://192.168.1.102:3000/#/home` |
-| Compose 项目 | `toonflow-live` |
-| 宿主机部署目录 | `/opt/apps/toonflow/deployment` |
-| Jenkins 入口 | `TakeOne` 任务，管理入口 `http://192.168.1.102:18081/job/TakeOne/` |
-| 容器与持久化 | 单后端容器 `toonflow-live-server-1` 挂载宿主机 `/data/toonflow` 到容器内 `/app/data`（原 Bun `agentRuntime` 容器已下线） |
-| 数据库 | 复用服务器现有的 `192.168.1.102:5432` 上的 `toonflow` 库 |
-| 版本记录 | 部署目录下的 `currentRelease` 记录最近通过发布脚本基础检查的版本，业务验收结果另存于该次发布记录 |
+| 服务入口 | `http://192.168.1.102`（Nginx 80 端口；`/#/home` 为工作台） |
+| Compose 项目 | `toonflow-live`，仅一个服务 `server` |
+| 宿主机部署目录 | `/opt/apps/toonflow/deployment`（`compose.yaml`、`.env`、`deploy.sh`、`rollback.sh`） |
+| Jenkins | `TakeOne` 任务，`http://192.168.1.102:18081/job/TakeOne/`；流水线定义在仓库根 `Jenkinsfile` |
+| Jenkins 工作区与缓存 | `/opt/apps/takeone-ci/workspace`、`/opt/apps/takeone-ci/m2`、`/opt/apps/takeone-ci/bun-cache` |
+| 后端容器 | `toonflow-live-server-1`，镜像 `toonflow-server:<提交SHA>`，`network_mode: host`，`SERVER_ADDRESS=127.0.0.1` |
+| 前端 | 宿主 `/var/www/takeone/releases/<提交SHA>/`，`/var/www/takeone/current` 为原子切换的符号链接 |
+| Nginx 站点 | `/etc/nginx/sites-available/takeone.conf` → `/etc/nginx/sites-enabled/takeone.conf` |
+| 数据库 | 复用服务器现有 `192.168.1.102:5432` 上的 `toonflow` 库 |
+| 数据与备份 | `/data/toonflow` → 容器 `/app/data`；迁移前备份在 `/data/backup/postgres/takeone-toonflow-<运行ID>.dump` |
+| 版本记录 | `currentRelease`（后端 SHA）、`currentWebRelease`（前端 SHA）、`currentMigrationsHash`（Flyway 脚本集指纹） |
 
-使用 MyUbuntu 已配置的 SSH 入口。若 `ssh myServer` 的域名解析失败，沿用已核验的 SSH 主机密钥，通过局域网连接。Jenkins 在发布工具容器内把部署目录挂载为 `/deploy`，因此容器标签里的 `/deploy/compose.yaml` 对应宿主机部署目录内的文件。宿主机 `/opt/apps/toonflow/compose.yaml` 是旧的回环服务配置，生产操作使用 `deployment/compose.yaml`。仓库根目录的 `compose.yaml` 会编排独立的 PostgreSQL 和相对宿主机路径挂载，仅作为独立栈配置，线上发布及需要使用服务器数据库的验证均按各自的既有配置执行。
-
-发布前记录目标提交、`currentRelease`、生产容器实际使用的镜像标签及 ID，并核对端口、数据挂载。旧版本镜像应保留用于回滚。部署目录下的 `.env` 由现有流程读取，排查时只输出所需的非敏感字段。容器检查使用指定字段的 `docker inspect --format`，发布记录中只保留状态、标识与诊断结果。
-
-```bash
-cd /opt/apps/toonflow/deployment
-cat currentRelease
-docker ps --filter label=com.docker.compose.project=toonflow-live \
-  --format '{{.Names}} {{.Image}} {{.Ports}} {{.Status}}'
-docker inspect --format '{{.Name}} {{.Config.Image}} {{.Image}} {{range .Mounts}}{{.Source}} -> {{.Destination}} {{end}}' \
-  toonflow-live-server-1
-```
-
-## 2. 上线前验证同一份代码
-
-### 2.1 首次接入门禁
-
-GitHub 托管运行器在目标为 `main` 的 PR、合并队列和 `main` 推送时执行 [CI 工作流](../.github/workflows/ci.yml)。检查覆盖门禁用例、类型检查、快速测试、前后端构建和 Linux 镜像内容。公开工作流不接收内网凭据。数据库和浏览器测试仅在受信任的内网环境中执行。
-
-**合并门禁**需要管理员单独启用。确认 PR 上的 `TakeOne / verify` 已成功且工作流已进入主分支后，在仓库根目录核对远端规则。首次安装时运行以下命令。已有同名规则时先对比配置，避免重复创建。
+SSH 别名 `myServer` 的 Tailscale 域名不可解析时，沿用已核验的主机密钥从局域网连接：
 
 ```bash
-repo=XiaoTianbai520/TakeOne
-gh api "repos/$repo/rulesets" --jq '.[] | [.id,.name,.enforcement]'
-gh api --method POST "repos/$repo/rulesets" --input .github/mainRuleset.json
-gh api "repos/$repo/rules/branches/main" --jq '.[].type'
+ssh -o BatchMode=yes -o ConnectTimeout=8 -o HostName=192.168.1.102 \
+  -o StrictHostKeyChecking=yes myServer
 ```
 
-[规则模板](../.github/mainRuleset.json) 要求经 PR 合并、解决未完成讨论、保持分支最新并通过指定 GitHub Actions 检查，禁止删除和强推。默认不要求额外审批人数。安装后用草稿 PR 核对 `gh pr checks <编号> --required`，确认失败或未完成的检查会阻止合并。
+Jenkins 运行在 Docker 容器 `jenkins` 中，仅挂载 `/opt/apps`、`/data/jenkins` 与 `/var/run/docker.sock`。流水线用 `nsenter` 进入宿主机命名空间执行 `deploy.sh`，不要修改 Jenkins 挂载。仓库根 `compose.yaml` 会编排独立 PostgreSQL 与相对路径挂载，仅供本地独立栈参考；线上始终使用 `/opt/apps/toonflow/deployment/compose.yaml`。
 
-**发布门禁**需要在现有 Jenkins 任务中单独接入。将下面的步骤放在获取部署锁、固定检出目标提交之后，构建镜像或切换容器之前。使用一次性干净目录和可信的 `main`，准备 Git、Bun、Node.js 24、JDK 21、Maven、Playwright Chromium 和指定远程库的隔离测试凭据。禁止在该节点运行外部 PR。用 Jenkins 凭据绑定注入测试库环境变量，关闭命令跟踪。
+## 2. 首次接入（一次性）
+
+### 2.1 GitHub Actions 与测试角色
+
+[CI 工作流](../.github/workflows/ci.yml) 托管运行器只跑不依赖内网的检查；不向其提供内网凭据。完整测试在 Jenkins 的 `takeone-ci:<SHA>` 工具镜像内执行（JDK 21、Maven 3.9、Bun 1.3.14、Node.js 24、Playwright 1.66.0 Chromium 与中文字体）。
+
+集成测试按 `TestDatabase.java` 的硬性约束只允许连接 `jdbc:postgresql://192.168.1.102:5432/toonflow`，每次随机创建 `test_v11_<hex>` Schema 并在结束时 `DROP SCHEMA ... CASCADE`。使用独立的最小权限角色 `takeone_ci`：`LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE INHERIT`，数据库级仅授予 `CONNECT, CREATE, TEMPORARY`；不授予 `public` Schema 的 `CREATE` 和业务表权限。
 
 ```bash
-set -eu
-: "${RELEASE_SHA:?需要审批时记录的完整提交 SHA}"
-bun run release:check "$RELEASE_SHA"
-test "$(git rev-parse HEAD)" = "$RELEASE_SHA"
+# 以服务器 postgres 容器超级用户执行；密码由部署方生成，不写入 Shell 历史或日志
+docker exec postgres psql -U root -d toonflow -v ON_ERROR_STOP=1 -v pw='<生成的高熵密码>' <<'SQL'
+CREATE ROLE takeone_ci LOGIN PASSWORD :'pw' NOSUPERUSER NOCREATEDB NOCREATEROLE INHERIT;
+GRANT CONNECT, CREATE, TEMPORARY ON DATABASE toonflow TO takeone_ci;
+ALTER ROLE takeone_ci SET statement_timeout = '20min';
+ALTER ROLE takeone_ci SET idle_in_transaction_session_timeout = '5min';
+SQL
 ```
 
-检查脚本要求当前目录与指定 SHA 一致，校验 GitHub 最新一次对应的 `main` 推送及镜像检查，然后执行锁定安装和 `bun run verify:all`，结束后再次检查工作区和远端分支。GitHub 不可达、结果缺失、测试失败或分支前移均返回非零状态。Jenkins 必须在非零时中止，后续构建复用已验证的提交，不得再次拉取浮动分支。若旧脚本自行检出 `main`，先将检查移入其检出步骤之后。保留手动发布授权和原回滚路径。
+测试凭据放在宿主机 `/opt/apps/takeone-ci/ci.env`，权限 `0600`，由 Jenkins 以 Docker `--env-file` 注入测试容器：
 
-接入验收时只运行检查阶段。先用错误 SHA 验证失败后不会进入构建，再用已通过推送检查的当前 SHA 验证通过，核对日志中的提交和运行链接。仓库中的配置文件不会自动修改远端规则或 Jenkins 任务。
+```dotenv
+TOONFLOW_DB_URL=jdbc:postgresql://192.168.1.102:5432/toonflow
+TOONFLOW_DB_USERNAME=takeone_ci
+TOONFLOW_DB_PASSWORD=<与数据库角色一致的密码>
+```
 
-### 2.2 每次发布
+凭据只保存在服务器，不提交到 Git、不写进 Jenkinsfile 或日志；需要轮换时同时 `ALTER ROLE takeone_ci PASSWORD ...` 并更新该文件。
 
-1. **固定发布来源。** 在新的检出或独立工作树验证已纳入正式发布的改动，记录完整 SHA，避免本地忽略文件或环境覆盖混入生产验证。触发 Jenkins 前核对部署脚本实际使用的 Git 仓库和分支，可用 `git ls-remote <部署脚本中的仓库地址> refs/heads/main` 对照目标 SHA。现有任务在执行时读取 `main` 的头部，发布方需要暂停合并或直接推送，直至 Jenkins 日志的 `Building <SHA>` 确认检出目标提交。若无法保持分支稳定，等到可确认的发布窗口再触发。工作区临时版若尚未进 `main`，先核对这次提交是否已包含需要保留的线上修复。
-2. **跑生产构建。** 使用仓库锁定的 Bun、JDK 和依赖，在开发机运行下面的检查。验证前端时使用 `vite preview` 打开的生产产物，另外用 Linux 镜像验证依赖安装、路径大小写、文件权限和运行时资源。需要数据库的测试沿用服务器 PostgreSQL 的独立测试 Schema，浏览器布局也可用固定测试数据验证，避免改动真实项目。
-3. **验证镜像内容。** 生产单后端镜像由 [服务端 Dockerfile](../apps/server/Dockerfile) 构建，内含编译后的 Web 静态资源、Java 21 AgentScope 单后端 Jar 和 `/app/packages/skills`。修改 Dockerfile、锁文件或内置技能时，发布前在现有 Linux 构建环境上先构建镜像，至少检查最终镜像中的资源路径和可读性。预检以线上 `linux/amd64` 平台和 Jenkins 的非敏感构建参数为准。
-4. **识别迁移。** 检查本次是否修改 Flyway 脚本、共享数据格式或生产挂载。涉及迁移时，按 Ubuntu 服务器规范备份相关数据库和持久化文件，核对恢复方式与新旧版本的兼容性，再执行发布。镜像回滚解决的是应用版本，已执行的数据库迁移需要按该变更的回退方案处理。
+### 2.2 Jenkins 任务改为读取仓库 Jenkinsfile
+
+原 `TakeOne` 任务为内联脚本，只调用旧 `deploy.sh`。接入后改为 **Pipeline script from SCM**：
+
+- SCM：Git，仓库 `https://github.com/XiaoTianbai520/TakeOne.git`，分支 `main`。
+- Script Path：`Jenkinsfile`（仓库根）。
+- 任务 `TakeOne` 名称与 `http://192.168.1.102:18081/job/TakeOne/` 地址不变；保留构建保留数与禁止并发构建设置。
+- 不要启用外部 PR 构建；该节点持有内网测试凭据与 Docker 权限。
+- 可在流水线首次成功后启用 **Poll SCM**（例如 `H/5 * * * *`）；仓库中的 Jenkinsfile 不自行启用定时轮询。推送事件经轮询发现后执行完整闸门并部署。
+- 合并保护规则见 `.github/mainRuleset.json`，需要仓库管理员单独应用；它不是部署必需前置，但建议启用。
+
+流水线阶段：
+
+1. **Checkout main**：固定记录完整 `RELEASE_SHA`。
+2. **Build CI toolchain image**：`docker build --network host -f deploy/ci/Dockerfile -t takeone-ci:<SHA>`，只基于服务器已有的 `oven/bun`、`maven` 镜像。
+3. **Release gate, build and full verification**：注入 `ci.env`，在 `takeone-ci:<SHA>` 中执行 `bun run release:check <SHA>`。发布闸门要求：工作区干净且 HEAD 等于目标 SHA；GitHub Actions `ci.yml` 针对该 SHA 的 `main` 推送成功且包含镜像构建检查；远端 `main` 仍指向同一 SHA；随后执行锁定安装与 `bun run verify:all`，结束后再次核对。镜像源偶发返回损坏 tarball 时，冻结安装最多重试两次（不跳过完整性校验），仍失败则中止，不进入部署。
+4. **Deploy on host**：`nsenter` 进入宿主，从已验证的工作区执行 `/bin/bash /opt/apps/takeone-ci/workspace/deploy/deploy.sh <SHA> /opt/apps/takeone-ci/workspace`；参数 `CONFIRM_MIGRATIONS` 映射为 `TAKEONE_MIGRATIONS_CONFIRMED=true|false`。无需预先覆盖宿主旧脚本，首次成功后脚本会把自身与 `rollback.sh` 安装到部署目录。
+
+首次接入先手动触发一次 `TakeOne`。若这是首次建立迁移基线，脚本在构建前以退出码 3 停下并提示需确认；核对后勾选 `CONFIRM_MIGRATIONS` 再跑一次。非迁移变更成功后，才启用 Poll SCM 实现 `main` 提交自动发布。
+
+## 3. 迁移闸门与备份
+
+`deploy.sh` 对 `apps/server/src/main/resources/db/migration` 下全部 `.sql` 排序后计算 SHA-256 指纹：
+
+- 指纹与 `currentMigrationsHash` 相同：普通发布，不改数据库结构。
+- 指纹变化、基线文件不存在或无法比较：在**构建镜像和改动线上之前**记录原因并 `exit 3`，等待人工确认；仅当 `TAKEONE_MIGRATIONS_CONFIRMED=true` 时继续。
+- 确认后、切换前执行 `docker exec postgres pg_dump -Fc -U root -d toonflow`，校验非空且 `pg_restore --list` 可读，保存为 `/data/backup/postgres/takeone-toonflow-<运行ID>.dump`（权限 0600），路径写入 `lastMigrationBackup`。
+- 迁移由新版本启动时 Flyway 执行。**自动回滚只恢复上一版应用镜像与前端，不回滚数据库**；不兼容迁移需要按备份人工恢复并先停写。
+
+## 4. 自动测试与发布前验证
+
+同一提交在 CI 工具镜像与 Jenkins 中执行：
 
 ```bash
-git status --short
-git rev-parse HEAD
-bun run release:check "$RELEASE_SHA"
-bun run --cwd apps/web preview --host 127.0.0.1
+bun run verify:all   # verify:all = verify + test:integration + test:e2e:built
 ```
 
-`vite preview` 可用于静态页面验证。验证登录后的布局时使用固定的测试响应，或在隔离环境接入 Java 网关。打开服务实际使用的 `/#/home` 路由，对比本地生产产物与线上。同一组截图使用相同的 CSS 视口、浏览器缩放、界面字体设置和数据。验收首页至少覆盖 `1280×800`、`1920×1080` 和 `2560×1440` 桌面视口，关注创作区、项目区、项目卡列数和横向溢出。
+- `verify`：门禁测试、Web 机械约束/旧品牌词检查、前端类型检查、Web 单元测试、Maven 后端编译与快速测试（排除 integration 组）、前端生产构建 `build/web`。
+- `test:integration`：经独立角色在远程 `toonflow` 的临时 Schema 上验证登录、权限、项目与迁移；不碰 `public` 真实数据。
+- `test:e2e:built`：编译 `tests/e2e` 后运行 `BrowserIT`，用真实 Java 后端、生产前端产物与 Playwright Chromium 验证；结果在 `output/` 与 `apps/server/target/surefire-reports/`，Jenkins 每次构建归档。
+- E2E 服务只监听随机本机端口，`BrowserIT` 为它追加 `--toonflow.media.allow-private-network=true`，让含占位公网 URL 的测试模板不依赖运行环境的 DNS/代理解析；全部 Java 集成测试与生产 `deploy/compose.yaml` 均不启用该覆盖。
+- 前端构建输出由 `apps/web/vite.config.ts` 固定到仓库根 `build/web`。
 
-在 Linux 上执行镜像预检时，从目标 SHA 的干净检出运行下面的命令。镜像标签含提交 SHA，发布记录注明预检与最终部署的镜像 ID。以下容器检查覆盖打包资源，Web 静态资源的实际 HTTP 状态在第 4 节验证。
+镜像与宿主脚本仍在开发机或服务器单独预检时可执行：
 
 ```bash
 sha="$(git rev-parse HEAD)"
-registry=https://registry.npmjs.org
-
-docker build --platform linux/amd64 --network host \
-  --build-arg "BUN_TARBALL_REGISTRY=$registry" \
-  -t "takeone-preflight-server:$sha" -f apps/server/Dockerfile .
-
+docker build --network host --platform linux/amd64 \
+  --build-arg BUN_TARBALL_REGISTRY=https://registry.npmjs.org \
+  -t "takeone-preflight-server:$sha" -f apps/server/Dockerfile --target backend .
 docker run --rm --network none --entrypoint sh "takeone-preflight-server:$sha" -ec '
   test -s /app/server.jar
-  test "$TOONFLOW_SKILLS_BUILTINDIR" = /app/packages/skills
   test -r "$TOONFLOW_SKILLS_BUILTINDIR/canvas/SKILL.md"
   test -r "$TOONFLOW_SKILLS_BUILTINDIR/workflow/SKILL.md"
 '
 ```
 
-## 3. 执行正式发布
+以上 `docker run` 检查只验证纯后端镜像内的 Jar 与内置技能，不依赖前端；Web 由 Nginx 从 `/var/www/takeone/current` 提供。
 
-1. 在 Jenkins 手动运行 **TakeOne** 任务。该任务使用宿主机部署目录内的 `deploy.sh`、`compose.yaml` 与 `.env`。脚本获取部署锁，在 Linux 上从同一提交构建两张镜像，使用提交 SHA 标记，再通过 `toonflow-live` Compose 切换版本。
-2. 监控同一个 Jenkins 任务直到结束。先核对 `Building <SHA>`。如果 SHA 不符，在切换前停止该任务，核实仍在运行的版本。若错误版本已切换，按第 5 节恢复。随后核对构建结果、两项容器健康检查与脚本的 HTTP 验证。新镜像构建失败时，先处理构建错误，继续保留运行中的版本。切换后基础验证失败时，检查脚本是否已回滚以及旧版是否恢复。
-3. 若首发或临时发布需要从工作区构建，必须有单独授权。记录基础 SHA 和补丁校验和，用唯一镜像标签标记版本并保留源码与上一版镜像。正式发布仍按已确认的 `main` 提交流程执行。
+## 5. 正常发布流程
 
-## 4. 从线上验收
-
-基础健康检查之外，按下表完成业务验证。本次发布引入的功能回归也要作为发布失败处理。登录态验收使用已授权的测试账号或现有浏览器会话。缺少访问时，由发布发起人指明获准的凭据入口或提供已登录会话，并将对应项目记为待验收。
-
-| 验收项 | 通过标准 |
-| --- | --- |
-| 版本与持久化 | `currentRelease`、容器镜像和发布记录吻合。`toonflow-live-server-1` 为 `healthy`，端口和持久化挂载符合第 1 节 |
-| 页面与登录边界 | 从局域网入口访问首页和 `/api/auth/bootstrap` 返回 200，未登录访问 `/api/settings/get`、`/api/skills/get` 返回 401 |
-| 桌面布局 | 同第 2 节条件对比线上与本地生产产物。当前首页从 1920 到 2560 CSS 像素时，创作区从 860 扩到 1100，项目区从 1080 扩到 1400。若两页整体呈固定倍率差异，检查浏览器的站点缩放和账号字号 |
-| 内置技能 | 核对两张最终镜像的内置技能目录。使用已有测试账号打开技能设置页，再在测试项目查询 `GET /api/agent/skills`，确认启用的内置技能可见。当前有 4 个内置技能。用 Agent 读取 `workflow` 的 `SKILL.md` 与一份 `references/` 文件，确认正文和引用均可打开 |
-| 静态资源 | 线上 HTML 引用的哈希 JS/CSS 返回 200。对工作台 JS 请求 gzip 时，响应应有 `Content-Encoding: gzip` |
-| Agent 与媒体 | 涉及运行时、代理或 FFmpeg 的发布，用已有测试账号验证相应入口。流式响应应按 [接口契约](apiContract.md) 逐段到达。先选只读检查，带费用的生成使用事先授权的测试用例 |
-| 数据回归 | 涉及账号、项目或存量迁移时，用既定测试账号和测试项目验证权限、读取与打开流程。相关日志和记录只含排查所需信息 |
-
-基础 HTTP 验证可从有局域网访问权限的机器执行：
-
-```bash
-appUrl=http://192.168.1.102:3000
-for path in / /api/auth/bootstrap; do
-  status=$(curl -sS --max-time 10 -o /dev/null -w '%{http_code}' "$appUrl$path")
-  printf '%s %s\n' "$path" "$status"
-  test "$status" = 200 || exit 1
-done
-for path in settings/get skills/get; do
-  status=$(curl -sS --max-time 10 -o /dev/null -w '%{http_code}' "$appUrl/api/$path")
-  printf '%s %s\n' "$path" "$status"
-  test "$status" = 401 || exit 1
-done
-```
-
-## 5. 失败回滚与交接
-
-先核对 Jenkins 日志和现场状态。如果脚本已恢复旧版并通过验证，记录失败点并结束本次发布。若切换后才发现回归，且旧镜像兼容当前数据，使用第 1 节记录的上一健康版本，在同一生产 Compose 项目内回滚。旧镜像不可用、版本不匹配或已执行不兼容迁移时，按事先核对的恢复方案处理。
-
-下面是可在 Ubuntu 宿主机执行的应用镜像回滚。先确认 `previous` 及其两张镜像 ID 与发布前的记录一致，配置仍兼容该版本，再执行命令。命令执行后用第 4 节复查受影响功能。
+1. 合并到 `main`（或推送 `main`），等待 GitHub Actions 与 Jenkins 轮询触发。首次接入、手工发布可在 Jenkins 点 **Build with Parameters**。
+2. 观察日志阶段：`Build CI toolchain image` → `Release gate, build and full verification` → `Deploy on host`。闸门失败不会构建生产镜像或改线上；测试失败同样不部署。
+3. `deploy.sh` 顺序：获取 `deploy.lock` → 校验提交/工具/前端产物 → 迁移闸门 → 构建 `toonflow-server:<SHA>`（`--target backend`）→ 前端目录原子就位 → 必要时备份数据库 → 快照旧 compose/Nginx/版本标记 → 启动新后端并做本机 200/401 门禁 → 原子切换前端 `current` → `nginx -t`、启用并重载 Nginx → 经 80 端口验收首页、bootstrap、401 门禁、全部 `/assets/` 哈希资源 200 与 gzip → 确认 3000 端口不能经局域网直连 → 写 `currentRelease`/`currentWebRelease`/`currentMigrationsHash` → 归档 `rollback/` → 清理超过 5 个的历史前端与镜像。
+4. 脚本在切换前把旧 compose、Nginx 配置、站点启用状态与版本标记保存在部署目录的临时快照中；此后任一步失败或收到中断信号，`trap` 会用该快照自动恢复旧后端与旧前端、恢复 Nginx 站点及原启用状态，并再次检查旧版；只有回滚验证也通过才算安全收尾，成功后才把快照归档为 `rollback/`。
+5. 运行中版本只读取非敏感诊断字段：
 
 ```bash
 cd /opt/apps/toonflow/deployment
-previous='<发布前记录的上一健康版本>'
-(
-  set -euo pipefail
-  umask 077
-  exec 9>deploy.lock
-  flock -n 9
-  docker image inspect --format '{{.Id}}' "toonflow-server:$previous" "toonflow-agent-runtime:$previous"
-  export TOONFLOW_RELEASE="$previous"
-  compose=(docker compose --project-name toonflow-live --project-directory "$PWD" --env-file .env -f compose.yaml)
-  "${compose[@]}" config --quiet
-  test "$("${compose[@]}" config --images | sort)" = \
-    "$(printf '%s\n' "toonflow-server:$previous" "toonflow-agent-runtime:$previous" | sort)"
-  "${compose[@]}" up -d --no-build --pull never --wait --wait-timeout 135
-  appUrl=http://192.168.1.102:3000
-  test "$(curl -sS --max-time 10 -o /dev/null -w '%{http_code}' "$appUrl/")" = 200
-  bootstrap=$(curl -fsS --max-time 10 "$appUrl/api/auth/bootstrap")
-  grep -Eq '"code"[[:space:]]*:[[:space:]]*200[[:space:]]*[,}]' <<< "$bootstrap"
-  test "$(curl -sS --max-time 10 -o /dev/null -w '%{http_code}' "$appUrl/api/settings/get")" = 401
-  marker=$(mktemp ./currentRelease.XXXXXX)
-  printf '%s\n' "$previous" > "$marker"
-  mv -- "$marker" currentRelease
-  "${compose[@]}" ps
-)
+cat currentRelease currentWebRelease currentMigrationsHash
+docker ps --filter label=com.docker.compose.project=toonflow-live \
+  --format '{{.Names}} {{.Image}} {{.Ports}} {{.Status}}'
+docker inspect --format '{{.Name}} {{.Config.Image}} {{.State.Health.Status}} {{range .Mounts}}{{.Source}} -> {{.Destination}} {{end}}' \
+  toonflow-live-server-1
+readlink -f /var/www/takeone/current
 ```
 
-跟踪一次发布时，保留线上地址、提交 SHA、实际镜像 ID、Jenkins 构建编号、上一版标签、迁移情况和验收结果。向发起人说明哪些检查实际执行了，以及是否有待处理的回归或回滚。保留上一健康版镜像和对应配置，生产更新沿用持久化数据，避免通过删除卷或清理整个 Docker 环境来重试。
+脚本自动从宿主发布工作区安装自身（`/opt/apps/toonflow/deployment/deploy.sh`）与 `rollback.sh`；人工重新执行脚本使用 `/bin/bash deploy.sh <SHA> /opt/apps/takeone-ci/workspace`，不要在未确认迁移时手动设置 `TAKEONE_MIGRATIONS_CONFIRMED=true`。
+
+## 6. 从线上验收
+
+基础健康检查之外，涉及功能的发布还要完成对应业务验证；登录态验收使用已授权的测试账号或现有会话，缺少访问时由发布发起人提供获准通道并记为待验收。
+
+```bash
+appUrl=http://192.168.1.102
+for path in / /api/auth/bootstrap; do
+  test "$(curl -sS --max-time 10 -o /dev/null -w '%{http_code}' "$appUrl$path")" = 200 || exit 1
+done
+for path in settings/get skills/get; do
+  test "$(curl -sS --max-time 10 -o /dev/null -w '%{http_code}' "$appUrl/api/$path")" = 401 || exit 1
+done
+curl -sS --max-time 3 http://192.168.1.102:3000/api/auth/bootstrap >/dev/null && exit 1 || true
+```
+
+| 验收项 | 通过标准 |
+| --- | --- |
+| 版本与持久化 | `currentRelease` 等于发布提交与后端镜像标签，`currentWebRelease` 指向同名前端目录；容器 `healthy`，`/data/toonflow` 挂载不变 |
+| 页面与登录边界 | `http://192.168.1.102/` 与 `/api/auth/bootstrap` 200；未登录 `/api/settings/get`、`/api/skills/get` 401；直连 3000 不可达 |
+| 静态资源 | 首页引用的哈希 JS/CSS 经 80 端口全部 200；JS/CSS 请求 gzip 返回 `Content-Encoding: gzip`；带 hash 的 `/assets/` 为长缓存，`index.html` 不缓存 |
+| 桌面布局 | 用已授权账号或固定测试响应核对首页在 `1280×800`、`1920×1080`、`2560×1440` 下无横向溢出且项目区布局正常 |
+| 内置技能 | 打开技能设置页，在测试项目查询 `GET /api/agent/skills` 确认启用的内置技能可见；用 Agent 只读打开 `workflow` 的 `SKILL.md` 与一份 `references/` |
+| Agent 与媒体 | 涉及运行时、代理或 FFmpeg 的发布，用已有测试账号验证相应入口；流式响应逐段到达；带费用的生成使用事先授权用例 |
+| 数据回归 | 涉及账号、项目或存量迁移时，用既定测试账号与测试项目验证权限、读取与打开流程；日志不输出凭据或完整项目内容 |
+
+## 7. 回滚与恢复
+
+- **切换前失败**：镜像构建、迁移闸门或后端启动失败时，旧容器与旧前端仍在运行或已由 trap 恢复，记录失败点并修复后重跑。
+- **切换后自动回滚**：脚本停止在非零状态，日志会显示是否恢复成功；Jenkins 失败不代表一定未回滚，要核对 `currentRelease`、容器健康与 80 端口验收。
+- **手动回滚一层**：`rollback/` 保留最近一次成功切换的快照（旧 compose、旧前端目录、Nginx 配置与站点启用状态、旧迁移指纹）。确认上一版本镜像与数据兼容后，在宿主机执行 `bash /opt/apps/toonflow/deployment/rollback.sh`；脚本恢复旧后端/前端/Nginx 并复验，完成后把快照改名留档，原 `rollback-consumed-*` 不删除。
+- **保留策略**：脚本保留最近 5 个前端目录和镜像（含运行版本与上一版），不清理旧数据库备份；不要删除 `/data/toonflow`、卷或整批 Docker 资源来“重试”。
+- **数据库恢复**：仅用于迁移不兼容且已决定人工恢复时。先停止新版本后端写入，按备份时间与 `pg_restore --list` 核对对象，再在独立库或按变更方案恢复；不要直接用自动回滚脚本还原数据库。
+- **Nginx 站点保护**：首次部署前若 Nginx 未运行，脚本把其他 `sites-enabled` 临时软链移到部署目录 `nginx-disabled-backup/<运行ID>/` 并停用 Nginx；回滚时恢复原启用列表并停止 Nginx。若 Nginx 原本运行，回滚会恢复旧 `takeone.conf` 与旧启用列表并重载。
+- 保留每次发布的 Jenkins 构建号、完整 SHA、镜像 ID、上一版标签、迁移指纹/备份路径、实际执行的测试与回滚结果，向发起人如实说明未验证项。

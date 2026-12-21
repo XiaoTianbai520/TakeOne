@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.toonflow.server.support.AbstractServerIntegrationTest;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -17,6 +18,13 @@ class BrowserIT extends AbstractServerIntegrationTest {
     @Override
     protected Path staticDirectory() {
         return root.resolve("build/web");
+    }
+
+    @Override
+    protected List<String> additionalServerArguments() {
+        // 浏览器夹具会登记仅含占位公网 URL 的供应商，不发起外网请求；测试服务监听随机本机端口，
+        // 关闭通用声明式供应商的 DNS 依赖校验，避免测试结果随运行环境的解析/代理状态波动。
+        return List.of("--toonflow.media.allow-private-network=true");
     }
 
     @Test

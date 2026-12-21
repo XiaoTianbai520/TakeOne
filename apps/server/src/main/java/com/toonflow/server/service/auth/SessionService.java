@@ -92,7 +92,10 @@ public class SessionService {
         return transaction;
     }
 
-    /** 客户端 IP 只取直连地址；代理头由运维在反向代理层保证可信。 */
+    /**
+     * 客户端 IP 取容器还原后的远端地址：仅当直连来源是受信代理（默认回环 Nginx）时，
+     * Tomcat 才会采信其写入的 X-Forwarded-For；其他来源的转发头一律忽略。
+     */
     public static String clientIp(HttpServletRequest request) {
         return request.getRemoteAddr() == null ? "" : request.getRemoteAddr();
     }
