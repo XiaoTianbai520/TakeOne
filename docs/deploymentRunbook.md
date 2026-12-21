@@ -1,6 +1,6 @@
 # TakeOne Agent 部署手册
 
-本手册供负责发布的 Agent 与维护者使用。TakeOne 在 `192.168.1.102` 上采用**前后端分离**部署：宿主 Nginx 在 80 端口提供 Web 静态资源并反向代理 `/api/`；单个 Java 后端容器只监听回环地址 `127.0.0.1:3000`。日常发布由 Jenkins 从 `main` 检出后，先通过发布闸门和全量自动测试，再由宿主脚本原子切换后端镜像与前端目录；任何切换后验收失败都会自动回滚。
+本手册供负责发布的 Agent 与维护者使用。TakeOne 在 `192.168.1.102` 上采用**前后端分离**部署：宿主 Nginx 在 80 端口提供 Web 静态资源并反向代理 `/api/`；单个 Java 后端容器只监听回环地址 `127.0.0.1:3100`。`127.0.0.1:3000` 由宿主上的旧 ToonFlow 兼容栈占用，TakeOne 不得停止或改动旧栈，因此固定使用 3100。日常发布由 Jenkins 从 `main` 检出后，先通过发布闸门和全量自动测试，再由宿主脚本原子切换后端镜像与前端目录；任何切换后验收失败都会自动回滚。
 
 FFmpeg 默认采用 `auto`，优先使用数据目录中的下载版，再查找系统版。修改 `TAKEONE_FFMPEG_MODE` 时，向 Java 服务容器传入对应值并重启。`download` 仅使用下载版，`system` 要求容器 PATH 中具备 FFmpeg 和 FFprobe。管理员在「设置 → FFmpeg」安装并核对就绪状态。
 
@@ -19,7 +19,7 @@ FFmpeg 默认采用 `auto`，优先使用数据目录中的下载版，再查找
 | 宿主机部署目录 | `/opt/apps/toonflow/deployment`（`compose.yaml`、`.env`、`deploy.sh`、`rollback.sh`） |
 | Jenkins | `TakeOne` 任务，`http://192.168.1.102:18081/job/TakeOne/`；流水线定义在仓库根 `Jenkinsfile` |
 | Jenkins 工作区与缓存 | `/opt/apps/takeone-ci/workspace`、`/opt/apps/takeone-ci/m2`、`/opt/apps/takeone-ci/bun-cache` |
-| 后端容器 | `toonflow-live-server-1`，镜像 `toonflow-server:<提交SHA>`，`network_mode: host`，`SERVER_ADDRESS=127.0.0.1` |
+| 后端容器 | `toonflow-live-server-1`，镜像 `toonflow-server:<提交SHA>`，`network_mode: host`，`SERVER_ADDRESS=127.0.0.1`，`TOONFLOW_SERVER_PORT=3100` |
 | 前端 | 宿主 `/var/www/takeone/releases/<提交SHA>/`，`/var/www/takeone/current` 为原子切换的符号链接 |
 | Nginx 站点 | `/etc/nginx/sites-available/takeone.conf` → `/etc/nginx/sites-enabled/takeone.conf` |
 | 数据库 | 复用服务器现有 `192.168.1.102:5432` 上的 `toonflow` 库 |
@@ -126,8 +126,8 @@ docker run --rm --network none --entrypoint sh "takeone-preflight-server:$sha" -
 
 1. 合并到 `main`（或推送 `main`），等待 GitHub Actions 与 Jenkins 轮询触发。首次接入、手工发布可在 Jenkins 点 **Build with Parameters**。
 2. 观察日志阶段：`Build CI toolchain image` → `Release gate, build and full verification` → `Deploy on host`。闸门失败不会构建生产镜像或改线上；测试失败同样不部署。
-3. `deploy.sh` 顺序：获取 `deploy.lock` → 校验提交/工具/前端产物 → 迁移闸门 → 构建 `toonflow-server:<SHA>`（`--target backend`）→ 前端目录原子就位 → 必要时备份数据库 → 快照旧 compose/Nginx/版本标记 → 启动新后端并做本机 200/401 门禁 → 原子切换前端 `current` → `nginx -t`、启用并重载 Nginx → 经 80 端口验收首页、bootstrap、401 门禁、全部 `/assets/` 哈希资源 200 与 gzip → 确认 3000 端口不能经局域网直连 → 写 `currentRelease`/`currentWebRelease`/`currentMigrationsHash` → 归档 `rollback/` → 清理超过 5 个的历史前端与镜像。
-4. 脚本在切换前把旧 compose、Nginx 配置、站点启用状态与版本标记保存在部署目录的临时快照中；此后任一步失败或收到中断信号，`trap` 会用该快照自动恢复旧后端与旧前端、恢复 Nginx 站点及原启用状态，并再次检查旧版；只有回滚验证也通过才算安全收尾，成功后才把快照归档为 `rollback/`。
+3. `deploy.sh` 顺序：获取 `deploy.lock` → 校验提交/工具/前端产物 → 迁移闸门 → 构建 `toonflow-server:<SHA>`（`--target backend`）→ 前端目录原子就位 → 必要时备份数据库 → 快照旧 compose/Nginx/版本标记 → 启动新后端并做本机 200/401 门禁（3100）→ 原子切换前端 `current` → `nginx -t`、启用并重载 Nginx → 经 80 端口验收首页、bootstrap、401 门禁、全部 `/assets/` 哈希资源 200 与 gzip → 确认 3000、3100 端口均不能经局域网直连 → 写 `currentRelease`/`currentWebRelease`/`currentMigrationsHash` → 归档 `rollback/` → 清理超过 5 个的历史前端与镜像。
+4. 脚本在切换前把旧 compose、Nginx 配置、站点启用状态、版本标记与上一版本后端地址（`PREV_BACKEND_URL`：旧 bridge 形态为 `http://192.168.1.102:3000`，新 host 形态为 `http://127.0.0.1:3100`）保存在部署目录的临时快照中；此后任一步失败或收到中断信号，`trap` 会用该快照自动恢复旧后端与旧前端、恢复 Nginx 站点及原启用状态，并按上一版本地址再次检查旧版；只有回滚验证也通过才算安全收尾，成功后才把快照归档为 `rollback/`。
 5. 运行中版本只读取非敏感诊断字段：
 
 ```bash
@@ -155,12 +155,14 @@ for path in settings/get skills/get; do
   test "$(curl -sS --max-time 10 -o /dev/null -w '%{http_code}' "$appUrl/api/$path")" = 401 || exit 1
 done
 curl -sS --max-time 3 http://192.168.1.102:3000/api/auth/bootstrap >/dev/null && exit 1 || true
+curl -sS --max-time 3 http://192.168.1.102:3100/api/auth/bootstrap >/dev/null && exit 1 || true
+curl -fsS --max-time 10 http://127.0.0.1:3100/api/auth/bootstrap >/dev/null
 ```
 
 | 验收项 | 通过标准 |
 | --- | --- |
 | 版本与持久化 | `currentRelease` 等于发布提交与后端镜像标签，`currentWebRelease` 指向同名前端目录；容器 `healthy`，`/data/toonflow` 挂载不变 |
-| 页面与登录边界 | `http://192.168.1.102/` 与 `/api/auth/bootstrap` 200；未登录 `/api/settings/get`、`/api/skills/get` 401；直连 3000 不可达 |
+| 页面与登录边界 | `http://192.168.1.102/` 与 `/api/auth/bootstrap` 200；未登录 `/api/settings/get`、`/api/skills/get` 401；经局域网直连 3000、3100 均不可达；仅本机回环 `127.0.0.1:3100` 可达 |
 | 静态资源 | 首页引用的哈希 JS/CSS 经 80 端口全部 200；JS/CSS 请求 gzip 返回 `Content-Encoding: gzip`；带 hash 的 `/assets/` 为长缓存，`index.html` 不缓存 |
 | 桌面布局 | 用已授权账号或固定测试响应核对首页在 `1280×800`、`1920×1080`、`2560×1440` 下无横向溢出且项目区布局正常 |
 | 内置技能 | 打开技能设置页，在测试项目查询 `GET /api/agent/skills` 确认启用的内置技能可见；用 Agent 只读打开 `workflow` 的 `SKILL.md` 与一份 `references/` |
@@ -171,7 +173,7 @@ curl -sS --max-time 3 http://192.168.1.102:3000/api/auth/bootstrap >/dev/null &&
 
 - **切换前失败**：镜像构建、迁移闸门或后端启动失败时，旧容器与旧前端仍在运行或已由 trap 恢复，记录失败点并修复后重跑。
 - **切换后自动回滚**：脚本停止在非零状态，日志会显示是否恢复成功；Jenkins 失败不代表一定未回滚，要核对 `currentRelease`、容器健康与 80 端口验收。
-- **手动回滚一层**：`rollback/` 保留最近一次成功切换的快照（旧 compose、旧前端目录、Nginx 配置与站点启用状态、旧迁移指纹）。确认上一版本镜像与数据兼容后，在宿主机执行 `bash /opt/apps/toonflow/deployment/rollback.sh`；脚本恢复旧后端/前端/Nginx 并复验，完成后把快照改名留档，原 `rollback-consumed-*` 不删除。
+- **手动回滚一层**：`rollback/` 保留最近一次成功切换的快照（旧 compose、旧前端目录、Nginx 配置与站点启用状态、旧迁移指纹、`PREV_BACKEND_URL`）。确认上一版本镜像与数据兼容后，在宿主机执行 `bash /opt/apps/toonflow/deployment/rollback.sh`；脚本恢复旧后端/前端/Nginx 并按上一版本后端地址复验，完成后把快照改名留档，原 `rollback-consumed-*` 不删除。对缺少 `PREV_BACKEND_URL` 的旧快照，脚本按快照 compose 是否 `network_mode: host` 推断（否则回退到旧的局域网 3000 地址）。
 - **保留策略**：脚本保留最近 5 个前端目录和镜像（含运行版本与上一版），不清理旧数据库备份；不要删除 `/data/toonflow`、卷或整批 Docker 资源来“重试”。
 - **数据库恢复**：仅用于迁移不兼容且已决定人工恢复时。先停止新版本后端写入，按备份时间与 `pg_restore --list` 核对对象，再在独立库或按变更方案恢复；不要直接用自动回滚脚本还原数据库。
 - **Nginx 站点保护**：首次部署前若 Nginx 未运行，脚本把其他 `sites-enabled` 临时软链移到部署目录 `nginx-disabled-backup/<运行ID>/` 并停用 Nginx；回滚时恢复原启用列表并停止 Nginx。若 Nginx 原本运行，回滚会恢复旧 `takeone.conf` 与旧启用列表并重载。

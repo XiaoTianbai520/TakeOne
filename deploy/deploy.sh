@@ -15,6 +15,12 @@ DATA_ROOT=${TAKEONE_DATA_ROOT:-/data/toonflow}
 BACKUP_ROOT=${TAKEONE_BACKUP_ROOT:-/data/backup/postgres}
 PG_CONTAINER=${TAKEONE_PG_CONTAINER:-postgres}
 APP_URL=${TAKEONE_APP_URL:-http://192.168.1.102}
+# 旧 ToonFlow 兼容栈占用回环 127.0.0.1:3000，TakeOne 后端固定改用 3100。
+BACKEND_HOST=127.0.0.1
+BACKEND_PORT=3100
+BACKEND_URL="http://$BACKEND_HOST:$BACKEND_PORT"
+LEGACY_BACKEND_URL="http://192.168.1.102:3000"
+LAN_HOST=192.168.1.102
 NGINX_SITE=/etc/nginx/sites-available/takeone.conf
 NGINX_LINK=/etc/nginx/sites-enabled/takeone.conf
 IMAGE_REPO=toonflow-server
@@ -131,10 +137,10 @@ smoke_public() {
 }
 
 smoke_local_backend() {
-    local body code
-    body=$(curl -fsS --max-time 10 http://127.0.0.1:3000/api/auth/bootstrap) || return 1
+    local base=${1:-$BACKEND_URL} body code
+    body=$(curl -fsS --max-time 10 "$base/api/auth/bootstrap") || return 1
     grep -qE '"code"[[:space:]]*:[[:space:]]*200[[:space:]]*[,}]' <<<"$body" || return 1
-    code=$(curl -sS --max-time 10 -o /dev/null -w '%{http_code}' http://127.0.0.1:3000/api/settings/get) || return 1
+    code=$(curl -sS --max-time 10 -o /dev/null -w '%{http_code}' "$base/api/settings/get") || return 1
     [[ "$code" == "401" ]]
 }
 
@@ -191,7 +197,7 @@ rollback_live() {
             log "ERROR: 上一版本后端恢复失败"
             rollback_ok=1
         fi
-        if smoke_local_backend; then
+        if smoke_local_backend "$PREV_BACKEND_URL"; then
             log "回滚后端本地冒烟通过"
         else
             log "ERROR: 回滚后端本地冒烟失败"
@@ -233,7 +239,7 @@ rollback_live() {
         log "Nginx 已恢复为回滚前的停用状态"
         if [[ -n "$PREV_RELEASE" ]]; then
             local code
-            code=$(curl -sS --max-time 10 -o /dev/null -w '%{http_code}' http://127.0.0.1:3000/api/settings/get)
+            code=$(curl -sS --max-time 10 -o /dev/null -w '%{http_code}' "$PREV_BACKEND_URL/api/settings/get")
             [[ "$code" == "401" ]] || { log "ERROR: 回滚后 401 门禁异常：$code"; rollback_ok=1; }
         fi
     fi
@@ -333,6 +339,11 @@ main() {
     elif [[ -L "$WEB_ROOT/current" ]]; then
         PREV_WEB=$(basename "$(readlink -f "$WEB_ROOT/current")")
     fi
+    # 旧部署形态（bridge + 3000 映射）从局域网地址访问；新形态（host + 回环 3100）从本机回环访问。
+    PREV_BACKEND_URL=$LEGACY_BACKEND_URL
+    if [[ -f "$APP_ROOT/compose.yaml" ]] && grep -qE '^[[:space:]]*network_mode:[[:space:]]*host' "$APP_ROOT/compose.yaml"; then
+        PREV_BACKEND_URL=$BACKEND_URL
+    fi
     log "目标版本 $RELEASE；上一后端 ${PREV_RELEASE:-<无>}；上一前端 ${PREV_WEB:-<无>}"
 
     local new_hash old_hash
@@ -427,6 +438,7 @@ APP_ROOT=$APP_ROOT
 WEB_ROOT=$WEB_ROOT
 APP_ENV=$APP_ENV
 APP_URL=$APP_URL
+PREV_BACKEND_URL=$PREV_BACKEND_URL
 EOF
 
     log "启动后端容器（会替换旧 toonflow-live 编排并移除旧 agentRuntime）"
@@ -445,10 +457,13 @@ EOF
     systemctl is-active --quiet nginx || die "Nginx 未处于运行状态"
     smoke_public "$APP_URL" || die "经 Nginx 的公网入口冒烟失败"
 
-    if curl -sS --max-time 3 -o /dev/null "http://192.168.1.102:3000/api/auth/bootstrap" 2>/dev/null; then
-        die "后端 3000 端口仍可从局域网地址访问，应仅监听 127.0.0.1"
-    fi
-    log "后端端口仅回环可达校验通过"
+    local check_port
+    for check_port in 3000 "$BACKEND_PORT"; do
+        if curl -sS --max-time 3 -o /dev/null "http://$LAN_HOST:$check_port/api/auth/bootstrap" 2>/dev/null; then
+            die "后端 $check_port 端口仍可从局域网地址访问，应仅监听 127.0.0.1"
+        fi
+    done
+    log "后端端口（3000 旧入口已关闭、$BACKEND_PORT 仅回环）校验通过"
 
     install -m 0755 "$WORKSPACE/deploy/deploy.sh" "$APP_ROOT/deploy.sh.new"
     mv -f -- "$APP_ROOT/deploy.sh.new" "$APP_ROOT/deploy.sh"
