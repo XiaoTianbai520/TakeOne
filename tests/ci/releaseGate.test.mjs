@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { checkMain, verifyRelease } from "../../scripts/releaseGate.mjs";
+import { checkMain, verifyRelease, waitForMain } from "../../scripts/releaseGate.mjs";
 
 const sha = "a".repeat(40);
 const other = "b".repeat(40);
@@ -35,6 +35,37 @@ test("检查缺失、跳过镜像预检或 GitHub 不可达时拒绝发布", asy
   const steps = [{ ...job.steps[0], conclusion: "skipped" }];
   await assert.rejects(checkMain(sha, github({ jobs: [{ ...job, steps }] })), /镜像检查/);
   await assert.rejects(checkMain(sha, async () => { throw new Error("offline"); }), /offline/);
+});
+
+test("GitHub Actions 仍在排队或执行时轮询等待成功后再放行", async () => {
+  const responses = [
+    { ...run, status: "queued", conclusion: null },
+    { ...run, status: "in_progress", conclusion: null },
+    run,
+  ];
+  let index = 0;
+  const fallback = github();
+  const read = async path => path.startsWith("actions/workflows/ci.yml/runs")
+    ? { workflow_runs: [responses[Math.min(index++, responses.length - 1)]] }
+    : fallback(path);
+  const waits = [];
+  assert.equal(await waitForMain(sha, read, ms => waits.push(ms)), run.html_url);
+  assert.equal(index, 4);
+  assert.deepEqual(waits, [15000, 15000]);
+});
+
+test("GitHub Actions 等待超时则拒绝发布", async () => {
+  const pending = { ...run, status: "in_progress", conclusion: null };
+  const read = async path => path.startsWith("actions/workflows/ci.yml/runs")
+    ? { workflow_runs: [pending] }
+    : assert.fail(`不应在完成前查询 ${path}`);
+  let clock = 0;
+  const waits = [];
+  await assert.rejects(waitForMain(sha, read, ms => {
+    waits.push(ms);
+    clock += ms;
+  }, { timeoutMs: 30000, pollMs: 15000, now: () => clock }), /等待 GitHub Actions 完成超时（status=in_progress）/);
+  assert.deepEqual(waits, [15000, 15000]);
 });
 
 test("完整验证期间 main 前移则旧结果失效", async () => {

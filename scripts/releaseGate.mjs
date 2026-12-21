@@ -31,6 +31,28 @@ export async function checkMain(sha, read = github) {
   return run.html_url;
 }
 
+export async function waitForMain(sha, read = github, wait = pause, {
+  timeoutMs = 20 * 60 * 1000,
+  pollMs = 15000,
+  now = Date.now,
+} = {}) {
+  const startedAt = now();
+  const runsPath = "actions/workflows/ci.yml/runs?branch=main&event=push&head_sha=" +
+    `${sha}&per_page=1`;
+  for (;;) {
+    const { workflow_runs: runs = [] } = await read(runsPath);
+    const run = runs.find(item => item?.head_sha === sha && item.head_branch === "main" &&
+      item.event === "push");
+    if (run?.status === "completed") return checkMain(sha, read);
+    if (now() - startedAt >= timeoutMs) {
+      throw new Error(run
+        ? `等待 GitHub Actions 完成超时（status=${run.status}）`
+        : "等待 GitHub Actions 运行创建超时");
+    }
+    wait(pollMs);
+  }
+}
+
 function checkCheckout(sha) {
   const git = (...args) => execFileSync("git", args, { encoding: "utf8" }).trim();
   if (git("rev-parse", "HEAD") !== sha || git("status", "--porcelain", "--untracked-files=all")) {
@@ -42,7 +64,7 @@ function pause(ms) {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
 
-export async function verifyRelease(sha, checkout = checkCheckout, check = checkMain, run = execFileSync, wait = pause) {
+export async function verifyRelease(sha, checkout = checkCheckout, check = waitForMain, run = execFileSync, wait = pause) {
   checkout(sha);
   await check(sha);
   for (let attempt = 1; ; attempt += 1) {
