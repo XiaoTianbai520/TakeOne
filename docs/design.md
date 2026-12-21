@@ -424,7 +424,7 @@ TakeOne 是面向短剧与视频创作团队的 **桌面浏览器 Web 工作台*
      - **最近项目区块（`.recentGrid`）**：首卡为 `+ 新建项目` 虚线玻璃卡，紧邻最近打开的 **3 个**项目卡片（与首卡构成桌面首屏 1 行 4 卡；无项目时右侧展示空态引导卡，完整列表通过「更多」或侧栏「项目」进入）；
      - **快捷创作模板（`.templateGrid`）**：固定 `3` 列简洁毛玻璃卡片（图标框 + 右上箭头 + 标题与描述，无彩色渐变封面）；
      - 底部隐私与账号隔离声明（`.homeFoot`）。
-   - **项目列表视图（`projects`）**：区块头（`项目列表 + 数量`、归属筛选胶囊 `全部 / 我拥有的 / 共享给我的`、右对齐工具组：新建项目、时间排序、网格/列表视图切换）+ 支持 FLIP 动画的项目网格/列表与空状态引导。
+   - **项目列表视图（`projects`）**：区块头（`项目列表 + 数量`、归属筛选胶囊 `全部 / 我拥有的 / 共享给我的`、右对齐工具组：新建项目、时间排序、网格/列表视图切换）+ 保留卡片 DOM 且平滑过渡容器高度的项目网格/列表与空状态引导。
 
 #### 3. 登录与注册页 `/login`
 
@@ -558,7 +558,7 @@ TakeOne 采用「**明度分层 + 1px 细边框优先、阴影仅用于浮层**�
 - **Don't（滥用彩色渐变与大面积类型色）**：不在首页项目卡/模板卡铺设杂乱彩色渐变占位封面；不得把文本/图像/视频/音频 4 类语义色铺作大面积装饰背景；不得给用户生成的图片/视频预览叠加主题滤镜。
 - **Do（桌面优先约束）**：所有布局、设计稿与验收以 `1280–2560px` 桌面浏览器为准；窄桌面窗口仅做面板收起、宽度压缩或双栏堆叠。
 - **Don't（移动端与桌面壳禁令）**：严禁制作手机样机设计稿（如 `390×844`），严禁编写 `@media (max-width: 767px)` 等手机专属布局或触控尺寸覆写，严禁设计桌面客户端下载入口或宿主目录选择器。
-- **Do（轻弹润物理动效与五维按钮手感）**：胶囊滑块（`layoutId`）、列表重排（FLIP）、面板展开与停靠↔悬浮形变使用 `motion-v` 轻弹润弹簧（默认 `stiffness: 360, damping: 21`）；按钮具备悬停弹簧微浮、光标追踪液态镜面高光、微磁吸、语义图标微动与点击波纹；全部动效必须完整响应 `prefers-reduced-motion: reduce`。
+- **Do（分层物理动效与五维按钮手感）**：微交互与局部控件（胶囊滑块 `layoutId` 用 `springSnappy` 防连续切换过冲、侧栏指示条与轻浮层用 `springBouncy`）保留 `motion-v` 物理弹簧手感，按钮具备悬停弹簧微浮、光标追踪液态镜面高光、微磁吸、语义图标微动与点击波纹；大面积结构性布局变换（侧栏折展、工作区画布与 Agent 停靠↔悬浮/开关、项目筛选容器高度与网格↔列表切换）优先零叠卡、零越界、零过冲与低延迟，统一使用无过冲布局令牌 `--tf-ease-layout`（`cubic-bezier(0.4, 0, 0.2, 1)`）与 `--tf-dur-layout`（`360ms`），且拖拽/键盘/视口调宽保持零滞后瞬时贴边；全部动效完整响应 `prefers-reduced-motion: reduce`。
 - **Don't（低效滥用与视觉噪音）**：不在超过 24 节点的大画布上对每个节点无上限开启实时 `backdrop-filter`；不使用无交互意义的循环闪烁或高饱和霓虹特效；网格圆点背景页统一复用 `pointerGlow.vue`。
 - **Do（严格嵌套圆角与双轨边界）**：外容器圆角统一由 `--ui-radius` 按 `外圆角 = 内圆角 + 内边距` 派生；首页与工作台核心交互面使用轻量自研原语（`liquidButton.vue` / `springSegmented.vue` / `modelPickerButton.vue` / `motionTokens.ts`），设置/表格/复杂表单继续复用 Element Plus（全站浮层已在 `main.scss` 统一毛玻璃化）。
 
@@ -566,7 +566,7 @@ TakeOne 采用「**明度分层 + 1px 细边框优先、阴影仅用于浮层**�
 
 | 原语 / 组件 | 源码路径 | 核心导出与用途 |
 | --- | --- | --- |
-| 弹簧与液态表面原语 | `apps/web/src/components/ui/motionTokens.ts` | `springBouncy` / `springLayout` / `springPanel` / `springSnappy`、`useLiquidSurface`、`prefersReducedMotion` |
+| 弹簧与液态表面原语 | `apps/web/src/components/ui/motionTokens.ts` | `springBouncy` / `springPanel` / `springSnappy`、`useLiquidSurface`、`prefersReducedMotion` |
 | 五维液态玻璃按钮 | `apps/web/src/components/ui/liquidButton.vue` | `variant`（`primary` / `glass` / `icon` / `subtle` / `danger`，默认 `glass`）、光标追踪高光、微磁吸、语义图标微动、双主题波纹 |
 | 弹簧分段胶囊 | `apps/web/src/components/ui/springSegmented.vue` | 基于 `motion-v` `LayoutGroup` + `layoutId` 的平滑形变胶囊，支持 roving tabindex 与方向键切换；若需绝对定位必须外包 slot 容器 |
 | 节点按钮化模型选择器 | `apps/web/src/nodes/nodeCore/components/modelPickerButton.vue` | 胶囊按钮触发 + 毛玻璃分组弹层 + 顶部搜索（总模型数 `> 6` 时显示）+ 键盘方向键导航与焦点环，保留 `.el-select.modelSelect` 兼容 E2E |

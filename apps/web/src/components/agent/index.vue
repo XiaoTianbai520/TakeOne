@@ -1,5 +1,5 @@
 <template>
-  <section v-show="visible" class="agent">
+  <section class="agent">
     <agentMenu
       :key="conversationKey"
       :name="name"

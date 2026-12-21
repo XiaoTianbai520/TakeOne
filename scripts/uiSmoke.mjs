@@ -3,6 +3,13 @@ import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "@playwright/test";
+import {
+  assertCondition,
+  verifyAgentMotion,
+  verifyProjectLayoutMotion,
+  verifySidebarMotion,
+  verifyViewSwitchMotion,
+} from "./uiSmokeMotion.mjs";
 
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const buildDir = path.join(rootDir, "build/web");
@@ -88,6 +95,9 @@ function createMockState(theme) {
     directory: "/mock/projects/smoke-demo",
     role: "owner",
     ownerId: 1,
+    ownerUserId: 1,
+    ownerUsername: "smoke",
+    ownerNickname: "TakeOne 创作者",
     ownerName: "SmokeUser",
     memberCount: 1,
     updatedAt: "2026-12-20T12:00:00Z",
@@ -160,9 +170,9 @@ async function attachApiMocks(page, state) {
       return ok([
         { ...state.project, lastOpenedAt: now },
         { ...state.project, id: 2, name: "历史项目二", directory: "smoke-project-2", lastOpenedAt: now - 1000 },
-        { ...state.project, id: 3, name: "历史项目三", directory: "smoke-project-3", lastOpenedAt: now - 2000 },
-        { ...state.project, id: 4, name: "历史项目四", directory: "smoke-project-4", lastOpenedAt: now - 3000 },
-        { ...state.project, id: 5, name: "历史项目五", directory: "smoke-project-5", lastOpenedAt: now - 4000 },
+        { ...state.project, id: 3, name: "历史项目三", directory: "smoke-project-3", ownerUserId: 2, ownerUsername: "collaborator", ownerNickname: "协作者", lastOpenedAt: now - 2000 },
+        { ...state.project, id: 4, name: "历史项目四", directory: "smoke-project-4", ownerUserId: 2, ownerUsername: "collaborator", ownerNickname: "协作者", lastOpenedAt: now - 3000 },
+        { ...state.project, id: 5, name: "历史项目五", directory: "smoke-project-5", ownerUserId: 3, ownerUsername: "reviewer", ownerNickname: "评审者", lastOpenedAt: now - 4000 },
       ]);
     }
     if (p === "/api/workspaces/check") return ok({ directory: state.project.directory, projectId: state.project.id, role: "owner" });
@@ -205,10 +215,6 @@ async function attachApiMocks(page, state) {
   });
 }
 
-function assertCondition(condition, message) {
-  if (!condition) throw new Error(`UI Smoke 断言失败: ${message}`);
-}
-
 async function verifyTheme(browser, baseUrl, theme) {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const page = await context.newPage();
@@ -227,6 +233,11 @@ async function verifyTheme(browser, baseUrl, theme) {
   const recentCardCount = await page.locator(".recentGrid .projectCard").count();
   assertCondition(recentCardCount === 3, `[${theme}] /home 最近项目应仅显示 3 个，实际为 ${recentCardCount}`);
   await page.screenshot({ path: path.join(outDir, `home-${theme}.png`) });
+
+  // 1a. Home motion checks: sidebar, view switch, project grid/list/filter & segmented control
+  await verifySidebarMotion(page, theme);
+  await verifyViewSwitchMotion(page, theme);
+  await verifyProjectLayoutMotion(page, theme);
 
   // 2. Enter /workspace via project card click
   const projectCard = page.getByText("冒烟演示项目").first();
@@ -292,6 +303,9 @@ async function verifyTheme(browser, baseUrl, theme) {
   );
 
   await page.screenshot({ path: path.join(outDir, `workspace-canvas-${theme}.png`) });
+
+  // 2d. Agent dock/float/close/reopen & keyboard resize sync
+  await verifyAgentMotion(page, theme);
 
   // 3. Switch to Document panel & Settings dialog on dark flagship theme
   if (theme === "dark") {

@@ -7,13 +7,6 @@ export const springBouncy = {
   mass: 0.96,
 };
 
-export const springLayout = {
-  type: "spring" as const,
-  stiffness: 340,
-  damping: 23,
-  mass: 0.94,
-};
-
 export const springPanel = {
   type: "spring" as const,
   stiffness: 320,

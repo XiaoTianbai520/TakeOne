@@ -2,16 +2,14 @@
   <el-dropdown class="accountMenu" :class="{ sidebarMenu: sidebar }" trigger="click" :placement="compact || sidebar ? 'right-end' : 'bottom-end'" :showArrow="false" @command="handleCommand">
     <button class="accountTrigger" :class="{ compact, sidebar }" type="button" :title="compact ? displayText : undefined" :aria-label="`当前账号 ${displayText}`" aria-haspopup="menu">
       <span class="avatar" aria-hidden="true">{{ initial }}</span>
-      <template v-if="!compact">
-        <span v-if="sidebar" class="sidebarAccountMeta">
-          <strong class="accountName">{{ displayText }}</strong>
-          <span class="accountRole">{{ user?.role === "admin" ? "系统管理员" : "创作者" }}</span>
-        </span>
-        <template v-else>
-          <span class="accountName">{{ displayText }}</span>
-          <el-tag v-if="user?.role === 'admin'" size="small" effect="plain" class="roleTag">管理员</el-tag>
-          <icon-chevron-down :size="14" aria-hidden="true" />
-        </template>
+      <span v-if="sidebar" class="sidebarAccountMeta" :aria-hidden="compact || undefined">
+        <strong class="accountName">{{ displayText }}</strong>
+        <span class="accountRole">{{ user?.role === "admin" ? "系统管理员" : "创作者" }}</span>
+      </span>
+      <template v-else-if="!compact">
+        <span class="accountName">{{ displayText }}</span>
+        <el-tag v-if="user?.role === 'admin'" size="small" effect="plain" class="roleTag">管理员</el-tag>
+        <icon-chevron-down :size="14" aria-hidden="true" />
       </template>
     </button>
     <template #dropdown>
@@ -167,8 +165,15 @@ async function savePassword() {
     display: flex;
     flex-direction: column;
     min-width: 0;
+    max-width: 140px;
+    overflow: hidden;
+    opacity: 1;
+    white-space: nowrap;
     text-align: left;
     line-height: 1.3;
+    transition:
+      max-width var(--tf-dur-layout) var(--tf-ease-layout),
+      opacity var(--tf-dur-base) var(--tf-ease-layout);
     strong { color: var(--tf-text); font-size: 12.5px; font-weight: 500; }
     .accountRole { color: var(--tf-text-3); font-size: 10.5px; }
   }
@@ -179,11 +184,19 @@ async function savePassword() {
     gap: 10px;
     width: 100%;
     max-width: none;
-    height: auto;
-    padding: 7px 10px 7px 7px;
+    height: 42px;
+    padding: 6px 10px 6px 7px;
     border-color: var(--tf-line-soft);
     border-radius: var(--tf-r-card);
     background: var(--tf-glass-pill-track);
+    overflow: hidden;
+    transition:
+      border-color var(--tf-dur-fast) ease,
+      background-color var(--tf-dur-fast) ease,
+      color var(--tf-dur-fast) ease,
+      gap var(--tf-dur-layout) var(--tf-ease-layout),
+      padding var(--tf-dur-layout) var(--tf-ease-layout),
+      transform var(--tf-dur-spring) var(--tf-ease-bouncy);
     &:hover {
       border-color: var(--tf-line-strong);
       background: var(--tf-glass-card-hover);
@@ -201,7 +214,17 @@ async function savePassword() {
     background: transparent;
     &:hover { background: var(--tf-glass-pill-track); }
     .avatar { width: 28px; height: 28px; }
-    &.sidebar { width: 100%; height: 42px; padding: 6px; }
+    &.sidebar {
+      justify-content: flex-start;
+      gap: 0;
+      width: 100%;
+      height: 42px;
+      padding: 6px 7px;
+      .sidebarAccountMeta {
+        max-width: 0;
+        opacity: 0;
+      }
+    }
   }
 }
 .dialogHint { margin: 0; color: var(--el-text-color-secondary); font-size: 12px; }

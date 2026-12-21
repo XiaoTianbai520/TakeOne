@@ -1,5 +1,5 @@
 <template>
-  <main class="workspacePage" :style="{ '--agentWidth': `${agentVisible ? agentWidth : 0}px` }">
+  <main class="workspacePage" :class="{ agentLayoutAnimating }" :style="{ '--agentWidth': `${agentVisible ? agentWidth : 0}px` }">
     <div class="ambientBackdrop" aria-hidden="true">
       <div class="ambientOrb orb1" />
       <div class="ambientOrb orb2" />
@@ -130,10 +130,10 @@
                   key="agent-launch"
                   class="agentButtonWrap"
                   :class="{ standalone: activePanel !== 'canvas' }"
-                  :initial="{ opacity: 0, scale: 0.65, y: 6 }"
+                  :initial="{ opacity: 0, scale: 0.72, y: 6 }"
                   :animate="{ opacity: 1, scale: 1, y: 0 }"
-                  :exit="{ opacity: 0, scale: 0.65, y: 6 }"
-                  :transition="springBouncy">
+                  :exit="{ opacity: 0, scale: 0.78, y: 4, transition: { duration: 0.16, ease: [0.4, 0, 0.2, 1] } }"
+                  :transition="springSnappy">
                   <el-tooltip content="TakeOne Agent" placement="top" :showArrow="false" :hideAfter="0">
                     <liquidButton
                       class="agentButton"
@@ -153,7 +153,7 @@
         </section>
       </div>
     </section>
-    <floatingAgent v-model="agentVisible" :topOffset="56" @resize="agentWidth = $event" />
+    <floatingAgent v-model="agentVisible" :topOffset="56" @resize="agentWidth = $event" @layoutAnimating="agentLayoutAnimating = $event" />
     <settings v-model="settingsVisible" v-model:panel="settingsPanel" />
     <el-dialog v-model="manualVisible" title="使用手册" width="min(860px, calc(100vw - 48px))" alignCenter appendToBody destroyOnClose>
       <div class="manualContent"><messageMarkdown :content="userManual" /></div>
@@ -170,7 +170,7 @@ import { IconVector, IconFileText, IconPointer, IconHandStop, IconPlus, IconHelp
 import { ElMessage, ElMessageBox } from "element-plus";
 import liquidButton from "@/components/ui/liquidButton.vue";
 import springSegmented, { type SpringSegmentOption } from "@/components/ui/springSegmented.vue";
-import { springBouncy } from "@/components/ui/motionTokens";
+import { springBouncy, springSnappy } from "@/components/ui/motionTokens";
 import settings from "@/components/settings/index.vue";
 import { useWorkspaceStore } from "@/stores/workspace";
 import userManual from "../../../../../docs/userManual.md?raw";
@@ -194,6 +194,7 @@ const panelOptions: SpringSegmentOption<"canvas" | "document">[] = [
 ];
 const agentVisible = ref(true);
 const agentWidth = ref(0);
+const agentLayoutAnimating = ref(false);
 const assetsVisible = ref(false);
 const assetLibraryRef = ref<InstanceType<typeof assetLibrary>>();
 const settingsVisible = ref(false);
@@ -502,6 +503,13 @@ function saveDocumentNode(directory: string, canvasPath: string, nodeId: string,
     width: calc(100% - var(--agentWidth, 0px));
     container: workspaceTools / inline-size;
     pointer-events: none;
+  }
+  &.agentLayoutAnimating {
+    .canvasPanel,
+    .documentPanelHost,
+    .workspaceTools {
+      transition: width var(--tf-dur-layout) var(--tf-ease-layout);
+    }
   }
   .bottomTools {
     position: absolute;

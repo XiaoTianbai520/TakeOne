@@ -23,12 +23,18 @@
           v-if="modelValue === item.value"
           :layoutId="indicatorId"
           class="segmentIndicator"
-          :transition="springBouncy" />
+          :transition="springSnappy" />
         <span v-if="item.icon" class="segmentIcon" aria-hidden="true">
           <component :is="item.icon" :size="iconSize" />
         </span>
-        <span v-if="!compact && !collapsed && item.label" class="segmentLabel">{{ item.label }}</span>
-        <span v-if="!compact && !collapsed && item.badge !== undefined" class="segmentBadge">{{ item.badge }}</span>
+        <span
+          v-if="!compact && item.label && (orientation === 'vertical' || !collapsed)"
+          class="segmentLabel"
+          :aria-hidden="collapsed || undefined">{{ item.label }}</span>
+        <span
+          v-if="!compact && item.badge !== undefined && (orientation === 'vertical' || !collapsed)"
+          class="segmentBadge"
+          :aria-hidden="collapsed || undefined">{{ item.badge }}</span>
       </button>
     </div>
   </LayoutGroup>
@@ -37,7 +43,7 @@
 <script setup lang="ts" generic="T extends string = string">
 import { computed, nextTick, useId, type Component, type ComponentPublicInstance } from "vue";
 import { LayoutGroup, Motion } from "motion-v";
-import { springBouncy } from "./motionTokens";
+import { springSnappy } from "./motionTokens";
 
 export interface SpringSegmentOption<V extends string = string> {
   value: V;
@@ -205,6 +211,7 @@ function onOptionKeydown(event: KeyboardEvent, index: number) {
     align-items: stretch;
     gap: 4px;
     width: 100%;
+    max-width: 240px;
     padding: 0;
     border: 0;
     border-radius: 0;
@@ -212,16 +219,21 @@ function onOptionKeydown(event: KeyboardEvent, index: number) {
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
     box-shadow: none;
+    transition: max-width var(--tf-dur-layout) var(--tf-ease-layout);
 
     .segmentOption {
       justify-content: flex-start;
       gap: 10px;
       width: 100%;
       height: 38px;
-      padding: 0 10px 0 8px;
+      padding: 0 8px;
       border-radius: var(--tf-r-control);
       font-size: 13px;
       text-align: left;
+      overflow: hidden;
+      transition:
+        color var(--tf-dur-fast) ease,
+        gap var(--tf-dur-layout) var(--tf-ease-layout);
     }
 
     .segmentIcon {
@@ -230,9 +242,43 @@ function onOptionKeydown(event: KeyboardEvent, index: number) {
       flex: 0 0 28px;
     }
 
-    &.collapsed .segmentOption {
-      justify-content: center;
-      padding: 0;
+    .segmentLabel {
+      min-width: 0;
+      max-width: 140px;
+      overflow: hidden;
+      opacity: 1;
+      transition:
+        max-width var(--tf-dur-layout) var(--tf-ease-layout),
+        opacity var(--tf-dur-base) var(--tf-ease-layout);
+    }
+
+    .segmentBadge {
+      max-width: 48px;
+      overflow: hidden;
+      opacity: 1;
+      transition:
+        max-width var(--tf-dur-layout) var(--tf-ease-layout),
+        padding var(--tf-dur-layout) var(--tf-ease-layout),
+        opacity var(--tf-dur-base) var(--tf-ease-layout);
+    }
+
+    &.collapsed {
+      max-width: 44px;
+
+      .segmentOption {
+        gap: 0;
+      }
+
+      .segmentLabel {
+        max-width: 0;
+        opacity: 0;
+      }
+
+      .segmentBadge {
+        max-width: 0;
+        padding-inline: 0;
+        opacity: 0;
+      }
     }
   }
 }

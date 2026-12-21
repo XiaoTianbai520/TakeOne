@@ -12,14 +12,15 @@
       <div class="sidebarHeader">
         <div class="brand">
           <span class="brandMark"><img class="brandLogo" :src="logoUrl" alt="" /></span>
-          <span v-if="!sidebarCollapsed" class="brandWord">TakeOne</span>
+          <span class="brandWord" :aria-hidden="sidebarCollapsed || undefined">TakeOne</span>
         </div>
         <button
-          v-if="!sidebarCollapsed"
           class="sidebarToggleButton"
           type="button"
           title="收起侧栏"
           aria-label="收起侧栏"
+          :disabled="sidebarCollapsed"
+          :aria-hidden="sidebarCollapsed || undefined"
           @click="sidebarCollapsed = true">
           <icon-layout-sidebar-left-collapse :size="16" aria-hidden="true" />
         </button>
@@ -36,13 +37,12 @@
 
         <button
           class="sidebarActionItem"
-          :class="{ collapsed: sidebarCollapsed }"
           type="button"
           aria-label="设置"
           :title="sidebarCollapsed ? '设置' : undefined"
           @click="openSettings()">
           <span class="navIconSlot" aria-hidden="true"><icon-settings :size="17" /></span>
-          <span v-if="!sidebarCollapsed" class="navLabel">设置</span>
+          <span class="navLabel" :aria-hidden="sidebarCollapsed || undefined">设置</span>
         </button>
       </nav>
 
@@ -55,14 +55,16 @@
     <div class="mainColumn">
       <header class="utilityBar">
         <div class="utilityLeft">
-          <liquidButton
-            v-if="sidebarCollapsed"
-            variant="icon"
-            title="展开侧栏"
-            aria-label="展开侧栏"
-            @click="sidebarCollapsed = false">
-            <template #icon><icon-layout-sidebar-left-expand :size="16" /></template>
-          </liquidButton>
+          <span class="sidebarExpandSlot" :class="{ open: sidebarCollapsed }" :aria-hidden="!sidebarCollapsed || undefined">
+            <liquidButton
+              variant="icon"
+              title="展开侧栏"
+              aria-label="展开侧栏"
+              :disabled="!sidebarCollapsed"
+              @click="sidebarCollapsed = false">
+              <template #icon><icon-layout-sidebar-left-expand :size="16" /></template>
+            </liquidButton>
+          </span>
           <span class="pageCrumb">{{ activeView === "home" ? "首页 · 创意与最近项目" : "项目 · 全部与协作项目" }}</span>
         </div>
 
@@ -92,16 +94,11 @@
       </header>
 
       <main class="stageScroll">
-        <AnimatePresence mode="wait">
-          <!-- ==================== VIEW 1: HOME OVERVIEW ==================== -->
-          <Motion
-            v-if="activeView === 'home'"
-            key="home"
-            :initial="{ opacity: 0, y: 10, scale: 0.992 }"
-            :animate="{ opacity: 1, y: 0, scale: 1 }"
-            :exit="{ opacity: 0, y: -6, scale: 0.992 }"
-            :transition="springBouncy"
-            class="homeCanvas">
+        <!-- ==================== VIEW 1: HOME OVERVIEW ==================== -->
+        <div
+          v-if="activeView === 'home'"
+          key="home"
+          class="homeCanvas viewEnter">
             <section class="creationPanel" aria-label="创建项目">
               <div class="compactGreeting">
                 <span class="greetingMark" aria-hidden="true"><img class="greetingLogo" :src="logoUrl" alt="" /></span>
@@ -322,17 +319,13 @@
               <icon-lock :size="13" />
               <span>画布与素材保存在你的账号空间 · 模型 Key 与个人记忆按账号隔离</span>
             </footer>
-          </Motion>
+          </div>
 
-          <!-- ==================== VIEW 2: FULL PROJECTS LIST ==================== -->
-          <Motion
-            v-else
-            key="projects"
-            :initial="{ opacity: 0, y: 10, scale: 0.992 }"
-            :animate="{ opacity: 1, y: 0, scale: 1 }"
-            :exit="{ opacity: 0, y: -6, scale: 0.992 }"
-            :transition="springBouncy"
-            class="projectsCanvas">
+        <!-- ==================== VIEW 2: FULL PROJECTS LIST ==================== -->
+        <div
+          v-else
+          key="projects"
+          class="projectsCanvas viewEnter">
             <section class="projectList" aria-labelledby="projectListTitle">
               <div class="sectionHeader">
                 <h2 id="projectListTitle">
@@ -378,17 +371,11 @@
                 </div>
               </div>
 
-              <div v-if="filteredProjects.length" class="projectItems" :class="{ listView: viewMode === 'list' }">
-                <AnimatePresence mode="popLayout">
-                  <Motion
+              <div ref="projectItemsViewportRef" class="projectItemsViewport" @transitionend="onProjectHeightEnd">
+                <div v-if="filteredProjects.length" class="projectItems" :class="{ listView: viewMode === 'list', settling: projectListSettling }">
+                  <article
                     v-for="(project, index) in filteredProjects"
                     :key="project.directory"
-                    as="article"
-                    layout
-                    :initial="{ opacity: 0, y: 12, scale: 0.94 }"
-                    :animate="{ opacity: 1, y: 0, scale: 1 }"
-                    :exit="{ opacity: 0, scale: 0.92 }"
-                    :transition="springLayout"
                     class="projectCard glassSurface">
                     <button
                       class="projectEntry"
@@ -453,24 +440,23 @@
                         <icon-trash :size="14" />
                       </button>
                     </div>
-                  </Motion>
-                </AnimatePresence>
+                </article>
               </div>
 
-              <div v-else class="emptyProjects glassSurface">
-                <icon-folder-plus :size="28" stroke="1.4" />
-                <template v-if="scope === 'shared'">
-                  <strong>还没有共享给你的项目</strong>
-                  <span>项目所有者或管理员按用户名把你添加为协作成员后，会显示在这里。</span>
-                </template>
-                <template v-else>
-                  <strong>从第一个项目开始</strong>
-                  <span>点击“新建项目”，或切回首页描述你的故事创意。</span>
-                </template>
+                <div v-else class="emptyProjects glassSurface">
+                  <icon-folder-plus :size="28" stroke="1.4" />
+                  <template v-if="scope === 'shared'">
+                    <strong>还没有共享给你的项目</strong>
+                    <span>项目所有者或管理员按用户名把你添加为协作成员后，会显示在这里。</span>
+                  </template>
+                  <template v-else>
+                    <strong>从第一个项目开始</strong>
+                    <span>点击“新建项目”，或切回首页描述你的故事创意。</span>
+                  </template>
+                </div>
               </div>
             </section>
-          </Motion>
-        </AnimatePresence>
+        </div>
       </main>
     </div>
 
@@ -486,7 +472,6 @@ import { storeToRefs } from "pinia";
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import { ElMessage, ElMessageBox } from "element-plus";
-import { AnimatePresence, Motion } from "motion-v";
 import { getReadableFileMimeType, readableFileAccept } from "@/extensions/documentFormats";
 import {
   IconSettings, IconBrandGithub, IconLayoutGrid, IconList,
@@ -502,7 +487,7 @@ import accountMenu from "@/components/accountMenu.vue";
 import pointerGlow from "@/components/pointerGlow.vue";
 import liquidButton from "@/components/ui/liquidButton.vue";
 import springSegmented, { type SpringSegmentOption } from "@/components/ui/springSegmented.vue";
-import { springBouncy, springLayout } from "@/components/ui/motionTokens";
+import { prefersReducedMotion } from "@/components/ui/motionTokens";
 import { createPastedTextFile, readTextAttachment } from "@/components/agent/textAttachments";
 import type { AgentAttachment } from "@/components/agent/types";
 import logoUrl from "@toonflow/assets/logo.svg";
@@ -540,6 +525,64 @@ const reasoningEffort = ref("");
 const sortDescending = ref(true);
 const viewMode = ref<"grid" | "list">("grid");
 const scope = ref<ProjectScope>("all");
+const projectItemsViewportRef = ref<HTMLElement>();
+const projectListSettling = ref(false);
+let projectHeightTimer = 0;
+let projectSettleTimer = 0;
+
+function clearProjectHeightTransition() {
+  if (projectHeightTimer) {
+    window.clearTimeout(projectHeightTimer);
+    projectHeightTimer = 0;
+  }
+  const el = projectItemsViewportRef.value;
+  if (!el) return;
+  el.classList.remove("animatingHeight");
+  el.style.height = "";
+}
+
+function onProjectHeightEnd(event: TransitionEvent) {
+  if (event.target !== event.currentTarget || event.propertyName !== "height") return;
+  clearProjectHeightTransition();
+}
+
+watch([scope, viewMode, sortDescending], () => {
+  const el = projectItemsViewportRef.value;
+  if (!el || activeView.value !== "projects" || prefersReducedMotion()) return;
+  const fromHeight = el.getBoundingClientRect().height;
+  if (projectHeightTimer) {
+    window.clearTimeout(projectHeightTimer);
+    projectHeightTimer = 0;
+  }
+  if (projectSettleTimer) {
+    window.clearTimeout(projectSettleTimer);
+    projectSettleTimer = 0;
+  }
+  el.classList.remove("animatingHeight");
+  el.style.height = `${fromHeight}px`;
+  projectListSettling.value = false;
+
+  void nextTick(() => {
+    const target = projectItemsViewportRef.value;
+    if (!target) return;
+    target.style.height = "auto";
+    const toHeight = target.getBoundingClientRect().height;
+    if (Math.abs(toHeight - fromHeight) > 1) {
+      target.style.height = `${fromHeight}px`;
+      void target.offsetHeight;
+      target.classList.add("animatingHeight");
+      target.style.height = `${toHeight}px`;
+      projectHeightTimer = window.setTimeout(clearProjectHeightTransition, 360);
+    } else {
+      target.style.height = "";
+    }
+    projectListSettling.value = true;
+    projectSettleTimer = window.setTimeout(() => {
+      projectListSettling.value = false;
+      projectSettleTimer = 0;
+    }, 200);
+  });
+}, { flush: "pre" });
 
 const isDarkTheme = computed(() => {
   if (uiSettings.value.theme === "dark") return true;
@@ -731,6 +774,11 @@ onMounted(() => {
 });
 
 onUnmounted(() => {
+  clearProjectHeightTransition();
+  if (projectSettleTimer) {
+    window.clearTimeout(projectSettleTimer);
+    projectSettleTimer = 0;
+  }
   window.removeEventListener("dragend", clearAttachmentDrag, true);
   window.removeEventListener("drop", clearAttachmentDrag, true);
   window.removeEventListener("blur", clearAttachmentDrag);
@@ -1063,7 +1111,10 @@ async function createProject(fromPrompt = true) {
     backdrop-filter: var(--tf-blur-bar);
     -webkit-backdrop-filter: var(--tf-blur-bar);
     border-right: 1px solid var(--tf-line-soft);
-    transition: width 440ms var(--tf-ease-bouncy), flex-basis 440ms var(--tf-ease-bouncy), padding 320ms ease;
+    transition:
+      width var(--tf-dur-layout) var(--tf-ease-layout),
+      flex-basis var(--tf-dur-layout) var(--tf-ease-layout),
+      padding var(--tf-dur-layout) var(--tf-ease-layout);
 
     .sidebarHeader {
       display: flex;
@@ -1082,6 +1133,7 @@ async function createProject(fromPrompt = true) {
       font-weight: 600;
       letter-spacing: -0.025em;
       overflow: hidden;
+      transition: gap var(--tf-dur-layout) var(--tf-ease-layout);
     }
 
     .brandMark {
@@ -1103,12 +1155,21 @@ async function createProject(fromPrompt = true) {
     }
 
     .brandWord {
+      display: inline-block;
+      flex: none;
+      max-width: 88px;
+      overflow: hidden;
+      opacity: 1;
       white-space: nowrap;
+      transition:
+        max-width var(--tf-dur-layout) var(--tf-ease-layout),
+        opacity var(--tf-dur-layout) var(--tf-ease-layout);
     }
 
     .sidebarToggleButton {
       display: grid;
       place-items: center;
+      flex: 0 0 auto;
       width: 28px;
       height: 28px;
       padding: 0;
@@ -1117,7 +1178,14 @@ async function createProject(fromPrompt = true) {
       background: transparent;
       color: var(--tf-text-3);
       cursor: pointer;
-      transition: background-color 160ms ease, border-color 160ms ease, color 160ms ease;
+      overflow: hidden;
+      transition:
+        background-color var(--tf-dur-fast) ease,
+        border-color var(--tf-dur-fast) ease,
+        color var(--tf-dur-fast) ease,
+        width var(--tf-dur-layout) var(--tf-ease-layout),
+        opacity var(--tf-dur-fast) var(--tf-ease-layout),
+        border-width var(--tf-dur-layout) var(--tf-ease-layout);
 
       &:hover {
         border-color: var(--tf-line-soft);
@@ -1144,7 +1212,7 @@ async function createProject(fromPrompt = true) {
       gap: 10px;
       width: 100%;
       height: 38px;
-      padding: 0 10px 0 8px;
+      padding: 0 7px;
       border: 1px solid transparent;
       border-radius: var(--tf-r-control);
       background: transparent;
@@ -1154,8 +1222,13 @@ async function createProject(fromPrompt = true) {
       font-weight: 500;
       text-align: left;
       white-space: nowrap;
+      overflow: hidden;
       cursor: pointer;
-      transition: background-color 160ms ease, border-color 160ms ease, color 160ms ease;
+      transition:
+        background-color var(--tf-dur-fast) ease,
+        border-color var(--tf-dur-fast) ease,
+        color var(--tf-dur-fast) ease,
+        gap var(--tf-dur-layout) var(--tf-ease-layout);
 
       .navIconSlot {
         display: inline-grid;
@@ -1164,6 +1237,17 @@ async function createProject(fromPrompt = true) {
         width: 28px;
         height: 28px;
         transition: transform var(--tf-dur-spring) var(--tf-ease-bouncy);
+      }
+
+      .navLabel {
+        display: inline-block;
+        min-width: 0;
+        max-width: 120px;
+        overflow: hidden;
+        opacity: 1;
+        transition:
+          max-width var(--tf-dur-layout) var(--tf-ease-layout),
+          opacity var(--tf-dur-layout) var(--tf-ease-layout);
       }
 
       &:hover {
@@ -1181,10 +1265,6 @@ async function createProject(fromPrompt = true) {
         outline-offset: 1px;
       }
 
-      &.collapsed {
-        justify-content: center;
-        padding: 0;
-      }
     }
 
     .sidebarFooter {
@@ -1195,11 +1275,31 @@ async function createProject(fromPrompt = true) {
   }
 
   &.sidebarCollapsed .homeSidebar {
-    padding: 14px 11px;
+    padding: 14px 11px 14px 12px;
 
-    .sidebarHeader {
-      justify-content: center;
-      padding: 0;
+    .brand {
+      gap: 0;
+    }
+
+    .brandWord {
+      max-width: 0;
+      opacity: 0;
+    }
+
+    .sidebarToggleButton {
+      width: 0;
+      border-width: 0;
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    .sidebarActionItem {
+      gap: 0;
+
+      .navLabel {
+        max-width: 0;
+        opacity: 0;
+      }
     }
   }
 
@@ -1231,6 +1331,32 @@ async function createProject(fromPrompt = true) {
         gap: 10px;
       }
 
+      .sidebarExpandSlot {
+        display: inline-flex;
+        align-items: center;
+        flex: none;
+        box-sizing: border-box;
+        width: 0;
+        padding: 6px 0;
+        margin: -6px -10px -6px 0;
+        opacity: 0;
+        overflow: hidden;
+        pointer-events: none;
+        transition:
+          width var(--tf-dur-layout) var(--tf-ease-layout),
+          padding var(--tf-dur-layout) var(--tf-ease-layout),
+          margin var(--tf-dur-layout) var(--tf-ease-layout),
+          opacity var(--tf-dur-fast) var(--tf-ease-layout);
+
+        &.open {
+          width: 46px;
+          padding: 6px;
+          margin: -6px;
+          opacity: 1;
+          pointer-events: auto;
+        }
+      }
+
       .pageCrumb {
         color: var(--tf-text-2);
         font-size: 13px;
@@ -1242,6 +1368,10 @@ async function createProject(fromPrompt = true) {
       flex: 1;
       overflow-y: auto;
       padding: 36px 40px 56px;
+
+      .viewEnter {
+        animation: viewEnter var(--tf-dur-fast) var(--tf-ease-standard) both;
+      }
     }
   }
 
@@ -1870,11 +2000,23 @@ async function createProject(fromPrompt = true) {
       }
     }
 
+    .projectItemsViewport {
+      margin-top: 18px;
+
+      &.animatingHeight {
+        overflow: hidden;
+        transition: height var(--tf-dur-base) var(--tf-ease-layout);
+      }
+    }
+
     .projectItems {
       display: grid;
       grid-template-columns: repeat(auto-fill, minmax(248px, 1fr));
       gap: 14px;
-      margin-top: 18px;
+
+      &.settling {
+        animation: projectItemsSettle var(--tf-dur-fast) var(--tf-ease-standard) both;
+      }
 
       &.listView {
         grid-template-columns: 1fr;
@@ -1925,7 +2067,6 @@ async function createProject(fromPrompt = true) {
       flex-direction: column;
       align-items: center;
       gap: 8px;
-      margin-top: 18px;
       padding: 40px;
       border-style: dashed;
       border-radius: var(--tf-r-panel);
@@ -1962,5 +2103,15 @@ async function createProject(fromPrompt = true) {
   0% { transform: scale(0.986); }
   55% { transform: scale(1.008); }
   100% { transform: scale(1); }
+}
+
+@keyframes projectItemsSettle {
+  from { opacity: 0.28; }
+  to { opacity: 1; }
+}
+
+@keyframes viewEnter {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
 }
 </style>

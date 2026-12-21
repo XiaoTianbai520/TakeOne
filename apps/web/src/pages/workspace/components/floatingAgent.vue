@@ -1,6 +1,11 @@
 <template>
   <teleport to="body">
-    <Transition name="agentSlide">
+    <Transition
+      name="agentSlide"
+      @after-enter="finishSlideLayout"
+      @after-leave="finishSlideLayout"
+      @enter-cancelled="finishSlideLayout"
+      @leave-cancelled="finishSlideLayout">
       <aside
         v-show="visible"
         id="agentPanel"
@@ -12,7 +17,8 @@
         @pointermove="moveInteraction"
         @pointerup="stopInteraction"
         @pointercancel="stopInteraction"
-        @lostpointercapture="stopInteraction">
+        @lostpointercapture="stopInteraction"
+        @transitionend="onMorphTransitionEnd">
         <div
           v-for="handle in resizeHandles"
           :key="handle.edge"
@@ -52,27 +58,75 @@ import agent from "@/components/agent/index.vue";
 
 const visible = defineModel<boolean>({ default: false });
 const props = withDefaults(defineProps<{ topOffset?: number }>(), { topOffset: 0 });
-const emit = defineEmits<{ resize: [width: number] }>();
+const emit = defineEmits<{ resize: [width: number]; layoutAnimating: [active: boolean] }>();
 const docked = ref(true);
 const morphing = ref(false);
+const slidingLayout = ref(false);
 let morphTimer = 0;
+let slideLayoutTimer = 0;
 
-function clearMorph() {
+const morphGeometryProps = new Set([
+  "left",
+  "top",
+  "width",
+  "height",
+  "border-top-left-radius",
+  "border-top-right-radius",
+  "border-bottom-right-radius",
+  "border-bottom-left-radius",
+]);
+
+function syncLayoutAnimating() {
+  emit("layoutAnimating", morphing.value || slidingLayout.value);
+}
+
+function finishMorph() {
   if (morphTimer) {
     window.clearTimeout(morphTimer);
     morphTimer = 0;
   }
+  if (!morphing.value) return;
   morphing.value = false;
+  syncLayoutAnimating();
+}
+
+function finishSlideLayout() {
+  if (slideLayoutTimer) {
+    window.clearTimeout(slideLayoutTimer);
+    slideLayoutTimer = 0;
+  }
+  if (!slidingLayout.value) return;
+  slidingLayout.value = false;
+  syncLayoutAnimating();
+}
+
+function stopLayoutAnimations() {
+  finishMorph();
+  finishSlideLayout();
+}
+
+function onMorphTransitionEnd(event: TransitionEvent) {
+  if (event.target !== event.currentTarget || !morphing.value) return;
+  if (!morphGeometryProps.has(event.propertyName)) return;
+  const target = event.currentTarget as HTMLElement;
+  const runningGeometry = typeof target.getAnimations === "function"
+    && target.getAnimations().some(
+      (animation) =>
+        animation.playState === "running"
+        && "transitionProperty" in animation
+        && morphGeometryProps.has(String((animation as CSSTransition).transitionProperty)),
+    );
+  if (runningGeometry) return;
+  finishMorph();
 }
 
 function toggleDocked() {
-  clearMorph();
+  stopLayoutAnimations();
   morphing.value = true;
+  syncLayoutAnimating();
   docked.value = !docked.value;
-  morphTimer = window.setTimeout(() => {
-    morphing.value = false;
-    morphTimer = 0;
-  }, 420);
+  // Fallback for environments that suppress transitions (e.g. reduced motion).
+  morphTimer = window.setTimeout(finishMorph, 420);
 }
 const viewport = reactive({ width: window.innerWidth, height: window.innerHeight });
 const gap = computed(() => Math.min(15, viewport.width / 2, viewport.height / 2));
@@ -149,6 +203,7 @@ function resizeWithKeyboard(event: KeyboardEvent, edge: ResizeEdge) {
   const direction = keys.indexOf(event.key);
   if (direction < 0) return;
   event.preventDefault();
+  stopLayoutAnimations();
   const delta = (direction === 0 ? -16 : 16) * (edge === "left" ? -1 : 1);
   resizePanel(edge, (edge === "bottom" ? height.value : width.value) + delta);
 }
@@ -161,7 +216,7 @@ function startMenuMove(event: PointerEvent) {
 
 function startInteraction(event: PointerEvent, mode: "move" | ResizeEdge) {
   if (event.button !== 0 || interaction.value || (docked.value && mode !== "left")) return;
-  clearMorph();
+  stopLayoutAnimations();
   event.preventDefault();
   const element = event.currentTarget as HTMLElement;
   element.setPointerCapture(event.pointerId);
@@ -197,13 +252,26 @@ function stopInteraction(event?: PointerEvent) {
 }
 
 function resizeViewport() {
-  clearMorph();
+  stopLayoutAnimations();
   stopInteraction();
   viewport.width = window.innerWidth;
   viewport.height = window.innerHeight;
 }
 
-watch([visible, docked], () => stopInteraction());
+watch(
+  visible,
+  () => {
+    stopInteraction();
+    finishMorph();
+    if (!docked.value) return;
+    if (slideLayoutTimer) window.clearTimeout(slideLayoutTimer);
+    slidingLayout.value = true;
+    syncLayoutAnimating();
+    slideLayoutTimer = window.setTimeout(finishSlideLayout, 420);
+  },
+  { flush: "sync" },
+);
+watch(docked, () => stopInteraction());
 watch(
   () => (visible.value && docked.value ? width.value : 0),
   (value) => emit("resize", value),
@@ -211,7 +279,7 @@ watch(
 );
 window.addEventListener("resize", resizeViewport);
 onBeforeUnmount(() => {
-  clearMorph();
+  stopLayoutAnimations();
   stopInteraction();
   window.removeEventListener("resize", resizeViewport);
 });
@@ -233,11 +301,11 @@ onBeforeUnmount(() => {
 
   &.morphing {
     transition:
-      left 380ms cubic-bezier(0.28, 1.32, 0.56, 1),
-      top 380ms cubic-bezier(0.28, 1.32, 0.56, 1),
-      width 380ms cubic-bezier(0.28, 1.32, 0.56, 1),
-      height 380ms cubic-bezier(0.28, 1.32, 0.56, 1),
-      border-radius 360ms var(--tf-ease-standard),
+      left var(--tf-dur-layout) var(--tf-ease-layout),
+      top var(--tf-dur-layout) var(--tf-ease-layout),
+      width var(--tf-dur-layout) var(--tf-ease-layout),
+      height var(--tf-dur-layout) var(--tf-ease-layout),
+      border-radius var(--tf-dur-layout) var(--tf-ease-standard),
       box-shadow 300ms ease,
       background-color 240ms ease;
   }
@@ -303,16 +371,31 @@ onBeforeUnmount(() => {
       background: var(--tf-accent-ring);
     }
   }
-}
 
-.agentSlide-enter-active,
-.agentSlide-leave-active {
-  transition: opacity 220ms ease, transform 340ms var(--tf-ease-bouncy);
-}
+  &.docked.agentSlide-enter-active,
+  &.docked.agentSlide-leave-active {
+    transition:
+      opacity var(--tf-dur-base) var(--tf-ease-layout),
+      transform var(--tf-dur-layout) var(--tf-ease-layout);
+  }
 
-.agentSlide-enter-from,
-.agentSlide-leave-to {
-  opacity: 0;
-  transform: translateX(28px) scale(0.97);
+  &.docked.agentSlide-enter-from,
+  &.docked.agentSlide-leave-to {
+    opacity: 0;
+    transform: translateX(100%);
+  }
+
+  &:not(.docked).agentSlide-enter-active,
+  &:not(.docked).agentSlide-leave-active {
+    transition:
+      opacity var(--tf-dur-fast) var(--tf-ease-standard),
+      transform var(--tf-dur-base) var(--tf-ease-standard);
+  }
+
+  &:not(.docked).agentSlide-enter-from,
+  &:not(.docked).agentSlide-leave-to {
+    opacity: 0;
+    transform: translateY(12px) scale(0.96);
+  }
 }
 </style>
