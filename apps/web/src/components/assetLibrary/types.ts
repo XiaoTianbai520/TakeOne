@@ -22,6 +22,73 @@ export interface AssetCapabilities {
   canUpdateFromSource: boolean;
 }
 
+/** 上游工作流版本元数据（快照内仅保存标识与模型信息，不含他人私有内容）。 */
+export interface WorkflowMeta {
+  workflowId?: string;
+  versionId?: string;
+  versionNumber?: number;
+  modelId?: string;
+  providerId?: string;
+  [key: string]: unknown;
+}
+
+export interface WorkflowNodeView {
+  id: string;
+  classType?: string;
+  title?: string;
+  inputs?: Record<string, unknown>;
+}
+
+export interface WorkflowLinkView {
+  fromNode: string;
+  fromOutput: number;
+  toNode: string;
+  toInput: string;
+}
+
+export interface WorkflowReference {
+  kind: string;
+  id?: string;
+  workflowId?: string;
+  path?: string;
+  mediaKind?: string;
+  mimeType?: string;
+  status?: string;
+  code?: string;
+  versionNumber?: number;
+  modelId?: string;
+  [key: string]: unknown;
+}
+
+export interface WorkflowRedaction {
+  path: string;
+  reason: string;
+}
+
+/** `GET /assets/{id}` 的上游工作流检查结果（仅当 hasWorkflow=true 时有意义）。 */
+export interface WorkflowInspection {
+  status: string;
+  code?: string;
+  saveStatus?: string;
+  canReuse: boolean;
+  message?: string;
+  workflow?: WorkflowMeta | null;
+  definition?: Record<string, unknown>;
+  nodes?: WorkflowNodeView[];
+  links?: WorkflowLinkView[];
+  params?: Record<string, unknown>;
+  redactions?: WorkflowRedaction[];
+  references?: WorkflowReference[];
+  issues?: string[];
+}
+
+export interface WorkflowReuseResult {
+  created: boolean;
+  reused: boolean;
+  sourceAssetId: string;
+  workflow: WorkflowMeta | null;
+}
+
 export interface AssetView {
   id: string;
   scope: AssetScope | string;
@@ -59,6 +126,8 @@ export interface AssetView {
   generationTaskId: string | null;
   generationMeta: unknown;
   hasWorkflow: boolean;
+  /** 仅详情接口返回；未保存上游快照的素材为 null/缺省。 */
+  workflow?: WorkflowInspection | null;
   contentPath: string;
   thumbnailPath: string | null;
   previewPath: string | null;

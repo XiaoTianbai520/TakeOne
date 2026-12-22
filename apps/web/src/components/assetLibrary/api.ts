@@ -32,6 +32,7 @@ import type {
   UpdateFolderRequest,
   UpdateFromSourceRequest,
   UploadSessionView,
+  WorkflowReuseResult,
 } from "./types";
 import type { UploadApi } from "./uploadManager";
 
@@ -215,6 +216,16 @@ export async function listAssetCreativeProfiles(
 
 export async function getAsset(id: string, signal?: AbortSignal): Promise<AssetView> {
   const { data } = await axios.get<ApiEnvelope<AssetView>>(`${BASE}/assets/${encodeURIComponent(id)}`, { signal });
+  return unwrap(data);
+}
+
+/** 按上游工作流快照新建（或幂等复用）一个可编辑工作流副本；权限与输入可用性由服务端判定。 */
+export async function reuseAssetWorkflow(id: string, idempotencyKey: string): Promise<WorkflowReuseResult> {
+  const { data } = await axios.post<ApiEnvelope<WorkflowReuseResult>>(
+    `${BASE}/assets/${encodeURIComponent(id)}/workflow/reuse`,
+    { idempotencyKey },
+    { headers: { "Idempotency-Key": idempotencyKey } },
+  );
   return unwrap(data);
 }
 

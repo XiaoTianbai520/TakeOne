@@ -26,6 +26,7 @@
       <el-card class="promptCard" shadow="never" :bodyStyle="{ padding: '12px' }">
         <referenceItem v-if="refList.length" v-model="refList" class="promptRefs" @preview="setReferencePreview" @remove="removeReference" />
         <promptInput v-model="data.promptModel" v-model:text="data.prompt" :references="referenceMentions" placeholder="描述您想要的音频效果或输入待朗读文本" expandable />
+        <workflowRetentionOption v-model="data.preserveWorkflow" :disabled="busy" />
         <div class="promptFooter">
           <modelPickerButton
             :modelValue="selectedModelKey"
@@ -102,6 +103,8 @@ import modelPickerButton from "@/nodes/nodeCore/components/modelPickerButton.vue
 import referenceItem from "@/nodes/nodeCore/components/referenceItem.vue";
 import mediaPrice from "@/nodes/nodeCore/components/mediaPrice.vue";
 import mediaHistory from "@/nodes/nodeCore/components/mediaHistory.vue";
+import workflowRetentionOption from "@/nodes/nodeCore/components/workflowRetentionOption.vue";
+import { buildWorkflowRetentionInput } from "@/nodes/nodeCore/workflowRetention";
 import generationSettings from "./components/generationSettings.vue";
 import { buildAudioReferencePayload, formatOptions, languageOptions, sampleRateOptions } from "./audioSettings";
 
@@ -126,6 +129,7 @@ const data = computed(() => node.data as {
   format: string;
   referenceAudioTranscript: string;
   other: Record<string, unknown>;
+  preserveWorkflow?: boolean;
 });
 data.value.prompt ??= "";
 data.value.promptModel ??= [];
@@ -136,6 +140,7 @@ data.value.sampleRate ??= 24000;
 data.value.format ??= "wav";
 data.value.referenceAudioTranscript ??= "";
 data.value.other ??= {};
+data.value.preserveWorkflow ??= false;
 const { refList, referenceMentions, setReferencePreview, removeReference } = useNodeReferences();
 const models = ref<NodeMediaModel[]>([]);
 const modelsLoading = ref(false);
@@ -210,7 +215,7 @@ const generationInput = computed<Omit<NodeAudioRequest, "directory"> | undefined
     data.value.referenceAudioTranscript,
     choice.acceptsAudioTranscript === true,
   );
-  const input: Omit<NodeAudioRequest, "directory"> = {
+  return buildWorkflowRetentionInput({
     providerId: choice.providerId,
     modelId: choice.modelId,
     voice: data.value.voice || undefined,
@@ -221,11 +226,10 @@ const generationInput = computed<Omit<NodeAudioRequest, "directory"> | undefined
     outputDirectory: `assets/${id}`,
     images: refList.value.flatMap(item => item.dataType === "IMAGE" && item.value ? [{ path: item.value.url, mimeType: item.value.mimeType }] : []),
     audios,
-  };
-  if (choice.customParameters?.length && data.value.other && Object.keys(data.value.other).length > 0) {
-    input.other = { ...data.value.other };
-  }
-  return input;
+    ...(choice.customParameters?.length && data.value.other && Object.keys(data.value.other).length > 0
+      ? { other: { ...data.value.other } }
+      : {}),
+  }, data.value.preserveWorkflow);
 });
 const outputFile = computed(() => outputs.value.audio?.dataType === "AUDIO" ? outputs.value.audio.value : undefined);
 const previewUrl = files.useFileUrl(outputFile, error => showNodeError(error, "音频读取失败"));
