@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.io.IOException;
+import java.io.InputStream;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -19,7 +20,16 @@ import org.springframework.stereotype.Component;
 @Component
 public class HttpCurationModelClient implements CurationModelClient {
     private static final int MAX_RESPONSE_BYTES = 1_048_576;
+    private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(10);
     private final ObjectMapper json;
+    /**
+     * 复用同一个 HttpClient（线程安全、连接池共享），避免每次模型调用都新建客户端与选择器线程。
+     * 不跟随重定向：供应商重定向不能把 x-api-key / Authorization 带到未知主机。
+     */
+    private final HttpClient http = HttpClient.newBuilder()
+            .connectTimeout(CONNECT_TIMEOUT)
+            .followRedirects(HttpClient.Redirect.NEVER)
+            .build();
 
     public HttpCurationModelClient(ObjectMapper json) {
         this.json = json;
@@ -30,16 +40,12 @@ public class HttpCurationModelClient implements CurationModelClient {
         String protocol = call.protocol() == null ? "" : call.protocol().trim().toLowerCase(Locale.ROOT);
         String base = trimTrailingSlash(call.baseUrl());
         long timeoutMs = Math.max(100L, call.timeoutMs());
-        HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofMillis(timeoutMs)).build();
         try {
             HttpRequest.Builder builder;
             String body;
             switch (protocol) {
                 case "anthropic-messages", "anthropic" -> {
-                    String url = base.endsWith("/v1") ? base + "/messages" : base + "/messages";
-                    if (!base.endsWith("/messages")) {
-                        url = base.endsWith("/v1") ? base + "/messages" : base + "/v1/messages";
-                    }
+                    String url = anthropicMessagesUrl(base);
                     ObjectNode payload = json.createObjectNode();
                     payload.put("model", call.modelId());
                     payload.put("max_tokens", Math.max(1, call.maxOutputTokens()));
@@ -89,12 +95,9 @@ public class HttpCurationModelClient implements CurationModelClient {
             }
             HttpRequest request = builder.timeout(Duration.ofMillis(timeoutMs))
                     .POST(HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8)).build();
-            HttpResponse<byte[]> response = client.send(request, HttpResponse.BodyHandlers.ofByteArray());
+            HttpResponse<InputStream> response = http.send(request, HttpResponse.BodyHandlers.ofInputStream());
             int status = response.statusCode();
-            byte[] bytes = response.body() == null ? new byte[0] : response.body();
-            if (bytes.length > MAX_RESPONSE_BYTES) {
-                throw new ProviderFailureException("供应商响应超过大小上限");
-            }
+            byte[] bytes = readBoundedBody(response);
             if (status < 200 || status >= 300) {
                 throw new ProviderFailureException("供应商返回 HTTP " + status);
             }
@@ -107,6 +110,35 @@ public class HttpCurationModelClient implements CurationModelClient {
             throw new ProviderFailureException("模型调用被中断", e);
         } catch (IOException | IllegalArgumentException e) {
             throw new ProviderFailureException("模型调用失败：" + e.getClass().getSimpleName(), e);
+        }
+    }
+
+    /**
+     * Anthropic messages 端点拼接：已带 /messages 不再重复追加；已带 /v1 只补 /messages；
+     * 其余基址补 /v1/messages。旧写法在 base 以 /messages 结尾时会拼出 /messages/messages。
+     */
+    private static String anthropicMessagesUrl(String base) {
+        if (base.endsWith("/messages")) {
+            return base;
+        }
+        return base.endsWith("/v1") ? base + "/messages" : base + "/v1/messages";
+    }
+
+    /**
+     * 有界读取响应体：先校验 Content-Length，再最多读取上限 + 1 字节；超过 1 MiB 立即拒绝。
+     * 不再先把整个响应读进内存（原 BodyHandlers.ofByteArray 可能在检查前就读入任意大小响应）。
+     */
+    private static byte[] readBoundedBody(HttpResponse<InputStream> response) throws IOException {
+        long declared = response.headers().firstValueAsLong("Content-Length").orElse(-1L);
+        try (InputStream body = response.body()) {
+            if (declared > MAX_RESPONSE_BYTES) {
+                throw new ProviderFailureException("供应商响应超过大小上限");
+            }
+            byte[] bytes = body.readNBytes(MAX_RESPONSE_BYTES + 1);
+            if (bytes.length > MAX_RESPONSE_BYTES) {
+                throw new ProviderFailureException("供应商响应超过大小上限");
+            }
+            return bytes;
         }
     }
 
