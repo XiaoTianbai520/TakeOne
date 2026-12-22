@@ -31,7 +31,11 @@
         :scope="activeScope"
         :project-id="activeScope === 'project' ? projectId ?? null : null"
         :project-name="projectName ?? null"
-        :can-upload="canUpload" />
+        :can-upload="canUpload"
+        :can-add="!!projectId && !!addLibraryAssetToCanvas"
+        :can-copy-to-project="canCopyToProject"
+        @add="addToCanvas"
+        @copy="copyToProject" />
     </div>
 
     <!-- 从画布节点保存产物：选择保存到当前项目（成员共享）或个人（仅自己可见）。 -->
@@ -67,6 +71,18 @@
             <el-radio value="personal">个人素材库（仅自己可见）</el-radio>
           </el-radio-group>
         </el-form-item>
+        <el-form-item label="目标文件夹">
+          <el-select
+            v-model="saveFolderId"
+            aria-label="目标文件夹"
+            :loading="saveFoldersLoading"
+            :disabled="saving"
+            placeholder="根目录（不放入文件夹）"
+            style="width: 100%">
+            <el-option v-for="option in saveFolderOptions" :key="option.id || 'root'" :label="option.label" :value="option.id" />
+          </el-select>
+        </el-form-item>
+        <p v-if="saveFoldersError" class="saveFolderHint" role="alert">{{ saveFoldersError }}</p>
         <p class="saveTargetHint" data-testid="asset-save-target-hint" :title="saveTargetHint">{{ saveTargetHint }}</p>
       </el-form>
       <template #footer>
@@ -78,8 +94,8 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, ref, watch, type Component } from "vue";
-import { ElMessage, type InputInstance } from "element-plus";
+import { computed, inject, nextTick, ref, watch, type Component } from "vue";
+import { ElMessage, ElMessageBox, type InputInstance } from "element-plus";
 import { IconFolder, IconUser } from "@tabler/icons-vue";
 import springSegmented, { type SpringSegmentOption } from "@/components/ui/springSegmented.vue";
 import useWorkspaceFiles from "@/lib/workspaceFiles";
@@ -89,9 +105,10 @@ import assetLibraryView from "./assetLibraryView.vue";
 import { assetScopeKey, assetScopeOptions, assetScopeOwnership } from "./assetScope";
 import { suggestSaveFileName, validateSaveFileName, withCompatibleExtension } from "./assetSave";
 import { describeAssetError } from "./assetErrors";
-import { assetUploadApi } from "./api";
+import { assetUploadApi, copyAssetToProject, getFolderTree } from "./api";
+import { copyConfirmMessage, folderSelectOptions } from "./assetReuse";
 import { createXhrPutTransport, uploadAsset } from "./uploadManager";
-import type { AssetScope } from "./types";
+import type { AssetScope, AssetView, FolderNode } from "./types";
 
 type AssetSaveOutput = { label: string; output: NodeOutput };
 
@@ -107,6 +124,9 @@ const props = defineProps<{
 
 const activeScope = ref<AssetScope>(props.projectId != null ? "project" : "personal");
 const viewRef = ref<InstanceType<typeof assetLibraryView>>();
+// 由工作台注入：先确认个人素材复制为项目副本，再切到画布并生成节点；未提供时只隐藏入口。
+const addLibraryAssetToCanvas = inject<((asset: AssetView) => Promise<boolean>) | undefined>("addLibraryAssetToCanvas", undefined);
+const copyingIds = ref<Set<string>>(new Set());
 
 const scopeIcons: Record<AssetScope, Component> = { personal: IconUser, project: IconFolder };
 const scopeOptions = computed<SpringSegmentOption<AssetScope>[]>(() =>
@@ -114,12 +134,46 @@ const scopeOptions = computed<SpringSegmentOption<AssetScope>[]>(() =>
 );
 const viewKey = computed(() => assetScopeKey(activeScope.value, props.projectId ?? null));
 const ownership = computed(() => assetScopeOwnership(activeScope.value, props.projectName, props.projectId ?? null));
-const canUpload = computed(() => {
-  if (activeScope.value === "personal") return true;
+const canEditProject = computed(() => {
   const role = props.role;
   if (!role) return true;
   return role === "owner" || role === "manager" || role === "editor";
 });
+const canUpload = computed(() => activeScope.value === "personal" || canEditProject.value);
+const canCopyToProject = computed(() => activeScope.value === "personal" && props.projectId != null && canEditProject.value);
+
+async function addToCanvas(asset: AssetView): Promise<void> {
+  if (!addLibraryAssetToCanvas) return;
+  await addLibraryAssetToCanvas(asset);
+}
+
+/** 把个人素材复制为当前项目的独立副本；取消或服务端拒绝都不会改动个人原件。 */
+async function copyToProject(asset: AssetView): Promise<void> {
+  const projectId = props.projectId ?? null;
+  if (projectId == null || copyingIds.value.has(asset.id)) return;
+  try {
+    await ElMessageBox.confirm(copyConfirmMessage(asset, props.projectName ?? undefined, projectId), "复制到项目素材库", {
+      confirmButtonText: "复制到项目",
+      cancelButtonText: "取消",
+      type: "info",
+    });
+  } catch {
+    return;
+  }
+  copyingIds.value = new Set(copyingIds.value).add(asset.id);
+  try {
+    const copied = await copyAssetToProject(asset.id, projectId);
+    ElMessage.success(`已复制到项目素材库：${copied.name}`);
+    await nextTick();
+    viewRef.value?.refresh();
+  } catch (error) {
+    ElMessage.error(describeAssetError(error, "复制到项目失败，请重试"));
+  } finally {
+    const next = new Set(copyingIds.value);
+    next.delete(asset.id);
+    copyingIds.value = next;
+  }
+}
 
 function onScopeChange(value: AssetScope): void {
   if (value === activeScope.value) return;
@@ -148,6 +202,40 @@ const selectedOutput = ref(0);
 const assetName = ref("");
 const nameInputRef = ref<InputInstance>();
 const saveScope = ref<AssetScope>("project");
+const saveFolderId = ref("");
+const saveFoldersLoading = ref(false);
+const saveFoldersError = ref("");
+const saveFolderTree = ref<FolderNode[]>([]);
+const saveFolderOptions = computed(() => folderSelectOptions(saveFolderTree.value));
+let saveFoldersRequest = 0;
+
+/** 读取保存目标空间可选的文件夹；失败时仍可保存到根目录，不阻塞保存。 */
+async function loadSaveFolders(): Promise<void> {
+  if (!saveVisible.value) return;
+  const requestId = ++saveFoldersRequest;
+  const targetScope = saveScope.value;
+  const targetProject = targetScope === "project" ? props.projectId ?? null : null;
+  saveFolderId.value = "";
+  saveFolderTree.value = [];
+  saveFoldersError.value = "";
+  if (targetScope === "project" && targetProject == null) return;
+  saveFoldersLoading.value = true;
+  try {
+    const tree = await getFolderTree(targetScope, targetProject);
+    if (requestId !== saveFoldersRequest) return;
+    saveFolderTree.value = tree.items;
+  } catch (error) {
+    if (requestId !== saveFoldersRequest) return;
+    saveFolderTree.value = [];
+    saveFoldersError.value = describeAssetError(error, "无法加载文件夹，仍可保存到根目录");
+  } finally {
+    if (requestId === saveFoldersRequest) saveFoldersLoading.value = false;
+  }
+}
+
+watch([saveVisible, saveScope, () => props.projectId], () => {
+  void loadSaveFolders();
+});
 
 const mimeByExtension: Record<string, string> = {
   png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp", gif: "image/gif", avif: "image/avif",
@@ -188,6 +276,11 @@ function resetSaveDialog(): void {
   sourceLabel.value = "";
   selectedOutput.value = 0;
   assetName.value = "";
+  saveFolderId.value = "";
+  saveFolderTree.value = [];
+  saveFoldersError.value = "";
+  saveFoldersRequest += 1;
+  saveFoldersLoading.value = false;
 }
 
 /** 画布节点「添加到素材库」：打开保存对话框，默认保存到当前浏览空间。 */
@@ -236,7 +329,7 @@ async function saveAsset(): Promise<void> {
       file,
       scope: targetScope,
       projectId: targetScope === "project" ? props.projectId ?? undefined : undefined,
-      folderId: null,
+      folderId: saveFolderId.value || null,
     });
     saveVisible.value = false;
     ElMessage.success(targetScope === "project" ? "已保存到项目素材库" : "已保存到个人素材库");
@@ -368,6 +461,13 @@ defineExpose({ openSave });
   line-height: 1.5;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.saveFolderHint {
+  margin: -4px 0 0;
+  color: var(--tf-warning, #b7791f);
+  font-size: 12px;
+  line-height: 1.5;
 }
 
 @media (prefers-reduced-motion: reduce) {

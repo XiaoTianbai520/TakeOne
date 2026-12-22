@@ -113,11 +113,24 @@ class AssetCopyUpdateIntegrationTest extends AbstractServerIntegrationTest {
         // 确认前：项目里没有任何记录
         assertThat(projectAssetIds(alice, p1)).isEmpty();
 
-        // 参数校验：缺目标项目、缺幂等键都拒绝且不落记录
+        // 参数校验：缺目标项目拒绝且不落记录
         HttpResult noTarget = copyAsset(alice, srcId, null, "key-" + m + "-nt");
         assertError(noTarget, 400, "TARGET_PROJECT_REQUIRED");
+        assertThat(projectAssetIds(alice, p1)).isEmpty();
+        // 统一契约（#28）：idempotencyKey 可选；缺省时首次复制成功、重试按目标项目活动副本自然去重。
         HttpResult noKey = copyAsset(alice, srcId, p1, null);
-        assertError(noKey, 400, "IDEMPOTENCY_KEY_REQUIRED");
+        assertOk(noKey);
+        String noKeyCopyId = noKey.json().path("data").path("id").asText();
+        assertThat(noKeyCopyId).isNotBlank().isNotEqualTo(srcId);
+        assertThat(noKey.json().path("data").path("projectId").asLong()).isEqualTo(p1);
+        HttpResult noKeyRepeat = copyAsset(alice, srcId, p1, null);
+        assertOk(noKeyRepeat);
+        assertThat(noKeyRepeat.json().path("data").path("id").asText()).isEqualTo(noKeyCopyId);
+        assertThat(projectAssetIds(alice, p1)).containsExactly(noKeyCopyId);
+        // 清理缺省键副本，后续继续验证显式幂等键行为的原有断言。
+        HttpResult deleteNoKey = api(alice, "DELETE", "/api/asset-library/assets/" + noKeyCopyId
+                + "?expectedVersion=1&confirm=true", null, null);
+        assertOk(deleteNoKey);
         assertThat(projectAssetIds(alice, p1)).isEmpty();
 
         String copyKey = "copy-" + m;
@@ -157,7 +170,9 @@ class AssetCopyUpdateIntegrationTest extends AbstractServerIntegrationTest {
         assertJsonNull(copy.get("generationTaskId"));
         assertJsonNull(copy.get("generationMeta"));
         assertThat(copy.path("hasWorkflow").asBoolean()).isFalse();
-        assertThat(copy.path("capabilities").path("canCopyToProject").asBoolean()).isTrue();
+        // 统一契约：canCopyToProject 仅在个人素材为 true；项目副本通过 canUpdateFromSource 主动更新。
+        assertThat(copy.path("capabilities").path("canCopyToProject").asBoolean()).isFalse();
+        assertThat(copy.path("capabilities").path("canUpdateFromSource").asBoolean()).isTrue();
         assertThat(copy.path("capabilities").path("canCurate").asBoolean()).isTrue();
         assertThat(copy.path("contentPath").asText()).isEqualTo("/api/asset-library/assets/" + copyId + "/content");
 
@@ -299,8 +314,11 @@ class AssetCopyUpdateIntegrationTest extends AbstractServerIntegrationTest {
         JsonNode projectSource = upload(alice, "project", p1, "项目共享来源-" + m + ".png", "image/png", bytesS,
                 "image/png");
         String sourceId = projectSource.path("id").asText();
-        // 同项目内“复制到本项目”没有意义，按非法目标拒绝
-        assertError(copyAsset(alice, sourceId, p1, "same-project-" + m), 400, "INVALID_TARGET_PROJECT");
+        // 统一契约（#28）：同项目内“复制到本项目”不生成新副本，直接按稳定 assetId 返回原素材。
+        HttpResult sameProject = copyAsset(alice, sourceId, p1, "same-project-" + m);
+        assertOk(sameProject);
+        assertThat(sameProject.json().path("data").path("id").asText()).isEqualTo(sourceId);
+        assertThat(sameProject.json().path("data").path("origin").asText()).isEqualTo("upload");
         assertThat(projectAssetIds(alice, p1)).containsExactly(sourceId);
 
         HttpResult copied = copyAsset(alice, sourceId, p2, "project-to-project-" + m);

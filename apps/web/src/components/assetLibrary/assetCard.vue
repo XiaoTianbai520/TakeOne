@@ -41,6 +41,16 @@
       <div class="assetCardHover">
         <div class="assetCardHoverRow">
           <button
+            v-if="canAdd"
+            type="button"
+            class="assetCardAction"
+            :aria-label="`加入画布 ${asset.name}`"
+            :disabled="busy"
+            @click.stop="$emit('add', asset)">
+            <IconPlus :size="15" aria-hidden="true" />
+            <span>加入画布</span>
+          </button>
+          <button
             type="button"
             class="assetCardAction"
             :aria-label="`预览 ${asset.name}`"
@@ -68,9 +78,9 @@
             <span>移动</span>
           </button>
         </div>
-        <div v-if="canCopy || canUpdate" class="assetCardHoverRow">
+        <div v-if="showCopyTrigger || canUpdate" class="assetCardHoverRow">
           <button
-            v-if="canCopy"
+            v-if="showCopyTrigger"
             type="button"
             class="assetCardAction"
             data-testid="asset-copy-trigger"
@@ -130,6 +140,7 @@ import {
   IconFileText,
   IconMusic,
   IconPhoto,
+  IconPlus,
   IconRefresh,
   IconStar,
   IconStarFilled,
@@ -144,12 +155,17 @@ import { formatAssetDate, formatBytes, formatDuration, mediaTypeLabel } from "./
 const props = defineProps<{
   asset: AssetView;
   busy?: boolean;
+  /** 是否提供「加入画布」入口（工作台画布可用时）。 */
+  canAdd?: boolean;
+  /** 是否提供「复制到项目」入口（个人素材且当前用户可复制时）。 */
+  canCopy?: boolean;
 }>();
 
 defineEmits<{
   preview: [asset: AssetView];
   download: [asset: AssetView];
   favorite: [asset: AssetView];
+  add: [asset: AssetView];
   move: [asset: AssetView];
   copy: [asset: AssetView];
   updateSource: [asset: AssetView];
@@ -165,6 +181,8 @@ function onDragStart(event: DragEvent) {
     name: props.asset.name,
     mimeType: props.asset.mimeType,
     mediaType: props.asset.mediaType,
+    scope: props.asset.scope === "project" ? "project" : "personal",
+    projectId: props.asset.projectId ?? null,
   });
 }
 
@@ -204,8 +222,14 @@ const extraLabel = computed(() => {
   return "";
 });
 
-/** 复制入口：具备复制能力且当前可写目标项目（以服务端能力为准）。 */
-const canCopy = computed(() => props.asset.capabilities.canCopyToProject === true);
+/** 服务端能力：个人素材可复制为项目副本；项目素材复制到其他项目由服务端按成员角色裁决。 */
+const canCopyToProject = computed(() => props.asset.capabilities.canCopyToProject === true);
+/** 复制入口：个人素材走当前工作台项目复制流程；可编辑的项目素材走「复制到项目」目录选择流程。 */
+const showCopyTrigger = computed(() => {
+  if (props.canCopy) return true;
+  if (canCopyToProject.value) return true;
+  return props.asset.scope === "project" && props.asset.capabilities.canEdit === true;
+});
 /** 主动更新入口：副本 + 可读原件 + 可写目标项目（以服务端能力为准；最终授权仍由服务端判定）。 */
 const canUpdate = computed(() => props.asset.capabilities.canUpdateFromSource === true && !!props.asset.sourceAssetId);
 /** 副本来源追溯摘要；原件为 null。 */

@@ -74,85 +74,8 @@ public class AssetCopyService {
      * 不会留下可见半成品，也不会改动原件。</p>
      */
     public AssetView copyToProject(long userId, String rawSourceId, CopyAssetRequest request) {
-        CopyAssetRequest body = request == null ? new CopyAssetRequest(null, null) : request;
-        if (body.targetProjectId() == null) {
-            throw be(400, "必须指定目标项目", "TARGET_PROJECT_REQUIRED");
-        }
-        if (body.targetProjectId() <= 0) {
-            throw be(400, "目标项目不合法", "INVALID_TARGET_PROJECT");
-        }
-        long targetProjectId = body.targetProjectId();
-        String key = AssetLibraryService.normalizeIdempotencyKey(body.idempotencyKey());
-        if (key == null) {
-            throw be(400, "复制必须提供 idempotencyKey", "IDEMPOTENCY_KEY_REQUIRED");
-        }
-        AssetRow source = library.loadReadyAsset(rawSourceId);
-        library.authorizeAssetRead(source, userId);
-        ProjectAccess targetAccess = requireTargetProject(targetProjectId, userId);
-        if ("project".equals(source.scope()) && Objects.equals(source.projectId(), targetProjectId)) {
-            throw be(400, "不能把项目素材复制到同一项目", "INVALID_TARGET_PROJECT");
-        }
-        CopyOperationRow existing = repository.findCopyOperation(userId, key);
-        if (existing != null) {
-            return replayCopy(existing, targetProjectId, source.id(), targetAccess);
-        }
-        UUID newAssetUuid = UUID.randomUUID();
-        String newAssetId = newAssetUuid.toString();
-        String dstOriginal = StorageObjectKeys.original("project", null, targetProjectId, newAssetUuid, 1L);
-        String dstThumbnail = source.thumbnailKey() == null ? null
-                : StorageObjectKeys.thumbnail("project", null, targetProjectId, newAssetUuid, 1L);
-        String dstPreview = source.previewKey() == null ? null
-                : StorageObjectKeys.preview("project", null, targetProjectId, newAssetUuid, 1L);
-        List<String> written = new ArrayList<>();
-        try {
-            copyObject(source.objectKey(), dstOriginal, source.mimeType(), written);
-            if (source.thumbnailKey() != null) {
-                copyObject(source.thumbnailKey(), dstThumbnail, "image/png", written);
-            }
-            if (source.previewKey() != null) {
-                copyObject(source.previewKey(), dstPreview, "image/png", written);
-            }
-            OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
-            AssetRow copyRow = new AssetRow(newAssetId, "project", null, targetProjectId, "copied", source.mediaType(),
-                    source.displayName(), source.mimeType(), source.sizeBytes(), dstOriginal, dstThumbnail, dstPreview,
-                    source.sha256(), source.width(), source.height(), source.durationMs(), null, "[]", false, true,
-                    "ready", 1L, source.id(), source.version(), source.projectId(), source.scope(), userId, null, now,
-                    null, null, false, userId, now, now, null);
-            CopyOperationRow operation = new CopyOperationRow(0L, userId, key, OP_COPY, source.id(), targetProjectId,
-                    newAssetId, 1L, 1L, source.version(), now);
-            transactionTemplate.executeWithoutResult(status -> {
-                repository.insertCopiedAsset(copyRow);
-                repository.insertCopyOperation(operation);
-            });
-        } catch (RuntimeException exception) {
-            deleteQuietly(written);
-            if (exception instanceof DuplicateKeyException || exception instanceof DataIntegrityViolationException) {
-                CopyOperationRow raced = repository.findCopyOperation(userId, key);
-                if (raced != null) {
-                    return replayCopy(raced, targetProjectId, source.id(), targetAccess);
-                }
-                throw be(409, "请求与现有数据冲突，请重试", "CONFLICT");
-            }
-            throw translateFailure(exception);
-        }
-        AssetLibraryService.Access access = new AssetLibraryService.Access("project", null, targetProjectId,
-                targetAccess.canManage());
-        return library.toView(repository.findAsset(newAssetId), access);
-    }
-
-    private AssetView replayCopy(CopyOperationRow operation, long targetProjectId, String sourceAssetId,
-            ProjectAccess targetAccess) {
-        if (!OP_COPY.equals(operation.operation()) || !Objects.equals(operation.sourceAssetId(), sourceAssetId)
-                || operation.targetProjectId() != targetProjectId) {
-            throw be(409, "幂等键已用于不同的复制请求", "IDEMPOTENCY_KEY_CONFLICT");
-        }
-        AssetRow copy = repository.findAsset(operation.targetAssetId());
-        if (copy == null || !"ready".equals(copy.status()) || copy.deletedAt() != null) {
-            throw be(409, "该幂等键对应的副本已不存在，请使用新的幂等键重新复制", "COPY_TARGET_GONE");
-        }
-        AssetLibraryService.Access access = new AssetLibraryService.Access("project", null, copy.projectId(),
-                targetAccess.canManage());
-        return library.toView(copy, access);
+        // 与 AssetLibraryToolkit 手动/助手复制共用同一实现：#26 幂等键/来源谱系 + #28 个人素材复制与同项目稳定 ID。
+        return library.copyAssetToProject(userId, rawSourceId, request);
     }
 
     // ------------------------------------------------------------------ update from source
@@ -283,14 +206,6 @@ public class AssetCopyService {
 
     private static boolean isProjectCopy(AssetRow row) {
         return "project".equals(row.scope()) && "copied".equals(row.origin()) && row.sourceAssetId() != null;
-    }
-
-    private ProjectAccess requireTargetProject(long projectId, long userId) {
-        try {
-            return projectAccessService.access(projectId, userId);
-        } catch (IOException exception) {
-            throw be(500, "无法解析项目存储位置", "PROJECT_ACCESS_FAILED");
-        }
     }
 
     private void copyObject(String sourceKey, String destinationKey, String contentType, List<String> written) {

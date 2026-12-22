@@ -5,8 +5,9 @@ import type { useVueFlow } from "@vue-flow/core";
 import { uploadNodeFile } from "@/nodes/nodeCore/workspaceFiles";
 import type { NodeOutput } from "@/nodes/nodeCore/values";
 import useWorkspaceFiles from "@/lib/workspaceFiles";
-import { assetRawUrl } from "@/components/assetLibrary/api";
-import { ASSET_LIBRARY_DRAG_TYPE, readAssetDragPayload } from "@/components/assetLibrary/assetDrag";
+import { assetRawUrl, copyAssetToProject } from "@/components/assetLibrary/api";
+import { ASSET_LIBRARY_DRAG_TYPE, readAssetDragPayload, type AssetDragPayload } from "@/components/assetLibrary/assetDrag";
+import { resolveAssetAdd } from "@/components/assetLibrary/assetReuse";
 
 const assetDragType = "application/toonflow-asset";
 const fileMimeTypes: Record<string, string> = {
@@ -70,12 +71,60 @@ export function isCanvasFileDrag(event: DragEvent) {
   );
 }
 
-type CanvasFileContext = {
+/** 节点与素材库的稳定关联：只记录素材 ID，不保存临时链接或个人路径。 */
+export type CanvasNodeProvenance = { kind: "asset-library"; assetId: string; scope: "project" };
+
+export type CanvasFileContext = {
   directory: string;
   availableNodes: { type: string }[];
   signal: AbortSignal;
   flow: Pick<ReturnType<typeof useVueFlow>, "addNodes" | "screenToFlowCoordinate">;
+  /** 当前打开的项目；个人素材必须复制到该项目后才能进入画布。 */
+  activeProjectId?: number | null;
+  /** 个人素材复制前的确认；返回 false 时中止，不产生副本、节点或上传。 */
+  confirmCopy?: (asset: AssetDragPayload, projectId: number) => Promise<boolean>;
+  /** 导入完成时需要写入新节点的素材来源。 */
+  provenance?: CanvasNodeProvenance;
 };
+
+async function addLibraryAsset(asset: AssetDragPayload, position: { x: number; y: number }, context: CanvasFileContext): Promise<boolean> {
+  const { signal } = context;
+  try {
+    signal.throwIfAborted();
+    const plan = resolveAssetAdd(asset, context.activeProjectId);
+    if (plan.mode === "blocked") {
+      showError(new Error(plan.reason));
+      return false;
+    }
+    let assetId: string;
+    if (plan.mode === "copy") {
+      if (context.confirmCopy && !(await context.confirmCopy(asset, plan.targetProjectId))) return false;
+      signal.throwIfAborted();
+      // 先在目标项目生成独立副本；服务端校验素材授权与项目成员身份，取消或失败都不会读取个人原件。
+      const copied = await copyAssetToProject(asset.id, plan.targetProjectId);
+      assetId = copied.id;
+    } else {
+      assetId = plan.assetId;
+    }
+    signal.throwIfAborted();
+    const { data } = await axios.get<Blob>(assetRawUrl(assetId), { responseType: "blob", signal });
+    signal.throwIfAborted();
+    const type = asset.mimeType || data.type || "application/octet-stream";
+    const file = new File([data], asset.name, { type });
+    return await importFilesWithResult([file], position, {
+      ...context,
+      provenance: { kind: "asset-library", assetId, scope: "project" },
+    });
+  } catch (error) {
+    if (!signal.aborted) showError(error);
+    return false;
+  }
+}
+
+/** 从两库点击「加入画布」或拖放到指定位置：个人素材先确认复制，项目素材按稳定 ID 引用。 */
+export function addLibraryAssetToCanvas(asset: AssetDragPayload, position: { x: number; y: number }, context: CanvasFileContext): Promise<boolean> {
+  return addLibraryAsset(asset, position, context);
+}
 
 export async function dropCanvasFiles(event: DragEvent, context: CanvasFileContext) {
   const transfer = event.dataTransfer;
@@ -91,10 +140,9 @@ export async function dropCanvasFiles(event: DragEvent, context: CanvasFileConte
       const { data } = await axios.get<Blob>("/api/assets/read", { params: { path }, responseType: "blob", signal });
       droppedFiles = [new File([data], path.split("/").pop()!, { type: data.type })];
     } else if (libraryAsset) {
-      // 素材库卡片只有素材 ID：由服务端按素材当前归属鉴权并返回原始字节，避免把个人素材路径写进项目。
-      const { data } = await axios.get<Blob>(assetRawUrl(libraryAsset.id), { responseType: "blob", signal });
-      const type = libraryAsset.mimeType || data.type || "application/octet-stream";
-      droppedFiles = [new File([data], libraryAsset.name, { type })];
+      // 素材库卡片只有素材 ID：个人素材先确认复制为项目副本，项目素材按稳定 ID 读取；避免把个人素材路径写进项目。
+      await addLibraryAsset(libraryAsset, position, context);
+      return;
     }
     await importCanvasFiles(droppedFiles, position, context);
   } catch (error) {
@@ -102,9 +150,16 @@ export async function dropCanvasFiles(event: DragEvent, context: CanvasFileConte
   }
 }
 
-export async function importCanvasFiles(droppedFiles: File[], position: { x: number; y: number }, context: CanvasFileContext) {
+/** 导入文件并生成节点；历史批次调用方只关心完成，不消费返回值。 */
+export async function importCanvasFiles(droppedFiles: File[], position: { x: number; y: number }, context: CanvasFileContext): Promise<void> {
+  await importFilesWithResult(droppedFiles, position, context);
+}
+
+async function importFilesWithResult(droppedFiles: File[], position: { x: number; y: number }, context: CanvasFileContext): Promise<boolean> {
   const { signal, flow, availableNodes } = context;
   const files = useWorkspaceFiles(context.directory);
+  let placed = 0;
+  let failed = 0;
   for (const [index, file] of droppedFiles.entries()) {
     if (signal.aborted) break;
     const id = v4();
@@ -128,12 +183,18 @@ export async function importCanvasFiles(droppedFiles: File[], position: { x: num
       }
       signal.throwIfAborted();
       flow.addNodes({ id, type, position: { x: position.x + index * 32, y: position.y + index * 32 },
-        data: kind === "text" ? { label: file.name, textSnapshot } : { label: file.name, outputs: { [kind]: output } } });
+        data: {
+          ...(kind === "text" ? { label: file.name, textSnapshot } : { label: file.name, outputs: { [kind]: output } }),
+          ...(context.provenance ? { provenance: context.provenance } : {}),
+        } });
+      placed += 1;
     } catch (error) {
+      failed += 1;
       if (copiedPath) await files.remove(copiedPath).catch(showError);
       if (!signal.aborted) showError(error);
     }
   }
+  return placed > 0 && failed === 0;
 }
 
 function showError(error: unknown) {

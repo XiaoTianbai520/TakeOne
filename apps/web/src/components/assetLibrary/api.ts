@@ -113,6 +113,15 @@ export async function updateAsset(id: string, payload: UpdateAssetRequest): Prom
   return unwrap(data);
 }
 
+/** 把个人素材复制为指定项目的独立副本；服务端按素材授权与项目成员身份校验，重复调用幂等。 */
+export async function copyAssetToProject(id: string, projectId: number): Promise<AssetView> {
+  const { data } = await axios.post<ApiEnvelope<AssetView>>(
+    `${BASE}/assets/${encodeURIComponent(id)}/copy`,
+    { projectId },
+  );
+  return unwrap(data);
+}
+
 export async function deleteAsset(id: string, expectedVersion: number): Promise<void> {
   const { data } = await axios.delete<ApiEnvelope<Record<string, unknown>>>(`${BASE}/assets/${encodeURIComponent(id)}`, {
     params: { expectedVersion, confirm: true },
