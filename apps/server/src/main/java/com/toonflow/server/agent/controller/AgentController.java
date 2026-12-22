@@ -294,13 +294,14 @@ public class AgentController {
     public ResponseEntity<ApiResponse<List<Map<String, String>>>> skills(HttpServletRequest request)
             throws IOException {
         ProjectAccess access = workspaceGuard.requireDirectory(requests.directoryParameter(request), request);
-        List<SkillService.SkillSummary> all = skillService.get(access.userId());
+        List<SkillService.SkillSummary> all = skillService.get(access.userId(), access.projectId());
         List<Map<String, String>> enabled = new ArrayList<>();
         for (SkillService.SkillSummary skill : all) {
             if (skill.enabled()) {
                 Map<String, String> item = new LinkedHashMap<>();
                 item.put("name", skill.name());
                 item.put("description", skill.description() == null ? "" : skill.description());
+                item.put("scope", skill.scope());
                 enabled.add(item);
             }
         }

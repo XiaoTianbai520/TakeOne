@@ -131,6 +131,79 @@ public final class StorageObjectKeys {
         return scopeSegment + "/skills/" + skillId + "/" + safeRelativePath(resourcePath);
     }
 
+    /**
+     * 技能对象版本前缀（#20）：{@code users/{uid}|projects/{pid}/skills/{skillId}/v{revision}/}。
+     * 每个版本独立前缀，旧版本对象保持不可变，数据库切换清单后新版本生效。
+     */
+    public static String skillVersionPrefix(String scope, Long ownerUserId, Long projectId, String skillId,
+            long revision) {
+        String scopeSegment = scopeSegment(scope, ownerUserId, projectId);
+        requireSegment(skillId, "skillId");
+        if (revision < 1) {
+            throw new IllegalArgumentException("revision 必须 >= 1");
+        }
+        return scopeSegment + "/skills/" + skillId + "/v" + revision + "/";
+    }
+
+    /** 技能全部版本前缀（删除技能时整体清理）：{@code users/{uid}|projects/{pid}/skills/{skillId}/}。 */
+    public static String skillPrefix(String scope, Long ownerUserId, Long projectId, String skillId) {
+        return scopeSegment(scope, ownerUserId, projectId) + "/skills/" + requireSegment(skillId, "skillId") + "/";
+    }
+
+    /**
+     * 技能文件对象键（#20）：版本前缀 + 编码后的相对路径。相对路径已由服务层校验；
+     * 安全分段原样保留，含非安全字符（中文、空格、前导 "x-" 等）的分段编码为 {@code x-<base64url>}，保证键唯一且可逆。
+     */
+    public static String skillObject(String scope, Long ownerUserId, Long projectId, String skillId, long revision,
+            String relativePath) {
+        String prefix = skillVersionPrefix(scope, ownerUserId, projectId, skillId, revision);
+        return appendSkillPath(prefix, relativePath);
+    }
+
+    /**
+     * 技能发布尝试前缀（#20 并发安全）：{@code users/{uid}|projects/{pid}/skills/{skillId}/v{revision}-{token}/}。
+     * 每次发布使用独立 token，并发发布者不会互相覆盖对象；数据库乐观锁失败的一方只清理自己的尝试前缀。
+     */
+    public static String skillAttemptPrefix(String scope, Long ownerUserId, Long projectId, String skillId,
+            long revision, String attemptToken) {
+        if (attemptToken == null || !attemptToken.matches("^[a-f0-9]{8,32}$")) {
+            throw new IllegalArgumentException("attemptToken 必须是 8..32 位小写十六进制");
+        }
+        return skillVersionPrefix(scope, ownerUserId, projectId, skillId, revision) + "a" + attemptToken + "/";
+    }
+
+    /** 技能发布尝试内的文件对象键：尝试前缀 + 编码后的相对路径。 */
+    public static String skillAttemptObject(String scope, Long ownerUserId, Long projectId, String skillId,
+            long revision, String attemptToken, String relativePath) {
+        String prefix = skillAttemptPrefix(scope, ownerUserId, projectId, skillId, revision, attemptToken);
+        return appendSkillPath(prefix, relativePath);
+    }
+
+    private static String appendSkillPath(String prefix, String relativePath) {
+        if (relativePath == null || relativePath.isBlank() || relativePath.startsWith("/") || relativePath.endsWith("/")
+                || relativePath.contains("\\") || relativePath.length() > 1024) {
+            throw new IllegalArgumentException("技能文件路径非法");
+        }
+        StringBuilder key = new StringBuilder(prefix);
+        String[] parts = relativePath.split("/", -1);
+        for (int index = 0; index < parts.length; index++) {
+            String part = parts[index];
+            if (part.isEmpty() || part.equals(".") || part.equals("..")) {
+                throw new IllegalArgumentException("技能文件路径非法");
+            }
+            if (index > 0) {
+                key.append('/');
+            }
+            if (SAFE_NAME.matcher(part).matches() && !part.startsWith("x-")) {
+                key.append(part);
+            } else {
+                key.append("x-").append(java.util.Base64.getUrlEncoder().withoutPadding()
+                        .encodeToString(part.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+            }
+        }
+        return key.toString();
+    }
+
     /** 安全校验单个已生成分段：只允许字母数字、下划线、连字符。 */
     public static String requireSegment(String value, String field) {
         if (value == null || !SAFE_SEGMENT.matcher(value).matches()) {

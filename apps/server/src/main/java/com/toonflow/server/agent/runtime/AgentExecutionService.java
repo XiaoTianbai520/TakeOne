@@ -187,8 +187,8 @@ public class AgentExecutionService {
                 }
                 userMessageId = anchor.getId();
                 priorHistoryMsgs = buildHistoryMsgsBefore(existingHistory, anchor.getSeq());
-                currentUserMsg = buildUserMsg(userId, anchor.getContent(), anchor.getAttachments(), anchor.getMentions(),
-                        access.directory());
+                currentUserMsg = buildUserMsg(userId, projectId, anchor.getContent(), anchor.getAttachments(),
+                        anchor.getMentions(), access.directory());
             } else {
                 AgentMessage persistedUser = sessionService.appendMessage(userId, projectId, resolvedSessionFile,
                         new AgentSessionService.AppendMessageCommand(
@@ -202,8 +202,8 @@ public class AgentExecutionService {
                         toListOrNull(request.attachments()),
                         toListOrNull(request.mentions()));
                 priorHistoryMsgs = buildHistoryMsgs(existingHistory);
-                currentUserMsg = buildUserMsg(userId, request.prompt(), request.attachments(), request.mentions(),
-                        access.directory());
+                currentUserMsg = buildUserMsg(userId, projectId, request.prompt(), request.attachments(),
+                        request.mentions(), access.directory());
             }
 
             // 4. 打开画布与提问反向 RPC 会话并组装领域 Toolkit
@@ -253,7 +253,7 @@ public class AgentExecutionService {
             toolkit.registerTool(new SubAgentToolkit(multiAgentOrchestrator, orchestrationScope, objectMapper));
 
             // 5. 构建 ReActAgent 并注入历史消息
-            String systemPrompt = buildSystemPrompt(userId, workspaceDir, initialCanvasId);
+            String systemPrompt = buildSystemPrompt(userId, projectId, workspaceDir, initialCanvasId);
             ReActAgent agent = ReActAgent.builder()
                     .name("TakeOne")
                     .sysPrompt(systemPrompt)
@@ -459,7 +459,7 @@ public class AgentExecutionService {
         return specs;
     }
 
-    private String buildSystemPrompt(long userId, String workspaceDir, String activeCanvasId) {
+    private String buildSystemPrompt(long userId, Long projectId, String workspaceDir, String activeCanvasId) {
         StringBuilder sb = new StringBuilder();
         sb.append("你是 TakeOne 短剧与漫剧工作台的总控导演助手，协助用户规划分镜、管理素材、编排画布、调用多模态生成和剪辑成片。\n");
         sb.append("当前项目工作区目录：").append(workspaceDir).append("\n");
@@ -475,7 +475,9 @@ public class AgentExecutionService {
         sb.append("  4. post_editor（剪辑后期师）：ffprobe 探测、ffmpeg 剪辑拼接与成片导出。\n");
         sb.append("- 并行委派时禁止多个子 Agent 同时写同一文件或同一画布；有先后依赖的工作请使用 runPipeline 顺序衔接。\n");
         try {
-            List<SkillService.SkillSummary> skills = skillService.get(userId);
+            List<SkillService.SkillSummary> skills = projectId == null
+                    ? skillService.get(userId)
+                    : skillService.get(userId, projectId);
             List<SkillService.SkillSummary> enabled = skills.stream().filter(SkillService.SkillSummary::enabled).toList();
             if (!enabled.isEmpty()) {
                 sb.append("\n可用技能列表（需要时可通过 skillOperator 读取详情）：\n");
@@ -496,8 +498,13 @@ public class AgentExecutionService {
     private static final java.util.regex.Pattern SLASH_SKILL_PATTERN =
             java.util.regex.Pattern.compile("^/([a-zA-Z0-9_-]{1,64})(?:\\s+([\\s\\S]*))?$");
 
-    /** 检测用户消息是否以 /skillName 开头；若命中已启用技能，自动读取 SKILL.md 展开注入上下文。 */
+    /** 兼容旧调用：无项目上下文时只展开个人与内置技能。 */
     public String expandSlashSkillCommand(long userId, String prompt) {
+        return expandSlashSkillCommand(userId, null, prompt);
+    }
+
+    /** 检测用户消息是否以 /skillName 开头；若命中当前项目/个人/内置已启用技能，自动读取 SKILL.md 展开注入上下文。 */
+    public String expandSlashSkillCommand(long userId, Long projectId, String prompt) {
         if (prompt == null || prompt.isBlank()) {
             return "";
         }
@@ -509,13 +516,19 @@ public class AgentExecutionService {
         String skillName = matcher.group(1);
         String remainder = matcher.group(2) == null ? "" : matcher.group(2).trim();
         try {
-            List<SkillService.SkillSummary> allSkills = skillService.get(userId);
-            boolean enabled = allSkills.stream()
-                    .anyMatch(s -> s.enabled() && skillName.equals(s.name()));
-            if (!enabled) {
+            List<SkillService.SkillSummary> allSkills = projectId == null
+                    ? skillService.get(userId)
+                    : skillService.get(userId, projectId);
+            SkillService.SkillSummary resolved = allSkills.stream()
+                    .filter(s -> s.enabled() && skillName.equals(s.name()))
+                    .findFirst().orElse(null);
+            if (resolved == null) {
                 return trimmed;
             }
-            Map<String, String> file = skillService.read(userId, skillName, "SKILL.md");
+            boolean projectScoped = projectId != null && SkillService.SCOPE_PROJECT.equals(resolved.scope());
+            Map<String, String> file = !projectScoped
+                    ? skillService.read(userId, skillName, "SKILL.md")
+                    : skillService.read(userId, projectId, null, skillName, "SKILL.md");
             String skillContent = file == null ? null : file.get("content");
             if (skillContent == null || skillContent.isBlank()) {
                 return trimmed;
@@ -547,10 +560,11 @@ public class AgentExecutionService {
                 || toolName.startsWith("node:generate");
     }
 
-    private Msg buildUserMsg(long userId, String prompt, JsonNode attachments, JsonNode mentions, Path workspaceRoot) {
+    private Msg buildUserMsg(long userId, Long projectId, String prompt, JsonNode attachments, JsonNode mentions,
+            Path workspaceRoot) {
         List<ContentBlock> blocks = new ArrayList<>();
         StringBuilder textBuilder = new StringBuilder();
-        String normalizedPrompt = expandSlashSkillCommand(userId, prompt);
+        String normalizedPrompt = expandSlashSkillCommand(userId, projectId, prompt);
         if (mentions != null && mentions.isArray() && !mentions.isEmpty()) {
             Map<String, String> labelById = new LinkedHashMap<>();
             for (JsonNode mention : mentions) {
