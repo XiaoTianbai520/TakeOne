@@ -12,6 +12,7 @@ import com.toonflow.server.mapper.WorkspaceProjectMapper;
 import com.toonflow.server.mapper.WorkspaceProjectMemberMapper;
 import com.toonflow.server.service.DataSnapshotSyncService;
 import com.toonflow.server.service.user.UserIdentity;
+import com.toonflow.server.storage.ObjectStorage;
 import java.io.IOException;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
@@ -57,13 +58,14 @@ public class ProjectAccessService {
     private final SysUserMapper userMapper;
     private final UserIdentity identity;
     private final WorkspaceService workspace;
+    private final ObjectStorage storage;
     private final DataSnapshotSyncService snapshots;
     private final TransactionTemplate transaction;
     private final Path dataDirectory;
 
     public ProjectAccessService(PathSandbox sandbox, WorkspaceProjectMapper projectMapper,
             WorkspaceProjectMemberMapper memberMapper, SysUserMapper userMapper, UserIdentity identity,
-            WorkspaceService workspace, DataSnapshotSyncService snapshots,
+            WorkspaceService workspace, ObjectStorage storage, DataSnapshotSyncService snapshots,
             PlatformTransactionManager transactionManager, @Value("${toonflow.data-dir}") String dataDirectory) {
         this.sandbox = sandbox;
         this.projectMapper = projectMapper;
@@ -71,6 +73,7 @@ public class ProjectAccessService {
         this.userMapper = userMapper;
         this.identity = identity;
         this.workspace = workspace;
+        this.storage = storage;
         this.snapshots = snapshots;
         this.transaction = new TransactionTemplate(transactionManager);
         this.dataDirectory = Path.of(dataDirectory).toAbsolutePath().normalize();
@@ -243,6 +246,7 @@ public class ProjectAccessService {
     public void delete(long projectId, long userId) throws IOException {
         ProjectAccess access = access(projectId, userId).requireOwner();
         workspace.purgeProjectDirectory(access.projectKey());
+        cleanupLogicalObjects(projectId);
         transaction.executeWithoutResult(status -> {
             memberMapper.delete(Wrappers.<WorkspaceProjectMember>lambdaQuery()
                     .eq(WorkspaceProjectMember::getProjectId, projectId));
@@ -407,11 +411,22 @@ public class ProjectAccessService {
     }
 
     public void deleteProjectRecords(long projectId) {
+        cleanupLogicalObjects(projectId);
         transaction.executeWithoutResult(status -> {
             memberMapper.delete(Wrappers.<WorkspaceProjectMember>lambdaQuery()
                     .eq(WorkspaceProjectMember::getProjectId, projectId));
             projectMapper.deleteById(projectId);
         });
+    }
+
+    /** 项目删除后清理逻辑工作区文件的不可变对象前缀（数据库行由外键级联删除）；对象清理失败只告警不阻塞删除。 */
+    private void cleanupLogicalObjects(long projectId) {
+        try {
+            storage.deletePrefix("projects/" + projectId + "/files/");
+        } catch (RuntimeException cleanupFailure) {
+            LOG.warn("event=project_files_object_cleanup_failed projectId={} errorType={}", projectId,
+                    cleanupFailure.getClass().getSimpleName());
+        }
     }
 
     public void removeMemberRecord(long projectId, long userId) {

@@ -4,7 +4,7 @@ import com.toonflow.server.common.ApiResponse;
 import com.toonflow.server.common.BusinessException;
 import com.toonflow.server.service.user.UserIdentity;
 import com.toonflow.server.service.workspace.ProjectAccessService;
-import com.toonflow.server.service.workspace.WorkspaceService;
+import com.toonflow.server.service.workspacefile.WorkspaceFileService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
@@ -27,16 +27,17 @@ import org.springframework.web.bind.annotation.RestController;
  * 第二组：工作区、项目与多用户成员管理（契约 3.2，18 个接口）。
  * 项目身份以稳定 {@code projectId} 为准；文件接口兼容旧 {@code directory} 引用，
  * 但都必须先解析成项目 ID 并由 ProjectAccessService 校验成员关系，不依赖物理目录存在。
+ * 文件内容统一落在逻辑工作区文件层（{@link WorkspaceFileService}，PostgreSQL 元数据 + RustFS 不可变对象）。
  */
 @RestController
 @RequestMapping("/api/workspaces")
 public class WorkspaceController {
-    private final WorkspaceService workspace;
+    private final WorkspaceFileService files;
     private final ProjectAccessService projects;
     private final UserIdentity identity;
 
-    public WorkspaceController(WorkspaceService workspace, ProjectAccessService projects, UserIdentity identity) {
-        this.workspace = workspace;
+    public WorkspaceController(WorkspaceFileService files, ProjectAccessService projects, UserIdentity identity) {
+        this.files = files;
         this.projects = projects;
         this.identity = identity;
     }
@@ -79,11 +80,11 @@ public class WorkspaceController {
     @GetMapping("/files/list")
     public ApiResponse<?> listFiles(@RequestParam(required = false) Long projectId,
             @RequestParam(defaultValue = "") String directory,
-            @RequestParam(defaultValue = "") String path, HttpServletRequest request) throws IOException {
+            @RequestParam(defaultValue = "") String path,
+            @RequestParam(required = false) String recursive,
+            HttpServletRequest request) throws IOException {
         long userId = identity.resolve(request);
-        var access = projects.authorize(projectId, directory, userId);
-        ProjectAccessService.requireOwnAgentSessions(path, userId, true);
-        return ApiResponse.success(workspace.listFiles(access.directory().toString(), path, userId));
+        return ApiResponse.success(files.list(projectId, directory, path, "true".equals(recursive), userId));
     }
 
     @GetMapping("/files/read")
@@ -94,15 +95,13 @@ public class WorkspaceController {
             @RequestParam(required = false) Integer maxBytes,
             HttpServletRequest request, HttpServletResponse response) throws IOException {
         long userId = identity.resolve(request);
-        var access = projects.authorize(projectId, directory, userId);
-        ProjectAccessService.requireOwnAgentSessions(path, userId, true);
         if (snapshot != null && !snapshot.equals("true")) {
             throw new BusinessException(400, "snapshot 只能为 true", null);
         }
         if (snapshot != null) {
-            return ApiResponse.success(workspace.readSnapshot(access.directory().toString(), path, maxBytes));
+            return ApiResponse.success(files.readSnapshot(projectId, directory, path, maxBytes, userId));
         }
-        workspace.readBinary(access.directory().toString(), path, request.getHeader("Range"), response);
+        files.readBinary(projectId, directory, path, request.getHeader("Range"), userId, response);
         return null;
     }
 
@@ -114,22 +113,47 @@ public class WorkspaceController {
             @RequestParam(required = false) String expectedRevision,
             @RequestParam(required = false) String encoding, HttpServletRequest request) throws IOException {
         long userId = identity.resolve(request);
-        var access = projects.authorize(projectId, directory, userId);
-        ProjectAccessService.requireOwnAgentSessions(path, userId, false);
         if (exclusive != null && !exclusive.equals("true") && !exclusive.equals("false")) {
             throw new BusinessException(400, "exclusive 只能为 true 或 false", null);
         }
-        return ApiResponse.success(workspace.write(access.directory().toString(), path, request.getInputStream(),
+        return ApiResponse.success(files.write(projectId, directory, path, userId, request.getInputStream(),
                 request.getContentLengthLong(), "true".equals(exclusive), expectedRevision, encoding));
+    }
+
+    @GetMapping("/files/stat")
+    public ApiResponse<?> stat(@RequestParam(required = false) Long projectId,
+            @RequestParam(defaultValue = "") String directory,
+            @RequestParam(defaultValue = "") String path, HttpServletRequest request) throws IOException {
+        return ApiResponse.success(files.stat(projectId, directory, path, identity.resolve(request)));
+    }
+
+    @GetMapping("/files/revisions")
+    public ApiResponse<?> revisions(@RequestParam(required = false) Long projectId,
+            @RequestParam(defaultValue = "") String directory,
+            @RequestParam(defaultValue = "") String path, HttpServletRequest request) throws IOException {
+        return ApiResponse.success(files.listRevisions(projectId, directory, path, identity.resolve(request)));
+    }
+
+    @GetMapping("/files/stats")
+    public ApiResponse<?> stats(@RequestParam(required = false) Long projectId,
+            @RequestParam(defaultValue = "") String directory, HttpServletRequest request) throws IOException {
+        return ApiResponse.success(files.stats(projectId, directory, identity.resolve(request)));
+    }
+
+    @GetMapping("/files/search")
+    public ApiResponse<?> search(@RequestParam(required = false) Long projectId,
+            @RequestParam(defaultValue = "") String directory,
+            @RequestParam(defaultValue = "") String q,
+            @RequestParam(required = false) String kind,
+            @RequestParam(required = false) Integer limit, HttpServletRequest request) throws IOException {
+        return ApiResponse.success(files.search(projectId, directory, q, kind, limit, identity.resolve(request)));
     }
 
     @PostMapping("/files/mkdir")
     public ApiResponse<Void> mkdir(@Valid @RequestBody FileRequest request, HttpServletRequest http)
             throws IOException {
         long userId = identity.resolve(http);
-        var access = projects.authorize(request.projectId(), request.directory(), userId);
-        ProjectAccessService.requireOwnAgentSessions(request.path(), userId, false);
-        workspace.mkdir(access.directory().toString(), request.path());
+        files.mkdir(request.projectId(), request.directory(), request.path(), userId);
         return ApiResponse.success(null);
     }
 
@@ -137,10 +161,7 @@ public class WorkspaceController {
     public ApiResponse<Void> rename(@Valid @RequestBody TransferRequest request, HttpServletRequest http)
             throws IOException {
         long userId = identity.resolve(http);
-        var access = projects.authorize(request.projectId(), request.directory(), userId);
-        ProjectAccessService.requireOwnAgentSessions(request.path(), userId, false);
-        ProjectAccessService.requireOwnAgentSessions(request.target(), userId, false);
-        workspace.rename(access.directory().toString(), request.path(), request.target());
+        files.rename(request.projectId(), request.directory(), request.path(), request.target(), userId);
         return ApiResponse.success(null);
     }
 
@@ -148,10 +169,7 @@ public class WorkspaceController {
     public ApiResponse<Void> copy(@Valid @RequestBody TransferRequest request, HttpServletRequest http)
             throws IOException {
         long userId = identity.resolve(http);
-        var access = projects.authorize(request.projectId(), request.directory(), userId);
-        ProjectAccessService.requireOwnAgentSessions(request.path(), userId, false);
-        ProjectAccessService.requireOwnAgentSessions(request.target(), userId, false);
-        workspace.copy(access.directory().toString(), request.path(), request.target());
+        files.copy(request.projectId(), request.directory(), request.path(), request.target(), userId);
         return ApiResponse.success(null);
     }
 
@@ -159,9 +177,8 @@ public class WorkspaceController {
     public ApiResponse<Void> remove(@Valid @RequestBody RemoveRequest request, HttpServletRequest http)
             throws IOException {
         long userId = identity.resolve(http);
-        var access = projects.authorize(request.projectId(), request.directory(), userId);
-        ProjectAccessService.requireOwnAgentSessions(request.path(), userId, false);
-        workspace.remove(access.directory().toString(), request.path(), Boolean.TRUE.equals(request.recursive()));
+        files.remove(request.projectId(), request.directory(), request.path(),
+                Boolean.TRUE.equals(request.recursive()), userId);
         return ApiResponse.success(null);
     }
 
@@ -169,9 +186,8 @@ public class WorkspaceController {
     public ApiResponse<?> importImage(@Valid @RequestBody ImageRequest request, HttpServletRequest http)
             throws IOException {
         long userId = identity.resolve(http);
-        var access = projects.authorize(request.projectId(), request.directory(), userId);
-
-        return ApiResponse.success(workspace.importImage(access.directory().toString(), request.url()));
+        return ApiResponse.success(
+                files.importImage(request.projectId(), request.directory(), request.basePath(), request.url(), userId));
     }
 
     // ---- 项目成员管理（契约 3.2.16 ~ 3.2.20） ----
@@ -223,7 +239,8 @@ public class WorkspaceController {
     }
 
     public record ImageRequest(Long projectId, @Size(max = 4096) String directory,
-            @NotNull @Size(min = 1, max = 16384) String url) {
+            @NotNull @Size(min = 1, max = 16384) String url,
+            @Size(max = 4096) String basePath) {
     }
 
     public record ProjectRequest(@NotNull @Size(min = 1, max = 64) String name) {
