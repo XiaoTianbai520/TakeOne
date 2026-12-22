@@ -79,7 +79,7 @@ public class AssetRepository {
 
     /** 列表/计数过滤条件。ownerKey / projectKey 用 0 表示 NULL（配合 COALESCE 匹配）。 */
     public record Filter(String scope, long ownerKey, long projectKey, String view, String folderMode,
-            String folderId, List<String> mediaTypes, String tagsJson, String qPattern) {
+            String folderId, List<String> mediaTypes, String tagsJson, String qPattern, String profileId) {
     }
 
     // ------------------------------------------------------------------ mappers
@@ -534,14 +534,41 @@ public class AssetRepository {
             where.append(" AND a.tags @> CAST(:tagsJson AS jsonb)");
             params.addValue("tagsJson", filter.tagsJson());
         }
+        if (filter.profileId() != null) {
+            // #30 分组过滤：只匹配与素材同作用域/归属的档案，防止伪造关联跨空间串数据。
+            where.append(" AND EXISTS (SELECT 1 FROM creative_profile_asset cpa"
+                    + " JOIN creative_profile p ON p.id = cpa.profile_id"
+                    + " WHERE cpa.asset_id = a.id AND cpa.profile_id = :profileId"
+                    + " AND p.scope = a.scope"
+                    + " AND COALESCE(p.owner_user_id, 0) = COALESCE(a.owner_user_id, 0)"
+                    + " AND COALESCE(p.project_id, 0) = COALESCE(a.project_id, 0))");
+            params.addValue("profileId", filter.profileId());
+        }
         if (filter.qPattern() != null) {
-            // 名称或任一标签命中即算匹配（与标签 AND 筛选、文件夹、媒体类型等条件同时生效）。
+            // 名称、任一标签或同空间获授权创作档案名称命中即算匹配（与其他条件同时生效）。
             where.append(" AND (a.display_name ILIKE :qPattern ESCAPE '\\'"
                     + " OR EXISTS (SELECT 1 FROM jsonb_array_elements_text(a.tags) AS tag"
-                    + " WHERE tag ILIKE :qPattern ESCAPE '\\'))");
+                    + " WHERE tag ILIKE :qPattern ESCAPE '\\')"
+                    + " OR EXISTS (SELECT 1 FROM creative_profile_asset cpa"
+                    + " JOIN creative_profile p ON p.id = cpa.profile_id"
+                    + " WHERE cpa.asset_id = a.id AND p.name ILIKE :qPattern ESCAPE '\\'"
+                    + " AND p.scope = a.scope"
+                    + " AND COALESCE(p.owner_user_id, 0) = COALESCE(a.owner_user_id, 0)"
+                    + " AND COALESCE(p.project_id, 0) = COALESCE(a.project_id, 0)))");
             params.addValue("qPattern", filter.qPattern());
         }
         return where.toString();
+    }
+
+    /** 档案是否属于给定作用域；供素材列表/分组按 profileId 过滤前校验。 */
+    public boolean existsProfileInSpace(String profileId, String scope, long ownerKey, long projectKey) {
+        Integer count = jdbc.queryForObject("""
+                SELECT count(*) FROM creative_profile
+                 WHERE id = :id AND scope = :scope
+                   AND COALESCE(owner_user_id, 0) = :ownerKey AND COALESCE(project_id, 0) = :projectKey
+                """, new MapSqlParameterSource().addValue("id", profileId).addValue("scope", scope)
+                .addValue("ownerKey", ownerKey).addValue("projectKey", projectKey), Integer.class);
+        return count != null && count > 0;
     }
 
     public long countAssets(Filter filter) {
