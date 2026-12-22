@@ -114,7 +114,8 @@ export interface AbortResult {
 export interface UpdateAssetRequest {
   expectedVersion: number;
   name?: string;
-  folderId?: string;
+  /** null / "root" / "" 表示移动到根目录。 */
+  folderId?: string | null;
   tags?: string[];
   favorite?: boolean;
   curated?: boolean;

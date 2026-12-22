@@ -30,6 +30,7 @@
         class="workspaceAssetView"
         :scope="activeScope"
         :project-id="activeScope === 'project' ? projectId ?? null : null"
+        :project-name="projectName ?? null"
         :can-upload="canUpload" />
     </div>
 

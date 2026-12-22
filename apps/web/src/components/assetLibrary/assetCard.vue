@@ -55,6 +55,17 @@
           <IconDownload :size="15" aria-hidden="true" />
           <span>下载</span>
         </button>
+        <button
+          v-if="asset.capabilities.canEdit"
+          type="button"
+          class="assetCardAction"
+          :aria-label="`移动素材 ${asset.name}`"
+          data-testid="asset-card-move"
+          :disabled="busy"
+          @click.stop="$emit('move', asset)">
+          <IconArrowsMove :size="15" aria-hidden="true" />
+          <span>移动</span>
+        </button>
       </div>
     </div>
 
@@ -78,6 +89,7 @@
 <script setup lang="ts">
 import { computed, ref, watch, type Component } from "vue";
 import {
+  IconArrowsMove,
   IconDownload,
   IconEye,
   IconFileText,
@@ -101,6 +113,7 @@ defineEmits<{
   preview: [asset: AssetView];
   download: [asset: AssetView];
   favorite: [asset: AssetView];
+  move: [asset: AssetView];
 }>();
 
 const imageFailed = ref(false);
@@ -311,9 +324,12 @@ const extraLabel = computed(() => {
   position: absolute;
   inset: 0;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
+  align-content: center;
   justify-content: center;
-  gap: 8px;
+  gap: 6px;
+  padding: 0 6px;
   background: linear-gradient(to top, rgba(8, 10, 16, 0.66), rgba(8, 10, 16, 0.18) 62%, transparent);
   opacity: 0;
   transition: opacity 180ms ease;
@@ -330,7 +346,7 @@ const extraLabel = computed(() => {
   align-items: center;
   gap: 5px;
   height: 32px;
-  padding: 0 12px;
+  padding: 0 10px;
   border-radius: 999px;
   border: 1px solid rgba(255, 255, 255, 0.28);
   background: rgba(16, 18, 26, 0.62);
