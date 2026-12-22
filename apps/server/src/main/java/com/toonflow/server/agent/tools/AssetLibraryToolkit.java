@@ -9,6 +9,11 @@ import com.toonflow.server.agent.bridge.BridgeModels.QuestionAnswer;
 import com.toonflow.server.agent.bridge.BridgeModels.QuestionRequest;
 import com.toonflow.server.common.BusinessException;
 import com.toonflow.server.service.asset.AssetDtos;
+import com.toonflow.server.service.asset.AssetDtos.AssetDeleteImpactView;
+import com.toonflow.server.service.asset.AssetDtos.DeleteAssociations;
+import com.toonflow.server.service.asset.AssetDtos.DeleteBlocking;
+import com.toonflow.server.service.asset.AssetDtos.DeleteReferences;
+import com.toonflow.server.service.asset.AssetDtos.DeleteTarget;
 import com.toonflow.server.service.asset.AssetLibraryService;
 import io.agentscope.core.tool.Tool;
 import io.agentscope.core.tool.ToolParam;
@@ -262,14 +267,14 @@ public class AssetLibraryToolkit {
         }
         String cleanAssetId = requireNonBlank(assetId, "assetId 不能为空");
         // 先用与界面相同的归属鉴权汇总影响：未授权素材直接 404/403，绝不向用户确认或泄露其名称。
-        Map<String, Object> impact = assetLibraryService.preflightDelete(context.userId(), cleanAssetId);
-        String token = String.valueOf(impact.get("token"));
-        long currentVersion = longValue(impact.get("expectedVersion"));
+        AssetDeleteImpactView impact = assetLibraryService.preflightDelete(context.userId(), cleanAssetId);
+        String token = impact.token();
+        long currentVersion = impact.expectedVersion();
         if (expectedVersion != null && expectedVersion != currentVersion) {
             cancelQuietly(cleanAssetId, token);
             throw new BusinessException(409, "素材已被其他操作修改，请刷新后重试", Map.of("code", "VERSION_CONFLICT"));
         }
-        List<?> blocking = impact.get("blocking") instanceof List<?> list ? list : List.of();
+        List<DeleteBlocking> blocking = impact.blocking() == null ? List.of() : impact.blocking();
         Map<String, Object> result = new LinkedHashMap<>();
         if (!blocking.isEmpty()) {
             result.put("ok", false);
@@ -331,50 +336,35 @@ public class AssetLibraryToolkit {
         return "DELETE_FAILED";
     }
 
-    @SuppressWarnings("unchecked")
-    private String deleteDetail(Map<String, Object> impact) {
-        Map<String, Object> target = asMap(impact.get("target"));
-        Map<String, Object> associations = asMap(impact.get("associations"));
-        Map<String, Object> references = asMap(impact.get("references"));
-        Map<String, Object> curation = asMap(associations.get("curation"));
-        Map<String, Object> canvases = asMap(references.get("canvases"));
-        Map<String, Object> conversations = asMap(references.get("conversations"));
-        Map<String, Object> compositions = asMap(references.get("compositions"));
-        Map<String, Object> curationAnalysis = asMap(references.get("curationAnalysis"));
-        String scopeLabel = "personal".equals(String.valueOf(target.get("scope"))) ? "个人素材" : "项目素材";
+    private String deleteDetail(AssetDeleteImpactView impact) {
+        DeleteTarget target = impact.target();
+        DeleteAssociations associations = impact.associations();
+        DeleteReferences references = impact.references();
+        String scopeLabel = "personal".equals(target.scope()) ? "个人素材" : "项目素材";
         StringBuilder detail = new StringBuilder();
-        detail.append("即将删除").append(scopeLabel).append("「").append(target.get("name")).append("」")
-                .append("（素材 ID ").append(target.get("id")).append("，当前版本 v").append(target.get("version"))
+        detail.append("即将删除").append(scopeLabel).append("「").append(target.name()).append("」")
+                .append("（素材 ID ").append(target.id()).append("，当前版本 v").append(target.version())
                 .append("）。\n")
                 .append("删除后不可恢复：原素材内容将被移除，之后无法再凭来源重新恢复该素材。\n")
                 .append("关联与引用影响（仅展示安全聚合，不含他人的私有引用详情）：\n")
-                .append("- 项目副本：").append(longValue(asMap(associations.get("copies")).get("count")))
+                .append("- 项目副本：").append(associations.copies().count())
                 .append(" 份（删除原件不会删除副本，副本仍可独立使用）\n")
-                .append("- 创作资产：").append(longValue(asMap(associations.get("creativeProfiles")).get("count")))
+                .append("- 创作资产：").append(associations.creativeProfiles().count())
                 .append(" 个创作档案引用了该素材（解除关联不会删除素材）\n")
-                .append("- 保存的工作流：").append(longValue(asMap(associations.get("savedWorkflows")).get("count")))
+                .append("- 保存的工作流：").append(associations.savedWorkflows().count())
                 .append(" 次复用记录引用了该素材\n")
-                .append("- 画布引用：").append(longValue(canvases.get("count"))).append(" 个画布\n")
-                .append("- 历史对话引用：").append(longValue(conversations.get("sessionCount"))).append(" 个会话、")
-                .append(longValue(conversations.get("messageCount"))).append(" 条消息（其中你本人的 ")
-                .append(longValue(conversations.get("ownMessageCount"))).append(" 条）\n")
-                .append("- 合成记录：共 ").append(longValue(compositions.get("totalCount"))).append(" 条（进行中 ")
-                .append(longValue(compositions.get("activeCount"))).append(" 条）\n")
-                .append("- 自动整理：").append(longValue(curation.get("pendingSuggestions")))
-                .append(" 条待定建议（删除后将标记为失效）、").append(longValue(curation.get("decisions")))
-                .append(" 条人工决定（保留）、").append(longValue(curationAnalysis.get("pendingCount")))
+                .append("- 画布引用：").append(references.canvases().count()).append(" 个画布\n")
+                .append("- 历史对话引用：").append(references.conversations().sessionCount()).append(" 个会话、")
+                .append(references.conversations().messageCount()).append(" 条消息（其中你本人的 ")
+                .append(references.conversations().ownMessageCount()).append(" 条）\n")
+                .append("- 合成记录：共 ").append(references.compositions().totalCount()).append(" 条（进行中 ")
+                .append(references.compositions().activeCount()).append(" 条）\n")
+                .append("- 自动整理：").append(associations.curation().pendingSuggestions())
+                .append(" 条待定建议（删除后将标记为失效）、").append(associations.curation().decisions())
+                .append(" 条人工决定（保留）、").append(references.curationAnalysis().pendingCount())
                 .append(" 条待授权分析（将失效）\n")
                 .append("取消将保留全部内容；确认删除请选择“确认删除”。");
         return detail.toString();
-    }
-
-    @SuppressWarnings("unchecked")
-    private static Map<String, Object> asMap(Object value) {
-        return value instanceof Map<?, ?> map ? (Map<String, Object>) map : Map.of();
-    }
-
-    private static long longValue(Object value) {
-        return value instanceof Number number ? number.longValue() : 0L;
     }
 
     private String normalizeScope(String scope) {

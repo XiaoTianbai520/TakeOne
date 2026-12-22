@@ -106,13 +106,85 @@ public final class AssetDtos {
     public record AbortResult(String uploadId, String status) {
     }
 
+    // ------------------------------------------------------------------ #39 删除确认（强类型响应）
+
+    /** 删除前影响说明中的删除目标。 */
+    public record DeleteTarget(String id, String name, String mediaType, String mimeType, String scope,
+            Long projectId, String folderId, long version, long sizeBytes) {
+    }
+
+    public record DeleteCount(long count) {
+    }
+
+    public record DeleteCurationAssociations(long pendingSuggestions, long decisions) {
+    }
+
+    /** 关联影响：独立副本、创作档案、保存的工作流、自动整理记录（均为安全聚合计数）。 */
+    public record DeleteAssociations(DeleteCount copies, DeleteCount creativeProfiles, DeleteCount savedWorkflows,
+            DeleteCurationAssociations curation) {
+    }
+
+    public record DeleteCanvasReference(String canvasId, String canvasName, int nodeCount, List<String> nodeIds) {
+    }
+
+    public record DeleteCanvasReferences(long count, List<DeleteCanvasReference> items) {
+    }
+
+    public record DeleteConversationReferences(long sessionCount, long messageCount, long ownMessageCount) {
+    }
+
+    public record DeleteCompositionReferences(long activeCount, long totalCount) {
+    }
+
+    public record DeleteCurationAnalysisReferences(long runningCount, long pendingCount) {
+    }
+
+    public record DeleteReferences(DeleteCanvasReferences canvases, DeleteConversationReferences conversations,
+            DeleteCompositionReferences compositions, DeleteCurationAnalysisReferences curationAnalysis) {
+    }
+
+    public record DeleteBlocking(String code, String message) {
+    }
+
+    /**
+     * #39 删除前影响说明：目标 + 关联 + 引用影响 + 阻塞项 + 一次性确认令牌。
+     * 字段名与前端 {@code AssetDeleteImpact} 完全一致。
+     */
+    public record AssetDeleteImpactView(String assetId, String token, long expectedVersion, String expiresAt,
+            long expiresInSeconds, DeleteTarget target, DeleteAssociations associations, DeleteReferences references,
+            List<DeleteBlocking> blocking, boolean canDelete, boolean recoverable, String notice) {
+    }
+
+    /** #39 确认删除结果；{@code replayed=true} 表示同一令牌的幂等重放，未再次删除。 */
+    public record AssetDeleteResult(String id, boolean deleted, boolean replayed) {
+    }
+
+    /** #39 取消删除确认结果。 */
+    public record DeleteCancelResult(String assetId, boolean cancelled, boolean alreadyCancelled, boolean expired) {
+    }
+
+    /** 删除文件夹结果。 */
+    public record FolderDeleteResult(String id, boolean deleted) {
+    }
+
+    /**
+     * 批量删除的逐项确认：令牌必须由对应素材的删除确认预检签发（一次性、短期、绑定用户/素材/版本）。
+     * 缺少条目或令牌无效时该项不删除。
+     */
+    public record DeleteConfirmationItem(String id, Long expectedVersion, String confirmationToken) {
+    }
+
     /** 批量操作请求（#24）：scope/projectId 可选；传入时整批限定在该素材库内，缺省时逐项按各自归属鉴权。 */
     public record BatchAssetsRequest(String action, String scope, Long projectId, List<JsonNode> assetIds,
             BatchPayload payload) {
     }
 
-    /** 批量操作载荷：移动目标文件夹、增删标签、删除确认。 */
-    public record BatchPayload(JsonNode folderId, JsonNode tags, Boolean confirm) {
+    /**
+     * 批量操作载荷：移动目标文件夹、增删标签、删除确认与逐项删除确认条目。
+     * {@code items} 仅用于 delete：每项须携带 expectedVersion + confirmationToken，与 assetIds 一一对应。
+     */
+    public record BatchPayload(JsonNode folderId, JsonNode tags, Boolean confirm,
+            List<DeleteConfirmationItem> items) {
     }
 
     public record BatchError(int status, String code, String message) {

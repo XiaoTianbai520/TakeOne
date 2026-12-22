@@ -4,6 +4,7 @@ import type {
   AssetScope,
   AssetView,
   BatchAssetsRequest,
+  BatchDeleteItem,
   BatchPayload,
   BatchResult,
 } from "./types";
@@ -100,6 +101,8 @@ export interface BatchOptions {
   tags?: string | ReadonlyArray<string>;
   /** delete 必须显式为 true。 */
   confirmed?: boolean;
+  /** delete：与 ids 一一对应的逐项确认（来自 preflightDeleteAsset 的一次性令牌）。 */
+  deleteItems?: ReadonlyArray<BatchDeleteItem>;
 }
 
 /**
@@ -138,7 +141,26 @@ export function buildBatchRequest(
     payload = { tags: normalizeBatchTags(options?.tags ?? []) };
   } else if (action === "delete") {
     if (options?.confirmed !== true) throw new AssetBatchValidationError("删除素材需要确认");
-    payload = { confirm: true };
+    const byId = new Map<string, BatchDeleteItem>();
+    for (const item of options.deleteItems ?? []) {
+      const token = typeof item?.confirmationToken === "string" ? item.confirmationToken.trim() : "";
+      if (
+        !item ||
+        typeof item.id !== "string" ||
+        token === "" ||
+        !Number.isInteger(item.expectedVersion) ||
+        item.expectedVersion < 1
+      ) {
+        throw new AssetBatchValidationError("删除确认信息不完整，请重新确认");
+      }
+      if (byId.has(item.id)) throw new AssetBatchValidationError("删除确认信息包含重复素材");
+      byId.set(item.id, { id: item.id, expectedVersion: item.expectedVersion, confirmationToken: token });
+    }
+    const items = assetIds.map(id => byId.get(id));
+    if (items.some(item => !item) || byId.size !== assetIds.length) {
+      throw new AssetBatchValidationError("批量删除必须为每个素材提供确认令牌");
+    }
+    payload = { confirm: true, items: items as BatchDeleteItem[] };
   }
   if (payload) request.payload = payload;
   return request;

@@ -365,6 +365,13 @@ export interface AssetTextContent {
 
 export type AssetBatchAction = "favorite" | "unfavorite" | "move" | "addTags" | "removeTags" | "delete";
 
+/** #39 批量删除的逐项确认：令牌由对应素材的删除预检签发（一次性、短期、绑定用户/素材/版本）。 */
+export interface BatchDeleteItem {
+  id: string;
+  expectedVersion: number;
+  confirmationToken: string;
+}
+
 export interface BatchPayload {
   /** move：目标文件夹 UUID；"root" / 空串 / null 表示根目录。 */
   folderId?: string | null;
@@ -372,6 +379,8 @@ export interface BatchPayload {
   tags?: string[];
   /** delete：必须显式为 true。 */
   confirm?: boolean;
+  /** delete：与 assetIds 一一对应的逐项确认令牌；缺任一项时服务端拒绝该项，不存在无令牌旁路。 */
+  items?: BatchDeleteItem[];
 }
 
 export interface BatchAssetsRequest {

@@ -247,6 +247,25 @@ class AssetSearchBatchIntegrationTest extends AbstractServerIntegrationTest {
         return actor.request("POST", "/api/asset-library/assets/batch", body);
     }
 
+    /** 为每个素材走一遍删除预检，返回带逐项一次性令牌的批量删除 payload（#39）。 */
+    private Map<String, Object> deleteItems(TestHttp actor, List<String> assetIds) throws IOException {
+        List<Map<String, Object>> items = new ArrayList<>();
+        for (String id : assetIds) {
+            TestHttp.Response pre = actor.request("POST", "/api/asset-library/assets/" + id + "/delete-confirmation",
+                    null);
+            assertThat(pre.status()).as(pre.raw()).isEqualTo(200);
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("id", id);
+            item.put("expectedVersion", pre.data().path("expectedVersion").asLong());
+            item.put("confirmationToken", pre.data().path("token").asText());
+            items.add(item);
+        }
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("confirm", true);
+        payload.put("items", items);
+        return payload;
+    }
+
     private static Map<String, Object> resultByIndex(JsonNode data, int index) {
         return Map.of();
     }
@@ -657,14 +676,35 @@ class AssetSearchBatchIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(resultFor(unfav, idJ1).path("asset").path("favorite").asBoolean()).isFalse();
         assertThat(resultFor(unfav, idJ2).path("asset").path("favorite").asBoolean()).isFalse();
 
-        // ---- delete：需整单确认；逐项鉴权；成功后详情不可再读，其他库素材不受影响
+        // ---- delete：必须先逐项预检并持有一次性令牌（#39）；逐项鉴权；成功后详情不可再读，其他库素材不受影响
         assertThat(batch(alice, "delete", "project", projectId, List.of(idJ1), null).errorCode())
                 .isEqualTo("DELETE_CONFIRM_REQUIRED");
         assertThat(batch(alice, "delete", "project", projectId, List.of(idJ1), Map.of("confirm", false)).status())
                 .isEqualTo(400);
         assertThat(alice.request("GET", "/api/asset-library/assets/" + idJ1, null).status()).isEqualTo(200);
-        TestHttp.Response del = batch(alice, "delete", "project", projectId, List.of(idJ1, idPa1, idQ1),
+        // 旧调用方只传 confirm=true（无逐项令牌）必须被拒绝且不删除
+        TestHttp.Response noTokens = batch(alice, "delete", "project", projectId, List.of(idJ1),
                 Map.of("confirm", true));
+        assertThat(noTokens.status()).as(noTokens.raw()).isEqualTo(400);
+        assertThat(noTokens.errorCode()).isEqualTo("DELETE_CONFIRMATION_REQUIRED");
+        assertThat(alice.request("GET", "/api/asset-library/assets/" + idJ1, null).status()).isEqualTo(200);
+        // 令牌必须与 assetIds 一一对应；缺失/伪造令牌逐项失败且不删除
+        assertThat(batch(alice, "delete", "project", projectId, List.of(idJ1),
+                Map.of("confirm", true, "items", List.of())).status()).isEqualTo(400);
+        Map<String, Object> wrongToken = new LinkedHashMap<>();
+        wrongToken.put("confirm", true);
+        wrongToken.put("items", List.of(Map.of("id", idJ1, "expectedVersion", j1.path("version").asLong(),
+                "confirmationToken", "forged-token-" + UUID.randomUUID())));
+        TestHttp.Response forged = batch(alice, "delete", "project", projectId, List.of(idJ1), wrongToken);
+        assertThat(forged.status()).as(forged.raw()).isEqualTo(200);
+        assertThat(resultFor(forged, idJ1).path("ok").asBoolean()).isFalse();
+        assertThat(resultFor(forged, idJ1).path("error").path("code").asText())
+                .isEqualTo("DELETE_CONFIRMATION_INVALID");
+        assertThat(alice.request("GET", "/api/asset-library/assets/" + idJ1, null).status()).isEqualTo(200);
+        // 合法令牌：J1 属于当前库可删；Pa1（个人库）/Q1（其他项目）即使令牌合法也按作用域拒绝
+        Map<String, Object> validItems = deleteItems(alice, List.of(idJ1, idPa1, idQ1));
+        TestHttp.Response del = batch(alice, "delete", "project", projectId, List.of(idJ1, idPa1, idQ1),
+                validItems);
         assertThat(del.status()).as(del.raw()).isEqualTo(200);
         JsonNode delJ1 = resultFor(del, idJ1);
         assertThat(delJ1.path("ok").asBoolean()).isTrue();

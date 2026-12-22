@@ -101,7 +101,23 @@ describe("assetBatch request building", () => {
       AssetBatchValidationError,
     );
     expect(() => buildBatchRequest("delete", ["a"], { scope: "personal" })).toThrow(/确认/);
-    expect(buildBatchRequest("delete", ["a"], { scope: "personal" }, { confirmed: true }).payload).toEqual({ confirm: true });
+    // #39：批量删除必须逐项带一次性确认令牌与期望版本，不再存在仅凭 confirm=true 的旁路。
+    expect(() => buildBatchRequest("delete", ["a"], { scope: "personal" }, { confirmed: true })).toThrow(/确认令牌/);
+    const deleteItems = [{ id: "a", expectedVersion: 3, confirmationToken: "tok-a" }];
+    expect(
+      buildBatchRequest("delete", ["a"], { scope: "personal" }, { confirmed: true, deleteItems }).payload,
+    ).toEqual({ confirm: true, items: deleteItems });
+    expect(() =>
+      buildBatchRequest("delete", ["a", "b"], { scope: "personal" }, { confirmed: true, deleteItems }),
+    ).toThrow(/确认令牌/);
+    expect(() =>
+      buildBatchRequest(
+        "delete",
+        ["a"],
+        { scope: "personal" },
+        { confirmed: true, deleteItems: [{ id: "a", expectedVersion: 3, confirmationToken: " " }] },
+      ),
+    ).toThrow(/不完整/);
     expect(() => buildBatchRequest("delete", ["a"], { scope: "personal" }, { confirmed: false })).toThrow(/确认/);
     expect(() => buildBatchRequest("rename" as never, ["a"], { scope: "personal" })).toThrow(AssetBatchValidationError);
   });

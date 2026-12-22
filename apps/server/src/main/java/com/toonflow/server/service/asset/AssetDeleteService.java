@@ -4,6 +4,20 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.toonflow.server.common.BusinessException;
 import com.toonflow.server.service.asset.AssetRepository.AssetRow;
+import com.toonflow.server.service.asset.AssetDtos.AssetDeleteImpactView;
+import com.toonflow.server.service.asset.AssetDtos.AssetDeleteResult;
+import com.toonflow.server.service.asset.AssetDtos.DeleteAssociations;
+import com.toonflow.server.service.asset.AssetDtos.DeleteBlocking;
+import com.toonflow.server.service.asset.AssetDtos.DeleteCanvasReference;
+import com.toonflow.server.service.asset.AssetDtos.DeleteCanvasReferences;
+import com.toonflow.server.service.asset.AssetDtos.DeleteCancelResult;
+import com.toonflow.server.service.asset.AssetDtos.DeleteCompositionReferences;
+import com.toonflow.server.service.asset.AssetDtos.DeleteConversationReferences;
+import com.toonflow.server.service.asset.AssetDtos.DeleteCount;
+import com.toonflow.server.service.asset.AssetDtos.DeleteCurationAnalysisReferences;
+import com.toonflow.server.service.asset.AssetDtos.DeleteCurationAssociations;
+import com.toonflow.server.service.asset.AssetDtos.DeleteReferences;
+import com.toonflow.server.service.asset.AssetDtos.DeleteTarget;
 import com.toonflow.server.service.workspace.ProjectAccessService;
 import com.toonflow.server.storage.ObjectStorage;
 import java.io.IOException;
@@ -67,7 +81,7 @@ public class AssetDeleteService {
     // ------------------------------------------------------------------ public API
 
     /** 删除前影响说明：目标 + 关联 + 引用影响 + 阻塞项 + 一次性确认令牌。 */
-    public Map<String, Object> preflight(long userId, String rawAssetId) {
+    public AssetDeleteImpactView preflight(long userId, String rawAssetId) {
         AssetRow row = loadAuthorized(userId, rawAssetId);
         OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
         OffsetDateTime expiresAt = now.plus(TOKEN_TTL);
@@ -94,46 +108,24 @@ public class AssetDeleteService {
                 + " WHERE status = 'pending_authorization' AND asset_ids @> CAST(:json AS jsonb)",
                 Map.of("json", assetArray));
 
-        List<Map<String, Object>> blocking = new ArrayList<>();
+        List<DeleteBlocking> blocking = new ArrayList<>();
         if (compositionActive > 0) {
-            blocking.add(blockingItem("ACTIVE_COMPOSITION", "该素材正被进行中的合成任务使用，请等待任务结束后再删除"));
+            blocking.add(new DeleteBlocking("ACTIVE_COMPOSITION",
+                    "该素材正被进行中的合成任务使用，请等待任务结束后再删除"));
         }
         if (curationRunning > 0) {
-            blocking.add(blockingItem("RUNNING_CURATION_ANALYSIS", "该素材正在被进行中的整理分析使用，请等待分析结束后再删除"));
+            blocking.add(new DeleteBlocking("RUNNING_CURATION_ANALYSIS",
+                    "该素材正在被进行中的整理分析使用，请等待分析结束后再删除"));
         }
 
-        Map<String, Object> target = new LinkedHashMap<>();
-        target.put("id", row.id());
-        target.put("name", row.displayName());
-        target.put("mediaType", row.mediaType());
-        target.put("mimeType", row.mimeType());
-        target.put("scope", row.scope());
-        target.put("projectId", row.projectId());
-        target.put("folderId", row.folderId());
-        target.put("version", row.version());
-        target.put("sizeBytes", row.sizeBytes());
-
-        Map<String, Object> associations = new LinkedHashMap<>();
-        associations.put("copies", Map.of("count", copies));
-        associations.put("creativeProfiles", Map.of("count", profiles));
-        associations.put("savedWorkflows", Map.of("count", savedWorkflows));
-        Map<String, Object> curation = new LinkedHashMap<>();
-        curation.put("pendingSuggestions", pendingSuggestions);
-        curation.put("decisions", decisions);
-        associations.put("curation", curation);
-
-        Map<String, Object> references = new LinkedHashMap<>();
-        Map<String, Object> canvases = canvases(row);
-        references.put("canvases", canvases);
-        references.put("conversations", conversations(row, userId));
-        Map<String, Object> compositions = new LinkedHashMap<>();
-        compositions.put("activeCount", compositionActive);
-        compositions.put("totalCount", compositionTotal);
-        references.put("compositions", compositions);
-        Map<String, Object> curationAnalysis = new LinkedHashMap<>();
-        curationAnalysis.put("runningCount", curationRunning);
-        curationAnalysis.put("pendingCount", curationPending);
-        references.put("curationAnalysis", curationAnalysis);
+        DeleteTarget target = new DeleteTarget(row.id(), row.displayName(), row.mediaType(), row.mimeType(),
+                row.scope(), row.projectId(), row.folderId(), row.version(), row.sizeBytes());
+        DeleteAssociations associations = new DeleteAssociations(new DeleteCount(copies),
+                new DeleteCount(profiles), new DeleteCount(savedWorkflows),
+                new DeleteCurationAssociations(pendingSuggestions, decisions));
+        DeleteReferences references = new DeleteReferences(canvases(row), conversations(row, userId),
+                new DeleteCompositionReferences(compositionActive, compositionTotal),
+                new DeleteCurationAnalysisReferences(curationRunning, curationPending));
 
         String token = newToken();
         MapSqlParameterSource insert = new MapSqlParameterSource()
@@ -147,24 +139,13 @@ public class AssetDeleteService {
                 + " created_at, expires_at) VALUES (:token, :assetId, :userId, :version, 'pending', :now, :expiresAt)",
                 insert);
 
-        Map<String, Object> result = new LinkedHashMap<>();
-        result.put("assetId", row.id());
-        result.put("token", token);
-        result.put("expectedVersion", row.version());
-        result.put("expiresAt", expiresAt.toString());
-        result.put("expiresInSeconds", TOKEN_TTL.toSeconds());
-        result.put("target", target);
-        result.put("associations", associations);
-        result.put("references", references);
-        result.put("blocking", blocking);
-        result.put("canDelete", blocking.isEmpty());
-        result.put("recoverable", false);
-        result.put("notice", "删除后不可恢复；解除关联不会删除素材，项目副本、画布与历史对话中的引用会保留，但不再随原件更新。");
-        return result;
+        return new AssetDeleteImpactView(row.id(), token, row.version(), expiresAt.toString(), TOKEN_TTL.toSeconds(),
+                target, associations, references, blocking, blocking.isEmpty(), false,
+                "删除后不可恢复；解除关联不会删除素材，项目副本、画布与历史对话中的引用会保留，但不再随原件更新。");
     }
 
     /** 取消本次删除确认：只作废令牌，素材与所有关联内容保持不变。 */
-    public Map<String, Object> cancel(long userId, String rawAssetId, String token) {
+    public DeleteCancelResult cancel(long userId, String rawAssetId, String token) {
         String assetId = normalizeUuid(rawAssetId);
         TokenRow row = findToken(token);
         if (assetId == null || row == null || row.userId() != userId || !row.assetId().equals(assetId)) {
@@ -193,19 +174,14 @@ public class AssetDeleteService {
                 already = latest != null && "cancelled".equals(latest.status());
             }
         }
-        Map<String, Object> result = new LinkedHashMap<>();
-        result.put("assetId", assetId);
-        result.put("cancelled", true);
-        result.put("alreadyCancelled", already);
-        result.put("expired", expired);
-        return result;
+        return new DeleteCancelResult(assetId, true, already, expired);
     }
 
     /**
      * 带确认令牌的删除：令牌绑定用户/素材/版本；版本变化、令牌过期或已取消、进行中任务阻塞均不删除；
      * 同一令牌重放（无论串行还是并发）只真正删除一次并返回 {@code replayed=true}。
      */
-    public Map<String, Object> confirmDelete(long userId, String rawAssetId, Long expectedVersion, Boolean confirm,
+    public AssetDeleteResult confirmDelete(long userId, String rawAssetId, Long expectedVersion, Boolean confirm,
             String token) {
         if (expectedVersion == null || expectedVersion < 1) {
             throw be(400, "expectedVersion 必填且 >= 1", "INVALID_VERSION");
@@ -315,8 +291,8 @@ public class AssetDeleteService {
 
     // ------------------------------------------------------------------ impact helpers
 
-    private Map<String, Object> canvases(AssetRow row) {
-        List<Map<String, Object>> items = new ArrayList<>();
+    private DeleteCanvasReferences canvases(AssetRow row) {
+        List<DeleteCanvasReference> items = new ArrayList<>();
         if ("project".equals(row.scope()) && row.projectId() != null) {
             List<Map<String, Object>> files = jdbc.queryForList(
                     "SELECT id, logical_path, name, object_key FROM workspace_file"
@@ -350,12 +326,9 @@ public class AssetDeleteService {
                         }
                     }
                     if (!nodeIds.isEmpty()) {
-                        Map<String, Object> item = new LinkedHashMap<>();
-                        item.put("canvasId", String.valueOf(file.get("id")));
-                        item.put("canvasName", file.get("name") != null ? file.get("name") : file.get("logical_path"));
-                        item.put("nodeCount", nodeIds.size());
-                        item.put("nodeIds", new ArrayList<>(nodeIds));
-                        items.add(item);
+                        items.add(new DeleteCanvasReference(String.valueOf(file.get("id")),
+                                String.valueOf(file.get("name") != null ? file.get("name") : file.get("logical_path")),
+                                nodeIds.size(), new ArrayList<>(nodeIds)));
                     }
                 } catch (IOException | RuntimeException exception) {
                     log.warn("删除影响检查跳过无法读取的画布 {}: {}", file.get("id"),
@@ -363,10 +336,7 @@ public class AssetDeleteService {
                 }
             }
         }
-        Map<String, Object> result = new LinkedHashMap<>();
-        result.put("count", items.size());
-        result.put("items", items);
-        return result;
+        return new DeleteCanvasReferences(items.size(), items);
     }
 
     private static boolean referencesAsset(JsonNode data, String assetId) {
@@ -409,7 +379,7 @@ public class AssetDeleteService {
         return false;
     }
 
-    private Map<String, Object> conversations(AssetRow row, long viewerUserId) {
+    private DeleteConversationReferences conversations(AssetRow row, long viewerUserId) {
         String scopeCondition;
         MapSqlParameterSource params = new MapSqlParameterSource()
                 .addValue("id", row.id())
@@ -428,12 +398,9 @@ public class AssetDeleteService {
                 + " WHERE e->'source'->>'kind' = 'asset' AND e->'source'->>'assetId' = :id)"
                 + " AND " + scopeCondition;
         List<Map<String, Object>> rows = jdbc.queryForList(sql, params);
-        Map<String, Object> result = new LinkedHashMap<>();
         Map<String, Object> row0 = rows.isEmpty() ? Map.of() : rows.get(0);
-        result.put("sessionCount", asLong(row0.get("session_count")));
-        result.put("messageCount", asLong(row0.get("message_count")));
-        result.put("ownMessageCount", asLong(row0.get("own_message_count")));
-        return result;
+        return new DeleteConversationReferences(asLong(row0.get("session_count")), asLong(row0.get("message_count")),
+                asLong(row0.get("own_message_count")));
     }
 
     private static long asLong(Object value) {
@@ -504,19 +471,8 @@ public class AssetDeleteService {
         }
     }
 
-    private static Map<String, Object> deletedResult(String assetId, boolean replayed) {
-        Map<String, Object> result = new LinkedHashMap<>();
-        result.put("id", assetId);
-        result.put("deleted", true);
-        result.put("replayed", replayed);
-        return result;
-    }
-
-    private static Map<String, Object> blockingItem(String code, String message) {
-        Map<String, Object> item = new LinkedHashMap<>();
-        item.put("code", code);
-        item.put("message", message);
-        return item;
+    private static AssetDeleteResult deletedResult(String assetId, boolean replayed) {
+        return new AssetDeleteResult(assetId, true, replayed);
     }
 
     private static String newToken() {

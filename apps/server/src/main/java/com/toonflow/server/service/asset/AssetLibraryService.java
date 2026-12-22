@@ -8,6 +8,8 @@ import com.toonflow.server.common.BusinessException;
 import com.toonflow.server.service.asset.AssetDtos.AbortResult;
 import com.toonflow.server.service.asset.AssetDtos.AssetList;
 import com.toonflow.server.service.asset.AssetDtos.AssetView;
+import com.toonflow.server.service.asset.AssetDtos.AssetDeleteImpactView;
+import com.toonflow.server.service.asset.AssetDtos.AssetDeleteResult;
 import com.toonflow.server.service.asset.AssetDtos.BatchAssetsRequest;
 import com.toonflow.server.service.asset.AssetDtos.BatchError;
 import com.toonflow.server.service.asset.AssetDtos.BatchItemResult;
@@ -19,7 +21,11 @@ import com.toonflow.server.service.asset.AssetDtos.CompleteRequest;
 import com.toonflow.server.service.asset.AssetDtos.CopyAssetRequest;
 import com.toonflow.server.service.asset.AssetDtos.CreateFolderRequest;
 import com.toonflow.server.service.asset.AssetDtos.CreateUploadRequest;
+import com.toonflow.server.service.asset.AssetDtos.DeleteCancelResult;
+import com.toonflow.server.service.asset.AssetDtos.DeleteConfirmationItem;
+import com.toonflow.server.service.asset.AssetDtos.DeleteBlocking;
 import com.toonflow.server.service.asset.AssetDtos.FolderList;
+import com.toonflow.server.service.asset.AssetDtos.FolderDeleteResult;
 import com.toonflow.server.service.asset.AssetDtos.FolderNode;
 import com.toonflow.server.service.asset.AssetDtos.FolderTree;
 import com.toonflow.server.service.asset.AssetDtos.FolderView;
@@ -1390,60 +1396,27 @@ public class AssetLibraryService {
         return toView(latest, access);
     }
 
-    public Map<String, Object> deleteAsset(long userId, String rawId, Long expectedVersion, Boolean confirm) {
-        return deleteAsset(userId, rawId, expectedVersion, confirm, null);
-    }
-
-    /** #39 删除确认：带确认令牌时走令牌校验（版本/过期/取消/幂等重放）；缺省保持旧删除语义。 */
-    public Map<String, Object> deleteAsset(long userId, String rawId, Long expectedVersion, Boolean confirm,
+    /**
+     * #39 删除确认：只接受由 {@link #preflightDelete} 签发的一次性确认令牌（绑定用户/素材/版本/有效期）。
+     * 无令牌一律拒绝，存在任何绕过影响说明与二次确认的旧路径都不可用。
+     */
+    public AssetDeleteResult deleteAsset(long userId, String rawId, Long expectedVersion, Boolean confirm,
             String confirmationToken) {
-        if (confirmationToken != null && !confirmationToken.isBlank()) {
-            return deleteService.confirmDelete(userId, rawId, expectedVersion, confirm, confirmationToken);
+        if (confirmationToken == null || confirmationToken.isBlank()) {
+            throw be(400, "删除素材必须先通过删除确认接口获取 confirmationToken 并明确确认",
+                    "DELETE_CONFIRMATION_REQUIRED");
         }
-        if (expectedVersion == null || expectedVersion < 1) {
-            throw be(400, "expectedVersion 必填且 >= 1", "INVALID_VERSION");
-        }
-        if (!Boolean.TRUE.equals(confirm)) {
-            throw be(400, "删除素材需要 confirm=true 确认", "DELETE_CONFIRM_REQUIRED");
-        }
-        AssetRow row = loadReadyAsset(rawId);
-        authorizeAssetRead(row, userId);
-        deleteService.assertNotBlocked(row.id());
-        OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
-        int updated = repository.softDeleteAsset(row.id(), expectedVersion, now);
-        if (updated == 0) {
-            loadReadyAsset(row.id());
-            throw be(409, "素材已被其他操作修改，请刷新后重试", "VERSION_CONFLICT");
-        }
-        deleteService.cleanupCurationOnDelete(row.id(), userId, now);
-        cleanupAssetObjects(row);
-        Map<String, Object> result = new LinkedHashMap<>();
-        result.put("id", row.id());
-        result.put("deleted", true);
-        return result;
+        return deleteService.confirmDelete(userId, rawId, expectedVersion, confirm, confirmationToken);
     }
 
     /** #39 删除前影响说明（目标、关联、引用影响、阻塞项与一次性确认令牌）。 */
-    public Map<String, Object> preflightDelete(long userId, String rawId) {
+    public AssetDeleteImpactView preflightDelete(long userId, String rawId) {
         return deleteService.preflight(userId, rawId);
     }
 
     /** #39 取消删除确认：作废令牌，素材与所有关联内容保持不变。 */
-    public Map<String, Object> cancelDelete(long userId, String rawId, String token) {
+    public DeleteCancelResult cancelDelete(long userId, String rawId, String token) {
         return deleteService.cancel(userId, rawId, token);
-    }
-
-    private void cleanupAssetObjects(AssetRow row) {
-        for (String key : new String[] {row.objectKey(), row.thumbnailKey(), row.previewKey()}) {
-            if (key == null) {
-                continue;
-            }
-            try {
-                storage.delete(key);
-            } catch (RuntimeException exception) {
-                log.warn("删除素材 {} 的对象清理失败: {}", row.id(), exception.getClass().getSimpleName());
-            }
-        }
     }
 
     // ------------------------------------------------------------------ batch (#24)
@@ -1523,15 +1496,41 @@ public class AssetLibraryService {
                 throw be(400, "tags 必须包含至少一个有效标签", "INVALID_TAGS");
             }
         }
-        if ("delete".equals(action) && (payload == null || !Boolean.TRUE.equals(payload.confirm()))) {
-            throw be(400, "删除素材需要 confirm=true 确认", "DELETE_CONFIRM_REQUIRED");
+        // #39：批量删除同样必须先逐项预检并持有一对一的一次性确认令牌，不存在仅凭 confirm=true 的旁路。
+        Map<String, DeleteConfirmationItem> deleteItems = null;
+        if ("delete".equals(action)) {
+            if (payload == null || !Boolean.TRUE.equals(payload.confirm())) {
+                throw be(400, "删除素材需要 confirm=true 确认", "DELETE_CONFIRM_REQUIRED");
+            }
+            if (payload.items() == null || payload.items().isEmpty()) {
+                throw be(400, "批量删除必须逐项提供删除确认令牌（items: id/expectedVersion/confirmationToken）",
+                        "DELETE_CONFIRMATION_REQUIRED");
+            }
+            Set<String> normalizedIds = new HashSet<>();
+            for (String rawId : uniqueIds) {
+                String normalized = normalizeUuidOrNull(rawId);
+                if (normalized != null) {
+                    normalizedIds.add(normalized);
+                }
+            }
+            deleteItems = new HashMap<>();
+            for (DeleteConfirmationItem item : payload.items()) {
+                String itemId = item == null ? null : normalizeUuidOrNull(item.id());
+                if (itemId == null || !normalizedIds.contains(itemId)) {
+                    throw be(400, "items 中的素材 ID 必须与 assetIds 一一对应", "INVALID_REQUEST");
+                }
+                if (deleteItems.putIfAbsent(itemId, item) != null) {
+                    throw be(400, "items 不能包含重复素材 ID", "INVALID_REQUEST");
+                }
+            }
         }
+        final Map<String, DeleteConfirmationItem> resolvedDeleteItems = deleteItems;
         List<BatchItemResult> results = new ArrayList<>(uniqueIds.size());
         int succeeded = 0;
         for (String rawId : uniqueIds) {
             try {
                 AssetView view = batchOne(userId, scopeAccess, action, rawId, sharedFolderId, perItemFolderRaw,
-                        tagPayload);
+                        tagPayload, resolvedDeleteItems == null ? null : resolvedDeleteItems.get(normalizeUuidOrNull(rawId)));
                 results.add(new BatchItemResult(rawId, true, null, view));
                 succeeded++;
             } catch (BusinessException exception) {
@@ -1555,7 +1554,7 @@ public class AssetLibraryService {
     }
 
     private AssetView batchOne(long userId, Access scopeAccess, String action, String rawId, String sharedFolderId,
-            String perItemFolderRaw, List<String> tagPayload) {
+            String perItemFolderRaw, List<String> tagPayload, DeleteConfirmationItem deleteItem) {
         String normalized = normalizeUuidOrNull(rawId);
         if (normalized == null) {
             throw be(400, "素材 ID 非法", "INVALID_ASSET_ID");
@@ -1609,15 +1608,13 @@ public class AssetLibraryService {
                 return toView(loadReadyAsset(base.id()), access);
             }
             case "delete" -> {
-                deleteService.assertNotBlocked(row.id());
-                OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
-                int updated = repository.softDeleteAsset(row.id(), row.version(), now);
-                if (updated == 0) {
-                    loadReadyAsset(row.id());
-                    throw be(409, "素材已被其他操作修改，请刷新后重试", "VERSION_CONFLICT");
+                // 逐项令牌缺失/无效/过期/版本不符均由 confirmDelete 拒绝（不删除），并作为该项错误返回。
+                if (deleteItem == null || deleteItem.confirmationToken() == null
+                        || deleteItem.confirmationToken().isBlank()) {
+                    throw be(400, "该素材缺少删除确认令牌，请先发起删除确认", "DELETE_CONFIRMATION_REQUIRED");
                 }
-                deleteService.cleanupCurationOnDelete(row.id(), access.viewerUserId(), now);
-                cleanupAssetObjects(row);
+                deleteService.confirmDelete(userId, rawId, deleteItem.expectedVersion(), Boolean.TRUE,
+                        deleteItem.confirmationToken());
                 return null;
             }
             default -> throw be(400, "不支持的批量操作", "INVALID_BATCH_ACTION");
@@ -1998,7 +1995,7 @@ public class AssetLibraryService {
         return false;
     }
 
-    public Map<String, Object> deleteFolder(long userId, String rawFolderId) {
+    public FolderDeleteResult deleteFolder(long userId, String rawFolderId) {
         FolderRow folder = requireFolderRow(rawFolderId, "FOLDER_NOT_FOUND", "文件夹不存在");
         authorizeFolder(folder, userId);
         if (repository.countChildFolders(folder.id()) > 0
@@ -2012,10 +2009,7 @@ public class AssetLibraryService {
                 throw be(404, "文件夹不存在", "FOLDER_NOT_FOUND");
             }
         });
-        Map<String, Object> result = new LinkedHashMap<>();
-        result.put("id", folder.id());
-        result.put("deleted", true);
-        return result;
+        return new FolderDeleteResult(folder.id(), true);
     }
 
     // ------------------------------------------------------------------ tags

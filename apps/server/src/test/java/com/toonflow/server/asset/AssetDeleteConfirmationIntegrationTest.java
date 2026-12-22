@@ -722,9 +722,15 @@ class AssetDeleteConfirmationIntegrationTest extends AbstractServerIntegrationTe
             assertThat(pre.errorCode()).isEqualTo("ASSET_NOT_FOUND");
             assertThat(pre.raw()).doesNotContain("bob 私人原件-" + m);
         }
-        // 越权者直接带 confirm 删除也失败
+        // 无令牌直删一律要求先走删除确认（不再存在 tokenless 旁路）
         TestHttp.Response direct = delete(carol, privateId, privateAsset.path("version").asLong(), true, null);
-        assertThat(direct.status()).isIn(403, 404);
+        assertThat(direct.status()).as(direct.raw()).isEqualTo(400);
+        assertThat(direct.errorCode()).isEqualTo("DELETE_CONFIRMATION_REQUIRED");
+        // 越权者即使伪造令牌也不能删除他人私有素材，且响应不泄露素材名称
+        TestHttp.Response directForged = delete(carol, privateId, privateAsset.path("version").asLong(), true,
+                "forged-" + m);
+        assertThat(directForged.status()).as(directForged.raw()).isIn(403, 404);
+        assertThat(directForged.raw()).doesNotContain("bob 私人原件-" + m);
         assertThat(bob.request("GET", ASSETS + "/" + privateId, null).status()).isEqualTo(200);
 
         // bob 的项目（alice 是系统管理员但不是成员，carol 非成员）
@@ -781,28 +787,47 @@ class AssetDeleteConfirmationIntegrationTest extends AbstractServerIntegrationTe
     }
 
     @Test
-    void legacyDeleteAndBatchDeleteRespectBlockingAndCurationCleanup() throws Exception {
+    void enforcedDeleteConfirmationAndBatchDeleteRespectBlockingAndCurationCleanup() throws Exception {
         String m = marker();
-        long p = createProject(alice, "旧语义项目-" + m);
+        long p = createProject(alice, "强制确认项目-" + m);
 
-        // 旧删除接口的参数校验保持不变
-        JsonNode legacyAsset = uploadText(alice, "project", p, "旧删除-" + m + ".txt", "legacy");
-        String legacyId = legacyAsset.path("id").asText();
-        long legacyVersion = legacyAsset.path("version").asLong();
-        TestHttp.Response noVersion = delete(alice, legacyId, null, true, null);
-        assertThat(noVersion.status()).as(noVersion.raw()).isEqualTo(400);
-        assertThat(noVersion.errorCode()).isEqualTo("INVALID_VERSION");
-        TestHttp.Response noConfirm = delete(alice, legacyId, legacyVersion, null, null);
+        // 旧的无令牌删除路径已移除（#39 验收：删除前必须说明影响并二次确认）：缺令牌一律 400 且素材原样保留
+        JsonNode guardedAsset = uploadText(alice, "project", p, "无令牌-" + m + ".txt", "guarded");
+        String guardedId = guardedAsset.path("id").asText();
+        long guardedVersion = guardedAsset.path("version").asLong();
+        TestHttp.Response tokenless = delete(alice, guardedId, guardedVersion, true, null);
+        assertThat(tokenless.status()).as(tokenless.raw()).isEqualTo(400);
+        assertThat(tokenless.errorCode()).isEqualTo("DELETE_CONFIRMATION_REQUIRED");
+        TestHttp.Response tokenlessNoVersion = delete(alice, guardedId, null, true, null);
+        assertThat(tokenlessNoVersion.status()).as(tokenlessNoVersion.raw()).isEqualTo(400);
+        assertThat(tokenlessNoVersion.errorCode()).isEqualTo("DELETE_CONFIRMATION_REQUIRED");
+        assertThat(alice.request("GET", ASSETS + "/" + guardedId, null).status()).isEqualTo(200);
+
+        // 预检签发令牌后：未 confirm / 版本不符 / 伪造令牌均不删除；正确确认才删除，同令牌重放幂等
+        TestHttp.Response preGuarded = preflight(alice, guardedId);
+        assertThat(preGuarded.status()).as(preGuarded.raw()).isEqualTo(200);
+        String guardedToken = preGuarded.data().path("token").asText();
+        long preVersion = preGuarded.data().path("expectedVersion").asLong();
+        TestHttp.Response noConfirm = delete(alice, guardedId, preVersion, null, guardedToken);
         assertThat(noConfirm.status()).as(noConfirm.raw()).isEqualTo(400);
         assertThat(noConfirm.errorCode()).isEqualTo("DELETE_CONFIRM_REQUIRED");
-        TestHttp.Response wrongVersion = delete(alice, legacyId, legacyVersion + 5, true, null);
+        TestHttp.Response wrongVersion = delete(alice, guardedId, preVersion + 5, true, guardedToken);
         assertThat(wrongVersion.status()).as(wrongVersion.raw()).isEqualTo(409);
         assertThat(wrongVersion.errorCode()).isEqualTo("VERSION_CONFLICT");
-        TestHttp.Response legacyOk = delete(alice, legacyId, legacyVersion, true, null);
-        assertThat(legacyOk.status()).as(legacyOk.raw()).isEqualTo(200);
-        assertThat(legacyOk.data().path("id").asText()).isEqualTo(legacyId);
-        assertThat(legacyOk.data().path("deleted").asBoolean()).isTrue();
-        assertThat(alice.request("GET", ASSETS + "/" + legacyId, null).status()).isEqualTo(404);
+        assertThat(alice.request("GET", ASSETS + "/" + guardedId, null).status()).isEqualTo(200);
+        TestHttp.Response forged = delete(alice, guardedId, preVersion, true, "forged-" + m);
+        assertThat(forged.status()).as(forged.raw()).isEqualTo(404);
+        assertThat(forged.errorCode()).isEqualTo("DELETE_CONFIRMATION_INVALID");
+        assertThat(alice.request("GET", ASSETS + "/" + guardedId, null).status()).isEqualTo(200);
+        TestHttp.Response confirmed = delete(alice, guardedId, preVersion, true, guardedToken);
+        assertThat(confirmed.status()).as(confirmed.raw()).isEqualTo(200);
+        assertThat(confirmed.data().path("id").asText()).isEqualTo(guardedId);
+        assertThat(confirmed.data().path("deleted").asBoolean()).isTrue();
+        assertThat(alice.request("GET", ASSETS + "/" + guardedId, null).status()).isEqualTo(404);
+        TestHttp.Response replay = delete(alice, guardedId, preVersion, true, guardedToken);
+        assertThat(replay.status()).as(replay.raw()).isEqualTo(200);
+        assertThat(replay.data().path("deleted").asBoolean()).isTrue();
+        assertThat(replay.data().path("replayed").asBoolean()).isTrue();
 
         // curation 清理：pending 建议 → superseded；pending 授权 → expired；人工决定台账保留
         String profileId = createProfile(alice, "project", p, "台账档案-" + m);
@@ -832,37 +857,121 @@ class AssetDeleteConfirmationIntegrationTest extends AbstractServerIntegrationTe
         assertThat(queryLong("SELECT count(*) FROM curation_human_decision WHERE id = 'cd-p-" + m + "'"))
                 .isEqualTo(1L);
 
-        // 进行中的合成阻塞旧删除与批量删除
+        // 进行中的合成阻塞删除：预检说明阻塞项但仍签发令牌，确认时返回 ASSET_IN_USE 且不删除
         JsonNode blockedAsset = uploadPng(alice, "project", p, "合成输入-" + m + ".png");
         String blockedId = blockedAsset.path("id").asText();
         String jobId = "job-legacy-" + m;
         insertCompositionJob(jobId, p, aliceId, blockedId, "queued");
-        TestHttp.Response legacyBlocked = delete(alice, blockedId, blockedAsset.path("version").asLong(), true, null);
-        assertThat(legacyBlocked.status()).as(legacyBlocked.raw()).isEqualTo(409);
-        assertThat(legacyBlocked.errorCode()).isEqualTo("ASSET_IN_USE");
+        TestHttp.Response blockedPre = preflight(alice, blockedId);
+        assertThat(blockedPre.status()).as(blockedPre.raw()).isEqualTo(200);
+        assertThat(blockedPre.data().path("blocking").isArray()).isTrue();
+        assertThat(blockedPre.data().path("blocking").size()).isGreaterThan(0);
+        assertThat(blockedPre.data().path("canDelete").asBoolean()).isFalse();
+        String blockedToken = blockedPre.data().path("token").asText();
+        long blockedVersion = blockedPre.data().path("expectedVersion").asLong();
+        TestHttp.Response blockedDelete = delete(alice, blockedId, blockedVersion, true, blockedToken);
+        assertThat(blockedDelete.status()).as(blockedDelete.raw()).isEqualTo(409);
+        assertThat(blockedDelete.errorCode()).isEqualTo("ASSET_IN_USE");
         assertThat(alice.request("GET", ASSETS + "/" + blockedId, null).status()).isEqualTo(200);
 
-        Map<String, Object> batchBody = new LinkedHashMap<>();
-        batchBody.put("action", "delete");
-        batchBody.put("scope", "project");
-        batchBody.put("projectId", p);
-        batchBody.put("assetIds", List.of(blockedId));
-        batchBody.put("payload", Map.of("confirm", true));
-        TestHttp.Response batchBlocked = alice.request("POST", ASSETS + "/batch", batchBody);
+        // 批量删除不存在 confirm=true 旁路：缺逐项令牌整单 400 且不删除
+        Map<String, Object> batchBase = new LinkedHashMap<>();
+        batchBase.put("action", "delete");
+        batchBase.put("scope", "project");
+        batchBase.put("projectId", p);
+        batchBase.put("assetIds", List.of(blockedId));
+        Map<String, Object> tokenlessPayload = new LinkedHashMap<>();
+        tokenlessPayload.put("confirm", true);
+        Map<String, Object> batchTokenlessBody = new LinkedHashMap<>(batchBase);
+        batchTokenlessBody.put("payload", tokenlessPayload);
+        TestHttp.Response batchNoTokens = alice.request("POST", ASSETS + "/batch", batchTokenlessBody);
+        assertThat(batchNoTokens.status()).as(batchNoTokens.raw()).isEqualTo(400);
+        assertThat(batchNoTokens.errorCode()).isEqualTo("DELETE_CONFIRMATION_REQUIRED");
+        assertThat(alice.request("GET", ASSETS + "/" + blockedId, null).status()).isEqualTo(200);
+
+        // items 必须与 assetIds 一一对应：伪造/缺 ID/重复 ID 均在请求级拒绝
+        Map<String, Object> mismatchBody = new LinkedHashMap<>(batchBase);
+        mismatchBody.put("payload", Map.of("confirm", true, "items",
+                List.of(Map.of("id", guardedId, "expectedVersion", 1, "confirmationToken", "x"))));
+        assertThat(alice.request("POST", ASSETS + "/batch", mismatchBody).status()).isEqualTo(400);
+        Map<String, Object> duplicateItems = new LinkedHashMap<>(batchBase);
+        Map<String, Object> oneItem = new LinkedHashMap<>();
+        oneItem.put("id", blockedId);
+        oneItem.put("expectedVersion", blockedVersion);
+        oneItem.put("confirmationToken", blockedToken);
+        duplicateItems.put("payload", Map.of("confirm", true, "items", List.of(oneItem, oneItem)));
+        assertThat(alice.request("POST", ASSETS + "/batch", duplicateItems).status()).isEqualTo(400);
+
+        // 被阻塞素材即使持合法逐项令牌，批量删除仍逐项返回 ASSET_IN_USE 且不删除
+        Map<String, Object> blockedItemPayload = new LinkedHashMap<>();
+        blockedItemPayload.put("confirm", true);
+        blockedItemPayload.put("items", List.of(oneItem));
+        Map<String, Object> batchBlockedBody = new LinkedHashMap<>(batchBase);
+        batchBlockedBody.put("payload", blockedItemPayload);
+        TestHttp.Response batchBlocked = alice.request("POST", ASSETS + "/batch", batchBlockedBody);
         assertThat(batchBlocked.status()).as(batchBlocked.raw()).isEqualTo(200);
-        JsonNode item = batchBlocked.data().path("results").get(0);
-        assertThat(item.path("ok").asBoolean()).isFalse();
-        assertThat(item.path("error").path("code").asText()).isEqualTo("ASSET_IN_USE");
+        JsonNode blockedItem = batchBlocked.data().path("results").get(0);
+        assertThat(blockedItem.path("ok").asBoolean()).isFalse();
+        assertThat(blockedItem.path("error").path("code").asText()).isEqualTo("ASSET_IN_USE");
         assertThat(alice.request("GET", ASSETS + "/" + blockedId, null).status()).isEqualTo(200);
 
-        // 任务结束后旧删除与批量删除恢复
+        // 任务结束后：伪造令牌项逐项失败（DELETE_CONFIRMATION_INVALID）且不删除；无令牌项逐项失败（DELETE_CONFIRMATION_REQUIRED）
         exec("UPDATE composition_job SET status = 'failed' WHERE id = '" + jobId + "'");
-        TestHttp.Response batchOk = alice.request("POST", ASSETS + "/batch", batchBody);
+        Map<String, Object> forgedItem = new LinkedHashMap<>();
+        forgedItem.put("id", blockedId);
+        forgedItem.put("expectedVersion", blockedVersion);
+        forgedItem.put("confirmationToken", "forged-item-" + m);
+        Map<String, Object> batchForgedBody = new LinkedHashMap<>(batchBase);
+        batchForgedBody.put("payload", Map.of("confirm", true, "items", List.of(forgedItem)));
+        TestHttp.Response batchForged = alice.request("POST", ASSETS + "/batch", batchForgedBody);
+        assertThat(batchForged.status()).as(batchForged.raw()).isEqualTo(200);
+        JsonNode forgedResult = batchForged.data().path("results").get(0);
+        assertThat(forgedResult.path("ok").asBoolean()).isFalse();
+        assertThat(forgedResult.path("error").path("code").asText()).isEqualTo("DELETE_CONFIRMATION_INVALID");
+        assertThat(alice.request("GET", ASSETS + "/" + blockedId, null).status()).isEqualTo(200);
+
+        // 混合批次：缺令牌项逐项失败且保留，持合法逐项令牌项成功删除
+        JsonNode mixNoToken = uploadPng(alice, "project", p, "批量缺令牌-" + m + ".png");
+        String mixNoTokenId = mixNoToken.path("id").asText();
+        JsonNode mixValid = uploadPng(alice, "project", p, "批量合法-" + m + ".png");
+        String mixValidId = mixValid.path("id").asText();
+        TestHttp.Response preMixValid = preflight(alice, mixValidId);
+        assertThat(preMixValid.status()).as(preMixValid.raw()).isEqualTo(200);
+        Map<String, Object> mixture = new LinkedHashMap<>();
+        mixture.put("action", "delete");
+        mixture.put("scope", "project");
+        mixture.put("projectId", p);
+        mixture.put("assetIds", List.of(mixNoTokenId, mixValidId));
+        Map<String, Object> missingTokenItem = new LinkedHashMap<>();
+        missingTokenItem.put("id", mixNoTokenId);
+        missingTokenItem.put("expectedVersion", mixNoToken.path("version").asLong());
+        Map<String, Object> validItem = new LinkedHashMap<>();
+        validItem.put("id", mixValidId);
+        validItem.put("expectedVersion", preMixValid.data().path("expectedVersion").asLong());
+        validItem.put("confirmationToken", preMixValid.data().path("token").asText());
+        mixture.put("payload", Map.of("confirm", true, "items", List.of(missingTokenItem, validItem)));
+        TestHttp.Response mixed = alice.request("POST", ASSETS + "/batch", mixture);
+        assertThat(mixed.status()).as(mixed.raw()).isEqualTo(200);
+        JsonNode mixedResults = mixed.data().path("results");
+        assertThat(mixedResults).hasSize(2);
+        for (JsonNode result : mixedResults) {
+            if (mixNoTokenId.equals(result.path("id").asText())) {
+                assertThat(result.path("ok").asBoolean()).isFalse();
+                assertThat(result.path("error").path("code").asText()).isEqualTo("DELETE_CONFIRMATION_REQUIRED");
+            } else {
+                assertThat(mixValidId).isEqualTo(result.path("id").asText());
+                assertThat(result.path("ok").asBoolean()).isTrue();
+            }
+        }
+        assertThat(alice.request("GET", ASSETS + "/" + mixNoTokenId, null).status()).isEqualTo(200);
+        assertThat(alice.request("GET", ASSETS + "/" + mixValidId, null).status()).isEqualTo(404);
+
+        // 任务结束后，阻塞素材用此前预检签发的有效逐项令牌即可删除
+        TestHttp.Response batchOk = alice.request("POST", ASSETS + "/batch", batchBlockedBody);
         assertThat(batchOk.status()).as(batchOk.raw()).isEqualTo(200);
         assertThat(batchOk.data().path("results").get(0).path("ok").asBoolean()).isTrue();
         assertThat(alice.request("GET", ASSETS + "/" + blockedId, null).status()).isEqualTo(404);
     }
-
     @Test
     void unlinkAndLifecycleOperationsDoNotDeleteUnrelatedAssets() throws Exception {
         String m = marker();

@@ -6,6 +6,10 @@ import com.toonflow.server.service.asset.AssetDtos.AssetList;
 import com.toonflow.server.service.asset.AssetDtos.AssetView;
 import com.toonflow.server.service.asset.AssetDtos.BatchAssetsRequest;
 import com.toonflow.server.service.asset.AssetDtos.BatchResult;
+import com.toonflow.server.service.asset.AssetDtos.AssetDeleteImpactView;
+import com.toonflow.server.service.asset.AssetDtos.AssetDeleteResult;
+import com.toonflow.server.service.asset.AssetDtos.DeleteCancelResult;
+import com.toonflow.server.service.asset.AssetDtos.FolderDeleteResult;
 import com.toonflow.server.service.asset.AssetDtos.CompleteRequest;
 import com.toonflow.server.service.asset.AssetDtos.CopyAssetRequest;
 import com.toonflow.server.service.asset.AssetDtos.CreateFolderRequest;
@@ -231,7 +235,7 @@ public class AssetLibraryController {
     }
 
     @DeleteMapping("/assets/{id}")
-    public ApiResponse<Map<String, Object>> delete(HttpServletRequest request, @PathVariable String id,
+    public ApiResponse<AssetDeleteResult> delete(HttpServletRequest request, @PathVariable String id,
             @RequestParam(required = false) Long expectedVersion,
             @RequestParam(required = false) Boolean confirm,
             @RequestParam(required = false) String confirmationToken) {
@@ -241,14 +245,15 @@ public class AssetLibraryController {
 
     /** #39 删除前影响说明（目标/关联/引用影响）并签发一次性、短时效的删除确认令牌。 */
     @PostMapping("/assets/{id}/delete-confirmation")
-    public ApiResponse<Map<String, Object>> deleteConfirmation(HttpServletRequest request, @PathVariable String id) {
+    public ApiResponse<AssetDeleteImpactView> deleteConfirmation(HttpServletRequest request,
+            @PathVariable String id) {
         long userId = identity.resolve(request);
         return ApiResponse.success(service.preflightDelete(userId, id));
     }
 
     /** #39 取消删除确认：作废令牌，素材与所有关联内容保持不变。 */
     @PostMapping("/assets/{id}/delete-confirmation/{token}/cancel")
-    public ApiResponse<Map<String, Object>> cancelDeleteConfirmation(HttpServletRequest request,
+    public ApiResponse<DeleteCancelResult> cancelDeleteConfirmation(HttpServletRequest request,
             @PathVariable String id, @PathVariable String token) {
         long userId = identity.resolve(request);
         return ApiResponse.success(service.cancelDelete(userId, id, token));
@@ -326,7 +331,7 @@ public class AssetLibraryController {
     }
 
     @DeleteMapping("/folders/{id}")
-    public ApiResponse<Map<String, Object>> deleteFolder(HttpServletRequest request, @PathVariable String id) {
+    public ApiResponse<FolderDeleteResult> deleteFolder(HttpServletRequest request, @PathVariable String id) {
         long userId = identity.resolve(request);
         return ApiResponse.success(service.deleteFolder(userId, id));
     }

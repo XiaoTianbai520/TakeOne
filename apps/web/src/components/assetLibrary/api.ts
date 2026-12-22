@@ -280,14 +280,12 @@ export async function cancelDeleteConfirmation(assetId: string, token: string): 
 }
 
 /**
- * 删除素材。携带确认令牌时走 #39 的确认流程（服务端校验令牌、当前版本与阻塞项）；
- * 未携带令牌时保留旧的 `confirm=true` + expectedVersion 语义。
+ * 删除素材（#39）：必须携带由删除预检签发的一次性确认令牌，服务端校验令牌、当前版本与阻塞项；
+ * 缺少令牌的请求会被 400 DELETE_CONFIRMATION_REQUIRED 拒绝。
  */
-export async function deleteAsset(id: string, expectedVersion: number, confirmationToken?: string): Promise<void> {
+export async function deleteAsset(id: string, expectedVersion: number, confirmationToken: string): Promise<void> {
   const { data } = await axios.delete<ApiEnvelope<Record<string, unknown>>>(`${BASE}/assets/${encodeURIComponent(id)}`, {
-    params: confirmationToken
-      ? { expectedVersion, confirm: true, confirmationToken }
-      : { expectedVersion, confirm: true },
+    params: { expectedVersion, confirm: true, confirmationToken },
   });
   unwrap(data);
 }
