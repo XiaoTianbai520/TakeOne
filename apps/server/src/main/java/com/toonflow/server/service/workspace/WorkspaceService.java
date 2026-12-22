@@ -18,6 +18,7 @@ import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.SimpleFileVisitor;
 import java.nio.file.StandardOpenOption;
@@ -159,7 +160,16 @@ public class WorkspaceService {
     }
 
     public FileListing listFiles(String directory, String path, long userId) throws IOException {
-        Path root = workspaceRoot(directory);
+        Path root;
+        try {
+            root = workspaceRoot(directory);
+        } catch (NoSuchFileException missing) {
+            // 项目身份与物理目录解耦：目录尚未落盘或已被外部移除时返回空列表，而不是拒绝访问。
+            requirePath(path, true);
+            Path logical = Path.of(directory.trim()).toAbsolutePath().normalize();
+            String relativeDir = path == null || path.isBlank() ? "" : path.trim();
+            return new FileListing(logical.toString(), relativeDir.isEmpty(), List.of());
+        }
         String relativeDir = requirePath(path, true);
         Path parent = checked(root, relativeDir);
         List<FileEntry> entries = new ArrayList<>();
@@ -269,7 +279,7 @@ public class WorkspaceService {
         if (encoding != null) {
             WorkspaceTextCodec.charset(encoding);
         }
-        Path root = workspaceRoot(directory);
+        Path root = workspaceRoot(directory, true);
         if (contentLength > MAX_WRITE_BYTES) {
             throw tooLarge();
         }
@@ -300,7 +310,7 @@ public class WorkspaceService {
     }
 
     public void mkdir(String directory, String path) throws IOException {
-        Path root = workspaceRoot(directory);
+        Path root = workspaceRoot(directory, true);
         requirePath(path, false);
         mutate(root, () -> {
             Files.createDirectory(checked(root, path));
@@ -422,7 +432,7 @@ public class WorkspaceService {
     }
 
     public Map<String, String> importImage(String directory, String url) throws IOException {
-        Path root = workspaceRoot(directory);
+        Path root = workspaceRoot(directory, true);
         WorkspaceImageImporter.Image image = images.load(url);
         return mutate(root, () -> {
             checked(root, "assets/chatImages");
@@ -435,6 +445,10 @@ public class WorkspaceService {
     }
 
     private Path workspaceRoot(String directory) throws IOException {
+        return workspaceRoot(directory, false);
+    }
+
+    private Path workspaceRoot(String directory, boolean createIfMissing) throws IOException {
         if (directory == null || directory.trim().isEmpty() || directory.trim().length() > 4096) {
             throw invalid("工作区目录长度必须为 1..4096");
         }
@@ -443,7 +457,22 @@ public class WorkspaceService {
             throw invalid("工作区必须为绝对路径");
         }
         rejectSystemPath(requested);
-        Path root = sandbox.root(requested);
+        Path root;
+        try {
+            root = sandbox.root(requested);
+        } catch (NoSuchFileException missing) {
+            if (!createIfMissing) {
+                throw missing;
+            }
+            // 仅允许在托管 workspaces 根下按项目 ID 一级目录懒创建，不扩大沙箱边界。
+            Path workspaces = workspacesRoot();
+            Path normalized = requested.toAbsolutePath().normalize();
+            if (normalized.equals(workspaces) || !normalized.startsWith(workspaces)
+                    || !Objects.equals(normalized.getParent(), workspaces)) {
+                throw forbidden();
+            }
+            root = sandbox.createDirectories(workspaces, workspaces.relativize(normalized).toString().replace('\\', '/'));
+        }
         rejectSystemPath(root);
         if (root.getParent() == null || !Files.isReadable(root) || !Files.isExecutable(root)) {
             throw forbidden();

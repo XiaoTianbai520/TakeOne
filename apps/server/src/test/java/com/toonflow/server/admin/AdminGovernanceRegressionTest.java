@@ -139,14 +139,15 @@ class AdminGovernanceRegressionTest extends AbstractServerIntegrationTest {
         long targetId = userId(target);
         TestHttp.Response owned = target.request("POST", "/api/workspaces/projects", Map.of("name", "targetOwned"));
         assertThat(owned.status()).isEqualTo(200);
-        Path ownedPath = Path.of(owned.dataText("directory"));
+        // directory 为稳定项目键（项目 ID 字符串），物理工作区由服务端按 ID 推导。
+        Path ownedPath = dataDirectory.resolve("workspaces").resolve(owned.dataText("directory"));
         Files.createDirectories(ownedPath.resolve(".agent").resolve("sessions").resolve(Long.toString(targetId)));
         Files.writeString(ownedPath.resolve("画布.json"), "{}");
         TestHttp.Response shared = admin.request("POST", "/api/workspaces/projects", Map.of("name", "adminShared"));
         long sharedId = shared.data().path("id").asLong();
         assertThat(admin.request("POST", "/api/workspaces/projects/" + sharedId + "/members",
                 Map.of("username", targetName, "role", "editor")).status()).isEqualTo(200);
-        Path sharedPath = Path.of(shared.dataText("directory"));
+        Path sharedPath = dataDirectory.resolve("workspaces").resolve(shared.dataText("directory"));
         Path targetSessions = sharedPath.resolve(".agent").resolve("sessions").resolve(Long.toString(targetId));
         Files.createDirectories(targetSessions);
         Files.writeString(targetSessions.resolve("chat.jsonl"), "{\"type\":\"session\"}\n");

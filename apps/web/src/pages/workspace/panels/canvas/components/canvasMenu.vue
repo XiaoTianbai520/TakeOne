@@ -81,14 +81,14 @@ const workspaceStore = useWorkspaceStore();
 const demoAssets = import.meta.env.DEV && import.meta.env.assetPrototype;
 const workspaceName = computed(() => workspaceStore.project?.name || "未命名工作区");
 const projectNameDraft = ref("");
-watch([() => workspaceStore.project?.directory, workspaceName], () => {
+watch([() => workspaceStore.project?.id, workspaceName], () => {
   projectNameDraft.value = workspaceName.value;
 }, { immediate: true });
 
 function saveProjectName(event: Event) {
   if (event instanceof KeyboardEvent && event.isComposing) return;
   const project = workspaceStore.project;
-  if (project) void workspaceStore.renameProject(project.directory, projectNameDraft.value).catch(() => undefined);
+  if (project) void workspaceStore.renameProject(project.id, projectNameDraft.value).catch(() => undefined);
   projectNameDraft.value = workspaceName.value;
 }
 

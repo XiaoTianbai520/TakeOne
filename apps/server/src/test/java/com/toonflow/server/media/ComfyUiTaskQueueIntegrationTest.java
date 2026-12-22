@@ -332,9 +332,9 @@ class ComfyUiTaskQueueIntegrationTest extends AbstractServerIntegrationTest {
         // 产物严格写入各自发起项目，绝不污染项目 A2
         String t1Rel = t1Done.path("resultFiles").get(0).asText();
         String t2Rel = t2Done.path("resultFiles").get(0).asText();
-        assertThat(Files.readAllBytes(Path.of(projectA1Dir).resolve(t1Rel))).isEqualTo(TINY_PNG);
-        assertThat(Files.readAllBytes(Path.of(projectBDir).resolve(t2Rel))).isEqualTo(TINY_PNG);
-        assertThat(Files.exists(Path.of(projectA2Dir).resolve(t1Rel))).isFalse();
+        assertThat(Files.readAllBytes(workspacePath(projectA1Dir).resolve(t1Rel))).isEqualTo(TINY_PNG);
+        assertThat(Files.readAllBytes(workspacePath(projectBDir).resolve(t2Rel))).isEqualTo(TINY_PNG);
+        assertThat(Files.exists(workspacePath(projectA2Dir).resolve(t1Rel))).isFalse();
     }
 
     @Test
@@ -600,7 +600,7 @@ class ComfyUiTaskQueueIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(doneFinal.path("status").asText()).isEqualTo("completed");
         String doneRel = doneFinal.path("resultFiles").get(0).asText();
         assertThat(doneRel).startsWith("assets/recDone/image-");
-        assertThat(Files.readAllBytes(Path.of(projectA1Dir).resolve(doneRel))).isEqualTo(TINY_PNG);
+        assertThat(Files.readAllBytes(workspacePath(projectA1Dir).resolve(doneRel))).isEqualTo(TINY_PNG);
 
         // 释放远端活跃任务（将 livePromptId 置为完成）
         preCompletedHistoryA.add(livePromptId);
@@ -610,7 +610,7 @@ class ComfyUiTaskQueueIntegrationTest extends AbstractServerIntegrationTest {
         JsonNode liveFinal = waitTerminal(creatorA, runningLiveId);
         assertThat(liveFinal.path("status").asText()).isEqualTo("completed");
         String liveRel = liveFinal.path("resultFiles").get(0).asText();
-        assertThat(Files.readAllBytes(Path.of(projectA1Dir).resolve(liveRel))).isEqualTo(TINY_PNG);
+        assertThat(Files.readAllBytes(workspacePath(projectA1Dir).resolve(liveRel))).isEqualTo(TINY_PNG);
 
         // 远端丢失任务标记 failed 且不重提
         JsonNode lostFinal = waitTerminal(creatorA, runningLostId);
@@ -621,14 +621,14 @@ class ComfyUiTaskQueueIntegrationTest extends AbstractServerIntegrationTest {
         JsonNode pendingFinal = waitTerminal(creatorA, pendingId);
         assertThat(pendingFinal.path("status").asText()).isEqualTo("completed");
         String pendingRel = pendingFinal.path("resultFiles").get(0).asText();
-        assertThat(Files.readAllBytes(Path.of(projectA1Dir).resolve(pendingRel))).isEqualTo(TINY_PNG);
+        assertThat(Files.readAllBytes(workspacePath(projectA1Dir).resolve(pendingRel))).isEqualTo(TINY_PNG);
 
         // 整个恢复过程仅对 pending 任务提交了一次 /prompt，绝未对 submitting/done/live/lost 重复提交
         List<String> recoverySubmits = submittedOrderA.subList(beforePromptCount, submittedOrderA.size());
         assertThat(recoverySubmits).containsExactly("恢复排队待执行");
 
         // 同时验证 AgentScope MediaGenerationToolkit 通过同一队列提交并标记 task_source = agent
-        AgentToolContext toolContext = AgentToolContext.builder(creatorAId, projectA1Dir)
+        AgentToolContext toolContext = AgentToolContext.builder(creatorAId, workspacePath(projectA1Dir).toString())
                 .projectId(projectA1Id)
                 .memoryEnabled(false)
                 .activeToolCallIdSupplier(() -> "tc-queue-agent")
@@ -640,14 +640,14 @@ class ComfyUiTaskQueueIntegrationTest extends AbstractServerIntegrationTest {
                 null, "1:1", "1K", null, null);
         JsonNode agentFiles = objectMapper.readTree(agentJson);
         assertThat(agentFiles).hasSize(1);
-        assertThat(Files.readAllBytes(Path.of(projectA1Dir).resolve(agentFiles.get(0).asText()))).isEqualTo(TINY_PNG);
+        assertThat(Files.readAllBytes(workspacePath(projectA1Dir).resolve(agentFiles.get(0).asText()))).isEqualTo(TINY_PNG);
 
         TestHttp.Response instTasks = creatorA.request("GET", "/api/comfyui/instances/" + publicInstanceAId + "/tasks?limit=10", null);
         assertThat(instTasks.status()).isEqualTo(200);
         assertThat(instTasks.data().toString()).contains("\"taskSource\":\"agent\"");
 
         // 回归验证 [Spec c-6]：AgentToolContext 无 projectId (null) 时 executeSync 不应传 0L 触发外键约束异常
-        AgentToolContext nullProjectCtx = AgentToolContext.builder(creatorAId, projectA1Dir)
+        AgentToolContext nullProjectCtx = AgentToolContext.builder(creatorAId, workspacePath(projectA1Dir).toString())
                 .memoryEnabled(false)
                 .activeToolCallIdSupplier(() -> "tc-queue-agent-null-project")
                 .build();
@@ -658,7 +658,7 @@ class ComfyUiTaskQueueIntegrationTest extends AbstractServerIntegrationTest {
                 null, "1:1", "1K", null, null);
         JsonNode nullProjFiles = objectMapper.readTree(nullProjFilesJson);
         assertThat(nullProjFiles).hasSize(1);
-        assertThat(Files.readAllBytes(Path.of(projectA1Dir).resolve(nullProjFiles.get(0).asText()))).isEqualTo(TINY_PNG);
+        assertThat(Files.readAllBytes(workspacePath(projectA1Dir).resolve(nullProjFiles.get(0).asText()))).isEqualTo(TINY_PNG);
     }
 
     @Test
@@ -717,7 +717,7 @@ class ComfyUiTaskQueueIntegrationTest extends AbstractServerIntegrationTest {
         row.setId(id);
         row.setUserId(creatorAId);
         row.setProjectId(projectA1Id);
-        row.setWorkspaceDir(projectA1Dir);
+        row.setWorkspaceDir(workspacePath(projectA1Dir).toString());
         row.setMediaType("image");
         row.setProviderId(publicInstanceAId);
         row.setModelId("queuePublicImg");
@@ -982,6 +982,11 @@ class ComfyUiTaskQueueIntegrationTest extends AbstractServerIntegrationTest {
             Thread.sleep(60);
         }
         throw new AssertionError("等待任务状态 " + expectedStatus + " 超时：" + taskId);
+    }
+
+    /** directory 兼容字段为稳定项目键，物理工作区由服务端按项目 ID 推导。 */
+    private Path workspacePath(String projectKey) {
+        return dataDirectory.resolve("workspaces").resolve(projectKey);
     }
 
     private JsonNode waitTerminal(TestHttp client, String taskId) throws Exception {

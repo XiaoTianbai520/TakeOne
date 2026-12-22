@@ -212,7 +212,7 @@
 
                 <article
                   v-for="(project, index) in recentProjects"
-                  :key="project.directory"
+                  :key="project.id"
                   class="projectCard glassSurface">
                   <button
                     class="projectEntry"
@@ -374,7 +374,7 @@
                 <div v-if="filteredProjects.length" class="projectItems" :class="{ listView: viewMode === 'list', settling: projectListSettling }">
                   <article
                     v-for="(project, index) in filteredProjects"
-                    :key="project.directory"
+                    :key="project.id"
                     class="projectCard glassSurface">
                     <button
                       class="projectEntry"
@@ -955,7 +955,7 @@ async function openProject(project: Project) {
   if (creating.value || opening.value) return;
   opening.value = true;
   try {
-    await workspaceStore.openProject(project.directory);
+    await workspaceStore.openProject(project.id);
     await router.push("/workspace");
   } catch (err) {
     ElMessage.error(axios.isAxiosError<{ message?: string }>(err)
@@ -970,7 +970,7 @@ async function renameProject(project: Project) {
     inputValidator: value => !!value?.trim() || "项目名称不能为空",
   }).catch(() => null);
   if (!result) return;
-  try { await workspaceStore.renameProject(project.directory, result.value); }
+  try { await workspaceStore.renameProject(project.id, result.value); }
   catch (err) {
     ElMessage.error(axios.isAxiosError<{ message?: string }>(err)
       ? err.response?.data?.message || "重命名失败，请重试" : "重命名失败，请重试");
@@ -983,7 +983,7 @@ async function removeProject(project: Project) {
   }).then(() => true).catch(() => false);
   if (!confirmed) return;
   try {
-    await workspaceStore.removeProject(project.directory);
+    await workspaceStore.removeProject(project.id);
     await workspaceStore.loadProjects();
   } catch (err) {
     ElMessage.error(axios.isAxiosError<{ message?: string }>(err)
@@ -1009,8 +1009,10 @@ async function createProject(fromPrompt = true) {
   const createdPaths: string[] = [];
   let projectReady = false;
   try {
-    const directory = (await workspaceStore.createProject(input.value.trim())).directory;
-    files = useWorkspaceFiles(directory);
+    const created = await workspaceStore.createProject(input.value.trim());
+    const projectId = created.id;
+    const directory = created.directory;
+    files = useWorkspaceFiles(projectId);
     await files.writeJson("画布1.json", { toonflowCanvas: true, nodes: [], edges: [], viewport: { x: 0, y: 0, zoom: 1 } }, true);
     createdPaths.push("画布1.json");
     if (fromPrompt && message.attachments.some(item => item.file)) {
@@ -1028,10 +1030,10 @@ async function createProject(fromPrompt = true) {
         attachment.file = undefined;
       }
     }
-    await workspaceStore.openProject(directory);
+    await workspaceStore.openProject(projectId);
     projectReady = true;
     if (fromPrompt && (message.prompt.trim() || message.attachments.length)) {
-      workspaceStore.pendingAgentMessage = { directory, ...message };
+      workspaceStore.pendingAgentMessage = { projectId, directory, ...message };
     }
     await router.push("/workspace");
   } catch (err) {

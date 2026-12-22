@@ -903,7 +903,7 @@ watch(senderElement, (element, _previous, onCleanup) => {
 watch(() => !props.initialSession?.parentFile && !!workspaceStore.pendingAgentMessage && props.active && !locked.value && !!senderElement.value && !!createCanvasContext?.(), async ready => {
   const message = workspaceStore.pendingAgentMessage;
   const instance = sender;
-  if (!ready || !message || !instance || message.directory !== directory) return;
+  if (!ready || !message || !instance || message.projectId !== workspaceStore.project?.id) return;
   workspaceStore.pendingAgentMessage = null;
   draftAttachments.value = [...message.attachments ?? []];
   await fillPrompt(message.prompt);
