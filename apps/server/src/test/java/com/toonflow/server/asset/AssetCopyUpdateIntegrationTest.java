@@ -128,8 +128,8 @@ class AssetCopyUpdateIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(noKeyRepeat.json().path("data").path("id").asText()).isEqualTo(noKeyCopyId);
         assertThat(projectAssetIds(alice, p1)).containsExactly(noKeyCopyId);
         // 清理缺省键副本，后续继续验证显式幂等键行为的原有断言。
-        HttpResult deleteNoKey = api(alice, "DELETE", "/api/asset-library/assets/" + noKeyCopyId
-                + "?expectedVersion=1&confirm=true", null, null);
+        // #39：删除必须先预检领取一次性令牌，旧的无令牌 confirm-only 调用已被拒绝。
+        HttpResult deleteNoKey = confirmedDelete(alice, noKeyCopyId);
         assertOk(deleteNoKey);
         assertThat(projectAssetIds(alice, p1)).isEmpty();
 
@@ -269,8 +269,7 @@ class AssetCopyUpdateIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(projectObjectKeys(p1)).hasSize(before);
 
         // 原件被删除：再次复制按来源不可读拒绝，不产生新副本
-        HttpResult deleted = api(alice, "DELETE", "/api/asset-library/assets/" + src2Id + "?expectedVersion="
-                + src2.path("version").asLong() + "&confirm=true", null, null);
+        HttpResult deleted = confirmedDelete(alice, src2Id);
         assertOk(deleted);
         assertError(copyAsset(alice, src2Id, p1, "copy-deleted-" + m), 404, "ASSET_NOT_FOUND");
         assertThat(projectAssetIds(alice, p1)).containsExactly(copyId);
@@ -471,8 +470,7 @@ class AssetCopyUpdateIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(updated3.json().path("data").path("id").asText()).isEqualTo(copy1Id);
         assertThat(updated3.json().path("data").path("version").asLong()).isEqualTo(3L);
         assertThat(raw(alice, copy1Id)).isEqualTo(bytesB);
-        HttpResult deleteSrc = api(alice, "DELETE", "/api/asset-library/assets/" + srcId + "?expectedVersion=2&confirm=true",
-                null, null);
+        HttpResult deleteSrc = confirmedDelete(alice, srcId);
         assertOk(deleteSrc);
         assertError(updateFromSource(alice, copy1Id, 3L, 2L, "u-srcdeleted-" + m), 409, "SOURCE_UNAVAILABLE");
         assertThat(getAsset(alice, copy1Id).path("version").asLong()).isEqualTo(3L);
@@ -701,6 +699,17 @@ class AssetCopyUpdateIntegrationTest extends AbstractServerIntegrationTest {
     private HttpResult api(TestHttp actor, String method, String path, byte[] body, String contentType,
             Map<String, String> extraHeaders) throws Exception {
         return send(actor, method, "http://127.0.0.1:" + port + path, body, contentType, extraHeaders);
+    }
+
+    /** #39：删除必须先预检领取一次性令牌，再带令牌 + 预检版本 + confirm=true 确认。 */
+    private HttpResult confirmedDelete(TestHttp actor, String assetId) throws Exception {
+        HttpResult preflight = api(actor, "POST",
+                "/api/asset-library/assets/" + assetId + "/delete-confirmation", null, null);
+        assertOk(preflight);
+        JsonNode impact = preflight.json().path("data");
+        return api(actor, "DELETE", "/api/asset-library/assets/" + assetId + "?expectedVersion="
+                + impact.path("expectedVersion").asLong() + "&confirm=true&confirmationToken="
+                + URLEncoder.encode(impact.path("token").asText(), StandardCharsets.UTF_8), null, null);
     }
 
     /** 跟随一次 302 预签名地址直接向对象存储取内容（模拟浏览器跟随重定向，不带会话 Cookie）。 */

@@ -1125,7 +1125,7 @@ class CompositionIntegrationTest extends AbstractServerIntegrationTest {
                 assetId, "project", null, pid, "generated", "video", name, "video/mp4", (long) bytes.length,
                 key, null, null, sha256(bytes), 320, 180, durationMs, null, "[]", false, false, "ready", 1L,
                 null, null, null, null, null, null, null,
-                "gen-task-" + marker(), "{\"model\":\"test\"}", false, aliceId, now, now, null));
+                "gen-task-" + marker(), "{\"model\":\"test\"}", false, aliceId, now, now, null, null));
         return assetId;
     }
 

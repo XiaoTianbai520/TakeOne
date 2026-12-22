@@ -219,8 +219,10 @@ class ProjectAssetScopeIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(api(bob, "PATCH", "/api/asset-library/assets/" + alicePrivateId,
                 jsonBytes(Map.of("expectedVersion", 1, "name", "被他人改名.png")), "application/json").status())
                 .isEqualTo(404);
+        // #39 删除必须带删除确认端点签发的令牌；他人拿不到令牌，即使伪造令牌也不得删除（按不存在处理，不泄露名称）。
         assertThat(api(bob, "DELETE", "/api/asset-library/assets/" + alicePrivateId
-                + "?expectedVersion=1&confirm=true", null, null).status()).isEqualTo(404);
+                + "?expectedVersion=1&confirm=true&confirmationToken=forged-delete-token", null, null)
+                .status()).isEqualTo(404);
         assertOk(api(alice, "GET", "/api/asset-library/assets/" + alicePrivateId, null, null));
 
         // 文件夹与标签：项目内成员可见，个人作用域不混入
@@ -251,8 +253,8 @@ class ProjectAssetScopeIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(aliceTags.json().path("data").toString()).contains("共享标签");
         assertInvalidScope(api(bob, "GET", "/api/asset-library/tags?scope=personal&projectId=" + p1, null, null));
         // 成员 B 可删除自己上传的项目素材；删除后列表不再出现
-        assertOk(api(bob, "DELETE", "/api/asset-library/assets/" + assetBId + "?expectedVersion=1&confirm=true",
-                null, null));
+        // #39：删除必须先预检领取一次性令牌，再带令牌 + 预检版本 + confirm=true 确认。
+        assertOk(confirmedDelete(bob, assetBId));
         HttpResult afterDelete = api(alice, "GET",
                 "/api/asset-library/assets?scope=project&projectId=" + p1 + "&view=library&size=100", null, null);
         assertOk(afterDelete);
@@ -323,8 +325,10 @@ class ProjectAssetScopeIntegrationTest extends AbstractServerIntegrationTest {
             assertForbidden(api(outsider, "PATCH", "/api/asset-library/assets/" + assetA,
                     jsonBytes(Map.of("projectId", p2, "scope", "project", "expectedVersion", 1, "name", "越权改名.png")),
                     "application/json"));
-            assertForbidden(api(outsider, "DELETE", "/api/asset-library/assets/" + assetA
-                    + "?expectedVersion=1&confirm=true&projectId=" + p2, null, null));
+            // #39 删除确认令牌绑定用户与素材；越权者拿不到有效令牌，伪造令牌同样不能删除（403/404 均不泄露存在性）。
+            assertDeleteDenied(api(outsider, "DELETE", "/api/asset-library/assets/" + assetA
+                    + "?expectedVersion=1&confirm=true&projectId=" + p2 + "&confirmationToken=forged-delete-token",
+                    null, null));
             assertForbidden(api(outsider, "PATCH", "/api/asset-library/folders/" + folderA,
                     jsonBytes(Map.of("projectId", p2, "name", "越权文件夹")), "application/json"));
             assertForbidden(api(outsider, "DELETE", "/api/asset-library/folders/" + folderA, null, null));
@@ -473,8 +477,9 @@ class ProjectAssetScopeIntegrationTest extends AbstractServerIntegrationTest {
                 jsonBytes(Map.of("scope", "project", "projectId", p, "name", "撤权后文件夹")), "application/json"));
         assertForbidden(api(carol, "PATCH", "/api/asset-library/assets/" + assetId,
                 jsonBytes(Map.of("expectedVersion", 2, "name", "撤权后改名.png")), "application/json"));
-        assertForbidden(api(carol, "DELETE", "/api/asset-library/assets/" + assetId
-                + "?expectedVersion=2&confirm=true", null, null));
+        // #39 撤权后删除也必须带令牌；旧令牌绑定用户且会随权限校验失败，伪造令牌不生效（403/404 均不泄露存在性）。
+        assertDeleteDenied(api(carol, "DELETE", "/api/asset-library/assets/" + assetId
+                + "?expectedVersion=2&confirm=true&confirmationToken=forged-delete-token", null, null));
         assertForbidden(api(carol, "POST", "/api/asset-library/uploads",
                 jsonBytes(Map.of("scope", "project", "projectId", p, "fileName", "撤权后上传.png",
                         "mimeType", "image/png", "sizeBytes", 10)), "application/json"));
@@ -522,6 +527,12 @@ class ProjectAssetScopeIntegrationTest extends AbstractServerIntegrationTest {
 
     private static void assertForbidden(HttpResult result) {
         assertThat(result.status()).as("期望 403，实际 %d：%s", result.status(), result.text()).isEqualTo(403);
+    }
+
+    /** 越权删除：无令牌时 400 DELETE_CONFIRMATION_REQUIRED，伪造令牌按 403/404 拒绝（不泄露素材名称或存在性）。 */
+    private static void assertDeleteDenied(HttpResult result) {
+        assertThat(result.status()).as("期望 403 或 404，实际 %d：%s", result.status(), result.text())
+                .isIn(403, 404);
     }
 
     /** 个人作用域携带 projectId 被服务端拒绝：400 INVALID_SCOPE。 */
@@ -581,6 +592,17 @@ class ProjectAssetScopeIntegrationTest extends AbstractServerIntegrationTest {
 
     private HttpResult api(TestHttp actor, String method, String path, byte[] body, String contentType) throws Exception {
         return send(actor, method, "http://127.0.0.1:" + port + path, body, contentType);
+    }
+
+    /** #39：删除必须先预检领取一次性令牌，再带令牌 + 预检版本 + confirm=true 确认。 */
+    private HttpResult confirmedDelete(TestHttp actor, String assetId) throws Exception {
+        HttpResult preflight = api(actor, "POST",
+                "/api/asset-library/assets/" + assetId + "/delete-confirmation", null, null);
+        assertOk(preflight);
+        JsonNode impact = preflight.json().path("data");
+        return api(actor, "DELETE", "/api/asset-library/assets/" + assetId + "?expectedVersion="
+                + impact.path("expectedVersion").asLong() + "&confirm=true&confirmationToken="
+                + URLEncoder.encode(impact.path("token").asText(), StandardCharsets.UTF_8), null, null);
     }
 
     /** 跟随一次 302 预签名地址直接向对象存储取内容（模拟浏览器跟随重定向，不带会话 Cookie）。 */

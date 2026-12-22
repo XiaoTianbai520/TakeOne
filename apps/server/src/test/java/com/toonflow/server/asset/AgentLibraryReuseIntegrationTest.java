@@ -167,9 +167,8 @@ class AgentLibraryReuseIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(data(mentionSource(alice, p1, "operation=selectAsset&assetId=" + imageId))
                 .path("label").asText()).isEqualTo(renamed);
 
-        // 删除个人素材后：无法再解析或读取受限链接
-        assertThat(api(alice, "DELETE", "/api/asset-library/assets/" + imageId + "?expectedVersion=2&confirm=true",
-                null, null).status()).isEqualTo(200);
+        // 删除个人素材后（#39：先预检领取一次性令牌再带令牌确认）：无法再解析或读取受限链接
+        assertThat(confirmedDelete(alice, imageId).status()).isEqualTo(200);
         assertThat(mentionSource(alice, p1, "operation=selectAsset&assetId=" + imageId).status()).isEqualTo(404);
         assertThat(api(alice, "GET", rawUrl, null, null).status()).isEqualTo(404);
 
@@ -271,6 +270,17 @@ class AgentLibraryReuseIntegrationTest extends AbstractServerIntegrationTest {
 
     private HttpResult api(TestHttp actor, String method, String path, byte[] body, String contentType) throws Exception {
         return send(actor, method, "http://127.0.0.1:" + port + path, body, contentType);
+    }
+
+    /** #39：删除必须先预检领取一次性令牌，再带令牌 + 预检版本 + confirm=true 确认。 */
+    private HttpResult confirmedDelete(TestHttp actor, String assetId) throws Exception {
+        HttpResult preflight = api(actor, "POST",
+                "/api/asset-library/assets/" + assetId + "/delete-confirmation", null, null);
+        assertOk(preflight);
+        JsonNode impact = preflight.json().path("data");
+        return api(actor, "DELETE", "/api/asset-library/assets/" + assetId + "?expectedVersion="
+                + impact.path("expectedVersion").asLong() + "&confirm=true&confirmationToken="
+                + URLEncoder.encode(impact.path("token").asText(), StandardCharsets.UTF_8), null, null);
     }
 
     private static byte[] png(int width, int height, Color color) throws Exception {

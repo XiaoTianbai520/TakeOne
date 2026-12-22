@@ -167,9 +167,8 @@ class AssetReuseIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(api(bob, "GET", "/api/asset-library/assets/" + copyId + "/raw", null, null).body())
                 .isEqualTo(originalBytes);
 
-        // 删除个人原件：项目副本仍独立可读（已复制对象，而非共享来源链接）
-        assertOk(api(alice, "DELETE", "/api/asset-library/assets/" + personalId + "?expectedVersion=2&confirm=true",
-                null, null));
+        // 删除个人原件（#39：先预检领取一次性令牌再带令牌确认）：项目副本仍独立可读（已复制对象，而非共享来源链接）
+        assertOk(confirmedDelete(alice, personalId));
         assertThat(api(alice, "GET", "/api/asset-library/assets/" + personalId, null, null).status()).isEqualTo(404);
         assertThat(api(bob, "GET", "/api/asset-library/assets/" + copyId + "/raw", null, null).body())
                 .isEqualTo(originalBytes);
@@ -274,6 +273,17 @@ class AssetReuseIntegrationTest extends AbstractServerIntegrationTest {
 
     private HttpResult api(TestHttp actor, String method, String path, byte[] body, String contentType) throws Exception {
         return send(actor, method, "http://127.0.0.1:" + port + path, body, contentType);
+    }
+
+    /** #39：删除必须先预检领取一次性令牌，再带令牌 + 预检版本 + confirm=true 确认。 */
+    private HttpResult confirmedDelete(TestHttp actor, String assetId) throws Exception {
+        HttpResult preflight = api(actor, "POST",
+                "/api/asset-library/assets/" + assetId + "/delete-confirmation", null, null);
+        assertOk(preflight);
+        JsonNode impact = preflight.json().path("data");
+        return api(actor, "DELETE", "/api/asset-library/assets/" + assetId + "?expectedVersion="
+                + impact.path("expectedVersion").asLong() + "&confirm=true&confirmationToken="
+                + URLEncoder.encode(impact.path("token").asText(), StandardCharsets.UTF_8), null, null);
     }
 
     private HttpResult followPresigned(TestHttp actor, String path) throws Exception {

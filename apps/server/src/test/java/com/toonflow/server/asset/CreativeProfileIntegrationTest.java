@@ -675,8 +675,13 @@ class CreativeProfileIntegrationTest extends AbstractServerIntegrationTest {
 
         // 软删除素材后分组计数、总体去重计数均即时更新
         JsonNode a3Full = ok(alice.request("GET", "/api/asset-library/assets/" + id3, null));
+        // #39：删除必须先预检领取一次性令牌，再带令牌 + 预检版本确认。
+        JsonNode impact = ok(alice.request("POST",
+                "/api/asset-library/assets/" + id3 + "/delete-confirmation", null));
+        assertThat(impact.path("expectedVersion").asLong()).isEqualTo(a3Full.path("version").asLong());
         ok(alice.request("DELETE", "/api/asset-library/assets/" + id3 + "?expectedVersion="
-                + a3Full.path("version").asLong() + "&confirm=true", null));
+                + impact.path("expectedVersion").asLong() + "&confirm=true&confirmationToken="
+                + enc(impact.path("token").asText()), null));
         overview = listProfiles(alice, "personal", null, null);
         assertThat(findProfile(overview.path("items"), "雨夜街道").path("assetCount").asLong()).isZero();
         assertThat(overview.path("linkedAssetCount").asLong()).isEqualTo(1);

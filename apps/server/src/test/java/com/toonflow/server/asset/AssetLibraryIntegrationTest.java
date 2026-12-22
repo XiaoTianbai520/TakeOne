@@ -560,17 +560,34 @@ class AssetLibraryIntegrationTest extends AbstractServerIntegrationTest {
                 || alice.request("GET", "/api/asset-library/assets/" + assetId, null).data().path("folderId")
                         .isMissingNode()).isTrue();
 
-        // 删除素材：必须 confirm=true 且版本号匹配
+        // 删除素材（#39）：必须先调用删除确认接口领取一次性令牌，再带令牌 + 预检版本 + confirm=true 确认。
+        // 旧的无令牌调用（即使 confirm=true）必须被明确拒绝，素材保持原样。
+        TestHttp.Response legacyTokenless = alice.request("DELETE",
+                "/api/asset-library/assets/" + assetId + "?expectedVersion=3&confirm=true", null);
+        assertThat(legacyTokenless.status()).isEqualTo(400);
+        assertThat(legacyTokenless.errorCode()).isEqualTo("DELETE_CONFIRMATION_REQUIRED");
+        assertThat(alice.request("GET", "/api/asset-library/assets/" + assetId, null).status()).isEqualTo(200);
+
+        TestHttp.Response impact = alice.request("POST",
+                "/api/asset-library/assets/" + assetId + "/delete-confirmation", null);
+        assertThat(impact.status()).as(impact.raw()).isEqualTo(200);
+        String token = impact.data().path("token").asText();
+        assertThat(impact.data().path("expectedVersion").asLong()).isEqualTo(3);
+
+        // 令牌绑定预检时的版本：过期版本被拒绝且不消耗令牌；缺 confirm=true 同样拒绝。
         TestHttp.Response wrongVersion = alice.request("DELETE",
-                "/api/asset-library/assets/" + assetId + "?expectedVersion=1&confirm=true", null);
+                "/api/asset-library/assets/" + assetId + "?expectedVersion=1&confirm=true&confirmationToken="
+                        + q(token), null);
         assertThat(wrongVersion.status()).isEqualTo(409);
         assertThat(wrongVersion.errorCode()).isEqualTo("VERSION_CONFLICT");
         TestHttp.Response noConfirm = alice.request("DELETE",
-                "/api/asset-library/assets/" + assetId + "?expectedVersion=3&confirm=false", null);
+                "/api/asset-library/assets/" + assetId + "?expectedVersion=3&confirm=false&confirmationToken="
+                        + q(token), null);
         assertThat(noConfirm.status()).isEqualTo(400);
         assertThat(noConfirm.errorCode()).isEqualTo("DELETE_CONFIRM_REQUIRED");
         TestHttp.Response deleted = alice.request("DELETE",
-                "/api/asset-library/assets/" + assetId + "?expectedVersion=3&confirm=true", null);
+                "/api/asset-library/assets/" + assetId + "?expectedVersion=3&confirm=true&confirmationToken="
+                        + q(token), null);
         assertThat(deleted.status()).as(deleted.raw()).isEqualTo(200);
         assertThat(deleted.data().path("deleted").asBoolean()).isTrue();
         assertThat(alice.request("GET", "/api/asset-library/assets/" + assetId, null).status()).isEqualTo(404);
@@ -905,9 +922,13 @@ class AssetLibraryIntegrationTest extends AbstractServerIntegrationTest {
                 null);
         assertThat(carolPut.status()).as(carolPut.text()).isEqualTo(200);
         assertThat(complete(carol, carolUpload.data().path("uploadId").asText(), null).status()).isEqualTo(200);
-        assertThat(carol.request("DELETE",
-                "/api/asset-library/assets/" + carolUpload.data().path("assetId").asText()
-                        + "?expectedVersion=1&confirm=true", null).status()).isEqualTo(200);
+        String carolAssetId = carolUpload.data().path("assetId").asText();
+        TestHttp.Response carolImpact = carol.request("POST",
+                "/api/asset-library/assets/" + carolAssetId + "/delete-confirmation", null);
+        assertThat(carolImpact.status()).as(carolImpact.raw()).isEqualTo(200);
+        assertThat(carol.request("DELETE", "/api/asset-library/assets/" + carolAssetId + "?expectedVersion="
+                + carolImpact.data().path("expectedVersion").asLong() + "&confirm=true&confirmationToken="
+                + q(carolImpact.data().path("token").asText()), null).status()).isEqualTo(200);
         // 收尾：完成 alice 的上传并验证只有一份
         HttpResult put = send(alice, "PUT", first.data().path("uploadUrl").asText(), bytes, "text/plain", null);
         assertThat(put.status()).as(put.text()).isEqualTo(200);
@@ -988,8 +1009,10 @@ class AssetLibraryIntegrationTest extends AbstractServerIntegrationTest {
                     .isEqualTo(404);
             assertThat(other.request("PATCH", "/api/asset-library/assets/" + assetId,
                     Map.of("expectedVersion", 1, "favorite", true)).status()).isEqualTo(404);
+            // #39 删除必须带删除确认令牌；他人拿不到令牌，伪造令牌仍按不存在处理（404，不泄露名称/存在性）。
             assertThat(other.request("DELETE", "/api/asset-library/assets/" + assetId
-                    + "?expectedVersion=1&confirm=true", null).status()).isEqualTo(404);
+                    + "?expectedVersion=1&confirm=true&confirmationToken=forged-delete-token", null).status())
+                    .isEqualTo(404);
             // 他人列表里看不到该素材（q 命中数 0）
             TestHttp.Response otherList = other
                     .request("GET", "/api/asset-library/assets?scope=personal&q=" + q(marker), null);
@@ -1087,8 +1110,10 @@ class AssetLibraryIntegrationTest extends AbstractServerIntegrationTest {
                 .isEqualTo(403);
         assertThat(carol.request("PATCH", "/api/asset-library/assets/" + assetId,
                 Map.of("expectedVersion", 3, "favorite", false)).status()).isEqualTo(403);
+        // #39 删除确认令牌绑定用户与素材；非成员 carol 无有效令牌，伪造令牌被 403/404 拒绝且不误删。
         assertThat(carol.request("DELETE", "/api/asset-library/assets/" + assetId
-                + "?expectedVersion=3&confirm=true", null).status()).isEqualTo(403);
+                + "?expectedVersion=3&confirm=true&confirmationToken=forged-delete-token", null).status())
+                .isIn(403, 404);
         // 不存在的项目
         assertThat(alice.request("GET", "/api/asset-library/assets?scope=project&projectId=999999999", null).status())
                 .isEqualTo(404);
@@ -1138,8 +1163,13 @@ class AssetLibraryIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(curate.data().path("version").asLong()).isEqualTo(4);
         assertThat(curate.data().path("curated").asBoolean()).isFalse();
         // 清理素材与文件夹
+        TestHttp.Response cleanupImpact = alice.request("POST",
+                "/api/asset-library/assets/" + assetId + "/delete-confirmation", null);
+        assertThat(cleanupImpact.status()).as(cleanupImpact.raw()).isEqualTo(200);
+        assertThat(cleanupImpact.data().path("expectedVersion").asLong()).isEqualTo(4);
         assertThat(alice.request("DELETE", "/api/asset-library/assets/" + assetId
-                + "?expectedVersion=4&confirm=true", null).status()).isEqualTo(200);
+                + "?expectedVersion=4&confirm=true&confirmationToken="
+                + q(cleanupImpact.data().path("token").asText()), null).status()).isEqualTo(200);
         assertThat(alice.request("DELETE", "/api/asset-library/folders/" + folderId, null).status()).isEqualTo(200);
     }
 

@@ -366,8 +366,14 @@ class AgentLibraryReuseRuntimeIntegrationTest extends AbstractServerIntegrationT
         assertThat(bobRevoked.getContentBlocks(ImageBlock.class)).isEmpty();
 
         // 5) 已删除素材：所有者重开历史对话也只得到不可用占位，不回显旧文本
+        // #39：删除必须先预检领取一次性令牌，再带令牌 + 预检版本 + confirm=true 确认。
+        TestHttp.Response noteImpact = alice.request("POST",
+                "/api/asset-library/assets/" + personalNoteId + "/delete-confirmation", null);
+        assertThat(noteImpact.status()).as(noteImpact.raw()).isEqualTo(200);
         TestHttp.Response deleted = alice.request("DELETE",
-                "/api/asset-library/assets/" + personalNoteId + "?expectedVersion=2&confirm=true", null);
+                "/api/asset-library/assets/" + personalNoteId + "?expectedVersion="
+                        + noteImpact.data().path("expectedVersion").asLong() + "&confirm=true&confirmationToken="
+                        + URLEncoder.encode(noteImpact.data().path("token").asText(), StandardCharsets.UTF_8), null);
         assertThat(deleted.status()).as(deleted.raw()).isEqualTo(200);
         Msg afterDelete = service.buildUserMsg(aliceId, prompt, null, MAPPER.readTree(mentionsJson), Path.of("/tmp/ws"));
         assertThat(afterDelete.getTextContent()).doesNotContain(personalNoteText).doesNotContain("旧文本快照内容")
