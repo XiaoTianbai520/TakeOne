@@ -87,15 +87,34 @@
                 <p>{{ playbackError }}</p>
                 <button type="button" class="stageRetry" @click="loadViewerContent">重试</button>
               </div>
-              <video
-                v-else-if="playbackUrl"
-                ref="mediaEl"
-                class="previewVideo"
-                controls
-                preload="metadata"
-                playsinline
-                :src="playbackUrl"
-                @error="onMediaError"></video>
+              <template v-else-if="playbackUrl">
+                <video
+                  ref="mediaEl"
+                  class="previewVideo"
+                  controls
+                  preload="metadata"
+                  playsinline
+                  :src="playbackUrl"
+                  @error="onMediaError"
+                  @timeupdate="onMediaTimeUpdate"
+                  @durationchange="onMediaDurationChange"
+                  @loadedmetadata="onMediaDurationChange"></video>
+                <div class="seekBar" role="group" aria-label="定位播放时间点">
+                  <span class="seekClock" aria-live="off">{{ playbackClockLabel }}</span>
+                  <input
+                    v-model="seekInput"
+                    class="seekInput"
+                    type="text"
+                    inputmode="decimal"
+                    autocomplete="off"
+                    aria-label="定位时间点"
+                    placeholder="定位到：00:05 或 5.5 秒"
+                    :disabled="playbackLoading"
+                    @keyup.enter="seekToTarget" />
+                  <button type="button" class="seekButton" :disabled="playbackLoading" @click="seekToTarget">定位</button>
+                  <span v-if="seekError" class="seekError" role="alert">{{ seekError }}</span>
+                </div>
+              </template>
             </div>
 
             <!-- 音频：原生播放器（支持定位） -->
@@ -120,7 +139,25 @@
                   controls
                   preload="metadata"
                   :src="playbackUrl"
-                  @error="onMediaError"></audio>
+                  @error="onMediaError"
+                  @timeupdate="onMediaTimeUpdate"
+                  @durationchange="onMediaDurationChange"
+                  @loadedmetadata="onMediaDurationChange"></audio>
+                <div v-if="playbackUrl" class="seekBar" role="group" aria-label="定位播放时间点">
+                  <span class="seekClock" aria-live="off">{{ playbackClockLabel }}</span>
+                  <input
+                    v-model="seekInput"
+                    class="seekInput"
+                    type="text"
+                    inputmode="decimal"
+                    autocomplete="off"
+                    aria-label="定位时间点"
+                    placeholder="定位到：00:05 或 5.5 秒"
+                    :disabled="playbackLoading"
+                    @keyup.enter="seekToTarget" />
+                  <button type="button" class="seekButton" :disabled="playbackLoading" @click="seekToTarget">定位</button>
+                  <span v-if="seekError" class="seekError" role="alert">{{ seekError }}</span>
+                </div>
               </div>
             </div>
 
@@ -550,6 +587,7 @@ import {
 import { resolvePlaybackSource, triggerDownload } from "./playback";
 import { previewNavState, stepPreviewId } from "./assetPreviewNav";
 import { buildAssetDetailRows } from "./assetDetails";
+import { clampSeekSeconds, formatPlaybackTime, parseTimecode } from "./playbackSeek";
 
 const MIN_ZOOM = 0.5;
 const MAX_ZOOM = 4;
@@ -607,6 +645,10 @@ const playbackLoading = ref(false);
 const playbackError = ref("");
 let playbackSeq = 0;
 const mediaEl = ref<HTMLVideoElement | HTMLAudioElement | null>(null);
+const seekInput = ref("");
+const seekError = ref("");
+const currentSeconds = ref(0);
+const mediaDuration = ref<number | null>(null);
 
 const workflowLoading = ref(false);
 const workflowBusy = ref(false);
@@ -643,6 +685,15 @@ const workflowStatusText = computed(() => {
   if (workflowLoading.value) return "检查中…";
   if (workflowError.value) return "读取失败";
   return workflowView.value?.statusLabel ?? "待检查";
+});
+const assetDurationSeconds = computed(() => {
+  const ms = current.value?.durationMs;
+  return typeof ms === "number" && Number.isFinite(ms) && ms > 0 ? ms / 1000 : null;
+});
+const playbackClockLabel = computed(() => {
+  const currentLabel = formatPlaybackTime(currentSeconds.value);
+  const total = mediaDuration.value ?? assetDurationSeconds.value;
+  return total !== null && total > 0 ? `${currentLabel} / ${formatPlaybackTime(total)}` : currentLabel;
 });
 const linkableProfiles = computed(() => {
   const linked = new Set(linkedProfiles.value.map(profile => profile.id));
@@ -805,6 +856,7 @@ function teardownPlayback(): void {
   revokePlaybackUrl();
   playbackLoading.value = false;
   playbackError.value = "";
+  resetSeekState();
 }
 
 function applyUpdated(updated: AssetView, options: { syncName?: boolean } = {}): void {
@@ -1149,6 +1201,54 @@ function onMediaError(): void {
   playbackError.value = "播放失败，请重试";
 }
 
+function resetSeekState(): void {
+  seekInput.value = "";
+  seekError.value = "";
+  currentSeconds.value = 0;
+  mediaDuration.value = null;
+}
+
+function onMediaTimeUpdate(): void {
+  const time = mediaEl.value?.currentTime ?? Number.NaN;
+  currentSeconds.value = Number.isFinite(time) && time > 0 ? time : 0;
+}
+
+function onMediaDurationChange(): void {
+  const duration = mediaEl.value?.duration ?? Number.NaN;
+  if (Number.isFinite(duration) && duration > 0) mediaDuration.value = duration;
+}
+
+/** #38 成片/音视频定位：纯模块解析并夹取时间点，再交给原生媒体元素定位（支持 Range/seek）。 */
+function seekToTarget(): void {
+  const parsed = parseTimecode(seekInput.value);
+  if (!parsed.ok) {
+    seekError.value =
+      parsed.reason === "empty"
+        ? "请输入要定位的时间点，例如 00:05 或 5.5"
+        : parsed.reason === "negative"
+          ? "时间点不能为负数"
+          : "时间格式无效，请使用秒数、mm:ss 或 hh:mm:ss";
+    return;
+  }
+  const media = mediaEl.value;
+  if (!media) {
+    seekError.value = "播放器尚未就绪，请稍后重试";
+    return;
+  }
+  const known =
+    Number.isFinite(media.duration) && media.duration > 0 ? media.duration : assetDurationSeconds.value;
+  const target = clampSeekSeconds(parsed.seconds, known);
+  try {
+    media.currentTime = target;
+  } catch {
+    seekError.value = "媒体尚未加载完成，暂时无法定位";
+    return;
+  }
+  currentSeconds.value = target;
+  seekError.value = "";
+  seekInput.value = "";
+}
+
 function loadViewerContent(): void {
   if (!props.modelValue || !current.value) return;
   if (isText.value) void loadText();
@@ -1485,7 +1585,7 @@ onBeforeUnmount(() => {
 
 .previewVideo {
   max-width: 100%;
-  max-height: 100%;
+  max-height: calc(100% - 56px);
   width: auto;
   height: auto;
   border-radius: 10px;
@@ -1548,6 +1648,80 @@ onBeforeUnmount(() => {
   width: 100%;
   margin-top: 12px;
   accent-color: var(--tf-accent);
+}
+
+.seekBar {
+  flex: none;
+  width: min(100%, 560px);
+  margin-top: 12px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 14px;
+  border: 1px solid var(--tf-line);
+  background: var(--tf-glass-card);
+  color: var(--tf-text-2);
+  font-size: 12px;
+  box-shadow: inset 0 1px 0 var(--tf-specular-top);
+}
+
+.seekClock {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+  color: var(--tf-text);
+  white-space: nowrap;
+}
+
+.seekInput {
+  flex: 1 1 140px;
+  min-width: 0;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--tf-line);
+  background: var(--tf-glass-inset);
+  color: var(--tf-text);
+  font-size: 12px;
+  outline: none;
+}
+
+.seekInput::placeholder {
+  color: var(--tf-text-3);
+}
+
+.seekInput:focus {
+  border-color: color-mix(in srgb, var(--tf-accent) 55%, var(--tf-line));
+}
+
+.seekButton {
+  flex: none;
+  height: 28px;
+  padding: 0 14px;
+  border-radius: 999px;
+  border: 1px solid var(--tf-line);
+  background: var(--tf-glass-card);
+  color: var(--tf-text);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.seekButton:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--tf-accent) 50%, var(--tf-line));
+}
+
+.seekButton:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.seekError {
+  flex: 1 1 100%;
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: #d93a3f;
 }
 
 .previewTextStage {

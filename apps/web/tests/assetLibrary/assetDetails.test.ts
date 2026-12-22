@@ -49,6 +49,7 @@ describe("assetDetails", () => {
     expect(originLabel("copy")).toBe("复制副本");
     expect(originLabel("import")).toBe("导入整理");
     expect(originLabel("workspace")).toBe("画布保存");
+    expect(originLabel("composed")).toBe("成片合成");
     expect(originLabel("custom-x")).toBe("custom-x");
     expect(originLabel("")).toBe("未知来源");
   });
@@ -107,5 +108,15 @@ describe("assetDetails", () => {
     expect(rows.find(row => row.key === "type")?.value).toBe("视频 · video/mp4");
     expect(rows.find(row => row.key === "origin")?.value).toBe("本地上传");
     expect(keys).toContain("workflow");
+  });
+
+  it("成片合成产物在详情中标记为成片合成", () => {
+    const rows = buildAssetDetailRows({
+      asset: asset({ origin: "composed", mediaType: "video", mimeType: "video/mp4", durationMs: 2500, generationTaskId: "job-1" }),
+      folderLabel: "根目录（未分类）",
+      libraryLabel: "项目素材库「测试项目」",
+    });
+    expect(rows.find(row => row.key === "origin")?.value).toBe("成片合成");
+    expect(rows.find(row => row.key === "generationTask")?.value).toBe("job-1");
   });
 });

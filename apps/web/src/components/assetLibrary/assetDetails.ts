@@ -14,6 +14,7 @@ const ORIGIN_LABELS: Record<string, string> = {
   imported: "导入整理",
   workspace: "画布保存",
   save: "画布保存",
+  composed: "成片合成",
 };
 
 export function originLabel(origin: string | null | undefined): string {
