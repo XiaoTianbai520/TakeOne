@@ -9,11 +9,11 @@ import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 
-final class WorkspaceTextCodec {
+public final class WorkspaceTextCodec {
     private WorkspaceTextCodec() {
     }
 
-    static Snapshot snapshot(byte[] bytes) {
+    public static Snapshot snapshot(byte[] bytes) {
         String encoding = "utf-8";
         int offset = 0;
         if (startsWith(bytes, 0xef, 0xbb, 0xbf)) {
@@ -33,7 +33,7 @@ final class WorkspaceTextCodec {
         return new Snapshot(text, encoding, RevisionUtils.sha256(bytes));
     }
 
-    static byte[] encode(byte[] bytes, String encoding) {
+    public static byte[] encode(byte[] bytes, String encoding) {
         if (encoding == null) {
             return bytes;
         }
@@ -52,7 +52,7 @@ final class WorkspaceTextCodec {
         return result;
     }
 
-    static Charset charset(String encoding) {
+    public static Charset charset(String encoding) {
         return switch (encoding) {
             case "utf-8", "utf-8-bom" -> StandardCharsets.UTF_8;
             case "utf-16le" -> StandardCharsets.UTF_16LE;
@@ -83,6 +83,6 @@ final class WorkspaceTextCodec {
         return true;
     }
 
-    record Snapshot(String text, String encoding, String revision) {
+    public record Snapshot(String text, String encoding, String revision) {
     }
 }
