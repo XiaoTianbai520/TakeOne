@@ -16,6 +16,7 @@
         <mybatis-plus.version>3.5.14</mybatis-plus.version>
         <commons-compress.version>1.28.0</commons-compress.version>
         <agentscope.version>2.0.5</agentscope.version>
+        <awssdk.version>2.57.2</awssdk.version>
     </properties>
     <dependencies>
         <dependency>
@@ -46,6 +47,23 @@
         <dependency>
             <groupId>com.fasterxml.jackson.core</groupId>
             <artifactId>jackson-databind</artifactId>
+        </dependency>
+        <!-- RustFS / S3 兼容对象存储（AWS SDK v2；url-connection-client 避免引入 Netty）。 -->
+        <dependency>
+            <groupId>software.amazon.awssdk</groupId>
+            <artifactId>s3</artifactId>
+            <version>${awssdk.version}</version>
+            <exclusions>
+                <exclusion>
+                    <groupId>software.amazon.awssdk</groupId>
+                    <artifactId>netty-nio-client</artifactId>
+                </exclusion>
+            </exclusions>
+        </dependency>
+        <dependency>
+            <groupId>software.amazon.awssdk</groupId>
+            <artifactId>url-connection-client</artifactId>
+            <version>${awssdk.version}</version>
         </dependency>
         <dependency>
             <groupId>org.apache.commons</groupId>

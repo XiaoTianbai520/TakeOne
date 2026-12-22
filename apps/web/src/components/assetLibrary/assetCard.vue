@@ -1,0 +1,414 @@
+<template>
+  <article
+    class="assetCard"
+    :class="`assetType-${asset.mediaType}`"
+    role="button"
+    tabindex="0"
+    :aria-label="`预览素材 ${asset.name}`"
+    @click="$emit('preview', asset)"
+    @keydown.enter.prevent="$emit('preview', asset)"
+    @keydown.space.prevent="$emit('preview', asset)">
+    <div class="assetCardStage">
+      <img
+        v-if="isImage && imageSource && !imageFailed"
+        class="assetCardImage"
+        :src="imageSource"
+        :alt="asset.name"
+        loading="lazy"
+        draggable="false"
+        @error="imageFailed = true" />
+      <span v-else class="assetCardGlyph" aria-hidden="true">
+        <component :is="typeIcon" :size="36" stroke="1.4" />
+      </span>
+
+      <span class="assetCardKind">{{ typeLabel }}</span>
+      <span v-if="extraLabel" class="assetCardExtra">{{ extraLabel }}</span>
+
+      <button
+        v-if="asset.capabilities.canEdit"
+        class="assetCardStar"
+        :class="{ active: asset.favorite }"
+        type="button"
+        :aria-label="asset.favorite ? `取消收藏 ${asset.name}` : `收藏 ${asset.name}`"
+        :aria-pressed="asset.favorite"
+        :disabled="busy"
+        @click.stop="$emit('favorite', asset)">
+        <component :is="asset.favorite ? IconStarFilled : IconStar" :size="15" />
+      </button>
+
+      <div class="assetCardHover">
+        <button
+          type="button"
+          class="assetCardAction"
+          :aria-label="`预览 ${asset.name}`"
+          @click.stop="$emit('preview', asset)">
+          <IconEye :size="15" aria-hidden="true" />
+          <span>预览</span>
+        </button>
+        <button
+          type="button"
+          class="assetCardAction"
+          :aria-label="`下载原件 ${asset.name}`"
+          @click.stop="$emit('download', asset)">
+          <IconDownload :size="15" aria-hidden="true" />
+          <span>下载</span>
+        </button>
+      </div>
+    </div>
+
+    <div class="assetCardMeta">
+      <p class="assetCardName" :title="asset.name">{{ asset.name }}</p>
+      <p class="assetCardSub">
+        <span>{{ typeLabel }}</span>
+        <span class="assetDot" aria-hidden="true">·</span>
+        <span>{{ sizeLabel }}</span>
+        <span class="assetDot" aria-hidden="true">·</span>
+        <span>{{ dateLabel }}</span>
+      </p>
+      <div v-if="asset.tags.length" class="assetCardTags">
+        <span v-for="tag in asset.tags.slice(0, 2)" :key="tag" class="assetCardTag">#{{ tag }}</span>
+        <span v-if="asset.tags.length > 2" class="assetCardTagMore">+{{ asset.tags.length - 2 }}</span>
+      </div>
+    </div>
+  </article>
+</template>
+
+<script setup lang="ts">
+import { computed, ref, watch, type Component } from "vue";
+import {
+  IconDownload,
+  IconEye,
+  IconFileText,
+  IconMusic,
+  IconPhoto,
+  IconStar,
+  IconStarFilled,
+  IconVideo,
+} from "@tabler/icons-vue";
+import { assetImageUrl } from "./api";
+import type { AssetView } from "./types";
+import { formatAssetDate, formatBytes, formatDuration, mediaTypeLabel } from "./assetFormat";
+
+const props = defineProps<{
+  asset: AssetView;
+  busy?: boolean;
+}>();
+
+defineEmits<{
+  preview: [asset: AssetView];
+  download: [asset: AssetView];
+  favorite: [asset: AssetView];
+}>();
+
+const imageFailed = ref(false);
+
+watch(
+  () => props.asset.id,
+  () => {
+    imageFailed.value = false;
+  },
+);
+
+const TYPE_ICONS: Record<string, Component> = {
+  image: IconPhoto,
+  video: IconVideo,
+  audio: IconMusic,
+  text: IconFileText,
+};
+
+const isImage = computed(() => props.asset.mediaType === "image");
+const typeIcon = computed<Component>(() => TYPE_ICONS[props.asset.mediaType] ?? IconFileText);
+const typeLabel = computed(() => mediaTypeLabel(props.asset.mediaType));
+const sizeLabel = computed(() => formatBytes(props.asset.sizeBytes));
+const dateLabel = computed(() => formatAssetDate(props.asset.updatedAt));
+
+const imageSource = computed(() => {
+  if (!isImage.value) return "";
+  return assetImageUrl(props.asset, "thumbnail");
+});
+
+const extraLabel = computed(() => {
+  const asset = props.asset;
+  if ((asset.mediaType === "video" || asset.mediaType === "audio") && asset.durationMs) {
+    return formatDuration(asset.durationMs);
+  }
+  if (asset.mediaType === "image" && asset.width && asset.height) {
+    return `${asset.width}×${asset.height}`;
+  }
+  return "";
+});
+</script>
+
+<style scoped lang="scss">
+.assetCard {
+  --assetTypeColor: var(--tf-accent);
+  --assetTypeSoft: color-mix(in srgb, var(--tf-accent) 16%, transparent);
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow: hidden;
+  border-radius: var(--tf-r-card, 18px);
+  border: 1px solid var(--tf-line);
+  background: var(--tf-glass-card);
+  backdrop-filter: var(--tf-blur-card);
+  -webkit-backdrop-filter: var(--tf-blur-card);
+  box-shadow:
+    inset 0 1px 0 var(--tf-specular-top),
+    inset 0 0 0 1px var(--tf-specular-ring),
+    var(--tf-shadow-card);
+  cursor: pointer;
+  transition:
+    border-color 180ms ease,
+    box-shadow 180ms ease,
+    transform 180ms ease;
+}
+
+.assetCard.assetType-image {
+  --assetTypeColor: var(--tf-type-image, #5aa9ff);
+  --assetTypeSoft: color-mix(in srgb, var(--assetTypeColor) 18%, transparent);
+}
+
+.assetCard.assetType-video {
+  --assetTypeColor: var(--tf-type-video, #b58bff);
+  --assetTypeSoft: color-mix(in srgb, var(--assetTypeColor) 18%, transparent);
+}
+
+.assetCard.assetType-audio {
+  --assetTypeColor: var(--tf-type-audio, #3ecfa8);
+  --assetTypeSoft: color-mix(in srgb, var(--assetTypeColor) 18%, transparent);
+}
+
+.assetCard.assetType-text {
+  --assetTypeColor: var(--tf-type-text, #f2b45c);
+  --assetTypeSoft: color-mix(in srgb, var(--assetTypeColor) 18%, transparent);
+}
+
+.assetCard:hover,
+.assetCard:focus-visible {
+  transform: translateY(-2px);
+  border-color: color-mix(in srgb, var(--tf-accent) 42%, var(--tf-line));
+  box-shadow:
+    inset 0 1px 0 var(--tf-specular-top),
+    inset 0 0 0 1px var(--tf-specular-ring),
+    0 14px 30px -18px color-mix(in srgb, var(--tf-accent) 55%, transparent),
+    var(--tf-shadow-card);
+}
+
+.assetCard:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--tf-accent) 70%, transparent);
+  outline-offset: 2px;
+}
+
+.assetCardStage {
+  position: relative;
+  aspect-ratio: 4 / 3;
+  overflow: hidden;
+  background:
+    radial-gradient(circle at 28% 18%, var(--assetTypeSoft), transparent 58%),
+    var(--tf-glass-inset);
+  border-bottom: 1px solid var(--tf-line);
+}
+
+.assetCardImage {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.assetCardGlyph {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: var(--assetTypeColor);
+  opacity: 0.92;
+}
+
+.assetCardKind,
+.assetCardExtra {
+  position: absolute;
+  bottom: 8px;
+  height: 22px;
+  padding: 0 8px;
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  font-size: 11px;
+  line-height: 1;
+  letter-spacing: 0.02em;
+  background: color-mix(in srgb, var(--tf-glass-card) 78%, transparent);
+  border: 1px solid var(--tf-line);
+  color: var(--tf-text-2);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  pointer-events: none;
+}
+
+.assetCardKind {
+  left: 8px;
+}
+
+.assetCardExtra {
+  right: 8px;
+  font-variant-numeric: tabular-nums;
+}
+
+.assetCardStar {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 28px;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  border: 1px solid var(--tf-line);
+  background: color-mix(in srgb, var(--tf-glass-card) 82%, transparent);
+  color: var(--tf-text-2);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  cursor: pointer;
+  transition:
+    color 150ms ease,
+    background-color 150ms ease,
+    transform 150ms ease,
+    opacity 150ms ease;
+}
+
+.assetCardStar:hover {
+  color: var(--tf-text);
+  background: var(--tf-glass-elevated, var(--tf-glass-card));
+  transform: scale(1.06);
+}
+
+.assetCardStar.active {
+  color: var(--tf-type-text, #f2b45c);
+  border-color: color-mix(in srgb, var(--tf-type-text, #f2b45c) 45%, transparent);
+}
+
+.assetCardStar:disabled {
+  opacity: 0.55;
+  cursor: progress;
+}
+
+.assetCardHover {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  background: linear-gradient(to top, rgba(8, 10, 16, 0.66), rgba(8, 10, 16, 0.18) 62%, transparent);
+  opacity: 0;
+  transition: opacity 180ms ease;
+}
+
+.assetCard:hover .assetCardHover,
+.assetCard:focus-visible .assetCardHover,
+.assetCard:focus-within .assetCardHover {
+  opacity: 1;
+}
+
+.assetCardAction {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  background: rgba(16, 18, 26, 0.62);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  transition:
+    background-color 150ms ease,
+    transform 150ms ease;
+}
+
+.assetCardAction:hover {
+  background: rgba(16, 18, 26, 0.82);
+  transform: translateY(-1px);
+}
+
+.assetCardMeta {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 11px 12px 12px;
+  min-width: 0;
+}
+
+.assetCardName {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--tf-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.assetCardSub {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  color: var(--tf-text-3);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.assetDot {
+  opacity: 0.6;
+}
+
+.assetCardTags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 2px;
+}
+
+.assetCardTag,
+.assetCardTagMore {
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  line-height: 1.5;
+  background: var(--tf-glass-inset);
+  color: var(--tf-text-2);
+  border: 1px solid var(--tf-line);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.assetCardTagMore {
+  color: var(--tf-text-3);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .assetCard,
+  .assetCardStar,
+  .assetCardHover,
+  .assetCardAction {
+    transition-duration: 0.01ms !important;
+  }
+
+  .assetCard:hover,
+  .assetCardAction:hover,
+  .assetCardStar:hover {
+    transform: none;
+  }
+}
+</style>

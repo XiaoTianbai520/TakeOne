@@ -71,6 +71,11 @@ public final class TestDatabase {
         }
     }
 
+    /** 读取仓库根 .env.local（或 .env）中所有 TOONFLOW_ 前缀配置；找不到时返回空 Map。 */
+    public static Map<String, String> dotEnv() {
+        return readDotEnv();
+    }
+
     /** 从 Maven 模块向上定位仓库根，避免读取仓库外的配置。 */
     private static Map<String, String> readDotEnv() {
         Map<String, String> values = new LinkedHashMap<>();
@@ -93,7 +98,8 @@ public final class TestDatabase {
                         continue;
                     }
                     String key = trimmed.substring(0, equals).trim();
-                    if (key.startsWith("TOONFLOW_DB_")) {
+                    // 数据库与对象存储凭据都只从仓库根 .env.local / 环境变量读取，绝不写入源码。
+                    if (key.startsWith("TOONFLOW_")) {
                         values.put(key, trimmed.substring(equals + 1).trim());
                     }
                 }

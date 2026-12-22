@@ -56,3 +56,20 @@ toonflow:
     initial-backoff-ms: ${TOONFLOW_SNAPSHOT_BACKOFF_MS:50}
     recovery-delay-ms: ${TOONFLOW_SNAPSHOT_RECOVERY_DELAY_MS:5000}
     reconciliation-delay-ms: ${TOONFLOW_SNAPSHOT_RECONCILIATION_DELAY_MS:60000}
+  # RustFS / S3 兼容对象存储。凭据默认留空：未配置时服务仍可启动，只有真正访问素材库时才报存储不可用。
+  # 凭据只允许通过环境变量或仓库根 .env.local 提供，禁止写入 tracked 文件。
+  storage:
+    endpoint: ${TOONFLOW_STORAGE_ENDPOINT:http://127.0.0.1:9000}
+    access-key: ${TOONFLOW_STORAGE_ACCESS_KEY:}
+    secret-key: ${TOONFLOW_STORAGE_SECRET_KEY:}
+    bucket: ${TOONFLOW_STORAGE_BUCKET:takeone-assets}
+    region: ${TOONFLOW_STORAGE_REGION:us-east-1}
+    path-style: ${TOONFLOW_STORAGE_PATH_STYLE:true}
+    # 部署/测试隔离前缀：DB 只存逻辑 key，存储实现统一加该前缀。
+    key-prefix: ${TOONFLOW_STORAGE_KEY_PREFIX:}
+    presign-ttl-seconds: ${TOONFLOW_STORAGE_PRESIGN_TTL_SECONDS:300}
+    max-upload-bytes: ${TOONFLOW_STORAGE_MAX_UPLOAD_BYTES:2147483648}
+    upload-session-ttl-seconds: ${TOONFLOW_STORAGE_UPLOAD_SESSION_TTL_SECONDS:3600}
+    multipart-threshold-bytes: ${TOONFLOW_STORAGE_MULTIPART_THRESHOLD_BYTES:16777216}
+    multipart-part-size-bytes: ${TOONFLOW_STORAGE_MULTIPART_PART_SIZE_BYTES:8388608}
+    cors-origins: ${TOONFLOW_STORAGE_CORS_ORIGINS:http://localhost:5173,http://127.0.0.1:5173}

@@ -1,0 +1,67 @@
+/**
+ * 素材库错误识别与用户可读提示。
+ * 后端错误响应：HTTP 状态码 + `{ code: <status>, message, data: { code: "VERSION_CONFLICT" | ... } }`。
+ */
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+
+function serverMessage(error: unknown): string {
+  if (!isRecord(error)) return "";
+  const response = error.response;
+  if (!isRecord(response)) return "";
+  const data = response.data;
+  if (!isRecord(data)) return "";
+  return typeof data.message === "string" ? data.message.trim() : "";
+}
+
+/** 服务端业务/错误码（`data.data.code` 或传输层 name）。 */
+export function assetErrorCode(error: unknown): string | null {
+  if (!isRecord(error)) return null;
+  const response = error.response;
+  if (isRecord(response) && isRecord(response.data) && isRecord(response.data.data)) {
+    const code = response.data.data.code;
+    if (typeof code === "string" && code.length > 0) return code;
+  }
+  if (typeof error.name === "string" && error.name === "UploadTransportError") return "UPLOAD_TRANSPORT";
+  return null;
+}
+
+/** HTTP 状态码或传输层状态。 */
+export function assetErrorStatus(error: unknown): number | null {
+  if (!isRecord(error)) return null;
+  if (typeof error.status === "number" && error.status > 0) return error.status;
+  const response = error.response;
+  if (isRecord(response) && typeof response.status === "number") return response.status;
+  return null;
+}
+
+/** 悲观锁冲突（PATCH/DELETE 携带的 expectedVersion 已过期）。 */
+export function isAssetConflictError(error: unknown): boolean {
+  return assetErrorCode(error) === "VERSION_CONFLICT";
+}
+
+/** 存储预签名地址过期 / 被拒绝（403），可续签或重试。 */
+export function isPresignExpiredError(error: unknown): boolean {
+  return assetErrorStatus(error) === 403;
+}
+
+/** 把任意异常转成适合展示给用户的一句中文。 */
+export function describeAssetError(error: unknown, fallback: string): string {
+  const code = assetErrorCode(error);
+  if (code === "VERSION_CONFLICT") return "素材已被其他操作更新，请刷新后重试";
+  if (code === "UPLOAD_EXPIRED") return "上传会话已过期，请重新上传";
+  if (code === "UPLOAD_SIZE_MISMATCH") return "文件大小与上传会话不一致，请重新选择文件";
+  if (code === "CONTENT_TYPE_MISMATCH" || code === "UNSUPPORTED_FILE_TYPE") {
+    return "仅支持图片、音视频与文本类文件，且文件内容需与扩展名一致";
+  }
+  if (code === "IDEMPOTENCY_CONFLICT") return "上传请求与之前不一致，请重新上传";
+  const message = serverMessage(error);
+  if (message) return message;
+  if (isRecord(error) && error.isAxiosError === true && !isRecord(error.response)) {
+    return "网络异常，请检查网络连接后重试";
+  }
+  if (error instanceof Error && error.message.trim()) return error.message.trim();
+  return fallback;
+}

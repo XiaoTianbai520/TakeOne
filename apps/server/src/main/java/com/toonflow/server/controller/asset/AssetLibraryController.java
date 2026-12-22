@@ -1,0 +1,220 @@
+package com.toonflow.server.controller.asset;
+
+import com.toonflow.server.common.ApiResponse;
+import com.toonflow.server.service.asset.AssetDtos.AbortResult;
+import com.toonflow.server.service.asset.AssetDtos.AssetList;
+import com.toonflow.server.service.asset.AssetDtos.AssetView;
+import com.toonflow.server.service.asset.AssetDtos.CompleteRequest;
+import com.toonflow.server.service.asset.AssetDtos.CreateFolderRequest;
+import com.toonflow.server.service.asset.AssetDtos.CreateUploadRequest;
+import com.toonflow.server.service.asset.AssetDtos.FolderList;
+import com.toonflow.server.service.asset.AssetDtos.FolderTree;
+import com.toonflow.server.service.asset.AssetDtos.FolderView;
+import com.toonflow.server.service.asset.AssetDtos.PartsRequest;
+import com.toonflow.server.service.asset.AssetDtos.PartsResponse;
+import com.toonflow.server.service.asset.AssetDtos.TagList;
+import com.toonflow.server.service.asset.AssetDtos.TextContent;
+import com.toonflow.server.service.asset.AssetDtos.UpdateAssetRequest;
+import com.toonflow.server.service.asset.AssetDtos.UpdateFolderRequest;
+import com.toonflow.server.service.asset.AssetDtos.UploadSessionView;
+import com.toonflow.server.service.asset.AssetLibraryService;
+import com.toonflow.server.service.user.UserIdentity;
+import com.toonflow.server.storage.ObjectStorage;
+import jakarta.servlet.http.HttpServletRequest;
+import java.net.URI;
+import java.util.List;
+import java.util.Map;
+import org.springframework.http.CacheControl;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
+/**
+ * 素材库 REST（base {@code /api/asset-library}，契约 §4）。
+ *
+ * <p>全部端点先经 {@link UserIdentity#resolve(HttpServletRequest)} 鉴权，再交由服务层按作用域/归属授权。
+ * 内容/缩略图/预览只返回 302 到短期预签名 URL，不代理对象字节，也不缓存重定向。</p>
+ */
+@RestController
+@RequestMapping("/api/asset-library")
+public class AssetLibraryController {
+    private final AssetLibraryService service;
+    private final UserIdentity identity;
+
+    public AssetLibraryController(AssetLibraryService service, UserIdentity identity) {
+        this.service = service;
+        this.identity = identity;
+    }
+
+    // ------------------------------------------------------------------ upload sessions
+
+    @PostMapping("/uploads")
+    public ApiResponse<UploadSessionView> createUpload(HttpServletRequest request,
+            @RequestBody(required = false) CreateUploadRequest body) {
+        long userId = identity.resolve(request);
+        return ApiResponse.success(service.createUpload(userId, body));
+    }
+
+    @PostMapping("/uploads/{uploadId}/parts")
+    public ApiResponse<PartsResponse> issueParts(HttpServletRequest request, @PathVariable String uploadId,
+            @RequestBody(required = false) PartsRequest body) {
+        long userId = identity.resolve(request);
+        return ApiResponse.success(service.issueParts(userId, uploadId, body));
+    }
+
+    @PostMapping("/uploads/{uploadId}/complete")
+    public ApiResponse<AssetView> complete(HttpServletRequest request, @PathVariable String uploadId,
+            @RequestBody(required = false) CompleteRequest body) {
+        long userId = identity.resolve(request);
+        return ApiResponse.success(service.complete(userId, uploadId, body));
+    }
+
+    @PostMapping("/uploads/{uploadId}/abort")
+    public ApiResponse<AbortResult> abort(HttpServletRequest request, @PathVariable String uploadId) {
+        long userId = identity.resolve(request);
+        return ApiResponse.success(service.abort(userId, uploadId));
+    }
+
+    @DeleteMapping("/uploads/{uploadId}")
+    public ApiResponse<AbortResult> deleteUpload(HttpServletRequest request, @PathVariable String uploadId) {
+        long userId = identity.resolve(request);
+        return ApiResponse.success(service.abort(userId, uploadId));
+    }
+
+    @PostMapping("/uploads/{uploadId}/renew")
+    public ApiResponse<UploadSessionView> renew(HttpServletRequest request, @PathVariable String uploadId) {
+        long userId = identity.resolve(request);
+        return ApiResponse.success(service.renew(userId, uploadId));
+    }
+
+    // ------------------------------------------------------------------ assets
+
+    @GetMapping("/assets")
+    public ApiResponse<AssetList> list(HttpServletRequest request,
+            @RequestParam(required = false) String scope,
+            @RequestParam(required = false) Long projectId,
+            @RequestParam(required = false) String folderId,
+            @RequestParam(required = false) String view,
+            @RequestParam(required = false) List<String> mediaTypes,
+            @RequestParam(required = false) List<String> tags,
+            @RequestParam(required = false) String q,
+            @RequestParam(required = false) String sort,
+            @RequestParam(required = false) String cursor,
+            @RequestParam(required = false) Integer page,
+            @RequestParam(required = false) Integer size) {
+        long userId = identity.resolve(request);
+        return ApiResponse.success(service.list(userId, scope, projectId, folderId, view, mediaTypes, tags, q, sort,
+                cursor, page, size));
+    }
+
+    @GetMapping("/assets/{id}")
+    public ApiResponse<AssetView> get(HttpServletRequest request, @PathVariable String id) {
+        long userId = identity.resolve(request);
+        return ApiResponse.success(service.getAsset(userId, id));
+    }
+
+    @GetMapping("/assets/{id}/content")
+    public ResponseEntity<Void> content(HttpServletRequest request, @PathVariable String id,
+            @RequestParam(required = false, defaultValue = "0") String download) {
+        long userId = identity.resolve(request);
+        boolean asAttachment = "1".equals(download) || "true".equalsIgnoreCase(download);
+        ObjectStorage.PresignedUrl presigned = service.presignAssetGet(userId, id, asAttachment);
+        return redirect(presigned.url());
+    }
+
+    @GetMapping("/assets/{id}/thumbnail")
+    public ResponseEntity<Void> thumbnail(HttpServletRequest request, @PathVariable String id) {
+        long userId = identity.resolve(request);
+        return redirect(service.presignDerivedGet(userId, id, "thumbnail").url());
+    }
+
+    @GetMapping("/assets/{id}/preview")
+    public ResponseEntity<Void> preview(HttpServletRequest request, @PathVariable String id) {
+        long userId = identity.resolve(request);
+        return redirect(service.presignDerivedGet(userId, id, "preview").url());
+    }
+
+    @GetMapping("/assets/{id}/text")
+    public ApiResponse<TextContent> text(HttpServletRequest request, @PathVariable String id,
+            @RequestParam(required = false) Long maxBytes) {
+        long userId = identity.resolve(request);
+        return ApiResponse.success(service.readText(userId, id, maxBytes));
+    }
+
+    @PatchMapping("/assets/{id}")
+    public ApiResponse<AssetView> update(HttpServletRequest request, @PathVariable String id,
+            @RequestBody(required = false) UpdateAssetRequest body) {
+        long userId = identity.resolve(request);
+        return ApiResponse.success(service.updateAsset(userId, id, body));
+    }
+
+    @DeleteMapping("/assets/{id}")
+    public ApiResponse<Map<String, Object>> delete(HttpServletRequest request, @PathVariable String id,
+            @RequestParam(required = false) Long expectedVersion,
+            @RequestParam(required = false) Boolean confirm) {
+        long userId = identity.resolve(request);
+        return ApiResponse.success(service.deleteAsset(userId, id, expectedVersion, confirm));
+    }
+
+    // ------------------------------------------------------------------ folders & tags
+
+    @GetMapping("/folders")
+    public ApiResponse<FolderList> listFolders(HttpServletRequest request,
+            @RequestParam(required = false) String scope,
+            @RequestParam(required = false) Long projectId) {
+        long userId = identity.resolve(request);
+        return ApiResponse.success(service.listFolders(userId, scope, projectId));
+    }
+
+    @GetMapping("/folders/tree")
+    public ApiResponse<FolderTree> folderTree(HttpServletRequest request,
+            @RequestParam(required = false) String scope,
+            @RequestParam(required = false) Long projectId) {
+        long userId = identity.resolve(request);
+        return ApiResponse.success(service.folderTree(userId, scope, projectId));
+    }
+
+    @PostMapping("/folders")
+    public ApiResponse<FolderView> createFolder(HttpServletRequest request,
+            @RequestBody(required = false) CreateFolderRequest body) {
+        long userId = identity.resolve(request);
+        return ApiResponse.success(service.createFolder(userId, body));
+    }
+
+    @PatchMapping("/folders/{id}")
+    public ApiResponse<FolderView> updateFolder(HttpServletRequest request, @PathVariable String id,
+            @RequestBody(required = false) UpdateFolderRequest body) {
+        long userId = identity.resolve(request);
+        return ApiResponse.success(service.updateFolder(userId, id, body));
+    }
+
+    @DeleteMapping("/folders/{id}")
+    public ApiResponse<Map<String, Object>> deleteFolder(HttpServletRequest request, @PathVariable String id) {
+        long userId = identity.resolve(request);
+        return ApiResponse.success(service.deleteFolder(userId, id));
+    }
+
+    @GetMapping("/tags")
+    public ApiResponse<TagList> listTags(HttpServletRequest request,
+            @RequestParam(required = false) String scope,
+            @RequestParam(required = false) Long projectId) {
+        long userId = identity.resolve(request);
+        return ApiResponse.success(service.listTags(userId, scope, projectId));
+    }
+
+    private static ResponseEntity<Void> redirect(String url) {
+        return ResponseEntity.status(HttpStatus.FOUND)
+                .location(URI.create(url))
+                .cacheControl(CacheControl.noStore())
+                .header("Pragma", "no-cache")
+                .build();
+    }
+}

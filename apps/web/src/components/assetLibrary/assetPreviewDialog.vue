@@ -1,0 +1,1408 @@
+<template>
+  <Teleport to="body">
+    <div v-if="modelValue" class="assetModalMask" @mousedown.self="close">
+      <section class="assetModal previewModal" role="dialog" aria-modal="true" aria-labelledby="assetPreviewTitle">
+        <header class="previewHeader">
+          <div class="previewHeaderLeft">
+            <h2 id="assetPreviewTitle" class="previewTitle">素材预览</h2>
+            <span v-if="current" class="previewTypeBadge" :class="`type-${current.mediaType}`">{{ typeLabel }}</span>
+          </div>
+          <button type="button" class="modalClose" aria-label="关闭预览" @click="close">
+            <IconX :size="17" aria-hidden="true" />
+          </button>
+        </header>
+
+        <div v-if="current" class="previewBody">
+          <!-- ==================== 舞台区 ==================== -->
+          <div class="previewStageWrap">
+            <!-- 图片：缩略预览 + 缩放 -->
+            <div
+              v-if="isImage"
+              class="previewStage previewImageStage"
+              @wheel.prevent="onWheel"
+              @dblclick="toggleZoom">
+              <div class="zoomToolbar" role="toolbar" aria-label="图片缩放">
+                <button type="button" class="zoomButton" aria-label="缩小图片" title="缩小" :disabled="zoom <= MIN_ZOOM" @click="zoomOut">
+                  <IconZoomOut :size="16" />
+                </button>
+                <button type="button" class="zoomValue" aria-label="重置缩放" title="重置为 100%" @click="resetZoom">{{ zoomPercent }}%</button>
+                <button type="button" class="zoomButton" aria-label="放大图片" title="放大" :disabled="zoom >= MAX_ZOOM" @click="zoomIn">
+                  <IconZoomIn :size="16" />
+                </button>
+                <button type="button" class="zoomButton" aria-label="恢复原始比例" title="恢复 100%" :disabled="zoom === 1" @click="resetZoom">
+                  <IconRotate :size="15" />
+                </button>
+              </div>
+
+              <div v-if="imageFailed" class="stageState" role="alert">
+                <IconAlertCircle :size="28" aria-hidden="true" />
+                <p>图片加载失败</p>
+                <button type="button" class="stageRetry" @click="retryImage">重新加载</button>
+              </div>
+              <div v-else class="previewImageScroll">
+                <img
+                  class="previewImage"
+                  :style="{ transform: `scale(${zoom})` }"
+                  :src="imageSource"
+                  :alt="current.name"
+                  draggable="false"
+                  @error="onImageError" />
+              </div>
+              <p class="stageHint">滚轮缩放 · 双击切换 100% / 200%</p>
+            </div>
+
+            <!-- 视频：原生播放器（Range 直连，支持拖动定位） -->
+            <div v-else-if="isVideo" class="previewStage previewMediaStage">
+              <div v-if="playbackLoading" class="stageState" role="status">
+                <IconLoader2 class="spin" :size="26" aria-hidden="true" />
+                <p>正在准备播放…</p>
+              </div>
+              <div v-else-if="playbackError" class="stageState" role="alert">
+                <IconAlertCircle :size="28" aria-hidden="true" />
+                <p>{{ playbackError }}</p>
+                <button type="button" class="stageRetry" @click="loadViewerContent">重试</button>
+              </div>
+              <video
+                v-else-if="playbackUrl"
+                ref="mediaEl"
+                class="previewVideo"
+                controls
+                preload="metadata"
+                playsinline
+                :src="playbackUrl"
+                @error="onMediaError"></video>
+            </div>
+
+            <!-- 音频：原生播放器（支持定位） -->
+            <div v-else-if="isAudio" class="previewStage previewMediaStage previewAudioStage">
+              <div v-if="playbackLoading" class="stageState" role="status">
+                <IconLoader2 class="spin" :size="26" aria-hidden="true" />
+                <p>正在准备播放…</p>
+              </div>
+              <div v-else-if="playbackError" class="stageState" role="alert">
+                <IconAlertCircle :size="28" aria-hidden="true" />
+                <p>{{ playbackError }}</p>
+                <button type="button" class="stageRetry" @click="loadViewerContent">重试</button>
+              </div>
+              <div v-else class="audioCard">
+                <span class="audioArtwork" aria-hidden="true"><IconHeadphones :size="44" stroke="1.3" /></span>
+                <p class="audioName" :title="current.name">{{ current.name }}</p>
+                <p class="audioMeta">{{ typeLabel }} · {{ sizeLabel }}<template v-if="extraMeta"> · {{ extraMeta }}</template></p>
+                <audio
+                  v-if="playbackUrl"
+                  ref="mediaEl"
+                  class="previewAudio"
+                  controls
+                  preload="metadata"
+                  :src="playbackUrl"
+                  @error="onMediaError"></audio>
+              </div>
+            </div>
+
+            <!-- 文本：服务端安全读取 -->
+            <div v-else class="previewStage previewTextStage">
+              <div v-if="textLoading" class="stageState" role="status">
+                <IconLoader2 class="spin" :size="26" aria-hidden="true" />
+                <p>正在读取文本…</p>
+              </div>
+              <div v-else-if="textError" class="stageState" role="alert">
+                <IconAlertCircle :size="28" aria-hidden="true" />
+                <p>{{ textError }}</p>
+                <button type="button" class="stageRetry" @click="loadText">重试</button>
+              </div>
+              <template v-else-if="textContent">
+                <div class="textViewerHead">
+                  <span class="textViewerName" :title="current.name">{{ current.name }}</span>
+                  <span class="textViewerMeta">{{ textContent.encoding || "UTF-8" }} · {{ formatBytes(textContent.totalBytes) }}</span>
+                </div>
+                <pre class="previewText">{{ textContent.text }}</pre>
+                <p v-if="textContent.truncated" class="textNotice">
+                  内容较长，仅显示前 {{ formatBytes(textContent.returnedBytes) }}（共 {{ formatBytes(textContent.totalBytes) }}）。
+                </p>
+              </template>
+            </div>
+          </div>
+
+          <!-- ==================== 信息与操作面板 ==================== -->
+          <aside class="previewSide" aria-label="素材信息与操作">
+            <div class="sideScroll">
+              <p v-if="conflictMessage" class="sideConflict" role="status">{{ conflictMessage }}</p>
+              <p v-if="actionError" class="sideError" role="alert">{{ actionError }}</p>
+
+              <section class="sideSection">
+                <h3 class="sideLabel">基本信息</h3>
+                <dl class="metaList">
+                  <div class="metaRow"><dt>类型</dt><dd>{{ typeLabel }} · {{ mimeShort }}</dd></div>
+                  <div class="metaRow"><dt>大小</dt><dd>{{ sizeLabel }}</dd></div>
+                  <div v-if="extraMeta" class="metaRow"><dt>{{ isImage ? "尺寸" : "时长" }}</dt><dd>{{ extraMeta }}</dd></div>
+                  <div class="metaRow"><dt>更新时间</dt><dd>{{ dateLabel }}</dd></div>
+                </dl>
+              </section>
+
+              <section class="sideSection">
+                <h3 class="sideLabel">名称</h3>
+                <div v-if="current.capabilities.canEdit" class="nameEditor">
+                  <input
+                    v-model="nameDraft"
+                    class="sideInput"
+                    type="text"
+                    maxlength="255"
+                    aria-label="素材名称"
+                    placeholder="素材名称"
+                    :disabled="saving"
+                    @keydown.enter.prevent="saveName" />
+                  <button
+                    type="button"
+                    class="pillButton"
+                    :disabled="saving || !nameDirty"
+                    @click="saveName">
+                    保存
+                  </button>
+                </div>
+                <p v-else class="sideReadonly">{{ current.name }}</p>
+              </section>
+
+              <section v-if="current.capabilities.canEdit" class="sideSection">
+                <div class="sideSectionRow">
+                  <h3 class="sideLabel">收藏</h3>
+                  <button
+                    type="button"
+                    class="favoriteToggle"
+                    :class="{ active: current.favorite }"
+                    :aria-pressed="current.favorite"
+                    :disabled="saving"
+                    @click="toggleFavorite">
+                    <component :is="current.favorite ? IconStarFilled : IconStar" :size="15" aria-hidden="true" />
+                    {{ current.favorite ? "已收藏" : "加入收藏" }}
+                  </button>
+                </div>
+              </section>
+
+              <section class="sideSection">
+                <h3 class="sideLabel">标签</h3>
+                <div v-if="current.tags.length" class="sideTags">
+                  <span v-for="tag in current.tags" :key="tag" class="sideTag">
+                    <span>#{{ tag }}</span>
+                    <button
+                      v-if="current.capabilities.canEdit"
+                      type="button"
+                      class="sideTagRemove"
+                      :aria-label="`移除标签 ${tag}`"
+                      :disabled="saving"
+                      @click="removeTag(tag)">
+                      <IconX :size="11" aria-hidden="true" />
+                    </button>
+                  </span>
+                </div>
+                <p v-else class="sideReadonly">暂无标签</p>
+                <div v-if="current.capabilities.canEdit" class="tagEditor">
+                  <input
+                    v-model="tagDraft"
+                    class="sideInput"
+                    type="text"
+                    maxlength="48"
+                    aria-label="添加标签"
+                    placeholder="输入标签后回车"
+                    :disabled="saving"
+                    @keydown.enter.prevent="addTag" />
+                  <button type="button" class="pillButton" :disabled="saving || !tagDraft.trim()" @click="addTag">
+                    添加
+                  </button>
+                </div>
+                <p v-if="tagError" class="sideError" role="alert">{{ tagError }}</p>
+                <p v-else-if="current.capabilities.canEdit" class="sideHint">用标签归类素材，列表可按标签筛选。</p>
+              </section>
+            </div>
+
+            <footer class="sideFooter">
+              <liquidButton variant="primary" shape="pill" :disabled="deleting" @click="downloadCurrent">
+                <template #icon><IconDownload :size="15" /></template>
+                下载原件
+              </liquidButton>
+              <button
+                v-if="current.capabilities.canDelete"
+                type="button"
+                class="dangerButton"
+                :disabled="saving || deleting"
+                @click="deleteCurrent">
+                <IconTrash :size="14" aria-hidden="true" />
+                {{ deleting ? "删除中…" : "删除素材" }}
+              </button>
+            </footer>
+          </aside>
+        </div>
+
+        <div v-else class="previewEmpty">素材已不可用，请关闭后刷新列表。</div>
+      </section>
+    </div>
+  </Teleport>
+</template>
+
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { ElMessage, ElMessageBox } from "element-plus";
+import {
+  IconAlertCircle,
+  IconDownload,
+  IconFileText,
+  IconHeadphones,
+  IconLoader2,
+  IconMusic,
+  IconPhoto,
+  IconRotate,
+  IconStar,
+  IconStarFilled,
+  IconTrash,
+  IconVideo,
+  IconX,
+  IconZoomIn,
+  IconZoomOut,
+} from "@tabler/icons-vue";
+import liquidButton from "@/components/ui/liquidButton.vue";
+import {
+  assetContentUrl,
+  assetPreviewUrl,
+  deleteAsset,
+  getAsset,
+  readAssetText,
+  updateAsset,
+} from "./api";
+import type { AssetScope, AssetTextContent, AssetView, UpdateAssetRequest } from "./types";
+import { formatAssetDate, formatBytes, formatDuration, mediaTypeLabel } from "./assetFormat";
+import { describeAssetError, isAssetConflictError } from "./assetErrors";
+import { resolvePlaybackSource, triggerDownload } from "./playback";
+
+const MIN_ZOOM = 0.5;
+const MAX_ZOOM = 4;
+const ZOOM_STEP = 0.25;
+const MAX_TAGS = 32;
+const MAX_TAG_LENGTH = 48;
+
+const props = defineProps<{
+  modelValue: boolean;
+  asset: AssetView | null;
+  scope: AssetScope;
+}>();
+
+const emit = defineEmits<{
+  "update:modelValue": [value: boolean];
+  updated: [asset: AssetView];
+  deleted: [asset: AssetView];
+}>();
+
+const current = ref<AssetView | null>(null);
+const zoom = ref(1);
+const imageFailed = ref(false);
+const useOriginalImage = ref(false);
+const nameDraft = ref("");
+const tagDraft = ref("");
+const tagError = ref("");
+const saving = ref(false);
+const deleting = ref(false);
+const actionError = ref("");
+const conflictMessage = ref("");
+
+const textContent = ref<AssetTextContent | null>(null);
+const textLoading = ref(false);
+const textError = ref("");
+let textSeq = 0;
+let textAbort: AbortController | null = null;
+
+const playbackUrl = ref("");
+const playbackObjectUrl = ref(false);
+const playbackLoading = ref(false);
+const playbackError = ref("");
+let playbackSeq = 0;
+const mediaEl = ref<HTMLVideoElement | HTMLAudioElement | null>(null);
+
+let previousBodyOverflow: string | null = null;
+
+const isImage = computed(() => current.value?.mediaType === "image");
+const isVideo = computed(() => current.value?.mediaType === "video");
+const isAudio = computed(() => current.value?.mediaType === "audio");
+const isText = computed(() => current.value?.mediaType === "text");
+const typeLabel = computed(() => mediaTypeLabel(current.value?.mediaType ?? ""));
+const sizeLabel = computed(() => formatBytes(current.value?.sizeBytes));
+const dateLabel = computed(() => formatAssetDate(current.value?.updatedAt));
+const zoomPercent = computed(() => Math.round(zoom.value * 100));
+const nameDirty = computed(() => !!current.value && nameDraft.value.trim() !== current.value.name);
+
+const mimeShort = computed(() => {
+  const mime = current.value?.mimeType ?? "";
+  return mime.split(";")[0]?.trim() || "未知";
+});
+
+const extraMeta = computed(() => {
+  const asset = current.value;
+  if (!asset) return "";
+  if ((asset.mediaType === "video" || asset.mediaType === "audio") && asset.durationMs) {
+    return formatDuration(asset.durationMs);
+  }
+  if (asset.mediaType === "image" && asset.width && asset.height) {
+    return `${asset.width}×${asset.height}`;
+  }
+  return "";
+});
+
+const imageSource = computed(() => {
+  const asset = current.value;
+  if (!asset) return "";
+  if (asset.hasPreview && !useOriginalImage.value) return assetPreviewUrl(asset.id);
+  return assetContentUrl(asset.id);
+});
+
+function resetViewer(): void {
+  zoom.value = 1;
+  imageFailed.value = false;
+  useOriginalImage.value = false;
+  tagDraft.value = "";
+  tagError.value = "";
+  actionError.value = "";
+  conflictMessage.value = "";
+  teardownPlayback();
+  abortText();
+  textContent.value = null;
+  textError.value = "";
+  textLoading.value = false;
+}
+
+function abortText(): void {
+  textSeq += 1;
+  textAbort?.abort();
+  textAbort = null;
+}
+
+function revokePlaybackUrl(): void {
+  if (playbackObjectUrl.value && playbackUrl.value) {
+    try {
+      URL.revokeObjectURL(playbackUrl.value);
+    } catch {
+      // ignore
+    }
+  }
+  playbackUrl.value = "";
+  playbackObjectUrl.value = false;
+}
+
+function teardownPlayback(): void {
+  playbackSeq += 1;
+  const media = mediaEl.value;
+  if (media) {
+    try {
+      media.pause();
+    } catch {
+      // ignore
+    }
+  }
+  revokePlaybackUrl();
+  playbackLoading.value = false;
+  playbackError.value = "";
+}
+
+function applyUpdated(updated: AssetView, options: { syncName?: boolean } = {}): void {
+  const previousName = current.value?.name;
+  current.value = { ...updated, tags: [...updated.tags] };
+  const draft = nameDraft.value.trim();
+  if (options.syncName || draft === previousName || !draft) {
+    nameDraft.value = updated.name;
+  }
+}
+
+async function patchAsset(patch: Omit<UpdateAssetRequest, "expectedVersion">): Promise<boolean> {
+  const asset = current.value;
+  if (!asset || !asset.capabilities.canEdit || saving.value) return false;
+  saving.value = true;
+  actionError.value = "";
+  conflictMessage.value = "";
+  try {
+    const updated = await updateAsset(asset.id, { expectedVersion: asset.version, ...patch });
+    applyUpdated(updated, { syncName: patch.name !== undefined });
+    emit("updated", updated);
+    return true;
+  } catch (error) {
+    if (isAssetConflictError(error)) {
+      const message = describeAssetError(error, "素材已被其他操作更新，已为你刷新最新内容，请确认后重试");
+      conflictMessage.value = message;
+      ElMessage.warning(message);
+      await refreshFromServer();
+    } else {
+      const message = describeAssetError(error, "保存失败，请重试");
+      actionError.value = message;
+      ElMessage.error(message);
+    }
+    return false;
+  } finally {
+    saving.value = false;
+  }
+}
+
+async function refreshFromServer(): Promise<void> {
+  const asset = current.value;
+  if (!asset) return;
+  try {
+    const latest = await getAsset(asset.id);
+    if (current.value?.id !== latest.id) return;
+    applyUpdated(latest, { syncName: true });
+    emit("updated", latest);
+  } catch (error) {
+    actionError.value = describeAssetError(error, "刷新最新内容失败，请关闭后重试");
+  }
+}
+
+async function saveName(): Promise<void> {
+  const asset = current.value;
+  if (!asset || !asset.capabilities.canEdit) return;
+  const name = nameDraft.value.trim();
+  if (!name) {
+    actionError.value = "素材名称不能为空";
+    return;
+  }
+  if (name === asset.name) return;
+  const ok = await patchAsset({ name });
+  if (ok) ElMessage.success("名称已更新");
+  else if (!conflictMessage.value) nameDraft.value = current.value?.name ?? "";
+}
+
+async function toggleFavorite(): Promise<void> {
+  const asset = current.value;
+  if (!asset) return;
+  await patchAsset({ favorite: !asset.favorite });
+}
+
+async function addTag(): Promise<void> {
+  const asset = current.value;
+  if (!asset || !asset.capabilities.canEdit) return;
+  const raw = tagDraft.value.trim().replace(/^#+/, "").trim();
+  tagError.value = "";
+  if (!raw) return;
+  if (raw.length > MAX_TAG_LENGTH) {
+    tagError.value = `标签长度不能超过 ${MAX_TAG_LENGTH} 个字符`;
+    return;
+  }
+  if (asset.tags.includes(raw)) {
+    tagError.value = "该标签已存在";
+    return;
+  }
+  if (asset.tags.length >= MAX_TAGS) {
+    tagError.value = `最多添加 ${MAX_TAGS} 个标签`;
+    return;
+  }
+  const ok = await patchAsset({ tags: [...asset.tags, raw] });
+  if (ok) tagDraft.value = "";
+}
+
+async function removeTag(tag: string): Promise<void> {
+  const asset = current.value;
+  if (!asset || !asset.capabilities.canEdit) return;
+  tagError.value = "";
+  await patchAsset({ tags: asset.tags.filter(item => item !== tag) });
+}
+
+async function deleteCurrent(): Promise<void> {
+  const asset = current.value;
+  if (!asset || !asset.capabilities.canDelete || deleting.value || saving.value) return;
+  try {
+    await ElMessageBox.confirm(`确定删除素材「${asset.name}」？删除后将无法恢复。`, "删除素材", {
+      type: "warning",
+      confirmButtonText: "删除",
+      cancelButtonText: "取消",
+    });
+  } catch {
+    return;
+  }
+  deleting.value = true;
+  actionError.value = "";
+  conflictMessage.value = "";
+  try {
+    await deleteAsset(asset.id, asset.version);
+    ElMessage.success("素材已删除");
+    emit("deleted", asset);
+    emit("update:modelValue", false);
+  } catch (error) {
+    if (isAssetConflictError(error)) {
+      const message = describeAssetError(error, "素材已被修改，已为你刷新最新内容，请确认后重试");
+      conflictMessage.value = message;
+      ElMessage.warning(message);
+      await refreshFromServer();
+    } else {
+      const message = describeAssetError(error, "删除失败，请重试");
+      actionError.value = message;
+      ElMessage.error(message);
+    }
+  } finally {
+    deleting.value = false;
+  }
+}
+
+function downloadCurrent(): void {
+  const asset = current.value;
+  if (asset) triggerDownload(asset);
+}
+
+// ------------------------------------------------------------------ 图片缩放
+
+function setZoom(value: number): void {
+  zoom.value = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, Math.round(value * 100) / 100));
+}
+
+function zoomIn(): void {
+  setZoom(zoom.value + ZOOM_STEP);
+}
+
+function zoomOut(): void {
+  setZoom(zoom.value - ZOOM_STEP);
+}
+
+function resetZoom(): void {
+  zoom.value = 1;
+}
+
+function toggleZoom(): void {
+  resetZoom();
+  zoom.value = 2;
+  if (zoom.value === 1) setZoom(2);
+}
+
+function onWheel(event: WheelEvent): void {
+  if (!isImage.value || imageFailed.value) return;
+  const step = event.deltaY < 0 ? ZOOM_STEP / 2 : -ZOOM_STEP / 2;
+  setZoom(zoom.value + step);
+}
+
+function onImageError(): void {
+  const asset = current.value;
+  if (asset?.hasPreview && !useOriginalImage.value) {
+    useOriginalImage.value = true;
+    return;
+  }
+  imageFailed.value = true;
+}
+
+function retryImage(): void {
+  useOriginalImage.value = false;
+  imageFailed.value = false;
+  zoom.value = 1;
+}
+
+// ------------------------------------------------------------------ 文本加载
+
+async function loadText(): Promise<void> {
+  const asset = current.value;
+  if (!asset || asset.mediaType !== "text") return;
+  abortText();
+  const seq = textSeq;
+  const controller = new AbortController();
+  textAbort = controller;
+  textLoading.value = true;
+  textError.value = "";
+  try {
+    const content = await readAssetText(asset.id, undefined, controller.signal);
+    if (seq !== textSeq || controller.signal.aborted) return;
+    textContent.value = content;
+  } catch (error) {
+    if (seq !== textSeq || controller.signal.aborted) return;
+    textError.value = describeAssetError(error, "读取文本失败，请重试");
+  } finally {
+    if (seq === textSeq) textLoading.value = false;
+  }
+}
+
+// ------------------------------------------------------------------ 音视频加载
+
+async function loadPlayback(): Promise<void> {
+  const asset = current.value;
+  if (!asset || (asset.mediaType !== "video" && asset.mediaType !== "audio")) return;
+  teardownPlayback();
+  const seq = playbackSeq;
+  playbackLoading.value = true;
+  playbackError.value = "";
+  try {
+    const source = await resolvePlaybackSource(assetContentUrl(asset.id));
+    if (seq !== playbackSeq || !props.modelValue || current.value?.id !== asset.id) {
+      if (source.objectUrl) {
+        try {
+          URL.revokeObjectURL(source.url);
+        } catch {
+          // ignore
+        }
+      }
+      return;
+    }
+    playbackUrl.value = source.url;
+    playbackObjectUrl.value = source.objectUrl;
+  } catch (error) {
+    if (seq !== playbackSeq) return;
+    playbackError.value = describeAssetError(error, "无法加载播放地址，请重试");
+  } finally {
+    if (seq === playbackSeq) playbackLoading.value = false;
+  }
+}
+
+function onMediaError(): void {
+  if (!playbackUrl.value) return;
+  playbackError.value = "播放失败，请重试";
+}
+
+function loadViewerContent(): void {
+  if (!props.modelValue || !current.value) return;
+  if (isText.value) void loadText();
+  else if (isVideo.value || isAudio.value) void loadPlayback();
+}
+
+// ------------------------------------------------------------------ 弹窗生命周期
+
+function close(): void {
+  if (saving.value || deleting.value) return;
+  emit("update:modelValue", false);
+}
+
+function onKeydown(event: KeyboardEvent): void {
+  if (!props.modelValue) return;
+  if (event.key === "Escape") {
+    event.preventDefault();
+    close();
+    return;
+  }
+  if (!isImage.value) return;
+  const target = event.target as HTMLElement | null;
+  const tag = target?.tagName;
+  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target?.isContentEditable) return;
+  if (event.key === "+" || event.key === "=") {
+    event.preventDefault();
+    zoomIn();
+  } else if (event.key === "-") {
+    event.preventDefault();
+    zoomOut();
+  } else if (event.key === "0") {
+    event.preventDefault();
+    resetZoom();
+  }
+}
+
+function lockBody(): void {
+  if (typeof document === "undefined" || previousBodyOverflow !== null) return;
+  previousBodyOverflow = document.body.style.overflow;
+  document.body.style.overflow = "hidden";
+}
+
+function unlockBody(): void {
+  if (typeof document === "undefined" || previousBodyOverflow === null) return;
+  document.body.style.overflow = previousBodyOverflow;
+  previousBodyOverflow = null;
+}
+
+watch(
+  () => props.asset,
+  value => {
+    const changed = (current.value?.id ?? null) !== (value?.id ?? null);
+    current.value = value ? { ...value, tags: [...value.tags] } : null;
+    if (changed || !value) {
+      nameDraft.value = value?.name ?? "";
+      resetViewer();
+      if (props.modelValue && value) loadViewerContent();
+    }
+  },
+);
+
+watch(
+  () => props.modelValue,
+  open => {
+    if (open) {
+      lockBody();
+      if (current.value) {
+        nameDraft.value = current.value.name;
+        loadViewerContent();
+      }
+    } else {
+      unlockBody();
+      abortText();
+      teardownPlayback();
+    }
+  },
+);
+
+onMounted(() => {
+  window.addEventListener("keydown", onKeydown);
+  if (props.modelValue) lockBody();
+});
+
+onBeforeUnmount(() => {
+  window.removeEventListener("keydown", onKeydown);
+  abortText();
+  teardownPlayback();
+  unlockBody();
+});
+</script>
+
+<style scoped lang="scss">
+.assetModalMask {
+  position: fixed;
+  inset: 0;
+  z-index: 3300;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 28px;
+  background: rgba(6, 8, 14, 0.56);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+.assetModal {
+  color: var(--tf-text);
+  border-radius: var(--tf-r-card, 20px);
+  border: 1px solid var(--tf-line);
+  background: var(--tf-glass-elevated, var(--tf-glass-card));
+  box-shadow:
+    inset 0 1px 0 var(--tf-specular-top),
+    inset 0 0 0 1px var(--tf-specular-ring),
+    0 36px 90px -30px rgba(0, 0, 0, 0.6);
+  backdrop-filter: blur(28px) saturate(1.2);
+  -webkit-backdrop-filter: blur(28px) saturate(1.2);
+}
+
+.previewModal {
+  display: flex;
+  flex-direction: column;
+  width: min(1180px, 100%);
+  height: min(84vh, 820px);
+  overflow: hidden;
+}
+
+.previewHeader {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 14px 18px 12px 22px;
+  border-bottom: 1px solid var(--tf-line);
+}
+
+.previewHeaderLeft {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.previewTitle {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  color: var(--tf-text);
+}
+
+.previewTypeBadge {
+  height: 22px;
+  padding: 0 9px;
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  font-size: 11.5px;
+  border: 1px solid var(--tf-line);
+  background: var(--tf-glass-inset);
+  color: var(--tf-text-2);
+}
+
+.modalClose {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  border: 1px solid var(--tf-line);
+  background: var(--tf-glass-inset);
+  color: var(--tf-text-2);
+  cursor: pointer;
+  transition:
+    color 150ms ease,
+    background-color 150ms ease;
+}
+
+.modalClose:hover {
+  color: var(--tf-text);
+  background: var(--tf-glass-card);
+}
+
+.previewBody {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 320px;
+}
+
+.previewStageWrap {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  background: color-mix(in srgb, #05070c 76%, var(--tf-glass-inset));
+}
+
+.previewStage {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.previewImageStage {
+  user-select: none;
+}
+
+.previewImageScroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 22px;
+}
+
+.previewImage {
+  display: block;
+  max-width: 100%;
+  max-height: calc(84vh - 180px);
+  object-fit: contain;
+  transform-origin: center center;
+  transition: transform 150ms ease;
+  border-radius: 6px;
+  box-shadow: 0 18px 48px -20px rgba(0, 0, 0, 0.65);
+  will-change: transform;
+}
+
+.zoomToolbar {
+  position: absolute;
+  top: 14px;
+  right: 16px;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
+  border-radius: 999px;
+  background: rgba(14, 16, 24, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+}
+
+.zoomButton,
+.zoomValue {
+  height: 28px;
+  min-width: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: #f3f5f9;
+  font-size: 12px;
+  cursor: pointer;
+  transition: background-color 140ms ease;
+}
+
+.zoomValue {
+  padding: 0 8px;
+  min-width: 52px;
+  font-variant-numeric: tabular-nums;
+}
+
+.zoomButton:hover:not(:disabled),
+.zoomValue:hover {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.zoomButton:disabled {
+  opacity: 0.36;
+  cursor: not-allowed;
+}
+
+.stageHint {
+  position: absolute;
+  left: 50%;
+  bottom: 12px;
+  transform: translateX(-50%);
+  margin: 0;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.72);
+  background: rgba(14, 16, 24, 0.55);
+  pointer-events: none;
+  white-space: nowrap;
+}
+
+.previewMediaStage {
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+
+.previewVideo {
+  max-width: 100%;
+  max-height: 100%;
+  width: auto;
+  height: auto;
+  border-radius: 10px;
+  background: #000;
+  outline: none;
+  box-shadow: 0 20px 50px -22px rgba(0, 0, 0, 0.7);
+}
+
+.previewAudioStage {
+  padding: 28px;
+}
+
+.audioCard {
+  width: min(420px, 100%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 28px 24px 22px;
+  border-radius: var(--tf-r-card, 20px);
+  border: 1px solid var(--tf-line);
+  background: var(--tf-glass-card);
+  box-shadow:
+    inset 0 1px 0 var(--tf-specular-top),
+    var(--tf-shadow-card);
+}
+
+.audioArtwork {
+  width: 92px;
+  height: 92px;
+  display: grid;
+  place-items: center;
+  border-radius: 26px;
+  background:
+    radial-gradient(circle at 30% 20%, color-mix(in srgb, var(--tf-type-audio, #3ecfa8) 34%, transparent), transparent 62%),
+    var(--tf-glass-inset);
+  color: var(--tf-type-audio, #3ecfa8);
+  margin-bottom: 6px;
+}
+
+.audioName {
+  margin: 0;
+  max-width: 100%;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--tf-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.audioMeta {
+  margin: 0;
+  font-size: 12px;
+  color: var(--tf-text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.previewAudio {
+  width: 100%;
+  margin-top: 12px;
+  accent-color: var(--tf-accent);
+}
+
+.previewTextStage {
+  overflow: auto;
+  padding: 18px 20px 20px;
+  background: var(--tf-glass-inset);
+}
+
+.textViewerHead {
+  flex: none;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.textViewerName {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--tf-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.textViewerMeta {
+  flex: none;
+  font-size: 11.5px;
+  color: var(--tf-text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.previewText {
+  margin: 0;
+  padding: 14px 16px;
+  border-radius: var(--tf-r-control, 14px);
+  border: 1px solid var(--tf-line);
+  background: var(--tf-glass-card);
+  color: var(--tf-text);
+  font-family: "JetBrains Mono", "Cascadia Mono", Consolas, "Courier New", monospace;
+  font-size: 12.5px;
+  line-height: 1.7;
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+  tab-size: 2;
+}
+
+.textNotice {
+  margin: 10px 2px 0;
+  font-size: 12px;
+  color: var(--tf-text-3);
+}
+
+.stageState {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 32px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--tf-text-2);
+}
+
+.stageState p {
+  margin: 0;
+}
+
+.stageRetry {
+  height: 30px;
+  padding: 0 14px;
+  border-radius: 999px;
+  border: 1px solid var(--tf-line);
+  background: var(--tf-glass-card);
+  color: var(--tf-text);
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.stageRetry:hover {
+  border-color: color-mix(in srgb, var(--tf-accent) 50%, var(--tf-line));
+}
+
+.spin {
+  animation: assetSpin 1s linear infinite;
+}
+
+@keyframes assetSpin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* ---------- 右侧信息面板 ---------- */
+
+.previewSide {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  border-left: 1px solid var(--tf-line);
+  background: var(--tf-glass-card);
+}
+
+.sideScroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 16px 18px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.sideConflict,
+.sideError {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 10px;
+  font-size: 12px;
+  line-height: 1.5;
+  word-break: break-word;
+}
+
+.sideConflict {
+  color: var(--tf-type-text, #b26a00);
+  background: color-mix(in srgb, var(--tf-type-text, #f2b45c) 14%, transparent);
+  border: 1px solid color-mix(in srgb, var(--tf-type-text, #f2b45c) 32%, transparent);
+}
+
+.sideError {
+  color: #d93a3f;
+  background: color-mix(in srgb, #e5484d 10%, transparent);
+  border: 1px solid color-mix(in srgb, #e5484d 28%, transparent);
+}
+
+.sideSection {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sideLabel {
+  margin: 0;
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--tf-text-3);
+}
+
+.sideSectionRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.metaList {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.metaRow {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 14px;
+  font-size: 12.5px;
+}
+
+.metaRow dt {
+  flex: none;
+  color: var(--tf-text-3);
+}
+
+.metaRow dd {
+  margin: 0;
+  color: var(--tf-text-2);
+  text-align: right;
+  word-break: break-all;
+  font-variant-numeric: tabular-nums;
+}
+
+.nameEditor,
+.tagEditor {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.sideInput {
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 10px;
+  border: 1px solid var(--tf-line);
+  background: var(--tf-glass-inset);
+  color: var(--tf-text);
+  font-size: 12.5px;
+  outline: none;
+  transition: border-color 140ms ease;
+}
+
+.sideInput:focus {
+  border-color: color-mix(in srgb, var(--tf-accent) 58%, transparent);
+}
+
+.sideInput::placeholder {
+  color: var(--tf-text-3);
+}
+
+.sideInput:disabled {
+  opacity: 0.6;
+}
+
+.pillButton {
+  flex: none;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--tf-accent) 40%, transparent);
+  background: var(--tf-accent-soft);
+  color: var(--tf-accent);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    opacity 140ms ease;
+}
+
+.pillButton:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--tf-accent) 22%, transparent);
+}
+
+.pillButton:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.sideReadonly {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--tf-text-2);
+  word-break: break-word;
+}
+
+.sideHint {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--tf-text-3);
+}
+
+.favoriteToggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--tf-line);
+  background: var(--tf-glass-inset);
+  color: var(--tf-text-2);
+  font-size: 12px;
+  cursor: pointer;
+  transition:
+    color 140ms ease,
+    border-color 140ms ease,
+    background-color 140ms ease;
+}
+
+.favoriteToggle:hover:not(:disabled) {
+  color: var(--tf-text);
+}
+
+.favoriteToggle.active {
+  color: var(--tf-type-text, #f2b45c);
+  border-color: color-mix(in srgb, var(--tf-type-text, #f2b45c) 42%, transparent);
+  background: color-mix(in srgb, var(--tf-type-text, #f2b45c) 12%, transparent);
+}
+
+.favoriteToggle:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.sideTags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.sideTag {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 24px;
+  padding: 0 4px 0 9px;
+  border-radius: 999px;
+  border: 1px solid var(--tf-line);
+  background: var(--tf-glass-inset);
+  color: var(--tf-text-2);
+  font-size: 12px;
+}
+
+.sideTagRemove {
+  width: 18px;
+  height: 18px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--tf-text-3);
+  cursor: pointer;
+}
+
+.sideTagRemove:hover:not(:disabled) {
+  color: var(--tf-text);
+  background: var(--tf-glass-card);
+}
+
+.sideFooter {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 18px 16px;
+  border-top: 1px solid var(--tf-line);
+}
+
+.dangerButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 32px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--tf-text-3);
+  font-size: 12.5px;
+  cursor: pointer;
+  transition:
+    color 140ms ease,
+    background-color 140ms ease,
+    border-color 140ms ease;
+}
+
+.dangerButton:hover:not(:disabled) {
+  color: #e5484d;
+  background: color-mix(in srgb, #e5484d 9%, transparent);
+  border-color: color-mix(in srgb, #e5484d 28%, transparent);
+}
+
+.dangerButton:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.previewEmpty {
+  padding: 60px 24px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--tf-text-2);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .modalClose,
+  .previewImage,
+  .zoomButton,
+  .zoomValue,
+  .pillButton,
+  .favoriteToggle,
+  .dangerButton,
+  .sideTagRemove {
+    transition-duration: 0.01ms !important;
+  }
+
+  .spin {
+    animation-duration: 1.6s;
+  }
+}
+</style>

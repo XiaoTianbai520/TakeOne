@@ -34,11 +34,6 @@
           :options="sidebarNavOptions"
           :iconSize="17"
           ariaLabel="首页视图" />
-
-        <button v-if="demoAssets" class="sidebarActionItem" type="button" aria-label="个人素材库" @click="router.push('/workspace?variant=A&scope=personal')">
-          <span class="navIconSlot"><icon-photo :size="17" /></span>
-          <span class="navLabel">个人素材库</span>
-        </button>
         <button
           class="sidebarActionItem"
           type="button"
@@ -69,7 +64,7 @@
               <template #icon><icon-layout-sidebar-left-expand :size="16" /></template>
             </liquidButton>
           </span>
-          <span class="pageCrumb">{{ activeView === "home" ? "首页 · 创意与最近项目" : "项目 · 全部与协作项目" }}</span>
+          <span class="pageCrumb">{{ pageCrumb }}</span>
         </div>
 
         <div class="utilityRight">
@@ -327,7 +322,7 @@
 
         <!-- ==================== VIEW 2: FULL PROJECTS LIST ==================== -->
         <div
-          v-else
+          v-else-if="activeView === 'projects'"
           key="projects"
           class="projectsCanvas viewEnter">
             <section class="projectList" aria-labelledby="projectListTitle">
@@ -461,6 +456,14 @@
               </div>
             </section>
         </div>
+
+        <!-- ==================== VIEW 3: PERSONAL ASSET LIBRARY ==================== -->
+        <div
+          v-else-if="activeView === 'library'"
+          key="library"
+          class="libraryCanvas viewEnter">
+          <assetLibraryView scope="personal" />
+        </div>
       </main>
     </div>
 
@@ -501,13 +504,13 @@ import { currentUser } from "@/stores/auth";
 import { uiSettings, updateUiSettings } from "@/stores/settings";
 import settings from "@/components/settings/index.vue";
 import projectMembers from "./projectMembers.vue";
+import assetLibraryView from "@/components/assetLibrary/assetLibraryView.vue";
 
 const router = useRouter();
-const demoAssets = import.meta.env.DEV && import.meta.env.assetPrototype;
 const workspaceStore = useWorkspaceStore();
 const { projectList } = storeToRefs(workspaceStore);
 
-const activeView = ref<"home" | "projects">("home");
+const activeView = ref<"home" | "projects" | "library">("home");
 const sidebarCollapsed = ref(false);
 const settingsVisible = ref(false);
 const settingsPanel = ref("");
@@ -598,7 +601,14 @@ const isDarkTheme = computed(() => {
 const sidebarNavOptions = computed<SpringSegmentOption[]>(() => [
   { value: "home", label: "首页", icon: IconHome },
   { value: "projects", label: "项目", icon: IconFolder, badge: projectList.value.length || undefined },
+  { value: "library", label: "素材库", icon: IconPhoto },
 ]);
+
+const pageCrumb = computed(() => {
+  if (activeView.value === "home") return "首页 · 创意与最近项目";
+  if (activeView.value === "projects") return "项目 · 全部与协作项目";
+  return "素材 · 个人素材库";
+});
 
 const scopeTabOptions: SpringSegmentOption[] = [
   { value: "all", label: "全部" },
@@ -1387,6 +1397,11 @@ async function createProject(fromPrompt = true) {
 
   .projectsCanvas {
     max-width: clamp(1040px, 54vw + 120px, 1340px);
+    margin: 0 auto;
+  }
+
+  .libraryCanvas {
+    max-width: clamp(1040px, 54vw + 120px, 1360px);
     margin: 0 auto;
   }
 

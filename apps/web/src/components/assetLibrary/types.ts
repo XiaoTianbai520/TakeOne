@@ -1,0 +1,192 @@
+/** 素材库 REST 模型（与后端 com.toonflow.server.service.asset.AssetDtos 对齐）。 */
+
+export type AssetScope = "personal" | "project";
+export type AssetMediaType = "image" | "video" | "audio" | "text";
+export type AssetLibraryView = "library" | "artifacts" | "favorites" | "recent";
+export type AssetSort =
+  | "updated_desc"
+  | "updated_asc"
+  | "created_desc"
+  | "created_asc"
+  | "name_asc"
+  | "name_desc"
+  | "size_desc"
+  | "size_asc";
+
+export interface AssetCapabilities {
+  canEdit: boolean;
+  canDelete: boolean;
+  canCurate: boolean;
+  canCopyToProject: boolean;
+}
+
+export interface AssetView {
+  id: string;
+  scope: AssetScope | string;
+  ownerUserId: number;
+  projectId: number | null;
+  origin: string;
+  mediaType: AssetMediaType | string;
+  name: string;
+  mimeType: string;
+  sizeBytes: number;
+  width: number | null;
+  height: number | null;
+  durationMs: number | null;
+  folderId: string | null;
+  tags: string[];
+  favorite: boolean;
+  curated: boolean;
+  version: number;
+  createdAt: string;
+  updatedAt: string;
+  sha256: string | null;
+  hasThumbnail: boolean;
+  hasPreview: boolean;
+  sourceAssetId: string | null;
+  sourceVersion: number | null;
+  sourceProjectId: number | null;
+  generationTaskId: string | null;
+  generationMeta: unknown;
+  hasWorkflow: boolean;
+  contentPath: string;
+  thumbnailPath: string | null;
+  previewPath: string | null;
+  capabilities: AssetCapabilities;
+}
+
+export interface AssetList {
+  items: AssetView[];
+  total: number;
+  nextCursor: string | null;
+  page: number | null;
+  size: number;
+}
+
+export interface CreateUploadRequest {
+  scope: AssetScope;
+  projectId?: number;
+  folderId?: string;
+  fileName: string;
+  mimeType: string;
+  sizeBytes: number;
+  idempotencyKey?: string;
+}
+
+export interface UploadSessionView {
+  uploadId: string;
+  assetId: string;
+  mode: "single" | "multipart" | string;
+  method: string;
+  uploadUrl: string | null;
+  headers: Record<string, string>;
+  partSize: number | null;
+  partCount: number | null;
+  expiresAt: string;
+  sessionExpiresAt: string;
+  status: string;
+}
+
+export interface PartUrlView {
+  partNumber: number;
+  url: string;
+  expiresAt: string;
+}
+
+export interface IssuePartsResponse {
+  parts: PartUrlView[];
+}
+
+export interface CompletePart {
+  partNumber: number;
+  etag: string;
+}
+
+export interface CompleteUploadRequest {
+  parts?: CompletePart[];
+}
+
+export interface AbortResult {
+  uploadId: string;
+  status: string;
+}
+
+export interface UpdateAssetRequest {
+  expectedVersion: number;
+  name?: string;
+  folderId?: string;
+  tags?: string[];
+  favorite?: boolean;
+  curated?: boolean;
+}
+
+export interface AssetQuery {
+  scope: AssetScope;
+  projectId?: number | null;
+  /** "all" 或缺省=全部；"root"=根目录；其他为文件夹 UUID。 */
+  folderId?: string | null;
+  view?: AssetLibraryView;
+  mediaTypes?: AssetMediaType[];
+  tags?: string[];
+  q?: string;
+  sort?: AssetSort;
+  cursor?: string | null;
+  page?: number | null;
+  size?: number;
+}
+
+export interface FolderView {
+  id: string;
+  scope: AssetScope | string;
+  ownerUserId: number;
+  projectId: number | null;
+  parentId: string | null;
+  name: string;
+  assetCount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface FolderNode extends FolderView {
+  children: FolderNode[];
+}
+
+export interface FolderList {
+  items: FolderView[];
+}
+
+export interface FolderTree {
+  items: FolderNode[];
+}
+
+export interface CreateFolderRequest {
+  scope: AssetScope;
+  projectId?: number;
+  parentId?: string | null;
+  name: string;
+}
+
+export interface UpdateFolderRequest {
+  name?: string;
+  parentId?: string | null;
+}
+
+export interface TagCount {
+  name: string;
+  count: number;
+}
+
+export interface TagList {
+  items: TagCount[];
+}
+
+export interface AssetTextContent {
+  assetId: string;
+  name: string;
+  mimeType: string;
+  encoding: string;
+  text: string;
+  returnedBytes: number;
+  totalBytes: number;
+  truncated: boolean;
+}
