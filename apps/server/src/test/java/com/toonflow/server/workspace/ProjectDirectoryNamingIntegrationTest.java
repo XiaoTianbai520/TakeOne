@@ -27,20 +27,24 @@ class ProjectDirectoryNamingIntegrationTest extends AbstractServerIntegrationTes
         String key = Long.toString(projectId);
         Path directory = dataDirectory.resolve("workspaces").resolve(key).toAbsolutePath().normalize();
         assertThat(created.dataText("path")).isEqualTo(key);
-        assertThat(Path.of(created.dataText("directory"))).isEqualTo(directory);
-        assertThat(Files.isDirectory(directory)).isTrue();
+        // directory 仅作为稳定项目 ID 的兼容字段返回，不再要求创建时落盘物理目录。
+        assertThat(created.dataText("directory")).isEqualTo(key);
+        assertThat(Files.exists(directory)).isFalse();
         assertThat(created.dataText("name")).isEqualTo(name);
 
-        String encoded = URLEncoder.encode(directory.toString(), StandardCharsets.UTF_8);
-        assertThat(owner.putBytes("/api/workspaces/files/write?directory=" + encoded + "&path=marker.txt",
+        assertThat(owner.putBytes("/api/workspaces/files/write?projectId=" + projectId + "&path=marker.txt",
                 "original".getBytes(StandardCharsets.UTF_8)).status()).isEqualTo(200);
+        assertThat(Files.readString(directory.resolve("marker.txt"))).isEqualTo("original");
+        String encoded = URLEncoder.encode(directory.toString(), StandardCharsets.UTF_8);
+        assertThat(owner.request("GET", "/api/workspaces/files/read?directory=" + encoded
+                + "&path=marker.txt", null).status()).isEqualTo(200);
         String renamed = "改名/第二版: B?";
         TestHttp.Response updated = owner.request("PATCH", "/api/workspaces/projects/" + projectId,
                 Map.of("name", renamed));
         assertThat(updated.status()).isEqualTo(200);
         assertThat(updated.dataText("name")).isEqualTo(renamed);
         assertThat(updated.dataText("path")).isEqualTo(key);
-        assertThat(Path.of(updated.dataText("directory"))).isEqualTo(directory);
+        assertThat(updated.dataText("directory")).isEqualTo(key);
         assertThat(Files.readString(directory.resolve("marker.txt"))).isEqualTo("original");
 
         assertThat(owner.request("POST", "/api/workspaces/projects", Map.of("name", "bad\nname")).status())
@@ -59,6 +63,8 @@ class ProjectDirectoryNamingIntegrationTest extends AbstractServerIntegrationTes
         Path root = dataDirectory.resolve("workspaces").toAbsolutePath().normalize();
         Path firstOld = root.resolve(Long.toString(firstId));
         Path secondOld = root.resolve(Long.toString(secondId));
+        Files.createDirectories(firstOld);
+        Files.createDirectories(secondOld);
         Files.writeString(firstOld.resolve("marker.txt"), "first");
         Files.writeString(secondOld.resolve("marker.txt"), "second");
 

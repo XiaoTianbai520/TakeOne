@@ -5,6 +5,7 @@ import { guardAxiosError, guardedFetch, workspaceHeaders } from "@/lib/http";
 
 type WorkspaceEntry = { name: string; path: string; type: "file" | "directory" };
 export type TextSnapshot = { text: string; revision: string; encoding: "utf-8" | "utf-8-bom" | "utf-16le" | "utf-16be" };
+type FileIdentity = { projectId: number } | { directory: string };
 const client = axios.create({ baseURL: "/api/workspaces/files", headers: { ...workspaceHeaders } });
 client.interceptors.response.use(undefined, guardAxiosError);
 const fileUrls = new Map<string, { directory: string; path: string; url: Promise<string>; users: number }>();
@@ -23,36 +24,54 @@ function invalidateUrls(directory: string, path: string) {
   }
 }
 
-export default function useWorkspaceFiles(directory?: MaybeRefOrGetter<string | undefined>) {
+function toIdentity(value: number | string | undefined): FileIdentity {
+  if (typeof value === "number" && Number.isSafeInteger(value) && value > 0) return { projectId: value };
+  const text = String(value ?? "").trim();
+  if (!text) throw new Error("请先选择工作目录");
+  // 兼容旧调用方传入 String(projectId)（服务端兼容字段 directory）；优先按稳定项目 ID 传参。
+  if (/^[1-9]\d*$/.test(text) && Number.isSafeInteger(Number(text))) return { projectId: Number(text) };
+  return { directory: text };
+}
+
+export default function useWorkspaceFiles(directory?: MaybeRefOrGetter<string | number | undefined>) {
   const workspace = directory === undefined ? useWorkspaceStore() : undefined;
-  function getDirectory() {
-    const path = directory === undefined ? workspace?.project?.directory : toValue(directory);
-    if (!path) throw new Error("请先选择工作目录");
-    return path;
+  function getIdentity(): FileIdentity {
+    if (directory === undefined) {
+      const current = workspace?.project;
+      if (current && Number.isSafeInteger(current.id) && current.id > 0) return { projectId: current.id };
+      return toIdentity(current?.directory);
+    }
+    return toIdentity(toValue(directory));
+  }
+  function getKey() {
+    const identity = getIdentity();
+    return "projectId" in identity ? String(identity.projectId) : identity.directory;
   }
 
   async function list(path = "", signal?: AbortSignal) {
-    const { data } = await client.get<{ data: { directory: string; empty: boolean; entries: WorkspaceEntry[] } }>("/list", { params: { directory: getDirectory(), path }, signal });
+    const { data } = await client.get<{ data: { directory: string; empty: boolean; entries: WorkspaceEntry[] } }>("/list", { params: { ...getIdentity(), path }, signal });
     return data.data;
   }
 
   async function read(path: string, signal?: AbortSignal) {
-    const { data } = await client.get<ArrayBuffer>("/read", { params: { directory: getDirectory(), path }, responseType: "arraybuffer", signal });
+    const { data } = await client.get<ArrayBuffer>("/read", { params: { ...getIdentity(), path }, responseType: "arraybuffer", signal });
     return data;
   }
 
   async function importImage(url: string) {
-    const { data } = await client.post<{ data: { path: string; mimeType: string } }>("/importImage", { directory: getDirectory(), url });
+    const { data } = await client.post<{ data: { path: string; mimeType: string } }>("/importImage", { ...getIdentity(), url });
     return data.data;
   }
 
   function acquireUrl(path: string, mimeType?: string) {
-    const directory = getDirectory();
-    const key = JSON.stringify([directory, path, mimeType]);
+    const identity = getIdentity();
+    const directory = getKey();
+    const key = JSON.stringify([identity, path, mimeType]);
     let entry = fileUrls.get(key);
     if (!entry) {
       // 媒体流由原生 fetch 读取，会话失效时同样触发全局 401 下线。
-      const url = guardedFetch(`${client.defaults.baseURL}/read?${new URLSearchParams({ directory, path })}`, { cache: "no-store" })
+      const query = new URLSearchParams({ ...Object.fromEntries(Object.entries(identity).map(([name, value]) => [name, String(value)])), path });
+      const url = guardedFetch(`${client.defaults.baseURL}/read?${query}`, { cache: "no-store" })
         .then(async response => {
           if (!response.ok) throw new Error(`读取文件失败（${response.status}）`);
           return mimeType ? new Blob([await response.arrayBuffer()], { type: mimeType }) : response.blob();
@@ -83,7 +102,7 @@ export default function useWorkspaceFiles(directory?: MaybeRefOrGetter<string | 
     if (maxBytes !== undefined && (!Number.isSafeInteger(maxBytes) || maxBytes < 1)) throw new Error("读取字节数必须为正整数");
     try {
       const { data } = await client.get<string>("/read", {
-        params: { directory: getDirectory(), path }, responseType: "text", transformResponse: [], signal,
+        params: { ...getIdentity(), path }, responseType: "text", transformResponse: [], signal,
         headers: maxBytes === undefined ? undefined : { Range: `bytes=0-${maxBytes - 1}` },
       });
       return data;
@@ -102,25 +121,27 @@ export default function useWorkspaceFiles(directory?: MaybeRefOrGetter<string | 
   async function readTextSnapshot(path: string, options?: { maxBytes?: number; signal?: AbortSignal }): Promise<TextSnapshot> {
     if (options?.maxBytes !== undefined && (!Number.isSafeInteger(options.maxBytes) || options.maxBytes < 1)) throw new Error("读取字节数必须为正整数");
     const { data } = await client.get<{ data: TextSnapshot }>("/read", {
-      params: { directory: getDirectory(), path, snapshot: true, maxBytes: options?.maxBytes }, signal: options?.signal,
+      params: { ...getIdentity(), path, snapshot: true, maxBytes: options?.maxBytes }, signal: options?.signal,
     });
     return data.data;
   }
 
   async function writeTextSnapshot(path: string, text: string, snapshot: Pick<TextSnapshot, "revision" | "encoding">) {
-    const directory = getDirectory();
+    const identity = getIdentity();
+    const key = getKey();
     const { data } = await client.put<{ data: { revision: string } }>("/write", text, {
-      params: { directory, path, expectedRevision: snapshot.revision, encoding: snapshot.encoding },
+      params: { ...identity, path, expectedRevision: snapshot.revision, encoding: snapshot.encoding },
       headers: { "Content-Type": "application/octet-stream" },
     });
-    invalidateUrls(directory, path);
+    invalidateUrls(key, path);
     return data.data.revision;
   }
 
   async function write(path: string, content: string | Blob | ArrayBuffer, exclusive = false, signal?: AbortSignal) {
-    const directory = getDirectory();
-    await client.put("/write", content, { params: { directory, path, exclusive }, signal, headers: { "Content-Type": "application/octet-stream" } });
-    invalidateUrls(directory, path);
+    const identity = getIdentity();
+    const key = getKey();
+    await client.put("/write", content, { params: { ...identity, path, exclusive }, signal, headers: { "Content-Type": "application/octet-stream" } });
+    invalidateUrls(key, path);
   }
 
   function writeJson(path: string, data: unknown, exclusive = false) {
@@ -129,13 +150,14 @@ export default function useWorkspaceFiles(directory?: MaybeRefOrGetter<string | 
 
   // 乐观锁写入：携带读取时的 revision，服务端内容已变化时返回 409 ESTALE，由调用方提示冲突而不是静默覆盖。
   async function writeJsonSnapshot(path: string, data: unknown, revision: string) {
-    const directory = getDirectory();
+    const identity = getIdentity();
+    const key = getKey();
     const text = `${JSON.stringify(data, null, 2)}\n`;
     const { data: response } = await client.put<{ data: { revision: string } }>("/write", text, {
-      params: { directory, path, expectedRevision: revision, encoding: "utf-8" },
+      params: { ...identity, path, expectedRevision: revision, encoding: "utf-8" },
       headers: { "Content-Type": "application/octet-stream" },
     });
-    invalidateUrls(directory, path);
+    invalidateUrls(key, path);
     return response.data.revision;
   }
 
@@ -145,26 +167,29 @@ export default function useWorkspaceFiles(directory?: MaybeRefOrGetter<string | 
   }
 
   async function rename(path: string, target: string) {
-    const directory = getDirectory();
-    await client.post("/rename", { directory, path, target });
-    invalidateUrls(directory, path);
-    invalidateUrls(directory, target);
+    const identity = getIdentity();
+    const key = getKey();
+    await client.post("/rename", { ...identity, path, target });
+    invalidateUrls(key, path);
+    invalidateUrls(key, target);
   }
 
   async function copy(path: string, target: string) {
-    const directory = getDirectory();
-    await client.post("/copy", { directory, path, target });
-    invalidateUrls(directory, target);
+    const identity = getIdentity();
+    const key = getKey();
+    await client.post("/copy", { ...identity, path, target });
+    invalidateUrls(key, target);
   }
 
   async function remove(path: string, recursive = false) {
-    const directory = getDirectory();
-    await client.delete("/remove", { data: { directory, path, recursive } });
-    invalidateUrls(directory, path);
+    const identity = getIdentity();
+    const key = getKey();
+    await client.delete("/remove", { data: { ...identity, path, recursive } });
+    invalidateUrls(key, path);
   }
 
   async function mkdir(path: string) {
-    await client.post("/mkdir", { directory: getDirectory(), path });
+    await client.post("/mkdir", { ...getIdentity(), path });
   }
 
   // ACT: 当前目录逐次读取；跨 await 或防抖的操作传入目录字符串，固定本次目标。

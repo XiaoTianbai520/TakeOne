@@ -56,7 +56,10 @@ class ProjectRbacRegressionTest extends AbstractServerIntegrationTest {
         TestHttp.Response project = owner.request("POST", "/api/workspaces/projects", Map.of("name", "rbacProj"));
         assertThat(project.status()).isEqualTo(200);
         projectId = project.data().path("id").asLong();
-        directory = project.dataText("directory");
+        // 服务端返回的 directory 是稳定项目 ID 兼容字段；本地物理路径由项目 ID 推导。
+        assertThat(project.dataText("directory")).isEqualTo(Long.toString(projectId));
+        directory = dataDirectory.resolve("workspaces").resolve(Long.toString(projectId))
+                .toAbsolutePath().normalize().toString();
         assertThat(owner.request("POST", "/api/workspaces/projects/" + projectId + "/members",
                 Map.of("username", managerName, "role", "manager")).status()).isEqualTo(200);
         assertThat(owner.request("POST", "/api/workspaces/projects/" + projectId + "/members",

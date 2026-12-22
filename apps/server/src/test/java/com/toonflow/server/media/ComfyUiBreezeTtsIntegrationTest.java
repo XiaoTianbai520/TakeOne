@@ -224,7 +224,7 @@ class ComfyUiBreezeTtsIntegrationTest extends AbstractServerIntegrationTest {
         projectId = projData.path("id").asLong();
         projectDir = projData.path("directory").asText();
 
-        Path refAudio = Path.of(projectDir, "assets", "speaker-ref.wav");
+        Path refAudio = workspacePath(projectDir).resolve("assets").resolve("speaker-ref.wav");
         Files.createDirectories(refAudio.getParent());
         Files.write(refAudio, VALID_WAV);
     }
@@ -448,7 +448,7 @@ class ComfyUiBreezeTtsIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(designDone.path("status").asText()).isEqualTo("completed");
         String designFile = designDone.path("resultFiles").get(0).asText();
         assertThat(designFile).endsWith(".mp3");
-        assertThat(Files.exists(Path.of(projectDir, designFile))).isTrue();
+        assertThat(Files.exists(workspacePath(projectDir).resolve(designFile))).isTrue();
 
         JsonNode designGraph = submittedPrompts.get(submittedPrompts.size() - 1).path("prompt");
         assertThat(designGraph.size()).isEqualTo(3);
@@ -673,7 +673,7 @@ class ComfyUiBreezeTtsIntegrationTest extends AbstractServerIntegrationTest {
 
         // 4. AgentScope MediaGenerationToolkit.generateAudio 透明调用全部 3 种模式
         ObjectMapper om = bean(ObjectMapper.class);
-        AgentToolContext ctx = new AgentToolContext(creatorId, projectId, projectDir, false, false, null, null, null);
+        AgentToolContext ctx = new AgentToolContext(creatorId, projectId, workspacePath(projectDir).toString(), false, false, null, null, null);
         MediaGenerationToolkit toolkit = new MediaGenerationToolkit(
                 ctx,
                 bean(DeclarativeMediaProviderEngine.class),
@@ -698,7 +698,7 @@ class ComfyUiBreezeTtsIntegrationTest extends AbstractServerIntegrationTest {
         JsonNode designFiles = om.readTree(designOut);
         assertThat(designFiles.isArray()).isTrue();
         assertThat(designFiles.get(0).asText()).endsWith(".mp3");
-        assertThat(Files.exists(Path.of(projectDir, designFiles.get(0).asText()))).isTrue();
+        assertThat(Files.exists(workspacePath(projectDir).resolve(designFiles.get(0).asText()))).isTrue();
 
         // 4b. AgentScope Clone（无逐字稿 -> 自动启用 Whisper）
         String cloneOut = toolkit.generateAudio(
@@ -711,7 +711,7 @@ class ComfyUiBreezeTtsIntegrationTest extends AbstractServerIntegrationTest {
                 null, null, null, "zh-CN", "wav", 24000, Map.of("seed", 8002));
         JsonNode cloneFiles = om.readTree(cloneOut);
         assertThat(cloneFiles.get(0).asText()).endsWith(".flac");
-        assertThat(Files.exists(Path.of(projectDir, cloneFiles.get(0).asText()))).isTrue();
+        assertThat(Files.exists(workspacePath(projectDir).resolve(cloneFiles.get(0).asText()))).isTrue();
         assertThat(submittedPrompts.get(submittedPrompts.size() - 1).path("prompt").has("3")).isTrue();
 
         // 4c. AgentScope Direction（带逐字稿 + 表演指令 -> 跳过 Whisper）
@@ -725,7 +725,7 @@ class ComfyUiBreezeTtsIntegrationTest extends AbstractServerIntegrationTest {
                 null, null, null, "zh-CN", "ogg_opus", 24000, Map.of("seed", 8003));
         JsonNode dirFiles = om.readTree(dirOut);
         assertThat(dirFiles.get(0).asText()).endsWith(".ogg");
-        assertThat(Files.exists(Path.of(projectDir, dirFiles.get(0).asText()))).isTrue();
+        assertThat(Files.exists(workspacePath(projectDir).resolve(dirFiles.get(0).asText()))).isTrue();
         JsonNode lastPrompt = submittedPrompts.get(submittedPrompts.size() - 1).path("prompt");
         assertThat(lastPrompt.has("3")).isFalse();
         assertThat(lastPrompt.path("4").path("inputs").path("reference_text").asText()).isEqualTo("参考原声逐字稿");
@@ -793,5 +793,10 @@ class ComfyUiBreezeTtsIntegrationTest extends AbstractServerIntegrationTest {
 
     private ObjectMapper jsonMapper() {
         return bean(ObjectMapper.class);
+    }
+
+    /** directory 兼容字段为稳定项目键，物理工作区由服务端按项目 ID 推导。 */
+    private Path workspacePath(String projectKey) {
+        return dataDirectory.resolve("workspaces").resolve(projectKey);
     }
 }

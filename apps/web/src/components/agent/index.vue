@@ -146,8 +146,9 @@ function setSessionFile(item: OpenConversation, file: string) {
 
 async function newConversation() {
   if (loading.value || historyLoading.value) return;
-  const directory = workspaceStore.project?.directory;
-  if (!directory) return ElMessage.warning("请先打开项目");
+  const project = workspaceStore.project;
+  const directory = project?.directory;
+  if (!project?.id || !directory) return ElMessage.warning("请先打开项目");
   const currentRequest = ++requestId;
   loading.value = true;
   try {
@@ -178,8 +179,9 @@ async function readConversation(directory: string, file: string) {
 }
 
 async function loadHistory(openLatest = false) {
-  const directory = workspaceStore.project?.directory;
-  if (!directory || loading.value || historyLoading.value) return;
+  const project = workspaceStore.project;
+  const directory = project?.directory;
+  if (!project?.id || !directory || loading.value || historyLoading.value) return;
   const currentRequest = ++requestId;
   historyLoading.value = true;
   loading.value = openLatest;
@@ -209,8 +211,9 @@ async function loadHistory(openLatest = false) {
 }
 
 async function selectConversation(file: string) {
-  const directory = workspaceStore.project?.directory;
-  if (!directory || loading.value || historyLoading.value || file === sessionFile.value) return;
+  const project = workspaceStore.project;
+  const directory = project?.directory;
+  if (!project?.id || !directory || loading.value || historyLoading.value || file === sessionFile.value) return;
   const existing = conversations.value.find(item => item.file === file);
   if (existing) {
     conversationKey.value = existing.key;
@@ -231,10 +234,11 @@ async function selectConversation(file: string) {
 }
 
 async function renameConversation(file: string, value: string) {
-  const directory = workspaceStore.project?.directory;
+  const project = workspaceStore.project;
+  const directory = project?.directory;
   const item = history.value.find(item => item.file === file);
   const nextName = value.trim();
-  if (!directory || loading.value || historyLoading.value || (!item && file !== sessionFile.value)) return;
+  if (!project?.id || !directory || loading.value || historyLoading.value || (!item && file !== sessionFile.value)) return;
   if (!nextName || nextName.length > 80) return ElMessage.warning("请输入 1–80 个字符的对话名称");
   if (nextName === (file === sessionFile.value ? name.value : item?.name)) return;
   const currentRequest = ++requestId;
@@ -258,8 +262,9 @@ async function renameConversation(file: string, value: string) {
 }
 
 async function removeConversation(file: string) {
-  const directory = workspaceStore.project?.directory;
-  if (!directory || loading.value || historyLoading.value || history.value.length <= 1 || !history.value.some(item => item.file === file)) return;
+  const project = workspaceStore.project;
+  const directory = project?.directory;
+  if (!project?.id || !directory || loading.value || historyLoading.value || history.value.length <= 1 || !history.value.some(item => item.file === file)) return;
   if (!/^[\w-]+\.jsonl$/.test(file)) return ElMessage.error("对话文件名无效");
   const currentRequest = ++requestId;
   loading.value = true;
@@ -281,7 +286,7 @@ async function removeConversation(file: string) {
   }
 }
 
-watch(() => workspaceStore.project?.directory, directory => {
+watch(() => workspaceStore.project?.id, projectId => {
   requestId++;
   history.value = [];
   conversations.value = [];
@@ -291,7 +296,7 @@ watch(() => workspaceStore.project?.directory, directory => {
   loading.value = false;
   historyLoading.value = false;
   showConversation(null);
-  if (visible.value && directory) void loadHistory(true);
+  if (visible.value && projectId) void loadHistory(true);
 }, { immediate: true });
 watch(visible, active => {
   if (active && !initialized.value) void loadHistory(true);

@@ -195,7 +195,7 @@ class ComfyUiMiniMaxH3IntegrationTest extends AbstractServerIntegrationTest {
         projectId = projResp.data().path("id").asLong();
         projectDir = projResp.data().path("directory").asText();
 
-        Path assetsDir = Path.of(projectDir, "assets");
+        Path assetsDir = workspacePath(projectDir).resolve("assets");
         Files.createDirectories(assetsDir);
         Files.write(assetsDir.resolve("first.png"), VALID_PNG);
         Files.write(assetsDir.resolve("last.png"), VALID_PNG);
@@ -369,7 +369,7 @@ class ComfyUiMiniMaxH3IntegrationTest extends AbstractServerIntegrationTest {
         assertThat(t2vDone.path("status").asText()).isEqualTo("completed");
         String t2vPath = t2vDone.path("resultFiles").get(0).asText();
         assertThat(t2vPath).endsWith(".mp4");
-        assertThat(Files.exists(Path.of(projectDir, t2vPath))).isTrue();
+        assertThat(Files.exists(workspacePath(projectDir).resolve(t2vPath))).isTrue();
 
         JsonNode gT2v = submittedPrompts.get(submittedPrompts.size() - 1).path("prompt");
         assertThat(gT2v.path("1").path("inputs").path("unet_name").asText())
@@ -649,7 +649,7 @@ class ComfyUiMiniMaxH3IntegrationTest extends AbstractServerIntegrationTest {
 
         // 5. AgentScope MediaGenerationToolkit 使用旧引用 ("h3Local3060", "h3R2v") 直接生成
         ObjectMapper om = bean(ObjectMapper.class);
-        AgentToolContext ctx = new AgentToolContext(creatorId, projectId, projectDir, false, false, null, null, null);
+        AgentToolContext ctx = new AgentToolContext(creatorId, projectId, workspacePath(projectDir).toString(), false, false, null, null, null);
         MediaGenerationToolkit toolkit = new MediaGenerationToolkit(
                 ctx,
                 bean(DeclarativeMediaProviderEngine.class),
@@ -678,7 +678,7 @@ class ComfyUiMiniMaxH3IntegrationTest extends AbstractServerIntegrationTest {
         JsonNode agentFiles = om.readTree(agentOut);
         assertThat(agentFiles.isArray()).isTrue();
         assertThat(agentFiles.get(0).asText()).endsWith(".mp4");
-        assertThat(Files.exists(Path.of(projectDir, agentFiles.get(0).asText()))).isTrue();
+        assertThat(Files.exists(workspacePath(projectDir).resolve(agentFiles.get(0).asText()))).isTrue();
     }
 
     @Test
@@ -805,5 +805,10 @@ class ComfyUiMiniMaxH3IntegrationTest extends AbstractServerIntegrationTest {
         buf.put("data".getBytes(StandardCharsets.US_ASCII));
         buf.putInt(dataSize);
         return buf.array();
+    }
+
+    /** directory 兼容字段为稳定项目键，物理工作区由服务端按项目 ID 推导。 */
+    private Path workspacePath(String projectKey) {
+        return dataDirectory.resolve("workspaces").resolve(projectKey);
     }
 }

@@ -177,11 +177,11 @@ class ComfyUiLegacyMigrationIntegrationTest extends AbstractServerIntegrationTes
         projectAId = projData.path("id").asLong();
         projectADir = projData.path("directory").asText();
 
-        Path refImg = Path.of(projectADir, "assets", "legacy-ref.png");
+        Path refImg = workspacePath(projectADir).resolve("assets").resolve("legacy-ref.png");
         Files.createDirectories(refImg.getParent());
         Files.write(refImg, VALID_PNG);
 
-        Path histArtifact = Path.of(projectADir, "assets", "old-node-1", "image-history.png");
+        Path histArtifact = workspacePath(projectADir).resolve("assets").resolve("old-node-1").resolve("image-history.png");
         Files.createDirectories(histArtifact.getParent());
         Files.write(histArtifact, VALID_PNG);
     }
@@ -414,7 +414,7 @@ class ComfyUiLegacyMigrationIntegrationTest extends AbstractServerIntegrationTes
                 ps.setString(1, legacyHistoricalTaskId);
                 ps.setLong(2, creatorAId);
                 ps.setLong(3, projectAId);
-                ps.setString(4, projectADir);
+                ps.setString(4, workspacePath(projectADir).toString());
                 ps.executeUpdate();
             } catch (Exception ex) {
                 throw new RuntimeException(ex);
@@ -514,7 +514,7 @@ class ComfyUiLegacyMigrationIntegrationTest extends AbstractServerIntegrationTes
         assertThat(histTaskResp.status()).isEqualTo(200);
         assertThat(json(histTaskResp).path("data").path("resultFiles").get(0).asText())
                 .isEqualTo("assets/old-node-1/image-history.png");
-        assertThat(Files.exists(Path.of(projectADir, "assets", "old-node-1", "image-history.png"))).isTrue();
+        assertThat(Files.exists(workspacePath(projectADir).resolve("assets").resolve("old-node-1").resolve("image-history.png"))).isTrue();
 
         var settingsResp = creatorA.request("GET", "/api/settings/get", null);
         assertThat(settingsResp.status()).isEqualTo(200);
@@ -566,7 +566,7 @@ class ComfyUiLegacyMigrationIntegrationTest extends AbstractServerIntegrationTes
 
         // 4. AgentScope MediaGenerationToolkit 使用旧引用直接调用文生图与图生图
         ObjectMapper om = bean(ObjectMapper.class);
-        AgentToolContext ctx = new AgentToolContext(creatorAId, projectAId, projectADir, false, false, null, null, null);
+        AgentToolContext ctx = new AgentToolContext(creatorAId, projectAId, workspacePath(projectADir).toString(), false, false, null, null, null);
         MediaGenerationToolkit toolkit = new MediaGenerationToolkit(
                 ctx,
                 bean(DeclarativeMediaProviderEngine.class),
@@ -591,7 +591,7 @@ class ComfyUiLegacyMigrationIntegrationTest extends AbstractServerIntegrationTes
                 Map.of("steps", 18, "cacheDevice", "auto"));
         JsonNode agentTextFiles = om.readTree(agentTextOut);
         assertThat(agentTextFiles.isArray()).isTrue();
-        assertThat(Files.exists(Path.of(projectADir, agentTextFiles.get(0).asText()))).isTrue();
+        assertThat(Files.exists(workspacePath(projectADir).resolve(agentTextFiles.get(0).asText()))).isTrue();
 
         String agentEditOut = toolkit.generateImage(
                 "qwenImage21Local",
@@ -604,7 +604,7 @@ class ComfyUiLegacyMigrationIntegrationTest extends AbstractServerIntegrationTes
                 null,
                 Map.of("steps", 20));
         JsonNode agentEditFiles = om.readTree(agentEditOut);
-        assertThat(Files.exists(Path.of(projectADir, agentEditFiles.get(0).asText()))).isTrue();
+        assertThat(Files.exists(workspacePath(projectADir).resolve(agentEditFiles.get(0).asText()))).isTrue();
 
         // 5. 未通过校验发布的 h3Local3060 绝不会被误路由到 Qwen 或其他工作流
         var unadaptedCall = creatorA.request("POST", "/api/ai/media/tasks", Map.of(
@@ -826,5 +826,10 @@ class ComfyUiLegacyMigrationIntegrationTest extends AbstractServerIntegrationTes
 
     private ObjectMapper jsonMapper() {
         return bean(ObjectMapper.class);
+    }
+
+    /** directory 兼容字段为稳定项目键，物理工作区由服务端按项目 ID 推导。 */
+    private Path workspacePath(String projectKey) {
+        return dataDirectory.resolve("workspaces").resolve(projectKey);
     }
 }

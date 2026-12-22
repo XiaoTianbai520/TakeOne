@@ -268,15 +268,15 @@ class ComfyUiLiveAcceptanceTest extends AbstractServerIntegrationTest {
         if (firstFrameRel == null) {
             firstFrameRel = "assets/h3-ref-first.png";
             lastFrameRel = "assets/h3-ref-last.png";
-            writeSyntheticPng(Path.of(projectDir, firstFrameRel), 512, 512, new Color(220, 90, 60), new Color(245, 210, 150));
-            writeSyntheticPng(Path.of(projectDir, lastFrameRel), 512, 512, new Color(50, 110, 195), new Color(180, 225, 245));
+            writeSyntheticPng(workspacePath(projectDir).resolve(firstFrameRel), 512, 512, new Color(220, 90, 60), new Color(245, 210, 150));
+            writeSyntheticPng(workspacePath(projectDir).resolve(lastFrameRel), 512, 512, new Color(50, 110, 195), new Color(180, 225, 245));
         }
         String refAudioRel = breezeDesignRelativePath;
         String refAudioMime = breezeDesignMimeType;
         if (refAudioRel == null) {
             refAudioRel = "assets/h3-ref-audio.wav";
             refAudioMime = "audio/wav";
-            writeSyntheticWav(Path.of(projectDir, refAudioRel), 16000, 3.0);
+            writeSyntheticWav(workspacePath(projectDir).resolve(refAudioRel), 16000, 3.0);
         }
 
         List<String> failures = new ArrayList<>();
@@ -440,7 +440,7 @@ class ComfyUiLiveAcceptanceTest extends AbstractServerIntegrationTest {
         JsonNode resultFiles = terminal.path("resultFiles");
         assertThat(resultFiles.isArray() && !resultFiles.isEmpty()).isTrue();
         String relativePath = resultFiles.get(0).asText();
-        Path absolutePath = Path.of(projectDir, relativePath);
+        Path absolutePath = workspacePath(projectDir).resolve(relativePath);
         assertThat(Files.exists(absolutePath)).as("saved file exists for %s", modelId).isTrue();
         byte[] bytes = Files.readAllBytes(absolutePath);
         assertThat(bytes.length).as("saved file non-empty for %s", modelId).isGreaterThan(0);
@@ -478,6 +478,11 @@ class ComfyUiLiveAcceptanceTest extends AbstractServerIntegrationTest {
             Thread.sleep(1000L);
         }
         throw new AssertionError("Timed out waiting for task " + taskId + " (" + modelId + ")");
+    }
+
+    /** directory 兼容字段为稳定项目键，物理工作区由服务端按项目 ID 推导。 */
+    private Path workspacePath(String projectKey) {
+        return dataDirectory.resolve("workspaces").resolve(projectKey);
     }
 
     private static void writeSyntheticPng(Path target, int width, int height, Color start, Color end) throws IOException {
