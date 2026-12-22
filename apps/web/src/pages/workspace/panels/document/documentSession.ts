@@ -1,7 +1,7 @@
 import { markRaw, ref, shallowReactive, type Component } from "vue";
 import axios from "axios";
 import type { ExtContext, ExtDefinition, ExtResource } from "@/extensions/runtime";
-import useWorkspaceFiles, { type TextSnapshot } from "@/lib/workspaceFiles";
+import useWorkspaceFiles, { isWorkspaceRevisionConflict, type TextSnapshot } from "@/lib/workspaceFiles";
 import { writeClipboardText } from "@/lib/clipboard";
 import { extensionConfig, saveExtensionConfig } from "./extensions";
 
@@ -87,7 +87,7 @@ async function flushSave() {
         }).catch(error => {
           if (queuedRevision === currentRevision) queuedRevision = -1;
           if (session.conflict) throw error;
-          session.conflict = axios.isAxiosError(error) && error.response?.status === 409 && error.response?.data?.data?.code === "ESTALE";
+          session.conflict = isWorkspaceRevisionConflict(error);
           // 冲突时保留未保存内容，交由冲突横幅引导载入最新版本，而不是继续自动重试覆盖他人修改。
           if (session.conflict) return Promise.reject(conflictError());
           context.error = documentError(error);

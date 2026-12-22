@@ -2,6 +2,7 @@ package com.toonflow.server.service.workspacefile;
 
 import java.nio.charset.StandardCharsets;
 import java.util.Locale;
+import java.util.Set;
 import org.springframework.http.MediaTypeFactory;
 
 /**
@@ -16,12 +17,21 @@ public final class WorkspaceFileKinds {
     public static final String AUDIO = "audio";
     public static final String BINARY = "binary";
     private static final byte[] CANVAS_MARKER = "toonflowCanvas".getBytes(StandardCharsets.US_ASCII);
+    /** 常见纯文本扩展名（Spring 默认 mime.types 未覆盖 .md/.yml/.vue 等）；用于 kind 推导。 */
+    private static final Set<String> TEXT_EXTENSIONS = Set.of(
+            "md", "markdown", "mdx", "txt", "csv", "tsv", "log", "yml", "yaml", "toml", "ini", "conf",
+            "properties", "env", "sql", "py", "java", "kt", "gradle", "vue", "svelte", "tsx", "jsx",
+            "mjs", "cjs", "jsonc", "json5", "sh", "bash", "zsh", "ps1", "bat", "cmd");
 
     private WorkspaceFileKinds() {
     }
 
     /** 依据文件名推导 MIME（未知扩展名返回 application/octet-stream）。 */
     public static String mimeType(String name) {
+        String lower = name == null ? "" : name.toLowerCase(Locale.ROOT);
+        if (lower.endsWith(".md") || lower.endsWith(".markdown") || lower.endsWith(".mdx")) {
+            return "text/markdown";
+        }
         return MediaTypeFactory.getMediaType(name)
                 .map(Object::toString)
                 .orElse("application/octet-stream");
@@ -44,10 +54,22 @@ public final class WorkspaceFileKinds {
         if (json) {
             return containsCanvasMarker(bytes) ? CANVAS : DOCUMENT;
         }
+        if (TEXT_EXTENSIONS.contains(extensionOf(lower))) {
+            return DOCUMENT;
+        }
         if (type.startsWith("text/") || type.contains("xml") || type.contains("yaml") || type.contains("javascript")) {
             return DOCUMENT;
         }
         return BINARY;
+    }
+
+    private static String extensionOf(String lowerName) {
+        int dot = lowerName.lastIndexOf('.');
+        if (dot < 0 || dot == lowerName.length() - 1) {
+            return "";
+        }
+        String ext = lowerName.substring(dot + 1);
+        return ext.length() <= 16 ? ext : "";
     }
 
     private static boolean containsCanvasMarker(byte[] bytes) {

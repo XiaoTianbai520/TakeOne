@@ -33,6 +33,13 @@ function toIdentity(value: number | string | undefined): FileIdentity {
   return { directory: text };
 }
 
+// 判断 409 是否为乐观锁版本冲突（服务端当前返回 FILE_VERSION_CONFLICT，ESTALE 仅兼容旧错误码）。
+export function isWorkspaceRevisionConflict(error: unknown) {
+  if (!axios.isAxiosError<{ data?: { code?: string } }>(error) || error.response?.status !== 409) return false;
+  const code = error.response.data?.data?.code;
+  return code === "FILE_VERSION_CONFLICT" || code === "ESTALE";
+}
+
 export default function useWorkspaceFiles(directory?: MaybeRefOrGetter<string | number | undefined>) {
   const workspace = directory === undefined ? useWorkspaceStore() : undefined;
   function getIdentity(): FileIdentity {
@@ -148,7 +155,7 @@ export default function useWorkspaceFiles(directory?: MaybeRefOrGetter<string | 
     return write(path, `${JSON.stringify(data, null, 2)}\n`, exclusive);
   }
 
-  // 乐观锁写入：携带读取时的 revision，服务端内容已变化时返回 409 ESTALE，由调用方提示冲突而不是静默覆盖。
+  // 乐观锁写入：携带读取时的 revision，服务端内容已变化时返回 409 FILE_VERSION_CONFLICT，由调用方提示冲突而不是静默覆盖。
   async function writeJsonSnapshot(path: string, data: unknown, revision: string) {
     const identity = getIdentity();
     const key = getKey();
@@ -161,10 +168,8 @@ export default function useWorkspaceFiles(directory?: MaybeRefOrGetter<string | 
     return response.data.revision;
   }
 
-  // 判断 409 是否为 SHA-256 revision 乐观锁冲突（而非同名占用等其他 409）。
-  function isRevisionConflict(error: unknown) {
-    return axios.isAxiosError<{ data?: { code?: string } }>(error) && error.response?.status === 409 && error.response.data?.data?.code === "ESTALE";
-  }
+  // 判断 409 是否为 revision 乐观锁冲突（而非同名占用等其他 409）。
+  const isRevisionConflict = isWorkspaceRevisionConflict;
 
   async function rename(path: string, target: string) {
     const identity = getIdentity();

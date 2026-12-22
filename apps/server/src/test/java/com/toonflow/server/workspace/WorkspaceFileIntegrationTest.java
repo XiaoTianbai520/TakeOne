@@ -18,10 +18,17 @@ import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.net.URLEncoder;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpHeaders;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -702,7 +709,252 @@ class WorkspaceFileIntegrationTest extends AbstractServerIntegrationTest {
         cleanupLocalAssertions(projectId);
     }
 
+    // ------------------------------------------------------------------ 画布节点文本 / 媒体 / 越权引用
+
+    @Test
+    void canvasRestoresTextAndMediaFromObjectStorageAfterRestartAndRejectsForeignReferences() throws Exception {
+        Object[] ow = registerNamed("wfile_media_owner", PASSWORD);
+        TestHttp owner = (TestHttp) ow[0];
+        String ownerName = (String) ow[1];
+        Object[] ed = registerNamed("wfile_media_editor", PASSWORD);
+        TestHttp editor = (TestHttp) ed[0];
+        String editorName = (String) ed[1];
+        Object[] ot = registerNamed("wfile_media_other", PASSWORD);
+        TestHttp other = (TestHttp) ot[0];
+        long editorId = userId(editor);
+
+        long projectId = createProject(owner, "画布素材项目");
+        long otherProjectId = createProject(other, "外部项目");
+        addMember(owner, projectId, editorName, "editor");
+
+        byte[] png = concat(new byte[] {(byte) 0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A},
+                "storyboard-frame-001".getBytes(StandardCharsets.UTF_8));
+        byte[] mp4 = concat(new byte[] {0, 0, 0, 0x18, 'f', 't', 'y', 'p', 'i', 's', 'o', 'm'},
+                "video-clip-payload".getBytes(StandardCharsets.UTF_8));
+        byte[] mp3 = concat(new byte[] {'I', 'D', '3', 3, 0, 0, 0, 0, 0, 0},
+                "audio-voice-payload".getBytes(StandardCharsets.UTF_8));
+        String nodeText = "# 第一幕旁白\n\n夜深了，工作室的灯还亮着。\n";
+
+        String canvasPath = "canvases/第一集.json";
+        String imagePath = "assets/image-1/storyboard.png";
+        String videoPath = "assets/video-1/clip.mp4";
+        String audioPath = "assets/audio-1/voice.mp3";
+        String textPath = "assets/text-1/content.md";
+
+        // 1) 节点媒体与文本按工作区相对路径写入 RustFS，stat 返回媒体类型且不泄露对象地址。
+        assertThat(putBytes(owner, projectId, imagePath, png, "").status()).isEqualTo(200);
+        assertThat(putBytes(owner, projectId, videoPath, mp4, "").status()).isEqualTo(200);
+        assertThat(putBytes(owner, projectId, audioPath, mp3, "").status()).isEqualTo(200);
+        TestHttp.Response textWritten = put(owner, projectId, textPath, nodeText);
+        assertThat(textWritten.status()).as(textWritten.raw()).isEqualTo(200);
+        TestHttp.Response imageStat = stat(owner, projectId, imagePath);
+        assertThat(imageStat.status()).as(imageStat.raw()).isEqualTo(200);
+        assertThat(imageStat.dataText("kind")).isEqualTo("image");
+        assertThat(imageStat.dataText("mimeType")).isEqualTo("image/png");
+        assertThat(stat(owner, projectId, videoPath).dataText("kind")).isEqualTo("video");
+        assertThat(stat(owner, projectId, audioPath).dataText("kind")).isEqualTo("audio");
+
+        String canvasV1 = "{\n"
+                + "  \"toonflowCanvas\": true,\n"
+                + "  \"nodes\": [\n"
+                + "    {\"id\":\"text-1\",\"type\":\"textNode\",\"position\":{\"x\":0,\"y\":0},\"data\":{\"label\":\"旁白\",\"textPath\":\""
+                + textPath + "\"}},\n"
+                + "    {\"id\":\"image-1\",\"type\":\"imageNode\",\"position\":{\"x\":320,\"y\":0},\"data\":{\"label\":\"分镜\",\"outputs\":[{\"dataType\":\"IMAGE\",\"value\":{\"url\":\""
+                + imagePath + "\",\"mimeType\":\"image/png\"}}]}},\n"
+                + "    {\"id\":\"video-1\",\"type\":\"videoNode\",\"position\":{\"x\":640,\"y\":0},\"data\":{\"label\":\"成片\",\"outputs\":[{\"dataType\":\"VIDEO\",\"value\":{\"url\":\""
+                + videoPath + "\",\"mimeType\":\"video/mp4\"}}]}},\n"
+                + "    {\"id\":\"audio-1\",\"type\":\"audioNode\",\"position\":{\"x\":960,\"y\":0},\"data\":{\"label\":\"配音\",\"outputs\":[{\"dataType\":\"AUDIO\",\"value\":{\"url\":\""
+                + audioPath + "\",\"mimeType\":\"audio/mpeg\"}}]}}\n"
+                + "  ],\n"
+                + "  \"edges\": [{\"id\":\"e1\",\"source\":\"text-1\",\"target\":\"image-1\"}],\n"
+                + "  \"viewport\": {\"x\": 0, \"y\": 0, \"zoom\": 1}\n"
+                + "}\n";
+        // 画布 JSON 只持久化工作区相对路径，不包含会过期的预签名 URL 或对象存储地址。
+        assertThat(canvasV1).doesNotContain("X-Amz", "Signature=", "http://", "https://", "192.168.1.102");
+        TestHttp.Response canvasWritten = put(owner, projectId, canvasPath, canvasV1);
+        assertThat(canvasWritten.status()).as(canvasWritten.raw()).isEqualTo(200);
+        assertThat(canvasWritten.dataText("kind")).isEqualTo("canvas");
+        assertThat(canvasWritten.dataText("revision")).isEqualTo("1");
+        TestHttp.Response canvasStat = stat(owner, projectId, canvasPath);
+        assertThat(canvasStat.status()).as(canvasStat.raw()).isEqualTo(200);
+        assertThat(canvasStat.raw()).doesNotContain("X-Amz", "Signature=", "192.168.1.102", "objectKey",
+                "projects/" + projectId + "/files/");
+
+        // 2) 成员读取同一画布（稳定 projectId，不依赖本地目录），并可在乐观锁保护下继续保存。
+        TestHttp.Response editorRead = readSnapshot(editor, projectId, canvasPath);
+        assertThat(editorRead.status()).as(editorRead.raw()).isEqualTo(200);
+        assertThat(editorRead.dataText("text")).isEqualTo(canvasV1);
+        assertThat(editorRead.dataText("revision")).isEqualTo("1");
+        assertThat(editorRead.dataText("sha256")).isEqualTo(canvasWritten.dataText("sha256"));
+
+        String canvasV2 = canvasV1.replace("\"label\":\"旁白\"", "\"label\":\"旁白（修订）\"");
+        TestHttp.Response editorSave = writeWithRevision(editor, projectId, canvasPath, canvasV2, "1");
+        assertThat(editorSave.status()).as(editorSave.raw()).isEqualTo(200);
+        assertThat(editorSave.dataText("revision")).isEqualTo("2");
+        assertThat(editorSave.dataText("sha256")).isNotEqualTo(canvasWritten.dataText("sha256"));
+        // 旧版本保存被拒且不静默覆盖；冲突携带当前版本与更新者，供前端向创作者展示。
+        TestHttp.Response staleOwnerSave = writeWithRevision(owner, projectId, canvasPath,
+                canvasV1.replace("分镜", "旧版覆盖"), "1");
+        assertThat(staleOwnerSave.status()).isEqualTo(409);
+        assertThat(staleOwnerSave.errorCode()).isEqualTo("FILE_VERSION_CONFLICT");
+        assertThat(staleOwnerSave.dataText("currentRevision")).isEqualTo("2");
+        assertThat(staleOwnerSave.dataText("updatedBy")).isEqualTo(Long.toString(editorId));
+        TestHttp.Response ownerAfterConflict = readSnapshot(owner, projectId, canvasPath);
+        assertThat(ownerAfterConflict.dataText("text")).isEqualTo(canvasV2);
+        assertThat(ownerAfterConflict.dataText("revision")).isEqualTo("2");
+
+        // 节点文本经文本快照保存：成员编辑后 revision 递增，旧内容被替换。
+        String textV2 = nodeText + "\n第二行：剪映室还亮着灯。\n";
+        TestHttp.Response textSaved = writeWithRevision(editor, projectId, textPath, textV2,
+                textWritten.dataText("revision"));
+        assertThat(textSaved.status()).as(textSaved.raw()).isEqualTo(200);
+        assertThat(textSaved.dataText("kind")).isEqualTo("document");
+
+        // 3) 重启：新 Spring 上下文、新端口、新会话，画布、节点文本与媒体仍可从 RustFS 恢复。
+        cleanupLocalAssertions(projectId);
+        ConfigurableApplicationContext secondary = bootSecondaryContext();
+        try {
+            int secondPort = ((ServletWebServerApplicationContext) secondary).getWebServer().getPort();
+            TestHttp freshOwner = new TestHttp(secondPort);
+            assertThat(freshOwner.request("POST", "/api/auth/login",
+                    Map.of("username", ownerName, "password", PASSWORD)).status()).isEqualTo(200);
+            TestHttp freshEditor = new TestHttp(secondPort);
+            assertThat(freshEditor.request("POST", "/api/auth/login",
+                    Map.of("username", editorName, "password", PASSWORD)).status()).isEqualTo(200);
+
+            TestHttp.Response reopenedCanvas = freshEditor.request("GET",
+                    "/api/workspaces/files/read?projectId=" + projectId + "&path=" + enc(canvasPath)
+                            + "&snapshot=true", null);
+            assertThat(reopenedCanvas.status()).as(reopenedCanvas.raw()).isEqualTo(200);
+            assertThat(reopenedCanvas.dataText("text")).isEqualTo(canvasV2);
+            assertThat(reopenedCanvas.dataText("revision")).isEqualTo("2");
+            assertThat(reopenedCanvas.dataText("sha256")).isEqualTo(editorSave.dataText("sha256"));
+
+            TestHttp.Response reopenedText = readSnapshot(freshEditor, projectId, textPath);
+            assertThat(reopenedText.status()).as(reopenedText.raw()).isEqualTo(200);
+            assertThat(reopenedText.dataText("text")).isEqualTo(textV2);
+            assertThat(reopenedText.dataText("revision")).isEqualTo("2");
+
+            RawBinary imageBytes = getBinary(secondPort, freshEditor, projectId, imagePath, Map.of());
+            assertThat(imageBytes.status()).as(new String(imageBytes.body(), StandardCharsets.UTF_8)).isEqualTo(200);
+            assertThat(imageBytes.body()).isEqualTo(png);
+            assertThat(imageBytes.headers().firstValue("content-type").orElse("")).isEqualTo("image/png");
+            assertThat(imageBytes.headers().firstValue("accept-ranges").orElse("")).isEqualTo("bytes");
+            assertThat(imageBytes.headers().firstValue("x-content-type-options").orElse("")).isEqualTo("nosniff");
+            RawBinary videoBytes = getBinary(secondPort, freshEditor, projectId, videoPath, Map.of());
+            assertThat(videoBytes.status()).isEqualTo(200);
+            assertThat(videoBytes.body()).isEqualTo(mp4);
+            assertThat(videoBytes.headers().firstValue("content-type").orElse("")).isEqualTo("video/mp4");
+            RawBinary audioBytes = getBinary(secondPort, freshOwner, projectId, audioPath, Map.of());
+            assertThat(audioBytes.status()).isEqualTo(200);
+            assertThat(audioBytes.body()).isEqualTo(mp3);
+            assertThat(audioBytes.headers().firstValue("content-type").orElse("")).isEqualTo("audio/mpeg");
+            RawBinary partial = getBinary(secondPort, freshEditor, projectId, imagePath, Map.of("Range", "bytes=0-7"));
+            assertThat(partial.status()).isEqualTo(206);
+            assertThat(partial.body()).isEqualTo(Arrays.copyOf(png, 8));
+            assertThat(partial.headers().firstValue("content-range").orElse(""))
+                    .isEqualTo("bytes 0-7/" + png.length);
+
+            TestHttp.Response recursiveList = freshEditor.request("GET",
+                    "/api/workspaces/files/list?projectId=" + projectId + "&recursive=true", null);
+            assertThat(recursiveList.status()).as(recursiveList.raw()).isEqualTo(200);
+            assertThat(recursiveList.data().path("entries").findValuesAsText("path"))
+                    .contains(canvasPath, imagePath, videoPath, audioPath, textPath);
+
+            // 画布与媒体的内容确实存放在对象存储（隔离前缀内），而非本地持久化目录。
+            ObjectStorage storage = bean(ObjectStorage.class);
+            String imageObjectKey = queryString("SELECT object_key FROM workspace_file WHERE project_id = "
+                    + projectId + " AND logical_path = '" + imagePath + "' AND deleted_at IS NULL");
+            assertThat(imageObjectKey).startsWith("projects/" + projectId + "/files/").contains("/v1/")
+                    .endsWith("/content");
+            assertThat(storage.exists(imageObjectKey)).isTrue();
+            assertThat(storage.readAll(imageObjectKey, 1024)).isEqualTo(png);
+            TestHttp.Response mediaStat = stat(freshEditor, projectId, imagePath);
+            assertThat(mediaStat.status()).as(mediaStat.raw()).isEqualTo(200);
+            assertThat(mediaStat.dataText("kind")).isEqualTo("image");
+            assertThat(mediaStat.dataText("revision")).isEqualTo("1");
+            cleanupLocalAssertions(projectId);
+        } finally {
+            secondary.close();
+        }
+
+        // 4) 越权引用：项目外用户改写引用路径或参数都拿不到授权项目的内容。
+        TestHttp.Response otherReadCanvas = readSnapshot(other, projectId, canvasPath);
+        assertThat(otherReadCanvas.status()).isEqualTo(403);
+        assertThat(otherReadCanvas.raw()).doesNotContain("toonflowCanvas");
+        RawBinary otherReadImage = getBinary(port, other, projectId, imagePath, Map.of());
+        assertThat(otherReadImage.status()).isEqualTo(403);
+        assertThat(otherReadImage.body()).isNotEqualTo(png);
+        assertThat(new String(otherReadImage.body(), StandardCharsets.UTF_8))
+                .doesNotContain("storyboard-frame-001");
+        assertThat(stat(other, projectId, imagePath).status()).isEqualTo(403);
+        assertThat(other.request("GET", "/api/workspaces/files/list?projectId=" + projectId, null).status())
+                .isEqualTo(403);
+        assertThat(other.request("GET", "/api/workspaces/files/read?directory=" + enc(Long.toString(projectId))
+                + "&path=" + enc(imagePath), null).status()).isEqualTo(403);
+        assertThat(other.anonymous("GET", "/api/workspaces/files/read?projectId=" + projectId
+                + "&path=" + enc(imagePath), null).status()).isEqualTo(401);
+
+        // 其他人在自己的项目中写引用目标项目素材路径的画布：引用只落在本人项目，读取该路径 404，不泄露内容。
+        String foreignCanvas = "{\"toonflowCanvas\":true,\"nodes\":[{\"id\":\"n1\",\"type\":\"imageNode\",\"data\":{\"outputs\":[{\"dataType\":\"IMAGE\",\"value\":{\"url\":\""
+                + imagePath + "\",\"mimeType\":\"image/png\"}}]}}],\"edges\":[],\"viewport\":{\"x\":0,\"y\":0,\"zoom\":1}}";
+        TestHttp.Response foreignWritten = put(other, otherProjectId, "canvases/引用他人素材.json", foreignCanvas);
+        assertThat(foreignWritten.status()).as(foreignWritten.raw()).isEqualTo(200);
+        assertThat(getBinary(port, other, otherProjectId, imagePath, Map.of()).status()).isEqualTo(404);
+        // 路径穿越 / 绝对路径 / 反斜杠一律 400 INVALID_PATH，不能借此跨项目或读主机文件。
+        for (String bad : List.of("../assets/image-1/storyboard.png", "../../etc/passwd", "/etc/passwd",
+                "assets\\image-1\\storyboard.png", "assets/../../" + projectId + "/" + imagePath)) {
+            RawBinary res = getBinary(port, other, otherProjectId, bad, Map.of());
+            assertThat(res.status()).as(bad + " -> " + new String(res.body(), StandardCharsets.UTF_8))
+                    .isEqualTo(400);
+            assertThat(new String(res.body(), StandardCharsets.UTF_8)).as(bad).contains("INVALID_PATH");
+        }
+        // 同一相对路径在两个项目各自独立：other 在自己项目写入同名路径只影响自己的内容。
+        byte[] otherPng = concat(png, "other".getBytes(StandardCharsets.UTF_8));
+        assertThat(putBytes(other, otherProjectId, imagePath, otherPng, "").status()).isEqualTo(200);
+        RawBinary otherOwn = getBinary(port, other, otherProjectId, imagePath, Map.of());
+        assertThat(otherOwn.status()).isEqualTo(200);
+        assertThat(otherOwn.body()).isEqualTo(otherPng);
+        RawBinary ownerStillOriginal = getBinary(port, owner, projectId, imagePath, Map.of());
+        assertThat(ownerStillOriginal.status()).isEqualTo(200);
+        assertThat(ownerStillOriginal.body()).isEqualTo(png);
+
+        // 被移出项目后立即失去画布与媒体读取权限。
+        TestHttp.Response removed = owner.request("DELETE",
+                "/api/workspaces/projects/" + projectId + "/members/" + editorId, null);
+        assertThat(removed.status()).as(removed.raw()).isEqualTo(200);
+        assertThat(readSnapshot(editor, projectId, canvasPath).status()).isEqualTo(403);
+        assertThat(getBinary(port, editor, projectId, imagePath, Map.of()).status()).isEqualTo(403);
+        assertThat(readSnapshot(owner, projectId, canvasPath).dataText("text")).isEqualTo(canvasV2);
+        cleanupLocalAssertions(projectId);
+        cleanupLocalAssertions(otherProjectId);
+    }
+
     // ------------------------------------------------------------------ 重启辅助
+
+    private static byte[] concat(byte[] first, byte[] second) {
+        byte[] result = Arrays.copyOf(first, first.length + second.length);
+        System.arraycopy(second, 0, result, first.length, second.length);
+        return result;
+    }
+
+    private record RawBinary(int status, byte[] body, HttpHeaders headers) {
+    }
+
+    /** 直接经 HTTP 读取二进制内容端点（带会话 Cookie），用于校验字节与 Range/安全响应头。 */
+    private RawBinary getBinary(int targetPort, TestHttp actor, long projectId, String path,
+            Map<String, String> extraHeaders) throws Exception {
+        URI uri = URI.create("http://127.0.0.1:" + targetPort + "/api/workspaces/files/read?projectId=" + projectId
+                + "&path=" + enc(path));
+        HttpRequest.Builder builder = HttpRequest.newBuilder(uri).timeout(Duration.ofSeconds(30)).GET();
+        if (actor != null && actor.cookie() != null) {
+            builder.header("Cookie", "takeOneSession=" + actor.cookie());
+        }
+        extraHeaders.forEach(builder::header);
+        HttpResponse<byte[]> response = HttpClient.newHttpClient().send(builder.build(),
+                HttpResponse.BodyHandlers.ofByteArray());
+        return new RawBinary(response.statusCode(), response.body(), response.headers());
+    }
 
     private ConfigurableApplicationContext bootSecondaryContext() {
         com.toonflow.server.support.TestDatabase.Remote db = remoteInstance();
