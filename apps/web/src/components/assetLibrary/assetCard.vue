@@ -1,16 +1,28 @@
 <template>
   <article
     class="assetCard"
-    :class="`assetType-${asset.mediaType}`"
+    :class="[`assetType-${asset.mediaType}`, `layout-${layout}`, { selected, active }]"
     role="button"
     tabindex="0"
     draggable="true"
     :aria-label="`预览素材 ${asset.name}`"
     @dragstart="onDragStart"
-    @click="$emit('preview', asset)"
-    @keydown.enter.prevent="$emit('preview', asset)"
-    @keydown.space.prevent="$emit('preview', asset)">
-    <div class="assetCardStage">
+    @click="onCardClick"
+    @keydown.enter="onCardKeydown"
+    @keydown.space="onCardKeydown">
+    <div class="assetCardStage" :style="stageStyle">
+      <button
+        type="button"
+        class="assetCardCheck"
+        :class="{ checked: selected }"
+        role="checkbox"
+        :aria-checked="selected"
+        :aria-label="selected ? `取消选择 ${asset.name}` : `选择 ${asset.name}`"
+        data-testid="asset-card-select"
+        @click.stop="$emit('toggle-select', asset)"
+        @keydown.stop>
+        <IconCheck v-if="selected" :size="13" stroke="2.4" aria-hidden="true" />
+      </button>
       <img
         v-if="isImage && imageSource && !imageFailed"
         class="assetCardImage"
@@ -90,6 +102,7 @@
 import { computed, ref, watch, type Component } from "vue";
 import {
   IconArrowsMove,
+  IconCheck,
   IconDownload,
   IconEye,
   IconFileText,
@@ -102,21 +115,51 @@ import {
 import { assetImageUrl } from "./api";
 import { writeAssetDragPayload } from "./assetDrag";
 import type { AssetView } from "./types";
+import type { AssetLayoutMode } from "./assetWorkspace";
 import { formatAssetDate, formatBytes, formatDuration, mediaTypeLabel } from "./assetFormat";
 
-const props = defineProps<{
-  asset: AssetView;
-  busy?: boolean;
-}>();
+const props = withDefaults(
+  defineProps<{
+    asset: AssetView;
+    busy?: boolean;
+    layout?: AssetLayoutMode;
+    selected?: boolean;
+    active?: boolean;
+  }>(),
+  { busy: false, layout: "grid", selected: false, active: false },
+);
 
-defineEmits<{
+const emit = defineEmits<{
   preview: [asset: AssetView];
   download: [asset: AssetView];
   favorite: [asset: AssetView];
   move: [asset: AssetView];
+  "toggle-select": [asset: AssetView];
 }>();
 
 const imageFailed = ref(false);
+
+function onCardClick(event: MouseEvent): void {
+  const target = event.target as HTMLElement | null;
+  if (target?.closest(".assetCardCheck, .assetCardAction, .assetCardStar")) return;
+  emit("preview", props.asset);
+}
+
+function onCardKeydown(event: KeyboardEvent): void {
+  // 仅卡片自身聚焦时响应 Enter/Space；勾选框与操作按钮的键盘事件不触发预览。
+  if (event.target !== event.currentTarget) return;
+  event.preventDefault();
+  emit("preview", props.asset);
+}
+
+const stageStyle = computed<Record<string, string>>(() => {
+  const style: Record<string, string> = {};
+  if (props.layout !== "masonry") return style;
+  const asset = props.asset;
+  const raw = asset.width && asset.height ? asset.width / asset.height : 4 / 3;
+  style["--assetThumbAspect"] = String(Math.min(2.1, Math.max(0.62, raw)));
+  return style;
+});
 
 function onDragStart(event: DragEvent) {
   if (!event.dataTransfer) return;
@@ -427,11 +470,131 @@ const extraLabel = computed(() => {
   color: var(--tf-text-3);
 }
 
+/* ==================== 多选与当前预览态 ==================== */
+
+.assetCard.selected {
+  border-color: color-mix(in srgb, var(--tf-accent) 68%, var(--tf-line));
+  box-shadow:
+    inset 0 1px 0 var(--tf-specular-top),
+    0 0 0 1px color-mix(in srgb, var(--tf-accent) 46%, transparent),
+    var(--tf-shadow-card);
+}
+
+.assetCard.active {
+  border-color: color-mix(in srgb, var(--tf-accent) 52%, var(--tf-line));
+}
+
+.assetCardCheck {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  z-index: 2;
+  width: 24px;
+  height: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--tf-text) 30%, var(--tf-line));
+  background: color-mix(in srgb, var(--tf-glass-card) 82%, transparent);
+  color: #fff;
+  cursor: pointer;
+  opacity: 0;
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  transition:
+    opacity 140ms ease,
+    background-color 140ms ease,
+    border-color 140ms ease;
+}
+
+.assetCard:hover .assetCardCheck,
+.assetCard:focus-within .assetCardCheck,
+.assetCardCheck:focus-visible,
+.assetCard.selected .assetCardCheck {
+  opacity: 1;
+}
+
+.assetCardCheck:hover {
+  border-color: color-mix(in srgb, var(--tf-accent) 70%, transparent);
+}
+
+.assetCardCheck.checked {
+  background: var(--tf-accent);
+  border-color: var(--tf-accent);
+  color: var(--tf-on-accent, #fff);
+}
+
+.assetCardCheck:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--tf-accent) 72%, transparent);
+  outline-offset: 2px;
+}
+
+/* ==================== 瀑布流：按素材固有比例展示 ==================== */
+
+.assetCard.layout-masonry .assetCardStage {
+  aspect-ratio: var(--assetThumbAspect, 4 / 3);
+}
+
+/* ==================== 列表：横向紧凑行 ==================== */
+
+.assetCard.layout-list {
+  flex-direction: row;
+  align-items: stretch;
+  border-radius: 14px;
+}
+
+.assetCard.layout-list:hover,
+.assetCard.layout-list:focus-visible {
+  transform: none;
+}
+
+.assetCard.layout-list .assetCardStage {
+  flex: none;
+  width: 132px;
+  aspect-ratio: auto;
+  border-bottom: none;
+  border-right: 1px solid var(--tf-line);
+}
+
+.assetCard.layout-list .assetCardImage {
+  position: absolute;
+  inset: 0;
+}
+
+.assetCard.layout-list .assetCardMeta {
+  flex: 1;
+  min-width: 0;
+  justify-content: center;
+  gap: 4px;
+  padding: 10px 14px;
+}
+
+.assetCard.layout-list .assetCardName {
+  font-size: 13.5px;
+}
+
+.assetCard.layout-list .assetCardExtra {
+  display: none;
+}
+
+.assetCard.layout-list .assetCardAction {
+  width: 30px;
+  padding: 0;
+  justify-content: center;
+}
+
+.assetCard.layout-list .assetCardAction span {
+  display: none;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .assetCard,
   .assetCardStar,
   .assetCardHover,
-  .assetCardAction {
+  .assetCardAction,
+  .assetCardCheck {
     transition-duration: 0.01ms !important;
   }
 

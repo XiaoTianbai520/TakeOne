@@ -258,7 +258,13 @@ async function revealSaved(target: AssetScope): Promise<void> {
   viewRef.value?.refresh();
 }
 
-defineExpose({ openSave });
+/** 浮窗收起时由工作台调用：关闭素材库内部打开的预览/移动/标签等临时弹层；保存对话框在保存中不中断。 */
+function closeTransient(): void {
+  if (!saving.value) saveVisible.value = false;
+  viewRef.value?.closeTransient();
+}
+
+defineExpose({ openSave, closeTransient });
 </script>
 
 <style scoped lang="scss">

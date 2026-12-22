@@ -9,13 +9,9 @@
         data-testid="asset-move-dialog">
         <header class="modalHeader">
           <div class="modalHeading">
-            <h2 id="assetMoveTitle" class="modalTitle">{{ mode === "folder" ? "移动文件夹" : "移动素材" }}</h2>
+            <h2 id="assetMoveTitle" class="modalTitle">{{ titleText }}</h2>
             <p class="modalSubtitle">
-              {{
-                mode === "folder"
-                  ? "选择新的上级文件夹；原文件夹及其下级内容会整体移动，不会复制或改变归属。"
-                  : "选择目标文件夹；素材的 ID、内容与归属保持不变，仅调整所在文件夹。"
-              }}
+              {{ subtitleText }}
             </p>
           </div>
           <button type="button" class="modalClose" aria-label="关闭移动窗口" :disabled="busy" @click="cancel">
@@ -26,7 +22,7 @@
         <div class="modalBody moveBody">
           <div class="moveTarget" :title="targetName">
             <span class="moveTargetIcon" aria-hidden="true">
-              <component :is="mode === 'folder' ? IconFolder : IconPhoto" :size="16" />
+              <component :is="modeIcon" :size="16" />
             </span>
             <span class="moveTargetName">{{ targetName }}</span>
           </div>
@@ -75,7 +71,7 @@ import { isSameMoveTarget, normalizeMoveTarget, type FolderOption } from "./asse
 
 const props = defineProps<{
   modelValue: boolean;
-  mode: "folder" | "asset";
+  mode: "folder" | "asset" | "batch";
   targetName: string;
   options: FolderOption[];
   currentTargetId?: string | null;
@@ -89,6 +85,23 @@ const emit = defineEmits<{
 }>();
 
 const selected = ref("");
+
+const titleText = computed(() => {
+  if (props.mode === "folder") return "移动文件夹";
+  return props.mode === "batch" ? "批量移动素材" : "移动素材";
+});
+
+const subtitleText = computed(() => {
+  if (props.mode === "folder") {
+    return "选择新的上级文件夹；原文件夹及其下级内容会整体移动，不会复制或改变归属。";
+  }
+  if (props.mode === "batch") {
+    return "选择目标文件夹；所选素材的 ID、内容与归属保持不变，仅调整所在文件夹。单份失败不影响其余素材。";
+  }
+  return "选择目标文件夹；素材的 ID、内容与归属保持不变，仅调整所在文件夹。";
+});
+
+const modeIcon = computed(() => (props.mode === "folder" ? IconFolder : IconPhoto));
 
 const unchanged = computed(() => isSameMoveTarget(props.currentTargetId, normalizeMoveTarget(selected.value)));
 

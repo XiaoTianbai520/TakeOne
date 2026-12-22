@@ -34,9 +34,9 @@
       <p class="stateDesc">请先进入一个项目，再查看项目素材库。</p>
     </div>
 
-    <div v-else class="libraryWorkspace">
+    <div v-else class="libraryWorkspace" :class="{ categoryCollapsed }">
       <!-- ==================== 文件夹侧栏 ==================== -->
-      <aside class="folderPanel" aria-label="文件夹">
+      <aside v-show="!categoryCollapsed" id="assetFolderPanel" class="folderPanel" aria-label="文件夹">
         <div class="folderHead">
           <h3 class="folderTitle">文件夹</h3>
           <button
@@ -176,6 +176,68 @@
           </div>
         </div>
 
+        <div class="displayRow">
+          <button
+            type="button"
+            class="toolbarToggle"
+            data-testid="asset-category-toggle"
+            :aria-expanded="!categoryCollapsed"
+            aria-controls="assetFolderPanel"
+            :title="categoryCollapsed ? '展开分类侧栏' : '收起分类侧栏'"
+            @click="categoryCollapsed = !categoryCollapsed">
+            <component :is="categoryCollapsed ? IconChevronRight : IconChevronLeft" :size="14" aria-hidden="true" />
+            <span>分类</span>
+          </button>
+          <div class="layoutSwitch" role="group" aria-label="素材布局">
+            <button
+              v-for="mode in layoutModes"
+              :key="mode.value"
+              type="button"
+              class="layoutButton"
+              :class="{ active: layoutMode === mode.value }"
+              :aria-pressed="layoutMode === mode.value"
+              :aria-label="`${mode.label}视图`"
+              :title="`${mode.label}视图`"
+              :data-layout="mode.value"
+              @click="setLayoutMode(mode.value)">
+              <component :is="layoutIcon(mode.value)" :size="15" aria-hidden="true" />
+              <span>{{ mode.label }}</span>
+            </button>
+          </div>
+          <div v-if="supportsThumbSize(layoutMode)" class="thumbSwitch" role="group" aria-label="缩略图大小">
+            <IconPhoto :size="14" class="thumbIcon" aria-hidden="true" />
+            <button
+              v-for="size in thumbSizeOptions"
+              :key="size.value"
+              type="button"
+              class="thumbButton"
+              :class="{ active: thumbSize === size.value }"
+              :aria-pressed="thumbSize === size.value"
+              :aria-label="`缩略图${size.label}`"
+              :data-thumb-size="size.value"
+              @click="setThumbSize(size.value)">
+              {{ size.label }}
+            </button>
+          </div>
+          <span v-else class="layoutHint">列表视图使用固定行高缩略图</span>
+        </div>
+
+        <div v-if="hasActiveFilters" class="activeFilters" role="region" aria-label="当前筛选条件">
+          <span class="activeFiltersLabel">当前筛选</span>
+          <button
+            v-for="chip in activeFilterChips"
+            :key="chip.key"
+            type="button"
+            class="activeFilterChip"
+            :aria-label="`移除筛选 ${chip.label}`"
+            :title="`移除筛选 ${chip.label}`"
+            @click="removeActiveFilter(chip.key)">
+            <span class="activeFilterChipText">{{ chip.label }}</span>
+            <IconX :size="12" aria-hidden="true" />
+          </button>
+          <button type="button" class="activeFiltersClear" @click="clearFilters">清除全部筛选</button>
+        </div>
+
         <div class="filterRow">
           <div class="filterGroup" role="group" aria-label="按类型筛选">
             <button
@@ -204,6 +266,68 @@
               <span v-if="tag.count > 0" class="tagCount">{{ tag.count }}</span>
             </button>
           </div>
+        </div>
+
+        <div v-if="selectedCount > 0" class="batchBar" role="region" aria-label="批量操作" data-testid="asset-batch-bar">
+          <div class="batchSummary">
+            <button
+              type="button"
+              class="batchSelectAll"
+              :aria-pressed="allLoadedSelected"
+              :disabled="batchBusy || items.length === 0"
+              @click="toggleSelectAllLoaded">
+              {{ allLoadedSelected ? "取消全选" : "全选已显示" }}
+            </button>
+            <span class="batchCount" role="status" aria-live="polite">已选 {{ selectedCount }} 项</span>
+            <button type="button" class="batchClear" :disabled="batchBusy" @click="clearSelection">取消选择</button>
+          </div>
+          <div class="batchActions">
+            <button type="button" class="batchButton" :disabled="batchBusy" @click="runBatchFavorite(true)">
+              <IconStar :size="14" aria-hidden="true" /><span>收藏</span>
+            </button>
+            <button type="button" class="batchButton" :disabled="batchBusy" @click="runBatchFavorite(false)">
+              <IconStarOff :size="14" aria-hidden="true" /><span>取消收藏</span>
+            </button>
+            <button type="button" class="batchButton" :disabled="batchBusy" @click="openBatchMove">
+              <IconFolderSymlink :size="14" aria-hidden="true" /><span>移动</span>
+            </button>
+            <button type="button" class="batchButton" :disabled="batchBusy" @click="openBatchTags('add')">
+              <IconTag :size="14" aria-hidden="true" /><span>添加标签</span>
+            </button>
+            <button type="button" class="batchButton" :disabled="batchBusy" @click="openBatchTags('remove')">
+              <IconTag :size="14" aria-hidden="true" /><span>移除标签</span>
+            </button>
+            <button type="button" class="batchButton batchButtonDanger" :disabled="batchBusy" @click="runBatchDelete">
+              <IconTrash :size="14" aria-hidden="true" /><span>删除</span>
+            </button>
+          </div>
+        </div>
+
+        <div
+          v-if="batchReport"
+          class="batchReport"
+          :class="{ hasFailures: batchReport.failed.length > 0 }"
+          role="status"
+          aria-live="polite"
+          data-testid="asset-batch-result">
+          <div class="batchReportHead">
+            <span class="batchReportTitle">{{ batchReportTitle }}</span>
+            <button type="button" class="batchReportClose" aria-label="关闭批量结果" @click="batchReport = null">
+              <IconX :size="13" aria-hidden="true" />
+            </button>
+          </div>
+          <ul v-if="batchReport.failed.length" class="batchFailureList" aria-label="失败项">
+            <li
+              v-for="failure in batchReport.failed"
+              :key="failure.id"
+              class="batchFailureItem"
+              :data-failure-id="failure.id">
+              <span class="batchFailureName" :title="failure.name">{{ failure.name }}</span>
+              <span class="batchFailureMsg">
+                {{ failure.message }}<template v-if="failure.status">（HTTP {{ failure.status }}<template v-if="failure.code"> · {{ failure.code }}</template>）</template>
+              </span>
+            </li>
+          </ul>
         </div>
 
         <!-- 加载失败 -->
@@ -248,16 +372,25 @@
 
         <!-- 素材网格 -->
         <template v-else>
-          <div class="assetGrid" :class="{ refreshing: loading }">
+          <div
+            class="assetGrid"
+            :class="[`layout-${layoutMode}`, { refreshing: loading }]"
+            :style="{ '--assetTileMin': `${thumbMinPx}px` }"
+            :data-layout="layoutMode"
+            :data-thumb-size="layoutMode === 'list' ? undefined : thumbSize">
             <assetCard
               v-for="asset in items"
               :key="asset.id"
               :asset="asset"
+              :layout="layoutMode"
+              :selected="selectedIds.has(asset.id)"
+              :active="previewOpen && previewAsset?.id === asset.id"
               :busy="busyIds.has(asset.id)"
               @preview="openPreview(asset)"
               @download="downloadAsset(asset)"
               @favorite="toggleFavorite(asset)"
-              @move="openAssetMove(asset)" />
+              @move="openAssetMove(asset)"
+              @toggle-select="onToggleSelect(asset)" />
           </div>
           <div class="libraryFoot">
             <span class="footCount">共 {{ total }} 个素材 · 已显示 {{ items.length }} 个</span>
@@ -287,7 +420,11 @@
     <assetPreviewDialog
       v-model="previewOpen"
       :asset="previewAsset"
+      :items="items"
+      :folder-label="previewFolderLabel"
+      :library-label="libraryLabel"
       :scope="scope"
+      @select="onPreviewSelect"
       @updated="onAssetUpdated"
       @deleted="onAssetDeleted" />
 
@@ -297,9 +434,17 @@
       :target-name="moveTargetName"
       :options="moveOptions"
       :current-target-id="moveCurrentTargetId"
-      :busy="moveBusy"
+      :busy="moveBusy || batchBusy"
       :error="moveError"
       @confirm="confirmMove" />
+
+    <assetTagBatchDialog
+      v-model="tagBatchOpen"
+      :mode="tagBatchMode"
+      :count="selectedCount"
+      :busy="batchBusy"
+      :error="tagBatchError"
+      @confirm="confirmBatchTags" />
   </section>
 </template>
 
@@ -308,10 +453,12 @@ import { computed, onBeforeUnmount, watch, ref } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import {
   IconAlertCircle,
+  IconChevronLeft,
   IconChevronDown,
   IconChevronRight,
   IconClock,
   IconCloudUpload,
+  IconColumns,
   IconFileText,
   IconFolder,
   IconFolderOpen,
@@ -319,6 +466,7 @@ import {
   IconFolderSymlink,
   IconInbox,
   IconLayoutGrid,
+  IconLayoutList,
   IconMusic,
   IconPencil,
   IconPhoto,
@@ -328,6 +476,8 @@ import {
   IconSparkles,
   IconStack2,
   IconStar,
+  IconStarOff,
+  IconTag,
   IconTrash,
   IconVideo,
   IconX,
@@ -337,6 +487,7 @@ import assetCard from "./assetCard.vue";
 import assetUploadDialog from "./assetUploadDialog.vue";
 import assetPreviewDialog from "./assetPreviewDialog.vue";
 import assetMoveDialog from "./assetMoveDialog.vue";
+import assetTagBatchDialog from "./assetTagBatchDialog.vue";
 import {
   assetMoveTargets,
   folderMoveTargets,
@@ -345,6 +496,7 @@ import {
   type FolderOption,
 } from "./assetFolders";
 import {
+  batchAssets,
   createFolder,
   deleteFolder,
   getFolderTree,
@@ -354,18 +506,44 @@ import {
   updateFolder,
 } from "./api";
 import type {
+  AssetBatchAction,
   AssetLibraryView,
   AssetMediaType,
   AssetQuery,
   AssetScope,
   AssetSort,
   AssetView,
+  BatchAssetsRequest,
+  BatchResult,
   FolderNode,
   FolderView,
   TagCount,
 } from "./types";
 import { describeAssetError, isAssetConflictError } from "./assetErrors";
+import { mediaTypeLabel } from "./assetFormat";
 import { triggerDownload } from "./playback";
+import {
+  LAYOUT_MODES,
+  THUMB_SIZE_OPTIONS,
+  isAllSelected,
+  loadViewPrefs,
+  removeFromSelection,
+  saveViewPrefs,
+  supportsThumbSize,
+  thumbMinTilePx,
+  toggleSelectAll,
+  toggleSelection,
+  type AssetLayoutMode,
+  type AssetThumbSize,
+} from "./assetWorkspace";
+import {
+  batchActionLabel,
+  buildBatchRequest,
+  shouldRemoveAfterBatchItem,
+  summarizeBatchResult,
+  type BatchOptions,
+  type BatchReport,
+} from "./assetBatch";
 
 const PAGE_SIZE = 24;
 const MAX_FOLDER_NAME_LENGTH = 255;
@@ -416,12 +594,25 @@ const uploadFolderId = ref<string | null>(null);
 const previewOpen = ref(false);
 const previewAsset = ref<AssetView | null>(null);
 const moveOpen = ref(false);
-const moveMode = ref<"folder" | "asset">("asset");
+const moveMode = ref<"folder" | "asset" | "batch">("asset");
 const moveTarget = ref<FolderView | AssetView | null>(null);
 const moveOptions = ref<FolderOption[]>([]);
 const moveCurrentTargetId = ref<string | null>(null);
 const moveBusy = ref(false);
 const moveError = ref("");
+
+const layoutModes = LAYOUT_MODES;
+const thumbSizeOptions = THUMB_SIZE_OPTIONS;
+const initialPrefs = loadViewPrefs(props.scope, props.projectId ?? null);
+const layoutMode = ref<AssetLayoutMode>(initialPrefs.mode);
+const thumbSize = ref<AssetThumbSize>(initialPrefs.thumbSize);
+const categoryCollapsed = ref(false);
+const selectedIds = ref<Set<string>>(new Set());
+const batchBusy = ref(false);
+const batchReport = ref<BatchReport | null>(null);
+const tagBatchOpen = ref(false);
+const tagBatchMode = ref<"add" | "remove">("add");
+const tagBatchError = ref("");
 
 let listSeq = 0;
 let listAbort: AbortController | null = null;
@@ -445,10 +636,71 @@ const uploadFolderLabel = computed(() => {
   return folderPathLabel(folderTree.value, id) || "所选文件夹";
 });
 const moveTargetName = computed(() => {
+  if (moveMode.value === "batch") return `已选 ${selectedIds.value.size} 项素材`;
   const target = moveTarget.value;
   if (!target) return "";
   return moveMode.value === "folder" ? (target as FolderView).name : (target as AssetView).name;
 });
+
+const thumbMinPx = computed(() => thumbMinTilePx(thumbSize.value));
+const selectedCount = computed(() => selectedIds.value.size);
+const loadedIds = computed(() => items.value.map(item => item.id));
+const allLoadedSelected = computed(() => isAllSelected(selectedIds.value, loadedIds.value));
+
+const libraryLabel = computed(() => {
+  if (!isProjectScope.value) return "个人素材库";
+  const project = props.projectName ? `「${props.projectName}」` : "";
+  return props.projectId !== null && props.projectId !== undefined
+    ? `项目素材库${project || ` #${props.projectId}`}`
+    : "项目素材库";
+});
+
+function folderNameById(id: string): string {
+  return folderPathLabel(folderTree.value, id) || "所选文件夹";
+}
+
+const previewFolderLabel = computed(() => {
+  const asset = previewAsset.value;
+  if (!asset) return "";
+  return asset.folderId ? folderNameById(asset.folderId) : "根目录（未分类）";
+});
+
+const activeFilterChips = computed<Array<{ key: string; label: string }>>(() => {
+  const chips: Array<{ key: string; label: string }> = [];
+  if (appliedSearch.value) chips.push({ key: "search", label: `搜索：${appliedSearch.value}` });
+  for (const type of selectedTypes.value) {
+    chips.push({ key: `type:${type}`, label: `类型：${mediaTypeLabel(type)}` });
+  }
+  for (const tag of selectedTags.value) chips.push({ key: `tag:${tag}`, label: `标签：#${tag}` });
+  if (folderFilter.value === "root") {
+    chips.push({ key: "folder", label: "文件夹：未分类" });
+  } else if (folderFilter.value !== "all") {
+    chips.push({ key: "folder", label: `文件夹：${folderNameById(folderFilter.value)}` });
+  }
+  if (activeView.value !== "library") {
+    const label = viewTabs.value.find(tab => tab.value === activeView.value)?.label ?? "视图";
+    chips.push({ key: "view", label: `视图：${label}` });
+  }
+  return chips;
+});
+
+const batchReportTitle = computed(() => {
+  const report = batchReport.value;
+  if (!report) return "";
+  const label = batchActionLabel(report.action);
+  if (report.failed.length === 0) return `${label}完成：成功 ${report.succeeded} 项`;
+  return `${label}：成功 ${report.succeeded} 项，失败 ${report.failed.length} 项`;
+});
+
+const LAYOUT_ICONS: Record<AssetLayoutMode, unknown> = {
+  grid: IconLayoutGrid,
+  masonry: IconColumns,
+  list: IconLayoutList,
+};
+
+function layoutIcon(mode: AssetLayoutMode): unknown {
+  return LAYOUT_ICONS[mode] ?? IconLayoutGrid;
+}
 
 const typeFilters: Array<{ value: AssetMediaType; label: string; icon: unknown }> = [
   { value: "image", label: "图片", icon: IconPhoto },
@@ -568,6 +820,11 @@ async function fetchAssets(append = false): Promise<void> {
       items.value = [...items.value, ...result.items.filter(item => !existing.has(item.id))];
     } else {
       items.value = result.items;
+      if (selectedIds.value.size > 0) {
+        const loaded = new Set(result.items.map(item => item.id));
+        const kept = [...selectedIds.value].filter(id => loaded.has(id));
+        if (kept.length !== selectedIds.value.size) selectedIds.value = new Set(kept);
+      }
     }
     total.value = result.total;
     nextCursor.value = result.nextCursor ?? null;
@@ -672,6 +929,51 @@ function clearFilters(): void {
   sort.value = "updated_desc";
 }
 
+function persistViewPrefs(): void {
+  saveViewPrefs(props.scope, props.projectId ?? null, { mode: layoutMode.value, thumbSize: thumbSize.value });
+}
+
+function setLayoutMode(mode: AssetLayoutMode): void {
+  if (layoutMode.value === mode) return;
+  layoutMode.value = mode;
+  persistViewPrefs();
+}
+
+function setThumbSize(size: AssetThumbSize): void {
+  if (thumbSize.value === size) return;
+  thumbSize.value = size;
+  persistViewPrefs();
+}
+
+function removeActiveFilter(key: string): void {
+  if (key === "search") {
+    clearSearch();
+    return;
+  }
+  if (key === "folder") {
+    folderFilter.value = "all";
+    return;
+  }
+  if (key === "view") {
+    activeView.value = "library";
+    return;
+  }
+  if (key.startsWith("type:")) {
+    const type = key.slice(5);
+    selectedTypes.value = selectedTypes.value.filter(item => item !== type);
+    return;
+  }
+  if (key.startsWith("tag:")) {
+    const tag = key.slice(4);
+    selectedTags.value = selectedTags.value.filter(item => item !== tag);
+  }
+}
+
+function onPreviewSelect(id: string): void {
+  const found = items.value.find(item => item.id === id);
+  if (found) previewAsset.value = found;
+}
+
 function openUpload(): void {
   if (!ready.value || !canUpload.value) return;
   uploadFolderId.value = selectedFolderId.value;
@@ -737,6 +1039,7 @@ function onAssetUpdated(updated: AssetView): void {
 }
 
 function onAssetDeleted(asset: AssetView): void {
+  selectedIds.value = removeFromSelection(selectedIds.value, asset.id);
   removeFromItems(asset.id);
   void reloadFolders();
   void reloadTags();
@@ -862,6 +1165,10 @@ function openAssetMove(asset: AssetView): void {
 }
 
 async function confirmMove(targetId: string | null): Promise<void> {
+  if (moveMode.value === "batch") {
+    await confirmBatchMove(targetId);
+    return;
+  }
   const target = moveTarget.value;
   if (!target || moveBusy.value) return;
   const scopeEpoch = `${props.scope}:${props.projectId ?? ""}`;
@@ -913,6 +1220,214 @@ async function confirmMove(targetId: string | null): Promise<void> {
   }
 }
 
+// ------------------------------------------------------------------ 批量操作（#24）
+
+function namesFor(ids: ReadonlyArray<string>): Record<string, string> {
+  const names: Record<string, string> = {};
+  for (const item of items.value) names[item.id] = item.name;
+  for (const id of ids) {
+    if (!(id in names)) names[id] = id;
+  }
+  return names;
+}
+
+function onToggleSelect(asset: AssetView): void {
+  if (batchBusy.value) return;
+  selectedIds.value = toggleSelection(selectedIds.value, asset.id);
+}
+
+function toggleSelectAllLoaded(): void {
+  if (batchBusy.value) return;
+  selectedIds.value = toggleSelectAll(selectedIds.value, loadedIds.value);
+}
+
+function clearSelection(): void {
+  if (batchBusy.value) return;
+  selectedIds.value = new Set();
+}
+
+function currentScopeKey(): string {
+  return `${props.scope}:${props.projectId ?? ""}`;
+}
+
+async function applyBatchOutcome(
+  action: AssetBatchAction,
+  result: BatchResult,
+  names: Record<string, string>,
+): Promise<void> {
+  const report = summarizeBatchResult(action, result, names);
+  const failedIds = new Set(report.failed.map(failure => failure.id));
+  const removedIds = new Set<string>();
+  for (const entry of result.results ?? []) {
+    if (!entry?.ok) continue;
+    if (action === "delete") {
+      removedIds.add(entry.id);
+      continue;
+    }
+    const updated = entry.asset ?? null;
+    if (!updated) {
+      if (action === "unfavorite" && activeView.value === "favorites") removedIds.add(entry.id);
+      continue;
+    }
+    const remove = shouldRemoveAfterBatchItem(updated, action, true, {
+      activeView: activeView.value,
+      folderFilter: folderFilter.value,
+    });
+    if (remove) {
+      removedIds.add(entry.id);
+      continue;
+    }
+    if (previewAsset.value?.id === updated.id) previewAsset.value = updated;
+    const index = items.value.findIndex(item => item.id === updated.id);
+    if (index >= 0) {
+      const next = [...items.value];
+      next[index] = updated;
+      items.value = next;
+    }
+  }
+  for (const id of removedIds) removeFromItems(id);
+  // 只保留失败且仍在当前列表中的素材为选中项，便于用户直接重试。
+  const remaining = new Set(items.value.map(item => item.id));
+  selectedIds.value = new Set([...selectedIds.value].filter(id => failedIds.has(id) && remaining.has(id)));
+  batchReport.value = report;
+  const label = batchActionLabel(action);
+  if (report.succeeded > 0) {
+    ElMessage.success(
+      report.failed.length > 0
+        ? `${label}：成功 ${report.succeeded} 项，失败 ${report.failed.length} 项`
+        : `${label}完成：成功 ${report.succeeded} 项`,
+    );
+  } else if (report.failed.length > 0) {
+    ElMessage.warning(`${label}未完成，请检查下方失败原因`);
+  }
+  void reloadFolders();
+  if (action === "addTags" || action === "removeTags" || action === "delete") void reloadTags();
+  if (report.failed.length > 0) void fetchAssets(false);
+}
+
+async function executeBatch(action: AssetBatchAction, options?: BatchOptions): Promise<void> {
+  if (batchBusy.value) return;
+  const ids = [...selectedIds.value];
+  const names = namesFor(ids);
+  let request: BatchAssetsRequest;
+  try {
+    request = buildBatchRequest(action, ids, { scope: props.scope, projectId: props.projectId ?? null }, options);
+  } catch (error) {
+    ElMessage.warning(error instanceof Error ? error.message : "批量操作参数无效");
+    return;
+  }
+  const scopeEpoch = currentScopeKey();
+  batchBusy.value = true;
+  try {
+    const result = await batchAssets(request);
+    if (scopeEpoch !== currentScopeKey()) return;
+    await applyBatchOutcome(action, result, names);
+  } catch (error) {
+    if (scopeEpoch !== currentScopeKey()) return;
+    ElMessage.error(describeAssetError(error, `批量${batchActionLabel(action)}失败，请重试`));
+  } finally {
+    batchBusy.value = false;
+  }
+}
+
+function runBatchFavorite(favorite: boolean): void {
+  void executeBatch(favorite ? "favorite" : "unfavorite");
+}
+
+function openBatchMove(): void {
+  if (batchBusy.value || selectedIds.value.size === 0) return;
+  moveMode.value = "batch";
+  moveTarget.value = null;
+  moveCurrentTargetId.value = null;
+  moveOptions.value = assetMoveTargets(folderTree.value);
+  moveError.value = "";
+  moveOpen.value = true;
+}
+
+async function confirmBatchMove(targetId: string | null): Promise<void> {
+  if (batchBusy.value || moveBusy.value) return;
+  const ids = [...selectedIds.value];
+  const names = namesFor(ids);
+  let request: BatchAssetsRequest;
+  try {
+    request = buildBatchRequest("move", ids, { scope: props.scope, projectId: props.projectId ?? null }, { folderId: targetId });
+  } catch (error) {
+    moveError.value = error instanceof Error ? error.message : "请选择目标文件夹";
+    return;
+  }
+  const scopeEpoch = currentScopeKey();
+  moveBusy.value = true;
+  batchBusy.value = true;
+  moveError.value = "";
+  try {
+    const result = await batchAssets(request);
+    if (scopeEpoch !== currentScopeKey()) return;
+    moveOpen.value = false;
+    await applyBatchOutcome("move", result, names);
+  } catch (error) {
+    if (scopeEpoch !== currentScopeKey()) return;
+    moveError.value = describeAssetError(error, "批量移动失败，请重试");
+  } finally {
+    moveBusy.value = false;
+    batchBusy.value = false;
+  }
+}
+
+function openBatchTags(mode: "add" | "remove"): void {
+  if (batchBusy.value || selectedIds.value.size === 0) return;
+  tagBatchMode.value = mode;
+  tagBatchError.value = "";
+  tagBatchOpen.value = true;
+}
+
+async function confirmBatchTags(raw: string): Promise<void> {
+  if (batchBusy.value) return;
+  const action: AssetBatchAction = tagBatchMode.value === "add" ? "addTags" : "removeTags";
+  const ids = [...selectedIds.value];
+  const names = namesFor(ids);
+  let request: BatchAssetsRequest;
+  try {
+    request = buildBatchRequest(action, ids, { scope: props.scope, projectId: props.projectId ?? null }, { tags: raw });
+  } catch (error) {
+    tagBatchError.value = error instanceof Error ? error.message : "标签格式不正确";
+    return;
+  }
+  const scopeEpoch = currentScopeKey();
+  tagBatchError.value = "";
+  batchBusy.value = true;
+  try {
+    const result = await batchAssets(request);
+    if (scopeEpoch !== currentScopeKey()) return;
+    tagBatchOpen.value = false;
+    await applyBatchOutcome(action, result, names);
+  } catch (error) {
+    if (scopeEpoch !== currentScopeKey()) return;
+    tagBatchError.value = describeAssetError(error, "批量更新标签失败，请重试");
+  } finally {
+    batchBusy.value = false;
+  }
+}
+
+async function runBatchDelete(): Promise<void> {
+  if (batchBusy.value || selectedIds.value.size === 0) return;
+  try {
+    await ElMessageBox.confirm(
+      `确定删除所选的 ${selectedIds.value.size} 个素材？删除后将无法恢复；部分素材可能因权限不足被跳过，结果会逐项列出。`,
+      "批量删除素材",
+      { type: "warning", confirmButtonText: "删除", cancelButtonText: "取消" },
+    );
+  } catch {
+    return;
+  }
+  await executeBatch("delete", { confirmed: true });
+}
+
+function closeTransient(): void {
+  previewOpen.value = false;
+  if (!moveBusy.value) moveOpen.value = false;
+  if (!batchBusy.value) tagBatchOpen.value = false;
+}
+
 // ------------------------------------------------------------------ 响应式数据加载
 
 /**
@@ -943,6 +1458,15 @@ function resetScopeState(): void {
   moveCurrentTargetId.value = null;
   moveBusy.value = false;
   moveError.value = "";
+  selectedIds.value = new Set();
+  batchBusy.value = false;
+  batchReport.value = null;
+  tagBatchOpen.value = false;
+  tagBatchError.value = "";
+  categoryCollapsed.value = false;
+  const prefs = loadViewPrefs(props.scope, props.projectId ?? null);
+  layoutMode.value = prefs.mode;
+  thumbSize.value = prefs.thumbSize;
   searchInput.value = "";
   appliedSearch.value = "";
   selectedTypes.value = [];
@@ -977,6 +1501,7 @@ watch(
 watch(
   queryKey,
   () => {
+    if (selectedIds.value.size > 0) selectedIds.value = new Set();
     void fetchAssets(false);
   },
   { immediate: true },
@@ -1011,6 +1536,8 @@ defineExpose({
     void reloadFolders();
     void reloadTags();
   },
+  /** 浮窗收起时只关闭临时弹层（预览/移动/标签），保留筛选、布局与多选，供再次打开时恢复。 */
+  closeTransient,
 });
 </script>
 
@@ -1082,6 +1609,10 @@ defineExpose({
   grid-template-columns: 224px minmax(0, 1fr);
   gap: 18px;
   align-items: start;
+}
+
+.libraryWorkspace.categoryCollapsed {
+  grid-template-columns: minmax(0, 1fr);
 }
 
 /* ==================== 文件夹侧栏 ==================== */
@@ -1461,6 +1992,367 @@ defineExpose({
   color: var(--tf-text, #f3f5f9);
 }
 
+/* ==================== 布局与缩略图控制 ==================== */
+
+.displayRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.toolbarToggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--tf-line);
+  background: var(--tf-glass-card);
+  color: var(--tf-text-2);
+  font-size: 12px;
+  cursor: pointer;
+  transition:
+    color 140ms ease,
+    border-color 140ms ease,
+    background-color 140ms ease;
+}
+
+.toolbarToggle:hover {
+  color: var(--tf-text);
+  border-color: color-mix(in srgb, var(--tf-accent) 34%, var(--tf-line));
+}
+
+.layoutSwitch {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 999px;
+  border: 1px solid var(--tf-line);
+  background: var(--tf-glass-card);
+}
+
+.layoutButton {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: none;
+  background: transparent;
+  color: var(--tf-text-2);
+  font-size: 12px;
+  cursor: pointer;
+  transition:
+    color 140ms ease,
+    background-color 140ms ease;
+}
+
+.layoutButton:hover {
+  color: var(--tf-text);
+}
+
+.layoutButton.active {
+  color: var(--tf-text);
+  background: var(--tf-accent-soft);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tf-accent) 34%, transparent);
+}
+
+.layoutButton.active svg {
+  color: var(--tf-accent);
+}
+
+.thumbSwitch {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 32px;
+  padding: 0 4px 0 8px;
+  border-radius: 999px;
+  border: 1px solid var(--tf-line);
+  background: var(--tf-glass-card);
+  color: var(--tf-text-3);
+}
+
+.thumbIcon {
+  margin-right: 2px;
+}
+
+.thumbButton {
+  min-width: 28px;
+  height: 24px;
+  padding: 0 7px;
+  border-radius: 999px;
+  border: none;
+  background: transparent;
+  color: var(--tf-text-2);
+  font-size: 11.5px;
+  cursor: pointer;
+  transition:
+    color 140ms ease,
+    background-color 140ms ease;
+}
+
+.thumbButton:hover {
+  color: var(--tf-text);
+}
+
+.thumbButton.active {
+  color: var(--tf-text);
+  background: var(--tf-accent-soft);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tf-accent) 34%, transparent);
+}
+
+.layoutHint {
+  font-size: 11.5px;
+  color: var(--tf-text-3);
+}
+
+/* ==================== 已应用筛选 ==================== */
+
+.activeFilters {
+  display: flex;
+  align-items: center;
+  gap: 6px 8px;
+  flex-wrap: wrap;
+  padding: 8px 10px;
+  border-radius: 14px;
+  border: 1px dashed color-mix(in srgb, var(--tf-accent) 30%, var(--tf-line));
+  background: color-mix(in srgb, var(--tf-glass-card) 72%, transparent);
+}
+
+.activeFiltersLabel {
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  color: var(--tf-text-3);
+}
+
+.activeFilterChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 260px;
+  height: 24px;
+  padding: 0 8px 0 10px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--tf-accent) 40%, transparent);
+  background: var(--tf-accent-soft);
+  color: var(--tf-text);
+  font-size: 11.5px;
+  cursor: pointer;
+  transition: border-color 140ms ease;
+}
+
+.activeFilterChip:hover {
+  border-color: color-mix(in srgb, var(--tf-accent) 70%, transparent);
+}
+
+.activeFilterChipText {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.activeFiltersClear {
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--tf-accent);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.activeFiltersClear:hover {
+  background: var(--tf-glass-inset);
+}
+
+/* ==================== 批量操作 ==================== */
+
+.batchBar {
+  position: sticky;
+  top: 6px;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+  flex-wrap: wrap;
+  padding: 9px 12px;
+  border-radius: 16px;
+  border: 1px solid color-mix(in srgb, var(--tf-accent) 34%, var(--tf-line));
+  background: var(--tf-glass-elevated, var(--tf-glass-card));
+  box-shadow:
+    inset 0 1px 0 var(--tf-specular-top),
+    var(--tf-shadow-card);
+  backdrop-filter: blur(20px) saturate(1.15);
+  -webkit-backdrop-filter: blur(20px) saturate(1.15);
+}
+
+.batchSummary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.batchSelectAll,
+.batchClear {
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--tf-line);
+  background: var(--tf-glass-card);
+  color: var(--tf-text-2);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.batchSelectAll:hover:not(:disabled),
+.batchClear:hover:not(:disabled) {
+  color: var(--tf-text);
+  border-color: color-mix(in srgb, var(--tf-accent) 34%, var(--tf-line));
+}
+
+.batchCount {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--tf-text);
+  font-variant-numeric: tabular-nums;
+}
+
+.batchActions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.batchButton {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--tf-line);
+  background: var(--tf-glass-card);
+  color: var(--tf-text-2);
+  font-size: 12px;
+  cursor: pointer;
+  transition:
+    color 140ms ease,
+    border-color 140ms ease,
+    background-color 140ms ease;
+}
+
+.batchButton:hover:not(:disabled) {
+  color: var(--tf-text);
+  border-color: color-mix(in srgb, var(--tf-accent) 40%, var(--tf-line));
+  background: var(--tf-accent-soft);
+}
+
+.batchButton:disabled,
+.batchSelectAll:disabled,
+.batchClear:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.batchButtonDanger:hover:not(:disabled) {
+  color: #e5484d;
+  border-color: color-mix(in srgb, #e5484d 45%, transparent);
+  background: color-mix(in srgb, #e5484d 10%, transparent);
+}
+
+.batchReport {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  border: 1px solid color-mix(in srgb, var(--tf-accent) 34%, var(--tf-line));
+  background: color-mix(in srgb, var(--tf-glass-card) 82%, transparent);
+  color: var(--tf-text);
+  font-size: 12.5px;
+}
+
+.batchReport.hasFailures {
+  border-color: color-mix(in srgb, #e5484d 45%, var(--tf-line));
+}
+
+.batchReportHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.batchReportTitle {
+  font-weight: 600;
+}
+
+.batchReportClose {
+  width: 24px;
+  height: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--tf-text-3);
+  cursor: pointer;
+}
+
+.batchReportClose:hover {
+  color: var(--tf-text);
+  background: var(--tf-glass-inset);
+}
+
+.batchFailureList {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 180px;
+  overflow-y: auto;
+}
+
+.batchFailureItem {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  padding: 5px 8px;
+  border-radius: 8px;
+  background: color-mix(in srgb, #e5484d 8%, transparent);
+}
+
+.batchFailureName {
+  flex: 0 1 auto;
+  max-width: 45%;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.batchFailureMsg {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: color-mix(in srgb, #e5484d 72%, var(--tf-text));
+  word-break: break-word;
+}
+
 /* ==================== 筛选行 ==================== */
 
 .filterRow {
@@ -1598,9 +2490,27 @@ defineExpose({
 
 .assetGrid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(206px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(var(--assetTileMin, 196px), 1fr));
   gap: 14px;
   transition: opacity 160ms ease;
+}
+
+.assetGrid.layout-masonry {
+  display: block;
+  columns: var(--assetTileMin, 196px);
+  column-gap: 14px;
+}
+
+.assetGrid.layout-masonry :deep(.assetCard) {
+  width: 100%;
+  break-inside: avoid;
+  margin: 0 0 14px;
+}
+
+.assetGrid.layout-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
 }
 
 .assetGrid.refreshing {
@@ -1676,7 +2586,11 @@ defineExpose({
   .folderAction,
   .filterChip,
   .viewTab,
-  .folderItem {
+  .folderItem,
+  .layoutButton,
+  .thumbButton,
+  .toolbarToggle,
+  .batchButton {
     transition-duration: 0.01ms !important;
   }
 }

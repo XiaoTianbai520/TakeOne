@@ -110,11 +110,11 @@
           class="floatingAssets"
           title="素材库"
           ariaLabel="素材库浮窗"
+          persistent
           :width="940"
           :initialLeft="22"
           :initialTop="104">
           <workspaceAssetLibrary
-            v-if="assetsVisible"
             ref="assetLibraryRef"
             :key="workspaceStore.project?.id ?? 'none'"
             :projectId="workspaceStore.project?.id ?? null"
@@ -275,6 +275,10 @@ function finishProjectName(event: KeyboardEvent) {
 }
 
 const assetLibraryRef = ref<InstanceType<typeof workspaceAssetLibrary>>();
+// 浮窗关闭时仅隐藏素材库（保留当前会话的筛选/视图/选择），并收起其内部临时弹层，避免残留。
+watch(assetsVisible, visible => {
+  if (!visible) assetLibraryRef.value?.closeTransient();
+});
 const settingsVisible = ref(false);
 const settingsPanel = ref("");
 function openAdminSettings() { settingsPanel.value = "admin"; settingsVisible.value = true; }

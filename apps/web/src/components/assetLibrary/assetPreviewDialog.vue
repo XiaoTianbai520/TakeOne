@@ -7,9 +7,34 @@
             <h2 id="assetPreviewTitle" class="previewTitle">素材预览</h2>
             <span v-if="current" class="previewTypeBadge" :class="`type-${current.mediaType}`">{{ typeLabel }}</span>
           </div>
-          <button type="button" class="modalClose" aria-label="关闭预览" @click="close">
-            <IconX :size="17" aria-hidden="true" />
-          </button>
+          <div class="previewHeaderRight">
+            <div v-if="showNav" class="previewNav" role="group" aria-label="逐份预览">
+              <button
+                type="button"
+                class="previewNavButton"
+                aria-label="上一份素材"
+                title="上一份"
+                data-testid="asset-preview-prev"
+                :disabled="!navState.prevId"
+                @click="goRelative(-1)">
+                <IconChevronLeft :size="16" aria-hidden="true" />
+              </button>
+              <span class="previewNavPos" data-testid="asset-preview-position">{{ navState.positionLabel }}</span>
+              <button
+                type="button"
+                class="previewNavButton"
+                aria-label="下一份素材"
+                title="下一份"
+                data-testid="asset-preview-next"
+                :disabled="!navState.nextId"
+                @click="goRelative(1)">
+                <IconChevronRight :size="16" aria-hidden="true" />
+              </button>
+            </div>
+            <button type="button" class="modalClose" aria-label="关闭预览" @click="close">
+              <IconX :size="17" aria-hidden="true" />
+            </button>
+          </div>
         </header>
 
         <div v-if="current" class="previewBody">
@@ -212,6 +237,26 @@
                 <p v-if="tagError" class="sideError" role="alert">{{ tagError }}</p>
                 <p v-else-if="current.capabilities.canEdit" class="sideHint">用标签归类素材，列表可按标签筛选。</p>
               </section>
+
+              <section class="sideSection detailSection">
+                <button
+                  type="button"
+                  class="detailToggle"
+                  :aria-expanded="detailExpanded"
+                  aria-controls="assetPreviewDetails"
+                  data-testid="asset-detail-toggle"
+                  @click="detailExpanded = !detailExpanded">
+                  <span class="sideLabel">详细信息</span>
+                  <span class="detailToggleHint">{{ detailExpanded ? "收起" : "展开" }}</span>
+                  <component :is="detailExpanded ? IconChevronDown : IconChevronRight" :size="14" aria-hidden="true" />
+                </button>
+                <dl v-if="detailExpanded" id="assetPreviewDetails" class="detailList" data-testid="asset-detail-list">
+                  <div v-for="row in detailRows" :key="row.key" class="detailRow" :data-detail-key="row.key">
+                    <dt>{{ row.label }}</dt>
+                    <dd :title="row.title">{{ row.value }}</dd>
+                  </div>
+                </dl>
+              </section>
             </div>
 
             <footer class="sideFooter">
@@ -243,6 +288,9 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import {
   IconAlertCircle,
+  IconChevronDown,
+  IconChevronLeft,
+  IconChevronRight,
   IconDownload,
   IconFileText,
   IconHeadphones,
@@ -271,6 +319,8 @@ import type { AssetScope, AssetTextContent, AssetView, UpdateAssetRequest } from
 import { formatAssetDate, formatBytes, formatDuration, mediaTypeLabel } from "./assetFormat";
 import { describeAssetError, isAssetConflictError } from "./assetErrors";
 import { resolvePlaybackSource, triggerDownload } from "./playback";
+import { previewNavState, stepPreviewId } from "./assetPreviewNav";
+import { buildAssetDetailRows } from "./assetDetails";
 
 const MIN_ZOOM = 0.5;
 const MAX_ZOOM = 4;
@@ -282,12 +332,17 @@ const props = defineProps<{
   modelValue: boolean;
   asset: AssetView | null;
   scope: AssetScope;
+  /** 当前筛选结果列表（用于逐份切换，不改变筛选范围）。 */
+  items?: AssetView[];
+  folderLabel?: string;
+  libraryLabel?: string;
 }>();
 
 const emit = defineEmits<{
   "update:modelValue": [value: boolean];
   updated: [asset: AssetView];
   deleted: [asset: AssetView];
+  select: [id: string];
 }>();
 
 const current = ref<AssetView | null>(null);
@@ -301,6 +356,7 @@ const saving = ref(false);
 const deleting = ref(false);
 const actionError = ref("");
 const conflictMessage = ref("");
+const detailExpanded = ref(false);
 
 const textContent = ref<AssetTextContent | null>(null);
 const textLoading = ref(false);
@@ -326,6 +382,23 @@ const sizeLabel = computed(() => formatBytes(current.value?.sizeBytes));
 const dateLabel = computed(() => formatAssetDate(current.value?.updatedAt));
 const zoomPercent = computed(() => Math.round(zoom.value * 100));
 const nameDirty = computed(() => !!current.value && nameDraft.value.trim() !== current.value.name);
+
+const navState = computed(() => previewNavState(props.items ?? [], current.value?.id));
+const showNav = computed(() => navState.value.index >= 0 && navState.value.total > 1);
+const detailRows = computed(() => {
+  const asset = current.value;
+  if (!asset) return [];
+  return buildAssetDetailRows({
+    asset,
+    folderLabel: props.folderLabel || (asset.folderId ? "所选文件夹" : "根目录（未分类）"),
+    libraryLabel: props.libraryLabel || "素材库",
+  });
+});
+
+function goRelative(delta: -1 | 1): void {
+  const targetId = stepPreviewId(props.items ?? [], current.value?.id, delta);
+  if (targetId) emit("select", targetId);
+}
 
 const mimeShort = computed(() => {
   const mime = current.value?.mimeType ?? "";
@@ -656,10 +729,25 @@ function close(): void {
   emit("update:modelValue", false);
 }
 
+/** Element Plus 的确认框/下拉等表层浮层打开时，第一次 Esc 先交给它们自己处理。 */
+function hasBlockingOverlay(): boolean {
+  if (typeof document === "undefined") return false;
+  const overlays = document.querySelectorAll<HTMLElement>(
+    ".el-overlay-message-box, .el-message-box, .el-popper, .el-select-dropdown",
+  );
+  for (const element of overlays) {
+    if (element.style.display === "none" || element.getAttribute("aria-hidden") === "true") continue;
+    if (element.getClientRects().length > 0) return true;
+  }
+  return false;
+}
+
 function onKeydown(event: KeyboardEvent): void {
   if (!props.modelValue) return;
   if (event.key === "Escape") {
+    if (hasBlockingOverlay()) return;
     event.preventDefault();
+    event.stopImmediatePropagation();
     close();
     return;
   }
@@ -715,6 +803,7 @@ watch(
       }
     } else {
       unlockBody();
+      detailExpanded.value = false;
       abortText();
       teardownPlayback();
     }
@@ -722,12 +811,13 @@ watch(
 );
 
 onMounted(() => {
-  window.addEventListener("keydown", onKeydown);
+  // 捕获阶段处理 Esc：预览作为最上层弹窗优先关闭，不再连带关闭下层工作台浮窗。
+  window.addEventListener("keydown", onKeydown, true);
   if (props.modelValue) lockBody();
 });
 
 onBeforeUnmount(() => {
-  window.removeEventListener("keydown", onKeydown);
+  window.removeEventListener("keydown", onKeydown, true);
   abortText();
   teardownPlayback();
   unlockBody();
@@ -1380,6 +1470,117 @@ onBeforeUnmount(() => {
 .dangerButton:disabled {
   opacity: 0.5;
   cursor: not-allowed;
+}
+
+.previewHeaderRight {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex: none;
+}
+
+.previewNav {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 32px;
+  padding: 0 4px;
+  border-radius: 999px;
+  border: 1px solid var(--tf-line);
+  background: var(--tf-glass-inset);
+}
+
+.previewNavButton {
+  width: 26px;
+  height: 26px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--tf-text-2);
+  cursor: pointer;
+  transition:
+    color 140ms ease,
+    background-color 140ms ease;
+
+  &:hover:not(:disabled) {
+    color: var(--tf-text);
+    background: var(--tf-glass-card);
+  }
+
+  &:disabled {
+    opacity: 0.35;
+    cursor: not-allowed;
+  }
+}
+
+.previewNavPos {
+  min-width: 74px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--tf-text-2);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.detailSection {
+  padding-top: 2px;
+  border-top: 1px solid var(--tf-line);
+}
+
+.detailToggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 4px 0;
+  border: none;
+  background: transparent;
+  color: var(--tf-text-2);
+  text-align: left;
+  cursor: pointer;
+
+  &:hover {
+    color: var(--tf-text);
+  }
+
+  .sideLabel {
+    flex: 1;
+  }
+}
+
+.detailToggleHint {
+  font-size: 11.5px;
+  color: var(--tf-text-3);
+}
+
+.detailList {
+  margin: 2px 0 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.detailRow {
+  display: grid;
+  grid-template-columns: 82px minmax(0, 1fr);
+  gap: 10px;
+  align-items: baseline;
+  font-size: 12.5px;
+  line-height: 1.5;
+
+  dt {
+    color: var(--tf-text-3);
+  }
+
+  dd {
+    margin: 0;
+    min-width: 0;
+    color: var(--tf-text);
+    overflow-wrap: anywhere;
+  }
 }
 
 .previewEmpty {
