@@ -762,7 +762,13 @@ public class ComfyUiWorkflowService {
 
     /** 仅校验参考素材授权路径、魔数与时长（不发起网络上传），供任务入队前快速失败。 */
     public void validateReferencesBeforeEnqueue(JsonNode definition, JsonNode requestPayload, Path workspaceRoot) {
-        referenceUploader.validateOnly(definition, requestPayload, workspaceRoot);
+        validateReferencesBeforeEnqueue(definition, requestPayload, workspaceRoot, null);
+    }
+
+    /** 仅校验参考素材授权路径、魔数与时长；优先从逻辑工作区解析参考素材。 */
+    public void validateReferencesBeforeEnqueue(JsonNode definition, JsonNode requestPayload, Path workspaceRoot,
+            ComfyUiReferenceAssetUploader.ReferenceResolver resolver) {
+        referenceUploader.validateOnly(definition, requestPayload, workspaceRoot, resolver);
     }
 
     /**
@@ -774,8 +780,18 @@ public class ComfyUiWorkflowService {
             JsonNode definition,
             JsonNode requestPayload,
             Path workspaceRoot) {
+        return uploadReferencesAndCompile(resolvedInstance, definition, requestPayload, workspaceRoot, null);
+    }
+
+    /** 上传参考素材并编译；参考素材路径优先从逻辑工作区解析（resolver 为 null 时仅兼容旧本地目录）。 */
+    public CompiledWorkflow uploadReferencesAndCompile(
+            ResolvedComfyUiInstance resolvedInstance,
+            JsonNode definition,
+            JsonNode requestPayload,
+            Path workspaceRoot,
+            ComfyUiReferenceAssetUploader.ReferenceResolver resolver) {
         compiler.compile(definition, requestPayload);
-        UploadedReferences uploadedRefs = referenceUploader.uploadAll(resolvedInstance, definition, requestPayload, workspaceRoot);
+        UploadedReferences uploadedRefs = referenceUploader.uploadAll(resolvedInstance, definition, requestPayload, workspaceRoot, resolver);
         return compiler.compile(definition, requestPayload, uploadedRefs);
     }
 
