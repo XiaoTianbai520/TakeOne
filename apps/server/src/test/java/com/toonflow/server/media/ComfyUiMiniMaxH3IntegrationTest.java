@@ -369,7 +369,7 @@ class ComfyUiMiniMaxH3IntegrationTest extends AbstractServerIntegrationTest {
         assertThat(t2vDone.path("status").asText()).isEqualTo("completed");
         String t2vPath = t2vDone.path("resultFiles").get(0).asText();
         assertThat(t2vPath).endsWith(".mp4");
-        assertThat(Files.exists(workspacePath(projectDir).resolve(t2vPath))).isTrue();
+        assertThat(logicalWorkspaceExists(projectId, creatorId, t2vPath)).isTrue();
 
         JsonNode gT2v = submittedPrompts.get(submittedPrompts.size() - 1).path("prompt");
         assertThat(gT2v.path("1").path("inputs").path("unet_name").asText())
@@ -678,7 +678,7 @@ class ComfyUiMiniMaxH3IntegrationTest extends AbstractServerIntegrationTest {
         JsonNode agentFiles = om.readTree(agentOut);
         assertThat(agentFiles.isArray()).isTrue();
         assertThat(agentFiles.get(0).asText()).endsWith(".mp4");
-        assertThat(Files.exists(workspacePath(projectDir).resolve(agentFiles.get(0).asText()))).isTrue();
+        assertThat(logicalWorkspaceExists(projectId, creatorId, agentFiles.get(0).asText())).isTrue();
     }
 
     @Test

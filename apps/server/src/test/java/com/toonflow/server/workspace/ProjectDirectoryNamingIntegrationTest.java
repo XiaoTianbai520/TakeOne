@@ -7,7 +7,6 @@ import com.toonflow.server.mapper.WorkspaceProjectMapper;
 import com.toonflow.server.service.workspace.WorkspaceDirectoryMigrationService;
 import com.toonflow.server.support.AbstractServerIntegrationTest;
 import com.toonflow.server.support.TestHttp;
-import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -34,10 +33,9 @@ class ProjectDirectoryNamingIntegrationTest extends AbstractServerIntegrationTes
 
         assertThat(owner.putBytes("/api/workspaces/files/write?projectId=" + projectId + "&path=marker.txt",
                 "original".getBytes(StandardCharsets.UTF_8)).status()).isEqualTo(200);
-        assertThat(Files.readString(directory.resolve("marker.txt"))).isEqualTo("original");
-        String encoded = URLEncoder.encode(directory.toString(), StandardCharsets.UTF_8);
-        assertThat(owner.request("GET", "/api/workspaces/files/read?directory=" + encoded
-                + "&path=marker.txt", null).status()).isEqualTo(200);
+        // #40 读取走逻辑文件层（projectId + 相对路径），不依赖旧本地目录中的文件副本。
+        assertThat(owner.request("GET", "/api/workspaces/files/read?projectId=" + projectId
+                + "&path=marker.txt&snapshot=true", null).dataText("text")).isEqualTo("original");
         String renamed = "改名/第二版: B?";
         TestHttp.Response updated = owner.request("PATCH", "/api/workspaces/projects/" + projectId,
                 Map.of("name", renamed));
@@ -45,7 +43,8 @@ class ProjectDirectoryNamingIntegrationTest extends AbstractServerIntegrationTes
         assertThat(updated.dataText("name")).isEqualTo(renamed);
         assertThat(updated.dataText("path")).isEqualTo(key);
         assertThat(updated.dataText("directory")).isEqualTo(key);
-        assertThat(Files.readString(directory.resolve("marker.txt"))).isEqualTo("original");
+        assertThat(owner.request("GET", "/api/workspaces/files/read?projectId=" + projectId
+                + "&path=marker.txt&snapshot=true", null).dataText("text")).isEqualTo("original");
 
         assertThat(owner.request("POST", "/api/workspaces/projects", Map.of("name", "bad\nname")).status())
                 .isEqualTo(400);

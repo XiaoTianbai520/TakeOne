@@ -488,7 +488,7 @@ public class ProjectAccessService {
         ProjectRole role = roleOf(project, member);
         String key = keyFor(project.getId());
         return new ProjectAccess(project.getId(), project.getName(), key, localDirectory(project.getId()), userId, role,
-                role == ProjectRole.OWNER);
+                role == ProjectRole.OWNER, migration.cutoverActive());
     }
 
     private static String keyFor(long projectId) {

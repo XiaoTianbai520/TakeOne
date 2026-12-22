@@ -7,11 +7,13 @@ import com.toonflow.server.common.PathSandbox;
 import com.toonflow.server.common.RevisionUtils;
 import com.toonflow.server.service.asset.AssetService;
 import com.toonflow.server.service.workspace.WorkspaceService;
+import com.toonflow.server.service.workspacefile.WorkspaceFileService;
 import io.agentscope.core.tool.Tool;
 import io.agentscope.core.tool.ToolParam;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
@@ -45,19 +47,22 @@ public class AssetToolkit {
     private final WorkspaceService workspaceService;
     private final PathSandbox pathSandbox;
     private final ObjectMapper objectMapper;
+    private final WorkspaceFileService workspaceFileService;
 
     public AssetToolkit(
             AgentToolContext context,
             AssetService assetService,
             WorkspaceService workspaceService,
             PathSandbox pathSandbox,
-            ObjectMapper objectMapper
+            ObjectMapper objectMapper,
+            WorkspaceFileService workspaceFileService
     ) {
         this.context = Objects.requireNonNull(context, "context 不能为空");
         this.assetService = Objects.requireNonNull(assetService, "assetService 不能为空");
         this.workspaceService = Objects.requireNonNull(workspaceService, "workspaceService 不能为空");
         this.pathSandbox = Objects.requireNonNull(pathSandbox, "pathSandbox 不能为空");
         this.objectMapper = Objects.requireNonNull(objectMapper, "objectMapper 不能为空");
+        this.workspaceFileService = Objects.requireNonNull(workspaceFileService, "workspaceFileService 不能为空");
     }
 
     @Tool(
@@ -241,6 +246,28 @@ public class AssetToolkit {
                 ? defaultImportPath(sourceFile.getFileName().toString())
                 : targetWorkspacePath.trim();
 
+        if (context.isLogicalWorkspace()) {
+            // #40 切换后工作区文件只经逻辑文件层（PostgreSQL 元数据 + RustFS）写入，不再依赖旧本地目录。
+            requireLogicalProject();
+            workspaceFileService.write(
+                    context.projectId(),
+                    "",
+                    dest,
+                    context.userId(),
+                    new ByteArrayInputStream(bytes),
+                    bytes.length,
+                    true,
+                    null,
+                    null
+            );
+            return toJson(Map.of(
+                    "ok", true,
+                    "sourcePath", assetPath,
+                    "workspacePath", dest,
+                    "size", bytes.length
+            ));
+        }
+
         Path root = pathSandbox.root(Path.of(context.workspaceDir()));
         Path resolvedDest = pathSandbox.resolve(root, dest);
         Path parent = resolvedDest.getParent();
@@ -275,12 +302,30 @@ public class AssetToolkit {
         if (hasContent) {
             return content.getBytes(StandardCharsets.UTF_8);
         }
+        if (context.isLogicalWorkspace()) {
+            requireLogicalProject();
+            try (InputStream input = workspaceFileService
+                    .open(context.projectId(), "", sourcePath.trim(), context.userId()).stream()) {
+                return input.readAllBytes();
+            } catch (BusinessException exception) {
+                if (exception.getStatus() == 404) {
+                    throw new IllegalArgumentException("工作区来源文件不存在：" + sourcePath);
+                }
+                throw exception;
+            }
+        }
         Path root = pathSandbox.root(Path.of(context.workspaceDir()));
         Path source = pathSandbox.resolve(root, sourcePath.trim());
         if (!Files.isRegularFile(source, LinkOption.NOFOLLOW_LINKS)) {
             throw new IllegalArgumentException("工作区来源文件不存在：" + sourcePath);
         }
         return Files.readAllBytes(source);
+    }
+
+    private void requireLogicalProject() {
+        if (context.projectId() == null) {
+            throw new BusinessException(400, "当前会话未绑定项目工作区", null);
+        }
     }
 
     private static String defaultImportPath(String fileName) {

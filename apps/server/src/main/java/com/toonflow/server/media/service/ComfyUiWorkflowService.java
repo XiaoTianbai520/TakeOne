@@ -564,6 +564,18 @@ public class ComfyUiWorkflowService {
             String workflowId,
             JsonNode requestParam,
             ProjectAccess projectAccess) {
+        return prepareDryRun(current, workflowId, requestParam, projectAccess, null);
+    }
+
+    /**
+     * 同上；#40 切换后项目参考素材只从逻辑工作区读取（resolver），不再回退旧本地业务目录。
+     */
+    public PreparedDryRun prepareDryRun(
+            CurrentUser current,
+            String workflowId,
+            JsonNode requestParam,
+            ProjectAccess projectAccess,
+            ComfyUiReferenceAssetUploader.ReferenceResolver resolver) {
         ComfyUiWorkflow wf = requireVisibleWorkflow(current, workflowId);
         ResolvedComfyUiInstance resolvedInstance = instanceService.requireAccessibleInstance(current, wf.getInstanceId());
 
@@ -597,8 +609,10 @@ public class ComfyUiWorkflowService {
         }
 
         CompiledWorkflow compiled = compiler.compile(definition, requestParam);
-        Path workspaceRoot = projectAccess == null ? null : projectAccess.directory();
-        referenceUploader.validateOnly(definition, requestParam, workspaceRoot);
+        Path workspaceRoot = projectAccess == null || projectAccess.logicalWorkspace()
+                ? null
+                : projectAccess.directory();
+        referenceUploader.validateOnly(definition, requestParam, workspaceRoot, resolver);
         return new PreparedDryRun(
                 resolvedInstance,
                 wf,

@@ -22,6 +22,7 @@ import com.toonflow.server.proxy.UserStreamRegistry;
 import com.toonflow.server.service.asset.AssetDtos;
 import com.toonflow.server.service.asset.AssetLibraryService;
 import com.toonflow.server.service.skill.SkillService;
+import com.toonflow.server.service.workspacefile.WorkspaceFileService;
 import com.toonflow.server.service.workspace.ProjectAccess;
 import io.agentscope.core.ReActAgent;
 import io.agentscope.core.agent.Event;
@@ -82,6 +83,7 @@ public class AgentExecutionService {
     private final SkillService skillService;
     private final PathSandbox pathSandbox;
     private final AssetLibraryService assetLibraryService;
+    private final WorkspaceFileService workspaceFileService;
     private final ObjectMapper objectMapper;
 
     public AgentExecutionService(
@@ -95,6 +97,7 @@ public class AgentExecutionService {
             SkillService skillService,
             PathSandbox pathSandbox,
             AssetLibraryService assetLibraryService,
+            WorkspaceFileService workspaceFileService,
             ObjectMapper objectMapper) {
         this.modelFactory = modelFactory;
         this.sessionService = sessionService;
@@ -106,13 +109,15 @@ public class AgentExecutionService {
         this.skillService = skillService;
         this.pathSandbox = pathSandbox;
         this.assetLibraryService = assetLibraryService;
+        this.workspaceFileService = workspaceFileService;
         this.objectMapper = objectMapper;
     }
 
     public void execute(ProjectAccess access, ChatRequest request, HttpServletResponse response) throws IOException {
         long userId = access.userId();
         long projectId = access.projectId();
-        String workspaceDir = access.directory().toString();
+        // #40 一次性切换后不再把旧本地业务目录暴露给模型/工具/桥接；改为逻辑工作区引用。
+        String workspaceDir = access.workspaceRef();
 
         // 1. 建连前先解析模型与会话，校验失败返回真实 HTTP 错误码（400/404）
         AgentModelFactory.ResolvedModel resolvedModel = modelFactory.resolve(
@@ -196,7 +201,7 @@ public class AgentExecutionService {
                 userMessageId = anchor.getId();
                 priorHistoryMsgs = buildHistoryMsgsBefore(existingHistory, anchor.getSeq());
                 currentUserMsg = buildUserMsg(userId, projectId, anchor.getContent(), anchor.getAttachments(),
-                        anchor.getMentions(), access.directory());
+                        anchor.getMentions(), access.directory(), access.logicalWorkspace());
             } else {
                 AgentMessage persistedUser = sessionService.appendMessage(userId, projectId, resolvedSessionFile,
                         new AgentSessionService.AppendMessageCommand(
@@ -211,7 +216,7 @@ public class AgentExecutionService {
                         toListOrNull(request.mentions()));
                 priorHistoryMsgs = buildHistoryMsgs(existingHistory);
                 currentUserMsg = buildUserMsg(userId, projectId, request.prompt(), request.attachments(),
-                        request.mentions(), access.directory());
+                        request.mentions(), access.directory(), access.logicalWorkspace());
             }
 
             // 4. 打开画布与提问反向 RPC 会话并组装领域 Toolkit
@@ -577,6 +582,11 @@ public class AgentExecutionService {
 
     private Msg buildUserMsg(long userId, Long projectId, String prompt, JsonNode attachments, JsonNode mentions,
             Path workspaceRoot) {
+        return buildUserMsg(userId, projectId, prompt, attachments, mentions, workspaceRoot, false);
+    }
+
+    private Msg buildUserMsg(long userId, Long projectId, String prompt, JsonNode attachments, JsonNode mentions,
+            Path workspaceRoot, boolean logicalWorkspace) {
         List<ContentBlock> blocks = new ArrayList<>();
         StringBuilder textBuilder = new StringBuilder();
         String normalizedPrompt = expandSlashSkillCommand(userId, projectId, prompt);
@@ -609,7 +619,8 @@ public class AgentExecutionService {
                 if ("IMAGE".equals(dataType) && value != null && value.isObject()) {
                     String url = value.path("url").asText("");
                     String mimeType = value.path("mimeType").asText("image/png");
-                    ImageBlock imageBlock = tryReadImageBlock(workspaceRoot, url, mimeType);
+                    ImageBlock imageBlock = tryReadImageBlock(workspaceRoot, url, mimeType, userId, projectId,
+                            logicalWorkspace);
                     if (imageBlock != null) {
                         blocks.add(imageBlock);
                     }
@@ -652,7 +663,8 @@ public class AgentExecutionService {
                 String path = att.path("path").asText("");
                 String mimeType = att.path("mimeType").asText("");
                 if (mimeType.startsWith("image/") && !path.isBlank()) {
-                    ImageBlock imageBlock = tryReadImageBlock(workspaceRoot, path, mimeType);
+                    ImageBlock imageBlock = tryReadImageBlock(workspaceRoot, path, mimeType, userId, projectId,
+                            logicalWorkspace);
                     if (imageBlock != null) {
                         blocks.add(imageBlock);
                     }
@@ -768,15 +780,42 @@ public class AgentExecutionService {
     }
 
     private ImageBlock tryReadImageBlock(Path workspaceRoot, String relativePath, String mimeType) {
+        return tryReadImageBlock(workspaceRoot, relativePath, mimeType, 0L, null, false);
+    }
+
+    /**
+     * 读取工作区内的内联图片。切换前按本地目录解析；#40 一次性切换后经逻辑文件层按 projectId 读取，
+     * 不回退到旧本地路径。
+     */
+    private ImageBlock tryReadImageBlock(Path workspaceRoot, String relativePath, String mimeType, long userId,
+            Long projectId, boolean logicalWorkspace) {
         if (relativePath == null || relativePath.isBlank()) {
             return null;
         }
         try {
-            Path file = pathSandbox.resolve(workspaceRoot, relativePath);
-            if (!Files.isRegularFile(file) || Files.size(file) > MAX_INLINE_IMAGE_BYTES) {
-                return null;
+            byte[] bytes;
+            if (logicalWorkspace) {
+                if (projectId == null || workspaceFileService == null) {
+                    return null;
+                }
+                WorkspaceFileService.OpenedFile opened = workspaceFileService.open(projectId, "", relativePath, userId);
+                if (opened.sizeBytes() > MAX_INLINE_IMAGE_BYTES) {
+                    return null;
+                }
+                try (InputStream in = opened.stream()) {
+                    bytes = in.readNBytes((int) MAX_INLINE_IMAGE_BYTES + 1);
+                }
+                if (bytes.length > MAX_INLINE_IMAGE_BYTES) {
+                    return null;
+                }
+            } else {
+                Path file = pathSandbox.resolve(workspaceRoot, relativePath);
+                if (!Files.isRegularFile(file) || Files.size(file) > MAX_INLINE_IMAGE_BYTES) {
+                    return null;
+                }
+                bytes = Files.readAllBytes(file);
             }
-            String b64 = Base64.getEncoder().encodeToString(Files.readAllBytes(file));
+            String b64 = Base64.getEncoder().encodeToString(bytes);
             return new ImageBlock(new Base64Source(mimeType == null || mimeType.isBlank() ? "image/png" : mimeType, b64));
         } catch (IOException | RuntimeException ignored) {
             return null;

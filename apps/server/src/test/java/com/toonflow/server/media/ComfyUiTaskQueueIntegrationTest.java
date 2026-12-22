@@ -115,6 +115,7 @@ class ComfyUiTaskQueueIntegrationTest extends AbstractServerIntegrationTest {
     private TestHttp creatorA;
     private TestHttp creatorB;
     private long creatorAId;
+    private long creatorBId;
 
     private String publicInstanceAId;
     private String personalInstanceBId;
@@ -127,6 +128,8 @@ class ComfyUiTaskQueueIntegrationTest extends AbstractServerIntegrationTest {
     private String publicWorkflowBId;
 
     private long projectA1Id;
+    private long projectA2Id;
+    private long projectBId;
     private String projectA1Dir;
     private String projectA2Dir;
     private String projectBDir;
@@ -144,6 +147,7 @@ class ComfyUiTaskQueueIntegrationTest extends AbstractServerIntegrationTest {
         creatorA = register("q_creator_a", PASSWORD);
         creatorAId = userId(creatorA);
         creatorB = register("q_creator_b", PASSWORD);
+        creatorBId = userId(creatorB);
 
         // 管理员授权 localhost 与 127.0.0.1 地址，并创建公共实例 A 与独立公共实例 B
         assertThat(admin.request("POST", "/api/comfyui/authorized-endpoints", Map.of(
@@ -228,10 +232,12 @@ class ComfyUiTaskQueueIntegrationTest extends AbstractServerIntegrationTest {
 
         TestHttp.Response pA2 = creatorA.request("POST", "/api/workspaces/projects", Map.of("name", "队列项目 A2"));
         assertThat(pA2.status()).isEqualTo(200);
+        projectA2Id = pA2.data().path("id").asLong();
         projectA2Dir = pA2.dataText("directory");
 
         TestHttp.Response pB = creatorB.request("POST", "/api/workspaces/projects", Map.of("name", "队列项目 B"));
         assertThat(pB.status()).isEqualTo(200);
+        projectBId = pB.data().path("id").asLong();
         projectBDir = pB.dataText("directory");
     }
 
@@ -332,9 +338,9 @@ class ComfyUiTaskQueueIntegrationTest extends AbstractServerIntegrationTest {
         // 产物严格写入各自发起项目，绝不污染项目 A2
         String t1Rel = t1Done.path("resultFiles").get(0).asText();
         String t2Rel = t2Done.path("resultFiles").get(0).asText();
-        assertThat(Files.readAllBytes(workspacePath(projectA1Dir).resolve(t1Rel))).isEqualTo(TINY_PNG);
-        assertThat(Files.readAllBytes(workspacePath(projectBDir).resolve(t2Rel))).isEqualTo(TINY_PNG);
-        assertThat(Files.exists(workspacePath(projectA2Dir).resolve(t1Rel))).isFalse();
+        assertThat(logicalWorkspaceBytes(projectA1Id, creatorAId, t1Rel)).isEqualTo(TINY_PNG);
+        assertThat(logicalWorkspaceBytes(projectBId, creatorBId, t2Rel)).isEqualTo(TINY_PNG);
+        assertThat(logicalWorkspaceExists(projectA2Id, creatorAId, t1Rel)).isFalse();
     }
 
     @Test
@@ -600,7 +606,7 @@ class ComfyUiTaskQueueIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(doneFinal.path("status").asText()).isEqualTo("completed");
         String doneRel = doneFinal.path("resultFiles").get(0).asText();
         assertThat(doneRel).startsWith("assets/recDone/image-");
-        assertThat(Files.readAllBytes(workspacePath(projectA1Dir).resolve(doneRel))).isEqualTo(TINY_PNG);
+        assertThat(logicalWorkspaceBytes(projectA1Id, creatorAId, doneRel)).isEqualTo(TINY_PNG);
 
         // 释放远端活跃任务（将 livePromptId 置为完成）
         preCompletedHistoryA.add(livePromptId);
@@ -610,7 +616,7 @@ class ComfyUiTaskQueueIntegrationTest extends AbstractServerIntegrationTest {
         JsonNode liveFinal = waitTerminal(creatorA, runningLiveId);
         assertThat(liveFinal.path("status").asText()).isEqualTo("completed");
         String liveRel = liveFinal.path("resultFiles").get(0).asText();
-        assertThat(Files.readAllBytes(workspacePath(projectA1Dir).resolve(liveRel))).isEqualTo(TINY_PNG);
+        assertThat(logicalWorkspaceBytes(projectA1Id, creatorAId, liveRel)).isEqualTo(TINY_PNG);
 
         // 远端丢失任务标记 failed 且不重提
         JsonNode lostFinal = waitTerminal(creatorA, runningLostId);
@@ -621,7 +627,7 @@ class ComfyUiTaskQueueIntegrationTest extends AbstractServerIntegrationTest {
         JsonNode pendingFinal = waitTerminal(creatorA, pendingId);
         assertThat(pendingFinal.path("status").asText()).isEqualTo("completed");
         String pendingRel = pendingFinal.path("resultFiles").get(0).asText();
-        assertThat(Files.readAllBytes(workspacePath(projectA1Dir).resolve(pendingRel))).isEqualTo(TINY_PNG);
+        assertThat(logicalWorkspaceBytes(projectA1Id, creatorAId, pendingRel)).isEqualTo(TINY_PNG);
 
         // 整个恢复过程仅对 pending 任务提交了一次 /prompt，绝未对 submitting/done/live/lost 重复提交
         List<String> recoverySubmits = submittedOrderA.subList(beforePromptCount, submittedOrderA.size());
@@ -640,7 +646,7 @@ class ComfyUiTaskQueueIntegrationTest extends AbstractServerIntegrationTest {
                 null, "1:1", "1K", null, null);
         JsonNode agentFiles = objectMapper.readTree(agentJson);
         assertThat(agentFiles).hasSize(1);
-        assertThat(Files.readAllBytes(workspacePath(projectA1Dir).resolve(agentFiles.get(0).asText()))).isEqualTo(TINY_PNG);
+        assertThat(logicalWorkspaceBytes(projectA1Id, creatorAId, agentFiles.get(0).asText())).isEqualTo(TINY_PNG);
 
         TestHttp.Response instTasks = creatorA.request("GET", "/api/comfyui/instances/" + publicInstanceAId + "/tasks?limit=10", null);
         assertThat(instTasks.status()).isEqualTo(200);
@@ -658,6 +664,7 @@ class ComfyUiTaskQueueIntegrationTest extends AbstractServerIntegrationTest {
                 null, "1:1", "1K", null, null);
         JsonNode nullProjFiles = objectMapper.readTree(nullProjFilesJson);
         assertThat(nullProjFiles).hasSize(1);
+        // 无项目上下文的助手任务不进入项目自动收录链路（captureEnabled=false），仍写调用方给出的目录。
         assertThat(Files.readAllBytes(workspacePath(projectA1Dir).resolve(nullProjFiles.get(0).asText()))).isEqualTo(TINY_PNG);
     }
 

@@ -177,4 +177,26 @@ public abstract class AbstractServerIntegrationTest {
     protected long userId(TestHttp http) throws Exception {
         return http.request("GET", "/api/auth/me", null).data().path("id").asLong();
     }
+
+    /**
+     * 读取项目逻辑工作区（RustFS + workspace_file 逻辑层）中的文件字节。
+     * #40 起生成物只写逻辑工作区，不再镜像到已退役的旧本地业务目录，集成断言应经此读取。
+     */
+    protected byte[] logicalWorkspaceBytes(long projectId, long userId, String path) throws Exception {
+        try (java.io.InputStream in = bean(com.toonflow.server.service.workspacefile.WorkspaceFileService.class)
+                .open(projectId, "", path, userId)
+                .stream()) {
+            return in.readAllBytes();
+        }
+    }
+
+    /** 判断逻辑工作区中是否存在给定相对路径的文件。 */
+    protected boolean logicalWorkspaceExists(long projectId, long userId, String path) throws Exception {
+        try {
+            bean(com.toonflow.server.service.workspacefile.WorkspaceFileService.class).stat(projectId, "", path, userId);
+            return true;
+        } catch (com.toonflow.server.common.BusinessException ex) {
+            return false;
+        }
+    }
 }

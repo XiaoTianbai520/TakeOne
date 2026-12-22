@@ -136,7 +136,7 @@ public class AgentController {
         JsonNode body = requests.object(raw);
         ProjectAccess access = workspaceGuard.requireDirectory(requests.directory(body), request);
         return ApiResponse.success(
-                sessionService.create(access.userId(), access.projectId(), access.directory().toString()));
+                sessionService.create(access.userId(), access.projectId(), access.workspaceRef()));
     }
 
     /** 3. GET /api/agent/list — 列出当前用户在项目下的主会话列表。 */
@@ -220,7 +220,7 @@ public class AgentController {
         QuestionAnswerInput input = new QuestionAnswerInput(answerText, values, cancelled, skipped);
         QuestionAnswer result = questionBridge.answerQuestion(
                 Long.toString(access.userId()),
-                access.directory().toString(),
+                access.workspaceRef(),
                 callId,
                 input);
         return ApiResponse.success(result);
@@ -254,7 +254,7 @@ public class AgentController {
 
         canvasBridge.finishCall(
                 Long.toString(access.userId()),
-                access.directory().toString(),
+                access.workspaceRef(),
                 callId,
                 payload);
         return ApiResponse.success(null);
@@ -279,6 +279,7 @@ public class AgentController {
         Object result = mentionSourceService.query(
                 access.userId(),
                 access.directory(),
+                access.logicalWorkspace() ? access.projectId() : null,
                 operation,
                 canvasId,
                 nodeId,

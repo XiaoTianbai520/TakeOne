@@ -187,7 +187,11 @@ data/
 - `rollback` 仅允许当前生效任务且在 `cutover` 态调用；切换回 `rolled_back` 后旧读接口与旧目录运行路径立即恢复，旧文件原位保留，新对象与逻辑元数据也保留，不丢数据；回滚后再次 `run`/`cutover` 可重新校验并切换。若 `cutover` 期间有项目/账号被删除，其受保护保留的旧目录会在重扫时成为阻断项，重新切换前需人工确认清理/归档。
 - 迁移 API 不自动恢复数据库；数据库级故障按部署手册第 7 节备份与恢复流程处理。
 
-### 7.3 当前基线范围与限制
+### 7.3 当前基线、切换后运行时收口与限制
 
-- 本分支基于 `9556779`（含 `#15/#17/#19/#20`），不包含 `#22/#26/#33/#38/#39`。素材库、工作区逻辑文件、个人/项目技能已完成对象存储改造；媒体生成产物落盘、成片合成/回放、智能体运行时工具及其他旧本地读写路径尚未在本分支全部切换。生产一次性切换必须等这些工单合入并重跑全量验证与浏览器 E2E；本工单只交付并验证迁移、校验、切换/回滚门禁与旧目录副作用保护。
-- 条目/对象写入与业务表写入非跨存储分布式事务，由幂等重试、阻断清单与切换前复核兜底；不迁移旧 `.agent` 会话缓存、符号链接目标或既有 `ragent-assets/ragent-sources` 桶内容；测试对象仅写隔离 `tests/<schema>/` 前缀并清理。
+- 当前分支基于 `fa725fa`（`integration/asset-library-rustfs`，17 张工单 `#14/#15/#16/#17/#19/#20/#22/#24/#26/#28/#30/#33/#35/#36/#38/#39/#40` 已合入），并在 `ticket/code-review-fixes` 上叠加代码评审修复（强制删除确认令牌、批量删除逐项校验、授权事务边界、分析幂等请求摘要、素材 `last_used_at` 排序等）。素材库、工作区逻辑文件、个人/项目技能、媒体生成产物落盘、成片合成/回放与智能体运行时工具均已切到对象存储与逻辑文件层。最新迁移为 `V22__assetLastUsedAt.sql`。
+- 一次性切换（`cutover`）后的运行时收口（#40）：
+  - 项目访问 `ProjectAccess.workspaceRef()` 在 `cutover` 态返回逻辑工作区标识（`logical://project/<projectId>`），不再把旧本地目录暴露为工作目录；智能体运行时（`AgentExecutionService`、`AgentToolkitAssembler`、`AssetToolkit`/`FfmpegToolkit`/`MediaGenerationToolkit`）与助手引用解析（`MentionSourceService`）经 `WorkspaceFileService`（RustFS）读写，`logical://` 仅作工具入参，临时执行/缓存目录是唯一允许的本地落盘。
+  - 媒体生成（`MediaTaskService`）在项目内统一使用临时执行目录，成功后经 `GeneratedAssetCaptureService` 收录并写入逻辑工作区；不再向旧本地工作区写兼容镜像（`legacyMirrorRoot` 双写已移除），试运行产物也回写逻辑工作区，无项目的试运行不落业务文件。`/api/ai/**`、`/api/comfyui/**` 的参考素材在 `cutover` 态只从逻辑工作区读取，不回退旧目录。
+  - 旧 `/api/assets/**`、`/api/ffmpeg/**` 入口由 `LegacyStorageCutoverInterceptor` 返回 `409 LEGACY_STORAGE_DISABLED`；旧本地目录只作为离线迁移源与回滚保留（`LegacyStorageMigrationService` 是唯一读取入口）。
+- 限制与未验证项：条目/对象写入与业务表写入非跨存储分布式事务，由幂等重试、阻断清单与切换前复核兜底；不迁移旧 `.agent` 会话缓存、符号链接目标或既有 `ragent-assets/ragent-sources` 桶内容；测试对象仅写隔离 `tests/<schema>/` 前缀并清理。生产部署/一次性切换/旧文件清理、停用旧目录后的真实重启验收与浏览器 E2E 尚未执行（当前环境无浏览器自动化），须在部署环境按部署手册 8.6 节关闭后执行。

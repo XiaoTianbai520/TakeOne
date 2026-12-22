@@ -591,7 +591,7 @@ class ComfyUiLegacyMigrationIntegrationTest extends AbstractServerIntegrationTes
                 Map.of("steps", 18, "cacheDevice", "auto"));
         JsonNode agentTextFiles = om.readTree(agentTextOut);
         assertThat(agentTextFiles.isArray()).isTrue();
-        assertThat(Files.exists(workspacePath(projectADir).resolve(agentTextFiles.get(0).asText()))).isTrue();
+        assertThat(logicalWorkspaceExists(projectAId, creatorAId, agentTextFiles.get(0).asText())).isTrue();
 
         String agentEditOut = toolkit.generateImage(
                 "qwenImage21Local",
@@ -604,7 +604,7 @@ class ComfyUiLegacyMigrationIntegrationTest extends AbstractServerIntegrationTes
                 null,
                 Map.of("steps", 20));
         JsonNode agentEditFiles = om.readTree(agentEditOut);
-        assertThat(Files.exists(workspacePath(projectADir).resolve(agentEditFiles.get(0).asText()))).isTrue();
+        assertThat(logicalWorkspaceExists(projectAId, creatorAId, agentEditFiles.get(0).asText())).isTrue();
 
         // 5. 未通过校验发布的 h3Local3060 绝不会被误路由到 Qwen 或其他工作流
         var unadaptedCall = creatorA.request("POST", "/api/ai/media/tasks", Map.of(

@@ -190,11 +190,11 @@ curl -fsS --max-time 10 http://127.0.0.1:3100/api/auth/bootstrap >/dev/null
 
 ## 8. 存量迁移、校验与一次性切换（#40）
 
-> **授权与适用边界**：本节提供切换前检查、迁移/校验/切换/回滚步骤，以及在隔离环境的验收记录。它**不授权生产部署，也不授权清理旧文件或 `/data/toonflow`**；旧数据清理需另行确认。当前分支基线 `9556779` 尚未包含 `#22/#26/#33/#38/#39`，因此在其余运行时、媒体生成与成片链路完成切换并重新跑通端到端验收前，**不得直接用于生产一次性切换**（见 8.6）。
+> **授权与适用边界**：本节提供切换前检查、迁移/校验/切换/回滚步骤，以及在隔离环境的验收记录。它**不授权生产部署，也不授权清理旧文件或 `/data/toonflow`**；旧数据清理需另行确认。当前分支基于 `fa725fa`（`integration/asset-library-rustfs`，17 张工单 `#14/#15/#16/#17/#19/#20/#22/#24/#26/#28/#30/#33/#35/#36/#38/#39/#40` 已合入）并叠加 `ticket/code-review-fixes` 的审查修复；运行时收口已完成并通过隔离集成验证，但生产一次性切换、停用旧目录后的真实重启验收与浏览器 E2E 尚未执行，**未完成 8.6 所列验收前不得直接用于生产一次性切换**。
 
 ### 8.1 切换前检查
 
-1. **版本与前置**：确认待发布镜像包含 `#15/#17/#19/#20/#40`，以及 `#38/#39` 的运行时收口改动；Flyway 迁移脚本包含 V1–V15（V15 新增 `storage_migration_job`、`storage_migration_entry`、`storage_migration_issue`、`storage_migration_state`）。任一前置缺失即中止。
+1. **版本与前置**：确认待发布镜像基于 `fa725fa`（全部 17 张工单已合入）并包含 `ticket/code-review-fixes` 的运行时收口改动；Flyway 迁移脚本包含 V1–V22（V15 新增 `storage_migration_job`、`storage_migration_entry`、`storage_migration_issue`、`storage_migration_state`；V20 删除确认、V21 分析请求摘要、V22 素材最近使用）。任一前置缺失即中止。
 2. **备份**：按第 3 节闸门完成 PostgreSQL 备份，并用 `pg_restore --list` 核对对象；对 `TOONFLOW_DATA_DIR`（线上 `/data/toonflow`）做只读快照或文件级备份并记录校验和。迁移、切换、回滚都不会删除或改写旧业务文件，但备份仍是误操作与磁盘故障的唯一兜底。
 3. **对象存储就绪**：确认 RustFS endpoint、bucket 与凭据仅通过环境变量（`TOONFLOW_STORAGE_*`，参考 `.env.example`）注入，且不会进入日志、清单或报告；确认后端可公开读取目标前缀 `migrations/<jobId>/`，桶有足够容量与正确策略。不得把既有 `ragent-assets/`、`ragent-sources/` 桶内容当作迁移目标。
 4. **写入冻结**：迁移扫描期间停止对旧目录 `data/users/<userId>/{assets,skills}`、`data/workspaces/<projectKey>` 的并发上传、技能安装、文档保存与成片写入；若只能在线执行，必须先暂停这些写入，迁移后按校验清单逐项核对。
@@ -234,9 +234,9 @@ curl -fsS -b admin.cookies -H 'Content-Type: application/json' \
 
    切换前服务端会再次只读复核对象、元数据、归属与引用；任一项不通过返回 `409 CUTOVER_BLOCKED`，任务转为 `failed`，`phase` 保持 `legacy`，旧路径不受影响。成功后返回 `phase=cutover`、`legacyEndpointsEnabled=false`。
 2. **切换后行为**：
-   - 旧 `/api/assets/**` 与 `/api/ffmpeg/**` 入口返回 `409 LEGACY_STORAGE_DISABLED`；全部运行时入口是否已收口取决于 `#38/#39` 是否合入（见 8.6）。
+   - 旧 `/api/assets/**` 与 `/api/ffmpeg/**` 入口返回 `409 LEGACY_STORAGE_DISABLED`；`/api/ai/**`、`/api/comfyui/**` 与智能体运行时只走对象存储与逻辑文件层（`#33/#38/#39` 已合入并完成收口）。
    - `WorkspaceDirectoryMigrationService` 在 `cutover` 态跳过旧项目目录移动/重建；项目访问、项目删除、移出成员、管理员删号不再创建、移动、清理旧本地目录或做旧快照同步，旧文件保留原位以支持回滚。
-   - 新读取/写入走对象存储与逻辑文件层（其主链路由已合并的 `#15/#17/#19/#20` 与后续 `#33/#38/#39` 提供）。
+   - 切换后不再向旧本地工作区写业务文件或兼容镜像：`ProjectAccess.workspaceRef()` 返回 `logical://project/<projectId>`，媒体生成只用临时执行目录并经 `GeneratedAssetCaptureService` + `WorkspaceFileService` 落逻辑工作区；`AssetToolkit`/`FfmpegToolkit`/`MediaGenerationToolkit` 只经逻辑文件层读写；无项目的试运行不落业务文件。旧本地目录只作为离线迁移源与回滚保留。
 3. **重启与公开读取验收**：分别以空环境和通过校验的存量环境启动，确认 Flyway 幂等、状态仍为 `cutover`、旧目录未被新建或删除；登录后从浏览器与 HTTP 验证画布、文档、个人技能、助手引用、项目权限、生成与成片回放。隔离环境未能执行的部分见 8.5/8.6，不得以集成测试替代浏览器验收。
 4. **回滚**：
 
@@ -269,8 +269,8 @@ curl -fsS -b admin.cookies -H 'Content-Type: application/json' \
 
 ### 8.6 基线已知限制（生产切换前必须关闭）
 
-1. 本分支基于 `9556779`，未包含 `#22/#26/#33/#38/#39`。本工单提供迁移/校验/切换/回滚 API、`/api/assets/**` 与 `/api/ffmpeg/**` 的 `cutover` 门禁，以及项目/用户旧目录副作用保护；**媒体生成产物落盘、成片合成/回放、智能体运行时工具及其余旧本地读写链路尚未在本分支全部切换**。必须在这些工单合入并重新跑通 `bun run verify` 与浏览器 E2E 后才能进行生产一次性切换。
+1. 本分支基于 `fa725fa`（17 张工单已合入），并叠加 `ticket/code-review-fixes` 的审查修复；迁移/校验/切换/回滚 API、`/api/assets/**` 与 `/api/ffmpeg/**` 的 `cutover` 门禁、旧目录副作用保护均已交付，媒体生成产物落盘、成片合成/回放、智能体运行时工具已改为只经对象存储与逻辑文件层（旧本地兼容镜像双写已移除）。**尚未执行**：生产部署、生产一次性切换、停用旧目录后的真实重启验收、真浏览器 E2E（当前沙箱无浏览器自动化）。必须在部署环境完成这些验收后，才能进行生产一次性切换。
 2. 迁移条目/对象写入与业务表写入非跨存储分布式事务：中断或失败由阻断清单、同一 jobId 幂等重试与切换前复核兜底，旧文件始终保留。
 3. `cutover` 期间被删除项目/移除成员/删除账号所保留的旧目录或文件会被下一次库存扫描视为无主阻断项，重新切换前需要人工确认清理或归档（另行授权）后再重试；这是安全拒绝，不是自动删除。
-4. 不迁移旧 `.agent` 会话缓存、符号链接指向的外部内容与既有 `ragent-*` 桶内容；空环境可无存量直接跳过迁移，但仍须待运行时全部切到对象存储后才可整体切换。
+4. 不迁移旧 `.agent` 会话缓存、符号链接指向的外部内容与既有 `ragent-*` 桶内容；空环境可无存量直接跳过迁移，运行时已全部切到对象存储后可整体切换。
 5. 本工单交付管理员 HTTP API，未新增独立前端管理页面；切换由运维/管理员按本节执行并留档，不授权生产操作。

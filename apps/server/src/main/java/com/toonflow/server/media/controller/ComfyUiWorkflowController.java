@@ -140,7 +140,10 @@ public class ComfyUiWorkflowController {
             HttpServletRequest request) throws IOException {
         JsonNode body = requests.object(requests.body(request, MAX_BODY_BYTES));
         ProjectAccess access = workspaceGuard.requireIfPresent(body, request);
-        PreparedDryRun prepared = workflowService.prepareDryRun(current, workflowId, body, access);
+        PreparedDryRun prepared = workflowService.prepareDryRun(current, workflowId, body, access,
+                access != null && access.logicalWorkspace()
+                        ? mediaTaskService.logicalReferenceResolverFor(access.userId(), access.projectId())
+                        : null);
         boolean async = body.path("async").asBoolean(false);
         return ApiResponse.success(mediaTaskService.executeComfyUiDryRun(
                 current.requireId(), prepared, body, access, async));

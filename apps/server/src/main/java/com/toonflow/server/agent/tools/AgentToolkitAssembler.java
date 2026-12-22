@@ -94,10 +94,12 @@ public class AgentToolkitAssembler {
         Toolkit toolkit = new Toolkit();
 
         toolkit.registerTool(new WorkspaceToolkit(context, workspaceFileService, objectMapper));
-        toolkit.registerTool(new AssetToolkit(context, assetService, workspaceService, pathSandbox, objectMapper));
+        toolkit.registerTool(new AssetToolkit(
+                context, assetService, workspaceService, pathSandbox, objectMapper, workspaceFileService));
         toolkit.registerTool(new AssetLibraryToolkit(context, assetLibraryService, objectMapper));
         toolkit.registerTool(new CompositionToolkit(context, compositionService, objectMapper));
-        toolkit.registerTool(new FfmpegToolkit(context, ffmpegExecuteService, ffmpegPathGuard, pathSandbox, objectMapper));
+        toolkit.registerTool(new FfmpegToolkit(
+                context, ffmpegExecuteService, ffmpegPathGuard, pathSandbox, objectMapper, workspaceFileService));
         toolkit.registerTool(new SkillToolkit(context, skillService, pathSandbox, objectMapper));
         if (context.memoryEnabled()) {
             toolkit.registerTool(new MemoryToolkit(context, agentMemoryMapper, objectMapper));
@@ -145,12 +147,14 @@ public class AgentToolkitAssembler {
             toolkit.registerTool(new WorkspaceToolkit(context, workspaceFileService, objectMapper));
         }
         if (effectiveRole.allows("asset")) {
-            toolkit.registerTool(new AssetToolkit(context, assetService, workspaceService, pathSandbox, objectMapper));
+            toolkit.registerTool(new AssetToolkit(
+                    context, assetService, workspaceService, pathSandbox, objectMapper, workspaceFileService));
             toolkit.registerTool(new AssetLibraryToolkit(context, assetLibraryService, objectMapper));
         }
         if (effectiveRole.allows("ffmpeg")) {
             toolkit.registerTool(new CompositionToolkit(context, compositionService, objectMapper));
-            toolkit.registerTool(new FfmpegToolkit(context, ffmpegExecuteService, ffmpegPathGuard, pathSandbox, objectMapper));
+            toolkit.registerTool(new FfmpegToolkit(
+                    context, ffmpegExecuteService, ffmpegPathGuard, pathSandbox, objectMapper, workspaceFileService));
         }
         if (effectiveRole.allows("skill")) {
             toolkit.registerTool(new SkillToolkit(context, skillService, pathSandbox, objectMapper));

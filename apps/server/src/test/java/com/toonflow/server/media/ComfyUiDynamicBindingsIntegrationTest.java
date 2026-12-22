@@ -593,7 +593,7 @@ class ComfyUiDynamicBindingsIntegrationTest extends AbstractServerIntegrationTes
         assertThat(savedPath).startsWith("assets/videoNode1/video-").endsWith(".mp4");
         assertThat(items.get(0).path("mimeType").asText()).isEqualTo("video/mp4");
         assertThat(items.get(0).path("mediaType").asText()).isEqualTo("video");
-        assertThat(Files.isRegularFile(workspacePath(projectADir).resolve(savedPath))).isTrue();
+        assertThat(logicalWorkspaceExists(projectAId, adminUserId, savedPath)).isTrue();
 
         // 核实 4 个参考素材均经由 /upload/image 上传，且编译后的节点图完全准确
         assertThat(uploadedFileNames.size() - uploadsBefore).isEqualTo(4);
@@ -677,7 +677,7 @@ class ComfyUiDynamicBindingsIntegrationTest extends AbstractServerIntegrationTes
         JsonNode audioFiles = mapper.readTree(audioJsonWithText);
         assertThat(audioFiles.size()).isEqualTo(1);
         assertThat(audioFiles.get(0).asText()).startsWith("assets/agentAudio/audio-").endsWith(".flac");
-        assertThat(Files.isRegularFile(workspacePath(projectADir).resolve(audioFiles.get(0).asText()))).isTrue();
+        assertThat(logicalWorkspaceExists(projectAId, adminUserId, audioFiles.get(0).asText())).isTrue();
         JsonNode graphWithText = submittedPrompts.get(submittedPrompts.size() - 1).path("prompt");
         assertThat(graphWithText.has("3")).isFalse();
         assertThat(graphWithText.path("4").path("inputs").path("reference_text").asText()).isEqualTo("原始参考台词");

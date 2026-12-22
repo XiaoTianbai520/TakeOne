@@ -33,7 +33,7 @@ import org.junit.jupiter.api.TestInstance;
 
 /**
  * #33 ComfyUI 队列路径集成测试：受控 ComfyUI 响应驱动真实媒体任务，验证成功产物逐项收录为
- * generated 候选稿并写入 RustFS 逻辑工作区，旧本地 workspace 目录仅保留兼容镜像；
+ * generated 候选稿并写入 RustFS 逻辑工作区；#40 之后不再把日常生成物镜像写入旧本地 workspace 目录。
  * 多输出完整、重复提交/重试不重复收录，未精选候选稿不进入 library 视图。
  */
 @Tag("integration")
@@ -136,7 +136,7 @@ class GeneratedAssetCaptureComfyUiIntegrationTest extends AbstractServerIntegrat
     }
 
     @Test
-    void comfyUiTaskCapturesAssetOnceIntoRustFsLogicalFileAndLegacyMirror() throws Exception {
+    void comfyUiTaskCapturesAssetOnceIntoRustFsLogicalFileWithoutLegacyLocalMirror() throws Exception {
         outputCount = 1;
         Project project = newProject("comfy-capture-single");
         Set<String> tempBefore = captureTempDirs();
@@ -191,9 +191,9 @@ class GeneratedAssetCaptureComfyUiIntegrationTest extends AbstractServerIntegrat
             assertThat(stream.readAllBytes()).isEqualTo(PNG_1X1);
         }
 
-        // 4) 旧本地 workspace 目录仅保留同路径兼容镜像（既有 ComfyUI 契约），非权威来源
+        // 4) #40 单一写路径：不再把生成物镜像写入旧本地 workspace 目录
         Path legacyMirror = dataDirectory.resolve("workspaces").resolve(project.key()).resolve(logicalPath);
-        assertThat(Files.readAllBytes(legacyMirror)).isEqualTo(PNG_1X1);
+        assertThat(Files.exists(legacyMirror)).isFalse();
 
         // 5) 临时执行目录已清理
         awaitTempCleanup(tempBefore);

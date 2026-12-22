@@ -244,7 +244,7 @@ public class MediaTaskService {
         task.setId(UUID.randomUUID().toString());
         task.setUserId(userId);
         task.setProjectId(projectAccess == null ? null : projectAccess.projectId());
-        task.setWorkspaceDir(projectAccess == null ? null : projectAccess.directory().toString());
+        task.setWorkspaceDir(projectAccess == null ? null : projectAccess.workspaceRef());
         task.setMediaType(prepared.compiled().mediaType());
         task.setProviderId(prepared.instance().id());
         task.setModelId(prepared.workflow().getModelId());
@@ -557,7 +557,7 @@ public class MediaTaskService {
         UserStreamRegistry.Registration streamReg = registerStreamAbort(userId, taskId);
         Path execRoot = null;
         Path effectiveExecRoot = null;
-        boolean tempExecDir = captureEnabled(task);
+        boolean tempExecDir = captureEnabled(task) || isLogicalWorkspaceDir(task.getWorkspaceDir());
         try {
             ResolvedComfyUiInstance resolvedInstance;
             CompiledWorkflow compiled;
@@ -565,9 +565,7 @@ public class MediaTaskService {
             try {
                 resolvedInstance = comfyUiWorkflowService.resolveAccessibleInstanceForUser(
                         userId, task.getComfyuiInstanceId());
-                Path legacyWorkspaceRoot = (task.getWorkspaceDir() == null || task.getWorkspaceDir().isBlank())
-                        ? null
-                        : Path.of(task.getWorkspaceDir());
+                Path legacyWorkspaceRoot = hasLegacyWorkspaceDir(task) ? Path.of(task.getWorkspaceDir()) : null;
                 if (tempExecDir) {
                     execRoot = createTempExecutionDir();
                 }
@@ -656,7 +654,7 @@ public class MediaTaskService {
 
         UserStreamRegistry.Registration streamReg = registerStreamAbort(userId, taskId);
         Path execRoot = null;
-        boolean tempExecDir = captureEnabled(task);
+        boolean tempExecDir = captureEnabled(task) || isLogicalWorkspaceDir(task.getWorkspaceDir());
         try {
             if (tempExecDir) {
                 execRoot = createTempExecutionDir();
@@ -708,8 +706,10 @@ public class MediaTaskService {
             Path execRoot) {
         String taskId = task.getId();
         long userId = task.getUserId();
-        if (task.getWorkspaceDir() != null && !task.getWorkspaceDir().isBlank()) {
-            Path targetRoot = execRoot != null ? execRoot : Path.of(task.getWorkspaceDir());
+        Path targetRoot = execRoot != null
+                ? execRoot
+                : (hasLegacyWorkspaceDir(task) ? Path.of(task.getWorkspaceDir()) : null);
+        if (targetRoot != null) {
             String outputDir = task.getRequestPayload() == null
                     ? ""
                     : task.getRequestPayload().path("outputDirectory").asText("").trim();
@@ -722,6 +722,9 @@ public class MediaTaskService {
                     pct -> updateRunningProgress(taskId, userId, pct, null),
                     handle::isCancelConfirmed);
             List<String> files = finalizeGeneratedOutputs(task, targetRoot, task.getMediaType(), produced);
+            if (isLogicalWorkspaceDir(task.getWorkspaceDir()) && !captureEnabled(task)) {
+                files = writeOutputsToLogicalWorkspace(task, targetRoot, files);
+            }
             updateTerminalIfActive(taskId, userId, "completed", 100, objectMapper.valueToTree(files), null,
                     null, null, null);
         } else {
@@ -745,8 +748,10 @@ public class MediaTaskService {
             Path execRoot) {
         String taskId = task.getId();
         long userId = task.getUserId();
-        if (task.getWorkspaceDir() != null && !task.getWorkspaceDir().isBlank()) {
-            Path targetRoot = execRoot != null ? execRoot : Path.of(task.getWorkspaceDir());
+        Path targetRoot = execRoot != null
+                ? execRoot
+                : (hasLegacyWorkspaceDir(task) ? Path.of(task.getWorkspaceDir()) : null);
+        if (targetRoot != null) {
             String outputDir = task.getRequestPayload() == null
                     ? ""
                     : task.getRequestPayload().path("outputDirectory").asText("").trim();
@@ -758,6 +763,9 @@ public class MediaTaskService {
                     outputDir,
                     pct -> updateRunningProgress(taskId, userId, pct, null));
             List<String> files = finalizeGeneratedOutputs(task, targetRoot, task.getMediaType(), produced);
+            if (isLogicalWorkspaceDir(task.getWorkspaceDir()) && !captureEnabled(task)) {
+                files = writeOutputsToLogicalWorkspace(task, targetRoot, files);
+            }
             updateTerminalIfActive(taskId, userId, "completed", 100, objectMapper.valueToTree(files), null,
                     null, null, null);
         } else {
@@ -798,10 +806,12 @@ public class MediaTaskService {
             JsonNode requestPayload) {
         String taskId = task.getId();
         boolean capture = captureEnabled(task);
+        // #40 逻辑工作区模式下不再有旧本地业务目录：项目内生成一律用临时执行目录，成功后只经逻辑文件层落盘。
+        boolean tempExecDir = capture || workspaceRoot == null;
         Path execRoot = workspaceRoot;
         updateRunningProgress(taskId, userId, 5, null);
         try {
-            if (capture) {
+            if (tempExecDir) {
                 execRoot = createTempExecutionDir();
             }
             List<String> produced = providerEngine.executeGeneration(
@@ -838,7 +848,7 @@ public class MediaTaskService {
             throw new BusinessException(interrupted ? 499 : 500, msg, null);
         } finally {
             runningTasks.remove(taskId);
-            if (capture) {
+            if (tempExecDir) {
                 deleteQuietly(execRoot);
             }
         }
@@ -851,8 +861,19 @@ public class MediaTaskService {
         return generatedAssetCaptureService != null
                 && workspaceFileService != null
                 && task.getProjectId() != null
-                && task.getWorkspaceDir() != null && !task.getWorkspaceDir().isBlank()
                 && !SOURCE_DRY_RUN.equals(task.getTaskSource());
+    }
+
+    private static boolean isLogicalWorkspaceDir(String workspaceDir) {
+        return workspaceDir != null && workspaceDir.startsWith(ProjectAccess.LOGICAL_WORKSPACE_PREFIX);
+    }
+
+    private static boolean hasLegacyWorkspaceDir(MediaGenerationTask task) {
+        return hasLegacyWorkspaceDir(task.getWorkspaceDir());
+    }
+
+    private static boolean hasLegacyWorkspaceDir(String workspaceDir) {
+        return workspaceDir != null && !workspaceDir.isBlank() && !isLogicalWorkspaceDir(workspaceDir);
     }
 
     /**
@@ -885,6 +906,11 @@ public class MediaTaskService {
                 return new ComfyUiReferenceAssetUploader.ResolvedReference(bytes, fileNameOf(pathText));
             }
         };
+    }
+
+    /** #40 供 ComfyUI 试运行参考素材校验复用：切换后只从项目逻辑工作区读取，不回退旧本地目录。 */
+    public ComfyUiReferenceAssetUploader.ReferenceResolver logicalReferenceResolverFor(long userId, Long projectId) {
+        return logicalReferenceResolver(userId, projectId);
     }
 
     private static String fileNameOf(String pathText) {
@@ -996,7 +1022,6 @@ public class MediaTaskService {
         if (assets == null || assets.size() != produced.size()) {
             throw new BusinessException(500, "生成产物收录结果不完整", null);
         }
-        Path legacyMirrorRoot = comfyUiLegacyMirrorRoot(task);
         List<String> logicalPaths = new ArrayList<>(produced.size());
         for (int i = 0; i < assets.size(); i++) {
             CapturedAsset asset = assets.get(i);
@@ -1013,9 +1038,6 @@ public class MediaTaskService {
             } catch (IOException ex) {
                 throw new BusinessException(500, "写入逻辑工作区失败", null);
             }
-            if (legacyMirrorRoot != null) {
-                writeLegacyCompatibilityMirror(legacyMirrorRoot, logicalPath, bytes);
-            }
             logicalPaths.add(logicalPath);
         }
         return logicalPaths;
@@ -1027,32 +1049,31 @@ public class MediaTaskService {
     }
 
     /**
-     * 旧 ComfyUI 工作流链路以本地 workspaceDir 下的相对路径交付产物，历史测试也直接读取该目录。
-     * 本工单把权威内容落入 RustFS 与项目逻辑工作区后，仅对 ComfyUI 队列任务的成功产物补写一份
-     * 兼容镜像，保证旧调用方路径契约不破；失败/取消任务不会走到这里，不产生本地残留。
+     * #40 试运行（dry-run）产物在逻辑工作区模式下的落盘：临时执行目录里的产物已按同一相对路径生成，
+     * 这里把它们写回项目逻辑工作区返回给调用方；试运行不进入生成物自动收录，也不写旧本地目录。
      */
-    private static Path comfyUiLegacyMirrorRoot(MediaGenerationTask task) {
-        if (task.getComfyuiInstanceId() == null || task.getComfyuiInstanceId().isBlank()) {
-            return null;
+    private List<String> writeOutputsToLogicalWorkspace(
+            MediaGenerationTask task, Path execRoot, List<String> produced) {
+        if (!isLogicalWorkspaceDir(task.getWorkspaceDir()) || produced == null || produced.isEmpty()) {
+            return produced;
         }
-        String workspaceDir = task.getWorkspaceDir();
-        if (workspaceDir == null || workspaceDir.isBlank()) {
-            return null;
+        if (task.getProjectId() == null || workspaceFileService == null) {
+            throw new BusinessException(500, "逻辑工作区写入不可用", null);
         }
-        return Path.of(workspaceDir).toAbsolutePath().normalize();
-    }
-
-    private static void writeLegacyCompatibilityMirror(Path legacyRoot, String logicalPath, byte[] bytes) {
-        Path target = legacyRoot.resolve(logicalPath).normalize();
-        if (!target.startsWith(legacyRoot) || target.equals(legacyRoot)) {
-            throw new BusinessException(500, "生成产物逻辑路径非法", null);
+        List<String> written = new ArrayList<>(produced.size());
+        for (String rel : produced) {
+            Path source = resolveProduced(execRoot, rel);
+            try {
+                byte[] bytes = Files.readAllBytes(source);
+                workspaceFileService.write(
+                        task.getProjectId(), "", rel.replace('\\', '/'), task.getUserId(),
+                        new ByteArrayInputStream(bytes), bytes.length, false, null, null);
+                written.add(rel);
+            } catch (IOException ex) {
+                throw new BusinessException(500, "写入逻辑工作区失败", null);
+            }
         }
-        try {
-            Files.createDirectories(target.getParent());
-            Files.write(target, bytes);
-        } catch (IOException ex) {
-            throw new BusinessException(500, "写入本地兼容镜像失败", null);
-        }
+        return written;
     }
 
     // ==================== 辅助方法与视图转换 ====================
@@ -1081,7 +1102,7 @@ public class MediaTaskService {
             if (comfyTarget != null) {
                 // 提交前先校验通用提示词、自定义参数及参考素材授权路径/魔数/时长，非法请求不入库、不入队
                 comfyUiWorkflowService.compileForRequest(comfyTarget.version().getDefinitionJson(), requestPayload);
-                Path workspacePath = (workspaceDir == null || workspaceDir.isBlank()) ? null : Path.of(workspaceDir);
+                Path workspacePath = hasLegacyWorkspaceDir(workspaceDir) ? Path.of(workspaceDir) : null;
                 comfyUiWorkflowService.validateReferencesBeforeEnqueue(
                         comfyTarget.version().getDefinitionJson(), requestPayload, workspacePath,
                         logicalReferenceResolver(userId, projectId));

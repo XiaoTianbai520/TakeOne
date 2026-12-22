@@ -288,7 +288,7 @@ class AgentLibraryReuseRuntimeIntegrationTest extends AbstractServerIntegrationT
 
         // buildUserMsg 只依赖 AssetLibraryService；其余执行期协作者与本次解析无关，传 null 以保持测试无 Mockito 依赖。
         AgentExecutionService service = new AgentExecutionService(
-                null, null, null, null, null, questionBridge, null, null, null, assetLibraryService, MAPPER);
+                null, null, null, null, null, questionBridge, null, null, null, assetLibraryService, null, MAPPER);
         String prompt = "请参考 {{mention:m1}} 与 {{mention:m2}} 继续创作";
         String mentionsJson = "[{\"id\":\"m1\",\"label\":\"旧名称-绝不应出现\",\"source\":{\"kind\":\"asset\",\"assetId\":\""
                 + personalImageId + "\",\"scope\":\"personal\",\"version\":1},\"dataType\":\"IMAGE\","

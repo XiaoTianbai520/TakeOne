@@ -10,6 +10,7 @@ import com.toonflow.server.proxy.ProxyRequests;
 import com.toonflow.server.proxy.UserStreamRegistry;
 import com.toonflow.server.proxy.WorkspaceGuard;
 import com.toonflow.server.service.workspace.ProjectAccess;
+import com.toonflow.server.service.workspacefile.WorkspaceFileService;
 import io.agentscope.core.message.Base64Source;
 import io.agentscope.core.message.ContentBlock;
 import io.agentscope.core.message.ImageBlock;
@@ -27,6 +28,7 @@ import jakarta.servlet.ServletOutputStream;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -69,6 +71,7 @@ public class AiGenerateController {
     private final UserStreamRegistry streamRegistry;
     private final PathSandbox pathSandbox;
     private final ObjectMapper objectMapper;
+    private final WorkspaceFileService workspaceFileService;
 
     private static ScheduledThreadPoolExecutor createHeartbeatExecutor() {
         ScheduledThreadPoolExecutor executor = new ScheduledThreadPoolExecutor(1, runnable -> {
@@ -82,13 +85,15 @@ public class AiGenerateController {
 
     public AiGenerateController(AgentModelFactory modelFactory, ProxyRequests requests,
             WorkspaceGuard workspaceGuard, UserStreamRegistry streamRegistry,
-            PathSandbox pathSandbox, ObjectMapper objectMapper) {
+            PathSandbox pathSandbox, ObjectMapper objectMapper,
+            WorkspaceFileService workspaceFileService) {
         this.modelFactory = modelFactory;
         this.requests = requests;
         this.workspaceGuard = workspaceGuard;
         this.streamRegistry = streamRegistry;
         this.pathSandbox = pathSandbox;
         this.objectMapper = objectMapper;
+        this.workspaceFileService = workspaceFileService;
     }
 
     @PostMapping("/api/ai/generate")
@@ -452,15 +457,46 @@ public class AiGenerateController {
                 String relativePath = ref.path("value").path("url").asText(ref.path("path").asText(""));
                 String mimeType = ref.path("value").path("mimeType").asText("image/png");
                 if (!relativePath.isBlank()) {
-                    Path file = pathSandbox.resolve(access.directory(), relativePath);
-                    if (Files.isRegularFile(file) && Files.size(file) <= 10 * 1024 * 1024) {
-                        String b64 = Base64.getEncoder().encodeToString(Files.readAllBytes(file));
-                        blocks.add(new ImageBlock(new Base64Source(mimeType, b64)));
+                    if (access.logicalWorkspace()) {
+                        addLogicalReferenceBlock(blocks, access, relativePath, mimeType);
+                    } else {
+                        Path file = pathSandbox.resolve(access.directory(), relativePath);
+                        if (Files.isRegularFile(file) && Files.size(file) <= 10 * 1024 * 1024) {
+                            String b64 = Base64.getEncoder().encodeToString(Files.readAllBytes(file));
+                            blocks.add(new ImageBlock(new Base64Source(mimeType, b64)));
+                        }
                     }
                 }
             }
         }
         return blocks;
+    }
+
+    /**
+     * #40 切换后参考图只从项目逻辑工作区读取，不再走旧本地业务目录；读取失败（不存在/越权）
+     * 与旧路径一致地静默跳过，不向调用方泄露资源是否存在。
+     */
+    private void addLogicalReferenceBlock(List<ContentBlock> blocks, ProjectAccess access,
+            String relativePath, String mimeType) throws IOException {
+        if (workspaceFileService == null) {
+            return;
+        }
+        WorkspaceFileService.OpenedFile opened;
+        try {
+            opened = workspaceFileService.open(access.projectId(), "", relativePath, access.userId());
+        } catch (BusinessException ex) {
+            if (ex.getStatus() == 400 || ex.getStatus() == 403 || ex.getStatus() == 404) {
+                return;
+            }
+            throw ex;
+        }
+        try (InputStream stream = opened.stream()) {
+            long size = opened.sizeBytes();
+            if (size > 0 && size <= 10 * 1024 * 1024) {
+                byte[] bytes = stream.readNBytes((int) size);
+                blocks.add(new ImageBlock(new Base64Source(mimeType, Base64.getEncoder().encodeToString(bytes))));
+            }
+        }
     }
 
     private List<ToolSchema> buildToolSchemas(JsonNode toolsNode) {
