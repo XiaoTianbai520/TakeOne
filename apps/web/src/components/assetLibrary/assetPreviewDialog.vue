@@ -87,15 +87,34 @@
                 <p>{{ playbackError }}</p>
                 <button type="button" class="stageRetry" @click="loadViewerContent">重试</button>
               </div>
-              <video
-                v-else-if="playbackUrl"
-                ref="mediaEl"
-                class="previewVideo"
-                controls
-                preload="metadata"
-                playsinline
-                :src="playbackUrl"
-                @error="onMediaError"></video>
+              <template v-else-if="playbackUrl">
+                <video
+                  ref="mediaEl"
+                  class="previewVideo"
+                  controls
+                  preload="metadata"
+                  playsinline
+                  :src="playbackUrl"
+                  @error="onMediaError"
+                  @timeupdate="onMediaTimeUpdate"
+                  @durationchange="onMediaDurationChange"
+                  @loadedmetadata="onMediaDurationChange"></video>
+                <div class="seekBar" role="group" aria-label="定位播放时间点">
+                  <span class="seekClock" aria-live="off">{{ playbackClockLabel }}</span>
+                  <input
+                    v-model="seekInput"
+                    class="seekInput"
+                    type="text"
+                    inputmode="decimal"
+                    autocomplete="off"
+                    aria-label="定位时间点"
+                    placeholder="定位到：00:05 或 5.5 秒"
+                    :disabled="playbackLoading"
+                    @keyup.enter="seekToTarget" />
+                  <button type="button" class="seekButton" :disabled="playbackLoading" @click="seekToTarget">定位</button>
+                  <span v-if="seekError" class="seekError" role="alert">{{ seekError }}</span>
+                </div>
+              </template>
             </div>
 
             <!-- 音频：原生播放器（支持定位） -->
@@ -120,7 +139,25 @@
                   controls
                   preload="metadata"
                   :src="playbackUrl"
-                  @error="onMediaError"></audio>
+                  @error="onMediaError"
+                  @timeupdate="onMediaTimeUpdate"
+                  @durationchange="onMediaDurationChange"
+                  @loadedmetadata="onMediaDurationChange"></audio>
+                <div v-if="playbackUrl" class="seekBar" role="group" aria-label="定位播放时间点">
+                  <span class="seekClock" aria-live="off">{{ playbackClockLabel }}</span>
+                  <input
+                    v-model="seekInput"
+                    class="seekInput"
+                    type="text"
+                    inputmode="decimal"
+                    autocomplete="off"
+                    aria-label="定位时间点"
+                    placeholder="定位到：00:05 或 5.5 秒"
+                    :disabled="playbackLoading"
+                    @keyup.enter="seekToTarget" />
+                  <button type="button" class="seekButton" :disabled="playbackLoading" @click="seekToTarget">定位</button>
+                  <span v-if="seekError" class="seekError" role="alert">{{ seekError }}</span>
+                </div>
               </div>
             </div>
 
@@ -180,6 +217,133 @@
                       <dd :title="item.value">{{ item.value }}</dd>
                     </div>
                   </dl>
+                </template>
+              </section>
+
+              <section
+                v-if="showWorkflowSection"
+                class="sideSection workflowSection"
+                aria-label="上游工作流"
+                data-testid="asset-workflow-section">
+                <div class="sideSectionRow workflowHeader">
+                  <h3 class="sideLabel">上游工作流</h3>
+                  <span class="workflowStatus" :class="`is-${workflowTone}`" data-testid="asset-workflow-status">{{ workflowStatusText }}</span>
+                </div>
+                <div class="workflowActions">
+                  <button
+                    type="button"
+                    class="pillButton"
+                    data-testid="asset-workflow-check"
+                    :disabled="workflowBusy || workflowLoading || !current.hasWorkflow"
+                    @click="loadWorkflowInspection">
+                    检查
+                  </button>
+                  <button
+                    type="button"
+                    class="pillButton"
+                    data-testid="asset-workflow-refresh"
+                    :disabled="workflowBusy || workflowLoading || !current.hasWorkflow"
+                    @click="loadWorkflowInspection">
+                    刷新
+                  </button>
+                  <button
+                    type="button"
+                    class="pillButton workflowReuseButton"
+                    data-testid="asset-workflow-reuse"
+                    :disabled="workflowBusy || workflowLoading || !workflowCanReuse"
+                    @click="reuseWorkflow">
+                    {{ workflowBusy ? "复用中…" : "复用为可编辑工作流" }}
+                  </button>
+                </div>
+                <p
+                  v-if="workflowError || workflowNotice || workflowView"
+                  class="workflowNotice"
+                  :class="{ 'is-error': !!workflowError || workflowView?.tone === 'error', 'is-warn': !workflowError && workflowView?.tone === 'warn' }"
+                  data-testid="asset-workflow-message"
+                  role="alert">
+                  {{ workflowError || workflowNotice || workflowView?.message }}
+                </p>
+                <p v-else-if="workflowLoading || workflowPending" class="workflowHint">正在检查上游工作流快照…</p>
+
+                <template v-if="workflowView">
+                  <dl class="metaList workflowMeta">
+                    <div class="metaRow"><dt>状态</dt><dd>{{ workflowView.title }}</dd></div>
+                    <div class="metaRow"><dt>来源工作流</dt><dd>{{ workflowView.workflowLabel }}</dd></div>
+                    <div class="metaRow"><dt>保存</dt><dd>{{ workflowView.saveLabel }}</dd></div>
+                  </dl>
+                  <ul v-if="workflowView.notices.length" class="workflowNoticeList">
+                    <li v-for="(notice, index) in workflowView.notices" :key="index">{{ notice }}</li>
+                  </ul>
+
+                  <div class="workflowBlock" data-testid="asset-workflow-nodes">
+                    <h4 class="workflowHeading">节点（{{ workflowView.nodes.length }}）</h4>
+                    <p v-if="!workflowView.nodes.length" class="workflowEmpty">暂无可展示的节点。</p>
+                    <details v-for="node in workflowView.nodes" :key="node.id" class="workflowNode">
+                      <summary class="workflowNodeSummary">
+                        <span class="workflowNodeTitle">{{ node.title }}</span>
+                        <span class="workflowNodeType">{{ node.classType || node.id }}</span>
+                      </summary>
+                      <div class="workflowNodeBody">
+                        <p class="workflowNodeId">#{{ node.id }}</p>
+                        <dl v-if="node.inputs.length" class="workflowParams">
+                          <div v-for="input in node.inputs" :key="input.key" class="workflowParamRow">
+                            <dt>{{ input.key }}</dt>
+                            <dd>{{ input.value }}</dd>
+                          </div>
+                        </dl>
+                        <p v-else class="workflowEmpty">该节点没有可展示的参数。</p>
+                      </div>
+                    </details>
+                  </div>
+
+                  <div class="workflowBlock" data-testid="asset-workflow-links">
+                    <h4 class="workflowHeading">连接（{{ workflowView.links.length }}）</h4>
+                    <p v-if="!workflowView.links.length" class="workflowEmpty">暂无可展示的连接。</p>
+                    <ul v-else class="workflowList">
+                      <li v-for="link in workflowView.links" :key="link.key" class="workflowLink">{{ link.label }}</li>
+                    </ul>
+                  </div>
+
+                  <div class="workflowBlock" data-testid="asset-workflow-params">
+                    <h4 class="workflowHeading">参数（{{ workflowView.params.length }}）</h4>
+                    <p v-if="!workflowView.params.length" class="workflowEmpty">暂无可展示的参数。</p>
+                    <dl v-else class="workflowParams">
+                      <div v-for="param in workflowView.params" :key="param.key" class="workflowParamRow">
+                        <dt>{{ param.key }}</dt>
+                        <dd>{{ param.value }}</dd>
+                      </div>
+                    </dl>
+                  </div>
+
+                  <div class="workflowBlock" data-testid="asset-workflow-references">
+                    <h4 class="workflowHeading">引用（{{ workflowView.references.length }}）</h4>
+                    <p v-if="!workflowView.references.length" class="workflowEmpty">暂无引用。</p>
+                    <ul v-else class="workflowList">
+                      <li
+                        v-for="reference in workflowView.references"
+                        :key="reference.key"
+                        class="workflowReference"
+                        :class="{ 'is-unavailable': !reference.available }">
+                        <span class="workflowRefKind">{{ reference.kindLabel }}</span>
+                        <span class="workflowRefTarget">{{ reference.targetLabel }}</span>
+                        <span class="workflowRefStatus">{{ reference.statusLabel }}</span>
+                      </li>
+                    </ul>
+                  </div>
+
+                  <div
+                    v-if="workflowView.redactions.length"
+                    class="workflowBlock workflowRedactions"
+                    data-testid="asset-workflow-redactions">
+                    <h4 class="workflowHeading">已剔除 / 隐藏内容（{{ workflowView.redactions.length }}）</h4>
+                    <ul class="workflowList">
+                      <li v-for="(item, index) in workflowView.redactions" :key="`${item.path}-${index}`" class="workflowRedaction">
+                        <code class="workflowRedactionPath">{{ item.path }}</code>
+                        <span>{{ item.reason }}</span>
+                        <span v-if="item.source === 'display'" class="workflowRedactionSource">展示时隐藏</span>
+                      </li>
+                    </ul>
+                  </div>
                 </template>
               </section>
 
@@ -399,6 +563,7 @@ import {
   listAssetCreativeProfiles,
   listCreativeProfiles,
   readAssetText,
+  reuseAssetWorkflow,
   unlinkCreativeProfileAsset,
   updateAsset,
 } from "./api";
@@ -412,9 +577,17 @@ import type {
 import { formatAssetDate, formatBytes, formatDuration, mediaTypeLabel } from "./assetFormat";
 import { describeAssetError, isAssetConflictError } from "./assetErrors";
 import { canToggleCurated, curationLabel, curationPatch, describeGenerationMeta } from "./assetCuration";
+import {
+  describeWorkflowInspection,
+  describeWorkflowReuseError,
+  describeWorkflowReuseSuccess,
+  isWorkflowReusable,
+  newWorkflowReuseKey,
+} from "./assetWorkflow";
 import { resolvePlaybackSource, triggerDownload } from "./playback";
 import { previewNavState, stepPreviewId } from "./assetPreviewNav";
 import { buildAssetDetailRows } from "./assetDetails";
+import { clampSeekSeconds, formatPlaybackTime, parseTimecode } from "./playbackSeek";
 
 const MIN_ZOOM = 0.5;
 const MAX_ZOOM = 4;
@@ -472,6 +645,17 @@ const playbackLoading = ref(false);
 const playbackError = ref("");
 let playbackSeq = 0;
 const mediaEl = ref<HTMLVideoElement | HTMLAudioElement | null>(null);
+const seekInput = ref("");
+const seekError = ref("");
+const currentSeconds = ref(0);
+const mediaDuration = ref<number | null>(null);
+
+const workflowLoading = ref(false);
+const workflowBusy = ref(false);
+const workflowReady = ref(false);
+const workflowError = ref("");
+const workflowNotice = ref("");
+let workflowSeq = 0;
 
 let previousBodyOverflow: string | null = null;
 
@@ -487,6 +671,30 @@ const nameDirty = computed(() => !!current.value && nameDraft.value.trim() !== c
 const canCurate = computed(() => canToggleCurated(current.value));
 const curateLabel = computed(() => curationLabel(current.value));
 const generationInfo = computed(() => describeGenerationMeta(current.value));
+const workflowView = computed(() => (workflowReady.value ? describeWorkflowInspection(current.value) : null));
+const workflowCanReuse = computed(() => isWorkflowReusable(workflowView.value) && !workflowError.value);
+const workflowPending = computed(() => current.value?.hasWorkflow === true && !workflowReady.value);
+const showWorkflowSection = computed(
+  () => workflowView.value !== null || !!workflowError.value || workflowPending.value || workflowLoading.value,
+);
+const workflowTone = computed(() => {
+  if (workflowError.value) return "error";
+  return workflowView.value?.tone ?? "warn";
+});
+const workflowStatusText = computed(() => {
+  if (workflowLoading.value) return "检查中…";
+  if (workflowError.value) return "读取失败";
+  return workflowView.value?.statusLabel ?? "待检查";
+});
+const assetDurationSeconds = computed(() => {
+  const ms = current.value?.durationMs;
+  return typeof ms === "number" && Number.isFinite(ms) && ms > 0 ? ms / 1000 : null;
+});
+const playbackClockLabel = computed(() => {
+  const currentLabel = formatPlaybackTime(currentSeconds.value);
+  const total = mediaDuration.value ?? assetDurationSeconds.value;
+  return total !== null && total > 0 ? `${currentLabel} / ${formatPlaybackTime(total)}` : currentLabel;
+});
 const linkableProfiles = computed(() => {
   const linked = new Set(linkedProfiles.value.map(profile => profile.id));
   return availableProfiles.value.filter(
@@ -535,6 +743,73 @@ const imageSource = computed(() => {
   return assetContentUrl(asset.id);
 });
 
+function resetWorkflowInspection(): void {
+  workflowSeq += 1;
+  workflowLoading.value = false;
+  workflowBusy.value = false;
+  workflowReady.value = false;
+  workflowError.value = "";
+  workflowNotice.value = "";
+}
+
+async function loadWorkflowInspection(): Promise<void> {
+  const asset = current.value;
+  const seq = ++workflowSeq;
+  workflowError.value = "";
+  workflowNotice.value = "";
+  if (!asset || !asset.hasWorkflow) {
+    workflowLoading.value = false;
+    workflowReady.value = true;
+    return;
+  }
+  workflowLoading.value = true;
+  try {
+    const latest = await getAsset(asset.id);
+    if (seq !== workflowSeq || current.value?.id !== latest.id) return;
+    current.value = {
+      ...current.value,
+      hasWorkflow: latest.hasWorkflow === true,
+      workflow: latest.workflow ?? null,
+    };
+    workflowReady.value = true;
+  } catch (error) {
+    if (seq !== workflowSeq) return;
+    const failure = describeWorkflowReuseError(error, "读取上游工作流失败，请稍后重试。");
+    workflowError.value = failure.status === 403
+      ? "当前账号无权查看该上游工作流或其引用内容，未展示受限内容。"
+      : failure.status === 404
+        ? "素材不存在或当前账号无权查看，无法读取上游工作流。"
+        : failure.message;
+    workflowReady.value = false;
+  } finally {
+    if (seq === workflowSeq) workflowLoading.value = false;
+  }
+}
+
+async function reuseWorkflow(): Promise<void> {
+  const asset = current.value;
+  if (!asset || !workflowCanReuse.value || workflowBusy.value) return;
+  const seq = workflowSeq;
+  const idempotencyKey = newWorkflowReuseKey();
+  workflowBusy.value = true;
+  workflowError.value = "";
+  workflowNotice.value = "";
+  try {
+    const result = await reuseAssetWorkflow(asset.id, idempotencyKey);
+    if (seq !== workflowSeq || current.value?.id !== asset.id) return;
+    const success = describeWorkflowReuseSuccess(result);
+    workflowNotice.value = success.message;
+    ElMessage.success(success.message);
+  } catch (error) {
+    if (seq !== workflowSeq || current.value?.id !== asset.id) return;
+    const failure = describeWorkflowReuseError(error);
+    workflowError.value = failure.message;
+    ElMessage.error(failure.message);
+  } finally {
+    if (seq === workflowSeq) workflowBusy.value = false;
+  }
+}
+
 function resetViewer(): void {
   zoom.value = 1;
   imageFailed.value = false;
@@ -581,11 +856,18 @@ function teardownPlayback(): void {
   revokePlaybackUrl();
   playbackLoading.value = false;
   playbackError.value = "";
+  resetSeekState();
 }
 
 function applyUpdated(updated: AssetView, options: { syncName?: boolean } = {}): void {
   const previousName = current.value?.name;
-  current.value = { ...updated, tags: [...updated.tags] };
+  const previousWorkflow = current.value?.workflow;
+  const keepWorkflow = updated.hasWorkflow === true && updated.workflow === undefined && previousWorkflow !== undefined;
+  current.value = {
+    ...updated,
+    tags: [...updated.tags],
+    ...(keepWorkflow ? { workflow: previousWorkflow } : {}),
+  };
   const draft = nameDraft.value.trim();
   if (options.syncName || draft === previousName || !draft) {
     nameDraft.value = updated.name;
@@ -919,6 +1201,54 @@ function onMediaError(): void {
   playbackError.value = "播放失败，请重试";
 }
 
+function resetSeekState(): void {
+  seekInput.value = "";
+  seekError.value = "";
+  currentSeconds.value = 0;
+  mediaDuration.value = null;
+}
+
+function onMediaTimeUpdate(): void {
+  const time = mediaEl.value?.currentTime ?? Number.NaN;
+  currentSeconds.value = Number.isFinite(time) && time > 0 ? time : 0;
+}
+
+function onMediaDurationChange(): void {
+  const duration = mediaEl.value?.duration ?? Number.NaN;
+  if (Number.isFinite(duration) && duration > 0) mediaDuration.value = duration;
+}
+
+/** #38 成片/音视频定位：纯模块解析并夹取时间点，再交给原生媒体元素定位（支持 Range/seek）。 */
+function seekToTarget(): void {
+  const parsed = parseTimecode(seekInput.value);
+  if (!parsed.ok) {
+    seekError.value =
+      parsed.reason === "empty"
+        ? "请输入要定位的时间点，例如 00:05 或 5.5"
+        : parsed.reason === "negative"
+          ? "时间点不能为负数"
+          : "时间格式无效，请使用秒数、mm:ss 或 hh:mm:ss";
+    return;
+  }
+  const media = mediaEl.value;
+  if (!media) {
+    seekError.value = "播放器尚未就绪，请稍后重试";
+    return;
+  }
+  const known =
+    Number.isFinite(media.duration) && media.duration > 0 ? media.duration : assetDurationSeconds.value;
+  const target = clampSeekSeconds(parsed.seconds, known);
+  try {
+    media.currentTime = target;
+  } catch {
+    seekError.value = "媒体尚未加载完成，暂时无法定位";
+    return;
+  }
+  currentSeconds.value = target;
+  seekError.value = "";
+  seekInput.value = "";
+}
+
 function loadViewerContent(): void {
   if (!props.modelValue || !current.value) return;
   if (isText.value) void loadText();
@@ -928,7 +1258,7 @@ function loadViewerContent(): void {
 // ------------------------------------------------------------------ 弹窗生命周期
 
 function close(): void {
-  if (saving.value || deleting.value || profileLinksSaving.value) return;
+  if (saving.value || deleting.value || profileLinksSaving.value || workflowBusy.value) return;
   emit("update:modelValue", false);
 }
 
@@ -990,10 +1320,12 @@ watch(
     if (changed || !value) {
       nameDraft.value = value?.name ?? "";
       resetViewer();
+      resetWorkflowInspection();
       resetProfileLinks();
       if (props.modelValue && value) {
         loadViewerContent();
         void loadProfileLinks();
+        void loadWorkflowInspection();
       }
     }
   },
@@ -1008,11 +1340,13 @@ watch(
         nameDraft.value = current.value.name;
         loadViewerContent();
         void loadProfileLinks();
+        void loadWorkflowInspection();
       }
     } else {
       unlockBody();
       detailExpanded.value = false;
       abortText();
+      resetWorkflowInspection();
       resetProfileLinks();
       teardownPlayback();
     }
@@ -1028,6 +1362,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   window.removeEventListener("keydown", onKeydown, true);
   abortText();
+  resetWorkflowInspection();
   profileLinksSeq += 1;
   teardownPlayback();
   unlockBody();
@@ -1250,7 +1585,7 @@ onBeforeUnmount(() => {
 
 .previewVideo {
   max-width: 100%;
-  max-height: 100%;
+  max-height: calc(100% - 56px);
   width: auto;
   height: auto;
   border-radius: 10px;
@@ -1313,6 +1648,80 @@ onBeforeUnmount(() => {
   width: 100%;
   margin-top: 12px;
   accent-color: var(--tf-accent);
+}
+
+.seekBar {
+  flex: none;
+  width: min(100%, 560px);
+  margin-top: 12px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 14px;
+  border: 1px solid var(--tf-line);
+  background: var(--tf-glass-card);
+  color: var(--tf-text-2);
+  font-size: 12px;
+  box-shadow: inset 0 1px 0 var(--tf-specular-top);
+}
+
+.seekClock {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+  color: var(--tf-text);
+  white-space: nowrap;
+}
+
+.seekInput {
+  flex: 1 1 140px;
+  min-width: 0;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--tf-line);
+  background: var(--tf-glass-inset);
+  color: var(--tf-text);
+  font-size: 12px;
+  outline: none;
+}
+
+.seekInput::placeholder {
+  color: var(--tf-text-3);
+}
+
+.seekInput:focus {
+  border-color: color-mix(in srgb, var(--tf-accent) 55%, var(--tf-line));
+}
+
+.seekButton {
+  flex: none;
+  height: 28px;
+  padding: 0 14px;
+  border-radius: 999px;
+  border: 1px solid var(--tf-line);
+  background: var(--tf-glass-card);
+  color: var(--tf-text);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.seekButton:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--tf-accent) 50%, var(--tf-line));
+}
+
+.seekButton:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.seekError {
+  flex: 1 1 100%;
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: #d93a3f;
 }
 
 .previewTextStage {
@@ -1472,6 +1881,294 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+}
+
+.workflowSection {
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--tf-line-soft, var(--tf-line));
+  background: var(--tf-glass-inset);
+}
+
+.workflowHeader {
+  align-items: flex-start;
+}
+
+.workflowStatus {
+  flex: none;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.5;
+  border: 1px solid var(--tf-line);
+  color: var(--tf-text-2);
+  background: var(--tf-glass-card);
+}
+
+.workflowStatus.is-ok {
+  color: var(--tf-accent);
+  border-color: color-mix(in srgb, var(--tf-accent) 36%, transparent);
+  background: var(--tf-accent-soft);
+}
+
+.workflowStatus.is-warn {
+  color: var(--tf-type-text, #b26a00);
+  border-color: color-mix(in srgb, var(--tf-type-text, #f2b45c) 36%, transparent);
+  background: color-mix(in srgb, var(--tf-type-text, #f2b45c) 14%, transparent);
+}
+
+.workflowStatus.is-error {
+  color: #d93a3f;
+  border-color: color-mix(in srgb, #e5484d 34%, transparent);
+  background: color-mix(in srgb, #e5484d 10%, transparent);
+}
+
+.workflowActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.workflowActions .pillButton {
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 8px;
+  font-size: 12px;
+}
+
+.workflowReuseButton {
+  font-weight: 600;
+}
+
+.workflowNotice {
+  margin: 0;
+  padding: 7px 9px;
+  border-radius: 8px;
+  font-size: 12px;
+  line-height: 1.55;
+  word-break: break-word;
+  color: var(--tf-text-2);
+  background: var(--tf-glass-card);
+  border: 1px solid var(--tf-line);
+}
+
+.workflowNotice.is-warn {
+  color: var(--tf-type-text, #b26a00);
+  background: color-mix(in srgb, var(--tf-type-text, #f2b45c) 14%, transparent);
+  border-color: color-mix(in srgb, var(--tf-type-text, #f2b45c) 32%, transparent);
+}
+
+.workflowNotice.is-error {
+  color: #d93a3f;
+  background: color-mix(in srgb, #e5484d 10%, transparent);
+  border-color: color-mix(in srgb, #e5484d 28%, transparent);
+}
+
+.workflowHint,
+.workflowEmpty {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--tf-text-3);
+}
+
+.workflowMeta dd {
+  text-align: right;
+  word-break: break-word;
+}
+
+.workflowNoticeList,
+.workflowList {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.workflowNoticeList li {
+  position: relative;
+  padding-left: 10px;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--tf-text-2);
+  word-break: break-word;
+}
+
+.workflowNoticeList li::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 7px;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--tf-text-3);
+}
+
+.workflowBlock {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+  padding-top: 7px;
+  border-top: 1px dashed var(--tf-line);
+}
+
+.workflowHeading {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--tf-text-2);
+}
+
+.workflowNode {
+  border-radius: 8px;
+  border: 1px solid var(--tf-line);
+  background: var(--tf-glass-card);
+  padding: 6px 8px;
+}
+
+.workflowNodeSummary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: pointer;
+  font-size: 12px;
+  color: var(--tf-text);
+  outline: none;
+  list-style-position: inside;
+}
+
+.workflowNodeSummary:focus-visible {
+  outline: 2px solid var(--tf-accent);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.workflowNodeTitle {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-weight: 500;
+}
+
+.workflowNodeType {
+  flex: none;
+  font-size: 11px;
+  color: var(--tf-text-3);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.workflowNodeBody {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 6px 2px 2px;
+}
+
+.workflowNodeId {
+  margin: 0;
+  font-size: 11px;
+  color: var(--tf-text-3);
+  word-break: break-all;
+}
+
+.workflowParams {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.workflowParamRow {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.workflowParamRow dt {
+  flex: none;
+  max-width: 44%;
+  color: var(--tf-text-3);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  word-break: break-word;
+}
+
+.workflowParamRow dd {
+  margin: 0;
+  min-width: 0;
+  color: var(--tf-text-2);
+  text-align: right;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+
+.workflowList li {
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--tf-text-2);
+  word-break: break-word;
+}
+
+.workflowLink {
+  overflow-wrap: anywhere;
+}
+
+.workflowReference {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 6px;
+}
+
+.workflowRefKind {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 6px;
+  border: 1px solid var(--tf-line);
+  background: var(--tf-glass-card);
+  font-size: 11px;
+  color: var(--tf-text-3);
+}
+
+.workflowRefTarget {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.workflowRefStatus {
+  color: var(--tf-accent);
+  font-weight: 500;
+}
+
+.workflowReference.is-unavailable .workflowRefStatus {
+  color: var(--tf-type-text, #b26a00);
+}
+
+.workflowRedaction {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 6px;
+}
+
+.workflowRedactionPath {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  color: var(--tf-text-3);
+  word-break: break-all;
+}
+
+.workflowRedactionSource {
+  font-size: 11px;
+  color: var(--tf-text-3);
 }
 
 .metaList {

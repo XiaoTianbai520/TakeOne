@@ -51,6 +51,7 @@
           @remove="removeReference" />
         <div v-if="frameMode" class="referenceHint">{{ referenceHint }}</div>
         <promptInput v-model="data.promptModel" v-model:text="data.prompt" :references="referenceMentions" expandable />
+        <workflowRetentionOption v-model="data.preserveWorkflow" :disabled="generating || deleting || uploading" />
         <div class="promptFooter">
           <modelPickerButton
             :modelValue="selectedModelKey"
@@ -123,6 +124,8 @@ import videoPlayer from "@/nodes/videoNode/components/videoPlayer.vue";
 import referenceItem from "@/nodes/nodeCore/components/referenceItem.vue";
 import mediaHistory from "@/nodes/nodeCore/components/mediaHistory.vue";
 import mediaPrice from "@/nodes/nodeCore/components/mediaPrice.vue";
+import workflowRetentionOption from "@/nodes/nodeCore/components/workflowRetentionOption.vue";
+import { buildWorkflowRetentionInput } from "@/nodes/nodeCore/workflowRetention";
 import generationSettings from "./components/generationSettings.vue";
 
 defineOptions({
@@ -149,6 +152,7 @@ const data = computed(() => node.data as {
   generateAudio: boolean;
   negativePrompt: string;
   other: Record<string, unknown>;
+  preserveWorkflow?: boolean;
 });
 data.value.prompt ??= "";
 data.value.promptModel ??= [];
@@ -159,6 +163,7 @@ data.value.generateAudio ??= true;
 data.value.ratio ??= "9:16";
 data.value.negativePrompt ??= "";
 data.value.other ??= {};
+data.value.preserveWorkflow ??= false;
 const { refList, referenceMentions, setReferencePreview, removeReference } = useNodeReferences();
 const models = ref<NodeMediaModel[]>([]);
 const modelsLoading = ref(false);
@@ -284,7 +289,7 @@ const generationInput = computed<Omit<NodeVideoRequest, "directory"> | undefined
   const choice = selectedModel.value;
   if (!choice) return;
   const images = refList.value.flatMap(item => item.dataType === "IMAGE" && item.value ? [{ path: item.value.url, mimeType: item.value.mimeType }] : []);
-  const input: Omit<NodeVideoRequest, "directory"> = {
+  return buildWorkflowRetentionInput({
     providerId: choice.providerId,
     modelId: choice.modelId,
     prompt: generationPrompt.value,
@@ -299,14 +304,13 @@ const generationInput = computed<Omit<NodeVideoRequest, "directory"> | undefined
     lastFrame: frameMode.value && selectedMode.value !== "singleImage" ? images[selectedMode.value === "startFrameOptional" && images.length === 1 ? 0 : 1] : undefined,
     videos: refList.value.flatMap(item => item.dataType === "VIDEO" && item.value ? [{ path: item.value.url, mimeType: item.value.mimeType }] : []),
     audios: refList.value.flatMap(item => item.dataType === "AUDIO" && item.value ? [{ path: item.value.url, mimeType: item.value.mimeType }] : []),
-  };
-  if (choice.negativePromptEnabled && data.value.negativePrompt?.trim()) {
-    input.negativePrompt = data.value.negativePrompt.trim();
-  }
-  if (choice.customParameters?.length && data.value.other && Object.keys(data.value.other).length > 0) {
-    input.other = { ...data.value.other };
-  }
-  return input;
+    ...(choice.negativePromptEnabled && data.value.negativePrompt?.trim()
+      ? { negativePrompt: data.value.negativePrompt.trim() }
+      : {}),
+    ...(choice.customParameters?.length && data.value.other && Object.keys(data.value.other).length > 0
+      ? { other: { ...data.value.other } }
+      : {}),
+  }, data.value.preserveWorkflow);
 });
 const outputFile = computed(() => outputs.value.video?.dataType === "VIDEO" ? outputs.value.video.value : undefined);
 const previewUrl = files.useFileUrl(

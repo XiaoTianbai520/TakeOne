@@ -435,6 +435,21 @@ public class AssetRepository {
                 """, Map.of("taskId", generationTaskId), ASSET_MAPPER);
     }
 
+    /** #35 读取素材保存的上游工作流快照（未勾选保存时为 null）。 */
+    public String findWorkflowSnapshot(String assetId) {
+        List<String> rows = jdbc.query("SELECT workflow_snapshot::text FROM asset_item WHERE id = :id",
+                Map.of("id", assetId), (rs, rowNum) -> rs.getString(1));
+        return rows.isEmpty() ? null : rows.get(0);
+    }
+
+    /** #35 写入素材的上游工作流快照；仅在生成产物入库事务内调用。 */
+    public int updateWorkflowSnapshot(String assetId, String snapshotJson) {
+        return jdbc.update("""
+                UPDATE asset_item SET workflow_snapshot = CAST(:snapshot AS jsonb)
+                WHERE id = :id AND deleted_at IS NULL
+                """, new MapSqlParameterSource().addValue("id", assetId).addValue("snapshot", snapshotJson));
+    }
+
     public int markAssetUploading(String assetId, OffsetDateTime now) {
         return jdbc.update("""
                 UPDATE asset_item SET status = 'uploading', updated_at = :now

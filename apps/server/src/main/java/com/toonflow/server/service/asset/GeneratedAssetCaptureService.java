@@ -157,6 +157,19 @@ public class GeneratedAssetCaptureService {
         Integer workflowVersionNumber = request.workflowVersionNumber() != null
                 ? request.workflowVersionNumber() : task.getWorkflowVersionNumber();
         JsonNode payload = request.requestPayload() != null ? request.requestPayload() : task.getRequestPayload();
+        // #35 仅显式勾选“保留完整上游工作流”时构造脱敏快照；默认路径保持 workflow_snapshot 为 NULL。
+        String workflowSnapshotJson = null;
+        if (WorkflowSnapshotBuilder.shouldPreserve(payload)) {
+            ObjectNode snapshot = WorkflowSnapshotBuilder.build(objectMapper, task, payload);
+            if (snapshot != null) {
+                try {
+                    workflowSnapshotJson = objectMapper.writeValueAsString(snapshot);
+                } catch (IOException exception) {
+                    throw be(500, "上游工作流快照序列化失败", "CAPTURE_SNAPSHOT_FAILED");
+                }
+            }
+        }
+        final String finalWorkflowSnapshotJson = workflowSnapshotJson;
 
         OffsetDateTime now = OffsetDateTime.now();
         List<String> writtenKeys = new ArrayList<>();
@@ -196,6 +209,14 @@ public class GeneratedAssetCaptureService {
                 }
                 if (rowsInDb.size() != rows.size()) {
                     throw be(500, "生成产物收录不完整", "CAPTURE_INCOMPLETE");
+                }
+                if (finalWorkflowSnapshotJson != null) {
+                    for (AssetRow row : rows) {
+                        int updated = repository.updateWorkflowSnapshot(row.id(), finalWorkflowSnapshotJson);
+                        if (updated != 1) {
+                            throw be(500, "上游工作流快照保存失败", "CAPTURE_SNAPSHOT_FAILED");
+                        }
+                    }
                 }
                 return rowsInDb;
             });
