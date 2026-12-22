@@ -21,6 +21,7 @@ import com.toonflow.server.service.asset.AssetDtos.PartsRequest;
 import com.toonflow.server.service.asset.AssetDtos.PartsResponse;
 import com.toonflow.server.service.asset.AssetDtos.TagList;
 import com.toonflow.server.service.asset.AssetDtos.TextContent;
+import com.toonflow.server.service.asset.AssetDtos.AssetUseResult;
 import com.toonflow.server.service.asset.AssetDtos.UpdateAssetRequest;
 import com.toonflow.server.service.asset.AssetDtos.UpdateFromSourceRequest;
 import com.toonflow.server.service.asset.AssetDtos.UpdateFolderRequest;
@@ -142,6 +143,16 @@ public class AssetLibraryController {
     public ApiResponse<Map<String, Object>> get(HttpServletRequest request, @PathVariable String id) {
         long userId = identity.resolve(request);
         return ApiResponse.success(workflowService.getAssetDetail(userId, id));
+    }
+
+    /**
+     * #24 记录一次真实“使用”（前端打开预览/详情时调用）。只刷新 last_used_at，不改版本与 updated_at；
+     * 列表/缩略图/预览图等非使用读取不会触发。授权语义与 {@code GET /assets/{id}} 一致。
+     */
+    @PostMapping("/assets/{id}/use")
+    public ApiResponse<AssetUseResult> use(HttpServletRequest request, @PathVariable String id) {
+        long userId = identity.resolve(request);
+        return ApiResponse.success(service.markAssetUsed(userId, id));
     }
 
     /**

@@ -25,7 +25,12 @@ public final class AssetDtos {
             String updatedAt, String sha256, boolean hasThumbnail, boolean hasPreview, String sourceAssetId,
             Long sourceVersion, Long sourceProjectId, String sourceScope, Long sharedByUserId, String sharedByName,
             String sharedAt, String generationTaskId, JsonNode generationMeta, boolean hasWorkflow,
-            String contentPath, String thumbnailPath, String previewPath, Capabilities capabilities) {
+            String contentPath, String thumbnailPath, String previewPath, Capabilities capabilities,
+            String lastUsedAt) {
+    }
+
+    /** #24 真实使用事件的结果：只回传素材 ID 与本次记录的使用时间。 */
+    public record AssetUseResult(String id, String lastUsedAt) {
     }
 
     public record AssetList(List<AssetView> items, long total, String nextCursor, Integer page, int size) {

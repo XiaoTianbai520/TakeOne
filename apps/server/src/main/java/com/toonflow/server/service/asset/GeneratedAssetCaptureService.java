@@ -194,7 +194,7 @@ public class GeneratedAssetCaptureService {
                     out.mediaType(), out.displayName(), out.mimeType(), out.bytes().length, objectKey, null, null,
                     out.sha256(), null, null, null, null, "[]", false, false, "ready", 1L,
                     null, null, null, null, null, null, null,
-                    request.taskId(), metadataJson, false, request.userId(), now, now, null));
+                    request.taskId(), metadataJson, false, request.userId(), now, now, null, null));
         }
 
         try {

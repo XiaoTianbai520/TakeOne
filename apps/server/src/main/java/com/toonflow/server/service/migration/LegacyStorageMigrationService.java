@@ -403,7 +403,7 @@ public class LegacyStorageMigrationService {
             assets.insertAsset(new AssetRepository.AssetRow(row.targetId(), "personal", row.ownerUserId(), null,
                     "imported", check.mediaType(), fileName(row.sourceRef()), check.mime(), bytes.length, key, null, null,
                     null, null, null, null, parentId, "[]", false, true, "uploading", 1, null, null, null, null, null, null,
-                    null, null, null, false, row.ownerUserId(), now, now, null));
+                    null, null, null, false, row.ownerUserId(), now, now, null, null));
             assets.markAssetReady(row.targetId(), bytes.length, check.mime(), check.mediaType(), sha, null, null, null,
                     null, now());
         } else {

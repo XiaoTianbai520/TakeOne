@@ -170,7 +170,7 @@
                 <IconX :size="13" />
               </button>
             </div>
-            <select v-model="sort" class="sortSelect" aria-label="排序方式">
+            <select v-if="activeView !== 'recent'" v-model="sort" class="sortSelect" aria-label="排序方式">
               <option v-for="opt in sortOptions" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
             </select>
           </div>
@@ -727,6 +727,7 @@ import {
   listCreativeProfiles,
   listCopyProjects,
   listTags,
+  markAssetUsed,
   updateAsset,
   updateAssetFromSource,
   updateFolder,
@@ -1112,7 +1113,8 @@ function currentQuery(cursor: string | null): AssetQuery {
     tags: selectedTags.value.length ? [...selectedTags.value] : undefined,
     profileId: profileFilter.value || undefined,
     q: appliedSearch.value || undefined,
-    sort: sort.value,
+    // #24 “最近使用”视图固定按真实使用时间倒序（last_used_at DESC NULLS LAST, updated_at DESC），不受排序下拉影响。
+    sort: activeView.value === "recent" ? "recent" : sort.value,
     cursor: cursor ?? undefined,
     size: PAGE_SIZE,
   };
@@ -1345,6 +1347,8 @@ function openUpload(): void {
 function openPreview(asset: AssetView): void {
   previewAsset.value = asset;
   previewOpen.value = true;
+  // #24 打开预览是真实使用事件；记录失败不阻断预览，也不打扰用户。
+  void markAssetUsed(asset.id).catch(() => undefined);
 }
 
 function downloadAsset(asset: AssetView): void {

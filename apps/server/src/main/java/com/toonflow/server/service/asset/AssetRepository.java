@@ -25,7 +25,7 @@ public class AssetRepository {
             a.generation_task_id,
             a.generation_metadata::text AS generation_metadata_json, (a.workflow_snapshot IS NOT NULL) AS has_workflow,
             a.created_by,
-            a.created_at, a.updated_at, a.deleted_at
+            a.created_at, a.updated_at, a.deleted_at, a.last_used_at
             """;
     private static final String UPLOAD_COLUMNS = """
             id, asset_id, object_key, staging_key, uploader_user_id, expected_size, expected_mime,
@@ -51,7 +51,8 @@ public class AssetRepository {
             String tagsJson, boolean favorite, boolean curated, String status, long version, String sourceAssetId,
             Long sourceVersion, Long sourceProjectId, String sourceScope, Long sharedByUserId, String sharedByName,
             OffsetDateTime sharedAt, String generationTaskId, String generationMetadataJson, boolean hasWorkflow,
-            long createdBy, OffsetDateTime createdAt, OffsetDateTime updatedAt, OffsetDateTime deletedAt) {
+            long createdBy, OffsetDateTime createdAt, OffsetDateTime updatedAt, OffsetDateTime deletedAt,
+            OffsetDateTime lastUsedAt) {
     }
 
     /** 复制/主动更新幂等操作记录（asset_copy_operation）。 */
@@ -130,7 +131,8 @@ public class AssetRepository {
             rs.getLong("created_by"),
             rs.getObject("created_at", OffsetDateTime.class),
             rs.getObject("updated_at", OffsetDateTime.class),
-            rs.getObject("deleted_at", OffsetDateTime.class));
+            rs.getObject("deleted_at", OffsetDateTime.class),
+            rs.getObject("last_used_at", OffsetDateTime.class));
 
     private static final RowMapper<UploadRow> UPLOAD_MAPPER = (rs, rowNum) -> new UploadRow(
             rs.getString("id"),
@@ -518,6 +520,17 @@ public class AssetRepository {
                 WHERE id = :id AND status = 'ready' AND deleted_at IS NULL AND version = :expectedVersion
                 """, new MapSqlParameterSource().addValue("id", id).addValue("expectedVersion", expectedVersion)
                 .addValue("now", now));
+    }
+
+    /**
+     * #24 记录一次真实使用事件：只刷新 last_used_at，不改 updated_at / version，避免“最近使用”被元数据编辑扰动，
+     * 也不与编辑的乐观锁版本冲突。素材已删除或未就绪时不动任何行。
+     */
+    public int touchAssetLastUsed(String id, OffsetDateTime now) {
+        return jdbc.update("""
+                UPDATE asset_item SET last_used_at = :now
+                WHERE id = :id AND status = 'ready' AND deleted_at IS NULL
+                """, new MapSqlParameterSource().addValue("id", id).addValue("now", now));
     }
 
     private String assetWhere(Filter filter, MapSqlParameterSource params) {

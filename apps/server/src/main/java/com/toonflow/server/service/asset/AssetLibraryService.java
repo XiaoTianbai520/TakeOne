@@ -7,6 +7,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.toonflow.server.common.BusinessException;
 import com.toonflow.server.service.asset.AssetDtos.AbortResult;
 import com.toonflow.server.service.asset.AssetDtos.AssetList;
+import com.toonflow.server.service.asset.AssetDtos.AssetUseResult;
 import com.toonflow.server.service.asset.AssetDtos.AssetView;
 import com.toonflow.server.service.asset.AssetDtos.AssetDeleteImpactView;
 import com.toonflow.server.service.asset.AssetDtos.AssetDeleteResult;
@@ -64,6 +65,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
@@ -129,7 +131,8 @@ public class AssetLibraryService {
             Map.entry("size_desc", "a.size_bytes DESC, a.id ASC"),
             Map.entry("size_asc", "a.size_bytes ASC, a.id ASC"),
             Map.entry("updated", "a.updated_at DESC, a.id ASC"),
-            Map.entry("recent", "a.updated_at DESC, a.id ASC"),
+            // #24 “最近使用”只按真实使用时间排序：从未使用的素材排在已使用素材之后，再按更新时间回退。
+            Map.entry("recent", "a.last_used_at DESC NULLS LAST, a.updated_at DESC, a.id ASC"),
             Map.entry("created", "a.created_at DESC, a.id ASC"),
             Map.entry("newest", "a.created_at DESC, a.id ASC"),
             Map.entry("name", "lower(a.display_name) ASC, a.id ASC"),
@@ -356,7 +359,7 @@ public class AssetLibraryService {
         AssetRow assetRow = new AssetRow(assetId, access.scope(), access.ownerUserId(), access.projectId(), "upload",
                 declared.mediaType(), declared.displayName(), declared.mimeType(), size, objectKey, null, null, null,
                 null, null, null, folderId, "[]", false, true, "uploading", 1L, null, null, null, null, null, null,
-                null, null, null, false, userId, now, now, null);
+                null, null, null, false, userId, now, now, null, null);
         UploadRow uploadRow = new UploadRow(uploadId, assetId, objectKey, stagingKey, userId, size,
                 declared.mimeType(), declared.mediaType(), multipart, s3UploadId, "pending", expiresAt, now, null,
                 idempotencyKey, 1L, multipart ? partSize : null, partCount, false, null, null, null, null);
@@ -1053,7 +1056,8 @@ public class AssetLibraryService {
                 row.sharedByUserId(), row.sharedByName(), iso(row.sharedAt()), row.generationTaskId(),
                 parseJsonOrNull(row.generationMetadataJson()), row.hasWorkflow(), base + "/content",
                 hasThumbnail ? base + "/thumbnail" : null, hasPreview ? base + "/preview" : null,
-                new Capabilities(true, true, access.canCurate(), "personal".equals(row.scope()), isProjectCopy));
+                new Capabilities(true, true, access.canCurate(), "personal".equals(row.scope()), isProjectCopy),
+                iso(row.lastUsedAt()));
     }
 
     public AssetList list(long userId, String rawScope, Long projectId, String rawFolderId, String rawView,
@@ -1225,14 +1229,42 @@ public class AssetLibraryService {
 
     /** #38 成片合成输入授权：只返回通过归属/项目成员校验的素材行，不暴露对象键给调用方以外的层级。 */
     public AssetRow requireReadableAsset(long userId, String rawId) {
-        return resolveReadable(userId, rawId).asset();
+        ResolvedObject resolved = resolveReadable(userId, rawId);
+        // #24 合成取用属于真实使用：被读作合成输入的素材刷新“最近使用”时间。
+        touchAssetLastUsed(resolved.asset().id());
+        return resolved.asset();
+    }
+
+    /**
+     * #24 记录真实使用事件：只刷新 last_used_at，不动 updated_at / version。
+     * 仅由真实访问路径调用（打开预览、内容/文本读取、复制/复用、合成取用、助手读取）。
+     */
+    public void touchAssetLastUsed(String assetId) {
+        repository.touchAssetLastUsed(assetId, nowMicros());
+    }
+
+    /** #24 显式“使用”入口（前端打开预览/详情时调用）：校验读取授权后记录使用时间。 */
+    public AssetUseResult markAssetUsed(long userId, String rawId) {
+        ResolvedObject resolved = resolveReadable(userId, rawId);
+        // PostgreSQL TIMESTAMPTZ 只保留微秒；响应与落库值保持一致，避免前端拿到比库里更细的纳秒时间。
+        OffsetDateTime now = nowMicros();
+        repository.touchAssetLastUsed(resolved.asset().id(), now);
+        return new AssetUseResult(resolved.asset().id(), iso(now));
+    }
+
+    private static OffsetDateTime nowMicros() {
+        return OffsetDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.MICROS);
     }
 
     public ObjectStorage.PresignedUrl presignAssetGet(long userId, String rawId, boolean download) {
         ResolvedObject resolved = resolveReadable(userId, rawId);
         try {
-            return storage.presignGet(resolved.asset().objectKey(), Duration.ofSeconds(properties.getPresignTtlSeconds()),
+            ObjectStorage.PresignedUrl presigned = storage.presignGet(resolved.asset().objectKey(),
+                    Duration.ofSeconds(properties.getPresignTtlSeconds()),
                     resolved.asset().displayName(), download);
+            // #24 下载/播放等内容读取是真实使用；缩略图/预览图不在此列。
+            touchAssetLastUsed(resolved.asset().id());
+            return presigned;
         } catch (RuntimeException exception) {
             throw storageFailure(exception);
         }
@@ -1252,8 +1284,10 @@ public class AssetLibraryService {
         ResolvedObject resolved = resolveReadable(userId, rawId);
         AssetRow row = resolved.asset();
         try {
-            return new RawContent(row.id(), row.displayName(), row.mimeType(), row.sizeBytes(),
-                    storage.open(row.objectKey()));
+            InputStream stream = storage.open(row.objectKey());
+            // #24 同源原件读取（画布拖入、播放、助手读取）是真实使用。
+            touchAssetLastUsed(row.id());
+            return new RawContent(row.id(), row.displayName(), row.mimeType(), row.sizeBytes(), stream);
         } catch (RuntimeException exception) {
             throw storageFailure(exception);
         }
@@ -1298,6 +1332,8 @@ public class AssetLibraryService {
         }
         boolean truncated = bytes.length < total;
         String text = truncated ? decodeUtf8Prefix(bytes) : new String(bytes, StandardCharsets.UTF_8);
+        // #24 文本内容读取（预览/助手引用/提及来源）是真实使用。
+        touchAssetLastUsed(row.id());
         return new TextContent(row.id(), row.displayName(), row.mimeType(), "utf-8", text, bytes.length, total,
                 truncated);
     }
@@ -1661,6 +1697,8 @@ public class AssetLibraryService {
         authorizeAssetRead(source, userId);
         ProjectAccess project = projectAccess(targetProjectId, userId);
         Access targetAccess = new Access("project", null, targetProjectId, project.canManage(), userId);
+        // #24 复制到项目是真实使用：目标项目已通过权限校验后刷新来源素材的最近使用时间。
+        touchAssetLastUsed(source.id());
         if (key != null) {
             CopyOperationRow existing = repository.findCopyOperation(userId, key);
             if (existing != null) {
@@ -1707,7 +1745,7 @@ public class AssetLibraryService {
                 source.displayName(), source.mimeType(), source.sizeBytes(), newOriginal, newThumbnail, newPreview,
                 source.sha256(), source.width(), source.height(), source.durationMs(), null, "[]", false, true,
                 "ready", 1L, source.id(), source.version(), sourceProjectId, source.scope(), userId, null, now,
-                null, null, false, userId, now, now, null);
+                null, null, false, userId, now, now, null, null);
         AssetRow[] result = new AssetRow[1];
         try {
             if (key != null) {

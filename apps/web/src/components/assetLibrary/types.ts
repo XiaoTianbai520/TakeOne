@@ -4,6 +4,8 @@ export type AssetScope = "personal" | "project";
 export type AssetMediaType = "image" | "video" | "audio" | "text";
 export type AssetLibraryView = "library" | "artifacts" | "favorites" | "recent";
 export type AssetSort =
+  /** #24 “最近使用”：last_used_at DESC NULLS LAST, updated_at DESC, id ASC。 */
+  | "recent"
   | "updated_desc"
   | "updated_asc"
   | "created_desc"
@@ -109,6 +111,8 @@ export interface AssetView {
   version: number;
   createdAt: string;
   updatedAt: string;
+  /** 最近一次真实使用（打开预览、读取内容/文本、复制/复用、合成取用、助手读取）的时间（ISO 8601）；从未使用为 null/缺省。 */
+  lastUsedAt?: string | null;
   sha256: string | null;
   hasThumbnail: boolean;
   hasPreview: boolean;
