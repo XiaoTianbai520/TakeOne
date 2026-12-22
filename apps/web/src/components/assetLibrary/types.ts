@@ -139,11 +139,101 @@ export interface AssetQuery {
   view?: AssetLibraryView;
   mediaTypes?: AssetMediaType[];
   tags?: string[];
+  /** 创作资产档案分组过滤；仅返回该档案已关联的授权素材。 */
+  profileId?: string;
   q?: string;
   sort?: AssetSort;
   cursor?: string | null;
   page?: number | null;
   size?: number;
+}
+
+// ------------------------------------------------------------------ 创作资产档案（#30）
+
+export type CreativeFieldType = "text" | "textarea" | "number" | "select" | "multiSelect" | "date" | "boolean";
+
+export interface CreativeFieldDefinition {
+  key: string;
+  label: string;
+  type: CreativeFieldType;
+  required: boolean;
+  options: string[] | null;
+}
+
+export interface CreativeTypeCapabilities {
+  canEdit: boolean;
+  canDelete: boolean;
+  canAssign: boolean;
+}
+
+export interface CreativeAssetTypeView {
+  id: string;
+  scope: AssetScope | string;
+  ownerUserId: number | null;
+  projectId: number | null;
+  key: string;
+  name: string;
+  preset: boolean;
+  fields: CreativeFieldDefinition[];
+  version: number;
+  createdAt: string;
+  updatedAt: string;
+  capabilities: CreativeTypeCapabilities;
+}
+
+export interface CreativeAssetTypeList {
+  items: CreativeAssetTypeView[];
+}
+
+export interface CreativeProfileCapabilities {
+  canEdit: boolean;
+  canDelete: boolean;
+  canAssign: boolean;
+}
+
+export type CreativeProfileValues = Record<string, unknown>;
+
+export interface CreativeProfileView {
+  id: string;
+  typeId: string;
+  typeKey: string;
+  typeName: string;
+  scope: AssetScope | string;
+  ownerUserId: number | null;
+  projectId: number | null;
+  name: string;
+  fields: CreativeFieldDefinition[];
+  values: CreativeProfileValues;
+  assetCount: number;
+  version: number;
+  createdAt: string;
+  updatedAt: string;
+  capabilities: CreativeProfileCapabilities;
+}
+
+export interface CreativeProfileList {
+  items: CreativeProfileView[];
+  total: number;
+  linkedAssetCount: number;
+}
+
+export interface CreativeProfileRefList {
+  items: CreativeProfileView[];
+}
+
+export interface CreativeTypePayload {
+  scope: AssetScope;
+  projectId?: number;
+  name: string;
+  fields: CreativeFieldDefinition[];
+}
+
+export interface CreativeProfilePayload {
+  scope: AssetScope;
+  projectId?: number;
+  typeId: string;
+  name: string;
+  values: CreativeProfileValues;
 }
 
 export interface FolderView {

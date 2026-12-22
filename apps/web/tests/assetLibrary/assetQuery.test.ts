@@ -39,4 +39,24 @@ describe("assetQuery", () => {
     expect(params.get("page")).toBe("2");
     expect(params.get("projectId")).toBeNull();
   });
+
+  it("组合创作资产档案分组过滤且空值省略", () => {
+    const grouped = new URLSearchParams(
+      buildAssetQueryString({
+        scope: "personal",
+        profileId: "p-30",
+        view: "favorites",
+        mediaTypes: ["image"],
+        tags: ["角色"],
+        q: "林夏",
+      }),
+    );
+    expect(grouped.get("profileId")).toBe("p-30");
+    expect(grouped.get("view")).toBe("favorites");
+    expect(grouped.getAll("mediaTypes")).toEqual(["image"]);
+    expect(grouped.getAll("tags")).toEqual(["角色"]);
+    expect(grouped.get("q")).toBe("林夏");
+    const omitted = new URLSearchParams(buildAssetQueryString({ scope: "personal", profileId: "" }));
+    expect(omitted.get("profileId")).toBeNull();
+  });
 });

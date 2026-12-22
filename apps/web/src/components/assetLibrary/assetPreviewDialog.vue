@@ -277,6 +277,49 @@
                 <p v-else-if="current.capabilities.canEdit" class="sideHint">用标签归类素材，列表可按标签筛选。</p>
               </section>
 
+              <section class="sideSection profileLinkSection" data-testid="asset-profile-links">
+                <h3 class="sideLabel">创作资产档案</h3>
+                <div v-if="profileLinksLoading" class="sideReadonly">正在读取关联档案…</div>
+                <div v-else-if="linkedProfiles.length" class="linkedProfileList">
+                  <div v-for="profile in linkedProfiles" :key="profile.id" class="linkedProfileItem" :data-profile-id="profile.id">
+                    <span class="linkedProfileBadge">{{ profile.typeName }}</span>
+                    <span class="linkedProfileName" :title="profile.name">{{ profile.name }}</span>
+                    <button
+                      v-if="profile.capabilities?.canAssign"
+                      type="button"
+                      class="sideTagRemove"
+                      :aria-label="`解除档案关联 ${profile.name}`"
+                      :title="`解除与「${profile.name}」的关联（不会删除素材或档案）`"
+                      :disabled="profileLinksSaving"
+                      @click="unlinkProfile(profile)">
+                      <IconX :size="11" aria-hidden="true" />
+                    </button>
+                  </div>
+                </div>
+                <p v-else-if="!profileError" class="sideReadonly">尚未关联创作资产档案</p>
+                <div v-if="linkableProfiles.length" class="profileLinkEditor">
+                  <select v-model="profileLinkId" class="sideInput profileLinkSelect" aria-label="选择要关联的创作资产档案" :disabled="profileLinksSaving">
+                    <option value="">选择档案…</option>
+                    <option v-for="profile in linkableProfiles" :key="profile.id" :value="profile.id">
+                      {{ profile.typeName }} · {{ profile.name }}
+                    </option>
+                  </select>
+                  <button
+                    type="button"
+                    class="pillButton"
+                    data-testid="asset-profile-link-submit"
+                    :disabled="profileLinksSaving || !profileLinkId"
+                    @click="linkProfile">
+                    关联
+                  </button>
+                </div>
+                <p v-else-if="!profileLinksLoading && !profileError && !linkedProfiles.length" class="sideHint">
+                  暂无可关联的档案，可在素材库“管理档案”中创建。
+                </p>
+                <p v-if="profileError" class="sideError" role="alert">{{ profileError }}</p>
+                <p v-else-if="linkedProfiles.length" class="sideHint">同一素材可关联多个档案；解除关联不会删除素材。</p>
+              </section>
+
               <section class="sideSection detailSection">
                 <button
                   type="button"
@@ -352,10 +395,20 @@ import {
   assetPreviewUrl,
   deleteAsset,
   getAsset,
+  linkCreativeProfileAsset,
+  listAssetCreativeProfiles,
+  listCreativeProfiles,
   readAssetText,
+  unlinkCreativeProfileAsset,
   updateAsset,
 } from "./api";
-import type { AssetScope, AssetTextContent, AssetView, UpdateAssetRequest } from "./types";
+import type {
+  AssetScope,
+  AssetTextContent,
+  AssetView,
+  CreativeProfileView,
+  UpdateAssetRequest,
+} from "./types";
 import { formatAssetDate, formatBytes, formatDuration, mediaTypeLabel } from "./assetFormat";
 import { describeAssetError, isAssetConflictError } from "./assetErrors";
 import { canToggleCurated, curationLabel, curationPatch, describeGenerationMeta } from "./assetCuration";
@@ -384,6 +437,7 @@ const emit = defineEmits<{
   updated: [asset: AssetView];
   deleted: [asset: AssetView];
   select: [id: string];
+  "profiles-changed": [];
 }>();
 
 const current = ref<AssetView | null>(null);
@@ -398,6 +452,13 @@ const deleting = ref(false);
 const actionError = ref("");
 const conflictMessage = ref("");
 const detailExpanded = ref(false);
+const linkedProfiles = ref<CreativeProfileView[]>([]);
+const availableProfiles = ref<CreativeProfileView[]>([]);
+const profileLinkId = ref("");
+const profileLinksLoading = ref(false);
+const profileLinksSaving = ref(false);
+const profileError = ref("");
+let profileLinksSeq = 0;
 
 const textContent = ref<AssetTextContent | null>(null);
 const textLoading = ref(false);
@@ -426,6 +487,12 @@ const nameDirty = computed(() => !!current.value && nameDraft.value.trim() !== c
 const canCurate = computed(() => canToggleCurated(current.value));
 const curateLabel = computed(() => curationLabel(current.value));
 const generationInfo = computed(() => describeGenerationMeta(current.value));
+const linkableProfiles = computed(() => {
+  const linked = new Set(linkedProfiles.value.map(profile => profile.id));
+  return availableProfiles.value.filter(
+    profile => !linked.has(profile.id) && profile.capabilities?.canAssign,
+  );
+});
 
 const navState = computed(() => previewNavState(props.items ?? [], current.value?.id));
 const showNav = computed(() => navState.value.index >= 0 && navState.value.total > 1);
@@ -622,6 +689,91 @@ async function removeTag(tag: string): Promise<void> {
   await patchAsset({ tags: asset.tags.filter(item => item !== tag) });
 }
 
+// ------------------------------------------------------------------ 创作资产档案反查与关联
+
+function resetProfileLinks(): void {
+  profileLinksSeq += 1;
+  linkedProfiles.value = [];
+  availableProfiles.value = [];
+  profileLinkId.value = "";
+  profileLinksLoading.value = false;
+  profileLinksSaving.value = false;
+  profileError.value = "";
+}
+
+async function loadProfileLinks(options: { silent?: boolean } = {}): Promise<void> {
+  const asset = current.value;
+  if (!asset) {
+    resetProfileLinks();
+    return;
+  }
+  const seq = ++profileLinksSeq;
+  if (!options.silent) profileLinksLoading.value = true;
+  profileError.value = "";
+  try {
+    const [linked, all] = await Promise.all([
+      listAssetCreativeProfiles(asset.id),
+      listCreativeProfiles(asset.scope as AssetScope, asset.projectId),
+    ]);
+    if (seq !== profileLinksSeq || current.value?.id !== asset.id) return;
+    linkedProfiles.value = Array.isArray(linked.items) ? linked.items : [];
+    availableProfiles.value = Array.isArray(all.items) ? all.items : [];
+    if (!linkableProfiles.value.some(profile => profile.id === profileLinkId.value)) {
+      profileLinkId.value = "";
+    }
+  } catch (error) {
+    if (seq !== profileLinksSeq || current.value?.id !== asset.id) return;
+    profileError.value = describeAssetError(error, "读取创作资产档案失败，请重试");
+  } finally {
+    if (seq === profileLinksSeq) profileLinksLoading.value = false;
+  }
+}
+
+async function linkProfile(): Promise<void> {
+  const asset = current.value;
+  const profile = linkableProfiles.value.find(item => item.id === profileLinkId.value);
+  if (!asset || !profile || profileLinksSaving.value) return;
+  profileLinksSaving.value = true;
+  profileError.value = "";
+  try {
+    await linkCreativeProfileAsset(profile.id, asset.id);
+    profileLinkId.value = "";
+    ElMessage.success(`已关联到「${profile.name}」`);
+    emit("profiles-changed");
+    await loadProfileLinks({ silent: true });
+  } catch (error) {
+    profileError.value = describeAssetError(error, "关联档案失败，请重试");
+  } finally {
+    profileLinksSaving.value = false;
+  }
+}
+
+async function unlinkProfile(profile: CreativeProfileView): Promise<void> {
+  const asset = current.value;
+  if (!asset || !profile.capabilities?.canAssign || profileLinksSaving.value) return;
+  try {
+    await ElMessageBox.confirm(
+      `解除素材「${asset.name}」与档案「${profile.name}」的关联？素材和档案都会保留，可随时重新关联。`,
+      "解除档案关联",
+      { type: "warning", confirmButtonText: "解除关联", cancelButtonText: "取消" },
+    );
+  } catch {
+    return;
+  }
+  profileLinksSaving.value = true;
+  profileError.value = "";
+  try {
+    await unlinkCreativeProfileAsset(profile.id, asset.id);
+    ElMessage.success("已解除档案关联，素材与档案均已保留");
+    emit("profiles-changed");
+    await loadProfileLinks({ silent: true });
+  } catch (error) {
+    profileError.value = describeAssetError(error, "解除档案关联失败，请重试");
+  } finally {
+    profileLinksSaving.value = false;
+  }
+}
+
 async function deleteCurrent(): Promise<void> {
   const asset = current.value;
   if (!asset || !asset.capabilities.canDelete || deleting.value || saving.value) return;
@@ -776,7 +928,7 @@ function loadViewerContent(): void {
 // ------------------------------------------------------------------ 弹窗生命周期
 
 function close(): void {
-  if (saving.value || deleting.value) return;
+  if (saving.value || deleting.value || profileLinksSaving.value) return;
   emit("update:modelValue", false);
 }
 
@@ -838,7 +990,11 @@ watch(
     if (changed || !value) {
       nameDraft.value = value?.name ?? "";
       resetViewer();
-      if (props.modelValue && value) loadViewerContent();
+      resetProfileLinks();
+      if (props.modelValue && value) {
+        loadViewerContent();
+        void loadProfileLinks();
+      }
     }
   },
 );
@@ -851,11 +1007,13 @@ watch(
       if (current.value) {
         nameDraft.value = current.value.name;
         loadViewerContent();
+        void loadProfileLinks();
       }
     } else {
       unlockBody();
       detailExpanded.value = false;
       abortText();
+      resetProfileLinks();
       teardownPlayback();
     }
   },
@@ -870,6 +1028,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   window.removeEventListener("keydown", onKeydown, true);
   abortText();
+  profileLinksSeq += 1;
   teardownPlayback();
   unlockBody();
 });
@@ -1531,6 +1690,57 @@ onBeforeUnmount(() => {
 .sideTagRemove:hover:not(:disabled) {
   color: var(--tf-text);
   background: var(--tf-glass-card);
+}
+
+.profileLinkSection {
+  min-width: 0;
+}
+
+.linkedProfileList {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.linkedProfileItem {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  padding: 6px 8px;
+  border-radius: 9px;
+  border: 1px solid var(--tf-line);
+  background: color-mix(in srgb, var(--tf-accent) 6%, transparent);
+}
+
+.linkedProfileBadge {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  color: var(--tf-accent);
+  background: color-mix(in srgb, var(--tf-accent) 14%, transparent);
+}
+
+.linkedProfileName {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12.5px;
+}
+
+.profileLinkEditor {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 4px;
+}
+
+.profileLinkSelect {
+  min-width: 0;
+  flex: 1;
 }
 
 .sideFooter {
