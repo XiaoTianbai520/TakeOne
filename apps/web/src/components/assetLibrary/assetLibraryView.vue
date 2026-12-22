@@ -245,9 +245,13 @@
               :key="asset.id"
               :asset="asset"
               :busy="busyIds.has(asset.id)"
+              :can-add="canAdd"
+              :can-copy="!!canCopyToProject && asset.scope === 'personal' && asset.capabilities.canCopyToProject"
               @preview="openPreview(asset)"
               @download="downloadAsset(asset)"
-              @favorite="toggleFavorite(asset)" />
+              @favorite="toggleFavorite(asset)"
+              @add="emit('add', $event)"
+              @copy="emit('copy', $event)" />
           </div>
           <div class="libraryFoot">
             <span class="footCount">共 {{ total }} 个素材 · 已显示 {{ items.length }} 个</span>
@@ -346,6 +350,15 @@ const props = defineProps<{
   projectId?: number | null;
   /** 当前用户在当前作用域是否有上传权限；未传入时由服务端最终裁决。 */
   canUpload?: boolean;
+  /** 是否在工作台提供「加入画布」入口；真正的复制与落点由外层画布处理。 */
+  canAdd?: boolean;
+  /** 当前是否已打开项目且用户可上传；个人素材还需自身 capabilities.canCopyToProject。 */
+  canCopyToProject?: boolean;
+}>();
+
+const emit = defineEmits<{
+  add: [asset: AssetView];
+  copy: [asset: AssetView];
 }>();
 
 interface FlatFolder {

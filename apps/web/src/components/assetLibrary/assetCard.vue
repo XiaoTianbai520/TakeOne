@@ -40,6 +40,26 @@
 
       <div class="assetCardHover">
         <button
+          v-if="canAdd"
+          type="button"
+          class="assetCardAction"
+          :aria-label="`加入画布 ${asset.name}`"
+          :disabled="busy"
+          @click.stop="$emit('add', asset)">
+          <IconPlus :size="15" aria-hidden="true" />
+          <span>加入画布</span>
+        </button>
+        <button
+          v-if="canCopy"
+          type="button"
+          class="assetCardAction"
+          :aria-label="`复制到当前项目 ${asset.name}`"
+          :disabled="busy"
+          @click.stop="$emit('copy', asset)">
+          <IconCopy :size="15" aria-hidden="true" />
+          <span>复制到项目</span>
+        </button>
+        <button
           type="button"
           class="assetCardAction"
           :aria-label="`预览 ${asset.name}`"
@@ -78,11 +98,13 @@
 <script setup lang="ts">
 import { computed, ref, watch, type Component } from "vue";
 import {
+  IconCopy,
   IconDownload,
   IconEye,
   IconFileText,
   IconMusic,
   IconPhoto,
+  IconPlus,
   IconStar,
   IconStarFilled,
   IconVideo,
@@ -95,12 +117,18 @@ import { formatAssetDate, formatBytes, formatDuration, mediaTypeLabel } from "./
 const props = defineProps<{
   asset: AssetView;
   busy?: boolean;
+  /** 是否提供「加入画布」入口（工作台画布可用时）。 */
+  canAdd?: boolean;
+  /** 是否提供「复制到项目」入口（个人素材且当前用户可复制时）。 */
+  canCopy?: boolean;
 }>();
 
 defineEmits<{
   preview: [asset: AssetView];
   download: [asset: AssetView];
   favorite: [asset: AssetView];
+  add: [asset: AssetView];
+  copy: [asset: AssetView];
 }>();
 
 const imageFailed = ref(false);
@@ -113,6 +141,8 @@ function onDragStart(event: DragEvent) {
     name: props.asset.name,
     mimeType: props.asset.mimeType,
     mediaType: props.asset.mediaType,
+    scope: props.asset.scope === "project" ? "project" : "personal",
+    projectId: props.asset.projectId ?? null,
   });
 }
 
@@ -311,9 +341,12 @@ const extraLabel = computed(() => {
   position: absolute;
   inset: 0;
   display: flex;
+  flex-wrap: wrap;
+  align-content: center;
   align-items: center;
   justify-content: center;
-  gap: 8px;
+  gap: 6px;
+  padding: 8px;
   background: linear-gradient(to top, rgba(8, 10, 16, 0.66), rgba(8, 10, 16, 0.18) 62%, transparent);
   opacity: 0;
   transition: opacity 180ms ease;
@@ -348,6 +381,11 @@ const extraLabel = computed(() => {
 .assetCardAction:hover {
   background: rgba(16, 18, 26, 0.82);
   transform: translateY(-1px);
+}
+
+.assetCardAction:disabled {
+  opacity: 0.55;
+  cursor: progress;
 }
 
 .assetCardMeta {
