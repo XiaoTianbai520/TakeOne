@@ -51,6 +51,10 @@ export function isPresignExpiredError(error: unknown): boolean {
 export function describeAssetError(error: unknown, fallback: string): string {
   const code = assetErrorCode(error);
   if (code === "VERSION_CONFLICT") return "素材已被其他操作更新，请刷新后重试";
+  if (code === "ASSET_IN_USE") return "该素材正被进行中的任务使用，暂时无法删除";
+  if (code === "DELETE_CONFIRMATION_INVALID" || code === "DELETE_CONFIRMATION_EXPIRED" || code === "DELETE_CONFIRMATION_CONSUMED" || code === "DELETE_CONFIRMATION_CANCELLED") {
+    return "删除确认已失效，请重新确认删除影响后再试";
+  }
   if (code === "UPLOAD_EXPIRED") return "上传会话已过期，请重新上传";
   if (code === "UPLOAD_SIZE_MISMATCH") return "文件大小与上传会话不一致，请重新选择文件";
   if (code === "CONTENT_TYPE_MISMATCH" || code === "UNSUPPORTED_FILE_TYPE") {

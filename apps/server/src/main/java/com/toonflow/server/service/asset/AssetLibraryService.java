@@ -135,6 +135,7 @@ public class AssetLibraryService {
     private final ProjectAccessService projectAccessService;
     private final ObjectMapper objectMapper;
     private final TransactionTemplate transactionTemplate;
+    private final AssetDeleteService deleteService;
     private final Object bootstrapLock = new Object();
     private volatile boolean bootstrapped;
 
@@ -155,13 +156,14 @@ public class AssetLibraryService {
 
     public AssetLibraryService(AssetRepository repository, ObjectStorage storage, StorageProperties properties,
             ProjectAccessService projectAccessService, ObjectMapper objectMapper,
-            PlatformTransactionManager transactionManager) {
+            PlatformTransactionManager transactionManager, AssetDeleteService deleteService) {
         this.repository = repository;
         this.storage = storage;
         this.properties = properties;
         this.projectAccessService = projectAccessService;
         this.objectMapper = objectMapper;
         this.transactionTemplate = new TransactionTemplate(transactionManager);
+        this.deleteService = deleteService;
     }
 
     // ------------------------------------------------------------------ context records
@@ -1389,6 +1391,15 @@ public class AssetLibraryService {
     }
 
     public Map<String, Object> deleteAsset(long userId, String rawId, Long expectedVersion, Boolean confirm) {
+        return deleteAsset(userId, rawId, expectedVersion, confirm, null);
+    }
+
+    /** #39 删除确认：带确认令牌时走令牌校验（版本/过期/取消/幂等重放）；缺省保持旧删除语义。 */
+    public Map<String, Object> deleteAsset(long userId, String rawId, Long expectedVersion, Boolean confirm,
+            String confirmationToken) {
+        if (confirmationToken != null && !confirmationToken.isBlank()) {
+            return deleteService.confirmDelete(userId, rawId, expectedVersion, confirm, confirmationToken);
+        }
         if (expectedVersion == null || expectedVersion < 1) {
             throw be(400, "expectedVersion 必填且 >= 1", "INVALID_VERSION");
         }
@@ -1397,16 +1408,29 @@ public class AssetLibraryService {
         }
         AssetRow row = loadReadyAsset(rawId);
         authorizeAssetRead(row, userId);
-        int updated = repository.softDeleteAsset(row.id(), expectedVersion, OffsetDateTime.now(ZoneOffset.UTC));
+        deleteService.assertNotBlocked(row.id());
+        OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
+        int updated = repository.softDeleteAsset(row.id(), expectedVersion, now);
         if (updated == 0) {
             loadReadyAsset(row.id());
             throw be(409, "素材已被其他操作修改，请刷新后重试", "VERSION_CONFLICT");
         }
+        deleteService.cleanupCurationOnDelete(row.id(), userId, now);
         cleanupAssetObjects(row);
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("id", row.id());
         result.put("deleted", true);
         return result;
+    }
+
+    /** #39 删除前影响说明（目标、关联、引用影响、阻塞项与一次性确认令牌）。 */
+    public Map<String, Object> preflightDelete(long userId, String rawId) {
+        return deleteService.preflight(userId, rawId);
+    }
+
+    /** #39 取消删除确认：作废令牌，素材与所有关联内容保持不变。 */
+    public Map<String, Object> cancelDelete(long userId, String rawId, String token) {
+        return deleteService.cancel(userId, rawId, token);
     }
 
     private void cleanupAssetObjects(AssetRow row) {
@@ -1585,11 +1609,14 @@ public class AssetLibraryService {
                 return toView(loadReadyAsset(base.id()), access);
             }
             case "delete" -> {
-                int updated = repository.softDeleteAsset(row.id(), row.version(), OffsetDateTime.now(ZoneOffset.UTC));
+                deleteService.assertNotBlocked(row.id());
+                OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
+                int updated = repository.softDeleteAsset(row.id(), row.version(), now);
                 if (updated == 0) {
                     loadReadyAsset(row.id());
                     throw be(409, "素材已被其他操作修改，请刷新后重试", "VERSION_CONFLICT");
                 }
+                deleteService.cleanupCurationOnDelete(row.id(), access.viewerUserId(), now);
                 cleanupAssetObjects(row);
                 return null;
             }

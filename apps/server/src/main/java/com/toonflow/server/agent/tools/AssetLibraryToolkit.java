@@ -7,6 +7,7 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.TextNode;
 import com.toonflow.server.agent.bridge.BridgeModels.QuestionAnswer;
 import com.toonflow.server.agent.bridge.BridgeModels.QuestionRequest;
+import com.toonflow.server.common.BusinessException;
 import com.toonflow.server.service.asset.AssetDtos;
 import com.toonflow.server.service.asset.AssetLibraryService;
 import io.agentscope.core.tool.Tool;
@@ -27,6 +28,8 @@ public class AssetLibraryToolkit {
 
     static final String CONFIRM_IMPORT = "确认导入";
     static final String CANCEL_IMPORT = "取消";
+    static final String CONFIRM_DELETE = "确认删除";
+    static final String CANCEL_DELETE = "取消";
     private static final int DEFAULT_PAGE_SIZE = 20;
     private static final int MAX_PAGE_SIZE = 50;
 
@@ -241,6 +244,137 @@ public class AssetLibraryToolkit {
         result.put("version", copy.version());
         result.put("message", "已导入目标项目，生成项目独立副本；项目成员可见该副本，请继续用 assetId 引用");
         return toJson(result);
+    }
+
+    @Tool(
+            name = "deleteLibraryAsset",
+            description = "删除当前用户有权访问的素材（与素材库界面共用同一套删除确认与引用保护规则）。"
+                    + "调用时先展示删除目标、关联与引用影响，并弹出确认卡片；用户必须选择“确认删除”才会真正删除，取消会保留全部内容。"
+                    + "删除不可恢复：原素材内容会被移除；项目副本与已解除关联的创作资产不会随原件删除，画布、历史对话与保存的工作流中的引用会保留但不再随原件更新。"
+                    + "素材正被进行中的合成或整理分析使用时会被阻塞，不会弹确认也不会删除。"
+    )
+    public String deleteLibraryAsset(
+            @ToolParam(name = "assetId", description = "要删除的素材稳定 ID", required = true) String assetId,
+            @ToolParam(name = "expectedVersion", description = "可选：发起删除前读到的素材版本号；与当前版本不一致时返回版本冲突且不删除", required = false) Long expectedVersion
+    ) {
+        if (context.readOnly()) {
+            throw new IllegalStateException("当前为只读模式，不能删除素材");
+        }
+        String cleanAssetId = requireNonBlank(assetId, "assetId 不能为空");
+        // 先用与界面相同的归属鉴权汇总影响：未授权素材直接 404/403，绝不向用户确认或泄露其名称。
+        Map<String, Object> impact = assetLibraryService.preflightDelete(context.userId(), cleanAssetId);
+        String token = String.valueOf(impact.get("token"));
+        long currentVersion = longValue(impact.get("expectedVersion"));
+        if (expectedVersion != null && expectedVersion != currentVersion) {
+            cancelQuietly(cleanAssetId, token);
+            throw new BusinessException(409, "素材已被其他操作修改，请刷新后重试", Map.of("code", "VERSION_CONFLICT"));
+        }
+        List<?> blocking = impact.get("blocking") instanceof List<?> list ? list : List.of();
+        Map<String, Object> result = new LinkedHashMap<>();
+        if (!blocking.isEmpty()) {
+            result.put("ok", false);
+            result.put("deleted", false);
+            result.put("blocked", true);
+            result.put("assetId", cleanAssetId);
+            result.put("code", "ASSET_IN_USE");
+            result.put("message", "该素材正被进行中的任务使用，暂不能删除；请等待任务结束后重新发起删除。");
+            result.put("blocking", blocking);
+            return toJson(result);
+        }
+        if (context.questionSession() == null) {
+            cancelQuietly(cleanAssetId, token);
+            throw new IllegalStateException("当前会话无法向用户确认，未删除素材");
+        }
+        QuestionRequest request = new QuestionRequest(
+                "删除素材确认", deleteDetail(impact), List.of(CONFIRM_DELETE, CANCEL_DELETE), null);
+        String activeToolCallId = context.activeToolCallIdSupplier() == null ? null : context.activeToolCallIdSupplier().get();
+        QuestionAnswer answer = context.questionSession().ask(activeToolCallId, request);
+        if (answer == null || Boolean.TRUE.equals(answer.skipped()) || !CONFIRM_DELETE.equals(answer.answer())) {
+            cancelQuietly(cleanAssetId, token);
+            result.put("ok", true);
+            result.put("deleted", false);
+            result.put("cancelled", true);
+            result.put("assetId", cleanAssetId);
+            result.put("message", "用户取消删除，素材与所有关联内容保持不变");
+            return toJson(result);
+        }
+        try {
+            assetLibraryService.deleteAsset(context.userId(), cleanAssetId, currentVersion, true, token);
+            result.put("ok", true);
+            result.put("deleted", true);
+            result.put("assetId", cleanAssetId);
+            result.put("message", "素材已删除；项目副本、画布引用与历史对话保留，但不再随原件更新");
+            return toJson(result);
+        } catch (BusinessException exception) {
+            result.put("ok", false);
+            result.put("deleted", false);
+            result.put("assetId", cleanAssetId);
+            result.put("code", errorCode(exception));
+            result.put("message", exception.getMessage());
+            return toJson(result);
+        }
+    }
+
+    private void cancelQuietly(String assetId, String token) {
+        try {
+            assetLibraryService.cancelDelete(context.userId(), assetId, token);
+        } catch (RuntimeException ignored) {
+            // 取消仅用于尽快作废令牌；即使取消失败，令牌也会按过期或已消费状态拒绝后续删除。
+        }
+    }
+
+    private static String errorCode(BusinessException exception) {
+        Object data = exception.getData();
+        if (data instanceof Map<?, ?> map && map.get("code") instanceof String code) {
+            return code;
+        }
+        return "DELETE_FAILED";
+    }
+
+    @SuppressWarnings("unchecked")
+    private String deleteDetail(Map<String, Object> impact) {
+        Map<String, Object> target = asMap(impact.get("target"));
+        Map<String, Object> associations = asMap(impact.get("associations"));
+        Map<String, Object> references = asMap(impact.get("references"));
+        Map<String, Object> curation = asMap(associations.get("curation"));
+        Map<String, Object> canvases = asMap(references.get("canvases"));
+        Map<String, Object> conversations = asMap(references.get("conversations"));
+        Map<String, Object> compositions = asMap(references.get("compositions"));
+        Map<String, Object> curationAnalysis = asMap(references.get("curationAnalysis"));
+        String scopeLabel = "personal".equals(String.valueOf(target.get("scope"))) ? "个人素材" : "项目素材";
+        StringBuilder detail = new StringBuilder();
+        detail.append("即将删除").append(scopeLabel).append("「").append(target.get("name")).append("」")
+                .append("（素材 ID ").append(target.get("id")).append("，当前版本 v").append(target.get("version"))
+                .append("）。\n")
+                .append("删除后不可恢复：原素材内容将被移除，之后无法再凭来源重新恢复该素材。\n")
+                .append("关联与引用影响（仅展示安全聚合，不含他人的私有引用详情）：\n")
+                .append("- 项目副本：").append(longValue(asMap(associations.get("copies")).get("count")))
+                .append(" 份（删除原件不会删除副本，副本仍可独立使用）\n")
+                .append("- 创作资产：").append(longValue(asMap(associations.get("creativeProfiles")).get("count")))
+                .append(" 个创作档案引用了该素材（解除关联不会删除素材）\n")
+                .append("- 保存的工作流：").append(longValue(asMap(associations.get("savedWorkflows")).get("count")))
+                .append(" 次复用记录引用了该素材\n")
+                .append("- 画布引用：").append(longValue(canvases.get("count"))).append(" 个画布\n")
+                .append("- 历史对话引用：").append(longValue(conversations.get("sessionCount"))).append(" 个会话、")
+                .append(longValue(conversations.get("messageCount"))).append(" 条消息（其中你本人的 ")
+                .append(longValue(conversations.get("ownMessageCount"))).append(" 条）\n")
+                .append("- 合成记录：共 ").append(longValue(compositions.get("totalCount"))).append(" 条（进行中 ")
+                .append(longValue(compositions.get("activeCount"))).append(" 条）\n")
+                .append("- 自动整理：").append(longValue(curation.get("pendingSuggestions")))
+                .append(" 条待定建议（删除后将标记为失效）、").append(longValue(curation.get("decisions")))
+                .append(" 条人工决定（保留）、").append(longValue(curationAnalysis.get("pendingCount")))
+                .append(" 条待授权分析（将失效）\n")
+                .append("取消将保留全部内容；确认删除请选择“确认删除”。");
+        return detail.toString();
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> asMap(Object value) {
+        return value instanceof Map<?, ?> map ? (Map<String, Object>) map : Map.of();
+    }
+
+    private static long longValue(Object value) {
+        return value instanceof Number number ? number.longValue() : 0L;
     }
 
     private String normalizeScope(String scope) {
