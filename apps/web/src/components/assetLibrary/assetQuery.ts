@@ -11,6 +11,7 @@ export function buildAssetQueryString(query: AssetQuery): string {
   set("scope", query.scope);
   set("projectId", query.projectId);
   if (query.folderId && query.folderId !== "all") set("folderId", query.folderId);
+  set("profileId", query.profileId);
   set("view", query.view);
   for (const type of query.mediaTypes ?? []) params.append("mediaTypes", type);
   for (const tag of query.tags ?? []) params.append("tags", tag);

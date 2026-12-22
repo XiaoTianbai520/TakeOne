@@ -194,7 +194,7 @@ public class AssetLibraryService {
         return scope;
     }
 
-    private Access authorizeScope(long userId, String rawScope, Long projectId) {
+    Access authorizeScope(long userId, String rawScope, Long projectId) {
         String scope = normalizeScope(rawScope);
         if ("personal".equals(scope)) {
             if (projectId != null) {
@@ -1033,6 +1033,14 @@ public class AssetLibraryService {
     public AssetList list(long userId, String rawScope, Long projectId, String rawFolderId, String rawView,
             List<String> rawMediaTypes, List<String> rawTags, String q, String sort, String cursor, Integer page,
             Integer size) {
+        return list(userId, rawScope, projectId, rawFolderId, rawView, rawMediaTypes, rawTags, q, sort, cursor, page,
+                size, null);
+    }
+
+    /** #30：追加创作档案分组过滤（profileId 必须属于当前授权作用域，否则 404）。 */
+    public AssetList list(long userId, String rawScope, Long projectId, String rawFolderId, String rawView,
+            List<String> rawMediaTypes, List<String> rawTags, String q, String sort, String cursor, Integer page,
+            Integer size, String rawProfileId) {
         Access access = authorizeScope(userId, rawScope, projectId);
         String view = rawView == null || rawView.isBlank() ? "library" : rawView.trim();
         if (!VIEWS.contains(view)) {
@@ -1093,8 +1101,13 @@ public class AssetLibraryService {
         } else {
             offset = 0;
         }
+        String profileId = rawProfileId == null || rawProfileId.isBlank() ? null : rawProfileId.trim();
+        if (profileId != null && !repository.existsProfileInSpace(profileId, access.scope(), ownerKey(access),
+                projectKey(access))) {
+            throw be(404, "档案不存在或不属于当前空间", "PROFILE_NOT_FOUND");
+        }
         Filter filter = new Filter(access.scope(), ownerKey(access), projectKey(access), view, folderMode, folderId,
-                mediaTypes, tagsJson, qPattern);
+                mediaTypes, tagsJson, qPattern, profileId);
         long total = repository.countAssets(filter);
         List<AssetRow> rows = repository.findAssets(filter, orderBy, pageSize, offset);
         List<AssetView> items = new ArrayList<>(rows.size());

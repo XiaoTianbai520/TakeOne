@@ -127,10 +127,11 @@ public class AssetLibraryController {
             @RequestParam(required = false) String sort,
             @RequestParam(required = false) String cursor,
             @RequestParam(required = false) Integer page,
-            @RequestParam(required = false) Integer size) {
+            @RequestParam(required = false) Integer size,
+            @RequestParam(required = false) String profileId) {
         long userId = identity.resolve(request);
         return ApiResponse.success(service.list(userId, scope, projectId, folderId, view, mediaTypes, tags, q, sort,
-                cursor, page, size));
+                cursor, page, size, profileId));
     }
 
     @GetMapping("/assets/{id}")
