@@ -7,6 +7,8 @@ import type {
   AssetScope,
   AssetTextContent,
   AssetView,
+  BatchAssetsRequest,
+  BatchResult,
   CompleteUploadRequest,
   CreateFolderRequest,
   CreateUploadRequest,
@@ -122,6 +124,15 @@ export async function readAssetText(id: string, maxBytes?: number, signal?: Abor
     params: maxBytes ? { maxBytes } : undefined,
     signal,
   });
+  return unwrap(data);
+}
+
+/**
+ * 批量管理（#24）：一次提交多条素材，返回逐项结果。
+ * 单项失败不影响其余项；跨库/无权限的 ID 由服务端逐项拒绝（404 SCOPE_MISMATCH 等）。
+ */
+export async function batchAssets(payload: BatchAssetsRequest): Promise<BatchResult> {
+  const { data } = await axios.post<ApiEnvelope<BatchResult>>(`${BASE}/assets/batch`, payload);
   return unwrap(data);
 }
 

@@ -191,3 +191,44 @@ export interface AssetTextContent {
   totalBytes: number;
   truncated: boolean;
 }
+
+// ------------------------------------------------------------------ 批量管理（#24）
+
+export type AssetBatchAction = "favorite" | "unfavorite" | "move" | "addTags" | "removeTags" | "delete";
+
+export interface BatchPayload {
+  /** move：目标文件夹 UUID；"root" / 空串 / null 表示根目录。 */
+  folderId?: string | null;
+  /** addTags / removeTags：归一化后的非空标签数组。 */
+  tags?: string[];
+  /** delete：必须显式为 true。 */
+  confirm?: boolean;
+}
+
+export interface BatchAssetsRequest {
+  action: AssetBatchAction;
+  scope: AssetScope;
+  projectId?: number;
+  assetIds: string[];
+  payload?: BatchPayload;
+}
+
+export interface BatchError {
+  status: number;
+  code: string;
+  message: string;
+}
+
+export interface BatchItemResult {
+  id: string;
+  ok: boolean;
+  error?: BatchError;
+  asset?: AssetView | null;
+}
+
+export interface BatchResult {
+  results: BatchItemResult[];
+  total: number;
+  succeeded: number;
+  failed: number;
+}
