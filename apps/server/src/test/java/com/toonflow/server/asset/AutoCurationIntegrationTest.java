@@ -742,6 +742,119 @@ class AutoCurationIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(stub.calls.get()).isZero();
     }
 
+    // ================================================================== 用例 6：幂等请求体摘要 + 授权失败态独立提交（T1/T8）
+
+    @Test
+    void idempotencyKeyBindsRequestBodyAndScopeChangedAuthorizationPersistsFailure() throws Exception {
+        stub.reset();
+        configureProvider(alice, stub.baseUrl(), "sk-stub-curation-key");
+        long projectId = createProject(alice, "授权事务边界");
+        String linXia = createProfile(alice, "project", projectId, "preset-role", "林夏", Map.of()).path("id").asText();
+        String snowScene = createProfile(alice, "project", projectId, "preset-scene", "雪景", Map.of()).path("id")
+                .asText();
+        String a1 = uploadImage(alice, "project", projectId, "林夏.png").path("id").asText();
+        String a2 = uploadImage(alice, "project", projectId, "雪景.png").path("id").asText();
+        await("a1 自动关联", () -> profileIds(alice, a1).contains(linXia));
+        await("a2 自动关联", () -> profileIds(alice, a2).contains(snowScene));
+
+        // ---- T8：同一幂等键 + 不同请求体 → 409，不静默复用旧任务
+        JsonNode first = ok(alice.request("POST", CURATION + "/analyses", analysisBody(List.of(a1), "idem-digest")));
+        String firstId = first.path("id").asText();
+        assertThat(first.path("assetIds").size()).isEqualTo(1);
+        error(alice.request("POST", CURATION + "/analyses", analysisBody(List.of(a2), "idem-digest")), 409,
+                "IDEMPOTENCY_CONFLICT");
+        error(alice.request("POST", CURATION + "/analyses", analysisBody(List.of(a1, a2), "idem-digest")), 409,
+                "IDEMPOTENCY_CONFLICT");
+        Map<String, Object> otherModel = analysisBody(List.of(a1), "idem-digest");
+        otherModel.put("modelId", "other-model");
+        error(alice.request("POST", CURATION + "/analyses", otherModel), 409, "IDEMPOTENCY_CONFLICT");
+        Map<String, Object> otherProvider = analysisBody(List.of(a1), "idem-digest");
+        otherProvider.put("providerId", "other-provider");
+        error(alice.request("POST", CURATION + "/analyses", otherProvider), 409, "IDEMPOTENCY_CONFLICT");
+        // 与原请求等价（素材/幂等键首尾空白差异）仍返回同一个任务
+        Map<String, Object> same = analysisBody(List.of(" " + a1 + " "), " idem-digest ");
+        JsonNode replay = ok(alice.request("POST", CURATION + "/analyses", same));
+        assertThat(replay.path("id").asText()).isEqualTo(firstId);
+        // 不同幂等键 + 同一请求体 → 新任务
+        JsonNode second = ok(alice.request("POST", CURATION + "/analyses", analysisBody(List.of(a1), "idem-digest-2")));
+        assertThat(second.path("id").asText()).isNotEqualTo(firstId);
+        assertThat(stub.calls.get()).isZero();
+
+        // ---- T1：授权范围在签发后被修改 → 409 SCOPE_CHANGED，失败态/调用次数必须已持久化（不被异常回滚）
+        String scopeHash = first.path("scopeHash").asText();
+        Map<String, Object> patch = new LinkedHashMap<>();
+        patch.put("expectedVersion", 1);
+        patch.put("tags", List.of("授权后改标签"));
+        JsonNode patched = ok(alice.request("PATCH", "/api/asset-library/assets/" + a1, patch));
+        assertThat(patched.path("version").asLong()).isEqualTo(2);
+        stub.calls.set(0);
+        error(alice.request("POST", CURATION + "/analyses/" + firstId + "/authorize",
+                authorizeBody(scopeHash, List.of(a1), "curator", "curator-model", "idem-digest")), 409,
+                "SCOPE_CHANGED");
+        assertThat(stub.calls.get()).as("范围变化时不得调用供应商").isZero();
+        assertThat(analysisColumn(firstId, "status")).isEqualTo("failed");
+        assertThat(analysisColumn(firstId, "error_code")).isEqualTo("SCOPE_CHANGED");
+        assertThat(analysisColumn(firstId, "provider_call_count")).isEqualTo("1");
+        assertThat(analysisColumn(firstId, "authorization_token_hash")).isNotNull();
+        assertThat(analysisColumn(firstId, "completed_at")).isNotNull();
+        JsonNode failedView = ok(alice.request("GET", CURATION + "/analyses/" + firstId, null));
+        assertThat(failedView.path("status").asText()).isEqualTo("failed");
+        assertThat(failedView.path("errorCode").asText()).isEqualTo("SCOPE_CHANGED");
+        assertThat(failedView.path("providerCallCount").asInt()).isEqualTo(1);
+        // 失败态不可重放：再次授权返回状态不可授权，不重复调用
+        error(alice.request("POST", CURATION + "/analyses/" + firstId + "/authorize",
+                authorizeBody(scopeHash, List.of(a1), "curator", "curator-model", "idem-digest")), 409,
+                "ANALYSIS_NOT_AUTHORIZABLE");
+        assertThat(analysisColumn(firstId, "provider_call_count")).isEqualTo("1");
+        assertThat(stub.calls.get()).isZero();
+
+        // 重新创建（新幂等键、当前版本快照）后可正常授权并完成
+        stub.respondWith("{\"items\":[]}");
+        JsonNode fresh = ok(alice.request("POST", CURATION + "/analyses", analysisBody(List.of(a1), "idem-digest-fresh")));
+        String freshId = fresh.path("id").asText();
+        assertThat(fresh.path("status").asText()).isEqualTo("pending_authorization");
+        JsonNode done = ok(alice.request("POST", CURATION + "/analyses/" + freshId + "/authorize",
+                authorizeBody(fresh.path("scopeHash").asText(), List.of(a1), "curator", "curator-model",
+                        "idem-digest-fresh")));
+        assertThat(done.path("status").asText()).isEqualTo("completed");
+        assertThat(done.path("providerCallCount").asInt()).isEqualTo(1);
+        assertThat(stub.calls.get()).isEqualTo(1);
+
+        // ---- T1：过期路径的标记也必须在抛 409 前提交（原先被异常回滚，任务永远停在待授权）
+        String a3 = uploadImage(alice, "project", projectId, "过期素材.png").path("id").asText();
+        JsonNode expiring = ok(alice.request("POST", CURATION + "/analyses", analysisBody(List.of(a3), "idem-expiring")));
+        String expiringId = expiring.path("id").asText();
+        sql(statement -> {
+            try {
+                statement.executeUpdate("UPDATE curation_analysis_request SET expires_at = now() - interval '1 minute'"
+                        + " WHERE id = '" + expiringId + "'");
+            } catch (java.sql.SQLException e) {
+                throw new RuntimeException(e);
+            }
+        });
+        error(alice.request("POST", CURATION + "/analyses/" + expiringId + "/authorize",
+                authorizeBody(expiring.path("scopeHash").asText(), List.of(a3), "curator", "curator-model",
+                        "idem-expiring")), 409, "ANALYSIS_EXPIRED");
+        assertThat(analysisColumn(expiringId, "status")).isEqualTo("expired");
+        assertThat(analysisColumn(expiringId, "provider_call_count")).isEqualTo("0");
+        assertThat(stub.calls.get()).as("过期任务不得调用供应商").isEqualTo(1);
+    }
+
+    private String analysisColumn(String analysisId, String column) throws Exception {
+        java.util.concurrent.atomic.AtomicReference<String> value = new java.util.concurrent.atomic.AtomicReference<>();
+        sql(statement -> {
+            try (var rs = statement.executeQuery(
+                    "SELECT " + column + " FROM curation_analysis_request WHERE id = '" + analysisId + "'")) {
+                if (rs.next()) {
+                    value.set(rs.getString(1));
+                }
+            } catch (java.sql.SQLException e) {
+                throw new RuntimeException(e);
+            }
+        });
+        return value.get();
+    }
+
     // ================================================================== 辅助：受控供应商桩
 
     private static final class ProviderStub implements AutoCloseable {

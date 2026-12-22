@@ -27,7 +27,8 @@ public class CurationRepository {
             a.model_label, a.asset_ids::text AS asset_ids_json, a.items::text AS items_json, a.asset_count,
             a.scope_hash, a.status, a.estimate::text AS estimate_json, a.estimate_total_tokens, a.estimate_note,
             a.cost_basis, a.expires_at, a.authorized_at, a.authorization_token_hash, a.idempotency_key,
-            a.provider_call_count, a.error_code, a.error_message, a.result_summary::text AS result_summary_json,
+            a.request_hash, a.provider_call_count, a.error_code, a.error_message,
+            a.result_summary::text AS result_summary_json,
             a.created_at, a.updated_at, a.completed_at
             """;
 
@@ -53,9 +54,9 @@ public class CurationRepository {
             String providerId, String modelId, String protocol, String modelLabel, String assetIdsJson,
             String itemsJson, int assetCount, String scopeHash, String status, String estimateJson,
             int estimateTotalTokens, String estimateNote, String costBasis, OffsetDateTime expiresAt,
-            OffsetDateTime authorizedAt, String authorizationTokenHash, String idempotencyKey, int providerCallCount,
-            String errorCode, String errorMessage, String resultSummaryJson, OffsetDateTime createdAt,
-            OffsetDateTime updatedAt, OffsetDateTime completedAt) {
+            OffsetDateTime authorizedAt, String authorizationTokenHash, String idempotencyKey, String requestHash,
+            int providerCallCount, String errorCode, String errorMessage, String resultSummaryJson,
+            OffsetDateTime createdAt, OffsetDateTime updatedAt, OffsetDateTime completedAt) {
     }
 
     public record LinkedProfileRef(String id, String name) {
@@ -98,9 +99,10 @@ public class CurationRepository {
             rs.getString("items_json"), rs.getInt("asset_count"), rs.getString("scope_hash"), rs.getString("status"),
             rs.getString("estimate_json"), rs.getInt("estimate_total_tokens"), rs.getString("estimate_note"),
             rs.getString("cost_basis"), timestamp(rs, "expires_at"), timestamp(rs, "authorized_at"),
-            rs.getString("authorization_token_hash"), rs.getString("idempotency_key"), rs.getInt("provider_call_count"),
-            rs.getString("error_code"), rs.getString("error_message"), rs.getString("result_summary_json"),
-            timestamp(rs, "created_at"), timestamp(rs, "updated_at"), timestamp(rs, "completed_at"));
+            rs.getString("authorization_token_hash"), rs.getString("idempotency_key"), rs.getString("request_hash"),
+            rs.getInt("provider_call_count"), rs.getString("error_code"), rs.getString("error_message"),
+            rs.getString("result_summary_json"), timestamp(rs, "created_at"), timestamp(rs, "updated_at"),
+            timestamp(rs, "completed_at"));
 
     // ------------------------------------------------------------------ suggestions
 
@@ -451,12 +453,13 @@ public class CurationRepository {
         jdbc.update("""
                 INSERT INTO curation_analysis_request (id, scope, owner_user_id, project_id, created_by, provider_id,
                     model_id, protocol, model_label, asset_ids, items, asset_count, scope_hash, status, estimate,
-                    estimate_total_tokens, estimate_note, cost_basis, expires_at, idempotency_key, created_at, updated_at)
+                    estimate_total_tokens, estimate_note, cost_basis, expires_at, idempotency_key, request_hash,
+                    created_at, updated_at)
                 VALUES (:id, :scope, CAST(:ownerUserId AS BIGINT), CAST(:projectId AS BIGINT), :createdBy,
                     :providerId, :modelId, :protocol, :modelLabel, CAST(:assetIdsJson AS jsonb),
                     CAST(:itemsJson AS jsonb), :assetCount, :scopeHash, :status, CAST(:estimateJson AS jsonb),
-                    :estimateTotalTokens, :estimateNote, :costBasis, :expiresAt, :idempotencyKey, :createdAt,
-                    :updatedAt)
+                    :estimateTotalTokens, :estimateNote, :costBasis, :expiresAt, :idempotencyKey, :requestHash,
+                    :createdAt, :updatedAt)
                 """, new MapSqlParameterSource().addValue("id", row.id()).addValue("scope", row.scope())
                 .addValue("ownerUserId", row.ownerUserId()).addValue("projectId", row.projectId())
                 .addValue("createdBy", row.createdBy()).addValue("providerId", row.providerId())
@@ -467,6 +470,7 @@ public class CurationRepository {
                 .addValue("estimateJson", row.estimateJson()).addValue("estimateTotalTokens", row.estimateTotalTokens())
                 .addValue("estimateNote", row.estimateNote()).addValue("costBasis", row.costBasis())
                 .addValue("expiresAt", row.expiresAt()).addValue("idempotencyKey", row.idempotencyKey())
+                .addValue("requestHash", row.requestHash())
                 .addValue("createdAt", row.createdAt()).addValue("updatedAt", row.updatedAt()));
     }
 

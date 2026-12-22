@@ -40,7 +40,10 @@ import java.util.Set;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * #36 授权后模型分析：先创建待授权任务并估算范围/费用；只有创作者对同一任务明确授权（服务端校验范围哈希、
@@ -68,12 +71,15 @@ public class CurationAnalysisService {
     private final ObjectMapper json;
     private final long timeoutMs;
     private final long ttlSeconds;
+    /** 授权状态机与模型调用分离：每次状态迁移用独立短事务提交，外部 HTTP 调用期间不持有数据库事务。 */
+    private final TransactionTemplate writeTransaction;
 
     public CurationAnalysisService(AssetLibraryService assetService, AssetCurationService curationService,
             CurationRepository repo, CurationModelClient modelClient, AiLanguageProviderMapper providerMapper,
             ObjectMapper json,
             @Value("${toonflow.curation.analysis-timeout-ms:20000}") long timeoutMs,
-            @Value("${toonflow.curation.analysis-ttl-seconds:600}") long ttlSeconds) {
+            @Value("${toonflow.curation.analysis-ttl-seconds:600}") long ttlSeconds,
+            PlatformTransactionManager transactionManager) {
         this.assetService = assetService;
         this.curationService = curationService;
         this.repo = repo;
@@ -82,6 +88,8 @@ public class CurationAnalysisService {
         this.json = json;
         this.timeoutMs = Math.max(100L, timeoutMs);
         this.ttlSeconds = Math.max(1L, ttlSeconds);
+        this.writeTransaction = new TransactionTemplate(transactionManager);
+        this.writeTransaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
     }
 
     private static BusinessException be(int status, String message, String code) {
@@ -231,28 +239,39 @@ public class CurationAnalysisService {
             throw be(400, "请求体不能为空", "INVALID_ARGUMENT");
         }
         String idem = request.idempotencyKey() == null ? "" : request.idempotencyKey().trim();
-        if (!idem.isEmpty()) {
-            if (idem.length() > 128) {
-                throw be(400, "idempotencyKey 过长", "INVALID_ARGUMENT");
+        if (!idem.isEmpty() && idem.length() > 128) {
+            throw be(400, "idempotencyKey 过长", "INVALID_ARGUMENT");
+        }
+        // 规范化请求体（素材去空白、去重并保留顺序；模型字段 trim），幂等判定与落库摘要都基于它。
+        List<String> ids = new ArrayList<>();
+        if (request.assetIds() != null) {
+            Set<String> seen = new LinkedHashSet<>();
+            for (String raw : request.assetIds()) {
+                String id = raw == null ? "" : raw.trim();
+                if (!id.isEmpty() && seen.add(id)) {
+                    ids.add(id);
+                }
             }
+        }
+        String providerId = trim(request.providerId());
+        String modelId = trim(request.modelId());
+        String requestHash = createRequestHash(ids, providerId, modelId);
+        if (!idem.isEmpty()) {
             AnalysisRow existing = repo.findAnalysisByIdem(userId, idem);
             if (existing != null) {
+                if (!sameCreateRequest(existing, ids, providerId, modelId, requestHash)) {
+                    // 同一幂等键换了请求体：绝不能静默复用旧分析（范围/费用/模型可能完全不同）。
+                    throw be(409, "幂等键已被不同的分析请求使用", "IDEMPOTENCY_CONFLICT");
+                }
                 return toView(existing, null);
             }
         } else {
             idem = UUID.randomUUID().toString();
         }
-        if (request.assetIds() == null || request.assetIds().isEmpty()) {
+        if (ids.isEmpty()) {
             throw be(400, "至少选择一个素材", "INVALID_ARGUMENT");
         }
-        Set<String> ids = new LinkedHashSet<>();
-        for (String raw : request.assetIds()) {
-            String id = raw == null ? "" : raw.trim();
-            if (id.isEmpty() || !ids.add(id)) {
-                continue;
-            }
-        }
-        if (ids.isEmpty() || ids.size() > MAX_ASSETS) {
+        if (ids.size() > MAX_ASSETS) {
             throw be(400, "一次分析需要 1–" + MAX_ASSETS + " 个素材", "INVALID_ARGUMENT");
         }
         List<AssetRow> assets = new ArrayList<>();
@@ -279,7 +298,7 @@ public class CurationAnalysisService {
             throw be(400, "至少选择一个素材", "INVALID_ARGUMENT");
         }
         // 先完成空间/角色鉴权，再解析创作者自己的模型配置，避免无权限用户借错误码探测模型是否存在。
-        ResolvedModel model = resolveModel(userId, request.providerId(), request.modelId());
+        ResolvedModel model = resolveModel(userId, providerId, modelId);
         List<Map<String, Object>> items = buildItems(assets);
         String itemSnapshot = snapshot(scope, scopeOwner, scopeProject, model.provider().getProviderId(), model.modelId(),
                 items);
@@ -301,8 +320,30 @@ public class CurationAnalysisService {
                         + model.modelLabel(), assetIdsJson, itemsJson, items.size(), scopeHash,
                 "pending_authorization", json.valueToTree(estimate).toString(), totalTokens,
                 String.valueOf(estimate.get("note")), (model.inputPer1M() != null ? "model_pricing" : "token_only"),
-                expires, null, null, idem, 0, null, null, null, now, now, null));
+                expires, null, null, idem, requestHash, 0, null, null, null, now, now, null));
         return toView(repo.findAnalysis(id), null);
+    }
+
+    /** 幂等请求体摘要：同一幂等键只允许对应同一组素材、同一供应商与模型。 */
+    private String createRequestHash(List<String> normalizedAssetIds, String providerId, String modelId) {
+        ObjectNode node = json.createObjectNode();
+        node.put("providerId", providerId);
+        node.put("modelId", modelId);
+        ArrayNode idArray = node.putArray("assetIds");
+        for (String id : normalizedAssetIds) {
+            idArray.add(id);
+        }
+        return sha256Hex(node.toString());
+    }
+
+    /** 重放同一幂等键时校验请求体是否一致；升级前落库的任务没有摘要列，退回按字段逐项比对。 */
+    private boolean sameCreateRequest(AnalysisRow existing, List<String> normalizedAssetIds, String providerId,
+            String modelId, String requestHash) {
+        if (existing.requestHash() != null) {
+            return existing.requestHash().equals(requestHash);
+        }
+        return existing.providerId().equals(providerId) && existing.modelId().equals(modelId)
+                && parseStringList(existing.assetIdsJson()).equals(normalizedAssetIds);
     }
 
     private List<Map<String, Object>> buildItems(List<AssetRow> assets) {
@@ -406,7 +447,10 @@ public class CurationAnalysisService {
 
     // ------------------------------------------------------------------ authorize (server-side binding + one-time claim)
 
-    @Transactional
+    /**
+     * 授权并调用模型：状态迁移各自在独立短事务中提交（REQUIRES_NEW），外部模型调用在事务之外，
+     * 因此 409 失败态、令牌消耗与调用次数不会被异常回滚，也不会在 20s 外部调用期间占用数据库连接。
+     */
     public AnalysisView authorize(long userId, String analysisId, AnalysisAuthorizeRequest request) {
         if (request == null || !Boolean.TRUE.equals(request.confirm())) {
             throw be(400, "需要明确授权确认（confirm=true）", "CONFIRMATION_REQUIRED");
@@ -417,7 +461,8 @@ public class CurationAnalysisService {
         }
         OffsetDateTime now = now();
         if ("pending_authorization".equals(analysis.status()) && !analysis.expiresAt().isAfter(now)) {
-            repo.markAnalysisExpired(analysis.id(), now);
+            // 过期标记必须在抛 409 之前独立提交，否则会被异常回滚，任务永远停在待授权。
+            writeTransaction.executeWithoutResult(tx -> repo.markAnalysisExpired(analysis.id(), now()));
             throw be(409, "授权已过期，请重新发起分析", "ANALYSIS_EXPIRED");
         }
         if (!"pending_authorization".equals(analysis.status())) {
@@ -451,9 +496,10 @@ public class CurationAnalysisService {
         try {
             model = resolveModel(userId, analysis.providerId(), analysis.modelId());
         } catch (BusinessException e) {
-            repo.claimAnalysisAuthorization(analysis.id(), sha256Hex(randomToken()), now);
-            finishFailed(analysis.id(), "failed", "MODEL_NOT_AVAILABLE", "模型配置已失效或不再可用", now);
-            throw be(409, "模型配置已失效或不再可用，请重新发起分析", "MODEL_NOT_AVAILABLE");
+            if (claimAndFinishFailed(analysis.id(), "failed", "MODEL_NOT_AVAILABLE", "模型配置已失效或不再可用")) {
+                throw be(409, "模型配置已失效或不再可用，请重新发起分析", "MODEL_NOT_AVAILABLE");
+            }
+            throw be(409, "当前任务状态不可授权", "ANALYSIS_NOT_AUTHORIZABLE");
         }
         // 复核授权范围内的素材仍属于当前空间、版本与哈希未变；模型只能接触这些对象。
         List<AssetRow> assets = new ArrayList<>();
@@ -464,9 +510,7 @@ public class CurationAnalysisService {
                 asset = assetService.loadReadyAsset(assetId);
                 assetService.authorizeAssetRead(asset, userId);
             } catch (RuntimeException e) {
-                repo.claimAnalysisAuthorization(analysis.id(), sha256Hex(randomToken()), now);
-                finishFailed(analysis.id(), "failed", "SCOPE_CHANGED", "授权范围内的素材已不可访问，请重新发起分析", now);
-                throw be(409, "授权范围内的素材已不可访问，请重新发起分析", "SCOPE_CHANGED");
+                throw scopeChangedOrNotAuthorizable(analysis.id(), "授权范围内的素材已不可访问，请重新发起分析");
             }
             Map<String, Object> snapshot = storedItems.stream().filter(m -> assetId.equals(m.get("assetId")))
                     .findFirst().orElse(null);
@@ -475,15 +519,15 @@ public class CurationAnalysisService {
                     || !asset.scope().equals(analysis.scope())
                     || ownerKey(asset.ownerUserId()) != ownerKey(analysis.ownerUserId())
                     || projectKey(asset.projectId()) != projectKey(analysis.projectId())) {
-                repo.claimAnalysisAuthorization(analysis.id(), sha256Hex(randomToken()), now);
-                finishFailed(analysis.id(), "failed", "SCOPE_CHANGED", "授权对象已发生变化，请重新发起分析", now);
-                throw be(409, "授权对象已发生变化，请重新发起分析", "SCOPE_CHANGED");
+                throw scopeChangedOrNotAuthorizable(analysis.id(), "授权对象已发生变化，请重新发起分析");
             }
             assets.add(asset);
         }
         String token = randomToken();
-        int claimed = repo.claimAnalysisAuthorization(analysis.id(), sha256Hex(token), now);
-        if (claimed == 0) {
+        // 独立的短事务：提交 running 状态、令牌哈希与调用次数，此后才发起外部模型调用。
+        Integer claimed = writeTransaction
+                .execute(tx -> repo.claimAnalysisAuthorization(analysis.id(), sha256Hex(token), now()));
+        if (claimed == null || claimed == 0) {
             throw be(409, "当前任务状态不可授权", "ANALYSIS_NOT_AUTHORIZABLE");
         }
         // 只使用任务落库时的对象快照构造请求，绝不读取请求体中的其他对象。
@@ -494,25 +538,56 @@ public class CurationAnalysisService {
                 model.protocol(), model.provider().getApiKey(), model.modelId(), SYSTEM_PROMPT, userPrompt,
                 Math.min(model.maxOutputTokens(), 1200), timeoutMs);
         try {
+            // 外部 HTTP 调用不在任何数据库事务内。
             String content = modelClient.complete(call);
-            applyModelSuggestions(analysis, assets, content);
-            OffsetDateTime done = now();
-            int created = countModelSuggestions(analysis.id());
-            ObjectNode summary = json.createObjectNode();
-            summary.put("suggested", created);
-            summary.put("applied", 0);
-            summary.put("assetsProcessed", assets.size());
-            summary.put("note", "模型建议仅进入待整理，不覆盖任何人工决定");
-            repo.finishAnalysis(analysis.id(), "completed", null, null, summary.toString(), done, done);
+            writeTransaction.executeWithoutResult(tx -> {
+                applyModelSuggestions(analysis, assets, content);
+                OffsetDateTime done = now();
+                int created = countModelSuggestions(analysis.id());
+                ObjectNode summary = json.createObjectNode();
+                summary.put("suggested", created);
+                summary.put("applied", 0);
+                summary.put("assetsProcessed", assets.size());
+                summary.put("note", "模型建议仅进入待整理，不覆盖任何人工决定");
+                repo.finishAnalysis(analysis.id(), "completed", null, null, summary.toString(), done, done);
+            });
         } catch (CurationModelClient.ProviderTimeoutException e) {
-            finishFailed(analysis.id(), "timeout", "PROVIDER_TIMEOUT", "模型调用超时，素材仍可正常查看和手动整理", now());
+            finishFailedInNewTransaction(analysis.id(), "timeout", "PROVIDER_TIMEOUT", "模型调用超时，素材仍可正常查看和手动整理");
         } catch (CurationModelClient.ProviderFailureException e) {
-            finishFailed(analysis.id(), "failed", "PROVIDER_FAILED", "模型调用失败，素材仍可正常查看和手动整理", now());
+            finishFailedInNewTransaction(analysis.id(), "failed", "PROVIDER_FAILED", "模型调用失败，素材仍可正常查看和手动整理");
         } catch (RuntimeException e) {
-            finishFailed(analysis.id(), "failed", "PROCESSING_FAILED", "模型响应处理失败，素材仍可正常查看和手动整理", now());
+            finishFailedInNewTransaction(analysis.id(), "failed", "PROCESSING_FAILED", "模型响应处理失败，素材仍可正常查看和手动整理");
         }
         AnalysisRow finished = repo.findAnalysis(analysis.id());
         return withSuggestions(toView(finished, token));
+    }
+
+    /**
+     * 授权失败（模型失效 / 授权范围变化）：先抢占为 running（累计调用次数）再写 failed，二者在同一个独立短事务中提交。
+     * 返回 false 表示任务状态已被并发修改，此时不写任何失败态。
+     */
+    private boolean claimAndFinishFailed(String analysisId, String status, String code, String message) {
+        Boolean done = writeTransaction.execute(tx -> {
+            OffsetDateTime at = now();
+            if (repo.claimAnalysisAuthorization(analysisId, sha256Hex(randomToken()), at) == 0) {
+                return false;
+            }
+            finishFailed(analysisId, status, code, message, at);
+            return true;
+        });
+        return Boolean.TRUE.equals(done);
+    }
+
+    /** 模型调用结束后的失败态落库：独立短事务，保证已提交的 running/调用次数不被异常回滚。 */
+    private void finishFailedInNewTransaction(String analysisId, String status, String code, String message) {
+        writeTransaction.executeWithoutResult(tx -> finishFailed(analysisId, status, code, message, now()));
+    }
+
+    private BusinessException scopeChangedOrNotAuthorizable(String analysisId, String message) {
+        if (claimAndFinishFailed(analysisId, "failed", "SCOPE_CHANGED", message)) {
+            return be(409, message, "SCOPE_CHANGED");
+        }
+        return be(409, "当前任务状态不可授权", "ANALYSIS_NOT_AUTHORIZABLE");
     }
 
     private void finishFailed(String analysisId, String status, String code, String message, OffsetDateTime now) {
