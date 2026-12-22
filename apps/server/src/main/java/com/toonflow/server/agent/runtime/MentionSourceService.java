@@ -5,6 +5,8 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.toonflow.server.common.BusinessException;
 import com.toonflow.server.common.PathSandbox;
+import com.toonflow.server.service.asset.AssetDtos;
+import com.toonflow.server.service.asset.AssetLibraryService;
 import com.toonflow.server.service.asset.AssetService;
 import com.toonflow.server.service.asset.SandboxedFiles;
 import java.io.IOException;
@@ -137,26 +139,35 @@ public class MentionSourceService {
     private final PathSandbox sandbox;
     private final SandboxedFiles sandboxedFiles;
     private final AssetService assetService;
+    private final AssetLibraryService assetLibraryService;
     private final ObjectMapper objectMapper;
 
     public MentionSourceService(PathSandbox sandbox, SandboxedFiles sandboxedFiles,
-            AssetService assetService, ObjectMapper objectMapper) {
+            AssetService assetService, AssetLibraryService assetLibraryService, ObjectMapper objectMapper) {
         this.sandbox = sandbox;
         this.sandboxedFiles = sandboxedFiles;
         this.assetService = assetService;
+        this.assetLibraryService = assetLibraryService;
         this.objectMapper = objectMapper;
     }
 
     public Object query(long userId, Path workspaceDirectory, String operation, String canvasId, String nodeId,
-            String outputId, String path, String query, String cursor, Integer limit) throws IOException {
+            String outputId, String path, String query, String cursor, Integer limit, String scope, Long projectId,
+            String assetId) throws IOException {
         if (operation == null) {
             throw new BusinessException(400, "参数错误", null);
         }
         int pageSize = normalizeLimit(limit);
         return switch (operation) {
             case "canvases" -> paginateList(listCanvases(workspaceDirectory), query, cursor, pageSize);
-            case "assets" -> queryAssets(userId, path, query, cursor, pageSize);
+            case "assets" -> scope == null || scope.isBlank()
+                    ? queryAssets(userId, path, query, cursor, pageSize)
+                    : queryLibraryAssets(userId, scope, projectId, path, query, cursor, pageSize);
+            case "folders" -> queryLibraryFolders(userId, scope, projectId);
             case "selectAsset" -> {
+                if (assetId != null && !assetId.isBlank()) {
+                    yield selectLibraryAsset(userId, assetId);
+                }
                 if (path == null || path.isBlank()) {
                     throw new BusinessException(400, "请选择素材", null);
                 }
@@ -407,6 +418,105 @@ public class MentionSourceService {
         mention.put("label", trimSlice(nodeName + " · " + outputName, 500));
         mention.put("source", source);
         mention.put("dataType", selected.dataType());
+        mention.put("value", value);
+        return mention;
+    }
+
+    // ------------------------------------------------------------------ #28 素材库来源（个人 / 项目）
+
+    /** 素材库菜单项：保持旧字段 name/dataType 可用，同时提供稳定 assetId 与受限读取地址。 */
+    private Map<String, Object> libraryItem(AssetDtos.AssetView view) {
+        Map<String, Object> item = new LinkedHashMap<>();
+        item.put("assetId", view.id());
+        item.put("name", view.name());
+        item.put("mimeType", view.mimeType());
+        item.put("mediaType", view.mediaType());
+        item.put("dataType", libraryDataType(view.mediaType()));
+        item.put("scope", view.scope());
+        item.put("projectId", view.projectId());
+        item.put("folderId", view.folderId());
+        item.put("version", view.version());
+        item.put("sizeBytes", view.sizeBytes());
+        item.put("hasThumbnail", view.hasThumbnail());
+        item.put("thumbnailUrl", view.hasThumbnail()
+                ? "/api/asset-library/assets/" + view.id() + "/thumbnail?v=" + view.version() : null);
+        item.put("rawUrl", "/api/asset-library/assets/" + view.id() + "/raw");
+        item.put("updatedAt", view.updatedAt());
+        return item;
+    }
+
+    private static String libraryDataType(String mediaType) {
+        if (mediaType == null) {
+            return "FILE";
+        }
+        return switch (mediaType) {
+            case "image" -> "IMAGE";
+            case "video" -> "VIDEO";
+            case "audio" -> "AUDIO";
+            case "text" -> "STRING";
+            default -> "FILE";
+        };
+    }
+
+    private Map<String, Object> queryLibraryAssets(long userId, String scope, Long projectId, String rawPath,
+            String rawQuery, String cursor, int limit) {
+        String folderId = rawPath == null || rawPath.isBlank() ? "all" : rawPath.trim();
+        AssetDtos.AssetList list = assetLibraryService.list(userId, scope, projectId, folderId, null, null, null,
+                rawQuery, null, cursor, null, limit);
+        List<Map<String, Object>> items = new ArrayList<>(list.items().size());
+        for (AssetDtos.AssetView view : list.items()) {
+            items.add(libraryItem(view));
+        }
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("items", items);
+        result.put("nextCursor", list.nextCursor());
+        result.put("total", list.total());
+        return result;
+    }
+
+    private Map<String, Object> queryLibraryFolders(long userId, String scope, Long projectId) {
+        AssetDtos.FolderList folders = assetLibraryService.listFolders(userId, scope, projectId);
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("items", folders.items());
+        return result;
+    }
+
+    private Map<String, Object> selectLibraryAsset(long userId, String assetId) {
+        AssetDtos.AssetView view = assetLibraryService.getAsset(userId, assetId);
+        String dataType = libraryDataType(view.mediaType());
+        Object value;
+        if ("STRING".equals(dataType)) {
+            if (view.sizeBytes() > MAX_TEXT_BYTES) {
+                throw new BusinessException(400, "文本引用最多支持 100000 个字符，请缩小内容后重试", null);
+            }
+            AssetDtos.TextContent content = assetLibraryService.readText(userId, view.id(),
+                    Math.max(1L, view.sizeBytes()));
+            if (content.truncated() || content.text().length() > MAX_TEXT_CHARS) {
+                throw new BusinessException(400, "文本引用最多支持 100000 个字符，请缩小内容后重试", null);
+            }
+            value = content.text();
+        } else {
+            if (view.sizeBytes() <= 0 || view.sizeBytes() > MAX_ASSET_BYTES) {
+                throw new BusinessException(400, "请选择非空且不超过 100 MB 的素材文件", null);
+            }
+            Map<String, Object> media = new LinkedHashMap<>();
+            media.put("url", "/api/asset-library/assets/" + view.id() + "/raw");
+            media.put("mimeType", view.mimeType());
+            value = media;
+        }
+        Map<String, Object> source = new LinkedHashMap<>();
+        source.put("kind", "asset");
+        source.put("assetId", view.id());
+        source.put("scope", view.scope());
+        source.put("projectId", view.projectId());
+        source.put("folderId", view.folderId());
+        source.put("version", view.version());
+
+        Map<String, Object> mention = new LinkedHashMap<>();
+        mention.put("id", UUID.randomUUID().toString());
+        mention.put("label", view.name());
+        mention.put("source", source);
+        mention.put("dataType", dataType);
         mention.put("value", value);
         return mention;
     }

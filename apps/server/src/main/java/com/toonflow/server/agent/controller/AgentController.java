@@ -271,6 +271,9 @@ public class AgentController {
             @RequestParam(value = "query", required = false) String query,
             @RequestParam(value = "cursor", required = false) String cursor,
             @RequestParam(value = "limit", required = false) Integer limit,
+            @RequestParam(value = "scope", required = false) String scope,
+            @RequestParam(value = "projectId", required = false) Long projectId,
+            @RequestParam(value = "assetId", required = false) String assetId,
             HttpServletRequest request) throws IOException {
         ProjectAccess access = workspaceGuard.requireDirectory(requests.directoryParameter(request), request);
         Object result = mentionSourceService.query(
@@ -283,7 +286,10 @@ public class AgentController {
                 path,
                 query,
                 cursor,
-                limit);
+                limit,
+                scope,
+                projectId,
+                assetId);
         return ResponseEntity.ok()
                 .cacheControl(CacheControl.noStore())
                 .body(ApiResponse.success(result));

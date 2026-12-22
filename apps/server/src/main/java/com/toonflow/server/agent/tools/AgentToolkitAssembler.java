@@ -9,6 +9,7 @@ import com.toonflow.server.media.service.DeclarativeMediaProviderEngine;
 import com.toonflow.server.media.service.MediaTaskService;
 import com.toonflow.server.proxy.AgentRuntimeClient;
 import com.toonflow.server.service.asset.AssetService;
+import com.toonflow.server.service.asset.AssetLibraryService;
 import com.toonflow.server.service.ffmpeg.FfmpegExecuteService;
 import com.toonflow.server.service.ffmpeg.FfmpegPathGuard;
 import com.toonflow.server.service.skill.SkillService;
@@ -28,6 +29,7 @@ public class AgentToolkitAssembler {
 
     private final WorkspaceService workspaceService;
     private final AssetService assetService;
+    private final AssetLibraryService assetLibraryService;
     private final FfmpegExecuteService ffmpegExecuteService;
     private final FfmpegPathGuard ffmpegPathGuard;
     private final SkillService skillService;
@@ -42,6 +44,7 @@ public class AgentToolkitAssembler {
     public AgentToolkitAssembler(
             WorkspaceService workspaceService,
             AssetService assetService,
+            AssetLibraryService assetLibraryService,
             FfmpegExecuteService ffmpegExecuteService,
             FfmpegPathGuard ffmpegPathGuard,
             SkillService skillService,
@@ -55,6 +58,7 @@ public class AgentToolkitAssembler {
     ) {
         this.workspaceService = workspaceService;
         this.assetService = assetService;
+        this.assetLibraryService = assetLibraryService;
         this.ffmpegExecuteService = ffmpegExecuteService;
         this.ffmpegPathGuard = ffmpegPathGuard;
         this.skillService = skillService;
@@ -83,6 +87,7 @@ public class AgentToolkitAssembler {
 
         toolkit.registerTool(new WorkspaceToolkit(context, workspaceService, pathSandbox, objectMapper));
         toolkit.registerTool(new AssetToolkit(context, assetService, workspaceService, pathSandbox, objectMapper));
+        toolkit.registerTool(new AssetLibraryToolkit(context, assetLibraryService, objectMapper));
         toolkit.registerTool(new FfmpegToolkit(context, ffmpegExecuteService, ffmpegPathGuard, pathSandbox, objectMapper));
         toolkit.registerTool(new SkillToolkit(context, skillService, pathSandbox, objectMapper));
         if (context.memoryEnabled()) {
@@ -132,6 +137,7 @@ public class AgentToolkitAssembler {
         }
         if (effectiveRole.allows("asset")) {
             toolkit.registerTool(new AssetToolkit(context, assetService, workspaceService, pathSandbox, objectMapper));
+            toolkit.registerTool(new AssetLibraryToolkit(context, assetLibraryService, objectMapper));
         }
         if (effectiveRole.allows("ffmpeg")) {
             toolkit.registerTool(new FfmpegToolkit(context, ffmpegExecuteService, ffmpegPathGuard, pathSandbox, objectMapper));
