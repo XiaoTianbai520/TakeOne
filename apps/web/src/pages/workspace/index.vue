@@ -1,57 +1,40 @@
 <template>
-  <main class="workspacePage" :class="{ agentLayoutAnimating }" :style="{ '--agentWidth': `${agentVisible ? agentWidth : 0}px` }">
+  <main class="workspacePage">
     <div class="ambientBackdrop" aria-hidden="true">
       <div class="ambientOrb orb1" />
       <div class="ambientOrb orb2" />
       <div class="ambientOrb orb3" />
     </div>
 
-    <nav v-if="!demoAssets" class="workspaceRail" aria-label="工作区导航">
-      <span class="railLogo" aria-hidden="true"><img :src="logoUrl" alt="" /></span>
-      <LayoutGroup id="workspace-rail-nav">
-        <div class="railGroup">
-          <button
-            class="railItem"
-            :class="{ active: assetsVisible }"
-            type="button"
-            title="素材库"
-            aria-label="素材库"
-            :aria-expanded="assetsVisible"
-            aria-controls="workspaceAssets"
-            @click="toggleAssets">
-            <Motion v-if="assetsVisible" layoutId="workspace-rail-indicator" class="railIndicator" :transition="springBouncy" />
-            <icon-photo :size="20" />
-          </button>
-          <button
-            class="railItem"
-            :class="{ active: activePanel === 'document' }"
-            type="button"
-            title="文档"
-            aria-label="文档"
-            @click="switchPanel('document')">
-            <Motion v-if="!assetsVisible && activePanel === 'document'" layoutId="workspace-rail-indicator" class="railIndicator" :transition="springBouncy" />
-            <icon-file-text :size="20" />
-          </button>
-          <button class="railItem" type="button" title="技能与模型" aria-label="技能与模型" @click="settingsVisible = true">
-            <icon-book :size="20" />
-          </button>
-        </div>
-      </LayoutGroup>
-      <span class="railDivider" />
-      <button class="railItem" type="button" title="快速打开" aria-label="快速打开" @click="openDocumentSearch"><icon-search :size="20" /></button>
-      <workspaceMenu class="workspaceMenu" @openSettings="settingsVisible = true" @openAdmin="openAdminSettings" />
-    </nav>
-
     <section class="workspaceMain">
       <header class="workspaceTopbar">
-        <span v-if="demoAssets" class="railLogo" aria-hidden="true"><img :src="logoUrl" alt="" /></span>
-        <input v-if="demoAssets" class="demoProjectName" aria-label="项目名称" :title="workspaceStore.project?.name"
-          :value="workspaceStore.project?.name" @change="renameDemoProject" @keydown.stop
-          @keydown.enter="finishProjectName" @keydown.esc="finishProjectName">
-        <div v-else class="crumbs">
-          <span class="projectName">{{ workspaceStore.project?.name || "未命名项目" }}</span>
-          <span class="separator">/</span>
-          <span class="fileName">{{ currentFileName }}<icon-chevron-down :size="13" /></span>
+        <div class="projectNameSlot">
+          <span v-if="demoAssets" class="railLogo" aria-hidden="true"><img :src="logoUrl" alt="" /></span>
+          <input
+            v-if="demoAssets"
+            class="demoProjectName"
+            aria-label="项目名称"
+            :title="workspaceStore.project?.name"
+            :value="workspaceStore.project?.name"
+            @change="renameDemoProject"
+            @keydown.stop
+            @keydown.enter="finishProjectName"
+            @keydown.esc="finishProjectName" />
+          <input
+            v-else-if="canRenameProject"
+            class="projectNameInput"
+            aria-label="项目名称"
+            :title="projectName"
+            :value="projectNameDraft"
+            maxlength="120"
+            spellcheck="false"
+            autocomplete="off"
+            @input="onProjectNameInput"
+            @keydown.stop
+            @keydown.enter="onProjectNameEnter"
+            @keydown.esc.prevent="cancelProjectName"
+            @blur="saveProjectName" />
+          <span v-else class="projectName" role="heading" aria-level="1">{{ projectName }}</span>
         </div>
         <div class="panelSwitcherSlot panelSwitcher">
           <springSegmented
@@ -61,127 +44,134 @@
             ariaLabel="切换面板"
             @update:modelValue="switchPanel" />
         </div>
-        <div v-if="demoAssets" class="demoControls">
-          <workspaceMenu @openSettings="settingsVisible = true" @openAdmin="openAdminSettings" />
+        <div class="workspaceActions">
+          <el-tooltip content="TakeOne Agent" placement="bottom" :showArrow="false" :hideAfter="0" :enterable="false" :triggerKeys="[]">
+            <span class="agentButtonWrap">
+              <liquidButton
+                class="agentButton"
+                :class="{ active: agentVisible }"
+                variant="primary"
+                shape="circle"
+                iconMotion="spark"
+                aria-label="TakeOne Agent"
+                aria-controls="agentPanel"
+                :aria-expanded="agentVisible"
+                aria-haspopup="dialog"
+                data-floating-trigger="agent"
+                @click="toggleAgent">
+                <template #icon><icon-sparkles :size="19" /></template>
+              </liquidButton>
+            </span>
+          </el-tooltip>
+          <workspaceMenu class="workspaceMenu" @openSettings="settingsVisible = true" @openAdmin="openAdminSettings" @openManual="manualVisible = true" />
         </div>
       </header>
 
-      <div class="workspaceBody">
-        <section class="workspaceStage">
-          <canvasPanel
+      <section class="workspaceStage">
+        <canvasPanel
+          :key="workspaceStore.project?.directory"
+          v-model:selectedTool="selectedTool"
+          ref="canvasPanelRef"
+          class="canvasPanel"
+          :class="{ backgroundPanel: activePanel !== 'canvas' }"
+          :inert="activePanel !== 'canvas'"
+          :aria-hidden="activePanel !== 'canvas'"
+          :active="activePanel === 'canvas'"
+          :settingsVisible="settingsVisible" />
+        <assetPrototype
+          v-if="assetPrototype"
+          ref="demoRef"
+          v-model:visible="assetsVisible"
+          :projectName="workspaceStore.project?.name || '未命名项目'"
+          :ready="!!canvasPanelRef?.canvasReady"
+          :activateCanvas="() => switchPanel('canvas')" />
+        <keep-alive :max="1">
+          <documentPanel
+            v-if="activePanel === 'document'"
             :key="workspaceStore.project?.directory"
-            v-model:selectedTool="selectedTool"
-            ref="canvasPanelRef"
-            class="canvasPanel"
-            :class="{ backgroundPanel: activePanel !== 'canvas' }"
-            :inert="activePanel !== 'canvas'"
-            :aria-hidden="activePanel !== 'canvas'"
-            :active="activePanel === 'canvas'"
-            :settingsVisible="settingsVisible" />
-          <assetPrototype
-            v-if="assetPrototype"
-            ref="demoRef"
-            v-model:visible="assetsVisible"
-            :projectName="workspaceStore.project?.name || '未命名项目'"
-            :ready="!!canvasPanelRef?.canvasReady"
-            :activateCanvas="() => switchPanel('canvas')" />
-          <div v-else id="workspaceAssets" class="workspaceAssets">
-            <assetLibrary ref="assetLibraryRef" :key="workspaceStore.project?.directory" v-model="assetsVisible" :directory="workspaceStore.project?.directory" />
-          </div>
-          <keep-alive :max="1">
-            <documentPanel
-              v-if="activePanel === 'document'"
-              :key="workspaceStore.project?.directory"
-              :ref="setDocumentPanel"
-              class="documentPanelHost"
-              :readNode="readDocumentNode"
-              :readNodes="readDocumentNodes"
-              :focusNode="focusDocumentNode"
-              :mountNode="mountDocumentNode"
-              :resolveNodeFile="resolveDocumentNodeFile"
-              :observeNode="observeDocumentNode"
-              :flushNodes="flushDocumentNodes"
-              :fileAction="performFileAction"
-              :saveNode="saveDocumentNode" />
-          </keep-alive>
-          <div class="workspaceTools">
-            <div class="bottomTools" :class="{ demoTools: demoAssets }">
-              <div v-if="demoAssets && activePanel === 'document'" class="libraryButtonSlot">
-                <liquidButton class="libraryButton" :class="{ expanded: assetsVisible }"
-                  aria-label="素材库" :aria-expanded="assetsVisible" aria-controls="workspaceAssets" aria-haspopup="dialog"
-                  @click="assetsVisible = !assetsVisible">
-                  <template #icon><icon-photo :size="18" /></template>素材库
-                </liquidButton>
-              </div>
-              <div v-if="activePanel === 'canvas'" class="toolMenu" role="toolbar" aria-label="画布工具">
-                <el-tooltip content="添加节点" placement="top" :showArrow="false" :hideAfter="0" :enterable="false" :triggerKeys="[]">
-                  <liquidButton
-                    class="toolButton addNodeButton"
-                    variant="primary"
-                    iconMotion="rotate"
-                    :disabled="!canvasPanelRef?.canvasReady || settingsVisible"
-                    aria-label="添加节点"
-                    aria-haspopup="menu"
-                    @click="canvasPanelRef?.addNodeAtPointer()">
-                    <template #icon><icon-plus :size="18" /></template>
-                  </liquidButton>
-                </el-tooltip>
-                <el-tooltip :content="selectedTool === 'move' ? '移动工具，点击切换为抓手' : '抓手工具，点击切换为移动'" placement="top" :showArrow="false" :hideAfter="0" :enterable="false" :triggerKeys="[]">
-                  <liquidButton
-                    class="toolButton"
-                    :class="{ activeTool: selectedTool === 'hand' }"
-                    variant="subtle"
-                    :aria-pressed="selectedTool === 'hand'"
-                    aria-label="切换抓手/移动工具"
-                    @click="selectedTool = selectedTool === 'move' ? 'hand' : 'move'">
-                    <template #icon><component :is="selectedTool === 'move' ? IconPointer : IconHandStop" :size="17" /></template>
-                  </liquidButton>
-                </el-tooltip>
-                <el-tooltip v-if="demoAssets" content="快速打开文件或节点" placement="top" :showArrow="false" :hideAfter="0">
-                  <liquidButton class="toolButton" variant="subtle" aria-label="快速打开" aria-haspopup="dialog" @click="openDocumentSearch">
-                    <template #icon><icon-search :size="17" /></template>
-                  </liquidButton>
-                </el-tooltip>
-                <span class="toolSeparator" />
-                <el-tooltip content="使用手册" placement="top" :showArrow="false" :hideAfter="0">
-                  <liquidButton class="toolButton" variant="subtle" aria-label="使用手册" @click="manualVisible = true">
-                    <template #icon><icon-help :size="17" /></template>
-                  </liquidButton>
-                </el-tooltip>
-              </div>
-              <liquidButton v-else-if="demoAssets" class="filesButton" @click="documentPanelRef?.openDemoFiles()">
-                <template #icon><icon-file-text :size="18" /></template>工作区文件
-              </liquidButton>
-              <AnimatePresence>
-                <Motion
-                  v-if="!agentVisible"
-                  key="agent-launch"
-                  class="agentButtonWrap"
-                  :class="{ standalone: activePanel !== 'canvas' }"
-                  :initial="{ opacity: 0, scale: 0.72, y: 6 }"
-                  :animate="{ opacity: 1, scale: 1, y: 0 }"
-                  :exit="{ opacity: 0, scale: 0.78, y: 4, transition: { duration: 0.16, ease: [0.4, 0, 0.2, 1] } }"
-                  :transition="springSnappy">
-                  <el-tooltip content="TakeOne Agent" placement="top" :showArrow="false" :hideAfter="0">
-                    <liquidButton
-                      class="agentButton"
-                      variant="primary"
-                      shape="circle"
-                      iconMotion="spark"
-                      aria-label="TakeOne Agent"
-                      aria-controls="agentPanel"
-                      @click="agentVisible = true">
-                      <template #icon><icon-sparkles :size="19" /></template>
-                    </liquidButton>
-                  </el-tooltip>
-                </Motion>
-              </AnimatePresence>
-            </div>
-          </div>
-        </section>
-      </div>
+            :ref="setDocumentPanel"
+            class="documentPanelHost"
+            :readNode="readDocumentNode"
+            :readNodes="readDocumentNodes"
+            :focusNode="focusDocumentNode"
+            :mountNode="mountDocumentNode"
+            :resolveNodeFile="resolveDocumentNodeFile"
+            :observeNode="observeDocumentNode"
+            :flushNodes="flushDocumentNodes"
+            :fileAction="performFileAction"
+            :saveNode="saveDocumentNode" />
+        </keep-alive>
+
+        <!-- 素材库：唯一入口在画布左下工具栏，按需悬浮，不占据画布宽度。 -->
+        <floatingPanel
+          v-if="!assetPrototype"
+          v-model:open="assetsVisible"
+          id="workspaceAssets"
+          class="floatingAssets"
+          title="素材库"
+          ariaLabel="素材库浮窗"
+          :width="940"
+          :initialLeft="22"
+          :initialTop="104">
+          <workspaceAssetLibrary
+            v-if="assetsVisible"
+            ref="assetLibraryRef"
+            :key="workspaceStore.project?.id ?? 'none'"
+            :projectId="workspaceStore.project?.id ?? null"
+            :projectName="workspaceStore.project?.name ?? null"
+            :role="workspaceStore.project?.role ?? null"
+            :directory="workspaceStore.project?.directory" />
+        </floatingPanel>
+
+        <div v-if="!assetPrototype" class="workspaceDock" role="toolbar" aria-label="画布工具栏">
+          <el-tooltip content="素材库" placement="top" :showArrow="false" :hideAfter="0" :enterable="false" :triggerKeys="[]">
+            <liquidButton
+              class="dockButton assetsButton"
+              :class="{ active: assetsVisible }"
+              variant="subtle"
+              aria-label="素材库"
+              :aria-expanded="assetsVisible"
+              aria-controls="workspaceAssets"
+              aria-haspopup="dialog"
+              data-floating-trigger="assets"
+              @click="toggleAssets">
+              <template #icon><icon-photo :size="18" /></template>素材库
+            </liquidButton>
+          </el-tooltip>
+        </div>
+
+        <div v-if="assetPrototype" class="demoTools">
+          <liquidButton class="libraryButton" :class="{ expanded: assetsVisible }"
+            aria-label="素材库" :aria-expanded="assetsVisible" aria-controls="workspaceAssets" aria-haspopup="dialog"
+            @click="assetsVisible = !assetsVisible">
+            <template #icon><icon-photo :size="18" /></template>素材库
+          </liquidButton>
+        </div>
+
+        <!-- 快速打开：底部中央唯一入口，画布与文档模式共用。 -->
+        <div v-if="!assetPrototype" class="quickOpenDock">
+          <el-tooltip content="快速打开文件或节点" placement="top" :showArrow="false" :hideAfter="0" :enterable="false" :triggerKeys="[]">
+            <liquidButton
+              class="quickOpenEntry"
+              variant="subtle"
+              aria-label="快速打开"
+              aria-haspopup="dialog"
+              title="快速打开文件或节点（Ctrl+P）"
+              @click="openShellQuickOpen">
+              <template #icon><icon-search :size="17" /></template>快速打开
+              <kbd class="quickOpenKbd" aria-hidden="true">Ctrl P</kbd>
+            </liquidButton>
+          </el-tooltip>
+        </div>
+        <quickOpen
+          v-if="!assetPrototype && workspaceStore.project?.directory"
+          ref="shellQuickOpenRef"
+          :directory="workspaceStore.project.directory"
+          @open="onShellQuickOpenPick" />
+      </section>
     </section>
-    <floatingAgent v-model="agentVisible" :floatingOnly="!!demoAssets" :topOffset="56" @resize="agentWidth = $event" @layoutAnimating="agentLayoutAnimating = $event" />
+
+    <floatingAgent v-model="agentVisible" />
     <settings v-model="settingsVisible" v-model:panel="settingsPanel" />
     <el-dialog v-model="manualVisible" title="使用手册" width="min(860px, calc(100vw - 48px))" alignCenter appendToBody destroyOnClose>
       <div class="manualContent"><messageMarkdown :content="userManual" /></div>
@@ -190,25 +180,26 @@
 </template>
 
 <script setup lang="ts">
-import { computed, defineAsyncComponent, nextTick, onMounted, provide, ref, shallowRef, watch, type ComponentPublicInstance } from "vue";
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, provide, ref, shallowRef, watch, type ComponentPublicInstance } from "vue";
 import { onBeforeRouteLeave } from "vue-router";
 import axios from "axios";
-import { AnimatePresence, LayoutGroup, Motion } from "motion-v";
-import { IconVector, IconFileText, IconPointer, IconHandStop, IconPlus, IconHelp, IconPhoto, IconSearch, IconChevronDown, IconSparkles } from "@tabler/icons-vue";
+import { IconVector, IconFileText, IconPhoto, IconSearch, IconSparkles } from "@tabler/icons-vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import liquidButton from "@/components/ui/liquidButton.vue";
 import springSegmented, { type SpringSegmentOption } from "@/components/ui/springSegmented.vue";
-import { springBouncy, springSnappy } from "@/components/ui/motionTokens";
 import settings from "@/components/settings/index.vue";
 import { useWorkspaceStore } from "@/stores/workspace";
 import userManual from "../../../../../docs/userManual.md?raw";
 import logoUrl from "@toonflow/assets/logo.svg";
 import canvasPanel from "./panels/canvas/canvasHost.vue";
-import assetLibrary from "./panels/canvas/components/assetLibrary.vue";
+import workspaceAssetLibrary from "@/components/assetLibrary/workspaceAssetLibrary.vue";
 import type { NodeOutput } from "@/nodes/nodeCore/values";
 import type { DocumentNodeOptions } from "./panels/canvas/canvasFiles";
 import workspaceMenu from "./components/workspaceMenu.vue";
 import floatingAgent from "./components/floatingAgent.vue";
+import floatingPanel from "./components/floatingPanel.vue";
+import quickOpen from "./panels/document/components/quickOpen.vue";
+import type { TreeSelection } from "./panels/document/components/fileTree.vue";
 
 const messageMarkdown = defineAsyncComponent(() => import("@/components/messageMarkdown.vue"));
 const documentPanel = defineAsyncComponent(() => import("./panels/document/index.vue"));
@@ -228,14 +219,46 @@ const panelOptions: SpringSegmentOption<Panel>[] = [
   { label: "画布", value: "canvas", icon: IconVector },
   { label: "文档", value: "document", icon: IconFileText },
 ];
-const agentVisible = ref(!demoAssets);
-const agentWidth = ref(0);
-const agentLayoutAnimating = ref(false);
+// 浮窗按需出现：默认全部收起，工作台打开时只有画布（或上次所在模式）。
+const agentVisible = ref(false);
 const assetsVisible = ref(Boolean(demoAssets && /[?&](variant|scope)=/.test(location.hash)));
 if (demoAssets) {
   provide("demoLibraryVisible", assetsVisible);
   watch(assetsVisible, visible => { if (visible) agentVisible.value = false; });
   watch(agentVisible, visible => { if (visible) assetsVisible.value = false; });
+}
+function toggleAgent() { agentVisible.value = !agentVisible.value; }
+
+/* ---------- 顶栏项目名：owner / manager 可直接改名，editor 只读 ---------- */
+const projectName = computed(() => workspaceStore.project?.name || "未命名项目");
+const projectNameDraft = ref(projectName.value);
+const canRenameProject = computed(() => {
+  const role = workspaceStore.project?.role;
+  return role === "owner" || role === "manager";
+});
+watch([() => workspaceStore.project?.id, projectName], () => { projectNameDraft.value = projectName.value; }, { immediate: true });
+function onProjectNameInput(event: Event) { projectNameDraft.value = (event.target as HTMLInputElement).value; }
+function blurProjectName() {
+  const active = document.activeElement;
+  if (active instanceof HTMLElement && active.classList.contains("projectNameInput")) active.blur();
+}
+function onProjectNameEnter(event: KeyboardEvent) {
+  if (event.isComposing) return;
+  blurProjectName();
+}
+function cancelProjectName() {
+  projectNameDraft.value = projectName.value;
+  blurProjectName();
+}
+function saveProjectName() {
+  const project = workspaceStore.project;
+  if (!project || !canRenameProject.value) { projectNameDraft.value = projectName.value; return; }
+  const next = projectNameDraft.value.trim();
+  if (!next || next === project.name) { projectNameDraft.value = project.name; return; }
+  // 失败时回退到服务端确认的名称，不保留未保存的草稿误导用户。
+  void workspaceStore.renameProject(project.id, next)
+    .catch(() => undefined)
+    .finally(() => { projectNameDraft.value = workspaceStore.project?.name || projectName.value; });
 }
 function renameDemoProject(event: Event) {
   const input = event.target as HTMLInputElement;
@@ -250,45 +273,71 @@ function finishProjectName(event: KeyboardEvent) {
   if (event.key === "Escape") input.value = workspaceStore.project?.name ?? "";
   input.blur();
 }
-const assetLibraryRef = ref<InstanceType<typeof assetLibrary>>();
+
+const assetLibraryRef = ref<InstanceType<typeof workspaceAssetLibrary>>();
 const settingsVisible = ref(false);
 const settingsPanel = ref("");
 function openAdminSettings() { settingsPanel.value = "admin"; settingsVisible.value = true; }
 const manualVisible = ref(false);
 const canvasPanelRef = ref<InstanceType<typeof canvasPanel>>();
-const currentFileName = computed(() => activePanel.value === "canvas" ? canvasPanelRef.value?.canvasId || "画布" : "文档工作区");
-async function toggleAssets() {
-  if (assetsVisible.value) {
-    assetsVisible.value = false;
+function toggleAssets() { assetsVisible.value = !assetsVisible.value; }
+
+/* ---------- 快速打开：底部中央单入口（画布 + 文档共用） ---------- */
+const shellQuickOpenRef = ref<InstanceType<typeof quickOpen>>();
+let pendingOpenSelection: TreeSelection | undefined;
+function openShellQuickOpen() {
+  if (!workspaceStore.project?.directory) return;
+  shellQuickOpenRef.value?.open();
+}
+async function onShellQuickOpenPick(selection: TreeSelection) {
+  if ("filePath" in selection) {
+    if (!await switchPanel("document")) return;
+    await nextTick();
+    const instance = documentPanelRef.value;
+    if (instance) {
+      try { await instance.openSelection(selection); }
+      catch (error) { ElMessage.error(error instanceof Error ? error.message : "打开文件失败"); }
+    } else pendingOpenSelection = selection;
     return;
   }
-  if (activePanel.value !== "canvas" && !await switchPanel("canvas")) return;
-  assetsVisible.value = true;
+  try { await focusDocumentNode(workspaceStore.project?.directory ?? "", selection.canvasPath, selection.nodeId); }
+  catch (error) { ElMessage.error(error instanceof Error ? error.message : "打开节点失败"); }
 }
-let pendingDemoSearch = false;
-async function openDocumentSearch() {
-  if (await switchPanel("document")) {
-    await nextTick();
-    if (demoAssets && !documentPanelRef.value) pendingDemoSearch = true;
-    else documentPanelRef.value?.openQuickOpen();
-  }
+function onShellKeydown(event: KeyboardEvent) {
+  if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) return;
+  if (event.key.toLowerCase() !== "p") return;
+  if (activePanel.value === "document") return;
+  const target = event.target instanceof Element ? event.target : undefined;
+  if (target?.closest("input, textarea, [contenteditable='true'], .el-overlay, [role='dialog']")) return;
+  event.preventDefault();
+  openShellQuickOpen();
 }
+onMounted(() => window.addEventListener("keydown", onShellKeydown, true));
+onBeforeUnmount(() => window.removeEventListener("keydown", onShellKeydown, true));
+
 const documentPanelCache = shallowRef<{ directory: string; instance: InstanceType<typeof documentPanel> }>();
 const documentPanelRef = computed(() => documentPanelCache.value?.directory === workspaceStore.project?.directory ? documentPanelCache.value?.instance : undefined);
-watch(() => workspaceStore.project?.directory, () => { documentPanelCache.value = undefined; }, { flush: "sync" });
+watch(() => workspaceStore.project?.directory, () => { documentPanelCache.value = undefined; pendingOpenSelection = undefined; }, { flush: "sync" });
 function setDocumentPanel(value: Element | ComponentPublicInstance | null) {
   const directory = workspaceStore.project?.directory;
   // KeepAlive 失活会清空模板 ref，保留同一工作区实例以协调后台文档保存和文件操作。
   if (!value || !directory) return;
   documentPanelCache.value = { directory, instance: value as InstanceType<typeof documentPanel> };
-  if (pendingDemoSearch) {
-    pendingDemoSearch = false;
-    void nextTick(() => documentPanelRef.value?.openQuickOpen());
+  if (pendingOpenSelection) {
+    const selection = pendingOpenSelection;
+    pendingOpenSelection = undefined;
+    void nextTick(() => documentPanelRef.value?.openSelection(selection).catch((error: unknown) => {
+      ElMessage.error(error instanceof Error ? error.message : "打开文件失败");
+    }));
   }
 }
 provide("canvas", () => canvasPanelRef.value?.getCanvasContext());
-provide("saveNodeToAssets", (label: string, outputs: { label: string; output: NodeOutput }[]) =>
-  demoAssets ? demoRef.value?.openSave(label, outputs) : assetLibraryRef.value?.openSave(label, outputs));
+provide("saveNodeToAssets", (label: string, outputs: { label: string; output: NodeOutput }[]) => {
+  if (demoAssets) { demoRef.value?.openSave(label, outputs); return; }
+  // 素材库浮窗按需挂载：从节点保存素材时先打开浮窗，再调用其保存流程。
+  if (!assetsVisible.value) assetsVisible.value = true;
+  void nextTick(() => assetLibraryRef.value?.openSave(label, outputs));
+});
 provide("mentionCanvas", () => canvasPanelRef.value?.mentionSource);
 provide("activateCanvasPanel", () => switchPanel("canvas"));
 provide("performWorkspaceFileAction", (directory: string, action: "copy" | "rename" | "move" | "delete", path: string, target?: string, entryType: "canvas" | "directory" = "canvas") =>
@@ -334,8 +383,8 @@ async function switchPanel(value: string | number | boolean) {
   if (value !== "canvas" && value !== "document") return false;
   try {
     if (activePanel.value === "document") await documentPanelRef.value?.flushSave();
-    if (demoAssets ? activePanel.value !== value : value === "document") assetsVisible.value = false;
-    if (value === "canvas") pendingDemoSearch = false;
+    if (demoAssets && activePanel.value !== value) assetsVisible.value = false;
+    if (value === "canvas") pendingOpenSelection = undefined;
     activePanel.value = value;
     await nextTick();
     return true;
@@ -421,93 +470,6 @@ function saveDocumentNode(directory: string, canvasPath: string, nodeId: string,
     .orb3 { top: 34%; left: 46%; width: 460px; height: 460px; background: var(--tf-ambient-2); }
   }
 
-  .workspaceRail {
-    position: relative;
-    z-index: 60;
-    display: flex;
-    flex: 0 0 64px;
-    flex-direction: column;
-    align-items: center;
-    min-width: 0;
-    padding: 11px 0 14px;
-    border-right: 1px solid var(--tf-line-soft);
-    background: var(--tf-glass-bar);
-    backdrop-filter: var(--tf-blur-bar);
-    -webkit-backdrop-filter: var(--tf-blur-bar);
-    box-shadow: inset -1px 0 0 var(--tf-specular-ring);
-  }
-  .railLogo {
-    display: grid;
-    place-items: center;
-    width: 36px;
-    height: 36px;
-    margin-bottom: 18px;
-    border: 1px solid rgba(255, 255, 255, 0.14);
-    border-radius: calc(var(--tf-r-control) + 1px);
-    background: var(--tf-brand-gradient);
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 6px 16px rgba(10, 20, 45, 0.28);
-    transition: transform var(--tf-dur-spring) var(--tf-ease-bouncy);
-    &:hover { transform: scale(1.06) rotate(-3deg); }
-    img { width: 21px; height: 21px; }
-  }
-  .railGroup {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 6px;
-    width: 100%;
-  }
-  .railItem {
-    position: relative;
-    display: grid;
-    place-items: center;
-    width: 40px;
-    height: 40px;
-    margin: 0;
-    padding: 0;
-    border: 1px solid transparent;
-    border-radius: var(--tf-r-control);
-    background: transparent;
-    color: var(--tf-text-3);
-    cursor: pointer;
-    transition:
-      transform var(--tf-dur-spring) var(--tf-ease-bouncy),
-      background-color var(--tf-dur-fast) ease,
-      border-color var(--tf-dur-fast) ease,
-      color var(--tf-dur-fast) ease,
-      box-shadow var(--tf-dur-base) ease;
-    &:hover {
-      border-color: var(--tf-line-soft);
-      background: var(--tf-glass-pill-active);
-      color: var(--tf-text);
-      transform: scale(1.05);
-    }
-    &:active {
-      transform: scale(0.93);
-      transition-duration: 90ms;
-    }
-    &.active {
-      border-color: var(--tf-accent-ring);
-      background: var(--tf-accent-soft);
-      color: var(--tf-accent);
-      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
-    }
-    .railIndicator {
-      position: absolute;
-      top: 9px;
-      bottom: 9px;
-      left: -13px;
-      width: 3px;
-      border-radius: 0 3px 3px 0;
-      background: var(--tf-accent);
-      box-shadow: 0 0 12px var(--tf-accent-glow);
-      pointer-events: none;
-    }
-    &:focus-visible { outline: 2px solid var(--tf-accent); outline-offset: 2px; }
-  }
-  .railDivider { width: 24px; height: 1px; margin: 12px 0; background: var(--tf-line); }
-  .workspaceMenu { margin-top: auto; }
-
   .workspaceMain {
     position: relative;
     z-index: 1;
@@ -517,6 +479,7 @@ function saveDocumentNode(directory: string, canvasPath: string, nodeId: string,
     min-width: 0;
     min-height: 0;
   }
+
   .workspaceTopbar {
     position: relative;
     z-index: 55;
@@ -531,16 +494,59 @@ function saveDocumentNode(directory: string, canvasPath: string, nodeId: string,
     -webkit-backdrop-filter: var(--tf-blur-bar);
     box-shadow: inset 0 -1px 0 var(--tf-specular-ring);
   }
-  .crumbs {
+
+  // 左侧只有项目名。
+  .projectNameSlot {
     display: flex;
+    flex: 0 1 auto;
     align-items: center;
-    gap: 8px;
     min-width: 0;
-    font-size: 13px;
-    .projectName { overflow: hidden; max-width: 180px; color: var(--tf-text-2); font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
-    .separator { color: var(--tf-text-3); }
-    .fileName { display: flex; align-items: center; gap: 6px; font-weight: 500; white-space: nowrap; }
+    max-width: 34vw;
   }
+
+  .projectName {
+    display: block;
+    overflow: hidden;
+    max-width: 100%;
+    padding: 6px 8px;
+    margin-left: -8px;
+    color: var(--tf-text);
+    font-size: 14px;
+    font-weight: 600;
+    letter-spacing: 0.01em;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    user-select: text;
+  }
+
+  .projectNameInput {
+    width: clamp(7em, 20vw, 22em);
+    min-width: 0;
+    max-width: 100%;
+    padding: 6px 8px;
+    margin-left: -8px;
+    border: 1px solid transparent;
+    border-radius: var(--tf-r-control);
+    background: transparent;
+    color: var(--tf-text);
+    font: inherit;
+    font-size: 14px;
+    font-weight: 600;
+    letter-spacing: 0.01em;
+    text-overflow: ellipsis;
+    transition:
+      background-color var(--tf-dur-fast) ease,
+      border-color var(--tf-dur-fast) ease;
+
+    &:hover { background: var(--tf-glass-pill-track); }
+    &:focus {
+      border-color: var(--tf-accent);
+      background: var(--tf-glass-inset);
+      outline: none;
+      box-shadow: 0 0 0 2px var(--tf-accent-soft);
+    }
+  }
+
   .panelSwitcherSlot {
     position: absolute;
     top: 50%;
@@ -548,19 +554,64 @@ function saveDocumentNode(directory: string, canvasPath: string, nodeId: string,
     z-index: 2;
     transform: translate(-50%, -50%);
   }
+
+  // 右侧只保留助手入口与工作区菜单（成员、设置、使用手册、账号）。
+  .workspaceActions {
+    display: flex;
+    flex: 0 0 auto;
+    align-items: center;
+    gap: 10px;
+    margin-left: auto;
+
+    :deep(.menuContent) {
+      flex-direction: row;
+      gap: 2px;
+    }
+  }
+
+  .agentButtonWrap { display: inline-flex; }
+
+  .agentButton {
+    width: 36px;
+    height: 36px;
+    padding: 0;
+    border-color: rgba(255, 255, 255, 0.24);
+    background: var(--tf-brand-agent-gradient);
+    color: var(--tf-cta-text);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.34), var(--tf-shadow-cta);
+
+    &.active {
+      border-color: var(--tf-accent-ring);
+      box-shadow: 0 0 0 2px var(--tf-accent-soft), inset 0 1px 0 rgba(255, 255, 255, 0.34), var(--tf-shadow-cta);
+    }
+  }
+
   .workspaceBody { display: flex; flex: 1; min-height: 0; }
 
   .workspaceStage { position: relative; flex: 1; min-width: 0; min-height: 0; overflow: hidden; }
-  .workspaceAssets { position: absolute; top: 63px; left: 15px; z-index: 6; }
+
+  // 浮窗只做覆盖，画布/文档始终占满整个舞台，宽度与缩放不受开关影响。
   .canvasPanel,
   .documentPanelHost {
     position: absolute;
     inset: 0;
-    width: calc(100% - var(--agentWidth, 0px));
+    width: 100%;
     container: canvasWorkspace / inline-size;
   }
   .canvasPanel.backgroundPanel { opacity: 0; visibility: hidden; pointer-events: none; }
+
   .workspaceTopbar .railLogo { flex: none; margin: 0; width: 32px; height: 32px; }
+  .railLogo {
+    display: grid;
+    place-items: center;
+    width: 30px;
+    height: 30px;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: calc(var(--tf-r-control) + 1px);
+    background: var(--tf-brand-gradient);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 6px 16px rgba(10, 20, 45, 0.28);
+    img { width: 18px; height: 18px; }
+  }
   .demoProjectName {
     width: auto;
     field-sizing: content;
@@ -579,16 +630,49 @@ function saveDocumentNode(directory: string, canvasPath: string, nodeId: string,
     &:hover { background: var(--tf-glass-pill-track); }
     &:focus { background: var(--tf-glass-inset); border-color: var(--tf-accent); outline: none; }
   }
-  .demoControls {
-    display: flex;
-    margin-left: auto;
+
+  // 画布左下：唯一素材库入口。
+  .workspaceDock {
+    position: absolute;
+    bottom: 22px;
+    left: 18px;
+    z-index: 5;
+    display: inline-flex;
     align-items: center;
-    .workspaceMenu { margin: 0; }
-    :deep(.menuContent) { flex-direction: row; gap: 2px; }
+    gap: 4px;
+    padding: 5px;
+    border: 1px solid var(--tf-line);
+    border-radius: calc(var(--tf-r-card) + 2px);
+    background: var(--tf-glass-elevated);
+    box-shadow: inset 0 1px 0 var(--tf-specular-top), var(--tf-shadow-float);
+    backdrop-filter: var(--tf-blur-popover);
+    -webkit-backdrop-filter: var(--tf-blur-popover);
+
+    .dockButton {
+      height: 34px;
+      padding: 0 12px;
+      margin: 0;
+      border-radius: var(--tf-r-control);
+      color: var(--tf-text-2);
+      font-size: 12px;
+      white-space: nowrap;
+
+      &.active {
+        border-color: var(--tf-accent-ring);
+        background: var(--tf-accent-soft);
+        color: var(--tf-accent);
+      }
+    }
   }
-  .bottomTools.demoTools {
-    min-width: 134px;
-    .filesButton, .libraryButton {
+
+  .demoTools {
+    position: absolute;
+    bottom: 22px;
+    left: 18px;
+    z-index: 5;
+    display: flex;
+
+    .libraryButton {
       height: 44px;
       padding: 0 16px;
       background: var(--tf-glass-elevated);
@@ -599,91 +683,51 @@ function saveDocumentNode(directory: string, canvasPath: string, nodeId: string,
       white-space: nowrap;
       &.expanded { color: var(--tf-accent); border-color: var(--tf-accent-ring); }
     }
-    .libraryButtonSlot { position: absolute; display: flex; right: calc(100% + 10px); }
-    .filesButton { width: 100%; }
-    .agentButtonWrap.standalone { position: absolute; left: calc(100% + 10px); }
-    min-height: 46px;
   }
-  .workspaceTools {
-    position: absolute;
-    inset: 0;
-    width: calc(100% - var(--agentWidth, 0px));
-    container: workspaceTools / inline-size;
-    pointer-events: none;
-  }
-  &.agentLayoutAnimating {
-    .canvasPanel,
-    .documentPanelHost,
-    .workspaceTools {
-      transition: width var(--tf-dur-layout) var(--tf-ease-layout);
-    }
-  }
-  .bottomTools {
+
+  // 底部中央：唯一快速打开入口。
+  .quickOpenDock {
     position: absolute;
     bottom: 22px;
     left: 50%;
     z-index: 5;
-    display: flex;
-    align-items: center;
-    gap: 8px;
     transform: translateX(-50%);
-    pointer-events: auto;
-  }
-  .toolMenu {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    flex-shrink: 0;
-    padding: 5px;
-    border: 1px solid var(--tf-line);
-    border-radius: calc(var(--tf-r-card) + 2px);
-    background: var(--tf-glass-elevated);
-    box-shadow: inset 0 1px 0 var(--tf-specular-top), var(--tf-shadow-float);
-    backdrop-filter: var(--tf-blur-popover);
-    -webkit-backdrop-filter: var(--tf-blur-popover);
 
-    .toolButton {
-      width: 34px;
-      height: 34px;
-      margin: 0;
-      padding: 0;
-      border-radius: var(--tf-r-control);
+    .quickOpenEntry {
+      height: 40px;
+      padding: 0 9px 0 13px;
+      border: 1px solid var(--tf-line);
+      border-radius: calc(var(--tf-r-card) + 2px);
+      background: var(--tf-glass-elevated);
+      box-shadow: inset 0 1px 0 var(--tf-specular-top), var(--tf-shadow-float);
+      backdrop-filter: var(--tf-blur-popover);
+      -webkit-backdrop-filter: var(--tf-blur-popover);
       color: var(--tf-text-2);
+      font-size: 12px;
+      font-weight: 500;
+      white-space: nowrap;
 
-      &.addNodeButton {
-        margin-right: 2px;
-        color: var(--tf-cta-text);
-      }
+      &:hover { color: var(--tf-text); border-color: var(--tf-accent-ring); }
 
-      &.activeTool {
-        border-color: var(--tf-accent-ring);
-        background: var(--tf-accent-soft);
-        color: var(--tf-accent);
+      .quickOpenKbd {
+        display: inline-flex;
+        align-items: center;
+        height: 22px;
+        margin-left: 4px;
+        padding: 0 6px;
+        border: 1px solid var(--tf-line-soft);
+        border-radius: 6px;
+        background: var(--tf-glass-pill-track);
+        color: var(--tf-text-3);
+        font-family: inherit;
+        font-size: 10.5px;
+        letter-spacing: 0.02em;
       }
     }
-    .toolSeparator { width: 1px; height: 18px; margin: 0 3px; background: var(--tf-line); }
   }
-  .agentButtonWrap {
-    position: absolute;
-    left: calc(100% + 10px);
-    display: inline-flex;
-    &.standalone { position: relative; left: auto; }
-  }
-  .agentButton {
-    width: 42px;
-    height: 42px;
-    padding: 0;
-    border-color: rgba(255, 255, 255, 0.24);
-    background: var(--tf-brand-agent-gradient);
-    color: var(--tf-cta-text);
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.34), var(--tf-shadow-cta);
-  }
+
   @media (max-width: 1100px) {
-    .crumbs .projectName { max-width: 110px; }
-  }
-  @media (max-width: 900px) {
-    .crumbs .projectName { display: none; }
-    .crumbs .separator { display: none; }
+    .projectNameSlot { max-width: 26vw; }
   }
 }
 

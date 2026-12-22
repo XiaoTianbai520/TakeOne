@@ -1072,6 +1072,27 @@ public class AssetLibraryService {
         }
     }
 
+    /** 同源读取的原件句柄；调用方负责关闭 {@link RawContent#stream()}。 */
+    public record RawContent(String id, String displayName, String mimeType, long sizeBytes, InputStream stream) {
+    }
+
+    /**
+     * 打开授权素材的原件字节流（同源中转，供画布拖入等需要 Blob 的场景使用）。
+     *
+     * <p>与 {@link #presignAssetGet} 共用同一套读取授权（个人仅本人、项目仅成员）；对象存储未配置浏览器
+     * CORS，因此不向浏览器暴露预签名地址，而由后端逐次鉴权后中转。</p>
+     */
+    public RawContent openRaw(long userId, String rawId) {
+        ResolvedObject resolved = resolveReadable(userId, rawId);
+        AssetRow row = resolved.asset();
+        try {
+            return new RawContent(row.id(), row.displayName(), row.mimeType(), row.sizeBytes(),
+                    storage.open(row.objectKey()));
+        } catch (RuntimeException exception) {
+            throw storageFailure(exception);
+        }
+    }
+
     public ObjectStorage.PresignedUrl presignDerivedGet(long userId, String rawId, String kind) {
         ResolvedObject resolved = resolveReadable(userId, rawId);
         AssetRow row = resolved.asset();

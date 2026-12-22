@@ -68,6 +68,14 @@ describe("工作区文件保存", () => {
     expect(files.isRevisionConflict(error)).toBe(true);
   });
 
+  it("服务端 FILE_VERSION_CONFLICT 同样判定为版本冲突，其他 409 或非 409 不算", () => {
+    const files = useWorkspaceFiles("/draft");
+    expect(files.isRevisionConflict({ isAxiosError: true, response: { status: 409, data: { data: { code: "FILE_VERSION_CONFLICT" } } } })).toBe(true);
+    expect(files.isRevisionConflict({ isAxiosError: true, response: { status: 409, data: { data: { code: "EEXIST" } } } })).toBe(false);
+    expect(files.isRevisionConflict({ isAxiosError: true, response: { status: 400, data: { data: { code: "FILE_VERSION_CONFLICT" } } } })).toBe(false);
+    expect(files.isRevisionConflict(new Error("网络错误"))).toBe(false);
+  });
+
   it("项目身份优先传稳定 projectId，兼容数字字符串与显式数字", async () => {
     workspace.project.id = 7;
     workspace.project.directory = "7";

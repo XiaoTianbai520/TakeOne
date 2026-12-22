@@ -3,13 +3,13 @@
     <mini-map
       v-if="showMap"
       class="canvasMiniMap"
-      position="bottom-left"
+      position="top-right"
       :pannable="true"
       :zoomable="true"
       nodeColor="var(--tf-mini-node)"
       maskColor="var(--tf-scrim)" />
   </Transition>
-  <panel class="canvasControlsPanel" position="bottom-left">
+  <panel class="canvasControlsPanel" position="top-right">
     <el-card class="canvasControlsCard" shadow="never" :bodyStyle="{ padding: '3px 6px' }">
       <div class="canvasControls">
         <template v-if="demoAssets && active">
@@ -208,7 +208,8 @@ async function undoArrange() {
 
 <style lang="scss" scoped>
 .canvasMiniMap.vue-flow__minimap {
-  bottom: 52px;
+  top: 62px;
+  bottom: auto;
   overflow: hidden;
   border: 1px solid var(--tf-line);
   border-radius: var(--tf-r-card);
@@ -216,7 +217,7 @@ async function undoArrange() {
   backdrop-filter: var(--tf-blur-card);
   -webkit-backdrop-filter: var(--tf-blur-card);
   box-shadow: inset 0 1px 0 var(--tf-specular-top), var(--tf-shadow-float);
-  transform-origin: bottom left;
+  transform-origin: top right;
 }
 
 .miniMapPop-enter-active,
@@ -226,12 +227,7 @@ async function undoArrange() {
 .miniMapPop-enter-from,
 .miniMapPop-leave-to {
   opacity: 0;
-  transform: translateY(10px) scale(0.92);
-}
-
-@container canvasWorkspace (max-width: 1040px) {
-  .canvasControlsPanel.vue-flow__panel { bottom: 52px; }
-  .canvasMiniMap.vue-flow__minimap { bottom: 104px; }
+  transform: translateY(-10px) scale(0.92);
 }
 
 .canvasControlsCard {
