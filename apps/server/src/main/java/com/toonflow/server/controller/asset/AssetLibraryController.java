@@ -23,6 +23,7 @@ import com.toonflow.server.service.asset.AssetDtos.UpdateFolderRequest;
 import com.toonflow.server.service.asset.AssetDtos.UploadSessionView;
 import com.toonflow.server.service.asset.AssetLibraryService;
 import com.toonflow.server.service.asset.AssetCopyService;
+import com.toonflow.server.service.asset.AssetWorkflowService;
 import com.toonflow.server.service.user.UserIdentity;
 import com.toonflow.server.storage.ObjectStorage;
 import jakarta.servlet.http.HttpServletRequest;
@@ -60,12 +61,14 @@ import org.springframework.web.bind.annotation.RestController;
 public class AssetLibraryController {
     private final AssetLibraryService service;
     private final AssetCopyService copyService;
+    private final AssetWorkflowService workflowService;
     private final UserIdentity identity;
 
     public AssetLibraryController(AssetLibraryService service, AssetCopyService copyService,
-            UserIdentity identity) {
+            AssetWorkflowService workflowService, UserIdentity identity) {
         this.service = service;
         this.copyService = copyService;
+        this.workflowService = workflowService;
         this.identity = identity;
     }
 
@@ -131,9 +134,25 @@ public class AssetLibraryController {
     }
 
     @GetMapping("/assets/{id}")
-    public ApiResponse<AssetView> get(HttpServletRequest request, @PathVariable String id) {
+    public ApiResponse<Map<String, Object>> get(HttpServletRequest request, @PathVariable String id) {
         long userId = identity.resolve(request);
-        return ApiResponse.success(service.getAsset(userId, id));
+        return ApiResponse.success(workflowService.getAssetDetail(userId, id));
+    }
+
+    /**
+     * #35 按素材保存的上游工作流快照复用为当前用户可编辑的个人草稿。
+     * 幂等键可来自 {@code Idempotency-Key} 请求头或请求体 {@code idempotencyKey}；重复请求重放同一草稿。
+     */
+    @PostMapping("/assets/{id}/workflow/reuse")
+    public ApiResponse<Map<String, Object>> reuseWorkflow(HttpServletRequest request, @PathVariable String id,
+            @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
+            @RequestBody(required = false) Map<String, Object> body) {
+        long userId = identity.resolve(request);
+        String key = idempotencyKey;
+        if ((key == null || key.isBlank()) && body != null && body.get("idempotencyKey") != null) {
+            key = String.valueOf(body.get("idempotencyKey"));
+        }
+        return ApiResponse.success(workflowService.reuse(userId, id, key));
     }
 
     @GetMapping("/assets/{id}/content")

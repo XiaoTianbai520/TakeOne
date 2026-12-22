@@ -453,6 +453,100 @@ public class ComfyUiWorkflowService {
     }
 
     /**
+     * #35 素材工作流快照检查：按当前用户重新校验上游工作流与版本的可见性/存在性，不返回任何定义内容。
+     */
+    public record SnapshotAccess(String status) {
+        public static final String AVAILABLE = "AVAILABLE";
+        public static final String DENIED = "WORKFLOW_ACCESS_DENIED";
+        public static final String UNAVAILABLE = "WORKFLOW_UNAVAILABLE";
+    }
+
+    public SnapshotAccess checkWorkflowForSnapshot(CurrentUser current, String workflowId, String versionId) {
+        if (current == null || workflowId == null || workflowId.isBlank()) {
+            return new SnapshotAccess(SnapshotAccess.UNAVAILABLE);
+        }
+        ComfyUiWorkflow workflow;
+        try {
+            workflow = workflowMapper.selectById(workflowId.trim());
+        } catch (RuntimeException exception) {
+            return new SnapshotAccess(SnapshotAccess.UNAVAILABLE);
+        }
+        if (workflow == null) {
+            return new SnapshotAccess(SnapshotAccess.UNAVAILABLE);
+        }
+        try {
+            instanceService.requireVisibleEntity(current, workflow.getInstanceId());
+        } catch (BusinessException exception) {
+            return new SnapshotAccess(SnapshotAccess.UNAVAILABLE);
+        }
+        if (!isVisibleTo(current, workflow)) {
+            return new SnapshotAccess(SnapshotAccess.DENIED);
+        }
+        if (versionId != null && !versionId.isBlank()) {
+            ComfyUiWorkflowVersion version = versionMapper.selectById(versionId.trim());
+            if (version == null || !Objects.equals(version.getWorkflowId(), workflow.getId())) {
+                return new SnapshotAccess(SnapshotAccess.UNAVAILABLE);
+            }
+        }
+        return new SnapshotAccess(SnapshotAccess.AVAILABLE);
+    }
+
+    /** #35 复用后读取个人草稿视图（按当前用户权限校验归属）。 */
+    public Map<String, Object> getWorkflowView(CurrentUser current, String workflowId) {
+        ComfyUiWorkflow workflow = requireVisibleWorkflow(current, workflowId);
+        ComfyUiWorkflowVersion published = workflow.getPublishedVersionId() == null ? null
+                : versionMapper.selectById(workflow.getPublishedVersionId());
+        boolean enabled = isWorkflowEnabledForUser(current.requireId(), workflow.getId());
+        return toWorkflowView(workflow, published, enabled, current);
+    }
+
+    /**
+     * #35 从素材保存的工作流快照创建当前用户可编辑的个人草稿，不修改上游工作流。
+     */
+    public Map<String, Object> createPersonalDraftFromSnapshot(CurrentUser current, String sourceWorkflowId,
+            JsonNode definition, String name, String modelId) {
+        Objects.requireNonNull(current, "current");
+        ComfyUiWorkflow source = requireVisibleWorkflow(current, sourceWorkflowId);
+        if (definition == null || !definition.isObject()) {
+            throw new BusinessException(409, "快照定义不可复用", Map.of("code", "WORKFLOW_SNAPSHOT_INVALID"));
+        }
+        String draftName = requireValidName(name);
+        String draftModelId = requireValidModelId(modelId);
+        long userId = current.requireId();
+        ensureUniqueModelId(source.getInstanceId(), SCOPE_PERSONAL, userId, draftModelId, null);
+
+        ObjectNode draftDefinition = (ObjectNode) definition.deepCopy();
+        draftDefinition.put("name", draftName);
+        draftDefinition.put("modelId", draftModelId);
+        draftDefinition.put("mediaType", source.getMediaType());
+        draftDefinition.put("generationMode", source.getGenerationMode());
+
+        OffsetDateTime now = OffsetDateTime.now();
+        ComfyUiWorkflow draft = new ComfyUiWorkflow();
+        draft.setId("cwf_" + UUID.randomUUID().toString().replace("-", "").substring(0, 20));
+        draft.setInstanceId(source.getInstanceId());
+        draft.setScope(SCOPE_PERSONAL);
+        draft.setOwnerUserId(userId);
+        draft.setModelId(draftModelId);
+        draft.setName(draftName);
+        draft.setMediaType(source.getMediaType());
+        draft.setGenerationMode(source.getGenerationMode());
+        draft.setDraftDefinition(draftDefinition);
+        draft.setPublishedVersionId(null);
+        draft.setPublishedVersionNumber(0);
+        draft.setStatus(STATUS_DRAFT);
+        draft.setLastValidation(null);
+        draft.setCopiedFromWorkflowId(source.getId());
+        draft.setCreatedBy(userId);
+        draft.setCreatedAt(now);
+        draft.setUpdatedAt(now);
+        draft.setRevision(computeRevision(draft));
+
+        transaction.executeWithoutResult(tx -> workflowMapper.insert(draft));
+        return toWorkflowView(draft, null, false, current);
+    }
+
+    /**
      * 校验试运行权限、版本快照与参数编译结果，供统一任务队列按实例串行执行。
      */
     public PreparedDryRun prepareDryRun(
