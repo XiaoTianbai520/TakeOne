@@ -27,6 +27,8 @@ import java.util.Set;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -71,6 +73,22 @@ public class GeneratedAssetCaptureService {
     private final MediaGenerationTaskMapper taskMapper;
     private final ObjectMapper objectMapper;
     private final TransactionTemplate transactionTemplate;
+
+    /** #36 可选：生成产物收录成功后发布就绪事件以触发确定性规则整理；监听异常不影响收录结果。 */
+    @Autowired(required = false)
+    private ApplicationEventPublisher curationEvents;
+
+    private void publishAssetReady(long userId, String assetId) {
+        if (curationEvents == null) {
+            return;
+        }
+        try {
+            curationEvents.publishEvent(new AssetReadyEvent(userId, assetId));
+        } catch (RuntimeException exception) {
+            LOG.warn("event=curation_ready_event_publish_failed assetId={} errorType={}", assetId,
+                    exception.getClass().getSimpleName());
+        }
+    }
 
     public GeneratedAssetCaptureService(AssetRepository repository, ObjectStorage storage,
             ProjectAccessService projectAccessService, MediaGenerationTaskMapper taskMapper, ObjectMapper objectMapper,
@@ -217,6 +235,9 @@ public class GeneratedAssetCaptureService {
                 }
             }
             cleanup(orphanKeys);
+            for (AssetRow row : persisted) {
+                publishAssetReady(request.userId(), row.id());
+            }
             return toCaptured(persisted);
         } catch (RuntimeException exception) {
             cleanup(writtenKeys);

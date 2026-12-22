@@ -76,6 +76,8 @@ import java.util.UUID;
 import javax.imageio.ImageIO;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
@@ -135,6 +137,21 @@ public class AssetLibraryService {
     private final TransactionTemplate transactionTemplate;
     private final Object bootstrapLock = new Object();
     private volatile boolean bootstrapped;
+
+    /** #36 可选：素材转正后发布就绪事件以触发确定性规则整理；监听异常不影响转正结果。 */
+    @Autowired(required = false)
+    private ApplicationEventPublisher curationEvents;
+
+    private void publishAssetReady(long userId, String assetId) {
+        if (curationEvents == null) {
+            return;
+        }
+        try {
+            curationEvents.publishEvent(new AssetReadyEvent(userId, assetId));
+        } catch (RuntimeException exception) {
+            log.warn("发布素材就绪事件失败 assetId={}: {}", assetId, exception.getClass().getSimpleName());
+        }
+    }
 
     public AssetLibraryService(AssetRepository repository, ObjectStorage storage, StorageProperties properties,
             ProjectAccessService projectAccessService, ObjectMapper objectMapper,
@@ -885,6 +902,7 @@ public class AssetLibraryService {
         if (current == null) {
             throw be(404, "素材不存在", "ASSET_NOT_FOUND");
         }
+        publishAssetReady(userId, current.id());
         return toView(current, access);
     }
 

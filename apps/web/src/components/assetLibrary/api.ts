@@ -1,6 +1,19 @@
 import axios from "axios";
 import { buildAssetQueryString } from "./assetQuery";
 import type {
+  CurationAnalysis,
+  CurationAnalysisAuthorizePayload,
+  CurationAnalysisCreatePayload,
+  CurationAnalysisList,
+  CurationAnalysisRejectPayload,
+  CurationCorrectPayload,
+  CurationModelList,
+  CurationRunRequest,
+  CurationRunResult,
+  CurationSuggestion,
+  CurationSuggestionList,
+} from "./curationWorkbench";
+import type {
   AbortResult,
   AssetList,
   AssetQuery,
@@ -368,5 +381,136 @@ export async function listTags(scope: AssetScope, projectId?: number | null): Pr
   const { data } = await axios.get<ApiEnvelope<TagList>>(`${BASE}/tags`, {
     params: scopeParams(scope, projectId),
   });
+  return unwrap(data);
+}
+
+// ------------------------------------------------------------------ 自动整理、人工纠错与授权后模型分析（#36）
+
+const CURATION = `${BASE}/curation`;
+
+/** 重跑确定性规则整理（只读当前空间的素材、既有设定与生成来源，不调用模型）。 */
+export async function runCuration(payload: CurationRunRequest): Promise<CurationRunResult> {
+  const { data } = await axios.post<ApiEnvelope<CurationRunResult>>(`${CURATION}/run`, payload);
+  return unwrap(data);
+}
+
+/** 当前空间全部待整理候选（含信息不足的字段候选与冲突候选），按素材分组展示。 */
+export async function listCurationSuggestions(
+  scope: AssetScope,
+  projectId?: number | null,
+  assetId?: string | null,
+  signal?: AbortSignal,
+): Promise<CurationSuggestionList> {
+  const params = scopeParams(scope, projectId);
+  if (assetId) params.assetId = assetId;
+  const { data } = await axios.get<ApiEnvelope<CurationSuggestionList>>(`${CURATION}/suggestions`, {
+    params,
+    signal,
+  });
+  const payload = unwrap(data);
+  return {
+    items: Array.isArray(payload?.items) ? payload.items : [],
+    total: typeof payload?.total === "number" ? payload.total : (payload?.items?.length ?? 0),
+    conflictCount: typeof payload?.conflictCount === "number" ? payload.conflictCount : 0,
+  };
+}
+
+export async function confirmCurationSuggestion(id: string): Promise<CurationSuggestion> {
+  const { data } = await axios.post<ApiEnvelope<CurationSuggestion>>(
+    `${CURATION}/suggestions/${encodeURIComponent(id)}/confirm`,
+  );
+  return unwrap(data);
+}
+
+export async function correctCurationSuggestion(id: string, payload: CurationCorrectPayload): Promise<CurationSuggestion> {
+  const { data } = await axios.post<ApiEnvelope<CurationSuggestion>>(
+    `${CURATION}/suggestions/${encodeURIComponent(id)}/correct`,
+    payload,
+  );
+  return unwrap(data);
+}
+
+export async function skipCurationSuggestion(id: string): Promise<CurationSuggestion> {
+  const { data } = await axios.post<ApiEnvelope<CurationSuggestion>>(
+    `${CURATION}/suggestions/${encodeURIComponent(id)}/skip`,
+  );
+  return unwrap(data);
+}
+
+export async function dismissCurationSuggestion(id: string): Promise<CurationSuggestion> {
+  const { data } = await axios.post<ApiEnvelope<CurationSuggestion>>(
+    `${CURATION}/suggestions/${encodeURIComponent(id)}/dismiss`,
+  );
+  return unwrap(data);
+}
+
+/** 对单个素材全部“跳过/解除”，记为人工跳过，后续自动整理不再覆盖。 */
+export async function skipCurationAsset(assetId: string): Promise<Record<string, unknown>> {
+  const { data } = await axios.post<ApiEnvelope<Record<string, unknown>>>(
+    `${CURATION}/assets/${encodeURIComponent(assetId)}/skip`,
+  );
+  return unwrap(data);
+}
+
+export async function listCurationDecisions(assetId: string): Promise<Array<Record<string, unknown>>> {
+  const { data } = await axios.get<ApiEnvelope<Array<Record<string, unknown>>>>(
+    `${CURATION}/assets/${encodeURIComponent(assetId)}/decisions`,
+  );
+  const payload = unwrap(data);
+  return Array.isArray(payload) ? payload : [];
+}
+
+/** 当前创作者有权使用的模型（来自其自己的供应商/模型配置；不发起任何模型请求）。 */
+export async function listCurationModels(signal?: AbortSignal): Promise<CurationModelList> {
+  const { data } = await axios.get<ApiEnvelope<CurationModelList>>(`${CURATION}/models`, { signal });
+  const payload = unwrap(data);
+  return { items: Array.isArray(payload?.items) ? payload.items : [] };
+}
+
+/** 创建模型分析预览：只计算范围、哈希与费用估算，任务处于待授权，不调用模型。 */
+export async function createCurationAnalysis(payload: CurationAnalysisCreatePayload): Promise<CurationAnalysis> {
+  const { data } = await axios.post<ApiEnvelope<CurationAnalysis>>(`${CURATION}/analyses`, payload);
+  return unwrap(data);
+}
+
+export async function listCurationAnalyses(
+  scope: AssetScope,
+  projectId?: number | null,
+  limit = 20,
+  signal?: AbortSignal,
+): Promise<CurationAnalysisList> {
+  const params: Record<string, string | number> = { ...scopeParams(scope, projectId), limit };
+  const { data } = await axios.get<ApiEnvelope<CurationAnalysisList>>(`${CURATION}/analyses`, { params, signal });
+  const payload = unwrap(data);
+  return { items: Array.isArray(payload?.items) ? payload.items : [] };
+}
+
+export async function getCurationAnalysis(id: string, signal?: AbortSignal): Promise<CurationAnalysis> {
+  const { data } = await axios.get<ApiEnvelope<CurationAnalysis>>(`${CURATION}/analyses/${encodeURIComponent(id)}`, {
+    signal,
+  });
+  return unwrap(data);
+}
+
+/** 明确授权并执行分析：服务端再次校验 scopeHash、范围、模型与一次性授权记录。 */
+export async function authorizeCurationAnalysis(
+  id: string,
+  payload: CurationAnalysisAuthorizePayload,
+): Promise<CurationAnalysis> {
+  const { data } = await axios.post<ApiEnvelope<CurationAnalysis>>(
+    `${CURATION}/analyses/${encodeURIComponent(id)}/authorize`,
+    payload,
+  );
+  return unwrap(data);
+}
+
+export async function rejectCurationAnalysis(
+  id: string,
+  payload: CurationAnalysisRejectPayload,
+): Promise<CurationAnalysis> {
+  const { data } = await axios.post<ApiEnvelope<CurationAnalysis>>(
+    `${CURATION}/analyses/${encodeURIComponent(id)}/reject`,
+    payload,
+  );
   return unwrap(data);
 }

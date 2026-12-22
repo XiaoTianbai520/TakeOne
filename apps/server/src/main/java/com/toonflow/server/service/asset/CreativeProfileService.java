@@ -29,6 +29,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -39,6 +40,10 @@ public class CreativeProfileService {
     private final CreativeProfileRepository repository;
     private final AssetLibraryService assetService;
     private final ObjectMapper json;
+
+    /** #36 可选：人工关联/解除关联时记录决定台账，供自动整理重跑识别且不覆盖人工选择。 */
+    @Autowired(required = false)
+    private CurationDecisionRecorder curationDecisions;
 
     public CreativeProfileService(CreativeProfileRepository repository, AssetLibraryService assetService,
             ObjectMapper json) {
@@ -373,6 +378,9 @@ public class CreativeProfileService {
             throw be(409, "档案与素材不属于同一空间，不能关联", "SCOPE_MISMATCH");
         }
         repository.link(profile.id(), asset.id(), userId, OffsetDateTime.now());
+        if (curationDecisions != null) {
+            curationDecisions.manualLink(userId, asset.id(), profile.id());
+        }
     }
 
     @Transactional
@@ -391,6 +399,9 @@ public class CreativeProfileService {
             throw be(409, "档案与素材不属于同一空间，不能解绑", "SCOPE_MISMATCH");
         }
         repository.unlink(profile.id(), asset.id());
+        if (curationDecisions != null) {
+            curationDecisions.manualUnlink(userId, asset.id(), profile.id());
+        }
     }
 
     public ProfileRefList listProfilesForAsset(long userId, String assetId) {

@@ -287,6 +287,15 @@
               <IconStack2 :size="14" aria-hidden="true" />
               <span>管理档案</span>
             </button>
+            <button
+              type="button"
+              class="filterChip profileManageChip"
+              data-testid="curation-open"
+              title="待整理候选、人工纠错与授权后模型分析"
+              @click="curationOpen = true">
+              <IconSparkles :size="14" aria-hidden="true" />
+              <span>待整理</span>
+            </button>
           </div>
           <div v-if="visibleTagCounts.length" class="filterGroup tagFilterGroup" role="group" aria-label="按标签筛选">
             <button
@@ -493,6 +502,14 @@
       :can-manage="!isProjectScope || canUpload"
       @changed="reloadProfiles" />
 
+    <curationWorkbench
+      v-model="curationOpen"
+      :scope="scope"
+      :project-id="projectId ?? null"
+      :project-name="projectName ?? null"
+      :profiles="creativeProfiles"
+      @changed="onProfileAssociationChanged" />
+
     <assetMoveDialog
       v-model="moveOpen"
       :mode="moveMode"
@@ -684,6 +701,7 @@ import assetPreviewDialog from "./assetPreviewDialog.vue";
 import assetMoveDialog from "./assetMoveDialog.vue";
 import assetTagBatchDialog from "./assetTagBatchDialog.vue";
 import creativeProfileManager from "./creativeProfileManager.vue";
+import curationWorkbench from "./curationWorkbench.vue";
 import {
   assetMoveTargets,
   folderMoveTargets,
@@ -824,6 +842,7 @@ const creativeProfiles = ref<CreativeProfileView[]>([]);
 const linkedAssetCount = ref(0);
 const profileFilter = ref("");
 const profileManagerOpen = ref(false);
+const curationOpen = ref(false);
 
 const busyIds = ref<Set<string>>(new Set());
 const uploadOpen = ref(false);
@@ -2063,6 +2082,7 @@ function resetScopeState(): void {
   tagBatchOpen.value = false;
   tagBatchError.value = "";
   profileManagerOpen.value = false;
+  curationOpen.value = false;
   categoryCollapsed.value = false;
   const prefs = loadViewPrefs(props.scope, props.projectId ?? null);
   layoutMode.value = prefs.mode;
