@@ -1,0 +1,445 @@
+package com.toonflow.server.asset;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.toonflow.server.common.BusinessException;
+import com.toonflow.server.media.entity.MediaGenerationTask;
+import com.toonflow.server.media.mapper.MediaGenerationTaskMapper;
+import com.toonflow.server.service.asset.GeneratedAssetCaptureService;
+import com.toonflow.server.service.asset.GeneratedAssetCaptureService.CaptureRequest;
+import com.toonflow.server.service.asset.GeneratedAssetCaptureService.CapturedAsset;
+import com.toonflow.server.service.asset.GeneratedAssetCaptureService.Output;
+import com.toonflow.server.storage.ObjectStorage;
+import com.toonflow.server.storage.StorageObjectKeys;
+import com.toonflow.server.support.AbstractServerIntegrationTest;
+import com.toonflow.server.support.TestHttp;
+import java.awt.Color;
+import java.awt.Graphics2D;
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayOutputStream;
+import java.nio.charset.StandardCharsets;
+import java.time.OffsetDateTime;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import javax.imageio.ImageIO;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+
+/**
+ * #33 生成产物自动收录与精选：真实 PG + RustFS，走真实素材库 HTTP 入口验证。
+ * 直接调用捕获服务模拟“媒体任务成功收尾”，覆盖：多输出入库、脱敏元数据、幂等、归属校验、失败清理与原地精选。
+ */
+class GeneratedAssetCaptureIntegrationTest extends AbstractServerIntegrationTest {
+    private static final String PASSWORD = "Capture-Pass-12345abc";
+    private static final ObjectMapper MAPPER = new ObjectMapper();
+
+    private TestHttp owner;
+    private TestHttp editor;
+    private TestHttp outsider;
+    private String editorName;
+    private long ownerId;
+    private long editorId;
+    private long outsiderId;
+    private GeneratedAssetCaptureService captureService;
+    private MediaGenerationTaskMapper taskMapper;
+    private ObjectStorage storage;
+
+    @BeforeAll
+    void setUp() throws Exception {
+        assertThat(storageConfigured()).as("集成测试需要可用的 RustFS/S3 存储").isTrue();
+        Object[] ownerPair = registerNamed("cap_owner", PASSWORD);
+        owner = (TestHttp) ownerPair[0];
+        Object[] editorPair = registerNamed("cap_editor", PASSWORD);
+        editor = (TestHttp) editorPair[0];
+        editorName = (String) editorPair[1];
+        Object[] outsiderPair = registerNamed("cap_outsider", PASSWORD);
+        outsider = (TestHttp) outsiderPair[0];
+        ownerId = userId(owner);
+        editorId = userId(editor);
+        outsiderId = userId(outsider);
+        captureService = bean(GeneratedAssetCaptureService.class);
+        taskMapper = bean(MediaGenerationTaskMapper.class);
+        storage = bean(ObjectStorage.class);
+    }
+
+    // ------------------------------------------------------------------ 用例 1：多输出入库 + 脱敏元数据 + 原地精选
+
+    @Test
+    void captureRegistersAllOutputsAsPrivateCandidatesAndCuratesInPlace() throws Exception {
+        long projectId = createProject(owner, "产物收录项目");
+        addMember(owner, projectId, editorName, "editor");
+
+        byte[] first = png(64, 48, Color.RED);
+        byte[] second = png(32, 32, Color.BLUE);
+        String taskId = UUID.randomUUID().toString();
+        ObjectNode payload = MAPPER.createObjectNode();
+        payload.put("prompt", "一只在雪地里的狐狸");
+        payload.put("negativePrompt", "blurry, lowres");
+        payload.put("seed", 12345);
+        payload.put("steps", 20);
+        payload.put("apiKey", "sk-live-secret");
+        payload.put("authorization", "Bearer top-secret");
+        payload.put("callbackUrl", "https://temp.example.com/cb?X-Amz-Signature=abc");
+        payload.put("cost", 1.25);
+        ObjectNode advanced = payload.putObject("advanced");
+        advanced.put("token", "session-token");
+        advanced.put("temperature", 0.7);
+        advanced.put("imageUrl", "https://cdn.example.com/tmp.png");
+        advanced.putArray("references").add("uploads/ref-a.png").add("/Users/c1338/private/ref.png");
+        insertTask(taskId, ownerId, projectId, "image", "running", payload, null, null, null, "canvas");
+
+        List<CapturedAsset> captured = captureService.capture(new CaptureRequest(ownerId, projectId, taskId,
+                "image", "canvas", payload, "provider-x", "model-y", null, null, null,
+                List.of(new Output("image-a.png", "image/png", first), new Output("image-b.png", "image/jpeg", second))));
+        assertThat(captured).hasSize(2);
+        CapturedAsset firstAsset = captured.get(0);
+        CapturedAsset secondAsset = captured.get(1);
+        assertThat(firstAsset.mediaType()).isEqualTo("image");
+        assertThat(firstAsset.mimeType()).isEqualTo("image/png");
+        assertThat(firstAsset.fileName()).isEqualTo("image-a.png");
+        assertThat(firstAsset.sizeBytes()).isEqualTo(first.length);
+        assertThat(firstAsset.contentPath()).isEqualTo("/api/asset-library/assets/" + firstAsset.assetId() + "/content");
+        // 第二份输出声明 image/jpeg 但实际字节是 PNG：以嗅探结果为准
+        assertThat(secondAsset.mimeType()).isEqualTo("image/png");
+        assertThat(secondAsset.fileName()).isEqualTo("image-b.png");
+        assertThat(firstAsset.assetId()).isNotEqualTo(secondAsset.assetId());
+
+        // 私有对象：规范键 + 内容字节一致，不含临时签名 URL
+        String firstKey = StorageObjectKeys.original("project", null, projectId, UUID.fromString(firstAsset.assetId()), 1L);
+        String secondKey = StorageObjectKeys.original("project", null, projectId, UUID.fromString(secondAsset.assetId()), 1L);
+        assertThat(storage.exists(firstKey)).isTrue();
+        assertThat(storage.exists(secondKey)).isTrue();
+        assertThat(storage.readAll(firstKey, 1024 * 1024)).isEqualTo(first);
+        assertThat(storage.readAll(secondKey, 1024 * 1024)).isEqualTo(second);
+
+        // 成员（editor）在“全部产物”视图可见候选稿
+        TestHttp.Response artifacts = editor.request("GET", "/api/asset-library/assets?scope=project&projectId="
+                + projectId + "&view=artifacts&size=100", null);
+        assertThat(artifacts.status()).as(artifacts.raw()).isEqualTo(200);
+        JsonNode items = artifacts.data().path("items");
+        assertThat(items.size()).isEqualTo(2);
+        Map<String, JsonNode> byId = new HashMap<>();
+        for (JsonNode item : items) {
+            byId.put(item.path("id").asText(), item);
+        }
+        JsonNode firstItem = byId.get(firstAsset.assetId());
+        JsonNode secondItem = byId.get(secondAsset.assetId());
+        assertThat(firstItem).isNotNull();
+        assertThat(secondItem).isNotNull();
+        assertThat(firstItem.path("origin").asText()).isEqualTo("generated");
+        assertThat(firstItem.path("curated").asBoolean()).isFalse();
+        assertThat(firstItem.path("generationTaskId").asText()).isEqualTo(taskId);
+        assertThat(firstItem.path("name").asText()).isEqualTo("image-a.png");
+        assertThat(firstItem.path("sha256").asText()).hasSize(64);
+        assertThat(firstItem.path("mediaType").asText()).isEqualTo("image");
+        assertThat(firstItem.path("sizeBytes").asLong()).isEqualTo(first.length);
+
+        // 生成元数据：可复用参数保留、敏感信息剔除
+        JsonNode meta = firstItem.path("generationMeta");
+        assertThat(meta.isObject()).isTrue();
+        assertThat(meta.path("taskSource").asText()).isEqualTo("canvas");
+        assertThat(meta.path("providerId").asText()).isEqualTo("provider-x");
+        assertThat(meta.path("modelId").asText()).isEqualTo("model-y");
+        assertThat(meta.path("outputIndex").asInt()).isEqualTo(0);
+        assertThat(meta.path("outputCount").asInt()).isEqualTo(2);
+        assertThat(meta.path("params").path("prompt").asText()).isEqualTo("一只在雪地里的狐狸");
+        assertThat(meta.path("params").path("seed").asLong()).isEqualTo(12345L);
+        assertThat(meta.path("params").path("steps").asInt()).isEqualTo(20);
+        assertThat(meta.path("params").path("advanced").path("temperature").asDouble()).isEqualTo(0.7d);
+        assertThat(meta.path("params").path("advanced").path("references").size()).isEqualTo(1);
+        assertThat(meta.path("params").path("advanced").path("references").get(0).asText())
+                .isEqualTo("uploads/ref-a.png");
+        String serializedMeta = meta.toString();
+        assertThat(serializedMeta).doesNotContain("sk-live-secret").doesNotContain("top-secret")
+                .doesNotContain("session-token").doesNotContain("X-Amz-Signature").doesNotContain("temp.example.com")
+                .doesNotContain("cdn.example.com").doesNotContain("/Users/c1338").doesNotContain("apiKey")
+                .doesNotContain("api_key").doesNotContain("anthropic").doesNotContain("cost").doesNotContain("authorization")
+                .doesNotContain("callback");
+        JsonNode secondMeta = secondItem.path("generationMeta");
+        assertThat(secondMeta.path("outputIndex").asInt()).isEqualTo(1);
+        assertThat(secondMeta.path("params").path("prompt").asText()).isEqualTo("一只在雪地里的狐狸");
+
+        // 未精选前不出现在“精选素材”视图
+        TestHttp.Response library = owner.request("GET", "/api/asset-library/assets?scope=project&projectId="
+                + projectId + "&view=library&size=100", null);
+        assertThat(library.status()).as(library.raw()).isEqualTo(200);
+        assertThat(library.data().path("items").size()).isZero();
+
+        // 生成元数据只读：PATCH 不接受 generationMeta，且非法参数不会覆盖
+        // 成员 editor 无管理权，不能精选
+        Map<String, Object> editorPatch = new LinkedHashMap<>();
+        editorPatch.put("expectedVersion", 1);
+        editorPatch.put("curated", true);
+        TestHttp.Response editorCurate = editor.request("PATCH", "/api/asset-library/assets/" + firstAsset.assetId(),
+                editorPatch);
+        assertThat(editorCurate.status()).as(editorCurate.raw()).isIn(403, 404);
+
+        // 非成员不能读取/列举项目产物
+        assertThat(outsider.request("GET", "/api/asset-library/assets?scope=project&projectId=" + projectId
+                + "&view=artifacts", null).status()).isIn(403, 404);
+        assertThat(outsider.request("GET", "/api/asset-library/assets/" + firstAsset.assetId(), null).status())
+                .isIn(403, 404);
+
+        // 项目负责人精选：沿用同一 id，版本递增，进入精选视图
+        Map<String, Object> patch = new LinkedHashMap<>();
+        patch.put("expectedVersion", 1);
+        patch.put("curated", true);
+        TestHttp.Response curated = owner.request("PATCH", "/api/asset-library/assets/" + firstAsset.assetId(), patch);
+        assertThat(curated.status()).as(curated.raw()).isEqualTo(200);
+        assertThat(curated.data().path("id").asText()).isEqualTo(firstAsset.assetId());
+        assertThat(curated.data().path("curated").asBoolean()).isTrue();
+        assertThat(curated.data().path("version").asLong()).isEqualTo(2L);
+        assertThat(curated.data().path("generationTaskId").asText()).isEqualTo(taskId);
+        assertThat(curated.data().path("generationMeta").path("params").path("prompt").asText())
+                .isEqualTo("一只在雪地里的狐狸");
+        assertThat(curated.data().path("capabilities").path("canCurate").asBoolean()).isTrue();
+
+        TestHttp.Response curatedLibrary = owner.request("GET", "/api/asset-library/assets?scope=project&projectId="
+                + projectId + "&view=library&size=100", null);
+        assertThat(curatedLibrary.data().path("items").size()).isEqualTo(1);
+        assertThat(curatedLibrary.data().path("items").get(0).path("id").asText()).isEqualTo(firstAsset.assetId());
+        assertThat(curatedLibrary.data().path("items").get(0).path("curated").asBoolean()).isTrue();
+
+        // 全部产物视图仍包含两份，其中已精选那份保留原 id 且版本为 2
+        TestHttp.Response afterCurate = editor.request("GET", "/api/asset-library/assets?scope=project&projectId="
+                + projectId + "&view=artifacts&size=100", null);
+        assertThat(afterCurate.data().path("items").size()).isEqualTo(2);
+        Map<String, JsonNode> afterById = new HashMap<>();
+        for (JsonNode item : afterCurate.data().path("items")) {
+            afterById.put(item.path("id").asText(), item);
+        }
+        JsonNode curatedItem = afterById.get(firstAsset.assetId());
+        assertThat(curatedItem.path("curated").asBoolean()).isTrue();
+        assertThat(curatedItem.path("version").asLong()).isEqualTo(2L);
+        assertThat(curatedItem.path("capabilities").path("canCurate").asBoolean()).isFalse();
+        assertThat(afterById.get(secondAsset.assetId()).path("curated").asBoolean()).isFalse();
+
+        // 取消精选后回到候选状态，id 不变
+        Map<String, Object> unpatch = new LinkedHashMap<>();
+        unpatch.put("expectedVersion", 2);
+        unpatch.put("curated", false);
+        TestHttp.Response uncurated = owner.request("PATCH", "/api/asset-library/assets/" + firstAsset.assetId(), unpatch);
+        assertThat(uncurated.status()).as(uncurated.raw()).isEqualTo(200);
+        assertThat(uncurated.data().path("id").asText()).isEqualTo(firstAsset.assetId());
+        assertThat(uncurated.data().path("curated").asBoolean()).isFalse();
+        assertThat(uncurated.data().path("version").asLong()).isEqualTo(3L);
+        TestHttp.Response libraryAfter = owner.request("GET", "/api/asset-library/assets?scope=project&projectId="
+                + projectId + "&view=library&size=100", null);
+        assertThat(libraryAfter.data().path("items").size()).isZero();
+    }
+
+    // ------------------------------------------------------------------ 用例 2：幂等（同一任务 + 输出序号）
+
+    @Test
+    void captureIsIdempotentPerTaskAndOutputIndex() throws Exception {
+        long projectId = createProject(owner, "产物幂等项目");
+        String taskId = UUID.randomUUID().toString();
+        ObjectNode payload = MAPPER.createObjectNode();
+        payload.put("prompt", "海边灯塔");
+        insertTask(taskId, ownerId, projectId, "image", "running", payload, null, null, null, "agent");
+        byte[] first = png(40, 30, Color.GREEN);
+        byte[] second = png(24, 24, Color.ORANGE);
+        CaptureRequest request = new CaptureRequest(ownerId, projectId, taskId, "image", "agent", payload,
+                "provider-x", "model-y", null, null, null,
+                List.of(new Output("frame-1.png", "image/png", first), new Output("frame-2.png", "image/png", second)));
+
+        List<CapturedAsset> firstCapture = captureService.capture(request);
+        List<CapturedAsset> replay = captureService.capture(request);
+        assertThat(replay).extracting(CapturedAsset::assetId)
+                .containsExactly(firstCapture.get(0).assetId(), firstCapture.get(1).assetId());
+        assertThat(replay).extracting(CapturedAsset::contentPath)
+                .containsExactly(firstCapture.get(0).contentPath(), firstCapture.get(1).contentPath());
+
+        // 即使重试时上游字节不同，也不再写新对象、不改已有内容
+        byte[] other = png(16, 16, Color.PINK);
+        List<CapturedAsset> third = captureService.capture(new CaptureRequest(ownerId, projectId, taskId, "image",
+                "agent", payload, "provider-x", "model-y", null, null, null,
+                List.of(new Output("frame-1.png", "image/png", other), new Output("frame-2.png", "image/png", other))));
+        assertThat(third).extracting(CapturedAsset::assetId)
+                .containsExactly(firstCapture.get(0).assetId(), firstCapture.get(1).assetId());
+
+        TestHttp.Response artifacts = owner.request("GET", "/api/asset-library/assets?scope=project&projectId="
+                + projectId + "&view=artifacts&size=100", null);
+        assertThat(artifacts.status()).as(artifacts.raw()).isEqualTo(200);
+        assertThat(artifacts.data().path("total").asLong()).isEqualTo(2L);
+        assertThat(artifacts.data().path("items").size()).isEqualTo(2);
+        assertThat(artifacts.data().path("items").get(0).path("version").asLong()).isEqualTo(1L);
+
+        String key = StorageObjectKeys.original("project", null, projectId,
+                UUID.fromString(firstCapture.get(0).assetId()), 1L);
+        assertThat(storage.readAll(key, 1024 * 1024)).isEqualTo(first);
+        List<String> projectObjects = storage.list("assets/projects/" + projectId + "/").stream()
+                .map(ObjectStorage.StoredObjectEntry::key).toList();
+        assertThat(projectObjects).hasSize(2);
+    }
+
+    // ------------------------------------------------------------------ 用例 3：归属与任务状态校验
+
+    @Test
+    void captureRejectsForeignTasksAndInactiveTasks() throws Exception {
+        long projectId = createProject(owner, "产物归属项目");
+        addMember(owner, projectId, editorName, "editor");
+        long otherProjectId = createProject(owner, "产物归属另一项目");
+        ObjectNode payload = MAPPER.createObjectNode();
+        payload.put("prompt", "归属校验");
+        List<Output> outputs = List.of(new Output("a.png", "image/png", png(16, 16, Color.GRAY)));
+
+        String taskId = UUID.randomUUID().toString();
+        insertTask(taskId, ownerId, projectId, "image", "running", payload, null, null, null, "canvas");
+
+        // 同项目的 editor 不能把 owner 的任务产物收录进项目
+        assertThatThrownBy(() -> captureService.capture(new CaptureRequest(editorId, projectId, taskId, "image",
+                "canvas", payload, "p", "m", null, null, null, outputs)))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(error -> assertThat(((BusinessException) error).getStatus()).isEqualTo(404));
+
+        // owner 不能把任务产物收录到另一个项目
+        assertThatThrownBy(() -> captureService.capture(new CaptureRequest(ownerId, otherProjectId, taskId, "image",
+                "canvas", payload, "p", "m", null, null, null, outputs)))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(error -> assertThat(((BusinessException) error).getStatus()).isEqualTo(404));
+
+        // 非成员不能借捕获写入他人项目
+        assertThatThrownBy(() -> captureService.capture(new CaptureRequest(outsiderId, projectId, taskId, "image",
+                "canvas", payload, "p", "m", null, null, null, outputs)))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(error -> assertThat(((BusinessException) error).getStatus()).isEqualTo(403));
+
+        // 失败 / 取消 / 试运行任务不产出
+        String failedTask = UUID.randomUUID().toString();
+        insertTask(failedTask, ownerId, projectId, "image", "failed", payload, null, null, null, "canvas");
+        assertThatThrownBy(() -> captureService.capture(new CaptureRequest(ownerId, projectId, failedTask, "image",
+                "canvas", payload, "p", "m", null, null, null, outputs)))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(error -> assertThat(((BusinessException) error).getStatus()).isEqualTo(409));
+
+        String cancelledTask = UUID.randomUUID().toString();
+        insertTask(cancelledTask, ownerId, projectId, "image", "cancelled", payload, null, null, null, "canvas");
+        assertThatThrownBy(() -> captureService.capture(new CaptureRequest(ownerId, projectId, cancelledTask, "image",
+                "canvas", payload, "p", "m", null, null, null, outputs)))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(error -> assertThat(((BusinessException) error).getStatus()).isEqualTo(409));
+
+        String dryRunTask = UUID.randomUUID().toString();
+        insertTask(dryRunTask, ownerId, projectId, "image", "running", payload, null, null, null, "dry_run");
+        assertThatThrownBy(() -> captureService.capture(new CaptureRequest(ownerId, projectId, dryRunTask, "image",
+                "dry_run", payload, "p", "m", null, null, null, outputs)))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(error -> assertThat(((BusinessException) error).getStatus()).isEqualTo(400));
+
+        // 不存在的任务
+        assertThatThrownBy(() -> captureService.capture(new CaptureRequest(ownerId, projectId,
+                UUID.randomUUID().toString(), "image", "canvas", payload, "p", "m", null, null, null, outputs)))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(error -> assertThat(((BusinessException) error).getStatus()).isEqualTo(404));
+
+        TestHttp.Response artifacts = owner.request("GET", "/api/asset-library/assets?scope=project&projectId="
+                + projectId + "&view=artifacts&size=100", null);
+        assertThat(artifacts.status()).as(artifacts.raw()).isEqualTo(200);
+        assertThat(artifacts.data().path("total").asLong()).isZero();
+        assertThat(storage.list("assets/projects/" + projectId + "/")).isEmpty();
+        assertThat(storage.list("assets/projects/" + otherProjectId + "/")).isEmpty();
+    }
+
+    // ------------------------------------------------------------------ 用例 4：格式不合法或混合失败不留下素材与对象
+
+    @Test
+    void invalidOutputSetLeavesNoAssetsAndNoOrphanObjects() throws Exception {
+        long projectId = createProject(owner, "产物清理项目");
+        ObjectNode payload = MAPPER.createObjectNode();
+        payload.put("prompt", "失败清理");
+        String taskId = UUID.randomUUID().toString();
+        insertTask(taskId, ownerId, projectId, "image", "running", payload, null, null, null, "canvas");
+        byte[] valid = png(20, 20, Color.CYAN);
+        byte[] unknown = new byte[] {0x00, 0x01, 0x02, 0x03, 0x05, 0x06};
+
+        // 第一份合法、第二份无法识别：整体失败，第一份已上传对象被清理
+        assertThatThrownBy(() -> captureService.capture(new CaptureRequest(ownerId, projectId, taskId, "image",
+                "canvas", payload, "p", "m", null, null, null,
+                List.of(new Output("ok.png", "image/png", valid), new Output("bad.bin", "image/png", unknown)))))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(error -> assertThat(((BusinessException) error).getStatus()).isEqualTo(502));
+        assertThat(storage.list("assets/projects/" + projectId + "/")).isEmpty();
+
+        // 声明为图片但内容是文本：类型不一致，拒绝收录
+        assertThatThrownBy(() -> captureService.capture(new CaptureRequest(ownerId, projectId, taskId, "image",
+                "canvas", payload, "p", "m", null, null, null,
+                List.of(new Output("fake.png", "image/png", "not really an image".getBytes(StandardCharsets.UTF_8))))))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(error -> assertThat(((BusinessException) error).getStatus()).isEqualTo(502));
+        assertThat(storage.list("assets/projects/" + projectId + "/")).isEmpty();
+
+        TestHttp.Response artifacts = owner.request("GET", "/api/asset-library/assets?scope=project&projectId="
+                + projectId + "&view=artifacts&size=100", null);
+        assertThat(artifacts.data().path("total").asLong()).isZero();
+
+        // 失败不阻塞后续成功重试：同一任务最终只留下完整且合法的一份产物
+        List<CapturedAsset> captured = captureService.capture(new CaptureRequest(ownerId, projectId, taskId, "image",
+                "canvas", payload, "p", "m", null, null, null, List.of(new Output("ok.png", "image/png", valid))));
+        assertThat(captured).hasSize(1);
+        assertThat(storage.list("assets/projects/" + projectId + "/")).hasSize(1);
+        TestHttp.Response after = owner.request("GET", "/api/asset-library/assets?scope=project&projectId=" + projectId
+                + "&view=artifacts&size=100", null);
+        assertThat(after.data().path("total").asLong()).isEqualTo(1L);
+        assertThat(after.data().path("items").get(0).path("id").asText()).isEqualTo(captured.get(0).assetId());
+    }
+
+    // ------------------------------------------------------------------ helpers
+
+    private void insertTask(String taskId, long userId, long projectId, String mediaType, String status,
+            JsonNode payload, String providerId, String modelId, String taskSource, String source) {
+        MediaGenerationTask task = new MediaGenerationTask();
+        task.setId(taskId);
+        task.setUserId(userId);
+        task.setProjectId(projectId);
+        task.setWorkspaceDir("./workspaces/closed-loop-test/" + projectId);
+        task.setMediaType(mediaType);
+        task.setProviderId(providerId == null ? "provider-x" : providerId);
+        task.setModelId(modelId == null ? "model-y" : modelId);
+        task.setStatus(status);
+        task.setProgress(10);
+        task.setRequestPayload(payload);
+        task.setResultFiles(MAPPER.createArrayNode());
+        task.setTaskSource(taskSource == null ? source : taskSource);
+        OffsetDateTime now = OffsetDateTime.now();
+        task.setCreatedAt(now);
+        task.setUpdatedAt(now);
+        taskMapper.insert(task);
+    }
+
+    private long createProject(TestHttp actor, String name) throws Exception {
+        TestHttp.Response response = actor.request("POST", "/api/workspaces/projects",
+                Map.of("name", name + "-" + UUID.randomUUID().toString().substring(0, 8)));
+        assertThat(response.status()).as(response.raw()).isEqualTo(200);
+        long id = response.data().path("id").asLong();
+        assertThat(id).isPositive();
+        return id;
+    }
+
+    private void addMember(TestHttp actor, long projectId, String username, String role) throws Exception {
+        TestHttp.Response response = actor.request("POST", "/api/workspaces/projects/" + projectId + "/members",
+                Map.of("username", username, "role", role));
+        assertThat(response.status()).as(response.raw()).isEqualTo(200);
+    }
+
+    private static byte[] png(int width, int height, Color color) throws Exception {
+        BufferedImage image = new BufferedImage(width, height, BufferedImage.TYPE_INT_RGB);
+        Graphics2D graphics = image.createGraphics();
+        try {
+            graphics.setColor(color);
+            graphics.fillRect(0, 0, width, height);
+        } finally {
+            graphics.dispose();
+        }
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        ImageIO.write(image, "png", out);
+        return out.toByteArray();
+    }
+}

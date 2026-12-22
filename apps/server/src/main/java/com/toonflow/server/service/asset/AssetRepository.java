@@ -222,6 +222,57 @@ public class AssetRepository {
                 new MapSqlParameterSource().addValue("id", assetId).addValue("now", now));
     }
 
+    /**
+     * #33 生成产物幂等入库：同一 (generation_task_id, generation_output_index) 已存在时不做任何写入，
+     * 返回 0 表示并发竞争下已有其他请求收录了该输出。
+     */
+    public int insertGeneratedAsset(AssetRow row, String generationMetadataJson, int generationOutputIndex) {
+        MapSqlParameterSource params = new MapSqlParameterSource()
+                .addValue("id", row.id())
+                .addValue("scope", row.scope())
+                .addValue("ownerUserId", row.ownerUserId())
+                .addValue("projectId", row.projectId())
+                .addValue("origin", row.origin())
+                .addValue("mediaType", row.mediaType())
+                .addValue("displayName", row.displayName())
+                .addValue("mimeType", row.mimeType())
+                .addValue("sizeBytes", row.sizeBytes())
+                .addValue("objectKey", row.objectKey())
+                .addValue("sha256", row.sha256())
+                .addValue("tagsJson", row.tagsJson() == null ? "[]" : row.tagsJson())
+                .addValue("curated", row.curated())
+                .addValue("status", "ready")
+                .addValue("version", 1L)
+                .addValue("generationTaskId", row.generationTaskId())
+                .addValue("generationMetadataJson", generationMetadataJson)
+                .addValue("generationOutputIndex", generationOutputIndex)
+                .addValue("createdBy", row.createdBy())
+                .addValue("createdAt", row.createdAt())
+                .addValue("updatedAt", row.updatedAt());
+        return jdbc.update("""
+                INSERT INTO asset_item (id, scope, owner_user_id, project_id, origin, media_type, display_name,
+                    mime_type, size_bytes, object_key, sha256, tags, favorite, curated, status, version,
+                    generation_task_id, generation_metadata, generation_output_index, created_by, created_at,
+                    updated_at)
+                VALUES (:id, :scope, NULL, CAST(:projectId AS BIGINT), :origin, :mediaType, :displayName, :mimeType,
+                    :sizeBytes, :objectKey, :sha256, CAST(:tagsJson AS jsonb), FALSE, :curated, :status, :version,
+                    :generationTaskId, CAST(:generationMetadataJson AS jsonb), :generationOutputIndex, :createdBy,
+                    :createdAt, :updatedAt)
+                ON CONFLICT (generation_task_id, generation_output_index)
+                    WHERE generation_task_id IS NOT NULL AND generation_output_index IS NOT NULL
+                DO NOTHING
+                """, params);
+    }
+
+    /** 按生成任务查询已收录产物，顺序与输出序号一致。 */
+    public List<AssetRow> findGeneratedByTask(String generationTaskId) {
+        return jdbc.query("SELECT " + ASSET_COLUMNS + """
+                FROM asset_item a
+                WHERE a.generation_task_id = :taskId AND a.deleted_at IS NULL
+                ORDER BY a.generation_output_index NULLS LAST, a.created_at
+                """, Map.of("taskId", generationTaskId), ASSET_MAPPER);
+    }
+
     public int updateAssetMetadata(String id, long expectedVersion, String name, String folderId, String tagsJson,
             boolean favorite, boolean curated, OffsetDateTime now) {
         return jdbc.update("""
