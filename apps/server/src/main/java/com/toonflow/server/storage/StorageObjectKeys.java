@@ -113,6 +113,28 @@ public final class StorageObjectKeys {
         return "projects/" + projectId + "/files/" + fileId + "/v" + revision + "/content";
     }
 
+    /**
+     * 工作区逻辑文件的一次写入尝试对象（#19）：projects/{projectId}/files/{fileId}/v{revision}/{attemptId}/content。
+     *
+     * <p>每次写入（含并发同 expectedRevision 的竞争写入）都使用独立 attemptId，保证对象键全局唯一、
+     * 不原地覆盖任何已存在对象；只有数据库条件切换成功的那个尝试对象才会成为当前指针。</p>
+     */
+    public static String workspaceFileAttempt(long projectId, UUID fileId, long revision, UUID attemptId) {
+        if (projectId <= 0) {
+            throw new IllegalArgumentException("projectId 必须为正整数");
+        }
+        if (fileId == null) {
+            throw new IllegalArgumentException("fileId 不能为空");
+        }
+        if (revision < 1) {
+            throw new IllegalArgumentException("revision 必须 >= 1");
+        }
+        if (attemptId == null) {
+            throw new IllegalArgumentException("attemptId 不能为空");
+        }
+        return "projects/" + projectId + "/files/" + fileId + "/v" + revision + "/" + attemptId + "/content";
+    }
+
     /** 工作区逻辑文件任意子资源（如缩略图/附件）：path 逐段校验，不允许穿越。 */
     public static String workspaceFileResource(long projectId, UUID fileId, long revision, String resourcePath) {
         baseWorkspace(projectId, fileId, revision);
