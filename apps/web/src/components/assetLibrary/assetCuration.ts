@@ -1,4 +1,5 @@
 import type { AssetLibraryView, AssetView } from "./types";
+import { formatDuration } from "./assetFormat";
 
 /**
  * #33 生成产物精选与详情展示的纯逻辑（不依赖 DOM，便于单测）。
@@ -47,7 +48,61 @@ export interface GenerationInfo {
 const SOURCE_LABELS: Record<string, string> = {
   canvas: "画布",
   agent: "助手",
+  composition: "成片合成",
 };
+
+/**
+ * #38 成片合成的脱敏元数据（source=composition）：展示格式与合成参数，
+ * 输入只给出计数与画布追溯汇总（不含对象键或他人不可见素材内容）。
+ */
+function describeCompositionMeta(meta: Record<string, unknown>): GenerationInfo {
+  const format = text(meta.format);
+  const params: GenerationParamItem[] = [];
+  const jobId = text(meta.jobId);
+  if (jobId) params.push({ label: "任务", value: jobId });
+  const width = finiteNumber(meta.width);
+  const height = finiteNumber(meta.height);
+  if (width !== null && height !== null && width > 0 && height > 0) {
+    params.push({ label: "分辨率", value: `${width}×${height}` });
+  }
+  const fps = finiteNumber(meta.fps);
+  if (fps !== null && fps > 0) params.push({ label: "帧率", value: `${fps} fps` });
+  const durationMs = finiteNumber(meta.durationMs);
+  if (durationMs !== null && durationMs >= 0) {
+    params.push({ label: "时长", value: formatDuration(durationMs) });
+  }
+
+  const inputs = Array.isArray(meta.inputs) ? meta.inputs : [];
+  let videoCount = 0;
+  let audioCount = 0;
+  const nodeIds = new Set<string>();
+  const canvasIds = new Set<string>();
+  for (const entry of inputs) {
+    const item = asRecord(entry);
+    if (!item) continue;
+    const role = text(item.role);
+    if (role === "video") videoCount += 1;
+    else if (role === "audio") audioCount += 1;
+    const nodeId = text(item.sourceNodeId);
+    if (nodeId) nodeIds.add(nodeId);
+    const canvasId = text(item.sourceCanvasId);
+    if (canvasId) canvasIds.add(canvasId);
+  }
+  if (videoCount > 0) params.push({ label: "视频片段", value: `${videoCount} 段` });
+  if (audioCount > 0) params.push({ label: "音频轨", value: `${audioCount} 条` });
+  const canvasParts: string[] = [];
+  if (nodeIds.size > 0) canvasParts.push(`${nodeIds.size} 个节点`);
+  if (canvasIds.size > 0) canvasParts.push(`${canvasIds.size} 个画布`);
+  if (canvasParts.length > 0) params.push({ label: "画布来源", value: canvasParts.join(" · ") });
+
+  return {
+    sourceLabel: "成片合成",
+    modelLabel: "",
+    workflowLabel: "",
+    outputLabel: format.toUpperCase(),
+    params,
+  };
+}
 
 function asRecord(value: unknown): Record<string, unknown> | null {
   if (value === null || value === undefined || typeof value !== "object" || Array.isArray(value)) return null;
@@ -93,6 +148,7 @@ export function describeGenerationMeta(asset: AssetView | null | undefined): Gen
     meta = asRecord(raw);
   }
   if (!meta) return null;
+  if (text(meta.source) === "composition") return describeCompositionMeta(meta);
 
   const source = text(meta.taskSource);
   const sourceLabel = source ? SOURCE_LABELS[source] ?? source : "";
