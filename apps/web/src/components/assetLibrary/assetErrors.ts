@@ -57,6 +57,17 @@ export function describeAssetError(error: unknown, fallback: string): string {
     return "仅支持图片、音视频与文本类文件，且文件内容需与扩展名一致";
   }
   if (code === "IDEMPOTENCY_CONFLICT") return "上传请求与之前不一致，请重新上传";
+  if (code === "IDEMPOTENCY_KEY_CONFLICT") return "本次操作编号已失效，请重试";
+  if (code === "IDEMPOTENCY_KEY_REQUIRED" || code === "INVALID_IDEMPOTENCY_KEY") {
+    return "缺少有效的操作编号，请重新打开确认窗口";
+  }
+  if (code === "SOURCE_UNAVAILABLE") return "原件暂不可用，当前副本保持不变，请稍后重试";
+  if (code === "SOURCE_VERSION_CONFLICT") return "原件在你确认期间已更新，请刷新后重新确认";
+  if (code === "COPY_TARGET_GONE") return "目标副本已不存在，请刷新素材列表后重试";
+  if (code === "NOT_A_COPY") return "只有项目中的复制副本才能从原件主动更新";
+  if (code === "INVALID_VERSION") return "素材版本已变化，请刷新后重试";
+  if (code === "TARGET_PROJECT_REQUIRED") return serverMessage(error) || "请先选择可写入的目标项目";
+  if (code === "INVALID_TARGET_PROJECT") return serverMessage(error) || "目标项目不可用，请重新选择";
   const message = serverMessage(error);
   if (message) return message;
   if (isRecord(error) && error.isAxiosError === true && !isRecord(error.response)) {

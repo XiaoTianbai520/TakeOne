@@ -67,6 +67,19 @@ public final class StorageObjectKeys {
         return assetObject(scope, ownerUserId, projectId, assetId, version, "preview");
     }
 
+    /**
+     * 主动更新（#26）的一次写入尝试：{@code assets/.../{assetId}/v{revision}/{attemptId}/{kind}}。
+     * attemptId 由服务端生成，使并发尝试写入互不覆盖的对象；提交成功后由业务层原子切换指针并清理旧对象。
+     */
+    public static String assetAttemptObject(String scope, Long ownerUserId, Long projectId, UUID assetId,
+            long revision, String attemptId, String kind) {
+        AssetLocation location = forAsset(scope, ownerUserId, projectId, assetId, revision);
+        requireSegment(attemptId, "attemptId");
+        String safeKind = requireKind(kind);
+        return "assets/" + location.ownerSegment() + "/" + location.assetId() + "/v" + location.version() + "/"
+                + attemptId + "/" + safeKind;
+    }
+
     private static String requireKind(String kind) {
         return switch (kind) {
             case "original", "thumbnail", "preview" -> kind;

@@ -5,6 +5,7 @@ import com.toonflow.server.service.asset.AssetDtos.AbortResult;
 import com.toonflow.server.service.asset.AssetDtos.AssetList;
 import com.toonflow.server.service.asset.AssetDtos.AssetView;
 import com.toonflow.server.service.asset.AssetDtos.CompleteRequest;
+import com.toonflow.server.service.asset.AssetDtos.CopyAssetRequest;
 import com.toonflow.server.service.asset.AssetDtos.CreateFolderRequest;
 import com.toonflow.server.service.asset.AssetDtos.CreateUploadRequest;
 import com.toonflow.server.service.asset.AssetDtos.FolderList;
@@ -15,9 +16,11 @@ import com.toonflow.server.service.asset.AssetDtos.PartsResponse;
 import com.toonflow.server.service.asset.AssetDtos.TagList;
 import com.toonflow.server.service.asset.AssetDtos.TextContent;
 import com.toonflow.server.service.asset.AssetDtos.UpdateAssetRequest;
+import com.toonflow.server.service.asset.AssetDtos.UpdateFromSourceRequest;
 import com.toonflow.server.service.asset.AssetDtos.UpdateFolderRequest;
 import com.toonflow.server.service.asset.AssetDtos.UploadSessionView;
 import com.toonflow.server.service.asset.AssetLibraryService;
+import com.toonflow.server.service.asset.AssetCopyService;
 import com.toonflow.server.service.user.UserIdentity;
 import com.toonflow.server.storage.ObjectStorage;
 import jakarta.servlet.http.HttpServletRequest;
@@ -39,6 +42,7 @@ import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -53,10 +57,13 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/asset-library")
 public class AssetLibraryController {
     private final AssetLibraryService service;
+    private final AssetCopyService copyService;
     private final UserIdentity identity;
 
-    public AssetLibraryController(AssetLibraryService service, UserIdentity identity) {
+    public AssetLibraryController(AssetLibraryService service, AssetCopyService copyService,
+            UserIdentity identity) {
         this.service = service;
+        this.copyService = copyService;
         this.identity = identity;
     }
 
@@ -199,6 +206,41 @@ public class AssetLibraryController {
             @RequestParam(required = false) Boolean confirm) {
         long userId = identity.resolve(request);
         return ApiResponse.success(service.deleteAsset(userId, id, expectedVersion, confirm));
+    }
+
+    /**
+     * 复制为项目副本（#26）：来源需可读、目标项目需可写；请求体必须带幂等键。
+     * 返回新建的独立项目素材视图（复制 / 主动更新的共享确认与授权规则在 {@link AssetCopyService}）。
+     */
+    @PostMapping("/assets/{id}/copy")
+    public ApiResponse<AssetView> copyToProject(HttpServletRequest request, @PathVariable String id,
+            @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
+            @RequestBody(required = false) CopyAssetRequest body) {
+        long userId = identity.resolve(request);
+        CopyAssetRequest effective = body;
+        if (idempotencyKey != null && !idempotencyKey.isBlank()
+                && (body == null || body.idempotencyKey() == null || body.idempotencyKey().isBlank())) {
+            effective = new CopyAssetRequest(body == null ? null : body.targetProjectId(), idempotencyKey);
+        }
+        return ApiResponse.success(copyService.copyToProject(userId, id, effective));
+    }
+
+    /**
+     * 主动用原件当前内容更新一个项目副本（#26）：只动被选中的副本，保留目标素材 ID并递增版本。
+     * 两端授权每次重验；未带或带过期 expectedVersion/sourceVersion、撤权、原件不可用、存储失败均不破坏现有副本。
+     */
+    @PostMapping("/assets/{id}/update-from-source")
+    public ApiResponse<AssetView> updateFromSource(HttpServletRequest request, @PathVariable String id,
+            @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
+            @RequestBody(required = false) UpdateFromSourceRequest body) {
+        long userId = identity.resolve(request);
+        UpdateFromSourceRequest effective = body;
+        if (idempotencyKey != null && !idempotencyKey.isBlank()
+                && (body == null || body.idempotencyKey() == null || body.idempotencyKey().isBlank())) {
+            effective = new UpdateFromSourceRequest(body == null ? null : body.expectedVersion(),
+                    body == null ? null : body.sourceVersion(), idempotencyKey);
+        }
+        return ApiResponse.success(copyService.updateFromSource(userId, id, effective));
     }
 
     // ------------------------------------------------------------------ folders & tags

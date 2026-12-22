@@ -387,10 +387,106 @@ test("素材库浮窗保存成品并从浮窗拖回画布", async ({ page }) => 
   await expect(ownership).toContainText("当前归属：个人素材库（仅自己可见）");
   await expect(library.getByText("私有.png", { exact: true })).toBeVisible();
   await expect(library.getByText("收藏.png", { exact: true })).toHaveCount(0);
+  // #26 个人素材复制到项目：明确展示目标项目、共享范围与内容；取消不留记录，确认后得到独立项目副本。
+  const copyDialog = page.locator('[data-testid="asset-copy-dialog"]');
+  const copyTarget = page.locator('[data-testid="asset-copy-target"]');
+  const copyConfirm = page.locator('[data-testid="asset-copy-confirm"]');
+  const copySummary = page.locator('[data-testid="asset-copy-summary"]');
+  const shareScope = page.locator('[data-testid="asset-copy-share-scope"]');
+  const operationNotice = library.locator('[data-testid="asset-copy-update-notice"]');
+  const privateCard = library.locator(".assetCard").filter({ hasText: "私有.png" });
+  const pickCopyTarget = async () => {
+    await expect(copyDialog).toBeVisible();
+    await expect(copyDialog.getByText("仅列出你有写入权限的项目")).toBeVisible();
+    await copyTarget.click();
+    await page.locator(".el-select-dropdown__item:visible", { hasText: "素材复用" }).first().click();
+  };
+  await privateCard.hover();
+  await privateCard.locator('[data-testid="asset-copy-trigger"]').click();
+  await expect(copyDialog).toBeVisible();
+  await expect(copyConfirm).toBeDisabled();
+  await expect(copySummary).toHaveCount(0);
+  await pickCopyTarget();
+  await expect(copySummary).toBeVisible();
+  await expect(copySummary).toContainText("内容：私有.png");
+  await expect(copySummary).toContainText("v1");
+  await expect(copySummary).toContainText("独立素材 ID");
+  await expect(shareScope).toContainText("目标项目「素材复用」");
+  await expect(shareScope).toContainText("全体成员可读");
+  await expect(shareScope).toContainText("不会共享你的个人原件或私有上下文");
+  await expect(copyConfirm).toBeEnabled();
+  await page.locator('[data-testid="asset-copy-cancel"]').click();
+  await expect(copyDialog).toBeHidden();
+  await projectTab.click();
+  await expect(ownership).toContainText("当前归属：项目素材库「素材复用」");
+  await expect(library.locator(".assetCard").filter({ hasText: "私有.png" })).toHaveCount(0);
+  await expect(operationNotice).toHaveCount(0);
+  await personalTab.click();
+  await expect(ownership).toContainText("当前归属：个人素材库（仅自己可见）");
+  await expect(privateCard).toBeVisible();
+  await privateCard.hover();
+  await privateCard.locator('[data-testid="asset-copy-trigger"]').click();
+  await pickCopyTarget();
+  await expect(copySummary).toBeVisible();
+  await expect(copyConfirm).toBeEnabled();
+  await copyConfirm.click();
+  await expect(copyDialog).toBeHidden();
+  await expect(operationNotice).toBeVisible();
+  await expect(operationNotice).toContainText("已复制到项目「素材复用」");
+  await expect(operationNotice).toContainText("素材 ID");
+  await expect(privateCard).toHaveCount(1);
   await projectTab.click();
   await expect(ownership).toContainText("当前归属：项目素材库「素材复用」");
   await expect(savedAsset).toBeVisible();
-  await expect(library.getByText("私有.png", { exact: true })).toHaveCount(0);
+  const projectCopyCard = library
+    .locator(".assetCard")
+    .filter({ hasText: "私有.png" })
+    .filter({ has: page.locator('[data-testid="asset-update-source-trigger"]') });
+  const projectCopyProvenance = projectCopyCard.locator('[data-testid="asset-copy-provenance"]');
+  await expect(projectCopyCard).toHaveCount(1);
+  await expect(projectCopyProvenance).toContainText("副本 · 来源 个人素材库 v1");
+  // #26 主动更新：原件升版不自动同步；取消不改动副本，确认后保留项目素材 ID 并显示当前同步结果。
+  const personalListRes = await page.request.get("/api/asset-library/assets?scope=personal&view=recent&size=100");
+  expect(personalListRes.status()).toBe(200);
+  const personalPayload = (await personalListRes.json()) as {
+    data?: { items?: Array<{ id: string; name: string; version: number }> };
+  };
+  const privateOriginal = (personalPayload.data?.items ?? []).find(item => item.name === "私有.png");
+  if (!privateOriginal) throw new Error("个人素材库未找到原件 私有.png");
+  const renameRes = await page.request.patch(`/api/asset-library/assets/${privateOriginal.id}`, {
+    data: { expectedVersion: privateOriginal.version, name: "私有-新版.png" },
+  });
+  expect(renameRes.status()).toBe(200);
+  await expect(projectCopyProvenance).toContainText("副本 · 来源 个人素材库 v1");
+  const updateDialog = page.locator('[data-testid="asset-update-dialog"]');
+  const updateStatus = page.locator('[data-testid="asset-update-status"]');
+  const updateConfirm = page.locator('[data-testid="asset-update-confirm"]');
+  await projectCopyCard.hover();
+  await projectCopyCard.locator('[data-testid="asset-update-source-trigger"]').click();
+  await expect(updateDialog).toBeVisible();
+  await expect(updateStatus).toContainText("原件已有新版本 v2");
+  await expect(updateStatus).toContainText("上次同步自原件 v1");
+  await expect(updateConfirm).toBeEnabled();
+  await page.locator('[data-testid="asset-update-cancel"]').click();
+  await expect(updateDialog).toBeHidden();
+  await expect(projectCopyProvenance).toContainText("副本 · 来源 个人素材库 v1");
+  await expect(projectCopyCard).toHaveCount(1);
+  await projectCopyCard.hover();
+  await projectCopyCard.locator('[data-testid="asset-update-source-trigger"]').click();
+  await expect(updateDialog).toBeVisible();
+  await expect(updateStatus).toContainText("原件已有新版本 v2");
+  await expect(updateConfirm).toBeEnabled();
+  await updateConfirm.click();
+  await expect(updateDialog).toBeHidden();
+  await expect(operationNotice).toBeVisible();
+  await expect(operationNotice).toContainText("已从原件更新「私有.png」");
+  await expect(operationNotice).toContainText("副本 v2");
+  await expect(operationNotice).toContainText("当前同步自原件 v2");
+  await expect(operationNotice).toContainText("素材 ID 保持不变");
+  await expect(projectCopyProvenance).toContainText("副本 · 来源 个人素材库 v2");
+  await expect(projectCopyCard).toHaveCount(1);
+  await expect(savedAsset).toBeVisible();
+  await expect(library.getByText("私有-新版.png", { exact: true })).toHaveCount(0);
   const paneBefore = await pane.boundingBox();
   const transformPane = page.locator(".vue-flow__transformationpane");
   const transformBefore = await transformPane.evaluate(element => element.getAttribute("style"));
