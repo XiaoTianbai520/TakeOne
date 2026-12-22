@@ -18,6 +18,8 @@ export interface AssetCapabilities {
   canDelete: boolean;
   canCurate: boolean;
   canCopyToProject: boolean;
+  /** 项目中的副本：当前用户可读原件且可写目标项目。 */
+  canUpdateFromSource: boolean;
 }
 
 export interface AssetView {
@@ -46,6 +48,14 @@ export interface AssetView {
   sourceAssetId: string | null;
   sourceVersion: number | null;
   sourceProjectId: number | null;
+  /** 来源素材所在作用域（personal | project）；非副本为 null。 */
+  sourceScope?: AssetScope | string | null;
+  /** 共享者用户 id 与显示名（仅副本有值）。 */
+  sharedByUserId?: number | null;
+  sharedByName?: string | null;
+  /** 共享时间（ISO 8601）。 */
+  sharedAt?: string | null;
+  status?: string;
   generationTaskId: string | null;
   generationMeta: unknown;
   hasWorkflow: boolean;
@@ -190,4 +200,24 @@ export interface AssetTextContent {
   returnedBytes: number;
   totalBytes: number;
   truncated: boolean;
+}
+
+/** 复制个人/项目素材到目标项目；idempotencyKey 标识同一次复制操作，重试须复用。 */
+export interface CopyAssetRequest {
+  targetProjectId: number;
+  idempotencyKey?: string;
+}
+
+/** 用原件的新内容主动更新项目副本；expectedVersion 为副本乐观锁版本。 */
+export interface UpdateFromSourceRequest {
+  expectedVersion: number;
+  sourceVersion?: number | null;
+  idempotencyKey?: string;
+}
+
+/** 可接收副本的候选项目（来自工作区项目列表，仅保留可写角色在 UI 层筛选）。 */
+export interface CopyProjectOption {
+  id: number;
+  name: string;
+  role: string;
 }

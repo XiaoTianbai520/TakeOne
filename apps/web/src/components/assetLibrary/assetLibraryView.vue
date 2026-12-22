@@ -206,6 +206,13 @@
           </div>
         </div>
 
+        <div v-if="operationNotice" class="operationNotice" :class="`is-${operationNotice.kind}`" role="status" data-testid="asset-copy-update-notice">
+          <span class="operationNoticeText">{{ operationNotice.text }}</span>
+          <button type="button" class="operationNoticeClose" aria-label="关闭操作提示" @click="operationNotice = null">
+            <IconX :size="14" aria-hidden="true" />
+          </button>
+        </div>
+
         <!-- 加载失败 -->
         <div v-if="loadError" class="libraryState libraryStateError" role="alert">
           <IconAlertCircle :size="30" aria-hidden="true" />
@@ -257,7 +264,9 @@
               @preview="openPreview(asset)"
               @download="downloadAsset(asset)"
               @favorite="toggleFavorite(asset)"
-              @move="openAssetMove(asset)" />
+              @move="openAssetMove(asset)"
+              @copy="openCopyDialog(asset)"
+              @updateSource="openUpdateDialog(asset)" />
           </div>
           <div class="libraryFoot">
             <span class="footCount">共 {{ total }} 个素材 · 已显示 {{ items.length }} 个</span>
@@ -300,6 +309,136 @@
       :busy="moveBusy"
       :error="moveError"
       @confirm="confirmMove" />
+
+    <!-- 复制到项目：确认目标项目、共享范围与内容 -->
+    <el-dialog
+      v-model="copyOpen"
+      title="复制到项目"
+      width="540px"
+      append-to-body
+      :close-on-click-modal="false"
+      :close-on-press-escape="!copySubmitting"
+      :show-close="!copySubmitting"
+      @closed="onCopyDialogClosed">
+      <div v-if="copyAssetRef" class="copyDialogBody" data-testid="asset-copy-dialog">
+        <p class="copyLead">
+          将素材「<strong>{{ copyAssetRef.name }}</strong>」复制到目标项目，复制完成后得到独立的项目素材副本。
+        </p>
+
+        <div class="copyField">
+          <span class="copyLabel" id="asset-copy-target-label">目标项目</span>
+          <el-select
+            v-model="copyTargetId"
+            class="copyTargetSelect"
+            data-testid="asset-copy-target"
+            aria-labelledby="asset-copy-target-label"
+            placeholder="选择要共享到的项目"
+            :loading="copyProjectsLoading"
+            :disabled="copySubmitting || copyProjectsLoading"
+            filterable
+            @change="onCopyTargetChange">
+            <el-option
+              v-for="project in copyTargets"
+              :key="project.id"
+              :label="project.name"
+              :value="project.id" />
+          </el-select>
+          <p v-if="copyProjectsLoading" class="copyHint" role="status">正在加载可写入的项目…</p>
+          <p v-else-if="copyProjectsError" class="copyErrorText" role="alert" data-testid="asset-copy-targets-error">
+            {{ copyProjectsError }}
+            <button type="button" class="copyTextBtn" @click="retryCopyProjects">重试</button>
+          </p>
+          <p v-else-if="!copyTargets.length" class="copyHint" data-testid="asset-copy-no-targets">
+            没有可写入的目标项目。你需要拥有其他项目的编辑权限（所有者 / 管理者 / 编辑者），且不能复制到素材当前所在的项目。
+          </p>
+          <p v-else class="copyHint">仅列出你有写入权限的项目；复制到其他项目后，该项目成员可读取这份副本。</p>
+        </div>
+
+        <div v-if="copySummary" class="copySummary" data-testid="asset-copy-summary">
+          <p class="copySummaryLine" data-testid="asset-copy-summary-content">{{ copySummary.contentLine }}</p>
+          <p class="copySummaryLine" data-testid="asset-copy-share-scope">{{ copySummary.shareLine }}</p>
+          <p class="copySummaryLine copySummaryMuted">{{ copySummary.independenceLine }}</p>
+        </div>
+
+        <p v-if="copyError" class="copyErrorText" role="alert" data-testid="asset-copy-error">{{ copyError }}</p>
+      </div>
+      <template #footer>
+        <div class="copyDialogFooter">
+          <liquidButton variant="glass" shape="pill" :disabled="copySubmitting" data-testid="asset-copy-cancel" @click="closeCopyDialog">
+            取消
+          </liquidButton>
+          <liquidButton
+            variant="primary"
+            shape="pill"
+            :loading="copySubmitting"
+            :disabled="!copyCanConfirm"
+            data-testid="asset-copy-confirm"
+            @click="confirmCopy">
+            {{ copySubmitting ? "正在复制…" : "确认复制" }}
+          </liquidButton>
+        </div>
+      </template>
+    </el-dialog>
+
+    <!-- 从原件主动更新副本：明确选择后才更新，未选中副本保持不变 -->
+    <el-dialog
+      v-model="updateOpen"
+      title="从原件更新副本"
+      width="580px"
+      append-to-body
+      :close-on-click-modal="false"
+      :close-on-press-escape="!updateSubmitting"
+      :show-close="!updateSubmitting"
+      @closed="onUpdateDialogClosed">
+      <div v-if="updateCopy" class="copyDialogBody" data-testid="asset-update-dialog">
+        <p class="copyLead">
+          用原件的最新内容替换副本「<strong>{{ updateCopy.name }}</strong>」的内容；更新后副本素材 ID 保持不变，未选中的副本与其他项目不受影响。
+        </p>
+
+        <div v-if="updateProvenance" class="copySummary" data-testid="asset-update-provenance">
+          <p class="copySummaryLine">{{ updateProvenance.short }}</p>
+          <p class="copySummaryLine copySummaryMuted">{{ updateProvenance.detail }}</p>
+        </div>
+
+        <div v-if="updateSourceLoading" class="copyHint" role="status">正在检查原件的最新版本…</div>
+        <template v-else>
+          <div class="copyVersionGrid">
+            <p class="copySummaryLine" data-testid="asset-update-copy-line">{{ updateEvaluation.copyLine }}</p>
+            <p class="copySummaryLine" data-testid="asset-update-source-line">{{ updateEvaluation.sourceLine }}</p>
+          </div>
+          <p
+            class="copyStatusLine"
+            :class="`is-${updateEvaluation.state}`"
+            role="status"
+            data-testid="asset-update-status">
+            {{ updateEvaluation.statusLine }}
+          </p>
+          <p class="copySummaryLine copySummaryMuted">{{ updateEvaluation.detailLine }}</p>
+          <div v-if="updateSourceError" class="copyNotice copyNoticeError" role="alert" data-testid="asset-update-source-error">
+            <p>{{ updateSourceError }}</p>
+            <button type="button" class="copyTextBtn" @click="retryUpdateSource">重新读取原件</button>
+          </div>
+        </template>
+
+        <p v-if="updateError" class="copyErrorText" role="alert" data-testid="asset-update-error">{{ updateError }}</p>
+      </div>
+      <template #footer>
+        <div class="copyDialogFooter">
+          <liquidButton variant="glass" shape="pill" :disabled="updateSubmitting" data-testid="asset-update-cancel" @click="closeUpdateDialog">
+            取消
+          </liquidButton>
+          <liquidButton
+            variant="primary"
+            shape="pill"
+            :loading="updateSubmitting"
+            :disabled="!updateCanConfirm"
+            data-testid="asset-update-confirm"
+            @click="confirmUpdateSource">
+            {{ updateSubmitting ? "正在更新…" : "确认更新副本" }}
+          </liquidButton>
+        </div>
+      </template>
+    </el-dialog>
   </section>
 </template>
 
@@ -345,12 +484,16 @@ import {
   type FolderOption,
 } from "./assetFolders";
 import {
+  copyAsset,
   createFolder,
   deleteFolder,
+  getAsset,
   getFolderTree,
   listAssets,
+  listCopyProjects,
   listTags,
   updateAsset,
+  updateAssetFromSource,
   updateFolder,
 } from "./api";
 import type {
@@ -360,11 +503,31 @@ import type {
   AssetScope,
   AssetSort,
   AssetView,
+  CopyProjectOption,
   FolderNode,
   FolderView,
   TagCount,
 } from "./types";
-import { describeAssetError, isAssetConflictError } from "./assetErrors";
+import { assetErrorCode, describeAssetError, isAssetConflictError } from "./assetErrors";
+import {
+  beginCopyOperation,
+  beginUpdateOperation,
+  buildCopyRequest,
+  buildUpdateRequest,
+  copyErrorAction,
+  copyProvenance,
+  copyResultMessage,
+  copyShareSummary,
+  copyTargetProjects,
+  evaluateUpdateSource,
+  newIdempotencyKey,
+  retargetCopyOperation,
+  retargetUpdateOperation,
+  updateErrorAction,
+  updateResultMessage,
+  type CopyOperation,
+  type UpdateOperation,
+} from "./assetCopy";
 import { triggerDownload } from "./playback";
 
 const PAGE_SIZE = 24;
@@ -423,10 +586,35 @@ const moveCurrentTargetId = ref<string | null>(null);
 const moveBusy = ref(false);
 const moveError = ref("");
 
+const operationNotice = ref<{ kind: "copy" | "update"; text: string } | null>(null);
+
+const copyOpen = ref(false);
+const copyAssetRef = ref<AssetView | null>(null);
+const copyProjects = ref<CopyProjectOption[]>([]);
+const copyProjectsLoading = ref(false);
+const copyProjectsError = ref("");
+const copyTargetId = ref<number | null>(null);
+const copyOperation = ref<CopyOperation | null>(null);
+const copySubmitting = ref(false);
+const copyError = ref("");
+
+const updateOpen = ref(false);
+const updateCopy = ref<AssetView | null>(null);
+const updateSource = ref<AssetView | null>(null);
+const updateSourceLoading = ref(false);
+const updateSourceError = ref("");
+const updateOperation = ref<UpdateOperation | null>(null);
+const updateSubmitting = ref(false);
+const updateError = ref("");
+
 let listSeq = 0;
 let listAbort: AbortController | null = null;
 let foldersSeq = 0;
 let tagsSeq = 0;
+let copySeq = 0;
+let copyAbort: AbortController | null = null;
+let updateSeq = 0;
+let updateAbort: AbortController | null = null;
 let searchTimer: ReturnType<typeof setTimeout> | null = null;
 let refreshTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -449,6 +637,33 @@ const moveTargetName = computed(() => {
   if (!target) return "";
   return moveMode.value === "folder" ? (target as FolderView).name : (target as AssetView).name;
 });
+
+const copyTargets = computed<CopyProjectOption[]>(() =>
+  copyTargetProjects(copyProjects.value, copyAssetRef.value?.projectId ?? null),
+);
+const selectedCopyProject = computed<CopyProjectOption | null>(
+  () => copyTargets.value.find(project => project.id === copyTargetId.value) ?? null,
+);
+const copySummary = computed(() =>
+  copyAssetRef.value ? copyShareSummary(copyAssetRef.value, selectedCopyProject.value) : null,
+);
+const copyCanConfirm = computed(
+  () =>
+    !!selectedCopyProject.value &&
+    !!copyOperation.value &&
+    !!buildCopyRequest(copyOperation.value) &&
+    !copySubmitting.value,
+);
+const updateEvaluation = computed(() => evaluateUpdateSource(updateCopy.value, updateSource.value));
+const updateProvenance = computed(() => (updateCopy.value ? copyProvenance(updateCopy.value) : null));
+const updateCanConfirm = computed(
+  () =>
+    updateEvaluation.value.canConfirm &&
+    !updateSourceLoading.value &&
+    !updateSubmitting.value &&
+    !!updateOperation.value &&
+    !!buildUpdateRequest(updateOperation.value),
+);
 
 const typeFilters: Array<{ value: AssetMediaType; label: string; icon: unknown }> = [
   { value: "image", label: "图片", icon: IconPhoto },
@@ -753,6 +968,253 @@ function onUploaded(): void {
   }, 120);
 }
 
+// ------------------------------------------------------------------ 复制到项目 / 从原件主动更新
+
+function isRequestCanceled(error: unknown): boolean {
+  const maybe = error as { code?: unknown; name?: unknown } | null;
+  return (
+    !!maybe &&
+    (maybe.code === "ERR_CANCELED" || maybe.name === "CanceledError" || maybe.name === "AbortError")
+  );
+}
+
+async function fetchCopyProjects(seq: number): Promise<void> {
+  copyProjectsLoading.value = true;
+  copyProjectsError.value = "";
+  copyAbort?.abort();
+  const controller = new AbortController();
+  copyAbort = controller;
+  try {
+    const list = await listCopyProjects(controller.signal);
+    if (seq !== copySeq) return;
+    copyProjects.value = list;
+    if (copyTargetId.value !== null && !copyTargets.value.some(project => project.id === copyTargetId.value)) {
+      copyTargetId.value = null;
+      const asset = copyAssetRef.value;
+      copyOperation.value = asset ? beginCopyOperation({ sourceAssetId: asset.id, targetProjectId: null }) : null;
+    }
+  } catch (error) {
+    if (seq !== copySeq || isRequestCanceled(error)) return;
+    copyProjects.value = [];
+    copyProjectsError.value = describeAssetError(error, "可写入的项目加载失败，请重试");
+  } finally {
+    if (seq === copySeq) copyProjectsLoading.value = false;
+  }
+}
+
+function openCopyDialog(asset: AssetView): void {
+  if (!asset.capabilities.canCopyToProject) return;
+  copySeq += 1;
+  const seq = copySeq;
+  copyAbort?.abort();
+  copyAbort = null;
+  copyAssetRef.value = asset;
+  copyProjects.value = [];
+  copyProjectsLoading.value = true;
+  copyProjectsError.value = "";
+  copyTargetId.value = null;
+  copyOperation.value = beginCopyOperation({ sourceAssetId: asset.id, targetProjectId: null });
+  copySubmitting.value = false;
+  copyError.value = "";
+  copyOpen.value = true;
+  void fetchCopyProjects(seq);
+}
+
+function retryCopyProjects(): void {
+  if (copyProjectsLoading.value) return;
+  copySeq += 1;
+  void fetchCopyProjects(copySeq);
+}
+
+function onCopyTargetChange(value: unknown): void {
+  const asset = copyAssetRef.value;
+  if (!asset || copySubmitting.value) return;
+  const targetId = typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : null;
+  const previous = copyOperation.value;
+  copyOperation.value =
+    previous && previous.sourceAssetId === asset.id
+      ? retargetCopyOperation(previous, targetId)
+      : beginCopyOperation({ sourceAssetId: asset.id, targetProjectId: targetId });
+  copyError.value = "";
+}
+
+function closeCopyDialog(): void {
+  if (copySubmitting.value) return;
+  copyOpen.value = false;
+}
+
+function clearCopyState(): void {
+  copySeq += 1;
+  copyAbort?.abort();
+  copyAbort = null;
+  copyAssetRef.value = null;
+  copyProjects.value = [];
+  copyProjectsLoading.value = false;
+  copyProjectsError.value = "";
+  copyTargetId.value = null;
+  copyOperation.value = null;
+  copySubmitting.value = false;
+  copyError.value = "";
+}
+
+function onCopyDialogClosed(): void {
+  if (copyOpen.value) return;
+  clearCopyState();
+}
+
+async function confirmCopy(): Promise<void> {
+  const asset = copyAssetRef.value;
+  const op = copyOperation.value;
+  const target = selectedCopyProject.value;
+  const payload = buildCopyRequest(op);
+  if (!asset || !op || !target || !payload || copySubmitting.value) return;
+  copySubmitting.value = true;
+  copyError.value = "";
+  const seq = copySeq;
+  try {
+    const created = await copyAsset(asset.id, payload);
+    if (seq !== copySeq) return;
+    operationNotice.value = { kind: "copy", text: copyResultMessage(created, target) };
+    ElMessage.success("已复制到项目");
+    copyOpen.value = false;
+    void fetchAssets(false);
+    void reloadTags();
+  } catch (error) {
+    if (seq !== copySeq || isRequestCanceled(error)) return;
+    copyError.value = describeAssetError(error, "复制失败，未创建任何项目副本，请重试");
+    if (copyErrorAction(assetErrorCode(error)) === "renew") {
+      // 幂等键失效/冲突时，视为一次新的复制操作。
+      copyOperation.value = beginCopyOperation({ sourceAssetId: asset.id, targetProjectId: target.id });
+    }
+  } finally {
+    if (seq === copySeq) copySubmitting.value = false;
+  }
+}
+
+async function loadUpdateSource(seq: number): Promise<void> {
+  const copy = updateCopy.value;
+  const sourceAssetId = copy?.sourceAssetId;
+  if (!copy || !sourceAssetId) return;
+  updateAbort?.abort();
+  const controller = new AbortController();
+  updateAbort = controller;
+  updateSourceLoading.value = true;
+  updateSourceError.value = "";
+  try {
+    const source = await getAsset(sourceAssetId, controller.signal);
+    if (seq !== updateSeq || updateCopy.value?.id !== copy.id) return;
+    updateSource.value = source;
+    const current = updateOperation.value;
+    updateOperation.value =
+      current && current.assetId === copy.id
+        ? retargetUpdateOperation(current, source.version)
+        : beginUpdateOperation(copy, source.version);
+  } catch (error) {
+    if (seq !== updateSeq) return;
+    if (isRequestCanceled(error)) return;
+    if (updateCopy.value?.id !== copy.id) return;
+    updateSource.value = null;
+    updateSourceError.value = describeAssetError(error, "原件暂不可用或你无权读取原件，当前副本保持不变");
+  } finally {
+    if (seq === updateSeq) updateSourceLoading.value = false;
+  }
+}
+
+function openUpdateDialog(asset: AssetView): void {
+  if (!asset.capabilities.canUpdateFromSource || !asset.sourceAssetId) return;
+  updateSeq += 1;
+  const seq = updateSeq;
+  updateAbort?.abort();
+  updateAbort = null;
+  updateCopy.value = asset;
+  updateSource.value = null;
+  updateSourceLoading.value = true;
+  updateSourceError.value = "";
+  updateOperation.value = beginUpdateOperation(asset, null);
+  updateSubmitting.value = false;
+  updateError.value = "";
+  updateOpen.value = true;
+  void loadUpdateSource(seq);
+}
+
+function retryUpdateSource(): void {
+  if (updateSourceLoading.value || updateSubmitting.value) return;
+  updateSeq += 1;
+  const seq = updateSeq;
+  updateSource.value = null;
+  updateSourceError.value = "";
+  updateError.value = "";
+  updateSourceLoading.value = true;
+  void loadUpdateSource(seq);
+}
+
+function closeUpdateDialog(): void {
+  if (updateSubmitting.value) return;
+  updateOpen.value = false;
+}
+
+function clearUpdateState(): void {
+  updateSeq += 1;
+  updateAbort?.abort();
+  updateAbort = null;
+  updateCopy.value = null;
+  updateSource.value = null;
+  updateSourceLoading.value = false;
+  updateSourceError.value = "";
+  updateOperation.value = null;
+  updateSubmitting.value = false;
+  updateError.value = "";
+}
+
+function onUpdateDialogClosed(): void {
+  if (updateOpen.value) return;
+  clearUpdateState();
+}
+
+async function confirmUpdateSource(): Promise<void> {
+  const copy = updateCopy.value;
+  const op = updateOperation.value;
+  const evaluation = updateEvaluation.value;
+  const payload = buildUpdateRequest(op);
+  if (!copy || !op || !payload || !evaluation.canConfirm || updateSubmitting.value || updateSourceLoading.value) {
+    return;
+  }
+  updateSubmitting.value = true;
+  updateError.value = "";
+  const seq = updateSeq;
+  try {
+    const updated = await updateAssetFromSource(copy.id, payload);
+    if (seq !== updateSeq || updateCopy.value?.id !== copy.id) return;
+    applyAssetUpdate(updated);
+    operationNotice.value = { kind: "update", text: updateResultMessage(updated) };
+    ElMessage.success("已从原件更新副本");
+    updateOpen.value = false;
+  } catch (error) {
+    if (seq !== updateSeq || isRequestCanceled(error)) return;
+    updateError.value = describeAssetError(error, "更新失败，当前副本保持不变，请重试");
+    const action = updateErrorAction(assetErrorCode(error));
+    if (action === "reload-copy") {
+      void fetchAssets(false);
+      try {
+        const fresh = await getAsset(copy.id);
+        if (seq !== updateSeq) return;
+        applyAssetUpdate(fresh);
+        updateCopy.value = fresh;
+        updateOperation.value = beginUpdateOperation(fresh, updateSource.value?.version ?? null);
+      } catch {
+        if (seq !== updateSeq) return;
+        ElMessage.warning(updateError.value);
+        updateOpen.value = false;
+      }
+    } else if (action === "reload-source") {
+      updateSource.value = null;
+      void loadUpdateSource(seq);
+    }
+  } finally {
+    if (seq === updateSeq) updateSubmitting.value = false;
+  }
+}
+
 function validateFolderName(raw: string): string | true {
   const name = raw.trim();
   if (!name) return "文件夹名称不能为空";
@@ -943,6 +1405,11 @@ function resetScopeState(): void {
   moveCurrentTargetId.value = null;
   moveBusy.value = false;
   moveError.value = "";
+  copyOpen.value = false;
+  updateOpen.value = false;
+  clearCopyState();
+  clearUpdateState();
+  operationNotice.value = null;
   searchInput.value = "";
   appliedSearch.value = "";
   selectedTypes.value = [];
@@ -998,6 +1465,12 @@ onBeforeUnmount(() => {
   if (searchTimer) clearTimeout(searchTimer);
   if (refreshTimer) clearTimeout(refreshTimer);
   listAbort?.abort();
+  copySeq += 1;
+  updateSeq += 1;
+  copyAbort?.abort();
+  copyAbort = null;
+  updateAbort?.abort();
+  updateAbort = null;
 });
 
 void reloadFolders();
@@ -1668,6 +2141,221 @@ defineExpose({
   font-variant-numeric: tabular-nums;
 }
 
+/* ==================== 复制到项目 / 主动更新 ==================== */
+
+.operationNotice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px 10px 14px;
+  border-radius: 14px;
+  border: 1px solid color-mix(in srgb, var(--tf-accent) 34%, var(--tf-line));
+  background: color-mix(in srgb, var(--tf-accent) 10%, var(--tf-glass-card));
+  color: var(--tf-text);
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+
+.operationNoticeText {
+  min-width: 0;
+  word-break: break-word;
+}
+
+.operationNoticeClose {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--tf-text-2);
+  cursor: pointer;
+  transition: background 140ms ease, color 140ms ease;
+}
+
+.operationNoticeClose:hover {
+  background: var(--tf-glass-inset);
+  color: var(--tf-text);
+}
+
+.operationNoticeClose:focus-visible {
+  outline: 2px solid var(--tf-accent);
+  outline-offset: 1px;
+}
+
+.copyDialogBody {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  color: var(--tf-text);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.copyLead {
+  margin: 0;
+  color: var(--tf-text-2);
+}
+
+.copyLead strong {
+  color: var(--tf-text);
+  font-weight: 600;
+}
+
+.copyField {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.copyLabel {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--tf-text-2);
+}
+
+.copyTargetSelect {
+  width: 100%;
+}
+
+.copyHint {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--tf-text-3);
+}
+
+.copySummary {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  border: 1px solid var(--tf-line);
+  background: var(--tf-glass-inset);
+}
+
+.copyVersionGrid {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  border: 1px solid var(--tf-line);
+  background: var(--tf-glass-inset);
+}
+
+.copySummaryLine {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--tf-text);
+  word-break: break-word;
+}
+
+.copySummaryMuted {
+  color: var(--tf-text-2);
+}
+
+.copyStatusLine {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--tf-line);
+  background: var(--tf-glass-card);
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.55;
+  color: var(--tf-text);
+}
+
+.copyStatusLine.is-source-newer {
+  border-color: color-mix(in srgb, var(--tf-accent) 42%, var(--tf-line));
+  background: color-mix(in srgb, var(--tf-accent) 10%, var(--tf-glass-card));
+}
+
+.copyStatusLine.is-up-to-date {
+  border-color: color-mix(in srgb, var(--tf-text-3) 30%, var(--tf-line));
+  color: var(--tf-text-2);
+}
+
+.copyStatusLine.is-source-unavailable,
+.copyStatusLine.is-not-copy {
+  border-color: color-mix(in srgb, #e5484d 36%, var(--tf-line));
+  background: color-mix(in srgb, #e5484d 8%, var(--tf-glass-card));
+}
+
+.copyNotice {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--tf-line);
+  background: var(--tf-glass-inset);
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+
+.copyNotice p {
+  margin: 0;
+  word-break: break-word;
+}
+
+.copyNoticeError {
+  border-color: color-mix(in srgb, #e5484d 36%, var(--tf-line));
+  background: color-mix(in srgb, #e5484d 8%, var(--tf-glass-card));
+  color: var(--tf-text);
+}
+
+.copyErrorText {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, #e5484d 36%, var(--tf-line));
+  background: color-mix(in srgb, #e5484d 8%, var(--tf-glass-card));
+  color: var(--tf-text);
+  font-size: 12.5px;
+  line-height: 1.55;
+  word-break: break-word;
+}
+
+.copyTextBtn {
+  padding: 2px 8px;
+  border: 1px solid var(--tf-line);
+  border-radius: 999px;
+  background: var(--tf-glass-card);
+  color: var(--tf-accent);
+  font-size: 12px;
+  cursor: pointer;
+  transition: background 140ms ease;
+}
+
+.copyTextBtn:hover {
+  background: var(--tf-accent-soft);
+}
+
+.copyTextBtn:focus-visible {
+  outline: 2px solid var(--tf-accent);
+  outline-offset: 1px;
+}
+
+.copyDialogFooter {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 10px;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .skeletonMedia {
     animation: none;
@@ -1676,7 +2364,9 @@ defineExpose({
   .folderAction,
   .filterChip,
   .viewTab,
-  .folderItem {
+  .folderItem,
+  .operationNoticeClose,
+  .copyTextBtn {
     transition-duration: 0.01ms !important;
   }
 }

@@ -8,6 +8,8 @@ import type {
   AssetTextContent,
   AssetView,
   CompleteUploadRequest,
+  CopyAssetRequest,
+  CopyProjectOption,
   CreateFolderRequest,
   CreateUploadRequest,
   FolderList,
@@ -17,6 +19,7 @@ import type {
   TagList,
   UpdateAssetRequest,
   UpdateFolderRequest,
+  UpdateFromSourceRequest,
   UploadSessionView,
 } from "./types";
 import type { UploadApi } from "./uploadManager";
@@ -148,6 +151,44 @@ export function assetImageUrl(asset: AssetView, variant: "thumbnail" | "preview"
   if (variant === "thumbnail" && asset.hasThumbnail) return assetThumbnailUrl(asset.id);
   if (variant !== "content" && asset.hasPreview) return assetPreviewUrl(asset.id);
   return assetContentUrl(asset.id);
+}
+
+// ------------------------------------------------------------------ 项目副本与主动更新
+
+/** 把个人/项目素材复制到目标项目：服务端拷贝独立对象并返回新的项目素材；同一幂等键重复提交返回同一副本。 */
+export async function copyAsset(id: string, payload: CopyAssetRequest): Promise<AssetView> {
+  const { data } = await axios.post<ApiEnvelope<AssetView>>(`${BASE}/assets/${encodeURIComponent(id)}/copy`, payload);
+  return unwrap(data);
+}
+
+/** 用原件的新内容主动更新项目副本：保留目标素材 ID 与位置，旧内容在新内容就绪后才切换。 */
+export async function updateAssetFromSource(id: string, payload: UpdateFromSourceRequest): Promise<AssetView> {
+  const { data } = await axios.post<ApiEnvelope<AssetView>>(
+    `${BASE}/assets/${encodeURIComponent(id)}/update-from-source`,
+    payload,
+  );
+  return unwrap(data);
+}
+
+/** 当前用户可访问的项目列表（复制确认弹窗的目标项目来源；可写角色在 UI 层筛选）。 */
+export async function listCopyProjects(signal?: AbortSignal): Promise<CopyProjectOption[]> {
+  const { data } = await axios.get<ApiEnvelope<unknown>>("/api/workspaces/projects", {
+    params: { scope: "all" },
+    signal,
+  });
+  const payload = unwrap(data);
+  const rows = Array.isArray(payload) ? payload : [];
+  const options: CopyProjectOption[] = [];
+  for (const row of rows) {
+    if (!row || typeof row !== "object") continue;
+    const record = row as Record<string, unknown>;
+    const id = typeof record.id === "number" ? record.id : Number(record.id);
+    if (!Number.isSafeInteger(id) || id <= 0) continue;
+    const name = typeof record.name === "string" && record.name.trim() ? record.name.trim() : `项目 #${id}`;
+    const role = typeof record.role === "string" && record.role.trim() ? record.role.trim().toLowerCase() : "owner";
+    options.push({ id, name, role });
+  }
+  return options;
 }
 
 // ------------------------------------------------------------------ 文件夹与标签
