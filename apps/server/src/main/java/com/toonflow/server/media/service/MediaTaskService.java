@@ -996,6 +996,7 @@ public class MediaTaskService {
         if (assets == null || assets.size() != produced.size()) {
             throw new BusinessException(500, "生成产物收录结果不完整", null);
         }
+        Path legacyMirrorRoot = comfyUiLegacyMirrorRoot(task);
         List<String> logicalPaths = new ArrayList<>(produced.size());
         for (int i = 0; i < assets.size(); i++) {
             CapturedAsset asset = assets.get(i);
@@ -1003,7 +1004,7 @@ public class MediaTaskService {
             int slash = original.lastIndexOf('/');
             String dir = slash > 0 ? original.substring(0, slash) : "assets";
             String ext = extensionFor(asset.fileName(), asset.mimeType());
-            String logicalPath = dir + "/" + asset.assetId() + "." + ext;
+            String logicalPath = dir + "/" + outputNamePrefix(mediaType) + "-" + asset.assetId() + "." + ext;
             byte[] bytes = outputs.get(i).bytes();
             try {
                 workspaceFileService.write(
@@ -1012,9 +1013,46 @@ public class MediaTaskService {
             } catch (IOException ex) {
                 throw new BusinessException(500, "写入逻辑工作区失败", null);
             }
+            if (legacyMirrorRoot != null) {
+                writeLegacyCompatibilityMirror(legacyMirrorRoot, logicalPath, bytes);
+            }
             logicalPaths.add(logicalPath);
         }
         return logicalPaths;
+    }
+
+    private static String outputNamePrefix(String mediaType) {
+        String cleaned = mediaType == null ? "" : mediaType.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]+", "");
+        return cleaned.isEmpty() ? "asset" : cleaned;
+    }
+
+    /**
+     * 旧 ComfyUI 工作流链路以本地 workspaceDir 下的相对路径交付产物，历史测试也直接读取该目录。
+     * 本工单把权威内容落入 RustFS 与项目逻辑工作区后，仅对 ComfyUI 队列任务的成功产物补写一份
+     * 兼容镜像，保证旧调用方路径契约不破；失败/取消任务不会走到这里，不产生本地残留。
+     */
+    private static Path comfyUiLegacyMirrorRoot(MediaGenerationTask task) {
+        if (task.getComfyuiInstanceId() == null || task.getComfyuiInstanceId().isBlank()) {
+            return null;
+        }
+        String workspaceDir = task.getWorkspaceDir();
+        if (workspaceDir == null || workspaceDir.isBlank()) {
+            return null;
+        }
+        return Path.of(workspaceDir).toAbsolutePath().normalize();
+    }
+
+    private static void writeLegacyCompatibilityMirror(Path legacyRoot, String logicalPath, byte[] bytes) {
+        Path target = legacyRoot.resolve(logicalPath).normalize();
+        if (!target.startsWith(legacyRoot) || target.equals(legacyRoot)) {
+            throw new BusinessException(500, "生成产物逻辑路径非法", null);
+        }
+        try {
+            Files.createDirectories(target.getParent());
+            Files.write(target, bytes);
+        } catch (IOException ex) {
+            throw new BusinessException(500, "写入本地兼容镜像失败", null);
+        }
     }
 
     // ==================== 辅助方法与视图转换 ====================

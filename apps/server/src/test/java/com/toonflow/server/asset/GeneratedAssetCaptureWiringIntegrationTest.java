@@ -136,7 +136,7 @@ class GeneratedAssetCaptureWiringIntegrationTest extends AbstractServerIntegrati
         JsonNode resultFiles = terminal.path("resultFiles");
         assertThat(resultFiles.size()).as(resultFiles.toString()).isEqualTo(1);
         String logicalPath = resultFiles.get(0).asText();
-        assertThat(logicalPath).isEqualTo("assets/generated/" + assetId + ".png");
+        assertThat(logicalPath).isEqualTo("assets/generated/image-" + assetId + ".png");
 
         // 4) 逻辑工作区确实存在该文件且字节与生成产物一致
         WorkspaceFileService files = bean(WorkspaceFileService.class);
