@@ -2488,8 +2488,8 @@ defineExpose({
 }
 
 .folderActionDanger:hover {
-  color: #e5484d;
-  background: color-mix(in srgb, #e5484d 10%, transparent);
+  color: var(--tf-danger);
+  background: color-mix(in srgb, var(--tf-danger) 10%, transparent);
 }
 
 .folderHint {
@@ -2500,7 +2500,7 @@ defineExpose({
 }
 
 .folderHintError {
-  color: #e5484d;
+  color: var(--tf-danger);
 }
 
 /* ==================== 主区域 ==================== */
@@ -2666,8 +2666,8 @@ defineExpose({
 }
 
 .sortSelect option {
-  background: var(--tf-bg-elevated, #1b1e27);
-  color: var(--tf-text, #f3f5f9);
+  background: var(--tf-panel);
+  color: var(--tf-text);
 }
 
 /* ==================== 布局与缩略图控制 ==================== */
@@ -2944,9 +2944,9 @@ defineExpose({
 }
 
 .batchButtonDanger:hover:not(:disabled) {
-  color: #e5484d;
-  border-color: color-mix(in srgb, #e5484d 45%, transparent);
-  background: color-mix(in srgb, #e5484d 10%, transparent);
+  color: var(--tf-danger);
+  border-color: color-mix(in srgb, var(--tf-danger) 45%, transparent);
+  background: color-mix(in srgb, var(--tf-danger) 10%, transparent);
 }
 
 .batchReport {
@@ -2962,7 +2962,7 @@ defineExpose({
 }
 
 .batchReport.hasFailures {
-  border-color: color-mix(in srgb, #e5484d 45%, var(--tf-line));
+  border-color: color-mix(in srgb, var(--tf-danger) 45%, var(--tf-line));
 }
 
 .batchReportHead {
@@ -3012,7 +3012,7 @@ defineExpose({
   min-width: 0;
   padding: 5px 8px;
   border-radius: 8px;
-  background: color-mix(in srgb, #e5484d 8%, transparent);
+  background: color-mix(in srgb, var(--tf-danger) 8%, transparent);
 }
 
 .batchFailureName {
@@ -3027,7 +3027,7 @@ defineExpose({
 .batchFailureMsg {
   flex: 1 1 auto;
   min-width: 0;
-  color: color-mix(in srgb, #e5484d 72%, var(--tf-text));
+  color: color-mix(in srgb, var(--tf-danger) 72%, var(--tf-text));
   word-break: break-word;
 }
 
@@ -3161,7 +3161,7 @@ defineExpose({
 
 .libraryStateError {
   border-style: solid;
-  color: #e5484d;
+  color: var(--tf-danger);
 }
 
 /* ==================== 网格 ==================== */
@@ -3401,8 +3401,8 @@ defineExpose({
 
 .copyStatusLine.is-source-unavailable,
 .copyStatusLine.is-not-copy {
-  border-color: color-mix(in srgb, #e5484d 36%, var(--tf-line));
-  background: color-mix(in srgb, #e5484d 8%, var(--tf-glass-card));
+  border-color: color-mix(in srgb, var(--tf-danger) 36%, var(--tf-line));
+  background: color-mix(in srgb, var(--tf-danger) 8%, var(--tf-glass-card));
 }
 
 .copyNotice {
@@ -3423,8 +3423,8 @@ defineExpose({
 }
 
 .copyNoticeError {
-  border-color: color-mix(in srgb, #e5484d 36%, var(--tf-line));
-  background: color-mix(in srgb, #e5484d 8%, var(--tf-glass-card));
+  border-color: color-mix(in srgb, var(--tf-danger) 36%, var(--tf-line));
+  background: color-mix(in srgb, var(--tf-danger) 8%, var(--tf-glass-card));
   color: var(--tf-text);
 }
 
@@ -3436,8 +3436,8 @@ defineExpose({
   gap: 8px;
   padding: 10px 12px;
   border-radius: 12px;
-  border: 1px solid color-mix(in srgb, #e5484d 36%, var(--tf-line));
-  background: color-mix(in srgb, #e5484d 8%, var(--tf-glass-card));
+  border: 1px solid color-mix(in srgb, var(--tf-danger) 36%, var(--tf-line));
+  background: color-mix(in srgb, var(--tf-danger) 8%, var(--tf-glass-card));
   color: var(--tf-text);
   font-size: 12.5px;
   line-height: 1.55;
@@ -3556,5 +3556,16 @@ defineExpose({
   .copyTextBtn {
     transition-duration: 0.01ms !important;
   }
+}
+
+/* T5: keyboard focus ring for custom controls (docs/design.md focus-visible contract). */
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+[role="button"]:focus-visible {
+  outline: 2px solid var(--tf-accent);
+  outline-offset: 2px;
 }
 </style>

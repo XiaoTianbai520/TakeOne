@@ -1,8 +1,8 @@
 <template>
   <Teleport to="body">
-    <div v-if="modelValue" class="profileMask" role="presentation" @mousedown.self="requestClose">
+    <div v-if="modelValue" class="profileMask assetModalScrim" role="presentation" @mousedown.self="requestClose">
       <section
-        class="profileModal"
+        class="profileModal assetModalPanel"
         role="dialog"
         aria-modal="true"
         aria-label="创作资产管理"
@@ -620,8 +620,6 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: center;
   padding: 28px;
-  background: rgba(7, 9, 16, 0.56);
-  backdrop-filter: blur(8px);
 }
 
 .profileModal {
@@ -634,7 +632,6 @@ onBeforeUnmount(() => {
   border: 1px solid var(--tf-line);
   background: var(--tf-surface, var(--tf-glass-card));
   color: var(--tf-text);
-  box-shadow: 0 28px 80px rgba(0, 0, 0, 0.35);
 }
 
 .modalHead,
@@ -814,7 +811,7 @@ onBeforeUnmount(() => {
 }
 
 .requiredMark {
-  color: #e26d6d;
+  color: var(--tf-danger);
   font-style: normal;
 }
 
@@ -870,13 +867,13 @@ onBeforeUnmount(() => {
   flex-direction: column;
   gap: 2px;
   font-size: 12px;
-  color: #e26d6d;
+  color: var(--tf-danger);
 }
 
 .inlineError {
   margin: 0;
   padding: 10px 18px;
-  color: #e26d6d;
+  color: var(--tf-danger);
   font-size: 12.5px;
 }
 
@@ -908,7 +905,7 @@ onBeforeUnmount(() => {
   padding: 7px 13px;
   border-color: transparent;
   background: var(--tf-accent);
-  color: #fff;
+  color: var(--tf-cta-text);
   font-weight: 600;
 }
 
@@ -928,7 +925,7 @@ onBeforeUnmount(() => {
 
 .iconBtn.danger,
 .miniDanger {
-  color: #e26d6d;
+  color: var(--tf-danger);
 }
 
 .miniDanger {
@@ -1013,5 +1010,16 @@ button:disabled {
     border-right: 0;
     border-bottom: 1px solid var(--tf-line);
   }
+}
+
+/* T5: keyboard focus ring for custom controls (docs/design.md focus-visible contract). */
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+[role="button"]:focus-visible {
+  outline: 2px solid var(--tf-accent);
+  outline-offset: 2px;
 }
 </style>

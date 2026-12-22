@@ -1,8 +1,8 @@
 <template>
   <Teleport to="body">
-    <div v-if="modelValue" class="deleteModalMask" @mousedown.self="requestClose">
+    <div v-if="modelValue" class="deleteModalMask assetModalScrim" @mousedown.self="requestClose">
       <section
-        class="deleteModal"
+        class="deleteModal assetModalPanel"
         role="dialog"
         aria-modal="true"
         aria-labelledby="assetDeleteTitle"
@@ -366,9 +366,6 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: center;
   padding: 32px;
-  background: rgba(6, 8, 14, 0.56);
-  backdrop-filter: blur(6px);
-  -webkit-backdrop-filter: blur(6px);
 }
 
 .deleteModal {
@@ -381,10 +378,6 @@ onBeforeUnmount(() => {
   border: 1px solid var(--tf-line);
   background: var(--tf-glass-elevated, var(--tf-glass-card));
   color: var(--tf-text);
-  box-shadow:
-    inset 0 1px 0 var(--tf-specular-top),
-    inset 0 0 0 1px var(--tf-specular-ring),
-    0 32px 80px -28px rgba(0, 0, 0, 0.55);
   backdrop-filter: blur(28px) saturate(1.2);
   -webkit-backdrop-filter: blur(28px) saturate(1.2);
 }
@@ -526,8 +519,8 @@ onBeforeUnmount(() => {
   gap: 6px;
   padding: 9px 11px;
   border-radius: 10px;
-  border: 1px solid color-mix(in srgb, #e5484d 36%, transparent);
-  background: color-mix(in srgb, #e5484d 9%, transparent);
+  border: 1px solid color-mix(in srgb, var(--tf-danger) 36%, transparent);
+  background: color-mix(in srgb, var(--tf-danger) 9%, transparent);
 }
 
 .blockingLine {
@@ -537,7 +530,7 @@ onBeforeUnmount(() => {
   margin: 0;
   font-size: 12.5px;
   line-height: 1.5;
-  color: #e5484d;
+  color: var(--tf-danger);
 }
 
 .impactSection {
@@ -617,7 +610,7 @@ onBeforeUnmount(() => {
   margin: 0;
   font-size: 12.5px;
   line-height: 1.5;
-  color: #e5484d;
+  color: var(--tf-danger);
   word-break: break-word;
 }
 
@@ -686,9 +679,9 @@ onBeforeUnmount(() => {
   height: 32px;
   padding: 0 16px;
   border-radius: 999px;
-  border: 1px solid color-mix(in srgb, #e5484d 45%, transparent);
-  background: color-mix(in srgb, #e5484d 16%, transparent);
-  color: #e5484d;
+  border: 1px solid color-mix(in srgb, var(--tf-danger) 45%, transparent);
+  background: color-mix(in srgb, var(--tf-danger) 16%, transparent);
+  color: var(--tf-danger);
   font-size: 12.5px;
   font-weight: 600;
   cursor: pointer;
@@ -698,7 +691,7 @@ onBeforeUnmount(() => {
 }
 
 .deleteConfirmButton:hover:not(:disabled) {
-  background: color-mix(in srgb, #e5484d 26%, transparent);
+  background: color-mix(in srgb, var(--tf-danger) 26%, transparent);
 }
 
 .deleteConfirmButton:disabled {
@@ -724,5 +717,16 @@ onBeforeUnmount(() => {
   .deleteSpin {
     animation-duration: 2s !important;
   }
+}
+
+/* T5: keyboard focus ring for custom controls (docs/design.md focus-visible contract). */
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+[role="button"]:focus-visible {
+  outline: 2px solid var(--tf-accent);
+  outline-offset: 2px;
 }
 </style>

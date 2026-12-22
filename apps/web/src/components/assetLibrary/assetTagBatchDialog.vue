@@ -1,8 +1,8 @@
 <template>
   <Teleport to="body">
-    <div v-if="modelValue" class="assetModalMask" @mousedown.self="cancel">
+    <div v-if="modelValue" class="assetModalMask assetModalScrim" @mousedown.self="cancel">
       <section
-        class="assetModal tagBatchDialog"
+        class="assetModal tagBatchDialog assetModalPanel"
         role="dialog"
         aria-modal="true"
         aria-labelledby="assetTagBatchTitle"
@@ -151,9 +151,6 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onWindowKeydown, tru
   align-items: center;
   justify-content: center;
   padding: 32px;
-  background: rgba(6, 8, 14, 0.52);
-  backdrop-filter: blur(6px);
-  -webkit-backdrop-filter: blur(6px);
 }
 
 .assetModal {
@@ -165,10 +162,6 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onWindowKeydown, tru
   border: 1px solid var(--tf-line);
   background: var(--tf-glass-elevated, var(--tf-glass-card));
   color: var(--tf-text);
-  box-shadow:
-    inset 0 1px 0 var(--tf-specular-top),
-    inset 0 0 0 1px var(--tf-specular-ring),
-    0 32px 80px -28px rgba(0, 0, 0, 0.55);
   backdrop-filter: blur(28px) saturate(1.2);
   -webkit-backdrop-filter: blur(28px) saturate(1.2);
 }
@@ -260,14 +253,13 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onWindowKeydown, tru
   font-size: 13px;
   line-height: 1.55;
   resize: vertical;
-  outline: none;
   transition: border-color 140ms ease;
 
   &::placeholder {
     color: var(--tf-text-3);
   }
 
-  &:focus {
+  &:focus-visible {
     border-color: color-mix(in srgb, var(--tf-accent) 55%, transparent);
   }
 
@@ -305,7 +297,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onWindowKeydown, tru
   margin: 0;
   font-size: 12px;
   line-height: 1.5;
-  color: #e5484d;
+  color: var(--tf-danger);
 }
 
 .modalFooter {
@@ -334,6 +326,27 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onWindowKeydown, tru
   &:disabled {
     opacity: 0.5;
     cursor: not-allowed;
+  }
+}
+
+/* T5: keyboard focus ring for custom controls (docs/design.md focus-visible contract). */
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+[role="button"]:focus-visible {
+  outline: 2px solid var(--tf-accent);
+  outline-offset: 2px;
+}
+
+/* T6: honor prefers-reduced-motion by disabling transitions/animations. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition: none !important;
+    animation: none !important;
   }
 }
 </style>

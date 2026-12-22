@@ -304,22 +304,22 @@ const provenance = computed(() => copyProvenance(props.asset));
 }
 
 .assetCard.assetType-image {
-  --assetTypeColor: var(--tf-type-image, #5aa9ff);
+  --assetTypeColor: var(--tf-type-image);
   --assetTypeSoft: color-mix(in srgb, var(--assetTypeColor) 18%, transparent);
 }
 
 .assetCard.assetType-video {
-  --assetTypeColor: var(--tf-type-video, #b58bff);
+  --assetTypeColor: var(--tf-type-video);
   --assetTypeSoft: color-mix(in srgb, var(--assetTypeColor) 18%, transparent);
 }
 
 .assetCard.assetType-audio {
-  --assetTypeColor: var(--tf-type-audio, #3ecfa8);
+  --assetTypeColor: var(--tf-type-audio);
   --assetTypeSoft: color-mix(in srgb, var(--assetTypeColor) 18%, transparent);
 }
 
 .assetCard.assetType-text {
-  --assetTypeColor: var(--tf-type-text, #f2b45c);
+  --assetTypeColor: var(--tf-type-text);
   --assetTypeSoft: color-mix(in srgb, var(--assetTypeColor) 18%, transparent);
 }
 
@@ -424,8 +424,8 @@ const provenance = computed(() => copyProvenance(props.asset));
 }
 
 .assetCardStar.active {
-  color: var(--tf-type-text, #f2b45c);
-  border-color: color-mix(in srgb, var(--tf-type-text, #f2b45c) 45%, transparent);
+  color: var(--tf-type-text);
+  border-color: color-mix(in srgb, var(--tf-type-text) 45%, transparent);
 }
 
 .assetCardStar:disabled {
@@ -443,7 +443,7 @@ const provenance = computed(() => copyProvenance(props.asset));
   justify-content: center;
   gap: 8px;
   padding: 10px;
-  background: linear-gradient(to top, rgba(8, 10, 16, 0.7), rgba(8, 10, 16, 0.22) 62%, transparent);
+  background: linear-gradient(to top, color-mix(in srgb, var(--tf-media-bg) 70%, transparent), color-mix(in srgb, var(--tf-media-bg) 22%, transparent) 62%, transparent);
   opacity: 0;
   transition: opacity 180ms ease;
 }
@@ -470,9 +470,9 @@ const provenance = computed(() => copyProvenance(props.asset));
   height: 32px;
   padding: 0 10px;
   border-radius: 999px;
-  border: 1px solid rgba(255, 255, 255, 0.28);
-  background: rgba(16, 18, 26, 0.62);
-  color: #fff;
+  border: 1px solid var(--tf-media-border);
+  background: var(--tf-media-chip);
+  color: var(--tf-media-text);
   font-size: 11.5px;
   font-weight: 500;
   white-space: nowrap;
@@ -486,7 +486,7 @@ const provenance = computed(() => copyProvenance(props.asset));
 }
 
 .assetCardAction:hover {
-  background: rgba(16, 18, 26, 0.82);
+  background: var(--tf-media-chip-strong);
   transform: translateY(-1px);
 }
 
@@ -603,7 +603,7 @@ const provenance = computed(() => copyProvenance(props.asset));
   border-radius: 8px;
   border: 1px solid color-mix(in srgb, var(--tf-text) 30%, var(--tf-line));
   background: color-mix(in srgb, var(--tf-glass-card) 82%, transparent);
-  color: #fff;
+  color: var(--tf-media-text);
   cursor: pointer;
   opacity: 0;
   backdrop-filter: blur(10px);
@@ -628,7 +628,7 @@ const provenance = computed(() => copyProvenance(props.asset));
 .assetCardCheck.checked {
   background: var(--tf-accent);
   border-color: var(--tf-accent);
-  color: var(--tf-on-accent, #fff);
+  color: var(--tf-on-accent);
 }
 
 .assetCardCheck:focus-visible {
@@ -708,5 +708,16 @@ const provenance = computed(() => copyProvenance(props.asset));
   .assetCardStar:hover {
     transform: none;
   }
+}
+
+/* T5: keyboard focus ring for custom controls (docs/design.md focus-visible contract). */
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+[role="button"]:focus-visible {
+  outline: 2px solid var(--tf-accent);
+  outline-offset: 2px;
 }
 </style>

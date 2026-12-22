@@ -1,7 +1,7 @@
 <template>
   <Teleport to="body">
-    <div v-if="modelValue" class="assetModalMask" @mousedown.self="close">
-      <section class="assetModal uploadDialog" role="dialog" aria-modal="true" aria-labelledby="assetUploadTitle">
+    <div v-if="modelValue" class="assetModalMask assetModalScrim" @mousedown.self="close">
+      <section class="assetModal uploadDialog assetModalPanel" role="dialog" aria-modal="true" aria-labelledby="assetUploadTitle">
         <header class="modalHeader">
           <div class="modalHeading">
             <h2 id="assetUploadTitle" class="modalTitle">导入素材</h2>
@@ -733,9 +733,6 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: center;
   padding: 32px;
-  background: rgba(6, 8, 14, 0.52);
-  backdrop-filter: blur(6px);
-  -webkit-backdrop-filter: blur(6px);
 }
 
 .assetModal {
@@ -748,10 +745,6 @@ onBeforeUnmount(() => {
   border: 1px solid var(--tf-line);
   background: var(--tf-glass-elevated, var(--tf-glass-card));
   color: var(--tf-text);
-  box-shadow:
-    inset 0 1px 0 var(--tf-specular-top),
-    inset 0 0 0 1px var(--tf-specular-ring),
-    0 32px 80px -28px rgba(0, 0, 0, 0.55);
   backdrop-filter: blur(28px) saturate(1.2);
   -webkit-backdrop-filter: blur(28px) saturate(1.2);
 }
@@ -953,8 +946,8 @@ onBeforeUnmount(() => {
 }
 
 .pickButton.danger {
-  color: #e5484d;
-  border-color: color-mix(in srgb, #e5484d 42%, var(--tf-line));
+  color: var(--tf-danger);
+  border-color: color-mix(in srgb, var(--tf-danger) 42%, var(--tf-line));
 }
 
 .uploadEmptyNote {
@@ -984,7 +977,7 @@ onBeforeUnmount(() => {
 }
 
 .uploadEntry.status-error {
-  border-color: color-mix(in srgb, #e5484d 45%, var(--tf-line));
+  border-color: color-mix(in srgb, var(--tf-danger) 45%, var(--tf-line));
 }
 
 .uploadEntry.status-done {
@@ -992,7 +985,7 @@ onBeforeUnmount(() => {
 }
 
 .uploadEntry.status-aborted {
-  border-color: color-mix(in srgb, #e5a13d 42%, var(--tf-line));
+  border-color: color-mix(in srgb, var(--tf-warning) 42%, var(--tf-line));
 }
 
 .uploadEntryIcon {
@@ -1058,12 +1051,12 @@ onBeforeUnmount(() => {
   margin: 0;
   font-size: 12px;
   line-height: 1.5;
-  color: #e5484d;
+  color: var(--tf-danger);
   word-break: break-word;
 }
 
 .uploadEntryError.muted {
-  color: #c98a2e;
+  color: var(--tf-warning);
 }
 
 .uploadProgress {
@@ -1078,7 +1071,7 @@ onBeforeUnmount(() => {
   display: block;
   height: 100%;
   border-radius: inherit;
-  background: linear-gradient(90deg, var(--tf-accent), color-mix(in srgb, var(--tf-accent) 62%, #ffffff));
+  background: linear-gradient(90deg, var(--tf-accent), color-mix(in srgb, var(--tf-accent) 62%, var(--tf-on-accent)));
   transition: width 160ms ease;
 }
 
@@ -1115,8 +1108,8 @@ onBeforeUnmount(() => {
 }
 
 .entryAction.danger:hover {
-  color: #e5484d;
-  border-color: color-mix(in srgb, #e5484d 42%, transparent);
+  color: var(--tf-danger);
+  border-color: color-mix(in srgb, var(--tf-danger) 42%, transparent);
 }
 
 .modalFooter {
@@ -1148,5 +1141,16 @@ onBeforeUnmount(() => {
   .pickButton {
     transition-duration: 0.01ms !important;
   }
+}
+
+/* T5: keyboard focus ring for custom controls (docs/design.md focus-visible contract). */
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+[role="button"]:focus-visible {
+  outline: 2px solid var(--tf-accent);
+  outline-offset: 2px;
 }
 </style>

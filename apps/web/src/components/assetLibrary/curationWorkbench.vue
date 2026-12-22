@@ -1,8 +1,8 @@
 <template>
   <Teleport to="body">
-    <div v-if="modelValue" class="assetModalMask" @mousedown.self="requestClose">
+    <div v-if="modelValue" class="assetModalMask assetModalScrim" @mousedown.self="requestClose">
       <section
-        class="assetModal curationWorkbench"
+        class="assetModal curationWorkbench assetModalPanel"
         role="dialog"
         aria-modal="true"
         aria-labelledby="curationWorkbenchTitle"
@@ -592,8 +592,6 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: center;
   padding: 24px;
-  background: rgba(6, 8, 14, 0.52);
-  backdrop-filter: blur(6px);
 }
 .assetModal {
   width: min(880px, calc(100vw - 48px));
@@ -604,7 +602,6 @@ onBeforeUnmount(() => {
   border: 1px solid var(--tf-line);
   background: var(--tf-glass-elevated, var(--tf-glass-card));
   color: var(--tf-text);
-  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.36);
   overflow: hidden;
 }
 .modalHeader {
@@ -682,18 +679,18 @@ onBeforeUnmount(() => {
   margin: 0 22px 8px;
   padding: 8px 12px;
   border-radius: 12px;
-  border: 1px solid color-mix(in srgb, var(--tf-ok, #2fb67c) 35%, transparent);
-  background: color-mix(in srgb, var(--tf-ok, #2fb67c) 10%, transparent);
-  color: var(--tf-ok, #2fb67c);
+  border: 1px solid color-mix(in srgb, var(--tf-success) 35%, transparent);
+  background: color-mix(in srgb, var(--tf-success) 10%, transparent);
+  color: var(--tf-success);
   font-size: 12.5px;
 }
 .errorBanner {
   margin: 0 22px 8px;
   padding: 8px 12px;
   border-radius: 12px;
-  border: 1px solid color-mix(in srgb, var(--tf-danger, #f0616d) 40%, transparent);
-  background: color-mix(in srgb, var(--tf-danger, #f0616d) 12%, transparent);
-  color: var(--tf-danger, #f0616d);
+  border: 1px solid color-mix(in srgb, var(--tf-danger) 40%, transparent);
+  background: color-mix(in srgb, var(--tf-danger) 12%, transparent);
+  color: var(--tf-danger);
   font-size: 12.5px;
 }
 .errorBanner.inline {
@@ -810,13 +807,24 @@ onBeforeUnmount(() => {
   color: var(--tf-text-3);
 }
 .modelHint.errorText {
-  color: var(--tf-danger, #f0616d);
+  color: var(--tf-danger);
 }
 .ghostButton:focus-visible,
 .modalClose:focus-visible,
 .previewButton:focus-visible,
 .modelField select:focus-visible,
 .groupHead input:focus-visible {
+  outline: 2px solid var(--tf-accent);
+  outline-offset: 2px;
+}
+
+/* T5: keyboard focus ring for custom controls (docs/design.md focus-visible contract). */
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+[role="button"]:focus-visible {
   outline: 2px solid var(--tf-accent);
   outline-offset: 2px;
 }

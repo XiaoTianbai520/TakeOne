@@ -601,14 +601,14 @@ function saveDocumentNode(directory: string, canvasPath: string, nodeId: string,
     width: 36px;
     height: 36px;
     padding: 0;
-    border-color: rgba(255, 255, 255, 0.24);
+    border-color: var(--tf-on-strong-border);
     background: var(--tf-brand-agent-gradient);
     color: var(--tf-cta-text);
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.34), var(--tf-shadow-cta);
+    box-shadow: inset 0 1px 0 var(--tf-on-strong-inset), var(--tf-shadow-cta);
 
     &.active {
       border-color: var(--tf-accent-ring);
-      box-shadow: 0 0 0 2px var(--tf-accent-soft), inset 0 1px 0 rgba(255, 255, 255, 0.34), var(--tf-shadow-cta);
+      box-shadow: 0 0 0 2px var(--tf-accent-soft), inset 0 1px 0 var(--tf-on-strong-inset), var(--tf-shadow-cta);
     }
   }
 
@@ -632,10 +632,10 @@ function saveDocumentNode(directory: string, canvasPath: string, nodeId: string,
     place-items: center;
     width: 30px;
     height: 30px;
-    border: 1px solid rgba(255, 255, 255, 0.14);
+    border: 1px solid var(--tf-brand-logo-border);
     border-radius: calc(var(--tf-r-control) + 1px);
     background: var(--tf-brand-gradient);
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 6px 16px rgba(10, 20, 45, 0.28);
+    box-shadow: inset 0 1px 0 var(--tf-on-strong-inset), var(--tf-brand-logo-shadow);
     img { width: 18px; height: 18px; }
   }
   .demoProjectName {

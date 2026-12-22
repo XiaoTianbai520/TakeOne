@@ -1,8 +1,8 @@
 <template>
   <Teleport to="body">
-    <div v-if="modelValue" class="assetModalMask" @mousedown.self="cancel">
+    <div v-if="modelValue" class="assetModalMask assetModalScrim" @mousedown.self="cancel">
       <section
-        class="assetModal moveDialog"
+        class="assetModal moveDialog assetModalPanel"
         role="dialog"
         aria-modal="true"
         aria-labelledby="assetMoveTitle"
@@ -149,9 +149,6 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown, true));
   align-items: center;
   justify-content: center;
   padding: 32px;
-  background: rgba(6, 8, 14, 0.52);
-  backdrop-filter: blur(6px);
-  -webkit-backdrop-filter: blur(6px);
 }
 
 .assetModal {
@@ -163,10 +160,6 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown, true));
   border: 1px solid var(--tf-line);
   background: var(--tf-glass-elevated, var(--tf-glass-card));
   color: var(--tf-text);
-  box-shadow:
-    inset 0 1px 0 var(--tf-specular-top),
-    inset 0 0 0 1px var(--tf-specular-ring),
-    0 32px 80px -28px rgba(0, 0, 0, 0.55);
   backdrop-filter: blur(28px) saturate(1.2);
   -webkit-backdrop-filter: blur(28px) saturate(1.2);
 }
@@ -295,7 +288,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown, true));
 }
 
 .moveSelect option {
-  background: var(--tf-surface-solid, #1b1d24);
+  background: var(--tf-panel);
   color: var(--tf-text);
 }
 
@@ -303,7 +296,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown, true));
   margin: 0;
   font-size: 12.5px;
   line-height: 1.5;
-  color: #e5484d;
+  color: var(--tf-danger);
   word-break: break-word;
 }
 
@@ -345,5 +338,16 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown, true));
   .moveButton {
     transition-duration: 0.01ms !important;
   }
+}
+
+/* T5: keyboard focus ring for custom controls (docs/design.md focus-visible contract). */
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+[role="button"]:focus-visible {
+  outline: 2px solid var(--tf-accent);
+  outline-offset: 2px;
 }
 </style>

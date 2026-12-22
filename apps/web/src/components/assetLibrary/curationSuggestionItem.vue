@@ -249,7 +249,7 @@ function submitCorrect(): void {
   background: var(--tf-glass-inset);
 }
 .curationSuggestion.conflict {
-  border-color: color-mix(in srgb, var(--tf-warn, #f5a524) 45%, var(--tf-line));
+  border-color: color-mix(in srgb, var(--tf-warning) 45%, var(--tf-line));
 }
 .suggestionHead {
   display: flex;
@@ -289,10 +289,10 @@ function submitCorrect(): void {
   border: 1px solid var(--tf-line);
 }
 .confidenceChip.confidence-high {
-  color: var(--tf-ok, #2fb67c);
+  color: var(--tf-success);
 }
 .confidenceChip.confidence-low {
-  color: var(--tf-warn, #f5a524);
+  color: var(--tf-warning);
 }
 .statusChip {
   color: var(--tf-text-3);
@@ -317,7 +317,7 @@ function submitCorrect(): void {
 .conflictNote {
   margin: 0;
   font-size: 12px;
-  color: var(--tf-warn, #f5a524);
+  color: var(--tf-warning);
 }
 .suggestionActions {
   display: flex;
@@ -343,7 +343,7 @@ function submitCorrect(): void {
 .rowAction.primary {
   background: var(--tf-accent);
   border-color: transparent;
-  color: var(--tf-on-accent, #0b0d12);
+  color: var(--tf-on-accent);
   font-weight: 600;
 }
 .rowAction:disabled {
@@ -380,12 +380,33 @@ function submitCorrect(): void {
 .correctError {
   margin: 0;
   font-size: 12px;
-  color: var(--tf-danger, #f0616d);
+  color: var(--tf-danger);
 }
 .rowAction:focus-visible,
 .correctField select:focus-visible,
 .correctField input:focus-visible {
   outline: 2px solid var(--tf-accent);
   outline-offset: 2px;
+}
+
+/* T5: keyboard focus ring for custom controls (docs/design.md focus-visible contract). */
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+[role="button"]:focus-visible {
+  outline: 2px solid var(--tf-accent);
+  outline-offset: 2px;
+}
+
+/* T6: honor prefers-reduced-motion by disabling transitions/animations. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition: none !important;
+    animation: none !important;
+  }
 }
 </style>

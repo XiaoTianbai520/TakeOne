@@ -1,7 +1,7 @@
 <template>
   <Teleport to="body">
-    <div v-if="modelValue" class="assetModalMask" @mousedown.self="close">
-      <section class="assetModal previewModal" role="dialog" aria-modal="true" aria-labelledby="assetPreviewTitle">
+    <div v-if="modelValue" class="assetModalMask assetModalScrim" @mousedown.self="close">
+      <section class="assetModal previewModal assetModalPanel" role="dialog" aria-modal="true" aria-labelledby="assetPreviewTitle">
         <header class="previewHeader">
           <div class="previewHeaderLeft">
             <h2 id="assetPreviewTitle" class="previewTitle">素材预览</h2>
@@ -1370,9 +1370,6 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: center;
   padding: 28px;
-  background: rgba(6, 8, 14, 0.56);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
 }
 
 .assetModal {
@@ -1380,10 +1377,6 @@ onBeforeUnmount(() => {
   border-radius: var(--tf-r-card, 20px);
   border: 1px solid var(--tf-line);
   background: var(--tf-glass-elevated, var(--tf-glass-card));
-  box-shadow:
-    inset 0 1px 0 var(--tf-specular-top),
-    inset 0 0 0 1px var(--tf-specular-ring),
-    0 36px 90px -30px rgba(0, 0, 0, 0.6);
   backdrop-filter: blur(28px) saturate(1.2);
   -webkit-backdrop-filter: blur(28px) saturate(1.2);
 }
@@ -1467,7 +1460,7 @@ onBeforeUnmount(() => {
   min-width: 0;
   min-height: 0;
   display: flex;
-  background: color-mix(in srgb, #05070c 76%, var(--tf-glass-inset));
+  background: color-mix(in srgb, var(--tf-media-bg) 76%, var(--tf-glass-inset));
 }
 
 .previewStage {
@@ -1502,7 +1495,7 @@ onBeforeUnmount(() => {
   transform-origin: center center;
   transition: transform 150ms ease;
   border-radius: 6px;
-  box-shadow: 0 18px 48px -20px rgba(0, 0, 0, 0.65);
+  box-shadow: var(--tf-shadow-media);
   will-change: transform;
 }
 
@@ -1516,8 +1509,8 @@ onBeforeUnmount(() => {
   gap: 2px;
   padding: 4px;
   border-radius: 999px;
-  background: rgba(14, 16, 24, 0.72);
-  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: var(--tf-media-chip);
+  border: 1px solid var(--tf-media-border-soft);
   backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
 }
@@ -1532,7 +1525,7 @@ onBeforeUnmount(() => {
   border: none;
   border-radius: 999px;
   background: transparent;
-  color: #f3f5f9;
+  color: var(--tf-media-text);
   font-size: 12px;
   cursor: pointer;
   transition: background-color 140ms ease;
@@ -1546,7 +1539,7 @@ onBeforeUnmount(() => {
 
 .zoomButton:hover:not(:disabled),
 .zoomValue:hover {
-  background: rgba(255, 255, 255, 0.14);
+  background: var(--tf-media-hover);
 }
 
 .zoomButton:disabled {
@@ -1563,8 +1556,8 @@ onBeforeUnmount(() => {
   padding: 4px 10px;
   border-radius: 999px;
   font-size: 11px;
-  color: rgba(255, 255, 255, 0.72);
-  background: rgba(14, 16, 24, 0.55);
+  color: var(--tf-media-text-dim);
+  background: var(--tf-media-chip);
   pointer-events: none;
   white-space: nowrap;
 }
@@ -1581,9 +1574,9 @@ onBeforeUnmount(() => {
   width: auto;
   height: auto;
   border-radius: 10px;
-  background: #000;
+  background: var(--tf-media-bg);
   outline: none;
-  box-shadow: 0 20px 50px -22px rgba(0, 0, 0, 0.7);
+  box-shadow: var(--tf-shadow-media-strong);
 }
 
 .previewAudioStage {
@@ -1612,9 +1605,9 @@ onBeforeUnmount(() => {
   place-items: center;
   border-radius: 26px;
   background:
-    radial-gradient(circle at 30% 20%, color-mix(in srgb, var(--tf-type-audio, #3ecfa8) 34%, transparent), transparent 62%),
+    radial-gradient(circle at 30% 20%, color-mix(in srgb, var(--tf-type-audio) 34%, transparent), transparent 62%),
     var(--tf-glass-inset);
-  color: var(--tf-type-audio, #3ecfa8);
+  color: var(--tf-type-audio);
   margin-bottom: 6px;
 }
 
@@ -1713,7 +1706,7 @@ onBeforeUnmount(() => {
   margin: 0;
   font-size: 11.5px;
   line-height: 1.4;
-  color: #d93a3f;
+  color: var(--tf-danger);
 }
 
 .previewTextStage {
@@ -1843,15 +1836,15 @@ onBeforeUnmount(() => {
 }
 
 .sideConflict {
-  color: var(--tf-type-text, #b26a00);
-  background: color-mix(in srgb, var(--tf-type-text, #f2b45c) 14%, transparent);
-  border: 1px solid color-mix(in srgb, var(--tf-type-text, #f2b45c) 32%, transparent);
+  color: var(--tf-type-text);
+  background: color-mix(in srgb, var(--tf-type-text) 14%, transparent);
+  border: 1px solid color-mix(in srgb, var(--tf-type-text) 32%, transparent);
 }
 
 .sideError {
-  color: #d93a3f;
-  background: color-mix(in srgb, #e5484d 10%, transparent);
-  border: 1px solid color-mix(in srgb, #e5484d 28%, transparent);
+  color: var(--tf-danger);
+  background: color-mix(in srgb, var(--tf-danger) 10%, transparent);
+  border: 1px solid color-mix(in srgb, var(--tf-danger) 28%, transparent);
 }
 
 .sideSection {
@@ -1905,15 +1898,15 @@ onBeforeUnmount(() => {
 }
 
 .workflowStatus.is-warn {
-  color: var(--tf-type-text, #b26a00);
-  border-color: color-mix(in srgb, var(--tf-type-text, #f2b45c) 36%, transparent);
-  background: color-mix(in srgb, var(--tf-type-text, #f2b45c) 14%, transparent);
+  color: var(--tf-type-text);
+  border-color: color-mix(in srgb, var(--tf-type-text) 36%, transparent);
+  background: color-mix(in srgb, var(--tf-type-text) 14%, transparent);
 }
 
 .workflowStatus.is-error {
-  color: #d93a3f;
-  border-color: color-mix(in srgb, #e5484d 34%, transparent);
-  background: color-mix(in srgb, #e5484d 10%, transparent);
+  color: var(--tf-danger);
+  border-color: color-mix(in srgb, var(--tf-danger) 34%, transparent);
+  background: color-mix(in srgb, var(--tf-danger) 10%, transparent);
 }
 
 .workflowActions {
@@ -1946,15 +1939,15 @@ onBeforeUnmount(() => {
 }
 
 .workflowNotice.is-warn {
-  color: var(--tf-type-text, #b26a00);
-  background: color-mix(in srgb, var(--tf-type-text, #f2b45c) 14%, transparent);
-  border-color: color-mix(in srgb, var(--tf-type-text, #f2b45c) 32%, transparent);
+  color: var(--tf-type-text);
+  background: color-mix(in srgb, var(--tf-type-text) 14%, transparent);
+  border-color: color-mix(in srgb, var(--tf-type-text) 32%, transparent);
 }
 
 .workflowNotice.is-error {
-  color: #d93a3f;
-  background: color-mix(in srgb, #e5484d 10%, transparent);
-  border-color: color-mix(in srgb, #e5484d 28%, transparent);
+  color: var(--tf-danger);
+  background: color-mix(in srgb, var(--tf-danger) 10%, transparent);
+  border-color: color-mix(in srgb, var(--tf-danger) 28%, transparent);
 }
 
 .workflowHint,
@@ -2141,7 +2134,7 @@ onBeforeUnmount(() => {
 }
 
 .workflowReference.is-unavailable .workflowRefStatus {
-  color: var(--tf-type-text, #b26a00);
+  color: var(--tf-type-text);
 }
 
 .workflowRedaction {
@@ -2286,9 +2279,9 @@ onBeforeUnmount(() => {
 }
 
 .favoriteToggle.active {
-  color: var(--tf-type-text, #f2b45c);
-  border-color: color-mix(in srgb, var(--tf-type-text, #f2b45c) 42%, transparent);
-  background: color-mix(in srgb, var(--tf-type-text, #f2b45c) 12%, transparent);
+  color: var(--tf-type-text);
+  border-color: color-mix(in srgb, var(--tf-type-text) 42%, transparent);
+  background: color-mix(in srgb, var(--tf-type-text) 12%, transparent);
 }
 
 .favoriteToggle:disabled {
@@ -2460,9 +2453,9 @@ onBeforeUnmount(() => {
 }
 
 .dangerButton:hover:not(:disabled) {
-  color: #e5484d;
-  background: color-mix(in srgb, #e5484d 9%, transparent);
-  border-color: color-mix(in srgb, #e5484d 28%, transparent);
+  color: var(--tf-danger);
+  background: color-mix(in srgb, var(--tf-danger) 9%, transparent);
+  border-color: color-mix(in srgb, var(--tf-danger) 28%, transparent);
 }
 
 .dangerButton:disabled {
@@ -2603,5 +2596,16 @@ onBeforeUnmount(() => {
   .spin {
     animation-duration: 1.6s;
   }
+}
+
+/* T5: keyboard focus ring for custom controls (docs/design.md focus-visible contract). */
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+[role="button"]:focus-visible {
+  outline: 2px solid var(--tf-accent);
+  outline-offset: 2px;
 }
 </style>

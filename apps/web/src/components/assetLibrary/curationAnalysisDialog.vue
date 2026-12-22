@@ -1,8 +1,8 @@
 <template>
   <Teleport to="body">
-    <div v-if="open" class="assetModalMask" @mousedown.self="requestClose">
+    <div v-if="open" class="assetModalMask assetModalScrim" @mousedown.self="requestClose">
       <section
-        class="assetModal analysisDialog"
+        class="assetModal analysisDialog assetModalPanel"
         role="dialog"
         aria-modal="true"
         aria-labelledby="curationAnalysisTitle"
@@ -31,7 +31,7 @@
             </div>
           </dl>
 
-          <div v-if="analysis" class="statusBlock" :class="`tone-${statusTone}`" data-testid="curation-analysis-status">
+          <div v-if="analysis" class="statusBlock" :class="statusToneClass" data-testid="curation-analysis-status">
             <div class="statusHead">
               <span class="statusDot" aria-hidden="true"></span>
               <strong data-testid="curation-analysis-status-label">{{ analysisStatusLabel(analysis.status) }}</strong>
@@ -147,6 +147,14 @@ const summary = computed(() =>
     : { items: [], lines: [], confirmLabel: "授权并分析", cancelLabel: "取消" },
 );
 const statusTone = computed(() => analysisStatusTone(props.analysis?.status ?? ""));
+const STATUS_TONE_CLASS: Record<string, string> = {
+  neutral: "toneNeutral",
+  progress: "toneProgress",
+  success: "toneSuccess",
+  danger: "toneDanger",
+  muted: "toneMuted",
+};
+const statusToneClass = computed(() => STATUS_TONE_CLASS[statusTone.value] ?? "toneNeutral");
 const feedback = computed(() => props.message || "");
 const modelSuggestions = computed(() => props.analysis?.suggestions ?? []);
 const canAuthorize = computed(
@@ -186,8 +194,6 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown, true));
   align-items: center;
   justify-content: center;
   padding: 24px;
-  background: rgba(6, 8, 14, 0.52);
-  backdrop-filter: blur(6px);
 }
 .assetModal {
   width: min(640px, calc(100vw - 48px));
@@ -198,7 +204,6 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown, true));
   border: 1px solid var(--tf-line);
   background: var(--tf-glass-elevated, var(--tf-glass-card));
   color: var(--tf-text);
-  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.36);
   overflow: hidden;
 }
 .modalHeader {
@@ -295,15 +300,15 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown, true));
   border-radius: 50%;
   background: var(--tf-text-3);
 }
-.tone-progress .statusDot {
+.toneProgress .statusDot {
   background: var(--tf-accent);
   animation: pulse 1.2s ease-in-out infinite;
 }
-.tone-success .statusDot {
-  background: var(--tf-ok, #2fb67c);
+.toneSuccess .statusDot {
+  background: var(--tf-success);
 }
-.tone-danger .statusDot {
-  background: var(--tf-danger, #f0616d);
+.toneDanger .statusDot {
+  background: var(--tf-danger);
 }
 .callCount {
   margin-left: auto;
@@ -320,9 +325,9 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown, true));
   margin: 0;
   padding: 10px 12px;
   border-radius: 12px;
-  border: 1px solid color-mix(in srgb, var(--tf-danger, #f0616d) 40%, transparent);
-  background: color-mix(in srgb, var(--tf-danger, #f0616d) 12%, transparent);
-  color: var(--tf-danger, #f0616d);
+  border: 1px solid color-mix(in srgb, var(--tf-danger) 40%, transparent);
+  background: color-mix(in srgb, var(--tf-danger) 12%, transparent);
+  color: var(--tf-danger);
   font-size: 12.5px;
 }
 .modelSuggestions {
@@ -396,8 +401,19 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown, true));
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .tone-progress .statusDot {
+  .toneProgress .statusDot {
     animation: none;
   }
+}
+
+/* T5: keyboard focus ring for custom controls (docs/design.md focus-visible contract). */
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+[role="button"]:focus-visible {
+  outline: 2px solid var(--tf-accent);
+  outline-offset: 2px;
 }
 </style>

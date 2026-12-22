@@ -471,7 +471,7 @@ defineExpose({ openSave, closeTransient });
 
 .saveFolderHint {
   margin: -4px 0 0;
-  color: var(--tf-warning, #b7791f);
+  color: var(--tf-warning);
   font-size: 12px;
   line-height: 1.5;
 }
@@ -482,5 +482,16 @@ defineExpose({ openSave, closeTransient });
   .saveTargetHint {
     transition: none;
   }
+}
+
+/* T5: keyboard focus ring for custom controls (docs/design.md focus-visible contract). */
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+[role="button"]:focus-visible {
+  outline: 2px solid var(--tf-accent);
+  outline-offset: 2px;
 }
 </style>
