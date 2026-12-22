@@ -12,6 +12,15 @@ import type {
   CompleteUploadRequest,
   CopyAssetRequest,
   CopyProjectOption,
+  CreativeAssetTypeList,
+  CreativeAssetTypeView,
+  CreativeFieldDefinition,
+  CreativeProfileList,
+  CreativeProfilePayload,
+  CreativeProfileRefList,
+  CreativeProfileValues,
+  CreativeProfileView,
+  CreativeTypePayload,
   CreateFolderRequest,
   CreateUploadRequest,
   FolderList,
@@ -99,6 +108,108 @@ export async function listAssets(query: AssetQuery, signal?: AbortSignal): Promi
   const queryString = buildAssetQueryString(query);
   const url = `${BASE}/assets${queryString ? `?${queryString}` : ""}`;
   const { data } = await axios.get<ApiEnvelope<AssetList>>(url, { signal });
+  return unwrap(data);
+}
+
+// ------------------------------------------------------------------ 创作资产档案（#30）
+
+export async function listCreativeTypes(
+  scope: AssetScope,
+  projectId?: number | null,
+  signal?: AbortSignal,
+): Promise<CreativeAssetTypeList> {
+  const { data } = await axios.get<ApiEnvelope<CreativeAssetTypeList>>(`${BASE}/creative-asset-types`, {
+    params: scopeParams(scope, projectId),
+    signal,
+  });
+  return unwrap(data);
+}
+
+export async function createCreativeType(payload: CreativeTypePayload): Promise<CreativeAssetTypeView> {
+  const { data } = await axios.post<ApiEnvelope<CreativeAssetTypeView>>(`${BASE}/creative-asset-types`, payload);
+  return unwrap(data);
+}
+
+export async function updateCreativeType(
+  id: string,
+  expectedVersion: number,
+  name: string,
+  fields: CreativeFieldDefinition[],
+): Promise<CreativeAssetTypeView> {
+  const { data } = await axios.patch<ApiEnvelope<CreativeAssetTypeView>>(
+    `${BASE}/creative-asset-types/${encodeURIComponent(id)}`,
+    { expectedVersion, name, fields },
+  );
+  return unwrap(data);
+}
+
+export async function deleteCreativeType(id: string): Promise<void> {
+  const { data } = await axios.delete<ApiEnvelope<Record<string, unknown>>>(
+    `${BASE}/creative-asset-types/${encodeURIComponent(id)}`,
+  );
+  unwrap(data);
+}
+
+export async function listCreativeProfiles(
+  scope: AssetScope,
+  projectId?: number | null,
+  signal?: AbortSignal,
+): Promise<CreativeProfileList> {
+  const { data } = await axios.get<ApiEnvelope<CreativeProfileList>>(`${BASE}/creative-profiles`, {
+    params: scopeParams(scope, projectId),
+    signal,
+  });
+  return unwrap(data);
+}
+
+export async function createCreativeProfile(payload: CreativeProfilePayload): Promise<CreativeProfileView> {
+  const { data } = await axios.post<ApiEnvelope<CreativeProfileView>>(`${BASE}/creative-profiles`, payload);
+  return unwrap(data);
+}
+
+export async function updateCreativeProfile(
+  id: string,
+  expectedVersion: number,
+  name: string,
+  values: CreativeProfileValues,
+): Promise<CreativeProfileView> {
+  const { data } = await axios.patch<ApiEnvelope<CreativeProfileView>>(
+    `${BASE}/creative-profiles/${encodeURIComponent(id)}`,
+    { expectedVersion, name, values },
+  );
+  return unwrap(data);
+}
+
+export async function deleteCreativeProfile(id: string): Promise<void> {
+  const { data } = await axios.delete<ApiEnvelope<Record<string, unknown>>>(
+    `${BASE}/creative-profiles/${encodeURIComponent(id)}`,
+  );
+  unwrap(data);
+}
+
+export async function linkCreativeProfileAsset(profileId: string, assetId: string): Promise<void> {
+  const { data } = await axios.post<ApiEnvelope<Record<string, unknown>>>(
+    `${BASE}/creative-profiles/${encodeURIComponent(profileId)}/assets`,
+    { assetId },
+  );
+  unwrap(data);
+}
+
+export async function unlinkCreativeProfileAsset(profileId: string, assetId: string): Promise<void> {
+  const { data } = await axios.delete<ApiEnvelope<Record<string, unknown>>>(
+    `${BASE}/creative-profiles/${encodeURIComponent(profileId)}/assets/${encodeURIComponent(assetId)}`,
+  );
+  unwrap(data);
+}
+
+export async function listAssetCreativeProfiles(
+  assetId: string,
+  signal?: AbortSignal,
+): Promise<CreativeProfileRefList> {
+  const { data } = await axios.get<ApiEnvelope<CreativeProfileRefList>>(
+    `${BASE}/assets/${encodeURIComponent(assetId)}/creative-profiles`,
+    { signal },
+  );
   return unwrap(data);
 }
 

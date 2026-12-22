@@ -163,8 +163,8 @@
                 v-model="searchInput"
                 class="searchInput"
                 type="search"
-                placeholder="搜索素材名称或标签"
-                aria-label="搜索素材"
+                placeholder="搜索素材名称、标签或创作资产"
+                aria-label="搜索素材或创作资产名称"
                 autocomplete="off" />
               <button v-if="searchInput" type="button" class="searchClear" aria-label="清除搜索" @click="clearSearch">
                 <IconX :size="13" />
@@ -252,6 +252,42 @@
               {{ type.label }}
             </button>
           </div>
+          <div class="filterGroup profileFilterGroup" role="group" aria-label="按创作资产筛选">
+            <button
+              v-if="creativeProfiles.length"
+              type="button"
+              class="filterChip profileChip"
+              :class="{ active: profileFilter === '' }"
+              :aria-pressed="profileFilter === ''"
+              data-testid="profile-filter-all"
+              @click="profileFilter = ''">
+              <span>全部档案</span>
+              <span class="tagCount">{{ linkedAssetCount }}</span>
+            </button>
+            <button
+              v-for="profile in creativeProfiles"
+              :key="profile.id"
+              type="button"
+              class="filterChip tagChip profileChip"
+              :class="{ active: profileFilter === profile.id }"
+              :aria-pressed="profileFilter === profile.id"
+              :title="`${profile.typeName} · ${profile.name} · ${profile.assetCount} 个素材`"
+              data-testid="profile-filter-chip"
+              :data-profile-id="profile.id"
+              @click="toggleProfileGroup(profile.id)">
+              <span class="tagName">{{ profile.name }}</span>
+              <span class="tagCount">{{ profile.assetCount }}</span>
+            </button>
+            <button
+              type="button"
+              class="filterChip profileManageChip"
+              data-testid="profile-manager-open"
+              title="管理创作资产类型、字段与档案"
+              @click="profileManagerOpen = true">
+              <IconStack2 :size="14" aria-hidden="true" />
+              <span>管理档案</span>
+            </button>
+          </div>
           <div v-if="visibleTagCounts.length" class="filterGroup tagFilterGroup" role="group" aria-label="按标签筛选">
             <button
               v-for="tag in visibleTagCounts"
@@ -266,6 +302,15 @@
               <span v-if="tag.count > 0" class="tagCount">{{ tag.count }}</span>
             </button>
           </div>
+        </div>
+
+        <div v-if="activeProfile" class="profileGroupBanner" role="status" data-testid="profile-group-summary">
+          <span class="profileGroupIcon" aria-hidden="true"><IconStack2 :size="16" /></span>
+          <div class="profileGroupText">
+            <strong>{{ activeProfile.name }}</strong>
+            <span>{{ activeProfile.typeName }} · 已关联 {{ activeProfile.assetCount }} 个素材（当前筛选下共 {{ total }} 个）</span>
+          </div>
+          <button type="button" class="profileGroupAction" @click="profileFilter = ''">查看全部素材</button>
         </div>
 
         <div v-if="selectedCount > 0" class="batchBar" role="region" aria-label="批量操作" data-testid="asset-batch-bar">
@@ -438,7 +483,15 @@
       :scope="scope"
       @select="onPreviewSelect"
       @updated="onAssetUpdated"
-      @deleted="onAssetDeleted" />
+      @deleted="onAssetDeleted"
+      @profiles-changed="onProfileAssociationChanged" />
+
+    <creativeProfileManager
+      v-model="profileManagerOpen"
+      :scope="scope"
+      :project-id="projectId ?? null"
+      :can-manage="!isProjectScope || canUpload"
+      @changed="reloadProfiles" />
 
     <assetMoveDialog
       v-model="moveOpen"
@@ -630,6 +683,7 @@ import assetUploadDialog from "./assetUploadDialog.vue";
 import assetPreviewDialog from "./assetPreviewDialog.vue";
 import assetMoveDialog from "./assetMoveDialog.vue";
 import assetTagBatchDialog from "./assetTagBatchDialog.vue";
+import creativeProfileManager from "./creativeProfileManager.vue";
 import {
   assetMoveTargets,
   folderMoveTargets,
@@ -645,6 +699,7 @@ import {
   getAsset,
   getFolderTree,
   listAssets,
+  listCreativeProfiles,
   listCopyProjects,
   listTags,
   updateAsset,
@@ -662,6 +717,7 @@ import type {
   BatchAssetsRequest,
   BatchResult,
   CopyProjectOption,
+  CreativeProfileView,
   FolderNode,
   FolderView,
   TagCount,
@@ -710,6 +766,7 @@ import {
   type BatchOptions,
   type BatchReport,
 } from "./assetBatch";
+import { reconcileProfileFilter, toggleProfileFilter } from "./creativeProfiles";
 
 const PAGE_SIZE = 24;
 const MAX_FOLDER_NAME_LENGTH = 255;
@@ -762,6 +819,10 @@ const foldersError = ref("");
 const collapsedFolderIds = ref<Set<string>>(new Set());
 
 const tagCounts = ref<TagCount[]>([]);
+const creativeProfiles = ref<CreativeProfileView[]>([]);
+const linkedAssetCount = ref(0);
+const profileFilter = ref("");
+const profileManagerOpen = ref(false);
 
 const busyIds = ref<Set<string>>(new Set());
 const uploadOpen = ref(false);
@@ -814,6 +875,7 @@ let listSeq = 0;
 let listAbort: AbortController | null = null;
 let foldersSeq = 0;
 let tagsSeq = 0;
+let profilesSeq = 0;
 let copySeq = 0;
 let copyAbort: AbortController | null = null;
 let updateSeq = 0;
@@ -865,6 +927,10 @@ const previewFolderLabel = computed(() => {
   return asset.folderId ? folderNameById(asset.folderId) : "根目录（未分类）";
 });
 
+const activeProfile = computed<CreativeProfileView | null>(
+  () => creativeProfiles.value.find(profile => profile.id === profileFilter.value) ?? null,
+);
+
 const activeFilterChips = computed<Array<{ key: string; label: string }>>(() => {
   const chips: Array<{ key: string; label: string }> = [];
   if (appliedSearch.value) chips.push({ key: "search", label: `搜索：${appliedSearch.value}` });
@@ -872,6 +938,12 @@ const activeFilterChips = computed<Array<{ key: string; label: string }>>(() => 
     chips.push({ key: `type:${type}`, label: `类型：${mediaTypeLabel(type)}` });
   }
   for (const tag of selectedTags.value) chips.push({ key: `tag:${tag}`, label: `标签：#${tag}` });
+  if (activeProfile.value) {
+    chips.push({
+      key: "profile",
+      label: `创作资产：${activeProfile.value.name} · ${activeProfile.value.assetCount} 个素材`,
+    });
+  }
   if (folderFilter.value === "root") {
     chips.push({ key: "folder", label: "文件夹：未分类" });
   } else if (folderFilter.value !== "all") {
@@ -957,6 +1029,7 @@ const hasActiveFilters = computed(
   () =>
     selectedTypes.value.length > 0 ||
     selectedTags.value.length > 0 ||
+    profileFilter.value.length > 0 ||
     appliedSearch.value.length > 0 ||
     (!isProjectScope.value && folderFilter.value !== "all") ||
     (isProjectScope.value && folderFilter.value !== "all") ||
@@ -993,6 +1066,7 @@ const queryKey = computed(() =>
     folderFilter.value,
     [...selectedTypes.value].sort(),
     [...selectedTags.value].sort(),
+    profileFilter.value,
     appliedSearch.value,
     sort.value,
   ]),
@@ -1006,6 +1080,7 @@ function currentQuery(cursor: string | null): AssetQuery {
     view: activeView.value,
     mediaTypes: selectedTypes.value.length ? [...selectedTypes.value] : undefined,
     tags: selectedTags.value.length ? [...selectedTags.value] : undefined,
+    profileId: profileFilter.value || undefined,
     q: appliedSearch.value || undefined,
     sort: sort.value,
     cursor: cursor ?? undefined,
@@ -1089,6 +1164,31 @@ async function reloadTags(): Promise<void> {
   }
 }
 
+async function reloadProfiles(): Promise<void> {
+  if (!ready.value) {
+    profilesSeq += 1;
+    creativeProfiles.value = [];
+    linkedAssetCount.value = 0;
+    profileFilter.value = "";
+    return;
+  }
+  const seq = ++profilesSeq;
+  try {
+    const result = await listCreativeProfiles(props.scope, props.projectId ?? null);
+    if (seq !== profilesSeq) return;
+    creativeProfiles.value = Array.isArray(result.items) ? result.items : [];
+    linkedAssetCount.value = result.linkedAssetCount ?? 0;
+    const kept = reconcileProfileFilter(creativeProfiles.value, profileFilter.value);
+    if (kept !== profileFilter.value) profileFilter.value = kept;
+  } catch {
+    // 档案筛选是辅助能力：读取失败时不破坏现有列表与筛选。
+  }
+}
+
+function toggleProfileGroup(id: string): void {
+  profileFilter.value = toggleProfileFilter(profileFilter.value, id);
+}
+
 async function reloadFolders(): Promise<void> {
   if (!ready.value) {
     folderTree.value = [];
@@ -1151,6 +1251,7 @@ function clearFilters(): void {
   clearSearch();
   selectedTypes.value = [];
   selectedTags.value = [];
+  profileFilter.value = "";
   folderFilter.value = "all";
   activeView.value = "library";
   sort.value = "updated_desc";
@@ -1179,6 +1280,10 @@ function removeActiveFilter(key: string): void {
   }
   if (key === "folder") {
     folderFilter.value = "all";
+    return;
+  }
+  if (key === "profile") {
+    profileFilter.value = "";
     return;
   }
   if (key === "view") {
@@ -1270,6 +1375,13 @@ function onAssetDeleted(asset: AssetView): void {
   removeFromItems(asset.id);
   void reloadFolders();
   void reloadTags();
+  void reloadProfiles();
+}
+
+function onProfileAssociationChanged(): void {
+  void reloadProfiles();
+  // 分组结果与档案计数随关联实时变化：关联后加入当前组、解绑后从当前组移除。
+  void fetchAssets(false);
 }
 
 function onUploaded(): void {
@@ -1280,6 +1392,7 @@ function onUploaded(): void {
     void fetchAssets(false);
     void reloadFolders();
     void reloadTags();
+    void reloadProfiles();
   }, 120);
 }
 
@@ -1921,6 +2034,7 @@ function resetScopeState(): void {
   listSeq += 1;
   foldersSeq += 1;
   tagsSeq += 1;
+  profilesSeq += 1;
   listAbort?.abort();
   listAbort = null;
   if (refreshTimer) {
@@ -1946,6 +2060,7 @@ function resetScopeState(): void {
   batchReport.value = null;
   tagBatchOpen.value = false;
   tagBatchError.value = "";
+  profileManagerOpen.value = false;
   categoryCollapsed.value = false;
   const prefs = loadViewPrefs(props.scope, props.projectId ?? null);
   layoutMode.value = prefs.mode;
@@ -1959,6 +2074,9 @@ function resetScopeState(): void {
   appliedSearch.value = "";
   selectedTypes.value = [];
   selectedTags.value = [];
+  creativeProfiles.value = [];
+  linkedAssetCount.value = 0;
+  profileFilter.value = "";
   activeView.value = "library";
   folderFilter.value = "all";
   sort.value = "updated_desc";
@@ -1977,6 +2095,7 @@ function resetScopeState(): void {
   // queryKey 包含作用域与项目 ID：其 watcher 会紧接着以新作用域发起首屏查询。
   void reloadFolders();
   void reloadTags();
+  void reloadProfiles();
 }
 
 watch(
@@ -2010,6 +2129,7 @@ watch(previewOpen, open => {
 onBeforeUnmount(() => {
   if (searchTimer) clearTimeout(searchTimer);
   if (refreshTimer) clearTimeout(refreshTimer);
+  profilesSeq += 1;
   listAbort?.abort();
   copySeq += 1;
   updateSeq += 1;
@@ -2021,6 +2141,7 @@ onBeforeUnmount(() => {
 
 void reloadFolders();
 void reloadTags();
+void reloadProfiles();
 
 defineExpose({
   /** 供外层在工作台素材库重新显示或保存产物后强制刷新当前作用域。 */
@@ -2029,6 +2150,7 @@ defineExpose({
     void fetchAssets(false);
     void reloadFolders();
     void reloadTags();
+    void reloadProfiles();
   },
   /** 浮窗收起时只关闭临时弹层（预览/移动/标签），保留筛选、布局与多选，供再次打开时恢复。 */
   closeTransient,
@@ -3285,6 +3407,74 @@ defineExpose({
   justify-content: flex-end;
   align-items: center;
   gap: 10px;
+}
+
+.profileFilterGroup {
+  padding-left: 10px;
+  border-left: 1px solid var(--tf-line);
+}
+
+.profileChip .tagName {
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.profileManageChip {
+  border-style: dashed;
+  color: var(--tf-text-2);
+}
+
+.profileGroupBanner {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 10px 13px;
+  border-radius: 14px;
+  border: 1px solid color-mix(in srgb, var(--tf-accent) 34%, var(--tf-line));
+  background: color-mix(in srgb, var(--tf-accent) 8%, var(--tf-glass-card));
+}
+
+.profileGroupIcon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  flex-shrink: 0;
+  border-radius: 10px;
+  color: var(--tf-accent);
+  background: color-mix(in srgb, var(--tf-accent) 16%, transparent);
+}
+
+.profileGroupText {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.profileGroupText strong {
+  font-size: 13px;
+}
+
+.profileGroupText span {
+  font-size: 11.5px;
+  color: var(--tf-text-2);
+}
+
+.profileGroupAction {
+  flex-shrink: 0;
+  padding: 6px 10px;
+  border-radius: 9px;
+  border: 1px solid var(--tf-line);
+  background: transparent;
+  color: var(--tf-text);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
 }
 
 @media (prefers-reduced-motion: reduce) {
