@@ -375,6 +375,9 @@ public class SkillService {
     public Map<String, Object> setEnabled(long userId, Long projectId, String scope, String name, boolean enabled)
             throws IOException {
         Target target = requireTarget(userId, projectId, scope, true);
+        if (SCOPE_PROJECT.equals(target.scope())) {
+            projectAccess.access(target.projectId(), userId).requireManager();
+        }
         SkillPaths.validateSkillName(name);
         return locked(target, name, () -> {
             SkillItemRow existing = find(target, name);

@@ -580,6 +580,16 @@ class SkillPersistenceIntegrationTest extends AbstractServerIntegrationTest {
         // 助手工具路径：editor 不能卸载项目技能（需管理者角色）
         assertThat(bob.request("DELETE", "/api/skills/uninstall",
                 Map.of("name", name, "projectId", projectId, "scope", "project")).status()).isEqualTo(403);
+        // 项目技能的启用/停用同样仅 owner/manager 可改：editor 改共享状态被拒，owner 可以切换。
+        assertThat(bob.request("PUT", "/api/skills/setEnabled",
+                Map.of("name", name, "projectId", projectId, "scope", "project", "enabled", false)).status())
+                .isEqualTo(403);
+        TestHttp.Response ownerDisabled = alice.request("PUT", "/api/skills/setEnabled",
+                Map.of("name", name, "projectId", projectId, "scope", "project", "enabled", false));
+        assertThat(ownerDisabled.status()).as(ownerDisabled.raw()).isEqualTo(200);
+        assertThat(alice.request("PUT", "/api/skills/setEnabled",
+                Map.of("name", name, "projectId", projectId, "scope", "project", "enabled", true)).status())
+                .isEqualTo(200);
         // 助手工具新建项目技能 → 管理接口能看到
         String createdByTool = "it-" + tag + "-toolproj";
         bobToolkit.skillOperator("create", createdByTool, "workspace", "SKILL.md",
