@@ -2,9 +2,6 @@
   <panel class="canvasMenuPanel" position="top-left">
     <el-card class="canvasMenu" shadow="never" :bodyStyle="{ padding: '3px 6px' }">
       <div class="menuContent">
-        <el-input v-if="!demoAssets" v-model="projectNameDraft" class="workspaceNameInput" :style="{ '--workspaceName': JSON.stringify(projectNameDraft || ' ') }" size="small" :title="workspaceName" :disabled="!workspaceStore.project" aria-label="项目名称"
-          @keydown.stop @keydown.enter="saveProjectName" @keydown.esc.prevent="projectNameDraft = workspaceName" @blur="saveProjectName" />
-        <el-divider v-if="!demoAssets" direction="vertical" />
         <el-popover v-model:visible="canvasListVisible" trigger="click" placement="bottom-start" :width="320" :showArrow="false" :disabled="!directory">
           <template #reference>
             <el-button class="canvasTrigger" text :loading="busy" :disabled="busy || !directory" aria-label="切换画布" :aria-expanded="canvasListVisible">
@@ -66,7 +63,6 @@ import { computed, inject, nextTick, onBeforeUnmount, ref, shallowRef, watch, ty
 import { Panel, useVueFlow, type FlowExportObject } from "@vue-flow/core";
 import { ElMessage, ElMessageBox, type DropdownInstance, type FilterNodeMethodFunction, type InputInstance, type LoadFunction, type TreeInstance } from "element-plus";
 import { IconVector, IconCheck, IconChevronDown, IconChevronUp, IconChevronRight, IconDots, IconFolder, IconFolderOpen, IconFolderPlus, IconPlus, IconSearch } from "@tabler/icons-vue";
-import { useWorkspaceStore } from "@/stores/workspace";
 import useWorkspaceFiles from "@/lib/workspaceFiles";
 import { getCanvasAssetDirectories, isCanvasFile, readCanvasSnapshot } from "@/pages/workspace/canvasFile";
 
@@ -77,21 +73,6 @@ const props = defineProps<{
   flushSave: (action?: () => Promise<void>) => Promise<void>;
 }>();
 const emit = defineEmits<{ canvasLoaded: [revision: string] }>();
-const workspaceStore = useWorkspaceStore();
-const demoAssets = import.meta.env.DEV && import.meta.env.assetPrototype;
-const workspaceName = computed(() => workspaceStore.project?.name || "未命名工作区");
-const projectNameDraft = ref("");
-watch([() => workspaceStore.project?.directory, workspaceName], () => {
-  projectNameDraft.value = workspaceName.value;
-}, { immediate: true });
-
-function saveProjectName(event: Event) {
-  if (event instanceof KeyboardEvent && event.isComposing) return;
-  const project = workspaceStore.project;
-  if (project) void workspaceStore.renameProject(project.directory, projectNameDraft.value).catch(() => undefined);
-  projectNameDraft.value = workspaceName.value;
-}
-
 type Canvas = { id: string; name: string };
 const canvases = inject<ShallowRef<Canvas[]>>("canvasList", shallowRef<Canvas[]>([]));
 const getRetainedNodes = inject<(id: string) => { id: string; data?: unknown }[]>("canvasAssetNodes", () => []);
@@ -862,47 +843,6 @@ defineExpose({ getCanvases, peekCanvases, initialized, addCanvas, switchCanvas, 
     display: flex;
     align-items: center;
     gap: 4px;
-
-    .el-divider { margin: 0 4px; border-color: var(--tf-line); }
-
-    .workspaceNameInput {
-      width: auto;
-      height: 32px;
-      min-width: 2em;
-      max-width: 180px;
-      font-size: 13px;
-
-      &::after {
-        content: var(--workspaceName);
-        padding: 0 7px;
-        white-space: pre;
-        visibility: hidden;
-      }
-
-      :deep(.el-input__wrapper) {
-        position: absolute;
-        inset: 0;
-        border-radius: var(--tf-r-control);
-        background: transparent;
-        box-shadow: none;
-        transition: background-color var(--tf-dur-fast) ease, box-shadow var(--tf-dur-fast) ease;
-
-        &:hover {
-          background: var(--tf-glass-pill-track);
-        }
-
-        &.is-focus {
-          background: var(--tf-glass-inset);
-          box-shadow: 0 0 0 1px var(--tf-accent) inset;
-        }
-      }
-
-      :deep(.el-input__inner) {
-        font-family: inherit;
-        font-weight: 500;
-        letter-spacing: inherit;
-      }
-    }
 
     .canvasTrigger {
       min-width: 0;

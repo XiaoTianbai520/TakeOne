@@ -80,7 +80,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowReactive, shallowRef, useId, watch, type ShallowRef } from "vue";
 import axios from "axios";
-import type { IDockviewPanelProps } from "dockview-vue";
 import type { DropdownInstance } from "element-plus";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { defaultRangeExtractor, useVirtualizer } from "@tanstack/vue-virtual";
@@ -111,20 +110,23 @@ export type FileTreeItem = {
 };
 type TreeRow = { item: FileTreeItem; level: number; parentKey?: string; position: number; size: number };
 
+/** 悬浮文件树由文档面板直接挂载，不再依赖停靠布局注入的 panel 参数。 */
+export type FileTreeBridge = {
+  directory: string;
+  revision?: number;
+  selection: ShallowRef<TreeSelection | undefined>;
+  open: (selection: TreeSelection, preview?: boolean) => void;
+  quickOpen?: () => void;
+  search?: () => void;
+  readNodes: (directory: string, options?: DocumentNodeOptions) => Promise<DocumentNode[]>;
+  focusNode: (directory: string, canvasPath: string, nodeId: string) => Promise<void>;
+  executeFileAction: (action: FileAction, item: FileTreeItem, target?: string) => Promise<void>;
+};
+
 const props = defineProps<{
   directory?: string;
   activeSelection?: TreeSelection;
-  params?: IDockviewPanelProps<{
-    directory: string;
-    revision?: number;
-    selection: ShallowRef<TreeSelection | undefined>;
-    open: (selection: TreeSelection, preview?: boolean) => void;
-    quickOpen?: () => void;
-    search?: () => void;
-    readNodes: (directory: string, options?: DocumentNodeOptions) => Promise<DocumentNode[]>;
-    focusNode: (directory: string, canvasPath: string, nodeId: string) => Promise<void>;
-    executeFileAction: (action: FileAction, item: FileTreeItem, target?: string) => Promise<void>;
-  }>;
+  params?: { params: FileTreeBridge };
 }>();
 const emit = defineEmits<{ selectNode: [selection: TreeSelection]; open: [selection: TreeSelection, preview?: boolean]; quickOpen: []; search: [] }>();
 const directory = computed(() => props.directory ?? props.params?.params.directory);

@@ -71,7 +71,6 @@ declare module 'vue' {
     Ffmpeg: typeof import('./../components/settings/panels/pluginMarket/ffmpeg.vue')['default']
     General: typeof import('./../components/settings/panels/general/index.vue')['default']
     IconArrowGuide: typeof import('@tabler/icons-vue')['IconArrowGuide']
-    IconBook: typeof import('@tabler/icons-vue')['IconBook']
     IconBorderRadius: typeof import('@tabler/icons-vue')['IconBorderRadius']
     IconExternalLink: typeof import('@tabler/icons-vue')['IconExternalLink']
     IconMovie: typeof import('@tabler/icons-vue')['IconMovie']
