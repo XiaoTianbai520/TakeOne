@@ -222,6 +222,50 @@ public class AssetRepository {
                 new MapSqlParameterSource().addValue("id", assetId).addValue("now", now));
     }
 
+    public int markAssetUploading(String assetId, OffsetDateTime now) {
+        return jdbc.update("""
+                UPDATE asset_item SET status = 'uploading', updated_at = :now
+                WHERE id = :id AND status = 'failed' AND deleted_at IS NULL
+                """, new MapSqlParameterSource().addValue("id", assetId).addValue("now", now));
+    }
+
+    /**
+     * 同一素材作用域内、同一文件夹（根目录为 null）下按不区分大小写的显示名查找重名素材。
+     * 可读的 ready 素材，以及仍持有未过期 pending 上传会话的 uploading 素材都会占用名字。
+     * 返回冲突素材 id，没有冲突时返回 null。
+     */
+    public String findConflictingAsset(String scope, long ownerKey, long projectKey, String folderId,
+            String displayName, String excludeAssetId, OffsetDateTime now) {
+        MapSqlParameterSource params = new MapSqlParameterSource()
+                .addValue("scope", scope)
+                .addValue("ownerKey", ownerKey)
+                .addValue("projectKey", projectKey)
+                .addValue("folderId", folderId)
+                .addValue("displayName", displayName)
+                .addValue("excludeId", excludeAssetId == null ? "00000000-0000-0000-0000-000000000000" : excludeAssetId)
+                .addValue("now", now);
+        List<String> rows = jdbc.query("""
+                SELECT a.id FROM asset_item a
+                WHERE a.scope = :scope AND COALESCE(a.owner_user_id, 0) = :ownerKey
+                  AND COALESCE(a.project_id, 0) = :projectKey AND a.deleted_at IS NULL
+                  AND COALESCE(a.folder_id, '') = COALESCE(CAST(:folderId AS VARCHAR(36)), '')
+                  AND lower(a.display_name) = lower(:displayName)
+                  AND a.id <> CAST(:excludeId AS VARCHAR(36))
+                  AND (a.status = 'ready' OR (a.status = 'uploading' AND EXISTS (
+                      SELECT 1 FROM asset_upload u
+                      WHERE u.asset_id = a.id AND u.status = 'pending' AND u.expires_at > :now)))
+                LIMIT 1
+                """, params, (rs, rowNum) -> rs.getString("id"));
+        return rows.isEmpty() ? null : rows.get(0);
+    }
+
+    /** 事务级咨询锁：串行化同一作用域/文件夹/显示名上的“查重 + 写入”。 */
+    public void lockAssetName(String key) {
+        jdbc.query("SELECT pg_advisory_xact_lock(hashtextextended(CAST(:key AS TEXT), 0))", Map.of("key", key),
+                rs -> {
+                });
+    }
+
     public int updateAssetMetadata(String id, long expectedVersion, String name, String folderId, String tagsJson,
             boolean favorite, boolean curated, OffsetDateTime now) {
         return jdbc.update("""
@@ -384,6 +428,20 @@ public class AssetRepository {
     public int markUploadExpired(String uploadId) {
         return jdbc.update("UPDATE asset_upload SET status = 'expired' WHERE id = :id AND status = 'pending'",
                 Map.of("id", uploadId));
+    }
+
+    /** 把已中止/已过期的上传会话重新置为 pending 并换发新的过期时间与（可选）新的分片上传 id。 */
+    public int reopenUpload(String uploadId, String s3UploadId, OffsetDateTime expiresAt, OffsetDateTime now) {
+        return jdbc.update("""
+                UPDATE asset_upload SET status = 'pending', s3_upload_id = CAST(:s3UploadId AS TEXT),
+                    expires_at = :expiresAt, created_at = :now, staged_ready = FALSE, completed_at = NULL,
+                    actual_size = NULL, actual_mime = NULL, actual_media_type = NULL, sha256 = NULL
+                WHERE id = :id AND status IN ('aborted', 'expired', 'pending')
+                """, new MapSqlParameterSource()
+                .addValue("id", uploadId)
+                .addValue("s3UploadId", s3UploadId)
+                .addValue("expiresAt", expiresAt)
+                .addValue("now", now));
     }
 
     // ------------------------------------------------------------------ folders

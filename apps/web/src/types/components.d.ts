@@ -16,6 +16,7 @@ declare module 'vue' {
     Agent: typeof import('./../components/agent/index.vue')['default']
     AssetCard: typeof import('./../components/assetLibrary/assetCard.vue')['default']
     AssetLibraryView: typeof import('./../components/assetLibrary/assetLibraryView.vue')['default']
+    AssetMoveDialog: typeof import('./../components/assetLibrary/assetMoveDialog.vue')['default']
     AssetPreviewDialog: typeof import('./../components/assetLibrary/assetPreviewDialog.vue')['default']
     AssetUploadDialog: typeof import('./../components/assetLibrary/assetUploadDialog.vue')['default']
     AttachmentList: typeof import('./../components/agent/attachmentList.vue')['default']
@@ -107,6 +108,7 @@ declare module 'vue' {
     SystemAdmin: typeof import('./../components/settings/panels/systemAdmin.vue')['default']
     ToolMessage: typeof import('./../components/agent/toolMessage.vue')['default']
     Ui: typeof import('./../components/settings/panels/ui.vue')['default']
+    WorkspaceAssetLibrary: typeof import('./../components/assetLibrary/workspaceAssetLibrary.vue')['default']
   }
   export interface GlobalDirectives {
     vLoading: typeof import('element-plus/es')['ElLoadingDirective']

@@ -61,6 +61,7 @@ import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -326,6 +327,8 @@ public class AssetLibraryService {
                 idempotencyKey, 1L, multipart ? partSize : null, partCount, false, null, null, null, null);
         try {
             transactionTemplate.executeWithoutResult(status -> {
+                lockAssetName(access, folderId, declared.displayName());
+                assertNoAssetNameConflict(access, folderId, declared.displayName(), null, now);
                 repository.insertAsset(assetRow);
                 repository.insertUpload(uploadRow);
             });
@@ -365,7 +368,78 @@ public class AssetLibraryService {
         if (!same) {
             throw be(409, "幂等键已用于不同的上传请求", "IDEMPOTENCY_CONFLICT");
         }
-        return buildSessionView(existing, true);
+        if ("ready".equals(asset.status()) && asset.deletedAt() == null) {
+            return buildSessionView(existing, false);
+        }
+        if (!"failed".equals(asset.status()) && !"uploading".equals(asset.status())) {
+            throw be(409, "幂等键对应的上传已不可继续，请更换幂等键后重试", "IDEMPOTENCY_CONFLICT");
+        }
+        OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
+        if ("pending".equals(existing.status()) && existing.expiresAt().isAfter(now)) {
+            return buildSessionView(existing, true);
+        }
+        // 会话已中止或已过期，但素材从未转正：同一幂等键重放时在原素材上换发新会话，重试不产生第二个素材。
+        return reopenUploadSession(existing, asset, access, now);
+    }
+
+    private UploadSessionView reopenUploadSession(UploadRow stale, AssetRow asset, Access access,
+            OffsetDateTime now) {
+        ensureStorageReady();
+        cleanupStaging(stale);
+        OffsetDateTime expiresAt = now.plusSeconds(properties.getUploadSessionTtlSeconds());
+        String newS3UploadId = null;
+        if (stale.multipart()) {
+            try {
+                newS3UploadId = storage.createMultipart(stale.stagingKey(), stale.expectedMime());
+            } catch (RuntimeException exception) {
+                throw storageFailure(exception);
+            }
+        }
+        String reopenedS3UploadId = newS3UploadId;
+        try {
+            transactionTemplate.executeWithoutResult(status -> {
+                lockAssetName(access, asset.folderId(), asset.displayName());
+                assertNoAssetNameConflict(access, asset.folderId(), asset.displayName(), asset.id(), now);
+                if (repository.reopenUpload(stale.id(), reopenedS3UploadId, expiresAt, now) == 0) {
+                    throw be(409, "上传会话状态已变化，请重试", "UPLOAD_STATE_CHANGED");
+                }
+                if ("failed".equals(asset.status()) && repository.markAssetUploading(asset.id(), now) == 0) {
+                    throw be(409, "上传会话状态已变化，请重试", "UPLOAD_STATE_CHANGED");
+                }
+            });
+        } catch (RuntimeException exception) {
+            if (reopenedS3UploadId != null) {
+                safeAbortMultipart(stale.stagingKey(), reopenedS3UploadId);
+            }
+            throw exception;
+        }
+        UploadRow reopened = repository.findUpload(stale.id());
+        if (reopened == null || !"pending".equals(reopened.status())) {
+            throw be(409, "上传会话状态已变化，请重试", "UPLOAD_STATE_CHANGED");
+        }
+        return buildSessionView(reopened, true);
+    }
+
+    // ------------------------------------------------------------------ name reservation
+
+    private static String assetNameKey(Access access, String folderId, String displayName) {
+        return "asset-name|" + access.scope() + "|" + ownerKey(access) + "|" + projectKey(access) + "|"
+                + (folderId == null ? "" : folderId) + "|" + displayName.toLowerCase(Locale.ROOT);
+    }
+
+    /** 串行化同一作用域 + 文件夹 + 显示名上的查重与写入（需在事务内调用）。 */
+    private void lockAssetName(Access access, String folderId, String displayName) {
+        repository.lockAssetName(assetNameKey(access, folderId, displayName));
+    }
+
+    /** 同一素材空间、同一文件夹下不允许同名（不区分大小写），避免导入或改名静默覆盖已有素材。 */
+    private void assertNoAssetNameConflict(Access access, String folderId, String displayName, String excludeAssetId,
+            OffsetDateTime now) {
+        String conflict = repository.findConflictingAsset(access.scope(), ownerKey(access), projectKey(access),
+                folderId, displayName, excludeAssetId, now);
+        if (conflict != null) {
+            throw be(409, "同一文件夹已存在同名素材，请重命名后再试", "ASSET_NAME_EXISTS");
+        }
     }
 
     private static String normalizeIdempotencyKey(String raw) {
@@ -761,7 +835,15 @@ public class AssetLibraryService {
         final AssetRow completedAsset = asset;
         final long finalSize = actualSize;
         boolean[] committed = {false};
+        boolean[] nameConflict = {false};
         transactionTemplate.executeWithoutResult(status -> {
+            lockAssetName(access, completedAsset.folderId(), completedAsset.displayName());
+            if (repository.findConflictingAsset(access.scope(), ownerKey(access), projectKey(access),
+                    completedAsset.folderId(), completedAsset.displayName(), completedAsset.id(),
+                    completedAt) != null) {
+                nameConflict[0] = true;
+                return;
+            }
             int updated = repository.markUploadCompleted(completedUpload.id(), finalSize, finalMime, finalMediaType,
                     finalSha256, completedAt);
             if (updated == 1) {
@@ -770,6 +852,10 @@ public class AssetLibraryService {
                 committed[0] = true;
             }
         });
+        if (nameConflict[0]) {
+            discardConflictingUpload(completedUpload, completedAsset, finalThumbnailKey, finalPreviewKey);
+            throw be(409, "同一文件夹已存在同名素材，请重命名后再试", "ASSET_NAME_EXISTS");
+        }
         if (!committed[0]) {
             UploadRow latest = repository.findUpload(upload.id());
             if (latest != null && "completed".equals(latest.status())) {
@@ -790,6 +876,22 @@ public class AssetLibraryService {
             throw be(404, "素材不存在", "ASSET_NOT_FOUND");
         }
         return toView(current, access);
+    }
+
+    /** 转正时发现目标名字已被占用：回收刚写入的对象与派生图，终止会话并释放占位，不覆盖已有素材。 */
+    private void discardConflictingUpload(UploadRow upload, AssetRow asset, String thumbnailKey, String previewKey) {
+        for (String key : new String[] {upload.objectKey(), thumbnailKey, previewKey}) {
+            if (key == null) {
+                continue;
+            }
+            try {
+                storage.delete(key);
+            } catch (RuntimeException exception) {
+                log.warn("清理重名冲突的转正对象失败 assetId={}: {}", asset.id(),
+                        exception.getClass().getSimpleName());
+            }
+        }
+        failMultipartUpload(upload, asset);
     }
 
     private static long ceilDiv(long value, long divisor) {
@@ -1206,12 +1308,26 @@ public class AssetLibraryService {
         }
         boolean favorite = request.favorite() != null ? request.favorite() : row.favorite();
         boolean curated = request.curated() != null ? request.curated() : row.curated();
-        int updated = repository.updateAssetMetadata(row.id(), request.expectedVersion(), name, folderId,
-                writeTags(tags), favorite, curated, OffsetDateTime.now(ZoneOffset.UTC));
-        if (updated == 0) {
-            loadReadyAsset(row.id());
-            throw be(409, "素材已被其他操作修改，请刷新后重试", "VERSION_CONFLICT");
-        }
+        final AssetRow base = row;
+        final String targetName = name;
+        final String targetFolderId = folderId;
+        final String tagsJson = writeTags(tags);
+        boolean targetChanged = !Objects.equals(targetName, base.displayName())
+                || !Objects.equals(targetFolderId, base.folderId());
+        OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
+        // 改名或移动与查重在同一事务内完成：同作用域同文件夹内撞名（不区分大小写）直接 409，不静默覆盖已有素材。
+        transactionTemplate.executeWithoutResult(status -> {
+            if (targetChanged) {
+                lockAssetName(access, targetFolderId, targetName);
+                assertNoAssetNameConflict(access, targetFolderId, targetName, base.id(), now);
+            }
+            int updated = repository.updateAssetMetadata(base.id(), request.expectedVersion(), targetName,
+                    targetFolderId, tagsJson, favorite, curated, now);
+            if (updated == 0) {
+                loadReadyAsset(base.id());
+                throw be(409, "素材已被其他操作修改，请刷新后重试", "VERSION_CONFLICT");
+            }
+        });
         AssetRow latest = loadReadyAsset(row.id());
         return toView(latest, access);
     }
@@ -1396,7 +1512,7 @@ public class AssetLibraryService {
                 } else {
                     String candidate = normalizeUuidOrNull(text);
                     if (candidate == null) {
-                        throw be(404, "目标父文件夹不存在", "FOLDER_NOT_FOUND");
+                        throw be(400, "parentId 必须是 UUID 字符串、\"root\" 或 null", "INVALID_FOLDER");
                     }
                     if (candidate.equals(folder.id())) {
                         throw be(400, "文件夹不能作为自己的父级", "FOLDER_CYCLE");
@@ -1431,8 +1547,12 @@ public class AssetLibraryService {
     private boolean isDescendantOrSelf(String candidateId, String ancestorId) {
         String current = candidateId;
         int guard = 0;
-        while (current != null && guard++ < 512) {
+        while (current != null) {
             if (current.equals(ancestorId)) {
+                return true;
+            }
+            if (guard++ >= 512) {
+                // 防御：异常脏数据成环时按“是后代”拒绝，绝不放行潜在循环。
                 return true;
             }
             FolderRow row = repository.findFolder(current);
@@ -1441,7 +1561,7 @@ public class AssetLibraryService {
             }
             current = row.parentId();
         }
-        return true;
+        return false;
     }
 
     public Map<String, Object> deleteFolder(long userId, String rawFolderId) {

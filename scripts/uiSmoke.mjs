@@ -344,6 +344,23 @@ async function verifyTheme(browser, baseUrl, theme) {
     projectOwnershipAgain === projectOwnership,
     `[${theme}] 切回项目作用域后归属文案未恢复，实际为 "${projectOwnershipAgain}"`
   );
+  // #22: 批量导入以模态窗口浮在素材库之上：确认前列出目标空间与文件夹，未选文件时禁止开始；Esc 只关闭导入窗口，素材库保持打开。
+  await assetPanel.locator('[data-testid="asset-upload-trigger"]').click();
+  const importDialog = page.getByRole("dialog", { name: "导入素材" });
+  await importDialog.waitFor({ state: "visible", timeout: 5000 });
+  const importTargetText = (await importDialog.locator('[data-testid="asset-import-target"]').innerText()).replace(/\s+/g, " ").trim();
+  assertCondition(
+    importTargetText.includes("项目素材库") && importTargetText.includes("冒烟演示项目") && importTargetText.includes("根目录"),
+    `[${theme}] 导入窗口未展示目标空间与文件夹，实际为 "${importTargetText}"`
+  );
+  assertCondition(
+    await importDialog.locator('[data-testid="asset-import-start"]').isDisabled(),
+    `[${theme}] 未选择文件时开始导入应禁用`
+  );
+  await page.keyboard.press("Escape");
+  await importDialog.waitFor({ state: "hidden", timeout: 4000 });
+  assertCondition(await assetPanel.isVisible(), `[${theme}] 关闭导入窗口时误关了素材库浮窗`);
+  assertCondition((await assetsBtn.getAttribute("aria-expanded")) === "true", `[${theme}] 关闭导入窗口后素材库入口状态被误改`);
   const chromeBox = await assetPanel.locator(".floatingChrome").boundingBox();
   assertCondition(chromeBox, `[${theme}] 素材库浮窗缺少拖动标题栏`);
   await page.mouse.move(chromeBox.x + chromeBox.width / 2, chromeBox.y + chromeBox.height / 2);

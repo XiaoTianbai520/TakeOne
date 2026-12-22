@@ -116,6 +116,15 @@
               </button>
               <button
                 type="button"
+                class="folderAction"
+                :aria-label="`移动文件夹 ${entry.node.name}`"
+                title="移动"
+                data-testid="asset-folder-move"
+                @click="promptMoveFolder(entry.node)">
+                <IconFolderSymlink :size="13" />
+              </button>
+              <button
+                type="button"
                 class="folderAction folderActionDanger"
                 :aria-label="`删除文件夹 ${entry.node.name}`"
                 title="删除"
@@ -247,7 +256,8 @@
               :busy="busyIds.has(asset.id)"
               @preview="openPreview(asset)"
               @download="downloadAsset(asset)"
-              @favorite="toggleFavorite(asset)" />
+              @favorite="toggleFavorite(asset)"
+              @move="openAssetMove(asset)" />
           </div>
           <div class="libraryFoot">
             <span class="footCount">共 {{ total }} 个素材 · 已显示 {{ items.length }} 个</span>
@@ -270,6 +280,8 @@
       :scope="scope"
       :project-id="projectId ?? null"
       :folder-id="uploadFolderId"
+      :folder-label="uploadFolderLabel"
+      :project-name="projectName ?? null"
       @uploaded="onUploaded" />
 
     <assetPreviewDialog
@@ -278,6 +290,16 @@
       :scope="scope"
       @updated="onAssetUpdated"
       @deleted="onAssetDeleted" />
+
+    <assetMoveDialog
+      v-model="moveOpen"
+      :mode="moveMode"
+      :target-name="moveTargetName"
+      :options="moveOptions"
+      :current-target-id="moveCurrentTargetId"
+      :busy="moveBusy"
+      :error="moveError"
+      @confirm="confirmMove" />
   </section>
 </template>
 
@@ -294,6 +316,7 @@ import {
   IconFolder,
   IconFolderOpen,
   IconFolderPlus,
+  IconFolderSymlink,
   IconInbox,
   IconLayoutGrid,
   IconMusic,
@@ -313,6 +336,14 @@ import liquidButton from "@/components/ui/liquidButton.vue";
 import assetCard from "./assetCard.vue";
 import assetUploadDialog from "./assetUploadDialog.vue";
 import assetPreviewDialog from "./assetPreviewDialog.vue";
+import assetMoveDialog from "./assetMoveDialog.vue";
+import {
+  assetMoveTargets,
+  folderMoveTargets,
+  folderParentId,
+  folderPathLabel,
+  type FolderOption,
+} from "./assetFolders";
 import {
   createFolder,
   deleteFolder,
@@ -346,6 +377,8 @@ const props = defineProps<{
   projectId?: number | null;
   /** 当前用户在当前作用域是否有上传权限；未传入时由服务端最终裁决。 */
   canUpload?: boolean;
+  /** 当前项目名称，仅用于导入确认区展示目标空间。 */
+  projectName?: string | null;
 }>();
 
 interface FlatFolder {
@@ -382,6 +415,13 @@ const uploadOpen = ref(false);
 const uploadFolderId = ref<string | null>(null);
 const previewOpen = ref(false);
 const previewAsset = ref<AssetView | null>(null);
+const moveOpen = ref(false);
+const moveMode = ref<"folder" | "asset">("asset");
+const moveTarget = ref<FolderView | AssetView | null>(null);
+const moveOptions = ref<FolderOption[]>([]);
+const moveCurrentTargetId = ref<string | null>(null);
+const moveBusy = ref(false);
+const moveError = ref("");
 
 let listSeq = 0;
 let listAbort: AbortController | null = null;
@@ -399,6 +439,16 @@ const canUpload = computed(() => {
 const selectedFolderId = computed<string | null>(() =>
   folderFilter.value !== "all" && folderFilter.value !== "root" ? folderFilter.value : null,
 );
+const uploadFolderLabel = computed(() => {
+  const id = uploadFolderId.value;
+  if (!id) return "根目录（未分类）";
+  return folderPathLabel(folderTree.value, id) || "所选文件夹";
+});
+const moveTargetName = computed(() => {
+  const target = moveTarget.value;
+  if (!target) return "";
+  return moveMode.value === "folder" ? (target as FolderView).name : (target as AssetView).name;
+});
 
 const typeFilters: Array<{ value: AssetMediaType; label: string; icon: unknown }> = [
   { value: "image", label: "图片", icon: IconPhoto },
@@ -792,6 +842,77 @@ async function promptDeleteFolder(node: FolderView): Promise<void> {
   }
 }
 
+function promptMoveFolder(node: FolderView): void {
+  moveMode.value = "folder";
+  moveTarget.value = node;
+  moveCurrentTargetId.value = folderParentId(folderTree.value, node.id);
+  moveOptions.value = folderMoveTargets(folderTree.value, node.id);
+  moveError.value = "";
+  moveOpen.value = true;
+}
+
+function openAssetMove(asset: AssetView): void {
+  if (!asset.capabilities.canEdit) return;
+  moveMode.value = "asset";
+  moveTarget.value = asset;
+  moveCurrentTargetId.value = asset.folderId ?? null;
+  moveOptions.value = assetMoveTargets(folderTree.value);
+  moveError.value = "";
+  moveOpen.value = true;
+}
+
+async function confirmMove(targetId: string | null): Promise<void> {
+  const target = moveTarget.value;
+  if (!target || moveBusy.value) return;
+  const scopeEpoch = `${props.scope}:${props.projectId ?? ""}`;
+  const stillCurrent = () => scopeEpoch === `${props.scope}:${props.projectId ?? ""}`;
+  moveBusy.value = true;
+  moveError.value = "";
+  try {
+    if (moveMode.value === "folder") {
+      const node = target as FolderView;
+      await updateFolder(node.id, { parentId: targetId });
+      if (!stillCurrent()) return;
+      ElMessage.success("文件夹已移动");
+      moveOpen.value = false;
+      await reloadFolders();
+      return;
+    }
+    const asset = target as AssetView;
+    const previousFolder = asset.folderId ?? null;
+    const updated = await updateAsset(asset.id, {
+      expectedVersion: asset.version,
+      folderId: targetId,
+    });
+    if (!stillCurrent()) return;
+    ElMessage.success("素材已移动");
+    moveOpen.value = false;
+    // 正按原文件夹（或根级）筛选时，移动后的素材不再属于当前列表。
+    const inFilteredFolder =
+      folderFilter.value !== "all" &&
+      (folderFilter.value === "root" ? previousFolder === null : folderFilter.value === previousFolder);
+    if (inFilteredFolder && targetId !== previousFolder) {
+      removeFromItems(asset.id);
+      if (previewAsset.value?.id === asset.id) {
+        previewOpen.value = false;
+        previewAsset.value = null;
+      }
+    } else {
+      applyAssetUpdate(updated);
+    }
+    void reloadFolders();
+  } catch (error) {
+    if (!stillCurrent()) return;
+    moveError.value = describeAssetError(
+      error,
+      moveMode.value === "folder" ? "移动文件夹失败，请重试" : "移动素材失败，请重试",
+    );
+    if (isAssetConflictError(error)) void reloadFolders();
+  } finally {
+    moveBusy.value = false;
+  }
+}
+
 // ------------------------------------------------------------------ 响应式数据加载
 
 /**
@@ -816,6 +937,12 @@ function resetScopeState(): void {
   previewAsset.value = null;
   uploadOpen.value = false;
   uploadFolderId.value = null;
+  moveOpen.value = false;
+  moveTarget.value = null;
+  moveOptions.value = [];
+  moveCurrentTargetId.value = null;
+  moveBusy.value = false;
+  moveError.value = "";
   searchInput.value = "";
   appliedSearch.value = "";
   selectedTypes.value = [];

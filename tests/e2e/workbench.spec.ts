@@ -403,6 +403,83 @@ test("素材库浮窗保存成品并从浮窗拖回画布", async ({ page }) => 
   await expect(library).toHaveCount(0);
 });
 
+test("素材库批量导入、文件夹移动与标签在重开后保留", async ({ page }) => {
+  await createProject(page, "批量导入");
+  const assetsButton = page.locator(".workspaceDock .assetsButton");
+  const library = page.locator("#workspaceAssets");
+  await assetsButton.click();
+  await expect(library).toBeVisible();
+  await expect(library.locator('[data-testid="asset-scope-ownership"]')).toContainText("当前归属：项目素材库「批量导入」");
+
+  // 1. 确认前列出文件与目标空间；开始导入后逐项显示结果，完成不残留待处理内容。
+  await library.locator('[data-testid="asset-upload-trigger"]').click();
+  const importDialog = page.getByRole("dialog", { name: "导入素材" });
+  await expect(importDialog).toBeVisible();
+  await expect(importDialog.getByTestId("asset-import-target")).toContainText("项目素材库「批量导入」");
+  await expect(importDialog.getByTestId("asset-import-start")).toBeDisabled();
+  const [chooser] = await Promise.all([
+    page.waitForEvent("filechooser"),
+    importDialog.locator('[data-testid="asset-pick-files"]').click(),
+  ]);
+  await chooser.setFiles([
+    {
+      name: "设定稿.png",
+      mimeType: "image/png",
+      buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aXe0AAAAASUVORK5CYII=", "base64"),
+    },
+    { name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("镜头备注") },
+  ]);
+  await expect(importDialog.locator('[data-testid="asset-import-entry"]')).toHaveCount(2);
+  await expect(importDialog.getByTestId("asset-import-start")).toBeEnabled();
+  await importDialog.getByTestId("asset-import-start").click();
+  await expect(importDialog.locator('[data-testid="asset-import-entry"].status-done')).toHaveCount(2, { timeout: 30000 });
+  await expect(importDialog.getByTestId("asset-import-summary")).toContainText("已导入 2 / 2");
+  await importDialog.getByRole("button", { name: "完成", exact: true }).click();
+  await expect(importDialog).toBeHidden();
+  await expect(library.getByText("设定稿.png", { exact: true })).toBeVisible();
+  await expect(library.getByText("notes.txt", { exact: true })).toBeVisible();
+
+  // 2. 新建文件夹后把素材移动进去（同空间内整理，素材 ID 不变）。
+  await library.getByRole("button", { name: "新建文件夹", exact: true }).click();
+  const nameBox = page.locator(".el-message-box");
+  await expect(nameBox).toBeVisible();
+  await nameBox.locator("input").fill("分镜");
+  await nameBox.getByRole("button", { name: "创建", exact: true }).click();
+  await expect(library.locator("button.folderItemTree", { hasText: "分镜" })).toBeVisible();
+  await library.getByRole("button", { name: "全部素材", exact: true }).click();
+  const card = library.locator("article.assetCard", { hasText: "设定稿.png" });
+  await card.hover();
+  await card.getByRole("button", { name: "移动素材 设定稿.png" }).click();
+  const moveDialog = page.getByTestId("asset-move-dialog");
+  await expect(moveDialog).toBeVisible();
+  await moveDialog.getByTestId("asset-move-select").selectOption({ label: "分镜" });
+  await moveDialog.getByTestId("asset-move-confirm").click();
+  await expect(moveDialog).toBeHidden();
+  await expect(library.locator("button.folderItemTree", { hasText: "分镜" })).toContainText("1");
+
+  // 3. 在预览侧栏编辑标签。
+  await card.click();
+  const previewDialog = page.getByRole("dialog", { name: "素材预览" });
+  await expect(previewDialog).toBeVisible();
+  await previewDialog.getByRole("textbox", { name: "添加标签" }).fill("角色");
+  await previewDialog.getByRole("textbox", { name: "添加标签" }).press("Enter");
+  await expect(previewDialog.getByRole("button", { name: "移除标签 角色" })).toBeVisible();
+  await previewDialog.getByRole("button", { name: "关闭预览" }).click();
+  await expect(previewDialog).toBeHidden();
+
+  // 4. 重开工作台与素材库：层级、素材所在文件夹与标签均保留。
+  await page.reload();
+  await expect(assetsButton).toBeVisible({ timeout: 15000 });
+  await assetsButton.click();
+  await expect(library).toBeVisible();
+  await expect(library.getByRole("group", { name: "按标签筛选" }).getByRole("button", { name: /#角色/ })).toBeVisible();
+  const folderRow = library.locator("button.folderItemTree", { hasText: "分镜" });
+  await expect(folderRow).toBeVisible();
+  await folderRow.click();
+  await expect(library.getByText("设定稿.png", { exact: true })).toBeVisible();
+  await expect(library.getByText("notes.txt", { exact: true })).toHaveCount(0);
+});
+
 test("画布自动保存文本节点，重新打开能恢复正文", async ({ page }) => {
   await createProject(page, "分镜");
   await page.getByRole("button", { name: "添加节点", exact: true }).click();
