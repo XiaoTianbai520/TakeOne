@@ -104,8 +104,8 @@ public class AssetLibraryService {
 
     static final int DEFAULT_PAGE_SIZE = 40;
     static final int MAX_PAGE_SIZE = 100;
-    private static final int MAX_TAGS = 32;
-    private static final int MAX_TAG_LENGTH = 48;
+    static final int MAX_TAGS = 32;
+    static final int MAX_TAG_LENGTH = 48;
     private static final int MAX_Q_LENGTH = 200;
     private static final int MAX_PARTS_PER_REQUEST = 500;
     /** complete 时对文本做严格 UTF-8 校验的最大字节数（更大文本只嗅探头部，/text 读取时再严格解码）。 */
@@ -195,35 +195,8 @@ public class AssetLibraryService {
         return new BusinessException(status, message, Map.of("code", code));
     }
 
-    static String iso(OffsetDateTime time) {
-        return time == null ? null : time.toInstant().toString();
-    }
-
-    private static String iso(Instant time) {
-        return time == null ? null : time.toString();
-    }
-
-    static String normalizeUuidOrNull(String raw) {
-        if (raw == null || raw.isBlank()) {
-            return null;
-        }
-        try {
-            return UUID.fromString(raw.trim()).toString();
-        } catch (IllegalArgumentException exception) {
-            return null;
-        }
-    }
-
-    private static String normalizeScope(String rawScope) {
-        String scope = rawScope == null || rawScope.isBlank() ? "personal" : rawScope.trim();
-        if (!"personal".equals(scope) && !"project".equals(scope)) {
-            throw be(400, "scope 只能是 personal 或 project", "INVALID_SCOPE");
-        }
-        return scope;
-    }
-
     Access authorizeScope(long userId, String rawScope, Long projectId) {
-        String scope = normalizeScope(rawScope);
+        String scope = AssetLibraryCodec.normalizeScope(rawScope);
         if ("personal".equals(scope)) {
             if (projectId != null) {
                 throw be(400, "个人作用域不能指定 projectId", "INVALID_SCOPE");
@@ -322,7 +295,7 @@ public class AssetLibraryService {
         AssetMediaTypes.Declared declared = AssetMediaTypes.validate(request.fileName(), request.mimeType(),
                 request.sizeBytes(), properties.getMaxUploadBytes());
         String folderId = resolveFolderForWrite(access, request.folderId());
-        String idempotencyKey = normalizeIdempotencyKey(request.idempotencyKey());
+        String idempotencyKey = AssetLibraryCodec.normalizeIdempotencyKey(request.idempotencyKey());
         if (idempotencyKey != null) {
             UploadRow existing = repository.findIdempotentUpload(userId, idempotencyKey);
             if (existing != null) {
@@ -345,9 +318,9 @@ public class AssetLibraryService {
         String s3UploadId = null;
         if (multipart) {
             long base = Math.max(5L * 1024 * 1024, properties.getMultipartPartSizeBytes());
-            long minimumForPartLimit = ceilDiv(size, 10000L);
-            partSize = roundUpToMiB(Math.max(base, minimumForPartLimit));
-            partCount = (int) ceilDiv(size, partSize);
+            long minimumForPartLimit = AssetLibraryCodec.ceilDiv(size, 10000L);
+            partSize = AssetLibraryCodec.roundUpToMiB(Math.max(base, minimumForPartLimit));
+            partCount = (int) AssetLibraryCodec.ceilDiv(size, partSize);
             try {
                 s3UploadId = storage.createMultipart(stagingKey, declared.mimeType());
             } catch (RuntimeException exception) {
@@ -480,17 +453,6 @@ public class AssetLibraryService {
         }
     }
 
-    static String normalizeIdempotencyKey(String raw) {
-        if (raw == null || raw.isBlank()) {
-            return null;
-        }
-        String key = raw.trim();
-        if (key.length() > 128 || key.codePoints().anyMatch(Character::isISOControl)) {
-            throw be(400, "idempotencyKey 长度不能超过 128 且不能包含控制字符", "INVALID_IDEMPOTENCY_KEY");
-        }
-        return key;
-    }
-
     private UploadSessionView buildSessionView(UploadRow upload, boolean includeUploadUrl) {
         OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
         String status = upload.status();
@@ -522,11 +484,11 @@ public class AssetLibraryService {
         }
         return new UploadSessionView(upload.id(), upload.assetId(), mode, "PUT", url, headers,
                 upload.multipart() ? upload.partSize() : null, upload.multipart() ? upload.partCount() : null,
-                urlExpiresAt, iso(upload.expiresAt()), status);
+                urlExpiresAt, AssetLibraryCodec.iso(upload.expiresAt()), status);
     }
 
     private UploadRow requireOwnUpload(long userId, String rawUploadId) {
-        String id = normalizeUuidOrNull(rawUploadId);
+        String id = AssetLibraryCodec.normalizeUuidOrNull(rawUploadId);
         if (id == null) {
             throw be(404, "上传会话不存在", "UPLOAD_NOT_FOUND");
         }
@@ -592,7 +554,7 @@ public class AssetLibraryService {
             for (Integer number : request.partNumbers()) {
                 ObjectStorage.PresignedUrl presigned = storage.presignUploadPart(upload.stagingKey(),
                         upload.s3UploadId(), number, ttl);
-                parts.add(new PartUrlView(number, presigned.url(), iso(presigned.expiresAt())));
+                parts.add(new PartUrlView(number, presigned.url(), AssetLibraryCodec.iso(presigned.expiresAt())));
             }
         } catch (RuntimeException exception) {
             throw storageFailure(exception);
@@ -840,8 +802,8 @@ public class AssetLibraryService {
                             access.projectId(), assetUuid, 1L);
                     String preview = StorageObjectKeys.preview(access.scope(), access.ownerUserId(),
                             access.projectId(), assetUuid, 1L);
-                    storage.putBytes(thumb, scaleToPng(image, THUMBNAIL_MAX_EDGE), "image/png");
-                    storage.putBytes(preview, scaleToPng(image, PREVIEW_MAX_EDGE), "image/png");
+                    storage.putBytes(thumb, AssetLibraryCodec.scaleToPng(image, THUMBNAIL_MAX_EDGE), "image/png");
+                    storage.putBytes(preview, AssetLibraryCodec.scaleToPng(image, PREVIEW_MAX_EDGE), "image/png");
                     width = imageWidth;
                     height = imageHeight;
                     thumbnailKey = thumb;
@@ -933,39 +895,6 @@ public class AssetLibraryService {
         failMultipartUpload(upload, asset);
     }
 
-    private static long ceilDiv(long value, long divisor) {
-        return value <= 0 ? 0 : (value + divisor - 1) / divisor;
-    }
-
-    private static long roundUpToMiB(long value) {
-        long mega = 1024L * 1024;
-        return ((value + mega - 1) / mega) * mega;
-    }
-
-    private static byte[] scaleToPng(BufferedImage source, int maxEdge) throws IOException {
-        int width = source.getWidth();
-        int height = source.getHeight();
-        double scale = Math.min(1.0, (double) maxEdge / Math.max(width, height));
-        int targetWidth = Math.max(1, (int) Math.round(width * scale));
-        int targetHeight = Math.max(1, (int) Math.round(height * scale));
-        BufferedImage target = new BufferedImage(targetWidth, targetHeight, BufferedImage.TYPE_INT_ARGB);
-        Graphics2D graphics = target.createGraphics();
-        try {
-            graphics.setRenderingHint(RenderingHints.KEY_INTERPOLATION,
-                    RenderingHints.VALUE_INTERPOLATION_BILINEAR);
-            graphics.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY);
-            graphics.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-            graphics.drawImage(source, 0, 0, targetWidth, targetHeight, null);
-        } finally {
-            graphics.dispose();
-        }
-        ByteArrayOutputStream output = new ByteArrayOutputStream();
-        if (!ImageIO.write(target, "png", output)) {
-            throw new IOException("PNG 编码器不可用");
-        }
-        return output.toByteArray();
-    }
-
     // ------------------------------------------------------------------ read / list
 
     /** 读取授权：本人（个人）或项目当前成员（项目）。管理员非成员无内容特权；他人个人素材按不存在处理。 */
@@ -993,7 +922,7 @@ public class AssetLibraryService {
     }
 
     AssetRow loadReadyAsset(String rawId) {
-        String id = normalizeUuidOrNull(rawId);
+        String id = AssetLibraryCodec.normalizeUuidOrNull(rawId);
         if (id == null) {
             throw be(404, "素材不存在", "ASSET_NOT_FOUND");
         }
@@ -1051,13 +980,13 @@ public class AssetLibraryService {
                 row.mediaType(),
                 row.displayName(), row.mimeType(), row.sizeBytes(), row.width(), row.height(), row.durationMs(),
                 row.folderId(), readTags(row.tagsJson()), row.favorite(), row.curated(), row.version(),
-                iso(row.createdAt()), iso(row.updatedAt()), row.sha256(), hasThumbnail, hasPreview,
+                AssetLibraryCodec.iso(row.createdAt()), AssetLibraryCodec.iso(row.updatedAt()), row.sha256(), hasThumbnail, hasPreview,
                 visibleSourceAssetId, visibleSourceVersion, row.sourceProjectId(), row.sourceScope(),
-                row.sharedByUserId(), row.sharedByName(), iso(row.sharedAt()), row.generationTaskId(),
+                row.sharedByUserId(), row.sharedByName(), AssetLibraryCodec.iso(row.sharedAt()), row.generationTaskId(),
                 parseJsonOrNull(row.generationMetadataJson()), row.hasWorkflow(), base + "/content",
                 hasThumbnail ? base + "/thumbnail" : null, hasPreview ? base + "/preview" : null,
                 new Capabilities(true, true, access.canCurate(), "personal".equals(row.scope()), isProjectCopy),
-                iso(row.lastUsedAt()));
+                AssetLibraryCodec.iso(row.lastUsedAt()));
     }
 
     public AssetList list(long userId, String rawScope, Long projectId, String rawFolderId, String rawView,
@@ -1086,13 +1015,13 @@ public class AssetLibraryService {
             folderId = requireFolderIn(access, rawFolderId).id();
             folderMode = "folder";
         }
-        List<String> mediaTypes = flattenCsv(rawMediaTypes);
+        List<String> mediaTypes = AssetLibraryCodec.flattenCsv(rawMediaTypes);
         for (String type : mediaTypes) {
             if (!AssetMediaTypes.MEDIA_TYPES.contains(type)) {
                 throw be(400, "mediaTypes 只能包含 image、video、audio、text", "INVALID_MEDIA_TYPE");
             }
         }
-        List<String> tags = normalizeTagList(flattenCsv(rawTags));
+        List<String> tags = AssetLibraryCodec.normalizeTagList(AssetLibraryCodec.flattenCsv(rawTags));
         String tagsJson = tags.isEmpty() ? null : writeTags(tags);
         String qPattern = null;
         if (q != null && !q.isBlank()) {
@@ -1100,7 +1029,7 @@ public class AssetLibraryService {
             if (trimmed.codePointCount(0, trimmed.length()) > MAX_Q_LENGTH) {
                 throw be(400, "q 长度不能超过 " + MAX_Q_LENGTH, "INVALID_QUERY");
             }
-            qPattern = "%" + escapeLike(trimmed) + "%";
+            qPattern = "%" + AssetLibraryCodec.escapeLike(trimmed) + "%";
         }
         String sortKey = sort == null || sort.isBlank() ? "updated_desc" : sort.trim();
         String orderBy = SORTS.get(sortKey);
@@ -1127,7 +1056,7 @@ public class AssetLibraryService {
             offset = computed > Integer.MAX_VALUE ? Integer.MAX_VALUE : (int) computed;
             returnedPage = page;
         } else if (hasCursor) {
-            offset = decodeCursor(cursor);
+            offset = AssetLibraryCodec.decodeCursor(cursor);
         } else {
             offset = 0;
         }
@@ -1144,71 +1073,8 @@ public class AssetLibraryService {
         for (AssetRow row : rows) {
             items.add(toView(row, access));
         }
-        String nextCursor = offset + rows.size() < total ? encodeCursor(offset + rows.size()) : null;
+        String nextCursor = offset + rows.size() < total ? AssetLibraryCodec.encodeCursor(offset + rows.size()) : null;
         return new AssetList(items, total, nextCursor, returnedPage, pageSize);
-    }
-
-    private static List<String> flattenCsv(List<String> raw) {
-        if (raw == null || raw.isEmpty()) {
-            return List.of();
-        }
-        LinkedHashSet<String> values = new LinkedHashSet<>();
-        for (String item : raw) {
-            if (item == null) {
-                continue;
-            }
-            for (String part : item.split(",")) {
-                String trimmed = part.trim();
-                if (!trimmed.isEmpty()) {
-                    values.add(trimmed);
-                }
-            }
-        }
-        return new ArrayList<>(values);
-    }
-
-    private static List<String> normalizeTagList(List<String> rawTags) {
-        if (rawTags == null || rawTags.isEmpty()) {
-            return List.of();
-        }
-        if (rawTags.size() > MAX_TAGS) {
-            throw be(400, "标签数量不能超过 " + MAX_TAGS, "INVALID_TAGS");
-        }
-        java.util.LinkedHashSet<String> unique = new java.util.LinkedHashSet<>();
-        for (String tag : rawTags) {
-            String trimmed = tag == null ? "" : tag.trim();
-            if (trimmed.isEmpty() || trimmed.codePointCount(0, trimmed.length()) > MAX_TAG_LENGTH
-                    || trimmed.codePoints().anyMatch(Character::isISOControl)) {
-                throw be(400, "标签必须为 1.." + MAX_TAG_LENGTH + " 个字符且不含控制字符", "INVALID_TAGS");
-            }
-            unique.add(trimmed);
-        }
-        return new ArrayList<>(unique);
-    }
-
-    private static String escapeLike(String value) {
-        return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
-    }
-
-    private static String encodeCursor(int offset) {
-        return Base64.getUrlEncoder().withoutPadding()
-                .encodeToString(("offset:" + offset).getBytes(StandardCharsets.UTF_8));
-    }
-
-    private static int decodeCursor(String cursor) {
-        try {
-            String decoded = new String(Base64.getUrlDecoder().decode(cursor.trim()), StandardCharsets.UTF_8);
-            if (!decoded.startsWith("offset:")) {
-                throw new IllegalArgumentException("cursor");
-            }
-            int offset = Integer.parseInt(decoded.substring("offset:".length()));
-            if (offset < 0) {
-                throw new IllegalArgumentException("cursor");
-            }
-            return offset;
-        } catch (IllegalArgumentException exception) {
-            throw be(400, "cursor 非法", "INVALID_CURSOR");
-        }
     }
 
     public AssetView getAsset(long userId, String rawId) {
@@ -1249,7 +1115,7 @@ public class AssetLibraryService {
         // PostgreSQL TIMESTAMPTZ 只保留微秒；响应与落库值保持一致，避免前端拿到比库里更细的纳秒时间。
         OffsetDateTime now = nowMicros();
         repository.touchAssetLastUsed(resolved.asset().id(), now);
-        return new AssetUseResult(resolved.asset().id(), iso(now));
+        return new AssetUseResult(resolved.asset().id(), AssetLibraryCodec.iso(now));
     }
 
     private static OffsetDateTime nowMicros() {
@@ -1331,34 +1197,11 @@ public class AssetLibraryService {
             throw storageFailure(exception);
         }
         boolean truncated = bytes.length < total;
-        String text = truncated ? decodeUtf8Prefix(bytes) : new String(bytes, StandardCharsets.UTF_8);
+        String text = truncated ? AssetLibraryCodec.decodeUtf8Prefix(bytes) : new String(bytes, StandardCharsets.UTF_8);
         // #24 文本内容读取（预览/助手引用/提及来源）是真实使用。
         touchAssetLastUsed(row.id());
         return new TextContent(row.id(), row.displayName(), row.mimeType(), "utf-8", text, bytes.length, total,
                 truncated);
-    }
-
-    /** 截断读取时去掉末尾不完整的多字节 UTF-8 序列，避免返回替换字符。 */
-    private static String decodeUtf8Prefix(byte[] bytes) {
-        int end = bytes.length;
-        if (end > 0) {
-            int index = end;
-            int continuation = 0;
-            while (index > 0 && continuation < 3 && (bytes[index - 1] & 0xC0) == 0x80) {
-                index--;
-                continuation++;
-            }
-            if (index > 0) {
-                int lead = bytes[index - 1] & 0xFF;
-                int needed = lead < 0x80 ? 1 : (lead >> 5) == 0x6 ? 2 : (lead >> 4) == 0xE ? 3
-                        : (lead >> 3) == 0x1E ? 4 : 1;
-                int have = end - (index - 1);
-                if (have < needed) {
-                    end = index - 1;
-                }
-            }
-        }
-        return new String(bytes, 0, end, StandardCharsets.UTF_8);
     }
 
     // ------------------------------------------------------------------ update / delete
@@ -1404,7 +1247,7 @@ public class AssetLibraryService {
                 }
                 raw.add(element.asText());
             }
-            tags = normalizeTagList(raw);
+            tags = AssetLibraryCodec.normalizeTagList(raw);
         }
         boolean favorite = request.favorite() != null ? request.favorite() : row.favorite();
         boolean curated = request.curated() != null ? request.curated() : row.curated();
@@ -1527,7 +1370,7 @@ public class AssetLibraryService {
                 }
                 raw.add(element.asText());
             }
-            tagPayload = normalizeTagList(raw);
+            tagPayload = AssetLibraryCodec.normalizeTagList(raw);
             if (tagPayload.isEmpty()) {
                 throw be(400, "tags 必须包含至少一个有效标签", "INVALID_TAGS");
             }
@@ -1544,14 +1387,14 @@ public class AssetLibraryService {
             }
             Set<String> normalizedIds = new HashSet<>();
             for (String rawId : uniqueIds) {
-                String normalized = normalizeUuidOrNull(rawId);
+                String normalized = AssetLibraryCodec.normalizeUuidOrNull(rawId);
                 if (normalized != null) {
                     normalizedIds.add(normalized);
                 }
             }
             deleteItems = new HashMap<>();
             for (DeleteConfirmationItem item : payload.items()) {
-                String itemId = item == null ? null : normalizeUuidOrNull(item.id());
+                String itemId = item == null ? null : AssetLibraryCodec.normalizeUuidOrNull(item.id());
                 if (itemId == null || !normalizedIds.contains(itemId)) {
                     throw be(400, "items 中的素材 ID 必须与 assetIds 一一对应", "INVALID_REQUEST");
                 }
@@ -1566,7 +1409,7 @@ public class AssetLibraryService {
         for (String rawId : uniqueIds) {
             try {
                 AssetView view = batchOne(userId, scopeAccess, action, rawId, sharedFolderId, perItemFolderRaw,
-                        tagPayload, resolvedDeleteItems == null ? null : resolvedDeleteItems.get(normalizeUuidOrNull(rawId)));
+                        tagPayload, resolvedDeleteItems == null ? null : resolvedDeleteItems.get(AssetLibraryCodec.normalizeUuidOrNull(rawId)));
                 results.add(new BatchItemResult(rawId, true, null, view));
                 succeeded++;
             } catch (BusinessException exception) {
@@ -1591,7 +1434,7 @@ public class AssetLibraryService {
 
     private AssetView batchOne(long userId, Access scopeAccess, String action, String rawId, String sharedFolderId,
             String perItemFolderRaw, List<String> tagPayload, DeleteConfirmationItem deleteItem) {
-        String normalized = normalizeUuidOrNull(rawId);
+        String normalized = AssetLibraryCodec.normalizeUuidOrNull(rawId);
         if (normalized == null) {
             throw be(400, "素材 ID 非法", "INVALID_ASSET_ID");
         }
@@ -1692,7 +1535,7 @@ public class AssetLibraryService {
             throw be(400, "目标项目不合法", "INVALID_TARGET_PROJECT");
         }
         long targetProjectId = requestedTarget;
-        String key = normalizeIdempotencyKey(body.idempotencyKey());
+        String key = AssetLibraryCodec.normalizeIdempotencyKey(body.idempotencyKey());
         AssetRow source = loadReadyAsset(rawAssetId);
         authorizeAssetRead(source, userId);
         ProjectAccess project = projectAccess(targetProjectId, userId);
@@ -1833,20 +1676,8 @@ public class AssetLibraryService {
 
     // ------------------------------------------------------------------ folders
 
-    private static String normalizeFolderName(String rawName) {
-        String trimmed = rawName == null ? "" : rawName.trim();
-        if (trimmed.isEmpty() || trimmed.codePointCount(0, trimmed.length()) > 255) {
-            throw be(400, "文件夹名称长度必须在 1..255", "INVALID_FOLDER_NAME");
-        }
-        if (trimmed.equals(".") || trimmed.equals("..") || trimmed.contains("/") || trimmed.contains("\\")
-                || trimmed.codePoints().anyMatch(Character::isISOControl)) {
-            throw be(400, "文件夹名称包含非法字符", "INVALID_FOLDER_NAME");
-        }
-        return trimmed;
-    }
-
     private FolderRow requireFolderRow(String rawId, String notFoundCode, String notFoundMessage) {
-        String id = normalizeUuidOrNull(rawId);
+        String id = AssetLibraryCodec.normalizeUuidOrNull(rawId);
         if (id == null) {
             if (rawId != null && !rawId.isBlank()) {
                 throw be(400, "文件夹 ID 非法", "INVALID_FOLDER");
@@ -1889,7 +1720,7 @@ public class AssetLibraryService {
     private static FolderView toFolderView(FolderCountRow row) {
         FolderRow folder = row.folder();
         return new FolderView(folder.id(), folder.scope(), folder.ownerUserId(), folder.projectId(), folder.parentId(),
-                folder.name(), row.assetCount(), iso(folder.createdAt()), iso(folder.updatedAt()));
+                folder.name(), row.assetCount(), AssetLibraryCodec.iso(folder.createdAt()), AssetLibraryCodec.iso(folder.updatedAt()));
     }
 
     public FolderList listFolders(long userId, String rawScope, Long projectId) {
@@ -1935,7 +1766,7 @@ public class AssetLibraryService {
             visiting.remove(id);
         }
         return new FolderNode(folder.id(), folder.scope(), folder.ownerUserId(), folder.projectId(),
-                folder.parentId(), folder.name(), row.assetCount(), iso(folder.createdAt()), iso(folder.updatedAt()),
+                folder.parentId(), folder.name(), row.assetCount(), AssetLibraryCodec.iso(folder.createdAt()), AssetLibraryCodec.iso(folder.updatedAt()),
                 childNodes);
     }
 
@@ -1944,7 +1775,7 @@ public class AssetLibraryService {
             throw be(400, "请求体不能为空", "INVALID_REQUEST");
         }
         Access access = authorizeScope(userId, request.scope(), request.projectId());
-        String name = normalizeFolderName(request.name());
+        String name = AssetLibraryCodec.normalizeFolderName(request.name());
         String parentId = resolveFolderForWrite(access, request.parentId());
         FolderRow sibling = repository.findSiblingFolder(access.scope(), ownerKey(access), projectKey(access),
                 parentId, name);
@@ -1968,7 +1799,7 @@ public class AssetLibraryService {
         if (request == null || (request.name() == null && request.parentId() == null)) {
             throw be(400, "至少提供 name 或 parentId", "INVALID_REQUEST");
         }
-        String name = request.name() == null ? folder.name() : normalizeFolderName(request.name());
+        String name = request.name() == null ? folder.name() : AssetLibraryCodec.normalizeFolderName(request.name());
         String parentId = folder.parentId();
         if (request.parentId() != null) {
             JsonNode node = request.parentId();
@@ -1979,7 +1810,7 @@ public class AssetLibraryService {
                 if (text.isEmpty() || "root".equals(text)) {
                     parentId = null;
                 } else {
-                    String candidate = normalizeUuidOrNull(text);
+                    String candidate = AssetLibraryCodec.normalizeUuidOrNull(text);
                     if (candidate == null) {
                         throw be(400, "parentId 必须是 UUID 字符串、\"root\" 或 null", "INVALID_FOLDER");
                     }

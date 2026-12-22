@@ -96,7 +96,7 @@ public class AssetCopyService {
         if (body.sourceVersion() != null && body.sourceVersion() < 1) {
             throw be(400, "sourceVersion 必须为正整数", "INVALID_VERSION");
         }
-        String key = AssetLibraryService.normalizeIdempotencyKey(body.idempotencyKey());
+        String key = AssetLibraryCodec.normalizeIdempotencyKey(body.idempotencyKey());
 
         AssetRow target = library.loadReadyAsset(rawTargetId);
         AssetLibraryService.Access targetAccess = library.authorizeAssetRead(target, userId);
