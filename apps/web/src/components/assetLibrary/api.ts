@@ -1,4 +1,5 @@
 import axios from "axios";
+import type { AssetDeleteImpact } from "./assetDelete";
 import { buildAssetQueryString } from "./assetQuery";
 import type {
   CurationAnalysis,
@@ -259,9 +260,34 @@ export async function copyAssetToProject(id: string, projectId: number): Promise
   return unwrap(data);
 }
 
-export async function deleteAsset(id: string, expectedVersion: number): Promise<void> {
+/**
+ * 删除前影响说明（#39）：返回目标、关联与引用影响，以及绑定当前用户/版本的一次性确认令牌。
+ * 不删除任何内容；取消、过期或被修改后需重新获取。
+ */
+export async function preflightDeleteAsset(id: string): Promise<AssetDeleteImpact> {
+  const { data } = await axios.post<ApiEnvelope<AssetDeleteImpact>>(
+    `${BASE}/assets/${encodeURIComponent(id)}/delete-confirmation`,
+  );
+  return unwrap(data);
+}
+
+/** 取消删除确认：保留全部内容，令牌作废；重复取消幂等。 */
+export async function cancelDeleteConfirmation(assetId: string, token: string): Promise<void> {
+  const { data } = await axios.post<ApiEnvelope<Record<string, unknown>>>(
+    `${BASE}/assets/${encodeURIComponent(assetId)}/delete-confirmation/${encodeURIComponent(token)}/cancel`,
+  );
+  unwrap(data);
+}
+
+/**
+ * 删除素材。携带确认令牌时走 #39 的确认流程（服务端校验令牌、当前版本与阻塞项）；
+ * 未携带令牌时保留旧的 `confirm=true` + expectedVersion 语义。
+ */
+export async function deleteAsset(id: string, expectedVersion: number, confirmationToken?: string): Promise<void> {
   const { data } = await axios.delete<ApiEnvelope<Record<string, unknown>>>(`${BASE}/assets/${encodeURIComponent(id)}`, {
-    params: { expectedVersion, confirm: true },
+    params: confirmationToken
+      ? { expectedVersion, confirm: true, confirmationToken }
+      : { expectedVersion, confirm: true },
   });
   unwrap(data);
 }

@@ -528,6 +528,11 @@
       :error="tagBatchError"
       @confirm="confirmBatchTags" />
 
+    <assetDeleteDialog
+      v-model="deleteDialogOpen"
+      :assets="deleteDialogTargets"
+      @deleted="onDeleteDialogDeleted" />
+
     <!-- 复制到项目：确认目标项目、共享范围与内容 -->
     <el-dialog
       v-model="copyOpen"
@@ -700,6 +705,8 @@ import assetUploadDialog from "./assetUploadDialog.vue";
 import assetPreviewDialog from "./assetPreviewDialog.vue";
 import assetMoveDialog from "./assetMoveDialog.vue";
 import assetTagBatchDialog from "./assetTagBatchDialog.vue";
+import assetDeleteDialog from "./assetDeleteDialog.vue";
+import { deleteSuccessMessage } from "./assetDelete";
 import creativeProfileManager from "./creativeProfileManager.vue";
 import curationWorkbench from "./curationWorkbench.vue";
 import {
@@ -869,6 +876,9 @@ const batchReport = ref<BatchReport | null>(null);
 const tagBatchOpen = ref(false);
 const tagBatchMode = ref<"add" | "remove">("add");
 const tagBatchError = ref("");
+const deleteDialogOpen = ref(false);
+const deleteDialogTargets = ref<{ id: string; name?: string; version?: number }[]>([]);
+let deleteScopeEpoch = "";
 
 const operationNotice = ref<{ kind: "copy" | "update"; text: string } | null>(null);
 
@@ -2025,24 +2035,47 @@ async function confirmBatchTags(raw: string): Promise<void> {
   }
 }
 
-async function runBatchDelete(): Promise<void> {
+/**
+ * 批量删除同样先展示影响说明（#39）：逐个素材调用 preflight，不泄露他人的私有引用详情；
+ * 真正删除由弹窗携带各自的一次性确认令牌完成，失败项保留并刷新影响。
+ */
+function runBatchDelete(): void {
   if (batchBusy.value || selectedIds.value.size === 0) return;
-  try {
-    await ElMessageBox.confirm(
-      `确定删除所选的 ${selectedIds.value.size} 个素材？删除后将无法恢复；部分素材可能因权限不足被跳过，结果会逐项列出。`,
-      "批量删除素材",
-      { type: "warning", confirmButtonText: "删除", cancelButtonText: "取消" },
-    );
-  } catch {
+  const targets = [...selectedIds.value].map(id => {
+    const item = items.value.find(entry => entry.id === id);
+    return { id, name: item?.name, version: item?.version };
+  });
+  deleteScopeEpoch = currentScopeKey();
+  deleteDialogTargets.value = targets;
+  deleteDialogOpen.value = true;
+}
+
+function onDeleteDialogDeleted(ids: string[]): void {
+  if (ids.length === 0) return;
+  if (deleteScopeEpoch !== currentScopeKey()) {
+    void reloadFolders();
+    void reloadTags();
     return;
   }
-  await executeBatch("delete", { confirmed: true });
+  for (const id of ids) {
+    selectedIds.value = removeFromSelection(selectedIds.value, id);
+    removeFromItems(id);
+  }
+  if (previewAsset.value && ids.includes(previewAsset.value.id)) {
+    previewOpen.value = false;
+    previewAsset.value = null;
+  }
+  ElMessage.success(deleteSuccessMessage(ids.length));
+  void reloadFolders();
+  void reloadTags();
+  void reloadProfiles();
 }
 
 function closeTransient(): void {
   previewOpen.value = false;
   if (!moveBusy.value) moveOpen.value = false;
   if (!batchBusy.value) tagBatchOpen.value = false;
+  if (!batchBusy.value) deleteDialogOpen.value = false;
 }
 
 // ------------------------------------------------------------------ 响应式数据加载
@@ -2081,6 +2114,9 @@ function resetScopeState(): void {
   batchReport.value = null;
   tagBatchOpen.value = false;
   tagBatchError.value = "";
+  deleteDialogOpen.value = false;
+  deleteDialogTargets.value = [];
+  deleteScopeEpoch = "";
   profileManagerOpen.value = false;
   curationOpen.value = false;
   categoryCollapsed.value = false;

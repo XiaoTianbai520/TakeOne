@@ -526,6 +526,7 @@
         <div v-else class="previewEmpty">素材已不可用，请关闭后刷新列表。</div>
       </section>
     </div>
+    <assetDeleteDialog v-model="deleteDialogOpen" :assets="deleteDialogTargets" @deleted="onDeleteDialogDeleted" />
   </Teleport>
 </template>
 
@@ -554,10 +555,10 @@ import {
   IconZoomOut,
 } from "@tabler/icons-vue";
 import liquidButton from "@/components/ui/liquidButton.vue";
+import assetDeleteDialog from "./assetDeleteDialog.vue";
 import {
   assetContentUrl,
   assetPreviewUrl,
-  deleteAsset,
   getAsset,
   linkCreativeProfileAsset,
   listAssetCreativeProfiles,
@@ -622,6 +623,7 @@ const tagDraft = ref("");
 const tagError = ref("");
 const saving = ref(false);
 const deleting = ref(false);
+const deleteDialogOpen = ref(false);
 const actionError = ref("");
 const conflictMessage = ref("");
 const detailExpanded = ref(false);
@@ -658,6 +660,10 @@ const workflowNotice = ref("");
 let workflowSeq = 0;
 
 let previousBodyOverflow: string | null = null;
+
+const deleteDialogTargets = computed(() =>
+  current.value ? [{ id: current.value.id, name: current.value.name, version: current.value.version }] : [],
+);
 
 const isImage = computed(() => current.value?.mediaType === "image");
 const isVideo = computed(() => current.value?.mediaType === "video");
@@ -1056,39 +1062,21 @@ async function unlinkProfile(profile: CreativeProfileView): Promise<void> {
   }
 }
 
-async function deleteCurrent(): Promise<void> {
+/** 删除前先打开影响说明弹窗（#39）；真正删除由弹窗携带一次性确认令牌完成。 */
+function deleteCurrent(): void {
   const asset = current.value;
-  if (!asset || !asset.capabilities.canDelete || deleting.value || saving.value) return;
-  try {
-    await ElMessageBox.confirm(`确定删除素材「${asset.name}」？删除后将无法恢复。`, "删除素材", {
-      type: "warning",
-      confirmButtonText: "删除",
-      cancelButtonText: "取消",
-    });
-  } catch {
-    return;
-  }
-  deleting.value = true;
+  if (!asset || !asset.capabilities.canDelete || deleting.value || saving.value || deleteDialogOpen.value) return;
   actionError.value = "";
   conflictMessage.value = "";
-  try {
-    await deleteAsset(asset.id, asset.version);
-    ElMessage.success("素材已删除");
+  deleteDialogOpen.value = true;
+}
+
+function onDeleteDialogDeleted(ids: string[]): void {
+  const asset = current.value;
+  if (ids.length > 0) ElMessage.success("素材已删除");
+  if (asset && ids.includes(asset.id)) {
     emit("deleted", asset);
     emit("update:modelValue", false);
-  } catch (error) {
-    if (isAssetConflictError(error)) {
-      const message = describeAssetError(error, "素材已被修改，已为你刷新最新内容，请确认后重试");
-      conflictMessage.value = message;
-      ElMessage.warning(message);
-      await refreshFromServer();
-    } else {
-      const message = describeAssetError(error, "删除失败，请重试");
-      actionError.value = message;
-      ElMessage.error(message);
-    }
-  } finally {
-    deleting.value = false;
   }
 }
 
@@ -1258,6 +1246,7 @@ function loadViewerContent(): void {
 // ------------------------------------------------------------------ 弹窗生命周期
 
 function close(): void {
+  if (deleteDialogOpen.value) return;
   if (saving.value || deleting.value || profileLinksSaving.value || workflowBusy.value) return;
   emit("update:modelValue", false);
 }
@@ -1277,6 +1266,8 @@ function hasBlockingOverlay(): boolean {
 
 function onKeydown(event: KeyboardEvent): void {
   if (!props.modelValue) return;
+  // 删除确认弹窗位于最上层，键盘事件（包含 Esc 与缩放快捷键）全部交给它处理。
+  if (deleteDialogOpen.value) return;
   if (event.key === "Escape") {
     if (hasBlockingOverlay()) return;
     event.preventDefault();
@@ -1343,6 +1334,7 @@ watch(
         void loadWorkflowInspection();
       }
     } else {
+      deleteDialogOpen.value = false;
       unlockBody();
       detailExpanded.value = false;
       abortText();
