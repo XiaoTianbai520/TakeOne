@@ -1,0 +1,144 @@
+import { describe, expect, it } from "vitest";
+import type { AssetView } from "@/components/assetLibrary/types";
+import {
+  canToggleCurated,
+  curationLabel,
+  curationPatch,
+  describeGenerationMeta,
+  shouldRemoveAfterUpdate,
+} from "@/components/assetLibrary/assetCuration";
+
+function asset(overrides: Partial<AssetView> = {}): AssetView {
+  return {
+    id: "asset-1",
+    scope: "project",
+    ownerUserId: 0,
+    projectId: 7,
+    origin: "generated",
+    mediaType: "image",
+    name: "out.png",
+    mimeType: "image/png",
+    sizeBytes: 120,
+    width: 64,
+    height: 64,
+    durationMs: null,
+    folderId: null,
+    tags: [],
+    favorite: false,
+    curated: false,
+    version: 1,
+    createdAt: "2026-12-22T12:00:00Z",
+    updatedAt: "2026-12-22T12:00:00Z",
+    sha256: null,
+    hasThumbnail: false,
+    hasPreview: false,
+    sourceAssetId: null,
+    sourceVersion: null,
+    sourceProjectId: null,
+    generationTaskId: "task-1",
+    generationMeta: null,
+    hasWorkflow: false,
+    contentPath: "/api/asset-library/assets/asset-1/content",
+    thumbnailPath: null,
+    previewPath: null,
+    capabilities: { canEdit: true, canDelete: true, canCurate: true, canCopyToProject: false },
+    ...overrides,
+  };
+}
+
+describe("assetCuration", () => {
+  it("精选开关只以服务端 capabilities.canCurate 为依据", () => {
+    expect(canToggleCurated(asset())).toBe(true);
+    expect(canToggleCurated(asset({ capabilities: { canEdit: false, canDelete: false, canCurate: false, canCopyToProject: false } }))).toBe(false);
+    expect(canToggleCurated(null)).toBe(false);
+    expect(canToggleCurated(undefined)).toBe(false);
+  });
+
+  it("精选切换只翻转 curated，不改动素材身份字段", () => {
+    expect(curationPatch(asset({ curated: false }))).toEqual({ curated: true });
+    expect(curationPatch(asset({ curated: true }))).toEqual({ curated: false });
+    expect(Object.keys(curationPatch(asset()))).toEqual(["curated"]);
+    expect(curationLabel(asset({ curated: false }))).toBe("加入精选");
+    expect(curationLabel(asset({ curated: true }))).toBe("已精选");
+  });
+
+  it("列表中收到更新后按视图决定是否移除：取消精选离开常规库，候选稿仍留在全部产物", () => {
+    expect(shouldRemoveAfterUpdate("library", asset({ curated: false }))).toBe(true);
+    expect(shouldRemoveAfterUpdate("library", asset({ curated: true }))).toBe(false);
+    expect(shouldRemoveAfterUpdate("artifacts", asset({ curated: false }))).toBe(false);
+    expect(shouldRemoveAfterUpdate("artifacts", asset({ curated: true }))).toBe(false);
+    expect(shouldRemoveAfterUpdate("favorites", asset({ curated: false, favorite: false }))).toBe(true);
+    expect(shouldRemoveAfterUpdate("favorites", asset({ curated: false, favorite: true }))).toBe(false);
+    expect(shouldRemoveAfterUpdate("recent", asset({ curated: false }))).toBe(false);
+  });
+
+  it("把脱敏生成元数据整理为详情可读的来源、模型、工作流版本、输出位次与参数", () => {
+    const info = describeGenerationMeta(
+      asset({
+        generationMeta: {
+          taskSource: "agent",
+          providerId: "openai",
+          modelId: "gpt-image-1",
+          workflow: { workflowId: "flux-basic", versionId: "ver-9", versionNumber: 3 },
+          mediaType: "image",
+          outputIndex: 1,
+          outputCount: 2,
+          originalFileName: "out.png",
+          params: { prompt: "a fox under snow", width: 1024, seed: 42, hd: true, size: "1:1" },
+        },
+      }),
+    );
+    expect(info).not.toBeNull();
+    expect(info?.sourceLabel).toBe("助手");
+    expect(info?.modelLabel).toBe("openai / gpt-image-1");
+    expect(info?.workflowLabel).toBe("flux-basic · v3 · ver-9");
+    expect(info?.outputLabel).toBe("第 2 / 2 项");
+    expect(info?.params).toEqual([
+      { label: "prompt", value: "a fox under snow" },
+      { label: "width", value: "1024" },
+      { label: "seed", value: "42" },
+      { label: "hd", value: "true" },
+      { label: "size", value: "1:1" },
+    ]);
+  });
+
+  it("兼容字符串形式元数据、缺失版本号与空参数，画布来源显示为画布", () => {
+    const info = describeGenerationMeta(
+      asset({
+        generationMeta: JSON.stringify({
+          taskSource: "canvas",
+          modelId: "only-model",
+          outputIndex: 0,
+          params: {},
+        }),
+      }),
+    );
+    expect(info?.sourceLabel).toBe("画布");
+    expect(info?.modelLabel).toBe("only-model");
+    expect(info?.workflowLabel).toBe("");
+    expect(info?.outputLabel).toBe("第 1 项");
+    expect(info?.params).toEqual([]);
+
+    const workflowOnly = describeGenerationMeta(
+      asset({ generationMeta: { workflow: { workflowId: "wf-1", versionId: "ver-2" } } }),
+    );
+    expect(workflowOnly?.workflowLabel).toBe("wf-1 · ver-2");
+    expect(workflowOnly?.sourceLabel).toBe("");
+  });
+
+  it("无元数据或格式非法时返回 null，嵌套参数序列化为紧凑 JSON", () => {
+    expect(describeGenerationMeta(asset({ generationMeta: null }))).toBeNull();
+    expect(describeGenerationMeta(asset({ generationMeta: "" }))).toBeNull();
+    expect(describeGenerationMeta(asset({ generationMeta: "not-json" }))).toBeNull();
+    expect(describeGenerationMeta(asset({ generationMeta: 42 }))).toBeNull();
+    expect(describeGenerationMeta(asset({ generationMeta: [] }))).toBeNull();
+
+    const nested = describeGenerationMeta(
+      asset({ generationMeta: { params: { adapter: { lora: "x" }, refs: ["a", "b"], skipped: null } } }),
+    );
+    expect(nested?.params).toEqual([
+      { label: "adapter", value: '{"lora":"x"}' },
+      { label: "refs", value: '["a","b"]' },
+    ]);
+  });
+});

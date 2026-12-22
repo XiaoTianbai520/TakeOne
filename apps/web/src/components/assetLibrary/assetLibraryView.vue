@@ -334,6 +334,7 @@ import type {
   TagCount,
 } from "./types";
 import { describeAssetError, isAssetConflictError } from "./assetErrors";
+import { shouldRemoveAfterUpdate } from "./assetCuration";
 import { triggerDownload } from "./playback";
 
 const PAGE_SIZE = 24;
@@ -645,9 +646,10 @@ function removeFromItems(id: string): void {
 }
 
 function applyAssetUpdate(updated: AssetView): void {
-  // 在收藏视图取消收藏后，该素材不再属于当前视图。
-  if (activeView.value === "favorites" && !updated.favorite) {
+  // 取消收藏离开收藏视图；取消精选离开常规素材库；候选稿仍留在全部产物/最近视图。
+  if (shouldRemoveAfterUpdate(activeView.value, updated)) {
     removeFromItems(updated.id);
+    if (previewAsset.value?.id === updated.id) previewAsset.value = updated;
     void reloadTags();
     return;
   }

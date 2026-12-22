@@ -139,6 +139,25 @@
                 </dl>
               </section>
 
+              <section v-if="generationInfo" class="sideSection" aria-label="生成信息">
+                <h3 class="sideLabel">生成信息</h3>
+                <dl class="metaList">
+                  <div v-if="generationInfo.sourceLabel" class="metaRow"><dt>来源</dt><dd>{{ generationInfo.sourceLabel }}</dd></div>
+                  <div v-if="generationInfo.modelLabel" class="metaRow"><dt>模型</dt><dd>{{ generationInfo.modelLabel }}</dd></div>
+                  <div v-if="generationInfo.workflowLabel" class="metaRow"><dt>工作流版本</dt><dd>{{ generationInfo.workflowLabel }}</dd></div>
+                  <div v-if="generationInfo.outputLabel" class="metaRow"><dt>输出</dt><dd>{{ generationInfo.outputLabel }}</dd></div>
+                </dl>
+                <template v-if="generationInfo.params.length">
+                  <h3 class="sideLabel genParamsLabel">生成参数</h3>
+                  <dl class="metaList genParamsList">
+                    <div v-for="item in generationInfo.params" :key="item.label" class="metaRow genParamRow">
+                      <dt :title="item.label">{{ item.label }}</dt>
+                      <dd :title="item.value">{{ item.value }}</dd>
+                    </div>
+                  </dl>
+                </template>
+              </section>
+
               <section class="sideSection">
                 <h3 class="sideLabel">名称</h3>
                 <div v-if="current.capabilities.canEdit" class="nameEditor">
@@ -176,6 +195,26 @@
                     {{ current.favorite ? "已收藏" : "加入收藏" }}
                   </button>
                 </div>
+              </section>
+
+              <section v-if="canCurate" class="sideSection" aria-label="精选">
+                <div class="sideSectionRow">
+                  <h3 class="sideLabel">精选</h3>
+                  <button
+                    type="button"
+                    class="curateToggle"
+                    :class="{ active: current.curated }"
+                    :aria-pressed="current.curated"
+                    data-testid="asset-curate-toggle"
+                    :disabled="saving"
+                    @click="toggleCurated">
+                    <IconSparkles :size="15" aria-hidden="true" />
+                    {{ curateLabel }}
+                  </button>
+                </div>
+                <p class="sideHint">
+                  {{ current.curated ? "已进入常规素材列表，取消后仅保留在全部产物。" : "候选稿只出现在全部产物，加入精选后进入常规素材列表。" }}
+                </p>
               </section>
 
               <section class="sideSection">
@@ -250,6 +289,7 @@ import {
   IconMusic,
   IconPhoto,
   IconRotate,
+  IconSparkles,
   IconStar,
   IconStarFilled,
   IconTrash,
@@ -270,6 +310,7 @@ import {
 import type { AssetScope, AssetTextContent, AssetView, UpdateAssetRequest } from "./types";
 import { formatAssetDate, formatBytes, formatDuration, mediaTypeLabel } from "./assetFormat";
 import { describeAssetError, isAssetConflictError } from "./assetErrors";
+import { canToggleCurated, curationLabel, curationPatch, describeGenerationMeta } from "./assetCuration";
 import { resolvePlaybackSource, triggerDownload } from "./playback";
 
 const MIN_ZOOM = 0.5;
@@ -326,6 +367,9 @@ const sizeLabel = computed(() => formatBytes(current.value?.sizeBytes));
 const dateLabel = computed(() => formatAssetDate(current.value?.updatedAt));
 const zoomPercent = computed(() => Math.round(zoom.value * 100));
 const nameDirty = computed(() => !!current.value && nameDraft.value.trim() !== current.value.name);
+const canCurate = computed(() => canToggleCurated(current.value));
+const curateLabel = computed(() => curationLabel(current.value));
+const generationInfo = computed(() => describeGenerationMeta(current.value));
 
 const mimeShort = computed(() => {
   const mime = current.value?.mimeType ?? "";
@@ -467,6 +511,13 @@ async function toggleFavorite(): Promise<void> {
   const asset = current.value;
   if (!asset) return;
   await patchAsset({ favorite: !asset.favorite });
+}
+
+async function toggleCurated(): Promise<void> {
+  const asset = current.value;
+  if (!asset || !canToggleCurated(asset)) return;
+  const ok = await patchAsset(curationPatch(asset));
+  if (ok) ElMessage.success(current.value?.curated ? "已加入精选" : "已取消精选");
 }
 
 async function addTag(): Promise<void> {
@@ -1305,6 +1356,54 @@ onBeforeUnmount(() => {
 .favoriteToggle:disabled {
   opacity: 0.5;
   cursor: not-allowed;
+}
+
+.curateToggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--tf-line);
+  background: var(--tf-glass-inset);
+  color: var(--tf-text-2);
+  font-size: 12px;
+  cursor: pointer;
+  transition:
+    color 140ms ease,
+    border-color 140ms ease,
+    background-color 140ms ease;
+}
+
+.curateToggle:hover:not(:disabled) {
+  color: var(--tf-text);
+}
+
+.curateToggle.active {
+  color: var(--tf-accent);
+  border-color: color-mix(in srgb, var(--tf-accent) 42%, transparent);
+  background: var(--tf-accent-soft);
+}
+
+.curateToggle:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.genParamsLabel {
+  margin-top: 2px;
+}
+
+.genParamsList {
+  gap: 4px;
+}
+
+.genParamRow dd {
+  flex: 1;
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .sideTags {
