@@ -8,6 +8,11 @@ import com.toonflow.server.common.BusinessException;
 import com.toonflow.server.service.asset.AssetDtos.AbortResult;
 import com.toonflow.server.service.asset.AssetDtos.AssetList;
 import com.toonflow.server.service.asset.AssetDtos.AssetView;
+import com.toonflow.server.service.asset.AssetDtos.BatchAssetsRequest;
+import com.toonflow.server.service.asset.AssetDtos.BatchError;
+import com.toonflow.server.service.asset.AssetDtos.BatchItemResult;
+import com.toonflow.server.service.asset.AssetDtos.BatchPayload;
+import com.toonflow.server.service.asset.AssetDtos.BatchResult;
 import com.toonflow.server.service.asset.AssetDtos.Capabilities;
 import com.toonflow.server.service.asset.AssetDtos.CompletePart;
 import com.toonflow.server.service.asset.AssetDtos.CompleteRequest;
@@ -101,6 +106,9 @@ public class AssetLibraryService {
     private static final int MAX_FOLDER_DEPTH = 128;
 
     private static final Set<String> VIEWS = Set.of("library", "artifacts", "favorites", "recent");
+    private static final int MAX_BATCH_SIZE = 100;
+    private static final Set<String> BATCH_ACTIONS = Set.of("favorite", "unfavorite", "move", "addTags", "removeTags",
+            "delete");
     private static final Map<String, String> SORTS = Map.ofEntries(
             Map.entry("updated_desc", "a.updated_at DESC, a.id ASC"),
             Map.entry("updated_asc", "a.updated_at ASC, a.id ASC"),
@@ -1346,6 +1354,14 @@ public class AssetLibraryService {
             loadReadyAsset(row.id());
             throw be(409, "素材已被其他操作修改，请刷新后重试", "VERSION_CONFLICT");
         }
+        cleanupAssetObjects(row);
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("id", row.id());
+        result.put("deleted", true);
+        return result;
+    }
+
+    private void cleanupAssetObjects(AssetRow row) {
         for (String key : new String[] {row.objectKey(), row.thumbnailKey(), row.previewKey()}) {
             if (key == null) {
                 continue;
@@ -1356,10 +1372,192 @@ public class AssetLibraryService {
                 log.warn("删除素材 {} 的对象清理失败: {}", row.id(), exception.getClass().getSimpleName());
             }
         }
-        Map<String, Object> result = new LinkedHashMap<>();
-        result.put("id", row.id());
-        result.put("deleted", true);
-        return result;
+    }
+
+    // ------------------------------------------------------------------ batch (#24)
+
+    /**
+     * 批量收藏/取消收藏/移动/增删标签/删除。请求可携带 scope/projectId 将整批限定在同一个素材库内：
+     * 混入其他个人库或其他项目的 ID 时，该项以 SCOPE_MISMATCH 失败且不产生任何副作用；缺省 scope 时逐项按各自归属鉴权。
+     * 请求级参数/载荷错误整单 400；单项的越权、版本冲突、撞名、标签超限等以 results[i].error 返回，不中断同批其他项。
+     */
+    public BatchResult batch(long userId, BatchAssetsRequest request) {
+        if (request == null) {
+            throw be(400, "请求体不能为空", "INVALID_REQUEST");
+        }
+        String action = request.action() == null ? "" : request.action().trim();
+        if (!BATCH_ACTIONS.contains(action)) {
+            throw be(400, "action 只能是 favorite、unfavorite、move、addTags、removeTags 或 delete", "INVALID_BATCH_ACTION");
+        }
+        List<JsonNode> rawIds = request.assetIds();
+        if (rawIds == null || rawIds.isEmpty()) {
+            throw be(400, "assetIds 不能为空", "INVALID_REQUEST");
+        }
+        if (rawIds.size() > MAX_BATCH_SIZE) {
+            throw be(400, "单次批量操作最多 " + MAX_BATCH_SIZE + " 项", "INVALID_REQUEST");
+        }
+        LinkedHashSet<String> uniqueIds = new LinkedHashSet<>();
+        for (JsonNode node : rawIds) {
+            if (node == null || !node.isTextual() || node.asText().isBlank()) {
+                throw be(400, "assetIds 必须是素材 ID 字符串数组", "INVALID_REQUEST");
+            }
+            if (!uniqueIds.add(node.asText())) {
+                throw be(400, "assetIds 不能包含重复项", "INVALID_REQUEST");
+            }
+        }
+        Access scopeAccess = null;
+        if (request.scope() != null && !request.scope().isBlank()) {
+            scopeAccess = authorizeScope(userId, request.scope(), request.projectId());
+        } else if (request.projectId() != null) {
+            throw be(400, "指定 projectId 时必须同时传 scope", "INVALID_SCOPE");
+        }
+        BatchPayload payload = request.payload();
+        String sharedFolderId = null;
+        String perItemFolderRaw = null;
+        if ("move".equals(action)) {
+            if (payload == null || payload.folderId() == null || payload.folderId().isMissingNode()) {
+                throw be(400, "移动素材必须指定 folderId（UUID、\"root\" 或 null）", "INVALID_FOLDER");
+            }
+            JsonNode node = payload.folderId();
+            if (node.isNull()) {
+                sharedFolderId = null;
+            } else if (node.isTextual()) {
+                String text = node.asText().trim();
+                if (text.isEmpty() || "root".equals(text)) {
+                    sharedFolderId = null;
+                } else if (scopeAccess != null) {
+                    sharedFolderId = requireFolderIn(scopeAccess, text).id();
+                } else {
+                    perItemFolderRaw = text;
+                }
+            } else {
+                throw be(400, "folderId 必须是 UUID 字符串、\"root\" 或 null", "INVALID_FOLDER");
+            }
+        }
+        List<String> tagPayload = null;
+        if ("addTags".equals(action) || "removeTags".equals(action)) {
+            if (payload == null || payload.tags() == null || !payload.tags().isArray()) {
+                throw be(400, "tags 必须是非空字符串数组", "INVALID_TAGS");
+            }
+            List<String> raw = new ArrayList<>();
+            for (JsonNode element : payload.tags()) {
+                if (!element.isTextual()) {
+                    throw be(400, "tags 必须是非空字符串数组", "INVALID_TAGS");
+                }
+                raw.add(element.asText());
+            }
+            tagPayload = normalizeTagList(raw);
+            if (tagPayload.isEmpty()) {
+                throw be(400, "tags 必须包含至少一个有效标签", "INVALID_TAGS");
+            }
+        }
+        if ("delete".equals(action) && (payload == null || !Boolean.TRUE.equals(payload.confirm()))) {
+            throw be(400, "删除素材需要 confirm=true 确认", "DELETE_CONFIRM_REQUIRED");
+        }
+        List<BatchItemResult> results = new ArrayList<>(uniqueIds.size());
+        int succeeded = 0;
+        for (String rawId : uniqueIds) {
+            try {
+                AssetView view = batchOne(userId, scopeAccess, action, rawId, sharedFolderId, perItemFolderRaw,
+                        tagPayload);
+                results.add(new BatchItemResult(rawId, true, null, view));
+                succeeded++;
+            } catch (BusinessException exception) {
+                results.add(new BatchItemResult(rawId, false, toBatchError(exception), null));
+            } catch (RuntimeException exception) {
+                log.warn("批量操作 {} 处理素材 {} 失败: {}", action, rawId, exception.getClass().getSimpleName());
+                results.add(new BatchItemResult(rawId, false,
+                        new BatchError(500, "INTERNAL_ERROR", "操作失败，请稍后重试"), null));
+            }
+        }
+        return new BatchResult(results, results.size(), succeeded, results.size() - succeeded);
+    }
+
+    private static BatchError toBatchError(BusinessException exception) {
+        String code = "REQUEST_FAILED";
+        Object data = exception.getData();
+        if (data instanceof Map<?, ?> map && map.get("code") != null) {
+            code = String.valueOf(map.get("code"));
+        }
+        return new BatchError(exception.getStatus(), code, exception.getMessage());
+    }
+
+    private AssetView batchOne(long userId, Access scopeAccess, String action, String rawId, String sharedFolderId,
+            String perItemFolderRaw, List<String> tagPayload) {
+        String normalized = normalizeUuidOrNull(rawId);
+        if (normalized == null) {
+            throw be(400, "素材 ID 非法", "INVALID_ASSET_ID");
+        }
+        AssetRow row = loadReadyAsset(normalized);
+        Access access = authorizeAssetRead(row, userId);
+        if (scopeAccess != null && !sameOwner(scopeAccess, row.scope(), row.ownerUserId(), row.projectId())) {
+            // 混入其他个人库/其他项目的 ID：即使调用者对两者都有权限，也不得跨库批量写入。
+            throw be(404, "素材不属于当前素材库", "SCOPE_MISMATCH");
+        }
+        switch (action) {
+            case "favorite", "unfavorite" -> {
+                return updateBatchMetadata(access, row, row.displayName(), row.folderId(), row.tagsJson(),
+                        "favorite".equals(action), row.curated());
+            }
+            case "addTags" -> {
+                LinkedHashSet<String> merged = new LinkedHashSet<>(readTags(row.tagsJson()));
+                merged.addAll(tagPayload);
+                if (merged.size() > MAX_TAGS) {
+                    throw be(400, "标签数量不能超过 " + MAX_TAGS, "INVALID_TAGS");
+                }
+                return updateBatchMetadata(access, row, row.displayName(), row.folderId(),
+                        writeTags(new ArrayList<>(merged)), row.favorite(), row.curated());
+            }
+            case "removeTags" -> {
+                List<String> merged = new ArrayList<>(readTags(row.tagsJson()));
+                merged.removeAll(new HashSet<>(tagPayload));
+                return updateBatchMetadata(access, row, row.displayName(), row.folderId(), writeTags(merged),
+                        row.favorite(), row.curated());
+            }
+            case "move" -> {
+                String targetFolderId = scopeAccess != null ? sharedFolderId
+                        : (perItemFolderRaw == null ? null : requireFolderIn(access, perItemFolderRaw).id());
+                if (Objects.equals(targetFolderId, row.folderId())) {
+                    return toView(row, access);
+                }
+                final AssetRow base = row;
+                final String targetName = base.displayName();
+                final String finalFolderId = targetFolderId;
+                OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
+                transactionTemplate.executeWithoutResult(status -> {
+                    lockAssetName(access, finalFolderId, targetName);
+                    assertNoAssetNameConflict(access, finalFolderId, targetName, base.id(), now);
+                    int updated = repository.updateAssetMetadata(base.id(), base.version(), targetName, finalFolderId,
+                            base.tagsJson(), base.favorite(), base.curated(), now);
+                    if (updated == 0) {
+                        loadReadyAsset(base.id());
+                        throw be(409, "素材已被其他操作修改，请刷新后重试", "VERSION_CONFLICT");
+                    }
+                });
+                return toView(loadReadyAsset(base.id()), access);
+            }
+            case "delete" -> {
+                int updated = repository.softDeleteAsset(row.id(), row.version(), OffsetDateTime.now(ZoneOffset.UTC));
+                if (updated == 0) {
+                    loadReadyAsset(row.id());
+                    throw be(409, "素材已被其他操作修改，请刷新后重试", "VERSION_CONFLICT");
+                }
+                cleanupAssetObjects(row);
+                return null;
+            }
+            default -> throw be(400, "不支持的批量操作", "INVALID_BATCH_ACTION");
+        }
+    }
+
+    private AssetView updateBatchMetadata(Access access, AssetRow base, String name, String folderId, String tagsJson,
+            boolean favorite, boolean curated) {
+        int updated = repository.updateAssetMetadata(base.id(), base.version(), name, folderId, tagsJson, favorite,
+                curated, OffsetDateTime.now(ZoneOffset.UTC));
+        if (updated == 0) {
+            loadReadyAsset(base.id());
+            throw be(409, "素材已被其他操作修改，请刷新后重试", "VERSION_CONFLICT");
+        }
+        return toView(loadReadyAsset(base.id()), access);
     }
 
     // ------------------------------------------------------------------ folders

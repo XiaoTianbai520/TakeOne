@@ -4,6 +4,8 @@ import com.toonflow.server.common.ApiResponse;
 import com.toonflow.server.service.asset.AssetDtos.AbortResult;
 import com.toonflow.server.service.asset.AssetDtos.AssetList;
 import com.toonflow.server.service.asset.AssetDtos.AssetView;
+import com.toonflow.server.service.asset.AssetDtos.BatchAssetsRequest;
+import com.toonflow.server.service.asset.AssetDtos.BatchResult;
 import com.toonflow.server.service.asset.AssetDtos.CompleteRequest;
 import com.toonflow.server.service.asset.AssetDtos.CreateFolderRequest;
 import com.toonflow.server.service.asset.AssetDtos.CreateUploadRequest;
@@ -191,6 +193,14 @@ public class AssetLibraryController {
             @RequestBody(required = false) UpdateAssetRequest body) {
         long userId = identity.resolve(request);
         return ApiResponse.success(service.updateAsset(userId, id, body));
+    }
+
+    /** 批量收藏/取消收藏/移动/增删标签/删除（#24）：逐项鉴权并返回每一项的结果。 */
+    @PostMapping("/assets/batch")
+    public ApiResponse<BatchResult> batch(HttpServletRequest request,
+            @RequestBody(required = false) BatchAssetsRequest body) {
+        long userId = identity.resolve(request);
+        return ApiResponse.success(service.batch(userId, body));
     }
 
     @DeleteMapping("/assets/{id}")

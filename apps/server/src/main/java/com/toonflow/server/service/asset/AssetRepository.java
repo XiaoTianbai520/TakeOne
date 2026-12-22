@@ -322,7 +322,10 @@ public class AssetRepository {
             params.addValue("tagsJson", filter.tagsJson());
         }
         if (filter.qPattern() != null) {
-            where.append(" AND a.display_name ILIKE :qPattern ESCAPE '\\'");
+            // 名称或任一标签命中即算匹配（与标签 AND 筛选、文件夹、媒体类型等条件同时生效）。
+            where.append(" AND (a.display_name ILIKE :qPattern ESCAPE '\\'"
+                    + " OR EXISTS (SELECT 1 FROM jsonb_array_elements_text(a.tags) AS tag"
+                    + " WHERE tag ILIKE :qPattern ESCAPE '\\'))");
             params.addValue("qPattern", filter.qPattern());
         }
         return where.toString();

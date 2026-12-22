@@ -1,6 +1,7 @@
 package com.toonflow.server.service.asset;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import java.util.List;
 import java.util.Map;
 
@@ -83,5 +84,25 @@ public final class AssetDtos {
     }
 
     public record AbortResult(String uploadId, String status) {
+    }
+
+    /** 批量操作请求（#24）：scope/projectId 可选；传入时整批限定在该素材库内，缺省时逐项按各自归属鉴权。 */
+    public record BatchAssetsRequest(String action, String scope, Long projectId, List<JsonNode> assetIds,
+            BatchPayload payload) {
+    }
+
+    /** 批量操作载荷：移动目标文件夹、增删标签、删除确认。 */
+    public record BatchPayload(JsonNode folderId, JsonNode tags, Boolean confirm) {
+    }
+
+    public record BatchError(int status, String code, String message) {
+    }
+
+    /** 单项结果：失败项只带 error，成功项只带 asset（空值字段不序列化）。 */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record BatchItemResult(String id, boolean ok, BatchError error, AssetView asset) {
+    }
+
+    public record BatchResult(List<BatchItemResult> results, int total, int succeeded, int failed) {
     }
 }
