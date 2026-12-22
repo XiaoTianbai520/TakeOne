@@ -23,7 +23,7 @@ import axios from "axios";
 import { IconAt, IconFile } from "@tabler/icons-vue";
 import type { AgentMention } from "./types";
 import useWorkspaceFiles from "@/lib/workspaceFiles";
-import { mentionName, mentionParts, mentionThumbnailProps } from "./mentionText";
+import { mentionLibraryAssetId, mentionLibraryAssetUrl, mentionMediaUrl, mentionName, mentionParts, mentionThumbnailProps } from "./mentionText";
 import mentionThumbnail from "./mentionThumbnail.vue";
 
 const props = defineProps<{ content?: string; mentions?: AgentMention[]; directory?: string; removable?: boolean }>();
@@ -41,8 +41,11 @@ const textValue = computed(() => {
 });
 
 function sourceLabel(mention: AgentMention) {
-  return mention.source.kind === "asset" ? `全局素材 / ${mention.source.path}`
-    : `${mention.source.canvasName} / ${mention.source.nodeName} / ${mention.source.outputName}（${mention.source.nodeId}）`;
+  if (mention.source.kind === "asset") {
+    if (mentionLibraryAssetId(mention)) return `素材库 / ${mention.label}`;
+    return `全局素材 / ${mention.source.path ?? mention.label}`;
+  }
+  return `${mention.source.canvasName} / ${mention.source.nodeName} / ${mention.source.outputName}（${mention.source.nodeId}）`;
 }
 
 function preview(id: string) {
@@ -66,7 +69,18 @@ watch([previewVisible, selected, () => props.directory], async ([visible, mentio
   onCleanup(() => { controller.abort(); release(); });
   loading.value = true;
   try {
-    if (mention.source.kind === "asset" && mentionThumbnailProps(mention).globalAsset) {
+    const libraryAssetId = mentionLibraryAssetId(mention);
+    if (libraryAssetId) {
+      // 历史素材库引用只保存稳定 ID：每次预览都向服务端重新鉴权并取原件，不使用可过期的旧链接。
+      if (mentionMediaUrl(mention) !== mentionLibraryAssetUrl(libraryAssetId, "raw")) throw new Error("引用地址无效");
+      const { data } = await axios.get<Blob>(mentionLibraryAssetUrl(libraryAssetId, "raw"), {
+        responseType: "blob", signal: controller.signal, headers: { "Cache-Control": "no-store" },
+      });
+      controller.signal.throwIfAborted();
+      previewUrl.value = URL.createObjectURL(data);
+      const url = previewUrl.value;
+      release = () => URL.revokeObjectURL(url);
+    } else if (mention.source.kind === "asset" && mentionThumbnailProps(mention).globalAsset) {
       const { data } = await axios.get<Blob>("/api/assets/read", { params: { path: mention.source.path }, responseType: "blob", signal: controller.signal });
       controller.signal.throwIfAborted();
       previewUrl.value = URL.createObjectURL(data);

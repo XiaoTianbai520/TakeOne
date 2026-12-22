@@ -225,6 +225,24 @@ public class AssetRepository {
      * 写入一份已就绪的独立副本（#26 复制）：对象键、派生图键、校验信息与来源追溯字段一次性落库，
      * 与幂等操作记录处于同一事务，避免出现“有记录无对象”或“有对象无记录”的可见半成品。
      */
+    /** #28 复制去重：目标项目内由同一来源素材复制出的活动副本（项目副本按来源稳定 ID 幂等）。 */
+    public AssetRow findActiveAssetCopy(long projectId, String sourceAssetId) {
+        List<AssetRow> rows = jdbc.query("SELECT " + ASSET_COLUMNS + """
+                 FROM asset_item a
+                WHERE a.scope = 'project' AND a.project_id = :projectId AND a.source_asset_id = :sourceAssetId
+                  AND a.status = 'ready' AND a.deleted_at IS NULL
+                ORDER BY a.created_at ASC, a.id ASC LIMIT 1
+                """, new MapSqlParameterSource().addValue("projectId", projectId)
+                .addValue("sourceAssetId", sourceAssetId), ASSET_MAPPER);
+        return rows.isEmpty() ? null : rows.get(0);
+    }
+
+    /** 事务级咨询锁：串行化同一 (目标项目, 来源素材) 的并发复制，避免产生重复项目副本。 */
+    public void lockCopyKey(String key) {
+        jdbc.query("SELECT pg_advisory_xact_lock(hashtext(:key))", Map.of("key", key), rs -> null);
+    }
+
+    /** 写入一条完整字段的素材行（复制副本需要保留 sha256/尺寸/派生键/来源版本）。 */
     public void insertCopiedAsset(AssetRow row) {
         MapSqlParameterSource params = new MapSqlParameterSource()
                 .addValue("id", row.id())
@@ -340,7 +358,6 @@ public class AssetRepository {
                 COPY_OPERATION_MAPPER);
         return rows.isEmpty() ? null : rows.get(0);
     }
-
     public void markAssetReady(String assetId, long sizeBytes, String mimeType, String mediaType, String sha256,
             Integer width, Integer height, String thumbnailKey, String previewKey, OffsetDateTime now) {
         MapSqlParameterSource params = new MapSqlParameterSource()

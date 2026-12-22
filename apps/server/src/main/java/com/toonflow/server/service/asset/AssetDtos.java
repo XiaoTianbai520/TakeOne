@@ -59,8 +59,11 @@ public final class AssetDtos {
             Boolean favorite, Boolean curated) {
     }
 
-    /** 复制为项目副本（#26）：首次确认必须携带幂等键；重复提交同一键返回同一副本。 */
-    public record CopyAssetRequest(Long targetProjectId, String idempotencyKey) {
+    /**
+     * 复制为项目副本（统一 #26 / #28）：同时兼容 {@code targetProjectId} 与 {@code projectId} 别名；
+     * {@code idempotencyKey} 可选——显式提供时按 (用户, 幂等键) 严格重放/冲突，缺省时按目标项目内活动副本自然去重。
+     */
+    public record CopyAssetRequest(Long targetProjectId, Long projectId, String idempotencyKey) {
     }
 
     /**

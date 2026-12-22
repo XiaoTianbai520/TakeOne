@@ -33,7 +33,17 @@ export type AgentMention = {
   label: string;
   source:
     | { kind: "canvas"; canvasId: string; canvasName: string; nodeId: string; nodeName: string; outputId: string; outputName: string }
-    | { kind: "asset"; path: string };
+    | {
+        kind: "asset";
+        /** 旧版全局素材的工作区相对路径；素材库引用可缺省。 */
+        path?: string;
+        /** 素材库引用的稳定标识；存在时优先按它解析，避免改名或旧链接过期导致失效。 */
+        assetId?: string;
+        scope?: "personal" | "project";
+        projectId?: number | null;
+        folderId?: string | null;
+        version?: number;
+      };
   dataType: string;
   value: unknown;
 };

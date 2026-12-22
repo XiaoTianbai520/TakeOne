@@ -393,11 +393,14 @@
               :selected="selectedIds.has(asset.id)"
               :active="previewOpen && previewAsset?.id === asset.id"
               :busy="busyIds.has(asset.id)"
+              :can-add="canAdd"
+              :can-copy="!!canCopyToProject && asset.scope === 'personal' && asset.capabilities.canCopyToProject"
               @preview="openPreview(asset)"
               @download="downloadAsset(asset)"
               @favorite="toggleFavorite(asset)"
+              @add="emit('add', $event)"
               @move="openAssetMove(asset)"
-              @copy="openCopyDialog(asset)"
+              @copy="onCardCopy(asset)"
               @updateSource="openUpdateDialog(asset)"
               @toggle-select="onToggleSelect(asset)" />
           </div>
@@ -720,6 +723,15 @@ const props = defineProps<{
   canUpload?: boolean;
   /** 当前项目名称，仅用于导入确认区展示目标空间。 */
   projectName?: string | null;
+  /** 是否在工作台提供「加入画布」入口；真正的复制与落点由外层画布处理。 */
+  canAdd?: boolean;
+  /** 当前是否已打开项目且用户可上传；个人素材还需自身 capabilities.canCopyToProject。 */
+  canCopyToProject?: boolean;
+}>();
+
+const emit = defineEmits<{
+  add: [asset: AssetView];
+  copy: [asset: AssetView];
 }>();
 
 interface FlatFolder {
@@ -1305,8 +1317,17 @@ async function fetchCopyProjects(seq: number): Promise<void> {
   }
 }
 
+/** 工作台提供当前项目复制流程时，个人素材复制交由外层确认并写入当前项目；其余场景走「复制到项目」对话。 */
+function onCardCopy(asset: AssetView): void {
+  if (asset.scope === "personal" && props.canCopyToProject) {
+    emit("copy", asset);
+    return;
+  }
+  openCopyDialog(asset);
+}
+
 function openCopyDialog(asset: AssetView): void {
-  if (!asset.capabilities.canCopyToProject) return;
+  if (!asset.capabilities.canCopyToProject && asset.scope !== "project") return;
   copySeq += 1;
   const seq = copySeq;
   copyAbort?.abort();
