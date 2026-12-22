@@ -21,12 +21,18 @@ import com.toonflow.server.service.asset.AssetLibraryService;
 import com.toonflow.server.service.user.UserIdentity;
 import com.toonflow.server.storage.ObjectStorage;
 import jakarta.servlet.http.HttpServletRequest;
+import java.io.InputStream;
 import java.net.URI;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
 import org.springframework.http.CacheControl;
+import org.springframework.http.ContentDisposition;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
@@ -128,6 +134,37 @@ public class AssetLibraryController {
         boolean asAttachment = "1".equals(download) || "true".equalsIgnoreCase(download);
         ObjectStorage.PresignedUrl presigned = service.presignAssetGet(userId, id, asAttachment);
         return redirect(presigned.url());
+    }
+
+    /**
+     * 同源中转原件字节（不 302 到对象存储）。画布拖入、离线读取等需要 Blob 的场景使用；
+     * 授权语义与 {@link #content} 完全一致（个人仅本人、项目仅成员），错误码也一致。
+     */
+    @GetMapping("/assets/{id}/raw")
+    public ResponseEntity<StreamingResponseBody> raw(HttpServletRequest request, @PathVariable String id) {
+        long userId = identity.resolve(request);
+        AssetLibraryService.RawContent raw = service.openRaw(userId, id);
+        MediaType contentType;
+        try {
+            contentType = MediaType.parseMediaType(raw.mimeType());
+        } catch (RuntimeException exception) {
+            contentType = MediaType.APPLICATION_OCTET_STREAM;
+        }
+        ContentDisposition disposition = ContentDisposition.inline()
+                .filename(raw.displayName(), StandardCharsets.UTF_8)
+                .build();
+        StreamingResponseBody body = output -> {
+            try (InputStream input = raw.stream()) {
+                input.transferTo(output);
+            }
+        };
+        return ResponseEntity.ok()
+                .contentType(contentType)
+                .contentLength(raw.sizeBytes())
+                .cacheControl(CacheControl.noStore())
+                .header(HttpHeaders.CONTENT_DISPOSITION, disposition.toString())
+                .header("X-Content-Type-Options", "nosniff")
+                .body(body);
     }
 
     @GetMapping("/assets/{id}/thumbnail")

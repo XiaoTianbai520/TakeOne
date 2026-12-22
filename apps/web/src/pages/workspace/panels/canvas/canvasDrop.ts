@@ -5,6 +5,8 @@ import type { useVueFlow } from "@vue-flow/core";
 import { uploadNodeFile } from "@/nodes/nodeCore/workspaceFiles";
 import type { NodeOutput } from "@/nodes/nodeCore/values";
 import useWorkspaceFiles from "@/lib/workspaceFiles";
+import { assetRawUrl } from "@/components/assetLibrary/api";
+import { ASSET_LIBRARY_DRAG_TYPE, readAssetDragPayload } from "@/components/assetLibrary/assetDrag";
 
 const assetDragType = "application/toonflow-asset";
 const fileMimeTypes: Record<string, string> = {
@@ -61,7 +63,11 @@ export function startAssetDrag(event: DragEvent, entry: { type: string; path: st
 }
 
 export function isCanvasFileDrag(event: DragEvent) {
-  return event.dataTransfer?.types.some(type => type === assetDragType || type === "Files") ?? false;
+  return (
+    event.dataTransfer?.types.some(
+      type => type === assetDragType || type === ASSET_LIBRARY_DRAG_TYPE || type === "Files",
+    ) ?? false
+  );
 }
 
 type CanvasFileContext = {
@@ -75,6 +81,7 @@ export async function dropCanvasFiles(event: DragEvent, context: CanvasFileConte
   const transfer = event.dataTransfer;
   if (!transfer) return;
   const path = transfer.getData(assetDragType);
+  const libraryAsset = path ? null : readAssetDragPayload(transfer);
   let droppedFiles = Array.from(transfer.files);
   const { signal, flow } = context;
   const position = flow.screenToFlowCoordinate({ x: event.clientX, y: event.clientY });
@@ -83,6 +90,11 @@ export async function dropCanvasFiles(event: DragEvent, context: CanvasFileConte
     if (path) {
       const { data } = await axios.get<Blob>("/api/assets/read", { params: { path }, responseType: "blob", signal });
       droppedFiles = [new File([data], path.split("/").pop()!, { type: data.type })];
+    } else if (libraryAsset) {
+      // 素材库卡片只有素材 ID：由服务端按素材当前归属鉴权并返回原始字节，避免把个人素材路径写进项目。
+      const { data } = await axios.get<Blob>(assetRawUrl(libraryAsset.id), { responseType: "blob", signal });
+      const type = libraryAsset.mimeType || data.type || "application/octet-stream";
+      droppedFiles = [new File([data], libraryAsset.name, { type })];
     }
     await importCanvasFiles(droppedFiles, position, context);
   } catch (error) {

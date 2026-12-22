@@ -1,0 +1,379 @@
+<template>
+  <div class="workspaceAssetLibrary">
+    <!-- 工作台素材库顶部：作用域切换 + 当前归属。归属标签始终可见，切换后立即更新。 -->
+    <header class="scopeBar">
+      <div class="scopeSwitchRow">
+        <span class="scopeKicker" aria-hidden="true">素材空间</span>
+        <springSegmented
+          v-if="scopeOptions.length > 1"
+          class="scopeSwitch"
+          :modelValue="activeScope"
+          :options="scopeOptions"
+          :iconSize="14"
+          ariaLabel="素材库作用域"
+          @update:modelValue="onScopeChange" />
+        <span v-else class="scopeSingle">
+          <IconUser :size="14" aria-hidden="true" />
+          个人
+        </span>
+      </div>
+      <p class="scopeOwnership" data-testid="asset-scope-ownership" role="status" :title="ownership">
+        <span class="ownershipDot" aria-hidden="true"></span>
+        <span class="ownershipText">{{ ownership }}</span>
+      </p>
+    </header>
+
+    <div class="workspaceAssetScroll">
+      <assetLibraryView
+        ref="viewRef"
+        :key="viewKey"
+        class="workspaceAssetView"
+        :scope="activeScope"
+        :project-id="activeScope === 'project' ? projectId ?? null : null"
+        :can-upload="canUpload" />
+    </div>
+
+    <!-- 从画布节点保存产物：选择保存到当前项目（成员共享）或个人（仅自己可见）。 -->
+    <el-dialog
+      v-model="saveVisible"
+      title="保存到素材库"
+      width="480px"
+      alignCenter
+      appendToBody
+      :closeOnClickModal="false"
+      :closeOnPressEscape="!saving"
+      :showClose="!saving"
+      @opened="focusNameInput"
+      @closed="resetSaveDialog">
+      <el-form class="saveForm" labelPosition="top" @submit.prevent="saveAsset">
+        <el-form-item label="素材名称">
+          <el-input
+            ref="nameInputRef"
+            v-model="assetName"
+            aria-label="素材名称"
+            placeholder="输入完整文件名"
+            :disabled="saving"
+            @keydown.enter.prevent="saveAsset" />
+        </el-form-item>
+        <el-form-item v-if="outputs.length > 1" label="节点输出">
+          <el-select v-model="selectedOutput" aria-label="节点输出" :disabled="saving">
+            <el-option v-for="(item, index) in outputs" :key="index" :label="item.label" :value="index" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="保存空间">
+          <el-radio-group v-model="saveScope" aria-label="保存空间" :disabled="saving">
+            <el-radio v-if="projectId != null" value="project" :disabled="!canUpload">当前项目（成员共享）</el-radio>
+            <el-radio value="personal">个人素材库（仅自己可见）</el-radio>
+          </el-radio-group>
+        </el-form-item>
+        <p class="saveTargetHint" data-testid="asset-save-target-hint" :title="saveTargetHint">{{ saveTargetHint }}</p>
+      </el-form>
+      <template #footer>
+        <el-button :disabled="saving" @click="saveVisible = false">取消</el-button>
+        <el-button type="primary" :loading="saving" :disabled="!assetName.trim() || saving" @click="saveAsset">保存</el-button>
+      </template>
+    </el-dialog>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { computed, nextTick, ref, watch, type Component } from "vue";
+import { ElMessage, type InputInstance } from "element-plus";
+import { IconFolder, IconUser } from "@tabler/icons-vue";
+import springSegmented, { type SpringSegmentOption } from "@/components/ui/springSegmented.vue";
+import useWorkspaceFiles from "@/lib/workspaceFiles";
+import type { NodeOutput } from "@/nodes/nodeCore/values";
+import type { ProjectRole } from "@/stores/workspace";
+import assetLibraryView from "./assetLibraryView.vue";
+import { assetScopeKey, assetScopeOptions, assetScopeOwnership } from "./assetScope";
+import { suggestSaveFileName, validateSaveFileName, withCompatibleExtension } from "./assetSave";
+import { describeAssetError } from "./assetErrors";
+import { assetUploadApi } from "./api";
+import { createXhrPutTransport, uploadAsset } from "./uploadManager";
+import type { AssetScope } from "./types";
+
+type AssetSaveOutput = { label: string; output: NodeOutput };
+
+const props = defineProps<{
+  /** 当前项目 ID；为 null 时仅提供个人素材库。 */
+  projectId?: number | null;
+  projectName?: string | null;
+  /** 当前用户在该项目中的角色；编辑者及以上可上传项目素材。 */
+  role?: ProjectRole | null;
+  /** 当前项目的工作区目录（用于读取画布节点产物原件）。 */
+  directory?: string;
+}>();
+
+const activeScope = ref<AssetScope>(props.projectId != null ? "project" : "personal");
+const viewRef = ref<InstanceType<typeof assetLibraryView>>();
+
+const scopeIcons: Record<AssetScope, Component> = { personal: IconUser, project: IconFolder };
+const scopeOptions = computed<SpringSegmentOption<AssetScope>[]>(() =>
+  assetScopeOptions(props.projectId, props.projectName).map(option => ({ ...option, icon: scopeIcons[option.value] })),
+);
+const viewKey = computed(() => assetScopeKey(activeScope.value, props.projectId ?? null));
+const ownership = computed(() => assetScopeOwnership(activeScope.value, props.projectName, props.projectId ?? null));
+const canUpload = computed(() => {
+  if (activeScope.value === "personal") return true;
+  const role = props.role;
+  if (!role) return true;
+  return role === "owner" || role === "manager" || role === "editor";
+});
+
+function onScopeChange(value: AssetScope): void {
+  if (value === activeScope.value) return;
+  activeScope.value = value;
+}
+
+watch(
+  () => props.projectId ?? null,
+  (next, previous) => {
+    if (next === previous) return;
+    // 切换项目或项目关闭：保存对话框与素材视图都不得沿用上一个项目的作用域。
+    saveVisible.value = false;
+    outputs.value = [];
+    activeScope.value = next != null ? "project" : "personal";
+  },
+);
+
+// ------------------------------------------------------------------ 保存节点产物到素材库
+
+const saveVisible = ref(false);
+const saving = ref(false);
+const sourceLabel = ref("");
+const saveDirectory = ref<string | undefined>();
+const outputs = ref<AssetSaveOutput[]>([]);
+const selectedOutput = ref(0);
+const assetName = ref("");
+const nameInputRef = ref<InputInstance>();
+const saveScope = ref<AssetScope>("project");
+
+const mimeByExtension: Record<string, string> = {
+  png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp", gif: "image/gif", avif: "image/avif",
+  bmp: "image/bmp", svg: "image/svg+xml",
+  mp4: "video/mp4", webm: "video/webm", mov: "video/quicktime", mkv: "video/x-matroska",
+  mp3: "audio/mpeg", wav: "audio/wav", ogg: "audio/ogg", flac: "audio/flac", m4a: "audio/mp4", aac: "audio/aac",
+  txt: "text/plain", md: "text/markdown", json: "application/json", csv: "text/csv", html: "text/html",
+};
+
+function mimeTypeFor(output: NodeOutput | undefined): string {
+  if (!output) return "application/octet-stream";
+  if (typeof output.value === "object" && output.value !== null) {
+    const media = output.value as { url?: string; mimeType?: string };
+    if (media.mimeType) return media.mimeType;
+    const extension = (media.url ?? "").split("?")[0]?.split(".").pop()?.toLowerCase() ?? "";
+    return mimeByExtension[extension] ?? "application/octet-stream";
+  }
+  return output.dataType === "STRING" ? "text/plain" : "application/json";
+}
+
+const selectedOutputItem = computed(() => outputs.value[selectedOutput.value]);
+const selectedMimeType = computed(() => mimeTypeFor(selectedOutputItem.value?.output));
+const suggestedName = computed(() => suggestSaveFileName(sourceLabel.value, selectedMimeType.value));
+
+const saveTargetHint = computed(() =>
+  saveScope.value === "project"
+    ? assetScopeOwnership("project", props.projectName, props.projectId ?? null)
+    : assetScopeOwnership("personal", props.projectName, props.projectId ?? null),
+);
+
+function focusNameInput(): void {
+  void nextTick(() => nameInputRef.value?.focus());
+}
+
+function resetSaveDialog(): void {
+  if (saving.value) return;
+  outputs.value = [];
+  sourceLabel.value = "";
+  selectedOutput.value = 0;
+  assetName.value = "";
+}
+
+/** 画布节点「添加到素材库」：打开保存对话框，默认保存到当前浏览空间。 */
+function openSave(label: string, items: AssetSaveOutput[]): void {
+  if (!items.length) return;
+  outputs.value = items;
+  sourceLabel.value = label;
+  saveDirectory.value = props.directory;
+  selectedOutput.value = 0;
+  const preferred: AssetScope = activeScope.value === "project" && canUpload.value ? "project" : "personal";
+  saveScope.value = preferred;
+  assetName.value = suggestSaveFileName(label, mimeTypeFor(items[0]?.output));
+  saveVisible.value = true;
+}
+
+watch(selectedOutput, () => {
+  if (!saveVisible.value) return;
+  assetName.value = suggestedName.value;
+});
+
+async function saveAsset(): Promise<void> {
+  if (saving.value) return;
+  const item = selectedOutputItem.value;
+  if (!item) return;
+  const nameCheck = validateSaveFileName(assetName.value);
+  if (nameCheck !== true) {
+    ElMessage.warning(nameCheck);
+    focusNameInput();
+    return;
+  }
+  const targetScope = saveScope.value;
+  if (targetScope === "project" && (props.projectId == null || !canUpload.value)) {
+    ElMessage.warning("当前无法保存到项目素材库，请改存到个人素材库");
+    return;
+  }
+  const mimeType = selectedMimeType.value;
+  const fileName = withCompatibleExtension(assetName.value, mimeType);
+  saving.value = true;
+  try {
+    const output = item.output;
+    const blob: Blob = typeof output.value === "object" && output.value !== null
+      ? new Blob([await useWorkspaceFiles(() => saveDirectory.value).read((output.value as { url: string }).url)], { type: mimeType })
+      : new Blob([String(output.value)], { type: mimeType });
+    const file = new File([blob], fileName, { type: mimeType });
+    await uploadAsset(assetUploadApi, createXhrPutTransport(), {
+      file,
+      scope: targetScope,
+      projectId: targetScope === "project" ? props.projectId ?? undefined : undefined,
+      folderId: null,
+    });
+    saveVisible.value = false;
+    ElMessage.success(targetScope === "project" ? "已保存到项目素材库" : "已保存到个人素材库");
+    await revealSaved(targetScope);
+  } catch (error) {
+    ElMessage.error(describeAssetError(error, "保存到素材库失败，请重试"));
+  } finally {
+    saving.value = false;
+  }
+}
+
+/** 保存后切到目标空间并刷新，让刚保存的素材立即可见。 */
+async function revealSaved(target: AssetScope): Promise<void> {
+  if (activeScope.value !== target) {
+    activeScope.value = target;
+    return;
+  }
+  await nextTick();
+  viewRef.value?.refresh();
+}
+
+defineExpose({ openSave });
+</script>
+
+<style scoped lang="scss">
+.workspaceAssetLibrary {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+  max-height: calc(100dvh - 140px);
+  color: var(--tf-text);
+}
+
+.scopeBar {
+  display: flex;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 14px;
+  padding: 10px 18px;
+  border-bottom: 1px solid var(--tf-line-soft);
+  background: var(--tf-glass-inset);
+}
+
+.scopeSwitchRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.scopeKicker {
+  flex: 0 0 auto;
+  color: var(--tf-text-3);
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+}
+
+.scopeSingle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border: 1px solid var(--tf-line);
+  border-radius: var(--tf-r-control);
+  background: var(--tf-glass-card);
+  color: var(--tf-text-2);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.scopeOwnership {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  max-width: 100%;
+  margin: 0;
+  padding: 4px 11px;
+  border: 1px solid color-mix(in srgb, var(--tf-accent) 46%, var(--tf-line));
+  border-radius: 999px;
+  background: var(--tf-accent-soft);
+  color: var(--tf-text);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.5;
+}
+
+.ownershipDot {
+  flex: 0 0 auto;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--tf-accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--tf-accent) 22%, transparent);
+}
+
+.ownershipText {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.workspaceAssetScroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 14px 18px 20px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.workspaceAssetView {
+  min-width: 0;
+}
+
+.saveTargetHint {
+  margin: -4px 0 0;
+  padding: 8px 11px;
+  border: 1px solid var(--tf-line);
+  border-radius: var(--tf-r-control);
+  background: var(--tf-glass-inset);
+  color: var(--tf-text-2);
+  font-size: 12px;
+  line-height: 1.5;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .workspaceAssetLibrary,
+  .scopeOwnership,
+  .saveTargetHint {
+    transition: none;
+  }
+}
+</style>

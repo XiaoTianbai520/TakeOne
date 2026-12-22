@@ -130,6 +130,11 @@ export function assetContentUrl(id: string, download = false): string {
   return `${BASE}/assets/${encodeURIComponent(id)}/content${download ? "?download=1" : ""}`;
 }
 
+/** 原始文件字节（服务端按当前作用域鉴权后流式返回）；供拖入画布时按素材 ID 读取内容。 */
+export function assetRawUrl(id: string): string {
+  return `${BASE}/assets/${encodeURIComponent(id)}/raw`;
+}
+
 export function assetThumbnailUrl(id: string): string {
   return `${BASE}/assets/${encodeURIComponent(id)}/thumbnail`;
 }

@@ -206,6 +206,14 @@ async function attachApiMocks(page, state) {
     if (p.includes("/api/ai/media") && p.includes("model")) return ok(state.mediaModels);
     if (p === "/api/ai/models" || p === "/api/ai/language/models") return ok([]);
     if (p.startsWith("/api/agent") || p.startsWith("/api/conversations")) return ok([]);
+    // 共享素材库（#15/#17）：列表/文件夹树/标签均返回空集合，避免新工作台素材库在冒烟环境落入通用空数组。
+    if (p === "/api/asset-library/assets") {
+      return ok({ items: [], total: 0, nextCursor: null, page: null, size: 24 });
+    }
+    if (p === "/api/asset-library/folders/tree" || p === "/api/asset-library/folders" || p === "/api/asset-library/tags") {
+      return ok({ items: [] });
+    }
+    if (p.startsWith("/api/asset-library/")) return ok({});
     if (p.startsWith("/api/assets")) return ok({ items: [], total: 0 });
     if (p.startsWith("/api/skills") || p.startsWith("/api/plugins")) return ok([]);
     if (p.startsWith("/api/admin/settings")) return ok({ allowRegistration: false });
@@ -308,6 +316,34 @@ async function verifyTheme(browser, baseUrl, theme) {
   assertCondition(transformAfterOpen === transformBefore, `[${theme}] 打开素材库改变了画布缩放/平移`);
   const assetBoxBefore = await assetPanel.boundingBox();
   assertCondition(assetBoxBefore && Math.abs(assetBoxBefore.x - paneBefore.x) <= 24 && assetBoxBefore.x >= paneBefore.x, `[${theme}] 素材库浮窗未悬浮在画布左上`);
+  // #17: 唯一入口打开的素材库支持个人/当前项目切换，并始终显示当前归属。
+  const scopeTabs = assetPanel.getByRole("tablist", { name: "素材库作用域" });
+  assertCondition(await scopeTabs.isVisible(), `[${theme}] 工作台素材库缺少作用域切换`);
+  const ownership = assetPanel.locator('[data-testid="asset-scope-ownership"]');
+  await ownership.waitFor({ state: "visible", timeout: 4000 });
+  const projectOwnership = (await ownership.innerText()).trim();
+  assertCondition(
+    projectOwnership.includes("当前归属") && projectOwnership.includes("项目素材库") && projectOwnership.includes("冒烟演示项目"),
+    `[${theme}] 项目作用域归属文案缺失项目名称，实际为 "${projectOwnership}"`
+  );
+  const personalTab = scopeTabs.getByRole("tab", { name: /个人素材库/ });
+  const projectTab = scopeTabs.getByRole("tab", { name: /项目素材库/ });
+  assertCondition((await projectTab.getAttribute("aria-selected")) === "true", `[${theme}] 进入工作台后项目素材库应默认选中`);
+  await personalTab.click();
+  await page.waitForTimeout(200);
+  const personalOwnership = (await ownership.innerText()).trim();
+  assertCondition(
+    personalOwnership.includes("个人素材库") && personalOwnership.includes("仅自己可见") && !personalOwnership.includes("冒烟演示项目"),
+    `[${theme}] 切换到个人作用域后归属文案未更新，实际为 "${personalOwnership}"`
+  );
+  assertCondition((await personalTab.getAttribute("aria-selected")) === "true", `[${theme}] 个人作用域 tab 未选中`);
+  await projectTab.click();
+  await page.waitForTimeout(200);
+  const projectOwnershipAgain = (await ownership.innerText()).trim();
+  assertCondition(
+    projectOwnershipAgain === projectOwnership,
+    `[${theme}] 切回项目作用域后归属文案未恢复，实际为 "${projectOwnershipAgain}"`
+  );
   const chromeBox = await assetPanel.locator(".floatingChrome").boundingBox();
   assertCondition(chromeBox, `[${theme}] 素材库浮窗缺少拖动标题栏`);
   await page.mouse.move(chromeBox.x + chromeBox.width / 2, chromeBox.y + chromeBox.height / 2);

@@ -110,14 +110,16 @@
           class="floatingAssets"
           title="素材库"
           ariaLabel="素材库浮窗"
-          :width="400"
+          :width="940"
           :initialLeft="22"
           :initialTop="104">
-          <assetLibrary
+          <workspaceAssetLibrary
             v-if="assetsVisible"
             ref="assetLibraryRef"
-            :key="workspaceStore.project?.directory"
-            v-model="assetsVisible"
+            :key="workspaceStore.project?.id ?? 'none'"
+            :projectId="workspaceStore.project?.id ?? null"
+            :projectName="workspaceStore.project?.name ?? null"
+            :role="workspaceStore.project?.role ?? null"
             :directory="workspaceStore.project?.directory" />
         </floatingPanel>
 
@@ -190,7 +192,7 @@ import { useWorkspaceStore } from "@/stores/workspace";
 import userManual from "../../../../../docs/userManual.md?raw";
 import logoUrl from "@toonflow/assets/logo.svg";
 import canvasPanel from "./panels/canvas/canvasHost.vue";
-import assetLibrary from "./panels/canvas/components/assetLibrary.vue";
+import workspaceAssetLibrary from "@/components/assetLibrary/workspaceAssetLibrary.vue";
 import type { NodeOutput } from "@/nodes/nodeCore/values";
 import type { DocumentNodeOptions } from "./panels/canvas/canvasFiles";
 import workspaceMenu from "./components/workspaceMenu.vue";
@@ -272,7 +274,7 @@ function finishProjectName(event: KeyboardEvent) {
   input.blur();
 }
 
-const assetLibraryRef = ref<InstanceType<typeof assetLibrary>>();
+const assetLibraryRef = ref<InstanceType<typeof workspaceAssetLibrary>>();
 const settingsVisible = ref(false);
 const settingsPanel = ref("");
 function openAdminSettings() { settingsPanel.value = "admin"; settingsVisible.value = true; }

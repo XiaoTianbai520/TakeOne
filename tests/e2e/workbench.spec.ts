@@ -328,6 +328,19 @@ test("素材库浮窗保存成品并从浮窗拖回画布", async ({ page }) => 
   await assetsButton.click();
   await expect(library).toBeVisible();
   await expect(assetsButton).toHaveAttribute("aria-expanded", "true");
+  // #17：工作台唯一入口支持在个人/当前项目间切换，并始终显示当前归属。
+  const scopeTabs = library.getByRole("tablist", { name: "素材库作用域" });
+  const personalTab = scopeTabs.getByRole("tab", { name: /个人素材库/ });
+  const projectTab = scopeTabs.getByRole("tab", { name: /项目素材库/ });
+  const ownership = library.locator('[data-testid="asset-scope-ownership"]');
+  await expect(scopeTabs).toBeVisible();
+  await expect(projectTab).toHaveAttribute("aria-selected", "true");
+  await expect(ownership).toContainText("当前归属：项目素材库「素材复用」");
+  await personalTab.click();
+  await expect(ownership).toContainText("当前归属：个人素材库（仅自己可见）");
+  await expect(personalTab).toHaveAttribute("aria-selected", "true");
+  await projectTab.click();
+  await expect(ownership).toContainText("当前归属：项目素材库「素材复用」");
   await assetsButton.click();
   await expect(library).toHaveCount(0);
   await expect(assetsButton).toHaveAttribute("aria-expanded", "false");
@@ -350,10 +363,34 @@ test("素材库浮窗保存成品并从浮窗拖回画布", async ({ page }) => 
   const saveDialog = page.getByRole("dialog", { name: "保存到素材库" });
   await expect(saveDialog).toBeVisible();
   await saveDialog.getByRole("textbox", { name: "素材名称" }).fill("收藏.png");
+  await expect(saveDialog.getByTestId("asset-save-target-hint")).toContainText("当前归属：项目素材库「素材复用」");
   await saveDialog.getByRole("button", { name: "保存", exact: true }).click();
   await expect(saveDialog).toBeHidden();
   const savedAsset = library.getByText("收藏.png", { exact: true });
   await expect(savedAsset).toBeVisible();
+  // 项目素材只在当前项目空间可见；切到个人空间不得混入项目查询结果。
+  await personalTab.click();
+  await expect(ownership).toContainText("当前归属：个人素材库（仅自己可见）");
+  await expect(library.getByText("收藏.png", { exact: true })).toHaveCount(0);
+  await projectTab.click();
+  await expect(ownership).toContainText("当前归属：项目素材库「素材复用」");
+  await expect(savedAsset).toBeVisible();
+  // 另存一份到个人素材库，验证个人素材不会出现在项目空间。
+  await page.getByRole("img", { name: "节点图片" }).first().click();
+  await page.getByRole("button", { name: "添加到素材库" }).click();
+  await expect(saveDialog).toBeVisible();
+  await saveDialog.getByRole("radio", { name: "个人素材库（仅自己可见）" }).check();
+  await saveDialog.getByRole("textbox", { name: "素材名称" }).fill("私有.png");
+  await expect(saveDialog.getByTestId("asset-save-target-hint")).toContainText("当前归属：个人素材库（仅自己可见）");
+  await saveDialog.getByRole("button", { name: "保存", exact: true }).click();
+  await expect(saveDialog).toBeHidden();
+  await expect(ownership).toContainText("当前归属：个人素材库（仅自己可见）");
+  await expect(library.getByText("私有.png", { exact: true })).toBeVisible();
+  await expect(library.getByText("收藏.png", { exact: true })).toHaveCount(0);
+  await projectTab.click();
+  await expect(ownership).toContainText("当前归属：项目素材库「素材复用」");
+  await expect(savedAsset).toBeVisible();
+  await expect(library.getByText("私有.png", { exact: true })).toHaveCount(0);
   const paneBefore = await pane.boundingBox();
   const transformPane = page.locator(".vue-flow__transformationpane");
   const transformBefore = await transformPane.evaluate(element => element.getAttribute("style"));

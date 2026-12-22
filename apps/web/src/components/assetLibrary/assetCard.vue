@@ -4,7 +4,9 @@
     :class="`assetType-${asset.mediaType}`"
     role="button"
     tabindex="0"
+    draggable="true"
     :aria-label="`预览素材 ${asset.name}`"
+    @dragstart="onDragStart"
     @click="$emit('preview', asset)"
     @keydown.enter.prevent="$emit('preview', asset)"
     @keydown.space.prevent="$emit('preview', asset)">
@@ -86,6 +88,7 @@ import {
   IconVideo,
 } from "@tabler/icons-vue";
 import { assetImageUrl } from "./api";
+import { writeAssetDragPayload } from "./assetDrag";
 import type { AssetView } from "./types";
 import { formatAssetDate, formatBytes, formatDuration, mediaTypeLabel } from "./assetFormat";
 
@@ -101,6 +104,17 @@ defineEmits<{
 }>();
 
 const imageFailed = ref(false);
+
+function onDragStart(event: DragEvent) {
+  if (!event.dataTransfer) return;
+  event.dataTransfer.effectAllowed = "copy";
+  writeAssetDragPayload(event.dataTransfer, {
+    id: props.asset.id,
+    name: props.asset.name,
+    mimeType: props.asset.mimeType,
+    mediaType: props.asset.mediaType,
+  });
+}
 
 watch(
   () => props.asset.id,

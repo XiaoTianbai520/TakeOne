@@ -19,7 +19,8 @@
       <liquidButton
         variant="primary"
         shape="pill"
-        :disabled="!ready"
+        :disabled="!ready || !canUpload"
+        :title="ready && !canUpload ? '当前项目角色仅可查看素材' : undefined"
         data-testid="asset-upload-trigger"
         @click="openUpload">
         <template #icon><IconCloudUpload :size="17" /></template>
@@ -343,6 +344,8 @@ const props = defineProps<{
   scope: AssetScope;
   /** 项目作用域必填；个人作用域忽略。 */
   projectId?: number | null;
+  /** 当前用户在当前作用域是否有上传权限；未传入时由服务端最终裁决。 */
+  canUpload?: boolean;
 }>();
 
 interface FlatFolder {
@@ -389,6 +392,10 @@ let refreshTimer: ReturnType<typeof setTimeout> | null = null;
 
 const isProjectScope = computed(() => props.scope === "project");
 const ready = computed(() => !isProjectScope.value || (props.projectId !== null && props.projectId !== undefined));
+const canUpload = computed(() => {
+  if (!isProjectScope.value) return true;
+  return props.canUpload !== false;
+});
 const selectedFolderId = computed<string | null>(() =>
   folderFilter.value !== "all" && folderFilter.value !== "root" ? folderFilter.value : null,
 );
@@ -616,7 +623,7 @@ function clearFilters(): void {
 }
 
 function openUpload(): void {
-  if (!ready.value) return;
+  if (!ready.value || !canUpload.value) return;
   uploadFolderId.value = selectedFolderId.value;
   uploadOpen.value = true;
 }
@@ -787,26 +794,56 @@ async function promptDeleteFolder(node: FolderView): Promise<void> {
 
 // ------------------------------------------------------------------ 响应式数据加载
 
+/**
+ * 作用域切换时同步清空全部属于旧空间的状态（列表、分页游标、筛选、文件夹、标签、选中、预览、
+ * 待上传会话与在途请求），并递增各请求序号，使切换前发出的慢响应即使返回也会被丢弃。
+ */
+function resetScopeState(): void {
+  listSeq += 1;
+  foldersSeq += 1;
+  tagsSeq += 1;
+  listAbort?.abort();
+  listAbort = null;
+  if (refreshTimer) {
+    clearTimeout(refreshTimer);
+    refreshTimer = null;
+  }
+  if (searchTimer) {
+    clearTimeout(searchTimer);
+    searchTimer = null;
+  }
+  previewOpen.value = false;
+  previewAsset.value = null;
+  uploadOpen.value = false;
+  uploadFolderId.value = null;
+  searchInput.value = "";
+  appliedSearch.value = "";
+  selectedTypes.value = [];
+  selectedTags.value = [];
+  activeView.value = "library";
+  folderFilter.value = "all";
+  sort.value = "updated_desc";
+  collapsedFolderIds.value = new Set();
+  items.value = [];
+  total.value = 0;
+  nextCursor.value = null;
+  loadError.value = "";
+  loading.value = false;
+  loadingMore.value = false;
+  busyIds.value = new Set();
+  folderTree.value = [];
+  foldersLoading.value = false;
+  foldersError.value = "";
+  tagCounts.value = [];
+  // queryKey 包含作用域与项目 ID：其 watcher 会紧接着以新作用域发起首屏查询。
+  void reloadFolders();
+  void reloadTags();
+}
+
 watch(
   () => [props.scope, props.projectId ?? null] as const,
   () => {
-    previewOpen.value = false;
-    previewAsset.value = null;
-    uploadOpen.value = false;
-    if (searchTimer) {
-      clearTimeout(searchTimer);
-      searchTimer = null;
-    }
-    searchInput.value = "";
-    appliedSearch.value = "";
-    selectedTypes.value = [];
-    selectedTags.value = [];
-    activeView.value = "library";
-    folderFilter.value = "all";
-    sort.value = "updated_desc";
-    collapsedFolderIds.value = new Set();
-    void reloadFolders();
-    void reloadTags();
+    resetScopeState();
   },
 );
 
@@ -838,6 +875,16 @@ onBeforeUnmount(() => {
 
 void reloadFolders();
 void reloadTags();
+
+defineExpose({
+  /** 供外层在工作台素材库重新显示或保存产物后强制刷新当前作用域。 */
+  refresh(): void {
+    if (activeView.value !== "library") activeView.value = "library";
+    void fetchAssets(false);
+    void reloadFolders();
+    void reloadTags();
+  },
+});
 </script>
 
 <style scoped lang="scss">
