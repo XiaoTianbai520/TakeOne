@@ -196,6 +196,68 @@ public class AssetRepository {
         return rows.isEmpty() ? null : rows.get(0);
     }
 
+    /** #28 复制去重：目标项目内由同一来源素材复制出的活动副本（项目副本按来源稳定 ID 幂等）。 */
+    public AssetRow findActiveAssetCopy(long projectId, String sourceAssetId) {
+        List<AssetRow> rows = jdbc.query("SELECT " + ASSET_COLUMNS + """
+                 FROM asset_item a
+                WHERE a.scope = 'project' AND a.project_id = :projectId AND a.source_asset_id = :sourceAssetId
+                  AND a.status = 'ready' AND a.deleted_at IS NULL
+                ORDER BY a.created_at ASC, a.id ASC LIMIT 1
+                """, new MapSqlParameterSource().addValue("projectId", projectId)
+                .addValue("sourceAssetId", sourceAssetId), ASSET_MAPPER);
+        return rows.isEmpty() ? null : rows.get(0);
+    }
+
+    /** 事务级咨询锁：串行化同一 (目标项目, 来源素材) 的并发复制，避免产生重复项目副本。 */
+    public void lockCopyKey(String key) {
+        jdbc.query("SELECT pg_advisory_xact_lock(hashtext(:key))", Map.of("key", key), rs -> null);
+    }
+
+    /** 写入一条完整字段的素材行（复制副本需要保留 sha256/尺寸/派生键/来源版本）。 */
+    public void insertCopiedAsset(AssetRow row) {
+        MapSqlParameterSource params = new MapSqlParameterSource()
+                .addValue("id", row.id())
+                .addValue("scope", row.scope())
+                .addValue("ownerUserId", row.ownerUserId())
+                .addValue("projectId", row.projectId())
+                .addValue("origin", row.origin())
+                .addValue("mediaType", row.mediaType())
+                .addValue("displayName", row.displayName())
+                .addValue("mimeType", row.mimeType())
+                .addValue("sizeBytes", row.sizeBytes())
+                .addValue("objectKey", row.objectKey())
+                .addValue("thumbnailKey", row.thumbnailKey())
+                .addValue("previewKey", row.previewKey())
+                .addValue("sha256", row.sha256())
+                .addValue("width", row.width())
+                .addValue("height", row.height())
+                .addValue("durationMs", row.durationMs())
+                .addValue("folderId", row.folderId())
+                .addValue("tagsJson", row.tagsJson() == null ? "[]" : row.tagsJson())
+                .addValue("favorite", row.favorite())
+                .addValue("curated", row.curated())
+                .addValue("status", row.status())
+                .addValue("version", row.version())
+                .addValue("sourceAssetId", row.sourceAssetId())
+                .addValue("sourceVersion", row.sourceVersion())
+                .addValue("sourceProjectId", row.sourceProjectId())
+                .addValue("createdBy", row.createdBy())
+                .addValue("createdAt", row.createdAt())
+                .addValue("updatedAt", row.updatedAt());
+        jdbc.update("""
+                INSERT INTO asset_item (id, scope, owner_user_id, project_id, origin, media_type, display_name,
+                    mime_type, size_bytes, object_key, thumbnail_key, preview_key, sha256, width, height,
+                    duration_ms, folder_id, tags, favorite, curated, status, version, source_asset_id,
+                    source_version, source_project_id, created_by, created_at, updated_at)
+                VALUES (:id, :scope, CAST(:ownerUserId AS BIGINT), CAST(:projectId AS BIGINT), :origin, :mediaType,
+                    :displayName, :mimeType, :sizeBytes, :objectKey, :thumbnailKey, :previewKey, :sha256,
+                    CAST(:width AS INT), CAST(:height AS INT), CAST(:durationMs AS BIGINT),
+                    CAST(:folderId AS VARCHAR(36)), CAST(:tagsJson AS jsonb), :favorite, :curated, :status,
+                    :version, CAST(:sourceAssetId AS VARCHAR(36)), CAST(:sourceVersion AS BIGINT),
+                    CAST(:sourceProjectId AS BIGINT), :createdBy, :createdAt, :updatedAt)
+                """, params);
+    }
+
     public void markAssetReady(String assetId, long sizeBytes, String mimeType, String mediaType, String sha256,
             Integer width, Integer height, String thumbnailKey, String previewKey, OffsetDateTime now) {
         MapSqlParameterSource params = new MapSqlParameterSource()

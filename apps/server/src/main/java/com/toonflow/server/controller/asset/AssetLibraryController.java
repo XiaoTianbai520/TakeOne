@@ -5,6 +5,7 @@ import com.toonflow.server.service.asset.AssetDtos.AbortResult;
 import com.toonflow.server.service.asset.AssetDtos.AssetList;
 import com.toonflow.server.service.asset.AssetDtos.AssetView;
 import com.toonflow.server.service.asset.AssetDtos.CompleteRequest;
+import com.toonflow.server.service.asset.AssetDtos.CopyAssetRequest;
 import com.toonflow.server.service.asset.AssetDtos.CreateFolderRequest;
 import com.toonflow.server.service.asset.AssetDtos.CreateUploadRequest;
 import com.toonflow.server.service.asset.AssetDtos.FolderList;
@@ -184,6 +185,14 @@ public class AssetLibraryController {
             @RequestParam(required = false) Long maxBytes) {
         long userId = identity.resolve(request);
         return ApiResponse.success(service.readText(userId, id, maxBytes));
+    }
+
+    /** #28 复制到项目：个人素材 → 项目独立副本 / 其他项目 → 目标项目；同项目素材直接返回稳定 ID。 */
+    @PostMapping("/assets/{id}/copy")
+    public ApiResponse<AssetView> copy(HttpServletRequest request, @PathVariable String id,
+            @RequestBody(required = false) CopyAssetRequest body) {
+        long userId = identity.resolve(request);
+        return ApiResponse.success(service.copyAssetToProject(userId, id, body));
     }
 
     @PatchMapping("/assets/{id}")

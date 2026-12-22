@@ -52,6 +52,10 @@ public final class AssetDtos {
             Boolean favorite, Boolean curated) {
     }
 
+    /** #28 复制素材到项目：仅需目标项目 ID；个人素材、其他项目素材均生成目标项目内的独立副本。 */
+    public record CopyAssetRequest(Long projectId) {
+    }
+
     public record FolderView(String id, String scope, Long ownerUserId, Long projectId, String parentId, String name,
             long assetCount, String createdAt, String updatedAt) {
     }
