@@ -1197,6 +1197,11 @@ public class AssetLibraryService {
         return new ResolvedObject(row, access);
     }
 
+    /** #38 成片合成输入授权：只返回通过归属/项目成员校验的素材行，不暴露对象键给调用方以外的层级。 */
+    public AssetRow requireReadableAsset(long userId, String rawId) {
+        return resolveReadable(userId, rawId).asset();
+    }
+
     public ObjectStorage.PresignedUrl presignAssetGet(long userId, String rawId, boolean download) {
         ResolvedObject resolved = resolveReadable(userId, rawId);
         try {

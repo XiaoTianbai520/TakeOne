@@ -5,7 +5,12 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.toonflow.server.ToonflowServerApplication;
+import com.toonflow.server.agent.multi.SpecialistRole;
+import com.toonflow.server.agent.tools.AgentToolContext;
+import com.toonflow.server.agent.tools.AgentToolkitAssembler;
+import com.toonflow.server.agent.tools.CompositionToolkit;
 import com.toonflow.server.service.asset.AssetRepository;
+import com.toonflow.server.service.composition.CompositionService;
 import com.toonflow.server.service.ffmpeg.FfmpegCatalog;
 import com.toonflow.server.service.ffmpeg.FfmpegExecuteService;
 import com.toonflow.server.service.ffmpeg.FfmpegToolLocator;
@@ -15,6 +20,7 @@ import com.toonflow.server.support.AbstractServerIntegrationTest;
 import com.toonflow.server.support.TestDatabase;
 import com.toonflow.server.support.TestHttp;
 import com.toonflow.server.support.TestStorage;
+import io.agentscope.core.tool.Toolkit;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.net.URI;
@@ -259,7 +265,9 @@ class CompositionIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(downloadRedirect.status()).as(downloadRedirect.text()).isEqualTo(302);
         assertThat(downloadRedirect.header("cache-control")).contains("no-store");
         String location = downloadRedirect.header("location");
-        assertThat(location).isNotBlank().doesNotContain("X-Amz", "public");
+        // 预签名 URL 必须带短时签名参数（非公开桶、非永久 URL）。
+        assertThat(location).isNotBlank().doesNotContain("public")
+                .contains("X-Amz-Signature", "X-Amz-Expires=300", "X-Amz-Credential");
         HttpResult downloaded = fetch(null, location, Map.of());
         assertThat(downloaded.status()).as(downloaded.text()).isEqualTo(200);
         byte[] mp4Bytes = downloaded.body();
@@ -306,7 +314,8 @@ class CompositionIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(detail.data().path("hasPreview").asBoolean()).isTrue();
         assertThat(detail.data().path("capabilities").path("canCurate").asBoolean()).isFalse();
         assertThat(detail.data().path("capabilities").path("canDelete").asBoolean()).isTrue();
-        TestHttp.Response listed = bob.request("GET", "/api/asset-library/assets?scope=project&projectId=" + projectId + "&view=all&size=100", null);
+        // 成片是非 curated 的生成物，归于 artifacts 视图；library 视图只展示已策展素材。
+        TestHttp.Response listed = bob.request("GET", "/api/asset-library/assets?scope=project&projectId=" + projectId + "&view=artifacts&size=100", null);
         assertThat(listed.status()).as(listed.raw()).isEqualTo(200);
         List<String> listedIds = listed.data().path("items").findValuesAsText("id");
         assertThat(listedIds).contains(outputId);
@@ -519,7 +528,7 @@ class CompositionIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(raceAsset.path("origin").asText()).isEqualTo("composed");
 
         // 成片素材只属于项目作用域：不会出现在成员个人素材库列表里。
-        TestHttp.Response personalList = bob.request("GET", "/api/asset-library/assets?scope=personal&view=all&size=100", null);
+        TestHttp.Response personalList = bob.request("GET", "/api/asset-library/assets?scope=personal&view=artifacts&size=100", null);
         assertThat(personalList.status()).isEqualTo(200);
         assertThat(personalList.data().path("items").findValuesAsText("id")).doesNotContain(raceDone.path("outputAssetId").asText());
     }
@@ -758,6 +767,171 @@ class CompositionIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(previewImage).isNotNull();
         assertThat(previewImage.getWidth()).isEqualTo(640);
         assertThat(previewImage.getHeight()).isEqualTo(360);
+    }
+
+    @Test
+    void assistantToolkitSharesPermissionsIdempotencyAndResultWithUserRestEntry() throws Exception {
+        String marker = marker();
+        byte[] clipA = generateVideo("tool-clip.mp4", "testsrc2=size=160x90:rate=15", "0.6", false);
+        byte[] wav = generateWav("tool-bgm.wav", "0.8");
+        String videoId = uploadProjectAsset(alice, projectId, "工具素材-" + marker + ".mp4", clipA, "video/mp4");
+        String audioId = uploadProjectAsset(alice, projectId, "工具配乐-" + marker + ".wav", wav, "audio/wav");
+        byte[] bobPrivateClip = generateVideo("bob-private.mp4", "color=c=0x333333:size=160x90:rate=15", "0.6", false);
+        String bobPrivateId = uploadAsset(bob, "personal", null, "私有片段-" + marker + ".mp4", bobPrivateClip, "video/mp4");
+        long otherProject = createProject(alice, "composition-it-other-" + marker);
+        String otherProjectVideo = uploadProjectAsset(alice, otherProject, "别项目素材-" + marker + ".mp4", clipA, "video/mp4");
+
+        AgentToolkitAssembler assembler = bean(AgentToolkitAssembler.class);
+        CompositionService compositionService = bean(CompositionService.class);
+        AgentToolContext aliceCtx = AgentToolContext.builder(aliceId, "/workspace/alice")
+                .projectId(projectId).readOnly(false)
+                .activeToolCallIdSupplier(() -> "call-" + marker).build();
+        // 工具已注册进助手完整工具面与专职角色白名单（ffmpeg 组）。
+        assertThat(assembler.assemble(aliceCtx).getToolNames()).contains("composeVideo", "getComposition", "cancelComposition");
+        Toolkit roleToolkit = assembler.assembleForRole(aliceCtx, List.of(), SpecialistRole.GENERAL, null);
+        assertThat(roleToolkit.getToolNames()).contains("composeVideo", "getComposition", "cancelComposition");
+        CompositionToolkit aliceTools = new CompositionToolkit(aliceCtx, compositionService, JSON);
+
+        String clipsJson = JSON.writeValueAsString(List.of(clip(videoId, 0, 500L, "node-tool-video", "canvas-tool")));
+        String audioJson = JSON.writeValueAsString(List.of(audio(audioId, 0, 500L, 0.5, "node-tool-audio", null)));
+        String outputJson = JSON.writeValueAsString(output("mp4", 160, 90, 15, null, null));
+        String name = "工具成片-" + marker;
+
+        long jobsBefore = count("SELECT count(*) FROM composition_job");
+        long assetsBefore = count("SELECT count(*) FROM asset_item");
+
+        JsonNode submitted = JSON.readTree(aliceTools.composeVideo(clipsJson, projectId, audioJson, outputJson, name, null, null));
+        assertThat(submitted.path("success").asBoolean()).as(submitted.toString()).isTrue();
+        assertThat(submitted.path("replayed").asBoolean()).isFalse();
+        assertThat(submitted.path("idempotencyKey").asText()).isEqualTo("tool-call-" + marker);
+        assertThat(submitted.path("projectId").asLong()).isEqualTo(projectId);
+        String jobId = submitted.path("jobId").asText();
+        assertThat(jobId).isNotBlank();
+        assertThat(submitted.toString()).doesNotContain("objectKey", "X-Amz", "assets/projects", WORK_DIR.toString());
+
+        // 相同 activeToolCallId 重试（工具重复调用）→ 幂等返回同一作业，不重复生成。
+        JsonNode retried = JSON.readTree(aliceTools.composeVideo(clipsJson, projectId, audioJson, outputJson, name, null, null));
+        assertThat(retried.path("success").asBoolean()).as(retried.toString()).isTrue();
+        assertThat(retried.path("replayed").asBoolean()).isTrue();
+        assertThat(retried.path("jobId").asText()).isEqualTo(jobId);
+
+        // 轮询工具查询接口直到终态。
+        JsonNode done = submitted;
+        long deadline = System.currentTimeMillis() + 90_000;
+        while (System.currentTimeMillis() < deadline) {
+            done = JSON.readTree(aliceTools.getComposition(jobId));
+            assertThat(done.path("success").asBoolean()).as(done.toString()).isTrue();
+            String status = done.path("status").asText();
+            if (!"queued".equals(status) && !"running".equals(status)) {
+                break;
+            }
+            Thread.sleep(100);
+        }
+        assertThat(done.path("status").asText()).as(done.toString()).isEqualTo("succeeded");
+        String outputAssetId = done.path("outputAssetId").asText();
+        assertThat(outputAssetId).isNotBlank();
+        JsonNode assetSummary = done.path("outputAsset");
+        assertThat(assetSummary.path("assetId").asText()).isEqualTo(outputAssetId);
+        assertThat(assetSummary.path("hasThumbnail").asBoolean()).isTrue();
+        assertThat(assetSummary.path("hasPreview").asBoolean()).isTrue();
+        assertThat(assetSummary.path("width").asInt()).isEqualTo(160);
+        assertThat(assetSummary.path("height").asInt()).isEqualTo(90);
+        assertThat(assetSummary.path("contentPath").asText())
+                .isEqualTo("/api/asset-library/assets/" + outputAssetId + "/content");
+        assertThat(done.toString()).doesNotContain("objectKey", "X-Amz", "assets/projects", WORK_DIR.toString());
+        assertThat(count("SELECT count(*) FROM composition_job")).isEqualTo(jobsBefore + 1);
+        assertThat(count("SELECT count(*) FROM asset_item")).isEqualTo(assetsBefore + 1);
+        assertThat(count("SELECT count(*) FROM composition_input WHERE job_id='" + jobId + "'")).isEqualTo(2);
+
+        // 助手工具与用户 REST 入口共用作业与幂等：REST 用同一键同体重放 → 同一作业、replayed=true。
+        Map<String, Object> restBody = composeBody(projectId, "tool-call-" + marker, name,
+                List.of(clip(videoId, 0, 500L, "node-tool-video", "canvas-tool")),
+                List.of(audio(audioId, 0, 500L, 0.5, "node-tool-audio", null)),
+                output("mp4", 160, 90, 15, null, null), null);
+        TestHttp.Response restReplay = alice.request("POST", "/api/compositions", restBody);
+        assertThat(restReplay.status()).as(restReplay.raw()).isEqualTo(200);
+        assertThat(restReplay.dataText("id")).isEqualTo(jobId);
+        assertThat(restReplay.data().path("replayed").asBoolean()).isTrue();
+        assertThat(restReplay.dataText("outputAssetId")).isEqualTo(outputAssetId);
+        assertThat(count("SELECT count(*) FROM composition_job")).isEqualTo(jobsBefore + 1);
+        assertThat(count("SELECT count(*) FROM asset_item")).isEqualTo(assetsBefore + 1);
+
+        // 反向：REST 先提交，助手工具用同一 idempotencyKey 复用同一作业。
+        String restKey = "comp-rest-first-" + marker;
+        Map<String, Object> restFirstBody = composeBody(projectId, restKey, "REST成片-" + marker,
+                List.of(clip(videoId, 0, 500L, null, null)), List.of(), output("mp4", 160, 90, 15, null, null), null);
+        TestHttp.Response restFirst = alice.request("POST", "/api/compositions", restFirstBody);
+        assertThat(restFirst.status()).as(restFirst.raw()).isEqualTo(200);
+        String restJobId = restFirst.dataText("id");
+        JsonNode restDone = awaitJob(alice, restJobId, 90_000, "succeeded");
+        assertThat(restDone.path("status").asText()).isEqualTo("succeeded");
+        String restClipsJson = JSON.writeValueAsString(List.of(clip(videoId, 0, 500L, null, null)));
+        String restOutputJson = JSON.writeValueAsString(output("mp4", 160, 90, 15, null, null));
+        JsonNode toolReplay = JSON.readTree(aliceTools.composeVideo(restClipsJson, projectId, null, restOutputJson,
+                "REST成片-" + marker, null, restKey));
+        assertThat(toolReplay.path("success").asBoolean()).as(toolReplay.toString()).isTrue();
+        assertThat(toolReplay.path("replayed").asBoolean()).isTrue();
+        assertThat(toolReplay.path("jobId").asText()).isEqualTo(restJobId);
+        assertThat(toolReplay.path("status").asText()).isEqualTo("succeeded");
+        assertThat(toolReplay.path("outputAssetId").asText()).isEqualTo(restDone.path("outputAssetId").asText());
+        assertThat(count("SELECT count(*) FROM composition_job WHERE idempotency_key='" + restKey + "'")).isEqualTo(1);
+
+        // 成员 Bob 经 REST 能看到工具产生的同一作业与成片。
+        TestHttp.Response bobView = bob.request("GET", "/api/compositions/" + jobId, null);
+        assertThat(bobView.status()).as(bobView.raw()).isEqualTo(200);
+        assertThat(bobView.dataText("outputAssetId")).isEqualTo(outputAssetId);
+        TestHttp.Response assetView = bob.request("GET", "/api/asset-library/assets/" + outputAssetId, null);
+        assertThat(assetView.status()).as(assetView.raw()).isEqualTo(200);
+        assertThat(assetView.dataText("origin")).isEqualTo("composed");
+        assertThat(assetView.data().path("generationTaskId").asText()).isEqualTo(jobId);
+
+        // 非成员（含系统管理员）经工具发起、查询、取消全部被拒，且不产生作业。
+        AgentToolContext carolCtx = AgentToolContext.builder(userId(carol), "/workspace/carol").projectId(projectId).build();
+        CompositionToolkit carolTools = new CompositionToolkit(carolCtx, compositionService, JSON);
+        long jobsBeforeDenied = count("SELECT count(*) FROM composition_job");
+        JsonNode carolSubmit = JSON.readTree(carolTools.composeVideo(clipsJson, projectId, null, outputJson,
+                "越权-" + marker, null, "comp-carol-" + marker));
+        assertThat(carolSubmit.path("success").asBoolean()).isFalse();
+        assertThat(carolSubmit.path("errorCode").asText()).isEqualTo("FORBIDDEN_ROLE");
+        assertThat(carolSubmit.path("status").asInt()).isEqualTo(403);
+        JsonNode carolGet = JSON.readTree(carolTools.getComposition(jobId));
+        assertThat(carolGet.path("success").asBoolean()).isFalse();
+        assertThat(carolGet.path("errorCode").asText()).isEqualTo("FORBIDDEN_ROLE");
+        JsonNode carolCancel = JSON.readTree(carolTools.cancelComposition(jobId));
+        assertThat(carolCancel.path("success").asBoolean()).isFalse();
+        assertThat(carolCancel.path("errorCode").asText()).isEqualTo("FORBIDDEN_ROLE");
+        AgentToolContext adminCtx = AgentToolContext.builder(userId(admin), "/workspace/admin").projectId(projectId).build();
+        JsonNode adminSubmit = JSON.readTree(new CompositionToolkit(adminCtx, compositionService, JSON)
+                .composeVideo(clipsJson, projectId, null, outputJson, "管理员越权-" + marker, null, "comp-admin-" + marker));
+        assertThat(adminSubmit.path("success").asBoolean()).isFalse();
+        assertThat(adminSubmit.path("errorCode").asText()).isEqualTo("FORBIDDEN_ROLE");
+        assertThat(count("SELECT count(*) FROM composition_job")).isEqualTo(jobsBeforeDenied);
+        assertThat(count("SELECT count(*) FROM composition_job WHERE idempotency_key IN ('comp-carol-" + marker
+                + "','comp-admin-" + marker + "')")).isZero();
+
+        // 工具不能借合成读取他人私有素材：clips 指向 Bob 的私有视频 → 404 ASSET_NOT_FOUND，不泄漏存在性、不建作业。
+        String privateClips = JSON.writeValueAsString(List.of(clip(bobPrivateId, 0, 500L, null, null)));
+        JsonNode privateAttempt = JSON.readTree(aliceTools.composeVideo(privateClips, projectId, null, outputJson,
+                "私有旁路-" + marker, null, "comp-private-" + marker));
+        assertThat(privateAttempt.path("success").asBoolean()).isFalse();
+        assertThat(privateAttempt.path("errorCode").asText()).isEqualTo("ASSET_NOT_FOUND");
+        assertThat(privateAttempt.path("status").asInt()).isEqualTo(404);
+
+        // 跨项目素材经工具同样被拒（即使素材本身对发起人可读）。
+        String otherClips = JSON.writeValueAsString(List.of(clip(otherProjectVideo, 0, 500L, null, null)));
+        JsonNode crossAttempt = JSON.readTree(aliceTools.composeVideo(otherClips, projectId, null, outputJson,
+                "跨项目-" + marker, null, "comp-cross-tool-" + marker));
+        assertThat(crossAttempt.path("success").asBoolean()).isFalse();
+        assertThat(crossAttempt.path("errorCode").asText()).isEqualTo("CROSS_PROJECT_INPUT");
+        assertThat(crossAttempt.path("status").asInt()).isEqualTo(403);
+
+        // 工具上下文未绑定项目且未显式传 projectId → 校验失败，不建作业。
+        AgentToolContext unboundCtx = AgentToolContext.builder(aliceId, "/workspace/unbound").build();
+        JsonNode unbound = JSON.readTree(new CompositionToolkit(unboundCtx, compositionService, JSON)
+                .composeVideo(clipsJson, null, null, outputJson, "无项目-" + marker, null, "comp-unbound-" + marker));
+        assertThat(unbound.path("success").asBoolean()).isFalse();
+        assertThat(unbound.path("errorCode").asText()).isEqualTo("PROJECT_ID_REQUIRED");
+        assertThat(count("SELECT count(*) FROM composition_job")).isEqualTo(jobsBeforeDenied);
     }
 
     // ------------------------------------------------------------- helpers
