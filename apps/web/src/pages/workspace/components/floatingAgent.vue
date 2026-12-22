@@ -36,6 +36,7 @@
         <agent v-model="visible">
           <template #menuActions>
             <el-button
+              v-if="!floatingOnly"
               text
               circle
               :aria-label="docked ? '切换为悬浮' : '停靠到右侧'"
@@ -57,9 +58,9 @@ import { IconLayoutSidebarRight, IconAppWindowBottomRight } from "@tabler/icons-
 import agent from "@/components/agent/index.vue";
 
 const visible = defineModel<boolean>({ default: false });
-const props = withDefaults(defineProps<{ topOffset?: number }>(), { topOffset: 0 });
+const props = withDefaults(defineProps<{ topOffset?: number; floatingOnly?: boolean }>(), { topOffset: 0 });
 const emit = defineEmits<{ resize: [width: number]; layoutAnimating: [active: boolean] }>();
-const docked = ref(true);
+const docked = ref(!props.floatingOnly);
 const morphing = ref(false);
 const slidingLayout = ref(false);
 let morphTimer = 0;

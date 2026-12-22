@@ -35,6 +35,10 @@
           :iconSize="17"
           ariaLabel="首页视图" />
 
+        <button v-if="demoAssets" class="sidebarActionItem" type="button" aria-label="个人素材库" @click="router.push('/workspace?variant=A&scope=personal')">
+          <span class="navIconSlot"><icon-photo :size="17" /></span>
+          <span class="navLabel">个人素材库</span>
+        </button>
         <button
           class="sidebarActionItem"
           type="button"
@@ -474,7 +478,7 @@ import { useRouter } from "vue-router";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { getReadableFileMimeType, readableFileAccept } from "@/extensions/documentFormats";
 import {
-  IconSettings, IconBrandGithub, IconLayoutGrid, IconList,
+  IconSettings, IconBrandGithub, IconLayoutGrid, IconList, IconPhoto,
   IconSortDescending, IconSortAscending, IconEdit, IconTrash,
   IconFolderPlus, IconPaperclip, IconSparkles, IconMovie,
   IconLock, IconUsers, IconVideo, IconHome, IconFolder,
@@ -499,6 +503,7 @@ import settings from "@/components/settings/index.vue";
 import projectMembers from "./projectMembers.vue";
 
 const router = useRouter();
+const demoAssets = import.meta.env.DEV && import.meta.env.assetPrototype;
 const workspaceStore = useWorkspaceStore();
 const { projectList } = storeToRefs(workspaceStore);
 

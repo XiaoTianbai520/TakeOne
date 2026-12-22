@@ -11,7 +11,10 @@
         @reload="reloadConflict(container)"
         @dismiss="dismissConflict(container)" />
     </div>
-    <dockview-vue class="documentLayout" :theme="theme" :disableAutoResizing="true" :disableFloatingGroups="true" @ready="onLayoutReady" />
+    <dockview-vue class="documentLayout" :theme="theme" :disableAutoResizing="!demoAssets" :disableFloatingGroups="true" @ready="onLayoutReady" />
+    <el-dialog v-if="demoAssets" v-model="demoFiles" appendToBody title="打开文档或画布节点" width="460px" alignCenter draggable>
+      <dockview-vue class="demoFilePicker" :theme="theme" :disableFloatingGroups="true" @ready="mountFileTree" />
+    </el-dialog>
     <openWithDialog ref="openWithRef" />
     <quickOpen v-if="directory" ref="quickOpenRef" :directory="directory" @open="selection => openSelection(selection).catch(reportError)" />
     <workspaceSearch v-if="directory" ref="searchRef" :directory="directory" :active="active" :replaceFile="replaceSearchFile" @open="openSearchResult" />
@@ -42,6 +45,8 @@ import { extensionCandidates, resolveExtension } from "./extensions";
 import "dockview-vue/dist/styles/dockview.css";
 
 defineOptions({ components: { fileTree, editorHost } });
+const demoAssets = import.meta.env.DEV && import.meta.env.assetPrototype;
+const demoFiles = ref(false);
 const props = defineProps<{
   readNodes: (directory: string, options?: DocumentNodeOptions) => Promise<DocumentNode[]>;
   focusNode: (directory: string, canvasPath: string, nodeId: string) => Promise<void>;
@@ -172,17 +177,32 @@ function selectionOf(resource: ExtResource): TreeSelection {
     : { canvasPath: resource.path, nodeId: resource.nodeId, label: resource.label };
 }
 
-function onLayoutReady({ api }: DockviewReadyEvent) {
-  if (!directory) return;
+function mountFileTree({ api }: DockviewReadyEvent) {
   const tree = api.addPanel({ id: "files", component: "fileTree", initialWidth: treeWidth, minimumWidth: 180,
     params: { directory, selection: activeSelection, executeFileAction, readNodes: props.readNodes, focusNode: props.focusNode,
-      open: (selection: TreeSelection, preview = false) => { void openSelection(selection, lifetime.signal, false, undefined, preview).catch(reportError); },
-      quickOpen: () => quickOpenRef.value?.open(), search: () => searchRef.value?.open() },
+      open: (selection: TreeSelection, preview = false) => {
+        if (demoAssets) demoFiles.value = false;
+        void openSelection(selection, lifetime.signal, false, undefined, preview).catch(reportError);
+      },
+      quickOpen: () => { demoFiles.value = false; quickOpenRef.value?.open(); },
+      search: () => { demoFiles.value = false; searchRef.value?.open(); } },
   });
   tree.group.header.hidden = true;
   let treeRevision = 0;
   refreshFileTree = () => tree.api.updateParameters({ revision: ++treeRevision });
   tree.group.locked = "no-drop-target";
+  return tree;
+}
+
+function onLayoutReady(event: DockviewReadyEvent) {
+  if (!directory) return;
+  const { api } = event;
+  if (demoAssets) {
+    const editor = api.addPanel({ id: "editors", component: "editorHost", params: { ready: onEditorReady } });
+    editor.group.header.hidden = true;
+    return;
+  }
+  const tree = mountFileTree(event);
   const center = api.addGroup({ direction: "right", referenceGroup: tree.group });
   center.header.hidden = true;
   center.locked = "no-drop-target";
@@ -688,10 +708,12 @@ onBeforeUnmount(() => {
   sessionWatchers.forEach(stop => stop());
   disposables.forEach(disposable => disposable.dispose());
 });
-defineExpose({ flushSave, cancelSave, getDocument, openDocument, writeDocument, performFileAction, openQuickOpen: () => quickOpenRef.value?.open() });
+defineExpose({ flushSave, cancelSave, getDocument, openDocument, writeDocument, performFileAction, openQuickOpen: () => quickOpenRef.value?.open(),
+  openDemoFiles: () => { demoFiles.value = true; } });
 </script>
 
 <style lang="scss">
+.demoFilePicker { height: min(60vh, 520px); }
 .documentPanel {
   box-sizing: border-box;
   display: flex;

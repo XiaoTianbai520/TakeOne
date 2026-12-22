@@ -4,12 +4,14 @@
       <icon-file-text class="emptyIcon" :size="30" stroke="1.5" />
     </span>
     <p class="emptyTitle">尚未打开文档</p>
-    <p class="emptyDescription">从左侧玻璃文件树选择文档或画布节点开始创作</p>
+    <p v-if="demoAssets" class="emptyDescription">点击下方「工作区文件」选择文档或画布节点</p>
+    <p v-else class="emptyDescription">从左侧玻璃文件树选择文档或画布节点开始创作</p>
   </div>
 </template>
 
 <script setup lang="ts">
 import { IconFileText } from "@tabler/icons-vue";
+const demoAssets = import.meta.env.DEV && import.meta.env.assetPrototype;
 </script>
 
 <style scoped lang="scss">

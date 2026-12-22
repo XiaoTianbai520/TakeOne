@@ -28,12 +28,14 @@
 | [接口契约](docs/apiContract.md) | HTTP 接口、鉴权、流协议或兼容性变更 |
 | [对象关系与领域架构](docs/objectRelationship.html) | 对象归属、模块协作与重构候选 |
 | [用户手册](docs/userManual.md)、[部署手册](docs/deploymentRunbook.md) | 用户路径变化或发布/回滚操作 |
+| [本地启动 SOP](docs/agents/localDev.md) | 启动/重启/健康检查本地开发环境（Agent 直接运行 `bun run dev:stack`） |
 | [历史归档](docs/archive/) | 追溯历史需求、验收细节与旧版调研 |
 
 ## 验证与防回归提示
 
 具体脚本以 [package.json](package.json) 和 Maven 配置为准，开发期常用注意事项：
 
+- **本地启动（Agent）**：在受管后台作业运行 `bun run dev:stack`，等待 `[dev] stack ready`；只查状态用 `bun run dev:status`。脚本托管 Java 后端 `:3000` 与 Vite 前端 `:5173`，详见 [本地启动 SOP](docs/agents/localDev.md)；不要使用 `.tmp` 旧脚本或旧的 `3002` runtime。
 - **快速机械与类型校验**：改 Web 后优先运行 `bun run check:web`（SFC 顺序、Vite 预构建/样式清单、旧品牌词）和 `bun run --cwd apps/web typecheck`；收尾前跑 `bun run verify`。
 - **免后端 UI 视觉自验**：改完 Web 样式或布局后，执行 `bun run build && bun run test:ui-smoke` 校验深/浅主题下的关键几何断言，并用 `read_file` 检查 `.tmp/ui-smoke/` 截图后再交付。
 - **端到端与集成测试**：`bun run test:integration` 使用远程 PG 隔离 Schema（Java 用例复用 `AbstractServerIntegrationTest`）；已有构建时可用 `bun run test:e2e:built "-De2e.grep=测试名称"` 按名称筛选。验证后如实报告结果与未执行项。

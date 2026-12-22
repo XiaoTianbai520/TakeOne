@@ -36,6 +36,8 @@
     "verify:all": "bun run verify && bun run test:integration && bun run test:e2e:built",
     "dev": "bun run --filter '@toonflow/web' dev",
     "dev:web": "bun run --filter '@toonflow/web' dev",
+    "dev:stack": "powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File scripts/devStack.ps1",
+    "dev:status": "powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File scripts/devStack.ps1 -Check",
     "build": "bun run --cwd apps/web build",
     "build:web": "bun run build",
     "typecheck": "bun run --cwd packages/file typecheck && bun run --cwd packages/ffmpeg typecheck && bun run --cwd apps/web typecheck"

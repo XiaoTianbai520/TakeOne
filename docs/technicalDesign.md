@@ -4,6 +4,8 @@
 
 ## 1. 系统拓扑与存储
 
+本节描述现行本地存储实现。已决定将全部持久化业务文件一次性切换到 RustFS，目标架构与切换边界见 [ADR 0007](adr/0007-rustfs-business-files.md)。
+
 ```mermaid
 flowchart TB
     subgraph Browser["浏览器客户端: apps/web (Vue 3)"]

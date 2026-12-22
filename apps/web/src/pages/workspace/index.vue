@@ -6,7 +6,7 @@
       <div class="ambientOrb orb3" />
     </div>
 
-    <nav class="workspaceRail" aria-label="工作区导航">
+    <nav v-if="!demoAssets" class="workspaceRail" aria-label="工作区导航">
       <span class="railLogo" aria-hidden="true"><img :src="logoUrl" alt="" /></span>
       <LayoutGroup id="workspace-rail-nav">
         <div class="railGroup">
@@ -44,19 +44,25 @@
 
     <section class="workspaceMain">
       <header class="workspaceTopbar">
-        <div class="crumbs">
+        <span v-if="demoAssets" class="railLogo" aria-hidden="true"><img :src="logoUrl" alt="" /></span>
+        <input v-if="demoAssets" class="demoProjectName" aria-label="项目名称" :title="workspaceStore.project?.name"
+          :value="workspaceStore.project?.name" @change="renameDemoProject" @keydown.stop
+          @keydown.enter="finishProjectName" @keydown.esc="finishProjectName">
+        <div v-else class="crumbs">
           <span class="projectName">{{ workspaceStore.project?.name || "未命名项目" }}</span>
           <span class="separator">/</span>
           <span class="fileName">{{ currentFileName }}<icon-chevron-down :size="13" /></span>
         </div>
-        <div class="panelSwitcherSlot">
+        <div class="panelSwitcherSlot panelSwitcher">
           <springSegmented
             :modelValue="activePanel"
-            class="panelSwitcher"
             :options="panelOptions"
             :iconSize="14"
             ariaLabel="切换面板"
             @update:modelValue="switchPanel" />
+        </div>
+        <div v-if="demoAssets" class="demoControls">
+          <workspaceMenu @openSettings="settingsVisible = true" @openAdmin="openAdminSettings" />
         </div>
       </header>
 
@@ -72,7 +78,14 @@
             :aria-hidden="activePanel !== 'canvas'"
             :active="activePanel === 'canvas'"
             :settingsVisible="settingsVisible" />
-          <div id="workspaceAssets" class="workspaceAssets">
+          <assetPrototype
+            v-if="assetPrototype"
+            ref="demoRef"
+            v-model:visible="assetsVisible"
+            :projectName="workspaceStore.project?.name || '未命名项目'"
+            :ready="!!canvasPanelRef?.canvasReady"
+            :activateCanvas="() => switchPanel('canvas')" />
+          <div v-else id="workspaceAssets" class="workspaceAssets">
             <assetLibrary ref="assetLibraryRef" :key="workspaceStore.project?.directory" v-model="assetsVisible" :directory="workspaceStore.project?.directory" />
           </div>
           <keep-alive :max="1">
@@ -92,7 +105,14 @@
               :saveNode="saveDocumentNode" />
           </keep-alive>
           <div class="workspaceTools">
-            <div class="bottomTools">
+            <div class="bottomTools" :class="{ demoTools: demoAssets }">
+              <div v-if="demoAssets && activePanel === 'document'" class="libraryButtonSlot">
+                <liquidButton class="libraryButton" :class="{ expanded: assetsVisible }"
+                  aria-label="素材库" :aria-expanded="assetsVisible" aria-controls="workspaceAssets" aria-haspopup="dialog"
+                  @click="assetsVisible = !assetsVisible">
+                  <template #icon><icon-photo :size="18" /></template>素材库
+                </liquidButton>
+              </div>
               <div v-if="activePanel === 'canvas'" class="toolMenu" role="toolbar" aria-label="画布工具">
                 <el-tooltip content="添加节点" placement="top" :showArrow="false" :hideAfter="0" :enterable="false" :triggerKeys="[]">
                   <liquidButton
@@ -117,6 +137,11 @@
                     <template #icon><component :is="selectedTool === 'move' ? IconPointer : IconHandStop" :size="17" /></template>
                   </liquidButton>
                 </el-tooltip>
+                <el-tooltip v-if="demoAssets" content="快速打开文件或节点" placement="top" :showArrow="false" :hideAfter="0">
+                  <liquidButton class="toolButton" variant="subtle" aria-label="快速打开" aria-haspopup="dialog" @click="openDocumentSearch">
+                    <template #icon><icon-search :size="17" /></template>
+                  </liquidButton>
+                </el-tooltip>
                 <span class="toolSeparator" />
                 <el-tooltip content="使用手册" placement="top" :showArrow="false" :hideAfter="0">
                   <liquidButton class="toolButton" variant="subtle" aria-label="使用手册" @click="manualVisible = true">
@@ -124,6 +149,9 @@
                   </liquidButton>
                 </el-tooltip>
               </div>
+              <liquidButton v-else-if="demoAssets" class="filesButton" @click="documentPanelRef?.openDemoFiles()">
+                <template #icon><icon-file-text :size="18" /></template>工作区文件
+              </liquidButton>
               <AnimatePresence>
                 <Motion
                   v-if="!agentVisible"
@@ -153,7 +181,7 @@
         </section>
       </div>
     </section>
-    <floatingAgent v-model="agentVisible" :topOffset="56" @resize="agentWidth = $event" @layoutAnimating="agentLayoutAnimating = $event" />
+    <floatingAgent v-model="agentVisible" :floatingOnly="!!demoAssets" :topOffset="56" @resize="agentWidth = $event" @layoutAnimating="agentLayoutAnimating = $event" />
     <settings v-model="settingsVisible" v-model:panel="settingsPanel" />
     <el-dialog v-model="manualVisible" title="使用手册" width="min(860px, calc(100vw - 48px))" alignCenter appendToBody destroyOnClose>
       <div class="manualContent"><messageMarkdown :content="userManual" /></div>
@@ -185,17 +213,43 @@ import floatingAgent from "./components/floatingAgent.vue";
 const messageMarkdown = defineAsyncComponent(() => import("@/components/messageMarkdown.vue"));
 const documentPanel = defineAsyncComponent(() => import("./panels/document/index.vue"));
 
-const activePanel = ref<"canvas" | "document">("canvas");
+const demoAssets = import.meta.env.DEV && import.meta.env.assetPrototype;
+const assetPrototype = demoAssets ? defineAsyncComponent(() => import("./panels/assetPrototype/index.vue")) : null;
+const demoRef = ref<InstanceType<NonNullable<typeof assetPrototype>>>();
+type Panel = "canvas" | "document";
+const activePanel = ref<Panel>("canvas");
 const selectedTool = ref<"move" | "hand">("move");
 const workspaceStore = useWorkspaceStore();
-const panelOptions: SpringSegmentOption<"canvas" | "document">[] = [
+if (demoAssets) {
+  workspaceStore.project = { id: 1, directory: "/demo/summer", path: "summer", name: "潮汐盛夏", role: "owner",
+    ownerUserId: 1, ownerNickname: "创作者", ownerUsername: "demo", memberCount: 1, lastOpenedAt: Date.now(), createdAt: Date.now() };
+}
+const panelOptions: SpringSegmentOption<Panel>[] = [
   { label: "画布", value: "canvas", icon: IconVector },
   { label: "文档", value: "document", icon: IconFileText },
 ];
-const agentVisible = ref(true);
+const agentVisible = ref(!demoAssets);
 const agentWidth = ref(0);
 const agentLayoutAnimating = ref(false);
-const assetsVisible = ref(false);
+const assetsVisible = ref(Boolean(demoAssets && /[?&](variant|scope)=/.test(location.hash)));
+if (demoAssets) {
+  provide("demoLibraryVisible", assetsVisible);
+  watch(assetsVisible, visible => { if (visible) agentVisible.value = false; });
+  watch(agentVisible, visible => { if (visible) assetsVisible.value = false; });
+}
+function renameDemoProject(event: Event) {
+  const input = event.target as HTMLInputElement;
+  const project = workspaceStore.project;
+  if (!project) return;
+  project.name = input.value.trim() || project.name;
+  input.value = project.name;
+}
+function finishProjectName(event: KeyboardEvent) {
+  if (event.isComposing) return;
+  const input = event.target as HTMLInputElement;
+  if (event.key === "Escape") input.value = workspaceStore.project?.name ?? "";
+  input.blur();
+}
 const assetLibraryRef = ref<InstanceType<typeof assetLibrary>>();
 const settingsVisible = ref(false);
 const settingsPanel = ref("");
@@ -211,10 +265,12 @@ async function toggleAssets() {
   if (activePanel.value !== "canvas" && !await switchPanel("canvas")) return;
   assetsVisible.value = true;
 }
+let pendingDemoSearch = false;
 async function openDocumentSearch() {
   if (await switchPanel("document")) {
     await nextTick();
-    documentPanelRef.value?.openQuickOpen();
+    if (demoAssets && !documentPanelRef.value) pendingDemoSearch = true;
+    else documentPanelRef.value?.openQuickOpen();
   }
 }
 const documentPanelCache = shallowRef<{ directory: string; instance: InstanceType<typeof documentPanel> }>();
@@ -223,10 +279,16 @@ watch(() => workspaceStore.project?.directory, () => { documentPanelCache.value 
 function setDocumentPanel(value: Element | ComponentPublicInstance | null) {
   const directory = workspaceStore.project?.directory;
   // KeepAlive 失活会清空模板 ref，保留同一工作区实例以协调后台文档保存和文件操作。
-  if (value && directory) documentPanelCache.value = { directory, instance: value as InstanceType<typeof documentPanel> };
+  if (!value || !directory) return;
+  documentPanelCache.value = { directory, instance: value as InstanceType<typeof documentPanel> };
+  if (pendingDemoSearch) {
+    pendingDemoSearch = false;
+    void nextTick(() => documentPanelRef.value?.openQuickOpen());
+  }
 }
 provide("canvas", () => canvasPanelRef.value?.getCanvasContext());
-provide("saveNodeToAssets", (label: string, outputs: { label: string; output: NodeOutput }[]) => assetLibraryRef.value?.openSave(label, outputs));
+provide("saveNodeToAssets", (label: string, outputs: { label: string; output: NodeOutput }[]) =>
+  demoAssets ? demoRef.value?.openSave(label, outputs) : assetLibraryRef.value?.openSave(label, outputs));
 provide("mentionCanvas", () => canvasPanelRef.value?.mentionSource);
 provide("activateCanvasPanel", () => switchPanel("canvas"));
 provide("performWorkspaceFileAction", (directory: string, action: "copy" | "rename" | "move" | "delete", path: string, target?: string, entryType: "canvas" | "directory" = "canvas") =>
@@ -272,7 +334,8 @@ async function switchPanel(value: string | number | boolean) {
   if (value !== "canvas" && value !== "document") return false;
   try {
     if (activePanel.value === "document") await documentPanelRef.value?.flushSave();
-    if (value === "document") assetsVisible.value = false;
+    if (demoAssets ? activePanel.value !== value : value === "document") assetsVisible.value = false;
+    if (value === "canvas") pendingDemoSearch = false;
     activePanel.value = value;
     await nextTick();
     return true;
@@ -497,6 +560,50 @@ function saveDocumentNode(directory: string, canvasPath: string, nodeId: string,
     container: canvasWorkspace / inline-size;
   }
   .canvasPanel.backgroundPanel { opacity: 0; visibility: hidden; pointer-events: none; }
+  .workspaceTopbar .railLogo { flex: none; margin: 0; width: 32px; height: 32px; }
+  .demoProjectName {
+    width: auto;
+    field-sizing: content;
+    min-width: 5em;
+    max-width: 24vw;
+    margin-left: -10px;
+    padding: 6px 8px;
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: var(--tf-r-control);
+    color: var(--tf-text);
+    font: inherit;
+    font-size: 14px;
+    font-weight: 500;
+    text-overflow: ellipsis;
+    &:hover { background: var(--tf-glass-pill-track); }
+    &:focus { background: var(--tf-glass-inset); border-color: var(--tf-accent); outline: none; }
+  }
+  .demoControls {
+    display: flex;
+    margin-left: auto;
+    align-items: center;
+    .workspaceMenu { margin: 0; }
+    :deep(.menuContent) { flex-direction: row; gap: 2px; }
+  }
+  .bottomTools.demoTools {
+    min-width: 134px;
+    .filesButton, .libraryButton {
+      height: 44px;
+      padding: 0 16px;
+      background: var(--tf-glass-elevated);
+      border: 1px solid var(--tf-line);
+      border-radius: calc(var(--tf-r-card) + 2px);
+      box-shadow: var(--tf-shadow-float);
+      backdrop-filter: var(--tf-blur-popover);
+      white-space: nowrap;
+      &.expanded { color: var(--tf-accent); border-color: var(--tf-accent-ring); }
+    }
+    .libraryButtonSlot { position: absolute; display: flex; right: calc(100% + 10px); }
+    .filesButton { width: 100%; }
+    .agentButtonWrap.standalone { position: absolute; left: calc(100% + 10px); }
+    min-height: 46px;
+  }
   .workspaceTools {
     position: absolute;
     inset: 0;
