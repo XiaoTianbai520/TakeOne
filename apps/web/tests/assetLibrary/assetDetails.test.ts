@@ -35,7 +35,7 @@ function asset(overrides: Partial<AssetView> = {}): AssetView {
     contentPath: "k",
     thumbnailPath: null,
     previewPath: null,
-    capabilities: { canEdit: true, canDelete: true, canCurate: true, canCopyToProject: true },
+    capabilities: { canEdit: true, canDelete: true, canCurate: true, canCopyToProject: true, canUpdateFromSource: false },
     ...overrides,
   };
 }

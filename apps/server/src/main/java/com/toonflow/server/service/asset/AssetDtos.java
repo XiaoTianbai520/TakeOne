@@ -10,16 +10,22 @@ public final class AssetDtos {
     private AssetDtos() {
     }
 
-    public record Capabilities(boolean canEdit, boolean canDelete, boolean canCurate, boolean canCopyToProject) {
+    /**
+     * 当前调用者对素材可执行的操作。canUpdateFromSource 仅在“项目作用域、来源为复制的副本且来源 ID 存在”时为真，
+     * 真正执行时服务端仍会重新校验来源读取权与目标项目写权限。
+     */
+    public record Capabilities(boolean canEdit, boolean canDelete, boolean canCurate, boolean canCopyToProject,
+            boolean canUpdateFromSource) {
     }
 
-    public record AssetView(String id, String scope, Long ownerUserId, Long projectId, String origin, String mediaType,
+    public record AssetView(String id, String scope, Long ownerUserId, Long projectId, String origin, String status,
+            String mediaType,
             String name, String mimeType, long sizeBytes, Integer width, Integer height, Long durationMs,
             String folderId, List<String> tags, boolean favorite, boolean curated, long version, String createdAt,
             String updatedAt, String sha256, boolean hasThumbnail, boolean hasPreview, String sourceAssetId,
-            Long sourceVersion, Long sourceProjectId, String generationTaskId, JsonNode generationMeta,
-            boolean hasWorkflow, String contentPath, String thumbnailPath, String previewPath,
-            Capabilities capabilities) {
+            Long sourceVersion, Long sourceProjectId, String sourceScope, Long sharedByUserId, String sharedByName,
+            String sharedAt, String generationTaskId, JsonNode generationMeta, boolean hasWorkflow,
+            String contentPath, String thumbnailPath, String previewPath, Capabilities capabilities) {
     }
 
     public record AssetList(List<AssetView> items, long total, String nextCursor, Integer page, int size) {
@@ -51,6 +57,17 @@ public final class AssetDtos {
 
     public record UpdateAssetRequest(Long expectedVersion, String name, JsonNode folderId, JsonNode tags,
             Boolean favorite, Boolean curated) {
+    }
+
+    /** 复制为项目副本（#26）：首次确认必须携带幂等键；重复提交同一键返回同一副本。 */
+    public record CopyAssetRequest(Long targetProjectId, String idempotencyKey) {
+    }
+
+    /**
+     * 主动用原件当前内容更新项目副本（#26）。expectedVersion 为副本版本（乐观锁），
+     * sourceVersion 为调用方看到/确认的原件版本（传入时服务端拒绝过期版本）；idempotencyKey 可选。
+     */
+    public record UpdateFromSourceRequest(Long expectedVersion, Long sourceVersion, String idempotencyKey) {
     }
 
     public record FolderView(String id, String scope, Long ownerUserId, Long projectId, String parentId, String name,

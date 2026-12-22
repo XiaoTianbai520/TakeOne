@@ -148,7 +148,7 @@ public class AssetLibraryService {
     // ------------------------------------------------------------------ context records
 
     /** 一次请求内解析出的素材作用域访问上下文（canCurate 仅个人本人或项目 owner/manager）。 */
-    private record Access(String scope, Long ownerUserId, Long projectId, boolean canCurate) {
+    record Access(String scope, Long ownerUserId, Long projectId, boolean canCurate) {
     }
 
     private static long ownerKey(Access access) {
@@ -161,11 +161,11 @@ public class AssetLibraryService {
 
     // ------------------------------------------------------------------ errors / small helpers
 
-    private static BusinessException be(int status, String message, String code) {
+    static BusinessException be(int status, String message, String code) {
         return new BusinessException(status, message, Map.of("code", code));
     }
 
-    private static String iso(OffsetDateTime time) {
+    static String iso(OffsetDateTime time) {
         return time == null ? null : time.toInstant().toString();
     }
 
@@ -173,7 +173,7 @@ public class AssetLibraryService {
         return time == null ? null : time.toString();
     }
 
-    private static String normalizeUuidOrNull(String raw) {
+    static String normalizeUuidOrNull(String raw) {
         if (raw == null || raw.isBlank()) {
             return null;
         }
@@ -328,8 +328,8 @@ public class AssetLibraryService {
         OffsetDateTime expiresAt = now.plusSeconds(properties.getUploadSessionTtlSeconds());
         AssetRow assetRow = new AssetRow(assetId, access.scope(), access.ownerUserId(), access.projectId(), "upload",
                 declared.mediaType(), declared.displayName(), declared.mimeType(), size, objectKey, null, null, null,
-                null, null, null, folderId, "[]", false, true, "uploading", 1L, null, null, null, null, null, false,
-                userId, now, now, null);
+                null, null, null, folderId, "[]", false, true, "uploading", 1L, null, null, null, null, null, null,
+                null, null, null, false, userId, now, now, null);
         UploadRow uploadRow = new UploadRow(uploadId, assetId, objectKey, stagingKey, userId, size,
                 declared.mimeType(), declared.mediaType(), multipart, s3UploadId, "pending", expiresAt, now, null,
                 idempotencyKey, 1L, multipart ? partSize : null, partCount, false, null, null, null, null);
@@ -450,7 +450,7 @@ public class AssetLibraryService {
         }
     }
 
-    private static String normalizeIdempotencyKey(String raw) {
+    static String normalizeIdempotencyKey(String raw) {
         if (raw == null || raw.isBlank()) {
             return null;
         }
@@ -938,7 +938,7 @@ public class AssetLibraryService {
     // ------------------------------------------------------------------ read / list
 
     /** 读取授权：本人（个人）或项目当前成员（项目）。管理员非成员无内容特权；他人个人素材按不存在处理。 */
-    private Access authorizeAssetRead(AssetRow row, long userId) {
+    Access authorizeAssetRead(AssetRow row, long userId) {
         if ("personal".equals(row.scope())) {
             if (row.ownerUserId() == null || row.ownerUserId() != userId) {
                 throw be(404, "素材不存在", "ASSET_NOT_FOUND");
@@ -961,7 +961,7 @@ public class AssetLibraryService {
         }
     }
 
-    private AssetRow loadReadyAsset(String rawId) {
+    AssetRow loadReadyAsset(String rawId) {
         String id = normalizeUuidOrNull(rawId);
         if (id == null) {
             throw be(404, "素材不存在", "ASSET_NOT_FOUND");
@@ -1004,18 +1004,22 @@ public class AssetLibraryService {
         }
     }
 
-    private AssetView toView(AssetRow row, Access access) {
+    AssetView toView(AssetRow row, Access access) {
         boolean hasThumbnail = row.thumbnailKey() != null;
         boolean hasPreview = row.previewKey() != null;
         String base = "/api/asset-library/assets/" + row.id();
-        return new AssetView(row.id(), row.scope(), row.ownerUserId(), row.projectId(), row.origin(), row.mediaType(),
+        boolean isProjectCopy = "project".equals(row.scope()) && "copied".equals(row.origin())
+                && row.sourceAssetId() != null;
+        return new AssetView(row.id(), row.scope(), row.ownerUserId(), row.projectId(), row.origin(), row.status(),
+                row.mediaType(),
                 row.displayName(), row.mimeType(), row.sizeBytes(), row.width(), row.height(), row.durationMs(),
                 row.folderId(), readTags(row.tagsJson()), row.favorite(), row.curated(), row.version(),
                 iso(row.createdAt()), iso(row.updatedAt()), row.sha256(), hasThumbnail, hasPreview,
-                row.sourceAssetId(), row.sourceVersion(), row.sourceProjectId(), row.generationTaskId(),
+                row.sourceAssetId(), row.sourceVersion(), row.sourceProjectId(), row.sourceScope(),
+                row.sharedByUserId(), row.sharedByName(), iso(row.sharedAt()), row.generationTaskId(),
                 parseJsonOrNull(row.generationMetadataJson()), row.hasWorkflow(), base + "/content",
                 hasThumbnail ? base + "/thumbnail" : null, hasPreview ? base + "/preview" : null,
-                new Capabilities(true, true, access.canCurate(), false));
+                new Capabilities(true, true, access.canCurate(), true, isProjectCopy));
     }
 
     public AssetList list(long userId, String rawScope, Long projectId, String rawFolderId, String rawView,

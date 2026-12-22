@@ -4,7 +4,9 @@
 
 ## 1. 系统拓扑与存储
 
-本节描述现行本地存储实现。已决定将全部持久化业务文件一次性切换到 RustFS，目标架构与切换边界见 [ADR 0007](adr/0007-rustfs-business-files.md)。
+本节描述本地存储基线实现。已决定将全部持久化业务文件一次性切换到 RustFS，目标架构与切换边界见 [ADR 0007](adr/0007-rustfs-business-files.md)。
+
+> **更新（#40）**：`#15/#17` 已将个人/项目素材库对象写入 RustFS，`#19` 已将工作区文件切到逻辑文件层，`#20` 已将个人/项目技能切到逻辑层；下方 `data/` 磁盘拓扑与第 5 节部分描述保留为迁移前基线说明。现行对象存储/逻辑文件层、存量迁移校验与一次性切换门见第 7 节。
 
 ```mermaid
 flowchart TB
@@ -161,3 +163,31 @@ data/
 - [声明式媒体供应商](adr/0004-declarative-media-providers.md)
 
 内网采用用户名和密码，减少外部邮件和认证服务依赖；服务端会话支持即时撤销和浏览器原生媒体请求。
+
+## 7. 对象存储、逻辑文件层与存量迁移切换门（#40）
+
+### 7.1 存量迁移与校验
+
+- Flyway `V15__legacyStorageMigration.sql` 新增 4 张表：`storage_migration_job`（任务状态、目标命名空间、汇总与报告）、`storage_migration_entry`（条目类型、来源引用、归属、项目、目标 ID、大小、SHA-256、状态）、`storage_migration_issue`（阻断/提示清单与原因）和 `storage_migration_state`（单例行：`phase legacy|cutover|rolled_back`、当前 `jobId` 与时间）。V1–V11 保持不动，V12–V14 预留给并行工单。
+- `LegacyStorageMigrationService` 经管理员接口 `/api/admin/storage-migration/**` 提供 `GET /status`、`POST /jobs`、`GET /jobs/{id}`、`POST /jobs/{id}/run`、`GET /jobs/{id}/items`、`POST /cutover`、`POST /rollback`；非管理员 `403`，同一时刻仅允许一个活动任务。
+- 库存扫描只盘点保留来源：个人 `users/<userId>/assets/**`（目录、素材、缩略图/预览等）、个人 `users/<userId>/skills/**`（技能清单与技能包文件）、项目 `workspaces/<directory>/**`（画布 JSON、Markdown、媒体与空目录）以及 `agent_message.mentions` 中的旧素材与旧本地读取引用。跳过 `.agent` 会话缓存，不跟随符号链接，不依据未入库目录猜测项目归属。
+- 每次任务写入独立对象前缀 `migrations/<jobId>/`，目标 ID 由“作用域 + 源引用”确定性派生，重复执行不重复建立内容；个人素材/技能仅写个人作用域（个人素材库 `personal` scope），项目文件按项目成员权限共享；助手历史 `mentions` 重建为 `assetLibrary` 个人作用域引用并移除旧本地读取地址。
+- 迁移完成后通过对象存储读回逐项校验：对象键必须在任务命名空间内、对象存在且大小/SHA-256 与条目一致；素材、目录、技能、技能文件、工作区目录/文件及首个修订等权威记录必须存在且归属、作用域、对象指针一致；助手消息引用目标必须存在、归属一致且不再包含旧路径。校验结果映射为 `inventoryComplete/contentValid/objectsVerified/metadataVerified/permissionsVerified/referencesResolved` 六项清单；缺失对象、损坏内容、错误引用等产生 `blocking` 阻断项，阻止切换且不改写旧数据。
+- 失败任务可用同一 `jobId` 调用 `/run` 重试：已有条目按稳定 ID/对象键复用，已迁移内容不重复创建；若对象丢失或被篡改，重试会从旧文件重写并复核自愈。
+
+### 7.2 一次性切换与回滚
+
+- `storage_migration_state.phase` 状态机：`legacy`（默认）→ `cutover`（仅当任务 `verified` 且切换前再次只读复核无阻断）→ `rolled_back`（管理员回滚）。切换成功后 `legacyEndpointsEnabled=false`。
+- `cutover` 的服务端门禁：
+  - `LegacyStorageCutoverWebConfig`/`LegacyStorageCutoverInterceptor` 拦截旧 `/api/assets/**` 与 `/api/ffmpeg/**`，返回 `409 LEGACY_STORAGE_DISABLED`；
+  - `WorkspaceDirectoryMigrationService` 跳过旧项目目录迁移；
+  - `ProjectAccessService` 不再创建/探测旧项目目录，项目删除与移出成员跳过旧目录清理、旧会话清理与快照同步；
+  - `AdminUserService` 在删除账号时跳过旧个人目录、旧会话与项目目录清理及快照同步，保留旧数据供回滚；
+  - `LegacyStorageMigrationRepository.cutoverActive()` 只读状态行，不写库；`rolled_back` 后立即恢复旧路径行为。
+- `rollback` 仅允许当前生效任务且在 `cutover` 态调用；切换回 `rolled_back` 后旧读接口与旧目录运行路径立即恢复，旧文件原位保留，新对象与逻辑元数据也保留，不丢数据；回滚后再次 `run`/`cutover` 可重新校验并切换。若 `cutover` 期间有项目/账号被删除，其受保护保留的旧目录会在重扫时成为阻断项，重新切换前需人工确认清理/归档。
+- 迁移 API 不自动恢复数据库；数据库级故障按部署手册第 7 节备份与恢复流程处理。
+
+### 7.3 当前基线范围与限制
+
+- 本分支基于 `9556779`（含 `#15/#17/#19/#20`），不包含 `#22/#26/#33/#38/#39`。素材库、工作区逻辑文件、个人/项目技能已完成对象存储改造；媒体生成产物落盘、成片合成/回放、智能体运行时工具及其他旧本地读写路径尚未在本分支全部切换。生产一次性切换必须等这些工单合入并重跑全量验证与浏览器 E2E；本工单只交付并验证迁移、校验、切换/回滚门禁与旧目录副作用保护。
+- 条目/对象写入与业务表写入非跨存储分布式事务，由幂等重试、阻断清单与切换前复核兜底；不迁移旧 `.agent` 会话缓存、符号链接目标或既有 `ragent-assets/ragent-sources` 桶内容；测试对象仅写隔离 `tests/<schema>/` 前缀并清理。

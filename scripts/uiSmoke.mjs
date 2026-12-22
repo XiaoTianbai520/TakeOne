@@ -13,6 +13,9 @@ import {
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const buildDir = path.join(rootDir, "build/web");
 const outDir = path.join(rootDir, ".tmp/ui-smoke");
+// #26 项目副本与主动更新：冒烟环境内置一份个人原件（v5）与一份已同步到原件 v2 的项目副本。
+const SMOKE_PERSONAL_ASSET_ID = "10000000-0000-4000-8000-000000000001";
+const SMOKE_PROJECT_COPY_ID = "10000000-0000-4000-8000-000000000002";
 
 const MIME = {
   ".html": "text/html; charset=utf-8",
@@ -117,6 +120,82 @@ function createMockState(theme) {
       createdAt: "2026-12-01T00:00:00Z",
     },
     project,
+    assetLibraryAssets: [
+      {
+        id: SMOKE_PERSONAL_ASSET_ID,
+        scope: "personal",
+        ownerUserId: 1,
+        projectId: null,
+        origin: "upload",
+        mediaType: "image",
+        name: "雨夜码头主视觉.png",
+        mimeType: "image/png",
+        sizeBytes: 2048,
+        width: 1024,
+        height: 1024,
+        durationMs: null,
+        folderId: null,
+        tags: [],
+        favorite: false,
+        curated: false,
+        version: 5,
+        createdAt: "2026-12-20T09:00:00Z",
+        updatedAt: "2026-12-21T08:00:00Z",
+        sha256: "a".repeat(64),
+        hasThumbnail: false,
+        hasPreview: false,
+        sourceAssetId: null,
+        sourceVersion: null,
+        sourceProjectId: null,
+        sourceScope: null,
+        sharedByUserId: null,
+        sharedByName: null,
+        sharedAt: null,
+        status: "ready",
+        generationTaskId: null,
+        generationMeta: null,
+        hasWorkflow: false,
+        capabilities: { canEdit: true, canDelete: true, canCurate: true, canCopyToProject: true, canUpdateFromSource: false },
+      },
+      {
+        id: SMOKE_PROJECT_COPY_ID,
+        scope: "project",
+        ownerUserId: 1,
+        projectId: 1,
+        origin: "copied",
+        mediaType: "image",
+        name: "雨夜码头主视觉.png",
+        mimeType: "image/png",
+        sizeBytes: 1024,
+        width: 512,
+        height: 512,
+        durationMs: null,
+        folderId: null,
+        tags: [],
+        favorite: false,
+        curated: false,
+        version: 1,
+        createdAt: "2026-12-20T10:05:00Z",
+        updatedAt: "2026-12-20T10:05:00Z",
+        sha256: "b".repeat(64),
+        hasThumbnail: false,
+        hasPreview: false,
+        sourceAssetId: SMOKE_PERSONAL_ASSET_ID,
+        sourceVersion: 2,
+        sourceProjectId: null,
+        sourceScope: "personal",
+        sharedByUserId: 1,
+        sharedByName: "TakeOne 创作者",
+        sharedAt: "2026-12-20T10:05:00Z",
+        status: "ready",
+        generationTaskId: null,
+        generationMeta: null,
+        hasWorkflow: false,
+        capabilities: { canEdit: true, canDelete: true, canCurate: true, canCopyToProject: false, canUpdateFromSource: true },
+      },
+    ],
+    assetCopyCalls: [],
+    assetUpdateCalls: [],
     settings: {
       ui: { theme, primaryColor: "#0a84ff", fontScale: 100, radius: 10 },
       general: {},
@@ -206,12 +285,94 @@ async function attachApiMocks(page, state) {
     if (p.includes("/api/ai/media") && p.includes("model")) return ok(state.mediaModels);
     if (p === "/api/ai/models" || p === "/api/ai/language/models") return ok([]);
     if (p.startsWith("/api/agent") || p.startsWith("/api/conversations")) return ok([]);
-    // 共享素材库（#15/#17）：列表/文件夹树/标签均返回空集合，避免新工作台素材库在冒烟环境落入通用空数组。
+    // 共享素材库（#15/#17/#26）：列表按作用域返回内置素材，文件夹树/标签返回空集合。
     if (p === "/api/asset-library/assets") {
-      return ok({ items: [], total: 0, nextCursor: null, page: null, size: 24 });
+      const scope = url.searchParams.get("scope") === "personal" ? "personal" : "project";
+      const projectId = Number(url.searchParams.get("projectId") ?? state.project.id);
+      const items = state.assetLibraryAssets.filter((asset) =>
+        scope === "personal" ? asset.scope === "personal" : asset.scope === "project" && asset.projectId === projectId,
+      );
+      return ok({ items, total: items.length, nextCursor: null, page: null, size: 24 });
     }
     if (p === "/api/asset-library/folders/tree" || p === "/api/asset-library/folders" || p === "/api/asset-library/tags") {
       return ok({ items: [] });
+    }
+    const readJsonBody = () => {
+      try {
+        return JSON.parse(req.postData() || "{}") ?? {};
+      } catch {
+        return {};
+      }
+    };
+    const copyMatch = p.match(/^\/api\/asset-library\/assets\/([^/]+)\/copy$/);
+    if (copyMatch) {
+      const body = readJsonBody();
+      const sourceId = decodeURIComponent(copyMatch[1]);
+      const source = state.assetLibraryAssets.find((asset) => asset.id === sourceId);
+      if (!source) {
+        return route.fulfill({ status: 404, contentType: "application/json", body: JSON.stringify({ code: 404, message: "素材不存在" }) });
+      }
+      state.assetCopyCalls.push({
+        sourceId,
+        targetProjectId: body.targetProjectId,
+        idempotencyKey: body.idempotencyKey,
+      });
+      const copyId = `20000000-0000-4000-8000-00000000000${state.assetCopyCalls.length}`;
+      return ok({
+        ...source,
+        id: copyId,
+        scope: "project",
+        projectId: body.targetProjectId,
+        origin: "copied",
+        version: 1,
+        createdAt: "2026-12-21T12:00:00Z",
+        updatedAt: "2026-12-21T12:00:00Z",
+        sourceAssetId: source.id,
+        sourceVersion: source.version,
+        sourceProjectId: null,
+        sourceScope: source.scope,
+        sharedByUserId: 1,
+        sharedByName: "TakeOne 创作者",
+        sharedAt: "2026-12-21T12:00:00Z",
+        capabilities: { canEdit: true, canDelete: true, canCurate: true, canCopyToProject: false, canUpdateFromSource: true },
+      });
+    }
+    const updateMatch = p.match(/^\/api\/asset-library\/assets\/([^/]+)\/update-from-source$/);
+    if (updateMatch) {
+      const body = readJsonBody();
+      const copyId = decodeURIComponent(updateMatch[1]);
+      const index = state.assetLibraryAssets.findIndex((asset) => asset.id === copyId);
+      const copy = index >= 0 ? state.assetLibraryAssets[index] : null;
+      const source = copy ? state.assetLibraryAssets.find((asset) => asset.id === copy.sourceAssetId) : null;
+      state.assetUpdateCalls.push({
+        copyId,
+        expectedVersion: body.expectedVersion,
+        sourceVersion: body.sourceVersion,
+        idempotencyKey: body.idempotencyKey,
+      });
+      if (!copy || !source) {
+        return route.fulfill({ status: 404, contentType: "application/json", body: JSON.stringify({ code: 404, message: "副本或原件不存在" }) });
+      }
+      const updated = {
+        ...copy,
+        version: copy.version + 1,
+        sourceVersion: source.version,
+        sizeBytes: source.sizeBytes,
+        sha256: source.sha256,
+        mimeType: source.mimeType,
+        updatedAt: "2026-12-21T12:30:00Z",
+      };
+      state.assetLibraryAssets[index] = updated;
+      return ok(updated);
+    }
+    const assetMatch = p.match(/^\/api\/asset-library\/assets\/([^/]+)$/);
+    if (assetMatch) {
+      const assetId = decodeURIComponent(assetMatch[1]);
+      const asset = state.assetLibraryAssets.find((item) => item.id === assetId);
+      if (!asset) {
+        return route.fulfill({ status: 404, contentType: "application/json", body: JSON.stringify({ code: 404, message: "素材不存在" }) });
+      }
+      return ok(asset);
     }
     if (p.startsWith("/api/asset-library/")) return ok({});
     if (p.startsWith("/api/assets")) return ok({ items: [], total: 0 });
@@ -361,6 +522,150 @@ async function verifyTheme(browser, baseUrl, theme) {
   await importDialog.waitFor({ state: "hidden", timeout: 4000 });
   assertCondition(await assetPanel.isVisible(), `[${theme}] 关闭导入窗口时误关了素材库浮窗`);
   assertCondition((await assetsBtn.getAttribute("aria-expanded")) === "true", `[${theme}] 关闭导入窗口后素材库入口状态被误改`);
+  // #26 项目副本与主动更新：项目副本卡片显示来源；更新弹窗取消不发请求，确认后才更新且保留素材 ID。
+  const projectCopyCard = assetPanel
+    .locator(".assetCard")
+    .filter({ hasText: "雨夜码头主视觉.png" })
+    .filter({ has: page.locator('[data-testid="asset-update-source-trigger"]') });
+  await projectCopyCard.waitFor({ state: "visible", timeout: 8000 });
+  const updateProvenance = projectCopyCard.locator('[data-testid="asset-copy-provenance"]');
+  const provenanceBefore = (await updateProvenance.innerText()).trim();
+  for (const text of ["个人素材库", "v2", "TakeOne 创作者"]) {
+    assertCondition(provenanceBefore.includes(text), `[${theme}] 项目副本来源未展示 "${text}"，实际为 "${provenanceBefore}"`);
+  }
+  const updateDialog = page.locator('[data-testid="asset-update-dialog"]');
+  const updateStatus = page.locator('[data-testid="asset-update-status"]');
+  const updateConfirm = page.locator('[data-testid="asset-update-confirm"]');
+  await projectCopyCard.hover();
+  await projectCopyCard.locator('[data-testid="asset-update-source-trigger"]').click();
+  await updateDialog.waitFor({ state: "visible", timeout: 6000 });
+  await updateStatus.waitFor({ state: "visible", timeout: 6000 });
+  await page.waitForFunction(
+    ({ selector, expected }) => (document.querySelector(selector)?.textContent ?? "").includes(expected),
+    { selector: '[data-testid="asset-update-status"]', expected: "原件已有新版本 v5" },
+    { timeout: 6000 }
+  );
+  const updateStatusText = (await updateStatus.innerText()).trim();
+  assertCondition(updateStatusText.includes("原件已有新版本 v5"), `[${theme}] 更新弹窗未提示原件新版本，实际为 "${updateStatusText}"`);
+  assertCondition(updateStatusText.includes("上次同步自原件 v2"), `[${theme}] 更新弹窗未展示当前同步版本，实际为 "${updateStatusText}"`);
+  assertCondition(await updateConfirm.isEnabled(), `[${theme}] 可更新副本的确认按钮不可用`);
+  await page.locator('[data-testid="asset-update-cancel"]').click();
+  await updateDialog.waitFor({ state: "hidden", timeout: 5000 });
+  assertCondition(state.assetUpdateCalls.length === 0, `[${theme}] 取消更新仍发出了写请求`);
+  assertCondition(
+    (await updateProvenance.innerText()).trim() === provenanceBefore,
+    `[${theme}] 取消更新后副本来源展示发生变化`
+  );
+  await projectCopyCard.hover();
+  await projectCopyCard.locator('[data-testid="asset-update-source-trigger"]').click();
+  await updateDialog.waitFor({ state: "visible", timeout: 6000 });
+  await updateStatus.waitFor({ state: "visible", timeout: 6000 });
+  await page.waitForFunction(
+    ({ selector, expected }) => (document.querySelector(selector)?.textContent ?? "").includes(expected),
+    { selector: '[data-testid="asset-update-status"]', expected: "原件已有新版本 v5" },
+    { timeout: 6000 }
+  );
+  assertCondition(await updateConfirm.isEnabled(), `[${theme}] 重新打开更新弹窗后确认按钮不可用`);
+  await updateConfirm.click();
+  await updateDialog.waitFor({ state: "hidden", timeout: 6000 });
+  assertCondition(state.assetUpdateCalls.length === 1, `[${theme}] 更新确认后写请求次数应为 1，实际为 ${state.assetUpdateCalls.length}`);
+  const updateCall = state.assetUpdateCalls[0];
+  assertCondition(
+    JSON.stringify(updateCall && {
+      copyId: updateCall.copyId,
+      expectedVersion: updateCall.expectedVersion,
+      sourceVersion: updateCall.sourceVersion,
+      hasKey: typeof updateCall.idempotencyKey === "string" && updateCall.idempotencyKey.length > 0,
+    }) ===
+      JSON.stringify({
+        copyId: SMOKE_PROJECT_COPY_ID,
+        expectedVersion: 1,
+        sourceVersion: 5,
+        hasKey: true,
+      }),
+    `[${theme}] 更新请求体不符合预期：${JSON.stringify(updateCall)}`
+  );
+  const updateNotice = assetPanel.locator('[data-testid="asset-copy-update-notice"]');
+  await updateNotice.waitFor({ state: "visible", timeout: 6000 });
+  const updateNoticeText = (await updateNotice.innerText()).trim();
+  for (const text of ["已从原件更新", "副本 v2", "当前同步自原件 v5", SMOKE_PROJECT_COPY_ID]) {
+    assertCondition(updateNoticeText.includes(text), `[${theme}] 更新结果提示缺少 "${text}"，实际为 "${updateNoticeText}"`);
+  }
+  const provenanceAfter = (await updateProvenance.innerText()).trim();
+  assertCondition(
+    provenanceAfter.includes("v5") && provenanceAfter !== provenanceBefore,
+    `[${theme}] 更新后来源展示未刷新为 v5，实际为 "${provenanceAfter}"`
+  );
+  // 取消复制不留记录；确认复制后展示目标项目/共享范围/内容，并携带幂等键。
+  await personalTab.click();
+  const personalCard = assetPanel
+    .locator(".assetCard")
+    .filter({ hasText: "雨夜码头主视觉.png" })
+    .filter({ has: page.locator('[data-testid="asset-copy-trigger"]') });
+  await personalCard.waitFor({ state: "visible", timeout: 8000 });
+  await personalCard.hover();
+  await personalCard.locator('[data-testid="asset-copy-trigger"]').click();
+  const copyDialog = page.locator('[data-testid="asset-copy-dialog"]');
+  const copyTarget = page.locator('[data-testid="asset-copy-target"]');
+  const copyConfirm = page.locator('[data-testid="asset-copy-confirm"]');
+  await copyDialog.waitFor({ state: "visible", timeout: 6000 });
+  await copyTarget.waitFor({ state: "visible", timeout: 6000 });
+  const copySummary = page.locator('[data-testid="asset-copy-summary"]');
+  await copyDialog.getByText("仅列出你有写入权限的项目").waitFor({ state: "visible", timeout: 6000 });
+  assertCondition(!(await copyConfirm.isEnabled()), `[${theme}] 未选择目标项目时复制确认按钮应禁用`);
+  assertCondition((await copySummary.count()) === 0, `[${theme}] 未选择目标项目时不应展示复制确认摘要`);
+  await copyTarget.click();
+  const copyOption = page.locator(".el-select-dropdown__item:visible", { hasText: "历史项目二" }).first();
+  await copyOption.waitFor({ state: "visible", timeout: 6000 });
+  await copyOption.click();
+  await copySummary.waitFor({ state: "visible", timeout: 6000 });
+  const summaryText = (await copySummary.innerText()).trim();
+  for (const text of ["内容：雨夜码头主视觉.png", "v5", "独立素材 ID"]) {
+    assertCondition(summaryText.includes(text), `[${theme}] 复制确认摘要缺少 "${text}"，实际为 "${summaryText}"`);
+  }
+  const shareText = (await page.locator('[data-testid="asset-copy-share-scope"]').innerText()).trim();
+  for (const text of ["目标项目「历史项目二」", "全体成员可读", "不会共享你的个人原件或私有上下文"]) {
+    assertCondition(shareText.includes(text), `[${theme}] 复制共享范围说明缺少 "${text}"，实际为 "${shareText}"`);
+  }
+  assertCondition(await copyConfirm.isEnabled(), `[${theme}] 选择目标项目后复制确认按钮应可用`);
+  await page.locator('[data-testid="asset-copy-cancel"]').click();
+  await copyDialog.waitFor({ state: "hidden", timeout: 5000 });
+  assertCondition(state.assetCopyCalls.length === 0, `[${theme}] 取消复制仍发出了写请求`);
+  assertCondition((await updateNotice.count()) === 0, `[${theme}] 取消复制后不应出现操作结果提示`);
+  await personalCard.hover();
+  await personalCard.locator('[data-testid="asset-copy-trigger"]').click();
+  await copyDialog.waitFor({ state: "visible", timeout: 6000 });
+  await copyTarget.waitFor({ state: "visible", timeout: 6000 });
+  await copyDialog.getByText("仅列出你有写入权限的项目").waitFor({ state: "visible", timeout: 6000 });
+  await copyTarget.click();
+  await copyOption.waitFor({ state: "visible", timeout: 6000 });
+  await copyOption.click();
+  await copySummary.waitFor({ state: "visible", timeout: 6000 });
+  assertCondition(await copyConfirm.isEnabled(), `[${theme}] 重新选择目标项目后复制确认按钮应可用`);
+  await copyConfirm.click();
+  await copyDialog.waitFor({ state: "hidden", timeout: 6000 });
+  assertCondition(state.assetCopyCalls.length === 1, `[${theme}] 复制确认后写请求次数应为 1，实际为 ${state.assetCopyCalls.length}`);
+  const copyCall = state.assetCopyCalls[0];
+  assertCondition(
+    JSON.stringify(copyCall && {
+      sourceId: copyCall.sourceId,
+      targetProjectId: copyCall.targetProjectId,
+      hasKey: typeof copyCall.idempotencyKey === "string" && copyCall.idempotencyKey.length > 0,
+    }) ===
+      JSON.stringify({
+        sourceId: SMOKE_PERSONAL_ASSET_ID,
+        targetProjectId: 2,
+        hasKey: true,
+      }),
+    `[${theme}] 复制请求体不符合预期：${JSON.stringify(copyCall)}`
+  );
+  await updateNotice.waitFor({ state: "visible", timeout: 6000 });
+  const copyNoticeText = (await updateNotice.innerText()).trim();
+  for (const text of ["已复制到项目「历史项目二」", "素材 ID", "20000000-0000-4000-8000-000000000001"]) {
+    assertCondition(copyNoticeText.includes(text), `[${theme}] 复制结果提示缺少 "${text}"，实际为 "${copyNoticeText}"`);
+  }
+  await projectTab.click();
+  await page.waitForTimeout(200);
   const chromeBox = await assetPanel.locator(".floatingChrome").boundingBox();
   assertCondition(chromeBox, `[${theme}] 素材库浮窗缺少拖动标题栏`);
   await page.mouse.move(chromeBox.x + chromeBox.width / 2, chromeBox.y + chromeBox.height / 2);
