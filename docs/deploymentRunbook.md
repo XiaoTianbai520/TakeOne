@@ -187,3 +187,90 @@ curl -fsS --max-time 10 http://127.0.0.1:3100/api/auth/bootstrap >/dev/null
 - **数据库恢复**：仅用于迁移不兼容且已决定人工恢复时。先停止新版本后端写入，按备份时间与 `pg_restore --list` 核对对象，再在独立库或按变更方案恢复；不要直接用自动回滚脚本还原数据库。
 - **Nginx 站点保护**：首次部署前若 Nginx 未运行，脚本把其他 `sites-enabled` 临时软链移到部署目录 `nginx-disabled-backup/<运行ID>/` 并停用 Nginx；回滚时恢复原启用列表并停止 Nginx。若 Nginx 原本运行，回滚会恢复旧 `takeone.conf` 与旧启用列表并重载。
 - 保留每次发布的 Jenkins 构建号、完整 SHA、镜像 ID、上一版标签、迁移指纹/备份路径、实际执行的测试与回滚结果，向发起人如实说明未验证项。
+
+## 8. 存量迁移、校验与一次性切换（#40）
+
+> **授权与适用边界**：本节提供切换前检查、迁移/校验/切换/回滚步骤，以及在隔离环境的验收记录。它**不授权生产部署，也不授权清理旧文件或 `/data/toonflow`**；旧数据清理需另行确认。当前分支基线 `9556779` 尚未包含 `#22/#26/#33/#38/#39`，因此在其余运行时、媒体生成与成片链路完成切换并重新跑通端到端验收前，**不得直接用于生产一次性切换**（见 8.6）。
+
+### 8.1 切换前检查
+
+1. **版本与前置**：确认待发布镜像包含 `#15/#17/#19/#20/#40`，以及 `#38/#39` 的运行时收口改动；Flyway 迁移脚本包含 V1–V15（V15 新增 `storage_migration_job`、`storage_migration_entry`、`storage_migration_issue`、`storage_migration_state`）。任一前置缺失即中止。
+2. **备份**：按第 3 节闸门完成 PostgreSQL 备份，并用 `pg_restore --list` 核对对象；对 `TOONFLOW_DATA_DIR`（线上 `/data/toonflow`）做只读快照或文件级备份并记录校验和。迁移、切换、回滚都不会删除或改写旧业务文件，但备份仍是误操作与磁盘故障的唯一兜底。
+3. **对象存储就绪**：确认 RustFS endpoint、bucket 与凭据仅通过环境变量（`TOONFLOW_STORAGE_*`，参考 `.env.example`）注入，且不会进入日志、清单或报告；确认后端可公开读取目标前缀 `migrations/<jobId>/`，桶有足够容量与正确策略。不得把既有 `ragent-assets/`、`ragent-sources/` 桶内容当作迁移目标。
+4. **写入冻结**：迁移扫描期间停止对旧目录 `data/users/<userId>/{assets,skills}`、`data/workspaces/<projectKey>` 的并发上传、技能安装、文档保存与成片写入；若只能在线执行，必须先暂停这些写入，迁移后按校验清单逐项核对。
+5. **管理员会话**：以下操作全部要求 `admin` 角色，非管理员返回 `403 FORBIDDEN_ROLE`。示例使用 `curl -c/-b` 本地 Cookie 文件保存管理员会话；不要把 Cookie、密码或对象存储密钥写入脚本、命令行历史或日志。
+6. **盘点点名**：保留来源为个人 `users/<userId>/assets/**` 与 `users/<userId>/skills/**`、项目 `workspaces/<directory>/**`（画布 JSON、Markdown、媒体、空目录）以及 `agent_message.mentions` 中的旧素材/旧本地读取引用；通过 `workspace_project.directory` 映射项目，未映射目录不猜测归属。`.agent` 会话缓存不迁移并记录为保留项；符号链接不跟随并记为阻断/提示；非数字用户目录记为 `OWNER_NOT_FOUND` 阻断。
+
+### 8.2 迁移与校验步骤
+
+```bash
+appUrl=http://127.0.0.1:3100   # 线上经回环端口；本地开发为 :3000，均经管理员会话
+# 1) 查看状态：默认 phase=legacy，legacyEndpointsEnabled=true
+curl -fsS -b admin.cookies "$appUrl/api/admin/storage-migration/status"
+# 2) 创建并执行迁移任务（同一时刻只允许一个活动任务）
+curl -fsS -b admin.cookies -H 'Content-Type: application/json' \
+  -d '{}' "$appUrl/api/admin/storage-migration/jobs"
+# 3) 查看任务报告、逐条清单（sourceRef 为逻辑来源，不含凭据或绝对路径）
+curl -fsS -b admin.cookies "$appUrl/api/admin/storage-migration/jobs/<jobId>"
+curl -fsS -b admin.cookies "$appUrl/api/admin/storage-migration/jobs/<jobId>/items"
+# 4) 修复阻断项后，对同一 jobId 重试（幂等、可续跑）
+curl -fsS -b admin.cookies -H 'Content-Type: application/json' \
+  -d '{}' "$appUrl/api/admin/storage-migration/jobs/<jobId>/run"
+```
+
+- **报告字段**：`report.checklist` 含 `inventoryComplete`、`contentValid`、`objectsVerified`、`metadataVerified`、`permissionsVerified`、`referencesResolved`；`report.summary` 含 `total/migrated/failed/blocked/pending/bytes/objectsVerified/byKind`；`report.issues` 每项含 `severity`、`code`、`itemKind`、`sourceRef`、`message`。只有任务 `status=verified` 且 `blockingCount=0` 才允许进入切换。
+- **隔离命名与身份**：每次任务使用独立前缀 `migrations/<jobId>/`；目标 ID 由来源作用域与源引用确定性派生，重复执行不重复建立内容。私有个人素材/技能只写入个人作用域，项目文件按项目成员权限共享，不把个人数据挂到共享空间。
+- **校验范围**：通过对象存储读回校验对象键、大小、SHA-256、权威元数据指针、归属与作用域，并检查助手历史 `mentions` 已重建为 `assetLibrary` 个人作用域引用、不再包含旧本地读取地址。缺失对象、损坏内容、归属或引用不一致都会产生阻断项并阻止切换；校验只读，不清理或改写旧数据。
+- **失败重试**：常见阻断码包括 `OWNER_NOT_FOUND`、`UNRESOLVED_REFERENCE`、`MENTION_CHANGED`、`CONTENT_CORRUPT`、`UNSUPPORTED_MEDIA`、`EMPTY_CONTENT`、`CONTENT_TOO_LARGE`、`PATH_CONFLICT`、`CANONICAL_CONFLICT`、`VERIFY_OBJECT_MISSING`、`VERIFY_SIZE_MISMATCH`、`VERIFY_CHECKSUM_MISMATCH`、`VERIFY_OWNERSHIP_MISMATCH`、`VERIFY_REFERENCE_*`。按清单修复来源或对象后对同一 jobId 调用 `/run`；对象丢失或被改动时重试会从旧文件重写并重新校验（自愈）。若在已有活动任务时创建新任务返回 `409 MIGRATION_ALREADY_ACTIVE`，切换态禁止重跑返回 `409 CUTOVER_ACTIVE`。
+
+### 8.3 一次性切换、验证与回滚
+
+1. **执行切换**（仅在写入冻结且任务 `verified` 后）：
+
+   ```bash
+   curl -fsS -b admin.cookies -H 'Content-Type: application/json' \
+     -d '{"jobId":"<jobId>"}' "$appUrl/api/admin/storage-migration/cutover"
+   ```
+
+   切换前服务端会再次只读复核对象、元数据、归属与引用；任一项不通过返回 `409 CUTOVER_BLOCKED`，任务转为 `failed`，`phase` 保持 `legacy`，旧路径不受影响。成功后返回 `phase=cutover`、`legacyEndpointsEnabled=false`。
+2. **切换后行为**：
+   - 旧 `/api/assets/**` 与 `/api/ffmpeg/**` 入口返回 `409 LEGACY_STORAGE_DISABLED`；全部运行时入口是否已收口取决于 `#38/#39` 是否合入（见 8.6）。
+   - `WorkspaceDirectoryMigrationService` 在 `cutover` 态跳过旧项目目录移动/重建；项目访问、项目删除、移出成员、管理员删号不再创建、移动、清理旧本地目录或做旧快照同步，旧文件保留原位以支持回滚。
+   - 新读取/写入走对象存储与逻辑文件层（其主链路由已合并的 `#15/#17/#19/#20` 与后续 `#33/#38/#39` 提供）。
+3. **重启与公开读取验收**：分别以空环境和通过校验的存量环境启动，确认 Flyway 幂等、状态仍为 `cutover`、旧目录未被新建或删除；登录后从浏览器与 HTTP 验证画布、文档、个人技能、助手引用、项目权限、生成与成片回放。隔离环境未能执行的部分见 8.5/8.6，不得以集成测试替代浏览器验收。
+4. **回滚**：
+
+   ```bash
+   curl -fsS -b admin.cookies -H 'Content-Type: application/json' \
+     -d '{"jobId":"<当前生效 jobId>"}' "$appUrl/api/admin/storage-migration/rollback"
+   ```
+
+   回滚立即把 `phase` 置为 `rolled_back`、`legacyEndpointsEnabled=true`，旧读接口与旧目录运行路径恢复；**旧文件原位保留，新对象与逻辑元数据也保留**，不丢数据。非当前生效任务返回 `409 JOB_MISMATCH`，未切换时返回 `409 NOT_IN_CUTOVER`，任务不存在返回 `404`。回滚后可再次 `POST /jobs/{jobId}/run` 校验并重新 `cutover`。若回滚是因为新路径数据异常，不要删除新对象或旧文件；按第 7 节数据库备份方案单独决策恢复。
+
+### 8.4 故障与恢复矩阵（已在隔离环境验证的行为）
+
+| 场景 | 服务端行为 | 恢复步骤 |
+| --- | --- | --- |
+| 对象存储不可用、写入或读回失败 | 条目 `failed`，清单 `objectsVerified=false`，任务 `failed`、存在阻断项；不可切换；旧文件未动 | 恢复网络/凭据/容量后对同一 jobId 重试 |
+| 源内容损坏、空文件、超限或格式不支持 | `CONTENT_CORRUPT` / `EMPTY_CONTENT` / `CONTENT_TOO_LARGE` / `UNSUPPORTED_MEDIA` 阻断 | 修复旧源文件后重试同一 jobId |
+| 对象缺失、大小或校验和不符、对象键越界 | 校验检出 `VERIFY_OBJECT_*` / `VERIFY_SIZE_MISMATCH` / `VERIFY_CHECKSUM_MISMATCH` 并阻止切换 | 直接 `run` 从旧文件重写并复核自愈；源也损坏则先修源 |
+| 助手引用无法解析或被改写 | `UNRESOLVED_REFERENCE` / `MENTION_CHANGED` / `VERIFY_REFERENCE_*` 阻断 | 恢复旧素材或原始消息引用后重试；不要伪造归属 |
+| 归属/权限不匹配 | `OWNER_NOT_FOUND` / `PROJECT_OWNER_MISSING` / `VERIFY_OWNERSHIP_MISMATCH` 阻断 | 修正数据库归属关系后重新扫描/重试；不把私有数据写入共享空间 |
+| 切换前复核失败 | `409 CUTOVER_BLOCKED`，任务 `failed`，`phase` 仍为 `legacy` | 修复后对同一任务重试并再次切换 |
+| 切换后新路径异常 | 旧入口已门禁 | 管理员 `rollback` 立即恢复旧路径；修复后重新校验与切换 |
+
+迁移期间不删除旧文件；失败状态下切换会被拒绝；回滚不会清理新数据。异常中止时先读取 `GET /status` 与 `GET /jobs/{jobId}` 的清单和阻断项，再决定修复后重试还是回滚，禁止手工删除 `storage_migration_*` 记录或目标前缀来“强行切换”。
+
+### 8.5 本次隔离环境验证记录
+
+- 运行测试：`LegacyStorageMigrationIntegrationTest`（真实 HTTP + 远程 PostgreSQL 隔离 schema + 真实 RustFS；对象只写隔离前缀并在用例结束后清理，不触碰 `ragent-assets/ragent-sources` 既有内容）**6/6 通过**，覆盖：管理员权限边界与初始 `legacy` 状态、首次运行阻断清单与不可切换、修复来源后重试同一任务并通过校验与幂等、对象缺失阻断切换及重试自愈、一次性切换门禁/公开读取/回滚恢复/再次切换不丢数据、切换态对项目删除/移出成员/管理员删号旧目录副作用的保护及旧数据保留。
+- 回归：`AdminGovernanceRegressionTest` **6/6 通过**；`ProjectDirectoryNamingIntegrationTest`、`ProjectIdentityIntegrationTest`、`ProjectRbacRegressionTest` 在基线 `9556779` 即因 `#19/#20` 将旧本地文件断言替换为逻辑文件层而失败（不是本工单引入；本工单默认 `phase=legacy` 不改旧行为）。
+- 未执行项：生产部署、生产迁移/切换、旧文件清理（工单不授权）；真浏览器 E2E（当前沙箱无 Chromium/Edge）；停用旧目录并真实重启后的全链路浏览器验收（依赖 `#38/#39` 合入后在 CI/容器环境执行）；真实 RustFS 宕机演练（通过移除已迁移对象模拟缺失并验证阻断与自愈）。
+
+### 8.6 基线已知限制（生产切换前必须关闭）
+
+1. 本分支基于 `9556779`，未包含 `#22/#26/#33/#38/#39`。本工单提供迁移/校验/切换/回滚 API、`/api/assets/**` 与 `/api/ffmpeg/**` 的 `cutover` 门禁，以及项目/用户旧目录副作用保护；**媒体生成产物落盘、成片合成/回放、智能体运行时工具及其余旧本地读写链路尚未在本分支全部切换**。必须在这些工单合入并重新跑通 `bun run verify` 与浏览器 E2E 后才能进行生产一次性切换。
+2. 迁移条目/对象写入与业务表写入非跨存储分布式事务：中断或失败由阻断清单、同一 jobId 幂等重试与切换前复核兜底，旧文件始终保留。
+3. `cutover` 期间被删除项目/移除成员/删除账号所保留的旧目录或文件会被下一次库存扫描视为无主阻断项，重新切换前需要人工确认清理或归档（另行授权）后再重试；这是安全拒绝，不是自动删除。
+4. 不迁移旧 `.agent` 会话缓存、符号链接指向的外部内容与既有 `ragent-*` 桶内容；空环境可无存量直接跳过迁移，但仍须待运行时全部切到对象存储后才可整体切换。
+5. 本工单交付管理员 HTTP API，未新增独立前端管理页面；切换由运维/管理员按本节执行并留档，不授权生产操作。

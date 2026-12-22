@@ -11,6 +11,7 @@ import com.toonflow.server.mapper.SysUserMapper;
 import com.toonflow.server.mapper.WorkspaceProjectMapper;
 import com.toonflow.server.mapper.WorkspaceProjectMemberMapper;
 import com.toonflow.server.service.DataSnapshotSyncService;
+import com.toonflow.server.service.migration.LegacyStorageMigrationRepository;
 import com.toonflow.server.service.user.UserIdentity;
 import com.toonflow.server.storage.ObjectStorage;
 import java.io.IOException;
@@ -60,13 +61,15 @@ public class ProjectAccessService {
     private final WorkspaceService workspace;
     private final ObjectStorage storage;
     private final DataSnapshotSyncService snapshots;
+    private final LegacyStorageMigrationRepository migration;
     private final TransactionTemplate transaction;
     private final Path dataDirectory;
 
     public ProjectAccessService(PathSandbox sandbox, WorkspaceProjectMapper projectMapper,
             WorkspaceProjectMemberMapper memberMapper, SysUserMapper userMapper, UserIdentity identity,
             WorkspaceService workspace, ObjectStorage storage, DataSnapshotSyncService snapshots,
-            PlatformTransactionManager transactionManager, @Value("${toonflow.data-dir}") String dataDirectory) {
+            LegacyStorageMigrationRepository migration, PlatformTransactionManager transactionManager,
+            @Value("${toonflow.data-dir}") String dataDirectory) {
         this.sandbox = sandbox;
         this.projectMapper = projectMapper;
         this.memberMapper = memberMapper;
@@ -75,6 +78,7 @@ public class ProjectAccessService {
         this.workspace = workspace;
         this.storage = storage;
         this.snapshots = snapshots;
+        this.migration = migration;
         this.transaction = new TransactionTemplate(transactionManager);
         this.dataDirectory = Path.of(dataDirectory).toAbsolutePath().normalize();
     }
@@ -245,14 +249,20 @@ public class ProjectAccessService {
 
     public void delete(long projectId, long userId) throws IOException {
         ProjectAccess access = access(projectId, userId).requireOwner();
-        workspace.purgeProjectDirectory(access.projectKey());
+        boolean cutover = migration.cutoverActive();
+        if (!cutover) {
+            // 一次性切换期间旧本地目录只保留作回滚证据，不随项目删除而清理。
+            workspace.purgeProjectDirectory(access.projectKey());
+        }
         cleanupLogicalObjects(projectId);
         transaction.executeWithoutResult(status -> {
             memberMapper.delete(Wrappers.<WorkspaceProjectMember>lambdaQuery()
                     .eq(WorkspaceProjectMember::getProjectId, projectId));
             projectMapper.deleteById(projectId);
         });
-        snapshots.requestUserSync(userId);
+        if (!cutover) {
+            snapshots.requestUserSync(userId);
+        }
     }
 
     // ---- 成员管理（契约 3.2.16 ~ 3.2.20） ----
@@ -362,8 +372,10 @@ public class ProjectAccessService {
                 .eq(WorkspaceProjectMember::getProjectId, projectId)
                 .eq(WorkspaceProjectMember::getUserId, targetUserId)));
         // 会话目录随成员关系一并清理，共享画布与 assets 保持不变。
-        workspace.removeAgentSessions(access.projectKey(), targetUserId);
-        snapshots.syncAfterCommit(targetUserId);
+        if (!migration.cutoverActive()) {
+            workspace.removeAgentSessions(access.projectKey(), targetUserId);
+            snapshots.syncAfterCommit(targetUserId);
+        }
         return targetUserId == userId;
     }
 
@@ -586,6 +598,10 @@ public class ProjectAccessService {
     private Path localDirectory(long projectId) {
         String key = keyFor(projectId);
         Path logical = dataDirectory.resolve("workspaces").resolve(key).normalize();
+        if (migration.cutoverActive()) {
+            // 一次性切换后不再创建或探测旧本地业务目录；日常主读路径为对象存储与逻辑文件层。
+            return logical;
+        }
         try {
             Path workspaces = workspacesRoot();
             Path target = sandbox.resolve(workspaces, key);
