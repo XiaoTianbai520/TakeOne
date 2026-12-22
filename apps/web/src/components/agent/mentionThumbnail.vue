@@ -10,7 +10,7 @@
 import { onBeforeUnmount, onMounted, ref, watch } from "vue";
 import useWorkspaceFiles from "@/lib/workspaceFiles";
 
-const props = defineProps<{ thumbnail?: { url: string; mimeType: string }; directory?: string; globalAsset?: boolean }>();
+const props = defineProps<{ thumbnail?: { url: string; mimeType: string }; directory?: string; globalAsset?: boolean; libraryAssetId?: string }>();
 const element = ref<HTMLElement>();
 const inView = ref(false);
 const previewUrl = ref("");
@@ -23,10 +23,15 @@ onMounted(() => {
 });
 onBeforeUnmount(() => observer?.disconnect());
 
-watch([inView, () => props.thumbnail?.url, () => props.thumbnail?.mimeType, () => props.directory, () => props.globalAsset], async ([visible, path, mimeType, directory, globalAsset], _old, onCleanup) => {
+watch([inView, () => props.thumbnail?.url, () => props.thumbnail?.mimeType, () => props.directory, () => props.globalAsset, () => props.libraryAssetId], async ([visible, path, mimeType, directory, globalAsset, libraryAssetId], _old, onCleanup) => {
   previewUrl.value = "";
   failed.value = false;
   if (!visible || !path) return;
+  if (libraryAssetId) {
+    // 素材库引用始终按稳定 assetId 读取缩略图，由服务端按当前权限校验（撤权后 403/404 不回退旧链接）。
+    previewUrl.value = `/api/asset-library/assets/${encodeURIComponent(libraryAssetId)}/thumbnail`;
+    return;
+  }
   if (globalAsset) {
     previewUrl.value = `/api/assets/read?path=${encodeURIComponent(path)}`;
     return;

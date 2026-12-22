@@ -4,7 +4,10 @@ import com.toonflow.server.common.ApiResponse;
 import com.toonflow.server.service.asset.AssetDtos.AbortResult;
 import com.toonflow.server.service.asset.AssetDtos.AssetList;
 import com.toonflow.server.service.asset.AssetDtos.AssetView;
+import com.toonflow.server.service.asset.AssetDtos.BatchAssetsRequest;
+import com.toonflow.server.service.asset.AssetDtos.BatchResult;
 import com.toonflow.server.service.asset.AssetDtos.CompleteRequest;
+import com.toonflow.server.service.asset.AssetDtos.CopyAssetRequest;
 import com.toonflow.server.service.asset.AssetDtos.CreateFolderRequest;
 import com.toonflow.server.service.asset.AssetDtos.CreateUploadRequest;
 import com.toonflow.server.service.asset.AssetDtos.FolderList;
@@ -15,9 +18,11 @@ import com.toonflow.server.service.asset.AssetDtos.PartsResponse;
 import com.toonflow.server.service.asset.AssetDtos.TagList;
 import com.toonflow.server.service.asset.AssetDtos.TextContent;
 import com.toonflow.server.service.asset.AssetDtos.UpdateAssetRequest;
+import com.toonflow.server.service.asset.AssetDtos.UpdateFromSourceRequest;
 import com.toonflow.server.service.asset.AssetDtos.UpdateFolderRequest;
 import com.toonflow.server.service.asset.AssetDtos.UploadSessionView;
 import com.toonflow.server.service.asset.AssetLibraryService;
+import com.toonflow.server.service.asset.AssetCopyService;
 import com.toonflow.server.service.user.UserIdentity;
 import com.toonflow.server.storage.ObjectStorage;
 import jakarta.servlet.http.HttpServletRequest;
@@ -39,6 +44,7 @@ import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -53,10 +59,13 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/asset-library")
 public class AssetLibraryController {
     private final AssetLibraryService service;
+    private final AssetCopyService copyService;
     private final UserIdentity identity;
 
-    public AssetLibraryController(AssetLibraryService service, UserIdentity identity) {
+    public AssetLibraryController(AssetLibraryService service, AssetCopyService copyService,
+            UserIdentity identity) {
         this.service = service;
+        this.copyService = copyService;
         this.identity = identity;
     }
 
@@ -193,12 +202,59 @@ public class AssetLibraryController {
         return ApiResponse.success(service.updateAsset(userId, id, body));
     }
 
+    /** 批量收藏/取消收藏/移动/增删标签/删除（#24）：逐项鉴权并返回每一项的结果。 */
+    @PostMapping("/assets/batch")
+    public ApiResponse<BatchResult> batch(HttpServletRequest request,
+            @RequestBody(required = false) BatchAssetsRequest body) {
+        long userId = identity.resolve(request);
+        return ApiResponse.success(service.batch(userId, body));
+    }
+
     @DeleteMapping("/assets/{id}")
     public ApiResponse<Map<String, Object>> delete(HttpServletRequest request, @PathVariable String id,
             @RequestParam(required = false) Long expectedVersion,
             @RequestParam(required = false) Boolean confirm) {
         long userId = identity.resolve(request);
         return ApiResponse.success(service.deleteAsset(userId, id, expectedVersion, confirm));
+    }
+
+    /**
+     * 复制为项目副本（统一 #26 / #28）：来源需可读、目标项目需为成员（可写）。
+     * 请求体接受 {@code targetProjectId} 与别名 {@code projectId}；{@code idempotencyKey} 或
+     * {@code Idempotency-Key} 请求头可选。个人素材与项目素材均生成目标项目独立副本；同项目素材直接返回稳定 ID；
+     * 缺省幂等键时按目标项目活动副本自然去重，显式提供幂等键时按 (用户, 键) 严格重放/冲突。
+     * 返回独立项目副本的素材视图（含 #26 来源谱系与版本字段）。
+     */
+    @PostMapping("/assets/{id}/copy")
+    public ApiResponse<AssetView> copyToProject(HttpServletRequest request, @PathVariable String id,
+            @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
+            @RequestBody(required = false) CopyAssetRequest body) {
+        long userId = identity.resolve(request);
+        CopyAssetRequest effective = body;
+        if (idempotencyKey != null && !idempotencyKey.isBlank()
+                && (body == null || body.idempotencyKey() == null || body.idempotencyKey().isBlank())) {
+            effective = new CopyAssetRequest(body == null ? null : body.targetProjectId(),
+                    body == null ? null : body.projectId(), idempotencyKey);
+        }
+        return ApiResponse.success(copyService.copyToProject(userId, id, effective));
+    }
+
+    /**
+     * 主动用原件当前内容更新一个项目副本（#26）：只动被选中的副本，保留目标素材 ID并递增版本。
+     * 两端授权每次重验；未带或带过期 expectedVersion/sourceVersion、撤权、原件不可用、存储失败均不破坏现有副本。
+     */
+    @PostMapping("/assets/{id}/update-from-source")
+    public ApiResponse<AssetView> updateFromSource(HttpServletRequest request, @PathVariable String id,
+            @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
+            @RequestBody(required = false) UpdateFromSourceRequest body) {
+        long userId = identity.resolve(request);
+        UpdateFromSourceRequest effective = body;
+        if (idempotencyKey != null && !idempotencyKey.isBlank()
+                && (body == null || body.idempotencyKey() == null || body.idempotencyKey().isBlank())) {
+            effective = new UpdateFromSourceRequest(body == null ? null : body.expectedVersion(),
+                    body == null ? null : body.sourceVersion(), idempotencyKey);
+        }
+        return ApiResponse.success(copyService.updateFromSource(userId, id, effective));
     }
 
     // ------------------------------------------------------------------ folders & tags

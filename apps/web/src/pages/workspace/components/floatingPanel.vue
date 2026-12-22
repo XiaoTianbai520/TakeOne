@@ -1,7 +1,8 @@
 <template>
   <Teleport to="body">
     <section
-      v-if="open"
+      v-if="persistent || open"
+      v-show="!persistent || open"
       :id="id"
       ref="panelRef"
       class="floatingPanel"
@@ -55,7 +56,9 @@ const props = withDefaults(defineProps<{
   initialLeft?: number;
   initialTop?: number;
   closeLabel?: string;
-}>(), { width: 340, height: "auto", initialLeft: 16, initialTop: 72 });
+  /** 保态浮窗：关闭时仅隐藏不卸载插槽内容，用于保留素材库筛选/视图/选择状态；不拦截浮层 Esc。 */
+  persistent?: boolean;
+}>(), { width: 340, height: "auto", initialLeft: 16, initialTop: 72, persistent: false });
 
 const panelRef = ref<HTMLElement>();
 const left = ref(props.initialLeft);

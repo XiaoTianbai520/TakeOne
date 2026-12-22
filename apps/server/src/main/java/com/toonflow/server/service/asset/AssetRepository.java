@@ -20,7 +20,9 @@ public class AssetRepository {
             a.id, a.scope, a.owner_user_id, a.project_id, a.origin, a.media_type, a.display_name, a.mime_type,
             a.size_bytes, a.object_key, a.thumbnail_key, a.preview_key, a.sha256, a.width, a.height, a.duration_ms,
             a.folder_id, a.tags::text AS tags_json, a.favorite, a.curated, a.status, a.version,
-            a.source_asset_id, a.source_version, a.source_project_id, a.generation_task_id,
+            a.source_asset_id, a.source_version, a.source_project_id, a.source_scope, a.shared_by_user_id,
+            a.shared_at, (SELECT u.username FROM sys_user u WHERE u.id = a.shared_by_user_id) AS shared_by_name,
+            a.generation_task_id,
             a.generation_metadata::text AS generation_metadata_json, (a.workflow_snapshot IS NOT NULL) AS has_workflow,
             a.created_by,
             a.created_at, a.updated_at, a.deleted_at
@@ -47,9 +49,15 @@ public class AssetRepository {
             String displayName, String mimeType, long sizeBytes, String objectKey, String thumbnailKey,
             String previewKey, String sha256, Integer width, Integer height, Long durationMs, String folderId,
             String tagsJson, boolean favorite, boolean curated, String status, long version, String sourceAssetId,
-            Long sourceVersion, Long sourceProjectId, String generationTaskId, String generationMetadataJson,
-            boolean hasWorkflow, long createdBy, OffsetDateTime createdAt, OffsetDateTime updatedAt,
-            OffsetDateTime deletedAt) {
+            Long sourceVersion, Long sourceProjectId, String sourceScope, Long sharedByUserId, String sharedByName,
+            OffsetDateTime sharedAt, String generationTaskId, String generationMetadataJson, boolean hasWorkflow,
+            long createdBy, OffsetDateTime createdAt, OffsetDateTime updatedAt, OffsetDateTime deletedAt) {
+    }
+
+    /** 复制/主动更新幂等操作记录（asset_copy_operation）。 */
+    public record CopyOperationRow(long id, long userId, String idempotencyKey, String operation,
+            String sourceAssetId, long targetProjectId, String targetAssetId, long targetVersion,
+            long expectedVersion, Long sourceVersion, OffsetDateTime createdAt) {
     }
 
     public record UploadRow(String id, String assetId, String objectKey, String stagingKey, long uploaderUserId,
@@ -112,6 +120,10 @@ public class AssetRepository {
             rs.getString("source_asset_id"),
             nullableLong(rs, "source_version"),
             nullableLong(rs, "source_project_id"),
+            rs.getString("source_scope"),
+            nullableLong(rs, "shared_by_user_id"),
+            rs.getString("shared_by_name"),
+            rs.getObject("shared_at", OffsetDateTime.class),
             rs.getString("generation_task_id"),
             rs.getString("generation_metadata_json"),
             rs.getBoolean("has_workflow"),
@@ -156,6 +168,19 @@ public class AssetRepository {
             rs.getObject("created_at", OffsetDateTime.class),
             rs.getObject("updated_at", OffsetDateTime.class));
 
+    private static final RowMapper<CopyOperationRow> COPY_OPERATION_MAPPER = (rs, rowNum) -> new CopyOperationRow(
+            rs.getLong("id"),
+            rs.getLong("user_id"),
+            rs.getString("idempotency_key"),
+            rs.getString("operation"),
+            rs.getString("source_asset_id"),
+            rs.getLong("target_project_id"),
+            rs.getString("target_asset_id"),
+            rs.getLong("target_version"),
+            rs.getLong("expected_version"),
+            nullableLong(rs, "source_version"),
+            rs.getObject("created_at", OffsetDateTime.class));
+
     // ------------------------------------------------------------------ assets
 
     public void insertAsset(AssetRow row) {
@@ -196,6 +221,143 @@ public class AssetRepository {
         return rows.isEmpty() ? null : rows.get(0);
     }
 
+    /**
+     * 写入一份已就绪的独立副本（#26 复制）：对象键、派生图键、校验信息与来源追溯字段一次性落库，
+     * 与幂等操作记录处于同一事务，避免出现“有记录无对象”或“有对象无记录”的可见半成品。
+     */
+    /** #28 复制去重：目标项目内由同一来源素材复制出的活动副本（项目副本按来源稳定 ID 幂等）。 */
+    public AssetRow findActiveAssetCopy(long projectId, String sourceAssetId) {
+        List<AssetRow> rows = jdbc.query("SELECT " + ASSET_COLUMNS + """
+                 FROM asset_item a
+                WHERE a.scope = 'project' AND a.project_id = :projectId AND a.source_asset_id = :sourceAssetId
+                  AND a.status = 'ready' AND a.deleted_at IS NULL
+                ORDER BY a.created_at ASC, a.id ASC LIMIT 1
+                """, new MapSqlParameterSource().addValue("projectId", projectId)
+                .addValue("sourceAssetId", sourceAssetId), ASSET_MAPPER);
+        return rows.isEmpty() ? null : rows.get(0);
+    }
+
+    /** 事务级咨询锁：串行化同一 (目标项目, 来源素材) 的并发复制，避免产生重复项目副本。 */
+    public void lockCopyKey(String key) {
+        jdbc.query("SELECT pg_advisory_xact_lock(hashtext(:key))", Map.of("key", key), rs -> null);
+    }
+
+    /** 写入一条完整字段的素材行（复制副本需要保留 sha256/尺寸/派生键/来源版本）。 */
+    public void insertCopiedAsset(AssetRow row) {
+        MapSqlParameterSource params = new MapSqlParameterSource()
+                .addValue("id", row.id())
+                .addValue("scope", row.scope())
+                .addValue("ownerUserId", row.ownerUserId())
+                .addValue("projectId", row.projectId())
+                .addValue("origin", row.origin())
+                .addValue("mediaType", row.mediaType())
+                .addValue("displayName", row.displayName())
+                .addValue("mimeType", row.mimeType())
+                .addValue("sizeBytes", row.sizeBytes())
+                .addValue("objectKey", row.objectKey())
+                .addValue("thumbnailKey", row.thumbnailKey())
+                .addValue("previewKey", row.previewKey())
+                .addValue("sha256", row.sha256())
+                .addValue("width", row.width())
+                .addValue("height", row.height())
+                .addValue("durationMs", row.durationMs())
+                .addValue("folderId", row.folderId())
+                .addValue("tagsJson", row.tagsJson() == null ? "[]" : row.tagsJson())
+                .addValue("favorite", row.favorite())
+                .addValue("curated", row.curated())
+                .addValue("status", row.status())
+                .addValue("version", row.version())
+                .addValue("sourceAssetId", row.sourceAssetId())
+                .addValue("sourceVersion", row.sourceVersion())
+                .addValue("sourceProjectId", row.sourceProjectId())
+                .addValue("sourceScope", row.sourceScope())
+                .addValue("sharedByUserId", row.sharedByUserId())
+                .addValue("sharedAt", row.sharedAt())
+                .addValue("createdBy", row.createdBy())
+                .addValue("createdAt", row.createdAt())
+                .addValue("updatedAt", row.updatedAt());
+        jdbc.update("""
+                INSERT INTO asset_item (id, scope, owner_user_id, project_id, origin, media_type, display_name,
+                    mime_type, size_bytes, object_key, thumbnail_key, preview_key, sha256, width, height, duration_ms,
+                    folder_id, tags, favorite, curated, status, version, source_asset_id, source_version,
+                    source_project_id, source_scope, shared_by_user_id, shared_at, created_by, created_at, updated_at)
+                VALUES (:id, :scope, CAST(:ownerUserId AS BIGINT), CAST(:projectId AS BIGINT), :origin, :mediaType,
+                    :displayName, :mimeType, :sizeBytes, :objectKey, CAST(:thumbnailKey AS TEXT),
+                    CAST(:previewKey AS TEXT), CAST(:sha256 AS CHAR(64)), CAST(:width AS INT), CAST(:height AS INT),
+                    CAST(:durationMs AS BIGINT), CAST(:folderId AS VARCHAR(36)), CAST(:tagsJson AS jsonb),
+                    :favorite, :curated, :status, :version, :sourceAssetId, CAST(:sourceVersion AS BIGINT),
+                    CAST(:sourceProjectId AS BIGINT), CAST(:sourceScope AS VARCHAR(16)),
+                    CAST(:sharedByUserId AS BIGINT), CAST(:sharedAt AS TIMESTAMPTZ), :createdBy, :createdAt,
+                    :updatedAt)
+                """, params);
+    }
+
+    /**
+     * 主动更新副本内容（#26）：乐观锁匹配 version = expectedVersion 时才原子切换对象指针、校验信息与来源版本，
+     * 并把副本 version + 1。返回 0 表示版本已过期/副本已不可用，调用方不得清理旧对象。
+     */
+    public int updateAssetFromSource(String id, long expectedVersion, String objectKey, String thumbnailKey,
+            String previewKey, String sha256, long sizeBytes, String mimeType, String mediaType, Integer width,
+            Integer height, Long durationMs, long sourceVersion, String sourceScope, long sharedByUserId,
+            OffsetDateTime now) {
+        return jdbc.update("""
+                UPDATE asset_item SET object_key = :objectKey, thumbnail_key = CAST(:thumbnailKey AS TEXT),
+                    preview_key = CAST(:previewKey AS TEXT), sha256 = CAST(:sha256 AS CHAR(64)),
+                    size_bytes = :sizeBytes, mime_type = :mimeType, media_type = :mediaType,
+                    width = CAST(:width AS INT), height = CAST(:height AS INT),
+                    duration_ms = CAST(:durationMs AS BIGINT), source_version = :sourceVersion,
+                    source_scope = :sourceScope, shared_by_user_id = :sharedByUserId, shared_at = :now,
+                    version = version + 1, updated_at = :now
+                WHERE id = :id AND version = :expectedVersion AND status = 'ready' AND deleted_at IS NULL
+                """, new MapSqlParameterSource()
+                .addValue("id", id)
+                .addValue("expectedVersion", expectedVersion)
+                .addValue("objectKey", objectKey)
+                .addValue("thumbnailKey", thumbnailKey)
+                .addValue("previewKey", previewKey)
+                .addValue("sha256", sha256)
+                .addValue("sizeBytes", sizeBytes)
+                .addValue("mimeType", mimeType)
+                .addValue("mediaType", mediaType)
+                .addValue("width", width)
+                .addValue("height", height)
+                .addValue("durationMs", durationMs)
+                .addValue("sourceVersion", sourceVersion)
+                .addValue("sourceScope", sourceScope)
+                .addValue("sharedByUserId", sharedByUserId)
+                .addValue("now", now));
+    }
+
+    // ------------------------------------------------------------------ copy operations
+
+    public void insertCopyOperation(CopyOperationRow row) {
+        jdbc.update("""
+                INSERT INTO asset_copy_operation (user_id, idempotency_key, operation, source_asset_id,
+                    target_project_id, target_asset_id, target_version, expected_version, source_version, created_at)
+                VALUES (:userId, :idempotencyKey, :operation, :sourceAssetId, :targetProjectId, :targetAssetId,
+                    :targetVersion, :expectedVersion, CAST(:sourceVersion AS BIGINT), :createdAt)
+                """, new MapSqlParameterSource()
+                .addValue("userId", row.userId())
+                .addValue("idempotencyKey", row.idempotencyKey())
+                .addValue("operation", row.operation())
+                .addValue("sourceAssetId", row.sourceAssetId())
+                .addValue("targetProjectId", row.targetProjectId())
+                .addValue("targetAssetId", row.targetAssetId())
+                .addValue("targetVersion", row.targetVersion())
+                .addValue("expectedVersion", row.expectedVersion())
+                .addValue("sourceVersion", row.sourceVersion())
+                .addValue("createdAt", row.createdAt()));
+    }
+
+    public CopyOperationRow findCopyOperation(long userId, String idempotencyKey) {
+        List<CopyOperationRow> rows = jdbc.query("""
+                SELECT id, user_id, idempotency_key, operation, source_asset_id, target_project_id, target_asset_id,
+                       target_version, expected_version, source_version, created_at
+                FROM asset_copy_operation WHERE user_id = :userId AND idempotency_key = :key
+                """, new MapSqlParameterSource().addValue("userId", userId).addValue("key", idempotencyKey),
+                COPY_OPERATION_MAPPER);
+        return rows.isEmpty() ? null : rows.get(0);
+    }
     public void markAssetReady(String assetId, long sizeBytes, String mimeType, String mediaType, String sha256,
             Integer width, Integer height, String thumbnailKey, String previewKey, OffsetDateTime now) {
         MapSqlParameterSource params = new MapSqlParameterSource()
@@ -273,6 +435,50 @@ public class AssetRepository {
                 """, Map.of("taskId", generationTaskId), ASSET_MAPPER);
     }
 
+    public int markAssetUploading(String assetId, OffsetDateTime now) {
+        return jdbc.update("""
+                UPDATE asset_item SET status = 'uploading', updated_at = :now
+                WHERE id = :id AND status = 'failed' AND deleted_at IS NULL
+                """, new MapSqlParameterSource().addValue("id", assetId).addValue("now", now));
+    }
+
+    /**
+     * 同一素材作用域内、同一文件夹（根目录为 null）下按不区分大小写的显示名查找重名素材。
+     * 可读的 ready 素材，以及仍持有未过期 pending 上传会话的 uploading 素材都会占用名字。
+     * 返回冲突素材 id，没有冲突时返回 null。
+     */
+    public String findConflictingAsset(String scope, long ownerKey, long projectKey, String folderId,
+            String displayName, String excludeAssetId, OffsetDateTime now) {
+        MapSqlParameterSource params = new MapSqlParameterSource()
+                .addValue("scope", scope)
+                .addValue("ownerKey", ownerKey)
+                .addValue("projectKey", projectKey)
+                .addValue("folderId", folderId)
+                .addValue("displayName", displayName)
+                .addValue("excludeId", excludeAssetId == null ? "00000000-0000-0000-0000-000000000000" : excludeAssetId)
+                .addValue("now", now);
+        List<String> rows = jdbc.query("""
+                SELECT a.id FROM asset_item a
+                WHERE a.scope = :scope AND COALESCE(a.owner_user_id, 0) = :ownerKey
+                  AND COALESCE(a.project_id, 0) = :projectKey AND a.deleted_at IS NULL
+                  AND COALESCE(a.folder_id, '') = COALESCE(CAST(:folderId AS VARCHAR(36)), '')
+                  AND lower(a.display_name) = lower(:displayName)
+                  AND a.id <> CAST(:excludeId AS VARCHAR(36))
+                  AND (a.status = 'ready' OR (a.status = 'uploading' AND EXISTS (
+                      SELECT 1 FROM asset_upload u
+                      WHERE u.asset_id = a.id AND u.status = 'pending' AND u.expires_at > :now)))
+                LIMIT 1
+                """, params, (rs, rowNum) -> rs.getString("id"));
+        return rows.isEmpty() ? null : rows.get(0);
+    }
+
+    /** 事务级咨询锁：串行化同一作用域/文件夹/显示名上的“查重 + 写入”。 */
+    public void lockAssetName(String key) {
+        jdbc.query("SELECT pg_advisory_xact_lock(hashtextextended(CAST(:key AS TEXT), 0))", Map.of("key", key),
+                rs -> {
+                });
+    }
+
     public int updateAssetMetadata(String id, long expectedVersion, String name, String folderId, String tagsJson,
             boolean favorite, boolean curated, OffsetDateTime now) {
         return jdbc.update("""
@@ -329,7 +535,10 @@ public class AssetRepository {
             params.addValue("tagsJson", filter.tagsJson());
         }
         if (filter.qPattern() != null) {
-            where.append(" AND a.display_name ILIKE :qPattern ESCAPE '\\'");
+            // 名称或任一标签命中即算匹配（与标签 AND 筛选、文件夹、媒体类型等条件同时生效）。
+            where.append(" AND (a.display_name ILIKE :qPattern ESCAPE '\\'"
+                    + " OR EXISTS (SELECT 1 FROM jsonb_array_elements_text(a.tags) AS tag"
+                    + " WHERE tag ILIKE :qPattern ESCAPE '\\'))");
             params.addValue("qPattern", filter.qPattern());
         }
         return where.toString();
@@ -435,6 +644,20 @@ public class AssetRepository {
     public int markUploadExpired(String uploadId) {
         return jdbc.update("UPDATE asset_upload SET status = 'expired' WHERE id = :id AND status = 'pending'",
                 Map.of("id", uploadId));
+    }
+
+    /** 把已中止/已过期的上传会话重新置为 pending 并换发新的过期时间与（可选）新的分片上传 id。 */
+    public int reopenUpload(String uploadId, String s3UploadId, OffsetDateTime expiresAt, OffsetDateTime now) {
+        return jdbc.update("""
+                UPDATE asset_upload SET status = 'pending', s3_upload_id = CAST(:s3UploadId AS TEXT),
+                    expires_at = :expiresAt, created_at = :now, staged_ready = FALSE, completed_at = NULL,
+                    actual_size = NULL, actual_mime = NULL, actual_media_type = NULL, sha256 = NULL
+                WHERE id = :id AND status IN ('aborted', 'expired', 'pending')
+                """, new MapSqlParameterSource()
+                .addValue("id", uploadId)
+                .addValue("s3UploadId", s3UploadId)
+                .addValue("expiresAt", expiresAt)
+                .addValue("now", now));
     }
 
     // ------------------------------------------------------------------ folders

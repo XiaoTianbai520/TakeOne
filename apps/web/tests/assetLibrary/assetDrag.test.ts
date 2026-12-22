@@ -57,4 +57,51 @@ describe("素材库拖入画布的载荷", () => {
     );
     expect(readAssetDragPayload(transfer)?.id).toBe("a1");
   });
+
+  it("携带作用域与归属项目时原样往返，且旧载荷不会凭空获得作用域", () => {
+    const transfer = new FakeTransfer();
+    writeAssetDragPayload(transfer, {
+      id: "p1",
+      name: "个人角色.png",
+      mimeType: "image/png",
+      mediaType: "image",
+      scope: "personal",
+      projectId: null,
+    });
+    expect(readAssetDragPayload(transfer)).toEqual({
+      id: "p1",
+      name: "个人角色.png",
+      mimeType: "image/png",
+      mediaType: "image",
+      scope: "personal",
+      projectId: null,
+    });
+    writeAssetDragPayload(transfer, {
+      id: "a1",
+      name: "项目场景.png",
+      mimeType: "image/png",
+      mediaType: "image",
+      scope: "project",
+      projectId: 7,
+    });
+    expect(readAssetDragPayload(transfer)?.scope).toBe("project");
+    expect(readAssetDragPayload(transfer)?.projectId).toBe(7);
+    transfer.setData(
+      ASSET_LIBRARY_DRAG_TYPE,
+      JSON.stringify({ id: "old", name: "旧.png", mimeType: "image/png", mediaType: "image" }),
+    );
+    expect(readAssetDragPayload(transfer)).toEqual({ id: "old", name: "旧.png", mimeType: "image/png", mediaType: "image" });
+  });
+
+  it("忽略被篡改的作用域与非法项目 ID", () => {
+    const transfer = new FakeTransfer();
+    transfer.setData(
+      ASSET_LIBRARY_DRAG_TYPE,
+      JSON.stringify({ id: "a1", name: "x.png", mimeType: "image/png", mediaType: "image", scope: "admin", projectId: "7" }),
+    );
+    const payload = readAssetDragPayload(transfer);
+    expect(payload?.id).toBe("a1");
+    expect(payload?.scope).toBeUndefined();
+    expect(payload?.projectId).toBeUndefined();
+  });
 });

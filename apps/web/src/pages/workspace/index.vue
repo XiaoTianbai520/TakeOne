@@ -110,11 +110,11 @@
           class="floatingAssets"
           title="素材库"
           ariaLabel="素材库浮窗"
+          persistent
           :width="940"
           :initialLeft="22"
           :initialTop="104">
           <workspaceAssetLibrary
-            v-if="assetsVisible"
             ref="assetLibraryRef"
             :key="workspaceStore.project?.id ?? 'none'"
             :projectId="workspaceStore.project?.id ?? null"
@@ -189,6 +189,7 @@ import liquidButton from "@/components/ui/liquidButton.vue";
 import springSegmented, { type SpringSegmentOption } from "@/components/ui/springSegmented.vue";
 import settings from "@/components/settings/index.vue";
 import { useWorkspaceStore } from "@/stores/workspace";
+import type { AssetView } from "@/components/assetLibrary/types";
 import userManual from "../../../../../docs/userManual.md?raw";
 import logoUrl from "@toonflow/assets/logo.svg";
 import canvasPanel from "./panels/canvas/canvasHost.vue";
@@ -275,6 +276,10 @@ function finishProjectName(event: KeyboardEvent) {
 }
 
 const assetLibraryRef = ref<InstanceType<typeof workspaceAssetLibrary>>();
+// 浮窗关闭时仅隐藏素材库（保留当前会话的筛选/视图/选择），并收起其内部临时弹层，避免残留。
+watch(assetsVisible, visible => {
+  if (!visible) assetLibraryRef.value?.closeTransient();
+});
 const settingsVisible = ref(false);
 const settingsPanel = ref("");
 function openAdminSettings() { settingsPanel.value = "admin"; settingsVisible.value = true; }
@@ -340,6 +345,27 @@ provide("saveNodeToAssets", (label: string, outputs: { label: string; output: No
 });
 provide("mentionCanvas", () => canvasPanelRef.value?.mentionSource);
 provide("activateCanvasPanel", () => switchPanel("canvas"));
+// 素材库「加入画布」：先在画布内完成复制确认/稳定 ID 引用，再生成节点；画布未打开时先切到画布。
+provide("addLibraryAssetToCanvas", async (asset: AssetView) => {
+  if (demoAssets) return false;
+  if (!workspaceStore.project) {
+    ElMessage.warning("请先打开一个项目，再把素材加入画布");
+    return false;
+  }
+  if (activePanel.value !== "canvas") {
+    const switched = await switchPanel("canvas");
+    if (!switched) return false;
+  }
+  const added = await canvasPanelRef.value?.addLibraryAsset({
+    id: asset.id,
+    name: asset.name,
+    mimeType: asset.mimeType,
+    mediaType: asset.mediaType,
+    scope: asset.scope === "project" ? "project" : "personal",
+    projectId: asset.projectId ?? null,
+  });
+  return added ?? false;
+});
 provide("performWorkspaceFileAction", (directory: string, action: "copy" | "rename" | "move" | "delete", path: string, target?: string, entryType: "canvas" | "directory" = "canvas") =>
   documentPanelRef.value ? documentPanelRef.value.performFileAction(directory, action, path, target, entryType) : performFileAction(directory, action, path, target));
 

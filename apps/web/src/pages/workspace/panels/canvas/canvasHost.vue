@@ -39,6 +39,7 @@ import { createCanvasMention, mentionNodeOutputs, queryMentionNodes, type Mentio
 import type { NodeDocumentState } from "@/nodes/nodeCore/nodeDocument";
 import { copyCanvasFiles, readCanvasFiles, type DocumentNode, type DocumentNodeOptions } from "./canvasFiles";
 import saveConflictBanner from "@/components/saveConflictBanner.vue";
+import type { AssetDragPayload } from "@/components/assetLibrary/assetDrag";
 
 const props = withDefaults(defineProps<{ active?: boolean; settingsVisible?: boolean }>(), { active: true, settingsVisible: false });
 const selectedTool = defineModel<"move" | "hand">("selectedTool", { default: "move" });
@@ -423,6 +424,7 @@ const mentionSource: MentionCanvasSource = {
 
 defineExpose({ canvasId, canvasReady, canvasListReady, canvases, activateCanvas, getCanvasContext, readDocumentNode, readDocumentNodes, focusDocumentNode, saveDocumentNode, mountDocumentNode, observeDocumentNode, resolveDocumentNodeFile, performFileAction, flushSave, cancelSave,
   addNodeAtPointer: () => activeInstance.value?.addNodeAtPointer(),
+  addLibraryAsset: (asset: AssetDragPayload) => activeInstance.value?.addLibraryAsset(asset) ?? Promise.resolve(false),
   mentionSource,
   get saveBusy() { return fileActionBusy || [...instances.values()].some(panel => panel.saveBusy); },
   // 画布存在未解决的保存冲突时，工作区退出流程必须等待用户处理，不能当作“已保存”。

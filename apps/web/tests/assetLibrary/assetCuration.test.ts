@@ -41,7 +41,13 @@ function asset(overrides: Partial<AssetView> = {}): AssetView {
     contentPath: "/api/asset-library/assets/asset-1/content",
     thumbnailPath: null,
     previewPath: null,
-    capabilities: { canEdit: true, canDelete: true, canCurate: true, canCopyToProject: false },
+    capabilities: {
+      canEdit: true,
+      canDelete: true,
+      canCurate: true,
+      canCopyToProject: false,
+      canUpdateFromSource: false,
+    },
     ...overrides,
   };
 }
@@ -49,7 +55,19 @@ function asset(overrides: Partial<AssetView> = {}): AssetView {
 describe("assetCuration", () => {
   it("精选开关只以服务端 capabilities.canCurate 为依据", () => {
     expect(canToggleCurated(asset())).toBe(true);
-    expect(canToggleCurated(asset({ capabilities: { canEdit: false, canDelete: false, canCurate: false, canCopyToProject: false } }))).toBe(false);
+    expect(
+      canToggleCurated(
+        asset({
+          capabilities: {
+            canEdit: false,
+            canDelete: false,
+            canCurate: false,
+            canCopyToProject: false,
+            canUpdateFromSource: false,
+          },
+        }),
+      ),
+    ).toBe(false);
     expect(canToggleCurated(null)).toBe(false);
     expect(canToggleCurated(undefined)).toBe(false);
   });

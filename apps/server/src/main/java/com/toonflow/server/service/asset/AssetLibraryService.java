@@ -8,9 +8,15 @@ import com.toonflow.server.common.BusinessException;
 import com.toonflow.server.service.asset.AssetDtos.AbortResult;
 import com.toonflow.server.service.asset.AssetDtos.AssetList;
 import com.toonflow.server.service.asset.AssetDtos.AssetView;
+import com.toonflow.server.service.asset.AssetDtos.BatchAssetsRequest;
+import com.toonflow.server.service.asset.AssetDtos.BatchError;
+import com.toonflow.server.service.asset.AssetDtos.BatchItemResult;
+import com.toonflow.server.service.asset.AssetDtos.BatchPayload;
+import com.toonflow.server.service.asset.AssetDtos.BatchResult;
 import com.toonflow.server.service.asset.AssetDtos.Capabilities;
 import com.toonflow.server.service.asset.AssetDtos.CompletePart;
 import com.toonflow.server.service.asset.AssetDtos.CompleteRequest;
+import com.toonflow.server.service.asset.AssetDtos.CopyAssetRequest;
 import com.toonflow.server.service.asset.AssetDtos.CreateFolderRequest;
 import com.toonflow.server.service.asset.AssetDtos.CreateUploadRequest;
 import com.toonflow.server.service.asset.AssetDtos.FolderList;
@@ -27,6 +33,7 @@ import com.toonflow.server.service.asset.AssetDtos.UpdateAssetRequest;
 import com.toonflow.server.service.asset.AssetDtos.UpdateFolderRequest;
 import com.toonflow.server.service.asset.AssetDtos.UploadSessionView;
 import com.toonflow.server.service.asset.AssetRepository.AssetRow;
+import com.toonflow.server.service.asset.AssetRepository.CopyOperationRow;
 import com.toonflow.server.service.asset.AssetRepository.Filter;
 import com.toonflow.server.service.asset.AssetRepository.FolderCountRow;
 import com.toonflow.server.service.asset.AssetRepository.FolderRow;
@@ -61,6 +68,7 @@ import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -100,6 +108,9 @@ public class AssetLibraryService {
     private static final int MAX_FOLDER_DEPTH = 128;
 
     private static final Set<String> VIEWS = Set.of("library", "artifacts", "favorites", "recent");
+    private static final int MAX_BATCH_SIZE = 100;
+    private static final Set<String> BATCH_ACTIONS = Set.of("favorite", "unfavorite", "move", "addTags", "removeTags",
+            "delete");
     private static final Map<String, String> SORTS = Map.ofEntries(
             Map.entry("updated_desc", "a.updated_at DESC, a.id ASC"),
             Map.entry("updated_asc", "a.updated_at ASC, a.id ASC"),
@@ -139,7 +150,7 @@ public class AssetLibraryService {
     // ------------------------------------------------------------------ context records
 
     /** 一次请求内解析出的素材作用域访问上下文（canCurate 仅个人本人或项目 owner/manager）。 */
-    private record Access(String scope, Long ownerUserId, Long projectId, boolean canCurate) {
+    record Access(String scope, Long ownerUserId, Long projectId, boolean canCurate, long viewerUserId) {
     }
 
     private static long ownerKey(Access access) {
@@ -152,11 +163,11 @@ public class AssetLibraryService {
 
     // ------------------------------------------------------------------ errors / small helpers
 
-    private static BusinessException be(int status, String message, String code) {
+    static BusinessException be(int status, String message, String code) {
         return new BusinessException(status, message, Map.of("code", code));
     }
 
-    private static String iso(OffsetDateTime time) {
+    static String iso(OffsetDateTime time) {
         return time == null ? null : time.toInstant().toString();
     }
 
@@ -164,7 +175,7 @@ public class AssetLibraryService {
         return time == null ? null : time.toString();
     }
 
-    private static String normalizeUuidOrNull(String raw) {
+    static String normalizeUuidOrNull(String raw) {
         if (raw == null || raw.isBlank()) {
             return null;
         }
@@ -189,13 +200,13 @@ public class AssetLibraryService {
             if (projectId != null) {
                 throw be(400, "个人作用域不能指定 projectId", "INVALID_SCOPE");
             }
-            return new Access("personal", userId, null, true);
+            return new Access("personal", userId, null, true, userId);
         }
         if (projectId == null) {
             throw be(400, "项目作用域必须指定 projectId", "PROJECT_ID_REQUIRED");
         }
         ProjectAccess access = projectAccess(projectId, userId);
-        return new Access("project", null, projectId, access.canManage());
+        return new Access("project", null, projectId, access.canManage(), userId);
     }
 
     private ProjectAccess projectAccess(long projectId, long userId) {
@@ -319,13 +330,15 @@ public class AssetLibraryService {
         OffsetDateTime expiresAt = now.plusSeconds(properties.getUploadSessionTtlSeconds());
         AssetRow assetRow = new AssetRow(assetId, access.scope(), access.ownerUserId(), access.projectId(), "upload",
                 declared.mediaType(), declared.displayName(), declared.mimeType(), size, objectKey, null, null, null,
-                null, null, null, folderId, "[]", false, true, "uploading", 1L, null, null, null, null, null, false,
-                userId, now, now, null);
+                null, null, null, folderId, "[]", false, true, "uploading", 1L, null, null, null, null, null, null,
+                null, null, null, false, userId, now, now, null);
         UploadRow uploadRow = new UploadRow(uploadId, assetId, objectKey, stagingKey, userId, size,
                 declared.mimeType(), declared.mediaType(), multipart, s3UploadId, "pending", expiresAt, now, null,
                 idempotencyKey, 1L, multipart ? partSize : null, partCount, false, null, null, null, null);
         try {
             transactionTemplate.executeWithoutResult(status -> {
+                lockAssetName(access, folderId, declared.displayName());
+                assertNoAssetNameConflict(access, folderId, declared.displayName(), null, now);
                 repository.insertAsset(assetRow);
                 repository.insertUpload(uploadRow);
             });
@@ -365,10 +378,81 @@ public class AssetLibraryService {
         if (!same) {
             throw be(409, "幂等键已用于不同的上传请求", "IDEMPOTENCY_CONFLICT");
         }
-        return buildSessionView(existing, true);
+        if ("ready".equals(asset.status()) && asset.deletedAt() == null) {
+            return buildSessionView(existing, false);
+        }
+        if (!"failed".equals(asset.status()) && !"uploading".equals(asset.status())) {
+            throw be(409, "幂等键对应的上传已不可继续，请更换幂等键后重试", "IDEMPOTENCY_CONFLICT");
+        }
+        OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
+        if ("pending".equals(existing.status()) && existing.expiresAt().isAfter(now)) {
+            return buildSessionView(existing, true);
+        }
+        // 会话已中止或已过期，但素材从未转正：同一幂等键重放时在原素材上换发新会话，重试不产生第二个素材。
+        return reopenUploadSession(existing, asset, access, now);
     }
 
-    private static String normalizeIdempotencyKey(String raw) {
+    private UploadSessionView reopenUploadSession(UploadRow stale, AssetRow asset, Access access,
+            OffsetDateTime now) {
+        ensureStorageReady();
+        cleanupStaging(stale);
+        OffsetDateTime expiresAt = now.plusSeconds(properties.getUploadSessionTtlSeconds());
+        String newS3UploadId = null;
+        if (stale.multipart()) {
+            try {
+                newS3UploadId = storage.createMultipart(stale.stagingKey(), stale.expectedMime());
+            } catch (RuntimeException exception) {
+                throw storageFailure(exception);
+            }
+        }
+        String reopenedS3UploadId = newS3UploadId;
+        try {
+            transactionTemplate.executeWithoutResult(status -> {
+                lockAssetName(access, asset.folderId(), asset.displayName());
+                assertNoAssetNameConflict(access, asset.folderId(), asset.displayName(), asset.id(), now);
+                if (repository.reopenUpload(stale.id(), reopenedS3UploadId, expiresAt, now) == 0) {
+                    throw be(409, "上传会话状态已变化，请重试", "UPLOAD_STATE_CHANGED");
+                }
+                if ("failed".equals(asset.status()) && repository.markAssetUploading(asset.id(), now) == 0) {
+                    throw be(409, "上传会话状态已变化，请重试", "UPLOAD_STATE_CHANGED");
+                }
+            });
+        } catch (RuntimeException exception) {
+            if (reopenedS3UploadId != null) {
+                safeAbortMultipart(stale.stagingKey(), reopenedS3UploadId);
+            }
+            throw exception;
+        }
+        UploadRow reopened = repository.findUpload(stale.id());
+        if (reopened == null || !"pending".equals(reopened.status())) {
+            throw be(409, "上传会话状态已变化，请重试", "UPLOAD_STATE_CHANGED");
+        }
+        return buildSessionView(reopened, true);
+    }
+
+    // ------------------------------------------------------------------ name reservation
+
+    private static String assetNameKey(Access access, String folderId, String displayName) {
+        return "asset-name|" + access.scope() + "|" + ownerKey(access) + "|" + projectKey(access) + "|"
+                + (folderId == null ? "" : folderId) + "|" + displayName.toLowerCase(Locale.ROOT);
+    }
+
+    /** 串行化同一作用域 + 文件夹 + 显示名上的查重与写入（需在事务内调用）。 */
+    private void lockAssetName(Access access, String folderId, String displayName) {
+        repository.lockAssetName(assetNameKey(access, folderId, displayName));
+    }
+
+    /** 同一素材空间、同一文件夹下不允许同名（不区分大小写），避免导入或改名静默覆盖已有素材。 */
+    private void assertNoAssetNameConflict(Access access, String folderId, String displayName, String excludeAssetId,
+            OffsetDateTime now) {
+        String conflict = repository.findConflictingAsset(access.scope(), ownerKey(access), projectKey(access),
+                folderId, displayName, excludeAssetId, now);
+        if (conflict != null) {
+            throw be(409, "同一文件夹已存在同名素材，请重命名后再试", "ASSET_NAME_EXISTS");
+        }
+    }
+
+    static String normalizeIdempotencyKey(String raw) {
         if (raw == null || raw.isBlank()) {
             return null;
         }
@@ -439,10 +523,10 @@ public class AssetLibraryService {
             if (asset.ownerUserId() == null || asset.ownerUserId() != userId) {
                 throw be(403, "无权继续该上传会话", "FORBIDDEN_ROLE");
             }
-            return new Access("personal", userId, null, true);
+            return new Access("personal", userId, null, true, userId);
         }
         ProjectAccess access = projectAccess(asset.projectId(), userId);
-        return new Access("project", null, asset.projectId(), access.canManage());
+        return new Access("project", null, asset.projectId(), access.canManage(), userId);
     }
 
     public PartsResponse issueParts(long userId, String rawUploadId, PartsRequest request) {
@@ -761,7 +845,15 @@ public class AssetLibraryService {
         final AssetRow completedAsset = asset;
         final long finalSize = actualSize;
         boolean[] committed = {false};
+        boolean[] nameConflict = {false};
         transactionTemplate.executeWithoutResult(status -> {
+            lockAssetName(access, completedAsset.folderId(), completedAsset.displayName());
+            if (repository.findConflictingAsset(access.scope(), ownerKey(access), projectKey(access),
+                    completedAsset.folderId(), completedAsset.displayName(), completedAsset.id(),
+                    completedAt) != null) {
+                nameConflict[0] = true;
+                return;
+            }
             int updated = repository.markUploadCompleted(completedUpload.id(), finalSize, finalMime, finalMediaType,
                     finalSha256, completedAt);
             if (updated == 1) {
@@ -770,6 +862,10 @@ public class AssetLibraryService {
                 committed[0] = true;
             }
         });
+        if (nameConflict[0]) {
+            discardConflictingUpload(completedUpload, completedAsset, finalThumbnailKey, finalPreviewKey);
+            throw be(409, "同一文件夹已存在同名素材，请重命名后再试", "ASSET_NAME_EXISTS");
+        }
         if (!committed[0]) {
             UploadRow latest = repository.findUpload(upload.id());
             if (latest != null && "completed".equals(latest.status())) {
@@ -790,6 +886,22 @@ public class AssetLibraryService {
             throw be(404, "素材不存在", "ASSET_NOT_FOUND");
         }
         return toView(current, access);
+    }
+
+    /** 转正时发现目标名字已被占用：回收刚写入的对象与派生图，终止会话并释放占位，不覆盖已有素材。 */
+    private void discardConflictingUpload(UploadRow upload, AssetRow asset, String thumbnailKey, String previewKey) {
+        for (String key : new String[] {upload.objectKey(), thumbnailKey, previewKey}) {
+            if (key == null) {
+                continue;
+            }
+            try {
+                storage.delete(key);
+            } catch (RuntimeException exception) {
+                log.warn("清理重名冲突的转正对象失败 assetId={}: {}", asset.id(),
+                        exception.getClass().getSimpleName());
+            }
+        }
+        failMultipartUpload(upload, asset);
     }
 
     private static long ceilDiv(long value, long divisor) {
@@ -828,16 +940,16 @@ public class AssetLibraryService {
     // ------------------------------------------------------------------ read / list
 
     /** 读取授权：本人（个人）或项目当前成员（项目）。管理员非成员无内容特权；他人个人素材按不存在处理。 */
-    private Access authorizeAssetRead(AssetRow row, long userId) {
+    Access authorizeAssetRead(AssetRow row, long userId) {
         if ("personal".equals(row.scope())) {
             if (row.ownerUserId() == null || row.ownerUserId() != userId) {
                 throw be(404, "素材不存在", "ASSET_NOT_FOUND");
             }
-            return new Access("personal", userId, null, true);
+            return new Access("personal", userId, null, true, userId);
         }
         try {
             ProjectAccess access = projectAccessService.access(row.projectId(), userId);
-            return new Access("project", null, row.projectId(), access.canManage());
+            return new Access("project", null, row.projectId(), access.canManage(), userId);
         } catch (BusinessException exception) {
             if (exception.getStatus() == 403) {
                 throw be(403, "无权访问该素材", "FORBIDDEN_ROLE");
@@ -851,7 +963,7 @@ public class AssetLibraryService {
         }
     }
 
-    private AssetRow loadReadyAsset(String rawId) {
+    AssetRow loadReadyAsset(String rawId) {
         String id = normalizeUuidOrNull(rawId);
         if (id == null) {
             throw be(404, "素材不存在", "ASSET_NOT_FOUND");
@@ -894,18 +1006,28 @@ public class AssetLibraryService {
         }
     }
 
-    private AssetView toView(AssetRow row, Access access) {
+    AssetView toView(AssetRow row, Access access) {
         boolean hasThumbnail = row.thumbnailKey() != null;
         boolean hasPreview = row.previewKey() != null;
         String base = "/api/asset-library/assets/" + row.id();
-        return new AssetView(row.id(), row.scope(), row.ownerUserId(), row.projectId(), row.origin(), row.mediaType(),
+        boolean isProjectCopy = "project".equals(row.scope()) && "copied".equals(row.origin())
+                && row.sourceAssetId() != null;
+        // #28 来源隔离：从个人素材复制出的项目副本只对创建者展示来源素材 ID；其他成员看不到私人素材 ID。
+        // 来源版本号不携带个人身份，按 #26 副本来源追溯契约对项目成员保留。
+        boolean hidePrivateSource = row.sourceAssetId() != null && row.sourceProjectId() == null
+                && row.createdBy() != access.viewerUserId();
+        String visibleSourceAssetId = hidePrivateSource ? null : row.sourceAssetId();
+        Long visibleSourceVersion = row.sourceVersion();
+        return new AssetView(row.id(), row.scope(), row.ownerUserId(), row.projectId(), row.origin(), row.status(),
+                row.mediaType(),
                 row.displayName(), row.mimeType(), row.sizeBytes(), row.width(), row.height(), row.durationMs(),
                 row.folderId(), readTags(row.tagsJson()), row.favorite(), row.curated(), row.version(),
                 iso(row.createdAt()), iso(row.updatedAt()), row.sha256(), hasThumbnail, hasPreview,
-                row.sourceAssetId(), row.sourceVersion(), row.sourceProjectId(), row.generationTaskId(),
+                visibleSourceAssetId, visibleSourceVersion, row.sourceProjectId(), row.sourceScope(),
+                row.sharedByUserId(), row.sharedByName(), iso(row.sharedAt()), row.generationTaskId(),
                 parseJsonOrNull(row.generationMetadataJson()), row.hasWorkflow(), base + "/content",
                 hasThumbnail ? base + "/thumbnail" : null, hasPreview ? base + "/preview" : null,
-                new Capabilities(true, true, access.canCurate(), false));
+                new Capabilities(true, true, access.canCurate(), "personal".equals(row.scope()), isProjectCopy));
     }
 
     public AssetList list(long userId, String rawScope, Long projectId, String rawFolderId, String rawView,
@@ -1206,12 +1328,26 @@ public class AssetLibraryService {
         }
         boolean favorite = request.favorite() != null ? request.favorite() : row.favorite();
         boolean curated = request.curated() != null ? request.curated() : row.curated();
-        int updated = repository.updateAssetMetadata(row.id(), request.expectedVersion(), name, folderId,
-                writeTags(tags), favorite, curated, OffsetDateTime.now(ZoneOffset.UTC));
-        if (updated == 0) {
-            loadReadyAsset(row.id());
-            throw be(409, "素材已被其他操作修改，请刷新后重试", "VERSION_CONFLICT");
-        }
+        final AssetRow base = row;
+        final String targetName = name;
+        final String targetFolderId = folderId;
+        final String tagsJson = writeTags(tags);
+        boolean targetChanged = !Objects.equals(targetName, base.displayName())
+                || !Objects.equals(targetFolderId, base.folderId());
+        OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
+        // 改名或移动与查重在同一事务内完成：同作用域同文件夹内撞名（不区分大小写）直接 409，不静默覆盖已有素材。
+        transactionTemplate.executeWithoutResult(status -> {
+            if (targetChanged) {
+                lockAssetName(access, targetFolderId, targetName);
+                assertNoAssetNameConflict(access, targetFolderId, targetName, base.id(), now);
+            }
+            int updated = repository.updateAssetMetadata(base.id(), request.expectedVersion(), targetName,
+                    targetFolderId, tagsJson, favorite, curated, now);
+            if (updated == 0) {
+                loadReadyAsset(base.id());
+                throw be(409, "素材已被其他操作修改，请刷新后重试", "VERSION_CONFLICT");
+            }
+        });
         AssetRow latest = loadReadyAsset(row.id());
         return toView(latest, access);
     }
@@ -1230,6 +1366,14 @@ public class AssetLibraryService {
             loadReadyAsset(row.id());
             throw be(409, "素材已被其他操作修改，请刷新后重试", "VERSION_CONFLICT");
         }
+        cleanupAssetObjects(row);
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("id", row.id());
+        result.put("deleted", true);
+        return result;
+    }
+
+    private void cleanupAssetObjects(AssetRow row) {
         for (String key : new String[] {row.objectKey(), row.thumbnailKey(), row.previewKey()}) {
             if (key == null) {
                 continue;
@@ -1240,10 +1384,353 @@ public class AssetLibraryService {
                 log.warn("删除素材 {} 的对象清理失败: {}", row.id(), exception.getClass().getSimpleName());
             }
         }
-        Map<String, Object> result = new LinkedHashMap<>();
-        result.put("id", row.id());
-        result.put("deleted", true);
-        return result;
+    }
+
+    // ------------------------------------------------------------------ batch (#24)
+
+    /**
+     * 批量收藏/取消收藏/移动/增删标签/删除。请求可携带 scope/projectId 将整批限定在同一个素材库内：
+     * 混入其他个人库或其他项目的 ID 时，该项以 SCOPE_MISMATCH 失败且不产生任何副作用；缺省 scope 时逐项按各自归属鉴权。
+     * 请求级参数/载荷错误整单 400；单项的越权、版本冲突、撞名、标签超限等以 results[i].error 返回，不中断同批其他项。
+     */
+    public BatchResult batch(long userId, BatchAssetsRequest request) {
+        if (request == null) {
+            throw be(400, "请求体不能为空", "INVALID_REQUEST");
+        }
+        String action = request.action() == null ? "" : request.action().trim();
+        if (!BATCH_ACTIONS.contains(action)) {
+            throw be(400, "action 只能是 favorite、unfavorite、move、addTags、removeTags 或 delete", "INVALID_BATCH_ACTION");
+        }
+        List<JsonNode> rawIds = request.assetIds();
+        if (rawIds == null || rawIds.isEmpty()) {
+            throw be(400, "assetIds 不能为空", "INVALID_REQUEST");
+        }
+        if (rawIds.size() > MAX_BATCH_SIZE) {
+            throw be(400, "单次批量操作最多 " + MAX_BATCH_SIZE + " 项", "INVALID_REQUEST");
+        }
+        LinkedHashSet<String> uniqueIds = new LinkedHashSet<>();
+        for (JsonNode node : rawIds) {
+            if (node == null || !node.isTextual() || node.asText().isBlank()) {
+                throw be(400, "assetIds 必须是素材 ID 字符串数组", "INVALID_REQUEST");
+            }
+            if (!uniqueIds.add(node.asText())) {
+                throw be(400, "assetIds 不能包含重复项", "INVALID_REQUEST");
+            }
+        }
+        Access scopeAccess = null;
+        if (request.scope() != null && !request.scope().isBlank()) {
+            scopeAccess = authorizeScope(userId, request.scope(), request.projectId());
+        } else if (request.projectId() != null) {
+            throw be(400, "指定 projectId 时必须同时传 scope", "INVALID_SCOPE");
+        }
+        BatchPayload payload = request.payload();
+        String sharedFolderId = null;
+        String perItemFolderRaw = null;
+        if ("move".equals(action)) {
+            if (payload == null || payload.folderId() == null || payload.folderId().isMissingNode()) {
+                throw be(400, "移动素材必须指定 folderId（UUID、\"root\" 或 null）", "INVALID_FOLDER");
+            }
+            JsonNode node = payload.folderId();
+            if (node.isNull()) {
+                sharedFolderId = null;
+            } else if (node.isTextual()) {
+                String text = node.asText().trim();
+                if (text.isEmpty() || "root".equals(text)) {
+                    sharedFolderId = null;
+                } else if (scopeAccess != null) {
+                    sharedFolderId = requireFolderIn(scopeAccess, text).id();
+                } else {
+                    perItemFolderRaw = text;
+                }
+            } else {
+                throw be(400, "folderId 必须是 UUID 字符串、\"root\" 或 null", "INVALID_FOLDER");
+            }
+        }
+        List<String> tagPayload = null;
+        if ("addTags".equals(action) || "removeTags".equals(action)) {
+            if (payload == null || payload.tags() == null || !payload.tags().isArray()) {
+                throw be(400, "tags 必须是非空字符串数组", "INVALID_TAGS");
+            }
+            List<String> raw = new ArrayList<>();
+            for (JsonNode element : payload.tags()) {
+                if (!element.isTextual()) {
+                    throw be(400, "tags 必须是非空字符串数组", "INVALID_TAGS");
+                }
+                raw.add(element.asText());
+            }
+            tagPayload = normalizeTagList(raw);
+            if (tagPayload.isEmpty()) {
+                throw be(400, "tags 必须包含至少一个有效标签", "INVALID_TAGS");
+            }
+        }
+        if ("delete".equals(action) && (payload == null || !Boolean.TRUE.equals(payload.confirm()))) {
+            throw be(400, "删除素材需要 confirm=true 确认", "DELETE_CONFIRM_REQUIRED");
+        }
+        List<BatchItemResult> results = new ArrayList<>(uniqueIds.size());
+        int succeeded = 0;
+        for (String rawId : uniqueIds) {
+            try {
+                AssetView view = batchOne(userId, scopeAccess, action, rawId, sharedFolderId, perItemFolderRaw,
+                        tagPayload);
+                results.add(new BatchItemResult(rawId, true, null, view));
+                succeeded++;
+            } catch (BusinessException exception) {
+                results.add(new BatchItemResult(rawId, false, toBatchError(exception), null));
+            } catch (RuntimeException exception) {
+                log.warn("批量操作 {} 处理素材 {} 失败: {}", action, rawId, exception.getClass().getSimpleName());
+                results.add(new BatchItemResult(rawId, false,
+                        new BatchError(500, "INTERNAL_ERROR", "操作失败，请稍后重试"), null));
+            }
+        }
+        return new BatchResult(results, results.size(), succeeded, results.size() - succeeded);
+    }
+
+    private static BatchError toBatchError(BusinessException exception) {
+        String code = "REQUEST_FAILED";
+        Object data = exception.getData();
+        if (data instanceof Map<?, ?> map && map.get("code") != null) {
+            code = String.valueOf(map.get("code"));
+        }
+        return new BatchError(exception.getStatus(), code, exception.getMessage());
+    }
+
+    private AssetView batchOne(long userId, Access scopeAccess, String action, String rawId, String sharedFolderId,
+            String perItemFolderRaw, List<String> tagPayload) {
+        String normalized = normalizeUuidOrNull(rawId);
+        if (normalized == null) {
+            throw be(400, "素材 ID 非法", "INVALID_ASSET_ID");
+        }
+        AssetRow row = loadReadyAsset(normalized);
+        Access access = authorizeAssetRead(row, userId);
+        if (scopeAccess != null && !sameOwner(scopeAccess, row.scope(), row.ownerUserId(), row.projectId())) {
+            // 混入其他个人库/其他项目的 ID：即使调用者对两者都有权限，也不得跨库批量写入。
+            throw be(404, "素材不属于当前素材库", "SCOPE_MISMATCH");
+        }
+        switch (action) {
+            case "favorite", "unfavorite" -> {
+                return updateBatchMetadata(access, row, row.displayName(), row.folderId(), row.tagsJson(),
+                        "favorite".equals(action), row.curated());
+            }
+            case "addTags" -> {
+                LinkedHashSet<String> merged = new LinkedHashSet<>(readTags(row.tagsJson()));
+                merged.addAll(tagPayload);
+                if (merged.size() > MAX_TAGS) {
+                    throw be(400, "标签数量不能超过 " + MAX_TAGS, "INVALID_TAGS");
+                }
+                return updateBatchMetadata(access, row, row.displayName(), row.folderId(),
+                        writeTags(new ArrayList<>(merged)), row.favorite(), row.curated());
+            }
+            case "removeTags" -> {
+                List<String> merged = new ArrayList<>(readTags(row.tagsJson()));
+                merged.removeAll(new HashSet<>(tagPayload));
+                return updateBatchMetadata(access, row, row.displayName(), row.folderId(), writeTags(merged),
+                        row.favorite(), row.curated());
+            }
+            case "move" -> {
+                String targetFolderId = scopeAccess != null ? sharedFolderId
+                        : (perItemFolderRaw == null ? null : requireFolderIn(access, perItemFolderRaw).id());
+                if (Objects.equals(targetFolderId, row.folderId())) {
+                    return toView(row, access);
+                }
+                final AssetRow base = row;
+                final String targetName = base.displayName();
+                final String finalFolderId = targetFolderId;
+                OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
+                transactionTemplate.executeWithoutResult(status -> {
+                    lockAssetName(access, finalFolderId, targetName);
+                    assertNoAssetNameConflict(access, finalFolderId, targetName, base.id(), now);
+                    int updated = repository.updateAssetMetadata(base.id(), base.version(), targetName, finalFolderId,
+                            base.tagsJson(), base.favorite(), base.curated(), now);
+                    if (updated == 0) {
+                        loadReadyAsset(base.id());
+                        throw be(409, "素材已被其他操作修改，请刷新后重试", "VERSION_CONFLICT");
+                    }
+                });
+                return toView(loadReadyAsset(base.id()), access);
+            }
+            case "delete" -> {
+                int updated = repository.softDeleteAsset(row.id(), row.version(), OffsetDateTime.now(ZoneOffset.UTC));
+                if (updated == 0) {
+                    loadReadyAsset(row.id());
+                    throw be(409, "素材已被其他操作修改，请刷新后重试", "VERSION_CONFLICT");
+                }
+                cleanupAssetObjects(row);
+                return null;
+            }
+            default -> throw be(400, "不支持的批量操作", "INVALID_BATCH_ACTION");
+        }
+    }
+
+    private AssetView updateBatchMetadata(Access access, AssetRow base, String name, String folderId, String tagsJson,
+            boolean favorite, boolean curated) {
+        int updated = repository.updateAssetMetadata(base.id(), base.version(), name, folderId, tagsJson, favorite,
+                curated, OffsetDateTime.now(ZoneOffset.UTC));
+        if (updated == 0) {
+            loadReadyAsset(base.id());
+            throw be(409, "素材已被其他操作修改，请刷新后重试", "VERSION_CONFLICT");
+        }
+        return toView(loadReadyAsset(base.id()), access);
+    }
+
+    // ------------------------------------------------------------------ #28 复制到项目
+
+    /**
+     * 将已授权可读的素材复制为目标项目内的独立副本（个人素材 → 项目、项目 A → 项目 B）。
+     *
+     * <p>规则：调用者必须能读取来源（个人仅本人；项目仅成员），且是目标项目成员；目标项目已存在同一来源的
+     * 活动副本时幂等返回该副本；来源本身已属于目标项目时直接返回原素材（稳定 ID 引用，不生成新素材）。
+     * 内容先以服务端 copy 写入目标项目独立对象键（不与来源共享对象键/生命周期），再在事务内串行查重并插入元数据；
+     * 冲突或失败时清理本次写入的对象。从个人素材复制出的副本不向其他成员暴露来源素材 ID。</p>
+     */
+    public AssetView copyAssetToProject(long userId, String rawAssetId, CopyAssetRequest request) {
+        CopyAssetRequest body = request == null ? new CopyAssetRequest(null, null, null) : request;
+        if (body.targetProjectId() != null && body.projectId() != null
+                && !body.targetProjectId().equals(body.projectId())) {
+            throw be(400, "目标项目参数不一致", "INVALID_TARGET_PROJECT");
+        }
+        Long requestedTarget = body.targetProjectId() != null ? body.targetProjectId() : body.projectId();
+        if (requestedTarget == null) {
+            throw be(400, "必须指定目标项目", "TARGET_PROJECT_REQUIRED");
+        }
+        if (requestedTarget <= 0) {
+            throw be(400, "目标项目不合法", "INVALID_TARGET_PROJECT");
+        }
+        long targetProjectId = requestedTarget;
+        String key = normalizeIdempotencyKey(body.idempotencyKey());
+        AssetRow source = loadReadyAsset(rawAssetId);
+        authorizeAssetRead(source, userId);
+        ProjectAccess project = projectAccess(targetProjectId, userId);
+        Access targetAccess = new Access("project", null, targetProjectId, project.canManage(), userId);
+        if (key != null) {
+            CopyOperationRow existing = repository.findCopyOperation(userId, key);
+            if (existing != null) {
+                return replayCopy(existing, targetProjectId, source.id(), targetAccess);
+            }
+        }
+        if ("project".equals(source.scope()) && Objects.equals(source.projectId(), targetProjectId)) {
+            return toView(source, targetAccess);
+        }
+        if (key == null) {
+            // 缺省幂等键：目标项目已有同一来源的活动副本时直接复用，不重复建副本。
+            AssetRow existingCopy = repository.findActiveAssetCopy(targetProjectId, source.id());
+            if (existingCopy != null) {
+                return toView(existingCopy, targetAccess);
+            }
+        }
+        ensureStorageReady();
+        UUID copyUuid = UUID.randomUUID();
+        String copyId = copyUuid.toString();
+        String newOriginal = StorageObjectKeys.original("project", null, targetProjectId, copyUuid, 1L);
+        String newThumbnail = source.thumbnailKey() == null ? null
+                : StorageObjectKeys.thumbnail("project", null, targetProjectId, copyUuid, 1L);
+        String newPreview = source.previewKey() == null ? null
+                : StorageObjectKeys.preview("project", null, targetProjectId, copyUuid, 1L);
+        List<String> writtenKeys = new ArrayList<>();
+        try {
+            storage.copy(source.objectKey(), newOriginal, source.mimeType());
+            writtenKeys.add(newOriginal);
+            if (newThumbnail != null) {
+                storage.copy(source.thumbnailKey(), newThumbnail, "image/png");
+                writtenKeys.add(newThumbnail);
+            }
+            if (newPreview != null) {
+                storage.copy(source.previewKey(), newPreview, "image/png");
+                writtenKeys.add(newPreview);
+            }
+        } catch (RuntimeException exception) {
+            discardQuietly(writtenKeys);
+            throw translateCopyFailure(exception);
+        }
+        OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
+        Long sourceProjectId = "project".equals(source.scope()) ? source.projectId() : null;
+        AssetRow copyRow = new AssetRow(copyId, "project", null, targetProjectId, "copied", source.mediaType(),
+                source.displayName(), source.mimeType(), source.sizeBytes(), newOriginal, newThumbnail, newPreview,
+                source.sha256(), source.width(), source.height(), source.durationMs(), null, "[]", false, true,
+                "ready", 1L, source.id(), source.version(), sourceProjectId, source.scope(), userId, null, now,
+                null, null, false, userId, now, now, null);
+        AssetRow[] result = new AssetRow[1];
+        try {
+            if (key != null) {
+                CopyOperationRow operation = new CopyOperationRow(0L, userId, key, "copy", source.id(),
+                        targetProjectId, copyId, 1L, 1L, source.version(), now);
+                transactionTemplate.executeWithoutResult(status -> {
+                    repository.insertCopiedAsset(copyRow);
+                    repository.insertCopyOperation(operation);
+                });
+                result[0] = copyRow;
+            } else {
+                transactionTemplate.executeWithoutResult(status -> {
+                    repository.lockCopyKey("asset-copy:" + targetProjectId + ":" + source.id());
+                    AssetRow existing = repository.findActiveAssetCopy(targetProjectId, source.id());
+                    if (existing != null) {
+                        result[0] = existing;
+                        return;
+                    }
+                    repository.insertCopiedAsset(copyRow);
+                    result[0] = copyRow;
+                });
+            }
+        } catch (RuntimeException exception) {
+            discardQuietly(writtenKeys);
+            if (exception instanceof DuplicateKeyException
+                    || exception instanceof DataIntegrityViolationException) {
+                if (key != null) {
+                    CopyOperationRow raced = repository.findCopyOperation(userId, key);
+                    if (raced != null) {
+                        return replayCopy(raced, targetProjectId, source.id(), targetAccess);
+                    }
+                } else {
+                    AssetRow raced = repository.findActiveAssetCopy(targetProjectId, source.id());
+                    if (raced != null) {
+                        return toView(raced, targetAccess);
+                    }
+                }
+                throw be(409, "请求与现有数据冲突，请重试", "CONFLICT");
+            }
+            throw translateCopyFailure(exception);
+        }
+        if (!copyId.equals(result[0].id())) {
+            // 并发复制已由另一请求落库：清理本次多余对象，返回已存在副本。
+            discardQuietly(writtenKeys);
+        }
+        return toView(loadReadyAsset(result[0].id()), targetAccess);
+    }
+
+    private AssetView replayCopy(CopyOperationRow operation, long targetProjectId, String sourceAssetId,
+            Access targetAccess) {
+        if (!"copy".equals(operation.operation()) || !Objects.equals(operation.sourceAssetId(), sourceAssetId)
+                || operation.targetProjectId() != targetProjectId) {
+            throw be(409, "幂等键已用于不同的复制请求", "IDEMPOTENCY_KEY_CONFLICT");
+        }
+        AssetRow copy = repository.findAsset(operation.targetAssetId());
+        if (copy == null || !"ready".equals(copy.status()) || copy.deletedAt() != null) {
+            throw be(409, "该幂等键对应的副本已不存在，请使用新的幂等键重新复制", "COPY_TARGET_GONE");
+        }
+        return toView(copy, targetAccess);
+    }
+
+    private BusinessException translateCopyFailure(RuntimeException exception) {
+        if (exception instanceof BusinessException business) {
+            return business;
+        }
+        if (exception instanceof StorageExceptions.StorageObjectNotFoundException) {
+            return be(409, "原件内容暂不可用，请稍后再试", "SOURCE_UNAVAILABLE");
+        }
+        if (exception instanceof StorageExceptions.StorageObjectTooLargeException) {
+            return be(413, "文件超过体积上限", "FILE_TOO_LARGE");
+        }
+        log.warn("复制素材到项目失败: {}", exception.getClass().getSimpleName());
+        return be(502, "对象存储暂不可用", "STORAGE_UNAVAILABLE");
+    }
+
+    private void discardQuietly(List<String> keys) {
+        for (String key : keys) {
+            try {
+                storage.delete(key);
+            } catch (RuntimeException exception) {
+                log.warn("清理复制素材的残留对象失败: {}", exception.getClass().getSimpleName());
+            }
+        }
     }
 
     // ------------------------------------------------------------------ folders
@@ -1295,10 +1782,10 @@ public class AssetLibraryService {
             if (folder.ownerUserId() == null || folder.ownerUserId() != userId) {
                 throw be(404, "文件夹不存在", "FOLDER_NOT_FOUND");
             }
-            return new Access("personal", userId, null, true);
+            return new Access("personal", userId, null, true, userId);
         }
         ProjectAccess access = projectAccess(folder.projectId(), userId);
-        return new Access("project", null, folder.projectId(), access.canManage());
+        return new Access("project", null, folder.projectId(), access.canManage(), userId);
     }
 
     private static FolderView toFolderView(FolderCountRow row) {
@@ -1396,7 +1883,7 @@ public class AssetLibraryService {
                 } else {
                     String candidate = normalizeUuidOrNull(text);
                     if (candidate == null) {
-                        throw be(404, "目标父文件夹不存在", "FOLDER_NOT_FOUND");
+                        throw be(400, "parentId 必须是 UUID 字符串、\"root\" 或 null", "INVALID_FOLDER");
                     }
                     if (candidate.equals(folder.id())) {
                         throw be(400, "文件夹不能作为自己的父级", "FOLDER_CYCLE");
@@ -1431,8 +1918,12 @@ public class AssetLibraryService {
     private boolean isDescendantOrSelf(String candidateId, String ancestorId) {
         String current = candidateId;
         int guard = 0;
-        while (current != null && guard++ < 512) {
+        while (current != null) {
             if (current.equals(ancestorId)) {
+                return true;
+            }
+            if (guard++ >= 512) {
+                // 防御：异常脏数据成环时按“是后代”拒绝，绝不放行潜在循环。
                 return true;
             }
             FolderRow row = repository.findFolder(current);
@@ -1441,7 +1932,7 @@ public class AssetLibraryService {
             }
             current = row.parentId();
         }
-        return true;
+        return false;
     }
 
     public Map<String, Object> deleteFolder(long userId, String rawFolderId) {

@@ -63,3 +63,17 @@ TakeOne 本地开发只需两个进程，均由脚本管理：
 - 不要手工在单次工具调用里用 `Start-Process` / `cmd /c start` 拉起服务：工具调用结束时子进程会被回收；服务必须交给受管后台作业中的 `bun run dev:stack`（脚本内部常驻并托管子进程）。
 - 看到 `spawn EPERM` 或 `Failed to start process` 时，不要改 Vite 源码或依赖：DSH 沙箱下 Node/Bun 无法自行 spawn 子进程，使用 PowerShell 管理器与 `scripts/devVitePreload.cjs` 即可。
 - 启动失败先看脚本自动打印的日志末尾，或直接读 `.tmp/dev-stack/` 下的四个日志，不要凭猜测反复重启或重装依赖。前端先于后端就绪时 `web.err.log` 可能出现短暂的 `ECONNREFUSED 127.0.0.1:3000`；只要 `bun run dev:status` 通过就属于正常启动窗口。
+
+## 存量迁移与一次性切换（本地演练）
+
+- `#40` 新增管理员接口 `/api/admin/storage-migration/**`（`status`、`jobs`、`jobs/{id}`、`jobs/{id}/run`、`jobs/{id}/items`、`cutover`、`rollback`），仅 `admin` 可用。默认 `phase=legacy`，旧 `/api/assets/**` 与 `/api/ffmpeg/**` 行为不变；`cutover` 后这两个前缀返回 `409 LEGACY_STORAGE_DISABLED`，`rollback` 立即恢复。`cutover` 期间项目/用户旧本地目录不再被创建、移动、清理或做旧快照同步，旧文件保留原位供回滚。
+- 对象存储通过 `.env.local`/环境变量的 `TOONFLOW_STORAGE_*` 配置（见 `.env.example`），不要把密钥打印到日志或提交到 Git。
+- 本地演练只用隔离 schema 集成测试 `LegacyStorageMigrationIntegrationTest`（真实 HTTP + 远程 PG 隔离 schema + 真实 RustFS，测试对象写 `tests/<schema>/` 前缀并在结束后清理），**不要**对共享开发库或既有 `ragent-*` 桶内容直接执行 `cutover`：
+
+  ```powershell
+  $env:MAVEN_OPTS="-Dmaven.repo.local=D:\apache-maven-3.9.4-bin\apache-maven-3.9.4\mvn_repo"
+  mvn -o -B -ntp -f apps/server/pom.xml test -Dtest=LegacyStorageMigrationIntegrationTest -DfailIfNoTests=false
+  ```
+
+- 本地切换后如需回到旧路径，调用 `POST /api/admin/storage-migration/rollback`（body `{"jobId":"<当前生效 jobId>"}`）；不要删除旧目录或 `storage_migration_*` 记录来“复位”。
+- 本次未包含：真浏览器 E2E（沙箱无 Chromium/Edge）、停用旧目录后的真实重启演练（需 `#38/#39` 等运行时切换合入后再跑）。完整切换前检查、故障恢复矩阵与基线限制见 [部署手册第 8 节](../deploymentRunbook.md#8-存量迁移校验与一次性切换40)。

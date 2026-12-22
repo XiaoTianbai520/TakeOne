@@ -387,10 +387,106 @@ test("素材库浮窗保存成品并从浮窗拖回画布", async ({ page }) => 
   await expect(ownership).toContainText("当前归属：个人素材库（仅自己可见）");
   await expect(library.getByText("私有.png", { exact: true })).toBeVisible();
   await expect(library.getByText("收藏.png", { exact: true })).toHaveCount(0);
+  // #26 个人素材复制到项目：明确展示目标项目、共享范围与内容；取消不留记录，确认后得到独立项目副本。
+  const copyDialog = page.locator('[data-testid="asset-copy-dialog"]');
+  const copyTarget = page.locator('[data-testid="asset-copy-target"]');
+  const copyConfirm = page.locator('[data-testid="asset-copy-confirm"]');
+  const copySummary = page.locator('[data-testid="asset-copy-summary"]');
+  const shareScope = page.locator('[data-testid="asset-copy-share-scope"]');
+  const operationNotice = library.locator('[data-testid="asset-copy-update-notice"]');
+  const privateCard = library.locator(".assetCard").filter({ hasText: "私有.png" });
+  const pickCopyTarget = async () => {
+    await expect(copyDialog).toBeVisible();
+    await expect(copyDialog.getByText("仅列出你有写入权限的项目")).toBeVisible();
+    await copyTarget.click();
+    await page.locator(".el-select-dropdown__item:visible", { hasText: "素材复用" }).first().click();
+  };
+  await privateCard.hover();
+  await privateCard.locator('[data-testid="asset-copy-trigger"]').click();
+  await expect(copyDialog).toBeVisible();
+  await expect(copyConfirm).toBeDisabled();
+  await expect(copySummary).toHaveCount(0);
+  await pickCopyTarget();
+  await expect(copySummary).toBeVisible();
+  await expect(copySummary).toContainText("内容：私有.png");
+  await expect(copySummary).toContainText("v1");
+  await expect(copySummary).toContainText("独立素材 ID");
+  await expect(shareScope).toContainText("目标项目「素材复用」");
+  await expect(shareScope).toContainText("全体成员可读");
+  await expect(shareScope).toContainText("不会共享你的个人原件或私有上下文");
+  await expect(copyConfirm).toBeEnabled();
+  await page.locator('[data-testid="asset-copy-cancel"]').click();
+  await expect(copyDialog).toBeHidden();
+  await projectTab.click();
+  await expect(ownership).toContainText("当前归属：项目素材库「素材复用」");
+  await expect(library.locator(".assetCard").filter({ hasText: "私有.png" })).toHaveCount(0);
+  await expect(operationNotice).toHaveCount(0);
+  await personalTab.click();
+  await expect(ownership).toContainText("当前归属：个人素材库（仅自己可见）");
+  await expect(privateCard).toBeVisible();
+  await privateCard.hover();
+  await privateCard.locator('[data-testid="asset-copy-trigger"]').click();
+  await pickCopyTarget();
+  await expect(copySummary).toBeVisible();
+  await expect(copyConfirm).toBeEnabled();
+  await copyConfirm.click();
+  await expect(copyDialog).toBeHidden();
+  await expect(operationNotice).toBeVisible();
+  await expect(operationNotice).toContainText("已复制到项目「素材复用」");
+  await expect(operationNotice).toContainText("素材 ID");
+  await expect(privateCard).toHaveCount(1);
   await projectTab.click();
   await expect(ownership).toContainText("当前归属：项目素材库「素材复用」");
   await expect(savedAsset).toBeVisible();
-  await expect(library.getByText("私有.png", { exact: true })).toHaveCount(0);
+  const projectCopyCard = library
+    .locator(".assetCard")
+    .filter({ hasText: "私有.png" })
+    .filter({ has: page.locator('[data-testid="asset-update-source-trigger"]') });
+  const projectCopyProvenance = projectCopyCard.locator('[data-testid="asset-copy-provenance"]');
+  await expect(projectCopyCard).toHaveCount(1);
+  await expect(projectCopyProvenance).toContainText("副本 · 来源 个人素材库 v1");
+  // #26 主动更新：原件升版不自动同步；取消不改动副本，确认后保留项目素材 ID 并显示当前同步结果。
+  const personalListRes = await page.request.get("/api/asset-library/assets?scope=personal&view=recent&size=100");
+  expect(personalListRes.status()).toBe(200);
+  const personalPayload = (await personalListRes.json()) as {
+    data?: { items?: Array<{ id: string; name: string; version: number }> };
+  };
+  const privateOriginal = (personalPayload.data?.items ?? []).find(item => item.name === "私有.png");
+  if (!privateOriginal) throw new Error("个人素材库未找到原件 私有.png");
+  const renameRes = await page.request.patch(`/api/asset-library/assets/${privateOriginal.id}`, {
+    data: { expectedVersion: privateOriginal.version, name: "私有-新版.png" },
+  });
+  expect(renameRes.status()).toBe(200);
+  await expect(projectCopyProvenance).toContainText("副本 · 来源 个人素材库 v1");
+  const updateDialog = page.locator('[data-testid="asset-update-dialog"]');
+  const updateStatus = page.locator('[data-testid="asset-update-status"]');
+  const updateConfirm = page.locator('[data-testid="asset-update-confirm"]');
+  await projectCopyCard.hover();
+  await projectCopyCard.locator('[data-testid="asset-update-source-trigger"]').click();
+  await expect(updateDialog).toBeVisible();
+  await expect(updateStatus).toContainText("原件已有新版本 v2");
+  await expect(updateStatus).toContainText("上次同步自原件 v1");
+  await expect(updateConfirm).toBeEnabled();
+  await page.locator('[data-testid="asset-update-cancel"]').click();
+  await expect(updateDialog).toBeHidden();
+  await expect(projectCopyProvenance).toContainText("副本 · 来源 个人素材库 v1");
+  await expect(projectCopyCard).toHaveCount(1);
+  await projectCopyCard.hover();
+  await projectCopyCard.locator('[data-testid="asset-update-source-trigger"]').click();
+  await expect(updateDialog).toBeVisible();
+  await expect(updateStatus).toContainText("原件已有新版本 v2");
+  await expect(updateConfirm).toBeEnabled();
+  await updateConfirm.click();
+  await expect(updateDialog).toBeHidden();
+  await expect(operationNotice).toBeVisible();
+  await expect(operationNotice).toContainText("已从原件更新「私有.png」");
+  await expect(operationNotice).toContainText("副本 v2");
+  await expect(operationNotice).toContainText("当前同步自原件 v2");
+  await expect(operationNotice).toContainText("素材 ID 保持不变");
+  await expect(projectCopyProvenance).toContainText("副本 · 来源 个人素材库 v2");
+  await expect(projectCopyCard).toHaveCount(1);
+  await expect(savedAsset).toBeVisible();
+  await expect(library.getByText("私有-新版.png", { exact: true })).toHaveCount(0);
   const paneBefore = await pane.boundingBox();
   const transformPane = page.locator(".vue-flow__transformationpane");
   const transformBefore = await transformPane.evaluate(element => element.getAttribute("style"));
@@ -401,6 +497,83 @@ test("素材库浮窗保存成品并从浮窗拖回画布", async ({ page }) => 
   await expect(library).toBeVisible();
   await assetsButton.click();
   await expect(library).toHaveCount(0);
+});
+
+test("素材库批量导入、文件夹移动与标签在重开后保留", async ({ page }) => {
+  await createProject(page, "批量导入");
+  const assetsButton = page.locator(".workspaceDock .assetsButton");
+  const library = page.locator("#workspaceAssets");
+  await assetsButton.click();
+  await expect(library).toBeVisible();
+  await expect(library.locator('[data-testid="asset-scope-ownership"]')).toContainText("当前归属：项目素材库「批量导入」");
+
+  // 1. 确认前列出文件与目标空间；开始导入后逐项显示结果，完成不残留待处理内容。
+  await library.locator('[data-testid="asset-upload-trigger"]').click();
+  const importDialog = page.getByRole("dialog", { name: "导入素材" });
+  await expect(importDialog).toBeVisible();
+  await expect(importDialog.getByTestId("asset-import-target")).toContainText("项目素材库「批量导入」");
+  await expect(importDialog.getByTestId("asset-import-start")).toBeDisabled();
+  const [chooser] = await Promise.all([
+    page.waitForEvent("filechooser"),
+    importDialog.locator('[data-testid="asset-pick-files"]').click(),
+  ]);
+  await chooser.setFiles([
+    {
+      name: "设定稿.png",
+      mimeType: "image/png",
+      buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aXe0AAAAASUVORK5CYII=", "base64"),
+    },
+    { name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("镜头备注") },
+  ]);
+  await expect(importDialog.locator('[data-testid="asset-import-entry"]')).toHaveCount(2);
+  await expect(importDialog.getByTestId("asset-import-start")).toBeEnabled();
+  await importDialog.getByTestId("asset-import-start").click();
+  await expect(importDialog.locator('[data-testid="asset-import-entry"].status-done')).toHaveCount(2, { timeout: 30000 });
+  await expect(importDialog.getByTestId("asset-import-summary")).toContainText("已导入 2 / 2");
+  await importDialog.getByRole("button", { name: "完成", exact: true }).click();
+  await expect(importDialog).toBeHidden();
+  await expect(library.getByText("设定稿.png", { exact: true })).toBeVisible();
+  await expect(library.getByText("notes.txt", { exact: true })).toBeVisible();
+
+  // 2. 新建文件夹后把素材移动进去（同空间内整理，素材 ID 不变）。
+  await library.getByRole("button", { name: "新建文件夹", exact: true }).click();
+  const nameBox = page.locator(".el-message-box");
+  await expect(nameBox).toBeVisible();
+  await nameBox.locator("input").fill("分镜");
+  await nameBox.getByRole("button", { name: "创建", exact: true }).click();
+  await expect(library.locator("button.folderItemTree", { hasText: "分镜" })).toBeVisible();
+  await library.getByRole("button", { name: "全部素材", exact: true }).click();
+  const card = library.locator("article.assetCard", { hasText: "设定稿.png" });
+  await card.hover();
+  await card.getByRole("button", { name: "移动素材 设定稿.png" }).click();
+  const moveDialog = page.getByTestId("asset-move-dialog");
+  await expect(moveDialog).toBeVisible();
+  await moveDialog.getByTestId("asset-move-select").selectOption({ label: "分镜" });
+  await moveDialog.getByTestId("asset-move-confirm").click();
+  await expect(moveDialog).toBeHidden();
+  await expect(library.locator("button.folderItemTree", { hasText: "分镜" })).toContainText("1");
+
+  // 3. 在预览侧栏编辑标签。
+  await card.click();
+  const previewDialog = page.getByRole("dialog", { name: "素材预览" });
+  await expect(previewDialog).toBeVisible();
+  await previewDialog.getByRole("textbox", { name: "添加标签" }).fill("角色");
+  await previewDialog.getByRole("textbox", { name: "添加标签" }).press("Enter");
+  await expect(previewDialog.getByRole("button", { name: "移除标签 角色" })).toBeVisible();
+  await previewDialog.getByRole("button", { name: "关闭预览" }).click();
+  await expect(previewDialog).toBeHidden();
+
+  // 4. 重开工作台与素材库：层级、素材所在文件夹与标签均保留。
+  await page.reload();
+  await expect(assetsButton).toBeVisible({ timeout: 15000 });
+  await assetsButton.click();
+  await expect(library).toBeVisible();
+  await expect(library.getByRole("group", { name: "按标签筛选" }).getByRole("button", { name: /#角色/ })).toBeVisible();
+  const folderRow = library.locator("button.folderItemTree", { hasText: "分镜" });
+  await expect(folderRow).toBeVisible();
+  await folderRow.click();
+  await expect(library.getByText("设定稿.png", { exact: true })).toBeVisible();
+  await expect(library.getByText("notes.txt", { exact: true })).toHaveCount(0);
 });
 
 test("画布自动保存文本节点，重新打开能恢复正文", async ({ page }) => {
