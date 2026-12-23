@@ -2,7 +2,6 @@ package com.toonflow.server.service.asset;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.toonflow.server.common.BusinessException;
 import com.toonflow.server.media.entity.MediaGenerationTask;
@@ -19,9 +18,7 @@ import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
-import java.util.Iterator;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -53,19 +50,7 @@ public class GeneratedAssetCaptureService {
     private static final String ORIGIN_GENERATED = "generated";
     private static final String SOURCE_DRY_RUN = "dry_run";
     private static final int MAX_OUTPUTS = 16;
-    private static final int MAX_STRING_LENGTH = 2000;
-    private static final int MAX_ARRAY_ELEMENTS = 32;
     private static final int MAX_SANITIZE_DEPTH = 6;
-
-    /** 归一化（小写、去掉 _ 和 -）后命中即丢弃的参数键：凭据、临时链接与费用信息。 */
-    private static final Set<String> SENSITIVE_KEYS = Set.of(
-            "apikey", "apikeys", "apikeyid", "authorization", "auth", "cookie", "setcookie", "token", "accesstoken",
-            "refreshtoken", "idtoken", "session", "sessionid", "secret", "clientsecret", "secretkey", "accesskey",
-            "accesskeyid", "privatekey", "password", "passwd", "pwd", "credential", "credentials", "signature",
-            "sign", "xamzsignature", "xamzcredential", "xamzsecuritytoken", "presignedurl", "signedurl", "tempurl",
-            "downloadurl", "url", "uri", "imageurl", "videourl", "audiourl", "fileurl", "outputurl", "callbackurl",
-            "webhook", "endpoint", "headers", "cost", "costs", "price", "fee", "fees", "billing", "usage",
-            "balance", "credit", "credits", "quota", "externalcost", "amount");
 
     private final AssetRepository repository;
     private final ObjectStorage storage;
@@ -431,94 +416,13 @@ public class GeneratedAssetCaptureService {
         if (nonBlank(originalFileName)) {
             meta.put("originalFileName", originalFileName);
         }
-        JsonNode sanitized = sanitize(payload, 0);
+        JsonNode sanitized = GeneratedContentSanitizer.sanitize(objectMapper, payload, MAX_SANITIZE_DEPTH, "", null);
         meta.set("params", sanitized == null ? objectMapper.createObjectNode() : sanitized);
         try {
             return objectMapper.writeValueAsString(meta);
         } catch (IOException exception) {
             throw be(500, "生成产物元数据序列化失败", "CAPTURE_METADATA_FAILED");
         }
-    }
-
-    private JsonNode sanitize(JsonNode node, int depth) {
-        if (node == null || node.isNull() || node.isMissingNode() || depth > MAX_SANITIZE_DEPTH) {
-            return null;
-        }
-        if (node.isObject()) {
-            ObjectNode result = objectMapper.createObjectNode();
-            Iterator<Map.Entry<String, JsonNode>> fields = node.fields();
-            while (fields.hasNext()) {
-                Map.Entry<String, JsonNode> field = fields.next();
-                String key = field.getKey();
-                if (isSensitiveKey(key)) {
-                    continue;
-                }
-                JsonNode value = sanitize(field.getValue(), depth + 1);
-                if (value != null) {
-                    result.set(key, value);
-                }
-            }
-            return result;
-        }
-        if (node.isArray()) {
-            ArrayNode result = objectMapper.createArrayNode();
-            int count = 0;
-            for (JsonNode element : node) {
-                if (count >= MAX_ARRAY_ELEMENTS) {
-                    break;
-                }
-                JsonNode value = sanitize(element, depth + 1);
-                if (value != null) {
-                    result.add(value);
-                    count++;
-                }
-            }
-            return result;
-        }
-        if (node.isTextual()) {
-            return sanitizeText(node.textValue());
-        }
-        if (node.isNumber() || node.isBoolean()) {
-            return node;
-        }
-        return null;
-    }
-
-    private JsonNode sanitizeText(String raw) {
-        String text = raw;
-        if (text.length() > MAX_STRING_LENGTH) {
-            text = text.substring(0, MAX_STRING_LENGTH);
-        }
-        String lower = text.trim().toLowerCase(Locale.ROOT);
-        if (lower.startsWith("http://") || lower.startsWith("https://") || lower.startsWith("data:")
-                || lower.startsWith("blob:") || lower.startsWith("s3:") || lower.startsWith("oss:")
-                || lower.startsWith("file:") || lower.contains("x-amz-signature") || lower.contains("awsaccesskeyid")) {
-            return null;
-        }
-        if (text.matches("^[A-Za-z]:[\\\\/].*") || text.matches("^/(?:Users|home|var|tmp|opt|mnt|etc)/.*")) {
-            return null;
-        }
-        return objectMapper.getNodeFactory().textNode(text);
-    }
-
-    private static boolean isSensitiveKey(String rawKey) {
-        if (rawKey == null) {
-            return true;
-        }
-        String lowerRaw = rawKey.toLowerCase(Locale.ROOT).trim();
-        if (lowerRaw.startsWith("x-")) {
-            return true;
-        }
-        String key = lowerRaw.replace("_", "").replace("-", "");
-        if (key.isEmpty()) {
-            return true;
-        }
-        if (SENSITIVE_KEYS.contains(key)) {
-            return true;
-        }
-        return key.contains("secret") || key.contains("password") || key.contains("token") || key.contains("apikey")
-                || key.contains("credential") || key.contains("signature") || key.contains("authorization")
-                || key.contains("cookie");
     }
 
     // ------------------------------------------------------------------ helpers

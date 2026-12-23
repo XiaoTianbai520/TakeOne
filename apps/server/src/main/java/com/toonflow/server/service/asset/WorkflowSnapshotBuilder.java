@@ -23,18 +23,7 @@ public final class WorkflowSnapshotBuilder {
     public static final int SCHEMA_VERSION = 1;
     public static final String SAVE_COMPLETE = "COMPLETE";
 
-    private static final int MAX_STRING_LENGTH = 2000;
-    private static final int MAX_ARRAY_ELEMENTS = 32;
     private static final int MAX_SANITIZE_DEPTH = 8;
-
-    private static final Set<String> SENSITIVE_KEYS = Set.of(
-            "apikey", "apikeys", "apikeyid", "authorization", "auth", "cookie", "setcookie", "token", "accesstoken",
-            "refreshtoken", "idtoken", "session", "sessionid", "secret", "clientsecret", "secretkey", "accesskey",
-            "accesskeyid", "privatekey", "password", "passwd", "pwd", "credential", "credentials", "signature",
-            "sign", "xamzsignature", "xamzcredential", "xamzsecuritytoken", "presignedurl", "signedurl", "tempurl",
-            "downloadurl", "url", "uri", "imageurl", "videourl", "audiourl", "fileurl", "outputurl", "callbackurl",
-            "webhook", "endpoint", "headers", "cost", "costs", "price", "fee", "fees", "billing", "usage",
-            "balance", "credit", "credits", "quota", "externalcost", "amount");
 
     private static final Map<String, String> INPUT_FIELD_KINDS = new LinkedHashMap<>();
 
@@ -103,7 +92,7 @@ public final class WorkflowSnapshotBuilder {
         }
 
         // 定义：脱敏后深拷贝，保证与节点/连接同源
-        JsonNode sanitizedDefinition = sanitize(rawDefinition.deepCopy(), "definition", 0, mapper, redactions);
+        JsonNode sanitizedDefinition = GeneratedContentSanitizer.sanitize(mapper, rawDefinition, MAX_SANITIZE_DEPTH, "definition", redactions);
         if (sanitizedDefinition == null || !sanitizedDefinition.isObject()) {
             sanitizedDefinition = mapper.createObjectNode();
         }
@@ -158,8 +147,8 @@ public final class WorkflowSnapshotBuilder {
         snapshot.set("links", links);
 
         // 参数：脱敏并记录每项剔除
-        JsonNode sanitizedParams = sanitize(payload == null ? mapper.createObjectNode() : payload.deepCopy(),
-                "params", 0, mapper, redactions);
+        JsonNode sanitizedParams = GeneratedContentSanitizer.sanitize(mapper, payload == null ? mapper.createObjectNode() : payload,
+                MAX_SANITIZE_DEPTH, "params", redactions);
         if (sanitizedParams instanceof ObjectNode paramsObject) {
             paramsObject.remove("preserveWorkflow");
             snapshot.set("params", paramsObject);
@@ -226,11 +215,11 @@ public final class WorkflowSnapshotBuilder {
                     }
                 }
                 if (path == null || path.isBlank()) {
-                    redact(redactions, elementPath, "输入引用缺少可保存的工作区路径");
+                    GeneratedContentSanitizer.redact(redactions, elementPath, "输入引用缺少可保存的工作区路径");
                     continue;
                 }
                 if (!isShareableWorkspacePath(path)) {
-                    redact(redactions, elementPath, "外部地址、绝对路径或越界输入引用不可保存");
+                    GeneratedContentSanitizer.redact(redactions, elementPath, "外部地址、绝对路径或越界输入引用不可保存");
                     continue;
                 }
                 String normalizedPath = path.trim();
@@ -270,99 +259,6 @@ public final class WorkflowSnapshotBuilder {
             return false;
         }
         return !text.contains("?x-amz-signature") && !text.contains("..");
-    }
-
-    // ------------------------------------------------------------------ sanitizer
-
-    private static JsonNode sanitize(JsonNode node, String path, int depth, ObjectMapper mapper, ArrayNode redactions) {
-        if (node == null || node.isNull() || node.isMissingNode()) {
-            return null;
-        }
-        if (depth > MAX_SANITIZE_DEPTH) {
-            redact(redactions, path, "嵌套层级超出可保存上限");
-            return null;
-        }
-        if (node.isObject()) {
-            ObjectNode result = mapper.createObjectNode();
-            Iterator<Map.Entry<String, JsonNode>> fields = node.fields();
-            while (fields.hasNext()) {
-                Map.Entry<String, JsonNode> field = fields.next();
-                String key = field.getKey();
-                String childPath = path.isEmpty() ? key : path + "." + key;
-                if (isSensitiveKey(key)) {
-                    redact(redactions, childPath, "凭据、令牌、认证头或临时地址字段不可保存");
-                    continue;
-                }
-                JsonNode value = sanitize(field.getValue(), childPath, depth + 1, mapper, redactions);
-                if (value != null) {
-                    result.set(key, value);
-                }
-            }
-            return result;
-        }
-        if (node.isArray()) {
-            ArrayNode result = mapper.createArrayNode();
-            int count = 0;
-            for (int i = 0; i < node.size(); i++) {
-                String childPath = path + "[" + i + "]";
-                if (count >= MAX_ARRAY_ELEMENTS) {
-                    redact(redactions, childPath, "数组元素超出可保存上限");
-                    continue;
-                }
-                JsonNode value = sanitize(node.get(i), childPath, depth + 1, mapper, redactions);
-                if (value != null) {
-                    result.add(value);
-                    count++;
-                }
-            }
-            return result;
-        }
-        if (node.isTextual()) {
-            String text = node.textValue();
-            String lower = text.trim().toLowerCase(Locale.ROOT);
-            if (lower.startsWith("http://") || lower.startsWith("https://") || lower.startsWith("data:")
-                    || lower.startsWith("blob:") || lower.startsWith("s3:") || lower.startsWith("oss:")
-                    || lower.startsWith("file:") || lower.contains("x-amz-signature")
-                    || lower.contains("awsaccesskeyid")) {
-                redact(redactions, path, "临时地址或外部链接不可保存");
-                return null;
-            }
-            if (text.matches("^[A-Za-z]:[\\\\/].*") || text.matches("^/(?:Users|home|var|tmp|opt|mnt|etc)/.*")) {
-                redact(redactions, path, "本地绝对路径不可保存");
-                return null;
-            }
-            return mapper.getNodeFactory().textNode(truncate(text, MAX_STRING_LENGTH));
-        }
-        if (node.isNumber() || node.isBoolean()) {
-            return node;
-        }
-        return null;
-    }
-
-    private static void redact(ArrayNode redactions, String path, String reason) {
-        ObjectNode item = redactions.addObject();
-        item.put("path", path);
-        item.put("reason", reason);
-    }
-
-    private static boolean isSensitiveKey(String rawKey) {
-        if (rawKey == null) {
-            return true;
-        }
-        String lowerRaw = rawKey.toLowerCase(Locale.ROOT).trim();
-        if (lowerRaw.startsWith("x-")) {
-            return true;
-        }
-        String key = lowerRaw.replace("_", "").replace("-", "");
-        if (key.isEmpty()) {
-            return true;
-        }
-        if (SENSITIVE_KEYS.contains(key)) {
-            return true;
-        }
-        return key.contains("secret") || key.contains("password") || key.contains("token") || key.contains("apikey")
-                || key.contains("credential") || key.contains("signature") || key.contains("authorization")
-                || key.contains("cookie");
     }
 
     private static <T> Iterable<T> iterable(Iterator<T> iterator) {

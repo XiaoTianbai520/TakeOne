@@ -88,6 +88,9 @@ class GeneratedAssetCaptureIntegrationTest extends AbstractServerIntegrationTest
         payload.put("authorization", "Bearer top-secret");
         payload.put("callbackUrl", "https://temp.example.com/cb?X-Amz-Signature=abc");
         payload.put("cost", 1.25);
+        payload.put("longSigned", "x".repeat(2100) + " X-Amz-Signature=fixture");
+        payload.put("longAllowed", "a".repeat(2100));
+        payload.put("privatePath", " C:\\Users\\fixture\\private.png");
         ObjectNode advanced = payload.putObject("advanced");
         advanced.put("token", "session-token");
         advanced.put("temperature", 0.7);
@@ -152,6 +155,9 @@ class GeneratedAssetCaptureIntegrationTest extends AbstractServerIntegrationTest
         assertThat(meta.path("params").path("prompt").asText()).isEqualTo("一只在雪地里的狐狸");
         assertThat(meta.path("params").path("seed").asLong()).isEqualTo(12345L);
         assertThat(meta.path("params").path("steps").asInt()).isEqualTo(20);
+        assertThat(meta.path("params").has("longSigned")).isFalse();
+        assertThat(meta.path("params").has("privatePath")).isFalse();
+        assertThat(meta.path("params").path("longAllowed").asText()).hasSize(2000);
         assertThat(meta.path("params").path("advanced").path("temperature").asDouble()).isEqualTo(0.7d);
         assertThat(meta.path("params").path("advanced").path("references").size()).isEqualTo(1);
         assertThat(meta.path("params").path("advanced").path("references").get(0).asText())
