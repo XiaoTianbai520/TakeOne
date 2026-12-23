@@ -13,6 +13,8 @@ import java.awt.Color;
 import java.awt.Graphics2D;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Proxy;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.net.http.HttpClient;
@@ -34,10 +36,14 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import javax.imageio.ImageIO;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 /**
  * #26 项目副本与主动更新：个人/项目素材复制到项目的独立对象副本、幂等与失败清理、两端授权、
@@ -501,6 +507,37 @@ class AssetCopyUpdateIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(followPresigned(bob, "/api/asset-library/assets/" + copy1Id + "/thumbnail").status()).isEqualTo(200);
     }
 
+    @Test
+    void contentUpdateRejectsProjectCopiesAndUpdatesLargeTextWithSamplingGuard() throws Exception {
+        long project = createProject(alice, "内容更新副本与文本校验");
+        addMember(alice, project, bobName, "editor");
+        String m = marker();
+        byte[] v1 = ("第一版文本-" + m).getBytes(StandardCharsets.UTF_8);
+        JsonNode source = upload(alice, "personal", null, "大型文本-" + m + ".txt", "text/plain", v1, "text/plain");
+        String sourceId = source.path("id").asText();
+
+        // 项目副本（origin=copied / sourceAssetId 非空）禁止直接发起原件内容更新
+        JsonNode copy = copyAsset(alice, sourceId, project, "uc-copy-" + m).json().path("data");
+        String copyId = copy.path("id").asText();
+        HttpResult copyUpdate = createContentUpdateSession(alice, copyId, 1L, "大型文本-" + m + ".txt", "text/plain",
+                (long) v1.length, "uc-deny-" + m);
+        assertError(copyUpdate, 400, "CANNOT_UPDATE_COPY_CONTENT");
+        assertThat(queryLong("SELECT count(*) FROM asset_content_update WHERE asset_id = '" + copyId + "'")).isZero();
+        assertThat(getAsset(bob, copyId).path("version").asLong()).isEqualTo(1L);
+
+        // 文本原件更新：超过嗅探窗口的文本通过 checkBytes 抽样校验并原子切换版本
+        String newText = "updated-" + m + "-" + "a".repeat(6000);
+        byte[] v2 = newText.getBytes(StandardCharsets.UTF_8);
+        assertThat(v2.length).isGreaterThan(4096);
+        JsonNode updated = updateOriginalContent(alice, sourceId, 1L, "大型文本-" + m + ".txt", v2, "text/plain",
+                "uc-text-" + m);
+        assertThat(updated.path("id").asText()).isEqualTo(sourceId);
+        assertThat(updated.path("version").asLong()).isEqualTo(2L);
+        assertThat(updated.path("sha256").asText()).isEqualTo(sha256(v2));
+        assertThat(raw(alice, sourceId)).isEqualTo(v2);
+        assertThat(getAsset(bob, copyId).path("version").asLong()).isEqualTo(1L);
+    }
+
     // ------------------------------------------------------------------ 用例 4：项目间来源的更新授权、撤权与并发
 
     @Test
@@ -672,7 +709,7 @@ class AssetCopyUpdateIntegrationTest extends AbstractServerIntegrationTest {
         exec("UPDATE composition_job SET status = 'succeeded', finished_at = now(), updated_at = now() WHERE id = '"
                 + jobId + "'");
         exec("UPDATE composition_input SET released_at = now() WHERE job_id = '" + jobId + "'");
-        bean(CompositionInputGuard.class).cleanupEligibleObjects();
+        cleanupEligibleObjectsOutsideTransaction(oldOriginalKey);
         assertThat(bean(ObjectStorage.class).exists(oldOriginalKey)).isFalse();
         if (oldThumbnailKey != null) {
             assertThat(bean(ObjectStorage.class).exists(oldThumbnailKey)).isFalse();
@@ -685,6 +722,35 @@ class AssetCopyUpdateIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(fetchSameOrigin(alice, "/api/asset-library/assets/" + assetId + "/content")).isEqualTo(bytesV2);
         assertThat(followPresigned(alice, "/api/asset-library/assets/" + assetId + "/thumbnail").status())
                 .isEqualTo(200);
+    }
+
+    private void cleanupEligibleObjectsOutsideTransaction(String expectedDeletedKey) {
+        CompositionInputGuard realGuard = bean(CompositionInputGuard.class);
+        ObjectStorage realStorage = bean(ObjectStorage.class);
+        NamedParameterJdbcTemplate namedJdbc = bean(NamedParameterJdbcTemplate.class);
+        PlatformTransactionManager txManager = bean(PlatformTransactionManager.class);
+        AtomicBoolean sawDelete = new AtomicBoolean(false);
+        AtomicBoolean deleteInsideTransaction = new AtomicBoolean(false);
+        ObjectStorage proxyStorage = (ObjectStorage) Proxy.newProxyInstance(ObjectStorage.class.getClassLoader(),
+                new Class<?>[] {ObjectStorage.class}, (proxy, method, args) -> {
+                    if ("delete".equals(method.getName())) {
+                        if (args != null && args.length == 1 && expectedDeletedKey.equals(args[0])) {
+                            sawDelete.set(true);
+                        }
+                        if (TransactionSynchronizationManager.isActualTransactionActive()) {
+                            deleteInsideTransaction.set(true);
+                        }
+                    }
+                    try {
+                        return method.invoke(realStorage, args);
+                    } catch (InvocationTargetException exception) {
+                        throw exception.getCause();
+                    }
+                });
+        new CompositionInputGuard(namedJdbc, proxyStorage, txManager).cleanupEligibleObjects();
+        assertThat(realGuard).isNotNull();
+        assertThat(sawDelete).as("应尝试删除被替换的旧对象").isTrue();
+        assertThat(deleteInsideTransaction).as("远程对象删除不得位于数据库事务内").isFalse();
     }
 
     // ------------------------------------------------------------------ HTTP helpers

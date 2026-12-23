@@ -79,6 +79,10 @@ public class AssetContentUpdateService {
         }
         AssetRow asset = library.loadReadyAsset(rawAssetId);
         library.authorizeAssetRead(asset, userId);
+        // 项目副本保留独立对象与来源版本，修改副本内容必须走「从原件更新」以维持溯源真实性。
+        if ("copied".equals(asset.origin()) || asset.sourceAssetId() != null) {
+            throw be(400, "项目副本请使用从原件更新", "CANNOT_UPDATE_COPY_CONTENT");
+        }
         long expectedVersion = request.expectedVersion();
         AssetMediaTypes.Declared declared = AssetMediaTypes.validate(request.fileName(), request.mimeType(),
                 request.sizeBytes(), properties.getMaxUploadBytes());
@@ -229,7 +233,7 @@ public class AssetContentUpdateService {
             }
             try {
                 long checkBytes = Math.min(actualSize, AssetLibraryService.TEXT_COMPLETE_CHECK_BYTES);
-                byte[] sample = checkBytes <= sniffed.length ? Arrays.copyOf(sniffed, (int) actualSize)
+                byte[] sample = checkBytes <= sniffed.length ? Arrays.copyOf(sniffed, (int) checkBytes)
                         : (checkBytes == 0 ? new byte[0] : storage.readRange(update.stagingKey(), 0, checkBytes));
                 if (!AssetMediaTypes.isValidUtf8Text(sample)) {
                     throw be(415, "文本文件必须是合法 UTF-8 且不含二进制控制字符", "CONTENT_TYPE_MISMATCH");

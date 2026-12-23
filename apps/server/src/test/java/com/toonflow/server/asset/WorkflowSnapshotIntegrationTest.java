@@ -646,9 +646,9 @@ class WorkflowSnapshotIntegrationTest extends AbstractServerIntegrationTest {
         String assetId = forTask.get(0).path("id").asText();
         assertThat(snapshotInDb(assetId)).isNull();
 
-        // 项目编辑者无权查看创建者的私有工作流：补充快照必须严格拒绝且不落库
+        // 项目编辑者无权查看创建者的私有工作流：先校验精选/保存权限，不得探测上游工作流是否存在
         assertError(editor.request("POST", "/api/asset-library/assets/" + assetId + "/workflow/snapshot", Map.of()),
-                403, "WORKFLOW_ACCESS_DENIED");
+                403, "FORBIDDEN_ROLE");
         assertThat(snapshotInDb(assetId)).isNull();
         assertError(editor.request("POST", "/api/asset-library/assets/" + assetId + "/save",
                 Map.of("scope", "project", "projectId", project.id(), "preserveWorkflow", true)),
@@ -664,7 +664,7 @@ class WorkflowSnapshotIntegrationTest extends AbstractServerIntegrationTest {
         String savedSnapshot = snapshotInDb(assetId);
         assertThat(savedSnapshot).isNotBlank();
         assertError(editor.request("POST", "/api/asset-library/assets/" + assetId + "/workflow/snapshot", Map.of()),
-                403, "WORKFLOW_ACCESS_DENIED");
+                403, "FORBIDDEN_ROLE");
         assertError(editor.request("POST", "/api/asset-library/assets/" + assetId + "/save",
                 Map.of("scope", "project", "projectId", project.id(), "preserveWorkflow", true)),
                 403, "WORKFLOW_ACCESS_DENIED");

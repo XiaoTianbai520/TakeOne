@@ -202,10 +202,8 @@ const props = withDefaults(
     active?: boolean;
     /** 是否提供「加入画布」入口（工作台画布可用时）。 */
     canAdd?: boolean;
-    /** 是否提供「复制到项目」入口（个人素材且当前用户可复制时）。 */
-    canCopy?: boolean;
   }>(),
-  { busy: false, layout: "grid", selected: false, active: false, canAdd: false, canCopy: false },
+  { busy: false, layout: "grid", selected: false, active: false, canAdd: false },
 );
 
 const emit = defineEmits<{
@@ -298,7 +296,6 @@ const extraLabel = computed(() => {
 const canCopyToProject = computed(() => props.asset.capabilities.canCopyToProject === true);
 /** 复制入口：个人素材走当前工作台项目复制流程；可编辑的项目素材走「复制到项目」目录选择流程。 */
 const showCopyTrigger = computed(() => {
-  if (props.canCopy) return true;
   if (canCopyToProject.value) return true;
   return props.asset.scope === "project" && props.asset.capabilities.canEdit === true;
 });

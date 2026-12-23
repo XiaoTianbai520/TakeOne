@@ -91,6 +91,8 @@ public final class AssetDtos {
     /**
      * #57 节点保存生成产物：保存到当前项目时原地精选（沿用同一素材 ID），跨空间保存时按授权复制；
      * preserveWorkflow 默认 false，仅显式 true 时才补存/复制脱敏上游工作流快照。
+     * expectedVersion 可选：传入时须等于来源当前版本，同空间更新以该版本做 CAS；
+     * idempotencyKey 可选：服务端校验长度与控制字符。
      */
     public record SaveGeneratedAssetRequest(@JsonAlias("targetScope") String scope,
             @JsonAlias("targetProjectId") Long projectId, JsonNode folderId, String name,

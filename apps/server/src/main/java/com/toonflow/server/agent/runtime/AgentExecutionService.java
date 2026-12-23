@@ -144,6 +144,7 @@ public class AgentExecutionService {
     public void execute(ProjectAccess access, ChatRequest request, HttpServletResponse response) throws IOException {
         long userId = access.userId();
         long projectId = access.projectId();
+        String runId = "run-" + UUID.randomUUID();
         // #40 一次性切换后不再把旧本地业务目录暴露给模型/工具/桥接；改为逻辑工作区引用。
         String workspaceDir = access.workspaceRef();
 
@@ -360,9 +361,11 @@ public class AgentExecutionService {
             // 清除线程中断标志后再执行终态持久化（并带 1 次短退避重试），防止封号/断连中断标志污染 Hikari 连接池
             boolean wasInterrupted = Thread.interrupted();
             try {
+                String assistantMessageId = null;
                 if (userMessageId != null && (accumulator.hasAssistantOutput() || errorMessage != null)) {
                     try {
-                        sessionService.appendMessage(userId, projectId, resolvedSessionFile,
+                        AgentMessage persistedAssistant = sessionService.appendMessage(userId, projectId,
+                                resolvedSessionFile,
                                 new AgentSessionService.AppendMessageCommand(
                                         null,
                                         "assistant",
@@ -377,6 +380,10 @@ public class AgentExecutionService {
                                         request.providerId(),
                                         request.modelId(),
                                         request.thinkingLevel()));
+                        if (persistedAssistant != null && persistedAssistant.getId() != null
+                                && !persistedAssistant.getId().isBlank()) {
+                            assistantMessageId = persistedAssistant.getId();
+                        }
                     } catch (RuntimeException appendErr) {
                         LOG.warn("event=agent_message_persist_failed userId={} sessionFile={} errorType={}",
                                 userId, resolvedSessionFile, appendErr.getClass().getSimpleName());
@@ -407,7 +414,8 @@ public class AgentExecutionService {
                         && accumulator.hasAssistantOutput()) {
                     String assistantText = accumulator.fullText();
                     if (!assistantText.isBlank()) {
-                        doneExtras.putAll(captureAssistantText(userId, projectId, userMessageId, request,
+                        String captureSourceRunId = assistantMessageId != null ? assistantMessageId : runId;
+                        doneExtras.putAll(captureAssistantText(userId, projectId, captureSourceRunId, request,
                                 assistantText));
                     }
                 }
@@ -440,7 +448,8 @@ public class AgentExecutionService {
     }
 
     /**
-     * 以稳定用户消息 ID 作为 sourceRunId 收录助手成功文本；元数据不写入对话正文、会话文件、附件路径或凭据。
+     * 以本次助手消息 ID（消息未落库时回退到本次运行 ID）作为 sourceRunId 收录助手成功文本；
+     * 元数据不写入对话正文、会话文件、附件路径或凭据。
      */
     private Map<String, Object> captureAssistantText(long userId, long projectId, String sourceRunId,
             ChatRequest request, String assistantText) {
@@ -689,7 +698,8 @@ public class AgentExecutionService {
                 String mentionId = mention.path("id").asText("");
                 String sourceKind = mention.path("source").path("kind").asText("");
                 String sourceAssetId = mention.path("source").path("assetId").asText("");
-                if ("asset".equals(sourceKind) && !sourceAssetId.isBlank()) {
+                if (("asset".equals(sourceKind) || "assetLibrary".equals(sourceKind))
+                        && !sourceAssetId.isBlank()) {
                     // #28 素材库引用：不信任客户端附带的 label/value 快照，按稳定 assetId 在服务端重新鉴权并解析最新内容。
                     JsonNode resolved = resolveLibraryMention(userId, mentionId, sourceAssetId, blocks);
                     String resolvedLabel = resolved.path("label").asText("");

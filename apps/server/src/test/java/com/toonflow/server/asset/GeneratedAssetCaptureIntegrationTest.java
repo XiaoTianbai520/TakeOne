@@ -32,6 +32,7 @@ import java.util.UUID;
 import javax.imageio.ImageIO;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.springframework.jdbc.core.JdbcTemplate;
 
 /**
  * #33 生成产物自动收录与精选：真实 PG + RustFS，走真实素材库 HTTP 入口验证。
@@ -584,6 +585,74 @@ class GeneratedAssetCaptureIntegrationTest extends AbstractServerIntegrationTest
                 .isEqualTo(200);
     }
 
+    @Test
+    void saveGeneratedAssetValidatesOriginVersionIdempotencyTagsAndUsage() throws Exception {
+        long projectId = createProject(owner, "保存校验项目");
+        addMember(owner, projectId, editorName, "editor");
+
+        // 普通上传素材（把已收录记录改为 upload）不能借用保存接口绕过共享确认与精选流程
+        CapturedAsset plain = captureFor(ownerId, projectId, "plain-upload.png", Color.GRAY);
+        setAssetOrigin(plain.assetId(), "upload");
+        TestHttp.Response nonGenerated = owner.request("POST",
+                "/api/asset-library/assets/" + plain.assetId() + "/save",
+                Map.of("scope", "project", "projectId", projectId, "preserveWorkflow", false));
+        assertThat(nonGenerated.status()).as(nonGenerated.raw()).isEqualTo(400);
+        assertThat(nonGenerated.errorCode()).isEqualTo("NOT_GENERATED_ASSET");
+        assertThat(owner.request("GET", "/api/asset-library/assets/" + plain.assetId(), null)
+                .data().path("curated").asBoolean()).isFalse();
+
+        CapturedAsset generated = captureFor(ownerId, projectId, "validate-target.png", Color.GREEN);
+        String path = "/api/asset-library/assets/" + generated.assetId();
+
+        // expectedVersion 与 idempotencyKey 完整输入校验
+        assertSaveError(owner, path, Map.of("scope", "project", "projectId", projectId, "expectedVersion", 0),
+                400, "INVALID_VERSION");
+        assertSaveError(owner, path, Map.of("scope", "project", "projectId", projectId, "expectedVersion", 2),
+                409, "VERSION_CONFLICT");
+        assertSaveError(owner, path, Map.of("scope", "project", "projectId", projectId,
+                "idempotencyKey", "k".repeat(129)), 400, "INVALID_IDEMPOTENCY_KEY");
+        assertSaveError(owner, path, Map.of("scope", "project", "projectId", projectId,
+                "idempotencyKey", "bad\nkey"), 400, "INVALID_IDEMPOTENCY_KEY");
+        JsonNode untouched = owner.request("GET", path, null).data();
+        assertThat(untouched.path("curated").asBoolean()).isFalse();
+        assertThat(untouched.path("version").asLong()).isEqualTo(1L);
+
+        // 同空间按 expectedVersion CAS 保存成功；旧版本再次提交返回 409
+        TestHttp.Response saved = owner.request("POST", path + "/save",
+                Map.of("scope", "project", "projectId", projectId, "expectedVersion", 1,
+                        "idempotencyKey", "save-ok-" + generated.assetId()));
+        assertThat(saved.status()).as(saved.raw()).isEqualTo(200);
+        assertThat(saved.data().path("id").asText()).isEqualTo(generated.assetId());
+        assertThat(saved.data().path("curated").asBoolean()).isTrue();
+        assertThat(saved.data().path("version").asLong()).isEqualTo(2L);
+        assertSaveError(owner, path, Map.of("scope", "project", "projectId", projectId, "expectedVersion", 1),
+                409, "VERSION_CONFLICT");
+
+        // 源素材写入个人私有标签后跨空间保存：副本不继承私有标签，源素材记录真实使用时间
+        TestHttp.Response tagged = owner.request("PATCH", path,
+                Map.of("expectedVersion", 2, "tags", List.of("私有标签")));
+        assertThat(tagged.status()).as(tagged.raw()).isEqualTo(200);
+        assertThat(tagged.data().path("version").asLong()).isEqualTo(3L);
+        assertThat(count("""
+                SELECT count(*) FROM asset_user_state
+                WHERE asset_id = ? AND user_id = ? AND last_used_at IS NOT NULL
+                """, generated.assetId(), ownerId)).isZero();
+
+        TestHttp.Response copy = owner.request("POST", path + "/save",
+                Map.of("scope", "personal", "name", "保存副本.png", "preserveWorkflow", false));
+        assertThat(copy.status()).as(copy.raw()).isEqualTo(200);
+        String copyId = copy.data().path("id").asText();
+        assertThat(copyId).isNotBlank().isNotEqualTo(generated.assetId());
+        assertThat(copy.data().path("tags").size()).isZero();
+        assertThat(count("SELECT count(*) FROM asset_item WHERE id = ? AND tags = '[]'::jsonb", copyId))
+                .isEqualTo(1);
+        assertThat(owner.request("GET", path, null).data().path("tags").toString()).contains("私有标签");
+        assertThat(count("""
+                SELECT count(*) FROM asset_user_state
+                WHERE asset_id = ? AND user_id = ? AND last_used_at IS NOT NULL
+                """, generated.assetId(), ownerId)).isEqualTo(1);
+    }
+
     // ------------------------------------------------------------------ 用例 3：归属与任务状态校验
 
     @Test
@@ -725,6 +794,18 @@ class GeneratedAssetCaptureIntegrationTest extends AbstractServerIntegrationTest
             statement.setString(2, assetId);
             assertThat(statement.executeUpdate()).isEqualTo(1);
         }
+    }
+
+    private void assertSaveError(TestHttp actor, String path, Map<String, Object> body, int status, String code)
+            throws Exception {
+        TestHttp.Response response = actor.request("POST", path + "/save", body);
+        assertThat(response.status()).as(response.raw()).isEqualTo(status);
+        assertThat(response.errorCode()).isEqualTo(code);
+    }
+
+    private long count(String sqlText, Object... args) {
+        Long value = bean(JdbcTemplate.class).queryForObject(sqlText, Long.class, args);
+        return value == null ? 0L : value;
     }
 
     private void insertTask(String taskId, long userId, long projectId, String mediaType, String status,

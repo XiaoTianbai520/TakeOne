@@ -80,6 +80,7 @@ class StorageLifecycleIntegrationTest extends AbstractServerIntegrationTest {
         Object[] editorReg = registerNamed("lifecycle_editor", PASSWORD);
         TestHttp editor = (TestHttp) editorReg[0];
         String editorName = (String) editorReg[1];
+        long editorId = userId(editor);
         TestHttp outsider = register("lifecycle_outsider", PASSWORD);
 
         long projectId = createProject(owner, "删除项目");
@@ -90,6 +91,15 @@ class StorageLifecycleIntegrationTest extends AbstractServerIntegrationTest {
         // 四类素材（图片带缩略图/预览衍生对象）、个人原件、项目副本与其他项目副本。
         String textAssetId = upload(owner, projectId, "note.txt", "text/plain", bytes("项目文本"));
         String imageAssetId = upload(owner, projectId, "photo.png", "image/png", PNG_1X1);
+        // 非 owner 成员发起且尚未过期/完成的内容更新会话：暂存对象位于成员个人 staging 前缀下，不能随项目级联删库后孤立。
+        String contentUpdateId = startContentUpdate(editor, editorId, textAssetId, "note.txt", "text/plain",
+                bytes("项目文本更新"));
+        String contentUpdateStagingPrefix = "staging/" + editorId + "/" + contentUpdateId + "/";
+        String contentUpdateStagingKey = contentUpdateStagingPrefix + "original";
+        jdbc.update("""
+                INSERT INTO asset_stale_object (object_key, asset_id, asset_version, role, reason, created_at)
+                VALUES (?, ?, 1, 'original', 'updated', now())
+                """, "assets/projects/" + projectId + "/stale-metadata-only", textAssetId);
         String videoAssetId = upload(owner, projectId, "movie.webm", "video/webm",
                 Files.readAllBytes(PROTOTYPE_SAMPLES.resolve("summer.webm")));
         upload(owner, projectId, "voice.mp3", "audio/mpeg",
@@ -162,10 +172,13 @@ class StorageLifecycleIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(storage.list("projects/" + projectId + "/files/")).isNotEmpty();
         assertThat(storage.list("projects/" + projectId + "/skills/")).isNotEmpty();
         assertThat(storage.list(projectStagingPrefix)).isNotEmpty();
+        assertThat(storage.list(contentUpdateStagingPrefix)).isNotEmpty();
         assertThat(storage.list(compositionStagingPrefix)).isNotEmpty();
         assertThat(storage.list(personalStagingPrefix)).isNotEmpty();
         assertThat(storage.list("users/" + ownerId + "/skills/")).isNotEmpty();
         assertThat(count("SELECT count(*) FROM asset_item WHERE project_id = ?", projectId)).isEqualTo(6);
+        assertThat(count("SELECT count(*) FROM asset_content_update WHERE id = ?", contentUpdateId)).isEqualTo(1);
+        assertThat(count("SELECT count(*) FROM asset_stale_object WHERE asset_id = ?", textAssetId)).isEqualTo(1);
         assertThat(count("SELECT count(*) FROM skill_item WHERE project_id = ?", projectId)).isEqualTo(1);
         assertThat(count("SELECT count(*) FROM workspace_file WHERE project_id = ?", projectId)).isEqualTo(2);
         assertThat(count("SELECT count(*) FROM workspace_file_revision WHERE project_id = ?", projectId))
@@ -196,6 +209,7 @@ class StorageLifecycleIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(storage.list("assets/projects/" + projectId + "/")).isEmpty();
         assertThat(storage.list("projects/" + projectId + "/")).isEmpty();
         assertThat(storage.list(projectStagingPrefix)).isEmpty();
+        assertThat(storage.list(contentUpdateStagingPrefix)).isEmpty();
         assertThat(storage.list(compositionStagingPrefix)).isEmpty();
         assertThat(owner.request("GET", "/api/asset-library/assets/" + personalId + "/raw", null).raw())
                 .isEqualTo("个人原件");
@@ -210,6 +224,8 @@ class StorageLifecycleIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(count("SELECT count(*) FROM workspace_project WHERE id = ?", projectId)).isZero();
         assertThat(count("SELECT count(*) FROM workspace_project_member WHERE project_id = ?", projectId)).isZero();
         assertThat(count("SELECT count(*) FROM asset_item WHERE project_id = ?", projectId)).isZero();
+        assertThat(count("SELECT count(*) FROM asset_content_update WHERE id = ?", contentUpdateId)).isZero();
+        assertThat(count("SELECT count(*) FROM asset_stale_object WHERE asset_id = ?", textAssetId)).isZero();
         assertThat(count("SELECT count(*) FROM asset_upload WHERE id = ?", pendingUploadId)).isZero();
         assertThat(count("SELECT count(*) FROM skill_item WHERE project_id = ?", projectId)).isZero();
         assertThat(count("SELECT count(*) FROM workspace_file WHERE project_id = ?", projectId)).isZero();
@@ -236,7 +252,11 @@ class StorageLifecycleIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(count("""
                 SELECT count(*) FROM storage_cleanup_action
                 WHERE scope = 'project' AND scope_id = ? AND repeat_until IS NOT NULL AND last_error IS NULL
-                """, projectId)).isEqualTo(1);
+                """, projectId)).isEqualTo(2);
+        assertThat(count("""
+                SELECT count(*) FROM storage_cleanup_action
+                WHERE scope = 'project' AND scope_id = ? AND prefix = ? AND repeat_until IS NOT NULL
+                """, projectId, contentUpdateStagingKey)).isEqualTo(1);
         storage.putBytes(projectStagingPrefix + "late.txt", bytes("late"), "text/plain");
         jdbc.update("""
                 UPDATE storage_cleanup_action SET repeat_until = now() - interval '1 second',
@@ -245,6 +265,7 @@ class StorageLifecycleIntegrationTest extends AbstractServerIntegrationTest {
                 """, projectId);
         bean(StorageCleanupService.class).retryPending();
         assertThat(storage.list(projectStagingPrefix)).isEmpty();
+        assertThat(storage.list(contentUpdateStagingPrefix)).isEmpty();
         assertThat(count("""
                 SELECT count(*) FROM storage_cleanup_action WHERE scope = 'project' AND scope_id = ?
                 """, projectId)).isZero();
@@ -447,6 +468,14 @@ class StorageLifecycleIntegrationTest extends AbstractServerIntegrationTest {
 
         // 四类个人素材（图片含缩略图/预览衍生对象）。
         String textId = upload(victim, null, "victim-note.txt", "text/plain", bytes("个人文本原件"));
+        String contentUpdateId = startContentUpdate(victim, victimId, textId, "victim-note.txt", "text/plain",
+                bytes("个人文本更新"));
+        String victimContentStagingPrefix = "staging/" + victimId + "/" + contentUpdateId + "/";
+        String victimContentStagingKey = victimContentStagingPrefix + "original";
+        jdbc.update("""
+                INSERT INTO asset_stale_object (object_key, asset_id, asset_version, role, reason, created_at)
+                VALUES (?, ?, 1, 'original', 'updated', now())
+                """, "assets/users/" + victimId + "/stale-metadata-only", textId);
         String imageId = upload(victim, null, "victim-photo.png", "image/png", PNG_1X1);
         upload(victim, null, "victim-movie.webm", "video/webm",
                 Files.readAllBytes(PROTOTYPE_SAMPLES.resolve("summer.webm")));
@@ -516,8 +545,11 @@ class StorageLifecycleIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(storage.list(personalAssetsPrefix)).isEmpty();
         assertThat(storage.list(victimSkillsPrefix)).isEmpty();
         assertThat(storage.list(victimStagingPrefix)).isEmpty();
+        assertThat(storage.list(victimContentStagingPrefix)).isEmpty();
         assertThat(count("SELECT count(*) FROM sys_user WHERE id = ?", victimId)).isZero();
         assertThat(count("SELECT count(*) FROM asset_item WHERE owner_user_id = ?", victimId)).isZero();
+        assertThat(count("SELECT count(*) FROM asset_content_update WHERE id = ?", contentUpdateId)).isZero();
+        assertThat(count("SELECT count(*) FROM asset_stale_object WHERE asset_id = ?", textId)).isZero();
         assertThat(count("SELECT count(*) FROM asset_upload WHERE uploader_user_id = ?", victimId)).isZero();
         assertThat(count("SELECT count(*) FROM asset_folder WHERE owner_user_id = ?", victimId)).isZero();
         assertThat(count("""
@@ -535,17 +567,18 @@ class StorageLifecycleIntegrationTest extends AbstractServerIntegrationTest {
                 SELECT count(*) FROM storage_cleanup_action
                 WHERE scope = 'personal' AND scope_id = ? AND last_error IS NOT NULL
                 """, victimId)).isZero();
-        // 仍有效的预签名上传保留暂存清理目标直到会话过期，其余前缀清理任务已完成。
+        // 仍有效的预签名上传与内容更新会话保留暂存清理目标直到会话过期，其余前缀清理任务已完成。
         assertThat(count("""
                 SELECT count(*) FROM storage_cleanup_action WHERE scope = 'personal' AND scope_id = ?
-                """, victimId)).isEqualTo(1);
-        assertThat(jdbc.queryForObject("""
-                SELECT prefix FROM storage_cleanup_action WHERE scope = 'personal' AND scope_id = ?
-                """, String.class, victimId)).isEqualTo(victimStagingPrefix + pendingUploadId + "/");
-        assertThat(jdbc.queryForObject("""
-                SELECT repeat_until IS NOT NULL FROM storage_cleanup_action
-                WHERE scope = 'personal' AND scope_id = ?
-                """, Boolean.class, victimId)).isTrue();
+                """, victimId)).isEqualTo(2);
+        assertThat(count("""
+                SELECT count(*) FROM storage_cleanup_action
+                WHERE scope = 'personal' AND scope_id = ? AND prefix = ? AND repeat_until IS NOT NULL
+                """, victimId, victimStagingPrefix + pendingUploadId + "/")).isEqualTo(1);
+        assertThat(count("""
+                SELECT count(*) FROM storage_cleanup_action
+                WHERE scope = 'personal' AND scope_id = ? AND prefix = ? AND repeat_until IS NOT NULL
+                """, victimId, victimContentStagingKey)).isEqualTo(1);
 
         jdbc.update("""
                 UPDATE storage_cleanup_action SET repeat_until = now() - interval '1 second',
@@ -556,6 +589,7 @@ class StorageLifecycleIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(count("""
                 SELECT count(*) FROM storage_cleanup_action WHERE scope = 'personal' AND scope_id = ?
                 """, victimId)).isZero();
+        assertThat(storage.list(victimContentStagingPrefix)).isEmpty();
         assertThat(count("""
                 SELECT count(*) FROM storage_cleanup_job WHERE scope = 'personal' AND scope_id = ?
                 """, victimId)).isEqualTo(1);
@@ -784,6 +818,24 @@ class StorageLifecycleIntegrationTest extends AbstractServerIntegrationTest {
                 + created.dataText("uploadId") + "/complete", null);
         assertThat(completed.status()).as(completed.raw()).isEqualTo(200);
         return created.dataText("assetId");
+    }
+
+    private String startContentUpdate(TestHttp actor, long actorId, String assetId, String fileName, String mimeType,
+            byte[] newBytes) throws Exception {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("expectedVersion", 1L);
+        body.put("fileName", fileName);
+        body.put("mimeType", mimeType);
+        body.put("sizeBytes", (long) newBytes.length);
+        body.put("idempotencyKey", "cu-" + UUID.randomUUID());
+        TestHttp.Response created = actor.request("POST",
+                "/api/asset-library/assets/" + assetId + "/content-updates", body);
+        assertThat(created.status()).as(created.raw()).isEqualTo(200);
+        String uploadId = created.dataText("uploadId");
+        put(created, mimeType, newBytes);
+        String stagingPrefix = "staging/" + actorId + "/" + uploadId + "/";
+        assertThat(storage.list(stagingPrefix)).as("内容更新暂存对象应已写入").isNotEmpty();
+        return uploadId;
     }
 
     private TestHttp.Response createUpload(TestHttp actor, Long projectId, String fileName, String mime, byte[] data)
