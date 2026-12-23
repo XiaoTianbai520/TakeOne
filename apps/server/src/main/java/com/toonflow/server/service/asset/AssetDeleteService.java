@@ -18,6 +18,7 @@ import com.toonflow.server.service.asset.AssetDtos.DeleteCurationAnalysisReferen
 import com.toonflow.server.service.asset.AssetDtos.DeleteCurationAssociations;
 import com.toonflow.server.service.asset.AssetDtos.DeleteReferences;
 import com.toonflow.server.service.asset.AssetDtos.DeleteTarget;
+import com.toonflow.server.service.composition.CompositionInputGuard;
 import com.toonflow.server.service.workspace.ProjectAccessService;
 import com.toonflow.server.storage.ObjectStorage;
 import java.io.IOException;
@@ -65,16 +66,18 @@ public class AssetDeleteService {
     private final ProjectAccessService projectAccessService;
     private final ObjectMapper objectMapper;
     private final NamedParameterJdbcTemplate jdbc;
+    private final CompositionInputGuard inputGuard;
     private final TransactionTemplate transactionTemplate;
 
     public AssetDeleteService(AssetRepository repository, ObjectStorage storage,
             ProjectAccessService projectAccessService, ObjectMapper objectMapper, NamedParameterJdbcTemplate jdbc,
-            PlatformTransactionManager transactionManager) {
+            CompositionInputGuard inputGuard, PlatformTransactionManager transactionManager) {
         this.repository = repository;
         this.storage = storage;
         this.projectAccessService = projectAccessService;
         this.objectMapper = objectMapper;
         this.jdbc = jdbc;
+        this.inputGuard = inputGuard;
         this.transactionTemplate = new TransactionTemplate(transactionManager);
     }
 
@@ -96,11 +99,8 @@ public class AssetDeleteService {
                 Map.of("id", row.id()));
         long decisions = count("SELECT count(*) FROM curation_human_decision WHERE asset_id = :id",
                 Map.of("id", row.id()));
-        long compositionTotal = count("SELECT count(*) FROM composition_input ci JOIN composition_job cj"
-                + " ON cj.id = ci.job_id WHERE ci.asset_id = :id", Map.of("id", row.id()));
-        long compositionActive = count("SELECT count(*) FROM composition_input ci JOIN composition_job cj"
-                + " ON cj.id = ci.job_id WHERE ci.asset_id = :id AND cj.status IN ('queued', 'running')",
-                Map.of("id", row.id()));
+        long compositionTotal = inputGuard.countAllReferencesForAsset(row.id());
+        long compositionActive = inputGuard.countActiveReferencesForAsset(row.id());
         String assetArray = assetArrayJson(row.id());
         long curationRunning = count("SELECT count(*) FROM curation_analysis_request WHERE status = 'running'"
                 + " AND asset_ids @> CAST(:json AS jsonb)", Map.of("json", assetArray));
@@ -221,6 +221,15 @@ public class AssetDeleteService {
         OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
         try {
             transactionTemplate.executeWithoutResult(status -> {
+                // 共享一致边界：先锁定素材行，再在锁内复核版本/阻塞/令牌，禁止与合成提交或更新并发绕过保护。
+                AssetRow locked = repository.findAssetForUpdate(row.id());
+                if (locked == null || !"ready".equals(locked.status()) || locked.deletedAt() != null) {
+                    throw new IllegalStateException("DELETE_ASSET_STATE_CHANGED");
+                }
+                if (locked.version() != expectedVersion || tokenRow.expectedVersion() != expectedVersion) {
+                    throw be(409, "素材已被其他操作修改，请刷新后重试", "VERSION_CONFLICT");
+                }
+                assertNotBlocked(locked.id());
                 MapSqlParameterSource params = new MapSqlParameterSource()
                         .addValue("token", tokenRow.token())
                         .addValue("now", now);
@@ -230,19 +239,23 @@ public class AssetDeleteService {
                 if (claimed == 0) {
                     throw new IllegalStateException("DELETE_CONFIRMATION_STATE_CHANGED");
                 }
-                int updated = repository.softDeleteAsset(row.id(), expectedVersion, now);
+                int updated = repository.softDeleteAsset(locked.id(), expectedVersion, now);
                 if (updated == 0) {
                     throw new IllegalStateException("DELETE_VERSION_CHANGED");
                 }
-                cleanupCurationOnDelete(row.id(), userId, now);
+                cleanupCurationOnDelete(locked.id(), userId, now);
             });
         } catch (RuntimeException exception) {
+            if (exception instanceof BusinessException business) {
+                throw business;
+            }
             // 并发竞态：回读确认令牌与素材状态，同一令牌的并发确认按幂等重放处理；其余一律不删除。
             TokenRow after = findToken(tokenRow.token());
             AssetRow latest = repository.findAsset(assetId);
             boolean gone = latest == null || latest.deletedAt() != null;
             if (after != null && "consumed".equals(after.status()) && gone) {
                 cleanupAssetObjects(latest == null ? row : latest);
+                inputGuard.cleanupEligibleObjects();
                 return deletedResult(assetId, true);
             }
             if (after != null && "expired".equals(after.status())) {
@@ -254,15 +267,13 @@ public class AssetDeleteService {
             throw be(409, "素材已被其他操作修改，请刷新后重试", "VERSION_CONFLICT");
         }
         cleanupAssetObjects(row);
+        inputGuard.cleanupEligibleObjects();
         return deletedResult(row.id(), false);
     }
 
     /** 进行中的合成或整理分析会依赖素材原对象：阻塞删除，避免运行中任务读取已清理的对象。 */
     public void assertNotBlocked(String assetId) {
-        long activeCompositions = count("SELECT count(*) FROM composition_input ci JOIN composition_job cj"
-                + " ON cj.id = ci.job_id WHERE ci.asset_id = :id AND cj.status IN ('queued', 'running')",
-                Map.of("id", assetId));
-        if (activeCompositions > 0) {
+        if (inputGuard.isAssetInUse(assetId)) {
             throw be(409, "该素材正被进行中的合成任务使用，请等待任务结束后再删除", "ASSET_IN_USE");
         }
         long runningAnalyses = count("SELECT count(*) FROM curation_analysis_request WHERE status = 'running'"

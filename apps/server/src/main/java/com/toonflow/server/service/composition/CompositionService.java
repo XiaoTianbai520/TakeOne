@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.toonflow.server.common.BusinessException;
 import com.toonflow.server.service.asset.AssetDtos.AssetView;
 import com.toonflow.server.service.asset.AssetLibraryService;
+import com.toonflow.server.service.asset.AssetRepository;
 import com.toonflow.server.service.asset.AssetRepository.AssetRow;
 import com.toonflow.server.service.composition.CompositionMediaTools.CommandOutcome;
 import com.toonflow.server.service.composition.CompositionMediaTools.MediaInfo;
@@ -41,6 +42,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
@@ -83,26 +85,31 @@ public class CompositionService {
     private final CompositionMediaTools mediaTools;
     private final FfmpegExecuteService ffmpegExecuteService;
     private final AssetLibraryService assetLibraryService;
+    private final AssetRepository assetRepository;
     private final ProjectAccessService projectAccessService;
     private final ObjectStorage storage;
     private final ObjectMapper objectMapper;
     private final TransactionTemplate transactionTemplate;
+    private final CompositionInputGuard inputGuard;
     private final ExecutorService executor;
     private final Map<String, ActiveJob> activeJobs = new ConcurrentHashMap<>();
 
     public CompositionService(CompositionProperties properties, CompositionRepository repository,
             CompositionMediaTools mediaTools, FfmpegExecuteService ffmpegExecuteService,
-            AssetLibraryService assetLibraryService, ProjectAccessService projectAccessService, ObjectStorage storage,
-            ObjectMapper objectMapper, PlatformTransactionManager transactionManager) {
+            AssetLibraryService assetLibraryService, AssetRepository assetRepository,
+            ProjectAccessService projectAccessService, ObjectStorage storage, ObjectMapper objectMapper,
+            PlatformTransactionManager transactionManager, CompositionInputGuard inputGuard) {
         this.properties = properties;
         this.repository = repository;
         this.mediaTools = mediaTools;
         this.ffmpegExecuteService = ffmpegExecuteService;
         this.assetLibraryService = assetLibraryService;
+        this.assetRepository = assetRepository;
         this.projectAccessService = projectAccessService;
         this.storage = storage;
         this.objectMapper = objectMapper;
         this.transactionTemplate = new TransactionTemplate(transactionManager);
+        this.inputGuard = inputGuard;
         AtomicInteger counter = new AtomicInteger();
         ThreadFactory factory = runnable -> {
             Thread thread = new Thread(runnable, "composition-worker-" + counter.incrementAndGet());
@@ -129,15 +136,45 @@ public class CompositionService {
         String requestJson = writeJson(parsed.spec());
         JobRow newJob = new JobRow(jobId, parsed.projectId(), userId, parsed.idempotencyKey(), parsed.requestHash(),
                 "queued", null, null, null, requestJson, null, now, null, null, now);
-        List<InputRow> inputRows = new ArrayList<>();
-        for (PreparedInput input : prepared) {
-            AssetRow asset = input.asset();
-            inputRows.add(new InputRow(jobId, input.role(), input.position(), asset.id(), asset.scope(),
-                    asset.ownerUserId(), asset.projectId(), asset.origin(), asset.version(), asset.objectKey(),
-                    input.startMs(), input.durationMs(), input.volume(), input.sourceNodeId(), input.sourceCanvasId(),
-                    now));
-        }
+        List<String> inputAssetIds = prepared.stream().map(input -> input.asset().id()).distinct().sorted().toList();
         Boolean inserted = transactionTemplate.execute(status -> {
+            // 幂等并发：已有同键作业时不重复校验/写入，由外层按既有请求体重放。
+            if (repository.findJobByUserAndKey(userId, parsed.idempotencyKey()) != null) {
+                return false;
+            }
+            // 共享一致边界：对输入素材行加 FOR SHARE 锁并重读校验，与删除确认/副本更新的 FOR UPDATE 互斥。
+            assetRepository.lockAssetsForShare(inputAssetIds);
+            Map<String, AssetRow> lockedAssets = new HashMap<>();
+            for (String assetId : inputAssetIds) {
+                AssetRow row = assetRepository.findAsset(assetId);
+                if (row == null || !"ready".equals(row.status()) || row.deletedAt() != null) {
+                    throw new BusinessException(404, "素材不存在", Map.of("code", "ASSET_NOT_FOUND"));
+                }
+                lockedAssets.put(assetId, row);
+            }
+            for (PreparedInput input : prepared) {
+                AssetRow expected = input.asset();
+                AssetRow current = lockedAssets.get(expected.id());
+                if (current == null) {
+                    throw new BusinessException(404, "素材不存在", Map.of("code", "ASSET_NOT_FOUND"));
+                }
+                if (current.version() != expected.version()
+                        || !Objects.equals(current.objectKey(), expected.objectKey())
+                        || !Objects.equals(current.scope(), expected.scope())
+                        || !Objects.equals(current.projectId(), expected.projectId())
+                        || !Objects.equals(current.ownerUserId(), expected.ownerUserId())) {
+                    throw new BusinessException(409, "合成输入素材已更新，请重新提交", Map.of(
+                            "code", "INPUT_VERSION_CONFLICT", "assetId", current.id()));
+                }
+            }
+            List<InputRow> inputRows = new ArrayList<>();
+            for (PreparedInput input : prepared) {
+                AssetRow asset = lockedAssets.get(input.asset().id());
+                inputRows.add(new InputRow(jobId, input.role(), input.position(), asset.id(), asset.scope(),
+                        asset.ownerUserId(), asset.projectId(), asset.origin(), asset.version(), asset.objectKey(),
+                        input.startMs(), input.durationMs(), input.volume(), input.sourceNodeId(),
+                        input.sourceCanvasId(), now));
+            }
             int rows = repository.insertJob(newJob);
             if (rows == 0) {
                 return false;
@@ -156,7 +193,10 @@ public class CompositionService {
         try {
             executor.submit(() -> execute(jobId));
         } catch (RejectedExecutionException exception) {
-            repository.markFailed(jobId, "INTERNAL_ERROR", "合成服务暂不可用，请稍后重试", now());
+            int failed = markFailedAndRelease(jobId, "INTERNAL_ERROR", "合成服务暂不可用，请稍后重试");
+            if (failed > 0) {
+                inputGuard.cleanupEligibleObjects();
+            }
         }
         JobRow current = repository.findJobById(jobId);
         return buildView(current == null ? newJob : current, userId, false);
@@ -174,7 +214,7 @@ public class CompositionService {
         JobRow job = requireJob(rawJobId);
         authorizeProject(job.projectId(), viewerUserId);
         if ("queued".equals(job.status()) || "running".equals(job.status())) {
-            int updated = repository.markCancelled(job.id(), now());
+            int updated = markCancelledAndRelease(job.id());
             if (updated > 0) {
                 ActiveJob active = activeJobs.get(job.id());
                 if (active != null) {
@@ -182,6 +222,7 @@ public class CompositionService {
                     active.await(8_000L);
                 }
                 cleanupAttempt(job.id());
+                inputGuard.cleanupEligibleObjects();
             }
         }
         JobRow latest = repository.findJobById(job.id());
@@ -191,15 +232,20 @@ public class CompositionService {
     /** 启动恢复：上次进程退出时遗留的 queued/running 作业标记为 failed(INTERRUPTED)，并清理其临时目录与 staging 对象。 */
     public void recoverOnStartup() {
         List<JobRow> stale = repository.findJobsByStatuses(List.of("queued", "running"));
+        boolean released = false;
         for (JobRow job : stale) {
             try {
-                int updated = repository.markFailed(job.id(), "INTERRUPTED", "服务重启导致合成作业中断，请重新提交", now());
+                int updated = markFailedAndRelease(job.id(), "INTERRUPTED", "服务重启导致合成作业中断，请重新提交");
                 if (updated > 0) {
                     cleanupAttempt(job.id());
+                    released = true;
                 }
             } catch (RuntimeException exception) {
                 log.warn("composition recovery failed for job {}: {}", job.id(), exception.getClass().getSimpleName());
             }
+        }
+        if (released) {
+            inputGuard.cleanupEligibleObjects();
         }
     }
 
@@ -536,6 +582,7 @@ public class CompositionService {
                 if (updated == 0) {
                     return false;
                 }
+                repository.releaseInputs(jobId, now);
                 int inserted = repository.insertComposedAsset(assetRow);
                 if (inserted != 1) {
                     throw new IllegalStateException("成片素材登记未生效");
@@ -544,6 +591,8 @@ public class CompositionService {
             });
             if (Boolean.TRUE.equals(committed)) {
                 writtenKeys.clear();
+                // 终态释放后清理活跃期间被延迟的旧版本对象；清理失败保留登记，不影响成功结果。
+                inputGuard.cleanupEligibleObjects();
             } else {
                 cleanupFinalObjects(writtenKeys);
                 writtenKeys.clear();
@@ -552,14 +601,20 @@ public class CompositionService {
             cleanupFinalObjects(writtenKeys);
             writtenKeys.clear();
             if (!active.isAborted()) {
-                repository.markFailed(jobId, failure.code(), failure.getMessage(), now());
+                int failed = markFailedAndRelease(jobId, failure.code(), failure.getMessage());
+                if (failed > 0) {
+                    inputGuard.cleanupEligibleObjects();
+                }
             }
         } catch (Exception exception) {
             log.warn("composition job {} failed unexpectedly: {}", jobId, exception.getClass().getSimpleName());
             cleanupFinalObjects(writtenKeys);
             writtenKeys.clear();
             if (!active.isAborted()) {
-                repository.markFailed(jobId, "INTERNAL_ERROR", "合成过程发生内部错误，请稍后重试", now());
+                int failed = markFailedAndRelease(jobId, "INTERNAL_ERROR", "合成过程发生内部错误，请稍后重试");
+                if (failed > 0) {
+                    inputGuard.cleanupEligibleObjects();
+                }
             }
         } finally {
             deleteTree(workDir);
@@ -567,6 +622,31 @@ public class CompositionService {
             activeJobs.remove(jobId, active);
             active.markDone();
         }
+    }
+
+    /** 终态切换与输入快照引用释放在同一事务内完成，避免出现“已终态仍占用”或“已释放仍活跃”的中间态。 */
+    private int markCancelledAndRelease(String jobId) {
+        OffsetDateTime now = now();
+        Integer updated = transactionTemplate.execute(status -> {
+            int rows = repository.markCancelled(jobId, now);
+            if (rows > 0) {
+                repository.releaseInputs(jobId, now);
+            }
+            return rows;
+        });
+        return updated == null ? 0 : updated;
+    }
+
+    private int markFailedAndRelease(String jobId, String errorCode, String errorMessage) {
+        OffsetDateTime now = now();
+        Integer updated = transactionTemplate.execute(status -> {
+            int rows = repository.markFailed(jobId, errorCode, errorMessage, now);
+            if (rows > 0) {
+                repository.releaseInputs(jobId, now);
+            }
+            return rows;
+        });
+        return updated == null ? 0 : updated;
     }
 
     private boolean cancelledOrNotRunning(String jobId, ActiveJob active) {

@@ -6,6 +6,7 @@ import com.toonflow.server.service.asset.AssetDtos.CopyAssetRequest;
 import com.toonflow.server.service.asset.AssetDtos.UpdateFromSourceRequest;
 import com.toonflow.server.service.asset.AssetRepository.AssetRow;
 import com.toonflow.server.service.asset.AssetRepository.CopyOperationRow;
+import com.toonflow.server.service.composition.CompositionInputGuard;
 import com.toonflow.server.service.workspace.ProjectAccess;
 import com.toonflow.server.service.workspace.ProjectAccessService;
 import com.toonflow.server.storage.ObjectStorage;
@@ -54,14 +55,17 @@ public class AssetCopyService {
     private final AssetRepository repository;
     private final ObjectStorage storage;
     private final ProjectAccessService projectAccessService;
+    private final CompositionInputGuard inputGuard;
     private final TransactionTemplate transactionTemplate;
 
     public AssetCopyService(AssetLibraryService library, AssetRepository repository, ObjectStorage storage,
-            ProjectAccessService projectAccessService, PlatformTransactionManager transactionManager) {
+            ProjectAccessService projectAccessService, CompositionInputGuard inputGuard,
+            PlatformTransactionManager transactionManager) {
         this.library = library;
         this.repository = repository;
         this.storage = storage;
         this.projectAccessService = projectAccessService;
+        this.inputGuard = inputGuard;
         this.transactionTemplate = new TransactionTemplate(transactionManager);
     }
 
@@ -139,6 +143,8 @@ public class AssetCopyService {
                 : StorageObjectKeys.assetAttemptObject("project", null, targetProjectId, targetUuid, nextVersion,
                         attemptId, "preview");
         List<String> written = new ArrayList<>();
+        boolean[] deferredCleanup = {false};
+        List<String> oldKeys = new ArrayList<>();
         try {
             copyObject(source.objectKey(), dstOriginal, source.mimeType(), written);
             if (source.thumbnailKey() != null) {
@@ -153,12 +159,28 @@ public class AssetCopyService {
             Integer height = dims == null ? source.height() : dims[1];
             OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
             transactionTemplate.executeWithoutResult(status -> {
-                int updated = repository.updateAssetFromSource(target.id(), expectedVersion, dstOriginal,
+                // 共享一致边界：锁住目标副本行后重新校验版本，防止与删除/合成提交/并发更新之间的检查-修改窗口。
+                AssetRow locked = repository.findAssetForUpdate(target.id());
+                if (locked == null || !"ready".equals(locked.status()) || locked.deletedAt() != null
+                        || locked.version() != expectedVersion) {
+                    throw be(409, "副本版本已变化，请刷新后重试", "VERSION_CONFLICT");
+                }
+                int updated = repository.updateAssetFromSource(locked.id(), expectedVersion, dstOriginal,
                         dstThumbnail, dstPreview, source.sha256(), source.sizeBytes(), source.mimeType(),
                         source.mediaType(), width, height, source.durationMs(), source.version(),
                         source.scope(), userId, now);
                 if (updated == 0) {
                     throw be(409, "副本版本已变化，请刷新后重试", "VERSION_CONFLICT");
+                }
+                // #53：旧版本仍被活跃合成引用时，旧对象延迟到终态释放后再清理；不在更新提交后立即删除。
+                if (inputGuard.isVersionProtected(locked.id(), locked.version(), locked.objectKey())) {
+                    inputGuard.deferReplacedObjects(locked.id(), locked.version(), locked.objectKey(),
+                            locked.thumbnailKey(), locked.previewKey(), "updated");
+                    deferredCleanup[0] = true;
+                } else {
+                    addIfKey(oldKeys, locked.objectKey());
+                    addIfKey(oldKeys, locked.thumbnailKey());
+                    addIfKey(oldKeys, locked.previewKey());
                 }
                 if (key != null) {
                     repository.insertCopyOperation(new CopyOperationRow(0L, userId, key, OP_UPDATE, sourceAssetId,
@@ -177,10 +199,12 @@ public class AssetCopyService {
             }
             throw translateFailure(exception);
         }
-        // 指针已切换成功，再尽力清理副本旧版本对象；清理失败只留孤儿对象，不影响当前版本读取。
-        deleteQuietly(target.objectKey());
-        deleteQuietly(target.thumbnailKey());
-        deleteQuietly(target.previewKey());
+        // 指针已切换成功：未被活跃合成保护的旧版本对象立即尽力清理；被保护对象留待作业终态释放后清理。
+        if (deferredCleanup[0]) {
+            inputGuard.cleanupEligibleObjects();
+        } else {
+            deleteQuietly(oldKeys);
+        }
         library.touchAssetLastUsed(userId, source.id());
         return library.toView(repository.findAsset(target.id()), targetAccess);
     }
@@ -233,6 +257,12 @@ public class AssetCopyService {
     private void deleteQuietly(List<String> keys) {
         for (String key : keys) {
             deleteQuietly(key);
+        }
+    }
+
+    private static void addIfKey(List<String> keys, String key) {
+        if (key != null && !key.isBlank()) {
+            keys.add(key);
         }
     }
 
