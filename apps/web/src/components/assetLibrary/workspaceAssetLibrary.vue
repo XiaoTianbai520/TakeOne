@@ -33,9 +33,7 @@
         :project-name="projectName ?? null"
         :can-upload="canUpload"
         :can-add="!!projectId && !!addLibraryAssetToCanvas"
-        :can-copy-to-project="canCopyToProject"
-        @add="addToCanvas"
-        @copy="copyToProject" />
+        @add="addToCanvas" />
     </div>
 
     <!-- 从画布节点保存产物：选择保存到当前项目（成员共享）或个人（仅自己可见）。 -->
@@ -95,7 +93,7 @@
 
 <script setup lang="ts">
 import { computed, inject, nextTick, ref, watch, type Component } from "vue";
-import { ElMessage, ElMessageBox, type InputInstance } from "element-plus";
+import { ElMessage, type InputInstance } from "element-plus";
 import { IconFolder, IconUser } from "@tabler/icons-vue";
 import springSegmented, { type SpringSegmentOption } from "@/components/ui/springSegmented.vue";
 import useWorkspaceFiles from "@/lib/workspaceFiles";
@@ -106,8 +104,8 @@ import assetLibraryView from "./assetLibraryView.vue";
 import { assetScopeKey, assetScopeOptions, assetScopeOwnership } from "./assetScope";
 import { suggestSaveFileName, validateSaveFileName, withCompatibleExtension } from "./assetSave";
 import { describeAssetError } from "./assetErrors";
-import { assetUploadApi, copyAssetToProject, getFolderTree } from "./api";
-import { copyConfirmMessage, folderSelectOptions } from "./assetReuse";
+import { assetUploadApi, getFolderTree } from "./api";
+import { folderSelectOptions } from "./assetReuse";
 import { createXhrPutTransport, uploadAsset } from "./uploadManager";
 import type { AssetScope, AssetView, FolderNode } from "./types";
 
@@ -127,7 +125,6 @@ const activeScope = ref<AssetScope>(props.projectId != null ? "project" : "perso
 const viewRef = ref<InstanceType<typeof assetLibraryView>>();
 // 由工作台注入：先确认个人素材复制为项目副本，再切到画布并生成节点；未提供时只隐藏入口。
 const addLibraryAssetToCanvas = inject<((asset: AssetView) => Promise<boolean>) | undefined>("addLibraryAssetToCanvas", undefined);
-const copyingIds = ref<Set<string>>(new Set());
 
 const scopeIcons: Record<AssetScope, Component> = { personal: IconUser, project: IconFolder };
 const scopeOptions = computed<SpringSegmentOption<AssetScope>[]>(() =>
@@ -143,39 +140,10 @@ const canEditProject = computed(() => {
   return role === "owner" || role === "manager" || role === "editor";
 });
 const canUpload = computed(() => activeScope.value === "personal" || canEditProject.value);
-const canCopyToProject = computed(() => activeScope.value === "personal" && props.projectId != null && canEditProject.value);
 
 async function addToCanvas(asset: AssetView): Promise<void> {
   if (!addLibraryAssetToCanvas) return;
   await addLibraryAssetToCanvas(asset);
-}
-
-/** 把个人素材复制为当前项目的独立副本；取消或服务端拒绝都不会改动个人原件。 */
-async function copyToProject(asset: AssetView): Promise<void> {
-  const projectId = props.projectId ?? null;
-  if (projectId == null || copyingIds.value.has(asset.id)) return;
-  try {
-    await ElMessageBox.confirm(copyConfirmMessage(asset, props.projectName ?? undefined, projectId), "复制到项目素材库", {
-      confirmButtonText: "复制到项目",
-      cancelButtonText: "取消",
-      type: "info",
-    });
-  } catch {
-    return;
-  }
-  copyingIds.value = new Set(copyingIds.value).add(asset.id);
-  try {
-    const copied = await copyAssetToProject(asset.id, projectId);
-    ElMessage.success(`已复制到项目素材库：${copied.name}`);
-    await nextTick();
-    viewRef.value?.refresh();
-  } catch (error) {
-    ElMessage.error(describeAssetError(error, "复制到项目失败，请重试"));
-  } finally {
-    const next = new Set(copyingIds.value);
-    next.delete(asset.id);
-    copyingIds.value = next;
-  }
 }
 
 function onScopeChange(value: AssetScope): void {
