@@ -135,10 +135,16 @@ public class WorkspaceFileService {
         }
         List<FileEntryView> entries = new ArrayList<>();
         for (String dirPath : directories) {
+            if (!visibleAgentSessionEntry(dirPath, userId)) {
+                continue;
+            }
             entries.add(FileEntryView.directory(explicitDirs.get(dirPath), WorkspacePaths.nameOf(dirPath), dirPath, null));
         }
         for (FileRow file : files) {
             if (!recursive && !WorkspacePaths.parentOf(file.logicalPath()).equals(dir)) {
+                continue;
+            }
+            if (!visibleAgentSessionEntry(file.logicalPath(), userId)) {
                 continue;
             }
             entries.add(FileEntryView.file(file));
@@ -150,6 +156,20 @@ public class WorkspaceFileService {
         entries.sort(Comparator.comparing(FileEntryView::type).thenComparing(FileEntryView::name));
         boolean empty = dir.isEmpty() && entries.isEmpty();
         return new FileListing(dir, empty, entries);
+    }
+
+    /**
+     * 递归/非递归列举都不能暴露其他成员的私有 Agent 会话路径、名称与元数据：
+     * {@code .agent} 与 {@code .agent/sessions} 两级父目录保留，但其下只放行当前用户自己的会话子树。
+     */
+    private static boolean visibleAgentSessionEntry(String logicalPath, long userId) {
+        String prefix = ".agent/sessions/";
+        if (!logicalPath.startsWith(prefix)) {
+            return true;
+        }
+        String rest = logicalPath.substring(prefix.length());
+        String owner = rest.contains("/") ? rest.substring(0, rest.indexOf('/')) : rest;
+        return owner.equals(Long.toString(userId));
     }
 
     private static void addImplicitAncestors(Set<String> directories, String basePrefix, String relativePath) {
