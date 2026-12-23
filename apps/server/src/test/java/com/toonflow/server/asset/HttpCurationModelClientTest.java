@@ -5,14 +5,18 @@ import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import com.toonflow.server.service.asset.CurationModelClient.ModelCall;
 import com.toonflow.server.service.asset.CurationModelClient.ProviderFailureException;
+import com.toonflow.server.service.asset.CurationModelClient.ProviderTimeoutException;
 import com.toonflow.server.service.asset.HttpCurationModelClient;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -129,6 +133,39 @@ class HttpCurationModelClientTest {
         ProviderFailureException failure = assertThrows(ProviderFailureException.class,
                 () -> client.complete(call(baseUrl + "/chunked-big", "openai-completions")));
         assertTrue(failure.getMessage().contains("超过大小上限"), failure.getMessage());
+    }
+
+    @Test
+    void timesOutWhenProviderStartsBodyButDoesNotFinishWithinDeadline() {
+        CountDownLatch bodyStarted = new CountDownLatch(1);
+        CountDownLatch finishBody = new CountDownLatch(1);
+        server.createContext("/slow/v1/chat/completions", exchange -> {
+            record(exchange);
+            exchange.sendResponseHeaders(200, 0);
+            try (OutputStream out = exchange.getResponseBody()) {
+                out.write('{');
+                out.flush();
+                bodyStarted.countDown();
+                if (!finishBody.await(2, TimeUnit.SECONDS)) {
+                    out.write("\"choices\":[{\"message\":{\"content\":\"slow\"}}]}".getBytes(StandardCharsets.UTF_8));
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            } catch (IOException ignored) {
+                // 客户端超时主动断开后，服务端写入可失败。
+            }
+        });
+        ModelCall slowCall = new ModelCall(baseUrl + "/slow/v1", "openai-completions", "sk-test-key",
+                "test-model", "system prompt", "user prompt", 128, 500);
+        long started = System.nanoTime();
+        try {
+            assertThrows(ProviderTimeoutException.class, () -> client.complete(slowCall));
+            assertEquals(0, bodyStarted.getCount(), "供应商已开始返回正文");
+            assertTrue(Duration.ofNanos(System.nanoTime() - started).toMillis() < 1800,
+                    "不能等到供应商响应结束才返回超时");
+        } finally {
+            finishBody.countDown();
+        }
     }
 
     @Test

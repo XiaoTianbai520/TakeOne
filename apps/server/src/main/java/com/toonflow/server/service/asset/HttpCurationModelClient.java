@@ -4,16 +4,24 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
-import java.io.InputStream;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.net.http.HttpTimeoutException;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Flow;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import org.springframework.stereotype.Component;
 
 /** 基于创作者自己配置的供应商协议发起单次受控文本请求；不记录 API Key 与响应正文。 */
@@ -95,13 +103,12 @@ public class HttpCurationModelClient implements CurationModelClient {
             }
             HttpRequest request = builder.timeout(Duration.ofMillis(timeoutMs))
                     .POST(HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8)).build();
-            HttpResponse<InputStream> response = http.send(request, HttpResponse.BodyHandlers.ofInputStream());
+            HttpResponse<byte[]> response = sendBounded(request, timeoutMs);
             int status = response.statusCode();
-            byte[] bytes = readBoundedBody(response);
             if (status < 200 || status >= 300) {
                 throw new ProviderFailureException("供应商返回 HTTP " + status);
             }
-            JsonNode root = json.readTree(bytes);
+            JsonNode root = json.readTree(response.body());
             return extractText(protocol, root);
         } catch (HttpTimeoutException e) {
             throw new ProviderTimeoutException("模型调用超时", e);
@@ -124,21 +131,84 @@ public class HttpCurationModelClient implements CurationModelClient {
         return base.endsWith("/v1") ? base + "/messages" : base + "/v1/messages";
     }
 
-    /**
-     * 有界读取响应体：先校验 Content-Length，再最多读取上限 + 1 字节；超过 1 MiB 立即拒绝。
-     * 不再先把整个响应读进内存（原 BodyHandlers.ofByteArray 可能在检查前就读入任意大小响应）。
-     */
-    private static byte[] readBoundedBody(HttpResponse<InputStream> response) throws IOException {
-        long declared = response.headers().firstValueAsLong("Content-Length").orElse(-1L);
-        try (InputStream body = response.body()) {
-            if (declared > MAX_RESPONSE_BYTES) {
-                throw new ProviderFailureException("供应商响应超过大小上限");
+    /** HttpRequest 的 timeout 不能单独保证 Java 21 响应正文结束，等待整个 exchange 并在截止时取消。 */
+    private HttpResponse<byte[]> sendBounded(HttpRequest request, long timeoutMs)
+            throws IOException, InterruptedException {
+        CompletableFuture<HttpResponse<byte[]>> exchange = http.sendAsync(request, info ->
+                new BoundedBodySubscriber(info.headers().firstValueAsLong("Content-Length").orElse(-1L)));
+        try {
+            return exchange.get(timeoutMs, TimeUnit.MILLISECONDS);
+        } catch (TimeoutException e) {
+            throw new ProviderTimeoutException("模型调用超时", e);
+        } catch (ExecutionException e) {
+            Throwable cause = e.getCause();
+            if (cause instanceof ProviderFailureException failure) {
+                throw failure;
             }
-            byte[] bytes = body.readNBytes(MAX_RESPONSE_BYTES + 1);
-            if (bytes.length > MAX_RESPONSE_BYTES) {
-                throw new ProviderFailureException("供应商响应超过大小上限");
+            if (cause instanceof IOException failure) {
+                throw failure;
             }
-            return bytes;
+            throw new ProviderFailureException("模型调用失败", cause);
+        } finally {
+            if (!exchange.isDone()) {
+                exchange.cancel(true);
+            }
+        }
+    }
+
+    /** 按响应块读取，缓冲大小严格受限；正文消费完毕才结束外部 Future。 */
+    private static final class BoundedBodySubscriber implements HttpResponse.BodySubscriber<byte[]> {
+        private final long declaredLength;
+        private final ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        private final CompletableFuture<byte[]> result = new CompletableFuture<>();
+        private Flow.Subscription subscription;
+
+        private BoundedBodySubscriber(long declaredLength) {
+            this.declaredLength = declaredLength;
+        }
+
+        @Override
+        public CompletionStage<byte[]> getBody() {
+            return result;
+        }
+
+        @Override
+        public void onSubscribe(Flow.Subscription subscription) {
+            this.subscription = subscription;
+            if (declaredLength > MAX_RESPONSE_BYTES) {
+                rejectOversize();
+                return;
+            }
+            subscription.request(1);
+        }
+
+        @Override
+        public void onNext(List<ByteBuffer> buffers) {
+            for (ByteBuffer buffer : buffers) {
+                if (buffer.remaining() > MAX_RESPONSE_BYTES - bytes.size()) {
+                    rejectOversize();
+                    return;
+                }
+                byte[] chunk = new byte[buffer.remaining()];
+                buffer.get(chunk);
+                bytes.writeBytes(chunk);
+            }
+            subscription.request(1);
+        }
+
+        @Override
+        public void onError(Throwable throwable) {
+            result.completeExceptionally(throwable);
+        }
+
+        @Override
+        public void onComplete() {
+            result.complete(bytes.toByteArray());
+        }
+
+        private void rejectOversize() {
+            result.completeExceptionally(new ProviderFailureException("供应商响应超过大小上限"));
+            subscription.cancel();
         }
     }
 

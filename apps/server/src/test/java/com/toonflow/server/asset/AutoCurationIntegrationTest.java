@@ -693,6 +693,24 @@ class AutoCurationIntegrationTest extends AbstractServerIntegrationTest {
         assertAssetReadableAndCuratable(projectId, a2, snowScene);
         stub.delayMs = 0;
 
+        // 响应头已成功返回也必须受同一调用期限约束，不能遗留 running 阻止删除。
+        stub.bodyDelayMs = 3000;
+        JsonNode bodyTask = ok(alice.request("POST", CURATION + "/analyses",
+                analysisBody(List.of(a2), "idem-slow-body")));
+        String bodyTaskId = bodyTask.path("id").asText();
+        stub.calls.set(0);
+        JsonNode bodyTimeout = ok(alice.request("POST", CURATION + "/analyses/" + bodyTaskId + "/authorize",
+                authorizeBody(bodyTask.path("scopeHash").asText(), List.of(a2), "curator", "curator-model",
+                        "idem-slow-body")));
+        assertThat(bodyTimeout.path("status").asText()).isEqualTo("timeout");
+        assertThat(bodyTimeout.path("errorCode").asText()).isEqualTo("PROVIDER_TIMEOUT");
+        assertThat(bodyTimeout.path("providerCallCount").asInt()).isEqualTo(1);
+        assertThat(stub.calls.get()).isEqualTo(1);
+        assertAssetReadableAndCuratable(projectId, a2, snowScene);
+        JsonNode deleteImpact = ok(alice.request("POST", "/api/asset-library/assets/" + a2 + "/delete-confirmation", null));
+        assertThat(deleteImpact.path("canDelete").asBoolean()).isTrue();
+        stub.bodyDelayMs = 0;
+
         // ---- 供应商返回无法解析的内容：任务 failed 且不写入模型建议
         stub.respondWith("not-json-at-all");
         JsonNode badTask = ok(alice.request("POST", CURATION + "/analyses", analysisBody(List.of(a2), "idem-bad")));
@@ -866,6 +884,7 @@ class AutoCurationIntegrationTest extends AbstractServerIntegrationTest {
         private final List<String> paths = new CopyOnWriteArrayList<>();
         private volatile int mode = 200;
         private volatile long delayMs = 0;
+        private volatile long bodyDelayMs = 0;
         private volatile String content = "{\"items\":[]}";
 
         ProviderStub() throws IOException {
@@ -886,6 +905,7 @@ class AutoCurationIntegrationTest extends AbstractServerIntegrationTest {
             paths.clear();
             mode = 200;
             delayMs = 0;
+            bodyDelayMs = 0;
             content = "{\"items\":[]}";
         }
 
@@ -926,13 +946,26 @@ class AutoCurationIntegrationTest extends AbstractServerIntegrationTest {
             respond(exchange, 200, MAPPER.writeValueAsString(root));
         }
 
-        private static void respond(HttpExchange exchange, int status, String body) throws IOException {
+        private void respond(HttpExchange exchange, int status, String body) throws IOException {
             byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
             exchange.getResponseHeaders().set("Content-Type", "application/json");
             try {
                 exchange.sendResponseHeaders(status, bytes.length);
                 try (OutputStream out = exchange.getResponseBody()) {
-                    out.write(bytes);
+                    long delay = bodyDelayMs;
+                    if (delay > 0 && bytes.length > 1) {
+                        out.write(bytes, 0, 1);
+                        out.flush();
+                        try {
+                            Thread.sleep(delay);
+                        } catch (InterruptedException e) {
+                            Thread.currentThread().interrupt();
+                            return;
+                        }
+                        out.write(bytes, 1, bytes.length - 1);
+                    } else {
+                        out.write(bytes);
+                    }
                 }
             } catch (IOException ignored) {
                 // 客户端超时主动断开时忽略写回失败
