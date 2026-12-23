@@ -132,7 +132,7 @@ public class AssetLibraryService {
             Map.entry("size_asc", "a.size_bytes ASC, a.id ASC"),
             Map.entry("updated", "a.updated_at DESC, a.id ASC"),
             // #24 “最近使用”只按真实使用时间排序：从未使用的素材排在已使用素材之后，再按更新时间回退。
-            Map.entry("recent", "a.last_used_at DESC NULLS LAST, a.updated_at DESC, a.id ASC"),
+            Map.entry("recent", "us.last_used_at DESC NULLS LAST, a.updated_at DESC, a.id ASC"),
             Map.entry("created", "a.created_at DESC, a.id ASC"),
             Map.entry("newest", "a.created_at DESC, a.id ASC"),
             Map.entry("name", "lower(a.display_name) ASC, a.id ASC"),
@@ -965,6 +965,11 @@ public class AssetLibraryService {
     }
 
     AssetView toView(AssetRow row, Access access) {
+        AssetRepository.UserState state = repository.findUserState(row.id(), access.viewerUserId());
+        return toView(row, access, state);
+    }
+
+    private AssetView toView(AssetRow row, Access access, AssetRepository.UserState state) {
         boolean hasThumbnail = row.thumbnailKey() != null;
         boolean hasPreview = row.previewKey() != null;
         String base = "/api/asset-library/assets/" + row.id();
@@ -979,14 +984,14 @@ public class AssetLibraryService {
         return new AssetView(row.id(), row.scope(), row.ownerUserId(), row.projectId(), row.origin(), row.status(),
                 row.mediaType(),
                 row.displayName(), row.mimeType(), row.sizeBytes(), row.width(), row.height(), row.durationMs(),
-                row.folderId(), readTags(row.tagsJson()), row.favorite(), row.curated(), row.version(),
+                row.folderId(), readTags(row.tagsJson()), state.favorite(), row.curated(), row.version(),
                 AssetLibraryCodec.iso(row.createdAt()), AssetLibraryCodec.iso(row.updatedAt()), row.sha256(), hasThumbnail, hasPreview,
                 visibleSourceAssetId, visibleSourceVersion, row.sourceProjectId(), row.sourceScope(),
                 row.sharedByUserId(), row.sharedByName(), AssetLibraryCodec.iso(row.sharedAt()), row.generationTaskId(),
                 parseJsonOrNull(row.generationMetadataJson()), row.hasWorkflow(), base + "/content",
                 hasThumbnail ? base + "/thumbnail" : null, hasPreview ? base + "/preview" : null,
                 new Capabilities(true, true, access.canCurate(), "personal".equals(row.scope()), isProjectCopy),
-                AssetLibraryCodec.iso(row.lastUsedAt()));
+                AssetLibraryCodec.iso(state.lastUsedAt()));
     }
 
     public AssetList list(long userId, String rawScope, Long projectId, String rawFolderId, String rawView,
@@ -1036,6 +1041,9 @@ public class AssetLibraryService {
         if (orderBy == null) {
             throw be(400, "不支持的排序方式", "INVALID_SORT");
         }
+        if ("recent".equals(view)) {
+            orderBy = SORTS.get("recent");
+        }
         int pageSize = size == null ? DEFAULT_PAGE_SIZE : size;
         if (pageSize < 1) {
             throw be(400, "size 必须为正整数", "INVALID_PAGINATION");
@@ -1066,12 +1074,12 @@ public class AssetLibraryService {
             throw be(404, "档案不存在或不属于当前空间", "PROFILE_NOT_FOUND");
         }
         Filter filter = new Filter(access.scope(), ownerKey(access), projectKey(access), view, folderMode, folderId,
-                mediaTypes, tagsJson, qPattern, profileId);
+                mediaTypes, tagsJson, qPattern, profileId, userId);
         long total = repository.countAssets(filter);
         List<AssetRow> rows = repository.findAssets(filter, orderBy, pageSize, offset);
         List<AssetView> items = new ArrayList<>(rows.size());
         for (AssetRow row : rows) {
-            items.add(toView(row, access));
+            items.add(toView(row, access, new AssetRepository.UserState(row.favorite(), row.lastUsedAt())));
         }
         String nextCursor = offset + rows.size() < total ? AssetLibraryCodec.encodeCursor(offset + rows.size()) : null;
         return new AssetList(items, total, nextCursor, returnedPage, pageSize);
@@ -1097,7 +1105,7 @@ public class AssetLibraryService {
     public AssetRow requireReadableAsset(long userId, String rawId) {
         ResolvedObject resolved = resolveReadable(userId, rawId);
         // #24 合成取用属于真实使用：被读作合成输入的素材刷新“最近使用”时间。
-        touchAssetLastUsed(resolved.asset().id());
+        touchAssetLastUsed(userId, resolved.asset().id());
         return resolved.asset();
     }
 
@@ -1105,8 +1113,8 @@ public class AssetLibraryService {
      * #24 记录真实使用事件：只刷新 last_used_at，不动 updated_at / version。
      * 仅由真实访问路径调用（打开预览、内容/文本读取、复制/复用、合成取用、助手读取）。
      */
-    public void touchAssetLastUsed(String assetId) {
-        repository.touchAssetLastUsed(assetId, nowMicros());
+    public void touchAssetLastUsed(long userId, String assetId) {
+        repository.touchAssetLastUsed(assetId, userId, nowMicros());
     }
 
     /** #24 显式“使用”入口（前端打开预览/详情时调用）：校验读取授权后记录使用时间。 */
@@ -1114,8 +1122,11 @@ public class AssetLibraryService {
         ResolvedObject resolved = resolveReadable(userId, rawId);
         // PostgreSQL TIMESTAMPTZ 只保留微秒；响应与落库值保持一致，避免前端拿到比库里更细的纳秒时间。
         OffsetDateTime now = nowMicros();
-        repository.touchAssetLastUsed(resolved.asset().id(), now);
-        return new AssetUseResult(resolved.asset().id(), AssetLibraryCodec.iso(now));
+        OffsetDateTime recorded = repository.touchAssetLastUsed(resolved.asset().id(), userId, now);
+        if (recorded == null) {
+            throw be(404, "素材不存在或已删除", "ASSET_NOT_FOUND");
+        }
+        return new AssetUseResult(resolved.asset().id(), AssetLibraryCodec.iso(recorded));
     }
 
     private static OffsetDateTime nowMicros() {
@@ -1129,7 +1140,7 @@ public class AssetLibraryService {
                     Duration.ofSeconds(properties.getPresignTtlSeconds()),
                     resolved.asset().displayName(), download);
             // #24 下载/播放等内容读取是真实使用；缩略图/预览图不在此列。
-            touchAssetLastUsed(resolved.asset().id());
+            touchAssetLastUsed(userId, resolved.asset().id());
             return presigned;
         } catch (RuntimeException exception) {
             throw storageFailure(exception);
@@ -1152,7 +1163,7 @@ public class AssetLibraryService {
         try {
             InputStream stream = storage.open(row.objectKey());
             // #24 同源原件读取（画布拖入、播放、助手读取）是真实使用。
-            touchAssetLastUsed(row.id());
+            touchAssetLastUsed(userId, row.id());
             return new RawContent(row.id(), row.displayName(), row.mimeType(), row.sizeBytes(), stream);
         } catch (RuntimeException exception) {
             throw storageFailure(exception);
@@ -1199,7 +1210,7 @@ public class AssetLibraryService {
         boolean truncated = bytes.length < total;
         String text = truncated ? AssetLibraryCodec.decodeUtf8Prefix(bytes) : new String(bytes, StandardCharsets.UTF_8);
         // #24 文本内容读取（预览/助手引用/提及来源）是真实使用。
-        touchAssetLastUsed(row.id());
+        touchAssetLastUsed(userId, row.id());
         return new TextContent(row.id(), row.displayName(), row.mimeType(), "utf-8", text, bytes.length, total,
                 truncated);
     }
@@ -1249,7 +1260,6 @@ public class AssetLibraryService {
             }
             tags = AssetLibraryCodec.normalizeTagList(raw);
         }
-        boolean favorite = request.favorite() != null ? request.favorite() : row.favorite();
         boolean curated = request.curated() != null ? request.curated() : row.curated();
         final AssetRow base = row;
         final String targetName = name;
@@ -1257,6 +1267,8 @@ public class AssetLibraryService {
         final String tagsJson = writeTags(tags);
         boolean targetChanged = !Objects.equals(targetName, base.displayName())
                 || !Objects.equals(targetFolderId, base.folderId());
+        boolean favoriteOnly = request.favorite() != null && request.name() == null
+                && request.folderId() == null && request.tags() == null && request.curated() == null;
         OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
         // 改名或移动与查重在同一事务内完成：同作用域同文件夹内撞名（不区分大小写）直接 409，不静默覆盖已有素材。
         transactionTemplate.executeWithoutResult(status -> {
@@ -1264,11 +1276,14 @@ public class AssetLibraryService {
                 lockAssetName(access, targetFolderId, targetName);
                 assertNoAssetNameConflict(access, targetFolderId, targetName, base.id(), now);
             }
-            int updated = repository.updateAssetMetadata(base.id(), request.expectedVersion(), targetName,
-                    targetFolderId, tagsJson, favorite, curated, now);
-            if (updated == 0) {
-                loadReadyAsset(base.id());
-                throw be(409, "素材已被其他操作修改，请刷新后重试", "VERSION_CONFLICT");
+            if (!favoriteOnly) {
+                int updated = repository.updateAssetMetadata(base.id(), request.expectedVersion(), targetName,
+                        targetFolderId, tagsJson, curated, now);
+                requireUpdatedAsset(base.id(), updated);
+            }
+            if (request.favorite() != null) {
+                long version = favoriteOnly ? request.expectedVersion() : request.expectedVersion() + 1;
+                requireUpdatedAsset(base.id(), repository.setFavorite(base.id(), userId, version, request.favorite()));
             }
         });
         AssetRow latest = loadReadyAsset(row.id());
@@ -1446,8 +1461,9 @@ public class AssetLibraryService {
         }
         switch (action) {
             case "favorite", "unfavorite" -> {
-                return updateBatchMetadata(access, row, row.displayName(), row.folderId(), row.tagsJson(),
-                        "favorite".equals(action), row.curated());
+                requireUpdatedAsset(row.id(), repository.setFavorite(row.id(), userId, row.version(),
+                        "favorite".equals(action)));
+                return toView(loadReadyAsset(row.id()), access);
             }
             case "addTags" -> {
                 LinkedHashSet<String> merged = new LinkedHashSet<>(readTags(row.tagsJson()));
@@ -1456,13 +1472,13 @@ public class AssetLibraryService {
                     throw be(400, "标签数量不能超过 " + MAX_TAGS, "INVALID_TAGS");
                 }
                 return updateBatchMetadata(access, row, row.displayName(), row.folderId(),
-                        writeTags(new ArrayList<>(merged)), row.favorite(), row.curated());
+                        writeTags(new ArrayList<>(merged)), row.curated());
             }
             case "removeTags" -> {
                 List<String> merged = new ArrayList<>(readTags(row.tagsJson()));
                 merged.removeAll(new HashSet<>(tagPayload));
                 return updateBatchMetadata(access, row, row.displayName(), row.folderId(), writeTags(merged),
-                        row.favorite(), row.curated());
+                        row.curated());
             }
             case "move" -> {
                 String targetFolderId = scopeAccess != null ? sharedFolderId
@@ -1478,7 +1494,7 @@ public class AssetLibraryService {
                     lockAssetName(access, finalFolderId, targetName);
                     assertNoAssetNameConflict(access, finalFolderId, targetName, base.id(), now);
                     int updated = repository.updateAssetMetadata(base.id(), base.version(), targetName, finalFolderId,
-                            base.tagsJson(), base.favorite(), base.curated(), now);
+                            base.tagsJson(), base.curated(), now);
                     if (updated == 0) {
                         loadReadyAsset(base.id());
                         throw be(409, "素材已被其他操作修改，请刷新后重试", "VERSION_CONFLICT");
@@ -1501,14 +1517,18 @@ public class AssetLibraryService {
     }
 
     private AssetView updateBatchMetadata(Access access, AssetRow base, String name, String folderId, String tagsJson,
-            boolean favorite, boolean curated) {
-        int updated = repository.updateAssetMetadata(base.id(), base.version(), name, folderId, tagsJson, favorite,
-                curated, OffsetDateTime.now(ZoneOffset.UTC));
+            boolean curated) {
+        int updated = repository.updateAssetMetadata(base.id(), base.version(), name, folderId, tagsJson, curated,
+                OffsetDateTime.now(ZoneOffset.UTC));
+        requireUpdatedAsset(base.id(), updated);
+        return toView(loadReadyAsset(base.id()), access);
+    }
+
+    private void requireUpdatedAsset(String assetId, int updated) {
         if (updated == 0) {
-            loadReadyAsset(base.id());
+            loadReadyAsset(assetId);
             throw be(409, "素材已被其他操作修改，请刷新后重试", "VERSION_CONFLICT");
         }
-        return toView(loadReadyAsset(base.id()), access);
     }
 
     // ------------------------------------------------------------------ #28 复制到项目
@@ -1541,7 +1561,7 @@ public class AssetLibraryService {
         ProjectAccess project = projectAccess(targetProjectId, userId);
         Access targetAccess = new Access("project", null, targetProjectId, project.canManage(), userId);
         // #24 复制到项目是真实使用：目标项目已通过权限校验后刷新来源素材的最近使用时间。
-        touchAssetLastUsed(source.id());
+        touchAssetLastUsed(userId, source.id());
         if (key != null) {
             CopyOperationRow existing = repository.findCopyOperation(userId, key);
             if (existing != null) {

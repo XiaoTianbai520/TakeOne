@@ -45,6 +45,7 @@ class AssetRecentUseIntegrationTest extends AbstractServerIntegrationTest {
     private TestHttp alice;
     private TestHttp bob;
     private String aliceName;
+    private String bobName;
 
     @BeforeAll
     void setUpAccounts() throws Exception {
@@ -54,6 +55,7 @@ class AssetRecentUseIntegrationTest extends AbstractServerIntegrationTest {
         aliceName = (String) al[1];
         Object[] bo = registerNamed("recent_bob", PASSWORD);
         bob = (TestHttp) bo[0];
+        bobName = (String) bo[1];
     }
 
     // ------------------------------------------------------------------ helpers
@@ -155,10 +157,29 @@ class AssetRecentUseIntegrationTest extends AbstractServerIntegrationTest {
         return project.data().path("id").asLong();
     }
 
-    private JsonNode asset(String assetId) throws IOException {
-        TestHttp.Response response = alice.request("GET", ASSETS + "/" + assetId, null);
+    private JsonNode asset(TestHttp actor, String assetId) throws IOException {
+        TestHttp.Response response = actor.request("GET", ASSETS + "/" + assetId, null);
         assertThat(response.status()).as(response.raw()).isEqualTo(200);
         return response.data();
+    }
+
+    private JsonNode asset(String assetId) throws IOException {
+        return asset(alice, assetId);
+    }
+
+    private JsonNode favorites(TestHttp actor, long projectId) throws IOException {
+        TestHttp.Response response = actor.request("GET",
+                ASSETS + "?scope=project&projectId=" + projectId + "&view=favorites&size=100", null);
+        assertThat(response.status()).as(response.raw()).isEqualTo(200);
+        return response.data();
+    }
+
+    private static List<String> itemIds(JsonNode listData) {
+        List<String> ids = new ArrayList<>();
+        for (JsonNode item : listData.path("items")) {
+            ids.add(item.path("id").asText());
+        }
+        return ids;
     }
 
     private JsonNode patchOk(String assetId, Map<String, Object> fields) throws IOException {
@@ -206,6 +227,161 @@ class AssetRecentUseIntegrationTest extends AbstractServerIntegrationTest {
     // ------------------------------------------------------------------ tests
 
     @Test
+    void projectFavoritesAndActualUseBelongToEachCreatorAcrossSessions() throws Exception {
+        long projectId = createProject("creator-state-" + marker());
+        TestHttp.Response membership = alice.request("POST", "/api/workspaces/projects/" + projectId + "/members",
+                Map.of("username", bobName, "role", "editor"));
+        assertThat(membership.status()).isEqualTo(200);
+        JsonNode first = uploadText(alice, "project", projectId, "first.txt", "first content");
+        JsonNode second = uploadText(alice, "project", projectId, "second.txt", "second content");
+        String firstId = first.path("id").asText();
+        String secondId = second.path("id").asText();
+        String firstPath = ASSETS + "/" + firstId;
+        String secondPath = ASSETS + "/" + secondId;
+
+        // A 单人 PATCH 收藏：只影响 A；共享 version/updatedAt 与 B 的详情/收藏视图均不变。
+        assertThat(alice.request("PATCH", firstPath, Map.of("expectedVersion", 1, "favorite", true)).status())
+                .isEqualTo(200);
+        JsonNode aliceFirst = asset(alice, firstId);
+        assertThat(aliceFirst.path("favorite").asBoolean()).isTrue();
+        assertThat(aliceFirst.path("version").asLong()).isEqualTo(1);
+        assertThat(aliceFirst.path("updatedAt").asText()).isEqualTo(first.path("updatedAt").asText());
+        JsonNode bobFirst = asset(bob, firstId);
+        assertThat(bobFirst.path("favorite").asBoolean()).isFalse();
+        assertThat(bobFirst.path("version").asLong()).isEqualTo(1);
+        assertThat(bobFirst.path("updatedAt").asText()).isEqualTo(first.path("updatedAt").asText());
+        assertThat(bobFirst.path("lastUsedAt").isNull() || bobFirst.path("lastUsedAt").isMissingNode()).isTrue();
+        assertThat(favorites(bob, projectId).path("total").asLong()).isZero();
+        assertThat(favorites(bob, projectId).path("items")).isEmpty();
+        // A 重新登录后收藏持久化且可查询。
+        assertThat(itemIds(favorites(freshLogin(aliceName), projectId))).containsExactly(firstId);
+
+        // A 批量收藏 second：A 有两条，B 仍为空。
+        TestHttp.Response aliceBatch = alice.request("POST", ASSETS + "/batch", Map.of("scope", "project",
+                "projectId", projectId, "assetIds", List.of(secondId), "action", "favorite"));
+        assertThat(aliceBatch.status()).as(aliceBatch.raw()).isEqualTo(200);
+        assertThat(aliceBatch.data().path("succeeded").asInt()).isEqualTo(1);
+        JsonNode aliceBatchAsset = aliceBatch.data().path("results").get(0).path("asset");
+        assertThat(aliceBatchAsset.path("favorite").asBoolean()).isTrue();
+        assertThat(aliceBatchAsset.path("version").asLong()).isEqualTo(1);
+        assertThat(asset(alice, secondId).path("favorite").asBoolean()).isTrue();
+        assertThat(asset(bob, secondId).path("favorite").asBoolean()).isFalse();
+        assertThat(favorites(bob, projectId).path("total").asLong()).isZero();
+        assertThat(itemIds(favorites(alice, projectId))).containsExactlyInAnyOrder(firstId, secondId);
+        assertThat(favorites(alice, projectId).path("total").asLong()).isEqualTo(2);
+
+        // B 批量收藏 second：B 只有第二条；A 的两条收藏不受影响。
+        assertThat(bob.request("POST", ASSETS + "/batch", Map.of("scope", "project", "projectId", projectId,
+                "assetIds", List.of(secondId), "action", "favorite")).status()).isEqualTo(200);
+        assertThat(itemIds(favorites(alice, projectId))).containsExactlyInAnyOrder(firstId, secondId);
+        assertThat(itemIds(favorites(bob, projectId))).containsExactly(secondId);
+        assertThat(asset(alice, secondId).path("favorite").asBoolean()).isTrue();
+
+        // A 批量取消收藏 first：B 的收藏与计数保持独立。
+        TestHttp.Response aliceUnfavorite = alice.request("POST", ASSETS + "/batch", Map.of("scope", "project",
+                "projectId", projectId, "assetIds", List.of(firstId), "action", "unfavorite"));
+        assertThat(aliceUnfavorite.status()).as(aliceUnfavorite.raw()).isEqualTo(200);
+        assertThat(aliceUnfavorite.data().path("results").get(0).path("asset").path("favorite").asBoolean())
+                .isFalse();
+        assertThat(asset(alice, firstId).path("favorite").asBoolean()).isFalse();
+        assertThat(asset(bob, secondId).path("favorite").asBoolean()).isTrue();
+        assertThat(favorites(bob, projectId).path("total").asLong()).isEqualTo(1);
+        assertThat(itemIds(favorites(freshLogin(aliceName), projectId))).containsExactly(secondId);
+        assertThat(itemIds(favorites(freshLogin(bobName), projectId))).containsExactly(secondId);
+
+        // B 单人取消收藏 second：A 的收藏仍保留。
+        assertThat(bob.request("PATCH", secondPath, Map.of("expectedVersion", 1, "favorite", false)).status())
+                .isEqualTo(200);
+        assertThat(asset(bob, secondId).path("favorite").asBoolean()).isFalse();
+        assertThat(favorites(bob, projectId).path("total").asLong()).isZero();
+        assertThat(asset(alice, secondId).path("favorite").asBoolean()).isTrue();
+        assertThat(favorites(alice, projectId).path("total").asLong()).isEqualTo(1);
+
+        // A 读取正文（真实使用）只刷新 A 的 lastUsedAt。
+        assertThat(alice.request("GET", firstPath + "/text", null).status()).isEqualTo(200);
+        assertThat(asset(alice, firstId).path("lastUsedAt").asText()).isNotBlank();
+        assertThat(hasUseTimestamp(asset(bob, firstId))).isFalse();
+
+        // B 显式记录使用 second：只更新 B 的 lastUsedAt。
+        assertThat(bob.request("POST", secondPath + "/use", null).status()).isEqualTo(200);
+        String bobSecondUsedAt = asset(bob, secondId).path("lastUsedAt").asText();
+        assertThat(bobSecondUsedAt).isNotBlank();
+        assertThat(hasUseTimestamp(bob.request("GET", firstPath, null).data())).isFalse();
+        assertThat(hasUseTimestamp(alice.request("GET", secondPath, null).data())).isFalse();
+
+        List<JsonNode> aliceItems = recentItems(freshLogin(aliceName), "project", projectId, firstId, secondId);
+        List<JsonNode> bobItems = recentItems(freshLogin(bobName), "project", projectId, firstId, secondId);
+        assertThat(aliceItems).extracting(item -> item.path("id").asText()).containsExactly(firstId, secondId);
+        assertThat(bobItems).extracting(item -> item.path("id").asText()).containsExactly(secondId, firstId);
+
+        // A 通过助手引用（mentionSource selectAsset）真实使用 second：A 的最近使用与时间更新，B 的时间/排序不变。
+        TestHttp.Response mention = alice.request("GET", "/api/agent/mentionSource?directory=" + projectId
+                + "&operation=selectAsset&assetId=" + secondId, null);
+        assertThat(mention.status()).as(mention.raw()).isEqualTo(200);
+        String aliceSecondUsedAt = asset(alice, secondId).path("lastUsedAt").asText();
+        assertThat(aliceSecondUsedAt).isNotBlank();
+        assertThat(asset(bob, secondId).path("lastUsedAt").asText()).isEqualTo(bobSecondUsedAt);
+        assertThat(hasUseTimestamp(asset(bob, firstId))).isFalse();
+        assertThat(recentItems(freshLogin(aliceName), "project", projectId, firstId, secondId))
+                .extracting(item -> item.path("id").asText()).containsExactly(secondId, firstId);
+        assertThat(recentItems(freshLogin(bobName), "project", projectId, firstId, secondId))
+                .extracting(item -> item.path("id").asText()).containsExactly(secondId, firstId);
+
+        // A 复制 first 到新项目（复制属于对来源的真实使用）：A 的排序变为 first 在前，B 的时间与排序仍不变。
+        long targetProjectId = createProject("creator-state-copy-" + marker());
+        TestHttp.Response copied = alice.request("POST", ASSETS + "/" + firstId + "/copy",
+                Map.of("projectId", targetProjectId));
+        assertThat(copied.status()).as(copied.raw()).isEqualTo(200);
+        assertThat(asset(bob, secondId).path("lastUsedAt").asText()).isEqualTo(bobSecondUsedAt);
+        assertThat(recentItems(freshLogin(aliceName), "project", projectId, firstId, secondId))
+                .extracting(item -> item.path("id").asText()).containsExactly(firstId, secondId);
+        assertThat(recentItems(freshLogin(bobName), "project", projectId, firstId, secondId))
+                .extracting(item -> item.path("id").asText()).containsExactly(secondId, firstId);
+
+        TestHttp.Response me = bob.request("GET", "/api/auth/me", null);
+        long memberId = me.data().path("id").asLong();
+        assertThat(memberId).isPositive();
+        assertThat(alice.request("DELETE", "/api/workspaces/projects/" + projectId + "/members/" + memberId,
+                null).status()).isEqualTo(200);
+        assertThat(bob.request("GET",
+                ASSETS + "?scope=project&projectId=" + projectId + "&view=favorites", null).status())
+                .isEqualTo(403);
+        assertThat(bob.request("GET",
+                ASSETS + "?scope=project&projectId=" + projectId + "&view=recent", null).status())
+                .isEqualTo(403);
+        assertThat(bob.request("GET", firstPath, null).status()).isEqualTo(403);
+        assertThat(bob.request("POST", firstPath + "/use", null).status()).isEqualTo(403);
+        assertThat(bob.request("PATCH", firstPath, Map.of("expectedVersion", 1, "favorite", true)).status())
+                .isEqualTo(403);
+        assertThat(bob.request("POST", ASSETS + "/batch", Map.of("scope", "project", "projectId", projectId,
+                "assetIds", List.of(firstId), "action", "favorite")).status()).isEqualTo(403);
+    }
+
+    @Test
+    void legacySharedFavoriteAndLastUsedColumnsAreNotBusinessState() throws Exception {
+        long projectId = createProject("legacy-shared-state-" + marker());
+        JsonNode first = uploadText(alice, "project", projectId, "legacy-first-" + marker() + ".txt", "first");
+        JsonNode second = uploadText(alice, "project", projectId, "legacy-second-" + marker() + ".txt", "second");
+        String firstId = first.path("id").asText();
+        String secondId = second.path("id").asText();
+        // 模拟 V23 之前遗留在项目共享列上的收藏/使用时间：新接口不得把它们展示为当前用户行为。
+        sql(statement -> {
+            try {
+                statement.executeUpdate("UPDATE asset_item SET favorite = TRUE, "
+                        + "last_used_at = TIMESTAMPTZ '2026-01-01 00:00:00+00' WHERE id = '" + firstId + "'");
+            } catch (java.sql.SQLException exception) {
+                throw new IllegalStateException(exception);
+            }
+        });
+        JsonNode detail = asset(alice, firstId);
+        assertThat(detail.path("favorite").asBoolean()).isFalse();
+        assertThat(hasUseTimestamp(detail)).isFalse();
+        assertThat(favorites(alice, projectId).path("total").asLong()).isZero();
+        assertThat(recentItems(alice, "project", projectId, firstId, secondId))
+                .extracting(item -> item.path("id").asText()).containsExactly(secondId, firstId);
+    }
+
+    @Test
     void recentRanksByRealUseAndIgnoresMetadataEditsAcrossSessions() throws Exception {
         String suffix = marker();
         String aId = uploadText(alice, "personal", null, "recent-a-" + suffix + ".txt", "alpha").path("id").asText();
@@ -232,12 +408,12 @@ class AssetRecentUseIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(afterUse.path("version").asLong()).isEqualTo(beforeUse.path("version").asLong());
         assertThat(recentIds(aId, bId, cId)).containsExactly(aId, cId, bId);
 
-        // 元数据编辑（收藏）只改 updated_at，不得把素材顶到“最近使用”最前。
+        // 个人收藏不修改共享 updated_at、version 或使用时间。
         patchOk(bId, Map.of("favorite", true));
         JsonNode editedB = asset(bId);
         assertThat(editedB.path("favorite").asBoolean()).isTrue();
         assertThat(hasUseTimestamp(editedB)).isFalse();
-        assertThat(recentIds(aId, bId, cId)).containsExactly(aId, bId, cId);
+        assertThat(recentIds(aId, bId, cId)).containsExactly(aId, cId, bId);
 
         // 读取原件（GET /raw）算真实使用：c 现在最前。
         TestHttp.Response raw = alice.request("GET", ASSETS + "/" + cId + "/raw", null);

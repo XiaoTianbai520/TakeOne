@@ -728,7 +728,11 @@ public class AgentExecutionService {
                     ImageBlock image = tryReadLibraryImageBlock(userId, view.id(), view.mimeType());
                     if (image != null) {
                         blocks.add(image);
+                    } else {
+                        assetLibraryService.markAssetUsed(userId, view.id());
                     }
+                } else {
+                    assetLibraryService.markAssetUsed(userId, view.id());
                 }
             }
             return fresh;

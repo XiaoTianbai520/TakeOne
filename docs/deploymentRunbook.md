@@ -194,7 +194,7 @@ curl -fsS --max-time 10 http://127.0.0.1:3100/api/auth/bootstrap >/dev/null
 
 ### 8.1 切换前检查
 
-1. **版本与前置**：确认待发布镜像基于 `fa725fa`（全部 17 张工单已合入）并包含 `ticket/code-review-fixes` 的运行时收口改动；Flyway 迁移脚本包含 V1–V22（V15 新增 `storage_migration_job`、`storage_migration_entry`、`storage_migration_issue`、`storage_migration_state`；V20 删除确认、V21 分析请求摘要、V22 素材最近使用）。任一前置缺失即中止。
+1. **版本与前置**：确认待发布镜像基于 `fa725fa`（全部 17 张工单已合入）并包含 `ticket/code-review-fixes` 的运行时收口改动；Flyway 迁移脚本包含 V1–V23（V15 新增 `storage_migration_job`、`storage_migration_entry`、`storage_migration_issue`、`storage_migration_state`；V20 删除确认、V21 分析请求摘要、V22 素材最近使用、V23 素材个人收藏/最近使用按创作者隔离；项目空间历史共享值保留原列且不归属成员）。任一前置缺失即中止。
 2. **备份**：按第 3 节闸门完成 PostgreSQL 备份，并用 `pg_restore --list` 核对对象；对 `TOONFLOW_DATA_DIR`（线上 `/data/toonflow`）做只读快照或文件级备份并记录校验和。迁移、切换、回滚都不会删除或改写旧业务文件，但备份仍是误操作与磁盘故障的唯一兜底。
 3. **对象存储就绪**：确认 RustFS endpoint、bucket 与凭据仅通过环境变量（`TOONFLOW_STORAGE_*`，参考 `.env.example`）注入，且不会进入日志、清单或报告；确认后端可公开读取目标前缀 `migrations/<jobId>/`，桶有足够容量与正确策略。不得把既有 `ragent-assets/`、`ragent-sources/` 桶内容当作迁移目标。
    - **浏览器直传 CORS**：`TOONFLOW_STORAGE_CORS_ORIGINS` 只列部署实际使用的精确来源（协议 + 主机 + 端口，如 `https://takeone.example.com`），禁止 `*`；开发默认包含 `5173`（Vite）与 `3000`（Java 同源预览/正式端口），E2E 由隔离测试桶追加随机端口。预签名 URL 仍按对象、操作与有效期受限。

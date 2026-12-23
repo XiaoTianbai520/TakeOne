@@ -162,8 +162,9 @@ class AgentLibraryReuseRuntimeIntegrationTest extends AbstractServerIntegrationT
         assertThat(tagged.path("asset").path("tags").toString()).contains("主视觉").contains("角色");
         JsonNode faved = json(aliceToolkit.organizeLibraryAsset("favorite", imageId, 4L, null, null, null, true));
         assertThat(faved.path("asset").path("favorite").asBoolean()).isTrue();
-        assertThat(faved.path("asset").path("version").asLong()).isEqualTo(5);
-        assertThatThrownBy(() -> bobToolkit.organizeLibraryAsset("rename", imageId, 5L, "被篡改.png", null, null, null))
+        // 个人收藏不改共享元数据，version 保持 4。
+        assertThat(faved.path("asset").path("version").asLong()).isEqualTo(4);
+        assertThatThrownBy(() -> bobToolkit.organizeLibraryAsset("rename", imageId, 4L, "被篡改.png", null, null, null))
                 .isInstanceOf(BusinessException.class)
                 .satisfies(ex -> assertThat(((BusinessException) ex).getStatus()).isEqualTo(404));
         assertThat(assetLibraryService.getAsset(aliceId, imageId).name()).isEqualTo(renamed);

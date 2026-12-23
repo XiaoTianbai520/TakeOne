@@ -463,11 +463,12 @@ class AssetSearchBatchIntegrationTest extends AbstractServerIntegrationTest {
         JsonNode favView = listOk(fresh, "scope=project&projectId=" + projectId + "&view=favorites&size=100");
         assertThat(ids(favView.path("items"))).containsExactly(pj1);
         assertThat(favView.path("total").asLong()).isEqualTo(1);
-        // 项目库内的收藏属于项目共享元数据：同为成员的 editor 也看到同一份收藏
+        // 同项目成员的收藏互相独立。
         JsonNode bobFavView = listOk(bob, "scope=project&projectId=" + projectId + "&view=favorites&size=100");
-        assertThat(ids(bobFavView.path("items"))).containsExactly(pj1);
-        assertThat(bobFavView.path("total").asLong()).isEqualTo(1);
-        // 最近使用：新会话仍可找回且按最近更新时间倒序；可按筛选范围检索
+        assertThat(ids(bobFavView.path("items"))).isEmpty();
+        assertThat(bobFavView.path("total").asLong()).isZero();
+        assertThat(alice.request("POST", "/api/asset-library/assets/" + pj1 + "/use", null).status()).isEqualTo(200);
+        // 最近使用：新会话仍可找回真实使用；可按筛选范围检索
         JsonNode recentView = listOk(fresh, "scope=project&projectId=" + projectId + "&view=recent&q=" + enc("龙")
                 + "&size=100");
         assertThat(recentView.path("total").asLong()).isEqualTo(2);
@@ -527,7 +528,9 @@ class AssetSearchBatchIntegrationTest extends AbstractServerIntegrationTest {
         JsonNode okJ1 = favData.path("results").get(0);
         assertThat(okJ1.path("ok").asBoolean()).isTrue();
         assertThat(okJ1.path("asset").path("favorite").asBoolean()).isTrue();
-        assertThat(okJ1.path("asset").path("version").asLong()).isEqualTo(j1.path("version").asLong() + 1);
+        // 个人收藏不修改共享元数据：批量收藏不提升 version/updatedAt。
+        assertThat(okJ1.path("asset").path("version").asLong()).isEqualTo(j1.path("version").asLong());
+        assertThat(okJ1.path("asset").path("updatedAt").asText()).isEqualTo(j1.path("updatedAt").asText());
         assertThat(favData.path("results").get(1).path("ok").asBoolean()).isFalse();
         assertThat(favData.path("results").get(1).path("error").path("code").asText()).isEqualTo("SCOPE_MISMATCH");
         assertThat(favData.path("results").get(2).path("error").path("code").asText()).isEqualTo("SCOPE_MISMATCH");
@@ -767,8 +770,10 @@ class AssetSearchBatchIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(anonymous.request("POST", "/api/asset-library/assets/batch",
                 Map.of("action", "favorite", "scope", "project", "projectId", projectId, "assetIds", List.of(idJ2))))
                 .matches(response -> response.status() == 401 || response.status() == 403);
-        // 默认作用域参数缺失时不得越权
-        assertThat(alice.request("GET", "/api/asset-library/assets/" + idJ2, null).data().path("favorite").asBoolean())
+        // 收藏按创作者隔离：bob 的批量取消收藏只影响自己的视图，alice 仍保留此前对 J2 的收藏。
+        assertThat(bob.request("GET", "/api/asset-library/assets/" + idJ2, null).data().path("favorite").asBoolean())
                 .isFalse();
+        assertThat(alice.request("GET", "/api/asset-library/assets/" + idJ2, null).data().path("favorite").asBoolean())
+                .isTrue();
     }
 }

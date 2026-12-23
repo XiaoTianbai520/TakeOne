@@ -119,4 +119,20 @@ describe("assetDetails", () => {
     expect(rows.find(row => row.key === "origin")?.value).toBe("成片合成");
     expect(rows.find(row => row.key === "generationTask")?.value).toBe("job-1");
   });
+
+  it("仅当存在当前创作者最近使用时间时输出最近使用行", () => {
+    const withUse = buildAssetDetailRows({
+      asset: asset({ lastUsedAt: "2026-12-22T10:00:00Z" }),
+      folderLabel: "根目录（未分类）",
+      libraryLabel: "项目素材库「测试项目」",
+    });
+    expect(withUse.find(row => row.key === "lastUsedAt")?.label).toBe("最近使用");
+    expect(withUse.find(row => row.key === "lastUsedAt")?.value).not.toBe("");
+    const withoutUse = buildAssetDetailRows({
+      asset: asset({ lastUsedAt: null }),
+      folderLabel: "根目录（未分类）",
+      libraryLabel: "项目素材库「测试项目」",
+    });
+    expect(withoutUse.some(row => row.key === "lastUsedAt")).toBe(false);
+  });
 });

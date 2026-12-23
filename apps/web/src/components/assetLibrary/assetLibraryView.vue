@@ -700,6 +700,7 @@ import {
   IconX,
 } from "@tabler/icons-vue";
 import liquidButton from "@/components/ui/liquidButton.vue";
+import { currentUser } from "@/stores/auth";
 import assetCard from "./assetCard.vue";
 import assetUploadDialog from "./assetUploadDialog.vue";
 import assetPreviewDialog from "./assetPreviewDialog.vue";
@@ -748,6 +749,7 @@ import type {
 import { assetErrorCode, describeAssetError, isAssetConflictError } from "./assetErrors";
 import { mediaTypeLabel } from "./assetFormat";
 import { shouldRemoveAfterUpdate } from "./assetCuration";
+import { applyRecordedUse } from "./assetUse";
 import {
   beginUpdateOperation,
   buildUpdateRequest,
@@ -1089,6 +1091,7 @@ const visibleTagCounts = computed<TagCount[]>(() => {
 
 const queryKey = computed(() =>
   JSON.stringify([
+    currentUser.value?.id ?? null,
     props.scope,
     props.projectId ?? null,
     activeView.value,
@@ -1333,7 +1336,9 @@ function removeActiveFilter(key: string): void {
 
 function onPreviewSelect(id: string): void {
   const found = items.value.find(item => item.id === id);
-  if (found) previewAsset.value = found;
+  if (!found) return;
+  previewAsset.value = found;
+  recordAssetUse(found.id);
 }
 
 function openUpload(): void {
@@ -1346,7 +1351,23 @@ function openPreview(asset: AssetView): void {
   previewAsset.value = asset;
   previewOpen.value = true;
   // #24 打开预览是真实使用事件；记录失败不阻断预览，也不打扰用户。
-  void markAssetUsed(asset.id).catch(() => undefined);
+  recordAssetUse(asset.id);
+}
+
+/** #59 同步当前创作者的真实使用结果到本地列表/预览，避免“最近使用”排序与详情时间滞后。 */
+function recordAssetUse(assetId: string): void {
+  const scopeEpoch = currentScopeKey();
+  void markAssetUsed(assetId)
+    .then(result => {
+      if (scopeEpoch !== currentScopeKey()) return;
+      const next = applyRecordedUse(items.value, result, activeView.value);
+      items.value = next;
+      if (previewAsset.value?.id === result.id) {
+        const updated = next.find(item => item.id === result.id);
+        previewAsset.value = updated ?? { ...previewAsset.value, lastUsedAt: result.lastUsedAt };
+      }
+    })
+    .catch(() => undefined);
 }
 
 function downloadAsset(asset: AssetView): void {
@@ -1678,8 +1699,8 @@ async function confirmMove(targetId: string | null): Promise<void> {
   }
   const target = moveTarget.value;
   if (!target || moveBusy.value) return;
-  const scopeEpoch = `${props.scope}:${props.projectId ?? ""}`;
-  const stillCurrent = () => scopeEpoch === `${props.scope}:${props.projectId ?? ""}`;
+  const scopeEpoch = currentScopeKey();
+  const stillCurrent = () => scopeEpoch === currentScopeKey();
   moveBusy.value = true;
   moveError.value = "";
   try {
@@ -1754,7 +1775,7 @@ function clearSelection(): void {
 }
 
 function currentScopeKey(): string {
-  return `${props.scope}:${props.projectId ?? ""}`;
+  return `${props.scope}:${props.projectId ?? ""}:${currentUser.value?.id ?? ""}`;
 }
 
 async function applyBatchOutcome(
@@ -2037,7 +2058,7 @@ function resetScopeState(): void {
 }
 
 watch(
-  () => [props.scope, props.projectId ?? null] as const,
+  () => [props.scope, props.projectId ?? null, currentUser.value?.id ?? null] as const,
   () => {
     resetScopeState();
   },

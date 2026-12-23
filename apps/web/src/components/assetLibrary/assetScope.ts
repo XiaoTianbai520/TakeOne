@@ -7,10 +7,13 @@ export interface AssetScopeOption {
   ariaLabel: string;
 }
 
-/** 作用域标识：个人空间与各项目空间互相隔离，切换时用于重置状态与丢弃过期响应。 */
-export function assetScopeKey(scope: AssetScope, projectId?: number | null): string {
-  if (scope === "personal") return "personal";
-  return projectId == null ? "project:none" : `project:${projectId}`;
+/**
+ * 作用域标识：个人空间与各项目空间互相隔离，切换时用于重置状态与丢弃过期响应。
+ * 传入 viewerUserId 时一并区分当前账号，避免同一挂载实例跨账号复用收藏/最近使用状态。
+ */
+export function assetScopeKey(scope: AssetScope, projectId?: number | null, viewerUserId?: number | null): string {
+  const space = scope === "personal" ? "personal" : projectId == null ? "project:none" : `project:${projectId}`;
+  return viewerUserId == null ? space : `user:${viewerUserId}:${space}`;
 }
 
 export function assetScopeTitle(scope: AssetScope): string {

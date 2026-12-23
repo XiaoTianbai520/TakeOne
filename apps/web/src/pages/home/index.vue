@@ -462,7 +462,7 @@
           v-else-if="activeView === 'library'"
           key="library"
           class="libraryCanvas viewEnter">
-          <assetLibraryView scope="personal" />
+          <assetLibraryView :key="`user:${currentUser?.id ?? 'anon'}`" scope="personal" />
         </div>
       </main>
     </div>

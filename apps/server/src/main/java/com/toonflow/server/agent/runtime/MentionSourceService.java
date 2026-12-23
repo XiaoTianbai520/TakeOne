@@ -651,6 +651,7 @@ public class MentionSourceService {
             media.put("url", "/api/asset-library/assets/" + view.id() + "/raw");
             media.put("mimeType", view.mimeType());
             value = media;
+            assetLibraryService.markAssetUsed(userId, view.id());
         }
         Map<String, Object> source = new LinkedHashMap<>();
         source.put("kind", "asset");

@@ -146,6 +146,12 @@ export interface AssetList {
   size: number;
 }
 
+/** 真实使用事件结果（POST /api/asset-library/assets/{id}/use）。 */
+export interface AssetUseResult {
+  id: string;
+  lastUsedAt: string;
+}
+
 export interface CreateUploadRequest {
   scope: AssetScope;
   projectId?: number;

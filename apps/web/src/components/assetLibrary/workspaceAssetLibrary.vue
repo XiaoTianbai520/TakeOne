@@ -100,6 +100,7 @@ import { IconFolder, IconUser } from "@tabler/icons-vue";
 import springSegmented, { type SpringSegmentOption } from "@/components/ui/springSegmented.vue";
 import useWorkspaceFiles from "@/lib/workspaceFiles";
 import type { NodeOutput } from "@/nodes/nodeCore/values";
+import { currentUser } from "@/stores/auth";
 import type { ProjectRole } from "@/stores/workspace";
 import assetLibraryView from "./assetLibraryView.vue";
 import { assetScopeKey, assetScopeOptions, assetScopeOwnership } from "./assetScope";
@@ -132,7 +133,9 @@ const scopeIcons: Record<AssetScope, Component> = { personal: IconUser, project:
 const scopeOptions = computed<SpringSegmentOption<AssetScope>[]>(() =>
   assetScopeOptions(props.projectId, props.projectName).map(option => ({ ...option, icon: scopeIcons[option.value] })),
 );
-const viewKey = computed(() => assetScopeKey(activeScope.value, props.projectId ?? null));
+const viewKey = computed(() =>
+  assetScopeKey(activeScope.value, props.projectId ?? null, currentUser.value?.id ?? null),
+);
 const ownership = computed(() => assetScopeOwnership(activeScope.value, props.projectName, props.projectId ?? null));
 const canEditProject = computed(() => {
   const role = props.role;
