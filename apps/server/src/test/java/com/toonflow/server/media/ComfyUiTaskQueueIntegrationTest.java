@@ -608,13 +608,13 @@ class ComfyUiTaskQueueIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(doneRel).startsWith("assets/recDone/image-");
         assertThat(logicalWorkspaceBytes(projectA1Id, creatorAId, doneRel)).isEqualTo(TINY_PNG);
 
-        // 释放远端活跃任务（将 livePromptId 置为完成）
+        // 释放远端活跃任务（先令 /history 可返回完成结果，再移除 /queue 标记，避免对账窗口同时未命中两者）
         preCompletedHistoryA.add(livePromptId);
-        overrideRunningQueuePromptA.set(null);
         liveLatch.countDown();
+        overrideRunningQueuePromptA.set(null);
 
         JsonNode liveFinal = waitTerminal(creatorA, runningLiveId);
-        assertThat(liveFinal.path("status").asText()).isEqualTo("completed");
+        assertThat(liveFinal.path("status").asText()).as("liveFinal=%s", liveFinal).isEqualTo("completed");
         String liveRel = liveFinal.path("resultFiles").get(0).asText();
         assertThat(logicalWorkspaceBytes(projectA1Id, creatorAId, liveRel)).isEqualTo(TINY_PNG);
 
