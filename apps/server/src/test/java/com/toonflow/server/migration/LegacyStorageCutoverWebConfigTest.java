@@ -236,7 +236,7 @@ class LegacyStorageCutoverWebConfigTest {
         private final CutoverSwitch cutoverSwitch;
 
         StubMigrationService(CutoverSwitch cutoverSwitch) {
-            super(null, null, null, null, null, new ObjectMapper(), ".");
+            super(null, null, null, null, null, null, null, new ObjectMapper(), ".");
             this.cutoverSwitch = cutoverSwitch;
         }
 
