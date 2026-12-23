@@ -4,15 +4,26 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.toonflow.server.service.composition.CompositionProperties;
+import com.toonflow.server.service.ffmpeg.FfmpegCatalog;
 import com.toonflow.server.storage.ObjectStorage;
 import com.toonflow.server.support.AbstractServerIntegrationTest;
 import com.toonflow.server.support.TestHttp;
+import java.net.URI;
 import java.net.URLEncoder;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
+import java.util.ArrayList;
 import java.util.Base64;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.MethodOrderer;
 import org.junit.jupiter.api.Order;
 import org.junit.jupiter.api.Test;
@@ -30,6 +41,10 @@ class LegacyStorageMigrationIntegrationTest extends AbstractServerIntegrationTes
     private static final byte[] PNG = Base64.getDecoder().decode(
             "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==");
     private static final ObjectMapper JSON = new ObjectMapper();
+    private static final HttpClient RAW_HTTP = HttpClient.newBuilder()
+            .connectTimeout(Duration.ofSeconds(10))
+            .followRedirects(HttpClient.Redirect.NEVER)
+            .build();
 
     private ObjectStorage storage;
 
@@ -43,6 +58,11 @@ class LegacyStorageMigrationIntegrationTest extends AbstractServerIntegrationTes
     private String jobId;
     private Path userRoot;
     private Path legacyProjectRoot;
+
+    @Override
+    protected List<String> additionalServerArguments() {
+        return List.of("--toonflow.composition.work-dir=" + dataDirectory.resolve("composition-work"));
+    }
 
     private static String enc(String value) {
         return URLEncoder.encode(value, StandardCharsets.UTF_8);
@@ -385,12 +405,46 @@ class LegacyStorageMigrationIntegrationTest extends AbstractServerIntegrationTes
         assertThat(legacyRead.errorCode()).isEqualTo("LEGACY_STORAGE_DISABLED");
         assertThat(alice.request("GET", "/api/assets/read?path=images/pic.png", null).errorCode())
                 .isEqualTo("LEGACY_STORAGE_DISABLED");
-        assertThat(admin.request("GET", "/api/ffmpeg/status", null).status()).isEqualTo(200);
-        assertThat(alice.request("GET", "/api/ffmpeg/status", null).status()).isEqualTo(200);
-        assertThat(admin.request("GET", "/api/ffmpeg/progress", null).status()).isEqualTo(200);
-        assertThat(alice.request("GET", "/api/ffmpeg/progress", null).status()).isEqualTo(403);
+        // 切换后 FFmpeg 二进制设置管理接口仍开放：管理员完整状态、普通成员仅就绪，权限边界保持不变。
+        TestHttp.Response adminStatus = admin.request("GET", "/api/ffmpeg/status", null);
+        assertThat(adminStatus.status()).as(adminStatus.raw()).isEqualTo(200);
+        assertThat(adminStatus.data().path("tools").isObject()).isTrue();
+        assertThat(adminStatus.data().path("sources").isArray()).isTrue();
+        assertThat(adminStatus.data().path("directory").asText()).isNotBlank();
+        TestHttp.Response memberStatus = alice.request("GET", "/api/ffmpeg/status", null);
+        assertThat(memberStatus.status()).as(memberStatus.raw()).isEqualTo(200);
+        assertThat(memberStatus.data().path("ready").isBoolean()).isTrue();
+        assertThat(memberStatus.data().has("tools")).isFalse();
+        assertThat(memberStatus.data().has("directory")).isFalse();
+        assertThat(memberStatus.data().has("download")).isFalse();
+
+        TestHttp.Response adminProgress = admin.request("GET", "/api/ffmpeg/progress", null);
+        assertThat(adminProgress.status()).as(adminProgress.raw()).isEqualTo(200);
+        assertThat(adminProgress.dataText("phase")).isIn("idle", "downloading", "verifying", "installing",
+                "completed", "error", "cancelled");
+        TestHttp.Response memberProgress = alice.request("GET", "/api/ffmpeg/progress", null);
+        assertThat(memberProgress.status()).isEqualTo(403);
+        assertThat(memberProgress.errorCode()).isEqualTo("FORBIDDEN_ROLE");
         assertThat(admin.request("POST", "/api/ffmpeg/download", Map.of()).status()).isEqualTo(400);
+        TestHttp.Response unavailableSource = admin.request("POST", "/api/ffmpeg/download",
+                Map.of("source", "missing-source"));
+        assertThat(unavailableSource.status()).isEqualTo(400);
+        assertThat(unavailableSource.raw()).doesNotContain("LEGACY_STORAGE_DISABLED");
+        assertThat(admin.request("POST", "/api/ffmpeg/download", Map.of("source", "")).status()).isEqualTo(400);
+        assertThat(admin.request("POST", "/api/ffmpeg/download", Map.of("source", "x".repeat(41))).status())
+                .isEqualTo(400);
+        assertThat(admin.request("POST", "/api/ffmpeg/download", Map.of("source", 123)).status()).isEqualTo(400);
+        TestHttp.Response memberDownload = alice.request("POST", "/api/ffmpeg/download",
+                Map.of("source", "npmmirror"));
+        assertThat(memberDownload.status()).isEqualTo(403);
+        assertThat(memberDownload.errorCode()).isEqualTo("FORBIDDEN_ROLE");
         assertThat(admin.request("POST", "/api/ffmpeg/cancel", null).status()).isEqualTo(200);
+        TestHttp.Response memberCancel = alice.request("POST", "/api/ffmpeg/cancel", Map.of());
+        assertThat(memberCancel.status()).isEqualTo(403);
+        assertThat(memberCancel.errorCode()).isEqualTo("FORBIDDEN_ROLE");
+        // 旧执行接口对管理员和成员都仍被切换门拦截。
+        assertThat(admin.request("POST", "/api/ffmpeg/execute", Map.of()).errorCode())
+                .isEqualTo("LEGACY_STORAGE_DISABLED");
         assertThat(alice.request("POST", "/api/ffmpeg/execute", Map.of()).errorCode())
                 .isEqualTo("LEGACY_STORAGE_DISABLED");
         assertThat(alice.request("GET", "/api/asset-library/assets/" + picId + "/content", null).status()).isEqualTo(302);
@@ -438,6 +492,68 @@ class LegacyStorageMigrationIntegrationTest extends AbstractServerIntegrationTes
 
     @Test
     @Order(6)
+    void cutoverCompositionStillUsesRustfsInputsTempDirectoryAndPersistsOutput() throws Exception {
+        assertThat(admin.request("GET", "/api/admin/storage-migration/status", null).dataText("phase"))
+                .isEqualTo("cutover");
+
+        // 准备本机受控 FFmpeg 6.1.1，并在切换态下走新素材库/RustFS 上传输入、提交合成。
+        FfmpegCatalog catalog = bean(FfmpegCatalog.class);
+        Path bundled = locateBundledFfmpeg(catalog.target());
+        Path installDir = catalog.installDirectory();
+        Files.createDirectories(installDir);
+        for (String tool : List.of("ffmpeg", "ffprobe")) {
+            String executable = FfmpegCatalog.executableName(tool);
+            if (!Files.isRegularFile(installDir.resolve(executable))) {
+                Files.copy(bundled.resolve(executable), installDir.resolve(executable));
+            }
+        }
+        Path ffmpeg = installDir.resolve(FfmpegCatalog.executableName("ffmpeg"));
+        Path clipFile = Files.createTempFile("migration-cutover-clip-", ".mp4");
+        try {
+            runFfmpeg(List.of(ffmpeg.toString(), "-hide_banner", "-loglevel", "error", "-y",
+                    "-f", "lavfi", "-i", "testsrc2=size=160x90:rate=15", "-t", "0.8",
+                    "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-an", clipFile.toString()));
+            byte[] video = Files.readAllBytes(clipFile);
+            String marker = Long.toHexString(System.nanoTime() & 0xffffffL);
+            String clipId = uploadProjectAsset(alice, projectId, "切换后输入-" + marker + ".mp4", video, "video/mp4");
+            Map<String, Object> body = new LinkedHashMap<>();
+            body.put("projectId", projectId);
+            body.put("idempotencyKey", "cutover-compose-" + marker);
+            body.put("name", "切换后合成-" + marker);
+            body.put("clips", List.of(Map.of("assetId", clipId, "startMs", 0L, "durationMs", 500L)));
+            body.put("output", Map.of("format", "mp4", "width", 160, "height", 90, "fps", 15));
+
+            TestHttp.Response submitted = alice.request("POST", "/api/compositions", body);
+            assertThat(submitted.status()).as(submitted.raw()).isEqualTo(200);
+            String composeJobId = submitted.dataText("id");
+            assertThat(composeJobId).isNotBlank();
+            assertThat(submitted.raw()).doesNotContain("objectKey", "tests/" + schema + "/", dataDirectory.toString());
+
+            JsonNode job = awaitCompositionJob(alice, composeJobId, 90_000);
+            assertThat(job.path("status").asText()).as(job.toString()).isEqualTo("succeeded");
+            String outputId = job.path("outputAssetId").asText();
+            assertThat(outputId).isNotBlank();
+            assertThat(job.path("result").path("format").asText()).isEqualTo("mp4");
+            assertThat(job.path("result").path("sizeBytes").asLong()).isPositive();
+
+            // 输入读取与成片保存均经 RustFS 对象存储；FFmpeg 临时目录与半成品已清理，切换态保持不变。
+            TestHttp.Response output = alice.request("GET", "/api/asset-library/assets/" + outputId + "/raw", null);
+            assertThat(output.status()).as(output.raw()).isEqualTo(200);
+            assertThat(output.raw()).isNotEmpty();
+            assertThat(bean(ObjectStorage.class).list("compositions/attempts/" + composeJobId + "/")).isEmpty();
+            assertThat(Files.exists(bean(CompositionProperties.class).workDirPath().resolve(composeJobId))).isFalse();
+            assertThat(admin.request("GET", "/api/admin/storage-migration/status", null).dataText("phase"))
+                    .isEqualTo("cutover");
+            assertThat(alice.request("POST", "/api/ffmpeg/execute", Map.of()).errorCode())
+                    .isEqualTo("LEGACY_STORAGE_DISABLED");
+            assertThat(admin.request("GET", "/api/ffmpeg/status", null).status()).isEqualTo(200);
+        } finally {
+            Files.deleteIfExists(clipFile);
+        }
+    }
+
+    @Test
+    @Order(7)
     void cutoverStopsLegacyDirectorySideEffectsAndKeepsOldDataForRollback() throws Exception {
         assertThat(admin.request("GET", "/api/admin/storage-migration/status", null).dataText("phase")).isEqualTo("cutover");
         String bobName = bob.request("GET", "/api/auth/me", null).dataText("username");
@@ -567,6 +683,17 @@ class LegacyStorageMigrationIntegrationTest extends AbstractServerIntegrationTes
         TestHttp.Response legacyList = alice.request("GET", "/api/assets/list?dir=", null);
         assertThat(legacyList.status()).as(legacyList.raw()).isEqualTo(200);
         assertThat(alice.request("GET", "/api/assets/read?path=" + enc("images/pic.png"), null).status()).isEqualTo(200);
+        // 回滚后旧执行入口恢复（请求可进入参数校验而非被切换门拦截），FFmpeg 设置管理接口保持可用。
+        TestHttp.Response restoredExecute = alice.request("POST", "/api/ffmpeg/execute", Map.of());
+        assertThat(restoredExecute.status()).as(restoredExecute.raw()).isEqualTo(400);
+        assertThat(restoredExecute.raw()).doesNotContain("LEGACY_STORAGE_DISABLED");
+        assertThat(admin.request("GET", "/api/ffmpeg/status", null).status()).isEqualTo(200);
+        assertThat(alice.request("GET", "/api/ffmpeg/status", null).status()).isEqualTo(200);
+        assertThat(admin.request("GET", "/api/ffmpeg/progress", null).status()).isEqualTo(200);
+        assertThat(alice.request("GET", "/api/ffmpeg/progress", null).status()).isEqualTo(403);
+        assertThat(admin.request("POST", "/api/ffmpeg/cancel", null).status()).isEqualTo(200);
+        assertThat(alice.request("POST", "/api/ffmpeg/download", Map.of("source", "npmmirror")).status())
+                .isEqualTo(403);
         assertThat(Files.readAllBytes(assetsDir.resolve("images").resolve("pic.png"))).isEqualTo(PNG);
         assertThat(Files.readString(legacyProjectRoot.resolve("chapters").resolve("chapter1.md"), StandardCharsets.UTF_8))
                 .contains("第一章");
@@ -577,6 +704,84 @@ class LegacyStorageMigrationIntegrationTest extends AbstractServerIntegrationTes
         // 注意：本场景切换期间删除了账号/项目但保留了它们的旧目录（回滚证据），
         // 重新校验会把这些无主旧目录视为阻断项而拒绝再次切换；这是安全行为，清理需另行确认。
         // 无删除场景下的“回滚后幂等重跑-再次切换”已在第 5 个用例覆盖。
+    }
+
+    // ------------------------------------------------------------- 切换态合成辅助
+
+    private static JsonNode awaitCompositionJob(TestHttp actor, String jobId, long timeoutMs) throws Exception {
+        long deadline = System.currentTimeMillis() + timeoutMs;
+        JsonNode last = null;
+        while (System.currentTimeMillis() < deadline) {
+            TestHttp.Response response = actor.request("GET", "/api/compositions/" + jobId, null);
+            assertThat(response.status()).as(response.raw()).isEqualTo(200);
+            last = response.data();
+            String status = last.path("status").asText();
+            if (!"queued".equals(status) && !"running".equals(status)) {
+                return last;
+            }
+            Thread.sleep(80);
+        }
+        throw new AssertionError("合成作业未在 " + timeoutMs + "ms 内到达终态：" + last);
+    }
+
+    private static String uploadProjectAsset(TestHttp actor, long projectId, String fileName, byte[] bytes, String mime)
+            throws Exception {
+        Map<String, Object> create = new LinkedHashMap<>();
+        create.put("scope", "project");
+        create.put("projectId", projectId);
+        create.put("fileName", fileName);
+        create.put("mimeType", mime);
+        create.put("sizeBytes", (long) bytes.length);
+        TestHttp.Response created = actor.request("POST", "/api/asset-library/uploads", create);
+        assertThat(created.status()).as("创建上传会话 " + created.raw()).isEqualTo(200);
+        String uploadId = created.dataText("uploadId");
+        HttpRequest.Builder put = HttpRequest.newBuilder(URI.create(created.dataText("uploadUrl")))
+                .timeout(Duration.ofSeconds(120))
+                .header("Content-Type", mime)
+                .PUT(HttpRequest.BodyPublishers.ofByteArray(bytes));
+        if (actor.cookie() != null) {
+            put.header("Cookie", "takeOneSession=" + actor.cookie());
+        }
+        HttpResponse<byte[]> uploaded = RAW_HTTP.send(put.build(), HttpResponse.BodyHandlers.ofByteArray());
+        assertThat(uploaded.statusCode()).as("上传素材对象").isEqualTo(200);
+        TestHttp.Response completed = actor.request("POST", "/api/asset-library/uploads/" + uploadId + "/complete", null);
+        assertThat(completed.status()).as("完成上传 " + completed.raw()).isEqualTo(200);
+        return completed.dataText("id");
+    }
+
+    private static void runFfmpeg(List<String> cmd) throws Exception {
+        ProcessBuilder builder = new ProcessBuilder(cmd);
+        builder.redirectErrorStream(true);
+        Process process = builder.start();
+        String output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+        if (!process.waitFor(120, TimeUnit.SECONDS)) {
+            process.destroyForcibly();
+            throw new IllegalStateException("FFmpeg 测试进程超时：" + String.join(" ", cmd));
+        }
+        if (process.exitValue() != 0) {
+            throw new IllegalStateException("FFmpeg 失败(" + process.exitValue() + ")：" + output);
+        }
+    }
+
+    /** 查找仓库自带 FFmpeg 构建（与成片合成集成测试一致），避免依赖外网下载。 */
+    private static Path locateBundledFfmpeg(String target) {
+        List<Path> candidates = new ArrayList<>();
+        String explicit = System.getenv("TOONFLOW_FFMPEG_SOURCE_DIR");
+        if (explicit != null && !explicit.isBlank()) {
+            candidates.add(Path.of(explicit));
+        }
+        Path cursor = Path.of(System.getProperty("user.dir")).toAbsolutePath();
+        for (int i = 0; i < 10 && cursor != null; i++, cursor = cursor.getParent()) {
+            candidates.add(cursor.resolve("data").resolve("ffmpeg").resolve(target));
+        }
+        String ffmpegExe = FfmpegCatalog.executableName("ffmpeg");
+        String ffprobeExe = FfmpegCatalog.executableName("ffprobe");
+        for (Path candidate : candidates) {
+            if (Files.isRegularFile(candidate.resolve(ffmpegExe)) && Files.isRegularFile(candidate.resolve(ffprobeExe))) {
+                return candidate;
+            }
+        }
+        throw new IllegalStateException("未找到仓库自带 FFmpeg（" + target + "），已查找：" + candidates);
     }
 
     private long count(String query) throws Exception {
