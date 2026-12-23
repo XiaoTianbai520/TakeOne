@@ -474,12 +474,15 @@ const provenance = computed(() => copyProvenance(props.asset));
   flex-direction: column;
   align-items: center;
   align-content: center;
-  justify-content: center;
+  /* 操作按钮停靠底部，卡片中心留给单击预览。 */
+  justify-content: flex-end;
   gap: 8px;
   padding: 10px;
   background: linear-gradient(to top, color-mix(in srgb, var(--tf-media-bg) 70%, transparent), color-mix(in srgb, var(--tf-media-bg) 22%, transparent) 62%, transparent);
   opacity: 0;
   transition: opacity 180ms ease;
+  /* 遮罩本身不拦截点击：卡片中心仍可单击预览，只有悬浮操作按钮可点击。 */
+  pointer-events: none;
 }
 
 .assetCardHoverRow {
@@ -498,6 +501,7 @@ const provenance = computed(() => copyProvenance(props.asset));
 }
 
 .assetCardAction {
+  pointer-events: auto;
   display: inline-flex;
   align-items: center;
   gap: 5px;

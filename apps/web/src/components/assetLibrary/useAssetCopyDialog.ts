@@ -15,10 +15,6 @@ import {
 } from "./assetCopy";
 
 export interface AssetCopyDialogDeps {
-  /** 当前工作台是否允许把个人素材直接复制到当前项目（由外层画布接手落点）。 */
-  canCopyToProject: () => boolean;
-  /** 工作台接管复制时，把素材交给外层确认。 */
-  emitCopy: (asset: AssetView) => void;
   /** 复制成功后设置顶部操作提示。 */
   showNotice: (notice: { kind: "copy"; text: string }) => void;
   /** 复制成功后刷新素材列表与标签。 */
@@ -85,12 +81,8 @@ export function useAssetCopyDialog(deps: AssetCopyDialogDeps) {
     }
   }
 
-  /** 工作台提供当前项目复制流程时，个人素材复制交由外层确认并写入当前项目；其余场景走「复制到项目」对话。 */
+  /** 所有复制入口统一打开「复制到项目」对话，由用户明确选择目标项目并确认共享范围。 */
   function onCardCopy(asset: AssetView): void {
-    if (asset.scope === "personal" && deps.canCopyToProject()) {
-      deps.emitCopy(asset);
-      return;
-    }
     openCopyDialog(asset);
   }
 

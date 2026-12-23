@@ -345,7 +345,8 @@ test("素材库浮窗保存成品并从浮窗拖回画布", async ({ page }) => 
   await expect(library).toHaveCount(0);
   await expect(assetsButton).toHaveAttribute("aria-expanded", "false");
 
-  await expect(page.getByRole("button", { name: "添加节点", exact: true })).toBeEnabled();
+  // 壳层重构后空画布入口为中央提示与双击菜单；后续仍通过同一公开入口完成上传。
+  await expect(page.getByText("双击画布 自由生成节点", { exact: true })).toBeVisible();
   await page.locator(".vue-flow__pane").dblclick({ position: { x: 400, y: 220 } });
   const [chooser] = await Promise.all([
     page.waitForEvent("filechooser"),
@@ -375,11 +376,16 @@ test("素材库浮窗保存成品并从浮窗拖回画布", async ({ page }) => 
   await projectTab.click();
   await expect(ownership).toContainText("当前归属：项目素材库「素材复用」");
   await expect(savedAsset).toBeVisible();
+  // 浮窗覆盖画布节点：先收起再选中节点，随后「添加到素材库」会按需重新打开浮窗。
+  await assetsButton.click();
+  await expect(library).toHaveCount(0);
   // 另存一份到个人素材库，验证个人素材不会出现在项目空间。
   await page.getByRole("img", { name: "节点图片" }).first().click();
   await page.getByRole("button", { name: "添加到素材库" }).click();
   await expect(saveDialog).toBeVisible();
-  await saveDialog.getByRole("radio", { name: "个人素材库（仅自己可见）" }).check();
+  // Element Plus 将原生 radio 视觉隐藏，点击可见标签更贴近真实用户操作。
+  await saveDialog.getByText("个人素材库（仅自己可见）", { exact: true }).click();
+  await expect(saveDialog.getByRole("radio", { name: "个人素材库（仅自己可见）" })).toBeChecked();
   await saveDialog.getByRole("textbox", { name: "素材名称" }).fill("私有.png");
   await expect(saveDialog.getByTestId("asset-save-target-hint")).toContainText("当前归属：个人素材库（仅自己可见）");
   await saveDialog.getByRole("button", { name: "保存", exact: true }).click();
@@ -441,7 +447,7 @@ test("素材库浮窗保存成品并从浮窗拖回画布", async ({ page }) => 
   const projectCopyCard = library
     .locator(".assetCard")
     .filter({ hasText: "私有.png" })
-    .filter({ has: page.locator('[data-testid="asset-update-source-trigger"]') });
+    .filter({ has: page.locator('[data-testid="asset-copy-provenance"]') });
   const projectCopyProvenance = projectCopyCard.locator('[data-testid="asset-copy-provenance"]');
   await expect(projectCopyCard).toHaveCount(1);
   await expect(projectCopyProvenance).toContainText("副本 · 来源 个人素材库 v1");
@@ -490,7 +496,8 @@ test("素材库浮窗保存成品并从浮窗拖回画布", async ({ page }) => 
   const paneBefore = await pane.boundingBox();
   const transformPane = page.locator(".vue-flow__transformationpane");
   const transformBefore = await transformPane.evaluate(element => element.getAttribute("style"));
-  await savedAsset.dragTo(pane, { targetPosition: { x: 520, y: 550 } });
+  // 素材库浮窗覆盖画布左侧，拖放点选在浮窗右侧的可画布区域。
+  await savedAsset.dragTo(pane, { targetPosition: { x: 1250, y: 550 } });
   await expect(page.getByRole("img", { name: "节点图片" })).toHaveCount(2);
   expect(await pane.boundingBox()).toEqual(paneBefore);
   expect(await transformPane.evaluate(element => element.getAttribute("style"))).toBe(transformBefore);

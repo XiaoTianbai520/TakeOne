@@ -137,7 +137,7 @@ function createMockState(theme) {
         folderId: null,
         tags: [],
         favorite: false,
-        curated: false,
+        curated: true,
         version: 5,
         createdAt: "2026-12-20T09:00:00Z",
         updatedAt: "2026-12-21T08:00:00Z",
@@ -160,7 +160,7 @@ function createMockState(theme) {
       {
         id: SMOKE_PROJECT_COPY_ID,
         scope: "project",
-        ownerUserId: 1,
+        ownerUserId: null,
         projectId: 1,
         origin: "copied",
         mediaType: "image",
@@ -173,7 +173,7 @@ function createMockState(theme) {
         folderId: null,
         tags: [],
         favorite: false,
-        curated: false,
+        curated: true,
         version: 1,
         createdAt: "2026-12-20T10:05:00Z",
         updatedAt: "2026-12-20T10:05:00Z",
@@ -289,9 +289,13 @@ async function attachApiMocks(page, state) {
     if (p === "/api/asset-library/assets") {
       const scope = url.searchParams.get("scope") === "personal" ? "personal" : "project";
       const projectId = Number(url.searchParams.get("projectId") ?? state.project.id);
-      const items = state.assetLibraryAssets.filter((asset) =>
+      const scoped = state.assetLibraryAssets.filter((asset) =>
         scope === "personal" ? asset.scope === "personal" : asset.scope === "project" && asset.projectId === projectId,
       );
+      const view = url.searchParams.get("view");
+      const items = scoped.filter((asset) => view === "library" ? asset.curated
+        : view === "artifacts" ? asset.origin === "generated"
+        : view === "favorites" ? asset.favorite : true);
       return ok({ items, total: items.length, nextCursor: null, page: null, size: 24 });
     }
     if (p === "/api/asset-library/folders/tree" || p === "/api/asset-library/folders" || p === "/api/asset-library/tags") {
@@ -322,8 +326,10 @@ async function attachApiMocks(page, state) {
         ...source,
         id: copyId,
         scope: "project",
+        ownerUserId: null,
         projectId: body.targetProjectId,
         origin: "copied",
+        curated: true,
         version: 1,
         createdAt: "2026-12-21T12:00:00Z",
         updatedAt: "2026-12-21T12:00:00Z",
@@ -475,6 +481,16 @@ async function verifyTheme(browser, baseUrl, theme) {
   const transformAfterOpen = await page.locator(".vue-flow__transformationpane").evaluate((el) => el.getAttribute("style"));
   assertCondition(JSON.stringify(paneAfterOpen) === JSON.stringify(paneBefore), `[${theme}] 打开素材库改变了画布宽度/位置`);
   assertCondition(transformAfterOpen === transformBefore, `[${theme}] 打开素材库改变了画布缩放/平移`);
+  await page.waitForFunction(
+    (paneX) => {
+      const panel = document.querySelector("#workspaceAssets");
+      if (!panel) return false;
+      const delta = panel.getBoundingClientRect().x - paneX;
+      return delta >= 0 && delta <= 24;
+    },
+    paneBefore.x,
+    { timeout: 3000 }
+  );
   const assetBoxBefore = await assetPanel.boundingBox();
   assertCondition(assetBoxBefore && Math.abs(assetBoxBefore.x - paneBefore.x) <= 24 && assetBoxBefore.x >= paneBefore.x, `[${theme}] 素材库浮窗未悬浮在画布左上`);
   // #17: 唯一入口打开的素材库支持个人/当前项目切换，并始终显示当前归属。
@@ -498,6 +514,12 @@ async function verifyTheme(browser, baseUrl, theme) {
     `[${theme}] 切换到个人作用域后归属文案未更新，实际为 "${personalOwnership}"`
   );
   assertCondition((await personalTab.getAttribute("aria-selected")) === "true", `[${theme}] 个人作用域 tab 未选中`);
+  await assetsBtn.click();
+  await assetPanel.waitFor({ state: "detached", timeout: 5000 });
+  assertCondition((await assetsBtn.getAttribute("aria-expanded")) === "false", `[${theme}] 收起时入口状态未复位`);
+  await assetsBtn.click();
+  await assetPanel.waitFor({ state: "visible", timeout: 5000 });
+  assertCondition((await personalTab.getAttribute("aria-selected")) === "true", `[${theme}] 重开素材库未保持上次作用域`);
   await projectTab.click();
   await page.waitForTimeout(200);
   const projectOwnershipAgain = (await ownership.innerText()).trim();
@@ -526,7 +548,7 @@ async function verifyTheme(browser, baseUrl, theme) {
   const projectCopyCard = assetPanel
     .locator(".assetCard")
     .filter({ hasText: "雨夜码头主视觉.png" })
-    .filter({ has: page.locator('[data-testid="asset-update-source-trigger"]') });
+    .filter({ has: page.locator('[data-testid="asset-copy-provenance"]') });
   await projectCopyCard.waitFor({ state: "visible", timeout: 8000 });
   const updateProvenance = projectCopyCard.locator('[data-testid="asset-copy-provenance"]');
   const provenanceBefore = (await updateProvenance.innerText()).trim();
@@ -712,7 +734,7 @@ async function verifyTheme(browser, baseUrl, theme) {
   await assetPanel.waitFor({ state: "visible", timeout: 5000 });
   await assetsBtn.click();
   await page.waitForTimeout(200);
-  assertCondition(await page.locator("#workspaceAssets").count() === 0 || !(await assetPanel.isVisible()), `[${theme}] 再次点击素材库入口未关闭浮窗`);
+  assertCondition(await page.locator("#workspaceAssets").count() === 0, `[${theme}] 再次点击素材库入口未从 DOM 移出浮窗`);
   await assetsBtn.click();
   await assetPanel.waitFor({ state: "visible", timeout: 5000 });
   await page.mouse.click(paneBefore.x + paneBefore.width - 160, paneBefore.y + 260);

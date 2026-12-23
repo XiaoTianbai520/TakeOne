@@ -448,7 +448,6 @@
               :active="previewOpen && previewAsset?.id === asset.id"
               :busy="busyIds.has(asset.id)"
               :can-add="canAdd"
-              :can-copy="!!canCopyToProject && asset.scope === 'personal' && asset.capabilities.canCopyToProject"
               @preview="openPreview(asset)"
               @download="downloadAsset(asset)"
               @favorite="toggleFavorite(asset)"
@@ -586,7 +585,8 @@
           <p v-else class="copyHint">仅列出你有写入权限的项目；复制到其他项目后，该项目成员可读取这份副本。</p>
         </div>
 
-        <div v-if="copySummary" class="copySummary" data-testid="asset-copy-summary">
+        <!-- 未选目标项目时不展示共享范围/内容摘要，避免让用户误以为已确定复制目标。 -->
+        <div v-if="copySummary && copyTargetId" class="copySummary" data-testid="asset-copy-summary">
           <p class="copySummaryLine" data-testid="asset-copy-summary-content">{{ copySummary.contentLine }}</p>
           <p class="copySummaryLine" data-testid="asset-copy-share-scope">{{ copySummary.shareLine }}</p>
           <p class="copySummaryLine copySummaryMuted">{{ copySummary.independenceLine }}</p>
@@ -812,13 +812,10 @@ const props = defineProps<{
   projectName?: string | null;
   /** 是否在工作台提供「加入画布」入口；真正的复制与落点由外层画布处理。 */
   canAdd?: boolean;
-  /** 当前是否已打开项目且用户可上传；个人素材还需自身 capabilities.canCopyToProject。 */
-  canCopyToProject?: boolean;
 }>();
 
 const emit = defineEmits<{
   add: [asset: AssetView];
-  copy: [asset: AssetView];
 }>();
 
 interface FlatFolder {
@@ -913,8 +910,6 @@ const {
   confirmCopy,
   disposeCopy,
 } = useAssetCopyDialog({
-  canCopyToProject: () => props.canCopyToProject === true,
-  emitCopy: asset => emit("copy", asset),
   showNotice: notice => {
     operationNotice.value = notice;
   },

@@ -23,7 +23,7 @@
       :aria-expanded="filesVisible"
       aria-controls="workspaceFiles"
       aria-haspopup="dialog"
-      data-floating-trigger="files"
+      data-floating-trigger="workspaceFiles"
       @click="toggleFiles">
       <icon-folder :size="16" aria-hidden="true" /><span>文件树</span>
     </button>
