@@ -3,6 +3,7 @@ package com.toonflow.server.asset;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
+import com.toonflow.server.service.asset.CurationModelClient.InputContent;
 import com.toonflow.server.service.asset.CurationModelClient.ModelCall;
 import com.toonflow.server.service.asset.CurationModelClient.ProviderFailureException;
 import com.toonflow.server.service.asset.CurationModelClient.ProviderTimeoutException;
@@ -12,6 +13,7 @@ import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.Base64;
 import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -39,6 +41,7 @@ class HttpCurationModelClientTest {
     private final List<String> paths = new CopyOnWriteArrayList<>();
     private final AtomicReference<String> apiKey = new AtomicReference<>();
     private final AtomicReference<String> authorization = new AtomicReference<>();
+    private final AtomicReference<String> lastBody = new AtomicReference<>();
 
     private HttpServer server;
     private String baseUrl;
@@ -183,6 +186,84 @@ class HttpCurationModelClientTest {
         assertEquals(List.of("/redirect/v1/messages"), paths);
     }
 
+    @Test
+    void sendsDistinctRealTextAndImageContentForOpenAiCompletions() {
+        byte[] image = new byte[] {(byte) 0x89, 0x50, 0x4E, 0x47};
+        ModelCall multimodal = new ModelCall(baseUrl + "/v1", "openai-completions", "sk-test-key", "vision-model",
+                "system prompt", "user prompt", 128, 5000, List.of(
+                        new InputContent("asset-text-a", "text", "text/plain",
+                                "第一份真实正文-同名不同内容".getBytes(StandardCharsets.UTF_8)),
+                        new InputContent("asset-text-b", "text", "text/plain",
+                                "第二份真实正文-同名不同内容".getBytes(StandardCharsets.UTF_8)),
+                        new InputContent("asset-image", "image", "image/png", image)));
+        assertEquals("chat-ok", client.complete(multimodal));
+        String body = lastBody.get();
+        assertTrue(body.contains("asset-text-a"));
+        assertTrue(body.contains("第一份真实正文-同名不同内容"));
+        assertTrue(body.contains("asset-text-b"));
+        assertTrue(body.contains("第二份真实正文-同名不同内容"));
+        assertTrue(body.contains("\"type\":\"image_url\""));
+        assertTrue(body.contains("\"detail\":\"low\""));
+        assertTrue(body.contains("data:image/png;base64," + Base64.getEncoder().encodeToString(image)));
+        assertTrue(body.contains("\"role\":\"system\""));
+        assertTrue(body.contains("\"type\":\"text\""));
+    }
+
+    @Test
+    void sendsOriginalAudioOnOpenAiCompletionsOnly() {
+        byte[] audio = new byte[] {(byte) 0xFF, (byte) 0xFB, 0x10, 0x20};
+        ModelCall audioCall = new ModelCall(baseUrl + "/v1", "openai-completions", "sk-test-key", "audio-model",
+                "system prompt", "user prompt", 128, 5000,
+                List.of(new InputContent("asset-audio", "audio", "audio/mpeg", audio)));
+        assertEquals("chat-ok", client.complete(audioCall));
+        String body = lastBody.get();
+        assertTrue(body.contains("\"type\":\"input_audio\""));
+        assertTrue(body.contains("\"format\":\"mp3\""));
+        assertTrue(body.contains(Base64.getEncoder().encodeToString(audio)));
+
+        int recorded = paths.size();
+        for (String protocol : List.of("anthropic-messages", "openai-responses")) {
+            ModelCall unsupported = new ModelCall(baseUrl + "/v1", protocol, "sk-test-key", "audio-model",
+                    "system prompt", "user prompt", 128, 5000,
+                    List.of(new InputContent("asset-audio", "audio", "audio/mpeg", audio)));
+            ProviderFailureException failure = assertThrows(ProviderFailureException.class,
+                    () -> client.complete(unsupported));
+            assertTrue(failure.getMessage().contains("不支持"), failure.getMessage());
+        }
+        assertEquals(recorded, paths.size(), "协议不支持时不得发起 HTTP 调用");
+    }
+
+    @Test
+    void sendsNativeImageBlocksForAnthropicAndResponses() {
+        byte[] image = new byte[] {1, 2, 3};
+        ModelCall anthropic = new ModelCall(baseUrl + "/v1", "anthropic-messages", "sk-test-key", "vision-model",
+                "system prompt", "user prompt", 128, 5000,
+                List.of(new InputContent("asset-image", "image", "image/png", image)));
+        assertEquals("anthropic-ok", client.complete(anthropic));
+        String anthropicBody = lastBody.get();
+        assertTrue(anthropicBody.contains("\"type\":\"image\""));
+        assertTrue(anthropicBody.contains("\"source\""));
+        assertTrue(anthropicBody.contains("\"media_type\":\"image/png\""));
+        assertTrue(anthropicBody.contains("\"data\":\"AQID\""));
+        assertTrue(anthropicBody.contains("\"system\":\"system prompt\""));
+
+        ModelCall responses = new ModelCall(baseUrl + "/v1", "openai-responses", "sk-test-key", "vision-model",
+                "system prompt", "user prompt", 128, 5000,
+                List.of(new InputContent("asset-image", "image", "image/png", image)));
+        assertEquals("responses-ok", client.complete(responses));
+        String responsesBody = lastBody.get();
+        assertTrue(responsesBody.contains("\"instructions\":\"system prompt\""));
+        assertTrue(responsesBody.contains("\"type\":\"input_text\""));
+        assertTrue(responsesBody.contains("\"type\":\"input_image\""));
+        assertTrue(responsesBody.contains("\"image_url\":\"data:image/png;base64,AQID\""));
+    }
+
+    @Test
+    void preservesStringUserContentWhenNoAssetContentIsAuthorized() {
+        assertEquals("chat-ok", client.complete(call(baseUrl + "/v1", "openai-completions")));
+        assertTrue(lastBody.get().contains("\"content\":\"user prompt\""));
+    }
+
     private ModelCall call(String base, String protocol) {
         return new ModelCall(base, protocol, "sk-test-key", "test-model", "system prompt", "user prompt", 128, 5000);
     }
@@ -191,7 +272,7 @@ class HttpCurationModelClientTest {
         paths.add(exchange.getRequestURI().getPath());
         apiKey.set(exchange.getRequestHeaders().getFirst("x-api-key"));
         authorization.set(exchange.getRequestHeaders().getFirst("Authorization"));
-        exchange.getRequestBody().readAllBytes();
+        lastBody.set(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
     }
 
     private static void respond(HttpExchange exchange, int status, String body) throws IOException {

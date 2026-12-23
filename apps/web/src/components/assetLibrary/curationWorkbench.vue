@@ -107,18 +107,29 @@
               type="button"
               class="previewButton"
               data-testid="curation-analyze-open"
-              :disabled="analysisOpen || panelBusy || !selectedAssetIds.length || !selectedModel"
+              :disabled="analysisOpen || panelBusy || !selectedAssetIds.length || !selectedModel || !!contentIssue"
               @click="openPreview">
               {{ creating ? "正在准备授权信息…" : "预览授权与费用…" }}
             </button>
           </div>
           <p v-if="selectedModel" class="modelHint" data-testid="curation-model-hint">{{ modelPricingHint(selectedModel) }}</p>
-          <p v-else-if="!loading && !models.length && !modelsError" class="modelHint" data-testid="curation-models-empty">
+          <p v-if="selectedModel" class="modelHint" data-testid="curation-model-capabilities">
+            {{ modelCapabilitiesHint(selectedModel) }}
+          </p>
+          <p
+            v-if="!selectedModel && !loading && !models.length && !modelsError"
+            class="modelHint"
+            data-testid="curation-models-empty">
             当前没有可用的模型配置（需已启用的供应商与模型）。规则整理与手动纠错不受影响。
+          </p>
+          <p v-if="contentIssue" class="modelHint errorText" role="alert" data-testid="curation-content-unsupported">
+            {{ contentIssue }}
           </p>
           <p v-if="modelsError" class="modelHint errorText" role="alert">{{ modelsError }}</p>
           <p v-if="createError" class="errorBanner inline" role="alert" data-testid="curation-create-error">{{ createError }}</p>
-          <p class="modelHint">未授权不会调用模型；分析建议仅进入待整理，不覆盖人工决定。</p>
+          <p class="modelHint">
+            未授权不会调用模型；不支持的内容类型会在授权前提示并阻止调用，仍可继续手动整理与创作。分析建议仅进入待整理，不覆盖人工决定。
+          </p>
         </section>
       </section>
     </div>
@@ -163,12 +174,14 @@ import {
   buildAnalysisCreatePayload,
   buildAuthorizePayload,
   buildRejectPayload,
+  contentSupportIssue,
   describeAnalysisFeedback,
   describeCurationError,
   groupSuggestionsByAsset,
   initialAnalysisState,
   isBusyPhase,
   modelOptionLabel,
+  modelCapabilitiesHint,
   modelPricingHint,
   normalizeSuggestionList,
   phaseFromStatus,
@@ -227,6 +240,17 @@ const summaryLine = computed(() => suggestionListSummary(list.value));
 const selectedModel = computed<CurationModelOption | null>(
   () => models.value.find(model => modelKey(model) === selectedModelKey.value) ?? null,
 );
+const selectedContentSubjects = computed(() => {
+  const selected = new Set(selectedAssetIds.value);
+  return groups.value
+    .filter(group => selected.has(group.assetId))
+    .map(group => ({
+      assetId: group.assetId,
+      assetName: group.assetName,
+      assetMediaType: group.assetMediaType ?? null,
+    }));
+});
+const contentIssue = computed(() => contentSupportIssue(selectedContentSubjects.value, selectedModel.value));
 const analysisOpen = computed(() => analysisState.value.phase !== "idle");
 const dialogOpen = computed(() => analysisOpen.value && props.modelValue);
 const panelBusy = computed(() => analysisState.value.busy || creating.value);
@@ -354,6 +378,10 @@ async function openPreview(): Promise<void> {
   const model = selectedModel.value;
   if (!model) {
     createError.value = "请先选择可用模型";
+    return;
+  }
+  if (contentIssue.value) {
+    createError.value = contentIssue.value;
     return;
   }
   if (!idempotencyKey.value) {

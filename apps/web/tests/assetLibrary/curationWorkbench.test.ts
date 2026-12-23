@@ -13,6 +13,9 @@ import {
   coerceFieldValue,
   conflictText,
   confidenceLabel,
+  contentHandlingSummary,
+  contentModeLabel,
+  contentSupportIssue,
   correctFieldOptions,
   correctProfileOptions,
   describeAnalysisFeedback,
@@ -21,6 +24,8 @@ import {
   formatMoney,
   groupSuggestionsByAsset,
   initialAnalysisState,
+  mediaTypeLabel,
+  modelCapabilitiesHint,
   modelOptionLabel,
   modelPricingHint,
   phaseFromStatus,
@@ -44,6 +49,7 @@ function suggestion(overrides: Partial<CurationSuggestion> = {}): CurationSugges
     id: "s1",
     assetId: "a1",
     assetName: "林夏_立绘.png",
+    assetMediaType: "image",
     kind: "link",
     source: "rule",
     status: "pending",
@@ -80,8 +86,8 @@ function analysis(overrides: Partial<CurationAnalysis> = {}): CurationAnalysis {
     assetCount: 2,
     assetIds: ["a1", "a2"],
     items: [
-      { assetId: "a1", displayName: "林夏_立绘.png" },
-      { assetId: "a2", displayName: "林夏_表情.png" },
+      { assetId: "a1", displayName: "林夏_立绘.png", contentMode: "original_image" },
+      { assetId: "a2", displayName: "林夏_表情.png", contentMode: "original_image" },
     ],
     scopeHash: "abc123hash",
     estimate: {
@@ -157,6 +163,7 @@ describe("curationWorkbench 候选转换与展示", () => {
     const groups = groupSuggestionsByAsset(items);
     expect(groups.map(group => group.assetId)).toEqual(["a1", "a2"]);
     expect(groups[0].items.map(item => item.id)).toEqual(["s1", "s2"]);
+    expect(groups[0].assetMediaType).toBe("image");
     expect(groups[1].items.map(item => item.id)).toEqual(["s3"]);
     expect(suggestionListSummary({ items, total: 3, conflictCount: 1 })).toBe("共 3 条待整理，其中 1 条存在冲突");
     expect(suggestionListSummary({ items, total: 3, conflictCount: 0 })).toBe("共 3 条待整理");
@@ -286,6 +293,11 @@ describe("curationWorkbench 授权范围与费用摘要", () => {
       { label: "范围", value: "项目「星海计划」" },
       { label: "使用模型", value: "OpenAI / gpt-4o-mini" },
       {
+        label: "内容处理方式",
+        value:
+          "林夏_立绘.png：发送原始图片内容（Base64）；林夏_表情.png：发送原始图片内容（Base64）。内容仅在本次授权调用中传送，不写入建议",
+      },
+      {
         label: "预计费用",
         value:
           "预计输入约 1200 tokens，最多输出约 1200 tokens（合计上限约 2400 tokens）；按模型配置单价估算约 USD 0.0123，仅供参考，以供应商实际计费为准",
@@ -301,6 +313,10 @@ describe("curationWorkbench 授权范围与费用摘要", () => {
       { label: "拟处理对象", value: "2 个素材：a1、a2" },
       { label: "范围", value: "个人素材库（仅本人）" },
       { label: "使用模型", value: "OpenAI / gpt-4o-mini" },
+      {
+        label: "内容处理方式",
+        value: "仅发送授权范围内的素材元数据；内容仅在本次授权调用中传送，不写入建议",
+      },
       {
         label: "预计费用",
         value:
@@ -321,6 +337,70 @@ describe("curationWorkbench 授权范围与费用摘要", () => {
     expect(modelPricingHint({ providerId: "p", modelId: "m", priced: false })).toBe(
       "未配置计费单价，仅估算 token 用量；以供应商实际计费为准",
     );
+  });
+
+  it("展示实际内容处理方式、模型能力与授权前不支持提示", () => {
+    expect(mediaTypeLabel("text")).toBe("文本");
+    expect(mediaTypeLabel("image")).toBe("图片");
+    expect(mediaTypeLabel("audio")).toBe("音频");
+    expect(mediaTypeLabel("video")).toBe("视频");
+    expect(mediaTypeLabel(null)).toBe("其他");
+    expect(contentModeLabel("utf8_text")).toBe("读取原始 UTF-8 文本");
+    expect(contentModeLabel("original_image")).toBe("发送原始图片内容（Base64）");
+    expect(contentModeLabel("original_audio")).toBe("发送原始音频内容（Base64）");
+    expect(contentModeLabel(null)).toBe("仅发送素材元数据");
+    expect(contentHandlingSummary(analysis())).toContain("林夏_立绘.png：发送原始图片内容（Base64）");
+    expect(contentHandlingSummary(analysis())).toContain("不写入建议");
+
+    const model = {
+      providerId: "prov-1",
+      modelId: "m1",
+      inputModalities: ["text", "image", "audio"],
+    };
+    expect(modelCapabilitiesHint(model)).toBe(
+      "支持内容：文本、图片、音频；未支持的类型会在授权前提示并阻止调用，可继续手动整理",
+    );
+    expect(modelCapabilitiesHint({ providerId: "p", modelId: "m" })).toContain("仅按文本处理");
+    expect(modelCapabilitiesHint(null)).toBe("");
+
+    expect(
+      contentSupportIssue(
+        [
+          { assetId: "a1", displayName: "设定.txt", mediaType: "text" },
+          { assetId: "a2", displayName: "立绘.png", mediaType: "image" },
+        ],
+        model,
+      ),
+    ).toBe("");
+    expect(
+      contentSupportIssue([{ assetId: "v1", displayName: "分镜.mp4", mediaType: "video" }], model),
+    ).toBe("所选模型不支持待分析素材的内容类型（视频：分镜.mp4），请更换模型或继续手动整理；不会调用模型");
+    expect(
+      contentSupportIssue([{ assetId: "i1", displayName: "表格.png", assetMediaType: "image" }], {
+        providerId: "p",
+        modelId: "text-only",
+        inputModalities: ["text"],
+      }),
+    ).toBe("所选模型不支持待分析素材的内容类型（图片：表格.png），请更换模型或继续手动整理；不会调用模型");
+    expect(
+      contentSupportIssue([{ assetId: "i1", displayName: "表格.png", mediaType: "image" }], {
+        providerId: "p",
+        modelId: "unknown",
+      }),
+    ).toBe("");
+
+    expect(
+      buildFeeSummary(
+        {
+          inputTokens: 800,
+          maxOutputTokens: 1200,
+          priced: false,
+          amount: null,
+          note: "文本部分 token 用量仅供参考；图片或音频原件按供应商计费规则计费，无法仅按 token 单价预估完整费用",
+        },
+        null,
+      ).costLine,
+    ).toBe("文本部分 token 用量仅供参考；图片或音频原件按供应商计费规则计费，无法仅按 token 单价预估完整费用");
   });
 });
 
@@ -478,6 +558,15 @@ describe("curationWorkbench 运行结果与错误文案", () => {
     expect(describeCurationError(errorWith("SCOPE_CHANGED"), "操作失败")).toBe("授权范围内的素材或模型配置已变化，请重新发起分析");
     expect(describeCurationError(errorWith("MODEL_NOT_AVAILABLE"), "操作失败")).toBe("模型配置已失效或不再可用，请重新选择模型");
     expect(describeCurationError(errorWith("ANALYSIS_NOT_AUTHORIZABLE"), "操作失败")).toBe("当前任务状态不可授权，请刷新状态");
+    expect(describeCurationError(errorWith("ANALYSIS_CONTENT_UNSUPPORTED"), "操作失败")).toBe(
+      "所选模型不支持待分析素材的内容类型，请更换模型或继续手动整理；未调用模型",
+    );
+    expect(describeCurationError(errorWith("ANALYSIS_CONTENT_TOO_LARGE"), "操作失败")).toBe(
+      "所选素材超出分析体积上限（文本 64 KB、图片/音频 4 MB、总计 8 MB），请分批分析或继续手动整理；未调用模型",
+    );
+    expect(describeCurationError(errorWith("ANALYSIS_CONTENT_UNAVAILABLE"), "操作失败")).toBe(
+      "素材内容不可读取，请稍后重试或继续手动整理；未调用模型",
+    );
     expect(describeCurationError(errorWith("UNKNOWN_INTERNAL"), "操作失败，请稍后重试")).toBe("操作失败，请稍后重试");
     expect(describeCurationError(new Error("socket secret"), "网络异常")).toBe("网络异常");
     expect(describeCurationError(errorWith("AUTHORIZATION_MISMATCH"), "x")).not.toContain("stack");
