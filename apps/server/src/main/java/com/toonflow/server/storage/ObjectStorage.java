@@ -79,6 +79,9 @@ public interface ObjectStorage {
     /** 预签名 GET：可显式指定 inline/attachment 与文件名。 */
     PresignedUrl presignGet(String key, Duration ttl, String fileNameOrNull, boolean attachment);
 
+    /** 预签名 HEAD：只返回对象元数据，不暴露对象字节。 */
+    PresignedUrl presignHead(String key, Duration ttl);
+
     /** 预签名 PUT（单文件直传）：签名包含 Content-Type 头。 */
     PresignedUpload presignPut(String key, Duration ttl, String contentType);
 
