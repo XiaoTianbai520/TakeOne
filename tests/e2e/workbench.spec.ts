@@ -584,13 +584,13 @@ test("素材库批量导入、文件夹移动与标签在重开后保留", async
 
   // 5. 重开后两类素材仍可读：文本预览内容完整，PNG 预览可真实加载像素。
   await library.getByRole("button", { name: "全部素材", exact: true }).click();
-  await library.locator("article.assetCard", { hasText: "notes.txt" }).click();
+  await library.locator("article.assetCard", { hasText: "notes.txt" }).getByText("notes.txt", { exact: true }).click();
   const reopenedPreview = page.getByRole("dialog", { name: "素材预览" });
   await expect(reopenedPreview).toBeVisible();
   await expect(reopenedPreview.locator("pre.previewText")).toContainText("镜头备注");
   await reopenedPreview.getByRole("button", { name: "关闭预览" }).click();
   await expect(reopenedPreview).toBeHidden();
-  await library.locator("article.assetCard", { hasText: "设定稿.png" }).click();
+  await library.locator("article.assetCard", { hasText: "设定稿.png" }).getByText("设定稿.png", { exact: true }).click();
   await expect(reopenedPreview).toBeVisible();
   const reopenedImage = reopenedPreview.locator("img.previewImage");
   await expect(reopenedImage).toBeVisible();
