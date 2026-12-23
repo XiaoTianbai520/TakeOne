@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   buildNodeTaskStorageKey,
+  extractAssetIdFromOutputPath,
   findRecoverableNodeTask,
   inferMediaMimeType,
   toMediaResults,
@@ -79,6 +80,54 @@ describe("mediaTaskClient", () => {
     });
     expect(toMediaResults(task, "image")).toEqual([
       { path: "assets/node-a/image-abc.png", mimeType: "image/png", mediaType: "image" },
+    ]);
+  });
+
+  it("associates captured result assetIds in output order and falls back to logical filename (#57)", () => {
+    const task = makeTask({
+      status: "completed",
+      mediaType: "image",
+      resultFiles: [
+        "assets/node-a/image-11111111-1111-4111-8111-111111111111.png",
+        "assets/node-a/image-22222222-2222-4222-8222-222222222222.png",
+      ],
+      resultAssets: [
+        { assetId: "11111111-1111-4111-8111-111111111111", fileName: "a.png", mimeType: "image/png", mediaType: "image" },
+        { assetId: "22222222-2222-4222-8222-222222222222", fileName: "b.png", mimeType: "image/png", mediaType: "image" },
+      ],
+    });
+    expect(toMediaResults(task, "image")).toEqual([
+      {
+        path: "assets/node-a/image-11111111-1111-4111-8111-111111111111.png",
+        mimeType: "image/png",
+        mediaType: "image",
+        assetId: "11111111-1111-4111-8111-111111111111",
+      },
+      {
+        path: "assets/node-a/image-22222222-2222-4222-8222-222222222222.png",
+        mimeType: "image/png",
+        mediaType: "image",
+        assetId: "22222222-2222-4222-8222-222222222222",
+      },
+    ]);
+
+    // 历史任务只返回路径时，可从稳定逻辑文件名恢复素材 ID；普通文件不误匹配
+    expect(extractAssetIdFromOutputPath("assets/node-a/image-33333333-3333-4333-8333-333333333333.webp"))
+      .toBe("33333333-3333-4333-8333-333333333333");
+    expect(extractAssetIdFromOutputPath("assets/node-a/image-custom.png")).toBeUndefined();
+    expect(extractAssetIdFromOutputPath("assets/node-a/not-a-uuid.png")).toBeUndefined();
+    const legacy = makeTask({
+      status: "completed",
+      mediaType: "video",
+      resultFiles: ["assets/node-a/video-44444444-4444-4444-8444-444444444444.mp4"],
+    });
+    expect(toMediaResults(legacy, "video")).toEqual([
+      {
+        path: "assets/node-a/video-44444444-4444-4444-8444-444444444444.mp4",
+        mimeType: "video/mp4",
+        mediaType: "video",
+        assetId: "44444444-4444-4444-8444-444444444444",
+      },
     ]);
   });
 });

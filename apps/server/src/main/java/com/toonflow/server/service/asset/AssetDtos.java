@@ -1,6 +1,7 @@
 package com.toonflow.server.service.asset;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.annotation.JsonAlias;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import java.util.List;
 import java.util.Map;
@@ -69,14 +70,31 @@ public final class AssetDtos {
     }
 
     public record UpdateAssetRequest(Long expectedVersion, String name, JsonNode folderId, JsonNode tags,
-            Boolean favorite, Boolean curated) {
+            Boolean favorite, Boolean curated, Boolean preserveWorkflow) {
+        public UpdateAssetRequest(Long expectedVersion, String name, JsonNode folderId, JsonNode tags,
+                Boolean favorite, Boolean curated) {
+            this(expectedVersion, name, folderId, tags, favorite, curated, null);
+        }
     }
 
     /**
      * 复制为项目副本（统一 #26 / #28）：同时兼容 {@code targetProjectId} 与 {@code projectId} 别名；
      * {@code idempotencyKey} 可选——显式提供时按 (用户, 幂等键) 严格重放/冲突，缺省时按目标项目内活动副本自然去重。
      */
-    public record CopyAssetRequest(Long targetProjectId, Long projectId, String idempotencyKey) {
+    public record CopyAssetRequest(Long targetProjectId, Long projectId, String idempotencyKey,
+            @JsonAlias("scope") String targetScope, JsonNode folderId, String name, Boolean preserveWorkflow) {
+        public CopyAssetRequest(Long targetProjectId, Long projectId, String idempotencyKey) {
+            this(targetProjectId, projectId, idempotencyKey, null, null, null, null);
+        }
+    }
+
+    /**
+     * #57 节点保存生成产物：保存到当前项目时原地精选（沿用同一素材 ID），跨空间保存时按授权复制；
+     * preserveWorkflow 默认 false，仅显式 true 时才补存/复制脱敏上游工作流快照。
+     */
+    public record SaveGeneratedAssetRequest(@JsonAlias("targetScope") String scope,
+            @JsonAlias("targetProjectId") Long projectId, JsonNode folderId, String name,
+            Boolean preserveWorkflow, Long expectedVersion, String idempotencyKey) {
     }
 
     /**

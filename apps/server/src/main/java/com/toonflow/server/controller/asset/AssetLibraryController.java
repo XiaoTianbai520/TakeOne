@@ -19,6 +19,7 @@ import com.toonflow.server.service.asset.AssetDtos.FolderTree;
 import com.toonflow.server.service.asset.AssetDtos.FolderView;
 import com.toonflow.server.service.asset.AssetDtos.PartsRequest;
 import com.toonflow.server.service.asset.AssetDtos.PartsResponse;
+import com.toonflow.server.service.asset.AssetDtos.SaveGeneratedAssetRequest;
 import com.toonflow.server.service.asset.AssetDtos.TagList;
 import com.toonflow.server.service.asset.AssetDtos.TextContent;
 import com.toonflow.server.service.asset.AssetDtos.AssetUseResult;
@@ -240,6 +241,24 @@ public class AssetLibraryController {
             @RequestBody(required = false) UpdateAssetRequest body) {
         long userId = identity.resolve(request);
         return ApiResponse.success(service.updateAsset(userId, id, body));
+    }
+
+    /**
+     * #57 节点保存生成产物：保存到当前空间时原地精选，跨空间时按授权复制独立副本；
+     * preserveWorkflow 默认 false，仅显式 true 时补存/复制脱敏上游工作流快照。
+     */
+    @PostMapping("/assets/{id}/save")
+    public ApiResponse<AssetView> saveGenerated(HttpServletRequest request, @PathVariable String id,
+            @RequestBody(required = false) SaveGeneratedAssetRequest body) {
+        long userId = identity.resolve(request);
+        return ApiResponse.success(service.saveGeneratedAsset(userId, id, body));
+    }
+
+    /** #57 生成之后再决定保存上游工作流：按当前用户权限校验后补存脱敏快照，已有快照幂等复用。 */
+    @PostMapping("/assets/{id}/workflow/snapshot")
+    public ApiResponse<AssetView> workflowSnapshot(HttpServletRequest request, @PathVariable String id) {
+        long userId = identity.resolve(request);
+        return ApiResponse.success(service.attachWorkflowSnapshot(userId, id));
     }
 
     /** 批量收藏/取消收藏/移动/增删标签/删除（#24）：逐项鉴权并返回每一项的结果。 */

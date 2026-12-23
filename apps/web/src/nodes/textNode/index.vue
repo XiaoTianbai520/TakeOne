@@ -96,7 +96,7 @@ watch([() => outputs.value.text.value, () => node.selected || !!documentContext?
   downloadUrl.value = url;
   onCleanup(() => URL.revokeObjectURL(url));
 }, { immediate: true });
-const data = computed(() => node.data as typeof node.data & { prompt?: string; promptModel?: PromptModel; model?: string; textPath?: string; textSnapshot?: string });
+const data = computed(() => node.data as typeof node.data & { prompt?: string; promptModel?: PromptModel; model?: string; textPath?: string; textSnapshot?: string; assetId?: string });
 const prompt = computed({ get: () => data.value.prompt ?? "", set: (value: string) => { data.value.prompt = value; } });
 const model = computed({ get: () => data.value.model ?? "", set: (value: string) => { data.value.model = value; } });
 const models = ref<NodeAiModel[]>([]);
@@ -203,6 +203,7 @@ async function reloadText() {
 
 watch(() => outputs.value.text.value, async (value) => {
   if (!textReady.value) return;
+  if (!generating.value) delete data.value.assetId;
   documentState.dirty = true;
   if (generating.value) return;
   try { await saveText(value); }
@@ -235,6 +236,7 @@ async function generateText() {
   const choice = selectedModel.value;
   if (!textReady.value || generating.value || !choice || !prompt.value.trim()) return;
   generating.value = true;
+  delete data.value.assetId;
   let text = "";
   try {
     if (refList.value.some(item => item.value === undefined)) throw new Error("引用节点暂无内容，请先补充引用内容");
@@ -242,15 +244,27 @@ async function generateText() {
       .filter(item => item.value !== undefined && (item.dataType === "STRING" || item.dataType === "IMAGE" || item.dataType === "VIDEO" || item.dataType === "FILE"))
       .map(item => item.dataType === "STRING" ? { dataType: item.dataType, value: item.value } : { dataType: item.dataType, value: { ...item.value } });
     const input = { providerId: choice.providerId, modelId: choice.modelId, prompt: prompt.value.trim(), references };
-    const directory = references.some(item => item.dataType !== "STRING") ? (await textFiles.list()).directory : undefined;
+    const directory = (await textFiles.list()).directory;
+    const random = typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+      ? crypto.randomUUID()
+      : `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+    const nodePart = /^[A-Za-z0-9._:-]{1,64}$/.test(node.id) ? node.id : "node";
+    const requestId = `canvas-text-${nodePart}-${random}`.slice(0, 128);
     const result = await ai.generate({
       ...input,
       directory,
+      nodeId: node.id,
+      requestId,
       onEvent(event) {
         if (event.type === "text") outputs.value.text.value = text += event.delta;
       },
     });
     outputs.value.text.value = result.text;
+    if (typeof result.assetId === "string" && result.assetId.trim()) {
+      data.value.assetId = result.assetId.trim();
+    } else {
+      delete data.value.assetId;
+    }
   } catch (error) {
     if (error instanceof Error && error.name !== "AbortError") ElMessage.error(error.message);
   } finally {
@@ -268,7 +282,7 @@ nodeTools.register({
     if (!textReady.value) throw new Error("文本尚未加载");
     if (generating.value) throw new Error("文本生成中，请稍后修改");
     if (outputs.value.text.value === text) await saveText(text);
-    else { outputs.value.text.value = text; await textSaving; }
+    else { delete data.value.assetId; outputs.value.text.value = text; await textSaving; }
     return { text };
   },
 });

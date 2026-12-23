@@ -42,6 +42,7 @@ import type {
   FolderTree,
   FolderView,
   IssuePartsResponse,
+  SaveGeneratedAssetRequest,
   TagList,
   UpdateAssetRequest,
   UpdateAssetContentRequest,
@@ -261,6 +262,24 @@ export async function updateAsset(id: string, payload: UpdateAssetRequest): Prom
   const { data } = await axios.patch<ApiEnvelope<AssetView>>(
     `${BASE}/assets/${encodeURIComponent(id)}`,
     payload,
+  );
+  return unwrap(data);
+}
+
+/** #57 保存生成产物：保存到当前空间时原地精选，跨空间时按授权复制独立副本。 */
+export async function saveGeneratedAsset(id: string, payload: SaveGeneratedAssetRequest): Promise<AssetView> {
+  const { data } = await axios.post<ApiEnvelope<AssetView>>(
+    `${BASE}/assets/${encodeURIComponent(id)}/save`,
+    payload,
+  );
+  return unwrap(data);
+}
+
+/** #57 生成之后再决定保存上游工作流：按当前用户权限补存脱敏快照，已有快照幂等复用。 */
+export async function saveAssetWorkflowSnapshot(id: string): Promise<AssetView> {
+  const { data } = await axios.post<ApiEnvelope<AssetView>>(
+    `${BASE}/assets/${encodeURIComponent(id)}/workflow/snapshot`,
+    {},
   );
   return unwrap(data);
 }

@@ -208,6 +208,18 @@ export interface UpdateAssetRequest {
   tags?: string[];
   favorite?: boolean;
   curated?: boolean;
+  preserveWorkflow?: boolean;
+}
+
+/** #57 节点保存生成产物：同空间原地精选，跨空间按授权复制；preserveWorkflow 仅显式 true 才保留上游快照。 */
+export interface SaveGeneratedAssetRequest {
+  scope: AssetScope;
+  projectId?: number | null;
+  name?: string;
+  folderId?: string | null;
+  preserveWorkflow?: boolean;
+  expectedVersion?: number | null;
+  idempotencyKey?: string | null;
 }
 
 export interface AssetQuery {

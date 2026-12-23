@@ -6,6 +6,12 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
+import com.toonflow.server.common.BusinessException;
+import com.toonflow.server.media.entity.MediaGenerationTask;
+import com.toonflow.server.media.mapper.MediaGenerationTaskMapper;
+import com.toonflow.server.service.asset.GeneratedAssetCaptureService;
+import com.toonflow.server.service.asset.GeneratedAssetCaptureService.CaptureRequest;
+import com.toonflow.server.service.asset.GeneratedAssetCaptureService.Output;
 import com.toonflow.server.service.workspacefile.WorkspaceFileService;
 import com.toonflow.server.support.AbstractServerIntegrationTest;
 import com.toonflow.server.support.TestHttp;
@@ -45,6 +51,7 @@ class WorkflowSnapshotIntegrationTest extends AbstractServerIntegrationTest {
     private static final String TOKEN = "workflow-snapshot-secret-353";
     private static final String MODEL_ID = "snapFlowImg";
     private static final String PRIVATE_MODEL_ID = "privSnapFlowImg";
+    private static final String LATE_MODEL_ID = "lateSnapFlowImg";
     private static final byte[] PNG_1X1 = Base64.getDecoder().decode(
             "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==");
 
@@ -469,6 +476,239 @@ class WorkflowSnapshotIntegrationTest extends AbstractServerIntegrationTest {
                 Map.of(), Map.of("Idempotency-Key", "reuse-gone-1")), 409, "WORKFLOW_UNAVAILABLE");
     }
 
+    // ------------------------------------------------------------------ #57 生成后再决定保存上游工作流、跨空间复制
+
+    @Test
+    void saveGeneratedAssetAttachesWorkflowLaterIdempotentlyAndCopiesSanitizedSnapshot() throws Exception {
+        TestHttp.Response workflow = admin.request("POST", "/api/comfyui/instances/" + instanceId + "/workflows",
+                buildPlainWorkflowPayload("public", "后补快照工作流", LATE_MODEL_ID, "latePrefix"));
+        assertThat(workflow.status()).as(workflow.raw()).isEqualTo(200);
+        String lateWorkflowId = workflow.dataText("id");
+        TestHttp.Response published = admin.request(
+                "POST", "/api/comfyui/workflows/" + lateWorkflowId + "/publish", Map.of());
+        assertThat(published.status()).as(published.raw()).isEqualTo(200);
+        String lateVersionId = published.data().path("version").path("id").asText();
+        assertThat(creator.request("PUT", "/api/comfyui/workflows/" + lateWorkflowId + "/enabled",
+                Map.of("enabled", true)).status()).isEqualTo(200);
+
+        Project project = newProject("snap-late");
+        Project secondProject = newProject("snap-late-target");
+        writeWorkspaceFile(project, "refs/char1.png");
+        String prompt = "生成后再决定保存上游工作流 57ae";
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("directory", project.key());
+        body.put("mediaType", "image");
+        body.put("providerId", instanceId);
+        body.put("modelId", LATE_MODEL_ID);
+        body.put("prompt", prompt);
+        body.put("negativePrompt", "blurry");
+        body.put("outputDirectory", "assets/snapLate");
+        body.put("idempotencyKey", "snap-late-" + UUID.randomUUID());
+        body.put("images", List.of(Map.of("path", "refs/char1.png", "mimeType", "image/png")));
+        body.put("apiKey", "sk-live-late-SECRET-57");
+        body.put("headers", Map.of("Authorization", "Bearer late-secret-token-57"));
+        body.put("callbackUrl", "https://late-temp.example.com/out?X-Amz-Signature=late57");
+        body.put("other", Map.of("token", "late-other-token-57", "note", "kept-57"));
+
+        TestHttp.Response submitted = creator.request("POST", "/api/ai/media/tasks", body);
+        assertThat(submitted.status()).as(submitted.raw()).isEqualTo(200);
+        String taskId = submitted.dataText("id");
+        JsonNode terminal = awaitTerminal(creator, taskId);
+        assertThat(terminal.path("status").asText()).as(terminal.toString()).isEqualTo("completed");
+        List<JsonNode> forTask = itemsForTask(listAssets(project.id(), "artifacts"), taskId);
+        assertThat(forTask).hasSize(1);
+        String assetId = forTask.get(0).path("id").asText();
+        assertThat(forTask.get(0).path("hasWorkflow").asBoolean()).isFalse();
+        assertThat(snapshotInDb(assetId)).isNull();
+
+        // 默认不保留上游工作流：保存到当前项目只原地精选，不写入快照
+        TestHttp.Response saved = creator.request("POST", "/api/asset-library/assets/" + assetId + "/save",
+                Map.of("scope", "project", "projectId", project.id(), "preserveWorkflow", false));
+        assertThat(saved.status()).as(saved.raw()).isEqualTo(200);
+        assertThat(saved.data().path("id").asText()).isEqualTo(assetId);
+        assertThat(saved.data().path("curated").asBoolean()).isTrue();
+        assertThat(saved.data().path("hasWorkflow").asBoolean()).isFalse();
+        assertThat(snapshotInDb(assetId)).isNull();
+        long versionBeforeSnapshot = saved.data().path("version").asLong();
+
+        // 生成之后再决定保存上游工作流：脱敏快照幂等复用，不重复生成
+        TestHttp.Response firstSnapshot = creator.request("POST",
+                "/api/asset-library/assets/" + assetId + "/workflow/snapshot", Map.of());
+        assertThat(firstSnapshot.status()).as(firstSnapshot.raw()).isEqualTo(200);
+        assertThat(firstSnapshot.data().path("hasWorkflow").asBoolean()).isTrue();
+        String rawSnapshot = snapshotInDb(assetId);
+        assertThat(rawSnapshot).isNotBlank();
+        for (String secret : List.of("sk-live-late-SECRET-57", "late-secret-token-57", "late57",
+                "late-other-token-57", "late-temp.example.com")) {
+            assertThat(rawSnapshot).as("库中快照不得含敏感值 " + secret).doesNotContain(secret);
+        }
+        TestHttp.Response detail = creator.request("GET", "/api/asset-library/assets/" + assetId, null);
+        assertThat(detail.status()).as(detail.raw()).isEqualTo(200);
+        assertThat(detail.data().path("version").asLong()).isEqualTo(versionBeforeSnapshot);
+        JsonNode wf = detail.data().path("workflow");
+        assertThat(wf.path("status").asText()).as(wf.toString()).isEqualTo("AVAILABLE");
+        assertThat(wf.path("workflow").path("workflowId").asText()).isEqualTo(lateWorkflowId);
+        assertThat(wf.path("workflow").path("versionId").asText()).isEqualTo(lateVersionId);
+        assertThat(wf.path("params").path("prompt").asText()).isEqualTo(prompt);
+        assertThat(wf.path("params").path("negativePrompt").asText()).isEqualTo("blurry");
+        assertThat(wf.path("params").has("apiKey")).isFalse();
+        assertThat(wf.path("params").has("headers")).isFalse();
+        assertThat(wf.path("params").has("callbackUrl")).isFalse();
+        List<String> redactionPaths = new ArrayList<>();
+        for (JsonNode redaction : wf.path("redactions")) {
+            redactionPaths.add(redaction.path("path").asText());
+        }
+        assertThat(redactionPaths).contains("params.apiKey", "params.headers", "params.callbackUrl",
+                "params.other.token");
+        assertThat(wf.path("nodes")).isNotEmpty();
+        assertThat(findReference(wf.path("references"), "workflow_version", null)).isNotNull();
+        assertThat(findReference(wf.path("references"), "input", "refs/char1.png")).isNotNull();
+
+        TestHttp.Response secondSnapshot = creator.request("POST",
+                "/api/asset-library/assets/" + assetId + "/workflow/snapshot", Map.of());
+        assertThat(secondSnapshot.status()).as(secondSnapshot.raw()).isEqualTo(200);
+        assertThat(snapshotInDb(assetId)).isEqualTo(rawSnapshot);
+        assertThat(creator.request("GET", "/api/asset-library/assets/" + assetId, null)
+                .data().path("version").asLong()).isEqualTo(versionBeforeSnapshot);
+
+        // 跨空间保存到个人：默认不复制上游工作流；显式勾选后才复制脱敏快照
+        TestHttp.Response personalNoWorkflow = creator.request("POST", "/api/asset-library/assets/" + assetId + "/save",
+                Map.of("scope", "personal", "name", "later-personal.png", "preserveWorkflow", false));
+        assertThat(personalNoWorkflow.status()).as(personalNoWorkflow.raw()).isEqualTo(200);
+        String personalNoWorkflowId = personalNoWorkflow.data().path("id").asText();
+        assertThat(personalNoWorkflowId).isNotEqualTo(assetId);
+        assertThat(personalNoWorkflow.data().path("hasWorkflow").asBoolean()).isFalse();
+        assertThat(snapshotInDb(personalNoWorkflowId)).isNull();
+        assertThat(personalNoWorkflow.data().path("generationMeta").path("params").path("prompt").asText())
+                .isEqualTo(prompt);
+        assertThat(personalNoWorkflow.data().path("generationMeta").toString())
+                .doesNotContain("sk-live-late-SECRET-57", "late-secret-token-57", "late-temp.example.com");
+
+        TestHttp.Response personalWithWorkflow = creator.request("POST", "/api/asset-library/assets/" + assetId + "/save",
+                Map.of("scope", "personal", "name", "later-personal-wf.png", "preserveWorkflow", true));
+        assertThat(personalWithWorkflow.status()).as(personalWithWorkflow.raw()).isEqualTo(200);
+        String personalWithWorkflowId = personalWithWorkflow.data().path("id").asText();
+        assertThat(personalWithWorkflowId).isNotBlank().isNotEqualTo(assetId)
+                .isNotEqualTo(personalNoWorkflowId);
+        assertThat(personalWithWorkflow.data().path("hasWorkflow").asBoolean()).isTrue();
+        String personalSnapshot = snapshotInDb(personalWithWorkflowId);
+        assertThat(personalSnapshot).isNotBlank();
+        for (String secret : List.of("sk-live-late-SECRET-57", "late-secret-token-57", "late57",
+                "late-other-token-57", "late-temp.example.com")) {
+            assertThat(personalSnapshot).doesNotContain(secret);
+        }
+        assertThat(personalSnapshot).contains(lateWorkflowId, lateVersionId, "refs/char1.png");
+
+        // 跨空间保存到另一项目：独立副本保留生成信息与脱敏快照
+        TestHttp.Response projectCopy = creator.request("POST", "/api/asset-library/assets/" + assetId + "/save",
+                Map.of("scope", "project", "projectId", secondProject.id(), "preserveWorkflow", true));
+        assertThat(projectCopy.status()).as(projectCopy.raw()).isEqualTo(200);
+        String projectCopyId = projectCopy.data().path("id").asText();
+        assertThat(projectCopyId).isNotBlank().isNotEqualTo(assetId);
+        assertThat(projectCopy.data().path("projectId").asLong()).isEqualTo(secondProject.id());
+        assertThat(projectCopy.data().path("hasWorkflow").asBoolean()).isTrue();
+        assertThat(projectCopy.data().path("generationMeta").path("params").path("prompt").asText()).isEqualTo(prompt);
+        String copiedSnapshot = snapshotInDb(projectCopyId);
+        assertThat(copiedSnapshot).isNotBlank().doesNotContain("sk-live-late-SECRET-57");
+        assertThat(copiedSnapshot).contains(lateWorkflowId, lateVersionId);
+    }
+
+    @Test
+    void unauthorizedPrivateUpstreamIsRejectedWhenSavingWorkflowSnapshotOrPromoting() throws Exception {
+        TestHttp.Response workflow = creator.request("POST", "/api/comfyui/instances/" + instanceId + "/workflows",
+                buildPlainWorkflowPayload("personal", "私有上游严格拒绝 57", "privStrictFlowImg", "strictPrefix"));
+        assertThat(workflow.status()).as(workflow.raw()).isEqualTo(200);
+        String privateWorkflowId = workflow.dataText("id");
+        TestHttp.Response published = creator.request(
+                "POST", "/api/comfyui/workflows/" + privateWorkflowId + "/publish", Map.of());
+        assertThat(published.status()).as(published.raw()).isEqualTo(200);
+        String privateVersionId = published.data().path("version").path("id").asText();
+        assertThat(creator.request("PUT", "/api/comfyui/workflows/" + privateWorkflowId + "/enabled",
+                Map.of("enabled", true)).status()).isEqualTo(200);
+
+        Project project = newProject("snap-private-strict");
+        addMember(creator, project.id(), editorName, "editor");
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("directory", project.key());
+        body.put("mediaType", "image");
+        body.put("providerId", instanceId);
+        body.put("modelId", "privStrictFlowImg");
+        body.put("prompt", "私有上游产物 prompt 57");
+        body.put("outputDirectory", "assets/snapStrict");
+        body.put("idempotencyKey", "snap-strict-" + UUID.randomUUID());
+        TestHttp.Response submitted = creator.request("POST", "/api/ai/media/tasks", body);
+        assertThat(submitted.status()).as(submitted.raw()).isEqualTo(200);
+        String taskId = submitted.dataText("id");
+        JsonNode terminal = awaitTerminal(creator, taskId);
+        assertThat(terminal.path("status").asText()).as(terminal.toString()).isEqualTo("completed");
+        List<JsonNode> forTask = itemsForTask(listAssets(project.id(), "artifacts"), taskId);
+        assertThat(forTask).hasSize(1);
+        String assetId = forTask.get(0).path("id").asText();
+        assertThat(snapshotInDb(assetId)).isNull();
+
+        // 项目编辑者无权查看创建者的私有工作流：补充快照必须严格拒绝且不落库
+        assertError(editor.request("POST", "/api/asset-library/assets/" + assetId + "/workflow/snapshot", Map.of()),
+                403, "WORKFLOW_ACCESS_DENIED");
+        assertThat(snapshotInDb(assetId)).isNull();
+        assertError(editor.request("POST", "/api/asset-library/assets/" + assetId + "/save",
+                Map.of("scope", "project", "projectId", project.id(), "preserveWorkflow", true)),
+                403, "WORKFLOW_ACCESS_DENIED");
+        assertThat(snapshotInDb(assetId)).isNull();
+        assertThat(listAssets(project.id(), "artifacts").path("items").get(0).path("curated").asBoolean()).isFalse();
+
+        // 拥有权限的创建者可保存；之后无权限成员勾选保留快照仍被拒绝
+        TestHttp.Response saved = creator.request("POST", "/api/asset-library/assets/" + assetId + "/save",
+                Map.of("scope", "project", "projectId", project.id(), "preserveWorkflow", true));
+        assertThat(saved.status()).as(saved.raw()).isEqualTo(200);
+        assertThat(saved.data().path("hasWorkflow").asBoolean()).isTrue();
+        String savedSnapshot = snapshotInDb(assetId);
+        assertThat(savedSnapshot).isNotBlank();
+        assertError(editor.request("POST", "/api/asset-library/assets/" + assetId + "/workflow/snapshot", Map.of()),
+                403, "WORKFLOW_ACCESS_DENIED");
+        assertError(editor.request("POST", "/api/asset-library/assets/" + assetId + "/save",
+                Map.of("scope", "project", "projectId", project.id(), "preserveWorkflow", true)),
+                403, "WORKFLOW_ACCESS_DENIED");
+        assertThat(snapshotInDb(assetId)).isEqualTo(savedSnapshot);
+
+        // 生成收录入口若显式要求保留他人私有上游，同样拒绝入库（不静默脱敏后放行）
+        MediaGenerationTask forged = new MediaGenerationTask();
+        String forgedTaskId = UUID.randomUUID().toString();
+        forged.setId(forgedTaskId);
+        forged.setUserId(editorId);
+        forged.setProjectId(project.id());
+        forged.setWorkspaceDir("logical://project/" + project.id() + "/workspace");
+        forged.setMediaType("image");
+        forged.setProviderId(instanceId);
+        forged.setModelId("privStrictFlowImg");
+        forged.setStatus("running");
+        forged.setProgress(10);
+        Map<String, Object> forgedPayload = new LinkedHashMap<>();
+        forgedPayload.put("prompt", "越权收录");
+        forgedPayload.put("preserveWorkflow", true);
+        forged.setRequestPayload(objectMapper.valueToTree(forgedPayload));
+        forged.setResultFiles(objectMapper.createArrayNode());
+        forged.setTaskSource("canvas");
+        forged.setComfyuiInstanceId(instanceId);
+        forged.setWorkflowId(privateWorkflowId);
+        forged.setWorkflowVersionId(privateVersionId);
+        // Jackson 2.19 的 ObjectNode.put(String, JsonNode) 返回旧值（Map.put 语义），这里必须用 set 保留新对象。
+        forged.setWorkflowDefinitionSnapshot(objectMapper.createObjectNode()
+                .set("workflowJson", objectMapper.createObjectNode()));
+        forged.setCreatedAt(java.time.OffsetDateTime.now());
+        forged.setUpdatedAt(java.time.OffsetDateTime.now());
+        bean(MediaGenerationTaskMapper.class).insert(forged);
+        try {
+            bean(GeneratedAssetCaptureService.class).capture(new CaptureRequest(editorId, project.id(), forgedTaskId,
+                    "image", "canvas", forged.getRequestPayload(), "provider-x", "model-y", privateWorkflowId,
+                    privateVersionId, 1, List.of(new Output("forged.png", "image/png", PNG_1X1))));
+            org.junit.jupiter.api.Assertions.fail("未授权私有上游引用必须被拒绝");
+        } catch (BusinessException exception) {
+            assertThat(exception.getStatus()).isEqualTo(403);
+            assertThat(String.valueOf(exception.getData())).contains("WORKFLOW_ACCESS_DENIED");
+        }
+        assertThat(listAssets(project.id(), "artifacts").path("total").asLong()).isEqualTo(1L);
+    }
+
     // ------------------------------------------------------------------ helpers
 
     private record Project(long id, String key) {
@@ -479,6 +719,12 @@ class WorkflowSnapshotIntegrationTest extends AbstractServerIntegrationTest {
                 Map.of("name", label + "-" + Long.toHexString(System.nanoTime() & 0xffffffL)));
         assertThat(project.status()).as(project.raw()).isEqualTo(200);
         return new Project(project.data().path("id").asLong(), project.data().path("directory").asText());
+    }
+
+    private void addMember(TestHttp actor, long projectId, String username, String role) throws Exception {
+        TestHttp.Response response = actor.request("POST", "/api/workspaces/projects/" + projectId + "/members",
+                Map.of("username", username, "role", role));
+        assertThat(response.status()).as(response.raw()).isEqualTo(200);
     }
 
     private Map<String, Object> taskBody(Project project, String outputDirectory, String idempotencyKey,

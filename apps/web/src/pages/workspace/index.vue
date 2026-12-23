@@ -337,7 +337,7 @@ function setDocumentPanel(value: Element | ComponentPublicInstance | null) {
   }
 }
 provide("canvas", () => canvasPanelRef.value?.getCanvasContext());
-provide("saveNodeToAssets", (label: string, outputs: { label: string; output: NodeOutput }[]) => {
+provide("saveNodeToAssets", (label: string, outputs: { label: string; output: NodeOutput; assetId?: string }[]) => {
   if (demoAssets) { demoRef.value?.openSave(label, outputs); return; }
   // 素材库浮窗按需挂载：从节点保存素材时先打开浮窗，再调用其保存流程。
   if (!assetsVisible.value) assetsVisible.value = true;

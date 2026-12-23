@@ -9,6 +9,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.toonflow.server.common.BusinessException;
 import com.toonflow.server.media.entity.MediaGenerationTask;
 import com.toonflow.server.media.mapper.MediaGenerationTaskMapper;
+import com.toonflow.server.media.service.MediaTaskService;
 import com.toonflow.server.service.asset.GeneratedAssetCaptureService;
 import com.toonflow.server.service.asset.GeneratedAssetCaptureService.CaptureRequest;
 import com.toonflow.server.service.asset.GeneratedAssetCaptureService.CapturedAsset;
@@ -284,6 +285,157 @@ class GeneratedAssetCaptureIntegrationTest extends AbstractServerIntegrationTest
         List<String> projectObjects = storage.list("assets/projects/" + projectId + "/").stream()
                 .map(ObjectStorage.StoredObjectEntry::key).toList();
         assertThat(projectObjects).hasSize(2);
+    }
+
+    // ------------------------------------------------------------------ 用例 2b：节点保存原地精选与跨空间复制（#57）
+
+    @Test
+    void saveAutoCapturedProjectAssetsPromotesInPlaceAndCopiesAcrossSpaces() throws Exception {
+        long projectId = createProject(owner, "节点保存项目");
+        long otherProjectId = createProject(owner, "节点保存另一项目");
+        addMember(owner, projectId, editorName, "editor");
+        String taskId = UUID.randomUUID().toString();
+        ObjectNode payload = MAPPER.createObjectNode();
+        payload.put("prompt", "节点保存产物 prompt #57");
+        payload.put("seed", 77);
+        insertTask(taskId, ownerId, projectId, "image", "running", payload, null, null, null, "canvas");
+        byte[] first = png(48, 32, Color.MAGENTA);
+        byte[] second = png(24, 24, Color.ORANGE);
+        List<CapturedAsset> captured = captureService.capture(new CaptureRequest(ownerId, projectId, taskId,
+                "image", "canvas", payload, "provider-x", "model-y", null, null, null,
+                List.of(new Output("shot-a.png", "image/png", first), new Output("shot-b.png", "image/png", second))));
+        assertThat(captured).hasSize(2);
+        String sourceId = captured.get(0).assetId();
+        String secondId = captured.get(1).assetId();
+
+        // 任务状态回传结果素材 ID，供节点输出关联稳定 assetId
+        MediaGenerationTask loaded = bean(MediaTaskService.class).getTask(ownerId, taskId);
+        assertThat(loaded.getResultAssets()).isNotNull();
+        assertThat(loaded.getResultAssets()).extracting(item -> String.valueOf(item.get("assetId")))
+                .containsExactly(sourceId, secondId);
+
+        // 保存到当前项目：原地精选，沿用同一素材 ID，不新增重复素材
+        TestHttp.Response promoted = owner.request("POST", "/api/asset-library/assets/" + sourceId + "/save",
+                Map.of("scope", "project", "projectId", projectId, "preserveWorkflow", false));
+        assertThat(promoted.status()).as(promoted.raw()).isEqualTo(200);
+        assertThat(promoted.data().path("id").asText()).isEqualTo(sourceId);
+        assertThat(promoted.data().path("curated").asBoolean()).isTrue();
+        assertThat(promoted.data().path("generationMeta").path("params").path("prompt").asText())
+                .isEqualTo("节点保存产物 prompt #57");
+        TestHttp.Response artifactsAfterPromote = owner.request("GET",
+                "/api/asset-library/assets?scope=project&projectId=" + projectId + "&view=artifacts&size=100", null);
+        assertThat(artifactsAfterPromote.data().path("total").asLong()).isEqualTo(2L);
+        TestHttp.Response libraryAfterPromote = owner.request("GET",
+                "/api/asset-library/assets?scope=project&projectId=" + projectId + "&view=library&size=100", null);
+        assertThat(libraryAfterPromote.data().path("total").asLong()).isEqualTo(1L);
+        assertThat(libraryAfterPromote.data().path("items").get(0).path("id").asText()).isEqualTo(sourceId);
+
+        // 重复保存同一产物幂等：仍是同一 ID 与同一精选状态
+        int versionAfterPromote = promoted.data().path("version").asInt();
+        TestHttp.Response promotedAgain = owner.request("POST", "/api/asset-library/assets/" + sourceId + "/save",
+                Map.of("scope", "project", "projectId", projectId, "preserveWorkflow", false));
+        assertThat(promotedAgain.status()).as(promotedAgain.raw()).isEqualTo(200);
+        assertThat(promotedAgain.data().path("id").asText()).isEqualTo(sourceId);
+        assertThat(promotedAgain.data().path("version").asInt()).isEqualTo(versionAfterPromote);
+        // 第二份输出同样可选并原地精选
+        TestHttp.Response secondPromoted = owner.request("POST", "/api/asset-library/assets/" + secondId + "/save",
+                Map.of("scope", "project", "projectId", projectId, "preserveWorkflow", false));
+        assertThat(secondPromoted.status()).as(secondPromoted.raw()).isEqualTo(200);
+        assertThat(secondPromoted.data().path("id").asText()).isEqualTo(secondId);
+        assertThat(secondPromoted.data().path("curated").asBoolean()).isTrue();
+        assertThat(owner.request("GET",
+                "/api/asset-library/assets?scope=project&projectId=" + projectId + "&view=artifacts&size=100", null)
+                .data().path("total").asLong()).isEqualTo(2L);
+
+        // 跨空间保存到个人：独立副本，保留脱敏生成信息，不复制未请求的上游快照
+        TestHttp.Response personal = owner.request("POST", "/api/asset-library/assets/" + sourceId + "/save",
+                Map.of("scope", "personal", "name", "个人收藏.png", "preserveWorkflow", false));
+        assertThat(personal.status()).as(personal.raw()).isEqualTo(200);
+        String personalId = personal.data().path("id").asText();
+        assertThat(personalId).isNotBlank().isNotEqualTo(sourceId);
+        assertThat(personal.data().path("scope").asText()).isEqualTo("personal");
+        assertThat(personal.data().path("ownerUserId").asLong()).isEqualTo(ownerId);
+        assertThat(personal.data().path("name").asText()).isEqualTo("个人收藏.png");
+        assertThat(personal.data().path("curated").asBoolean()).isTrue();
+        assertThat(personal.data().path("generationMeta").path("params").path("prompt").asText())
+                .isEqualTo("节点保存产物 prompt #57");
+        assertThat(personal.data().path("sourceAssetId").asText()).isEqualTo(sourceId);
+        assertThat(personal.data().path("hasWorkflow").asBoolean()).isFalse();
+        assertThat(promoted.data().path("hasWorkflow").asBoolean()).isFalse();
+        assertThat(personal.data().path("sourceProjectId").asLong()).isEqualTo(projectId);
+        String personalKey = StorageObjectKeys.original("personal", ownerId, null,
+                UUID.fromString(personalId), 1L);
+        assertThat(storage.readAll(personalKey, 1024 * 1024)).isEqualTo(first);
+
+        // 重复跨空间保存同一来源：复用既有个人副本，不重复建档
+        TestHttp.Response personalAgain = owner.request("POST", "/api/asset-library/assets/" + sourceId + "/save",
+                Map.of("scope", "personal", "name", "个人收藏.png", "preserveWorkflow", false));
+        assertThat(personalAgain.status()).as(personalAgain.raw()).isEqualTo(200);
+        assertThat(personalAgain.data().path("id").asText()).isEqualTo(personalId);
+
+        // 跨空间保存到另一项目：独立项目副本，保留生成信息与来源追溯
+        TestHttp.Response otherProject = owner.request("POST", "/api/asset-library/assets/" + sourceId + "/save",
+                Map.of("scope", "project", "projectId", otherProjectId, "preserveWorkflow", false));
+        assertThat(otherProject.status()).as(otherProject.raw()).isEqualTo(200);
+        String otherCopyId = otherProject.data().path("id").asText();
+        assertThat(otherCopyId).isNotBlank().isNotEqualTo(sourceId);
+        assertThat(otherProject.data().path("projectId").asLong()).isEqualTo(otherProjectId);
+        assertThat(otherProject.data().path("origin").asText()).isEqualTo("copied");
+        assertThat(otherProject.data().path("generationMeta").path("params").path("prompt").asText())
+                .isEqualTo("节点保存产物 prompt #57");
+        assertThat(otherProject.data().path("sourceAssetId").asText()).isEqualTo(sourceId);
+        assertThat(otherProject.data().path("sourceProjectId").asLong()).isEqualTo(projectId);
+        assertThat(otherProject.data().path("hasWorkflow").asBoolean()).isFalse();
+        assertThat(outsider.request("GET", "/api/asset-library/assets/" + otherCopyId, null).status())
+                .isIn(403, 404);
+        assertThat(owner.request("GET",
+                "/api/asset-library/assets?scope=project&projectId=" + otherProjectId + "&view=artifacts&size=100",
+                null).data().path("total").asLong()).isEqualTo(1L);
+        assertThat(owner.request("GET",
+                "/api/asset-library/assets?scope=project&projectId=" + projectId + "&view=artifacts&size=100", null)
+                .data().path("total").asLong()).isEqualTo(2L);
+
+        // 未授权用户既不能原地保存，也不能借用复制入口读取项目产物
+        assertThat(outsider.request("POST", "/api/asset-library/assets/" + sourceId + "/save",
+                Map.of("scope", "personal", "preserveWorkflow", false)).status()).isIn(403, 404);
+        assertThat(outsider.request("POST", "/api/asset-library/assets/" + sourceId + "/copy",
+                Map.of("targetProjectId", otherProjectId)).status()).isIn(403, 404);
+    }
+
+    @Test
+    void projectEditorCanSaveOwnGeneratedAssetInPlace() throws Exception {
+        long projectId = createProject(owner, "编辑者本人精选项目");
+        addMember(owner, projectId, editorName, "editor");
+        String taskId = UUID.randomUUID().toString();
+        ObjectNode payload = MAPPER.createObjectNode().put("prompt", "编辑者生成产物");
+        insertTask(taskId, editorId, projectId, "image", "running", payload, null, null, null, "canvas");
+        CapturedAsset generated = captureService.capture(new CaptureRequest(editorId, projectId, taskId,
+                "image", "canvas", payload, "provider-x", "model-y", null, null, null,
+                List.of(new Output("editor-output.png", "image/png", png(16, 16, Color.GREEN))))).getFirst();
+        String path = "/api/asset-library/assets/" + generated.assetId();
+        TestHttp.Response detail = editor.request("GET", path, null);
+        assertThat(detail.status()).as(detail.raw()).isEqualTo(200);
+        assertThat(detail.data().path("capabilities").path("canCurate").asBoolean()).isTrue();
+        TestHttp.Response saved = editor.request("POST", path + "/save",
+                Map.of("scope", "project", "projectId", projectId, "preserveWorkflow", false));
+        assertThat(saved.status()).as(saved.raw()).isEqualTo(200);
+        assertThat(saved.data().path("id").asText()).isEqualTo(generated.assetId());
+        assertThat(owner.request("GET", path, null).data().path("curated").asBoolean()).isTrue();
+
+        String ownerTaskId = UUID.randomUUID().toString();
+        insertTask(ownerTaskId, ownerId, projectId, "image", "running", payload, null, null, null, "canvas");
+        CapturedAsset other = captureService.capture(new CaptureRequest(ownerId, projectId, ownerTaskId, "image",
+                "canvas", payload, "provider-x", "model-y", null, null, null,
+                List.of(new Output("owner-output.png", "image/png", png(16, 16, Color.BLUE))))).getFirst();
+        String otherPath = "/api/asset-library/assets/" + other.assetId();
+        assertThat(editor.request("GET", otherPath, null).data().path("capabilities").path("canCurate").asBoolean())
+                .isFalse();
+        assertThat(editor.request("POST", otherPath + "/save",
+                Map.of("scope", "project", "projectId", projectId, "preserveWorkflow", false)).status())
+                .isIn(403, 404);
+        assertThat(owner.request("POST", otherPath + "/save",
+                Map.of("scope", "project", "projectId", projectId, "preserveWorkflow", false)).status())
+                .isEqualTo(200);
     }
 
     // ------------------------------------------------------------------ 用例 3：归属与任务状态校验

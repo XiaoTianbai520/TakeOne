@@ -231,6 +231,15 @@
                 </div>
                 <div class="workflowActions">
                   <button
+                    v-if="workflowCanAttach"
+                    type="button"
+                    class="pillButton"
+                    data-testid="asset-workflow-save"
+                    :disabled="workflowBusy || workflowAttaching || workflowLoading"
+                    @click="saveWorkflowSnapshot">
+                    {{ workflowAttaching ? "保存中…" : "保存上游工作流" }}
+                  </button>
+                  <button
                     type="button"
                     class="pillButton"
                     data-testid="asset-workflow-check"
@@ -576,6 +585,7 @@ import {
   listCreativeProfiles,
   readAssetText,
   reuseAssetWorkflow,
+  saveAssetWorkflowSnapshot,
   unlinkCreativeProfileAsset,
   updateAsset,
 } from "./api";
@@ -593,6 +603,7 @@ import {
   describeWorkflowInspection,
   describeWorkflowReuseError,
   describeWorkflowReuseSuccess,
+  describeWorkflowSaveError,
   isWorkflowReusable,
   newWorkflowReuseKey,
 } from "./assetWorkflow";
@@ -667,6 +678,7 @@ const mediaDuration = ref<number | null>(null);
 
 const workflowLoading = ref(false);
 const workflowBusy = ref(false);
+const workflowAttaching = ref(false);
 const workflowReady = ref(false);
 const workflowError = ref("");
 const workflowNotice = ref("");
@@ -694,17 +706,30 @@ const generationInfo = computed(() => describeGenerationMeta(current.value));
 const workflowView = computed(() => (workflowReady.value ? describeWorkflowInspection(current.value) : null));
 const workflowCanReuse = computed(() => isWorkflowReusable(workflowView.value) && !workflowError.value);
 const workflowPending = computed(() => current.value?.hasWorkflow === true && !workflowReady.value);
+const workflowCanAttach = computed(() =>
+  !!current.value
+  && current.value.hasWorkflow !== true
+  && !!generationInfo.value?.workflowLabel
+  && current.value.capabilities?.canCurate === true,
+);
 const showWorkflowSection = computed(
-  () => workflowView.value !== null || !!workflowError.value || workflowPending.value || workflowLoading.value,
+  () =>
+    workflowView.value !== null
+    || !!workflowError.value
+    || workflowPending.value
+    || workflowLoading.value
+    || workflowCanAttach.value
+    || workflowAttaching.value,
 );
 const workflowTone = computed(() => {
   if (workflowError.value) return "error";
   return workflowView.value?.tone ?? "warn";
 });
 const workflowStatusText = computed(() => {
+  if (workflowAttaching.value) return "保存中…";
   if (workflowLoading.value) return "检查中…";
   if (workflowError.value) return "读取失败";
-  return workflowView.value?.statusLabel ?? "待检查";
+  return workflowView.value?.statusLabel ?? (workflowCanAttach.value ? "待保存" : "待检查");
 });
 const assetDurationSeconds = computed(() => {
   const ms = current.value?.durationMs;
@@ -767,6 +792,7 @@ function resetWorkflowInspection(): void {
   workflowSeq += 1;
   workflowLoading.value = false;
   workflowBusy.value = false;
+  workflowAttaching.value = false;
   workflowReady.value = false;
   workflowError.value = "";
   workflowNotice.value = "";
@@ -827,6 +853,38 @@ async function reuseWorkflow(): Promise<void> {
     ElMessage.error(failure.message);
   } finally {
     if (seq === workflowSeq) workflowBusy.value = false;
+  }
+}
+
+/** 生成后再决定保存上游工作流：服务端按当前权限校验并幂等补存脱敏快照。 */
+async function saveWorkflowSnapshot(): Promise<void> {
+  const asset = current.value;
+  if (!asset || !workflowCanAttach.value || workflowBusy.value || workflowAttaching.value) return;
+  const seq = workflowSeq;
+  workflowAttaching.value = true;
+  workflowError.value = "";
+  workflowNotice.value = "";
+  try {
+    const saved = await saveAssetWorkflowSnapshot(asset.id);
+    if (seq !== workflowSeq || current.value?.id !== asset.id) return;
+    const merged: AssetView = {
+      ...asset,
+      hasWorkflow: saved.hasWorkflow === true,
+      workflow: saved.workflow === undefined ? asset.workflow : saved.workflow,
+    };
+    current.value = merged;
+    emit("updated", merged);
+    workflowAttaching.value = false;
+    workflowNotice.value = "已保存脱敏上游工作流快照。";
+    ElMessage.success("已保存上游工作流");
+    await loadWorkflowInspection();
+  } catch (error) {
+    if (seq !== workflowSeq || current.value?.id !== asset.id) return;
+    const failure = describeWorkflowSaveError(error);
+    workflowError.value = failure.message;
+    ElMessage.error(failure.message);
+  } finally {
+    if (current.value?.id === asset.id) workflowAttaching.value = false;
   }
 }
 
@@ -1261,7 +1319,7 @@ function loadViewerContent(): void {
 
 function close(): void {
   if (deleteDialogOpen.value) return;
-  if (saving.value || deleting.value || profileLinksSaving.value || workflowBusy.value) return;
+  if (saving.value || deleting.value || profileLinksSaving.value || workflowBusy.value || workflowAttaching.value) return;
   emit("update:modelValue", false);
 }
 

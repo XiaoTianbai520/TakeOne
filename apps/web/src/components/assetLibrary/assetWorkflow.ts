@@ -627,3 +627,31 @@ export function describeWorkflowReuseError(
   }
   return { ...base, message: fallback };
 }
+
+/** 生成后补充保存上游工作流失败时的明确提示（不展示原始内部拒绝理由）。 */
+export function describeWorkflowSaveError(error: unknown): WorkflowReuseErrorView {
+  const code = assetErrorCode(error);
+  const status = assetErrorStatus(error);
+  const base = { code, status, title: "保存上游工作流失败" };
+  if (code === "WORKFLOW_NOT_AVAILABLE") {
+    return { ...base, title: "无法保存上游工作流", message: "该产物没有可保存的上游工作流。" };
+  }
+  if (code === "UNAUTHORIZED_UPSTREAM_REFERENCE") {
+    return { ...base, message: "上游输入引用了不可保存的路径或临时地址，无法保存上游工作流。" };
+  }
+  if (code === "WORKFLOW_ACCESS_DENIED" || status === 403) {
+    return { ...base, message: "当前账号无权保存该上游工作流或其引用内容。" };
+  }
+  if (code === "WORKFLOW_UNAVAILABLE" || status === 409) {
+    return { ...base, message: "上游工作流或版本已过期或不可用，无法保存。" };
+  }
+  const serverMessage = reuseServerMessage(error);
+  if (serverMessage) return { ...base, message: serverMessage };
+  if (isRecord(error) && error.isAxiosError === true && !isRecord(error.response)) {
+    return { ...base, title: "网络异常", message: "网络异常，请检查网络连接后重试。" };
+  }
+  if (error instanceof Error && error.message.trim()) {
+    return { ...base, message: error.message.trim() };
+  }
+  return { ...base, message: "保存上游工作流失败，请稍后重试。" };
+}

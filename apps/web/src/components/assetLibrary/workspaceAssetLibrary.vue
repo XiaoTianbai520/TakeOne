@@ -67,9 +67,31 @@
         </el-form-item>
         <el-form-item label="保存空间">
           <el-radio-group v-model="saveScope" aria-label="保存空间" :disabled="saving">
-            <el-radio v-if="projectId != null" value="project" :disabled="!canUpload">当前项目（成员共享）</el-radio>
+            <el-radio v-if="canSaveProject" value="project">当前项目（成员共享）</el-radio>
             <el-radio value="personal">个人素材库（仅自己可见）</el-radio>
           </el-radio-group>
+        </el-form-item>
+        <el-form-item v-if="saveGenerationInfo" label="资产生成参数">
+          <div class="saveGenerationMeta" data-testid="asset-save-generation-meta">
+            <p v-if="saveGenerationInfo.sourceLabel"><span>来源</span>{{ saveGenerationInfo.sourceLabel }}</p>
+            <p v-if="saveGenerationInfo.modelLabel"><span>模型</span>{{ saveGenerationInfo.modelLabel }}</p>
+            <p v-if="saveGenerationInfo.workflowLabel"><span>工作流版本</span>{{ saveGenerationInfo.workflowLabel }}</p>
+            <p v-if="saveGenerationInfo.outputLabel"><span>输出</span>{{ saveGenerationInfo.outputLabel }}</p>
+            <p v-for="param in saveGenerationInfo.params" :key="param.label">
+              <span :title="param.label">{{ param.label }}</span>{{ param.value }}
+            </p>
+          </div>
+        </el-form-item>
+        <el-form-item v-if="selectedAssetId" label="上游工作流">
+          <label class="saveWorkflowOption" data-testid="asset-save-workflow-option">
+            <input
+              type="checkbox"
+              :checked="preserveWorkflow"
+              :disabled="saving"
+              @change="onWorkflowOptionChange" />
+            <span>保留上游工作流</span>
+          </label>
+          <p class="saveWorkflowHint">{{ SAVE_WORKFLOW_HINT }}</p>
         </el-form-item>
         <el-form-item label="目标文件夹">
           <el-select
@@ -106,12 +128,21 @@ import assetLibraryView from "./assetLibraryView.vue";
 import { assetScopeKey, assetScopeOptions, assetScopeOwnership } from "./assetScope";
 import { suggestSaveFileName, validateSaveFileName, withCompatibleExtension } from "./assetSave";
 import { describeAssetError } from "./assetErrors";
-import { assetUploadApi, copyAssetToProject, getFolderTree } from "./api";
+import { describeGenerationMeta } from "./assetCuration";
+import {
+  SAVE_WORKFLOW_HINT,
+  buildNodeSaveRequest,
+  canSaveToProject,
+  defaultNodeSaveScope,
+  resolveNodeOutputAssetId,
+  type NodeSaveOutput,
+} from "./assetNodeSave";
+import { assetUploadApi, copyAssetToProject, getAsset, getFolderTree, saveGeneratedAsset } from "./api";
 import { copyConfirmMessage, folderSelectOptions } from "./assetReuse";
 import { createXhrPutTransport, uploadAsset } from "./uploadManager";
 import type { AssetScope, AssetView, FolderNode } from "./types";
 
-type AssetSaveOutput = { label: string; output: NodeOutput };
+type AssetSaveOutput = NodeSaveOutput;
 
 const props = defineProps<{
   /** 当前项目 ID；为 null 时仅提供个人素材库。 */
@@ -144,6 +175,7 @@ const canEditProject = computed(() => {
 });
 const canUpload = computed(() => activeScope.value === "personal" || canEditProject.value);
 const canCopyToProject = computed(() => activeScope.value === "personal" && props.projectId != null && canEditProject.value);
+const canSaveProject = computed(() => canSaveToProject(props.projectId ?? null, props.role ?? null));
 
 async function addToCanvas(asset: AssetView): Promise<void> {
   if (!addLibraryAssetToCanvas) return;
@@ -211,6 +243,9 @@ const saveFoldersError = ref("");
 const saveFolderTree = ref<FolderNode[]>([]);
 const saveFolderOptions = computed(() => folderSelectOptions(saveFolderTree.value));
 let saveFoldersRequest = 0;
+const preserveWorkflow = ref(false);
+const selectedAssetDetail = ref<AssetView | null>(null);
+let saveDetailRequest = 0;
 
 /** 读取保存目标空间可选的文件夹；失败时仍可保存到根目录，不阻塞保存。 */
 async function loadSaveFolders(): Promise<void> {
@@ -262,6 +297,8 @@ function mimeTypeFor(output: NodeOutput | undefined): string {
 const selectedOutputItem = computed(() => outputs.value[selectedOutput.value]);
 const selectedMimeType = computed(() => mimeTypeFor(selectedOutputItem.value?.output));
 const suggestedName = computed(() => suggestSaveFileName(sourceLabel.value, selectedMimeType.value));
+const selectedAssetId = computed(() => resolveNodeOutputAssetId(selectedOutputItem.value ?? {}));
+const saveGenerationInfo = computed(() => describeGenerationMeta(selectedAssetDetail.value));
 
 const saveTargetHint = computed(() =>
   saveScope.value === "project"
@@ -273,12 +310,34 @@ function focusNameInput(): void {
   void nextTick(() => nameInputRef.value?.focus());
 }
 
+function onWorkflowOptionChange(event: Event): void {
+  preserveWorkflow.value = (event.target as HTMLInputElement).checked;
+}
+
+/** 生成产物保存前读取详情，在弹窗中展示脱敏生成参数与可保留的上游工作流信息。 */
+async function loadSelectedAssetDetail(): Promise<void> {
+  const requestId = ++saveDetailRequest;
+  const assetId = selectedAssetId.value;
+  selectedAssetDetail.value = null;
+  if (!saveVisible.value || !assetId) return;
+  try {
+    const detail = await getAsset(assetId);
+    if (requestId !== saveDetailRequest || selectedAssetId.value !== assetId) return;
+    selectedAssetDetail.value = detail;
+  } catch {
+    if (requestId === saveDetailRequest) selectedAssetDetail.value = null;
+  }
+}
+
 function resetSaveDialog(): void {
   if (saving.value) return;
   outputs.value = [];
   sourceLabel.value = "";
   selectedOutput.value = 0;
   assetName.value = "";
+  preserveWorkflow.value = false;
+  selectedAssetDetail.value = null;
+  saveDetailRequest += 1;
   saveFolderId.value = "";
   saveFolderTree.value = [];
   saveFoldersError.value = "";
@@ -293,15 +352,18 @@ function openSave(label: string, items: AssetSaveOutput[]): void {
   sourceLabel.value = label;
   saveDirectory.value = props.directory;
   selectedOutput.value = 0;
-  const preferred: AssetScope = activeScope.value === "project" && canUpload.value ? "project" : "personal";
-  saveScope.value = preferred;
+  preserveWorkflow.value = false;
+  selectedAssetDetail.value = null;
+  saveScope.value = defaultNodeSaveScope(activeScope.value, props.projectId ?? null, props.role ?? null);
   assetName.value = suggestSaveFileName(label, mimeTypeFor(items[0]?.output));
   saveVisible.value = true;
+  void loadSelectedAssetDetail();
 }
 
 watch(selectedOutput, () => {
   if (!saveVisible.value) return;
   assetName.value = suggestedName.value;
+  void loadSelectedAssetDetail();
 });
 
 async function saveAsset(): Promise<void> {
@@ -315,25 +377,38 @@ async function saveAsset(): Promise<void> {
     return;
   }
   const targetScope = saveScope.value;
-  if (targetScope === "project" && (props.projectId == null || !canUpload.value)) {
+  if (targetScope === "project" && !canSaveProject.value) {
     ElMessage.warning("当前无法保存到项目素材库，请改存到个人素材库");
     return;
   }
   const mimeType = selectedMimeType.value;
   const fileName = withCompatibleExtension(assetName.value, mimeType);
+  const request = buildNodeSaveRequest({
+    assetId: selectedAssetId.value,
+    targetScope,
+    targetProjectId: props.projectId ?? null,
+    activeProjectId: props.projectId ?? null,
+    name: fileName,
+    folderId: saveFolderId.value || null,
+    preserveWorkflow: preserveWorkflow.value,
+  });
   saving.value = true;
   try {
-    const output = item.output;
-    const blob: Blob = typeof output.value === "object" && output.value !== null
-      ? new Blob([await useWorkspaceFiles(() => saveDirectory.value).read((output.value as { url: string }).url)], { type: mimeType })
-      : new Blob([String(output.value)], { type: mimeType });
-    const file = new File([blob], fileName, { type: mimeType });
-    await uploadAsset(assetUploadApi, createXhrPutTransport(), {
-      file,
-      scope: targetScope,
-      projectId: targetScope === "project" ? props.projectId ?? undefined : undefined,
-      folderId: saveFolderId.value || null,
-    });
+    if (request.kind === "save-generated") {
+      await saveGeneratedAsset(request.assetId, request.payload);
+    } else {
+      const output = item.output;
+      const blob: Blob = typeof output.value === "object" && output.value !== null
+        ? new Blob([await useWorkspaceFiles(() => saveDirectory.value).read((output.value as { url: string }).url)], { type: mimeType })
+        : new Blob([String(output.value)], { type: mimeType });
+      const file = new File([blob], fileName, { type: mimeType });
+      await uploadAsset(assetUploadApi, createXhrPutTransport(), {
+        file,
+        scope: targetScope,
+        projectId: targetScope === "project" ? props.projectId ?? undefined : undefined,
+        folderId: saveFolderId.value || null,
+      });
+    }
     saveVisible.value = false;
     ElMessage.success(targetScope === "project" ? "已保存到项目素材库" : "已保存到个人素材库");
     await revealSaved(targetScope);
@@ -475,6 +550,55 @@ defineExpose({ openSave, closeTransient });
 .saveFolderHint {
   margin: -4px 0 0;
   color: var(--tf-warning);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.saveGenerationMeta {
+  display: grid;
+  gap: 4px;
+  width: 100%;
+  padding: 8px 11px;
+  border: 1px solid var(--tf-line);
+  border-radius: var(--tf-r-control);
+  background: var(--tf-glass-inset);
+  color: var(--tf-text-2);
+  font-size: 12px;
+  line-height: 1.5;
+
+  p {
+    display: flex;
+    gap: 8px;
+    margin: 0;
+    overflow-wrap: anywhere;
+  }
+
+  span {
+    flex: 0 0 auto;
+    color: var(--tf-text-3);
+  }
+}
+
+.saveWorkflowOption {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--tf-text);
+  font-size: 13px;
+  line-height: 1.5;
+  cursor: pointer;
+
+  input {
+    width: 14px;
+    height: 14px;
+    margin: 0;
+    accent-color: var(--tf-accent);
+  }
+}
+
+.saveWorkflowHint {
+  margin: 4px 0 0;
+  color: var(--tf-text-3);
   font-size: 12px;
   line-height: 1.5;
 }

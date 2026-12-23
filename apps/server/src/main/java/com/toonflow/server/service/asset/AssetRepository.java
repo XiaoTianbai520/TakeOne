@@ -298,6 +298,34 @@ public class AssetRepository {
         return rows.isEmpty() ? null : rows.get(0);
     }
 
+    /** #57 跨空间保存到个人：同一创建者为同一来源素材、同一显示名保留的活动个人副本（幂等复用）。 */
+    public AssetRow findActivePersonalAssetCopy(long ownerUserId, String sourceAssetId, String displayName) {
+        List<AssetRow> rows = jdbc.query("SELECT " + ASSET_COLUMNS + """
+                 FROM asset_item a
+                WHERE a.scope = 'personal' AND a.owner_user_id = :ownerUserId
+                  AND a.source_asset_id = :sourceAssetId AND a.created_by = :ownerUserId
+                  AND lower(a.display_name) = lower(:displayName)
+                  AND a.status = 'ready' AND a.deleted_at IS NULL
+                ORDER BY a.created_at ASC, a.id ASC LIMIT 1
+                """, new MapSqlParameterSource().addValue("ownerUserId", ownerUserId)
+                .addValue("sourceAssetId", sourceAssetId).addValue("displayName", displayName), ASSET_MAPPER);
+        return rows.isEmpty() ? null : rows.get(0);
+    }
+
+    /** #57 跨空间保存到项目：同一目标项目内按来源素材与显示名复用活动副本。 */
+    public AssetRow findActiveProjectAssetCopy(long projectId, String sourceAssetId, String displayName) {
+        List<AssetRow> rows = jdbc.query("SELECT " + ASSET_COLUMNS + """
+                 FROM asset_item a
+                WHERE a.scope = 'project' AND a.project_id = :projectId
+                  AND a.source_asset_id = :sourceAssetId AND a.origin = 'copied'
+                  AND lower(a.display_name) = lower(:displayName)
+                  AND a.status = 'ready' AND a.deleted_at IS NULL
+                ORDER BY a.created_at ASC, a.id ASC LIMIT 1
+                """, new MapSqlParameterSource().addValue("projectId", projectId)
+                .addValue("sourceAssetId", sourceAssetId).addValue("displayName", displayName), ASSET_MAPPER);
+        return rows.isEmpty() ? null : rows.get(0);
+    }
+
     /** 事务级咨询锁：串行化同一 (目标项目, 来源素材) 的并发复制，避免产生重复项目副本。 */
     public void lockCopyKey(String key) {
         jdbc.query("SELECT pg_advisory_xact_lock(hashtext(:key))", Map.of("key", key), rs -> null);
@@ -350,6 +378,65 @@ public class AssetRepository {
                     CAST(:sourceProjectId AS BIGINT), CAST(:sourceScope AS VARCHAR(16)),
                     CAST(:sharedByUserId AS BIGINT), CAST(:sharedAt AS TIMESTAMPTZ), :createdBy, :createdAt,
                     :updatedAt)
+                """, params);
+    }
+
+    /**
+     * #57 跨空间保存生成产物：独立副本保留来源生成任务/脱敏生成元数据与（显式请求时的）脱敏上游快照。
+     * generation_output_index 保持 NULL，避免与来源收录行的 (generation_task_id, generation_output_index)
+     * 唯一索引冲突；查找生成收录产物时按 origin='generated' 限定，不会把副本混入来源任务幂等集合。
+     */
+    public void insertCopiedAssetWithGeneration(AssetRow row, String generationMetadataJson,
+            String workflowSnapshotJson) {
+        MapSqlParameterSource params = new MapSqlParameterSource()
+                .addValue("id", row.id())
+                .addValue("scope", row.scope())
+                .addValue("ownerUserId", row.ownerUserId())
+                .addValue("projectId", row.projectId())
+                .addValue("origin", row.origin())
+                .addValue("mediaType", row.mediaType())
+                .addValue("displayName", row.displayName())
+                .addValue("mimeType", row.mimeType())
+                .addValue("sizeBytes", row.sizeBytes())
+                .addValue("objectKey", row.objectKey())
+                .addValue("thumbnailKey", row.thumbnailKey())
+                .addValue("previewKey", row.previewKey())
+                .addValue("sha256", row.sha256())
+                .addValue("width", row.width())
+                .addValue("height", row.height())
+                .addValue("durationMs", row.durationMs())
+                .addValue("folderId", row.folderId())
+                .addValue("tagsJson", row.tagsJson() == null ? "[]" : row.tagsJson())
+                .addValue("curated", row.curated())
+                .addValue("status", row.status())
+                .addValue("version", row.version())
+                .addValue("sourceAssetId", row.sourceAssetId())
+                .addValue("sourceVersion", row.sourceVersion())
+                .addValue("sourceProjectId", row.sourceProjectId())
+                .addValue("sourceScope", row.sourceScope())
+                .addValue("sharedByUserId", row.sharedByUserId())
+                .addValue("sharedAt", row.sharedAt())
+                .addValue("generationTaskId", row.generationTaskId())
+                .addValue("generationMetadataJson", generationMetadataJson)
+                .addValue("workflowSnapshotJson", workflowSnapshotJson)
+                .addValue("createdBy", row.createdBy())
+                .addValue("createdAt", row.createdAt())
+                .addValue("updatedAt", row.updatedAt());
+        jdbc.update("""
+                INSERT INTO asset_item (id, scope, owner_user_id, project_id, origin, media_type, display_name,
+                    mime_type, size_bytes, object_key, thumbnail_key, preview_key, sha256, width, height, duration_ms,
+                    folder_id, tags, favorite, curated, status, version, source_asset_id, source_version,
+                    source_project_id, source_scope, shared_by_user_id, shared_at, generation_task_id,
+                    generation_metadata, workflow_snapshot, created_by, created_at, updated_at)
+                VALUES (:id, :scope, CAST(:ownerUserId AS BIGINT), CAST(:projectId AS BIGINT), :origin, :mediaType,
+                    :displayName, :mimeType, :sizeBytes, :objectKey, CAST(:thumbnailKey AS TEXT),
+                    CAST(:previewKey AS TEXT), CAST(:sha256 AS CHAR(64)), CAST(:width AS INT), CAST(:height AS INT),
+                    CAST(:durationMs AS BIGINT), CAST(:folderId AS VARCHAR(36)), CAST(:tagsJson AS jsonb),
+                    FALSE, :curated, :status, :version, :sourceAssetId, CAST(:sourceVersion AS BIGINT),
+                    CAST(:sourceProjectId AS BIGINT), CAST(:sourceScope AS VARCHAR(16)),
+                    CAST(:sharedByUserId AS BIGINT), CAST(:sharedAt AS TIMESTAMPTZ),
+                    CAST(:generationTaskId AS VARCHAR(64)), CAST(:generationMetadataJson AS jsonb),
+                    CAST(:workflowSnapshotJson AS jsonb), :createdBy, :createdAt, :updatedAt)
                 """, params);
     }
 
@@ -521,7 +608,7 @@ public class AssetRepository {
     public List<AssetRow> findGeneratedByTask(String generationTaskId) {
         return jdbc.query("SELECT " + ASSET_COLUMNS + """
                 FROM asset_item a
-                WHERE a.generation_task_id = :taskId AND a.deleted_at IS NULL
+                WHERE a.generation_task_id = :taskId AND a.origin = 'generated' AND a.deleted_at IS NULL
                 ORDER BY a.generation_output_index NULLS LAST, a.created_at
                 """, Map.of("taskId", generationTaskId), ASSET_MAPPER);
     }
@@ -538,6 +625,14 @@ public class AssetRepository {
         return jdbc.update("""
                 UPDATE asset_item SET workflow_snapshot = CAST(:snapshot AS jsonb)
                 WHERE id = :id AND deleted_at IS NULL
+                """, new MapSqlParameterSource().addValue("id", assetId).addValue("snapshot", snapshotJson));
+    }
+
+    /** #57 生成后补充保存上游工作流：已有快照时幂等不覆盖，返回 0 表示再次读取复用既有快照。 */
+    public int updateWorkflowSnapshotIfAbsent(String assetId, String snapshotJson) {
+        return jdbc.update("""
+                UPDATE asset_item SET workflow_snapshot = CAST(:snapshot AS jsonb)
+                WHERE id = :id AND workflow_snapshot IS NULL AND status = 'ready' AND deleted_at IS NULL
                 """, new MapSqlParameterSource().addValue("id", assetId).addValue("snapshot", snapshotJson));
     }
 
@@ -658,7 +753,9 @@ public class AssetRepository {
         if ("favorites".equals(filter.view())) {
             where.append(" AND us.favorite = TRUE");
         } else if ("artifacts".equals(filter.view())) {
-            where.append(" AND a.origin IN ('generated', 'composed')");
+            where.append(" AND (a.origin IN ('generated', 'composed')"
+                    + " OR (a.origin = 'copied' AND (a.generation_task_id IS NOT NULL"
+                    + " OR a.generation_metadata IS NOT NULL)))");
         } else if ("library".equals(filter.view())) {
             where.append(" AND a.curated = TRUE");
         }
