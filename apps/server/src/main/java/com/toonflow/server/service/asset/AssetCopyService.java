@@ -181,6 +181,7 @@ public class AssetCopyService {
         deleteQuietly(target.objectKey());
         deleteQuietly(target.thumbnailKey());
         deleteQuietly(target.previewKey());
+        library.touchAssetLastUsed(userId, source.id());
         return library.toView(repository.findAsset(target.id()), targetAccess);
     }
 

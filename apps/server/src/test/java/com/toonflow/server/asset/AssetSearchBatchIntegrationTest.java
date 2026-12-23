@@ -463,11 +463,12 @@ class AssetSearchBatchIntegrationTest extends AbstractServerIntegrationTest {
         JsonNode favView = listOk(fresh, "scope=project&projectId=" + projectId + "&view=favorites&size=100");
         assertThat(ids(favView.path("items"))).containsExactly(pj1);
         assertThat(favView.path("total").asLong()).isEqualTo(1);
-        // 项目库内的收藏属于项目共享元数据：同为成员的 editor 也看到同一份收藏
+        // 同项目成员的收藏互相独立。
         JsonNode bobFavView = listOk(bob, "scope=project&projectId=" + projectId + "&view=favorites&size=100");
-        assertThat(ids(bobFavView.path("items"))).containsExactly(pj1);
-        assertThat(bobFavView.path("total").asLong()).isEqualTo(1);
-        // 最近使用：新会话仍可找回且按最近更新时间倒序；可按筛选范围检索
+        assertThat(ids(bobFavView.path("items"))).isEmpty();
+        assertThat(bobFavView.path("total").asLong()).isZero();
+        assertThat(alice.request("POST", "/api/asset-library/assets/" + pj1 + "/use", null).status()).isEqualTo(200);
+        // 最近使用：新会话仍可找回真实使用；可按筛选范围检索
         JsonNode recentView = listOk(fresh, "scope=project&projectId=" + projectId + "&view=recent&q=" + enc("龙")
                 + "&size=100");
         assertThat(recentView.path("total").asLong()).isEqualTo(2);

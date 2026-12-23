@@ -1070,12 +1070,12 @@ class AssetLibraryIntegrationTest extends AbstractServerIntegrationTest {
         TestHttp.Response bobFavorite = bob.request("PATCH", "/api/asset-library/assets/" + assetId,
                 Map.of("expectedVersion", 1, "favorite", true));
         assertThat(bobFavorite.status()).as(bobFavorite.raw()).isEqualTo(200);
-        assertThat(bobFavorite.data().path("version").asLong()).isEqualTo(2);
+        assertThat(bobFavorite.data().path("version").asLong()).isEqualTo(1);
         assertThat(bobFavorite.data().path("favorite").asBoolean()).isTrue();
         TestHttp.Response bobRename = bob.request("PATCH", "/api/asset-library/assets/" + assetId,
-                Map.of("expectedVersion", 2, "name", "项目素材-改-" + marker + ".txt"));
+                Map.of("expectedVersion", 1, "name", "项目素材-改-" + marker + ".txt"));
         assertThat(bobRename.status()).as(bobRename.raw()).isEqualTo(200);
-        assertThat(bobRename.data().path("version").asLong()).isEqualTo(3);
+        assertThat(bobRename.data().path("version").asLong()).isEqualTo(2);
 
         // 项目列表与成员列表
         TestHttp.Response bobList = bob.request("GET",

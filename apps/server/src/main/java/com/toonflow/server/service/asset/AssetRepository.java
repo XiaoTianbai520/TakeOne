@@ -16,16 +16,22 @@ import org.springframework.stereotype.Repository;
  */
 @Repository
 public class AssetRepository {
-    private static final String ASSET_COLUMNS = """
+    private static final String ASSET_COMMON_COLUMNS = """
             a.id, a.scope, a.owner_user_id, a.project_id, a.origin, a.media_type, a.display_name, a.mime_type,
             a.size_bytes, a.object_key, a.thumbnail_key, a.preview_key, a.sha256, a.width, a.height, a.duration_ms,
-            a.folder_id, a.tags::text AS tags_json, a.favorite, a.curated, a.status, a.version,
+            a.folder_id, a.tags::text AS tags_json, a.curated, a.status, a.version,
             a.source_asset_id, a.source_version, a.source_project_id, a.source_scope, a.shared_by_user_id,
             a.shared_at, (SELECT u.username FROM sys_user u WHERE u.id = a.shared_by_user_id) AS shared_by_name,
             a.generation_task_id,
             a.generation_metadata::text AS generation_metadata_json, (a.workflow_snapshot IS NOT NULL) AS has_workflow,
             a.created_by,
-            a.created_at, a.updated_at, a.deleted_at, a.last_used_at
+            a.created_at, a.updated_at, a.deleted_at
+            """;
+    private static final String ASSET_COLUMNS = ASSET_COMMON_COLUMNS + ", a.favorite, a.last_used_at";
+    private static final String USER_ASSET_COLUMNS = ASSET_COMMON_COLUMNS
+            + ", COALESCE(us.favorite, FALSE) AS favorite, us.last_used_at ";
+    private static final String USER_ASSET_JOIN = """
+            FROM asset_item a LEFT JOIN asset_user_state us ON us.asset_id = a.id AND us.user_id = :userId
             """;
     private static final String UPLOAD_COLUMNS = """
             id, asset_id, object_key, staging_key, uploader_user_id, expected_size, expected_mime,
@@ -80,7 +86,7 @@ public class AssetRepository {
 
     /** 列表/计数过滤条件。ownerKey / projectKey 用 0 表示 NULL（配合 COALESCE 匹配）。 */
     public record Filter(String scope, long ownerKey, long projectKey, String view, String folderMode,
-            String folderId, List<String> mediaTypes, String tagsJson, String qPattern, String profileId) {
+            String folderId, List<String> mediaTypes, String tagsJson, String qPattern, String profileId, long userId) {
     }
 
     // ------------------------------------------------------------------ mappers
@@ -497,10 +503,10 @@ public class AssetRepository {
     }
 
     public int updateAssetMetadata(String id, long expectedVersion, String name, String folderId, String tagsJson,
-            boolean favorite, boolean curated, OffsetDateTime now) {
+            boolean curated, OffsetDateTime now) {
         return jdbc.update("""
                 UPDATE asset_item SET display_name = :name, folder_id = CAST(:folderId AS VARCHAR(36)),
-                    tags = CAST(:tagsJson AS jsonb), favorite = :favorite, curated = :curated,
+                    tags = CAST(:tagsJson AS jsonb), curated = :curated,
                     version = version + 1, updated_at = :now
                 WHERE id = :id AND status = 'ready' AND deleted_at IS NULL AND version = :expectedVersion
                 """, new MapSqlParameterSource()
@@ -509,7 +515,6 @@ public class AssetRepository {
                 .addValue("name", name)
                 .addValue("folderId", folderId)
                 .addValue("tagsJson", tagsJson)
-                .addValue("favorite", favorite)
                 .addValue("curated", curated)
                 .addValue("now", now));
     }
@@ -522,15 +527,40 @@ public class AssetRepository {
                 .addValue("now", now));
     }
 
-    /**
-     * #24 记录一次真实使用事件：只刷新 last_used_at，不改 updated_at / version，避免“最近使用”被元数据编辑扰动，
-     * 也不与编辑的乐观锁版本冲突。素材已删除或未就绪时不动任何行。
-     */
-    public int touchAssetLastUsed(String id, OffsetDateTime now) {
+    public record UserState(boolean favorite, OffsetDateTime lastUsedAt) {
+    }
+
+    public UserState findUserState(String assetId, long userId) {
+        List<UserState> rows = jdbc.query("""
+                SELECT favorite, last_used_at FROM asset_user_state WHERE asset_id = :id AND user_id = :userId
+                """, Map.of("id", assetId, "userId", userId), (rs, rowNum) ->
+                new UserState(rs.getBoolean("favorite"), rs.getObject("last_used_at", OffsetDateTime.class)));
+        return rows.isEmpty() ? new UserState(false, null) : rows.get(0);
+    }
+
+    /** 收藏不修改共享元数据。PATCH 仍核对素材版本，批量操作使用各项的当前版本。 */
+    public int setFavorite(String id, long userId, long expectedVersion, boolean favorite) {
         return jdbc.update("""
-                UPDATE asset_item SET last_used_at = :now
+                INSERT INTO asset_user_state (asset_id, user_id, favorite)
+                SELECT id, :userId, :favorite FROM asset_item
+                WHERE id = :id AND status = 'ready' AND deleted_at IS NULL AND version = :expectedVersion
+                FOR UPDATE
+                ON CONFLICT (asset_id, user_id) DO UPDATE SET favorite = EXCLUDED.favorite
+                """, Map.of("id", id, "userId", userId, "expectedVersion", expectedVersion, "favorite", favorite));
+    }
+
+    /** 真实使用归于当前创作者，在并发情况下保留较晚的使用时间。 */
+    public OffsetDateTime touchAssetLastUsed(String id, long userId, OffsetDateTime now) {
+        List<OffsetDateTime> rows = jdbc.query("""
+                INSERT INTO asset_user_state (asset_id, user_id, last_used_at)
+                SELECT id, :userId, :now FROM asset_item
                 WHERE id = :id AND status = 'ready' AND deleted_at IS NULL
-                """, new MapSqlParameterSource().addValue("id", id).addValue("now", now));
+                ON CONFLICT (asset_id, user_id) DO UPDATE
+                SET last_used_at = GREATEST(asset_user_state.last_used_at, EXCLUDED.last_used_at)
+                RETURNING last_used_at
+                """, Map.of("id", id, "userId", userId, "now", now),
+                (rs, rowNum) -> rs.getObject("last_used_at", OffsetDateTime.class));
+        return rows.isEmpty() ? null : rows.get(0);
     }
 
     private String assetWhere(Filter filter, MapSqlParameterSource params) {
@@ -538,11 +568,12 @@ public class AssetRepository {
                  WHERE a.status = 'ready' AND a.deleted_at IS NULL AND a.scope = :scope
                    AND COALESCE(a.owner_user_id, 0) = :ownerKey AND COALESCE(a.project_id, 0) = :projectKey
                 """);
+        params.addValue("userId", filter.userId());
         params.addValue("scope", filter.scope());
         params.addValue("ownerKey", filter.ownerKey());
         params.addValue("projectKey", filter.projectKey());
         if ("favorites".equals(filter.view())) {
-            where.append(" AND a.favorite = TRUE");
+            where.append(" AND us.favorite = TRUE");
         } else if ("artifacts".equals(filter.view())) {
             where.append(" AND a.origin IN ('generated', 'composed')");
         } else if ("library".equals(filter.view())) {
@@ -602,7 +633,7 @@ public class AssetRepository {
     public long countAssets(Filter filter) {
         MapSqlParameterSource params = new MapSqlParameterSource();
         String where = assetWhere(filter, params);
-        Long count = jdbc.queryForObject("SELECT count(*) FROM asset_item a" + where, params, Long.class);
+        Long count = jdbc.queryForObject("SELECT count(*) " + USER_ASSET_JOIN + where, params, Long.class);
         return count == null ? 0 : count;
     }
 
@@ -612,7 +643,7 @@ public class AssetRepository {
         String where = assetWhere(filter, params);
         params.addValue("limit", limit);
         params.addValue("offset", offset);
-        return jdbc.query("SELECT " + ASSET_COLUMNS + " FROM asset_item a" + where + " ORDER BY " + orderBy
+        return jdbc.query("SELECT " + USER_ASSET_COLUMNS + USER_ASSET_JOIN + where + " ORDER BY " + orderBy
                 + " LIMIT :limit OFFSET :offset", params, ASSET_MAPPER);
     }
 

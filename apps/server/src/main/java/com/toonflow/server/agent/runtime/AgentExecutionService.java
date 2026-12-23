@@ -729,6 +729,8 @@ public class AgentExecutionService {
                     if (image != null) {
                         blocks.add(image);
                     }
+                } else {
+                    assetLibraryService.markAssetUsed(userId, view.id());
                 }
             }
             return fresh;

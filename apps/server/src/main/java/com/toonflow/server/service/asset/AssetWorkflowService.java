@@ -128,12 +128,12 @@ public class AssetWorkflowService {
                 throw error(409, "复用时发生并发冲突，请重试", Map.of("code", "IDEMPOTENCY_CONFLICT"));
             }
             // #24 按上游工作流快照复用素材是真实使用（重放同一幂等键也视为再次使用）。
-            library.touchAssetLastUsed(row.id());
+            library.touchAssetLastUsed(userId, row.id());
             return result;
         } catch (DuplicateKeyException exception) {
             Map<String, Object> replay = transactionTemplate.execute(tx -> findExistingReuse(row, current, key));
             if (replay != null) {
-                library.touchAssetLastUsed(row.id());
+                library.touchAssetLastUsed(userId, row.id());
                 return replay;
             }
             throw error(409, "幂等键并发冲突，请重试", Map.of("code", "IDEMPOTENCY_CONFLICT"));

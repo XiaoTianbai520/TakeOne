@@ -45,6 +45,7 @@ class AssetRecentUseIntegrationTest extends AbstractServerIntegrationTest {
     private TestHttp alice;
     private TestHttp bob;
     private String aliceName;
+    private String bobName;
 
     @BeforeAll
     void setUpAccounts() throws Exception {
@@ -54,6 +55,7 @@ class AssetRecentUseIntegrationTest extends AbstractServerIntegrationTest {
         aliceName = (String) al[1];
         Object[] bo = registerNamed("recent_bob", PASSWORD);
         bob = (TestHttp) bo[0];
+        bobName = (String) bo[1];
     }
 
     // ------------------------------------------------------------------ helpers
@@ -206,6 +208,54 @@ class AssetRecentUseIntegrationTest extends AbstractServerIntegrationTest {
     // ------------------------------------------------------------------ tests
 
     @Test
+    void projectFavoritesAndActualUseBelongToEachCreatorAcrossSessions() throws Exception {
+        long projectId = createProject("creator-state-" + marker());
+        TestHttp.Response membership = alice.request("POST", "/api/workspaces/projects/" + projectId + "/members",
+                Map.of("username", bobName, "role", "editor"));
+        assertThat(membership.status()).isEqualTo(200);
+        JsonNode first = uploadText(alice, "project", projectId, "first.txt", "first content");
+        JsonNode second = uploadText(alice, "project", projectId, "second.txt", "second content");
+        String firstId = first.path("id").asText();
+        String secondId = second.path("id").asText();
+        String firstPath = ASSETS + "/" + firstId;
+        String secondPath = ASSETS + "/" + secondId;
+        String favorites = ASSETS + "?scope=project&projectId=" + projectId + "&view=favorites";
+        assertThat(alice.request("PATCH", firstPath, Map.of("expectedVersion", 1, "favorite", true)).status())
+                .isEqualTo(200);
+        JsonNode bobFirst = bob.request("GET", firstPath, null).data();
+        assertThat(bobFirst.path("favorite").asBoolean()).isFalse();
+        assertThat(bobFirst.path("version").asLong()).isEqualTo(1);
+        assertThat(bobFirst.path("updatedAt")).isEqualTo(first.path("updatedAt"));
+        assertThat(bob.request("GET", favorites, null).data().path("total").asLong()).isZero();
+        assertThat(bob.request("POST", ASSETS + "/batch", Map.of("scope", "project", "projectId", projectId,
+                "assetIds", List.of(secondId), "action", "favorite")).status()).isEqualTo(200);
+        assertThat(alice.request("GET", favorites, null).data().path("items").get(0).path("id").asText())
+                .isEqualTo(firstId);
+        assertThat(bob.request("GET", favorites, null).data().path("items").get(0).path("id").asText())
+                .isEqualTo(secondId);
+        assertThat(alice.request("GET", firstPath + "/text", null).status()).isEqualTo(200);
+        assertThat(bob.request("POST", secondPath + "/use", null).status()).isEqualTo(200);
+        assertThat(hasUseTimestamp(bob.request("GET", firstPath, null).data())).isFalse();
+        assertThat(hasUseTimestamp(alice.request("GET", secondPath, null).data())).isFalse();
+        assertThat(alice.request("GET", firstPath, null).data().path("lastUsedAt").asText()).isNotBlank();
+        List<JsonNode> aliceItems = recentItems(freshLogin(aliceName), "project", projectId, firstId, secondId);
+        List<JsonNode> bobItems = recentItems(freshLogin(bobName), "project", projectId, firstId, secondId);
+        assertThat(aliceItems).extracting(item -> item.path("id").asText()).containsExactly(firstId, secondId);
+        assertThat(bobItems).extracting(item -> item.path("id").asText()).containsExactly(secondId, firstId);
+        assertThat(bob.request("PATCH", secondPath, Map.of("expectedVersion", 1, "favorite", false)).status())
+                .isEqualTo(200);
+        assertThat(bob.request("GET", favorites, null).data().path("total").asLong()).isZero();
+        assertThat(alice.request("GET", favorites, null).data().path("total").asLong()).isEqualTo(1);
+        TestHttp.Response me = bob.request("GET", "/api/auth/me", null);
+        long memberId = me.data().path("id").asLong();
+        assertThat(memberId).isPositive();
+        assertThat(alice.request("DELETE", "/api/workspaces/projects/" + projectId + "/members/" + memberId,
+                null).status()).isEqualTo(200);
+        assertThat(bob.request("GET", favorites, null).status()).isEqualTo(403);
+        assertThat(bob.request("POST", firstPath + "/use", null).status()).isEqualTo(403);
+    }
+
+    @Test
     void recentRanksByRealUseAndIgnoresMetadataEditsAcrossSessions() throws Exception {
         String suffix = marker();
         String aId = uploadText(alice, "personal", null, "recent-a-" + suffix + ".txt", "alpha").path("id").asText();
@@ -232,12 +282,12 @@ class AssetRecentUseIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(afterUse.path("version").asLong()).isEqualTo(beforeUse.path("version").asLong());
         assertThat(recentIds(aId, bId, cId)).containsExactly(aId, cId, bId);
 
-        // 元数据编辑（收藏）只改 updated_at，不得把素材顶到“最近使用”最前。
+        // 个人收藏不修改共享 updated_at、version 或使用时间。
         patchOk(bId, Map.of("favorite", true));
         JsonNode editedB = asset(bId);
         assertThat(editedB.path("favorite").asBoolean()).isTrue();
         assertThat(hasUseTimestamp(editedB)).isFalse();
-        assertThat(recentIds(aId, bId, cId)).containsExactly(aId, bId, cId);
+        assertThat(recentIds(aId, bId, cId)).containsExactly(aId, cId, bId);
 
         // 读取原件（GET /raw）算真实使用：c 现在最前。
         TestHttp.Response raw = alice.request("GET", ASSETS + "/" + cId + "/raw", null);
