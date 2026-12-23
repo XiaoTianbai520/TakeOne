@@ -21,6 +21,10 @@ import com.toonflow.server.common.PathSandbox;
 import com.toonflow.server.proxy.UserStreamRegistry;
 import com.toonflow.server.service.asset.AssetDtos;
 import com.toonflow.server.service.asset.AssetLibraryService;
+import com.toonflow.server.service.asset.GeneratedAssetCaptureService;
+import com.toonflow.server.service.asset.GeneratedAssetCaptureService.CapturedAsset;
+import com.toonflow.server.service.asset.GeneratedAssetCaptureService.Output;
+import com.toonflow.server.service.asset.GeneratedAssetCaptureService.TextCaptureRequest;
 import com.toonflow.server.service.skill.SkillService;
 import com.toonflow.server.service.workspacefile.WorkspaceFileService;
 import com.toonflow.server.service.workspace.ProjectAccess;
@@ -43,6 +47,7 @@ import io.agentscope.core.tool.Toolkit;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -58,6 +63,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import reactor.core.Disposable;
 
@@ -85,6 +91,7 @@ public class AgentExecutionService {
     private final AssetLibraryService assetLibraryService;
     private final WorkspaceFileService workspaceFileService;
     private final ObjectMapper objectMapper;
+    private final GeneratedAssetCaptureService generatedAssetCaptureService;
 
     public AgentExecutionService(
             AgentModelFactory modelFactory,
@@ -99,6 +106,26 @@ public class AgentExecutionService {
             AssetLibraryService assetLibraryService,
             WorkspaceFileService workspaceFileService,
             ObjectMapper objectMapper) {
+        this(modelFactory, sessionService, toolkitAssembler, multiAgentOrchestrator, canvasBridge, questionBridge,
+                streamRegistry, skillService, pathSandbox, assetLibraryService, workspaceFileService, objectMapper,
+                null);
+    }
+
+    @Autowired
+    public AgentExecutionService(
+            AgentModelFactory modelFactory,
+            AgentSessionService sessionService,
+            AgentToolkitAssembler toolkitAssembler,
+            MultiAgentOrchestrator multiAgentOrchestrator,
+            CanvasCallBridge canvasBridge,
+            UserQuestionBridge questionBridge,
+            UserStreamRegistry streamRegistry,
+            SkillService skillService,
+            PathSandbox pathSandbox,
+            AssetLibraryService assetLibraryService,
+            WorkspaceFileService workspaceFileService,
+            ObjectMapper objectMapper,
+            GeneratedAssetCaptureService generatedAssetCaptureService) {
         this.modelFactory = modelFactory;
         this.sessionService = sessionService;
         this.toolkitAssembler = toolkitAssembler;
@@ -111,6 +138,7 @@ public class AgentExecutionService {
         this.assetLibraryService = assetLibraryService;
         this.workspaceFileService = workspaceFileService;
         this.objectMapper = objectMapper;
+        this.generatedAssetCaptureService = generatedAssetCaptureService;
     }
 
     public void execute(ProjectAccess access, ChatRequest request, HttpServletResponse response) throws IOException {
@@ -327,6 +355,7 @@ public class AgentExecutionService {
             emitter.emitError(errorMessage);
         } finally {
             accumulator.finishOpenBlocks();
+            Map<String, Object> doneExtras = new LinkedHashMap<>();
 
             // 清除线程中断标志后再执行终态持久化（并带 1 次短退避重试），防止封号/断连中断标志污染 Hikari 连接池
             boolean wasInterrupted = Thread.interrupted();
@@ -372,6 +401,16 @@ public class AgentExecutionService {
                         }
                     }
                 }
+                // #56 仅在成功完成且连接仍有效时，把成功助手正文收录为项目产物；失败/取消/中断不生成条目。
+                if ("completed".equals(finalStatus) && !cancelled.get() && !emitter.isClosed()
+                        && userMessageId != null && generatedAssetCaptureService != null
+                        && accumulator.hasAssistantOutput()) {
+                    String assistantText = accumulator.fullText();
+                    if (!assistantText.isBlank()) {
+                        doneExtras.putAll(captureAssistantText(userId, projectId, userMessageId, request,
+                                assistantText));
+                    }
+                }
             } finally {
                 if (wasInterrupted) {
                     Thread.currentThread().interrupt();
@@ -394,10 +433,60 @@ public class AgentExecutionService {
             if (disposable != null && !disposable.isDisposed()) {
                 disposable.dispose();
             }
-            emitter.emitDone();
+            emitter.emitDone(doneExtras);
             emitter.close();
             registration.release();
         }
+    }
+
+    /**
+     * 以稳定用户消息 ID 作为 sourceRunId 收录助手成功文本；元数据不写入对话正文、会话文件、附件路径或凭据。
+     */
+    private Map<String, Object> captureAssistantText(long userId, long projectId, String sourceRunId,
+            ChatRequest request, String assistantText) {
+        ObjectNode params = objectMapper.createObjectNode();
+        if (request.thinkingLevel() != null && !request.thinkingLevel().isBlank()) {
+            params.put("thinkingLevel", request.thinkingLevel().trim());
+        }
+        if (request.attachments() != null && request.attachments().isArray() && !request.attachments().isEmpty()) {
+            params.put("attachmentCount", request.attachments().size());
+        }
+        if (request.mentions() != null && request.mentions().isArray() && !request.mentions().isEmpty()) {
+            params.put("mentionCount", request.mentions().size());
+        }
+        if (request.canvas() != null && request.canvas().isObject()
+                && request.canvas().path("id").isTextual()) {
+            String canvasId = request.canvas().path("id").asText().trim();
+            if (!canvasId.isEmpty() && canvasId.length() <= 128) {
+                params.put("canvasId", canvasId);
+            }
+        }
+        String fileName = "assistant-text-" + shortFileStem(sourceRunId) + ".md";
+        try {
+            List<CapturedAsset> captured = generatedAssetCaptureService.captureText(new TextCaptureRequest(
+                    userId,
+                    projectId,
+                    sourceRunId,
+                    "agent",
+                    params,
+                    request.providerId(),
+                    request.modelId(),
+                    List.of(new Output(fileName, "text/markdown",
+                            assistantText.getBytes(StandardCharsets.UTF_8)))));
+            return GeneratedAssetCaptureService.toEventFields(captured);
+        } catch (RuntimeException exception) {
+            LOG.warn("event=agent_text_capture_failed userId={} projectId={} errorType={}",
+                    userId, projectId, exception.getClass().getSimpleName());
+            return Map.of();
+        }
+    }
+
+    private static String shortFileStem(String raw) {
+        String cleaned = raw == null ? "" : raw.replaceAll("[^A-Za-z0-9]", "");
+        if (cleaned.isEmpty()) {
+            return "text";
+        }
+        return cleaned.length() <= 12 ? cleaned : cleaned.substring(cleaned.length() - 12);
     }
 
     private void emitQuestionEvent(AgentNdjsonEmitter emitter, QuestionEvent event) {
