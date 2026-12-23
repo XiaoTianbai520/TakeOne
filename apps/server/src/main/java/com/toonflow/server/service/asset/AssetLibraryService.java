@@ -181,8 +181,25 @@ public class AssetLibraryService {
 
     // ------------------------------------------------------------------ context records
 
-    /** 一次请求内解析出的素材作用域访问上下文（canCurate 仅个人本人或项目 owner/manager）。 */
+    /**
+     * 一次请求内解析出的素材作用域访问上下文。
+     *
+     * <p>{@code canCurate} 为作用域级管理权（个人本人或项目 owner/manager，用于自动整理与模型分析授权）；
+     * 单素材主动精选另允许项目编辑者精选本人成功生成的产物（{@code origin='generated'} 且
+     * {@code created_by=本人}），沿用原素材 ID 原地翻转。</p>
+     */
     record Access(String scope, Long ownerUserId, Long projectId, boolean canCurate, long viewerUserId) {
+        /** 单个素材能否调整精选状态：作用域管理者或项目编辑者本人成功生成的产物。 */
+        boolean canCurate(AssetRow row) {
+            if (canCurate) {
+                return true;
+            }
+            return "project".equals(scope)
+                    && "project".equals(row.scope())
+                    && Objects.equals(projectId, row.projectId())
+                    && isGeneratedOrigin(row)
+                    && row.createdBy() == viewerUserId;
+        }
     }
 
     private static long ownerKey(Access access) {
@@ -193,13 +210,9 @@ public class AssetLibraryService {
         return "project".equals(access.scope()) ? access.projectId() : 0L;
     }
 
-    /** #57 生成产物允许创建者本人原地精选；项目管理者保留作用域精选权限。 */
+    /** #57/#58 生成产物允许创建者本人原地精选；项目管理者保留作用域精选权限。 */
     private static boolean canCurateAsset(AssetRow row, Access access, long userId) {
-        if (access.canCurate()) {
-            return true;
-        }
-        return ("generated".equals(row.origin()) || "composed".equals(row.origin()))
-                && row.createdBy() == userId;
+        return access.viewerUserId() == userId && access.canCurate(row);
     }
 
     private static boolean isGeneratedOrigin(AssetRow row) {
@@ -1008,7 +1021,7 @@ public class AssetLibraryService {
                 row.sharedByUserId(), row.sharedByName(), AssetLibraryCodec.iso(row.sharedAt()), row.generationTaskId(),
                 parseJsonOrNull(row.generationMetadataJson()), row.hasWorkflow(), base + "/content",
                 hasThumbnail ? base + "/thumbnail" : null, hasPreview ? base + "/preview" : null,
-                new Capabilities(true, true, canCurate, "personal".equals(row.scope()), isProjectCopy),
+                new Capabilities(true, true, access.canCurate(row), "personal".equals(row.scope()), isProjectCopy),
                 AssetLibraryCodec.iso(state.lastUsedAt()));
     }
 
@@ -1241,8 +1254,8 @@ public class AssetLibraryService {
         }
         AssetRow row = loadReadyAsset(rawId);
         Access access = authorizeAssetRead(row, userId);
-        if (request.curated() != null && !canCurateAsset(row, access, userId)) {
-            throw be(403, "只有作用域管理者可以调整精选状态", "FORBIDDEN_ROLE");
+        if (request.curated() != null && !access.canCurate(row)) {
+            throw be(403, "只有作用域管理者或生成产物创作者可以调整精选状态", "FORBIDDEN_ROLE");
         }
         String snapshotJson = null;
         if (Boolean.TRUE.equals(request.preserveWorkflow())) {

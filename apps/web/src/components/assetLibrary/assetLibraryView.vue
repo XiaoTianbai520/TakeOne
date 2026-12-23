@@ -457,6 +457,7 @@
               @copy="onCardCopy(asset)"
               @updateSource="openUpdateDialog(asset)"
               @updateContent="openContentUpdate(asset)"
+              @curate="toggleCurated(asset)"
               @toggle-select="onToggleSelect(asset)" />
           </div>
           <div class="libraryFoot">
@@ -757,7 +758,7 @@ import type {
 } from "./types";
 import { assetErrorCode, describeAssetError, isAssetConflictError } from "./assetErrors";
 import { mediaTypeLabel } from "./assetFormat";
-import { shouldRemoveAfterUpdate } from "./assetCuration";
+import { canToggleCurated, curationPatch, shouldRemoveAfterUpdate } from "./assetCuration";
 import { applyRecordedUse } from "./assetUse";
 import {
   beginUpdateOperation,
@@ -1425,6 +1426,30 @@ async function toggleFavorite(asset: AssetView): Promise<void> {
       void fetchAssets(false);
     } else {
       ElMessage.error(describeAssetError(error, "更新收藏失败，请重试"));
+    }
+  } finally {
+    const next = new Set(busyIds.value);
+    next.delete(asset.id);
+    busyIds.value = next;
+  }
+}
+
+async function toggleCurated(asset: AssetView): Promise<void> {
+  if (!canToggleCurated(asset) || busyIds.value.has(asset.id)) return;
+  busyIds.value = new Set(busyIds.value).add(asset.id);
+  try {
+    const updated = await updateAsset(asset.id, {
+      expectedVersion: asset.version,
+      ...curationPatch(asset),
+    });
+    applyAssetUpdate(updated);
+    ElMessage.success(updated.curated ? "已加入精选" : "已取消精选");
+  } catch (error) {
+    if (isAssetConflictError(error)) {
+      ElMessage.warning("素材已被其他操作更新，已为你刷新列表");
+      void fetchAssets(false);
+    } else {
+      ElMessage.error(describeAssetError(error, "更新精选失败，请重试"));
     }
   } finally {
     const next = new Set(busyIds.value);
