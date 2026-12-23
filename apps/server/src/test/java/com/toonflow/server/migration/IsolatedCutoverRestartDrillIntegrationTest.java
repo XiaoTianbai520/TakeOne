@@ -2084,7 +2084,10 @@ class IsolatedCutoverRestartDrillIntegrationTest {
             String executable = FfmpegCatalog.executableName(tool);
             Path target = installDir.resolve(executable);
             if (!Files.isRegularFile(target)) {
-                Files.copy(source.resolve(executable), target, StandardCopyOption.REPLACE_EXISTING);
+                Files.copy(source.resolve(executable), target,
+                        StandardCopyOption.REPLACE_EXISTING,
+                        StandardCopyOption.COPY_ATTRIBUTES);
+                target.toFile().setExecutable(true, false);
             }
         }
     }
@@ -2129,6 +2132,19 @@ class IsolatedCutoverRestartDrillIntegrationTest {
         for (int i = 0; i < 10 && cursor != null; i++, cursor = cursor.getParent()) {
             candidates.add(cursor.resolve("data").resolve("ffmpeg").resolve(target));
         }
+        String systemPath = System.getenv("PATH");
+        if (systemPath != null && !systemPath.isBlank()) {
+            for (String entry : systemPath.split(java.io.File.pathSeparator)) {
+                String trimmed = entry.trim().replace("\"", "");
+                if (!trimmed.isEmpty()) {
+                    try {
+                        candidates.add(Path.of(trimmed));
+                    } catch (java.nio.file.InvalidPathException ignored) {
+                        // 忽略非法 PATH 条目
+                    }
+                }
+            }
+        }
         String ffmpegExe = FfmpegCatalog.executableName("ffmpeg");
         String ffprobeExe = FfmpegCatalog.executableName("ffprobe");
         for (Path candidate : candidates) {
@@ -2137,7 +2153,7 @@ class IsolatedCutoverRestartDrillIntegrationTest {
                 return candidate;
             }
         }
-        throw new IllegalStateException("未找到仓库自带 FFmpeg 构建（" + target + "）");
+        throw new IllegalStateException("未找到可用 FFmpeg 构建（" + target + "）");
     }
 
     private static String runProcess(List<String> command) throws Exception {

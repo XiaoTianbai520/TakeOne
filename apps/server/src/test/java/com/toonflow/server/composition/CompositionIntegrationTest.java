@@ -110,8 +110,12 @@ class CompositionIntegrationTest extends AbstractServerIntegrationTest {
         Path installDir = catalog.installDirectory();
         Files.createDirectories(installDir);
         for (String exe : List.of(FfmpegCatalog.executableName("ffmpeg"), FfmpegCatalog.executableName("ffprobe"))) {
-            if (!Files.isRegularFile(installDir.resolve(exe))) {
-                Files.copy(bundledSource.resolve(exe), installDir.resolve(exe));
+            Path destination = installDir.resolve(exe);
+            if (!Files.isRegularFile(destination)) {
+                Files.copy(bundledSource.resolve(exe), destination,
+                        java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                        java.nio.file.StandardCopyOption.COPY_ATTRIBUTES);
+                destination.toFile().setExecutable(true, false);
             }
         }
         cachedTools = bean(FfmpegExecuteService.class).requireTools();
@@ -1066,6 +1070,19 @@ class CompositionIntegrationTest extends AbstractServerIntegrationTest {
         for (int i = 0; i < 10 && cursor != null; i++, cursor = cursor.getParent()) {
             candidates.add(cursor.resolve("data").resolve("ffmpeg").resolve(target));
         }
+        String systemPath = System.getenv("PATH");
+        if (systemPath != null && !systemPath.isBlank()) {
+            for (String entry : systemPath.split(java.io.File.pathSeparator)) {
+                String trimmed = entry.trim().replace("\"", "");
+                if (!trimmed.isEmpty()) {
+                    try {
+                        candidates.add(Path.of(trimmed));
+                    } catch (java.nio.file.InvalidPathException ignored) {
+                        // 忽略非法 PATH 条目
+                    }
+                }
+            }
+        }
         String ffmpegExe = FfmpegCatalog.executableName("ffmpeg");
         String ffprobeExe = FfmpegCatalog.executableName("ffprobe");
         for (Path candidate : candidates) {
@@ -1073,7 +1090,7 @@ class CompositionIntegrationTest extends AbstractServerIntegrationTest {
                 return candidate;
             }
         }
-        throw new IllegalStateException("未找到仓库自带 FFmpeg 6.1.1（" + target + "），已查找：" + candidates);
+        throw new IllegalStateException("未找到可用 FFmpeg（" + target + "），已查找：" + candidates);
     }
 
     private static String runProcess(List<String> cmd) throws Exception {

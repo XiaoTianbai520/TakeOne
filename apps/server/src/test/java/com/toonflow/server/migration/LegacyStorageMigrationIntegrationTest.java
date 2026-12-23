@@ -507,8 +507,12 @@ class LegacyStorageMigrationIntegrationTest extends AbstractServerIntegrationTes
         Files.createDirectories(installDir);
         for (String tool : List.of("ffmpeg", "ffprobe")) {
             String executable = FfmpegCatalog.executableName(tool);
-            if (!Files.isRegularFile(installDir.resolve(executable))) {
-                Files.copy(bundled.resolve(executable), installDir.resolve(executable));
+            Path destination = installDir.resolve(executable);
+            if (!Files.isRegularFile(destination)) {
+                Files.copy(bundled.resolve(executable), destination,
+                        java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                        java.nio.file.StandardCopyOption.COPY_ATTRIBUTES);
+                destination.toFile().setExecutable(true, false);
             }
         }
         Path ffmpeg = installDir.resolve(FfmpegCatalog.executableName("ffmpeg"));
@@ -778,6 +782,19 @@ class LegacyStorageMigrationIntegrationTest extends AbstractServerIntegrationTes
         for (int i = 0; i < 10 && cursor != null; i++, cursor = cursor.getParent()) {
             candidates.add(cursor.resolve("data").resolve("ffmpeg").resolve(target));
         }
+        String systemPath = System.getenv("PATH");
+        if (systemPath != null && !systemPath.isBlank()) {
+            for (String entry : systemPath.split(java.io.File.pathSeparator)) {
+                String trimmed = entry.trim().replace("\"", "");
+                if (!trimmed.isEmpty()) {
+                    try {
+                        candidates.add(Path.of(trimmed));
+                    } catch (java.nio.file.InvalidPathException ignored) {
+                        // 忽略非法 PATH 条目
+                    }
+                }
+            }
+        }
         String ffmpegExe = FfmpegCatalog.executableName("ffmpeg");
         String ffprobeExe = FfmpegCatalog.executableName("ffprobe");
         for (Path candidate : candidates) {
@@ -785,7 +802,7 @@ class LegacyStorageMigrationIntegrationTest extends AbstractServerIntegrationTes
                 return candidate;
             }
         }
-        throw new IllegalStateException("未找到仓库自带 FFmpeg（" + target + "），已查找：" + candidates);
+        throw new IllegalStateException("未找到可用 FFmpeg（" + target + "），已查找：" + candidates);
     }
 
     private long count(String query) throws Exception {
