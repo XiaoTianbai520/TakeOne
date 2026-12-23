@@ -269,17 +269,21 @@ class LegacyStorageMigrationIntegrationTest extends AbstractServerIntegrationTes
         assertThat(mentions.size()).isEqualTo(2);
         for (JsonNode mention : mentions) {
             JsonNode source = mention.path("source");
-            assertThat(source.path("kind").asText()).isEqualTo("assetLibrary");
+            // #50：助手历史引用统一归一化为运行时稳定身份契约（kind=asset + assetId + /raw）。
+            assertThat(source.path("kind").asText()).isEqualTo("asset");
             assertThat(source.path("scope").asText()).isEqualTo("personal");
             assertThat(source.path("assetId").asText()).hasSize(36);
+            assertThat(source.path("projectId").isNull()).isTrue();
+            assertThat(source.path("version").asLong()).isPositive();
+            assertThat(mention.path("dataType").asText()).isEqualTo("IMAGE");
             assertThat(mention.path("value").path("url").asText())
-                    .isEqualTo("/api/asset-library/assets/" + source.path("assetId").asText() + "/content");
+                    .isEqualTo("/api/asset-library/assets/" + source.path("assetId").asText() + "/raw");
+            assertThat(mention.path("value").path("mimeType").asText()).isEqualTo("image/png");
             assertThat(mention.path("value").path("url").asText()).doesNotContain("/api/assets/read");
             assertThat(mention.path("label").asText()).isNotBlank();
             // 新引用真实可解析且属于 alice。
             String mentionUrl = mention.path("value").path("url").asText();
-            assertThat(alice.request("GET", mentionUrl, null).status()).isIn(200, 302);
-            TestHttp.Response resolved = alice.request("GET", mentionUrl.replace("/content", "/raw"), null);
+            TestHttp.Response resolved = alice.request("GET", mentionUrl, null);
             assertThat(resolved.status()).as(resolved.raw()).isEqualTo(200);
             assertThat(resolved.raw()).isEqualTo(new String(PNG, StandardCharsets.UTF_8));
         }

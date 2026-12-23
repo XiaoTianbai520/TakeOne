@@ -6,6 +6,9 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.toonflow.server.auth.CurrentUser;
 import com.toonflow.server.common.BusinessException;
+import com.toonflow.server.agent.runtime.MentionSourceService;
+import com.toonflow.server.service.asset.AssetDtos;
+import com.toonflow.server.service.asset.AssetLibraryService;
 import com.toonflow.server.service.asset.AssetRepository;
 import com.toonflow.server.service.skill.SkillPackage;
 import com.toonflow.server.service.skill.SkillPaths;
@@ -19,6 +22,7 @@ import com.toonflow.server.service.migration.LegacyMigrationContentRules.Content
 import com.toonflow.server.service.migration.LegacyMigrationContentRules.ParseResult;
 import com.toonflow.server.storage.StorageObjectKeys;
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.CodingErrorAction;
@@ -42,6 +46,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.locks.ReentrantLock;
@@ -73,12 +78,16 @@ public class LegacyStorageMigrationService {
 
     private static final long MAX_ASSET_BYTES = 256L * 1024 * 1024;
     private static final long MAX_WORKSPACE_BYTES = 64L * 1024 * 1024;
+    private static final long MAX_MENTION_TEXT_BYTES = 400_000L;
+    private static final int MAX_MENTION_TEXT_CHARS = 100_000;
     private static final Pattern NUMERIC = Pattern.compile("^[0-9]{1,19}$");
     private static final Pattern CONTROL = Pattern.compile("[\\x00-\\x1F\\x7F]");
 
     private final LegacyStorageMigrationRepository repo;
     private final ObjectStorage storage;
     private final AssetRepository assets;
+    private final AssetLibraryService assetLibraryService;
+    private final MentionSourceService mentionSourceService;
     private final SkillRepository skills;
     private final WorkspaceFileRepository workspaceFiles;
     private final ObjectMapper json;
@@ -87,11 +96,14 @@ public class LegacyStorageMigrationService {
     private final ReentrantLock lock = new ReentrantLock();
 
     public LegacyStorageMigrationService(LegacyStorageMigrationRepository repo, ObjectStorage storage,
-            AssetRepository assets, SkillRepository skills, WorkspaceFileRepository workspaceFiles, ObjectMapper json,
-            @Value("${toonflow.data-dir:./data}") String dataDir) {
+            AssetRepository assets, AssetLibraryService assetLibraryService,
+            MentionSourceService mentionSourceService, SkillRepository skills, WorkspaceFileRepository workspaceFiles,
+            ObjectMapper json, @Value("${toonflow.data-dir:./data}") String dataDir) {
         this.repo = repo;
         this.storage = storage;
         this.assets = assets;
+        this.assetLibraryService = assetLibraryService;
+        this.mentionSourceService = mentionSourceService;
         this.skills = skills;
         this.workspaceFiles = workspaceFiles;
         this.json = json;
@@ -265,7 +277,8 @@ public class LegacyStorageMigrationService {
         }
         // 清理旧轮次遗留、当前扫描已不存在的未迁移条目（例如已从旧目录移除的损坏文件）。
         for (LegacyStorageMigrationRepository.EntryRow row : repo.entries(jobId)) {
-            if (!"migrated".equals(row.status()) && !planned.contains(row.itemKind() + "\u0000" + row.sourceRef())) {
+            if (!"migrated".equals(row.status())
+                    && !planned.contains(planKey(row.itemKind(), row.sourceRef(), row.ownerUserId(), row.projectId()))) {
                 repo.deleteEntry(row.id());
             }
         }
@@ -284,6 +297,11 @@ public class LegacyStorageMigrationService {
                 if (!exists) {
                     repo.setEntryStatus(row.id(), "pending", row.detailJson());
                 }
+            }
+            // 助手历史引用每次重试都按最新运行时契约重新归一化：兼容旧迁移器写入的 assetLibrary 复本，
+            // 并在素材删除/撤权后重新校验阻断，且规范化结果幂等。
+            if ("migrated".equals(row.status()) && KIND_MENTION.equals(row.itemKind())) {
+                repo.setEntryStatus(row.id(), "pending", row.detailJson());
             }
         }
         List<String> processingOrder = List.of(KIND_ASSET_FOLDER, KIND_ASSET, KIND_WORKSPACE_DIR, KIND_WORKSPACE_FILE,
@@ -485,39 +503,145 @@ public class LegacyStorageMigrationService {
         if (!mentions.isArray() || index < 0 || index >= mentions.size()) {
             throw new Blocked("MENTION_CHANGED", "助手消息引用列表已变化，请重新扫描");
         }
-        ObjectNode mention = (ObjectNode) mentions.get(index);
-        JsonNode source = mention.path("source");
-        if ("assetLibrary".equals(source.path("kind").asText())) {
-            String assetId = source.path("assetId").asText(null);
-            if (assetId == null || !row.targetId().equals(assetId)) {
-                throw new Blocked("MENTION_CHANGED", "助手消息引用已被改写为其它素材");
-            }
-            var existingAsset = repo.asset(assetId);
-            if (existingAsset == null || !row.ownerUserId().equals(existingAsset.ownerUserId())) {
-                throw new Blocked("UNRESOLVED_REFERENCE", "引用素材不存在");
-            }
-            markMigrated(row, 0, null, row.detailJson());
-            return;
-        }
-        String assetId = textOrNull(detail, "assetId");
-        if (assetId == null || !row.targetId().equals(assetId)) {
-            throw new Blocked("UNRESOLVED_REFERENCE", "引用的历史素材未迁移");
-        }
-        LegacyStorageMigrationRepository.CanonicalRow asset = repo.asset(assetId);
-        if (asset == null || !row.ownerUserId().equals(asset.ownerUserId()) || !"personal".equals(asset.scope())) {
-            throw new Blocked("UNRESOLVED_REFERENCE", "引用的历史素材未迁移或归属不一致");
-        }
-        ObjectNode newSource = (ObjectNode) detail.get("newSource").deepCopy();
-        mention.set("source", newSource);
-        JsonNode newValue = detail.get("newValue");
-        if (newValue != null && !newValue.isNull()) {
-            mention.set("value", newValue.deepCopy());
-        }
-        if (mention.has("label") && !mention.path("label").isTextual()) {
+        JsonNode mentionNode = mentions.get(index);
+        if (!mentionNode.isObject()) {
             throw new Blocked("MENTION_CHANGED", "助手消息引用结构异常");
         }
+        ObjectNode mention = (ObjectNode) mentionNode;
+        JsonNode source = mention.path("source");
+        String kind = source.path("kind").asText("");
+        String targetAssetId = row.targetId();
+        if (targetAssetId == null || targetAssetId.isBlank()) {
+            throw new Blocked("UNRESOLVED_REFERENCE", "引用的历史素材未迁移");
+        }
+        if ("assetLibrary".equals(kind)) {
+            if (!targetAssetId.equals(stableAssetId(source))) {
+                throw new Blocked("MENTION_CHANGED", "助手消息引用已被改写为其它素材");
+            }
+        } else if ("asset".equals(kind) && hasStableAssetId(source)) {
+            // 已符合运行时稳定身份契约（kind=asset + assetId）的引用：绝不误判为旧磁盘路径。
+            if (!targetAssetId.equals(stableAssetId(source))) {
+                throw new Blocked("MENTION_CHANGED", "助手消息引用已被改写为其它素材");
+            }
+        } else if ("asset".equals(kind)) {
+            String legacyPath = textOrNull(source, "path");
+            String detailAssetId = textOrNull(detail, "assetId");
+            String detailLegacyPath = textOrNull(detail, "legacyPath");
+            if (legacyPath == null || detailLegacyPath == null || detailAssetId == null
+                    || !detailLegacyPath.equals(legacyPath) || !targetAssetId.equals(detailAssetId)
+                    || !targetAssetId.equals(uuid("takeone:migration:v1:personal-asset:" + row.ownerUserId() + ":"
+                            + legacyPath))) {
+                throw new Blocked("MENTION_CHANGED", "引用的历史素材路径或目标已变化");
+            }
+            String problem = contentRules.validateSegmentPath(legacyPath);
+            if (problem != null) {
+                throw new Blocked("UNRESOLVED_REFERENCE", "历史引用路径不合法：" + problem);
+            }
+        } else {
+            throw new Blocked("MENTION_CHANGED", "助手消息引用类型已变化");
+        }
+        AssetDtos.AssetView view = readableMentionAsset(row, targetAssetId);
+        normalizeMention(mention, row, view);
         repo.updateMentions(messageId, json.writeValueAsString(mentions));
         markMigrated(row, 0, null, row.detailJson());
+    }
+
+    private AssetDtos.AssetView readableMentionAsset(LegacyStorageMigrationRepository.EntryRow row, String assetId) {
+        if (assetId == null || assetId.isBlank()) {
+            throw new Blocked("UNRESOLVED_REFERENCE", "助手引用缺少稳定素材标识");
+        }
+        LegacyStorageMigrationRepository.CanonicalRow canonical = repo.asset(assetId);
+        if (canonical == null) {
+            throw new Blocked("UNRESOLVED_REFERENCE", "引用的素材尚未迁移或不存在");
+        }
+        if (!"ready".equals(canonical.status())) {
+            throw new Blocked("UNRESOLVED_REFERENCE", "引用的素材尚未就绪");
+        }
+        requireMentionOwnership(row, canonical);
+        try {
+            AssetDtos.AssetView view = assetLibraryService.getAsset(row.ownerUserId(), assetId);
+            if (!"ready".equals(view.status())) {
+                throw new Blocked("UNRESOLVED_REFERENCE", "引用的素材尚未就绪");
+            }
+            if (!Objects.equals(canonical.scope(), view.scope())
+                    || !Objects.equals(canonical.projectId(), view.projectId())) {
+                throw new Blocked("UNRESOLVED_REFERENCE", "引用的素材归属或作用域已变化");
+            }
+            return view;
+        } catch (BusinessException exception) {
+            if (exception.getStatus() == 403) {
+                throw new Blocked("FORBIDDEN_REFERENCE", "引用的素材无权访问");
+            }
+            throw new Blocked("UNRESOLVED_REFERENCE", "引用的素材不存在、已删除或无权访问");
+        }
+    }
+
+    private void requireMentionOwnership(LegacyStorageMigrationRepository.EntryRow row,
+            LegacyStorageMigrationRepository.CanonicalRow canonical) {
+        String scope = canonical.scope();
+        if ("personal".equals(scope)) {
+            if (canonical.ownerUserId() == null || row.ownerUserId() == null
+                    || !row.ownerUserId().equals(canonical.ownerUserId()) || canonical.projectId() != null) {
+                throw new Blocked("FORBIDDEN_REFERENCE", "引用的素材归属不一致或无权访问");
+            }
+        } else if ("project".equals(scope)) {
+            if (canonical.projectId() == null || !Objects.equals(canonical.projectId(), row.projectId())) {
+                throw new Blocked("FORBIDDEN_REFERENCE", "引用的项目素材归属不一致或无权访问");
+            }
+        } else {
+            throw new Blocked("FORBIDDEN_REFERENCE", "引用的素材作用域不合法");
+        }
+    }
+
+    private void normalizeMention(ObjectNode mention, LegacyStorageMigrationRepository.EntryRow row,
+            AssetDtos.AssetView view) {
+        String dataType = mentionDataType(view.mediaType());
+        JsonNode value = canonicalMentionValue(row, view, dataType);
+        ObjectNode source = json.createObjectNode();
+        source.put("kind", "asset");
+        source.put("assetId", view.id());
+        source.put("scope", view.scope());
+        if (view.projectId() != null) {
+            source.put("projectId", view.projectId());
+        } else {
+            source.putNull("projectId");
+        }
+        if (view.folderId() != null) {
+            source.put("folderId", view.folderId());
+        } else {
+            source.putNull("folderId");
+        }
+        source.put("version", view.version());
+        mention.set("source", source);
+        mention.put("label", view.name());
+        mention.put("dataType", dataType);
+        mention.set("value", value);
+    }
+
+    private JsonNode canonicalMentionValue(LegacyStorageMigrationRepository.EntryRow row, AssetDtos.AssetView view,
+            String dataType) {
+        if ("STRING".equals(dataType)) {
+            if (view.sizeBytes() <= 0 || view.sizeBytes() > MAX_MENTION_TEXT_BYTES) {
+                throw new Blocked("UNRESOLVED_REFERENCE", "文本素材为空或超过助手引用上限");
+            }
+            AssetDtos.TextContent text;
+            try {
+                text = assetLibraryService.readText(row.ownerUserId(), view.id(), view.sizeBytes());
+            } catch (BusinessException exception) {
+                throw new Blocked("UNRESOLVED_REFERENCE", "引用的文本素材不可读或无权访问");
+            }
+            if (text.truncated() || text.text().length() > MAX_MENTION_TEXT_CHARS) {
+                throw new Blocked("UNRESOLVED_REFERENCE", "文本素材超过助手引用长度上限");
+            }
+            return json.getNodeFactory().textNode(text.text());
+        }
+        if (view.sizeBytes() <= 0) {
+            throw new Blocked("UNRESOLVED_REFERENCE", "引用的素材内容为空");
+        }
+        ObjectNode value = json.createObjectNode();
+        value.put("url", "/api/asset-library/assets/" + view.id() + "/raw");
+        value.put("mimeType", view.mimeType());
+        return value;
     }
 
     // ==================== 校验 ====================
@@ -577,12 +701,13 @@ public class LegacyStorageMigrationService {
                 "CONTENT_TOO_LARGE", "SKILL_MANIFEST_MISSING", "SKILL_MANIFEST_INVALID", "SOURCE_READ_FAILED",
                 "INVALID_PATH", "INVALID_SKILL_NAME", "SCAN_FAILED"));
         boolean referencesResolved = !hasAny(issueCodes, Set.of("UNRESOLVED_REFERENCE", "MENTION_CHANGED",
-                "VERIFY_REFERENCE_UNRESOLVED", "VERIFY_REFERENCE_MISMATCH"));
+                "FORBIDDEN_REFERENCE", "VERIFY_REFERENCE_UNRESOLVED", "VERIFY_REFERENCE_MISMATCH",
+                "VERIFY_OWNERSHIP_MISMATCH"));
         boolean metadataVerified = !hasAny(issueCodes, Set.of("VERIFY_CANONICAL_MISSING", "VERIFY_CANONICAL_MISMATCH",
                 "CANONICAL_CONFLICT", "PATH_CONFLICT", "SKILL_NAME_CONFLICT", "FOLDER_PARENT_MISSING",
                 "SKILL_PARENT_MISSING", "WORKSPACE_PROJECT_MISSING", "MIGRATION_ENTRY_FAILED", "ENTRY_NOT_MIGRATED"));
         boolean permissionsVerified = !hasAny(issueCodes, Set.of("OWNER_NOT_FOUND", "PROJECT_OWNER_MISSING",
-                "VERIFY_OWNERSHIP_MISMATCH", "PROJECT_NOT_FOUND"));
+                "VERIFY_OWNERSHIP_MISMATCH", "FORBIDDEN_REFERENCE", "PROJECT_NOT_FOUND"));
         boolean objectsVerified = !hasAny(issueCodes, Set.of("VERIFY_OBJECT_MISSING", "VERIFY_SIZE_MISMATCH",
                 "VERIFY_CHECKSUM_MISMATCH", "VERIFY_OBJECT_KEY_INVALID", "VERIFY_READ_FAILED", "OBJECT_WRITE_FAILED",
                 "VERIFY_READBACK_FAILED", "SOURCE_READ_FAILED", "MIGRATION_ENTRY_FAILED"));
@@ -674,41 +799,204 @@ public class LegacyStorageMigrationService {
                 }
             }
             case KIND_MENTION -> {
-                JsonNode detail = readTree(row.detailJson());
-                String messageId = textOrNull(detail, "messageId");
-                int index = detail.path("index").asInt(-1);
-                String raw = messageId == null ? null : repo.mentionsOf(messageId);
-                if (raw == null) {
-                    v.issue(jobId, row.id(), "VERIFY_REFERENCE_UNRESOLVED", row.sourceRef(), "助手消息已不存在", Map.of());
-                    return;
-                }
-                JsonNode mentions = readTree(raw);
-                if (!mentions.isArray() || index < 0 || index >= mentions.size()) {
-                    v.issue(jobId, row.id(), "VERIFY_REFERENCE_UNRESOLVED", row.sourceRef(), "助手消息引用已被修改", Map.of());
-                    return;
-                }
-                JsonNode mention = mentions.get(index);
-                JsonNode source = mention.path("source");
-                if (!"assetLibrary".equals(source.path("kind").asText())) {
-                    v.issue(jobId, row.id(), "VERIFY_REFERENCE_UNRESOLVED", row.sourceRef(), "助手历史引用仍指向旧素材路径", Map.of());
-                    return;
-                }
-                String assetId = source.path("assetId").asText(null);
-                if (!row.targetId().equals(assetId) || !"personal".equals(source.path("scope").asText())) {
-                    v.issue(jobId, row.id(), "VERIFY_REFERENCE_MISMATCH", row.sourceRef(), "助手引用目标与迁移条目不一致", Map.of());
-                    return;
-                }
-                var asset = repo.asset(assetId);
-                if (asset == null || !row.ownerUserId().equals(asset.ownerUserId())) {
-                    v.issue(jobId, row.id(), "VERIFY_OWNERSHIP_MISMATCH", row.sourceRef(), "助手引用素材归属不一致", Map.of());
-                    return;
-                }
-                String url = mention.path("value").path("url").asText("");
-                if (url.contains("/api/assets/read")) {
-                    v.issue(jobId, row.id(), "VERIFY_REFERENCE_UNRESOLVED", row.sourceRef(), "助手引用值仍包含旧本地读地址", Map.of());
-                }
+                verifyMention(jobId, row, v);
             }
             default -> v.issue(jobId, row.id(), "VERIFY_CANONICAL_MISMATCH", row.sourceRef(), "未知条目类型", Map.of());
+        }
+    }
+
+    private void verifyMention(String jobId, LegacyStorageMigrationRepository.EntryRow row, Verification v) {
+        JsonNode detail = readTree(row.detailJson());
+        String messageId = textOrNull(detail, "messageId");
+        int index = detail.path("index").asInt(-1);
+        String raw = messageId == null ? null : repo.mentionsOf(messageId);
+        if (raw == null) {
+            v.issue(jobId, row.id(), "VERIFY_REFERENCE_UNRESOLVED", row.sourceRef(), "助手消息已不存在", Map.of());
+            return;
+        }
+        JsonNode mentions = readTree(raw);
+        if (!mentions.isArray() || index < 0 || index >= mentions.size() || !mentions.get(index).isObject()) {
+            v.issue(jobId, row.id(), "VERIFY_REFERENCE_UNRESOLVED", row.sourceRef(), "助手消息引用已被修改", Map.of());
+            return;
+        }
+        JsonNode mention = mentions.get(index);
+        JsonNode source = mention.path("source");
+        String kind = source.path("kind").asText("");
+        String assetId = stableAssetId(source);
+        if (!"asset".equals(kind) || assetId == null) {
+            v.issue(jobId, row.id(), "VERIFY_REFERENCE_UNRESOLVED", row.sourceRef(),
+                    "助手引用未使用运行时稳定素材身份契约", Map.of());
+            return;
+        }
+        if (!row.targetId().equals(assetId)) {
+            v.issue(jobId, row.id(), "VERIFY_REFERENCE_MISMATCH", row.sourceRef(), "助手引用目标与迁移条目不一致",
+                    Map.of());
+            return;
+        }
+        LegacyStorageMigrationRepository.CanonicalRow canonical = repo.asset(assetId);
+        if (canonical == null) {
+            v.issue(jobId, row.id(), "VERIFY_REFERENCE_UNRESOLVED", row.sourceRef(), "助手引用素材不存在或已删除",
+                    Map.of());
+            return;
+        }
+        if (!"ready".equals(canonical.status())) {
+            v.issue(jobId, row.id(), "VERIFY_REFERENCE_UNRESOLVED", row.sourceRef(), "助手引用素材尚未就绪", Map.of());
+            return;
+        }
+        boolean personal = "personal".equals(canonical.scope());
+        if (!canonical.scope().equals(source.path("scope").asText(""))) {
+            v.issue(jobId, row.id(), "VERIFY_OWNERSHIP_MISMATCH", row.sourceRef(), "助手引用作用域与素材归属不一致",
+                    Map.of());
+            return;
+        }
+        if (personal) {
+            if (canonical.ownerUserId() == null || !row.ownerUserId().equals(canonical.ownerUserId())
+                    || canonical.projectId() != null) {
+                v.issue(jobId, row.id(), "VERIFY_OWNERSHIP_MISMATCH", row.sourceRef(), "助手引用素材归属不一致", Map.of());
+                return;
+            }
+        } else if ("project".equals(canonical.scope())) {
+            if (canonical.projectId() == null || !Objects.equals(canonical.projectId(), row.projectId())
+                    || !source.hasNonNull("projectId")
+                    || source.path("projectId").asLong(-1) != canonical.projectId()) {
+                v.issue(jobId, row.id(), "VERIFY_OWNERSHIP_MISMATCH", row.sourceRef(), "助手引用项目归属不一致", Map.of());
+                return;
+            }
+        } else {
+            v.issue(jobId, row.id(), "VERIFY_OWNERSHIP_MISMATCH", row.sourceRef(), "助手引用素材作用域不合法", Map.of());
+            return;
+        }
+        if (!mention.path("label").isTextual() || mention.path("label").asText("").isBlank()) {
+            v.issue(jobId, row.id(), "VERIFY_REFERENCE_MISMATCH", row.sourceRef(), "助手引用缺少可展示标签", Map.of());
+            return;
+        }
+        try {
+            AssetDtos.AssetView view = assetLibraryService.getAsset(row.ownerUserId(), assetId);
+            String dataType = mentionDataType(view.mediaType());
+            if ((view.ownerUserId() != null && personal && !row.ownerUserId().equals(view.ownerUserId()))
+                    || !view.scope().equals(source.path("scope").asText(""))) {
+                v.issue(jobId, row.id(), "VERIFY_OWNERSHIP_MISMATCH", row.sourceRef(), "助手引用当前无权限访问该素材",
+                        Map.of());
+                return;
+            }
+            if (!dataType.equals(mention.path("dataType").asText(""))) {
+                v.issue(jobId, row.id(), "VERIFY_REFERENCE_MISMATCH", row.sourceRef(), "助手引用 dataType 与素材不一致",
+                        Map.of());
+                return;
+            }
+            JsonNode value = mention.get("value");
+            if (value != null && value.isObject()
+                    && value.path("url").asText("").contains("/api/assets/read")) {
+                v.issue(jobId, row.id(), "VERIFY_REFERENCE_UNRESOLVED", row.sourceRef(), "助手引用值仍包含旧本地读地址",
+                        Map.of());
+                return;
+            }
+            if ("STRING".equals(dataType)) {
+                if (value == null || !value.isTextual() || view.sizeBytes() <= 0
+                        || view.sizeBytes() > MAX_MENTION_TEXT_BYTES) {
+                    v.issue(jobId, row.id(), "VERIFY_REFERENCE_MISMATCH", row.sourceRef(), "文本引用值或大小不符合契约",
+                            Map.of());
+                    return;
+                }
+                AssetDtos.TextContent text = assetLibraryService.readText(row.ownerUserId(), assetId,
+                        view.sizeBytes());
+                if (text.truncated() || text.text().length() > MAX_MENTION_TEXT_CHARS
+                        || !value.textValue().equals(text.text())) {
+                    v.issue(jobId, row.id(), "VERIFY_REFERENCE_MISMATCH", row.sourceRef(), "文本引用不可解析或与素材文本不一致",
+                            Map.of());
+                    return;
+                }
+            } else {
+                String expectedUrl = "/api/asset-library/assets/" + assetId + "/raw";
+                if (value == null || !value.isObject() || !expectedUrl.equals(value.path("url").asText(""))
+                        || view.mimeType() == null || !view.mimeType().equals(value.path("mimeType").asText(""))) {
+                    v.issue(jobId, row.id(), "VERIFY_REFERENCE_MISMATCH", row.sourceRef(), "媒体引用地址或类型不符合稳定身份契约",
+                            Map.of());
+                    return;
+                }
+            }
+            verifyMentionRawRead(jobId, row, assetId, view, v);
+            if (v.failedFor(row.id())) {
+                return;
+            }
+            verifyMentionRuntimeConsumption(jobId, row, assetId, canonical.scope(), canonical.projectId(), dataType,
+                    value, v);
+        } catch (BusinessException exception) {
+            Object data = exception.getData();
+            String code = data instanceof Map<?, ?> map && map.get("code") != null ? String.valueOf(map.get("code"))
+                    : "";
+            if (exception.getStatus() == 403 || "ASSET_NOT_FOUND".equals(code) || "FORBIDDEN_ROLE".equals(code)) {
+                v.issue(jobId, row.id(), "VERIFY_OWNERSHIP_MISMATCH", row.sourceRef(), "助手引用当前无权限访问该素材",
+                        Map.of());
+            } else {
+                v.issue(jobId, row.id(), "VERIFY_REFERENCE_UNRESOLVED", row.sourceRef(),
+                        "助手引用实际读取或解析失败：" + sanitize(exception), Map.of());
+            }
+        } catch (Exception exception) {
+            v.issue(jobId, row.id(), "VERIFY_REFERENCE_UNRESOLVED", row.sourceRef(),
+                    "助手引用实际读取或解析失败：" + sanitize(exception), Map.of());
+        }
+    }
+
+    private void verifyMentionRawRead(String jobId, LegacyStorageMigrationRepository.EntryRow row, String assetId,
+            AssetDtos.AssetView view, Verification v) throws Exception {
+        AssetLibraryService.RawContent raw = assetLibraryService.openRaw(row.ownerUserId(), assetId);
+        long total = 0;
+        String digest;
+        try (InputStream stream = raw.stream()) {
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            byte[] buffer = new byte[64 * 1024];
+            int read;
+            while ((read = stream.read(buffer)) > 0) {
+                total += read;
+                if (total > MAX_ASSET_BYTES) {
+                    v.issue(jobId, row.id(), "VERIFY_REFERENCE_UNRESOLVED", row.sourceRef(), "引用素材对象超过读取上限",
+                            Map.of());
+                    return;
+                }
+                md.update(buffer, 0, read);
+            }
+            digest = HexFormat.of().formatHex(md.digest());
+        }
+        if (total != view.sizeBytes() || view.sha256() == null || !digest.equals(view.sha256())) {
+            v.issue(jobId, row.id(), "VERIFY_REFERENCE_UNRESOLVED", row.sourceRef(), "引用素材公开读取内容校验失败",
+                    Map.of());
+        }
+    }
+
+    private void verifyMentionRuntimeConsumption(String jobId, LegacyStorageMigrationRepository.EntryRow row,
+            String assetId, String expectedScope, Long expectedProjectId, String dataType, JsonNode expectedValue,
+            Verification v) throws IOException {
+        Object consumed = mentionSourceService.query(row.ownerUserId(), null, "selectAsset", null, null, null, null,
+                null, null, null, null, null, assetId);
+        if (!(consumed instanceof Map<?, ?> consumedMap)) {
+            v.issue(jobId, row.id(), "VERIFY_REFERENCE_UNRESOLVED", row.sourceRef(), "助手运行时无法解析该引用",
+                    Map.of());
+            return;
+        }
+        Object consumedSourceObj = consumedMap.get("source");
+        if (!(consumedSourceObj instanceof Map<?, ?> consumedSource)
+                || !"asset".equals(String.valueOf(consumedSource.get("kind")))
+                || !assetId.equals(String.valueOf(consumedSource.get("assetId")))
+                || !expectedScope.equals(String.valueOf(consumedSource.get("scope")))
+                || !Objects.equals(expectedProjectId, consumedSource.get("projectId"))
+                || !dataType.equals(String.valueOf(consumedMap.get("dataType")))) {
+            v.issue(jobId, row.id(), "VERIFY_REFERENCE_MISMATCH", row.sourceRef(), "助手运行时解析出的稳定身份不一致",
+                    Map.of());
+            return;
+        }
+        Object consumedValue = consumedMap.get("value");
+        if ("STRING".equals(dataType)) {
+            if (!(consumedValue instanceof String text) || !expectedValue.isTextual()
+                    || !expectedValue.textValue().equals(text)) {
+                v.issue(jobId, row.id(), "VERIFY_REFERENCE_MISMATCH", row.sourceRef(), "助手运行时解析出的文本内容不一致",
+                        Map.of());
+            }
+        } else if (!(consumedValue instanceof Map<?, ?> media)
+                || !String.valueOf(media.get("url")).equals(expectedValue.path("url").asText(""))
+                || !String.valueOf(media.get("mimeType")).equals(expectedValue.path("mimeType").asText(""))) {
+            v.issue(jobId, row.id(), "VERIFY_REFERENCE_MISMATCH", row.sourceRef(), "助手运行时解析出的媒体地址不一致",
+                    Map.of());
         }
     }
 
@@ -788,11 +1076,11 @@ public class LegacyStorageMigrationService {
         List<String> contentErrors = List.of("CONTENT_CORRUPT", "UNSUPPORTED_MEDIA", "EMPTY_CONTENT", "CONTENT_TOO_LARGE",
                 "SKILL_MANIFEST_MISSING", "SKILL_MANIFEST_INVALID", "SCAN_FAILED");
         boolean contentOk = noIssues && issues.stream().noneMatch(i -> contentErrors.contains(i.code()));
-        List<String> referenceErrors = List.of("UNRESOLVED_REFERENCE", "MENTION_CHANGED", "VERIFY_REFERENCE_UNRESOLVED",
-                "VERIFY_REFERENCE_MISMATCH");
+        List<String> referenceErrors = List.of("UNRESOLVED_REFERENCE", "FORBIDDEN_REFERENCE", "MENTION_CHANGED",
+                "VERIFY_REFERENCE_UNRESOLVED", "VERIFY_REFERENCE_MISMATCH", "VERIFY_OWNERSHIP_MISMATCH");
         boolean referencesOk = noIssues && issues.stream().noneMatch(i -> referenceErrors.contains(i.code()));
         List<String> ownershipErrors = List.of("OWNER_NOT_FOUND", "PROJECT_OWNER_MISSING", "VERIFY_OWNERSHIP_MISMATCH",
-                "PROJECT_NOT_FOUND");
+                "FORBIDDEN_REFERENCE", "PROJECT_NOT_FOUND");
         boolean permissionsOk = noIssues && issues.stream().noneMatch(i -> ownershipErrors.contains(i.code()));
         boolean metadataOk = noIssues && allMigrated && issues.stream().noneMatch(
                 i -> i.code().startsWith("VERIFY_CANONICAL") || i.code().equals("CANONICAL_CONFLICT")
@@ -962,7 +1250,7 @@ public class LegacyStorageMigrationService {
                         SkillPaths.validateSkillName(skillName);
                     } catch (RuntimeException e) {
                         upsert(KIND_SKILL, skillName, owner, null, skillId, null, 0, null, Map.of("skillName", skillName));
-                        failRowAt(KIND_SKILL, skillName, "INVALID_SKILL_NAME", "技能目录名不合法");
+                        failRowAt(KIND_SKILL, skillName, owner, null, "INVALID_SKILL_NAME", "技能目录名不合法");
                         continue;
                     }
                     Path manifest = skillDir.resolve(SkillPaths.MAIN_FILE);
@@ -1130,7 +1418,7 @@ public class LegacyStorageMigrationService {
                     String rel = candidate[0];
                     List<String> missing = contentRules.unresolvedCanvasRefs(candidate[1], fileSet, dirs);
                     if (!missing.isEmpty()) {
-                        var entry = repo.findEntry(jobId, KIND_WORKSPACE_FILE, rel);
+                        var entry = repo.findEntry(jobId, KIND_WORKSPACE_FILE, rel, owner, projectId);
                         if (entry != null) {
                             failRow(entry.id(), "UNRESOLVED_REFERENCE", "画布引用的文件不存在：" + String.join(", ", missing));
                         }
@@ -1163,11 +1451,11 @@ public class LegacyStorageMigrationService {
                                 String normalized = WorkspacePaths.requireDirectoryOrRoot(rel);
                                 dirs.add(normalized);
                             } catch (RuntimeException e) {
-                                String id = uuid("takeone:migration:v1:workspace-dir:" + projectId + ":" + rel);
-                                upsert(KIND_WORKSPACE_DIR, rel, owner, projectId, id, null, 0, null,
-                                        Map.of("projectDirectory", directory));
-                                failRowAt(KIND_WORKSPACE_DIR, rel, "INVALID_PATH", "工作区目录路径不合法");
-                            }
+                            String id = uuid("takeone:migration:v1:workspace-dir:" + projectId + ":" + rel);
+                            upsert(KIND_WORKSPACE_DIR, rel, owner, projectId, id, null, 0, null,
+                                    Map.of("projectDirectory", directory));
+                            failRowAt(KIND_WORKSPACE_DIR, rel, owner, projectId, "INVALID_PATH", "工作区目录路径不合法");
+                        }
                         }
                         return FileVisitResult.CONTINUE;
                     }
@@ -1234,27 +1522,35 @@ public class LegacyStorageMigrationService {
                 }
                 for (int i = 0; i < mentions.size(); i++) {
                     JsonNode mention = mentions.get(i);
+                    if (!mention.isObject()) {
+                        continue;
+                    }
                     JsonNode source = mention.path("source");
                     String kind = source.path("kind").asText("");
-                    if ("assetLibrary".equals(kind)) {
-                        String assetId = source.path("assetId").asText(null);
-                        String ref = messageId + "#" + i;
+                    String ref = messageId + "#" + i;
+                    if ("assetLibrary".equals(kind) || ("asset".equals(kind) && hasStableAssetId(source))) {
                         Map<String, Object> detail = new LinkedHashMap<>();
                         detail.put("messageId", messageId);
                         detail.put("index", i);
-                        detail.put("alreadyMigrated", true);
-                        long id = upsert(KIND_MENTION, ref, userId, projectId, assetId, null, 0, null, detail);
-                        var asset = assetId == null ? null : repo.asset(assetId);
-                        if (asset == null || userId != asset.ownerUserId()) {
-                            // 已迁移但目标缺失，交由校验阶段阻断。
+                        detail.put("sourceKind", kind);
+                        String legacyPath = textOrNull(source, "path");
+                        if (legacyPath != null) {
+                            detail.put("legacyPath", legacyPath);
                         }
+                        String assetId = stableAssetId(source);
+                        if (assetId == null) {
+                            long id = upsert(KIND_MENTION, ref, userId, projectId, null, null, 0, null, detail);
+                            blockRow(id, "UNRESOLVED_REFERENCE", "助手引用缺少稳定素材标识");
+                            continue;
+                        }
+                        // 已符合稳定身份契约或旧版迁移格式：目标存在性、归属与真实读取交由处理与校验阶段核验。
+                        upsert(KIND_MENTION, ref, userId, projectId, assetId, null, 0, null, detail);
                         continue;
                     }
                     if (!"asset".equals(kind)) {
                         continue;
                     }
                     String legacyPath = source.path("path").asText("");
-                    String ref = messageId + "#" + i;
                     String uuid = "takeone:migration:v1:personal-asset:" + userId + ":" + legacyPath;
                     String assetId = uuid(uuid);
                     String problem = contentRules.validateSegmentPath(legacyPath);
@@ -1264,26 +1560,16 @@ public class LegacyStorageMigrationService {
                     detail.put("index", i);
                     detail.put("legacyPath", legacyPath);
                     detail.put("assetId", assetId);
+                    detail.put("mimeType", mimeForMention(legacyPath));
                     if (problem != null) {
                         long id = upsert(KIND_MENTION, ref, userId, projectId, assetId, null, 0, null, detail);
                         blockRow(id, "UNRESOLVED_REFERENCE", "历史引用路径不合法：" + problem);
                         continue;
                     }
-                    ObjectNode newSource = json.createObjectNode();
-                    newSource.put("kind", "assetLibrary");
-                    newSource.put("scope", "personal");
-                    newSource.put("assetId", assetId);
-                    newSource.put("path", legacyPath);
-                    detail.put("newSource", newSource);
-                    ObjectNode newValue = json.createObjectNode();
-                    newValue.put("url", "/api/asset-library/assets/" + assetId + "/content");
-                    newValue.put("assetId", assetId);
-                    newValue.put("mimeType", mimeForMention(legacyPath));
-                    detail.put("newValue", newValue);
-                    detail.put("mimeType", mimeForMention(legacyPath));
                     long id = upsert(KIND_MENTION, ref, userId, projectId, assetId, null, 0, null, detail);
                     // 依赖的素材条目是否成功规划/迁移，由处理阶段读取权威表判断。
-                    LegacyStorageMigrationRepository.EntryRow assetEntry = repo.findEntry(jobId, KIND_ASSET, legacyPath);
+                    LegacyStorageMigrationRepository.EntryRow assetEntry = repo.findEntry(jobId, KIND_ASSET, legacyPath,
+                            userId, null);
                     if (assetEntry == null || assetEntry.ownerUserId() == null || assetEntry.ownerUserId() != userId) {
                         blockRow(id, "UNRESOLVED_REFERENCE", "助手历史引用指向不存在的个人素材：" + legacyPath);
                     } else if (!assetId.equals(assetEntry.targetId())) {
@@ -1312,7 +1598,7 @@ public class LegacyStorageMigrationService {
 
         private long upsert(String kind, String ref, Long owner, Long project, String targetId, String key, long size,
                 String sha, Map<String, Object> detail) {
-            planned.add(kind + "\u0000" + ref);
+            planned.add(planKey(kind, ref, owner, project));
             String detailJson;
             try {
                 detailJson = json.writeValueAsString(detail);
@@ -1349,8 +1635,8 @@ public class LegacyStorageMigrationService {
             repo.addIssue(jobId, entryId, "blocking", code, row == null ? "" : row.sourceRef(), message, "{}");
         }
 
-        private void failRowAt(String kind, String ref, String code, String message) {
-            var row = repo.findEntry(jobId, kind, ref);
+        private void failRowAt(String kind, String ref, Long owner, Long project, String code, String message) {
+            var row = repo.findEntry(jobId, kind, ref, owner, project);
             if (row != null) {
                 failRow(row.id(), code, message);
             } else {
@@ -1358,8 +1644,8 @@ public class LegacyStorageMigrationService {
             }
         }
 
-        private void blockRowAt(String kind, String ref, String code, String message) {
-            var row = repo.findEntry(jobId, kind, ref);
+        private void blockRowAt(String kind, String ref, Long owner, Long project, String code, String message) {
+            var row = repo.findEntry(jobId, kind, ref, owner, project);
             if (row != null) {
                 blockRow(row.id(), code, message);
             } else {
@@ -1460,6 +1746,41 @@ public class LegacyStorageMigrationService {
     }
 
     // ==================== 通用工具 ====================
+
+    private static boolean hasStableAssetId(JsonNode source) {
+        return stableAssetId(source) != null;
+    }
+
+    private static String stableAssetId(JsonNode source) {
+        String kind = source.path("kind").asText("");
+        if (!"asset".equals(kind) && !"assetLibrary".equals(kind)) {
+            return null;
+        }
+        JsonNode assetId = source.path("assetId");
+        if (!assetId.isTextual()) {
+            return null;
+        }
+        String trimmed = assetId.textValue().trim();
+        return trimmed.isEmpty() ? null : trimmed;
+    }
+
+    private static String mentionDataType(String mediaType) {
+        if (mediaType == null) {
+            return "FILE";
+        }
+        return switch (mediaType) {
+            case "image" -> "IMAGE";
+            case "video" -> "VIDEO";
+            case "audio" -> "AUDIO";
+            case "text" -> "STRING";
+            default -> "FILE";
+        };
+    }
+
+    private static String planKey(String kind, String ref, Long owner, Long project) {
+        return kind + "\u0000" + ref + "\u0000" + (owner == null ? "" : owner) + "\u0000"
+                + (project == null ? "" : project);
+    }
 
     private final class Verification {
         final Map<String, Boolean> checklist = new LinkedHashMap<>();

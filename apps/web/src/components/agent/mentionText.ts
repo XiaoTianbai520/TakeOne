@@ -1,9 +1,13 @@
 import type { AgentMention } from "./types";
 
-/** 素材库引用的稳定标识；旧版全局素材没有 assetId。 */
+/**
+ * 素材库引用的稳定标识；兼容运行时 kind=asset 与旧版迁移器写入的 kind=assetLibrary。
+ * 旧版全局素材没有 assetId，不能把新版稳定 ID 当成旧磁盘路径。
+ */
 export function mentionLibraryAssetId(mention: AgentMention): string | undefined {
-  if (mention.source.kind !== "asset") return undefined;
-  const assetId = mention.source.assetId;
+  const source = mention.source as { kind?: string; assetId?: unknown };
+  if (source.kind !== "asset" && source.kind !== "assetLibrary") return undefined;
+  const assetId = source.assetId;
   return typeof assetId === "string" && assetId.trim() ? assetId : undefined;
 }
 

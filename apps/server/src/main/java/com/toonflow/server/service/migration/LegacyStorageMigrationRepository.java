@@ -145,7 +145,7 @@ public class LegacyStorageMigrationRepository {
                     target_id, target_object_key, status, size_bytes, sha256, detail)
                 VALUES (:job, :kind, :ref, :owner, :project, :targetId, :objectKey, 'pending', :size, :sha,
                     CAST(:detail AS jsonb))
-                ON CONFLICT (job_id, item_kind, source_ref) DO UPDATE SET
+                ON CONFLICT ON CONSTRAINT storage_migration_entry_owner_key DO UPDATE SET
                     owner_user_id = EXCLUDED.owner_user_id, project_id = EXCLUDED.project_id,
                     target_id = EXCLUDED.target_id, target_object_key = EXCLUDED.target_object_key,
                     size_bytes = EXCLUDED.size_bytes, sha256 = EXCLUDED.sha256, detail = EXCLUDED.detail,
@@ -157,8 +157,10 @@ public class LegacyStorageMigrationRepository {
             return ids.get(0);
         }
         return named.queryForObject("SELECT id FROM storage_migration_entry WHERE job_id = :job AND item_kind = :kind "
-                + "AND source_ref = :ref", new MapSqlParameterSource().addValue("job", jobId)
-                        .addValue("kind", itemKind).addValue("ref", sourceRef), Long.class);
+                + "AND source_ref = :ref AND owner_user_id IS NOT DISTINCT FROM :owner "
+                + "AND project_id IS NOT DISTINCT FROM :project", new MapSqlParameterSource().addValue("job", jobId)
+                        .addValue("kind", itemKind).addValue("ref", sourceRef).addValue("owner", ownerUserId)
+                        .addValue("project", projectId), Long.class);
     }
 
     public void setEntryStatus(long id, String status, String detailJson) {
@@ -186,12 +188,13 @@ public class LegacyStorageMigrationRepository {
                         rs.getString("sha256"), rs.getString("detail")));
     }
 
-    public EntryRow findEntry(String jobId, String itemKind, String sourceRef) {
+    public EntryRow findEntry(String jobId, String itemKind, String sourceRef, Long ownerUserId, Long projectId) {
         List<EntryRow> rows = named.query("SELECT id, job_id, item_kind, source_ref, owner_user_id, project_id, "
                 + "target_id, target_object_key, status, size_bytes, sha256, detail::text AS detail "
-                + "FROM storage_migration_entry WHERE job_id = :job AND item_kind = :kind AND source_ref = :ref",
+                + "FROM storage_migration_entry WHERE job_id = :job AND item_kind = :kind AND source_ref = :ref "
+                + "AND owner_user_id IS NOT DISTINCT FROM :owner AND project_id IS NOT DISTINCT FROM :project",
                 new MapSqlParameterSource().addValue("job", jobId).addValue("kind", itemKind)
-                        .addValue("ref", sourceRef),
+                        .addValue("ref", sourceRef).addValue("owner", ownerUserId).addValue("project", projectId),
                 (rs, rowNum) -> new EntryRow(rs.getLong("id"), rs.getString("job_id"), rs.getString("item_kind"),
                         rs.getString("source_ref"), (Long) rs.getObject("owner_user_id", Long.class),
                         (Long) rs.getObject("project_id", Long.class), rs.getString("target_id"),

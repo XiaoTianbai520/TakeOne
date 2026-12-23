@@ -67,6 +67,20 @@ describe("历史素材引用的稳定解析", () => {
     expect(mentionName(canvas)).toBe("分镜 / 成片");
   });
 
+  it("识别已迁移会话旧 kind=assetLibrary，并重新按稳定 ID 加载所有媒体", () => {
+    for (const dataType of ["IMAGE", "VIDEO", "AUDIO", "STRING"]) {
+      const mention = libraryMention({
+        source: { kind: "assetLibrary", assetId: "a1", scope: "personal", path: "old.png" } as unknown as AgentMention["source"],
+        dataType,
+        value: { url: "/api/asset-library/assets/a1/content", mimeType: "image/png" },
+      });
+      expect(mentionName(mention)).toBe("素材库 / 角色.png");
+      expect(mentionMediaUrl(mention)).toBe("/api/asset-library/assets/a1/raw");
+      expect(mentionThumbnailProps(mention).libraryAssetId).toBe("a1");
+      expect(mentionThumbnailProps(mention).globalAsset).toBe(false);
+    }
+  });
+
   it("素材库引用按稳定 assetId 生成原件地址，不依赖可能过期的旧链接", () => {
     const mention = libraryMention({
       label: "改名后的角色.png",

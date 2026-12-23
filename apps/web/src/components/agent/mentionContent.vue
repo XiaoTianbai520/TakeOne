@@ -41,11 +41,14 @@ const textValue = computed(() => {
 });
 
 function sourceLabel(mention: AgentMention) {
+  if (mentionLibraryAssetId(mention)) return `素材库 / ${mention.label}`;
   if (mention.source.kind === "asset") {
-    if (mentionLibraryAssetId(mention)) return `素材库 / ${mention.label}`;
     return `全局素材 / ${mention.source.path ?? mention.label}`;
   }
-  return `${mention.source.canvasName} / ${mention.source.nodeName} / ${mention.source.outputName}（${mention.source.nodeId}）`;
+  if (mention.source.kind === "canvas") {
+    return `${mention.source.canvasName} / ${mention.source.nodeName} / ${mention.source.outputName}（${mention.source.nodeId}）`;
+  }
+  return mention.label;
 }
 
 function preview(id: string) {
