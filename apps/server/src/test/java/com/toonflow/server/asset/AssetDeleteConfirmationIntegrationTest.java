@@ -254,6 +254,48 @@ class AssetDeleteConfirmationIntegrationTest extends AbstractServerIntegrationTe
         return actor.request("DELETE", url.toString(), null);
     }
 
+    private TestHttp.Response batch(TestHttp actor, String action, String scope, Long projectId,
+            List<?> assetIds, Map<String, Object> payload) throws IOException {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("action", action);
+        if (scope != null) {
+            body.put("scope", scope);
+        }
+        if (projectId != null) {
+            body.put("projectId", projectId);
+        }
+        body.put("assetIds", assetIds);
+        if (payload != null) {
+            body.put("payload", payload);
+        }
+        return actor.request("POST", ASSETS + "/batch", body);
+    }
+
+    private Map<String, Object> deleteItem(String assetId, long expectedVersion, String token) {
+        Map<String, Object> item = new LinkedHashMap<>();
+        item.put("id", assetId);
+        item.put("expectedVersion", expectedVersion);
+        item.put("confirmationToken", token);
+        return item;
+    }
+
+    private Map<String, Object> deletePayload(List<Map<String, Object>> items) {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("confirm", true);
+        payload.put("items", items);
+        return payload;
+    }
+
+    private JsonNode batchResult(TestHttp.Response response, String assetId) {
+        assertThat(response.status()).as(response.raw()).isEqualTo(200);
+        for (JsonNode item : response.data().path("results")) {
+            if (assetId.equals(item.path("id").asText())) {
+                return item;
+            }
+        }
+        throw new AssertionError("批量结果缺少素材 " + assetId + "：" + response.raw());
+    }
+
     private TestHttp.Response patch(TestHttp actor, String assetId, Map<String, Object> fields) throws IOException {
         JsonNode asset = actor.request("GET", ASSETS + "/" + assetId, null).data();
         Map<String, Object> body = new LinkedHashMap<>();
@@ -1036,5 +1078,106 @@ class AssetDeleteConfirmationIntegrationTest extends AbstractServerIntegrationTe
         assertThat(alice.request("GET", ASSETS + "/" + davePersonalId + "/content", null).status()).isIn(403, 404);
         assertThat(alice.request("GET", ASSETS + "/" + daveProjectAssetId, null).status()).isIn(403, 404);
         assertThat(alice.request("GET", ASSETS + "/" + daveCopyId, null).status()).isIn(403, 404);
+    }
+
+    @Test
+    void batchDeleteRequiresOneToOneTokensAndRejectsForgedExpiredCrossAccountAndCrossTargetTokens()
+            throws Exception {
+        String m = marker();
+        long p = createProject(alice, "批量令牌项目-" + m);
+        addMember(alice, p, bobName, "editor");
+        JsonNode a = uploadText(alice, "project", p, "批量令牌A-" + m + ".txt", "a");
+        JsonNode b = uploadText(alice, "project", p, "批量令牌B-" + m + ".txt", "b");
+        JsonNode c = uploadText(alice, "project", p, "批量令牌C-" + m + ".txt", "c");
+        String aid = a.path("id").asText();
+        String bid = b.path("id").asText();
+        String cid = c.path("id").asText();
+        long av = a.path("version").asLong();
+        long bv = b.path("version").asLong();
+        long cv = c.path("version").asLong();
+
+        TestHttp.Response preA = preflight(alice, aid);
+        assertThat(preA.status()).as(preA.raw()).isEqualTo(200);
+        String tokenA = preA.data().path("token").asText();
+        TestHttp.Response preC = preflight(alice, cid);
+        assertThat(preC.status()).as(preC.raw()).isEqualTo(200);
+        String tokenC = preC.data().path("token").asText();
+
+        // items 数量少于 assetIds：请求级 400 INVALID_REQUEST，整单不删除
+        TestHttp.Response fewerItems = batch(alice, "delete", "project", p, List.of(aid, bid),
+                deletePayload(List.of(deleteItem(aid, av, tokenA))));
+        assertThat(fewerItems.status()).as(fewerItems.raw()).isEqualTo(400);
+        assertThat(fewerItems.errorCode()).isEqualTo("INVALID_REQUEST");
+        assertThat(alice.request("GET", ASSETS + "/" + aid, null).status()).isEqualTo(200);
+        assertThat(alice.request("GET", ASSETS + "/" + bid, null).status()).isEqualTo(200);
+
+        // 跨账号令牌：bob 不能使用 alice 的令牌批量删除
+        TestHttp.Response crossAccount = batch(bob, "delete", "project", p, List.of(aid),
+                deletePayload(List.of(deleteItem(aid, av, tokenA))));
+        assertThat(batchResult(crossAccount, aid).path("error").path("code").asText())
+                .isEqualTo("DELETE_CONFIRMATION_INVALID");
+        assertThat(batchResult(crossAccount, aid).path("error").path("status").asInt()).isEqualTo(404);
+        assertThat(alice.request("GET", ASSETS + "/" + aid, null).status()).isEqualTo(200);
+
+        // 跨目标令牌：A 的令牌不能用于删除 B
+        TestHttp.Response crossTarget = batch(alice, "delete", "project", p, List.of(bid),
+                deletePayload(List.of(deleteItem(bid, bv, tokenA))));
+        assertThat(batchResult(crossTarget, bid).path("error").path("code").asText())
+                .isEqualTo("DELETE_CONFIRMATION_INVALID");
+        assertThat(alice.request("GET", ASSETS + "/" + bid, null).status()).isEqualTo(200);
+
+        // 伪造令牌：逐项拒绝
+        TestHttp.Response forged = batch(alice, "delete", "project", p, List.of(bid),
+                deletePayload(List.of(deleteItem(bid, bv, "forged-batch-" + m))));
+        assertThat(batchResult(forged, bid).path("error").path("code").asText())
+                .isEqualTo("DELETE_CONFIRMATION_INVALID");
+        assertThat(alice.request("GET", ASSETS + "/" + bid, null).status()).isEqualTo(200);
+
+        // 过期令牌：逐项拒绝并标记过期，不删除
+        exec("UPDATE asset_delete_confirmation SET expires_at = now() - interval '1 minute' WHERE token = '"
+                + q(tokenC) + "'");
+        TestHttp.Response expired = batch(alice, "delete", "project", p, List.of(cid),
+                deletePayload(List.of(deleteItem(cid, cv, tokenC))));
+        assertThat(batchResult(expired, cid).path("error").path("code").asText())
+                .isEqualTo("DELETE_CONFIRMATION_EXPIRED");
+        assertThat(alice.request("GET", ASSETS + "/" + cid, null).status()).isEqualTo(200);
+
+        // 取消后的令牌：逐项拒绝
+        TestHttp.Response preACancel = preflight(alice, aid);
+        assertThat(preACancel.status()).as(preACancel.raw()).isEqualTo(200);
+        String tokenACancel = preACancel.data().path("token").asText();
+        assertThat(cancel(alice, aid, tokenACancel).status()).isEqualTo(200);
+        TestHttp.Response cancelledToken = batch(alice, "delete", "project", p, List.of(aid),
+                deletePayload(List.of(deleteItem(aid, av, tokenACancel))));
+        assertThat(batchResult(cancelledToken, aid).path("error").path("code").asText())
+                .isEqualTo("DELETE_CONFIRMATION_CANCELLED");
+        assertThat(alice.request("GET", ASSETS + "/" + aid, null).status()).isEqualTo(200);
+
+        // 合法逐项令牌：删除成功；同请求重放不会二次删除或复活已删素材
+        TestHttp.Response preB = preflight(alice, bid);
+        assertThat(preB.status()).as(preB.raw()).isEqualTo(200);
+        String tokenB = preB.data().path("token").asText();
+        Map<String, Object> validPayload = deletePayload(List.of(deleteItem(bid, bv, tokenB)));
+        TestHttp.Response deleted = batch(alice, "delete", "project", p, List.of(bid), validPayload);
+        assertThat(batchResult(deleted, bid).path("ok").asBoolean()).isTrue();
+        assertThat(alice.request("GET", ASSETS + "/" + bid, null).status()).isEqualTo(404);
+        TestHttp.Response replay = batch(alice, "delete", "project", p, List.of(bid), validPayload);
+        JsonNode replayItem = batchResult(replay, bid);
+        assertThat(replayItem.path("ok").asBoolean()).isFalse();
+        assertThat(replayItem.path("error").path("code").asText())
+                .isIn("ASSET_NOT_FOUND", "DELETE_CONFIRMATION_CONSUMED");
+        assertThat(alice.request("GET", ASSETS + "/" + bid, null).status()).isEqualTo(404);
+
+        // 被移出成员后：即使已持有合法逐项令牌，整批在作用域校验阶段拒绝且不删除
+        TestHttp.Response bobPre = preflight(bob, cid);
+        assertThat(bobPre.status()).as(bobPre.raw()).isEqualTo(200);
+        String bobToken = bobPre.data().path("token").asText();
+        TestHttp.Response removed = alice.request("DELETE",
+                "/api/workspaces/projects/" + p + "/members/" + bobId, null);
+        assertThat(removed.status()).as(removed.raw()).isEqualTo(200);
+        TestHttp.Response revoked = batch(bob, "delete", "project", p, List.of(cid),
+                deletePayload(List.of(deleteItem(cid, cv, bobToken))));
+        assertThat(revoked.status()).as(revoked.raw()).isIn(403, 404);
+        assertThat(alice.request("GET", ASSETS + "/" + cid, null).status()).isEqualTo(200);
     }
 }

@@ -1417,6 +1417,10 @@ public class AssetLibraryService {
                     throw be(400, "items 不能包含重复素材 ID", "INVALID_REQUEST");
                 }
             }
+            // items 与去重后的 assetIds 必须数量一致：缺少任一项确认信息都按请求级参数错误拒绝，不进入逐项执行。
+            if (deleteItems.size() != uniqueIds.size()) {
+                throw be(400, "items 必须与 assetIds 一一对应", "INVALID_REQUEST");
+            }
         }
         final Map<String, DeleteConfirmationItem> resolvedDeleteItems = deleteItems;
         List<BatchItemResult> results = new ArrayList<>(uniqueIds.size());
