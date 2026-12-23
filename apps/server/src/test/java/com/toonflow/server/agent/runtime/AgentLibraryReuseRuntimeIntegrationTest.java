@@ -64,6 +64,7 @@ class AgentLibraryReuseRuntimeIntegrationTest extends AbstractServerIntegrationT
 
     private TestHttp alice;
     private TestHttp bob;
+    private String aliceName;
     private String bobName;
     private long aliceId;
     private long bobId;
@@ -73,6 +74,7 @@ class AgentLibraryReuseRuntimeIntegrationTest extends AbstractServerIntegrationT
         assertThat(storageConfigured()).as("集成测试需要可用的 RustFS/S3 存储").isTrue();
         Object[] alicePair = registerNamed("agrt_alice", PASSWORD);
         alice = (TestHttp) alicePair[0];
+        aliceName = (String) alicePair[1];
         Object[] bobPair = registerNamed("agrt_bob", PASSWORD);
         bob = (TestHttp) bobPair[0];
         bobName = (String) bobPair[1];
@@ -113,10 +115,12 @@ class AgentLibraryReuseRuntimeIntegrationTest extends AbstractServerIntegrationT
         // 组装器注册：主助手与具备 asset 权限的专职子 Agent 都能看到素材库工具
         Toolkit mainToolkit = assembler.assemble(plainCtx);
         assertThat(mainToolkit.getToolNames()).contains(
-                "searchLibraryAssets", "listLibraryFolders", "organizeLibraryAsset", "copyLibraryAssetToProject");
+                "searchLibraryAssets", "listLibraryFolders", "organizeLibraryAsset", "copyLibraryAssetToProject")
+                .doesNotContain("assetOperator");
         Toolkit roleToolkit = assembler.assembleForRole(plainCtx, List.of(), SpecialistRole.GENERAL, null);
         assertThat(roleToolkit.getToolNames()).contains(
-                "searchLibraryAssets", "listLibraryFolders", "organizeLibraryAsset", "copyLibraryAssetToProject");
+                "searchLibraryAssets", "listLibraryFolders", "organizeLibraryAsset", "copyLibraryAssetToProject")
+                .doesNotContain("assetOperator");
         AssetLibraryToolkit aliceToolkit = new AssetLibraryToolkit(plainCtx, assetLibraryService, MAPPER);
 
         // 检索：只返回授权范围
@@ -261,6 +265,23 @@ class AgentLibraryReuseRuntimeIntegrationTest extends AbstractServerIntegrationT
                     .satisfies(ex -> assertThat(((BusinessException) ex).getStatus()).isEqualTo(403));
             assertThat(projectLibraryTotal(p2)).isZero();
             assertThat(projectLibraryTotal(p1)).isEqualTo(projectTotalBefore + 1);
+
+            // 确认等待期间撤销目标项目的成员资格：不能沿用确认之前的授权。
+            long revokedProject = createProject(bob, "撤权确认项目");
+            addMember(bob, revokedProject, aliceName, "editor");
+            Future<String> revoked = pool.submit(() -> confirmingToolkit.copyLibraryAssetToProject(imageId, revokedProject));
+            awaitEvents(events, 4);
+            TestHttp.Response removal = bob.request("DELETE",
+                    "/api/workspaces/projects/" + revokedProject + "/members/" + aliceId, null);
+            assertThat(removal.status()).isEqualTo(200);
+            questionBridge.answerQuestion(String.valueOf(aliceId), workspaceDir, events.get(3).callId(),
+                    new QuestionAnswerInput("确认导入", null, null, null));
+            assertThatThrownBy(() -> revoked.get(10, TimeUnit.SECONDS))
+                    .hasCauseInstanceOf(BusinessException.class);
+            TestHttp.Response afterRevocation = bob.request("GET",
+                    "/api/asset-library/assets?scope=project&projectId=" + revokedProject, null);
+            assertThat(afterRevocation.status()).isEqualTo(200);
+            assertThat(afterRevocation.data().path("total").asInt()).isZero();
         } finally {
             pool.shutdownNow();
             session.dispose();

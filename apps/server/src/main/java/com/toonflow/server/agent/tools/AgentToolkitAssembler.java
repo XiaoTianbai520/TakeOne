@@ -8,13 +8,11 @@ import com.toonflow.server.common.PathSandbox;
 import com.toonflow.server.media.service.DeclarativeMediaProviderEngine;
 import com.toonflow.server.media.service.MediaTaskService;
 import com.toonflow.server.proxy.AgentRuntimeClient;
-import com.toonflow.server.service.asset.AssetService;
 import com.toonflow.server.service.asset.AssetLibraryService;
 import com.toonflow.server.service.composition.CompositionService;
 import com.toonflow.server.service.ffmpeg.FfmpegExecuteService;
 import com.toonflow.server.service.ffmpeg.FfmpegPathGuard;
 import com.toonflow.server.service.skill.SkillService;
-import com.toonflow.server.service.workspace.WorkspaceService;
 import com.toonflow.server.service.workspacefile.WorkspaceFileService;
 import io.agentscope.core.tool.Toolkit;
 import org.springframework.beans.factory.annotation.Value;
@@ -29,9 +27,7 @@ import java.util.Objects;
 @Component
 public class AgentToolkitAssembler {
 
-    private final WorkspaceService workspaceService;
     private final WorkspaceFileService workspaceFileService;
-    private final AssetService assetService;
     private final AssetLibraryService assetLibraryService;
     private final CompositionService compositionService;
     private final FfmpegExecuteService ffmpegExecuteService;
@@ -46,9 +42,7 @@ public class AgentToolkitAssembler {
     private final ObjectMapper objectMapper;
 
     public AgentToolkitAssembler(
-            WorkspaceService workspaceService,
             WorkspaceFileService workspaceFileService,
-            AssetService assetService,
             AssetLibraryService assetLibraryService,
             CompositionService compositionService,
             FfmpegExecuteService ffmpegExecuteService,
@@ -62,9 +56,7 @@ public class AgentToolkitAssembler {
             ObjectMapper objectMapper,
             @Value("${toonflow.media.engine:java}") String mediaEngineMode
     ) {
-        this.workspaceService = workspaceService;
         this.workspaceFileService = workspaceFileService;
-        this.assetService = assetService;
         this.assetLibraryService = assetLibraryService;
         this.compositionService = compositionService;
         this.ffmpegExecuteService = ffmpegExecuteService;
@@ -94,8 +86,6 @@ public class AgentToolkitAssembler {
         Toolkit toolkit = new Toolkit();
 
         toolkit.registerTool(new WorkspaceToolkit(context, workspaceFileService, objectMapper));
-        toolkit.registerTool(new AssetToolkit(
-                context, assetService, workspaceService, pathSandbox, objectMapper, workspaceFileService));
         toolkit.registerTool(new AssetLibraryToolkit(context, assetLibraryService, objectMapper));
         toolkit.registerTool(new CompositionToolkit(context, compositionService, objectMapper));
         toolkit.registerTool(new FfmpegToolkit(
@@ -147,8 +137,6 @@ public class AgentToolkitAssembler {
             toolkit.registerTool(new WorkspaceToolkit(context, workspaceFileService, objectMapper));
         }
         if (effectiveRole.allows("asset")) {
-            toolkit.registerTool(new AssetToolkit(
-                    context, assetService, workspaceService, pathSandbox, objectMapper, workspaceFileService));
             toolkit.registerTool(new AssetLibraryToolkit(context, assetLibraryService, objectMapper));
         }
         if (effectiveRole.allows("ffmpeg")) {
