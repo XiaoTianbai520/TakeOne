@@ -33,9 +33,9 @@ function isOverlayTarget(target: Node) {
   return !!element?.closest(".el-overlay, .el-popper, .el-message-box, [role='dialog']");
 }
 
-function isTriggerFor(target: Node, id: string) {
+function isTrigger(target: Node) {
   const element = target instanceof Element ? target : target.parentElement;
-  return !!element?.closest(`[data-floating-trigger="${id}"]`);
+  return !!element?.closest("[data-floating-trigger]");
 }
 
 function hasVisibleOverlay() {
@@ -56,7 +56,7 @@ function onPointerDown(event: PointerEvent) {
   if (isOverlayTarget(target)) return;
   const element = top.element();
   if (element && element.contains(target)) return;
-  if (isTriggerFor(target, top.id)) return;
+  if (isTrigger(target)) return;
   top.onOutside(target);
 }
 

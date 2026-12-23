@@ -721,7 +721,7 @@ async function verifyTheme(browser, baseUrl, theme) {
   const filtered = await page.locator(".quickOpen .resultItem .label").allInnerTexts();
   assertCondition(filtered.length > 0 && filtered.every((t) => t.toLowerCase().includes("script") || t.includes("脚本")), `[${theme}] 快速打开过滤不生效: ${filtered.join(",")}`);
   await page.keyboard.press("Escape");
-  await page.waitForTimeout(200);
+  await quickDialog.waitFor({ state: "hidden", timeout: 1500 }).catch(() => {});
   assertCondition(!(await quickDialog.isVisible().catch(() => false)), `[${theme}] Esc 未关闭快速打开`);
   assertCondition(await assetPanel.isVisible(), `[${theme}] 关闭快速打开时误关了素材库浮窗`);
   await page.keyboard.press("Escape");

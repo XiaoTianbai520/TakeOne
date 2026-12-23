@@ -154,6 +154,7 @@
               variant="subtle"
               aria-label="快速打开"
               aria-haspopup="dialog"
+              data-floating-trigger="quickOpen"
               title="快速打开文件或节点（Ctrl+P）"
               @click="openShellQuickOpen">
               <template #icon><icon-search :size="17" /></template>快速打开
