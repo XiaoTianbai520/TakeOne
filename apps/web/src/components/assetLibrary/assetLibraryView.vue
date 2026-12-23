@@ -495,7 +495,7 @@
       @updated="onAssetUpdated"
       @deleted="onAssetDeleted"
       @profiles-changed="onProfileAssociationChanged"
-      @update-content="openContentUpdate" />
+      @updateContent="openContentUpdate" />
 
     <assetContentUpdateDialog
       v-model="contentUpdateOpen"

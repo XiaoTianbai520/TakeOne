@@ -3,6 +3,7 @@ package com.toonflow.server.service.composition;
 import com.toonflow.server.storage.ObjectStorage;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import org.slf4j.Logger;
@@ -165,8 +166,15 @@ public class CompositionInputGuard {
      */
     public void cleanupEligibleObjects() {
         try {
-            transactionTemplate.executeWithoutResult(status -> {
-                List<StaleObjectRow> rows = jdbc.query("""
+            List<String> skippedKeys = new ArrayList<>();
+            while (true) {
+                String exclusion = skippedKeys.isEmpty() ? "" : "\n AND s.object_key NOT IN (:skippedKeys)";
+                // 短事务只查询一批可清理对象并立刻结束，远程存储删除不在数据库事务内执行，避免拖垮连接池。
+                MapSqlParameterSource params = new MapSqlParameterSource();
+                if (!skippedKeys.isEmpty()) {
+                    params.addValue("skippedKeys", skippedKeys);
+                }
+                List<StaleObjectRow> rows = transactionTemplate.execute(status -> jdbc.query("""
                         SELECT s.object_key, s.asset_id, s.asset_version
                         FROM asset_stale_object s
                         WHERE NOT EXISTS (
@@ -182,22 +190,45 @@ public class CompositionInputGuard {
                               AND (a.object_key = s.object_key
                                    OR a.thumbnail_key = s.object_key
                                    OR a.preview_key = s.object_key)
-                        )
+                        )""" + exclusion + """
+
                         ORDER BY s.object_key
+                        LIMIT 100
                         FOR UPDATE OF s SKIP LOCKED
-                        """, (rs, rowNum) -> new StaleObjectRow(rs.getString("object_key"), rs.getString("asset_id"),
-                                rs.getLong("asset_version")));
+                        """, params, (rs, rowNum) -> new StaleObjectRow(rs.getString("object_key"),
+                        rs.getString("asset_id"), rs.getLong("asset_version"))));
+                if (rows == null || rows.isEmpty()) {
+                    return;
+                }
                 for (StaleObjectRow row : rows) {
                     try {
                         storage.delete(row.objectKey());
-                        jdbc.update("DELETE FROM asset_stale_object WHERE object_key = :key",
-                                Map.of("key", row.objectKey()));
+                        // 删除对象成功后再用短事务条件删行；删除前再次确认未被活跃合成或活动素材重新引用。
+                        transactionTemplate.executeWithoutResult(status -> jdbc.update("""
+                                DELETE FROM asset_stale_object s
+                                WHERE s.object_key = :key
+                                  AND NOT EXISTS (
+                                      SELECT 1 FROM composition_input ci
+                                      JOIN composition_job cj ON cj.id = ci.job_id
+                                      WHERE cj.status IN ('queued', 'running')
+                                        AND (ci.object_key = s.object_key
+                                             OR (ci.asset_id = s.asset_id AND ci.asset_version = s.asset_version))
+                                  )
+                                  AND NOT EXISTS (
+                                      SELECT 1 FROM asset_item a
+                                      WHERE a.status = 'ready' AND a.deleted_at IS NULL
+                                        AND (a.object_key = s.object_key
+                                             OR a.thumbnail_key = s.object_key
+                                             OR a.preview_key = s.object_key)
+                                  )
+                                """, Map.of("key", row.objectKey())));
                     } catch (RuntimeException exception) {
+                        skippedKeys.add(row.objectKey());
                         log.warn("延迟清理旧对象失败 assetId={} version={}: {}", row.assetId(), row.assetVersion(),
                                 exception.getClass().getSimpleName());
                     }
                 }
-            });
+            }
         } catch (RuntimeException exception) {
             log.warn("延迟清理旧对象批次失败: {}", exception.getClass().getSimpleName());
         }

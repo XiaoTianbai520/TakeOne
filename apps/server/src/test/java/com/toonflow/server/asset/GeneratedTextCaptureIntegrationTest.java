@@ -37,6 +37,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -263,14 +264,24 @@ class GeneratedTextCaptureIntegrationTest extends AbstractServerIntegrationTest 
                 + "&sessionFile=" + enc(sessionFile), null);
         assertThat(editorSession.status()).isIn(403, 404);
 
-        // 重发同一条用户消息（稳定 sourceRunId=用户消息 ID）：不重复收录
+        // resendFrom 重新生成的新回复属于新的助手消息，应独立收录为新的项目产物
         TestHttp.Response retry = owner.request("POST", "/api/agent", agentBody(projectId, secretPrompt,
                 sessionFile, userMessageId));
         assertThat(retry.status()).as(retry.raw()).isEqualTo(200);
         JsonNode retryDone = parseNdjson(retry.raw()).stream()
                 .filter(e -> "done".equals(e.path("type").asText())).findFirst().orElseThrow();
-        assertThat(retryDone.path("assetId").asText()).isEqualTo(assetId);
-        assertThat(listAssets(owner, projectId, "artifacts").path("total").asLong()).isEqualTo(1);
+        String retryAssetId = retryDone.path("assetId").asText();
+        assertThat(retryAssetId).isNotBlank().isNotEqualTo(assetId);
+        assertThat(listAssets(owner, projectId, "artifacts").path("total").asLong()).isEqualTo(2);
+
+        // 同一条助手消息的重复完成回调按助手消息 ID 幂等：重放返回既有产物，不新增条目
+        String firstAssistantMessageId = assistantMessageId(sessionFile, 0);
+        List<CapturedAsset> replay = captureService.captureText(new TextCaptureRequest(ownerId, projectId,
+                firstAssistantMessageId, "agent", MAPPER.createObjectNode(), PROVIDER_ID, MODEL_ID,
+                List.of(new Output("assistant-text-replay.md", "text/markdown",
+                        generated.getBytes(StandardCharsets.UTF_8)))));
+        assertThat(replay).extracting(CapturedAsset::assetId).containsExactly(assetId);
+        assertThat(listAssets(owner, projectId, "artifacts").path("total").asLong()).isEqualTo(2);
 
         // 助手失败与取消：不生成条目
         long failedProject = createProject(owner, "助手文本失败");
@@ -563,6 +574,10 @@ class GeneratedTextCaptureIntegrationTest extends AbstractServerIntegrationTest 
                 "/api/asset-library/assets/" + assetId + "/workflow/snapshot", Map.of());
         assertThat(snapshot.status()).as(snapshot.raw()).isEqualTo(400);
         assertThat(snapshot.dataText("code")).isEqualTo("WORKFLOW_NOT_AVAILABLE");
+        TestHttp.Response editorSnapshot = editor.request("POST",
+                "/api/asset-library/assets/" + assetId + "/workflow/snapshot", Map.of());
+        assertThat(editorSnapshot.status()).as(editorSnapshot.raw()).isEqualTo(403);
+        assertThat(editorSnapshot.errorCode()).isEqualTo("FORBIDDEN_ROLE");
         TestHttp.Response savePreserve = owner.request("POST",
                 "/api/asset-library/assets/" + assetId + "/save",
                 Map.of("scope", "personal", "preserveWorkflow", true));
@@ -771,6 +786,30 @@ class GeneratedTextCaptureIntegrationTest extends AbstractServerIntegrationTest 
             body.put("resendFrom", resendFrom);
         }
         return body;
+    }
+
+    private String assistantMessageId(String sessionFile, int index) throws Exception {
+        String sessionId = sessionFile.endsWith(".jsonl")
+                ? sessionFile.substring(0, sessionFile.length() - ".jsonl".length()) : sessionFile;
+        AtomicReference<String> holder = new AtomicReference<>("");
+        sql(statement -> {
+            try (java.sql.ResultSet rs = statement.executeQuery(
+                    "SELECT id FROM agent_message WHERE session_id = '" + sessionId.replace("'", "''")
+                            + "' AND role = 'assistant' ORDER BY seq")) {
+                int current = 0;
+                while (rs.next()) {
+                    if (current++ == index) {
+                        holder.set(rs.getString(1));
+                        break;
+                    }
+                }
+            } catch (java.sql.SQLException exception) {
+                throw new RuntimeException(exception);
+            }
+        });
+        String id = holder.get();
+        assertThat(id).isNotBlank();
+        return id;
     }
 
     private static JsonNode parseSseRaw(String raw) {

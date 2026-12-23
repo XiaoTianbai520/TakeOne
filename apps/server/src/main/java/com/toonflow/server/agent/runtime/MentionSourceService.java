@@ -9,6 +9,7 @@ import com.toonflow.server.service.asset.AssetDtos;
 import com.toonflow.server.service.asset.AssetLibraryService;
 import com.toonflow.server.service.asset.AssetService;
 import com.toonflow.server.service.asset.SandboxedFiles;
+import com.toonflow.server.service.migration.LegacyStorageMigrationService;
 import com.toonflow.server.service.workspacefile.FileEntryView;
 import com.toonflow.server.service.workspacefile.WorkspaceFileService;
 import java.io.IOException;
@@ -35,6 +36,8 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.regex.Pattern;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 /**
@@ -144,16 +147,26 @@ public class MentionSourceService {
     private final AssetLibraryService assetLibraryService;
     private final ObjectMapper objectMapper;
     private final WorkspaceFileService workspaceFileService;
+    private final ObjectProvider<LegacyStorageMigrationService> legacyStorageMigrationProvider;
 
     public MentionSourceService(PathSandbox sandbox, SandboxedFiles sandboxedFiles,
             AssetService assetService, AssetLibraryService assetLibraryService, ObjectMapper objectMapper,
             WorkspaceFileService workspaceFileService) {
+        this(sandbox, sandboxedFiles, assetService, assetLibraryService, objectMapper, workspaceFileService, null);
+    }
+
+    @Autowired
+    public MentionSourceService(PathSandbox sandbox, SandboxedFiles sandboxedFiles,
+            AssetService assetService, AssetLibraryService assetLibraryService, ObjectMapper objectMapper,
+            WorkspaceFileService workspaceFileService,
+            ObjectProvider<LegacyStorageMigrationService> legacyStorageMigrationProvider) {
         this.sandbox = sandbox;
         this.sandboxedFiles = sandboxedFiles;
         this.assetService = assetService;
         this.assetLibraryService = assetLibraryService;
         this.objectMapper = objectMapper;
         this.workspaceFileService = workspaceFileService;
+        this.legacyStorageMigrationProvider = legacyStorageMigrationProvider;
     }
 
     public Object query(long userId, Path workspaceDirectory, String operation, String canvasId, String nodeId,
@@ -178,9 +191,15 @@ public class MentionSourceService {
                 ? logicalSource(userId, logicalProjectId) : legacySource(workspaceDirectory);
         return switch (operation) {
             case "canvases" -> paginateList(listCanvases(source), query, cursor, pageSize);
-            case "assets" -> scope == null || scope.isBlank()
-                    ? queryAssets(userId, path, query, cursor, pageSize)
-                    : queryLibraryAssets(userId, scope, projectId, path, query, cursor, pageSize);
+            case "assets" -> {
+                if (scope == null || scope.isBlank()) {
+                    if (legacyDirectoryDisabled()) {
+                        throw legacyStorageDisabled();
+                    }
+                    yield queryAssets(userId, path, query, cursor, pageSize);
+                }
+                yield queryLibraryAssets(userId, scope, projectId, path, query, cursor, pageSize);
+            }
             case "folders" -> queryLibraryFolders(userId, scope, projectId);
             case "selectAsset" -> {
                 if (assetId != null && !assetId.isBlank()) {
@@ -188,6 +207,9 @@ public class MentionSourceService {
                 }
                 if (path == null || path.isBlank()) {
                     throw new BusinessException(400, "请选择素材", null);
+                }
+                if (legacyDirectoryDisabled()) {
+                    throw legacyStorageDisabled();
                 }
                 yield selectAsset(userId, path);
             }
@@ -217,6 +239,17 @@ public class MentionSourceService {
             }
             default -> throw new BusinessException(400, "不支持的引用来源操作", null);
         };
+    }
+
+    private boolean legacyDirectoryDisabled() {
+        LegacyStorageMigrationService migration = legacyStorageMigrationProvider == null
+                ? null : legacyStorageMigrationProvider.getIfAvailable();
+        return migration != null && migration.legacyEndpointsDisabled();
+    }
+
+    private static BusinessException legacyStorageDisabled() {
+        return new BusinessException(409, "旧本地存储接口已停用，请使用对象存储主读路径",
+                Map.of("code", "LEGACY_STORAGE_DISABLED"));
     }
 
     /** 画布引用读取来源：切换前为旧工作区目录，切换后为逻辑文件层（RustFS）。 */

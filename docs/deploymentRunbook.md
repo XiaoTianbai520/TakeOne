@@ -194,7 +194,7 @@ curl -fsS --max-time 10 http://127.0.0.1:3100/api/auth/bootstrap >/dev/null
 
 ### 8.1 切换前检查
 
-1. **版本与前置**：确认待发布镜像基于 `fa725fa`（全部 17 张工单已合入）并包含 `ticket/code-review-fixes` 的运行时收口改动；Flyway 迁移脚本包含 V1–V23（V15 新增 `storage_migration_job`、`storage_migration_entry`、`storage_migration_issue`、`storage_migration_state`；V20 删除确认、V21 分析请求摘要、V22 素材最近使用、V23 素材个人收藏/最近使用按创作者隔离；项目空间历史共享值保留原列且不归属成员）。任一前置缺失即中止。
+1. **版本与前置**：确认待发布镜像基于 `fa725fa`（全部 17 张工单已合入）并包含 `ticket/code-review-fixes` 的运行时收口改动；Flyway 迁移脚本覆盖 V1–V26 与 V30（V27–V29 为并行工单保留空号；V15 新增 `storage_migration_job`、`storage_migration_entry`、`storage_migration_issue`、`storage_migration_state`；V20 删除确认、V21 分析请求摘要、V22 素材最近使用、V23 素材个人收藏/最近使用按创作者隔离、V24 存储清理任务与墓碑、V25 素材原件内容更新会话、V26 合成输入版本与引用保护、V30 迁移条目唯一键纳入归属维度；项目空间历史共享值保留原列且不归属成员）。任一前置缺失即中止。
 2. **备份**：按第 3 节闸门完成 PostgreSQL 备份，并用 `pg_restore --list` 核对对象；对 `TOONFLOW_DATA_DIR`（线上 `/data/toonflow`）做只读快照或文件级备份并记录校验和。迁移、切换、回滚都不会删除或改写旧业务文件，但备份仍是误操作与磁盘故障的唯一兜底。
 3. **对象存储就绪**：确认 RustFS endpoint、bucket 与凭据仅通过环境变量（`TOONFLOW_STORAGE_*`，参考 `.env.example`）注入，且不会进入日志、清单或报告；确认后端可公开读取目标前缀 `migrations/<jobId>/`，桶有足够容量与正确策略。不得把既有 `ragent-assets/`、`ragent-sources/` 桶内容当作迁移目标。
    - **浏览器直传 CORS**：`TOONFLOW_STORAGE_CORS_ORIGINS` 只列部署实际使用的精确来源（协议 + 主机 + 端口，如 `https://takeone.example.com`），禁止 `*`；开发默认包含 `5173`（Vite）与 `3000`（Java 同源预览/正式端口），E2E 由隔离测试桶追加随机端口。预签名 URL 仍按对象、操作与有效期受限。完整配置与传输失败排障见 8.7。
@@ -238,7 +238,7 @@ curl -fsS -b admin.cookies -H 'Content-Type: application/json' \
 2. **切换后行为**：
    - 旧 `/api/assets/**` 与 `/api/ffmpeg/execute` 入口返回 `409 LEGACY_STORAGE_DISABLED`；`/api/ai/**`、`/api/comfyui/**` 与智能体运行时只走对象存储与逻辑文件层（`#33/#38/#39` 已合入并完成收口）。
    - `WorkspaceDirectoryMigrationService` 在 `cutover` 态跳过旧项目目录移动/重建；项目访问、项目删除、移出成员、管理员删号不再创建、移动、清理旧本地目录或做旧快照同步，旧文件保留原位以支持回滚。
-   - 切换后不再向旧本地工作区写业务文件或兼容镜像：`ProjectAccess.workspaceRef()` 返回 `logical://project/<projectId>`，媒体生成只用临时执行目录并经 `GeneratedAssetCaptureService` + `WorkspaceFileService` 落逻辑工作区；`AssetToolkit`/`FfmpegToolkit`/`MediaGenerationToolkit` 只经逻辑文件层读写；无项目的试运行不落业务文件。旧本地目录只作为离线迁移源与回滚保留。
+   - 切换后不再向旧本地工作区写业务文件或兼容镜像：`ProjectAccess.workspaceRef()` 返回 `logical://project/<projectId>`，媒体生成只用临时执行目录并经 `GeneratedAssetCaptureService` + `WorkspaceFileService` 落逻辑工作区；`AssetLibraryToolkit`/`FfmpegToolkit`/`MediaGenerationToolkit` 及助手引用只经对象存储与逻辑文件层读写；无项目的试运行不落业务文件。旧本地目录只作为离线迁移源与回滚保留。
 3. **重启与公开读取验收**：分别以空环境和通过校验的存量环境启动，确认 Flyway 幂等、状态仍为 `cutover`、旧目录未被新建或删除；登录后从浏览器与 HTTP 验证画布、文档、个人技能、助手引用、项目权限、生成与成片回放。隔离环境未能执行的部分见 8.5/8.6，不得以集成测试替代浏览器验收。
 4. **回滚**：
 

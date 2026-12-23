@@ -63,7 +63,18 @@ public class StorageCleanupService {
                 FROM asset_upload u JOIN asset_item a ON a.id = u.asset_id
                 WHERE a.project_id = ?
                 """);
+        registerContentUpdates(SCOPE_PROJECT, projectId, """
+                SELECT u.staging_key,
+                       CASE WHEN u.status = 'pending' AND u.expires_at > now()
+                            THEN u.expires_at ELSE NULL END AS repeat_until
+                FROM asset_content_update u JOIN asset_item a ON a.id = u.asset_id
+                WHERE a.project_id = ?
+                """);
         registerCompositionStaging(projectId);
+        jdbc.update("""
+                DELETE FROM asset_stale_object
+                WHERE asset_id IN (SELECT id FROM asset_item WHERE project_id = ?)
+                """, projectId);
         jdbc.update("""
                 DELETE FROM asset_workflow_reuse
                 WHERE asset_id::text IN (SELECT id FROM asset_item WHERE project_id = ?)
@@ -100,6 +111,17 @@ public class StorageCleanupService {
                 FROM asset_upload u
                 WHERE u.uploader_user_id = ?
                 """);
+        registerContentUpdates(SCOPE_PERSONAL, userId, """
+                SELECT u.staging_key,
+                       CASE WHEN u.status = 'pending' AND u.expires_at > now()
+                            THEN u.expires_at ELSE NULL END AS repeat_until
+                FROM asset_content_update u
+                WHERE u.uploader_user_id = ?
+                """);
+        jdbc.update("""
+                DELETE FROM asset_stale_object
+                WHERE asset_id IN (SELECT id FROM asset_item WHERE scope = 'personal' AND owner_user_id = ?)
+                """, userId);
     }
 
     /** 账号已删除后的清理重试：personal 任务与其名下已删除项目的 project 任务一并重试，任一失败仍返回 424。 */
@@ -185,6 +207,27 @@ public class StorageCleanupService {
                     INSERT INTO storage_cleanup_action(scope, scope_id, prefix, multipart_key, multipart_id, repeat_until)
                     VALUES (?, ?, ?, ?, ?, ?)
                     """, scope, id, prefix, upload.stagingKey(), upload.s3UploadId(), upload.repeatUntil());
+        }
+    }
+
+    private record ContentUpdateTarget(String stagingKey, OffsetDateTime repeatUntil) {
+    }
+
+    private void registerContentUpdates(String scope, long id, String sql) {
+        if (!properties.isConfigured()) {
+            return;
+        }
+        List<ContentUpdateTarget> updates = jdbc.query(sql, (rs, rowNum) -> new ContentUpdateTarget(
+                rs.getString("staging_key"), rs.getObject("repeat_until", OffsetDateTime.class)), id);
+        for (ContentUpdateTarget update : updates) {
+            if (update.stagingKey() == null || update.stagingKey().isBlank()) {
+                continue;
+            }
+            // 仍有效的预签名内容更新会话可在删除后写入暂存对象，保留清理目标直到会话过期。
+            jdbc.update("""
+                    INSERT INTO storage_cleanup_action(scope, scope_id, prefix, repeat_until)
+                    VALUES (?, ?, ?, ?)
+                    """, scope, id, update.stagingKey(), update.repeatUntil());
         }
     }
 
