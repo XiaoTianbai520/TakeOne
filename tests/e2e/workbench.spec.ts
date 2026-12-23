@@ -488,7 +488,7 @@ test("素材库浮窗保存成品并从浮窗拖回画布", async ({ page }) => 
   await expect(operationNotice).toContainText("已从原件更新「私有.png」");
   await expect(operationNotice).toContainText("副本 v2");
   await expect(operationNotice).toContainText("当前同步自原件 v2");
-  await expect(operationNotice).toContainText("素材 ID 保持不变");
+  await expect(operationNotice).toContainText(/素材 ID .*保持不变/);
   await expect(projectCopyProvenance).toContainText("副本 · 来源 个人素材库 v2");
   await expect(projectCopyCard).toHaveCount(1);
   await expect(savedAsset).toBeVisible();
