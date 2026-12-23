@@ -155,7 +155,7 @@ public class WorkspaceFileService {
         }
         entries.sort(Comparator.comparing(FileEntryView::type).thenComparing(FileEntryView::name));
         boolean empty = dir.isEmpty() && entries.isEmpty();
-        return new FileListing(dir, empty, entries);
+        return new FileListing(Long.toString(pid), empty, entries);
     }
 
     /**

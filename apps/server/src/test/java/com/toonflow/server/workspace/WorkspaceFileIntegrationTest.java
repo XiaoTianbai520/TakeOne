@@ -229,10 +229,12 @@ class WorkspaceFileIntegrationTest extends AbstractServerIntegrationTest {
         TestHttp.Response rootList = owner.request("GET",
                 "/api/workspaces/files/list?projectId=" + projectId, null);
         assertThat(rootList.status()).as(rootList.raw()).isEqualTo(200);
+        assertThat(rootList.dataText("directory")).isEqualTo(Long.toString(projectId));
         assertThat(entryNames(rootList)).containsExactlyInAnyOrder("notes", "docs");
         TestHttp.Response notesList = owner.request("GET",
                 "/api/workspaces/files/list?projectId=" + projectId + "&path=" + enc("notes"), null);
         assertThat(notesList.status()).as(notesList.raw()).isEqualTo(200);
+        assertThat(notesList.dataText("directory")).isEqualTo(Long.toString(projectId));
         assertThat(entryNames(notesList)).containsExactly("hello.txt");
         assertThat(notesList.data().path("entries").get(0).path("revision").asText()).isEqualTo("2");
         TestHttp.Response flat = owner.request("GET",
