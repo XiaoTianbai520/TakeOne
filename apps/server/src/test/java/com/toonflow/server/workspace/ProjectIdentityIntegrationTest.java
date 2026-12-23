@@ -93,7 +93,14 @@ class ProjectIdentityIntegrationTest extends AbstractServerIntegrationTest {
         Files.deleteIfExists(physical);
         assertThat(owner.putBytes("/api/workspaces/files/write?projectId=" + projectId + "&path=note.txt",
                 "hello".getBytes(StandardCharsets.UTF_8)).status()).isEqualTo(200);
-        assertThat(Files.readString(physical.resolve("note.txt"))).isEqualTo("hello");
+        assertThat(owner.request("GET", "/api/workspaces/files/read?projectId=" + projectId + "&path=note.txt",
+                null).raw()).isEqualTo("hello");
+        assertThat(new String(logicalWorkspaceBytes(projectId, userId(owner), "note.txt"), StandardCharsets.UTF_8))
+                .isEqualTo("hello");
+        // 即使有人删除遗留物理目录中的同名文件，公开读取仍以 RustFS 逻辑文件为准。
+        Files.deleteIfExists(physical.resolve("note.txt"));
+        assertThat(owner.request("GET", "/api/workspaces/files/read?projectId=" + projectId + "&path=note.txt",
+                null).raw()).isEqualTo("hello");
     }
 
     @Test
@@ -132,7 +139,10 @@ class ProjectIdentityIntegrationTest extends AbstractServerIntegrationTest {
                 .contains("\"id\":" + secondId).contains(name);
         assertThat(owner.request("GET", "/api/workspaces/files/read?projectId=" + secondId + "&path=marker.txt",
                 null).raw()).isEqualTo("second-project");
-        assertThat(Files.readString(physicalDirectory(firstId).resolve("marker.txt"))).isEqualTo("first-project");
+        assertThat(owner.request("GET", "/api/workspaces/files/read?projectId=" + firstId + "&path=marker.txt",
+                null).raw()).isEqualTo("first-project");
+        assertThat(new String(logicalWorkspaceBytes(firstId, userId(owner), "marker.txt"), StandardCharsets.UTF_8))
+                .isEqualTo("first-project");
     }
 
     @Test
@@ -153,7 +163,6 @@ class ProjectIdentityIntegrationTest extends AbstractServerIntegrationTest {
         String key = Long.toString(projectId);
         addMember(owner, projectId, managerName, "manager");
         addMember(owner, projectId, editorName, "editor");
-        Path physical = physicalDirectory(projectId);
         assertThat(owner.putBytes("/api/workspaces/files/write?projectId=" + projectId + "&path=asset.txt",
                 "payload".getBytes(StandardCharsets.UTF_8)).status()).isEqualTo(200);
 
@@ -167,7 +176,8 @@ class ProjectIdentityIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(renamed.dataText("directory")).isEqualTo(key);
         assertThat(renamed.dataText("path")).isEqualTo(key);
         assertThat(renamed.dataText("name")).isEqualTo("身份保持项目-改名");
-        assertThat(Files.readString(physical.resolve("asset.txt"))).isEqualTo("payload");
+        assertThat(new String(logicalWorkspaceBytes(projectId, ownerId, "asset.txt"), StandardCharsets.UTF_8))
+                .isEqualTo("payload");
 
         // 转让后项目 ID 与成果不变，目标成员成为 owner，原 owner 降为 manager。
         TestHttp.Response transferred = owner.request("POST", "/api/workspaces/projects/" + projectId + "/transfer",
@@ -177,7 +187,10 @@ class ProjectIdentityIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(transferred.dataText("directory")).isEqualTo(key);
         assertThat(transferred.dataText("path")).isEqualTo(key);
         assertThat(transferred.dataText("role")).isEqualTo("manager");
-        assertThat(Files.readString(physical.resolve("asset.txt"))).isEqualTo("payload");
+        assertThat(manager.request("GET", "/api/workspaces/files/read?projectId=" + projectId + "&path=asset.txt",
+                null).raw()).isEqualTo("payload");
+        assertThat(new String(logicalWorkspaceBytes(projectId, managerId, "asset.txt"), StandardCharsets.UTF_8))
+                .isEqualTo("payload");
 
         assertThat(manager.request("GET", "/api/workspaces/check?projectId=" + projectId, null)
                 .dataText("role")).isEqualTo("owner");
@@ -207,7 +220,8 @@ class ProjectIdentityIntegrationTest extends AbstractServerIntegrationTest {
                 .raw()).isEqualTo("payload");
         assertThat(editor.request("PATCH", "/api/workspaces/projects/" + projectId,
                 Map.of("name", "still-denied")).status()).isEqualTo(403);
-        assertThat(Files.readString(physical.resolve("asset.txt"))).isEqualTo("payload");
+        assertThat(new String(logicalWorkspaceBytes(projectId, ownerId, "asset.txt"), StandardCharsets.UTF_8))
+                .isEqualTo("payload");
     }
 
     @Test
@@ -264,7 +278,8 @@ class ProjectIdentityIntegrationTest extends AbstractServerIntegrationTest {
                 Map.of("username", leaverName, "role", "editor")).status()).isEqualTo(403);
 
         // 成员移除/退出不搬动或删除共享成果。
-        assertThat(Files.readString(physicalDirectory(projectId).resolve("shared.txt"))).isEqualTo("keep-me");
+        assertThat(new String(logicalWorkspaceBytes(projectId, userId(owner), "shared.txt"), StandardCharsets.UTF_8))
+                .isEqualTo("keep-me");
         assertThat(owner.request("GET", "/api/workspaces/files/read?projectId=" + projectId
                 + "&path=shared.txt", null).raw()).isEqualTo("keep-me");
     }
@@ -296,7 +311,8 @@ class ProjectIdentityIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(admin.request("PATCH", "/api/workspaces/projects/" + projectId,
                 Map.of("name", "admin-rename")).status()).isEqualTo(403);
         assertThat(admin.request("DELETE", "/api/workspaces/projects/" + projectId, null).status()).isEqualTo(403);
-        assertThat(Files.readString(physicalDirectory(projectId).resolve("secret.txt"))).isEqualTo("secret");
+        assertThat(new String(logicalWorkspaceBytes(projectId, userId(owner), "secret.txt"), StandardCharsets.UTF_8))
+                .isEqualTo("secret");
         assertThat(owner.request("GET", "/api/workspaces/files/read?projectId=" + projectId + "&path=secret.txt", null)
                 .raw()).isEqualTo("secret");
     }
