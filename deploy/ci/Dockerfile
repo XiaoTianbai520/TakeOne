@@ -7,7 +7,7 @@ ENV DEBIAN_FRONTEND=noninteractive \
     LC_ALL=C.UTF-8
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates curl git xz-utils \
+    && apt-get install -y --no-install-recommends ca-certificates curl ffmpeg git xz-utils \
     && rm -rf /var/lib/apt/lists/*
 
 COPY --from=maven:3.9-eclipse-temurin-21 /opt/java/openjdk /opt/java/openjdk
@@ -27,7 +27,7 @@ RUN curl -fsSL --retry 5 --retry-delay 3 --connect-timeout 20 --max-time 900 \
 
 ENV PATH=/opt/node/bin:$PATH
 
-RUN bun --version && node --version && npm --version && java -version && mvn -version
+RUN bun --version && node --version && npm --version && java -version && mvn -version && ffmpeg -version && ffprobe -version
 
 # 安装与 bun.lock 锁定版本一致的 Chromium 及系统依赖，供 BrowserIT / Playwright 使用。
 RUN mkdir -p /opt/pw \
