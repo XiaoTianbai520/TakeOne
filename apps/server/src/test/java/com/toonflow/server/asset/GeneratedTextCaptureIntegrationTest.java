@@ -365,6 +365,65 @@ class GeneratedTextCaptureIntegrationTest extends AbstractServerIntegrationTest 
     // ================================================================== 用例 5：文本多产物逐项完整、幂等与脱敏
 
     @Test
+    void projectEditorCanCurateOwnGeneratedTextArtifactButNotAnotherCreators() throws Exception {
+        stub.reset();
+        stub.responseText = "编辑者本人的文本生成产物。";
+        long projectId = createProject(owner, "文本产物编辑者精选");
+        addMember(owner, projectId, editorName, "editor");
+
+        JsonNode ownDone = findEvent(canvasGenerate(editor, projectId, "编辑者文本请求",
+                "canvas-editor-curate-" + UUID.randomUUID(), "canvas-ed", "node-ed"), "done");
+        assertThat(ownDone).as("编辑者画布文本生成应完成").isNotNull();
+        String ownAssetId = ownDone.path("assetId").asText();
+        String ownPath = "/api/asset-library/assets/" + ownAssetId;
+        TestHttp.Response ownDetail = editor.request("GET", ownPath, null);
+        assertThat(ownDetail.status()).as(ownDetail.raw()).isEqualTo(200);
+        assertThat(ownDetail.data().path("origin").asText()).isEqualTo("generated");
+        assertThat(ownDetail.data().path("capabilities").path("canCurate").asBoolean()).isTrue();
+        TestHttp.Response curated = editor.request("PATCH", ownPath, Map.of("expectedVersion", 1, "curated", true));
+        assertThat(curated.status()).as(curated.raw()).isEqualTo(200);
+        assertThat(curated.data().path("id").asText()).isEqualTo(ownAssetId);
+        assertThat(curated.data().path("curated").asBoolean()).isTrue();
+        assertThat(owner.request("GET", ownPath, null).data().path("curated").asBoolean()).isTrue();
+        assertThat(listAssets(owner, projectId, "library").path("items").get(0).path("id").asText())
+                .isEqualTo(ownAssetId);
+
+        // 所有者生成的另一份文本产物：编辑者只能查看，不可精选
+        stub.reset();
+        stub.responseText = "所有者生成的文本产物。";
+        JsonNode ownerDone = findEvent(canvasGenerate(owner, projectId, "所有者文本请求",
+                "canvas-owner-curate-" + UUID.randomUUID(), "canvas-ow", "node-ow"), "done");
+        assertThat(ownerDone).isNotNull();
+        String ownerAssetId = ownerDone.path("assetId").asText();
+        String ownerPath = "/api/asset-library/assets/" + ownerAssetId;
+        TestHttp.Response ownerDetail = editor.request("GET", ownerPath, null);
+        assertThat(ownerDetail.status()).as(ownerDetail.raw()).isEqualTo(200);
+        assertThat(ownerDetail.data().path("capabilities").path("canCurate").asBoolean()).isFalse();
+        JsonNode editorArtifacts = listAssets(editor, projectId, "artifacts");
+        assertThat(editorArtifacts.path("total").asLong()).isEqualTo(2);
+        for (JsonNode item : editorArtifacts.path("items")) {
+            boolean own = ownAssetId.equals(item.path("id").asText());
+            assertThat(item.path("capabilities").path("canCurate").asBoolean())
+                    .as(item.path("name").asText()).isEqualTo(own);
+        }
+        TestHttp.Response ownerDenied = editor.request("PATCH", ownerPath,
+                Map.of("expectedVersion", 1, "curated", true));
+        assertThat(ownerDenied.status()).as(ownerDenied.raw()).isEqualTo(403);
+        assertThat(ownerDenied.errorCode()).isEqualTo("FORBIDDEN_ROLE");
+        assertThat(owner.request("GET", ownerPath, null).data().path("curated").asBoolean()).isFalse();
+        assertThat(owner.request("GET", ownerPath, null).data().path("version").asLong()).isEqualTo(1L);
+
+        // 所有者保留精选能力；非成员不能凭猜测 ID 修改编辑者产物
+        TestHttp.Response ownerCurated = owner.request("PATCH", ownerPath,
+                Map.of("expectedVersion", 1, "curated", true));
+        assertThat(ownerCurated.status()).as(ownerCurated.raw()).isEqualTo(200);
+        assertThat(ownerCurated.data().path("curated").asBoolean()).isTrue();
+        assertThat(outsider.request("PATCH", ownPath, Map.of("expectedVersion", 2, "curated", false)).status())
+                .isIn(403, 404);
+        assertThat(editor.request("GET", ownPath, null).data().path("curated").asBoolean()).isTrue();
+    }
+
+    @Test
     void captureTextStoresAllOutputsIdempotentlyWithSanitizedMetadata() throws Exception {
         long projectId = createProject(owner, "文本多产物");
         String runId = "text-multi-" + UUID.randomUUID();

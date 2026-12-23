@@ -89,6 +89,18 @@
             <IconArrowsMove :size="15" aria-hidden="true" />
             <span>移动</span>
           </button>
+          <button
+            v-if="canCurate"
+            type="button"
+            class="assetCardAction"
+            :aria-label="`${asset.curated ? '取消精选' : '加入精选'} ${asset.name}`"
+            :aria-pressed="asset.curated"
+            data-testid="asset-card-curate"
+            :disabled="busy"
+            @click.stop="$emit('curate', asset)">
+            <IconSparkles :size="15" aria-hidden="true" />
+            <span>{{ curateLabel }}</span>
+          </button>
         </div>
         <div v-if="showCopyTrigger || canUpdate || canUpdateContent" class="assetCardHoverRow">
           <button
@@ -167,11 +179,13 @@ import {
   IconPhoto,
   IconPlus,
   IconRefresh,
+  IconSparkles,
   IconStar,
   IconStarFilled,
   IconVideo,
 } from "@tabler/icons-vue";
 import { assetImageUrl } from "./api";
+import { canToggleCurated, curationLabel } from "./assetCuration";
 import { copyProvenance } from "./assetCopy";
 import { canUpdateAssetContent } from "./assetContentUpdate";
 import { writeAssetDragPayload } from "./assetDrag";
@@ -204,6 +218,7 @@ const emit = defineEmits<{
   copy: [asset: AssetView];
   updateSource: [asset: AssetView];
   updateContent: [asset: AssetView];
+  curate: [asset: AssetView];
 }>();
 
 const imageFailed = ref(false);
@@ -291,6 +306,9 @@ const showCopyTrigger = computed(() => {
 const canUpdate = computed(() => props.asset.capabilities.canUpdateFromSource === true && !!props.asset.sourceAssetId);
 /** 原件内容更新入口：非副本且可编辑（最终授权与校验仍由服务端判定）。 */
 const canUpdateContent = computed(() => canUpdateAssetContent(props.asset));
+/** 精选入口以服务端 capabilities.canCurate 为唯一依据（编辑者仅可见本人生成产物的入口）。 */
+const canCurate = computed(() => canToggleCurated(props.asset));
+const curateLabel = computed(() => curationLabel(props.asset));
 /** 副本来源追溯摘要；原件为 null。 */
 const provenance = computed(() => copyProvenance(props.asset));
 </script>

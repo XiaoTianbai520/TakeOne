@@ -72,6 +72,37 @@ describe("assetCuration", () => {
     expect(canToggleCurated(undefined)).toBe(false);
   });
 
+  it("项目编辑者仅对本人生成的项目产物显示精选入口，对他人未精选产物保持隐藏", () => {
+    const ownGenerated = asset({
+      origin: "generated",
+      curated: false,
+      capabilities: {
+        canEdit: true,
+        canDelete: true,
+        canCurate: true,
+        canCopyToProject: false,
+        canUpdateFromSource: false,
+      },
+    });
+    const otherGenerated = asset({
+      id: "asset-2",
+      origin: "generated",
+      curated: false,
+      capabilities: {
+        canEdit: true,
+        canDelete: true,
+        canCurate: false,
+        canCopyToProject: false,
+        canUpdateFromSource: false,
+      },
+    });
+    expect(canToggleCurated(ownGenerated)).toBe(true);
+    expect(curationLabel(ownGenerated)).toBe("加入精选");
+    expect(canToggleCurated(otherGenerated)).toBe(false);
+    expect(curationLabel(otherGenerated)).toBe("加入精选");
+    expect(curationPatch(ownGenerated)).toEqual({ curated: true });
+  });
+
   it("精选切换只翻转 curated，不改动素材身份字段", () => {
     expect(curationPatch(asset({ curated: false }))).toEqual({ curated: true });
     expect(curationPatch(asset({ curated: true }))).toEqual({ curated: false });
