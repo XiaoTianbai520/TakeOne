@@ -88,12 +88,14 @@ export interface CurationEstimate {
   priced?: boolean;
   currency?: string | null;
   note?: string | null;
+  contentScope?: string | null;
 }
 
 export interface CurationAnalysisItem {
   assetId: string;
   displayName?: string;
   mediaType?: string;
+  contentMode?: string | null;
   mimeType?: string;
   sizeBytes?: number;
   sha256?: string | null;
@@ -144,6 +146,7 @@ export interface CurationModelOption {
   modelId: string;
   modelLabel?: string | null;
   protocol?: string | null;
+  inputModalities?: string[] | null;
   priced?: boolean;
   inputPricePer1M?: number | null;
   outputPricePer1M?: number | null;
@@ -265,6 +268,7 @@ export function conflictText(suggestion: CurationSuggestion): string {
 export interface SuggestionAssetGroup {
   assetId: string;
   assetName: string;
+  assetMediaType?: string | null;
   items: CurationSuggestion[];
 }
 
@@ -276,9 +280,17 @@ export function groupSuggestionsByAsset(items: CurationSuggestion[]): Suggestion
     if (!assetId) continue;
     let group = index.get(assetId);
     if (!group) {
-      group = { assetId, assetName: cleanText(item.assetName) || assetId, items: [] };
+      group = {
+        assetId,
+        assetName: cleanText(item.assetName) || assetId,
+        assetMediaType: cleanText(item.assetMediaType) || null,
+        items: [],
+      };
       index.set(assetId, group);
       groups.push(group);
+    }
+    if (!group.assetMediaType && cleanText(item.assetMediaType)) {
+      group.assetMediaType = cleanText(item.assetMediaType);
     }
     group.items.push(item);
   }
@@ -404,9 +416,13 @@ export function buildFeeSummary(estimate: CurationEstimate | null | undefined, e
   const total = typeof estimate?.totalTokens === "number" ? estimate.totalTokens : input + output;
   const tokensLine = `预计输入约 ${input} tokens，最多输出约 ${output} tokens（合计上限约 ${total} tokens）`;
   const priced = estimate?.priced === true && typeof estimate?.amount === "number";
+  const feeNote = cleanText(estimate?.note);
+  const mediaPricing = !priced && /(图片|音频|视频|原件)/.test(feeNote);
   const costLine = priced
     ? `按模型配置单价估算约 ${formatMoney(estimate!.amount, estimate!.currency)}, 仅供参考，以供应商实际计费为准`.replace(", 仅供", "，仅供")
-    : "当前模型未配置计费单价，仅估算 token 用量，费用以供应商实际计费为准";
+    : mediaPricing
+      ? feeNote
+      : "当前模型未配置计费单价，仅估算 token 用量，费用以供应商实际计费为准";
   const noteLine = cleanText(estimateNote) || cleanText(estimate?.note) || "以供应商实际计费为准";
   return { tokensLine, costLine, noteLine };
 }
@@ -433,6 +449,49 @@ export interface AuthorizationSummary {
   cancelLabel: string;
 }
 
+export function mediaTypeLabel(type: string | null | undefined): string {
+  switch (cleanText(type)) {
+    case "text":
+      return "文本";
+    case "image":
+      return "图片";
+    case "audio":
+      return "音频";
+    case "video":
+      return "视频";
+    default:
+      return cleanText(type) || "其他";
+  }
+}
+
+/** 实际内容处理方式：明确每个选中素材会作为文本原文还是原始媒体字节发送给模型。 */
+export function contentModeLabel(mode: string | null | undefined): string {
+  switch (cleanText(mode)) {
+    case "utf8_text":
+      return "读取原始 UTF-8 文本";
+    case "original_image":
+      return "发送原始图片内容（Base64）";
+    case "original_audio":
+      return "发送原始音频内容（Base64）";
+    case "":
+      return "仅发送素材元数据";
+    default:
+      return cleanText(mode);
+  }
+}
+
+export function contentHandlingSummary(analysis: CurationAnalysis): string {
+  const items = Array.isArray(analysis.items) ? analysis.items : [];
+  if (!items.length) {
+    return "仅发送授权范围内的素材元数据；内容仅在本次授权调用中传送，不写入建议";
+  }
+  const parts = items.map(item => {
+    const name = cleanText(item.displayName) || cleanText(item.assetId);
+    return `${name}：${contentModeLabel(item.contentMode)}`;
+  });
+  return `${parts.join("；")}。内容仅在本次授权调用中传送，不写入建议`;
+}
+
 export function buildAuthorizationSummary(
   analysis: CurationAnalysis,
   options: { projectName?: string | null } = {},
@@ -448,6 +507,7 @@ export function buildAuthorizationSummary(
     { label: "拟处理对象", value: `${names.length} 个素材：${names.join("、")}` },
     { label: "范围", value: analysisScopeLabel(analysis.scope, analysis.projectId, options.projectName) },
     { label: "使用模型", value: modelName },
+    { label: "内容处理方式", value: contentHandlingSummary(analysis) },
     { label: "预计费用", value: `${fee.tokensLine}；${fee.costLine}` },
     { label: "授权有效期", value: expiresAt ? `${expiresAt} 前有效，仅可授权一次` : "仅可授权一次" },
   ];
@@ -515,6 +575,55 @@ export function modelPricingHint(model: CurationModelOption): string {
     return `输入 ${formatMoney(model.inputPricePer1M, currency)} / 1M tokens，输出 ${formatMoney(model.outputPricePer1M, currency)} / 1M tokens；以供应商实际计费为准`;
   }
   return "未配置计费单价，仅估算 token 用量；以供应商实际计费为准";
+}
+
+export function modelCapabilitiesHint(model: CurationModelOption | null | undefined): string {
+  if (!model) return "";
+  if (!Array.isArray(model.inputModalities)) {
+    return "未声明可接收的内容类型时仅按文本处理；图片、音频或视频请更换模型或手动整理";
+  }
+  const labels: string[] = [];
+  for (const mode of model.inputModalities) {
+    const label = mediaTypeLabel(mode);
+    if (label && !labels.includes(label)) labels.push(label);
+  }
+  const supported = labels.length ? labels.join("、") : "文本";
+  return `支持内容：${supported}；未支持的类型会在授权前提示并阻止调用，可继续手动整理`;
+}
+
+export interface ContentCapabilitySubject {
+  assetId?: string;
+  displayName?: string;
+  assetName?: string;
+  mediaType?: string | null;
+  assetMediaType?: string | null;
+}
+
+/** 授权预览前的本地预检：模型明确声明能力时提前告知不支持的内容类型，服务端仍会二次校验。 */
+export function contentSupportIssue(
+  subjects: ContentCapabilitySubject[],
+  model: CurationModelOption | null | undefined,
+): string {
+  if (!model || !Array.isArray(model.inputModalities)) return "";
+  const declared = new Set(model.inputModalities.map(mode => cleanText(mode)).filter(Boolean));
+  const unsupported = (Array.isArray(subjects) ? subjects : []).filter(subject => {
+    const mediaType = cleanText(subject.mediaType) || cleanText(subject.assetMediaType);
+    if (!mediaType) return false;
+    if (!["text", "image", "audio", "video"].includes(mediaType)) return true;
+    return !declared.has(mediaType);
+  });
+  if (!unsupported.length) return "";
+  const names = unsupported.map(
+    subject => cleanText(subject.displayName) || cleanText(subject.assetName) || cleanText(subject.assetId) || "所选素材",
+  );
+  const types = Array.from(
+    new Set(
+      unsupported
+        .map(subject => mediaTypeLabel(cleanText(subject.mediaType) || cleanText(subject.assetMediaType)))
+        .filter(Boolean),
+    ),
+  );
+  return `所选模型不支持待分析素材的内容类型（${types.join("、")}：${names.join("、")}），请更换模型或继续手动整理；不会调用模型`;
 }
 
 // ------------------------------------------------------------------ 任务状态与状态机
@@ -733,6 +842,12 @@ export function describeCurationError(error: unknown, fallback: string): string 
       return "所选素材不在同一空间内，请重新选择";
     case "VERSION_CONFLICT":
       return "素材已被其他操作更新，请刷新后重试";
+    case "ANALYSIS_CONTENT_UNSUPPORTED":
+      return "所选模型不支持待分析素材的内容类型，请更换模型或继续手动整理；未调用模型";
+    case "ANALYSIS_CONTENT_TOO_LARGE":
+      return "所选素材超出分析体积上限（文本 64 KB、图片/音频 4 MB、总计 8 MB），请分批分析或继续手动整理；未调用模型";
+    case "ANALYSIS_CONTENT_UNAVAILABLE":
+      return "素材内容不可读取，请稍后重试或继续手动整理；未调用模型";
     default:
       return fallback;
   }

@@ -424,14 +424,16 @@ class AutoCurationIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(created.path("items").get(0).path("sha256").asText()).matches("[0-9a-f]{64}");
         assertThat(created.path("scopeHash").asText()).matches("[0-9a-f]{64}");
         assertThat(created.path("expiresAt").asText()).isNotBlank();
-        assertThat(created.path("estimate").path("priced").asBoolean()).isTrue();
-        assertThat(created.path("estimate").path("amount").asDouble()).isPositive();
+        assertThat(created.path("items").get(0).path("contentMode").asText()).isEqualTo("original_image");
+        assertThat(created.path("estimate").path("priced").asBoolean()).isFalse();
+        assertThat(created.path("estimate").path("amount").isNull()).isTrue();
         assertThat(created.path("estimate").path("currency").asText()).isEqualTo("USD");
         assertThat(created.path("estimate").path("totalTokens").asInt()).isPositive();
         assertThat(created.path("estimate").path("inputTokens").asInt()).isPositive();
         assertThat(created.path("estimate").path("maxOutputTokens").asInt()).isPositive();
-        assertThat(created.path("estimateNote").asText()).contains("以供应商实际计费为准");
-        assertThat(created.path("costBasis").asText()).isEqualTo("model_pricing");
+        assertThat(created.path("estimateNote").asText()).contains("图片或音频").contains("供应商");
+        assertThat(created.path("estimate").path("contentScope").asText()).contains("素材原件").contains("8 MB");
+        assertThat(created.path("costBasis").asText()).isEqualTo("token_only");
         assertThat(created.path("items").toString()).doesNotContain(outsideAsset).doesNotContain(secretProfile);
         assertThat(stub.calls.get()).as("创建待授权任务不得调用供应商").isZero();
 
@@ -510,6 +512,7 @@ class AutoCurationIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(stub.paths.get(0)).endsWith("/chat/completions");
         String sentBody = stub.bodies.get(0);
         assertThat(sentBody).contains("curator-model").contains(a1).contains("白鹭").contains("林夏");
+        assertThat(sentBody).contains("\"type\":\"image_url\"").contains("data:image/png;base64,");
         assertThat(sentBody).doesNotContain(outsideAsset).doesNotContain(secretProfile).doesNotContain("秘密角色");
 
         // 一次性授权：同一任务再次授权被拒绝且不再调用供应商
@@ -858,6 +861,422 @@ class AutoCurationIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(stub.calls.get()).as("过期任务不得调用供应商").isEqualTo(1);
     }
 
+    // ================================================================== 用例 7：同名不同内容素材的真实请求区分
+
+    @Test
+    void sameNameDifferentContentAssetsAreSentAsDistinctRealContent() throws Exception {
+        stub.reset();
+        configureProvider(alice, stub.baseUrl(), "sk-stub-curation-key");
+        long projectId = createProject(alice, "同名素材内容区分");
+        String redProfile = createProfile(alice, "project", projectId, "preset-scene", "赤色场景", Map.of())
+                .path("id").asText();
+        String blueProfile = createProfile(alice, "project", projectId, "preset-scene", "蓝色场景", Map.of())
+                .path("id").asText();
+        String folderA = createFolder(alice, "project", projectId, "素材A");
+        String folderB = createFolder(alice, "project", projectId, "素材B");
+        byte[] redBytes = png(Color.RED);
+        byte[] blueBytes = png(Color.BLUE);
+        String redId = upload(alice, "project", projectId, folderA, "同名素材.png", "image/png", redBytes)
+                .path("id").asText();
+        String blueId = upload(alice, "project", projectId, folderB, "同名素材.png", "image/png", blueBytes)
+                .path("id").asText();
+        // 两份素材显示名相同，仅真实内容不同。
+        assertThat(asset(alice, redId).path("name").asText()).isEqualTo("同名素材.png");
+        assertThat(asset(alice, blueId).path("name").asText()).isEqualTo("同名素材.png");
+        String redBase64 = java.util.Base64.getEncoder().encodeToString(redBytes);
+        String blueBase64 = java.util.Base64.getEncoder().encodeToString(blueBytes);
+        assertThat(redBase64).isNotEqualTo(blueBase64);
+
+        stub.respondBy(body -> {
+            if (body.contains(redBase64)) {
+                return modelReply(redId, List.of(link(redProfile, 0.92, "红色画面特征")), List.of());
+            }
+            if (body.contains(blueBase64)) {
+                return modelReply(blueId, List.of(link(blueProfile, 0.87, "蓝色画面特征")), List.of());
+            }
+            return "{\"items\":[]}";
+        });
+
+        JsonNode redPreview = ok(alice.request("POST", CURATION + "/analyses",
+                analysisBody(List.of(redId), "idem-same-red")));
+        assertThat(redPreview.path("items").get(0).path("displayName").asText()).isEqualTo("同名素材.png");
+        assertThat(redPreview.path("items").get(0).path("contentMode").asText()).isEqualTo("original_image");
+        assertThat(redPreview.path("assetIds").get(0).asText()).isEqualTo(redId);
+        assertThat(redPreview.path("assetIds").toString()).doesNotContain(blueId);
+        assertThat(stub.calls.get()).isZero();
+
+        JsonNode redDone = ok(alice.request("POST", CURATION + "/analyses/"
+                + redPreview.path("id").asText() + "/authorize",
+                authorizeBody(redPreview.path("scopeHash").asText(), List.of(redId), "curator", "curator-model",
+                        "idem-same-red")));
+        assertThat(redDone.path("status").asText()).isEqualTo("completed");
+        assertThat(stub.calls.get()).isEqualTo(1);
+        String redSent = stub.bodies.get(0);
+        assertThat(redSent).contains(redId).contains("data:image/png;base64," + redBase64);
+        assertThat(redSent).doesNotContain(blueId).doesNotContain(blueBase64);
+        assertThat(redDone.path("suggestions").size()).isEqualTo(1);
+        assertThat(redDone.path("suggestions").get(0).path("profileId").asText()).isEqualTo(redProfile);
+        assertThat(redDone.toString()).doesNotContain(redBase64).doesNotContain("data:image/png");
+
+        JsonNode bluePreview = ok(alice.request("POST", CURATION + "/analyses",
+                analysisBody(List.of(blueId), "idem-same-blue")));
+        assertThat(bluePreview.path("items").get(0).path("displayName").asText()).isEqualTo("同名素材.png");
+        JsonNode blueDone = ok(alice.request("POST", CURATION + "/analyses/"
+                + bluePreview.path("id").asText() + "/authorize",
+                authorizeBody(bluePreview.path("scopeHash").asText(), List.of(blueId), "curator", "curator-model",
+                        "idem-same-blue")));
+        assertThat(blueDone.path("status").asText()).isEqualTo("completed");
+        assertThat(stub.calls.get()).isEqualTo(2);
+        String blueSent = stub.bodies.get(1);
+        assertThat(blueSent).contains(blueId).contains("data:image/png;base64," + blueBase64);
+        assertThat(blueSent).doesNotContain(redId).doesNotContain(redBase64);
+        assertThat(blueDone.path("suggestions").size()).isEqualTo(1);
+        assertThat(blueDone.path("suggestions").get(0).path("profileId").asText()).isEqualTo(blueProfile);
+        // 同名同显示名的两份素材得到互不相同的、可核对的建议。
+        assertThat(redDone.path("suggestions").get(0).path("id").asText())
+                .isNotEqualTo(blueDone.path("suggestions").get(0).path("id").asText());
+        // 外发请求不含永久预签名地址或本地文件地址。
+        for (String sent : stub.bodies) {
+            assertThat(sent).doesNotContain("X-Amz-").doesNotContain("X-Goog-").doesNotContain("http://")
+                    .doesNotContain("https://");
+        }
+    }
+
+    // ================================================================== 用例 8：四类内容能力、体积上限与授权前拒绝
+
+    @Test
+    void contentCapabilitiesLimitsAndUnsupportedTypesAreHandledBeforeAuthorization() throws Exception {
+        stub.reset();
+        saveProviders(alice, List.of(
+                providerConfig("curator", "受控供应商桩", "openai-completions", stub.baseUrl(),
+                        "sk-stub-curation-key",
+                        List.of(modelConfig("curator-model", "Curator Stub", 512, true,
+                                List.of("text", "image", "audio", "video")))),
+                providerConfig("curator-text", "纯文本供应商", "openai-completions", stub.baseUrl(),
+                        "sk-stub-text-key",
+                        List.of(modelConfig("text-only-model", "Text Only", 512, true, List.of("text")))),
+                providerConfig("curator-anthropic", "Anthropic 兼容桩", "anthropic-messages", stub.baseUrl(),
+                        "sk-stub-anthropic-key",
+                        List.of(modelConfig("anthropic-model", "Anthropic Stub", 512, true,
+                                List.of("text", "image", "audio"))))));
+
+        long projectId = createProject(alice, "内容能力与上限");
+        String linXia = createProfile(alice, "project", projectId, "preset-role", "林夏", Map.of())
+                .path("id").asText();
+
+        JsonNode models = ok(alice.request("GET", CURATION + "/models", null)).path("items");
+        JsonNode openAiModel = null;
+        JsonNode anthropicModel = null;
+        for (JsonNode item : models) {
+            if ("curator-model".equals(item.path("modelId").asText())) {
+                openAiModel = item;
+            } else if ("anthropic-model".equals(item.path("modelId").asText())) {
+                anthropicModel = item;
+            }
+        }
+        assertThat(openAiModel).isNotNull();
+        assertThat(openAiModel.path("inputModalities").toString()).contains("text", "image", "audio")
+                .doesNotContain("video");
+        assertThat(anthropicModel).isNotNull();
+        assertThat(anthropicModel.path("inputModalities").toString()).contains("text", "image")
+                .doesNotContain("audio").doesNotContain("video");
+
+        // ---- 文本：真实原文送达（明文，不是仅元数据），并按模型单价估算
+        String textMarker = "UNIQUE-TEXT-CONTENT-61";
+        byte[] textBytes = ("角色设定：林夏，温柔坚定。\n" + textMarker + "\n偏好在雨夜巡视。")
+                .getBytes(StandardCharsets.UTF_8);
+        String textAsset = upload(alice, "project", projectId, "设定.txt", "text/plain", textBytes).path("id")
+                .asText();
+        stub.respondWith(modelReply(textAsset,
+                List.of(),
+                List.of(fieldSuggestion(linXia, "personality", "温柔坚定", 0.8, "文本特征提炼"))));
+        JsonNode textPreview = ok(alice.request("POST", CURATION + "/analyses",
+                analysisBody(List.of(textAsset), "idem-content-text")));
+        assertThat(textPreview.path("items").get(0).path("contentMode").asText()).isEqualTo("utf8_text");
+        assertThat(textPreview.path("estimate").path("priced").asBoolean()).isTrue();
+        assertThat(textPreview.path("estimate").path("amount").asDouble()).isPositive();
+        assertThat(textPreview.path("estimate").path("contentScope").asText()).contains("文本").contains("64 KB");
+        assertThat(textPreview.path("costBasis").asText()).isEqualTo("model_pricing");
+        assertThat(stub.calls.get()).isZero();
+        JsonNode textDone = ok(alice.request("POST", CURATION + "/analyses/"
+                + textPreview.path("id").asText() + "/authorize",
+                authorizeBody(textPreview.path("scopeHash").asText(), List.of(textAsset), "curator",
+                        "curator-model", "idem-content-text")));
+        assertThat(textDone.path("status").asText()).isEqualTo("completed");
+        assertThat(stub.calls.get()).isEqualTo(1);
+        assertThat(stub.bodies.get(0)).contains(textMarker).contains("\"type\":\"text\"");
+        assertThat(textDone.path("suggestions").size()).isEqualTo(1);
+        assertThat(textDone.path("suggestions").get(0).path("proposedValue").asText()).isEqualTo("温柔坚定");
+        assertThat(textDone.path("suggestions").get(0).path("source").asText()).isEqualTo("model");
+
+        // ---- 图片：发送原始图片字节（Base64 data URL）与能力/费用说明
+        byte[] imageBytes = png(Color.ORANGE);
+        String imageBase64 = java.util.Base64.getEncoder().encodeToString(imageBytes);
+        String imageAsset = upload(alice, "project", projectId, "立绘.png", "image/png", imageBytes).path("id")
+                .asText();
+        stub.respondWith("{\"items\":[]}");
+        JsonNode imagePreview = ok(alice.request("POST", CURATION + "/analyses",
+                analysisBody(List.of(imageAsset), "idem-content-image")));
+        assertThat(imagePreview.path("items").get(0).path("contentMode").asText()).isEqualTo("original_image");
+        assertThat(imagePreview.path("estimate").path("priced").asBoolean()).isFalse();
+        assertThat(imagePreview.path("estimate").path("amount").isNull()).isTrue();
+        assertThat(imagePreview.path("estimate").path("note").asText()).contains("图片或音频").contains("供应商");
+        assertThat(imagePreview.path("estimate").path("contentScope").asText()).contains("4 MB").contains("8 MB");
+        JsonNode imageDone = ok(alice.request("POST", CURATION + "/analyses/"
+                + imagePreview.path("id").asText() + "/authorize",
+                authorizeBody(imagePreview.path("scopeHash").asText(), List.of(imageAsset), "curator",
+                        "curator-model", "idem-content-image")));
+        assertThat(imageDone.path("status").asText()).isEqualTo("completed");
+        assertThat(stub.calls.get()).isEqualTo(2);
+        String imageSent = stub.bodies.get(1);
+        assertThat(imageSent).contains("\"type\":\"image_url\"")
+                .contains("data:image/png;base64," + imageBase64);
+
+        // ---- 音频：OpenAI 兼容协议发送 input_audio；Anthropic 协议在授权前明确拒绝
+        byte[] audioBytes = wavBytes();
+        String audioBase64 = java.util.Base64.getEncoder().encodeToString(audioBytes);
+        String audioAsset = upload(alice, "project", projectId, "配音.wav", "audio/wav", audioBytes).path("id")
+                .asText();
+        JsonNode audioPreview = ok(alice.request("POST", CURATION + "/analyses",
+                analysisBody(List.of(audioAsset), "idem-content-audio")));
+        assertThat(audioPreview.path("items").get(0).path("contentMode").asText()).isEqualTo("original_audio");
+        assertThat(audioPreview.path("estimate").path("priced").asBoolean()).isFalse();
+        JsonNode audioDone = ok(alice.request("POST", CURATION + "/analyses/"
+                + audioPreview.path("id").asText() + "/authorize",
+                authorizeBody(audioPreview.path("scopeHash").asText(), List.of(audioAsset), "curator",
+                        "curator-model", "idem-content-audio")));
+        assertThat(audioDone.path("status").asText()).isEqualTo("completed");
+        assertThat(stub.calls.get()).isEqualTo(3);
+        String audioSent = stub.bodies.get(2);
+        assertThat(audioSent).contains("\"type\":\"input_audio\"").contains("\"format\":\"wav\"")
+                .contains(audioBase64);
+
+        Map<String, Object> audioOnAnthropic = analysisBody(List.of(audioAsset), "idem-audio-anthropic");
+        audioOnAnthropic.put("providerId", "curator-anthropic");
+        audioOnAnthropic.put("modelId", "anthropic-model");
+        TestHttp.Response audioUnsupported = alice.request("POST", CURATION + "/analyses", audioOnAnthropic);
+        assertThat(audioUnsupported.status()).isEqualTo(400);
+        assertThat(audioUnsupported.data().path("code").asText()).isEqualTo("ANALYSIS_CONTENT_UNSUPPORTED");
+        assertThat(audioUnsupported.body().path("message").asText()).contains("音频").contains("手动整理");
+        assertThat(stub.calls.get()).as("协议不支持音频时必须零模型调用").isEqualTo(3);
+
+        // ---- 视频：当前协议均不支持视频原件，在授权前明确提示并允许继续手动整理
+        byte[] videoBytes = mp4Bytes();
+        String videoAsset = upload(alice, "project", projectId, "分镜.mp4", "video/mp4", videoBytes).path("id")
+                .asText();
+        TestHttp.Response videoRejected = alice.request("POST", CURATION + "/analyses",
+                analysisBody(List.of(videoAsset), "idem-content-video"));
+        assertThat(videoRejected.status()).isEqualTo(400);
+        assertThat(videoRejected.data().path("code").asText()).isEqualTo("ANALYSIS_CONTENT_UNSUPPORTED");
+        assertThat(videoRejected.body().path("message").asText()).contains("视频").contains("手动整理");
+        assertThat(stub.calls.get()).as("视频预检拒绝不得调用模型").isEqualTo(3);
+        assertThat(ok(alice.request("POST", PROFILES + "/" + linXia + "/assets",
+                Map.of("assetId", videoAsset))).path("assetId").asText()).isEqualTo(videoAsset);
+        assertThat(profileIds(alice, videoAsset)).contains(linXia);
+        JsonNode videoRun = ok(alice.request("POST", CURATION + "/run",
+                Map.of("scope", "project", "projectId", projectId, "assetIds", List.of(videoAsset))));
+        assertThat(videoRun.path("processedAssets").asInt()).isGreaterThanOrEqualTo(1);
+        patchProfile(alice, linXia, Map.of("background", "人工整理夜间巡守背景"));
+        assertThat(fieldValue(alice, linXia, "background")).isEqualTo("人工整理夜间巡守背景");
+        assertThat(stub.calls.get()).as("手动整理不触发模型调用").isEqualTo(3);
+
+        // ---- 模型不支持图片内容类型：纯文本模型预览即拒绝
+        Map<String, Object> imageOnTextOnly = analysisBody(List.of(imageAsset), "idem-image-text-only");
+        imageOnTextOnly.put("providerId", "curator-text");
+        imageOnTextOnly.put("modelId", "text-only-model");
+        TestHttp.Response imageUnsupported = alice.request("POST", CURATION + "/analyses", imageOnTextOnly);
+        assertThat(imageUnsupported.status()).isEqualTo(400);
+        assertThat(imageUnsupported.data().path("code").asText()).isEqualTo("ANALYSIS_CONTENT_UNSUPPORTED");
+        assertThat(imageUnsupported.body().path("message").asText()).contains("图片").contains("手动整理");
+        assertThat(stub.calls.get()).isEqualTo(3);
+        // 不支持的图片格式（BMP 未列入原件能力白名单）同样在授权前拒绝
+        String bmpAsset = upload(alice, "project", projectId, "位图.bmp", "image/bmp", bmpBytes()).path("id")
+                .asText();
+        TestHttp.Response bmpUnsupported = alice.request("POST", CURATION + "/analyses",
+                analysisBody(List.of(bmpAsset), "idem-bmp"));
+        assertThat(bmpUnsupported.status()).isEqualTo(400);
+        assertThat(bmpUnsupported.data().path("code").asText()).isEqualTo("ANALYSIS_CONTENT_UNSUPPORTED");
+        assertThat(bmpUnsupported.body().path("message").asText()).contains("图片格式").contains("手动整理");
+        assertThat(stub.calls.get()).isEqualTo(3);
+
+        // ---- 体积上限：文本 >64 KB、图片 >4 MB、合计 >8 MB 均在授权前拒绝
+        byte[] bigText = "A".repeat(64 * 1024 + 1).getBytes(StandardCharsets.UTF_8);
+        String bigTextAsset = upload(alice, "project", projectId, "超长.txt", "text/plain", bigText).path("id")
+                .asText();
+        TestHttp.Response bigTextRejected = alice.request("POST", CURATION + "/analyses",
+                analysisBody(List.of(bigTextAsset), "idem-big-text"));
+        assertThat(bigTextRejected.status()).isEqualTo(400);
+        assertThat(bigTextRejected.data().path("code").asText()).isEqualTo("ANALYSIS_CONTENT_TOO_LARGE");
+        assertThat(bigTextRejected.body().path("message").asText()).contains("64 KB").contains("手动整理");
+        assertThat(stub.calls.get()).isEqualTo(3);
+        assertThat(asset(alice, bigTextAsset).path("status").asText()).isEqualTo("ready");
+
+        byte[] bigImage = pngOfSize(4 * 1024 * 1024 + 1);
+        String bigImageAsset = upload(alice, "project", projectId, "超大.png", "image/png", bigImage).path("id")
+                .asText();
+        TestHttp.Response bigImageRejected = alice.request("POST", CURATION + "/analyses",
+                analysisBody(List.of(bigImageAsset), "idem-big-image"));
+        assertThat(bigImageRejected.status()).isEqualTo(400);
+        assertThat(bigImageRejected.data().path("code").asText()).isEqualTo("ANALYSIS_CONTENT_TOO_LARGE");
+        assertThat(bigImageRejected.body().path("message").asText()).contains("4 MB").contains("手动整理");
+        assertThat(stub.calls.get()).isEqualTo(3);
+
+        byte[] fullImage = pngOfSize(4 * 1024 * 1024);
+        String fullA = upload(alice, "project", projectId, "合计A.png", "image/png", fullImage).path("id").asText();
+        String fullB = upload(alice, "project", projectId, "合计B.png", "image/png", fullImage).path("id").asText();
+        String tinyText = upload(alice, "project", projectId, "说明.txt", "text/plain",
+                "a".getBytes(StandardCharsets.UTF_8)).path("id").asText();
+        TestHttp.Response totalRejected = alice.request("POST", CURATION + "/analyses",
+                analysisBody(List.of(fullA, fullB, tinyText), "idem-total-limit"));
+        assertThat(totalRejected.status()).isEqualTo(400);
+        assertThat(totalRejected.data().path("code").asText()).isEqualTo("ANALYSIS_CONTENT_TOO_LARGE");
+        assertThat(totalRejected.body().path("message").asText()).contains("8 MB").contains("手动整理");
+        assertThat(stub.calls.get()).isEqualTo(3);
+        // 所有被拒绝的素材仍可读取、链接与手动编辑，不阻塞创作。
+        assertThat(asset(alice, imageAsset).path("status").asText()).isEqualTo("ready");
+        assertThat(ok(alice.request("POST", PROFILES + "/" + linXia + "/assets",
+                Map.of("assetId", bigImageAsset))).path("assetId").asText()).isEqualTo(bigImageAsset);
+        assertThat(profileIds(alice, bigImageAsset)).contains(linXia);
+    }
+
+    // ================================================================== 用例 9：密钥隔离、隐私与永久预签名地址不进建议
+
+    @Test
+    void apiKeysStayIsolatedAndPrivateContentOrPresignedUrlsNeverEnterSuggestions() throws Exception {
+        stub.reset();
+        String aliceKey = "sk-alice-only-key-61";
+        String bobKey = "sk-bob-only-key-61";
+        saveProviders(alice, List.of(providerConfig("curator", "Alice 受控桩", "openai-completions",
+                stub.baseUrl(), aliceKey,
+                List.of(modelConfig("curator-model", "Alice Model", 512, true, List.of("text", "image"))))));
+        saveProviders(bob, List.of(providerConfig("bob-provider", "Bob 受控桩", "openai-completions",
+                stub.baseUrl(), bobKey,
+                List.of(modelConfig("bob-model", "Bob Model", 512, true, List.of("text", "image"))))));
+
+        JsonNode aliceModels = ok(alice.request("GET", CURATION + "/models", null));
+        assertThat(aliceModels.toString()).contains("curator-model").doesNotContain("bob-model").doesNotContain("sk-");
+        JsonNode bobModels = ok(bob.request("GET", CURATION + "/models", null));
+        assertThat(bobModels.toString()).contains("bob-model").doesNotContain("curator-model").doesNotContain("sk-");
+
+        long aliceProject = createProject(alice, "隐私与密钥");
+        String linXia = createProfile(alice, "project", aliceProject, "preset-role", "林夏", Map.of())
+                .path("id").asText();
+        // 人工已写字段不得被模型建议覆盖
+        patchProfile(alice, linXia, Map.of("appearance", "人工定稿外观"));
+
+        String privateMarker = "PRIVATE-ID-CARD-61-A1B2C3";
+        String presignedUrl = "https://rustfs.internal/bucket/secret.txt?X-Amz-Signature=SECRET-SIG-61"
+                + "&X-Amz-Credential=AKIASECRET";
+        String sourceText = "私密正文行：" + privateMarker + "\n预签名链接：" + presignedUrl
+                + "\n普通设定：角色习惯夜间行动";
+        String assetId = upload(alice, "project", aliceProject, "私密.txt", "text/plain",
+                sourceText.getBytes(StandardCharsets.UTF_8)).path("id").asText();
+        JsonNode preview = ok(alice.request("POST", CURATION + "/analyses",
+                analysisBody(List.of(assetId), "idem-privacy")));
+        String previewText = preview.toString();
+        assertThat(previewText).doesNotContain(privateMarker).doesNotContain(presignedUrl)
+                .doesNotContain("X-Amz-").doesNotContain(aliceKey).doesNotContain(bobKey);
+        assertThat(stub.calls.get()).isZero();
+        String analysisId = preview.path("id").asText();
+        String scopeHash = preview.path("scopeHash").asText();
+
+        // 模型尝试把原文隐私与永久预签名地址写进建议理由/字段值：服务端必须脱敏/丢弃。
+        stub.respondWith(modelReply(assetId,
+                List.of(link(linXia, 0.93, "依据 " + presignedUrl + " 与私密正文行：" + privateMarker)),
+                List.of(
+                        fieldSuggestion(linXia, "appearance", "模型改写", 0.95, "试图覆盖人工定稿"),
+                        fieldSuggestion(linXia, "personality", presignedUrl, 0.9, "把预签名地址当字段值"),
+                        fieldSuggestion(linXia, "background", privateMarker, 0.9, "把隐私正文当字段值"))));
+        JsonNode done = ok(alice.request("POST", CURATION + "/analyses/" + analysisId + "/authorize",
+                authorizeBody(scopeHash, List.of(assetId), "curator", "curator-model", "idem-privacy")));
+        assertThat(done.path("status").asText()).isEqualTo("completed");
+        assertThat(stub.calls.get()).isEqualTo(1);
+        assertThat(stub.authorizations.get(0)).isEqualTo("Bearer " + aliceKey);
+        assertThat(stub.authorizations.get(0)).doesNotContain(bobKey);
+        String sentBody = stub.bodies.get(0);
+        assertThat(sentBody).contains("私密正文行：" + privateMarker)
+                .contains("预签名链接：" + presignedUrl)
+                .contains("普通设定：角色习惯夜间行动");
+        JsonNode suggestions = done.path("suggestions");
+        assertThat(suggestions.size()).isEqualTo(1);
+        JsonNode linkSuggestion = suggestions.get(0);
+        assertThat(linkSuggestion.path("kind").asText()).isEqualTo("link");
+        assertThat(linkSuggestion.path("profileId").asText()).isEqualTo(linXia);
+        assertThat(linkSuggestion.path("reason").asText()).isEqualTo("模型依据素材内容提出建议");
+        assertThat(linkSuggestion.path("evidence").toString()).doesNotContain(presignedUrl)
+                .doesNotContain("X-Amz-").doesNotContain(privateMarker);
+        assertThat(done.toString()).doesNotContain(privateMarker).doesNotContain(presignedUrl)
+                .doesNotContain("X-Amz-").doesNotContain(aliceKey).doesNotContain(bobKey);
+        assertThat(fieldValue(alice, linXia, "appearance")).isEqualTo("人工定稿外观");
+        assertThat(fieldValue(alice, linXia, "personality")).isEqualTo("");
+        assertThat(fieldValue(alice, linXia, "background")).isEqualTo("");
+
+        // 持久化的分析记录与共享建议均不保存原文隐私、永久预签名地址或 API 密钥。
+        String analysisRow = queryRows("SELECT row_to_json(a)::text FROM curation_analysis_request a WHERE a.id = '"
+                + analysisId + "'").get(0);
+        List<String> suggestionRows = queryRows(
+                "SELECT row_to_json(s)::text FROM curation_suggestion s WHERE s.analysis_request_id = '"
+                        + analysisId + "'");
+        String persisted = analysisRow + String.join("\n", suggestionRows);
+        assertThat(persisted).doesNotContain(privateMarker).doesNotContain(presignedUrl)
+                .doesNotContain("X-Amz-").doesNotContain("私密正文行").doesNotContain("普通设定")
+                .doesNotContain(aliceKey).doesNotContain(bobKey);
+        assertThat(analysisRow).contains("contentMode").contains("utf8_text");
+        // 后续读取不回显授权令牌或密钥
+        JsonNode reloaded = ok(alice.request("GET", CURATION + "/analyses/" + analysisId, null));
+        assertThat(reloaded.path("authorizationToken").isNull()).isTrue();
+        assertThat(reloaded.toString()).doesNotContain(aliceKey).doesNotContain(bobKey);
+
+        // 跨账号：Bob 无法读取/授权/拒绝 Alice 的任务，也不能借用 Alice 的供应商配置。
+        error(bob.request("GET", CURATION + "/analyses/" + analysisId, null), 404, "ANALYSIS_NOT_FOUND");
+        error(bob.request("POST", CURATION + "/analyses/" + analysisId + "/authorize",
+                authorizeBody(scopeHash, List.of(assetId), "curator", "curator-model", "idem-privacy")), 404,
+                "ANALYSIS_NOT_FOUND");
+        Map<String, Object> borrowBobProvider = analysisBody(List.of(assetId), "idem-borrow");
+        borrowBobProvider.put("providerId", "bob-provider");
+        borrowBobProvider.put("modelId", "bob-model");
+        error(alice.request("POST", CURATION + "/analyses", borrowBobProvider), 404, "MODEL_NOT_AVAILABLE");
+        assertThat(stub.calls.get()).isEqualTo(1);
+
+        // Bob 自己的分析只发送 Bob 的素材并使用 Bob 的密钥，与 Alice 的明文/密钥隔离。
+        long bobProject = createProject(bob, "Bob 私有项目");
+        String bobAsset = upload(bob, "project", bobProject, "bob.txt", "text/plain",
+                "BOB-ONLY-TEXT-61".getBytes(StandardCharsets.UTF_8)).path("id").asText();
+        stub.respondWith("{\"items\":[]}");
+        Map<String, Object> bobCreate = analysisBody(List.of(bobAsset), "idem-bob-own");
+        bobCreate.put("providerId", "bob-provider");
+        bobCreate.put("modelId", "bob-model");
+        JsonNode bobPreview = ok(bob.request("POST", CURATION + "/analyses", bobCreate));
+        assertThat(bobPreview.toString()).doesNotContain(aliceKey).doesNotContain(bobKey);
+        Map<String, Object> bobAuth = authorizeBody(bobPreview.path("scopeHash").asText(), List.of(bobAsset),
+                "bob-provider", "bob-model", "idem-bob-own");
+        JsonNode bobDone = ok(bob.request("POST", CURATION + "/analyses/"
+                + bobPreview.path("id").asText() + "/authorize", bobAuth));
+        assertThat(bobDone.path("status").asText()).isEqualTo("completed");
+        assertThat(stub.calls.get()).isEqualTo(2);
+        assertThat(stub.authorizations.get(1)).isEqualTo("Bearer " + bobKey);
+        assertThat(stub.bodies.get(1)).contains("BOB-ONLY-TEXT-61").doesNotContain(privateMarker)
+                .doesNotContain("私密正文行").doesNotContain(aliceKey).doesNotContain(bobKey);
+        // 反向也不能借用不属于自己的供应商配置。
+        Map<String, Object> borrowAliceProvider = analysisBody(List.of(bobAsset), "idem-borrow-reverse");
+        error(bob.request("POST", CURATION + "/analyses", borrowAliceProvider), 404, "MODEL_NOT_AVAILABLE");
+        assertThat(stub.calls.get()).isEqualTo(2);
+    }
+
+    private List<String> queryRows(String sqlText) throws Exception {
+        List<String> values = new ArrayList<>();
+        sql(statement -> {
+            try (var rs = statement.executeQuery(sqlText)) {
+                while (rs.next()) {
+                    values.add(rs.getString(1));
+                }
+            } catch (java.sql.SQLException e) {
+                throw new RuntimeException(e);
+            }
+        });
+        return values;
+    }
+
     private String analysisColumn(String analysisId, String column) throws Exception {
         java.util.concurrent.atomic.AtomicReference<String> value = new java.util.concurrent.atomic.AtomicReference<>();
         sql(statement -> {
@@ -886,6 +1305,12 @@ class AutoCurationIntegrationTest extends AbstractServerIntegrationTest {
         private volatile long delayMs = 0;
         private volatile long bodyDelayMs = 0;
         private volatile String content = "{\"items\":[]}";
+        private volatile Responder responder;
+
+        @FunctionalInterface
+        interface Responder {
+            String respond(String requestBody) throws IOException;
+        }
 
         ProviderStub() throws IOException {
             server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
@@ -907,16 +1332,23 @@ class AutoCurationIntegrationTest extends AbstractServerIntegrationTest {
             delayMs = 0;
             bodyDelayMs = 0;
             content = "{\"items\":[]}";
+            responder = null;
         }
 
         void respondWith(String contentJson) {
             content = contentJson;
+            responder = null;
+        }
+
+        void respondBy(Responder value) {
+            responder = value;
         }
 
         private void handle(HttpExchange exchange) throws IOException {
             byte[] requestBody = exchange.getRequestBody().readAllBytes();
+            String requestText = new String(requestBody, StandardCharsets.UTF_8);
             calls.incrementAndGet();
-            bodies.add(new String(requestBody, StandardCharsets.UTF_8));
+            bodies.add(requestText);
             authorizations.add(exchange.getRequestHeaders().getFirst("Authorization"));
             paths.add(exchange.getRequestURI().getPath());
             if (delayMs > 0) {
@@ -930,6 +1362,7 @@ class AutoCurationIntegrationTest extends AbstractServerIntegrationTest {
                 respond(exchange, 500, "{\"error\":{\"message\":\"stub upstream failure\"}}");
                 return;
             }
+            String reply = responder == null ? content : responder.respond(requestText);
             ObjectNode root = MAPPER.createObjectNode();
             root.put("id", "stub-" + UUID.randomUUID());
             root.put("object", "chat.completion");
@@ -938,7 +1371,7 @@ class AutoCurationIntegrationTest extends AbstractServerIntegrationTest {
             choice.put("finish_reason", "stop");
             ObjectNode message = choice.putObject("message");
             message.put("role", "assistant");
-            message.put("content", content);
+            message.put("content", reply);
             ObjectNode usage = root.putObject("usage");
             usage.put("prompt_tokens", 120);
             usage.put("completion_tokens", 40);
@@ -1061,26 +1494,48 @@ class AutoCurationIntegrationTest extends AbstractServerIntegrationTest {
     }
 
     private void configureProvider(TestHttp actor, String baseUrl, String apiKey) throws IOException {
-        Map<String, Object> pricing = new LinkedHashMap<>();
-        pricing.put("inputPer1M", 2.0);
-        pricing.put("outputPer1M", 8.0);
-        pricing.put("currency", "USD");
-        Map<String, Object> model = new LinkedHashMap<>();
-        model.put("id", "curator-model");
-        model.put("label", "Curator Stub");
-        model.put("maxOutputTokens", 512);
-        model.put("pricing", pricing);
+        saveProviders(actor, List.of(providerConfig("curator", "受控供应商桩", "openai-completions", baseUrl, apiKey,
+                List.of(modelConfig("curator-model", "Curator Stub", 512, true, List.of("text", "image"))))));
+    }
+
+    private void saveProviders(TestHttp actor, List<Map<String, Object>> providers) throws IOException {
+        JsonNode saved = ok(actor.request("PUT", "/api/settings/save",
+                Map.of("settings", Map.of("providers", providers))));
+        assertThat(saved.path("models").isArray()).isTrue();
+    }
+
+    private static Map<String, Object> providerConfig(String id, String label, String protocol, String baseUrl,
+            String apiKey, List<Map<String, Object>> models) {
         Map<String, Object> provider = new LinkedHashMap<>();
-        provider.put("id", "curator");
-        provider.put("label", "受控供应商桩");
-        provider.put("protocol", "openai-completions");
+        provider.put("id", id);
+        provider.put("label", label);
+        provider.put("protocol", protocol);
         provider.put("apiUrl", baseUrl);
         provider.put("apiKey", apiKey);
         provider.put("enabled", true);
-        provider.put("models", List.of(model));
-        JsonNode saved = ok(actor.request("PUT", "/api/settings/save",
-                Map.of("settings", Map.of("providers", List.of(provider)))));
-        assertThat(saved.path("models").isArray()).isTrue();
+        provider.put("models", models);
+        return provider;
+    }
+
+    private static Map<String, Object> modelConfig(String id, String label, int maxOutputTokens, boolean priced,
+            List<String> inputModalities) {
+        Map<String, Object> pricing = new LinkedHashMap<>();
+        if (priced) {
+            pricing.put("inputPer1M", 2.0);
+            pricing.put("outputPer1M", 8.0);
+            pricing.put("currency", "USD");
+        }
+        Map<String, Object> model = new LinkedHashMap<>();
+        model.put("id", id);
+        model.put("label", label);
+        model.put("maxOutputTokens", maxOutputTokens);
+        if (priced) {
+            model.put("pricing", pricing);
+        }
+        if (inputModalities != null) {
+            model.put("inputModalities", inputModalities);
+        }
+        return model;
     }
 
     private static void assertDenied(TestHttp.Response response) {
@@ -1117,10 +1572,18 @@ class AutoCurationIntegrationTest extends AbstractServerIntegrationTest {
 
     private JsonNode upload(TestHttp actor, String scope, Long pid, String fileName, String mime, byte[] bytes)
             throws Exception {
+        return upload(actor, scope, pid, null, fileName, mime, bytes);
+    }
+
+    private JsonNode upload(TestHttp actor, String scope, Long pid, String folderId, String fileName, String mime,
+            byte[] bytes) throws Exception {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("scope", scope);
         if (pid != null) {
             body.put("projectId", pid);
+        }
+        if (folderId != null) {
+            body.put("folderId", folderId);
         }
         body.put("fileName", fileName);
         body.put("mimeType", mime);
@@ -1133,6 +1596,16 @@ class AutoCurationIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(uploaded.statusCode()).as(new String(uploaded.body(), StandardCharsets.UTF_8)).isEqualTo(200);
         return ok(actor.request("POST", "/api/asset-library/uploads/" + session.path("uploadId").asText()
                 + "/complete", null));
+    }
+
+    private String createFolder(TestHttp actor, String scope, Long pid, String name) throws IOException {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("scope", scope);
+        if (pid != null) {
+            body.put("projectId", pid);
+        }
+        body.put("name", name);
+        return ok(actor.request("POST", "/api/asset-library/folders", body)).path("id").asText();
     }
 
     private JsonNode uploadImage(TestHttp actor, String scope, Long pid, String fileName) throws Exception {
@@ -1295,5 +1768,44 @@ class AutoCurationIntegrationTest extends AbstractServerIntegrationTest {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         assertThat(ImageIO.write(image, "png", out)).isTrue();
         return out.toByteArray();
+    }
+
+    private static byte[] pngOfSize(int size) {
+        byte[] bytes = new byte[size];
+        byte[] signature = { (byte) 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A };
+        System.arraycopy(signature, 0, bytes, 0, signature.length);
+        return bytes;
+    }
+
+    private static byte[] wavBytes() {
+        byte[] bytes = new byte[44];
+        System.arraycopy("RIFF".getBytes(StandardCharsets.US_ASCII), 0, bytes, 0, 4);
+        bytes[4] = 36;
+        System.arraycopy("WAVE".getBytes(StandardCharsets.US_ASCII), 0, bytes, 8, 4);
+        System.arraycopy("fmt ".getBytes(StandardCharsets.US_ASCII), 0, bytes, 12, 4);
+        bytes[16] = 16;
+        bytes[20] = 1;
+        bytes[22] = 1;
+        bytes[24] = 0x44;
+        bytes[25] = (byte) 0xAC;
+        bytes[28] = (byte) 0x88;
+        bytes[29] = 0x58;
+        bytes[34] = 16;
+        System.arraycopy("data".getBytes(StandardCharsets.US_ASCII), 0, bytes, 36, 4);
+        return bytes;
+    }
+
+    private static byte[] mp4Bytes() {
+        byte[] bytes = new byte[32];
+        bytes[3] = 0x20;
+        System.arraycopy("ftypisom".getBytes(StandardCharsets.US_ASCII), 0, bytes, 4, 8);
+        return bytes;
+    }
+
+    private static byte[] bmpBytes() {
+        byte[] bytes = new byte[32];
+        bytes[0] = 'B';
+        bytes[1] = 'M';
+        return bytes;
     }
 }
