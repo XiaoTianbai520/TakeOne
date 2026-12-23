@@ -441,6 +441,12 @@ public class ProjectAccessService {
     }
 
     public void deleteProjectRecords(long projectId) {
+        deleteProjectRecordsForAccount(projectId);
+        cleanup.clean("project", projectId);
+    }
+
+    /** 账号级联删除所属项目：只登记持久对象清理并删除记录，统一由账号删除提交后重试对象清理。 */
+    public void deleteProjectRecordsForAccount(long projectId) {
         transaction.executeWithoutResult(status -> {
             cleanup.lockProject(projectId);
             WorkspaceProject project = projectMapper.selectById(projectId);
@@ -448,7 +454,6 @@ public class ProjectAccessService {
                 removeProjectRecords(project);
             }
         });
-        cleanup.clean("project", projectId);
     }
 
     private void removeProjectRecords(WorkspaceProject project) {

@@ -431,6 +431,314 @@ class StorageLifecycleIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(count("SELECT count(*) FROM asset_upload WHERE id = ?", uploadId)).isZero();
     }
 
+    @Test
+    void adminDeletingAccountRemovesPersonalAssetsSkillsAndStagingAndPreservesCopies() throws Exception {
+        assumeTrue(storageConfigured());
+        Object[] victimReg = registerNamed("lifecycle_victim", PASSWORD);
+        TestHttp victim = (TestHttp) victimReg[0];
+        String victimName = (String) victimReg[1];
+        long victimId = userId(victim);
+        TestHttp bystander = register("lifecycle_bystander", PASSWORD);
+        long bystanderId = userId(bystander);
+
+        long sharedProject = createProject(admin, "保留独立副本");
+        assertThat(admin.request("POST", "/api/workspaces/projects/" + sharedProject + "/members",
+                Map.of("username", victimName, "role", "editor")).status()).isEqualTo(200);
+
+        // 四类个人素材（图片含缩略图/预览衍生对象）。
+        String textId = upload(victim, null, "victim-note.txt", "text/plain", bytes("个人文本原件"));
+        String imageId = upload(victim, null, "victim-photo.png", "image/png", PNG_1X1);
+        upload(victim, null, "victim-movie.webm", "video/webm",
+                Files.readAllBytes(PROTOTYPE_SAMPLES.resolve("summer.webm")));
+        upload(victim, null, "victim-voice.mp3", "audio/mpeg",
+                Files.readAllBytes(PROTOTYPE_SAMPLES.resolve("summer.mp3")));
+        String personalAssetsPrefix = "assets/users/" + victimId + "/";
+        assertThat(storage.list(personalAssetsPrefix + imageId + "/v1/"))
+                .extracting(ObjectStorage.StoredObjectEntry::key)
+                .containsExactlyInAnyOrder(personalAssetsPrefix + imageId + "/v1/original",
+                        personalAssetsPrefix + imageId + "/v1/thumbnail",
+                        personalAssetsPrefix + imageId + "/v1/preview");
+        // 历史版本/尝试对象同样位于个人素材前缀内，删除账号时一并清除。
+        storage.putBytes(personalAssetsPrefix + imageId + "/v2/legacy-attempt/original", bytes("旧版本"),
+                "image/png");
+
+        TestHttp.Response copied = victim.request("POST", "/api/asset-library/assets/" + textId + "/copy",
+                Map.of("targetProjectId", sharedProject));
+        assertThat(copied.status()).as(copied.raw()).isEqualTo(200);
+        String copyId = copied.dataText("id");
+        assertThat(admin.request("GET", "/api/asset-library/assets/" + copyId + "/raw", null).raw())
+                .isEqualTo("个人文本原件");
+        assertThat(storage.list("assets/projects/" + sharedProject + "/" + copyId + "/")).isNotEmpty();
+
+        String skillName = "victim-skill";
+        installSkill(victim, null, skillName, "Victim personal skill");
+        String skillId = jdbc.queryForObject("""
+                SELECT id FROM skill_item WHERE scope = 'personal' AND owner_user_id = ? AND skill_name = ?
+                """, String.class, victimId, skillName);
+        assertThat(count("SELECT count(*) FROM skill_file WHERE skill_id = ?", skillId)).isGreaterThan(0);
+        assertThat(count("SELECT count(*) FROM skill_meta WHERE user_id = ? AND skill_name = ?", victimId, skillName))
+                .isEqualTo(1);
+        String victimSkillsPrefix = "users/" + victimId + "/skills/";
+        assertThat(storage.list(victimSkillsPrefix)).isNotEmpty();
+        TestHttp.Response skillUpdated = victim.request("PUT", "/api/skills/save",
+                Map.of("name", skillName, "path", "SKILL.md",
+                        "content", "---\nname: " + skillName
+                                + "\ndescription: Victim personal skill v2\n---\n\n# v2\n"));
+        assertThat(skillUpdated.status()).as(skillUpdated.raw()).isEqualTo(200);
+        assertThat(jdbc.queryForObject("SELECT revision FROM skill_item WHERE id = ?", Long.class, skillId))
+                .isEqualTo(2L);
+
+        TestHttp.Response pending = createUpload(victim, null, "victim-pending.txt", "text/plain",
+                bytes("pending personal"));
+        put(pending, "text/plain", bytes("pending personal"));
+        String pendingUploadId = pending.dataText("uploadId");
+        String victimStagingPrefix = "staging/" + victimId + "/";
+        assertThat(storage.list(victimStagingPrefix + pendingUploadId + "/")).isNotEmpty();
+
+        String bystanderAssetId = upload(bystander, null, "bystander-note.txt", "text/plain", bytes("其他用户个人素材"));
+        installSkill(bystander, null, "bystander-skill", "Bystander personal skill");
+        long bystanderProject = createProject(bystander, "其他用户项目");
+        String bystanderProjectAssetId = upload(bystander, bystanderProject, "bystander-project.txt", "text/plain",
+                bytes("其他用户项目素材"));
+
+        String endpoint = "/api/admin/users/" + victimId;
+        assertThat(victim.request("DELETE", endpoint, Map.of("confirmUsername", victimName)).status()).isEqualTo(403);
+        assertThat(bystander.request("DELETE", endpoint, Map.of("confirmUsername", victimName)).status())
+                .isEqualTo(403);
+        TestHttp.Response wrongConfirm = admin.request("DELETE", endpoint, Map.of("confirmUsername", "wrong_name"));
+        assertThat(wrongConfirm.status()).isEqualTo(400);
+        assertThat(storage.list(personalAssetsPrefix)).isNotEmpty();
+        assertThat(victim.request("GET", "/api/auth/me", null).status()).isEqualTo(200);
+
+        TestHttp.Response deleted = admin.request("DELETE", endpoint, Map.of("confirmUsername", victimName));
+        assertThat(deleted.status()).as(deleted.raw()).isEqualTo(200);
+
+        assertThat(storage.list(personalAssetsPrefix)).isEmpty();
+        assertThat(storage.list(victimSkillsPrefix)).isEmpty();
+        assertThat(storage.list(victimStagingPrefix)).isEmpty();
+        assertThat(count("SELECT count(*) FROM sys_user WHERE id = ?", victimId)).isZero();
+        assertThat(count("SELECT count(*) FROM asset_item WHERE owner_user_id = ?", victimId)).isZero();
+        assertThat(count("SELECT count(*) FROM asset_upload WHERE uploader_user_id = ?", victimId)).isZero();
+        assertThat(count("SELECT count(*) FROM asset_folder WHERE owner_user_id = ?", victimId)).isZero();
+        assertThat(count("""
+                SELECT count(*) FROM skill_item WHERE scope = 'personal' AND owner_user_id = ?
+                """, victimId)).isZero();
+        assertThat(count("SELECT count(*) FROM skill_file WHERE skill_id = ?", skillId)).isZero();
+        assertThat(count("SELECT count(*) FROM skill_meta WHERE user_id = ?", victimId)).isZero();
+        assertThat(jdbc.queryForObject("""
+                SELECT owner_user_id FROM storage_cleanup_job WHERE scope = 'personal' AND scope_id = ?
+                """, Long.class, victimId)).isEqualTo(victimId);
+        assertThat(jdbc.queryForObject("""
+                SELECT confirmation_name FROM storage_cleanup_job WHERE scope = 'personal' AND scope_id = ?
+                """, String.class, victimId)).isEqualTo(victimName);
+        assertThat(count("""
+                SELECT count(*) FROM storage_cleanup_action
+                WHERE scope = 'personal' AND scope_id = ? AND last_error IS NOT NULL
+                """, victimId)).isZero();
+        // 仍有效的预签名上传保留暂存清理目标直到会话过期，其余前缀清理任务已完成。
+        assertThat(count("""
+                SELECT count(*) FROM storage_cleanup_action WHERE scope = 'personal' AND scope_id = ?
+                """, victimId)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("""
+                SELECT prefix FROM storage_cleanup_action WHERE scope = 'personal' AND scope_id = ?
+                """, String.class, victimId)).isEqualTo(victimStagingPrefix + pendingUploadId + "/");
+        assertThat(jdbc.queryForObject("""
+                SELECT repeat_until IS NOT NULL FROM storage_cleanup_action
+                WHERE scope = 'personal' AND scope_id = ?
+                """, Boolean.class, victimId)).isTrue();
+
+        jdbc.update("""
+                UPDATE storage_cleanup_action SET repeat_until = now() - interval '1 second',
+                    retry_at = now() - interval '1 second'
+                WHERE scope = 'personal' AND scope_id = ?
+                """, victimId);
+        bean(StorageCleanupService.class).retryPending();
+        assertThat(count("""
+                SELECT count(*) FROM storage_cleanup_action WHERE scope = 'personal' AND scope_id = ?
+                """, victimId)).isZero();
+        assertThat(count("""
+                SELECT count(*) FROM storage_cleanup_job WHERE scope = 'personal' AND scope_id = ?
+                """, victimId)).isEqualTo(1);
+
+        assertThat(victim.request("GET", "/api/auth/me", null).status()).isEqualTo(401);
+        assertThat(admin.request("GET", "/api/asset-library/assets/" + copyId + "/raw", null).raw())
+                .isEqualTo("个人文本原件");
+        assertThat(storage.list("assets/projects/" + sharedProject + "/" + copyId + "/")).isNotEmpty();
+        assertThat(bystander.request("GET", "/api/asset-library/assets/" + bystanderAssetId + "/raw", null).raw())
+                .isEqualTo("其他用户个人素材");
+        assertThat(bystander.request("GET", "/api/skills/read?name=bystander-skill&path=SKILL.md", null)
+                .dataText("content")).contains("Bystander personal skill");
+        assertThat(bystander.request("GET", "/api/asset-library/assets/" + bystanderProjectAssetId + "/raw", null)
+                .raw()).isEqualTo("其他用户项目素材");
+        assertThat(storage.list("assets/users/" + bystanderId + "/")).isNotEmpty();
+        assertThat(storage.list("users/" + bystanderId + "/skills/")).isNotEmpty();
+
+        // 删除成功后重复请求幂等返回；错误确认仍被拒绝，未知账号为 404。
+        assertThat(admin.request("DELETE", endpoint, Map.of("confirmUsername", "wrong_name")).status()).isEqualTo(400);
+        assertThat(admin.request("DELETE", endpoint, Map.of("confirmUsername", victimName)).status()).isEqualTo(200);
+        assertThat(admin.request("DELETE", endpoint, Map.of("confirmUsername", victimName)).status()).isEqualTo(200);
+        assertThat(admin.request("DELETE", "/api/admin/users/99999999", Map.of("confirmUsername", "nobody")).status())
+                .isEqualTo(404);
+    }
+
+    @Test
+    void accountDeletionStorageFailureKeepsDurableCleanupAndRecoversOnRetry() throws Exception {
+        assumeTrue(storageConfigured());
+        Object[] victimReg = registerNamed("lifecycle_fail_victim", PASSWORD);
+        TestHttp victim = (TestHttp) victimReg[0];
+        String victimName = (String) victimReg[1];
+        long victimId = userId(victim);
+        TestHttp bystander = register("lifecycle_fail_bystander", PASSWORD);
+        long bystanderId = userId(bystander);
+
+        long sharedProject = createProject(admin, "故障恢复保留副本");
+        assertThat(admin.request("POST", "/api/workspaces/projects/" + sharedProject + "/members",
+                Map.of("username", victimName, "role", "editor")).status()).isEqualTo(200);
+        String personalTextId = upload(victim, null, "failure-personal.txt", "text/plain", bytes("恢复后仍保留副本"));
+        TestHttp.Response copied = victim.request("POST", "/api/asset-library/assets/" + personalTextId + "/copy",
+                Map.of("targetProjectId", sharedProject));
+        assertThat(copied.status()).as(copied.raw()).isEqualTo(200);
+        String copyId = copied.dataText("id");
+
+        long ownedProject = createProject(victim, "故障恢复删除所属项目");
+        upload(victim, ownedProject, "owned.txt", "text/plain", bytes("所属项目素材"));
+        String ownedAssetsPrefix = "assets/projects/" + ownedProject + "/";
+        assertThat(storage.list(ownedAssetsPrefix)).isNotEmpty();
+
+        String skillName = "failure-skill";
+        installSkill(victim, null, skillName, "Failure cleanup skill");
+        String victimSkillsPrefix = "users/" + victimId + "/skills/";
+        assertThat(storage.list(victimSkillsPrefix)).isNotEmpty();
+
+        TestHttp.Response singlePending = createUpload(victim, null, "failure-single.txt", "text/plain",
+                bytes("single staging"));
+        put(singlePending, "text/plain", bytes("single staging"));
+        String victimStagingPrefix = "staging/" + victimId + "/";
+        assertThat(storage.list(victimStagingPrefix)).isNotEmpty();
+
+        long threshold = properties.getMultipartThresholdBytes();
+        TestHttp.Response multipart;
+        try {
+            properties.setMultipartThresholdBytes(1L);
+            multipart = createUpload(victim, null, "failure-multipart.txt", "text/plain",
+                    bytes("multipart staging"));
+        } finally {
+            properties.setMultipartThresholdBytes(threshold);
+        }
+        assertThat(multipart.status()).as(multipart.raw()).isEqualTo(200);
+        assertThat(multipart.dataText("mode")).isEqualTo("multipart");
+        String multipartUploadId = multipart.dataText("uploadId");
+        String s3UploadId = jdbc.queryForObject("SELECT s3_upload_id FROM asset_upload WHERE id = ?", String.class,
+                multipartUploadId);
+        assertThat(s3UploadId).isNotBlank();
+        String multipartPrefix = "staging/" + victimId + "/" + multipartUploadId + "/";
+        String fullMultipartPrefix = storageKeyPrefix() + multipartPrefix;
+        assertThat(multipartUploadIds(fullMultipartPrefix)).contains(s3UploadId);
+
+        String bystanderAssetId = upload(bystander, null, "failure-bystander.txt", "text/plain", bytes("旁观者素材"));
+
+        String endpoint = "/api/admin/users/" + victimId;
+        String bucket = properties.getBucket();
+        try {
+            properties.setBucket("tests-missing-" + UUID.randomUUID());
+            TestHttp.Response failed = admin.request("DELETE", endpoint, Map.of("confirmUsername", victimName));
+            assertThat(failed.status()).as(failed.raw()).isEqualTo(424);
+            assertThat(failed.errorCode()).isEqualTo("STORAGE_CLEANUP_PENDING");
+            TestHttp.Response failedAgain = admin.request("DELETE", endpoint, Map.of("confirmUsername", victimName));
+            assertThat(failedAgain.status()).as(failedAgain.raw()).isEqualTo(424);
+            assertThat(failedAgain.errorCode()).isEqualTo("STORAGE_CLEANUP_PENDING");
+        } finally {
+            properties.setBucket(bucket);
+        }
+
+        // 数据库级联已生效，但持久清理任务与目标前缀、分片凭据仍保留，对象未被误报为已清理。
+        assertThat(count("SELECT count(*) FROM sys_user WHERE id = ?", victimId)).isZero();
+        assertThat(count("SELECT count(*) FROM asset_item WHERE owner_user_id = ?", victimId)).isZero();
+        assertThat(count("SELECT count(*) FROM skill_item WHERE owner_user_id = ?", victimId)).isZero();
+        assertThat(count("SELECT count(*) FROM asset_upload WHERE uploader_user_id = ?", victimId)).isZero();
+        assertThat(count("SELECT count(*) FROM workspace_project WHERE id = ?", ownedProject)).isZero();
+        assertThat(jdbc.queryForObject("""
+                SELECT confirmation_name FROM storage_cleanup_job WHERE scope = 'personal' AND scope_id = ?
+                """, String.class, victimId)).isEqualTo(victimName);
+        assertThat(count("""
+                SELECT count(*) FROM storage_cleanup_job WHERE scope = 'project' AND scope_id = ?
+                """, ownedProject)).isEqualTo(1);
+        assertThat(count("""
+                SELECT count(*) FROM storage_cleanup_action
+                WHERE scope = 'personal' AND scope_id = ? AND last_error IS NOT NULL AND attempts > 0
+                """, victimId)).isGreaterThanOrEqualTo(5);
+        assertThat(count("""
+                SELECT count(*) FROM storage_cleanup_action
+                WHERE scope = 'personal' AND scope_id = ? AND prefix = ?
+                """, victimId, "assets/users/" + victimId + "/")).isEqualTo(1);
+        assertThat(count("""
+                SELECT count(*) FROM storage_cleanup_action
+                WHERE scope = 'personal' AND scope_id = ? AND prefix = ?
+                """, victimId, victimSkillsPrefix)).isEqualTo(1);
+        assertThat(count("""
+                SELECT count(*) FROM storage_cleanup_action
+                WHERE scope = 'personal' AND scope_id = ? AND multipart_id = ?
+                """, victimId, s3UploadId)).isEqualTo(1);
+        assertThat(count("""
+                SELECT count(*) FROM storage_cleanup_action
+                WHERE scope = 'project' AND scope_id = ? AND last_error IS NOT NULL AND attempts > 0
+                """, ownedProject)).isGreaterThanOrEqualTo(1);
+
+        assertThat(storage.list("assets/users/" + victimId + "/")).isNotEmpty();
+        assertThat(storage.list(victimSkillsPrefix)).isNotEmpty();
+        assertThat(storage.list(victimStagingPrefix)).isNotEmpty();
+        assertThat(storage.list(ownedAssetsPrefix)).isNotEmpty();
+        assertThat(multipartUploadIds(fullMultipartPrefix)).contains(s3UploadId);
+
+        TestHttp.Response recovered = admin.request("DELETE", endpoint, Map.of("confirmUsername", victimName));
+        assertThat(recovered.status()).as(recovered.raw()).isEqualTo(200);
+
+        assertThat(storage.list("assets/users/" + victimId + "/")).isEmpty();
+        assertThat(storage.list(victimSkillsPrefix)).isEmpty();
+        assertThat(storage.list(victimStagingPrefix)).isEmpty();
+        assertThat(storage.list(ownedAssetsPrefix)).isEmpty();
+        assertThat(storage.list("projects/" + ownedProject + "/")).isEmpty();
+        assertThat(multipartUploadIds(fullMultipartPrefix)).isEmpty();
+        assertThat(count("""
+                SELECT count(*) FROM storage_cleanup_action
+                WHERE scope = 'personal' AND scope_id = ? AND last_error IS NOT NULL
+                """, victimId)).isZero();
+        assertThat(count("""
+                SELECT count(*) FROM storage_cleanup_action
+                WHERE scope = 'project' AND scope_id = ? AND last_error IS NOT NULL
+                """, ownedProject)).isZero();
+
+        // 待上传会话的重复清理目标保留到过期后调度重试完成，任务墓碑最终保留。
+        jdbc.update("""
+                UPDATE storage_cleanup_action SET repeat_until = now() - interval '1 second',
+                    retry_at = now() - interval '1 second'
+                WHERE scope = 'personal' AND scope_id = ?
+                """, victimId);
+        bean(StorageCleanupService.class).retryPending();
+        assertThat(count("""
+                SELECT count(*) FROM storage_cleanup_action WHERE scope = 'personal' AND scope_id = ?
+                """, victimId)).isZero();
+        assertThat(count("""
+                SELECT count(*) FROM storage_cleanup_action WHERE scope = 'project' AND scope_id = ?
+                """, ownedProject)).isZero();
+        assertThat(count("""
+                SELECT count(*) FROM storage_cleanup_job WHERE scope = 'personal' AND scope_id = ?
+                """, victimId)).isEqualTo(1);
+        assertThat(count("""
+                SELECT count(*) FROM storage_cleanup_job WHERE scope = 'project' AND scope_id = ?
+                """, ownedProject)).isEqualTo(1);
+
+        assertThat(admin.request("GET", "/api/asset-library/assets/" + copyId + "/raw", null).raw())
+                .isEqualTo("恢复后仍保留副本");
+        assertThat(storage.list("assets/projects/" + sharedProject + "/" + copyId + "/")).isNotEmpty();
+        assertThat(bystander.request("GET", "/api/asset-library/assets/" + bystanderAssetId + "/raw", null).raw())
+                .isEqualTo("旁观者素材");
+        assertThat(storage.list("assets/users/" + bystanderId + "/")).isNotEmpty();
+        assertThat(admin.request("GET", "/api/workspaces/projects/" + sharedProject + "/members", null).status())
+                .isEqualTo(200);
+        assertThat(admin.request("DELETE", endpoint, Map.of("confirmUsername", victimName)).status()).isEqualTo(200);
+    }
+
     private List<String> multipartUploadIds(String fullPrefix) {
         TestStorage.Config config = storageConfig();
         String region = config.region() == null || config.region().isBlank() ? "us-east-1" : config.region();

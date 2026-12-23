@@ -22,6 +22,7 @@ public class StorageCleanupService {
     private static final Logger LOG = LoggerFactory.getLogger(StorageCleanupService.class);
     private static final int LOCK_STRIPES = 64;
     private static final String SCOPE_PROJECT = "project";
+    private static final String SCOPE_PERSONAL = "personal";
 
     private final JdbcTemplate jdbc;
     private final ObjectStorage storage;
@@ -69,6 +70,67 @@ public class StorageCleanupService {
                 """, projectId);
         jdbc.update("DELETE FROM composition_job WHERE project_id = ?", projectId);
         jdbc.update("DELETE FROM curation_analysis_request WHERE project_id = ?", projectId);
+    }
+
+    public record PersonalTombstone(long ownerUserId, String confirmationName) {
+    }
+
+    /** 查询已删除账号的持久清理墓碑；不存在表示该账号从未成功登记过删除。 */
+    public PersonalTombstone personalTombstone(long userId) {
+        List<PersonalTombstone> rows = jdbc.query("""
+                SELECT owner_user_id, confirmation_name FROM storage_cleanup_job
+                WHERE scope = ? AND scope_id = ?
+                """, (rs, rowNum) -> new PersonalTombstone(rs.getLong(1), rs.getString(2)), SCOPE_PERSONAL, userId);
+        return rows.isEmpty() ? null : rows.get(0);
+    }
+
+    /**
+     * 调用方必须在删除 sys_user 的同一事务内、级联删行之前登记：
+     * 墓碑与待清理上传会话先落入独立表，数据库级联删除后仍可定位全部私有对象前缀并重试。
+     */
+    public void registerPersonal(long userId, String confirmationName) {
+        register(SCOPE_PERSONAL, userId, userId, confirmationName);
+        addPrefix(SCOPE_PERSONAL, userId, StorageObjectKeys.personalAssetsPrefix(userId));
+        addPrefix(SCOPE_PERSONAL, userId, StorageObjectKeys.personalSkillsPrefix(userId));
+        addPrefix(SCOPE_PERSONAL, userId, StorageObjectKeys.personalStagingPrefix(userId));
+        registerUploads(SCOPE_PERSONAL, userId, """
+                SELECT u.id, u.uploader_user_id, u.staging_key, u.s3_upload_id,
+                       CASE WHEN u.status = 'pending' AND u.expires_at > now()
+                            THEN u.expires_at ELSE NULL END AS repeat_until
+                FROM asset_upload u
+                WHERE u.uploader_user_id = ?
+                """);
+    }
+
+    /** 账号已删除后的清理重试：personal 任务与其名下已删除项目的 project 任务一并重试，任一失败仍返回 424。 */
+    public void cleanDeletedUser(long userId) {
+        BusinessException pending = null;
+        try {
+            clean(SCOPE_PERSONAL, userId);
+        } catch (BusinessException exception) {
+            pending = pendingFailure(exception, pending);
+        }
+        List<Long> projectIds = jdbc.queryForList("""
+                SELECT scope_id FROM storage_cleanup_job WHERE scope = 'project' AND owner_user_id = ?
+                ORDER BY scope_id
+                """, Long.class, userId);
+        for (Long projectId : projectIds) {
+            try {
+                clean(SCOPE_PROJECT, projectId);
+            } catch (BusinessException exception) {
+                pending = pendingFailure(exception, pending);
+            }
+        }
+        if (pending != null) {
+            throw pending;
+        }
+    }
+
+    private static BusinessException pendingFailure(BusinessException exception, BusinessException pending) {
+        if (exception.getStatus() != 424) {
+            throw exception;
+        }
+        return pending != null ? pending : exception;
     }
 
     private void register(String scope, long id, long owner, String name) {

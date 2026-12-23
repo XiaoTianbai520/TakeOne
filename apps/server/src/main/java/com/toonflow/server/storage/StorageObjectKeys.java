@@ -30,6 +30,21 @@ public final class StorageObjectKeys {
         return scopeSegment(scope, ownerUserId, projectId);
     }
 
+    /** 个人素材全部版本与衍生对象的根前缀：{@code assets/users/{userId}/}。 */
+    public static String personalAssetsPrefix(long ownerUserId) {
+        return "assets/users/" + requireId(ownerUserId, "ownerUserId") + "/";
+    }
+
+    /** 个人技能全部版本与尝试前缀：{@code users/{userId}/skills/}。 */
+    public static String personalSkillsPrefix(long ownerUserId) {
+        return "users/" + requireId(ownerUserId, "ownerUserId") + "/skills/";
+    }
+
+    /** 某上传者全部上传暂存根前缀：{@code staging/{userId}/}。 */
+    public static String personalStagingPrefix(long userId) {
+        return "staging/" + requireId(userId, "userId") + "/";
+    }
+
     private static String scopeSegment(String scope, Long ownerUserId, Long projectId) {
         if ("personal".equals(scope)) {
             return "users/" + requireId(ownerUserId, "ownerUserId");
@@ -98,7 +113,7 @@ public final class StorageObjectKeys {
         if (uploadId == null) {
             throw new IllegalArgumentException("uploadId 不能为空");
         }
-        return "staging/" + userId + "/" + uploadId + "/";
+        return personalStagingPrefix(userId) + uploadId + "/";
     }
 
     public static String stagingOriginal(long userId, UUID uploadId) {
