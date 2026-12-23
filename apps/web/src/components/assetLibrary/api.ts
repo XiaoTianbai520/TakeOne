@@ -44,12 +44,14 @@ import type {
   IssuePartsResponse,
   TagList,
   UpdateAssetRequest,
+  UpdateAssetContentRequest,
   UpdateFolderRequest,
   UpdateFromSourceRequest,
   UploadSessionView,
   WorkflowReuseResult,
 } from "./types";
 import type { UploadApi } from "./uploadManager";
+import type { ContentUpdateApi } from "./assetContentUpdate";
 
 const BASE = "/api/asset-library";
 
@@ -360,6 +362,43 @@ export async function updateAssetFromSource(id: string, payload: UpdateFromSourc
   );
   return unwrap(data);
 }
+
+// ------------------------------------------------------------------ 公开原件内容更新（#54）
+
+/** 创建原件内容更新会话：保留原素材 ID，expectedVersion 为乐观锁版本。 */
+export async function createAssetContentUpdate(
+  id: string,
+  payload: UpdateAssetContentRequest,
+): Promise<UploadSessionView> {
+  const { data } = await axios.post<ApiEnvelope<UploadSessionView>>(
+    `${BASE}/assets/${encodeURIComponent(id)}/content-updates`,
+    payload,
+  );
+  return unwrap(data);
+}
+
+/** 完成原件内容更新：服务端校验暂存内容后原子切换当前内容指针并递增版本。 */
+export async function completeAssetContentUpdate(id: string, uploadId: string): Promise<AssetView> {
+  const { data } = await axios.post<ApiEnvelope<AssetView>>(
+    `${BASE}/assets/${encodeURIComponent(id)}/content-updates/${encodeURIComponent(uploadId)}/complete`,
+  );
+  return unwrap(data);
+}
+
+/** 中止未完成的内容更新会话并清理暂存；已完成会话不可中止。 */
+export async function abortAssetContentUpdate(id: string, uploadId: string): Promise<AbortResult> {
+  const { data } = await axios.delete<ApiEnvelope<AbortResult>>(
+    `${BASE}/assets/${encodeURIComponent(id)}/content-updates/${encodeURIComponent(uploadId)}`,
+  );
+  return unwrap(data);
+}
+
+/** 原件内容更新服务适配器。 */
+export const assetContentUpdateApi: ContentUpdateApi = {
+  createContentUpdate: createAssetContentUpdate,
+  completeContentUpdate: completeAssetContentUpdate,
+  abortContentUpdate: abortAssetContentUpdate,
+};
 
 /** 当前用户可访问的项目列表（复制确认弹窗的目标项目来源；可写角色在 UI 层筛选）。 */
 export async function listCopyProjects(signal?: AbortSignal): Promise<CopyProjectOption[]> {

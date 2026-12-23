@@ -456,6 +456,7 @@
               @move="openAssetMove(asset)"
               @copy="onCardCopy(asset)"
               @updateSource="openUpdateDialog(asset)"
+              @updateContent="openContentUpdate(asset)"
               @toggle-select="onToggleSelect(asset)" />
           </div>
           <div class="libraryFoot">
@@ -493,7 +494,14 @@
       @select="onPreviewSelect"
       @updated="onAssetUpdated"
       @deleted="onAssetDeleted"
-      @profiles-changed="onProfileAssociationChanged" />
+      @profiles-changed="onProfileAssociationChanged"
+      @update-content="openContentUpdate" />
+
+    <assetContentUpdateDialog
+      v-model="contentUpdateOpen"
+      :asset="contentUpdateAsset"
+      @updated="onContentUpdated"
+      @refreshed="onContentRefreshed" />
 
     <creativeProfileManager
       v-model="profileManagerOpen"
@@ -707,6 +715,7 @@ import assetPreviewDialog from "./assetPreviewDialog.vue";
 import assetMoveDialog from "./assetMoveDialog.vue";
 import assetTagBatchDialog from "./assetTagBatchDialog.vue";
 import assetDeleteDialog from "./assetDeleteDialog.vue";
+import assetContentUpdateDialog from "./assetContentUpdateDialog.vue";
 import { deleteSuccessMessage } from "./assetDelete";
 import creativeProfileManager from "./creativeProfileManager.vue";
 import curationWorkbench from "./curationWorkbench.vue";
@@ -761,6 +770,7 @@ import {
   updateResultMessage,
   type UpdateOperation,
 } from "./assetCopy";
+import { canUpdateAssetContent, contentUpdateResultMessage } from "./assetContentUpdate";
 import { triggerDownload } from "./playback";
 import {
   LAYOUT_MODES,
@@ -874,6 +884,9 @@ const deleteDialogTargets = ref<{ id: string; name?: string; version?: number }[
 let deleteScopeEpoch = "";
 
 const operationNotice = ref<{ kind: "copy" | "update"; text: string } | null>(null);
+
+const contentUpdateOpen = ref(false);
+const contentUpdateAsset = ref<AssetView | null>(null);
 
 const {
   copyOpen,
@@ -1582,6 +1595,23 @@ async function confirmUpdateSource(): Promise<void> {
   } finally {
     if (seq === updateSeq) updateSubmitting.value = false;
   }
+}
+
+function openContentUpdate(asset: AssetView): void {
+  if (!canUpdateAssetContent(asset)) return;
+  contentUpdateAsset.value = asset;
+  contentUpdateOpen.value = true;
+}
+
+function onContentUpdated(updated: AssetView): void {
+  applyAssetUpdate(updated);
+  if (contentUpdateAsset.value?.id === updated.id) contentUpdateAsset.value = updated;
+  operationNotice.value = { kind: "update", text: contentUpdateResultMessage(updated) };
+}
+
+function onContentRefreshed(latest: AssetView): void {
+  applyAssetUpdate(latest);
+  if (contentUpdateAsset.value?.id === latest.id) contentUpdateAsset.value = latest;
 }
 
 function validateFolderName(raw: string): string | true {

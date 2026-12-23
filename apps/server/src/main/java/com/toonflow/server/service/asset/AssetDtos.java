@@ -60,6 +60,14 @@ public final class AssetDtos {
     public record CompleteRequest(List<CompletePart> parts) {
     }
 
+    /**
+     * #54 公开原件内容更新：expectedVersion 为调用方确认的原件当前版本（完成时 CAS 到 version + 1）；
+     * fileName/mimeType/sizeBytes 必须与原件的媒体类型一致；idempotencyKey 可选（也可用 Idempotency-Key 头）。
+     */
+    public record UpdateAssetContentRequest(Long expectedVersion, String fileName, String mimeType, Long sizeBytes,
+            String idempotencyKey) {
+    }
+
     public record UpdateAssetRequest(Long expectedVersion, String name, JsonNode folderId, JsonNode tags,
             Boolean favorite, Boolean curated) {
     }

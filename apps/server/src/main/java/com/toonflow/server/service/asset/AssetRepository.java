@@ -77,6 +77,14 @@ public class AssetRepository {
             Long actualSize, String actualMime, String actualMediaType, String sha256) {
     }
 
+    /** #54 稳定原件内容更新会话：绑定目标素材、确认版本与幂等键，完成后只切换内容指针与版本。 */
+    public record ContentUpdateRow(String id, String assetId, long uploaderUserId, long expectedVersion,
+            long expectedSize, String expectedMime, String declaredMediaType, String declaredFileName,
+            String stagingKey, String status, OffsetDateTime expiresAt, OffsetDateTime createdAt,
+            OffsetDateTime completedAt, String idempotencyKey, Long actualSize, String actualMime,
+            String actualMediaType, String sha256) {
+    }
+
     public record FolderRow(String id, String scope, Long ownerUserId, Long projectId, String parentId, String name,
             long createdBy, OffsetDateTime createdAt, OffsetDateTime updatedAt) {
     }
@@ -163,6 +171,26 @@ public class AssetRepository {
             nullableLong(rs, "part_size"),
             nullableInt(rs, "part_count"),
             rs.getBoolean("staged_ready"),
+            nullableLong(rs, "actual_size"),
+            rs.getString("actual_mime"),
+            rs.getString("actual_media_type"),
+            rs.getString("sha256"));
+
+    private static final RowMapper<ContentUpdateRow> CONTENT_UPDATE_MAPPER = (rs, rowNum) -> new ContentUpdateRow(
+            rs.getString("id"),
+            rs.getString("asset_id"),
+            rs.getLong("uploader_user_id"),
+            rs.getLong("expected_version"),
+            rs.getLong("expected_size"),
+            rs.getString("expected_mime"),
+            rs.getString("declared_media_type"),
+            rs.getString("declared_file_name"),
+            rs.getString("staging_key"),
+            rs.getString("status"),
+            rs.getObject("expires_at", OffsetDateTime.class),
+            rs.getObject("created_at", OffsetDateTime.class),
+            rs.getObject("completed_at", OffsetDateTime.class),
+            rs.getString("idempotency_key"),
             nullableLong(rs, "actual_size"),
             rs.getString("actual_mime"),
             rs.getString("actual_media_type"),
@@ -358,6 +386,36 @@ public class AssetRepository {
                 .addValue("sourceVersion", sourceVersion)
                 .addValue("sourceScope", sourceScope)
                 .addValue("sharedByUserId", sharedByUserId)
+                .addValue("now", now));
+    }
+
+    /**
+     * #54 公开原件内容更新：乐观锁匹配 version = expectedVersion 时原子切换当前对象指针与内容校验元数据，
+     * 保留素材 ID、归属、名称、文件夹、标签与来源谱系，仅把 version + 1。
+     */
+    public int updateAssetContent(String id, long expectedVersion, String objectKey, String thumbnailKey,
+            String previewKey, String sha256, long sizeBytes, String mimeType, String mediaType, Integer width,
+            Integer height, Long durationMs, OffsetDateTime now) {
+        return jdbc.update("""
+                UPDATE asset_item SET object_key = :objectKey, thumbnail_key = CAST(:thumbnailKey AS TEXT),
+                    preview_key = CAST(:previewKey AS TEXT), sha256 = CAST(:sha256 AS CHAR(64)),
+                    size_bytes = :sizeBytes, mime_type = :mimeType, media_type = :mediaType,
+                    width = CAST(:width AS INT), height = CAST(:height AS INT),
+                    duration_ms = CAST(:durationMs AS BIGINT), version = version + 1, updated_at = :now
+                WHERE id = :id AND version = :expectedVersion AND status = 'ready' AND deleted_at IS NULL
+                """, new MapSqlParameterSource()
+                .addValue("id", id)
+                .addValue("expectedVersion", expectedVersion)
+                .addValue("objectKey", objectKey)
+                .addValue("thumbnailKey", thumbnailKey)
+                .addValue("previewKey", previewKey)
+                .addValue("sha256", sha256)
+                .addValue("sizeBytes", sizeBytes)
+                .addValue("mimeType", mimeType)
+                .addValue("mediaType", mediaType)
+                .addValue("width", width)
+                .addValue("height", height)
+                .addValue("durationMs", durationMs)
                 .addValue("now", now));
     }
 
@@ -769,6 +827,97 @@ public class AssetRepository {
                 .addValue("s3UploadId", s3UploadId)
                 .addValue("expiresAt", expiresAt)
                 .addValue("now", now));
+    }
+
+    // ------------------------------------------------------------------ content updates (#54)
+
+    public void insertContentUpdate(ContentUpdateRow row) {
+        jdbc.update("""
+                INSERT INTO asset_content_update (id, asset_id, uploader_user_id, expected_version, expected_size,
+                    expected_mime, declared_media_type, declared_file_name, staging_key, status, expires_at,
+                    created_at, completed_at, idempotency_key)
+                VALUES (:id, :assetId, :uploaderUserId, :expectedVersion, :expectedSize, :expectedMime,
+                    :declaredMediaType, :declaredFileName, :stagingKey, :status, :expiresAt, :createdAt,
+                    CAST(:completedAt AS TIMESTAMPTZ), CAST(:idempotencyKey AS VARCHAR(128)))
+                """, new MapSqlParameterSource()
+                .addValue("id", row.id())
+                .addValue("assetId", row.assetId())
+                .addValue("uploaderUserId", row.uploaderUserId())
+                .addValue("expectedVersion", row.expectedVersion())
+                .addValue("expectedSize", row.expectedSize())
+                .addValue("expectedMime", row.expectedMime())
+                .addValue("declaredMediaType", row.declaredMediaType())
+                .addValue("declaredFileName", row.declaredFileName())
+                .addValue("stagingKey", row.stagingKey())
+                .addValue("status", row.status())
+                .addValue("expiresAt", row.expiresAt())
+                .addValue("createdAt", row.createdAt())
+                .addValue("completedAt", row.completedAt())
+                .addValue("idempotencyKey", row.idempotencyKey()));
+    }
+
+    public ContentUpdateRow findContentUpdate(String id) {
+        List<ContentUpdateRow> rows = jdbc.query("""
+                SELECT id, asset_id, uploader_user_id, expected_version, expected_size, expected_mime,
+                    declared_media_type, declared_file_name, staging_key, status, expires_at, created_at,
+                    completed_at, idempotency_key, actual_size, actual_mime, actual_media_type, sha256
+                FROM asset_content_update WHERE id = :id
+                """, Map.of("id", id), CONTENT_UPDATE_MAPPER);
+        return rows.isEmpty() ? null : rows.get(0);
+    }
+
+    public ContentUpdateRow findContentUpdateByUserAndKey(long uploaderUserId, String idempotencyKey) {
+        List<ContentUpdateRow> rows = jdbc.query("""
+                SELECT id, asset_id, uploader_user_id, expected_version, expected_size, expected_mime,
+                    declared_media_type, declared_file_name, staging_key, status, expires_at, created_at,
+                    completed_at, idempotency_key, actual_size, actual_mime, actual_media_type, sha256
+                FROM asset_content_update
+                WHERE uploader_user_id = :uploader AND idempotency_key = :key
+                """, new MapSqlParameterSource().addValue("uploader", uploaderUserId).addValue("key", idempotencyKey),
+                CONTENT_UPDATE_MAPPER);
+        return rows.isEmpty() ? null : rows.get(0);
+    }
+
+    public int markContentUpdateExpired(String id) {
+        return jdbc.update("""
+                UPDATE asset_content_update SET status = 'expired'
+                WHERE id = :id AND status = 'pending'
+                """, Map.of("id", id));
+    }
+
+    public int markContentUpdateAborted(String id) {
+        return jdbc.update("""
+                UPDATE asset_content_update SET status = 'aborted'
+                WHERE id = :id AND status IN ('pending', 'expired')
+                """, Map.of("id", id));
+    }
+
+    public int reopenContentUpdate(String id, OffsetDateTime expiresAt, OffsetDateTime now) {
+        return jdbc.update("""
+                UPDATE asset_content_update SET status = 'pending', expires_at = :expiresAt, created_at = :now,
+                    completed_at = NULL, actual_size = NULL, actual_mime = NULL, actual_media_type = NULL,
+                    sha256 = NULL
+                WHERE id = :id AND status IN ('pending', 'aborted', 'expired')
+                """, new MapSqlParameterSource()
+                .addValue("id", id)
+                .addValue("expiresAt", expiresAt)
+                .addValue("now", now));
+    }
+
+    public int markContentUpdateCompleted(String id, long actualSize, String actualMime, String actualMediaType,
+            String sha256, OffsetDateTime now) {
+        return jdbc.update("""
+                UPDATE asset_content_update SET status = 'completed', completed_at = :now,
+                    actual_size = :actualSize, actual_mime = :actualMime, actual_media_type = :actualMediaType,
+                    sha256 = :sha256
+                WHERE id = :id AND status = 'pending'
+                """, new MapSqlParameterSource()
+                .addValue("id", id)
+                .addValue("now", now)
+                .addValue("actualSize", actualSize)
+                .addValue("actualMime", actualMime)
+                .addValue("actualMediaType", actualMediaType)
+                .addValue("sha256", sha256));
     }
 
     // ------------------------------------------------------------------ folders

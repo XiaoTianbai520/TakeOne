@@ -436,6 +436,18 @@ export interface UpdateFromSourceRequest {
   idempotencyKey?: string;
 }
 
+/**
+ * #54 公开原件内容更新：expectedVersion 为原件当前版本（版本 + 1 后保留原素材 ID）；
+ * fileName/mimeType/sizeBytes 必须与原件的媒体类型、扩展名一致。
+ */
+export interface UpdateAssetContentRequest {
+  expectedVersion: number;
+  fileName: string;
+  mimeType: string;
+  sizeBytes: number;
+  idempotencyKey?: string;
+}
+
 /** 可接收副本的候选项目（来自工作区项目列表，仅保留可写角色在 UI 层筛选）。 */
 export interface CopyProjectOption {
   id: number;

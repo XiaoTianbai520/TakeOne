@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.toonflow.server.service.asset.AssetRepository;
+import com.toonflow.server.service.composition.CompositionInputGuard;
 import com.toonflow.server.storage.ObjectStorage;
 import com.toonflow.server.support.AbstractServerIntegrationTest;
 import com.toonflow.server.support.TestHttp;
@@ -20,6 +21,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.sql.ResultSet;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HexFormat;
@@ -32,6 +34,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import javax.imageio.ImageIO;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -369,12 +372,30 @@ class AssetCopyUpdateIntegrationTest extends AbstractServerIntegrationTest {
         String copy2Id = copy2.path("id").asText();
         assertThat(copy1Id).isNotEqualTo(copy2Id);
 
-        // 原件获得新内容（v2）：已有副本不自动同步
-        replaceSourceContent(srcId, bytesB);
+        // #54 原件通过真实公开 HTTP 内容更新接口升到 v2：保留原素材 ID，已有项目副本不自动同步
+        JsonNode updatedSource = updateOriginalContent(alice, srcId, 1L, "个人原件-" + m + ".png", bytesB,
+                "image/png", "orig-update-" + m);
+        assertThat(updatedSource.path("id").asText()).isEqualTo(srcId);
+        assertThat(updatedSource.path("version").asLong()).isEqualTo(2L);
+        assertThat(updatedSource.path("sha256").asText()).isEqualTo(sha256(bytesB));
+        HttpResult previewSource = api(bob, "GET", "/api/asset-library/assets/" + srcId, null, null);
+        assertError(previewSource, 404, "ASSET_NOT_FOUND");
+        JsonNode previewSourceForOwner = getAsset(alice, srcId);
+        assertThat(previewSourceForOwner.path("version").asLong()).isEqualTo(2L);
+        assertThat(previewSourceForOwner.path("sha256").asText()).isEqualTo(sha256(bytesB));
+        // 副本主动更新预览/取消：读取副本与原件仅展示旧/新版本差异，不产生任何副作用。
+        JsonNode previewCopy = getAsset(bob, copy1Id);
+        assertThat(previewCopy.path("version").asLong()).isEqualTo(1L);
+        assertThat(previewCopy.path("sha256").asText()).isEqualTo(sha256(bytesA));
+        assertThat(previewCopy.path("sourceVersion").asLong()).isEqualTo(1L);
+        int objectsAfterSourceUpdate = assetObjectKeys(p1, copy1Id).size();
+        int projectObjectCountAfterSourceUpdate = projectObjectKeys(p1).size();
         assertThat(raw(bob, copy1Id)).isEqualTo(bytesA);
         assertThat(raw(carol, copy2Id)).isEqualTo(bytesA);
         assertThat(getAsset(bob, copy1Id).path("version").asLong()).isEqualTo(1L);
         assertThat(getAsset(bob, copy1Id).path("sourceVersion").asLong()).isEqualTo(1L);
+        assertThat(assetObjectKeys(p1, copy1Id)).hasSize(objectsAfterSourceUpdate);
+        assertThat(projectObjectKeys(p1)).hasSize(projectObjectCountAfterSourceUpdate);
 
         // 参数校验：缺 expectedVersion 拒绝；非副本拒绝；未读原件权限/未写目标权限拒绝
         assertError(updateFromSource(alice, copy1Id, null, 2L, "u-nover-" + m), 400, "INVALID_VERSION");
@@ -507,8 +528,9 @@ class AssetCopyUpdateIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(copied.path("sharedByUserId").asLong()).isEqualTo(bobId);
         assertThat(copied.path("sharedByName").asText()).isEqualTo(bobName);
 
-        // 原件更新到 v2：副本不自动同步
-        replaceSourceContent(sourceId, bytesD);
+        // #54 原件通过真实公开 HTTP 内容更新接口升到 v2：副本不自动同步
+        updateOriginalContent(alice, sourceId, 1L, "更新版-" + m + ".png", bytesD, "image/png",
+                "proj-orig-v2-" + m);
         assertThat(raw(bob, copyId)).isEqualTo(bytesC);
         assertThat(getAsset(bob, copyId).path("version").asLong()).isEqualTo(1L);
 
@@ -535,7 +557,8 @@ class AssetCopyUpdateIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(raw(alice, sourceId)).isEqualTo(bytesD);
 
         // 原件再来一版（v3），随后 bob 被移出来源项目：撤权立即生效，不能用新内容更新副本
-        replaceSourceContent(sourceId, bytesE);
+        updateOriginalContent(alice, sourceId, 2L, "更新版-" + m + ".png", bytesE, "image/png",
+                "proj-orig-v3-" + m);
         HttpResult removed = api(alice, "DELETE", "/api/workspaces/projects/" + p1 + "/members/" + bobId, null, null);
         assertOk(removed);
         assertError(updateFromSource(bob, copyId, 2L, 3L, "pu-revoked-" + m), 403, "FORBIDDEN_ROLE");
@@ -548,7 +571,8 @@ class AssetCopyUpdateIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(fetchSameOrigin(bob, "/api/asset-library/assets/" + copyId + "/content")).isEqualTo(bytesD);
 
         // 并发更新同一副本同一 expectedVersion：只有一个成功，另一个版本冲突；失败方对象被清理
-        replaceSourceContent(sourceId, bytesF); // source v4
+        updateOriginalContent(alice, sourceId, 3L, "更新版-" + m + ".png", bytesF, "image/png",
+                "proj-orig-v4-" + m); // source v4
         int objectsBeforeRace = assetObjectKeys(p2, copyId).size();
         CountDownLatch ready = new CountDownLatch(2);
         CountDownLatch go = new CountDownLatch(1);
@@ -594,6 +618,73 @@ class AssetCopyUpdateIntegrationTest extends AbstractServerIntegrationTest {
         HttpResult bobRaw = api(bob, "GET", "/api/asset-library/assets/" + copyId + "/raw", null, null);
         assertOk(bobRaw);
         assertThat(bobRaw.body()).isEqualTo(bytesF);
+    }
+
+    // ------------------------------------------------------------------ 用例 5：合成占用版本的旧对象保护
+
+    @Test
+    void contentUpdateDefersOldVersionObjectsProtectedByActiveComposition() throws Exception {
+        long project = createProject(alice, "合成占用保护项目");
+        String m = marker();
+        byte[] bytesV1 = png(58, 44, new Color(45, 120, 210));
+        byte[] bytesV2 = png(66, 50, new Color(220, 100, 35));
+        String fileName = "合成输入原件-" + m + ".png";
+        JsonNode uploaded = upload(alice, "project", project, fileName, "image/png", bytesV1, "image/png");
+        String assetId = uploaded.path("id").asText();
+        AssetRepository.AssetRow v1 = bean(AssetRepository.class).findAsset(assetId);
+        String oldOriginalKey = v1.objectKey();
+        String oldThumbnailKey = v1.thumbnailKey();
+        String oldPreviewKey = v1.previewKey();
+        assertThat(oldOriginalKey).isNotBlank();
+
+        // 测试夹具：登记一个仍处于 queued 的合成作业，占用原件 v1 的对象快照。
+        String jobId = UUID.randomUUID().toString();
+        exec("INSERT INTO composition_job (id, project_id, created_by, idempotency_key, request_hash, status, "
+                + "request_json, created_at, updated_at) VALUES ('" + jobId + "', " + project + ", " + aliceId
+                + ", 'guard-" + m + "', '" + sha256(bytesV1) + "', 'queued', '{}'::jsonb, now(), now())");
+        exec("INSERT INTO composition_input (job_id, role, position, asset_id, scope, owner_user_id, project_id, "
+                + "origin, asset_version, object_key, start_ms, created_at) VALUES ('" + jobId
+                + "', 'video', 0, '" + assetId + "', 'project', NULL, " + project + ", 'upload', 1, '"
+                + oldOriginalKey + "', 0, now())");
+        assertThat(bean(CompositionInputGuard.class).isVersionProtected(assetId, 1L, oldOriginalKey)).isTrue();
+
+        // 通过真实公开 HTTP 内容更新原件：保留素材 ID，版本升到 v2，新对象可用。
+        JsonNode updated = updateOriginalContent(alice, assetId, 1L, fileName, bytesV2, "image/png",
+                "guard-update-" + m);
+        assertThat(updated.path("id").asText()).isEqualTo(assetId);
+        assertThat(updated.path("version").asLong()).isEqualTo(2L);
+        assertThat(updated.path("sha256").asText()).isEqualTo(sha256(bytesV2));
+        assertThat(raw(alice, assetId)).isEqualTo(bytesV2);
+        assertThat(queryString("SELECT object_key FROM asset_item WHERE id = '" + assetId + "'"))
+                .isNotEqualTo(oldOriginalKey);
+        // 活跃合成仍占用旧版本：旧对象不得被立即清理，而是登记延迟清理。
+        assertThat(queryLong("SELECT count(*) FROM asset_stale_object WHERE asset_id = '" + assetId
+                + "' AND asset_version = 1 AND reason = 'updated'")).isEqualTo(3L);
+        assertThat(bean(ObjectStorage.class).exists(oldOriginalKey)).isTrue();
+        if (oldThumbnailKey != null) {
+            assertThat(bean(ObjectStorage.class).exists(oldThumbnailKey)).isTrue();
+        }
+        if (oldPreviewKey != null) {
+            assertThat(bean(ObjectStorage.class).exists(oldPreviewKey)).isTrue();
+        }
+
+        // 合成到达终态并释放引用后，延迟清理才删除旧对象；当前 v2 保持完整。
+        exec("UPDATE composition_job SET status = 'succeeded', finished_at = now(), updated_at = now() WHERE id = '"
+                + jobId + "'");
+        exec("UPDATE composition_input SET released_at = now() WHERE job_id = '" + jobId + "'");
+        bean(CompositionInputGuard.class).cleanupEligibleObjects();
+        assertThat(bean(ObjectStorage.class).exists(oldOriginalKey)).isFalse();
+        if (oldThumbnailKey != null) {
+            assertThat(bean(ObjectStorage.class).exists(oldThumbnailKey)).isFalse();
+        }
+        if (oldPreviewKey != null) {
+            assertThat(bean(ObjectStorage.class).exists(oldPreviewKey)).isFalse();
+        }
+        assertThat(queryLong("SELECT count(*) FROM asset_stale_object WHERE asset_id = '" + assetId + "'")).isZero();
+        assertThat(raw(alice, assetId)).isEqualTo(bytesV2);
+        assertThat(fetchSameOrigin(alice, "/api/asset-library/assets/" + assetId + "/content")).isEqualTo(bytesV2);
+        assertThat(followPresigned(alice, "/api/asset-library/assets/" + assetId + "/thumbnail").status())
+                .isEqualTo(200);
     }
 
     // ------------------------------------------------------------------ HTTP helpers
@@ -789,13 +880,85 @@ class AssetCopyUpdateIntegrationTest extends AbstractServerIntegrationTest {
                 "application/json");
     }
 
-    /** 模拟原件获得新内容：覆盖对象字节，并同步来源行的 sha256/大小/版本（版本 +1）。 */
-    private void replaceSourceContent(String sourceId, byte[] newBytes) throws Exception {
-        AssetRepository.AssetRow row = bean(AssetRepository.class).findAsset(sourceId);
-        bean(ObjectStorage.class).putBytes(row.objectKey(), newBytes, row.mimeType());
-        long nextVersion = row.version() + 1;
-        exec("UPDATE asset_item SET size_bytes = " + newBytes.length + ", sha256 = '"
-                + sha256(newBytes) + "', version = " + nextVersion + " WHERE id = '" + sourceId + "'");
+    /** #54 公开原件内容更新入口：创建预签名更新会话 → 直传新内容 → 完成原子版本切换。 */
+    private JsonNode updateOriginalContent(TestHttp actor, String assetId, long expectedVersion, String fileName,
+            byte[] newBytes, String mimeType, String idempotencyKey) throws Exception {
+        HttpResult created = createContentUpdateSession(actor, assetId, expectedVersion, fileName, mimeType,
+                (long) newBytes.length, idempotencyKey);
+        assertOk(created);
+        JsonNode session = created.json().path("data");
+        String uploadId = session.path("uploadId").asText();
+        String uploadUrl = session.path("uploadUrl").asText();
+        assertThat(uploadId).isNotBlank();
+        assertThat(session.path("assetId").asText()).isEqualTo(assetId);
+        assertThat(session.path("status").asText()).isEqualTo("pending");
+        assertThat(uploadUrl).startsWith("http");
+        HttpResult put = send(actor, "PUT", uploadUrl, newBytes, mimeType, null);
+        assertThat(put.status()).as("原件更新预签名上传失败：%s", put.text()).isEqualTo(200);
+        HttpResult completed = completeContentUpdate(actor, assetId, uploadId, null);
+        assertOk(completed);
+        JsonNode updated = completed.json().path("data");
+        assertThat(updated.path("id").asText()).isEqualTo(assetId);
+        assertThat(updated.path("version").asLong()).isEqualTo(expectedVersion + 1);
+        assertThat(updated.path("sha256").asText()).isEqualTo(sha256(newBytes));
+        assertThat(updated.path("sizeBytes").asLong()).isEqualTo(newBytes.length);
+        return updated;
+    }
+
+    private HttpResult createContentUpdateSession(TestHttp actor, String assetId, Long expectedVersion,
+            String fileName, String mimeType, Long sizeBytes, String idempotencyKey) throws Exception {
+        Map<String, Object> body = new LinkedHashMap<>();
+        if (expectedVersion != null) {
+            body.put("expectedVersion", expectedVersion);
+        }
+        if (fileName != null) {
+            body.put("fileName", fileName);
+        }
+        if (mimeType != null) {
+            body.put("mimeType", mimeType);
+        }
+        if (sizeBytes != null) {
+            body.put("sizeBytes", sizeBytes);
+        }
+        if (idempotencyKey != null) {
+            body.put("idempotencyKey", idempotencyKey);
+        }
+        return api(actor, "POST", "/api/asset-library/assets/" + assetId + "/content-updates", jsonBytes(body),
+                "application/json");
+    }
+
+    private HttpResult completeContentUpdate(TestHttp actor, String assetId, String uploadId, Object body)
+            throws Exception {
+        return api(actor, "POST", "/api/asset-library/assets/" + assetId + "/content-updates/" + uploadId
+                + "/complete", body == null ? null : jsonBytes(body), body == null ? null : "application/json");
+    }
+
+    private long queryLong(String sqlText) throws Exception {
+        AtomicReference<Long> holder = new AtomicReference<>(0L);
+        sql(statement -> {
+            try (ResultSet rs = statement.executeQuery(sqlText)) {
+                if (rs.next()) {
+                    holder.set(rs.getLong(1));
+                }
+            } catch (Exception exception) {
+                throw new IllegalStateException(exception);
+            }
+        });
+        return holder.get();
+    }
+
+    private String queryString(String sqlText) throws Exception {
+        AtomicReference<String> holder = new AtomicReference<>("");
+        sql(statement -> {
+            try (ResultSet rs = statement.executeQuery(sqlText)) {
+                if (rs.next()) {
+                    holder.set(rs.getString(1));
+                }
+            } catch (Exception exception) {
+                throw new IllegalStateException(exception);
+            }
+        });
+        return holder.get();
     }
 
     /** 在隔离 Schema 内执行测试 SQL（把受检异常包装为运行时异常，供 lambda 使用）。 */
@@ -816,6 +979,15 @@ class AssetCopyUpdateIntegrationTest extends AbstractServerIntegrationTest {
 
     private List<String> assetObjectKeys(long projectId, String assetId) {
         return bean(ObjectStorage.class).list("assets/projects/" + projectId + "/" + assetId + "/").stream()
+                .map(ObjectStorage.StoredObjectEntry::key).sorted().toList();
+    }
+
+    private List<String> originalAssetObjectKeys(String assetId) {
+        AssetRepository.AssetRow row = bean(AssetRepository.class).findAsset(assetId);
+        String prefix = "personal".equals(row.scope())
+                ? "assets/users/" + row.ownerUserId() + "/" + assetId + "/"
+                : "assets/projects/" + row.projectId() + "/" + assetId + "/";
+        return bean(ObjectStorage.class).list(prefix).stream()
                 .map(ObjectStorage.StoredObjectEntry::key).sorted().toList();
     }
 

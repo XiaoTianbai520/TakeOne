@@ -90,7 +90,7 @@
             <span>移动</span>
           </button>
         </div>
-        <div v-if="showCopyTrigger || canUpdate" class="assetCardHoverRow">
+        <div v-if="showCopyTrigger || canUpdate || canUpdateContent" class="assetCardHoverRow">
           <button
             v-if="showCopyTrigger"
             type="button"
@@ -112,6 +112,17 @@
             @click.stop="$emit('updateSource', asset)">
             <IconRefresh :size="15" aria-hidden="true" />
             <span>从原件更新</span>
+          </button>
+          <button
+            v-if="canUpdateContent"
+            type="button"
+            class="assetCardAction"
+            data-testid="asset-content-update-trigger"
+            :aria-label="`更新原件内容 ${asset.name}`"
+            :disabled="busy"
+            @click.stop="$emit('updateContent', asset)">
+            <IconPencil :size="15" aria-hidden="true" />
+            <span>更新内容</span>
           </button>
         </div>
       </div>
@@ -152,6 +163,7 @@ import {
   IconEye,
   IconFileText,
   IconMusic,
+  IconPencil,
   IconPhoto,
   IconPlus,
   IconRefresh,
@@ -161,6 +173,7 @@ import {
 } from "@tabler/icons-vue";
 import { assetImageUrl } from "./api";
 import { copyProvenance } from "./assetCopy";
+import { canUpdateAssetContent } from "./assetContentUpdate";
 import { writeAssetDragPayload } from "./assetDrag";
 import type { AssetView } from "./types";
 import type { AssetLayoutMode } from "./assetWorkspace";
@@ -190,6 +203,7 @@ const emit = defineEmits<{
   "toggle-select": [asset: AssetView];
   copy: [asset: AssetView];
   updateSource: [asset: AssetView];
+  updateContent: [asset: AssetView];
 }>();
 
 const imageFailed = ref(false);
@@ -275,6 +289,8 @@ const showCopyTrigger = computed(() => {
 });
 /** 主动更新入口：副本 + 可读原件 + 可写目标项目（以服务端能力为准；最终授权仍由服务端判定）。 */
 const canUpdate = computed(() => props.asset.capabilities.canUpdateFromSource === true && !!props.asset.sourceAssetId);
+/** 原件内容更新入口：非副本且可编辑（最终授权与校验仍由服务端判定）。 */
+const canUpdateContent = computed(() => canUpdateAssetContent(props.asset));
 /** 副本来源追溯摘要；原件为 null。 */
 const provenance = computed(() => copyProvenance(props.asset));
 </script>
