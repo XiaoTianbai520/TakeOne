@@ -19,7 +19,7 @@
 | `v1.2.3` | `2026-12-06` | 落实 `DEC-15`：FFmpeg 采用部署级运行方式，限制安装详情与进度，退役全站通知；供应商在线调试仅限系统管理员。接口总数 `85 → 84`（Spring Boot 60 + Bun 协同/代理 24） |
 | `v1.3.0` | `2026-12-12` | 落实 `DEC-16`：**全量接口收敛至单一 `apps/server`（JDK 21 + Spring Boot 3 + AgentScope Java 2.x）**，下线独立 Bun `apps/agentRuntime`（归档至 `legacy/bun-agent-runtime`）并默认关闭磁盘快照双写；新增 4 个异步媒体任务状态机端点（`/api/ai/media/tasks/**`），原 `/api/providers/media/*` 升级为声明式 HTTP JSON 模板（含 SSRF 防护），原 `/api/agent/*` 新增短剧 Multi-Agent 并行与流水线编排。接口总数 `84 → 88`（全部由 `apps/server` 原生提供，公开 3 个、需登录 85 个） |
 | `v1.3.1` | `2026-12-15` | 落实 `DEC-17`：新项目物理目录统一为 `data/workspaces/<projectId>`，项目名称与目录解耦；项目名称沿用 `trim` 后 `1..56` 字符，仅额外禁止控制字符；改名、成员加入、转让均不移动目录；存量项目目录在服务启动时迁移为项目 ID。无接口数量与请求/响应结构变更，接口总数仍为 **88 个** |
-| `v1.3.2` | `2026-12-23` | 合并 `#22`–`#40` 资产库改造（`integration/asset-library-rustfs`）：新增 69 个接口（素材库 28、创意档案 13、自动整理与授权模型分析 14、成片合成 3、逻辑工作区文件增强 4、旧存储离线迁移 7），接口总数 `88 → 157`；素材删除强制“预检签发一次性令牌 → 确认提交”（单条与批量逐项均须 `confirmationToken`，旧无令牌删除路径下线，`400 DELETE_CONFIRMATION_REQUIRED`）；`view=recent` 改按 `last_used_at` 排序并新增 `POST /api/asset-library/assets/{id}/use` 使用事件；授权模型分析先独立提交占用/调用计数再在事务外调用模型，`409 SCOPE_CHANGED` 不再被回滚；新增幂等键请求摘要冲突（`409 IDEMPOTENCY_CONFLICT`）；切换后旧 `/api/assets/**`、`/api/ffmpeg/**` 返回 `409 LEGACY_STORAGE_DISABLED`，运行时文件读写与媒体任务改走逻辑文件层；技能、助手引用、引用式生成输入等既有接口扩展参数（见 3.9.7）。详见 3.9 节 |
+| `v1.3.2` | `2026-12-23` | 合并 `#22`–`#40` 资产库改造（`integration/asset-library-rustfs`）：新增 69 个接口（素材库 28、创意档案 13、自动整理与授权模型分析 14、成片合成 3、逻辑工作区文件增强 4、旧存储离线迁移 7），接口总数 `88 → 157`；素材删除强制“预检签发一次性令牌 → 确认提交”（单条与批量逐项均须 `confirmationToken`，旧无令牌删除路径下线，`400 DELETE_CONFIRMATION_REQUIRED`）；`view=recent` 改按 `last_used_at` 排序并新增 `POST /api/asset-library/assets/{id}/use` 使用事件；授权模型分析先独立提交占用/调用计数再在事务外调用模型，`409 SCOPE_CHANGED` 不再被回滚；新增幂等键请求摘要冲突（`409 IDEMPOTENCY_CONFLICT`）；切换后旧 `/api/assets/**`、`/api/ffmpeg/execute` 返回 `409 LEGACY_STORAGE_DISABLED`，运行时文件读写与媒体任务改走逻辑文件层；技能、助手引用、引用式生成输入等既有接口扩展参数（见 3.9.7）。详见 3.9 节 |
 
 > [!IMPORTANT]
 > **契约维护边界**
@@ -1869,7 +1869,7 @@ sequenceDiagram
 - **助手引用（`GET /api/agent/mentionSource`，#24/#30）**：新增可选参数 `scope`、`projectId`、`assetId`，用于把素材库条目解析为会话引用；`projectId` 需成员权限；解析结果不暴露对象键；助手解析/复用素材会记录 `last_used_at`。
 - **引用式生成输入（`/api/ai/generate`、`/api/comfyui/**`）**：参考图/工作流等 `path` 参数在切换后从项目逻辑工作区读取（不再回退旧本地目录）；不在当前逻辑工作区的路径被拒绝（`403`/`404`），调用方应传逻辑工作区相对路径。
 - **媒体任务 `/api/ai/media/generate`、`/api/ai/media/tasks/**`**：`directory` 语义由本地路径改为逻辑工作区（切换后忽略旧目录）；`GET /api/ai/media/tasks` 返回 `TaskView` 增加生成物素材引用（`outputAssetIds` / 结果内 `assets`）由收录服务回填；试运行仍返回逻辑工作区路径。
-- **旧本地存储接口**：`/api/assets/**` 与 `/api/ffmpeg/**` 仅在 `phase=legacy`（未切换）时可用；`cutover` 后由拦截器统一返回 `409 LEGACY_STORAGE_DISABLED`（“旧本地存储接口已停用，请使用对象存储主读路径”）。回滚后恢复。
+- **旧本地存储接口**：`/api/assets/**` 与 `/api/ffmpeg/execute` 仅在 `phase=legacy`（未切换）时可用；`cutover` 后由拦截器统一返回 `409 LEGACY_STORAGE_DISABLED`（“旧本地存储接口已停用，请使用对象存储主读路径”）。回滚后恢复。FFmpeg 二进制的 `status`、`progress`、`download`、`cancel` 接口在切换前后均按 3.4.3–3.4.6 的权限开放。
 
 #### 3.9.8 旧存储离线迁移（base `/api/admin/storage-migration`，7 个接口，#40）
 

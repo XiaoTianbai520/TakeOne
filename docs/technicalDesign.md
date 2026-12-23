@@ -179,7 +179,7 @@ data/
 
 - `storage_migration_state.phase` 状态机：`legacy`（默认）→ `cutover`（仅当任务 `verified` 且切换前再次只读复核无阻断）→ `rolled_back`（管理员回滚）。切换成功后 `legacyEndpointsEnabled=false`。
 - `cutover` 的服务端门禁：
-  - `LegacyStorageCutoverWebConfig`/`LegacyStorageCutoverInterceptor` 拦截旧 `/api/assets/**` 与 `/api/ffmpeg/**`，返回 `409 LEGACY_STORAGE_DISABLED`；
+  - `LegacyStorageCutoverWebConfig`/`LegacyStorageCutoverInterceptor` 拦截旧 `/api/assets/**` 与 `/api/ffmpeg/execute`，返回 `409 LEGACY_STORAGE_DISABLED`；
   - `WorkspaceDirectoryMigrationService` 跳过旧项目目录迁移；
   - `ProjectAccessService` 不再创建/探测旧项目目录，项目删除与移出成员跳过旧目录清理、旧会话清理与快照同步；
   - `AdminUserService` 在删除账号时跳过旧个人目录、旧会话与项目目录清理及快照同步，保留旧数据供回滚；
@@ -193,5 +193,5 @@ data/
 - 一次性切换（`cutover`）后的运行时收口（#40）：
   - 项目访问 `ProjectAccess.workspaceRef()` 在 `cutover` 态返回逻辑工作区标识（`logical://project/<projectId>`），不再把旧本地目录暴露为工作目录；智能体运行时（`AgentExecutionService`、`AgentToolkitAssembler`、`AssetToolkit`/`FfmpegToolkit`/`MediaGenerationToolkit`）与助手引用解析（`MentionSourceService`）经 `WorkspaceFileService`（RustFS）读写，`logical://` 仅作工具入参，临时执行/缓存目录是唯一允许的本地落盘。
   - 媒体生成（`MediaTaskService`）在项目内统一使用临时执行目录，成功后经 `GeneratedAssetCaptureService` 收录并写入逻辑工作区；不再向旧本地工作区写兼容镜像（`legacyMirrorRoot` 双写已移除），试运行产物也回写逻辑工作区，无项目的试运行不落业务文件。`/api/ai/**`、`/api/comfyui/**` 的参考素材在 `cutover` 态只从逻辑工作区读取，不回退旧目录。
-  - 旧 `/api/assets/**`、`/api/ffmpeg/**` 入口由 `LegacyStorageCutoverInterceptor` 返回 `409 LEGACY_STORAGE_DISABLED`；旧本地目录只作为离线迁移源与回滚保留（`LegacyStorageMigrationService` 是唯一读取入口）。
+  - 旧 `/api/assets/**`、`/api/ffmpeg/execute` 入口由 `LegacyStorageCutoverInterceptor` 返回 `409 LEGACY_STORAGE_DISABLED`；旧本地目录只作为离线迁移源与回滚保留（`LegacyStorageMigrationService` 是唯一读取入口）。
 - 限制与未验证项：条目/对象写入与业务表写入非跨存储分布式事务，由幂等重试、阻断清单与切换前复核兜底；不迁移旧 `.agent` 会话缓存、符号链接目标或既有 `ragent-assets/ragent-sources` 桶内容；测试对象仅写隔离 `tests/<schema>/` 前缀并清理。生产部署/一次性切换/旧文件清理、停用旧目录后的真实重启验收与浏览器 E2E 尚未执行（当前环境无浏览器自动化），须在部署环境按部署手册 8.6 节关闭后执行。

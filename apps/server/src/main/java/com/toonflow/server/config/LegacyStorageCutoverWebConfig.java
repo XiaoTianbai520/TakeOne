@@ -18,6 +18,6 @@ public class LegacyStorageCutoverWebConfig implements WebMvcConfigurer {
 
     @Override
     public void addInterceptors(InterceptorRegistry registry) {
-        registry.addInterceptor(interceptor).addPathPatterns("/api/assets/**", "/api/ffmpeg/**");
+        registry.addInterceptor(interceptor).addPathPatterns("/api/assets/**", "/api/ffmpeg/execute");
     }
 }

@@ -385,6 +385,14 @@ class LegacyStorageMigrationIntegrationTest extends AbstractServerIntegrationTes
         assertThat(legacyRead.errorCode()).isEqualTo("LEGACY_STORAGE_DISABLED");
         assertThat(alice.request("GET", "/api/assets/read?path=images/pic.png", null).errorCode())
                 .isEqualTo("LEGACY_STORAGE_DISABLED");
+        assertThat(admin.request("GET", "/api/ffmpeg/status", null).status()).isEqualTo(200);
+        assertThat(alice.request("GET", "/api/ffmpeg/status", null).status()).isEqualTo(200);
+        assertThat(admin.request("GET", "/api/ffmpeg/progress", null).status()).isEqualTo(200);
+        assertThat(alice.request("GET", "/api/ffmpeg/progress", null).status()).isEqualTo(403);
+        assertThat(admin.request("POST", "/api/ffmpeg/download", Map.of()).status()).isEqualTo(400);
+        assertThat(admin.request("POST", "/api/ffmpeg/cancel", null).status()).isEqualTo(200);
+        assertThat(alice.request("POST", "/api/ffmpeg/execute", Map.of()).errorCode())
+                .isEqualTo("LEGACY_STORAGE_DISABLED");
         assertThat(alice.request("GET", "/api/asset-library/assets/" + picId + "/content", null).status()).isEqualTo(302);
         TestHttp.Response raw = alice.request("GET", "/api/asset-library/assets/" + picId + "/raw", null);
         assertThat(raw.status()).isEqualTo(200);

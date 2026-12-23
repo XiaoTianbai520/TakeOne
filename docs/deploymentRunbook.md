@@ -236,7 +236,7 @@ curl -fsS -b admin.cookies -H 'Content-Type: application/json' \
 
    切换前服务端会再次只读复核对象、元数据、归属与引用；任一项不通过返回 `409 CUTOVER_BLOCKED`，任务转为 `failed`，`phase` 保持 `legacy`，旧路径不受影响。成功后返回 `phase=cutover`、`legacyEndpointsEnabled=false`。
 2. **切换后行为**：
-   - 旧 `/api/assets/**` 与 `/api/ffmpeg/**` 入口返回 `409 LEGACY_STORAGE_DISABLED`；`/api/ai/**`、`/api/comfyui/**` 与智能体运行时只走对象存储与逻辑文件层（`#33/#38/#39` 已合入并完成收口）。
+   - 旧 `/api/assets/**` 与 `/api/ffmpeg/execute` 入口返回 `409 LEGACY_STORAGE_DISABLED`；`/api/ai/**`、`/api/comfyui/**` 与智能体运行时只走对象存储与逻辑文件层（`#33/#38/#39` 已合入并完成收口）。
    - `WorkspaceDirectoryMigrationService` 在 `cutover` 态跳过旧项目目录移动/重建；项目访问、项目删除、移出成员、管理员删号不再创建、移动、清理旧本地目录或做旧快照同步，旧文件保留原位以支持回滚。
    - 切换后不再向旧本地工作区写业务文件或兼容镜像：`ProjectAccess.workspaceRef()` 返回 `logical://project/<projectId>`，媒体生成只用临时执行目录并经 `GeneratedAssetCaptureService` + `WorkspaceFileService` 落逻辑工作区；`AssetToolkit`/`FfmpegToolkit`/`MediaGenerationToolkit` 只经逻辑文件层读写；无项目的试运行不落业务文件。旧本地目录只作为离线迁移源与回滚保留。
 3. **重启与公开读取验收**：分别以空环境和通过校验的存量环境启动，确认 Flyway 幂等、状态仍为 `cutover`、旧目录未被新建或删除；登录后从浏览器与 HTTP 验证画布、文档、个人技能、助手引用、项目权限、生成与成片回放。隔离环境未能执行的部分见 8.5/8.6，不得以集成测试替代浏览器验收。
@@ -271,7 +271,7 @@ curl -fsS -b admin.cookies -H 'Content-Type: application/json' \
 
 ### 8.6 基线已知限制（生产切换前必须关闭）
 
-1. 本分支基于 `fa725fa`（17 张工单已合入），并叠加 `ticket/code-review-fixes` 的审查修复；迁移/校验/切换/回滚 API、`/api/assets/**` 与 `/api/ffmpeg/**` 的 `cutover` 门禁、旧目录副作用保护均已交付，媒体生成产物落盘、成片合成/回放、智能体运行时工具已改为只经对象存储与逻辑文件层（旧本地兼容镜像双写已移除）。**尚未执行**：生产部署、生产一次性切换、停用旧目录后的真实重启验收、真浏览器 E2E（当前沙箱无浏览器自动化）。必须在部署环境完成这些验收后，才能进行生产一次性切换。
+1. 本分支基于 `fa725fa`（17 张工单已合入），并叠加 `ticket/code-review-fixes` 的审查修复；迁移/校验/切换/回滚 API、`/api/assets/**` 与 `/api/ffmpeg/execute` 的 `cutover` 门禁、旧目录副作用保护均已交付，媒体生成产物落盘、成片合成/回放、智能体运行时工具已改为只经对象存储与逻辑文件层（旧本地兼容镜像双写已移除）。**尚未执行**：生产部署、生产一次性切换、停用旧目录后的真实重启验收、真浏览器 E2E（当前沙箱无浏览器自动化）。必须在部署环境完成这些验收后，才能进行生产一次性切换。
 2. 迁移条目/对象写入与业务表写入非跨存储分布式事务：中断或失败由阻断清单、同一 jobId 幂等重试与切换前复核兜底，旧文件始终保留。
 3. `cutover` 期间被删除项目/移除成员/删除账号所保留的旧目录或文件会被下一次库存扫描视为无主阻断项，重新切换前需要人工确认清理或归档（另行授权）后再重试；这是安全拒绝，不是自动删除。
 4. 不迁移旧 `.agent` 会话缓存、符号链接指向的外部内容与既有 `ragent-*` 桶内容；空环境可无存量直接跳过迁移，运行时已全部切到对象存储后可整体切换。
