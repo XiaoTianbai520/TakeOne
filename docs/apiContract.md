@@ -1736,7 +1736,7 @@ sequenceDiagram
 
 #### 3.9.1 素材库（base `/api/asset-library`，28 个接口）
 
-**通用对象 `AssetView`**（列表项与写操作返回）：`id, scope, ownerUserId, projectId, origin (upload|generated|copy|import), status (ready|deleted…), mediaType (image|video|audio|text|other), name, mimeType, sizeBytes, width, height, durationMs, folderId, tags[], favorite, curated, version, createdAt, updatedAt, lastUsedAt, sha256, hasThumbnail, hasPreview, sourceAssetId, sourceVersion, sourceProjectId, sourceScope, sharedByUserId, sharedByName, sharedAt, generationTaskId, generationMeta, hasWorkflow, contentPath, thumbnailPath, previewPath, capabilities{canEdit, canDelete, canCurate, canCopyToProject, …}`。`version` 为乐观锁版本号，任何更新/删除确认均以 `expectedVersion` 校验，过期返回 `409 VERSION_CONFLICT`。
+**通用对象 `AssetView`**（列表项与写操作返回）：`id, scope, ownerUserId, projectId, origin (upload|generated|copy|import), status (ready|deleted…), mediaType (image|video|audio|text|other), name, mimeType, sizeBytes, width, height, durationMs, folderId, tags[], favorite, curated, version, createdAt, updatedAt, lastUsedAt, sha256, hasThumbnail, hasPreview, sourceAssetId, sourceVersion, sourceProjectId, sourceScope, sharedByUserId, sharedByName, sharedAt, generationTaskId, generationMeta, hasWorkflow, contentPath, thumbnailPath, previewPath, capabilities{canEdit, canDelete, canCurate, canCopyToProject, …}`。其中 `favorite` 与 `lastUsedAt` 按当前请求的创作者身份读取与返回。`version` 为乐观锁版本号，任何更新/删除确认均以 `expectedVersion` 校验，过期返回 `409 VERSION_CONFLICT`。
 
 ##### 3.9.1.1 上传会话
 - `POST /api/asset-library/uploads` — 创建上传会话。请求体 `CreateUploadRequest { scope, projectId, folderId?, fileName, mimeType, sizeBytes, idempotencyKey? }`；`idempotencyKey` 也可通过 `Idempotency-Key` 请求头提供。相同 `(用户, 幂等键, 请求体摘要)` 重放返回同一会话；同键不同请求返回 `409 IDEMPOTENCY_CONFLICT`。响应 `UploadSessionView { uploadId, assetId, mode (single|multipart), method, uploadUrl, headers, partSize, partCount, expiresAt, sessionExpiresAt, status }`。
@@ -1748,9 +1748,9 @@ sequenceDiagram
 ##### 3.9.1.2 列表、详情与使用（#24）
 - `GET /api/asset-library/assets` — 查询参数：`scope`、`projectId`、`folderId`、`view`（`library` | `artifacts` | `favorites` | `recent`，缺省 `library`）、`mediaTypes`（可重复：`image|video|audio|text|other`）、`tags`（可重复）、`q`（名称/类型关键字）、`sort`（`updated_desc`（缺省）|`updated_asc`|`created_desc`|`created_asc`|`name_asc`|`name_desc`|`size_desc`|`size_asc`|`updated`|`recent`|`created`|`newest`|`name`|`size`）、`cursor`、`page`、`size`（缺省 40，上限 100）、`profileId`（按创意档案关联过滤）。响应 `AssetList { items: AssetView[], total, nextCursor, page, size }`；`nextCursor` 非空时表示还有下一页，游标分页与 `page/size` 分页二选一。
   - `view=library`（缺省，“全部素材”）按 `curated` 标记过滤；`view=artifacts`（“项目产物”，仅项目作用域）展示 `origin IN ('generated','composed')` 的产物；`view=favorites` 为当前创作者的收藏视图。
-  - `view=recent`（“最近使用”）的排序为 `last_used_at DESC NULLS LAST, updated_at DESC, id ASC`：按当前创作者自己的使用记录排序，只有真正的使用事件（打开预览/详情、读取正文、下载、复制/复用、助手解析引用、`POST .../use`）会刷新 `last_used_at`；**列表/缩略图加载与改名、移动、标签、收藏等元数据编辑不会提升“最近使用”**。
+  - `view=recent`（“最近使用”）的排序为 `last_used_at DESC NULLS LAST, updated_at DESC, id ASC`：按当前创作者自己的使用记录排序，只有真正的使用事件（打开预览、读取正文/原件、下载、复制/复用、助手解析引用、`POST .../use`）会刷新 `last_used_at`；**列表/详情/缩略图/预览图加载与改名、移动、标签、收藏等元数据编辑不会提升“最近使用”**。
 - `GET /api/asset-library/assets/{id}` — 素材详情（`AssetView` + 工作流/生成元数据等补充字段）。**读取详情不刷新 `last_used_at`**；需要记录使用时显式调用下一接口或触发真实使用事件。
-- `POST /api/asset-library/assets/{id}/use` — 记录一次使用事件（`last_used_at = now`），不修改 `version`、不更新 `updated_at`；响应 `AssetUseResult { id, lastUsedAt }`。权限与 `GET` 详情一致（本人/项目成员/分享可见）。
+- `POST /api/asset-library/assets/{id}/use` — 记录当前创作者的一次使用事件（个人状态 `last_used_at = now`），不修改共享 `version`、不更新 `updated_at`；响应 `AssetUseResult { id, lastUsedAt }`。权限与 `GET` 详情一致（本人/项目成员/分享可见）。
 - `POST /api/asset-library/assets/{id}/workflow/reuse` — 复用素材保存的工作流快照（#26/#38 复用链路）。`Idempotency-Key` 请求头或请求体 `idempotencyKey` 可选；相同键 + 相同请求重放返回同一复用结果（含 `replayed=true`），同键不同请求 `409 IDEMPOTENCY_CONFLICT`。响应为复用后的工作流快照（包含来源素材 `id`/`version` 与复用标记），不返回对象键。
 - `GET /api/asset-library/assets/{id}/content?download=0|1` — 302 跳转到短时下载/内容地址（`download=1` 触发附件下载并计为一次使用）。
 - `GET /api/asset-library/assets/{id}/raw` — 同源流式读取原始字节（支持 `Range`）；读取正文/原图计为一次使用。
@@ -1759,9 +1759,10 @@ sequenceDiagram
 - `PATCH /api/asset-library/assets/{id}` — 修改元数据：`UpdateAssetRequest { expectedVersion, name?, folderId?, tags?, favorite?, curated? }`（`folderId`/`tags` 允许显式 `null` 清空）。返回更新后的 `AssetView`。**收藏、改名、移动、改标签、整理标记都不改变当前创作者的 `last_used_at`**。仅收藏的 PATCH 和批量收藏/取消收藏不修改共享 `version` 与 `updated_at`。收藏和使用时间按创作者隔离。历史个人素材记录迁至所有者，历史项目共享记录因无法确认行为人而保留原始数据、停止作为个人行为展示。`409 VERSION_CONFLICT` 表示版本过期。
 
 ##### 3.9.1.3 批量操作（#22/#24）
-- `POST /api/asset-library/assets/batch` — 请求体 `BatchAssetsRequest { action: "move"|"tags"|"delete", scope, projectId, assetIds: (string | { id, expectedVersion?, confirmationToken? })[], payload: BatchPayload { folderId?, tags?, confirm?, items? } }`。响应 `BatchResult { results: [{ id, ok, error?: { status, code, message }, asset?: AssetView }], total, succeeded, failed }`。
+- `POST /api/asset-library/assets/batch` — 请求体 `BatchAssetsRequest { action: "favorite"|"unfavorite"|"move"|"addTags"|"removeTags"|"delete", scope, projectId, assetIds: string[], payload: BatchPayload { folderId?, tags?, confirm?, items? } }`。响应 `BatchResult { results: [{ id, ok, error?: { status, code, message }, asset?: AssetView }], total, succeeded, failed }`。
+  - `favorite` / `unfavorite`：只写入当前创作者的个人收藏状态，不修改共享 `version`/`updatedAt`、其他成员的收藏或当前创作者的 `lastUsedAt`。
   - `move`：`payload.folderId` 为目标文件夹（`null` 表示根目录）。
-  - `tags`：`payload.tags` 为 `{ add?: string[], remove?: string[] }` 或标签数组（按实现接受两种形态，最终以 `tags` 字段校验为准）。
+  - `addTags` / `removeTags`：`payload.tags` 为待合并/移除的标签字符串数组，仍受单素材标签数量与长度上限约束。
   - `delete`：**每一被删素材都必须携带由预检签发的一次性确认凭据**。`payload.confirm=true` 为必需；`payload.items`（`[{ id, expectedVersion, confirmationToken }]`，或 `assetIds` 中以对象形式给出）必须与去重后的 `assetIds` 一一对应（数量一致、`id` 唯一、顺序不限）。缺少 token/confirm → 整体 `400 DELETE_CONFIRMATION_REQUIRED`；`items` 与 `assetIds` 不匹配 → 整体 `400 INVALID_REQUEST`。逐项校验：令牌无效/不属于该素材 → 该项 `error.code=DELETE_CONFIRMATION_INVALID`（`404`）；已用/已取消/已过期 → `DELETE_CONFIRMATION_CONSUMED` / `DELETE_CONFIRMATION_CANCELLED` / `DELETE_CONFIRMATION_EXPIRED`（`409`）；版本过期 → `VERSION_CONFLICT`；被引用阻断 → `ASSET_IN_USE`（`409`，见 3.9.1.4）。**失败项不删除、不影响其他项**；部分成功时 `succeeded/failed` 计数与逐项结果同时返回。若请求者不是任一素材的可读成员，则整批在作用域校验阶段被拒绝（`403`/`404`），不进入逐项删除。
 
 ##### 3.9.1.4 删除确认（#39，强制流程）

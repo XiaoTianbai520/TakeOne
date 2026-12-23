@@ -64,6 +64,7 @@ export function buildAssetDetailRows(input: AssetDetailInput): AssetDetailRow[] 
   push("dimensions", asset.mediaType === "image" ? "尺寸" : "时长", dimensions);
   push("createdAt", "创建时间", formatAssetDate(asset.createdAt));
   push("updatedAt", "更新时间", formatAssetDate(asset.updatedAt));
+  if (asset.lastUsedAt) push("lastUsedAt", "最近使用", formatAssetDate(asset.lastUsedAt));
   push("version", "版本", `v${asset.version}`);
   if (asset.tags.length) push("tags", "标签", asset.tags.map(tag => `#${tag}`).join(" "));
   if (asset.sha256) {

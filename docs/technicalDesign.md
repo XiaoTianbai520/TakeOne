@@ -189,7 +189,7 @@ data/
 
 ### 7.3 当前基线、切换后运行时收口与限制
 
-- 当前分支基于 `fa725fa`（`integration/asset-library-rustfs`，17 张工单 `#14/#15/#16/#17/#19/#20/#22/#24/#26/#28/#30/#33/#35/#36/#38/#39/#40` 已合入），并在 `ticket/code-review-fixes` 上叠加代码评审修复（强制删除确认令牌、批量删除逐项校验、授权事务边界、分析幂等请求摘要、素材 `last_used_at` 排序等）。素材库、工作区逻辑文件、个人/项目技能、媒体生成产物落盘、成片合成/回放与智能体运行时工具均已切到对象存储与逻辑文件层。最新迁移为 `V22__assetLastUsedAt.sql`。
+- 当前分支基于 `fa725fa`（`integration/asset-library-rustfs`，17 张工单 `#14/#15/#16/#17/#19/#20/#22/#24/#26/#28/#30/#33/#35/#36/#38/#39/#40` 已合入），并在 `ticket/code-review-fixes` 上叠加代码评审修复（强制删除确认令牌、批量删除逐项校验、授权事务边界、分析幂等请求摘要、素材 `last_used_at` 排序等）。素材库、工作区逻辑文件、个人/项目技能、媒体生成产物落盘、成片合成/回放与智能体运行时工具均已切到对象存储与逻辑文件层。最新迁移为 `V23__assetUserState.sql`（#59：收藏与最近使用按创作者写入 `asset_user_state`；个人空间历史值归属所有者，项目空间历史共享值保留在旧列、不伪造给成员）。
 - 一次性切换（`cutover`）后的运行时收口（#40）：
   - 项目访问 `ProjectAccess.workspaceRef()` 在 `cutover` 态返回逻辑工作区标识（`logical://project/<projectId>`），不再把旧本地目录暴露为工作目录；智能体运行时（`AgentExecutionService`、`AgentToolkitAssembler`、`AssetToolkit`/`FfmpegToolkit`/`MediaGenerationToolkit`）与助手引用解析（`MentionSourceService`）经 `WorkspaceFileService`（RustFS）读写，`logical://` 仅作工具入参，临时执行/缓存目录是唯一允许的本地落盘。
   - 媒体生成（`MediaTaskService`）在项目内统一使用临时执行目录，成功后经 `GeneratedAssetCaptureService` 收录并写入逻辑工作区；不再向旧本地工作区写兼容镜像（`legacyMirrorRoot` 双写已移除），试运行产物也回写逻辑工作区，无项目的试运行不落业务文件。`/api/ai/**`、`/api/comfyui/**` 的参考素材在 `cutover` 态只从逻辑工作区读取，不回退旧目录。

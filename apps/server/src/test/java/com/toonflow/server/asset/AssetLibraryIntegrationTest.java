@@ -1110,10 +1110,10 @@ class AssetLibraryIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(carol.request("GET", "/api/asset-library/assets/" + assetId + "/content", null).status())
                 .isEqualTo(403);
         assertThat(carol.request("PATCH", "/api/asset-library/assets/" + assetId,
-                Map.of("expectedVersion", 3, "favorite", false)).status()).isEqualTo(403);
+                Map.of("expectedVersion", 2, "favorite", false)).status()).isEqualTo(403);
         // #39 删除确认令牌绑定用户与素材；非成员 carol 无有效令牌，伪造令牌被 403/404 拒绝且不误删。
         assertThat(carol.request("DELETE", "/api/asset-library/assets/" + assetId
-                + "?expectedVersion=3&confirm=true&confirmationToken=forged-delete-token", null).status())
+                + "?expectedVersion=2&confirm=true&confirmationToken=forged-delete-token", null).status())
                 .isIn(403, 404);
         // 不存在的项目
         assertThat(alice.request("GET", "/api/asset-library/assets?scope=project&projectId=999999999", null).status())
@@ -1159,17 +1159,17 @@ class AssetLibraryIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(alice.request("GET", "/api/asset-library/assets/" + bobAssetId, null).status()).isEqualTo(404);
         // 项目管理者（alice）可调整 curated
         TestHttp.Response curate = alice.request("PATCH", "/api/asset-library/assets/" + assetId,
-                Map.of("expectedVersion", 3, "curated", false));
+                Map.of("expectedVersion", 2, "curated", false));
         assertThat(curate.status()).as(curate.raw()).isEqualTo(200);
-        assertThat(curate.data().path("version").asLong()).isEqualTo(4);
+        assertThat(curate.data().path("version").asLong()).isEqualTo(3);
         assertThat(curate.data().path("curated").asBoolean()).isFalse();
         // 清理素材与文件夹
         TestHttp.Response cleanupImpact = alice.request("POST",
                 "/api/asset-library/assets/" + assetId + "/delete-confirmation", null);
         assertThat(cleanupImpact.status()).as(cleanupImpact.raw()).isEqualTo(200);
-        assertThat(cleanupImpact.data().path("expectedVersion").asLong()).isEqualTo(4);
+        assertThat(cleanupImpact.data().path("expectedVersion").asLong()).isEqualTo(3);
         assertThat(alice.request("DELETE", "/api/asset-library/assets/" + assetId
-                + "?expectedVersion=4&confirm=true&confirmationToken="
+                + "?expectedVersion=3&confirm=true&confirmationToken="
                 + q(cleanupImpact.data().path("token").asText()), null).status()).isEqualTo(200);
         assertThat(alice.request("DELETE", "/api/asset-library/folders/" + folderId, null).status()).isEqualTo(200);
     }

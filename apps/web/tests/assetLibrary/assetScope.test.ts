@@ -16,6 +16,13 @@ describe("素材库作用域与归属", () => {
     expect(assetScopeKey("project", null)).toBe("project:none");
   });
 
+  it("传入当前账号时作用域键按账号隔离，切换账号不会复用旧收藏/最近使用视图", () => {
+    expect(assetScopeKey("personal", null, 7)).toBe("user:7:personal");
+    expect(assetScopeKey("project", 12, 7)).toBe("user:7:project:12");
+    expect(assetScopeKey("project", 12, 7)).not.toBe(assetScopeKey("project", 12, 8));
+    expect(assetScopeKey("personal", null, 7)).not.toBe(assetScopeKey("personal", null));
+  });
+
   it("个人与项目空间始终给出明确的归属文案", () => {
     expect(assetScopeTitle("personal")).toBe("个人素材库");
     expect(assetScopeTitle("project")).toBe("项目素材库");

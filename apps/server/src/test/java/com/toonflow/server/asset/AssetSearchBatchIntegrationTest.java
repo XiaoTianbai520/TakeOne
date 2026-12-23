@@ -528,7 +528,9 @@ class AssetSearchBatchIntegrationTest extends AbstractServerIntegrationTest {
         JsonNode okJ1 = favData.path("results").get(0);
         assertThat(okJ1.path("ok").asBoolean()).isTrue();
         assertThat(okJ1.path("asset").path("favorite").asBoolean()).isTrue();
-        assertThat(okJ1.path("asset").path("version").asLong()).isEqualTo(j1.path("version").asLong() + 1);
+        // 个人收藏不修改共享元数据：批量收藏不提升 version/updatedAt。
+        assertThat(okJ1.path("asset").path("version").asLong()).isEqualTo(j1.path("version").asLong());
+        assertThat(okJ1.path("asset").path("updatedAt").asText()).isEqualTo(j1.path("updatedAt").asText());
         assertThat(favData.path("results").get(1).path("ok").asBoolean()).isFalse();
         assertThat(favData.path("results").get(1).path("error").path("code").asText()).isEqualTo("SCOPE_MISMATCH");
         assertThat(favData.path("results").get(2).path("error").path("code").asText()).isEqualTo("SCOPE_MISMATCH");
@@ -768,8 +770,10 @@ class AssetSearchBatchIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(anonymous.request("POST", "/api/asset-library/assets/batch",
                 Map.of("action", "favorite", "scope", "project", "projectId", projectId, "assetIds", List.of(idJ2))))
                 .matches(response -> response.status() == 401 || response.status() == 403);
-        // 默认作用域参数缺失时不得越权
-        assertThat(alice.request("GET", "/api/asset-library/assets/" + idJ2, null).data().path("favorite").asBoolean())
+        // 收藏按创作者隔离：bob 的批量取消收藏只影响自己的视图，alice 仍保留此前对 J2 的收藏。
+        assertThat(bob.request("GET", "/api/asset-library/assets/" + idJ2, null).data().path("favorite").asBoolean())
                 .isFalse();
+        assertThat(alice.request("GET", "/api/asset-library/assets/" + idJ2, null).data().path("favorite").asBoolean())
+                .isTrue();
     }
 }

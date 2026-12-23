@@ -20,6 +20,7 @@ import type {
   AssetQuery,
   AssetScope,
   AssetTextContent,
+  AssetUseResult,
   AssetView,
   BatchAssetsRequest,
   BatchResult,
@@ -237,11 +238,11 @@ export async function getAsset(id: string, signal?: AbortSignal): Promise<AssetV
  * #24 记录一次真实“使用”（打开预览/详情等）。服务端只刷新 last_used_at，不改版本与 updated_at；
  * 列表、缩略图、预览图等读取不会触发。记录失败不应阻断界面操作，调用方按 fire-and-forget 处理。
  */
-export async function markAssetUsed(id: string): Promise<void> {
-  const { data } = await axios.post<ApiEnvelope<Record<string, unknown>>>(
+export async function markAssetUsed(id: string): Promise<AssetUseResult> {
+  const { data } = await axios.post<ApiEnvelope<AssetUseResult>>(
     `${BASE}/assets/${encodeURIComponent(id)}/use`,
   );
-  unwrap(data);
+  return unwrap(data);
 }
 
 /** 按上游工作流快照新建（或幂等复用）一个可编辑工作流副本；权限与输入可用性由服务端判定。 */
