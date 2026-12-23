@@ -178,7 +178,7 @@ public class WorkspaceController {
             throws IOException {
         long userId = identity.resolve(http);
         files.remove(request.projectId(), request.directory(), request.path(),
-                Boolean.TRUE.equals(request.recursive()), userId);
+                Boolean.TRUE.equals(request.recursive()), userId, request.expectedRevision());
         return ApiResponse.success(null);
     }
 
@@ -235,7 +235,8 @@ public class WorkspaceController {
     }
 
     public record RemoveRequest(Long projectId, @Size(max = 4096) String directory,
-            @NotNull @Size(max = 4096) String path, Boolean recursive) {
+            @NotNull @Size(max = 4096) String path, Boolean recursive,
+            @Size(max = 128) String expectedRevision) {
     }
 
     public record ImageRequest(Long projectId, @Size(max = 4096) String directory,
