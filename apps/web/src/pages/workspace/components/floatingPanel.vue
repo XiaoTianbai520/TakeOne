@@ -26,7 +26,7 @@
           class="floatingClose"
           :aria-label="closeLabel"
           :title="closeLabel"
-          @click="closeByLayer">
+          @click="closeByButton">
           <icon-x :size="15" aria-hidden="true" />
         </button>
       </div>
@@ -101,12 +101,33 @@ function restoreFocus() {
   void nextTick(() => triggerOf()?.focus({ preventScroll: true }));
 }
 
-function closeByLayer() {
+function panelHasFocus() {
   const element = panelRef.value;
   const active = document.activeElement;
-  const hadFocus = !!element && !!active && element.contains(active);
+  return !!element && !!active && element.contains(active);
+}
+
+let skipWatcherRestore = false;
+
+function closeWithFocusRestore(forceRestore: boolean) {
+  skipWatcherRestore = true;
+  const shouldRestore = forceRestore || panelHasFocus();
   open.value = false;
-  if (hadFocus) restoreFocus();
+  if (shouldRestore) restoreFocus();
+}
+
+function closeByEscape() {
+  // 键盘 Esc 主动退出最上层浮窗：即使焦点刚被上层弹层带走，也归还给触发入口。
+  closeWithFocusRestore(true);
+}
+
+function closeByOutside() {
+  // 外部点击关闭时仅在焦点原本属于浮窗时恢复，避免抢走点击目标（如画布输入框）的焦点。
+  closeWithFocusRestore(false);
+}
+
+function closeByButton() {
+  closeWithFocusRestore(false);
 }
 
 function cleanup() {
@@ -118,6 +139,7 @@ function cleanup() {
 watch(open, (value, previous) => {
   if (value) {
     hasOpened.value = true;
+    skipWatcherRestore = false;
     void nextTick(() => {
       if (!open.value) return;
       clamp();
@@ -130,15 +152,15 @@ watch(open, (value, previous) => {
     unregister = registerFloating({
       id: props.id,
       element: () => panelRef.value ?? null,
-      onEscape: closeByLayer,
-      onOutside: closeByLayer,
+      onEscape: closeByEscape,
+      onOutside: closeByOutside,
     });
   } else if (previous) {
-    const element = panelRef.value;
-    const active = document.activeElement;
-    const hadFocus = !!element && !!active && element.contains(active);
+    const hadFocus = panelHasFocus();
+    const skipRestore = skipWatcherRestore;
+    skipWatcherRestore = false;
     cleanup();
-    if (hadFocus) restoreFocus();
+    if (hadFocus && !skipRestore) restoreFocus();
   }
 }, { immediate: true });
 

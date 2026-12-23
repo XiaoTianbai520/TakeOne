@@ -305,7 +305,7 @@ test("ComfyUI MiniMax H3 五模式预设、旧 h3Local3060 自动迁移与旧视
       {
         id: "legacy-h3-t2v-1",
         type: "videoGenerationNode",
-        position: { x: 200, y: 160 },
+        position: { x: 140, y: 80 },
         data: {
           label: "旧版 H3 文生视频节点",
           model: JSON.stringify(["h3Local3060", "h3T2v"]),
@@ -322,7 +322,7 @@ test("ComfyUI MiniMax H3 五模式预设、旧 h3Local3060 自动迁移与旧视
       {
         id: "ref-tail-img",
         type: "imageNode",
-        position: { x: 200, y: 520 },
+        position: { x: 460, y: 80 },
         data: {
           label: "尾帧素材",
           outputs: {
@@ -333,7 +333,7 @@ test("ComfyUI MiniMax H3 五模式预设、旧 h3Local3060 自动迁移与旧视
       {
         id: "legacy-h3-l2v-1",
         type: "videoGenerationNode",
-        position: { x: 640, y: 520 },
+        position: { x: 780, y: 80 },
         data: {
           label: "旧版 H3 尾帧视频节点",
           model: JSON.stringify(["h3Local3060", "h3L2v"]),
@@ -357,7 +357,7 @@ test("ComfyUI MiniMax H3 五模式预设、旧 h3Local3060 自动迁移与旧视
         targetHandle: "in",
       },
     ],
-    viewport: { x: 0, y: 0, zoom: 0.9 },
+    viewport: { x: 0, y: 0, zoom: 0.78 },
   }, null, 2);
 
   await expect(await page.request.put(
@@ -397,6 +397,7 @@ test("ComfyUI MiniMax H3 五模式预设、旧 h3Local3060 自动迁移与旧视
   await expect(t2vNode.locator(".videoContent video")).toBeVisible({ timeout: 20000 });
 
   // 6. 选中旧版 H3 L2V 节点（连着 1 张尾帧图片）-> 直接生成并验证尾帧精确放在节点 16 / last_frame
+  await page.locator(".vue-flow__pane").click({ position: { x: 30, y: 120 } });
   const l2vNode = page.locator(".vue-flow__node-videoGenerationNode", { hasText: "旧版 H3 尾帧视频节点" }).first();
   await l2vNode.click();
   await expect(l2vNode.locator(".promptCard .el-select.modelSelect")).toContainText("H3 尾帧生视频");
