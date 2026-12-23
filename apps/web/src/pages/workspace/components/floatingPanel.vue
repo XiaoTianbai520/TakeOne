@@ -1,8 +1,7 @@
 <template>
-  <Teleport to="body">
+  <Teleport :to="persistent && !open ? parkedTarget : 'body'">
     <section
-      v-if="persistent || open"
-      v-show="!persistent || open"
+      v-if="open || (persistent && hasOpened)"
       :id="id"
       ref="panelRef"
       class="floatingPanel"
@@ -56,11 +55,13 @@ const props = withDefaults(defineProps<{
   initialLeft?: number;
   initialTop?: number;
   closeLabel?: string;
-  /** 保态浮窗：关闭时仅隐藏不卸载插槽内容，用于保留素材库筛选/视图/选择状态；不拦截浮层 Esc。 */
+  /** 初次打开才挂载，随后关闭时将 DOM 从文档移出，保留当前会话的筛选/视图/选择状态。 */
   persistent?: boolean;
 }>(), { width: 340, height: "auto", initialLeft: 16, initialTop: 72, persistent: false });
 
 const panelRef = ref<HTMLElement>();
+const parkedTarget = document.createElement("div");
+const hasOpened = ref(open.value);
 const left = ref(props.initialLeft);
 const top = ref(props.initialTop);
 const dragging = ref(false);
@@ -116,7 +117,9 @@ function cleanup() {
 
 watch(open, (value, previous) => {
   if (value) {
+    hasOpened.value = true;
     void nextTick(() => {
+      if (!open.value) return;
       clamp();
       const element = panelRef.value;
       if (!element) return;
@@ -137,7 +140,7 @@ watch(open, (value, previous) => {
     cleanup();
     if (hadFocus) restoreFocus();
   }
-}, { flush: "post" });
+}, { immediate: true });
 
 function onPanelPointerDown() {
   bringToFront(props.id);
@@ -181,7 +184,10 @@ function onWindowResize() {
   if (open.value) clamp();
 }
 window.addEventListener("resize", onWindowResize);
-onBeforeUnmount(cleanup);
+onBeforeUnmount(() => {
+  window.removeEventListener("resize", onWindowResize);
+  cleanup();
+});
 </script>
 
 <style scoped lang="scss">

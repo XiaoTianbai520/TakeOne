@@ -124,20 +124,18 @@
         </floatingPanel>
 
         <div v-if="!assetPrototype" class="workspaceDock" role="toolbar" aria-label="画布工具栏">
-          <el-tooltip content="素材库" placement="top" :showArrow="false" :hideAfter="0" :enterable="false" :triggerKeys="[]">
-            <liquidButton
-              class="dockButton assetsButton"
-              :class="{ active: assetsVisible }"
-              variant="subtle"
-              aria-label="素材库"
-              :aria-expanded="assetsVisible"
-              aria-controls="workspaceAssets"
-              aria-haspopup="dialog"
-              data-floating-trigger="assets"
-              @click="toggleAssets">
-              <template #icon><icon-photo :size="18" /></template>素材库
-            </liquidButton>
-          </el-tooltip>
+          <liquidButton
+            class="dockButton assetsButton"
+            :class="{ active: assetsVisible }"
+            variant="subtle"
+            aria-label="素材库"
+            :aria-expanded="assetsVisible"
+            aria-controls="workspaceAssets"
+            aria-haspopup="dialog"
+            data-floating-trigger="workspaceAssets"
+            @click="toggleAssets">
+            <template #icon><icon-photo :size="18" /></template>素材库
+          </liquidButton>
         </div>
 
         <div v-if="assetPrototype" class="demoTools">
@@ -276,7 +274,7 @@ function finishProjectName(event: KeyboardEvent) {
 }
 
 const assetLibraryRef = ref<InstanceType<typeof workspaceAssetLibrary>>();
-// 浮窗关闭时仅隐藏素材库（保留当前会话的筛选/视图/选择），并收起其内部临时弹层，避免残留。
+// 浮窗关闭时移出素材库的 DOM（保留当前会话的筛选/视图/选择），并收起内部临时弹层。
 watch(assetsVisible, visible => {
   if (!visible) assetLibraryRef.value?.closeTransient();
 });

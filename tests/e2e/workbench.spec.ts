@@ -441,7 +441,7 @@ test("素材库浮窗保存成品并从浮窗拖回画布", async ({ page }) => 
   const projectCopyCard = library
     .locator(".assetCard")
     .filter({ hasText: "私有.png" })
-    .filter({ has: page.locator('[data-testid="asset-update-source-trigger"]') });
+    .filter({ has: page.locator('[data-testid="asset-copy-provenance"]') });
   const projectCopyProvenance = projectCopyCard.locator('[data-testid="asset-copy-provenance"]');
   await expect(projectCopyCard).toHaveCount(1);
   await expect(projectCopyProvenance).toContainText("副本 · 来源 个人素材库 v1");
