@@ -841,7 +841,8 @@ async function verifyTheme(browser, baseUrl, theme) {
 }
 
 async function launchBrowser() {
-  for (const options of [{ headless: true }, { headless: true, channel: "msedge" }, { headless: true, channel: "chrome" }]) {
+  const args = ["--disable-gpu"];
+  for (const options of [{ headless: true, args }, { headless: true, channel: "msedge", args }, { headless: true, channel: "chrome", args }]) {
     try {
       return await chromium.launch(options);
     } catch {

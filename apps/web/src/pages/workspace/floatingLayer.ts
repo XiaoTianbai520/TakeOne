@@ -43,6 +43,16 @@ function hasVisibleOverlay() {
   const overlays = document.querySelectorAll<HTMLElement>(".el-overlay, .el-overlay-dialog, .el-popper, .el-message-box");
   for (const element of overlays) {
     if (element.style.display === "none" || element.getAttribute("aria-hidden") === "true") continue;
+    // 纯悬停提示（el-tooltip）不是交互弹层，不应吞掉关闭浮窗的 Esc。
+    if (
+      element.classList.contains("el-popper")
+      && !element.classList.contains("el-dropdown__popper")
+      && !element.classList.contains("el-select__popper")
+      && !element.classList.contains("el-popover")
+      && !element.querySelector("[role='menu'], [role='listbox'], [role='dialog']")
+    ) {
+      continue;
+    }
     if (element.getClientRects().length > 0) return true;
   }
   return false;
