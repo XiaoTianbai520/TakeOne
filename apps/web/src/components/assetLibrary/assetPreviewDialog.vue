@@ -506,6 +506,16 @@
             </div>
 
             <footer class="sideFooter">
+              <button
+                v-if="canUpdateContent"
+                type="button"
+                class="pillButton"
+                data-testid="asset-preview-content-update"
+                :disabled="saving || deleting"
+                @click="emit('updateContent', current)">
+                <IconUpload :size="14" aria-hidden="true" />
+                更新原件内容
+              </button>
               <liquidButton variant="primary" shape="pill" :disabled="deleting" @click="downloadCurrent">
                 <template #icon><IconDownload :size="15" /></template>
                 下载原件
@@ -549,6 +559,7 @@ import {
   IconStar,
   IconStarFilled,
   IconTrash,
+  IconUpload,
   IconVideo,
   IconX,
   IconZoomIn,
@@ -588,6 +599,7 @@ import {
 import { resolvePlaybackSource, triggerDownload } from "./playback";
 import { previewNavState, stepPreviewId } from "./assetPreviewNav";
 import { buildAssetDetailRows } from "./assetDetails";
+import { canUpdateAssetContent } from "./assetContentUpdate";
 import { clampSeekSeconds, formatPlaybackTime, parseTimecode } from "./playbackSeek";
 
 const MIN_ZOOM = 0.5;
@@ -612,6 +624,7 @@ const emit = defineEmits<{
   deleted: [asset: AssetView];
   select: [id: string];
   "profiles-changed": [];
+  updateContent: [asset: AssetView];
 }>();
 
 const current = ref<AssetView | null>(null);
@@ -675,6 +688,7 @@ const dateLabel = computed(() => formatAssetDate(current.value?.updatedAt));
 const zoomPercent = computed(() => Math.round(zoom.value * 100));
 const nameDirty = computed(() => !!current.value && nameDraft.value.trim() !== current.value.name);
 const canCurate = computed(() => canToggleCurated(current.value));
+const canUpdateContent = computed(() => canUpdateAssetContent(current.value));
 const curateLabel = computed(() => curationLabel(current.value));
 const generationInfo = computed(() => describeGenerationMeta(current.value));
 const workflowView = computed(() => (workflowReady.value ? describeWorkflowInspection(current.value) : null));
@@ -2219,6 +2233,10 @@ onBeforeUnmount(() => {
 
 .pillButton {
   flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
   height: 32px;
   padding: 0 12px;
   border-radius: 10px;

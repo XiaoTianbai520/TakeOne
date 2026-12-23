@@ -22,10 +22,12 @@ import com.toonflow.server.service.asset.AssetDtos.PartsResponse;
 import com.toonflow.server.service.asset.AssetDtos.TagList;
 import com.toonflow.server.service.asset.AssetDtos.TextContent;
 import com.toonflow.server.service.asset.AssetDtos.AssetUseResult;
+import com.toonflow.server.service.asset.AssetDtos.UpdateAssetContentRequest;
 import com.toonflow.server.service.asset.AssetDtos.UpdateAssetRequest;
 import com.toonflow.server.service.asset.AssetDtos.UpdateFromSourceRequest;
 import com.toonflow.server.service.asset.AssetDtos.UpdateFolderRequest;
 import com.toonflow.server.service.asset.AssetDtos.UploadSessionView;
+import com.toonflow.server.service.asset.AssetContentUpdateService;
 import com.toonflow.server.service.asset.AssetLibraryService;
 import com.toonflow.server.service.asset.AssetCopyService;
 import com.toonflow.server.service.asset.AssetWorkflowService;
@@ -66,13 +68,16 @@ import org.springframework.web.bind.annotation.RestController;
 public class AssetLibraryController {
     private final AssetLibraryService service;
     private final AssetCopyService copyService;
+    private final AssetContentUpdateService contentUpdateService;
     private final AssetWorkflowService workflowService;
     private final UserIdentity identity;
 
     public AssetLibraryController(AssetLibraryService service, AssetCopyService copyService,
-            AssetWorkflowService workflowService, UserIdentity identity) {
+            AssetContentUpdateService contentUpdateService, AssetWorkflowService workflowService,
+            UserIdentity identity) {
         this.service = service;
         this.copyService = copyService;
+        this.contentUpdateService = contentUpdateService;
         this.workflowService = workflowService;
         this.identity = identity;
     }
@@ -307,6 +312,44 @@ public class AssetLibraryController {
                     body == null ? null : body.sourceVersion(), idempotencyKey);
         }
         return ApiResponse.success(copyService.updateFromSource(userId, id, effective));
+    }
+
+    /**
+     * #54 公开原件内容更新入口：创建预签名更新会话（保留原素材 ID，expectedVersion 乐观锁）。
+     * 仅原件所有者/当前项目成员可发起；媒体类型、扩展名与大小与原件的校验失败返回 400/413/415。
+     */
+    @PostMapping("/assets/{id}/content-updates")
+    public ApiResponse<UploadSessionView> createContentUpdate(HttpServletRequest request, @PathVariable String id,
+            @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
+            @RequestBody(required = false) UpdateAssetContentRequest body) {
+        long userId = identity.resolve(request);
+        UpdateAssetContentRequest effective = body;
+        if (idempotencyKey != null && !idempotencyKey.isBlank()
+                && (body == null || body.idempotencyKey() == null || body.idempotencyKey().isBlank())) {
+            effective = new UpdateAssetContentRequest(body == null ? null : body.expectedVersion(),
+                    body == null ? null : body.fileName(), body == null ? null : body.mimeType(),
+                    body == null ? null : body.sizeBytes(), idempotencyKey);
+        }
+        return ApiResponse.success(contentUpdateService.create(userId, id, effective));
+    }
+
+    /**
+     * #54 完成公开原件内容更新：严格校验暂存内容并原子切换当前内容指针、版本 + 1；
+     * 活跃合成引用期间旧对象延迟清理，既有项目副本不自动同步。
+     */
+    @PostMapping("/assets/{id}/content-updates/{uploadId}/complete")
+    public ApiResponse<AssetView> completeContentUpdate(HttpServletRequest request, @PathVariable String id,
+            @PathVariable String uploadId) {
+        long userId = identity.resolve(request);
+        return ApiResponse.success(contentUpdateService.complete(userId, id, uploadId));
+    }
+
+    /** #54 中止未完成的内容更新会话并清理暂存；已完成会话不可中止。 */
+    @DeleteMapping("/assets/{id}/content-updates/{uploadId}")
+    public ApiResponse<AbortResult> abortContentUpdate(HttpServletRequest request, @PathVariable String id,
+            @PathVariable String uploadId) {
+        long userId = identity.resolve(request);
+        return ApiResponse.success(contentUpdateService.abort(userId, id, uploadId));
     }
 
     // ------------------------------------------------------------------ folders & tags

@@ -109,10 +109,10 @@ public class AssetLibraryService {
     private static final int MAX_Q_LENGTH = 200;
     private static final int MAX_PARTS_PER_REQUEST = 500;
     /** complete 时对文本做严格 UTF-8 校验的最大字节数（更大文本只嗅探头部，/text 读取时再严格解码）。 */
-    private static final long TEXT_COMPLETE_CHECK_BYTES = 1024L * 1024;
-    private static final long IMAGE_PROCESS_MAX_BYTES = 32L * 1024 * 1024;
-    private static final int THUMBNAIL_MAX_EDGE = 320;
-    private static final int PREVIEW_MAX_EDGE = 1280;
+    static final long TEXT_COMPLETE_CHECK_BYTES = 1024L * 1024;
+    static final long IMAGE_PROCESS_MAX_BYTES = 32L * 1024 * 1024;
+    static final int THUMBNAIL_MAX_EDGE = 320;
+    static final int PREVIEW_MAX_EDGE = 1280;
     private static final long TEXT_RETURN_DEFAULT_BYTES = 512L * 1024;
     private static final long TEXT_RETURN_HARD_MAX_BYTES = 2L * 1024 * 1024;
     private static final int MAX_FOLDER_DEPTH = 128;
@@ -236,7 +236,7 @@ public class AssetLibraryService {
 
     // ------------------------------------------------------------------ storage helpers
 
-    private void ensureStorageReady() {
+    void ensureStorageReady() {
         if (bootstrapped) {
             return;
         }
