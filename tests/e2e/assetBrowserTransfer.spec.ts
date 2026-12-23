@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
+import { loginOrBootstrapAdmin } from "./e2eAdmin";
 
 /** 1x1 合法 PNG：用于验证图片直传、缩略图/预览派生与重开后预览。 */
 const PNG_1X1 = Buffer.from(
@@ -48,6 +49,9 @@ function createMinimalMp4(): Buffer {
 }
 
 async function register(page: Page) {
+  // 共享 BrowserIT 进程的首个注册用户会成为系统管理员；先确保管理员已就绪，再切换为独立随机创作者账号。
+  await loginOrBootstrapAdmin(page);
+  await page.context().clearCookies();
   const account = {
     username: "e2e_transfer_" + randomUUID().slice(0, 12),
     password: "Studio!" + randomUUID(),
@@ -162,7 +166,7 @@ test("四类素材浏览器直传、预览、音视频分段与失败重试幂�
   );
   await expect(listResponse).toBeOK();
   const listPayload = (await listResponse.json()) as {
-    data?: { items?: Array<{ id: string; name: string; status: string; mediaType: string }> };
+    data?: { items?: Array<{ id: string; name: string; status: string; mediaType: string; version: number }> };
   };
   const items = listPayload.data?.items ?? [];
   const expectedTypes: Record<string, string> = {
@@ -277,4 +281,46 @@ test("四类素材浏览器直传、预览、音视频分段与失败重试幂�
   for (const name of names) {
     await expect(library.locator("article.assetCard", { hasText: name })).toBeVisible({ timeout: 15000 });
   }
+
+  // #54 浏览器端更新原件内容：保留原素材 ID、版本递增，重新打开预览可读取替换后的文本。
+  const textAsset = items.find(item => item.name === names[3]);
+  if (!textAsset) throw new Error("素材列表缺少 直传文本.md 记录");
+  const updateFileContent = "# 原件内容更新 v2\n已替换且保留原素材 ID\n";
+  const textCard = library.locator("article.assetCard", { hasText: names[3] });
+  await textCard.getByText(names[3], { exact: true }).click();
+  await expect(previewDialog).toBeVisible();
+  await expect(previewDialog.locator("pre.previewText")).toContainText("四类素材浏览器直传文本");
+  await previewDialog.getByTestId("asset-preview-content-update").click();
+  const contentUpdateDialog = page.getByTestId("asset-content-update-dialog");
+  await expect(contentUpdateDialog).toBeVisible();
+  await expect(contentUpdateDialog.getByRole("heading", { name: "更新原件内容", exact: true })).toBeVisible();
+  await contentUpdateDialog.getByTestId("asset-content-update-file").setInputFiles({
+    name: names[3],
+    mimeType: "text/markdown",
+    buffer: Buffer.from(updateFileContent, "utf8"),
+  });
+  await expect(contentUpdateDialog.getByTestId("asset-content-update-selected")).toContainText(names[3]);
+  const contentUpdateConfirm = contentUpdateDialog.getByTestId("asset-content-update-confirm");
+  await expect(contentUpdateConfirm).toBeEnabled();
+  await contentUpdateConfirm.click();
+  await expect(contentUpdateDialog).toBeHidden({ timeout: 30000 });
+
+  const updatedListResponse = await page.request.get(
+    `/api/asset-library/assets?scope=project&projectId=${projectId}&size=100`,
+  );
+  await expect(updatedListResponse).toBeOK();
+  const updatedListPayload = (await updatedListResponse.json()) as {
+    data?: { items?: Array<{ id: string; name: string; version: number }> };
+  };
+  const updatedMatches = (updatedListPayload.data?.items ?? []).filter(item => item.name === names[3]);
+  expect(updatedMatches).toHaveLength(1);
+  expect(updatedMatches[0]?.id).toBe(textAsset.id);
+  expect(updatedMatches[0]?.version).toBeGreaterThan(textAsset.version);
+
+  await closePreview();
+  await textCard.getByText(names[3], { exact: true }).click();
+  await expect(previewDialog).toBeVisible();
+  await expect(previewDialog.locator("pre.previewText")).toContainText("原件内容更新 v2");
+  await expect(previewDialog.locator("pre.previewText")).toContainText("已替换且保留原素材 ID");
+  await closePreview();
 });

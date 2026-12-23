@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import { expect, test, type Page } from "@playwright/test";
+import { loginOrBootstrapAdmin } from "./e2eAdmin";
 
 const prompt = "请用一句话描述黄昏的码头";
 const reply = "落日把渔船的影子拉到岸边。";
@@ -34,6 +35,9 @@ test.beforeAll(async () => {
 test.afterAll(() => { model.close(); });
 
 async function register(page: Page) {
+  // 共享 BrowserIT 进程的首个注册用户会成为系统管理员；先确保管理员已就绪，再切换为独立随机创作者账号。
+  await loginOrBootstrapAdmin(page);
+  await page.context().clearCookies();
   const account = { username: "e2e_" + randomUUID().slice(0, 12), password: "Studio!" + randomUUID() };
   const registered = await page.request.post("/api/auth/register", { data: account });
   await expect(registered).toBeOK();
@@ -109,9 +113,7 @@ test("画布精简导航及添加节点菜单，仍能导入图片素材", async
   await expect(page.getByRole("navigation", { name: "工作区导航" }).getByRole("button", { name: "画布", exact: true })).toHaveCount(0);
   await expect(page.getByText("项目画布", { exact: true })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "展开资源面板" })).toHaveCount(0);
-  const addNode = page.getByRole("button", { name: "添加节点", exact: true });
-  await expect(addNode).toHaveCount(1);
-  await expect(addNode).toBeEnabled();
+  await expect(page.getByRole("button", { name: "添加节点", exact: true })).toHaveCount(0);
   const canvasPicker = page.getByRole("button", { name: "切换画布" });
   await canvasPicker.click();
   await expect(page.getByRole("button", { name: "新增画布" })).toBeVisible();
@@ -189,7 +191,7 @@ test("工作台单入口壳层：浮窗覆盖画布，宽度与缩放保持不�
   await expect.poll(async () => (await pane.boundingBox())?.width).toBeGreaterThan(1300);
 
   // 准备一个画布节点与一个普通文件，验证快速打开首次点击即可同时检索节点与文件
-  await page.getByRole("button", { name: "添加节点", exact: true }).click();
+  await pane.dblclick({ position: { x: 160, y: 180 } });
   const [write] = await Promise.all([
     waitForWriteRequest(page, "画布1.json", body => body.includes('"textNode"')),
     page.getByRole("menuitem", { name: "文本", exact: true }).click(),
@@ -608,7 +610,7 @@ test("素材库批量导入、文件夹移动与标签在重开后保留", async
 
 test("画布自动保存文本节点，重新打开能恢复正文", async ({ page }) => {
   await createProject(page, "分镜");
-  await page.getByRole("button", { name: "添加节点", exact: true }).click();
+  await page.locator(".vue-flow__pane").dblclick({ position: { x: 160, y: 180 } });
   // 节点初始化可能先保存一版空画布，需等到正文文件与画布建立关联。
   const [canvas] = await Promise.all([
     waitForWrite(page, "画布1.json", body => body.includes('"textPath"')),
