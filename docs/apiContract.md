@@ -57,7 +57,7 @@ export interface ApiResponse<T = unknown> {
 | `409 Conflict` | `409` | `{ code?: "EEXIST" \| "ENOTEMPTY" \| "ESTALE" } \| null` | 1. `EEXIST`：注册/创建用户时用户名已被占用（大小写不敏感）、重复添加已存在的项目成员、`exclusive=true` 新建文件或重命名/移动/复制时目标已存在；<br>2. `ENOTEMPTY`：非递归删除非空目录；<br>3. `ESTALE`：**SHA-256 `revision` 乐观锁版本冲突**（目标文件或配置已被其他端修改或删除）；<br>4. 同一工作区下当前用户存在运行中的主 Agent 会话，或存在同名 `requestId` 的 FFmpeg 任务 |
 | `413 Payload Too Large` | `413` | `null` | 上传或读取的文件超过接口上限（如快照读取超过 `maxBytes`、技能文件超过 `20MB`、文件写入超过 `100MB`、图片导入超过 `20MB`） |
 | `415 Unsupported Media Type` | `415` | `null` | 快照模式读取了含空字节的二进制文件/非受支持文本编码，或导入的图片魔数（Magic Bytes）校验不合法 |
-| `424 Failed Dependency` | `424` | `{ code: "FFMPEG_REQUIRED" }` | `POST /api/ffmpeg/execute` 调用时服务器 FFmpeg 或 FFprobe 二进制未安装或不可用 |
+| `424 Failed Dependency` | `424` | `{ code: "FFMPEG_REQUIRED" \| "STORAGE_CLEANUP_PENDING" }` | `POST /api/ffmpeg/execute` 调用时服务器 FFmpeg 或 FFprobe 二进制未安装或不可用，或永久删除项目时业务数据已删但对象存储清理失败待重试（`STORAGE_CLEANUP_PENDING`，所有者可重放 `DELETE` 或等待自动重试） |
 | `429 Too Many Requests` | `429` | `{ retryAfterSeconds?: number } \| null` | `POST /api/auth/login` 或 `POST /api/auth/register` 触发防暴力破解滑动窗口频率限制 |
 | `500 Internal Server Error` | `500` | `{ code?: string, partial?: boolean, target?: string } \| null` | 服务端内部异常、磁盘写入失败、上游模型调用异常或目录递归复制中断且回滚未完全清理（`ECOPYINCOMPLETE`） |
 | `502 Bad Gateway` | `502` | `null` | `POST /api/providers/models` 请求上游供应商 `/v1/models` 失败或上游返回非预期结构 |
@@ -586,7 +586,7 @@ sequenceDiagram
 
 #### 3.2.15 `DELETE /api/workspaces/projects/{id}`
 - **服务归属**：Spring Boot 3 (`apps/server`)
-- **用途**：永久删除项目——按锁序递归删除 `data/workspaces` 下对应的项目目录（含画布、素材与所有成员在该项目下的旧版 `.agent/sessions` 记录，不跟随符号链接）并级联删除 `workspace_project` 与 `workspace_project_member` 记录及关联的会话、消息、项目记忆与媒体任务；若磁盘目录已不存在，仍幂等清理数据库记录。**权限要求：严格仅限该项目唯一 `owner` 执行**。
+- **用途**：永久删除项目——按锁序递归删除 `data/workspaces` 下对应的项目目录（含画布、素材与所有成员在该项目下的旧版 `.agent/sessions` 记录，不跟随符号链接）并级联删除 `workspace_project` 与 `workspace_project_member` 记录及关联的会话、消息、项目记忆与媒体任务；若磁盘目录已不存在，仍幂等清理数据库记录。逻辑存储下在删除项目事务内登记其对象清理任务（文件、素材、衍生对象、技能、上传暂存与分片），提交后按稳定项目 ID 清除。存储部分失败返回 `424 STORAGE_CLEANUP_PENDING`，删除任务持久保留并自动重试，原 owner 也可重放 DELETE；保留其他项目与个人原件。**权限要求：严格仅限该项目唯一 `owner` 执行**。
 - **Path 参数**：`id`（`number`）。
 - **响应结构（`200 OK`）**：`data` 为 `null`。
 - **错误处理**：`401` 未登录；`403` 调用者非该项目 `owner`（含 `manager`、`editor` 或非成员系统 `admin`）或目录越界/符号链接；`404` 项目不存在（`data: { "code": "ENOENT" }`）。

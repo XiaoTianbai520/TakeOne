@@ -1,0 +1,226 @@
+package com.toonflow.server.service.storage;
+
+import com.toonflow.server.common.BusinessException;
+import com.toonflow.server.storage.ObjectStorage;
+import com.toonflow.server.storage.StorageExceptions;
+import com.toonflow.server.storage.StorageObjectKeys;
+import com.toonflow.server.storage.StorageProperties;
+import java.time.OffsetDateTime;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.locks.ReentrantLock;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.stereotype.Service;
+
+/** 清理目标与业务删除在同一事务登记，提交后再清理私有对象；部分/全部失败会保留可追踪、可重试的任务。 */
+@Service
+public class StorageCleanupService {
+    private static final Logger LOG = LoggerFactory.getLogger(StorageCleanupService.class);
+    private static final int LOCK_STRIPES = 64;
+    private static final String SCOPE_PROJECT = "project";
+
+    private final JdbcTemplate jdbc;
+    private final ObjectStorage storage;
+    private final StorageProperties properties;
+    private final ReentrantLock[] locks = new ReentrantLock[LOCK_STRIPES];
+
+    public StorageCleanupService(JdbcTemplate jdbc, ObjectStorage storage, StorageProperties properties) {
+        this.jdbc = jdbc;
+        this.storage = storage;
+        this.properties = properties;
+        for (int index = 0; index < locks.length; index++) {
+            locks[index] = new ReentrantLock();
+        }
+    }
+
+    public void lockProject(long projectId) {
+        jdbc.query("SELECT pg_advisory_xact_lock(hashtextextended(?, 0))",
+                rs -> null, "project-delete:" + projectId);
+        jdbc.query("SELECT id FROM workspace_project WHERE id = ? FOR UPDATE", rs -> null, projectId);
+    }
+
+    public Long deletedProjectOwner(long projectId) {
+        List<Long> owners = jdbc.query(
+                "SELECT owner_user_id FROM storage_cleanup_job WHERE scope = 'project' AND scope_id = ?",
+                (rs, rowNum) -> rs.getLong(1), projectId);
+        return owners.isEmpty() ? null : owners.get(0);
+    }
+
+    /** 调用方必须在删除 workspace_project 的事务内登记。 */
+    public void registerProject(long projectId, long ownerId) {
+        register(SCOPE_PROJECT, projectId, ownerId, null);
+        addPrefix(SCOPE_PROJECT, projectId, "projects/" + projectId + "/");
+        addPrefix(SCOPE_PROJECT, projectId, "assets/projects/" + projectId + "/");
+        registerUploads(SCOPE_PROJECT, projectId, """
+                SELECT u.id, u.uploader_user_id, u.staging_key, u.s3_upload_id,
+                       CASE WHEN u.status = 'pending' AND u.expires_at > now()
+                            THEN u.expires_at ELSE NULL END AS repeat_until
+                FROM asset_upload u JOIN asset_item a ON a.id = u.asset_id
+                WHERE a.project_id = ?
+                """);
+        registerCompositionStaging(projectId);
+        jdbc.update("""
+                DELETE FROM asset_workflow_reuse
+                WHERE asset_id::text IN (SELECT id FROM asset_item WHERE project_id = ?)
+                """, projectId);
+        jdbc.update("DELETE FROM composition_job WHERE project_id = ?", projectId);
+        jdbc.update("DELETE FROM curation_analysis_request WHERE project_id = ?", projectId);
+    }
+
+    private void register(String scope, long id, long owner, String name) {
+        jdbc.update("""
+                INSERT INTO storage_cleanup_job(scope, scope_id, owner_user_id, confirmation_name)
+                VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING
+                """, scope, id, owner, name);
+    }
+
+    private void addPrefix(String scope, long id, String prefix) {
+        if (!properties.isConfigured()) {
+            // 旧环境尚未启用对象存储时没有对象可清理，不建立永远无法成功的清理任务。
+            return;
+        }
+        jdbc.update("INSERT INTO storage_cleanup_action(scope, scope_id, prefix) VALUES (?, ?, ?)", scope, id, prefix);
+    }
+
+    private void registerCompositionStaging(long projectId) {
+        List<String> jobIds = jdbc.queryForList("SELECT id FROM composition_job WHERE project_id = ?", String.class,
+                projectId);
+        for (String jobId : jobIds) {
+            if (jobId != null && jobId.matches("^[A-Za-z0-9_-]{1,64}$")) {
+                addPrefix(SCOPE_PROJECT, projectId, StorageObjectKeys.compositionAttemptPrefix(jobId));
+            } else {
+                LOG.warn("event=storage_cleanup_invalid_composition_job_skipped projectId={}", projectId);
+            }
+        }
+    }
+
+    private record UploadTarget(String id, long uploaderUserId, String stagingKey, String s3UploadId,
+            OffsetDateTime repeatUntil) {
+    }
+
+    private void registerUploads(String scope, long id, String sql) {
+        if (!properties.isConfigured()) {
+            // 没有可用对象存储时不存在可成功清理的暂存对象任务。
+            return;
+        }
+        List<UploadTarget> uploads = jdbc.query(sql, (rs, rowNum) -> new UploadTarget(rs.getString("id"),
+                rs.getLong("uploader_user_id"), rs.getString("staging_key"), rs.getString("s3_upload_id"),
+                rs.getObject("repeat_until", OffsetDateTime.class)), id);
+        for (UploadTarget upload : uploads) {
+            String prefix;
+            try {
+                prefix = StorageObjectKeys.stagingPrefix(upload.uploaderUserId(), UUID.fromString(upload.id()));
+            } catch (IllegalArgumentException exception) {
+                LOG.warn("event=storage_cleanup_invalid_upload_skipped scope={} scopeId={}", scope, id);
+                continue;
+            }
+            // 仍有效的预签名 PUT 可在删除后写入暂存对象，保留清理目标直到其会话过期。
+            jdbc.update("""
+                    INSERT INTO storage_cleanup_action(scope, scope_id, prefix, multipart_key, multipart_id, repeat_until)
+                    VALUES (?, ?, ?, ?, ?, ?)
+                    """, scope, id, prefix, upload.stagingKey(), upload.s3UploadId(), upload.repeatUntil());
+        }
+    }
+
+    private record Action(long id, String prefix, String multipartKey, String multipartId, OffsetDateTime repeatUntil) {
+    }
+
+    /** 同步尝试所有清理目标；仅对象删除真实失败时返回可重试业务错误。 */
+    public void clean(String scope, long id) {
+        ReentrantLock lock = lockFor(scope, id);
+        lock.lock();
+        try {
+            cleanLocked(scope, id);
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    private void cleanLocked(String scope, long id) {
+        List<Action> actions = jdbc.query("""
+                SELECT id, prefix, multipart_key, multipart_id, repeat_until FROM storage_cleanup_action
+                WHERE scope = ? AND scope_id = ? AND (retry_at <= now() OR last_error IS NOT NULL) ORDER BY id
+                """, (rs, n) -> new Action(rs.getLong(1), rs.getString(2), rs.getString(3), rs.getString(4),
+                rs.getObject(5, OffsetDateTime.class)), scope, id);
+        for (Action action : actions) {
+            RuntimeException failure = null;
+            try {
+                if (action.multipartId() != null) {
+                    storage.abortMultipart(action.multipartKey(), action.multipartId());
+                }
+            } catch (RuntimeException exception) {
+                failure = exception;
+            }
+            try {
+                storage.deletePrefix(action.prefix());
+            } catch (RuntimeException exception) {
+                if (failure == null) {
+                    failure = exception;
+                }
+            }
+            if (failure != null) {
+                // 不能把存储的原始异常写进日志或返回客户端。
+                String code = safeErrorCode(failure);
+                LOG.warn("event=storage_cleanup_failed scope={} scopeId={} actionId={} code={}",
+                        scope, id, action.id(), code);
+                jdbc.update("""
+                        UPDATE storage_cleanup_action SET attempts = attempts + 1,
+                        last_error = ?, retry_at = now() + interval '15 seconds' WHERE id = ?
+                        """, code, action.id());
+                continue;
+            }
+            if (action.repeatUntil() != null && action.repeatUntil().isAfter(OffsetDateTime.now())) {
+                jdbc.update("""
+                        UPDATE storage_cleanup_action SET retry_at = repeat_until, last_error = NULL,
+                        multipart_key = NULL, multipart_id = NULL WHERE id = ?
+                        """, action.id());
+            } else {
+                jdbc.update("DELETE FROM storage_cleanup_action WHERE id = ?", action.id());
+            }
+        }
+        Boolean pendingFailure = jdbc.queryForObject("""
+                SELECT EXISTS(SELECT 1 FROM storage_cleanup_action WHERE scope = ? AND scope_id = ? AND last_error IS NOT NULL)
+                """, Boolean.class, scope, id);
+        if (Boolean.TRUE.equals(pendingFailure)) {
+            throw new BusinessException(424, "业务数据已删除，存储清理待重试", Map.of("code", "STORAGE_CLEANUP_PENDING"));
+        }
+    }
+
+    private static String safeErrorCode(RuntimeException failure) {
+        if (failure instanceof StorageExceptions.StorageUnavailableException unavailable) {
+            String code = unavailable.code();
+            if (code != null && code.matches("^[A-Z0-9_]{1,64}$")) {
+                return code;
+            }
+        }
+        return "STORAGE_IO_ERROR";
+    }
+
+    private ReentrantLock lockFor(String scope, long id) {
+        int hash = scope == null ? 0 : scope.hashCode();
+        hash = 31 * hash + Long.hashCode(id);
+        return locks[Math.floorMod(hash, locks.length)];
+    }
+
+    @Scheduled(initialDelay = 15000, fixedDelay = 15000)
+    public void retryPending() {
+        var pending = jdbc.query("""
+                SELECT scope, scope_id FROM storage_cleanup_action WHERE retry_at <= now()
+                GROUP BY scope, scope_id ORDER BY min(retry_at), scope, scope_id LIMIT 100
+                """, (rs, n) -> Map.entry(rs.getString(1), rs.getLong(2)));
+        for (var entry : pending) {
+            try {
+                clean(entry.getKey(), entry.getValue());
+            } catch (BusinessException ignored) {
+                // 失败已落库且有下一次重试时间。
+            } catch (RuntimeException exception) {
+                LOG.warn("event=storage_cleanup_retry_failed scope={} scopeId={} errorType={}", entry.getKey(),
+                        entry.getValue(), exception.getClass().getSimpleName());
+            }
+        }
+    }
+}
