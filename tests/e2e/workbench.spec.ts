@@ -294,7 +294,7 @@ test("工作台单入口壳层：浮窗覆盖画布，宽度与缩放保持不�
   const [paneBox, agentBox] = await Promise.all([pane.boundingBox(), agentPanel.boundingBox()]);
   if (!paneBox || !agentBox) throw new Error("助手浮窗尚未显示");
   expect(agentBox.x).toBeGreaterThan(paneBox.x + paneBox.width / 2);
-  const agentChrome = agentPanel.locator(".floatingChrome");
+  const agentChrome = agentPanel.locator(".agentMenu .agentBadge");
   const [agentChromeBefore, agentBefore] = await Promise.all([agentChrome.boundingBox(), agentPanel.boundingBox()]);
   if (!agentChromeBefore || !agentBefore) throw new Error("助手浮窗标题栏尚未显示");
   await page.mouse.move(agentChromeBefore.x + agentChromeBefore.width / 2, agentChromeBefore.y + agentChromeBefore.height / 2);
