@@ -214,7 +214,8 @@ test("四类素材浏览器直传、预览、音视频分段与失败重试幂�
   );
   await library.locator("article.assetCard", { hasText: names[2] }).click();
   const audioRange = await audioRangePromise;
-  expect(audioRange.request().headers()["range"]).toBe("bytes=0-0");
+  const audioReqHeaders = await audioRange.request().allHeaders();
+  expect(audioReqHeaders["range"]).toBe("bytes=0-0");
   const audioRangeHeaders = audioRange.headers();
   expect(audioRangeHeaders["content-range"]).toBe(`bytes 0-0/${wav.length}`);
   expect(audioRangeHeaders["content-length"]).toBe("1");
@@ -251,7 +252,8 @@ test("四类素材浏览器直传、预览、音视频分段与失败重试幂�
   );
   await library.locator("article.assetCard", { hasText: names[1] }).click();
   const videoRange = await videoRangePromise;
-  expect(videoRange.request().headers()["range"]).toBe("bytes=0-0");
+  const videoReqHeaders = await videoRange.request().allHeaders();
+  expect(videoReqHeaders["range"]).toBe("bytes=0-0");
   const videoRangeHeaders = videoRange.headers();
   expect(videoRangeHeaders["content-range"]).toBe(`bytes 0-0/${mp4.length}`);
   expect(videoRangeHeaders["content-length"]).toBe("1");
