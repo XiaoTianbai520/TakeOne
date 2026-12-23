@@ -43,6 +43,10 @@ export type NodeAiRequest = {
   prompt: string;
   systemPrompt?: string;
   directory?: string;
+  /** 稳定单次生成 ID：服务端按它幂等收录画布文本产物。 */
+  requestId?: string;
+  nodeId?: string;
+  canvasId?: string;
   references?: Extract<NodeOutput, { dataType: "STRING" | "IMAGE" | "VIDEO" | "FILE" }>[];
   tools?: NodeAiTool[];
   onEvent?: (event: NodeAiEvent) => void;
@@ -51,6 +55,8 @@ export type NodeAiRequest = {
 export type NodeAiResult = {
   text: string;
   reasoning?: string;
+  assetId?: string;
+  assetIds?: string[];
 };
 export type NodeAiEvent = { type: "text" | "reasoning"; delta: string }
   | { type: "toolStart"; id: string; name: string; args: unknown }
@@ -120,14 +126,29 @@ async function readModels<T>(url: string, signal: AbortSignal): Promise<T[]> {
   }
 }
 
-async function requestModel(input: NodeAiRequest, context: Context, model: Model<NodeAiModel["protocol"]>, signal: AbortSignal) {
+async function requestModel(
+  input: NodeAiRequest,
+  context: Context,
+  model: Model<NodeAiModel["protocol"]>,
+  signal: AbortSignal,
+  onAssets?: (assetId: string, assetIds: string[]) => void,
+) {
   const { providerId, modelId, references, directory, onEvent } = input;
   const stream = createAssistantMessageEventStream();
   try {
     signal.throwIfAborted();
     const response = await guardedFetch("/api/ai/generate", {
       method: "POST", headers: { "Content-Type": "application/json", ...workspaceHeaders },
-      body: JSON.stringify({ providerId, modelId, context, directory, references }), signal,
+      body: JSON.stringify({
+        providerId,
+        modelId,
+        context,
+        directory,
+        references,
+        ...(input.requestId ? { requestId: input.requestId } : {}),
+        ...(input.nodeId ? { nodeId: input.nodeId } : {}),
+        ...(input.canvasId ? { canvasId: input.canvasId } : {}),
+      }), signal,
     });
     if (!response.ok) await readResult(response);
     if (!response.body || !response.headers.get("content-type")?.includes("text/event-stream")) throw new Error("AI 未返回 SSE 数据流");
@@ -145,6 +166,15 @@ async function requestModel(input: NodeAiRequest, context: Context, model: Model
         if (message?.role !== "assistant" || !Array.isArray(message.content)) throw new Error("AI 返回消息不完整，请确认服务端已更新");
         if (message.stopReason === "deferred" || message.stopReason === "pending") throw new Error("AI 返回了未完成的任务");
         if (message.stopReason === "error" || message.stopReason === "aborted") throw new Error(message.errorMessage || "AI 请求失败");
+        const doneAssetId = typeof event.assetId === "string" && event.assetId.trim() ? event.assetId.trim() : "";
+        if (doneAssetId) {
+          const doneAssetIds = Array.isArray(event.assetIds)
+            ? event.assetIds
+              .map((item: unknown) => (typeof item === "string" ? item.trim() : ""))
+              .filter((item: string) => item.length > 0)
+            : [];
+          onAssets?.(doneAssetId, doneAssetIds.length ? doneAssetIds : [doneAssetId]);
+        }
         // ACT: 增量直接通知 UI；SDK 只消费完整单轮消息，避免每个 token 传输全量快照。
         stream.push({ type: "start", partial: { ...message, content: [], stopReason: "pending" } });
         stream.push({ type: "done", reason: message.stopReason, message });
@@ -292,6 +322,8 @@ export function useNodeAi() {
       },
     }));
     let turns = 0;
+    let capturedAssetId = "";
+    let capturedAssetIds: string[] = [];
     const messages = await runAgentLoop([{ role: "user", content: prompt, timestamp: Date.now() }], {
       systemPrompt: systemPrompt ?? "", messages: [], tools,
     }, {
@@ -304,7 +336,10 @@ export function useNodeAi() {
         const text = (event.result as AgentToolResult<unknown>).content.filter(part => part.type === "text").map(part => part.text).join("\n");
         onEvent({ type: "toolEnd", id: event.toolCallId, name: event.toolName, result: event.isError ? text : JSON.parse(text), isError: event.isError });
       }
-    }, callSignal, (_model, context) => requestModel(input, context, model, callSignal));
+    }, callSignal, (_model, context) => requestModel(input, context, model, callSignal, (assetId, assetIds) => {
+      capturedAssetId = assetId;
+      capturedAssetIds = assetIds;
+    }));
     callSignal.throwIfAborted();
     const message = messages.findLast((message): message is AssistantMessage => message.role === "assistant");
     if (!message) throw new Error("AI 未返回结果");
@@ -313,7 +348,11 @@ export function useNodeAi() {
     if (message.content.some(part => part.type === "toolCall")) throw new Error("AI 已达到 40 轮调用上限，请缩小任务后重试");
     const text = message.content.filter(part => part.type === "text").map(part => part.text).join("");
     const reasoning = message.content.filter(part => part.type === "thinking").map(part => part.thinking).join("");
-    return { text, ...(reasoning ? { reasoning } : {}) };
+    return {
+      text,
+      ...(reasoning ? { reasoning } : {}),
+      ...(capturedAssetId ? { assetId: capturedAssetId, assetIds: capturedAssetIds } : {}),
+    };
   }
 
   return { getModels, getMediaModels, getMediaPrice, generateImage, generateVideo, generateAudio, generate };

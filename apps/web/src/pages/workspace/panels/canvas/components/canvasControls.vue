@@ -3,15 +3,22 @@
     <mini-map
       v-if="showMap"
       class="canvasMiniMap"
-      position="bottom-left"
+      position="top-right"
       :pannable="true"
       :zoomable="true"
       nodeColor="var(--tf-mini-node)"
       maskColor="var(--tf-scrim)" />
   </Transition>
-  <panel class="canvasControlsPanel" position="bottom-left">
+  <panel class="canvasControlsPanel" position="top-right">
     <el-card class="canvasControlsCard" shadow="never" :bodyStyle="{ padding: '3px 6px' }">
       <div class="canvasControls">
+        <template v-if="demoAssets && active">
+          <el-button class="toolButton libraryButton" text aria-label="素材库" aria-haspopup="dialog"
+            aria-controls="workspaceAssets" :aria-expanded="libraryVisible" @click="libraryVisible = !libraryVisible">
+            <icon-photo :size="17" />素材库
+          </el-button>
+          <span class="librarySeparator" aria-hidden="true" />
+        </template>
         <!-- trigger 用 contextmenu 是为了让整理按钮只由 arrangeNodes 控制显隐，同时仍保留点击外部自动关闭 -->
         <el-tooltip :showArrow="false" content="整理画布" placement="top" :hideAfter="0" :enterable="false" :triggerKeys="[]" :disabled="undoPopoverVisible">
           <span class="toolTrigger">
@@ -96,7 +103,7 @@
                 </el-input-number>
                 <el-button class="zoomAction" text @click="zoomIn()">放大</el-button>
                 <el-button class="zoomAction" text @click="zoomOut()">缩小</el-button>
-                <el-button class="zoomAction" text @click="fitView()">适合屏幕</el-button>
+                <el-button v-if="!demoAssets" class="zoomAction" text @click="fitView()">适合屏幕</el-button>
               </div>
             </el-popover>
           </span>
@@ -107,18 +114,21 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from "vue";
+import { computed, inject, onBeforeUnmount, ref, watch, type Ref } from "vue";
 import { Panel, useVueFlow, type XYPosition } from "@vue-flow/core";
 import { MiniMap } from "@vue-flow/minimap";
-import { IconMap, IconMagnet, IconFocusCentered } from "@tabler/icons-vue";
+import { IconMap, IconMagnet, IconFocusCentered, IconPhoto } from "@tabler/icons-vue";
 import { ElMessage } from "element-plus";
 import { arrangeCanvas } from "../arrangeCanvas";
 
 const props = defineProps<{
+  active: boolean;
   canvasId: string;
   directory: string | undefined;
   batchHistory: (action: () => Promise<void>) => Promise<void>;
 }>();
+const demoAssets = import.meta.env.DEV && import.meta.env.assetPrototype;
+const libraryVisible = demoAssets ? inject<Ref<boolean>>("demoLibraryVisible")! : ref(false);
 const snapEnabled = defineModel<boolean>("snapEnabled", { required: true });
 const showEdges = defineModel<boolean>("showEdges", { required: true });
 const showMap = ref(false);
@@ -198,7 +208,8 @@ async function undoArrange() {
 
 <style lang="scss" scoped>
 .canvasMiniMap.vue-flow__minimap {
-  bottom: 52px;
+  top: 62px;
+  bottom: auto;
   overflow: hidden;
   border: 1px solid var(--tf-line);
   border-radius: var(--tf-r-card);
@@ -206,7 +217,7 @@ async function undoArrange() {
   backdrop-filter: var(--tf-blur-card);
   -webkit-backdrop-filter: var(--tf-blur-card);
   box-shadow: inset 0 1px 0 var(--tf-specular-top), var(--tf-shadow-float);
-  transform-origin: bottom left;
+  transform-origin: top right;
 }
 
 .miniMapPop-enter-active,
@@ -216,12 +227,7 @@ async function undoArrange() {
 .miniMapPop-enter-from,
 .miniMapPop-leave-to {
   opacity: 0;
-  transform: translateY(10px) scale(0.92);
-}
-
-@container canvasWorkspace (max-width: 1040px) {
-  .canvasControlsPanel.vue-flow__panel { bottom: 52px; }
-  .canvasMiniMap.vue-flow__minimap { bottom: 104px; }
+  transform: translateY(-10px) scale(0.92);
 }
 
 .canvasControlsCard {
@@ -242,6 +248,15 @@ async function undoArrange() {
 
   .toolTrigger {
     display: inline-flex;
+  }
+
+  .librarySeparator { width: 1px; height: 18px; background: var(--tf-line); margin: 0 4px; }
+  .toolButton.libraryButton {
+    width: auto;
+    padding: 0 9px;
+    font-size: 13px;
+    :deep(> span) { display: inline-flex; align-items: center; gap: 6px; }
+    &[aria-expanded="true"] { background: var(--tf-accent-soft); color: var(--tf-accent); }
   }
 
   .toolButton {

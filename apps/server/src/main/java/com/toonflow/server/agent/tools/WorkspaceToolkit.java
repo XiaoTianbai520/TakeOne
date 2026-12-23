@@ -2,24 +2,25 @@ package com.toonflow.server.agent.tools;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.toonflow.server.common.PathSandbox;
-import com.toonflow.server.service.workspace.WorkspaceService;
+import com.toonflow.server.common.BusinessException;
+import com.toonflow.server.service.workspacefile.FileListing;
+import com.toonflow.server.service.workspacefile.FileWriteResult;
+import com.toonflow.server.service.workspacefile.TextSnapshotView;
+import com.toonflow.server.service.workspacefile.WorkspaceFileService;
 import io.agentscope.core.tool.Tool;
 import io.agentscope.core.tool.ToolParam;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.LinkedHashMap;
-import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
 /**
- * 工作区文件工具包（read / ls / write / edit / downloadImage），直接复用 {@link WorkspaceService}
- * 与 {@link PathSandbox}，严格保证沙箱边界、多用户会话目录隔离与只读角色保护。
+ * 工作区文件工具包（read / ls / write / edit / downloadImage）。
+ * 与工作区 HTTP 接口共用 {@link WorkspaceFileService}：同一个逻辑文件标识（projectId + 相对路径）、
+ * 同一套项目成员授权与只读角色保护；不读写任何本地工作区目录。
  */
 public class WorkspaceToolkit {
 
@@ -28,19 +29,16 @@ public class WorkspaceToolkit {
     private static final int MAX_SNAPSHOT_BYTES = 5 * 1024 * 1024;
 
     private final AgentToolContext context;
-    private final WorkspaceService workspaceService;
-    private final PathSandbox pathSandbox;
+    private final WorkspaceFileService fileService;
     private final ObjectMapper objectMapper;
 
     public WorkspaceToolkit(
             AgentToolContext context,
-            WorkspaceService workspaceService,
-            PathSandbox pathSandbox,
+            WorkspaceFileService fileService,
             ObjectMapper objectMapper
     ) {
         this.context = Objects.requireNonNull(context, "context 不能为空");
-        this.workspaceService = Objects.requireNonNull(workspaceService, "workspaceService 不能为空");
-        this.pathSandbox = Objects.requireNonNull(pathSandbox, "pathSandbox 不能为空");
+        this.fileService = Objects.requireNonNull(fileService, "fileService 不能为空");
         this.objectMapper = Objects.requireNonNull(objectMapper, "objectMapper 不能为空");
     }
 
@@ -51,10 +49,8 @@ public class WorkspaceToolkit {
             @ToolParam(name = "limit", description = "可选，最多读取行数（1..2000，默认 500）", required = false) Integer limit
     ) {
         try {
-            Object snapshot = workspaceService.readSnapshot(context.workspaceDir(), path, MAX_SNAPSHOT_BYTES);
-            Map<?, ?> map = objectMapper.convertValue(snapshot, Map.class);
-            Object contentObj = map.get("content");
-            String text = contentObj == null ? "" : String.valueOf(contentObj);
+            TextSnapshotView snapshot = fileService.readSnapshot(projectId(), "", path, MAX_SNAPSHOT_BYTES, context.userId());
+            String text = snapshot.text() == null ? "" : snapshot.text();
             String[] lines = text.isEmpty() ? new String[0] : text.split("\n", -1);
 
             int startLine = (offset == null || offset < 1) ? 1 : offset;
@@ -84,9 +80,11 @@ public class WorkspaceToolkit {
             @ToolParam(name = "path", description = "可选，工作区内的相对目录路径，默认根目录", required = false) String path
     ) {
         try {
-            WorkspaceService.FileListing listing = workspaceService.listFiles(
-                    context.workspaceDir(),
+            FileListing listing = fileService.list(
+                    projectId(),
+                    "",
                     path == null ? "" : path,
+                    false,
                     context.userId()
             );
             return toJson(Map.of(
@@ -106,24 +104,25 @@ public class WorkspaceToolkit {
     ) {
         requireWritable();
         try {
-            ensureParentDirectories(path);
             byte[] bytes = (content == null ? "" : content).getBytes(StandardCharsets.UTF_8);
-            workspaceService.write(
-                    context.workspaceDir(),
+            FileWriteResult result = fileService.write(
+                    projectId(),
+                    "",
                     path,
+                    context.userId(),
                     new ByteArrayInputStream(bytes),
                     bytes.length,
                     false,
                     null,
                     "utf-8"
             );
-            return "已写入工作区文件：" + path + "（" + bytes.length + " 字节）";
+            return "已写入工作区文件：" + result.path() + "（" + bytes.length + " 字节，版本 " + result.revision() + "）";
         } catch (IOException ex) {
             throw new IllegalStateException("写入工作区文件失败：" + ex.getMessage(), ex);
         }
     }
 
-    @Tool(name = "edit", description = "精确替换当前工作区文本文件中的指定片段（基于 SHA-256 revision 乐观锁原子写入）。只读模式下不可用。")
+    @Tool(name = "edit", description = "精确替换当前工作区文本文件中的指定片段（基于 revision 乐观锁原子写入）。只读模式下不可用。")
     public String edit(
             @ToolParam(name = "path", description = "工作区内的相对文件路径", required = true) String path,
             @ToolParam(name = "oldText", description = "需要被替换的原文片段（必须精确匹配且唯一）", required = true) String oldText,
@@ -134,10 +133,9 @@ public class WorkspaceToolkit {
             throw new IllegalArgumentException("oldText 不能为空");
         }
         try {
-            Object snapshot = workspaceService.readSnapshot(context.workspaceDir(), path, MAX_SNAPSHOT_BYTES);
-            Map<?, ?> map = objectMapper.convertValue(snapshot, Map.class);
-            String current = map.get("content") == null ? "" : String.valueOf(map.get("content"));
-            String revision = map.get("revision") == null ? null : String.valueOf(map.get("revision"));
+            TextSnapshotView snapshot = fileService.readSnapshot(projectId(), "", path, MAX_SNAPSHOT_BYTES, context.userId());
+            String current = snapshot.text() == null ? "" : snapshot.text();
+            String revision = snapshot.revision();
 
             int firstIndex = current.indexOf(oldText);
             if (firstIndex < 0) {
@@ -150,16 +148,24 @@ public class WorkspaceToolkit {
                     + (newText == null ? "" : newText)
                     + current.substring(firstIndex + oldText.length());
             byte[] bytes = updated.getBytes(StandardCharsets.UTF_8);
-            workspaceService.write(
-                    context.workspaceDir(),
+            FileWriteResult result = fileService.write(
+                    projectId(),
+                    "",
                     path,
+                    context.userId(),
                     new ByteArrayInputStream(bytes),
                     bytes.length,
                     false,
                     revision,
                     "utf-8"
             );
-            return "已更新工作区文件：" + path;
+            return "已更新工作区文件：" + result.path() + "（版本 " + result.revision() + "）";
+        } catch (BusinessException ex) {
+            if (ex.getStatus() == 409 && ex.getData() instanceof Map<?, ?> data
+                    && "FILE_VERSION_CONFLICT".equals(String.valueOf(data.get("code")))) {
+                throw new IllegalStateException("编辑工作区文件冲突：文件已被其他会话更新，请先重新读取最新内容再编辑（" + path + "）");
+            }
+            throw ex;
         } catch (IOException ex) {
             throw new IllegalStateException("编辑工作区文件失败：" + ex.getMessage(), ex);
         }
@@ -171,28 +177,24 @@ public class WorkspaceToolkit {
     ) {
         requireWritable();
         try {
-            Map<String, String> result = workspaceService.importImage(context.workspaceDir(), url);
-            String savedPath = result.getOrDefault("path", "");
-            String mimeType = result.getOrDefault("mimeType", "");
-            return "图片已保存到工作区：" + savedPath + "\nMIME 类型：" + mimeType + "\n![下载图片](<" + savedPath + ">)";
+            WorkspaceFileService.ImageImportResult result = fileService.importImage(projectId(), "", "", url, context.userId());
+            return "图片已保存到工作区：" + result.path() + "\nMIME 类型：" + result.mimeType() + "\n![下载图片](<" + result.path() + ">)";
         } catch (IOException ex) {
             throw new IllegalStateException("下载图片失败：" + ex.getMessage(), ex);
         }
     }
 
+    private long projectId() {
+        Long projectId = context.projectId();
+        if (projectId == null) {
+            throw new IllegalStateException("当前会话未绑定项目工作区，无法访问工作区文件");
+        }
+        return projectId;
+    }
+
     private void requireWritable() {
         if (context.readOnly()) {
             throw new IllegalStateException("当前工作区处于只读模式，不能写入或编辑文件");
-        }
-    }
-
-    private void ensureParentDirectories(String relativePath) throws IOException {
-        Path root = pathSandbox.root(Path.of(context.workspaceDir()));
-        Path target = pathSandbox.resolve(root, relativePath);
-        Path parent = target.getParent();
-        if (parent != null && !parent.equals(root) && !Files.exists(parent)) {
-            String relParent = root.relativize(parent).toString().replace('\\', '/');
-            pathSandbox.createDirectories(root, relParent);
         }
     }
 

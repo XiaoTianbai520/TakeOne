@@ -97,7 +97,23 @@ html:root {
   --tf-shadow-pill: 0 2px 8px rgba(15, 23, 42, 0.1), 0 1px 2px rgba(15, 23, 42, 0.06);
   --tf-shadow-cta: 0 6px 20px rgba(0, 122, 255, 0.28), 0 1px 2px rgba(0, 0, 0, 0.12);
   --tf-shadow-modal: 0 40px 120px rgba(15, 23, 42, 0.18);
-  --tf-space-1: 4px;
+  --tf-on-accent: #ffffff;
+  --tf-media-bg: #05070c;
+  --tf-media-text: #ffffff;
+  --tf-media-text-dim: rgba(255, 255, 255, 0.72);
+  --tf-media-chip: rgba(14, 16, 24, 0.62);
+  --tf-media-chip-strong: rgba(16, 18, 26, 0.82);
+  --tf-media-border: rgba(255, 255, 255, 0.28);
+  --tf-media-border-soft: rgba(255, 255, 255, 0.16);
+  --tf-media-hover: rgba(255, 255, 255, 0.14);
+  --tf-scrim-modal: rgba(6, 8, 14, 0.56);
+  --tf-shadow-media: 0 18px 48px -20px rgba(0, 0, 0, 0.65);
+  --tf-shadow-media-strong: 0 20px 50px -22px rgba(0, 0, 0, 0.7);
+  --tf-on-strong-border: rgba(255, 255, 255, 0.24);
+  --tf-on-strong-inset: rgba(255, 255, 255, 0.34);
+  --tf-on-strong-hover: rgba(255, 255, 255, 0.14);
+  --tf-brand-logo-border: rgba(255, 255, 255, 0.14);
+  --tf-brand-logo-shadow: 0 6px 16px rgba(10, 20, 45, 0.28);  --tf-space-1: 4px;
   --tf-space-2: 6px;
   --tf-space-3: 8px;
   --tf-space-4: 10px;
@@ -222,6 +238,36 @@ html.dark {
   --tf-shadow-pill: 0 2px 10px rgba(0, 0, 0, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.14);
   --tf-shadow-cta: 0 8px 24px rgba(10, 132, 255, 0.36), 0 1px 2px rgba(0, 0, 0, 0.45);
   --tf-shadow-modal: 0 40px 120px rgba(0, 0, 0, 0.72);
+  --tf-on-accent: #ffffff;
+  --tf-media-bg: #000000;
+  --tf-media-text: #ffffff;
+  --tf-media-text-dim: rgba(255, 255, 255, 0.78);
+  --tf-media-chip: rgba(10, 11, 16, 0.72);
+  --tf-media-chip-strong: rgba(8, 9, 14, 0.86);
+  --tf-media-border: rgba(255, 255, 255, 0.28);
+  --tf-media-border-soft: rgba(255, 255, 255, 0.16);
+  --tf-media-hover: rgba(255, 255, 255, 0.14);
+  --tf-scrim-modal: rgba(2, 3, 8, 0.72);
+  --tf-shadow-media: 0 18px 48px -20px rgba(0, 0, 0, 0.7);
+  --tf-shadow-media-strong: 0 20px 50px -22px rgba(0, 0, 0, 0.75);
+  --tf-on-strong-border: rgba(255, 255, 255, 0.24);
+  --tf-on-strong-inset: rgba(255, 255, 255, 0.34);
+  --tf-on-strong-hover: rgba(255, 255, 255, 0.14);
+  --tf-brand-logo-border: rgba(255, 255, 255, 0.14);
+  --tf-brand-logo-shadow: 0 6px 16px rgba(10, 20, 45, 0.28);}
+
+/* Shared asset-library modal chrome: one scrim and one elevated panel recipe (T10). */
+.assetModalScrim {
+  background: var(--tf-scrim-modal);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+}
+
+.assetModalPanel {
+  box-shadow:
+    inset 0 1px 0 var(--tf-specular-top),
+    inset 0 0 0 1px var(--tf-specular-ring),
+    var(--tf-shadow-modal);
 }
 
 html,

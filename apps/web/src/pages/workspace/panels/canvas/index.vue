@@ -69,6 +69,7 @@
       <canvasMenu ref="canvasMenuRef" v-model:canvasId="canvasId" :directory="project?.directory" :initialCanvasId="initialCanvasId" :activateCanvas="activateCanvas" :flushSave="flushCanvases ?? flushCanvasSave" @canvasLoaded="setCanvasRevision" />
       <canvasControls
         ref="canvasControlsRef"
+        :active="active"
         v-model:snapEnabled="snapEnabled"
         v-model:showEdges="showEdges"
         :canvasId="canvasId"
@@ -169,7 +170,9 @@ import { generalSettings } from "@/stores/settings";
 import { getShortcutBindings, shortcutLabel, shortcutMatches, shortcutPressed } from "@/lib/canvasShortcuts";
 import useWorkspaceFiles from "@/lib/workspaceFiles";
 import { readCanvasSnapshot } from "@/pages/workspace/canvasFile";
-import { createClipboardMediaFile, dropCanvasFiles, getClipboardMediaFiles, importCanvasFiles, isCanvasFileDrag } from "./canvasDrop";
+import { addLibraryAssetToCanvas, createClipboardMediaFile, dropCanvasFiles, getClipboardMediaFiles, importCanvasFiles, isCanvasFileDrag } from "./canvasDrop";
+import { copyConfirmMessage } from "@/components/assetLibrary/assetReuse";
+import type { AssetDragPayload } from "@/components/assetLibrary/assetDrag";
 import "@vue-flow/core/dist/style.css";
 import "@vue-flow/core/dist/theme-default.css";
 import "@vue-flow/minimap/dist/style.css";
@@ -273,7 +276,7 @@ function getCanvasContext() {
 }
 const canvasReady = computed(() => !!canvasId.value);
 provide("canvas", getCanvasContext);
-defineExpose({ canvasId, canvasReady, getCanvasContext, addNodeAtPointer, readDocumentNode, saveDocumentNode, mountDocumentNode, observeDocumentNode, prepareCanvasDelete, flushSave: flushCanvasSave, cancelSave: cancelCanvasSave,
+defineExpose({ canvasId, canvasReady, getCanvasContext, addNodeAtPointer, addLibraryAsset, readDocumentNode, saveDocumentNode, mountDocumentNode, observeDocumentNode, prepareCanvasDelete, flushSave: flushCanvasSave, cancelSave: cancelCanvasSave,
   getCanvases: (signal?: AbortSignal) => {
     if (!canvasMenuRef.value) throw new Error("画布菜单尚未就绪");
     return canvasMenuRef.value.getCanvases(signal);
@@ -478,7 +481,14 @@ async function dropFiles(event: DragEvent) {
   const directory = project.value?.directory;
   if (!directory || !dragFilesOver(event)) return;
   try {
-    await canvasHistory.batch(() => dropCanvasFiles(event, { directory, availableNodes: availableNodes.value, signal: canvasController.signal, flow }));
+    await canvasHistory.batch(() => dropCanvasFiles(event, {
+      directory,
+      availableNodes: availableNodes.value,
+      signal: canvasController.signal,
+      flow,
+      activeProjectId: project.value?.id ?? null,
+      confirmCopy: confirmAssetCopy,
+    }));
   } catch (error) {
     ElMessage.error(error instanceof Error ? error.message : "文件导入失败");
   }
@@ -521,6 +531,56 @@ function addNodeAtPointer() {
   if (!rect) return;
   const position = pointerPosition ?? { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
   void nodeMenuRef.value?.openMenu(new MouseEvent("contextmenu", { clientX: position.x, clientY: position.y }), true);
+}
+
+/** 个人素材加入画布前必须经用户确认复制为当前项目的独立副本；取消则不产生任何写入。 */
+async function confirmAssetCopy(asset: { name: string }, targetProjectId: number): Promise<boolean> {
+  try {
+    await ElMessageBox.confirm(copyConfirmMessage(asset, project.value?.name, targetProjectId), "复制为项目素材副本", {
+      confirmButtonText: "复制并加入画布",
+      cancelButtonText: "取消",
+      type: "info",
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** 从素材库点击「加入画布」：复用拖放同一流程（复制/引用 + 按 ID 读取 + 生成节点）。 */
+async function addLibraryAsset(asset: AssetDragPayload): Promise<boolean> {
+  const directory = project.value?.directory;
+  const projectId = project.value?.id ?? null;
+  if (!props.active || props.settingsVisible || !canvasId.value || !directory || !project.value || projectId == null) {
+    ElMessage.error("请先打开画布与项目，再把素材加入画布");
+    return false;
+  }
+  const rect = canvasElement.value?.getBoundingClientRect();
+  const center = rect
+    ? screenToFlowCoordinate({ x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 })
+    : { x: 0, y: 0 };
+  const position = { x: Math.round(center.x - 220), y: Math.round(center.y - 140) };
+  const signal = canvasController.signal;
+  try {
+    let ok = false;
+    await canvasHistory.batch(async () => {
+      ok = await addLibraryAssetToCanvas(asset, position, {
+        directory,
+        availableNodes: availableNodes.value,
+        signal,
+        flow,
+        activeProjectId: projectId,
+        confirmCopy: confirmAssetCopy,
+      });
+    });
+    if (ok && !signal.aborted) {
+      ElMessage.success(asset.scope === "project" ? "已加入画布" : "已复制为项目素材并加入画布");
+    }
+    return ok;
+  } catch (error) {
+    if (!signal.aborted) ElMessage.error(error instanceof Error ? error.message : "加入画布失败，请重试");
+    return false;
+  }
 }
 
 async function changeHistory(direction: "undo" | "redo") {

@@ -284,10 +284,16 @@ test("ComfyUI 动态绑定与多参考工作流：界面配置派生绑定并在
   await createDialog.getByRole("textbox").fill("动态绑定画布项目");
   await createDialog.getByRole("button", { name: "创建" }).click();
   await expect(page.locator(".vue-flow__pane")).toBeVisible();
+  const canvasPicker = page.getByRole("button", { name: "切换画布" });
+  await expect(canvasPicker).toBeEnabled({ timeout: 15000 });
+  await expect(canvasPicker).toContainText("画布1", { timeout: 15000 });
 
   // 添加视频生成节点
-  await page.getByRole("button", { name: "添加节点", exact: true }).click();
-  await page.getByRole("menuitem", { name: "视频生成", exact: true }).click();
+  const pane = page.locator(".vue-flow__pane");
+  await pane.dblclick({ position: { x: 160, y: 180 } });
+  const videoMenuItem = page.getByRole("menuitem", { name: "视频生成", exact: true });
+  await expect(videoMenuItem).toBeVisible();
+  await videoMenuItem.click();
   const videoNode = page.locator(".vue-flow__node-videoGenerationNode").first();
   await expect(videoNode).toBeVisible();
   await videoNode.click();
@@ -318,8 +324,11 @@ test("ComfyUI 动态绑定与多参考工作流：界面配置派生绑定并在
   expect(submitted?.prompt?.["7"]?.inputs?.steps).toBe(4);
 
   // 3. 添加音频生成节点，验证缺少必填参考音频时提交前即弹出清晰错误提示（不提交到 ComfyUI）
-  await page.getByRole("button", { name: "添加节点", exact: true }).click();
-  await page.getByRole("menuitem", { name: "音频生成", exact: true }).click();
+  await expect(canvasPicker).toBeEnabled();
+  await pane.dblclick({ position: { x: 900, y: 180 } });
+  const audioMenuItem = page.getByRole("menuitem", { name: "音频生成", exact: true });
+  await expect(audioMenuItem).toBeVisible();
+  await audioMenuItem.click();
   const audioNode = page.locator(".vue-flow__node-audioGenerationNode").first();
   await expect(audioNode).toBeVisible();
   await audioNode.click();

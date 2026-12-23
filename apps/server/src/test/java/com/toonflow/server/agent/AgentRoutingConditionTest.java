@@ -23,6 +23,7 @@ import com.toonflow.server.proxy.ProxyRequests;
 import com.toonflow.server.proxy.UserStreamRegistry;
 import com.toonflow.server.proxy.WorkspaceGuard;
 import com.toonflow.server.service.skill.SkillService;
+import com.toonflow.server.service.workspacefile.WorkspaceFileService;
 import java.lang.reflect.Method;
 import java.util.HashSet;
 import java.util.Set;
@@ -104,7 +105,12 @@ class AgentRoutingConditionTest {
             return mock(PathSandbox.class);
         }
 
-        @Bean
+                @Bean
+        WorkspaceFileService workspaceFileService() {
+            return mock(WorkspaceFileService.class);
+        }
+
+@Bean
         ObjectMapper objectMapper() {
             return new ObjectMapper();
         }

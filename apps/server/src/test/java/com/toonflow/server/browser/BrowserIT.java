@@ -4,6 +4,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.toonflow.server.support.AbstractServerIntegrationTest;
+import java.io.IOException;
+import java.net.ServerSocket;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -14,6 +16,8 @@ import org.junit.jupiter.api.io.TempDir;
 /** 仅由 test:e2e 显式执行，复用集成测试的远程临时 Schema 和文件隔离。 */
 class BrowserIT extends AbstractServerIntegrationTest {
     private final Path root = Path.of("../..").toAbsolutePath().normalize();
+    /** 先占一个空闲端口，确保 RustFS 桶 CORS 能精确放行真实浏览器来源而不是通配。 */
+    private static final int BROWSER_PORT = freePort();
 
     @Override
     protected Path staticDirectory() {
@@ -24,7 +28,26 @@ class BrowserIT extends AbstractServerIntegrationTest {
     protected List<String> additionalServerArguments() {
         // 浏览器夹具会登记仅含占位公网 URL 的供应商，不发起外网请求；测试服务监听随机本机端口，
         // 关闭通用声明式供应商的 DNS 依赖校验，避免测试结果随运行环境的解析/代理状态波动。
-        return List.of("--toonflow.media.allow-private-network=true");
+        return List.of("--toonflow.media.allow-private-network=true",
+                "--toonflow.storage.cors-origins=http://127.0.0.1:" + BROWSER_PORT + ",http://localhost:" + BROWSER_PORT);
+    }
+
+    @Override
+    protected int serverPort() {
+        return BROWSER_PORT;
+    }
+
+    @Override
+    protected List<String> browserOrigins() {
+        return List.of("http://127.0.0.1:" + BROWSER_PORT, "http://localhost:" + BROWSER_PORT);
+    }
+
+    private static int freePort() {
+        try (ServerSocket socket = new ServerSocket(0, 1, java.net.InetAddress.getLoopbackAddress())) {
+            return socket.getLocalPort();
+        } catch (IOException exception) {
+            throw new IllegalStateException("无法分配浏览器测试端口", exception);
+        }
     }
 
     @Test

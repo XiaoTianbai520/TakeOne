@@ -1,0 +1,712 @@
+package com.toonflow.server.asset;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.toonflow.server.support.AbstractServerIntegrationTest;
+import com.toonflow.server.support.TestHttp;
+import java.awt.Color;
+import java.awt.Graphics2D;
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayOutputStream;
+import java.net.URI;
+import java.net.URLEncoder;
+import java.net.http.HttpClient;
+import java.net.http.HttpHeaders;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import javax.imageio.ImageIO;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+
+/**
+ * #17 项目素材库与空间切换：项目作用域素材的成员共享、个人/项目隔离、跨项目 ID 隔离、
+ * 非成员/系统管理员越权拒绝，以及改名、转让、撤权后的即时授权行为（真实 HTTP 入口 + 真实 PG/对象存储）。
+ */
+class ProjectAssetScopeIntegrationTest extends AbstractServerIntegrationTest {
+    private static final String PASSWORD = "Scope-Pass-12345abc";
+    private static final ObjectMapper MAPPER = new ObjectMapper();
+    private static final HttpClient RAW = HttpClient.newBuilder()
+            .connectTimeout(Duration.ofSeconds(10))
+            .followRedirects(HttpClient.Redirect.NEVER)
+            .build();
+
+    private TestHttp admin;
+    private TestHttp alice;
+    private TestHttp bob;
+    private TestHttp carol;
+    private TestHttp dave;
+    private String aliceName;
+    private String bobName;
+    private String carolName;
+    private String daveName;
+    private long aliceId;
+    private long bobId;
+    private long carolId;
+
+    @BeforeAll
+    void setUpAccounts() throws Exception {
+        assertThat(storageConfigured()).as("集成测试需要可用的 RustFS/S3 存储").isTrue();
+        Object[] adminPair = registerNamed("scope_admin", PASSWORD);
+        admin = (TestHttp) adminPair[0];
+        assertThat(admin.request("GET", "/api/auth/me", null).dataText("role")).isEqualTo("admin");
+        TestHttp.Response anonymousMe = client().anonymous("GET", "/api/auth/me", null);
+        assertThat(anonymousMe.status()).isIn(200, 401);
+
+        Object[] alicePair = registerNamed("scope_alice", PASSWORD);
+        alice = (TestHttp) alicePair[0];
+        aliceName = (String) alicePair[1];
+        Object[] bobPair = registerNamed("scope_bob", PASSWORD);
+        bob = (TestHttp) bobPair[0];
+        bobName = (String) bobPair[1];
+        Object[] carolPair = registerNamed("scope_carol", PASSWORD);
+        carol = (TestHttp) carolPair[0];
+        carolName = (String) carolPair[1];
+        Object[] davePair = registerNamed("scope_dave", PASSWORD);
+        dave = (TestHttp) davePair[0];
+        daveName = (String) davePair[1];
+
+        aliceId = userId(alice);
+        bobId = userId(bob);
+        carolId = userId(carol);
+        assertThat(aliceId).isNotEqualTo(bobId);
+    }
+
+    // ------------------------------------------------------------------ 用例 1：成员共享与个人/项目隔离
+
+    @Test
+    void projectImagesAreSharedBetweenMembersAndNeverLeakIntoPersonalOrOtherScopes() throws Exception {
+        long p1 = createProject(alice, "共享项目一");
+        long p2 = createProject(alice, "共享项目二");
+        addMember(alice, p1, bobName, "editor");
+        addMember(alice, p2, carolName, "editor");
+
+        byte[] imageA = png(64, 48, new Color(30, 120, 220));
+        JsonNode assetA = upload(alice, "project", p1, "共享主视觉-" + marker() + ".png", "image/png", imageA, "image/png");
+        String assetAId = assetA.path("id").asText();
+        assertThat(assetA.path("scope").asText()).isEqualTo("project");
+        assertThat(assetA.path("projectId").asLong()).isEqualTo(p1);
+        assertThat(assetA.path("mediaType").asText()).isEqualTo("image");
+        assertThat(assetA.path("hasThumbnail").asBoolean()).isTrue();
+        assertThat(assetA.path("hasPreview").asBoolean()).isTrue();
+
+        // 成员 B 能列出、检索、看详情
+        HttpResult bobList = api(bob, "GET",
+                "/api/asset-library/assets?scope=project&projectId=" + p1 + "&view=library&size=100", null, null);
+        assertOk(bobList);
+        assertThat(bobList.json().path("data").path("items").toString()).contains(assetAId);
+        assertThat(bobList.json().path("data").path("total").asLong()).isGreaterThanOrEqualTo(1);
+
+        HttpResult bobSearch = api(bob, "GET", "/api/asset-library/assets?scope=project&projectId=" + p1
+                + "&view=library&size=100&q=" + q("共享主视觉-" + lastMarker), null, null);
+        assertOk(bobSearch);
+        assertThat(bobSearch.json().path("data").path("items").toString()).contains(assetAId);
+        HttpResult bobMiss = api(bob, "GET", "/api/asset-library/assets?scope=project&projectId=" + p1
+                + "&view=library&size=100&q=" + q("绝对不存在的关键词-zzz"), null, null);
+        assertOk(bobMiss);
+        assertThat(bobMiss.json().path("data").path("total").asLong()).isZero();
+
+        HttpResult bobDetail = api(bob, "GET", "/api/asset-library/assets/" + assetAId, null, null);
+        assertOk(bobDetail);
+        assertThat(bobDetail.json().path("data").path("scope").asText()).isEqualTo("project");
+        assertThat(bobDetail.json().path("data").path("projectId").asLong()).isEqualTo(p1);
+        assertThat(bobDetail.json().path("data").path("origin").asText()).isEqualTo("upload");
+
+        // 成员 B 取内容：302 预签名 + 同源 raw 中转；字节与上传内容一致
+        assertBytesEqual(fetchSameOrigin(bob, "/api/asset-library/assets/" + assetAId + "/content"), imageA);
+        HttpResult bobRaw = api(bob, "GET", "/api/asset-library/assets/" + assetAId + "/raw", null, null);
+        assertOk(bobRaw);
+        assertThat(bobRaw.body()).isEqualTo(imageA);
+        assertThat(bobRaw.header("Content-Type")).startsWith("image/png");
+        assertThat(bobRaw.header("Cache-Control")).contains("no-store");
+        assertThat(bobRaw.header("X-Content-Type-Options")).isEqualTo("nosniff");
+
+        // 成员 B 取缩略图与预览（302 → 预签名对象，真实为正图缩放产物）
+        HttpResult thumb = followPresigned(bob, "/api/asset-library/assets/" + assetAId + "/thumbnail");
+        assertThat(thumb.status()).isEqualTo(200);
+        assertThat(isPng(thumb.body())).isTrue();
+        HttpResult preview = followPresigned(bob, "/api/asset-library/assets/" + assetAId + "/preview");
+        assertThat(preview.status()).isEqualTo(200);
+        assertThat(isPng(preview.body())).isTrue();
+
+        // 文本素材：成员 B 能取文本与 raw 字节
+        String script = "项目共享剧本-" + marker() + "\n第二行台词";
+        JsonNode textAsset = upload(alice, "project", p1, "共享剧本-" + marker() + ".txt", "text/plain",
+                script.getBytes(StandardCharsets.UTF_8), "text/plain");
+        String textId = textAsset.path("id").asText();
+        assertThat(textAsset.path("mediaType").asText()).isEqualTo("text");
+        HttpResult bobText = api(bob, "GET", "/api/asset-library/assets/" + textId + "/text", null, null);
+        assertOk(bobText);
+        assertThat(bobText.json().path("data").path("text").asText()).isEqualTo(script);
+        assertThat(api(bob, "GET", "/api/asset-library/assets/" + textId + "/raw", null, null).body())
+                .isEqualTo(script.getBytes(StandardCharsets.UTF_8));
+
+        // 成员 B 上传项目图片 → 所有者 A 可查阅且字节一致
+        byte[] imageB = png(40, 30, new Color(220, 150, 30));
+        String imageBName = "成员B补充-" + marker() + ".png";
+        JsonNode assetB = upload(bob, "project", p1, imageBName, "image/png", imageB, "image/png");
+        String assetBId = assetB.path("id").asText();
+        assertThat(assetB.path("projectId").asLong()).isEqualTo(p1);
+        HttpResult aliceFindB = api(alice, "GET", "/api/asset-library/assets?scope=project&projectId=" + p1
+                + "&view=library&size=100&q=" + q("成员B补充-" + lastMarker), null, null);
+        assertOk(aliceFindB);
+        assertThat(aliceFindB.json().path("data").path("items").toString()).contains(assetBId);
+        assertBytesEqual(fetchSameOrigin(alice, "/api/asset-library/assets/" + assetBId + "/content"), imageB);
+        assertThat(api(alice, "GET", "/api/asset-library/assets/" + assetBId + "/raw", null, null).body())
+                .isEqualTo(imageB);
+
+        // 个人素材不会自动出现在项目；项目素材不会出现在个人
+        byte[] bobPrivate = png(24, 24, new Color(90, 200, 90));
+        String bobPrivateName = "B个人私藏-" + marker() + ".png";
+        String bobPrivateId = upload(bob, "personal", null, bobPrivateName, "image/png", bobPrivate, "image/png")
+                .path("id").asText();
+        HttpResult aliceListP1 = api(alice, "GET",
+                "/api/asset-library/assets?scope=project&projectId=" + p1 + "&view=library&size=100", null, null);
+        assertOk(aliceListP1);
+        assertThat(aliceListP1.json().path("data").path("items").toString())
+                .contains(assetAId).contains(assetBId).doesNotContain(bobPrivateId);
+        assertThat(api(alice, "GET", "/api/asset-library/assets/" + bobPrivateId, null, null).status()).isEqualTo(404);
+        assertThat(api(alice, "GET", "/api/asset-library/assets/" + bobPrivateId + "/raw", null, null).status())
+                .isEqualTo(404);
+        assertThat(api(alice, "GET", "/api/asset-library/assets/" + bobPrivateId + "/content", null, null).status())
+                .isEqualTo(404);
+        assertThat(api(alice, "GET",
+                "/api/asset-library/assets?scope=personal&view=library&size=100&q=" + q(bobPrivateName), null, null)
+                .json().path("data").path("total").asLong()).isZero();
+
+        HttpResult bobPersonal = api(bob, "GET",
+                "/api/asset-library/assets?scope=personal&view=library&size=100", null, null);
+        assertOk(bobPersonal);
+        String bobPersonalItems = bobPersonal.json().path("data").path("items").toString();
+        assertThat(bobPersonalItems).contains(bobPrivateId).doesNotContain(assetAId).doesNotContain(assetBId)
+                .doesNotContain(textId);
+        // 个人作用域带 projectId 被服务端拒绝（400 INVALID_SCOPE），项目素材不会混入个人作用域
+        HttpResult bobPersonalWithProjectParam = api(bob, "GET",
+                "/api/asset-library/assets?scope=personal&projectId=" + p1 + "&view=library&size=100", null, null);
+        assertInvalidScope(bobPersonalWithProjectParam);
+
+        // 项目 B（成员为 carol）看不到项目 A 的素材与 bob 的个人素材
+        HttpResult carolP2 = api(carol, "GET",
+                "/api/asset-library/assets?scope=project&projectId=" + p2 + "&view=library&size=100", null, null);
+        assertOk(carolP2);
+        assertThat(carolP2.json().path("data").path("items").toString())
+                .doesNotContain(assetAId).doesNotContain(assetBId).doesNotContain(bobPrivateId);
+        assertForbidden(api(carol, "GET",
+                "/api/asset-library/assets?scope=project&projectId=" + p1 + "&view=library&size=100", null, null));
+        assertForbidden(api(carol, "GET", "/api/asset-library/assets/" + assetAId, null, null));
+        assertForbidden(api(carol, "GET", "/api/asset-library/assets/" + assetAId + "/raw", null, null));
+
+        // 个人素材：他人不可见、不可改、不可删
+        String alicePrivateName = "A个人私藏-" + marker() + ".png";
+        String alicePrivateId = upload(alice, "personal", null, alicePrivateName, "image/png",
+                png(20, 20, new Color(180, 40, 180)), "image/png").path("id").asText();
+        assertThat(api(bob, "GET", "/api/asset-library/assets/" + alicePrivateId, null, null).status()).isEqualTo(404);
+        assertThat(api(bob, "GET", "/api/asset-library/assets/" + alicePrivateId + "/raw", null, null).status())
+                .isEqualTo(404);
+        assertThat(api(bob, "GET", "/api/asset-library/assets/" + alicePrivateId + "/content", null, null).status())
+                .isEqualTo(404);
+        assertThat(api(bob, "GET", "/api/asset-library/assets/" + alicePrivateId + "/thumbnail", null, null).status())
+                .isEqualTo(404);
+        assertThat(api(bob, "GET",
+                "/api/asset-library/assets?scope=personal&view=library&size=100&q=" + q(alicePrivateName), null, null)
+                .json().path("data").path("total").asLong()).isZero();
+        assertThat(api(bob, "PATCH", "/api/asset-library/assets/" + alicePrivateId,
+                jsonBytes(Map.of("expectedVersion", 1, "name", "被他人改名.png")), "application/json").status())
+                .isEqualTo(404);
+        // #39 删除必须带删除确认端点签发的令牌；他人拿不到令牌，即使伪造令牌也不得删除（按不存在处理，不泄露名称）。
+        assertThat(api(bob, "DELETE", "/api/asset-library/assets/" + alicePrivateId
+                + "?expectedVersion=1&confirm=true&confirmationToken=forged-delete-token", null, null)
+                .status()).isEqualTo(404);
+        assertOk(api(alice, "GET", "/api/asset-library/assets/" + alicePrivateId, null, null));
+
+        // 文件夹与标签：项目内成员可见，个人作用域不混入
+        String folderA = createFolder(alice, "project", p1, "共享文件夹-" + marker());
+        assertThat(createFolder(bob, "project", p1, "成员B文件夹-" + marker())).isNotBlank();
+        HttpResult bobFolders = api(bob, "GET",
+                "/api/asset-library/folders?scope=project&projectId=" + p1, null, null);
+        assertOk(bobFolders);
+        assertThat(bobFolders.json().path("data").path("items").toString()).contains(folderA);
+        HttpResult bobTree = api(bob, "GET",
+                "/api/asset-library/folders/tree?scope=project&projectId=" + p1, null, null);
+        assertOk(bobTree);
+        assertThat(bobTree.json().path("data").path("items").toString()).contains(folderA);
+        assertInvalidScope(api(bob, "GET",
+                "/api/asset-library/folders?scope=personal&projectId=" + p1, null, null));
+
+        // 成员 B 编辑项目素材基础字段与标签；所有者 A 的标签聚合与非成员隔离
+        HttpResult bobPatch = api(bob, "PATCH", "/api/asset-library/assets/" + assetAId,
+                jsonBytes(Map.of("expectedVersion", 1, "name", "共享主视觉改名-" + marker() + ".png",
+                        "tags", List.of("共享标签"))), "application/json");
+        assertOk(bobPatch);
+        assertThat(bobPatch.json().path("data").path("name").asText()).startsWith("共享主视觉改名-");
+        assertThat(bobPatch.json().path("data").path("tags").toString()).contains("共享标签");
+        assertThat(bobPatch.json().path("data").path("version").asLong()).isEqualTo(2);
+        HttpResult aliceTags = api(alice, "GET",
+                "/api/asset-library/tags?scope=project&projectId=" + p1, null, null);
+        assertOk(aliceTags);
+        assertThat(aliceTags.json().path("data").toString()).contains("共享标签");
+        assertInvalidScope(api(bob, "GET", "/api/asset-library/tags?scope=personal&projectId=" + p1, null, null));
+        // 成员 B 可删除自己上传的项目素材；删除后列表不再出现
+        // #39：删除必须先预检领取一次性令牌，再带令牌 + 预检版本 + confirm=true 确认。
+        assertOk(confirmedDelete(bob, assetBId));
+        HttpResult afterDelete = api(alice, "GET",
+                "/api/asset-library/assets?scope=project&projectId=" + p1 + "&view=library&size=100", null, null);
+        assertOk(afterDelete);
+        assertThat(afterDelete.json().path("data").path("items").toString()).doesNotContain(assetBId);
+        // 所有者 A 仍可读取 B 删除后残留以外的共享素材
+        assertOk(api(alice, "GET", "/api/asset-library/assets/" + assetAId + "/raw", null, null));
+    }
+
+    // ------------------------------------------------------------------ 用例 2：跨项目 ID 隔离 / 非成员 / 管理员
+
+    @Test
+    void crossProjectIdsNonMembersAndSystemAdminWithoutMembershipAreDeniedEverywhere() throws Exception {
+        long p1 = createProject(alice, "隔离项目A");
+        long p2 = createProject(dave, "隔离项目B");
+        addMember(alice, p1, bobName, "editor");
+        addMember(dave, p2, carolName, "editor");
+
+        byte[] imageA = png(56, 40, Color.BLUE);
+        String assetA = upload(alice, "project", p1, "A项目图-" + marker() + ".png", "image/png", imageA, "image/png")
+                .path("id").asText();
+        String textA = upload(alice, "project", p1, "A项目剧本-" + marker() + ".txt", "text/plain",
+                "只属于A项目的秘密台词".getBytes(StandardCharsets.UTF_8), "text/plain").path("id").asText();
+        String assetB = upload(dave, "project", p2, "B项目图-" + marker() + ".png", "image/png",
+                png(56, 40, Color.RED), "image/png").path("id").asText();
+        String folderA = createFolder(alice, "project", p1, "A项目文件夹-" + marker());
+        // 个人素材：alice 与 dave 各自一份
+        String privateA = upload(alice, "personal", null, "A个人素材-" + marker() + ".png", "image/png",
+                png(20, 20, Color.GREEN), "image/png").path("id").asText();
+
+        // 项目 B 的成员（dave 所有者、carol 编辑）在自己的项目里只看到 B 的素材
+        for (TestHttp memberOfB : List.of(dave, carol)) {
+            HttpResult ownList = api(memberOfB, "GET",
+                    "/api/asset-library/assets?scope=project&projectId=" + p2 + "&view=library&size=100", null, null);
+            assertOk(ownList);
+            String items = ownList.json().path("data").path("items").toString();
+            assertThat(items).contains(assetB).doesNotContain(assetA).doesNotContain(textA).doesNotContain(privateA);
+            HttpResult ownSearch = api(memberOfB, "GET", "/api/asset-library/assets?scope=project&projectId=" + p2
+                    + "&view=library&size=100&q=" + q("A项目"), null, null);
+            assertOk(ownSearch);
+            assertThat(ownSearch.json().path("data").path("items").toString()).doesNotContain(assetA)
+                    .doesNotContain(textA);
+            // B 项目作用域加 projectId=p1 不能串项目
+            assertForbidden(api(memberOfB, "GET",
+                    "/api/asset-library/assets?scope=project&projectId=" + p1 + "&view=library&size=100", null, null));
+        }
+
+        // 待完成上传会话（属于 P1 的 alice），供跨用户/跨项目 complete/abort/renew/parts 拒绝验证
+        JsonNode pendingA = createPendingUpload(alice, "project", p1, "A待上传-" + marker() + ".png",
+                "image/png", png(32, 32, Color.CYAN).length);
+        String pendingUploadId = pendingA.path("uploadId").asText();
+        assertThat(pendingUploadId).isNotBlank();
+        // dave 在 P2 创建待完成会话
+        String pendingB = createPendingUpload(dave, "project", p2, "B待上传-" + marker() + ".png",
+                "image/png", png(32, 32, Color.YELLOW).length).path("uploadId").asText();
+
+        // 对 P1 无任何成员身份的账号：P2 成员 dave/carol、自身即系统管理员的 admin
+        for (TestHttp outsider : List.of(dave, carol, admin)) {
+            assertForbidden(api(outsider, "GET",
+                    "/api/asset-library/assets?scope=project&projectId=" + p1 + "&view=library&size=100", null, null));
+            assertForbidden(api(outsider, "GET", "/api/asset-library/assets/" + assetA, null, null));
+            assertForbidden(api(outsider, "GET", "/api/asset-library/assets/" + assetA + "/content", null, null));
+            assertForbidden(api(outsider, "GET", "/api/asset-library/assets/" + assetA + "/raw", null, null));
+            assertForbidden(api(outsider, "GET", "/api/asset-library/assets/" + assetA + "/thumbnail", null, null));
+            assertForbidden(api(outsider, "GET", "/api/asset-library/assets/" + assetA + "/preview", null, null));
+            assertForbidden(api(outsider, "GET", "/api/asset-library/assets/" + textA + "/text", null, null));
+            assertForbidden(api(outsider, "GET", "/api/asset-library/assets/" + textA + "/raw", null, null));
+            // 伪造请求体中的 projectId/scope 也不能改到 P1 的素材或文件夹
+            assertForbidden(api(outsider, "PATCH", "/api/asset-library/assets/" + assetA,
+                    jsonBytes(Map.of("projectId", p2, "scope", "project", "expectedVersion", 1, "name", "越权改名.png")),
+                    "application/json"));
+            // #39 删除确认令牌绑定用户与素材；越权者拿不到有效令牌，伪造令牌同样不能删除（403/404 均不泄露存在性）。
+            assertDeleteDenied(api(outsider, "DELETE", "/api/asset-library/assets/" + assetA
+                    + "?expectedVersion=1&confirm=true&projectId=" + p2 + "&confirmationToken=forged-delete-token",
+                    null, null));
+            assertForbidden(api(outsider, "PATCH", "/api/asset-library/folders/" + folderA,
+                    jsonBytes(Map.of("projectId", p2, "name", "越权文件夹")), "application/json"));
+            assertForbidden(api(outsider, "DELETE", "/api/asset-library/folders/" + folderA, null, null));
+            assertForbidden(api(outsider, "GET", "/api/asset-library/folders?scope=project&projectId=" + p1, null, null));
+            assertForbidden(api(outsider, "GET",
+                    "/api/asset-library/folders/tree?scope=project&projectId=" + p1, null, null));
+            assertForbidden(api(outsider, "POST", "/api/asset-library/folders",
+                    jsonBytes(Map.of("scope", "project", "projectId", p1, "name", "越权新建文件夹")), "application/json"));
+            assertForbidden(api(outsider, "GET", "/api/asset-library/tags?scope=project&projectId=" + p1, null, null));
+            // 上传：不能在 P1 创建会话，也不能碰 P1 的待上传会话
+            assertForbidden(api(outsider, "POST", "/api/asset-library/uploads",
+                    jsonBytes(Map.of("scope", "project", "projectId", p1, "fileName", "越权上传.png",
+                            "mimeType", "image/png", "sizeBytes", 10)), "application/json"));
+            // 非上传者访问他人上传会话：按「会话不存在」404（不泄露他人会话存在性），且可续/可完成/可中止全部拒绝
+            assertUploadNotOwned(api(outsider, "POST", "/api/asset-library/uploads/" + pendingUploadId + "/complete",
+                    jsonBytes(Map.of("parts", List.of())), "application/json"));
+            assertUploadNotOwned(api(outsider, "POST", "/api/asset-library/uploads/" + pendingUploadId + "/abort", null, null));
+            assertUploadNotOwned(api(outsider, "POST", "/api/asset-library/uploads/" + pendingUploadId + "/renew", null, null));
+            assertUploadNotOwned(api(outsider, "POST", "/api/asset-library/uploads/" + pendingUploadId + "/parts",
+                    jsonBytes(Map.of("partNumbers", List.of(1))), "application/json"));
+            assertUploadNotOwned(api(outsider, "DELETE", "/api/asset-library/uploads/" + pendingUploadId, null, null));
+            // 个人素材：他人不可见（404），不会因带 projectId 进入项目
+            HttpResult privRead = api(outsider, "GET", "/api/asset-library/assets/" + privateA, null, null);
+            assertThat(privRead.status()).as(privRead.text()).isEqualTo(404);
+            assertThat(api(outsider, "GET", "/api/asset-library/assets/" + privateA + "/raw", null, null).status())
+                    .isEqualTo(404);
+        }
+        // 越权尝试未产生任何副作用：P1 素材版本与名称、文件夹名称保持原样
+        HttpResult detailA = api(alice, "GET", "/api/asset-library/assets/" + assetA, null, null);
+        assertOk(detailA);
+        assertThat(detailA.json().path("data").path("version").asLong()).isEqualTo(1);
+        assertThat(detailA.json().path("data").path("name").asText()).startsWith("A项目图-");
+        HttpResult foldersA = api(alice, "GET", "/api/asset-library/folders?scope=project&projectId=" + p1, null, null);
+        assertOk(foldersA);
+        assertThat(foldersA.json().path("data").path("items").toString()).contains("A项目文件夹-").doesNotContain("越权文件夹");
+
+        // 跨项目会话：dave（P2 所有者）不能对 P1 会话 complete；alice/bob（P1 成员）也不能动 P2 的会话
+        assertUploadNotOwned(api(dave, "POST", "/api/asset-library/uploads/" + pendingUploadId + "/complete",
+                jsonBytes(Map.of("parts", List.of())), "application/json"));
+        assertUploadNotOwned(api(alice, "POST", "/api/asset-library/uploads/" + pendingB + "/complete",
+                jsonBytes(Map.of("parts", List.of())), "application/json"));
+        assertUploadNotOwned(api(bob, "POST", "/api/asset-library/uploads/" + pendingB + "/abort", null, null));
+        // 所有者本人可 abort 自己的待上传会话（确认外人不具备修改能力）
+        assertOk(api(alice, "POST", "/api/asset-library/uploads/" + pendingUploadId + "/abort", null, null));
+        assertOk(api(dave, "POST", "/api/asset-library/uploads/" + pendingB + "/abort", null, null));
+
+        // 系统管理员（无成员身份）在 P2 同样被拒：管理员身份不绕过项目成员校验
+        assertForbidden(api(admin, "GET",
+                "/api/asset-library/assets?scope=project&projectId=" + p2 + "&view=library&size=100", null, null));
+        assertForbidden(api(admin, "GET", "/api/asset-library/assets/" + assetB + "/raw", null, null));
+
+        // 匿名用户未登录：401
+        assertThat(client().anonymous("GET",
+                "/api/asset-library/assets?scope=project&projectId=" + p1, null).status()).isEqualTo(401);
+        assertThat(client().anonymous("GET", "/api/asset-library/assets/" + assetA + "/raw", null).status())
+                .isEqualTo(401);
+        assertThat(client().anonymous("GET", "/api/asset-library/assets/" + assetA + "/content", null).status())
+                .isEqualTo(401);
+
+        // 参数边界：scope=project 缺 projectId → 400；未知 scope → 400；不存在的项目 → 404
+        assertThat(api(alice, "GET", "/api/asset-library/assets?scope=project", null, null).status()).isEqualTo(400);
+        assertThat(api(alice, "GET", "/api/asset-library/assets?scope=universe", null, null).status()).isEqualTo(400);
+        assertThat(api(alice, "GET", "/api/asset-library/assets?scope=project&projectId=2147480000", null, null).status())
+                .isEqualTo(404);
+    }
+
+    // ------------------------------------------------------------------ 用例 3：改名 / 转让 / 撤权
+
+    @Test
+    void renameKeepsScopeTransferReassignsRolesAndRevocationIsImmediate() throws Exception {
+        long p = createProject(alice, "改名转让项目");
+        addMember(alice, p, bobName, "editor");
+        addMember(alice, p, carolName, "editor");
+
+        byte[] image = png(52, 36, new Color(120, 60, 200));
+        String assetId = upload(alice, "project", p, "转让目标-" + marker() + ".png", "image/png", image, "image/png")
+                .path("id").asText();
+        // carol 在撤权前创建的待完成会话：撤权后应立即失效
+        String carolPending = createPendingUpload(carol, "project", p, "carol待上传-" + marker() + ".png",
+                "image/png", png(30, 30, Color.ORANGE).length).path("uploadId").asText();
+
+        // 1. 改名：projectId 作用域不变，成员继续可读
+        String newName = "改名后的项目-" + marker();
+        HttpResult rename = api(alice, "PATCH", "/api/workspaces/projects/" + p,
+                jsonBytes(Map.of("name", newName)), "application/json");
+        assertOk(rename);
+        HttpResult bobAfterRename = api(bob, "GET", "/api/asset-library/assets/" + assetId, null, null);
+        assertOk(bobAfterRename);
+        assertThat(bobAfterRename.json().path("data").path("projectId").asLong()).isEqualTo(p);
+        assertBytesEqual(api(bob, "GET", "/api/asset-library/assets/" + assetId + "/raw", null, null).body(), image);
+        HttpResult bobListAfterRename = api(bob, "GET",
+                "/api/asset-library/assets?scope=project&projectId=" + p + "&view=library&size=100", null, null);
+        assertOk(bobListAfterRename);
+        assertThat(bobListAfterRename.json().path("data").path("items").toString()).contains(assetId);
+        assertThat(api(carol, "GET", "/api/asset-library/assets/" + assetId + "/raw", null, null).body())
+                .isEqualTo(image);
+
+        // 2. 转让给 bob：bob 成为 owner 可管理（新建文件夹/上传/策展），alice 降为 manager 仍可读写
+        HttpResult transfer = api(alice, "POST", "/api/workspaces/projects/" + p + "/transfer",
+                jsonBytes(Map.of("targetUserId", bobId)), "application/json");
+        assertOk(transfer);
+        String bobFolder = createFolder(bob, "project", p, "新owner文件夹-" + marker());
+        assertThat(bobFolder).isNotBlank();
+        String bobUpload = upload(bob, "project", p, "新owner上传-" + marker() + ".png", "image/png",
+                png(28, 28, Color.MAGENTA), "image/png").path("id").asText();
+        assertThat(bobUpload).isNotBlank();
+        HttpResult bobCurate = api(bob, "PATCH", "/api/asset-library/assets/" + assetId,
+                jsonBytes(Map.of("expectedVersion", 1, "curated", true)), "application/json");
+        assertOk(bobCurate);
+        assertThat(bobCurate.json().path("data").path("curated").asBoolean()).isTrue();
+        // 原所有者 alice 仍是成员（manager）：可读、可建文件夹（curate 权限）
+        assertOk(api(alice, "GET", "/api/asset-library/assets/" + assetId, null, null));
+        assertBytesEqual(api(alice, "GET", "/api/asset-library/assets/" + assetId + "/raw", null, null).body(), image);
+        assertThat(createFolder(alice, "project", p, "原owner文件夹-" + marker())).isNotBlank();
+        // bob 已具备所有者能力：移除 alice 成员成功
+        HttpResult removeAlice = api(bob, "DELETE", "/api/workspaces/projects/" + p + "/members/" + aliceId, null, null);
+        assertOk(removeAlice);
+        // alice 不再具备成员身份：立即全面拒绝
+        assertForbidden(api(alice, "GET", "/api/asset-library/assets?scope=project&projectId=" + p, null, null));
+        assertForbidden(api(alice, "GET", "/api/asset-library/assets/" + assetId, null, null));
+        assertForbidden(api(alice, "GET", "/api/asset-library/assets/" + assetId + "/raw", null, null));
+        assertForbidden(api(alice, "GET", "/api/asset-library/assets/" + assetId + "/content", null, null));
+        assertForbidden(api(alice, "POST", "/api/asset-library/uploads",
+                jsonBytes(Map.of("scope", "project", "projectId", p, "fileName", "前owner上传.png",
+                        "mimeType", "image/png", "sizeBytes", 10)), "application/json"));
+        // 原所有者撤权不影响新所有者 bob 的访问
+        assertBytesEqual(api(bob, "GET", "/api/asset-library/assets/" + assetId + "/raw", null, null).body(), image);
+
+        // 3. 撤权 carol：撤权前可读可上传；撤权后立即拒绝（含待完成会话、文件夹、标签、PATCH、DELETE）
+        assertOk(api(carol, "GET", "/api/asset-library/assets/" + assetId + "/raw", null, null));
+        assertOk(api(carol, "POST", "/api/asset-library/uploads",
+                jsonBytes(Map.of("scope", "project", "projectId", p, "fileName", "carol撤权前上传-" + marker() + ".png",
+                        "mimeType", "image/png", "sizeBytes", 10)), "application/json"));
+        HttpResult removeCarol = api(bob, "DELETE", "/api/workspaces/projects/" + p + "/members/" + carolId, null, null);
+        assertOk(removeCarol);
+        assertForbidden(api(carol, "GET", "/api/asset-library/assets?scope=project&projectId=" + p, null, null));
+        assertForbidden(api(carol, "GET", "/api/asset-library/assets/" + assetId, null, null));
+        assertForbidden(api(carol, "GET", "/api/asset-library/assets/" + assetId + "/raw", null, null));
+        assertForbidden(api(carol, "GET", "/api/asset-library/assets/" + assetId + "/content", null, null));
+        assertForbidden(api(carol, "GET", "/api/asset-library/assets/" + assetId + "/thumbnail", null, null));
+        assertForbidden(api(carol, "GET", "/api/asset-library/assets/" + assetId + "/preview", null, null));
+        assertForbidden(api(carol, "GET", "/api/asset-library/folders?scope=project&projectId=" + p, null, null));
+        assertForbidden(api(carol, "GET", "/api/asset-library/folders/tree?scope=project&projectId=" + p, null, null));
+        assertForbidden(api(carol, "GET", "/api/asset-library/tags?scope=project&projectId=" + p, null, null));
+        assertForbidden(api(carol, "POST", "/api/asset-library/folders",
+                jsonBytes(Map.of("scope", "project", "projectId", p, "name", "撤权后文件夹")), "application/json"));
+        assertForbidden(api(carol, "PATCH", "/api/asset-library/assets/" + assetId,
+                jsonBytes(Map.of("expectedVersion", 2, "name", "撤权后改名.png")), "application/json"));
+        // #39 撤权后删除也必须带令牌；旧令牌绑定用户且会随权限校验失败，伪造令牌不生效（403/404 均不泄露存在性）。
+        assertDeleteDenied(api(carol, "DELETE", "/api/asset-library/assets/" + assetId
+                + "?expectedVersion=2&confirm=true&confirmationToken=forged-delete-token", null, null));
+        assertForbidden(api(carol, "POST", "/api/asset-library/uploads",
+                jsonBytes(Map.of("scope", "project", "projectId", p, "fileName", "撤权后上传.png",
+                        "mimeType", "image/png", "sizeBytes", 10)), "application/json"));
+        assertForbidden(api(carol, "POST", "/api/asset-library/uploads/" + carolPending + "/complete",
+                jsonBytes(Map.of("parts", List.of())), "application/json"));
+        assertForbidden(api(carol, "POST", "/api/asset-library/uploads/" + carolPending + "/abort", null, null));
+        assertForbidden(api(carol, "POST", "/api/asset-library/uploads/" + carolPending + "/renew", null, null));
+        assertForbidden(api(carol, "POST", "/api/asset-library/uploads/" + carolPending + "/parts",
+                jsonBytes(Map.of("partNumbers", List.of(1))), "application/json"));
+        assertForbidden(api(carol, "DELETE", "/api/asset-library/uploads/" + carolPending, null, null));
+
+        // 4. 重新加入后权限即时恢复；被移除者（alice）重新加入后同样立即恢复读权限
+        addMember(bob, p, carolName, "editor");
+        assertBytesEqual(api(carol, "GET", "/api/asset-library/assets/" + assetId + "/raw", null, null).body(), image);
+        addMember(bob, p, aliceName, "editor");
+        assertOk(api(alice, "GET", "/api/asset-library/assets/" + assetId, null, null));
+
+        // 转让/撤权不影响改名后项目下的素材内容：新所有者读取到的字节仍与上传时一致
+        assertBytesEqual(fetchSameOrigin(bob, "/api/asset-library/assets/" + assetId + "/content"), image);
+    }
+
+    // ------------------------------------------------------------------ HTTP helpers
+
+    private record HttpResult(int status, HttpHeaders headers, byte[] body) {
+        String text() {
+            return new String(body, StandardCharsets.UTF_8);
+        }
+
+        JsonNode json() {
+            try {
+                return MAPPER.readTree(body);
+            } catch (Exception exception) {
+                throw new AssertionError("响应不是合法 JSON: " + text(), exception);
+            }
+        }
+
+        String header(String name) {
+            return headers.firstValue(name).orElse("");
+        }
+    }
+
+    private static void assertOk(HttpResult result) {
+        assertThat(result.status()).as("期望 200，实际 %d：%s", result.status(), result.text()).isEqualTo(200);
+    }
+
+    private static void assertForbidden(HttpResult result) {
+        assertThat(result.status()).as("期望 403，实际 %d：%s", result.status(), result.text()).isEqualTo(403);
+    }
+
+    /** 越权删除：无令牌时 400 DELETE_CONFIRMATION_REQUIRED，伪造令牌按 403/404 拒绝（不泄露素材名称或存在性）。 */
+    private static void assertDeleteDenied(HttpResult result) {
+        assertThat(result.status()).as("期望 403 或 404，实际 %d：%s", result.status(), result.text())
+                .isIn(403, 404);
+    }
+
+    /** 个人作用域携带 projectId 被服务端拒绝：400 INVALID_SCOPE。 */
+    private static void assertInvalidScope(HttpResult result) {
+        assertThat(result.status()).as("期望 400 INVALID_SCOPE，实际 %d：%s", result.status(), result.text())
+                .isEqualTo(400);
+        assertThat(result.json().path("data").path("code").asText()).isEqualTo("INVALID_SCOPE");
+    }
+
+    /** 非上传者访问他人上传会话按现有规范返回 404 UPLOAD_NOT_FOUND（不泄露会话存在性）。 */
+    private static void assertUploadNotOwned(HttpResult result) {
+        assertThat(result.status()).as("期望 404 UPLOAD_NOT_FOUND，实际 %d：%s", result.status(), result.text())
+                .isEqualTo(404);
+        assertThat(result.json().path("data").path("code").asText()).isEqualTo("UPLOAD_NOT_FOUND");
+    }
+
+    private static void assertBytesEqual(byte[] actual, byte[] expected) {
+        assertThat(actual).as("素材内容字节应与上传完全一致").isEqualTo(expected);
+    }
+
+    private static String q(String value) {
+        return URLEncoder.encode(value, StandardCharsets.UTF_8);
+    }
+
+    private static String lastMarker = "";
+
+    private static String marker() {
+        String value = Long.toHexString(System.nanoTime() & 0xffffffL);
+        lastMarker = value;
+        return value;
+    }
+
+    private static byte[] jsonBytes(Object value) {
+        try {
+            return MAPPER.writeValueAsBytes(value);
+        } catch (Exception exception) {
+            throw new IllegalStateException(exception);
+        }
+    }
+
+    private HttpResult send(TestHttp actor, String method, String url, byte[] body, String contentType) throws Exception {
+        HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(url)).timeout(Duration.ofSeconds(120));
+        if (actor != null && actor.cookie() != null) {
+            builder.header("Cookie", "takeOneSession=" + actor.cookie());
+        }
+        if (body != null) {
+            if (contentType != null) {
+                builder.header("Content-Type", contentType);
+            }
+            builder.method(method, HttpRequest.BodyPublishers.ofByteArray(body));
+        } else {
+            builder.method(method, HttpRequest.BodyPublishers.noBody());
+        }
+        HttpResponse<byte[]> response = RAW.send(builder.build(), HttpResponse.BodyHandlers.ofByteArray());
+        return new HttpResult(response.statusCode(), response.headers(), response.body());
+    }
+
+    private HttpResult api(TestHttp actor, String method, String path, byte[] body, String contentType) throws Exception {
+        return send(actor, method, "http://127.0.0.1:" + port + path, body, contentType);
+    }
+
+    /** #39：删除必须先预检领取一次性令牌，再带令牌 + 预检版本 + confirm=true 确认。 */
+    private HttpResult confirmedDelete(TestHttp actor, String assetId) throws Exception {
+        HttpResult preflight = api(actor, "POST",
+                "/api/asset-library/assets/" + assetId + "/delete-confirmation", null, null);
+        assertOk(preflight);
+        JsonNode impact = preflight.json().path("data");
+        return api(actor, "DELETE", "/api/asset-library/assets/" + assetId + "?expectedVersion="
+                + impact.path("expectedVersion").asLong() + "&confirm=true&confirmationToken="
+                + URLEncoder.encode(impact.path("token").asText(), StandardCharsets.UTF_8), null, null);
+    }
+
+    /** 跟随一次 302 预签名地址直接向对象存储取内容（模拟浏览器跟随重定向，不带会话 Cookie）。 */
+    private HttpResult followPresigned(TestHttp actor, String path) throws Exception {
+        HttpResult redirect = api(actor, "GET", path, null, null);
+        assertThat(redirect.status()).as("期望 302，实际 %d：%s", redirect.status(), redirect.text()).isEqualTo(302);
+        String location = redirect.header("Location");
+        assertThat(location).isNotBlank();
+        assertThat(redirect.header("Cache-Control")).contains("no-store");
+        HttpResult fetched = send(null, "GET", location, null, null);
+        assertThat(fetched.status()).as("预签名地址取内容应 200，实际 %d：%s", fetched.status(), fetched.text())
+                .isEqualTo(200);
+        return fetched;
+    }
+
+    private byte[] fetchSameOrigin(TestHttp actor, String path) throws Exception {
+        return followPresigned(actor, path).body();
+    }
+
+    private static byte[] png(int width, int height, Color color) throws Exception {
+        BufferedImage image = new BufferedImage(width, height, BufferedImage.TYPE_INT_RGB);
+        Graphics2D graphics = image.createGraphics();
+        try {
+            graphics.setColor(color);
+            graphics.fillRect(0, 0, width, height);
+        } finally {
+            graphics.dispose();
+        }
+        ByteArrayOutputStream output = new ByteArrayOutputStream();
+        ImageIO.write(image, "png", output);
+        return output.toByteArray();
+    }
+
+    private static boolean isPng(byte[] bytes) {
+        if (bytes == null || bytes.length < 8) {
+            return false;
+        }
+        int[] signature = {0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A};
+        for (int i = 0; i < signature.length; i++) {
+            if ((bytes[i] & 0xFF) != signature[i]) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    // ------------------------------------------------------------------ workspace & asset helpers
+
+    private long createProject(TestHttp owner, String name) throws Exception {
+        TestHttp.Response response = owner.request("POST", "/api/workspaces/projects",
+                Map.of("name", name + "-" + marker()));
+        assertThat(response.status()).as(response.raw()).isEqualTo(200);
+        long id = response.data().path("id").asLong();
+        assertThat(id).isPositive();
+        return id;
+    }
+
+    private void addMember(TestHttp owner, long projectId, String username, String role) throws Exception {
+        TestHttp.Response response = owner.request("POST", "/api/workspaces/projects/" + projectId + "/members",
+                Map.of("username", username, "role", role));
+        assertThat(response.status()).as(response.raw()).isEqualTo(200);
+    }
+
+    private JsonNode upload(TestHttp actor, String scope, Long projectId, String fileName, String mimeType,
+            byte[] bytes, String contentType) throws Exception {
+        JsonNode session = createPendingUpload(actor, scope, projectId, fileName, mimeType, bytes.length);
+        String uploadId = session.path("uploadId").asText();
+        HttpResult put = send(actor, "PUT", session.path("uploadUrl").asText(), bytes, contentType);
+        assertThat(put.status()).as("预签名 PUT 上传失败：%s", put.text()).isEqualTo(200);
+        TestHttp.Response completed = actor.request("POST", "/api/asset-library/uploads/" + uploadId + "/complete",
+                null);
+        assertThat(completed.status()).as(completed.raw()).isEqualTo(200);
+        return completed.data();
+    }
+
+    private JsonNode createPendingUpload(TestHttp actor, String scope, Long projectId, String fileName,
+            String mimeType, long sizeBytes) throws Exception {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("scope", scope);
+        if (projectId != null) {
+            body.put("projectId", projectId);
+        }
+        body.put("fileName", fileName);
+        body.put("mimeType", mimeType);
+        body.put("sizeBytes", sizeBytes);
+        TestHttp.Response created = actor.request("POST", "/api/asset-library/uploads", body);
+        assertThat(created.status()).as(created.raw()).isEqualTo(200);
+        JsonNode session = created.data();
+        assertThat(session.path("uploadId").asText()).isNotBlank();
+        assertThat(session.path("uploadUrl").asText()).startsWith("http");
+        return session;
+    }
+
+    private String createFolder(TestHttp actor, String scope, Long projectId, String name) throws Exception {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("scope", scope);
+        if (projectId != null) {
+            body.put("projectId", projectId);
+        }
+        body.put("name", name);
+        TestHttp.Response response = actor.request("POST", "/api/asset-library/folders", body);
+        assertThat(response.status()).as(response.raw()).isEqualTo(200);
+        String id = response.data().path("id").asText();
+        assertThat(id).isNotBlank();
+        return id;
+    }
+}

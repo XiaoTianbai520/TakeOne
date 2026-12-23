@@ -8,11 +8,12 @@ import com.toonflow.server.common.PathSandbox;
 import com.toonflow.server.media.service.DeclarativeMediaProviderEngine;
 import com.toonflow.server.media.service.MediaTaskService;
 import com.toonflow.server.proxy.AgentRuntimeClient;
-import com.toonflow.server.service.asset.AssetService;
+import com.toonflow.server.service.asset.AssetLibraryService;
+import com.toonflow.server.service.composition.CompositionService;
 import com.toonflow.server.service.ffmpeg.FfmpegExecuteService;
 import com.toonflow.server.service.ffmpeg.FfmpegPathGuard;
 import com.toonflow.server.service.skill.SkillService;
-import com.toonflow.server.service.workspace.WorkspaceService;
+import com.toonflow.server.service.workspacefile.WorkspaceFileService;
 import io.agentscope.core.tool.Toolkit;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
@@ -26,8 +27,9 @@ import java.util.Objects;
 @Component
 public class AgentToolkitAssembler {
 
-    private final WorkspaceService workspaceService;
-    private final AssetService assetService;
+    private final WorkspaceFileService workspaceFileService;
+    private final AssetLibraryService assetLibraryService;
+    private final CompositionService compositionService;
     private final FfmpegExecuteService ffmpegExecuteService;
     private final FfmpegPathGuard ffmpegPathGuard;
     private final SkillService skillService;
@@ -40,8 +42,9 @@ public class AgentToolkitAssembler {
     private final ObjectMapper objectMapper;
 
     public AgentToolkitAssembler(
-            WorkspaceService workspaceService,
-            AssetService assetService,
+            WorkspaceFileService workspaceFileService,
+            AssetLibraryService assetLibraryService,
+            CompositionService compositionService,
             FfmpegExecuteService ffmpegExecuteService,
             FfmpegPathGuard ffmpegPathGuard,
             SkillService skillService,
@@ -53,8 +56,9 @@ public class AgentToolkitAssembler {
             ObjectMapper objectMapper,
             @Value("${toonflow.media.engine:java}") String mediaEngineMode
     ) {
-        this.workspaceService = workspaceService;
-        this.assetService = assetService;
+        this.workspaceFileService = workspaceFileService;
+        this.assetLibraryService = assetLibraryService;
+        this.compositionService = compositionService;
         this.ffmpegExecuteService = ffmpegExecuteService;
         this.ffmpegPathGuard = ffmpegPathGuard;
         this.skillService = skillService;
@@ -81,9 +85,11 @@ public class AgentToolkitAssembler {
         Objects.requireNonNull(context, "context 不能为空");
         Toolkit toolkit = new Toolkit();
 
-        toolkit.registerTool(new WorkspaceToolkit(context, workspaceService, pathSandbox, objectMapper));
-        toolkit.registerTool(new AssetToolkit(context, assetService, workspaceService, pathSandbox, objectMapper));
-        toolkit.registerTool(new FfmpegToolkit(context, ffmpegExecuteService, ffmpegPathGuard, pathSandbox, objectMapper));
+        toolkit.registerTool(new WorkspaceToolkit(context, workspaceFileService, objectMapper));
+        toolkit.registerTool(new AssetLibraryToolkit(context, assetLibraryService, objectMapper));
+        toolkit.registerTool(new CompositionToolkit(context, compositionService, objectMapper));
+        toolkit.registerTool(new FfmpegToolkit(
+                context, ffmpegExecuteService, ffmpegPathGuard, pathSandbox, objectMapper, workspaceFileService));
         toolkit.registerTool(new SkillToolkit(context, skillService, pathSandbox, objectMapper));
         if (context.memoryEnabled()) {
             toolkit.registerTool(new MemoryToolkit(context, agentMemoryMapper, objectMapper));
@@ -128,13 +134,15 @@ public class AgentToolkitAssembler {
         Toolkit toolkit = new Toolkit();
 
         if (effectiveRole.allows("workspace")) {
-            toolkit.registerTool(new WorkspaceToolkit(context, workspaceService, pathSandbox, objectMapper));
+            toolkit.registerTool(new WorkspaceToolkit(context, workspaceFileService, objectMapper));
         }
         if (effectiveRole.allows("asset")) {
-            toolkit.registerTool(new AssetToolkit(context, assetService, workspaceService, pathSandbox, objectMapper));
+            toolkit.registerTool(new AssetLibraryToolkit(context, assetLibraryService, objectMapper));
         }
         if (effectiveRole.allows("ffmpeg")) {
-            toolkit.registerTool(new FfmpegToolkit(context, ffmpegExecuteService, ffmpegPathGuard, pathSandbox, objectMapper));
+            toolkit.registerTool(new CompositionToolkit(context, compositionService, objectMapper));
+            toolkit.registerTool(new FfmpegToolkit(
+                    context, ffmpegExecuteService, ffmpegPathGuard, pathSandbox, objectMapper, workspaceFileService));
         }
         if (effectiveRole.allows("skill")) {
             toolkit.registerTool(new SkillToolkit(context, skillService, pathSandbox, objectMapper));

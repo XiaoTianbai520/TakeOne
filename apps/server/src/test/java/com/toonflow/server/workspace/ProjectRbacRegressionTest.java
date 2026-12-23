@@ -56,7 +56,10 @@ class ProjectRbacRegressionTest extends AbstractServerIntegrationTest {
         TestHttp.Response project = owner.request("POST", "/api/workspaces/projects", Map.of("name", "rbacProj"));
         assertThat(project.status()).isEqualTo(200);
         projectId = project.data().path("id").asLong();
-        directory = project.dataText("directory");
+        // 服务端返回的 directory 是稳定项目 ID 兼容字段；本地物理路径由项目 ID 推导。
+        assertThat(project.dataText("directory")).isEqualTo(Long.toString(projectId));
+        directory = dataDirectory.resolve("workspaces").resolve(Long.toString(projectId))
+                .toAbsolutePath().normalize().toString();
         assertThat(owner.request("POST", "/api/workspaces/projects/" + projectId + "/members",
                 Map.of("username", managerName, "role", "manager")).status()).isEqualTo(200);
         assertThat(owner.request("POST", "/api/workspaces/projects/" + projectId + "/members",
@@ -155,28 +158,58 @@ class ProjectRbacRegressionTest extends AbstractServerIntegrationTest {
     @Test
     @Order(6)
     void agentSessionsAreIsolatedBetweenMembers() throws Exception {
-        Path root = Path.of(directory);
-        Path ownerSessions = root.resolve(".agent").resolve("sessions").resolve(Long.toString(ownerId));
-        Path editorSessions = root.resolve(".agent").resolve("sessions").resolve(Long.toString(editorId));
-        Files.createDirectories(ownerSessions);
-        Files.createDirectories(editorSessions);
-        Files.writeString(ownerSessions.resolve("chat.jsonl"), "{\"type\":\"session\"}\n");
-        Files.writeString(editorSessions.resolve("chat.jsonl"), "{\"type\":\"session\"}\n");
-        String otherPath = ".agent/sessions/" + ownerId + "/chat.jsonl";
+        // 会话数据只经公开 HTTP 入口写入逻辑工作区（RustFS），不再依赖本地物理目录。
+        String otherPath = ".agent/sessions/" + ownerId + "/owner-only.jsonl";
+        String ownPath = ".agent/sessions/" + editorId + "/editor-only.jsonl";
+        assertThat(owner.putBytes("/api/workspaces/files/write?directory=" + encodedDirectory()
+                + "&path=" + URLEncoder.encode(otherPath, StandardCharsets.UTF_8),
+                "{\"type\":\"session\",\"owner\":\"owner\"}\n".getBytes(StandardCharsets.UTF_8)).status())
+                .isEqualTo(200);
+        assertThat(editor.putBytes("/api/workspaces/files/write?directory=" + encodedDirectory()
+                + "&path=" + URLEncoder.encode(ownPath, StandardCharsets.UTF_8),
+                "{\"type\":\"session\",\"owner\":\"editor\"}\n".getBytes(StandardCharsets.UTF_8)).status())
+                .isEqualTo(200);
         assertThat(editor.request("GET", "/api/workspaces/files/read?directory=" + encodedDirectory()
                 + "&path=" + URLEncoder.encode(otherPath, StandardCharsets.UTF_8), null).status()).isEqualTo(403);
         assertThat(editor.putBytes("/api/workspaces/files/write?directory=" + encodedDirectory()
                 + "&path=" + URLEncoder.encode(otherPath, StandardCharsets.UTF_8),
                 "hack".getBytes(StandardCharsets.UTF_8)).status()).isEqualTo(403);
-        String ownPath = ".agent/sessions/" + editorId + "/chat.jsonl";
+        // 本人会话可完整读取，修复既有 404 回归。
         assertThat(editor.request("GET", "/api/workspaces/files/read?directory=" + encodedDirectory()
-                + "&path=" + URLEncoder.encode(ownPath, StandardCharsets.UTF_8), null).status()).isEqualTo(200);
+                + "&path=" + URLEncoder.encode(ownPath, StandardCharsets.UTF_8), null).raw())
+                .contains("\"owner\":\"editor\"");
         TestHttp.Response listing = editor.request("GET", "/api/workspaces/files/list?directory=" + encodedDirectory()
                 + "&path=" + URLEncoder.encode(".agent/sessions", StandardCharsets.UTF_8), null);
         assertThat(listing.status()).isEqualTo(200);
         List<String> names = new ArrayList<>();
         listing.data().path("entries").forEach(entry -> names.add(entry.path("name").asText()));
         assertThat(names).containsExactly(Long.toString(editorId));
+        // 递归列举父目录与项目根都不得泄露他人会话路径、名称、大小、revision 或时间。
+        for (String parent : List.of(".agent", "")) {
+            String query = "/api/workspaces/files/list?recursive=true&directory=" + encodedDirectory()
+                    + "&path=" + URLEncoder.encode(parent, StandardCharsets.UTF_8);
+            TestHttp.Response recursive = editor.request("GET", query, null);
+            assertThat(recursive.status()).isEqualTo(200);
+            assertThat(recursive.raw()).doesNotContain(".agent/sessions/" + ownerId)
+                    .doesNotContain("owner-only.jsonl")
+                    .contains("editor-only.jsonl");
+        }
+        // 非递归根目录也不出现他人会话 ID。
+        TestHttp.Response rootListing = editor.request("GET",
+                "/api/workspaces/files/list?directory=" + encodedDirectory(), null);
+        assertThat(rootListing.status()).isEqualTo(200);
+        assertThat(rootListing.raw()).doesNotContain(".agent/sessions/" + ownerId)
+                .doesNotContain("owner-only.jsonl");
+        // 直接 stat 与批量复制/递归删除同样按会话所有者拦截。
+        assertThat(editor.request("GET", "/api/workspaces/files/stat?directory=" + encodedDirectory()
+                + "&path=" + URLEncoder.encode(otherPath, StandardCharsets.UTF_8), null).status()).isEqualTo(403);
+        assertThat(editor.request("POST", "/api/workspaces/files/copy", Map.of("directory", directory,
+                "path", ".agent/sessions/" + ownerId,
+                "target", ".agent/sessions/" + editorId + "/stolen")).status()).isEqualTo(403);
+        assertThat(editor.request("DELETE", "/api/workspaces/files/remove", Map.of("directory", directory,
+                "path", ".agent", "recursive", true)).status()).isEqualTo(403);
+        assertThat(editor.request("GET", "/api/workspaces/files/search?directory=" + encodedDirectory()
+                + "&q=owner-only", null).raw()).doesNotContain("owner-only.jsonl");
         assertThat(editor.request("POST", "/api/workspaces/files/rename",
                 Map.of("directory", directory, "path", ".agent", "target", ".agentMoved")).status()).isEqualTo(403);
     }

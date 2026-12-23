@@ -4,6 +4,10 @@
 
 ## 1. 系统拓扑与存储
 
+本节描述本地存储基线实现。已决定将全部持久化业务文件一次性切换到 RustFS，目标架构与切换边界见 [ADR 0007](adr/0007-rustfs-business-files.md)。
+
+> **更新（#40）**：`#15/#17` 已将个人/项目素材库对象写入 RustFS，`#19` 已将工作区文件切到逻辑文件层，`#20` 已将个人/项目技能切到逻辑层；下方 `data/` 磁盘拓扑与第 5 节部分描述保留为迁移前基线说明。现行对象存储/逻辑文件层、存量迁移校验与一次性切换门见第 7 节。
+
 ```mermaid
 flowchart TB
     subgraph Browser["浏览器客户端: apps/web (Vue 3)"]
@@ -23,7 +27,7 @@ flowchart TB
         MediaEngine["声明式 HTTP 媒体供应商引擎 & 异步任务状态机<br/>JSON 模板 + SSRF 防护 + 幂等任务队列"]
     end
 
-    subgraph DB["PostgreSQL 16 (唯一权威数据源, Flyway V1–V4)"]
+    subgraph DB["PostgreSQL 16 (唯一权威数据源, Flyway V1–V26 与 V30；V27–V29 并行保留)"]
         Tables[("基础与权限 (V1/V2): sys_user / sys_user_session / sys_system_config / workspace_project_member / sys_setting / sys_personalization / ai_language_provider / ai_media_provider / skill_meta / workspace_project<br/>智能体持久化 (V3): agent_session / agent_message / agent_memory<br/>异步媒体任务 (V4): media_generation_task")]
     end
 
@@ -159,3 +163,35 @@ data/
 - [声明式媒体供应商](adr/0004-declarative-media-providers.md)
 
 内网采用用户名和密码，减少外部邮件和认证服务依赖；服务端会话支持即时撤销和浏览器原生媒体请求。
+
+## 7. 对象存储、逻辑文件层与存量迁移切换门（#40）
+
+### 7.1 存量迁移与校验
+
+- Flyway `V15__legacyStorageMigration.sql` 新增 4 张表：`storage_migration_job`（任务状态、目标命名空间、汇总与报告）、`storage_migration_entry`（条目类型、来源引用、归属、项目、目标 ID、大小、SHA-256、状态）、`storage_migration_issue`（阻断/提示清单与原因）和 `storage_migration_state`（单例行：`phase legacy|cutover|rolled_back`、当前 `jobId` 与时间）。V1–V11 保持不动，V12–V14 由并行工单预留/使用；截至当前 Flyway 迁移版本覆盖 V1–V26 与 V30（V27–V29 为并行工单保留空号）。
+- `LegacyStorageMigrationService` 经管理员接口 `/api/admin/storage-migration/**` 提供 `GET /status`、`POST /jobs`、`GET /jobs/{id}`、`POST /jobs/{id}/run`、`GET /jobs/{id}/items`、`POST /cutover`、`POST /rollback`；非管理员 `403`，同一时刻仅允许一个活动任务。
+- 库存扫描只盘点保留来源：个人 `users/<userId>/assets/**`（目录、素材、缩略图/预览等）、个人 `users/<userId>/skills/**`（技能清单与技能包文件）、项目 `workspaces/<directory>/**`（画布 JSON、Markdown、媒体与空目录）以及 `agent_message.mentions` 中的旧素材与旧本地读取引用。跳过 `.agent` 会话缓存，不跟随符号链接，不依据未入库目录猜测项目归属。
+- 每次任务写入独立对象前缀 `migrations/<jobId>/`，目标 ID 由“作用域 + 源引用”确定性派生，重复执行不重复建立内容；个人素材/技能仅写个人作用域（个人素材库 `personal` scope），项目文件按项目成员权限共享；助手历史 `mentions` 重建为 `assetLibrary` 个人作用域引用并移除旧本地读取地址。
+- 迁移完成后通过对象存储读回逐项校验：对象键必须在任务命名空间内、对象存在且大小/SHA-256 与条目一致；素材、目录、技能、技能文件、工作区目录/文件及首个修订等权威记录必须存在且归属、作用域、对象指针一致；助手消息引用目标必须存在、归属一致且不再包含旧路径。校验结果映射为 `inventoryComplete/contentValid/objectsVerified/metadataVerified/permissionsVerified/referencesResolved` 六项清单；缺失对象、损坏内容、错误引用等产生 `blocking` 阻断项，阻止切换且不改写旧数据。
+- 失败任务可用同一 `jobId` 调用 `/run` 重试：已有条目按稳定 ID/对象键复用，已迁移内容不重复创建；若对象丢失或被篡改，重试会从旧文件重写并复核自愈。
+
+### 7.2 一次性切换与回滚
+
+- `storage_migration_state.phase` 状态机：`legacy`（默认）→ `cutover`（仅当任务 `verified` 且切换前再次只读复核无阻断）→ `rolled_back`（管理员回滚）。切换成功后 `legacyEndpointsEnabled=false`。
+- `cutover` 的服务端门禁：
+  - `LegacyStorageCutoverWebConfig`/`LegacyStorageCutoverInterceptor` 拦截旧 `/api/assets/**` 与 `/api/ffmpeg/execute`，返回 `409 LEGACY_STORAGE_DISABLED`；
+  - `WorkspaceDirectoryMigrationService` 跳过旧项目目录迁移；
+  - `ProjectAccessService` 不再创建/探测旧项目目录，项目删除与移出成员跳过旧目录清理、旧会话清理与快照同步；
+  - `AdminUserService` 在删除账号时跳过旧个人目录、旧会话与项目目录清理及快照同步，保留旧数据供回滚；
+  - `LegacyStorageMigrationRepository.cutoverActive()` 只读状态行，不写库；`rolled_back` 后立即恢复旧路径行为。
+- `rollback` 仅允许当前生效任务且在 `cutover` 态调用；切换回 `rolled_back` 后旧读接口与旧目录运行路径立即恢复，旧文件原位保留，新对象与逻辑元数据也保留，不丢数据；回滚后再次 `run`/`cutover` 可重新校验并切换。若 `cutover` 期间有项目/账号被删除，其受保护保留的旧目录会在重扫时成为阻断项，重新切换前需人工确认清理/归档。
+- 迁移 API 不自动恢复数据库；数据库级故障按部署手册第 7 节备份与恢复流程处理。
+
+### 7.3 当前基线、切换后运行时收口与限制
+
+- 当前分支基于 `fa725fa`（`integration/asset-library-rustfs`，17 张工单 `#14/#15/#16/#17/#19/#20/#22/#24/#26/#28/#30/#33/#35/#36/#38/#39/#40` 已合入），并在 `ticket/code-review-fixes` 上叠加代码评审修复（强制删除确认令牌、批量删除逐项校验、授权事务边界、分析幂等请求摘要、素材 `last_used_at` 排序等）。素材库、工作区逻辑文件、个人/项目技能、媒体生成产物落盘、成片合成/回放与智能体运行时工具均已切到对象存储与逻辑文件层。Flyway 迁移版本覆盖 `V1–V26` 与 `V30`（`V27–V29` 为并行工单保留空号）：`V23__assetUserState.sql`（#59：收藏与最近使用按创作者写入 `asset_user_state`）、`V24__storageCleanupJobs.sql`（存储清理任务与墓碑）、`V25__assetContentUpdate.sql`（素材原件内容更新会话）、`V26__compositionInputProtection.sql`（合成输入版本与引用保护）、`V30__legacyMigrationItemOwnership.sql`（#50：迁移条目唯一键纳入用户/项目归属维度）；个人空间历史值归属所有者，项目空间历史共享值保留在旧列、不伪造给成员。
+- 一次性切换（`cutover`）后的运行时收口（#40）：
+  - 项目访问 `ProjectAccess.workspaceRef()` 在 `cutover` 态返回逻辑工作区标识（`logical://project/<projectId>`），不再把旧本地目录暴露为工作目录；智能体运行时（`AgentExecutionService`、`AgentToolkitAssembler`、`AssetLibraryToolkit`/`FfmpegToolkit`/`MediaGenerationToolkit`）与助手引用解析（`MentionSourceService`）经对象存储与逻辑文件层读写，`logical://` 仅作工具入参，临时执行/缓存目录是唯一允许的本地落盘。
+  - 媒体生成（`MediaTaskService`）在项目内统一使用临时执行目录，成功后经 `GeneratedAssetCaptureService` 收录并写入逻辑工作区；不再向旧本地工作区写兼容镜像（`legacyMirrorRoot` 双写已移除），试运行产物也回写逻辑工作区，无项目的试运行不落业务文件。`/api/ai/**`、`/api/comfyui/**` 的参考素材在 `cutover` 态只从逻辑工作区读取，不回退旧目录。
+  - 旧 `/api/assets/**`、`/api/ffmpeg/execute` 入口由 `LegacyStorageCutoverInterceptor` 返回 `409 LEGACY_STORAGE_DISABLED`；旧本地目录只作为离线迁移源与回滚保留（`LegacyStorageMigrationService` 是唯一读取入口）。
+- 限制与未验证项：条目/对象写入与业务表写入非跨存储分布式事务，由幂等重试、阻断清单与切换前复核兜底；不迁移旧 `.agent` 会话缓存、符号链接目标或既有 `ragent-assets/ragent-sources` 桶内容；测试对象仅写隔离 `tests/<schema>/` 前缀并清理。生产部署/一次性切换/旧文件清理、停用旧目录后的真实重启验收与浏览器 E2E 尚未执行（当前环境无浏览器自动化），须在部署环境按部署手册 8.6 节关闭后执行。

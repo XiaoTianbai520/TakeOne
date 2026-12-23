@@ -289,6 +289,7 @@ TakeOne 是面向短剧与视频创作团队的 **桌面浏览器 Web 工作台*
 1. **macOS 原生深色毛玻璃 + 动态性能分层**：底层铺设极克制的冷灰/微蓝漫反射环境光与细点阵，使壳体与悬浮层毛玻璃（`backdrop-filter` + 顶部 `1px` 微高光描边）自然透光；画布节点本体采用无网格、全出血的磨砂玻璃卡并按 `<= 24` 节点阈值动态分级（`<= 24` 节点开启轻量真毛玻璃透出底层点阵，超出自动降级同色调模拟玻璃保障大画布帧率）；媒体预览图保留原始色彩，不叠加滤镜。
 2. **黑白灰主基调 + 单一高饱和苹果蓝焦点**：去杂乱彩色渐变；每个操作区保留单一焦点主操作，主按钮统一使用高饱和主题蓝（深色 `#0A84FF` / 浅色 `#007AFF` 配白字与顶部微高光），焦点环、选中高亮与运行中状态与主题蓝同源。
 3. **严格嵌套圆角 + 轻弹润物理手感 + 双轨组件边界**：全站容器遵守「`外圆角 = 内圆角 + 内边距`」（随 `--ui-radius` 自动派生）；高频主界面（首页侧栏、卡片、Prompt 卡、分段胶囊、工作台壳体与浮窗）采用轻量自研组件 + `motion-v` 轻弹润（Bouncy，类似 iOS 灵动岛）物理弹簧与五维液态按钮交互；设置中心、复杂表单与管理员表格继续沿用 Element Plus。四类媒体语义色（文本琥珀、图像玫红、视频翠绿、音频紫罗兰）严格收敛为极小面积的端口点、图标与连线点缀。仅面向桌面浏览器（`1280–2560px`），严禁移动端布局。
+4. **同页单一入口**。同一页面内，对同一对象执行同一操作只保留一个按钮。顶栏、侧栏、工具栏和菜单之间避免重复入口。快捷键和拖放可以保留。
 
 ### 范围与证据声明
 
@@ -349,6 +350,8 @@ TakeOne 是面向短剧与视频创作团队的 **桌面浏览器 Web 工作台*
 - **品牌标与底板**：主标 `packages/assets/logo.svg`、36px 以内方形徽标 `packages/assets/logoBadge.svg`、页签图标 `apps/web/public/favicon.svg` 与 `favicon.ico`。品牌底板统一通过 `--tf-brand-gradient`（`linear-gradient(135deg, #2B3F6E, #16213C)`）与工作台 Agent 唤起球 `--tf-brand-agent-gradient`（`linear-gradient(145deg, #2B3F6E, #1A2D57 52%, var(--tf-cta))`）复用，图形色 `{colors.brand-glyph}`（`#CFE0FF`）；严禁另画、改色或使用 `filter: invert(1)` 反色。
 - **用户自定义主色联动**（`apps/web/src/app.vue`）：当用户未改默认主色（`#0A84FF`）且处于浅色模式时，运行时自动映射为 `#007AFF`；其余自定义主色同步写入 `--tf-accent`、`--tf-cta`（始终配白字 `--tf-cta-text: #FFFFFF`）、`--tf-accent-soft`（深色 `16%` / 浅色 `12%`）以及 `--el-color-primary` 及其 `light-1..9`、`dark-2` 阶梯。
 - **对比度兜底规则**（`Recommended`）：正文与底色对比不足时，只能上调一级现有文字令牌（`{colors.text-muted}` → `{colors.text-secondary}` → `{colors.text}`），禁止临时新增未登记的灰色值。
+- **资产库弹层与强对比表面令牌**（`Measured` · `apps/web/src/assets/main.scss`）：素材库与创意资产弹层统一使用 `--tf-scrim-modal`（深/浅双主题遮罩）、`--tf-shadow-modal`（面板投影）与共享全局类 `.assetModalScrim` / `.assetModalPanel`（遮罩 + 模糊 + 面板内描边），不得在组件内再写 `rgba` 遮罩或投影；预览舞台上的媒体遮罩与文字使用 `--tf-media-*` 令牌（`--tf-media-bg`、`--tf-media-text`、`--tf-media-text-dim`、`--tf-media-chip`、`--tf-media-chip-strong`、`--tf-media-border`、`--tf-media-border-soft`、`--tf-media-hover`、`--tf-shadow-media`、`--tf-shadow-media-strong`）；强对比 CTA 悬浮态使用 `--tf-on-accent`、`--tf-on-strong-border`、`--tf-on-strong-inset`、`--tf-on-strong-hover`；品牌底板使用 `--tf-brand-logo-border` / `--tf-brand-logo-shadow`。新增语义色（危险 `--tf-danger`、警告 `--tf-warning`、成功 `--tf-success`）同时覆盖深/浅主题，禁止回退写死 `#hex` 或 `rgba()`。
+- **资产库键盘可达性**（`Measured`）：资产库的 12 个 SFC 均提供 `:focus-visible` 2px `--tf-accent` 外环（含自定义 `[role="button"]` 卡片与上传拖拽区）；`assetTagBatchDialog.vue` 与 `curationSuggestionItem.vue` 的过渡在 `prefers-reduced-motion: reduce` 下禁用。
 
 ## Typography
 

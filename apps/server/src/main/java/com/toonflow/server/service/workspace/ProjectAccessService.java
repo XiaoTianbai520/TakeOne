@@ -4,7 +4,6 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.toonflow.server.common.BusinessException;
 import com.toonflow.server.common.PathSandbox;
-import com.toonflow.server.common.PerPathMutexQueue;
 import com.toonflow.server.entity.SysUser;
 import com.toonflow.server.entity.WorkspaceProject;
 import com.toonflow.server.entity.WorkspaceProjectMember;
@@ -12,13 +11,14 @@ import com.toonflow.server.mapper.SysUserMapper;
 import com.toonflow.server.mapper.WorkspaceProjectMapper;
 import com.toonflow.server.mapper.WorkspaceProjectMemberMapper;
 import com.toonflow.server.service.DataSnapshotSyncService;
+import com.toonflow.server.service.migration.LegacyStorageMigrationRepository;
 import com.toonflow.server.service.user.UserIdentity;
-import java.io.IOException;
+import com.toonflow.server.service.storage.StorageCleanupService;
 import java.io.UncheckedIOException;
-import java.nio.file.AccessDeniedException;
+import java.io.IOException;
+import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
-import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
@@ -29,6 +29,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.regex.Pattern;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -38,38 +40,46 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * 项目归属与三级 RBAC（契约 3.2 第 2 组 + DEC-11）。
- * 目录→项目的解析同时用于文件接口与网关转发：只有「真实路径落在 data/workspaces 下已登记项目」
- * 且「当前用户是该项目的 workspace_project_member」时才放行，系统 admin 不享受穿透。
+ *
+ * <p>项目身份以 {@code workspace_project.id} 为唯一依据：授权只看当前用户是否为该项目成员，
+ * 不依赖磁盘目录是否存在或路径字符串。{@code directory} 字段仅作为历史兼容别名，
+ * 新项目固定写入项目 ID 的字符串形式；历史目录标识（名称/路径）仍可解析为项目 ID 后校验成员关系。
+ * 系统 admin 不是成员时同样不享受内容穿透。</p>
  */
 @Component
 public class ProjectAccessService {
+    private static final Logger LOG = LoggerFactory.getLogger(ProjectAccessService.class);
     private static final Pattern USERNAME = Pattern.compile("^[a-zA-Z0-9_-]{3,32}$");
+    private static final Pattern NUMERIC_ID = Pattern.compile("^[1-9][0-9]{0,17}$");
     private static final int NAME_MAX_CODEPOINTS = 56;
     private static final int MAX_DIRECTORY_LENGTH = 4096;
 
     private final PathSandbox sandbox;
-    private final PerPathMutexQueue mutex;
     private final WorkspaceProjectMapper projectMapper;
     private final WorkspaceProjectMemberMapper memberMapper;
     private final SysUserMapper userMapper;
     private final UserIdentity identity;
     private final WorkspaceService workspace;
+    private final StorageCleanupService cleanup;
     private final DataSnapshotSyncService snapshots;
+    private final LegacyStorageMigrationRepository migration;
     private final TransactionTemplate transaction;
     private final Path dataDirectory;
 
-    public ProjectAccessService(PathSandbox sandbox, PerPathMutexQueue mutex, WorkspaceProjectMapper projectMapper,
+    public ProjectAccessService(PathSandbox sandbox, WorkspaceProjectMapper projectMapper,
             WorkspaceProjectMemberMapper memberMapper, SysUserMapper userMapper, UserIdentity identity,
-            WorkspaceService workspace, DataSnapshotSyncService snapshots,
-            PlatformTransactionManager transactionManager, @Value("${toonflow.data-dir}") String dataDirectory) {
+            WorkspaceService workspace, StorageCleanupService cleanup, DataSnapshotSyncService snapshots,
+            LegacyStorageMigrationRepository migration, PlatformTransactionManager transactionManager,
+            @Value("${toonflow.data-dir}") String dataDirectory) {
         this.sandbox = sandbox;
-        this.mutex = mutex;
         this.projectMapper = projectMapper;
         this.memberMapper = memberMapper;
         this.userMapper = userMapper;
         this.identity = identity;
         this.workspace = workspace;
+        this.cleanup = cleanup;
         this.snapshots = snapshots;
+        this.migration = migration;
         this.transaction = new TransactionTemplate(transactionManager);
         this.dataDirectory = Path.of(dataDirectory).toAbsolutePath().normalize();
     }
@@ -102,57 +112,46 @@ public class ProjectAccessService {
 
     /** 按项目 ID 解析访问上下文（成员接口使用）。 */
     public ProjectAccess access(long projectId, long userId) throws IOException {
-        WorkspaceProject project = requireProject(projectId);
-        WorkspaceProjectMember member = memberMapper.selectOne(Wrappers.<WorkspaceProjectMember>lambdaQuery()
-                .eq(WorkspaceProjectMember::getProjectId, projectId)
-                .eq(WorkspaceProjectMember::getUserId, userId));
-        if (member == null) {
-            throw new BusinessException(403, "当前用户不是该项目成员", Map.of("code", "FORBIDDEN_ROLE"));
-        }
-        ProjectRole role = roleOf(project, member);
-        String key = projectKey(project.getDirectory());
-        Path directory = projectDirectory(key);
-        return new ProjectAccess(project.getId(), project.getName(), key, directory, userId, role,
-                role == ProjectRole.OWNER);
+        return accessOf(requireProject(projectId), userId);
     }
 
-    /** 按工作区绝对路径解析访问上下文（文件、Agent、媒体与 FFmpeg 接口使用）。 */
-    public ProjectAccess authorizeDirectory(String directory, Long userId) throws IOException {
-        Path root = realWorkspace(directory);
-        Path workspaces = workspacesRoot();
-        if (!root.startsWith(workspaces) || root.equals(workspaces)) {
-            throw forbidden("工作区必须位于服务端托管项目目录内");
-        }
-        String key = workspaces.relativize(root).toString().replace('\\', '/');
-        if (key.isBlank() || key.contains("/")) {
-            throw forbidden("目标目录不是已登记的一级项目");
-        }
-        WorkspaceProject project = findProject(key);
-        if (project == null) {
-            // 未登记目录不对任何用户开放；新项目统一经 POST /api/workspaces/projects 创建。
-            throw forbidden("目标项目未登记或无权访问");
-        }
+    /**
+     * 按项目引用解析访问上下文（文件、Agent、媒体与 FFmpeg 接口使用）。
+     *
+     * <p>引用优先按稳定项目 ID（纯数字或 {@code projectId} 参数）解析；为兼容旧客户端，
+     * 也接受历史目录标识（绝对路径或一级目录键）并先解析成项目 ID，再按成员关系授权。
+     * 任何情况下都不以物理目录是否存在作为授权前提。</p>
+     */
+    public ProjectAccess authorizeDirectory(String reference, Long userId) throws IOException {
         if (userId == null) {
             throw new BusinessException(401, "未登录或登录已过期", Map.of("code", "UNAUTHENTICATED"));
         }
-        WorkspaceProjectMember member = memberMapper.selectOne(Wrappers.<WorkspaceProjectMember>lambdaQuery()
-                .eq(WorkspaceProjectMember::getProjectId, project.getId())
-                .eq(WorkspaceProjectMember::getUserId, userId));
-        if (member == null) {
-            throw forbidden("当前用户不是该项目成员");
-        }
-        ProjectRole role = roleOf(project, member);
-        return new ProjectAccess(project.getId(), project.getName(), key, root, userId, role,
-                role == ProjectRole.OWNER);
+        return accessOf(resolveProject(reference), userId);
     }
 
-    public ProjectAccess check(String directory, long userId) throws IOException {
-        ProjectAccess access = authorizeDirectory(directory, userId);
+    /** 新接口优先使用稳定 {@code projectId}；未提供时回退兼容旧 {@code directory} 引用。 */
+    public ProjectAccess authorize(Long projectId, String directory, Long userId) throws IOException {
+        if (projectId != null) {
+            if (projectId <= 0) {
+                throw new BusinessException(400, "projectId 必须为正整数", null);
+            }
+            return authorizeDirectory(Long.toString(projectId), userId);
+        }
+        return authorizeDirectory(directory, userId);
+    }
+
+    public ProjectAccess check(String projectId, String directory, long userId) throws IOException {
+        String reference = projectId != null && !projectId.isBlank() ? projectId : directory;
+        ProjectAccess access = authorizeDirectory(reference, userId);
         memberMapper.update(null, Wrappers.<WorkspaceProjectMember>lambdaUpdate()
                 .eq(WorkspaceProjectMember::getProjectId, access.projectId())
                 .eq(WorkspaceProjectMember::getUserId, userId)
                 .set(WorkspaceProjectMember::getLastOpenedAt, OffsetDateTime.now()));
         return access;
+    }
+
+    public ProjectAccess check(String directory, long userId) throws IOException {
+        return check(null, directory, userId);
     }
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
@@ -179,7 +178,6 @@ public class ProjectAccessService {
             memberCounts.put(project.getId(), memberMapper.selectCount(Wrappers.<WorkspaceProjectMember>lambdaQuery()
                     .eq(WorkspaceProjectMember::getProjectId, project.getId())));
         }
-        Path workspaces = workspacesRoot();
         List<ProjectView> views = new ArrayList<>();
         for (WorkspaceProject project : projects) {
             WorkspaceProjectMember member = byProject.get(project.getId());
@@ -194,14 +192,10 @@ public class ProjectAccessService {
             if ("shared".equals(normalized) && (owned || role == ProjectRole.OWNER)) {
                 continue;
             }
-            String key = projectKey(project.getDirectory());
-            Path directory = workspaces.resolve(key).normalize();
-            // 磁盘目录被外部移除时跳过，不向任何成员暴露失效条目。
-            if (!Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS)) {
-                continue;
-            }
+            // 列表只依据成员关系与项目记录，物理目录缺失不再隐藏项目。
+            String key = keyFor(project.getId());
             SysUser owner = owners.get(project.getOwnerUserId());
-            views.add(new ProjectView(project.getId(), project.getName(), key, directory.toString(),
+            views.add(new ProjectView(project.getId(), project.getName(), key, key,
                     role.value(), project.getOwnerUserId(),
                     owner == null ? null : owner.getUsername(),
                     owner == null ? null : owner.getNickname(),
@@ -216,59 +210,33 @@ public class ProjectAccessService {
 
     public ProjectView create(String name, long userId) throws IOException {
         String requested = requireProjectName(name);
-        Path workspaces = workspacesRoot();
-        // ACT: 目录使用项目自增 ID，创建靠进程内路径锁串行；多实例部署时由唯一约束兜底。
-        return mutex.execute(workspaces, () -> {
-            Path[] created = new Path[1];
-            WorkspaceProject project;
-            try {
-                project = Objects.requireNonNull(transaction.execute(status -> {
-                    OffsetDateTime now = OffsetDateTime.now();
-                    WorkspaceProject record = new WorkspaceProject();
-                    record.setName(requested);
-                    record.setCreatedAt(now);
-                    record.setLastOpenedAt(now);
-                    record.setOwnerUserId(userId);
-                    projectMapper.insert(record);
-                    String key = Long.toString(record.getId());
-                    try {
-                        created[0] = sandbox.createDirectoryExclusive(workspaces, key);
-                    } catch (IOException exception) {
-                        throw new UncheckedIOException(exception);
-                    }
-                    record.setDirectory(key);
-                    projectMapper.updateById(record);
-                    WorkspaceProjectMember member = new WorkspaceProjectMember();
-                    member.setProjectId(record.getId());
-                    member.setUserId(userId);
-                    member.setRole(ProjectRole.OWNER.value());
-                    member.setJoinedAt(now);
-                    member.setLastOpenedAt(now);
-                    memberMapper.insert(member);
-                    return record;
-                }));
-            } catch (RuntimeException exception) {
-                Throwable failure = exception instanceof UncheckedIOException
-                        && exception.getCause() instanceof IOException io ? io : exception;
-                if (created[0] != null) {
-                    try {
-                        Files.deleteIfExists(created[0]);
-                    } catch (IOException cleanup) {
-                        failure.addSuppressed(cleanup);
-                    }
-                }
-                if (failure instanceof IOException io) {
-                    throw io;
-                }
-                throw (RuntimeException) failure;
-            }
-            String key = project.getDirectory();
-            SysUser owner = userMapper.selectById(userId);
-            return new ProjectView(project.getId(), project.getName(), key, created[0].toString(),
-                    ProjectRole.OWNER.value(), userId, owner == null ? null : owner.getUsername(),
-                    owner == null ? null : owner.getNickname(), 1,
-                    project.getLastOpenedAt().toString(), project.getCreatedAt().toString());
-        });
+        // 项目创建只依赖数据库自增 ID：不创建、不探测、不要求本地目录存在。
+        WorkspaceProject project = Objects.requireNonNull(transaction.execute(status -> {
+            OffsetDateTime now = OffsetDateTime.now();
+            WorkspaceProject record = new WorkspaceProject();
+            record.setName(requested);
+            record.setCreatedAt(now);
+            record.setLastOpenedAt(now);
+            record.setOwnerUserId(userId);
+            projectMapper.insert(record);
+            String key = Long.toString(record.getId());
+            record.setDirectory(key);
+            projectMapper.updateById(record);
+            WorkspaceProjectMember member = new WorkspaceProjectMember();
+            member.setProjectId(record.getId());
+            member.setUserId(userId);
+            member.setRole(ProjectRole.OWNER.value());
+            member.setJoinedAt(now);
+            member.setLastOpenedAt(now);
+            memberMapper.insert(member);
+            return record;
+        }));
+        String key = keyFor(project.getId());
+        SysUser owner = userMapper.selectById(userId);
+        return new ProjectView(project.getId(), project.getName(), key, key,
+                ProjectRole.OWNER.value(), userId, owner == null ? null : owner.getUsername(),
+                owner == null ? null : owner.getNickname(), 1,
+                project.getLastOpenedAt().toString(), project.getCreatedAt().toString());
     }
 
     public ProjectView rename(long projectId, String name, long userId) throws IOException {
@@ -281,14 +249,38 @@ public class ProjectAccessService {
     }
 
     public void delete(long projectId, long userId) throws IOException {
-        ProjectAccess access = access(projectId, userId).requireOwner();
-        workspace.purgeProjectDirectory(access.projectKey());
-        transaction.executeWithoutResult(status -> {
-            memberMapper.delete(Wrappers.<WorkspaceProjectMember>lambdaQuery()
-                    .eq(WorkspaceProjectMember::getProjectId, projectId));
-            projectMapper.deleteById(projectId);
-        });
-        snapshots.requestUserSync(userId);
+        boolean cutover = migration.cutoverActive();
+        try {
+            transaction.executeWithoutResult(status -> {
+                cleanup.lockProject(projectId);
+                WorkspaceProject project = projectMapper.selectById(projectId);
+                if (project == null) {
+                    Long deletedOwner = cleanup.deletedProjectOwner(projectId);
+                    if (deletedOwner == null) {
+                        throw notFound();
+                    }
+                    if (deletedOwner != userId) {
+                        throw forbidden("仅项目所有者可执行此操作");
+                    }
+                    return;
+                }
+                ProjectAccess access = accessOf(project, userId).requireOwner();
+                if (!cutover) {
+                    try {
+                        workspace.purgeProjectDirectory(access.projectKey());
+                    } catch (IOException exception) {
+                        throw new UncheckedIOException(exception);
+                    }
+                }
+                removeProjectRecords(project);
+            });
+        } catch (UncheckedIOException exception) {
+            throw exception.getCause();
+        }
+        cleanup.clean("project", projectId);
+        if (!cutover) {
+            snapshots.requestUserSync(userId);
+        }
     }
 
     // ---- 成员管理（契约 3.2.16 ~ 3.2.20） ----
@@ -398,8 +390,10 @@ public class ProjectAccessService {
                 .eq(WorkspaceProjectMember::getProjectId, projectId)
                 .eq(WorkspaceProjectMember::getUserId, targetUserId)));
         // 会话目录随成员关系一并清理，共享画布与 assets 保持不变。
-        workspace.removeAgentSessions(access.projectKey(), targetUserId);
-        snapshots.syncAfterCommit(targetUserId);
+        if (!migration.cutoverActive()) {
+            workspace.removeAgentSessions(access.projectKey(), targetUserId);
+            snapshots.syncAfterCommit(targetUserId);
+        }
         return targetUserId == userId;
     }
 
@@ -447,11 +441,27 @@ public class ProjectAccessService {
     }
 
     public void deleteProjectRecords(long projectId) {
+        deleteProjectRecordsForAccount(projectId);
+        cleanup.clean("project", projectId);
+    }
+
+    /** 账号级联删除所属项目：只登记持久对象清理并删除记录，统一由账号删除提交后重试对象清理。 */
+    public void deleteProjectRecordsForAccount(long projectId) {
         transaction.executeWithoutResult(status -> {
-            memberMapper.delete(Wrappers.<WorkspaceProjectMember>lambdaQuery()
-                    .eq(WorkspaceProjectMember::getProjectId, projectId));
-            projectMapper.deleteById(projectId);
+            cleanup.lockProject(projectId);
+            WorkspaceProject project = projectMapper.selectById(projectId);
+            if (project != null) {
+                removeProjectRecords(project);
+            }
         });
+    }
+
+    private void removeProjectRecords(WorkspaceProject project) {
+        long projectId = project.getId();
+        cleanup.registerProject(projectId, project.getOwnerUserId());
+        memberMapper.delete(Wrappers.<WorkspaceProjectMember>lambdaQuery()
+                .eq(WorkspaceProjectMember::getProjectId, projectId));
+        projectMapper.deleteById(projectId);
     }
 
     public void removeMemberRecord(long projectId, long userId) {
@@ -496,13 +506,141 @@ public class ProjectAccessService {
         return target;
     }
 
-    private WorkspaceProject findProject(String key) {
-        for (WorkspaceProject project : projectMapper.selectList(null)) {
-            if (key.equals(projectKey(project.getDirectory()))) {
-                return project;
+    private ProjectAccess accessOf(WorkspaceProject project, long userId) {
+        WorkspaceProjectMember member = requireMember(project.getId(), userId);
+        ProjectRole role = roleOf(project, member);
+        String key = keyFor(project.getId());
+        return new ProjectAccess(project.getId(), project.getName(), key, localDirectory(project.getId()), userId, role,
+                role == ProjectRole.OWNER, migration.cutoverActive());
+    }
+
+    private static String keyFor(long projectId) {
+        return Long.toString(projectId);
+    }
+
+    /**
+     * 将接口引用解析为已登记项目，只读数据库，不访问或要求物理目录存在。
+     * 优先按稳定项目 ID；旧客户端传来的历史目录名/路径解析为项目 ID 后继续校验成员关系。
+     */
+    private WorkspaceProject resolveProject(String reference) {
+        if (reference == null || reference.isBlank() || reference.length() > MAX_DIRECTORY_LENGTH) {
+            throw new BusinessException(400, "参数错误", null);
+        }
+        String value = reference.trim();
+        if (NUMERIC_ID.matcher(value).matches()) {
+            try {
+                WorkspaceProject project = projectMapper.selectById(Long.parseLong(value));
+                if (project != null) {
+                    return project;
+                }
+            } catch (NumberFormatException ignored) {
+                // 超出 long 范围按未知引用处理。
+                throw forbidden("目标项目未登记或无权访问");
             }
         }
-        return null;
+        String key = legacyKey(value);
+        if (key == null) {
+            throw forbidden("目标项目未登记或无权访问");
+        }
+        List<WorkspaceProject> matches = new ArrayList<>();
+        for (WorkspaceProject project : projectMapper.selectList(null)) {
+            if (key.equals(legacyProjectKey(project.getDirectory()))) {
+                matches.add(project);
+            }
+        }
+        if (matches.size() > 1) {
+            // 历史目录标识重复时无法唯一确定项目，拒绝而不是猜测。
+            throw forbidden("项目目录标识不唯一，请使用项目 ID 访问");
+        }
+        if (matches.isEmpty()) {
+            // 未登记目录不对任何用户开放；新项目统一经 POST /api/workspaces/projects 创建。
+            throw forbidden("目标项目未登记或无权访问");
+        }
+        return matches.get(0);
+    }
+
+    /** 接口引用 → 历史一级目录键；非托管路径或非法键返回 null。 */
+    private String legacyKey(String value) {
+        Path parsed;
+        try {
+            parsed = Path.of(value);
+        } catch (RuntimeException exception) {
+            return null;
+        }
+        if (parsed.isAbsolute()) {
+            return relativeWorkspaceKey(parsed);
+        }
+        return normalizeLegacyKey(value);
+    }
+
+    /** 数据库 directory 字段 → 兼容目录键（只读，不依赖磁盘）。 */
+    private String legacyProjectKey(String storedDirectory) {
+        if (storedDirectory == null || storedDirectory.isBlank()) {
+            return null;
+        }
+        String value = storedDirectory.trim();
+        try {
+            Path parsed = Path.of(value);
+            if (parsed.isAbsolute()) {
+                return relativeWorkspaceKey(parsed);
+            }
+        } catch (RuntimeException exception) {
+            return null;
+        }
+        return normalizeLegacyKey(value);
+    }
+
+    private String relativeWorkspaceKey(Path absolute) {
+        Path base = dataDirectory.resolve("workspaces").normalize();
+        Path normalized = absolute.toAbsolutePath().normalize();
+        if (normalized.equals(base) || !normalized.startsWith(base)) {
+            return null;
+        }
+        String key = base.relativize(normalized).toString().replace('\\', '/');
+        if (key.isEmpty() || key.contains("/") || key.contains("..") || key.contains(":")) {
+            return null;
+        }
+        return key;
+    }
+
+    private static String normalizeLegacyKey(String value) {
+        String key = value.replace('\\', '/');
+        while (key.endsWith("/")) {
+            key = key.substring(0, key.length() - 1);
+        }
+        if (key.isEmpty() || key.contains("..") || key.contains(":") || key.contains("/")) {
+            return null;
+        }
+        return key;
+    }
+
+    /**
+     * 由稳定项目 ID 推导本地存储路径，并尽力准备目录以便历史文件/Agent 链路使用。
+     * 失败只记录告警，不影响项目身份与授权判断（项目仍可列出、打开与管理）。
+     */
+    private Path localDirectory(long projectId) {
+        String key = keyFor(projectId);
+        Path logical = dataDirectory.resolve("workspaces").resolve(key).normalize();
+        if (migration.cutoverActive()) {
+            // 一次性切换后不再创建或探测旧本地业务目录；日常主读路径为对象存储与逻辑文件层。
+            return logical;
+        }
+        try {
+            Path workspaces = workspacesRoot();
+            Path target = sandbox.resolve(workspaces, key);
+            if (!Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
+                try {
+                    Files.createDirectory(target);
+                } catch (FileAlreadyExistsException ignored) {
+                    // 其他请求已并发创建同名项目目录。
+                }
+            }
+            return target;
+        } catch (IOException | RuntimeException exception) {
+            LOG.warn("event=project_storage_prepare_failed projectId={} errorType={}",
+                    projectId, exception.getClass().getSimpleName());
+            return logical;
+        }
     }
 
     private List<ProjectView> views(List<ProjectAccess> accesses) throws IOException {
@@ -513,36 +651,12 @@ public class ProjectAccessService {
             long count = memberMapper.selectCount(Wrappers.<WorkspaceProjectMember>lambdaQuery()
                     .eq(WorkspaceProjectMember::getProjectId, project.getId()));
             views.add(new ProjectView(project.getId(), project.getName(), access.projectKey(),
-                    access.directory().toString(), access.role().value(), project.getOwnerUserId(),
+                    access.projectKey(), access.role().value(), project.getOwnerUserId(),
                     owner == null ? null : owner.getUsername(), owner == null ? null : owner.getNickname(),
                     count, project.getLastOpenedAt() == null ? null : project.getLastOpenedAt().toString(),
                     project.getCreatedAt() == null ? null : project.getCreatedAt().toString()));
         }
         return views;
-    }
-
-    private Path realWorkspace(String directory) {
-        if (directory == null || directory.isBlank() || directory.length() > MAX_DIRECTORY_LENGTH) {
-            throw new BusinessException(400, "参数错误", null);
-        }
-        Path requested;
-        try {
-            requested = Path.of(directory.trim());
-        } catch (RuntimeException exception) {
-            throw new BusinessException(400, "参数错误", null);
-        }
-        if (!requested.isAbsolute()) {
-            throw new BusinessException(400, "工作区必须为绝对路径", null);
-        }
-        try {
-            return sandbox.root(requested);
-        } catch (NoSuchFileException exception) {
-            throw new BusinessException(404, "目标工作区不存在", Map.of("code", "ENOENT"));
-        } catch (AccessDeniedException exception) {
-            throw forbidden("无权访问该路径");
-        } catch (IOException exception) {
-            throw new BusinessException(404, "目标工作区不存在", Map.of("code", "ENOENT"));
-        }
     }
 
     Path workspacesRoot() throws IOException {

@@ -5,6 +5,7 @@ import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.toonflow.server.common.PerPathMutexQueue;
 import com.toonflow.server.entity.WorkspaceProject;
 import com.toonflow.server.mapper.WorkspaceProjectMapper;
+import com.toonflow.server.service.migration.LegacyStorageMigrationRepository;
 import java.io.IOException;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
@@ -40,13 +41,16 @@ public class WorkspaceDirectoryMigrationService implements ApplicationRunner {
     private final WorkspaceProjectMapper projectMapper;
     private final PerPathMutexQueue mutex;
     private final TransactionTemplate transaction;
+    private final LegacyStorageMigrationRepository migration;
 
     public WorkspaceDirectoryMigrationService(ProjectAccessService projects, WorkspaceProjectMapper projectMapper,
-            PerPathMutexQueue mutex, PlatformTransactionManager transactionManager) {
+            PerPathMutexQueue mutex, PlatformTransactionManager transactionManager,
+            LegacyStorageMigrationRepository migration) {
         this.projects = projects;
         this.projectMapper = projectMapper;
         this.mutex = mutex;
         this.transaction = new TransactionTemplate(transactionManager);
+        this.migration = migration;
     }
 
     @Override
@@ -59,6 +63,11 @@ public class WorkspaceDirectoryMigrationService implements ApplicationRunner {
 
     /** 返回目录迁移操作次数（包含冲突时先移入临时目录的步骤），可由启动流程或测试调用。 */
     public int migrateLegacyDirectories() throws IOException {
+        if (migration.cutoverActive()) {
+            // 一次性切换后旧本地目录只保留作回滚证据，启动期也不得移动或改写它们。
+            LOG.info("event=legacy_workspace_directory_migration_skipped reason=cutover");
+            return 0;
+        }
         Path workspaces = projects.workspacesRoot();
         return mutex.execute(workspaces, () -> {
             int changes = 0;

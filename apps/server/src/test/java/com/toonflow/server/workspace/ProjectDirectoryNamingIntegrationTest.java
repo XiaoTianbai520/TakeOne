@@ -7,7 +7,6 @@ import com.toonflow.server.mapper.WorkspaceProjectMapper;
 import com.toonflow.server.service.workspace.WorkspaceDirectoryMigrationService;
 import com.toonflow.server.support.AbstractServerIntegrationTest;
 import com.toonflow.server.support.TestHttp;
-import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -27,21 +26,25 @@ class ProjectDirectoryNamingIntegrationTest extends AbstractServerIntegrationTes
         String key = Long.toString(projectId);
         Path directory = dataDirectory.resolve("workspaces").resolve(key).toAbsolutePath().normalize();
         assertThat(created.dataText("path")).isEqualTo(key);
-        assertThat(Path.of(created.dataText("directory"))).isEqualTo(directory);
-        assertThat(Files.isDirectory(directory)).isTrue();
+        // directory 仅作为稳定项目 ID 的兼容字段返回，不再要求创建时落盘物理目录。
+        assertThat(created.dataText("directory")).isEqualTo(key);
+        assertThat(Files.exists(directory)).isFalse();
         assertThat(created.dataText("name")).isEqualTo(name);
 
-        String encoded = URLEncoder.encode(directory.toString(), StandardCharsets.UTF_8);
-        assertThat(owner.putBytes("/api/workspaces/files/write?directory=" + encoded + "&path=marker.txt",
+        assertThat(owner.putBytes("/api/workspaces/files/write?projectId=" + projectId + "&path=marker.txt",
                 "original".getBytes(StandardCharsets.UTF_8)).status()).isEqualTo(200);
+        // #40 读取走逻辑文件层（projectId + 相对路径），不依赖旧本地目录中的文件副本。
+        assertThat(owner.request("GET", "/api/workspaces/files/read?projectId=" + projectId
+                + "&path=marker.txt&snapshot=true", null).dataText("text")).isEqualTo("original");
         String renamed = "改名/第二版: B?";
         TestHttp.Response updated = owner.request("PATCH", "/api/workspaces/projects/" + projectId,
                 Map.of("name", renamed));
         assertThat(updated.status()).isEqualTo(200);
         assertThat(updated.dataText("name")).isEqualTo(renamed);
         assertThat(updated.dataText("path")).isEqualTo(key);
-        assertThat(Path.of(updated.dataText("directory"))).isEqualTo(directory);
-        assertThat(Files.readString(directory.resolve("marker.txt"))).isEqualTo("original");
+        assertThat(updated.dataText("directory")).isEqualTo(key);
+        assertThat(owner.request("GET", "/api/workspaces/files/read?projectId=" + projectId
+                + "&path=marker.txt&snapshot=true", null).dataText("text")).isEqualTo("original");
 
         assertThat(owner.request("POST", "/api/workspaces/projects", Map.of("name", "bad\nname")).status())
                 .isEqualTo(400);
@@ -59,6 +62,8 @@ class ProjectDirectoryNamingIntegrationTest extends AbstractServerIntegrationTes
         Path root = dataDirectory.resolve("workspaces").toAbsolutePath().normalize();
         Path firstOld = root.resolve(Long.toString(firstId));
         Path secondOld = root.resolve(Long.toString(secondId));
+        Files.createDirectories(firstOld);
+        Files.createDirectories(secondOld);
         Files.writeString(firstOld.resolve("marker.txt"), "first");
         Files.writeString(secondOld.resolve("marker.txt"), "second");
 

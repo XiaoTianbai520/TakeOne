@@ -33,6 +33,7 @@
           @preview="setReferencePreview"
           @remove="removeReference" />
         <promptInput v-model="data.promptModel" v-model:text="data.prompt" :references="referenceMentions" expandable />
+        <workflowRetentionOption v-model="data.preserveWorkflow" :disabled="generating || deleting || uploading" />
         <div class="promptFooter">
           <modelPickerButton
             :modelValue="selectedModelKey"
@@ -108,6 +109,8 @@ import modelPickerButton from "@/nodes/nodeCore/components/modelPickerButton.vue
 import referenceItem from "@/nodes/nodeCore/components/referenceItem.vue";
 import mediaHistory from "@/nodes/nodeCore/components/mediaHistory.vue";
 import mediaPrice from "@/nodes/nodeCore/components/mediaPrice.vue";
+import workflowRetentionOption from "@/nodes/nodeCore/components/workflowRetentionOption.vue";
+import { buildWorkflowRetentionInput } from "@/nodes/nodeCore/workflowRetention";
 import generationSettings from "./components/generationSettings.vue";
 
 defineOptions({
@@ -131,6 +134,7 @@ const data = computed(() => node.data as {
   ratio: string;
   negativePrompt: string;
   other: Record<string, unknown>;
+  preserveWorkflow?: boolean;
 });
 data.value.prompt ??= "";
 data.value.promptModel ??= [];
@@ -139,6 +143,7 @@ data.value.size ??= "";
 data.value.ratio ??= "16:9";
 data.value.negativePrompt ??= "";
 data.value.other ??= {};
+data.value.preserveWorkflow ??= false;
 const { refList, referenceMentions, setReferencePreview, removeReference } = useNodeReferences();
 const models = ref<NodeMediaModel[]>([]);
 const modelsLoading = ref(false);
@@ -154,7 +159,12 @@ const mediaTask = useMediaNodeTask({
   getWorkspaceDirectory: async () => (await files.getWorkspaceFiles().list()).directory,
   onResult: ([result]) => {
     if (!result) return;
-    outputs.value.image = { dataType: "IMAGE", value: { url: result.path, mimeType: result.mimeType } };
+    const value: { url: string; mimeType: string; assetId?: string } = {
+      url: result.path,
+      mimeType: result.mimeType,
+      assetId: result.assetId,
+    };
+    outputs.value.image = { dataType: "IMAGE", value };
   },
   onNotice: (message) => ElMessage.warning(message),
 });
@@ -209,7 +219,7 @@ const generationInput = computed<Omit<NodeImageRequest, "directory"> | undefined
   const choice = selectedModel.value;
   if (!choice) return;
   const references = refList.value;
-  const input: Omit<NodeImageRequest, "directory"> = {
+  return buildWorkflowRetentionInput({
     providerId: choice.providerId,
     modelId: choice.modelId,
     prompt: generationPrompt.value,
@@ -217,14 +227,13 @@ const generationInput = computed<Omit<NodeImageRequest, "directory"> | undefined
     ratio: data.value.ratio,
     outputDirectory: `assets/${id}`,
     images: references.flatMap(item => item.dataType === "IMAGE" && item.value ? [{ path: item.value.url, mimeType: item.value.mimeType }] : []),
-  };
-  if (choice.negativePromptEnabled && data.value.negativePrompt?.trim()) {
-    input.negativePrompt = data.value.negativePrompt.trim();
-  }
-  if (choice.customParameters?.length && data.value.other && Object.keys(data.value.other).length > 0) {
-    input.other = { ...data.value.other };
-  }
-  return input;
+    ...(choice.negativePromptEnabled && data.value.negativePrompt?.trim()
+      ? { negativePrompt: data.value.negativePrompt.trim() }
+      : {}),
+    ...(choice.customParameters?.length && data.value.other && Object.keys(data.value.other).length > 0
+      ? { other: { ...data.value.other } }
+      : {}),
+  }, data.value.preserveWorkflow);
 });
 const priceInput = generationInput;
 const outputFile = computed(() => outputs.value.image?.dataType === "IMAGE" ? outputs.value.image.value : undefined);

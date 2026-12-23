@@ -184,7 +184,9 @@ public class MediaGenerationToolkit {
             String mediaType = String.valueOf(payload.get("mediaType"));
             JsonNode payloadNode = objectMapper.valueToTree(payload);
             List<String> files = mediaTaskService.executeSync(
-                    context.userId(), context.projectId(), Path.of(context.workspaceDir()), mediaType, payloadNode,
+                    context.userId(), context.projectId(),
+                    context.isLogicalWorkspace() ? null : Path.of(context.workspaceDir()),
+                    mediaType, payloadNode,
                     MediaTaskService.SOURCE_AGENT);
             try {
                 return objectMapper.writeValueAsString(files);
@@ -224,7 +226,10 @@ public class MediaGenerationToolkit {
             String outputDirectory
     ) {
         Map<String, Object> payload = new LinkedHashMap<>();
-        payload.put("directory", context.workspaceDir());
+        if (!context.isLogicalWorkspace()) {
+            // #40 切换后不再把旧本地目录暴露给模型或下游生成参数；产物统一由逻辑文件层捕获落库。
+            payload.put("directory", context.workspaceDir());
+        }
         payload.put("mediaType", mediaType);
         payload.put("providerId", providerId);
         payload.put("modelId", modelId);

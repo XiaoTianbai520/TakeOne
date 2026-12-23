@@ -1,7 +1,7 @@
 # TakeOne Next-Gen API 接口契约规范（API Contract Specification）
 
-> **契约参考版本**：`v1.3.1`（含历史决议 `DEC-01 ~ DEC-17`）
-> **最后更新**：`2026-12-15`
+> **契约参考版本**：`v1.3.2`（含历史决议 `DEC-01 ~ DEC-17`）
+> **最后更新**：`2026-12-23`
 > **状态**：持续维护的接口兼容性参考。接口数量为版本统计，可随需求演进。
 > **品牌基准**：产品品牌名为 **TakeOne**；文档标题、示例文案中的品牌一律为 `TakeOne`，`@toonflow/*` 等属历史代码标识符不随品牌更名，新增 Cookie 与会话字段统一采用新品牌命名（`takeOneSession`）。
 > **配套资料**：[产品基准](takeOnePrd.md)、[技术概览](technicalDesign.md)、[ADR](adr/)。
@@ -19,6 +19,8 @@
 | `v1.2.3` | `2026-12-06` | 落实 `DEC-15`：FFmpeg 采用部署级运行方式，限制安装详情与进度，退役全站通知；供应商在线调试仅限系统管理员。接口总数 `85 → 84`（Spring Boot 60 + Bun 协同/代理 24） |
 | `v1.3.0` | `2026-12-12` | 落实 `DEC-16`：**全量接口收敛至单一 `apps/server`（JDK 21 + Spring Boot 3 + AgentScope Java 2.x）**，下线独立 Bun `apps/agentRuntime`（归档至 `legacy/bun-agent-runtime`）并默认关闭磁盘快照双写；新增 4 个异步媒体任务状态机端点（`/api/ai/media/tasks/**`），原 `/api/providers/media/*` 升级为声明式 HTTP JSON 模板（含 SSRF 防护），原 `/api/agent/*` 新增短剧 Multi-Agent 并行与流水线编排。接口总数 `84 → 88`（全部由 `apps/server` 原生提供，公开 3 个、需登录 85 个） |
 | `v1.3.1` | `2026-12-15` | 落实 `DEC-17`：新项目物理目录统一为 `data/workspaces/<projectId>`，项目名称与目录解耦；项目名称沿用 `trim` 后 `1..56` 字符，仅额外禁止控制字符；改名、成员加入、转让均不移动目录；存量项目目录在服务启动时迁移为项目 ID。无接口数量与请求/响应结构变更，接口总数仍为 **88 个** |
+| `v1.3.2` | `2026-12-23` | 合并 `#22`–`#40` 资产库改造（`integration/asset-library-rustfs`）：新增 69 个接口（素材库 28、创意档案 13、自动整理与授权模型分析 14、成片合成 3、逻辑工作区文件增强 4、旧存储离线迁移 7），接口总数 `88 → 157`；素材删除强制“预检签发一次性令牌 → 确认提交”（单条与批量逐项均须 `confirmationToken`，旧无令牌删除路径下线，`400 DELETE_CONFIRMATION_REQUIRED`）；`view=recent` 改按 `last_used_at` 排序并新增 `POST /api/asset-library/assets/{id}/use` 使用事件；授权模型分析先独立提交占用/调用计数再在事务外调用模型，`409 SCOPE_CHANGED` 不再被回滚；新增幂等键请求摘要冲突（`409 IDEMPOTENCY_CONFLICT`）；切换后旧 `/api/assets/**`、`/api/ffmpeg/execute` 返回 `409 LEGACY_STORAGE_DISABLED`，运行时文件读写与媒体任务改走逻辑文件层；技能、助手引用、引用式生成输入等既有接口扩展参数（见 3.9.7）。详见 3.9 节 |
+| `v1.3.3` | `2026-12-23` | 补充 `#52/#54/#57` 已实现契约：素材库新增公开原件内容更新会话 3 个接口与生成产物保存/上游工作流快照 2 个接口（素材库接口 `28 → 33`，接口总数 `157 → 162`）；`DELETE /api/workspaces/files/remove`（工作区移除接口）支持可选 `expectedRevision` 乐观锁（不匹配 `409 FILE_VERSION_CONFLICT`）；保存接口仅接受 `generated|composed` 产物，项目副本禁止直接更新原件内容（`400 CANNOT_UPDATE_COPY_CONTENT`） |
 
 > [!IMPORTANT]
 > **契约维护边界**
@@ -56,7 +58,7 @@ export interface ApiResponse<T = unknown> {
 | `409 Conflict` | `409` | `{ code?: "EEXIST" \| "ENOTEMPTY" \| "ESTALE" } \| null` | 1. `EEXIST`：注册/创建用户时用户名已被占用（大小写不敏感）、重复添加已存在的项目成员、`exclusive=true` 新建文件或重命名/移动/复制时目标已存在；<br>2. `ENOTEMPTY`：非递归删除非空目录；<br>3. `ESTALE`：**SHA-256 `revision` 乐观锁版本冲突**（目标文件或配置已被其他端修改或删除）；<br>4. 同一工作区下当前用户存在运行中的主 Agent 会话，或存在同名 `requestId` 的 FFmpeg 任务 |
 | `413 Payload Too Large` | `413` | `null` | 上传或读取的文件超过接口上限（如快照读取超过 `maxBytes`、技能文件超过 `20MB`、文件写入超过 `100MB`、图片导入超过 `20MB`） |
 | `415 Unsupported Media Type` | `415` | `null` | 快照模式读取了含空字节的二进制文件/非受支持文本编码，或导入的图片魔数（Magic Bytes）校验不合法 |
-| `424 Failed Dependency` | `424` | `{ code: "FFMPEG_REQUIRED" }` | `POST /api/ffmpeg/execute` 调用时服务器 FFmpeg 或 FFprobe 二进制未安装或不可用 |
+| `424 Failed Dependency` | `424` | `{ code: "FFMPEG_REQUIRED" \| "STORAGE_CLEANUP_PENDING" }` | `POST /api/ffmpeg/execute` 调用时服务器 FFmpeg 或 FFprobe 二进制未安装或不可用，或永久删除项目时业务数据已删但对象存储清理失败待重试（`STORAGE_CLEANUP_PENDING`，所有者可重放 `DELETE` 或等待自动重试） |
 | `429 Too Many Requests` | `429` | `{ retryAfterSeconds?: number } \| null` | `POST /api/auth/login` 或 `POST /api/auth/register` 触发防暴力破解滑动窗口频率限制 |
 | `500 Internal Server Error` | `500` | `{ code?: string, partial?: boolean, target?: string } \| null` | 服务端内部异常、磁盘写入失败、上游模型调用异常或目录递归复制中断且回滚未完全清理（`ECOPYINCOMPLETE`） |
 | `502 Bad Gateway` | `502` | `null` | `POST /api/providers/models` 请求上游供应商 `/v1/models` 失败或上游返回非预期结构 |
@@ -195,11 +197,11 @@ sequenceDiagram
 ### 1.8 用户会话认证、Cookie 协议与项目三级 RBAC 守卫规范（`DEC-11`）
 
 1. **全局登录门槛与公开端点白名单**：
-   - 全量 **88 个 API** 中，仅以下 **3 个接口**允许未登录公开调用：
+   - 全量 **157 个 API** 中，仅以下 **3 个接口**允许未登录公开调用：
      - `GET /api/auth/bootstrap`
      - `POST /api/auth/register`
      - `POST /api/auth/login`
-   - 其余 **85 个接口**（涵盖 REST JSON、二进制文件/Range 媒体流、SSE 流、NDJSON 流与 Chunked JSON 流）一律强制校验 `takeOneSession` Cookie：
+   - 其余 **154 个接口**（涵盖 REST JSON、二进制文件/Range 媒体流、SSE 流、NDJSON 流与 Chunked JSON 流）一律强制校验 `takeOneSession` Cookie：
      - 未携带 Cookie、数据库 `sys_user_session` 中无对应 `SHA-256(token)` 记录或 `expires_at <= now()`：返回 HTTP `401 Unauthorized`（`{"code":401,"data":{"code":"UNAUTHENTICATED"},"message":"未登录或登录已过期"}`）。`POST /api/auth/logout` 即使缺少 Cookie 也发送清除 Cookie 的响应头；
      - 关联用户不存在或 `sys_user.status === "disabled"`：立即清除响应 Cookie 并返回 HTTP `401 Unauthorized`（`{"code":401,"data":{"code":"USER_DISABLED"},"message":"账号已被禁用，请联系管理员"}`）。
 2. **`takeOneSession` Cookie 传输与存储约定**：
@@ -234,7 +236,8 @@ sequenceDiagram
 | 3.6 | 多模态生成、声明式供应商与异步媒体任务 | 18 |
 | 3.7 | 账号认证与个人资料 | 7 |
 | 3.8 | 系统管理 | 6 |
-| 合计 | 3 个公开，85 个需登录 | 88 |
+| 3.9 | 资产库、逻辑文件层、成片合成与存储迁移 | 69 |
+| 合计 | 3 个公开，154 个需登录 | 157 |
 
 保留 3.2.2、3.2.3、3.4.7 的历史编号供追溯。三个已下线接口均不计入合计。
 
@@ -246,7 +249,7 @@ sequenceDiagram
 
 ---
 
-## 3. 全量接口契约明细（共 88 个接口）
+## 3. 全量接口契约明细（共 157 个接口）
 
 ---
 
@@ -493,15 +496,16 @@ sequenceDiagram
 
 #### 3.2.10 `DELETE /api/workspaces/files/remove`
 - **服务归属**：Spring Boot 3 (`apps/server`)
-- **用途**：删除工作区内的文件或目录（禁止删除工作区根目录本身；非空目录必须显式传 `recursive: true`）。
+- **用途**：删除工作区内的文件或目录（禁止删除工作区根目录本身；非空目录必须显式传 `recursive: true`）。`#52` 起支持可选 `expectedRevision` 乐观锁，用于保护并发编辑下的条件删除。
 - **请求体（`application/json`）**：
   | 字段名 | 类型 | 必填 | 校验规则与说明 |
   | :--- | :--- | :--- | :--- |
   | `directory` | `string` | 是 | 工作区绝对路径，长度 `1..4096` |
   | `path` | `string` | 是 | 待删除相对路径，最大长度 `4096`（不能为空或指向根目录） |
   | `recursive` | `boolean` | 否 | 默认 `false`；传 `true` 时递归删除目录内容 |
+  | `expectedRevision` | `string` | 否 | 最大长度 `128`；文件当前 revision（十进制版本号或 64 位小写 SHA-256 摘要）。传入时必须与当前文件一致才删除，不匹配（含文件已修改、移动、删除或删除重建）返回 `409 FILE_VERSION_CONFLICT` 且不误删新版本；格式非法返回 `400 INVALID_EXPECTED_REVISION`。 |
 - **响应结构（`200 OK`）**：`data: null`。
-- **错误处理**：`400` 参数错误；`403` 试图删除工作区根目录或越界；`404` 目标不存在；`409` `ENOTEMPTY` 目录非空且未传 `recursive: true`。
+- **错误处理**：`400` 参数错误或 `expectedRevision` 格式非法；`403` 试图删除工作区根目录或越界；`404` 目标不存在；`409` `ENOTEMPTY` 目录非空且未传 `recursive: true`；传入 `expectedRevision` 但版本/身份不符时 `409 FILE_VERSION_CONFLICT`（响应含当前 `currentRevision`/`currentSha256`/`currentFileId`/`exists`）。
 
 #### 3.2.11 `POST /api/workspaces/files/importImage`
 - **服务归属**：Spring Boot 3 (`apps/server`)
@@ -584,7 +588,7 @@ sequenceDiagram
 
 #### 3.2.15 `DELETE /api/workspaces/projects/{id}`
 - **服务归属**：Spring Boot 3 (`apps/server`)
-- **用途**：永久删除项目——按锁序递归删除 `data/workspaces` 下对应的项目目录（含画布、素材与所有成员在该项目下的旧版 `.agent/sessions` 记录，不跟随符号链接）并级联删除 `workspace_project` 与 `workspace_project_member` 记录及关联的会话、消息、项目记忆与媒体任务；若磁盘目录已不存在，仍幂等清理数据库记录。**权限要求：严格仅限该项目唯一 `owner` 执行**。
+- **用途**：永久删除项目——按锁序递归删除 `data/workspaces` 下对应的项目目录（含画布、素材与所有成员在该项目下的旧版 `.agent/sessions` 记录，不跟随符号链接）并级联删除 `workspace_project` 与 `workspace_project_member` 记录及关联的会话、消息、项目记忆与媒体任务；若磁盘目录已不存在，仍幂等清理数据库记录。逻辑存储下在删除项目事务内登记其对象清理任务（文件、素材、衍生对象、技能、上传暂存与分片），提交后按稳定项目 ID 清除。存储部分失败返回 `424 STORAGE_CLEANUP_PENDING`，删除任务持久保留并自动重试，原 owner 也可重放 DELETE；保留其他项目与个人原件。**权限要求：严格仅限该项目唯一 `owner` 执行**。
 - **Path 参数**：`id`（`number`）。
 - **响应结构（`200 OK`）**：`data` 为 `null`。
 - **错误处理**：`401` 未登录；`403` 调用者非该项目 `owner`（含 `manager`、`editor` 或非成员系统 `admin`）或目录越界/符号链接；`404` 项目不存在（`data: { "code": "ENOENT" }`）。
@@ -1709,16 +1713,217 @@ sequenceDiagram
   2. 立即吊销该用户全部 `sys_user_session` 会话并中断其关联后台任务；
   3. 自动移除该用户在他人项目中作为 `manager` / `editor` 的协作关系及对应的旧版 `.agent/sessions/<id>/` 会话目录（不影响他人项目本身）；
   4. **永久级联删除**该用户作为 `owner` 拥有的全部 `workspace_project` 数据库记录与物理目录 `data/workspaces/<projectId>`；
-  5. 永久删除该用户的个人配置、记忆、供应商、技能数据库记录及物理个人空间目录 `data/users/<id>/`，最后删除 `sys_user` 主记录。
+  5. 永久删除该用户的个人配置、记忆、供应商、个人技能记录（`skill_item`/`skill_file`）、个人素材与上传暂存元数据及物理个人空间目录 `data/users/<id>/`，最后删除 `sys_user` 主记录；个人素材、个人技能与上传暂存的对象前缀在同一删除事务内先登记持久清理墓碑与目标，提交后再删除对象存储对应前缀（进行中的分片上传同步中止，仍有效的预签名上传保留到会话过期后重试清理）。已删除账号的重复请求按持久墓碑确认用户名并幂等重试未完成清理。
 - **Path 参数**：`id`（`number`，待删除用户 ID）。
 - **请求体（`application/json`）**：
   | 字段名 | 类型 | 必填 | 校验规则与说明 |
   | :--- | :--- | :--- | :--- |
   | `confirmUsername` | `string` | 是 | 必须与被删用户的 `username` 完全一致（二次确认防呆校验） |
 - **响应结构（`200 OK`）**：`data: null`，`message: "用户及其关联数据已永久删除"`。
-- **错误处理**：`400` 试图删除自身、试图删除唯一活跃管理员或 `confirmUsername` 不匹配；`401` 未登录；`403` 非系统管理员；`404` 目标用户不存在。
+- **错误处理**：`400` 试图删除自身、试图删除唯一活跃管理员或 `confirmUsername` 不匹配；`401` 未登录；`403` 非系统管理员；`404` 目标用户不存在；`424 STORAGE_CLEANUP_PENDING` 数据库账号已删除但对象存储清理尚未成功，持久清理任务保留并可由重复删除请求或后台重试继续完成。
 
 ---
+
+---
+
+### 3.9 第九组：资产库、逻辑文件层、成片合成与存储迁移（新增 69 个接口，归属：Spring Boot 3）
+
+> **范围**：本组覆盖 `#22`–`#40`（素材库、创意档案、自动整理与授权模型分析、成片合成、逻辑工作区文件增强、生成物自动收录与旧存储迁移）。接口总数由 88 增至 **157**（新增 `69` 个）；另有若干既有接口在不新增路径的前提下扩展了参数与存储语义，见 3.9.7。
+>
+> **鉴权与数据归属**：
+> 1. 全部接口先经 `UserIdentity.resolve(HttpServletRequest)` 解析 `takeOneSession` 会话（未登录 `401 UNAUTHENTICATED`），再由服务层按对象归属与项目成员角色授权；管理员不例外。不可见的他人个人素材、非成员项目素材一律按 `404` 处理（不泄露对象是否存在）。
+> 2. 素材作用域 `scope` 取 `personal`（个人空间，`ownerUserId` 作用域）或 `project`（项目空间，需 `projectId` 且调用者为该项目成员）。`projectId` 缺省时按个人作用域处理；`scope=project` 必须携带 `projectId`，`scope=personal` 不得携带他人标识。`scope` 与 `projectId` 冲突或越权返回 `403` / `404 SCOPE_MISMATCH`。
+> 3. 响应一律为 `ApiResponse<T> = { code, data, message }`；错误响应保留同一信封，并携带固定错误码 `code`（形如 `{ "code": "DELETE_CONFIRMATION_REQUIRED", "message": "..." }`）。私有引用只返回聚合计数，不暴露他人会话名或他人私有素材名。
+> 4. 所有写入均使用服务端生成的对象键与随机 ID；响应**不返回**对象存储 `objectKey` 或预签名 URL 的长时凭据。内容读取走 `GET /api/asset-library/assets/{id}/raw`（同源流式）或 `.../content`、`.../thumbnail`、`.../preview`（短时 `302` 重定向）。
+
+#### 3.9.1 素材库（base `/api/asset-library`，33 个接口）
+
+**通用对象 `AssetView`**（列表项与写操作返回）：`id, scope, ownerUserId, projectId, origin (upload|generated|copy|import), status (ready|deleted…), mediaType (image|video|audio|text|other), name, mimeType, sizeBytes, width, height, durationMs, folderId, tags[], favorite, curated, version, createdAt, updatedAt, lastUsedAt, sha256, hasThumbnail, hasPreview, sourceAssetId, sourceVersion, sourceProjectId, sourceScope, sharedByUserId, sharedByName, sharedAt, generationTaskId, generationMeta, hasWorkflow, contentPath, thumbnailPath, previewPath, capabilities{canEdit, canDelete, canCurate, canCopyToProject, …}`。其中 `favorite` 与 `lastUsedAt` 按当前请求的创作者身份读取与返回。`version` 为乐观锁版本号，任何更新/删除确认均以 `expectedVersion` 校验，过期返回 `409 VERSION_CONFLICT`。
+
+##### 3.9.1.1 上传会话
+- `POST /api/asset-library/uploads` — 创建上传会话。请求体 `CreateUploadRequest { scope, projectId, folderId?, fileName, mimeType, sizeBytes, idempotencyKey? }`；`idempotencyKey` 也可通过 `Idempotency-Key` 请求头提供。相同 `(用户, 幂等键, 请求体摘要)` 重放返回同一会话；同键不同请求返回 `409 IDEMPOTENCY_CONFLICT`。响应 `UploadSessionView { uploadId, assetId, mode (single|multipart), method, uploadUrl, headers, partSize, partCount, expiresAt, sessionExpiresAt, status }`。
+- `POST /api/asset-library/uploads/{uploadId}/parts` — 为分片上传签发分片 URL。请求体 `PartsRequest { partNumbers: number[] }`；响应 `PartsResponse { parts: [{ partNumber, url, expiresAt }] }`。
+- `POST /api/asset-library/uploads/{uploadId}/complete` — 完成上传并落库（分片 `CompleteRequest { parts: [{ partNumber, etag }] }`；单段上传可传空体）。服务端校验对象大小、类型与摘要（`413 FILE_TOO_LARGE`；类型/摘要/字节数不符分别返回 `INVALID_MEDIA_TYPE`、`MIME_EXTENSION_MISMATCH`、`UPLOAD_SIZE_MISMATCH`；`400` 结构错误），成功后返回 `AssetView`。
+- `POST /api/asset-library/uploads/{uploadId}/abort` — 取消并清理暂存对象；`DELETE /api/asset-library/uploads/{uploadId}` 等价。响应 `AbortResult { uploadId, status }`。
+- `POST /api/asset-library/uploads/{uploadId}/renew` — 续期未过期的上传会话并重新签发上传凭据，返回 `UploadSessionView`；已过期/已完成返回 `409` 或 `404`。
+
+##### 3.9.1.2 列表、详情与使用（#24）
+- `GET /api/asset-library/assets` — 查询参数：`scope`、`projectId`、`folderId`、`view`（`library` | `artifacts` | `favorites` | `recent`，缺省 `library`）、`mediaTypes`（可重复：`image|video|audio|text|other`）、`tags`（可重复）、`q`（名称/类型关键字）、`sort`（`updated_desc`（缺省）|`updated_asc`|`created_desc`|`created_asc`|`name_asc`|`name_desc`|`size_desc`|`size_asc`|`updated`|`recent`|`created`|`newest`|`name`|`size`）、`cursor`、`page`、`size`（缺省 40，上限 100）、`profileId`（按创意档案关联过滤）。响应 `AssetList { items: AssetView[], total, nextCursor, page, size }`；`nextCursor` 非空时表示还有下一页，游标分页与 `page/size` 分页二选一。
+  - `view=library`（缺省，“全部素材”）按 `curated` 标记过滤；`view=artifacts`（“项目产物”）展示 `origin IN ('generated','composed')` 的产物，以及从生成产物跨空间保存、保留生成信息的 `origin='copied'` 副本；`view=favorites` 为当前创作者的收藏视图。
+  - `view=recent`（“最近使用”）的排序为 `last_used_at DESC NULLS LAST, updated_at DESC, id ASC`：按当前创作者自己的使用记录排序，只有真正的使用事件（打开预览、读取正文/原件、下载、复制/复用、助手解析引用、`POST .../use`）会刷新 `last_used_at`；**列表/详情/缩略图/预览图加载与改名、移动、标签、收藏等元数据编辑不会提升“最近使用”**。
+- `GET /api/asset-library/assets/{id}` — 素材详情（`AssetView` + 工作流/生成元数据等补充字段）。**读取详情不刷新 `last_used_at`**；需要记录使用时显式调用下一接口或触发真实使用事件。
+- `POST /api/asset-library/assets/{id}/use` — 记录当前创作者的一次使用事件（个人状态 `last_used_at = now`），不修改共享 `version`、不更新 `updated_at`；响应 `AssetUseResult { id, lastUsedAt }`。权限与 `GET` 详情一致（本人/项目成员/分享可见）。
+- `POST /api/asset-library/assets/{id}/workflow/reuse` — 复用素材保存的工作流快照（#26/#38 复用链路）。`Idempotency-Key` 请求头或请求体 `idempotencyKey` 可选；相同键 + 相同请求重放返回同一复用结果（含 `replayed=true`），同键不同请求 `409 IDEMPOTENCY_CONFLICT`。响应为复用后的工作流快照（包含来源素材 `id`/`version` 与复用标记），不返回对象键。
+- `GET /api/asset-library/assets/{id}/content?download=0|1` — 302 跳转到短时下载/内容地址（`download=1` 触发附件下载并计为一次使用）。
+- `GET /api/asset-library/assets/{id}/raw` — 同源流式读取原始字节（支持 `Range`）；读取正文/原图计为一次使用。
+- `GET /api/asset-library/assets/{id}/thumbnail`、`GET /api/asset-library/assets/{id}/preview` — 缩略图/预览图 302 短时跳转；**缩略图加载不计使用**。
+- `GET /api/asset-library/assets/{id}/text?maxBytes=` — 文本素材正文 `TextContent { assetId, name, mimeType, encoding, text, truncated, maxBytes }`；读取文本计为一次使用。
+- `PATCH /api/asset-library/assets/{id}` — 修改元数据：`UpdateAssetRequest { expectedVersion, name?, folderId?, tags?, favorite?, curated? }`（`folderId`/`tags` 允许显式 `null` 清空）。返回更新后的 `AssetView`。**收藏、改名、移动、改标签、整理标记都不改变当前创作者的 `last_used_at`**。仅收藏的 PATCH 和批量收藏/取消收藏不修改共享 `version` 与 `updated_at`。收藏和使用时间按创作者隔离。历史个人素材记录迁至所有者，历史项目共享记录因无法确认行为人而保留原始数据、停止作为个人行为展示。`409 VERSION_CONFLICT` 表示版本过期。
+
+##### 3.9.1.3 批量操作（#22/#24）
+- `POST /api/asset-library/assets/batch` — 请求体 `BatchAssetsRequest { action: "favorite"|"unfavorite"|"move"|"addTags"|"removeTags"|"delete", scope, projectId, assetIds: string[], payload: BatchPayload { folderId?, tags?, confirm?, items? } }`。响应 `BatchResult { results: [{ id, ok, error?: { status, code, message }, asset?: AssetView }], total, succeeded, failed }`。
+  - `favorite` / `unfavorite`：只写入当前创作者的个人收藏状态，不修改共享 `version`/`updatedAt`、其他成员的收藏或当前创作者的 `lastUsedAt`。
+  - `move`：`payload.folderId` 为目标文件夹（`null` 表示根目录）。
+  - `addTags` / `removeTags`：`payload.tags` 为待合并/移除的标签字符串数组，仍受单素材标签数量与长度上限约束。
+  - `delete`：**每一被删素材都必须携带由预检签发的一次性确认凭据**。`payload.confirm=true` 为必需；`payload.items`（`[{ id, expectedVersion, confirmationToken }]`，或 `assetIds` 中以对象形式给出）必须与去重后的 `assetIds` 一一对应（数量一致、`id` 唯一、顺序不限）。缺少 token/confirm → 整体 `400 DELETE_CONFIRMATION_REQUIRED`；`items` 与 `assetIds` 不匹配 → 整体 `400 INVALID_REQUEST`。逐项校验：令牌无效/不属于该素材 → 该项 `error.code=DELETE_CONFIRMATION_INVALID`（`404`）；已用/已取消/已过期 → `DELETE_CONFIRMATION_CONSUMED` / `DELETE_CONFIRMATION_CANCELLED` / `DELETE_CONFIRMATION_EXPIRED`（`409`）；版本过期 → `VERSION_CONFLICT`；被引用阻断 → `ASSET_IN_USE`（`409`，见 3.9.1.4）。**失败项不删除、不影响其他项**；部分成功时 `succeeded/failed` 计数与逐项结果同时返回。若请求者不是任一素材的可读成员，则整批在作用域校验阶段被拒绝（`403`/`404`），不进入逐项删除。
+
+##### 3.9.1.4 删除确认（#39，强制流程）
+删除必须经过“预检 → 用户确认 → 凭条提交”三步，旧的**无 token 单条/批量删除路径已删除**；任何缺少确认凭据的请求固定返回 `400 DELETE_CONFIRMATION_REQUIRED`。
+
+1. `POST /api/asset-library/assets/{id}/delete-confirmation` — 预检并签发一次性令牌。响应 `AssetDeleteImpactView { assetId, token, expectedVersion, expiresAt, expiresInSeconds, target{id,name,mediaType,mimeType,scope,projectId,folderId,version,sizeBytes}, associations{ copies{count}, creativeProfiles{count}, savedWorkflows{count}, curation{pendingSuggestions, decisions} }, references{ canvases{count, items:[{canvasId, canvasName, nodeCount, nodeIds}]}, conversations{sessionCount, messageCount, ownMessageCount}, compositions{activeCount, totalCount}, curationAnalysis{runningCount, pendingCount} }, blocking:[{code,message}], canDelete, recoverable, notice }`。
+   - 令牌与素材 ID、`expectedVersion`、作用域（用户）绑定，短期有效（`expiresInSeconds` 为剩余秒数）；**一次性**使用。
+   - `blocking` 非空（如被进行中的合成/分析/画布引用等占用，或引用无法确认）时 `canDelete=false`；**仍签发令牌**，便于调用方确认时得到稳定的阻断码而不是 `404`。`canDelete=true` 方可进入用户确认。
+   - 引用面只回聚合计数与本用户可见的画布/会话/合成条目（不泄露他人私有内容）。
+2. `DELETE /api/asset-library/assets/{id}?expectedVersion=&confirm=true&confirmationToken=` — 确认删除。`expectedVersion`、`confirm=true` 与 `confirmationToken` 三者缺一不可（缺失或 `confirm!=true` → `400 DELETE_CONFIRMATION_REQUIRED`）。校验顺序与结果：
+   - 令牌不存在或不属于该素材 → `404 DELETE_CONFIRMATION_INVALID`；
+   - 令牌已过期 → `409 DELETE_CONFIRMATION_EXPIRED`（需重新预检确认）；
+   - 令牌已取消 → `409 DELETE_CONFIRMATION_CANCELLED`；
+   - 令牌已被使用但素材仍在（并发占用等）→ `409 DELETE_CONFIRMATION_CONSUMED`；
+   - `expectedVersion` 与当前版本不一致 → `409 VERSION_CONFLICT`（不删除）；
+   - 有阻断引用 → `409 ASSET_IN_USE`（附 `blocking` 列表，不删除）；
+   - 成功 → `200 AssetDeleteResult { id, deleted: true, replayed: false }`；级联清理该素材的整理建议/决策等关联并删除对象存储内容（软删元数据 + 对象清理）。**同一令牌成功后的重放**返回 `200 { id, deleted: true, replayed: true }`（幂等，不会二次删除）；并发场景下只有一个请求真正执行删除。
+3. `POST /api/asset-library/assets/{id}/delete-confirmation/{token}/cancel` — 用户取消确认，幂等作废令牌并保留全部内容与引用。响应 `DeleteCancelResult { assetId, cancelled, alreadyCancelled, expired }`；重复取消返回 `alreadyCancelled=true`；已过期返回 `expired=true`。
+
+##### 3.9.1.5 复制与来源更新（#26/#28）
+- `POST /api/asset-library/assets/{id}/copy` — 将个人/项目素材复制为项目内副本。请求体 `CopyAssetRequest { targetProjectId?, projectId?, idempotencyKey? }`（`targetProjectId` 与 `projectId` 为同一目标项目的别名，可只传其一）；`Idempotency-Key` 请求头可替代 body 的 `idempotencyKey`。需要目标项目 `editor` 及以上角色。显式幂等键：同键同请求重放返回同一副本，同键不同请求 `409 IDEMPOTENCY_CONFLICT`；缺省幂等键时按目标项目内活动副本自然去重。响应 `AssetView`（含 `sourceAssetId/sourceVersion/sourceProjectId` 来源信息）。
+- `POST /api/asset-library/assets/{id}/update-from-source` — 用原件当前内容更新副本。请求体 `UpdateFromSourceRequest { expectedVersion, sourceVersion?, idempotencyKey? }`：`expectedVersion` 为副本乐观锁版本，`sourceVersion` 为调用方确认看到的原件版本（传入时服务端拒绝过期版本，`409 SOURCE_VERSION_CONFLICT`；副本版本过期 `409 VERSION_CONFLICT`）；`Idempotency-Key` 头或 body 键均可用，语义同上。响应更新后的 `AssetView`。
+
+##### 3.9.1.6 文件夹与标签
+- `GET /api/asset-library/folders?scope&projectId` — 扁平文件夹列表 `{ items: FolderView[] }`（`FolderView { id, scope, ownerUserId, projectId, parentId, name, assetCount, createdAt, updatedAt }`）。
+- `GET /api/asset-library/folders/tree?scope&projectId` — 树形结构 `{ items: FolderNode[] }`（`FolderNode` 含 `children[]`）。
+- `POST /api/asset-library/folders` — `CreateFolderRequest { scope, projectId?, parentId?, name }`；同层重名 `409 FOLDER_NAME_EXISTS`，成环 `400 FOLDER_CYCLE`，层级/名称非法按 `400` 校验码返回。
+- `PATCH /api/asset-library/folders/{id}` — `UpdateFolderRequest { name?, parentId? }`；`parentId: null` 表示移到根；环路/重名 `400`/`409`。
+- `DELETE /api/asset-library/folders/{id}` — 删除空文件夹，返回 `FolderDeleteResult { id, deleted: true }`；非空 `409 FOLDER_NOT_EMPTY`。
+- `GET /api/asset-library/tags?scope&projectId` — 标签计数 `{ items: [{ name, count }] }`。
+
+##### 3.9.1.7 素材库错误码
+| 错误码 | HTTP | 含义 |
+| :--- | :--- | :--- |
+| `DELETE_CONFIRMATION_REQUIRED` | 400 | 删除缺少确认凭据（`confirmationToken`、`confirm=true` 或 `expectedVersion` 缺失）或仍使用已下线的无令牌删除 |
+| `DELETE_CONFIRMATION_INVALID` | 404 | 确认令牌不存在或不属于目标素材（伪造/错配） |
+| `DELETE_CONFIRMATION_EXPIRED` / `DELETE_CONFIRMATION_CANCELLED` / `DELETE_CONFIRMATION_CONSUMED` | 409 | 令牌过期 / 已被取消 / 已被使用且素材仍存在 |
+| `ASSET_IN_USE` | 409 | 素材被进行中引用阻断，需先解除引用后重新预检 |
+| `VERSION_CONFLICT` | 409 | `expectedVersion` 过期（并发修改） |
+| `SCOPE_MISMATCH` | 404 | 目标素材不在请求作用域/项目权限内 |
+| `IDEMPOTENCY_CONFLICT` | 409 | 幂等键已被不同请求体占用 |
+| `INVALID_REQUEST` / `INVALID_UPLOAD` | 400 | 参数或上传状态不合法 |
+| `FILE_TOO_LARGE` | 413 | 超出上传体积上限 |
+| `INVALID_MEDIA_TYPE` / `MIME_EXTENSION_MISMATCH` | 400 / 415 | 媒体类型不在白名单或扩展名与 MIME 不符 |
+| `NOT_GENERATED_ASSET` | 400 | 保存接口只接受 `origin` 为 `generated` 或 `composed` 的生成产物；普通上传素材须走共享确认复制 |
+| `CANNOT_UPDATE_COPY_CONTENT` | 400 | 项目副本禁止直接发起原件内容更新，请使用 `POST /api/asset-library/assets/{id}/update-from-source` 从原件更新 |
+| `WORKFLOW_NOT_AVAILABLE` / `WORKFLOW_ACCESS_DENIED` | 400 / 403 | 产物无可保存的上游工作流 / 当前用户无权访问其私有上游工作流 |
+| `INVALID_VERSION` / `INVALID_IDEMPOTENCY_KEY` | 400 | `expectedVersion` 非正 / `idempotencyKey` 超长或含控制字符 |
+
+##### 3.9.1.8 生成产物保存与上游工作流快照（#57，2 个接口）
+- `POST /api/asset-library/assets/{id}/save` — 保存生成产物。请求体 `SaveGeneratedAssetRequest { scope (别名 targetScope), projectId (别名 targetProjectId), folderId?, name?, preserveWorkflow?, expectedVersion?, idempotencyKey? }`。
+  - 来源必须是可读的生成/合成产物（`origin=generated|composed`），否则 `400 NOT_GENERATED_ASSET`；目标作用域按 `scope`（个人/项目成员）重新授权。
+  - 同空间保存：原地设置 `curated=true` 并沿用同一素材 ID，重复保存幂等且不重复递增版本；跨空间保存：复制为独立副本（保留生成信息，不复制个人私有标签，同时记录来源最近使用时间），幂等返回已有副本。
+  - `expectedVersion` 可选：传入时须 `>= 1`（否则 `400 INVALID_VERSION`）且必须等于来源当前 `version`（否则 `409 VERSION_CONFLICT`）；同空间更新以该版本做 CAS。`idempotencyKey` 可选：经服务端规范化校验（最长 128 字符且不含控制字符），非法返回 `400 INVALID_IDEMPOTENCY_KEY`。
+  - `preserveWorkflow` 仅显式 `true` 时补存/复制脱敏上游工作流快照；无权访问私有上游返回 `403 WORKFLOW_ACCESS_DENIED`，无可保存上游返回 `400 WORKFLOW_NOT_AVAILABLE`。
+  - 响应为保存/复制后的 `AssetView`。
+- `POST /api/asset-library/assets/{id}/workflow/snapshot` — 生成后再决定保存上游工作流快照（请求体空）。先校验当前用户对素材的整理/精选权限，无权直接返回 `403 FORBIDDEN_ROLE`（不会探测上游工作流是否存在）；随后生成脱敏快照并幂等保存（已有快照直接复用，不改变素材 `version`/`updatedAt`），响应更新后的 `AssetView`；无可保存上游返回 `400 WORKFLOW_NOT_AVAILABLE`，私有上游不可访问返回 `403 WORKFLOW_ACCESS_DENIED`。
+
+##### 3.9.1.9 公开原件内容更新（#54，3 个接口）
+- `POST /api/asset-library/assets/{id}/content-updates` — 创建原件内容更新上传会话（保留原素材 ID，完成后版本 + 1）。请求体 `UpdateAssetContentRequest { expectedVersion, fileName, mimeType, sizeBytes, idempotencyKey? }`；`Idempotency-Key` 请求头可替代 body 的 `idempotencyKey`。
+  - 仅可读素材可发起；`origin=copied` 或存在 `sourceAssetId` 的项目副本禁止直接更新原件内容，返回 `400 CANNOT_UPDATE_COPY_CONTENT`（请改用 `POST .../update-from-source`）。
+  - `expectedVersion` 必填且 `>= 1`（否则 `400 INVALID_VERSION`），必须等于素材当前 `version`（否则 `409 VERSION_CONFLICT`）；替换文件媒体类型、扩展名与 MIME 必须与原件一致（不一致 `400 CONTENT_TYPE_MISMATCH` / `MIME_EXTENSION_MISMATCH` / `415 UNSUPPORTED_FILE_TYPE`，超限 `413 FILE_TOO_LARGE`）。
+  - 显式幂等键按 `(用户, 幂等键)` 严格重放/冲突（同键不同请求 `409 IDEMPOTENCY_CONFLICT`），未过期 pending 会话重放返回同一会话并可继续上传；响应 `UploadSessionView`（含 `uploadUrl`、`uploadId`、`expiresAt`、`status`）。
+- `POST /api/asset-library/assets/{id}/content-updates/{uploadId}/complete` — 完成内容更新：校验暂存对象大小、真实类型、扩展名/UTF-8 与 SHA-256，校验会话归属、有效期与 `expectedVersion` 后，在素材行锁事务内 CAS 切换新版本对象指针并递增 `version`、标记会话 `completed`。活跃合成引用期间旧版本对象进入延迟清理队列，既有项目副本不自动同步；已完成会话重复完成幂等返回当前 `AssetView`。失败返回 `409 VERSION_CONFLICT` / `409 UPLOAD_INCOMPLETE` / `409 UPLOAD_EXPIRED` / `400 UPLOAD_SIZE_MISMATCH` / `415 CONTENT_TYPE_MISMATCH` / `502 STORAGE_UNAVAILABLE` 等。
+- `DELETE /api/asset-library/assets/{id}/content-updates/{uploadId}` — 中止未完成的内容更新会话并清理暂存对象；已完成会话返回 `409 UPLOAD_ALREADY_COMPLETED`，已中止会话幂等返回 `AbortResult { uploadId, status }`。
+
+#### 3.9.2 创意档案与创意素材类型（base `/api/asset-library`，13 个接口）
+
+创意素材类型（`creative-asset-types`）定义可复用的字段 Schema；创意档案（`creative-profiles`）是按类型填写的结构化条目，可关联素材。
+
+- `GET /api/asset-library/creative-asset-types?scope&projectId` → `TypeList { items: TypeView[] }`；`TypeView { id, scope, ownerUserId, projectId, key, name, fields, version, capabilities{canEdit, canDelete, canAssign}, createdAt, updatedAt }`；`fields: FieldDefinition { key, label, type, required, options[] }`。
+- `POST /api/asset-library/creative-asset-types` — `CreateTypeRequest { scope, projectId?, name, fields }` → `TypeView`；字段 key 重复/保留字 `400`。
+- `PATCH /api/asset-library/creative-asset-types/{id}` — `UpdateTypeRequest { expectedVersion, name?, fields? }` → `TypeView`；版本过期 `409 VERSION_CONFLICT`。
+- `DELETE /api/asset-library/creative-asset-types/{id}` — 删除未被档案引用的类型；被引用 `409 TYPE_IN_USE`。
+- `GET /api/asset-library/creative-profiles?scope&projectId&typeId&q` — `ProfileList { items: ProfileView[], total, linkedAssetCount }`；`ProfileView { id, typeId, typeKey, typeName, scope, ownerUserId, projectId, name, values, version, capabilities{canEdit, canDelete, canAssign}, createdAt, updatedAt }`。
+- `POST /api/asset-library/creative-profiles` — `CreateProfileRequest { scope, projectId?, typeId, name, values }` → `ProfileView`；`values` 按类型字段校验（必填/类型/枚举）。
+- `GET /api/asset-library/creative-profiles/{id}` → `ProfileView`。
+- `PATCH /api/asset-library/creative-profiles/{id}` — `UpdateProfileRequest { expectedVersion, name?, values? }` → `ProfileView`。
+- `DELETE /api/asset-library/creative-profiles/{id}` — 删除档案并解除素材关联，返回 `{ id, deleted: true }`。
+- `POST /api/asset-library/creative-profiles/{id}/assets` — `{ assetId }` 关联素材到档案（素材需可读且同作用域）；响应 `{ profileId, assetId, linked: true }` 形态；重复关联幂等。
+- `DELETE /api/asset-library/creative-profiles/{id}/assets/{assetId}` — 解除关联。
+- `GET /api/asset-library/creative-profiles/{id}/assets` — 档案下素材列表（`AssetList`，支持 `cursor/page/size` 与排序参数同 3.9.1.2）。
+- `GET /api/asset-library/assets/{id}/creative-profiles` — 素材关联的档案引用 `ProfileRefList { items: ProfileView[] }`。
+- 越权/不存在统一 `404`；`scope=project` 需项目成员角色（`editor` 可写、`viewer` 只读）。
+
+#### 3.9.3 自动整理与授权模型分析（base `/api/asset-library/curation`，14 个接口，#36）
+
+**规则整理（只读素材 + 创意档案，本地规则，不调用外部模型）**
+- `POST /api/asset-library/curation/run` — `RunRequest { scope, projectId?, assetIds? }`；对当前空间（或指定素材）运行确定性整理规则。响应 `RunResult { scope, projectId, processedAssets, autoLinked, suggestionsCreated, pendingSuggestions, protectedAssets }`。
+- `GET /api/asset-library/curation/suggestions?scope&projectId&assetId` — 待处理建议 `SuggestionList { items: SuggestionView[], total, conflictCount }`；`SuggestionView { id, assetId, assetName, assetMediaType, assetMimeType, assetOrigin, assetVersion, kind, source, status (pending|confirmed|corrected|skipped|dismissed|superseded), profileId, profileName, profileTypeKey, profileTypeName, fieldKey, fieldLabel, proposedValue, confidence, reason, evidence, conflict, analysisRequestId, resolvedProfileId, resolvedFieldKey, resolvedValue, canConfirm, canCorrect, canSkip, canDismiss, createdAt, updatedAt }`。
+- `POST /api/asset-library/curation/suggestions/{id}/confirm` — 采纳建议并写入档案字段 → `SuggestionView`。
+- `POST /api/asset-library/curation/suggestions/{id}/correct` — `CorrectRequest { profileId?, fieldKey, value }` 人工纠错后写入 → `SuggestionView`。
+- `POST /api/asset-library/curation/suggestions/{id}/skip`、`.../dismiss` — 跳过/忽略；幂等，返回 `SuggestionView`。
+- `POST /api/asset-library/curation/assets/{assetId}/skip` — 将素材标记为“不再提示整理”；`GET /api/asset-library/curation/assets/{assetId}/decisions` — 该素材的人工决定记录（列表）。
+- 人工决定（confirm/correct/skip/dismiss）优先于后续规则或模型建议：重复运行不会覆盖人工结论，冲突建议标为 `superseded`；`canConfirm/canCorrect/canSkip/canDismiss` 由服务端根据当前状态判定（客户端不能代替）。
+
+**授权后模型分析（付费/外部调用前必须显式授权）**
+- `GET /api/asset-library/curation/models` — 可用的受控模型列表 `{ items: [...] }`（仅服务端配置的声明式模型；不返回密钥）。
+- `POST /api/asset-library/curation/analyses` — 创建分析请求。`AnalysisCreateRequest { assetIds, providerId?, modelId?, idempotencyKey? }`，`assetIds` 1–20 个且须可读。服务端生成估价（`estimate`、`estimateNote`、`costBasis`、`estimateTotalTokens`）并返回 `AnalysisView`（状态 `pending_authorization`）。**幂等**：相同 `idempotencyKey` 且请求体（资产集合、`providerId`、`modelId` 规范化后）一致 → 返回已存在的分析（不重复建单）；同键但请求体不同 → `409 IDEMPOTENCY_CONFLICT`。
+- `GET /api/asset-library/curation/analyses?scope&projectId&limit` — 最近分析列表 `{ items: AnalysisView[] }`（`limit` 缺省 20）。
+- `GET /api/asset-library/curation/analyses/{id}` → `AnalysisView { id, scope, ownerUserId, projectId, status, createdBy, providerId, modelId, modelLabel, protocol, assetCount, assetIds, items, scopeHash, estimate, estimateNote, costBasis, estimateTotalTokens, expiresAt, authorizedAt, createdAt, updatedAt, completedAt, errorCode, errorMessage, providerCallCount, resultSummary, suggestions, authorizationToken }`。
+- `POST /api/asset-library/curation/analyses/{id}/authorize` — 显式授权并执行一次模型分析。`AnalysisAuthorizeRequest { confirm, scopeHash, assetIds, providerId, modelId, idempotencyKey }`：`confirm=true` 且 `scopeHash`、资产集合、供应商、模型与创建时快照一致才可执行。授权对象在授权前发生变化 → `409 SCOPE_CHANGED`（服务端把分析落为 `failed` 并保留 `provider_call_count` 自增，不会“失败又被回滚”）；估价过期 → `409 ANALYSIS_EXPIRED`；状态不允许/重复授权 → `409 ANALYSIS_NOT_AUTHORIZABLE`（或返回当前不可授权的状态说明）；模型已不可用 → `failed` + `MODEL_NOT_AVAILABLE`。授权记录、令牌与调用计数独立于外部调用事务提交：先原子占用（`pending_authorization → running`，令牌一次性消费，`providerCallCount++`），再在事务外调用模型，最后单独提交成功结果或失败态。
+- `POST /api/asset-library/curation/analyses/{id}/reject` — `AnalysisRejectRequest { scopeHash?, idempotencyKey? }`，拒绝/作废授权（不产生外部调用）；幂等。
+
+#### 3.9.4 成片合成（base `/api/compositions`，3 个接口，#38）
+
+- `POST /api/compositions` — 提交异步合成作业。请求体（JSON，也支持 `Idempotency-Key` 头）：`{ name?, projectId, clips: [{ assetId, startMs, durationMs?, sourceNodeId?, sourceCanvasId? }], audio?: [{ assetId, startMs, durationMs?, volume?, sourceNodeId?, sourceCanvasId? }], output?: { format?, width?, height?, fps?, videoBitrateKbps?, audioBitrateKbps? }, idempotencyKey? }`。`clips` 至少 1 个且引用可读视频素材；`audio` 引用可读音频素材；`projectId` 必须为调用者具 `editor` 权限的项目。服务端规范化默认值（`fps` 缺省 25、`format` 缺省 `mp4`，尺寸缺省取首片段源尺寸并取偶）并计算 `requestHash`。响应 `JobView { id, projectId, createdBy, status, errorCode, errorMessage, idempotencyKey, requestHash, request{name,clips,audio,output,durationMs}, inputs[{position,role,assetId,scope,ownerUserId,projectId,origin,assetVersion,startMs,durationMs,volume,sourceNodeId,sourceCanvasId}], outputAssetId, result{assetId,format,width,height,fps,durationMs,sizeBytes,sha256,hasThumbnail,hasPreview}, outputAsset, createdAt, startedAt, finishedAt, replayed }`。**幂等**：同 `(用户, idempotencyKey)` 且 `requestHash` 一致 → 返回既有作业（`replayed=true`）；同键不同请求 → `409 IDEMPOTENCY_CONFLICT`。输入素材为“可读”快照；提交后素材被删除/变更按删除阻断规则处理（进行中的合成会阻断素材删除，见 3.9.1.4）。
+- `GET /api/compositions/{jobId}` — 查询作业（仅提交者本人或项目成员可见；不可见按 `404`）。
+- `POST /api/compositions/{jobId}/cancel` — 取消未完成作业；已结束状态幂等返回当前 `JobView`。成功后成片自动登记为项目素材（`origin=generated` 或合成来源），通过 `outputAssetId` 指回素材库，不返回对象键。
+
+#### 3.9.5 逻辑工作区文件增强（base `/api/workspaces`，新增 4 个接口）
+
+`#33/#40` 之后，项目文件以逻辑文件层（PostgreSQL 元数据 + 对象存储）为唯一权威；`/api/workspaces/files/*` 的读写、重命名、复制、删除、导入图片均在逻辑层完成，不再回读旧本地业务目录。新增：
+- `GET /api/workspaces/files/stat?projectId&directory&path` → `FileView { id, projectId, path, name, type, kind, mimeType, sizeBytes, revision, sha256, encoding, createdBy, updatedBy, createdAt, updatedAt }`。`projectId` 缺省按调用者个人空间解析。
+- `GET /api/workspaces/files/revisions?projectId&directory&path` → `FileRevisionView[] { revision, sha256, sizeBytes, mimeType, encoding, createdBy, createdAt }`（文件历史版本倒序）。
+- `GET /api/workspaces/files/stats?projectId&directory` → `WorkspaceStats { files, directories, bytes, canvases }`。
+- `GET /api/workspaces/files/search?projectId&directory&q&kind&limit` → `FileView[]`（按名称/路径匹配，`kind` 可过滤 `text|canvas|image|…`）。
+- 既有接口语义同步：`GET /files/list` → `FileListing { directory, empty, entries: FileEntryView[] }`；`GET /files/read?snapshot=true&maxBytes=` → `TextSnapshotView { text, encoding, revision, sha256 }`，否则返回二进制流（支持 `Range`）；`PUT /files/write`（`application/octet-stream`，查询参数 `exclusive`、`expectedRevision`、`encoding`）→ `FileWriteResult { id, path, name, kind, mimeType, sizeBytes, revision, sha256 }`，`expectedRevision` 不匹配 `409 FILE_VERSION_CONFLICT`；`POST /files/mkdir|rename|copy`、`DELETE /files/remove`（`recursive`）、`POST /files/importImage` 保持原路径，底层改为逻辑层实现。个人空间与项目空间的授权规则同前（项目成员 `viewer` 只读、`editor` 可写）。
+
+#### 3.9.6 生成物自动收录（#33，不新增路径）
+- 媒体生成任务（`POST /api/ai/media/generate`、`/api/ai/media/tasks/**`）与 ComfyUI 工作流在**项目空间、非试运行**场景下，生成成功后自动把产物登记为项目素材（`origin=generated`，`generationTaskId` 指向任务，`generationMeta` 记录工作流/模型/来源画布等），并把产物写入项目逻辑工作区（`assets/` 等相对路径）。调用方通过素材库列表（`scope=project&projectId=...`，可按 `generationTaskId`/时间过滤）或任务结果中的相对路径访问；不返回本地绝对路径与对象键。试运行（dry-run）不进入素材库。
+- 迁移/切换后，媒体任务的 `directory` 若为旧本地绝对路径则不再用于日常执行，服务端改为逻辑工作区 + 临时执行目录；旧本地路径只作为离线迁移/回滚入口（见 3.9.8）。
+
+#### 3.9.7 既有接口的扩展（路径不变）
+- **技能（`/api/skills/*`，#30）**：`get`、`list`、`read`、`save`、`install`、`uninstall`、`create`、`move`、`order` 增加可选 `projectId`（或 `scope`）以支持项目级技能；项目技能同名优先于个人技能，项目成员按角色读写；越权项目返回 `403/404`。不传 `projectId` 时保持原有个人技能语义。
+- **助手引用（`GET /api/agent/mentionSource`，#24/#30）**：新增可选参数 `scope`、`projectId`、`assetId`，用于把素材库条目解析为会话引用；`projectId` 需成员权限；解析结果不暴露对象键；助手解析/复用素材会记录 `last_used_at`。
+- **引用式生成输入（`/api/ai/generate`、`/api/comfyui/**`）**：参考图/工作流等 `path` 参数在切换后从项目逻辑工作区读取（不再回退旧本地目录）；不在当前逻辑工作区的路径被拒绝（`403`/`404`），调用方应传逻辑工作区相对路径。
+- **媒体任务 `/api/ai/media/generate`、`/api/ai/media/tasks/**`**：`directory` 语义由本地路径改为逻辑工作区（切换后忽略旧目录）；`GET /api/ai/media/tasks` 返回 `TaskView` 增加生成物素材引用（`outputAssetIds` / 结果内 `assets`）由收录服务回填；试运行仍返回逻辑工作区路径。
+- **旧本地存储接口**：`/api/assets/**` 与 `/api/ffmpeg/execute` 仅在 `phase=legacy`（未切换）时可用；`cutover` 后由拦截器统一返回 `409 LEGACY_STORAGE_DISABLED`（“旧本地存储接口已停用，请使用对象存储主读路径”）。回滚后恢复。FFmpeg 二进制的 `status`、`progress`、`download`、`cancel` 接口在切换前后均按 3.4.3–3.4.6 的权限开放。
+
+#### 3.9.8 旧存储离线迁移（base `/api/admin/storage-migration`，7 个接口，#40）
+
+`旧本地目录 → 逻辑文件层/对象存储` 的离线入口，仅系统管理员（`admin`）可调用，非管理员 `403 FORBIDDEN_ROLE`；普通用户访问 `403`。默认 `phase=legacy`（旧接口仍启用）；`cutover` 后旧接口停用，`rollback` 后恢复。
+
+- `GET /api/admin/storage-migration/status` — 迁移状态 `{ phase (legacy|migrating|cutover|rolled_back), legacyEndpointsEnabled, jobId, …当前生效任务与计数 }`。
+- `POST /api/admin/storage-migration/jobs` — 创建（或复用）迁移任务，body 可为 `{}`；已有活动任务时 `409 MIGRATION_ALREADY_ACTIVE`；响应包含 `jobId`、`status`。
+- `GET /api/admin/storage-migration/jobs/{id}` — 任务详情与报告（`status`、`summary{total,migrated,failed,blocked,pending,objectsVerified}` 等）；`400 INVALID_JOB_ID`（缺失/非法）、`404` 不存在。
+- `POST /api/admin/storage-migration/jobs/{id}/run` — 执行或续跑（幂等、可重试；对象丢失/被改动会从旧文件重写再校验）。`cutover` 态禁止重跑 → `409 CUTOVER_ACTIVE`。
+- `GET /api/admin/storage-migration/jobs/{id}/items` — `{ items: [...] }` 条目清单（状态 `pending|migrated|failed|blocked`、`itemKind`、`sourceRef`、`targetObjectKey`（仅管理员可见）、`detail` 等）。
+- `POST /api/admin/storage-migration/cutover` — body `{ jobId }`；服务端只读复核对象/元数据/归属/引用后切换。不通过 → `409 CUTOVER_BLOCKED`（任务转 `failed`，`phase` 仍为 `legacy`）；成功 → `phase=cutover`、`legacyEndpointsEnabled=false`。已有活动任务/非最新任务等按 `409`（`CUTOVER_ACTIVE`/`JOB_MISMATCH`）。
+- `POST /api/admin/storage-migration/rollback` — body `{ jobId }`（须当前生效任务）；成功 → `phase=rolled_back`、`legacyEndpointsEnabled=true`，旧文件原位保留、新对象与逻辑元数据保留（不丢数据）。`409 JOB_MISMATCH`、`409 NOT_IN_CUTOVER`、`404`。
+- 常见条目阻断码：`OWNER_NOT_FOUND`、`UNRESOLVED_REFERENCE`、`MENTION_CHANGED`、`CONTENT_CORRUPT`、`UNSUPPORTED_MEDIA`、`EMPTY_CONTENT`、`CONTENT_TOO_LARGE`、`PATH_CONFLICT`、`CANONICAL_CONFLICT`、`VERIFY_OBJECT_MISSING`、`VERIFY_SIZE_MISMATCH`、`VERIFY_CHECKSUM_MISMATCH`、`VERIFY_OWNERSHIP_MISMATCH`、`VERIFY_REFERENCE_*`。
+
+#### 3.9.9 本组新增通用错误码与语义
+| 错误码 | HTTP | 含义 |
+| :--- | :--- | :--- |
+| `UNAUTHENTICATED` | 401 | 会话缺失/失效（沿用全站统一语义） |
+| `FORBIDDEN_ROLE` | 403 | 需要管理员或项目角色不足 |
+| `SCOPE_MISMATCH` | 404 | 请求作用域与素材归属不符或不可见 |
+| `INVALID_REQUEST` | 400 | 请求体/参数校验失败（含批量删除 items 与 assetIds 不一致） |
+| `VERSION_CONFLICT` / `FILE_VERSION_CONFLICT` | 409 | 乐观锁版本/文件修订号过期 |
+| `IDEMPOTENCY_CONFLICT` | 409 | 同一幂等键被不同请求体使用 |
+| `SCOPE_CHANGED` | 409 | 授权分析的对象/范围在授权时已变化（分析落 `failed`，保留调用计数） |
+| `ASSET_IN_USE` | 409 | 素材被进行中引用阻断删除 |
+| `LEGACY_STORAGE_DISABLED` | 409 | 切换后调用了旧本地存储接口 |
+| `CUTOVER_BLOCKED` / `CUTOVER_ACTIVE` / `MIGRATION_ALREADY_ACTIVE` / `JOB_MISMATCH` / `NOT_IN_CUTOVER` | 409 | 迁移状态机冲突 |
+| `INVALID_JOB_ID` | 400 | 迁移任务 ID 缺失或格式非法 |
+| `FILE_TOO_LARGE` | 413 | 上传或生成产物体积超限 |
+| `NOT_FOUND` | 404 | 资源不存在或对调用者不可见（含他人私有素材、非成员项目） |
 
 ## 4. 历史决议台账与实现参数（TBD List）
 

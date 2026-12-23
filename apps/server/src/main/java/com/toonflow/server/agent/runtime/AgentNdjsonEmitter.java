@@ -312,8 +312,22 @@ public class AgentNdjsonEmitter implements AutoCloseable {
 
     /** 发送结束帧（幂等，保证一条流最多发出一次 done）。 */
     public void emitDone() {
+        emitDone(null);
+    }
+
+    /** 发送结束帧并附带稳定产物引用等字段（type 保持 done，永不覆盖）。 */
+    public void emitDone(Map<String, Object> fields) {
         if (doneEmitted.compareAndSet(false, true)) {
-            emit(Map.of("type", "done"));
+            Map<String, Object> event = new LinkedHashMap<>();
+            event.put("type", "done");
+            if (fields != null) {
+                fields.forEach((key, value) -> {
+                    if (key != null && !"type".equals(key) && value != null) {
+                        event.put(key, value);
+                    }
+                });
+            }
+            emit(event);
         }
     }
 

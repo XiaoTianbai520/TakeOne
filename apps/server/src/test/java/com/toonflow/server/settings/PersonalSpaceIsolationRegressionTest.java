@@ -3,6 +3,7 @@ package com.toonflow.server.settings;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.toonflow.server.service.DataSnapshotSyncService;
+import com.toonflow.server.storage.ObjectStorage;
 import com.toonflow.server.support.AbstractServerIntegrationTest;
 import com.toonflow.server.support.TestHttp;
 import java.nio.file.Files;
@@ -119,8 +120,39 @@ class PersonalSpaceIsolationRegressionTest extends AbstractServerIntegrationTest
         installSkill(userB, "bob-skill");
         assertThat(userA.request("GET", "/api/skills/get", null).raw()).contains("alice-skill").doesNotContain("bob-skill");
         assertThat(userB.request("GET", "/api/skills/get", null).raw()).contains("bob-skill").doesNotContain("alice-skill");
-        assertThat(Files.exists(dataDirectory.resolve("users").resolve(Long.toString(idA)).resolve("skills").resolve("alice-skill"))).isTrue();
-        assertThat(Files.exists(dataDirectory.resolve("users").resolve(Long.toString(idB)).resolve("skills").resolve("bob-skill"))).isTrue();
+        // 技能正文只保存在 RustFS：经公开读取/更新入口验证归属隔离，旧物理技能目录不再生成。
+        assertThat(userA.request("GET", "/api/skills/read?name=alice-skill&path=SKILL.md", null)
+                .data().path("content").asText()).contains("# alice-skill");
+        assertThat(userB.request("GET", "/api/skills/read?name=bob-skill&path=SKILL.md", null)
+                .data().path("content").asText()).contains("# bob-skill");
+        assertThat(userB.request("GET", "/api/skills/read?name=alice-skill&path=SKILL.md", null).status())
+                .isEqualTo(404);
+        assertThat(userA.request("GET", "/api/skills/read?name=bob-skill&path=SKILL.md", null).status())
+                .isEqualTo(404);
+        assertThat(Files.exists(dataDirectory.resolve("users").resolve(Long.toString(idA)).resolve("skills")
+                .resolve("alice-skill"))).isFalse();
+        assertThat(Files.exists(dataDirectory.resolve("users").resolve(Long.toString(idB)).resolve("skills")
+                .resolve("bob-skill"))).isFalse();
+        List<String> keysA = bean(ObjectStorage.class).list("users/" + idA + "/skills/").stream()
+                .map(ObjectStorage.StoredObjectEntry::key).toList();
+        List<String> keysB = bean(ObjectStorage.class).list("users/" + idB + "/skills/").stream()
+                .map(ObjectStorage.StoredObjectEntry::key).toList();
+        assertThat(keysA).isNotEmpty().allMatch(key -> key.startsWith("users/" + idA + "/skills/"));
+        assertThat(keysB).isNotEmpty().allMatch(key -> key.startsWith("users/" + idB + "/skills/"));
+        // 更新只影响本人技能；随后删除只移除本人版本。
+        assertThat(userA.request("PUT", "/api/skills/save", Map.of("name", "alice-skill", "path", "SKILL.md",
+                "content", "---\nname: alice-skill\ndescription: 测试技能\n---\n\n# alice-skill v2\n")).status())
+                .isEqualTo(200);
+        assertThat(userA.request("GET", "/api/skills/read?name=alice-skill&path=SKILL.md", null)
+                .data().path("content").asText()).contains("# alice-skill v2");
+        assertThat(userB.request("GET", "/api/skills/read?name=bob-skill&path=SKILL.md", null)
+                .data().path("content").asText()).contains("# bob-skill");
+        assertThat(userA.request("DELETE", "/api/skills/uninstall", Map.of("name", "alice-skill")).status())
+                .isEqualTo(200);
+        assertThat(userA.request("GET", "/api/skills/read?name=alice-skill&path=SKILL.md", null).status())
+                .isEqualTo(404);
+        assertThat(userB.request("GET", "/api/skills/read?name=bob-skill&path=SKILL.md", null).status())
+                .isEqualTo(200);
     }
 
     @Test

@@ -463,7 +463,7 @@ class ComfyUiWorkflowIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(filesArr.get(0).path("mimeType").asText()).isEqualTo("image/png");
         assertThat(filesArr.get(0).path("mediaType").asText()).isEqualTo("image");
         assertThat(canvasSavedPath).startsWith("assets/node1/image-");
-        assertThat(Files.readAllBytes(Path.of(projectADir).resolve(canvasSavedPath))).isEqualTo(TINY_PNG);
+        assertThat(logicalWorkspaceBytes(projectAId, creatorAId, canvasSavedPath)).isEqualTo(TINY_PNG);
 
         JsonNode lastPrompt = submittedPrompts.get(submittedPrompts.size() - 1).path("prompt");
         assertThat(lastPrompt.path("4").path("inputs").path("ckpt_name").asText()).isEqualTo("anime_v2.safetensors");
@@ -474,7 +474,7 @@ class ComfyUiWorkflowIntegrationTest extends AbstractServerIntegrationTest {
         // 6. AgentScope MediaGenerationToolkit 调用同一个已发布模型（sdxlAnime）并携带 custom other 参数
         DeclarativeMediaProviderEngine mediaEngine = bean(DeclarativeMediaProviderEngine.class);
         MediaTaskService mediaTaskService = bean(MediaTaskService.class);
-        AgentToolContext toolContext = AgentToolContext.builder(creatorAId, projectADir)
+        AgentToolContext toolContext = AgentToolContext.builder(creatorAId, workspacePath(projectADir).toString())
                 .projectId(projectAId)
                 .memoryEnabled(false)
                 .activeToolCallIdSupplier(() -> "tc-1")
@@ -492,7 +492,7 @@ class ComfyUiWorkflowIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(toolkitFiles.size()).isEqualTo(1);
         String agentSavedPath = toolkitFiles.get(0).asText();
         assertThat(agentSavedPath).startsWith("assets/agentOut/image-");
-        assertThat(Files.readAllBytes(Path.of(projectADir).resolve(agentSavedPath))).isEqualTo(TINY_PNG);
+        assertThat(logicalWorkspaceBytes(projectAId, creatorAId, agentSavedPath)).isEqualTo(TINY_PNG);
 
         JsonNode agentPrompt = submittedPrompts.get(submittedPrompts.size() - 1).path("prompt");
         assertThat(agentPrompt.path("6").path("inputs").path("text").asText()).isEqualTo("助手调用生成雨夜街景");
@@ -585,6 +585,11 @@ class ComfyUiWorkflowIntegrationTest extends AbstractServerIntegrationTest {
         TestHttp.Response delUser = admin.request("DELETE", "/api/admin/users/" + creatorBId, Map.of("confirmUsername", creatorBUsername));
         assertThat(delUser.status()).isEqualTo(200);
         assertThat(admin.request("GET", "/api/comfyui/workflows/" + creatorBCopyWorkflowId, null).status()).isEqualTo(404);
+    }
+
+    /** directory 兼容字段为稳定项目键，物理工作区由服务端按项目 ID 推导。 */
+    private Path workspacePath(String projectKey) {
+        return dataDirectory.resolve("workspaces").resolve(projectKey);
     }
 
     private JsonNode waitTaskTerminal(TestHttp client, String taskId) throws Exception {

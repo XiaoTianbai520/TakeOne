@@ -114,7 +114,8 @@ public class MediaGenerationController {
         var registration = streams.register(access.userId(), null, worker::interrupt);
         try {
             List<String> files = taskService.executeSync(
-                    access.userId(), access.projectId(), access.directory(), mediaType, body);
+                    access.userId(), access.projectId(),
+                    access.logicalWorkspace() ? null : access.directory(), mediaType, body);
             List<Map<String, String>> resultItems = files.stream()
                     .map(path -> Map.of(
                             "path", path,
@@ -207,7 +208,8 @@ public class MediaGenerationController {
         String idempotencyKey = body.path("idempotencyKey").isTextual()
                 ? body.path("idempotencyKey").textValue() : request.getHeader("Idempotency-Key");
         return ApiResponse.success(taskService.submitAsync(
-                access.userId(), access.projectId(), access.directory(), mediaType, body, idempotencyKey));
+                access.userId(), access.projectId(),
+                access.logicalWorkspace() ? null : access.directory(), mediaType, body, idempotencyKey));
     }
 
     /** 新增：GET /api/ai/media/tasks/{id} — 查询单个异步任务进度与产物。 */

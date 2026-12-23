@@ -37,6 +37,18 @@ import org.springframework.stereotype.Component;
 @Component
 public class ComfyUiReferenceAssetUploader {
 
+    /**
+     * 逻辑工作区参考素材解析器：由上层按用户与项目授权从逻辑文件层读取字节。
+     * 返回 null 表示逻辑工作区未命中，允许回退到旧本地工作区目录读取（兼容旧数据）。
+     */
+    @FunctionalInterface
+    public interface ReferenceResolver {
+        ResolvedReference read(String pathText, long maxBytes) throws IOException;
+    }
+
+    /** 解析后的参考素材字节与原始文件名。 */
+    public record ResolvedReference(byte[] bytes, String fileName) {}
+
     private static final long MAX_IMAGE_UPLOAD_BYTES = 20L * 1024 * 1024;
     private static final long MAX_MEDIA_UPLOAD_BYTES = 100L * 1024 * 1024;
     private static final Duration UPLOAD_TIMEOUT = Duration.ofMinutes(2);
@@ -66,7 +78,13 @@ public class ComfyUiReferenceAssetUploader {
      * 仅执行参考素材声明、授权路径、魔数与时长预校验（不发起任何网络上传），供任务入队前快速失败。
      */
     public void validateOnly(JsonNode definition, JsonNode requestPayload, Path workspaceRoot) {
-        prepareAll(definition, requestPayload, workspaceRoot);
+        validateOnly(definition, requestPayload, workspaceRoot, null);
+    }
+
+    /** 仅校验：路径优先从逻辑工作区解析（resolver 可为 null，仅兼容旧本地目录）。 */
+    public void validateOnly(JsonNode definition, JsonNode requestPayload, Path workspaceRoot,
+            ReferenceResolver resolver) {
+        prepareAll(definition, requestPayload, workspaceRoot, resolver);
     }
 
     /**
@@ -77,7 +95,17 @@ public class ComfyUiReferenceAssetUploader {
             JsonNode definition,
             JsonNode requestPayload,
             Path workspaceRoot) {
-        PreparedBatch batch = prepareAll(definition, requestPayload, workspaceRoot);
+        return uploadAll(instance, definition, requestPayload, workspaceRoot, null);
+    }
+
+    /** 校验并上传：路径优先从逻辑工作区解析（resolver 可为 null，仅兼容旧本地目录）。 */
+    public UploadedReferences uploadAll(
+            ResolvedComfyUiInstance instance,
+            JsonNode definition,
+            JsonNode requestPayload,
+            Path workspaceRoot,
+            ReferenceResolver resolver) {
+        PreparedBatch batch = prepareAll(definition, requestPayload, workspaceRoot, resolver);
         if (batch == null) {
             return UploadedReferences.empty();
         }
@@ -96,7 +124,8 @@ public class ComfyUiReferenceAssetUploader {
         return new UploadedReferences(uploadedFirst, uploadedLast, uploadedImages, uploadedVideos, uploadedAudios);
     }
 
-    private PreparedBatch prepareAll(JsonNode definition, JsonNode requestPayload, Path workspaceRoot) {
+    private PreparedBatch prepareAll(JsonNode definition, JsonNode requestPayload, Path workspaceRoot,
+            ReferenceResolver resolver) {
         JsonNode payload = requestPayload == null || !requestPayload.isObject()
                 ? objectMapper.createObjectNode()
                 : requestPayload;
@@ -130,17 +159,17 @@ public class ComfyUiReferenceAssetUploader {
         PreparedAsset preparedFirstFrame = isNullOrMissing(firstFrameNode)
                 ? null
                 : prepareSingleAsset("firstFrame", "image", firstFrameNode,
-                        refInputsSpec == null ? null : refInputsSpec.get("firstFrame"), workspaceRoot);
+                        refInputsSpec == null ? null : refInputsSpec.get("firstFrame"), workspaceRoot, resolver);
         PreparedAsset preparedLastFrame = isNullOrMissing(lastFrameNode)
                 ? null
                 : prepareSingleAsset("lastFrame", "image", lastFrameNode,
-                        refInputsSpec == null ? null : refInputsSpec.get("lastFrame"), workspaceRoot);
+                        refInputsSpec == null ? null : refInputsSpec.get("lastFrame"), workspaceRoot, resolver);
         List<PreparedAsset> preparedImages = prepareListAssets("images", "image", imageNodes,
-                refInputsSpec == null ? null : refInputsSpec.get("images"), workspaceRoot);
+                refInputsSpec == null ? null : refInputsSpec.get("images"), workspaceRoot, resolver);
         List<PreparedAsset> preparedVideos = prepareListAssets("videos", "video", videoNodes,
-                refInputsSpec == null ? null : refInputsSpec.get("videos"), workspaceRoot);
+                refInputsSpec == null ? null : refInputsSpec.get("videos"), workspaceRoot, resolver);
         List<PreparedAsset> preparedAudios = prepareListAssets("audios", "audio", audioNodes,
-                refInputsSpec == null ? null : refInputsSpec.get("audios"), workspaceRoot);
+                refInputsSpec == null ? null : refInputsSpec.get("audios"), workspaceRoot, resolver);
 
         return new PreparedBatch(preparedFirstFrame, preparedLastFrame, preparedImages, preparedVideos, preparedAudios);
     }
@@ -150,7 +179,8 @@ public class ComfyUiReferenceAssetUploader {
             String expectedCategory,
             List<JsonNode> nodes,
             JsonNode slotSpec,
-            Path workspaceRoot) {
+            Path workspaceRoot,
+            ReferenceResolver resolver) {
         if (nodes.isEmpty()) {
             return List.of();
         }
@@ -161,7 +191,7 @@ public class ComfyUiReferenceAssetUploader {
         double maxTotalDuration = hasTotalCap ? slotSpec.get("maxTotalDurationSec").asDouble() : Double.MAX_VALUE;
 
         for (JsonNode item : nodes) {
-            PreparedAsset asset = prepareSingleAsset(slot, expectedCategory, item, slotSpec, workspaceRoot);
+            PreparedAsset asset = prepareSingleAsset(slot, expectedCategory, item, slotSpec, workspaceRoot, resolver);
             if (asset.durationSec() != null) {
                 totalDuration += asset.durationSec();
             }
@@ -180,7 +210,8 @@ public class ComfyUiReferenceAssetUploader {
             String expectedCategory,
             JsonNode item,
             JsonNode slotSpec,
-            Path workspaceRoot) {
+            Path workspaceRoot,
+            ReferenceResolver resolver) {
         long maxBytes = "image".equals(expectedCategory) ? MAX_IMAGE_UPLOAD_BYTES : MAX_MEDIA_UPLOAD_BYTES;
         byte[] bytes;
         String fileName;
@@ -190,27 +221,33 @@ public class ComfyUiReferenceAssetUploader {
         String dataUrl = item.isObject() ? item.path("dataUrl").asText("").trim() : "";
 
         if (!pathText.isEmpty()) {
-            if (workspaceRoot == null) {
-                throw new BusinessException(403, "使用项目参考素材时必须提供已授权的项目目录", null);
-            }
-            try {
-                Path resolved = pathSandbox.resolve(workspaceRoot, pathText);
-                if (!Files.exists(resolved) || !Files.isRegularFile(resolved)) {
-                    throw new BusinessException(404, slotLabel(slot) + "文件不存在：" + pathText, null);
+            ResolvedReference resolvedReference = resolver == null ? null : resolveLogical(resolver, pathText, maxBytes, slot);
+            if (resolvedReference != null) {
+                bytes = resolvedReference.bytes();
+                fileName = resolvedReference.fileName();
+            } else {
+                if (workspaceRoot == null) {
+                    throw new BusinessException(403, "使用项目参考素材时必须提供已授权的项目目录", null);
                 }
-                long size = Files.size(resolved);
-                if (size <= 0) {
-                    throw new BusinessException(400, slotLabel(slot) + "文件为空", null);
+                try {
+                    Path resolved = pathSandbox.resolve(workspaceRoot, pathText);
+                    if (!Files.exists(resolved) || !Files.isRegularFile(resolved)) {
+                        throw new BusinessException(404, slotLabel(slot) + "文件不存在：" + pathText, null);
+                    }
+                    long size = Files.size(resolved);
+                    if (size <= 0) {
+                        throw new BusinessException(400, slotLabel(slot) + "文件为空", null);
+                    }
+                    if (size > maxBytes) {
+                        throw new BusinessException(413, slotLabel(slot) + "文件超过体积上限", null);
+                    }
+                    bytes = Files.readAllBytes(resolved);
+                    fileName = resolved.getFileName().toString();
+                } catch (BusinessException ex) {
+                    throw ex;
+                } catch (IOException ex) {
+                    throw new BusinessException(500, "读取" + slotLabel(slot) + "文件失败", null);
                 }
-                if (size > maxBytes) {
-                    throw new BusinessException(413, slotLabel(slot) + "文件超过体积上限", null);
-                }
-                bytes = Files.readAllBytes(resolved);
-                fileName = resolved.getFileName().toString();
-            } catch (BusinessException ex) {
-                throw ex;
-            } catch (IOException ex) {
-                throw new BusinessException(500, "读取" + slotLabel(slot) + "文件失败", null);
             }
         } else if (!dataUrl.isEmpty()) {
             DecodedDataUrl decoded = decodeDataUrl(dataUrl, maxBytes, slot);
@@ -261,6 +298,27 @@ public class ComfyUiReferenceAssetUploader {
         String uniqueFileName = "toonflow_" + UUID.randomUUID().toString().replace("-", "").substring(0, 8)
                 + "_" + sanitizeFileName(fileName);
         return new PreparedAsset(uniqueFileName, detectedMime, bytes, transcript, durationSec);
+    }
+
+    /** 从逻辑工作区解析参考素材；未命中返回 null 由调用方回退旧本地目录，其余错误原样抛出。 */
+    private ResolvedReference resolveLogical(ReferenceResolver resolver, String pathText, long maxBytes, String slot) {
+        try {
+            ResolvedReference reference = resolver.read(pathText, maxBytes);
+            if (reference == null) {
+                return null;
+            }
+            if (reference.bytes() == null || reference.bytes().length == 0) {
+                throw new BusinessException(400, slotLabel(slot) + "文件为空", null);
+            }
+            if (reference.bytes().length > maxBytes) {
+                throw new BusinessException(413, slotLabel(slot) + "文件超过体积上限", null);
+            }
+            return reference;
+        } catch (BusinessException ex) {
+            throw ex;
+        } catch (IOException ex) {
+            throw new BusinessException(500, "读取" + slotLabel(slot) + "文件失败", null);
+        }
     }
 
     private List<UploadedReferenceItem> uploadList(

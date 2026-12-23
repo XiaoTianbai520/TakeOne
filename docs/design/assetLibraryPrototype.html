@@ -1,0 +1,429 @@
+<!doctype html>
+<!-- TakeOne 可丢弃交互原型。比较 ?variant=A 素材网格、B 资产分组、C 大图选片。仅内存演示。 -->
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TakeOne · 素材库交互原型</title>
+<style>
+*{box-sizing:border-box} :root{color-scheme:dark;--bg:#14161b;--glass:#22252be3;--panel:#20232add;--s:#ffffff0d;--line:#ffffff15;--fg:#f2f4f9;--sub:#b3b9c6;--mut:#929bab;--a:#56a6ff;--sel:#268aff26;--shadow:0 12px 48px #0004;--blue:#087cf0;--chip:#363a43;--dot:#fff2}
+.light{color-scheme:light;--bg:#f7f8fa;--glass:#ffffffc9;--panel:#f0f3f8dc;--s:#21304e0d;--line:#0c244518;--fg:#171a23;--sub:#485266;--mut:#657187;--a:#0764d0;--sel:#007aff1a;--shadow:0 10px 30px #20304f1c;--chip:white;--dot:#14264826}
+body{margin:0;background:radial-gradient(ellipse at top left,#5388e31a,transparent 45%),var(--bg);color:var(--fg);font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei UI",sans-serif;overflow:hidden}
+*{scrollbar-width:thin;scrollbar-color:var(--line) transparent}button,input,select{font:inherit;color:inherit}button{border:0;background:transparent;display:inline-flex;align-items:center;justify-content:center;gap:7px;cursor:pointer;min-height:32px;padding:5px 10px;border-radius:8px;color:var(--sub);transition:.16s;white-space:nowrap}button:hover,.soft{background:var(--s);color:var(--fg)}button:active{transform:scale(.97)}button:focus-visible,input:focus-visible,[tabindex]:focus-visible{outline:2px solid var(--a)}
+svg{width:18px;height:18px;flex:none;stroke:currentColor;fill:none;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
+.row,header,.seg,.field,.nav,.badge{display:flex;align-items:center;gap:9px}.grow{flex:1;min-width:0}.wrap{flex-wrap:wrap}.ic{width:32px;padding:0}.primary{color:white;background:var(--blue);box-shadow:inset 0 1px #fff4,0 2px 7px #006fed23;padding:8px 15px;font-weight:500}.primary:hover{background:#2792ff;color:white}
+.glass,header,aside{background:var(--glass);backdrop-filter:blur(28px) saturate(140%)}header{height:62px;padding:0 20px;gap:16px;border-bottom:1px solid var(--line);position:relative;z-index:2}.brand{font-size:18px;font-weight:700;letter-spacing:-.55px;padding:0;color:var(--fg)}.brand img{width:32px;background:white;border-radius:9px}.divider{height:20px;width:1px;background:var(--line)}.tabs{position:absolute;left:50%;transform:translateX(-50%)}.seg{gap:2px;padding:3px;background:var(--s);border-radius:10px}.seg button{font-size:13px;min-height:29px;padding:4px 13px;border-radius:7px}.seg .on{background:var(--chip);box-shadow:0 1px 4px #0002;color:var(--fg)}.tabs button{padding:5px 19px}.avatar{border-radius:50%;background:linear-gradient(125deg,#bde7ff,#879fff);color:#152345;width:32px;text-align:center;font-weight:600;line-height:32px}
+main{height:calc(100dvh - 62px);display:flex}aside{background:var(--panel);width:clamp(196px,15.6vw,248px);flex:none;border-right:1px solid var(--line);padding:20px 13px;overflow:auto}.scope button{flex:1;padding:5px 7px}.scope{margin-bottom:20px}
+.nav{width:100%;padding:9px 12px;text-align:left;margin:2px 0;gap:11px}.nav.on,.on{color:var(--a);background:var(--sel)}.nav.on small{color:inherit}.nav span{overflow:hidden;text-overflow:ellipsis}.nav svg{width:19px;height:19px}.section{padding:18px 9px 6px;margin-top:15px;border-top:1px solid var(--line);color:var(--mut);font-size:12px;letter-spacing:.5px}.section .ic{min-height:20px;height:22px;width:23px}small,.muted{font-size:12px;color:var(--mut)}.section+.nav{margin-top:3px}
+.work{display:flex;flex-direction:column;min-width:0;flex:1;background:var(--bg)}.head{padding:21px 23px 17px}.head h1{font-size:22px;letter-spacing:.1px;margin:0}.count{color:var(--mut);font-size:13px;border-radius:7px;padding:1px 8px;background:var(--s)}.field{border:1px solid var(--line);background:var(--s);padding:7px 10px;border-radius:10px;color:var(--mut);width:clamp(182px,17vw,320px);font-size:13px}.field:focus-within{border-color:var(--a)}.field input{min-width:0;flex:1;border:0;outline:none;background:none;color:var(--fg)}input::placeholder{color:var(--mut)}kbd{padding:0 5px;border:1px solid var(--line);border-radius:4px}
+.tools{padding:0 23px 15px;gap:4px}.tools button{font-size:13px}.tools .seg button{padding:4px 6px}.tools .divider{margin:0 6px}.tools input{width:76px;accent-color:var(--a);height:4px}.tool{font-weight:500}.tool.on{color:var(--fg);background:var(--s)}.scroll{overflow:auto;min-height:0;padding:3px 24px 88px;flex:1}.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,var(--size)),1fr));gap:19px 15px}
+.item{min-width:0;cursor:pointer;position:relative;border-radius:11px}.art{position:relative;overflow:hidden;aspect-ratio:1.36;border-radius:11px;background:var(--s);isolation:isolate;box-shadow:inset 0 0 0 1px var(--line)}
+.still{position:absolute;top:50%;left:50%;width:100%;height:auto;aspect-ratio:1;transform:translate(-50%,-50%);background-image:url('assetLibraryPrototype.png');background-size:407% 407%;background-position:var(--x) var(--y);z-index:-1;transition:transform .26s}
+.item:hover .still{transform:translate(-50%,-50%) scale(1.05)}.item.sel .art{outline:2px solid var(--a);outline-offset:2px}.item.sel .name{color:var(--a)}
+.caption{margin:9px 2px 0;gap:6px}.caption svg{color:var(--mut);width:15px;height:15px}.name{font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}.caption small{font:11px 'Segoe UI',sans-serif}.fav,.pick,.dur{position:absolute;background:#0a101a80;backdrop-filter:blur(10px);border-radius:7px;color:white;min-height:26px;width:26px;padding:0;right:8px;top:8px;opacity:0}.fav svg,.pick svg{width:16px;height:16px}.fav.active,.active.star{color:#ffc95e;opacity:1}.active svg{fill:currentColor}.item:hover .fav,.item:focus-within .fav,.pick{opacity:1}.fav:hover,.pick:hover{background:#121726b3}.pick{left:7px;border:1px solid #fff8}.picked{background:var(--blue)}.dur{opacity:1;bottom:7px;top:auto;width:auto;min-height:20px;font-size:11px;padding:2px 6px;gap:4px}.dur svg{width:12px;height:12px}
+.art img,.art video{width:100%;height:100%;object-fit:cover;display:block}.doc,.wave{padding:14px;color:var(--sub);line-height:1.9;font-size:13px;position:absolute;inset:0;background:linear-gradient(135deg,#879eb320,#c9b18015)}.wave{display:flex;align-items:center;justify-content:center;gap:2px;background:linear-gradient(145deg,#7356d845,#ae9bff1a)}.wave i{background:#ad92ff;border-radius:5px;width:3px}.masonry{columns:var(--size);column-gap:15px}.masonry .item{break-inside:avoid;margin-bottom:21px}.masonry .art{aspect-ratio:var(--ratio)}.list .item{display:flex;align-items:center;gap:14px;padding:9px 5px;border-bottom:1px solid var(--line)}.list .art{width:84px}.list .caption{flex:1;margin:0}.list .extra{width:32%;color:var(--mut);font-size:12px}.list .dur{display:none}
+.detail{width:clamp(283px,22.4vw,380px);border:0;border-left:1px solid var(--line);padding:0 19px 20px;display:flex;flex-direction:column;gap:15px}.detail>*{flex:none}.detail .top{padding-top:15px}.detail .hero{aspect-ratio:1.2;cursor:zoom-in}.hero .ic{opacity:1;bottom:10px;top:auto}.detail h2{font-size:17px;margin:0;overflow-wrap:anywhere}h3{margin:0;font-size:14px}.tags{gap:6px}.tags button{padding:4px 9px;font-size:12px;min-height:25px;background:var(--s);border-radius:6px}.tags button:hover{color:var(--a)}.block{border-top:1px solid var(--line);padding-top:13px}.block h3{margin-bottom:9px;font-size:13px;font-weight:500;color:var(--sub)}.link{padding:5px 8px 5px 5px;border:1px solid var(--line);gap:6px;font-size:13px}.link .art{width:25px;aspect-ratio:1;border-radius:5px}.kv{font-size:13px;color:var(--sub);line-height:2.1;justify-content:space-between}.detail .primary{margin-top:auto;width:100%;min-height:39px}
+.switch{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);z-index:4;padding:4px 6px;border:1px solid #fff3;background:#10131ce8;color:white;border-radius:28px;box-shadow:0 4px 24px #0004;font-size:13px;backdrop-filter:blur(20px)}.switch button{color:white;border-radius:50%}.switch small{color:#b4bccc}.empty{padding:90px 0;text-align:center;color:var(--mut)}
+.gallery{display:flex;flex-direction:column;gap:15px;min-height:0;flex:1;padding:0 25px 78px}.stage{display:flex;align-items:center;justify-content:center;min-height:0;flex:1;background:var(--s);border-radius:15px;container-type:size}.stage .art{width:min(100cqh,100cqw);aspect-ratio:1}.strip{display:flex;gap:12px;overflow:auto;padding:5px;flex:none}.strip .item{width:95px;flex:none}.strip .caption{display:none}.band{display:flex;gap:18px;border-top:1px solid var(--line);padding:20px 0}.bio{width:152px;flex:none;line-height:1.9}.bio .art{width:54px;aspect-ratio:1;border-radius:50%;margin-bottom:10px}.bio p{font-size:12px;color:var(--sub)}.band .cards{align-content:start}
+dialog{border:1px solid var(--line);max-width:min(90vw,560px);width:100%;color:var(--fg);padding:22px;border-radius:20px;box-shadow:var(--shadow);max-height:90vh}dialog::backdrop{background:#03070d85;backdrop-filter:blur(7px)}dialog h2{margin:0;font-size:18px}dialog .row+div,dialog .field{margin-top:16px}dialog .field{width:100%}.drop{border:1px dashed var(--mut);padding:35px 10px;text-align:center;border-radius:12px}.drop>svg{width:38px;height:38px;color:var(--a)}dialog .hero{aspect-ratio:1;max-height:63vh;margin:auto}audio{width:100%}.toast{position:fixed;top:75px;left:50%;transform:translateX(-50%);background:var(--chip);padding:10px 19px;border-radius:12px;box-shadow:var(--shadow);z-index:6}
+.home{width:min(1000px,90%);margin:5vh auto}.home .item{width:32%}.home .art{aspect-ratio:1.7}.home h1{margin:26px 0}.canvas{display:flex;flex:1;position:relative;min-width:0;background-image:radial-gradient(var(--dot) 1px,transparent 1px);background-size:18px 18px}
+.quick{width:312px;display:flex;flex-direction:column;gap:14px;z-index:1;padding:14px}.quick.float{position:absolute;left:16px;top:18px;max-height:80%;border-radius:17px;box-shadow:var(--shadow);border:1px solid var(--line)}.quick .field{width:100%}.quick .cards{grid-template-columns:1fr 1fr;overflow:auto;gap:12px;padding:5px}.quick .caption small{display:none}.board{overflow:auto;padding:7vh 32px;flex:1}.float+.board{padding-left:355px}.nodes{display:flex;align-items:center;justify-content:center;gap:46px;flex-wrap:wrap;margin:36px 0 72px}.node{width:clamp(186px,17vw,310px);background:var(--glass);padding:10px;border:1px solid var(--line);border-radius:17px;box-shadow:var(--shadow)}.node .art{aspect-ratio:1}.node .row{margin-bottom:7px}.agent{padding:20px;border-left:1px solid var(--line)}.agent p{line-height:2;color:var(--sub);padding:12px;background:var(--s);border-radius:12px}
+@media(max-width:1330px){.head,.tools,.scroll{padding-inline:17px}.tools input{width:55px}.tools .tool{padding:5px 8px}.tools{gap:2px}.tabs button{padding:5px 12px}}
+@media(max-width:1100px){.detail{width:245px}.tools,.head{flex-wrap:wrap}.tabs{position:static;transform:none}.agent{display:none}.tabs button{padding-inline:8px}.head input{width:100px}header{gap:6px}}
+.brand img{background:linear-gradient(135deg,#337fe9,#1c4ba9);padding:2px}
+.quick .scope{margin:0}.quick .cards{min-height:0}.quick.float{height:min(80%,650px)}
+.work:has(.gallery)+.detail [data-act=preview]{display:none}
+.stage{cursor:zoom-in}.kv span{max-width:70%;overflow-wrap:anywhere}.doc{overflow:auto;overflow-wrap:anywhere}
+dialog .hero img,dialog .hero video,.stage .art img,.stage .art video{object-fit:contain}
+dialog .hero{width:min(100%,63vh)}
+.switch{bottom:9px;padding:2px 5px}.detail .primary{position:sticky;bottom:0}
+.article .name,.strip .name{min-width:0}.strip .fav{display:none}
+.head h1{max-width:38%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+@media(max-height:810px){
+ aside{padding-top:14px}.scope{margin-bottom:13px}.nav{padding:7px 10px;margin:1px 0}.section{padding:12px 9px 5px;margin-top:9px}
+ .detail{gap:11px;padding-bottom:14px}.detail .top{padding-top:9px}.block{padding-top:11px}.block h3{margin-bottom:6px}
+ .detail .hero{max-height:27vh}.head{padding-top:15px;padding-bottom:12px}.tools{padding-bottom:12px}
+ .cards{row-gap:15px}.caption{margin-top:7px}.scroll{padding-bottom:66px}
+}
+@media(min-width:1600px){.cards{gap:23px 18px}.caption .name,.tools button{font-size:14px}}
+</style>
+<body><div id="app"></div><dialog id="modal" class="glass"></dialog><div hidden class="toast" role="status"></div>
+<input hidden type="file" multiple id="files"><input hidden type="file" multiple webkitdirectory id="folder">
+<!-- Tabler Icons MIT License
+
+Copyright (c) 2020-2026 Paweł Kuna
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+ --><svg style="position:absolute;width:0;height:0" aria-hidden="true"><symbol id='i-search' viewBox='0 0 24 24'><path stroke="none" d="M0 0h24v24H0z" fill="none" />
+  <path d="M3 10a7 7 0 1 0 14 0a7 7 0 1 0 -14 0" />
+  <path d="M21 21l-6 -6" /></symbol><symbol id='i-home' viewBox='0 0 24 24'><path stroke="none" d="M0 0h24v24H0z" fill="none" />
+  <path d="M5 12l-2 0l9 -9l9 9l-2 0" />
+  <path d="M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2 -2v-7" />
+  <path d="M9 21v-6a2 2 0 0 1 2 -2h2a2 2 0 0 1 2 2v6" /></symbol><symbol id='i-layout-grid' viewBox='0 0 24 24'><path stroke="none" d="M0 0h24v24H0z" fill="none" />
+  <path d="M4 5a1 1 0 0 1 1 -1h4a1 1 0 0 1 1 1v4a1 1 0 0 1 -1 1h-4a1 1 0 0 1 -1 -1l0 -4" />
+  <path d="M14 5a1 1 0 0 1 1 -1h4a1 1 0 0 1 1 1v4a1 1 0 0 1 -1 1h-4a1 1 0 0 1 -1 -1l0 -4" />
+  <path d="M4 15a1 1 0 0 1 1 -1h4a1 1 0 0 1 1 1v4a1 1 0 0 1 -1 1h-4a1 1 0 0 1 -1 -1l0 -4" />
+  <path d="M14 15a1 1 0 0 1 1 -1h4a1 1 0 0 1 1 1v4a1 1 0 0 1 -1 1h-4a1 1 0 0 1 -1 -1l0 -4" /></symbol><symbol id='i-clock' viewBox='0 0 24 24'><path stroke="none" d="M0 0h24v24H0z" fill="none" />
+  <path d="M3 12a9 9 0 1 0 18 0a9 9 0 0 0 -18 0" />
+  <path d="M12 7v5l3 3" /></symbol><symbol id='i-star' viewBox='0 0 24 24'><path stroke="none" d="M0 0h24v24H0z" fill="none" />
+  <path d="M12 17.75l-6.172 3.245l1.179 -6.873l-5 -4.867l6.9 -1l3.086 -6.253l3.086 6.253l6.9 1l-5 4.867l1.179 6.873l-6.158 -3.245" /></symbol><symbol id='i-inbox' viewBox='0 0 24 24'><path stroke="none" d="M0 0h24v24H0z" fill="none" />
+  <path d="M4 6a2 2 0 0 1 2 -2h12a2 2 0 0 1 2 2v12a2 2 0 0 1 -2 2h-12a2 2 0 0 1 -2 -2l0 -12" />
+  <path d="M4 13h3l3 3h4l3 -3h3" /></symbol><symbol id='i-stack-2' viewBox='0 0 24 24'><path stroke="none" d="M0 0h24v24H0z" fill="none" />
+  <path d="M12 4l-8 4l8 4l8 -4l-8 -4" />
+  <path d="M4 12l8 4l8 -4" />
+  <path d="M4 16l8 4l8 -4" /></symbol><symbol id='i-users' viewBox='0 0 24 24'><path stroke="none" d="M0 0h24v24H0z" fill="none" />
+  <path d="M5 7a4 4 0 1 0 8 0a4 4 0 1 0 -8 0" />
+  <path d="M3 21v-2a4 4 0 0 1 4 -4h4a4 4 0 0 1 4 4v2" />
+  <path d="M16 3.13a4 4 0 0 1 0 7.75" />
+  <path d="M21 21v-2a4 4 0 0 0 -3 -3.85" /></symbol><symbol id='i-mountain' viewBox='0 0 24 24'><path stroke="none" d="M0 0h24v24H0z" fill="none" />
+  <path d="M3 20h18l-6.921 -14.612a2.3 2.3 0 0 0 -4.158 0l-6.921 14.612" />
+  <path d="M7.5 11l2 2.5l2.5 -2.5l2 3l2.5 -2" /></symbol><symbol id='i-box' viewBox='0 0 24 24'><path stroke="none" d="M0 0h24v24H0z" fill="none" />
+  <path d="M12 3l8 4.5l0 9l-8 4.5l-8 -4.5l0 -9l8 -4.5" />
+  <path d="M12 12l8 -4.5" />
+  <path d="M12 12l0 9" />
+  <path d="M12 12l-8 -4.5" /></symbol><symbol id='i-palette' viewBox='0 0 24 24'><path stroke="none" d="M0 0h24v24H0z" fill="none" />
+  <path d="M12 21a9 9 0 0 1 0 -18c4.97 0 9 3.582 9 8c0 1.06 -.474 2.078 -1.318 2.828c-.844 .75 -1.989 1.172 -3.182 1.172h-2.5a2 2 0 0 0 -1 3.75a1.3 1.3 0 0 1 -1 2.25" />
+  <path d="M7.5 10.5a1 1 0 1 0 2 0a1 1 0 1 0 -2 0" />
+  <path d="M11.5 7.5a1 1 0 1 0 2 0a1 1 0 1 0 -2 0" />
+  <path d="M15.5 10.5a1 1 0 1 0 2 0a1 1 0 1 0 -2 0" /></symbol><symbol id='i-folder' viewBox='0 0 24 24'><path stroke="none" d="M0 0h24v24H0z" fill="none" />
+  <path d="M5 4h4l3 3h7a2 2 0 0 1 2 2v8a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2v-11a2 2 0 0 1 2 -2" /></symbol><symbol id='i-plus' viewBox='0 0 24 24'><path stroke="none" d="M0 0h24v24H0z" fill="none" />
+  <path d="M12 5l0 14" />
+  <path d="M5 12l14 0" /></symbol><symbol id='i-vector-bezier-2' viewBox='0 0 24 24'><path stroke="none" d="M0 0h24v24H0z" fill="none" />
+  <path d="M3 4a1 1 0 0 1 1 -1h2a1 1 0 0 1 1 1v2a1 1 0 0 1 -1 1h-2a1 1 0 0 1 -1 -1l0 -2" />
+  <path d="M17 18a1 1 0 0 1 1 -1h2a1 1 0 0 1 1 1v2a1 1 0 0 1 -1 1h-2a1 1 0 0 1 -1 -1l0 -2" />
+  <path d="M7 5l7 0" />
+  <path d="M10 19l7 0" />
+  <path d="M8 19a1 1 0 1 0 2 0a1 1 0 1 0 -2 0" />
+  <path d="M14 5a1 1 0 1 0 2 0a1 1 0 1 0 -2 0" />
+  <path d="M7 5.5a5 6.5 0 0 1 5 6.5a5 6.5 0 0 0 5 6.5" /></symbol><symbol id='i-library-photo' viewBox='0 0 24 24'><path stroke="none" d="M0 0h24v24H0z" fill="none" />
+  <path d="M7 5.667a2.667 2.667 0 0 1 2.667 -2.667h8.666a2.667 2.667 0 0 1 2.667 2.667v8.666a2.667 2.667 0 0 1 -2.667 2.667h-8.666a2.667 2.667 0 0 1 -2.667 -2.667l0 -8.666" />
+  <path d="M4.012 7.26a2.005 2.005 0 0 0 -1.012 1.737v10c0 1.1 .9 2 2 2h10c.75 0 1.158 -.385 1.5 -1" />
+  <path d="M17 7h.01" />
+  <path d="M7 13l3.644 -3.644a1.21 1.21 0 0 1 1.712 0l3.644 3.644" />
+  <path d="M15 12l1.644 -1.644a1.21 1.21 0 0 1 1.712 0l2.644 2.644" /></symbol><symbol id='i-sparkles' viewBox='0 0 24 24'><path stroke="none" d="M0 0h24v24H0z" fill="none" />
+  <path d="M16 18a2 2 0 0 1 2 2a2 2 0 0 1 2 -2a2 2 0 0 1 -2 -2a2 2 0 0 1 -2 2m0 -12a2 2 0 0 1 2 2a2 2 0 0 1 2 -2a2 2 0 0 1 -2 -2a2 2 0 0 1 -2 2m-7 12a6 6 0 0 1 6 -6a6 6 0 0 1 -6 -6a6 6 0 0 1 -6 6a6 6 0 0 1 6 6" /></symbol><symbol id='i-moon' viewBox='0 0 24 24'><path stroke="none" d="M0 0h24v24H0z" fill="none" />
+  <path d="M12 3c.132 0 .263 0 .393 0a7.5 7.5 0 0 0 7.92 12.446a9 9 0 1 1 -8.313 -12.454l0 .008" /></symbol><symbol id='i-sun' viewBox='0 0 24 24'><path stroke="none" d="M0 0h24v24H0z" fill="none" />
+  <path d="M8 12a4 4 0 1 0 8 0a4 4 0 1 0 -8 0" />
+  <path d="M3 12h1m8 -9v1m8 8h1m-9 8v1m-6.4 -15.4l.7 .7m12.1 -.7l-.7 .7m0 11.4l.7 .7m-12.1 -.7l-.7 .7" /></symbol><symbol id='i-layout-sidebar' viewBox='0 0 24 24'><path stroke="none" d="M0 0h24v24H0z" fill="none" />
+  <path d="M4 6a2 2 0 0 1 2 -2h12a2 2 0 0 1 2 2v12a2 2 0 0 1 -2 2h-12a2 2 0 0 1 -2 -2l0 -12" />
+  <path d="M9 4l0 16" /></symbol><symbol id='i-upload' viewBox='0 0 24 24'><path stroke="none" d="M0 0h24v24H0z" fill="none" />
+  <path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2 -2v-2" />
+  <path d="M7 9l5 -5l5 5" />
+  <path d="M12 4l0 12" /></symbol><symbol id='i-layout-sidebar-right' viewBox='0 0 24 24'><path stroke="none" d="M0 0h24v24H0z" fill="none" />
+  <path d="M4 6a2 2 0 0 1 2 -2h12a2 2 0 0 1 2 2v12a2 2 0 0 1 -2 2h-12a2 2 0 0 1 -2 -2l0 -12" />
+  <path d="M15 4l0 16" /></symbol><symbol id='i-check' viewBox='0 0 24 24'><path stroke="none" d="M0 0h24v24H0z" fill="none" />
+  <path d="M5 12l5 5l10 -10" /></symbol><symbol id='i-select-all' viewBox='0 0 24 24'><path stroke="none" d="M0 0h24v24H0z" fill="none" />
+  <path d="M8 9a1 1 0 0 1 1 -1h6a1 1 0 0 1 1 1v6a1 1 0 0 1 -1 1h-6a1 1 0 0 1 -1 -1l0 -6" />
+  <path d="M12 20v.01" />
+  <path d="M16 20v.01" />
+  <path d="M8 20v.01" />
+  <path d="M4 20v.01" />
+  <path d="M4 16v.01" />
+  <path d="M4 12v.01" />
+  <path d="M4 8v.01" />
+  <path d="M4 4v.01" />
+  <path d="M8 4v.01" />
+  <path d="M12 4v.01" />
+  <path d="M16 4v.01" />
+  <path d="M20 4v.01" />
+  <path d="M20 8v.01" />
+  <path d="M20 12v.01" />
+  <path d="M20 16v.01" />
+  <path d="M20 20v.01" /></symbol><symbol id='i-x' viewBox='0 0 24 24'><path stroke="none" d="M0 0h24v24H0z" fill="none" />
+  <path d="M18 6l-12 12" />
+  <path d="M6 6l12 12" /></symbol><symbol id='i-layout-board' viewBox='0 0 24 24'><path stroke="none" d="M0 0h24v24H0z" fill="none" />
+  <path d="M4 6a2 2 0 0 1 2 -2h12a2 2 0 0 1 2 2v12a2 2 0 0 1 -2 2h-12a2 2 0 0 1 -2 -2l0 -12" />
+  <path d="M4 9h8" />
+  <path d="M12 15h8" />
+  <path d="M12 4v16" /></symbol><symbol id='i-list' viewBox='0 0 24 24'><path stroke="none" d="M0 0h24v24H0z" fill="none" />
+  <path d="M9 6l11 0" />
+  <path d="M9 12l11 0" />
+  <path d="M9 18l11 0" />
+  <path d="M5 6l0 .01" />
+  <path d="M5 12l0 .01" />
+  <path d="M5 18l0 .01" /></symbol><symbol id='i-maximize' viewBox='0 0 24 24'><path stroke="none" d="M0 0h24v24H0z" fill="none" />
+  <path d="M4 8v-2a2 2 0 0 1 2 -2h2" />
+  <path d="M4 16v2a2 2 0 0 0 2 2h2" />
+  <path d="M16 4h2a2 2 0 0 1 2 2v2" />
+  <path d="M16 20h2a2 2 0 0 0 2 -2v-2" /></symbol><symbol id='i-photo' viewBox='0 0 24 24'><path stroke="none" d="M0 0h24v24H0z" fill="none" />
+  <path d="M15 8h.01" />
+  <path d="M3 6a3 3 0 0 1 3 -3h12a3 3 0 0 1 3 3v12a3 3 0 0 1 -3 3h-12a3 3 0 0 1 -3 -3v-12" />
+  <path d="M3 16l5 -5c.928 -.893 2.072 -.893 3 0l5 5" />
+  <path d="M14 14l1 -1c.928 -.893 2.072 -.893 3 0l3 3" /></symbol><symbol id='i-video' viewBox='0 0 24 24'><path stroke="none" d="M0 0h24v24H0z" fill="none" />
+  <path d="M15 10l4.553 -2.276a1 1 0 0 1 1.447 .894v6.764a1 1 0 0 1 -1.447 .894l-4.553 -2.276v-4" />
+  <path d="M3 8a2 2 0 0 1 2 -2h8a2 2 0 0 1 2 2v8a2 2 0 0 1 -2 2h-8a2 2 0 0 1 -2 -2l0 -8" /></symbol><symbol id='i-music' viewBox='0 0 24 24'><path stroke="none" d="M0 0h24v24H0z" fill="none" />
+  <path d="M3 17a3 3 0 1 0 6 0a3 3 0 0 0 -6 0" />
+  <path d="M13 17a3 3 0 1 0 6 0a3 3 0 0 0 -6 0" />
+  <path d="M9 17v-13h10v13" />
+  <path d="M9 8h10" /></symbol><symbol id='i-file-text' viewBox='0 0 24 24'><path stroke="none" d="M0 0h24v24H0z" fill="none" />
+  <path d="M14 3v4a1 1 0 0 0 1 1h4" />
+  <path d="M17 21h-10a2 2 0 0 1 -2 -2v-14a2 2 0 0 1 2 -2h7l5 5v11a2 2 0 0 1 -2 2" />
+  <path d="M9 9l1 0" />
+  <path d="M9 13l6 0" />
+  <path d="M9 17l6 0" /></symbol><symbol id='i-player-play' viewBox='0 0 24 24'><path stroke="none" d="M0 0h24v24H0z" fill="none" />
+  <path d="M7 4v16l13 -8l-13 -8" /></symbol><symbol id='i-pencil' viewBox='0 0 24 24'><path stroke="none" d="M0 0h24v24H0z" fill="none" />
+  <path d="M4 20h4l10.5 -10.5a2.828 2.828 0 1 0 -4 -4l-10.5 10.5v4" />
+  <path d="M13.5 6.5l4 4" /></symbol><symbol id='i-chevron-left' viewBox='0 0 24 24'><path stroke="none" d="M0 0h24v24H0z" fill="none" />
+  <path d="M15 6l-6 6l6 6" /></symbol><symbol id='i-chevron-right' viewBox='0 0 24 24'><path stroke="none" d="M0 0h24v24H0z" fill="none" />
+  <path d="M9 6l6 6l-6 6" /></symbol><symbol id='i-adjustments-horizontal' viewBox='0 0 24 24'><path stroke="none" d="M0 0h24v24H0z" fill="none" />
+  <path d="M12 6a2 2 0 1 0 4 0a2 2 0 1 0 -4 0" />
+  <path d="M4 6l8 0" />
+  <path d="M16 6l4 0" />
+  <path d="M6 12a2 2 0 1 0 4 0a2 2 0 1 0 -4 0" />
+  <path d="M4 12l2 0" />
+  <path d="M10 12l10 0" />
+  <path d="M15 18a2 2 0 1 0 4 0a2 2 0 1 0 -4 0" />
+  <path d="M4 18l11 0" />
+  <path d="M19 18l1 0" /></symbol><symbol id='i-bookmark' viewBox='0 0 24 24'><path stroke="none" d="M0 0h24v24H0z" fill="none" />
+  <path d="M18 7v14l-6 -4l-6 4v-14a4 4 0 0 1 4 -4h4a4 4 0 0 1 4 4" /></symbol><symbol id='i-copy' viewBox='0 0 24 24'><path stroke="none" d="M0 0h24v24H0z" fill="none" />
+  <path d="M7 9.667a2.667 2.667 0 0 1 2.667 -2.667h8.666a2.667 2.667 0 0 1 2.667 2.667v8.666a2.667 2.667 0 0 1 -2.667 2.667h-8.666a2.667 2.667 0 0 1 -2.667 -2.667l0 -8.666" />
+  <path d="M4.012 16.737a2.005 2.005 0 0 1 -1.012 -1.737v-10c0 -1.1 .9 -2 2 -2h10c.75 0 1.158 .385 1.5 1" /></symbol><symbol id='i-arrows-maximize' viewBox='0 0 24 24'><path stroke="none" d="M0 0h24v24H0z" fill="none" />
+  <path d="M16 4l4 0l0 4" />
+  <path d="M14 10l6 -6" />
+  <path d="M8 20l-4 0l0 -4" />
+  <path d="M4 20l6 -6" />
+  <path d="M16 20l4 0l0 -4" />
+  <path d="M14 14l6 6" />
+  <path d="M8 4l-4 0l0 4" />
+  <path d="M4 4l6 6" /></symbol><symbol id='i-picture-in-picture' viewBox='0 0 24 24'><path stroke="none" d="M0 0h24v24H0z" fill="none" />
+  <path d="M11 19h-6a2 2 0 0 1 -2 -2v-10a2 2 0 0 1 2 -2h14a2 2 0 0 1 2 2v4" />
+  <path d="M14 15a1 1 0 0 1 1 -1h5a1 1 0 0 1 1 1v3a1 1 0 0 1 -1 1h-5a1 1 0 0 1 -1 -1l0 -3" /></symbol><symbol id='i-refresh' viewBox='0 0 24 24'><path stroke="none" d="M0 0h24v24H0z" fill="none" />
+  <path d="M20 11a8.1 8.1 0 0 0 -15.5 -2m-.5 -4v4h4" />
+  <path d="M4 13a8.1 8.1 0 0 0 15.5 2m.5 4v-4h-4" /></symbol><symbol id='i-cloud-upload' viewBox='0 0 24 24'><path stroke="none" d="M0 0h24v24H0z" fill="none" />
+  <path d="M7 18a4.6 4.4 0 0 1 0 -9a5 4.5 0 0 1 11 2h1a3.5 3.5 0 0 1 0 7h-1" />
+  <path d="M9 15l3 -3l3 3" />
+  <path d="M12 12l0 9" /></symbol><symbol id='i-file-plus' viewBox='0 0 24 24'><path stroke="none" d="M0 0h24v24H0z" fill="none" />
+  <path d="M14 3v4a1 1 0 0 0 1 1h4" />
+  <path d="M17 21h-10a2 2 0 0 1 -2 -2v-14a2 2 0 0 1 2 -2h7l5 5v11a2 2 0 0 1 -2 2" />
+  <path d="M12 11l0 6" />
+  <path d="M9 14l6 0" /></symbol></svg>
+<script>
+const $=s=>document.querySelector(s),app=$('#app'),modal=$('#modal')
+const esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
+const icon=n=>n?`<svg aria-hidden="true"><use href="#i-${n}"/></svg>`:''
+const btn=(action,i,label='',cls='',title=label)=>`<button data-act="${esc(action)}" class="${cls} ${label?'':'ic'}" title="${esc(title)}" aria-label="${esc(title)}">${icon(i)}${esc(label)}</button>`
+const ib=(a,i,t,c='')=>btn(a,i,'',c,t)
+const names=['林小满 · 校服造型','临海教室 · 午后','陈宇 · 夕阳侧影','黄铜怀表','教学楼天台','林小满 · 雨中','沿海道路 · 黄昏','旧胶片相机','陈宇 · 雨夜','海岸线电车','未寄出的信','林小满 · 海风','街角咖啡店','樱花校门','红色单车','流星划过海面','夏日钢琴动机','第三集 · 窗边独白']
+const links=['林小满,临海教室','临海教室','陈宇','黄铜怀表','夏日晴空','林小满','林小满,陈宇','胶片相机','陈宇','夏日晴空','','林小满,夏日晴空','咖啡店','夏日晴空','','','夏日晴空','林小满']
+const groups={角色:['林小满','陈宇'],场景:['临海教室','咖啡店','海岸线'],道具:['黄铜怀表','胶片相机'],风格:['夏日晴空']}
+const desc={'林小满':'喜欢用相机记录夏天，常穿一件白色海军领衬衫。','陈宇':'寡言的摄影社社长，傍晚常去海边。','临海教室':'靠海的三楼教室，午后的风吹动白色窗帘。','夏日晴空':'明亮的海蓝色，暖金高光，手绘质感。'}
+const types=['全部','图片','视频','音频','文本'],icons=['','photo','video','music','file-text']
+let data=names.map((name,id)=>({id,name,pic:id,type:id===17?4:id===16?3:[4,6,15].includes(id)?2:1,links:links[id]?links[id].split(','):[],tags:['校服 逆光 特写','教室 午后 海景','白衬衫 侧脸','复古 金属','空镜 蓝天','雨伞 雨夜','日落 远景','复古 摄影','夜景 霓虹','电车 海边','信封','海边 长裙','黄昏 暖色','春日 校园','单车','星空','钢琴','剧本'][id].split(' '),star:[0,4,6,11].includes(id),folder:id%3===0?'第三集分镜':id%3===1?'氛围参考':'人物与道具',scope:0,raw:[13,14,15].includes(id),text:id===17?'那年夏天，风从海面吹来。我在教室的最后一排，等一封一直没有寄出的信。':''}))
+for(let n of [11,3,9,16,17,7])data.push({...data[n],id:data.length,scope:1,folder:'灵感收集',links:[...data[n].links]})
+const variants=['A','B','C'],labels=['素材网格','资产分组','大图选片'],url=new URL(location.href)
+let variant=Math.max(0,variants.indexOf(url.searchParams.get('variant'))),page='lib',scope=0,where='全部素材',q='',type=0,view=0,size=174,left=true,right=true,sel=0,batch=false,checked=new Set(),floating=false,quick=true,agentOpen=true,nodes=[1,5],pending=[],folders=[[],[]],recent=[0,1,2,5,6,18,19],timer
+const pool=()=>data.filter(d=>d.scope===scope)
+const cur=()=>data[sel]
+const ext=d=>d.ext||['','PNG','MP4','WAV','TXT'][d.type]
+const match=d=>[d.name,...d.tags,...d.links,d.folder].join(' ').toLowerCase().includes(q.trim().toLowerCase())
+function subset(w){
+ let items=pool()
+ if(w==='全部产物')return items.filter(d=>d.generated||(!d.blob&&!d.imported))
+ items=items.filter(d=>!d.raw)
+ if(w==='最近使用')return recent.map(id=>data[id]).filter(d=>items.includes(d))
+ return items.filter(d=>w==='全部素材'||(w==='我的收藏'&&d.star)||(w==='待整理'&&!d.links.length)||groups[w]?.some(n=>d.links.includes(n))||(w.startsWith('/')&&(d.folder===w.slice(1)||d.folder.startsWith(w.slice(1)+'/')))||d.links.includes(w))
+}
+function results(){return subset(where).filter(d=>(!type||type===d.type)&&match(d))}
+function art(d,more='',cls='',play=false){
+ const n=d.pic,r=d.ratio||([0,2,5,8,11].includes(n)?1:1.6)
+ let content=d.type===4?`<div class="doc">${esc(d.text||d.name)}</div>`:d.type===3?`<div class="wave">${Array.from({length:41},(_,k)=>`<i style="height:${9+Math.abs(Math.cos(k*.58)*Math.sin(7*k))*74}%"></i>`).join('')}</div>`:d.blob?(d.type===2?`<video src="${d.blob}" ${play?'controls':'muted preload="metadata"'}></video>`:`<img alt="" src="${d.blob}">`):`<div class="still" style="--x:${.45+n%4*33.03}%;--y:${.45+Math.floor(n/4)*33.03}%"></div>`
+ return `<div class="art ${cls}" style="--ratio:${r}">${content}${more}</div>`
+}
+function card(d,mini=false){
+ const control=batch&&!mini?ib('select:'+d.id,checked.has(d.id)?'check':'','选择 '+d.name,'pick '+(checked.has(d.id)?'picked':'')):ib('star:'+d.id,'star','收藏 '+d.name,'fav '+(d.star?'active':''))
+ const duration=[2,3].includes(d.type)&&!d.blob?`<span class="dur row">${icon('player-play')}${d.type===3?'00:04':'00:06'}</span>`:''
+ return `<article class="item ${(batch?checked.has(d.id):sel===d.id)?'sel':''}" draggable="true" tabindex="0" data-id="${d.id}" data-act="${mini?'insert':'select'}:${d.id}" title="${esc(d.name)}${mini?' · 点击或拖入画布':' · 双击预览'}">${art(d,control+duration)}<div class="caption row">${icon(icons[d.type])}<span class="name">${esc(d.name)}</span><small>${esc(ext(d))}</small></div>${view===2&&!mini&&variant!==2?`<span class="extra">${esc(d.links.join(' · ')||'待整理')}</span>`:''}</article>`
+}
+function scopeTabs(){return `<div class="seg scope">${['项目素材','个人素材'].map((s,i)=>btn('scope:'+i,'',s,scope===i?'on':'')).join('')}</div>`}
+const search=()=>`<label class="field">${icon('search')}<input id="search" type="search" placeholder="搜索素材、标签、资产" value="${esc(q)}"><kbd>/</kbd></label>`
+function nav(w,i){return `<button class="nav ${where===w?'on':''}" data-act="go:${esc(w)}">${icon(i)}<span class="grow">${esc(w.replace(/^\//,''))}</span><small>${subset(w).length}</small></button>`}
+function folderList(){return [...new Set([...folders[scope],...pool().flatMap(d=>d.folder.split('/').map((_,i,a)=>a.slice(0,i+1).join('/')))])].filter(Boolean).sort()}
+function sidebar(){return `<aside>${scopeTabs()}${nav('全部素材','layout-grid')+nav('最近使用','clock')+nav('我的收藏','star')+nav('待整理','inbox')+(scope?'':nav('全部产物','stack-2'))}
+<div class="section row">创作资产</div>${Object.keys(groups).map((g,i)=>nav(g,['users','mountain','box','palette'][i])).join('')}
+<div class="section row"><span class="grow">文件夹</span>${ib('newfolder','plus','新建文件夹')}</div>${folderList().map(n=>nav('/'+n,'folder')).join('')}</aside>`}
+function bar(){return `<header><button class="brand" data-act="home" title="返回首页"><img src="../../packages/assets/logo.svg" alt="">TakeOne</button><i class="divider"></i>${ib('home','home','首页',page==='home'?'on':'')}<span class="muted">${page==='home'?'项目首页':scope&&page==='lib'?'个人空间':'潮汐盛夏'}</span>
+<div class="seg tabs">${btn('canvas','vector-bezier-2','分镜画布',page==='canvas'?'on':'')+btn('lib','library-photo','素材库',page==='lib'?'on':'')}</div><div class="grow"></div>${page==='canvas'?btn('assistant','sparkles','助手',agentOpen?'on':''):''}${ib('theme',document.documentElement.classList.contains('light')?'moon':'sun','切换主题')}<i class="divider"></i><span class="avatar">林</span></header>`}
+function controls(items){
+ return `<div class="head row">${ib('left','layout-sidebar','切换导航栏')}<h1>${esc(where.replace(/^\//,''))}</h1><span class="count">${items.length}</span><div class="grow"></div>${search()}${btn('upload','upload','上传','primary')}${!right?ib('right','layout-sidebar-right','展开详情'):''}</div>
+ <div class="row tools">${batch?`<span>已选 ${checked.size} 项</span>${btn('all','','全选')+btn('stars','star','收藏')+btn('move','folder','移动')}`:types.map((t,i)=>btn('type:'+i,'',t,'tool '+(type===i?'on':''))).join('')}<div class="grow"></div>
+ ${variant!==2?ib('batch',batch?'x':'select-all',batch?'退出多选':'批量选择',batch?'on':'')+`<i class="divider"></i>`:''}
+ ${variant!==2&&view!==2?`<input type="range" aria-label="缩略图尺寸" min="112" max="288" value="${size}" id="size"><i class="divider"></i>`:''}
+ ${variant!==2?`<div class="seg">${['layout-grid','layout-board','list'].map((i,k)=>ib('view:'+k,i,['网格','瀑布流','列表'][k],view===k?'on':'')).join('')}</div>`:btn('preview','maximize','全屏预览')}</div>`
+}
+const grid=items=>`<div class="${['cards','masonry','list'][view]}">${items.map(d=>card(d)).join('')}</div>`
+function VariantA(items){return `<div class="scroll">${grid(items)}</div>`}
+function VariantB(items){
+ let names=[...new Set(items.flatMap(d=>d.links.length?d.links:['待整理']))]
+ return `<div class="scroll">${names.map(n=>{
+ let part=items.filter(d=>d.links.includes(n)||n==='待整理'&&!d.links.length)
+ return `<div class="band"><div class="bio">${art(part[0])}<h3>${esc(n)}</h3><small>${part.length} 份素材</small><p>${desc[n]||''}</p>${btn('go:'+n,'','单独查看','soft')}</div><div class="grow">${grid(part)}</div></div>`}).join('')}</div>`
+}
+function VariantC(items){return `<div class="gallery"><div class="stage" data-act="preview">${art(cur())}</div><div class="row">${ib('prev','chevron-left','上一份')}<b>${esc(cur().name)}</b><div class="grow"></div>${items.indexOf(cur())+1} / ${items.length}${ib('next','chevron-right','下一份')}</div><div class="strip">${items.map(d=>card(d)).join('')}</div></div>`}
+function detail(d){
+ return `<aside class="detail"><div class="top row"><h3 class="grow">素材详情</h3>${ib('right','layout-sidebar-right','收起详情')}</div>
+ <div data-act="preview">${art(d,ib('preview','maximize','预览','fav'),'hero')}</div>
+ <div><div class="row"><h2 class="grow">${esc(d.name)}</h2>${ib('star:'+d.id,'star','收藏','star '+(d.star?'active':''))}${ib('edit','pencil','编辑素材')}</div><small>${esc(ext(d))}　${d.info||['','2048 × 2048　3.6 MB','1920 × 1080　6 秒','4 秒','文本'][d.type]}</small></div>
+ <div class="row tags wrap">${d.tags.map(t=>btn('tag:'+t,'',t)).join('')}${ib('edit','plus','编辑标签')}</div>
+ <div class="block"><h3>关联资产</h3><div class="row wrap">${d.links.map(n=>`<button class="link" data-act="asset:${esc(n)}">${art(pool().find(x=>x.links.includes(n))||d)}${esc(n)}</button>`).join('')}${ib('edit','plus','关联资产','soft')}</div></div>
+ <div class="block"><h3>素材信息</h3><div class="kv row">所在位置<span>${esc(d.folder||'根目录')}</span></div><div class="kv row">来源<span>${d.source!=null?'个人素材库':d.imported?'本地导入':d.scope?'个人收藏':'第三集 · 分镜画布'}</span></div>${!d.blob&&!d.imported?btn('params','adjustments-horizontal','生成参数'):''}${d.flow?'<p>已保留完整工作流</p>':''}</div>
+ ${btn(d.raw?'keep':scope?'copy':'use',d.raw?'bookmark':scope?'copy':'plus',d.raw?'选入项目素材库':scope?'复制到项目素材库':'加入画布','primary')}</aside>`
+}
+function library(){
+ let items=results();if(!items.includes(cur())&&items.length)sel=items[0].id
+ return `${left?sidebar():''}<section class="work">${controls(items)}${!items.length?`<div class="empty">这里还没有素材<p>${btn('reset','refresh','查看全部')+btn('upload','upload','上传素材','soft')}</p></div>`:[VariantA,VariantB,VariantC][variant](items)}</section>${right&&items.length?detail(cur()):''}`
+}
+function canvas(){
+ return `<div class="canvas">${quick?`<aside class="quick ${floating?'float':''}" role="region" aria-label="素材库"><div class="row"><b class="grow">素材库</b>${ib('lib','arrows-maximize','完整管理')+ib('dock',floating?'layout-sidebar':'picture-in-picture','切换停靠与悬浮')+ib('quick','x','关闭素材库')}</div>${scopeTabs()}${search()}<small>点击或拖动素材到画布${scope?'，将创建项目副本':''}</small><div class="cards">${pool().filter(d=>!d.raw&&match(d)).map(d=>card(d,true)).join('')||'没有匹配的素材'}</div></aside>`:''}
+ <div class="board"><div class="row">${quick?'':btn('quick','library-photo','素材库','soft')}<h3>第三集 · 分镜画布</h3><small>${nodes.length} 个节点</small></div><div class="nodes">${nodes.map((id,i)=>`<div class="node"><div class="row">${icon(icons[data[id].type])}<span class="name">${esc(data[id].name)}</span>${ib('save:'+id,'bookmark','保存到素材库')}</div>${art(data[id])}</div>`).join('')}</div></div>
+ ${agentOpen?' <aside class="agent"><b>TakeOne 助手</b><p>第三集从临海教室切到雨中的街道。可以试试把林小满的校服造型作为人物参考。</p></aside>':''}</div>`
+}
+function home(){return `<section class="home"><div class="row"><h1 class="grow">我的项目</h1>${btn('personal','library-photo','个人素材库','primary')}</div><div class="item" data-act="project">${art(data[6])}<h3>潮汐盛夏</h3><small>打开项目工作区</small></div></section>`}
+function render(preserve=false){
+ const pos=preserve?$('.scroll')?.scrollTop:0,side=$('aside')?.scrollTop
+ app.innerHTML=bar()+`<main style="--size:${size}px">${page==='home'?home():page==='canvas'?canvas():library()}</main>`+(page==='lib'?`<div class="switch row">${ib('variant:-1','chevron-left','上一版')}<small>原型</small>${variants[variant]}　${labels[variant]}${ib('variant:1','chevron-right','下一版')}</div>`:'')
+ if(pos&&$('.scroll'))$('.scroll').scrollTop=pos
+ if(side&&$('aside'))$('aside').scrollTop=side
+ $('.strip .sel')?.scrollIntoView({block:'nearest',inline:'center'})
+}
+function say(msg){const toast=$('.toast');toast.textContent=msg;toast.hidden=false;clearTimeout(timer);timer=setTimeout(()=>toast.hidden=true,2400)}
+function show(title,body){modal.innerHTML=`<div class="row"><h2 class="grow">${esc(title)}</h2>${ib('close','x','关闭')}</div>${body}`;if(!modal.open)modal.showModal()}
+function reset(w='全部素材'){q='';type=0;where=w;batch=false;checked.clear()}
+function remember(id){recent=[id,...recent.filter(x=>x!==id)]}
+const options=selected=>['',...folderList()].map(f=>`<option ${selected===f?'selected':''} value="${esc(f)}">${esc(f||'根目录')}</option>`).join('')
+function edit(d){
+ show('编辑素材',`<label class="field">名称<input id="rename" value="${esc(d.name)}"></label><label class="field">标签<input id="tags" value="${esc(d.tags.join(' '))}" placeholder="用空格分隔"></label>
+ <label class="field">文件夹<select id="dest">${options(d.folder)}</select></label>
+ <p>关联资产 <small>可多选</small></p>${Object.entries(groups).map(([k,list])=>`<div class="row wrap"><small>${k}</small>${list.map(n=>`<label><input type="checkbox" name="assoc" value="${n}" ${d.links.includes(n)?'checked':''}>${n}</label>`).join('')}</div>`).join('')}
+ <div class="row"><span class="grow"></span>${btn('update','check','保存','primary')}</div>`)
+}
+function upload(){
+ show('上传到'+(scope?'个人':'项目')+'素材库',`<div class="drop">${icon('cloud-upload')}<p>将文件拖到这里，或粘贴剪贴板中的图片</p>${btn('files','file-plus','选择文件','primary')+btn('folder','folder','选择文件夹','soft')}<p><small>支持图片、音视频和文本。文件夹导入保留层级。</small></p></div>
+ <p>${pending.length?'已选择 '+pending.length+' 个文件':'原型只在当前页面预览，刷新后清空。'}</p>
+ ${pending.slice(0,4).map(f=>`<div class="name">${esc(f.webkitRelativePath||f.name)}</div>`).join('')}
+ <label class="row"><input id="organize" type="checkbox" checked>根据文件名匹配资产，未匹配的放入待整理</label>
+ <div class="row"><span class="grow"></span>${btn('demo','','试用示例文件','soft')+btn('commit','upload','确认导入','primary')}</div>`)
+}
+async function ingest(files){
+ const auto=$('#organize').checked,base=where.startsWith('/')?where.slice(1):'',start=data.length
+ for(const file of files){
+ const t=file.demo?1:file.type.startsWith('image/')?1:file.type.startsWith('video/')?2:file.type.startsWith('audio/')?3:/\.(txt|md|json)$/i.test(file.name)?4:0
+ if(!t)continue
+ const name=file.name.replace(/\.[^.]+$/,''),sub=(file.webkitRelativePath||'').split('/').slice(0,-1).join('/')
+ data.push({id:data.length,name,type:t,scope,ext:file.name.split('.').pop().slice(-7).toUpperCase(),blob:file.demo?'':URL.createObjectURL(file),pic:file.pic,info:file.demo?'示例文件':(file.size/1024).toFixed(1)+' KB',imported:true,text:t===4?await file.slice(0,300).text():'',tags:[],links:auto?Object.values(groups).flat().filter(x=>name.includes(x)):[],folder:[base,sub].filter(Boolean).join('/')})
+ }
+ modal.close();pending=[];let count=data.length-start
+ if(!count)return say('未导入文件，请选择图片、音视频或文本')
+ reset();sel=start;page='lib';for(let i=start;i<data.length;i++)remember(i)
+ where='最近使用';render();say('已导入 '+count+' 项，待整理 '+data.slice(start).filter(d=>!d.links.length).length+' 项'+(files.length>count?'，已跳过不支持的格式':''))
+}
+function insert(id){
+ if(data[id].scope){sel=id;return show('复制个人素材到项目',`<p>将「${esc(cur().name)}」复制到《潮汐盛夏》，项目成员可访问副本。个人库内容保持独立。</p>${btn('confirmInsert','copy','复制并加入画布','primary')}`)}
+ remember(id);nodes.unshift(id);page='canvas';render();say('已添加到画布')
+}
+function projectCopy(d){let item={...d,id:data.length,scope:0,source:d.id,imported:true,folder:'',links:[],tags:[...d.tags]};data.push(item);return item.id}
+function preview(d){
+ show(d.name,art(d,'','hero',true)+(d.type===3?`<audio controls src="${d.blob||tone()}"></audio>`:'')+(d.type===2&&!d.blob?'<small>示例视频仅展示封面，导入本地视频可播放。</small>':'')+`<div class="row">${btn('prev','chevron-left','上一份')}<span class="grow"></span>${btn('next','chevron-right','下一份')}</div>`)
+}
+let sound
+function tone(){
+ if(sound)return sound
+ const b=new Uint8Array(44+32000),v=new DataView(b.buffer)
+ for(const [p,s] of [[0,'RIFF'],[8,'WAVEfmt '],[36,'data']])b.set(new TextEncoder().encode(s),p)
+ for(const [p,n] of [[4,b.length-8],[16,16],[20,65537],[24,8000],[28,8000],[32,524289],[40,32000]])v.setUint32(p,n,true)
+ for(let i=0;i<32000;i++){let t=(i%4000)/8000;b[i+44]=128+Math.sin(t*6.283*[392,494,587,659,587,494,440,392][Math.floor(i/4000)])*64*Math.exp(-t*7)}
+ return sound=URL.createObjectURL(new Blob([b],{type:'audio/wav'}))
+}
+function act(a){
+ const [key,...rest]=a.split(':'),val=rest.join(':'),n=Number(val),d=cur()
+ switch(key){
+ case 'variant':variant=(variant+n+3)%3;batch=false;checked.clear();url.searchParams.set('variant',variants[variant]);try{history.replaceState(null,'',url)}catch{}break
+ case 'theme':document.documentElement.classList.toggle('light');break
+ case 'home':page='home';break
+ case 'project':scope=0;reset();page='canvas';break
+ case 'personal':scope=1;reset();page='lib';break
+ case 'canvas':case 'lib':page=key;break
+ case 'assistant':agentOpen=!agentOpen;break
+ case 'dock':floating=!floating;break
+ case 'quick':quick=!quick;break
+ case 'left':left=!left;break
+ case 'right':right=!right;break
+ case 'scope':scope=n;reset();break
+ case 'go':reset(val);break
+ case 'reset':reset();break
+ case 'view':view=n;break
+ case 'type':type=n;checked.clear();break
+ case 'tag':reset();q=val;break
+ case 'batch':batch=!batch;checked.clear();break
+ case 'all':checked=new Set(results().map(x=>x.id));break
+ case 'select':if(batch){checked.has(n)?checked.delete(n):checked.add(n)}else{sel=n;remember(n)}break
+ case 'star':data[n].star=!data[n].star;break
+ case 'stars':if(!checked.size)return say('请先选择素材');checked.forEach(id=>data[id].star=true);batch=false;checked.clear();say('已收藏所选素材');break
+ case 'move':if(!checked.size)return say('请先选择素材');return show('移动所选素材',`<select id="dest" class="field">${options('')}</select><p>${btn('moved','','确认移动','primary')}</p>`)
+ case 'moved':checked.forEach(id=>data[id].folder=$('#dest').value);reset($('#dest').value?'/'+$('#dest').value:'全部素材');modal.close();break
+ case 'newfolder':return show('新建虚拟文件夹',`<label class="field"><input id="newname" placeholder="文件夹名称"></label><p>${btn('create','','创建','primary')}</p>`)
+ case 'create':{const f=$('#newname').value.trim();if(!f||folderList().includes(f)||f.includes('/'))return $('#newname').focus();folders[scope].push(f);reset('/'+f);modal.close();break}
+ case 'preview':if(d&&results().length)preview(d);return
+ case 'prev':case 'next':{const list=results();if(!list.length)return;sel=list[(list.indexOf(d)+(key==='next'?1:-1)+list.length)%list.length].id;if(modal.open)preview(cur());break}
+ case 'close':return modal.close()
+ case 'asset':return show(val,`<p>${desc[val]||'关联素材'}</p><div class="cards" style="--size:130px">${pool().filter(x=>!x.raw&&x.links.includes(val)).map(x=>`<div class="item" data-act="linked:${x.id}">${art(x)}<p class="name">${esc(x.name)}</p></div>`).join('')}</div><p>${btn('filter:'+val,'search','查看全部关联素材','soft')}</p>`)
+ case 'filter':reset(val);modal.close();break
+ case 'linked':reset();sel=n;modal.close();break
+ case 'edit':return edit(d)
+ case 'update':d.name=$('#rename').value.trim()||d.name;d.folder=$('#dest').value;d.tags=$('#tags').value.split(/\s+/).filter(Boolean);d.links=[...modal.querySelectorAll(':checked')].map(e=>e.value);modal.close();say('已更新素材');break
+ case 'params':return show('生成参数 · 示例',`<p>${esc(d.name)}</p><div class="block">${esc(d.tags.join('，'))}，夏日校园，海风，手绘动画质感</div><p>随机种子　${943051+d.id}</p><small>来源　第三集 · 分镜画布</small>`)
+ case 'keep':d.raw=false;reset();say('已选入项目素材库');break
+ case 'use':return insert(d.id)
+ case 'insert':return insert(n)
+ case 'confirmInsert':modal.close();return insert(projectCopy(d))
+ case 'copy':return show('复制到《潮汐盛夏》',`<p>项目成员将能访问这份素材副本，之后可独立整理。</p>${btn('copied','copy','确认复制','primary')}`)
+ case 'copied':sel=projectCopy(d);scope=0;reset();modal.close();say('已复制到项目素材库');break
+ case 'save':return show('保存到素材库',`<p>${esc(data[n].name)}</p><label><input type="checkbox" checked disabled> 保留生成参数（如有）</label><p><label><input id="flow" type="checkbox"> 同时保存完整工作流</label></p>${btn('saved:'+n,'bookmark','保存到个人素材库','primary')}`)
+ case 'saved':data.push({...data[n],scope:1,id:data.length,folder:'',links:[],flow:$('#flow').checked});modal.close();say('已保存到个人素材库');break
+ case 'upload':pending=[];return upload()
+ case 'files':case 'folder':return $('#'+key).click()
+ case 'demo':pending.push({demo:true,name:'林小满 · 夏日.png',pic:11},{demo:true,name:'海边列车.png',pic:9});return upload()
+ case 'commit':return ingest(pending)
+ }
+ render(['star','select','right','left','batch','theme','update','stars'].includes(key))
+}
+let lastClick, lastTime=0
+document.onclick=e=>{
+ const t=e.target.closest('[data-act]');if(!t)return
+ if(!batch&&t.matches('article')&&page==='lib'&&t.dataset.id===lastClick&&Date.now()-lastTime<420){lastTime=0;return act('preview')}
+ lastTime=Date.now();lastClick=t.dataset.id;act(t.dataset.act)
+}
+document.oncompositionend=e=>{if(e.target.id==='search')document.oninput(e)}
+document.oninput=e=>{
+ if(e.isComposing)return
+ if(e.target.id==='search'){q=e.target.value;checked.clear();render();$('#search').focus();$('#search').setSelectionRange(q.length,q.length)}
+ if(e.target.id==='size'){size=+e.target.value;$('main').style.setProperty('--size',size+'px')}
+}
+document.onkeydown=e=>{
+ if(e.target.matches('input,textarea,select,[contenteditable]')||modal.open)return
+ if(e.key==='/'&&$('#search')){e.preventDefault();$('#search').focus()}
+ if(e.key==='Enter'&&e.target.matches('article'))act(e.target.dataset.act)
+ if(page!=='lib')return
+ if(e.key==='ArrowLeft'||e.key==='ArrowRight')act('variant:'+(e.key==='ArrowLeft'?-1:1))
+ if(e.key===' '&&!e.target.closest('button')){e.preventDefault();act('preview')}
+}
+for(const input of [$('#files'),$('#folder')])input.onchange=()=>{pending.push(...input.files);input.value='';upload()}
+document.ondragstart=e=>{const target=e.target.closest('article');if(target)e.dataTransfer.setData('application/x-takeone',target.dataset.id)}
+document.ondragover=e=>e.preventDefault()
+document.ondrop=e=>{e.preventDefault();if(e.dataTransfer.files.length){pending=[...e.dataTransfer.files];upload()}else if(e.target.closest('.board')){const id=e.dataTransfer.getData('application/x-takeone');if(/^\d+$/.test(id)&&data[id])insert(+id)}}
+document.onpaste=e=>{if(e.clipboardData.files.length){e.preventDefault();pending=[...e.clipboardData.files];upload()}}
+modal.onclose=()=>modal.replaceChildren()
+render()
+</script></body></html>

@@ -10,10 +10,17 @@ import java.awt.Color;
 import java.awt.GradientPaint;
 import java.awt.Graphics2D;
 import java.awt.image.BufferedImage;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.net.URI;
+import java.net.URLEncoder;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -49,6 +56,10 @@ class ComfyUiLiveAcceptanceTest extends AbstractServerIntegrationTest {
             "breezeTts",
             "minimaxH3"
     );
+    private static final HttpClient BINARY_HTTP = HttpClient.newBuilder()
+            .connectTimeout(Duration.ofSeconds(10))
+            .followRedirects(HttpClient.Redirect.NEVER)
+            .build();
 
     private String liveUrl;
     private String group;
@@ -56,6 +67,7 @@ class ComfyUiLiveAcceptanceTest extends AbstractServerIntegrationTest {
 
     private TestHttp admin;
     private TestHttp creator;
+    private long projectId;
     private String projectDir;
     private String instanceId;
 
@@ -84,6 +96,7 @@ class ComfyUiLiveAcceptanceTest extends AbstractServerIntegrationTest {
 
         var projResp = creator.request("POST", "/api/workspaces/projects", Map.of("name", "liveComfyProject"));
         assertThat(projResp.status()).isEqualTo(200);
+        projectId = projResp.data().path("id").asLong();
         projectDir = projResp.data().path("directory").asText();
 
         var authResp = admin.request("POST", "/api/comfyui/authorized-endpoints",
@@ -99,8 +112,8 @@ class ComfyUiLiveAcceptanceTest extends AbstractServerIntegrationTest {
         instanceId = instResp.data().path("id").asText();
         assertThat(instanceId).isNotBlank();
 
-        System.out.printf("[LIVE-ACCEPTANCE] Connected setup: liveUrl=%s instanceId=%s projectDir=%s group=%s%n",
-                liveUrl, instanceId, projectDir, group);
+        System.out.printf("[LIVE-ACCEPTANCE] Connected setup: liveUrl=%s instanceId=%s projectId=%d projectDir=%s group=%s%n",
+                liveUrl, instanceId, projectId, projectDir, group);
     }
 
     @Test
@@ -268,15 +281,15 @@ class ComfyUiLiveAcceptanceTest extends AbstractServerIntegrationTest {
         if (firstFrameRel == null) {
             firstFrameRel = "assets/h3-ref-first.png";
             lastFrameRel = "assets/h3-ref-last.png";
-            writeSyntheticPng(Path.of(projectDir, firstFrameRel), 512, 512, new Color(220, 90, 60), new Color(245, 210, 150));
-            writeSyntheticPng(Path.of(projectDir, lastFrameRel), 512, 512, new Color(50, 110, 195), new Color(180, 225, 245));
+            writeReferenceAsset(firstFrameRel, syntheticPngBytes(512, 512, new Color(220, 90, 60), new Color(245, 210, 150)));
+            writeReferenceAsset(lastFrameRel, syntheticPngBytes(512, 512, new Color(50, 110, 195), new Color(180, 225, 245)));
         }
         String refAudioRel = breezeDesignRelativePath;
         String refAudioMime = breezeDesignMimeType;
         if (refAudioRel == null) {
             refAudioRel = "assets/h3-ref-audio.wav";
             refAudioMime = "audio/wav";
-            writeSyntheticWav(Path.of(projectDir, refAudioRel), 16000, 3.0);
+            writeReferenceAsset(refAudioRel, syntheticWavBytes(16000, 3.0));
         }
 
         List<String> failures = new ArrayList<>();
@@ -440,10 +453,13 @@ class ComfyUiLiveAcceptanceTest extends AbstractServerIntegrationTest {
         JsonNode resultFiles = terminal.path("resultFiles");
         assertThat(resultFiles.isArray() && !resultFiles.isEmpty()).isTrue();
         String relativePath = resultFiles.get(0).asText();
-        Path absolutePath = Path.of(projectDir, relativePath);
-        assertThat(Files.exists(absolutePath)).as("saved file exists for %s", modelId).isTrue();
-        byte[] bytes = Files.readAllBytes(absolutePath);
+
+        // 产物只通过 RustFS 逻辑工作区接口读取，旧本地目录不再产生双写文件。
+        byte[] bytes = getBinaryBytes("/api/workspaces/files/read?projectId=" + projectId
+                + "&path=" + URLEncoder.encode(relativePath, StandardCharsets.UTF_8));
         assertThat(bytes.length).as("saved file non-empty for %s", modelId).isGreaterThan(0);
+        Path legacyMirror = dataDirectory.resolve("workspaces").resolve(projectDir).resolve(relativePath);
+        assertThat(Files.exists(legacyMirror)).as("no legacy local mirror for %s", modelId).isFalse();
 
         String detectedMime = switch (expectedKind) {
             case "image" -> ComfyUiReferenceAssetUploader.detectImageMime(bytes);
@@ -453,8 +469,14 @@ class ComfyUiLiveAcceptanceTest extends AbstractServerIntegrationTest {
         };
         assertThat(detectedMime).as("valid magic bytes for %s (%s)", modelId, relativePath).isNotNull();
 
-        System.out.printf("[LIVE-ACCEPTANCE] PASS        %-18s elapsed=%.1fs mime=%s bytes=%d file=%s%n",
-                modelId, elapsedSec, detectedMime, bytes.length, relativePath);
+        String assetId = findCapturedAssetId(taskId, expectedKind, modelId);
+        byte[] assetRawBytes = getBinaryBytes("/api/asset-library/assets/" + assetId + "/raw");
+        assertThat(assetRawBytes.length).as("captured asset raw bytes for %s", modelId)
+                .isGreaterThan(0)
+                .isEqualTo(bytes.length);
+
+        System.out.printf("[LIVE-ACCEPTANCE] PASS        %-18s elapsed=%.1fs mime=%s bytes=%d file=%s assetId=%s%n",
+                modelId, elapsedSec, detectedMime, bytes.length, relativePath, assetId);
         return relativePath;
     }
 
@@ -480,8 +502,47 @@ class ComfyUiLiveAcceptanceTest extends AbstractServerIntegrationTest {
         throw new AssertionError("Timed out waiting for task " + taskId + " (" + modelId + ")");
     }
 
-    private static void writeSyntheticPng(Path target, int width, int height, Color start, Color end) throws IOException {
-        Files.createDirectories(target.getParent());
+    /** 读取二进制接口（逻辑工作区文件 / 素材库原件），显式携带创作者会话 Cookie。 */
+    private byte[] getBinaryBytes(String path) throws IOException, InterruptedException {
+        String cookie = creator.cookie();
+        assertThat(cookie).as("creator session cookie").isNotBlank();
+        HttpRequest request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
+                .timeout(Duration.ofSeconds(60))
+                .header("Cookie", "takeOneSession=" + cookie)
+                .GET()
+                .build();
+        HttpResponse<byte[]> response = BINARY_HTTP.send(request, HttpResponse.BodyHandlers.ofByteArray());
+        assertThat(response.statusCode()).as("GET %s", path).isEqualTo(200);
+        return response.body();
+    }
+
+    /** 生成产物自动收录为素材库候选稿，按 generationTaskId 定位并校验状态与媒体类型。 */
+    private String findCapturedAssetId(String taskId, String expectedKind, String modelId) throws IOException {
+        var listResp = creator.request("GET",
+                "/api/asset-library/assets?scope=project&projectId=" + projectId + "&view=artifacts&size=100", null);
+        assertThat(listResp.status()).as("list captured assets for %s: %s", modelId, listResp.raw()).isEqualTo(200);
+        for (JsonNode item : listResp.data().path("items")) {
+            if (taskId.equals(item.path("generationTaskId").asText())) {
+                assertThat(item.path("status").asText()).as("captured asset status for %s", modelId)
+                        .isEqualTo("ready");
+                assertThat(item.path("mediaType").asText()).as("captured asset mediaType for %s", modelId)
+                        .isEqualTo(expectedKind);
+                String assetId = item.path("id").asText();
+                assertThat(assetId).as("captured asset id for %s", modelId).isNotBlank();
+                return assetId;
+            }
+        }
+        throw new AssertionError("No captured asset for task " + taskId + " (" + modelId + "): " + listResp.data());
+    }
+
+    private void writeReferenceAsset(String relativePath, byte[] bytes) throws IOException {
+        var writeResp = creator.putBytes("/api/workspaces/files/write?projectId=" + projectId
+                + "&path=" + URLEncoder.encode(relativePath, StandardCharsets.UTF_8), bytes);
+        assertThat(writeResp.status()).as("write reference asset %s: %s", relativePath, writeResp.raw())
+                .isEqualTo(200);
+    }
+
+    private static byte[] syntheticPngBytes(int width, int height, Color start, Color end) throws IOException {
         BufferedImage img = new BufferedImage(width, height, BufferedImage.TYPE_INT_RGB);
         Graphics2D g = img.createGraphics();
         try {
@@ -492,11 +553,12 @@ class ComfyUiLiveAcceptanceTest extends AbstractServerIntegrationTest {
         } finally {
             g.dispose();
         }
-        ImageIO.write(img, "png", target.toFile());
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        ImageIO.write(img, "png", out);
+        return out.toByteArray();
     }
 
-    private static void writeSyntheticWav(Path target, int sampleRate, double durationSeconds) throws IOException {
-        Files.createDirectories(target.getParent());
+    private static byte[] syntheticWavBytes(int sampleRate, double durationSeconds) {
         int totalSamples = (int) Math.round(sampleRate * durationSeconds);
         int dataBytes = totalSamples * 2;
         byte[] wav = new byte[44 + dataBytes];
@@ -519,7 +581,7 @@ class ComfyUiLiveAcceptanceTest extends AbstractServerIntegrationTest {
             wav[idx] = (byte) (sample & 0xFF);
             wav[idx + 1] = (byte) ((sample >>> 8) & 0xFF);
         }
-        Files.write(target, wav);
+        return wav;
     }
 
     private static void writeLeInt(byte[] buf, int offset, int val) {

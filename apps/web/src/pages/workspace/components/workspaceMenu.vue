@@ -10,6 +10,9 @@
       <el-button class="toolButton" text aria-label="设置" title="设置" @click="emit('openSettings')">
         <icon-settings :size="20" aria-hidden="true" />
       </el-button>
+      <el-button class="toolButton" text aria-label="使用手册" title="使用手册" @click="emit('openManual')">
+        <icon-help :size="20" aria-hidden="true" />
+      </el-button>
       <accountMenu compact @logout="leaveAfterLogout" @openAdmin="emit('openAdmin')" />
     </div>
     <el-dialog v-model="exitVisible" title="返回项目台" width="360px" alignCenter appendToBody>
@@ -26,12 +29,12 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import { useRouter } from "vue-router";
-import { IconHome, IconSettings, IconUsers } from "@tabler/icons-vue";
+import { IconHelp, IconHome, IconSettings, IconUsers } from "@tabler/icons-vue";
 import accountMenu from "@/components/accountMenu.vue";
 import projectMembers from "@/pages/home/projectMembers.vue";
 import { useWorkspaceStore } from "@/stores/workspace";
 
-const emit = defineEmits<{ openSettings: []; openAdmin: [] }>();
+const emit = defineEmits<{ openSettings: []; openAdmin: []; openManual: [] }>();
 const router = useRouter();
 const workspaceStore = useWorkspaceStore();
 const exitVisible = ref(false);

@@ -253,10 +253,13 @@ test("ComfyUI 实例任务队列展示、排队与运行取消及画布刷新重
   await page.getByText("队列重连项目").click();
   await expect(page.locator(".vue-flow__pane")).toBeVisible({ timeout: 15000 });
 
-  const addNode = page.getByRole("button", { name: "添加节点", exact: true });
-  await expect(addNode).toBeEnabled();
-  await addNode.click();
-  await page.getByRole("menuitem", { name: "图片生成", exact: true }).click();
+  const canvasPicker = page.getByRole("button", { name: "切换画布" });
+  await expect(canvasPicker).toBeEnabled({ timeout: 15000 });
+  await expect(canvasPicker).toContainText("画布1", { timeout: 15000 });
+  await page.locator(".vue-flow__pane").dblclick({ position: { x: 160, y: 180 } });
+  const imageMenuItem = page.getByRole("menuitem", { name: "图片生成", exact: true });
+  await expect(imageMenuItem).toBeVisible();
+  await imageMenuItem.click();
   const imageNode = page.locator(".vue-flow__node-imageGenerationNode").first();
   await expect(imageNode).toBeVisible();
   await imageNode.click();

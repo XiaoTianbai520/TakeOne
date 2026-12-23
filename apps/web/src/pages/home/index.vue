@@ -34,7 +34,6 @@
           :options="sidebarNavOptions"
           :iconSize="17"
           ariaLabel="首页视图" />
-
         <button
           class="sidebarActionItem"
           type="button"
@@ -65,7 +64,7 @@
               <template #icon><icon-layout-sidebar-left-expand :size="16" /></template>
             </liquidButton>
           </span>
-          <span class="pageCrumb">{{ activeView === "home" ? "首页 · 创意与最近项目" : "项目 · 全部与协作项目" }}</span>
+          <span class="pageCrumb">{{ pageCrumb }}</span>
         </div>
 
         <div class="utilityRight">
@@ -213,7 +212,7 @@
 
                 <article
                   v-for="(project, index) in recentProjects"
-                  :key="project.directory"
+                  :key="project.id"
                   class="projectCard glassSurface">
                   <button
                     class="projectEntry"
@@ -323,7 +322,7 @@
 
         <!-- ==================== VIEW 2: FULL PROJECTS LIST ==================== -->
         <div
-          v-else
+          v-else-if="activeView === 'projects'"
           key="projects"
           class="projectsCanvas viewEnter">
             <section class="projectList" aria-labelledby="projectListTitle">
@@ -375,7 +374,7 @@
                 <div v-if="filteredProjects.length" class="projectItems" :class="{ listView: viewMode === 'list', settling: projectListSettling }">
                   <article
                     v-for="(project, index) in filteredProjects"
-                    :key="project.directory"
+                    :key="project.id"
                     class="projectCard glassSurface">
                     <button
                       class="projectEntry"
@@ -457,6 +456,14 @@
               </div>
             </section>
         </div>
+
+        <!-- ==================== VIEW 3: PERSONAL ASSET LIBRARY ==================== -->
+        <div
+          v-else-if="activeView === 'library'"
+          key="library"
+          class="libraryCanvas viewEnter">
+          <assetLibraryView :key="`user:${currentUser?.id ?? 'anon'}`" scope="personal" />
+        </div>
       </main>
     </div>
 
@@ -474,7 +481,7 @@ import { useRouter } from "vue-router";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { getReadableFileMimeType, readableFileAccept } from "@/extensions/documentFormats";
 import {
-  IconSettings, IconBrandGithub, IconLayoutGrid, IconList,
+  IconSettings, IconBrandGithub, IconLayoutGrid, IconList, IconPhoto,
   IconSortDescending, IconSortAscending, IconEdit, IconTrash,
   IconFolderPlus, IconPaperclip, IconSparkles, IconMovie,
   IconLock, IconUsers, IconVideo, IconHome, IconFolder,
@@ -497,12 +504,13 @@ import { currentUser } from "@/stores/auth";
 import { uiSettings, updateUiSettings } from "@/stores/settings";
 import settings from "@/components/settings/index.vue";
 import projectMembers from "./projectMembers.vue";
+import assetLibraryView from "@/components/assetLibrary/assetLibraryView.vue";
 
 const router = useRouter();
 const workspaceStore = useWorkspaceStore();
 const { projectList } = storeToRefs(workspaceStore);
 
-const activeView = ref<"home" | "projects">("home");
+const activeView = ref<"home" | "projects" | "library">("home");
 const sidebarCollapsed = ref(false);
 const settingsVisible = ref(false);
 const settingsPanel = ref("");
@@ -593,7 +601,14 @@ const isDarkTheme = computed(() => {
 const sidebarNavOptions = computed<SpringSegmentOption[]>(() => [
   { value: "home", label: "首页", icon: IconHome },
   { value: "projects", label: "项目", icon: IconFolder, badge: projectList.value.length || undefined },
+  { value: "library", label: "素材库", icon: IconPhoto },
 ]);
+
+const pageCrumb = computed(() => {
+  if (activeView.value === "home") return "首页 · 创意与最近项目";
+  if (activeView.value === "projects") return "项目 · 全部与协作项目";
+  return "素材 · 个人素材库";
+});
 
 const scopeTabOptions: SpringSegmentOption[] = [
   { value: "all", label: "全部" },
@@ -940,7 +955,7 @@ async function openProject(project: Project) {
   if (creating.value || opening.value) return;
   opening.value = true;
   try {
-    await workspaceStore.openProject(project.directory);
+    await workspaceStore.openProject(project.id);
     await router.push("/workspace");
   } catch (err) {
     ElMessage.error(axios.isAxiosError<{ message?: string }>(err)
@@ -955,7 +970,7 @@ async function renameProject(project: Project) {
     inputValidator: value => !!value?.trim() || "项目名称不能为空",
   }).catch(() => null);
   if (!result) return;
-  try { await workspaceStore.renameProject(project.directory, result.value); }
+  try { await workspaceStore.renameProject(project.id, result.value); }
   catch (err) {
     ElMessage.error(axios.isAxiosError<{ message?: string }>(err)
       ? err.response?.data?.message || "重命名失败，请重试" : "重命名失败，请重试");
@@ -968,7 +983,7 @@ async function removeProject(project: Project) {
   }).then(() => true).catch(() => false);
   if (!confirmed) return;
   try {
-    await workspaceStore.removeProject(project.directory);
+    await workspaceStore.removeProject(project.id);
     await workspaceStore.loadProjects();
   } catch (err) {
     ElMessage.error(axios.isAxiosError<{ message?: string }>(err)
@@ -994,8 +1009,10 @@ async function createProject(fromPrompt = true) {
   const createdPaths: string[] = [];
   let projectReady = false;
   try {
-    const directory = (await workspaceStore.createProject(input.value.trim())).directory;
-    files = useWorkspaceFiles(directory);
+    const created = await workspaceStore.createProject(input.value.trim());
+    const projectId = created.id;
+    const directory = created.directory;
+    files = useWorkspaceFiles(projectId);
     await files.writeJson("画布1.json", { toonflowCanvas: true, nodes: [], edges: [], viewport: { x: 0, y: 0, zoom: 1 } }, true);
     createdPaths.push("画布1.json");
     if (fromPrompt && message.attachments.some(item => item.file)) {
@@ -1013,10 +1030,10 @@ async function createProject(fromPrompt = true) {
         attachment.file = undefined;
       }
     }
-    await workspaceStore.openProject(directory);
+    await workspaceStore.openProject(projectId);
     projectReady = true;
     if (fromPrompt && (message.prompt.trim() || message.attachments.length)) {
-      workspaceStore.pendingAgentMessage = { directory, ...message };
+      workspaceStore.pendingAgentMessage = { projectId, directory, ...message };
     }
     await router.push("/workspace");
   } catch (err) {
@@ -1382,6 +1399,11 @@ async function createProject(fromPrompt = true) {
 
   .projectsCanvas {
     max-width: clamp(1040px, 54vw + 120px, 1340px);
+    margin: 0 auto;
+  }
+
+  .libraryCanvas {
+    max-width: clamp(1040px, 54vw + 120px, 1360px);
     margin: 0 auto;
   }
 

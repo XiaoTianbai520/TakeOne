@@ -136,7 +136,7 @@ public class AgentController {
         JsonNode body = requests.object(raw);
         ProjectAccess access = workspaceGuard.requireDirectory(requests.directory(body), request);
         return ApiResponse.success(
-                sessionService.create(access.userId(), access.projectId(), access.directory().toString()));
+                sessionService.create(access.userId(), access.projectId(), access.workspaceRef()));
     }
 
     /** 3. GET /api/agent/list — 列出当前用户在项目下的主会话列表。 */
@@ -220,7 +220,7 @@ public class AgentController {
         QuestionAnswerInput input = new QuestionAnswerInput(answerText, values, cancelled, skipped);
         QuestionAnswer result = questionBridge.answerQuestion(
                 Long.toString(access.userId()),
-                access.directory().toString(),
+                access.workspaceRef(),
                 callId,
                 input);
         return ApiResponse.success(result);
@@ -254,7 +254,7 @@ public class AgentController {
 
         canvasBridge.finishCall(
                 Long.toString(access.userId()),
-                access.directory().toString(),
+                access.workspaceRef(),
                 callId,
                 payload);
         return ApiResponse.success(null);
@@ -271,11 +271,15 @@ public class AgentController {
             @RequestParam(value = "query", required = false) String query,
             @RequestParam(value = "cursor", required = false) String cursor,
             @RequestParam(value = "limit", required = false) Integer limit,
+            @RequestParam(value = "scope", required = false) String scope,
+            @RequestParam(value = "projectId", required = false) Long projectId,
+            @RequestParam(value = "assetId", required = false) String assetId,
             HttpServletRequest request) throws IOException {
         ProjectAccess access = workspaceGuard.requireDirectory(requests.directoryParameter(request), request);
         Object result = mentionSourceService.query(
                 access.userId(),
                 access.directory(),
+                access.logicalWorkspace() ? access.projectId() : null,
                 operation,
                 canvasId,
                 nodeId,
@@ -283,7 +287,10 @@ public class AgentController {
                 path,
                 query,
                 cursor,
-                limit);
+                limit,
+                scope,
+                projectId,
+                assetId);
         return ResponseEntity.ok()
                 .cacheControl(CacheControl.noStore())
                 .body(ApiResponse.success(result));
@@ -294,13 +301,14 @@ public class AgentController {
     public ResponseEntity<ApiResponse<List<Map<String, String>>>> skills(HttpServletRequest request)
             throws IOException {
         ProjectAccess access = workspaceGuard.requireDirectory(requests.directoryParameter(request), request);
-        List<SkillService.SkillSummary> all = skillService.get(access.userId());
+        List<SkillService.SkillSummary> all = skillService.get(access.userId(), access.projectId());
         List<Map<String, String>> enabled = new ArrayList<>();
         for (SkillService.SkillSummary skill : all) {
             if (skill.enabled()) {
                 Map<String, String> item = new LinkedHashMap<>();
                 item.put("name", skill.name());
                 item.put("description", skill.description() == null ? "" : skill.description());
+                item.put("scope", skill.scope());
                 enabled.add(item);
             }
         }

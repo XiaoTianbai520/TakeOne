@@ -309,15 +309,15 @@ class ComfyUiDynamicBindingsIntegrationTest extends AbstractServerIntegrationTes
         assertThat(projB.status()).isEqualTo(200);
         projectBDir = projB.dataText("directory");
 
-        Path refsA = Path.of(projectADir).resolve("refs");
+        Path refsA = workspacePath(projectADir).resolve("refs");
         Files.createDirectories(refsA);
         Files.write(refsA.resolve("char1.png"), TINY_PNG);
         Files.write(refsA.resolve("char2.png"), TINY_PNG);
         Files.write(refsA.resolve("motion.mp4"), buildMp4Bytes(4.0));
         Files.write(refsA.resolve("voice.wav"), buildWavBytes(3.5));
 
-        Files.createDirectories(Path.of(projectBDir).resolve("secret"));
-        Files.write(Path.of(projectBDir).resolve("secret/other.png"), TINY_PNG);
+        Files.createDirectories(workspacePath(projectBDir).resolve("secret"));
+        Files.write(workspacePath(projectBDir).resolve("secret/other.png"), TINY_PNG);
     }
 
     @AfterAll
@@ -593,7 +593,7 @@ class ComfyUiDynamicBindingsIntegrationTest extends AbstractServerIntegrationTes
         assertThat(savedPath).startsWith("assets/videoNode1/video-").endsWith(".mp4");
         assertThat(items.get(0).path("mimeType").asText()).isEqualTo("video/mp4");
         assertThat(items.get(0).path("mediaType").asText()).isEqualTo("video");
-        assertThat(Files.isRegularFile(Path.of(projectADir).resolve(savedPath))).isTrue();
+        assertThat(logicalWorkspaceExists(projectAId, adminUserId, savedPath)).isTrue();
 
         // 核实 4 个参考素材均经由 /upload/image 上传，且编译后的节点图完全准确
         assertThat(uploadedFileNames.size() - uploadsBefore).isEqualTo(4);
@@ -650,7 +650,7 @@ class ComfyUiDynamicBindingsIntegrationTest extends AbstractServerIntegrationTes
     @Order(4)
     void invokesCustomAudioAndVideoWorkflowsViaAgentScopeMediaGenerationToolkitIdentically() throws Exception {
         ObjectMapper mapper = bean(ObjectMapper.class);
-        AgentToolContext ctx = AgentToolContext.builder(adminUserId, projectADir)
+        AgentToolContext ctx = AgentToolContext.builder(adminUserId, workspacePath(projectADir).toString())
                 .projectId(projectAId)
                 .memoryEnabled(false)
                 .activeToolCallIdSupplier(() -> "tc-bind-9")
@@ -677,7 +677,7 @@ class ComfyUiDynamicBindingsIntegrationTest extends AbstractServerIntegrationTes
         JsonNode audioFiles = mapper.readTree(audioJsonWithText);
         assertThat(audioFiles.size()).isEqualTo(1);
         assertThat(audioFiles.get(0).asText()).startsWith("assets/agentAudio/audio-").endsWith(".flac");
-        assertThat(Files.isRegularFile(Path.of(projectADir).resolve(audioFiles.get(0).asText()))).isTrue();
+        assertThat(logicalWorkspaceExists(projectAId, adminUserId, audioFiles.get(0).asText())).isTrue();
         JsonNode graphWithText = submittedPrompts.get(submittedPrompts.size() - 1).path("prompt");
         assertThat(graphWithText.has("3")).isFalse();
         assertThat(graphWithText.path("4").path("inputs").path("reference_text").asText()).isEqualTo("原始参考台词");
@@ -701,5 +701,10 @@ class ComfyUiDynamicBindingsIntegrationTest extends AbstractServerIntegrationTes
                 "assets/agentVideo", null, null, null, null, null,
                 "16:9", "352p", 5, true, null, null, Map.of("profile", "official")))
                 .isInstanceOf(BusinessException.class);
+    }
+
+    /** directory 兼容字段为稳定项目键，物理工作区由服务端按项目 ID 推导。 */
+    private Path workspacePath(String projectKey) {
+        return dataDirectory.resolve("workspaces").resolve(projectKey);
     }
 }

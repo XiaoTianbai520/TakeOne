@@ -355,7 +355,7 @@ test("ComfyUI Breeze TTS 预设与旧供应商迁移：三种模式安装迁移�
       {
         id: "ref-audio-1",
         type: "audioNode",
-        position: { x: 80, y: 200 },
+        position: { x: 60, y: 140 },
         data: {
           label: "参考原声",
           outputs: {
@@ -366,7 +366,7 @@ test("ComfyUI Breeze TTS 预设与旧供应商迁移：三种模式安装迁移�
       {
         id: "legacy-breeze-design",
         type: "audioGenerationNode",
-        position: { x: 520, y: 120 },
+        position: { x: 380, y: 100 },
         data: {
           label: "旧版 Breeze 声音设计",
           model: JSON.stringify(["breezeTtsLocal", "breezeTtsDesign"]),
@@ -382,7 +382,7 @@ test("ComfyUI Breeze TTS 预设与旧供应商迁移：三种模式安装迁移�
       {
         id: "legacy-breeze-direction",
         type: "audioGenerationNode",
-        position: { x: 520, y: 460 },
+        position: { x: 820, y: 100 },
         data: {
           label: "旧版 Breeze 声音导演",
           model: JSON.stringify(["breezeTtsLocal", "breezeTtsDirection"]),
@@ -406,7 +406,7 @@ test("ComfyUI Breeze TTS 预设与旧供应商迁移：三种模式安装迁移�
         targetHandle: "in",
       },
     ],
-    viewport: { x: 0, y: 0, zoom: 0.9 },
+    viewport: { x: 0, y: 0, zoom: 0.78 },
   }, null, 2);
 
   await expect(await page.request.put(
@@ -443,6 +443,7 @@ test("ComfyUI Breeze TTS 预设与旧供应商迁移：三种模式安装迁移�
   await expect(designNode.locator(".audioPreview")).toBeVisible({ timeout: 20000 });
 
   // 6. 选中声音导演节点（连线了参考音频并带参考逐字稿）-> 生成，验证上传参考音频、跳过 Whisper 并提交 BreezeTTS2VoiceDirection
+  await page.locator(".vue-flow__pane").click({ position: { x: 30, y: 120 } });
   const directionNode = page.locator(".vue-flow__node-audioGenerationNode").nth(1);
   await directionNode.click();
   await expect(directionNode.locator(".promptCard .el-select.modelSelect")).toContainText("Breeze 声音导演");
