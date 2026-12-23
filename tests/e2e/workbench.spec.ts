@@ -295,6 +295,10 @@ test("工作台单入口壳层：浮窗覆盖画布，宽度与缩放保持不�
   if (!paneBox || !agentBox) throw new Error("助手浮窗尚未显示");
   expect(agentBox.x).toBeGreaterThan(paneBox.x + paneBox.width / 2);
   await expect(agentPanel).not.toHaveClass(/agentSlide-enter-active/);
+  await expect.poll(
+    () => agentPanel.evaluate(element => getComputedStyle(element).transform),
+    { message: "助手浮窗 transform 过渡尚未归位为 none" },
+  ).toBe("none");
   const agentChrome = agentPanel.locator(".agentMenu .agentBadge");
   const [agentChromeBefore, agentBefore] = await Promise.all([agentChrome.boundingBox(), agentPanel.boundingBox()]);
   if (!agentChromeBefore || !agentBefore) throw new Error("助手浮窗标题栏尚未显示");
