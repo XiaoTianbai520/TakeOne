@@ -3,12 +3,17 @@ package com.toonflow.server.agent.controller;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.toonflow.server.agent.runtime.AgentModelFactory;
 import com.toonflow.server.common.BusinessException;
 import com.toonflow.server.common.PathSandbox;
 import com.toonflow.server.proxy.ProxyRequests;
 import com.toonflow.server.proxy.UserStreamRegistry;
 import com.toonflow.server.proxy.WorkspaceGuard;
+import com.toonflow.server.service.asset.GeneratedAssetCaptureService;
+import com.toonflow.server.service.asset.GeneratedAssetCaptureService.CapturedAsset;
+import com.toonflow.server.service.asset.GeneratedAssetCaptureService.Output;
+import com.toonflow.server.service.asset.GeneratedAssetCaptureService.TextCaptureRequest;
 import com.toonflow.server.service.workspace.ProjectAccess;
 import com.toonflow.server.service.workspacefile.WorkspaceFileService;
 import io.agentscope.core.message.Base64Source;
@@ -32,6 +37,8 @@ import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.LinkedHashMap;
@@ -46,6 +53,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.ReentrantLock;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -72,6 +80,10 @@ public class AiGenerateController {
     private final PathSandbox pathSandbox;
     private final ObjectMapper objectMapper;
     private final WorkspaceFileService workspaceFileService;
+
+    /** #56 可选注入：真实 Spring 上下文存在捕获服务；路由条件单测可不提供该依赖。 */
+    @Autowired(required = false)
+    private GeneratedAssetCaptureService generatedAssetCaptureService;
 
     private static ScheduledThreadPoolExecutor createHeartbeatExecutor() {
         ScheduledThreadPoolExecutor executor = new ScheduledThreadPoolExecutor(1, runnable -> {
@@ -111,6 +123,8 @@ public class AiGenerateController {
 
         ProjectAccess access = workspaceGuard.requireIfPresent(body, request);
         long userId = access == null ? workspaceGuard.requireUser(request) : access.userId();
+        String effectiveRequestId = resolveRequestId(body, request, raw);
+        ObjectNode captureParams = buildCaptureParams(body, context);
 
         AgentModelFactory.ResolvedModel resolved = modelFactory.resolve(userId, providerId, modelId);
         List<Msg> messages = buildMessages(context, body.get("references"), access);
@@ -161,6 +175,7 @@ public class AiGenerateController {
         List<ToolUseBlock> toolCalls = new ArrayList<>();
         AtomicReference<ChatUsage> latestUsage = new AtomicReference<>();
         AtomicReference<String> finishReasonRef = new AtomicReference<>("stop");
+        AtomicBoolean completed = new AtomicBoolean(false);
 
         try {
             GenerateOptions options = GenerateOptions.builder()
@@ -217,12 +232,7 @@ public class AiGenerateController {
                         finished.countDown();
                     },
                     () -> {
-                        if (!closed.get()) {
-                            Map<String, Object> assistantMessage = buildDoneMessage(
-                                    resolved, fullThinking.toString(), fullText.toString(),
-                                    toolCalls, latestUsage.get(), finishReasonRef.get());
-                            sendSse(output, writeLock, closed, Map.of("type", "done", "message", assistantMessage));
-                        }
+                        completed.set(true);
                         finished.countDown();
                     }
             );
@@ -231,6 +241,33 @@ public class AiGenerateController {
                 disposable.dispose();
             }
             finished.await();
+            if (!closed.get() && completed.get()) {
+                List<CapturedAsset> captured = List.of();
+                boolean captureFailed = false;
+                if (access != null && generatedAssetCaptureService != null && !fullText.isEmpty()
+                        && toolCalls.isEmpty()) {
+                    try {
+                        captured = captureCanvasText(access, userId, effectiveRequestId, captureParams,
+                                resolved, fullText.toString());
+                    } catch (RuntimeException captureError) {
+                        captureFailed = true;
+                        LOG.warn("event=ai_generate_text_capture_failed userId={} projectId={} errorType={}",
+                                userId, access.projectId(), captureError.getClass().getSimpleName());
+                    }
+                }
+                if (captureFailed) {
+                    sendSse(output, writeLock, closed, Map.of("type", "error", "message", "生成文本保存失败，请稍后重试"));
+                } else {
+                    Map<String, Object> doneEvent = new LinkedHashMap<>();
+                    doneEvent.put("type", "done");
+                    doneEvent.put("requestId", effectiveRequestId);
+                    doneEvent.put("message", buildDoneMessage(
+                            resolved, fullThinking.toString(), fullText.toString(),
+                            toolCalls, latestUsage.get(), finishReasonRef.get()));
+                    doneEvent.putAll(GeneratedAssetCaptureService.toEventFields(captured));
+                    sendSse(output, writeLock, closed, doneEvent);
+                }
+            }
         } catch (InterruptedException exception) {
             Thread.currentThread().interrupt();
             cancelStream.run();
@@ -247,6 +284,139 @@ public class AiGenerateController {
                 disposable.dispose();
             }
             registration.release();
+        }
+    }
+
+    private List<CapturedAsset> captureCanvasText(ProjectAccess access, long userId, String sourceRunId,
+            ObjectNode params, AgentModelFactory.ResolvedModel resolved, String text) {
+        String fileName = "canvas-text-" + shortFileStem(sourceRunId) + ".md";
+        return generatedAssetCaptureService.captureText(new TextCaptureRequest(
+                userId,
+                access.projectId(),
+                sourceRunId,
+                "canvas",
+                params,
+                resolved.providerId(),
+                resolved.modelId(),
+                List.of(new Output(fileName, "text/markdown", text.getBytes(StandardCharsets.UTF_8)))));
+    }
+
+    private ObjectNode buildCaptureParams(JsonNode body, JsonNode context) {
+        ObjectNode params = objectMapper.createObjectNode();
+        String prompt = latestUserPrompt(context);
+        if (prompt != null && !prompt.isBlank()) {
+            params.put("prompt", prompt);
+        }
+        JsonNode messages = context.path("messages");
+        if (messages.isArray() && !messages.isEmpty()) {
+            params.put("messageCount", messages.size());
+        }
+        JsonNode tools = context.get("tools");
+        if (tools != null && tools.isArray() && !tools.isEmpty()) {
+            params.put("toolCount", tools.size());
+        }
+        JsonNode references = body.get("references");
+        if (references != null && references.isArray() && !references.isEmpty()) {
+            params.put("referenceCount", references.size());
+        }
+        putSafeIdentifier(params, "canvasId", body.get("canvasId"));
+        putSafeIdentifier(params, "nodeId", body.get("nodeId"));
+        return params;
+    }
+
+    private static void putSafeIdentifier(ObjectNode target, String field, JsonNode value) {
+        if (value == null || !value.isTextual()) {
+            return;
+        }
+        String text = value.textValue().trim();
+        if (text.isEmpty() || text.length() > 128 || text.chars().anyMatch(Character::isISOControl)) {
+            return;
+        }
+        target.put(field, text);
+    }
+
+    private static String latestUserPrompt(JsonNode context) {
+        JsonNode messages = context == null ? null : context.path("messages");
+        if (messages == null || !messages.isArray()) {
+            return null;
+        }
+        String latest = null;
+        for (JsonNode message : messages) {
+            if (!message.isObject() || !"user".equals(message.path("role").asText(""))) {
+                continue;
+            }
+            JsonNode content = message.get("content");
+            String text = null;
+            if (content != null && content.isTextual()) {
+                text = content.textValue();
+            } else if (content != null && content.isArray()) {
+                StringBuilder builder = new StringBuilder();
+                for (JsonNode part : content) {
+                    if (part.isObject() && "text".equals(part.path("type").asText(""))
+                            && part.path("text").isTextual()) {
+                        if (!builder.isEmpty()) {
+                            builder.append('\n');
+                        }
+                        builder.append(part.path("text").asText());
+                    }
+                }
+                text = builder.toString();
+            }
+            if (text != null && !text.isBlank()) {
+                latest = text;
+            }
+        }
+        return latest;
+    }
+
+    private String resolveRequestId(JsonNode body, HttpServletRequest request, byte[] raw) {
+        String explicit = firstNonBlank(
+                textField(body, "requestId"),
+                textField(body, "sourceRunId"),
+                textField(body, "idempotencyKey"),
+                headerText(request, "Idempotency-Key"));
+        if (explicit != null) {
+            String trimmed = explicit.trim();
+            if (!trimmed.matches("^[A-Za-z0-9._:-]{1,128}$")) {
+                throw new BusinessException(400, "requestId 格式非法", null);
+            }
+            return trimmed;
+        }
+        return "auto-" + sha256Hex(raw).substring(0, 32);
+    }
+
+    private static String headerText(HttpServletRequest request, String name) {
+        String value = request.getHeader(name);
+        return value == null || value.isBlank() ? null : value.trim();
+    }
+
+    private static String firstNonBlank(String... values) {
+        for (String value : values) {
+            if (value != null && !value.isBlank()) {
+                return value;
+            }
+        }
+        return null;
+    }
+
+    private static String shortFileStem(String raw) {
+        String cleaned = raw == null ? "" : raw.replaceAll("[^A-Za-z0-9]", "");
+        if (cleaned.isEmpty()) {
+            return "text";
+        }
+        return cleaned.length() <= 12 ? cleaned : cleaned.substring(cleaned.length() - 12);
+    }
+
+    private static String sha256Hex(byte[] bytes) {
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256").digest(bytes);
+            StringBuilder builder = new StringBuilder(digest.length * 2);
+            for (byte value : digest) {
+                builder.append(String.format("%02x", value));
+            }
+            return builder.toString();
+        } catch (NoSuchAlgorithmException exception) {
+            throw new IllegalStateException("SHA-256 不可用", exception);
         }
     }
 
