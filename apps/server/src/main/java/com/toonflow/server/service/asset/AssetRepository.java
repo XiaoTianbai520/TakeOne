@@ -28,7 +28,7 @@ public class AssetRepository {
             a.created_at, a.updated_at, a.deleted_at
             """;
     /** 旧列 favorite/last_used_at 仅为兼容既有 RowMapper 读取；业务视图状态统一由 asset_user_state 提供。 */
-    private static final String ASSET_COLUMNS = ASSET_COMMON_COLUMNS + ", a.favorite, a.last_used_at";
+    private static final String ASSET_COLUMNS = ASSET_COMMON_COLUMNS + ", a.favorite, a.last_used_at ";
     private static final String USER_ASSET_COLUMNS = ASSET_COMMON_COLUMNS
             + ", COALESCE(us.favorite, FALSE) AS favorite, us.last_used_at ";
     private static final String USER_ASSET_JOIN = """
