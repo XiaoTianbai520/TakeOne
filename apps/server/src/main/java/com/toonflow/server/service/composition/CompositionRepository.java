@@ -192,6 +192,14 @@ public class CompositionRepository {
                 .addValue("now", now));
     }
 
+    /** #53 终态释放输入快照引用（与状态切换同一事务内调用；幂等只标记尚未释放的行）。 */
+    public int releaseInputs(String jobId, OffsetDateTime now) {
+        return jdbc.update("""
+                UPDATE composition_input SET released_at = :now
+                WHERE job_id = :jobId AND released_at IS NULL
+                """, new MapSqlParameterSource().addValue("jobId", jobId).addValue("now", now));
+    }
+
     public int markFailed(String id, String errorCode, String errorMessage, OffsetDateTime now) {
         return jdbc.update("""
                 UPDATE composition_job

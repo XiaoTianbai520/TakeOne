@@ -4,8 +4,10 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
@@ -221,6 +223,28 @@ public class AssetRepository {
         List<AssetRow> rows = jdbc.query("SELECT " + ASSET_COLUMNS + " FROM asset_item a WHERE a.id = :id",
                 Map.of("id", id), ASSET_MAPPER);
         return rows.isEmpty() ? null : rows.get(0);
+    }
+
+    /**
+     * #53 事务级行锁：按 id 升序对素材行加 FOR SHARE 锁，供合成提交在快照校验/写引用期间与删除、副本更新的
+     * FOR UPDATE 锁互斥，消除“检查后-修改前”的竞态窗口。调用方必须处于事务中。
+     */
+    public void lockAssetsForShare(Collection<String> assetIds) {
+        List<String> ids = assetIds == null ? List.of()
+                : assetIds.stream().filter(Objects::nonNull).filter(id -> !id.isBlank()).distinct().sorted().toList();
+        if (ids.isEmpty()) {
+            return;
+        }
+        jdbc.query("SELECT id FROM asset_item WHERE id IN (:ids) ORDER BY id FOR SHARE", Map.of("ids", ids), rs -> null);
+    }
+
+    /**
+     * #53 事务级行锁：对单条素材行加 FOR UPDATE 并返回锁后最新行（含已软删除行，由调用方判定状态）。
+     * 供素材删除确认与副本主动更新共享一致的检查/修改边界。
+     */
+    public AssetRow findAssetForUpdate(String id) {
+        jdbc.query("SELECT id FROM asset_item WHERE id = :id FOR UPDATE", Map.of("id", id), rs -> null);
+        return findAsset(id);
     }
 
     /**
