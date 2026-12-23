@@ -328,7 +328,7 @@ test("工作台单入口壳层：浮窗覆盖画布，宽度与缩放保持不�
   // 点击浮窗外画布收起素材库浮窗
   await assetsButton.click();
   await expect(library).toBeVisible();
-  await pane.click({ position: { x: 980, y: 520 } });
+  await pane.click({ position: { x: 1320, y: 520 } });
   await expect(library).toHaveCount(0);
   await expect(assetsButton).toHaveAttribute("aria-expanded", "false");
 });
