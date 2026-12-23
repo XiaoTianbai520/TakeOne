@@ -244,6 +244,42 @@ class GeneratedAssetCaptureIntegrationTest extends AbstractServerIntegrationTest
     // ------------------------------------------------------------------ 用例 2：幂等（同一任务 + 输出序号）
 
     @Test
+    void projectEditorCanSelectOwnGeneratedAssetButNotAnotherCreators() throws Exception {
+        long projectId = createProject(owner, "编辑者精选项目");
+        addMember(owner, projectId, editorName, "editor");
+        String taskId = UUID.randomUUID().toString();
+        ObjectNode payload = MAPPER.createObjectNode().put("prompt", "编辑者生成产物");
+        insertTask(taskId, editorId, projectId, "image", "running", payload, null, null, null, "canvas");
+        CapturedAsset generated = captureService.capture(new CaptureRequest(editorId, projectId, taskId,
+                "image", "canvas", payload, "provider-x", "model-y", null, null, null,
+                List.of(new Output("editor-output.png", "image/png", png(16, 16, Color.GREEN))))).getFirst();
+        String path = "/api/asset-library/assets/" + generated.assetId();
+
+        TestHttp.Response detail = editor.request("GET", path, null);
+        assertThat(detail.status()).isEqualTo(200);
+        assertThat(detail.data().path("capabilities").path("canCurate").asBoolean()).isTrue();
+        assertThat(outsider.request("PATCH", path, Map.of("expectedVersion", 1, "curated", true)).status())
+                .isIn(403, 404);
+        TestHttp.Response curated = editor.request("PATCH", path, Map.of("expectedVersion", 1, "curated", true));
+        assertThat(curated.status()).as(curated.raw()).isEqualTo(200);
+        assertThat(curated.data().path("id").asText()).isEqualTo(generated.assetId());
+        assertThat(curated.data().path("curated").asBoolean()).isTrue();
+        assertThat(owner.request("GET", path, null).data().path("curated").asBoolean()).isTrue();
+        assertThat(editor.request("PATCH", path, Map.of("expectedVersion", 2, "curated", false)).status()).isEqualTo(200);
+
+        String ownerTaskId = UUID.randomUUID().toString();
+        insertTask(ownerTaskId, ownerId, projectId, "image", "running", payload, null, null, null, "canvas");
+        CapturedAsset other = captureService.capture(new CaptureRequest(ownerId, projectId, ownerTaskId,
+                "image", "canvas", payload, "provider-x", "model-y", null, null, null,
+                List.of(new Output("owner-output.png", "image/png", png(16, 16, Color.BLUE))))).getFirst();
+        String otherPath = "/api/asset-library/assets/" + other.assetId();
+        assertThat(editor.request("GET", otherPath, null).data().path("capabilities").path("canCurate").asBoolean()).isFalse();
+        assertThat(editor.request("PATCH", otherPath, Map.of("expectedVersion", 1, "curated", true)).status())
+                .isIn(403, 404);
+        assertThat(owner.request("PATCH", otherPath, Map.of("expectedVersion", 1, "curated", true)).status()).isEqualTo(200);
+    }
+
+    @Test
     void captureIsIdempotentPerTaskAndOutputIndex() throws Exception {
         long projectId = createProject(owner, "产物幂等项目");
         String taskId = UUID.randomUUID().toString();
