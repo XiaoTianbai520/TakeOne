@@ -104,12 +104,33 @@ function onPanelPointerDown(event: PointerEvent) {
   startMenuMove(event);
 }
 
-function closeByLayer() {
+function panelHasFocus() {
   const element = panelRef.value;
   const active = document.activeElement;
-  const hadFocus = !!element && !!active && element.contains(active);
+  return !!element && !!active && element.contains(active);
+}
+
+function restoreFocus() {
+  void nextTick(() => triggerOf()?.focus({ preventScroll: true }));
+}
+
+let skipWatcherRestore = false;
+
+function closeWithFocusRestore(forceRestore: boolean) {
+  skipWatcherRestore = true;
+  const shouldRestore = forceRestore || panelHasFocus();
   visible.value = false;
-  if (hadFocus) void nextTick(() => triggerOf()?.focus({ preventScroll: true }));
+  if (shouldRestore) restoreFocus();
+}
+
+function closeByEscape() {
+  // 键盘 Esc 主动退出最上层浮窗：即使焦点刚被上层弹层带走，也归还给触发入口。
+  closeWithFocusRestore(true);
+}
+
+function closeByOutside() {
+  // 外部点击关闭时仅在焦点原本属于浮窗时恢复，避免抢走点击目标（如画布输入框）的焦点。
+  closeWithFocusRestore(false);
 }
 
 function normalizePosition() {
@@ -201,6 +222,7 @@ function resizeViewport() {
 
 watch(visible, (value, previous) => {
   if (value) {
+    skipWatcherRestore = false;
     stopInteraction();
     nextTick(() => {
       normalizePosition();
@@ -210,17 +232,17 @@ watch(visible, (value, previous) => {
     unregister = registerFloating({
       id: "agent",
       element: () => panelRef.value ?? null,
-      onEscape: closeByLayer,
-      onOutside: closeByLayer,
+      onEscape: closeByEscape,
+      onOutside: closeByOutside,
     });
   } else if (previous) {
-    const element = panelRef.value;
-    const active = document.activeElement;
-    const hadFocus = !!element && !!active && element.contains(active);
+    const hadFocus = panelHasFocus();
+    const skipRestore = skipWatcherRestore;
+    skipWatcherRestore = false;
     stopInteraction();
     unregister?.();
     unregister = undefined;
-    if (hadFocus) void nextTick(() => triggerOf()?.focus({ preventScroll: true }));
+    if (hadFocus && !skipRestore) restoreFocus();
   }
 }, { flush: "sync" });
 

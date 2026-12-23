@@ -262,7 +262,14 @@ test("工作台单入口壳层：浮窗覆盖画布，宽度与缩放保持不�
   await expect(documentTab).toHaveAttribute("aria-selected", "true");
   const documentPanel = page.locator(".documentPanel");
   await expect(documentPanel).toBeVisible();
-  await expect(documentPanel.locator(".fileTree")).toBeVisible();
+  const documentFiles = page.locator("#workspaceFiles");
+  const filesToggle = documentPanel.getByRole("button", { name: "文件树" });
+  await expect(documentFiles).toHaveCount(0);
+  await filesToggle.click();
+  await expect(documentFiles.locator(".fileTree")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(documentFiles).toHaveCount(0);
+  await expect(filesToggle).toBeFocused();
 
   // 文档模式可独立打开素材库，收起浮窗后文档保持打开
   await assetsButton.click();
@@ -658,7 +665,9 @@ test("助手显示流式回复，刷新后恢复历史对话", async ({ page }) 
   await agentButton.click();
   await expect(agentPanel).toBeVisible();
   await expect(agentButton).toHaveAttribute("aria-expanded", "true");
-  await agentPanel.getByRole("textbox", { name: "消息", exact: true }).fill(prompt);
+  const messageBox = agentPanel.getByRole("textbox", { name: "消息", exact: true });
+  await expect(messageBox).toHaveAttribute("contenteditable", "true", { timeout: 15000 });
+  await messageBox.fill(prompt);
   await agentPanel.getByRole("button", { name: "发送消息" }).click();
   const messages = agentPanel.getByRole("region", { name: "对话消息" });
   await expect(messages).toContainText(prompt);
