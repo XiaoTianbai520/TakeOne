@@ -54,6 +54,22 @@ async function register(page: Page) {
   };
   const registered = await page.request.post("/api/auth/register", { data: account });
   await expect(registered).toBeOK();
+  const saved = await page.request.put("/api/settings/save", {
+    data: {
+      settings: {
+        providers: [{
+          id: "local",
+          label: "测试模型",
+          protocol: "openai-completions",
+          apiUrl: "http://127.0.0.1:9/v1",
+          apiKey: "local-only",
+          enabled: true,
+          models: [{ id: "studio", label: "测试助手" }],
+        }],
+      },
+    },
+  });
+  await expect(saved).toBeOK();
   return account;
 }
 
