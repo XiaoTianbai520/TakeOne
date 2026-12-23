@@ -467,10 +467,14 @@ public class RustFsObjectStorage implements ObjectStorage {
                 List<ObjectIdentifier> identifiers = batch.stream()
                         .map(k -> ObjectIdentifier.builder().key(k).build())
                         .toList();
-                client().deleteObjects(DeleteObjectsRequest.builder()
+                var response = client().deleteObjects(DeleteObjectsRequest.builder()
                         .bucket(properties.getBucket())
                         .delete(Delete.builder().objects(identifiers).quiet(true).build())
                         .build());
+                if (!response.errors().isEmpty()) {
+                    LOG.warn("event=storage_batch_delete_failed failureCount={}", response.errors().size());
+                    throw new StorageUnavailableException("STORAGE_PARTIAL_DELETE");
+                }
                 deleted += identifiers.size();
             }
             return deleted;

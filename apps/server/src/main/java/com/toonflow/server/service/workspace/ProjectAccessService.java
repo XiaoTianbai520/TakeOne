@@ -13,7 +13,8 @@ import com.toonflow.server.mapper.WorkspaceProjectMemberMapper;
 import com.toonflow.server.service.DataSnapshotSyncService;
 import com.toonflow.server.service.migration.LegacyStorageMigrationRepository;
 import com.toonflow.server.service.user.UserIdentity;
-import com.toonflow.server.storage.ObjectStorage;
+import com.toonflow.server.service.storage.StorageCleanupService;
+import java.io.UncheckedIOException;
 import java.io.IOException;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
@@ -59,7 +60,7 @@ public class ProjectAccessService {
     private final SysUserMapper userMapper;
     private final UserIdentity identity;
     private final WorkspaceService workspace;
-    private final ObjectStorage storage;
+    private final StorageCleanupService cleanup;
     private final DataSnapshotSyncService snapshots;
     private final LegacyStorageMigrationRepository migration;
     private final TransactionTemplate transaction;
@@ -67,7 +68,7 @@ public class ProjectAccessService {
 
     public ProjectAccessService(PathSandbox sandbox, WorkspaceProjectMapper projectMapper,
             WorkspaceProjectMemberMapper memberMapper, SysUserMapper userMapper, UserIdentity identity,
-            WorkspaceService workspace, ObjectStorage storage, DataSnapshotSyncService snapshots,
+            WorkspaceService workspace, StorageCleanupService cleanup, DataSnapshotSyncService snapshots,
             LegacyStorageMigrationRepository migration, PlatformTransactionManager transactionManager,
             @Value("${toonflow.data-dir}") String dataDirectory) {
         this.sandbox = sandbox;
@@ -76,7 +77,7 @@ public class ProjectAccessService {
         this.userMapper = userMapper;
         this.identity = identity;
         this.workspace = workspace;
-        this.storage = storage;
+        this.cleanup = cleanup;
         this.snapshots = snapshots;
         this.migration = migration;
         this.transaction = new TransactionTemplate(transactionManager);
@@ -248,18 +249,35 @@ public class ProjectAccessService {
     }
 
     public void delete(long projectId, long userId) throws IOException {
-        ProjectAccess access = access(projectId, userId).requireOwner();
         boolean cutover = migration.cutoverActive();
-        if (!cutover) {
-            // 一次性切换期间旧本地目录只保留作回滚证据，不随项目删除而清理。
-            workspace.purgeProjectDirectory(access.projectKey());
+        try {
+            transaction.executeWithoutResult(status -> {
+                cleanup.lockProject(projectId);
+                WorkspaceProject project = projectMapper.selectById(projectId);
+                if (project == null) {
+                    Long deletedOwner = cleanup.deletedProjectOwner(projectId);
+                    if (deletedOwner == null) {
+                        throw notFound();
+                    }
+                    if (deletedOwner != userId) {
+                        throw forbidden("仅项目所有者可执行此操作");
+                    }
+                    return;
+                }
+                ProjectAccess access = accessOf(project, userId).requireOwner();
+                if (!cutover) {
+                    try {
+                        workspace.purgeProjectDirectory(access.projectKey());
+                    } catch (IOException exception) {
+                        throw new UncheckedIOException(exception);
+                    }
+                }
+                removeProjectRecords(project);
+            });
+        } catch (UncheckedIOException exception) {
+            throw exception.getCause();
         }
-        cleanupLogicalObjects(projectId);
-        transaction.executeWithoutResult(status -> {
-            memberMapper.delete(Wrappers.<WorkspaceProjectMember>lambdaQuery()
-                    .eq(WorkspaceProjectMember::getProjectId, projectId));
-            projectMapper.deleteById(projectId);
-        });
+        cleanup.clean("project", projectId);
         if (!cutover) {
             snapshots.requestUserSync(userId);
         }
@@ -423,22 +441,22 @@ public class ProjectAccessService {
     }
 
     public void deleteProjectRecords(long projectId) {
-        cleanupLogicalObjects(projectId);
         transaction.executeWithoutResult(status -> {
-            memberMapper.delete(Wrappers.<WorkspaceProjectMember>lambdaQuery()
-                    .eq(WorkspaceProjectMember::getProjectId, projectId));
-            projectMapper.deleteById(projectId);
+            cleanup.lockProject(projectId);
+            WorkspaceProject project = projectMapper.selectById(projectId);
+            if (project != null) {
+                removeProjectRecords(project);
+            }
         });
+        cleanup.clean("project", projectId);
     }
 
-    /** 项目删除后清理逻辑工作区文件的不可变对象前缀（数据库行由外键级联删除）；对象清理失败只告警不阻塞删除。 */
-    private void cleanupLogicalObjects(long projectId) {
-        try {
-            storage.deletePrefix("projects/" + projectId + "/files/");
-        } catch (RuntimeException cleanupFailure) {
-            LOG.warn("event=project_files_object_cleanup_failed projectId={} errorType={}", projectId,
-                    cleanupFailure.getClass().getSimpleName());
-        }
+    private void removeProjectRecords(WorkspaceProject project) {
+        long projectId = project.getId();
+        cleanup.registerProject(projectId, project.getOwnerUserId());
+        memberMapper.delete(Wrappers.<WorkspaceProjectMember>lambdaQuery()
+                .eq(WorkspaceProjectMember::getProjectId, projectId));
+        projectMapper.deleteById(projectId);
     }
 
     public void removeMemberRecord(long projectId, long userId) {
