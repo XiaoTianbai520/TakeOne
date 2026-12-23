@@ -277,6 +277,7 @@ public class AssetLibraryToolkit {
         List<DeleteBlocking> blocking = impact.blocking() == null ? List.of() : impact.blocking();
         Map<String, Object> result = new LinkedHashMap<>();
         if (!blocking.isEmpty()) {
+            cancelQuietly(cleanAssetId, token);
             result.put("ok", false);
             result.put("deleted", false);
             result.put("blocked", true);
@@ -293,7 +294,13 @@ public class AssetLibraryToolkit {
         QuestionRequest request = new QuestionRequest(
                 "删除素材确认", deleteDetail(impact), List.of(CONFIRM_DELETE, CANCEL_DELETE), null);
         String activeToolCallId = context.activeToolCallIdSupplier() == null ? null : context.activeToolCallIdSupplier().get();
-        QuestionAnswer answer = context.questionSession().ask(activeToolCallId, request);
+        QuestionAnswer answer;
+        try {
+            answer = context.questionSession().ask(activeToolCallId, request);
+        } catch (RuntimeException exception) {
+            cancelQuietly(cleanAssetId, token);
+            throw exception;
+        }
         if (answer == null || Boolean.TRUE.equals(answer.skipped()) || !CONFIRM_DELETE.equals(answer.answer())) {
             cancelQuietly(cleanAssetId, token);
             result.put("ok", true);
@@ -311,6 +318,7 @@ public class AssetLibraryToolkit {
             result.put("message", "素材已删除；项目副本、画布引用与历史对话保留，但不再随原件更新");
             return toJson(result);
         } catch (BusinessException exception) {
+            cancelQuietly(cleanAssetId, token);
             result.put("ok", false);
             result.put("deleted", false);
             result.put("assetId", cleanAssetId);

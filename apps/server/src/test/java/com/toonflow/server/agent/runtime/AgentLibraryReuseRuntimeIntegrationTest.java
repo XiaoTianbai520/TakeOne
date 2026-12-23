@@ -12,11 +12,16 @@ import com.toonflow.server.agent.multi.SpecialistRole;
 import com.toonflow.server.agent.tools.AgentToolContext;
 import com.toonflow.server.agent.tools.AgentToolkitAssembler;
 import com.toonflow.server.agent.tools.AssetLibraryToolkit;
+import com.toonflow.server.agent.tools.WorkspaceToolkit;
 import com.toonflow.server.common.BusinessException;
 import com.toonflow.server.service.asset.AssetDtos;
 import com.toonflow.server.service.asset.AssetLibraryService;
+import com.toonflow.server.service.workspace.ProjectAccess;
+import com.toonflow.server.service.workspace.ProjectAccessService;
+import com.toonflow.server.service.workspacefile.WorkspaceFileService;
 import com.toonflow.server.support.AbstractServerIntegrationTest;
 import com.toonflow.server.support.TestHttp;
+import com.toonflow.server.support.TestStorage;
 import io.agentscope.core.message.Base64Source;
 import io.agentscope.core.message.ImageBlock;
 import io.agentscope.core.message.Msg;
@@ -31,6 +36,7 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -43,6 +49,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import javax.imageio.ImageIO;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -52,6 +59,7 @@ import org.junit.jupiter.api.Test;
  */
 class AgentLibraryReuseRuntimeIntegrationTest extends AbstractServerIntegrationTest {
     private static final String PASSWORD = "Reuse-Pass-12345abc";
+    private static final String ASSETS = "/api/asset-library/assets";
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final HttpClient RAW = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(10))
@@ -193,10 +201,15 @@ class AgentLibraryReuseRuntimeIntegrationTest extends AbstractServerIntegrationT
                 .questionSession(session)
                 .activeToolCallIdSupplier(() -> "call-import-1")
                 .build();
-        AssetLibraryToolkit confirmingToolkit = new AssetLibraryToolkit(confirmedCtx, assetLibraryService, MAPPER);
-        int projectTotalBefore = projectLibraryTotal(p1);
-        ExecutorService pool = Executors.newSingleThreadExecutor();
-        try {
+            AssetLibraryToolkit confirmingToolkit = new AssetLibraryToolkit(confirmedCtx, assetLibraryService, MAPPER);
+            int projectTotalBefore = projectLibraryTotal(p1);
+            long targetRowsBeforeCancel = projectAssetRowCount(p1);
+            long sourceCopyRowsBeforeCancel = count("SELECT count(*) FROM asset_item WHERE source_asset_id = '"
+                    + imageId + "'");
+            long copyOpsBeforeCancel = count("SELECT count(*) FROM asset_copy_operation WHERE target_project_id = " + p1);
+            long objectsBeforeCancel = objectCount();
+            ExecutorService pool = Executors.newSingleThreadExecutor();
+            try {
             Future<String> cancelled = pool.submit(() -> confirmingToolkit.copyLibraryAssetToProject(imageId, null));
             awaitEvents(events, 1);
             QuestionEvent first = events.get(0);
@@ -210,9 +223,15 @@ class AgentLibraryReuseRuntimeIntegrationTest extends AbstractServerIntegrationT
                     new QuestionAnswerInput("取消", null, null, null));
             JsonNode cancelResult = json(cancelled.get(10, TimeUnit.SECONDS));
             assertThat(cancelResult.path("copied").asBoolean()).isFalse();
-            assertThat(cancelResult.path("cancelled").asBoolean()).isTrue();
-            assertThat(projectLibraryTotal(p1)).as("取消导入后项目素材数量不变").isEqualTo(projectTotalBefore);
-            assertThat(projectAssetIds(p1)).doesNotContain(imageId);
+                assertThat(cancelResult.path("cancelled").asBoolean()).isTrue();
+                assertThat(projectLibraryTotal(p1)).as("取消导入后项目素材数量不变").isEqualTo(projectTotalBefore);
+                assertThat(projectAssetIds(p1)).doesNotContain(imageId);
+                assertThat(projectAssetRowCount(p1)).isEqualTo(targetRowsBeforeCancel);
+                assertThat(count("SELECT count(*) FROM asset_item WHERE source_asset_id = '" + imageId + "'"))
+                        .isEqualTo(sourceCopyRowsBeforeCancel);
+                assertThat(count("SELECT count(*) FROM asset_copy_operation WHERE target_project_id = " + p1))
+                        .isEqualTo(copyOpsBeforeCancel);
+                assertThat(objectCount()).as("取消导入不得复制对象").isEqualTo(objectsBeforeCancel);
 
             // 确认导入：生成独立项目副本，项目成员可见，但隐藏私密来源谱系
             Future<String> confirmed = pool.submit(() -> confirmingToolkit.copyLibraryAssetToProject(imageId, null));
@@ -282,6 +301,297 @@ class AgentLibraryReuseRuntimeIntegrationTest extends AbstractServerIntegrationT
                     "/api/asset-library/assets?scope=project&projectId=" + revokedProject, null);
             assertThat(afterRevocation.status()).isEqualTo(200);
             assertThat(afterRevocation.data().path("total").asInt()).isZero();
+        } finally {
+            pool.shutdownNow();
+            session.dispose();
+        }
+    }
+
+    @Test
+    void externalProjectMaterialImportRequiresConfirmationAndCreatesIndependentCopyWithNoCancelSideEffects()
+            throws Exception {
+        String m = marker();
+        long targetProject = createProject(alice, "外项目导入目标-" + m);
+        long sourceProject = createProject(alice, "外项目导入来源-" + m);
+        addMember(alice, targetProject, bobName, "editor");
+        byte[] imageBytes = png(36, 28, new Color(120, 40, 160));
+        String imageName = "外项目素材-" + m + ".png";
+        String externalAssetId = upload(alice, "project", sourceProject, imageName, "image/png", imageBytes, "image/png")
+                .path("id").asText();
+
+        String workspaceDir = "/tmp/toonflow-agent-ws-ext-" + m;
+        List<QuestionEvent> events = new CopyOnWriteArrayList<>();
+        UserQuestionBridge.QuestionSession session = questionBridge.openSession(
+                String.valueOf(aliceId), workspaceDir, events::add, null);
+        ExecutorService pool = Executors.newSingleThreadExecutor();
+        try {
+            long targetRowsBefore = projectAssetRowCount(targetProject);
+            long copyOpsBefore = count("SELECT count(*) FROM asset_copy_operation WHERE target_project_id = "
+                    + targetProject);
+            long sourceRowsBefore = count("SELECT count(*) FROM asset_item WHERE source_asset_id = '"
+                    + externalAssetId + "'");
+            long objectsBefore = objectCount();
+
+            // 无确认会话不得静默复制，也不写入任何对象/元数据
+            AssetLibraryToolkit noConfirmToolkit = new AssetLibraryToolkit(
+                    AgentToolContext.builder(aliceId, "/tmp/toonflow-agent-test").projectId(targetProject).build(),
+                    assetLibraryService, MAPPER);
+            assertThatThrownBy(() -> noConfirmToolkit.copyLibraryAssetToProject(externalAssetId, targetProject))
+                    .isInstanceOf(IllegalStateException.class);
+            assertNoCopySideEffects(targetProject, externalAssetId, targetRowsBefore, sourceRowsBefore,
+                    copyOpsBefore, objectsBefore);
+
+            // 取消导入：说明来源项目、目标项目与共享影响；不创建副本、不复制对象、不写共享元数据
+            AssetLibraryToolkit cancelToolkit = questionToolkit(aliceId, targetProject, session,
+                    "call-ext-cancel-" + m);
+            Future<String> cancelled = pool.submit(
+                    () -> cancelToolkit.copyLibraryAssetToProject(externalAssetId, targetProject));
+            awaitEvents(events, 1);
+            QuestionEvent cancelQuestion = events.get(0);
+            assertThat(cancelQuestion.type()).isEqualTo("question");
+            assertThat(cancelQuestion.toolCallId()).isEqualTo("call-ext-cancel-" + m);
+            assertThat(cancelQuestion.title()).isEqualTo("导入素材到项目确认");
+            assertThat(cancelQuestion.question())
+                    .contains(imageName)
+                    .contains("来自项目 " + sourceProject)
+                    .contains("ID " + targetProject)
+                    .contains("独立副本")
+                    .contains("项目成员可见")
+                    .contains("共享影响");
+            assertThat(cancelQuestion.options()).containsExactly("确认导入", "取消");
+            questionBridge.answerQuestion(String.valueOf(aliceId), workspaceDir, cancelQuestion.callId(),
+                    new QuestionAnswerInput("取消", null, null, null));
+            JsonNode cancelledResult = json(cancelled.get(10, TimeUnit.SECONDS));
+            assertThat(cancelledResult.path("copied").asBoolean()).isFalse();
+            assertThat(cancelledResult.path("cancelled").asBoolean()).isTrue();
+            assertNoCopySideEffects(targetProject, externalAssetId, targetRowsBefore, sourceRowsBefore,
+                    copyOpsBefore, objectsBefore);
+            assertThat(alice.request("GET", ASSETS + "/" + externalAssetId, null).data()
+                    .path("version").asLong()).isEqualTo(1L);
+
+            // 确认导入：目标项目内生成独立副本与独立对象，元数据可追溯来源项目
+            AssetLibraryToolkit confirmToolkit = questionToolkit(aliceId, targetProject, session,
+                    "call-ext-confirm-" + m);
+            Future<String> confirmed = pool.submit(
+                    () -> confirmToolkit.copyLibraryAssetToProject(externalAssetId, targetProject));
+            awaitEvents(events, 2);
+            questionBridge.answerQuestion(String.valueOf(aliceId), workspaceDir, events.get(1).callId(),
+                    new QuestionAnswerInput("确认导入", null, null, null));
+            JsonNode copyResult = json(confirmed.get(10, TimeUnit.SECONDS));
+            assertThat(copyResult.path("copied").asBoolean()).isTrue();
+            String copyId = copyResult.path("assetId").asText();
+            assertThat(copyId).isNotBlank().isNotEqualTo(externalAssetId);
+            assertThat(copyResult.path("scope").asText()).isEqualTo("project");
+            assertThat(copyResult.path("projectId").asLong()).isEqualTo(targetProject);
+            assertThat(copyResult.path("name").asText()).isEqualTo(imageName);
+            long targetRowsAfterCopy = targetRowsBefore + 1;
+            long objectsAfterCopy = objectCount();
+            assertThat(projectAssetRowCount(targetProject)).isEqualTo(targetRowsAfterCopy);
+            assertThat(objectsAfterCopy).isGreaterThan(objectsBefore);
+            assertThat(count("SELECT count(*) FROM asset_item WHERE id = '" + copyId + "' AND origin = 'copied'"
+                    + " AND source_asset_id = '" + externalAssetId + "' AND source_scope = 'project'"
+                    + " AND source_project_id = " + sourceProject + " AND shared_by_user_id = " + aliceId
+                    + " AND shared_at IS NOT NULL AND deleted_at IS NULL")).isEqualTo(1L);
+            assertThat(queryString("SELECT object_key FROM asset_item WHERE id = '" + copyId + "'"))
+                    .isNotEqualTo(queryString("SELECT object_key FROM asset_item WHERE id = '" + externalAssetId + "'"));
+            TestHttp.Response bobView = bob.request("GET", ASSETS + "/" + copyId, null);
+            assertThat(bobView.status()).as(bobView.raw()).isEqualTo(200);
+            assertThat(bobView.data().path("projectId").asLong()).isEqualTo(targetProject);
+            assertThat(bobView.data().path("sourceProjectId").asLong()).isEqualTo(sourceProject);
+            assertThat(rawBytes(bob, ASSETS + "/" + copyId + "/raw")).isEqualTo(imageBytes);
+            assertThat(bob.request("GET", ASSETS + "/" + externalAssetId, null).status()).isIn(403, 404);
+            assertThat(alice.request("GET", ASSETS + "/" + externalAssetId, null).data()
+                    .path("version").asLong()).isEqualTo(1L);
+
+            // 重复调用确认：复用同一目标项目副本，不新增素材或对象
+            AssetLibraryToolkit repeatToolkit = questionToolkit(aliceId, targetProject, session,
+                    "call-ext-repeat-" + m);
+            Future<String> repeated = pool.submit(
+                    () -> repeatToolkit.copyLibraryAssetToProject(externalAssetId, targetProject));
+            awaitEvents(events, 3);
+            questionBridge.answerQuestion(String.valueOf(aliceId), workspaceDir, events.get(2).callId(),
+                    new QuestionAnswerInput("确认导入", null, null, null));
+            JsonNode repeatedResult = json(repeated.get(10, TimeUnit.SECONDS));
+            assertThat(repeatedResult.path("copied").asBoolean()).isTrue();
+            assertThat(repeatedResult.path("assetId").asText()).isEqualTo(copyId);
+            assertThat(projectAssetRowCount(targetProject)).isEqualTo(targetRowsAfterCopy);
+            assertThat(objectCount()).isEqualTo(objectsAfterCopy);
+
+            // 非来源项目成员不能借助手复制外部项目素材：不弹确认、不写入
+            AssetLibraryToolkit bobToolkit = new AssetLibraryToolkit(
+                    AgentToolContext.builder(bobId, "/tmp/toonflow-agent-test-bob").projectId(targetProject).build(),
+                    assetLibraryService, MAPPER);
+            assertThatThrownBy(() -> bobToolkit.copyLibraryAssetToProject(externalAssetId, targetProject))
+                    .isInstanceOf(BusinessException.class)
+                    .satisfies(ex -> assertThat(((BusinessException) ex).getStatus()).isIn(403, 404));
+            assertThat(events).hasSize(3);
+            assertThat(projectAssetRowCount(targetProject)).isEqualTo(targetRowsAfterCopy);
+
+            // 确认等待期间撤销来源项目成员资格：不能沿用确认前授权
+            long revocableSource = createProject(bob, "可撤权来源-" + m);
+            addMember(bob, revocableSource, aliceName, "editor");
+            String revocableId = upload(bob, "project", revocableSource, "待撤权素材-" + m + ".txt", "text/plain",
+                    "撤权后不可复制".getBytes(StandardCharsets.UTF_8), "text/plain").path("id").asText();
+            long rowsBeforeRevoke = projectAssetRowCount(targetProject);
+            long objectsBeforeRevoke = objectCount();
+            AssetLibraryToolkit revokeToolkit = questionToolkit(aliceId, targetProject, session,
+                    "call-ext-revoke-" + m);
+            Future<String> revoking = pool.submit(
+                    () -> revokeToolkit.copyLibraryAssetToProject(revocableId, targetProject));
+            awaitEvents(events, 4);
+            TestHttp.Response removed = bob.request("DELETE",
+                    "/api/workspaces/projects/" + revocableSource + "/members/" + aliceId, null);
+            assertThat(removed.status()).as(removed.raw()).isEqualTo(200);
+            questionBridge.answerQuestion(String.valueOf(aliceId), workspaceDir, events.get(3).callId(),
+                    new QuestionAnswerInput("确认导入", null, null, null));
+            assertThatThrownBy(() -> revoking.get(10, TimeUnit.SECONDS))
+                    .hasCauseInstanceOf(BusinessException.class);
+            assertThat(projectAssetRowCount(targetProject)).isEqualTo(rowsBeforeRevoke);
+            assertThat(objectCount()).isEqualTo(objectsBeforeRevoke);
+        } finally {
+            pool.shutdownNow();
+            session.dispose();
+        }
+    }
+
+    @Test
+    void cutoverDisablesLegacyDirectoryButKeepsAssistantLibraryAndWorkspaceToolsWorking() throws Exception {
+        String m = marker();
+        try {
+            exec("UPDATE storage_migration_state SET phase = 'cutover', cutover_at = now() WHERE id = 1");
+            TestHttp.Response legacy = alice.request("GET", "/api/assets/list", null);
+            assertThat(legacy.status()).as(legacy.raw()).isEqualTo(409);
+            assertThat(legacy.errorCode()).isEqualTo("LEGACY_STORAGE_DISABLED");
+
+            long project = createProject(alice, "切换后工具项目-" + m);
+            ProjectAccess access = bean(ProjectAccessService.class).access(project, aliceId);
+            assertThat(access.logicalWorkspace()).isTrue();
+            assertThat(access.workspaceRef()).isEqualTo("logical://project/" + project + "/workspace");
+            assertThat(Files.exists(access.directory())).as("cutover 后不再创建旧本地项目目录").isFalse();
+
+            AgentToolContext context = AgentToolContext.builder(aliceId, access.workspaceRef())
+                    .projectId(project).build();
+            Toolkit mainToolkit = assembler.assemble(context);
+            assertThat(mainToolkit.getToolNames()).contains("searchLibraryAssets", "listLibraryFolders",
+                    "organizeLibraryAsset", "copyLibraryAssetToProject", "deleteLibraryAsset")
+                    .doesNotContain("assetOperator");
+            for (SpecialistRole role : SpecialistRole.values()) {
+                Toolkit roleToolkit = assembler.assembleForRole(context, List.of(), role, null);
+                assertThat(roleToolkit.getToolNames()).as("角色 %s", role)
+                        .contains("searchLibraryAssets", "copyLibraryAssetToProject", "deleteLibraryAsset")
+                        .doesNotContain("assetOperator");
+            }
+
+            byte[] bytes = png(20, 20, new Color(20, 160, 120));
+            String assetId = upload(alice, "personal", null, "切换后个人素材-" + m + ".png", "image/png",
+                    bytes, "image/png").path("id").asText();
+            AssetLibraryToolkit toolkit = new AssetLibraryToolkit(context, assetLibraryService, MAPPER);
+            JsonNode searched = json(toolkit.searchLibraryAssets(null, null, null, null, null, 50));
+            assertThat(searched.path("ok").asBoolean()).isTrue();
+            assertThat(assetIds(searched.path("items"))).contains(assetId);
+
+            WorkspaceToolkit workspaceToolkit = new WorkspaceToolkit(
+                    context, bean(WorkspaceFileService.class), MAPPER);
+            String path = "cutover/" + m + ".txt";
+            workspaceToolkit.write(path, "切换后逻辑工作区写入");
+            assertThat(workspaceToolkit.read(path, null, null)).contains("切换后逻辑工作区写入");
+            assertThat(logicalWorkspaceExists(project, aliceId, path)).isTrue();
+        } finally {
+            exec("UPDATE storage_migration_state SET phase = 'legacy', cutover_at = NULL WHERE id = 1");
+        }
+    }
+
+    @Test
+    void assistantDeletionUsesServerConfirmationTokenAndRejectsForgedExpiredCrossAccountAndCrossTargetTokens()
+            throws Exception {
+        String m = marker();
+        long project = createProject(alice, "助手删除令牌项目-" + m);
+        addMember(alice, project, bobName, "editor");
+        JsonNode assetA = upload(alice, "project", project, "令牌素材A-" + m + ".txt", "text/plain",
+                "A".getBytes(StandardCharsets.UTF_8), "text/plain");
+        JsonNode assetB = upload(alice, "project", project, "令牌素材B-" + m + ".txt", "text/plain",
+                "B".getBytes(StandardCharsets.UTF_8), "text/plain");
+        String aId = assetA.path("id").asText();
+        String bId = assetB.path("id").asText();
+        long aVersion = assetA.path("version").asLong();
+        long bVersion = assetB.path("version").asLong();
+
+        // 直调服务：伪造/跨账号/跨目标令牌一律拒绝且不删除
+        AssetDtos.AssetDeleteImpactView impactA = assetLibraryService.preflightDelete(aliceId, aId);
+        assertThat(impactA.expectedVersion()).isEqualTo(aVersion);
+        assertThatThrownBy(() -> assetLibraryService.deleteAsset(aliceId, aId, aVersion, true, "forged-" + m))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(ex -> {
+                    assertThat(((BusinessException) ex).getStatus()).isEqualTo(404);
+                    assertThat(errorCode((BusinessException) ex)).isEqualTo("DELETE_CONFIRMATION_INVALID");
+                });
+        assertThatThrownBy(() -> assetLibraryService.deleteAsset(bobId, aId, aVersion, true, impactA.token()))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(ex -> {
+                    assertThat(((BusinessException) ex).getStatus()).isEqualTo(404);
+                    assertThat(errorCode((BusinessException) ex)).isEqualTo("DELETE_CONFIRMATION_INVALID");
+                });
+        assertThatThrownBy(() -> assetLibraryService.deleteAsset(aliceId, bId, bVersion, true, impactA.token()))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(ex -> {
+                    assertThat(((BusinessException) ex).getStatus()).isEqualTo(404);
+                    assertThat(errorCode((BusinessException) ex)).isEqualTo("DELETE_CONFIRMATION_INVALID");
+                });
+        assertThat(alice.request("GET", ASSETS + "/" + aId, null).status()).isEqualTo(200);
+        assertThat(alice.request("GET", ASSETS + "/" + bId, null).status()).isEqualTo(200);
+
+        String workspaceDir = "/tmp/toonflow-agent-ws-del-" + m;
+        List<QuestionEvent> events = new CopyOnWriteArrayList<>();
+        UserQuestionBridge.QuestionSession session = questionBridge.openSession(
+                String.valueOf(aliceId), workspaceDir, events::add, null);
+        ExecutorService pool = Executors.newSingleThreadExecutor();
+        try {
+            // 助手删除确认等待期间令牌过期：确认后不删除
+            AssetLibraryToolkit expiringToolkit = questionToolkit(aliceId, project, session,
+                    "call-del-expire-" + m);
+            Future<String> expiring = pool.submit(() -> expiringToolkit.deleteLibraryAsset(aId, null));
+            awaitEvents(events, 1);
+            QuestionEvent deleteQuestion = events.get(0);
+            assertThat(deleteQuestion.title()).isEqualTo("删除素材确认");
+            assertThat(deleteQuestion.options()).containsExactly("确认删除", "取消");
+            exec("UPDATE asset_delete_confirmation SET expires_at = now() - interval '1 minute'"
+                    + " WHERE asset_id = '" + aId + "' AND user_id = " + aliceId + " AND status = 'pending'");
+            questionBridge.answerQuestion(String.valueOf(aliceId), workspaceDir, deleteQuestion.callId(),
+                    new QuestionAnswerInput("确认删除", null, null, null));
+            JsonNode expiredResult = json(expiring.get(10, TimeUnit.SECONDS));
+            assertThat(expiredResult.path("ok").asBoolean()).isFalse();
+            assertThat(expiredResult.path("deleted").asBoolean()).isFalse();
+            assertThat(expiredResult.path("code").asText()).isEqualTo("DELETE_CONFIRMATION_EXPIRED");
+            assertThat(alice.request("GET", ASSETS + "/" + aId, null).status()).isEqualTo(200);
+
+            // 项目成员在确认等待期间被移出：确认后权限复核失败且不删除
+            String bobWorkspace = "/tmp/toonflow-agent-ws-del-bob-" + m;
+            List<QuestionEvent> bobEvents = new CopyOnWriteArrayList<>();
+            UserQuestionBridge.QuestionSession bobSession = questionBridge.openSession(
+                    String.valueOf(bobId), bobWorkspace, bobEvents::add, null);
+            try {
+                AssetLibraryToolkit bobToolkit = questionToolkit(bobId, project, bobSession,
+                        "call-del-revoke-" + m);
+                Future<String> revoked = pool.submit(() -> bobToolkit.deleteLibraryAsset(aId, null));
+                awaitEvents(bobEvents, 1);
+                TestHttp.Response removal = alice.request("DELETE",
+                        "/api/workspaces/projects/" + project + "/members/" + bobId, null);
+                assertThat(removal.status()).as(removal.raw()).isEqualTo(200);
+                questionBridge.answerQuestion(String.valueOf(bobId), bobWorkspace, bobEvents.get(0).callId(),
+                        new QuestionAnswerInput("确认删除", null, null, null));
+                JsonNode revokedResult = json(revoked.get(10, TimeUnit.SECONDS));
+                assertThat(revokedResult.path("ok").asBoolean()).isFalse();
+                assertThat(revokedResult.path("deleted").asBoolean()).isFalse();
+                assertThat(revokedResult.path("code").asText()).isIn("ASSET_NOT_FOUND", "FORBIDDEN_ROLE");
+                assertThat(alice.request("GET", ASSETS + "/" + aId, null).status()).isEqualTo(200);
+                // 被移出后再次调用：预检即拒绝，不再弹确认卡片
+                assertThatThrownBy(() -> bobToolkit.deleteLibraryAsset(aId, null))
+                        .isInstanceOf(BusinessException.class)
+                        .satisfies(ex -> assertThat(((BusinessException) ex).getStatus()).isIn(403, 404));
+                assertThat(bobEvents).hasSize(1);
+            } finally {
+                bobSession.dispose();
+            }
         } finally {
             pool.shutdownNow();
             session.dispose();
@@ -538,5 +848,77 @@ class AgentLibraryReuseRuntimeIntegrationTest extends AbstractServerIntegrationT
         String id = response.data().path("id").asText();
         assertThat(id).isNotBlank();
         return id;
+    }
+
+    private AssetLibraryToolkit questionToolkit(
+            long actorId,
+            long projectId,
+            UserQuestionBridge.QuestionSession session,
+            String callId) {
+        AgentToolContext context = AgentToolContext.builder(actorId, "/tmp/toonflow-agent-test")
+                .projectId(projectId)
+                .questionSession(session)
+                .activeToolCallIdSupplier(() -> callId)
+                .build();
+        return new AssetLibraryToolkit(context, assetLibraryService, MAPPER);
+    }
+
+    private long objectCount() {
+        String prefix = storageKeyPrefix();
+        return TestStorage.listKeys(storageConfig(), storageBucket()).stream()
+                .filter(key -> key.startsWith(prefix))
+                .count();
+    }
+
+    private long projectAssetRowCount(long projectId) throws Exception {
+        return count("SELECT count(*) FROM asset_item WHERE scope = 'project' AND project_id = " + projectId
+                + " AND deleted_at IS NULL");
+    }
+
+    private void assertNoCopySideEffects(long targetProjectId, String sourceAssetId, long targetRowsBefore,
+            long sourceRowsBefore, long copyOpsBefore, long objectsBefore) throws Exception {
+        assertThat(projectAssetRowCount(targetProjectId)).isEqualTo(targetRowsBefore);
+        assertThat(count("SELECT count(*) FROM asset_item WHERE source_asset_id = '" + sourceAssetId + "'"))
+                .isEqualTo(sourceRowsBefore);
+        assertThat(count("SELECT count(*) FROM asset_copy_operation WHERE target_project_id = " + targetProjectId))
+                .isEqualTo(copyOpsBefore);
+        assertThat(objectCount()).isEqualTo(objectsBefore);
+    }
+
+    private void exec(String sqlText) throws Exception {
+        sql(statement -> {
+            try {
+                statement.execute(sqlText);
+            } catch (Exception exception) {
+                throw new IllegalStateException(exception);
+            }
+        });
+    }
+
+    private long count(String sqlText) throws Exception {
+        String value = queryString(sqlText);
+        return value == null ? 0L : Long.parseLong(value);
+    }
+
+    private String queryString(String sqlText) throws Exception {
+        AtomicReference<String> holder = new AtomicReference<>();
+        sql(statement -> {
+            try (var result = statement.executeQuery(sqlText)) {
+                if (result.next()) {
+                    holder.set(result.getString(1));
+                }
+            } catch (Exception exception) {
+                throw new IllegalStateException(exception);
+            }
+        });
+        return holder.get();
+    }
+
+    private static String errorCode(BusinessException exception) {
+        Object data = exception.getData();
+        if (data instanceof Map<?, ?> map && map.get("code") != null) {
+            return String.valueOf(map.get("code"));
+        }
+        return "";
     }
 }
