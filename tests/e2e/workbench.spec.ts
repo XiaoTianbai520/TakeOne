@@ -581,6 +581,29 @@ test("素材库批量导入、文件夹移动与标签在重开后保留", async
   await folderRow.click();
   await expect(library.getByText("设定稿.png", { exact: true })).toBeVisible();
   await expect(library.getByText("notes.txt", { exact: true })).toHaveCount(0);
+
+  // 5. 重开后两类素材仍可读：文本预览内容完整，PNG 预览可真实加载像素。
+  await library.getByRole("button", { name: "全部素材", exact: true }).click();
+  await library.locator("article.assetCard", { hasText: "notes.txt" }).click();
+  const reopenedPreview = page.getByRole("dialog", { name: "素材预览" });
+  await expect(reopenedPreview).toBeVisible();
+  await expect(reopenedPreview.locator("pre.previewText")).toContainText("镜头备注");
+  await reopenedPreview.getByRole("button", { name: "关闭预览" }).click();
+  await expect(reopenedPreview).toBeHidden();
+  await library.locator("article.assetCard", { hasText: "设定稿.png" }).click();
+  await expect(reopenedPreview).toBeVisible();
+  const reopenedImage = reopenedPreview.locator("img.previewImage");
+  await expect(reopenedImage).toBeVisible();
+  await expect
+    .poll(() =>
+      reopenedImage.evaluate(node => {
+        const image = node as HTMLImageElement;
+        return image.complete && image.naturalWidth > 0;
+      }),
+    )
+    .toBe(true);
+  await reopenedPreview.getByRole("button", { name: "关闭预览" }).click();
+  await expect(reopenedPreview).toBeHidden();
 });
 
 test("画布自动保存文本节点，重新打开能恢复正文", async ({ page }) => {

@@ -56,7 +56,9 @@ import software.amazon.awssdk.services.s3.model.S3Object;
 import software.amazon.awssdk.services.s3.model.UploadPartRequest;
 import software.amazon.awssdk.services.s3.presigner.S3Presigner;
 import software.amazon.awssdk.services.s3.presigner.model.GetObjectPresignRequest;
+import software.amazon.awssdk.services.s3.presigner.model.HeadObjectPresignRequest;
 import software.amazon.awssdk.services.s3.presigner.model.PresignedGetObjectRequest;
+import software.amazon.awssdk.services.s3.presigner.model.PresignedHeadObjectRequest;
 import software.amazon.awssdk.services.s3.presigner.model.PresignedPutObjectRequest;
 import software.amazon.awssdk.services.s3.presigner.model.PresignedUploadPartRequest;
 import software.amazon.awssdk.services.s3.presigner.model.PutObjectPresignRequest;
@@ -246,8 +248,15 @@ public class RustFsObjectStorage implements ObjectStorage {
     }
 
     private void applyCors(S3Client s3) {
-        List<String> origins = properties.getCorsOrigins();
-        if (origins == null || origins.isEmpty()) {
+        List<String> configured = properties.getCorsOrigins();
+        List<String> origins = StorageProperties.exactCorsOrigins(configured);
+        if (origins.size() != (configured == null ? 0 : configured.size())) {
+            // 即使配置被外部覆盖为通配来源，也绝不把 * 写入业务桶 CORS。
+            LOG.warn("event=storage_cors_origin_filtered configuredCount={} acceptedCount={}",
+                    configured == null ? 0 : configured.size(), origins.size());
+        }
+        if (origins.isEmpty()) {
+            LOG.warn("event=storage_cors_setup_skipped reason=no_exact_origins");
             return;
         }
         PutBucketCorsRequest request = PutBucketCorsRequest.builder()
@@ -256,7 +265,7 @@ public class RustFsObjectStorage implements ObjectStorage {
                         .corsRules(CORSRule.builder()
                                 .allowedOrigins(origins.toArray(String[]::new))
                                 .allowedMethods("GET", "PUT", "HEAD")
-                                .allowedHeaders("*")
+                                .allowedHeaders("Content-Type", "Content-Length", "Range", "If-Range", "Accept")
                                 .exposeHeaders("ETag", "Content-Range", "Accept-Ranges", "Content-Length")
                                 .maxAgeSeconds(3600)
                                 .build())
@@ -519,6 +528,24 @@ public class RustFsObjectStorage implements ObjectStorage {
     @Override
     public PresignedUpload presignPut(String key, Duration ttl, String contentType) {
         return presignPut(key, ttl, contentType, null);
+    }
+
+    @Override
+    public PresignedUrl presignHead(String key, Duration ttl) {
+        try {
+            HeadObjectRequest headRequest = HeadObjectRequest.builder()
+                    .bucket(properties.getBucket())
+                    .key(fullKey(key))
+                    .build();
+            HeadObjectPresignRequest presignRequest = HeadObjectPresignRequest.builder()
+                    .signatureDuration(ttl)
+                    .headObjectRequest(headRequest)
+                    .build();
+            PresignedHeadObjectRequest presigned = presigner().presignHeadObject(presignRequest);
+            return new PresignedUrl(presigned.url().toString(), presigned.expiration());
+        } catch (RuntimeException exception) {
+            throw map("presignHead", exception);
+        }
     }
 
     @Override

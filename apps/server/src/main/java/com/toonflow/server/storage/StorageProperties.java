@@ -142,7 +142,49 @@ public class StorageProperties {
     }
 
     public void setCorsOrigins(List<String> corsOrigins) {
-        this.corsOrigins = corsOrigins == null ? new ArrayList<>() : new ArrayList<>(corsOrigins);
+        this.corsOrigins = exactCorsOrigins(corsOrigins);
+    }
+
+    /**
+     * 只保留精确来源（协议 + 主机 + 端口）；空白、通配 {@code *}、通配子域及带路径/查询的来源一律剔除。
+     *
+     * <p>浏览器直传的桶级 CORS 严禁宽泛通配授权，避免任意站点借浏览器 cookie 或预签名地址读取/写入对象。</p>
+     */
+    public static List<String> exactCorsOrigins(List<String> rawOrigins) {
+        List<String> exact = new ArrayList<>();
+        if (rawOrigins == null) {
+            return exact;
+        }
+        for (String raw : rawOrigins) {
+            String origin = normalizeExactOrigin(raw);
+            if (origin != null && !exact.contains(origin)) {
+                exact.add(origin);
+            }
+        }
+        return exact;
+    }
+
+    private static String normalizeExactOrigin(String raw) {
+        if (raw == null) {
+            return null;
+        }
+        String origin = raw.trim();
+        if (origin.isEmpty() || origin.contains("*")) {
+            return null;
+        }
+        if (!origin.startsWith("http://") && !origin.startsWith("https://")) {
+            return null;
+        }
+        while (origin.endsWith("/")) {
+            origin = origin.substring(0, origin.length() - 1);
+        }
+        int authorityStart = origin.indexOf("://") + 3;
+        String authority = origin.substring(authorityStart);
+        if (authority.isEmpty() || authority.contains("/") || authority.contains("?") || authority.contains("#")
+                || authority.contains("@")) {
+            return null;
+        }
+        return origin;
     }
 
     /** 凭据与桶是否齐全；endpoint 为空也视为未配置。 */

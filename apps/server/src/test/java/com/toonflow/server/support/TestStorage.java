@@ -1,5 +1,6 @@
 package com.toonflow.server.support;
 
+import com.toonflow.server.storage.StorageProperties;
 import java.net.URI;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -79,21 +80,23 @@ public final class TestStorage {
             }
             s3.createBucket(CreateBucketRequest.builder().bucket(bucket).build());
             created = true;
-            List<String> origins = new ArrayList<>(List.of(
+            List<String> candidates = new ArrayList<>(List.of(
                     "http://localhost:5173", "http://127.0.0.1:5173",
                     "http://localhost:3000", "http://127.0.0.1:3000"));
             for (String origin : extraOrigins) {
-                if (origin != null && !origin.isBlank() && !origins.contains(origin.trim())) {
-                    origins.add(origin.trim());
+                if (origin != null && !origin.isBlank()) {
+                    candidates.add(origin.trim());
                 }
             }
+            // 只允许精确来源；测试夹具同样拒绝通配 *，不会把宽泛授权写进隔离测试桶。
+            List<String> origins = StorageProperties.exactCorsOrigins(candidates);
             s3.putBucketCors(PutBucketCorsRequest.builder()
                     .bucket(bucket)
                     .corsConfiguration(CORSConfiguration.builder()
                             .corsRules(CORSRule.builder()
                                     .allowedOrigins(origins.toArray(String[]::new))
                                     .allowedMethods("GET", "PUT", "HEAD")
-                                    .allowedHeaders("*")
+                                    .allowedHeaders("Content-Type", "Content-Length", "Range", "If-Range", "Accept")
                                     .exposeHeaders("ETag", "Content-Range", "Accept-Ranges", "Content-Length")
                                     .maxAgeSeconds(3600)
                                     .build())

@@ -197,7 +197,7 @@ curl -fsS --max-time 10 http://127.0.0.1:3100/api/auth/bootstrap >/dev/null
 1. **版本与前置**：确认待发布镜像基于 `fa725fa`（全部 17 张工单已合入）并包含 `ticket/code-review-fixes` 的运行时收口改动；Flyway 迁移脚本包含 V1–V23（V15 新增 `storage_migration_job`、`storage_migration_entry`、`storage_migration_issue`、`storage_migration_state`；V20 删除确认、V21 分析请求摘要、V22 素材最近使用、V23 素材个人收藏/最近使用按创作者隔离；项目空间历史共享值保留原列且不归属成员）。任一前置缺失即中止。
 2. **备份**：按第 3 节闸门完成 PostgreSQL 备份，并用 `pg_restore --list` 核对对象；对 `TOONFLOW_DATA_DIR`（线上 `/data/toonflow`）做只读快照或文件级备份并记录校验和。迁移、切换、回滚都不会删除或改写旧业务文件，但备份仍是误操作与磁盘故障的唯一兜底。
 3. **对象存储就绪**：确认 RustFS endpoint、bucket 与凭据仅通过环境变量（`TOONFLOW_STORAGE_*`，参考 `.env.example`）注入，且不会进入日志、清单或报告；确认后端可公开读取目标前缀 `migrations/<jobId>/`，桶有足够容量与正确策略。不得把既有 `ragent-assets/`、`ragent-sources/` 桶内容当作迁移目标。
-   - **浏览器直传 CORS**：`TOONFLOW_STORAGE_CORS_ORIGINS` 只列部署实际使用的精确来源（协议 + 主机 + 端口，如 `https://takeone.example.com`），禁止 `*`；开发默认包含 `5173`（Vite）与 `3000`（Java 同源预览/正式端口），E2E 由隔离测试桶追加随机端口。预签名 URL 仍按对象、操作与有效期受限。
+   - **浏览器直传 CORS**：`TOONFLOW_STORAGE_CORS_ORIGINS` 只列部署实际使用的精确来源（协议 + 主机 + 端口，如 `https://takeone.example.com`），禁止 `*`；开发默认包含 `5173`（Vite）与 `3000`（Java 同源预览/正式端口），E2E 由隔离测试桶追加随机端口。预签名 URL 仍按对象、操作与有效期受限。完整配置与传输失败排障见 8.7。
    - **桶级配置所有权**：`TOONFLOW_STORAGE_MANAGE_BUCKET=true` 时服务端会幂等创建桶并写入上述 CORS；若桶由运维预置或与其它系统共享，必须设为 `false`，服务端只做 `HEAD` 可访问校验，绝不改写 CORS。集成测试固定使用 `false` 和独立测试桶。
 4. **写入冻结**：迁移扫描期间停止对旧目录 `data/users/<userId>/{assets,skills}`、`data/workspaces/<projectKey>` 的并发上传、技能安装、文档保存与成片写入；若只能在线执行，必须先暂停这些写入，迁移后按校验清单逐项核对。
 5. **管理员会话**：以下操作全部要求 `admin` 角色，非管理员返回 `403 FORBIDDEN_ROLE`。示例使用 `curl -c/-b` 本地 Cookie 文件保存管理员会话；不要把 Cookie、密码或对象存储密钥写入脚本、命令行历史或日志。
@@ -276,3 +276,22 @@ curl -fsS -b admin.cookies -H 'Content-Type: application/json' \
 3. `cutover` 期间被删除项目/移除成员/删除账号所保留的旧目录或文件会被下一次库存扫描视为无主阻断项，重新切换前需要人工确认清理或归档（另行授权）后再重试；这是安全拒绝，不是自动删除。
 4. 不迁移旧 `.agent` 会话缓存、符号链接指向的外部内容与既有 `ragent-*` 桶内容；空环境可无存量直接跳过迁移，运行时已全部切到对象存储后可整体切换。
 5. 本工单交付管理员 HTTP API，未新增独立前端管理页面；切换由运维/管理员按本节执行并留档，不授权生产操作。
+
+## 8.7 浏览器直传 CORS 与传输失败恢复
+
+素材库的图片、视频、音频与文本导入由浏览器直接向 RustFS 发起预签名 `PUT`，列表/预览通过 `302` 跳转到预签名 `GET`/`HEAD`，音视频播放使用 `Range` 分段（`206 Partial Content`）。桶级 CORS 必须只允许部署实际使用的精确来源：
+
+- **允许来源 `allowedOrigins`（精确匹配，禁止 `*`）**：
+  - 本地开发/联调默认：`http://localhost:5173`、`http://127.0.0.1:5173`（Vite）与 `http://localhost:3000`、`http://127.0.0.1:3000`（Java 后端同源预览/正式端口）；
+  - 正式部署：通过 `TOONFLOW_STORAGE_CORS_ORIGINS` 追加实际访问来源（协议 + 主机 + 端口，如 `https://takeone.example.com`，多个以英文逗号分隔）；
+  - 严禁配置 `*`、`https://*.example.com` 等通配来源。服务端会剔除非精确来源（含 `*`、带路径/查询或末尾斜杠的来源），不会把通配授权写入桶 CORS；修改配置后需重启后端（服务在启动 bootstrap 时幂等应用一次桶 CORS）。
+- **CORS 规则**：`allowedMethods` 包含 `GET, PUT, HEAD`；`allowedHeaders` 显式放行 `Content-Type`、`Content-Length`、`Range`、`If-Range`、`Accept`（不使用通配 `*`）；`exposeHeaders` 至少包含 `ETag, Content-Range, Accept-Ranges, Content-Length`，否则浏览器无法读取分片续传与 `Range` 响应头，大文件重试或音视频定位会失败；`maxAgeSeconds` 默认 3600。
+- **业务桶与隔离测试桶分离**：
+  - 生产/共享桶：`TOONFLOW_STORAGE_MANAGE_BUCKET=true` 时服务端只对 `TOONFLOW_STORAGE_BUCKET` 幂等应用上述 CORS；若桶由运维预置或与其他系统共享，必须设为 `false`，服务端只做桶 `HEAD` 可访问校验，绝不改写桶级配置。
+  - 集成/E2E：每个测试类派生独立测试桶 `<bucket>-it-<schema>`，由测试夹具在应用启动前按精确来源写入 CORS（开发默认来源 + 本测试通过 `browserOrigins()`/`extraOrigins` 传入的 `BrowserIT` 随机端口来源），应用以 `manage-bucket=false` 运行；测试结束只清理 `tests/<schema>/` 前缀并删除测试桶，共享业务桶及其 CORS 在测试前后逐字一致。严禁把随机测试端口写入共享业务桶，测试代码也不得对共享业务桶执行任何桶级写操作。
+- **传输失败排障与恢复**：
+  - 预检失败（`OPTIONS` 403 或无 `Access-Control-Allow-Origin`）：核对页面实际 `Origin`（协议/主机/端口）是否在桶 CORS 精确列表中、是否误加末尾斜杠或误用 `*`；`manage-bucket=true` 时查看启动日志是否出现 `storage_cors_setup_skipped`，修正环境变量后重启。`manage-bucket=false` 时先用 `aws s3api get-bucket-cors` 核对现状，再用确认的精确来源人工同步桶 CORS，禁止改成通配。
+  - `PUT` 返回 403/`SignatureDoesNotMatch`：多为预签名过期（默认 300 秒或上传会话到期）、`Content-Type`/`Content-Length` 与签名不一致或服务器时钟偏差；前端会用同一幂等键自动续签重试，无需重建素材。
+  - 音视频无法拖动/加载或 `Range` 不是 `206`：检查桶 CORS 的 `allowedMethods` 是否含 `GET/HEAD`、`allowedHeaders` 是否放行 `Range`、`exposeHeaders` 是否含 `Content-Range`/`Accept-Ranges`/`ETag`/`Content-Length`，以及对象 `HEAD` 是否可访问；补齐后重新打开预览或重试。
+  - 上传中断/超时/失败：未完成 `PUT` 的 `complete` 返回 `409 UPLOAD_INCOMPLETE`，中止、超时或校验失败的会话不会残留 `ready` 素材；在导入弹窗点击「重试」/「重试失败项」会用原幂等键重新打开同一 `assetId/uploadId` 并签发新地址，成功后只保留一条 ready 记录。不要手工改 `asset_item.status` 或复制对象来“修复”；暂存对象会随会话过期或中止接口清理。
+  - 未知来源、非法方法（如 `DELETE`/`POST`）、篡改签名/对象路径与过期预签名均被对象存储拒绝；排查时先核对来源与签名有效期，切勿通过放宽为 `*` 绕过。
