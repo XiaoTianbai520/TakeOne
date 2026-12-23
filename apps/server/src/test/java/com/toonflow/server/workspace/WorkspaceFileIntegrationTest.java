@@ -966,7 +966,8 @@ class WorkspaceFileIntegrationTest extends AbstractServerIntegrationTest {
         overrides.put("toonflow.storage.endpoint", config.endpoint());
         overrides.put("toonflow.storage.access-key", config.accessKey());
         overrides.put("toonflow.storage.secret-key", config.secretKey());
-        overrides.put("toonflow.storage.bucket", config.bucket());
+        overrides.put("toonflow.storage.bucket", storageBucket());
+        overrides.put("toonflow.storage.manage-bucket", "false");
         if (config.region() != null && !config.region().isBlank()) {
             overrides.put("toonflow.storage.region", config.region());
         }

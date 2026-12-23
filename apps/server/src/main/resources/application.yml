@@ -65,6 +65,8 @@ toonflow:
     bucket: ${TOONFLOW_STORAGE_BUCKET:takeone-assets}
     region: ${TOONFLOW_STORAGE_REGION:us-east-1}
     path-style: ${TOONFLOW_STORAGE_PATH_STYLE:true}
+    # true：服务端可创建桶并写入桶级 CORS；集成测试连接共享桶时必须为 false，避免改写业务桶配置。
+    manage-bucket: ${TOONFLOW_STORAGE_MANAGE_BUCKET:true}
     # 部署/测试隔离前缀：DB 只存逻辑 key，存储实现统一加该前缀。
     key-prefix: ${TOONFLOW_STORAGE_KEY_PREFIX:}
     presign-ttl-seconds: ${TOONFLOW_STORAGE_PRESIGN_TTL_SECONDS:300}
@@ -72,4 +74,5 @@ toonflow:
     upload-session-ttl-seconds: ${TOONFLOW_STORAGE_UPLOAD_SESSION_TTL_SECONDS:3600}
     multipart-threshold-bytes: ${TOONFLOW_STORAGE_MULTIPART_THRESHOLD_BYTES:16777216}
     multipart-part-size-bytes: ${TOONFLOW_STORAGE_MULTIPART_PART_SIZE_BYTES:8388608}
-    cors-origins: ${TOONFLOW_STORAGE_CORS_ORIGINS:http://localhost:5173,http://127.0.0.1:5173}
+    # 只列精确来源（开发 5173、正式/预览 3000，部署域名由环境变量追加）；禁止使用 * 通配。
+    cors-origins: ${TOONFLOW_STORAGE_CORS_ORIGINS:http://localhost:5173,http://127.0.0.1:5173,http://localhost:3000,http://127.0.0.1:3000}

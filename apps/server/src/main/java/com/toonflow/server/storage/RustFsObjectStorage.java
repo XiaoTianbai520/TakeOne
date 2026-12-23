@@ -209,23 +209,28 @@ public class RustFsObjectStorage implements ObjectStorage {
             }
             S3Client s3 = client();
             try {
-                try {
-                    s3.headBucket(HeadBucketRequest.builder().bucket(properties.getBucket()).build());
-                } catch (S3Exception exception) {
-                    if (exception.statusCode() != 404) {
-                        throw exception;
+                if (properties.isManageBucket()) {
+                    try {
+                        s3.headBucket(HeadBucketRequest.builder().bucket(properties.getBucket()).build());
+                    } catch (S3Exception exception) {
+                        if (exception.statusCode() != 404) {
+                            throw exception;
+                        }
+                        try {
+                            s3.createBucket(CreateBucketRequest.builder().bucket(properties.getBucket()).build());
+                        } catch (BucketAlreadyOwnedByYouException | BucketAlreadyExistsException ignored) {
+                            // 并发 bootstrap 或他人已建桶：幂等成功。
+                        }
                     }
                     try {
-                        s3.createBucket(CreateBucketRequest.builder().bucket(properties.getBucket()).build());
-                    } catch (BucketAlreadyOwnedByYouException | BucketAlreadyExistsException ignored) {
-                        // 并发 bootstrap 或他人已建桶：幂等成功。
+                        applyCors(s3);
+                    } catch (RuntimeException exception) {
+                        // CORS 不是所有 S3 兼容实现都支持；失败只记录类型，不阻塞上传（直传失败可由后端代传兜底）。
+                        LOG.warn("event=storage_cors_setup_skipped errorType={}", exception.getClass().getSimpleName());
                     }
-                }
-                try {
-                    applyCors(s3);
-                } catch (RuntimeException exception) {
-                    // CORS 不是所有 S3 兼容实现都支持；失败只记录类型，不阻塞上传（直传失败可由后端代传兜底）。
-                    LOG.warn("event=storage_cors_setup_skipped errorType={}", exception.getClass().getSimpleName());
+                } else {
+                    // 外部管理的桶（集成测试共享桶/预置桶）：只验证可访问，绝不创建桶或改写 CORS 等桶级配置。
+                    s3.headBucket(HeadBucketRequest.builder().bucket(properties.getBucket()).build());
                 }
                 bootstrapped = true;
             } catch (S3Exception exception) {

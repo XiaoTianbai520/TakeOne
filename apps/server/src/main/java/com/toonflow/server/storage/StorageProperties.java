@@ -18,13 +18,20 @@ public class StorageProperties {
     private String bucket = "takeone-assets";
     private String region = "us-east-1";
     private boolean pathStyle = true;
+    /**
+     * 是否允许服务端创建桶并写入桶级 CORS。部署与本地开发保持 true；
+     * 集成测试连接共享桶时必须为 false，避免改写既有业务桶配置。
+     */
+    private boolean manageBucket = true;
     private String keyPrefix = "";
     private long presignTtlSeconds = 300;
     private long maxUploadBytes = 2L * 1024 * 1024 * 1024;
     private long uploadSessionTtlSeconds = 3600;
     private long multipartThresholdBytes = 16L * 1024 * 1024;
     private long multipartPartSizeBytes = 8L * 1024 * 1024;
-    private List<String> corsOrigins = new ArrayList<>(List.of("http://localhost:5173", "http://127.0.0.1:5173"));
+    private List<String> corsOrigins = new ArrayList<>(List.of(
+            "http://localhost:5173", "http://127.0.0.1:5173",
+            "http://localhost:3000", "http://127.0.0.1:3000"));
 
     public String getEndpoint() {
         return endpoint;
@@ -72,6 +79,14 @@ public class StorageProperties {
 
     public void setPathStyle(boolean pathStyle) {
         this.pathStyle = pathStyle;
+    }
+
+    public boolean isManageBucket() {
+        return manageBucket;
+    }
+
+    public void setManageBucket(boolean manageBucket) {
+        this.manageBucket = manageBucket;
     }
 
     public String getKeyPrefix() {

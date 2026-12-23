@@ -39,6 +39,8 @@ public abstract class AbstractServerIntegrationTest {
     protected String schema;
     private ConfigurableApplicationContext context;
     private TestStorage.Config storageConfig;
+    private TestStorage.TestBucket testBucket;
+    private String businessBucketCorsBefore;
     private String storageKeyPrefix;
     protected int port;
     protected Path dataDirectory;
@@ -55,6 +57,31 @@ public abstract class AbstractServerIntegrationTest {
     /** 是否解析到了可用的 RustFS/S3 配置；未配置时存储访问应按实现返回 STORAGE_UNAVAILABLE。 */
     protected boolean storageConfigured() {
         return storageConfig != null && storageConfig.configured();
+    }
+
+    /** 本次测试实际使用的桶：优先专用测试桶，降级时才是共享业务桶。 */
+    protected String storageBucket() {
+        return testBucket == null ? (storageConfig == null ? null : storageConfig.bucket()) : testBucket.bucket();
+    }
+
+    /** 应用启动前专用测试桶的 CORS 快照；未使用专用桶时为 null。 */
+    protected String testBucketCorsBefore() {
+        return testBucket == null ? null : testBucket.cors();
+    }
+
+    /** 应用启动前共享业务桶的 CORS 快照（只读探测）；未配置存储时为 null。 */
+    protected String businessBucketCorsBefore() {
+        return businessBucketCorsBefore;
+    }
+
+    /** 浏览器/E2E 随机端口等额外合法来源；仅用于专用测试桶，绝不写入业务桶。 */
+    protected List<String> browserOrigins() {
+        return List.of();
+    }
+
+    /** 测试服务监听端口；默认随机，浏览器测试可预先固定以便配置精确 CORS 来源。 */
+    protected int serverPort() {
+        return 0;
     }
 
     /** 当前测试类的远程库连接信息（供「同 Schema 二次启动」等场景复用）。 */
@@ -76,6 +103,16 @@ public abstract class AbstractServerIntegrationTest {
         dataDirectory = tempDirectory.resolve("data");
         storageConfig = TestStorage.resolve();
         storageKeyPrefix = "tests/" + schema + "/";
+        String effectiveBucket = storageConfig.bucket();
+        if (storageConfig.configured()) {
+            // 专用测试桶：CORS 只包含开发来源与本测试的精确浏览器来源；失败则降级到共享桶只读桶配置。
+            testBucket = TestStorage.provision(storageConfig, schema, browserOrigins());
+            if (testBucket != null) {
+                effectiveBucket = testBucket.bucket();
+            }
+            // 无论是否降级，都在应用启动前记录业务桶 CORS，用于证明测试没有改写桶级配置。
+            businessBucketCorsBefore = TestStorage.corsSnapshot(storageConfig, storageConfig.bucket());
+        }
         SpringApplication application = new SpringApplication(ToonflowServerApplication.class);
         application.setWebApplicationType(WebApplicationType.SERVLET);
         // 存储隔离：所有集成测试的 key 都落在 tests/<本次 schema>/ 下，测试结束统一清理；
@@ -86,7 +123,9 @@ public abstract class AbstractServerIntegrationTest {
             storageOverrides.put("toonflow.storage.endpoint", storageConfig.endpoint());
             storageOverrides.put("toonflow.storage.access-key", storageConfig.accessKey());
             storageOverrides.put("toonflow.storage.secret-key", storageConfig.secretKey());
-            storageOverrides.put("toonflow.storage.bucket", storageConfig.bucket());
+            storageOverrides.put("toonflow.storage.bucket", effectiveBucket);
+            // 测试绝不执行创建桶或写桶级 CORS；专用桶的 CORS 已由测试夹具在启动前精确配置。
+            storageOverrides.put("toonflow.storage.manage-bucket", "false");
             if (storageConfig.region() != null && !storageConfig.region().isBlank()) {
                 storageOverrides.put("toonflow.storage.region", storageConfig.region());
             }
@@ -96,7 +135,7 @@ public abstract class AbstractServerIntegrationTest {
         // 以命令行参数注入（最高优先级），确保覆盖 application.yml 的 ${TOONFLOW_DB_URL:...} 占位符；
         // Flyway 显式锁定临时 Schema，迁移历史与业务表全部落在其中，public 零污染。
         List<String> arguments = new ArrayList<>(List.of(
-                "--server.port=0",
+                "--server.port=" + serverPort(),
                 "--server.address=127.0.0.1",
                 "--spring.datasource.url=" + jdbcUrl,
                 "--spring.datasource.username=" + remote.username(),
@@ -105,6 +144,7 @@ public abstract class AbstractServerIntegrationTest {
                 "--spring.flyway.default-schema=" + schema,
                 "--spring.flyway.create-schemas=false",
                 "--toonflow.data-dir=" + dataDirectory,
+                "--toonflow.storage.manage-bucket=false",
                 "--TOONFLOW_INTERNAL_TOKEN=" + INTERNAL_TOKEN,
                 "--spring.web.resources.static-locations=" + staticDirectory().toUri(),
                 "--toonflow.snapshot.enabled=false"));
@@ -135,6 +175,9 @@ public abstract class AbstractServerIntegrationTest {
                 context.close();
             }
         } finally {
+            if (storageConfig != null && storageConfig.configured() && testBucket != null) {
+                TestStorage.deleteBucket(storageConfig, testBucket.bucket(), schema);
+            }
             if (schema != null) {
                 TestDatabase.dropSchema(remote, schema);
             }

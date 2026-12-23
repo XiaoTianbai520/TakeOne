@@ -197,6 +197,8 @@ curl -fsS --max-time 10 http://127.0.0.1:3100/api/auth/bootstrap >/dev/null
 1. **版本与前置**：确认待发布镜像基于 `fa725fa`（全部 17 张工单已合入）并包含 `ticket/code-review-fixes` 的运行时收口改动；Flyway 迁移脚本包含 V1–V22（V15 新增 `storage_migration_job`、`storage_migration_entry`、`storage_migration_issue`、`storage_migration_state`；V20 删除确认、V21 分析请求摘要、V22 素材最近使用）。任一前置缺失即中止。
 2. **备份**：按第 3 节闸门完成 PostgreSQL 备份，并用 `pg_restore --list` 核对对象；对 `TOONFLOW_DATA_DIR`（线上 `/data/toonflow`）做只读快照或文件级备份并记录校验和。迁移、切换、回滚都不会删除或改写旧业务文件，但备份仍是误操作与磁盘故障的唯一兜底。
 3. **对象存储就绪**：确认 RustFS endpoint、bucket 与凭据仅通过环境变量（`TOONFLOW_STORAGE_*`，参考 `.env.example`）注入，且不会进入日志、清单或报告；确认后端可公开读取目标前缀 `migrations/<jobId>/`，桶有足够容量与正确策略。不得把既有 `ragent-assets/`、`ragent-sources/` 桶内容当作迁移目标。
+   - **浏览器直传 CORS**：`TOONFLOW_STORAGE_CORS_ORIGINS` 只列部署实际使用的精确来源（协议 + 主机 + 端口，如 `https://takeone.example.com`），禁止 `*`；开发默认包含 `5173`（Vite）与 `3000`（Java 同源预览/正式端口），E2E 由隔离测试桶追加随机端口。预签名 URL 仍按对象、操作与有效期受限。
+   - **桶级配置所有权**：`TOONFLOW_STORAGE_MANAGE_BUCKET=true` 时服务端会幂等创建桶并写入上述 CORS；若桶由运维预置或与其它系统共享，必须设为 `false`，服务端只做 `HEAD` 可访问校验，绝不改写 CORS。集成测试固定使用 `false` 和独立测试桶。
 4. **写入冻结**：迁移扫描期间停止对旧目录 `data/users/<userId>/{assets,skills}`、`data/workspaces/<projectKey>` 的并发上传、技能安装、文档保存与成片写入；若只能在线执行，必须先暂停这些写入，迁移后按校验清单逐项核对。
 5. **管理员会话**：以下操作全部要求 `admin` 角色，非管理员返回 `403 FORBIDDEN_ROLE`。示例使用 `curl -c/-b` 本地 Cookie 文件保存管理员会话；不要把 Cookie、密码或对象存储密钥写入脚本、命令行历史或日志。
 6. **盘点点名**：保留来源为个人 `users/<userId>/assets/**` 与 `users/<userId>/skills/**`、项目 `workspaces/<directory>/**`（画布 JSON、Markdown、媒体、空目录）以及 `agent_message.mentions` 中的旧素材/旧本地读取引用；通过 `workspace_project.directory` 映射项目，未映射目录不猜测归属。`.agent` 会话缓存不迁移并记录为保留项；符号链接不跟随并记为阻断/提示；非数字用户目录记为 `OWNER_NOT_FOUND` 阻断。
