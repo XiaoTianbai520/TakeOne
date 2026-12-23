@@ -755,7 +755,7 @@ async function verifyTheme(browser, baseUrl, theme) {
   const agentBox = await agentPanel.boundingBox();
   assertCondition(agentBox && agentBox.x > paneBefore.x + paneBefore.width / 2, `[${theme}] 助手浮窗应悬浮于画布右半侧`);
   await page.keyboard.press("Escape");
-  await page.waitForTimeout(250);
+  await agentPanel.waitFor({ state: "hidden", timeout: 1500 }).catch(() => {});
   assertCondition(await page.locator("#agentPanel").count() === 0 || !(await agentPanel.isVisible()), `[${theme}] Esc 未关闭助手浮窗`);
   assertCondition((await agentBtn.getAttribute("aria-expanded")) === "false", `[${theme}] 关闭助手后 aria-expanded 未复位`);
   focusClass = await page.evaluate(() => document.activeElement?.className || "");
@@ -763,7 +763,7 @@ async function verifyTheme(browser, baseUrl, theme) {
   await agentBtn.click();
   await agentPanel.waitFor({ state: "visible", timeout: 5000 });
   await agentBtn.click();
-  await page.waitForTimeout(250);
+  await agentPanel.waitFor({ state: "hidden", timeout: 1500 }).catch(() => {});
   assertCondition(await page.locator("#agentPanel").count() === 0 || !(await agentPanel.isVisible()), `[${theme}] 再次点击助手入口未关闭浮窗`);
   const paneAfterAgent = await pane.boundingBox();
   assertCondition(JSON.stringify(paneAfterAgent) === JSON.stringify(paneBefore), `[${theme}] 关闭助手浮窗后画布几何发生变化`);
@@ -811,20 +811,26 @@ async function verifyTheme(browser, baseUrl, theme) {
   // 3. Switch to Document panel & Settings dialog on dark flagship theme
   if (theme === "dark") {
     await page.locator(".panelSwitcherSlot").getByText("文档", { exact: true }).click();
-    await page.waitForSelector(".documentPanel .fileTree", { timeout: 8000 });
+    await page.waitForSelector(".documentPanel .documentLayout", { timeout: 8000 });
+    const filesBtn = page.locator(".documentPanel .filesToggle");
+    await filesBtn.waitFor({ state: "visible", timeout: 8000 });
+    await filesBtn.click();
+    await page.waitForSelector("#workspaceFiles .fileTree", { timeout: 8000 });
     await page.waitForTimeout(350);
     await page.screenshot({ path: path.join(outDir, "workspace-doc-dark.png") });
+    await page.locator('#workspaceFiles button[aria-label="关闭文件树"]').click();
+    await page.waitForTimeout(200);
 
     // Asset library opens independently in document mode; closing keeps document intact
     await assetsBtn.click();
     await assetPanel.waitFor({ state: "visible", timeout: 8000 });
     await page.waitForTimeout(200);
-    assertCondition(await page.locator(".documentPanel .fileTree").isVisible(), `[dark] 文档模式下打开素材库影响了文档可见性`);
+    assertCondition(await page.locator(".documentPanel .documentLayout").isVisible(), `[dark] 文档模式下打开素材库影响了文档可见性`);
     await page.screenshot({ path: path.join(outDir, "workspace-doc-assets-dark.png") });
     await assetsBtn.click();
     await page.waitForTimeout(200);
     assertCondition(await page.locator("#workspaceAssets").count() === 0 || !(await assetPanel.isVisible()), `[dark] 文档模式下再次点击素材库入口未关闭浮窗`);
-    assertCondition(await page.locator(".documentPanel .fileTree").isVisible(), `[dark] 收起素材库后文档未保留`);
+    assertCondition(await page.locator(".documentPanel .documentLayout").isVisible(), `[dark] 收起素材库后文档未保留`);
 
     assertCondition(await page.getByRole("button", { name: "成员与设置" }).count() === 1, `[dark] 顶栏成员入口缺失`);
     assertCondition(await page.getByRole("button", { name: "返回项目台" }).count() === 1, `[dark] 顶栏返回项目台入口缺失`);
