@@ -23,4 +23,4 @@ CREATE TABLE storage_cleanup_action (
 );
 
 CREATE INDEX idx_storage_cleanup_action_retry ON storage_cleanup_action(retry_at);
-
+CREATE INDEX idx_storage_cleanup_action_scope ON storage_cleanup_action(scope, scope_id, id);

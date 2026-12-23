@@ -214,6 +214,11 @@ public final class StorageObjectKeys {
         return appendSkillPath(prefix, relativePath);
     }
 
+    /** 合成作业临时对象前缀：{@code compositions/attempts/{jobId}/}，项目删除时按作业登记清理。 */
+    public static String compositionAttemptPrefix(String jobId) {
+        return "compositions/attempts/" + requireSegment(jobId, "jobId") + "/";
+    }
+
     private static String appendSkillPath(String prefix, String relativePath) {
         if (relativePath == null || relativePath.isBlank() || relativePath.startsWith("/") || relativePath.endsWith("/")
                 || relativePath.contains("\\") || relativePath.length() > 1024) {

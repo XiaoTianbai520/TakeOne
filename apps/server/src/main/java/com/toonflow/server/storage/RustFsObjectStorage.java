@@ -38,6 +38,7 @@ import software.amazon.awssdk.services.s3.model.CreateMultipartUploadRequest;
 import software.amazon.awssdk.services.s3.model.Delete;
 import software.amazon.awssdk.services.s3.model.DeleteObjectRequest;
 import software.amazon.awssdk.services.s3.model.DeleteObjectsRequest;
+import software.amazon.awssdk.services.s3.model.DeleteObjectsResponse;
 import software.amazon.awssdk.services.s3.model.GetObjectRequest;
 import software.amazon.awssdk.services.s3.model.HeadBucketRequest;
 import software.amazon.awssdk.services.s3.model.HeadObjectRequest;
@@ -467,14 +468,11 @@ public class RustFsObjectStorage implements ObjectStorage {
                 List<ObjectIdentifier> identifiers = batch.stream()
                         .map(k -> ObjectIdentifier.builder().key(k).build())
                         .toList();
-                var response = client().deleteObjects(DeleteObjectsRequest.builder()
+                DeleteObjectsResponse response = client().deleteObjects(DeleteObjectsRequest.builder()
                         .bucket(properties.getBucket())
                         .delete(Delete.builder().objects(identifiers).quiet(true).build())
                         .build());
-                if (!response.errors().isEmpty()) {
-                    LOG.warn("event=storage_batch_delete_failed failureCount={}", response.errors().size());
-                    throw new StorageUnavailableException("STORAGE_PARTIAL_DELETE");
-                }
+                verifyDeleteResponse(response);
                 deleted += identifiers.size();
             }
             return deleted;
@@ -482,6 +480,14 @@ public class RustFsObjectStorage implements ObjectStorage {
             throw exception;
         } catch (RuntimeException exception) {
             throw map("deletePrefix", exception);
+        }
+    }
+
+    /** 批量删除必须逐键检查错误响应；任一条目失败都视为未完成并交给上层重试，绝不假报成功。 */
+    static void verifyDeleteResponse(DeleteObjectsResponse response) {
+        if (response != null && response.errors() != null && !response.errors().isEmpty()) {
+            LOG.warn("event=storage_batch_delete_failed failureCount={}", response.errors().size());
+            throw new StorageUnavailableException("STORAGE_PARTIAL_DELETE");
         }
     }
 
