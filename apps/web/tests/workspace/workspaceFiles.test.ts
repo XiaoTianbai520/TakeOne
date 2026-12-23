@@ -109,4 +109,16 @@ describe("工作区文件保存", () => {
     expect(get.mock.calls[0][0]).toBe("/list");
     expect(get.mock.calls[0][1].params).toEqual({ directory: "/legacy/dir", path: "" });
   });
+
+  it("列举结果缺少 directory 时回退到当前工作区标识", async () => {
+    workspace.project.id = 7;
+    workspace.project.directory = "7";
+    get.mockResolvedValueOnce({ data: { data: { directory: "", empty: true, entries: [] } } });
+    await expect(useWorkspaceFiles().list()).resolves.toEqual({ directory: "7", empty: true, entries: [] });
+
+    get.mockResolvedValueOnce({ data: { data: { directory: "", empty: true, entries: [] } } });
+    await expect(useWorkspaceFiles("/legacy/dir").list()).resolves.toEqual({
+      directory: "/legacy/dir", empty: true, entries: [],
+    });
+  });
 });

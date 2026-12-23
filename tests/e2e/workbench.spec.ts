@@ -196,10 +196,11 @@ test("工作台单入口壳层：浮窗覆盖画布，宽度与缩放保持不�
     waitForWriteRequest(page, "画布1.json", body => body.includes('"textNode"')),
     page.getByRole("menuitem", { name: "文本", exact: true }).click(),
   ]);
+  const projectId = write.url.searchParams.get("projectId");
   const directory = write.url.searchParams.get("directory");
-  expect(directory).toBeTruthy();
+  expect(projectId || directory).toBeTruthy();
   const created = await page.request.put("/api/workspaces/files/write", {
-    params: { directory: directory!, path: "notes.md" },
+    params: projectId ? { projectId, path: "notes.md" } : { directory: directory!, path: "notes.md" },
     headers: { "Content-Type": "application/octet-stream", "x-takeone-workspace": "1" },
     data: "港口备忘录：第一幕起雾。",
   });
@@ -610,11 +611,16 @@ test("素材库批量导入、文件夹移动与标签在重开后保留", async
 
 test("画布自动保存文本节点，重新打开能恢复正文", async ({ page }) => {
   await createProject(page, "分镜");
+  const canvasPicker = page.getByRole("button", { name: "切换画布" });
+  await expect(canvasPicker).toBeEnabled({ timeout: 15000 });
+  await expect(canvasPicker).toContainText("画布1", { timeout: 15000 });
   await page.locator(".vue-flow__pane").dblclick({ position: { x: 160, y: 180 } });
+  const textMenuItem = page.getByRole("menuitem", { name: "文本", exact: true });
+  await expect(textMenuItem).toBeVisible();
   // 节点初始化可能先保存一版空画布，需等到正文文件与画布建立关联。
   const [canvas] = await Promise.all([
     waitForWrite(page, "画布1.json", body => body.includes('"textPath"')),
-    page.getByRole("menuitem", { name: "文本", exact: true }).click(),
+    textMenuItem.click(),
   ]);
   const [node] = JSON.parse(canvas).nodes;
   expect(node.type).toBe("textNode");

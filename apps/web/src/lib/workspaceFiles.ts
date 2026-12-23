@@ -57,7 +57,7 @@ export default function useWorkspaceFiles(directory?: MaybeRefOrGetter<string | 
 
   async function list(path = "", signal?: AbortSignal) {
     const { data } = await client.get<{ data: { directory: string; empty: boolean; entries: WorkspaceEntry[] } }>("/list", { params: { ...getIdentity(), path }, signal });
-    return data.data;
+    return { ...data.data, directory: data.data.directory || getKey() };
   }
 
   async function read(path: string, signal?: AbortSignal) {

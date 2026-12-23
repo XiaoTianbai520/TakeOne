@@ -212,7 +212,9 @@ class WorkspaceDocsToolsIntegrationTest extends AbstractServerIntegrationTest {
 
         // 7) 助手工作区文件工具：与 HTTP 快速打开共用 projectId + 逻辑路径，且不依赖本地目录。
         WorkspaceToolkit bobToolkit = toolkitFor(bobId, projectId, false);
-        assertThat(bobToolkit.ls("")).contains("archive").contains("docs");
+        String toolListing = bobToolkit.ls("");
+        assertThat(toolListing).contains("archive").contains("docs")
+                .contains("\"directory\":\"" + projectId + "\"");
         assertThat(bobToolkit.read("archive/outline-final.md", null, null))
                 .contains("1: 第一版大纲").contains("场景二：黎明");
         String written = bobToolkit.write("assistant/draft.md", "助手草稿第一行\n助手草稿第二行");

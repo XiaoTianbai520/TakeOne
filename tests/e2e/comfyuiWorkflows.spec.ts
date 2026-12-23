@@ -204,11 +204,14 @@ test("ComfyUI 工作流全链路：导入 JSON、验证失败修复发布、试�
   await createDialog.getByRole("button", { name: "创建" }).click();
   await expect(page.locator(".vue-flow__pane")).toBeVisible();
 
-  // 等待画布就绪后通过「添加节点」菜单添加图片生成节点
-  const addNode = page.getByRole("button", { name: "添加节点", exact: true });
-  await expect(addNode).toBeEnabled();
-  await addNode.click();
-  await page.getByRole("menuitem", { name: "图片生成", exact: true }).click();
+  // 等待画布就绪后双击空白处打开节点菜单，再添加图片生成节点
+  const canvasPicker = page.getByRole("button", { name: "切换画布" });
+  await expect(canvasPicker).toBeEnabled({ timeout: 15000 });
+  await expect(canvasPicker).toContainText("画布1", { timeout: 15000 });
+  await page.locator(".vue-flow__pane").dblclick({ position: { x: 160, y: 180 } });
+  const imageMenuItem = page.getByRole("menuitem", { name: "图片生成", exact: true });
+  await expect(imageMenuItem).toBeVisible();
+  await imageMenuItem.click();
   const imageNode = page.locator(".vue-flow__node-imageGenerationNode").first();
   await expect(imageNode).toBeVisible();
   await imageNode.click();
