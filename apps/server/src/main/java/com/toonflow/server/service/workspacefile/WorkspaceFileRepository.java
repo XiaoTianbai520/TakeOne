@@ -202,13 +202,17 @@ public class WorkspaceFileRepository {
                 + ":createdBy, now())", params);
     }
 
-    /** 乐观锁条件更新：仅当当前 revision 仍等于 expectedRevision 时切换对象指针并递增 revision。返回影响行数。 */
-    public int updateFileOnRevision(long projectId, String id, long expectedRevision, String objectKey,
-            long newRevision, long sizeBytes, String sha256, String kind, String mimeType, String encoding,
-            long updatedBy) {
+    /**
+     * 乐观锁条件更新：仅当文件仍位于同一逻辑路径、身份 id 与 revision 都等于读取时值时才切换对象指针并递增
+     * revision。路径条件用于防止读取后并发移动/改名时误改写到新路径；返回影响行数。
+     */
+    public int updateFileOnRevision(long projectId, String id, String logicalPath, long expectedRevision,
+            String objectKey, long newRevision, long sizeBytes, String sha256, String kind, String mimeType,
+            String encoding, long updatedBy) {
         Map<String, Object> params = new HashMap<>();
         params.put("projectId", projectId);
         params.put("id", id);
+        params.put("logicalPath", logicalPath);
         params.put("expectedRevision", expectedRevision);
         params.put("objectKey", objectKey);
         params.put("newRevision", newRevision);
@@ -221,7 +225,8 @@ public class WorkspaceFileRepository {
         return jdbc.update("UPDATE workspace_file SET object_key = :objectKey, kind = :kind, size_bytes = :sizeBytes, "
                 + "revision = :newRevision, sha256 = :sha256, mime_type = :mimeType, encoding = :encoding, "
                 + "updated_by = :updatedBy, updated_at = now() "
-                + "WHERE id = :id AND project_id = :projectId AND revision = :expectedRevision AND deleted_at IS NULL",
+                + "WHERE id = :id AND project_id = :projectId AND logical_path = :logicalPath "
+                + "AND revision = :expectedRevision AND deleted_at IS NULL",
                 params);
     }
 
@@ -240,6 +245,24 @@ public class WorkspaceFileRepository {
     public int softDeleteFile(String id, long updatedBy) {
         return jdbc.update("UPDATE workspace_file SET deleted_at = now(), updated_by = :updatedBy, updated_at = now() "
                 + "WHERE id = :id AND deleted_at IS NULL", Map.of("id", id, "updatedBy", updatedBy));
+    }
+
+    /**
+     * 乐观锁条件删除：仅当文件 id、逻辑路径、revision 与内容摘要仍与读取时一致才软删除。
+     * 返回 0 表示期间被修改、移动、删除或删除后重建；调用方必须报告冲突，绝不可退化为按路径删除。
+     */
+    public int softDeleteFileOnRevision(long projectId, String id, String logicalPath, long expectedRevision,
+            String expectedSha256, long updatedBy) {
+        Map<String, Object> params = new HashMap<>();
+        params.put("projectId", projectId);
+        params.put("id", id);
+        params.put("logicalPath", logicalPath);
+        params.put("expectedRevision", expectedRevision);
+        params.put("expectedSha256", expectedSha256);
+        params.put("updatedBy", updatedBy);
+        return jdbc.update("UPDATE workspace_file SET deleted_at = now(), updated_by = :updatedBy, updated_at = now() "
+                + "WHERE id = :id AND project_id = :projectId AND logical_path = :logicalPath "
+                + "AND revision = :expectedRevision AND sha256 = :expectedSha256 AND deleted_at IS NULL", params);
     }
 
     public int softDeleteFilesUnder(long projectId, String base, long updatedBy) {

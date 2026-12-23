@@ -227,7 +227,7 @@ public class WorkspaceFileService {
         ProjectAccessService.requireOwnAgentSessions(p, userId, true);
         FileRow row = requireActiveFile(pid, p);
         InputStream stream = storageCall(() -> storage.open(row.objectKey()));
-        return new OpenedFile(stream, row.sizeBytes(), row.mimeType(), row.sha256(), row.revision());
+        return new OpenedFile(stream, row.sizeBytes(), row.mimeType(), row.sha256(), row.revision(), row.id());
     }
 
     /**
@@ -398,16 +398,34 @@ public class WorkspaceFileService {
      */
     public FileWriteResult write(Long projectId, String directory, String path, long userId, InputStream body,
             long contentLength, boolean exclusive, String expectedRevision, String encoding) throws IOException {
+        return write(projectId, directory, path, userId, body, contentLength, exclusive, expectedRevision,
+                encoding, null, null);
+    }
+
+    /**
+     * 写入文件（带文件身份与内容摘要绑定的乐观锁）。{@code expectedFileId}/{@code expectedSha256} 用于识别
+     * “删除后重建同名文件”：即使新文件的 revision 数值与摘要相同，身份变化也返回 409
+     * {@code FILE_VERSION_CONFLICT}，防止误覆盖新版本。
+     */
+    public FileWriteResult write(Long projectId, String directory, String path, long userId, InputStream body,
+            long contentLength, boolean exclusive, String expectedRevision, String encoding,
+            String expectedFileId, String expectedSha256) throws IOException {
         ProjectAccess access = projects.authorize(projectId, directory, userId);
         long pid = access.projectId();
         String p = WorkspacePaths.requireFile(path);
         ProjectAccessService.requireOwnAgentSessions(p, userId, false);
         String expected = expectedRevision == null || expectedRevision.isBlank() ? null : expectedRevision.trim();
-        if (expected != null && exclusive) {
-            throw new BusinessException(400, "exclusive 与 expectedRevision 不能同时使用", Map.of("code", "INVALID_ARGUMENT"));
+        String expectedId = expectedFileId == null || expectedFileId.isBlank() ? null : expectedFileId.trim();
+        String expectedSha = expectedSha256 == null || expectedSha256.isBlank() ? null : expectedSha256.trim();
+        if (exclusive && (expected != null || expectedId != null || expectedSha != null)) {
+            throw new BusinessException(400, "exclusive 与 expectedRevision/expectedFileId/expectedSha256 不能同时使用",
+                    Map.of("code", "INVALID_ARGUMENT"));
         }
         if (expected != null) {
             validateExpectedRevisionFormat(expected);
+        }
+        if (expectedSha != null) {
+            validateSha256Format(expectedSha, "expectedSha256");
         }
         if (encoding != null && !TEXT_ENCODINGS.contains(encoding)) {
             WorkspaceTextCodec.charset(encoding);
@@ -417,11 +435,11 @@ public class WorkspaceFileService {
         }
         byte[] raw = readLimited(body, MAX_WRITE_BYTES);
         byte[] bytes = encoding == null ? raw : WorkspaceTextCodec.encode(raw, encoding);
-        return writeBytes(pid, p, userId, bytes, exclusive, expected, encoding);
+        return writeBytes(pid, p, userId, bytes, exclusive, expected, expectedId, expectedSha, encoding);
     }
 
     private FileWriteResult writeBytes(long pid, String p, long userId, byte[] bytes, boolean exclusive,
-            String expected, String encoding) {
+            String expected, String expectedFileId, String expectedSha, String encoding) {
         String name = WorkspacePaths.nameOf(p);
         String mimeType = WorkspaceFileKinds.mimeType(name);
         String kind = WorkspaceFileKinds.detect(name, mimeType, bytes);
@@ -429,17 +447,23 @@ public class WorkspaceFileService {
         requireNoFileAncestor(pid, p);
         Optional<FileRow> existing = repo.findFile(pid, p);
         boolean targetIsDir = existing.isEmpty() && dirExists(pid, p);
-        if (expected != null) {
+        boolean conditional = expected != null || expectedFileId != null || expectedSha != null;
+        if (conditional) {
             if (existing.isEmpty()) {
-                if (targetIsDir || repo.findDirectory(pid, p).isPresent()) {
-                    throw conflict(pid, p);
-                }
                 throw conflict(pid, p);
             }
             FileRow current = existing.get();
-            requireRevisionMatch(expected, current);
+            if (expected != null) {
+                requireRevisionMatch(expected, current);
+            }
+            if (expectedFileId != null && !expectedFileId.equals(current.id())) {
+                throw conflictFor(p, current);
+            }
+            if (expectedSha != null && !expectedSha.equalsIgnoreCase(current.sha256())) {
+                throw conflictFor(p, current);
+            }
             try {
-                return tryUpdate(current, pid, userId, bytes, sha, kind, mimeType, encoding);
+                return tryUpdate(current, pid, p, userId, bytes, sha, kind, mimeType, encoding);
             } catch (StaleWrite stale) {
                 throw conflict(pid, p);
             } catch (FileStorageFailure failure) {
@@ -467,7 +491,7 @@ public class WorkspaceFileService {
                 if (current.isEmpty()) {
                     return tryCreate(pid, p, userId, bytes, sha, kind, mimeType, encoding);
                 }
-                return tryUpdate(current.get(), pid, userId, bytes, sha, kind, mimeType, encoding);
+                return tryUpdate(current.get(), pid, p, userId, bytes, sha, kind, mimeType, encoding);
             } catch (PathExistsRace race) {
                 // 并发创建竞争失败：重新读取当前版本后按乐观更新重试。
             } catch (StaleWrite stale) {
@@ -516,8 +540,8 @@ public class WorkspaceFileService {
      * 更新已有文件：先 PUT 新版本对象（新 key，不覆盖旧对象），再在单事务内做条件 UPDATE（WHERE revision=旧版本）
      * 并写入历史版本；条件未命中（并发竞争）或数据库失败时清理本次新对象、旧 revision 保持可读。
      */
-    private FileWriteResult tryUpdate(FileRow current, long pid, long userId, byte[] bytes, String sha, String kind,
-            String mimeType, String encoding) {
+    private FileWriteResult tryUpdate(FileRow current, long pid, String path, long userId, byte[] bytes, String sha,
+            String kind, String mimeType, String encoding) {
         long expected = current.revision();
         long newRevision = expected + 1;
         UUID fileId = UUID.fromString(current.id());
@@ -525,7 +549,7 @@ public class WorkspaceFileService {
         putObject(objectKey, bytes, mimeType);
         try {
             Integer updated = tx.execute(status -> {
-                int rows = repo.updateFileOnRevision(pid, current.id(), expected, objectKey, newRevision,
+                int rows = repo.updateFileOnRevision(pid, current.id(), path, expected, objectKey, newRevision,
                         bytes.length, sha, kind, mimeType, encoding, userId);
                 if (rows == 0) {
                     throw new StaleWrite();
@@ -707,11 +731,74 @@ public class WorkspaceFileService {
 
     /** 删除文件或目录（目录非空需 recursive=true，否则 409 ENOTEMPTY）。软删除元数据，对象保留供历史/审计。 */
     public void remove(Long projectId, String directory, String path, boolean recursive, long userId) throws IOException {
+        removeInternal(projectId, directory, path, recursive, userId, null, null, null);
+    }
+
+    /**
+     * 带乐观锁的删除：{@code expectedRevision} 必须等于当前文件的 revision（十进制版本号）或 SHA-256 摘要；
+     * 不匹配（含文件已修改、移动、删除或删除重建）返回 409 {@code FILE_VERSION_CONFLICT}，不误删新版本。
+     */
+    public void remove(Long projectId, String directory, String path, boolean recursive, long userId,
+            String expectedRevision) throws IOException {
+        String expected = expectedRevision == null || expectedRevision.isBlank() ? null : expectedRevision.trim();
+        if (expected != null) {
+            validateExpectedRevisionFormat(expected);
+        }
+        removeInternal(projectId, directory, path, recursive, userId, expected, null, null);
+    }
+
+    /**
+     * 写回/内部条件删除：同时绑定读取时的文件身份 id 与内容摘要，覆盖“删除后重建同名文件”导致
+     * revision 数值相同但文件身份已变化的场景。
+     */
+    public void removeConditional(Long projectId, String directory, String path, boolean recursive, long userId,
+            String expectedRevision, String expectedFileId, String expectedSha256) throws IOException {
+        String expected = expectedRevision == null || expectedRevision.isBlank() ? null : expectedRevision.trim();
+        String expectedId = expectedFileId == null || expectedFileId.isBlank() ? null : expectedFileId.trim();
+        String expectedSha = expectedSha256 == null || expectedSha256.isBlank() ? null : expectedSha256.trim();
+        if (expected != null) {
+            validateExpectedRevisionFormat(expected);
+        }
+        if (expectedSha != null) {
+            validateSha256Format(expectedSha, "expectedSha256");
+        }
+        removeInternal(projectId, directory, path, recursive, userId, expected, expectedId, expectedSha);
+    }
+
+    private void removeInternal(Long projectId, String directory, String path, boolean recursive, long userId,
+            String expected, String expectedFileId, String expectedSha) throws IOException {
         ProjectAccess access = projects.authorize(projectId, directory, userId);
         long pid = access.projectId();
         String p = WorkspacePaths.requireFile(path);
         ProjectAccessService.requireOwnAgentSessions(p, userId, false);
+        boolean conditional = expected != null || expectedFileId != null || expectedSha != null;
         Optional<FileRow> file = repo.findFile(pid, p);
+        if (conditional) {
+            if (file.isEmpty()) {
+                throw deleteConflict(p, null);
+            }
+            FileRow current = file.get();
+            if (expected != null) {
+                requireRevisionMatchForDelete(expected, current);
+            }
+            if (expectedFileId != null && !expectedFileId.equals(current.id())) {
+                throw deleteConflict(p, current);
+            }
+            if (expectedSha != null && !expectedSha.equalsIgnoreCase(current.sha256())) {
+                throw deleteConflict(p, current);
+            }
+            int deleted;
+            try {
+                deleted = repo.softDeleteFileOnRevision(pid, current.id(), p, current.revision(),
+                        current.sha256(), userId);
+            } catch (RuntimeException failure) {
+                throw writeFailed(failure);
+            }
+            if (deleted == 0) {
+                throw deleteConflict(p, repo.findFile(pid, p).orElse(null));
+            }
+            return;
+        }
         if (file.isPresent()) {
             repo.softDeleteFile(file.get().id(), userId);
             return;
@@ -823,6 +910,13 @@ public class WorkspaceFileService {
                 Map.of("code", "INVALID_EXPECTED_REVISION"));
     }
 
+    private static void validateSha256Format(String value, String name) {
+        if (!value.matches("[a-f0-9]{64}")) {
+            throw new BusinessException(400, name + " 必须为 64 位小写 SHA-256",
+                    Map.of("code", "INVALID_EXPECTED_REVISION"));
+        }
+    }
+
     private static void requireRevisionMatch(String expected, FileRow current) {
         if (expected.matches("[0-9]{1,18}")) {
             long value;
@@ -841,20 +935,49 @@ public class WorkspaceFileService {
         }
     }
 
+    private static void requireRevisionMatchForDelete(String expected, FileRow current) {
+        if (expected.matches("[0-9]{1,18}")) {
+            long value;
+            try {
+                value = Long.parseLong(expected);
+            } catch (NumberFormatException ex) {
+                throw deleteConflict(pathOf(current), current);
+            }
+            if (value != current.revision()) {
+                throw deleteConflict(pathOf(current), current);
+            }
+            return;
+        }
+        if (!expected.equalsIgnoreCase(current.sha256())) {
+            throw deleteConflict(pathOf(current), current);
+        }
+    }
+
     private static String pathOf(FileRow row) {
         return row.logicalPath();
     }
 
     private static BusinessException conflictFor(String path, FileRow current) {
+        return new BusinessException(409, "文件已被其他成员修改，请重新加载后再保存", conflictData(path, current));
+    }
+
+    private static BusinessException deleteConflict(String path, FileRow current) {
+        return new BusinessException(409, "文件已被其他成员修改或删除重建，请刷新后重试",
+                conflictData(path, current));
+    }
+
+    private static Map<String, Object> conflictData(String path, FileRow current) {
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("code", "FILE_VERSION_CONFLICT");
         data.put("path", path);
         data.put("currentRevision", current == null ? null : Long.toString(current.revision()));
         data.put("currentSha256", current == null ? null : current.sha256());
+        data.put("currentFileId", current == null ? null : current.id());
+        data.put("exists", current != null);
         data.put("updatedBy", current == null ? null : current.updatedBy());
         data.put("updatedAt", current == null || current.updatedAt() == null ? null : current.updatedAt().toString());
         data.put("sizeBytes", current == null ? null : current.sizeBytes());
-        return new BusinessException(409, "文件已被其他成员修改，请重新加载后再保存", data);
+        return data;
     }
 
     private BusinessException conflict(long pid, String path) {
@@ -967,7 +1090,8 @@ public class WorkspaceFileService {
     }
 
     /** 服务端鉴权后打开的内容流。 */
-    public record OpenedFile(InputStream stream, long sizeBytes, String mimeType, String sha256, long revision) {
+    public record OpenedFile(InputStream stream, long sizeBytes, String mimeType, String sha256, long revision,
+            String fileId) {
     }
 
     /** 图片导入结果。 */
