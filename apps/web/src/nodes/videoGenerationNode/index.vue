@@ -179,7 +179,12 @@ const mediaTask = useMediaNodeTask({
   getWorkspaceDirectory: async () => (await files.getWorkspaceFiles().list()).directory,
   onResult: ([result]) => {
     if (!result) return;
-    outputs.value.video = { dataType: "VIDEO", value: { url: result.path, mimeType: result.mimeType } };
+    const value: { url: string; mimeType: string; assetId?: string } = {
+      url: result.path,
+      mimeType: result.mimeType,
+      assetId: result.assetId,
+    };
+    outputs.value.video = { dataType: "VIDEO", value };
   },
   onNotice: (message) => ElMessage.warning(message),
 });

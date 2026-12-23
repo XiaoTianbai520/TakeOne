@@ -59,6 +59,7 @@ public class GeneratedAssetCaptureService {
     private final MediaGenerationTaskMapper taskMapper;
     private final ObjectMapper objectMapper;
     private final TransactionTemplate transactionTemplate;
+    private final WorkflowSnapshotService workflowSnapshotService;
 
     /** #36 可选：生成产物收录成功后发布就绪事件以触发确定性规则整理；监听异常不影响收录结果。 */
     @Autowired(required = false)
@@ -78,13 +79,14 @@ public class GeneratedAssetCaptureService {
 
     public GeneratedAssetCaptureService(AssetRepository repository, ObjectStorage storage,
             ProjectAccessService projectAccessService, MediaGenerationTaskMapper taskMapper, ObjectMapper objectMapper,
-            PlatformTransactionManager transactionManager) {
+            PlatformTransactionManager transactionManager, WorkflowSnapshotService workflowSnapshotService) {
         this.repository = repository;
         this.storage = storage;
         this.projectAccessService = projectAccessService;
         this.taskMapper = taskMapper;
         this.objectMapper = objectMapper;
         this.transactionTemplate = new TransactionTemplate(transactionManager);
+        this.workflowSnapshotService = workflowSnapshotService;
     }
 
     /** 上游产出的一份原始产物（仅在内存中暂存，不落盘）。 */
@@ -148,17 +150,11 @@ public class GeneratedAssetCaptureService {
         Integer workflowVersionNumber = request.workflowVersionNumber() != null
                 ? request.workflowVersionNumber() : task.getWorkflowVersionNumber();
         JsonNode payload = request.requestPayload() != null ? request.requestPayload() : task.getRequestPayload();
-        // #35 仅显式勾选“保留完整上游工作流”时构造脱敏快照；默认路径保持 workflow_snapshot 为 NULL。
+        // #35 / #57 仅显式勾选“保留完整上游工作流”时构造脱敏快照；默认路径保持 workflow_snapshot 为 NULL。
+        // 显式保留时严格校验上游工作流授权与输入引用可分享性，未授权私有引用直接拒绝收录。
         String workflowSnapshotJson = null;
         if (WorkflowSnapshotBuilder.shouldPreserve(payload)) {
-            ObjectNode snapshot = WorkflowSnapshotBuilder.build(objectMapper, task, payload);
-            if (snapshot != null) {
-                try {
-                    workflowSnapshotJson = objectMapper.writeValueAsString(snapshot);
-                } catch (IOException exception) {
-                    throw be(500, "上游工作流快照序列化失败", "CAPTURE_SNAPSHOT_FAILED");
-                }
-            }
+            workflowSnapshotJson = workflowSnapshotService.buildForCapture(request.userId(), task, payload);
         }
         final String finalWorkflowSnapshotJson = workflowSnapshotJson;
 
@@ -565,6 +561,14 @@ public class GeneratedAssetCaptureService {
                     "/api/asset-library/assets/" + row.id() + "/content"));
         }
         return items;
+    }
+
+    /** #57 任务视图中回传自动收录产物与稳定 assetId，供画布节点关联保存。 */
+    public List<CapturedAsset> listCapturedByTask(String taskId) {
+        if (taskId == null || taskId.isBlank()) {
+            return List.of();
+        }
+        return toCaptured(repository.findGeneratedByTask(taskId));
     }
 
     /** 生成入口 SSE/NDJSON 结束帧下发的稳定产物引用字段；无产物时返回空 Map。 */

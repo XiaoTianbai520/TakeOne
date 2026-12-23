@@ -246,6 +246,44 @@ public final class WorkflowSnapshotBuilder {
         return result;
     }
 
+    /**
+     * #57 显式保存上游工作流时，上游输入引用必须位于可分享的工作区路径下。
+     * 外部链接、临时签名地址、绝对路径、越界路径与缺失路径一律返回给调用方严格拒绝（400），
+     * 而不是静默忽略后把不完整的上游关系保存为“完整快照”。
+     */
+    static List<String> unsafeInputReferences(JsonNode payload) {
+        List<String> unsafe = new java.util.ArrayList<>();
+        if (payload == null || !payload.isObject()) {
+            return unsafe;
+        }
+        Iterator<Map.Entry<String, JsonNode>> fields = payload.fields();
+        while (fields.hasNext()) {
+            Map.Entry<String, JsonNode> field = fields.next();
+            if (!INPUT_FIELD_KINDS.containsKey(field.getKey().toLowerCase(Locale.ROOT))
+                    || !field.getValue().isArray()) {
+                continue;
+            }
+            for (int index = 0; index < field.getValue().size(); index++) {
+                JsonNode element = field.getValue().get(index);
+                String path = null;
+                if (element.isTextual()) {
+                    path = element.asText();
+                } else if (element.isObject()) {
+                    for (String key : List.of("path", "filePath", "workspacePath")) {
+                        if (element.path(key).isTextual()) {
+                            path = element.path(key).asText();
+                            break;
+                        }
+                    }
+                }
+                if (path == null || path.isBlank() || !isShareableWorkspacePath(path)) {
+                    unsafe.add("params." + field.getKey() + "[" + index + "]");
+                }
+            }
+        }
+        return unsafe;
+    }
+
     private static boolean isShareableWorkspacePath(String path) {
         if (path == null || path.isBlank()) {
             return false;

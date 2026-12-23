@@ -308,6 +308,7 @@ public class MediaTaskService {
         if (task == null) {
             throw new BusinessException(404, "媒体生成任务不存在", null);
         }
+        attachResultAssets(List.of(task));
         return task;
     }
 
@@ -346,7 +347,37 @@ public class MediaTaskService {
         }
         query.orderByDesc(MediaGenerationTask::getCreatedAt)
                 .last("LIMIT " + safeLimit);
-        return taskMapper.selectList(query);
+        List<MediaGenerationTask> tasks = taskMapper.selectList(query);
+        attachResultAssets(tasks);
+        return tasks;
+    }
+
+    /** #57 回填自动收录后的稳定素材引用，供画布节点输出关联 assetId。 */
+    private void attachResultAssets(List<MediaGenerationTask> tasks) {
+        if (generatedAssetCaptureService == null || tasks == null || tasks.isEmpty()) {
+            return;
+        }
+        for (MediaGenerationTask task : tasks) {
+            if (task == null || task.getId() == null || task.getId().isBlank()) {
+                continue;
+            }
+            List<CapturedAsset> assets = generatedAssetCaptureService.listCapturedByTask(task.getId());
+            if (assets.isEmpty()) {
+                continue;
+            }
+            List<Map<String, Object>> views = new ArrayList<>(assets.size());
+            for (CapturedAsset asset : assets) {
+                Map<String, Object> view = new LinkedHashMap<>();
+                view.put("assetId", asset.assetId());
+                view.put("fileName", asset.fileName());
+                view.put("mimeType", asset.mimeType());
+                view.put("mediaType", asset.mediaType());
+                view.put("sizeBytes", asset.sizeBytes());
+                view.put("contentPath", asset.contentPath());
+                views.add(view);
+            }
+            task.setResultAssets(views);
+        }
     }
 
     /** 列出当前创作者在指定 ComfyUI 实例下的任务队列视图（严格隔离，不暴露他人任务）。 */
@@ -1206,6 +1237,7 @@ public class MediaTaskService {
         view.put("cancelState", task.getCancelState());
         view.put("cancelMessage", task.getCancelMessage());
         view.put("resultFiles", task.getResultFiles());
+        view.put("resultAssets", task.getResultAssets());
         view.put("previewResult", task.getPreviewResult());
         view.put("promptPreview", extractPromptPreview(task.getRequestPayload()));
         view.put("canCancel", !isTerminalStatus(task.getStatus()));

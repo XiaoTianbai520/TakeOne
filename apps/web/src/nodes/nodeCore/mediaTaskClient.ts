@@ -2,6 +2,15 @@ import { guardedFetch, workspaceHeaders } from "@/lib/http";
 
 export type MediaTaskStatus = "pending" | "submitting" | "running" | "completed" | "failed" | "cancelled";
 
+export interface MediaResultAsset {
+  assetId?: string | null;
+  fileName?: string | null;
+  mimeType?: string | null;
+  mediaType?: string | null;
+  sizeBytes?: number | null;
+  contentPath?: string | null;
+}
+
 export interface MediaTaskRecord {
   id: string;
   userId: number;
@@ -15,6 +24,8 @@ export interface MediaTaskRecord {
   progress: number;
   requestPayload?: Record<string, unknown> | null;
   resultFiles?: string[] | null;
+  /** #57 自动收录后的产物引用（与 resultFiles 输出顺序一致），用于节点保存关联稳定 assetId。 */
+  resultAssets?: MediaResultAsset[] | null;
   externalTaskId?: string | null;
   errorMessage?: string | null;
   comfyuiInstanceId?: string | null;
@@ -34,6 +45,7 @@ export interface TypedMediaResult<T extends "image" | "video" | "audio"> {
   path: string;
   mimeType: string;
   mediaType: T;
+  assetId?: string;
 }
 
 const STORAGE_PREFIX = "takeone:activeMediaTask:";
@@ -78,13 +90,31 @@ export function toMediaResults<T extends "image" | "video" | "audio">(
   mediaType: T,
 ): TypedMediaResult<T>[] {
   const files = Array.isArray(task.resultFiles) ? task.resultFiles : [];
+  const assets = Array.isArray(task.resultAssets) ? task.resultAssets : [];
   return files
     .filter((item): item is string => typeof item === "string" && item.trim().length > 0)
-    .map((path) => ({
-      path,
-      mimeType: inferMediaMimeType(path, mediaType),
-      mediaType,
-    }));
+    .map((path, index) => {
+      const captured = assets[index]?.assetId;
+      const assetId = (typeof captured === "string" && captured.trim() ? captured.trim() : undefined)
+        ?? extractAssetIdFromOutputPath(path);
+      return {
+        path,
+        mimeType: inferMediaMimeType(path, mediaType),
+        mediaType,
+        ...(assetId ? { assetId } : {}),
+      };
+    });
+}
+
+const OUTPUT_ASSET_ID_PATTERN =
+  /^(?:image|video|audio|asset)-([0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})\.[a-z0-9]{1,10}$/i;
+
+/** #57 历史任务只有逻辑输出路径：按稳定文件名 `image-<uuid>.ext` 恢复素材 ID，普通文件不误匹配。 */
+export function extractAssetIdFromOutputPath(path: string): string | undefined {
+  const normalized = String(path ?? "").replace(/\\/g, "/");
+  const name = normalized.slice(normalized.lastIndexOf("/") + 1);
+  const match = OUTPUT_ASSET_ID_PATTERN.exec(name);
+  return match ? match[1]!.toLowerCase() : undefined;
 }
 
 export function buildNodeTaskStorageKey(userId: number | string | null | undefined, directory: string, nodeId: string): string {

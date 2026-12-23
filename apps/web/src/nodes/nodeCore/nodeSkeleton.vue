@@ -183,6 +183,7 @@ import { useNodeEvent } from "./nodeEvent";
 import type { NodeConnectionFeedback, NodeData, NodeHandle } from "./connection";
 import type { NodeOutput } from "./values";
 import type { NodeDocumentContext } from "./nodeDocument";
+import { resolveNodeOutputAssetId } from "@/components/assetLibrary/assetNodeSave";
 
 defineOptions({ inheritAttrs: false });
 
@@ -459,11 +460,17 @@ const saveNodeToAssets = inject<((label: string, outputs: { label: string; outpu
   "saveNodeToAssets",
   undefined
 );
+const nodeAssetId = computed(() => {
+  const value = (node.data as NodeData & { assetId?: unknown }).assetId;
+  return typeof value === "string" ? value : undefined;
+});
 const assetOutputs = computed(() =>
   props.handles.flatMap((handle) => {
     const output = props.outputs[handle.id];
     if (handle.type !== "source" || !output || (output.dataType === "STRING" && !output.value.trim())) return [];
-    return [{ label: handle.label ?? handle.id, output }];
+    const label = handle.label ?? handle.id;
+    const assetId = resolveNodeOutputAssetId({ label, output }, nodeAssetId.value);
+    return [{ label, output, ...(assetId ? { assetId } : {}) }];
   })
 );
 

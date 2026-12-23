@@ -436,6 +436,82 @@ class GeneratedTextCaptureIntegrationTest extends AbstractServerIntegrationTest 
         assertThat(listAssets(owner, projectId, "artifacts").path("total").asLong()).isEqualTo(2);
     }
 
+    // ================================================================== 用例 6：文本产物保存原地精选与跨空间复制
+
+    @Test
+    void capturedTextArtifactPromotesInPlaceAndCopiesAcrossSpacesWithSanitizedMetadata() throws Exception {
+        stub.reset();
+        String generated = "文本产物保存测试：雨夜小巷的第一幕。";
+        stub.responseText = generated;
+        long projectId = createProject(owner, "文本产物保存");
+        addMember(owner, projectId, editorName, "editor");
+        String requestId = "canvas-save-text-" + UUID.randomUUID();
+        JsonNode done = findEvent(canvasGenerate(owner, projectId, "保存测试提示词", requestId,
+                "canvas-save", "node-save"), "done");
+        assertThat(done).isNotNull();
+        String assetId = done.path("assetId").asText();
+        assertThat(assetId).isNotBlank();
+
+        // 保存到当前项目：原地精选沿用同一素材 ID，不产生重复条目
+        TestHttp.Response promoted = owner.request("POST", "/api/asset-library/assets/" + assetId + "/save",
+                Map.of("scope", "project", "projectId", projectId, "preserveWorkflow", false));
+        assertThat(promoted.status()).as(promoted.raw()).isEqualTo(200);
+        assertThat(promoted.data().path("id").asText()).isEqualTo(assetId);
+        assertThat(promoted.data().path("curated").asBoolean()).isTrue();
+        assertThat(promoted.data().path("generationMeta").path("params").path("prompt").asText())
+                .isEqualTo("保存测试提示词");
+        assertThat(listAssets(owner, projectId, "artifacts").path("total").asLong()).isEqualTo(1);
+        assertThat(listAssets(owner, projectId, "library").path("total").asLong()).isEqualTo(1);
+        assertThat(listAssets(owner, projectId, "library").path("items").get(0).path("id").asText())
+                .isEqualTo(assetId);
+        TestHttp.Response content = owner.request("GET",
+                "/api/asset-library/assets/" + assetId + "/text", null);
+        assertThat(content.status()).as(content.raw()).isEqualTo(200);
+        assertThat(content.data().path("text").asText()).isEqualTo(generated);
+
+        // 重复保存：同一 ID、版本不重复递增
+        int versionAfterPromote = promoted.data().path("version").asInt();
+        TestHttp.Response promotedAgain = owner.request("POST", "/api/asset-library/assets/" + assetId + "/save",
+                Map.of("scope", "project", "projectId", projectId, "preserveWorkflow", false));
+        assertThat(promotedAgain.status()).as(promotedAgain.raw()).isEqualTo(200);
+        assertThat(promotedAgain.data().path("id").asText()).isEqualTo(assetId);
+        assertThat(promotedAgain.data().path("version").asInt()).isEqualTo(versionAfterPromote);
+
+        // 跨空间保存到个人：独立副本、保留完整脱敏生成信息与正文
+        TestHttp.Response personal = owner.request("POST", "/api/asset-library/assets/" + assetId + "/save",
+                Map.of("scope", "personal", "name", "文本收藏.md", "preserveWorkflow", false));
+        assertThat(personal.status()).as(personal.raw()).isEqualTo(200);
+        String personalId = personal.data().path("id").asText();
+        assertThat(personalId).isNotBlank().isNotEqualTo(assetId);
+        assertThat(personal.data().path("scope").asText()).isEqualTo("personal");
+        assertThat(personal.data().path("name").asText()).isEqualTo("文本收藏.md");
+        assertThat(personal.data().path("generationMeta").path("taskSource").asText()).isEqualTo("canvas");
+        assertThat(personal.data().path("generationMeta").path("params").path("prompt").asText())
+                .isEqualTo("保存测试提示词");
+        assertThat(personal.data().path("hasWorkflow").asBoolean()).isFalse();
+        TestHttp.Response personalText = owner.request("GET",
+                "/api/asset-library/assets/" + personalId + "/text", null);
+        assertThat(personalText.status()).as(personalText.raw()).isEqualTo(200);
+        assertThat(personalText.data().path("text").asText()).isEqualTo(generated);
+        // 重复跨空间保存复用同一副本
+        TestHttp.Response personalAgain = owner.request("POST", "/api/asset-library/assets/" + assetId + "/save",
+                Map.of("scope", "personal", "name", "文本收藏.md", "preserveWorkflow", false));
+        assertThat(personalAgain.status()).as(personalAgain.raw()).isEqualTo(200);
+        assertThat(personalAgain.data().path("id").asText()).isEqualTo(personalId);
+
+        // 文本产物没有 ComfyUI 上游工作流：显式要求保留快照时严格返回 400
+        TestHttp.Response snapshot = owner.request("POST",
+                "/api/asset-library/assets/" + assetId + "/workflow/snapshot", Map.of());
+        assertThat(snapshot.status()).as(snapshot.raw()).isEqualTo(400);
+        assertThat(snapshot.dataText("code")).isEqualTo("WORKFLOW_NOT_AVAILABLE");
+        TestHttp.Response savePreserve = owner.request("POST",
+                "/api/asset-library/assets/" + assetId + "/save",
+                Map.of("scope", "personal", "preserveWorkflow", true));
+        assertThat(savePreserve.status()).as(savePreserve.raw()).isEqualTo(400);
+        assertThat(savePreserve.dataText("code")).isEqualTo("WORKFLOW_NOT_AVAILABLE");
+        assertThat(listAssets(owner, projectId, "artifacts").path("total").asLong()).isEqualTo(1);
+    }
+
     // ================================================================== 辅助：受控文本供应商桩
 
     private void configureTextProvider(TestHttp actor) throws IOException {

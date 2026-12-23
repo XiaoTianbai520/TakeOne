@@ -6,6 +6,8 @@ import com.baomidou.mybatisplus.annotation.TableName;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.toonflow.server.common.JsonbTypeHandler;
 import java.time.OffsetDateTime;
+import java.util.List;
+import java.util.Map;
 
 /** 多模态媒体生成异步任务状态机实体（media_generation_task）。 */
 @TableName(value = "media_generation_task", autoResultMap = true)
@@ -63,6 +65,9 @@ public class MediaGenerationTask {
     private OffsetDateTime updatedAt;
     @TableField("completed_at")
     private OffsetDateTime completedAt;
+    /** #57 自动收录后的产物引用（assetId/文件名/类型等），仅任务查询视图回填，不落库。 */
+    @TableField(exist = false)
+    private List<Map<String, Object>> resultAssets;
 
     public String getId() { return id; }
     public void setId(String id) { this.id = id; }
@@ -118,4 +123,6 @@ public class MediaGenerationTask {
     public void setUpdatedAt(OffsetDateTime updatedAt) { this.updatedAt = updatedAt; }
     public OffsetDateTime getCompletedAt() { return completedAt; }
     public void setCompletedAt(OffsetDateTime completedAt) { this.completedAt = completedAt; }
+    public List<Map<String, Object>> getResultAssets() { return resultAssets; }
+    public void setResultAssets(List<Map<String, Object>> resultAssets) { this.resultAssets = resultAssets; }
 }
