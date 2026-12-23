@@ -43,6 +43,16 @@ export type AgentMention = {
         projectId?: number | null;
         folderId?: string | null;
         version?: number;
+      }
+    | {
+        /** 旧版迁移器写入的历史素材库引用格式；稳定 assetId 与新版一致，仅 kind 不同。 */
+        kind: "assetLibrary";
+        assetId: string;
+        scope?: "personal" | "project";
+        path?: string;
+        projectId?: number | null;
+        folderId?: string | null;
+        version?: number;
       };
   dataType: string;
   value: unknown;
