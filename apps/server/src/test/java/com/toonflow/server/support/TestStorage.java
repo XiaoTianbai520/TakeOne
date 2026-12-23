@@ -12,8 +12,6 @@ import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
 import software.amazon.awssdk.core.sync.RequestBody;
 import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.s3.S3Client;
-import software.amazon.awssdk.services.s3.model.BucketAlreadyExistsException;
-import software.amazon.awssdk.services.s3.model.BucketAlreadyOwnedByYouException;
 import software.amazon.awssdk.services.s3.model.CORSConfiguration;
 import software.amazon.awssdk.services.s3.model.CORSRule;
 import software.amazon.awssdk.services.s3.model.CreateBucketRequest;
@@ -68,12 +66,19 @@ public final class TestStorage {
      */
     public static TestBucket provision(Config config, String schema, List<String> extraOrigins) {
         String bucket = testBucketName(config.bucket(), schema);
+        boolean created = false;
         try (S3Client s3 = client(config)) {
             try {
-                s3.createBucket(CreateBucketRequest.builder().bucket(bucket).build());
-            } catch (BucketAlreadyOwnedByYouException | BucketAlreadyExistsException ignored) {
-                // 仅当名称精确等于本测试派生桶时才可能命中；继续复用。
+                s3.headBucket(HeadBucketRequest.builder().bucket(bucket).build());
+                LOGGER.warning("拒绝复用已存在的测试派生桶，降级为共享桶只读模式");
+                return null;
+            } catch (S3Exception exception) {
+                if (exception.statusCode() != 404) {
+                    throw exception;
+                }
             }
+            s3.createBucket(CreateBucketRequest.builder().bucket(bucket).build());
+            created = true;
             List<String> origins = new ArrayList<>(List.of(
                     "http://localhost:5173", "http://127.0.0.1:5173",
                     "http://localhost:3000", "http://127.0.0.1:3000"));
@@ -96,7 +101,9 @@ public final class TestStorage {
                     .build());
             return new TestBucket(bucket, corsSnapshot(config, bucket));
         } catch (RuntimeException exception) {
-            deleteBucket(config, bucket, schema);
+            if (created) {
+                deleteBucket(config, bucket, schema);
+            }
             LOGGER.log(Level.WARNING, "集成测试专用桶准备失败，降级为共享桶只读模式 errorType="
                     + exception.getClass().getSimpleName());
             return null;
@@ -105,8 +112,12 @@ public final class TestStorage {
 
     /** 严格按 schema 校验桶名后删除测试桶及其残留对象；共享业务桶永远不会匹配。 */
     public static void deleteBucket(Config config, String bucket, String schema) {
+        if (schema == null || !schema.matches("test_v11_[a-f0-9]{12}")) {
+            LOGGER.warning("拒绝清理非测试 Schema 派生桶");
+            return;
+        }
         String expected = testBucketName(config.bucket(), schema);
-        if (bucket == null || !bucket.equals(expected)) {
+        if (bucket == null || !bucket.equals(expected) || bucket.equals(config.bucket())) {
             LOGGER.warning("拒绝删除非本测试派生桶");
             return;
         }
