@@ -215,6 +215,9 @@ test("工作台单入口壳层：浮窗覆盖画布，宽度与缩放保持不�
   await expect(assetsButton).toHaveAttribute("aria-expanded", "true");
   expect(await pane.boundingBox()).toEqual(paneBefore);
   expect(await transformPane.evaluate(element => element.getAttribute("style"))).toBe(transformBefore);
+  await expect.poll(() => library.evaluate(element => getComputedStyle(element).transform), {
+    message: "素材库浮窗 transform 过渡尚未归位为 none",
+  }).toBe("none");
   const chrome = library.locator(".floatingChrome");
   const [chromeBefore, libraryBefore] = await Promise.all([chrome.boundingBox(), library.boundingBox()]);
   if (!chromeBefore || !libraryBefore) throw new Error("素材库浮窗尚未显示");
