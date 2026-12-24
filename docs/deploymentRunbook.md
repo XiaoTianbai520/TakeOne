@@ -78,16 +78,15 @@ TOONFLOW_DB_PASSWORD=<与数据库角色一致的密码>
 1. **Checkout main**：固定记录完整 `RELEASE_SHA`。
 2. **Build CI toolchain image**：`docker build --network host -f deploy/ci/Dockerfile -t takeone-ci:<SHA>`，只基于服务器已有的 `oven/bun`、`maven` 镜像。
 3. **Release gate, build and full verification**：注入 `ci.env`，在 `takeone-ci:<SHA>` 中执行 `bun run release:check <SHA>`。闸门容器以 root 运行、工作区由 Jenkins uid `1000` 检出，因此通过 `GIT_CONFIG_COUNT=1`、`GIT_CONFIG_KEY_0=safe.directory`、`GIT_CONFIG_VALUE_0=/workspace` 仅对该工作区放行 Git `safe.directory`。发布闸门要求：工作区干净且 HEAD 等于目标 SHA；GitHub Actions `ci.yml` 针对该 SHA 的 `main` 推送成功且包含镜像构建检查；远端 `main` 仍指向同一 SHA；随后执行锁定安装与 `bun run verify:all`，结束后再次核对。若 GitHub Actions 仍在排队或执行，闸门每 15 秒轮询一次，最多等待 20 分钟；超时或检查失败则中止。镜像源偶发返回损坏 tarball 时，冻结安装最多重试两次（不跳过完整性校验），仍失败则中止，不进入部署。
-4. **Deploy on host**：`nsenter` 进入宿主，从已验证的工作区执行 `/bin/bash /opt/apps/takeone-ci/workspace/deploy/deploy.sh <SHA> /opt/apps/takeone-ci/workspace`；参数 `CONFIRM_MIGRATIONS` 映射为 `TAKEONE_MIGRATIONS_CONFIRMED=true|false`。无需预先覆盖宿主旧脚本，首次成功后脚本会把自身与 `rollback.sh` 安装到部署目录。
-
-首次接入先手动触发一次 `TakeOne`。若这是首次建立迁移基线，脚本在构建前以退出码 3 停下并提示需确认；核对后勾选 `CONFIRM_MIGRATIONS` 再跑一次。非迁移变更成功后，才启用 Poll SCM 实现 `main` 提交自动发布。
+4. **Migration approval** 在宿主计算迁移计划。变化时 Jenkins 等待有审批权限的维护者核对提交和新旧指纹，20 分钟超时或取消均中止。批准后再次检查工作区、GitHub CI 和 main。
+5. **Deploy on host** 通过 nsenter 在宿主执行已验证的 deploy/deploy.sh。持锁重算指纹，审批只适用于当次 SHA 和新旧指纹。首次接入也走同一流程。
 
 ## 3. 迁移闸门与备份
 
 `deploy.sh` 对 `apps/server/src/main/resources/db/migration` 下全部 `.sql` 排序后计算 SHA-256 指纹：
 
 - 指纹与 `currentMigrationsHash` 相同：普通发布，不改数据库结构。
-- 指纹变化、基线文件不存在或无法比较：在**构建镜像和改动线上之前**记录原因并 `exit 3`，等待人工确认；仅当 `TAKEONE_MIGRATIONS_CONFIRMED=true` 时继续。
+- 指纹变化或首次建立基线需要审批。损坏的指纹会阻止发布。宿主脚本收到不匹配的迁移审批时以 3 退出。
 - 确认后、切换前执行 `docker exec postgres pg_dump -Fc -U root -d TakeOne`，校验非空且 `pg_restore --list` 可读，保存为 `/data/backup/postgres/takeone-<运行ID>.dump`（权限 0600），路径写入 `lastMigrationBackup`。
 - 迁移由新版本启动时 Flyway 执行。**自动回滚只恢复上一版应用镜像与前端，不回滚数据库**；不兼容迁移需要按备份人工恢复并先停写。
 
@@ -99,7 +98,7 @@ TOONFLOW_DB_PASSWORD=<与数据库角色一致的密码>
 bun run verify:all   # verify:all = verify + test:integration + test:e2e:built
 ```
 
-- `verify`：门禁测试、Web 机械约束/旧品牌词检查、前端类型检查、Web 单元测试、Maven 后端编译与快速测试（排除 integration 组）、前端生产构建 `build/web`。
+- `verify`：门禁测试、`check:architecture`、Web 机械约束/旧品牌词检查、前端类型检查、Web 单元测试、Maven 后端编译与快速测试（排除 integration 组）、前端生产构建 `build/web`。
 - `test:integration`：经独立角色在远程 `TakeOne` 的临时 Schema 上验证登录、权限、项目与迁移；不碰 `public` 真实数据。
 - `test:e2e:built`：编译 `tests/e2e` 后运行 `BrowserIT`，用真实 Java 后端、生产前端产物与 Playwright Chromium 验证；结果在 `output/` 与 `apps/server/target/surefire-reports/`，Jenkins 每次构建归档。
 - E2E 服务只监听随机本机端口，`BrowserIT` 为它追加 `--toonflow.media.allow-private-network=true`，让含占位公网 URL 的测试模板不依赖运行环境的 DNS/代理解析；全部 Java 集成测试与生产 `deploy/compose.yaml` 均不启用该覆盖。
@@ -123,9 +122,9 @@ docker run --rm --network none --entrypoint sh "takeone-preflight-server:$sha" -
 
 ## 5. 正常发布流程
 
-1. 合并到 `main`（或推送 `main`），等待 GitHub Actions 与 Jenkins 轮询触发。首次接入、手工发布可在 Jenkins 点 **Build with Parameters**。
-2. 观察日志阶段：`Build CI toolchain image` → `Release gate, build and full verification` → `Deploy on host`。闸门失败不会构建生产镜像或改线上；测试失败同样不部署。
-3. `deploy.sh` 顺序：获取 `deploy.lock` → 校验提交/工具/前端产物 → 迁移闸门 → 构建 `takeone-server:<SHA>`（`--target backend`）→ 前端目录原子就位 → 必要时备份数据库 → 快照旧 compose/Nginx/版本标记 → 启动新后端并做本机 200/401 门禁（3100）→ 原子切换前端 `current` → `nginx -t`、启用并重载 Nginx → 经 80 端口验收首页、bootstrap、401 门禁、全部 `/assets/` 哈希资源 200 与 gzip → 确认 3000、3100 端口均不能经局域网直连 → 写 `currentRelease`/`currentWebRelease`/`currentMigrationsHash` → 归档 `rollback/` → 清理超过 5 个的历史前端与镜像。
+1. 合并到 `main`（或推送 `main`），等待 GitHub Actions 与 Jenkins 轮询触发。首次接入、手工发布可在 Jenkins 点 **Build Now**。
+2. 观察日志阶段：`Build CI toolchain image` → `Release gate, build and full verification` → `Migration approval` → `Deploy on host`。闸门失败不会构建生产镜像或改线上；测试失败同样不部署。
+3. `deploy.sh` 顺序：获取 `deploy.lock` → 校验提交/工具/前端产物 → 迁移闸门 → 构建 `takeone-server:<SHA>`（`--target backend`）→ 前端目录原子就位 → 必要时备份数据库 → 快照旧 compose/Nginx/版本标记 → 启动新后端并做本机 200/401 门禁（3100）→ 原子切换前端 `current` → `nginx -t`、重载运行中的 Nginx → 经 80 端口验收首页、bootstrap、401 门禁、全部 `/assets/` 哈希资源 200 与 gzip → 确认 3000、3100 端口均不能经局域网直连 → 写 `currentRelease`/`currentWebRelease`/`currentMigrationsHash` → 归档 `rollback/` → 清理超过 5 个的历史前端与镜像。
 4. 脚本在切换前把旧 compose、Nginx 配置、站点启用状态、版本标记与上一版本后端地址（`PREV_BACKEND_URL`：`http://127.0.0.1:3100`）保存在部署目录的临时快照中；此后任一步失败或收到中断信号，`trap` 会用该快照自动恢复旧后端与旧前端、恢复 Nginx 站点及原启用状态，并按上一版本地址再次检查旧版；只有回滚验证也通过才算安全收尾，成功后才把快照归档为 `rollback/`。
 5. 运行中版本只读取非敏感诊断字段：
 
@@ -139,7 +138,7 @@ docker inspect --format '{{.Name}} {{.Config.Image}} {{.State.Health.Status}} {{
 readlink -f /var/www/takeone/current
 ```
 
-脚本自动从宿主发布工作区安装自身（`/opt/apps/takeone/deploy.sh`）与 `rollback.sh`；人工重新执行脚本使用 `/bin/bash deploy.sh <SHA> /opt/apps/takeone-ci/workspace`，不要在未确认迁移时手动设置 `TAKEONE_MIGRATIONS_CONFIRMED=true`。
+脚本在发布成功时安装 deploy.sh、rollback.sh 和 site.sh。通过 Jenkins 重试发布。详见[巡检命令](agents/operations.md)和[数据恢复](dataRecovery.md)。
 
 ## 6. 从线上验收
 
@@ -170,6 +169,8 @@ curl -fsS --max-time 10 http://127.0.0.1:3100/api/auth/bootstrap >/dev/null
 
 ### 6.1 外网入口验证
 
+仓库 deploy/nginx/public.conf 和 toonflow-public-nginx.service 对应宿主 /etc/nginx/toonflow-public.conf 和 /etc/systemd/system/toonflow-public-nginx.service。仅在代理已运行时快照并更新，服务定义变化时重启该代理。代理只监听回环，为素材 API 改写上传地址与下载跳转，同源 /takeone-assets/ 只转发限定路径的 GET 和暂存 PUT，RustFS 验证签名。禁止记录签名或转发 Cookie 到存储。部署后执行 `bun run ops:verify`。
+
 宿主已安装并常驻 cpolar 服务，`takeone` 隧道只回送到本机回环代理 `127.0.0.1:13002`，再由该代理转发到 TakeOne 宿主 Nginx `:80`；部署脚本不管理 cpolar 隧道，也不改动机密配置。公网随机域名可能随隧道重启或套餐周期变化，以 cpolar 在线隧道或日志中的 `Tunnel established at` 为准。
 
 - 外层代理只信任本机回环投递的 `X-Forwarded-For`（取末端真实客户端），转发时重写 `X-Real-IP`、`X-Forwarded-For`、`X-Forwarded-Proto: https`，并保留 `Authorization` 与流式响应所需头部。
@@ -183,7 +184,7 @@ curl -fsS --max-time 10 http://127.0.0.1:3100/api/auth/bootstrap >/dev/null
 - **手动回滚一层**：`rollback/` 保留最近一次成功切换的快照（旧 compose、旧前端目录、Nginx 配置与站点启用状态、旧迁移指纹、`PREV_BACKEND_URL`）。确认上一版本镜像与数据兼容后，在宿主机执行 `bash /opt/apps/takeone/rollback.sh`；脚本恢复旧后端/前端/Nginx 并按上一版本后端地址复验，完成后把快照改名留档，原 `rollback-consumed-*` 不删除。回滚快照的后端地址必须与当前部署一致。
 - **保留策略**：脚本保留最近 5 个前端目录和镜像（含运行版本与上一版），不清理旧数据库备份；不要删除 `/data/takeone`、卷或整批 Docker 资源来“重试”。
 - **数据库恢复**：仅用于迁移不兼容且已决定人工恢复时。先停止新版本后端写入，按备份时间与 `pg_restore --list` 核对对象，再在独立库或按变更方案恢复；不要直接用自动回滚脚本还原数据库。
-- **Nginx 站点保护**：首次部署前若 Nginx 未运行，脚本把其他 `sites-enabled` 临时软链移到部署目录 `nginx-disabled-backup/<运行ID>/` 并停用 Nginx；回滚时恢复原启用列表并停止 Nginx。若 Nginx 原本运行，回滚会恢复旧 `takeone.conf` 与旧启用列表并重载。
+- **Nginx 站点保护** 只管理 takeone.conf 与对应启用链接，要求宿主 Nginx 已运行。其他站点冲突时停止发布并检查配置。自动和手动回滚都只还原本项目文件及原链接。
 - 保留每次发布的 Jenkins 构建号、完整 SHA、镜像 ID、上一版标签、迁移指纹/备份路径、实际执行的测试与回滚结果，向发起人如实说明未验证项。
 
 ## 8. 首次部署当前基线

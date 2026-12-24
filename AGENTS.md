@@ -29,6 +29,7 @@
 | [接口契约](docs/apiContract.md) | HTTP 接口、鉴权、流协议或兼容性变更 |
 | [对象关系与领域架构](docs/objectRelationship.html) | 对象归属、模块协作与重构候选 |
 | [用户手册](docs/userManual.md)、[部署手册](docs/deploymentRunbook.md) | 用户路径变化或发布/回滚操作 |
+| [线上巡检](docs/agents/operations.md)、[数据恢复](docs/dataRecovery.md) | 生产预检、验收、归属和对象完整性核对 |
 | [本地启动 SOP](docs/agents/localDev.md) | 启动/重启/健康检查本地开发环境（Agent 直接运行 `bun run dev:stack`） |
 | [历史归档](docs/archive/) | 追溯历史需求、验收细节与旧版调研 |
 
