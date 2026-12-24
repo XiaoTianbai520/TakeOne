@@ -30,7 +30,7 @@
     "check:web": "bun scripts/checkWeb.mjs",
     "test:ui-smoke": "bun scripts/uiSmoke.mjs",
     "release:check": "bun scripts/releaseGate.mjs",
-    "verify": "bun run test:gate && bun run check:web && bun run typecheck && bun run test:web && mvn -B -ntp -f apps/server/pom.xml package -DexcludedGroups=integration -DfailIfNoTests=true && bun run build",
+    "verify": "bun run test:gate && bun run check:web && bun run typecheck && bun run test:web && mvn -B -ntp -f apps/server/pom.xml clean package -DexcludedGroups=integration -DfailIfNoTests=true && bun run build",
     "test:e2e": "bun run build && bun run test:e2e:built",
     "test:e2e:built": "tsc -p tests/e2e && mvn -B -ntp -f apps/server/pom.xml test -Dtest=BrowserIT",
     "verify:all": "bun run verify && bun run test:integration && bun run test:e2e:built",
