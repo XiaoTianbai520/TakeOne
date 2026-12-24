@@ -1,9 +1,7 @@
 import { z } from "zod";
 import type { NodeToolInfo } from "@/nodes/nodeCore/types";
 
-// ACT: 画布工具参数的唯一权威定义。字段、默认值、约束与报错文案沿用 W2-T3 迁移前
-// packages/tools/canvas/src/runtime.ts 的 canvasSchemas，前端校验与 AgentRuntime 保持逐字一致；
-// 前端只消费参数校验与上下文类型，工具描述与注册表仍由 Java Agent 运行时 持有。
+// 前端校验画布工具参数，Java Agent 运行时维护工具描述与注册表。
 
 const nodeId = z.string().min(1).max(256);
 const position = z.strictObject({ x: z.number().finite(), y: z.number().finite() });
@@ -79,14 +77,14 @@ export interface CanvasToolCall {
   args: Record<string, unknown>;
 }
 
-// 画布基本信息：会话创建与画布重定向时提交给 AgentRuntime 的 { id, tools } 结构。
+// 画布基本信息：会话创建与画布重定向时提交给 Java Agent 运行时 的 { id, tools } 结构。
 export interface CanvasInfo {
   id: string;
   tools: NodeToolInfo[];
 }
 
 // 画布上下文：会话侧注入的调用入口，节点函数通过 getNodeTools 按需发现，初始化不携带节点清单。
-// 与历史 tools-scaffold 定义一致：浏览器侧只传请求与中止信号，工具调用 ID 由 AgentRuntime 维护。
+// 浏览器侧只传请求与中止信号，工具调用 ID 由 Java Agent 运行时 维护。
 export interface CanvasContext extends CanvasInfo {
   getNodeLabel?(nodeId: string): string | undefined;
   call(request: CanvasToolCall, signal?: AbortSignal): Promise<unknown>;

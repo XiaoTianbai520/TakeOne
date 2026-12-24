@@ -62,7 +62,7 @@ metadata:
 
 先按用户已选或当前制作节点已采用的实际视频模型选择路线。已知环境只有非 Seedance 模型时，确认可用目标模型后走对应路线。
 
-1. **本地 ComfyUI 套件**（`h3Local3060`、`qwenImage21Local`、`breezeTtsLocal`）：读取[本地 ComfyUI 制作规范](references/localComfyWorkflow.md)，依实际模型与输入选首尾帧或多参路线，串行生成并等待完成。
+1. **本地 ComfyUI 套件**（H3、Qwen Image 2.1、Breeze TTS）：读取[本地 ComfyUI 制作规范](references/localComfyWorkflow.md)，依实际模型与输入选首尾帧或多参路线，串行生成并等待完成。
 2. **其他 MiniMax H3 供应商**：按 [`h3-prompt-writing`](../h3-prompt-writing/SKILL.md)选择 Base 三段或 Ref2VA 六段格式。需要表演、声音和口型优化时，取 [`minimax-h3-prompt-optimizer`](../minimax-h3-prompt-optimizer/SKILL.md) 的写作方法。规格以实际供应商和节点支持为准。
 3. **其他非 Seedance 模型**：核对已选模型支持的模式、参考素材和规格，按该模型的提示词格式创作。
 4. **Seedance 2.0/2.5 或未选其他视频模型的默认多参路线**：命中下方条件后读取本技能的 [Seedance 导演规范 PART A](references/seedanceDirection.md)，从 A0 开始执行。
@@ -127,7 +127,7 @@ metadata:
 | 正在解决的问题 | 阅读方法 | 将判断落实到哪里 |
 |---|---|---|
 | 把已确认剧本拆成 Seedance 2.0/2.5 分段提示词 | [Seedance 导演规范 PART A](references/seedanceDirection.md) | 分段规划、每段正式提示词（A9.1/A9.2）、剧情保真锁 |
-| 本地 ComfyUI（`qwenImage21Local` + `h3Local3060` + `breezeTtsLocal`）整集/分段制作与 H3 提示词 | [本地 ComfyUI 制作规范](references/localComfyWorkflow.md) + `h3-prompt-writing` / `minimax-h3-prompt-optimizer` | 双轨视频模式选择（`h3I2v` 单帧首帧 vs `h3R2v` 设定图参考）、串行排程、批次授权与长等待 |
+| 本地 ComfyUI（Qwen Image 2.1 + H3 + Breeze TTS）整集/分段制作与 H3 提示词 | [本地 ComfyUI 制作规范](references/localComfyWorkflow.md) + `h3-prompt-writing` / `minimax-h3-prompt-optimizer` | 双轨视频模式选择（`h3I2v` 单帧首帧 vs `h3R2v` 设定图参考）、串行排程、批次授权与长等待 |
 | 创意、人物驱动、因果、大纲或续作 | [故事开发](references/methods/storyDevelopment.md) | 行动命题、事件链、选择与结果 |
 | 小说视听化、场景、心理、对白与时长 | [剧本改编](references/methods/screenAdaptation.md) | 场次、完整行动和声音、改编提案与估时 |
 | 外观、空间、道具结构及持续状态 | [视觉设计](references/methods/visualDesign.md) | 资产锚点、空间母版与变体 |

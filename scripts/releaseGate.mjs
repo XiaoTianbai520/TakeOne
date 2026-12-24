@@ -86,7 +86,9 @@ export async function verifyRelease(sha, checkout = checkCheckout, check = waitF
 if (import.meta.main) {
   try {
     const sha = process.argv[2];
-    const url = await verifyRelease(sha);
+    const recheck = process.argv[3] === "--recheck";
+    if (recheck) checkCheckout(sha);
+    const url = recheck ? await checkMain(sha) : await verifyRelease(sha);
     console.log(`发布检查通过 ${sha} ${url}`);
   } catch (error) {
     console.error(error.message);

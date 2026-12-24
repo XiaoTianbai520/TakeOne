@@ -1,23 +1,25 @@
 # 本地 ComfyUI 制作规范（Qwen-Image-2.1 + MiniMax H3 + Breeze TTS 2）
 
-当用户指定本地 ComfyUI 套件（`qwenImage21Local` + `h3Local3060` + `breezeTtsLocal`）、工作区既有节点使用本地供应商，或当前环境仅配置本地 H3 模型时，严格执行本规范。**不进入 Seedance PART A，不反问“Seedance 2.0 还是 2.5”。**
+当用户指定本地 ComfyUI 套件（Qwen Image 2.1 + H3 + Breeze TTS）、工作区既有节点使用本地供应商，或当前环境仅配置本地 H3 模型时，严格执行本规范。**不进入 Seedance PART A，不反问“Seedance 2.0 还是 2.5”。**
 
 ## 1. 本地三套件能力边界
 
-| 供应商 | 模型 ID | 适用用途 | 关键约束 |
-|---|---|---|---|
-| `breezeTtsLocal` | `breezeTtsDesign` | 角色音色设计与台词配音 | 纯文字声音描述造音色，原生 24kHz，不接收参考音频 |
-| `breezeTtsLocal` | `breezeTtsClone` | 固定音色克隆配音 | 必须提供 1 段参考音频（无逐字稿时自动 Whisper 转写） |
-| `breezeTtsLocal` | `breezeTtsDirection` | 固定音色 + 表演情绪导演 | 1 段参考音频 + 表演指令（耳语/激动/悲伤等） |
-| `qwenImage21Local` | `qwenImage21Text` | 角色三视图设定板、空场景主视图、文生分镜图 | `mode: "text"`，不接收参考图，默认 1K（约 1MP） |
-| `qwenImage21Local` | `qwenImage21Edit` | 基于角色/场景图生成单帧分镜首帧图、局部改图 | `mode: "singleImage"`，必须提供 1 张参考图 |
-| `h3Local3060` | `h3T2v` | 纯文生视频（无参考图） | `mode: "text"`，不接收任何图片/视频/音频 |
-| `h3Local3060` | `h3I2v` | **首帧图生视频（0.00s 画面锚点）** | `mode: "singleImage"`，**仅接收单帧分镜画面或上段尾帧；严禁接角色三视图设定板** |
-| `h3Local3060` | `h3Fl2v` | **首尾帧生视频** | `mode: "startEndRequired"`，首帧 + 尾帧均为单帧画面 |
-| `h3Local3060` | `h3L2v` | **尾帧生视频** | `mode: "startFrameOptional"`，仅提供尾帧（首帧留空） |
-| `h3Local3060` | `h3R2v` | **参考生视频（身份/场景/风格参考）** | `mode: ["imageReference:9", "videoReference:3", "audioReference:3"]`，支持角色三视图与场景设定图 |
+从当前用户可见的模型目录选择可用工作流，使用目录返回的 `providerId`（实例 ID）和 `modelId`。下表为模型系列和预设示例。实际能力以当前工作流为准，缺少对应工作流时请先配置。
 
-> 所有 `h3Local3060` 模型均联合生成原生音频，支持时长 `5 / 8 / 10 / 15` 秒、分辨率 `352p / 480p / 544p`、比例 `16:9 / 9:16 / 1:1 / 4:3 / 3:4`。
+| 模型系列 | 模型 ID | 适用用途 | 关键约束 |
+|---|---|---|---|
+| Breeze TTS | `breezeTtsDesign` | 角色音色设计与台词配音 | 纯文字声音描述造音色，原生 24kHz，不接收参考音频 |
+| Breeze TTS | `breezeTtsClone` | 固定音色克隆配音 | 必须提供 1 段参考音频（无逐字稿时自动 Whisper 转写） |
+| Breeze TTS | `breezeTtsDirection` | 固定音色 + 表演情绪导演 | 1 段参考音频 + 表演指令（耳语/激动/悲伤等） |
+| Qwen Image 2.1 | `qwenImage21Text` | 角色三视图设定板、空场景主视图、文生分镜图 | `mode: "text"`，不接收参考图，默认 1K（约 1MP） |
+| Qwen Image 2.1 | `qwenImage21Edit` | 基于角色/场景图生成单帧分镜首帧图、局部改图 | `mode: "singleImage"`，必须提供 1 张参考图 |
+| H3 | `h3T2v` | 纯文生视频（无参考图） | `mode: "text"`，不接收任何图片/视频/音频 |
+| H3 | `h3I2v` | **首帧图生视频（0.00s 画面锚点）** | `mode: "singleImage"`，**仅接收单帧分镜画面或上段尾帧；严禁接角色三视图设定板** |
+| H3 | `h3Fl2v` | **首尾帧生视频** | `mode: "startEndRequired"`，首帧 + 尾帧均为单帧画面 |
+| H3 | `h3L2v` | **尾帧生视频** | `mode: "startFrameOptional"`，仅提供尾帧（首帧留空） |
+| H3 | `h3R2v` | **参考生视频（身份/场景/风格参考）** | `mode: ["imageReference:9", "videoReference:3", "audioReference:3"]`，支持角色三视图与场景设定图 |
+
+> 所有 H3 模型均联合生成原生音频，支持时长 `5 / 8 / 10 / 15` 秒、分辨率 `352p / 480p / 544p`、比例 `16:9 / 9:16 / 1:1 / 4:3 / 3:4`。
 
 ---
 
@@ -64,13 +66,13 @@
 
 ## 3. 本地显存与长耗时无人值守调度 SOP
 
-本地 RTX 3060 运行 `qwenImage21Local` 与 `h3Local3060` 时，单张 1K 图像需数十秒至数分钟，单段 H3 视频（5–15 秒）耗时可达 **5–60 分钟**。全自动整集制作必须遵守以下调度规范：
+本地 RTX 3060 运行 Qwen Image 2.1 与 H3 时，单张 1K 图像需数十秒至数分钟，单段 H3 视频（5–15 秒）耗时可达 **5–60 分钟**。全自动整集制作必须遵守以下调度规范：
 
 ### 3.1 严格按阶段串行（单次 1 个 ComfyUI 任务）
 
 禁止同时向 ComfyUI 并发提交多个不同模型或重型视频任务（频繁卸载/重载 32B 编码器与 DiT 会显著拖慢速度并增加显存 OOM 风险）。按同模型聚批、分阶段串行推进：
 
-1. **阶段 1 — 全集配音（`breezeTtsLocal`）**：搭建本集全部角色配音节点 → 一次性批次授权 → 逐节点串行生成并等待完成 → 核验音频。
+1. **阶段 1 — 全集配音（Breeze TTS）**：搭建本集全部角色配音节点 → 一次性批次授权 → 逐节点串行生成并等待完成 → 核验音频。
 2. **阶段 2 — 角色/场景设定图（`qwenImage21Text`）**：搭建资产图节点 → 一次性批次授权 → 逐节点串行生成并等待完成 → 固定已采用素材。
 3. **阶段 3 — 单帧分镜首帧图（仅路线 1，`qwenImage21Edit`）**：以已采用设定图为输入搭建全部单帧分镜图节点 → 一次性批次授权 → 逐节点串行生成并等待完成。
 4. **阶段 4 — 全部分镜视频（`h3I2v` / `h3Fl2v` / `h3R2v`）**：

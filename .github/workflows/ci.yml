@@ -45,6 +45,8 @@ jobs:
         run: bun run tsc -p tests/e2e
       - name: Check types, run fast tests and build
         run: bun run verify
+      - name: Test site isolation and migration planning
+        run: bash tests/ci/site.sh
       - name: Build and inspect production image
         run: |
           image="takeone-preflight-server:$GITHUB_SHA"
@@ -61,3 +63,7 @@ jobs:
           docker cp "$id:/app/server.jar" "$RUNNER_TEMP/server.jar"
           jar tf "$RUNNER_TEMP/server.jar" > "$RUNNER_TEMP/entries"
           grep -Fxq 'BOOT-INF/classes/static/index.html' "$RUNNER_TEMP/entries"
+          docker build --platform linux/amd64 --target backend \
+            --secret id=maven_settings,src=.github/mavenSettings.xml \
+            -f apps/server/Dockerfile -t "$image-backend" .
+          bash deploy/inspectBackend.sh "$image-backend"

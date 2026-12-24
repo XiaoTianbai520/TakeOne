@@ -1,6 +1,6 @@
 // TakeOne 内网发布流水线：main 提交 -> 发布闸门 + 全量验证 -> 宿主前后端分离部署。
 // 发布闸门要求 GitHub Actions 的 main 推送检查成功，且远端 main 仍指向同一提交。
-// 迁移指纹变化时部署脚本会停下等待人工确认（参数 CONFIRM_MIGRATIONS）。
+// 迁移指纹变化时等待人工确认本次提交和新旧指纹。
 pipeline {
     agent {
         node {
@@ -18,14 +18,6 @@ pipeline {
         disableConcurrentBuilds()
         timeout(time: 90, unit: 'MINUTES')
         buildDiscarder(logRotator(numToKeepStr: '20'))
-    }
-
-    parameters {
-        booleanParam(
-            name: 'CONFIRM_MIGRATIONS',
-            defaultValue: false,
-            description: '仅在发布包含新 Flyway 迁移（或首次建立基线）时勾选：确认允许备份并执行迁移。'
-        )
     }
 
     stages {
@@ -75,18 +67,45 @@ pipeline {
             }
         }
 
-        stage('Deploy on host') {
+        stage('Migration approval') {
             steps {
-                withEnv(["TAKEONE_MIGRATIONS_CONFIRMED=${params.CONFIRM_MIGRATIONS ? 'true' : 'false'}"]) {
-                    sh '''#!/usr/bin/env bash
+                script {
+                    def plan = sh(returnStdout: true, script: '''#!/usr/bin/env bash
                         set -euo pipefail
                         docker run --rm --privileged --pid=host --network host --user 0 \
-                            -e TAKEONE_MIGRATIONS_CONFIRMED \
                             --entrypoint /usr/bin/nsenter myubuntu/jenkins:lts-jdk21-docker \
                             -t 1 -m -u -i -n -p -- \
-                            /bin/bash /opt/apps/takeone-ci/workspace/deploy/deploy.sh "$RELEASE_SHA" /opt/apps/takeone-ci/workspace
-                    '''
+                            /bin/bash /opt/apps/takeone-ci/workspace/deploy/migrationPlan.sh "$RELEASE_WORKSPACE/apps/server/src/main/resources/db/migration" /opt/apps/takeone/currentMigrationsHash
+                    ''').trim()
+                    env.APPROVAL = 'unchanged'
+                    if (plan != 'unchanged') {
+                        if (!(plan ==~ /(none|[a-f0-9]{64}):[a-f0-9]{64}/)) {
+                            error('无法确认迁移指纹')
+                        }
+                        timeout(time: 20, unit: 'MINUTES') {
+                            input message: "确认备份 TakeOne 并执行迁移？提交 ${env.RELEASE_SHA}，旧指纹:新指纹 ${plan}", ok: '确认备份和迁移'
+                        }
+                        sh '''#!/usr/bin/env bash
+                            set -eu
+                            docker run --rm --network host -v "$RELEASE_WORKSPACE:/workspace:ro" -w /workspace \
+                                -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0=/workspace \
+                                "takeone-ci:$RELEASE_SHA" bun scripts/releaseGate.mjs "$RELEASE_SHA" --recheck
+                        '''
+                        env.APPROVAL = "${env.RELEASE_SHA}:${plan}"
+                    }
                 }
+            }
+        }
+
+        stage('Deploy on host') {
+            steps {
+                sh '''#!/usr/bin/env bash
+                        set -euo pipefail
+                        docker run --rm --privileged --pid=host --network host --user 0 \
+                            --entrypoint /usr/bin/nsenter myubuntu/jenkins:lts-jdk21-docker \
+                            -t 1 -m -u -i -n -p -- \
+                            /bin/bash /opt/apps/takeone-ci/workspace/deploy/deploy.sh "$RELEASE_SHA" "$RELEASE_WORKSPACE" "$APPROVAL"
+                    '''
             }
         }
     }

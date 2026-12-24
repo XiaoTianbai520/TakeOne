@@ -86,7 +86,7 @@
 当前原生节点启动后立即返回 `{status:"generating"}`；`getConfig` 不提供任务终态。记录每次尝试及旧输出。
 
 - **优先使用 `waitForCanvasGeneration` 实现全流程无人值守长等待**：当本轮提供了 `waitForCanvasGeneration` 且任务需要连续推进（如整集多镜生成、前后段依赖、等待视频后进入 FFmpeg 成片）时，调用 `node:generate*` 后**立即调用 `waitForCanvasGeneration({ nodeIds, mode: "all", timeoutSeconds: 5400 })`**（单段超长视频可按需上调至 `14400` 秒 / 4 小时）。该工具在 Java Agent 运行时 内部静默轮询并在终态（`succeeded` / `failed` / `idle`）立即返回，全程零 LLM 回合消耗。**严禁自行循环高频调用 `node:getGenerationStatus`，也严禁短时间等待后擅自停轮要求人工唤醒。**
-- **本地 ComfyUI 严格串行**：使用本地模型（`qwenImage21Local`、`h3Local3060`、`breezeTtsLocal`）时，同一批已通过 `authorizeCanvasGenerationBatch` 授权的节点仍按“启动 1 个节点 → `waitForCanvasGeneration({ nodeIds: [id] })` 等其完成 → 启动下一个节点”串行推进，避免多任务争抢显存。云端无依赖批次可按已授权范围同时启动并用 `waitForCanvasGeneration({ nodeIds: [...] })` 统一等待。
+- **本地 ComfyUI 严格串行**：使用本地模型（Qwen Image 2.1、H3、Breeze TTS）时，同一批已通过 `authorizeCanvasGenerationBatch` 授权的节点仍按“启动 1 个节点 → `waitForCanvasGeneration({ nodeIds: [id] })` 等其完成 → 启动下一个节点”串行推进，避免多任务争抢显存。云端无依赖批次可按已授权范围同时启动并用 `waitForCanvasGeneration({ nodeIds: [...] })` 统一等待。
 - **未提供等待工具时的兜底**：若本轮未提供 `waitForCanvasGeneration`，同一已授权批次中不依赖待生成结果的其他节点可继续核对并启动；完成本轮可执行的独立启动和文字工作后，汇总生成中的节点及依赖待办，告诉用户完成后回复并结束本轮，不伪造后台跟进、无限轮询或把旧文件当新结果。
 
 `waitForCanvasGeneration` 返回后（或用户报告完成后），用 `getCanvasNodes` 读取相关节点的 `outputs` 和必要 `data`，核对新输出、实际文件以及期间是否被手动修改或替换。新路径只是证据之一，归属不清时询问这次输出对应哪次生成，先不下游采用。

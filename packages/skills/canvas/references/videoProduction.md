@@ -91,7 +91,7 @@
 发起前记录该节点原有输出。生成函数返回“已开始”后，当前步骤仅是已提交；不要立即宣称有新素材，也不要再次调用同一生成函数来等待结果。
 
 - **优先使用 `waitForCanvasGeneration` 等待真实完成**：当本轮提供了 `waitForCanvasGeneration` 且任务需全自动连续推进（如整集制作、前后段依赖、生成后自动合成）时，调用生成函数后立即调用 `waitForCanvasGeneration({ nodeIds, mode: "all", timeoutSeconds: 5400 })`（本地长耗时视频可设至 `14400` 秒 / 4 小时），在服务端静默等待至 `succeeded` / `failed` / `idle` 终态。**严禁高频循环调用 `node:getGenerationStatus`，也不要在等待几十秒或几分钟后擅自停轮放弃。**
-- **本地 ComfyUI 模型严格串行**：使用本地 ComfyUI 供应商（如 `qwenImage21Local`、`h3Local3060`、`breezeTtsLocal`）时，配合 `authorizeCanvasGenerationBatch` 一次汇总确认后，逐节点串行执行“发起生成 → `waitForCanvasGeneration` 等完 → 核验产物 → 下一个节点”，避免显存不足。
+- **本地 ComfyUI 模型严格串行**：使用本地 ComfyUI 供应商（如 Qwen Image 2.1、H3、Breeze TTS）时，配合 `authorizeCanvasGenerationBatch` 一次汇总确认后，逐节点串行执行“发起生成 → `waitForCanvasGeneration` 等完 → 核验产物 → 下一个节点”，避免显存不足。
 - **无等待工具时的处理**：若本轮未提供等待工具，不编造查询函数，也不把节点仍存在或旧输出仍可见当作成功；先完成其他不依赖此结果的文字和结构工作，再汇总生成中节点请用户完成后回复，不高频空转查询或重复提交。
 - 只有上游结果确实就绪且符合本阶段质量要求（需要用户验收的阶段经用户确认）后，才启动下游。需要重新生成时，旧输出不能证明本次完成；应有新的结果或明确完成证据，并确认媒体可读。
 - 当前媒体生成由节点持有，卸载可能取消任务。生成期间不为了整理工作而切换画布、删除或重建生成节点；整理可在同一画布移动位置。

@@ -22,3 +22,12 @@ snapshot_site "$tmp/empty"
 enable_site deploy/nginx/takeone.conf
 restore_site "$tmp/empty"
 [[ ! -L "$NGINX_LINK" && ! -e "$NGINX_SITE" && -L "$tmp/enabled/new" ]]
+
+mkdir -p "$tmp/sql/sub"
+echo one > "$tmp/sql/V1.sql"
+initial=$(bash deploy/migrationPlan.sh "$tmp/sql" "$tmp/hash")
+[[ $initial =~ ^none:([0-9a-f]{64})$ ]]
+echo "${BASH_REMATCH[1]}" > "$tmp/hash"
+[[ $(bash deploy/migrationPlan.sh "$tmp/sql" "$tmp/hash") == unchanged ]]
+echo two > "$tmp/sql/sub/V2.sql"
+[[ $(bash deploy/migrationPlan.sh "$tmp/sql" "$tmp/hash") != unchanged ]]

@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # TakeOne 宿主部署脚本：纯后端容器 + 宿主 Nginx 托管前端静态资源。
 # 用法：deploy.sh <40位commit SHA> [workspace路径]
-# 首次从旧形态切入或 Flyway 迁移目录指纹变化时，必须显式设置
-# TAKEONE_MIGRATIONS_CONFIRMED=true，脚本会先做数据库备份再切换。
+# 第三个参数仅用于迁移审批，绑定提交和新旧指纹。
 set -Eeuo pipefail
 umask 022
 
@@ -24,7 +23,7 @@ NGINX_LINK=/etc/nginx/sites-enabled/takeone.conf
 source "$(dirname "$0")/site.sh"
 IMAGE_REPO=takeone-server
 KEEP_RELEASES=${TAKEONE_KEEP_RELEASES:-5}
-ALLOW_MIGRATIONS=${TAKEONE_MIGRATIONS_CONFIRMED:-false}
+APPROVAL=${3:-}
 RUN_ID=$(date -u +%Y%m%dT%H%M%SZ)-$$
 export DOCKER_BUILDKIT=1
 export BUILDKIT_PROGRESS=plain
@@ -287,19 +286,15 @@ main() {
     PREV_BACKEND_URL=$BACKEND_URL
     log "目标版本 $RELEASE；上一后端 ${PREV_RELEASE:-<无>}；上一前端 ${PREV_WEB:-<无>}"
 
-    local new_hash old_hash
-    new_hash=$(cd "$migrations" && find . -maxdepth 1 -type f -name '*.sql' -printf '%f\n' | LC_ALL=C sort | while IFS= read -r f; do sha256sum "$f"; done | sha256sum | awk '{print $1}')
-    old_hash=""
-    if [[ -s "$APP_ROOT/currentMigrationsHash" ]]; then
-        old_hash=$(tr -d '[:space:]' < "$APP_ROOT/currentMigrationsHash")
-    fi
-    local migration_changed=0
-    if [[ "$new_hash" != "$old_hash" ]]; then
+    local new_hash plan migration_changed=0
+    plan=$(bash "$WORKSPACE/deploy/migrationPlan.sh" "$migrations" "$APP_ROOT/currentMigrationsHash")
+    if [[ "$plan" == unchanged ]]; then
+        new_hash=$(cat "$APP_ROOT/currentMigrationsHash")
+    else
         migration_changed=1
-        log "Flyway 迁移目录指纹：${old_hash:-<无记录>} -> $new_hash"
-        if [[ "$ALLOW_MIGRATIONS" != "true" ]]; then
-            log "检测到迁移变化（或首次执行尚无指纹基线），需要人工确认。未改动线上服务。"
-            log "确认数据库备份与迁移方案后，以 TAKEONE_MIGRATIONS_CONFIRMED=true 重新执行部署。"
+        new_hash=${plan##*:}
+        if [[ "$APPROVAL" != "$RELEASE:$plan" ]]; then
+            log "需要针对当前 SHA 和迁移指纹审批：$RELEASE:$plan"
             exit 3
         fi
     fi
@@ -311,7 +306,7 @@ main() {
         --tag "$IMAGE_REPO:$RELEASE" \
         --target backend \
         --file "$dockerfile" "$WORKSPACE"
-    docker image inspect "$IMAGE_REPO:$RELEASE" >/dev/null
+    bash "$WORKSPACE/deploy/inspectBackend.sh" "$IMAGE_REPO:$RELEASE"
 
     mkdir -p "$WEB_ROOT/releases"
     chmod 0755 "$WEB_ROOT" "$WEB_ROOT/releases"
