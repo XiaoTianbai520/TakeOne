@@ -31,8 +31,8 @@ describe("素材复用的作用域决策", () => {
     });
   });
 
-  it("缺少作用域的旧载荷按个人素材处理，需要确认副本", () => {
-    expect(resolveAssetAdd({ id: "legacy", projectId: null }, 3)).toEqual({ mode: "copy", targetProjectId: 3 });
+  it("拒绝缺少作用域的载荷", () => {
+    expect(resolveAssetAdd({ id: "legacy", projectId: null }, 3).mode).toBe("blocked");
   });
 
   it("当前项目的素材按稳定素材 ID 引用，不再复制", () => {

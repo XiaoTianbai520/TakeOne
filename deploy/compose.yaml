@@ -1,26 +1,25 @@
-name: toonflow-live
+name: takeone
 
 # TakeOne 前后端分离部署：本文件只运行纯后端 Java 服务。
 # 前端静态文件由宿主 Nginx 从 /var/www/takeone/current 提供，不再打入后端镜像。
 services:
   server:
-    image: toonflow-server:${TOONFLOW_RELEASE:?release SHA is required}
+    container_name: takeone-server
+    image: takeone-server:${TOONFLOW_RELEASE:?release SHA is required}
     init: true
     restart: unless-stopped
     # 使用宿主网络并把 Spring Boot 限制在回环地址：Nginx 从 127.0.0.1 直连后端，
     # Tomcat RemoteIpValve 才能从受信代理还原 X-Forwarded-For / X-Forwarded-Proto。
     # 普通 bridge 端口映射会把来源改写成网桥网关，破坏客户端 IP 限流与 Cookie Secure 判定。
-    # 端口用 3100：宿主上旧 ToonFlow 兼容栈固定占用 127.0.0.1:3000，不得停止或改动它。
     network_mode: host
     environment:
       TZ: Asia/Shanghai
       SERVER_ADDRESS: 127.0.0.1
       TOONFLOW_SERVER_PORT: "3100"
       TOONFLOW_DATA_DIR: /app/data
-      TOONFLOW_DB_URL: jdbc:postgresql://192.168.1.102:5432/toonflow
+      TOONFLOW_DB_URL: jdbc:postgresql://192.168.1.102:5432/TakeOne
       TOONFLOW_DB_USERNAME: ${TOONFLOW_DB_USERNAME:?TOONFLOW_DB_USERNAME is required}
       TOONFLOW_DB_PASSWORD: ${TOONFLOW_DB_PASSWORD:?TOONFLOW_DB_PASSWORD is required}
-      TOONFLOW_INTERNAL_TOKEN: ${TOONFLOW_INTERNAL_TOKEN:?TOONFLOW_INTERNAL_TOKEN is required}
       TOONFLOW_STORAGE_ENDPOINT: ${TOONFLOW_STORAGE_ENDPOINT:?TOONFLOW_STORAGE_ENDPOINT is required}
       TOONFLOW_STORAGE_ACCESS_KEY: ${TOONFLOW_STORAGE_ACCESS_KEY:?TOONFLOW_STORAGE_ACCESS_KEY is required}
       TOONFLOW_STORAGE_SECRET_KEY: ${TOONFLOW_STORAGE_SECRET_KEY:?TOONFLOW_STORAGE_SECRET_KEY is required}
@@ -32,7 +31,7 @@ services:
       TOONFLOW_STORAGE_CORS_ORIGINS: ${TOONFLOW_STORAGE_CORS_ORIGINS:-http://192.168.1.102}
     volumes:
       - type: bind
-        source: /data/toonflow
+        source: /data/takeone
         target: /app/data
         bind:
           create_host_path: false

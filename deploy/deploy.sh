@@ -8,22 +8,20 @@ umask 022
 
 RELEASE=${1:-}
 WORKSPACE=${2:-/opt/apps/takeone-ci/workspace}
-APP_ROOT=${TAKEONE_APP_ROOT:-/opt/apps/toonflow/deployment}
+APP_ROOT=${TAKEONE_APP_ROOT:-/opt/apps/takeone}
 APP_ENV="$APP_ROOT/.env"
 WEB_ROOT=${TAKEONE_WEB_ROOT:-/var/www/takeone}
-DATA_ROOT=${TAKEONE_DATA_ROOT:-/data/toonflow}
+DATA_ROOT=${TAKEONE_DATA_ROOT:-/data/takeone}
 BACKUP_ROOT=${TAKEONE_BACKUP_ROOT:-/data/backup/postgres}
 PG_CONTAINER=${TAKEONE_PG_CONTAINER:-postgres}
 APP_URL=${TAKEONE_APP_URL:-http://192.168.1.102}
-# 旧 ToonFlow 兼容栈占用回环 127.0.0.1:3000，TakeOne 后端固定改用 3100。
 BACKEND_HOST=127.0.0.1
 BACKEND_PORT=3100
 BACKEND_URL="http://$BACKEND_HOST:$BACKEND_PORT"
-LEGACY_BACKEND_URL="http://192.168.1.102:3000"
 LAN_HOST=192.168.1.102
 NGINX_SITE=/etc/nginx/sites-available/takeone.conf
 NGINX_LINK=/etc/nginx/sites-enabled/takeone.conf
-IMAGE_REPO=toonflow-server
+IMAGE_REPO=takeone-server
 KEEP_RELEASES=${TAKEONE_KEEP_RELEASES:-5}
 ALLOW_MIGRATIONS=${TAKEONE_MIGRATIONS_CONFIRMED:-false}
 RUN_ID=$(date -u +%Y%m%dT%H%M%SZ)-$$
@@ -251,10 +249,10 @@ backup_database() {
     local backup tmp
     mkdir -p "$BACKUP_ROOT"
     chmod 700 "$BACKUP_ROOT"
-    backup="$BACKUP_ROOT/takeone-toonflow-$RUN_ID.dump"
+    backup="$BACKUP_ROOT/takeone-$RUN_ID.dump"
     tmp="$backup.tmp"
     log "检测到迁移变化，备份数据库到 $backup"
-    if ! docker exec "$PG_CONTAINER" pg_dump -Fc -U root -d toonflow > "$tmp"; then
+    if ! docker exec "$PG_CONTAINER" pg_dump -Fc -U root -d TakeOne > "$tmp"; then
         rm -f -- "$tmp"
         die "pg_dump 失败，未改动线上服务"
     fi
@@ -316,7 +314,7 @@ main() {
     # shellcheck disable=SC1090
     set -a; source "$APP_ENV"; set +a
     local name
-    for name in TOONFLOW_DB_USERNAME TOONFLOW_DB_PASSWORD TOONFLOW_INTERNAL_TOKEN; do
+    for name in TOONFLOW_DB_USERNAME TOONFLOW_DB_PASSWORD; do
         [[ -n "${!name:-}" ]] || die ".env 缺少 $name"
     done
 
@@ -339,11 +337,7 @@ main() {
     elif [[ -L "$WEB_ROOT/current" ]]; then
         PREV_WEB=$(basename "$(readlink -f "$WEB_ROOT/current")")
     fi
-    # 旧部署形态（bridge + 3000 映射）从局域网地址访问；新形态（host + 回环 3100）从本机回环访问。
-    PREV_BACKEND_URL=$LEGACY_BACKEND_URL
-    if [[ -f "$APP_ROOT/compose.yaml" ]] && grep -qE '^[[:space:]]*network_mode:[[:space:]]*host' "$APP_ROOT/compose.yaml"; then
-        PREV_BACKEND_URL=$BACKEND_URL
-    fi
+    PREV_BACKEND_URL=$BACKEND_URL
     log "目标版本 $RELEASE；上一后端 ${PREV_RELEASE:-<无>}；上一前端 ${PREV_WEB:-<无>}"
 
     local new_hash old_hash
@@ -441,7 +435,7 @@ APP_URL=$APP_URL
 PREV_BACKEND_URL=$PREV_BACKEND_URL
 EOF
 
-    log "启动后端容器（会替换旧 toonflow-live 编排并移除旧 agentRuntime）"
+    log "启动后端容器"
     compose_file "$APP_ROOT/compose.yaml" "$RELEASE" \
         up -d --no-build --pull never --remove-orphans --wait --wait-timeout 180
     smoke_local_backend || die "新后端本地冒烟失败"

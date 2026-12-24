@@ -150,7 +150,6 @@ class BreezeTtsPresetContributorTest {
     void exposesAllThreeBreezeTtsPresetsAndPassesStaticAndLiveObjectInfoValidation() throws Exception {
         assertEquals("breezeTts", contributor.familyId());
         assertEquals("Breeze TTS 2", contributor.familyLabel());
-        assertEquals("breezeTtsLocal", contributor.legacyProviderId());
         assertEquals("http://127.0.0.1:8188", contributor.defaultEndpointUrl());
 
         List<BuiltinWorkflowPreset> presets = contributor.presets();
@@ -179,8 +178,6 @@ class BreezeTtsPresetContributorTest {
 
         for (BuiltinWorkflowPreset preset : presets) {
             assertEquals("audio", preset.mediaType());
-            assertEquals("breezeTtsLocal", preset.legacyProviderId());
-            assertEquals(preset.modelId(), preset.legacyModelId());
             assertEquals(3600, preset.definition().path("timeoutSeconds").asInt());
 
             ValidationResult staticCheck = validator.validateStaticOnly(preset.definition());

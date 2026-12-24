@@ -5,16 +5,15 @@
 set -Eeuo pipefail
 umask 022
 
-APP_ROOT=${TAKEONE_APP_ROOT:-/opt/apps/toonflow/deployment}
+APP_ROOT=${TAKEONE_APP_ROOT:-/opt/apps/takeone}
 ROLLBACK_DIR="$APP_ROOT/rollback"
 APP_ENV="$APP_ROOT/.env"
 WEB_ROOT=${TAKEONE_WEB_ROOT:-/var/www/takeone}
 APP_URL=${TAKEONE_APP_URL:-http://192.168.1.102}
 NGINX_SITE=/etc/nginx/sites-available/takeone.conf
 NGINX_LINK=/etc/nginx/sites-enabled/takeone.conf
-IMAGE_REPO=toonflow-server
+IMAGE_REPO=takeone-server
 BACKEND_URL=http://127.0.0.1:3100
-LEGACY_BACKEND_URL=http://192.168.1.102:3000
 RUN_ID=$(date -u +%Y%m%dT%H%M%SZ)-$$
 
 log() { printf '[%s] %s\n' "$(date '+%F %T')" "$*"; }
@@ -33,13 +32,7 @@ PREV_BACKEND_URL=$(meta_get PREV_BACKEND_URL)
 [[ -n "$PREV_RELEASE" ]] || die "快照里没有上一版本后端，无法回滚"
 [[ -f "$ROLLBACK_DIR/compose.yaml" ]] || die "快照缺少上一版本 compose.yaml"
 docker image inspect "$IMAGE_REPO:$PREV_RELEASE" >/dev/null 2>&1 || die "上一版本镜像不存在：$IMAGE_REPO:$PREV_RELEASE"
-if [[ -z "$PREV_BACKEND_URL" ]]; then
-    if grep -qE '^[[:space:]]*network_mode:[[:space:]]*host' "$ROLLBACK_DIR/compose.yaml"; then
-        PREV_BACKEND_URL=$BACKEND_URL
-    else
-        PREV_BACKEND_URL=$LEGACY_BACKEND_URL
-    fi
-fi
+[[ "$PREV_BACKEND_URL" == "$BACKEND_URL" ]] || die "快照后端地址与当前部署不符"
 
 exec 9>"$APP_ROOT/deploy.lock"
 flock -n 9 || die "另一个部署/回滚正在进行"

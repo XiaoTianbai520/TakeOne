@@ -19,10 +19,7 @@ export const settingsStorage = {
   getItem(key: string) {
     const stores = settings.value.stores as Record<string, unknown> | undefined;
     if (stores && Object.hasOwn(stores, key)) return JSON.stringify(stores[key]);
-    // ACT: 只迁移当前来源可读取的旧缓存，保留原值；不同端口的 localStorage 不能互读。
-    const value = localStorage.getItem(key);
-    if (value !== null) settingsStorage.setItem(key, value);
-    return value;
+    return null;
   },
   setItem(key: string, value: string) {
     settings.value.stores = { ...(settings.value.stores as Record<string, unknown> | undefined), [key]: JSON.parse(value) };
@@ -88,13 +85,6 @@ export const modelChoices = computed(() => customProviders.value.filter(provider
   value: JSON.stringify([provider.id, model.id]), providerId: provider.id, modelId: model.id, label: model.label, contextWindow: model.contextWindow,
 }))));
 
-function cleanSettings(value: Record<string, unknown>) {
-  const result = { ...value };
-  for (const key of ["desktopUpdateSource", "desktopUpdateCustomUrl", "mcp", "memory", "agents", "customProviders", "mediaProviderConfigs", "ffmpeg", "ffmpegMode"])
-    delete result[key];
-  return result;
-}
-
 export type MediaProviderSettings = { config?: Record<string, unknown>; enabled?: boolean; models?: unknown[] };
 export const mediaProviderSettings = computed(() => (settings.value.mediaProviders ?? {}) as Record<string, MediaProviderSettings>);
 
@@ -106,7 +96,7 @@ export async function loadSettings() {
   if (data.code !== 200 || !data.data || typeof data.data !== "object" || Array.isArray(data.data)) {
     throw new Error("读取设置失败");
   }
-  settings.value = cleanSettings(data.data);
+  settings.value = data.data;
   // 等初始化引发的监听执行完，再允许自动保存。
   await nextTick();
   if (revision === settingsRevision) settingsReady = true;
@@ -135,7 +125,7 @@ export function saveSettings(update?: (current: Record<string, unknown>) => Reco
     if (revision !== settingsRevision) return false;
     const patch = update?.(settings.value);
     if (update && !patch) return false;
-    const nextSettings = cleanSettings({ ...settings.value, ...patch });
+    const nextSettings = { ...settings.value, ...patch };
     const requestedNodeMenu = JSON.stringify(((patch?.general ?? settings.value.general) as { nodeMenu?: unknown } | undefined)?.nodeMenu);
     const { data } = await axios.put<{ code: number; data: { models?: unknown[]; nodeMenu?: StoredNodeMenuItem[] | null } | null }>(
       "/api/settings/save", { settings: nextSettings }, { headers: { ...workspaceHeaders } },
@@ -144,7 +134,7 @@ export function saveSettings(update?: (current: Record<string, unknown>) => Reco
     if (data.code !== 200) throw new Error("保存设置失败");
     if (patch && Object.hasOwn(patch, "providers")) invalidateNodeModels("language");
     applyingSettings = true;
-    try { settings.value = cleanSettings({ ...settings.value, ...patch }); }
+    try { settings.value = { ...settings.value, ...patch }; }
     finally { applyingSettings = false; }
     if (data.data && Object.hasOwn(data.data, "nodeMenu")
       && requestedNodeMenu === JSON.stringify((settings.value.general as { nodeMenu?: unknown } | undefined)?.nodeMenu)

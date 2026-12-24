@@ -1,6 +1,5 @@
 package com.toonflow.server.proxy;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.toonflow.server.common.BusinessException;
@@ -9,7 +8,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import java.io.IOException;
 import org.springframework.stereotype.Component;
 
-/** 请求体读取与转发路径拼装：请求体一次性读取，响应体仍由流式中继逐帧转发。 */
+/** 限制请求体积并校验项目标识。 */
 @Component
 public class ProxyRequests {
     private final ObjectMapper json;
@@ -43,34 +42,29 @@ public class ProxyRequests {
         return parsed;
     }
 
-    public String directory(JsonNode body) {
-        JsonNode value = body.get("directory");
-        if (value == null || !value.isTextual() || value.textValue().isBlank()) {
-            throw new BusinessException(400, "参数错误", null);
+    public static long projectId(JsonNode body) {
+        if (body.has("directory")) {
+            throw new BusinessException(400, "不支持 directory，请提供 projectId", null);
         }
-        return value.textValue();
-    }
-
-    public String directoryParameter(HttpServletRequest request) {
-        String value = request.getParameter("directory");
-        if (value == null || value.isBlank()) {
-            throw new BusinessException(400, "参数错误", null);
+        JsonNode id = body.path("projectId");
+        if (!id.isIntegralNumber() || !id.canConvertToLong() || id.longValue() <= 0) {
+            throw new BusinessException(400, "projectId 必须为正整数", null);
         }
-        return value;
+        return id.longValue();
     }
 
-    /** 转发已经转义的原始路径与查询串，不重复编码。 */
-    public String target(HttpServletRequest request) {
-        String query = request.getQueryString();
-        String path = request.getRequestURI();
-        return query == null || query.isEmpty() ? path : path + "?" + query;
-    }
-
-    public byte[] serialize(JsonNode value) {
+    public long projectIdParameter(HttpServletRequest request) {
+        if (request.getParameter("directory") != null) {
+            throw new BusinessException(400, "不支持 directory，请提供 projectId", null);
+        }
+        String value = request.getParameter("projectId");
         try {
-            return json.writeValueAsBytes(value);
-        } catch (JsonProcessingException exception) {
-            throw new IllegalStateException("请求体序列化失败", exception);
+            if (value != null && value.matches("[1-9][0-9]{0,18}")) {
+                return Long.parseLong(value);
+            }
+        } catch (NumberFormatException ignored) {
+            // 超出 long 范围。
         }
+        throw new BusinessException(400, "projectId 必须为正整数", null);
     }
 }

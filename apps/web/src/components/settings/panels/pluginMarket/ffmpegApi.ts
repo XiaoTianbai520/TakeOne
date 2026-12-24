@@ -43,7 +43,6 @@ type ApiEnvelope<T> = { code: number; data: T; message?: string };
 
 /**
  * 切换后仍按契约 3.4.3–3.4.6 开放的 FFmpeg 设置管理接口。
- * 旧 `/api/ffmpeg/execute` 不在本模块内，切换后由服务端返回 409 LEGACY_STORAGE_DISABLED。
  */
 export const FFMPEG_API_PATHS = {
   status: "/api/ffmpeg/status",

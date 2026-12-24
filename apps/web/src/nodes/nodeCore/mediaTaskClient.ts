@@ -1,3 +1,4 @@
+import { requireProjectId } from "@/lib/projectId";
 import { guardedFetch, workspaceHeaders } from "@/lib/http";
 
 export type MediaTaskStatus = "pending" | "submitting" | "running" | "completed" | "failed" | "cancelled";
@@ -221,7 +222,7 @@ export async function listProjectMediaTasks(
   limit = 30,
   signal?: AbortSignal,
 ): Promise<MediaTaskRecord[]> {
-  const params = new URLSearchParams({ directory, limit: String(limit) });
+  const params = new URLSearchParams({ projectId: String(requireProjectId(directory)), limit: String(limit) });
   const response = await guardedFetch(`/api/ai/media/tasks?${params.toString()}`, {
     method: "GET",
     cache: "no-store",

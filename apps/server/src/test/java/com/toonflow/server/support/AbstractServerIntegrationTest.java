@@ -28,7 +28,6 @@ import org.springframework.core.env.MapPropertySource;
 @Tag("integration")
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 public abstract class AbstractServerIntegrationTest {
-    protected static final String INTERNAL_TOKEN = "it-test-internal-token-0123456789abcdef";
     private static final Logger LOGGER = Logger.getLogger(AbstractServerIntegrationTest.class.getName());
 
     @TempDir
@@ -145,9 +144,7 @@ public abstract class AbstractServerIntegrationTest {
                 "--spring.flyway.create-schemas=false",
                 "--toonflow.data-dir=" + dataDirectory,
                 "--toonflow.storage.manage-bucket=false",
-                "--TOONFLOW_INTERNAL_TOKEN=" + INTERNAL_TOKEN,
-                "--spring.web.resources.static-locations=" + staticDirectory().toUri(),
-                "--toonflow.snapshot.enabled=false"));
+                "--spring.web.resources.static-locations=" + staticDirectory().toUri()));
         arguments.addAll(additionalServerArguments());
         context = application.run(arguments.toArray(String[]::new));
         port = Integer.parseInt(context.getEnvironment().getProperty("local.server.port"));
@@ -227,7 +224,7 @@ public abstract class AbstractServerIntegrationTest {
      */
     protected byte[] logicalWorkspaceBytes(long projectId, long userId, String path) throws Exception {
         try (java.io.InputStream in = bean(com.toonflow.server.service.workspacefile.WorkspaceFileService.class)
-                .open(projectId, "", path, userId)
+                .open(projectId, path, userId)
                 .stream()) {
             return in.readAllBytes();
         }
@@ -236,7 +233,7 @@ public abstract class AbstractServerIntegrationTest {
     /** 判断逻辑工作区中是否存在给定相对路径的文件。 */
     protected boolean logicalWorkspaceExists(long projectId, long userId, String path) throws Exception {
         try {
-            bean(com.toonflow.server.service.workspacefile.WorkspaceFileService.class).stat(projectId, "", path, userId);
+            bean(com.toonflow.server.service.workspacefile.WorkspaceFileService.class).stat(projectId, path, userId);
             return true;
         } catch (com.toonflow.server.common.BusinessException ex) {
             return false;

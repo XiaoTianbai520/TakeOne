@@ -13,7 +13,7 @@ import com.toonflow.server.entity.SysUser;
 import com.toonflow.server.entity.SysUserSession;
 import com.toonflow.server.mapper.SysUserMapper;
 import com.toonflow.server.mapper.SysUserSessionMapper;
-import com.toonflow.server.service.legacy.LegacyDataClaimService;
+import com.toonflow.server.service.settings.LanguageModelAvailability;
 import com.toonflow.server.service.settings.UserSettingStore;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -45,13 +45,13 @@ public class AuthService {
     private final SessionCookieService cookies;
     private final AuthRateLimiter limiter;
     private final SystemConfigService systemConfig;
-    private final LegacyDataClaimService legacyClaim;
+    private final LanguageModelAvailability modelAvailability;
     private final UserSettingStore settingStore;
     private final TransactionTemplate transaction;
 
     public AuthService(SysUserMapper userMapper, SysUserSessionMapper sessionMapper, PasswordHasher hasher,
             SessionService sessions, SessionCookieService cookies, AuthRateLimiter limiter,
-            SystemConfigService systemConfig, LegacyDataClaimService legacyClaim, UserSettingStore settingStore,
+            SystemConfigService systemConfig, LanguageModelAvailability modelAvailability, UserSettingStore settingStore,
             PlatformTransactionManager transactionManager) {
         this.userMapper = userMapper;
         this.sessionMapper = sessionMapper;
@@ -60,7 +60,7 @@ public class AuthService {
         this.cookies = cookies;
         this.limiter = limiter;
         this.systemConfig = systemConfig;
-        this.legacyClaim = legacyClaim;
+        this.modelAvailability = modelAvailability;
         this.settingStore = settingStore;
         this.transaction = new TransactionTemplate(transactionManager);
     }
@@ -106,8 +106,6 @@ public class AuthService {
                 user.setCreatedAt(OffsetDateTime.now());
                 user.setUpdatedAt(user.getCreatedAt());
                 userMapper.insert(user);
-                // 首个管理员在同一事务内认领 v1.0 存量项目与配置。
-                legacyClaim.claim(user.getId(), firstUser);
                 signIn(user);
                 return true;
             }));
@@ -146,7 +144,6 @@ public class AuthService {
             throw new BusinessException(401, "账号已被禁用，请联系管理员", Map.of("code", "USER_DISABLED"));
         }
         String verifiedHash = user.getPasswordHash();
-        String upgradedHash = hasher.isLegacy(verifiedHash) ? hasher.hash(password) : null;
         boolean rememberMe = body.path("rememberMe").asBoolean(false);
         purgeExpiredSessions();
         LoginResult result = Objects.requireNonNull(transaction.execute(status -> {
@@ -163,9 +160,6 @@ public class AuthService {
             update.setId(fresh.getId());
             update.setLastLoginAt(OffsetDateTime.now());
             update.setUpdatedAt(update.getLastLoginAt());
-            if (upgradedHash != null && Objects.equals(verifiedHash, fresh.getPasswordHash())) {
-                update.setPasswordHash(upgradedHash);
-            }
             userMapper.updateById(update);
             fresh.setLastLoginAt(update.getLastLoginAt());
             return new LoginResult(fresh, sessions.issue(fresh.getId(), rememberMe, request, cookies.expiry(rememberMe)));
@@ -269,7 +263,7 @@ public class AuthService {
         if (settingStore.flag(userId, "helloCompleted")) {
             return true;
         }
-        return legacyClaim.hasUsableLanguageModel(userId);
+        return modelAvailability.hasUsableLanguageModel(userId);
     }
 
     private AuthUserProfile profile(SysUser user) {

@@ -69,23 +69,29 @@ class AssetReuseIntegrationTest extends AbstractServerIntegrationTest {
 
         // 伪造 / 越权输入：非法 ID → 404；缺少或非法 projectId → 400/404；他人复制我的个人素材 → 404
         assertThat(api(alice, "POST", "/api/asset-library/assets/not-a-uuid/copy",
-                jsonBytes(Map.of("projectId", p1)), "application/json").status()).isEqualTo(404);
+                jsonBytes(Map.of("targetProjectId", p1)), "application/json").status()).isEqualTo(404);
         assertThat(api(alice, "POST", "/api/asset-library/assets/00000000-0000-4000-8000-000000000000/copy",
-                jsonBytes(Map.of("projectId", p1)), "application/json").status()).isEqualTo(404);
+                jsonBytes(Map.of("targetProjectId", p1)), "application/json").status()).isEqualTo(404);
         assertThat(api(alice, "POST", "/api/asset-library/assets/" + personalId + "/copy",
                 jsonBytes(Map.of()), "application/json").status()).isEqualTo(400);
         assertThat(api(alice, "POST", "/api/asset-library/assets/" + personalId + "/copy",
-                jsonBytes(Map.of("projectId", 999999999L)), "application/json").status()).isEqualTo(404);
+                jsonBytes(Map.of("targetProjectId", 999999999L)), "application/json").status()).isEqualTo(404);
         assertThat(api(alice, "POST", "/api/asset-library/assets/" + personalId + "/copy", null, null).status())
                 .isIn(400, 415);
+        assertThat(api(alice, "POST", "/api/asset-library/assets/" + personalId + "/copy",
+                jsonBytes(Map.of("targetProjectId", p1, "projectId", p1)), "application/json").status())
+                .isEqualTo(400);
+        assertThat(api(alice, "POST", "/api/asset-library/assets/" + personalId + "/save",
+                jsonBytes(Map.of("scope", "project", "targetProjectId", p1)), "application/json").status())
+                .isEqualTo(400);
         HttpResult bobCopy = api(bob, "POST", "/api/asset-library/assets/" + personalId + "/copy",
-                jsonBytes(Map.of("projectId", p1)), "application/json");
+                jsonBytes(Map.of("targetProjectId", p1)), "application/json");
         assertThat(bobCopy.status()).as("他人个人素材不可见：%s", bobCopy.text()).isEqualTo(404);
         assertThat(listProject(alice, p1).path("total").asLong()).isZero();
 
         // 上传者复制到自己是成员、且可上传的项目：得到独立项目副本
         HttpResult copied = api(alice, "POST", "/api/asset-library/assets/" + personalId + "/copy",
-                jsonBytes(Map.of("projectId", p1)), "application/json");
+                jsonBytes(Map.of("targetProjectId", p1)), "application/json");
         assertOk(copied);
         JsonNode copy = copied.json().path("data");
         String copyId = copy.path("id").asText();
@@ -109,7 +115,7 @@ class AssetReuseIntegrationTest extends AbstractServerIntegrationTest {
 
         // 幂等：再次复制返回同一项目副本，不产生重复项目素材
         HttpResult copiedAgain = api(alice, "POST", "/api/asset-library/assets/" + personalId + "/copy",
-                jsonBytes(Map.of("projectId", p1)), "application/json");
+                jsonBytes(Map.of("targetProjectId", p1)), "application/json");
         assertOk(copiedAgain);
         assertThat(copiedAgain.json().path("data").path("id").asText()).isEqualTo(copyId);
         assertThat(listProject(alice, p1).path("total").asLong()).isEqualTo(1);
@@ -175,7 +181,7 @@ class AssetReuseIntegrationTest extends AbstractServerIntegrationTest {
 
         // 复制到另一项目生成独立的第二份副本；bob 不是 p2 成员，无法读取也不能把素材复制进 p2
         HttpResult copyP2 = api(alice, "POST", "/api/asset-library/assets/" + copyId + "/copy",
-                jsonBytes(Map.of("projectId", p2)), "application/json");
+                jsonBytes(Map.of("targetProjectId", p2)), "application/json");
         assertOk(copyP2);
         String p2CopyId = copyP2.json().path("data").path("id").asText();
         assertThat(p2CopyId).isNotIn(copyId, personalId);
@@ -186,20 +192,20 @@ class AssetReuseIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(api(bob, "GET", "/api/asset-library/assets/" + p2CopyId + "/raw", null, null).status())
                 .isEqualTo(403);
         HttpResult crossProject = api(bob, "POST", "/api/asset-library/assets/" + copyId + "/copy",
-                jsonBytes(Map.of("projectId", p2)), "application/json");
+                jsonBytes(Map.of("targetProjectId", p2)), "application/json");
         assertThat(crossProject.status()).as("非目标项目成员不可跨项目复制：%s", crossProject.text()).isEqualTo(403);
         assertThat(listProject(alice, p2).path("total").asLong()).isEqualTo(1);
 
         // 已是项目素材：同一项目内再次复制返回稳定 ID，不产生新素材
         HttpResult sameProject = api(bob, "POST", "/api/asset-library/assets/" + copyId + "/copy",
-                jsonBytes(Map.of("projectId", p1)), "application/json");
+                jsonBytes(Map.of("targetProjectId", p1)), "application/json");
         assertOk(sameProject);
         assertThat(sameProject.json().path("data").path("id").asText()).isEqualTo(copyId);
         assertThat(listProject(alice, p1).path("total").asLong()).isEqualTo(1);
 
         // 未登录请求被拒绝
         TestHttp.Response anonymous = client().anonymous("POST", "/api/asset-library/assets/" + copyId + "/copy",
-                jsonBytes(Map.of("projectId", p1)));
+                jsonBytes(Map.of("targetProjectId", p1)));
         assertThat(anonymous.status()).isIn(401, 403);
     }
 

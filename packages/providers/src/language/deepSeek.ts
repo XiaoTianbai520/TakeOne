@@ -18,4 +18,4 @@ export default {
   readme: "DeepSeek 提供的模型列表",
   rules,
   models: [],
-} satisfies ProviderDefinition<typeof rules>;
+};

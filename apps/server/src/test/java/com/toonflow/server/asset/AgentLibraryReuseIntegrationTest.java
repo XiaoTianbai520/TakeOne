@@ -89,13 +89,13 @@ class AgentLibraryReuseIntegrationTest extends AbstractServerIntegrationTest {
                 "operation=assets&scope=personal&limit=50&query=" + q(noteName)));
         assertThat(ids(filtered.path("items"))).containsExactly(noteId);
         // 项目作用域：项目成员可见项目素材，非成员被拒绝；他人个人素材永不出现
-        JsonNode p1Items = data(mentionSource(bob, p1, "operation=assets&scope=project&projectId=" + p1 + "&limit=50"));
+        JsonNode p1Items = data(mentionSource(bob, p1, "operation=assets&scope=project&limit=50"));
         assertThat(ids(p1Items.path("items"))).contains(projectNoteId).doesNotContain(imageId, noteId, bobSecretId);
         JsonNode bobMine = data(mentionSource(bob, p1, "operation=assets&scope=personal&limit=50"));
         assertThat(ids(bobMine.path("items"))).contains(bobSecretId).doesNotContain(imageId, noteId);
-        assertThat(mentionSource(bob, p2, "operation=assets&scope=project&projectId=" + p2).status())
+        assertThat(mentionSource(bob, p2, "operation=assets&scope=project").status())
                 .as("非目标项目成员不能列出该项目素材").isEqualTo(403);
-        assertThat(mentionSource(alice, p1, "operation=assets&scope=project&projectId=999999999").status())
+        assertThat(mentionSource(alice, 999999999, "operation=assets&scope=project").status())
                 .isEqualTo(404);
         assertThat(mentionSource(alice, p1, "operation=assets&scope=galaxy").status()).isEqualTo(400);
 
@@ -106,7 +106,7 @@ class AgentLibraryReuseIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(folderIds(personalFolders.path("items"))).contains(personalFolder)
                 .doesNotContain(projectFolder);
         JsonNode projectFolders = data(mentionSource(bob, p1,
-                "operation=folders&scope=project&projectId=" + p1));
+                "operation=folders&scope=project"));
         assertThat(folderIds(projectFolders.path("items"))).contains(projectFolder).doesNotContain(personalFolder);
 
         // 按稳定 assetId 解析引用：图片 → IMAGE + 同源 raw 地址，文本 → STRING 快照
@@ -184,8 +184,8 @@ class AgentLibraryReuseIntegrationTest extends AbstractServerIntegrationTest {
 
     // ------------------------------------------------------------------ helpers
 
-    private HttpResult mentionSource(TestHttp actor, long directoryProjectId, String query) throws Exception {
-        return api(actor, "GET", "/api/agent/mentionSource?directory=" + directoryProjectId + "&" + query, null, null);
+    private HttpResult mentionSource(TestHttp actor, long projectId, String query) throws Exception {
+        return api(actor, "GET", "/api/agent/mentionSource?projectId=" + projectId + "&" + query, null, null);
     }
 
     private JsonNode data(HttpResult result) {

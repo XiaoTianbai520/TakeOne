@@ -37,7 +37,6 @@
             placeholder="选择模型"
             ariaLabel="音频生成模型"
             noDataText="请先在设置中添加音频模型"
-            :unavailableLabel="unavailableSavedModel ? `暂不可用：${unavailableSavedModel.modelId}` : ''"
             @update:modelValue="(val: string) => (data.model = val)"
             @open="loadModels().catch(error => showNodeError(error, '模型读取失败'))" />
           <el-tooltip v-if="modelStatusNotice" :content="modelStatusNotice" placement="top">
@@ -89,14 +88,13 @@ import { useNodeGeneration } from "@/nodes/nodeCore/useNodeGeneration";
 import { useMediaNodeTask } from "@/nodes/nodeCore/useMediaNodeTask";
 import { useNodeReferences } from "@/nodes/nodeCore/useNodeReferences";
 import {
-  parseCanvasModelSelection,
   resolveCanvasCustomParamValues,
   validateModelReferencesForCanvas,
 } from "@/components/settings/panels/mediaModel/comfyUiWorkflowApi";
 import {
   findCanvasMediaModel,
   resolveCanvasModelSelectValue,
-} from "@/components/settings/panels/mediaModel/comfyUiPresetMigrationApi";
+} from "@/components/settings/panels/mediaModel/comfyUiPresetApi";
 import audioPlayer from "@/nodes/audioNode/components/audioPlayer.vue";
 import promptInput from "@/nodes/nodeCore/components/promptInput.vue";
 import modelPickerButton from "@/nodes/nodeCore/components/modelPickerButton.vue";
@@ -176,14 +174,7 @@ const busy = computed(() => generating.value || uploading.value || deleting.valu
 watch(busy, value => { if (!value && modelsRefreshPending) void refreshProviderModels(); });
 const selectedModel = computed(() => findCanvasMediaModel(models.value, data.value.model));
 const selectedModelKey = computed(() => resolveCanvasModelSelectValue(models.value, data.value.model));
-const unavailableSavedModel = computed(() => {
-  if (selectedModel.value || !data.value.model) return null;
-  return parseCanvasModelSelection(data.value.model);
-});
 const modelStatusNotice = computed(() => {
-  if (unavailableSavedModel.value) {
-    return `模型「${unavailableSavedModel.value.modelId}」当前不可用（实例离线、已停用或工作流未启用），已保留原画布选择`;
-  }
   const status = selectedModel.value?.instanceStatus;
   if (status && status !== "reachable") {
     return selectedModel.value?.instanceStatusMessage || `ComfyUI 实例当前状态异常（${status}），已保留所选模型`;
@@ -299,11 +290,7 @@ function loadModels() {
       return;
     }
     models.value = items.filter(item => item.type === "audio");
-    // ACT: 仅空配置选择默认模型，临时不可用的模型保持原选择，避免静默换供应商。
-    if (!data.value.model) {
-      const first = models.value[0];
-      data.value.model = first ? JSON.stringify([first.providerId, first.modelId]) : "";
-    }
+    // 个人目录只决定当前可选项，加载时不能改写其他成员保存的画布。
   }).finally(() => {
     modelsLoading.value = false;
     modelsRequest = undefined;

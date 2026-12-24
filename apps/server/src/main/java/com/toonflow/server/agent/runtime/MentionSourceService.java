@@ -4,12 +4,8 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.toonflow.server.common.BusinessException;
-import com.toonflow.server.common.PathSandbox;
 import com.toonflow.server.service.asset.AssetDtos;
 import com.toonflow.server.service.asset.AssetLibraryService;
-import com.toonflow.server.service.asset.AssetService;
-import com.toonflow.server.service.asset.SandboxedFiles;
-import com.toonflow.server.service.migration.LegacyStorageMigrationService;
 import com.toonflow.server.service.workspacefile.FileEntryView;
 import com.toonflow.server.service.workspacefile.WorkspaceFileService;
 import java.io.IOException;
@@ -19,15 +15,8 @@ import java.nio.charset.CharacterCodingException;
 import java.nio.charset.Charset;
 import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.LinkOption;
-import java.nio.file.Path;
-import java.nio.file.attribute.BasicFileAttributes;
 import java.text.Collator;
-import java.util.ArrayDeque;
 import java.util.ArrayList;
-import java.util.Comparator;
-import java.util.Deque;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -36,13 +25,11 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.regex.Pattern;
-import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 /**
  * 为 /api/agent/mentionSource 提供画布、节点、输出与个人素材库查询服务，
- * 严格复用 PathSandbox / SandboxedFiles / AssetService 保持工作区与用户素材物理隔离。
+ * 读取逻辑工作区与素材库时校验用户和项目授权。
  */
 @Service
 public class MentionSourceService {
@@ -51,167 +38,46 @@ public class MentionSourceService {
     private static final int MAX_TEXT_BYTES = 400_000;
     private static final int MAX_TEXT_CHARS = 100_000;
     private static final int MAX_NODE_SCAN = 2000;
-    private static final int MAX_ASSET_DEPTH = 64;
 
     private static final Pattern CANVAS_HEADER_START = Pattern.compile("^\\s*\\{");
     private static final Pattern CANVAS_FLAG_PATTERN = Pattern.compile("\"toonflowCanvas\"\\s*:\\s*true\\s*[,}]");
-    private static final Pattern PLAIN_TEXT_FILENAME = Pattern.compile(
-            "^(?:readme|license|licence|notice|changelog|authors|copying)$");
-    private static final Pattern CONFIG_TEXT_FILENAME = Pattern.compile(
-            "^(?:dockerfile|makefile|gemfile|\\.gitignore|\\.gitattributes|\\.editorconfig|\\.npmrc|\\.env(?:\\..+)?)$");
-
     private static final Set<String> MEDIA_DATA_TYPES = Set.of("IMAGE", "MASK", "VIDEO", "AUDIO", "FILE");
     private static final Set<String> THUMBNAIL_DATA_TYPES = Set.of("IMAGE", "MASK", "VIDEO");
 
-    private static final Map<String, String> DOCUMENT_FORMATS = Map.ofEntries(
-            Map.entry("doc", "application/msword"),
-            Map.entry("docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"),
-            Map.entry("docm", "application/vnd.ms-word.document.macroenabled.12"),
-            Map.entry("xls", "application/vnd.ms-excel"),
-            Map.entry("xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
-            Map.entry("xlsm", "application/vnd.ms-excel.sheet.macroenabled.12"),
-            Map.entry("xlsb", "application/vnd.ms-excel.sheet.binary.macroenabled.12"),
-            Map.entry("ppt", "application/vnd.ms-powerpoint"),
-            Map.entry("pps", "application/vnd.ms-powerpoint"),
-            Map.entry("pot", "application/vnd.ms-powerpoint"),
-            Map.entry("pptx", "application/vnd.openxmlformats-officedocument.presentationml.presentation"),
-            Map.entry("pptm", "application/vnd.ms-powerpoint.presentation.macroenabled.12"),
-            Map.entry("ppsx", "application/vnd.openxmlformats-officedocument.presentationml.slideshow"),
-            Map.entry("ppsm", "application/vnd.ms-powerpoint.slideshow.macroenabled.12"),
-            Map.entry("odt", "application/vnd.oasis.opendocument.text"),
-            Map.entry("ods", "application/vnd.oasis.opendocument.spreadsheet"),
-            Map.entry("odp", "application/vnd.oasis.opendocument.presentation"),
-            Map.entry("rtf", "application/rtf"),
-            Map.entry("epub", "application/epub+zip"),
-            Map.entry("csv", "text/csv"),
-            Map.entry("pdf", "application/pdf")
-    );
-
-    private static final Map<String, String> TEXT_FORMATS = Map.ofEntries(
-            Map.entry("txt", "text/plain"), Map.entry("text", "text/plain"), Map.entry("log", "text/x-log"),
-            Map.entry("html", "text/html"), Map.entry("htm", "text/html"), Map.entry("xhtml", "application/xhtml+xml"),
-            Map.entry("md", "text/markdown"), Map.entry("markdown", "text/markdown"), Map.entry("mdx", "text/mdx"),
-            Map.entry("rst", "text/x-rst"), Map.entry("adoc", "text/asciidoc"),
-            Map.entry("json", "application/json"), Map.entry("jsonc", "application/jsonc"),
-            Map.entry("json5", "application/json5"), Map.entry("jsonl", "application/x-ndjson"),
-            Map.entry("ndjson", "application/x-ndjson"),
-            Map.entry("xml", "application/xml"), Map.entry("xsl", "application/xslt+xml"),
-            Map.entry("xslt", "application/xslt+xml"), Map.entry("xsd", "application/xml"),
-            Map.entry("yaml", "application/yaml"), Map.entry("yml", "application/yaml"),
-            Map.entry("toml", "application/toml"), Map.entry("ini", "text/x-ini"),
-            Map.entry("cfg", "text/x-ini"), Map.entry("conf", "text/x-config"),
-            Map.entry("env", "text/x-env"), Map.entry("properties", "text/x-properties"),
-            Map.entry("js", "text/javascript"), Map.entry("mjs", "text/javascript"),
-            Map.entry("cjs", "text/javascript"), Map.entry("jsx", "text/jsx"),
-            Map.entry("ts", "text/typescript"), Map.entry("mts", "text/typescript"),
-            Map.entry("cts", "text/typescript"), Map.entry("tsx", "text/tsx"),
-            Map.entry("vue", "text/x-vue"), Map.entry("svelte", "text/x-svelte"),
-            Map.entry("astro", "text/x-astro"), Map.entry("css", "text/css"),
-            Map.entry("scss", "text/x-scss"), Map.entry("sass", "text/x-sass"), Map.entry("less", "text/x-less"),
-            Map.entry("py", "text/x-python"), Map.entry("pyw", "text/x-python"),
-            Map.entry("java", "text/x-java"), Map.entry("kt", "text/x-kotlin"), Map.entry("kts", "text/x-kotlin"),
-            Map.entry("cs", "text/x-csharp"), Map.entry("c", "text/x-c"), Map.entry("h", "text/x-c"),
-            Map.entry("cpp", "text/x-c++"), Map.entry("cxx", "text/x-c++"),
-            Map.entry("cc", "text/x-c++"), Map.entry("hpp", "text/x-c++"),
-            Map.entry("go", "text/x-go"), Map.entry("rs", "text/x-rust"), Map.entry("rb", "text/x-ruby"),
-            Map.entry("php", "text/x-php"), Map.entry("swift", "text/x-swift"),
-            Map.entry("m", "text/x-objectivec"), Map.entry("mm", "text/x-objectivec"),
-            Map.entry("sh", "text/x-shellscript"), Map.entry("bash", "text/x-shellscript"),
-            Map.entry("zsh", "text/x-shellscript"), Map.entry("ps1", "text/x-powershell"),
-            Map.entry("psm1", "text/x-powershell"), Map.entry("bat", "text/x-bat"), Map.entry("cmd", "text/x-bat"),
-            Map.entry("sql", "application/sql"), Map.entry("graphql", "application/graphql"),
-            Map.entry("gql", "application/graphql"), Map.entry("proto", "text/x-protobuf"),
-            Map.entry("lua", "text/x-lua"), Map.entry("r", "text/x-r"), Map.entry("dart", "text/x-dart"),
-            Map.entry("ipynb", "application/json"), Map.entry("tex", "text/x-tex"),
-            Map.entry("bib", "text/x-bibtex"), Map.entry("srt", "application/x-subrip"),
-            Map.entry("vtt", "text/vtt"), Map.entry("tsv", "text/tab-separated-values"),
-            Map.entry("diff", "text/x-diff"), Map.entry("patch", "text/x-diff")
-    );
-
-    private static final Map<String, String> MEDIA_FORMATS = Map.ofEntries(
-            Map.entry("png", "image/png"), Map.entry("jpg", "image/jpeg"), Map.entry("jpeg", "image/jpeg"),
-            Map.entry("webp", "image/webp"), Map.entry("gif", "image/gif"), Map.entry("avif", "image/avif"),
-            Map.entry("apng", "image/apng"), Map.entry("bmp", "image/bmp"), Map.entry("svg", "image/svg+xml"),
-            Map.entry("ico", "image/x-icon"),
-            Map.entry("mp4", "video/mp4"), Map.entry("m4v", "video/mp4"), Map.entry("webm", "video/webm"),
-            Map.entry("mov", "video/quicktime"), Map.entry("mkv", "video/x-matroska"),
-            Map.entry("avi", "video/x-msvideo"), Map.entry("ogv", "video/ogg"),
-            Map.entry("mp3", "audio/mpeg"), Map.entry("wav", "audio/wav"), Map.entry("ogg", "audio/ogg"),
-            Map.entry("opus", "audio/ogg"), Map.entry("flac", "audio/flac"), Map.entry("m4a", "audio/mp4"),
-            Map.entry("aac", "audio/aac")
-    );
-
-    private final PathSandbox sandbox;
-    private final SandboxedFiles sandboxedFiles;
-    private final AssetService assetService;
     private final AssetLibraryService assetLibraryService;
     private final ObjectMapper objectMapper;
     private final WorkspaceFileService workspaceFileService;
-    private final ObjectProvider<LegacyStorageMigrationService> legacyStorageMigrationProvider;
 
-    public MentionSourceService(PathSandbox sandbox, SandboxedFiles sandboxedFiles,
-            AssetService assetService, AssetLibraryService assetLibraryService, ObjectMapper objectMapper,
+    public MentionSourceService(AssetLibraryService assetLibraryService, ObjectMapper objectMapper,
             WorkspaceFileService workspaceFileService) {
-        this(sandbox, sandboxedFiles, assetService, assetLibraryService, objectMapper, workspaceFileService, null);
-    }
-
-    @Autowired
-    public MentionSourceService(PathSandbox sandbox, SandboxedFiles sandboxedFiles,
-            AssetService assetService, AssetLibraryService assetLibraryService, ObjectMapper objectMapper,
-            WorkspaceFileService workspaceFileService,
-            ObjectProvider<LegacyStorageMigrationService> legacyStorageMigrationProvider) {
-        this.sandbox = sandbox;
-        this.sandboxedFiles = sandboxedFiles;
-        this.assetService = assetService;
         this.assetLibraryService = assetLibraryService;
         this.objectMapper = objectMapper;
         this.workspaceFileService = workspaceFileService;
-        this.legacyStorageMigrationProvider = legacyStorageMigrationProvider;
     }
 
-    public Object query(long userId, Path workspaceDirectory, String operation, String canvasId, String nodeId,
-            String outputId, String path, String query, String cursor, Integer limit, String scope, Long projectId,
+    public Object query(long userId, long projectId, String operation, String canvasId, String nodeId,
+            String outputId, String path, String query, String cursor, Integer limit, String scope,
             String assetId) throws IOException {
-        return query(userId, workspaceDirectory, null, operation, canvasId, nodeId, outputId, path, query, cursor,
-                limit, scope, projectId, assetId);
-    }
-
-    /**
-     * {@code logicalProjectId} 非空时（#40 存储切换后）画布/节点/输出/文本引用全部经逻辑文件层
-     * （PostgreSQL 元数据 + RustFS）读取；仅离线旧数据或切换前才回退到 {@code workspaceDirectory}。
-     */
-    public Object query(long userId, Path workspaceDirectory, Long logicalProjectId, String operation,
-            String canvasId, String nodeId, String outputId, String path, String query, String cursor, Integer limit,
-            String scope, Long projectId, String assetId) throws IOException {
         if (operation == null) {
             throw new BusinessException(400, "参数错误", null);
         }
         int pageSize = normalizeLimit(limit);
-        WorkspaceSource source = logicalProjectId != null
-                ? logicalSource(userId, logicalProjectId) : legacySource(workspaceDirectory);
+        WorkspaceSource source = logicalSource(userId, projectId);
+        Long libraryProjectId = "project".equals(scope) ? projectId : null;
         return switch (operation) {
             case "canvases" -> paginateList(listCanvases(source), query, cursor, pageSize);
             case "assets" -> {
                 if (scope == null || scope.isBlank()) {
-                    if (legacyDirectoryDisabled()) {
-                        throw legacyStorageDisabled();
-                    }
-                    yield queryAssets(userId, path, query, cursor, pageSize);
+                    throw new BusinessException(400, "请选择素材库范围", null);
                 }
-                yield queryLibraryAssets(userId, scope, projectId, path, query, cursor, pageSize);
+                yield queryLibraryAssets(userId, scope, libraryProjectId, path, query, cursor, pageSize);
             }
-            case "folders" -> queryLibraryFolders(userId, scope, projectId);
+            case "folders" -> queryLibraryFolders(userId, scope, libraryProjectId);
             case "selectAsset" -> {
                 if (assetId != null && !assetId.isBlank()) {
                     yield selectLibraryAsset(userId, assetId);
                 }
-                if (path == null || path.isBlank()) {
-                    throw new BusinessException(400, "请选择素材", null);
-                }
-                if (legacyDirectoryDisabled()) {
-                    throw legacyStorageDisabled();
-                }
-                yield selectAsset(userId, path);
+                throw new BusinessException(400, "请选择素材", null);
             }
             case "nodes" -> {
                 if (canvasId == null || canvasId.isBlank()) {
@@ -241,18 +107,6 @@ public class MentionSourceService {
         };
     }
 
-    private boolean legacyDirectoryDisabled() {
-        LegacyStorageMigrationService migration = legacyStorageMigrationProvider == null
-                ? null : legacyStorageMigrationProvider.getIfAvailable();
-        return migration != null && migration.legacyEndpointsDisabled();
-    }
-
-    private static BusinessException legacyStorageDisabled() {
-        return new BusinessException(409, "旧本地存储接口已停用，请使用对象存储主读路径",
-                Map.of("code", "LEGACY_STORAGE_DISABLED"));
-    }
-
-    /** 画布引用读取来源：切换前为旧工作区目录，切换后为逻辑文件层（RustFS）。 */
     private interface WorkspaceSource {
         List<String> listCandidateFiles() throws IOException;
 
@@ -263,92 +117,12 @@ public class MentionSourceService {
         String revision(String relativePath, byte[] bytes);
     }
 
-    private WorkspaceSource legacySource(Path workspaceDirectory) {
-        return new WorkspaceSource() {
-            @Override
-            public List<String> listCandidateFiles() throws IOException {
-                Path root = sandbox.root(workspaceDirectory);
-                List<String> files = new ArrayList<>();
-                Deque<String> folders = new ArrayDeque<>();
-                folders.add("");
-                while (!folders.isEmpty()) {
-                    String folder = folders.poll();
-                    Path directory = folder.isEmpty() ? root : sandbox.resolve(root, folder);
-                    try (var stream = Files.newDirectoryStream(directory)) {
-                        for (Path entry : stream) {
-                            String name = entry.getFileName().toString();
-                            if (name.equalsIgnoreCase(".toonflow") || name.equalsIgnoreCase(".agent")) {
-                                continue;
-                            }
-                            String relativePath = folder.isEmpty() ? name : folder + "/" + name;
-                            Path checked;
-                            try {
-                                checked = sandbox.resolve(root, relativePath);
-                            } catch (BusinessException ignored) {
-                                continue;
-                            }
-                            if (Files.isDirectory(checked, LinkOption.NOFOLLOW_LINKS)) {
-                                if (!name.equalsIgnoreCase("assets")) {
-                                    folders.add(relativePath);
-                                }
-                                continue;
-                            }
-                            if (Files.isRegularFile(checked, LinkOption.NOFOLLOW_LINKS)
-                                    && name.toLowerCase(Locale.ROOT).endsWith(".json")) {
-                                files.add(relativePath);
-                            }
-                        }
-                    }
-                }
-                return files;
-            }
-
-            @Override
-            public byte[] readPrefix(String relativePath, int maxBytes) throws IOException {
-                Path target = sandbox.resolve(sandbox.root(workspaceDirectory), relativePath);
-                try (InputStream input = Files.newInputStream(target)) {
-                    return input.readNBytes(maxBytes);
-                }
-            }
-
-            @Override
-            public byte[] read(String relativePath, long maxBytes, String tooLargeMessage) throws IOException {
-                Path target = sandbox.resolve(sandbox.root(workspaceDirectory), relativePath);
-                if (!Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
-                    throw new BusinessException(404, "文件不存在", Map.of("code", "ENOENT"));
-                }
-                BasicFileAttributes attrs = Files.readAttributes(target, BasicFileAttributes.class,
-                        LinkOption.NOFOLLOW_LINKS);
-                if (!attrs.isRegularFile() || attrs.size() > maxBytes) {
-                    throw new BusinessException(400, tooLargeMessage, null);
-                }
-                byte[] bytes = Files.readAllBytes(target);
-                if (bytes.length > maxBytes) {
-                    throw new BusinessException(400, tooLargeMessage, null);
-                }
-                return bytes;
-            }
-
-            @Override
-            public String revision(String relativePath, byte[] bytes) {
-                try {
-                    Path target = sandbox.resolve(sandbox.root(workspaceDirectory), relativePath);
-                    BasicFileAttributes attrs = Files.readAttributes(target, BasicFileAttributes.class,
-                            LinkOption.NOFOLLOW_LINKS);
-                    return attrs.lastModifiedTime().toMillis() + ":" + attrs.size();
-                } catch (IOException exception) {
-                    return Integer.toHexString(java.util.Arrays.hashCode(bytes));
-                }
-            }
-        };
-    }
-
     private WorkspaceSource logicalSource(long userId, long projectId) {
         return new WorkspaceSource() {
             @Override
             public List<String> listCandidateFiles() throws IOException {
                 List<String> files = new ArrayList<>();
-                for (FileEntryView entry : workspaceFileService.list(projectId, "", "", true, userId).entries()) {
+                for (FileEntryView entry : workspaceFileService.list(projectId, "", true, userId).entries()) {
                     if (!"file".equals(entry.type())) {
                         continue;
                     }
@@ -364,7 +138,7 @@ public class MentionSourceService {
 
             @Override
             public byte[] readPrefix(String relativePath, int maxBytes) throws IOException {
-                try (InputStream input = workspaceFileService.open(projectId, "", relativePath, userId).stream()) {
+                try (InputStream input = workspaceFileService.open(projectId, relativePath, userId).stream()) {
                     return input.readNBytes(maxBytes);
                 } catch (BusinessException exception) {
                     return new byte[0];
@@ -375,7 +149,7 @@ public class MentionSourceService {
             public byte[] read(String relativePath, long maxBytes, String tooLargeMessage) throws IOException {
                 WorkspaceFileService.OpenedFile opened;
                 try {
-                    opened = workspaceFileService.open(projectId, "", relativePath, userId);
+                    opened = workspaceFileService.open(projectId, relativePath, userId);
                 } catch (BusinessException exception) {
                     if (exception.getStatus() == 404) {
                         throw new BusinessException(404, "文件不存在", Map.of("code", "ENOENT"));
@@ -703,103 +477,6 @@ public class MentionSourceService {
         return mention;
     }
 
-    private Map<String, Object> queryAssets(long userId, String rawPath, String rawQuery,
-            String cursor, int limit) throws IOException {
-        Path root = sandboxedFiles.userRoot(userId, "assets");
-        String normalizedPath = (rawPath == null || rawPath.isBlank() || ".".equals(rawPath)) ? "" : rawPath;
-        Path startDir = normalizedPath.isEmpty() ? root : sandboxedFiles.resolve(root, normalizedPath, 4096);
-        if (!Files.isDirectory(startDir, LinkOption.NOFOLLOW_LINKS)) {
-            throw new BusinessException(400, "目标不是有效目录", null);
-        }
-        String normalizedQuery = rawQuery == null ? "" : rawQuery.trim().toLowerCase(Locale.ROOT);
-        boolean recursive = !normalizedQuery.isEmpty();
-
-        List<Map<String, Object>> collected = new ArrayList<>();
-        collectAssets(root, startDir, normalizedPath, recursive, 0, normalizedQuery, collected);
-
-        int offset = parseOffsetCursor(cursor);
-        int end = Math.min(collected.size(), offset + limit);
-        List<Map<String, Object>> page = offset >= collected.size() ? List.of() : collected.subList(offset, end);
-        String nextCursor = end < collected.size() ? String.valueOf(end) : null;
-
-        Map<String, Object> result = new LinkedHashMap<>();
-        result.put("items", page);
-        result.put("nextCursor", nextCursor);
-        return result;
-    }
-
-    private void collectAssets(Path root, Path currentDir, String relativeDir, boolean recursive, int depth,
-            String normalizedQuery, List<Map<String, Object>> output) throws IOException {
-        if (depth > MAX_ASSET_DEPTH) {
-            return;
-        }
-        List<Path> children = new ArrayList<>();
-        try (var stream = Files.newDirectoryStream(currentDir)) {
-            for (Path child : stream) {
-                children.add(child);
-            }
-        }
-        children.sort(Comparator.comparing(path -> path.getFileName().toString()));
-        for (Path child : children) {
-            String name = child.getFileName().toString();
-            String relativePath = relativeDir.isEmpty() ? name : relativeDir + "/" + name;
-            Path checked;
-            try {
-                checked = sandboxedFiles.resolve(root, relativePath, 4096);
-            } catch (BusinessException ignored) {
-                continue;
-            }
-            boolean isDir = Files.isDirectory(checked, LinkOption.NOFOLLOW_LINKS);
-            boolean isFile = !isDir && Files.isRegularFile(checked, LinkOption.NOFOLLOW_LINKS);
-            if (!isDir && !isFile) {
-                continue;
-            }
-            if (normalizedQuery.isEmpty()
-                    || (isFile && (name + " " + relativePath).toLowerCase(Locale.ROOT).contains(normalizedQuery))) {
-                Map<String, Object> item = new LinkedHashMap<>();
-                item.put("name", name);
-                item.put("path", relativePath);
-                item.put("type", isDir ? "directory" : "file");
-                if (isFile) {
-                    item.put("dataType", mentionAssetType(name).dataType());
-                }
-                output.add(item);
-            }
-            if (recursive && isDir) {
-                collectAssets(root, checked, relativePath, true, depth + 1, normalizedQuery, output);
-            }
-        }
-    }
-
-    private Map<String, Object> selectAsset(long userId, String relativePath) throws IOException {
-        Path file = assetService.read(userId, relativePath);
-        long size = Files.size(file);
-        if (size <= 0 || size > MAX_ASSET_BYTES) {
-            throw new BusinessException(400, "请选择非空且不超过 100 MB 的素材文件", null);
-        }
-        AssetType assetType = mentionAssetType(relativePath);
-        Object value;
-        if ("STRING".equals(assetType.dataType())) {
-            value = readMentionTextFile(file);
-        } else {
-            Map<String, Object> media = new LinkedHashMap<>();
-            media.put("url", relativePath);
-            media.put("mimeType", assetType.mimeType());
-            value = media;
-        }
-        Map<String, Object> source = new LinkedHashMap<>();
-        source.put("kind", "asset");
-        source.put("path", relativePath);
-
-        Map<String, Object> mention = new LinkedHashMap<>();
-        mention.put("id", UUID.randomUUID().toString());
-        mention.put("label", file.getFileName().toString());
-        mention.put("source", source);
-        mention.put("dataType", assetType.dataType());
-        mention.put("value", value);
-        return mention;
-    }
-
     private String readMentionText(WorkspaceSource source, String relativePath) throws IOException {
         String tooLarge = "文本引用最多支持 100000 个字符，请缩小内容后重试";
         byte[] bytes;
@@ -814,21 +491,6 @@ public class MentionSourceService {
         String text = decodeTextFile(bytes);
         if (text.length() > MAX_TEXT_CHARS) {
             throw new BusinessException(400, tooLarge, null);
-        }
-        return text;
-    }
-
-    private String readMentionTextFile(Path file) throws IOException {
-        if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS) || Files.size(file) > MAX_TEXT_BYTES) {
-            throw new BusinessException(400, "文本引用最多支持 100000 个字符，请缩小内容后重试", null);
-        }
-        byte[] bytes = Files.readAllBytes(file);
-        if (bytes.length > MAX_TEXT_BYTES) {
-            throw new BusinessException(400, "文本引用最多支持 100000 个字符，请缩小内容后重试", null);
-        }
-        String text = decodeTextFile(bytes);
-        if (text.length() > MAX_TEXT_CHARS) {
-            throw new BusinessException(400, "文本引用最多支持 100000 个字符，请缩小内容后重试", null);
         }
         return text;
     }
@@ -1063,35 +725,6 @@ public class MentionSourceService {
         return limit;
     }
 
-    private static AssetType mentionAssetType(String path) {
-        String filename = path.replace('\\', '/');
-        int slash = filename.lastIndexOf('/');
-        String leaf = (slash >= 0 ? filename.substring(slash + 1) : filename).toLowerCase(Locale.ROOT);
-        int dot = leaf.lastIndexOf('.');
-        String ext = dot >= 0 && dot < leaf.length() - 1 ? leaf.substring(dot + 1) : "";
-
-        if (DOCUMENT_FORMATS.containsKey(ext)) {
-            return new AssetType(DOCUMENT_FORMATS.get(ext), "FILE");
-        }
-        if (PLAIN_TEXT_FILENAME.matcher(leaf).matches()) {
-            return new AssetType("text/plain", "STRING");
-        }
-        if (CONFIG_TEXT_FILENAME.matcher(leaf).matches()) {
-            return new AssetType("text/x-config", "STRING");
-        }
-        if (TEXT_FORMATS.containsKey(ext)) {
-            return new AssetType(TEXT_FORMATS.get(ext), "STRING");
-        }
-        String mediaMime = MEDIA_FORMATS.get(ext);
-        if (mediaMime == null) {
-            return new AssetType("application/octet-stream", "FILE");
-        }
-        String dataType = mediaMime.startsWith("image/") ? "IMAGE"
-                : mediaMime.startsWith("video/") ? "VIDEO"
-                : mediaMime.startsWith("audio/") ? "AUDIO" : "STRING";
-        return new AssetType(mediaMime, dataType);
-    }
-
     private static String trimSlice(String value, int maxLength) {
         if (value == null) {
             return "";
@@ -1106,8 +739,5 @@ public class MentionSourceService {
     }
 
     private record ResolvedOutput(String dataType, Object value, String textPath) {
-    }
-
-    private record AssetType(String mimeType, String dataType) {
     }
 }

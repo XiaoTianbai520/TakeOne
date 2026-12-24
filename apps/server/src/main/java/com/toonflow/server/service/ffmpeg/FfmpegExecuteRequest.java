@@ -11,7 +11,7 @@ import java.util.regex.Pattern;
 /**
  * POST /api/ffmpeg/execute 的请求体。字段与 apiContract 3.4.8 一致，未知字段直接拒绝。
  */
-public record FfmpegExecuteRequest(String requestId, String directory, Options options, List<Call> calls,
+public record FfmpegExecuteRequest(String requestId, long projectId, Options options, List<Call> calls,
         Call operation) {
     private static final Pattern UUID = Pattern.compile(
             "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$");
@@ -19,7 +19,7 @@ public record FfmpegExecuteRequest(String requestId, String directory, Options o
             "source", "cwd", "niceness", "priority", "stdoutLines", "timeout");
     private static final Set<String> CALL_KEYS = Set.of("method", "args", "undefinedArgs");
     private static final Set<String> ROOT_KEYS = Set.of(
-            "requestId", "directory", "options", "calls", "operation");
+            "requestId", "projectId", "options", "calls", "operation");
     private static final int MAX_CALLS = 2048;
     private static final int MAX_ARGS = 128;
 
@@ -70,11 +70,14 @@ public record FfmpegExecuteRequest(String requestId, String directory, Options o
         if (!UUID.matcher(requestId).matches()) {
             throw invalid();
         }
-        String directory = requireText(body.get("directory"), 1, 4096);
+        JsonNode projectId = body.path("projectId");
+        if (!projectId.isIntegralNumber() || !projectId.canConvertToLong() || projectId.longValue() <= 0) {
+            throw invalid();
+        }
         Options options = parseOptions(body.get("options"));
         List<Call> calls = parseCalls(body.get("calls"));
         Call operation = parseCall(body.get("operation"));
-        return new FfmpegExecuteRequest(requestId, directory, options, calls, operation);
+        return new FfmpegExecuteRequest(requestId, projectId.longValue(), options, calls, operation);
     }
 
     private static Options parseOptions(JsonNode node) {

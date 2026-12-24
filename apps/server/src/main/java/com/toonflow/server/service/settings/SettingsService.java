@@ -12,8 +12,6 @@ import com.toonflow.server.entity.SysSetting;
 import com.toonflow.server.mapper.AiLanguageProviderMapper;
 import com.toonflow.server.mapper.AiMediaProviderMapper;
 import com.toonflow.server.mapper.SysSettingMapper;
-import com.toonflow.server.service.DataSnapshotSyncService;
-import com.toonflow.server.service.legacy.LegacyDataClaimService;
 import java.net.URI;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
@@ -38,24 +36,22 @@ public class SettingsService {
     private final SysSettingMapper settingMapper;
     private final AiLanguageProviderMapper languageMapper;
     private final AiMediaProviderMapper mediaMapper;
-    private final DataSnapshotSyncService snapshotSync;
     private final UserSettingStore userSettings;
-    private final LegacyDataClaimService legacyClaim;
+    private final LanguageModelAvailability modelAvailability;
     private final ObjectMapper json;
     private final TransactionTemplate writeTransaction;
     private final TransactionTemplate readTransaction;
     private final ReentrantLock saveLock = new ReentrantLock(true);
 
     public SettingsService(SysSettingMapper settingMapper, AiLanguageProviderMapper languageMapper,
-            AiMediaProviderMapper mediaMapper, DataSnapshotSyncService snapshotSync, UserSettingStore userSettings,
-            LegacyDataClaimService legacyClaim, ObjectMapper json,
+            AiMediaProviderMapper mediaMapper, UserSettingStore userSettings,
+            LanguageModelAvailability modelAvailability, ObjectMapper json,
             PlatformTransactionManager transactionManager) {
         this.settingMapper = settingMapper;
         this.languageMapper = languageMapper;
         this.mediaMapper = mediaMapper;
-        this.snapshotSync = snapshotSync;
         this.userSettings = userSettings;
-        this.legacyClaim = legacyClaim;
+        this.modelAvailability = modelAvailability;
         this.json = json;
         this.writeTransaction = new TransactionTemplate(transactionManager);
         this.readTransaction = new TransactionTemplate(transactionManager);
@@ -63,8 +59,8 @@ public class SettingsService {
         this.readTransaction.setIsolationLevel(TransactionDefinition.ISOLATION_REPEATABLE_READ);
     }
 
-    /** 用户级设置：读取当前用户快照，写入后按 userId 原子同步至 data/users/&lt;userId&gt;/。 */
-public JsonNode get(long userId) {
+    /** 用户级设置由当前用户独立管理。 */
+    public JsonNode get(long userId) {
         return Objects.requireNonNull(readTransaction.execute(status -> loadSettings(userId)));
     }
 
@@ -75,9 +71,6 @@ public JsonNode get(long userId) {
                         .orderByAsc(SysSetting::getSettingKey))) {
             settings.set(setting.getSettingKey(), setting.getSettingValue());
         }
-        stripExcluded(settings);
-        // 供应商始终从独立权威表组装，避免旧 sys_setting 记录遮蔽现状。
-        settings.remove(List.of("providers", "mediaProviders", "customProviders", "mediaProviderConfigs"));
         ArrayNode providers = json.createArrayNode();
         for (AiLanguageProvider provider : languageMapper.selectList(
                 new LambdaQueryWrapper<AiLanguageProvider>().eq(AiLanguageProvider::getUserId, userId)
@@ -112,26 +105,26 @@ public JsonNode get(long userId) {
     public JsonNode save(long userId, JsonNode body) {
         require(body != null && body.isObject() && body.path("settings").isObject());
         ObjectNode settings = ((ObjectNode) body.get("settings")).deepCopy();
-        // DEC-03 / DEC-07：先剥离，再校验，遗留字段即使类型错误也不生效。
-        stripExcluded(settings);
         validateSettings(settings);
+        if (settings.path("general").has("nodeMenu")) {
+            validateNodeMenu(settings.get("general").get("nodeMenu"), 1, new HashSet<>());
+        }
         List<AiLanguageProvider> languages = parseLanguages(settings.path("providers"));
         saveLock.lock();
         try {
-            SaveResult result = Objects.requireNonNull(
+            return Objects.requireNonNull(
                     writeTransaction.execute(status -> saveSettings(userId, settings, languages)));
-            return result.payload();
         } finally {
             saveLock.unlock();
         }
     }
 
-    private SaveResult saveSettings(long userId, ObjectNode settings, List<AiLanguageProvider> languages) {
+    private ObjectNode saveSettings(long userId, ObjectNode settings, List<AiLanguageProvider> languages) {
         // 完整覆盖设置或移除模型时，保留此前已取得的引导完成状态。
-        if (userSettings.flag(userId, "helloCompleted") || legacyClaim.hasUsableLanguageModel(userId)) {
+        if (userSettings.flag(userId, "helloCompleted") || modelAvailability.hasUsableLanguageModel(userId)) {
             settings.put("helloCompleted", true);
         } else if (settings.path("helloCompleted").asBoolean(false)) {
-            require(languages.stream().anyMatch(LegacyDataClaimService::isUsableLanguageProvider));
+            require(languages.stream().anyMatch(LanguageModelAvailability::isUsableLanguageProvider));
         }
         JsonNode media = settings.path("mediaProviders");
         List<AiMediaProvider> installed = mediaMapper.selectList(new LambdaQueryWrapper<AiMediaProvider>()
@@ -144,13 +137,13 @@ public JsonNode get(long userId) {
         if (settings.has("providers")) {
             result.set("models", listModels(languages));
         }
-        normalizeNodeMenu(settings);
+
         result.set("nodeMenu", settings.path("general").path("nodeMenu").isMissingNode()
                 ? json.nullNode() : settings.get("general").get("nodeMenu"));
 
         settingMapper.delete(new LambdaQueryWrapper<SysSetting>().eq(SysSetting::getUserId, userId));
         ObjectNode values = settings.deepCopy();
-        values.remove(List.of("providers", "mediaProviders", "customProviders", "mediaProviderConfigs"));
+        values.remove(List.of("providers", "mediaProviders"));
         OffsetDateTime now = OffsetDateTime.now();
         values.properties().forEach(entry -> {
             SysSetting setting = new SysSetting();
@@ -178,34 +171,28 @@ public JsonNode get(long userId) {
                     .eq(AiMediaProvider::getUserId, userId)
                     .eq(AiMediaProvider::getProviderId, provider.getProviderId()));
         }
-        // 事务提交后由方法返回值携带同步句柄；提交前不写盘，回滚不会产生副作用快照。
-        DataSnapshotSyncService.UserSync sync = snapshotSync.synchronousAfterCommit(userId);
-        return new SaveResult(result, sync);
-    }
-
-    /** saveSettings 的返回：响应体 + 提交后同步句柄。 */
-    private record SaveResult(ObjectNode payload, DataSnapshotSyncService.UserSync sync) {
+        return result;
     }
 
     public Map<String, Object> systemPrompt() {
         return Map.of("defaultSystemPrompt", DefaultSystemPrompt.CONTENT, "maxLength", 50000);
     }
 
-    private void stripExcluded(ObjectNode settings) {
-        List<String> excluded = new ArrayList<>();
-        settings.fieldNames().forEachRemaining(key -> {
-            if (key.startsWith("desktopUpdate") || Set.of("mcp", "memory", "agents", "ffmpeg", "ffmpegMode").contains(key)) {
-                excluded.add(key);
-            }
-        });
-        settings.remove(excluded);
-        if (settings.path("personalization").isObject()) {
-            ((ObjectNode) settings.get("personalization")).remove(List.of("memory", "agents"));
-        }
-    }
+    private static final Set<String> SETTINGS_KEYS = Set.of(
+            "helloCompleted", "agentSystemPrompt", "general", "personalization", "mediaProviders",
+            "providers", "ui", "privacy", "stores", "documentExtensions", "documentExtensionConfigs");
 
     private void validateSettings(ObjectNode settings) {
-        settings.fieldNames().forEachRemaining(key -> require(!key.isBlank() && key.length() <= 64));
+        settings.fieldNames().forEachRemaining(key -> {
+            if (!SETTINGS_KEYS.contains(key)) {
+                throw new BusinessException(400, "不支持的设置字段：" + key, null);
+            }
+        });
+        for (String key : List.of("memory", "agents")) {
+            if (settings.path("personalization").has(key)) {
+                throw new BusinessException(400, "不支持的设置字段：personalization." + key, null);
+            }
+        }
         require(!settings.has("helloCompleted") || settings.get("helloCompleted").isBoolean());
         if (settings.has("agentSystemPrompt")) {
             require(settings.get("agentSystemPrompt").isTextual());
@@ -287,65 +274,22 @@ public JsonNode get(long userId) {
         return models;
     }
 
-    private void normalizeNodeMenu(ObjectNode settings) {
-        if (settings.path("general").has("nodeMenu")) {
-            ObjectNode general = (ObjectNode) settings.get("general");
-            ArrayNode menu = normalizeMenu(general.get("nodeMenu"), 1, false, new HashSet<>());
-            if (menu.isEmpty()) {
-                general.remove("nodeMenu");
-            } else {
-                general.set("nodeMenu", menu);
-            }
-        }
-    }
-
-    private ArrayNode normalizeMenu(JsonNode items, int depth, boolean hidden, Set<String> ids) {
-        ArrayNode result = json.createArrayNode();
-        if (!items.isArray()) {
-            return result;
-        }
+    private void validateNodeMenu(JsonNode items, int depth, Set<String> ids) {
+        require(items.isArray() && depth <= 3);
         for (JsonNode item : items) {
-            String type = item.isTextual() ? item.textValue().trim() : item.path("type").asText("").trim();
-            boolean itemHidden = hidden || item.path("hidden").asBoolean(false);
-            if (!type.isEmpty()) {
-                if (!NODE_TYPES.contains(type) || !ids.add("node:" + type)) {
-                    continue;
-                }
-                String alias = item.path("alias").asText("").trim();
-                if (alias.isEmpty() && !itemHidden) {
-                    result.add(type);
-                } else {
-                    ObjectNode node = result.addObject().put("type", type);
-                    if (!alias.isEmpty()) {
-                        node.put("alias", alias);
-                    }
-                    if (itemHidden) {
-                        node.put("hidden", true);
-                    }
-                }
-                continue;
-            }
-            String id = item.path("id").asText("");
-            String label = item.path("label").asText("").trim();
-            if (!id.startsWith("group:") || id.length() <= 6 || label.isEmpty()
-                    || !item.path("children").isArray()) {
-                continue;
-            }
-            // 沿用原菜单的三级上限；旧配置超深或重复组提升其子项。
-            boolean promote = depth >= 3 || !ids.add(id);
-            ArrayNode children = normalizeMenu(item.get("children"), promote ? depth : depth + 1,
-                    promote && itemHidden, ids);
-            if (promote) {
-                result.addAll(children);
+            require(item.isTextual() || item.isObject());
+            require(!item.has("hidden") || item.get("hidden").isBoolean());
+            if (item.isTextual() || item.has("type")) {
+                String type = item.isTextual() ? item.textValue() : requiredText(item, "type", 64);
+                require(NODE_TYPES.contains(type) && ids.add("node:" + type));
+                require(!item.has("children") && (!item.has("alias") || item.get("alias").isTextual()));
             } else {
-                ObjectNode group = result.addObject().put("id", id).put("label", label);
-                group.set("children", children);
-                if (itemHidden) {
-                    group.put("hidden", true);
-                }
+                String id = requiredText(item, "id", 128);
+                require(id.startsWith("group:") && id.length() > 6 && ids.add(id));
+                requiredText(item, "label", 128);
+                validateNodeMenu(item.path("children"), depth + 1, ids);
             }
         }
-        return result;
     }
 
     private String requiredText(JsonNode value, String key, int maxLength) {

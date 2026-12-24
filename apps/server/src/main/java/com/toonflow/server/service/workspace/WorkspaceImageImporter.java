@@ -191,7 +191,7 @@ public class WorkspaceImageImporter {
                 if (response.statusCode() != 200) {
                     throw invalid("无法解析图片的真实公网地址");
                 }
-                JsonNode result = json.readTree(WorkspaceService.readLimited(body, 64 * 1024));
+                JsonNode result = json.readTree(readLimited(body, 64 * 1024));
                 List<InetAddress> addresses = new ArrayList<>();
                 if (result != null && result.path("Status").asInt(-1) == 0 && result.path("Answer").isArray()) {
                     for (JsonNode answer : result.path("Answer")) {
@@ -432,5 +432,13 @@ public class WorkspaceImageImporter {
     }
 
     public record Image(byte[] bytes, String mimeType, String extension) {
+    }
+
+    private static byte[] readLimited(InputStream stream, int limit) throws IOException {
+        byte[] data = stream.readNBytes(limit + 1);
+        if (data.length > limit) {
+            throw new BusinessException(413, "文件超过体积上限", null);
+        }
+        return data;
     }
 }

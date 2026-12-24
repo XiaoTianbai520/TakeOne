@@ -110,7 +110,7 @@ class AuthSessionRegressionTest extends AbstractServerIntegrationTest {
 
     @Test
     @Order(5)
-    void legacyPbkdf2HashUpgradesOnSuccessfulLogin() throws Exception {
+    void rejectsRetiredPasswordFormat() throws Exception {
         String legacyPassword = "Legacy-Pass-123";
         byte[] salt = new byte[16];
         new java.security.SecureRandom().nextBytes(salt);
@@ -130,19 +130,7 @@ class AuthSessionRegressionTest extends AbstractServerIntegrationTest {
         });
         TestHttp legacy = client();
         assertThat(legacy.request("POST", "/api/auth/login",
-                Map.of("username", legacyName, "password", legacyPassword)).status()).isEqualTo(200);
-        sql(statement -> {
-            try (var result = statement.executeQuery(
-                    "SELECT password_hash FROM sys_user WHERE username = '" + legacyName + "'")) {
-                assertThat(result.next()).isTrue();
-                assertThat(result.getString(1)).startsWith("$argon2id$v=19$");
-            } catch (java.sql.SQLException exception) {
-                throw new RuntimeException(exception);
-            }
-        });
-        TestHttp again = client();
-        assertThat(again.request("POST", "/api/auth/login",
-                Map.of("username", legacyName, "password", legacyPassword)).status()).isEqualTo(200);
+                Map.of("username", legacyName, "password", legacyPassword)).status()).isEqualTo(401);
     }
 
     @Test

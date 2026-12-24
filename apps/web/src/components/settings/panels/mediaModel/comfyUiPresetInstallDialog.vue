@@ -49,9 +49,6 @@
               <div class="familyHeading">
                 <el-text tag="strong">{{ family.familyLabel }}</el-text>
                 <el-tag size="small" effect="plain">{{ family.presets.length }} 个预设</el-tag>
-                <el-tag v-if="family.legacyProviderId" size="small" type="info" effect="plain">
-                  兼容旧供应商 {{ family.legacyProviderId }}
-                </el-tag>
               </div>
               <el-text size="small" type="info">{{ family.description }}</el-text>
             </div>
@@ -121,7 +118,7 @@ import {
   listComfyUiPresets,
   type ComfyUiBuiltinPreset,
   type ComfyUiBuiltinPresetFamily,
-} from "./comfyUiPresetMigrationApi";
+} from "./comfyUiPresetApi";
 
 const visible = defineModel<boolean>({ required: true });
 const props = defineProps<{

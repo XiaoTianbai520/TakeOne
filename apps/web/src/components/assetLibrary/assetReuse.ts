@@ -22,7 +22,7 @@ export function resolveAssetAdd(asset: AssetAddIdentity, activeProjectId: number
     if (asset.projectId === activeProjectId) return { mode: "reference", assetId: id };
     return { mode: "blocked", reason: "该素材属于其他项目，不能加入当前项目画布" };
   }
-  // 个人素材或缺少作用域的旧载荷：一律先在当前项目生成独立副本。
+  if (asset.scope !== "personal" || asset.projectId !== null) return { mode: "blocked", reason: "素材归属无效，请重新选择" };
   return { mode: "copy", targetProjectId: activeProjectId };
 }
 

@@ -16,6 +16,7 @@
 </template>
 
 <script setup lang="ts">
+import { requireProjectId } from "@/lib/projectId";
 import { computed, nextTick, ref, useId, watch } from "vue";
 import axios from "axios";
 import { IconBook } from "@tabler/icons-vue";
@@ -82,7 +83,7 @@ watch(visible, async (open, _previous, onCleanup) => {
   loadError.value = "";
   try {
     const { data } = await axios.get("/api/agent/skills", {
-      params: { directory: props.directory }, signal: controller.signal,
+      params: { projectId: requireProjectId(props.directory) }, signal: controller.signal,
       headers: { ...workspaceHeaders },
     });
     if (data.code !== 200) throw new Error(data.message || "加载技能失败");

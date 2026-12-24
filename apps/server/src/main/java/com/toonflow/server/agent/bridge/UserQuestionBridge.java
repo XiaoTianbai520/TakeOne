@@ -32,7 +32,7 @@ import java.util.function.Consumer;
  * 用户提问反向 RPC 桥接层：
  * - 按 (userId, workspaceDir, callId) 隔离挂起的提问，成员之间不可代答彼此的提问或授权；
  * - 随当前流存活（默认无超时，支持按会话关闭、线程中断或前端 cancelled=true 取消）；
- * - 完整复刻原 Bun 实现的表单字段校验（input / textarea / radio / checkbox / select / inputNumber / switch）与跳过逻辑。
+ * - 表单字段校验（input / textarea / radio / checkbox / select / inputNumber / switch）与跳过逻辑。
  */
 @Component
 public class UserQuestionBridge {

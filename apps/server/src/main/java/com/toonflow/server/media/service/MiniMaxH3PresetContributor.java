@@ -7,9 +7,8 @@ import java.util.List;
 import org.springframework.stereotype.Component;
 
 /**
- * MiniMax H3 RTX 3060 五种生成模式内置预设与旧 {@code h3Local3060} 迁移贡献者。
- * 严格依据旧 {@code packages/providers/src/media/h3Local3060.ts} 恢复
- * {@code h3T2v}（文生视频 T2VA）、{@code h3I2v}（首帧图生视频 I2VA）、
+ * MiniMax H3 RTX 3060 五种生成模式内置预设贡献者。
+ * 提供 {@code h3T2v}（文生视频 T2VA）、{@code h3I2v}（首帧图生视频 I2VA）、
  * {@code h3Fl2v}（首尾帧生视频 FL2VA）、{@code h3L2v}（尾帧生视频 L2VA）与
  * {@code h3R2v}（多参考生视频 Ref2VA）完整声明式工作流定义。
  */
@@ -18,7 +17,6 @@ public class MiniMaxH3PresetContributor implements ComfyUiBuiltinPresetContribut
 
     public static final String FAMILY_ID = "minimaxH3";
     public static final String FAMILY_LABEL = "MiniMax H3";
-    public static final String LEGACY_PROVIDER_ID = "h3Local3060";
 
     public static final String MODEL_T2V = "h3T2v";
     public static final String MODEL_I2V = "h3I2v";
@@ -93,11 +91,6 @@ public class MiniMaxH3PresetContributor implements ComfyUiBuiltinPresetContribut
     }
 
     @Override
-    public String legacyProviderId() {
-        return LEGACY_PROVIDER_ID;
-    }
-
-    @Override
     public String defaultEndpointUrl() {
         return "http://127.0.0.1:8188";
     }
@@ -127,8 +120,6 @@ public class MiniMaxH3PresetContributor implements ComfyUiBuiltinPresetContribut
                 "video",
                 mode.generationMode,
                 mode.description,
-                LEGACY_PROVIDER_ID,
-                mode.modelId,
                 buildDefinition(mode));
     }
 
@@ -568,7 +559,7 @@ public class MiniMaxH3PresetContributor implements ComfyUiBuiltinPresetContribut
                     .put("source", "ref.lastFrame");
         }
 
-        // 6. 加速档位条件图切换（与 h3Local3060.ts workflowTemplates 完全一致）
+        // 6. 加速档位条件图切换（与 H3 工作流模板定义一致）
         if (!isR2v) {
             addFl2vaProfileBindings(bindings, mode.modeKey);
         } else {

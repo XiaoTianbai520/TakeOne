@@ -4,17 +4,16 @@ import { validateModelReferencesForCanvas } from "@/components/settings/panels/m
 import {
   findCanvasMediaModel,
   resolveCanvasModelSelectValue,
-} from "@/components/settings/panels/mediaModel/comfyUiPresetMigrationApi";
+} from "@/components/settings/panels/mediaModel/comfyUiPresetApi";
 
-describe("Breeze TTS 2 audio canvas compatibility", () => {
-  const migratedModels = [
+describe("Breeze TTS 2 audio canvas", () => {
+  const models = [
     {
       providerId: "cui_breeze_1",
       providerLabel: "本地 ComfyUI（127.0.0.1:8188）",
       modelId: "breezeTtsDesign",
       label: "Breeze 声音设计 · TEXT_TO_SPEECH",
       type: "audio" as const,
-      legacyAliases: [{ providerId: "breezeTtsLocal", modelId: "breezeTtsDesign" }],
     },
     {
       providerId: "cui_breeze_1",
@@ -22,7 +21,6 @@ describe("Breeze TTS 2 audio canvas compatibility", () => {
       modelId: "breezeTtsClone",
       label: "Breeze 音色克隆 · VOICE_CLONE",
       type: "audio" as const,
-      legacyAliases: [{ providerId: "breezeTtsLocal", modelId: "breezeTtsClone" }],
     },
     {
       providerId: "cui_breeze_1",
@@ -30,17 +28,16 @@ describe("Breeze TTS 2 audio canvas compatibility", () => {
       modelId: "breezeTtsDirection",
       label: "Breeze 声音导演 · VOICE_DIRECTION",
       type: "audio" as const,
-      legacyAliases: [{ providerId: "breezeTtsLocal", modelId: "breezeTtsDirection" }],
     },
   ];
 
-  it("matches all three legacy breezeTtsLocal canvas references transparently", () => {
+  it("matches all three current Breeze models", () => {
     for (const modelId of ["breezeTtsDesign", "breezeTtsClone", "breezeTtsDirection"]) {
-      const legacyKey = JSON.stringify(["breezeTtsLocal", modelId]);
-      const matched = findCanvasMediaModel(migratedModels, legacyKey);
+      const key = JSON.stringify(["cui_breeze_1", modelId]);
+      const matched = findCanvasMediaModel(models, key);
       expect(matched?.providerId).toBe("cui_breeze_1");
       expect(matched?.modelId).toBe(modelId);
-      expect(resolveCanvasModelSelectValue(migratedModels, legacyKey))
+      expect(resolveCanvasModelSelectValue(models, key))
         .toBe(JSON.stringify(["cui_breeze_1", modelId]));
     }
   });

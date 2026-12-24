@@ -29,8 +29,9 @@ public class AssetRepository {
             a.created_by,
             a.created_at, a.updated_at, a.deleted_at
             """;
-    /** 旧列 favorite/last_used_at 仅为兼容既有 RowMapper 读取；业务视图状态统一由 asset_user_state 提供。 */
-    private static final String ASSET_COLUMNS = ASSET_COMMON_COLUMNS + ", a.favorite, a.last_used_at ";
+    /** 未带用户上下文的原件查询不携带个人收藏与使用状态。 */
+    private static final String ASSET_COLUMNS = ASSET_COMMON_COLUMNS
+            + ", FALSE AS favorite, NULL::timestamptz AS last_used_at ";
     private static final String USER_ASSET_COLUMNS = ASSET_COMMON_COLUMNS
             + ", COALESCE(us.favorite, FALSE) AS favorite, us.last_used_at ";
     private static final String USER_ASSET_JOIN = """
@@ -236,7 +237,6 @@ public class AssetRepository {
                 .addValue("objectKey", row.objectKey())
                 .addValue("folderId", row.folderId())
                 .addValue("tagsJson", row.tagsJson() == null ? "[]" : row.tagsJson())
-                .addValue("favorite", row.favorite())
                 .addValue("curated", row.curated())
                 .addValue("status", row.status())
                 .addValue("version", row.version())
@@ -245,11 +245,11 @@ public class AssetRepository {
                 .addValue("updatedAt", row.updatedAt());
         jdbc.update("""
                 INSERT INTO asset_item (id, scope, owner_user_id, project_id, origin, media_type, display_name,
-                    mime_type, size_bytes, object_key, folder_id, tags, favorite, curated, status, version,
+                    mime_type, size_bytes, object_key, folder_id, tags, curated, status, version,
                     created_by, created_at, updated_at)
                 VALUES (:id, :scope, CAST(:ownerUserId AS BIGINT), CAST(:projectId AS BIGINT), :origin, :mediaType,
                     :displayName, :mimeType, :sizeBytes, :objectKey, CAST(:folderId AS VARCHAR(36)),
-                    CAST(:tagsJson AS jsonb), :favorite, :curated, :status, :version, :createdBy, :createdAt,
+                    CAST(:tagsJson AS jsonb), :curated, :status, :version, :createdBy, :createdAt,
                     :updatedAt)
                 """, params);
     }
@@ -352,7 +352,6 @@ public class AssetRepository {
                 .addValue("durationMs", row.durationMs())
                 .addValue("folderId", row.folderId())
                 .addValue("tagsJson", row.tagsJson() == null ? "[]" : row.tagsJson())
-                .addValue("favorite", row.favorite())
                 .addValue("curated", row.curated())
                 .addValue("status", row.status())
                 .addValue("version", row.version())
@@ -368,13 +367,13 @@ public class AssetRepository {
         jdbc.update("""
                 INSERT INTO asset_item (id, scope, owner_user_id, project_id, origin, media_type, display_name,
                     mime_type, size_bytes, object_key, thumbnail_key, preview_key, sha256, width, height, duration_ms,
-                    folder_id, tags, favorite, curated, status, version, source_asset_id, source_version,
+                    folder_id, tags, curated, status, version, source_asset_id, source_version,
                     source_project_id, source_scope, shared_by_user_id, shared_at, created_by, created_at, updated_at)
                 VALUES (:id, :scope, CAST(:ownerUserId AS BIGINT), CAST(:projectId AS BIGINT), :origin, :mediaType,
                     :displayName, :mimeType, :sizeBytes, :objectKey, CAST(:thumbnailKey AS TEXT),
                     CAST(:previewKey AS TEXT), CAST(:sha256 AS CHAR(64)), CAST(:width AS INT), CAST(:height AS INT),
                     CAST(:durationMs AS BIGINT), CAST(:folderId AS VARCHAR(36)), CAST(:tagsJson AS jsonb),
-                    :favorite, :curated, :status, :version, :sourceAssetId, CAST(:sourceVersion AS BIGINT),
+                    :curated, :status, :version, :sourceAssetId, CAST(:sourceVersion AS BIGINT),
                     CAST(:sourceProjectId AS BIGINT), CAST(:sourceScope AS VARCHAR(16)),
                     CAST(:sharedByUserId AS BIGINT), CAST(:sharedAt AS TIMESTAMPTZ), :createdBy, :createdAt,
                     :updatedAt)
@@ -425,14 +424,14 @@ public class AssetRepository {
         jdbc.update("""
                 INSERT INTO asset_item (id, scope, owner_user_id, project_id, origin, media_type, display_name,
                     mime_type, size_bytes, object_key, thumbnail_key, preview_key, sha256, width, height, duration_ms,
-                    folder_id, tags, favorite, curated, status, version, source_asset_id, source_version,
+                    folder_id, tags, curated, status, version, source_asset_id, source_version,
                     source_project_id, source_scope, shared_by_user_id, shared_at, generation_task_id,
                     generation_metadata, workflow_snapshot, created_by, created_at, updated_at)
                 VALUES (:id, :scope, CAST(:ownerUserId AS BIGINT), CAST(:projectId AS BIGINT), :origin, :mediaType,
                     :displayName, :mimeType, :sizeBytes, :objectKey, CAST(:thumbnailKey AS TEXT),
                     CAST(:previewKey AS TEXT), CAST(:sha256 AS CHAR(64)), CAST(:width AS INT), CAST(:height AS INT),
                     CAST(:durationMs AS BIGINT), CAST(:folderId AS VARCHAR(36)), CAST(:tagsJson AS jsonb),
-                    FALSE, :curated, :status, :version, :sourceAssetId, CAST(:sourceVersion AS BIGINT),
+                    :curated, :status, :version, :sourceAssetId, CAST(:sourceVersion AS BIGINT),
                     CAST(:sourceProjectId AS BIGINT), CAST(:sourceScope AS VARCHAR(16)),
                     CAST(:sharedByUserId AS BIGINT), CAST(:sharedAt AS TIMESTAMPTZ),
                     CAST(:generationTaskId AS VARCHAR(64)), CAST(:generationMetadataJson AS jsonb),
@@ -591,11 +590,11 @@ public class AssetRepository {
                 .addValue("updatedAt", row.updatedAt());
         return jdbc.update("""
                 INSERT INTO asset_item (id, scope, owner_user_id, project_id, origin, media_type, display_name,
-                    mime_type, size_bytes, object_key, sha256, tags, favorite, curated, status, version,
+                    mime_type, size_bytes, object_key, sha256, tags, curated, status, version,
                     generation_task_id, generation_metadata, generation_output_index, created_by, created_at,
                     updated_at)
                 VALUES (:id, :scope, NULL, CAST(:projectId AS BIGINT), :origin, :mediaType, :displayName, :mimeType,
-                    :sizeBytes, :objectKey, :sha256, CAST(:tagsJson AS jsonb), FALSE, :curated, :status, :version,
+                    :sizeBytes, :objectKey, :sha256, CAST(:tagsJson AS jsonb), :curated, :status, :version,
                     :generationTaskId, CAST(:generationMetadataJson AS jsonb), :generationOutputIndex, :createdBy,
                     :createdAt, :updatedAt)
                 ON CONFLICT (generation_task_id, generation_output_index)

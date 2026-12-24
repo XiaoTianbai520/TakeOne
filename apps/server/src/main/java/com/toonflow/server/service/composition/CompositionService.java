@@ -575,7 +575,7 @@ public class CompositionService {
             OffsetDateTime now = now();
             ComposedAssetRow assetRow = new ComposedAssetRow(assetId, "project", null, job.projectId(), "composed",
                     "video", displayName, mimeType, sizeBytes, originalKey, thumbnailKey, previewKey, sha256,
-                    actualWidth, actualHeight, actualDurationMs, null, "[]", false, false, "ready", 1L, job.createdBy(),
+                    actualWidth, actualHeight, actualDurationMs, null, "[]", false, "ready", 1L, job.createdBy(),
                     now, now, jobId, metadataJson, 0);
             Boolean committed = transactionTemplate.execute(status -> {
                 int updated = repository.markSucceeded(jobId, assetId, resultJson, now);

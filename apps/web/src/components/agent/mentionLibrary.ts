@@ -1,3 +1,4 @@
+import { requireProjectId } from "@/lib/projectId";
 import axios from "axios";
 import { workspaceHeaders } from "@/lib/http";
 import type { AgentMention } from "./types";
@@ -42,7 +43,7 @@ async function request<T>(directory: string, params: Record<string, unknown>, si
   if (!directory) throw new Error("请先打开工作区");
   try {
     const { data } = await axios.get<{ data: T }>("/api/agent/mentionSource", {
-      params: { directory, ...params },
+      params: { projectId: requireProjectId(directory), ...params },
       signal,
       headers: { ...workspaceHeaders },
     });

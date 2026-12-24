@@ -13,13 +13,13 @@ import java.util.Map;
 import java.security.SecureRandom;
 
 /**
- * 测试数据库环境（AGENTS.md 4.4 铁律）：只连接远程开发 PostgreSQL（默认 192.168.1.102:5432/toonflow），
+ * 测试数据库环境（AGENTS.md 4.4 铁律）：只连接远程开发 PostgreSQL（默认 192.168.1.102:5432/TakeOne），
  * 凭据优先取环境变量 TOONFLOW_DB_*，其次读取仓库根 .env.local 或 .env。
  * 每次测试运行创建独立临时 Schema（test_v11_<随机后缀>），由 Flyway 在其中执行全部迁移，
  * 测试结束 DROP SCHEMA ... CASCADE，保证 public Schema 与真实数据零污染。
  */
 public final class TestDatabase {
-    private static final String DEFAULT_URL = "jdbc:postgresql://192.168.1.102:5432/toonflow";
+    private static final String DEFAULT_URL = "jdbc:postgresql://192.168.1.102:5432/TakeOne";
     private static final String DEFAULT_USERNAME = "root";
 
     private TestDatabase() {

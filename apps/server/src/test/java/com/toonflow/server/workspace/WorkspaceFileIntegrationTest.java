@@ -229,12 +229,12 @@ class WorkspaceFileIntegrationTest extends AbstractServerIntegrationTest {
         TestHttp.Response rootList = owner.request("GET",
                 "/api/workspaces/files/list?projectId=" + projectId, null);
         assertThat(rootList.status()).as(rootList.raw()).isEqualTo(200);
-        assertThat(rootList.dataText("directory")).isEqualTo(Long.toString(projectId));
+        assertThat(rootList.dataText("projectId")).isEqualTo(Long.toString(projectId));
         assertThat(entryNames(rootList)).containsExactlyInAnyOrder("notes", "docs");
         TestHttp.Response notesList = owner.request("GET",
                 "/api/workspaces/files/list?projectId=" + projectId + "&path=" + enc("notes"), null);
         assertThat(notesList.status()).as(notesList.raw()).isEqualTo(200);
-        assertThat(notesList.dataText("directory")).isEqualTo(Long.toString(projectId));
+        assertThat(notesList.dataText("projectId")).isEqualTo(Long.toString(projectId));
         assertThat(entryNames(notesList)).containsExactly("hello.txt");
         assertThat(notesList.data().path("entries").get(0).path("revision").asText()).isEqualTo("2");
         TestHttp.Response flat = owner.request("GET",
@@ -403,7 +403,7 @@ class WorkspaceFileIntegrationTest extends AbstractServerIntegrationTest {
         WorkspaceFileService failingService = new WorkspaceFileService(failingStorage,
                 bean(WorkspaceFileRepository.class), bean(ProjectAccessService.class),
                 bean(WorkspaceImageImporter.class), bean(PlatformTransactionManager.class));
-        assertThatThrownBy(() -> failingService.write(projectId, "", "story.txt", ownerId,
+        assertThatThrownBy(() -> failingService.write(projectId, "story.txt", ownerId,
                 new ByteArrayInputStream("uncommitted-new-content".getBytes(StandardCharsets.UTF_8)),
                 22L, false, "1", null))
                 .isInstanceOfSatisfying(BusinessException.class, ex -> {
@@ -412,7 +412,7 @@ class WorkspaceFileIntegrationTest extends AbstractServerIntegrationTest {
                             data -> assertThat(data.get("code")).isEqualTo("STORAGE_UNAVAILABLE"));
                 });
         // 同一替身服务创建新文件失败：不发生数据库切换。
-        assertThatThrownBy(() -> failingService.write(projectId, "", "never-created.txt", ownerId,
+        assertThatThrownBy(() -> failingService.write(projectId, "never-created.txt", ownerId,
                 new ByteArrayInputStream("x".getBytes(StandardCharsets.UTF_8)), 1L, true, null, null))
                 .isInstanceOfSatisfying(BusinessException.class,
                         ex -> assertThat(ex.getStatus()).isEqualTo(502));
@@ -549,12 +549,11 @@ class WorkspaceFileIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(readSnapshot(admin, projectId, "canvases/shared.json").status()).isEqualTo(403);
         assertThat(put(admin, projectId, "canvases/shared.json", "admin-write").status()).isEqualTo(403);
 
-        // 跨项目：无论路径相同或参数里塞入另一项目 directory，都只作用于授权项目。
+        // 跨项目：参数里塞入另一项目 directory 应拒绝。
         assertThat(readSnapshot(editor, otherProjectId, "canvases/shared.json").dataText("text")).contains("\"other\"");
         TestHttp.Response confusion = editor.request("GET", "/api/workspaces/files/read?projectId=" + projectId
                 + "&directory=" + otherProjectId + "&path=" + enc("canvases/shared.json") + "&snapshot=true", null);
-        assertThat(confusion.status()).as(confusion.raw()).isEqualTo(200);
-        assertThat(confusion.dataText("text")).contains("\"v\":2").doesNotContain("other");
+        assertThat(confusion.status()).as(confusion.raw()).isEqualTo(400);
         // 非法路径尝试穿越到别的项目/主机目录：拒绝且不影响任何项目内容。
         for (String bad : List.of("../other/canvases/shared.json", "/etc/passwd", "canvases/../../secret",
                 "C:/Windows/win.ini", "canvases\\shared.json", "canvases//shared.json")) {
@@ -892,7 +891,7 @@ class WorkspaceFileIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(stat(other, projectId, imagePath).status()).isEqualTo(403);
         assertThat(other.request("GET", "/api/workspaces/files/list?projectId=" + projectId, null).status())
                 .isEqualTo(403);
-        assertThat(other.request("GET", "/api/workspaces/files/read?directory=" + enc(Long.toString(projectId))
+        assertThat(other.request("GET", "/api/workspaces/files/read?projectId=" + projectId
                 + "&path=" + enc(imagePath), null).status()).isEqualTo(403);
         assertThat(other.anonymous("GET", "/api/workspaces/files/read?projectId=" + projectId
                 + "&path=" + enc(imagePath), null).status()).isEqualTo(401);
@@ -986,9 +985,7 @@ class WorkspaceFileIntegrationTest extends AbstractServerIntegrationTest {
                 "--spring.flyway.default-schema=" + schema,
                 "--spring.flyway.create-schemas=false",
                 "--toonflow.data-dir=" + dataDirectory,
-                "--TOONFLOW_INTERNAL_TOKEN=" + INTERNAL_TOKEN,
-                "--spring.web.resources.static-locations=" + staticDirectory().toUri(),
-                "--toonflow.snapshot.enabled=false"
+                "--spring.web.resources.static-locations=" + staticDirectory().toUri()
         };
         return application.run(args);
     }

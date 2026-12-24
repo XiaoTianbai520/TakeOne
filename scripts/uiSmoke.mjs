@@ -95,7 +95,6 @@ function createMockState(theme) {
   const project = {
     id: 1,
     name: "冒烟演示项目",
-    directory: "/mock/projects/smoke-demo",
     role: "owner",
     ownerId: 1,
     ownerUserId: 1,
@@ -248,13 +247,13 @@ async function attachApiMocks(page, state) {
       const now = Date.now();
       return ok([
         { ...state.project, lastOpenedAt: now },
-        { ...state.project, id: 2, name: "历史项目二", directory: "smoke-project-2", lastOpenedAt: now - 1000 },
-        { ...state.project, id: 3, name: "历史项目三", directory: "smoke-project-3", ownerUserId: 2, ownerUsername: "collaborator", ownerNickname: "协作者", lastOpenedAt: now - 2000 },
-        { ...state.project, id: 4, name: "历史项目四", directory: "smoke-project-4", ownerUserId: 2, ownerUsername: "collaborator", ownerNickname: "协作者", lastOpenedAt: now - 3000 },
-        { ...state.project, id: 5, name: "历史项目五", directory: "smoke-project-5", ownerUserId: 3, ownerUsername: "reviewer", ownerNickname: "评审者", lastOpenedAt: now - 4000 },
+        { ...state.project, id: 2, name: "历史项目二", lastOpenedAt: now - 1000 },
+        { ...state.project, id: 3, name: "历史项目三", ownerUserId: 2, ownerUsername: "collaborator", ownerNickname: "协作者", lastOpenedAt: now - 2000 },
+        { ...state.project, id: 4, name: "历史项目四", ownerUserId: 2, ownerUsername: "collaborator", ownerNickname: "协作者", lastOpenedAt: now - 3000 },
+        { ...state.project, id: 5, name: "历史项目五", ownerUserId: 3, ownerUsername: "reviewer", ownerNickname: "评审者", lastOpenedAt: now - 4000 },
       ]);
     }
-    if (p === "/api/workspaces/check") return ok({ directory: state.project.directory, projectId: state.project.id, role: "owner" });
+    if (p === "/api/workspaces/check") return ok({ projectId: state.project.id, role: "owner" });
     if (p === "/api/workspaces/files/list") {
       const sub = url.searchParams.get("path") || "";
       const entries = sub
@@ -263,7 +262,7 @@ async function attachApiMocks(page, state) {
             { name: "main.json", path: "main.json", type: "file" },
             { name: "script.md", path: "script.md", type: "file" },
           ];
-      return ok({ directory: state.project.directory, empty: entries.length === 0, entries });
+      return ok({ empty: entries.length === 0, entries });
     }
     if (p === "/api/workspaces/files/read") {
       const file = url.searchParams.get("path") || "";

@@ -27,6 +27,8 @@ describe("素材库拖入画布的载荷", () => {
       name: "收藏.png",
       mimeType: "image/png",
       mediaType: "image",
+      scope: "personal",
+      projectId: null,
     });
     expect(ASSET_LIBRARY_DRAG_TYPE).toBe("application/toonflow-library-asset");
     expect(transfer.types).toContain(ASSET_LIBRARY_DRAG_TYPE);
@@ -35,12 +37,16 @@ describe("素材库拖入画布的载荷", () => {
       name: "收藏.png",
       mimeType: "image/png",
       mediaType: "image",
+      scope: "personal",
+      projectId: null,
     });
     expect(readAssetDragPayload(transfer)).toEqual({
       id: "asset-1",
       name: "收藏.png",
       mimeType: "image/png",
       mediaType: "image",
+      scope: "personal",
+      projectId: null,
     });
   });
 
@@ -55,10 +61,10 @@ describe("素材库拖入画布的载荷", () => {
       ASSET_LIBRARY_DRAG_TYPE,
       JSON.stringify({ id: "a1", name: "x.png", mimeType: "image/png", mediaType: "image" }),
     );
-    expect(readAssetDragPayload(transfer)?.id).toBe("a1");
+    expect(readAssetDragPayload(transfer)).toBeNull();
   });
 
-  it("携带作用域与归属项目时原样往返，且旧载荷不会凭空获得作用域", () => {
+  it("携带作用域与归属项目时原样往返，拒绝缺少作用域的载荷", () => {
     const transfer = new FakeTransfer();
     writeAssetDragPayload(transfer, {
       id: "p1",
@@ -90,18 +96,15 @@ describe("素材库拖入画布的载荷", () => {
       ASSET_LIBRARY_DRAG_TYPE,
       JSON.stringify({ id: "old", name: "旧.png", mimeType: "image/png", mediaType: "image" }),
     );
-    expect(readAssetDragPayload(transfer)).toEqual({ id: "old", name: "旧.png", mimeType: "image/png", mediaType: "image" });
+    expect(readAssetDragPayload(transfer)).toBeNull();
   });
 
-  it("忽略被篡改的作用域与非法项目 ID", () => {
+  it("拒绝被篡改的作用域与非法项目 ID", () => {
     const transfer = new FakeTransfer();
     transfer.setData(
       ASSET_LIBRARY_DRAG_TYPE,
       JSON.stringify({ id: "a1", name: "x.png", mimeType: "image/png", mediaType: "image", scope: "admin", projectId: "7" }),
     );
-    const payload = readAssetDragPayload(transfer);
-    expect(payload?.id).toBe("a1");
-    expect(payload?.scope).toBeUndefined();
-    expect(payload?.projectId).toBeUndefined();
+    expect(readAssetDragPayload(transfer)).toBeNull();
   });
 });

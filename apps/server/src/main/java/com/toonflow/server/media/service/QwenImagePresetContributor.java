@@ -7,16 +7,14 @@ import java.util.List;
 import org.springframework.stereotype.Component;
 
 /**
- * Qwen-Image-2.1 内置预设与旧 {@code qwenImage21Local} 迁移贡献者。
- * 严格依据旧 {@code packages/providers/src/media/qwenImage21Local.ts} 恢复
- * {@code qwenImage21Text}（文生图）与 {@code qwenImage21Edit}（单图参考编辑）完整声明式工作流定义。
+ * Qwen-Image-2.1 内置预设贡献者。
+ * 提供 {@code qwenImage21Text}（文生图）与 {@code qwenImage21Edit}（单图参考编辑）完整声明式工作流定义。
  */
 @Component
 public class QwenImagePresetContributor implements ComfyUiBuiltinPresetContributor {
 
     public static final String FAMILY_ID = "qwenImage21";
     public static final String FAMILY_LABEL = "Qwen-Image-2.1";
-    public static final String LEGACY_PROVIDER_ID = "qwenImage21Local";
     public static final String MODEL_TEXT = "qwenImage21Text";
     public static final String MODEL_EDIT = "qwenImage21Edit";
 
@@ -46,11 +44,6 @@ public class QwenImagePresetContributor implements ComfyUiBuiltinPresetContribut
     }
 
     @Override
-    public String legacyProviderId() {
-        return LEGACY_PROVIDER_ID;
-    }
-
-    @Override
     public String defaultEndpointUrl() {
         return "http://127.0.0.1:8188";
     }
@@ -72,8 +65,6 @@ public class QwenImagePresetContributor implements ComfyUiBuiltinPresetContribut
                         "image",
                         "text2image",
                         "基础 INT8 模型文生图，25步/CFG1/Euler/simple，支持 0.5MP/1K/2K 与 8 种比例（32 对齐），不接收参考图，固定输出 PNG。",
-                        LEGACY_PROVIDER_ID,
-                        MODEL_TEXT,
                         buildDefinition(false)),
                 new BuiltinWorkflowPreset(
                         MODEL_EDIT,
@@ -84,8 +75,6 @@ public class QwenImagePresetContributor implements ComfyUiBuiltinPresetContribut
                         "image",
                         "image2image",
                         "基础 INT8 模型单图指令编辑，须提供 1 张参考图（PNG/JPEG/WebP），不支持蒙版，支持 0.5MP/1K/2K 与 8 种比例（32 对齐），固定输出 PNG。",
-                        LEGACY_PROVIDER_ID,
-                        MODEL_EDIT,
                         buildDefinition(true)));
     }
 
@@ -229,7 +218,7 @@ public class QwenImagePresetContributor implements ComfyUiBuiltinPresetContribut
         modes.add(edit ? "singleImage" : "text");
         inputs.set("modes", modes);
 
-        // 严格对齐旧 qwenImage21Local.ts 的输出与输入约束
+        // 对齐既有 Qwen-Image-2.1 工作流的输出与输入约束
         inputs.put("allowMask", false);
         inputs.put("maxBatchSize", 1);
         inputs.put("allowQuality", false);

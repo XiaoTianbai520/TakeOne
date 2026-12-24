@@ -1,31 +1,13 @@
 # TakeOne Next-Gen API 接口契约规范（API Contract Specification）
 
-> **契约参考版本**：`v1.3.2`（含历史决议 `DEC-01 ~ DEC-17`）
-> **最后更新**：`2026-12-23`
-> **状态**：持续维护的接口兼容性参考。接口数量为版本统计，可随需求演进。
+> 当前接口使用 [ADR 0008](adr/0008-current-configuration-only.md) 定义的版本边界。
 > **品牌基准**：产品品牌名为 **TakeOne**；文档标题、示例文案中的品牌一律为 `TakeOne`，`@toonflow/*` 等属历史代码标识符不随品牌更名，新增 Cookie 与会话字段统一采用新品牌命名（`takeOneSession`）。
 > **配套资料**：[产品基准](takeOnePrd.md)、[技术概览](technicalDesign.md)、[ADR](adr/)。
-
-| 版本号 | 日期 | 变更摘要 |
-| :--- | :--- | :--- |
-| `v0.1.0` | `2026-10-28` | 初始工程基准草案（完成架构转型与 6W 产品定义） |
-| `v0.2.0` | `2026-10-28` | 拆分独立 API 契约文档 `apiContract.md`，建立双文档工程基准 |
-| `v0.3.0` | `2026-10-28` | 落实 `DEC-01 ~ DEC-06`（清理 `/api/singleAgent/*`、保留第三方供应商余额接口、剥离废弃设置字段、收敛 `export` 仅支持 `skill`、锁定双后端配置同步与 `TOONFLOW_INTERNAL_TOKEN` 鉴权、移除 `reveal` 接口，接口总数锁定为 65 个） |
-| `v1.0.0-baseline` | `2026-10-28` | 完成最后一轮封板：落实 `DEC-07 ~ DEC-09`（`sys_personalization` 独立权威表、配置同步重试/启动对账/持续恢复/可观测性要求、`balanceEvents` 临时 `accountId` 404 有限次重刷重连机制），并基于现有源码完成全部 65 个接口 Schema 与流式协议核对 |
-| `v1.1.0` | `2026-12-01` | 落实 `DEC-10`：工作区唯一形态为服务端托管（`data/workspaces`），新增 `GET/POST /api/workspaces/projects` 与 `PATCH/DELETE /api/workspaces/projects/{id}`，`/api/workspaces/*` 的 `directory` 必须位于 `data/workspaces` 下，接口总数 65 → 69 |
-| `v1.2.0` | `2026-12-02` | 落实 `DEC-11`（对应 `takeOnePrd.md` `v1.1.0`）：引入用户认证与个人资料（`/api/auth/*` 7 个接口）、系统管理员后台（`/api/admin/*` 6 个接口）、项目多用户三级 RBAC 成员管理与转让（`/api/workspaces/projects/{id}/members*` 与 `transfer` 5 个接口）；既有 69 个接口全面纳入 `takeOneSession` HttpOnly Cookie 鉴权、用户级独立空间隔离与项目成员权限校验，新增内部可信用户头 `X-TakeOne-User-Id`，全量接口总数 `69 → 87` |
-| `v1.2.1` | `2026-12-05` | 落实 `DEC-13`：首页「导入项目」入口下线（项目一律由服务端在 `data/workspaces` 下创建与托管，磁盘目录纳管不再作为面向用户的创作入口）；前端移除 `workspacePicker` 组件与 `GET /api/workspaces/list` 调用，服务端接口按 `DEC-06` 保留但当前无调用方，接口总数仍为 **87 个**（无接口删除、无契约字段变更） |
-| `v1.2.2` | `2026-12-05` | 落实 `DEC-14`：彻底下线桌面/本地目录遗留接口 `GET /api/workspaces/list` 与 `POST /api/workspaces/selectDirectory`，全量接口总数 `87 → 85`（Spring Boot 61 + Bun 协同/代理 24）；同步清理前端桌面/移动端平台桥接、绝对路径复制与上游遥测上报 |
-| `v1.2.3` | `2026-12-06` | 落实 `DEC-15`：FFmpeg 采用部署级运行方式，限制安装详情与进度，退役全站通知；供应商在线调试仅限系统管理员。接口总数 `85 → 84`（Spring Boot 60 + Bun 协同/代理 24） |
-| `v1.3.0` | `2026-12-12` | 落实 `DEC-16`：**全量接口收敛至单一 `apps/server`（JDK 21 + Spring Boot 3 + AgentScope Java 2.x）**，下线独立 Bun `apps/agentRuntime`（归档至 `legacy/bun-agent-runtime`）并默认关闭磁盘快照双写；新增 4 个异步媒体任务状态机端点（`/api/ai/media/tasks/**`），原 `/api/providers/media/*` 升级为声明式 HTTP JSON 模板（含 SSRF 防护），原 `/api/agent/*` 新增短剧 Multi-Agent 并行与流水线编排。接口总数 `84 → 88`（全部由 `apps/server` 原生提供，公开 3 个、需登录 85 个） |
-| `v1.3.1` | `2026-12-15` | 落实 `DEC-17`：新项目物理目录统一为 `data/workspaces/<projectId>`，项目名称与目录解耦；项目名称沿用 `trim` 后 `1..56` 字符，仅额外禁止控制字符；改名、成员加入、转让均不移动目录；存量项目目录在服务启动时迁移为项目 ID。无接口数量与请求/响应结构变更，接口总数仍为 **88 个** |
-| `v1.3.2` | `2026-12-23` | 合并 `#22`–`#40` 资产库改造（`integration/asset-library-rustfs`）：新增 69 个接口（素材库 28、创意档案 13、自动整理与授权模型分析 14、成片合成 3、逻辑工作区文件增强 4、旧存储离线迁移 7），接口总数 `88 → 157`；素材删除强制“预检签发一次性令牌 → 确认提交”（单条与批量逐项均须 `confirmationToken`，旧无令牌删除路径下线，`400 DELETE_CONFIRMATION_REQUIRED`）；`view=recent` 改按 `last_used_at` 排序并新增 `POST /api/asset-library/assets/{id}/use` 使用事件；授权模型分析先独立提交占用/调用计数再在事务外调用模型，`409 SCOPE_CHANGED` 不再被回滚；新增幂等键请求摘要冲突（`409 IDEMPOTENCY_CONFLICT`）；切换后旧 `/api/assets/**`、`/api/ffmpeg/execute` 返回 `409 LEGACY_STORAGE_DISABLED`，运行时文件读写与媒体任务改走逻辑文件层；技能、助手引用、引用式生成输入等既有接口扩展参数（见 3.9.7）。详见 3.9 节 |
-| `v1.3.3` | `2026-12-23` | 补充 `#52/#54/#57` 已实现契约：素材库新增公开原件内容更新会话 3 个接口与生成产物保存/上游工作流快照 2 个接口（素材库接口 `28 → 33`，接口总数 `157 → 162`）；`DELETE /api/workspaces/files/remove`（工作区移除接口）支持可选 `expectedRevision` 乐观锁（不匹配 `409 FILE_VERSION_CONFLICT`）；保存接口仅接受 `generated|composed` 产物，项目副本禁止直接更新原件内容（`400 CANNOT_UPDATE_COPY_CONTENT`） |
 
 > [!IMPORTANT]
 > **契约维护边界**
 > 本文维护 HTTP 方法、路径、鉴权、请求和响应结构、流式协议、错误码与契约变更记录。产品行为见[产品需求](takeOnePrd.md)，实现决策见[技术设计](technicalDesign.md)。
-> 接口变更在对应 Spec 或工单中明确行为、调用方兼容性与测试，随实现更新受影响的契约。第 4 节为历史决议，新的长期架构取舍使用 ADR。逐步采用可验证的接口定义与契约测试，完成覆盖后再精简相应手工 Schema。
+> 接口变更在对应 Spec 或工单中明确行为、调用方兼容性与测试，随实现更新受影响的契约。新的长期架构取舍使用 ADR。逐步采用可验证的接口定义与契约测试，完成覆盖后再精简相应手工 Schema。
 
 ---
 
@@ -53,7 +35,7 @@ export interface ApiResponse<T = unknown> {
 | `200 OK` | `200` | `T \| null` | 请求正常完成（注：`POST /api/ai/media/generate` 若在响应头发出后发生异常，HTTP 状态码仍为 `200`，但 JSON 信封内 `code` 为 `400/403/404/409/500`，详见 1.3.3 节） |
 | `400 Bad Request` | `400` | 接口约定的校验详情或 `null` | 参数校验失败时可返回含 code、path 与 message 的字段错误数组。业务前置条件不满足时可返回 null，如确认用户名不匹配 |
 | `401 Unauthorized` | `401` | `{ code?: "UNAUTHENTICATED" \| "USER_DISABLED" \| "INVALID_CREDENTIALS" } \| null` | 1. 未携带 `takeOneSession` Cookie、会话已过期或已被服务端吊销（`UNAUTHENTICATED`）；<br>2. 账号已被管理员禁用（`USER_DISABLED`，同时清除 Cookie）；<br>3. 登录密码错误或修改密码时原密码错误（`INVALID_CREDENTIALS`） |
-| `403 Forbidden` | `403` | `{ code?: "EACCES" \| "EPERM" \| "REGISTRATION_CLOSED" \| "FORBIDDEN_ROLE" } \| null` | 1. 公开注册已关闭时调用 `/api/auth/register`（`REGISTRATION_CLOSED`）；<br>2. 非系统管理员调用 `/api/admin/*` 或 `/api/ffmpeg/download`、`/api/ffmpeg/cancel`（`FORBIDDEN_ROLE`）；<br>3. 非项目成员访问目标项目 `directory` 或项目内角色权限不足（如 `editor` 修改项目名/管成员、`manager` 删除项目/修改其他 `manager`）；<br>4. 路径越界（逃逸工作区或受保护目录 `.toonflow` / 他人旧版 `.agent/sessions/<otherUserId>`）、禁止删除工作区根目录 |
+| `403 Forbidden` | `403` | `{ code?: "EACCES" \| "EPERM" \| "REGISTRATION_CLOSED" \| "FORBIDDEN_ROLE" } \| null` | 1. 公开注册已关闭时调用 `/api/auth/register`（`REGISTRATION_CLOSED`）；<br>2. 非系统管理员调用 `/api/admin/*` 或 `/api/ffmpeg/download`、`/api/ffmpeg/cancel`（`FORBIDDEN_ROLE`）；<br>3. 非项目成员访问 `projectId` 指定的项目 或项目内角色权限不足（如 `editor` 修改项目名/管成员、`manager` 删除项目/修改其他 `manager`）；<br>4. 路径越界（逃逸工作区或受保护目录 `.toonflow`）、禁止删除工作区根目录 |
 | `404 Not Found` | `404` | `{ code?: "ENOENT" \| "ENOTDIR" } \| null` | 目标工作区、文件、目录、技能、供应商、用户、项目成员、会话条目或当前用户名下的临时 `accountId` 不存在 |
 | `409 Conflict` | `409` | `{ code?: "EEXIST" \| "ENOTEMPTY" \| "ESTALE" } \| null` | 1. `EEXIST`：注册/创建用户时用户名已被占用（大小写不敏感）、重复添加已存在的项目成员、`exclusive=true` 新建文件或重命名/移动/复制时目标已存在；<br>2. `ENOTEMPTY`：非递归删除非空目录；<br>3. `ESTALE`：**SHA-256 `revision` 乐观锁版本冲突**（目标文件或配置已被其他端修改或删除）；<br>4. 同一工作区下当前用户存在运行中的主 Agent 会话，或存在同名 `requestId` 的 FFmpeg 任务 |
 | `413 Payload Too Large` | `413` | `null` | 上传或读取的文件超过接口上限（如快照读取超过 `maxBytes`、技能文件超过 `20MB`、文件写入超过 `100MB`、图片导入超过 `20MB`） |
@@ -117,7 +99,7 @@ export interface ApiResponse<T = unknown> {
   - `X-Accel-Buffering: no`
   - `Transfer-Encoding: chunked`（由 HTTP/1.1 `response.flushBuffer()` 自动启用）
 - **数据分帧格式与结束标志**：
-  1. **发送响应头前**：校验请求体、`directory`、项目权限及 `mediaType`。失败时直接返回 HTTP `400` / `401` / `403` / `404` 和标准 JSON `ApiResponse`。
+  1. **发送响应头前**：校验请求体、`projectId`、项目权限及 `mediaType`。失败时直接返回 HTTP `400` / `401` / `403` / `404` 和标准 JSON `ApiResponse`。
   2. **保活分帧阶段（已 Flush `200 OK` 响应头）**：前置校验通过后，服务端立即调用 `response.flushBuffer()` 发送 `HTTP 200 OK` 响应头，并启动 `20,000ms`（20 秒）定时器；在等待上游多模态模型生成与文件下载落盘期间，每隔 20 秒向响应体写入一个单独的换行符 `"\n"`（`0x0A`）。
   3. **结束标志**：当生成完成或捕获异常后，服务端清除保活定时器，向流中一次性写入 `JSON.stringify(payload)`（单段紧凑 JSON 文本，不含尾随事件帧），随后关闭 HTTP 响应流。整条响应流的字节流形态为：`"\n" * N + JSON.stringify(ApiResponse)`。
 - **两阶段错误处理与文件回滚规则**：
@@ -171,7 +153,7 @@ sequenceDiagram
     Runtime-->>Boot: 挂起工具并生成提问事件
     Boot-->>Web: NDJSON question（callId、questions）
     Note over Runtime: 等待当前用户对该 callId 的答复
-    Web->>Boot: POST /api/agent/answer { directory, callId: "uuid-1", answer: "...", values: {...} }
+    Web->>Boot: POST /api/agent/answer { projectId, callId: "uuid-1", answer: "...", values: {...} }
     Boot->>Runtime: 校验用户、工作区和 callId 后提交答复
     Runtime-->>Boot: 接收答复
     Boot-->>Web: 200 OK
@@ -190,7 +172,7 @@ sequenceDiagram
 
 1. 服务端 `AgentExecutionService` 在 `POST /api/agent` 的 NDJSON 流中下发扁平事件 `{"type":"canvasCall","callId":"...","name":"...","args":{...}}`，并通过 `CanvasCallBridge` 在内存中挂起 `callId` 对应的 `CompletableFuture`（超时时间：**`300,000ms` / 5 分钟**）。
 2. 前端接收 `canvasCall` 事件，在内存中执行画布读取、节点增删改连线或运行指定节点，并将最新画布 JSON 通过 `PUT /api/workspaces/files/write` 落盘取得最新 `revision`。
-3. 前端调用 `POST /api/agent/canvasResult` 提交 `{ directory, callId, result }`（若失败则提交 `error`），唤醒 `CanvasCallBridge` 继续后续推理。
+3. 前端调用 `POST /api/agent/canvasResult` 提交 `{ projectId, callId, result }`（若失败则提交 `error`），唤醒 `CanvasCallBridge` 继续后续推理。
 
 ---
 
@@ -212,34 +194,17 @@ sequenceDiagram
    - **全协议透明携带**：浏览器对 Axios 请求、画布 `<img/video/audio src="/api/...">` 媒体流、原生 `EventSource` SSE 与 `fetch` NDJSON 请求均自动携带同源 `takeOneSession` Cookie，**严禁在 URL Query 中拼接会话 Token**。
 3. **双层权限模型与无超管穿透原则**：
    - **系统角色（`sys_user.role`）**：`"admin" | "user"`。`"admin"` 额外授权访问 `/api/admin/*`、FFmpeg 安装详情及管理接口、供应商在线调试接口；**`"admin"` 不具备越权访问他人个人配置/模型 Key 或未授权私有项目的后门权限**。
-   - **个人空间强隔离**：`/api/settings/*`、`/api/assets/*`、`/api/skills/*`、`/api/plugins/export`、`/api/providers/*`、`/api/ai/*` 一律从服务端鉴权上下文提取 `currentUser.id` 定位至该用户专属数据库记录与 `data/users/<userId>/` 目录，客户端无需且不得传入 `userId` 覆盖目标用户。
-   - **项目三级 RBAC（`workspace_project_member.role`）**：`"owner" | "manager" | "editor"`。所有携带工作区 `directory` 参数的接口（`/api/workspaces/*`、`/api/agent/*`、`/api/ffmpeg/execute`、`/api/ai/generate` 含 `references` 时、`/api/ai/media/generate`、按项目提交或列出异步任务的 `/api/ai/media/tasks`）均由 Spring Boot 3 网关统一执行：
-     1. `PathSandbox` 校验 `directory` 真实路径位于 `data/workspaces` 下的一级项目目录内；
+   - **个人空间强隔离**：`/api/settings/*`、`/api/skills/*`、`/api/plugins/export`、`/api/providers/*`、`/api/ai/*` 一律从服务端鉴权上下文提取 `currentUser.id` 定位至该用户专属数据库记录与 RustFS 个人空间，客户端无需且不得传入 `userId` 覆盖目标用户。
+   - **项目三级 RBAC**：项目请求通过正整数 `projectId` 定位项目，成员角色为 owner、manager 或 editor。
      2. 查询 `workspace_project` 与 `workspace_project_member` 校验当前 `currentUser.id` 具备该项目成员身份且满足操作最低角色要求（不满足一律返回 `403 Forbidden`）；
-     3. 普通工作区文件接口（`/api/workspaces/files/*`）除拒绝访问 `.toonflow` 外，还禁止跨用户访问旧版 `.agent/sessions/<otherUserId>` 目录（返回 `403 Forbidden`）。
 
 ---
 
 ## 2. Java 单后端接口边界及调用约定
 
-### 2.1 接口分组与数量
+### 2.1 接口分组
 
-`apps/web` 通过 `/api/*` 访问 `apps/server`（默认端口 3000）。Spring Boot 3 统一完成会话鉴权、权限校验、业务处理与流式响应。系统拓扑见 [技术设计第 1 节](technicalDesign.md)。
-
-| 章节 | 职责 | 有效接口数 |
-| --- | --- | ---: |
-| 3.1 | 个人设置与个性化文档 | 5 |
-| 3.2 | 工作区、项目与成员管理 | 18 |
-| 3.3 | 个人素材、技能管理与导出 | 17 |
-| 3.4 | 语言模型与 FFmpeg | 7 |
-| 3.5 | AgentScope Java 会话、推理与工具交互 | 10 |
-| 3.6 | 多模态生成、声明式供应商与异步媒体任务 | 18 |
-| 3.7 | 账号认证与个人资料 | 7 |
-| 3.8 | 系统管理 | 6 |
-| 3.9 | 资产库、逻辑文件层、成片合成与存储迁移 | 69 |
-| 合计 | 3 个公开，154 个需登录 | 157 |
-
-保留 3.2.2、3.2.3、3.4.7 的历史编号供追溯。三个已下线接口均不计入合计。
+Web 经 `/api/*` 调用 Java 服务。账号、个人设置、项目、技能、媒体和资产库接口由同一应用执行身份校验。脚本文件不能作为模型供应商导入。ComfyUI 预设和声明式 HTTP 模板按当前用户的权限生效。
 
 ### 2.2 调用上下文与数据归属
 
@@ -285,7 +250,7 @@ sequenceDiagram
   | `settings` | `Record<string, JSONValue>` | 是 | 顶层设置对象 |
   | `settings.helloCompleted` | `boolean` | 否 | 首次置为 `true` 时须有启用且含可用模型的文本供应商。已完成或保存前已有可用模型的账号会保留完成状态，包括移除模型、遗漏字段或传入 `false` 时。 |
   | `settings.agentSystemPrompt` | `string` | 否 | 最大长度 `50000` 字符（超出返回 400 `"系统提示词不能超过 50000 字"`） |
-  > **遗留字段忽略规则（已锁定 `DEC-03`）**：服务端不再校验或保存已排除功能的 `desktopUpdateSource`、`desktopUpdateCustomUrl`、`mcp` 及个人 `ffmpeg` / `ffmpegMode` 字段（见 DEC-15）；旧客户端若仍传入这些字段，服务端直接忽略剥离，不得持久化到 PostgreSQL 或 `data/users/<userId>/settings.json`，也不得生效。
+  > 仅接受当前设置字段。废弃字段、过深菜单和重复组均返回 400，不自动转换。模型供应商仅接受当前协议名称。
 - **响应结构（`200 OK`）**：
   ```ts
   interface SaveSettingsData {
@@ -327,7 +292,7 @@ sequenceDiagram
 - **Query 参数**：
   | 参数名 | 类型 | 必填 | 校验规则与说明 |
   | :--- | :--- | :--- | :--- |
-  | `document` | `"memory" \| "agents"` | 是 | `"memory"` 对应 `data/users/<userId>/memories/memory.md`；`"agents"` 对应 `data/users/<userId>/AGENTS.md` |
+  | `document` | `"memory" \| "agents"` | 是 | 当前用户的记忆或行为准则文档，按账号读取 |
 - **响应结构（`200 OK`，对应源码 [`SettingsController.java`](../apps/server/src/main/java/com/toonflow/server/controller/settings/SettingsController.java)）**：
   ```json
   {
@@ -369,40 +334,36 @@ sequenceDiagram
 
 > **鉴权与项目三级 RBAC 守卫规则（`DEC-10` + `DEC-11` + `DEC-14`）**：
 > 1. 本组全部 18 个接口均须登录鉴权（未登录返回 `401`）。原 `3.2.2 GET /api/workspaces/list` 与 `3.2.3 POST /api/workspaces/selectDirectory` 已按 `DEC-14` 下线移除。
-> 2. `3.2.1` 及 `3.2.4 ~ 3.2.11` 接收的 `directory` 参数必须落在 `data/workspaces` 下某个已登记项目中，且当前用户必须是该项目的成员（`owner` / `manager` / `editor`），否则一律返回 `403 Forbidden`（系统 `admin` 若非该项目成员同样返回 `403`）。
-> 3. 普通文件读写列表接口（`3.2.4 ~ 3.2.10`）自动隐藏并禁止访问 `.toonflow` 以及旧版 `.agent/sessions/<otherUserId>`（防止跨成员读取或篡改他人私有 Agent 会话）。
+> 2. 所有项目文件操作以 `projectId` 授权，路径限定于该项目的逻辑工作区。
 
 #### 3.2.1 `GET /api/workspaces/check`
 - **服务归属**：Spring Boot 3 (`apps/server`)
-- **用途**：校验指定工作区目录是否存在、当前登录用户是否具备该项目成员权限，更新当前成员在 `workspace_project_member.last_opened_at` 的最近打开时间（不修改项目自定义 `name`），并返回规范化后的真实绝对路径与当前用户在该项目中的角色。
+- **用途**：校验当前用户的成员身份并更新最近打开时间。
 - **Query 参数**：
   | 参数名 | 类型 | 必填 | 校验规则与说明 |
   | :--- | :--- | :--- | :--- |
-  | `directory` | `string` | 是 | `trim` 后长度 `1..4096` |
+  | `projectId` | `number` | 是 | 正整数项目 ID |
 - **响应结构（`200 OK`）**：
   ```json
   {
     "code": 200,
     "data": {
-      "directory": "C:\\Users\\...\\workspace",
       "projectId": 1,
       "role": "owner"
     },
     "message": "成功"
   }
   ```
-- **错误处理**：`400` 参数错误；`401` 未登录；`403` 目录不在 `data/workspaces` 内（`DEC-10`）、当前用户非该项目成员或路径指向受保护目录；`404` 工作目录或项目不存在。
+- **错误处理**：参数错误返回 400，未登录返回 401，无项目权限返回 403。
 
-#### 3.2.2 `GET /api/workspaces/list`（已按 `DEC-14` 下线移除）
-#### 3.2.3 `POST /api/workspaces/selectDirectory`（已按 `DEC-14` 下线移除）
 
 #### 3.2.4 `GET /api/workspaces/files/list`
 - **服务归属**：Spring Boot 3 (`apps/server`)
-- **用途**：列出工作区内指定相对路径下的一层文件与子目录（自动过滤隐藏系统目录 `.toonflow` 以及旧版 `.agent/sessions/` 下其他用户的会话子目录；排序规则：目录在前、文件在后，同类型按名称排序）。
+- **用途**：列出工作区内指定相对路径下的一层文件与子目录（自动过滤隐藏系统目录 `.toonflow` 以及其他用户的私有会话；排序规则：目录在前、文件在后，同类型按名称排序）。
 - **Query 参数**：
   | 参数名 | 类型 | 必填 | 校验规则与说明 |
   | :--- | :--- | :--- | :--- |
-  | `directory` | `string` | 是 | 工作区绝对路径，长度 `1..4096` |
+  | `projectId` | `number` | 是 | 正整数项目 ID |
   | `path` | `string` | 否 | 工作区内相对路径，最大长度 `4096`，默认 `""` |
 - **响应结构（`200 OK`）**：
   ```ts
@@ -425,7 +386,7 @@ sequenceDiagram
 - **Query 参数**：
   | 参数名 | 类型 | 必填 | 校验规则与说明 |
   | :--- | :--- | :--- | :--- |
-  | `directory` | `string` | 是 | 工作区绝对路径，长度 `1..4096` |
+  | `projectId` | `number` | 是 | 正整数项目 ID |
   | `path` | `string` | 是 | 工作区内相对文件路径，最大长度 `4096` |
   | `snapshot` | `"true"` | 否 | 传 `"true"` 时启用文本快照与 `revision` 计算模式 |
   | `maxBytes` | `number` | 否 | 仅 `snapshot="true"` 时生效，正整数 `1..20971520`（最大 20MB），默认 `20971520` |
@@ -448,7 +409,7 @@ sequenceDiagram
 - **Query 参数**：
   | 参数名 | 类型 | 必填 | 校验规则与说明 |
   | :--- | :--- | :--- | :--- |
-  | `directory` | `string` | 是 | 工作区绝对路径，长度 `1..4096` |
+  | `projectId` | `number` | 是 | 正整数项目 ID |
   | `path` | `string` | 是 | 工作区内相对文件路径，最大长度 `4096` |
   | `exclusive` | `"true" \| "false"` | 否 | `"true"` 时仅允许新建（文件已存在返回 `409 EEXIST`） |
   | `expectedRevision` | `string` | 否 | 64 位小写十六进制 SHA-256，与 `exclusive="true"` 互斥 |
@@ -465,7 +426,7 @@ sequenceDiagram
 - **请求体（`application/json`）**：
   | 字段名 | 类型 | 必填 | 校验规则与说明 |
   | :--- | :--- | :--- | :--- |
-  | `directory` | `string` | 是 | 工作区绝对路径，长度 `1..4096` |
+  | `projectId` | `number` | 是 | 正整数项目 ID |
   | `path` | `string` | 是 | 新目录相对路径，最大长度 `4096` |
 - **响应结构（`200 OK`）**：`data: null`。
 - **错误处理**：`400` 路径为空；`403` 越界；`404` 父目录不存在；`409` `EEXIST` 同名文件或目录已存在。
@@ -476,7 +437,7 @@ sequenceDiagram
 - **请求体（`application/json`）**：
   | 字段名 | 类型 | 必填 | 校验规则与说明 |
   | :--- | :--- | :--- | :--- |
-  | `directory` | `string` | 是 | 工作区绝对路径，长度 `1..4096` |
+  | `projectId` | `number` | 是 | 正整数项目 ID |
   | `path` | `string` | 是 | 源相对路径，最大长度 `4096` |
   | `target` | `string` | 是 | 目标相对路径，长度 `1..4096` |
 - **响应结构（`200 OK`）**：`data: null`。
@@ -488,7 +449,7 @@ sequenceDiagram
 - **请求体（`application/json`）**：
   | 字段名 | 类型 | 必填 | 校验规则与说明 |
   | :--- | :--- | :--- | :--- |
-  | `directory` | `string` | 是 | 工作区绝对路径，长度 `1..4096` |
+  | `projectId` | `number` | 是 | 正整数项目 ID |
   | `path` | `string` | 是 | 源相对路径，长度 `1..4096` |
   | `target` | `string` | 是 | 目标相对路径，长度 `1..4096` |
 - **响应结构（`200 OK`）**：`data: null`。
@@ -500,7 +461,7 @@ sequenceDiagram
 - **请求体（`application/json`）**：
   | 字段名 | 类型 | 必填 | 校验规则与说明 |
   | :--- | :--- | :--- | :--- |
-  | `directory` | `string` | 是 | 工作区绝对路径，长度 `1..4096` |
+  | `projectId` | `number` | 是 | 正整数项目 ID |
   | `path` | `string` | 是 | 待删除相对路径，最大长度 `4096`（不能为空或指向根目录） |
   | `recursive` | `boolean` | 否 | 默认 `false`；传 `true` 时递归删除目录内容 |
   | `expectedRevision` | `string` | 否 | 最大长度 `128`；文件当前 revision（十进制版本号或 64 位小写 SHA-256 摘要）。传入时必须与当前文件一致才删除，不匹配（含文件已修改、移动、删除或删除重建）返回 `409 FILE_VERSION_CONFLICT` 且不误删新版本；格式非法返回 `400 INVALID_EXPECTED_REVISION`。 |
@@ -513,7 +474,7 @@ sequenceDiagram
 - **请求体（`application/json`）**：
   | 字段名 | 类型 | 必填 | 校验规则与说明 |
   | :--- | :--- | :--- | :--- |
-  | `directory` | `string` | 是 | 工作区绝对路径，长度 `1..4096` |
+  | `projectId` | `number` | 是 | 正整数项目 ID |
   | `url` | `string` | 是 | `http://`、`https://` 或 `data:image/...` 字符串，长度 `1..16384` |
 - **响应结构（`200 OK`）**：
   ```json
@@ -531,7 +492,6 @@ sequenceDiagram
 #### 3.2.12 `GET /api/workspaces/projects`
 - **服务归属**：Spring Boot 3 (`apps/server`)
 - **用途**：列出当前登录用户具备成员身份（`owner` / `manager` / `editor`）的服务端项目列表（关联 `workspace_project` 与 `workspace_project_member`）。
-  > **多用户隔离说明（`DEC-11`）**：v1.0 存量未绑定目录仅在系统首个管理员注册时执行一次性自动认领；日常查询不再将磁盘未登记野生目录无条件补登记给任意普通用户，严格按 `workspace_project_member` 授权过滤。若某项目对应的磁盘目录已被外部移除，列表跳过或按异常标记，不越权暴露他人项目。
 - **Query 参数**：
   | 参数名 | 类型 | 必填 | 校验规则与说明 |
   | :--- | :--- | :--- | :--- |
@@ -545,10 +505,6 @@ sequenceDiagram
     id: number;
     /** 项目显示名 */
     name: string;
-    /** 相对 data/workspaces 的项目路径，等于项目 id 的十进制字符串，作为工作区标识 key */
-    path: string;
-    /** 规范化后的绝对路径，作为 /api/workspaces/* 的 directory 参数 */
-    directory: string;
     /** 当前登录用户在该项目中的角色 */
     role: ProjectMemberRole;
     /** 项目所有者用户 ID */
@@ -569,18 +525,18 @@ sequenceDiagram
 
 #### 3.2.13 `POST /api/workspaces/projects`
 - **服务归属**：Spring Boot 3 (`apps/server`)
-- **用途**：在 `data/workspaces` 下创建新项目目录，并写入 `workspace_project (owner_user_id = currentUser.id)` 与 `workspace_project_member (role = 'owner')`；客户端不提供路径。
+- **用途**：创建项目和所有者成员记录，返回项目 ID。
 - **请求体（`application/json`）**：
   | 字段名 | 类型 | 必填 | 校验规则与说明 |
   | :--- | :--- | :--- | :--- |
   | `name` | `string` | 是 | `trim` 后 `1..56` 个 Unicode 字符；禁止控制字符；仅作为显示名称，允许 `/ \ : * ? " < > \|` 等文件名特殊字符 |
 - **响应结构（`200 OK`）**：`data` 为单个 `WorkspaceProjectData`（其中 `role: "owner"`, `memberCount: 1`）。
-- **行为约定**：服务端先由数据库自增序列取得 `workspace_project.id`，再独占创建物理目录 `data/workspaces/<projectId>` 并将 `directory` 写为项目 ID 的十进制字符串、`path` 返回同一字符串。`directory` 仍为规范化后的绝对路径。不同用户、同一用户的项目名称均可重复，不再参与目录命名。事务回滚或目录创建失败时只清理本次新建目录。
+- **行为约定**：数据库分配项目 ID，创建者成为项目所有者。
 - **错误处理**：`400` 名称为空、超长或含控制字符；`401` 未登录；`403` 路径越界；`500` 目录创建或入库失败。
 
 #### 3.2.14 `PATCH /api/workspaces/projects/{id}`
 - **服务归属**：Spring Boot 3 (`apps/server`)
-- **用途**：修改项目显示名（不重命名磁盘目录，因此不影响已有 `directory` 引用）。**权限要求：当前用户必须为该项目的 `owner` 或 `manager`**。
+- **用途**：修改项目显示名（项目 ID 保持不变）。**权限要求：当前用户必须为该项目的 `owner` 或 `manager`**。
 - **Path 参数**：`id`（`number`，`workspace_project.id`）。
 - **请求体（`application/json`）**：`{ "name": string }`，校验规则同 3.2.13。
 - **响应结构（`200 OK`）**：`data` 为更新后的单个 `WorkspaceProjectData`。
@@ -588,7 +544,7 @@ sequenceDiagram
 
 #### 3.2.15 `DELETE /api/workspaces/projects/{id}`
 - **服务归属**：Spring Boot 3 (`apps/server`)
-- **用途**：永久删除项目——按锁序递归删除 `data/workspaces` 下对应的项目目录（含画布、素材与所有成员在该项目下的旧版 `.agent/sessions` 记录，不跟随符号链接）并级联删除 `workspace_project` 与 `workspace_project_member` 记录及关联的会话、消息、项目记忆与媒体任务；若磁盘目录已不存在，仍幂等清理数据库记录。逻辑存储下在删除项目事务内登记其对象清理任务（文件、素材、衍生对象、技能、上传暂存与分片），提交后按稳定项目 ID 清除。存储部分失败返回 `424 STORAGE_CLEANUP_PENDING`，删除任务持久保留并自动重试，原 owner 也可重放 DELETE；保留其他项目与个人原件。**权限要求：严格仅限该项目唯一 `owner` 执行**。
+- **用途**：项目所有者确认后永久删除项目，由服务端清理关联的逻辑工作区文件、项目素材及元数据。
 - **Path 参数**：`id`（`number`）。
 - **响应结构（`200 OK`）**：`data` 为 `null`。
 - **错误处理**：`401` 未登录；`403` 调用者非该项目 `owner`（含 `manager`、`editor` 或非成员系统 `admin`）或目录越界/符号链接；`404` 项目不存在（`data: { "code": "ENOENT" }`）。
@@ -640,7 +596,7 @@ sequenceDiagram
   - **权限规则**：
     1. 当 `userId === currentUser.id`（**主动退出项目**）：`manager` 与 `editor` 允许退出；`owner` 禁止直接退出（返回 `400`，须先转让 `owner` 或直接删除项目）；
     2. 当 `userId !== currentUser.id`（**移除他人**）：`owner` 可移除任意 `manager` 或 `editor`；`manager` 仅可移除 `editor`（试图移除 `owner` 或其他 `manager` 返回 `403`）；`editor` 禁止移除他人（返回 `403`）。
-  - 成员被移除或退出后，失去该项目的会话访问权限，其曾在该项目旧版 `.agent/sessions/<userId>/` 下产生的个人会话目录一并清理，项目共享画布、文档与 `assets/` 完整保留。
+  - 成员被移除或退出后失去该项目访问权限，其他成员的共享成果不受影响。
 - **Path 参数**：`id`（`number`，项目 ID），`userId`（`number`，目标成员用户 ID）。
 - **响应结构（`200 OK`）**：`data: null`，`message: "已移除项目成员"`（本人退出时为 `"已退出项目"`）。
 - **错误处理**：`400` `owner` 尝试直接退出项目；`401` 未登录；`403` 权限不足；`404` 项目或目标成员不存在。
@@ -658,82 +614,9 @@ sequenceDiagram
 
 ---
 
-### 3.3 第三组：个人资产库与技能管理（17 个接口，归属：Spring Boot 3）
+### 3.3 技能管理
 
-> **鉴权与用户隔离规则（`DEC-11`）**：
-> 1. 本组全部 17 个接口均须登录鉴权（未登录返回 `401`），所有读写操作严格绑定当前会话 `currentUser.id`。
-> 2. `/api/assets/*`（6 个接口）物理根目录由原单实例 `data/assets` 升级为用户私有资产目录 **`data/users/<userId>/assets`**，不同用户的跨项目个人素材完全物理隔离（项目内需要多人共享的资产统一存放在项目工作区 `assets/` 下）。
-> 3. `/api/skills/*` 与 `/api/plugins/export`（11 个接口）合并读取只读内置核心技能（`packages/skills/*`，如 `canvas`、`workflow`）与当前用户私有技能目录 **`data/users/<userId>/skills`**（同名时用户私有技能优先）；内置核心技能允许每位用户在各自的 `skill_meta (user_id, skill_name)` 中独立开关 `setEnabled`，但禁止对只读内置技能执行 `uninstall` 或修改内部源码文件（除非用户通过 `install` 覆盖安装到个人目录）。
-
-#### 3.3.1 `GET /api/assets/list`
-- **服务归属**：Spring Boot 3 (`apps/server`)
-- **用途**：递归列出当前用户的个人全局资产库（`data/users/<userId>/assets`）的完整目录与文件树。
-- **请求参数**：无。
-- **响应结构（`200 OK`）**：
-  ```ts
-  interface AssetEntry {
-    name: string;
-    path: string;
-    type: "file" | "directory";
-    children?: AssetEntry[];
-  }
-  interface AssetsListData {
-    entries: AssetEntry[];
-  }
-  ```
-
-#### 3.3.2 `GET /api/assets/read`
-- **服务归属**：Spring Boot 3 (`apps/server`)
-- **用途**：读取或下载全局资产库中的指定文件（二进制流）。
-- **Query 参数**：
-  | 参数名 | 类型 | 必填 | 校验规则与说明 |
-  | :--- | :--- | :--- | :--- |
-  | `path` | `string` | 是 | 全局资产相对路径，长度 `1..4096` |
-  | `download` | `"true"` | 否 | 传 `"true"` 时添加 `Content-Disposition: attachment` 触发浏览器下载 |
-- **响应结构（`200 OK`）**：二进制文件流（支持 HTTP `Range`）。
-- **错误处理**：`400` 路径指向目录；`403` 越界；`404` 文件不存在。
-
-#### 3.3.3 `PUT /api/assets/save`
-- **服务归属**：Spring Boot 3 (`apps/server`)
-- **用途**：向全局资产库上传新建文件（自动递归创建父目录，采用 `exclusive: true` 模式，同名文件已存在时拒绝覆盖）。
-- **Query 参数**：
-  | 参数名 | 类型 | 必填 | 校验规则与说明 |
-  | :--- | :--- | :--- | :--- |
-  | `path` | `string` | 是 | 全局资产相对路径，长度 `1..4096` |
-- **请求体**：`application/octet-stream`（上限 `100MB`）。
-- **响应结构（`200 OK`）**：`data: null`。
-- **错误处理**：`400` 文件内容为空或路径非法；`403` 越界；`409` `EEXIST` 同名资产已存在；`413` 超过 100MB。
-
-#### 3.3.4 `POST /api/assets/mkdir`
-- **服务归属**：Spring Boot 3 (`apps/server`)
-- **用途**：在全局资产库中创建目录。
-- **请求体（`application/json`）**：
-  | 字段名 | 类型 | 必填 | 校验规则与说明 |
-  | :--- | :--- | :--- | :--- |
-  | `path` | `string` | 是 | 目录相对路径，长度 `1..4096` |
-- **响应结构（`200 OK`）**：`data: null`。
-- **错误处理**：`403` 越界；`404` 父目录不存在；`409` `EEXIST`。
-
-#### 3.3.5 `POST /api/assets/rename`
-- **服务归属**：Spring Boot 3 (`apps/server`)
-- **用途**：在全局资产库内重命名或移动文件/目录（不覆盖已存在目标）。
-- **请求体（`application/json`）**：
-  | 字段名 | 类型 | 必填 | 校验规则与说明 |
-  | :--- | :--- | :--- | :--- |
-  | `path` | `string` | 是 | 源相对路径，长度 `1..4096` |
-  | `target` | `string` | 是 | 目标相对路径，长度 `1..4096` |
-- **响应结构（`200 OK`）**：`data: null`。
-- **错误处理**：`400` 移动目录至自身子目录；`403` 越界；`404` 源不存在；`409` `EEXIST`。
-
-#### 3.3.6 `DELETE /api/assets/remove`
-- **服务归属**：Spring Boot 3 (`apps/server`)
-- **用途**：删除全局资产库中的文件或递归删除目录（禁止删除资产根目录）。
-- **请求体（`application/json`）**：
-  | 字段名 | 类型 | 必填 | 校验规则与说明 |
-  | :--- | :--- | :--- | :--- |
-  | `path` | `string` | 是 | 待删除相对路径，长度 `1..4096` |
-- **响应结构（`200 OK`）**：`data: null`。
-- **错误处理**：`403` 越界或尝试删除根目录；`404` 目标不存在。
+技能按当前用户与项目权限加载。素材操作见第 3.9 节。
 
 #### 3.3.7 `GET /api/skills/get`
 - **服务归属**：Spring Boot 3 (`apps/server`)
@@ -1006,7 +889,7 @@ sequenceDiagram
   | 字段名 | 类型 | 必填 | 校验规则与说明 |
   | :--- | :--- | :--- | :--- |
   | `requestId` | `string (uuid)` | 是 | 任务唯一 UUID |
-  | `directory` | `string` | 是 | 工作区绝对路径，长度 `1..4096` |
+  | `projectId` | `number` | 是 | 正整数项目 ID |
   | `options` | `object` | 是 | `{ source?: string, cwd?: string, niceness?: -20..20, priority?: -20..20, stdoutLines?: number, timeout?: number }` |
   | `calls` | `FfmpegCall[]` | 是 | 链式方法调用数组（最多 `2048` 项），每项 `{ method: string (1..64), args: JSONValue[] (max 128), undefinedArgs?: number[] }` |
   | `operation` | `FfmpegCall` | 是 | 终结操作，其 `method` 决定 JSON 模式或 SSE 模式（详见 1.3.2 节） |
@@ -1036,7 +919,7 @@ sequenceDiagram
 ### 3.5 第五组：主 Agent 会话与推理（10 个接口，AgentScope Java）
 
 > **鉴权、会话隔离与个人算力规则（`DEC-11`）**：
-> 1. 本组全部 10 个接口均须登录鉴权（未登录返回 `401`），且请求参数/请求体中的 `directory` 经 Spring Boot 3 网关校验必须归属当前用户具备成员身份（`owner` / `manager` / `editor`）的项目（否则返回 `403 Forbidden`）。
+> 1. 本组接口要求登录，并校验 `projectId` 对应项目的成员身份。
 > 2. 会话及消息分别存入 `agent_session` 和 `agent_message`，按当前用户与项目隔离。`sessionFile` 保留 `<sessionId>.jsonl` 格式作为兼容标识，不接受磁盘路径。
 > 3. 同项目不同成员可独立运行智能体。提问与画布调用须校验用户、项目和挂起的 `callId`。模型、个人记忆和技能使用发起人的配置，写入项目的剧本、画布和素材由项目成员共享。
 
@@ -1047,13 +930,13 @@ sequenceDiagram
   | 字段名 | 类型 | 必填 | 校验规则与说明 |
   | :--- | :--- | :--- | :--- |
   | `prompt` | `string` | 是 | 用户输入文本（当存在非空 `attachments`、非空 `mentions` 或 `resendFrom` 时允许为空字符串 `""`，否则 `trim` 后非空） |
-  | `directory` | `string` | 是 | 工作区绝对路径，非空 |
+  | `projectId` | `number` | 是 | 正整数项目 ID |
   | `attachments` | `Array<{ name: string, path: string, mimeType: string }>` | 否 | 最多 `20` 个工作区图片附件（每项 `path` 为工作区相对路径，图片体积 <= 20MB） |
   | `mentions` | `AgentMention[]` | 否 | 最多 `20` 个 `@` 引用对象（联合类型：`canvas` \| `node` \| `output` \| `asset`） |
   | `providerId` | `string` | 是 | 语言模型供应商 ID |
   | `modelId` | `string` | 是 | 语言模型 ID |
   | `thinkingLevel` | `"off" \| "low" \| "medium" \| "high"` | 否 | 深度思考等级 |
-  | `sessionFile` | `string` | 否 | 会话兼容标识，正则 `/^[\w-]+\.jsonl$/`；省略时自动创建新会话 |
+  | `sessionFile` | `string` | 否 | 会话标识，正则 `/^[\w-]+\.jsonl$/`；省略时自动创建新会话 |
   | `resendFrom` | `string` | 否 | 历史消息条目 ID，长度 `1..128`；传入时将该条目及其后续记录标记删除并重新推理 |
   | `canvas` | `{ id: string, tools: CanvasNodeTool[] }` | 否 | 当前打开画布绑定的节点工具集（最多 `1000` 个工具，`name` 正则 `/^node:[a-z][a-zA-Z0-9]*$/`） |
 - **响应协议（NDJSON `application/x-ndjson; charset=utf-8`）**：
@@ -1085,7 +968,7 @@ sequenceDiagram
 - **请求体（`application/json`）**：
   | 字段名 | 类型 | 必填 | 校验规则与说明 |
   | :--- | :--- | :--- | :--- |
-  | `directory` | `string` | 是 | 工作区绝对路径，长度 `1..4096` |
+  | `projectId` | `number` | 是 | 正整数项目 ID |
 - **响应结构（`200 OK`）**：`data` 为新建会话的 `AgentSessionDetail`（结构同 3.5.4 节）。
 
 #### 3.5.3 `GET /api/agent/list`
@@ -1094,7 +977,7 @@ sequenceDiagram
 - **Query 参数**：
   | 参数名 | 类型 | 必填 | 校验规则与说明 |
   | :--- | :--- | :--- | :--- |
-  | `directory` | `string` | 是 | 工作区绝对路径，长度 `1..4096` |
+  | `projectId` | `number` | 是 | 正整数项目 ID |
 - **响应结构（`200 OK`）**：
   ```ts
   interface AgentSessionListItem {
@@ -1112,8 +995,8 @@ sequenceDiagram
 - **Query 参数**：
   | 参数名 | 类型 | 必填 | 校验规则与说明 |
   | :--- | :--- | :--- | :--- |
-  | `directory` | `string` | 是 | 工作区绝对路径，长度 `1..4096` |
-  | `sessionFile` | `string` | 是 | 会话兼容标识，正则 `/^[\w-]+\.jsonl$/` |
+  | `projectId` | `number` | 是 | 正整数项目 ID |
+  | `sessionFile` | `string` | 是 | 会话标识，正则 `/^[\w-]+\.jsonl$/` |
 - **响应结构（`200 OK`）**：
   ```ts
   interface AgentSessionDetail {
@@ -1138,8 +1021,8 @@ sequenceDiagram
 - **请求体（`application/json`）**：
   | 字段名 | 类型 | 必填 | 校验规则与说明 |
   | :--- | :--- | :--- | :--- |
-  | `directory` | `string` | 是 | 工作区绝对路径，长度 `1..4096` |
-  | `sessionFile` | `string` | 是 | 会话兼容标识，正则 `/^[\w-]+\.jsonl$/` |
+  | `projectId` | `number` | 是 | 正整数项目 ID |
+  | `sessionFile` | `string` | 是 | 会话标识，正则 `/^[\w-]+\.jsonl$/` |
   | `name` | `string` | 是 | 新会话名称，`trim` 后长度 `1..80` |
 - **响应结构（`200 OK`）**：`data: { name: string }`。
 - **错误处理**：`404` 会话不存在；`409` 会话正在运行中。
@@ -1150,8 +1033,8 @@ sequenceDiagram
 - **请求体（`application/json`）**：
   | 字段名 | 类型 | 必填 | 校验规则与说明 |
   | :--- | :--- | :--- | :--- |
-  | `directory` | `string` | 是 | 工作区绝对路径，长度 `1..4096` |
-  | `sessionFile` | `string` | 是 | 会话兼容标识，正则 `/^[\w-]+\.jsonl$/` |
+  | `projectId` | `number` | 是 | 正整数项目 ID |
+  | `sessionFile` | `string` | 是 | 会话标识，正则 `/^[\w-]+\.jsonl$/` |
   | `entryIds` | `string[]` | 条件必填 | 待删除条目 ID 数组，长度 `1..1000`（与 `replyTo` 二选一） |
   | `replyTo` | `string` | 条件必填 | 删除该用户消息 ID 之后的紧邻助手回复轮次，长度 `1..128` |
 - **响应结构（`200 OK`）**：`data` 为更新后的 `AgentSessionDetail`。
@@ -1163,7 +1046,7 @@ sequenceDiagram
 - **请求体（`application/json`）**：
   | 字段名 | 类型 | 必填 | 校验规则与说明 |
   | :--- | :--- | :--- | :--- |
-  | `directory` | `string` | 是 | 工作区绝对路径，长度 `1..4096` |
+  | `projectId` | `number` | 是 | 正整数项目 ID |
   | `callId` | `string (uuid)` | 是 | 对应 `question` 事件的 `callId` |
   | `cancelled` | `boolean` | 否 | 用户是否取消提问 |
   | `skipped` | `boolean` | 否 | 用户是否跳过提问 |
@@ -1182,7 +1065,7 @@ sequenceDiagram
 - **请求体（`application/json`）**：
   | 字段名 | 类型 | 必填 | 校验规则与说明 |
   | :--- | :--- | :--- | :--- |
-  | `directory` | `string` | 是 | 工作区绝对路径，非空 |
+  | `projectId` | `number` | 是 | 正整数项目 ID |
   | `callId` | `string (uuid)` | 是 | 对应 `canvasCall` 事件的 `callId` |
   | `result` | `JSONValue` | 条件必填 | 成功时的返回数据（与 `error` 二选一） |
   | `error` | `string` | 条件必填 | 失败时的错误描述，`trim` 后长度 `1..8000` |
@@ -1196,7 +1079,7 @@ sequenceDiagram
   | 参数名 | 类型 | 必填 | 校验规则与说明 |
   | :--- | :--- | :--- | :--- |
   | `operation` | `"canvases" \| "nodes" \| "outputs" \| "selectCanvas" \| "assets" \| "selectAsset"` | 是 | 查询操作类型 |
-  | `directory` | `string` | 是 | 工作区绝对路径，长度 `1..4096` |
+  | `projectId` | `number` | 是 | 正整数项目 ID |
   | `canvasId` | `string` | 条件必填 | 当 `operation` 为 `nodes` \| `outputs` \| `selectCanvas` 时必填，长度 `1..1024` |
   | `nodeId` | `string` | 条件必填 | 当 `operation` 为 `outputs` \| `selectCanvas`（定位节点时）必填，长度 `1..256` |
   | `outputId` | `string` | 否 | 当 `operation === "selectCanvas"` 且定位具体输出项时传入，长度 `1..256` |
@@ -1215,7 +1098,7 @@ sequenceDiagram
 - **Query 参数**：
   | 参数名 | 类型 | 必填 | 校验规则与说明 |
   | :--- | :--- | :--- | :--- |
-  | `directory` | `string` | 是 | 工作区绝对路径，长度 `1..4096` |
+  | `projectId` | `number` | 是 | 正整数项目 ID |
 - **响应结构（`200 OK`）**：
   ```json
   {
@@ -1244,7 +1127,7 @@ sequenceDiagram
   | `providerId` | `string` | 是 | 语言模型供应商 ID，长度 `1..200` |
   | `modelId` | `string` | 是 | 模型 ID，长度 `1..200` |
   | `context` | `object` | 是 | `{ systemPrompt?: string (max 100000), messages: Message[] (1..2000), tools?: Tool[] (max 32) }`，序列化体积 <= `8MB` |
-  | `directory` | `string` | 条件必填 | 当传入非空 `references` 时必填，工作区绝对路径，长度 `1..4096` |
+  | `projectId` | `number` | 条件必填 | 正整数项目 ID |
   | `references` | `ReferenceInput[]` | 否 | 最多 `32` 项，支持 `dataType: "STRING" \| "IMAGE" \| "VIDEO" \| "FILE"` |
 - **响应协议（SSE `text/event-stream; charset=utf-8`）**：
   - 保活帧（每 20s）：`": keepalive\n\n"`
@@ -1266,7 +1149,7 @@ sequenceDiagram
   - **公共字段（所有 `mediaType` 均包含）**：
     | 字段名 | 类型 | 必填 | 校验规则与说明 |
     | :--- | :--- | :--- | :--- |
-    | `directory` | `string` | 是 | 工作区绝对路径，长度 `1..4096` |
+    | `projectId` | `number` | 是 | 正整数项目 ID |
     | `mediaType` | `"image" \| "video" \| "audio"` | 是 | 媒体类型判别字段 |
     | `providerId` | `string` | 是 | 媒体供应商 ID，`trim` 后长度 `1..200` |
     | `modelId` | `string` | 是 | 媒体模型 ID，`trim` 后长度 `1..200` |
@@ -1294,7 +1177,7 @@ sequenceDiagram
 - **服务归属**：Spring Boot 3（`apps/server`）
 - **用途**：根据当前用户的声明式供应商模板、模型单价与时长估价。优先使用模板 `priceHint`，否则按模型的 `pricePerSecond` 与时长或 `unitPrice` 计算。
 - **Agent 算力确认**：单次和批量生成工具用实际请求参数取得报价并出卡。供应商未提供有效报价时展示「算力消耗未知」，用户可在卡片上选择是否继续。报价查询失败时暂停生成。工具在确认后复核模型、参数、引用与报价，批量节点在消耗授权前再次复核，每个已批准节点可生成一次。
-- **请求体（`application/json`）**：与 `POST /api/ai/media/generate` 结构一致（区别：`directory` 可选，`prompt` 允许为空字符串且最大长度 `100000`）。
+- **请求体（`application/json`）**：与 `POST /api/ai/media/generate` 结构一致（区别：`projectId` 可选，`prompt` 允许为空字符串且最大长度 `100000`）。
 - **响应结构（`200 OK`）**：
   ```ts
   /** price 用于展示预计消耗，最终费用以第三方供应商为准。 */
@@ -1430,55 +1313,18 @@ sequenceDiagram
 - **响应结构（`200 OK`）**：`data: null`，`message: "媒体供应商已删除"`。
 - **错误处理**：`404` 供应商不存在；`409` `ESTALE`。
 
-> **调试器兼容性**：3.6.13 和 3.6.14 描述对外契约。现有 Web 导入与调试入口仍选择旧脚本文件，Java 引擎只解析声明式 JSON。调试执行请求和结果帧尚需适配，不得通过启用脚本执行来兼容。
+> 调试器使用声明式 JSON 模板，运行时校验已安装的供应商及模型。
 
 #### 3.6.13 `POST /api/providers/debug/inspect`
-- **服务归属**：Spring Boot 3（`apps/server`）
-- **权限要求**：仅系统管理员。未登录返回 `401`，普通成员返回 `403 FORBIDDEN_ROLE`。
-- **用途**：解析当前编辑器中的声明式 JSON 模板，返回供应商元数据供调试台使用。
-- **请求体（`application/json`）**：
-  | 字段名 | 类型 | 必填 | 校验规则与说明 |
-  | :--- | :--- | :--- | :--- |
-  | `source` | `string` | 是 | 声明式 JSON 模板文本，上限 `2MB` |
-- **响应结构（`200 OK`）**：`data` 为模板标识、逻辑文件名、名称、基础地址、版本摘要、模型列表与引擎标识。
+
+仅系统管理员可用。请求体 `source` 为声明式 JSON 模板字符串。成功返回 `id`、`fileName`、`label`、`baseUrl`、`revision`、`models` 和 `engine`。校验不会安装或执行供应商。
 
 #### 3.6.14 `POST /api/providers/debug/run`
-- **服务归属**：Spring Boot 3（`apps/server`）
-- **权限要求**：仅系统管理员。未登录返回 `401`，普通成员返回 `403 FORBIDDEN_ROLE`。
-- **用途**：在隔离的临时工作区调试媒体生成，按 NDJSON 逐帧反馈过程和结果。仅允许声明式模板，禁止执行任意脚本。
-- **请求体（`application/json`）**：
-  | 字段名 | 类型 | 必填 | 校验规则与说明 |
-  | :--- | :--- | :--- | :--- |
-  | `source` | `string` | 是 | 声明式 JSON 模板文本，上限 `2MB` |
-  | `config` | `Record<string, JSONValue>` | 否 | 调试配置（如 `{ apiKey: "..." }`） |
-  | `request` | `Record<string, JSONValue>` | 是 | 模拟生成请求参数（含 `model`、`type`、`prompt` 等） |
-- **响应协议（NDJSON `application/x-ndjson; charset=utf-8`）**：
-  - 每 20s 发送 `"\n"` 保活心跳，事件行类型如下：
-    ```ts
-    type DebugRunEvent =
-      | {
-          type: "log";
-          log: {
-            id: number;
-            method: string;
-            url: string;
-            request: string;
-            state: "running" | "success" | "error";
-            status?: number;
-            duration?: number;
-            response?: string;
-            error?: string;
-          };
-        }
-      | {
-          type: "result";
-          assets: Array<{ url: string; mimeType: string; type: "image" | "video" | "audio" }>;
-          response: string;
-          duration: number;
-        }
-      | { type: "error"; message: string; duration?: number }
-      | { type: "done" };
-    ```
+
+仅系统管理员可用。提交已安装的 `providerId`、`revision`、`modelId`、`mediaType`、`prompt` 与生成参数。使用当前账号已保存的凭据，拒绝直接提交模板和凭据。云供应商调试的参考素材只接受本次上传的 Base64 内容，总计不超过 10 MiB，不能凭本地文件路径读取项目。
+
+响应为 NDJSON，逐行发送 `progress`、`externalTask`、`trace`、`result` 或 `error`，以 `done` 收尾。`result.files` 记录调试产物名称，临时文件在运行结束后清理。
+
 #### 3.6.15 `POST /api/ai/media/tasks`
 
 - **权限与入参**：已登录且为目标项目成员。JSON 请求体沿用 3.6.3 的生成参数。可选 `Idempotency-Key` 请求头或请求体 `idempotencyKey`，正文字符串优先。去除两端空白后非空键最长 128 个字符。
@@ -1494,7 +1340,7 @@ sequenceDiagram
 
 #### 3.6.17 `GET /api/ai/media/tasks`
 
-- **权限与入参**：已登录且为项目成员。Query 参数 `directory` 必填，`limit` 默认为 20，取值限制在 1–100。
+- **权限与入参**：已登录且为项目成员。Query 参数 `projectId` 必填，`limit` 默认为 20，取值限制在 1–100。
 - **响应**：`ApiResponse<MediaGenerationTask[]>`，仅列出当前用户在该项目下的任务，按创建时间倒序排列。无项目权限返回 `403`。
 
 #### 3.6.18 `POST /api/ai/media/tasks/{id}/cancel`
@@ -1503,6 +1349,15 @@ sequenceDiagram
 - **响应**：`ApiResponse<MediaGenerationTask>`。取消等待中或运行中的任务，已结束的任务原样返回。不存在或不属于当前用户均返回 `404`。
 
 ---
+
+#### ComfyUI 实例与工作流
+
+声明式供应商 JSON 的 `models[]` 使用 `id` 标识模型，生成请求使用 `modelId` 引用该值。声明式供应商只支持 HTTP，省略 `protocol` 时默认为 `http`。传入 `protocol: "comfyui"` 或内嵌 `comfyui` 字段会返回 `400`。请通过以下接口管理实例和工作流。
+
+- `GET /api/comfyui/instances` 仅返回有权访问的实例。`GET /api/comfyui/presets` 获取预设目录。
+- 向 `/api/comfyui/instances/{instanceId}/presets/{presetId}/install` 或 `/api/comfyui/instances/{instanceId}/preset-families/{familyId}/install` 发送 POST 请求，安装单个预设或整个系列。
+- `GET /api/comfyui/instances/{instanceId}/workflows` 列出工作流。使用 `POST /api/comfyui/workflows/{workflowId}/validate` 校验，使用 `POST /api/comfyui/workflows/{workflowId}/publish` 发布。
+- `GET /api/comfyui/instances/{instanceId}/tasks` 查询实例任务，`POST /api/comfyui/tasks/{taskId}/cancel` 取消本人任务。
 
 ### 3.7 第七组：账号认证与个人资料（7 个接口，归属：Spring Boot 3）
 
@@ -1527,7 +1382,7 @@ sequenceDiagram
 - **服务归属**：Spring Boot 3 (`apps/server`)
 - **权限要求**：公开（受 `allowRegistration` 开关与防爆破限流器控制）。
 - **用途**：使用唯一用户名与密码注册新账号，自动创建服务端登录会话并通过 `Set-Cookie` 种下 `takeOneSession` HttpOnly Cookie。
-  - **首个管理员与 v1.0 存量自动接管规则**：当在排他锁下检测到 `sys_user` 表为空时，本次注册的账号自动赋予 `role: "admin"`（不受公开注册开关限制），并在同一数据库事务及后续磁盘迁移中自动认领所有 v1.0 存量无主项目（设为 `owner`）与存量全局配置/供应商/记忆/素材/技能至该管理员名下；此后注册的账号默认赋予 `role: "user"`。
+- **首个管理员**：在排他锁下检测用户表为空时，首个注册账号获得系统管理员角色。
 - **请求体（`application/json`）**：
   | 字段名 | 类型 | 必填 | 校验规则与说明 |
   | :--- | :--- | :--- | :--- |
@@ -1711,9 +1566,9 @@ sequenceDiagram
 - **用途**：**强制级联物理删除指定用户账号及其名下全部资产**：
   1. 校验不可删除当前登录管理员自身，且删除后系统中仍至少保留 1 名活跃 `admin`；校验请求体 `confirmUsername` 与目标用户的 `username` 精确一致（防误删）；
   2. 立即吊销该用户全部 `sys_user_session` 会话并中断其关联后台任务；
-  3. 自动移除该用户在他人项目中作为 `manager` / `editor` 的协作关系及对应的旧版 `.agent/sessions/<id>/` 会话目录（不影响他人项目本身）；
-  4. **永久级联删除**该用户作为 `owner` 拥有的全部 `workspace_project` 数据库记录与物理目录 `data/workspaces/<projectId>`；
-  5. 永久删除该用户的个人配置、记忆、供应商、个人技能记录（`skill_item`/`skill_file`）、个人素材与上传暂存元数据及物理个人空间目录 `data/users/<id>/`，最后删除 `sys_user` 主记录；个人素材、个人技能与上传暂存的对象前缀在同一删除事务内先登记持久清理墓碑与目标，提交后再删除对象存储对应前缀（进行中的分片上传同步中止，仍有效的预签名上传保留到会话过期后重试清理）。已删除账号的重复请求按持久墓碑确认用户名并幂等重试未完成清理。
+  3. 移除该用户在他人项目中的成员关系，不影响这些项目本身。
+  4. 级联删除其仍拥有的项目，清理关联工作区文件和项目素材。
+  5. 清理个人配置、供应商、技能、素材与暂存记录，按存储清理任务追踪对象删除结果。
 - **Path 参数**：`id`（`number`，待删除用户 ID）。
 - **请求体（`application/json`）**：
   | 字段名 | 类型 | 必填 | 校验规则与说明 |
@@ -1726,9 +1581,9 @@ sequenceDiagram
 
 ---
 
-### 3.9 第九组：资产库、逻辑文件层、成片合成与存储迁移（新增 69 个接口，归属：Spring Boot 3）
+### 3.9 资产库、逻辑文件层与成片合成
 
-> **范围**：本组覆盖 `#22`–`#40`（素材库、创意档案、自动整理与授权模型分析、成片合成、逻辑工作区文件增强、生成物自动收录与旧存储迁移）。接口总数由 88 增至 **157**（新增 `69` 个）；另有若干既有接口在不新增路径的前提下扩展了参数与存储语义，见 3.9.7。
+> 所有项目操作按当前成员关系授权，文件内容使用 RustFS。
 >
 > **鉴权与数据归属**：
 > 1. 全部接口先经 `UserIdentity.resolve(HttpServletRequest)` 解析 `takeOneSession` 会话（未登录 `401 UNAUTHENTICATED`），再由服务层按对象归属与项目成员角色授权；管理员不例外。不可见的他人个人素材、非成员项目素材一律按 `404` 处理（不泄露对象是否存在）。
@@ -1785,7 +1640,7 @@ sequenceDiagram
 3. `POST /api/asset-library/assets/{id}/delete-confirmation/{token}/cancel` — 用户取消确认，幂等作废令牌并保留全部内容与引用。响应 `DeleteCancelResult { assetId, cancelled, alreadyCancelled, expired }`；重复取消返回 `alreadyCancelled=true`；已过期返回 `expired=true`。
 
 ##### 3.9.1.5 复制与来源更新（#26/#28）
-- `POST /api/asset-library/assets/{id}/copy` — 将个人/项目素材复制为项目内副本。请求体 `CopyAssetRequest { targetProjectId?, projectId?, idempotencyKey? }`（`targetProjectId` 与 `projectId` 为同一目标项目的别名，可只传其一）；`Idempotency-Key` 请求头可替代 body 的 `idempotencyKey`。需要目标项目 `editor` 及以上角色。显式幂等键：同键同请求重放返回同一副本，同键不同请求 `409 IDEMPOTENCY_CONFLICT`；缺省幂等键时按目标项目内活动副本自然去重。响应 `AssetView`（含 `sourceAssetId/sourceVersion/sourceProjectId` 来源信息）。
+- `POST /api/asset-library/assets/{id}/copy` — 将个人/项目素材复制为项目内副本。请求体 `CopyAssetRequest { targetProjectId, idempotencyKey? }`；`Idempotency-Key` 请求头可替代 body 的 `idempotencyKey`。需要目标项目 `editor` 及以上角色。显式幂等键：同键同请求重放返回同一副本，同键不同请求 `409 IDEMPOTENCY_CONFLICT`；缺省幂等键时按目标项目内活动副本自然去重。响应 `AssetView`（含 `sourceAssetId/sourceVersion/sourceProjectId` 来源信息）。
 - `POST /api/asset-library/assets/{id}/update-from-source` — 用原件当前内容更新副本。请求体 `UpdateFromSourceRequest { expectedVersion, sourceVersion?, idempotencyKey? }`：`expectedVersion` 为副本乐观锁版本，`sourceVersion` 为调用方确认看到的原件版本（传入时服务端拒绝过期版本，`409 SOURCE_VERSION_CONFLICT`；副本版本过期 `409 VERSION_CONFLICT`）；`Idempotency-Key` 头或 body 键均可用，语义同上。响应更新后的 `AssetView`。
 
 ##### 3.9.1.6 文件夹与标签
@@ -1815,7 +1670,7 @@ sequenceDiagram
 | `INVALID_VERSION` / `INVALID_IDEMPOTENCY_KEY` | 400 | `expectedVersion` 非正 / `idempotencyKey` 超长或含控制字符 |
 
 ##### 3.9.1.8 生成产物保存与上游工作流快照（#57，2 个接口）
-- `POST /api/asset-library/assets/{id}/save` — 保存生成产物。请求体 `SaveGeneratedAssetRequest { scope (别名 targetScope), projectId (别名 targetProjectId), folderId?, name?, preserveWorkflow?, expectedVersion?, idempotencyKey? }`。
+- `POST /api/asset-library/assets/{id}/save` — 保存生成产物。请求体 `SaveGeneratedAssetRequest { scope, projectId, folderId?, name?, preserveWorkflow?, expectedVersion?, idempotencyKey? }`。
   - 来源必须是可读的生成/合成产物（`origin=generated|composed`），否则 `400 NOT_GENERATED_ASSET`；目标作用域按 `scope`（个人/项目成员）重新授权。
   - 同空间保存：原地设置 `curated=true` 并沿用同一素材 ID，重复保存幂等且不重复递增版本；跨空间保存：复制为独立副本（保留生成信息，不复制个人私有标签，同时记录来源最近使用时间），幂等返回已有副本。
   - `expectedVersion` 可选：传入时须 `>= 1`（否则 `400 INVALID_VERSION`）且必须等于来源当前 `version`（否则 `409 VERSION_CONFLICT`）；同空间更新以该版本做 CAS。`idempotencyKey` 可选：经服务端规范化校验（最长 128 字符且不含控制字符），非法返回 `400 INVALID_IDEMPOTENCY_KEY`。
@@ -1877,37 +1732,22 @@ sequenceDiagram
 
 #### 3.9.5 逻辑工作区文件增强（base `/api/workspaces`，新增 4 个接口）
 
-`#33/#40` 之后，项目文件以逻辑文件层（PostgreSQL 元数据 + 对象存储）为唯一权威；`/api/workspaces/files/*` 的读写、重命名、复制、删除、导入图片均在逻辑层完成，不再回读旧本地业务目录。新增：
-- `GET /api/workspaces/files/stat?projectId&directory&path` → `FileView { id, projectId, path, name, type, kind, mimeType, sizeBytes, revision, sha256, encoding, createdBy, updatedBy, createdAt, updatedAt }`。`projectId` 缺省按调用者个人空间解析。
-- `GET /api/workspaces/files/revisions?projectId&directory&path` → `FileRevisionView[] { revision, sha256, sizeBytes, mimeType, encoding, createdBy, createdAt }`（文件历史版本倒序）。
-- `GET /api/workspaces/files/stats?projectId&directory` → `WorkspaceStats { files, directories, bytes, canvases }`。
-- `GET /api/workspaces/files/search?projectId&directory&q&kind&limit` → `FileView[]`（按名称/路径匹配，`kind` 可过滤 `text|canvas|image|…`）。
+项目文件以逻辑文件层为唯一权威。以下请求均需有效的 `projectId`。
+- `GET /api/workspaces/files/stat?projectId&path` → `FileView { id, projectId, path, name, type, kind, mimeType, sizeBytes, revision, sha256, encoding, createdBy, updatedBy, createdAt, updatedAt }`。`projectId` 缺省按调用者个人空间解析。
+- `GET /api/workspaces/files/revisions?projectId&path` → `FileRevisionView[] { revision, sha256, sizeBytes, mimeType, encoding, createdBy, createdAt }`（文件历史版本倒序）。
+- `GET /api/workspaces/files/stats?projectId` → `WorkspaceStats { files, directories, bytes, canvases }`。
+- `GET /api/workspaces/files/search?projectId&q&kind&limit` → `FileView[]`（按名称/路径匹配，`kind` 可过滤 `text|canvas|image|…`）。
 - 既有接口语义同步：`GET /files/list` → `FileListing { directory, empty, entries: FileEntryView[] }`；`GET /files/read?snapshot=true&maxBytes=` → `TextSnapshotView { text, encoding, revision, sha256 }`，否则返回二进制流（支持 `Range`）；`PUT /files/write`（`application/octet-stream`，查询参数 `exclusive`、`expectedRevision`、`encoding`）→ `FileWriteResult { id, path, name, kind, mimeType, sizeBytes, revision, sha256 }`，`expectedRevision` 不匹配 `409 FILE_VERSION_CONFLICT`；`POST /files/mkdir|rename|copy`、`DELETE /files/remove`（`recursive`）、`POST /files/importImage` 保持原路径，底层改为逻辑层实现。个人空间与项目空间的授权规则同前（项目成员 `viewer` 只读、`editor` 可写）。
 
 #### 3.9.6 生成物自动收录（#33，不新增路径）
 - 媒体生成任务（`POST /api/ai/media/generate`、`/api/ai/media/tasks/**`）与 ComfyUI 工作流在**项目空间、非试运行**场景下，生成成功后自动把产物登记为项目素材（`origin=generated`，`generationTaskId` 指向任务，`generationMeta` 记录工作流/模型/来源画布等），并把产物写入项目逻辑工作区（`assets/` 等相对路径）。调用方通过素材库列表（`scope=project&projectId=...`，可按 `generationTaskId`/时间过滤）或任务结果中的相对路径访问；不返回本地绝对路径与对象键。试运行（dry-run）不进入素材库。
-- 迁移/切换后，媒体任务的 `directory` 若为旧本地绝对路径则不再用于日常执行，服务端改为逻辑工作区 + 临时执行目录；旧本地路径只作为离线迁移/回滚入口（见 3.9.8）。
+- 媒体任务在临时执行目录运行，产物按项目归属持久化。
 
 #### 3.9.7 既有接口的扩展（路径不变）
 - **技能（`/api/skills/*`，#30）**：`get`、`list`、`read`、`save`、`install`、`uninstall`、`create`、`move`、`order` 增加可选 `projectId`（或 `scope`）以支持项目级技能；项目技能同名优先于个人技能，项目成员按角色读写；越权项目返回 `403/404`。不传 `projectId` 时保持原有个人技能语义。
 - **助手引用（`GET /api/agent/mentionSource`，#24/#30）**：新增可选参数 `scope`、`projectId`、`assetId`，用于把素材库条目解析为会话引用；`projectId` 需成员权限；解析结果不暴露对象键；助手解析/复用素材会记录 `last_used_at`。
-- **引用式生成输入（`/api/ai/generate`、`/api/comfyui/**`）**：参考图/工作流等 `path` 参数在切换后从项目逻辑工作区读取（不再回退旧本地目录）；不在当前逻辑工作区的路径被拒绝（`403`/`404`），调用方应传逻辑工作区相对路径。
-- **媒体任务 `/api/ai/media/generate`、`/api/ai/media/tasks/**`**：`directory` 语义由本地路径改为逻辑工作区（切换后忽略旧目录）；`GET /api/ai/media/tasks` 返回 `TaskView` 增加生成物素材引用（`outputAssetIds` / 结果内 `assets`）由收录服务回填；试运行仍返回逻辑工作区路径。
-- **旧本地存储接口**：`/api/assets/**` 与 `/api/ffmpeg/execute` 仅在 `phase=legacy`（未切换）时可用；`cutover` 后由拦截器统一返回 `409 LEGACY_STORAGE_DISABLED`（“旧本地存储接口已停用，请使用对象存储主读路径”）。回滚后恢复。FFmpeg 二进制的 `status`、`progress`、`download`、`cancel` 接口在切换前后均按 3.4.3–3.4.6 的权限开放。
-
-#### 3.9.8 旧存储离线迁移（base `/api/admin/storage-migration`，7 个接口，#40）
-
-`旧本地目录 → 逻辑文件层/对象存储` 的离线入口，仅系统管理员（`admin`）可调用，非管理员 `403 FORBIDDEN_ROLE`；普通用户访问 `403`。默认 `phase=legacy`（旧接口仍启用）；`cutover` 后旧接口停用，`rollback` 后恢复。
-
-- `GET /api/admin/storage-migration/status` — 迁移状态 `{ phase (legacy|migrating|cutover|rolled_back), legacyEndpointsEnabled, jobId, …当前生效任务与计数 }`。
-- `POST /api/admin/storage-migration/jobs` — 创建（或复用）迁移任务，body 可为 `{}`；已有活动任务时 `409 MIGRATION_ALREADY_ACTIVE`；响应包含 `jobId`、`status`。
-- `GET /api/admin/storage-migration/jobs/{id}` — 任务详情与报告（`status`、`summary{total,migrated,failed,blocked,pending,objectsVerified}` 等）；`400 INVALID_JOB_ID`（缺失/非法）、`404` 不存在。
-- `POST /api/admin/storage-migration/jobs/{id}/run` — 执行或续跑（幂等、可重试；对象丢失/被改动会从旧文件重写再校验）。`cutover` 态禁止重跑 → `409 CUTOVER_ACTIVE`。
-- `GET /api/admin/storage-migration/jobs/{id}/items` — `{ items: [...] }` 条目清单（状态 `pending|migrated|failed|blocked`、`itemKind`、`sourceRef`、`targetObjectKey`（仅管理员可见）、`detail` 等）。
-- `POST /api/admin/storage-migration/cutover` — body `{ jobId }`；服务端只读复核对象/元数据/归属/引用后切换。不通过 → `409 CUTOVER_BLOCKED`（任务转 `failed`，`phase` 仍为 `legacy`）；成功 → `phase=cutover`、`legacyEndpointsEnabled=false`。已有活动任务/非最新任务等按 `409`（`CUTOVER_ACTIVE`/`JOB_MISMATCH`）。
-- `POST /api/admin/storage-migration/rollback` — body `{ jobId }`（须当前生效任务）；成功 → `phase=rolled_back`、`legacyEndpointsEnabled=true`，旧文件原位保留、新对象与逻辑元数据保留（不丢数据）。`409 JOB_MISMATCH`、`409 NOT_IN_CUTOVER`、`404`。
-- 常见条目阻断码：`OWNER_NOT_FOUND`、`UNRESOLVED_REFERENCE`、`MENTION_CHANGED`、`CONTENT_CORRUPT`、`UNSUPPORTED_MEDIA`、`EMPTY_CONTENT`、`CONTENT_TOO_LARGE`、`PATH_CONFLICT`、`CANONICAL_CONFLICT`、`VERIFY_OBJECT_MISSING`、`VERIFY_SIZE_MISMATCH`、`VERIFY_CHECKSUM_MISMATCH`、`VERIFY_OWNERSHIP_MISMATCH`、`VERIFY_REFERENCE_*`。
-
+- **引用式生成输入**：按项目成员权限从逻辑文件层读取参考素材。
+- **媒体生成**：提交和列出任务使用 `projectId`，按发起人校验查看、取消权限。
 #### 3.9.9 本组新增通用错误码与语义
 | 错误码 | HTTP | 含义 |
 | :--- | :--- | :--- |
@@ -1919,43 +1759,7 @@ sequenceDiagram
 | `IDEMPOTENCY_CONFLICT` | 409 | 同一幂等键被不同请求体使用 |
 | `SCOPE_CHANGED` | 409 | 授权分析的对象/范围在授权时已变化（分析落 `failed`，保留调用计数） |
 | `ASSET_IN_USE` | 409 | 素材被进行中引用阻断删除 |
-| `LEGACY_STORAGE_DISABLED` | 409 | 切换后调用了旧本地存储接口 |
-| `CUTOVER_BLOCKED` / `CUTOVER_ACTIVE` / `MIGRATION_ALREADY_ACTIVE` / `JOB_MISMATCH` / `NOT_IN_CUTOVER` | 409 | 迁移状态机冲突 |
-| `INVALID_JOB_ID` | 400 | 迁移任务 ID 缺失或格式非法 |
 | `FILE_TOO_LARGE` | 413 | 上传或生成产物体积超限 |
 | `NOT_FOUND` | 404 | 资源不存在或对调用者不可见（含他人私有素材、非成员项目） |
 
-## 4. 历史决议台账与实现参数（TBD List）
-
-### 4.1 已锁定基准决策台账（Resolved Decisions）
-
-以下记录为历史演进依据，现行接口以相关契约章节及实现核实。决议按版本保留。DEC-16 已取代 DEC-05、DEC-08 及 DEC-11 中有关跨进程转发、配置双写、运行时会话目录和脚本加载的旧规定。认证、权限、个人数据隔离与余额订阅规则继续生效。
-
-| 决议编号 | 关联范围 | 已锁定工程决策内容 |
-| :--- | :--- | :--- |
-| **DEC-01** | 路由清理 | 删除 `apps/agentRuntime` 目录树中残留的 `/api/singleAgent/*` 描述，同步清理阶段路线图中的过时路由引用。 |
-| **DEC-02** | `POST /api/ai/media/balance`<br/>`GET /api/ai/media/balanceEvents` | 保留这两个接口，仅用于查询第三方媒体供应商自身的余额及相关事件（通过 `.ts` 供应商可选的 `getBalance` 钩子），不涉及任何自有平台的充值、扣费、套餐或余额账本。 |
-| **DEC-03** | `PUT /api/settings/save` | 不再校验或保存 `desktopUpdateSource`、`desktopUpdateCustomUrl` 和 `mcp` 专属字段；旧客户端若仍传入这些字段，服务端直接忽略且不持久化、不生效。 |
-| **DEC-04** | `GET /api/plugins/export` | 接口路径保持不变，`type` 参数仅允许 `"skill"`，不再支持 `"node"`、`"tool"`、`"agent"`、`"ext"`。 |
-| **DEC-05** | 历史配置同步与服务间鉴权（已由 DEC-16 取代） | PostgreSQL 是配置、供应商及元数据的唯一权威数据源，Spring Boot 是唯一写入口；数据库事务提交后通过临时文件+原子替换同步至共享 `data/` 目录（失败必须支持重试与恢复，不能静默忽略；Bun Runtime 必须基于版本检测刷新内存缓存，不得长期使用过期配置）。Java 与 Bun 内部 HTTP 调用通过环境变量 `TOONFLOW_INTERNAL_TOKEN` 鉴权，严禁暴露给前端；MVP 不引入额外 RPC 同步机制。 |
-| **DEC-06** | 文件资源管理器定位 | 首发版本不保留 `POST /api/workspaces/files/reveal`，不支持通过宿主 OS 文件管理器定位文件；保留应用内的服务端目录浏览（`GET /api/workspaces/list`）与 `POST /api/workspaces/selectDirectory`。 |
-| **DEC-07** | `sys_personalization` 唯一权威表（原 `TBD-01`） | 使用 `sys_personalization` 作为 `memory` 和 `agents` 文本及其 SHA-256 `revision` 的唯一权威数据源，不在 `sys_setting` 中重复存储；`data/users/<userId>/memories/memory.md` 和 `data/users/<userId>/AGENTS.md` 作为派生文件快照。 |
-| **DEC-08** | 配置同步重试、启动对账、持续恢复与可观测性（原 `TBD-02`） | 保留同步失败重试、启动时全量对账、后台持续恢复和同步状态可观测的要求；具体重试次数及退避间隔属于实现参数，不在 PRD 中锁死，但必须确保同步失败不会被静默忽略，Bun 不会长期使用过期配置。 |
-| **DEC-09** | `balanceEvents` 临时 `accountId` 失效重连机制（原 `TBD-03`） | 保留基于进程状态的临时 `accountId`；当 `GET /api/ai/media/balanceEvents` 返回账户失效的 `404` 时，前端重新调用 `POST /api/ai/media/balance` 获取新的 `accountId` 后重新连接事件流，并限制自动重试次数以避免无限重连；不为此引入持久化账户或确定性密钥机制。 |
-| **DEC-10** | 工作区唯一形态为服务端托管（`data/workspaces`） | 项目目录只能由服务端在 `data/workspaces` 下创建，客户端不再提交本机路径；`/api/workspaces/*` 的 `directory` 参数必须落在 `data/workspaces` 内（出界返回 `403`），与 `apps/agentRuntime` 的 `resolveWorkspace` 沙箱边界一致。项目列表权威数据来自 `workspace_project` 与 `workspace_project_member` 关系表（不暴露未登记目录，参见 `DEC-11`），`workspace_project.directory` 存相对 `data/workspaces` 的路径（历史绝对路径行按绝对路径兼容，目录命名按 `DEC-17`）；删除项目会连同 `data/workspaces/<projectId>` 及其中的画布与素材一并删除（不跟随符号链接，目录已不存在时幂等清理记录）。`POST /api/workspaces/selectDirectory` 保留仅为兼容，前端不再使用其 `native: true` 分支。 |
-| **DEC-11** | 多用户账号认证、个人独立算力空间与项目三级 RBAC 协作（`takeOnePrd.md` `v1.1.0`） | 1. **认证与会话**：采用「唯一用户名 + 密码」（免邮箱/短信验证码）+ `takeOneSession` HttpOnly Cookie（服务端存 SHA-256 摘要，默认 24h / 记住我 30d），仅 `auth/bootstrap`、`auth/register`、`auth/login` 公开，其余接口强制登录校验（兼容媒体流与 SSE）。<br/>2. **系统管理员与存量迁移**：首个注册用户自动成为 `admin` 并一次性认领全部 v1.0 存量无主项目与配置；`admin` 管控公开注册开关、用户启停/改密/强制级联删号（即时吊销会话并级联清理其作为 `owner` 的项目与个人空间）及 FFmpeg 下载/取消，**严禁 `admin` 越权穿透他人私有项目与个人 API Key**。<br/>3. **个人空间与算力隔离**：模型供应商、API Key、配置、记忆、个人素材库、自定义技能全面按 `userId` 隔离至 `data/users/<userId>/`，网关剥离伪造头后注入 `X-TakeOne-User-Id` 供 Bun `AsyncLocalStorage` 路由。<br/>4. **项目三级 RBAC 与会话隔离**：项目成员分 `owner` / `manager` / `editor` 三级（新增 5 个成员管理与转让接口，日常不再把未入库目录暴露给普通用户）；同项目多人并发复用 SHA-256 `revision` 乐观锁，Agent 会话按 `<workspace>/.agent/sessions/<userId>/` 独立隔离并消耗操作者个人模型算力。接口总数锁定为 **87 个**（Spring Boot 63 + Bun 协同/代理 24）。 |
-| **DEC-12** | v1.1 会话、首次引导、项目归属和密码 | 无效 Cookie 登出清除 Cookie 后返回 `401`；引导完成按账号保留，删光模型后仍可进入工作台；`owned` 按现任 `ownerUserId` 判定，项目台显示「我拥有的」；新密码统一校验 8–72 个 Unicode 码点并存为 Argon2id，集成期 PBKDF2 仅做兼容验证和升级。 |
-| **DEC-13** | 首页「导入项目」入口下线 | 项目唯一创建路径为服务端在 `data/workspaces` 下新建（`POST /api/workspaces/projects`），首页不再提供「选择服务器已有目录并打开为项目」的入口：前端删除「导入项目」按钮、`workspacePicker` 组件及 `openProject()` 的目录选择分支，不再调用 `GET /api/workspaces/list`。磁盘目录纳管如确有运维需要，由管理员在服务端侧处理，不作为面向终端用户的产品功能。 |
-| **DEC-14** | 彻底清理桌面/移动端遗留接口与桥接 | 下线移除服务端目录浏览接口 `GET /api/workspaces/list` 与宿主机原生文件夹选择接口 `POST /api/workspaces/selectDirectory`（删除 `WorkspaceDirectoryPicker`），全量接口总数锁定为 **85 个**（Spring Boot 61 + Bun 协同/代理 24，其中公开 3 个、需登录 82 个）。前端同步移除桌面/移动端平台桥接（`platform.ts`、`clipboard.ts` 桌面分支、`saveFile.ts` 桌面/移动分支、`browserCapabilities.ts`）、文件树「复制绝对路径」、上游 `api.toonflow.net` 匿名遥测上报及孤立废弃模块；共享包与根目录移除 Android/OHOS 兼容、桌面/移动端 CI 流水线与旧单容器 `Dockerfile`。 |
-| **DEC-15** | FFmpeg 系统运维与供应商在线调试权限 | FFmpeg 统一读取部署变量 `TAKEONE_FFMPEG_MODE`（默认 `auto`，另支持 `download`、`system`），个人设置中的遗留字段忽略。普通成员的状态响应只含 `ready`，管理员可读取安装详情和进度并下载、取消。移除全站通知接口，执行依赖缺失返回发起方。供应商 `/api/providers/debug/inspect` 与 `/api/providers/debug/run` 仅限系统管理员。接口共 84 个，其中 3 个公开。 |
-| **DEC-16** | AgentScope Java 单后端收敛与异步媒体任务状态机（`takeOnePrd.md` `v1.2.0`） | 1. **单后端收敛**：原由 Bun `apps/agentRuntime` 承载的 24 个接口全部收敛进 `apps/server`（JDK 21 虚拟线程 + Spring Boot 3 + AgentScope Java 2.x），原 Bun 代码归档至 `legacy/bun-agent-runtime` 分支并下线；`DataSnapshotSyncService` 默认关闭（`toonflow.snapshot.enabled=false`），不再依赖共享卷双写。<br/>2. **会话与 Multi-Agent**：`/api/agent/*` 会话与长期记忆落 PostgreSQL（`V3`: `agent_session` / `agent_message` / `agent_memory`），支持跨轮工具调用历史回灌与短剧领域 4 大专职子 Agent 并行/流水线编排。<br/>3. **声明式媒体引擎与异步状态机**：以声明式 JSON 模板 + SSRF 防护取代 `node:vm` 任意脚本执行；新增 4 个异步媒体任务端点：`POST /api/ai/media/tasks`（支持 `Idempotency-Key` 幂等提交）、`GET /api/ai/media/tasks/{id}`、`GET /api/ai/media/tasks`、`POST /api/ai/media/tasks/{id}/cancel`（落库 `V4`: `media_generation_task`），并完整保留原 `POST /api/ai/media/generate` 前导 `\n` 保活 Chunked JSON 兼容。全量接口总数锁定为 **88 个**（全部由 `apps/server` 原生提供，公开 3 个、需登录 85 个）。 |
-| **DEC-17** | 项目物理目录命名与存量迁移 | 项目物理目录统一采用 `data/workspaces/<projectId>`，`workspace_project.directory` 与接口 `path` 返回项目 ID 的十进制字符串，`directory` 仍返回规范化绝对路径。项目名称与物理目录解耦：`name` 仅作为显示名称，`trim` 后为 `1..56` 个 Unicode 字符且不得含控制字符，允许 Windows 文件名特殊字符与同名项目；项目 ID 唯一保证物理目录唯一。改名、成员加入和转让不移动目录。已有项目在服务启动时按数据库记录 `id` 迁移到 `<projectId>` 并同步更新 `workspace_project.directory`；数字目录冲突或互换时先使用 `data/workspaces/.project-migration-<projectId>` 暂存再完成迁移，目录已迁移但数据库未更新时按目标目录恢复。接口数量与字段不变。 |
-
-### 4.2 剩余待确认实现细节（Remaining Implementation-Level TBD Items）
-
-随着 `DEC-16` 落地，原 `TBD-IMP-01`（磁盘快照同步）与 `TBD-IMP-03`（Spring Boot ↔ Bun 内部转发）均已随单后端收敛而退役；保留以下实现级可调参数：
-
-| 编号 | 关联模块 | 实现参数说明 | 基准约束边界 |
-| :--- | :--- | :--- | :--- |
-| **`TBD-IMP-02`** | 前端 `GET /api/ai/media/balanceEvents` 404 重连控制器 | 当前前端收到 `404` 后间隔 1500 毫秒重新查询余额并订阅，最多连续重试 3 次。收到有效快照后重置计数。 | 必须满足 `DEC-09`：存在明确的重试上限，严禁出现无限 `404 -> balance -> balanceEvents` 死循环。 |
-| **`TBD-IMP-04`** | `/api/auth/login` 与 `/api/auth/register` 防爆破限流器 | 单 IP / 单用户名滑动窗口的最大允许失败次数（默认 10 次）、统计窗口时长（300s）与触发 `429` 后的冷却秒数（300s）。 | 通过 `application.yml` 可配置化，触发限流时统一返回 HTTP `429` 与 `{ retryAfterSeconds }`。 |
+当前版本边界见 [ADR 0008](adr/0008-current-configuration-only.md)。

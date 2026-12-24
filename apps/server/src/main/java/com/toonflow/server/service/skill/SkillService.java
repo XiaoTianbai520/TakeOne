@@ -8,7 +8,6 @@ import com.toonflow.server.common.BusinessException;
 import com.toonflow.server.common.PerPathMutexQueue;
 import com.toonflow.server.entity.SkillMeta;
 import com.toonflow.server.mapper.SkillMetaMapper;
-import com.toonflow.server.service.DataSnapshotSyncService;
 import com.toonflow.server.service.skill.SkillRepository.SkillFileRow;
 import com.toonflow.server.service.skill.SkillRepository.SkillItemRow;
 import com.toonflow.server.service.workspace.ProjectAccess;
@@ -67,13 +66,12 @@ public class SkillService {
     private final ObjectStorage storage;
     private final ProjectAccessService projectAccess;
     private final PerPathMutexQueue mutex;
-    private final DataSnapshotSyncService snapshots;
     /** 只读内置技能根目录（packages/skills），由配置提供、默认相对仓库根。 */
     private final List<Path> builtinDirectories;
 
     public SkillService(SkillPackage packages, SkillMetaMapper metaMapper, ObjectMapper json,
             PlatformTransactionManager transactionManager, SkillRepository repository, ObjectStorage storage,
-            ProjectAccessService projectAccess, PerPathMutexQueue mutex, DataSnapshotSyncService snapshots,
+            ProjectAccessService projectAccess, PerPathMutexQueue mutex,
             @Value("${toonflow.skills.builtin-dir:../../packages/skills}") String builtinDirectory) {
         this.packages = packages;
         this.metaMapper = metaMapper;
@@ -83,7 +81,6 @@ public class SkillService {
         this.storage = storage;
         this.projectAccess = projectAccess;
         this.mutex = mutex;
-        this.snapshots = snapshots;
         List<Path> configured = java.util.Arrays.stream(builtinDirectory.split(","))
                 .map(String::trim).filter(value -> !value.isEmpty())
                 .map(value -> Path.of(value).toAbsolutePath().normalize()).toList();
@@ -363,7 +360,6 @@ public class SkillService {
                 LOG.warn("event=skill_object_cleanup_failed skill={} errorType={}", name,
                         exception.getClass().getSimpleName());
             }
-            syncSnapshot(target);
             return null;
         });
     }
@@ -388,7 +384,6 @@ public class SkillService {
                 }
                 if (SCOPE_PERSONAL.equals(target.scope())) {
                     mirrorMeta(userId, name, existing.description(), enabled, parseOrder(existing.fileOrderJson()));
-                    syncSnapshot(target);
                 }
                 return Map.of("name", name, "enabled", enabled, "scope", target.scope());
             }
@@ -401,7 +396,6 @@ public class SkillService {
                 mirrorMeta(userId, name, manifest.description(), enabled, null);
                 return null;
             });
-            syncSnapshot(target);
             return Map.of("name", name, "enabled", enabled, "scope", SCOPE_BUILTIN);
         });
     }
@@ -602,7 +596,6 @@ public class SkillService {
                 }
                 return null;
             });
-            syncSnapshot(target);
             return null;
         });
     }
@@ -733,7 +726,6 @@ public class SkillService {
             }
             throw exception;
         }
-        syncSnapshot(target);
     }
 
     private void materialize(SkillItemRow skill, Path root) throws IOException {
@@ -853,7 +845,7 @@ public class SkillService {
                 .eq(SkillMeta::getUserId, userId).eq(SkillMeta::getSkillName, name));
     }
 
-    /** 个人自定义技能元数据镜像到 skill_meta（快照 / 旧接口兼容）；author 为当前写入者。 */
+    /** 记录当前用户的技能元数据，author 为当前写入者。 */
     private void mirrorMeta(long userId, String name, String description, boolean enabled, JsonNode fileOrder) {
         SkillMeta previous = findMeta(userId, name);
         SkillMeta meta = new SkillMeta();
@@ -876,17 +868,6 @@ public class SkillService {
     private void deleteMeta(long userId, String name) {
         metaMapper.delete(new LambdaQueryWrapper<SkillMeta>()
                 .eq(SkillMeta::getUserId, userId).eq(SkillMeta::getSkillName, name));
-    }
-
-    private void syncSnapshot(Target target) {
-        if (!SCOPE_PERSONAL.equals(target.scope())) {
-            return;
-        }
-        try {
-            snapshots.syncAfterCommit(target.userId());
-        } catch (RuntimeException exception) {
-            LOG.warn("event=skill_snapshot_sync_failed errorType={}", exception.getClass().getSimpleName());
-        }
     }
 
     // ------------------------------------------------------------------ 内部实现：内置只读技能
@@ -990,10 +971,5 @@ public class SkillService {
 
     public record SkillSummary(String name, String version, String displayName, String description, String author,
             String github, boolean enabled, String scope) {
-        /** 兼容旧调用与既有测试的 7 参构造（scope 缺省为个人技能）。 */
-        public SkillSummary(String name, String version, String displayName, String description, String author,
-                String github, boolean enabled) {
-            this(name, version, displayName, description, author, github, enabled, SCOPE_PERSONAL);
-        }
     }
 }

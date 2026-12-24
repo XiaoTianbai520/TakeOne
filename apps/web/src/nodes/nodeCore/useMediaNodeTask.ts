@@ -1,3 +1,4 @@
+import { requireProjectId } from "@/lib/projectId";
 import { computed, ref } from "vue";
 import { currentUser } from "@/stores/auth";
 import {
@@ -103,7 +104,7 @@ export function useMediaNodeTask<T extends "image" | "video" | "audio">(options:
 
     const submitted = await submitMediaTask(
       options.mediaType,
-      { ...input, directory },
+      { ...input, projectId: requireProjectId(directory) },
       createIdempotencyKey(options.nodeId),
       controller.signal,
     );

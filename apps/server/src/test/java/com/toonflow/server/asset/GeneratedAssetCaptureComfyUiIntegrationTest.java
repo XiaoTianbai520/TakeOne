@@ -186,7 +186,7 @@ class GeneratedAssetCaptureComfyUiIntegrationTest extends AbstractServerIntegrat
 
         // 3) 权威字节在 RustFS 逻辑工作区
         WorkspaceFileService files = bean(WorkspaceFileService.class);
-        WorkspaceFileService.OpenedFile opened = files.open(project.id(), "", logicalPath, creatorId);
+        WorkspaceFileService.OpenedFile opened = files.open(project.id(), logicalPath, creatorId);
         try (var stream = opened.stream()) {
             assertThat(stream.readAllBytes()).isEqualTo(PNG_1X1);
         }
@@ -238,7 +238,7 @@ class GeneratedAssetCaptureComfyUiIntegrationTest extends AbstractServerIntegrat
 
             WorkspaceFileService files = bean(WorkspaceFileService.class);
             for (String path : List.of(firstPath, secondPath)) {
-                WorkspaceFileService.OpenedFile opened = files.open(project.id(), "", path, creatorId);
+                WorkspaceFileService.OpenedFile opened = files.open(project.id(), path, creatorId);
                 try (var stream = opened.stream()) {
                     assertThat(stream.readAllBytes()).isEqualTo(PNG_1X1);
                 }
@@ -269,13 +269,13 @@ class GeneratedAssetCaptureComfyUiIntegrationTest extends AbstractServerIntegrat
         TestHttp.Response project = creator.request("POST", "/api/workspaces/projects",
                 Map.of("name", label + "-" + Long.toHexString(System.nanoTime() & 0xffffffL)));
         assertThat(project.status()).as(project.raw()).isEqualTo(200);
-        return new Project(project.data().path("id").asLong(), project.data().path("directory").asText());
+        return new Project(project.data().path("id").asLong(), project.data().path("id").asText());
     }
 
     private TestHttp.Response submitTask(Project project, String outputDirectory, String idempotencyKey)
             throws Exception {
         Map<String, Object> body = new LinkedHashMap<>();
-        body.put("directory", project.key());
+        body.put("projectId", project.id());
         body.put("mediaType", "image");
         body.put("providerId", instanceId);
         body.put("modelId", MODEL_ID);

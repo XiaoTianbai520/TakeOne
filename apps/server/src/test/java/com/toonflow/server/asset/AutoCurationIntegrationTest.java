@@ -1033,7 +1033,7 @@ class AutoCurationIntegrationTest extends AbstractServerIntegrationTest {
                 .contains("data:image/png;base64," + imageBase64);
 
         // ---- 音频：OpenAI 兼容协议发送 input_audio；Anthropic 协议在授权前明确拒绝
-        byte[] audioBytes = wavBytes();
+        byte[] audioBytes = MediaHeaders.wavBytes();
         String audioBase64 = java.util.Base64.getEncoder().encodeToString(audioBytes);
         String audioAsset = upload(alice, "project", projectId, "配音.wav", "audio/wav", audioBytes).path("id")
                 .asText();
@@ -1061,7 +1061,7 @@ class AutoCurationIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(stub.calls.get()).as("协议不支持音频时必须零模型调用").isEqualTo(3);
 
         // ---- 视频：当前协议均不支持视频原件，在授权前明确提示并允许继续手动整理
-        byte[] videoBytes = mp4Bytes();
+        byte[] videoBytes = MediaHeaders.mp4Bytes();
         String videoAsset = upload(alice, "project", projectId, "分镜.mp4", "video/mp4", videoBytes).path("id")
                 .asText();
         TestHttp.Response videoRejected = alice.request("POST", CURATION + "/analyses",
@@ -1774,31 +1774,6 @@ class AutoCurationIntegrationTest extends AbstractServerIntegrationTest {
         byte[] bytes = new byte[size];
         byte[] signature = { (byte) 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A };
         System.arraycopy(signature, 0, bytes, 0, signature.length);
-        return bytes;
-    }
-
-    private static byte[] wavBytes() {
-        byte[] bytes = new byte[44];
-        System.arraycopy("RIFF".getBytes(StandardCharsets.US_ASCII), 0, bytes, 0, 4);
-        bytes[4] = 36;
-        System.arraycopy("WAVE".getBytes(StandardCharsets.US_ASCII), 0, bytes, 8, 4);
-        System.arraycopy("fmt ".getBytes(StandardCharsets.US_ASCII), 0, bytes, 12, 4);
-        bytes[16] = 16;
-        bytes[20] = 1;
-        bytes[22] = 1;
-        bytes[24] = 0x44;
-        bytes[25] = (byte) 0xAC;
-        bytes[28] = (byte) 0x88;
-        bytes[29] = 0x58;
-        bytes[34] = 16;
-        System.arraycopy("data".getBytes(StandardCharsets.US_ASCII), 0, bytes, 36, 4);
-        return bytes;
-    }
-
-    private static byte[] mp4Bytes() {
-        byte[] bytes = new byte[32];
-        bytes[3] = 0x20;
-        System.arraycopy("ftypisom".getBytes(StandardCharsets.US_ASCII), 0, bytes, 4, 8);
         return bytes;
     }
 

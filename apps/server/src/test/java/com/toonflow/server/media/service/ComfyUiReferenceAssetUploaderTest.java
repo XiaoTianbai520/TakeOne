@@ -4,8 +4,6 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpServer;
 import com.toonflow.server.common.BusinessException;
-import com.toonflow.server.common.PathSandbox;
-import com.toonflow.server.common.PerPathMutexQueue;
 import com.toonflow.server.media.service.ComfyUiInstanceService.ResolvedComfyUiInstance;
 import com.toonflow.server.media.service.ComfyUiWorkflowCompiler.UploadedReferences;
 import java.io.ByteArrayOutputStream;
@@ -38,6 +36,18 @@ class ComfyUiReferenceAssetUploaderTest {
     };
 
     private final ObjectMapper objectMapper = new ObjectMapper();
+
+    private static ComfyUiReferenceAssetUploader.ReferenceResolver resolverFor(Path root) {
+        Path normalizedRoot = root.toAbsolutePath().normalize();
+        return (pathText, maxBytes) -> {
+            Path file = normalizedRoot.resolve(pathText).normalize();
+            if (!file.startsWith(normalizedRoot) || !Files.isRegularFile(file)) {
+                return null;
+            }
+            return new ComfyUiReferenceAssetUploader.ResolvedReference(
+                    Files.readAllBytes(file), file.getFileName().toString());
+        };
+    }
 
     private static byte[] buildWavBytes(double durationSec) {
         int sampleRate = 16000;
@@ -134,9 +144,7 @@ class ComfyUiReferenceAssetUploaderTest {
                     Map.of("Authorization", "Bearer ref-secret-001"), Set.of("ref-secret-001"));
 
             ComfyUiReferenceAssetUploader uploader = new ComfyUiReferenceAssetUploader(
-                    new PathSandbox(new PerPathMutexQueue()),
-                    new MediaNetworkGuard(true),
-                    objectMapper);
+                    new MediaNetworkGuard(true), objectMapper);
 
             JsonNode def = objectMapper.readTree("""
                     {
@@ -157,7 +165,7 @@ class ComfyUiReferenceAssetUploaderTest {
                     }
                     """);
 
-            UploadedReferences uploaded = uploader.uploadAll(instance, def, payload, projectDir);
+            UploadedReferences uploaded = uploader.uploadAll(instance, def, payload, resolverFor(projectDir));
             assertEquals(3, uploadedBodies.size());
             assertEquals("takeone/remote_1.bin", uploaded.images().get(0).remoteFilename());
             assertEquals("takeone/remote_2.bin", uploaded.videos().get(0).remoteFilename());
@@ -200,9 +208,7 @@ class ComfyUiReferenceAssetUploaderTest {
                     "cui_sec", "安全校验实例", "personal", 1L, baseUrl, baseUrl, "comfyui:" + baseUrl,
                     Map.of(), Set.of());
             ComfyUiReferenceAssetUploader uploader = new ComfyUiReferenceAssetUploader(
-                    new PathSandbox(new PerPathMutexQueue()),
-                    new MediaNetworkGuard(true),
-                    objectMapper);
+                    new MediaNetworkGuard(true), objectMapper);
 
             JsonNode def = objectMapper.readTree("""
                     {
@@ -219,14 +225,15 @@ class ComfyUiReferenceAssetUploaderTest {
             JsonNode traversalPayload = objectMapper.readTree("""
                     { "images": [{ "path": "../projB/secret.png", "mimeType": "image/png" }] }
                     """);
-            assertThrows(BusinessException.class, () -> uploader.uploadAll(instance, def, traversalPayload, projectA));
+            assertThrows(BusinessException.class,
+                    () -> uploader.uploadAll(instance, def, traversalPayload, resolverFor(projectA)));
 
             // 2. 伪造图片魔数必须被拦截
             JsonNode fakeImgPayload = objectMapper.readTree("""
                     { "images": [{ "path": "refs/fake.png", "mimeType": "image/png" }] }
                     """);
             BusinessException fakeEx = assertThrows(BusinessException.class,
-                    () -> uploader.uploadAll(instance, def, fakeImgPayload, projectA));
+                    () -> uploader.uploadAll(instance, def, fakeImgPayload, resolverFor(projectA)));
             assertEquals(400, fakeEx.getStatus());
 
             // 3. 音频时长短于 2.0s 必须在上传前拦截
@@ -234,7 +241,7 @@ class ComfyUiReferenceAssetUploaderTest {
                     { "audios": [{ "path": "refs/short.wav", "mimeType": "audio/wav" }] }
                     """);
             BusinessException durEx = assertThrows(BusinessException.class,
-                    () -> uploader.uploadAll(instance, def, shortAudioPayload, projectA));
+                    () -> uploader.uploadAll(instance, def, shortAudioPayload, resolverFor(projectA)));
             assertEquals(400, durEx.getStatus());
             assertTrue(durEx.getMessage().contains("时长"));
 
@@ -247,9 +254,7 @@ class ComfyUiReferenceAssetUploaderTest {
     @Test
     void rejectsEmptyDataUrlWith400AndOversizedBase64With413BeforeDecode() throws Exception {
         ComfyUiReferenceAssetUploader uploader = new ComfyUiReferenceAssetUploader(
-                new PathSandbox(new PerPathMutexQueue()),
-                new MediaNetworkGuard(true),
-                objectMapper);
+                new MediaNetworkGuard(true), objectMapper);
         JsonNode def = objectMapper.readTree("""
                 {
                   "inputs": {
@@ -276,5 +281,34 @@ class ComfyUiReferenceAssetUploaderTest {
         BusinessException tooLargeEx = assertThrows(BusinessException.class,
                 () -> uploader.validateOnly(def, oversizedPayload, null));
         assertEquals(413, tooLargeEx.getStatus());
+    }
+
+    @Test
+    void rejectsMissingLogicalReferenceWithoutFallingBackToLegacyLocalDirectory(@TempDir Path tempDir) throws Exception {
+        Path localProject = tempDir.resolve("projA");
+        Files.createDirectories(localProject.resolve("refs"));
+        Files.write(localProject.resolve("refs/local-only.png"), TINY_PNG);
+
+        ComfyUiReferenceAssetUploader uploader = new ComfyUiReferenceAssetUploader(
+                new MediaNetworkGuard(true), objectMapper);
+        JsonNode def = objectMapper.readTree("""
+                {
+                  "inputs": {
+                    "referenceInputs": {
+                      "images": { "enabled": true, "minCount": 1, "maxCount": 1 }
+                    }
+                  }
+                }
+                """);
+        JsonNode payload = objectMapper.readTree("""
+                { "images": [{ "path": "refs/local-only.png", "mimeType": "image/png" }] }
+                """);
+
+        BusinessException missing = assertThrows(BusinessException.class,
+                () -> uploader.validateOnly(def, payload, (pathText, maxBytes) -> null));
+        assertEquals(404, missing.getStatus());
+        BusinessException noResolver = assertThrows(BusinessException.class,
+                () -> uploader.validateOnly(def, payload, null));
+        assertEquals(403, noResolver.getStatus());
     }
 }

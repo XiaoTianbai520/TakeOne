@@ -6,7 +6,6 @@ import com.toonflow.server.common.BusinessException;
 import com.toonflow.server.common.RevisionUtils;
 import com.toonflow.server.entity.SysPersonalization;
 import com.toonflow.server.mapper.SysPersonalizationMapper;
-import com.toonflow.server.service.DataSnapshotSyncService;
 import java.time.OffsetDateTime;
 import java.util.Map;
 import java.util.Objects;
@@ -16,20 +15,18 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
-/** 正文仅写 sys_personalization，磁盘文件由提交后的快照同步器派生。 */
+/** 正文仅写 sys_personalization。 */
 @Service
 public class PersonalizationService {
     private static final int MAX_LENGTH = 20000;
     private final SysPersonalizationMapper mapper;
-    private final DataSnapshotSyncService snapshotSync;
     private final TransactionTemplate transaction;
     private final Map<String, ReentrantLock> locks = Map.of(
             "memory", new ReentrantLock(true), "agents", new ReentrantLock(true));
 
-    public PersonalizationService(SysPersonalizationMapper mapper, DataSnapshotSyncService snapshotSync,
+    public PersonalizationService(SysPersonalizationMapper mapper,
             PlatformTransactionManager transactionManager) {
         this.mapper = mapper;
-        this.snapshotSync = snapshotSync;
         this.transaction = new TransactionTemplate(transactionManager);
     }
 
@@ -62,11 +59,9 @@ public class PersonalizationService {
         ReentrantLock lock = locks.get(document);
         lock.lock();
         try {
-            // 锁包住事务提交与同步回调，避免同文档下一次写入先于本次提交。
-            Saved saved = Objects.requireNonNull(
+            // 锁包住事务提交，避免同文档下一次写入先于本次提交。
+            return Objects.requireNonNull(
                     transaction.execute(status -> saveDocument(userId, document, revision, next)));
-            // 事务已提交：调用方在响应写出前 flush，确保 memory.md / AGENTS.md 已落盘。
-            return saved.snapshot();
         } catch (DuplicateKeyException exception) {
             // 首次保存若被其他进程抢先插入，同样属于 CAS 冲突；事务已回滚。
             throw stale();
@@ -75,7 +70,7 @@ public class PersonalizationService {
         }
     }
 
-    private Saved saveDocument(long userId, String document, String revision, DocumentSnapshot next) {
+    private DocumentSnapshot saveDocument(long userId, String document, String revision, DocumentSnapshot next) {
         SysPersonalization current = find(userId, document);
         String currentContent = current == null ? "" : current.getContent();
         if (!revision.equals(RevisionUtils.sha256(currentContent))) {
@@ -102,12 +97,7 @@ public class PersonalizationService {
                 throw stale();
             }
         }
-        DataSnapshotSyncService.UserSync sync = snapshotSync.synchronousAfterCommit(userId);
-        return new Saved(next, sync);
-    }
-
-    /** saveDocument 的返回：快照 + 提交后同步句柄。 */
-    private record Saved(DocumentSnapshot snapshot, DataSnapshotSyncService.UserSync sync) {
+        return next;
     }
 
     private SysPersonalization find(long userId, String document) {

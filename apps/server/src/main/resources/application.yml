@@ -14,7 +14,7 @@ spring:
     virtual:
       enabled: true
   datasource:
-    url: ${TOONFLOW_DB_URL:jdbc:postgresql://192.168.1.102:5432/toonflow}
+    url: ${TOONFLOW_DB_URL:jdbc:postgresql://192.168.1.102:5432/TakeOne}
     username: ${TOONFLOW_DB_USERNAME:root}
     password: ${TOONFLOW_DB_PASSWORD:}
   flyway:
@@ -30,14 +30,8 @@ mybatis-plus:
     banner: false
 toonflow:
   data-dir: ${TOONFLOW_DATA_DIR:../../data}
-  agent:
-    engine: ${TOONFLOW_AGENT_ENGINE:agentscope}
   ffmpeg:
     mode: ${TAKEONE_FFMPEG_MODE:auto}
-  # 内部受信调用的额外来源主机名（逗号分隔）；默认空，仅信任回环地址。
-  # Docker Compose 双容器部署时配置为 agentRuntime，按解析出的精确 IP 比对，不信任网段。
-  # 注意：远程地址已由 Tomcat 阀门按受信代理还原，仅回环 Nginx 写入的转发头会生效。
-  trusted-internal-hosts: ${TOONFLOW_TRUSTED_INTERNAL_HOSTS:}
   auth:
     # auto：按还原后的请求协议附加 Secure（HTTPS 或受信代理声明 X-Forwarded-Proto: https）；true/false 强制。
     cookie-secure: ${TOONFLOW_COOKIE_SECURE:auto}
@@ -47,15 +41,8 @@ toonflow:
       window-seconds: ${TOONFLOW_AUTH_WINDOW_SECONDS:300}
       cooldown-seconds: ${TOONFLOW_AUTH_COOLDOWN_SECONDS:300}
   media:
-    engine: ${TOONFLOW_MEDIA_ENGINE:java}
     allow-private-network: ${TOONFLOW_MEDIA_ALLOW_PRIVATE_NETWORK:false}
     credential-secret: ${TOONFLOW_MEDIA_CREDENTIAL_SECRET:}
-  snapshot:
-    enabled: ${TOONFLOW_SNAPSHOT_ENABLED:false}
-    max-attempts: ${TOONFLOW_SNAPSHOT_MAX_ATTEMPTS:3}
-    initial-backoff-ms: ${TOONFLOW_SNAPSHOT_BACKOFF_MS:50}
-    recovery-delay-ms: ${TOONFLOW_SNAPSHOT_RECOVERY_DELAY_MS:5000}
-    reconciliation-delay-ms: ${TOONFLOW_SNAPSHOT_RECONCILIATION_DELAY_MS:60000}
   # RustFS / S3 兼容对象存储。凭据默认留空：未配置时服务仍可启动，只有真正访问素材库时才报存储不可用。
   # 凭据只允许通过环境变量或仓库根 .env.local 提供，禁止写入 tracked 文件。
   storage:

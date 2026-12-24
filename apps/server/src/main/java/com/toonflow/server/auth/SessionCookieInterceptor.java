@@ -36,31 +36,18 @@ public class SessionCookieInterceptor implements HandlerInterceptor {
     private final SysUserMapper userMapper;
     private final SessionCookieService cookies;
     private final ObjectMapper json;
-    /** 与 UserIdentity 共用的内部受信判定器：常量时间令牌比较 + 回环/显式受信主机。 */
-    private final InternalTrustVerifier internalTrust;
 
     public SessionCookieInterceptor(SysUserSessionMapper sessionMapper, SysUserMapper userMapper,
-            SessionCookieService cookies, ObjectMapper json, InternalTrustVerifier internalTrust) {
+            SessionCookieService cookies, ObjectMapper json) {
         this.sessionMapper = sessionMapper;
         this.userMapper = userMapper;
         this.cookies = cookies;
         this.json = json;
-        this.internalTrust = internalTrust;
     }
 
     @Override
     public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) throws IOException {
         String path = request.getRequestURI();
-        boolean trustedInternal = !LOGOUT_PATH.equals(path) && internalTrust.isTrusted(request);
-        if (trustedInternal && isRequestedUserDisabled(request)) {
-            // 受信内部调用指向的账号已被禁用 / 删除：拒绝其继续以该身份读写个人空间。
-            write(response, 401, Map.of("code", "USER_DISABLED"), "账号已被禁用，请联系管理员");
-            return false;
-        }
-        if (trustedInternal) {
-            // 仅在受信来源 + 正确内部令牌时跳过 Cookie 校验；用户由 UserIdentity 按 X-TakeOne-User-Id 路由。
-            return true;
-        }
         if (PUBLIC_PATHS.contains(path) || isCorsPreflight(request)) {
             return true;
         }
@@ -107,19 +94,6 @@ public class SessionCookieInterceptor implements HandlerInterceptor {
         }
         write(response, 401, Map.of("code", "UNAUTHENTICATED"), "未登录或登录已过期");
         return false;
-    }
-
-    /**
-     * 受信内部调用指向的账号已被禁用 / 删除时，返回 USER_DISABLED，
-     * 避免 Runtime 以已失效的用户身份继续代其读写个人空间。
-     */
-    private boolean isRequestedUserDisabled(HttpServletRequest request) {
-        String header = request.getHeader("X-TakeOne-User-Id");
-        if (header == null || !header.matches("^[1-9]\\d*$")) {
-            return false;
-        }
-        SysUser user = userMapper.selectById(Long.parseLong(header));
-        return user == null || !"active".equals(user.getStatus());
     }
 
     private boolean isCorsPreflight(HttpServletRequest request) {

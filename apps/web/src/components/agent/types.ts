@@ -1,4 +1,4 @@
-// 前端 Agent 契约：与 apps/agentRuntime/src/agent/runtime/types.ts 的 NDJSON 事件帧严格一一对应。
+// 前端 Agent 契约：与 Java Agent 运行时 的 NDJSON 事件帧严格一一对应。
 // 这里只放浏览器可直接使用的纯类型，禁止引入 Bun / Node 运行时依赖，供会话、流式回复、@ 引用与工具卡片共用。
 
 export type AgentQuestionField = {
@@ -35,21 +35,8 @@ export type AgentMention = {
     | { kind: "canvas"; canvasId: string; canvasName: string; nodeId: string; nodeName: string; outputId: string; outputName: string }
     | {
         kind: "asset";
-        /** 旧版全局素材的工作区相对路径；素材库引用可缺省。 */
-        path?: string;
-        /** 素材库引用的稳定标识；存在时优先按它解析，避免改名或旧链接过期导致失效。 */
-        assetId?: string;
-        scope?: "personal" | "project";
-        projectId?: number | null;
-        folderId?: string | null;
-        version?: number;
-      }
-    | {
-        /** 旧版迁移器写入的历史素材库引用格式；稳定 assetId 与新版一致，仅 kind 不同。 */
-        kind: "assetLibrary";
         assetId: string;
         scope?: "personal" | "project";
-        path?: string;
         projectId?: number | null;
         folderId?: string | null;
         version?: number;

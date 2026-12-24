@@ -25,11 +25,11 @@ public class AgentModelFactory {
     public static final int DEFAULT_MAX_OUTPUT_TOKENS = 16_384;
 
     private static final Set<String> OPENAI_PROTOCOLS = Set.of(
-            "openai", "openai-completions", "openai-responses");
+            "openai-completions", "openai-responses");
     private static final Set<String> DASHSCOPE_PROTOCOLS = Set.of(
             "dashscope", "dashscope-compatible");
     private static final Set<String> ANTHROPIC_PROTOCOLS = Set.of(
-            "anthropic", "anthropic-messages");
+            "anthropic-messages");
 
     private final AiLanguageProviderMapper providerMapper;
 

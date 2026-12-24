@@ -340,7 +340,7 @@ class WorkflowSnapshotIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(before.data().path("workflow").path("status").asText()).isEqualTo("AVAILABLE");
 
         // 输入被删除后：快照明确标记不可用，禁止复用
-        bean(WorkspaceFileService.class).remove(project.id(), "", "refs/char1.png", false, creatorId);
+        bean(WorkspaceFileService.class).remove(project.id(), "refs/char1.png", false, creatorId);
         TestHttp.Response afterResp = creator.request("GET", "/api/asset-library/assets/" + assetId, null);
         assertThat(afterResp.status()).as(afterResp.raw()).isEqualTo(200);
         JsonNode wf = afterResp.data().path("workflow");
@@ -363,7 +363,7 @@ class WorkflowSnapshotIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(restored.data().path("workflow").path("canReuse").asBoolean()).isTrue();
 
         // 再次删除并尝试复用：明确 409 INPUT_UNAVAILABLE，不产生草稿
-        bean(WorkspaceFileService.class).remove(project.id(), "", "refs/char1.png", false, creatorId);
+        bean(WorkspaceFileService.class).remove(project.id(), "refs/char1.png", false, creatorId);
         TestHttp.Response reuse = creator.request("POST", "/api/asset-library/assets/" + assetId + "/workflow/reuse",
                 Map.of(), Map.of("Idempotency-Key", "reuse-invalid-" + UUID.randomUUID()));
         assertError(reuse, 409, "INPUT_UNAVAILABLE");
@@ -390,7 +390,7 @@ class WorkflowSnapshotIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(added.status()).as(added.raw()).isEqualTo(200);
 
         Map<String, Object> body = new LinkedHashMap<>();
-        body.put("directory", project.key());
+        body.put("projectId", project.id());
         body.put("mediaType", "image");
         body.put("providerId", instanceId);
         body.put("modelId", PRIVATE_MODEL_ID);
@@ -496,7 +496,7 @@ class WorkflowSnapshotIntegrationTest extends AbstractServerIntegrationTest {
         writeWorkspaceFile(project, "refs/char1.png");
         String prompt = "生成后再决定保存上游工作流 57ae";
         Map<String, Object> body = new LinkedHashMap<>();
-        body.put("directory", project.key());
+        body.put("projectId", project.id());
         body.put("mediaType", "image");
         body.put("providerId", instanceId);
         body.put("modelId", LATE_MODEL_ID);
@@ -629,7 +629,7 @@ class WorkflowSnapshotIntegrationTest extends AbstractServerIntegrationTest {
         Project project = newProject("snap-private-strict");
         addMember(creator, project.id(), editorName, "editor");
         Map<String, Object> body = new LinkedHashMap<>();
-        body.put("directory", project.key());
+        body.put("projectId", project.id());
         body.put("mediaType", "image");
         body.put("providerId", instanceId);
         body.put("modelId", "privStrictFlowImg");
@@ -718,7 +718,7 @@ class WorkflowSnapshotIntegrationTest extends AbstractServerIntegrationTest {
         TestHttp.Response project = creator.request("POST", "/api/workspaces/projects",
                 Map.of("name", label + "-" + Long.toHexString(System.nanoTime() & 0xffffffL)));
         assertThat(project.status()).as(project.raw()).isEqualTo(200);
-        return new Project(project.data().path("id").asLong(), project.data().path("directory").asText());
+        return new Project(project.data().path("id").asLong(), project.data().path("id").asText());
     }
 
     private void addMember(TestHttp actor, long projectId, String username, String role) throws Exception {
@@ -730,7 +730,7 @@ class WorkflowSnapshotIntegrationTest extends AbstractServerIntegrationTest {
     private Map<String, Object> taskBody(Project project, String outputDirectory, String idempotencyKey,
             String prompt, boolean preserveWorkflow) {
         Map<String, Object> body = new LinkedHashMap<>();
-        body.put("directory", project.key());
+        body.put("projectId", project.id());
         body.put("mediaType", "image");
         body.put("providerId", instanceId);
         body.put("modelId", MODEL_ID);
@@ -744,7 +744,7 @@ class WorkflowSnapshotIntegrationTest extends AbstractServerIntegrationTest {
     }
 
     private void writeWorkspaceFile(Project project, String path) throws Exception {
-        bean(WorkspaceFileService.class).write(project.id(), "", path, creatorId,
+        bean(WorkspaceFileService.class).write(project.id(), path, creatorId,
                 new ByteArrayInputStream(PNG_1X1), PNG_1X1.length, false, null, null);
     }
 

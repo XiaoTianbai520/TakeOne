@@ -10,8 +10,6 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.toonflow.server.common.BusinessException;
-import com.toonflow.server.common.PathSandbox;
-import com.toonflow.server.common.PerPathMutexQueue;
 import com.toonflow.server.media.service.ComfyUiBuiltinPresetContributor.BuiltinWorkflowPreset;
 import com.toonflow.server.media.service.ComfyUiWorkflowCompiler.CompiledWorkflow;
 import com.toonflow.server.media.service.ComfyUiWorkflowCompiler.UploadedReferenceItem;
@@ -52,7 +50,6 @@ class MiniMaxH3PresetContributorTest {
     @Test
     void exposesAllFiveLegacyH3PresetsPassingStaticValidationWithFourHourTimeoutAndClipPreferences() {
         assertEquals("minimaxH3", contributor.familyId());
-        assertEquals("h3Local3060", contributor.legacyProviderId());
         assertEquals("http://127.0.0.1:8188", contributor.defaultEndpointUrl());
 
         List<BuiltinWorkflowPreset> presets = contributor.presets();
@@ -64,8 +61,6 @@ class MiniMaxH3PresetContributorTest {
             ValidationResult check = validator.validateStaticOnly(preset.definition());
             assertTrue(check.valid(), "静态校验应通过：" + preset.presetId() + " errors=" + check.errors());
             assertEquals("video", preset.mediaType());
-            assertEquals("h3Local3060", preset.legacyProviderId());
-            assertEquals(preset.modelId(), preset.legacyModelId());
             assertEquals(14_400_000L, preset.definition().path("executionTimeoutMs").asLong());
             JsonNode prefs = preset.definition().path("modelPreferences");
             assertTrue(prefs.isArray() && prefs.size() == 1);
@@ -414,7 +409,15 @@ class MiniMaxH3PresetContributorTest {
 
         // 4. 校验文件级单文件与同类总时长约束（<2s / >15.05s / 总计 >15.05s 提交前拒绝）
         ComfyUiReferenceAssetUploader uploader = new ComfyUiReferenceAssetUploader(
-                new PathSandbox(new PerPathMutexQueue()), new MediaNetworkGuard(true), objectMapper);
+                new MediaNetworkGuard(true), objectMapper);
+        ComfyUiReferenceAssetUploader.ReferenceResolver resolver = (pathText, maxBytes) -> {
+            Path file = tempDir.resolve(pathText).normalize();
+            if (!Files.exists(file)) {
+                return null;
+            }
+            return new ComfyUiReferenceAssetUploader.ResolvedReference(
+                    Files.readAllBytes(file), file.getFileName().toString());
+        };
         Files.write(tempDir.resolve("ref.png"), VALID_PNG);
         Files.write(tempDir.resolve("short.mp4"), buildMp4WithDuration(1000, 1500)); // 1.5s < 2s
         Files.write(tempDir.resolve("ok8a.mp4"), buildMp4WithDuration(1000, 8000)); // 8s
@@ -426,7 +429,7 @@ class MiniMaxH3PresetContributorTest {
         ObjectNode shortVideoReq = objectMapper.createObjectNode().put("prompt", "短视频测试");
         shortVideoReq.putArray("videos").addObject().put("path", "short.mp4").put("mimeType", "video/mp4");
         BusinessException shortVidEx = assertThrows(BusinessException.class,
-                () -> uploader.validateOnly(r2v.definition(), shortVideoReq, tempDir));
+                () -> uploader.validateOnly(r2v.definition(), shortVideoReq, resolver));
         assertEquals(400, shortVidEx.getStatus());
 
         ObjectNode overTotalVideoReq = objectMapper.createObjectNode().put("prompt", "超总时长视频测试");
@@ -434,14 +437,14 @@ class MiniMaxH3PresetContributorTest {
         vids.addObject().put("path", "ok8a.mp4").put("mimeType", "video/mp4");
         vids.addObject().put("path", "ok8b.mp4").put("mimeType", "video/mp4");
         BusinessException totalVidEx = assertThrows(BusinessException.class,
-                () -> uploader.validateOnly(r2v.definition(), overTotalVideoReq, tempDir));
+                () -> uploader.validateOnly(r2v.definition(), overTotalVideoReq, resolver));
         assertEquals(400, totalVidEx.getStatus());
         assertTrue(totalVidEx.getMessage().contains("总时长"));
 
         ObjectNode shortAudioReq = objectMapper.createObjectNode().put("prompt", "短音频测试");
         shortAudioReq.putArray("images").addObject().put("path", "ref.png").put("mimeType", "image/png");
         shortAudioReq.putArray("audios").addObject().put("path", "short.wav").put("mimeType", "audio/wav");
-        assertThrows(BusinessException.class, () -> uploader.validateOnly(r2v.definition(), shortAudioReq, tempDir));
+        assertThrows(BusinessException.class, () -> uploader.validateOnly(r2v.definition(), shortAudioReq, resolver));
 
         ObjectNode overTotalAudioReq = objectMapper.createObjectNode().put("prompt", "超总时长音频测试");
         overTotalAudioReq.putArray("images").addObject().put("path", "ref.png").put("mimeType", "image/png");
@@ -449,7 +452,7 @@ class MiniMaxH3PresetContributorTest {
         auds.addObject().put("path", "ok8a.wav").put("mimeType", "audio/wav");
         auds.addObject().put("path", "ok8b.wav").put("mimeType", "audio/wav");
         BusinessException totalAudEx = assertThrows(BusinessException.class,
-                () -> uploader.validateOnly(r2v.definition(), overTotalAudioReq, tempDir));
+                () -> uploader.validateOnly(r2v.definition(), overTotalAudioReq, resolver));
         assertEquals(400, totalAudEx.getStatus());
         assertTrue(totalAudEx.getMessage().contains("总时长"));
     }

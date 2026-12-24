@@ -161,6 +161,7 @@
 </template>
 
 <script setup lang="ts">
+import { requireProjectId } from "@/lib/projectId";
 import { v4 } from "uuid";
 import { computed, inject, nextTick, onBeforeUnmount, reactive, ref, shallowRef, watch, type ComponentPublicInstance } from "vue";
 import { defaultRangeExtractor, measureElement, observeElementRect, useVirtualizer } from "@tanstack/vue-virtual";
@@ -509,7 +510,7 @@ async function deleteMessage(item: AgentMessage) {
       if (!directory || !props.sessionFile) throw new Error("请重新打开对话后再删除");
       const { data } = await axios.delete<{ code: number; data: AgentConversation; message?: string }>("/api/agent/message", {
         data: {
-          directory, sessionFile: props.sessionFile,
+          projectId: requireProjectId(directory), sessionFile: props.sessionFile,
           ...(item.replyTo ? { replyTo: item.replyTo } : { entryIds: [item.entryId!] }),
         },
         headers: { ...workspaceHeaders },
@@ -583,12 +584,12 @@ async function sendCanvasResult(event: Extract<AgentEvent, { type: "canvasCall" 
   try {
     if (!canvasContext) throw new Error("当前页面没有激活的画布");
     const result = await canvasContext.call(event, signal);
-    body = JSON.stringify({ directory, callId: event.callId, result: result ?? null });
+    body = JSON.stringify({ projectId: requireProjectId(directory), callId: event.callId, result: result ?? null });
   } catch (error) {
-    body = JSON.stringify({ directory, callId: event.callId, error: (error instanceof Error && error.message ? error.message : "画布操作失败").slice(0, 8000) });
+    body = JSON.stringify({ projectId: requireProjectId(directory), callId: event.callId, error: (error instanceof Error && error.message ? error.message : "画布操作失败").slice(0, 8000) });
   }
   const cancelled = signal.aborted;
-  if (cancelled) body = JSON.stringify({ directory, callId: event.callId, error: "画布操作已取消" });
+  if (cancelled) body = JSON.stringify({ projectId: requireProjectId(directory), callId: event.callId, error: "画布操作已取消" });
   const response = await guardedFetch("/api/agent/canvasResult", {
     method: "POST",
     headers: { "Accept-Language": "zh-CN", "Content-Type": "application/json", ...workspaceHeaders },
@@ -649,7 +650,7 @@ async function sendMessage(source?: AgentMessage) {
     const response = await guardedFetch("/api/agent", {
       method: "POST",
       headers: { "Accept-Language": "zh-CN", "Content-Type": "application/json", ...workspaceHeaders },
-      body: JSON.stringify({ prompt, mentions, attachments: attachments.map(({ name, path, mimeType }) => ({ name, path, mimeType })), directory, providerId: model.providerId, modelId: model.modelId, thinkingLevel: reasoningEffort.value || undefined, sessionFile: props.sessionFile, resendFrom, canvas: canvasContext ? { id: canvasContext.id, tools: canvasContext.tools } : undefined }),
+      body: JSON.stringify({ prompt, mentions, attachments: attachments.map(({ name, path, mimeType }) => ({ name, path, mimeType })), projectId: requireProjectId(directory), providerId: model.providerId, modelId: model.modelId, thinkingLevel: reasoningEffort.value || undefined, sessionFile: props.sessionFile, resendFrom, canvas: canvasContext ? { id: canvasContext.id, tools: canvasContext.tools } : undefined }),
       signal: requestController.signal,
     });
     for await (const event of readAgentEvents(response, requestController.signal)) {
@@ -718,7 +719,7 @@ async function sendMessage(source?: AgentMessage) {
     for (const callId of pendingQuestions.values()) {
       void guardedFetch("/api/agent/answer", {
         method: "POST", headers: { "Accept-Language": "zh-CN", "Content-Type": "application/json", ...workspaceHeaders },
-        body: JSON.stringify({ directory, callId, cancelled: true }), keepalive: true,
+        body: JSON.stringify({ projectId: requireProjectId(directory), callId, cancelled: true }), keepalive: true,
       }).catch(() => {});
     }
     if (ownsStream && !forwarded) stream.finish();
@@ -835,7 +836,7 @@ watch(senderElement, (element, _previous, onCleanup) => {
   if (!element) return;
   const instance = new xSender(element, {
     autoFocus: props.active,
-    placeholder: "输入消息，@ 提及节点输出或全局素材…",
+    placeholder: "输入消息，@ 提及节点输出或素材库内容…",
     chatStyle: { minHeight: "44px", maxHeight: "50vh", fontSize: "14px", lineHeight: "24px" },
     keyboardSendFun: event => event.key === "Enter" && !event.shiftKey && !event.isComposing,
     keyboardWrapFun: event => event.key === "Enter" && event.shiftKey && !event.isComposing,

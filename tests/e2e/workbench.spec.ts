@@ -193,10 +193,10 @@ test("工作台单入口壳层：全出血六悬浮岛与内嵌 Agent", async ({
     page.getByRole("menuitem", { name: "文本", exact: true }).click(),
   ]);
   const projectId = write.url.searchParams.get("projectId");
-  const directory = write.url.searchParams.get("directory");
-  expect(projectId || directory).toBeTruthy();
+  expect(write.url.searchParams.has("directory")).toBe(false);
+  expect(projectId).toBeTruthy();
   const created = await page.request.put("/api/workspaces/files/write", {
-    params: projectId ? { projectId, path: "notes.md" } : { directory: directory!, path: "notes.md" },
+    params: { projectId: projectId!, path: "notes.md" },
     headers: { "Content-Type": "application/octet-stream", "x-takeone-workspace": "1" },
     data: "港口备忘录：第一幕起雾。",
   });

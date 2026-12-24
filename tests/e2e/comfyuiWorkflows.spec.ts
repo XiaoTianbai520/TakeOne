@@ -216,7 +216,9 @@ test("ComfyUI 工作流全链路：导入 JSON、验证失败修复发布、试�
   await expect(imageNode).toBeVisible();
   await imageNode.click();
 
-  // 验证模型已自动/可选中 SDXL E2E 文生图，并且自定义参数「步数」可展示
+  // 选择 SDXL E2E 文生图，并且自定义参数「步数」可展示
+  await imageNode.locator(".promptCard .el-select.modelSelect").click();
+  await page.getByRole("option", { name: "SDXL E2E 文生图" }).click();
   const settingsBtn = page.getByRole("button", { name: "图片生成设置" });
   await expect(settingsBtn).toBeEnabled();
   await settingsBtn.click();

@@ -26,7 +26,7 @@ for /f "usebackq eol=# tokens=1,* delims==" %%A in ("%ENV_FILE%") do (
 
 rem 数据目录必须是绝对路径：相对路径会被各子进程按自己的 cwd 解析
 echo %TOONFLOW_DATA_DIR% | findstr /R "^[A-Za-z]:[/\\]" >nul || set "TOONFLOW_DATA_DIR=%ROOT%\data"
-if not defined TOONFLOW_DB_URL set "TOONFLOW_DB_URL=jdbc:postgresql://192.168.1.102:5432/toonflow"
+if not defined TOONFLOW_DB_URL set "TOONFLOW_DB_URL=jdbc:postgresql://192.168.1.102:5432/TakeOne"
 if not defined TOONFLOW_DB_USERNAME set "TOONFLOW_DB_USERNAME=root"
 
 rem 工具/IDE 会注入这两个变量，Spring relaxed binding 会把它们当成 server.port / server.address
@@ -46,12 +46,6 @@ set "https_proxy="
 set "all_proxy="
 set "NO_PROXY=localhost,127.0.0.1,::1,192.168.1.102"
 set "no_proxy=localhost,127.0.0.1,::1,192.168.1.102"
-
-if not defined TOONFLOW_INTERNAL_TOKEN (
-  echo [x] Missing TOONFLOW_INTERNAL_TOKEN in .env.local
-  pause
-  exit /b 1
-)
 
 if not defined TOONFLOW_DB_PASSWORD (
   echo [x] Missing TOONFLOW_DB_PASSWORD in .env.local

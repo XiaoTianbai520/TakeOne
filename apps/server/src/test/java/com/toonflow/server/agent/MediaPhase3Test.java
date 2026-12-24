@@ -68,6 +68,10 @@ class MediaPhase3Test {
         assertEquals(1, validated.models().size());
         assertEquals(64, validated.revision().length());
 
+        String conflicting = validJson.replace("\"id\": \"img-1\"", "\"id\": \"img-1\", \"modelId\": \"other\"");
+        assertEquals(400, assertThrows(BusinessException.class,
+                () -> engine.validateTemplate(conflicting)).getStatus());
+
         // SSRF 拦截云元数据与 localhost
         BusinessException metaEx = assertThrows(BusinessException.class,
                 () -> engine.validateExternalUrl("http://169.254.169.254/latest/meta-data/"));
@@ -122,7 +126,7 @@ class MediaPhase3Test {
         req.put("modelId", "img-1");
 
         MediaGenerationTask returned = service.submitAsync(
-                7L, 10L, Path.of("/ws/demo"), "image", req, "idem-key-001");
+                7L, 10L, "image", req, "idem-key-001");
         assertEquals("task-existing", returned.getId());
         verify(mapper, never()).insert(any(MediaGenerationTask.class));
     }
@@ -209,7 +213,7 @@ class MediaPhase3Test {
         req.put("modelId", "img-1");
 
         BusinessException ex = assertThrows(BusinessException.class,
-                () -> service.executeSync(7L, null, Path.of("/ws/demo"), "image", req));
+                () -> service.executeSync(7L, 10L, "image", req));
         assertEquals(500, ex.getStatus());
         assertEquals("媒体生成失败", ex.getMessage());
         assertFalse(ex.getMessage().contains("secret-db-pass"));

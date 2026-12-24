@@ -3,9 +3,15 @@ package com.toonflow.server.controller.ffmpeg;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.toonflow.server.auth.CurrentUser;
+import com.toonflow.server.auth.CurrentUserContext;
+import com.toonflow.server.proxy.UserStreamRegistry;
+import com.toonflow.server.proxy.WorkspaceGuard;
+import com.toonflow.server.service.auth.SessionService;
 import com.toonflow.server.common.ApiResponse;
 import com.toonflow.server.common.BusinessException;
-import com.toonflow.server.common.PathSandbox;
+import com.toonflow.server.agent.tools.LogicalWorkspaceStaging;
+import com.toonflow.server.service.workspacefile.WorkspaceFileService;
 import com.toonflow.server.service.ffmpeg.FfmpegCallPlan;
 import com.toonflow.server.service.ffmpeg.FfmpegExecuteRequest;
 import com.toonflow.server.service.ffmpeg.FfmpegExecuteService;
@@ -17,7 +23,6 @@ import jakarta.annotation.PreDestroy;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
-import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -40,32 +45,36 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 @RestController
 public class FfmpegExecuteController {
     private static final long HEARTBEAT_MILLIS = 1000;
-    private final PathSandbox sandbox;
+    private final WorkspaceFileService files;
     private final FfmpegPathGuard guard;
     private final FfmpegExecuteService executeService;
     private final ObjectMapper json;
-    private final com.toonflow.server.proxy.WorkspaceGuard projects;
+    private final WorkspaceGuard projects;
+    private final UserStreamRegistry streams;
+    private final SessionService sessions;
     private final ScheduledExecutorService heartbeat = Executors.newSingleThreadScheduledExecutor(task -> {
         Thread thread = new Thread(task, "ffmpeg-execute-heartbeat");
         thread.setDaemon(true);
         return thread;
     });
 
-    public FfmpegExecuteController(PathSandbox sandbox, FfmpegPathGuard guard, FfmpegExecuteService executeService,
-            ObjectMapper json, com.toonflow.server.proxy.WorkspaceGuard projects) {
-        this.sandbox = sandbox;
+    public FfmpegExecuteController(WorkspaceFileService files, FfmpegPathGuard guard, FfmpegExecuteService executeService,
+            ObjectMapper json, WorkspaceGuard projects, UserStreamRegistry streams, SessionService sessions) {
+        this.files = files;
         this.guard = guard;
         this.executeService = executeService;
         this.json = json;
         this.projects = projects;
+        this.streams = streams;
+        this.sessions = sessions;
     }
 
     @PostMapping("/api/ffmpeg/execute")
     public Object execute(@RequestBody(required = false) JsonNode body, HttpServletResponse response,
             HttpServletRequest http) throws IOException {
         FfmpegExecuteRequest request = FfmpegExecuteRequest.parse(body);
-        Path root = workspace(request.directory(), http);
-        String key = root + "\0" + request.requestId();
+        ProjectAccess access = projects.requireProject(request.projectId(), http);
+        String key = access.userId() + ":" + access.projectId() + "\0" + request.requestId();
         String method = request.operation().method();
         if ("cancel".equals(method)) {
             executeService.cancel(key);
@@ -78,13 +87,17 @@ public class FfmpegExecuteController {
         if (!FfmpegCallPlan.RUN_METHODS.contains(method) && !FfmpegCallPlan.QUERY_METHODS.contains(method)) {
             throw new BusinessException(400, "FFmpeg 执行方法不可用：" + method, null);
         }
-        FfmpegCallPlan plan = plan(root, request);
-        executeService.validate(root, plan, request.operation());
+        CurrentUser current = CurrentUserContext.require();
         FfmpegTask task = executeService.register(key);
+        var registration = streams.register(access.userId(), task::cancel);
         FfmpegToolLocator.Tools tools;
         try {
             tools = executeService.requireTools();
+            sessions.requireActiveSession(current);
+            requireRunning(task);
         } catch (RuntimeException exception) {
+            registration.release();
+            task.complete();
             executeService.unregister(key, task);
             throw exception;
         }
@@ -96,20 +109,41 @@ public class FfmpegExecuteController {
         emitter.onCompletion(task::cancel);
         emitter.onError(error -> task.cancel());
         emitter.onTimeout(task::cancel);
-        FfmpegExecuteService.Sink sink = (event, args) -> write(emitter, event, args);
         ScheduledFuture<?> beat = heartbeat.scheduleAtFixedRate(() -> keepalive(emitter, task),
                 HEARTBEAT_MILLIS, HEARTBEAT_MILLIS, TimeUnit.MILLISECONDS);
         Thread.ofVirtual().name("ffmpeg-execute").start(() -> {
-            try {
-                executeService.execute(root, request, plan, task, tools, sink);
+            try (LogicalWorkspaceStaging staging = LogicalWorkspaceStaging.materialize(
+                    files, access.projectId(), access.userId(), () -> requireRunning(task))) {
+                requireRunning(task);
+                Path root = staging.root();
+                FfmpegCallPlan plan = plan(root, request);
+                executeService.validate(root, plan, request.operation());
+                executeService.execute(root, request, plan, task, tools, (event, args) -> {
+                    if ("end".equals(event) || "result".equals(event)) {
+                        requireRunning(task);
+                        sessions.requireActiveSession(current);
+                    }
+                    if ("end".equals(event)) {
+                        try {
+                            staging.syncBack(() -> {
+                                sessions.requireActiveSession(current);
+                                requireRunning(task);
+                            });
+                        } catch (IOException failure) {
+                            throw new BusinessException(500, "FFmpeg 结果写入工作区失败", null);
+                        }
+                    }
+                    write(emitter, event, args);
+                });
             } catch (ClientGone exception) {
                 task.cancel();
-            } catch (BusinessException | IOException exception) {
+            } catch (BusinessException exception) {
                 writeQuietly(emitter, exception.getMessage() == null ? "FFmpeg 执行失败" : exception.getMessage());
-            } catch (RuntimeException exception) {
+            } catch (IOException | RuntimeException exception) {
                 writeQuietly(emitter, "FFmpeg 执行失败");
             } finally {
                 beat.cancel(false);
+                registration.release();
                 task.complete();
                 executeService.unregister(key, task);
                 try {
@@ -122,13 +156,9 @@ public class FfmpegExecuteController {
         return emitter;
     }
 
-    /** 先校验当前用户是该项目的成员（契约 3.4.8），再做路径沙箱解析。 */
-    private Path workspace(String directory, HttpServletRequest request) throws IOException {
-        ProjectAccess access = projects.requireDirectory(directory, request);
-        try {
-            return sandbox.root(access.directory());
-        } catch (InvalidPathException exception) {
-            throw new BusinessException(400, "参数错误", null);
+    private static void requireRunning(FfmpegTask task) {
+        if (task.isCancelled()) {
+            throw new BusinessException(409, "FFmpeg 已取消", null);
         }
     }
 

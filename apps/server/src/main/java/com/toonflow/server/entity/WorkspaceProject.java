@@ -10,7 +10,6 @@ public class WorkspaceProject {
     @TableId(value = "id", type = IdType.AUTO)
     private Long id;
     private String name;
-    private String directory;
     private OffsetDateTime lastOpenedAt;
     private OffsetDateTime createdAt;
     /** 项目唯一所有者；与 workspace_project_member 中 role = owner 的记录在事务内保持一致。 */
@@ -30,14 +29,6 @@ public class WorkspaceProject {
 
     public void setName(String name) {
         this.name = name;
-    }
-
-    public String getDirectory() {
-        return directory;
-    }
-
-    public void setDirectory(String directory) {
-        this.directory = directory;
     }
 
     public OffsetDateTime getLastOpenedAt() {

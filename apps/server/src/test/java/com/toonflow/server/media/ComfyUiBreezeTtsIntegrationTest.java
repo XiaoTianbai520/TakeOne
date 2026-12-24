@@ -16,9 +16,6 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.sql.PreparedStatement;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -42,8 +39,7 @@ import org.junit.jupiter.api.TestMethodOrder;
  *   <li>缺少 BreezeTTS2LoadModel / BreezeWhisperTranscribe 模型依赖时拒绝发布并保留草稿与原因；</li>
  *   <li>三种模式精确编译图校验、参考音频上传（POST /upload/image）、条件 Whisper 转写 vs 直接逐字稿绑定、SaveAudioAdvanced 格式映射与授权原子落盘；</li>
  *   <li>实例串行队列、任务进度、定向取消（POST /api/jobs/{promptId}/cancel，绝不触发全局 /interrupt）；</li>
- *   <li>旧 {@code breezeTtsLocal} 自动迁移（未授权失败 -> 授权重试成功 -> 幂等重跑），保留 3 个模型 ID 与旧画布引用；</li>
- *   <li>旧画布引用与 AgentScope {@link MediaGenerationToolkit#generateAudio} 透明调用全部三种模式。</li>
+ *   <li>画布同步生成与 AgentScope {@link MediaGenerationToolkit#generateAudio} 共用当前预设调用全部三种模式。</li>
  * </ul>
  */
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
@@ -185,8 +181,6 @@ class ComfyUiBreezeTtsIntegrationTest extends AbstractServerIntegrationTest {
 
     private HttpServer mockComfyPrimary;
     private String primaryOrigin;
-    private HttpServer mockComfyLegacy;
-    private String legacyOrigin;
 
     private final AtomicBoolean simulateMissingDep = new AtomicBoolean(false);
     private final AtomicBoolean holdPromptInQueue = new AtomicBoolean(false);
@@ -202,17 +196,12 @@ class ComfyUiBreezeTtsIntegrationTest extends AbstractServerIntegrationTest {
     private TestHttp creator;
     private long creatorId;
     private long projectId;
-    private String projectDir;
     private String presetInstanceId;
-    private String migratedInstanceId;
 
     @BeforeAll
     void setupServersAndUsers() throws Exception {
         mockComfyPrimary = createMockComfyServer();
         primaryOrigin = "http://127.0.0.1:" + mockComfyPrimary.getAddress().getPort();
-
-        mockComfyLegacy = createMockComfyServer();
-        legacyOrigin = "http://127.0.0.1:" + mockComfyLegacy.getAddress().getPort();
 
         admin = register("breeze_it_admin", PASSWORD);
         creator = register("breeze_it_creator", PASSWORD);
@@ -222,20 +211,14 @@ class ComfyUiBreezeTtsIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(createProj.status()).isEqualTo(200);
         JsonNode projData = createProj.data();
         projectId = projData.path("id").asLong();
-        projectDir = projData.path("directory").asText();
 
-        Path refAudio = workspacePath(projectDir).resolve("assets").resolve("speaker-ref.wav");
-        Files.createDirectories(refAudio.getParent());
-        Files.write(refAudio, VALID_WAV);
+        assertThat(creator.putBytes("/api/workspaces/files/write?projectId=" + projectId + "&path=assets/speaker-ref.wav", VALID_WAV).status()).isEqualTo(200);
     }
 
     @AfterAll
     void stopServers() {
         if (mockComfyPrimary != null) {
             mockComfyPrimary.stop(0);
-        }
-        if (mockComfyLegacy != null) {
-            mockComfyLegacy.stop(0);
         }
     }
 
@@ -434,7 +417,7 @@ class ComfyUiBreezeTtsIntegrationTest extends AbstractServerIntegrationTest {
         // 5. 执行 breezeTtsDesign（mp3 格式 + 自定义声音描述 + 自定义采样参数）
         submittedPrompts.clear();
         var designResp = creator.request("POST", "/api/ai/media/tasks", Map.of(
-                "directory", projectDir,
+                "projectId", projectId,
                 "mediaType", "audio",
                 "providerId", presetInstanceId,
                 "modelId", "breezeTtsDesign",
@@ -465,7 +448,7 @@ class ComfyUiBreezeTtsIntegrationTest extends AbstractServerIntegrationTest {
 
         // 5b. 校验 Design 拒绝参考音频、非法语速与非法采样率
         var badDesignAudio = creator.request("POST", "/api/ai/media/tasks", Map.of(
-                "directory", projectDir,
+                "projectId", projectId,
                 "mediaType", "audio",
                 "providerId", presetInstanceId,
                 "modelId", "breezeTtsDesign",
@@ -474,7 +457,7 @@ class ComfyUiBreezeTtsIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(badDesignAudio.status()).isEqualTo(400);
 
         var badSpeed = creator.request("POST", "/api/ai/media/tasks", Map.of(
-                "directory", projectDir,
+                "projectId", projectId,
                 "mediaType", "audio",
                 "providerId", presetInstanceId,
                 "modelId", "breezeTtsDesign",
@@ -483,7 +466,7 @@ class ComfyUiBreezeTtsIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(badSpeed.status()).isEqualTo(400);
 
         var badRate = creator.request("POST", "/api/ai/media/tasks", Map.of(
-                "directory", projectDir,
+                "projectId", projectId,
                 "mediaType", "audio",
                 "providerId", presetInstanceId,
                 "modelId", "breezeTtsDesign",
@@ -493,7 +476,7 @@ class ComfyUiBreezeTtsIntegrationTest extends AbstractServerIntegrationTest {
 
         // 6. 执行 breezeTtsClone：缺参考音频 -> 400；无逐字稿 -> 走 Whisper；有逐字稿 -> 移除 Whisper
         var missingRefClone = creator.request("POST", "/api/ai/media/tasks", Map.of(
-                "directory", projectDir,
+                "projectId", projectId,
                 "mediaType", "audio",
                 "providerId", presetInstanceId,
                 "modelId", "breezeTtsClone",
@@ -502,7 +485,7 @@ class ComfyUiBreezeTtsIntegrationTest extends AbstractServerIntegrationTest {
 
         int uploadsBefore = uploadCount.get();
         var cloneNoTxResp = creator.request("POST", "/api/ai/media/tasks", Map.of(
-                "directory", projectDir,
+                "projectId", projectId,
                 "mediaType", "audio",
                 "providerId", presetInstanceId,
                 "modelId", "breezeTtsClone",
@@ -525,7 +508,7 @@ class ComfyUiBreezeTtsIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(cloneNoTxGraph.path("9").path("inputs").has("format.quality")).isFalse();
 
         var cloneWithTxResp = creator.request("POST", "/api/ai/media/tasks", Map.of(
-                "directory", projectDir,
+                "projectId", projectId,
                 "mediaType", "audio",
                 "providerId", presetInstanceId,
                 "modelId", "breezeTtsClone",
@@ -549,7 +532,7 @@ class ComfyUiBreezeTtsIntegrationTest extends AbstractServerIntegrationTest {
 
         // 7. 执行 breezeTtsDirection（缺参考音频 -> 400；参考音频 + 表演指令 + 条件 Whisper）
         var missingRefDir = creator.request("POST", "/api/ai/media/tasks", Map.of(
-                "directory", projectDir,
+                "projectId", projectId,
                 "mediaType", "audio",
                 "providerId", presetInstanceId,
                 "modelId", "breezeTtsDirection",
@@ -557,7 +540,7 @@ class ComfyUiBreezeTtsIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(missingRefDir.status()).isEqualTo(400);
 
         var dirResp = creator.request("POST", "/api/ai/media/tasks", Map.of(
-                "directory", projectDir,
+                "projectId", projectId,
                 "mediaType", "audio",
                 "providerId", presetInstanceId,
                 "modelId", "breezeTtsDirection",
@@ -588,7 +571,7 @@ class ComfyUiBreezeTtsIntegrationTest extends AbstractServerIntegrationTest {
         holdPromptInQueue.set(true);
         try {
             var submitResp = creator.request("POST", "/api/ai/media/tasks", Map.of(
-                    "directory", projectDir,
+                    "projectId", projectId,
                     "mediaType", "audio",
                     "providerId", presetInstanceId,
                     "modelId", "breezeTtsDesign",
@@ -612,83 +595,54 @@ class ComfyUiBreezeTtsIntegrationTest extends AbstractServerIntegrationTest {
 
     @Test
     @Order(3)
-    void autoMigratesLegacyBreezeTtsLocalAndSupportsLegacyCanvasAndAgentScopeAcrossAllThreeModes() throws Exception {
-        // 1. 植入旧版 breezeTtsLocal(.ts)，指向尚未授权的 legacyOrigin
-        seedLegacyRow(creatorId, "breezeTtsLocal", "breezeTtsLocal.ts", "本地 Breeze TTS 2 · RTX3060",
-                "export default { id: 'breezeTtsLocal' };",
-                "{\"baseUrl\":\"" + legacyOrigin + "\"}",
-                "[{\"id\":\"breezeTtsDesign\",\"label\":\"Breeze 声音设计\",\"type\":\"audio\"},"
-                        + "{\"id\":\"breezeTtsClone\",\"label\":\"Breeze 音色克隆\",\"type\":\"audio\"},"
-                        + "{\"id\":\"breezeTtsDirection\",\"label\":\"Breeze 声音导演\",\"type\":\"audio\"}]",
-                true);
-
-        // 未授权时首次自动迁移优雅失败并保留原记录
-        var migListBefore = creator.request("GET", "/api/comfyui/migrations", null);
-        assertThat(migListBefore.status()).isEqualTo(200);
-        JsonNode breezeBefore = findMigrationItem(json(migListBefore).path("data").path("items"), "breezeTtsLocal");
-        assertThat(breezeBefore.path("status").asText()).isEqualTo("failed");
-        assertThat(breezeBefore.path("canRetry").asBoolean()).isTrue();
-
-        // 2. 管理员授权 legacyOrigin 后重试迁移 -> 自动创建个人实例并发布 3 个 Breeze TTS 工作流及别名
-        var authLegacy = admin.request("POST", "/api/comfyui/authorized-endpoints",
-                Map.of("endpointUrl", legacyOrigin, "description", "Breeze Legacy Mock"));
-        assertThat(authLegacy.status()).isEqualTo(200);
-
-        var retryResp = creator.request("POST", "/api/comfyui/migrations/breezeTtsLocal/retry", Map.of());
-        assertThat(retryResp.status()).isEqualTo(200);
-        JsonNode retryData = json(retryResp).path("data");
-        assertThat(retryData.path("status").asText()).isEqualTo("migrated");
-        migratedInstanceId = retryData.path("targetInstanceId").asText();
-        assertThat(migratedInstanceId).isNotBlank();
-        assertThat(retryData.path("aliases").size()).isEqualTo(3);
-
-        // 验证统一模型目录暴露 3 个 Breeze 模型与各自 legacyAliases
+    void supportsCanvasAndAgentScopeAcrossAllThreeCurrentBreezeTtsModels() throws Exception {
+        // 1. 统一模型目录暴露 3 个当前 Breeze 模型，不包含旧供应商标识
         var modelsResp = creator.request("GET", "/api/ai/media/models", null);
         assertThat(modelsResp.status()).isEqualTo(200);
         String modelsStr = json(modelsResp).path("data").toString();
-        assertThat(modelsStr).contains("breezeTtsLocal", "breezeTtsDesign", "breezeTtsClone", "breezeTtsDirection");
+        assertThat(modelsStr).contains("breezeTtsDesign", "breezeTtsClone", "breezeTtsDirection")
+                .doesNotContain("breezeTtsLocal");
 
-        // 3. 旧画布引用 ("breezeTtsLocal", "breezeTtsDesign") 走同步 /api/ai/media/generate + 估价 /api/ai/media/price
+        // 2. 当前实例模型走同步 /api/ai/media/generate + 估价 /api/ai/media/price
         var priceResp = creator.request("POST", "/api/ai/media/price", Map.of(
-                "directory", projectDir,
-                "providerId", "breezeTtsLocal",
+                "projectId", projectId,
+                "providerId", presetInstanceId,
                 "modelId", "breezeTtsDesign"));
         assertThat(priceResp.status()).isEqualTo(200);
         assertThat(json(priceResp).path("data").path("price").asText()).isEqualTo("本地算力");
 
-        var legacyGenResp = creator.request("POST", "/api/ai/media/generate", Map.of(
-                "directory", projectDir,
+        var syncGenResp = creator.request("POST", "/api/ai/media/generate", Map.of(
+                "projectId", projectId,
                 "mediaType", "audio",
-                "providerId", "breezeTtsLocal",
+                "providerId", presetInstanceId,
                 "modelId", "breezeTtsDesign",
-                "prompt", "旧画布声音设计直接生成",
+                "prompt", "画布声音设计直接生成",
                 "voice", "一位沉稳的中年男性，中低音，语速平缓，语气可信。",
                 "format", "wav",
                 "sampleRate", 24000));
-        assertThat(legacyGenResp.status()).isEqualTo(200);
-        JsonNode legacyGenJson = json(legacyGenResp);
-        assertThat(legacyGenJson.path("code").asInt()).isEqualTo(200);
-        assertThat(legacyGenJson.path("data").get(0).path("mediaType").asText()).isEqualTo("audio");
-        assertThat(legacyGenJson.path("data").get(0).path("mimeType").asText()).isEqualTo("audio/flac");
+        assertThat(syncGenResp.status()).isEqualTo(200);
+        JsonNode syncGenJson = json(syncGenResp);
+        assertThat(syncGenJson.path("code").asInt()).isEqualTo(200);
+        assertThat(syncGenJson.path("data").get(0).path("mediaType").asText()).isEqualTo("audio");
+        assertThat(syncGenJson.path("data").get(0).path("mimeType").asText()).isEqualTo("audio/flac");
 
-        // 4. AgentScope MediaGenerationToolkit.generateAudio 透明调用全部 3 种模式
+        // 3. AgentScope MediaGenerationToolkit.generateAudio 调用全部 3 种模式
         ObjectMapper om = bean(ObjectMapper.class);
-        AgentToolContext ctx = new AgentToolContext(creatorId, projectId, workspacePath(projectDir).toString(), false, false, null, null, null);
+        AgentToolContext ctx = new AgentToolContext(creatorId, projectId, "logical://project/" + projectId + "/workspace", false, false, null, null, null);
         MediaGenerationToolkit toolkit = new MediaGenerationToolkit(
                 ctx,
                 bean(DeclarativeMediaProviderEngine.class),
                 bean(MediaTaskService.class),
                 null,
-                true,
-                null,
                 om);
 
         String listedModels = toolkit.listMediaModels();
-        assertThat(listedModels).contains("breezeTtsDesign", "breezeTtsClone", "breezeTtsDirection", "breezeTtsLocal");
+        assertThat(listedModels).contains("breezeTtsDesign", "breezeTtsClone", "breezeTtsDirection")
+                .doesNotContain("breezeTtsLocal");
 
         // 4a. AgentScope Design
         String designOut = toolkit.generateAudio(
-                "breezeTtsLocal",
+                presetInstanceId,
                 "breezeTtsDesign",
                 "助手调用声音设计模式",
                 "assets/agent-breeze",
@@ -702,7 +656,7 @@ class ComfyUiBreezeTtsIntegrationTest extends AbstractServerIntegrationTest {
 
         // 4b. AgentScope Clone（无逐字稿 -> 自动启用 Whisper）
         String cloneOut = toolkit.generateAudio(
-                "breezeTtsLocal",
+                presetInstanceId,
                 "breezeTtsClone",
                 "助手调用音色克隆模式",
                 "assets/agent-breeze",
@@ -716,7 +670,7 @@ class ComfyUiBreezeTtsIntegrationTest extends AbstractServerIntegrationTest {
 
         // 4c. AgentScope Direction（带逐字稿 + 表演指令 -> 跳过 Whisper）
         String dirOut = toolkit.generateAudio(
-                "breezeTtsLocal",
+                presetInstanceId,
                 "breezeTtsDirection",
                 "助手调用声音导演模式",
                 "assets/agent-breeze",
@@ -747,46 +701,6 @@ class ComfyUiBreezeTtsIntegrationTest extends AbstractServerIntegrationTest {
         throw new AssertionError("等待任务终态超时：" + taskId);
     }
 
-    private void seedLegacyRow(
-            long userId,
-            String providerId,
-            String fileName,
-            String label,
-            String sourceCode,
-            String configJson,
-            String modelsJson,
-            boolean enabled) throws Exception {
-        sql(stmt -> {
-            try (PreparedStatement ps = stmt.getConnection().prepareStatement("""
-                    INSERT INTO ai_media_provider
-                    (user_id, provider_id, file_name, label, source_code, revision, config, models, enabled, updated_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb, ?, NOW())
-                    """)) {
-                ps.setLong(1, userId);
-                ps.setString(2, providerId);
-                ps.setString(3, fileName);
-                ps.setString(4, label);
-                ps.setString(5, sourceCode);
-                ps.setString(6, "legacy-rev-" + providerId);
-                ps.setString(7, configJson);
-                ps.setString(8, modelsJson);
-                ps.setBoolean(9, enabled);
-                ps.executeUpdate();
-            } catch (Exception ex) {
-                throw new RuntimeException(ex);
-            }
-        });
-    }
-
-    private static JsonNode findMigrationItem(JsonNode items, String legacyProviderId) {
-        for (JsonNode each : items) {
-            if (legacyProviderId.equals(each.path("legacyProviderId").asText())) {
-                return each;
-            }
-        }
-        throw new AssertionError("未找到旧供应商迁移项：" + legacyProviderId + "，实际=" + items);
-    }
-
     private static JsonNode json(TestHttp.Response resp) {
         return resp.body();
     }
@@ -795,8 +709,4 @@ class ComfyUiBreezeTtsIntegrationTest extends AbstractServerIntegrationTest {
         return bean(ObjectMapper.class);
     }
 
-    /** directory 兼容字段为稳定项目键，物理工作区由服务端按项目 ID 推导。 */
-    private Path workspacePath(String projectKey) {
-        return dataDirectory.resolve("workspaces").resolve(projectKey);
-    }
 }

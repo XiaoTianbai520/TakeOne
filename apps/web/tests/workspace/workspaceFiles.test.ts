@@ -7,7 +7,7 @@ const { put, get, post, del, workspace } = vi.hoisted(() => ({
   get: vi.fn(),
   post: vi.fn(),
   del: vi.fn(),
-  workspace: { project: { id: undefined as number | undefined, directory: "/active" } },
+  workspace: { project: { id: undefined as number | undefined, directory: "1" } },
 }));
 
 vi.mock("@/stores/workspace", () => ({ useWorkspaceStore: () => workspace }));
@@ -23,8 +23,8 @@ vi.mock("axios", async importOriginal => {
 
 describe("工作区文件保存", () => {
   beforeEach(() => {
-    workspace.project.id = undefined;
-    workspace.project.directory = "/active";
+    workspace.project.id = 1;
+    workspace.project.directory = "1";
     put.mockReset();
     get.mockReset();
     post.mockReset();
@@ -34,14 +34,14 @@ describe("工作区文件保存", () => {
   it("切换项目后，固定目录仍写回原项目，默认实例跟随当前项目", async () => {
     const files = useWorkspaceFiles();
     const fixed = useWorkspaceFiles(workspace.project.directory);
-    workspace.project.directory = "/next";
+    workspace.project.id = 2;
     await fixed.write("script.md", "原稿");
     await files.write("script.md", "新稿");
-    expect(put.mock.calls.map(call => call[2].params.directory)).toEqual(["/active", "/next"]);
+    expect(put.mock.calls.map(call => call[2].params.projectId)).toEqual([1, 2]);
   });
 
   it("显式目录失效时拒绝写入，避免误写当前项目", async () => {
-    const directory = ref("/draft");
+    const directory = ref("3");
     const files = useWorkspaceFiles(directory);
     directory.value = "";
     await expect(files.write("script.md", "内容")).rejects.toThrow("请先选择工作目录");
@@ -50,18 +50,18 @@ describe("工作区文件保存", () => {
 
   it("保存文本时保留编码并使用服务端返回的新版本", async () => {
     put.mockResolvedValueOnce({ data: { data: { revision: "next" } } });
-    const files = useWorkspaceFiles("/draft");
+    const files = useWorkspaceFiles("3");
     const revision = await files.writeTextSnapshot("script.md", "内容", { revision: "base", encoding: "utf-16le" });
     expect(put.mock.calls[0][2].params).toEqual({
-      directory: "/draft", path: "script.md", expectedRevision: "base", encoding: "utf-16le",
+      projectId: 3, path: "script.md", expectedRevision: "base", encoding: "utf-16le",
     });
     expect(revision).toBe("next");
   });
 
   it("画布版本冲突时原样返回错误，不重试覆盖", async () => {
-    const error = { isAxiosError: true, response: { status: 409, data: { data: { code: "ESTALE" } } } };
+    const error = { isAxiosError: true, response: { status: 409, data: { data: { code: "FILE_VERSION_CONFLICT" } } } };
     put.mockRejectedValueOnce(error);
-    const files = useWorkspaceFiles("/draft");
+    const files = useWorkspaceFiles("3");
     await expect(files.writeJsonSnapshot("canvas.json", {}, "old")).rejects.toBe(error);
     expect(put).toHaveBeenCalledTimes(1);
     expect(put.mock.calls[0][2].params.expectedRevision).toBe("old");
@@ -69,7 +69,7 @@ describe("工作区文件保存", () => {
   });
 
   it("服务端 FILE_VERSION_CONFLICT 同样判定为版本冲突，其他 409 或非 409 不算", () => {
-    const files = useWorkspaceFiles("/draft");
+    const files = useWorkspaceFiles("3");
     expect(files.isRevisionConflict({ isAxiosError: true, response: { status: 409, data: { data: { code: "FILE_VERSION_CONFLICT" } } } })).toBe(true);
     expect(files.isRevisionConflict({ isAxiosError: true, response: { status: 409, data: { data: { code: "EEXIST" } } } })).toBe(false);
     expect(files.isRevisionConflict({ isAxiosError: true, response: { status: 400, data: { data: { code: "FILE_VERSION_CONFLICT" } } } })).toBe(false);
@@ -79,7 +79,7 @@ describe("工作区文件保存", () => {
   it("识别逻辑文件层的 FILE_VERSION_CONFLICT 版本冲突，并排除其他 409", async () => {
     const error = { isAxiosError: true, response: { status: 409, data: { data: { code: "FILE_VERSION_CONFLICT" } } } };
     put.mockRejectedValueOnce(error);
-    const files = useWorkspaceFiles("/draft");
+    const files = useWorkspaceFiles("3");
     await expect(files.writeTextSnapshot("script.md", "草稿", { revision: "old", encoding: "utf-8" })).rejects.toBe(error);
     expect(files.isRevisionConflict(error)).toBe(true);
     expect(files.isRevisionConflict({ isAxiosError: true, response: { status: 409, data: { data: { code: "EEXIST" } } } })).toBe(false);
@@ -102,23 +102,17 @@ describe("工作区文件保存", () => {
     expect(del.mock.calls[0][1].data).toEqual({ projectId: 9, path: "b.md", recursive: false });
   });
 
-  it("旧目录路径仍以 directory 传给服务端做兼容解析", async () => {
-    get.mockResolvedValueOnce({ data: { data: { directory: "/legacy/dir", empty: true, entries: [] } } });
+  it("拒绝目录路径和已废弃的冲突代码", async () => {
     const files = useWorkspaceFiles("/legacy/dir");
-    await files.list();
-    expect(get.mock.calls[0][0]).toBe("/list");
-    expect(get.mock.calls[0][1].params).toEqual({ directory: "/legacy/dir", path: "" });
+    await expect(files.list()).rejects.toThrow("项目 ID");
+    expect(get).not.toHaveBeenCalled();
+    expect(files.isRevisionConflict({ isAxiosError: true, response: { status: 409, data: { data: { code: "ESTALE" } } } })).toBe(false);
   });
 
-  it("列举结果缺少 directory 时回退到当前工作区标识", async () => {
-    workspace.project.id = 7;
-    workspace.project.directory = "7";
-    get.mockResolvedValueOnce({ data: { data: { directory: "", empty: true, entries: [] } } });
-    await expect(useWorkspaceFiles().list()).resolves.toEqual({ directory: "7", empty: true, entries: [] });
-
-    get.mockResolvedValueOnce({ data: { data: { directory: "", empty: true, entries: [] } } });
-    await expect(useWorkspaceFiles("/legacy/dir").list()).resolves.toEqual({
-      directory: "/legacy/dir", empty: true, entries: [],
-    });
+  it("列表使用请求时固定的项目身份", async () => {
+    get.mockResolvedValueOnce({ data: { data: { empty: true, entries: [] } } });
+    const pending = useWorkspaceFiles().list();
+    workspace.project.id = 2;
+    await expect(pending).resolves.toEqual({ directory: "1", empty: true, entries: [] });
   });
 });

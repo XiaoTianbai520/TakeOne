@@ -1,21 +1,7 @@
-/// <reference path="./types.d.ts" />
-
 import deepSeek from "./src/language/deepSeek";
-import apiMart from "./src/media/apiMart";
-import metaso from "./src/media/metaso";
-import compshare from "./src/media/compshare";
-import qwenImage21Local from "./src/media/qwenImage21Local";
-import h3Local3060 from "./src/media/h3Local3060";
-import breezeTtsLocal from "./src/media/breezeTtsLocal";
-
-export type Provider = ProviderDefinition;
-export type ProviderPrice = NonNullable<Awaited<ReturnType<NonNullable<Provider["getPrice"]>>>>;
-export type ProviderPriceRequest = Parameters<NonNullable<Provider["getPrice"]>>[0];
-export type ProviderPriceReference = NonNullable<ProviderPriceRequest["images"]>[number];
-export type ProviderBalance = Awaited<ReturnType<NonNullable<Provider["getBalance"]>>>;
-export type ProviderTools = ProviderContext["tool"];
-export type AudioConvertOptions = Parameters<ProviderTools["audio"]["convert"]>[1];
-export type { FfmpegFactory, FfmpegCommand } from "@toonflow/ffmpeg/types";
+import apiMart from "./src/media/apiMart.json";
+import metaso from "./src/media/metaso.json";
+import compshare from "./src/media/compshare.json";
 
 export const languageProviders = [deepSeek] as const;
-export const mediaProviders = [apiMart, metaso, compshare, qwenImage21Local, h3Local3060, breezeTtsLocal] as const;
+export const mediaProviders = [apiMart, metaso, compshare] as const;

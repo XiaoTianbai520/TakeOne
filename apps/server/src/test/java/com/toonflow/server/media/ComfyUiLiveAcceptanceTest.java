@@ -97,7 +97,7 @@ class ComfyUiLiveAcceptanceTest extends AbstractServerIntegrationTest {
         var projResp = creator.request("POST", "/api/workspaces/projects", Map.of("name", "liveComfyProject"));
         assertThat(projResp.status()).isEqualTo(200);
         projectId = projResp.data().path("id").asLong();
-        projectDir = projResp.data().path("directory").asText();
+        projectDir = Long.toString(projectId);
 
         var authResp = admin.request("POST", "/api/comfyui/authorized-endpoints",
                 Map.of("endpointUrl", liveUrl, "description", "Live ComfyUI Acceptance"));
@@ -185,7 +185,7 @@ class ComfyUiLiveAcceptanceTest extends AbstractServerIntegrationTest {
 
         if (isPublished("qwenImage21Text")) {
             qwenTextRelativePath = runAndVerifyTask("qwenImage21Text", Map.of(
-                    "directory", projectDir,
+                    "projectId", projectId,
                     "mediaType", "image",
                     "providerId", instanceId,
                     "modelId", "qwenImage21Text",
@@ -199,7 +199,7 @@ class ComfyUiLiveAcceptanceTest extends AbstractServerIntegrationTest {
 
         if (isPublished("qwenImage21Edit") && qwenTextRelativePath != null) {
             runAndVerifyTask("qwenImage21Edit", Map.of(
-                    "directory", projectDir,
+                    "projectId", projectId,
                     "mediaType", "image",
                     "providerId", instanceId,
                     "modelId", "qwenImage21Edit",
@@ -220,7 +220,7 @@ class ComfyUiLiveAcceptanceTest extends AbstractServerIntegrationTest {
 
         if (isPublished("breezeTtsDesign")) {
             breezeDesignRelativePath = runAndVerifyTask("breezeTtsDesign", Map.of(
-                    "directory", projectDir,
+                    "projectId", projectId,
                     "mediaType", "audio",
                     "providerId", instanceId,
                     "modelId", "breezeTtsDesign",
@@ -236,7 +236,7 @@ class ComfyUiLiveAcceptanceTest extends AbstractServerIntegrationTest {
 
         if (isPublished("breezeTtsClone") && breezeDesignRelativePath != null) {
             runAndVerifyTask("breezeTtsClone", Map.of(
-                    "directory", projectDir,
+                    "projectId", projectId,
                     "mediaType", "audio",
                     "providerId", instanceId,
                     "modelId", "breezeTtsClone",
@@ -253,7 +253,7 @@ class ComfyUiLiveAcceptanceTest extends AbstractServerIntegrationTest {
 
         if (isPublished("breezeTtsDirection") && breezeDesignRelativePath != null) {
             runAndVerifyTask("breezeTtsDirection", Map.of(
-                    "directory", projectDir,
+                    "projectId", projectId,
                     "mediaType", "audio",
                     "providerId", instanceId,
                     "modelId", "breezeTtsDirection",
@@ -297,7 +297,7 @@ class ComfyUiLiveAcceptanceTest extends AbstractServerIntegrationTest {
         if (isPublished("h3T2v")) {
             try {
                 h3T2vRelativePath = runAndVerifyTask("h3T2v", Map.ofEntries(
-                        Map.entry("directory", projectDir),
+                        Map.entry("projectId", projectId),
                         Map.entry("mediaType", "video"),
                         Map.entry("providerId", instanceId),
                         Map.entry("modelId", "h3T2v"),
@@ -318,7 +318,7 @@ class ComfyUiLiveAcceptanceTest extends AbstractServerIntegrationTest {
         if (isPublished("h3I2v")) {
             try {
                 runAndVerifyTask("h3I2v", Map.ofEntries(
-                        Map.entry("directory", projectDir),
+                        Map.entry("projectId", projectId),
                         Map.entry("mediaType", "video"),
                         Map.entry("providerId", instanceId),
                         Map.entry("modelId", "h3I2v"),
@@ -339,7 +339,7 @@ class ComfyUiLiveAcceptanceTest extends AbstractServerIntegrationTest {
         if (isPublished("h3Fl2v")) {
             try {
                 runAndVerifyTask("h3Fl2v", Map.ofEntries(
-                        Map.entry("directory", projectDir),
+                        Map.entry("projectId", projectId),
                         Map.entry("mediaType", "video"),
                         Map.entry("providerId", instanceId),
                         Map.entry("modelId", "h3Fl2v"),
@@ -361,7 +361,7 @@ class ComfyUiLiveAcceptanceTest extends AbstractServerIntegrationTest {
         if (isPublished("h3L2v")) {
             try {
                 runAndVerifyTask("h3L2v", Map.ofEntries(
-                        Map.entry("directory", projectDir),
+                        Map.entry("projectId", projectId),
                         Map.entry("mediaType", "video"),
                         Map.entry("providerId", instanceId),
                         Map.entry("modelId", "h3L2v"),
@@ -395,7 +395,7 @@ class ComfyUiLiveAcceptanceTest extends AbstractServerIntegrationTest {
                         non_diegetic_music: N/A
                         """;
                 runAndVerifyTask("h3R2v", Map.ofEntries(
-                        Map.entry("directory", projectDir),
+                        Map.entry("projectId", projectId),
                         Map.entry("mediaType", "video"),
                         Map.entry("providerId", instanceId),
                         Map.entry("modelId", "h3R2v"),

@@ -9,11 +9,9 @@ import com.toonflow.server.auth.CurrentUser;
 import com.toonflow.server.common.BusinessException;
 import com.toonflow.server.common.RevisionUtils;
 import com.toonflow.server.media.entity.ComfyUiInstance;
-import com.toonflow.server.media.entity.ComfyUiLegacyModelAlias;
 import com.toonflow.server.media.entity.ComfyUiWorkflow;
 import com.toonflow.server.media.entity.ComfyUiWorkflowUserConfig;
 import com.toonflow.server.media.entity.ComfyUiWorkflowVersion;
-import com.toonflow.server.media.mapper.ComfyUiLegacyModelAliasMapper;
 import com.toonflow.server.media.mapper.ComfyUiWorkflowMapper;
 import com.toonflow.server.media.mapper.ComfyUiWorkflowUserConfigMapper;
 import com.toonflow.server.media.mapper.ComfyUiWorkflowVersionMapper;
@@ -22,7 +20,6 @@ import com.toonflow.server.media.service.ComfyUiWorkflowCompiler.CompiledWorkflo
 import com.toonflow.server.media.service.ComfyUiWorkflowCompiler.UploadedReferences;
 import com.toonflow.server.media.service.ComfyUiWorkflowValidator.ValidationIssue;
 import com.toonflow.server.media.service.ComfyUiWorkflowValidator.ValidationResult;
-import com.toonflow.server.service.workspace.ProjectAccess;
 import java.nio.file.Path;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
@@ -81,7 +78,6 @@ public class ComfyUiWorkflowService {
     private final ComfyUiWorkflowMapper workflowMapper;
     private final ComfyUiWorkflowVersionMapper versionMapper;
     private final ComfyUiWorkflowUserConfigMapper userConfigMapper;
-    private final ComfyUiLegacyModelAliasMapper legacyAliasMapper;
     private final ComfyUiWorkflowValidator validator;
     private final ComfyUiWorkflowCompiler compiler;
     private final ComfyUiReferenceAssetUploader referenceUploader;
@@ -94,7 +90,6 @@ public class ComfyUiWorkflowService {
             ComfyUiWorkflowMapper workflowMapper,
             ComfyUiWorkflowVersionMapper versionMapper,
             ComfyUiWorkflowUserConfigMapper userConfigMapper,
-            ComfyUiLegacyModelAliasMapper legacyAliasMapper,
             ComfyUiWorkflowValidator validator,
             ComfyUiWorkflowCompiler compiler,
             ComfyUiReferenceAssetUploader referenceUploader,
@@ -105,7 +100,6 @@ public class ComfyUiWorkflowService {
         this.workflowMapper = workflowMapper;
         this.versionMapper = versionMapper;
         this.userConfigMapper = userConfigMapper;
-        this.legacyAliasMapper = legacyAliasMapper;
         this.validator = validator;
         this.compiler = compiler;
         this.referenceUploader = referenceUploader;
@@ -553,28 +547,16 @@ public class ComfyUiWorkflowService {
             CurrentUser current,
             String workflowId,
             JsonNode requestParam) {
-        return prepareDryRun(current, workflowId, requestParam, null);
+        return prepareDryRun(current, workflowId, requestParam, (ComfyUiReferenceAssetUploader.ReferenceResolver) null);
     }
 
     /**
-     * 校验试运行权限、版本快照、参数编译与参考素材授权路径，供统一任务队列按实例串行执行。
+     * 同上；项目参考素材只从逻辑工作区读取（resolver）。
      */
     public PreparedDryRun prepareDryRun(
             CurrentUser current,
             String workflowId,
             JsonNode requestParam,
-            ProjectAccess projectAccess) {
-        return prepareDryRun(current, workflowId, requestParam, projectAccess, null);
-    }
-
-    /**
-     * 同上；#40 切换后项目参考素材只从逻辑工作区读取（resolver），不再回退旧本地业务目录。
-     */
-    public PreparedDryRun prepareDryRun(
-            CurrentUser current,
-            String workflowId,
-            JsonNode requestParam,
-            ProjectAccess projectAccess,
             ComfyUiReferenceAssetUploader.ReferenceResolver resolver) {
         ComfyUiWorkflow wf = requireVisibleWorkflow(current, workflowId);
         ResolvedComfyUiInstance resolvedInstance = instanceService.requireAccessibleInstance(current, wf.getInstanceId());
@@ -609,10 +591,7 @@ public class ComfyUiWorkflowService {
         }
 
         CompiledWorkflow compiled = compiler.compile(definition, requestParam);
-        Path workspaceRoot = projectAccess == null || projectAccess.logicalWorkspace()
-                ? null
-                : projectAccess.directory();
-        referenceUploader.validateOnly(definition, requestParam, workspaceRoot, resolver);
+        referenceUploader.validateOnly(definition, requestParam, resolver);
         return new PreparedDryRun(
                 resolvedInstance,
                 wf,
@@ -705,7 +684,6 @@ public class ComfyUiWorkflowService {
                 .filter(Objects::nonNull)
                 .toList();
         Map<String, ComfyUiWorkflowVersion> versionMap = loadVersionsByIds(verIds);
-        Map<String, List<Map<String, String>>> aliasesByWorkflow = loadLegacyAliasesByWorkflow(userId);
 
         List<Map<String, Object>> result = new ArrayList<>(dedupByKey.size());
         for (ComfyUiWorkflow wf : dedupByKey.values()) {
@@ -715,16 +693,12 @@ public class ComfyUiWorkflowService {
                 continue;
             }
             Map<String, Object> item = toCatalogModelItem(inst, wf, ver);
-            List<Map<String, String>> aliases = aliasesByWorkflow.getOrDefault(wf.getId(), List.of());
-            if (!aliases.isEmpty()) {
-                item.put("legacyAliases", aliases);
-            }
             result.add(item);
         }
         return result;
     }
 
-    /** 按实例、作用域与模型 ID 精确查找已有工作流（供内置预设安装与幂等迁移复用）。 */
+    /** 按实例、作用域与模型 ID 精确查找已有工作流（供内置预设安装复用）。 */
     public ComfyUiWorkflow findWorkflowByScopeAndModelId(
             String instanceId,
             String scope,
@@ -740,42 +714,12 @@ public class ComfyUiWorkflowService {
         return workflowMapper.selectOne(wrapper.last("LIMIT 1"));
     }
 
-    /** 查找用户级旧供应商/模型引用别名（不存在时返回 null，绝不静默回退到其他工作流）。 */
-    public ComfyUiLegacyModelAlias resolveLegacyAlias(long userId, String providerId, String modelId) {
-        if (legacyAliasMapper == null || userId <= 0
-                || providerId == null || providerId.isBlank()
-                || modelId == null || modelId.isBlank()) {
+    /** 估算 ComfyUI 实例工作流的生成费用（未匹配返回 null）。 */
+    public Map<String, Object> estimateComfyUiPrice(long userId, String instanceId, String modelId) {
+        if (!isComfyUiInstance(instanceId)) {
             return null;
         }
-        return legacyAliasMapper.selectOne(Wrappers.<ComfyUiLegacyModelAlias>lambdaQuery()
-                .eq(ComfyUiLegacyModelAlias::getUserId, userId)
-                .eq(ComfyUiLegacyModelAlias::getLegacyProviderId, providerId.trim())
-                .eq(ComfyUiLegacyModelAlias::getLegacyModelId, modelId.trim())
-                .last("LIMIT 1"));
-    }
-
-    /**
-     * 按直接 ComfyUI 实例 ID 或已迁移的旧供应商/模型别名解析可执行工作流与最新发布版本。
-     * 既不是 ComfyUI 实例又无别名映射时返回 null（交由通用 HTTP 供应商处理）。
-     */
-    public ResolvedWorkflowExecution resolveExecutionTargetOrLegacyAlias(
-            long userId,
-            String providerId,
-            String modelId,
-            String mediaType) {
-        if (isComfyUiInstance(providerId)) {
-            return resolveExecutionTarget(userId, providerId, modelId, mediaType);
-        }
-        ComfyUiLegacyModelAlias alias = resolveLegacyAlias(userId, providerId, modelId);
-        if (alias == null) {
-            return null;
-        }
-        return resolveExecutionTarget(userId, alias.getTargetInstanceId(), alias.getTargetModelId(), mediaType);
-    }
-
-    /** 估算 ComfyUI 实例工作流或已迁移旧引用的生成费用（未匹配返回 null）。 */
-    public Map<String, Object> estimateComfyUiPriceOrLegacyAlias(long userId, String providerId, String modelId) {
-        ResolvedWorkflowExecution target = resolveExecutionTargetOrLegacyAlias(userId, providerId, modelId, null);
+        ResolvedWorkflowExecution target = resolveExecutionTarget(userId, instanceId, modelId, null);
         if (target == null) {
             return null;
         }
@@ -788,27 +732,6 @@ public class ComfyUiWorkflowService {
         result.put("currency", "CNY");
         result.put("estimated", true);
         return result;
-    }
-
-    private Map<String, List<Map<String, String>>> loadLegacyAliasesByWorkflow(long userId) {
-        if (legacyAliasMapper == null || userId <= 0) {
-            return Map.of();
-        }
-        List<ComfyUiLegacyModelAlias> rows = legacyAliasMapper.selectList(Wrappers.<ComfyUiLegacyModelAlias>lambdaQuery()
-                .eq(ComfyUiLegacyModelAlias::getUserId, userId)
-                .orderByAsc(ComfyUiLegacyModelAlias::getLegacyProviderId)
-                .orderByAsc(ComfyUiLegacyModelAlias::getLegacyModelId));
-        if (rows == null || rows.isEmpty()) {
-            return Map.of();
-        }
-        Map<String, List<Map<String, String>>> byWorkflow = new HashMap<>();
-        for (ComfyUiLegacyModelAlias row : rows) {
-            byWorkflow.computeIfAbsent(row.getTargetWorkflowId(), ignored -> new ArrayList<>())
-                    .add(Map.of(
-                            "providerId", row.getLegacyProviderId(),
-                            "modelId", row.getLegacyModelId()));
-        }
-        return byWorkflow;
     }
 
     /** 判断 providerId 是否指向已登记的 ComfyUI 服务实例。 */
@@ -868,38 +791,23 @@ public class ComfyUiWorkflowService {
         return compiler.compile(definition, requestPayload);
     }
 
-    /** 仅校验参考素材授权路径、魔数与时长（不发起网络上传），供任务入队前快速失败。 */
-    public void validateReferencesBeforeEnqueue(JsonNode definition, JsonNode requestPayload, Path workspaceRoot) {
-        validateReferencesBeforeEnqueue(definition, requestPayload, workspaceRoot, null);
-    }
-
-    /** 仅校验参考素材授权路径、魔数与时长；优先从逻辑工作区解析参考素材。 */
-    public void validateReferencesBeforeEnqueue(JsonNode definition, JsonNode requestPayload, Path workspaceRoot,
+    /** 仅校验参考素材授权路径、魔数与时长；从逻辑工作区解析参考素材。 */
+    public void validateReferencesBeforeEnqueue(JsonNode definition, JsonNode requestPayload,
             ComfyUiReferenceAssetUploader.ReferenceResolver resolver) {
-        referenceUploader.validateOnly(definition, requestPayload, workspaceRoot, resolver);
+        referenceUploader.validateOnly(definition, requestPayload, resolver);
     }
 
     /**
-     * 先执行参数与引用约束快速校验，再经授权目录上传参考素材至 ComfyUI，最后用远端文件名编译最终图。
+     * 先执行参数与引用约束快速校验，再经逻辑工作区上传参考素材至 ComfyUI，最后用远端文件名编译最终图。
      * 供统一串行队列执行路径（画布 / AgentScope / 试运行）复用。
      */
     public CompiledWorkflow uploadReferencesAndCompile(
             ResolvedComfyUiInstance resolvedInstance,
             JsonNode definition,
             JsonNode requestPayload,
-            Path workspaceRoot) {
-        return uploadReferencesAndCompile(resolvedInstance, definition, requestPayload, workspaceRoot, null);
-    }
-
-    /** 上传参考素材并编译；参考素材路径优先从逻辑工作区解析（resolver 为 null 时仅兼容旧本地目录）。 */
-    public CompiledWorkflow uploadReferencesAndCompile(
-            ResolvedComfyUiInstance resolvedInstance,
-            JsonNode definition,
-            JsonNode requestPayload,
-            Path workspaceRoot,
             ComfyUiReferenceAssetUploader.ReferenceResolver resolver) {
         compiler.compile(definition, requestPayload);
-        UploadedReferences uploadedRefs = referenceUploader.uploadAll(resolvedInstance, definition, requestPayload, workspaceRoot, resolver);
+        UploadedReferences uploadedRefs = referenceUploader.uploadAll(resolvedInstance, definition, requestPayload, resolver);
         return compiler.compile(definition, requestPayload, uploadedRefs);
     }
 
@@ -912,11 +820,25 @@ public class ComfyUiWorkflowService {
             JsonNode requestPayload,
             IntConsumer progressCallback,
             Consumer<String> externalTaskIdCallback) {
+        return executePinnedWorkflow(userId, instanceId, pinnedDefinition, workspaceRoot, requestPayload, null,
+                progressCallback, externalTaskIdCallback);
+    }
+
+    /** 使用任务固定下来的工作流版本快照执行 ComfyUI 生成并原子写入目标工作区；参考素材仅从逻辑工作区解析。 */
+    public List<String> executePinnedWorkflow(
+            long userId,
+            String instanceId,
+            JsonNode pinnedDefinition,
+            Path workspaceRoot,
+            JsonNode requestPayload,
+            ComfyUiReferenceAssetUploader.ReferenceResolver resolver,
+            IntConsumer progressCallback,
+            Consumer<String> externalTaskIdCallback) {
         ResolvedComfyUiInstance resolvedInstance = instanceService.requireAccessibleInstanceByUserId(userId, instanceId);
         // 1. 先执行参数与引用约束快速校验
         compiler.compile(pinnedDefinition, requestPayload);
-        // 2. 通过项目授权目录 + PathSandbox 读取并上传所有参考素材至 ComfyUI
-        UploadedReferences uploadedRefs = referenceUploader.uploadAll(resolvedInstance, pinnedDefinition, requestPayload, workspaceRoot);
+        // 2. 从项目逻辑工作区读取并上传所有参考素材至 ComfyUI
+        UploadedReferences uploadedRefs = referenceUploader.uploadAll(resolvedInstance, pinnedDefinition, requestPayload, resolver);
         // 3. 使用真实远端文件名编译最终图（含派生/条件/重复子图）
         CompiledWorkflow compiled = compiler.compile(pinnedDefinition, requestPayload, uploadedRefs);
         String outputDir = requestPayload == null ? "" : requestPayload.path("outputDirectory").asText("").trim();

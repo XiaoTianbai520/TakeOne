@@ -2,8 +2,6 @@ package com.toonflow.server.workspace;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import com.toonflow.server.auth.SessionCookieInterceptor;
-import com.toonflow.server.service.user.UserIdentity;
 import com.toonflow.server.support.AbstractServerIntegrationTest;
 import com.toonflow.server.support.TestHttp;
 import java.net.URLEncoder;
@@ -56,18 +54,13 @@ class ProjectRbacRegressionTest extends AbstractServerIntegrationTest {
         TestHttp.Response project = owner.request("POST", "/api/workspaces/projects", Map.of("name", "rbacProj"));
         assertThat(project.status()).isEqualTo(200);
         projectId = project.data().path("id").asLong();
-        // 服务端返回的 directory 是稳定项目 ID 兼容字段；本地物理路径由项目 ID 推导。
-        assertThat(project.dataText("directory")).isEqualTo(Long.toString(projectId));
+        assertThat(project.data().has("directory")).isFalse();
         directory = dataDirectory.resolve("workspaces").resolve(Long.toString(projectId))
                 .toAbsolutePath().normalize().toString();
         assertThat(owner.request("POST", "/api/workspaces/projects/" + projectId + "/members",
                 Map.of("username", managerName, "role", "manager")).status()).isEqualTo(200);
         assertThat(owner.request("POST", "/api/workspaces/projects/" + projectId + "/members",
                 Map.of("username", editorName, "role", "editor")).status()).isEqualTo(200);
-    }
-
-    private String encodedDirectory() {
-        return URLEncoder.encode(directory, StandardCharsets.UTF_8);
     }
 
     @Test
@@ -145,14 +138,14 @@ class ProjectRbacRegressionTest extends AbstractServerIntegrationTest {
     @Test
     @Order(5)
     void nonMemberDirectoryRequestsAreForbidden() throws Exception {
-        assertThat(outsider.request("GET", "/api/workspaces/files/list?directory=" + encodedDirectory(), null).status()).isEqualTo(403);
-        assertThat(outsider.request("GET", "/api/workspaces/check?directory=" + encodedDirectory(), null).status()).isEqualTo(403);
-        assertThat(outsider.putBytes("/api/workspaces/files/write?directory=" + encodedDirectory() + "&path=x.txt",
+        assertThat(outsider.request("GET", "/api/workspaces/files/list?projectId=" + projectId, null).status()).isEqualTo(403);
+        assertThat(outsider.request("GET", "/api/workspaces/check?projectId=" + projectId, null).status()).isEqualTo(403);
+        assertThat(outsider.putBytes("/api/workspaces/files/write?projectId=" + projectId + "&path=x.txt",
                 "x".getBytes(StandardCharsets.UTF_8)).status()).isEqualTo(403);
         Path unregistered = dataDirectory.resolve("workspaces").resolve("unregisteredDir");
         Files.createDirectories(unregistered);
         assertThat(owner.request("GET", "/api/workspaces/files/list?directory="
-                + URLEncoder.encode(unregistered.toString(), StandardCharsets.UTF_8), null).status()).isEqualTo(403);
+                + URLEncoder.encode(unregistered.toString(), StandardCharsets.UTF_8), null).status()).isEqualTo(400);
     }
 
     @Test
@@ -161,24 +154,24 @@ class ProjectRbacRegressionTest extends AbstractServerIntegrationTest {
         // 会话数据只经公开 HTTP 入口写入逻辑工作区（RustFS），不再依赖本地物理目录。
         String otherPath = ".agent/sessions/" + ownerId + "/owner-only.jsonl";
         String ownPath = ".agent/sessions/" + editorId + "/editor-only.jsonl";
-        assertThat(owner.putBytes("/api/workspaces/files/write?directory=" + encodedDirectory()
+        assertThat(owner.putBytes("/api/workspaces/files/write?projectId=" + projectId
                 + "&path=" + URLEncoder.encode(otherPath, StandardCharsets.UTF_8),
                 "{\"type\":\"session\",\"owner\":\"owner\"}\n".getBytes(StandardCharsets.UTF_8)).status())
                 .isEqualTo(200);
-        assertThat(editor.putBytes("/api/workspaces/files/write?directory=" + encodedDirectory()
+        assertThat(editor.putBytes("/api/workspaces/files/write?projectId=" + projectId
                 + "&path=" + URLEncoder.encode(ownPath, StandardCharsets.UTF_8),
                 "{\"type\":\"session\",\"owner\":\"editor\"}\n".getBytes(StandardCharsets.UTF_8)).status())
                 .isEqualTo(200);
-        assertThat(editor.request("GET", "/api/workspaces/files/read?directory=" + encodedDirectory()
+        assertThat(editor.request("GET", "/api/workspaces/files/read?projectId=" + projectId
                 + "&path=" + URLEncoder.encode(otherPath, StandardCharsets.UTF_8), null).status()).isEqualTo(403);
-        assertThat(editor.putBytes("/api/workspaces/files/write?directory=" + encodedDirectory()
+        assertThat(editor.putBytes("/api/workspaces/files/write?projectId=" + projectId
                 + "&path=" + URLEncoder.encode(otherPath, StandardCharsets.UTF_8),
                 "hack".getBytes(StandardCharsets.UTF_8)).status()).isEqualTo(403);
         // 本人会话可完整读取，修复既有 404 回归。
-        assertThat(editor.request("GET", "/api/workspaces/files/read?directory=" + encodedDirectory()
+        assertThat(editor.request("GET", "/api/workspaces/files/read?projectId=" + projectId
                 + "&path=" + URLEncoder.encode(ownPath, StandardCharsets.UTF_8), null).raw())
                 .contains("\"owner\":\"editor\"");
-        TestHttp.Response listing = editor.request("GET", "/api/workspaces/files/list?directory=" + encodedDirectory()
+        TestHttp.Response listing = editor.request("GET", "/api/workspaces/files/list?projectId=" + projectId
                 + "&path=" + URLEncoder.encode(".agent/sessions", StandardCharsets.UTF_8), null);
         assertThat(listing.status()).isEqualTo(200);
         List<String> names = new ArrayList<>();
@@ -186,7 +179,7 @@ class ProjectRbacRegressionTest extends AbstractServerIntegrationTest {
         assertThat(names).containsExactly(Long.toString(editorId));
         // 递归列举父目录与项目根都不得泄露他人会话路径、名称、大小、revision 或时间。
         for (String parent : List.of(".agent", "")) {
-            String query = "/api/workspaces/files/list?recursive=true&directory=" + encodedDirectory()
+            String query = "/api/workspaces/files/list?recursive=true&projectId=" + projectId
                     + "&path=" + URLEncoder.encode(parent, StandardCharsets.UTF_8);
             TestHttp.Response recursive = editor.request("GET", query, null);
             assertThat(recursive.status()).isEqualTo(200);
@@ -196,22 +189,22 @@ class ProjectRbacRegressionTest extends AbstractServerIntegrationTest {
         }
         // 非递归根目录也不出现他人会话 ID。
         TestHttp.Response rootListing = editor.request("GET",
-                "/api/workspaces/files/list?directory=" + encodedDirectory(), null);
+                "/api/workspaces/files/list?projectId=" + projectId, null);
         assertThat(rootListing.status()).isEqualTo(200);
         assertThat(rootListing.raw()).doesNotContain(".agent/sessions/" + ownerId)
                 .doesNotContain("owner-only.jsonl");
         // 直接 stat 与批量复制/递归删除同样按会话所有者拦截。
-        assertThat(editor.request("GET", "/api/workspaces/files/stat?directory=" + encodedDirectory()
+        assertThat(editor.request("GET", "/api/workspaces/files/stat?projectId=" + projectId
                 + "&path=" + URLEncoder.encode(otherPath, StandardCharsets.UTF_8), null).status()).isEqualTo(403);
-        assertThat(editor.request("POST", "/api/workspaces/files/copy", Map.of("directory", directory,
+        assertThat(editor.request("POST", "/api/workspaces/files/copy", Map.of("projectId", projectId,
                 "path", ".agent/sessions/" + ownerId,
                 "target", ".agent/sessions/" + editorId + "/stolen")).status()).isEqualTo(403);
-        assertThat(editor.request("DELETE", "/api/workspaces/files/remove", Map.of("directory", directory,
+        assertThat(editor.request("DELETE", "/api/workspaces/files/remove", Map.of("projectId", projectId,
                 "path", ".agent", "recursive", true)).status()).isEqualTo(403);
-        assertThat(editor.request("GET", "/api/workspaces/files/search?directory=" + encodedDirectory()
+        assertThat(editor.request("GET", "/api/workspaces/files/search?projectId=" + projectId
                 + "&q=owner-only", null).raw()).doesNotContain("owner-only.jsonl");
         assertThat(editor.request("POST", "/api/workspaces/files/rename",
-                Map.of("directory", directory, "path", ".agent", "target", ".agentMoved")).status()).isEqualTo(403);
+                Map.of("projectId", projectId, "path", ".agent", "target", ".agentMoved")).status()).isEqualTo(403);
     }
 
     @Test
@@ -244,53 +237,12 @@ class ProjectRbacRegressionTest extends AbstractServerIntegrationTest {
 
     @Test
     @Order(9)
-    void internalTrustedHeadersBoundary() throws Exception {
-        TestHttp.Response trusted = client().internal("GET", "/api/settings/get", null,
-                INTERNAL_TOKEN, Long.toString(ownerId), Map.of());
-        assertThat(trusted.status()).isEqualTo(200);
-        TestHttp disabledUser = register("internal_disabled", PASSWORD);
-        long disabledId = userId(disabledUser);
-        assertThat(owner.request("PATCH", "/api/admin/users/" + disabledId,
-                Map.of("status", "disabled")).status()).isEqualTo(200);
-        TestHttp.Response disabled = client().internal("GET", "/api/settings/get", null,
-                INTERNAL_TOKEN, Long.toString(disabledId), Map.of());
-        assertThat(disabled.status()).isEqualTo(401);
-        assertThat(disabled.errorCode()).isEqualTo("USER_DISABLED");
-        TestHttp.Response wrongToken = client().internal("GET", "/api/settings/get", null,
-                "wrong-token", Long.toString(ownerId), Map.of());
-        assertThat(wrongToken.status()).isEqualTo(401);
-        assertThat(client().internal("GET", "/api/settings/get", null,
-                null, Long.toString(ownerId), Map.of()).status()).isEqualTo(401);
-        // Tomcat 受信代理阀门只信任回环代理写入的转发头：回环直连声明外部客户端后，
-        // 内部调用的来源判定必须以还原后的 8.8.8.8 为准并拒绝，而不是继续当作回环放行。
-        TestHttp.Response spoofed = client().internal("GET", "/api/settings/get", null,
-                INTERNAL_TOKEN, Long.toString(ownerId), Map.of("X-Forwarded-For", "8.8.8.8"));
-        assertThat(spoofed.status()).isEqualTo(401);
-        // 代理声明的客户端仍是回环时，内部调用保持可用。
-        TestHttp.Response loopbackClient = client().internal("GET", "/api/settings/get", null,
-                INTERNAL_TOKEN, Long.toString(ownerId), Map.of("X-Forwarded-For", "127.0.0.1"));
-        assertThat(loopbackClient.status()).isEqualTo(200);
-    }
-
-    @Test
-    @Order(10)
-    void untrustedSourceWithValidTokenIsRejected() throws Exception {
-        var interceptor = bean(SessionCookieInterceptor.class);
-        var identity = bean(UserIdentity.class);
-        var request = new org.springframework.mock.web.MockHttpServletRequest();
-        request.setRemoteAddr("8.8.8.8");
-        request.addHeader("X-Toonflow-Internal-Token", INTERNAL_TOKEN);
-        request.addHeader("X-TakeOne-User-Id", Long.toString(ownerId));
-        request.setRequestURI("/api/settings/get");
-        var response = new org.springframework.mock.web.MockHttpServletResponse();
-        assertThat(interceptor.preHandle(request, response, new Object())).isFalse();
-        assertThat(response.getStatus()).isEqualTo(401);
-        assertThat(identity.isTrustedInternal(request)).isFalse();
-        var loopback = new org.springframework.mock.web.MockHttpServletRequest();
-        loopback.setRemoteAddr("127.0.0.1");
-        loopback.addHeader("X-Toonflow-Internal-Token", INTERNAL_TOKEN);
-        loopback.addHeader("X-TakeOne-User-Id", Long.toString(ownerId));
-        assertThat(identity.isTrustedInternal(loopback)).isTrue();
-        assertThat(identity.resolve(loopback)).isEqualTo(ownerId);
+    void headersCannotReplaceSessionEvenFromLoopback() throws Exception {
+        for (String address : java.util.List.of("127.0.0.1", "8.8.8.8")) {
+            TestHttp.Response response = client().internal("GET", "/api/settings/get", null,
+                    "retired-token", Long.toString(ownerId), Map.of("X-Forwarded-For", address));
+            assertThat(response.status()).isEqualTo(401);
+            assertThat(response.errorCode()).isEqualTo("UNAUTHENTICATED");
+        }
     }
 }

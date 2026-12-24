@@ -1,6 +1,6 @@
 import { createServer } from "node:http";
 import { expect, test } from "@playwright/test";
-import { loginOrBootstrapAdmin } from "./e2eAdmin";
+import { installCreatorPresets } from "./comfyuiPresetFixture";
 
 function buildMinimalWav(): Buffer {
   const sampleRate = 24000;
@@ -228,97 +228,8 @@ test.afterAll(() => {
   mockComfy.close();
 });
 
-test("ComfyUI Breeze TTS 预设与旧供应商迁移：三种模式安装迁移、旧音频画布直接生成与参考音频克隆", async ({ page, request }) => {
-  const admin = await loginOrBootstrapAdmin(page);
-  expect(admin.role).toBe("admin");
-  const adminCookies = await page.context().cookies();
-  const adminSessionCookie = adminCookies.find((c) => c.name === "takeOneSession");
-  expect(adminSessionCookie?.value).toBeTruthy();
-
-  const creatorUsername = `breeze_e2e_${Date.now().toString(36)}`;
-  const creatorPassword = "BreezeE2E-Pass-98765!";
-  await expect(await page.request.post("/api/auth/register", {
-    data: { username: creatorUsername, password: creatorPassword },
-  })).toBeOK();
-  await expect(await page.request.post("/api/auth/login", {
-    data: { username: creatorUsername, password: creatorPassword },
-  })).toBeOK();
-
-  // 1. 植入旧版 breezeTtsLocal 并将其个人配置设为尚未授权的本机 mock 地址
-  const addLegacyBreeze = await page.request.post("/api/providers/media/add", {
-    data: {
-      source: JSON.stringify({
-        id: "breezeTtsLocal",
-        label: "本地 Breeze TTS 2 · RTX3060",
-        protocol: "comfyui",
-        baseUrl: "https://example.com",
-        models: [
-          { id: "breezeTtsDesign", label: "Breeze 声音设计", type: "audio" },
-          { id: "breezeTtsClone", label: "Breeze 音色克隆", type: "audio" },
-          { id: "breezeTtsDirection", label: "Breeze 声音导演", type: "audio" },
-        ],
-        comfyui: {
-          workflows: {
-            breezeTtsDesign: { graph: { "9": { class_type: "SaveAudioAdvanced", inputs: {} } }, outputNode: "9" },
-          },
-        },
-      }),
-    },
-  });
-  await expect(addLegacyBreeze).toBeOK();
-
-  const settingsGet = await page.request.get("/api/settings/get");
-  await expect(settingsGet).toBeOK();
-  const currentSettings = ((await settingsGet.json()) as { data: Record<string, unknown> }).data;
-  const mediaProviders = (currentSettings.mediaProviders ?? {}) as Record<string, Record<string, unknown>>;
-  mediaProviders.breezeTtsLocal = {
-    ...(mediaProviders.breezeTtsLocal ?? {}),
-    enabled: true,
-    config: { baseUrl: comfyUrl },
-  };
-  await expect(await page.request.put("/api/settings/save", {
-    data: {
-      settings: {
-        ...currentSettings,
-        providers: [{
-          id: "local",
-          label: "测试文本模型",
-          protocol: "openai-completions",
-          apiUrl: "http://127.0.0.1:1/v1",
-          apiKey: "local-only",
-          enabled: true,
-          models: [{ id: "studio", label: "测试助手" }],
-        }],
-        mediaProviders,
-      },
-    },
-  })).toBeOK();
-
-  // 2. 未授权时保留迁移入口，重试成功后直接显示 ComfyUI 实例。
-  await page.goto("/#/home");
-  await page.reload();
-  await page.getByRole("button", { name: "设置", exact: true }).click();
-  await page.getByRole("button", { name: "媒体模型供应商", exact: true }).click();
-
-  const breezeMigCard = page.locator(".migrationCard[data-legacy-provider-id='breezeTtsLocal']");
-  await expect(breezeMigCard).toBeVisible({ timeout: 15000 });
-  await expect(breezeMigCard.getByText("迁移失败")).toBeVisible();
-
-  await expect(await request.post("/api/comfyui/authorized-endpoints", {
-    headers: { Cookie: `takeOneSession=${adminSessionCookie!.value}` },
-    data: { endpointUrl: comfyUrl, description: "E2E Breeze Mock ComfyUI" },
-  })).toBeOK();
-
-  await breezeMigCard.getByRole("button", { name: "重试迁移" }).click();
-  await expect(breezeMigCard).toHaveCount(0, { timeout: 20000 });
-  await expect(page.getByRole("region", { name: "旧供应商迁移与兼容" })).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "重新检查迁移" })).toHaveCount(0);
-
-  // 3. 在实例工作流弹窗与内置预设弹窗中核实 3 个 Breeze TTS 预设
-  const migratedCard = page.locator(".instanceCard", { hasText: comfyUrl }).first();
-  await expect(migratedCard).toBeVisible();
-  await migratedCard.getByRole("button", { name: "管理工作流" }).click();
-
+test("ComfyUI Breeze TTS 三种预设安装、音频画布生成与参考音频克隆", async ({ page }) => {
+  const instanceId = await installCreatorPresets(page, comfyUrl, "breezeTts", 3);
   const workflowsDialog = page.getByRole("dialog", { name: /ComfyUI 工作流/ });
   await expect(workflowsDialog).toBeVisible();
   await expect(workflowsDialog.locator(".workflowCard", { hasText: "breezeTtsDesign" })).toBeVisible();
@@ -333,23 +244,23 @@ test("ComfyUI Breeze TTS 预设与旧供应商迁移：三种模式安装迁移�
   await expect(presetDialog.locator(".presetRow[data-preset-id='breezeTtsDirection']")).toBeVisible();
   await presetDialog.getByRole("button", { name: "关闭", exact: true }).click();
 
-  // 4. 创建项目，写入参考音频与包含旧版 ["breezeTtsLocal","breezeTtsDesign"] 和 ["breezeTtsLocal","breezeTtsDirection"] 节点的画布
+  // 创建项目，写入参考音频与包含[instanceId,"breezeTtsDesign"] 和 [instanceId,"breezeTtsDirection"] 节点的画布
   const createProjRes = await page.request.post("/api/workspaces/projects", {
-    data: { name: "旧版Breeze音频画布验证" },
+    data: { name: "Breeze音频画布验证" },
   });
   await expect(createProjRes).toBeOK();
-  const project = ((await createProjRes.json()) as { data: { id: number; directory: string } }).data;
+  const project = ((await createProjRes.json()) as { data: { id: number } }).data;
 
   await expect(await page.request.post("/api/workspaces/files/mkdir", {
-    data: { directory: project.directory, path: "assets" },
+    data: { projectId: project.id, path: "assets" },
   })).toBeOK();
 
   await expect(await page.request.put(
-    `/api/workspaces/files/write?${new URLSearchParams({ directory: project.directory, path: "assets/ref-speaker.wav" })}`,
+    `/api/workspaces/files/write?${new URLSearchParams({ projectId: String(project.id), path: "assets/ref-speaker.wav" })}`,
     { headers: { "Content-Type": "application/octet-stream" }, data: validWav },
   )).toBeOK();
 
-  const legacyAudioCanvas = JSON.stringify({
+  const audioCanvas = JSON.stringify({
     toonflowCanvas: true,
     nodes: [
       {
@@ -364,12 +275,12 @@ test("ComfyUI Breeze TTS 预设与旧供应商迁移：三种模式安装迁移�
         },
       },
       {
-        id: "legacy-breeze-design",
+        id: "breeze-design",
         type: "audioGenerationNode",
         position: { x: 380, y: 100 },
         data: {
-          label: "旧版 Breeze 声音设计",
-          model: JSON.stringify(["breezeTtsLocal", "breezeTtsDesign"]),
+          label: "Breeze 声音设计",
+          model: JSON.stringify([instanceId, "breezeTtsDesign"]),
           voice: "一位沉稳的中年男性，中低音，语速平缓，语气可信。",
           language: "zh-CN",
           sampleRate: 24000,
@@ -380,12 +291,12 @@ test("ComfyUI Breeze TTS 预设与旧供应商迁移：三种模式安装迁移�
         },
       },
       {
-        id: "legacy-breeze-direction",
+        id: "breeze-direction",
         type: "audioGenerationNode",
         position: { x: 820, y: 100 },
         data: {
-          label: "旧版 Breeze 声音导演",
-          model: JSON.stringify(["breezeTtsLocal", "breezeTtsDirection"]),
+          label: "Breeze 声音导演",
+          model: JSON.stringify([instanceId, "breezeTtsDirection"]),
           voice: "用气声耳语的方式说话，音量很低，像在耳边轻声讲。",
           language: "zh-CN",
           sampleRate: 24000,
@@ -402,7 +313,7 @@ test("ComfyUI Breeze TTS 预设与旧供应商迁移：三种模式安装迁移�
         id: "e-ref-to-dir",
         source: "ref-audio-1",
         sourceHandle: "audio",
-        target: "legacy-breeze-direction",
+        target: "breeze-direction",
         targetHandle: "in",
       },
     ],
@@ -410,14 +321,14 @@ test("ComfyUI Breeze TTS 预设与旧供应商迁移：三种模式安装迁移�
   }, null, 2);
 
   await expect(await page.request.put(
-    `/api/workspaces/files/write?${new URLSearchParams({ directory: project.directory, path: "画布1.json" })}`,
-    { headers: { "Content-Type": "application/octet-stream" }, data: Buffer.from(legacyAudioCanvas, "utf8") },
+    `/api/workspaces/files/write?${new URLSearchParams({ projectId: String(project.id), path: "画布1.json" })}`,
+    { headers: { "Content-Type": "application/octet-stream" }, data: Buffer.from(audioCanvas, "utf8") },
   )).toBeOK();
 
-  // 5. 打开旧画布 -> 选中声音设计节点 -> 无需重选模型直接生成，验证 BreezeTTS2VoiceDesign 图与音频产物渲染
+  // 打开画布 -> 选中声音设计节点 -> 无需重选模型直接生成，验证 BreezeTTS2VoiceDesign 图与音频产物渲染
   await page.goto("/#/home");
   await page.reload();
-  await page.getByText("旧版Breeze音频画布验证").first().click();
+  await page.getByText("Breeze音频画布验证").first().click();
   await expect(page.locator(".vue-flow__pane")).toBeVisible({ timeout: 15000 });
 
   const designNode = page.locator(".vue-flow__node-audioGenerationNode").first();
@@ -442,7 +353,7 @@ test("ComfyUI Breeze TTS 预设与旧供应商迁移：三种模式安装迁移�
 
   await expect(designNode.locator(".audioPreview")).toBeVisible({ timeout: 20000 });
 
-  // 6. 选中声音导演节点（连线了参考音频并带参考逐字稿）-> 生成，验证上传参考音频、跳过 Whisper 并提交 BreezeTTS2VoiceDirection
+  // 选中声音导演节点（连线了参考音频并带参考逐字稿）-> 生成，验证上传参考音频、跳过 Whisper 并提交 BreezeTTS2VoiceDirection
   await page.locator(".vue-flow__pane").click({ position: { x: 30, y: 120 } });
   const directionNode = page.locator(".vue-flow__node-audioGenerationNode").nth(1);
   await directionNode.click();

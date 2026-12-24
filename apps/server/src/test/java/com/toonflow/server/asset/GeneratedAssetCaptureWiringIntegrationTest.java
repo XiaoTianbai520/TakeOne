@@ -140,7 +140,7 @@ class GeneratedAssetCaptureWiringIntegrationTest extends AbstractServerIntegrati
 
         // 4) 逻辑工作区确实存在该文件且字节与生成产物一致
         WorkspaceFileService files = bean(WorkspaceFileService.class);
-        WorkspaceFileService.OpenedFile opened = files.open(project.id(), "", logicalPath, aliceId);
+        WorkspaceFileService.OpenedFile opened = files.open(project.id(), logicalPath, aliceId);
         try (var stream = opened.stream()) {
             assertThat(stream.readAllBytes()).isEqualTo(PNG_1X1);
         }
@@ -190,12 +190,12 @@ class GeneratedAssetCaptureWiringIntegrationTest extends AbstractServerIntegrati
         TestHttp.Response project = alice.request("POST", "/api/workspaces/projects",
                 Map.of("name", label + "-" + Long.toHexString(System.nanoTime() & 0xffffffL)));
         assertThat(project.status()).as(project.raw()).isEqualTo(200);
-        return new Project(project.data().path("id").asLong(), project.data().path("directory").asText());
+        return new Project(project.data().path("id").asLong(), project.data().path("id").asText());
     }
 
     private String submitTask(Project project, String outputDirectory) throws Exception {
         Map<String, Object> body = new LinkedHashMap<>();
-        body.put("directory", project.key());
+        body.put("projectId", project.id());
         body.put("mediaType", "image");
         body.put("providerId", PROVIDER_ID);
         body.put("modelId", MODEL_ID);

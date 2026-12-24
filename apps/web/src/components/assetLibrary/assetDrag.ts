@@ -10,9 +10,8 @@ export interface AssetDragPayload {
   name: string;
   mimeType: string;
   mediaType: string;
-  /** 缺失表示旧版载荷，按个人素材处理（加入项目画布前必须确认独立副本）。 */
-  scope?: "personal" | "project";
-  projectId?: number | null;
+  scope: "personal" | "project";
+  projectId: number | null;
 }
 
 export interface AssetDragTransfer {
@@ -24,20 +23,11 @@ export function writeAssetDragPayload(
   transfer: Pick<AssetDragTransfer, "setData">,
   payload: AssetDragPayload,
 ): void {
-  const body: Record<string, unknown> = {
-    id: payload.id,
-    name: payload.name,
-    mimeType: payload.mimeType,
-    mediaType: payload.mediaType,
-  };
-  if (payload.scope === "personal" || payload.scope === "project") body.scope = payload.scope;
-  if (payload.projectId === null || (typeof payload.projectId === "number" && Number.isSafeInteger(payload.projectId) && payload.projectId > 0)) {
-    body.projectId = payload.projectId;
-  }
-  transfer.setData(ASSET_LIBRARY_DRAG_TYPE, JSON.stringify(body));
+  const { id, name, mimeType, mediaType, scope, projectId } = payload;
+  transfer.setData(ASSET_LIBRARY_DRAG_TYPE, JSON.stringify({ id, name, mimeType, mediaType, scope, projectId }));
 }
 
-/** 读取外部或损坏载荷时返回 null，不抛出异常；非法作用域与项目 ID 被忽略。 */
+/** 读取外部或损坏载荷时返回 null，不抛出异常；拒绝不匹配的作用域和项目 ID。 */
 export function readAssetDragPayload(
   transfer: Pick<AssetDragTransfer, "getData"> | null | undefined,
 ): AssetDragPayload | null {
@@ -63,20 +53,17 @@ export function readAssetDragPayload(
     ) {
       return null;
     }
-    const payload: AssetDragPayload = {
+    const { scope, projectId } = record;
+    if (scope !== "personal" && scope !== "project") return null;
+    if (scope === "personal" ? projectId !== null : typeof projectId !== "number" || !Number.isSafeInteger(projectId) || projectId <= 0) return null;
+    return {
       id: record.id,
       name: record.name,
       mimeType: record.mimeType,
       mediaType: record.mediaType,
+      scope,
+      projectId: projectId as number | null,
     };
-    if (record.scope === "personal" || record.scope === "project") payload.scope = record.scope;
-    if (
-      record.projectId === null ||
-      (typeof record.projectId === "number" && Number.isSafeInteger(record.projectId) && record.projectId > 0)
-    ) {
-      payload.projectId = record.projectId;
-    }
-    return payload;
   } catch {
     return null;
   }

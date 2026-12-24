@@ -40,7 +40,7 @@ function makeContext(overrides: Partial<CanvasFileContext> = {}) {
   return { context, addNodes, confirmCopy };
 }
 
-function dropEvent(payload: AssetDragPayload): DragEvent {
+function dropEvent(payload: Partial<AssetDragPayload>): DragEvent {
   return {
     clientX: 10,
     clientY: 20,
@@ -95,11 +95,11 @@ describe("个人素材加入画布前确认独立项目副本", () => {
     expect(node.data.provenance).toEqual({ kind: "asset-library", assetId: "copy-1", scope: "project" });
   });
 
-  it("旧载荷缺少作用域时同样按个人素材要求确认", async () => {
+  it("拒绝缺少作用域的载荷", async () => {
     const confirmCopy = vi.fn(async () => false);
     const { context } = makeContext({ confirmCopy });
     await dropCanvasFiles(dropEvent({ id: "old", name: "旧.png", mimeType: "image/png", mediaType: "image" }), context);
-    expect(confirmCopy).toHaveBeenCalledWith(expect.objectContaining({ id: "old" }), 7);
+    expect(confirmCopy).not.toHaveBeenCalled();
     expect(copyAssetToProject).not.toHaveBeenCalled();
   });
 

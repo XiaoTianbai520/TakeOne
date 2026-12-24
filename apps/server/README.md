@@ -7,29 +7,20 @@ Java 21（虚拟线程）与 Spring Boot 3 统一提供 88 个接口，默认端
 ## 编译与运行
 
 在本目录执行 `mvn package -DskipTests`，然后执行 `java -jar target/server-1.0.0-SNAPSHOT.jar`。
-开发与联调只连接下方指定的远程 PostgreSQL 16，隔离验证使用独立 Schema。Flyway 执行 V1–V4，管理 14 张核心表。切换分支后建议使用 `mvn clean package -DskipTests` 清除旧构建中残留的迁移脚本。
+开发与联调只连接下方指定的远程 PostgreSQL 16，隔离验证使用独立 Schema。Flyway 执行 当前 V1 基线，管理 44 张核心表。切换分支后建议使用 `mvn clean package -DskipTests` 清除旧构建中残留的迁移脚本。
 
 | 环境变量 | 默认值 / 说明 |
 | --- | --- |
 | `TOONFLOW_SERVER_PORT` | `3000` |
-| `TOONFLOW_DB_URL` | `jdbc:postgresql://192.168.1.102:5432/toonflow` |
+| `TOONFLOW_DB_URL` | `jdbc:postgresql://192.168.1.102:5432/TakeOne` |
 | `TOONFLOW_DB_USERNAME` | `root` |
 | `TOONFLOW_DB_PASSWORD` | 空；部署或本地启动时注入数据库密码 |
 | `TOONFLOW_DATA_DIR` | `../../data`，相对于进程工作目录。部署时指向受管数据根目录 |
-| `TOONFLOW_AGENT_ENGINE` | `agentscope` |
-| `TOONFLOW_MEDIA_ENGINE` | `java` |
-| `TOONFLOW_SNAPSHOT_ENABLED` | `false`，旧版快照同步默认关闭 |
 
 ## 数据归属
 
 - PostgreSQL 是设置、供应商、个性化文档、技能元数据、智能体会话和媒体任务的权威数据源。Java 引擎直接读取当前用户的数据。
-- 个人素材与技能文件位于 `data/users/<userId>/`。项目文件位于 `data/workspaces/<projectDir>/`，按项目成员权限共享。
-- 仅旧版兼容模式显式开启 `DataSnapshotSyncService` 时才执行派生快照写入、重试与恢复。默认运行无需第二个服务或共享配置卷。
-
-## 路径沙箱与并发保护
-
-- `PathSandbox` 通过 `toRealPath()` 校验所有工作区与数据目录操作，拒绝 `..`、`.toonflow`、符号链接、根外路径以及 Windows ADS / 尾随点空格别名。
-- 文件覆盖写与 `writeIfRevision` 使用同路径公平互斥队列与 SHA-256 `revision` 乐观锁，版本不匹配返回 HTTP `409` / `ESTALE`。
+- RustFS 保存个人素材、项目文件与自定义技能。按项目 ID 和成员权限授权，文件更新发生版本冲突时返回 HTTP 409 和 `FILE_VERSION_CONFLICT`。
 
 ## 依赖约定
 

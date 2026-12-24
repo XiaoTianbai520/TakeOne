@@ -14,19 +14,17 @@ import { loadMarkdownImage, markdownDom, resolveMarkdownPath, type MarkdownFiles
 
 export const resolveDocumentPath = resolveMarkdownPath;
 
-// 兼容旧 Tiptap HTML、已保存的 Milkdown HTML 和普通 Markdown，始终保留原始图片 src。
 export function parseMarkdownContent(text: string): string {
   const dom = markdownDom(text);
   for (const pre of dom.querySelectorAll<HTMLElement>("pre")) {
     const code = pre.querySelector("code");
     if (!code) continue;
-    if (pre.dataset.language && !code.className) code.className = "language-" + pre.dataset.language;
     if (pre.dataset.markdownTrim === "true" && code.textContent?.endsWith("\n")) code.textContent = code.textContent.slice(0, -1);
     pre.removeAttribute("data-markdown-trim");
   }
   for (const item of Array.from(dom.querySelectorAll<HTMLElement>("li")).reverse()) {
     const checkbox = item.querySelector<HTMLInputElement>(':scope > input[type="checkbox"], :scope > p > input[type="checkbox"], :scope > label > input[type="checkbox"]');
-    if (item.dataset.type !== "taskItem" && item.dataset.itemType !== "task" && !checkbox) continue;
+    if (item.dataset.type !== "taskItem" && !checkbox) continue;
     item.dataset.type = "taskItem";
     item.dataset.checked = String(checkbox ? checkbox.checked : item.dataset.checked === "true" || item.dataset.checked === "");
     if (checkbox?.parentElement?.tagName === "LABEL") checkbox.parentElement.remove();

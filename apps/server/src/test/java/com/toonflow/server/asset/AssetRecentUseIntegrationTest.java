@@ -315,7 +315,7 @@ class AssetRecentUseIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(bobItems).extracting(item -> item.path("id").asText()).containsExactly(secondId, firstId);
 
         // A 通过助手引用（mentionSource selectAsset）真实使用 second：A 的最近使用与时间更新，B 的时间/排序不变。
-        TestHttp.Response mention = alice.request("GET", "/api/agent/mentionSource?directory=" + projectId
+        TestHttp.Response mention = alice.request("GET", "/api/agent/mentionSource?projectId=" + projectId
                 + "&operation=selectAsset&assetId=" + secondId, null);
         assertThat(mention.status()).as(mention.raw()).isEqualTo(200);
         String aliceSecondUsedAt = asset(alice, secondId).path("lastUsedAt").asText();
@@ -330,7 +330,7 @@ class AssetRecentUseIntegrationTest extends AbstractServerIntegrationTest {
         // A 复制 first 到新项目（复制属于对来源的真实使用）：A 的排序变为 first 在前，B 的时间与排序仍不变。
         long targetProjectId = createProject("creator-state-copy-" + marker());
         TestHttp.Response copied = alice.request("POST", ASSETS + "/" + firstId + "/copy",
-                Map.of("projectId", targetProjectId));
+                Map.of("targetProjectId", targetProjectId));
         assertThat(copied.status()).as(copied.raw()).isEqualTo(200);
         assertThat(asset(bob, secondId).path("lastUsedAt").asText()).isEqualTo(bobSecondUsedAt);
         assertThat(recentItems(freshLogin(aliceName), "project", projectId, firstId, secondId))
@@ -358,21 +358,12 @@ class AssetRecentUseIntegrationTest extends AbstractServerIntegrationTest {
     }
 
     @Test
-    void legacySharedFavoriteAndLastUsedColumnsAreNotBusinessState() throws Exception {
-        long projectId = createProject("legacy-shared-state-" + marker());
-        JsonNode first = uploadText(alice, "project", projectId, "legacy-first-" + marker() + ".txt", "first");
-        JsonNode second = uploadText(alice, "project", projectId, "legacy-second-" + marker() + ".txt", "second");
+    void newProjectAssetsStartWithoutPersonalState() throws Exception {
+        long projectId = createProject("initial-shared-state-" + marker());
+        JsonNode first = uploadText(alice, "project", projectId, "initial-first-" + marker() + ".txt", "first");
+        JsonNode second = uploadText(alice, "project", projectId, "initial-second-" + marker() + ".txt", "second");
         String firstId = first.path("id").asText();
         String secondId = second.path("id").asText();
-        // 模拟 V23 之前遗留在项目共享列上的收藏/使用时间：新接口不得把它们展示为当前用户行为。
-        sql(statement -> {
-            try {
-                statement.executeUpdate("UPDATE asset_item SET favorite = TRUE, "
-                        + "last_used_at = TIMESTAMPTZ '2026-01-01 00:00:00+00' WHERE id = '" + firstId + "'");
-            } catch (java.sql.SQLException exception) {
-                throw new IllegalStateException(exception);
-            }
-        });
         JsonNode detail = asset(alice, firstId);
         assertThat(detail.path("favorite").asBoolean()).isFalse();
         assertThat(hasUseTimestamp(detail)).isFalse();
@@ -502,7 +493,7 @@ class AssetRecentUseIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(hasUseTimestamp(asset(srcId))).isFalse();
 
         TestHttp.Response copied = alice.request("POST", ASSETS + "/" + srcId + "/copy",
-                Map.of("projectId", projectId));
+                Map.of("targetProjectId", projectId));
         assertThat(copied.status()).as(copied.raw()).isEqualTo(200);
         String copyId = copied.data().path("id").asText();
         assertThat(copyId).isNotEqualTo(srcId);

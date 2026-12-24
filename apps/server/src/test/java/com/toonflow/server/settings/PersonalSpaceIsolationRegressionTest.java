@@ -2,7 +2,6 @@ package com.toonflow.server.settings;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import com.toonflow.server.service.DataSnapshotSyncService;
 import com.toonflow.server.storage.ObjectStorage;
 import com.toonflow.server.support.AbstractServerIntegrationTest;
 import com.toonflow.server.support.TestHttp;
@@ -17,7 +16,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestMethodOrder;
 
 /**
- * U3 个人空间与快照隔离回归。
+ * U3 个人空间隔离回归。
  */
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
 class PersonalSpaceIsolationRegressionTest extends AbstractServerIntegrationTest {
@@ -85,32 +84,20 @@ class PersonalSpaceIsolationRegressionTest extends AbstractServerIntegrationTest
     @Test
     @Order(4)
     void mediaProvidersAreIsolated() throws Exception {
-        seedMediaProvider(idA, "aliceMedia");
-        seedMediaProvider(idB, "bobMedia");
+        seedMediaProvider(userA, "aliceMedia");
+        seedMediaProvider(userB, "bobMedia");
         assertThat(userA.request("GET", "/api/settings/get", null).raw()).contains("aliceMedia").doesNotContain("bobMedia");
         assertThat(userB.request("GET", "/api/settings/get", null).raw()).contains("bobMedia").doesNotContain("aliceMedia");
-        bean(DataSnapshotSyncService.class).syncUser(idA);
-        bean(DataSnapshotSyncService.class).syncUser(idB);
-        Path providersA = dataDirectory.resolve("users").resolve(Long.toString(idA)).resolve("providers");
-        Path providersB = dataDirectory.resolve("users").resolve(Long.toString(idB)).resolve("providers");
-        assertThat(Files.exists(providersA.resolve("aliceMedia.ts"))).isTrue();
-        assertThat(Files.exists(providersA.resolve("bobMedia.ts"))).isFalse();
-        assertThat(Files.exists(providersB.resolve("bobMedia.ts"))).isTrue();
-        assertThat(Files.exists(providersB.resolve("aliceMedia.ts"))).isFalse();
     }
 
     @Test
     @Order(5)
-    void personalAssetsAreIsolated() throws Exception {
-        assertThat(userA.putBytes("/api/assets/save?path=note.txt",
-                "Alice 资产".getBytes(java.nio.charset.StandardCharsets.UTF_8)).status()).isEqualTo(200);
-        assertThat(userB.putBytes("/api/assets/save?path=note.txt",
-                "Bob 资产".getBytes(java.nio.charset.StandardCharsets.UTF_8)).status()).isEqualTo(200);
-        assertThat(userA.request("GET", "/api/assets/read?path=note.txt", null).raw()).contains("Alice 资产");
-        assertThat(userB.request("GET", "/api/assets/read?path=note.txt", null).raw()).contains("Bob 资产");
-        assertThat(userA.request("GET", "/api/assets/list", null).raw()).contains("note.txt");
-        assertThat(Files.exists(dataDirectory.resolve("users").resolve(Long.toString(idA)).resolve("assets").resolve("note.txt"))).isTrue();
-        assertThat(Files.exists(dataDirectory.resolve("users").resolve(Long.toString(idB)).resolve("assets").resolve("note.txt"))).isTrue();
+    void retiredDiskAssetsRoutesAreUnavailable() throws Exception {
+        assertThat(userA.putBytes("/api/assets/save?path=note.txt", new byte[] {1}).status()).isIn(404, 405);
+        assertThat(userA.request("GET", "/api/assets/read?path=note.txt", null).status()).isEqualTo(404);
+        assertThat(userB.request("GET", "/api/assets/list", null).status()).isEqualTo(404);
+        assertThat(dataDirectory.resolve("users").resolve(Long.toString(idA)).resolve("assets/note.txt"))
+                .doesNotExist();
     }
 
     @Test
@@ -157,33 +144,25 @@ class PersonalSpaceIsolationRegressionTest extends AbstractServerIntegrationTest
 
     @Test
     @Order(7)
-    void snapshotsOnlyWritePerUserDirectories() throws Exception {
-        bean(DataSnapshotSyncService.class).syncUser(idA);
-        bean(DataSnapshotSyncService.class).syncUser(idB);
-        Path rootA = dataDirectory.resolve("users").resolve(Long.toString(idA));
-        Path rootB = dataDirectory.resolve("users").resolve(Long.toString(idB));
-        assertThat(Files.exists(rootA.resolve("settings.json"))).isTrue();
-        assertThat(Files.exists(rootB.resolve("settings.json"))).isTrue();
-        assertThat(Files.exists(rootA.resolve("memories").resolve("memory.md"))).isTrue();
-        assertThat(Files.readString(rootA.resolve("memories").resolve("memory.md"))).contains("Alice");
-        assertThat(Files.readString(rootB.resolve("memories").resolve("memory.md"))).contains("Bob");
-        assertThat(Files.exists(dataDirectory.resolve("settings.json"))).isFalse();
-        assertThat(Files.exists(dataDirectory.resolve("memories"))).isFalse();
-        assertThat(Files.exists(dataDirectory.resolve("AGENTS.md"))).isFalse();
+    void settingsAndProviderCredentialsAreNeverWrittenToLocalDisk() {
+        for (long userId : List.of(idA, idB)) {
+            Path root = dataDirectory.resolve("users").resolve(Long.toString(userId));
+            assertThat(root.resolve("settings.json")).doesNotExist();
+            assertThat(root.resolve("memories")).doesNotExist();
+            assertThat(root.resolve("providers")).doesNotExist();
+        }
+        assertThat(dataDirectory.resolve("settings.json")).doesNotExist();
+        assertThat(dataDirectory.resolve("memories")).doesNotExist();
+        assertThat(dataDirectory.resolve("AGENTS.md")).doesNotExist();
     }
 
-    private void seedMediaProvider(long userId, String providerId) throws Exception {
-        String source = "export default { id: \"" + providerId + "\", label: \"" + providerId + "\", models: [] };";
-        String revision = com.toonflow.server.common.RevisionUtils.sha256(source);
-        sql(statement -> {
-            try {
-                statement.executeUpdate("INSERT INTO ai_media_provider (user_id, provider_id, file_name, label, source_code, revision, config, models, enabled, updated_at) "
-                        + "VALUES (" + userId + ", '" + providerId + "', '" + providerId + ".ts', '" + providerId + "', '"
-                        + source + "', '" + revision + "', '{}'::jsonb, '[]'::jsonb, true, now())");
-            } catch (java.sql.SQLException exception) {
-                throw new RuntimeException(exception);
-            }
-        });
+    private void seedMediaProvider(TestHttp user, String providerId) throws Exception {
+        String source = new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(Map.of(
+                "id", providerId, "label", providerId, "baseUrl", "https://93.184.216.34",
+                "endpoints", Map.of("image", Map.of("method", "POST", "path", "/generate")),
+                "models", List.of(Map.of("id", "image", "label", "Image", "type", "image"))));
+        TestHttp.Response response = user.request("POST", "/api/providers/media/add", Map.of("source", source));
+        assertThat(response.status()).as(response.raw()).isEqualTo(200);
     }
 
     private void installSkill(TestHttp http, String name) throws Exception {

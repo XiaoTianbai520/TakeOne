@@ -34,6 +34,7 @@
 </template>
 
 <script setup lang="ts">
+import { requireProjectId } from "@/lib/projectId";
 import { computed, onBeforeUnmount, ref, watch, type ComponentPublicInstance } from "vue";
 import axios from "axios";
 import { ElMessage } from "element-plus";
@@ -153,7 +154,7 @@ async function newConversation() {
   loading.value = true;
   try {
     const { data } = await axios.post<{ code: number; data: AgentConversation; message?: string }>("/api/agent/create", {
-      directory,
+      projectId: requireProjectId(directory),
     }, { headers: { ...workspaceHeaders } });
     if (data.code !== 200) throw new Error(data.message || "新建对话失败");
     if (currentRequest !== requestId) return;
@@ -172,7 +173,7 @@ async function newConversation() {
 
 async function readConversation(directory: string, file: string) {
   const { data } = await axios.get<{ code: number; data: AgentConversation; message?: string }>("/api/agent/get", {
-    params: { directory, sessionFile: file }, headers: { ...workspaceHeaders },
+    params: { projectId: requireProjectId(directory), sessionFile: file }, headers: { ...workspaceHeaders },
   });
   if (data.code !== 200) throw new Error(data.message || "读取对话失败");
   return data.data;
@@ -187,7 +188,7 @@ async function loadHistory(openLatest = false) {
   loading.value = openLatest;
   try {
     const { data } = await axios.get<{ code: number; data: AgentHistory[]; message?: string }>("/api/agent/list", {
-      params: { directory }, headers: { ...workspaceHeaders },
+      params: { projectId: requireProjectId(directory) }, headers: { ...workspaceHeaders },
     });
     if (data.code !== 200) throw new Error(data.message || "读取历史对话失败");
     if (currentRequest !== requestId) return;
@@ -245,7 +246,7 @@ async function renameConversation(file: string, value: string) {
   loading.value = true;
   try {
     const { data } = await axios.patch<{ code: number; data: { name: string }; message?: string }>("/api/agent/rename", {
-      directory, sessionFile: file, name: nextName,
+      projectId: requireProjectId(directory), sessionFile: file, name: nextName,
     }, { headers: { ...workspaceHeaders } });
     if (data.code !== 200) throw new Error(data.message || "重命名对话失败");
     if (currentRequest !== requestId) return;

@@ -1,19 +1,13 @@
 package com.toonflow.server.proxy;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import com.toonflow.server.common.BusinessException;
 import com.toonflow.server.service.user.UserIdentity;
 import com.toonflow.server.service.workspace.ProjectAccess;
 import com.toonflow.server.service.workspace.ProjectAccessService;
 import jakarta.servlet.http.HttpServletRequest;
-import java.io.IOException;
-import java.util.Map;
 import org.springframework.stereotype.Component;
 
-/**
- * 网关侧项目守卫：24 个转发接口在建连前完成「登录 + 项目成员」校验，
- * 并返回可信 userId 供 AgentRuntimeClient 注入 X-TakeOne-User-Id。
- */
+/** 请求进入运行时前校验登录和项目成员关系。 */
 @Component
 public class WorkspaceGuard {
     private final ProjectAccessService projects;
@@ -24,13 +18,8 @@ public class WorkspaceGuard {
         this.identity = identity;
     }
 
-    /** 解析当前用户并校验其具备 directory 所属项目的成员身份。 */
-    public ProjectAccess requireDirectory(String directory, HttpServletRequest request) {
-        try {
-            return projects.authorize(directory, identity.resolve(request));
-        } catch (IOException exception) {
-            throw new BusinessException(404, "目标工作区不存在", Map.of("code", "ENOENT"));
-        }
+    public ProjectAccess requireProject(long projectId, HttpServletRequest request) {
+        return projects.authorize(projectId, identity.resolve(request));
     }
 
     /** 只解析用户（不带目录的接口，如媒体模型列表、余额）。 */
@@ -38,13 +27,11 @@ public class WorkspaceGuard {
         return identity.resolve(request);
     }
 
-    /** 请求体中的 directory 可选：存在时必须通过项目成员校验。 */
     public ProjectAccess requireIfPresent(JsonNode body, HttpServletRequest request) {
-        JsonNode directory = body == null ? null : body.get("directory");
-        if (directory == null || !directory.isTextual() || directory.textValue().isBlank()) {
+        if (body == null || (!body.has("projectId") && !body.has("directory"))) {
             identity.resolve(request);
             return null;
         }
-        return requireDirectory(directory.textValue(), request);
+        return requireProject(ProxyRequests.projectId(body), request);
     }
 }

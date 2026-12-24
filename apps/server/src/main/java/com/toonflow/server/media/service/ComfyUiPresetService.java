@@ -62,7 +62,6 @@ public class ComfyUiPresetService {
             family.put("familyId", contributor.familyId());
             family.put("familyLabel", contributor.familyLabel());
             family.put("description", contributor.description());
-            family.put("legacyProviderId", contributor.legacyProviderId());
             family.put("defaultEndpointUrl", contributor.defaultEndpointUrl());
             family.put("presets", presetViews);
             families.add(family);
@@ -100,18 +99,7 @@ public class ComfyUiPresetService {
                 .findFirst();
     }
 
-    /** 按旧供应商 ID 查找已适配的预设贡献者（未适配时返回 empty，绝不误映射）。 */
-    public Optional<ComfyUiBuiltinPresetContributor> findContributorByLegacyProviderId(String legacyProviderId) {
-        if (legacyProviderId == null || legacyProviderId.isBlank()) {
-            return Optional.empty();
-        }
-        String target = legacyProviderId.trim();
-        return contributors.stream()
-                .filter(each -> target.equals(each.legacyProviderId()))
-                .findFirst();
-    }
-
-    /** 返回全部已注册的旧供应商自动迁移贡献者列表。 */
+    /** 返回全部已注册的内置预设贡献者列表。 */
     public List<ComfyUiBuiltinPresetContributor> listContributors() {
         return contributors;
     }
@@ -265,8 +253,6 @@ public class ComfyUiPresetService {
         view.put("mediaType", preset.mediaType());
         view.put("generationMode", preset.generationMode());
         view.put("description", preset.description());
-        view.put("legacyProviderId", preset.legacyProviderId());
-        view.put("legacyModelId", preset.legacyModelId());
         JsonNode def = preset.definition();
         JsonNode inputs = def.path("inputs");
         view.put("imageSizes", inputs.path("imageSizes"));

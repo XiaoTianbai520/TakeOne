@@ -17,7 +17,6 @@ import com.toonflow.server.agent.tools.AgentToolContext;
 import com.toonflow.server.agent.tools.AgentToolkitAssembler;
 import com.toonflow.server.agent.tools.CanvasToolkit;
 import com.toonflow.server.common.BusinessException;
-import com.toonflow.server.common.PathSandbox;
 import com.toonflow.server.proxy.UserStreamRegistry;
 import com.toonflow.server.service.asset.AssetDtos;
 import com.toonflow.server.service.asset.AssetLibraryService;
@@ -48,8 +47,6 @@ import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.LinkedHashMap;
@@ -87,7 +84,6 @@ public class AgentExecutionService {
     private final UserQuestionBridge questionBridge;
     private final UserStreamRegistry streamRegistry;
     private final SkillService skillService;
-    private final PathSandbox pathSandbox;
     private final AssetLibraryService assetLibraryService;
     private final WorkspaceFileService workspaceFileService;
     private final ObjectMapper objectMapper;
@@ -102,12 +98,11 @@ public class AgentExecutionService {
             UserQuestionBridge questionBridge,
             UserStreamRegistry streamRegistry,
             SkillService skillService,
-            PathSandbox pathSandbox,
             AssetLibraryService assetLibraryService,
             WorkspaceFileService workspaceFileService,
             ObjectMapper objectMapper) {
         this(modelFactory, sessionService, toolkitAssembler, multiAgentOrchestrator, canvasBridge, questionBridge,
-                streamRegistry, skillService, pathSandbox, assetLibraryService, workspaceFileService, objectMapper,
+                streamRegistry, skillService, assetLibraryService, workspaceFileService, objectMapper,
                 null);
     }
 
@@ -121,7 +116,6 @@ public class AgentExecutionService {
             UserQuestionBridge questionBridge,
             UserStreamRegistry streamRegistry,
             SkillService skillService,
-            PathSandbox pathSandbox,
             AssetLibraryService assetLibraryService,
             WorkspaceFileService workspaceFileService,
             ObjectMapper objectMapper,
@@ -134,7 +128,6 @@ public class AgentExecutionService {
         this.questionBridge = questionBridge;
         this.streamRegistry = streamRegistry;
         this.skillService = skillService;
-        this.pathSandbox = pathSandbox;
         this.assetLibraryService = assetLibraryService;
         this.workspaceFileService = workspaceFileService;
         this.objectMapper = objectMapper;
@@ -205,7 +198,7 @@ public class AgentExecutionService {
 
         // 2. 开启 NDJSON 流式响应并登记到 UserStreamRegistry（支持封号/删号即时中断）
         AgentNdjsonEmitter emitter = AgentNdjsonEmitter.forResponse(response, objectMapper, cancelAll);
-        UserStreamRegistry.Registration registration = streamRegistry.register(userId, null, cancelAll);
+        UserStreamRegistry.Registration registration = streamRegistry.register(userId, cancelAll);
 
         String userMessageId = null;
         String finalStatus = "completed";
@@ -230,7 +223,7 @@ public class AgentExecutionService {
                 userMessageId = anchor.getId();
                 priorHistoryMsgs = buildHistoryMsgsBefore(existingHistory, anchor.getSeq());
                 currentUserMsg = buildUserMsg(userId, projectId, anchor.getContent(), anchor.getAttachments(),
-                        anchor.getMentions(), access.directory(), access.logicalWorkspace());
+                        anchor.getMentions());
             } else {
                 AgentMessage persistedUser = sessionService.appendMessage(userId, projectId, resolvedSessionFile,
                         new AgentSessionService.AppendMessageCommand(
@@ -245,7 +238,7 @@ public class AgentExecutionService {
                         toListOrNull(request.mentions()));
                 priorHistoryMsgs = buildHistoryMsgs(existingHistory);
                 currentUserMsg = buildUserMsg(userId, projectId, request.prompt(), request.attachments(),
-                        request.mentions(), access.directory(), access.logicalWorkspace());
+                        request.mentions());
             }
 
             // 4. 打开画布与提问反向 RPC 会话并组装领域 Toolkit
@@ -609,11 +602,6 @@ public class AgentExecutionService {
     private static final java.util.regex.Pattern SLASH_SKILL_PATTERN =
             java.util.regex.Pattern.compile("^/([a-zA-Z0-9_-]{1,64})(?:\\s+([\\s\\S]*))?$");
 
-    /** 兼容旧调用：无项目上下文时只展开个人与内置技能。 */
-    public String expandSlashSkillCommand(long userId, String prompt) {
-        return expandSlashSkillCommand(userId, null, prompt);
-    }
-
     /** 检测用户消息是否以 /skillName 开头；若命中当前项目/个人/内置已启用技能，自动读取 SKILL.md 展开注入上下文。 */
     public String expandSlashSkillCommand(long userId, Long projectId, String prompt) {
         if (prompt == null || prompt.isBlank()) {
@@ -674,17 +662,7 @@ public class AgentExecutionService {
     /**
      * #28 单测与引用解析使用的无项目上下文重载；正式会话入口始终传入 projectId。
      */
-    Msg buildUserMsg(long userId, String prompt, JsonNode attachments, JsonNode mentions, Path workspaceRoot) {
-        return buildUserMsg(userId, null, prompt, attachments, mentions, workspaceRoot);
-    }
-
-    private Msg buildUserMsg(long userId, Long projectId, String prompt, JsonNode attachments, JsonNode mentions,
-            Path workspaceRoot) {
-        return buildUserMsg(userId, projectId, prompt, attachments, mentions, workspaceRoot, false);
-    }
-
-    private Msg buildUserMsg(long userId, Long projectId, String prompt, JsonNode attachments, JsonNode mentions,
-            Path workspaceRoot, boolean logicalWorkspace) {
+    Msg buildUserMsg(long userId, Long projectId, String prompt, JsonNode attachments, JsonNode mentions) {
         List<ContentBlock> blocks = new ArrayList<>();
         StringBuilder textBuilder = new StringBuilder();
         String normalizedPrompt = expandSlashSkillCommand(userId, projectId, prompt);
@@ -718,8 +696,7 @@ public class AgentExecutionService {
                 if ("IMAGE".equals(dataType) && value != null && value.isObject()) {
                     String url = value.path("url").asText("");
                     String mimeType = value.path("mimeType").asText("image/png");
-                    ImageBlock imageBlock = tryReadImageBlock(workspaceRoot, url, mimeType, userId, projectId,
-                            logicalWorkspace);
+                    ImageBlock imageBlock = tryReadImageBlock(url, mimeType, userId, projectId);
                     if (imageBlock != null) {
                         blocks.add(imageBlock);
                     }
@@ -762,8 +739,7 @@ public class AgentExecutionService {
                 String path = att.path("path").asText("");
                 String mimeType = att.path("mimeType").asText("");
                 if (mimeType.startsWith("image/") && !path.isBlank()) {
-                    ImageBlock imageBlock = tryReadImageBlock(workspaceRoot, path, mimeType, userId, projectId,
-                            logicalWorkspace);
+                    ImageBlock imageBlock = tryReadImageBlock(path, mimeType, userId, projectId);
                     if (imageBlock != null) {
                         blocks.add(imageBlock);
                     }
@@ -882,41 +858,24 @@ public class AgentExecutionService {
         };
     }
 
-    private ImageBlock tryReadImageBlock(Path workspaceRoot, String relativePath, String mimeType) {
-        return tryReadImageBlock(workspaceRoot, relativePath, mimeType, 0L, null, false);
-    }
-
-    /**
-     * 读取工作区内的内联图片。切换前按本地目录解析；#40 一次性切换后经逻辑文件层按 projectId 读取，
-     * 不回退到旧本地路径。
-     */
-    private ImageBlock tryReadImageBlock(Path workspaceRoot, String relativePath, String mimeType, long userId,
-            Long projectId, boolean logicalWorkspace) {
+    private ImageBlock tryReadImageBlock(String relativePath, String mimeType, long userId, Long projectId) {
         if (relativePath == null || relativePath.isBlank()) {
             return null;
         }
         try {
             byte[] bytes;
-            if (logicalWorkspace) {
-                if (projectId == null || workspaceFileService == null) {
-                    return null;
-                }
-                WorkspaceFileService.OpenedFile opened = workspaceFileService.open(projectId, "", relativePath, userId);
+            if (projectId == null || workspaceFileService == null) {
+                return null;
+            }
+            WorkspaceFileService.OpenedFile opened = workspaceFileService.open(projectId, relativePath, userId);
+            try (InputStream in = opened.stream()) {
                 if (opened.sizeBytes() > MAX_INLINE_IMAGE_BYTES) {
                     return null;
                 }
-                try (InputStream in = opened.stream()) {
-                    bytes = in.readNBytes((int) MAX_INLINE_IMAGE_BYTES + 1);
-                }
-                if (bytes.length > MAX_INLINE_IMAGE_BYTES) {
-                    return null;
-                }
-            } else {
-                Path file = pathSandbox.resolve(workspaceRoot, relativePath);
-                if (!Files.isRegularFile(file) || Files.size(file) > MAX_INLINE_IMAGE_BYTES) {
-                    return null;
-                }
-                bytes = Files.readAllBytes(file);
+                bytes = in.readNBytes((int) MAX_INLINE_IMAGE_BYTES + 1);
+            }
+            if (bytes.length > MAX_INLINE_IMAGE_BYTES) {
+                return null;
             }
             String b64 = Base64.getEncoder().encodeToString(bytes);
             return new ImageBlock(new Base64Source(mimeType == null || mimeType.isBlank() ? "image/png" : mimeType, b64));

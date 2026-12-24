@@ -48,7 +48,7 @@ import org.springframework.transaction.support.TransactionTemplate;
  *
  * <p>授权：每次操作都经 {@link ProjectAccessService#authorize(Long, String, Long)} 重新校验当前用户对目标项目的
  * 成员身份（读取=项目成员；写入/移动/删除=可写成员，沿用项目文件 API 的既有角色语义）；非成员、已移除成员、
- * 无成员身份的 system admin 与跨项目请求一律被拒绝，请求参数中的 directory/projectId 无法绕过。</p>
+ * 无成员身份的 system admin 与跨项目请求一律被拒绝，请求参数中的 projectId 无法绕过。</p>
  */
 @Service
 public class WorkspaceFileService {
@@ -81,13 +81,13 @@ public class WorkspaceFileService {
     // ---------------------------------------------------------------- 读取
 
     /**
-     * 列出目录条目。{@code directory} 为旧兼容引用解析参数，{@code path} 为逻辑目录路径（空表示项目根）；
+     * 列出目录条目。{@code path} 为逻辑目录路径（空表示项目根）；
      * {@code recursive=true} 返回该目录下的全部文件与目录（扁平）。隐式目录（仅由文件路径派生的父目录）也会列出。
      * 列举 {@code .agent/sessions} 时只返回当前用户自己的会话目录。
      */
-    public FileListing list(Long projectId, String directory, String path, boolean recursive, long userId)
+    public FileListing list(Long projectId, String path, boolean recursive, long userId)
             throws IOException {
-        ProjectAccess access = projects.authorize(projectId, directory, userId);
+        ProjectAccess access = projects.authorize(projectId, userId);
         long pid = access.projectId();
         String dir = WorkspacePaths.requireDirectoryOrRoot(path);
         ProjectAccessService.requireOwnAgentSessions(dir, userId, true);
@@ -155,7 +155,7 @@ public class WorkspaceFileService {
         }
         entries.sort(Comparator.comparing(FileEntryView::type).thenComparing(FileEntryView::name));
         boolean empty = dir.isEmpty() && entries.isEmpty();
-        return new FileListing(Long.toString(pid), empty, entries);
+        return new FileListing(pid, empty, entries);
     }
 
     /**
@@ -181,8 +181,8 @@ public class WorkspaceFileService {
     }
 
     /** 文件或目录元数据（目录 type=directory、revision="0"）。 */
-    public FileView stat(Long projectId, String directory, String path, long userId) throws IOException {
-        ProjectAccess access = projects.authorize(projectId, directory, userId);
+    public FileView stat(Long projectId, String path, long userId) throws IOException {
+        ProjectAccess access = projects.authorize(projectId, userId);
         long pid = access.projectId();
         String p = WorkspacePaths.requireFile(path);
         ProjectAccessService.requireOwnAgentSessions(p, userId, true);
@@ -203,9 +203,9 @@ public class WorkspaceFileService {
     }
 
     /** 读取文本快照（正文 + 编码 + 乐观锁 revision + sha256）。超过 maxBytes 或文件体积上限 → 413；二进制 → 415。 */
-    public TextSnapshotView readSnapshot(Long projectId, String directory, String path, Integer maxBytes, long userId)
+    public TextSnapshotView readSnapshot(Long projectId, String path, Integer maxBytes, long userId)
             throws IOException {
-        ProjectAccess access = projects.authorize(projectId, directory, userId);
+        ProjectAccess access = projects.authorize(projectId, userId);
         long pid = access.projectId();
         String p = WorkspacePaths.requireFile(path);
         ProjectAccessService.requireOwnAgentSessions(p, userId, true);
@@ -220,8 +220,8 @@ public class WorkspaceFileService {
     }
 
     /** 打开二进制内容流（服务端鉴权后用于流式响应或后续内部复用）。 */
-    public OpenedFile open(Long projectId, String directory, String path, long userId) throws IOException {
-        ProjectAccess access = projects.authorize(projectId, directory, userId);
+    public OpenedFile open(Long projectId, String path, long userId) throws IOException {
+        ProjectAccess access = projects.authorize(projectId, userId);
         long pid = access.projectId();
         String p = WorkspacePaths.requireFile(path);
         ProjectAccessService.requireOwnAgentSessions(p, userId, true);
@@ -234,9 +234,9 @@ public class WorkspaceFileService {
      * 服务端鉴权后流式输出文件内容；支持单段 Range（{@code bytes=-N}、{@code bytes=start-}、{@code bytes=start-end}），
      * 非法或越界范围返回 416 与 {@code Content-Range: bytes *}{@code /size}，不泄露对象存储地址。
      */
-    public void readBinary(Long projectId, String directory, String path, String rangeHeader, long userId,
+    public void readBinary(Long projectId, String path, String rangeHeader, long userId,
             HttpServletResponse response) throws IOException {
-        ProjectAccess access = projects.authorize(projectId, directory, userId);
+        ProjectAccess access = projects.authorize(projectId, userId);
         long pid = access.projectId();
         String p = WorkspacePaths.requireFile(path);
         ProjectAccessService.requireOwnAgentSessions(p, userId, true);
@@ -327,9 +327,9 @@ public class WorkspaceFileService {
     }
 
     /** 历史版本列表（新到旧，最多 100 条）。 */
-    public List<FileRevisionView> listRevisions(Long projectId, String directory, String path, long userId)
+    public List<FileRevisionView> listRevisions(Long projectId, String path, long userId)
             throws IOException {
-        ProjectAccess access = projects.authorize(projectId, directory, userId);
+        ProjectAccess access = projects.authorize(projectId, userId);
         long pid = access.projectId();
         String p = WorkspacePaths.requireFile(path);
         ProjectAccessService.requireOwnAgentSessions(p, userId, true);
@@ -342,8 +342,8 @@ public class WorkspaceFileService {
     }
 
     /** 项目内逻辑文件统计（仅未删除条目）。 */
-    public WorkspaceStats stats(Long projectId, String directory, long userId) throws IOException {
-        ProjectAccess access = projects.authorize(projectId, directory, userId);
+    public WorkspaceStats stats(Long projectId, long userId) throws IOException {
+        ProjectAccess access = projects.authorize(projectId, userId);
         long pid = access.projectId();
         return new WorkspaceStats(
                 repo.countActiveFiles(pid),
@@ -353,9 +353,9 @@ public class WorkspaceFileService {
     }
 
     /** 按名称/路径包含匹配搜索项目内未删除文件。 */
-    public List<FileView> search(Long projectId, String directory, String query, String kind, Integer limit,
+    public List<FileView> search(Long projectId, String query, String kind, Integer limit,
             long userId) throws IOException {
-        ProjectAccess access = projects.authorize(projectId, directory, userId);
+        ProjectAccess access = projects.authorize(projectId, userId);
         long pid = access.projectId();
         if (query == null || query.isBlank()) {
             throw new BusinessException(400, "搜索关键字不能为空", Map.of("code", "INVALID_QUERY"));
@@ -396,9 +396,9 @@ public class WorkspaceFileService {
      * </ul>
      * {@code encoding} 非空时把正文（UTF-8）转码为指定文本编码（可带 BOM）。父目录按路径隐式自动存在。
      */
-    public FileWriteResult write(Long projectId, String directory, String path, long userId, InputStream body,
+    public FileWriteResult write(Long projectId, String path, long userId, InputStream body,
             long contentLength, boolean exclusive, String expectedRevision, String encoding) throws IOException {
-        return write(projectId, directory, path, userId, body, contentLength, exclusive, expectedRevision,
+        return write(projectId, path, userId, body, contentLength, exclusive, expectedRevision,
                 encoding, null, null);
     }
 
@@ -407,10 +407,10 @@ public class WorkspaceFileService {
      * “删除后重建同名文件”：即使新文件的 revision 数值与摘要相同，身份变化也返回 409
      * {@code FILE_VERSION_CONFLICT}，防止误覆盖新版本。
      */
-    public FileWriteResult write(Long projectId, String directory, String path, long userId, InputStream body,
+    public FileWriteResult write(Long projectId, String path, long userId, InputStream body,
             long contentLength, boolean exclusive, String expectedRevision, String encoding,
             String expectedFileId, String expectedSha256) throws IOException {
-        ProjectAccess access = projects.authorize(projectId, directory, userId);
+        ProjectAccess access = projects.authorize(projectId, userId);
         long pid = access.projectId();
         String p = WorkspacePaths.requireFile(path);
         ProjectAccessService.requireOwnAgentSessions(p, userId, false);
@@ -578,8 +578,8 @@ public class WorkspaceFileService {
     }
 
     /** 新建目录（显式目录行）；已存在（显式/隐式/同名文件）→ 409 EEXIST；父目录不存在 → 404 ENOENT。 */
-    public FileView mkdir(Long projectId, String directory, String path, long userId) throws IOException {
-        ProjectAccess access = projects.authorize(projectId, directory, userId);
+    public FileView mkdir(Long projectId, String path, long userId) throws IOException {
+        ProjectAccess access = projects.authorize(projectId, userId);
         long pid = access.projectId();
         String p = WorkspacePaths.requireFile(path);
         ProjectAccessService.requireOwnAgentSessions(p, userId, false);
@@ -607,8 +607,8 @@ public class WorkspaceFileService {
     }
 
     /** 移动/重命名文件或目录（含子树级联）。保持 fileId、revision 与对象键不变，因此改名不破坏节点/媒体引用。 */
-    public FileView rename(Long projectId, String directory, String path, String target, long userId) throws IOException {
-        ProjectAccess access = projects.authorize(projectId, directory, userId);
+    public FileView rename(Long projectId, String path, String target, long userId) throws IOException {
+        ProjectAccess access = projects.authorize(projectId, userId);
         long pid = access.projectId();
         String src = WorkspacePaths.requireFile(path);
         String dst = WorkspacePaths.requireFile(target);
@@ -654,15 +654,15 @@ public class WorkspaceFileService {
             }
             throw writeFailed(failure);
         }
-        return stat(projectId, directory, dst, userId);
+        return stat(projectId, dst, userId);
     }
 
     /**
      * 复制文件或目录（含子树）。副本获得新 fileId、revision=1 并共享源不可变对象键（对象从不被覆盖，因此安全）；
      * 源与目标相同或目录目标位于源子树内 → 400；目标已存在 → 409 EEXIST。
      */
-    public FileView copy(Long projectId, String directory, String path, String target, long userId) throws IOException {
-        ProjectAccess access = projects.authorize(projectId, directory, userId);
+    public FileView copy(Long projectId, String path, String target, long userId) throws IOException {
+        ProjectAccess access = projects.authorize(projectId, userId);
         long pid = access.projectId();
         String src = WorkspacePaths.requireFile(path);
         String dst = WorkspacePaths.requireFile(target);
@@ -716,7 +716,7 @@ public class WorkspaceFileService {
             }
             throw writeFailed(failure);
         }
-        return stat(projectId, directory, dst, userId);
+        return stat(projectId, dst, userId);
     }
 
     private void insertCopy(long pid, FileRow source, String targetPath, long userId, OffsetDateTime now) {
@@ -730,28 +730,28 @@ public class WorkspaceFileService {
     }
 
     /** 删除文件或目录（目录非空需 recursive=true，否则 409 ENOTEMPTY）。软删除元数据，对象保留供历史/审计。 */
-    public void remove(Long projectId, String directory, String path, boolean recursive, long userId) throws IOException {
-        removeInternal(projectId, directory, path, recursive, userId, null, null, null);
+    public void remove(Long projectId, String path, boolean recursive, long userId) throws IOException {
+        removeInternal(projectId, path, recursive, userId, null, null, null);
     }
 
     /**
      * 带乐观锁的删除：{@code expectedRevision} 必须等于当前文件的 revision（十进制版本号）或 SHA-256 摘要；
      * 不匹配（含文件已修改、移动、删除或删除重建）返回 409 {@code FILE_VERSION_CONFLICT}，不误删新版本。
      */
-    public void remove(Long projectId, String directory, String path, boolean recursive, long userId,
+    public void remove(Long projectId, String path, boolean recursive, long userId,
             String expectedRevision) throws IOException {
         String expected = expectedRevision == null || expectedRevision.isBlank() ? null : expectedRevision.trim();
         if (expected != null) {
             validateExpectedRevisionFormat(expected);
         }
-        removeInternal(projectId, directory, path, recursive, userId, expected, null, null);
+        removeInternal(projectId, path, recursive, userId, expected, null, null);
     }
 
     /**
      * 写回/内部条件删除：同时绑定读取时的文件身份 id 与内容摘要，覆盖“删除后重建同名文件”导致
      * revision 数值相同但文件身份已变化的场景。
      */
-    public void removeConditional(Long projectId, String directory, String path, boolean recursive, long userId,
+    public void removeConditional(Long projectId, String path, boolean recursive, long userId,
             String expectedRevision, String expectedFileId, String expectedSha256) throws IOException {
         String expected = expectedRevision == null || expectedRevision.isBlank() ? null : expectedRevision.trim();
         String expectedId = expectedFileId == null || expectedFileId.isBlank() ? null : expectedFileId.trim();
@@ -762,12 +762,12 @@ public class WorkspaceFileService {
         if (expectedSha != null) {
             validateSha256Format(expectedSha, "expectedSha256");
         }
-        removeInternal(projectId, directory, path, recursive, userId, expected, expectedId, expectedSha);
+        removeInternal(projectId, path, recursive, userId, expected, expectedId, expectedSha);
     }
 
-    private void removeInternal(Long projectId, String directory, String path, boolean recursive, long userId,
+    private void removeInternal(Long projectId, String path, boolean recursive, long userId,
             String expected, String expectedFileId, String expectedSha) throws IOException {
-        ProjectAccess access = projects.authorize(projectId, directory, userId);
+        ProjectAccess access = projects.authorize(projectId, userId);
         long pid = access.projectId();
         String p = WorkspacePaths.requireFile(path);
         ProjectAccessService.requireOwnAgentSessions(p, userId, false);
@@ -826,9 +826,9 @@ public class WorkspaceFileService {
      * 导入 http(s) 图片到项目逻辑目录（默认 {@code assets/chatImages} 由调用方传入的 basePath 决定；
      * {@code fallbackPrefix} 缺省时使用 {@code assets/chatImages/image-<ts>-<rand>.<ext>}）。
      */
-    public ImageImportResult importImage(Long projectId, String directory, String basePath, String url, long userId)
+    public ImageImportResult importImage(Long projectId, String basePath, String url, long userId)
             throws IOException {
-        ProjectAccess access = projects.authorize(projectId, directory, userId);
+        ProjectAccess access = projects.authorize(projectId, userId);
         long pid = access.projectId();
         String prefix;
         if (basePath == null || basePath.isBlank()) {
@@ -874,8 +874,8 @@ public class WorkspaceFileService {
 
     // ---------------------------------------------------------------- 内部工具
 
-    private ProjectAccess authorize(Long projectId, String directory, long userId) throws IOException {
-        return projects.authorize(projectId, directory, userId);
+    private ProjectAccess authorize(Long projectId, long userId) throws IOException {
+        return projects.authorize(projectId, userId);
     }
 
     private FileRow requireActiveFile(long pid, String path) {

@@ -13,8 +13,9 @@
 
 - **品牌**：用户可见界面统一为 **TakeOne**（深色背景用底板衬托 `packages/assets/logo.svg`）；保留既有技术标识符（`@toonflow/*`、`toonflowCanvas`、`toonflowAgent`、`.toonflow`、`TOONFLOW_*`、`com.toonflow.server`）。
 - **桌面优先**：面向 `1280–2560px` 桌面浏览器（Vue 3 + TS / Java 21 + Spring Boot 3 + AgentScope Java + PostgreSQL），不擅自新增手机专属布局或新客户端形态。
-- **数据环境**：开发、联调与集成测试仅连接远程 PostgreSQL `192.168.1.102:5432/toonflow`（使用独立数据库或 Schema）；禁止启动、连接或依赖本机或嵌入式数据库。
-- **安全与权限**：严守个人/项目数据授权边界、密钥隔离、旧数据兼容、删除确认与服务端全量输入校验。
+- **数据环境**：开发、联调与集成测试仅连接远程 PostgreSQL `192.168.1.102:5432/TakeOne`（使用独立数据库或 Schema）；禁止启动、连接或依赖本机或嵌入式数据库。
+- **安全与权限**：严守个人/项目数据授权边界、密钥隔离、存量业务数据保护、删除确认与服务端全量输入校验。
+- **版本边界**：遵循 [ADR 0008](docs/adr/0008-current-configuration-only.md)，只接受当前配置、接口和数据格式。禁止引入旧字段别名、静默转换、运行时迁移或旧引擎回退。
 
 ## 上下文索引
 

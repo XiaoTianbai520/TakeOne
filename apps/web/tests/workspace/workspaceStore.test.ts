@@ -20,7 +20,7 @@ vi.mock("@/lib/accountStorage", () => ({ accountStorage: { getItem: () => null, 
 
 function payload(id: number, name: string, overrides: Record<string, unknown> = {}): Project {
   return {
-    id, name, directory: String(id), path: String(id), lastOpenedAt: null, role: "owner",
+    id, name, directory: String(id), lastOpenedAt: null, role: "owner",
     ownerUserId: 1, ownerUsername: "owner", ownerNickname: "Owner", memberCount: 1, createdAt: null,
     ...overrides,
   } as unknown as Project;
@@ -35,7 +35,7 @@ describe("工作区项目身份 store", () => {
     del.mockReset();
   });
 
-  it("项目列表与同名项目按稳定 id 区分，旧响应缺少 directory 时回退为 String(id)", async () => {
+  it("项目列表与同名项目按稳定 id 区分，忽略外部目录", async () => {
     get.mockResolvedValueOnce({ data: { code: 200, data: [
       payload(11, "同名项目"),
       payload(12, "同名项目", { directory: undefined, path: undefined }),
@@ -46,14 +46,13 @@ describe("工作区项目身份 store", () => {
     expect(store.projectList.map(item => item.id)).toEqual([11, 12, 13]);
     expect(store.projectList[0]!.directory).toBe("11");
     expect(store.projectList[1]!.directory).toBe("12");
-    expect(store.projectList[1]!.path).toBe("12");
-    expect(store.projectList[2]!.directory).toBe("C:\\legacy\\old-name");
+    expect(store.projectList[2]!.directory).toBe("13");
   });
 
   it("进入项目传 projectId，并按 id 找回已有项目而不是按旧 directory 匹配", async () => {
     const store = useWorkspaceStore();
     store.projectList = [{
-      id: 21, directory: "C:\\legacy\\renamed-on-disk", path: "C:\\legacy\\renamed-on-disk", name: "保留名称",
+      id: 21, directory: "21", name: "保留名称",
       lastOpenedAt: 1, role: "owner", ownerUserId: 1, ownerUsername: "owner", ownerNickname: "Owner", memberCount: 2, createdAt: 1,
     }];
     store.pendingAgentMessage = { projectId: 21, directory: "21", prompt: "p", model: "m", reasoningEffort: "" } satisfies PendingAgentMessage;
@@ -81,18 +80,14 @@ describe("工作区项目身份 store", () => {
     expect(store.projectList[0]?.id).toBe(31);
   });
 
-  it("兼容旧调用：数字字符串走 projectId，旧目录路径走 directory 并用响应 projectId 落位", async () => {
+  it("拒绝旧目录路径，只传稳定的项目 ID", async () => {
     const store = useWorkspaceStore();
-    store.projectList = [payload(41, "旧目录项目", { directory: "/data/legacy-name" }), payload(42, "数字字符串项目")];
-    get
-      .mockResolvedValueOnce({ data: { code: 200, data: { projectId: 41, directory: "41", path: "41", role: "owner" } } })
-      .mockResolvedValueOnce({ data: { code: 200, data: { projectId: 42, directory: "42", path: "42", role: "owner" } } });
-    await store.openProject("/data/legacy-name");
-    expect(get).toHaveBeenNthCalledWith(1, "/api/workspaces/check", expect.objectContaining({ params: { directory: "/data/legacy-name" } }));
-    expect(store.project?.id).toBe(41);
-    expect(store.project?.name).toBe("旧目录项目");
+    await expect(store.openProject("/data/legacy-name")).rejects.toThrow("项目 ID");
+    expect(get).not.toHaveBeenCalled();
+    store.projectList = [payload(42, "数字字符串项目")];
+    get.mockResolvedValueOnce({ data: { code: 200, data: { projectId: 42, role: "owner" } } });
     await store.openProject("42");
-    expect(get).toHaveBeenNthCalledWith(2, "/api/workspaces/check", expect.objectContaining({ params: { projectId: 42 } }));
+    expect(get).toHaveBeenNthCalledWith(1, "/api/workspaces/check", expect.objectContaining({ params: { projectId: 42 } }));
     expect(store.project?.id).toBe(42);
   });
 

@@ -80,7 +80,7 @@ const formValues = ref<Record<string, unknown>>({});
 const formOptions = computed<Options>(() => ({ form: { labelPosition: "top", disabled: saving.value }, appendValue: false, submitBtn: false, resetBtn: false }));
 const revision = ref("");
 const formError = ref("");
-const modelTypes = { get image() { return "图片"; }, get video() { return "视频"; }, get audio() { return "音频"; }, get text() { return "文本"; } };
+const modelTypes = { get image() { return "图片"; }, get video() { return "视频"; }, get audio() { return "音频"; } };
 const modeLabels: Record<string, string> = {
   singleImage: "单图参考", multiReference: "多图参考", startEndRequired: "首尾帧必填",
   endFrameOptional: "尾帧可选", startFrameOptional: "首帧可选",

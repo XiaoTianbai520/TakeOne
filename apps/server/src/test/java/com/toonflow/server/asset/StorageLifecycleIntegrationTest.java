@@ -22,8 +22,6 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -51,9 +49,6 @@ class StorageLifecycleIntegrationTest extends AbstractServerIntegrationTest {
     private static final String PASSWORD = "Lifecycle-Pass-123";
     private static final byte[] PNG_1X1 = Base64.getDecoder().decode(
             "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a8e0AAAAASUVORK5CYII=");
-    private static final Path PROTOTYPE_SAMPLES = Path.of("..", "web", "src", "pages", "workspace", "panels",
-            "assetPrototype");
-
     private TestHttp admin;
     private ObjectStorage storage;
     private StorageProperties properties;
@@ -100,10 +95,10 @@ class StorageLifecycleIntegrationTest extends AbstractServerIntegrationTest {
                 INSERT INTO asset_stale_object (object_key, asset_id, asset_version, role, reason, created_at)
                 VALUES (?, ?, 1, 'original', 'updated', now())
                 """, "assets/projects/" + projectId + "/stale-metadata-only", textAssetId);
-        String videoAssetId = upload(owner, projectId, "movie.webm", "video/webm",
-                Files.readAllBytes(PROTOTYPE_SAMPLES.resolve("summer.webm")));
-        upload(owner, projectId, "voice.mp3", "audio/mpeg",
-                Files.readAllBytes(PROTOTYPE_SAMPLES.resolve("summer.mp3")));
+        String videoAssetId = upload(owner, projectId, "movie.mp4", "video/mp4",
+                MediaHeaders.mp4Bytes());
+        upload(owner, projectId, "voice.wav", "audio/wav",
+                MediaHeaders.wavBytes());
         String personalId = upload(owner, null, "personal.txt", "text/plain", bytes("个人原件"));
         String projectCopyId = copyToProject(owner, personalId, projectId);
         String otherCopyId = copyToProject(owner, projectCopyId, otherProjectId);
@@ -477,10 +472,10 @@ class StorageLifecycleIntegrationTest extends AbstractServerIntegrationTest {
                 VALUES (?, ?, 1, 'original', 'updated', now())
                 """, "assets/users/" + victimId + "/stale-metadata-only", textId);
         String imageId = upload(victim, null, "victim-photo.png", "image/png", PNG_1X1);
-        upload(victim, null, "victim-movie.webm", "video/webm",
-                Files.readAllBytes(PROTOTYPE_SAMPLES.resolve("summer.webm")));
-        upload(victim, null, "victim-voice.mp3", "audio/mpeg",
-                Files.readAllBytes(PROTOTYPE_SAMPLES.resolve("summer.mp3")));
+        upload(victim, null, "victim-movie.mp4", "video/mp4",
+                MediaHeaders.mp4Bytes());
+        upload(victim, null, "victim-voice.wav", "audio/wav",
+                MediaHeaders.wavBytes());
         String personalAssetsPrefix = "assets/users/" + victimId + "/";
         assertThat(storage.list(personalAssetsPrefix + imageId + "/v1/"))
                 .extracting(ObjectStorage.StoredObjectEntry::key)

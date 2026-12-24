@@ -22,26 +22,16 @@ import com.toonflow.server.mapper.SysUserMapper;
 import com.toonflow.server.mapper.WorkspaceProjectMapper;
 import com.toonflow.server.media.entity.ComfyUiInstance;
 import com.toonflow.server.media.entity.ComfyUiInstanceAccess;
-import com.toonflow.server.media.entity.ComfyUiLegacyModelAlias;
-import com.toonflow.server.media.entity.ComfyUiLegacyProviderMigration;
 import com.toonflow.server.media.entity.ComfyUiWorkflow;
 import com.toonflow.server.media.entity.ComfyUiWorkflowUserConfig;
 import com.toonflow.server.media.mapper.ComfyUiInstanceAccessMapper;
 import com.toonflow.server.media.mapper.ComfyUiInstanceMapper;
-import com.toonflow.server.media.mapper.ComfyUiLegacyModelAliasMapper;
-import com.toonflow.server.media.mapper.ComfyUiLegacyProviderMigrationMapper;
 import com.toonflow.server.media.mapper.ComfyUiWorkflowMapper;
 import com.toonflow.server.media.mapper.ComfyUiWorkflowUserConfigMapper;
-import com.toonflow.server.service.DataSnapshotSyncService;
-import com.toonflow.server.service.migration.LegacyStorageMigrationRepository;
 import com.toonflow.server.proxy.UserStreamRegistry;
 import com.toonflow.server.service.auth.SessionService;
 import com.toonflow.server.service.storage.StorageCleanupService;
 import com.toonflow.server.service.workspace.ProjectAccessService;
-import com.toonflow.server.service.workspace.WorkspaceService;
-import java.io.IOException;
-import java.nio.file.LinkOption;
-import java.nio.file.Path;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -75,8 +65,6 @@ public class AdminUserService {
     private final SessionService sessions;
     private final PasswordHasher hasher;
     private final ProjectAccessService projects;
-    private final WorkspaceService workspace;
-    private final DataSnapshotSyncService snapshots;
     private final WorkspaceProjectMapper projectMapper;
     private final SysSettingMapper settingMapper;
     private final SysPersonalizationMapper personalizationMapper;
@@ -86,35 +74,27 @@ public class AdminUserService {
     private final ComfyUiInstanceAccessMapper comfyUiInstanceAccessMapper;
     private final ComfyUiWorkflowMapper comfyUiWorkflowMapper;
     private final ComfyUiWorkflowUserConfigMapper comfyUiWorkflowUserConfigMapper;
-    private final ComfyUiLegacyProviderMigrationMapper comfyUiLegacyMigrationMapper;
-    private final ComfyUiLegacyModelAliasMapper comfyUiLegacyAliasMapper;
     private final SkillMetaMapper skillMapper;
     private final UserStreamRegistry streams;
-    private final LegacyStorageMigrationRepository migration;
     private final StorageCleanupService cleanup;
     private final JdbcTemplate jdbc;
-    private final java.nio.file.Path dataDirectory;
     private final TransactionTemplate transaction;
 
     public AdminUserService(SysUserMapper userMapper, SessionService sessions, PasswordHasher hasher,
-            ProjectAccessService projects, WorkspaceService workspace, DataSnapshotSyncService snapshots,
+            ProjectAccessService projects,
             WorkspaceProjectMapper projectMapper, SysSettingMapper settingMapper,
             SysPersonalizationMapper personalizationMapper, AiLanguageProviderMapper languageMapper,
             AiMediaProviderMapper mediaMapper, ComfyUiInstanceMapper comfyUiInstanceMapper,
             ComfyUiInstanceAccessMapper comfyUiInstanceAccessMapper, ComfyUiWorkflowMapper comfyUiWorkflowMapper,
             ComfyUiWorkflowUserConfigMapper comfyUiWorkflowUserConfigMapper,
-            ComfyUiLegacyProviderMigrationMapper comfyUiLegacyMigrationMapper,
-            ComfyUiLegacyModelAliasMapper comfyUiLegacyAliasMapper, SkillMetaMapper skillMapper,
-            UserStreamRegistry streams, LegacyStorageMigrationRepository migration,
+            SkillMetaMapper skillMapper,
+            UserStreamRegistry streams,
             StorageCleanupService cleanup, JdbcTemplate jdbc,
-            PlatformTransactionManager transactionManager,
-            @org.springframework.beans.factory.annotation.Value("${toonflow.data-dir}") String dataDirectory) {
+            PlatformTransactionManager transactionManager) {
         this.userMapper = userMapper;
         this.sessions = sessions;
         this.hasher = hasher;
         this.projects = projects;
-        this.workspace = workspace;
-        this.snapshots = snapshots;
         this.projectMapper = projectMapper;
         this.settingMapper = settingMapper;
         this.personalizationMapper = personalizationMapper;
@@ -124,14 +104,10 @@ public class AdminUserService {
         this.comfyUiInstanceAccessMapper = comfyUiInstanceAccessMapper;
         this.comfyUiWorkflowMapper = comfyUiWorkflowMapper;
         this.comfyUiWorkflowUserConfigMapper = comfyUiWorkflowUserConfigMapper;
-        this.comfyUiLegacyMigrationMapper = comfyUiLegacyMigrationMapper;
-        this.comfyUiLegacyAliasMapper = comfyUiLegacyAliasMapper;
         this.skillMapper = skillMapper;
         this.streams = streams;
-        this.migration = migration;
         this.cleanup = cleanup;
         this.jdbc = jdbc;
-        this.dataDirectory = java.nio.file.Path.of(dataDirectory).toAbsolutePath().normalize();
         this.transaction = new TransactionTemplate(transactionManager);
     }
 
@@ -276,14 +252,16 @@ public class AdminUserService {
                 throw new BusinessException(400, "不能降级当前登录的管理员账号", null);
             }
         }
-        boolean losesAdmin = "admin".equals(target.getRole())
-                && ("user".equals(finalRole) || "disabled".equals(finalStatus));
-        if (losesAdmin && userMapper.countActiveAdmins() <= 1) {
-            throw new BusinessException(400, "必须保留至少一名处于启用状态的管理员", null);
-        }
         String passwordHash = resetPassword == null ? null : hasher.hash(resetPassword);
         boolean revoke = "disabled".equals(finalStatus) || passwordHash != null;
         transaction.executeWithoutResult(tx -> {
+            if (finalRole != null || finalStatus != null) {
+                userMapper.lockAdminChanges();
+                SysUser current = requireUser(targetId);
+                if ("user".equals(finalRole) || "disabled".equals(finalStatus)) {
+                    requireRemainingAdmin(current);
+                }
+            }
             SysUser update = new SysUser();
             update.setId(targetId);
             update.setNickname(finalNickname);
@@ -300,9 +278,6 @@ public class AdminUserService {
         if (revoke) {
             // 会话被吊销后立刻关闭该用户仍在进行的代理流，避免其继续消耗算力并回写工作区。
             streams.abortAll(targetId);
-            if (!migration.cutoverActive()) {
-                snapshots.requestUserSync(targetId);
-            }
         }
         SysUser refreshed = requireUser(targetId);
         Map<Long, Long> owned = projects.ownedCounts(List.of(targetId));
@@ -310,51 +285,49 @@ public class AdminUserService {
         return item(refreshed, owned.getOrDefault(targetId, 0L), joined.getOrDefault(targetId, 0L));
     }
 
-    /**
-     * 强制级联删号（契约 3.8.6）：吊销会话 → 移除协作关系并清理会话目录 → 删除其 owner 项目与目录
-     * → 删除个人配置记录 → 删除账号；磁盘个人空间目录随后的对账清理。
-     */
+    private void requireRemainingAdmin(SysUser target) {
+        if ("admin".equals(target.getRole()) && "active".equals(target.getStatus())
+                && userMapper.countActiveAdmins() <= 1) {
+            throw new BusinessException(400, "必须保留至少一名处于启用状态的管理员", null);
+        }
+    }
+
     public void delete(long actorId, long targetId, String confirmUsername) {
-        SysUser target = userMapper.selectById(targetId);
+        if (actorId == targetId) {
+            throw new BusinessException(400, "不能删除当前登录的账号", null);
+        }
+        SysUser target = transaction.execute(tx -> {
+            userMapper.lockAdminChanges();
+            SysUser current = userMapper.selectForUpdate(targetId);
+            if (current == null) {
+                return null;
+            }
+            if (!Objects.equals(confirmUsername == null ? null : confirmUsername.trim(), current.getUsername())) {
+                throw new BusinessException(400, "确认用户名与目标账号不一致", null);
+            }
+            requireRemainingAdmin(current);
+            userMapper.update(null, Wrappers.<SysUser>lambdaUpdate().eq(SysUser::getId, targetId)
+                    .set(SysUser::getStatus, "disabled").set(SysUser::getUpdatedAt, OffsetDateTime.now()));
+            sessions.revokeAll(targetId);
+            return current;
+        });
         if (target == null) {
             replayDeletedUser(targetId, confirmUsername);
             return;
         }
-        if (actorId == targetId) {
-            throw new BusinessException(400, "不能删除当前登录的账号", null);
-        }
-        if (!Objects.equals(confirmUsername == null ? null : confirmUsername.trim(), target.getUsername())) {
-            throw new BusinessException(400, "确认用户名与目标账号不一致", null);
-        }
-        if ("admin".equals(target.getRole()) && userMapper.countActiveAdmins() <= 1) {
-            throw new BusinessException(400, "必须保留至少一名处于启用状态的管理员", null);
-        }
-        // 与快照写入串行：删除全程持有该用户锁并冻结写入，个人目录在 DELETE 应答前就地删除，
-// 之后任何并发/后续对账都不会再为其重建目录。
-        boolean cutover = migration.cutoverActive();
-        boolean[] concurrentlyDeleted = {false};
-        String leftover = snapshots.withUserFrozen(targetId, () -> {
-            if (userMapper.selectById(targetId) == null) {
-                // 并发重复删除请求在用户锁上等待后按已删除墓碑路径幂等重试清理。
-                concurrentlyDeleted[0] = true;
-                return null;
+        // 先提交禁用与会话吊销，再等待流结束，避免占用数据库锁阻塞流的收尾。
+        streams.abortAll(targetId);
+        awaitStreamsClosed(targetId);
+        transaction.executeWithoutResult(tx -> {
+            SysUser current = userMapper.selectForUpdate(targetId);
+            if (current == null) {
+                return; // 另一请求已完成删除，继续幂等清理。
             }
-            performDelete(actorId, targetId, target.getUsername(), cutover);
-            if (cutover) {
-                // 一次性切换期间保留旧个人目录供回滚，不做物理清理；数据库记录仍正常删除。
-                LOG.info("event=legacy_user_directory_preserved_in_cutover userId={}", targetId);
-                return null;
+            if (!"disabled".equals(current.getStatus())) {
+                throw new BusinessException(409, "账号已被重新启用，请重新确认删除", null);
             }
-            return ensurePersonalDirectoryRemoved(targetId);
+            performDelete(targetId, target.getUsername());
         });
-        if (concurrentlyDeleted[0]) {
-            cleanup.cleanDeletedUser(targetId);
-            LOG.info("event=admin_user_delete_replayed targetId={}", targetId);
-            return;
-        }
-        if (leftover != null) {
-            LOG.warn("event=cascade_user_personal_dir_remaining userId={} detail={}", targetId, leftover);
-        }
         cleanup.cleanDeletedUser(targetId);
         LOG.info("event=admin_user_deleted actorId={} targetId={}", actorId, targetId);
     }
@@ -372,36 +345,8 @@ public class AdminUserService {
         LOG.info("event=admin_user_delete_replayed targetId={}", targetId);
     }
 
-    /** 删除个人目录；返回 null 表示已确认不存在，否则返回残留原因（供告警）。 */
-    private String ensurePersonalDirectoryRemoved(long userId) {
-        Path directory = personalDirectory(userId);
-        for (int attempt = 1; attempt <= 3; attempt++) {
-            try {
-                snapshots.removeUserDirectory(userId);
-            } catch (IOException exception) {
-                return exception.getClass().getSimpleName();
-            }
-            if (!java.nio.file.Files.exists(directory, LinkOption.NOFOLLOW_LINKS)) {
-                return null;
-            }
-            try {
-                Thread.sleep(50L * attempt);
-            } catch (InterruptedException exception) {
-                Thread.currentThread().interrupt();
-                return "interrupted";
-            }
-        }
-        return java.nio.file.Files.exists(directory, LinkOption.NOFOLLOW_LINKS) ? "still-present" : null;
-    }
-
-    private void performDelete(long actorId, long targetId, String targetUsername, boolean cutover) {
-        // 1. 先阻断新写入：吊销会话并关闭该用户仍在进行的代理流（关闭上游即触发 Runtime 断连取消）。
-        sessions.revokeAll(targetId);
-        userMapper.update(null, Wrappers.<SysUser>lambdaUpdate().eq(SysUser::getId, targetId)
-                .set(SysUser::getStatus, "disabled").set(SysUser::getUpdatedAt, OffsetDateTime.now()));
-        streams.abortAll(targetId);
-        awaitStreamsClosed(targetId);
-        // 2. 非 owner 成员的协作关系与会话目录。
+    private void performDelete(long targetId, String targetUsername) {
+        // 非 owner 成员的协作关系。
         for (WorkspaceProjectMember member : projects.memberships(targetId)) {
             if ("owner".equals(member.getRole())) {
                 continue;
@@ -410,56 +355,18 @@ public class AdminUserService {
             if (project == null) {
                 continue;
             }
-            if (!cutover) {
-                try {
-                    workspace.removeAgentSessions(projects.projectKey(project.getDirectory()), targetId);
-                } catch (IOException | BusinessException exception) {
-                    LOG.warn("event=cascade_user_session_cleanup_failed userId={} errorType={}", targetId,
-                            exception.getClass().getSimpleName());
-                }
-            }
             projects.removeMemberRecord(member.getProjectId(), targetId);
         }
-        // 3. 其作为 owner 的项目：删除物理目录与记录。
+        // 其作为 owner 的项目：登记对象清理并删除记录。
         for (WorkspaceProject project : projects.ownedProjects(targetId)) {
-            String key;
-            try {
-                key = projects.projectKey(project.getDirectory());
-            } catch (BusinessException exception) {
-                key = null;
-            }
-            if (key != null && !cutover) {
-                try {
-                    workspace.purgeProjectDirectory(key);
-                } catch (IOException exception) {
-                    LOG.error("event=cascade_user_project_cleanup_failed userId={} projectId={} errorType={}",
-                            targetId, project.getId(), exception.getClass().getSimpleName());
-                }
-            }
             projects.deleteProjectRecordsForAccount(project.getId());
         }
-        // 4. 个人配置、记忆、供应商、技能与账号主记录（外键级联覆盖会话与残余成员关系）。
-        transaction.executeWithoutResult(tx -> {
-            // 必须先登记个人对象清理墓碑与上传目标，再让级联删除抹掉 skill_item / asset_upload 等定位行。
-            cleanup.registerPersonal(targetId, targetUsername);
-            deletePersonalData(targetId);
-            userMapper.deleteById(targetId);
-        });
-        // 5. 账号已删除后请求一轮对账：只用于清理别的残留（如个人目录已被外部占用），
-//    该用户已冻结，对账不会为其重建目录。
-        if (!cutover) {
-            snapshots.requestUserSync(targetId);
-        }
+        // 必须先登记个人对象清理墓碑与上传目标，再让级联删除抹掉 skill_item / asset_upload 等定位行。
+        cleanup.registerPersonal(targetId, targetUsername);
+        deletePersonalData(targetId);
+        userMapper.deleteById(targetId);
     }
 
-    private java.nio.file.Path personalDirectory(long userId) {
-        return dataDirectory.resolve("users").resolve(Long.toString(userId));
-    }
-
-    /**
-     * 等待被中止的上游流真正退出（Runtime 侧取消、收尾写盘），避免清理目录后其收尾逻辑把目录重建。
-     * ACT: 最多等待 {@link #ABORT_GRACE_MS}；超时仅记录告警，删除仍继续，残留目录由后续快照对账清理。
-     */
     private void awaitStreamsClosed(long userId) {
         long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(ABORT_GRACE_MS);
         while (streams.activeCount(userId) > 0 && System.nanoTime() < deadline) {
@@ -483,10 +390,6 @@ public class AdminUserService {
                 .eq(SysPersonalization::getUserId, userId));
         languageMapper.delete(Wrappers.<AiLanguageProvider>lambdaQuery().eq(AiLanguageProvider::getUserId, userId));
         mediaMapper.delete(Wrappers.<AiMediaProvider>lambdaQuery().eq(AiMediaProvider::getUserId, userId));
-        comfyUiLegacyAliasMapper.delete(Wrappers.<ComfyUiLegacyModelAlias>lambdaQuery()
-                .eq(ComfyUiLegacyModelAlias::getUserId, userId));
-        comfyUiLegacyMigrationMapper.delete(Wrappers.<ComfyUiLegacyProviderMigration>lambdaQuery()
-                .eq(ComfyUiLegacyProviderMigration::getUserId, userId));
         comfyUiWorkflowUserConfigMapper.delete(Wrappers.<ComfyUiWorkflowUserConfig>lambdaQuery()
                 .eq(ComfyUiWorkflowUserConfig::getUserId, userId));
         comfyUiWorkflowMapper.delete(Wrappers.<ComfyUiWorkflow>lambdaQuery()

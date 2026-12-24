@@ -5,10 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpServer;
-import com.toonflow.server.agent.tools.AgentToolContext;
 import com.toonflow.server.agent.tools.MediaGenerationToolkit;
-import com.toonflow.server.media.service.DeclarativeMediaProviderEngine;
-import com.toonflow.server.media.service.MediaTaskService;
 import com.toonflow.server.support.AbstractServerIntegrationTest;
 import com.toonflow.server.support.TestHttp;
 import java.io.ByteArrayOutputStream;
@@ -17,9 +14,6 @@ import java.net.InetSocketAddress;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.sql.PreparedStatement;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -42,8 +36,7 @@ import org.junit.jupiter.api.TestMethodOrder;
  *   <li>MiniMax H3 五种预设（h3T2v / h3I2v / h3Fl2v / h3L2v / h3R2v）目录、安装、验证、发布与运行；</li>
  *   <li>CLIP NVFP4 AWQ 运行时自动优选、分辨率×比例 32 对齐、17k+5 帧数网格、五档加速配置与 MP4 原子落盘；</li>
  *   <li>R2V 多参考（图像 + 视频 + 视频原声槽位 2 + 独立音频）上传、动态子图构建及超限/非法时长提交前拦截；</li>
- *   <li>旧 {@code h3Local3060} 自动迁移（保留 5 个模型 ID、个人配置与同 service_key 合并）及旧画布引用透明解析；</li>
- *   <li>AgentScope {@link MediaGenerationToolkit#generateVideo} 与画布共用同一生成服务与旧引用；</li>
+ *   <li>AgentScope {@link MediaGenerationToolkit#generateVideo} 与画布共用同一生成服务；</li>
  *   <li>耗时视频任务按实例串行排队、定向取消（绝不调用全局 /interrupt）与缺失节点/模型/映射明确报错。</li>
  * </ul>
  */
@@ -174,7 +167,6 @@ class ComfyUiMiniMaxH3IntegrationTest extends AbstractServerIntegrationTest {
     private TestHttp creator;
     private long creatorId;
     private long projectId;
-    private String projectDir;
     private String instanceId;
 
     @BeforeAll
@@ -193,19 +185,16 @@ class ComfyUiMiniMaxH3IntegrationTest extends AbstractServerIntegrationTest {
         var projResp = creator.request("POST", "/api/workspaces/projects", Map.of("name", "h3VideoProject"));
         assertThat(projResp.status()).isEqualTo(200);
         projectId = projResp.data().path("id").asLong();
-        projectDir = projResp.data().path("directory").asText();
 
-        Path assetsDir = workspacePath(projectDir).resolve("assets");
-        Files.createDirectories(assetsDir);
-        Files.write(assetsDir.resolve("first.png"), VALID_PNG);
-        Files.write(assetsDir.resolve("last.png"), VALID_PNG);
-        Files.write(assetsDir.resolve("char1.png"), VALID_PNG);
-        Files.write(assetsDir.resolve("ref_ok_5s.mp4"), buildMp4WithDuration(1000, 5000));
-        Files.write(assetsDir.resolve("ref_short_1s.mp4"), buildMp4WithDuration(1000, 1000));
-        Files.write(assetsDir.resolve("ref_8s_a.mp4"), buildMp4WithDuration(1000, 8000));
-        Files.write(assetsDir.resolve("ref_8s_b.mp4"), buildMp4WithDuration(1000, 8000));
-        Files.write(assetsDir.resolve("ref_ok_4s.wav"), buildWavWithDuration(4.0));
-        Files.write(assetsDir.resolve("ref_short_1s.wav"), buildWavWithDuration(1.0));
+        assertThat(creator.putBytes("/api/workspaces/files/write?projectId=" + projectId + "&path=assets/first.png", VALID_PNG).status()).isEqualTo(200);
+        assertThat(creator.putBytes("/api/workspaces/files/write?projectId=" + projectId + "&path=assets/last.png", VALID_PNG).status()).isEqualTo(200);
+        assertThat(creator.putBytes("/api/workspaces/files/write?projectId=" + projectId + "&path=assets/char1.png", VALID_PNG).status()).isEqualTo(200);
+        assertThat(creator.putBytes("/api/workspaces/files/write?projectId=" + projectId + "&path=assets/ref_ok_5s.mp4", buildMp4WithDuration(1000, 5000)).status()).isEqualTo(200);
+        assertThat(creator.putBytes("/api/workspaces/files/write?projectId=" + projectId + "&path=assets/ref_short_1s.mp4", buildMp4WithDuration(1000, 1000)).status()).isEqualTo(200);
+        assertThat(creator.putBytes("/api/workspaces/files/write?projectId=" + projectId + "&path=assets/ref_8s_a.mp4", buildMp4WithDuration(1000, 8000)).status()).isEqualTo(200);
+        assertThat(creator.putBytes("/api/workspaces/files/write?projectId=" + projectId + "&path=assets/ref_8s_b.mp4", buildMp4WithDuration(1000, 8000)).status()).isEqualTo(200);
+        assertThat(creator.putBytes("/api/workspaces/files/write?projectId=" + projectId + "&path=assets/ref_ok_4s.wav", buildWavWithDuration(4.0)).status()).isEqualTo(200);
+        assertThat(creator.putBytes("/api/workspaces/files/write?projectId=" + projectId + "&path=assets/ref_short_1s.wav", buildWavWithDuration(1.0)).status()).isEqualTo(200);
     }
 
     @AfterAll
@@ -353,7 +342,7 @@ class ComfyUiMiniMaxH3IntegrationTest extends AbstractServerIntegrationTest {
 
         // 4a. h3T2v (480p, 16:9 -> 864x480, 8s -> 192 frames, turbo8, NVFP4 CLIP upgrade)
         var t2vTask = creator.request("POST", "/api/ai/media/tasks", Map.ofEntries(
-                Map.entry("directory", projectDir),
+                Map.entry("projectId", projectId),
                 Map.entry("mediaType", "video"),
                 Map.entry("providerId", instanceId),
                 Map.entry("modelId", "h3T2v"),
@@ -383,7 +372,7 @@ class ComfyUiMiniMaxH3IntegrationTest extends AbstractServerIntegrationTest {
 
         // 4b. h3I2v (首帧在节点 15 -> 5.first_frame)
         var i2vTask = creator.request("POST", "/api/ai/media/tasks", Map.of(
-                "directory", projectDir,
+                "projectId", projectId,
                 "mediaType", "video",
                 "providerId", instanceId,
                 "modelId", "h3I2v",
@@ -403,7 +392,7 @@ class ComfyUiMiniMaxH3IntegrationTest extends AbstractServerIntegrationTest {
 
         // 4c. h3Fl2v (首帧 15 + 尾帧 16)
         var fl2vTask = creator.request("POST", "/api/ai/media/tasks", Map.ofEntries(
-                Map.entry("directory", projectDir),
+                Map.entry("projectId", projectId),
                 Map.entry("mediaType", "video"),
                 Map.entry("providerId", instanceId),
                 Map.entry("modelId", "h3Fl2v"),
@@ -426,7 +415,7 @@ class ComfyUiMiniMaxH3IntegrationTest extends AbstractServerIntegrationTest {
 
         // 4d. h3L2v (尾帧精准放在 16 -> 5.last_frame，无 15 与 first_frame)
         var l2vTask = creator.request("POST", "/api/ai/media/tasks", Map.of(
-                "directory", projectDir,
+                "projectId", projectId,
                 "mediaType", "video",
                 "providerId", instanceId,
                 "modelId", "h3L2v",
@@ -463,7 +452,7 @@ class ComfyUiMiniMaxH3IntegrationTest extends AbstractServerIntegrationTest {
                 """;
         int uploadsBeforeR2v = uploadCount.get();
         var r2vTask = creator.request("POST", "/api/ai/media/tasks", Map.ofEntries(
-                Map.entry("directory", projectDir),
+                Map.entry("projectId", projectId),
                 Map.entry("mediaType", "video"),
                 Map.entry("providerId", instanceId),
                 Map.entry("modelId", "h3R2v"),
@@ -505,7 +494,7 @@ class ComfyUiMiniMaxH3IntegrationTest extends AbstractServerIntegrationTest {
         int promptsBeforeErrors = submittedPrompts.size();
         // 5a. 仅音频无图/视频 -> 400
         var audioOnlyResp = creator.request("POST", "/api/ai/media/tasks", Map.of(
-                "directory", projectDir,
+                "projectId", projectId,
                 "mediaType", "video",
                 "providerId", instanceId,
                 "modelId", "h3R2v",
@@ -515,7 +504,7 @@ class ComfyUiMiniMaxH3IntegrationTest extends AbstractServerIntegrationTest {
 
         // 5b. 视频时长 < 2s -> 400
         var shortVidResp = creator.request("POST", "/api/ai/media/tasks", Map.of(
-                "directory", projectDir,
+                "projectId", projectId,
                 "mediaType", "video",
                 "providerId", instanceId,
                 "modelId", "h3R2v",
@@ -525,7 +514,7 @@ class ComfyUiMiniMaxH3IntegrationTest extends AbstractServerIntegrationTest {
 
         // 5c. 多个视频总时长 16s > 15.05s -> 400
         var totalVidResp = creator.request("POST", "/api/ai/media/tasks", Map.of(
-                "directory", projectDir,
+                "projectId", projectId,
                 "mediaType", "video",
                 "providerId", instanceId,
                 "modelId", "h3R2v",
@@ -538,7 +527,7 @@ class ComfyUiMiniMaxH3IntegrationTest extends AbstractServerIntegrationTest {
 
         // 5d. R2V 不支持 turbo8 -> 400
         var r2vTurbo8 = creator.request("POST", "/api/ai/media/tasks", Map.of(
-                "directory", projectDir,
+                "projectId", projectId,
                 "mediaType", "video",
                 "providerId", instanceId,
                 "modelId", "h3R2v",
@@ -549,7 +538,7 @@ class ComfyUiMiniMaxH3IntegrationTest extends AbstractServerIntegrationTest {
 
         // 5e. 缺少精确模型映射 -> 404 明确报错，绝不静默回退
         var missingModelResp = creator.request("POST", "/api/ai/media/tasks", Map.of(
-                "directory", projectDir,
+                "projectId", projectId,
                 "mediaType", "video",
                 "providerId", instanceId,
                 "modelId", "h3NonExistentMode",
@@ -561,7 +550,7 @@ class ComfyUiMiniMaxH3IntegrationTest extends AbstractServerIntegrationTest {
         simulateMissingSparseNode.set(true);
         try {
             var missingSparseTask = creator.request("POST", "/api/ai/media/tasks", Map.of(
-                    "directory", projectDir,
+                    "projectId", projectId,
                     "mediaType", "video",
                     "providerId", instanceId,
                     "modelId", "h3T2v",
@@ -578,110 +567,6 @@ class ComfyUiMiniMaxH3IntegrationTest extends AbstractServerIntegrationTest {
     }
 
     @Test
-    @Order(2)
-    void autoMigratesLegacyH3Local3060AndResolvesLegacyCanvasAndAgentScopeCalls() throws Exception {
-        // 植入旧版 h3Local3060.ts 记录（指向同物理 comfyOrigin，迁移应复用现有实例并生成 5 条旧模型别名）
-        sql(stmt -> {
-            try (PreparedStatement ps = stmt.getConnection().prepareStatement("""
-                    INSERT INTO ai_media_provider
-                    (user_id, provider_id, file_name, label, source_code, revision, config, models, enabled, updated_at)
-                    VALUES (?, 'h3Local3060', 'h3Local3060.ts', '本地 MiniMax H3 · RTX3060 五模式',
-                            'export default { id: "h3Local3060" };', 'rev-h3-legacy', ?::jsonb, ?::jsonb, true, NOW())
-                    ON CONFLICT (user_id, provider_id) DO UPDATE SET
-                        config = EXCLUDED.config,
-                        models = EXCLUDED.models,
-                        enabled = EXCLUDED.enabled
-                    """)) {
-                ps.setLong(1, creatorId);
-                ps.setString(2, "{\"baseUrl\":\"" + comfyOrigin + "\"}");
-                ps.setString(3, "[{\"id\":\"h3T2v\"},{\"id\":\"h3I2v\"},{\"id\":\"h3Fl2v\"},{\"id\":\"h3L2v\"},{\"id\":\"h3R2v\"}]");
-                ps.executeUpdate();
-            } catch (Exception ex) {
-                throw new RuntimeException(ex);
-            }
-        });
-
-        // 1. 查询迁移列表触发自动迁移，复用同一实例并建立 5 个旧模型别名
-        var migResp = creator.request("GET", "/api/comfyui/migrations", null);
-        assertThat(migResp.status()).isEqualTo(200);
-        JsonNode h3Mig = null;
-        for (JsonNode item : json(migResp).path("data").path("items")) {
-            if ("h3Local3060".equals(item.path("legacyProviderId").asText())) {
-                h3Mig = item;
-                break;
-            }
-        }
-        assertThat(h3Mig).isNotNull();
-        assertThat(h3Mig.path("status").asText()).isEqualTo("migrated");
-        assertThat(h3Mig.path("targetInstanceId").asText()).isEqualTo(instanceId);
-        assertThat(h3Mig.path("aliases").size()).isEqualTo(5);
-
-        // 2. 统一模型目录包含 5 个 H3 模型且携带 legacyAliases
-        var modelsResp = creator.request("GET", "/api/ai/media/models", null);
-        assertThat(modelsResp.status()).isEqualTo(200);
-        String modelsStr = json(modelsResp).path("data").toString();
-        assertThat(modelsStr).contains("h3Local3060", "h3T2v", "h3I2v", "h3Fl2v", "h3L2v", "h3R2v");
-
-        // 3. 旧画布引用 ("h3Local3060", "h3L2v") 通过同步生成接口直接生成尾帧模式
-        var legacyGen = creator.request("POST", "/api/ai/media/generate", Map.ofEntries(
-                Map.entry("directory", projectDir),
-                Map.entry("mediaType", "video"),
-                Map.entry("providerId", "h3Local3060"),
-                Map.entry("modelId", "h3L2v"),
-                Map.entry("mode", "startFrameOptional"),
-                Map.entry("prompt", "旧画布尾帧直接生成"),
-                Map.entry("resolution", "352p"),
-                Map.entry("ratio", "16:9"),
-                Map.entry("duration", 5),
-                Map.entry("lastFrame", Map.of("path", "assets/last.png", "mimeType", "image/png"))));
-        assertThat(legacyGen.status()).isEqualTo(200);
-        assertThat(json(legacyGen).path("data").get(0).path("mimeType").asText()).isEqualTo("video/mp4");
-        JsonNode lastSubmitted = submittedPrompts.get(submittedPrompts.size() - 1).path("prompt");
-        assertThat(lastSubmitted.path("5").path("inputs").path("last_frame").get(0).asText()).isEqualTo("16");
-
-        // 4. 估价接口支持旧引用 ("h3Local3060", "h3T2v")
-        var priceResp = creator.request("POST", "/api/ai/media/price", Map.of(
-                "directory", projectDir,
-                "providerId", "h3Local3060",
-                "modelId", "h3T2v"));
-        assertThat(priceResp.status()).isEqualTo(200);
-        assertThat(json(priceResp).path("data").path("price").asText()).isEqualTo("本地算力");
-
-        // 5. AgentScope MediaGenerationToolkit 使用旧引用 ("h3Local3060", "h3R2v") 直接生成
-        ObjectMapper om = bean(ObjectMapper.class);
-        AgentToolContext ctx = new AgentToolContext(creatorId, projectId, workspacePath(projectDir).toString(), false, false, null, null, null);
-        MediaGenerationToolkit toolkit = new MediaGenerationToolkit(
-                ctx,
-                bean(DeclarativeMediaProviderEngine.class),
-                bean(MediaTaskService.class),
-                null,
-                true,
-                null,
-                om);
-        String agentOut = toolkit.generateVideo(
-                "h3Local3060",
-                "h3R2v",
-                "角色在阳光下微笑挥手",
-                "assets/agent-h3",
-                List.of(Map.of("path", "assets/char1.png", "mimeType", "image/png")),
-                null,
-                null,
-                null,
-                null,
-                "16:9",
-                "352p",
-                5,
-                true,
-                List.of("imageReference:9", "videoReference:3", "audioReference:3"),
-                null,
-                Map.of("profile", "turbo4", "seed", 777));
-        JsonNode agentFiles = om.readTree(agentOut);
-        assertThat(agentFiles.isArray()).isTrue();
-        assertThat(agentFiles.get(0).asText()).endsWith(".mp4");
-        assertThat(logicalWorkspaceExists(projectId, creatorId, agentFiles.get(0).asText())).isTrue();
-    }
-
-    @Test
     @Order(3)
     void executesLongVideoTasksSeriallyAndCancelsTargetedPromptWithoutGlobalInterrupt() throws Exception {
         holdHistoryCompletion.set(true);
@@ -692,9 +577,9 @@ class ComfyUiMiniMaxH3IntegrationTest extends AbstractServerIntegrationTest {
         try {
             // 提交两个耗时 H3 视频任务到同一实例，验证任务 1 正在运行时任务 2 处于 pending 排队中
             var task1Resp = creator.request("POST", "/api/ai/media/tasks", Map.of(
-                    "directory", projectDir,
+                    "projectId", projectId,
                     "mediaType", "video",
-                    "providerId", "h3Local3060",
+                    "providerId", instanceId,
                     "modelId", "h3T2v",
                     "prompt", "耗时视频任务 1"));
             assertThat(task1Resp.status()).isEqualTo(200);
@@ -703,9 +588,9 @@ class ComfyUiMiniMaxH3IntegrationTest extends AbstractServerIntegrationTest {
             assertThat(submittedLatch.await(10, TimeUnit.SECONDS)).isTrue();
 
             var task2Resp = creator.request("POST", "/api/ai/media/tasks", Map.of(
-                    "directory", projectDir,
+                    "projectId", projectId,
                     "mediaType", "video",
-                    "providerId", "h3Local3060",
+                    "providerId", instanceId,
                     "modelId", "h3T2v",
                     "prompt", "耗时视频任务 2（排队等待）"));
             assertThat(task2Resp.status()).isEqualTo(200);
@@ -807,8 +692,4 @@ class ComfyUiMiniMaxH3IntegrationTest extends AbstractServerIntegrationTest {
         return buf.array();
     }
 
-    /** directory 兼容字段为稳定项目键，物理工作区由服务端按项目 ID 推导。 */
-    private Path workspacePath(String projectKey) {
-        return dataDirectory.resolve("workspaces").resolve(projectKey);
-    }
 }

@@ -32,7 +32,7 @@ import java.util.stream.Stream;
  * 报告已应用与冲突（未覆盖）结果，随后抛出带明细的 409 {@code BusinessException}。临时目录由
  * {@link #close()} 在成功、失败或冲突后统一彻底清理，且不属于旧本地业务目录（{@code data/workspaces}）。</p>
  */
-final class LogicalWorkspaceStaging implements AutoCloseable {
+public final class LogicalWorkspaceStaging implements AutoCloseable {
 
     private final WorkspaceFileService files;
     private final long projectId;
@@ -52,12 +52,19 @@ final class LogicalWorkspaceStaging implements AutoCloseable {
         this.root = root;
     }
 
-    static LogicalWorkspaceStaging materialize(WorkspaceFileService files, long projectId, long userId)
+    public static LogicalWorkspaceStaging materialize(WorkspaceFileService files, long projectId, long userId)
             throws IOException {
+        return materialize(files, projectId, userId, () -> {});
+    }
+
+    public static LogicalWorkspaceStaging materialize(WorkspaceFileService files, long projectId, long userId,
+            Runnable requireRunning) throws IOException {
+        requireRunning.run();
         Path root = Files.createTempDirectory("toonflow-ffmpeg-workspace-");
         LogicalWorkspaceStaging staging = new LogicalWorkspaceStaging(files, projectId, userId, root);
         try {
-            for (FileEntryView entry : files.list(projectId, "", "", true, userId).entries()) {
+            for (FileEntryView entry : files.list(projectId, "", true, userId).entries()) {
+                requireRunning.run();
                 if (!"file".equals(entry.type())) {
                     continue;
                 }
@@ -68,7 +75,7 @@ final class LogicalWorkspaceStaging implements AutoCloseable {
                 }
                 WorkspaceFileService.OpenedFile opened;
                 try {
-                    opened = files.open(projectId, "", logicalPath, userId);
+                    opened = files.open(projectId, logicalPath, userId);
                 } catch (BusinessException exception) {
                     if (exception.getStatus() == 404) {
                         // 列举后、打开前被并发删除/移动：不属于本次可物化快照。
@@ -102,7 +109,7 @@ final class LogicalWorkspaceStaging implements AutoCloseable {
         return resolved.startsWith(root) && !resolved.equals(root) ? resolved : null;
     }
 
-    Path root() {
+    public Path root() {
         return root;
     }
 
@@ -116,7 +123,12 @@ final class LogicalWorkspaceStaging implements AutoCloseable {
      * <p>逐文件独立处理：部分冲突不会阻塞其他无冲突文件写回，但最终一定抛出带逐文件明细的 409 冲突异常，
      * 绝不把冲突报成成功。临时目录清理由调用方通过 try-with-resources 的 {@link #close()} 完成。</p>
      */
-    void syncBack() throws IOException {
+    public void syncBack() throws IOException {
+        syncBack(() -> {});
+    }
+
+    /** 各文件独立写入，执行期间取消或吊销会话时停止后续所有写入和删除。 */
+    public void syncBack(Runnable requireWriteAccess) throws IOException {
         Map<String, Path> staged = scanStaged();
         List<Map<String, Object>> applied = new ArrayList<>();
         List<Map<String, Object>> conflicts = new ArrayList<>();
@@ -135,15 +147,16 @@ final class LogicalWorkspaceStaging implements AutoCloseable {
                 continue;
             }
             long size = Files.size(file);
+            requireWriteAccess.run();
             try (InputStream input = Files.newInputStream(file)) {
                 FileWriteResult result;
                 if (snapshot == null) {
                     // 新建文件：排他创建；协作者期间已创建同名文件时由服务返回 409 EEXIST。
-                    result = files.write(projectId, "", logicalPath, userId, input, size, true, null, null,
+                    result = files.write(projectId, logicalPath, userId, input, size, true, null, null,
                             null, null);
                 } else {
                     // 已有文件：使用物化读取时的 revision + 文件身份 + 摘要做 CAS。
-                    result = files.write(projectId, "", logicalPath, userId, input, size, false,
+                    result = files.write(projectId, logicalPath, userId, input, size, false,
                             Long.toString(snapshot.revision()), null, snapshot.fileId(), snapshot.sha256());
                 }
                 Map<String, Object> outcome = appliedEntry(logicalPath, action, result, null);
@@ -161,8 +174,9 @@ final class LogicalWorkspaceStaging implements AutoCloseable {
                 continue;
             }
             Snapshot snapshot = entry.getValue();
+            requireWriteAccess.run();
             try {
-                files.removeConditional(projectId, "", logicalPath, false, userId,
+                files.removeConditional(projectId, logicalPath, false, userId,
                         Long.toString(snapshot.revision()), snapshot.fileId(), snapshot.sha256());
                 Map<String, Object> outcome = appliedEntry(logicalPath, "delete", null, snapshot);
                 applied.add(outcome);

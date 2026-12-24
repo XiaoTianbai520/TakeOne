@@ -3,7 +3,7 @@ import type { NodeToolInfo } from "@/nodes/nodeCore/types";
 
 // ACT: 画布工具参数的唯一权威定义。字段、默认值、约束与报错文案沿用 W2-T3 迁移前
 // packages/tools/canvas/src/runtime.ts 的 canvasSchemas，前端校验与 AgentRuntime 保持逐字一致；
-// 前端只消费参数校验与上下文类型，工具描述与注册表仍由 apps/agentRuntime 持有。
+// 前端只消费参数校验与上下文类型，工具描述与注册表仍由 Java Agent 运行时 持有。
 
 const nodeId = z.string().min(1).max(256);
 const position = z.strictObject({ x: z.number().finite(), y: z.number().finite() });

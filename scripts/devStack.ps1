@@ -295,7 +295,7 @@ if (-not (Test-Path -LiteralPath $envFile)) {
 }
 $envMap = Read-EnvFile -Path $envFile
 $missingKeys = @()
-foreach ($key in @('TOONFLOW_INTERNAL_TOKEN', 'TOONFLOW_DB_PASSWORD')) {
+foreach ($key in @('TOONFLOW_DB_PASSWORD')) {
     if (-not $envMap.ContainsKey($key) -or -not $envMap[$key]) { $missingKeys += $key }
 }
 if ($missingKeys.Count -gt 0) {
@@ -303,7 +303,7 @@ if ($missingKeys.Count -gt 0) {
     exit 1
 }
 
-$dbUrl = if ($envMap.ContainsKey('TOONFLOW_DB_URL')) { [string]$envMap['TOONFLOW_DB_URL'] } else { 'jdbc:postgresql://192.168.1.102:5432/toonflow' }
+$dbUrl = if ($envMap.ContainsKey('TOONFLOW_DB_URL')) { [string]$envMap['TOONFLOW_DB_URL'] } else { 'jdbc:postgresql://192.168.1.102:5432/TakeOne' }
 $dbTarget = Get-DbTarget -JdbcUrl $dbUrl
 if ($null -eq $dbTarget) {
     [Console]::Error.WriteLine('[dev] TOONFLOW_DB_URL is not a valid remote PostgreSQL JDBC URL')

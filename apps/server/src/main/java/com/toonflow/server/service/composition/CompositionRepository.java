@@ -43,7 +43,7 @@ public class CompositionRepository {
     public record ComposedAssetRow(String id, String scope, Long ownerUserId, Long projectId, String origin,
             String mediaType, String displayName, String mimeType, long sizeBytes, String objectKey,
             String thumbnailKey, String previewKey, String sha256, Integer width, Integer height, Long durationMs,
-            String folderId, String tagsJson, boolean favorite, boolean curated, String status, long version,
+            String folderId, String tagsJson, boolean curated, String status, long version,
             long createdBy, OffsetDateTime createdAt, OffsetDateTime updatedAt, String generationTaskId,
             String generationMetadataJson, int generationOutputIndex) {
     }
@@ -227,12 +227,12 @@ public class CompositionRepository {
         String sql = """
                 INSERT INTO asset_item (id, scope, owner_user_id, project_id, origin, media_type, display_name,
                     mime_type, size_bytes, object_key, thumbnail_key, preview_key, sha256, width, height, duration_ms,
-                    folder_id, tags, favorite, curated, status, version, source_asset_id, source_version,
+                    folder_id, tags, curated, status, version, source_asset_id, source_version,
                     source_project_id, source_scope, shared_by_user_id, shared_at, generation_task_id,
                     generation_metadata, generation_output_index, created_by, created_at, updated_at)
                 VALUES (:id, :scope, :ownerUserId, :projectId, :origin, :mediaType, :displayName, :mimeType,
                     :sizeBytes, :objectKey, :thumbnailKey, :previewKey, :sha256, :width, :height, :durationMs,
-                    :folderId, CAST(:tagsJson AS jsonb), :favorite, :curated, :status, :version,
+                    :folderId, CAST(:tagsJson AS jsonb), :curated, :status, :version,
                     NULL, NULL, NULL, NULL, NULL, NULL, :generationTaskId, CAST(:generationMetadataJson AS jsonb),
                     :generationOutputIndex, :createdBy, :createdAt, :updatedAt)
                 ON CONFLICT DO NOTHING
@@ -256,7 +256,6 @@ public class CompositionRepository {
                 .addValue("durationMs", row.durationMs())
                 .addValue("folderId", row.folderId())
                 .addValue("tagsJson", row.tagsJson())
-                .addValue("favorite", row.favorite())
                 .addValue("curated", row.curated())
                 .addValue("status", row.status())
                 .addValue("version", row.version())

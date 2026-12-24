@@ -446,8 +446,8 @@ const objects = {
     dbMessage: obj("消息表", "数据库映射", "agent_message", "用户、项目、会话外键；session_id + seq 唯一。", v3),
     dbMemory: obj("记忆表", "数据库映射", "agent_memory", "用户外键、可空项目外键；同用户、项目语境及 memory_key 唯一。", v3),
     dbTask: obj("任务表", "数据库映射", "media_generation_task", "用户、项目外键；同用户幂等键唯一，维护状态与结果路径。", v4),
-    userDisk: obj("个人文件空间", "存储边界", "data/users/<userId>/", "包含用户的素材和技能文件；个人素材以目录路径标识。", assets, S + "service/skill/SkillService.java"),
-    projectDisk: obj("项目文件空间", "存储边界", "data/workspaces/<projectId>/", "画布 JSON、文档和项目素材；项目目录与显示名解耦，文件通过原子覆盖与 revision 控制并发。", access, files, "docs/technicalDesign.md"),
+    userDisk: obj("个人文件空间", "存储边界", "RustFS 个人空间", "包含用户的素材和技能文件；个人素材以素材 ID 标识。", assets, S + "service/skill/SkillService.java"),
+    projectDisk: obj("项目文件空间", "存储边界", "RustFS 项目空间", "画布 JSON、文档和项目素材；项目目录与显示名解耦，文件通过原子覆盖与 revision 控制并发。", access, files, "docs/technicalDesign.md"),
     shell: obj("工作台宿主", "Web 组件", "workspace/index.vue", "协调画布、文档、助手及单实例素材库；向节点提供统一的素材保存回调。", workspace),
     host: obj("画布宿主", "Web 组件", "canvasHost.vue", "按画布保留运行实例，管理切换、文档节点访问及画布保存。", host),
     runtime: obj("单画布运行时", "Web 组件", "canvas/index.vue", "处理 Vue Flow 状态、编辑、导入、文件保存和画布工具接口。", runtime, W + "pages/workspace/panels/canvas/useCanvasTools.ts"),
@@ -459,10 +459,10 @@ const objects = {
     guard: obj("项目访问模块", "后端模块", "WorkspaceGuard / ProjectAccessService", "项目访问判定、目录解析及成员和项目生命周期管理。", S + "proxy/WorkspaceGuard.java", access),
     workspaceService: obj("项目文件服务", "后端模块", "WorkspaceService", "项目目录列举、读写、移动、复制与清理，复用路径沙箱及互斥队列。", files, S + "common/PathSandbox.java"),
     assetService: obj("个人素材服务", "后端模块", "AssetService", "按用户目录读写、移动和删除素材。", assets),
-    agentRuntime: obj("助手执行与工具", "后端模块", "AgentExecutionService / Toolkit", "组织模型运行、子助手及工具，复用素材和项目服务；画布工具委派浏览器执行。", S + "agent/runtime/AgentExecutionService.java", S + "agent/tools/CanvasToolkit.java", S + "agent/tools/WorkspaceToolkit.java"),
+    agentExecution: obj("助手执行与工具", "后端模块", "AgentExecutionService / Toolkit", "组织模型运行、子助手及工具，复用素材和项目服务；画布工具委派浏览器执行。", S + "agent/runtime/AgentExecutionService.java", S + "agent/tools/CanvasToolkit.java", S + "agent/tools/WorkspaceToolkit.java"),
     sessionService: obj("对话持久化服务", "后端模块", "AgentSessionService", "校验会话归属并管理状态、消息追加、查询和删除。", sessions),
     mediaService: obj("媒体任务服务", "后端模块", "MediaTaskService", "负责幂等、状态更新、取消、查询及生成调度。", tasks),
-    engine: obj("供应商执行引擎", "后端模块", "DeclarativeMediaProviderEngine", "执行声明式媒体请求，适配供应商并将结果写入项目文件。", S + "media/service/DeclarativeMediaProviderEngine.java", S + "media/service/ComfyUiMediaAdapter.java"),
+    engine: obj("供应商执行引擎", "后端模块", "DeclarativeMediaProviderEngine", "执行声明式媒体请求，适配供应商并将结果写入项目文件。", S + "media/service/DeclarativeMediaProviderEngine.java", S + "media/service/ComfyUiWorkflowService.java"),
     ffmpeg: obj("合成与媒体处理", "后端模块", "FFmpeg 执行及安装", "FFmpeg 工具在授权项目中执行媒体探测、处理和合成；共享二进制安装由系统管理接口控制。", S + "service/ffmpeg/FfmpegExecuteService.java", S + "service/ffmpeg/FfmpegInstallService.java", S + "agent/tools/FfmpegToolkit.java", S + "controller/ffmpeg/FfmpegController.java"),
     settings: obj("个人配置模块", "后端模块", "SettingsService / 模型工厂", "读取当前用户设置与模型配置，供助手运行时使用。", S + "service/settings/SettingsService.java", S + "agent/runtime/AgentModelFactory.java")
 };
@@ -534,22 +534,22 @@ r("editorRuntime", "editor", "runtime", "call", "读写、定位与挂载节点"
 r("runtimeLibrary", "runtime", "library", "call", "节点收藏回调", "节点经工作台 provide 调用素材保存。");
 r("runtimeFile", "runtime", "fileClient", "call", "画布文件读写", "保存、导入使用统一客户端。");
 r("editorFile", "editor", "fileClient", "call", "文档文件读写", "普通文档使用项目文件客户端。");
-r("libraryApi", "library", "api", "call", "/api/assets/*", "个人素材浏览与保存。");
+r("libraryApi", "library", "api", "call", "/api/asset-library/*", "个人素材浏览与保存。");
 r("fileApi", "fileClient", "api", "call", "/api/workspaces/files/*", "项目文件读写及 revision。");
 r("assistantApi", "assistant", "api", "call", "/api/agent/*", "对话与工具流。");
 r("apiGuard", "api", "guard", "auth", "项目请求授权", "受保护项目接口解析可信访问上下文。");
 r("guardFiles", "guard", "workspaceService", "call", "生命周期清理", "项目服务委派关联目录清理。");
 r("apiFiles", "api", "workspaceService", "call", "项目文件 API", "授权完成后执行文件操作。");
 r("apiAssets", "api", "assetService", "call", "个人素材 API", "根据认证用户隔离。");
-r("apiAgent", "api", "agentRuntime", "call", "助手执行", "运行时处理模型与工具。");
-r("agentSessions", "agentRuntime", "sessionService", "call", "持久化会话与消息", "管理历史和状态。");
-r("agentAssets", "agentRuntime", "assetService", "call", "AssetToolkit", "复用个人素材服务。");
-r("agentFiles", "agentRuntime", "workspaceService", "call", "WorkspaceToolkit", "复用项目文件服务。");
-r("agentMedia", "agentRuntime", "mediaService", "call", "MediaGenerationToolkit", "委派媒体任务。");
-r("agentSettings", "agentRuntime", "settings", "call", "个人语言模型配置", "按用户配置运行文本模型。");
+r("apiAgent", "api", "agentExecution", "call", "助手执行", "运行时处理模型与工具。");
+r("agentSessions", "agentExecution", "sessionService", "call", "持久化会话与消息", "管理历史和状态。");
+r("agentAssets", "agentExecution", "assetService", "call", "AssetLibraryToolkit", "复用个人素材服务。");
+r("agentFiles", "agentExecution", "workspaceService", "call", "WorkspaceToolkit", "复用项目文件服务。");
+r("agentMedia", "agentExecution", "mediaService", "call", "MediaGenerationToolkit", "委派媒体任务。");
+r("agentSettings", "agentExecution", "settings", "call", "个人语言模型配置", "按用户配置运行文本模型。");
 r("apiMedia", "api", "mediaService", "call", "生成任务 API", "提交、查询与取消。");
 r("apiFfmpeg", "api", "ffmpeg", "call", "FFmpeg 安装管理 API", "系统管理员管理共享 FFmpeg 安装或更新。");
-r("agentFfmpeg", "agentRuntime", "ffmpeg", "call", "FfmpegToolkit", "助手在授权项目内调用 FFmpeg 探测、处理和合成。");
+r("agentFfmpeg", "agentExecution", "ffmpeg", "call", "FfmpegToolkit", "助手在授权项目内调用 FFmpeg 探测、处理和合成。");
 r("ffmpegDisk", "ffmpeg", "projectDisk", "flow", "处理与合成结果", "输出到经过校验的项目文件路径。");
 r("mediaEngine", "mediaService", "engine", "call", "执行生成请求", "引擎返回进度及结果路径。");
 r("engineDisk", "engine", "projectDisk", "flow", "生成结果落盘", "结果文件归项目。");
@@ -579,8 +579,8 @@ const views = {
         ["宿主", "shell"], ["面板", "host", "editor", "library", "assistant"], ["执行", "runtime", "fileClient"], ["接口", "api"]
     ], ["shellHost", "shellLibrary", "shellEditor", "shellAssistant", "hostRuntime", "editorRuntime", "runtimeLibrary", "runtimeFile", "editorFile", "libraryApi", "fileApi", "assistantApi"], "shell"),
     backend: view("服务端模块协作", "实现职责", "权限、文件管理、对话持久化及媒体执行的服务调用。", [
-        ["入口", "api", "guard"], ["服务与运行时", "workspaceService", "assetService", "agentRuntime", "settings"], ["执行与状态", "sessionService", "mediaService", "engine", "ffmpeg"], ["文件空间", "projectDisk", "userDisk"]
-    ], ["apiGuard", "guardFiles", "apiFiles", "apiAssets", "apiAgent", "agentSessions", "agentAssets", "agentFiles", "agentMedia", "agentSettings", "apiMedia", "apiFfmpeg", "agentFfmpeg", "mediaEngine", "engineDisk", "ffmpegDisk", "workspaceDisk", "assetDisk"], "agentRuntime"),
+        ["入口", "api", "guard"], ["服务与运行时", "workspaceService", "assetService", "agentExecution", "settings"], ["执行与状态", "sessionService", "mediaService", "engine", "ffmpeg"], ["文件空间", "projectDisk", "userDisk"]
+    ], ["apiGuard", "guardFiles", "apiFiles", "apiAssets", "apiAgent", "agentSessions", "agentAssets", "agentFiles", "agentMedia", "agentSettings", "apiMedia", "apiFfmpeg", "agentFfmpeg", "mediaEngine", "engineDisk", "ffmpegDisk", "workspaceDisk", "assetDisk"], "agentExecution"),
     scenarios: { title: "关键协作流程", group: "运行协作", description: "通过具体用例阅读对象之间的动态协作。", mode: "scenarios" },
     review: { title: "对象设计复核", group: "架构讨论", description: "源码中需要进一步讨论的职责边界、一致性约束与重构候选。", mode: "review" }
 };

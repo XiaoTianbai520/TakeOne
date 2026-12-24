@@ -7,8 +7,7 @@ import java.util.List;
 import org.springframework.stereotype.Component;
 
 /**
- * Breeze TTS 2 内置预设与旧 {@code breezeTtsLocal} 迁移贡献者。
- * 严格依据旧 {@code packages/providers/src/media/breezeTtsLocal.ts} 恢复：
+ * Breeze TTS 2 内置预设贡献者，提供：
  * <ul>
  *   <li>{@code breezeTtsDesign}（声音设计 · TEXT_TO_SPEECH）</li>
  *   <li>{@code breezeTtsClone}（音色克隆 · VOICE_CLONE）</li>
@@ -23,7 +22,6 @@ public class BreezeTtsPresetContributor implements ComfyUiBuiltinPresetContribut
 
     public static final String FAMILY_ID = "breezeTts";
     public static final String FAMILY_LABEL = "Breeze TTS 2";
-    public static final String LEGACY_PROVIDER_ID = "breezeTtsLocal";
 
     public static final String MODEL_DESIGN = "breezeTtsDesign";
     public static final String MODEL_CLONE = "breezeTtsClone";
@@ -94,11 +92,6 @@ public class BreezeTtsPresetContributor implements ComfyUiBuiltinPresetContribut
     }
 
     @Override
-    public String legacyProviderId() {
-        return LEGACY_PROVIDER_ID;
-    }
-
-    @Override
     public String defaultEndpointUrl() {
         return "http://127.0.0.1:8188";
     }
@@ -120,8 +113,6 @@ public class BreezeTtsPresetContributor implements ComfyUiBuiltinPresetContribut
                         "audio",
                         "voiceDesign",
                         "纯文字描述造音色，提供 7 种预设音色并支持自定义声音描述，原生 24 kHz 输出 FLAC/MP3/Opus，不接收参考音频。",
-                        LEGACY_PROVIDER_ID,
-                        MODEL_DESIGN,
                         buildDefinition(Mode.DESIGN)),
                 new BuiltinWorkflowPreset(
                         MODEL_CLONE,
@@ -132,8 +123,6 @@ public class BreezeTtsPresetContributor implements ComfyUiBuiltinPresetContribut
                         "audio",
                         "voiceClone",
                         "需提供 1 段参考音频（WAV/MP3/FLAC/OGG/M4A）；提供参考逐字稿时直接绑定，未提供时自动通过 BreezeWhisperTranscribe（whisper-large-v3-turbo）转写，cfg_scale=1。",
-                        LEGACY_PROVIDER_ID,
-                        MODEL_CLONE,
                         buildDefinition(Mode.CLONE)),
                 new BuiltinWorkflowPreset(
                         MODEL_DIRECTION,
@@ -144,8 +133,6 @@ public class BreezeTtsPresetContributor implements ComfyUiBuiltinPresetContribut
                         "audio",
                         "voiceDirection",
                         "需提供 1 段参考音频与表演指令（提供 8 种预设并支持自定义指令），支持可选参考逐字稿或 Whisper 自动转写，stitch_reference=none，cfg_scale=4。",
-                        LEGACY_PROVIDER_ID,
-                        MODEL_DIRECTION,
                         buildDefinition(Mode.DIRECTION)));
     }
 
@@ -283,7 +270,7 @@ public class BreezeTtsPresetContributor implements ComfyUiBuiltinPresetContribut
                 .put("required", false)
                 .put("default", "");
 
-        // 严格对齐旧 breezeTtsLocal.ts 的音频约束
+        // 对齐 Breeze TTS 2 的音频约束
         inputs.put("allowSpeed", false);
         inputs.put("allowVolume", false);
         inputs.put("allowPitch", false);

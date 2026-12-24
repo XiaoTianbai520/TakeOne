@@ -18,10 +18,7 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.time.OffsetDateTime;
-import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -130,9 +127,6 @@ class ComfyUiTaskQueueIntegrationTest extends AbstractServerIntegrationTest {
     private long projectA1Id;
     private long projectA2Id;
     private long projectBId;
-    private String projectA1Dir;
-    private String projectA2Dir;
-    private String projectBDir;
 
     @BeforeAll
     void setupFixtures() throws Exception {
@@ -228,17 +222,14 @@ class ComfyUiTaskQueueIntegrationTest extends AbstractServerIntegrationTest {
         TestHttp.Response pA1 = creatorA.request("POST", "/api/workspaces/projects", Map.of("name", "队列项目 A1"));
         assertThat(pA1.status()).isEqualTo(200);
         projectA1Id = pA1.data().path("id").asLong();
-        projectA1Dir = pA1.dataText("directory");
 
         TestHttp.Response pA2 = creatorA.request("POST", "/api/workspaces/projects", Map.of("name", "队列项目 A2"));
         assertThat(pA2.status()).isEqualTo(200);
         projectA2Id = pA2.data().path("id").asLong();
-        projectA2Dir = pA2.dataText("directory");
 
         TestHttp.Response pB = creatorB.request("POST", "/api/workspaces/projects", Map.of("name", "队列项目 B"));
         assertThat(pB.status()).isEqualTo(200);
         projectBId = pB.data().path("id").asLong();
-        projectBDir = pB.dataText("directory");
     }
 
     @AfterAll
@@ -259,7 +250,7 @@ class ComfyUiTaskQueueIntegrationTest extends AbstractServerIntegrationTest {
 
         // 1. 创作者 A 通过公共实例提交 Task1（进入运行并挂起在 /history）
         TestHttp.Response t1Resp = creatorA.request("POST", "/api/ai/media/tasks", Map.of(
-                "directory", projectA1Dir,
+                "projectId", projectA1Id,
                 "mediaType", "image",
                 "providerId", publicInstanceAId,
                 "modelId", "queuePublicImg",
@@ -271,7 +262,7 @@ class ComfyUiTaskQueueIntegrationTest extends AbstractServerIntegrationTest {
 
         // 2. 创作者 B 通过个人实例（指向同一物理 ComfyUI A）提交 Task2 -> 必须排队等待
         TestHttp.Response t2Resp = creatorB.request("POST", "/api/ai/media/tasks", Map.of(
-                "directory", projectBDir,
+                "projectId", projectBId,
                 "mediaType", "image",
                 "providerId", personalInstanceBId,
                 "modelId", "creatorBPersonalImg",
@@ -296,7 +287,7 @@ class ComfyUiTaskQueueIntegrationTest extends AbstractServerIntegrationTest {
 
         // 4. 独立物理实例 B 并行执行，不应被实例 A 的阻塞卡住
         TestHttp.Response instBTask = creatorA.request("POST", "/api/ai/media/tasks", Map.of(
-                "directory", projectA1Dir,
+                "projectId", projectA1Id,
                 "mediaType", "image",
                 "providerId", publicInstanceBId,
                 "modelId", "secondInstImg",
@@ -351,7 +342,7 @@ class ComfyUiTaskQueueIntegrationTest extends AbstractServerIntegrationTest {
         holdNextPromptA.set(holdBlocker);
 
         TestHttp.Response blocker = creatorA.request("POST", "/api/ai/media/tasks", Map.of(
-                "directory", projectA1Dir,
+                "projectId", projectA1Id,
                 "mediaType", "image",
                 "providerId", publicInstanceAId,
                 "modelId", "queuePublicImg",
@@ -363,7 +354,7 @@ class ComfyUiTaskQueueIntegrationTest extends AbstractServerIntegrationTest {
 
         // 幂等重复提交：返回同一任务且不重复入队
         TestHttp.Response idem1 = creatorA.request("POST", "/api/ai/media/tasks", Map.of(
-                "directory", projectA1Dir,
+                "projectId", projectA1Id,
                 "mediaType", "image",
                 "providerId", publicInstanceAId,
                 "modelId", "queuePublicImg",
@@ -371,7 +362,7 @@ class ComfyUiTaskQueueIntegrationTest extends AbstractServerIntegrationTest {
                 "idempotencyKey", "idem-queue-unique-001",
                 "outputDirectory", "assets/qCancel"));
         TestHttp.Response idem2 = creatorA.request("POST", "/api/ai/media/tasks", Map.of(
-                "directory", projectA1Dir,
+                "projectId", projectA1Id,
                 "mediaType", "image",
                 "providerId", publicInstanceAId,
                 "modelId", "queuePublicImg",
@@ -384,7 +375,7 @@ class ComfyUiTaskQueueIntegrationTest extends AbstractServerIntegrationTest {
 
         // 排队任务：取消后绝不能提交到 ComfyUI
         TestHttp.Response toCancel = creatorA.request("POST", "/api/ai/media/tasks", Map.of(
-                "directory", projectA1Dir,
+                "projectId", projectA1Id,
                 "mediaType", "image",
                 "providerId", publicInstanceAId,
                 "modelId", "queuePublicImg",
@@ -417,7 +408,7 @@ class ComfyUiTaskQueueIntegrationTest extends AbstractServerIntegrationTest {
         holdNextPromptA.set(holdA);
 
         TestHttp.Response runA = creatorA.request("POST", "/api/ai/media/tasks", Map.of(
-                "directory", projectA1Dir,
+                "projectId", projectA1Id,
                 "mediaType", "image",
                 "providerId", publicInstanceAId,
                 "modelId", "queuePublicImg",
@@ -442,7 +433,7 @@ class ComfyUiTaskQueueIntegrationTest extends AbstractServerIntegrationTest {
         holdNextPromptA.set(holdB);
 
         TestHttp.Response runB = creatorA.request("POST", "/api/ai/media/tasks", Map.of(
-                "directory", projectA1Dir,
+                "projectId", projectA1Id,
                 "mediaType", "image",
                 "providerId", publicInstanceAId,
                 "modelId", "queuePublicImg",
@@ -467,7 +458,7 @@ class ComfyUiTaskQueueIntegrationTest extends AbstractServerIntegrationTest {
         overrideRunningQueuePromptA.set("external-unrelated-comfy-job");
 
         TestHttp.Response runC = creatorA.request("POST", "/api/ai/media/tasks", Map.of(
-                "directory", projectA1Dir,
+                "projectId", projectA1Id,
                 "mediaType", "image",
                 "providerId", publicInstanceAId,
                 "modelId", "queuePublicImg",
@@ -499,7 +490,7 @@ class ComfyUiTaskQueueIntegrationTest extends AbstractServerIntegrationTest {
 
         // Task1 (running) 与 Task2 (queued) 均在 v1 时提交
         TestHttp.Response t1 = creatorA.request("POST", "/api/ai/media/tasks", Map.of(
-                "directory", projectA1Dir,
+                "projectId", projectA1Id,
                 "mediaType", "image",
                 "providerId", publicInstanceAId,
                 "modelId", "queuePublicImg",
@@ -509,7 +500,7 @@ class ComfyUiTaskQueueIntegrationTest extends AbstractServerIntegrationTest {
         waitUntilStatus(creatorA, t1Id, "running");
 
         TestHttp.Response t2 = creatorA.request("POST", "/api/ai/media/tasks", Map.of(
-                "directory", projectA1Dir,
+                "projectId", projectA1Id,
                 "mediaType", "image",
                 "providerId", publicInstanceAId,
                 "modelId", "queuePublicImg",
@@ -530,7 +521,7 @@ class ComfyUiTaskQueueIntegrationTest extends AbstractServerIntegrationTest {
 
         // Task3 在 v2 发布后提交
         TestHttp.Response t3 = creatorA.request("POST", "/api/ai/media/tasks", Map.of(
-                "directory", projectA1Dir,
+                "projectId", projectA1Id,
                 "mediaType", "image",
                 "providerId", publicInstanceAId,
                 "modelId", "queuePublicImg",
@@ -634,13 +625,13 @@ class ComfyUiTaskQueueIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(recoverySubmits).containsExactly("恢复排队待执行");
 
         // 同时验证 AgentScope MediaGenerationToolkit 通过同一队列提交并标记 task_source = agent
-        AgentToolContext toolContext = AgentToolContext.builder(creatorAId, workspacePath(projectA1Dir).toString())
+        AgentToolContext toolContext = AgentToolContext.builder(creatorAId, "logical://project/" + projectA1Id + "/workspace")
                 .projectId(projectA1Id)
                 .memoryEnabled(false)
                 .activeToolCallIdSupplier(() -> "tc-queue-agent")
                 .build();
         MediaGenerationToolkit toolkit = new MediaGenerationToolkit(
-                toolContext, bean(DeclarativeMediaProviderEngine.class), taskService, null, true, null, objectMapper);
+                toolContext, bean(DeclarativeMediaProviderEngine.class), taskService, null, objectMapper);
         String agentJson = toolkit.generateImage(
                 publicInstanceAId, "queuePublicImg", "助手队列任务", "assets/agentQueue",
                 null, "1:1", "1K", null, null);
@@ -652,20 +643,17 @@ class ComfyUiTaskQueueIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(instTasks.status()).isEqualTo(200);
         assertThat(instTasks.data().toString()).contains("\"taskSource\":\"agent\"");
 
-        // 回归验证 [Spec c-6]：AgentToolContext 无 projectId (null) 时 executeSync 不应传 0L 触发外键约束异常
-        AgentToolContext nullProjectCtx = AgentToolContext.builder(creatorAId, workspacePath(projectA1Dir).toString())
+        // 提交生成任务必须绑定真实项目。
+        AgentToolContext nullProjectCtx = AgentToolContext.builder(creatorAId, "logical://project/" + projectA1Id + "/workspace")
                 .memoryEnabled(false)
                 .activeToolCallIdSupplier(() -> "tc-queue-agent-null-project")
                 .build();
         MediaGenerationToolkit nullProjectToolkit = new MediaGenerationToolkit(
-                nullProjectCtx, bean(DeclarativeMediaProviderEngine.class), taskService, null, true, null, objectMapper);
-        String nullProjFilesJson = nullProjectToolkit.generateImage(
+                nullProjectCtx, bean(DeclarativeMediaProviderEngine.class), taskService, null, objectMapper);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> nullProjectToolkit.generateImage(
                 publicInstanceAId, "queuePublicImg", "无项目上下文助手任务", "assets/agentQueueNullProj",
-                null, "1:1", "1K", null, null);
-        JsonNode nullProjFiles = objectMapper.readTree(nullProjFilesJson);
-        assertThat(nullProjFiles).hasSize(1);
-        // 无项目上下文的助手任务不进入项目自动收录链路（captureEnabled=false），仍写调用方给出的目录。
-        assertThat(Files.readAllBytes(workspacePath(projectA1Dir).resolve(nullProjFiles.get(0).asText()))).isEqualTo(TINY_PNG);
+                null, "1:1", "1K", null, null))
+                .isInstanceOf(com.toonflow.server.common.BusinessException.class);
     }
 
     @Test
@@ -675,7 +663,7 @@ class ComfyUiTaskQueueIntegrationTest extends AbstractServerIntegrationTest {
         CountDownLatch holdDropped = new CountDownLatch(1);
         holdNextPromptA.set(holdDropped);
         TestHttp.Response droppedSubmit = creatorA.request("POST", "/api/ai/media/tasks", Map.of(
-                "directory", projectA1Dir,
+                "projectId", projectA1Id,
                 "mediaType", "image",
                 "providerId", publicInstanceAId,
                 "modelId", "queuePublicImg",
@@ -689,7 +677,7 @@ class ComfyUiTaskQueueIntegrationTest extends AbstractServerIntegrationTest {
 
         // 在同一串行队列后追加后续正常任务，验证前序丢任务快失败后队列不会卡死
         TestHttp.Response followupSubmit = creatorA.request("POST", "/api/ai/media/tasks", Map.of(
-                "directory", projectA1Dir,
+                "projectId", projectA1Id,
                 "mediaType", "image",
                 "providerId", publicInstanceAId,
                 "modelId", "queuePublicImg",
@@ -724,7 +712,7 @@ class ComfyUiTaskQueueIntegrationTest extends AbstractServerIntegrationTest {
         row.setId(id);
         row.setUserId(creatorAId);
         row.setProjectId(projectA1Id);
-        row.setWorkspaceDir(workspacePath(projectA1Dir).toString());
+        row.setWorkspaceDir("logical://project/" + projectA1Id + "/workspace");
         row.setMediaType("image");
         row.setProviderId(publicInstanceAId);
         row.setModelId("queuePublicImg");
@@ -732,7 +720,7 @@ class ComfyUiTaskQueueIntegrationTest extends AbstractServerIntegrationTest {
         row.setProgress("pending".equals(status) ? 0 : 15);
         row.setExternalTaskId(externalTaskId);
         row.setRequestPayload(objectMapper.valueToTree(Map.of(
-                "directory", projectA1Dir,
+                "projectId", projectA1Id,
                 "mediaType", "image",
                 "providerId", publicInstanceAId,
                 "modelId", "queuePublicImg",
@@ -991,10 +979,6 @@ class ComfyUiTaskQueueIntegrationTest extends AbstractServerIntegrationTest {
         throw new AssertionError("等待任务状态 " + expectedStatus + " 超时：" + taskId);
     }
 
-    /** directory 兼容字段为稳定项目键，物理工作区由服务端按项目 ID 推导。 */
-    private Path workspacePath(String projectKey) {
-        return dataDirectory.resolve("workspaces").resolve(projectKey);
-    }
 
     private JsonNode waitTerminal(TestHttp client, String taskId) throws Exception {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);

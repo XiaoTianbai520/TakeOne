@@ -25,8 +25,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 /**
  * 第二组：工作区、项目与多用户成员管理（契约 3.2，18 个接口）。
- * 项目身份以稳定 {@code projectId} 为准；文件接口兼容旧 {@code directory} 引用，
- * 但都必须先解析成项目 ID 并由 ProjectAccessService 校验成员关系，不依赖物理目录存在。
+ * 统一通过项目 ID 校验成员关系。
  * 文件内容统一落在逻辑工作区文件层（{@link WorkspaceFileService}，PostgreSQL 元数据 + RustFS 不可变对象）。
  */
 @RestController
@@ -43,14 +42,18 @@ public class WorkspaceController {
     }
 
     @GetMapping("/check")
-    public ApiResponse<?> check(@RequestParam(required = false) Long projectId,
-            @RequestParam(defaultValue = "") String directory, HttpServletRequest request)
+    public ApiResponse<?> check(@RequestParam Long projectId, HttpServletRequest request)
             throws IOException {
         long userId = identity.resolve(request);
-        var access = projects.check(projectId == null ? null : Long.toString(projectId), directory, userId);
-        return ApiResponse.success(Map.of("directory", access.projectKey(),
-                "projectId", access.projectId(), "role", access.role().value(),
-                "path", access.projectKey()));
+        var access = projects.check(projectId, userId);
+        return ApiResponse.success(Map.of("projectId", access.projectId(), "role", access.role().value()));
+    }
+
+    @org.springframework.web.bind.annotation.ModelAttribute
+    public void requireCurrentParameters(HttpServletRequest request) {
+        if (request.getParameterMap().containsKey("directory")) {
+            throw new BusinessException(400, "不支持 directory，请提供 projectId", null);
+        }
     }
 
     @GetMapping("/projects")
@@ -78,18 +81,16 @@ public class WorkspaceController {
     }
 
     @GetMapping("/files/list")
-    public ApiResponse<?> listFiles(@RequestParam(required = false) Long projectId,
-            @RequestParam(defaultValue = "") String directory,
+    public ApiResponse<?> listFiles(@RequestParam Long projectId,
             @RequestParam(defaultValue = "") String path,
             @RequestParam(required = false) String recursive,
             HttpServletRequest request) throws IOException {
         long userId = identity.resolve(request);
-        return ApiResponse.success(files.list(projectId, directory, path, "true".equals(recursive), userId));
+        return ApiResponse.success(files.list(projectId, path, "true".equals(recursive), userId));
     }
 
     @GetMapping("/files/read")
-    public Object read(@RequestParam(required = false) Long projectId,
-            @RequestParam(defaultValue = "") String directory,
+    public Object read(@RequestParam Long projectId,
             @RequestParam(defaultValue = "") String path,
             @RequestParam(required = false) String snapshot,
             @RequestParam(required = false) Integer maxBytes,
@@ -99,15 +100,14 @@ public class WorkspaceController {
             throw new BusinessException(400, "snapshot 只能为 true", null);
         }
         if (snapshot != null) {
-            return ApiResponse.success(files.readSnapshot(projectId, directory, path, maxBytes, userId));
+            return ApiResponse.success(files.readSnapshot(projectId, path, maxBytes, userId));
         }
-        files.readBinary(projectId, directory, path, request.getHeader("Range"), userId, response);
+        files.readBinary(projectId, path, request.getHeader("Range"), userId, response);
         return null;
     }
 
     @PutMapping(value = "/files/write", consumes = "application/octet-stream")
-    public ApiResponse<?> write(@RequestParam(required = false) Long projectId,
-            @RequestParam(defaultValue = "") String directory,
+    public ApiResponse<?> write(@RequestParam Long projectId,
             @RequestParam(defaultValue = "") String path,
             @RequestParam(required = false) String exclusive,
             @RequestParam(required = false) String expectedRevision,
@@ -116,44 +116,40 @@ public class WorkspaceController {
         if (exclusive != null && !exclusive.equals("true") && !exclusive.equals("false")) {
             throw new BusinessException(400, "exclusive 只能为 true 或 false", null);
         }
-        return ApiResponse.success(files.write(projectId, directory, path, userId, request.getInputStream(),
+        return ApiResponse.success(files.write(projectId, path, userId, request.getInputStream(),
                 request.getContentLengthLong(), "true".equals(exclusive), expectedRevision, encoding));
     }
 
     @GetMapping("/files/stat")
-    public ApiResponse<?> stat(@RequestParam(required = false) Long projectId,
-            @RequestParam(defaultValue = "") String directory,
+    public ApiResponse<?> stat(@RequestParam Long projectId,
             @RequestParam(defaultValue = "") String path, HttpServletRequest request) throws IOException {
-        return ApiResponse.success(files.stat(projectId, directory, path, identity.resolve(request)));
+        return ApiResponse.success(files.stat(projectId, path, identity.resolve(request)));
     }
 
     @GetMapping("/files/revisions")
-    public ApiResponse<?> revisions(@RequestParam(required = false) Long projectId,
-            @RequestParam(defaultValue = "") String directory,
+    public ApiResponse<?> revisions(@RequestParam Long projectId,
             @RequestParam(defaultValue = "") String path, HttpServletRequest request) throws IOException {
-        return ApiResponse.success(files.listRevisions(projectId, directory, path, identity.resolve(request)));
+        return ApiResponse.success(files.listRevisions(projectId, path, identity.resolve(request)));
     }
 
     @GetMapping("/files/stats")
-    public ApiResponse<?> stats(@RequestParam(required = false) Long projectId,
-            @RequestParam(defaultValue = "") String directory, HttpServletRequest request) throws IOException {
-        return ApiResponse.success(files.stats(projectId, directory, identity.resolve(request)));
+    public ApiResponse<?> stats(@RequestParam Long projectId, HttpServletRequest request) throws IOException {
+        return ApiResponse.success(files.stats(projectId, identity.resolve(request)));
     }
 
     @GetMapping("/files/search")
-    public ApiResponse<?> search(@RequestParam(required = false) Long projectId,
-            @RequestParam(defaultValue = "") String directory,
+    public ApiResponse<?> search(@RequestParam Long projectId,
             @RequestParam(defaultValue = "") String q,
             @RequestParam(required = false) String kind,
             @RequestParam(required = false) Integer limit, HttpServletRequest request) throws IOException {
-        return ApiResponse.success(files.search(projectId, directory, q, kind, limit, identity.resolve(request)));
+        return ApiResponse.success(files.search(projectId, q, kind, limit, identity.resolve(request)));
     }
 
     @PostMapping("/files/mkdir")
     public ApiResponse<Void> mkdir(@Valid @RequestBody FileRequest request, HttpServletRequest http)
             throws IOException {
         long userId = identity.resolve(http);
-        files.mkdir(request.projectId(), request.directory(), request.path(), userId);
+        files.mkdir(request.projectId(), request.path(), userId);
         return ApiResponse.success(null);
     }
 
@@ -161,7 +157,7 @@ public class WorkspaceController {
     public ApiResponse<Void> rename(@Valid @RequestBody TransferRequest request, HttpServletRequest http)
             throws IOException {
         long userId = identity.resolve(http);
-        files.rename(request.projectId(), request.directory(), request.path(), request.target(), userId);
+        files.rename(request.projectId(), request.path(), request.target(), userId);
         return ApiResponse.success(null);
     }
 
@@ -169,7 +165,7 @@ public class WorkspaceController {
     public ApiResponse<Void> copy(@Valid @RequestBody TransferRequest request, HttpServletRequest http)
             throws IOException {
         long userId = identity.resolve(http);
-        files.copy(request.projectId(), request.directory(), request.path(), request.target(), userId);
+        files.copy(request.projectId(), request.path(), request.target(), userId);
         return ApiResponse.success(null);
     }
 
@@ -177,7 +173,7 @@ public class WorkspaceController {
     public ApiResponse<Void> remove(@Valid @RequestBody RemoveRequest request, HttpServletRequest http)
             throws IOException {
         long userId = identity.resolve(http);
-        files.remove(request.projectId(), request.directory(), request.path(),
+        files.remove(request.projectId(), request.path(),
                 Boolean.TRUE.equals(request.recursive()), userId, request.expectedRevision());
         return ApiResponse.success(null);
     }
@@ -187,7 +183,7 @@ public class WorkspaceController {
             throws IOException {
         long userId = identity.resolve(http);
         return ApiResponse.success(
-                files.importImage(request.projectId(), request.directory(), request.basePath(), request.url(), userId));
+                files.importImage(request.projectId(), request.basePath(), request.url(), userId));
     }
 
     // ---- 项目成员管理（契约 3.2.16 ~ 3.2.20） ----
@@ -225,36 +221,43 @@ public class WorkspaceController {
                 projects.transfer(id, body.targetUserId(), identity.resolve(http)), "项目所有权已转让");
     }
 
-    public record FileRequest(Long projectId, @Size(max = 4096) String directory,
-            @NotNull @Size(max = 4096) String path) {
+    public interface CurrentRequest {
+        @com.fasterxml.jackson.annotation.JsonAnySetter
+        default void rejectUnknownField(String key, Object value) {
+            throw new IllegalArgumentException("不支持的请求参数 " + key);
+        }
     }
 
-    public record TransferRequest(Long projectId, @Size(max = 4096) String directory,
+    public record FileRequest(@NotNull Long projectId,
+            @NotNull @Size(max = 4096) String path) implements CurrentRequest {
+    }
+
+    public record TransferRequest(@NotNull Long projectId,
             @NotNull @Size(max = 4096) String path,
-            @NotNull @Size(max = 4096) String target) {
+            @NotNull @Size(max = 4096) String target) implements CurrentRequest {
     }
 
-    public record RemoveRequest(Long projectId, @Size(max = 4096) String directory,
+    public record RemoveRequest(@NotNull Long projectId,
             @NotNull @Size(max = 4096) String path, Boolean recursive,
-            @Size(max = 128) String expectedRevision) {
+            @Size(max = 128) String expectedRevision) implements CurrentRequest {
     }
 
-    public record ImageRequest(Long projectId, @Size(max = 4096) String directory,
+    public record ImageRequest(@NotNull Long projectId,
             @NotNull @Size(min = 1, max = 16384) String url,
-            @Size(max = 4096) String basePath) {
+            @Size(max = 4096) String basePath) implements CurrentRequest {
     }
 
-    public record ProjectRequest(@NotNull @Size(min = 1, max = 64) String name) {
+    public record ProjectRequest(@NotNull @Size(min = 1, max = 64) String name) implements CurrentRequest {
     }
 
     public record AddMemberRequest(@NotNull @Size(min = 3, max = 32) String username,
-            @Size(max = 16) String role) {
+            @Size(max = 16) String role) implements CurrentRequest {
     }
 
-    public record RoleRequest(@NotNull @Size(max = 16) String role) {
+    public record RoleRequest(@NotNull @Size(max = 16) String role) implements CurrentRequest {
     }
 
     /** 转让接口使用 targetUserId。 */
-    public record TransferOwnerRequest(@NotNull @jakarta.validation.constraints.Min(1) Long targetUserId) {
+    public record TransferOwnerRequest(@NotNull @jakarta.validation.constraints.Min(1) Long targetUserId) implements CurrentRequest {
     }
 }

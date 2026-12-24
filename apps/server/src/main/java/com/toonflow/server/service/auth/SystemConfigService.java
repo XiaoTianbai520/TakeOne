@@ -14,8 +14,6 @@ import org.springframework.transaction.support.TransactionTemplate;
 @Service
 public class SystemConfigService {
     public static final String ALLOW_REGISTRATION = "allowRegistration";
-    /** 首个管理员完成 v1.0 存量认领后的标记，保证一次性认领。 */
-    public static final String LEGACY_CLAIMED_BY = "legacyV1ClaimedByUserId";
 
     private final SysSystemConfigMapper mapper;
     private final ObjectMapper json;
@@ -48,25 +46,6 @@ public class SystemConfigService {
                 mapper.updateById(config);
             }
         });
-    }
-
-    public Long legacyClaimedBy() {
-        SysSystemConfig config = mapper.selectById(LEGACY_CLAIMED_BY);
-        JsonNode value = config == null ? null : config.getConfigValue();
-        return value != null && value.canConvertToLong() ? value.asLong() : null;
-    }
-
-    /** 在调用方事务内登记认领完成，回滚时标记一并撤销。 */
-    public void markLegacyClaimed(long adminId) {
-        SysSystemConfig config = new SysSystemConfig();
-        config.setConfigKey(LEGACY_CLAIMED_BY);
-        config.setConfigValue(json.getNodeFactory().numberNode(adminId));
-        config.setUpdatedAt(OffsetDateTime.now());
-        if (mapper.selectById(LEGACY_CLAIMED_BY) == null) {
-            mapper.insert(config);
-        } else {
-            mapper.updateById(config);
-        }
     }
 
     public TransactionTemplate transaction() {

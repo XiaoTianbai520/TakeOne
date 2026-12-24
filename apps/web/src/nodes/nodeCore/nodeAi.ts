@@ -1,3 +1,4 @@
+import { requireProjectId } from "@/lib/projectId";
 import { onScopeDispose } from "vue";
 import { runAgentLoop, type AgentTool, type AgentToolResult } from "@earendil-works/pi-agent-core";
 import { createAssistantMessageEventStream, type AssistantMessage, type Context, type Message, type Model } from "@earendil-works/pi-ai";
@@ -143,7 +144,7 @@ async function requestModel(
         providerId,
         modelId,
         context,
-        directory,
+        projectId: directory === undefined ? undefined : requireProjectId(directory),
         references,
         ...(input.requestId ? { requestId: input.requestId } : {}),
         ...(input.nodeId ? { nodeId: input.nodeId } : {}),
@@ -208,6 +209,11 @@ export function useNodeAi() {
     return readModels<NodeMediaModel>("/api/ai/media/models", requestSignal(signal));
   }
 
+  function mediaPayload(input: NodeImageRequest | NodeVideoRequest | NodeAudioRequest) {
+    const { directory, ...fields } = input;
+    return { ...fields, projectId: requireProjectId(directory) };
+  }
+
   async function getMediaPrice(input: NodeMediaPriceRequest, signal?: AbortSignal): Promise<NodeMediaPrice | null> {
     const waitingSignal = requestSignal(signal);
     waitingSignal.throwIfAborted();
@@ -246,7 +252,7 @@ export function useNodeAi() {
       pending.value = guardedFetch("/api/ai/media/price", {
         method: "POST",
         headers: { "Content-Type": "application/json", ...workspaceHeaders },
-        body: JSON.stringify(input),
+        body: JSON.stringify(mediaPayload(input)),
         signal: AbortSignal.timeout(15000),
       }).then(readResult<NodeMediaPrice | null>).then(price => {
         if (price !== null && (!price || typeof price.price !== "string" || !price.price.trim() || typeof price.tips !== "string")) {
@@ -279,7 +285,7 @@ export function useNodeAi() {
     return readResult<{ path: string; mimeType: string; mediaType: T }[]>(await guardedFetch("/api/ai/media/generate", {
       method: "POST",
       headers: { "Content-Type": "application/json", ...workspaceHeaders },
-      body: JSON.stringify({ ...input, mediaType }),
+      body: JSON.stringify({ ...mediaPayload(input), mediaType }),
       signal: requestSignal(signal),
     }));
   }

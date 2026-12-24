@@ -1,49 +1,36 @@
-# 复制 .env.example 为 .env 并填写数据库密码，再执行 docker compose up --build -d --wait。
+name: takeone
 services:
-  postgres:
-    image: postgres:16-alpine
-    restart: unless-stopped
-    environment:
-      POSTGRES_DB: ${POSTGRES_DB:-toonflow}
-      POSTGRES_USER: ${POSTGRES_USER:-toonflow}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?请在 .env 中设置数据库密码}
-    volumes:
-      - postgresData:/var/lib/postgresql/data
-    healthcheck:
-      test: ["CMD-SHELL", 'pg_isready -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"']
-      interval: 5s
-      timeout: 5s
-      retries: 20
-      start_period: 10s
-
   server:
+    container_name: takeone-server
+    image: takeone-server:local
     build:
       context: .
       dockerfile: apps/server/Dockerfile
       args:
         BUN_TARBALL_REGISTRY: ${BUN_TARBALL_REGISTRY:-}
-        VITE_TAKEONE_COMFYUI_PRESETS: ${TAKEONE_COMFYUI_PRESETS:-false}
     init: true
     restart: unless-stopped
-    depends_on:
-      postgres:
-        condition: service_healthy
     ports:
       - "${TOONFLOW_BIND_ADDRESS:-127.0.0.1}:3000:3000"
     environment:
       TOONFLOW_SERVER_PORT: "3000"
       TOONFLOW_DATA_DIR: /app/data
       TAKEONE_FFMPEG_MODE: ${TAKEONE_FFMPEG_MODE:-auto}
-      TOONFLOW_AGENT_ENGINE: agentscope
-      TOONFLOW_MEDIA_ENGINE: java
-      TOONFLOW_SNAPSHOT_ENABLED: "false"
       TOONFLOW_MEDIA_ALLOW_PRIVATE_NETWORK: ${TOONFLOW_MEDIA_ALLOW_PRIVATE_NETWORK:-false}
-      TOONFLOW_DB_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-toonflow}
-      TOONFLOW_DB_USERNAME: ${POSTGRES_USER:-toonflow}
-      TOONFLOW_DB_PASSWORD: ${POSTGRES_PASSWORD:?请在 .env 中设置数据库密码}
+      TOONFLOW_DB_URL: jdbc:postgresql://192.168.1.102:5432/TakeOne
+      TOONFLOW_DB_USERNAME: ${TOONFLOW_DB_USERNAME:?TOONFLOW_DB_USERNAME is required}
+      TOONFLOW_DB_PASSWORD: ${TOONFLOW_DB_PASSWORD:?TOONFLOW_DB_PASSWORD is required}
+      TOONFLOW_STORAGE_ENDPOINT: ${TOONFLOW_STORAGE_ENDPOINT:?TOONFLOW_STORAGE_ENDPOINT is required}
+      TOONFLOW_STORAGE_ACCESS_KEY: ${TOONFLOW_STORAGE_ACCESS_KEY:?TOONFLOW_STORAGE_ACCESS_KEY is required}
+      TOONFLOW_STORAGE_SECRET_KEY: ${TOONFLOW_STORAGE_SECRET_KEY:?TOONFLOW_STORAGE_SECRET_KEY is required}
+      TOONFLOW_STORAGE_BUCKET: ${TOONFLOW_STORAGE_BUCKET:-takeone-assets}
+      TOONFLOW_STORAGE_REGION: ${TOONFLOW_STORAGE_REGION:-us-east-1}
+      TOONFLOW_STORAGE_PATH_STYLE: ${TOONFLOW_STORAGE_PATH_STYLE:-true}
+      TOONFLOW_STORAGE_MANAGE_BUCKET: ${TOONFLOW_STORAGE_MANAGE_BUCKET:-true}
+      TOONFLOW_STORAGE_KEY_PREFIX: ${TOONFLOW_STORAGE_KEY_PREFIX:-}
+      TOONFLOW_STORAGE_CORS_ORIGINS: ${TOONFLOW_STORAGE_CORS_ORIGINS:-http://192.168.1.102}
     volumes:
       - ./data:/app/data
-      - ./workspaces:/app/workspaces
     healthcheck:
       # 覆盖静态首页、公开认证引导端点，以及未登录访问受保护接口必须 401 的会话门禁。
       test:
@@ -57,6 +44,3 @@ services:
       timeout: 17s
       retries: 20
       start_period: 60s
-
-volumes:
-  postgresData:

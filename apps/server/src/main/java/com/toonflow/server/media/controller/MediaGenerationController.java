@@ -26,7 +26,6 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.ReentrantLock;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -39,7 +38,6 @@ import org.springframework.web.context.request.async.AsyncRequestNotUsableExcept
  * 接管原 5 个 /api/ai/media/* 接口（零前端破坏），并新增 /api/ai/media/tasks/** 异步状态机端点。
  */
 @RestController
-@ConditionalOnProperty(name = "toonflow.media.engine", havingValue = "java", matchIfMissing = true)
 public class MediaGenerationController {
 
     private static final int MAX_BODY_BYTES = 16 * 1024 * 1024;
@@ -84,7 +82,7 @@ public class MediaGenerationController {
     public void generateMedia(HttpServletRequest request, HttpServletResponse response) throws IOException {
         byte[] raw = requests.body(request, MAX_BODY_BYTES);
         JsonNode body = requests.object(raw);
-        ProjectAccess access = workspaceGuard.requireDirectory(requests.directory(body), request);
+        ProjectAccess access = workspaceGuard.requireProject(ProxyRequests.projectId(body), request);
         String mediaType = body.path("mediaType").asText("");
         if (!MEDIA_TYPES.contains(mediaType)) {
             throw new BusinessException(400, "参数错误", null);
@@ -111,11 +109,10 @@ public class MediaGenerationController {
         }, 20, 20, TimeUnit.SECONDS);
 
         Thread worker = Thread.currentThread();
-        var registration = streams.register(access.userId(), null, worker::interrupt);
+        var registration = streams.register(access.userId(), worker::interrupt);
         try {
             List<String> files = taskService.executeSync(
-                    access.userId(), access.projectId(),
-                    access.logicalWorkspace() ? null : access.directory(), mediaType, body);
+                    access.userId(), access.projectId(), mediaType, body);
             List<Map<String, String>> resultItems = files.stream()
                     .map(path -> Map.of(
                             "path", path,
@@ -175,7 +172,7 @@ public class MediaGenerationController {
             response.setHeader("X-Accel-Buffering", "no");
             OutputStream out = response.getOutputStream();
             Thread worker = Thread.currentThread();
-            var registration = streams.register(userId, null, worker::interrupt);
+            var registration = streams.register(userId, worker::interrupt);
             try {
                 while (!worker.isInterrupted()) {
                     var updates = subscription.next();
@@ -203,13 +200,12 @@ public class MediaGenerationController {
     @PostMapping("/api/ai/media/tasks")
     public ApiResponse<MediaGenerationTask> submitTask(HttpServletRequest request) throws IOException {
         JsonNode body = requests.object(requests.body(request, MAX_BODY_BYTES));
-        ProjectAccess access = workspaceGuard.requireDirectory(requests.directory(body), request);
+        ProjectAccess access = workspaceGuard.requireProject(ProxyRequests.projectId(body), request);
         String mediaType = body.path("mediaType").asText("");
         String idempotencyKey = body.path("idempotencyKey").isTextual()
                 ? body.path("idempotencyKey").textValue() : request.getHeader("Idempotency-Key");
         return ApiResponse.success(taskService.submitAsync(
-                access.userId(), access.projectId(),
-                access.logicalWorkspace() ? null : access.directory(), mediaType, body, idempotencyKey));
+                access.userId(), access.projectId(), mediaType, body, idempotencyKey));
     }
 
     /** 新增：GET /api/ai/media/tasks/{id} — 查询单个异步任务进度与产物。 */
@@ -222,13 +218,16 @@ public class MediaGenerationController {
     /** 新增：GET /api/ai/media/tasks — 列出当前用户在项目或实例下的近期媒体任务。 */
     @GetMapping("/api/ai/media/tasks")
     public ApiResponse<List<MediaGenerationTask>> listTasks(
-            @RequestParam(value = "directory", required = false) String directory,
+            @RequestParam(value = "projectId", required = false) Long projectId,
             @RequestParam(value = "instanceId", required = false) String instanceId,
             @RequestParam(value = "status", required = false) String status,
             @RequestParam(value = "limit", defaultValue = "20") int limit,
             HttpServletRequest request) {
-        if (directory != null && !directory.isBlank()) {
-            ProjectAccess access = workspaceGuard.requireDirectory(directory, request);
+        if (request.getParameter("directory") != null) {
+            throw new BusinessException(400, "不支持 directory，请提供 projectId", null);
+        }
+        if (projectId != null) {
+            ProjectAccess access = workspaceGuard.requireProject(projectId, request);
             return ApiResponse.success(taskService.listTasks(
                     access.userId(), access.projectId(), instanceId, status, limit));
         }

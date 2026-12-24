@@ -19,8 +19,6 @@ import java.net.InetSocketAddress;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -126,9 +124,7 @@ class ComfyUiDynamicBindingsIntegrationTest extends AbstractServerIntegrationTes
     private String instanceId;
     private String videoWorkflowId;
     private String audioWorkflowId;
-    private String projectADir;
     private long projectAId;
-    private String projectBDir;
 
     private static byte[] buildWavBytes(double durationSec) {
         int byteRate = 16000 * 2;
@@ -303,21 +299,17 @@ class ComfyUiDynamicBindingsIntegrationTest extends AbstractServerIntegrationTes
         TestHttp.Response projA = admin.request("POST", "/api/workspaces/projects", Map.of("name", "多参考测试项目A"));
         assertThat(projA.status()).isEqualTo(200);
         projectAId = projA.data().path("id").asLong();
-        projectADir = projA.dataText("directory");
 
         TestHttp.Response projB = admin.request("POST", "/api/workspaces/projects", Map.of("name", "隔离项目B"));
         assertThat(projB.status()).isEqualTo(200);
-        projectBDir = projB.dataText("directory");
 
-        Path refsA = workspacePath(projectADir).resolve("refs");
-        Files.createDirectories(refsA);
-        Files.write(refsA.resolve("char1.png"), TINY_PNG);
-        Files.write(refsA.resolve("char2.png"), TINY_PNG);
-        Files.write(refsA.resolve("motion.mp4"), buildMp4Bytes(4.0));
-        Files.write(refsA.resolve("voice.wav"), buildWavBytes(3.5));
+        long projectBId = projB.data().path("id").asLong();
+        assertThat(admin.putBytes("/api/workspaces/files/write?projectId=" + projectAId + "&path=refs/char1.png", TINY_PNG).status()).isEqualTo(200);
+        assertThat(admin.putBytes("/api/workspaces/files/write?projectId=" + projectAId + "&path=refs/char2.png", TINY_PNG).status()).isEqualTo(200);
+        assertThat(admin.putBytes("/api/workspaces/files/write?projectId=" + projectAId + "&path=refs/motion.mp4", buildMp4Bytes(4.0)).status()).isEqualTo(200);
+        assertThat(admin.putBytes("/api/workspaces/files/write?projectId=" + projectAId + "&path=refs/voice.wav", buildWavBytes(3.5)).status()).isEqualTo(200);
 
-        Files.createDirectories(workspacePath(projectBDir).resolve("secret"));
-        Files.write(workspacePath(projectBDir).resolve("secret/other.png"), TINY_PNG);
+        assertThat(admin.putBytes("/api/workspaces/files/write?projectId=" + projectBId + "&path=secret/other.png", TINY_PNG).status()).isEqualTo(200);
     }
 
     @AfterAll
@@ -567,7 +559,7 @@ class ComfyUiDynamicBindingsIntegrationTest extends AbstractServerIntegrationTes
         int promptsBefore = submittedPrompts.size();
 
         Map<String, Object> reqBody = new java.util.LinkedHashMap<>();
-        reqBody.put("directory", projectADir);
+        reqBody.put("projectId", projectAId);
         reqBody.put("mediaType", "video");
         reqBody.put("providerId", instanceId);
         reqBody.put("modelId", "customMultiRefVideo");
@@ -624,17 +616,17 @@ class ComfyUiDynamicBindingsIntegrationTest extends AbstractServerIntegrationTes
 
         // 1. 跨项目路径穿越引用（试图读取项目 B 的文件）必须在上传前被拒绝
         TestHttp.Response traversalRes = admin.request("POST", "/api/ai/media/generate", Map.of(
-                "directory", projectADir,
+                "projectId", projectAId,
                 "mediaType", "video",
                 "providerId", instanceId,
                 "modelId", "customMultiRefVideo",
                 "prompt", "越权测试",
-                "images", List.of(Map.of("path", "../" + Path.of(projectBDir).getFileName() + "/secret/other.png", "mimeType", "image/png"))));
+                "images", List.of(Map.of("path", "../other-project/secret/other.png", "mimeType", "image/png"))));
         assertThat(traversalRes.body().path("code").asInt()).isGreaterThanOrEqualTo(400);
 
         // 2. 缺少必填参考音频（语音克隆模型）必须在提交前拒绝
         TestHttp.Response missingAudio = admin.request("POST", "/api/ai/media/generate", Map.of(
-                "directory", projectADir,
+                "projectId", projectAId,
                 "mediaType", "audio",
                 "providerId", instanceId,
                 "modelId", "customVoiceClone",
@@ -650,7 +642,7 @@ class ComfyUiDynamicBindingsIntegrationTest extends AbstractServerIntegrationTes
     @Order(4)
     void invokesCustomAudioAndVideoWorkflowsViaAgentScopeMediaGenerationToolkitIdentically() throws Exception {
         ObjectMapper mapper = bean(ObjectMapper.class);
-        AgentToolContext ctx = AgentToolContext.builder(adminUserId, workspacePath(projectADir).toString())
+        AgentToolContext ctx = AgentToolContext.builder(adminUserId, "logical://project/" + projectAId + "/workspace")
                 .projectId(projectAId)
                 .memoryEnabled(false)
                 .activeToolCallIdSupplier(() -> "tc-bind-9")
@@ -659,8 +651,6 @@ class ComfyUiDynamicBindingsIntegrationTest extends AbstractServerIntegrationTes
                 ctx,
                 bean(DeclarativeMediaProviderEngine.class),
                 bean(MediaTaskService.class),
-                null,
-                true,
                 null,
                 mapper);
 
@@ -703,8 +693,4 @@ class ComfyUiDynamicBindingsIntegrationTest extends AbstractServerIntegrationTes
                 .isInstanceOf(BusinessException.class);
     }
 
-    /** directory 兼容字段为稳定项目键，物理工作区由服务端按项目 ID 推导。 */
-    private Path workspacePath(String projectKey) {
-        return dataDirectory.resolve("workspaces").resolve(projectKey);
-    }
 }

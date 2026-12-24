@@ -14,7 +14,7 @@ import { loadMarkdownImage, markdownDom, resolveMarkdownPath, type MarkdownFiles
 
 export const resolveDocumentPath = resolveMarkdownPath;
 
-// 兼容已保存的富文本 HTML 和普通 Markdown，始终保留原始图片 src。
+// 富文本与 Markdown 都保留原始图片 src。
 export function parseMarkdownContent(text: string): string {
   const dom = markdownDom(text);
   for (const pre of dom.querySelectorAll<HTMLElement>("pre")) {
@@ -26,7 +26,7 @@ export function parseMarkdownContent(text: string): string {
   }
   for (const item of Array.from(dom.querySelectorAll<HTMLElement>("li")).reverse()) {
     const checkbox = item.querySelector<HTMLInputElement>(':scope > input[type="checkbox"], :scope > p > input[type="checkbox"], :scope > label > input[type="checkbox"]');
-    if (item.dataset.type !== "taskItem" && item.dataset.itemType !== "task" && !checkbox) continue;
+    if (item.dataset.type !== "taskItem" && !checkbox) continue;
     item.dataset.type = "taskItem";
     item.dataset.checked = String(checkbox ? checkbox.checked : item.dataset.checked === "true" || item.dataset.checked === "");
     if (checkbox?.parentElement?.tagName === "LABEL") checkbox.parentElement.remove();

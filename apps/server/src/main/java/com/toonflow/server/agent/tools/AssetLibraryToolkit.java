@@ -239,7 +239,7 @@ public class AssetLibraryToolkit {
             return toJson(result);
         }
         AssetDtos.AssetView copy = assetLibraryService.copyAssetToProject(
-                context.userId(), cleanAssetId, new AssetDtos.CopyAssetRequest(targetProjectId, null, null));
+                context.userId(), cleanAssetId, new AssetDtos.CopyAssetRequest(targetProjectId, null));
         result.put("ok", true);
         result.put("copied", true);
         result.put("assetId", copy.id());

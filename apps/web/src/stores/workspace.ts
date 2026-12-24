@@ -1,3 +1,4 @@
+import { requireProjectId } from "@/lib/projectId";
 import { defineStore } from "pinia";
 import { ref } from "vue";
 import axios from "axios";
@@ -16,9 +17,8 @@ export function asMember(row: unknown) {
 export type Project = {
   // 稳定项目身份：来自 workspace_project.id，列表、打开、改名、删除与消息归属都以它为准。
   id: number;
-  // 兼容字段：新服务端返回 String(id)；旧服务端可能返回历史目录路径，不再作为身份使用。
+  // 仅用稳定项目 ID 的十进制字符串标识视图与文件缓存。
   directory: string;
-  path: string;
   name: string;
   lastOpenedAt: number;
   role: ProjectRole;
@@ -41,8 +41,6 @@ export type PendingAgentMessage = {
 type ProjectPayload = {
   id: number;
   name: string;
-  path?: string;
-  directory?: string;
   lastOpenedAt: string | null;
   role?: ProjectRole;
   ownerUserId?: number;
@@ -52,16 +50,13 @@ type ProjectPayload = {
   createdAt?: string | null;
 };
 
-type CheckPayload = { directory?: string; projectId?: number; role?: ProjectRole; path?: string };
+type CheckPayload = { projectId: number; role?: ProjectRole };
 
 function toProject(payload: ProjectPayload): Project {
-  const id = payload.id;
-  const fallbackKey = String(id);
-  const directory = payload.directory?.trim() || payload.path?.trim() || fallbackKey;
+  const id = requireProjectId(payload.id);
   return {
     id,
-    directory,
-    path: payload.path?.trim() || directory,
+    directory: String(id),
     name: payload.name,
     lastOpenedAt: payload.lastOpenedAt ? new Date(payload.lastOpenedAt).getTime() : 0,
     role: payload.role ?? "owner",
@@ -71,14 +66,6 @@ function toProject(payload: ProjectPayload): Project {
     memberCount: payload.memberCount ?? 1,
     createdAt: payload.createdAt ? new Date(payload.createdAt).getTime() : 0,
   };
-}
-
-// 新调用方传稳定 projectId；兼容旧调用方传入目录字符串（纯数字视为项目 ID，其余按旧 directory 查询）。
-function toIdentityQuery(value: number | string): { projectId?: number; directory?: string } {
-  if (typeof value === "number" && Number.isSafeInteger(value) && value > 0) return { projectId: value };
-  const text = String(value).trim();
-  if (/^[1-9]\d*$/.test(text) && Number.isSafeInteger(Number(text))) return { projectId: Number(text) };
-  return { directory: text };
 }
 
 export const useWorkspaceStore = defineStore("workspace", () => {
@@ -101,18 +88,15 @@ export const useWorkspaceStore = defineStore("workspace", () => {
   }
 
   async function openProject(projectOrId: number | string, signal?: AbortSignal) {
-    const query = toIdentityQuery(projectOrId);
+    const query = { projectId: requireProjectId(projectOrId) };
     const { data } = await axios.get<{ code: number; data?: CheckPayload; message?: string }>("/api/workspaces/check", {
       params: query, headers: { ...workspaceHeaders }, signal,
     });
     signal?.throwIfAborted();
     if (data.code !== 200 || !data.data) throw new Error(data.message || "工作目录校验失败");
-    const checkedId = data.data.projectId ?? query.projectId;
-    if (checkedId === undefined || !Number.isSafeInteger(checkedId) || checkedId <= 0) throw new Error("项目身份校验失败");
-    const checkedKey = String(checkedId);
-    // 兼容旧服务端：directory 仍保留返回；新服务端返回 String(id)，身份始终以 projectId 为准。
-    const checkedDirectory = data.data.directory?.trim() || checkedKey;
-    const checkedPath = data.data.path?.trim() || checkedKey;
+    const checkedId = data.data.projectId;
+    if (checkedId !== query.projectId) throw new Error("项目身份校验失败");
+    const checkedDirectory = String(checkedId);
     pendingAgentMessage.value = null;
 
     let existing = projectList.value.find(item => item.id === checkedId);
@@ -126,15 +110,13 @@ export const useWorkspaceStore = defineStore("workspace", () => {
         ...existing,
         id: checkedId,
         directory: checkedDirectory,
-        path: checkedPath,
         role: data.data.role ?? existing.role,
         lastOpenedAt: Date.now(),
       }
       : {
         id: checkedId,
         directory: checkedDirectory,
-        path: checkedPath,
-        name: checkedPath,
+        name: checkedDirectory,
         lastOpenedAt: Date.now(),
         role: data.data.role ?? "editor",
         ownerUserId: null,

@@ -260,7 +260,7 @@ class GeneratedTextCaptureIntegrationTest extends AbstractServerIntegrationTest 
         TestHttp.Response text = editor.request("GET", "/api/asset-library/assets/" + assetId + "/text", null);
         assertThat(text.status()).as(text.raw()).isEqualTo(200);
         assertThat(text.data().path("text").asText()).isEqualTo(generated);
-        TestHttp.Response editorSession = editor.request("GET", "/api/agent/get?directory=" + projectId
+        TestHttp.Response editorSession = editor.request("GET", "/api/agent/get?projectId=" + projectId
                 + "&sessionFile=" + enc(sessionFile), null);
         assertThat(editorSession.status()).isIn(403, 404);
 
@@ -740,7 +740,7 @@ class GeneratedTextCaptureIntegrationTest extends AbstractServerIntegrationTest 
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("providerId", PROVIDER_ID);
         body.put("modelId", MODEL_ID);
-        body.put("directory", Long.toString(projectId));
+        body.put("projectId", projectId);
         body.put("requestId", requestId);
         if (canvasId != null) {
             body.put("canvasId", canvasId);
@@ -775,7 +775,7 @@ class GeneratedTextCaptureIntegrationTest extends AbstractServerIntegrationTest 
 
     private Map<String, Object> agentBody(long projectId, String prompt, String sessionFile, String resendFrom) {
         Map<String, Object> body = new LinkedHashMap<>();
-        body.put("directory", Long.toString(projectId));
+        body.put("projectId", projectId);
         body.put("providerId", PROVIDER_ID);
         body.put("modelId", MODEL_ID);
         body.put("prompt", prompt);
@@ -948,9 +948,7 @@ class GeneratedTextCaptureIntegrationTest extends AbstractServerIntegrationTest 
                 "--spring.flyway.default-schema=" + schema,
                 "--spring.flyway.create-schemas=false",
                 "--toonflow.data-dir=" + dataDirectory,
-                "--TOONFLOW_INTERNAL_TOKEN=" + INTERNAL_TOKEN,
                 "--spring.web.resources.static-locations=" + staticDirectory().toUri(),
-                "--toonflow.snapshot.enabled=false",
                 "--toonflow.media.allow-private-network=true"));
         return application.run(args.toArray(String[]::new));
     }

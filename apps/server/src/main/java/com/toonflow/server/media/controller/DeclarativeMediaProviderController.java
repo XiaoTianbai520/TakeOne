@@ -17,7 +17,6 @@ import java.time.OffsetDateTime;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -27,10 +26,9 @@ import org.springframework.web.bind.annotation.RestController;
 
 /**
  * Phase 3 Java 原生声明式媒体供应商管理（接管 6 个 /api/providers/media/* 接口）。
- * 权威数据直读写 PostgreSQL ai_media_provider 表，不再经过 Bun 沙箱或磁盘快照双写。
+ * 权威数据直读写 PostgreSQL ai_media_provider 表。
  */
 @RestController
-@ConditionalOnProperty(name = "toonflow.media.engine", havingValue = "java", matchIfMissing = true)
 public class DeclarativeMediaProviderController {
 
     private static final int MAX_BODY_BYTES = 4 * 1024 * 1024;

@@ -63,7 +63,7 @@ class AgentModelFactoryTest {
     @Test
     void resolveReadsModelLimitsAndAppliesDefaults() throws Exception {
         AiLanguageProviderMapper mapper = mock(AiLanguageProviderMapper.class);
-        AiLanguageProvider entity = provider("openai", "https://api.example.com/v1", "sk-123", true);
+        AiLanguageProvider entity = provider("openai-completions", "https://api.example.com/v1", "sk-123", true);
         entity.setModels(MAPPER.readTree("""
                 [
                   {"id": "gpt-custom", "contextWindow": 64000, "maxOutputTokens": 4096},
@@ -76,7 +76,7 @@ class AgentModelFactoryTest {
 
         ResolvedModel custom = factory.resolve(100L, "prov-1", "gpt-custom", "off");
         assertThat(custom.chatModel()).isInstanceOf(OpenAIChatModel.class);
-        assertThat(custom.protocol()).isEqualTo("openai");
+        assertThat(custom.protocol()).isEqualTo("openai-completions");
         assertThat(custom.contextWindow()).isEqualTo(64000);
         assertThat(custom.maxOutputTokens()).isEqualTo(4096);
 
@@ -114,7 +114,7 @@ class AgentModelFactoryTest {
                 .isEqualTo(404);
 
         // 供应商未启用 -> 400
-        when(mapper.selectOne(any())).thenReturn(provider("openai", "https://api.example.com/v1", "sk-1", false));
+        when(mapper.selectOne(any())).thenReturn(provider("openai-completions", "https://api.example.com/v1", "sk-1", false));
         assertThatThrownBy(() -> factory.resolve(1L, "prov-1", "gpt-4o"))
                 .isInstanceOf(BusinessException.class)
                 .extracting(ex -> ((BusinessException) ex).getStatus())
@@ -122,14 +122,14 @@ class AgentModelFactoryTest {
 
         // 缺 apiKey -> 400
         assertThatThrownBy(() -> factory.buildChatModel(
-                provider("openai", "https://api.example.com/v1", " ", true), "gpt-4o", 0, 0, null))
+                provider("openai-completions", "https://api.example.com/v1", " ", true), "gpt-4o", 0, 0, null))
                 .isInstanceOf(BusinessException.class)
                 .extracting(ex -> ((BusinessException) ex).getStatus())
                 .isEqualTo(400);
 
         // OpenAI 缺 apiUrl -> 400
         assertThatThrownBy(() -> factory.buildChatModel(
-                provider("openai", "", "sk-1", true), "gpt-4o", 0, 0, null))
+                provider("openai-completions", "", "sk-1", true), "gpt-4o", 0, 0, null))
                 .isInstanceOf(BusinessException.class)
                 .extracting(ex -> ((BusinessException) ex).getStatus())
                 .isEqualTo(400);
@@ -140,6 +140,13 @@ class AgentModelFactoryTest {
                 .isInstanceOf(BusinessException.class)
                 .extracting(ex -> ((BusinessException) ex).getStatus())
                 .isEqualTo(400);
+
+        for (String retired : java.util.List.of("openai", "anthropic")) {
+            assertThatThrownBy(() -> factory.buildChatModel(
+                    provider(retired, "https://api.example.com/v1", "sk-1", true), "example", 0, 0, null))
+                    .isInstanceOf(BusinessException.class)
+                    .hasMessageContaining("不支持的模型协议");
+        }
 
         // 不支持的协议 -> 400
         assertThatThrownBy(() -> factory.buildChatModel(

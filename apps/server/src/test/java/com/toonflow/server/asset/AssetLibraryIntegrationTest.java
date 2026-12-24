@@ -362,9 +362,7 @@ class AssetLibraryIntegrationTest extends AbstractServerIntegrationTest {
                 "--spring.flyway.default-schema=" + schema,
                 "--spring.flyway.create-schemas=false",
                 "--toonflow.data-dir=" + dataDirectory,
-                "--TOONFLOW_INTERNAL_TOKEN=" + INTERNAL_TOKEN,
-                "--spring.web.resources.static-locations=" + staticDirectory().toUri(),
-                "--toonflow.snapshot.enabled=false"
+                "--spring.web.resources.static-locations=" + staticDirectory().toUri()
         };
         return application.run(args);
     }

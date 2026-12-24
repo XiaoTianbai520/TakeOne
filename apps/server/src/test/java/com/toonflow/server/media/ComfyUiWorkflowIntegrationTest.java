@@ -14,8 +14,6 @@ import com.toonflow.server.support.TestHttp;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -122,7 +120,6 @@ class ComfyUiWorkflowIntegrationTest extends AbstractServerIntegrationTest {
     private String secondWorkflowId;
     private String creatorBCopyWorkflowId;
     private long projectAId;
-    private String projectADir;
 
     @BeforeAll
     void setupMockComfyAndUsers() throws Exception {
@@ -241,7 +238,6 @@ class ComfyUiWorkflowIntegrationTest extends AbstractServerIntegrationTest {
         TestHttp.Response projResp = creatorA.request("POST", "/api/workspaces/projects", Map.of("name", "工作流测试项目"));
         assertThat(projResp.status()).isEqualTo(200);
         projectAId = projResp.data().path("id").asLong();
-        projectADir = projResp.dataText("directory");
     }
 
     @AfterAll
@@ -425,7 +421,7 @@ class ComfyUiWorkflowIntegrationTest extends AbstractServerIntegrationTest {
 
         // 3. 缺少映射时明确报错（绝不静默回退到其他工作流）
         TestHttp.Response missingModel = creatorA.request("POST", "/api/ai/media/generate", Map.of(
-                "directory", projectADir,
+                "projectId", projectAId,
                 "mediaType", "image",
                 "providerId", publicInstanceId,
                 "modelId", "nonExistentModel",
@@ -435,7 +431,7 @@ class ComfyUiWorkflowIntegrationTest extends AbstractServerIntegrationTest {
         // 4. 自定义参数越界校验（steps > 60 拒绝，不向 ComfyUI 提交）
         int beforeInvalidCount = submittedPrompts.size();
         TestHttp.Response badCustomParam = creatorA.request("POST", "/api/ai/media/generate", Map.of(
-                "directory", projectADir,
+                "projectId", projectAId,
                 "mediaType", "image",
                 "providerId", publicInstanceId,
                 "modelId", "sdxlAnime",
@@ -446,7 +442,7 @@ class ComfyUiWorkflowIntegrationTest extends AbstractServerIntegrationTest {
 
         // 5. 画布 HTTP 接口通过第二个模型生成，验证返回结构 {path, mimeType, mediaType} 与原子落盘
         TestHttp.Response canvasGen = creatorA.request("POST", "/api/ai/media/generate", Map.of(
-                "directory", projectADir,
+                "projectId", projectAId,
                 "mediaType", "image",
                 "providerId", publicInstanceId,
                 "modelId", "sdxlAnime",
@@ -474,13 +470,13 @@ class ComfyUiWorkflowIntegrationTest extends AbstractServerIntegrationTest {
         // 6. AgentScope MediaGenerationToolkit 调用同一个已发布模型（sdxlAnime）并携带 custom other 参数
         DeclarativeMediaProviderEngine mediaEngine = bean(DeclarativeMediaProviderEngine.class);
         MediaTaskService mediaTaskService = bean(MediaTaskService.class);
-        AgentToolContext toolContext = AgentToolContext.builder(creatorAId, workspacePath(projectADir).toString())
+        AgentToolContext toolContext = AgentToolContext.builder(creatorAId, "logical://project/" + projectAId + "/workspace")
                 .projectId(projectAId)
                 .memoryEnabled(false)
                 .activeToolCallIdSupplier(() -> "tc-1")
                 .build();
         MediaGenerationToolkit toolkit = new MediaGenerationToolkit(
-                toolContext, mediaEngine, mediaTaskService, null, true, null, objectMapper);
+                toolContext, mediaEngine, mediaTaskService, null, objectMapper);
 
         String toolkitModelsJson = toolkit.listMediaModels();
         assertThat(toolkitModelsJson).contains("sdxlPublic").contains("sdxlAnime");
@@ -515,7 +511,7 @@ class ComfyUiWorkflowIntegrationTest extends AbstractServerIntegrationTest {
         historyHoldLatch.set(hold);
 
         TestHttp.Response submitV1 = creatorA.request("POST", "/api/ai/media/tasks", Map.of(
-                "directory", projectADir,
+                "projectId", projectAId,
                 "mediaType", "image",
                 "providerId", publicInstanceId,
                 "modelId", "sdxlPublic",
@@ -558,7 +554,7 @@ class ComfyUiWorkflowIntegrationTest extends AbstractServerIntegrationTest {
 
         // 3. 新提交任务应自动采用 v2
         TestHttp.Response submitV2 = creatorA.request("POST", "/api/ai/media/tasks", Map.of(
-                "directory", projectADir,
+                "projectId", projectAId,
                 "mediaType", "image",
                 "providerId", publicInstanceId,
                 "modelId", "sdxlPublic",
@@ -587,10 +583,6 @@ class ComfyUiWorkflowIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(admin.request("GET", "/api/comfyui/workflows/" + creatorBCopyWorkflowId, null).status()).isEqualTo(404);
     }
 
-    /** directory 兼容字段为稳定项目键，物理工作区由服务端按项目 ID 推导。 */
-    private Path workspacePath(String projectKey) {
-        return dataDirectory.resolve("workspaces").resolve(projectKey);
-    }
 
     private JsonNode waitTaskTerminal(TestHttp client, String taskId) throws Exception {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);

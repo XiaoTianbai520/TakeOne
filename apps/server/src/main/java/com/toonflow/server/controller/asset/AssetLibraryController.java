@@ -296,7 +296,7 @@ public class AssetLibraryController {
 
     /**
      * 复制为项目副本（统一 #26 / #28）：来源需可读、目标项目需为成员（可写）。
-     * 请求体接受 {@code targetProjectId} 与别名 {@code projectId}；{@code idempotencyKey} 或
+     * 请求体使用 {@code targetProjectId}；{@code idempotencyKey} 或
      * {@code Idempotency-Key} 请求头可选。个人素材与项目素材均生成目标项目独立副本；同项目素材直接返回稳定 ID；
      * 缺省幂等键时按目标项目活动副本自然去重，显式提供幂等键时按 (用户, 键) 严格重放/冲突。
      * 返回独立项目副本的素材视图（含 #26 来源谱系与版本字段）。
@@ -310,7 +310,7 @@ public class AssetLibraryController {
         if (idempotencyKey != null && !idempotencyKey.isBlank()
                 && (body == null || body.idempotencyKey() == null || body.idempotencyKey().isBlank())) {
             effective = new CopyAssetRequest(body == null ? null : body.targetProjectId(),
-                    body == null ? null : body.projectId(), idempotencyKey);
+                    idempotencyKey);
         }
         return ApiResponse.success(copyService.copyToProject(userId, id, effective));
     }

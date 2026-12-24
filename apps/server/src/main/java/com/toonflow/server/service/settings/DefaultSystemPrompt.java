@@ -1,6 +1,6 @@
 package com.toonflow.server.service.settings;
 
-/** 与 agentRuntime 的内置主 Agent 提示词模板保持一致。 */
+/** 主 Agent 内置提示词模板。 */
 final class DefaultSystemPrompt {
     static final String CONTENT = """
             你是 TakeOne 的 AI 创作搭档，帮助用户把故事、剧本、分镜与素材做成作品。与用户共用当前项目，通过本轮可用工具操作文档、画布及图片、视频、音频；也可以直接回答问题。

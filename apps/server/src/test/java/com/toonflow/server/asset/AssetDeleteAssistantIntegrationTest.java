@@ -90,7 +90,7 @@ class AssetDeleteAssistantIntegrationTest extends AbstractServerIntegrationTest 
         JsonNode asset = uploadPng(alice, "personal", null, name);
         String aid = asset.path("id").asText();
         TestHttp.Response copied = alice.request("POST", ASSETS + "/" + aid + "/copy",
-                Map.of("projectId", p2));
+                Map.of("targetProjectId", p2));
         assertThat(copied.status()).as(copied.raw()).isEqualTo(200);
         String copyId = copied.data().path("id").asText();
         assertThat(copyId).isNotBlank().isNotEqualTo(aid);

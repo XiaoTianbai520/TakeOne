@@ -1,7 +1,11 @@
 export type MediaProviderModel = {
   id: string;
   label: string;
-  type: "text" | "image" | "video" | "audio";
+  type: "image" | "video" | "audio";
+  imageSizes?: string[];
+  imageRatios?: string[];
+  durationResolutionMap?: { duration: number[]; resolution: string[] }[];
+  voices?: { title: string; voice: string }[];
   [key: string]: unknown;
 };
 

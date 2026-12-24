@@ -20,7 +20,7 @@
               <div v-else-if="!rows.length" class="mentionStatus" role="status">{{ emptyText }}</div>
               <div class="mentionRows" :style="{ height: `${listVirtualizer.getTotalSize()}px` }">
                 <button v-for="{ row, index, start } in visibleRows" :id="`${listId}-${index}`" :key="`${row.kind}-${row.id}`" class="mentionItem" :style="{ transform: `translateY(${start}px)` }" :class="{ active: index === activeIndex, unavailable: !row.available, checked: row.kind === 'output' && selectedOutputs.includes(row.id) }" type="button" role="option" :aria-selected="row.kind === 'output' ? selectedOutputs.includes(row.id) : index === activeIndex" :aria-disabled="!row.available || selecting" :aria-posinset="index + 1" :aria-setsize="rows.length" :title="row.name" @mouseenter="activeIndex = index" @mousedown.prevent @click="chooseRow(row)">
-                  <mentionThumbnail :thumbnail="row.thumbnail" :directory="directory" :globalAsset="row.kind === 'file' && !row.library" :library-asset-id="row.kind === 'file' && row.library ? row.id : undefined"><component :is="row.kind === 'canvas' ? IconVector : row.kind === 'directory' ? IconFolder : row.dataType === 'image' || row.dataType === 'mask' ? IconPhoto : row.dataType === 'video' ? IconVideo : row.dataType === 'audio' ? IconMusic : row.dataType ? IconFileText : IconBox" :size="18" /></mentionThumbnail>
+                  <mentionThumbnail :thumbnail="row.thumbnail" :directory="directory" :library-asset-id="row.kind === 'file' ? row.id : undefined"><component :is="row.kind === 'canvas' ? IconVector : row.kind === 'directory' ? IconFolder : row.dataType === 'image' || row.dataType === 'mask' ? IconPhoto : row.dataType === 'video' ? IconVideo : row.dataType === 'audio' ? IconMusic : row.dataType ? IconFileText : IconBox" :size="18" /></mentionThumbnail>
                   <span class="mentionContent"><span class="mentionName">{{ row.name }}</span><span v-if="row.description" class="mentionDescription">{{ row.description }}</span></span>
                   <span v-if="!row.available" class="mentionState">{{ row.kind === 'file' ? '不支持' : '暂无输出' }}</span>
                   <span v-else-if="row.kind === 'output'" class="mentionCheck" :class="{ selected: selectedOutputs.includes(row.id) }"><icon-check v-if="selectedOutputs.includes(row.id)" :size="12" /></span>
@@ -45,7 +45,7 @@ import { ClickOutside as vClickOutside, type ScrollbarInstance } from "element-p
 import { useVirtualizer } from "@tanstack/vue-virtual";
 import { IconAt, IconBox, IconCheck, IconChevronLeft, IconChevronRight, IconFileText, IconFolder, IconVector, IconVideo, IconMusic, IconPhoto, IconSearch, IconX } from "@tabler/icons-vue";
 import type { AgentMention } from "./types";
-import { mentionAssetType, useMentionSources, type MentionAsset, type MentionNode, type MentionOutput } from "./mentionSources";
+import { useMentionSources, type MentionNode, type MentionOutput } from "./mentionSources";
 import mentionThumbnail from "./mentionThumbnail.vue";
 import { useWorkspaceStore } from "@/stores/workspace";
 import { assetThumbnailUrl } from "@/components/assetLibrary/api";
@@ -69,11 +69,10 @@ const scopes = [
   { id: "other", name: "其他画布" },
   { id: "personal", name: "个人素材" },
   { id: "project", name: "项目素材" },
-  { id: "assets", name: "全局素材" },
 ] as const;
 type MentionScope = typeof scopes[number]["id"];
 type LibraryScope = "personal" | "project";
-type MentionRow = { id: string; name: string; kind: "canvas" | "node" | "output" | "file" | "directory"; available: boolean; description: string; dataType?: string; thumbnail?: { url: string; mimeType: string }; outputCount: number; library?: boolean };
+type MentionRow = { id: string; name: string; kind: "canvas" | "node" | "output" | "file" | "directory"; available: boolean; description: string; dataType?: string; thumbnail?: { url: string; mimeType: string }; outputCount: number };
 const typeLabels: Record<string, string> = { STRING: "文本", INT: "整数", FLOAT: "数字", BOOLEAN: "布尔值", IMAGE: "图片", MASK: "遮罩", VIDEO: "视频", AUDIO: "音频", FILE: "文件" };
 const scope = ref<MentionScope>("current");
 const workspaceStore = useWorkspaceStore();
@@ -89,11 +88,9 @@ const search = ref(props.query ?? "");
 const canvases = ref<{ id: string; name: string }[]>([]);
 const nodes = ref<MentionNode[]>([]);
 const outputs = ref<MentionOutput[]>([]);
-const assets = ref<MentionAsset[]>([]);
 const selectedCanvas = ref<{ id: string; name: string }>();
 const selectedNode = ref<MentionNode>();
 const selectedOutputs = ref<string[]>([]);
-const assetPath = ref("");
 const activeIndex = ref(0);
 const listScrollbar = ref<ScrollbarInstance>();
 const nextCursor = ref<string>();
@@ -118,7 +115,7 @@ const rows = computed<MentionRow[]>(() => {
     const folders: MentionRow[] = searchText.value
       ? []
       : visibleChildFolders(libraryFolders.value, libraryFolderId.value).map(item => ({
-          id: item.id, name: item.name, kind: "directory", available: true, description: `文件夹 · ${item.assetCount} 项`, outputCount: 0, library: true,
+          id: item.id, name: item.name, kind: "directory", available: true, description: `文件夹 · ${item.assetCount} 项`, outputCount: 0,
         }));
     const files: MentionRow[] = libraryAssets.value.map(item => ({
       id: item.assetId,
@@ -131,13 +128,9 @@ const rows = computed<MentionRow[]>(() => {
         : undefined,
       description: libraryAssetTypeLabel(item),
       outputCount: 0,
-      library: true,
     }));
     return [...folders, ...files];
   }
-  if (scope.value === "assets") return assets.value.map(item => ({ ...item, id: item.path, kind: item.type, available: item.type === "directory" || !!item.dataType, dataType: item.dataType?.toLocaleLowerCase(),
-    thumbnail: ["IMAGE", "MASK", "VIDEO"].includes(item.dataType ?? "") ? { url: item.path, mimeType: mentionAssetType(item.path).mimeType } : undefined,
-    description: item.type === "directory" ? "文件夹" : typeLabels[item.dataType ?? ""] ?? "文件", outputCount: 0 }));
   return nodes.value.map(item => ({ ...item, kind: "node", dataType: item.dataType?.toLocaleLowerCase(), description: typeLabels[item.dataType ?? ""] ?? "节点", outputCount: item.outputCount }));
 });
 const listVirtualizer = useVirtualizer<HTMLDivElement, HTMLButtonElement>(computed(() => ({
@@ -150,22 +143,21 @@ const listVirtualizer = useVirtualizer<HTMLDivElement, HTMLButtonElement>(comput
 })));
 const visibleRows = computed(() => listVirtualizer.value.getVirtualItems().map(item => ({ row: rows.value[item.index]!, index: item.index, start: item.start })));
 const hasMore = computed(() => !listingCanvases.value && !selectedNode.value && !!nextCursor.value);
-const hasCrumb = computed(() => !!(selectedNode.value || selectedCanvas.value || assetPath.value || (isLibraryScope.value && libraryFolderId.value)));
+const hasCrumb = computed(() => !!(selectedNode.value || selectedCanvas.value || (isLibraryScope.value && libraryFolderId.value)));
 const libraryTrail = computed(() => folderTrail(libraryFolders.value, libraryFolderId.value));
 const breadcrumb = computed(() => {
   if (selectedNode.value) return [selectedCanvas.value?.name ?? "当前画布", selectedNode.value.name].join(" / ");
   if (selectedCanvas.value) return selectedCanvas.value.name;
   if (isLibraryScope.value) return [libraryScope.value === "project" ? "项目素材" : "个人素材", ...libraryTrail.value.map(item => item.name)].join(" / ");
-  return assetPath.value;
+  return "";
 });
-const searchPlaceholder = computed(() => selectedNode.value ? "搜索该节点的输出" : listingCanvases.value ? "搜索其他画布" : isLibraryScope.value ? (libraryScope.value === "project" ? "搜索项目素材库" : "搜索个人素材库") : scope.value === "assets" ? "搜索素材" : "搜索节点名称或 ID");
+const searchPlaceholder = computed(() => selectedNode.value ? "搜索该节点的输出" : listingCanvases.value ? "搜索其他画布" : isLibraryScope.value ? (libraryScope.value === "project" ? "搜索项目素材库" : "搜索个人素材库") : "搜索节点名称或 ID");
 const emptyText = computed(() => scope.value === "current" && !canvasId.value ? "打开画布后即可提及节点输出"
   : isLibraryScope.value && scope.value === "project" && libraryProjectId.value == null ? "请先打开项目后提及项目素材"
   : search.value ? "没有找到匹配的内容"
   : selectedNode.value ? "该节点暂无可用输出"
   : listingCanvases.value ? "暂无其他画布"
   : isLibraryScope.value ? "素材库暂无素材"
-  : scope.value === "assets" ? "暂无素材"
   : "当前画布暂无节点");
 let requestController: AbortController | undefined;
 let selectionController: AbortController | undefined;
@@ -187,7 +179,6 @@ function changeScope(value: MentionScope) {
   scope.value = value;
   selectedCanvas.value = undefined;
   selectedNode.value = undefined;
-  assetPath.value = "";
   libraryFolderId.value = null;
   libraryFolders.value = [];
   libraryAssets.value = [];
@@ -200,7 +191,7 @@ function goBack() {
   else if (isLibraryScope.value) {
     const trail = libraryTrail.value;
     libraryFolderId.value = trail.length > 1 ? trail[trail.length - 2]!.id : null;
-  } else assetPath.value = assetPath.value.split("/").slice(0, -1).join("/");
+  }
   search.value = "";
 }
 
@@ -257,16 +248,6 @@ async function loadList(append = false) {
       if (controller.signal.aborted) return;
       libraryAssets.value = append ? [...libraryAssets.value, ...result.items] : result.items;
       nextCursor.value = result.nextCursor ?? undefined;
-    } else if (scope.value === "assets") {
-      let result = await sources.assets({ path: assetPath.value, query: search.value, cursor: append ? nextCursor.value : undefined, signal: controller.signal });
-      while (!controller.signal.aborted && !result.items.length && result.nextCursor) {
-        await new Promise(resolve => setTimeout(resolve, 0));
-        if (controller.signal.aborted) return;
-        result = await sources.assets({ path: assetPath.value, query: search.value, cursor: result.nextCursor, signal: controller.signal });
-      }
-      if (controller.signal.aborted) return;
-      assets.value = append ? [...assets.value, ...result.items] : result.items;
-      nextCursor.value = result.nextCursor;
     } else if (canvasId.value && selectedNode.value) {
       const result = await sources.outputs({ canvasId: canvasId.value, nodeId: selectedNode.value.id, signal: controller.signal });
       if (controller.signal.aborted) return;
@@ -302,8 +283,7 @@ async function chooseRow(row: MentionRow) {
     return;
   }
   if (row.kind === "directory") {
-    if (row.library) libraryFolderId.value = row.id;
-    else assetPath.value = row.id;
+    libraryFolderId.value = row.id;
     search.value = "";
     return;
   }
@@ -321,12 +301,11 @@ async function chooseRow(row: MentionRow) {
   selecting.value = true;
   try {
     let mention: AgentMention;
-    if (row.kind === "file" && row.library) {
+    if (row.kind === "file") {
       // 素材库引用带稳定 assetId：之后素材改名、旧 URL 过期仍可按 ID 解析到最新内容。
       if (!props.directory) throw new Error("工作区尚未就绪，请稍后重试");
       mention = await fetchLibraryAssetMention({ directory: props.directory, assetId: row.id, signal: controller.signal });
-    } else if (row.kind === "file") mention = await sources.selectAsset({ path: row.id, signal: controller.signal });
-    else {
+    } else {
       const id = canvasId.value;
       if (!id) return;
       const result = await sources.outputs({ canvasId: id, nodeId: row.id, signal: controller.signal });
@@ -429,7 +408,7 @@ watch([visible, () => props.editor], ([open, editor], _previous, onCleanup) => {
     window.removeEventListener("scroll", updatePopupPosition, true);
   });
 }, { flush: "post" });
-watch([visible, scope, canvasId, selectedNode, assetPath, libraryFolderId, libraryProjectId, () => props.directory], () => {
+watch([visible, scope, canvasId, selectedNode, libraryFolderId, libraryProjectId, () => props.directory], () => {
   clearTimeout(searchTimer);
   requestController?.abort();
   selectionController?.abort();
@@ -439,7 +418,6 @@ watch([visible, scope, canvasId, selectedNode, assetPath, libraryFolderId, libra
   loadError.value = "";
   nodes.value = [];
   outputs.value = [];
-  assets.value = [];
   libraryAssets.value = [];
   libraryFolders.value = [];
   canvases.value = [];
@@ -458,7 +436,6 @@ watch(search, () => {
   selectionError.value = "";
   loadError.value = "";
   nodes.value = [];
-  assets.value = [];
   libraryAssets.value = [];
   nextCursor.value = undefined;
   loading.value = true;

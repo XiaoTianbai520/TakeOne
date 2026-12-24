@@ -3,7 +3,6 @@ package com.toonflow.server.agent.tools;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.toonflow.server.common.BusinessException;
-import com.toonflow.server.common.PathSandbox;
 import com.toonflow.server.service.skill.SkillPaths;
 import com.toonflow.server.service.skill.SkillService;
 import io.agentscope.core.tool.Tool;
@@ -32,16 +31,13 @@ public class SkillToolkit {
     private final SkillService skillService;
     private final ObjectMapper objectMapper;
 
-    /** pathSandbox 保留为构造参数以兼容既有装配调用；技能存取已迁移到逻辑存储层，不再访问本地工作区目录。 */
     public SkillToolkit(
             AgentToolContext context,
             SkillService skillService,
-            PathSandbox pathSandbox,
             ObjectMapper objectMapper
     ) {
         this.context = Objects.requireNonNull(context, "context 不能为空");
         this.skillService = Objects.requireNonNull(skillService, "skillService 不能为空");
-        Objects.requireNonNull(pathSandbox, "pathSandbox 不能为空");
         this.objectMapper = Objects.requireNonNull(objectMapper, "objectMapper 不能为空");
     }
 

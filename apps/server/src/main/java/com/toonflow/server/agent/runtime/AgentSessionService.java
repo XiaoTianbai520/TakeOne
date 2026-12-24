@@ -33,7 +33,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 /**
  * 基于 PostgreSQL 的 Agent 会话与消息服务。
- * 严格按 (userId, projectId) 多用户隔离，对外返回结构与前端及原 Bun sessions.ts 协议完全兼容。
+ * 严格按 (userId, projectId) 隔离用户的项目会话。
  */
 @Service
 public class AgentSessionService {

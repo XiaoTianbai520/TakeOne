@@ -10,11 +10,9 @@ import com.toonflow.server.common.PathSandbox;
 import com.toonflow.server.common.RevisionUtils;
 import com.toonflow.server.entity.AiMediaProvider;
 import com.toonflow.server.mapper.AiMediaProviderMapper;
-import com.toonflow.server.media.entity.ComfyUiLegacyProviderMigration;
 import com.toonflow.server.media.entity.MediaGenerationTask;
-import com.toonflow.server.media.mapper.ComfyUiLegacyProviderMigrationMapper;
 import com.toonflow.server.media.service.ComfyUiWorkflowService.ResolvedWorkflowExecution;
-import org.springframework.beans.factory.ObjectProvider;
+import com.toonflow.server.service.workspacefile.WorkspaceFileService;
 import java.io.IOException;
 import java.net.InetAddress;
 import java.net.URI;
@@ -65,39 +63,17 @@ public class DeclarativeMediaProviderEngine {
     private final AiMediaProviderMapper providerMapper;
     private final PathSandbox pathSandbox;
     private final ObjectMapper objectMapper;
-    private final ComfyUiMediaAdapter comfyUiAdapter;
     private final MediaNetworkGuard networkGuard;
     private final ComfyUiWorkflowService comfyUiWorkflowService;
-    private final ComfyUiLegacyProviderMigrationMapper legacyMigrationMapper;
-    private final ObjectProvider<ComfyUiLegacyMigrationService> legacyMigrationServiceProvider;
     private final HttpClient httpClient;
+    private final WorkspaceFileService workspaceFiles;
 
     public DeclarativeMediaProviderEngine(
             AiMediaProviderMapper providerMapper,
             PathSandbox pathSandbox,
             ObjectMapper objectMapper,
             boolean allowPrivateNetwork) {
-        this(providerMapper, pathSandbox, objectMapper, new ComfyUiMediaAdapter(pathSandbox, objectMapper),
-                new MediaNetworkGuard(allowPrivateNetwork), null, null, null);
-    }
-
-    public DeclarativeMediaProviderEngine(
-            AiMediaProviderMapper providerMapper,
-            PathSandbox pathSandbox,
-            ObjectMapper objectMapper,
-            ComfyUiMediaAdapter comfyUiAdapter,
-            boolean allowPrivateNetwork) {
-        this(providerMapper, pathSandbox, objectMapper, comfyUiAdapter, new MediaNetworkGuard(allowPrivateNetwork),
-                null, null, null);
-    }
-
-    public DeclarativeMediaProviderEngine(
-            AiMediaProviderMapper providerMapper,
-            PathSandbox pathSandbox,
-            ObjectMapper objectMapper,
-            ComfyUiMediaAdapter comfyUiAdapter,
-            MediaNetworkGuard networkGuard) {
-        this(providerMapper, pathSandbox, objectMapper, comfyUiAdapter, networkGuard, null, null, null);
+        this(providerMapper, pathSandbox, objectMapper, new MediaNetworkGuard(allowPrivateNetwork), null, null);
     }
 
     @org.springframework.beans.factory.annotation.Autowired
@@ -105,34 +81,19 @@ public class DeclarativeMediaProviderEngine {
             AiMediaProviderMapper providerMapper,
             PathSandbox pathSandbox,
             ObjectMapper objectMapper,
-            ComfyUiMediaAdapter comfyUiAdapter,
             MediaNetworkGuard networkGuard,
             ComfyUiWorkflowService comfyUiWorkflowService,
-            ComfyUiLegacyProviderMigrationMapper legacyMigrationMapper,
-            ObjectProvider<ComfyUiLegacyMigrationService> legacyMigrationServiceProvider) {
+            WorkspaceFileService workspaceFiles) {
+        this.workspaceFiles = workspaceFiles;
         this.providerMapper = providerMapper;
         this.pathSandbox = pathSandbox;
         this.objectMapper = objectMapper;
-        this.comfyUiAdapter = comfyUiAdapter;
         this.networkGuard = networkGuard;
         this.comfyUiWorkflowService = comfyUiWorkflowService;
-        this.legacyMigrationMapper = legacyMigrationMapper;
-        this.legacyMigrationServiceProvider = legacyMigrationServiceProvider;
         this.httpClient = HttpClient.newBuilder()
                 .connectTimeout(Duration.ofSeconds(15))
                 .followRedirects(HttpClient.Redirect.NEVER)
                 .build();
-    }
-
-    /** 懒触发用户级已知旧 ComfyUI 供应商自动迁移（幂等，仅首次未迁移记录生效）。 */
-    public void ensureLegacyAutoMigrated(long userId) {
-        if (legacyMigrationServiceProvider == null || userId <= 0) {
-            return;
-        }
-        ComfyUiLegacyMigrationService service = legacyMigrationServiceProvider.getIfAvailable();
-        if (service != null) {
-            service.ensureAutoMigratedIfPending(userId);
-        }
     }
 
     /** 校验声明式供应商 JSON 模板并返回标准化元数据（含 SHA-256 revision）。 */
@@ -171,50 +132,58 @@ public class DeclarativeMediaProviderEngine {
         }
         validateExternalUrl(baseUrl);
 
-        String protocol = root.path("protocol").asText("http").trim().toLowerCase(Locale.ROOT);
-        if ("comfyui".equals(protocol)) {
-            comfyUiAdapter.validateTemplate(root);
-        } else {
-            JsonNode endpoints = root.get("endpoints");
-            if (endpoints == null || !endpoints.isObject() || endpoints.isEmpty()) {
-                throw new BusinessException(400, "供应商模板至少需要配置一个 endpoints（image/video/audio）", null);
-            }
+        requireHttpTemplate(root);
+        JsonNode endpoints = root.get("endpoints");
+        if (endpoints == null || !endpoints.isObject() || endpoints.isEmpty()) {
+            throw new BusinessException(400, "供应商模板至少需要配置一个 endpoints（image/video/audio）", null);
         }
 
         ArrayNode normalizedModels = normalizeModels(root.get("models"));
+        if (root.has("overseasBaseUrl")) validateExternalUrl(root.path("overseasBaseUrl").asText());
+        root.path("endpoints").forEach(this::validateInputFormat);
+        if (root.has("modelEndpoints")) {
+            if (!root.get("modelEndpoints").isObject()) {
+                throw new BusinessException(400, "modelEndpoints 必须为对象", null);
+            }
+            root.get("modelEndpoints").properties().forEach(entry -> {
+                JsonNode endpoint = entry.getValue();
+                if (findModel(normalizedModels, entry.getKey()) == null || !endpoint.isObject()
+                        || endpoint.path("path").asText().isBlank()) {
+                    throw new BusinessException(400, "modelEndpoints 中存在无效模型端点：" + entry.getKey(), null);
+                }
+                if (endpoint.has("baseUrl")) validateExternalUrl(endpoint.path("baseUrl").asText());
+                validateInputFormat(endpoint);
+            });
+        }
         String fileName = id + ".json";
         String revision = RevisionUtils.sha256(source);
         return new ValidatedProvider(id, fileName, label, baseUrl, revision, normalizedModels, root);
     }
 
+    private void validateInputFormat(JsonNode endpoint) {
+        if (endpoint.has("inputFormat") && !Set.of("apiMart", "mediaContent", "modelVerseImage")
+                .contains(endpoint.path("inputFormat").asText())) {
+            throw new BusinessException(400, "不支持的 inputFormat", null);
+        }
+    }
+
     /** 列出当前用户所有已启用媒体供应商（含已发布并启用的 ComfyUI 工作流与声明式 HTTP 供应商）下的模型目录。 */
     public List<Map<String, Object>> listModels(long userId) {
-        ensureLegacyAutoMigrated(userId);
         List<Map<String, Object>> result = new ArrayList<>();
         if (comfyUiWorkflowService != null) {
             result.addAll(comfyUiWorkflowService.listCatalogModelsForUser(userId));
         }
-        Set<String> migratedToComfyProviderIds = loadMigratedComfyProviderIds(userId);
         List<AiMediaProvider> providers = providerMapper.selectList(new LambdaQueryWrapper<AiMediaProvider>()
                 .eq(AiMediaProvider::getUserId, userId)
                 .eq(AiMediaProvider::getEnabled, true)
                 .orderByAsc(AiMediaProvider::getProviderId));
         for (AiMediaProvider provider : providers) {
-            if (migratedToComfyProviderIds.contains(provider.getProviderId())) {
-                // 已迁移至 ComfyUI 实例工作流的旧记录不再重复暴露，由 ComfyUI 目录及 legacyAliases 承载
-                continue;
-            }
-            if (ComfyUiLegacyMigrationService.KNOWN_LEGACY_COMFYUI_PROVIDER_IDS.contains(provider.getProviderId())) {
-                // 尚未迁移/未适配的已知旧 ComfyUI 记录不进入可执行模型目录，防止误执行
-                continue;
-            }
             JsonNode models = provider.getModels();
             if (models == null || !models.isArray()) {
                 continue;
             }
-            JsonNode template = tryParseTemplate(provider.getSourceCode());
+            JsonNode template = tryParseTemplate(provider);
             if (template == null) {
-                // 非声明式 JSON 模板（如旧 .ts 脚本）不进入可执行模型目录
                 continue;
             }
             boolean hasPriceHint = template.path("priceHint").isObject()
@@ -224,14 +193,12 @@ public class DeclarativeMediaProviderEngine {
                     continue;
                 }
                 Map<String, Object> item = objectMapper.convertValue(model, LinkedHashMap.class);
-                String modelId = model.path("modelId").asText("").trim();
-                if (modelId.isEmpty()) {
-                    modelId = model.path("id").asText("").trim();
+                String modelId = model.path("id").asText("").trim();
+                if (modelId.isEmpty() || model.has("modelId")) {
+                    continue;
                 }
-                if (!modelId.isEmpty()) {
-                    item.put("id", modelId);
-                    item.put("modelId", modelId);
-                }
+                item.put("id", modelId);
+                item.put("modelId", modelId);
                 item.put("providerId", provider.getProviderId());
                 item.put("providerLabel", provider.getLabel() == null ? provider.getProviderId() : provider.getLabel());
                 boolean supportsPrice = hasPriceHint
@@ -242,27 +209,6 @@ public class DeclarativeMediaProviderEngine {
             }
         }
         return result;
-    }
-
-    private Set<String> loadMigratedComfyProviderIds(long userId) {
-        if (legacyMigrationMapper == null || userId <= 0) {
-            return Set.of();
-        }
-        List<ComfyUiLegacyProviderMigration> rows = legacyMigrationMapper.selectList(
-                new LambdaQueryWrapper<ComfyUiLegacyProviderMigration>()
-                        .eq(ComfyUiLegacyProviderMigration::getUserId, userId)
-                        .eq(ComfyUiLegacyProviderMigration::getStatus, ComfyUiLegacyMigrationService.STATUS_MIGRATED));
-        if (rows == null || rows.isEmpty()) {
-            return Set.of();
-        }
-        Set<String> ids = new java.util.HashSet<>();
-        for (ComfyUiLegacyProviderMigration row : rows) {
-            if (ComfyUiLegacyMigrationService.TARGET_MODE_COMFYUI_PRESET.equals(row.getTargetMode())
-                    || ComfyUiLegacyMigrationService.TARGET_MODE_COMFYUI_MANUAL.equals(row.getTargetMode())) {
-                ids.add(row.getLegacyProviderId());
-            }
-        }
-        return ids;
     }
 
     /** 列出当前用户的全部媒体供应商（不含敏感密钥）。 */
@@ -277,14 +223,10 @@ public class DeclarativeMediaProviderEngine {
         return list;
     }
 
-    /** 估算媒体生成价格（支持 ComfyUI 实例工作流、已迁移旧引用别名、模板级 priceHint 与模型级 unitPrice / pricePerSecond）。 */
+    /** 估算媒体生成价格（支持 ComfyUI 实例工作流、模板级 priceHint 与模型级 unitPrice / pricePerSecond）。 */
     public Map<String, Object> estimatePrice(long userId, String providerId, String modelId, JsonNode params) {
-        if (comfyUiWorkflowService != null) {
-            if (!comfyUiWorkflowService.isComfyUiInstance(providerId)
-                    && comfyUiWorkflowService.resolveLegacyAlias(userId, providerId, modelId) == null) {
-                ensureLegacyAutoMigrated(userId);
-            }
-            Map<String, Object> comfyPrice = comfyUiWorkflowService.estimateComfyUiPriceOrLegacyAlias(userId, providerId, modelId);
+        if (comfyUiWorkflowService != null && comfyUiWorkflowService.isComfyUiInstance(providerId)) {
+            Map<String, Object> comfyPrice = comfyUiWorkflowService.estimateComfyUiPrice(userId, providerId, modelId);
             if (comfyPrice != null) {
                 return comfyPrice;
             }
@@ -294,8 +236,8 @@ public class DeclarativeMediaProviderEngine {
         if (model == null) {
             throw new BusinessException(404, "媒体模型不存在", null);
         }
-        JsonNode template = tryParseTemplate(provider.getSourceCode());
-        JsonNode priceHint = template != null ? template.get("priceHint") : null;
+        JsonNode template = parseStoredTemplate(provider);
+        JsonNode priceHint = template.get("priceHint");
         if (priceHint != null && priceHint.isObject() && !priceHint.path("price").asText("").isBlank()) {
             Map<String, Object> hintResult = new LinkedHashMap<>();
             hintResult.put("providerId", providerId);
@@ -360,9 +302,9 @@ public class DeclarativeMediaProviderEngine {
             return balances.publish(provider.getUserId(), id, null);
         }
         Map<String, Object> vars = buildContextVars(provider, Map.of());
-        String url = resolveUrl(template.path("baseUrl").asText(), renderString(balanceSpec.path("path").asText(), vars));
+        String url;
         try {
-            validateExternalUrl(url);
+            url = checkedRequestUrl(template.path("baseUrl").asText(), renderString(balanceSpec.path("path").asText(), vars));
         } catch (BusinessException ex) {
             throw new BusinessException(ex.getStatus(), "余额查询地址无效或不允许访问", null);
         }
@@ -437,13 +379,9 @@ public class DeclarativeMediaProviderEngine {
                         progressCallback,
                         externalTaskIdCallback);
             }
-            if (!comfyUiWorkflowService.isComfyUiInstance(providerId)
-                    && comfyUiWorkflowService.resolveLegacyAlias(userId, providerId, modelId) == null) {
-                ensureLegacyAutoMigrated(userId);
-            }
-            ResolvedWorkflowExecution resolved = comfyUiWorkflowService.resolveExecutionTargetOrLegacyAlias(
-                    userId, providerId, modelId, mediaType);
-            if (resolved != null) {
+            if (comfyUiWorkflowService.isComfyUiInstance(providerId)) {
+                ResolvedWorkflowExecution resolved = comfyUiWorkflowService.resolveExecutionTarget(
+                        userId, providerId, modelId, mediaType);
                 return comfyUiWorkflowService.executePinnedWorkflow(
                         userId,
                         resolved.instance().id(),
@@ -455,16 +393,23 @@ public class DeclarativeMediaProviderEngine {
             }
         }
         AiMediaProvider provider = requireProvider(userId, providerId);
+        if (debugTrace != null && requestPayload.has("revision")
+                && !requestPayload.path("revision").asText("").equals(provider.getRevision())) {
+            throw new BusinessException(409, "供应商模板已更改，请重新选择 JSON 文件", null);
+        }
         if (Boolean.FALSE.equals(provider.getEnabled())) {
             throw new BusinessException(400, "该媒体供应商未启用", null);
         }
         JsonNode template = parseStoredTemplate(provider);
-        if ("comfyui".equalsIgnoreCase(template.path("protocol").asText(""))) {
-            return comfyUiAdapter.execute(
-                    provider, template, workspaceRoot, mediaType, requestPayload,
-                    this::validateExternalUrl, progressCallback, externalTaskIdCallback, debugTrace);
+        JsonNode endpoint = template.path("modelEndpoints").get(modelId);
+        if (endpoint != null) {
+            JsonNode model = findModel(template.path("models"), modelId);
+            if (model == null || !mediaType.equals(model.path("type").asText())) {
+                throw new BusinessException(400, "模型与生成类型不匹配", null);
+            }
+        } else {
+            endpoint = template.path("endpoints").get(mediaType);
         }
-        JsonNode endpoint = template.path("endpoints").get(mediaType);
         if (endpoint == null || !endpoint.isObject()) {
             throw new BusinessException(400, "供应商 " + providerId + " 未配置 " + mediaType + " 生成端点", null);
         }
@@ -475,11 +420,47 @@ public class DeclarativeMediaProviderEngine {
         vars.put("modelId", modelId);
         vars.put("mediaType", mediaType);
 
+        String baseUrl = endpoint.path("baseUrl").asText(template.path("baseUrl").asText());
+        JsonNode auth = endpoint.has("auth") ? endpoint.get("auth") : template.get("auth");
+        if (template.has("baseUrlConfigField") && provider.getConfig() != null) {
+            String configured = provider.getConfig().path(template.path("baseUrlConfigField").asText()).asText("").trim();
+            if (!configured.isBlank()) baseUrl = configured;
+        }
+        if (template.has("overseasBaseUrl") && provider.getConfig() != null) {
+            String region = provider.getConfig().path("isOverseas").asText("1");
+            if (!Set.of("1", "2").contains(region)) {
+                throw new BusinessException(400, "isOverseas 必须为 1 或 2", null);
+            }
+            if ("2".equals(region)) baseUrl = template.path("overseasBaseUrl").asText();
+        }
         String method = endpoint.path("method").asText("POST").toUpperCase(Locale.ROOT);
-        String url = resolveUrl(template.path("baseUrl").asText(), renderString(endpoint.path("path").asText(""), vars));
-        validateExternalUrl(url);
+        String url = checkedRequestUrl(baseUrl, renderString(endpoint.path("path").asText(""), vars));
 
+        String format = endpoint.path("inputFormat").asText("");
+        CloudMediaInputs.Media editImage = null;
+        if (!format.isBlank()) {
+            validateInputFormat(endpoint);
+            if (auth != null && auth.has("apiKeyField")) {
+                String field = auth.get("apiKeyField").asText();
+                if (provider.getConfig() == null || provider.getConfig().path(field).asText("").isBlank()) {
+                    throw new BusinessException(400, "未配置供应商密钥字段：" + field, null);
+                }
+            }
+            CloudMediaInputs inputs = new CloudMediaInputs(workspaceFiles, userId,
+                    pinnedTask == null ? null : pinnedTask.getProjectId());
+            String serviceUrl = baseUrl;
+            editImage = inputs.prepare(format, mediaType, requestPayload, vars,
+                    image -> uploadReference(checkedRequestUrl(serviceUrl, "/uploads/images"), auth, image, vars, provider.getConfig()));
+            if (editImage != null) url = checkedRequestUrl(baseUrl, "/images/edits");
+        }
         JsonNode renderedBody = endpoint.has("body") ? renderJsonNode(endpoint.get("body"), vars) : null;
+        if (!format.isBlank() && renderedBody instanceof ObjectNode body) {
+            CloudMediaInputs.applyParameters(format, mediaType, body, vars, findModel(template.path("models"), modelId));
+            if (format.equals("apiMart") && modelId.startsWith("seedance-") && requestPayload.path("mode").isArray()
+                    && body.has("image_with_roles")) {
+                reviewSeedanceImages(baseUrl, auth, body, vars, provider.getConfig());
+            }
+        }
         if (debugTrace != null) {
             debugTrace.accept(Map.of("stage", "submit", "method", method, "url", sanitizeSecrets(url, provider.getConfig())));
         }
@@ -488,8 +469,9 @@ public class DeclarativeMediaProviderEngine {
             progressCallback.accept(10);
         }
 
-        HttpResponse<byte[]> submitResp = sendHttp(method, url, template.get("auth"), endpoint.get("headers"),
-                renderedBody, vars, provider.getConfig());
+        HttpResponse<byte[]> submitResp = editImage == null
+                ? sendHttp(method, url, auth, endpoint.get("headers"), renderedBody, vars, provider.getConfig())
+                : sendImage(url, auth, editImage, vars, renderedBody);
         if (submitResp.statusCode() < 200 || submitResp.statusCode() >= 300) {
             String errText = sanitizeSecrets(new String(submitResp.body(), StandardCharsets.UTF_8), provider.getConfig());
             throw new BusinessException(502, "媒体生成请求失败（HTTP " + submitResp.statusCode() + "）：" + truncate(errText, 500), null);
@@ -522,7 +504,8 @@ public class DeclarativeMediaProviderEngine {
             if (externalTaskIdCallback != null) {
                 externalTaskIdCallback.accept(externalTaskId);
             }
-            finalJson = pollUntilComplete(template, pollSpec, externalTaskId, vars, provider.getConfig(), progressCallback, debugTrace);
+            finalJson = pollUntilComplete(baseUrl, auth, pollSpec, externalTaskId, vars,
+                    provider.getConfig(), progressCallback, debugTrace);
         }
 
         List<String> savedPaths = extractAndSaveOutputs(workspaceRoot, outputDir, mediaType, endpoint, finalJson, provider.getConfig());
@@ -532,8 +515,98 @@ public class DeclarativeMediaProviderEngine {
         return savedPaths;
     }
 
+    private void reviewSeedanceImages(String baseUrl, JsonNode auth, ObjectNode body,
+            Map<String, Object> vars, JsonNode config) {
+        JsonNode images = body.get("image_with_roles");
+        ObjectNode review = objectMapper.createObjectNode().put("project_name", "default").put("asset_type", "Image");
+        review.putObject("group").put("name", "takeone-" + UUID.randomUUID()).put("description", "TakeOne 参考图");
+        ArrayNode assets = review.putArray("assets");
+        for (JsonNode image : images) {
+            if (!image.path("role").asText().equals("reference_image")) {
+                throw new BusinessException(400, "参考图模式不支持首尾帧", null);
+            }
+            assets.addObject().put("url", image.path("url").asText()).put("name", "image_" + assets.size());
+        }
+        var response = sendHttp("POST", checkedRequestUrl(baseUrl, "/seedance2/private-avatar"),
+                auth, null, review, vars, config);
+        if (response.statusCode() / 100 != 2) throw new BusinessException(502, "参考图审核提交失败", null);
+        String id = parseJsonResponse(response.body(), config).at("/data/id").asText("");
+        if (id.isBlank()) throw new BusinessException(502, "参考图审核未返回任务 ID", null);
+        ObjectNode poll = objectMapper.createObjectNode().put("path", "/tasks/{{taskId}}")
+                .put("statusPath", "data.status").put("maxAttempts", 120).put("intervalMs", 5000);
+        JsonNode approved = pollUntilComplete(baseUrl, auth, poll, id, vars, config, null, null)
+                .at("/data/result/usable_assets");
+        if (!approved.isArray() || approved.size() != images.size()) {
+            throw new BusinessException(502, "参考图未全部通过审核", null);
+        }
+        ArrayNode reviewed = body.putArray("image_with_roles");
+        for (JsonNode asset : approved) {
+            String url = asset.path("asset_url").asText("");
+            if (url.isBlank()) throw new BusinessException(502, "参考图审核未返回地址", null);
+            reviewed.addObject().put("role", "reference_image").put("url", url);
+        }
+    }
+
+    private String checkedRequestUrl(String baseUrl, String path) {
+        String url = resolveUrl(baseUrl, path);
+        validateExternalUrl(url);
+        URI base = URI.create(baseUrl);
+        URI target = URI.create(url);
+        if (!target.getScheme().equalsIgnoreCase(base.getScheme())
+                || !target.getRawAuthority().equalsIgnoreCase(base.getRawAuthority())) {
+            throw new BusinessException(400, "供应商请求和轮询必须使用配置的服务地址", null);
+        }
+        return url;
+    }
+
+    private String uploadReference(String url, JsonNode auth, CloudMediaInputs.Media image,
+            Map<String, Object> vars, JsonNode config) {
+        HttpResponse<byte[]> response = sendImage(url, auth, image, vars, null);
+        if (response.statusCode() / 100 != 2) {
+            throw new BusinessException(502, "参考图上传失败（HTTP " + response.statusCode() + "）", null);
+        }
+        String uploaded = parseJsonResponse(response.body(), config).path("url").asText("");
+        if (uploaded.isBlank()) throw new BusinessException(502, "参考图上传未返回地址", null);
+        return uploaded;
+    }
+
+    private HttpResponse<byte[]> sendImage(String url, JsonNode auth, CloudMediaInputs.Media image,
+            Map<String, Object> vars, JsonNode fields) {
+        String boundary = "takeone-" + UUID.randomUUID();
+        String name = "image." + image.mime().substring("image/".length());
+        String field = fields == null ? "file" : "image";
+        String header = "--" + boundary + "\r\nContent-Disposition: form-data; name=\"" + field + "\"; filename=\""
+                + name + "\"\r\nContent-Type: " + image.mime() + "\r\n\r\n";
+        StringBuilder footer = new StringBuilder();
+        if (fields != null) {
+            fields.properties().forEach(entry -> {
+                if (!entry.getKey().matches("[a-zA-Z0-9_]+") || !entry.getValue().isValueNode()) {
+                    throw new BusinessException(400, "图片编辑表单字段无效", null);
+                }
+                footer.append("\r\n--").append(boundary).append("\r\nContent-Disposition: form-data; name=\"")
+                        .append(entry.getKey()).append("\"\r\n\r\n").append(entry.getValue().asText());
+            });
+        }
+        footer.append("\r\n--").append(boundary).append("--\r\n");
+        HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(url)).timeout(Duration.ofMinutes(3))
+                .header("Content-Type", "multipart/form-data; boundary=" + boundary);
+        applyAuthAndHeaders(builder, auth, null, vars);
+        HttpRequest request = builder.POST(HttpRequest.BodyPublishers.concat(
+                HttpRequest.BodyPublishers.ofString(header), HttpRequest.BodyPublishers.ofByteArray(image.bytes()),
+                HttpRequest.BodyPublishers.ofString(footer.toString()))).build();
+        try {
+            return httpClient.send(request, HttpResponse.BodyHandlers.ofByteArray());
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            throw new BusinessException(499, "参考图上传已取消", null);
+        } catch (IOException ex) {
+            throw new BusinessException(502, "参考图上传失败", null);
+        }
+    }
+
     private JsonNode pollUntilComplete(
-            JsonNode template,
+            String baseUrl,
+            JsonNode auth,
             JsonNode pollSpec,
             String externalTaskId,
             Map<String, Object> baseVars,
@@ -543,8 +616,7 @@ public class DeclarativeMediaProviderEngine {
         Map<String, Object> pollVars = new LinkedHashMap<>(baseVars);
         pollVars.put("taskId", externalTaskId);
         String method = pollSpec.path("method").asText("GET").toUpperCase(Locale.ROOT);
-        String pollUrl = resolveUrl(template.path("baseUrl").asText(), renderString(pollSpec.path("path").asText(), pollVars));
-        validateExternalUrl(pollUrl);
+        String pollUrl = checkedRequestUrl(baseUrl, renderString(pollSpec.path("path").asText(), pollVars));
 
         String statusPath = pollSpec.path("statusPath").asText("status");
         Set<String> completedValues = toLowerSet(pollSpec.get("completedValues"), Set.of("succeeded", "completed", "success", "done"));
@@ -556,13 +628,17 @@ public class DeclarativeMediaProviderEngine {
             if (Thread.currentThread().isInterrupted()) {
                 throw new BusinessException(499, "媒体生成任务已取消", null);
             }
-            HttpResponse<byte[]> resp = sendHttp(method, pollUrl, template.get("auth"), pollSpec.get("headers"),
+            HttpResponse<byte[]> resp = sendHttp(method, pollUrl, auth, pollSpec.get("headers"),
                     null, pollVars, providerConfig);
             if (resp.statusCode() < 200 || resp.statusCode() >= 300) {
                 throw new BusinessException(502, "轮询任务状态失败（HTTP " + resp.statusCode() + "）", null);
             }
             JsonNode body = parseJsonResponse(resp.body(), providerConfig);
-            String status = readJsonPath(body, statusPath).asText("").trim().toLowerCase(Locale.ROOT);
+            JsonNode statusValue = readJsonPath(body, statusPath);
+            if ((statusValue == null || statusValue.asText("").isBlank()) && pollSpec.has("alternateStatusPath")) {
+                statusValue = readJsonPath(body, pollSpec.get("alternateStatusPath").asText());
+            }
+            String status = statusValue == null ? "" : statusValue.asText("").trim().toLowerCase(Locale.ROOT);
             if (debugTrace != null) {
                 debugTrace.accept(Map.of("stage", "poll", "attempt", attempt, "status", status));
             }
@@ -765,33 +841,46 @@ public class DeclarativeMediaProviderEngine {
         view.put("enabled", !Boolean.FALSE.equals(p.getEnabled()));
         view.put("updatedAt", p.getUpdatedAt() == null ? OffsetDateTime.now().toString() : p.getUpdatedAt().toString());
 
-        JsonNode template = tryParseTemplate(p.getSourceCode());
-        if (template == null) {
+        JsonNode template;
+        try {
+            template = parseStoredTemplate(p);
+        } catch (BusinessException ex) {
+            view.put("models", objectMapper.createArrayNode());
             view.put("rules", List.of());
             view.put("supportsPrice", false);
             view.put("supportsBalance", false);
-            view.put("loadError", "非声明式 JSON 模板，请重新导入或迁移");
-        } else {
-            view.put("rules", extractRules(template));
-            view.put("supportsPrice", true);
-            JsonNode balanceSpec = template.get("balance");
-            boolean supportsBalance = balanceSpec != null && balanceSpec.isObject()
-                    && !balanceSpec.path("path").asText("").isBlank();
-            view.put("supportsBalance", supportsBalance);
-            view.put("loadError", null);
+            view.put("loadError", ex.getMessage());
+            return view;
         }
+        view.put("rules", extractRules(template));
+        view.put("supportsPrice", true);
+        JsonNode balanceSpec = template.get("balance");
+        boolean supportsBalance = balanceSpec != null && balanceSpec.isObject()
+                && !balanceSpec.path("path").asText("").isBlank();
+        view.put("supportsBalance", supportsBalance);
+        view.put("loadError", null);
         return view;
     }
 
-    private JsonNode tryParseTemplate(String sourceCode) {
-        if (sourceCode == null || sourceCode.isBlank()) {
+    private JsonNode tryParseTemplate(AiMediaProvider provider) {
+        try {
+            return parseStoredTemplate(provider);
+        } catch (BusinessException ignored) {
             return null;
         }
-        try {
-            JsonNode node = objectMapper.readTree(sourceCode);
-            return node != null && node.isObject() ? node : null;
-        } catch (IOException ignored) {
-            return null;
+    }
+
+    private static void requireHttpTemplate(JsonNode root) {
+        if (root.has("comfyui") || "comfyui".equalsIgnoreCase(root.path("protocol").asText())) {
+            throw new BusinessException(400, "不支持内嵌 ComfyUI 供应商，请在 ComfyUI 实例中配置工作流", null);
+        }
+        for (JsonNode model : root.path("models")) {
+            if (model.has("modelId")) {
+                throw new BusinessException(400, "供应商模型定义不支持 modelId，请使用 id", null);
+            }
+        }
+        if (root.has("protocol") && !"http".equals(root.path("protocol").textValue())) {
+            throw new BusinessException(400, "声明式媒体供应商只支持 http 协议", null);
         }
     }
 
@@ -851,10 +940,7 @@ public class DeclarativeMediaProviderEngine {
         if (authSpec != null && authSpec.isObject()) {
             String type = authSpec.path("type").asText("bearer").toLowerCase(Locale.ROOT);
             String keyField = authSpec.path("apiKeyField").asText("apiKey");
-            Object keyObj = resolveVar(vars, "config." + keyField);
-            if (keyObj == null) {
-                keyObj = resolveVar(vars, keyField);
-            }
+            Object keyObj = vars.get("config") instanceof Map<?, ?> config ? config.get(keyField) : null;
             String apiKey = keyObj == null ? "" : String.valueOf(keyObj).trim();
             if (!apiKey.isEmpty()) {
                 if ("bearer".equals(type)) {
@@ -889,13 +975,14 @@ public class DeclarativeMediaProviderEngine {
 
     private JsonNode parseStoredTemplate(AiMediaProvider provider) {
         try {
-            JsonNode node = objectMapper.readTree(provider.getSourceCode());
+            JsonNode node = provider.getSourceCode() == null ? null : objectMapper.readTree(provider.getSourceCode());
             if (node == null || !node.isObject()) {
-                throw new BusinessException(400, "该媒体供应商尚未迁移为声明式 JSON 模板", null);
+                throw new BusinessException(400, "媒体供应商模板必须为声明式 JSON 对象", null);
             }
+            requireHttpTemplate(node);
             return node;
         } catch (IOException ex) {
-            throw new BusinessException(400, "该媒体供应商为旧版 TS 脚本，请更新为声明式 JSON 模板", null);
+            throw new BusinessException(400, "媒体供应商模板必须为合法的声明式 JSON 对象", null);
         }
     }
 

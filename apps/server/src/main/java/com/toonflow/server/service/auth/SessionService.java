@@ -1,6 +1,7 @@
 package com.toonflow.server.service.auth;
 
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
+import com.toonflow.server.auth.CurrentUser;
 import com.toonflow.server.common.BusinessException;
 import com.toonflow.server.entity.SysUser;
 import com.toonflow.server.entity.SysUserSession;
@@ -42,6 +43,18 @@ public class SessionService {
             throw new BusinessException(401, "账号已被禁用，请联系管理员", Map.of("code", "USER_DISABLED"));
         }
         return user;
+    }
+
+    /** 长任务跨线程继续执行时，重验发起请求的会话，不能只检查账号是否仍然启用。 */
+    public void requireActiveSession(CurrentUser current) {
+        long userId = current.requireId();
+        requireActiveUser(userId);
+        if (!sessionMapper.exists(Wrappers.<SysUserSession>lambdaQuery()
+                .eq(SysUserSession::getUserId, userId)
+                .eq(SysUserSession::getTokenHash, current.tokenHash())
+                .gt(SysUserSession::getExpiresAt, OffsetDateTime.now()))) {
+            throw new BusinessException(401, "未登录或登录已过期", Map.of("code", "UNAUTHENTICATED"));
+        }
     }
 
     /** 返回原始 Token（仅用于写 Cookie），绝不写日志或持久化。 */

@@ -1,0 +1,389 @@
+{
+  "id": "apiMart",
+  "label": "APIMart",
+  "version": "2.0.0",
+  "readme": "## APIMart\n<svg aria-label=\"APIMart\" role=\"img\" viewBox=\"480 470 1100 1100\" xmlns=\"http://www.w3.org/2000/svg\" style=\"flex-shrink: 0; color: currentColor; width: 1.2rem; height: 1.2rem; display: inline-block; vertical-align: middle; margin-right: 6px;\"><path d=\"M 508 528 L 509 1514 L 586 1514 L 588 1512 L 587 610 L 589 607 L 670 607 L 1022 1009 L 1027 1007 L 1388 607 L 1467 607 L 1469 609 L 1470 738 L 1469 1513 L 1551 1513 L 1551 528 L 1350 528 L 1026 901 L 841 687 L 707 528 Z\" fill=\"currentColor\"></path><path d=\"M 627 646 L 626 1513 L 699 1513 L 700 785 L 1008 1131 L 1025 1147 L 1359 781 L 1360 1513 L 1434 1514 L 1435 646 L 1394 647 L 1240 821 L 1024 1059 L 1009 1045 L 789 795 L 661 646 Z\" fill=\"currentColor\"></path><path d=\"M 732 872 L 732 1513 L 802 1514 L 805 1512 L 805 1052 L 808 1053 L 888 1145 L 1024 1293 L 1250 1047 L 1250 1513 L 1322 1514 L 1324 1512 L 1323 872 L 1304 890 L 1026 1196 L 1021 1195 Z\" fill=\"currentColor\"></path></svg>APIMart是专注AI图片/视频生成的低价API平台，GPT-Image-2低至$0.006/张，1美元可出图160+张。图片、视频一套异步API通吃，提交任务拿ID、回调取结果，跑批万张不超时、换模型不改代码。\n\n🔗 通过此 [注册链接](https://go.apimart.ai/gh-toonflow-app) 注册即可开用。",
+  "baseUrl": "https://api.apib.ai/v1",
+  "overseasBaseUrl": "https://api.apimart.ai/v1",
+  "auth": {
+    "type": "bearer",
+    "apiKeyField": "apiKey"
+  },
+  "rules": [
+    {
+      "type": "input",
+      "field": "apiKey",
+      "title": "API Key",
+      "value": "",
+      "props": {
+        "type": "password",
+        "showPassword": true,
+        "autocomplete": "off"
+      }
+    },
+    {
+      "type": "input",
+      "field": "isOverseas",
+      "title": "请求地区",
+      "value": "1",
+      "props": {
+        "placeholder": "1 为国内，2 为海外"
+      }
+    }
+  ],
+  "endpoints": {
+    "video": {
+      "inputFormat": "apiMart",
+      "method": "POST",
+      "path": "/videos/generations",
+      "body": {
+        "model": "{{model}}",
+        "prompt": "{{prompt}}",
+        "duration": "{{duration}}",
+        "resolution": "{{resolution}}",
+        "size": "{{ratio}}",
+        "generate_audio": "{{generateAudio}}"
+      },
+      "poll": {
+        "taskIdPath": "data.0.task_id",
+        "path": "/tasks/{{taskId}}",
+        "statusPath": "data.status",
+        "alternateStatusPath": "status",
+        "failedValues": ["failed", "failure", "cancelled", "canceled"],
+        "intervalMs": 15000,
+        "maxAttempts": 120
+      },
+      "resultUrlPath": "data.result.videos.0.url"
+    },
+    "image": {
+      "inputFormat": "apiMart",
+      "method": "POST",
+      "path": "/images/generations",
+      "body": {
+        "model": "{{model}}",
+        "prompt": "{{prompt}}",
+        "resolution": "{{size}}",
+        "size": "{{ratio}}",
+        "n": 1
+      },
+      "poll": {
+        "taskIdPath": "data.0.task_id",
+        "path": "/tasks/{{taskId}}",
+        "statusPath": "data.status",
+        "alternateStatusPath": "status",
+        "failedValues": ["failed", "failure", "cancelled", "canceled"],
+        "intervalMs": 5000,
+        "maxAttempts": 120
+      },
+      "resultUrlPath": "data.result.images.0.url"
+    }
+  },
+  "models": [
+    {
+      "id": "seedance-2.5",
+      "label": "Seedance-2.5 (支持真人)",
+      "type": "video",
+      "mode": [
+        "text",
+        "startFrameOptional",
+        [
+          "imageReference:9",
+          "videoReference:3",
+          "audioReference:3"
+        ]
+      ],
+      "audio": "optional",
+      "durationResolutionMap": [
+        {
+          "duration": [
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16,
+            17,
+            18,
+            19,
+            20,
+            21,
+            22,
+            23,
+            24,
+            25,
+            26,
+            27,
+            28,
+            29,
+            30
+          ],
+          "resolution": [
+            "480p",
+            "720p"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "seedance-2.0",
+      "label": "Seedance-2.0 (支持真人)",
+      "type": "video",
+      "mode": [
+        "text",
+        "startFrameOptional",
+        [
+          "imageReference:9",
+          "videoReference:3",
+          "audioReference:3"
+        ]
+      ],
+      "audio": "optional",
+      "durationResolutionMap": [
+        {
+          "duration": [
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15
+          ],
+          "resolution": [
+            "480p",
+            "720p",
+            "1080p"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "seedance-2.0-fast",
+      "label": "Seedance 2.0 fast (支持真人)",
+      "type": "video",
+      "mode": [
+        "text",
+        "startFrameOptional",
+        [
+          "imageReference:9",
+          "videoReference:3",
+          "audioReference:3"
+        ]
+      ],
+      "audio": "optional",
+      "durationResolutionMap": [
+        {
+          "duration": [
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15
+          ],
+          "resolution": [
+            "480p",
+            "720p"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "seedance-2.0-mini",
+      "label": "Seedance 2.0 mini (支持真人)",
+      "type": "video",
+      "mode": [
+        "text",
+        "startFrameOptional",
+        [
+          "imageReference:9",
+          "videoReference:3",
+          "audioReference:3"
+        ]
+      ],
+      "audio": "optional",
+      "durationResolutionMap": [
+        {
+          "duration": [
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15
+          ],
+          "resolution": [
+            "480p",
+            "720p"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "wan3.0-video",
+      "label": "Wan3.0",
+      "type": "video",
+      "mode": [
+        "text",
+        "startFrameOptional",
+        [
+          "imageReference:10",
+          "videoReference:5",
+          "audioReference:5"
+        ]
+      ],
+      "audio": true,
+      "durationResolutionMap": [
+        {
+          "duration": [
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16,
+            17,
+            18,
+            19,
+            20,
+            21,
+            22,
+            23,
+            24,
+            25,
+            26,
+            27,
+            28,
+            29,
+            30
+          ],
+          "resolution": [
+            "480P",
+            "720P",
+            "1080p"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "MiniMax-H3",
+      "label": "MiniMax-H3",
+      "type": "video",
+      "mode": [
+        "text",
+        "startFrameOptional",
+        [
+          "imageReference:9",
+          "videoReference:3",
+          "audioReference:3"
+        ]
+      ],
+      "audio": "optional",
+      "durationResolutionMap": [
+        {
+          "duration": [
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15
+          ],
+          "resolution": [
+            "768P",
+            "2K"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "seedream-5-0-lite",
+      "label": "Doubao Seedream 5.0 Lite",
+      "type": "image",
+      "mode": [
+        "text",
+        "singleImage",
+        "multiReference"
+      ]
+    },
+    {
+      "id": "seedream-5-0-pro",
+      "label": "Doubao Seedream 5.0 Pro",
+      "type": "image",
+      "mode": [
+        "text",
+        "singleImage",
+        "multiReference"
+      ]
+    },
+    {
+      "id": "gpt-image-2",
+      "label": "gpt-image-2",
+      "type": "image",
+      "mode": [
+        "text",
+        "singleImage",
+        "multiReference"
+      ]
+    },
+    {
+      "id": "gemini-3-pro-image-preview",
+      "label": "Nano banana Pro",
+      "type": "image",
+      "mode": [
+        "text",
+        "singleImage",
+        "multiReference"
+      ]
+    },
+    {
+      "id": "gemini-3.1-flash-image-preview",
+      "label": "Nano banana2",
+      "type": "image",
+      "mode": [
+        "text",
+        "singleImage",
+        "multiReference"
+      ]
+    }
+  ]
+}

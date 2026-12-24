@@ -4,7 +4,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.toonflow.server.common.BusinessException;
-import com.toonflow.server.common.PathSandbox;
 import com.toonflow.server.service.ffmpeg.FfmpegCallPlan;
 import com.toonflow.server.service.ffmpeg.FfmpegExecuteRequest;
 import com.toonflow.server.service.ffmpeg.FfmpegExecuteService;
@@ -413,7 +412,7 @@ class FfmpegLogicalWorkspaceWritebackIntegrationTest extends AbstractServerInteg
                 .projectId(projectId)
                 .build();
         FfmpegToolkit toolkit = new FfmpegToolkit(context, service, bean(FfmpegPathGuard.class),
-                bean(PathSandbox.class), bean(ObjectMapper.class), files);
+                bean(ObjectMapper.class), files);
 
         BusinessException conflict = null;
         try {

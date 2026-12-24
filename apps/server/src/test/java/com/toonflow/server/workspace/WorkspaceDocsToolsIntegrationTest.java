@@ -214,7 +214,7 @@ class WorkspaceDocsToolsIntegrationTest extends AbstractServerIntegrationTest {
         WorkspaceToolkit bobToolkit = toolkitFor(bobId, projectId, false);
         String toolListing = bobToolkit.ls("");
         assertThat(toolListing).contains("archive").contains("docs")
-                .contains("\"directory\":\"" + projectId + "\"");
+                .contains("\"projectId\":" + projectId);
         assertThat(bobToolkit.read("archive/outline-final.md", null, null))
                 .contains("1: 第一版大纲").contains("场景二：黎明");
         String written = bobToolkit.write("assistant/draft.md", "助手草稿第一行\n助手草稿第二行");
@@ -361,9 +361,7 @@ class WorkspaceDocsToolsIntegrationTest extends AbstractServerIntegrationTest {
                 "--spring.flyway.default-schema=" + schema,
                 "--spring.flyway.create-schemas=false",
                 "--toonflow.data-dir=" + dataDirectory,
-                "--TOONFLOW_INTERNAL_TOKEN=" + INTERNAL_TOKEN,
-                "--spring.web.resources.static-locations=" + staticDirectory().toUri(),
-                "--toonflow.snapshot.enabled=false"
+                "--spring.web.resources.static-locations=" + staticDirectory().toUri()
         };
         return application.run(args);
     }

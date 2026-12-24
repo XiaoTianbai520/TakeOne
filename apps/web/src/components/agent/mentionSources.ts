@@ -1,14 +1,13 @@
+import { requireProjectId } from "@/lib/projectId";
 import { v4 } from "uuid";
 import axios from "axios";
 import { inject } from "vue";
-import { getDocumentMimeType, getTextMimeType } from "@/extensions/documentFormats";
 import type { AgentMention } from "./types";
 import { workspaceHeaders } from "@/lib/http";
 
-// @ 引用契约：与 agentRuntime 的 mentionSource 接口响应一一对应，纯类型 + 纯函数，浏览器可直接使用。
+// @ 引用契约：与 Java 的 mentionSource 接口响应一一对应，纯类型 + 纯函数，浏览器可直接使用。
 export type MentionNode = { id: string; name: string; outputCount: number; available: boolean; dataType?: string; thumbnail?: { url: string; mimeType: string } };
 export type MentionOutput = { id: string; name: string; dataType: string; preview: string; available: boolean; thumbnail?: { url: string; mimeType: string } };
-export type MentionAsset = { path: string; name: string; type: "file" | "directory"; dataType?: string; preview?: string };
 export type MentionPage<T> = { items: T[]; nextCursor?: string };
 export type MentionCanvasNode = { id: string; type?: string; label?: unknown; data?: unknown };
 export type MentionQuery = { query?: string; cursor?: string; limit?: number; signal?: AbortSignal };
@@ -133,22 +132,6 @@ export async function createCanvasMention(node: MentionCanvasNode, canvasId: str
     nodeName, outputId, outputName: output.name }, dataType: selected.dataType, value };
 }
 
-export function mentionAssetType(path: string) {
-  const documentMimeType = getDocumentMimeType(path);
-  if (documentMimeType) return { mimeType: documentMimeType, dataType: "FILE" };
-  const textMimeType = getTextMimeType(path);
-  if (textMimeType) return { mimeType: textMimeType, dataType: "STRING" };
-  const extension = path.split(".").pop()?.toLowerCase() ?? "";
-  const types: Record<string, string> = {
-    png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp", gif: "image/gif", avif: "image/avif", apng: "image/apng", bmp: "image/bmp", svg: "image/svg+xml", ico: "image/x-icon",
-    mp4: "video/mp4", m4v: "video/mp4", webm: "video/webm", mov: "video/quicktime", mkv: "video/x-matroska", avi: "video/x-msvideo", ogv: "video/ogg",
-    mp3: "audio/mpeg", wav: "audio/wav", ogg: "audio/ogg", opus: "audio/ogg", flac: "audio/flac", m4a: "audio/mp4", aac: "audio/aac",
-  };
-  const mimeType = types[extension] ?? "application/octet-stream";
-  const dataType = !types[extension] ? "FILE" : mimeType.startsWith("image/") ? "IMAGE" : mimeType.startsWith("video/") ? "VIDEO" : mimeType.startsWith("audio/") ? "AUDIO" : "STRING";
-  return { mimeType, dataType };
-}
-
 export function useMentionSources(getDirectory: () => string | undefined) {
   const getCanvasSource = inject<(() => MentionCanvasSource | undefined) | undefined>("mentionCanvas", undefined);
 
@@ -156,7 +139,7 @@ export function useMentionSources(getDirectory: () => string | undefined) {
     const directory = getDirectory();
     if (!directory) throw new Error("请先打开工作区");
     const { data } = await axios.get<{ data: T }>("/api/agent/mentionSource", {
-      params: { directory, operation, ...args }, signal, headers: { ...workspaceHeaders },
+      params: { projectId: requireProjectId(directory), operation, ...args }, signal, headers: { ...workspaceHeaders },
     }).catch(error => {
       const message = axios.isAxiosError<{ message?: string }>(error) ? error.response?.data?.message : undefined;
       if (message) throw new Error(message, { cause: error });
@@ -205,9 +188,6 @@ export function useMentionSources(getDirectory: () => string | undefined) {
       signal?.throwIfAborted();
       return getCanvasSource?.()?.outputs(canvasId, nodeId) ?? requestItems<MentionOutput>("outputs", { canvasId, nodeId }, signal);
     },
-    assets({ signal, ...options }: MentionQuery & { path?: string } = {}) {
-      return request<MentionPage<MentionAsset>>("assets", options, signal);
-    },
     async selectCanvas({ canvasId, nodeId, outputId, signal }: { canvasId: string; nodeId: string; outputId: string; signal?: AbortSignal }) {
       signal?.throwIfAborted();
       const directory = getDirectory();
@@ -216,9 +196,6 @@ export function useMentionSources(getDirectory: () => string | undefined) {
       signal?.throwIfAborted();
       if (directory !== getDirectory()) throw new Error("工作区已切换，请重新选择");
       return selected;
-    },
-    selectAsset({ path, signal }: { path: string; signal?: AbortSignal }) {
-      return request<AgentMention>("selectAsset", { path }, signal);
     },
   };
 }

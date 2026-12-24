@@ -508,7 +508,7 @@
       <div class="stats">
         <div class="stat" style="--stat: var(--blue)"><div class="statNum">2<small>个应用</small></div><div class="statLabel">apps/web · apps/server</div></div>
         <div class="stat" style="--stat: var(--blue)"><div class="statNum">88<small>个接口</small></div><div class="statLabel">8 组 REST / 流式端点</div></div>
-        <div class="stat" style="--stat: var(--purple)"><div class="statNum">14<small>张表</small></div><div class="statLabel">Flyway V1–V4</div></div>
+        <div class="stat" style="--stat: var(--purple)"><div class="statNum">14<small>张表</small></div><div class="statLabel">Flyway V1</div></div>
         <div class="stat" style="--stat: var(--teal)"><div class="statNum">7<small>种节点</small></div><div class="statLabel">文本 / 图片 / 视频 / 音频</div></div>
         <div class="stat" style="--stat: var(--teal)"><div class="statNum">5<small>种扩展</small></div><div class="statLabel">文档工作台视图</div></div>
         <div class="stat" style="--stat: var(--amber)"><div class="statNum">10<small>工具包</small></div><div class="statLabel">Agent 领域能力</div></div>
@@ -620,10 +620,10 @@
             <div class="engineTop"><span class="engineNum">01</span><span class="engineTitle">认证与系统管理</span></div>
             <div class="enginePath">auth/ · service/auth · controller/admin</div>
             <ul class="engineList">
-              <li>Argon2id 密码散列 + PBKDF2 兼容升级</li>
+              <li>Argon2id 密码散列</li>
               <li>256-bit 会话令牌，仅存 SHA-256 摘要</li>
               <li>注册开关 / 用户启停 / 重置密码 / 级联删号</li>
-              <li>首管理员一次性认领 v1.0 存量数据</li>
+              <li>首个注册账号成为系统管理员</li>
             </ul>
             <div class="engineFoot"><span>认证 7 · 管理 6 个接口</span><span class="go">查看详解 →</span></div>
           </button>
@@ -635,7 +635,7 @@
               <li>项目 CRUD、成员管理、转让与退出</li>
               <li>文件树读写 / 复制 / 移动 / 图片导入 / Range</li>
               <li>SHA-256 revision 乐观锁 + 同路径互斥</li>
-              <li>目录按项目 ID 托管与启动迁移</li>
+              <li>按项目 ID 授权的逻辑工作区</li>
             </ul>
             <div class="engineFoot"><span>18 个接口</span><span class="go">查看详解 →</span></div>
           </button>
@@ -680,7 +680,7 @@
 
       <div class="vLink">
         <span class="vStem"></span>
-        <div class="vLabel">MyBatis-Plus 3.5.14 · Flyway V1–V4 自动迁移 · <code>PathSandbox</code> 受管目录 · 同路径互斥队列</div>
+        <div class="vLabel">MyBatis-Plus 3.5.14 · Flyway 自动迁移 · <code>PathSandbox</code> 受管目录 · 同路径互斥队列</div>
         <span class="vArrow"></span>
       </div>
 
@@ -695,14 +695,14 @@
         <div class="storageGrid">
           <div class="storageCard" style="--sc: var(--purple)">
             <h4><i></i>PostgreSQL 16</h4>
-            <div class="sub">唯一权威数据源 · Flyway V1–V4 · 共 14 张表</div>
+            <div class="sub">唯一权威数据源 · Flyway · 共 44 张业务表</div>
             <div class="chipRow">
               <span class="chip p">账号与配置 8</span>
               <span class="chip p">项目与成员 2</span>
               <span class="chip p">智能体会话 3</span>
               <span class="chip p">媒体任务 1</span>
             </div>
-            <p class="small muted" style="margin:8px 0 0">个人域表主键统一带 <code>user_id</code>；会话表只存令牌摘要；V3/V4 记录按外键级联清理。</p>
+            <p class="small muted" style="margin:8px 0 0">个人域表主键统一带 <code>user_id</code>；会话表只存令牌摘要；关联记录按外键级联清理。</p>
           </div>
           <div class="storageCard" style="--sc: var(--teal)">
             <h4><i></i>受管本地磁盘</h4>
@@ -905,18 +905,18 @@
         <div class="modCard" style="--mc: var(--green)">
           <div class="modHead"><span class="idx">S01</span><h4>启动与配置</h4></div>
           <div class="modPath">ToonflowServerApplication · config/ · application.yml</div>
-          <p>Spring Boot 3.5.7 + JDK 21 虚拟线程；端口默认 3000；Flyway 启动时自动执行 V1–V4；<code>toonflow.*</code> 配置覆盖数据目录、Agent / 媒体引擎、鉴权与快照开关。</p>
+          <p>Spring Boot 3.5.7 + JDK 21 虚拟线程；端口默认 3000；Flyway 启动时自动执行 V1；<code>toonflow.*</code> 配置覆盖数据目录、Agent / 媒体引擎、鉴权与快照开关。</p>
           <div class="modTags"><span class="chip g">server.port 3000</span><span class="chip g">multipart 100MB</span><span class="chip g">Flyway</span></div>
         </div>
         <div class="modCard" style="--mc: var(--amber)">
           <div class="modHead"><span class="idx">S02</span><h4>鉴权与账号</h4></div>
           <div class="modPath">auth/ · service/auth · controller/auth</div>
-          <p>会话拦截器、Cookie 服务、Argon2id 散列、密码策略、限流器；认证服务处理注册/登录/退出/资料/改密；首个注册用户成为 admin 并触发存量认领。</p>
+          <p>会话拦截器、Cookie 服务、Argon2id 散列、密码策略、限流器；认证服务处理注册/登录/退出/资料/改密；首个注册用户成为 admin 。</p>
           <div class="modTags"><span class="chip a">7 个接口</span><span class="chip a">HttpOnly Cookie</span><span class="chip a">滑动窗口限流</span></div>
         </div>
         <div class="modCard" style="--mc: var(--amber)">
           <div class="modHead"><span class="idx">S03</span><h4>系统管理</h4></div>
-          <div class="modPath">controller/admin · service/admin · service/legacy</div>
+          <div class="modPath">controller/admin · service/admin</div>
           <p>注册开关、用户搜索/创建、资料与角色调整、启停、重置密码、强制级联删号；删号/停用时经 <code>UserStreamRegistry</code> 中止活跃流并吊销会话。</p>
           <div class="modTags"><span class="chip a">6 个接口</span><span class="chip a">仅 admin</span><span class="chip a">级联删号</span></div>
         </div>
@@ -982,7 +982,7 @@
         <div class="modCard" style="--mc: var(--teal)">
           <div class="modHead"><span class="idx">P04</span><h4>内置技能包</h4></div>
           <div class="modPath">packages/skills · packages/optionalSkills</div>
-          <p>Markdown 技能包（canvas、h3-prompt-writing、minimax-h3-prompt-optimizer、workflow、v118workflow 等）；内置内容只读，启用状态与排序按用户保存。</p>
+          <p>Markdown 技能包（canvas、h3-prompt-writing、minimax-h3-prompt-optimizer、workflow 等）；内置内容只读，启用状态与排序按用户保存。</p>
           <div class="modTags"><span class="chip t">Markdown 技能</span><span class="chip t">只读内容</span><span class="chip t">不加载外部脚本</span></div>
         </div>
         <div class="modCard" style="--mc: var(--purple)">
@@ -1047,7 +1047,7 @@
             <div class="flow">
               <div class="flowStep"><b>注册 / 登录</b><small>bootstrap 取注册开关；校验用户名规则与密码码点长度</small></div>
               <span class="flowArrow">→</span>
-              <div class="flowStep"><b>凭据校验</b><small>Argon2id + 随机盐；旧 PBKDF2 哈希验证成功后升级</small></div>
+              <div class="flowStep"><b>凭据校验</b><small>Argon2id + 随机盐</small></div>
               <span class="flowArrow">→</span>
               <div class="flowStep"><b>签发会话</b><small>32 字节随机 → Base64URL Token；表内只写 SHA-256 摘要</small></div>
               <span class="flowArrow">→</span>
@@ -1059,11 +1059,11 @@
             <div class="subHead">设计要点</div>
             <ul class="bullets">
               <li><b>用户名规则</b>：3–32 位字母 / 数字 / 下划线 / 连字符；保留原始大小写，用 <code>UNIQUE (LOWER(username))</code> 判重，因此大小写不同的同名账号不能重复注册。</li>
-              <li><b>密码规则</b>：按 Unicode 码点计数 8–72，不裁剪、不做 Unicode 规范化；UTF-8 编码后经 Argon2id + 随机盐生成 PHC 格式散列，仅验证存量哈希时兼容 PBKDF2。</li>
+              <li><b>密码规则</b>：按 Unicode 码点计数 8–72，不裁剪、不做 Unicode 规范化；UTF-8 编码后经 Argon2id + 随机盐生成 PHC 格式散列。</li>
               <li><b>会话存储</b>：数据库仅保存令牌的 64 位十六进制 SHA-256 摘要；Cookie 为 256-bit 随机值，无填充 Base64URL；登出、改密、禁用或删号均可立即失效。</li>
               <li><b>限流</b>：按客户端 IP 与目标用户名分别维护滑动窗口；默认 10 次失败 / 300 秒，触发后冷却 300 秒并返回 <code>429</code> 与 <code>retryAfterSeconds</code>。配置项为 <code>TOONFLOW_AUTH_MAX_FAILURES / WINDOW_SECONDS / COOLDOWN_SECONDS</code>。</li>
               <li><b>公开白名单</b>：仅 <code>GET /api/auth/bootstrap</code>、<code>POST /api/auth/register</code>、<code>POST /api/auth/login</code> 免登录；<code>logout</code> 即使无 Cookie 也返回清除 Cookie 的响应头。</li>
-              <li><b>首管理员认领</b>：系统无用户时允许注册首个账号并设为 <code>admin</code>；同一事务内把 <code>user_id = 0</code> 的旧版配置、供应商、技能元数据与无主项目归到该管理员名下，并用 <code>legacyV1ClaimedByUserId</code> 防止重复认领。</li>
+              <li>首个账号为系统管理员，项目仍须按成员关系授权。</li>
             </ul>
 
             <div class="subHead">关键源码</div>
@@ -1073,7 +1073,6 @@
               <li><b>apps/server/.../service/auth/AuthService.java</b></li>
               <li><b>apps/server/.../service/auth/SessionService.java</b></li>
               <li><b>apps/server/.../auth/AuthRateLimiter.java</b></li>
-              <li><b>apps/server/.../service/legacy/LegacyDataClaimService.java</b></li>
             </ul>
           </div>
         </article>
@@ -1098,7 +1097,7 @@
             <div class="flow">
               <div class="flowStep"><b>取当前用户</b><small>从 <code>CurrentUserContext</code> 取 userId / role；忽略客户端传入身份</small></div>
               <span class="flowArrow">→</span>
-              <div class="flowStep"><b>路径归一化</b><small><code>PathSandbox</code> 校验 directory 落在 <code>data/workspaces/&lt;id&gt;</code></small></div>
+              <div class="flowStep"><b>权限校验</b><small>验证 projectId 和成员角色</small></div>
               <span class="flowArrow">→</span>
               <div class="flowStep"><b>成员查询</b><small>联查 <code>workspace_project</code> 与 <code>workspace_project_member</code></small></div>
               <span class="flowArrow">→</span>
@@ -1142,8 +1141,8 @@
                   <li>吊销目标用户全部会话 → 禁用账号 → 关闭其活跃流</li>
                   <li>移除其在他人项目中的成员关系，保留他人会话与成果</li>
                   <li>对其拥有的每个项目：按「托管根目录 → 项目目录」锁序加锁，经 <code>PathSandbox</code> 清理目录与项目记录（不跟随符号链接）</li>
-                  <li>事务内删除个人设置、个性化、供应商、技能元数据与账号；V3/V4 记录随外键级联</li>
-                  <li>清理 <code>data/users/&lt;userId&gt;/</code> 并分别核验数据库与磁盘结果</li>
+                  <li>事务内删除个人设置、个性化、供应商、技能元数据与账号；关联记录随外键级联</li>
+                  <li>清理 <code>RustFS 个人空间</code> 并分别核验数据库与磁盘结果</li>
                 </ul>
               </div>
             </div>
@@ -1229,7 +1228,6 @@ data/
             <div class="subHead">设计要点</div>
             <ul class="bullets">
               <li><b>路径沙箱</b>：所有目录与文件参数先做真实路径归一化并限制在受管根内；删除项目或用户的锁序固定为「托管根目录 → 项目目录」，避免死锁。</li>
-              <li><b>目录迁移</b>：启动时 <code>WorkspaceDirectoryMigrationService</code> 把旧目录统一为 <code>&lt;projectId&gt;</code>；目标被占用时使用 <code>.project-migration-&lt;projectId&gt;</code> 暂存，重试可根据数据库记录或目标目录恢复。</li>
               <li><b>项目名规则</b>：仅校验 <code>trim</code> 后 1–56 个 Unicode 字符且不含控制字符；新建项目在事务内独占创建目录。</li>
               <li><b>上传与流</b>：单文件上限 100MB（multipart 与 write 同限）；二进制读取支持 Range，供 <code>&lt;video&gt;/&lt;audio&gt;</code> 拖动播放与前端截帧。</li>
               <li><b>并发协作</b>：不同文件各自独立写入互不阻塞；同一文件后保存者收到 409，先保存内容不会被覆盖；刷新后可见其他成员已保存的成果。</li>
@@ -1254,7 +1252,7 @@ data/
               <h3>个人域：设置、素材、技能与模型</h3>
               <span class="badge pill">设置 5 · 资产与技能 17 · 模型 4 个接口</span>
             </div>
-            <p class="panelLead">所有个人数据都以服务端鉴权上下文中的 <code>currentUser.id</code> 为归属键：数据库表主键带 <code>user_id</code>，文件放在 <code>data/users/&lt;userId&gt;/</code>。客户端不能也不需要传 <code>userId</code>，因此同名供应商、同名技能在不同用户之间互不影响。</p>
+            <p class="panelLead">所有个人数据都以服务端鉴权上下文中的 <code>currentUser.id</code> 为归属键：数据库表主键带 <code>user_id</code>，文件放在 <code>RustFS 个人空间</code>。客户端不能也不需要传 <code>userId</code>，因此同名供应商、同名技能在不同用户之间互不影响。</p>
             <div class="pathChips">
               <span>service/settings/SettingsService.java</span>
               <span>service/settings/PersonalizationService.java</span>
@@ -1276,7 +1274,7 @@ data/
                 <p>每用户两份文本：长期记忆 <code>memory</code> 与行为准则 <code>agents</code>，各带 SHA-256 <code>revision</code>；保存时校验版本，过期返回 409 冲突。与 Agent 的 <code>agent_memory</code> 分开管理。</p>
               </div>
               <div class="infoBox" style="--ic: var(--teal)">
-                <h5><i></i>个人素材库（data/users/&lt;id&gt;/assets）</h5>
+                <h5><i></i>个人素材库（RustFS 个人空间）</h5>
                 <p>文件树列目录、读取、上传保存、新建文件夹、重命名、删除；画布图片/视频/音频节点可把已有内容沉淀为素材，在另一项目拖入后生成对应节点。</p>
               </div>
               <div class="infoBox" style="--ic: var(--teal)">
@@ -1389,7 +1387,6 @@ data/
               <li><b>算力授权门控</b>：<code>GenerationAuthorizationGate</code> 要求主/子 Agent 在收费生成或批量重绘前调用 <code>askUser</code>，卡片展示模型、参数、提示词摘要、数量与预计消耗；拒绝或取消则生成次数为 0；报价失败时暂停；批量确认后再次复核模型、参数、引用与报价，每个获准节点只生成 1 次。</li>
               <li><b>取消与中断传播</b>：HTTP 连接断开触发 <code>OrchestrationScope.cancelAll()</code>，停止模型调用、工具等待、同步媒体轮询与 FFmpeg 进程，并释放会话锁；管理员禁用/删除用户时 <code>UserStreamRegistry.abortAll</code> 关闭该用户所有活跃流。</li>
               <li><b>动态节点工具</b>：前端/服务端将当前画布可用节点能力（<code>node:*</code>）作为动态工具注入，Agent 调用节点等同于用户在画布上点击生成，仍受授权门控与模型归属约束。</li>
-              <li><b>配置开关</b>：<code>toonflow.agent.engine=agentscope</code>（默认）启用 Java 原生实现；<code>legacy</code> 仅保留历史代理转发分支，不作为当前运行路径。</li>
             </ul>
 
             <div class="subHead">关键源码</div>
@@ -1418,7 +1415,7 @@ data/
               <span>media/service/DeclarativeMediaProviderEngine.java</span>
               <span>media/service/MediaTaskService.java</span>
               <span>media/service/BalanceRegistry.java</span>
-              <span>media/service/ComfyUiMediaAdapter.java</span>
+              <span>media/service/ComfyUiWorkflowService.java</span>
               <span>media/controller/MediaGenerationController.java</span>
               <span>media/controller/DeclarativeMediaProviderController.java</span>
               <span>media/entity/MediaGenerationTask.java</span>
@@ -1456,7 +1453,7 @@ data/
               <span class="stateArrow">/</span>
               <span class="state cancelled">cancelled</span>
             </div>
-            <p class="small muted" style="margin-top:8px">表 <code>media_generation_task</code>（V4）记录发起用户、项目、状态、进度（0–100%）、产物与错误；<code>(user_id, idempotency_key)</code> 部分唯一索引保证同一用户重试同一次提交只创建一个任务。终态任务不可再取消，已结束的任务保留原结果。</p>
+            <p class="small muted" style="margin-top:8px">表 <code>media_generation_task</code>（V1）记录发起用户、项目、状态、进度（0–100%）、产物与错误；<code>(user_id, idempotency_key)</code> 部分唯一索引保证同一用户重试同一次提交只创建一个任务。终态任务不可再取消，已结束的任务保留原结果。</p>
 
             <div class="subHead">余额订阅模型</div>
             <ul class="bullets">
@@ -1470,7 +1467,7 @@ data/
               <li>同步 <code>POST /api/ai/media/generate</code> 采用 Chunked JSON + 20s 前导换行保活；响应头发出后的异常以 JSON 信封内 <code>code</code> 表达，客户端必须检查 <code>body.code === 200</code>。</li>
               <li>产物自动写入项目 <code>assets/</code>，其他成员可复用已保存文件，但不能据此查看或取消发起人的任务。</li>
               <li>生成、估价、余额查询都使用发起人的配置与算力；共享项目不会混用他人密钥或额度。</li>
-              <li>ComfyUI 通过专门适配器接入，预设可经构建参数注入；不引入任意外部可执行脚本供应商。</li>
+              <li>ComfyUI 通过实例和已发布的工作流接入。预设由后端提供，声明式 HTTP 供应商不接受内嵌工作流。</li>
             </ul>
 
             <div class="subHead">关键源码</div>
@@ -1478,7 +1475,7 @@ data/
               <li><b>apps/server/.../media/service/DeclarativeMediaProviderEngine.java</b></li>
               <li><b>apps/server/.../media/service/MediaTaskService.java</b></li>
               <li><b>apps/server/.../media/service/BalanceRegistry.java</b></li>
-              <li><b>apps/server/.../media/service/ComfyUiMediaAdapter.java</b></li>
+              <li><b>apps/server/.../media/service/ComfyUiWorkflowService.java</b></li>
               <li><b>apps/server/.../media/controller/MediaGenerationController.java</b></li>
               <li><b>apps/server/.../media/entity/MediaGenerationTask.java</b></li>
             </ul>
@@ -1646,59 +1643,59 @@ data/
     <div class="secHead">
       <span class="secNum">05</span>
       <div class="grow">
-        <h2>数据模型：14 张表按业务域分组</h2>
-        <p>Flyway V1 建立 6 张基础表，V2 新增 4 张并扩展原表，V3 新增 3 张智能体持久化表，V4 新增 1 张异步媒体任务表。个人域旧表主键统一升级为含 <code>user_id</code> 的复合主键。</p>
+        <h2>数据模型：主要业务表分组</h2>
+        <p>Flyway V1 基线建立 44 张业务表，V2 将收藏和最近使用状态限定在个人状态表。</p>
       </div>
     </div>
 
     <div class="dmGrid">
       <div class="dmGroup" style="--gc: var(--purple)">
-        <div class="dmGroupHead"><i></i><h4>账号与个人域</h4><span class="count">8 张表 · V1 / V2</span></div>
+        <div class="dmGroupHead"><i></i><h4>账号与个人域</h4><span class="count">8 张表 · V1</span></div>
         <div class="tableGrid">
           <div class="tableCard" style="--tc: var(--purple)">
-            <div class="tn">sys_user <em>V2</em></div>
+            <div class="tn">sys_user <em>V1</em></div>
             <div class="tf"><code>id BIGSERIAL PK</code> · <code>UNIQUE(LOWER(username))</code>；username / nickname / password_hash / role(admin|user) / status(active|disabled) / last_login_at</div>
           </div>
           <div class="tableCard" style="--tc: var(--purple)">
-            <div class="tn">sys_user_session <em>V2</em></div>
+            <div class="tn">sys_user_session <em>V1</em></div>
             <div class="tf"><code>UNIQUE(token_hash)</code>；user_id → sys_user CASCADE；remember_me / expires_at / ip_address / user_agent；只存 Token 的 SHA-256</div>
           </div>
           <div class="tableCard" style="--tc: var(--purple)">
-            <div class="tn">sys_system_config <em>V2</em></div>
-            <div class="tf"><code>config_key PK</code>；config_value JSONB；存 allowRegistration、legacyV1ClaimedByUserId 等全站配置</div>
+            <div class="tn">sys_system_config <em>V1</em></div>
+            <div class="tf"><code>config_key PK</code>；config_value JSONB；存 allowRegistration 等全站配置</div>
           </div>
           <div class="tableCard" style="--tc: var(--purple)">
-            <div class="tn">sys_setting <em>V1→V2</em></div>
+            <div class="tn">sys_setting <em>V1</em></div>
             <div class="tf"><code>PK(user_id, setting_key)</code>；helloCompleted / ui / general / toolConfigs / agentSystemPrompt；user_id 初始占位 0 供认领</div>
           </div>
           <div class="tableCard" style="--tc: var(--purple)">
-            <div class="tn">sys_personalization <em>V1→V2</em></div>
+            <div class="tn">sys_personalization <em>V1</em></div>
             <div class="tf"><code>PK(user_id, doc_type)</code>；memory / agents 文本与 SHA-256 revision</div>
           </div>
           <div class="tableCard" style="--tc: var(--purple)">
-            <div class="tn">ai_language_provider <em>V1→V2</em></div>
+            <div class="tn">ai_language_provider <em>V1</em></div>
             <div class="tf"><code>PK(user_id, provider_id)</code>；模型列表、启用状态、密钥（按用户隔离）</div>
           </div>
           <div class="tableCard" style="--tc: var(--purple)">
-            <div class="tn">ai_media_provider <em>V1→V2</em></div>
+            <div class="tn">ai_media_provider <em>V1</em></div>
             <div class="tf"><code>PK(user_id, provider_id)</code> · 同用户 <code>UNIQUE(user_id, file_name)</code>；声明式 JSON 模板与配置</div>
           </div>
           <div class="tableCard" style="--tc: var(--purple)">
-            <div class="tn">skill_meta <em>V1→V2</em></div>
+            <div class="tn">skill_meta <em>V1</em></div>
             <div class="tf"><code>PK(user_id, skill_name)</code>；内置技能启用状态与个人自定义技能元数据</div>
           </div>
         </div>
       </div>
 
       <div class="dmGroup" style="--gc: var(--blue)">
-        <div class="dmGroupHead"><i></i><h4>项目与协作</h4><span class="count">2 张表 · V1 / V2</span></div>
+        <div class="dmGroupHead"><i></i><h4>项目与协作</h4><span class="count">2 张表 · V1</span></div>
         <div class="tableGrid">
           <div class="tableCard" style="--tc: var(--blue)">
-            <div class="tn">workspace_project <em>V1→V2</em></div>
-            <div class="tf"><code>id BIGSERIAL PK</code>；name（1–56 字符）· directory（ID 十进制字符串）· owner_user_id（首管理员认领前可空）· 时间戳</div>
+            <div class="tn">workspace_project <em>V1</em></div>
+            <div class="tf">id BIGSERIAL PK · name · owner_user_id</div>
           </div>
           <div class="tableCard" style="--tc: var(--blue)">
-            <div class="tn">workspace_project_member <em>V2</em></div>
+            <div class="tn">workspace_project_member <em>V1</em></div>
             <div class="tf"><code>PK(project_id, user_id)</code>；role(owner|manager|editor) · last_opened_at · joined_at；两侧外键 CASCADE</div>
           </div>
           <div class="tableCard" style="--tc: var(--blue)">
@@ -1713,7 +1710,7 @@ data/
       </div>
 
       <div class="dmGroup" style="--gc: var(--green)">
-        <div class="dmGroupHead"><i></i><h4>智能体持久化</h4><span class="count">3 张表 · V3</span></div>
+        <div class="dmGroupHead"><i></i><h4>智能体持久化</h4><span class="count">3 张表 · V1</span></div>
         <div class="tableGrid">
           <div class="tableCard" style="--tc: var(--green)">
             <div class="tn">agent_session</div>
@@ -1735,7 +1732,7 @@ data/
       </div>
 
       <div class="dmGroup" style="--gc: var(--rose)">
-        <div class="dmGroupHead"><i></i><h4>异步媒体任务</h4><span class="count">1 张表 · V4</span></div>
+        <div class="dmGroupHead"><i></i><h4>异步媒体任务</h4><span class="count">1 张表 · V1</span></div>
         <div class="tableGrid">
           <div class="tableCard" style="--tc: var(--rose)">
             <div class="tn">media_generation_task</div>
@@ -1891,15 +1888,12 @@ docker compose up --build -d --wait            <span class="c"># postgres:16-alp
         <h3 class="cardTitle"><span class="tag" style="--accent: var(--amber); --accentBg: var(--amberSoft)">CONFIG</span>关键配置项（环境变量）</h3>
         <dl class="kv">
           <dt>TOONFLOW_SERVER_PORT</dt><dd>后端监听端口，默认 <code>3000</code></dd>
-          <dt>TOONFLOW_DB_URL</dt><dd>PostgreSQL JDBC 地址；开发默认指向远程 <code>toonflow</code> 库</dd>
+          <dt>TOONFLOW_DB_URL</dt><dd>PostgreSQL JDBC 地址；开发默认指向远程 <code>TakeOne</code> 库</dd>
           <dt>TOONFLOW_DB_USERNAME / PASSWORD</dt><dd>数据库账号密码（由本地环境或 .env 提供）</dd>
           <dt>TOONFLOW_DATA_DIR</dt><dd>受管磁盘根目录，默认 <code>../../data</code></dd>
-          <dt>TOONFLOW_AGENT_ENGINE</dt><dd><code>agentscope</code>（默认）启用 Java 原生智能体运行时</dd>
-          <dt>TOONFLOW_MEDIA_ENGINE</dt><dd><code>java</code>（默认）启用 Java 声明式媒体引擎</dd>
           <dt>TOONFLOW_MEDIA_ALLOW_PRIVATE_NETWORK</dt><dd>是否允许媒体请求访问内网地址（默认 <code>false</code>，本地 ComfyUI 等场景按需开启）</dd>
           <dt>TOONFLOW_COOKIE_SECURE</dt><dd><code>auto</code>：HTTPS 或 <code>X-Forwarded-Proto: https</code> 时给 Cookie 加 Secure</dd>
           <dt>TOONFLOW_AUTH_*</dt><dd>限流失败上限、窗口秒数、冷却秒数（默认 10 / 300 / 300）</dd>
-          <dt>TOONFLOW_SNAPSHOT_ENABLED</dt><dd>旧版兼容快照同步开关，默认关闭</dd>
         </dl>
       </div>
     </div>

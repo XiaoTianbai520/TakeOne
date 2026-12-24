@@ -303,6 +303,8 @@ test("ComfyUI 动态绑定与多参考工作流：界面配置派生绑定并在
   await videoNode.click();
 
   // 打开视频设置弹窗，验证自定义参数「加速档位」并切换时长为 8 秒
+  await videoNode.locator(".promptCard .el-select.modelSelect").click();
+  await page.getByRole("option", { name: "E2E 动态帧率视频" }).click();
   const videoSettingsBtn = page.getByRole("button", { name: "视频生成设置" });
   await expect(videoSettingsBtn).toBeEnabled();
   await videoSettingsBtn.click();
@@ -337,6 +339,8 @@ test("ComfyUI 动态绑定与多参考工作流：界面配置派生绑定并在
   await expect(audioNode).toBeVisible();
   await audioNode.click();
 
+  await audioNode.locator(".promptCard .el-select.modelSelect").click();
+  await page.getByRole("option", { name: "E2E 条件声音克隆" }).click();
   const audioSettingsBtn = page.getByRole("button", { name: "音频生成设置" });
   await expect(audioSettingsBtn).toBeEnabled();
   await audioSettingsBtn.click();

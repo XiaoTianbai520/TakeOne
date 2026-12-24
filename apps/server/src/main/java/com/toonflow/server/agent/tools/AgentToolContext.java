@@ -48,14 +48,6 @@ public record AgentToolContext(
         return Long.toString(userId);
     }
 
-    /**
-     * #40 一次性切换后 {@code workspaceDir} 为逻辑工作区引用（{@code logical://project/<id>/workspace}），
-     * 不再是旧本地业务目录；文件读写必须经 {@code WorkspaceFileService}。
-     */
-    public boolean isLogicalWorkspace() {
-        return workspaceDir != null && workspaceDir.startsWith("logical://");
-    }
-
     public static Builder builder(long userId, String workspaceDir) {
         return new Builder(userId, workspaceDir);
     }

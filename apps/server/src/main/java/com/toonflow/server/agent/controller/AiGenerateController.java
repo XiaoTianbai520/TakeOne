@@ -6,7 +6,6 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.toonflow.server.agent.runtime.AgentModelFactory;
 import com.toonflow.server.common.BusinessException;
-import com.toonflow.server.common.PathSandbox;
 import com.toonflow.server.proxy.ProxyRequests;
 import com.toonflow.server.proxy.UserStreamRegistry;
 import com.toonflow.server.proxy.WorkspaceGuard;
@@ -25,7 +24,6 @@ import io.agentscope.core.message.TextBlock;
 import io.agentscope.core.message.ThinkingBlock;
 import io.agentscope.core.message.ToolResultBlock;
 import io.agentscope.core.message.ToolUseBlock;
-import io.agentscope.core.model.ChatResponse;
 import io.agentscope.core.model.ChatUsage;
 import io.agentscope.core.model.GenerateOptions;
 import io.agentscope.core.model.ToolSchema;
@@ -35,8 +33,6 @@ import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
@@ -54,7 +50,6 @@ import java.util.concurrent.locks.ReentrantLock;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RestController;
 import reactor.core.Disposable;
@@ -64,7 +59,6 @@ import reactor.core.Disposable;
  * 通过 AgentModelFactory 调用 AgentScope Model.stream(...) 输出与前端完全兼容的 SSE 事件流。
  */
 @RestController
-@ConditionalOnProperty(name = "toonflow.agent.engine", havingValue = "agentscope", matchIfMissing = true)
 public class AiGenerateController {
     private static final Logger LOG = LoggerFactory.getLogger(AiGenerateController.class);
     private static final int MAX_BODY_BYTES = 16 * 1024 * 1024;
@@ -77,7 +71,6 @@ public class AiGenerateController {
     private final ProxyRequests requests;
     private final WorkspaceGuard workspaceGuard;
     private final UserStreamRegistry streamRegistry;
-    private final PathSandbox pathSandbox;
     private final ObjectMapper objectMapper;
     private final WorkspaceFileService workspaceFileService;
 
@@ -97,13 +90,12 @@ public class AiGenerateController {
 
     public AiGenerateController(AgentModelFactory modelFactory, ProxyRequests requests,
             WorkspaceGuard workspaceGuard, UserStreamRegistry streamRegistry,
-            PathSandbox pathSandbox, ObjectMapper objectMapper,
+            ObjectMapper objectMapper,
             WorkspaceFileService workspaceFileService) {
         this.modelFactory = modelFactory;
         this.requests = requests;
         this.workspaceGuard = workspaceGuard;
         this.streamRegistry = streamRegistry;
-        this.pathSandbox = pathSandbox;
         this.objectMapper = objectMapper;
         this.workspaceFileService = workspaceFileService;
     }
@@ -152,7 +144,7 @@ public class AiGenerateController {
             finished.countDown();
         };
 
-        UserStreamRegistry.Registration registration = streamRegistry.register(userId, null, cancelStream);
+        UserStreamRegistry.Registration registration = streamRegistry.register(userId, cancelStream);
         ScheduledFuture<?> heartbeat = HEARTBEAT_EXECUTOR.scheduleAtFixedRate(() -> {
             if (closed.get()) {
                 return;
@@ -627,15 +619,7 @@ public class AiGenerateController {
                 String relativePath = ref.path("value").path("url").asText(ref.path("path").asText(""));
                 String mimeType = ref.path("value").path("mimeType").asText("image/png");
                 if (!relativePath.isBlank()) {
-                    if (access.logicalWorkspace()) {
-                        addLogicalReferenceBlock(blocks, access, relativePath, mimeType);
-                    } else {
-                        Path file = pathSandbox.resolve(access.directory(), relativePath);
-                        if (Files.isRegularFile(file) && Files.size(file) <= 10 * 1024 * 1024) {
-                            String b64 = Base64.getEncoder().encodeToString(Files.readAllBytes(file));
-                            blocks.add(new ImageBlock(new Base64Source(mimeType, b64)));
-                        }
-                    }
+                    addLogicalReferenceBlock(blocks, access, relativePath, mimeType);
                 }
             }
         }
@@ -653,7 +637,7 @@ public class AiGenerateController {
         }
         WorkspaceFileService.OpenedFile opened;
         try {
-            opened = workspaceFileService.open(access.projectId(), "", relativePath, access.userId());
+            opened = workspaceFileService.open(access.projectId(), relativePath, access.userId());
         } catch (BusinessException ex) {
             if (ex.getStatus() == 400 || ex.getStatus() == 403 || ex.getStatus() == 404) {
                 return;

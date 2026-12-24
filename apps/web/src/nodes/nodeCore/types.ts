@@ -47,7 +47,6 @@ export interface MediaModel {
   workflowId?: string;
   workflowVersionId?: string;
   workflowVersionNumber?: number;
-  legacyAliases?: { providerId: string; modelId: string }[];
   instanceStatus?: string | null;
   instanceStatusMessage?: string | null;
   promptRequired?: boolean;

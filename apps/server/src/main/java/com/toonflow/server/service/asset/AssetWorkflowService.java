@@ -304,7 +304,7 @@ public class AssetWorkflowService {
             return "INPUT_MISSING";
         }
         try {
-            FileView file = workspaceFileService.stat(row.projectId(), "", path, viewerUserId);
+            FileView file = workspaceFileService.stat(row.projectId(), path, viewerUserId);
             if (file == null || !"file".equals(file.type())) {
                 return "INPUT_MISSING";
             }

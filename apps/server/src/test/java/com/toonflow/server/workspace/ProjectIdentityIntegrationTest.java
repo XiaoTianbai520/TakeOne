@@ -60,8 +60,8 @@ class ProjectIdentityIntegrationTest extends AbstractServerIntegrationTest {
         long projectId = created.data().path("id").asLong();
         String key = Long.toString(projectId);
         Path physical = physicalDirectory(projectId);
-        assertThat(created.dataText("path")).isEqualTo(key);
-        assertThat(created.dataText("directory")).isEqualTo(key);
+        assertThat(created.data().has("path")).isFalse();
+        assertThat(created.data().has("directory")).isFalse();
         // 创建只依赖数据库自增 ID，不要求磁盘目录成功建立。
         assertThat(Files.exists(physical)).isFalse();
 
@@ -72,8 +72,8 @@ class ProjectIdentityIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(checked.status()).isEqualTo(200);
         assertThat(checked.data().path("projectId").asLong()).isEqualTo(projectId);
         assertThat(checked.dataText("role")).isEqualTo("owner");
-        assertThat(checked.dataText("directory")).isEqualTo(key);
-        assertThat(checked.dataText("path")).isEqualTo(key);
+        assertThat(checked.data().has("directory")).isFalse();
+        assertThat(checked.data().has("path")).isFalse();
 
         Files.deleteIfExists(physical);
         assertThat(Files.exists(physical)).isFalse();
@@ -126,11 +126,12 @@ class ProjectIdentityIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(firstRead.raw()).isEqualTo("first-project");
         assertThat(secondRead.raw()).isEqualTo("second-project");
 
-        // 兼容旧 directory 目录键时也必须按各自项目 ID 定位，不因同名而混淆。
         assertThat(owner.request("GET", "/api/workspaces/files/read?directory=" + enc(firstKey) + "&path=marker.txt",
-                null).raw()).isEqualTo("first-project");
-        assertThat(owner.request("GET", "/api/workspaces/files/read?directory=" + enc(secondKey) + "&path=marker.txt",
-                null).raw()).isEqualTo("second-project");
+                null).status()).isEqualTo(400);
+        assertThat(owner.request("GET", "/api/workspaces/check?projectId=" + firstId + "&directory=" + enc(secondKey),
+                null).status()).isEqualTo(400);
+        assertThat(owner.request("POST", "/api/workspaces/files/mkdir",
+                Map.of("projectId", firstId, "directory", secondKey, "path", "bad")).status()).isEqualTo(400);
 
         assertThat(owner.request("PATCH", "/api/workspaces/projects/" + firstId,
                 Map.of("name", "同名项目-改")).status()).isEqualTo(200);
@@ -173,8 +174,8 @@ class ProjectIdentityIntegrationTest extends AbstractServerIntegrationTest {
                 Map.of("name", "身份保持项目-改名"));
         assertThat(renamed.status()).isEqualTo(200);
         assertThat(renamed.data().path("id").asLong()).isEqualTo(projectId);
-        assertThat(renamed.dataText("directory")).isEqualTo(key);
-        assertThat(renamed.dataText("path")).isEqualTo(key);
+        assertThat(renamed.data().has("directory")).isFalse();
+        assertThat(renamed.data().has("path")).isFalse();
         assertThat(renamed.dataText("name")).isEqualTo("身份保持项目-改名");
         assertThat(new String(logicalWorkspaceBytes(projectId, ownerId, "asset.txt"), StandardCharsets.UTF_8))
                 .isEqualTo("payload");
@@ -184,8 +185,8 @@ class ProjectIdentityIntegrationTest extends AbstractServerIntegrationTest {
                 Map.of("targetUserId", managerId));
         assertThat(transferred.status()).isEqualTo(200);
         assertThat(transferred.data().path("id").asLong()).isEqualTo(projectId);
-        assertThat(transferred.dataText("directory")).isEqualTo(key);
-        assertThat(transferred.dataText("path")).isEqualTo(key);
+        assertThat(transferred.data().has("directory")).isFalse();
+        assertThat(transferred.data().has("path")).isFalse();
         assertThat(transferred.dataText("role")).isEqualTo("manager");
         assertThat(manager.request("GET", "/api/workspaces/files/read?projectId=" + projectId + "&path=asset.txt",
                 null).raw()).isEqualTo("payload");
@@ -252,11 +253,11 @@ class ProjectIdentityIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(removed.request("GET", "/api/workspaces/check?projectId=" + projectId, null).status())
                 .isEqualTo(403);
         assertThat(removed.request("GET", "/api/workspaces/check?directory=" + enc(key), null).status())
-                .isEqualTo(403);
+                .isEqualTo(400);
         assertThat(removed.request("GET", "/api/workspaces/files/list?projectId=" + projectId, null).status())
                 .isEqualTo(403);
         assertThat(removed.request("GET", "/api/workspaces/files/list?directory=" + enc(key), null).status())
-                .isEqualTo(403);
+                .isEqualTo(400);
         assertThat(removed.request("GET", "/api/workspaces/files/read?projectId=" + projectId
                 + "&path=shared.txt", null).status()).isEqualTo(403);
         assertThat(removed.putBytes("/api/workspaces/files/write?projectId=" + projectId + "&path=shared.txt",
@@ -301,7 +302,7 @@ class ProjectIdentityIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(admin.request("GET", "/api/workspaces/files/list?projectId=" + projectId, null).status())
                 .isEqualTo(403);
         assertThat(admin.request("GET", "/api/workspaces/files/list?directory=" + enc(key), null).status())
-                .isEqualTo(403);
+                .isEqualTo(400);
         assertThat(admin.request("GET", "/api/workspaces/files/read?projectId=" + projectId
                 + "&path=secret.txt", null).status()).isEqualTo(403);
         assertThat(admin.putBytes("/api/workspaces/files/write?projectId=" + projectId + "&path=secret.txt",

@@ -1,3 +1,4 @@
+import { requireProjectId } from "@/lib/projectId";
 import axios from "axios";
 import { toValue, type MaybeRefOrGetter } from "vue";
 import { useWorkspaceStore } from "@/stores/workspace";
@@ -5,7 +6,7 @@ import { guardAxiosError, guardedFetch, workspaceHeaders } from "@/lib/http";
 
 type WorkspaceEntry = { name: string; path: string; type: "file" | "directory" };
 export type TextSnapshot = { text: string; revision: string; encoding: "utf-8" | "utf-8-bom" | "utf-16le" | "utf-16be" };
-type FileIdentity = { projectId: number } | { directory: string };
+type FileIdentity = { projectId: number };
 const client = axios.create({ baseURL: "/api/workspaces/files", headers: { ...workspaceHeaders } });
 client.interceptors.response.use(undefined, guardAxiosError);
 const fileUrls = new Map<string, { directory: string; path: string; url: Promise<string>; users: number }>();
@@ -25,39 +26,33 @@ function invalidateUrls(directory: string, path: string) {
 }
 
 function toIdentity(value: number | string | undefined): FileIdentity {
-  if (typeof value === "number" && Number.isSafeInteger(value) && value > 0) return { projectId: value };
-  const text = String(value ?? "").trim();
-  if (!text) throw new Error("请先选择工作目录");
-  // 兼容旧调用方传入 String(projectId)（服务端兼容字段 directory）；优先按稳定项目 ID 传参。
-  if (/^[1-9]\d*$/.test(text) && Number.isSafeInteger(Number(text))) return { projectId: Number(text) };
-  return { directory: text };
+  if (value === undefined || value === "") throw new Error("请先选择工作目录");
+  return { projectId: requireProjectId(value) };
 }
 
-// 判断 409 是否为乐观锁版本冲突（服务端当前返回 FILE_VERSION_CONFLICT，ESTALE 仅兼容旧错误码）。
 export function isWorkspaceRevisionConflict(error: unknown) {
   if (!axios.isAxiosError<{ data?: { code?: string } }>(error) || error.response?.status !== 409) return false;
   const code = error.response.data?.data?.code;
-  return code === "FILE_VERSION_CONFLICT" || code === "ESTALE";
+  return code === "FILE_VERSION_CONFLICT";
 }
 
 export default function useWorkspaceFiles(directory?: MaybeRefOrGetter<string | number | undefined>) {
   const workspace = directory === undefined ? useWorkspaceStore() : undefined;
   function getIdentity(): FileIdentity {
     if (directory === undefined) {
-      const current = workspace?.project;
-      if (current && Number.isSafeInteger(current.id) && current.id > 0) return { projectId: current.id };
-      return toIdentity(current?.directory);
+      return toIdentity(workspace?.project?.id);
     }
     return toIdentity(toValue(directory));
   }
   function getKey() {
     const identity = getIdentity();
-    return "projectId" in identity ? String(identity.projectId) : identity.directory;
+    return String(identity.projectId);
   }
 
   async function list(path = "", signal?: AbortSignal) {
-    const { data } = await client.get<{ data: { directory: string; empty: boolean; entries: WorkspaceEntry[] } }>("/list", { params: { ...getIdentity(), path }, signal });
-    return { ...data.data, directory: data.data.directory || getKey() };
+    const identity = getIdentity();
+    const { data } = await client.get<{ data: { empty: boolean; entries: WorkspaceEntry[] } }>("/list", { params: { ...identity, path }, signal });
+    return { ...data.data, directory: String(identity.projectId) };
   }
 
   async function read(path: string, signal?: AbortSignal) {

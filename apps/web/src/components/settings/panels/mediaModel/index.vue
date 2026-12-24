@@ -1,101 +1,5 @@
 <template>
   <div v-if="loaded" class="mediaProviderPanel">
-    <section v-if="showMigrations" class="protocolSection" aria-labelledby="legacyMigrationsHeading">
-      <div class="sectionHeader">
-        <div class="sectionHeading">
-          <h3 id="legacyMigrationsHeading">旧供应商迁移与兼容</h3>
-          <el-text size="small" type="info">
-            已知旧 ComfyUI 供应商自动迁移并保留旧画布引用；未适配旧供应商与云供应商保留原配置；自定义脚本可手动导入声明式模板。
-          </el-text>
-        </div>
-        <div class="sectionActions">
-          <el-button
-            size="small"
-            :icon="IconRefresh"
-            :loading="rerunningMigrations"
-            @click="rerunAutoMigrations">
-            重新检查迁移
-          </el-button>
-        </div>
-      </div>
-
-      <el-alert v-if="migrationLoadError" class="sectionAlert" :title="migrationLoadError" type="error" :closable="false" showIcon />
-
-      <div class="migrationList">
-        <el-card
-          v-for="item in visibleMigrations"
-          :key="item.legacyProviderId"
-          class="migrationCard"
-          shadow="never"
-          :data-legacy-provider-id="item.legacyProviderId">
-          <div class="migrationHeader">
-            <div class="migrationTitleGroup">
-              <div class="migrationHeading">
-                <el-text tag="strong">{{ item.legacyLabel }}</el-text>
-                <el-tag size="small" effect="plain">{{ getLegacyProviderKindLabel(item.providerKind) }}</el-tag>
-                <el-tag size="small" :type="getLegacyMigrationStatusMeta(item.status).type" effect="light">
-                  {{ getLegacyMigrationStatusMeta(item.status).label }}
-                </el-tag>
-              </div>
-              <el-text size="small" type="info">
-                旧标识：{{ item.legacyProviderId }}{{ item.legacyFileName ? `（${item.legacyFileName}）` : "" }}
-              </el-text>
-            </div>
-            <el-space wrap>
-              <el-button
-                v-if="item.canRetry"
-                size="small"
-                type="primary"
-                plain
-                :loading="retryingProviderId === item.legacyProviderId"
-                :disabled="!!retryingProviderId || rerunningMigrations"
-                @click="retrySingleMigration(item)">
-                重试迁移
-              </el-button>
-              <el-button
-                v-if="item.canManualMigrate"
-                size="small"
-                type="warning"
-                plain
-                @click="openManualMigration(item)">
-                手动迁移
-              </el-button>
-            </el-space>
-          </div>
-
-          <el-alert
-            v-if="item.errorMessage && item.status !== 'migrated'"
-            class="migrationAlert"
-            :title="item.errorMessage"
-            :type="item.status === 'failed' ? 'error' : 'warning'"
-            :closable="false"
-            showIcon />
-
-          <div v-if="item.canRetry && item.status === 'failed'" class="retryOverrideRow">
-            <el-input
-              v-model="retryEndpointOverrides[item.legacyProviderId]"
-              size="small"
-              placeholder="可选：修正 ComfyUI 地址后重试（如 http://127.0.0.1:8188）"
-              :aria-label="`修正 ${item.legacyProviderId} 的 ComfyUI 地址`" />
-          </div>
-
-          <div v-if="item.aliases.length > 0" class="aliasList">
-            <el-text size="small" type="info">已保留旧画布模型引用：</el-text>
-            <el-tag
-              v-for="alias in item.aliases"
-              :key="`${alias.legacyProviderId}:${alias.legacyModelId}`"
-              size="small"
-              type="success"
-              effect="plain">
-              {{ alias.legacyProviderId }} / {{ alias.legacyModelId }} → {{ alias.targetModelId }}
-            </el-tag>
-          </div>
-        </el-card>
-      </div>
-    </section>
-
-    <el-divider v-if="showMigrations" />
-
     <section class="protocolSection" aria-labelledby="comfyUiInstancesHeading">
       <div class="sectionHeader">
         <div class="sectionHeading">
@@ -323,7 +227,7 @@
       </div>
 
       <div class="itemList">
-        <el-card v-for="item in httpProviders" :key="item.fileName" class="providerItem" shadow="never">
+        <el-card v-for="item in providers" :key="item.fileName" class="providerItem" shadow="never">
           <div class="providerHeader">
             <div v-if="item.icon" class="providerMark" aria-hidden="true">
               <img class="providerLogo" :src="item.icon" alt="" />
@@ -401,12 +305,6 @@
       :is="comfyUiAuthorizedEndpointsDialog"
       v-if="isAdmin()"
       v-model="authorizedEndpointsVisible" />
-    <component
-      :is="comfyUiLegacyManualMigrationDialog"
-      v-model="manualMigrationVisible"
-      :item="activeManualMigrationItem"
-      :instances="comfyInstances"
-      @migrated="onManualMigrated" />
     <providerDebugDialog v-if="isAdmin() && debugVisible" v-model="debugVisible" />
     <component :is="mediaProviderDialog" v-model="providerDialogVisible" :mode="addMode" @added="saveProviderItem" />
     <component :is="editProviderDialog" v-model="editorVisible" :provider="editingProvider" @saved="saveProviderItem" />
@@ -424,7 +322,6 @@ import {
   IconListCheck,
   IconPlugConnected,
   IconPlus,
-  IconRefresh,
   IconSettings,
   IconShieldCheck,
   IconTrash,
@@ -442,14 +339,6 @@ import {
   type ComfyUiInstance,
   type ComfyUiInstanceScope,
 } from "./comfyUiApi";
-import {
-  getLegacyMigrationStatusMeta,
-  getLegacyProviderKindLabel,
-  listLegacyMigrations,
-  retryLegacyMigration,
-  runAutoLegacyMigration,
-  type LegacyProviderMigrationItem,
-} from "./comfyUiPresetMigrationApi";
 import { saveSettings } from "@/stores/settings";
 import { isAdmin } from "@/stores/auth";
 import { invalidateNodeModels } from "@/nodes/nodeCore/nodeAi";
@@ -459,7 +348,6 @@ const providerDebugDialog = defineAsyncComponent(() => import("../developer/prov
 const comfyUiInstanceDialog = shallowRef<Component>();
 const comfyUiWorkflowsDialog = shallowRef<Component>();
 const comfyUiAuthorizedEndpointsDialog = shallowRef<Component>();
-const comfyUiLegacyManualMigrationDialog = shallowRef<Component>();
 const mediaProviderDialog = shallowRef<Component>();
 const editProviderDialog = shallowRef<Component>();
 
@@ -471,23 +359,6 @@ const loaded = ref(false);
 const comfyInstances = ref<ComfyUiInstance[]>([]);
 const groupedInstances = computed(() => groupComfyUiInstances(comfyInstances.value));
 const comfyLoadError = ref("");
-const legacyMigrations = ref<LegacyProviderMigrationItem[]>([]);
-const migrationLoadError = ref("");
-// 已迁入实例的供应商只通过实例管理，旧标识仍用于解析已有画布。
-const migratedComfyProviderIds = computed(() => new Set(
-  legacyMigrations.value
-    .filter((item) => item.status === "migrated" && item.targetInstanceId)
-    .map((item) => item.legacyProviderId),
-));
-const visibleMigrations = computed(() =>
-  legacyMigrations.value.filter((item) => !migratedComfyProviderIds.value.has(item.legacyProviderId)),
-);
-const showMigrations = computed(() => visibleMigrations.value.length > 0 || !!migrationLoadError.value);
-const rerunningMigrations = ref(false);
-const retryingProviderId = ref("");
-const retryEndpointOverrides = ref<Record<string, string>>({});
-const manualMigrationVisible = ref(false);
-const activeManualMigrationItem = ref<LegacyProviderMigrationItem>();
 const instanceDialogVisible = ref(false);
 const instanceDialogScope = ref<ComfyUiInstanceScope>("personal");
 const editingInstance = ref<ComfyUiInstance>();
@@ -499,9 +370,6 @@ const testingInstanceId = ref("");
 const deletingInstanceId = ref("");
 
 const providers = ref<MediaProvider[]>([]);
-const httpProviders = computed(() =>
-  providers.value.filter((provider) => !migratedComfyProviderIds.value.has(provider.id)),
-);
 const providerDialogVisible = ref(false);
 const editorVisible = ref(false);
 const addMode = ref<"builtin" | "custom">("builtin");
@@ -527,16 +395,6 @@ onBeforeUnmount(() => {
 async function loadAll() {
   const request = ++loadRequest;
   comfyLoadError.value = "";
-  migrationLoadError.value = "";
-  // 先触发一次幂等旧供应商迁移检查，确保自动迁移创建的实例立即可见
-  const migrationsResult = await Promise.allSettled([listLegacyMigrations(true)]);
-  if (request !== loadRequest) return;
-  if (migrationsResult[0].status === "fulfilled") {
-    legacyMigrations.value = migrationsResult[0].value.items ?? [];
-  } else {
-    migrationLoadError.value = extractApiError(migrationsResult[0].reason, "读取旧供应商迁移状态失败");
-  }
-
   const [instancesResult, providersResult] = await Promise.allSettled([
     listComfyUiInstances(),
     axios.get<{ data: MediaProvider[] }>("/api/providers/media/list"),
@@ -555,73 +413,6 @@ async function loadAll() {
     ElMessage.error(extractApiError(providersResult.reason, "读取媒体供应商失败"));
   }
   loaded.value = true;
-}
-
-async function rerunAutoMigrations() {
-  if (rerunningMigrations.value) return;
-  rerunningMigrations.value = true;
-  try {
-    if (migrationLoadError.value) {
-      await loadAll();
-      return;
-    }
-    const legacyProviderIds = visibleMigrations.value.map((item) => item.legacyProviderId);
-    if (!legacyProviderIds.length) return;
-    const res = await runAutoLegacyMigration({ legacyProviderIds });
-    legacyMigrations.value = res.items ?? [];
-    comfyInstances.value = await listComfyUiInstances();
-    invalidateNodeModels("media");
-    window.dispatchEvent(new Event("toonflow:provider-config-changed"));
-    ElMessage.success("已完成旧供应商迁移检查");
-  } catch (error) {
-    ElMessage.error(extractApiError(error, "重新检查旧供应商迁移失败"));
-  } finally {
-    rerunningMigrations.value = false;
-  }
-}
-
-async function retrySingleMigration(item: LegacyProviderMigrationItem) {
-  if (retryingProviderId.value || rerunningMigrations.value) return;
-  retryingProviderId.value = item.legacyProviderId;
-  try {
-    const endpointUrl = retryEndpointOverrides.value[item.legacyProviderId]?.trim();
-    const updated = await retryLegacyMigration(
-      item.legacyProviderId,
-      endpointUrl ? { endpointUrl } : undefined,
-    );
-    const idx = legacyMigrations.value.findIndex((each) => each.legacyProviderId === updated.legacyProviderId);
-    if (idx >= 0) {
-      legacyMigrations.value.splice(idx, 1, updated);
-    } else {
-      legacyMigrations.value.push(updated);
-    }
-    comfyInstances.value = await listComfyUiInstances();
-    invalidateNodeModels("media");
-    window.dispatchEvent(new Event("toonflow:provider-config-changed"));
-    if (updated.status === "migrated") {
-      ElMessage.success(`「${updated.legacyLabel}」已成功迁移到 ComfyUI 实例`);
-    } else {
-      ElMessage.warning(updated.errorMessage || "迁移仍未通过，请根据错误原因修复后重试");
-    }
-  } catch (error) {
-    ElMessage.error(extractApiError(error, "重试迁移失败"));
-  } finally {
-    retryingProviderId.value = "";
-  }
-}
-
-function openManualMigration(item: LegacyProviderMigrationItem) {
-  comfyUiLegacyManualMigrationDialog.value ??= defineAsyncComponent(
-    () => import("./comfyUiLegacyManualMigrationDialog.vue"),
-  );
-  activeManualMigrationItem.value = item;
-  manualMigrationVisible.value = true;
-}
-
-function onManualMigrated() {
-  invalidateNodeModels("media");
-  window.dispatchEvent(new Event("toonflow:provider-config-changed"));
-  void loadAll();
 }
 
 function openCreateInstance(scope: ComfyUiInstanceScope) {
@@ -812,51 +603,6 @@ function saveProviderItem(provider: MediaProvider) {
       margin-bottom: 4px;
     }
 
-    .migrationList {
-      display: flex;
-      flex-direction: column;
-      gap: 10px;
-
-      .migrationCard {
-        .migrationHeader {
-          display: flex;
-          align-items: flex-start;
-          justify-content: space-between;
-          flex-wrap: wrap;
-          gap: 10px;
-
-          .migrationTitleGroup {
-            display: flex;
-            flex-direction: column;
-            gap: 4px;
-
-            .migrationHeading {
-              display: flex;
-              align-items: center;
-              flex-wrap: wrap;
-              gap: 8px;
-            }
-          }
-        }
-
-        .migrationAlert {
-          margin-top: 10px;
-        }
-
-        .retryOverrideRow {
-          margin-top: 10px;
-          max-width: 460px;
-        }
-
-        .aliasList {
-          display: flex;
-          align-items: center;
-          flex-wrap: wrap;
-          gap: 6px;
-          margin-top: 10px;
-        }
-      }
-    }
 
     .emptyInstances {
       padding: 8px 0;

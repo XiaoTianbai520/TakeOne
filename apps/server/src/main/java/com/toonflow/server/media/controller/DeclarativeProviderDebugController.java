@@ -18,7 +18,6 @@ import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestAttribute;
 import org.springframework.web.bind.annotation.RestController;
@@ -27,7 +26,6 @@ import org.springframework.web.bind.annotation.RestController;
  * Phase 3 管理员声明式媒体供应商在线调试台（接管 2 个 /api/providers/debug/* 接口）。
  */
 @RestController
-@ConditionalOnProperty(name = "toonflow.media.engine", havingValue = "java", matchIfMissing = true)
 public class DeclarativeProviderDebugController {
 
     private static final int MAX_BODY_BYTES = 16 * 1024 * 1024;
@@ -72,6 +70,10 @@ public class DeclarativeProviderDebugController {
             @RequestAttribute(CurrentUser.ATTRIBUTE) CurrentUser current) throws IOException {
         current.requireAdmin();
         JsonNode body = requests.object(requests.body(request, MAX_BODY_BYTES));
+        if (!body.path("revision").isTextual() || body.get("revision").textValue().isBlank()
+                || body.has("source") || body.has("config") || body.has("request")) {
+            throw new BusinessException(400, "请提交已安装模板的 revision 和当前调试参数", null);
+        }
         String mediaType = body.path("mediaType").asText("image");
 
         response.setStatus(HttpServletResponse.SC_OK);
@@ -96,7 +98,7 @@ public class DeclarativeProviderDebugController {
             writeNdjson(out, Map.of("type", "error", "status", ex.getStatus(), "message", ex.getMessage()));
         } catch (RuntimeException ex) {
             writeNdjson(out, Map.of("type", "error", "message",
-                    ex.getMessage() == null ? "调试运行失败" : ex.getMessage()));
+                    "调试运行失败"));
         } finally {
             writeNdjson(out, Map.of("type", "done"));
             deleteQuietly(tempRoot);

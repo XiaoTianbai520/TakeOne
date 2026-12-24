@@ -1,7 +1,7 @@
 package com.toonflow.server.service.asset;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.annotation.JsonAlias;
+import com.fasterxml.jackson.annotation.JsonAnySetter;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import java.util.List;
 import java.util.Map;
@@ -77,15 +77,15 @@ public final class AssetDtos {
         }
     }
 
-    /**
-     * 复制为项目副本（统一 #26 / #28）：同时兼容 {@code targetProjectId} 与 {@code projectId} 别名；
-     * {@code idempotencyKey} 可选——显式提供时按 (用户, 幂等键) 严格重放/冲突，缺省时按目标项目内活动副本自然去重。
-     */
-    public record CopyAssetRequest(Long targetProjectId, Long projectId, String idempotencyKey,
-            @JsonAlias("scope") String targetScope, JsonNode folderId, String name, Boolean preserveWorkflow) {
-        public CopyAssetRequest(Long targetProjectId, Long projectId, String idempotencyKey) {
-            this(targetProjectId, projectId, idempotencyKey, null, null, null, null);
+    private interface StrictAssetRequest {
+        @JsonAnySetter
+        default void rejectUnknownField(String field, Object value) {
+            throw new IllegalArgumentException("不支持的素材参数 " + field);
         }
+    }
+
+    /** 复制到指定项目，同一个用户提供相同的幂等键时重放结果，缺省按目标项目内活动副本去重。 */
+    public record CopyAssetRequest(Long targetProjectId, String idempotencyKey) implements StrictAssetRequest {
     }
 
     /**
@@ -94,9 +94,9 @@ public final class AssetDtos {
      * expectedVersion 可选：传入时须等于来源当前版本，同空间更新以该版本做 CAS；
      * idempotencyKey 可选：服务端校验长度与控制字符。
      */
-    public record SaveGeneratedAssetRequest(@JsonAlias("targetScope") String scope,
-            @JsonAlias("targetProjectId") Long projectId, JsonNode folderId, String name,
-            Boolean preserveWorkflow, Long expectedVersion, String idempotencyKey) {
+    public record SaveGeneratedAssetRequest(String scope,
+            Long projectId, JsonNode folderId, String name,
+            Boolean preserveWorkflow, Long expectedVersion, String idempotencyKey) implements StrictAssetRequest {
     }
 
     /**

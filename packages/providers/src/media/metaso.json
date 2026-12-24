@@ -1,0 +1,95 @@
+{
+  "id": "metaso",
+  "label": "秘塔版MiniMax H3",
+  "version": "2.0.0",
+  "readme": "秘塔科技提供高性价比的 MiniMax H3 视频生成服务：768P 仅 0.09 元/秒，2K 仅 0.15 元/秒。支持原生 2K、音画同步，API 兼容 OpenAI 协议，同时支持 ComfyUI、无限画布，无需自行部署 GPU。\n \n 👉 点击 [前往平台](https://metaso.cn/minimax-h3/?s=toon) 获取密钥",
+  "baseUrl": "https://metaso.cn/api/minimax",
+  "baseUrlConfigField": "baseUrl",
+  "auth": {
+    "type": "bearer",
+    "apiKeyField": "apiKey"
+  },
+  "rules": [
+    {
+      "type": "input",
+      "field": "apiKey",
+      "title": "API Key",
+      "value": "",
+      "props": {
+        "type": "password",
+        "showPassword": true,
+        "autocomplete": "off"
+      }
+    },
+    {
+      "type": "input",
+      "field": "baseUrl",
+      "title": "请求地址",
+      "value": "https://metaso.cn/api/minimax",
+      "props": {
+        "placeholder": "https://metaso.cn/api/minimax"
+      }
+    }
+  ],
+  "endpoints": {
+    "video": {
+      "inputFormat": "mediaContent",
+      "method": "POST",
+      "path": "/v2/video_generation",
+      "body": {
+        "model": "{{model}}",
+        "content": "{{mediaContent}}",
+        "duration": "{{duration}}",
+        "resolution": "{{resolution}}",
+        "ratio": "{{ratio}}"
+      },
+      "poll": {
+        "path": "/v2/query/video_generation/{{taskId}}",
+        "taskIdPath": "task_id",
+        "statusPath": "task.status",
+        "intervalMs": 5000,
+        "maxAttempts": 120
+      },
+      "resultUrlPath": "task.content.url"
+    }
+  },
+  "models": [
+    {
+      "id": "MiniMax-H3",
+      "label": "MiniMax-H3",
+      "type": "video",
+      "mode": [
+        "text",
+        "startFrameOptional",
+        [
+          "imageReference:9",
+          "videoReference:3",
+          "audioReference:3"
+        ]
+      ],
+      "audio": "optional",
+      "durationResolutionMap": [
+        {
+          "duration": [
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15
+          ],
+          "resolution": [
+            "768P",
+            "2K"
+          ]
+        }
+      ]
+    }
+  ]
+}

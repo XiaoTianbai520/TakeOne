@@ -178,13 +178,13 @@ test("ComfyUI 实例任务队列展示、排队与运行取消及画布刷新重
     data: { name: "队列重连项目" },
   });
   await expect(projResp).toBeOK();
-  const projectData = ((await projResp.json()) as { data: { directory: string; path: string } }).data;
+  const projectData = ((await projResp.json()) as { data: { id: number } }).data;
 
   // 2. 挂起 ComfyUI 历史完成态，提交 1 个运行中任务 + 1 个排队中任务
   holdHistory = true;
   const submit1 = await page.request.post("/api/ai/media/tasks", {
     data: {
-      directory: projectData.directory,
+      projectId: projectData.id,
       mediaType: "image",
       providerId: instanceId,
       modelId: "queueE2eModel",
@@ -204,7 +204,7 @@ test("ComfyUI 实例任务队列展示、排队与运行取消及画布刷新重
 
   const submit2 = await page.request.post("/api/ai/media/tasks", {
     data: {
-      directory: projectData.directory,
+      projectId: projectData.id,
       mediaType: "image",
       providerId: instanceId,
       modelId: "queueE2eModel",
@@ -270,6 +270,8 @@ test("ComfyUI 实例任务队列展示、排队与运行取消及画布刷新重
   await page.keyboard.type("画布刷新重连恢复任务");
   await page.waitForTimeout(1200);
 
+  await imageNode.locator(".promptCard .el-select.modelSelect").click();
+  await page.getByRole("option", { name: "队列验证模型" }).click();
   const beforeCanvasSubmit = submittedPrompts.length;
   await page.getByRole("button", { name: "生成图片", exact: true }).click();
 

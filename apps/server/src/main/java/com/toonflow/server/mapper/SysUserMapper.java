@@ -17,6 +17,10 @@ public interface SysUserMapper extends BaseMapper<SysUser> {
     @Select("SELECT pg_advisory_xact_lock(#{key})::text")
     String lockRegistration(@Param("key") long key);
 
+    /** 同一 Schema 的角色变更和禁用共用事务锁，跨服务实例保护最后一名活跃管理员。 */
+    @Select("SELECT pg_advisory_xact_lock(hashtext(current_schema()), hashtext('sys_user.admin'))::text")
+    String lockAdminChanges();
+
     @Select("SELECT count(*) FROM sys_user WHERE role = 'admin' AND status = 'active'")
     long countActiveAdmins();
 }

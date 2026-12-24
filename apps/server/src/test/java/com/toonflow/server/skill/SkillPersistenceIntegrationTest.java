@@ -9,10 +9,8 @@ import com.toonflow.server.ToonflowServerApplication;
 import com.toonflow.server.agent.tools.AgentToolContext;
 import com.toonflow.server.agent.tools.SkillToolkit;
 import com.toonflow.server.common.BusinessException;
-import com.toonflow.server.common.PathSandbox;
 import com.toonflow.server.common.PerPathMutexQueue;
 import com.toonflow.server.mapper.SkillMetaMapper;
-import com.toonflow.server.service.DataSnapshotSyncService;
 import com.toonflow.server.service.skill.SkillPackage;
 import com.toonflow.server.service.skill.SkillRepository;
 import com.toonflow.server.service.skill.SkillService;
@@ -193,7 +191,7 @@ class SkillPersistenceIntegrationTest extends AbstractServerIntegrationTest {
         if (projectId != null) {
             builder.projectId(projectId);
         }
-        return new SkillToolkit(builder.build(), bean(SkillService.class), bean(PathSandbox.class),
+        return new SkillToolkit(builder.build(), bean(SkillService.class),
                 bean(ObjectMapper.class));
     }
 
@@ -233,9 +231,7 @@ class SkillPersistenceIntegrationTest extends AbstractServerIntegrationTest {
                 "--spring.flyway.default-schema=" + schema,
                 "--spring.flyway.create-schemas=false",
                 "--toonflow.data-dir=" + dataDir,
-                "--TOONFLOW_INTERNAL_TOKEN=" + INTERNAL_TOKEN,
-                "--spring.web.resources.static-locations=" + staticDirectory().toUri(),
-                "--toonflow.snapshot.enabled=false"
+                "--spring.web.resources.static-locations=" + staticDirectory().toUri()
         };
         return application.run(args);
     }
@@ -256,7 +252,7 @@ class SkillPersistenceIntegrationTest extends AbstractServerIntegrationTest {
     private SkillService newSkillService(ObjectStorage objectStorage) {
         return new SkillService(bean(SkillPackage.class), bean(SkillMetaMapper.class), bean(ObjectMapper.class),
                 bean(PlatformTransactionManager.class), bean(SkillRepository.class), objectStorage,
-                bean(ProjectAccessService.class), new PerPathMutexQueue(), bean(DataSnapshotSyncService.class),
+                bean(ProjectAccessService.class), new PerPathMutexQueue(),
                 "packages/skills");
     }
 
@@ -426,7 +422,7 @@ class SkillPersistenceIntegrationTest extends AbstractServerIntegrationTest {
             SkillService freshSkillService = secondary.getBean(SkillService.class);
             SkillToolkit freshToolkit = new SkillToolkit(
                     AgentToolContext.builder(aliceId, "logical://skill-it-fresh").projectId(projectId).build(),
-                    freshSkillService, secondary.getBean(PathSandbox.class), secondary.getBean(ObjectMapper.class));
+                    freshSkillService, secondary.getBean(ObjectMapper.class));
             JsonNode freshToolSkills = JSON.readTree(freshToolkit.skillOperator("list", null, null, null, null))
                     .path("skills");
             assertThat(findSkill(freshToolSkills, name)).isNotNull();

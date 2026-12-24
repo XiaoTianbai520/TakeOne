@@ -12,35 +12,22 @@ import com.toonflow.server.agent.runtime.AgentExecutionService;
 import com.toonflow.server.agent.runtime.AgentModelFactory;
 import com.toonflow.server.agent.runtime.AgentSessionService;
 import com.toonflow.server.agent.runtime.MentionSourceService;
-import com.toonflow.server.common.PathSandbox;
-import com.toonflow.server.controller.proxy.AgentProxyController;
-import com.toonflow.server.controller.proxy.MediaProxyController;
+import com.toonflow.server.config.RuntimeConfiguration;
 import com.toonflow.server.media.controller.MediaGenerationController;
 import com.toonflow.server.media.service.DeclarativeMediaProviderEngine;
 import com.toonflow.server.media.service.MediaTaskService;
-import com.toonflow.server.proxy.AgentRuntimeClient;
 import com.toonflow.server.proxy.ProxyRequests;
 import com.toonflow.server.proxy.UserStreamRegistry;
 import com.toonflow.server.proxy.WorkspaceGuard;
 import com.toonflow.server.service.skill.SkillService;
 import com.toonflow.server.service.workspacefile.WorkspaceFileService;
-import java.lang.reflect.Method;
-import java.util.HashSet;
-import java.util.Set;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.PostMapping;
 
-/**
- * 灰度路由条件验证（不依赖数据库）：
- * 1. 默认与 {@code toonflow.agent.engine=agentscope} 时加载 Java AgentController / AiGenerateController，
- *    禁用 Legacy 代理控制器；
- * 2. {@code toonflow.agent.engine=legacy} 时切回 AgentProxyController / LegacyAiGenerateProxyController；
- * 3. 无论何种引擎开关，MediaProxyController 及其 5 个 {@code /api/ai/media/*} 接口始终保留且不受影响。
- */
 class AgentRoutingConditionTest {
 
     @Configuration
@@ -53,11 +40,6 @@ class AgentRoutingConditionTest {
         @Bean
         ProxyRequests proxyRequests() {
             return mock(ProxyRequests.class);
-        }
-
-        @Bean
-        AgentRuntimeClient agentRuntimeClient() {
-            return mock(AgentRuntimeClient.class);
         }
 
         @Bean
@@ -101,16 +83,11 @@ class AgentRoutingConditionTest {
         }
 
         @Bean
-        PathSandbox pathSandbox() {
-            return mock(PathSandbox.class);
-        }
-
-                @Bean
         WorkspaceFileService workspaceFileService() {
             return mock(WorkspaceFileService.class);
         }
 
-@Bean
+        @Bean
         ObjectMapper objectMapper() {
             return new ObjectMapper();
         }
@@ -129,13 +106,11 @@ class AgentRoutingConditionTest {
     private ApplicationContextRunner baseRunner() {
         return new ApplicationContextRunner()
                 .withUserConfiguration(
+                        RuntimeConfiguration.class,
                         StubDependenciesConfig.class,
                         AgentController.class,
                         AiGenerateController.class,
-                        MediaGenerationController.class,
-                        AgentProxyController.class,
-                        MediaProxyController.class,
-                        MediaProxyController.LegacyAiGenerateProxyController.class);
+                        MediaGenerationController.class);
     }
 
     @Test
@@ -144,62 +119,25 @@ class AgentRoutingConditionTest {
             assertThat(context).hasSingleBean(AgentController.class);
             assertThat(context).hasSingleBean(AiGenerateController.class);
             assertThat(context).hasSingleBean(MediaGenerationController.class);
-            assertThat(context).doesNotHaveBean(AgentProxyController.class);
-            assertThat(context).doesNotHaveBean(MediaProxyController.LegacyAiGenerateProxyController.class);
-            assertThat(context).doesNotHaveBean(MediaProxyController.class);
         });
     }
 
-    @Test
-    void explicitAgentScopePropertyEnablesJavaControllers() {
-        baseRunner()
-                .withPropertyValues("toonflow.agent.engine=agentscope", "toonflow.media.engine=java")
-                .run(context -> {
-                    assertThat(context).hasSingleBean(AgentController.class);
-                    assertThat(context).hasSingleBean(AiGenerateController.class);
-                    assertThat(context).hasSingleBean(MediaGenerationController.class);
-                    assertThat(context).doesNotHaveBean(AgentProxyController.class);
-                    assertThat(context).doesNotHaveBean(MediaProxyController.LegacyAiGenerateProxyController.class);
-                    assertThat(context).doesNotHaveBean(MediaProxyController.class);
-                });
-    }
-
-    @Test
-    void legacyPropertiesSwitchBackToBunProxyControllers() {
-        baseRunner()
-                .withPropertyValues("toonflow.agent.engine=legacy", "toonflow.media.engine=legacy")
-                .run(context -> {
-                    assertThat(context).doesNotHaveBean(AgentController.class);
-                    assertThat(context).doesNotHaveBean(AiGenerateController.class);
-                    assertThat(context).doesNotHaveBean(MediaGenerationController.class);
-                    assertThat(context).hasSingleBean(AgentProxyController.class);
-                    assertThat(context).hasSingleBean(MediaProxyController.LegacyAiGenerateProxyController.class);
-                    assertThat(context).hasSingleBean(MediaProxyController.class);
-                });
-    }
-
-    @Test
-    void mediaProxyControllerPreservesAllFiveMediaEndpoints() {
-        Set<String> routes = new HashSet<>();
-        for (Method method : MediaProxyController.class.getDeclaredMethods()) {
-            GetMapping get = method.getAnnotation(GetMapping.class);
-            if (get != null) {
-                for (String path : get.value()) {
-                    routes.add("GET " + path);
-                }
-            }
-            PostMapping post = method.getAnnotation(PostMapping.class);
-            if (post != null) {
-                for (String path : post.value()) {
-                    routes.add("POST " + path);
-                }
-            }
-        }
-        assertThat(routes).containsExactlyInAnyOrder(
-                "GET /api/ai/media/models",
-                "POST /api/ai/media/generate",
-                "POST /api/ai/media/price",
-                "POST /api/ai/media/balance",
-                "GET /api/ai/media/balanceEvents");
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "toonflow.agent.engine=legacy", "toonflow.media.engine=legacy",
+            "TOONFLOW_MEDIA_ENGINE=java", "TOONFLOW_AGENT_ENGINE=agentscope",
+            "toonflow.snapshot.enabled=false", "TOONFLOW_SNAPSHOT_BACKOFF_MS=1",
+            "TOONFLOW_AGENT_RUNTIME_PORT=3002", "TOONFLOW_TRUSTED_INTERNAL_HOSTS=localhost",
+            "TOONFLOW_INTERNAL_TOKEN=sensitive"
+    })
+    void rejectsRetiredRuntimeSettingsBeforeStarting(String property) {
+        baseRunner().withPropertyValues(property).run(context -> {
+            assertThat(context).hasFailed();
+            assertThat(context.getStartupFailure())
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining(property.split("=")[0])
+                    .hasMessageContaining("已停用")
+                    .hasMessageNotContaining("sensitive");
+        });
     }
 }

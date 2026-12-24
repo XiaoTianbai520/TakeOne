@@ -290,9 +290,6 @@ public class SkillPackage {
 
     public record Manifest(String name, String version, String displayName, String description, String author,
             String github) {
-        public SkillService.SkillSummary summary(boolean enabled) {
-            return new SkillService.SkillSummary(name, version, displayName, description, author, github, enabled);
-        }
     }
 
     public record Download(String fileName, byte[] bytes) {

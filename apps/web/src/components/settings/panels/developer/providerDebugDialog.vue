@@ -3,16 +3,16 @@
     <div class="providerDebug" :class="{ hasProvider: !!provider }">
       <div class="sourceBar">
         <div class="sourceInfo">
-          <el-text tag="strong">{{ fileName || '选择本地供应商文件' }}</el-text>
-          <el-text size="small" type="info">每次运行自动读取文件最新内容{{ modifiedAt ? ` · ${modifiedAt}` : '' }}</el-text>
+          <el-text tag="strong">{{ fileName || '选择声明式 JSON 模板' }}</el-text>
+          <el-text size="small" type="info">运行时校验模板版本，使用已安装的配置{{ modifiedAt ? ` · ${modifiedAt}` : '' }}</el-text>
         </div>
-        <el-button v-if="fileName" :icon="IconRefresh" :loading="action === 'refresh'" :disabled="busy" @click="refreshFile">执行并加载配置</el-button>
+        <el-button v-if="fileName" :icon="IconRefresh" :loading="action === 'refresh'" :disabled="busy" @click="refreshFile">校验模板</el-button>
         <el-button :icon="IconFolderOpen" :loading="action === 'select'" :disabled="busy" @click="selectFile">选择文件</el-button>
       </div>
       <div v-if="provider" class="debugBody">
         <section class="parameters" aria-label="调试参数">
           <h3>{{ provider.label }}</h3>
-          <form-create v-model="config" v-model:api="formApi" :rule="formRules" :option="formOptions" />
+          <el-text type="info" size="small">安装后请在媒体模型设置中配置密钥。调试将向供应商发送请求，可能产生费用。</el-text>
           <el-form labelPosition="top" :disabled="busy">
             <el-form-item label="模型">
               <el-select v-model="modelId" placeholder="选择模型" aria-label="调试模型">
@@ -74,27 +74,9 @@
         </section>
         <section class="output" aria-label="调试结果">
           <el-tabs v-model="activeTab" class="resultTabs">
-            <el-tab-pane label="结果预览" name="preview">
-              <div class="mediaPreview">
-                <template v-for="asset in assets" :key="asset.url">
-                  <el-image v-if="asset.type === 'image'" :src="asset.url" fit="contain" :previewSrcList="imagePreviews" previewTeleported />
-                  <video v-else-if="asset.type === 'video'" :src="asset.url" controls preload="metadata" />
-                  <audio v-else :src="asset.url" controls preload="metadata" />
-                </template>
-              </div>
-            </el-tab-pane>
-            <el-tab-pane label="响应数据" name="response"><pre v-if="responseText">{{ responseText }}</pre></el-tab-pane>
+            <el-tab-pane label="调试结果" name="response"><pre v-if="responseText">{{ responseText }}</pre></el-tab-pane>
             <el-tab-pane :label="`请求日志${logs.length ? ` (${logs.length})` : ''}`" name="logs">
-              <el-collapse>
-                <el-collapse-item v-for="log in logs" :key="log.id" :name="log.id">
-                  <template #title>
-                    <div class="logTitle"><el-tag size="small" :type="log.state === 'error' ? 'danger' : log.state === 'success' ? 'success' : 'info'">{{ log.status || log.method }}</el-tag><span>{{ log.url }}</span><small v-if="log.duration !== undefined">{{ log.duration }} ms</small></div>
-                  </template>
-                  <pre>{{ log.method }} {{ log.url }}
-{{ log.request }}
-{{ log.response || log.error }}</pre>
-                </el-collapse-item>
-              </el-collapse>
+              <pre v-for="(log, index) in logs" :key="index">{{ log }}</pre>
             </el-tab-pane>
           </el-tabs>
         </section>
@@ -117,30 +99,22 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from "vue";
 import axios from "axios";
-import formCreate, { type Api, type Options, type Rule } from "../../formCreate";
 import { ElMessage } from "element-plus";
 import { IconFolderOpen, IconRefresh, IconPlus, IconX, IconMusic, IconDownload, IconPlayerPlay, IconPlayerStop } from "@tabler/icons-vue";
-import type { Provider } from "@toonflow/providers";
+import type { MediaProvider } from "../mediaModel/types";
 import { invalidateNodeModels } from "@/nodes/nodeCore/nodeAi";
-import { saveSettings, type MediaProviderSettings } from "@/stores/settings";
 
-type DebugProvider = { id: string; label: string; rules: Rule[]; models: Provider["models"] };
-type DebugLog = { id: number; method: string; url: string; state: string; status?: number; duration?: number; request?: string; response?: string; error?: string };
+type DebugProvider = Pick<MediaProvider, "id" | "label" | "models" | "revision">;
 type FileHandle = { getFile(): Promise<File>; requestPermission?(options: { mode: "read" }): Promise<PermissionState> };
 type SourceFile = { name: string; source: string; lastModified: number };
 const visible = defineModel<boolean>({ default: false });
 const provider = shallowRef<DebugProvider>();
-const formRules = shallowRef<ReturnType<typeof formCreate.copyRules>>([]);
-const formApi = shallowRef<Api>();
-const config = ref<Record<string, unknown>>({});
 const handle = shallowRef<FileHandle>();
 const fileName = ref("");
 const modifiedAt = ref("");
 const source = ref("");
-const installation = shallowRef<{ source: string; id: string }>();
 const action = ref<"" | "select" | "refresh" | "run" | "install">("");
 const busy = computed(() => !!action.value);
-const formOptions = computed<Options>(() => ({ form: { labelPosition: "top", disabled: busy.value }, submitBtn: false, resetBtn: false }));
 const modelId = ref("");
 const activeModel = computed(() => provider.value?.models.find(model => model.id === modelId.value));
 const resolutions = computed(() => [...new Set(activeModel.value?.durationResolutionMap?.flatMap(item => item.resolution) ?? ['720p', '1080p'])]);
@@ -154,12 +128,10 @@ const voice = ref("");
 const extraParameters = ref("");
 const referenceInput = ref<HTMLInputElement>();
 const references = shallowRef<{ file: File; url: string; role: string }[]>([]);
-const assets = shallowRef<{ type: string; url: string }[]>([]);
-const imagePreviews = computed(() => assets.value.filter(item => item.type === "image").map(item => item.url));
-const logs = shallowRef<DebugLog[]>([]);
+const logs = shallowRef<string[]>([]);
 const responseText = ref("");
 const errorMessage = ref("");
-const activeTab = ref("preview");
+const activeTab = ref("response");
 const status = ref<"" | "失败" | "已选择文件" | "已读取" | "成功" | "运行中…" | "已停止">("");
 const statusLabel = computed(() => ({
   "": "",
@@ -182,7 +154,7 @@ async function readSource(): Promise<SourceFile> {
   if (!handle.value) throw new Error("请先选择供应商文件");
   if (handle.value.requestPermission && await handle.value.requestPermission({ mode: "read" }) !== "granted") throw new Error("请允许读取供应商文件");
   const file = await handle.value.getFile();
-  if (!/\.ts$/i.test(file.name) || file.size > 2 * 1024 * 1024) throw new Error("请选择不超过 2 MB 的 .ts 文件");
+  if (!/\.json$/i.test(file.name) || file.size > 2 * 1024 * 1024) throw new Error("请选择不超过 2 MB 的 .json 文件");
   return { name: file.name, source: await file.text(), lastModified: file.lastModified };
 }
 
@@ -193,9 +165,6 @@ async function refreshProvider() {
   const { data } = await axios.post<{ data: DebugProvider }>("/api/providers/debug/inspect", { source: file.source }, { signal: controller?.signal });
   controller?.signal.throwIfAborted();
   const next = data.data;
-  const values = formApi.value?.formData() ?? config.value;
-  config.value = Object.fromEntries(next.rules.filter(rule => rule.field).map(rule => [rule.field!, next.id === provider.value?.id && rule.field! in values ? values[rule.field!] : rule.value]));
-  if (JSON.stringify(next.rules) !== JSON.stringify(provider.value?.rules)) formRules.value = formCreate.copyRules(next.rules);
   provider.value = next;
   if (!next.models.some(model => model.id === modelId.value)) modelId.value = next.models[0]?.id ?? "";
   fileName.value = file.name;
@@ -212,13 +181,11 @@ async function selectFile() {
   try {
     const picker = (window as Window & { showOpenFilePicker?: (options: unknown) => Promise<FileHandle[]> }).showOpenFilePicker;
     if (!picker) throw new Error("当前环境不支持文件授权，请使用 HTTPS／localhost 下的 Chrome 或 Edge");
-    const [selected] = await picker.call(window, { multiple: false, types: [{ description: "TypeScript 供应商", accept: { "text/plain": [".ts"] } }] });
+    const [selected] = await picker.call(window, { multiple: false, types: [{ description: "声明式 JSON 模板", accept: { "application/json": [".json"] } }] });
     if (!selected) return;
     handle.value = selected;
     fileName.value = (await selected.getFile()).name;
     provider.value = undefined;
-    formRules.value = [];
-    config.value = {};
     source.value = "";
     modifiedAt.value = "";
     clearResults();
@@ -241,8 +208,8 @@ function addReferences(event: Event) {
   const input = event.target as HTMLInputElement;
   const files = [...(input.files ?? [])];
   input.value = "";
-  if (files.some(file => !/^(image|video|audio)\//.test(file.type)) || [...references.value.map(item => item.file), ...files].reduce((sum, file) => sum + file.size, 0) > 32 * 1024 * 1024) {
-    errorMessage.value = "请选择图片、视频或音频，参考素材总量不能超过 32 MB";
+  if (files.some(file => !/^(image|video|audio)\//.test(file.type)) || [...references.value.map(item => item.file), ...files].reduce((sum, file) => sum + file.size, 0) > 10 * 1024 * 1024) {
+    errorMessage.value = "请选择图片、视频或音频，参考素材总量不能超过 10 MB";
     return;
   }
   references.value = [...references.value, ...files.map(file => ({ file, url: URL.createObjectURL(file), role: file.type.startsWith("image/") ? "images" : file.type.startsWith("video/") ? "videos" : "audios" }))];
@@ -260,7 +227,7 @@ async function buildRequest() {
     if (!extra || typeof extra !== "object" || Array.isArray(extra)) throw new Error("更多请求参数必须是 JSON 对象");
   }
   const type = activeModel.value?.type;
-  const request: Record<string, unknown> = { model: modelId.value, [type === "audio" ? "text" : "prompt"]: prompt.value };
+  const request: Record<string, unknown> = { prompt: prompt.value };
   const parameters = type === "image" ? { ratio: ratio.value, size: size.value }
     : type === "video" ? { ratio: ratio.value, resolution: resolution.value, duration: duration.value, generateAudio: generateAudio.value }
     : { voice: voice.value };
@@ -283,12 +250,10 @@ async function buildRequest() {
       items.push(media);
     }
   }
-  return { ...request, ...extra, model: modelId.value };
+  return { ...request, other: extra, providerId: provider.value!.id, revision: provider.value!.revision, modelId: modelId.value, mediaType: type };
 }
 
 function clearResults() {
-  for (const asset of assets.value) if (asset.url.startsWith("blob:")) URL.revokeObjectURL(asset.url);
-  assets.value = [];
   logs.value = [];
   responseText.value = "";
   errorMessage.value = "";
@@ -296,22 +261,15 @@ function clearResults() {
   status.value = "";
 }
 
-function receive(event: Record<string, any>) {
-  if (event.type === "log") {
-    const index = logs.value.findIndex(log => log.id === event.log.id);
-    logs.value = index < 0 ? [...logs.value, event.log] : logs.value.map((log, itemIndex) => itemIndex === index ? event.log : log);
+function receive(event: Record<string, unknown>) {
+  if (event.type === "trace" || event.type === "progress" || event.type === "externalTask") {
+    logs.value = [...logs.value, JSON.stringify(event, null, 2)];
   } else if (event.type === "error") {
-    showError(new Error(event.message));
-    elapsed.value = event.duration;
+    showError(new Error(String(event.message)));
   } else if (event.type === "result") {
-    assets.value = event.assets.map((asset: { type: string; mediaType: string; url: string; data: string; mimeType: string }) => {
-      const url = asset.type === "url" ? asset.url : URL.createObjectURL(new Blob([Uint8Array.from(atob(asset.data), character => character.charCodeAt(0))], { type: asset.mimeType }));
-      return { type: asset.mediaType, url };
-    });
-    responseText.value = event.response;
-    elapsed.value = event.duration;
+    responseText.value = JSON.stringify({ files: event.files }, null, 2);
     status.value = "成功";
-    activeTab.value = "preview";
+    activeTab.value = "response";
   }
 }
 
@@ -327,10 +285,13 @@ async function run() {
     await refreshProvider();
     if (!activeModel.value) throw new Error("供应商没有可调试的媒体模型");
     if (!prompt.value.trim()) throw new Error("请输入提示词");
-    if (formApi.value && !(await formApi.value.validate().catch(() => false))) throw new Error("请检查供应商配置");
+    const { data } = await axios.get<{ data: MediaProvider[] }>("/api/providers/media/list", { signal });
+    const installed = data.data.find(item => item.id === provider.value?.id);
+    if (!installed) throw new Error("请先安装供应商并在媒体模型设置中配置密钥");
+    if (installed.revision !== provider.value?.revision) throw new Error("本地模板与已安装的版本不同，请选择相同版本的 JSON 文件");
     const request = await buildRequest();
     signal.throwIfAborted();
-    const response = await fetch("/api/providers/debug/run", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ source: source.value, config: formApi.value?.formData() ?? config.value, request }), signal });
+    const response = await fetch("/api/providers/debug/run", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(request), signal });
     if (!response.ok) throw new Error((await response.json()).message || "调试请求失败");
     if (!response.body) throw new Error("未收到运行结果");
     const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
@@ -365,17 +326,9 @@ async function install() {
   action.value = "install";
   errorMessage.value = "";
   try {
-    if (installation.value?.source !== source.value) {
-      const { data } = await axios.post("/api/providers/media/add", { source: source.value });
-      if (data.code !== 200 || typeof data.data?.id !== "string") throw new Error(data.message || "安装供应商失败");
-      installation.value = { source: source.value, id: data.data.id };
-      window.dispatchEvent(new CustomEvent("toonflow:plugin-installed", { detail: { type: "provider", name: data.data.id } }));
-    }
-    const id = installation.value.id;
-    await saveSettings(current => {
-      const providers = (current.mediaProviders ?? {}) as Record<string, MediaProviderSettings>;
-      return { mediaProviders: { ...providers, [id]: { ...providers[id], enabled: true, config: formApi.value?.formData() ?? config.value } } };
-    });
+    const { data } = await axios.post("/api/providers/media/add", { source: source.value });
+    if (data.code !== 200 || typeof data.data?.id !== "string") throw new Error(data.message || "安装供应商失败");
+    window.dispatchEvent(new CustomEvent("toonflow:plugin-installed", { detail: { type: "provider", name: data.data.id } }));
     invalidateNodeModels("media");
     ElMessage.success("供应商已安装，可在媒体模型设置中配置使用");
   } catch (error) { showError(error); }
@@ -388,16 +341,12 @@ function reset() {
   for (const reference of references.value) URL.revokeObjectURL(reference.url);
   references.value = [];
   provider.value = undefined;
-  formRules.value = [];
-  formApi.value = undefined;
-  config.value = {};
   handle.value = undefined;
-  installation.value = undefined;
   fileName.value = modifiedAt.value = source.value = modelId.value = prompt.value = "";
   ratio.value = size.value = resolution.value = voice.value = extraParameters.value = "";
   duration.value = undefined;
   generateAudio.value = false;
-  activeTab.value = "preview";
+  activeTab.value = "response";
 }
 watch(visible, value => { if (!value) controller?.abort(); });
 onBeforeUnmount(reset);
@@ -478,22 +427,6 @@ onBeforeUnmount(reset);
         :deep(.el-tabs__content) { overflow-y: auto; overscroll-behavior: contain; }
       }
       pre { margin: 0; font-size: 12px; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; }
-      .mediaPreview {
-        display: flex;
-        flex-direction: column;
-        gap: 12px;
-        .el-image, video { width: 100%; max-height: 440px; object-fit: contain; border-radius: var(--el-border-radius-base); }
-        audio { width: 100%; }
-      }
-      .logTitle {
-        display: flex;
-        align-items: center;
-        width: 100%;
-        min-width: 0;
-        gap: 8px;
-        span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-        small { flex-shrink: 0; margin-left: auto; color: var(--el-text-color-secondary); }
-      }
     }
   }
 

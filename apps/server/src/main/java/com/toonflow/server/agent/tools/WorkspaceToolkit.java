@@ -49,7 +49,7 @@ public class WorkspaceToolkit {
             @ToolParam(name = "limit", description = "可选，最多读取行数（1..2000，默认 500）", required = false) Integer limit
     ) {
         try {
-            TextSnapshotView snapshot = fileService.readSnapshot(projectId(), "", path, MAX_SNAPSHOT_BYTES, context.userId());
+            TextSnapshotView snapshot = fileService.readSnapshot(projectId(), path, MAX_SNAPSHOT_BYTES, context.userId());
             String text = snapshot.text() == null ? "" : snapshot.text();
             String[] lines = text.isEmpty() ? new String[0] : text.split("\n", -1);
 
@@ -82,13 +82,12 @@ public class WorkspaceToolkit {
         try {
             FileListing listing = fileService.list(
                     projectId(),
-                    "",
                     path == null ? "" : path,
                     false,
                     context.userId()
             );
             return toJson(Map.of(
-                    "directory", listing.directory(),
+                    "projectId", listing.projectId(),
                     "empty", listing.empty(),
                     "entries", listing.entries()
             ));
@@ -107,7 +106,6 @@ public class WorkspaceToolkit {
             byte[] bytes = (content == null ? "" : content).getBytes(StandardCharsets.UTF_8);
             FileWriteResult result = fileService.write(
                     projectId(),
-                    "",
                     path,
                     context.userId(),
                     new ByteArrayInputStream(bytes),
@@ -133,7 +131,7 @@ public class WorkspaceToolkit {
             throw new IllegalArgumentException("oldText 不能为空");
         }
         try {
-            TextSnapshotView snapshot = fileService.readSnapshot(projectId(), "", path, MAX_SNAPSHOT_BYTES, context.userId());
+            TextSnapshotView snapshot = fileService.readSnapshot(projectId(), path, MAX_SNAPSHOT_BYTES, context.userId());
             String current = snapshot.text() == null ? "" : snapshot.text();
             String revision = snapshot.revision();
 
@@ -150,7 +148,6 @@ public class WorkspaceToolkit {
             byte[] bytes = updated.getBytes(StandardCharsets.UTF_8);
             FileWriteResult result = fileService.write(
                     projectId(),
-                    "",
                     path,
                     context.userId(),
                     new ByteArrayInputStream(bytes),
@@ -177,7 +174,7 @@ public class WorkspaceToolkit {
     ) {
         requireWritable();
         try {
-            WorkspaceFileService.ImageImportResult result = fileService.importImage(projectId(), "", "", url, context.userId());
+            WorkspaceFileService.ImageImportResult result = fileService.importImage(projectId(), "", url, context.userId());
             return "图片已保存到工作区：" + result.path() + "\nMIME 类型：" + result.mimeType() + "\n![下载图片](<" + result.path() + ">)";
         } catch (IOException ex) {
             throw new IllegalStateException("下载图片失败：" + ex.getMessage(), ex);

@@ -17,7 +17,6 @@
         </el-form-item>
         <el-form-item label="模型类型">
           <el-select v-model="draft.type" aria-label="模型类型">
-            <el-option v-if="model?.type === 'text'" value="text" label="文本（旧配置）" disabled />
             <el-option v-for="item in modelTypes" :key="item.value" :value="item.value" :label="item.label" />
           </el-select>
         </el-form-item>

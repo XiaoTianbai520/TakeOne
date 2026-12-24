@@ -1,6 +1,6 @@
 import { createServer } from "node:http";
 import { expect, test } from "@playwright/test";
-import { loginOrBootstrapAdmin } from "./e2eAdmin";
+import { installCreatorPresets } from "./comfyuiPresetFixture";
 
 const validPng = Buffer.from([
   0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
@@ -175,100 +175,8 @@ test.afterAll(() => {
   mockComfy.close();
 });
 
-test("ComfyUI MiniMax H3 五模式预设、旧 h3Local3060 自动迁移与旧视频画布直接生成", async ({ page, request }) => {
-  const admin = await loginOrBootstrapAdmin(page);
-  expect(admin.role).toBe("admin");
-  const adminCookies = await page.context().cookies();
-  const adminSessionCookie = adminCookies.find((c) => c.name === "takeOneSession");
-  expect(adminSessionCookie?.value).toBeTruthy();
-
-  // 管理员先授权 mock H3 ComfyUI 地址
-  const authRes = await request.post("/api/comfyui/authorized-endpoints", {
-    headers: { Cookie: `takeOneSession=${adminSessionCookie!.value}` },
-    data: { endpointUrl: comfyUrl, description: "E2E MiniMax H3 Mock ComfyUI" },
-  });
-  await expect(authRes).toBeOK();
-
-  // 注册独立创作者账号
-  const creatorUsername = `h3_e2e_${Date.now().toString(36)}`;
-  const creatorPassword = "H3E2E-Pass-98765!";
-  await expect(await page.request.post("/api/auth/register", {
-    data: { username: creatorUsername, password: creatorPassword },
-  })).toBeOK();
-  await expect(await page.request.post("/api/auth/login", {
-    data: { username: creatorUsername, password: creatorPassword },
-  })).toBeOK();
-
-  // 1. 植入旧版 h3Local3060 并配置个人连接地址指向 mock ComfyUI
-  const addLegacyH3 = await page.request.post("/api/providers/media/add", {
-    data: {
-      source: JSON.stringify({
-        id: "h3Local3060",
-        label: "本地 MiniMax H3 · RTX3060 五模式",
-        protocol: "comfyui",
-        baseUrl: "https://example.com",
-        models: [
-          { id: "h3T2v", label: "H3 文生视频", type: "video" },
-          { id: "h3I2v", label: "H3 首帧图生视频", type: "video" },
-          { id: "h3Fl2v", label: "H3 首尾帧生视频", type: "video" },
-          { id: "h3L2v", label: "H3 尾帧生视频", type: "video" },
-          { id: "h3R2v", label: "H3 参考生视频", type: "video" },
-        ],
-        comfyui: {
-          workflows: {
-            h3T2v: {
-              graph: { "14": { class_type: "SaveVideo", inputs: {} } },
-              outputNode: "14",
-            },
-          },
-        },
-      }),
-    },
-  });
-  await expect(addLegacyH3).toBeOK();
-
-  const settingsGet = await page.request.get("/api/settings/get");
-  await expect(settingsGet).toBeOK();
-  const currentSettings = ((await settingsGet.json()) as { data: Record<string, unknown> }).data;
-  const mediaProviders = (currentSettings.mediaProviders ?? {}) as Record<string, Record<string, unknown>>;
-  mediaProviders.h3Local3060 = {
-    ...(mediaProviders.h3Local3060 ?? {}),
-    enabled: true,
-    config: { baseUrl: comfyUrl },
-  };
-  await expect(await page.request.put("/api/settings/save", {
-    data: {
-      settings: {
-        ...currentSettings,
-        providers: [{
-          id: "local",
-          label: "测试文本模型",
-          protocol: "openai-completions",
-          apiUrl: "http://127.0.0.1:1/v1",
-          apiKey: "local-only",
-          enabled: true,
-          models: [{ id: "studio", label: "测试助手" }],
-        }],
-        mediaProviders,
-      },
-    },
-  })).toBeOK();
-
-  // 2. 自动迁移成功后直接展示实例，不再保留旧供应商区和分隔线。
-  await page.goto("/#/home");
-  await page.reload();
-  await page.getByRole("button", { name: "设置", exact: true }).click();
-  await page.getByRole("button", { name: "媒体模型供应商", exact: true }).click();
-
-  const migratedCard = page.locator(".instanceCard", { hasText: comfyUrl }).first();
-  await expect(migratedCard).toBeVisible({ timeout: 20000 });
-  await expect(page.locator(".mediaProviderPanel > :first-child")).toHaveAccessibleName("ComfyUI 服务实例");
-  await expect(page.getByRole("heading", { name: "旧供应商迁移与兼容" })).toHaveCount(0);
-  await expect(page.locator(".mediaProviderPanel")).not.toContainText("h3Local3060");
-
-  // 3. 打开迁移后的 ComfyUI 实例工作流与「安装内置预设」，核实 MiniMax H3 家族 5 种预设
-  await migratedCard.getByRole("button", { name: "管理工作流" }).click();
-
+test("ComfyUI MiniMax H3 五模式预设安装与视频画布生成", async ({ page }) => {
+  const instanceId = await installCreatorPresets(page, comfyUrl, "minimaxH3", 5);
   const workflowsDialog = page.getByRole("dialog", { name: /ComfyUI 工作流/ });
   await expect(workflowsDialog).toBeVisible();
   for (const modelId of ["h3T2v", "h3I2v", "h3Fl2v", "h3L2v", "h3R2v"]) {
@@ -284,31 +192,31 @@ test("ComfyUI MiniMax H3 五模式预设、旧 h3Local3060 自动迁移与旧视
   }
   await presetDialog.getByRole("button", { name: "关闭", exact: true }).click();
 
-  // 4. 新建项目并写入包含旧版 ["h3Local3060","h3T2v"] 与 ["h3Local3060","h3L2v"] 的既有视频画布
+  // 新建项目并写入包含[instanceId,"h3T2v"] 与 [instanceId,"h3L2v"] 的既有视频画布
   const createProjRes = await page.request.post("/api/workspaces/projects", {
-    data: { name: "旧版H3视频画布兼容验证" },
+    data: { name: "H3视频画布验证" },
   });
   await expect(createProjRes).toBeOK();
-  const project = ((await createProjRes.json()) as { data: { id: number; directory: string } }).data;
+  const project = ((await createProjRes.json()) as { data: { id: number } }).data;
 
   await expect(await page.request.put(
-    `/api/workspaces/files/write?${new URLSearchParams({ directory: project.directory, path: "tail-frame.png" })}`,
+    `/api/workspaces/files/write?${new URLSearchParams({ projectId: String(project.id), path: "tail-frame.png" })}`,
     {
       headers: { "Content-Type": "application/octet-stream" },
       data: validPng,
     },
   )).toBeOK();
 
-  const legacyCanvasJson = JSON.stringify({
+  const canvasJson = JSON.stringify({
     toonflowCanvas: true,
     nodes: [
       {
-        id: "legacy-h3-t2v-1",
+        id: "h3-t2v-1",
         type: "videoGenerationNode",
         position: { x: 140, y: 80 },
         data: {
-          label: "旧版 H3 文生视频节点",
-          model: JSON.stringify(["h3Local3060", "h3T2v"]),
+          label: "H3 文生视频节点",
+          model: JSON.stringify([instanceId, "h3T2v"]),
           resolution: "480p",
           duration: 8,
           ratio: "16:9",
@@ -331,12 +239,12 @@ test("ComfyUI MiniMax H3 五模式预设、旧 h3Local3060 自动迁移与旧视
         },
       },
       {
-        id: "legacy-h3-l2v-1",
+        id: "h3-l2v-1",
         type: "videoGenerationNode",
         position: { x: 780, y: 80 },
         data: {
-          label: "旧版 H3 尾帧视频节点",
-          model: JSON.stringify(["h3Local3060", "h3L2v"]),
+          label: "H3 尾帧视频节点",
+          model: JSON.stringify([instanceId, "h3L2v"]),
           resolution: "352p",
           duration: 5,
           ratio: "16:9",
@@ -353,7 +261,7 @@ test("ComfyUI MiniMax H3 五模式预设、旧 h3Local3060 自动迁移与旧视
         id: "e-tail-to-l2v",
         source: "ref-tail-img",
         sourceHandle: "image",
-        target: "legacy-h3-l2v-1",
+        target: "h3-l2v-1",
         targetHandle: "in",
       },
     ],
@@ -361,20 +269,20 @@ test("ComfyUI MiniMax H3 五模式预设、旧 h3Local3060 自动迁移与旧视
   }, null, 2);
 
   await expect(await page.request.put(
-    `/api/workspaces/files/write?${new URLSearchParams({ directory: project.directory, path: "画布1.json" })}`,
+    `/api/workspaces/files/write?${new URLSearchParams({ projectId: String(project.id), path: "画布1.json" })}`,
     {
       headers: { "Content-Type": "application/octet-stream" },
-      data: Buffer.from(legacyCanvasJson, "utf8"),
+      data: Buffer.from(canvasJson, "utf8"),
     },
   )).toBeOK();
 
-  // 5. 在浏览器打开旧画布 -> 选中旧版 H3 T2V 节点 -> 直接生成并核实精确工作流图
+  // 在浏览器打开画布 -> 选中H3 T2V 节点 -> 直接生成并核实精确工作流图
   await page.goto("/#/home");
   await page.reload();
-  await page.getByText("旧版H3视频画布兼容验证").first().click();
+  await page.getByText("H3视频画布验证").first().click();
   await expect(page.locator(".vue-flow__pane")).toBeVisible({ timeout: 15000 });
 
-  const t2vNode = page.locator(".vue-flow__node-videoGenerationNode", { hasText: "旧版 H3 文生视频节点" }).first();
+  const t2vNode = page.locator(".vue-flow__node-videoGenerationNode", { hasText: "H3 文生视频节点" }).first();
   await expect(t2vNode).toBeVisible({ timeout: 15000 });
   await t2vNode.click();
 
@@ -396,9 +304,9 @@ test("ComfyUI MiniMax H3 五模式预设、旧 h3Local3060 自动迁移与旧视
   expect(submittedT2v?.prompt?.["14"]?.class_type).toBe("SaveVideo");
   await expect(t2vNode.locator(".videoContent video")).toBeVisible({ timeout: 20000 });
 
-  // 6. 选中旧版 H3 L2V 节点（连着 1 张尾帧图片）-> 直接生成并验证尾帧精确放在节点 16 / last_frame
+  // 选中H3 L2V 节点（连着 1 张尾帧图片）-> 直接生成并验证尾帧精确放在节点 16 / last_frame
   await page.locator(".vue-flow__pane").click({ position: { x: 30, y: 120 } });
-  const l2vNode = page.locator(".vue-flow__node-videoGenerationNode", { hasText: "旧版 H3 尾帧视频节点" }).first();
+  const l2vNode = page.locator(".vue-flow__node-videoGenerationNode", { hasText: "H3 尾帧视频节点" }).first();
   await l2vNode.click();
   await expect(l2vNode.locator(".promptCard .el-select.modelSelect")).toContainText("H3 尾帧生视频");
 

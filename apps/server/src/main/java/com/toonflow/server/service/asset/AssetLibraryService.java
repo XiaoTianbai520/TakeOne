@@ -1807,12 +1807,8 @@ public class AssetLibraryService {
      * 冲突或失败时清理本次写入的对象。从个人素材复制出的副本不向其他成员暴露来源素材 ID。</p>
      */
     public AssetView copyAssetToProject(long userId, String rawAssetId, CopyAssetRequest request) {
-        CopyAssetRequest body = request == null ? new CopyAssetRequest(null, null, null) : request;
-        if (body.targetProjectId() != null && body.projectId() != null
-                && !body.targetProjectId().equals(body.projectId())) {
-            throw be(400, "目标项目参数不一致", "INVALID_TARGET_PROJECT");
-        }
-        Long requestedTarget = body.targetProjectId() != null ? body.targetProjectId() : body.projectId();
+        CopyAssetRequest body = request == null ? new CopyAssetRequest(null, null) : request;
+        Long requestedTarget = body.targetProjectId();
         if (requestedTarget == null) {
             throw be(400, "必须指定目标项目", "TARGET_PROJECT_REQUIRED");
         }

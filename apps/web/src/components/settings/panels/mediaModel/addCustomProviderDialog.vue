@@ -66,8 +66,8 @@
               <el-text class="fieldHint" type="info" size="small">支持声明式 .json 模板文件，最大 2 MB（ComfyUI 工作流请在上方实例详情中添加）。</el-text>
             </div>
           </el-form-item>
-          <el-form-item v-else class="sourceField" label="供应商代码">
-            <el-input v-model="code" class="sourceInput" type="textarea" dir="ltr" :rows="10" resize="none" aria-label="供应商代码" />
+          <el-form-item v-else class="sourceField" label="声明式 JSON 模板">
+            <el-input v-model="code" class="sourceInput" type="textarea" dir="ltr" :rows="10" resize="none" aria-label="声明式 JSON 模板" />
           </el-form-item>
         </el-form>
         <el-alert v-if="formError" class="formError" :title="formError" type="error" :closable="false" showIcon />
@@ -95,12 +95,10 @@ import { saveSettings, type MediaProviderSettings } from "@/stores/settings";
 const { mode = "custom" } = defineProps<{ mode?: "builtin" | "custom" }>();
 const visible = defineModel<boolean>({ default: false });
 const emit = defineEmits<{ added: [provider: MediaProvider] }>();
-// ComfyUI 预设（Qwen/H3/Breeze TTS）已迁移至后端 ComfyUI 服务实例内置预设目录
-const comfyProviderIds = new Set<string>(["qwenImage21Local", "h3Local3060", "breezeTtsLocal"]);
-const builtinProviders = mediaProviders.filter(provider => !comfyProviderIds.has(provider.id));
+const builtinProviders = mediaProviders;
 const selectedProvider = ref<string>(builtinProviders[0]?.id ?? "");
 const activeProvider = computed(() => builtinProviders.find(provider => provider.id === selectedProvider.value));
-const models = computed<MediaProvider["models"]>(() => activeProvider.value?.models ?? []);
+const models = computed(() => activeProvider.value?.models ?? []);
 const providerReadme = computed(() => {
   const provider = activeProvider.value;
   return provider && "readme" in provider && typeof provider.readme === "string" ? provider.readme : "";
@@ -108,7 +106,7 @@ const providerReadme = computed(() => {
 const activeTab = ref<"file" | "code">("file");
 const addMethods = [
   { label: "文件导入", value: "file", icon: IconFileCode },
-  { label: "粘贴代码", value: "code", icon: IconCode },
+  { label: "粘贴 JSON", value: "code", icon: IconCode },
 ];
 const code = ref("");
 const fileSource = ref("");
@@ -120,29 +118,9 @@ const formApi = shallowRef<Api>();
 const addedProvider = shallowRef<MediaProvider>();
 const formOptions = computed<Options>(() => ({ form: { labelPosition: "top", disabled: saving.value }, submitBtn: false, resetBtn: false }));
 const providerRules = computed(() => formCreate.copyRules([...(activeProvider.value?.rules ?? [])]));
-const builtinBaseUrls: Record<string, string> = {
-  apiMart: "https://api.apimart.ai/v1",
-  metaso: "https://api.metaso.cn/v1",
-  compshare: "https://api.compshare.cn/v1",
-};
-function buildDeclarativeBuiltinSource(provider: (typeof mediaProviders)[number] | undefined) {
-  if (!provider) return "";
-  const baseUrl = builtinBaseUrls[provider.id] ?? "https://api.example.com/v1";
-  return JSON.stringify({
-    id: provider.id,
-    label: provider.label,
-    baseUrl,
-    auth: { type: "bearer", apiKeyField: "apiKey" },
-    rules: provider.rules ?? [],
-    endpoints: {
-      image: { method: "POST", path: "/images/generations", body: { model: "{{model}}", prompt: "{{prompt}}" }, resultUrlPath: "data.0.url" },
-      video: { method: "POST", path: "/videos/generations", body: { model: "{{model}}", prompt: "{{prompt}}" }, resultUrlPath: "data.0.url" },
-      audio: { method: "POST", path: "/audio/speech", body: { model: "{{model}}", input: "{{prompt}}" }, binaryResponse: true },
-    },
-    models: provider.models ?? [],
-  }, null, 2);
-}
-const source = computed(() => mode === "builtin" ? buildDeclarativeBuiltinSource(activeProvider.value) : activeTab.value === "file" ? fileSource.value : code.value);
+const source = computed(() => mode === "builtin"
+  ? JSON.stringify(activeProvider.value, null, 2)
+  : activeTab.value === "file" ? fileSource.value : code.value);
 
 watch([activeTab, selectedProvider], () => {
   formError.value = "";

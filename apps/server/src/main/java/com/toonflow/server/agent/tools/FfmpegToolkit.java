@@ -4,7 +4,6 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.toonflow.server.common.BusinessException;
-import com.toonflow.server.common.PathSandbox;
 import com.toonflow.server.service.ffmpeg.FfmpegCallPlan;
 import com.toonflow.server.service.ffmpeg.FfmpegExecuteRequest;
 import com.toonflow.server.service.ffmpeg.FfmpegExecuteService;
@@ -36,7 +35,6 @@ public class FfmpegToolkit {
     private final AgentToolContext context;
     private final FfmpegExecuteService ffmpegExecuteService;
     private final FfmpegPathGuard pathGuard;
-    private final PathSandbox pathSandbox;
     private final ObjectMapper objectMapper;
     private final WorkspaceFileService workspaceFileService;
 
@@ -44,14 +42,12 @@ public class FfmpegToolkit {
             AgentToolContext context,
             FfmpegExecuteService ffmpegExecuteService,
             FfmpegPathGuard pathGuard,
-            PathSandbox pathSandbox,
             ObjectMapper objectMapper,
             WorkspaceFileService workspaceFileService
     ) {
         this.context = Objects.requireNonNull(context, "context 不能为空");
         this.ffmpegExecuteService = Objects.requireNonNull(ffmpegExecuteService, "ffmpegExecuteService 不能为空");
         this.pathGuard = Objects.requireNonNull(pathGuard, "pathGuard 不能为空");
-        this.pathSandbox = Objects.requireNonNull(pathSandbox, "pathSandbox 不能为空");
         this.objectMapper = Objects.requireNonNull(objectMapper, "objectMapper 不能为空");
         this.workspaceFileService = Objects.requireNonNull(workspaceFileService, "workspaceFileService 不能为空");
     }
@@ -89,31 +85,6 @@ public class FfmpegToolkit {
             List<Map<String, Object>> rawSteps,
             Map<String, Object> rawOperation
     ) {
-        if (context.isLogicalWorkspace()) {
-            return executeInLogicalWorkspace(rawOptions, rawSteps, rawOperation);
-        }
-        FfmpegToolLocator.Tools tools = ffmpegExecuteService.requireTools();
-        String requestId = UUID.randomUUID().toString();
-        String taskKey = context.userId() + ":" + requestId;
-
-        try {
-            Path workspaceRoot = pathSandbox.root(Path.of(context.workspaceDir()));
-            return runFfmpeg(workspaceRoot, context.workspaceDir(), requestId, taskKey, tools,
-                    rawOptions, rawSteps, rawOperation);
-        } catch (IOException ex) {
-            throw new IllegalStateException("FFmpeg 执行异常：" + ex.getMessage(), ex);
-        }
-    }
-
-    /**
-     * #40 存储切换后：工作区文件不再位于旧本地目录，先把逻辑工作区暂存到系统临时目录交给 FFmpeg，
-     * 执行完成后把新增/变更文件写回逻辑文件层（PostgreSQL 元数据 + RustFS）并清理暂存目录。
-     */
-    private String executeInLogicalWorkspace(
-            Map<String, Object> rawOptions,
-            List<Map<String, Object>> rawSteps,
-            Map<String, Object> rawOperation
-    ) {
         if (context.projectId() == null) {
             throw new BusinessException(400, "当前会话未绑定项目工作区", null);
         }
@@ -122,7 +93,7 @@ public class FfmpegToolkit {
         String taskKey = context.userId() + ":" + requestId;
         try (LogicalWorkspaceStaging staging = LogicalWorkspaceStaging.materialize(
                 workspaceFileService, context.projectId(), context.userId())) {
-            String result = runFfmpeg(staging.root(), staging.root().toString(), requestId, taskKey, tools,
+            String result = runFfmpeg(staging.root(), requestId, taskKey, tools,
                     rawOptions, rawSteps, rawOperation);
             staging.syncBack();
             return result;
@@ -133,7 +104,6 @@ public class FfmpegToolkit {
 
     private String runFfmpeg(
             Path workspaceRoot,
-            String workspaceDirectory,
             String requestId,
             String taskKey,
             FfmpegToolLocator.Tools tools,
@@ -148,7 +118,7 @@ public class FfmpegToolkit {
                     rawOperation == null ? Map.of("method", "run", "args", List.of()) : rawOperation
             );
             FfmpegExecuteRequest request = new FfmpegExecuteRequest(
-                    requestId, workspaceDirectory, options, calls, operation
+                    requestId, context.projectId(), options, calls, operation
             );
 
             FfmpegCallPlan plan = new FfmpegCallPlan(workspaceRoot, pathGuard, options);

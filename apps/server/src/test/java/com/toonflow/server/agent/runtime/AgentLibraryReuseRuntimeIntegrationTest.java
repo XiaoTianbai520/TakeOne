@@ -36,8 +36,6 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Base64;
@@ -455,78 +453,68 @@ class AgentLibraryReuseRuntimeIntegrationTest extends AbstractServerIntegrationT
     }
 
     @Test
-    void cutoverDisablesLegacyDirectoryButKeepsAssistantLibraryAndWorkspaceToolsWorking() throws Exception {
+    void assistantUsesOnlyLogicalWorkspaceAndLibrary() throws Exception {
         String m = marker();
-        try {
-            exec("UPDATE storage_migration_state SET phase = 'cutover', cutover_at = now() WHERE id = 1");
-            TestHttp.Response legacy = alice.request("GET", "/api/assets/list", null);
-            assertThat(legacy.status()).as(legacy.raw()).isEqualTo(409);
-            assertThat(legacy.errorCode()).isEqualTo("LEGACY_STORAGE_DISABLED");
+        TestHttp.Response legacy = alice.request("GET", "/api/assets/list", null);
+        assertThat(legacy.status()).as(legacy.raw()).isIn(404, 405);
 
-            long project = createProject(alice, "切换后工具项目-" + m);
-            ProjectAccess access = bean(ProjectAccessService.class).access(project, aliceId);
-            assertThat(access.logicalWorkspace()).isTrue();
-            assertThat(access.workspaceRef()).isEqualTo("logical://project/" + project + "/workspace");
-            assertThat(Files.exists(access.directory())).as("cutover 后不再创建旧本地项目目录").isFalse();
+        long project = createProject(alice, "切换后工具项目-" + m);
+        ProjectAccess access = bean(ProjectAccessService.class).access(project, aliceId);
+        assertThat(access.workspaceRef()).isEqualTo("logical://project/" + project + "/workspace");
 
-            AgentToolContext context = AgentToolContext.builder(aliceId, access.workspaceRef())
-                    .projectId(project).build();
-            Toolkit mainToolkit = assembler.assemble(context);
-            assertThat(mainToolkit.getToolNames()).contains("searchLibraryAssets", "listLibraryFolders",
-                    "organizeLibraryAsset", "copyLibraryAssetToProject", "deleteLibraryAsset")
+        AgentToolContext context = AgentToolContext.builder(aliceId, access.workspaceRef())
+                .projectId(project).build();
+        Toolkit mainToolkit = assembler.assemble(context);
+        assertThat(mainToolkit.getToolNames()).contains("searchLibraryAssets", "listLibraryFolders",
+                "organizeLibraryAsset", "copyLibraryAssetToProject", "deleteLibraryAsset")
+                .doesNotContain("assetOperator");
+        for (SpecialistRole role : SpecialistRole.values()) {
+            Toolkit roleToolkit = assembler.assembleForRole(context, List.of(), role, null);
+            assertThat(roleToolkit.getToolNames()).as("角色 %s", role)
+                    .contains("searchLibraryAssets", "copyLibraryAssetToProject", "deleteLibraryAsset")
                     .doesNotContain("assetOperator");
-            for (SpecialistRole role : SpecialistRole.values()) {
-                Toolkit roleToolkit = assembler.assembleForRole(context, List.of(), role, null);
-                assertThat(roleToolkit.getToolNames()).as("角色 %s", role)
-                        .contains("searchLibraryAssets", "copyLibraryAssetToProject", "deleteLibraryAsset")
-                        .doesNotContain("assetOperator");
-            }
-
-            byte[] bytes = png(20, 20, new Color(20, 160, 120));
-            String assetId = upload(alice, "personal", null, "切换后个人素材-" + m + ".png", "image/png",
-                    bytes, "image/png").path("id").asText();
-            AssetLibraryToolkit toolkit = new AssetLibraryToolkit(context, assetLibraryService, MAPPER);
-            JsonNode searched = json(toolkit.searchLibraryAssets(null, null, null, null, null, 50));
-            assertThat(searched.path("ok").asBoolean()).isTrue();
-            assertThat(assetIds(searched.path("items"))).contains(assetId);
-
-            // cutover 态旧个人素材目录查询与磁盘素材选择被拒绝，不读取或回退旧本地目录
-            MentionSourceService mentionSource = bean(MentionSourceService.class);
-            assertThatThrownBy(() -> mentionSource.query(aliceId, null, project, "assets", null, null, null, null,
-                    null, null, 50, null, null, null))
-                    .isInstanceOf(BusinessException.class)
-                    .satisfies(exception -> {
-                        BusinessException business = (BusinessException) exception;
-                        assertThat(business.getStatus()).isEqualTo(409);
-                        assertThat(String.valueOf(business.getData())).contains("LEGACY_STORAGE_DISABLED");
-                    });
-            // 新版素材库作用域查询保持可用
-            Object scopedAssets = mentionSource.query(aliceId, null, project, "assets", null, null, null, null,
-                    null, null, 50, "personal", null, null);
-            assertThat(String.valueOf(scopedAssets)).contains(assetId);
-            // selectAsset 无 assetId 的旧 path 读盘路径同样拒绝
-            assertThatThrownBy(() -> mentionSource.query(aliceId, null, project, "selectAsset", null, null, null,
-                    "legacy-note.txt", null, null, 50, null, null, null))
-                    .isInstanceOf(BusinessException.class)
-                    .satisfies(exception -> {
-                        BusinessException business = (BusinessException) exception;
-                        assertThat(business.getStatus()).isEqualTo(409);
-                        assertThat(String.valueOf(business.getData())).contains("LEGACY_STORAGE_DISABLED");
-                    });
-            // 稳定 assetId 的新版素材库选择保持可用
-            Object selected = mentionSource.query(aliceId, null, project, "selectAsset", null, null, null, null,
-                    null, null, 50, null, null, assetId);
-            assertThat(String.valueOf(selected)).contains(assetId);
-
-            WorkspaceToolkit workspaceToolkit = new WorkspaceToolkit(
-                    context, bean(WorkspaceFileService.class), MAPPER);
-            String path = "cutover/" + m + ".txt";
-            workspaceToolkit.write(path, "切换后逻辑工作区写入");
-            assertThat(workspaceToolkit.read(path, null, null)).contains("切换后逻辑工作区写入");
-            assertThat(logicalWorkspaceExists(project, aliceId, path)).isTrue();
-        } finally {
-            exec("UPDATE storage_migration_state SET phase = 'legacy', cutover_at = NULL WHERE id = 1");
         }
+
+        byte[] bytes = png(20, 20, new Color(20, 160, 120));
+        String assetId = upload(alice, "personal", null, "切换后个人素材-" + m + ".png", "image/png",
+                bytes, "image/png").path("id").asText();
+        AssetLibraryToolkit toolkit = new AssetLibraryToolkit(context, assetLibraryService, MAPPER);
+        JsonNode searched = json(toolkit.searchLibraryAssets(null, null, null, null, null, 50));
+        assertThat(searched.path("ok").asBoolean()).isTrue();
+        assertThat(assetIds(searched.path("items"))).contains(assetId);
+
+        // cutover 态旧个人素材目录查询与磁盘素材选择被拒绝，不读取或回退旧本地目录
+        MentionSourceService mentionSource = bean(MentionSourceService.class);
+        assertThatThrownBy(() -> mentionSource.query(aliceId, project, "assets", null, null, null, null,
+                null, null, 50, null, null))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(exception -> {
+                    BusinessException business = (BusinessException) exception;
+                    assertThat(business.getStatus()).isEqualTo(400);
+                });
+        // 新版素材库作用域查询保持可用
+        Object scopedAssets = mentionSource.query(aliceId, project, "assets", null, null, null, null,
+                null, null, 50, "personal", null);
+        assertThat(String.valueOf(scopedAssets)).contains(assetId);
+        // selectAsset 无 assetId 的旧 path 读盘路径同样拒绝
+        assertThatThrownBy(() -> mentionSource.query(aliceId, project, "selectAsset", null, null, null,
+                "legacy-note.txt", null, null, 50, null, null))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(exception -> {
+                    BusinessException business = (BusinessException) exception;
+                    assertThat(business.getStatus()).isEqualTo(400);
+                });
+        // 稳定 assetId 的新版素材库选择保持可用
+        Object selected = mentionSource.query(aliceId, project, "selectAsset", null, null, null, null,
+                null, null, 50, null, assetId);
+        assertThat(String.valueOf(selected)).contains(assetId);
+
+        WorkspaceToolkit workspaceToolkit = new WorkspaceToolkit(
+                context, bean(WorkspaceFileService.class), MAPPER);
+        String path = "cutover/" + m + ".txt";
+        workspaceToolkit.write(path, "切换后逻辑工作区写入");
+        assertThat(workspaceToolkit.read(path, null, null)).contains("切换后逻辑工作区写入");
+        assertThat(logicalWorkspaceExists(project, aliceId, path)).isTrue();
     }
 
     @Test
@@ -648,7 +636,7 @@ class AgentLibraryReuseRuntimeIntegrationTest extends AbstractServerIntegrationT
 
         // buildUserMsg 只依赖 AssetLibraryService；其余执行期协作者与本次解析无关，传 null 以保持测试无 Mockito 依赖。
         AgentExecutionService service = new AgentExecutionService(
-                null, null, null, null, null, questionBridge, null, null, null, assetLibraryService, null, MAPPER);
+                null, null, null, null, null, questionBridge, null, null, assetLibraryService, null, MAPPER);
         String prompt = "请参考 {{mention:m1}} 与 {{mention:m2}} 继续创作";
         String mentionsJson = "[{\"id\":\"m1\",\"label\":\"旧名称-绝不应出现\",\"source\":{\"kind\":\"asset\",\"assetId\":\""
                 + personalImageId + "\",\"scope\":\"personal\",\"version\":1},\"dataType\":\"IMAGE\","
@@ -658,7 +646,7 @@ class AgentLibraryReuseRuntimeIntegrationTest extends AbstractServerIntegrationT
                 + "\"value\":\"旧文本快照内容\"}]";
 
         // 1) 解析最新名称与真实内容：不信任客户端快照的 label/value
-        Msg first = service.buildUserMsg(aliceId, prompt, null, MAPPER.readTree(mentionsJson), Path.of("/tmp/ws"));
+        Msg first = service.buildUserMsg(aliceId, null, prompt, null, MAPPER.readTree(mentionsJson));
         String firstText = first.getTextContent();
         assertThat(firstText).contains("@" + personalName).doesNotContain("旧名称-绝不应出现");
         assertThat(firstText).contains("\"label\":\"" + personalName + "\"");
@@ -675,8 +663,8 @@ class AgentLibraryReuseRuntimeIntegrationTest extends AbstractServerIntegrationT
         String legacyKindMentionsJson = "[{\"id\":\"m3\",\"label\":\"旧资产库标签\",\"source\":{\"kind\":"
                 + "\"assetLibrary\",\"assetId\":\"" + personalNoteId + "\",\"scope\":\"personal\",\"version\":1},"
                 + "\"dataType\":\"STRING\",\"value\":\"旧文本快照内容\"}]";
-        Msg legacyKind = service.buildUserMsg(aliceId, "参考 {{mention:m3}}", null,
-                MAPPER.readTree(legacyKindMentionsJson), Path.of("/tmp/ws"));
+        Msg legacyKind = service.buildUserMsg(aliceId, null, "参考 {{mention:m3}}", null,
+                MAPPER.readTree(legacyKindMentionsJson));
         assertThat(legacyKind.getTextContent()).contains("@" + personalNoteName)
                 .contains("\"label\":\"" + personalNoteName + "\"")
                 .contains(personalNoteText).doesNotContain("旧资产库标签").doesNotContain("旧文本快照内容");
@@ -691,7 +679,7 @@ class AgentLibraryReuseRuntimeIntegrationTest extends AbstractServerIntegrationT
         String renamedNote = "引用设定-已改名-" + marker() + ".txt";
         assetLibraryService.updateAsset(aliceId, personalNoteId,
                 new AssetDtos.UpdateAssetRequest(1L, renamedNote, null, null, null, null));
-        Msg reopened = service.buildUserMsg(aliceId, prompt, null, MAPPER.readTree(mentionsJson), Path.of("/tmp/ws"));
+        Msg reopened = service.buildUserMsg(aliceId, null, prompt, null, MAPPER.readTree(mentionsJson));
         String reopenedText = reopened.getTextContent();
         assertThat(reopenedText).contains("@" + renamedImage).doesNotContain(personalName);
         assertThat(reopenedText).contains("\"label\":\"" + renamedImage + "\"");
@@ -705,7 +693,7 @@ class AgentLibraryReuseRuntimeIntegrationTest extends AbstractServerIntegrationT
                 .isEqualTo(Base64.getEncoder().encodeToString(personalBytes));
 
         // 3) 他人拿到历史 mentions 中的私有素材 ID：无权读取 → 不泄露名称/旧快照/图片
-        Msg bobAttempt = service.buildUserMsg(bobId, prompt, null, MAPPER.readTree(mentionsJson), Path.of("/tmp/ws"));
+        Msg bobAttempt = service.buildUserMsg(bobId, null, prompt, null, MAPPER.readTree(mentionsJson));
         String bobText = bobAttempt.getTextContent();
         assertThat(bobText).contains("不可用素材").contains("\"unavailable\":true");
         assertThat(bobText).doesNotContain(renamedImage).doesNotContain(personalNoteText)
@@ -717,8 +705,8 @@ class AgentLibraryReuseRuntimeIntegrationTest extends AbstractServerIntegrationT
         String projectMentions = "[{\"id\":\"p1\",\"label\":\"旧项目标签\",\"source\":{\"kind\":\"asset\",\"assetId\":\""
                 + projectImageId + "\",\"scope\":\"project\",\"projectId\":" + p1 + ",\"version\":1},"
                 + "\"dataType\":\"IMAGE\",\"value\":{\"url\":\"old-project-blob\",\"mimeType\":\"image/png\"}}]";
-        Msg bobMember = service.buildUserMsg(bobId, "看 {{mention:p1}}", null,
-                MAPPER.readTree(projectMentions), Path.of("/tmp/ws"));
+        Msg bobMember = service.buildUserMsg(bobId, null, "看 {{mention:p1}}", null,
+                MAPPER.readTree(projectMentions));
         assertThat(bobMember.getTextContent()).contains(projectName).contains("\"projectId\":" + p1)
                 .doesNotContain("旧项目标签").doesNotContain("old-project-blob");
         assertThat(bobMember.getContentBlocks(ImageBlock.class)).hasSize(1);
@@ -728,8 +716,8 @@ class AgentLibraryReuseRuntimeIntegrationTest extends AbstractServerIntegrationT
         TestHttp.Response removed = alice.request("DELETE",
                 "/api/workspaces/projects/" + p1 + "/members/" + bobId, null);
         assertThat(removed.status()).as(removed.raw()).isEqualTo(200);
-        Msg bobRevoked = service.buildUserMsg(bobId, "看 {{mention:p1}}", null,
-                MAPPER.readTree(projectMentions), Path.of("/tmp/ws"));
+        Msg bobRevoked = service.buildUserMsg(bobId, null, "看 {{mention:p1}}", null,
+                MAPPER.readTree(projectMentions));
         String revokedText = bobRevoked.getTextContent();
         assertThat(revokedText).contains("不可用素材").contains("\"unavailable\":true");
         assertThat(revokedText).doesNotContain(projectName).doesNotContain("旧项目标签").doesNotContain("old-project-blob");
@@ -745,7 +733,7 @@ class AgentLibraryReuseRuntimeIntegrationTest extends AbstractServerIntegrationT
                         + noteImpact.data().path("expectedVersion").asLong() + "&confirm=true&confirmationToken="
                         + URLEncoder.encode(noteImpact.data().path("token").asText(), StandardCharsets.UTF_8), null);
         assertThat(deleted.status()).as(deleted.raw()).isEqualTo(200);
-        Msg afterDelete = service.buildUserMsg(aliceId, prompt, null, MAPPER.readTree(mentionsJson), Path.of("/tmp/ws"));
+        Msg afterDelete = service.buildUserMsg(aliceId, null, prompt, null, MAPPER.readTree(mentionsJson));
         assertThat(afterDelete.getTextContent()).doesNotContain(personalNoteText).doesNotContain("旧文本快照内容")
                 .contains("不可用素材");
         assertThat(afterDelete.getContentBlocks(ImageBlock.class)).hasSize(1);

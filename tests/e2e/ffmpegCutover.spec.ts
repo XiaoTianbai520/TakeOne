@@ -58,8 +58,7 @@ test("切换后管理员在 FFmpeg 设置页可查询状态、开始下载、查
     download: state(),
   });
 
-  // 切换后服务端仍开放 FFmpeg 设置接口并拦截旧 /api/ffmpeg/execute；
-  // 这里用受控响应验证浏览器不依赖旧执行接口、不下载外网大文件，也不改动真实迁移阶段。
+  // 使用受控响应验证设置接口，不下载外部文件。
   await page.route("**/api/ffmpeg/**", async route => {
     const request = route.request();
     const path = new URL(request.url()).pathname;
@@ -72,11 +71,7 @@ test("切换后管理员在 FFmpeg 设置页可查询状态、开始下载、查
     });
     if (path === "/api/ffmpeg/execute") {
       executeCalls++;
-      await json(409, {
-        code: 409,
-        data: { code: "LEGACY_STORAGE_DISABLED", message: "旧本地存储接口已停用，请使用对象存储主读路径" },
-        message: "旧本地存储接口已停用",
-      });
+      await json(404, { code: 404, message: "接口不存在" });
       return;
     }
     if (path === "/api/ffmpeg/status" && request.method() === "GET") {

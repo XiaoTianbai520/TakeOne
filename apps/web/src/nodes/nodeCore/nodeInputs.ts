@@ -65,6 +65,3 @@ export function useNodeInputs(canvas = useVueFlow()) {
     getSourceValue: (sourceId: string, sourceHandleId: string) => getSourceValue(sourceId, sourceHandleId, nodeLookup.value),
   };
 }
-
-/** @deprecated 使用 useNodeInputs；保留已发布节点源码的兼容入口。 */
-export const useNodeTools = useNodeInputs;

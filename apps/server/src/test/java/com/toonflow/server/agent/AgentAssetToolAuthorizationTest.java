@@ -8,10 +8,8 @@ import com.toonflow.server.agent.mapper.AgentMemoryMapper;
 import com.toonflow.server.agent.multi.SpecialistRole;
 import com.toonflow.server.agent.tools.AgentToolContext;
 import com.toonflow.server.agent.tools.AgentToolkitAssembler;
-import com.toonflow.server.common.PathSandbox;
 import com.toonflow.server.media.service.DeclarativeMediaProviderEngine;
 import com.toonflow.server.media.service.MediaTaskService;
-import com.toonflow.server.proxy.AgentRuntimeClient;
 import com.toonflow.server.service.asset.AssetLibraryService;
 import com.toonflow.server.service.composition.CompositionService;
 import com.toonflow.server.service.ffmpeg.FfmpegExecuteService;
@@ -63,7 +61,7 @@ class AgentAssetToolAuthorizationTest {
     void builtInSkillDocsOnlyReferenceConfirmedLibraryTools() throws Exception {
         Path repoRoot = findRepoRoot();
         List<String> offenders = new ArrayList<>();
-        for (String packageDir : List.of("packages/optionalSkills", "packages/skills")) {
+        for (String packageDir : List.of("packages/skills")) {
             Path root = repoRoot.resolve(packageDir);
             if (!Files.isDirectory(root)) {
                 continue;
@@ -85,14 +83,6 @@ class AgentAssetToolAuthorizationTest {
         }
         assertThat(offenders).as("内置技能文档不得再引导调用旧个人目录素材工具").isEmpty();
 
-        String canvasOperations = Files.readString(
-                repoRoot.resolve("packages/optionalSkills/v118workflow/references/canvasOperations.md"),
-                StandardCharsets.UTF_8);
-        assertThat(canvasOperations)
-                .contains("searchLibraryAssets")
-                .contains("copyLibraryAssetToProject")
-                .contains("取得确认")
-                .doesNotContain("assetOperator");
     }
 
     private static AgentToolkitAssembler newAssembler() {
@@ -106,10 +96,7 @@ class AgentAssetToolAuthorizationTest {
                 memoryMapper(),
                 dummy(DeclarativeMediaProviderEngine.class),
                 dummy(MediaTaskService.class),
-                dummy(AgentRuntimeClient.class),
-                dummy(PathSandbox.class),
-                new ObjectMapper(),
-                "java");
+                new ObjectMapper());
     }
 
     private static <T> T dummy(Class<T> type) {
@@ -136,7 +123,7 @@ class AgentAssetToolAuthorizationTest {
     private static Path findRepoRoot() {
         Path directory = Path.of("").toAbsolutePath();
         for (int depth = 0; depth < 6 && directory != null; depth++, directory = directory.getParent()) {
-            if (Files.isDirectory(directory.resolve("packages/optionalSkills"))
+            if (Files.isDirectory(directory.resolve("packages/skills"))
                     && Files.isDirectory(directory.resolve("apps/server"))) {
                 return directory;
             }

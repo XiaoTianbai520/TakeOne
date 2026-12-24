@@ -29,7 +29,6 @@ class QwenImagePresetContributorTest {
     @Test
     void exposesExactQwenTextAndEditPresetsWithStaticValidationPassing() {
         assertEquals("qwenImage21", contributor.familyId());
-        assertEquals("qwenImage21Local", contributor.legacyProviderId());
         assertEquals("http://127.0.0.1:8188", contributor.defaultEndpointUrl());
 
         List<BuiltinWorkflowPreset> presets = contributor.presets();
@@ -45,8 +44,6 @@ class QwenImagePresetContributorTest {
             ValidationResult check = validator.validateStaticOnly(preset.definition());
             assertTrue(check.valid(), "静态校验应通过：" + preset.presetId() + " errors=" + check.errors());
             assertEquals("image", preset.mediaType());
-            assertEquals("qwenImage21Local", preset.legacyProviderId());
-            assertEquals(preset.modelId(), preset.legacyModelId());
             assertEquals(7_200_000L, preset.definition().path("executionTimeoutMs").asLong());
         }
     }

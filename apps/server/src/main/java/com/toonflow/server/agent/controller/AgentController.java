@@ -27,7 +27,6 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.regex.Pattern;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.CacheControl;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -38,11 +37,10 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * 接管全部 10 个 /api/agent/* 接口（toonflow.agent.engine=agentscope 时启用，默认开启）。
+ * 接管全部 10 个 /api/agent/* 接口。
  * 所有接口严格复用 WorkspaceGuard 完成登录与项目成员权限校验，并按 (userId, projectId/workspaceDir) 隔离。
  */
 @RestController
-@ConditionalOnProperty(name = "toonflow.agent.engine", havingValue = "agentscope", matchIfMissing = true)
 public class AgentController {
     private static final int MAX_BODY_BYTES = 32 * 1024 * 1024;
     private static final Pattern SESSION_FILE_PATTERN = Pattern.compile("^[\\w-]+\\.jsonl$");
@@ -84,7 +82,7 @@ public class AgentController {
     public void chat(HttpServletRequest request, HttpServletResponse response) throws IOException {
         byte[] raw = requests.body(request, MAX_BODY_BYTES);
         JsonNode body = requests.object(raw);
-        ProjectAccess access = workspaceGuard.requireDirectory(requests.directory(body), request);
+        ProjectAccess access = workspaceGuard.requireProject(ProxyRequests.projectId(body), request);
 
         String prompt = body.path("prompt").isTextual() ? body.path("prompt").textValue().trim() : "";
         String providerId = requireNonBlankText(body, "providerId");
@@ -134,7 +132,7 @@ public class AgentController {
     public ApiResponse<AgentSessionService.SessionDetail> create(HttpServletRequest request) throws IOException {
         byte[] raw = requests.body(request, MAX_BODY_BYTES);
         JsonNode body = requests.object(raw);
-        ProjectAccess access = workspaceGuard.requireDirectory(requests.directory(body), request);
+        ProjectAccess access = workspaceGuard.requireProject(ProxyRequests.projectId(body), request);
         return ApiResponse.success(
                 sessionService.create(access.userId(), access.projectId(), access.workspaceRef()));
     }
@@ -142,7 +140,7 @@ public class AgentController {
     /** 3. GET /api/agent/list — 列出当前用户在项目下的主会话列表。 */
     @GetMapping("/api/agent/list")
     public ResponseEntity<ApiResponse<List<AgentSessionService.SessionSummary>>> list(HttpServletRequest request) {
-        ProjectAccess access = workspaceGuard.requireDirectory(requests.directoryParameter(request), request);
+        ProjectAccess access = workspaceGuard.requireProject(requests.projectIdParameter(request), request);
         return ResponseEntity.ok()
                 .cacheControl(CacheControl.noStore())
                 .body(ApiResponse.success(sessionService.list(access.userId(), access.projectId())));
@@ -153,7 +151,7 @@ public class AgentController {
     public ResponseEntity<ApiResponse<AgentSessionService.SessionDetail>> get(
             @RequestParam("sessionFile") String sessionFile,
             HttpServletRequest request) {
-        ProjectAccess access = workspaceGuard.requireDirectory(requests.directoryParameter(request), request);
+        ProjectAccess access = workspaceGuard.requireProject(requests.projectIdParameter(request), request);
         return ResponseEntity.ok()
                 .cacheControl(CacheControl.noStore())
                 .body(ApiResponse.success(sessionService.get(access.userId(), access.projectId(), sessionFile)));
@@ -164,7 +162,7 @@ public class AgentController {
     public ApiResponse<AgentSessionService.RenameResult> rename(HttpServletRequest request) throws IOException {
         byte[] raw = requests.body(request, MAX_BODY_BYTES);
         JsonNode body = requests.object(raw);
-        ProjectAccess access = workspaceGuard.requireDirectory(requests.directory(body), request);
+        ProjectAccess access = workspaceGuard.requireProject(ProxyRequests.projectId(body), request);
         String sessionFile = requireNonBlankText(body, "sessionFile");
         String name = requireNonBlankText(body, "name");
         return ApiResponse.success(
@@ -177,7 +175,7 @@ public class AgentController {
             throws IOException {
         byte[] raw = requests.body(request, MAX_BODY_BYTES);
         JsonNode body = requests.object(raw);
-        ProjectAccess access = workspaceGuard.requireDirectory(requests.directory(body), request);
+        ProjectAccess access = workspaceGuard.requireProject(ProxyRequests.projectId(body), request);
         String sessionFile = requireNonBlankText(body, "sessionFile");
         String replyTo = optionalText(body, "replyTo");
 
@@ -203,7 +201,7 @@ public class AgentController {
     public ApiResponse<QuestionAnswer> answer(HttpServletRequest request) throws IOException {
         byte[] raw = requests.body(request, MAX_BODY_BYTES);
         JsonNode body = requests.object(raw);
-        ProjectAccess access = workspaceGuard.requireDirectory(requests.directory(body), request);
+        ProjectAccess access = workspaceGuard.requireProject(ProxyRequests.projectId(body), request);
         String callId = requireUuid(body, "callId");
 
         Boolean cancelled = body.has("cancelled") && body.get("cancelled").isBoolean()
@@ -231,7 +229,7 @@ public class AgentController {
     public ApiResponse<Void> canvasResult(HttpServletRequest request) throws IOException {
         byte[] raw = requests.body(request, MAX_BODY_BYTES);
         JsonNode body = requests.object(raw);
-        ProjectAccess access = workspaceGuard.requireDirectory(requests.directory(body), request);
+        ProjectAccess access = workspaceGuard.requireProject(ProxyRequests.projectId(body), request);
         String callId = requireUuid(body, "callId");
 
         boolean hasResult = body.has("result");
@@ -272,14 +270,12 @@ public class AgentController {
             @RequestParam(value = "cursor", required = false) String cursor,
             @RequestParam(value = "limit", required = false) Integer limit,
             @RequestParam(value = "scope", required = false) String scope,
-            @RequestParam(value = "projectId", required = false) Long projectId,
             @RequestParam(value = "assetId", required = false) String assetId,
             HttpServletRequest request) throws IOException {
-        ProjectAccess access = workspaceGuard.requireDirectory(requests.directoryParameter(request), request);
+        ProjectAccess access = workspaceGuard.requireProject(requests.projectIdParameter(request), request);
         Object result = mentionSourceService.query(
                 access.userId(),
-                access.directory(),
-                access.logicalWorkspace() ? access.projectId() : null,
+                access.projectId(),
                 operation,
                 canvasId,
                 nodeId,
@@ -289,7 +285,6 @@ public class AgentController {
                 cursor,
                 limit,
                 scope,
-                projectId,
                 assetId);
         return ResponseEntity.ok()
                 .cacheControl(CacheControl.noStore())
@@ -300,7 +295,7 @@ public class AgentController {
     @GetMapping("/api/agent/skills")
     public ResponseEntity<ApiResponse<List<Map<String, String>>>> skills(HttpServletRequest request)
             throws IOException {
-        ProjectAccess access = workspaceGuard.requireDirectory(requests.directoryParameter(request), request);
+        ProjectAccess access = workspaceGuard.requireProject(requests.projectIdParameter(request), request);
         List<SkillService.SkillSummary> all = skillService.get(access.userId(), access.projectId());
         List<Map<String, String>> enabled = new ArrayList<>();
         for (SkillService.SkillSummary skill : all) {
