@@ -21,6 +21,7 @@ BACKEND_URL="http://$BACKEND_HOST:$BACKEND_PORT"
 LAN_HOST=192.168.1.102
 NGINX_SITE=/etc/nginx/sites-available/takeone.conf
 NGINX_LINK=/etc/nginx/sites-enabled/takeone.conf
+source "$(dirname "$0")/site.sh"
 IMAGE_REPO=takeone-server
 KEEP_RELEASES=${TAKEONE_KEEP_RELEASES:-5}
 ALLOW_MIGRATIONS=${TAKEONE_MIGRATIONS_CONFIRMED:-false}
@@ -33,7 +34,6 @@ die() { log "ERROR: $*" >&2; exit 1; }
 
 SNAPSHOT_DIR=""
 WEB_STAGE=""
-MOVED_SITES_DIR=""
 ROLLBACK_ARMED=0
 
 compose_file() {
@@ -71,6 +71,7 @@ on_exit() {
         if rollback_live; then
             log "自动回滚完成"
         else
+            SNAPSHOT_DIR=""
             log "ERROR: 自动回滚未完全成功，请人工检查"
         fi
     fi
@@ -142,34 +143,6 @@ smoke_local_backend() {
     [[ "$code" == "401" ]]
 }
 
-restore_site_links() {
-    local before="$SNAPSHOT_DIR/enabledBefore"
-    local link name
-    [[ -f "$before" ]] || return 1
-    shopt -s nullglob
-    for link in /etc/nginx/sites-enabled/*; do
-        name=$(basename "$link")
-        if ! grep -Fxq -- "$name" "$before"; then
-            if [[ -L "$link" ]]; then
-                rm -f -- "$link"
-            else
-                mv -- "$link" "$SNAPSHOT_DIR/extra-$name"
-            fi
-        fi
-    done
-    while IFS= read -r name; do
-        [[ -n "$name" ]] || continue
-        if [[ ! -e "/etc/nginx/sites-enabled/$name" && ! -L "/etc/nginx/sites-enabled/$name" ]]; then
-            if [[ -n "$MOVED_SITES_DIR" && ( -e "$MOVED_SITES_DIR/$name" || -L "$MOVED_SITES_DIR/$name" ) ]]; then
-                mv -- "$MOVED_SITES_DIR/$name" "/etc/nginx/sites-enabled/$name"
-            elif [[ -e "/etc/nginx/sites-available/$name" ]]; then
-                ln -s "../sites-available/$name" "/etc/nginx/sites-enabled/$name"
-            fi
-        fi
-    done < "$before"
-    shopt -u nullglob
-}
-
 rollback_live() {
     set +e
     local rollback_ok=0
@@ -209,38 +182,12 @@ rollback_live() {
         rollback_ok=1
     fi
 
-    if [[ "$WAS_NGINX_ACTIVE" == "1" ]]; then
-        if [[ -f "$SNAPSHOT_DIR/nginx-takeone.conf" ]]; then
-            install -m 0644 "$SNAPSHOT_DIR/nginx-takeone.conf" "$NGINX_SITE" || rollback_ok=1
-        else
-            rm -f -- "$NGINX_SITE"
-        fi
-        restore_site_links || rollback_ok=1
-        if nginx -t && systemctl reload-or-restart nginx; then
-            log "Nginx 已恢复为回滚前配置"
-        else
-            log "ERROR: Nginx 回滚失败"
-            rollback_ok=1
-        fi
-        if [[ -n "$PREV_RELEASE" ]]; then
-            smoke_public "$APP_URL" || rollback_ok=1
-        fi
-    else
-        rm -f -- "$NGINX_LINK"
-        if [[ -f "$SNAPSHOT_DIR/nginx-takeone.conf" ]]; then
-            install -m 0644 "$SNAPSHOT_DIR/nginx-takeone.conf" "$NGINX_SITE" || rollback_ok=1
-        else
-            rm -f -- "$NGINX_SITE"
-        fi
-        restore_site_links || rollback_ok=1
-        systemctl stop nginx >/dev/null 2>&1 || true
-        log "Nginx 已恢复为回滚前的停用状态"
-        if [[ -n "$PREV_RELEASE" ]]; then
-            local code
-            code=$(curl -sS --max-time 10 -o /dev/null -w '%{http_code}' "$PREV_BACKEND_URL/api/settings/get")
-            [[ "$code" == "401" ]] || { log "ERROR: 回滚后 401 门禁异常：$code"; rollback_ok=1; }
-        fi
+    restore_site "$SNAPSHOT_DIR" || rollback_ok=1
+    nginx -t && systemctl reload nginx || rollback_ok=1
+    if [[ -f "$SNAPSHOT_DIR/public.conf" ]]; then
+        apply_proxy "$SNAPSHOT_DIR" || rollback_ok=1
     fi
+    if [[ -n "$PREV_RELEASE" ]]; then smoke_public "$APP_URL" || rollback_ok=1; fi
     set -e
     return "$rollback_ok"
 }
@@ -307,7 +254,7 @@ main() {
         command -v "$tool" >/dev/null 2>&1 || die "缺少宿主工具：$tool"
     done
 
-    mkdir -p "$APP_ROOT/nginx"
+    nginx -t
     exec 9>"$APP_ROOT/deploy.lock"
     flock -n 9 || die "另一个部署正在进行"
 
@@ -385,49 +332,25 @@ main() {
         backup_database
     fi
 
-    WAS_NGINX_ACTIVE=0
-    if systemctl is-active --quiet nginx; then
-        WAS_NGINX_ACTIVE=1
-    fi
+    systemctl is-active --quiet nginx || die "请先检查并启动宿主 Nginx"
     SNAPSHOT_DIR="$APP_ROOT/.deploy-snapshot-$$"
     rm -rf -- "$SNAPSHOT_DIR"
     mkdir -m 700 -p "$SNAPSHOT_DIR"
     [[ -f "$APP_ROOT/compose.yaml" ]] && cp -a "$APP_ROOT/compose.yaml" "$SNAPSHOT_DIR/compose.yaml"
-    [[ -f "$NGINX_SITE" ]] && cp -a "$NGINX_SITE" "$SNAPSHOT_DIR/nginx-takeone.conf"
-    [[ -f "$APP_ROOT/nginx/takeone.conf" ]] && cp -a "$APP_ROOT/nginx/takeone.conf" "$SNAPSHOT_DIR/app-nginx-takeone.conf"
+    snapshot_site "$SNAPSHOT_DIR"
+    snapshot_proxy "$SNAPSHOT_DIR"
     for marker in currentRelease currentWebRelease currentMigrationsHash; do
         [[ -f "$APP_ROOT/$marker" ]] && cp -a "$APP_ROOT/$marker" "$SNAPSHOT_DIR/$marker"
     done
-    if [[ -d /etc/nginx/sites-enabled ]]; then
-        find /etc/nginx/sites-enabled -mindepth 1 -maxdepth 1 -printf '%f\n' | LC_ALL=C sort > "$SNAPSHOT_DIR/enabledBefore"
-    else
-        : > "$SNAPSHOT_DIR/enabledBefore"
-    fi
-
     log "写入新 compose 与 Nginx 站点配置"
     ROLLBACK_ARMED=1
     compose_file "$WORKSPACE/deploy/compose.yaml" "$RELEASE" config --quiet
     install -m 0644 "$WORKSPACE/deploy/compose.yaml" "$APP_ROOT/compose.yaml"
-    install -m 0644 "$WORKSPACE/deploy/nginx/takeone.conf" "$APP_ROOT/nginx/takeone.conf"
-    install -m 0644 "$WORKSPACE/deploy/nginx/takeone.conf" "$NGINX_SITE"
-
-    MOVED_SITES_DIR="$APP_ROOT/nginx-disabled-backup/$RUN_ID"
-    mkdir -p "$MOVED_SITES_DIR"
-    shopt -s nullglob
-    local link
-    for link in /etc/nginx/sites-enabled/*; do
-        [[ "$(basename "$link")" == "takeone.conf" ]] && continue
-        log "停用旧 Nginx 站点（留档）：$(basename "$link")"
-        mv -- "$link" "$MOVED_SITES_DIR/$(basename "$link")"
-    done
-    shopt -u nullglob
-    ln -sfn ../sites-available/takeone.conf "$NGINX_LINK"
+    enable_site "$WORKSPACE/deploy/nginx/takeone.conf"
 
     cat > "$SNAPSHOT_DIR/meta" <<EOF
 PREV_RELEASE=$PREV_RELEASE
 PREV_WEB=$PREV_WEB
-WAS_NGINX_ACTIVE=$WAS_NGINX_ACTIVE
-MOVED_SITES_DIR=$MOVED_SITES_DIR
 APP_ROOT=$APP_ROOT
 WEB_ROOT=$WEB_ROOT
 APP_ENV=$APP_ENV
@@ -435,6 +358,7 @@ APP_URL=$APP_URL
 PREV_BACKEND_URL=$PREV_BACKEND_URL
 EOF
 
+    nginx -t
     log "启动后端容器"
     compose_file "$APP_ROOT/compose.yaml" "$RELEASE" \
         up -d --no-build --pull never --remove-orphans --wait --wait-timeout 180
@@ -446,11 +370,13 @@ EOF
 
     log "校验并启用 Nginx"
     nginx -t
-    systemctl enable nginx >/dev/null 2>&1 || true
-    systemctl reload-or-restart nginx
+    systemctl reload nginx
     systemctl is-active --quiet nginx || die "Nginx 未处于运行状态"
-    smoke_public "$APP_URL" || die "经 Nginx 的公网入口冒烟失败"
+    smoke_public "$APP_URL" || die "经 Nginx 的局域网入口冒烟失败"
 
+    if [[ -f "$SNAPSHOT_DIR/public.conf" ]]; then
+        apply_proxy "$WORKSPACE/deploy/nginx"
+    fi
     local check_port
     for check_port in 3000 "$BACKEND_PORT"; do
         if curl -sS --max-time 3 -o /dev/null "http://$LAN_HOST:$check_port/api/auth/bootstrap" 2>/dev/null; then
@@ -459,6 +385,7 @@ EOF
     done
     log "后端端口（3000 旧入口已关闭、$BACKEND_PORT 仅回环）校验通过"
 
+    install -m 0644 "$WORKSPACE/deploy/site.sh" "$APP_ROOT/site.sh"
     install -m 0755 "$WORKSPACE/deploy/deploy.sh" "$APP_ROOT/deploy.sh.new"
     mv -f -- "$APP_ROOT/deploy.sh.new" "$APP_ROOT/deploy.sh"
     install -m 0755 "$WORKSPACE/deploy/rollback.sh" "$APP_ROOT/rollback.sh.new"

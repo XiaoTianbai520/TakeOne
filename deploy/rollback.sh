@@ -12,6 +12,7 @@ WEB_ROOT=${TAKEONE_WEB_ROOT:-/var/www/takeone}
 APP_URL=${TAKEONE_APP_URL:-http://192.168.1.102}
 NGINX_SITE=/etc/nginx/sites-available/takeone.conf
 NGINX_LINK=/etc/nginx/sites-enabled/takeone.conf
+source "$(dirname "$0")/site.sh"
 IMAGE_REPO=takeone-server
 BACKEND_URL=http://127.0.0.1:3100
 RUN_ID=$(date -u +%Y%m%dT%H%M%SZ)-$$
@@ -19,6 +20,10 @@ RUN_ID=$(date -u +%Y%m%dT%H%M%SZ)-$$
 log() { printf '[%s] %s\n' "$(date '+%F %T')" "$*"; }
 die() { log "ERROR: $*" >&2; exit 1; }
 
+exec 9>"$APP_ROOT/deploy.lock"
+flock -n 9 || die "另一个部署/回滚正在进行"
+
+[[ -f "$ROLLBACK_DIR/site.snapshot" ]] || die "缺少站点快照"
 [[ -d "$ROLLBACK_DIR" && -f "$ROLLBACK_DIR/meta" ]] || die "没有可用的回滚快照：$ROLLBACK_DIR"
 meta_get() {
     local key=$1
@@ -26,16 +31,11 @@ meta_get() {
 }
 PREV_RELEASE=$(meta_get PREV_RELEASE)
 PREV_WEB=$(meta_get PREV_WEB)
-WAS_NGINX_ACTIVE=$(meta_get WAS_NGINX_ACTIVE)
-MOVED_SITES_DIR=$(meta_get MOVED_SITES_DIR)
 PREV_BACKEND_URL=$(meta_get PREV_BACKEND_URL)
 [[ -n "$PREV_RELEASE" ]] || die "快照里没有上一版本后端，无法回滚"
 [[ -f "$ROLLBACK_DIR/compose.yaml" ]] || die "快照缺少上一版本 compose.yaml"
 docker image inspect "$IMAGE_REPO:$PREV_RELEASE" >/dev/null 2>&1 || die "上一版本镜像不存在：$IMAGE_REPO:$PREV_RELEASE"
 [[ "$PREV_BACKEND_URL" == "$BACKEND_URL" ]] || die "快照后端地址与当前部署不符"
-
-exec 9>"$APP_ROOT/deploy.lock"
-flock -n 9 || die "另一个部署/回滚正在进行"
 
 # shellcheck disable=SC1090
 set -a; source "$APP_ENV"; set +a
@@ -45,30 +45,6 @@ compose_prev() {
         --project-directory "$APP_ROOT" \
         --env-file "$APP_ENV" \
         -f "$ROLLBACK_DIR/compose.yaml" "$@"
-}
-
-restore_site_links() {
-    local before="$ROLLBACK_DIR/enabledBefore"
-    local link name
-    [[ -f "$before" ]] || return 0
-    shopt -s nullglob
-    for link in /etc/nginx/sites-enabled/*; do
-        name=$(basename "$link")
-        if ! grep -Fxq -- "$name" "$before"; then
-            if [[ -L "$link" ]]; then rm -f -- "$link"; else mv -- "$link" "$ROLLBACK_DIR/extra-$name"; fi
-        fi
-    done
-    while IFS= read -r name; do
-        [[ -n "$name" ]] || continue
-        if [[ ! -e "/etc/nginx/sites-enabled/$name" && ! -L "/etc/nginx/sites-enabled/$name" ]]; then
-            if [[ -n "$MOVED_SITES_DIR" && ( -e "$MOVED_SITES_DIR/$name" || -L "$MOVED_SITES_DIR/$name" ) ]]; then
-                mv -- "$MOVED_SITES_DIR/$name" "/etc/nginx/sites-enabled/$name"
-            elif [[ -e "/etc/nginx/sites-available/$name" ]]; then
-                ln -s "../sites-available/$name" "/etc/nginx/sites-enabled/$name"
-            fi
-        fi
-    done < "$before"
-    shopt -u nullglob
 }
 
 log "手动回滚到 $PREV_RELEASE（前端 ${PREV_WEB:-<无>}）"
@@ -87,27 +63,12 @@ grep -qE '"code"[[:space:]]*:[[:space:]]*200[[:space:]]*[,}]' <<<"$body" || die 
 code=$(curl -sS --max-time 10 -o /dev/null -w '%{http_code}' "$PREV_BACKEND_URL/api/settings/get")
 [[ "$code" == "401" ]] || die "回滚后端 401 门禁异常：$code"
 
-if [[ "$WAS_NGINX_ACTIVE" == "1" ]]; then
-    if [[ -f "$ROLLBACK_DIR/nginx-takeone.conf" ]]; then
-        install -m 0644 "$ROLLBACK_DIR/nginx-takeone.conf" "$NGINX_SITE"
-    else
-        rm -f -- "$NGINX_SITE"
-    fi
-    restore_site_links
-    nginx -t
-    systemctl reload-or-restart nginx
-    test "$(curl -sS --max-time 15 -o /dev/null -w '%{http_code}' "$APP_URL/")" = 200 || die "回滚后经 Nginx 首页异常"
-    test "$(curl -sS --max-time 15 -o /dev/null -w '%{http_code}' "$APP_URL/api/settings/get")" = 401 || die "回滚后经 Nginx 401 门禁异常"
-else
-    rm -f -- "$NGINX_LINK"
-    if [[ -f "$ROLLBACK_DIR/nginx-takeone.conf" ]]; then
-        install -m 0644 "$ROLLBACK_DIR/nginx-takeone.conf" "$NGINX_SITE"
-    else
-        rm -f -- "$NGINX_SITE"
-    fi
-    restore_site_links
-    systemctl stop nginx >/dev/null 2>&1 || true
-fi
+restore_site "$ROLLBACK_DIR"
+nginx -t
+systemctl reload nginx
+if [[ -f "$ROLLBACK_DIR/public.conf" ]]; then apply_proxy "$ROLLBACK_DIR"; fi
+test "$(curl -sS --max-time 15 -o /dev/null -w '%{http_code}' "$APP_URL/")" = 200 || die "首页异常"
+test "$(curl -sS --max-time 15 -o /dev/null -w '%{http_code}' "$APP_URL/api/settings/get")" = 401 || die "401 门禁异常"
 
 printf '%s\n' "$PREV_RELEASE" > "$APP_ROOT/currentRelease.tmp"
 mv -f -- "$APP_ROOT/currentRelease.tmp" "$APP_ROOT/currentRelease"
@@ -121,6 +82,6 @@ if [[ -f "$ROLLBACK_DIR/currentMigrationsHash" ]]; then
     cp -a "$ROLLBACK_DIR/currentMigrationsHash" "$APP_ROOT/currentMigrationsHash"
 fi
 
+compose_prev ps || true
 mv -- "$ROLLBACK_DIR" "$APP_ROOT/rollback-consumed-$RUN_ID"
 log "手动回滚完成：当前后端 $PREV_RELEASE；旧快照留档于 $APP_ROOT/rollback-consumed-$RUN_ID"
-compose_prev ps || true
