@@ -60,7 +60,7 @@ function suggestion(overrides: Partial<CurationSuggestion> = {}): CurationSugges
     reason: "name_token",
     evidence: [
       { label: "文件名", detail: "林夏_立绘.png" },
-      { label: "角色档案", detail: "林夏" },
+      { label: "角色创作资产", detail: "林夏" },
     ],
     conflict: false,
     canConfirm: true,
@@ -112,12 +112,12 @@ describe("curationWorkbench 候选转换与展示", () => {
     expect(confidenceLabel(0.6)).toBe("中");
     expect(confidenceLabel(0.59)).toBe("低");
     expect(confidenceLabel(Number.NaN)).toBe("低");
-    expect(suggestionKindLabel("link")).toBe("档案关联");
-    expect(suggestionKindLabel("field")).toBe("档案字段");
+    expect(suggestionKindLabel("link")).toBe("创作资产关联");
+    expect(suggestionKindLabel("field")).toBe("创作资产字段");
     expect(suggestionKindLabel("other")).toBe("建议");
     expect(suggestionSourceLabel("rule")).toBe("规则整理");
     expect(suggestionSourceLabel("model")).toBe("模型分析");
-    expect(suggestionStatusLabel("pending")).toBe("待整理");
+    expect(suggestionStatusLabel("pending")).toBe("待精选");
     expect(suggestionStatusLabel("confirmed")).toBe("已确认");
     expect(suggestionStatusLabel("corrected")).toBe("已更正");
     expect(suggestionStatusLabel("skipped")).toBe("已跳过");
@@ -125,8 +125,8 @@ describe("curationWorkbench 候选转换与展示", () => {
     expect(suggestionStatusLabel("superseded")).toBe("已失效");
 
     const link = suggestion();
-    expect(suggestionTitle(link)).toBe("关联到档案「林夏」（角色）");
-    expect(suggestionTitle(suggestion({ profileTypeName: null }))).toBe("关联到档案「林夏」");
+    expect(suggestionTitle(link)).toBe("关联到创作资产「林夏」（角色）");
+    expect(suggestionTitle(suggestion({ profileTypeName: null }))).toBe("关联到创作资产「林夏」");
     expect(
       suggestionTitle(
         suggestion({
@@ -136,7 +136,7 @@ describe("curationWorkbench 候选转换与展示", () => {
           proposedValue: "温和",
         }),
       ),
-    ).toBe("档案「林夏」· 气质");
+    ).toBe("创作资产「林夏」· 气质");
     expect(proposedValueText(null)).toBe("（空）");
     expect(proposedValueText("  ")).toBe("（空）");
     expect(proposedValueText("温和")).toBe("温和");
@@ -145,7 +145,7 @@ describe("curationWorkbench 候选转换与展示", () => {
     expect(proposedValueText(["冷峻", "温和"])).toBe("冷峻、温和");
     expect(proposedValueText({ key: "x" })).toBe('{"key":"x"}');
 
-    expect(suggestionEvidenceLines(link)).toEqual(["文件名：林夏_立绘.png", "角色档案：林夏"]);
+    expect(suggestionEvidenceLines(link)).toEqual(["文件名：林夏_立绘.png", "角色创作资产：林夏"]);
     expect(
       suggestionEvidenceLines(suggestion({ evidence: [], reason: "name_token" })),
     ).toEqual(["依据：name_token"]);
@@ -154,7 +154,7 @@ describe("curationWorkbench 候选转换与展示", () => {
     expect(conflictText(suggestion({ conflict: true }))).toBe("存在冲突，请人工核对后再确认");
   });
 
-  it("按素材分组候选并生成待整理摘要", () => {
+  it("按素材分组候选并生成待精选摘要", () => {
     const items = [
       suggestion(),
       suggestion({ id: "s2", kind: "field", fieldKey: "mood", fieldLabel: "气质", conflict: true }),
@@ -165,18 +165,18 @@ describe("curationWorkbench 候选转换与展示", () => {
     expect(groups[0].items.map(item => item.id)).toEqual(["s1", "s2"]);
     expect(groups[0].assetMediaType).toBe("image");
     expect(groups[1].items.map(item => item.id)).toEqual(["s3"]);
-    expect(suggestionListSummary({ items, total: 3, conflictCount: 1 })).toBe("共 3 条待整理，其中 1 条存在冲突");
-    expect(suggestionListSummary({ items, total: 3, conflictCount: 0 })).toBe("共 3 条待整理");
-    expect(suggestionListSummary({ items: [], total: 0, conflictCount: 0 })).toBe("暂无待整理建议");
+    expect(suggestionListSummary({ items, total: 3, conflictCount: 1 })).toBe("共 3 条待精选，其中 1 条存在冲突");
+    expect(suggestionListSummary({ items, total: 3, conflictCount: 0 })).toBe("共 3 条待精选");
+    expect(suggestionListSummary({ items: [], total: 0, conflictCount: 0 })).toBe("暂无待精选建议");
   });
 });
 
 describe("curationWorkbench 人工更正载荷", () => {
-  it("构造档案关联与字段更正的请求体，并阻止空目标", () => {
+  it("构造创作资产关联与字段更正的请求体，并阻止空目标", () => {
     const link = suggestion();
     expect(buildCorrectPayload(link, {})).toEqual({ profileId: "p1" });
     expect(buildCorrectPayload(link, { profileId: " p2 " })).toEqual({ profileId: "p2" });
-    expect(() => buildCorrectPayload(suggestion({ profileId: null }), {})).toThrow("请选择目标档案");
+    expect(() => buildCorrectPayload(suggestion({ profileId: null }), {})).toThrow("请选择目标创作资产");
 
     const field = suggestion({
       kind: "field",
@@ -191,10 +191,10 @@ describe("curationWorkbench 人工更正载荷", () => {
       fieldKey: "build",
       value: "高挑",
     });
-    expect(() => buildCorrectPayload(suggestion({ kind: "field", fieldKey: null }), {})).toThrow("请选择档案和字段");
+    expect(() => buildCorrectPayload(suggestion({ kind: "field", fieldKey: null }), {})).toThrow("请选择创作资产和字段");
   });
 
-  it("按字段类型转换人工输入并生成可选档案/字段", () => {
+  it("按字段类型转换人工输入并生成可选创作资产/字段", () => {
     expect(coerceFieldValue("number", " 178 ")).toBe(178);
     expect(() => coerceFieldValue("number", "abc")).toThrow("请输入有效数字");
     expect(coerceFieldValue("boolean", "true")).toBe(true);
@@ -456,7 +456,7 @@ describe("curationWorkbench 任务状态机", () => {
     expect(completed.busy).toBe(false);
     expect(completed.canClose).toBe(true);
     expect(completed.analysis?.suggestions).toHaveLength(1);
-    expect(completed.message).toBe("分析完成：新增 2 条候选建议（已应用 0 条）。模型建议仅进入待整理，不覆盖人工决定。");
+    expect(completed.message).toBe("分析完成：新增 2 条候选建议（已应用 0 条）。模型建议仅进入待精选，不覆盖人工决定。");
 
     const failed = reduceAnalysisState(authorizing, {
       type: "authorize_settled",
@@ -544,7 +544,7 @@ describe("curationWorkbench 运行结果与错误文案", () => {
   it("整理结果摘要与固定错误文案不回显服务端内部信息", () => {
     expect(
       summarizeRunResult({ processedAssets: 3, autoLinked: 1, suggestionsCreated: 2, pendingSuggestions: 2, protectedAssets: 1 }),
-    ).toBe("已整理 3 个素材：自动关联 1 个，新增候选 2 条，当前待整理 2 条，保留人工决定 1 个。");
+    ).toBe("已整理 3 个素材：自动关联 1 个，新增候选 2 条，当前待精选 2 条，保留人工决定 1 个。");
     expect(
       summarizeRunResult({ processedAssets: 1, autoLinked: 0, suggestionsCreated: 0, pendingSuggestions: 0, protectedAssets: 1 }),
     ).toBe("已整理 1 个素材：没有新增候选，保留人工决定 1 个。");

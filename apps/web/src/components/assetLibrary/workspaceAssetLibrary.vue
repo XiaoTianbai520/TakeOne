@@ -1,23 +1,53 @@
 <template>
   <div class="workspaceAssetLibrary">
-    <!-- 工作台素材库顶部：作用域切换 + 当前归属。归属标签始终可见，切换后立即更新。 -->
+    <!-- 工作台素材库紧凑双层顶栏：第一行作用域切换与操作，第二行完整归属提示防截断。 -->
     <header class="scopeBar">
-      <div class="scopeSwitchRow">
-        <span class="scopeKicker" aria-hidden="true">素材空间</span>
-        <springSegmented
-          v-if="scopeOptions.length > 1"
-          class="scopeSwitch"
-          :modelValue="activeScope"
-          :options="scopeOptions"
-          :iconSize="14"
-          ariaLabel="素材库作用域"
-          @update:modelValue="onScopeChange" />
-        <span v-else class="scopeSingle">
-          <IconUser :size="14" aria-hidden="true" />
-          个人
-        </span>
+      <div class="scopeTopRow">
+        <div class="scopeSwitchRow">
+          <springSegmented
+            v-if="scopeOptions.length > 1"
+            class="scopeSwitch"
+            :modelValue="activeScope"
+            :options="scopeOptions"
+            :iconSize="13"
+            ariaLabel="素材库作用域"
+            @update:modelValue="onScopeChange" />
+          <span v-else class="scopeSingle">
+            <IconUser :size="13" aria-hidden="true" />
+            个人
+          </span>
+        </div>
+        <div class="scopeActions">
+          <button
+            type="button"
+            class="scopeIconBtn"
+            aria-label="上传素材"
+            title="上传素材"
+            data-testid="asset-upload-trigger"
+            :disabled="!canUpload"
+            @click="openUpload">
+            <IconCloudUpload :size="15" aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            class="scopeIconBtn"
+            aria-label="展开完整管理"
+            title="展开完整管理"
+            data-testid="asset-expand-full"
+            @click="fullModalOpen = true">
+            <IconArrowsMaximize :size="15" aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            class="scopeIconBtn"
+            aria-label="关闭素材库"
+            title="收起素材库 (Esc)"
+            @click="emit('close')">
+            <IconX :size="15" aria-hidden="true" />
+          </button>
+        </div>
       </div>
-      <p class="scopeOwnership" data-testid="asset-scope-ownership" role="status" :title="ownership">
+      <p class="scopeOwnership" :class="`scope-${activeScope}`" data-testid="asset-scope-ownership" role="status" :title="ownership">
         <span class="ownershipDot" aria-hidden="true"></span>
         <span class="ownershipText">{{ ownership }}</span>
       </p>
@@ -28,13 +58,72 @@
         ref="viewRef"
         :key="viewKey"
         class="workspaceAssetView"
+        mode="compact"
         :scope="activeScope"
-        :project-id="activeScope === 'project' ? projectId ?? null : null"
-        :project-name="projectName ?? null"
-        :can-upload="canUpload"
-        :can-add="!!projectId && !!addLibraryAssetToCanvas"
+        :projectId="activeScope === 'project' ? projectId ?? null : null"
+        :projectName="projectName ?? null"
+        :canUpload="canUpload"
+        :canAdd="!!projectId && !!addLibraryAssetToCanvas"
         @add="addToCanvas" />
     </div>
+
+    <!-- 展开完整管理：双栏毛玻璃大窗，与首页个人素材库复用同一套视图组件。 -->
+    <Teleport to="body">
+      <AnimatePresence>
+        <Motion
+          v-if="fullModalOpen"
+          key="full-asset-scrim"
+          class="fullAssetModalScrim assetModalScrim"
+          data-floating-managed="true"
+          :initial="{ opacity: 0 }"
+          :animate="{ opacity: 1 }"
+          :exit="{ opacity: 0, transition: { duration: 0.16 } }"
+          @pointerdown.self="fullModalOpen = false">
+          <Motion
+            key="full-asset-panel"
+            ref="fullModalPanelRef"
+            class="fullAssetModalPanel assetModalPanel"
+            role="dialog"
+            aria-modal="true"
+            aria-label="完整素材库管理"
+            tabindex="-1"
+            :initial="{ opacity: 0, y: 16, scale: 0.97 }"
+            :animate="{ opacity: 1, y: 0, scale: 1 }"
+            :exit="{ opacity: 0, y: 10, scale: 0.97, transition: { duration: 0.16 } }"
+            :transition="springPanel">
+            <div class="fullAssetModalBar">
+              <springSegmented
+                v-if="scopeOptions.length > 1"
+                :modelValue="activeScope"
+                :options="scopeOptions"
+                :iconSize="13"
+                ariaLabel="完整素材库作用域"
+                @update:modelValue="onScopeChange" />
+              <span class="fullAssetModalOwnership">{{ ownership }}</span>
+              <button
+                type="button"
+                class="scopeIconBtn"
+                aria-label="关闭完整管理"
+                title="关闭"
+                @click="fullModalOpen = false">
+                <icon-x :size="16" aria-hidden="true" />
+              </button>
+            </div>
+            <div class="fullAssetModalBody">
+              <assetLibraryView
+                :key="`full:${viewKey}`"
+                mode="full"
+                :scope="activeScope"
+                :projectId="activeScope === 'project' ? projectId ?? null : null"
+                :projectName="projectName ?? null"
+                :canUpload="canUpload"
+                :canAdd="!!projectId && !!addLibraryAssetToCanvas"
+                @add="addToCanvas" />
+            </div>
+          </Motion>
+        </Motion>
+      </AnimatePresence>
+    </Teleport>
 
     <!-- 从画布节点保存产物：选择保存到当前项目（成员共享）或个人（仅自己可见）。 -->
     <el-dialog
@@ -114,10 +203,13 @@
 </template>
 
 <script setup lang="ts">
-import { computed, inject, nextTick, ref, watch, type Component } from "vue";
+import { computed, inject, nextTick, onBeforeUnmount, ref, watch, type Component } from "vue";
 import { ElMessage, type InputInstance } from "element-plus";
-import { IconFolder, IconUser } from "@tabler/icons-vue";
+import { IconArrowsMaximize, IconCloudUpload, IconFolder, IconUser, IconX } from "@tabler/icons-vue";
+import { AnimatePresence, Motion } from "motion-v";
+import { springPanel } from "@/components/ui/motionTokens";
 import springSegmented, { type SpringSegmentOption } from "@/components/ui/springSegmented.vue";
+import { registerFloating } from "@/pages/workspace/floatingLayer";
 import useWorkspaceFiles from "@/lib/workspaceFiles";
 import type { NodeOutput } from "@/nodes/nodeCore/values";
 import { currentUser } from "@/stores/auth";
@@ -152,8 +244,53 @@ const props = defineProps<{
   directory?: string;
 }>();
 
-const activeScope = ref<AssetScope>(props.projectId != null ? "project" : "personal");
+const emit = defineEmits<{ close: [] }>();
+const activeScope = defineModel<AssetScope>("scope", { default: "project" });
+if (props.projectId == null && activeScope.value === "project") {
+  activeScope.value = "personal";
+}
+const fullModalOpen = ref(false);
+const fullModalPanelRef = ref<{ $el?: HTMLElement } | HTMLElement | null>(null);
 const viewRef = ref<InstanceType<typeof assetLibraryView>>();
+let unregisterFullModal: (() => void) | undefined;
+
+function closeFullModal(): void {
+  fullModalOpen.value = false;
+}
+
+watch(fullModalOpen, (open, previous) => {
+  unregisterFullModal?.();
+  unregisterFullModal = undefined;
+  if (open) {
+    unregisterFullModal = registerFloating({
+      id: "workspaceAssetsFullModal",
+      element: () => {
+        const target = fullModalPanelRef.value;
+        return target instanceof HTMLElement ? target : (target?.$el ?? null);
+      },
+      onEscape: closeFullModal,
+    });
+    void nextTick(() => {
+      const target = fullModalPanelRef.value;
+      const el = target instanceof HTMLElement ? target : target?.$el;
+      el?.focus({ preventScroll: true });
+    });
+  } else if (previous) {
+    // 关闭完整管理大窗后同步刷新底层抽屉，并把焦点还给展开按钮。
+    viewRef.value?.refresh();
+    void nextTick(() => {
+      document.querySelector<HTMLElement>('[data-testid="asset-expand-full"]')?.focus({ preventScroll: true });
+    });
+  }
+});
+
+onBeforeUnmount(() => {
+  unregisterFullModal?.();
+  unregisterFullModal = undefined;
+});
+function openUpload(): void {
+  viewRef.value?.openUpload();
+}
 // 由工作台注入：先确认个人素材复制为项目副本，再切到画布并生成节点；未提供时只隐藏入口。
 const addLibraryAssetToCanvas = inject<((asset: AssetView) => Promise<boolean>) | undefined>("addLibraryAssetToCanvas", undefined);
 
@@ -399,6 +536,7 @@ async function revealSaved(target: AssetScope): Promise<void> {
 
 /** 浮窗收起时由工作台调用：关闭素材库内部打开的预览/移动/标签等临时弹层；保存对话框在保存中不中断。 */
 function closeTransient(): void {
+  fullModalOpen.value = false;
   if (!saving.value) saveVisible.value = false;
   viewRef.value?.closeTransient();
 }
@@ -411,37 +549,67 @@ defineExpose({ openSave, closeTransient });
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
+  height: 100%;
   min-height: 0;
-  max-height: calc(100dvh - 140px);
   color: var(--tf-text);
 }
 
 .scopeBar {
   display: flex;
   flex: 0 0 auto;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px 14px;
-  padding: 10px 18px;
+  flex-direction: column;
+  gap: 7px;
+  padding: 9px 10px 8px;
   border-bottom: 1px solid var(--tf-line-soft);
   background: var(--tf-glass-inset);
+}
+
+.scopeTopRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
 }
 
 .scopeSwitchRow {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   min-width: 0;
+  flex: 1;
 }
 
-.scopeKicker {
+.scopeActions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
   flex: 0 0 auto;
-  color: var(--tf-text-3);
-  font-size: 11.5px;
-  font-weight: 600;
-  letter-spacing: 0.06em;
-  white-space: nowrap;
+}
+
+.scopeIconBtn {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--tf-r-chip);
+  background: transparent;
+  color: var(--tf-text-2);
+  cursor: pointer;
+  transition:
+    transform var(--tf-dur-spring) var(--tf-ease-bouncy),
+    background-color var(--tf-dur-fast) ease,
+    color var(--tf-dur-fast) ease;
+
+  &:hover:not(:disabled) {
+    background: var(--tf-glass-pill-active);
+    color: var(--tf-text);
+    transform: scale(1.06);
+  }
+  &:active:not(:disabled) { transform: scale(0.94); }
+  &:disabled { opacity: 0.4; cursor: not-allowed; }
 }
 
 .scopeSingle {
@@ -450,28 +618,27 @@ defineExpose({ openSave, closeTransient });
   gap: 5px;
   padding: 4px 10px;
   border: 1px solid var(--tf-line);
-  border-radius: var(--tf-r-control);
+  border-radius: var(--tf-r-pill);
   background: var(--tf-glass-card);
   color: var(--tf-text-2);
   font-size: 12px;
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .scopeOwnership {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  gap: 5px;
   min-width: 0;
-  max-width: 100%;
   margin: 0;
-  padding: 4px 11px;
-  border: 1px solid color-mix(in srgb, var(--tf-accent) 46%, var(--tf-line));
+  padding: 3px 8px;
+  border: 1px solid var(--tf-line);
   border-radius: 999px;
-  background: var(--tf-accent-soft);
-  color: var(--tf-text);
-  font-size: 12px;
-  font-weight: 600;
-  line-height: 1.5;
+  background: var(--tf-glass-card);
+  color: var(--tf-text-2);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.4;
 }
 
 .ownershipDot {
@@ -480,7 +647,12 @@ defineExpose({ openSave, closeTransient });
   height: 6px;
   border-radius: 50%;
   background: var(--tf-accent);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--tf-accent) 22%, transparent);
+  box-shadow: 0 0 0 2px var(--tf-accent-soft);
+}
+
+.scopeOwnership.scope-personal .ownershipDot {
+  background: var(--tf-type-audio);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--tf-type-audio) 20%, transparent);
 }
 
 .ownershipText {
@@ -491,15 +663,66 @@ defineExpose({ openSave, closeTransient });
 }
 
 .workspaceAssetScroll {
+  display: flex;
   flex: 1 1 auto;
+  flex-direction: column;
   min-height: 0;
-  padding: 14px 18px 20px;
-  overflow-y: auto;
-  overscroll-behavior: contain;
+  overflow: hidden;
 }
 
 .workspaceAssetView {
+  flex: 1 1 auto;
   min-width: 0;
+  min-height: 0;
+}
+
+.fullAssetModalScrim {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+}
+
+.fullAssetModalPanel {
+  display: flex;
+  flex-direction: column;
+  width: min(1180px, calc(100vw - 48px));
+  height: min(760px, calc(100dvh - 64px));
+  border: 1px solid var(--tf-line-strong);
+  border-radius: var(--tf-r-dialog);
+  background: var(--tf-glass-elevated);
+  backdrop-filter: var(--tf-blur-popover);
+  -webkit-backdrop-filter: var(--tf-blur-popover);
+  overflow: hidden;
+}
+
+.fullAssetModalBar {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--tf-line-soft);
+  background: var(--tf-glass-inset);
+}
+
+.fullAssetModalOwnership {
+  flex: 1;
+  min-width: 0;
+  color: var(--tf-text-2);
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fullAssetModalBody {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 14px 18px 18px;
+  overflow-y: auto;
 }
 
 .saveTargetHint {
@@ -573,9 +796,11 @@ defineExpose({ openSave, closeTransient });
 
 @media (prefers-reduced-motion: reduce) {
   .workspaceAssetLibrary,
+  .scopeIconBtn,
   .scopeOwnership,
   .saveTargetHint {
     transition: none;
+    transform: none;
   }
 }
 

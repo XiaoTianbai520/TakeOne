@@ -1,15 +1,29 @@
 <template>
   <Teleport to="body">
-    <div v-if="modelValue" class="assetModalMask assetModalScrim" @mousedown.self="requestClose">
-      <section
-        class="assetModal curationWorkbench assetModalPanel"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="curationWorkbenchTitle"
-        data-testid="curation-workbench">
+    <AnimatePresence>
+      <Motion
+        v-if="modelValue"
+        key="curation-workbench-scrim"
+        class="assetModalMask assetModalScrim"
+        :initial="{ opacity: 0 }"
+        :animate="{ opacity: 1 }"
+        :exit="{ opacity: 0, transition: { duration: 0.16 } }"
+        @mousedown.self="requestClose">
+        <Motion
+          key="curation-workbench-panel"
+          as="section"
+          class="assetModal curationWorkbench assetModalPanel"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="curationWorkbenchTitle"
+          data-testid="curation-workbench"
+          :initial="{ opacity: 0, y: 14, scale: 0.97 }"
+          :animate="{ opacity: 1, y: 0, scale: 1 }"
+          :exit="{ opacity: 0, y: 8, scale: 0.97, transition: { duration: 0.15 } }"
+          :transition="springPanel">
         <header class="modalHeader">
           <div class="modalHeading">
-            <h2 id="curationWorkbenchTitle" class="modalTitle">待整理</h2>
+            <h2 id="curationWorkbenchTitle" class="modalTitle">待精选</h2>
             <p class="modalSubtitle">
               素材导入与生成收录后先由规则自动建立确定关联；信息不足或存在冲突时只给出候选建议，素材本身立即可用。
               确认、更正、跳过或解除关联都会记为人工决定，后续自动整理与模型分析不会覆盖。
@@ -18,7 +32,7 @@
           <button
             type="button"
             class="modalClose"
-            aria-label="关闭待整理窗口"
+            aria-label="关闭待精选窗口"
             data-testid="curation-close"
             :disabled="panelBusy"
             @click="requestClose">
@@ -57,9 +71,9 @@
         </p>
 
         <div class="curationBody">
-          <div v-if="loading && !list.items.length" class="emptyState" data-testid="curation-loading">正在加载待整理建议…</div>
+          <div v-if="loading && !list.items.length" class="emptyState" data-testid="curation-loading">正在加载待精选建议…</div>
           <div v-else-if="!list.items.length" class="emptyState" data-testid="curation-empty">
-            暂无待整理建议。规则可确定的关联已自动完成；需要模型帮助时可选择素材与模型后预览授权。
+            暂无待精选建议。规则可确定的关联已自动完成；需要模型帮助时可选择素材与模型后预览授权。
           </div>
           <ul v-else class="groupList" data-testid="curation-list">
             <li v-for="group in groups" :key="group.assetId" class="assetGroup" :data-testid="`curation-group-${group.assetId}`">
@@ -128,11 +142,12 @@
           <p v-if="modelsError" class="modelHint errorText" role="alert">{{ modelsError }}</p>
           <p v-if="createError" class="errorBanner inline" role="alert" data-testid="curation-create-error">{{ createError }}</p>
           <p class="modelHint">
-            未授权不会调用模型；不支持的内容类型会在授权前提示并阻止调用，仍可继续手动整理与创作。分析建议仅进入待整理，不覆盖人工决定。
+            未授权不会调用模型；不支持的内容类型会在授权前提示并阻止调用，仍可继续手动整理与创作。分析建议仅进入待精选，不覆盖人工决定。
           </p>
         </section>
-      </section>
-    </div>
+        </Motion>
+      </Motion>
+    </AnimatePresence>
 
     <curationAnalysisDialog
       :model-value="dialogOpen"
@@ -153,6 +168,8 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { AnimatePresence, Motion } from "motion-v";
+import { springPanel } from "@/components/ui/motionTokens";
 import { IconWand, IconX } from "@tabler/icons-vue";
 import liquidButton from "@/components/ui/liquidButton.vue";
 import curationAnalysisDialog from "./curationAnalysisDialog.vue";
@@ -280,7 +297,7 @@ async function loadSuggestions(): Promise<void> {
     selectedAssetIds.value = selectedAssetIds.value.filter(id => known.has(id));
   } catch (error) {
     if (seq !== loadSeq) return;
-    actionError.value = describeCurationError(error, "加载待整理建议失败，请稍后重试");
+    actionError.value = describeCurationError(error, "加载待精选建议失败，请稍后重试");
   } finally {
     if (seq === loadSeq) loading.value = false;
   }

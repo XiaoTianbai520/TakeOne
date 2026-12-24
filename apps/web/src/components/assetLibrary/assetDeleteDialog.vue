@@ -426,8 +426,8 @@ onBeforeUnmount(() => {
   color: var(--tf-text-2);
   cursor: pointer;
   transition:
-    color 150ms ease,
-    background-color 150ms ease;
+    color var(--tf-dur-fast) var(--tf-ease-standard),
+    background-color var(--tf-dur-fast) var(--tf-ease-standard);
 }
 
 .deleteClose:hover:not(:disabled) {
@@ -657,8 +657,8 @@ onBeforeUnmount(() => {
   font-size: 12.5px;
   cursor: pointer;
   transition:
-    color 140ms ease,
-    background-color 140ms ease;
+    color var(--tf-dur-fast) var(--tf-ease-standard),
+    background-color var(--tf-dur-fast) var(--tf-ease-standard);
 }
 
 .deleteCancelButton:hover:not(:disabled) {
@@ -686,8 +686,8 @@ onBeforeUnmount(() => {
   font-weight: 600;
   cursor: pointer;
   transition:
-    background-color 140ms ease,
-    color 140ms ease;
+    background-color var(--tf-dur-fast) var(--tf-ease-standard),
+    color var(--tf-dur-fast) var(--tf-ease-standard);
 }
 
 .deleteConfirmButton:hover:not(:disabled) {

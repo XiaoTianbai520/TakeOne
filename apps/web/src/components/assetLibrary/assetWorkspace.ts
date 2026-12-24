@@ -1,4 +1,4 @@
-import type { AssetScope } from "./types";
+import type { AssetScope, AssetSort } from "./types";
 
 /** 素材库浏览视图模式（#24）。 */
 export type AssetLayoutMode = "grid" | "masonry" | "list";
@@ -100,6 +100,29 @@ export function supportsThumbSize(mode: AssetLayoutMode): boolean {
 
 export function thumbMinTilePx(size: AssetThumbSize): number {
   return (THUMB_SIZE_OPTIONS.find(option => option.value === size) ?? THUMB_SIZE_OPTIONS[1]).minTilePx;
+}
+
+/** 紧凑抽屉宽度有限，瀑布流自动回落为 2 列网格以免退化成单列。 */
+export function resolveEffectiveLayoutMode(mode: AssetLayoutMode, compact: boolean): AssetLayoutMode {
+  if (compact && mode === "masonry") return "grid";
+  return mode;
+}
+
+const VALID_ASSET_SORTS: ReadonlySet<string> = new Set<AssetSort>([
+  "recent",
+  "updated_desc",
+  "updated_asc",
+  "created_desc",
+  "created_asc",
+  "name_asc",
+  "name_desc",
+  "size_desc",
+  "size_asc",
+]);
+
+/** 校验并解析排序命令值，非法输入返回 null。 */
+export function parseAssetSort(value: unknown): AssetSort | null {
+  return typeof value === "string" && VALID_ASSET_SORTS.has(value) ? (value as AssetSort) : null;
 }
 
 // ------------------------------------------------------------------ 多选集合（不可变更新）

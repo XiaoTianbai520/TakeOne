@@ -1,7 +1,25 @@
 <template>
   <Teleport to="body">
-    <div v-if="modelValue" class="assetModalMask assetModalScrim" @mousedown.self="close">
-      <section class="assetModal uploadDialog assetModalPanel" role="dialog" aria-modal="true" aria-labelledby="assetUploadTitle">
+    <AnimatePresence>
+      <Motion
+        v-if="modelValue"
+        key="asset-upload-scrim"
+        class="assetModalMask assetModalScrim"
+        :initial="{ opacity: 0 }"
+        :animate="{ opacity: 1 }"
+        :exit="{ opacity: 0, transition: { duration: 0.16 } }"
+        @mousedown.self="close">
+        <Motion
+          key="asset-upload-panel"
+          as="section"
+          class="assetModal uploadDialog assetModalPanel"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="assetUploadTitle"
+          :initial="{ opacity: 0, y: 14, scale: 0.97 }"
+          :animate="{ opacity: 1, y: 0, scale: 1 }"
+          :exit="{ opacity: 0, y: 8, scale: 0.97, transition: { duration: 0.15 } }"
+          :transition="springPanel">
         <header class="modalHeader">
           <div class="modalHeading">
             <h2 id="assetUploadTitle" class="modalTitle">导入素材</h2>
@@ -169,13 +187,16 @@
             </template>
           </div>
         </footer>
-      </section>
-    </div>
+        </Motion>
+      </Motion>
+    </AnimatePresence>
   </Teleport>
 </template>
 
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch, type Component } from "vue";
+import { AnimatePresence, Motion } from "motion-v";
+import { springPanel } from "@/components/ui/motionTokens";
 import { ElMessage } from "element-plus";
 import {
   IconCheck,
@@ -792,8 +813,8 @@ onBeforeUnmount(() => {
   color: var(--tf-text-2);
   cursor: pointer;
   transition:
-    color 150ms ease,
-    background-color 150ms ease;
+    color var(--tf-dur-fast) var(--tf-ease-standard),
+    background-color var(--tf-dur-fast) var(--tf-ease-standard);
 }
 
 .modalClose:hover:not(:disabled) {
@@ -863,8 +884,8 @@ onBeforeUnmount(() => {
   background: color-mix(in srgb, var(--tf-accent) 6%, var(--tf-glass-inset));
   cursor: pointer;
   transition:
-    border-color 160ms ease,
-    background-color 160ms ease;
+    border-color var(--tf-dur-fast) var(--tf-ease-standard),
+    background-color var(--tf-dur-fast) var(--tf-ease-standard);
 }
 
 .uploadDrop:hover,
@@ -930,9 +951,9 @@ onBeforeUnmount(() => {
   font-size: 12.5px;
   cursor: pointer;
   transition:
-    color 140ms ease,
-    background-color 140ms ease,
-    border-color 140ms ease;
+    color var(--tf-dur-fast) var(--tf-ease-standard),
+    background-color var(--tf-dur-fast) var(--tf-ease-standard),
+    border-color var(--tf-dur-fast) var(--tf-ease-standard);
 }
 
 .pickButton:hover:not(:disabled) {
@@ -1072,7 +1093,7 @@ onBeforeUnmount(() => {
   height: 100%;
   border-radius: inherit;
   background: linear-gradient(90deg, var(--tf-accent), color-mix(in srgb, var(--tf-accent) 62%, var(--tf-on-accent)));
-  transition: width 160ms ease;
+  transition: width var(--tf-dur-fast) var(--tf-ease-standard);
 }
 
 .uploadEntryActions {
@@ -1092,9 +1113,9 @@ onBeforeUnmount(() => {
   font-size: 12px;
   cursor: pointer;
   transition:
-    color 140ms ease,
-    background-color 140ms ease,
-    border-color 140ms ease;
+    color var(--tf-dur-fast) var(--tf-ease-standard),
+    background-color var(--tf-dur-fast) var(--tf-ease-standard),
+    border-color var(--tf-dur-fast) var(--tf-ease-standard);
 }
 
 .entryAction:hover {

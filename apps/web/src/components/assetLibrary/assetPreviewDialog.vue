@@ -1,7 +1,25 @@
 <template>
   <Teleport to="body">
-    <div v-if="modelValue" class="assetModalMask assetModalScrim" @mousedown.self="close">
-      <section class="assetModal previewModal assetModalPanel" role="dialog" aria-modal="true" aria-labelledby="assetPreviewTitle">
+    <AnimatePresence>
+      <Motion
+        v-if="modelValue"
+        key="asset-preview-scrim"
+        class="assetModalMask assetModalScrim"
+        :initial="{ opacity: 0 }"
+        :animate="{ opacity: 1 }"
+        :exit="{ opacity: 0, transition: { duration: 0.16 } }"
+        @mousedown.self="close">
+        <Motion
+          key="asset-preview-panel"
+          as="section"
+          class="assetModal previewModal assetModalPanel"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="assetPreviewTitle"
+          :initial="{ opacity: 0, y: 14, scale: 0.97 }"
+          :animate="{ opacity: 1, y: 0, scale: 1 }"
+          :exit="{ opacity: 0, y: 8, scale: 0.97, transition: { duration: 0.15 } }"
+          :transition="springPanel">
         <header class="previewHeader">
           <div class="previewHeaderLeft">
             <h2 id="assetPreviewTitle" class="previewTitle">素材预览</h2>
@@ -451,8 +469,8 @@
               </section>
 
               <section class="sideSection profileLinkSection" data-testid="asset-profile-links">
-                <h3 class="sideLabel">创作资产档案</h3>
-                <div v-if="profileLinksLoading" class="sideReadonly">正在读取关联档案…</div>
+                <h3 class="sideLabel">创作资产</h3>
+                <div v-if="profileLinksLoading" class="sideReadonly">正在读取关联创作资产…</div>
                 <div v-else-if="linkedProfiles.length" class="linkedProfileList">
                   <div v-for="profile in linkedProfiles" :key="profile.id" class="linkedProfileItem" :data-profile-id="profile.id">
                     <span class="linkedProfileBadge">{{ profile.typeName }}</span>
@@ -461,18 +479,18 @@
                       v-if="profile.capabilities?.canAssign"
                       type="button"
                       class="sideTagRemove"
-                      :aria-label="`解除档案关联 ${profile.name}`"
-                      :title="`解除与「${profile.name}」的关联（不会删除素材或档案）`"
+                      :aria-label="`解除创作资产关联 ${profile.name}`"
+                      :title="`解除与「${profile.name}」的关联（不会删除素材或创作资产）`"
                       :disabled="profileLinksSaving"
                       @click="unlinkProfile(profile)">
                       <IconX :size="11" aria-hidden="true" />
                     </button>
                   </div>
                 </div>
-                <p v-else-if="!profileError" class="sideReadonly">尚未关联创作资产档案</p>
+                <p v-else-if="!profileError" class="sideReadonly">尚未关联创作资产</p>
                 <div v-if="linkableProfiles.length" class="profileLinkEditor">
-                  <select v-model="profileLinkId" class="sideInput profileLinkSelect" aria-label="选择要关联的创作资产档案" :disabled="profileLinksSaving">
-                    <option value="">选择档案…</option>
+                  <select v-model="profileLinkId" class="sideInput profileLinkSelect" aria-label="选择要关联的创作资产" :disabled="profileLinksSaving">
+                    <option value="">选择创作资产…</option>
                     <option v-for="profile in linkableProfiles" :key="profile.id" :value="profile.id">
                       {{ profile.typeName }} · {{ profile.name }}
                     </option>
@@ -487,10 +505,10 @@
                   </button>
                 </div>
                 <p v-else-if="!profileLinksLoading && !profileError && !linkedProfiles.length" class="sideHint">
-                  暂无可关联的档案，可在素材库“管理档案”中创建。
+                  暂无可关联的创作资产，可在素材库“管理创作资产”中创建。
                 </p>
                 <p v-if="profileError" class="sideError" role="alert">{{ profileError }}</p>
-                <p v-else-if="linkedProfiles.length" class="sideHint">同一素材可关联多个档案；解除关联不会删除素材。</p>
+                <p v-else-if="linkedProfiles.length" class="sideHint">同一素材可关联多个创作资产；解除关联不会删除素材。</p>
               </section>
 
               <section class="sideSection detailSection">
@@ -543,14 +561,17 @@
         </div>
 
         <div v-else class="previewEmpty">素材已不可用，请关闭后刷新列表。</div>
-      </section>
-    </div>
+        </Motion>
+      </Motion>
+    </AnimatePresence>
     <assetDeleteDialog v-model="deleteDialogOpen" :assets="deleteDialogTargets" @deleted="onDeleteDialogDeleted" />
   </Teleport>
 </template>
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { AnimatePresence, Motion } from "motion-v";
+import { springPanel } from "@/components/ui/motionTokens";
 import { ElMessage, ElMessageBox } from "element-plus";
 import {
   IconAlertCircle,
@@ -1049,7 +1070,7 @@ async function removeTag(tag: string): Promise<void> {
   await patchAsset({ tags: asset.tags.filter(item => item !== tag) });
 }
 
-// ------------------------------------------------------------------ 创作资产档案反查与关联
+// ------------------------------------------------------------------ 创作资产反查与关联
 
 function resetProfileLinks(): void {
   profileLinksSeq += 1;
@@ -1083,7 +1104,7 @@ async function loadProfileLinks(options: { silent?: boolean } = {}): Promise<voi
     }
   } catch (error) {
     if (seq !== profileLinksSeq || current.value?.id !== asset.id) return;
-    profileError.value = describeAssetError(error, "读取创作资产档案失败，请重试");
+    profileError.value = describeAssetError(error, "读取创作资产失败，请重试");
   } finally {
     if (seq === profileLinksSeq) profileLinksLoading.value = false;
   }
@@ -1102,7 +1123,7 @@ async function linkProfile(): Promise<void> {
     emit("profiles-changed");
     await loadProfileLinks({ silent: true });
   } catch (error) {
-    profileError.value = describeAssetError(error, "关联档案失败，请重试");
+    profileError.value = describeAssetError(error, "关联创作资产失败，请重试");
   } finally {
     profileLinksSaving.value = false;
   }
@@ -1113,8 +1134,8 @@ async function unlinkProfile(profile: CreativeProfileView): Promise<void> {
   if (!asset || !profile.capabilities?.canAssign || profileLinksSaving.value) return;
   try {
     await ElMessageBox.confirm(
-      `解除素材「${asset.name}」与档案「${profile.name}」的关联？素材和档案都会保留，可随时重新关联。`,
-      "解除档案关联",
+      `解除素材「${asset.name}」与创作资产「${profile.name}」的关联？素材和创作资产都会保留，可随时重新关联。`,
+      "解除创作资产关联",
       { type: "warning", confirmButtonText: "解除关联", cancelButtonText: "取消" },
     );
   } catch {
@@ -1124,11 +1145,11 @@ async function unlinkProfile(profile: CreativeProfileView): Promise<void> {
   profileError.value = "";
   try {
     await unlinkCreativeProfileAsset(profile.id, asset.id);
-    ElMessage.success("已解除档案关联，素材与档案均已保留");
+    ElMessage.success("已解除创作资产关联，素材与创作资产均已保留");
     emit("profiles-changed");
     await loadProfileLinks({ silent: true });
   } catch (error) {
-    profileError.value = describeAssetError(error, "解除档案关联失败，请重试");
+    profileError.value = describeAssetError(error, "解除创作资产关联失败，请重试");
   } finally {
     profileLinksSaving.value = false;
   }
@@ -1511,8 +1532,8 @@ onBeforeUnmount(() => {
   color: var(--tf-text-2);
   cursor: pointer;
   transition:
-    color 150ms ease,
-    background-color 150ms ease;
+    color var(--tf-dur-fast) var(--tf-ease-standard),
+    background-color var(--tf-dur-fast) var(--tf-ease-standard);
 }
 
 .modalClose:hover {
@@ -1565,7 +1586,7 @@ onBeforeUnmount(() => {
   max-height: calc(84vh - 180px);
   object-fit: contain;
   transform-origin: center center;
-  transition: transform 150ms ease;
+  transition: transform var(--tf-dur-fast) var(--tf-ease-standard);
   border-radius: 6px;
   box-shadow: var(--tf-shadow-media);
   will-change: transform;
@@ -1600,7 +1621,7 @@ onBeforeUnmount(() => {
   color: var(--tf-media-text);
   font-size: 12px;
   cursor: pointer;
-  transition: background-color 140ms ease;
+  transition: background-color var(--tf-dur-fast) var(--tf-ease-standard);
 }
 
 .zoomValue {
@@ -2274,7 +2295,7 @@ onBeforeUnmount(() => {
   color: var(--tf-text);
   font-size: 12.5px;
   outline: none;
-  transition: border-color 140ms ease;
+  transition: border-color var(--tf-dur-fast) var(--tf-ease-standard);
 }
 
 .sideInput:focus {
@@ -2305,8 +2326,8 @@ onBeforeUnmount(() => {
   font-weight: 500;
   cursor: pointer;
   transition:
-    background-color 140ms ease,
-    opacity 140ms ease;
+    background-color var(--tf-dur-fast) var(--tf-ease-standard),
+    opacity var(--tf-dur-fast) var(--tf-ease-standard);
 }
 
 .pillButton:hover:not(:disabled) {
@@ -2345,9 +2366,9 @@ onBeforeUnmount(() => {
   font-size: 12px;
   cursor: pointer;
   transition:
-    color 140ms ease,
-    border-color 140ms ease,
-    background-color 140ms ease;
+    color var(--tf-dur-fast) var(--tf-ease-standard),
+    border-color var(--tf-dur-fast) var(--tf-ease-standard),
+    background-color var(--tf-dur-fast) var(--tf-ease-standard);
 }
 
 .favoriteToggle:hover:not(:disabled) {
@@ -2378,9 +2399,9 @@ onBeforeUnmount(() => {
   font-size: 12px;
   cursor: pointer;
   transition:
-    color 140ms ease,
-    border-color 140ms ease,
-    background-color 140ms ease;
+    color var(--tf-dur-fast) var(--tf-ease-standard),
+    border-color var(--tf-dur-fast) var(--tf-ease-standard),
+    background-color var(--tf-dur-fast) var(--tf-ease-standard);
 }
 
 .curateToggle:hover:not(:disabled) {
@@ -2523,9 +2544,9 @@ onBeforeUnmount(() => {
   font-size: 12.5px;
   cursor: pointer;
   transition:
-    color 140ms ease,
-    background-color 140ms ease,
-    border-color 140ms ease;
+    color var(--tf-dur-fast) var(--tf-ease-standard),
+    background-color var(--tf-dur-fast) var(--tf-ease-standard),
+    border-color var(--tf-dur-fast) var(--tf-ease-standard);
 }
 
 .dangerButton:hover:not(:disabled) {
@@ -2569,8 +2590,8 @@ onBeforeUnmount(() => {
   color: var(--tf-text-2);
   cursor: pointer;
   transition:
-    color 140ms ease,
-    background-color 140ms ease;
+    color var(--tf-dur-fast) var(--tf-ease-standard),
+    background-color var(--tf-dur-fast) var(--tf-ease-standard);
 
   &:hover:not(:disabled) {
     color: var(--tf-text);

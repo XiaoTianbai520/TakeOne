@@ -80,6 +80,110 @@ function extractTemplateBlock(content) {
   return content.slice(start, end + "</template>".length);
 }
 
+function extractStyleBlock(content) {
+  const start = content.search(/<style\b[^>]*>/);
+  const end = content.lastIndexOf("</style>");
+  if (start === -1 || end === -1 || end < start) return "";
+  return content.slice(start, end + "</style>".length);
+}
+
+function stripComments(source) {
+  return source
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .replace(/(^|[^:])\/\/.*$/gm, "$1");
+}
+
+function extractScriptBlock(content) {
+  const start = content.search(/<script\b[^>]*>/);
+  const end = content.lastIndexOf("</script>");
+  if (start === -1 || end === -1 || end < start) return "";
+  return content.slice(start, end + "</script>".length);
+}
+
+const ASSET_BANNED_TERMS = /(档案|待整理)/;
+
+/** 检查素材库用户可见文案中是否残留旧术语（档案 / 待整理），避免注释误报。 */
+export function checkAssetGlossaryContent(content, relPath) {
+  const violations = [];
+  if (relPath.endsWith(".vue")) {
+    const template = extractTemplateBlock(content);
+    if (template) {
+      const lines = template.split(/\r?\n/);
+      for (let i = 0; i < lines.length; i++) {
+        const cleaned = lines[i].replace(/<!--[\s\S]*?-->/g, "");
+        if (ASSET_BANNED_TERMS.test(cleaned)) {
+          violations.push(
+            `[glossary] ${relPath}:${i + 1} — 发现禁用旧术语（请统一为「创作资产」/「待精选」）: ${lines[i].trim().slice(0, 120)}`
+          );
+        }
+      }
+    }
+    const script = stripComments(extractScriptBlock(content));
+    for (const match of script.matchAll(/(["'`])(?:\\.|(?!\1)[\s\S])*?\1/g)) {
+      if (ASSET_BANNED_TERMS.test(match[0])) {
+        violations.push(
+          `[glossary] ${relPath} — 脚本字符串中发现禁用旧术语（请统一为「创作资产」/「待精选」）: ${match[0].slice(0, 120)}`
+        );
+      }
+    }
+    return violations;
+  }
+
+  const cleaned = stripComments(content);
+  for (const match of cleaned.matchAll(/(["'`])(?:\\.|(?!\1)[\s\S])*?\1/g)) {
+    if (ASSET_BANNED_TERMS.test(match[0])) {
+      violations.push(
+        `[glossary] ${relPath} — 脚本字符串中发现禁用旧术语（请统一为「创作资产」/「待精选」）: ${match[0].slice(0, 120)}`
+      );
+    }
+  }
+  return violations;
+}
+
+/** 检查是否残留已删除的 assetPrototype 环境变量引用。 */
+export function checkLegacyPrototypeRefContent(content, relPath) {
+  const violations = [];
+  const lines = content.split(/\r?\n/);
+  for (let i = 0; i < lines.length; i++) {
+    if (/import\.meta\.env\.assetPrototype\b/.test(lines[i])) {
+      violations.push(
+        `[legacy-prototype] ${relPath}:${i + 1} — 残留已删除的 import.meta.env.assetPrototype 引用`
+      );
+    }
+  }
+  return violations;
+}
+
+/** 检查 <Motion> 节点是否与 CSS translateX(-50%) 同元素冲突（会被内联 transform 覆写）。 */
+export function checkMotionCenterTransformContent(content, relPath) {
+  const violations = [];
+  const template = extractTemplateBlock(content);
+  const style = extractStyleBlock(content);
+  if (!template || !style) return violations;
+
+  const motionClasses = new Set();
+  for (const match of template.matchAll(/<Motion\b([^>]*)>/g)) {
+    const attrs = match[1];
+    // 显式传了 x 动画属性时认为已由 motion-v 接管水平位移
+    if (/:?(?:initial|animate|exit)\s*=\s*["'][^"']*\bx\s*:/.test(attrs)) continue;
+    const classMatch = attrs.match(/\bclass\s*=\s*["']([^"']+)["']/);
+    if (!classMatch) continue;
+    for (const cls of classMatch[1].split(/\s+/).filter(Boolean)) {
+      motionClasses.add(cls);
+    }
+  }
+
+  for (const cls of motionClasses) {
+    const selectorRegex = new RegExp(`\\.${cls}\\s*\\{[^}]*transform\\s*:[^;}]*translateX\\(\\s*-50%\\s*\\)`);
+    if (selectorRegex.test(style)) {
+      violations.push(
+        `[motion-transform] ${relPath} — <Motion class="${cls}"> 与 CSS translateX(-50%) 同元素冲突，请用外层非动画容器承接水平居中`
+      );
+    }
+  }
+  return violations;
+}
+
 export function checkOldBrandContent(content, relPath) {
   const violations = [];
   const target = relPath.endsWith(".vue") ? extractTemplateBlock(content) : content;
@@ -188,6 +292,12 @@ export function runWebChecks(baseDir = rootDir) {
     if (rel.endsWith(".vue")) {
       violations.push(...checkVueBlockOrderContent(content, rel));
       violations.push(...checkOldBrandContent(content, rel));
+      violations.push(...checkMotionCenterTransformContent(content, rel));
+    }
+
+    violations.push(...checkLegacyPrototypeRefContent(content, rel));
+    if (rel.startsWith("apps/web/src/components/assetLibrary/")) {
+      violations.push(...checkAssetGlossaryContent(content, rel));
     }
 
     for (const spec of extractBareImports(content)) {
@@ -230,5 +340,5 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     for (const item of violations) console.error(`  - ${item}`);
     process.exit(1);
   }
-  console.log("Web 机械约束检查通过（Vue SFC 顺序 / Vite 预构建清单 / Element Plus 样式清单 / 品牌一致性）。");
+  console.log("Web 机械约束检查通过（Vue SFC 顺序 / Vite 预构建清单 / Element Plus 样式清单 / 品牌与术语一致性 / 原型残留 / Motion 居中）。");
 }

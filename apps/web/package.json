@@ -5,7 +5,6 @@
   "scripts": {
     "test": "TEMP=$PWD/node_modules TMP=$PWD/node_modules vitest run",
     "dev": "vite --host",
-    "prototype:assets": "vite --config assetPrototype.config.mjs --mode asset-prototype",
     "build": "vite build",
     "preview": "vite preview",
     "typecheck": "vue-tsc"

@@ -1,19 +1,34 @@
 <template>
   <Teleport to="body">
-    <div v-if="modelValue" class="profileMask assetModalScrim" role="presentation" @mousedown.self="requestClose">
-      <section
-        class="profileModal assetModalPanel"
-        role="dialog"
-        aria-modal="true"
-        aria-label="创作资产管理"
-        data-testid="creative-profile-manager"
-        @mousedown.stop>
+    <AnimatePresence>
+      <Motion
+        v-if="modelValue"
+        key="creative-profile-scrim"
+        class="profileMask assetModalScrim"
+        role="presentation"
+        :initial="{ opacity: 0 }"
+        :animate="{ opacity: 1 }"
+        :exit="{ opacity: 0, transition: { duration: 0.16 } }"
+        @mousedown.self="requestClose">
+        <Motion
+          key="creative-profile-panel"
+          as="section"
+          class="profileModal assetModalPanel"
+          role="dialog"
+          aria-modal="true"
+          aria-label="创作资产管理"
+          data-testid="creative-profile-manager"
+          :initial="{ opacity: 0, y: 14, scale: 0.97 }"
+          :animate="{ opacity: 1, y: 0, scale: 1 }"
+          :exit="{ opacity: 0, y: 8, scale: 0.97, transition: { duration: 0.15 } }"
+          :transition="springPanel"
+          @mousedown.stop>
         <header class="modalHead">
           <div>
             <span class="modalEyebrow">CREATIVE ASSETS</span>
             <h3 class="modalTitle">创作资产管理</h3>
             <p class="modalSub">
-              {{ scope === "project" ? "项目共享的可复用资产类型、档案与字段。" : "个人创作资产档案，可定义自己的类型与描述字段。" }}
+              {{ scope === "project" ? "项目共享的可复用资产类型、创作资产与字段。" : "个人创作资产，可定义自己的类型与描述字段。" }}
             </p>
           </div>
           <button type="button" class="iconBtn" aria-label="关闭创作资产管理" :disabled="busy" @click="requestClose">
@@ -141,10 +156,10 @@
             </div>
           </section>
 
-          <section class="pane profilesPane" aria-label="创作资产档案">
+          <section class="pane profilesPane" aria-label="创作资产">
             <div class="paneHead">
               <div>
-                <h4>资产档案</h4>
+                <h4>创作资产</h4>
                 <p v-if="activeType">当前类型：{{ activeType.name }}</p>
                 <p v-else>请选择类型</p>
               </div>
@@ -155,21 +170,21 @@
                 data-testid="creative-profile-create"
                 :disabled="busy"
                 @click="startCreateProfile">
-                <IconPlus :size="13" />新建档案
+                <IconPlus :size="13" />新建创作资产
               </button>
             </div>
             <div class="summaryRow">
-              <span>本空间档案 <strong>{{ profileTotal }}</strong></span>
+              <span>本空间创作资产 <strong>{{ profileTotal }}</strong></span>
               <span>已关联去重素材 <strong>{{ linkedAssetCount }}</strong></span>
             </div>
 
             <form v-if="profileForm" class="editor" data-testid="creative-profile-editor" @submit.prevent="saveProfile">
               <div class="editorHead">
-                <h5>{{ profileForm.id ? "编辑档案" : `新建${activeType?.name ?? ""}档案` }}</h5>
+                <h5>{{ profileForm.id ? "编辑创作资产" : `新建${activeType?.name ?? ""}创作资产` }}</h5>
                 <button type="button" class="textBtn" :disabled="busy" @click="profileForm = null">取消</button>
               </div>
               <label class="fieldLabel">
-                <span>档案名称</span>
+                <span>创作资产名称</span>
                 <input v-model="profileForm.name" class="textInput" maxlength="120" placeholder="例如：主角林夏" :disabled="busy" />
               </label>
               <div class="profileFields">
@@ -205,7 +220,7 @@
               <div class="editorActions">
                 <button type="button" class="smallBtn ghost" :disabled="busy" @click="profileForm = null">取消</button>
                 <button type="submit" class="primaryBtn" :disabled="busy" data-testid="creative-profile-save">
-                  {{ busy ? "保存中…" : "保存档案" }}
+                  {{ busy ? "保存中…" : "保存创作资产" }}
                 </button>
               </div>
             </form>
@@ -234,7 +249,7 @@
                     v-if="profile.capabilities?.canEdit"
                     type="button"
                     class="iconBtn"
-                    :aria-label="`编辑档案 ${profile.name}`"
+                    :aria-label="`编辑创作资产 ${profile.name}`"
                     :disabled="busy"
                     @click="startEditProfile(profile)">
                     <IconPencil :size="14" />
@@ -243,7 +258,7 @@
                     v-if="profile.capabilities?.canDelete"
                     type="button"
                     class="iconBtn danger"
-                    :aria-label="`删除档案 ${profile.name}`"
+                    :aria-label="`删除创作资产 ${profile.name}`"
                     :disabled="busy"
                     @click="removeProfile(profile)">
                     <IconTrash :size="14" />
@@ -251,22 +266,25 @@
                 </div>
               </article>
             </div>
-            <p v-else-if="profiles.length && activeType" class="emptyHint">该类型还没有档案，点击右上角“新建档案”开始。</p>
-            <p v-else-if="!profiles.length" class="emptyHint">还没有创作资产档案。选择一个类型后创建第一份档案。</p>
+            <p v-else-if="profiles.length && activeType" class="emptyHint">该类型还没有创作资产，点击右上角“新建创作资产”开始。</p>
+            <p v-else-if="!profiles.length" class="emptyHint">还没有创作资产。选择一个类型后创建第一份创作资产。</p>
           </section>
         </div>
 
         <footer class="modalFoot">
-          <span class="footHint">档案关联素材后在素材库过滤条按档案分组浏览；素材详情可反查并管理关联。</span>
+          <span class="footHint">创作资产关联素材后在素材库过滤条按创作资产分组浏览；素材详情可反查并管理关联。</span>
           <button type="button" class="smallBtn" :disabled="busy" @click="requestClose">完成</button>
         </footer>
-      </section>
-    </div>
+        </Motion>
+      </Motion>
+    </AnimatePresence>
   </Teleport>
 </template>
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { AnimatePresence, Motion } from "motion-v";
+import { springPanel } from "@/components/ui/motionTokens";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { IconPencil, IconPlus, IconTrash, IconX } from "@tabler/icons-vue";
 import {
@@ -463,7 +481,7 @@ async function saveType(): Promise<void> {
 async function removeType(type: CreativeAssetTypeView): Promise<void> {
   if (!type.capabilities?.canDelete || busy.value) return;
   try {
-    await ElMessageBox.confirm(`删除类型「${type.name}」？仅未被档案引用的类型可删除。`, "删除类型", {
+    await ElMessageBox.confirm(`删除类型「${type.name}」？仅未被创作资产引用的类型可删除。`, "删除类型", {
       type: "warning",
       confirmButtonText: "删除",
       cancelButtonText: "取消",
@@ -536,12 +554,12 @@ async function saveProfile(): Promise<void> {
         values: validation.payload.values,
       });
     }
-    ElMessage.success(form.id ? "档案已更新" : "档案已创建");
+    ElMessage.success(form.id ? "创作资产已更新" : "创作资产已创建");
     profileForm.value = null;
     emit("changed");
     await loadAll(type.id);
   } catch (error) {
-    formErrors.value = [describeAssetError(error, "保存档案失败，请重试")];
+    formErrors.value = [describeAssetError(error, "保存创作资产失败，请重试")];
   } finally {
     busy.value = false;
   }
@@ -551,8 +569,8 @@ async function removeProfile(profile: CreativeProfileView): Promise<void> {
   if (!profile.capabilities?.canDelete || busy.value) return;
   try {
     await ElMessageBox.confirm(
-      `删除档案「${profile.name}」？其关联素材不会被删除，关联关系会一并解除。`,
-      "删除档案",
+      `删除创作资产「${profile.name}」？其关联素材不会被删除，关联关系会一并解除。`,
+      "删除创作资产",
       { type: "warning", confirmButtonText: "删除", cancelButtonText: "取消" },
     );
   } catch {
@@ -561,12 +579,12 @@ async function removeProfile(profile: CreativeProfileView): Promise<void> {
   busy.value = true;
   try {
     await deleteCreativeProfile(profile.id);
-    ElMessage.success("档案已删除，素材不受影响");
+    ElMessage.success("创作资产已删除，素材不受影响");
     if (profileForm.value?.id === profile.id) profileForm.value = null;
     emit("changed");
     await loadAll(profile.typeId);
   } catch (error) {
-    ElMessage.error(describeAssetError(error, "删除档案失败"));
+    ElMessage.error(describeAssetError(error, "删除创作资产失败"));
   } finally {
     busy.value = false;
   }

@@ -1,7 +1,7 @@
 <template>
   <article
     class="assetCard"
-    :class="[`assetType-${asset.mediaType}`, `layout-${layout}`, { selected, active }]"
+    :class="[`assetType-${asset.mediaType}`, `layout-${layout}`, { selected, active, compact }]"
     role="button"
     tabindex="0"
     draggable="true"
@@ -50,94 +50,22 @@
         <component :is="asset.favorite ? IconStarFilled : IconStar" :size="15" />
       </button>
 
-      <div class="assetCardHover">
-        <div class="assetCardHoverRow">
-          <button
-            v-if="canAdd"
-            type="button"
-            class="assetCardAction"
-            :aria-label="`加入画布 ${asset.name}`"
-            :disabled="busy"
-            @click.stop="$emit('add', asset)">
-            <IconPlus :size="15" aria-hidden="true" />
-            <span>加入画布</span>
-          </button>
-          <button
-            type="button"
-            class="assetCardAction"
-            :aria-label="`预览 ${asset.name}`"
-            @click.stop="$emit('preview', asset)">
-            <IconEye :size="15" aria-hidden="true" />
-            <span>预览</span>
-          </button>
-          <button
-            type="button"
-            class="assetCardAction"
-            :aria-label="`下载原件 ${asset.name}`"
-            @click.stop="$emit('download', asset)">
-            <IconDownload :size="15" aria-hidden="true" />
-            <span>下载</span>
-          </button>
-          <button
-            v-if="asset.capabilities.canEdit"
-            type="button"
-            class="assetCardAction"
-            :aria-label="`移动素材 ${asset.name}`"
-            data-testid="asset-card-move"
-            :disabled="busy"
-            @click.stop="$emit('move', asset)">
-            <IconArrowsMove :size="15" aria-hidden="true" />
-            <span>移动</span>
-          </button>
-          <button
-            v-if="canCurate"
-            type="button"
-            class="assetCardAction"
-            :aria-label="`${asset.curated ? '取消精选' : '加入精选'} ${asset.name}`"
-            :aria-pressed="asset.curated"
-            data-testid="asset-card-curate"
-            :disabled="busy"
-            @click.stop="$emit('curate', asset)">
-            <IconSparkles :size="15" aria-hidden="true" />
-            <span>{{ curateLabel }}</span>
-          </button>
-        </div>
-        <div v-if="showCopyTrigger || canUpdate || canUpdateContent" class="assetCardHoverRow">
-          <button
-            v-if="showCopyTrigger"
-            type="button"
-            class="assetCardAction"
-            data-testid="asset-copy-trigger"
-            :aria-label="`复制 ${asset.name} 到项目`"
-            :disabled="busy"
-            @click.stop="$emit('copy', asset)">
-            <IconCopy :size="15" aria-hidden="true" />
-            <span>复制到项目</span>
-          </button>
-          <button
-            v-if="canUpdate"
-            type="button"
-            class="assetCardAction"
-            data-testid="asset-update-source-trigger"
-            :aria-label="`用原件更新副本 ${asset.name}`"
-            :disabled="busy"
-            @click.stop="$emit('updateSource', asset)">
-            <IconRefresh :size="15" aria-hidden="true" />
-            <span>从原件更新</span>
-          </button>
-          <button
-            v-if="canUpdateContent"
-            type="button"
-            class="assetCardAction"
-            data-testid="asset-content-update-trigger"
-            :aria-label="`更新原件内容 ${asset.name}`"
-            :disabled="busy"
-            @click.stop="$emit('updateContent', asset)">
-            <IconPencil :size="15" aria-hidden="true" />
-            <span>更新内容</span>
-          </button>
-        </div>
-      </div>
+      <assetCardActions
+        v-if="!compact || layout === 'list'"
+        class="assetCardHover"
+        :asset="asset"
+        :busy="busy"
+        :canAdd="canAdd"
+        :iconOnly="layout === 'list'"
+        surface="media"
+        @add="$emit('add', $event)"
+        @preview="$emit('preview', $event)"
+        @download="$emit('download', $event)"
+        @move="$emit('move', $event)"
+        @curate="$emit('curate', $event)"
+        @copy="$emit('copy', $event)"
+        @updateSource="$emit('updateSource', $event)"
+        @updateContent="$emit('updateContent', $event)" />
     </div>
 
     <div class="assetCardMeta">
@@ -162,32 +90,41 @@
         <span v-if="asset.tags.length > 2" class="assetCardTagMore">+{{ asset.tags.length - 2 }}</span>
       </div>
     </div>
+
+    <assetCardActions
+      v-if="compact && layout !== 'list'"
+      class="assetCardCompactBar"
+      :asset="asset"
+      :busy="busy"
+      :canAdd="canAdd"
+      iconOnly
+      surface="panel"
+      @add="$emit('add', $event)"
+      @preview="$emit('preview', $event)"
+      @download="$emit('download', $event)"
+      @move="$emit('move', $event)"
+      @curate="$emit('curate', $event)"
+      @copy="$emit('copy', $event)"
+      @updateSource="$emit('updateSource', $event)"
+      @updateContent="$emit('updateContent', $event)" />
   </article>
 </template>
 
 <script setup lang="ts">
 import { computed, ref, watch, type Component } from "vue";
 import {
-  IconArrowsMove,
   IconCheck,
   IconCopy,
-  IconDownload,
-  IconEye,
   IconFileText,
   IconMusic,
-  IconPencil,
   IconPhoto,
-  IconPlus,
-  IconRefresh,
-  IconSparkles,
   IconStar,
   IconStarFilled,
   IconVideo,
 } from "@tabler/icons-vue";
+import assetCardActions from "./assetCardActions.vue";
 import { assetImageUrl } from "./api";
-import { canToggleCurated, curationLabel } from "./assetCuration";
 import { copyProvenance } from "./assetCopy";
-import { canUpdateAssetContent } from "./assetContentUpdate";
 import { writeAssetDragPayload } from "./assetDrag";
 import type { AssetView } from "./types";
 import type { AssetLayoutMode } from "./assetWorkspace";
@@ -202,8 +139,10 @@ const props = withDefaults(
     active?: boolean;
     /** 是否提供「加入画布」入口（工作台画布可用时）。 */
     canAdd?: boolean;
+    /** 紧凑抽屉模式：操作按钮独立置于卡片底部图标栏，不遮挡缩略图中心。 */
+    compact?: boolean;
   }>(),
-  { busy: false, layout: "grid", selected: false, active: false, canAdd: false },
+  { busy: false, layout: "grid", selected: false, active: false, canAdd: false, compact: false },
 );
 
 const emit = defineEmits<{
@@ -292,20 +231,6 @@ const extraLabel = computed(() => {
   return "";
 });
 
-/** 服务端能力：个人素材可复制为项目副本；项目素材复制到其他项目由服务端按成员角色裁决。 */
-const canCopyToProject = computed(() => props.asset.capabilities.canCopyToProject === true);
-/** 复制入口：个人素材走当前工作台项目复制流程；可编辑的项目素材走「复制到项目」目录选择流程。 */
-const showCopyTrigger = computed(() => {
-  if (canCopyToProject.value) return true;
-  return props.asset.scope === "project" && props.asset.capabilities.canEdit === true;
-});
-/** 主动更新入口：副本 + 可读原件 + 可写目标项目（以服务端能力为准；最终授权仍由服务端判定）。 */
-const canUpdate = computed(() => props.asset.capabilities.canUpdateFromSource === true && !!props.asset.sourceAssetId);
-/** 原件内容更新入口：非副本且可编辑（最终授权与校验仍由服务端判定）。 */
-const canUpdateContent = computed(() => canUpdateAssetContent(props.asset));
-/** 精选入口以服务端 capabilities.canCurate 为唯一依据（编辑者仅可见本人生成产物的入口）。 */
-const canCurate = computed(() => canToggleCurated(props.asset));
-const curateLabel = computed(() => curationLabel(props.asset));
 /** 副本来源追溯摘要；原件为 null。 */
 const provenance = computed(() => copyProvenance(props.asset));
 </script>
@@ -329,9 +254,9 @@ const provenance = computed(() => copyProvenance(props.asset));
     var(--tf-shadow-card);
   cursor: pointer;
   transition:
-    border-color 180ms ease,
-    box-shadow 180ms ease,
-    transform 180ms ease;
+    border-color var(--tf-dur-fast) var(--tf-ease-standard),
+    box-shadow var(--tf-dur-fast) var(--tf-ease-standard),
+    transform var(--tf-dur-fast) var(--tf-ease-standard);
 }
 
 .assetCard.assetType-image {
@@ -372,6 +297,7 @@ const provenance = computed(() => copyProvenance(props.asset));
 
 .assetCardStage {
   position: relative;
+  container-type: inline-size;
   aspect-ratio: 4 / 3;
   overflow: hidden;
   background:
@@ -442,10 +368,10 @@ const provenance = computed(() => copyProvenance(props.asset));
   -webkit-backdrop-filter: blur(10px);
   cursor: pointer;
   transition:
-    color 150ms ease,
-    background-color 150ms ease,
-    transform 150ms ease,
-    opacity 150ms ease;
+    color var(--tf-dur-fast) var(--tf-ease-standard),
+    background-color var(--tf-dur-fast) var(--tf-ease-standard),
+    transform var(--tf-dur-fast) var(--tf-ease-standard),
+    opacity var(--tf-dur-fast) var(--tf-ease-standard);
 }
 
 .assetCardStar:hover {
@@ -467,28 +393,14 @@ const provenance = computed(() => copyProvenance(props.asset));
 .assetCardHover {
   position: absolute;
   inset: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  align-content: center;
   /* 操作按钮停靠底部，卡片中心留给单击预览。 */
   justify-content: flex-end;
-  gap: 8px;
   padding: 10px;
   background: linear-gradient(to top, color-mix(in srgb, var(--tf-media-bg) 70%, transparent), color-mix(in srgb, var(--tf-media-bg) 22%, transparent) 62%, transparent);
   opacity: 0;
-  transition: opacity 180ms ease;
+  transition: opacity var(--tf-dur-fast) var(--tf-ease-standard);
   /* 遮罩本身不拦截点击：卡片中心仍可单击预览，只有悬浮操作按钮可点击。 */
   pointer-events: none;
-}
-
-.assetCardHoverRow {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  max-width: 100%;
 }
 
 .assetCard:hover .assetCardHover,
@@ -497,38 +409,17 @@ const provenance = computed(() => copyProvenance(props.asset));
   opacity: 1;
 }
 
-.assetCardAction {
-  pointer-events: auto;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  height: 32px;
-  padding: 0 10px;
-  border-radius: 999px;
-  border: 1px solid var(--tf-media-border);
-  background: var(--tf-media-chip);
-  color: var(--tf-media-text);
-  font-size: 11.5px;
-  font-weight: 500;
-  white-space: nowrap;
-  cursor: pointer;
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-  transition:
-    background-color 150ms ease,
-    transform 150ms ease,
-    opacity 150ms ease;
+.assetCardCompactBar {
+  padding: 0 10px 10px;
+  justify-content: flex-start;
+  opacity: 0.82;
+  transition: opacity var(--tf-dur-fast) var(--tf-ease-standard);
 }
 
-.assetCardAction:hover {
-  background: var(--tf-media-chip-strong);
-  transform: translateY(-1px);
-}
-
-.assetCardAction:disabled {
-  opacity: 0.55;
-  cursor: progress;
-  transform: none;
+.assetCard:hover .assetCardCompactBar,
+.assetCard:focus-visible .assetCardCompactBar,
+.assetCard:focus-within .assetCardCompactBar {
+  opacity: 1;
 }
 
 .assetCardMeta {
@@ -644,9 +535,9 @@ const provenance = computed(() => copyProvenance(props.asset));
   backdrop-filter: blur(10px);
   -webkit-backdrop-filter: blur(10px);
   transition:
-    opacity 140ms ease,
-    background-color 140ms ease,
-    border-color 140ms ease;
+    opacity var(--tf-dur-fast) var(--tf-ease-standard),
+    background-color var(--tf-dur-fast) var(--tf-ease-standard),
+    border-color var(--tf-dur-fast) var(--tf-ease-standard);
 }
 
 .assetCard:hover .assetCardCheck,
@@ -719,27 +610,16 @@ const provenance = computed(() => copyProvenance(props.asset));
   display: none;
 }
 
-.assetCard.layout-list .assetCardAction {
-  width: 30px;
-  padding: 0;
-  justify-content: center;
-}
-
-.assetCard.layout-list .assetCardAction span {
-  display: none;
-}
-
 @media (prefers-reduced-motion: reduce) {
   .assetCard,
   .assetCardStar,
   .assetCardHover,
-  .assetCardAction,
+  .assetCardCompactBar,
   .assetCardCheck {
     transition-duration: 0.01ms !important;
   }
 
   .assetCard:hover,
-  .assetCardAction:hover,
   .assetCardStar:hover {
     transform: none;
   }

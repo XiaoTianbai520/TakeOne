@@ -101,7 +101,7 @@ test("四类素材浏览器直传、预览、音视频分段与失败重试幂�
   test.setTimeout(120000);
   const projectName = "四类直传";
   await createProject(page, projectName);
-  const assetsButton = page.locator(".workspaceDock .assetsButton");
+  const assetsButton = page.locator(".islandLeftRail .assetsButton");
   const library = page.locator("#workspaceAssets");
   await assetsButton.click();
   await expect(library).toBeVisible();

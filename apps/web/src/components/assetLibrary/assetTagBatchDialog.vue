@@ -209,8 +209,8 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onWindowKeydown, tru
   color: var(--tf-text-2);
   cursor: pointer;
   transition:
-    color 150ms ease,
-    background-color 150ms ease;
+    color var(--tf-dur-fast) var(--tf-ease-standard),
+    background-color var(--tf-dur-fast) var(--tf-ease-standard);
 
   &:hover:not(:disabled) {
     color: var(--tf-text);
@@ -253,7 +253,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onWindowKeydown, tru
   font-size: 13px;
   line-height: 1.55;
   resize: vertical;
-  transition: border-color 140ms ease;
+  transition: border-color var(--tf-dur-fast) var(--tf-ease-standard);
 
   &::placeholder {
     color: var(--tf-text-3);

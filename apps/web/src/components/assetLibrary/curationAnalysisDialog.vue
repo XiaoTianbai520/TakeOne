@@ -1,12 +1,26 @@
 <template>
   <Teleport to="body">
-    <div v-if="open" class="assetModalMask assetModalScrim" @mousedown.self="requestClose">
-      <section
-        class="assetModal analysisDialog assetModalPanel"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="curationAnalysisTitle"
-        data-testid="curation-analysis-dialog">
+    <AnimatePresence>
+      <Motion
+        v-if="open"
+        key="curation-analysis-scrim"
+        class="assetModalMask assetModalScrim"
+        :initial="{ opacity: 0 }"
+        :animate="{ opacity: 1 }"
+        :exit="{ opacity: 0, transition: { duration: 0.16 } }"
+        @mousedown.self="requestClose">
+        <Motion
+          key="curation-analysis-panel"
+          as="section"
+          class="assetModal analysisDialog assetModalPanel"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="curationAnalysisTitle"
+          data-testid="curation-analysis-dialog"
+          :initial="{ opacity: 0, y: 14, scale: 0.97 }"
+          :animate="{ opacity: 1, y: 0, scale: 1 }"
+          :exit="{ opacity: 0, y: 8, scale: 0.97, transition: { duration: 0.15 } }"
+          :transition="springPanel">
         <header class="modalHeader">
           <div class="modalHeading">
             <h2 id="curationAnalysisTitle" class="modalTitle">模型分析授权</h2>
@@ -52,7 +66,7 @@
             </li>
           </ul>
           <p v-if="modelSuggestions.length" class="suggestionHint">
-            模型建议仅进入待整理，不覆盖任何人工决定；可在列表中选择确认、更正、跳过或解除。
+            模型建议仅进入待精选，不覆盖任何人工决定；可在列表中选择确认、更正、跳过或解除。
           </p>
         </div>
 
@@ -100,13 +114,16 @@
             </liquidButton>
           </template>
         </footer>
-      </section>
-    </div>
+        </Motion>
+      </Motion>
+    </AnimatePresence>
   </Teleport>
 </template>
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted } from "vue";
+import { AnimatePresence, Motion } from "motion-v";
+import { springPanel } from "@/components/ui/motionTokens";
 import { IconSparkles, IconX } from "@tabler/icons-vue";
 import liquidButton from "@/components/ui/liquidButton.vue";
 import {

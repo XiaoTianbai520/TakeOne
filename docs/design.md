@@ -1,7 +1,7 @@
 ---
-version: "3.0"
+version: "4.0"
 name: TakeOne-web-design-system
-description: "TakeOne 桌面浏览器 AI 短剧创作工作台设计系统 v3.0：macOS 原生深色毛玻璃旗舰基调（双主题同构）、黑白灰底色配单一高饱和苹果蓝主按钮与焦点高亮、严格嵌套圆角与轻弹润（Bouncy）物理弹簧动效体系，仅面向桌面浏览器（1280–2560px）。"
+description: "TakeOne 桌面浏览器 AI 短剧创作工作台设计系统 v4.0：macOS 原生深色毛玻璃旗舰基调（双主题同构）、全出血无顶栏六大悬浮毛玻璃岛工作台、双场景资产库（紧凑左抽屉 + 双栏完整资产台）、黑白灰底色配单一高饱和苹果蓝主按钮与焦点高亮、严格嵌套圆角与分层物理动效体系，仅面向桌面浏览器（1280–2560px）。"
 colors:
   bg: "#08090C"
   chrome: "rgba(14, 15, 20, 0.64)"
@@ -210,18 +210,22 @@ components:
     rounded: "{rounded.card}"
     width: 248px
     padding: 0
-  workspace-rail:
-    backgroundColor: "{colors.chrome}"
-    borderColor: "{colors.line-soft}"
-    width: 64px
-    itemSize: 40px
-    itemRounded: "{rounded.md}"
-    itemGap: "{spacing.space-2}"
-  workspace-topbar:
-    backgroundColor: "{colors.chrome}"
-    borderColor: "{colors.line-soft}"
-    height: 56px
-    paddingX: 18px
+  floating-island:
+    backgroundColor: "{colors.panel-2}"
+    borderColor: "{colors.line}"
+    height: 44px
+    rounded: "{rounded.panel}"
+    pillRounded: "{rounded.pill}"
+  asset-drawer:
+    backgroundColor: "{colors.panel-2}"
+    borderColor: "{colors.line}"
+    rounded: "{rounded.panel}"
+    defaultWidth: 360px
+    minWidth: 320px
+    maxWidth: 560px
+    offsetLeft: 74px
+    offsetTop: 68px
+    offsetBottom: 14px
   segmented-control:
     backgroundColor: "{colors.panel-2}"
     activeBackgroundColor: "{colors.seg-active}"
@@ -235,12 +239,13 @@ components:
     borderColor: "{colors.line}"
     rounded: "{rounded.card}"
     padding: 5px
-    bottomOffset: 22px
+    height: 44px
+    bottomOffset: 18px
   agent-panel:
-    backgroundColor: "{colors.panel}"
-    borderColor: "{colors.line-soft}"
-    floatingBorderColor: "{colors.line}"
-    floatingRounded: "{rounded.panel}"
+    backgroundColor: "{colors.panel-2}"
+    borderColor: "{colors.line}"
+    rounded: "{rounded.panel}"
+    insetMargin: 12px
     defaultWidth: 340px
     minWidth: 320px
   agent-composer:
@@ -277,12 +282,12 @@ components:
 
 # TakeOne 设计规范
 
-> 版本：3.0（macOS 原生深色毛玻璃 + 轻弹润物理动效体系，参见 [ADR 0006](adr/0006-macos-glass-ui-and-motion-architecture.md)） · 适用范围：TakeOne Web 全部页面、弹窗与组件  
+> 版本：4.0（全出血悬浮毛玻璃工作台 + 双场景资产库 + 分层物理动效体系，参见 [ADR 0006](adr/0006-macos-glass-ui-and-motion-architecture.md)） · 适用范围：TakeOne Web 全部页面、弹窗与组件  
 > 使用规则：每次设计或实现新页面、新组件前，必须先阅读本文与 ADR 0006；新增样式必须优先复用 `--tf-*` 语义令牌、严格嵌套圆角与动效原语（`liquidButton.vue` / `springSegmented.vue` / `motionTokens.ts` / `motion-v`），关键页面遵循「先交互 HTML 原型验收，再写 Vue」流程。
 
 ## Overview
 
-TakeOne 是面向短剧与视频创作团队的 **桌面浏览器 Web 工作台**（`apps/web`），围绕「一句话创意 → 剧本 → 分镜 → 镜头 → 配音 → 成片」的多模态创作链路，提供登录与账号隔离（`/login`）、首次文本模型引导（`/hello`）、可折叠侧栏项目与创意台（`/home`）以及节点画布/文档/Agent 协同工作台（`/workspace`）。
+TakeOne 是面向短剧与视频创作团队的 **桌面浏览器 Web 工作台**（`apps/web`），围绕「一句话创意 → 剧本 → 分镜 → 镜头 → 配音 → 成片」的多模态创作链路，提供登录与账号隔离（`/login`）、首次文本模型引导（`/hello`）、可折叠侧栏项目/创意与个人素材台（`/home`）以及全出血无顶栏悬浮岛节点画布/文档/Agent 协同工作台（`/workspace`）。
 
 ### 核心视觉原则
 
@@ -309,7 +314,7 @@ TakeOne 是面向短剧与视频创作团队的 **桌面浏览器 Web 工作台*
 | YAML Token | CSS 变量 | 深色（默认 `html.dark`） | 浅色（`html:root`） | 允许用途与搭配约束 |
 | --- | --- | --- | --- | --- |
 | `{colors.bg}` | `--tf-bg` | `#08090C` | `#EEF1F6` | 全局页面最底层底色；与 `{colors.text}` 搭配 |
-| `{colors.chrome}` | `--tf-chrome` / `--tf-glass-bar` | `#0D0E13` / `rgba(16, 18, 24, 0.64)` | `#F6F8FC` / `rgba(248, 250, 253, 0.74)` | 工作台左侧 Rail、顶栏导航、毛玻璃栏底色 |
+| `{colors.chrome}` | `--tf-chrome` / `--tf-glass-bar` | `#0D0E13` / `rgba(16, 18, 24, 0.64)` | `#F6F8FC` / `rgba(248, 250, 253, 0.74)` | 首页可折叠侧栏、文档文件树、毛玻璃导航栏底色 |
 | `{colors.panel}` | `--tf-panel` / `--tf-glass-card` | `#14161C` / `rgba(26, 28, 35, 0.56)` | `#FFFFFF` / `rgba(255, 255, 255, 0.72)` | 主面板、卡片、设置弹窗、Agent 停靠区底色 |
 | `{colors.panel-2}` | `--tf-panel-2` / `--tf-glass-elevated` | `#191B23` / `rgba(28, 30, 38, 0.78)` | `#F4F6FA` / `rgba(255, 255, 255, 0.86)` | 次级面板、浮层弹层、设置弹窗、高浮层毛玻璃底色 |
 | `{colors.panel-3}` | `--tf-panel-3` / `--tf-glass-card-hover` | `#1F222C` / `rgba(34, 37, 46, 0.72)` | `#EAEDF4` / `rgba(255, 255, 255, 0.88)` | 悬浮工具条、卡片/列表 hover 底色 |
@@ -405,29 +410,33 @@ TakeOne 是面向短剧与视频创作团队的 **桌面浏览器 Web 工作台*
 
 ### 页面骨架与区域顺序（`Measured` · 按路由列出）
 
-#### 1. 工作台页面 `/workspace`（四区协同主架构）
+#### 1. 工作台页面 `/workspace`（全出血无顶栏 + 六大悬浮毛玻璃岛）
 
-整页为 `100dvh`、`overflow: hidden` 的水平 Flex 容器（`.workspacePage`），不产生整页滚动，各分区独立管理滚动：
+取消固定顶栏与实心左侧导航栏，整页为 `100vw × 100dvh`、`overflow: hidden` 的全出血舞台（底层微环境光球 + `20px` 细点阵），不产生整页滚动。所有控制项按「同页单一入口」收口为 **6 组互不重叠的悬浮毛玻璃岛**（`{components.floating-island}`，`--tf-glass-elevated` + `--tf-blur-popover` + `1px solid {colors.line}`），并配套两个可调宽大面板：
 
-1. **左侧窄导航栏（`.workspaceRail`，`{components.workspace-rail}`）**：固定宽 `64px`（`flex: 0 0 64px`）、`z-index: 60`、右侧 `1px solid {colors.line-soft}`；内含顶部 `34×34px` 品牌 Logo 块（下距 `22px`）→ `40×40px` 图标导航项（素材库、文档、技能与模型，项间距 `6px`）→ `24×1px` 分隔线 → 快速打开 → 底部 `margin-top: auto` 的账号与设置菜单。
-2. **主工作列（`.workspaceMain`，`flex: 1; min-width: 0`）**：纵向 Flex，自上而下分为：
-   - **工作台顶栏（`.workspaceTopbar`，`{components.workspace-topbar}`）**：高 `56px`、水平内边距 `18px`、`z-index: 55`、底部 `1px solid {colors.line-soft}`；左为项目/当前画布面包屑（项目名最大宽 `180px` 省略），绝对居中为「画布 / 文档」胶囊分段控件（`{components.segmented-control}`）。
-   - **工作区主体（`.workspaceBody`，`flex: 1; min-height: 0`）**：水平 Flex，中央舞台紧邻左侧窄导航栏：
-     - **中央舞台（`.workspaceStage`，`flex: 1; position: relative`）**：铺满剩余区域，宽度按 `calc(100% - var(--agentWidth, 0px))` 为右侧停靠 Agent 让出空间；挂载 Vue Flow 节点画布（或 Dockview 多页签文档工作区，标签栏高 `35px`）以及距底部 `22px` 水平居中的悬浮工具条（`{components.floating-toolbar}`）与右侧紧邻的 `40×40px` 圆形 Agent 唤起按钮（`left: calc(100% + 10px)`）；画布小地图位于左下角 `16px / 22px`。左侧窄导航栏的素材库图标控制画布左上角、画布选择器下方的悬浮素材库，支持浏览、搜索、预览、拖入画布和节点素材保存。
-3. **右侧 Agent 面板（`#agentPanel`，`{components.agent-panel}`）**：通过 `Teleport` 挂载于 `body`（`z-index: 1001`），支持 **停靠（docked，默认）** 与 **悬浮（floating）** 双态。停靠态紧贴右侧、`top: 56px`、宽 `340px`（可拖拽左边缘在 `320px` 至 `45vw` 间缩放）；悬浮态四角圆角 `14px`、默认高 `80vh`、距视口安全边距 `15px`、可拖拽标题栏移动并支持左/右/下三边缩放。
+1. **左上岛（身份与画布切换）**：`top: 14px; left: 14px; height: 44px`；依次为 TakeOne 徽标（点击返回 `/home`）→ 可就地编辑的项目名（所有者/管理员可编辑，编辑者只读）→ 细分隔线 → 画布切换器胶囊（`画布1 ▾`，切到「文档」模式时平滑收起）。
+2. **顶部居中岛（模式切换）**：`top: 14px; height: 44px`，水平居中于当前有效舞台 `left: calc((100vw - var(--agentPush)) / 2)`，随停靠 Agent 开合/调宽以 `--tf-ease-layout`（`360ms`）平滑移动；内置 `画布 / 文档` 弹簧分段胶囊（`{components.segmented-control}`）。
+3. **右上岛（Agent 与系统）**：`top: 14px; right: calc(14px + var(--agentPush)); height: 44px`，随停靠 Agent 平滑左移；最左侧为 `TakeOne Agent` 蓝紫渐变开关按钮（与右侧 Agent 展开方向保持空间连续性），后接 `成员 · 设置 · 使用手册 · 账号头像`。
+4. **左中竖岛（工作台辅助入口）**：`left: 14px; top: 50%; transform: translateY(-50%)`（宽 `48px` 竖向毛玻璃药丸）；包含 `素材库`（开关左侧素材库抽屉，左侧带 `springBouncy` 指示条）、`快速打开 (Ctrl+P)` 与 `技能与模型`。
+5. **底部居中岛（画布核心创作，仅画布模式显示）**：`bottom: 18px; height: 44px`；仅放 `+ 添加节点`（苹果蓝主按钮）与 `移动 / 抓手` 切换。居中于未被抽屉与停靠 Agent 遮挡的有效画布区间，并在窄视口或双侧同时展开时动态保证与左下岛间距 `>= 12px`（零重叠）。
+6. **左下岛（视口与小地图，仅画布模式显示）**：`bottom: 18px; left: calc(14px + var(--assetDrawerOffset)); height: 44px`；含 `整理画布 · 小地图 · 网格吸附 · 连线显隐 · 适应视图 · 100%`；小地图从其正上方弹性弹出，抽屉展开时随 `--assetDrawerOffset` 平滑右移避让。
+7. **左侧紧凑素材库抽屉（`#workspaceAssets`，`{components.asset-drawer}`）**：自左中竖岛右侧弹出（`left: 74px; top: 68px; bottom: 14px`，默认宽 `360px`，右边缘拖拽调宽 `320–560px` 零滞后）；**不挤压画布宽度、不因点击画布外部自动关闭**（仅再点左竖岛/关闭键/`Esc` 收起），关闭时经 `AnimatePresence` + `v-if` 完成退场并卸载 DOM；顶栏提供「展开完整管理」一键打开双栏大窗。
+8. **右侧内嵌悬浮玻璃卡式 Agent 面板（`#agentPanel`，`{components.agent-panel}`）**：通过 `Teleport` 挂载于 `body`，支持 **停靠（docked，默认展开）** 与 **悬浮（floating）** 双态。停靠态距视口右/上/下留 `12px` 呼吸边距，保持完整 `var(--tf-r-panel)` 圆角与四边微高光描边，默认宽 `340px`（左边缘可拖拽 `320px–45vw`），通过 `--agentPush` 以 `--tf-ease-layout`（`360ms`）平滑推挤舞台与顶部居中/右上岛；悬浮态解除推挤并支持拖动标题栏移动与左/右/下三边缩放。**停靠与悬浮态均不因点击画布外部自动关闭**（停靠态由主动按钮收起，悬浮态同时支持 `Esc` 收起）。
+9. **文档模式安全区**：切到「文档」时画布隐去，文档容器保留顶部 `66px` + 左侧 `74px`（右侧叠加 `--agentPush`）的透明呼吸安全区，无实心黑条或横贯分割线，内部以一块完整圆角毛玻璃 Dockview 主面板承载 **左侧停靠文件树** + **右侧多页签编辑器**，确保「画布 ↔ 文档」切换时所有悬浮岛像素级静止零跳动。
 
 #### 2. 首页与项目台 `/home`
 
 整页为 `height: 100dvh; overflow: hidden` 的可折叠侧栏壳内滚动布局，底层铺设 `24px` 静态点阵 + `pointerGlow`（`gridSize=24, radius=740, dotRadius=380, restX=60, restY=16`）与右侧点阵品牌水印：
 
-1. **可折叠毛玻璃左侧栏（`.homeSidebar`）**：展开宽 `232px` / 折叠宽 `64px`，`--tf-sidebar-bg` + `--tf-blur-bar`；顶部品牌徽标与折叠按钮 → 主导航垂直分段胶囊（首页、项目 + 数量徽标）+ 设置入口 → 底部主题切换、GitHub 入口与 `accountMenu`。展开态下所有文字图标左对齐于统一竖线。
-2. **主内容滚动区（`.homeMain`，两种视图平滑切换）**：
+1. **可折叠毛玻璃左侧栏（`.homeSidebar`）**：展开宽 `232px` / 折叠宽 `64px`，`--tf-sidebar-bg` + `--tf-blur-bar`；顶部品牌徽标与折叠按钮 → 主导航垂直分段胶囊（首页、项目 + 数量徽标、素材库）+ 设置入口 → 底部主题切换、GitHub 入口与 `accountMenu`。展开态下所有文字图标左对齐于统一竖线。
+2. **主内容滚动区（`.homeMain`，三种视图平滑切换）**：
    - **首页视图（`home`）**：
      - 居中问候头（品牌徽标 + 标题）与毛玻璃 Prompt 卡（`{components.prompt-card}`）：内含拖拽附件遮罩、附件列表、最小高 `82px` 多行输入框与底栏（圆形附件按钮 + 静态状态提示 `新建项目并在画布启动助手` + `modelPopover` + 圆形苹果蓝主发送按钮）；
      - **最近项目区块（`.recentGrid`）**：首卡为 `+ 新建项目` 虚线玻璃卡，紧邻最近打开的 **3 个**项目卡片（与首卡构成桌面首屏 1 行 4 卡；无项目时右侧展示空态引导卡，完整列表通过「更多」或侧栏「项目」进入）；
      - **快捷创作模板（`.templateGrid`）**：固定 `3` 列简洁毛玻璃卡片（图标框 + 右上箭头 + 标题与描述，无彩色渐变封面）；
      - 底部隐私与账号隔离声明（`.homeFoot`）。
    - **项目列表视图（`projects`）**：区块头（`项目列表 + 数量`、归属筛选胶囊 `全部 / 我拥有的 / 共享给我的`、右对齐工具组：新建项目、时间排序、网格/列表视图切换）+ 保留卡片 DOM 且平滑过渡容器高度的项目网格/列表与空状态引导。
+   - **个人素材库视图（`library`）**：嵌入与工作台「展开完整管理」大窗共用的双栏毛玻璃完整资产台（`scope="personal"`），提供智能视图、虚拟文件夹树、创作资产分组、自定义毛玻璃排序与悬浮批量操作胶囊。
 
 #### 3. 登录与注册页 `/login`
 
@@ -457,10 +466,10 @@ TakeOne 采用「**明度分层 + 1px 细边框优先、阴影仅用于浮层**�
 | 层级 | 表面 / 遮罩 Token | 边框规则 | 深色阴影（`Measured`） | 浅色阴影（`Measured`） | 典型 z-index 与适用组件 |
 | --- | --- | --- | --- | --- | --- |
 | L0 页面底座 | `{colors.bg}` / `{colors.canvas}` | 无 | 无 | 无 | `0`；页面根背景、画布底板、指针光效层 |
-| L1 壳体与侧栏 | `{colors.chrome}` / `{colors.panel}` / `{colors.panel-2}` | 单边 `1px solid {colors.line-soft}` | 无 | 无 | `20–60`；左 Rail（`60`）、顶栏（`55`）、停靠态 Agent |
+| L1 壳体与侧栏 | `{colors.chrome}` / `{colors.panel}` / `{colors.panel-2}` | 单边 `1px solid {colors.line-soft}` | 无 | 无 | `20–30`；首页可折叠侧栏、文档模式停靠文件树 |
 | L2 常规卡片与输入 | `{colors.panel}` / `{colors.inset}` | `1px solid {colors.line}` | 无 | 无 | 普通内容流；项目卡、模板卡、输入框、工具折叠卡 |
 | L3 画布节点与轻浮层 | `{colors.panel}` | `1px solid {colors.line}`（选中叠加 `{colors.accent}` + `0 0 0 3px {colors.accent-soft}`） | `--tf-shadow-node`: `0 8px 28px rgba(0, 0, 0, 0.35)` | `0 6px 20px rgba(30, 40, 60, 0.08)` | 画布节点卡、轻提示 |
-| L4 悬浮工具条与浮窗 | `{colors.pill-bg}` / `{colors.panel}`（加 `backdrop-filter: blur(12px)`） | `1px solid {colors.line}` 或 `{colors.line-strong}` | `--tf-shadow-float`: `0 12px 32px rgba(0, 0, 0, 0.50)` | `0 12px 32px rgba(30, 40, 60, 0.14)` | `5–1001`；首页 Prompt 卡（额外 `+ 0 0 0 4px {colors.accent-soft}`）、底部悬浮工具条、展开按钮、下拉菜单、悬浮态 Agent（`1001`） |
+| L4 悬浮岛、抽屉与浮窗 | `{colors.pill-bg}` / `{colors.panel-2}`（加 `--tf-blur-popover`） | `1px solid {colors.line}` 或 `{colors.line-strong}` | `--tf-shadow-float`: `0 12px 32px rgba(0, 0, 0, 0.50)` | `0 12px 32px rgba(30, 40, 60, 0.14)` | `40–1001`；工作台六大悬浮岛（`40–42`）、紧凑素材库抽屉（`44`）、内嵌停靠/悬浮 Agent（`46–1001`）、首页 Prompt 卡、悬浮批量操作胶囊、下拉菜单 |
 | L5 模态弹窗 | `{colors.panel}` + `{colors.scrim}` 遮罩 | `1px solid {colors.line-strong}` | `--tf-shadow-modal`: `0 40px 120px rgba(0, 0, 0, 0.45)` | `0 40px 120px rgba(30, 40, 60, 0.18)` | Element Plus Dialog 动态层级（`useZIndex`）；设置弹窗、使用手册、成员管理与确认对话框 |
 
 ## Shapes
@@ -530,20 +539,25 @@ TakeOne 采用「**明度分层 + 1px 细边框优先、阴影仅用于浮层**�
   - 上下悬浮槽位（`.topSlot` / `.bottomSlot`）：距卡片上下 `12px` 水平居中，承载媒体工具栏（添加到素材库、下载、全屏等）或生成参数条；多选或拖拽节点时自动隐藏；底部槽位自动检测画布左右边界并做防溢出平移。
 - **状态**：选中态切边框至主色并建议叠加 `0 0 0 3px {colors.accent-soft}`；右键弹出虚拟定位上下文菜单（保存到素材库、复制节点、创建副本、删除节点、复制到剪贴板）。
 
-### `workspace-rail`、`workspace-topbar` 与 `segmented-control`
+### `floating-islands` 与 `segmented-control`
 
-- **`workspace-rail`**：`64px` 固定宽，`{colors.chrome}` 底；`40×40px` 按钮圆角 `10px`，激活态使用 `{colors.accent-soft}` 底、`{colors.accent}` 图标，并在左侧 `-12px` 处渲染 `3px` 宽垂直主色指示条。
-- **`workspace-topbar`**：`56px` 高，`{colors.chrome}` 底，底部 `1px solid {colors.line-soft}`；左面包屑、中分段控件。
-- **`segmented-control`**：用于顶栏画布/文档切换及首页归属筛选；`3px` 内边距、`{rounded.pill}` 外形、槽底 `{colors.panel-2}`、`1px solid {colors.line}`；激活项 `{colors.seg-active}` + `{colors.text}`，未激活 `{colors.text-muted}`。
+- **`floating-islands`**：工作台 6 组悬浮毛玻璃岛统一使用 `--tf-glass-elevated` + `--tf-blur-popover` + `1px solid {colors.line}` + `--tf-shadow-float`；顶部三岛等高 `44px` 并共享 `top: 14px` 基线；左中竖岛宽 `48px`（`34×34px` 图标按钮，激活态在左侧 `-6px` 渲染 `3px` 宽垂直主色 `springBouncy` 指示条）。
+- **`segmented-control`**：用于顶部居中岛 `画布 / 文档` 切换、抽屉 `项目 / 个人` 切换及首页归属筛选；`3–4px` 内边距、`{rounded.pill}` 外形；激活项 `{colors.seg-active}` + `{colors.text}`，未激活 `{colors.text-muted}`。
+
+### `asset-drawer` 与 `asset-workbench`
+
+- **`asset-drawer`（工作台紧凑素材库抽屉）**：定位 `left: 74px; top: 68px; bottom: 14px`，默认宽 `360px`（右边缘拖拽 `320–560px` 零滞后），不挤压画布宽度、不因点击画布外部自动关闭；由四层组成——单层精简顶栏（`项目 / 个人` 胶囊 + 极简归属圆点 + 上传 + 展开完整管理 + 关闭）→ 搜索与单行筛选条（统一分类下拉 + 图/视/音/文图标 + 网格/列表切换）→ 双列高密度视觉卡片（整卡可直接拖入画布，悬停浮现「加入画布」「预览」「收藏」）→ 底部轻栏（左 **待精选** 带数量徽标，右 **创作资产** 管理入口）。
+- **`asset-workbench`（双栏毛玻璃完整资产台）**：首页 `/home`「个人素材库」与工作台「展开完整管理」大窗复用同一套双栏组件。紧凑区块头（标题 + 数量 + 搜索 + 苹果蓝 `上传素材` 主按钮）→ 左侧毛玻璃导航栏（智能视图 / 虚拟文件夹树 / **创作资产** 分组）→ 右侧单行工具栏（媒体类型胶囊 + 标签筛选 + **自定义毛玻璃排序菜单**替代原生 `<select>` + 网格/瀑布/列表与缩略图大小）→ 多选时从底部以 `springBouncy` 浮出的 **悬浮批量操作胶囊**（不顶跳上方列表）。
+- **术语契约**：统一对齐 [GLOSSARY.md](../GLOSSARY.md)，用户可见文案一律使用 **「创作资产」** 与 **「待精选」**（禁用「档案」「待整理」）。
 
 ### `floating-toolbar`
 
-- **用途**：画布底部悬浮快捷工具栏，距底 `22px` 水平居中。
-- **解剖与尺寸**：`{colors.pill-bg}` + `backdrop-filter: blur(12px)`、`1px solid {colors.line}`、`{rounded.card}`、`--tf-shadow-float`、内边距 `5px`；内含 `32×32px`（圆角 `8px`）工具按钮，首项「添加节点」使用 `{colors.cta}` / `{colors.on-cta}` 突出，抓手/移动切换通过 `aria-pressed="true"` 切为 `{colors.accent-soft}` / `{colors.accent}`，使用 `1×18px` `{colors.line}` 分隔线分组。
+- **用途**：画布底部居中核心创作工具岛，距底 `18px`、高 `44px`。
+- **解剖与尺寸**：`{colors.pill-bg}` + `--tf-blur-popover`、`1px solid {colors.line}`、`{rounded.card}`、`--tf-shadow-float`、内边距 `5px`；仅承载 `+ 添加节点`（`{colors.cta}` / `{colors.on-cta}` 苹果蓝主按钮）与 `移动 / 抓手` 切换（`aria-pressed="true"` 切为 `{colors.accent-soft}` / `{colors.accent}`），不再在右侧挂载 Agent 唤起球（Agent 入口统一归属右上岛）。当左侧素材库抽屉展开时，与左下视口岛动态保持 `>= 12px` 间距，零重叠。
 
 ### `agent-panel`、`agent-composer`、`user-bubble` 与 `agent-tool-card`
 
-- **`agent-panel`**：停靠态宽 `340px`（最小 `320px`，上限 `45vw`），左边框 `1px solid {colors.line-soft}` 无阴影；悬浮态加 `1px solid {colors.line}`、`{rounded.panel}`、`--tf-shadow-float` 与标题栏 `grab` 拖拽；边缘 `5px` 缩放手柄支持鼠标拖拽与方向键 `16px` 步进键盘调节（`role="separator"`）。
+- **`agent-panel`**：采用四周 `12px` 呼吸边距的 **内嵌悬浮玻璃卡** 形态，默认停靠展开（宽 `340px`，最小 `320px`，上限 `45vw`），停靠态与悬浮态均保留 `1px solid {colors.line}`、`{rounded.panel}`、`--tf-blur-popover` 与 `--tf-shadow-float`；停靠态通过 `--agentPush` 平滑推挤舞台与顶部居中/右上岛，悬浮态解除推挤并支持标题栏 `grab` 拖拽与边缘缩放；两种形态均**不因点击画布外部自动关闭**（停靠态由关闭键收起，悬浮态同时支持 `Esc` 收起）。边缘 `5–6px` 缩放手柄支持鼠标拖拽与方向键 `16px` 步进键盘调节（`role="separator"`）。
 - **消息流与 `user-bubble`**：虚拟滚动列表，每条消息水平内边距 `12px`。用户消息使用微透苹果蓝毛玻璃气泡（圆角 `13px 13px 4px 13px`、内边距 `10px 12px`、底色 `color-mix(in srgb, var(--tf-accent) 14%, var(--tf-bubble))`、描边 `color-mix(in srgb, var(--tf-accent) 28%, var(--tf-bubble-border))`、顶部 `1px` 微高光）；Agent 回复直接排版在面板表面上，**不使用气泡卡片**，Markdown 正文 `13px / 1.6`。空会话展示欢迎头 + 快捷建议项。
 - **`agent-tool-card`**：工具调用折叠卡与交互式提问卡片（`questionCard.vue`）/ 画布聚焦卡片（`nodeFocusCard.vue`）；内嵌底色 `{colors.inset}`、细分隔线 `{colors.line-soft}`、圆角 `{rounded.md}`，错误态状态字与代码框切 `{colors.danger}`，纯文本输出限高 `240px` 内滚。
 - **`agent-composer`**：底部输入区，圆角 `{rounded.panel}`、底色 `{colors.inset}`、边框 `1px solid {colors.line}`（`:focus-within` 切 `{colors.accent}` + `0 0 0 3px {colors.accent-soft}`），支持顶部 `8px` 手柄上下拉高、附件拖拽、`@` 引用胶囊标签（`{colors.accent-soft}` + 主色字）与右下角 `32×32px` 圆形发送按钮（`{colors.cta}` / `{colors.on-cta}`）。
@@ -574,15 +588,16 @@ TakeOne 采用「**明度分层 + 1px 细边框优先、阴影仅用于浮层**�
 | 弹簧分段胶囊 | `apps/web/src/components/ui/springSegmented.vue` | 基于 `motion-v` `LayoutGroup` + `layoutId` 的平滑形变胶囊，支持 roving tabindex 与方向键切换；若需绝对定位必须外包 slot 容器 |
 | 节点按钮化模型选择器 | `apps/web/src/nodes/nodeCore/components/modelPickerButton.vue` | 胶囊按钮触发 + 毛玻璃分组弹层 + 顶部搜索（总模型数 `> 6` 时显示）+ 键盘方向键导航与焦点环，保留 `.el-select.modelSelect` 兼容 E2E |
 
-### Web E2E 不可破坏的 DOM / ARIA 契约
+### Web E2E 不可破坏的 DOM / ARIA 契约（v4.0 目标基线）
 
-修改 `/workspace` 壳体、画布节点或素材库时必须保留以下被 `tests/e2e/*.spec.ts` 直接断言的契约：
+修改 `/workspace` 壳体、画布节点或素材库时必须保留以下契约（工作台壳体与素材库断言已同步更新 `tests/e2e/workbench.spec.ts` 与 `scripts/uiSmoke.mjs`）：
 
 | 区域 | 必须保持的契约 | 对应测试 |
 | --- | --- | --- |
-| 工作台零缝隙布局 | `navigation[aria-label="工作区导航"]` 右边缘贴合 `.vue-flow__pane` 左边缘（`<= 2px`）；`.vue-flow__pane` 右边缘贴合停靠态 `aside[aria-label="AI 对话"]` 左边缘（`<= 2px`）；顶栏高 `56px`（`topOffset: 56`） | `tests/e2e/workbench.spec.ts` |
-| 导航与顶栏标识 | 左导航栏不得出现名为「画布」的按钮；`.crumbs .projectName` 显示项目名；页面中「添加节点」按钮唯一 | `tests/e2e/workbench.spec.ts` |
-| 悬浮素材库 | `role="region" aria-label="素材库"` 悬浮于 `canvasMenu` 下方（`left: 15px, top: 63px`），关闭时必须从 DOM 卸载（`toHaveCount(0)`，用 `v-if` + `AnimatePresence`，不用 `v-show`） | `tests/e2e/workbench.spec.ts` |
+| 全出血工作台与六大悬浮岛 | 顶部三岛（左上身份与画布、顶部居中模式、右上 Agent 与系统）等高 `44px` 且互不重叠；展开素材库抽屉时左下视口岛与底部居中岛间距 `>= 12px`；页面中「添加节点」按钮唯一；无重复「画布 / 文档」侧栏入口 | `tests/e2e/workbench.spec.ts`、`scripts/uiSmoke.mjs` |
+| 紧凑素材库抽屉 | `aria-label="素材库"`（抽屉 region）位于左中竖岛右侧（`left: 74px, top: 68px`），关闭时通过 `v-if` + `AnimatePresence` 完成退场并从 DOM 卸载（`toHaveCount(0)`，不使用离屏 `Teleport` 保活），点击画布外部不自动关闭；紧凑卡片操作栏位于缩略图下方不遮挡中心预览 | `tests/e2e/workbench.spec.ts`、`scripts/uiSmoke.mjs` |
+| 自定义全屏弹窗 Esc 分层 | 新增自定义全屏弹窗需接入 `apps/web/src/pages/workspace/floatingLayer.ts` 并标注 `data-floating-managed="true"`，或携带 `role="dialog"` / `.assetModalScrim`，避免 `Esc` 穿透误关底层抽屉 | `tests/workspace/floatingShell.test.ts`、`scripts/uiSmoke.mjs` |
+| 内嵌停靠/悬浮 Agent | `aside[aria-label="AI 对话"]` 默认停靠展开且四周留 `12px` 边距，支持停靠↔悬浮切换，点击画布外部不自动关闭 | `tests/e2e/workbench.spec.ts` |
 | 生成节点 `promptCard` | 模型选择保留 `.promptCard .el-select.modelSelect` 且文本含模型名；输入区保留 `[contenteditable='true']`；生成按钮保留精确 `aria-label`（`生成视频` / `生成图片` / `生成音频` / `生成` / `停止生成`） | `tests/e2e/comfyui*.spec.ts` |
 
 ## Responsive Behavior
@@ -593,12 +608,12 @@ TakeOne 采用「**明度分层 + 1px 细边框优先、阴影仅用于浮层**�
 
 | 视口区间（含边界规则） | 来源 | 适用页面 | 边距与容器约束 | 列数与面板形态 | 导航与溢出策略 |
 | --- | --- | --- | --- | --- | --- |
-| `> 1920px`（最高参考 `2560px`） | `Measured`（`/home`） | `/home`、`/workspace`、`/login` | 首页创意区平滑扩展至 `1100px`、项目区至 `1400px`；登录页 `--padX` 封顶 `56px` | 首页项目网格自动增至 `4–5` 列（`minmax(248px, 1fr)`）；工作台四区全展开；登录页维持 `61.8% / 38.2%` | 无横向溢出；画布无限延展 |
-| `1280px – 1920px`（**主设计区间**） | `Measured` | 全站 | 首页创意区 `860px`、项目区 `1080px`、页边 `32–40px`；工作台顶栏内边距 `18px` | 首页模板 `3` 列、项目 `3–4` 列；工作台 Rail `64px` + 资源栏 `250px` + 舞台 + Agent `340px`；设置弹窗 `1080px` | 所有主功能默认可见，无遮挡与横向滚动 |
-| `1101px – 1279px` | `Recommended` | `/workspace`、`/home`、设置弹窗 | 设置弹窗自动收缩为 `calc(100vw - 32px)` | 优先压缩中央画布/文档区与可调 Agent 宽度；首页项目网格自然减至 `3` 列 | 保持桌面四区，不换行折断顶栏 |
-| `980px – 1100px`（`@media (max-width: 1100px)`） | `Measured`（`/workspace`、`/home`）+ `Recommended` | `/workspace`、`/home`、`/login` | 保持桌面边距 | 工作台左资源栏收窄至 `220px`，面包屑项目名限宽 `110px`；首页项目网格固定 `2` 列；推荐将右侧 Agent 切为可收起抽屉/悬浮态以保障画布宽度 | 登录页仍维持双栏；工作台隐藏溢出文本为省略号 |
+| `> 1920px`（最高参考 `2560px`） | `Measured`（`/home`） | `/home`、`/workspace`、`/login` | 首页创意区平滑扩展至 `1100px`、项目区至 `1400px`；登录页 `--padX` 封顶 `56px` | 首页项目网格自动增至 `4–5` 列（`minmax(248px, 1fr)`）；工作台全出血悬浮岛 + 停靠 Agent + 素材库抽屉全展开宽裕；登录页维持 `61.8% / 38.2%` | 无横向溢出；画布无限延展 |
+| `1280px – 1920px`（**主设计区间**） | `Measured` | 全站 | 首页创意区 `860px`、项目区 `1080px`、页边 `32–40px`；工作台四周留白 `12–18px` | 首页模板 `3` 列、项目 `3–4` 列；工作台六大悬浮岛 + 默认停靠 Agent `340px` + 按需抽屉 `360px`（底部两岛动态保持 `>= 12px` 间距）；设置弹窗 `1080px` | 所有主功能默认可见，无遮挡与横向滚动 |
+| `1101px – 1279px` | `Recommended` | `/workspace`、`/home`、设置弹窗 | 设置弹窗自动收缩为 `calc(100vw - 32px)` | 优先压缩可调抽屉/Agent 宽度并动态推移底部居中岛防碰撞；首页项目网格自然减至 `3` 列 | 保持桌面完整功能，不换行折断悬浮岛 |
+| `980px – 1100px`（`@media (max-width: 1100px)`） | `Measured`（`/workspace`、`/home`）+ `Recommended` | `/workspace`、`/home`、`/login` | 保持桌面边距 | 左上岛项目名自动省略收窄；首页项目网格固定 `2` 列；推荐将右侧 Agent 或左侧素材库抽屉切为互斥展开以保障画布宽度 | 登录页仍维持双栏；工作台隐藏溢出文本为省略号 |
 | `901px – 979px`（`@media (max-width: 979px)`） | `Measured`（`/login`） | `/login` | 登录页取消黄金分割改为纵向双栏堆叠，隐藏 4 节点创作链路卡片，表单列宽 `min(400px, 100%)` | 单列纵向排列；若同时满足 `max-height: 719px`，左栏压缩为单行横向品牌带（隐藏眉标、副文案、链路与页脚），首屏让给表单 | 整页纵向自然滚动，绝不裁切表单字段 |
-| `<= 900px`（`@media (max-width: 900px)`） | `Measured`（`/workspace`）+ `Recommended` | `/workspace` | 工作台左资源栏收窄至 `208px`，顶栏隐藏项目名与分隔符仅保留当前文件名 | 不强行重排节点画布；`Recommended` 在 `< 900px` 时显示轻量横幅提示「建议在 1280px 以上桌面浏览器中使用」 | 保持基础可操作，禁止进入手机形态重排 |
+| `<= 900px`（`@media (max-width: 900px)`） | `Measured`（`/workspace`）+ `Recommended` | `/workspace` | 左上岛收缩仅保留徽标与短标题 | 不强行重排节点画布；`Recommended` 在 `< 900px` 时显示轻量横幅提示「建议在 1280px 以上桌面浏览器中使用」 | 保持基础可操作，禁止进入手机形态重排 |
 | 短屏高度 `<= 660px` / `<= 539px` | `Measured`（`/login`） | `/login` | `<= 660px` 缩减 `--padY: 22px`、`--gapY: 13px`，隐藏眉标与链路脚注；`<= 539px` 解除 `min-height: 100dvh` 限制 | 保留全部表单输入与提交按钮完整可见 | 允许整页自然纵向滚动 |
 
 ## Iteration Guide
@@ -610,9 +625,9 @@ TakeOne 采用「**明度分层 + 1px 细边框优先、阴影仅用于浮层**�
 3. **组装核心组件**：套用 YAML `components` 定义的尺寸、圆角、边框与阴影层级；每个操作区严格控制最多 1 个 `button-primary`；统一使用 `@tabler/icons-vue` 图标并遵守小驼峰命名与 `<template> → <script> → <style>` 顺序（见 `AGENTS.md`）。
 4. **补齐交互与可访问状态**：覆盖 `hover`、`active`、`:focus-visible`（`2px solid {colors.accent}`）、`disabled`、`loading`、空状态、长文本截断/换行与 `prefers-reduced-motion: reduce`。
 5. **验收清单（桌面浏览器实测）**：
-   - `1440×900`（深色 + 浅色）：检查品牌名均为 `TakeOne` 且 Logo 未反色；检查顶栏高度（首页 `64px` / 工作台 `56px`）、左 Rail `64px`、资源栏 `250px`、Agent `340px`、Prompt 卡外环与指针蓝光圆点对齐无漂移。
+   - `1440×900`（深色 + 浅色）：检查品牌名均为 `TakeOne` 且 Logo 未反色；检查顶部三岛等高 `44px` 对齐、左中竖岛 `48px`、Agent 内嵌停靠 `340px`（`12px` 边距）、展开素材库抽屉 `360px` 时底部两岛间距 `>= 12px`、文档模式安全区零遮挡与指针蓝光圆点对齐无漂移。
    - `1920×1080` 与 `2560×1440`：检查首页创意区（`860px → 1100px`）和项目区（`1080px → 1400px`）平滑扩展，项目网格自动增加列数且无横向滚动条。
-   - `1280×720` 与 `1024×768`：检查工作台侧栏压缩（`220px`）、面包屑省略、画布与 Agent 不互相遮挡；检查 `/login` 在 `1280×720`（双栏）、`1024×640`（短屏隐藏眉标与链路注）与 `960×680`（顶部横向品牌带）下全部表单字段和按钮可完整操作。
+   - `1280×720` 与 `1024×768`：检查工作台抽屉与停靠 Agent 并存时底部两岛防碰撞、左上岛省略、画布与 Agent 不互相遮挡；检查 `/login` 在 `1280×720`（双栏）、`1024×640`（短屏隐藏眉标与链路注）与 `960×680`（顶部横向品牌带）下全部表单字段和按钮可完整操作。
    - 键盘与无障碍检查：Tab 遍历主要按钮、输入框、分段控件、设置侧栏与 Agent 缩放手柄，确认焦点环清晰可见；在系统开启「减少动态效果」时确认动画与指针圆点动态层全部静默。
 
 ## Known Gaps
@@ -639,8 +654,9 @@ TakeOne 采用「**明度分层 + 1px 细边框优先、阴影仅用于浮层**�
 
 | 文件 | 用途说明 |
 | --- | --- |
+| [`docs/design/workspaceAssetsRedesignV4.html`](design/workspaceAssetsRedesignV4.html) | **现行 v4.0 验收原型**：全出血无顶栏六大悬浮毛玻璃岛、内嵌停靠↔悬浮 Agent、左侧可调宽紧凑素材库抽屉、文档安全区与双栏完整资产台 |
 | [`docs/design/homeRedesignV3.html`](design/homeRedesignV3.html) | TakeOne v3.0 首页可折叠毛玻璃侧栏布局 + 五维液态玻璃按钮与轻弹润弹簧交互原型 |
-| [`docs/design/workspaceRedesignV3.html`](design/workspaceRedesignV3.html) | TakeOne v3.0 工作区、画布节点（模拟毛玻璃与悬浮槽位）、悬浮素材库与停靠↔悬浮 Agent 面板原型 |
+| [`docs/design/workspaceRedesignV3.html`](design/workspaceRedesignV3.html) | v3.0 历史参考原型（工作区与画布节点玻璃分级，工作台壳体与资产库已被 V4 替代） |
 | [`docs/adr/0006-macos-glass-ui-and-motion-architecture.md`](adr/0006-macos-glass-ui-and-motion-architecture.md) | macOS 毛玻璃性能分层、双轨 UI 组件边界与 `motion-v` 物理动效架构决策 |
 | [`docs/design/loginRedesignV2.html`](design/loginRedesignV2.html) | 登录页 v2「双栏叙事」视觉设计稿（`61.8% / 38.2%` 黄金分割、4 节点创作链路） |
 | [`docs/design/loginResponsiveV2.html`](design/loginResponsiveV2.html) | 登录页 v2 桌面分辨率（`1280–2560px`）与 `80%–150%` 浏览器缩放适配规则 |

@@ -52,3 +52,25 @@ export function dragFloatingPosition(input: FloatingDeltaInput): FloatingPositio
     margin: input.margin,
   });
 }
+
+export interface BottomCenterLayoutInput {
+  viewportWidth: number;
+  agentPush: number;
+  assetDrawerOffset: number;
+  bottomLeftWidth: number;
+  bottomCenterWidth: number;
+  edgeMargin?: number;
+  islandGap?: number;
+}
+
+/** 计算底部居中创作岛的水平中心坐标，同时避免与左下视口岛和右侧停靠 Agent 重叠。 */
+export function computeBottomCenterLeft(input: BottomCenterLayoutInput): number {
+  const edgeMargin = input.edgeMargin ?? 14;
+  const islandGap = input.islandGap ?? 12;
+  const leftEdge = edgeMargin + input.assetDrawerOffset;
+  const rightEdge = input.viewportWidth - input.agentPush - edgeMargin;
+  const naturalCenter = (input.viewportWidth - input.agentPush) / 2;
+  const minCenter = leftEdge + input.bottomLeftWidth + islandGap + input.bottomCenterWidth / 2;
+  const maxCenter = rightEdge - input.bottomCenterWidth / 2;
+  return Math.round(Math.min(Math.max(naturalCenter, minCenter), Math.max(minCenter, maxCenter)));
+}

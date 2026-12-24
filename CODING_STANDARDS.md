@@ -1,6 +1,6 @@
 # TakeOne 代码评审标准
 
-本文件专供 `code-review` 阶段对照评审。机械可校验规则（Vue SFC 区块顺序、Vite 预构建清单、Element Plus 样式清单、用户可见旧品牌词）已由 `bun run check:web` 自动拦截，此处仅保留需要工程判断的评审标准。
+本文件专供 `code-review` 阶段对照评审。机械可校验规则（Vue SFC 区块顺序、Vite 预构建清单、Element Plus 样式清单、用户可见旧品牌词、素材库禁用旧术语 `档案`/`待整理`、`assetPrototype` 残留引用、`<Motion>` 与 CSS `translateX(-50%)` 同元素冲突）已由 `bun run check:web` 自动拦截，此处仅保留需要工程判断的评审标准。
 
 ## Web 与共享包
 

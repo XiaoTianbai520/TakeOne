@@ -119,7 +119,7 @@ export function deleteAssociationRows(impact: AssetDeleteImpact): AssetDeleteImp
     },
     {
       key: "creativeProfiles",
-      label: "创作档案关联",
+      label: "创作资产关联",
       value: `${safeCount(associations?.creativeProfiles?.count)} 个`,
       hint: "解除关联不会删除素材，仍可重新关联",
     },

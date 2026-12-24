@@ -1403,8 +1403,10 @@ async function createProject(fromPrompt = true) {
   }
 
   .libraryCanvas {
-    max-width: clamp(1040px, 54vw + 120px, 1360px);
+    width: 100%;
+    max-width: clamp(1080px, 60vw + 140px, 1420px);
     margin: 0 auto;
+    padding-bottom: 32px;
   }
 
   .compactGreeting {

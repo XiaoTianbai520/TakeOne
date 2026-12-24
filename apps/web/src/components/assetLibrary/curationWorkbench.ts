@@ -191,8 +191,8 @@ export function confidenceLabel(confidence: number): string {
 }
 
 export function suggestionKindLabel(kind: string): string {
-  if (kind === "link") return "档案关联";
-  if (kind === "field") return "档案字段";
+  if (kind === "link") return "创作资产关联";
+  if (kind === "field") return "创作资产字段";
   return "建议";
 }
 
@@ -203,7 +203,7 @@ export function suggestionSourceLabel(source: string): string {
 }
 
 const SUGGESTION_STATUS_LABELS: Record<string, string> = {
-  pending: "待整理",
+  pending: "待精选",
   confirmed: "已确认",
   corrected: "已更正",
   skipped: "已跳过",
@@ -234,13 +234,13 @@ export function proposedValueText(value: unknown): string {
 }
 
 export function suggestionTitle(suggestion: CurationSuggestion): string {
-  const profileName = cleanText(suggestion.profileName) || "未知档案";
+  const profileName = cleanText(suggestion.profileName) || "未知创作资产";
   if (suggestion.kind === "field") {
     const fieldLabel = cleanText(suggestion.fieldLabel) || cleanText(suggestion.fieldKey) || "字段";
-    return `档案「${profileName}」· ${fieldLabel}`;
+    return `创作资产「${profileName}」· ${fieldLabel}`;
   }
   const typeName = cleanText(suggestion.profileTypeName);
-  return `关联到档案「${profileName}」${typeName ? `（${typeName}）` : ""}`;
+  return `关联到创作资产「${profileName}」${typeName ? `（${typeName}）` : ""}`;
 }
 
 export function suggestionEvidenceLines(suggestion: CurationSuggestion): string[] {
@@ -308,8 +308,8 @@ export function normalizeSuggestionList(payload: Partial<CurationSuggestionList>
 }
 
 export function suggestionListSummary(list: CurationSuggestionList): string {
-  if (!list.total && !list.items.length) return "暂无待整理建议";
-  const base = `共 ${list.total} 条待整理`;
+  if (!list.total && !list.items.length) return "暂无待精选建议";
+  const base = `共 ${list.total} 条待精选`;
   return list.conflictCount > 0 ? `${base}，其中 ${list.conflictCount} 条存在冲突` : base;
 }
 
@@ -317,7 +317,7 @@ export function summarizeRunResult(result: CurationRunResult): string {
   const parts: string[] = [];
   if (result.autoLinked > 0) parts.push(`自动关联 ${result.autoLinked} 个`);
   if (result.suggestionsCreated > 0) parts.push(`新增候选 ${result.suggestionsCreated} 条`);
-  if (result.pendingSuggestions > 0) parts.push(`当前待整理 ${result.pendingSuggestions} 条`);
+  if (result.pendingSuggestions > 0) parts.push(`当前待精选 ${result.pendingSuggestions} 条`);
   if (!parts.length) parts.push("没有新增候选");
   if (result.protectedAssets > 0) parts.push(`保留人工决定 ${result.protectedAssets} 个`);
   return `已整理 ${result.processedAssets} 个素材：${parts.join("，")}。`;
@@ -338,7 +338,7 @@ export function buildCorrectPayload(suggestion: CurationSuggestion, choice: Corr
   const profileId = cleanText(choice.profileId) || cleanText(suggestion.profileId);
   if (suggestion.kind === "field") {
     const fieldKey = cleanText(choice.fieldKey) || cleanText(suggestion.fieldKey);
-    if (!profileId || !fieldKey) throw new Error("请选择档案和字段");
+    if (!profileId || !fieldKey) throw new Error("请选择创作资产和字段");
     const value =
       choice.value === undefined
         ? suggestion.proposedValue === undefined
@@ -347,7 +347,7 @@ export function buildCorrectPayload(suggestion: CurationSuggestion, choice: Corr
         : choice.value;
     return { profileId, fieldKey, value };
   }
-  if (!profileId) throw new Error("请选择目标档案");
+  if (!profileId) throw new Error("请选择目标创作资产");
   return { profileId };
 }
 
@@ -706,7 +706,7 @@ export function describeAnalysisFeedback(analysis: CurationAnalysis | null | und
       const summary = analysis.resultSummary || {};
       const suggested = Number(summary.suggested ?? analysis.suggestions?.length ?? 0) || 0;
       const applied = Number(summary.applied ?? 0) || 0;
-      return `分析完成：新增 ${suggested} 条候选建议（已应用 ${applied} 条）。模型建议仅进入待整理，不覆盖人工决定。`;
+      return `分析完成：新增 ${suggested} 条候选建议（已应用 ${applied} 条）。模型建议仅进入待精选，不覆盖人工决定。`;
     }
     case "failed": {
       const code = cleanText(analysis.errorCode);

@@ -113,7 +113,7 @@ test("画布精简导航及添加节点菜单，仍能导入图片素材", async
   await expect(page.getByRole("navigation", { name: "工作区导航" }).getByRole("button", { name: "画布", exact: true })).toHaveCount(0);
   await expect(page.getByText("项目画布", { exact: true })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "展开资源面板" })).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "添加节点", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "添加节点", exact: true })).toHaveCount(1);
   const canvasPicker = page.getByRole("button", { name: "切换画布" });
   await canvasPicker.click();
   await expect(page.getByRole("button", { name: "新增画布" })).toBeVisible();
@@ -142,49 +142,45 @@ test("画布精简导航及添加节点菜单，仍能导入图片素材", async
   await expect(page.getByRole("img", { name: "节点图片" })).toBeVisible();
 });
 
-test("工作台单入口壳层：浮窗覆盖画布，宽度与缩放保持不变", async ({ page }) => {
+test("工作台单入口壳层：全出血六悬浮岛与内嵌 Agent", async ({ page }) => {
   await createProject(page, "工作台布局");
   const pane = page.locator(".vue-flow__pane");
-  const stage = page.locator(".workspaceStage");
   const transformPane = page.locator(".vue-flow__transformationpane");
-  const quickEntry = page.locator(".quickOpenEntry");
-  const assetsButton = page.locator(".workspaceDock .assetsButton");
+  const quickEntry = page.locator('.islandLeftRail button[aria-label="快速打开"]');
+  const assetsButton = page.locator(".islandLeftRail .assetsButton");
   const library = page.locator("#workspaceAssets");
   const agentPanel = page.locator("#agentPanel");
   const agentButton = page.locator("button.agentButton");
-  const switcher = page.locator(".panelSwitcherSlot");
+  const switcher = page.locator(".islandTopCenter");
 
-  // 无常驻侧栏：导航、停靠助手、停靠素材库默认都不存在
-  await expect(page.getByRole("navigation", { name: "工作区导航" })).toHaveCount(0);
+  // V4 全出血壳层：左中竖岛单入口、Agent 默认停靠展开、素材库按需挂载
+  await expect(page.getByRole("navigation", { name: "工作区导航" })).toHaveCount(1);
   await expect(page.getByRole("button", { name: "素材库", exact: true })).toHaveCount(1);
   await expect(page.getByRole("button", { name: "TakeOne Agent" })).toHaveCount(1);
   await expect(quickEntry).toHaveCount(1);
   await expect(library).toHaveCount(0);
-  await expect(agentPanel).toBeHidden();
+  await expect(agentPanel).toBeVisible();
+
+  // 等待 /home 离场路由过渡结束，避免交叉淡入期间读到旧页横向宽度。
+  await expect(page.locator(".homePage")).toHaveCount(0);
 
   for (const width of [1280, 1920, 2560]) {
     await test.step(`${width}px 桌面布局`, async () => {
       await page.setViewportSize({ width, height: 960 });
-      await expect.poll(async () => {
-        const [stageBounds, paneBounds] = await Promise.all([stage.boundingBox(), pane.boundingBox()]);
-        if (!stageBounds || !paneBounds) return false;
-        return Math.abs(paneBounds.x - stageBounds.x) <= 2 && Math.abs(paneBounds.width - stageBounds.width) <= 2;
-      }, { message: "画布铺满舞台，无常驻侧栏" }).toBe(true);
-      const [paneBounds, entryBounds, buttonBounds, switcherBounds] = await Promise.all([
-        pane.boundingBox(), quickEntry.boundingBox(), assetsButton.boundingBox(), switcher.boundingBox(),
+      await expect.poll(
+        () => page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth),
+      ).toBeLessThanOrEqual(2);
+      const [topLeft, topCenter, topRight] = await Promise.all([
+        page.locator(".islandTopLeft").boundingBox(),
+        switcher.boundingBox(),
+        page.locator(".islandTopRight").boundingBox(),
       ]);
-      if (!paneBounds || !entryBounds || !buttonBounds || !switcherBounds) throw new Error("工作台壳层元素尚未显示");
-      // 底部中央唯一快速打开入口
-      expect(Math.abs(entryBounds.x + entryBounds.width / 2 - (paneBounds.x + paneBounds.width / 2))).toBeLessThanOrEqual(4);
-      expect(Math.abs(entryBounds.y + entryBounds.height - (paneBounds.y + paneBounds.height))).toBeLessThanOrEqual(40);
-      // 画布左下唯一素材库入口
-      expect(buttonBounds.x - paneBounds.x).toBeGreaterThanOrEqual(0);
-      expect(buttonBounds.x - paneBounds.x).toBeLessThanOrEqual(32);
-      expect(Math.abs(buttonBounds.y + buttonBounds.height - (paneBounds.y + paneBounds.height))).toBeLessThanOrEqual(40);
-      // 顶栏切换画布/文档居中
-      expect(Math.abs(switcherBounds.x + switcherBounds.width / 2 - width / 2)).toBeLessThanOrEqual(4);
-      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
-      expect(overflow).toBeLessThanOrEqual(2);
+      if (!topLeft || !topCenter || !topRight) throw new Error("顶部三岛尚未显示");
+      expect(Math.abs(topLeft.height - 44)).toBeLessThanOrEqual(2);
+      expect(Math.abs(topCenter.height - 44)).toBeLessThanOrEqual(2);
+      expect(Math.abs(topRight.height - 44)).toBeLessThanOrEqual(2);
+      expect(topLeft.x + topLeft.width).toBeLessThanOrEqual(topCenter.x + 1);
+      expect(topCenter.x + topCenter.width).toBeLessThanOrEqual(topRight.x + 1);
     });
   }
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -209,29 +205,19 @@ test("工作台单入口壳层：浮窗覆盖画布，宽度与缩放保持不�
   const paneBefore = await pane.boundingBox();
   const transformBefore = await transformPane.evaluate(element => element.getAttribute("style"));
 
-  // 素材库为按需悬浮的可拖动浮窗：覆盖在画布上，不改变画布宽度与缩放
+  // 素材库为左侧可调宽紧凑抽屉：不改变画布宽高与缩放，不因点击画布外部误关
   await assetsButton.click();
   await expect(library).toBeVisible();
   await expect(assetsButton).toHaveAttribute("aria-expanded", "true");
   expect(await pane.boundingBox()).toEqual(paneBefore);
   expect(await transformPane.evaluate(element => element.getAttribute("style"))).toBe(transformBefore);
-  await expect.poll(() => library.evaluate(element => getComputedStyle(element).transform), {
-    message: "素材库浮窗 transform 过渡尚未归位为 none",
-  }).toBe("none");
-  const chrome = library.locator(".floatingChrome");
-  const [chromeBefore, libraryBefore] = await Promise.all([chrome.boundingBox(), library.boundingBox()]);
-  if (!chromeBefore || !libraryBefore) throw new Error("素材库浮窗尚未显示");
-  await page.mouse.move(chromeBefore.x + chromeBefore.width / 2, chromeBefore.y + chromeBefore.height / 2);
-  await page.mouse.down();
-  await page.mouse.move(chromeBefore.x + chromeBefore.width / 2 + 64, chromeBefore.y + chromeBefore.height / 2 + 40, { steps: 8 });
-  await page.mouse.up();
   await expect.poll(async () => {
     const box = await library.boundingBox();
-    if (!box) return false;
-    return Math.abs(box.x - libraryBefore.x - 64) <= 10 && Math.abs(box.y - libraryBefore.y - 40) <= 10;
-  }, { message: "素材库浮窗可拖动" }).toBe(true);
-  expect(await pane.boundingBox()).toEqual(paneBefore);
-  expect(await transformPane.evaluate(element => element.getAttribute("style"))).toBe(transformBefore);
+    return !!box && Math.abs(box.x - 74) <= 6 && Math.abs(box.y - 68) <= 6;
+  }, { message: "素材库抽屉位于左中竖岛右侧" }).toBe(true);
+  await pane.click({ position: { x: 760, y: 420 } });
+  await expect(library).toBeVisible();
+  await expect(agentPanel).toBeVisible();
 
   // 快速打开：首次点击就能检索到节点和文件
   await quickEntry.click();
@@ -244,7 +230,7 @@ test("工作台单入口壳层：浮窗覆盖画布，宽度与缩放保持不�
   await quickDialog.getByRole("textbox", { name: "快速打开文件" }).fill("notes");
   await expect(results).toHaveCount(1);
   await expect(results.first()).toContainText("notes.md");
-  // Esc 分层退出：第一次只关闭快速打开对话框，素材库浮窗保持打开
+  // Esc 分层退出：第一次只关闭快速打开对话框，素材库抽屉保持打开
   await page.keyboard.press("Escape");
   await expect(quickDialog).toBeHidden();
   await expect(library).toBeVisible();
@@ -253,7 +239,7 @@ test("工作台单入口壳层：浮窗覆盖画布，宽度与缩放保持不�
   await expect(library).toHaveCount(0);
   await expect(assetsButton).toBeFocused();
 
-  // 选中文档文件结果：切到文档模式并打开该文件
+  // 选中文档文件结果：切到文档模式并直接看到左侧停靠文件树
   await quickEntry.click();
   await expect(quickDialog).toBeVisible();
   await quickDialog.getByRole("textbox", { name: "快速打开文件" }).fill("notes");
@@ -265,16 +251,9 @@ test("工作台单入口壳层：浮窗覆盖画布，宽度与缩放保持不�
   await expect(documentTab).toHaveAttribute("aria-selected", "true");
   const documentPanel = page.locator(".documentPanel");
   await expect(documentPanel).toBeVisible();
-  const documentFiles = page.locator("#workspaceFiles");
-  const filesToggle = documentPanel.getByRole("button", { name: "文件树" });
-  await expect(documentFiles).toHaveCount(0);
-  await filesToggle.click();
-  await expect(documentFiles.locator(".fileTree")).toBeVisible();
-  await page.keyboard.press("Escape");
-  await expect(documentFiles).toHaveCount(0);
-  await expect(filesToggle).toBeFocused();
+  await expect(documentPanel.locator(".fileTree")).toBeVisible();
 
-  // 文档模式可独立打开素材库，收起浮窗后文档保持打开
+  // 文档模式可独立打开素材库，收起抽屉后文档保持打开
   await assetsButton.click();
   await expect(library).toBeVisible();
   await expect(documentPanel).toBeVisible();
@@ -286,59 +265,22 @@ test("工作台单入口壳层：浮窗覆盖画布，宽度与缩放保持不�
   await expect(documentTab).toHaveAttribute("aria-selected", "false");
   await expect(pane).toBeVisible();
 
-  // 助手浮窗：打开覆盖画布、可拖动、关闭恢复焦点，不改变画布宽度与缩放
-  const paneBeforeAgent = await pane.boundingBox();
-  const transformBeforeAgent = await transformPane.evaluate(element => element.getAttribute("style"));
-  await agentButton.click();
+  // Agent 停靠↔悬浮双态：悬浮态不因点击画布外部误关，Esc 收起并恢复焦点
+  await agentPanel.getByRole("button", { name: "切换为悬浮" }).click();
   await expect(agentPanel).toBeVisible();
-  await expect(agentButton).toHaveAttribute("aria-expanded", "true");
-  expect(await pane.boundingBox()).toEqual(paneBeforeAgent);
-  expect(await transformPane.evaluate(element => element.getAttribute("style"))).toBe(transformBeforeAgent);
-  const [paneBox, agentBox] = await Promise.all([pane.boundingBox(), agentPanel.boundingBox()]);
-  if (!paneBox || !agentBox) throw new Error("助手浮窗尚未显示");
-  expect(agentBox.x).toBeGreaterThan(paneBox.x + paneBox.width / 2);
-  await expect(agentPanel).not.toHaveClass(/agentSlide-enter-active/);
-  await expect.poll(
-    () => agentPanel.evaluate(element => getComputedStyle(element).transform),
-    { message: "助手浮窗 transform 过渡尚未归位为 none" },
-  ).toBe("none");
-  const agentChrome = agentPanel.locator(".agentMenu .agentBadge");
-  const [agentChromeBefore, agentBefore] = await Promise.all([agentChrome.boundingBox(), agentPanel.boundingBox()]);
-  if (!agentChromeBefore || !agentBefore) throw new Error("助手浮窗标题栏尚未显示");
-  await page.mouse.move(agentChromeBefore.x + agentChromeBefore.width / 2, agentChromeBefore.y + agentChromeBefore.height / 2);
-  await page.mouse.down();
-  await page.mouse.move(agentChromeBefore.x + agentChromeBefore.width / 2 - 48, agentChromeBefore.y + agentChromeBefore.height / 2 + 36, { steps: 8 });
-  await page.mouse.up();
-  await expect.poll(async () => {
-    const box = await agentPanel.boundingBox();
-    if (!box) return false;
-    return Math.abs(box.x - agentBefore.x + 48) <= 10 && Math.abs(box.y - agentBefore.y - 36) <= 10;
-  }, { message: "助手浮窗可拖动" }).toBe(true);
-  expect(await pane.boundingBox()).toEqual(paneBeforeAgent);
-  expect(await transformPane.evaluate(element => element.getAttribute("style"))).toBe(transformBeforeAgent);
+  await pane.click({ position: { x: 420, y: 420 } });
+  await expect(agentPanel).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(agentPanel).toBeHidden();
   await expect(agentButton).toHaveAttribute("aria-expanded", "false");
   await expect(agentButton).toBeFocused();
-
-  // 再点入口切换打开，再点入口关闭（点击入口关闭而不是重复打开）
   await agentButton.click();
   await expect(agentPanel).toBeVisible();
-  await agentButton.click();
-  await expect(agentPanel).toBeHidden();
-  expect(await pane.boundingBox()).toEqual(paneBeforeAgent);
-
-  // 点击浮窗外画布收起素材库浮窗
-  await assetsButton.click();
-  await expect(library).toBeVisible();
-  await pane.click({ position: { x: 1320, y: 520 } });
-  await expect(library).toHaveCount(0);
-  await expect(assetsButton).toHaveAttribute("aria-expanded", "false");
 });
 
 test("素材库浮窗保存成品并从浮窗拖回画布", async ({ page }) => {
   await createProject(page, "素材复用");
-  const assetsButton = page.locator(".workspaceDock .assetsButton");
+  const assetsButton = page.locator(".islandLeftRail .assetsButton");
   const library = page.locator("#workspaceAssets");
   const pane = page.locator(".vue-flow__pane");
   await expect(assetsButton).toHaveCount(1);
@@ -514,8 +456,8 @@ test("素材库浮窗保存成品并从浮窗拖回画布", async ({ page }) => 
   const paneBefore = await pane.boundingBox();
   const transformPane = page.locator(".vue-flow__transformationpane");
   const transformBefore = await transformPane.evaluate(element => element.getAttribute("style"));
-  // 素材库浮窗覆盖画布左侧，拖放点选在浮窗右侧的可画布区域。
-  await savedAsset.dragTo(pane, { targetPosition: { x: 1250, y: 550 } });
+  // 素材库抽屉覆盖画布左侧，停靠 Agent 占右侧，拖放点选在两者之间的中央开放画布区域。
+  await savedAsset.dragTo(pane, { targetPosition: { x: 860, y: 480 } });
   await expect(page.getByRole("img", { name: "节点图片" })).toHaveCount(2);
   expect(await pane.boundingBox()).toEqual(paneBefore);
   expect(await transformPane.evaluate(element => element.getAttribute("style"))).toBe(transformBefore);
@@ -526,7 +468,7 @@ test("素材库浮窗保存成品并从浮窗拖回画布", async ({ page }) => 
 
 test("素材库批量导入、文件夹移动与标签在重开后保留", async ({ page }) => {
   await createProject(page, "批量导入");
-  const assetsButton = page.locator(".workspaceDock .assetsButton");
+  const assetsButton = page.locator(".islandLeftRail .assetsButton");
   const library = page.locator("#workspaceAssets");
   await assetsButton.click();
   await expect(library).toBeVisible();
@@ -560,15 +502,18 @@ test("素材库批量导入、文件夹移动与标签在重开后保留", async
   await expect(library.getByText("设定稿.png", { exact: true })).toBeVisible();
   await expect(library.getByText("notes.txt", { exact: true })).toBeVisible();
 
-  // 2. 新建文件夹后把素材移动进去（同空间内整理，素材 ID 不变）。
-  await library.getByRole("button", { name: "新建文件夹", exact: true }).click();
+  // 2. 展开完整管理大窗，新建文件夹后把素材移动进去（同空间内整理，素材 ID 不变）。
+  await library.getByTestId("asset-expand-full").click();
+  const fullModal = page.getByRole("dialog", { name: "完整素材库管理" });
+  await expect(fullModal).toBeVisible();
+  await fullModal.getByRole("button", { name: "新建文件夹", exact: true }).click();
   const nameBox = page.locator(".el-message-box");
   await expect(nameBox).toBeVisible();
   await nameBox.locator("input").fill("分镜");
   await nameBox.getByRole("button", { name: "创建", exact: true }).click();
-  await expect(library.locator("button.folderItemTree", { hasText: "分镜" })).toBeVisible();
-  await library.getByRole("button", { name: "全部素材", exact: true }).click();
-  const card = library.locator("article.assetCard", { hasText: "设定稿.png" });
+  await expect(fullModal.locator("button.folderItemTree", { hasText: "分镜" })).toBeVisible();
+  await fullModal.getByRole("button", { name: "全部素材", exact: true }).click();
+  const card = fullModal.locator("article.assetCard", { hasText: "设定稿.png" });
   await card.hover();
   await card.getByRole("button", { name: "移动素材 设定稿.png" }).click();
   const moveDialog = page.getByTestId("asset-move-dialog");
@@ -576,7 +521,7 @@ test("素材库批量导入、文件夹移动与标签在重开后保留", async
   await moveDialog.getByTestId("asset-move-select").selectOption({ label: "分镜" });
   await moveDialog.getByTestId("asset-move-confirm").click();
   await expect(moveDialog).toBeHidden();
-  await expect(library.locator("button.folderItemTree", { hasText: "分镜" })).toContainText("1");
+  await expect(fullModal.locator("button.folderItemTree", { hasText: "分镜" })).toContainText("1");
 
   // 3. 在预览侧栏编辑标签。
   await card.click();
@@ -588,27 +533,29 @@ test("素材库批量导入、文件夹移动与标签在重开后保留", async
   await previewDialog.getByRole("button", { name: "关闭预览" }).click();
   await expect(previewDialog).toBeHidden();
 
-  // 4. 重开工作台与素材库：层级、素材所在文件夹与标签均保留。
+  // 4. 重开工作台与完整素材库管理：层级、素材所在文件夹与标签均保留。
   await page.reload();
   await expect(assetsButton).toBeVisible({ timeout: 15000 });
   await assetsButton.click();
   await expect(library).toBeVisible();
-  await expect(library.getByRole("group", { name: "按标签筛选" }).getByRole("button", { name: /#角色/ })).toBeVisible();
-  const folderRow = library.locator("button.folderItemTree", { hasText: "分镜" });
+  await library.getByTestId("asset-expand-full").click();
+  await expect(fullModal).toBeVisible();
+  await expect(fullModal.getByRole("group", { name: "按标签筛选" }).getByRole("button", { name: /#角色/ })).toBeVisible();
+  const folderRow = fullModal.locator("button.folderItemTree", { hasText: "分镜" });
   await expect(folderRow).toBeVisible();
   await folderRow.click();
-  await expect(library.getByText("设定稿.png", { exact: true })).toBeVisible();
-  await expect(library.getByText("notes.txt", { exact: true })).toHaveCount(0);
+  await expect(fullModal.getByText("设定稿.png", { exact: true })).toBeVisible();
+  await expect(fullModal.getByText("notes.txt", { exact: true })).toHaveCount(0);
 
   // 5. 重开后两类素材仍可读：文本预览内容完整，PNG 预览可真实加载像素。
-  await library.getByRole("button", { name: "全部素材", exact: true }).click();
-  await library.locator("article.assetCard", { hasText: "notes.txt" }).getByText("notes.txt", { exact: true }).click();
+  await fullModal.getByRole("button", { name: "全部素材", exact: true }).click();
+  await fullModal.locator("article.assetCard", { hasText: "notes.txt" }).getByText("notes.txt", { exact: true }).click();
   const reopenedPreview = page.getByRole("dialog", { name: "素材预览" });
   await expect(reopenedPreview).toBeVisible();
   await expect(reopenedPreview.locator("pre.previewText")).toContainText("镜头备注");
   await reopenedPreview.getByRole("button", { name: "关闭预览" }).click();
   await expect(reopenedPreview).toBeHidden();
-  await library.locator("article.assetCard", { hasText: "设定稿.png" }).getByText("设定稿.png", { exact: true }).click();
+  await fullModal.locator("article.assetCard", { hasText: "设定稿.png" }).getByText("设定稿.png", { exact: true }).click();
   await expect(reopenedPreview).toBeVisible();
   const reopenedImage = reopenedPreview.locator("img.previewImage");
   await expect(reopenedImage).toBeVisible();
@@ -669,8 +616,7 @@ test("助手显示流式回复，刷新后恢复历史对话", async ({ page }) 
   await createProject(page, "助手");
   const agentButton = page.locator("button.agentButton");
   const agentPanel = page.locator("#agentPanel");
-  await expect(agentPanel).toBeHidden();
-  await agentButton.click();
+  // V4 壳层下 Agent 默认停靠展开，无需手动点击开启。
   await expect(agentPanel).toBeVisible();
   await expect(agentButton).toHaveAttribute("aria-expanded", "true");
   const messageBox = agentPanel.getByRole("textbox", { name: "消息", exact: true });
@@ -682,8 +628,7 @@ test("助手显示流式回复，刷新后恢复历史对话", async ({ page }) 
   await expect(messages).toContainText(reply);
   await expect(agentPanel.getByRole("button", { name: "发送消息" })).toBeVisible();
   await page.reload();
-  await agentButton.click();
-  await expect(agentPanel).toBeVisible();
+  await expect(agentPanel).toBeVisible({ timeout: 15000 });
   await expect(messages).toContainText(prompt);
   await expect(messages).toContainText(reply);
 });

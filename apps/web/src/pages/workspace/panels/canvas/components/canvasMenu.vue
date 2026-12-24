@@ -1,11 +1,13 @@
 <template>
-  <panel class="canvasMenuPanel" position="top-left">
-    <el-card class="canvasMenu" shadow="never" :bodyStyle="{ padding: '3px 6px' }">
+  <Teleport v-if="isCurrentCanvas && switcherMounted" to="#workspaceCanvasSwitcherSlot">
+    <div class="canvasMenu">
       <div class="menuContent">
         <el-popover v-model:visible="canvasListVisible" trigger="click" placement="bottom-start" :width="320" :showArrow="false" :disabled="!directory">
           <template #reference>
             <el-button class="canvasTrigger" text :loading="busy" :disabled="busy || !directory" aria-label="切换画布" :aria-expanded="canvasListVisible">
-              <span>{{ activeCanvasName }}</span><component :is="canvasListVisible ? IconChevronUp : IconChevronDown" :size="14" aria-hidden="true" />
+              <icon-vector :size="14" aria-hidden="true" />
+              <span>{{ activeCanvasName }}</span>
+              <component :is="canvasListVisible ? IconChevronUp : IconChevronDown" :size="13" aria-hidden="true" />
             </el-button>
           </template>
           <div ref="canvasPicker" class="canvasPicker" @keydown.esc="canvasListVisible = false">
@@ -33,8 +35,8 @@
           </div>
         </el-popover>
       </div>
-    </el-card>
-  </panel>
+    </div>
+  </Teleport>
   <el-dropdown ref="itemMenu" trigger="contextmenu" virtualTriggering :virtualRef="menuAnchor" placement="bottom-start" :showArrow="false" :hideOnClick="false" :appendTo="canvasPicker" popperClass="canvasActionMenu" @command="handleItemCommand" @visibleChange="(opened: boolean) => { if (!opened) moveVisible = false; }">
     <template #dropdown>
       <el-dropdown-menu v-if="menuEntry">
@@ -59,19 +61,24 @@
 <script setup lang="ts">
 import { v4 } from "uuid";
 import axios from "axios";
-import { computed, inject, nextTick, onBeforeUnmount, ref, shallowRef, watch, type ShallowRef } from "vue";
-import { Panel, useVueFlow, type FlowExportObject } from "@vue-flow/core";
+import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch, type ShallowRef } from "vue";
+import { useVueFlow, type FlowExportObject } from "@vue-flow/core";
 import { ElMessage, ElMessageBox, type DropdownInstance, type FilterNodeMethodFunction, type InputInstance, type LoadFunction, type TreeInstance } from "element-plus";
 import { IconVector, IconCheck, IconChevronDown, IconChevronUp, IconChevronRight, IconDots, IconFolder, IconFolderOpen, IconFolderPlus, IconPlus, IconSearch } from "@tabler/icons-vue";
 import useWorkspaceFiles from "@/lib/workspaceFiles";
 import { getCanvasAssetDirectories, isCanvasFile, readCanvasSnapshot } from "@/pages/workspace/canvasFile";
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
+  active?: boolean;
+  isCurrentCanvas?: boolean;
   directory?: string;
   initialCanvasId?: string;
   activateCanvas?: (id: string, signal?: AbortSignal) => Promise<void>;
   flushSave: (action?: () => Promise<void>) => Promise<void>;
-}>();
+}>(), { active: true, isCurrentCanvas: true });
+const switcherMounted = ref(false);
+onMounted(() => { switcherMounted.value = !!document.getElementById("workspaceCanvasSwitcherSlot"); });
+watch(() => props.active, (value) => { if (!value) canvasListVisible.value = false; });
 const emit = defineEmits<{ canvasLoaded: [revision: string] }>();
 type Canvas = { id: string; name: string };
 const canvases = inject<ShallowRef<Canvas[]>>("canvasList", shallowRef<Canvas[]>([]));
@@ -757,15 +764,6 @@ defineExpose({ getCanvases, peekCanvases, initialized, addCanvas, switchCanvas, 
 </script>
 
 <style lang="scss" scoped>
-.canvasMenuPanel.vue-flow__panel {
-  left: 0;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  max-width: calc(50% - 90px);
-}
-
-
 .canvasPicker {
   .iconButton { width: 28px; height: 28px; padding: 0; margin: 0; }
 
@@ -831,35 +829,33 @@ defineExpose({ getCanvases, peekCanvases, initialized, addCanvas, switchCanvas, 
 }
 
 .canvasMenu {
+  display: inline-flex;
+  align-items: center;
   min-width: 0;
-  border: 1px solid var(--tf-line);
-  border-radius: var(--tf-r-card);
-  background: var(--tf-glass-elevated);
-  backdrop-filter: var(--tf-blur-bar);
-  -webkit-backdrop-filter: var(--tf-blur-bar);
-  box-shadow: inset 0 1px 0 var(--tf-specular-top), var(--tf-shadow-float);
 
   .menuContent {
     display: flex;
     align-items: center;
-    gap: 4px;
 
     .canvasTrigger {
       min-width: 0;
-      height: 32px;
-      padding: 0 8px;
+      height: 30px;
+      padding: 0 9px;
+      margin: 0;
       border-radius: var(--tf-r-control);
-      font-size: 13px;
+      color: var(--tf-text-2);
+      font-size: 12.5px;
+      font-weight: 500;
       transition: background-color var(--tf-dur-fast) ease, color var(--tf-dur-fast) ease;
 
       &:hover {
         background: var(--tf-glass-pill-active);
+        color: var(--tf-text);
       }
 
       :deep(> span) { display: flex; align-items: center; gap: 6px; min-width: 0; }
-      span { min-width: 0; max-width: 160px; overflow: hidden; text-overflow: ellipsis; }
+      span { min-width: 0; max-width: 170px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     }
-
   }
 }
 

@@ -5,7 +5,9 @@ import {
   addToSelection,
   isAllSelected,
   loadViewPrefs,
+  parseAssetSort,
   removeFromSelection,
+  resolveEffectiveLayoutMode,
   saveViewPrefs,
   supportsThumbSize,
   thumbMinTilePx,
@@ -104,5 +106,26 @@ describe("assetWorkspace selection", () => {
     const selected = addToSelection(new Set(["a"]), ["b", "c", "a", ""]);
     expect([...selected].sort()).toEqual(["a", "b", "c"]);
     expect([...removeFromSelection(selected, "b")].sort()).toEqual(["a", "c"]);
+  });
+});
+
+describe("assetWorkspace compact layout & sort parsing", () => {
+  it("紧凑抽屉模式下 masonry 回落为 grid，避免退化成单列", () => {
+    expect(resolveEffectiveLayoutMode("grid", false)).toBe("grid");
+    expect(resolveEffectiveLayoutMode("masonry", false)).toBe("masonry");
+    expect(resolveEffectiveLayoutMode("list", false)).toBe("list");
+    expect(resolveEffectiveLayoutMode("masonry", true)).toBe("grid");
+    expect(resolveEffectiveLayoutMode("grid", true)).toBe("grid");
+    expect(resolveEffectiveLayoutMode("list", true)).toBe("list");
+  });
+
+  it("仅接受合法排序值，非法输入返回 null", () => {
+    expect(parseAssetSort("recent")).toBe("recent");
+    expect(parseAssetSort("updated_desc")).toBe("updated_desc");
+    expect(parseAssetSort("created_asc")).toBe("created_asc");
+    expect(parseAssetSort("name_asc")).toBe("name_asc");
+    expect(parseAssetSort("size_desc")).toBe("size_desc");
+    expect(parseAssetSort("unknown_desc")).toBeNull();
+    expect(parseAssetSort(123)).toBeNull();
   });
 });

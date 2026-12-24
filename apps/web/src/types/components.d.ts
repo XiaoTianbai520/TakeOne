@@ -15,6 +15,7 @@ declare module 'vue' {
     AccountMenu: typeof import('./../components/accountMenu.vue')['default']
     Agent: typeof import('./../components/agent/index.vue')['default']
     AssetCard: typeof import('./../components/assetLibrary/assetCard.vue')['default']
+    AssetCardActions: typeof import('./../components/assetLibrary/assetCardActions.vue')['default']
     AssetContentUpdateDialog: typeof import('./../components/assetLibrary/assetContentUpdateDialog.vue')['default']
     AssetDeleteDialog: typeof import('./../components/assetLibrary/assetDeleteDialog.vue')['default']
     AssetLibraryView: typeof import('./../components/assetLibrary/assetLibraryView.vue')['default']

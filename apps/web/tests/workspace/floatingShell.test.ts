@@ -1,6 +1,15 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { clampFloatingPosition, dragFloatingPosition } from "@/pages/workspace/floatingGeometry";
-import { bringToFront, isTopFloating, registerFloating } from "@/pages/workspace/floatingLayer";
+import {
+  clampFloatingPosition,
+  computeBottomCenterLeft,
+  dragFloatingPosition,
+} from "@/pages/workspace/floatingGeometry";
+import {
+  bringToFront,
+  isTopFloating,
+  registerFloating,
+  shouldIgnoreFloatingEscape,
+} from "@/pages/workspace/floatingLayer";
 
 const cleanups: (() => void)[] = [];
 afterEach(() => {
@@ -95,5 +104,74 @@ describe("浮窗几何与拖拽边界", () => {
       left: 0, top: 0, width: 400, height: 520, viewportWidth: 320, viewportHeight: 400,
     });
     expect(next).toEqual({ left: 8, top: 8 });
+  });
+});
+
+describe("底部核心创作岛防碰撞几何", () => {
+  it("无抽屉无 Agent 时居中于完整视口", () => {
+    expect(computeBottomCenterLeft({
+      viewportWidth: 1440,
+      agentPush: 0,
+      assetDrawerOffset: 0,
+      bottomLeftWidth: 232,
+      bottomCenterWidth: 196,
+    })).toBe(720);
+  });
+
+  it("仅停靠 Agent 展开时居中于可用舞台宽度", () => {
+    expect(computeBottomCenterLeft({
+      viewportWidth: 1440,
+      agentPush: 352,
+      assetDrawerOffset: 0,
+      bottomLeftWidth: 232,
+      bottomCenterWidth: 196,
+    })).toBe(544);
+  });
+
+  it("抽屉与停靠 Agent 同时打开时保持与左下岛至少 12px 安全间距", () => {
+    expect(computeBottomCenterLeft({
+      viewportWidth: 1440,
+      agentPush: 352,
+      assetDrawerOffset: 432,
+      bottomLeftWidth: 232,
+      bottomCenterWidth: 196,
+    })).toBe(788);
+  });
+
+  it("极窄视口同时开启抽屉与 Agent 时不低于左下岛安全间距", () => {
+    expect(computeBottomCenterLeft({
+      viewportWidth: 1280,
+      agentPush: 352,
+      assetDrawerOffset: 432,
+      bottomLeftWidth: 232,
+      bottomCenterWidth: 196,
+    })).toBe(788);
+  });
+});
+
+describe("自定义模态框 Esc 隔离", () => {
+  it("存在未被 floatingLayer 接管的可见模态框时拦截 Esc", () => {
+    expect(shouldIgnoreFloatingEscape([
+      { managed: false, visible: true },
+    ])).toBe(true);
+  });
+
+  it("已由 floatingLayer 接管的模态框或隐藏模态框不拦截 Esc", () => {
+    expect(shouldIgnoreFloatingEscape([
+      { managed: true, visible: true },
+      { managed: false, visible: false },
+    ])).toBe(false);
+  });
+
+  it("未传 onOutside 的顶层浮窗可正常注册并在栈顶响应分层", () => {
+    let escaped = 0;
+    const cleanup = registerFloating({
+      id: "workspaceAssets",
+      element: () => null,
+      onEscape: () => { escaped += 1; },
+    });
+    cleanups.push(cleanup);
+    expect(isTopFloating("workspaceAssets")).toBe(true);
+    expect(escaped).toBe(0);
   });
 });

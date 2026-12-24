@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { chromium } from "@playwright/test";
 import {
   assertCondition,
+  verifyAgentMotion,
   verifyProjectLayoutMotion,
   verifySidebarMotion,
   verifyViewSwitchMotion,
@@ -419,80 +420,59 @@ async function verifyTheme(browser, baseUrl, theme) {
   await page.waitForSelector(".vue-flow__pane", { timeout: 15000 });
   await page.waitForTimeout(500);
 
-  // 2a. Single-canvas shell: topbar only project name + canvas/document switcher
-  const topbarBox = await page.locator(".workspaceTopbar").boundingBox();
-  const switcherBox = await page.locator(".panelSwitcherSlot").boundingBox();
-  const nameSlotBox = await page.locator(".projectNameSlot").boundingBox();
-  assertCondition(topbarBox && switcherBox && nameSlotBox, `[${theme}] 找不到工作台顶栏、项目名或切换胶囊`);
-  const topbarCenter = topbarBox.x + topbarBox.width / 2;
-  const switcherCenter = switcherBox.x + switcherBox.width / 2;
-  const centerDelta = Math.abs(topbarCenter - switcherCenter);
-  assertCondition(centerDelta <= 4, `[${theme}] 顶栏「画布/文档」未居中，偏差 ${centerDelta.toFixed(1)}px`);
-  assertCondition(nameSlotBox.x - topbarBox.x <= 40, `[${theme}] 顶栏左侧项目名未贴近左边缘`);
-  assertCondition(nameSlotBox.x + nameSlotBox.width <= switcherBox.x, `[${theme}] 顶栏左侧项目名越过了画布/文档切换`);
-  assertCondition(await page.getByRole("navigation", { name: "工作区导航" }).count() === 0, `[${theme}] 仍存在常驻左侧导航栏`);
-  const agentPanelHidden = page.locator("#agentPanel");
-  assertCondition(await agentPanelHidden.count() === 0 || !(await agentPanelHidden.isVisible()), `[${theme}] 助手浮窗未默认收起`);
+  // 2a. V4 full-bleed six-floating-islands shell: equal-height top islands, docked inset Agent, left utility rail
+  const topLeftBox = await page.locator(".islandTopLeft").boundingBox();
+  const topCenterBox = await page.locator(".islandTopCenter").boundingBox();
+  const topRightBox = await page.locator(".islandTopRight").boundingBox();
+  const leftRailBox = await page.locator(".islandLeftRail").boundingBox();
+  const agentPanel = page.locator("#agentPanel");
+  await agentPanel.waitFor({ state: "visible", timeout: 8000 });
+  const agentBoxDefault = await agentPanel.boundingBox();
+  assertCondition(topLeftBox && topCenterBox && topRightBox && leftRailBox && agentBoxDefault, `[${theme}] 找不到 V4 悬浮岛或停靠 Agent`);
+  assertCondition(Math.abs(topLeftBox.height - 44) <= 2 && Math.abs(topCenterBox.height - 44) <= 2 && Math.abs(topRightBox.height - 44) <= 2, `[${theme}] 顶部三岛未等高 44px`);
+  assertCondition(topLeftBox.x + topLeftBox.width <= topCenterBox.x + 1, `[${theme}] 左上岛与顶部居中岛重叠`);
+  assertCondition(topCenterBox.x + topCenterBox.width <= topRightBox.x + 1, `[${theme}] 顶部居中岛与右上岛重叠`);
+  assertCondition(await page.getByRole("navigation", { name: "工作区导航" }).count() === 1, `[${theme}] 缺少左中竖岛导航`);
   assertCondition(await page.getByRole("region", { name: "素材库", exact: true }).count() === 0, `[${theme}] 素材库未按需挂载`);
 
-  // 2b. Shell geometry across desktop widths: full-width canvas, single dock entries, no horizontal overflow
+  // 2b. Shell geometry across desktop widths: full-bleed canvas, no horizontal overflow
   const pane = page.locator(".vue-flow__pane");
-  const stage = page.locator(".workspaceStage");
-  const quickEntry = page.locator(".quickOpenEntry");
-  const assetsBtn = page.locator(".workspaceDock .assetsButton");
+  const quickEntry = page.locator('.islandLeftRail button[aria-label="快速打开"]');
+  const assetsBtn = page.locator(".islandLeftRail .assetsButton");
+  const bottomLeft = page.locator(".canvasControlsCard");
+  const bottomCenter = page.locator(".islandBottomCenter");
   for (const width of [1280, 1920, 2560]) {
     await page.setViewportSize({ width, height: 960 });
     await page.waitForTimeout(180);
-    const stageBox = await stage.boundingBox();
-    const paneBox = await pane.boundingBox();
-    assertCondition(stageBox && paneBox, `[${theme}] ${width}px 找不到舞台或画布`);
-    const paneFill = Math.abs(paneBox.x - stageBox.x) <= 2 && Math.abs(paneBox.width - stageBox.width) <= 2;
-    assertCondition(paneFill, `[${theme}] ${width}px 画布未铺满舞台（存在常驻侧栏或缝隙）`);
-    const quickBox = await quickEntry.boundingBox();
-    const assetsBox = await assetsBtn.boundingBox();
-    const switcherBoxWide = await page.locator(".panelSwitcherSlot").boundingBox();
-    assertCondition(quickBox && assetsBox && switcherBoxWide, `[${theme}] ${width}px 找不到底部入口或切换胶囊`);
-    const quickCenter = Math.abs(quickBox.x + quickBox.width / 2 - (paneBox.x + paneBox.width / 2));
-    assertCondition(quickCenter <= 4, `[${theme}] ${width}px 快速打开入口未居中（偏差 ${quickCenter.toFixed(1)}px）`);
-    const quickBottomGap = Math.abs(quickBox.y + quickBox.height - (paneBox.y + paneBox.height));
-    assertCondition(quickBottomGap <= 40, `[${theme}] ${width}px 快速打开入口未贴底（距离 ${quickBottomGap.toFixed(1)}px）`);
-    assertCondition(assetsBox.x - paneBox.x <= 32 && assetsBox.x >= paneBox.x, `[${theme}] ${width}px 素材库入口不在画布左下`);
-    const assetsBottomGap = Math.abs(assetsBox.y + assetsBox.height - (paneBox.y + paneBox.height));
-    assertCondition(assetsBottomGap <= 40, `[${theme}] ${width}px 素材库入口未贴底（距离 ${assetsBottomGap.toFixed(1)}px）`);
-    const switcherCenterWide = Math.abs(switcherBoxWide.x + switcherBoxWide.width / 2 - width / 2);
-    assertCondition(switcherCenterWide <= 4, `[${theme}] ${width}px 顶栏切换未居中`);
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     assertCondition(overflow <= 2, `[${theme}] ${width}px 出现横向溢出 (${overflow}px)`);
   }
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.waitForTimeout(250);
   assertCondition(await page.getByRole("button", { name: "素材库", exact: true }).count() === 1, `[${theme}] 素材库入口应唯一`);
+  assertCondition(await page.getByRole("button", { name: "添加节点", exact: true }).count() === 1, `[${theme}] 添加节点入口应唯一`);
   assertCondition(await quickEntry.count() === 1, `[${theme}] 快速打开入口应唯一`);
 
-  // 2c. Floating asset library: opens over canvas, draggable, Esc closes it, canvas untouched
+  // 2c. Compact asset library drawer opens beside left vertical island, avoids bottom islands, does not dismiss on outside click
   const paneBefore = await pane.boundingBox();
   const transformBefore = await page.locator(".vue-flow__transformationpane").evaluate((el) => el.getAttribute("style"));
+  await page.screenshot({ path: path.join(outDir, `workspace-canvas-${theme}.png`) });
   await assetsBtn.click();
   const assetPanel = page.locator("#workspaceAssets");
   await assetPanel.waitFor({ state: "visible", timeout: 8000 });
-  await page.waitForTimeout(250);
+  await page.waitForTimeout(450);
   assertCondition((await assetsBtn.getAttribute("aria-expanded")) === "true", `[${theme}] 素材库入口 aria-expanded 未同步`);
   const paneAfterOpen = await pane.boundingBox();
   const transformAfterOpen = await page.locator(".vue-flow__transformationpane").evaluate((el) => el.getAttribute("style"));
   assertCondition(JSON.stringify(paneAfterOpen) === JSON.stringify(paneBefore), `[${theme}] 打开素材库改变了画布宽度/位置`);
   assertCondition(transformAfterOpen === transformBefore, `[${theme}] 打开素材库改变了画布缩放/平移`);
-  await page.waitForFunction(
-    (paneX) => {
-      const panel = document.querySelector("#workspaceAssets");
-      if (!panel) return false;
-      const delta = panel.getBoundingClientRect().x - paneX;
-      return delta >= 0 && delta <= 24;
-    },
-    paneBefore.x,
-    { timeout: 3000 }
-  );
   const assetBoxBefore = await assetPanel.boundingBox();
-  assertCondition(assetBoxBefore && Math.abs(assetBoxBefore.x - paneBefore.x) <= 24 && assetBoxBefore.x >= paneBefore.x, `[${theme}] 素材库浮窗未悬浮在画布左上`);
+  const blBox = await bottomLeft.boundingBox();
+  const bcBox = await bottomCenter.boundingBox();
+  assertCondition(assetBoxBefore && blBox && bcBox, `[${theme}] 找不到抽屉或底部岛`);
+  assertCondition(Math.abs(assetBoxBefore.x - 74) <= 6 && Math.abs(assetBoxBefore.y - 68) <= 6, `[${theme}] 素材库抽屉未贴合左中竖岛右侧 (${assetBoxBefore.x}, ${assetBoxBefore.y})`);
+  assertCondition(bcBox.x - (blBox.x + blBox.width) >= 10, `[${theme}] 抽屉与停靠 Agent 并存时左下岛与底部居中岛重叠 (${blBox.x + blBox.width} vs ${bcBox.x})`);
+  await page.screenshot({ path: path.join(outDir, `workspace-shell-${theme}.png`) });
   // #17: 唯一入口打开的素材库支持个人/当前项目切换，并始终显示当前归属。
   const scopeTabs = assetPanel.getByRole("tablist", { name: "素材库作用域" });
   assertCondition(await scopeTabs.isVisible(), `[${theme}] 工作台素材库缺少作用域切换`);
@@ -688,24 +668,29 @@ async function verifyTheme(browser, baseUrl, theme) {
   }
   await projectTab.click();
   await page.waitForTimeout(200);
-  const chromeBox = await assetPanel.locator(".floatingChrome").boundingBox();
-  assertCondition(chromeBox, `[${theme}] 素材库浮窗缺少拖动标题栏`);
-  await page.mouse.move(chromeBox.x + chromeBox.width / 2, chromeBox.y + chromeBox.height / 2);
-  await page.mouse.down();
-  await page.mouse.move(chromeBox.x + chromeBox.width / 2 + 70, chromeBox.y + chromeBox.height / 2 + 46, { steps: 8 });
-  await page.mouse.up();
-  await page.waitForTimeout(150);
-  const assetBoxAfterDrag = await assetPanel.boundingBox();
-  assertCondition(assetBoxAfterDrag && Math.abs(assetBoxAfterDrag.x - assetBoxBefore.x - 70) <= 10 && Math.abs(assetBoxAfterDrag.y - assetBoxBefore.y - 46) <= 10, `[${theme}] 素材库浮窗拖动无效`);
-  const paneAfterDrag = await pane.boundingBox();
-  assertCondition(JSON.stringify(paneAfterDrag) === JSON.stringify(paneBefore), `[${theme}] 拖动素材库浮窗改变了画布宽度/位置`);
-  await page.screenshot({ path: path.join(outDir, `workspace-shell-${theme}.png`) });
+  // 紧凑卡片操作栏必须位于缩略图下方，不遮挡中心单击预览，不向上溢出截断。
+  const firstCardStage = await assetPanel.locator(".assetCard .assetCardStage").first().boundingBox();
+  const firstCardBar = await assetPanel.locator(".assetCard .assetCardCompactBar").first().boundingBox();
+  assertCondition(
+    !!firstCardStage && !!firstCardBar && firstCardBar.y >= firstCardStage.y + firstCardStage.height - 1,
+    `[${theme}] 紧凑卡片操作栏未位于缩略图下方或发生遮挡 (stage=${JSON.stringify(firstCardStage)}, bar=${JSON.stringify(firstCardBar)})`
+  );
+  // 完整管理大窗 Esc 分层：按一次 Esc 仅关闭大窗，底层素材库抽屉保持打开。
+  await assetPanel.locator('[data-testid="asset-expand-full"]').click();
+  const fullModal = page.getByRole("dialog", { name: "完整素材库管理" });
+  await fullModal.waitFor({ state: "visible", timeout: 5000 });
   await page.keyboard.press("Escape");
-  await page.waitForTimeout(250);
-  assertCondition(await page.locator("#workspaceAssets").count() === 0 || !(await assetPanel.isVisible()), `[${theme}] Esc 未关闭素材库浮窗`);
+  await fullModal.waitFor({ state: "hidden", timeout: 5000 });
+  assertCondition(await assetPanel.isVisible(), `[${theme}] 关闭完整管理大窗时误关了底层素材库抽屉`);
+  // Clicking blank canvas must NOT auto-close drawer or docked Agent
+  await page.mouse.click(paneBefore.x + 620, paneBefore.y + 320);
+  await page.waitForTimeout(200);
+  assertCondition(await assetPanel.isVisible(), `[${theme}] 点击画布空白处误关了素材库抽屉`);
+  assertCondition(await agentPanel.isVisible(), `[${theme}] 点击画布空白处误关了停靠 Agent`);
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(320);
+  assertCondition(await page.locator("#workspaceAssets").count() === 0, `[${theme}] Esc 未关闭素材库抽屉`);
   assertCondition((await assetsBtn.getAttribute("aria-expanded")) === "false", `[${theme}] 关闭素材库后 aria-expanded 未复位`);
-  let focusClass = await page.evaluate(() => document.activeElement?.className || "");
-  assertCondition(focusClass.includes("assetsButton"), `[${theme}] 关闭素材库后焦点未回到素材库入口（当前 ${focusClass}）`);
 
   // Layered Esc & quick open: first click searches files AND nodes; Esc closes quick open first
   await assetsBtn.click();
@@ -723,50 +708,25 @@ async function verifyTheme(browser, baseUrl, theme) {
   await page.keyboard.press("Escape");
   await quickDialog.waitFor({ state: "hidden", timeout: 1500 }).catch(() => {});
   assertCondition(!(await quickDialog.isVisible().catch(() => false)), `[${theme}] Esc 未关闭快速打开`);
-  assertCondition(await assetPanel.isVisible(), `[${theme}] 关闭快速打开时误关了素材库浮窗`);
+  assertCondition(await assetPanel.isVisible(), `[${theme}] 关闭快速打开时误关了素材库抽屉`);
   await page.keyboard.press("Escape");
-  await page.waitForTimeout(200);
-  assertCondition(await page.locator("#workspaceAssets").count() === 0 || !(await assetPanel.isVisible()), `[${theme}] 第二次 Esc 未关闭素材库浮窗`);
+  await page.waitForTimeout(300);
+  assertCondition(await page.locator("#workspaceAssets").count() === 0, `[${theme}] 第二次 Esc 未关闭素材库抽屉`);
   assertCondition((await assetsBtn.getAttribute("aria-expanded")) === "false", `[${theme}] 第二次 Esc 后 aria-expanded 未复位`);
 
-  // Re-click entry toggles; clicking canvas blank area collapses
-  await assetsBtn.click();
-  await assetPanel.waitFor({ state: "visible", timeout: 5000 });
-  await assetsBtn.click();
-  await page.waitForTimeout(200);
-  assertCondition(await page.locator("#workspaceAssets").count() === 0, `[${theme}] 再次点击素材库入口未从 DOM 移出浮窗`);
-  await assetsBtn.click();
-  await assetPanel.waitFor({ state: "visible", timeout: 5000 });
-  await page.mouse.click(paneBefore.x + paneBefore.width - 160, paneBefore.y + 260);
-  await page.waitForTimeout(200);
-  assertCondition(await page.locator("#workspaceAssets").count() === 0 || !(await assetPanel.isVisible()), `[${theme}] 点击画布空白处未收起素材库浮窗`);
-
-  // 2d. Agent floats on demand; toggling does not resize/zoom the canvas
+  // 2d. Toggle docked Agent off and back on from top-right island
   const agentBtn = page.locator("button.agentButton");
   await agentBtn.click();
-  const agentPanel = page.locator("#agentPanel");
-  await agentPanel.waitFor({ state: "visible", timeout: 8000 });
-  await page.waitForTimeout(300);
-  assertCondition((await agentBtn.getAttribute("aria-expanded")) === "true", `[${theme}] 助手入口 aria-expanded 未同步`);
-  const paneWithAgent = await pane.boundingBox();
-  const transformWithAgent = await page.locator(".vue-flow__transformationpane").evaluate((el) => el.getAttribute("style"));
-  assertCondition(JSON.stringify(paneWithAgent) === JSON.stringify(paneBefore), `[${theme}] 打开助手浮窗改变了画布宽度/位置`);
-  assertCondition(transformWithAgent === transformBefore, `[${theme}] 打开助手浮窗改变了画布缩放/平移`);
-  const agentBox = await agentPanel.boundingBox();
-  assertCondition(agentBox && agentBox.x > paneBefore.x + paneBefore.width / 2, `[${theme}] 助手浮窗应悬浮于画布右半侧`);
-  await page.keyboard.press("Escape");
-  await agentPanel.waitFor({ state: "hidden", timeout: 1500 }).catch(() => {});
-  assertCondition(await page.locator("#agentPanel").count() === 0 || !(await agentPanel.isVisible()), `[${theme}] Esc 未关闭助手浮窗`);
+  await page.waitForTimeout(420);
+  assertCondition(!(await agentPanel.isVisible()), `[${theme}] 点击助手按钮未收起 Agent`);
   assertCondition((await agentBtn.getAttribute("aria-expanded")) === "false", `[${theme}] 关闭助手后 aria-expanded 未复位`);
-  focusClass = await page.evaluate(() => document.activeElement?.className || "");
-  assertCondition(focusClass.includes("agentButton"), `[${theme}] 关闭助手后焦点未回到助手入口（当前 ${focusClass}）`);
   await agentBtn.click();
   await agentPanel.waitFor({ state: "visible", timeout: 5000 });
-  await agentBtn.click();
-  await agentPanel.waitFor({ state: "hidden", timeout: 1500 }).catch(() => {});
-  assertCondition(await page.locator("#agentPanel").count() === 0 || !(await agentPanel.isVisible()), `[${theme}] 再次点击助手入口未关闭浮窗`);
-  const paneAfterAgent = await pane.boundingBox();
-  assertCondition(JSON.stringify(paneAfterAgent) === JSON.stringify(paneBefore), `[${theme}] 关闭助手浮窗后画布几何发生变化`);
+  await page.waitForTimeout(420);
+  assertCondition((await agentBtn.getAttribute("aria-expanded")) === "true", `[${theme}] 重新打开助手后 aria-expanded 未同步`);
+
+  // 2d-motion. Verify Agent docked resize, dock<->float morph, close/reopen, and top-right island sync
+  await verifyAgentMotion(page, theme);
 
   // 2e. Select video generation node & verify promptCard layout
   const videoNode = page.locator(".vue-flow__node-videoGenerationNode").first();
@@ -810,30 +770,25 @@ async function verifyTheme(browser, baseUrl, theme) {
 
   // 3. Switch to Document panel & Settings dialog on dark flagship theme
   if (theme === "dark") {
-    await page.locator(".panelSwitcherSlot").getByText("文档", { exact: true }).click();
+    await page.locator(".islandTopCenter").getByText("文档", { exact: true }).click();
     await page.waitForSelector(".documentPanel .documentLayout", { timeout: 8000 });
-    const filesBtn = page.locator(".documentPanel .filesToggle");
-    await filesBtn.waitFor({ state: "visible", timeout: 8000 });
-    await filesBtn.click();
-    await page.waitForSelector("#workspaceFiles .fileTree", { timeout: 8000 });
+    await page.waitForSelector(".documentPanel .fileTree", { timeout: 8000 });
     await page.waitForTimeout(350);
     await page.screenshot({ path: path.join(outDir, "workspace-doc-dark.png") });
-    await page.locator('#workspaceFiles button[aria-label="关闭文件树"]').click();
-    await page.waitForTimeout(200);
 
     // Asset library opens independently in document mode; closing keeps document intact
     await assetsBtn.click();
     await assetPanel.waitFor({ state: "visible", timeout: 8000 });
-    await page.waitForTimeout(200);
+    await page.waitForTimeout(250);
     assertCondition(await page.locator(".documentPanel .documentLayout").isVisible(), `[dark] 文档模式下打开素材库影响了文档可见性`);
     await page.screenshot({ path: path.join(outDir, "workspace-doc-assets-dark.png") });
     await assetsBtn.click();
-    await page.waitForTimeout(200);
+    await page.waitForTimeout(250);
     assertCondition(await page.locator("#workspaceAssets").count() === 0 || !(await assetPanel.isVisible()), `[dark] 文档模式下再次点击素材库入口未关闭浮窗`);
     assertCondition(await page.locator(".documentPanel .documentLayout").isVisible(), `[dark] 收起素材库后文档未保留`);
 
-    assertCondition(await page.getByRole("button", { name: "成员与设置" }).count() === 1, `[dark] 顶栏成员入口缺失`);
-    assertCondition(await page.getByRole("button", { name: "返回项目台" }).count() === 1, `[dark] 顶栏返回项目台入口缺失`);
+    assertCondition(await page.getByRole("button", { name: "成员与设置" }).count() === 1, `[dark] 右上岛成员入口缺失`);
+    assertCondition(await page.getByRole("button", { name: "返回项目台" }).count() === 1, `[dark] 左上岛返回项目台入口缺失`);
     await page.locator('button[aria-label="设置"]').click();
     await page.waitForSelector(".el-dialog.settingsDialog", { timeout: 8000 });
     await page.waitForTimeout(350);

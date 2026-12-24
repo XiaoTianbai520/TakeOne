@@ -20,8 +20,8 @@ export async function startFrameSampler(page) {
       if (!rect.width && !rect.height) return null;
       return { x: round(rect.x + rect.width / 2), y: round(rect.y + rect.height / 2) };
     };
-    const widthTransitionOf = (el) => {
-      const animation = el?.getAnimations?.().find((item) => item.transitionProperty === "width");
+    const propertyTransitionOf = (el, prop) => {
+      const animation = el?.getAnimations?.().find((item) => item.transitionProperty === prop);
       if (!animation) return null;
       return {
         duration: Number(animation.effect?.getTiming?.().duration ?? 0),
@@ -46,14 +46,15 @@ export async function startFrameSampler(page) {
       const agent = document.querySelector("#agentPanel");
       const agentInner = agent?.querySelector(".agent");
       const canvasEl = document.querySelector(".canvasPanel");
-      const launchButton = document.querySelector(".agentButtonWrap");
+      const islandTopRightEl = document.querySelector(".islandTopRight");
+      const islandTopCenterEl = document.querySelector(".islandTopCenter");
       const projectViewport = document.querySelector(".projectItemsViewport") || document.querySelector(".projectItems");
       const scopeSegmented = document.querySelector(".projectList .sectionHeader .springSegmented");
       const scopeIndicator = scopeSegmented?.querySelector(".segmentIndicator");
       window.__uiSmokeFrames.push({
         t: round(performance.now() - startedAt),
         sidebar: rectOf(sidebarEl),
-        sidebarWidthTransition: widthTransitionOf(sidebarEl),
+        sidebarWidthTransition: propertyTransitionOf(sidebarEl, "width"),
         brandWord: brandWord ? { rect: rectOf(brandWord), opacity: Number(getComputedStyle(brandWord).opacity) } : null,
         settingsLabel: settingsLabel ? { rect: rectOf(settingsLabel), opacity: Number(getComputedStyle(settingsLabel).opacity) } : null,
         brandMark: centerOf(document.querySelector(".homeSidebar .brandMark")),
@@ -63,10 +64,11 @@ export async function startFrameSampler(page) {
         agent: rectOf(agent),
         agentOpacity: agent ? Number(getComputedStyle(agent).opacity) : 0,
         agentInnerDisplay: agentInner ? getComputedStyle(agentInner).display : null,
-        launchButton: launchButton ? { rect: rectOf(launchButton), opacity: Number(getComputedStyle(launchButton).opacity) } : null,
+        agentFloating: Boolean(agent?.classList.contains("floating")),
+        islandTopRight: rectOf(islandTopRightEl),
+        islandTopRightRightTransition: propertyTransitionOf(islandTopRightEl, "right"),
+        islandTopCenter: rectOf(islandTopCenterEl),
         canvas: rectOf(canvasEl),
-        canvasWidthTransition: widthTransitionOf(canvasEl),
-        tools: rectOf(document.querySelector(".workspaceTools")),
         projectViewport: rectOf(projectViewport),
         scopeTrack: rectOf(scopeSegmented),
         scopeIndicator: rectOf(scopeIndicator),
@@ -127,17 +129,17 @@ function longestBlankWindowMs(frames) {
   return longest;
 }
 
-function assertWidthTransitionObserved(frames, transitionKey, theme, label, minDuration) {
+function assertTransitionObserved(frames, transitionKey, propertyLabel, theme, label, minDuration) {
   const transitions = frames.map((frame) => frame[transitionKey]).filter(Boolean);
   const transitionDuration = Math.max(0, ...transitions.map((item) => item.duration));
   assertCondition(
     transitionDuration >= minDuration,
-    `[${theme}] ${label} 未观察到预期的 width 过渡 (${transitionDuration}ms < ${minDuration}ms)`,
+    `[${theme}] ${label} 未观察到预期的 ${propertyLabel} 过渡 (${transitionDuration}ms < ${minDuration}ms)`,
   );
   const activeSeen = transitions.some(
     (item) => item.duration >= minDuration && item.currentTime > 0 && item.currentTime < item.duration,
   );
-  assertCondition(activeSeen, `[${theme}] ${label} width 过渡未处于运行中采样到`);
+  assertCondition(activeSeen, `[${theme}] ${label} ${propertyLabel} 过渡未处于运行中采样到`);
   return transitionDuration;
 }
 
@@ -168,7 +170,7 @@ function assertSidebarTransition(frames, theme, label, direction) {
     `[${theme}] ${label} 侧栏宽度变化不符合预期 (${startW} → ${endW})`,
   );
 
-  assertWidthTransitionObserved(samples, "sidebarWidthTransition", theme, label, 240);
+  assertTransitionObserved(samples, "sidebarWidthTransition", "width", theme, label, 240);
 
   const intermediateFrames = samples.filter((frame) =>
     direction < 0
@@ -375,45 +377,53 @@ export async function verifyProjectLayoutMotion(page, theme) {
   await page.waitForTimeout(300);
 }
 
-function assertSmoothCanvasWidth(frames, theme, label, direction) {
+function assertCanvasWidthUnchanged(frames, theme, label) {
+  const canvasWidths = frames.map((frame) => frame.canvas?.w).filter((w) => typeof w === "number");
+  assertCondition(canvasWidths.length > 10, `[${theme}] ${label} 全出血画布宽度采样不足 (${canvasWidths.length})`);
+  const spread = Math.max(...canvasWidths) - Math.min(...canvasWidths);
+  assertCondition(
+    spread <= 2,
+    `[${theme}] ${label} 全出血画布宽度发生意外变化 (${Math.min(...canvasWidths)} ~ ${Math.max(...canvasWidths)}px，跨度 ${spread.toFixed(1)}px)`,
+  );
+}
+
+function assertSmoothTopRightIsland(frames, theme, label, direction) {
   assertCondition(frames.length > 10, `[${theme}] ${label} 未采集到足够动画帧 (${frames.length})`);
-  const canvasSamples = frames.filter((frame) => frame.canvas);
-  assertCondition(canvasSamples.length > 10, `[${theme}] ${label} 画布宽度采样不足 (${canvasSamples.length})`);
-  const startW = canvasSamples[0].canvas.w;
-  const endW = canvasSamples[canvasSamples.length - 1].canvas.w;
-  const delta = endW - startW;
+  const samples = frames.filter((frame) => frame.islandTopRight);
+  assertCondition(samples.length > 10, `[${theme}] ${label} 右上岛位置采样不足 (${samples.length})`);
+  const startX = samples[0].islandTopRight.x;
+  const endX = samples[samples.length - 1].islandTopRight.x;
+  const delta = endX - startX;
   assertCondition(
     Math.abs(delta) >= 300 && Math.sign(delta) === direction,
-    `[${theme}] ${label} 画布宽度变化不符合预期 (${startW} → ${endW})`,
+    `[${theme}] ${label} 右上岛位移不符合预期 (${startX} → ${endX})`,
   );
 
-  const transitionDuration = assertWidthTransitionObserved(frames, "canvasWidthTransition", theme, label, 300);
+  const transitionDuration = assertTransitionObserved(frames, "islandTopRightRightTransition", "right", theme, label, 300);
 
   let intermediateFrames = 0;
-  let previousW = startW;
-  let previousT = canvasSamples[0].t;
-  for (const frame of canvasSamples) {
-    const w = frame.canvas.w;
-    const isIntermediate = direction > 0 ? w > startW + 24 && w < endW - 24 : w < startW - 24 && w > endW + 24;
+  let previousX = startX;
+  let previousT = samples[0].t;
+  for (const frame of samples) {
+    const x = frame.islandTopRight.x;
+    const isIntermediate = direction > 0 ? x > startX + 24 && x < endX - 24 : x < startX - 24 && x > endX + 24;
     if (isIntermediate) intermediateFrames += 1;
-    const step = Math.abs(w - previousW);
+    const step = Math.abs(x - previousX);
     const elapsed = Math.max(0, frame.t - previousT);
     const curveLimit = 4.5 * (elapsed / transitionDuration) * Math.abs(delta) + 10;
     const allowedStep = Math.min(Math.abs(delta) * 0.45, curveLimit);
     assertCondition(
       step <= allowedStep,
-      `[${theme}] ${label} 画布宽度单帧变化 ${step.toFixed(1)}px 超出允许上限 ${allowedStep.toFixed(1)}px (${previousW}→${w} @${frame.t}ms, Δt=${elapsed.toFixed(1)}ms)`,
+      `[${theme}] ${label} 右上岛单帧位移 ${step.toFixed(1)}px 超出允许上限 ${allowedStep.toFixed(1)}px (${previousX}→${x} @${frame.t}ms, Δt=${elapsed.toFixed(1)}ms)`,
     );
-    previousW = w;
+    previousX = x;
     previousT = frame.t;
-    if (frame.tools) {
-      assertCondition(Math.abs(frame.tools.w - w) <= 2, `[${theme}] ${label} 画布与底部工具栏宽度不同步 (${w} vs ${frame.tools.w})`);
-    }
   }
   assertCondition(
     intermediateFrames >= 3,
-    `[${theme}] ${label} 画布宽度过渡缺少足够中间帧 (${startW} → ${endW}，仅 ${intermediateFrames} 帧)`,
+    `[${theme}] ${label} 右上岛位移过渡缺少足够中间帧 (${startX} → ${endX}，仅 ${intermediateFrames} 帧)`,
   );
+  return { startX, endX };
 }
 
 function assertPanelMorphStaysInBounds(frames, theme, label) {
@@ -433,21 +443,22 @@ function assertPanelMorphStaysInBounds(frames, theme, label) {
   const endH = panelFrames[panelFrames.length - 1].agent.h;
   const lowH = Math.min(startH, endH);
   const highH = Math.max(startH, endH);
-  const canvasStartW = frames.find((frame) => frame.canvas)?.canvas.w;
-  const canvasEndW = frames.filter((frame) => frame.canvas).at(-1)?.canvas.w;
+  const topRightSamples = frames.filter((frame) => frame.islandTopRight);
+  const islandStartX = topRightSamples[0]?.islandTopRight.x;
+  const islandEndX = topRightSamples.at(-1)?.islandTopRight.x;
   assertCondition(
-    typeof canvasStartW === "number" && typeof canvasEndW === "number",
-    `[${theme}] ${label} 未采集到画布起止宽度`,
+    typeof islandStartX === "number" && typeof islandEndX === "number",
+    `[${theme}] ${label} 未采集到右上岛起止位置`,
   );
-  const canvasLow = Math.min(canvasStartW, canvasEndW);
-  const canvasHigh = Math.max(canvasStartW, canvasEndW);
+  const islandLow = Math.min(islandStartX, islandEndX);
+  const islandHigh = Math.max(islandStartX, islandEndX);
   const midHeightFrames = panelFrames.filter((frame) => frame.agent.h > lowH + 12 && frame.agent.h < highH - 12);
   assertCondition(midHeightFrames.length > 0, `[${theme}] ${label} Agent 高度未经历平滑过渡 (${startH} → ${endH})`);
   for (const frame of midHeightFrames) {
-    const w = frame.canvas?.w;
+    const x = frame.islandTopRight?.x;
     assertCondition(
-      w > canvasLow + 12 && w < canvasHigh - 12,
-      `[${theme}] ${label} Agent 高度处于过渡中段时画布宽度已到位 (${w}，目标区间 ${canvasStartW} → ${canvasEndW})`,
+      x > islandLow + 12 && x < islandHigh - 12,
+      `[${theme}] ${label} Agent 高度处于过渡中段时右上岛已到位 (${x}，目标区间 ${islandStartX} → ${islandEndX})`,
     );
   }
 }
@@ -465,54 +476,50 @@ function assertNoHollowClose(frames, theme, label) {
   );
 }
 
-function assertLaunchButtonExitsPromptly(frames, theme, label) {
-  const slowLaunch = frames.filter((frame) => frame.t >= 280 && frame.launchButton && frame.launchButton.opacity > 0.02);
-  assertCondition(
-    slowLaunch.length === 0,
-    `[${theme}] ${label} 后底部唤起按钮超过 280ms 仍滞留 (${slowLaunch.slice(0, 3).map((f) => `${f.t}ms:op=${f.launchButton.opacity}`).join(", ")})`,
-  );
-}
-
 export async function verifyAgentMotion(page, theme) {
-  // 1. Keyboard resize while docked: must actually widen Agent and keep canvas seam <= 2.5px on every frame
+  // 1. 停靠态键盘调宽：Agent 实际变宽，全出血画布宽度不变，右上岛紧贴 Agent 左缘（间距恒为 14 ± 2.5px）
   const leftHandle = page.locator("#agentPanel .resizeHandle.left");
   await leftHandle.focus();
   const beforeAgentW = (await page.locator("#agentPanel").boundingBox())?.width ?? 0;
-  const beforeCanvasW = (await page.locator(".canvasPanel").boundingBox())?.width ?? 0;
   await startFrameSampler(page);
   for (let i = 0; i < 3; i += 1) {
     await page.keyboard.press("ArrowLeft");
     await page.waitForTimeout(40);
   }
   const resizeFrames = await readFrameSampler(page, 260);
-  const validResizeFrames = resizeFrames.filter((frame) => frame.agent && frame.canvas);
+  const validResizeFrames = resizeFrames.filter((frame) => frame.agent && frame.islandTopRight);
   assertCondition(validResizeFrames.length > 10, `[${theme}] 停靠态键盘调宽采样不足 (${validResizeFrames.length} 帧)`);
+  assertCanvasWidthUnchanged(resizeFrames, theme, "停靠态键盘调宽");
   const agentWidthDelta = validResizeFrames.at(-1).agent.w - beforeAgentW;
-  const canvasWidthDelta = beforeCanvasW - validResizeFrames.at(-1).canvas.w;
   assertCondition(
-    agentWidthDelta >= 44 && canvasWidthDelta >= 44,
-    `[${theme}] 停靠态键盘调宽未实际生效 (Agent +${agentWidthDelta.toFixed(1)}px, Canvas -${canvasWidthDelta.toFixed(1)}px)`,
+    agentWidthDelta >= 44,
+    `[${theme}] 停靠态键盘调宽未实际生效 (Agent +${agentWidthDelta.toFixed(1)}px)`,
   );
   const resizeGaps = validResizeFrames
-    .map((frame) => ({ t: frame.t, gap: Math.abs(frame.agent.x - (frame.canvas.x + frame.canvas.w)) }))
-    .filter((entry) => entry.gap > 2.5);
+    .map((frame) => ({
+      t: frame.t,
+      gap: frame.agent.x - (frame.islandTopRight.x + frame.islandTopRight.w),
+    }))
+    .filter((entry) => Math.abs(entry.gap - 14) > 2.5);
   assertCondition(
     resizeGaps.length === 0,
-    `[${theme}] 停靠态键盘调宽时画布与 Agent 出现脱节缝隙 (${resizeGaps.slice(0, 3).map((g) => `${g.t}ms:${g.gap.toFixed(1)}px`).join(", ")})`,
+    `[${theme}] 停靠态键盘调宽时右上岛与 Agent 间距偏离 14px (${resizeGaps.slice(0, 3).map((g) => `${g.t}ms:${g.gap.toFixed(1)}px`).join(", ")})`,
   );
   for (let i = 0; i < 3; i += 1) {
     await page.keyboard.press("ArrowRight");
   }
   await page.waitForTimeout(100);
 
-  // 2. Dock -> floating
+  // 2. 停靠 → 悬浮
   await startFrameSampler(page);
   await page.locator("#agentPanel").getByRole("button", { name: "切换为悬浮" }).click();
   let frames = await readFrameSampler(page, 620);
-  assertSmoothCanvasWidth(frames, theme, "切换为悬浮", 1);
+  assertCanvasWidthUnchanged(frames, theme, "切换为悬浮");
+  assertSmoothTopRightIsland(frames, theme, "切换为悬浮", 1);
   assertPanelMorphStaysInBounds(frames, theme, "切换为悬浮");
+  assertCondition(Boolean(frames.at(-1)?.agentFloating), `[${theme}] 切换为悬浮后未绑定 .floating 类`);
 
-  // 3. Floating -> closed -> reopen
+  // 3. 悬浮 → 关闭 → 重开
   await startFrameSampler(page);
   await page.locator("#agentPanel").getByRole("button", { name: "关闭对话" }).click();
   frames = await readFrameSampler(page, 520);
@@ -521,33 +528,45 @@ export async function verifyAgentMotion(page, theme) {
   await startFrameSampler(page);
   await page.getByRole("button", { name: "TakeOne Agent", exact: true }).click();
   frames = await readFrameSampler(page, 520);
-  assertLaunchButtonExitsPromptly(frames, theme, "悬浮态重新打开 Agent");
+  const floatingReopened = frames.at(-1);
+  assertCondition(
+    floatingReopened.agent && floatingReopened.agentOpacity >= 0.98 && floatingReopened.agentFloating,
+    `[${theme}] 悬浮态重新打开后 Agent 面板未恢复可见或丢失 .floating 类 (opacity=${floatingReopened.agentOpacity}, floating=${floatingReopened.agentFloating})`,
+  );
   await page.waitForTimeout(120);
 
-  // 4. Floating -> docked
+  // 4. 悬浮 → 停靠
   await startFrameSampler(page);
   await page.locator("#agentPanel").getByRole("button", { name: "停靠到右侧" }).click();
   frames = await readFrameSampler(page, 620);
-  assertSmoothCanvasWidth(frames, theme, "停靠到右侧", -1);
+  assertCanvasWidthUnchanged(frames, theme, "停靠到右侧");
+  assertSmoothTopRightIsland(frames, theme, "停靠到右侧", -1);
   assertPanelMorphStaysInBounds(frames, theme, "停靠到右侧");
+  assertCondition(!frames.at(-1)?.agentFloating, `[${theme}] 停靠到右侧后仍保留 .floating 类`);
 
-  // 5. Docked -> closed
+  // 5. 停靠 → 关闭
   await startFrameSampler(page);
   await page.locator("#agentPanel").getByRole("button", { name: "关闭对话" }).click();
   frames = await readFrameSampler(page, 620);
-  assertSmoothCanvasWidth(frames, theme, "关闭对话", 1);
+  assertCanvasWidthUnchanged(frames, theme, "关闭对话");
+  assertSmoothTopRightIsland(frames, theme, "关闭对话", 1);
   assertNoHollowClose(frames, theme, "停靠态");
 
-  // 6. Closed -> docked (reopen)
+  // 6. 关闭 → 停靠（重开）
   await startFrameSampler(page);
   await page.getByRole("button", { name: "TakeOne Agent", exact: true }).click();
   frames = await readFrameSampler(page, 650);
-  assertSmoothCanvasWidth(frames, theme, "重新打开 Agent", -1);
-  assertLaunchButtonExitsPromptly(frames, theme, "停靠态重新打开 Agent");
+  assertCanvasWidthUnchanged(frames, theme, "重新打开 Agent");
+  assertSmoothTopRightIsland(frames, theme, "重新打开 Agent", -1);
   const reopenedSample = frames.at(-1);
   assertCondition(
-    reopenedSample.agent && reopenedSample.agentOpacity >= 0.98,
+    reopenedSample.agent && reopenedSample.agentOpacity >= 0.98 && reopenedSample.islandTopRight,
     `[${theme}] 重新打开后 Agent 面板未恢复可见 (opacity=${reopenedSample.agentOpacity})`,
+  );
+  const finalGap = reopenedSample.agent.x - (reopenedSample.islandTopRight.x + reopenedSample.islandTopRight.w);
+  assertCondition(
+    Math.abs(finalGap - 14) <= 2.5,
+    `[${theme}] 重新打开后右上岛与 Agent 间距偏离 14px (${finalGap.toFixed(1)}px)`,
   );
   await page.waitForTimeout(240);
 }

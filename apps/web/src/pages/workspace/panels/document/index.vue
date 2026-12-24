@@ -11,38 +11,7 @@
         @reload="reloadConflict(container)"
         @dismiss="dismissConflict(container)" />
     </div>
-    <dockview-vue class="documentLayout" :theme="theme" :disableAutoResizing="!demoAssets" :disableFloatingGroups="true" @ready="onLayoutReady" />
-    <button
-      v-if="!demoAssets"
-      ref="filesToggle"
-      type="button"
-      class="filesToggle"
-      :class="{ active: filesVisible }"
-      aria-label="文件树"
-      title="工作区文件"
-      :aria-expanded="filesVisible"
-      aria-controls="workspaceFiles"
-      aria-haspopup="dialog"
-      data-floating-trigger="workspaceFiles"
-      @click="toggleFiles">
-      <icon-folder :size="16" aria-hidden="true" /><span>文件树</span>
-    </button>
-    <floatingPanel
-      v-if="!demoAssets"
-      v-model:open="filesVisible"
-      id="workspaceFiles"
-      class="filesFloating"
-      title="工作区文件"
-      ariaLabel="工作区文件"
-      :width="336"
-      :initialLeft="22"
-      :initialTop="104"
-      closeLabel="关闭文件树">
-      <fileTree v-if="filesVisible" :directory="directory" :activeSelection="activeSelection" :params="floatingTreeParams" />
-    </floatingPanel>
-    <el-dialog v-if="demoAssets" v-model="demoFiles" appendToBody title="打开文档或画布节点" width="460px" alignCenter draggable>
-      <dockview-vue class="demoFilePicker" :theme="theme" :disableFloatingGroups="true" @ready="mountFileTree" />
-    </el-dialog>
+    <dockview-vue class="documentLayout" :theme="theme" :disableFloatingGroups="true" @ready="onLayoutReady" />
     <openWithDialog ref="openWithRef" />
     <quickOpen v-if="directory" ref="quickOpenRef" :directory="directory" @open="selection => openSelection(selection).catch(reportError)" />
     <workspaceSearch v-if="directory" ref="searchRef" :directory="directory" :active="active" :replaceFile="replaceSearchFile" @open="openSearchResult" />
@@ -51,10 +20,9 @@
 
 <script setup lang="ts">
 import { v4 } from "uuid";
-import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, reactive, ref, shallowReactive, shallowRef, watch } from "vue";
+import { onActivated, onBeforeUnmount, onDeactivated, reactive, ref, shallowReactive, shallowRef, watch } from "vue";
 import { DockviewVue, type DockviewApi, type DockviewReadyEvent } from "dockview-vue";
 import { ElMessage, ElMessageBox } from "element-plus";
-import { IconFolder } from "@tabler/icons-vue";
 import type { ExtResource } from "@/extensions/runtime";
 import { useWorkspaceStore } from "@/stores/workspace";
 import { settings, settingsStorage } from "@/stores/settings";
@@ -69,14 +37,11 @@ import workspaceSearch from "./components/workspaceSearch.vue";
 import editorHost from "./editorHost.vue";
 import { createDocumentSession, documentError, type DocumentSession, type EditorParams, type EditorView, type TabAction } from "./documentSession";
 import saveConflictBanner from "@/components/saveConflictBanner.vue";
-import floatingPanel from "@/pages/workspace/components/floatingPanel.vue";
 import { theme } from "./theme";
 import { extensionCandidates, resolveExtension } from "./extensions";
 import "dockview-vue/dist/styles/dockview.css";
 
 defineOptions({ components: { fileTree, editorHost } });
-const demoAssets = import.meta.env.DEV && import.meta.env.assetPrototype;
-const demoFiles = ref(false);
 const props = defineProps<{
   readNodes: (directory: string, options?: DocumentNodeOptions) => Promise<DocumentNode[]>;
   focusNode: (directory: string, canvasPath: string, nodeId: string) => Promise<void>;
@@ -110,10 +75,7 @@ let openRevision = 0;
 let opening = Promise.resolve();
 let fileRevision = 0;
 const active = ref(true);
-const filesVisible = ref(false);
-const filesToggle = ref<HTMLButtonElement>();
-const fileTreeRevision = ref(0);
-let refreshFileTree = () => { fileTreeRevision.value++; };
+let refreshFileTree = () => {};
 let restoring = false;
 let rebuilding = false;
 let layoutTimer: ReturnType<typeof setTimeout> | undefined;
@@ -123,30 +85,7 @@ type SavedLayout = { layout: ReturnType<DockviewApi["toJSON"]>; tabs: SavedTab[]
 const closedTabs: SavedTab[] = [];
 let savedLayout: SavedLayout | undefined;
 try { savedLayout = JSON.parse(settingsStorage.getItem(layoutKey) ?? "null") ?? undefined; } catch { /* 旧布局损坏时从空工作区开始。 */ }
-
-function toggleFiles() {
-  filesVisible.value = !filesVisible.value;
-}
-
-function openFromFloatingTree(selection: TreeSelection, preview = false) {
-  filesVisible.value = false;
-  if (demoAssets) demoFiles.value = false;
-  void openSelection(selection, lifetime.signal, false, undefined, preview).catch(reportError);
-}
-
-const floatingTreeParams = computed(() => ({
-  params: {
-    directory: directory ?? "",
-    revision: fileTreeRevision.value,
-    selection: activeSelection,
-    open: openFromFloatingTree,
-    quickOpen: () => quickOpenRef.value?.open(),
-    search: () => searchRef.value?.open(),
-    readNodes: props.readNodes,
-    focusNode: props.focusNode,
-    executeFileAction,
-  },
-}));
+let treeWidth = Number.isFinite(savedLayout?.treeWidth) && savedLayout!.treeWidth! >= 180 ? savedLayout!.treeWidth! : 252;
 
 function editorParams(id: string, session: DocumentSession): EditorParams {
   return { session, view: views.get(id)!, close: () => closeEditor(id).catch(reportError), action: action => { void tabAction(id, action).catch(reportError); } };
@@ -183,7 +122,7 @@ function saveLayout() {
   // 仅保存布局与文件身份，不序列化运行中的组件、闭包或未保存正文。
   const panels = Object.fromEntries(Object.entries(layout.panels).map(([id, panel]) => [id, { ...panel, params: undefined }]));
   try {
-    settingsStorage.setItem(layoutKey, JSON.stringify({ layout: { ...layout, panels },
+    settingsStorage.setItem(layoutKey, JSON.stringify({ layout: { ...layout, panels }, treeWidth,
       tabs: [...sessions].map(([id, session]) => ({ id, preview: views.get(id)?.preview, selection: selectionOf(session.context.resource), extensionId: session.extension.id })) }));
   } catch { /* 存储满或被禁用时仍允许正常编辑。 */ }
 }
@@ -233,14 +172,13 @@ function selectionOf(resource: ExtResource): TreeSelection {
 }
 
 function mountFileTree({ api }: DockviewReadyEvent) {
-  const tree = api.addPanel({ id: "files", component: "fileTree", initialWidth: 260, minimumWidth: 180,
+  const tree = api.addPanel({ id: "files", component: "fileTree", initialWidth: treeWidth, minimumWidth: 180,
     params: { directory, selection: activeSelection, executeFileAction, readNodes: props.readNodes, focusNode: props.focusNode,
       open: (selection: TreeSelection, preview = false) => {
-        if (demoAssets) demoFiles.value = false;
         void openSelection(selection, lifetime.signal, false, undefined, preview).catch(reportError);
       },
-      quickOpen: () => { demoFiles.value = false; quickOpenRef.value?.open(); },
-      search: () => { demoFiles.value = false; searchRef.value?.open(); } },
+      quickOpen: () => quickOpenRef.value?.open(),
+      search: () => searchRef.value?.open() },
   });
   tree.group.header.hidden = true;
   let treeRevision = 0;
@@ -252,17 +190,18 @@ function mountFileTree({ api }: DockviewReadyEvent) {
 function onLayoutReady(event: DockviewReadyEvent) {
   if (!directory) return;
   const { api } = event;
-  if (demoAssets) {
-    const editor = api.addPanel({ id: "editors", component: "editorHost", params: { ready: onEditorReady } });
-    editor.group.header.hidden = true;
-    return;
-  }
-  // 文件树按需悬浮；停靠区只保留编辑器标签组，占满整个文档面板。
-  const editor = api.addPanel({ id: "editors", component: "editorHost", params: { ready: onEditorReady } });
-  editor.group.header.hidden = true;
+  const tree = mountFileTree(event);
+  const center = api.addGroup({ direction: "right", referenceGroup: tree.group });
+  center.header.hidden = true;
+  center.locked = "no-drop-target";
+  api.addPanel({ id: "editors", component: "editorHost", position: { referenceGroup: center }, params: { ready: onEditorReady } });
+  tree.group.api.setSize({ width: treeWidth });
+  disposables.push(tree.group.api.onDidDimensionsChange(() => { treeWidth = tree.group.api.width; scheduleLayoutSave(); }));
   const observer = new ResizeObserver(([entry]) => {
     if (!entry || entry.contentRect.width <= 0) return;
+    const width = tree.group.api.width || 252;
     api.layout(entry.contentRect.width, entry.contentRect.height);
+    tree.group.api.setSize({ width });
   });
   observer.observe(panelElement.value!.querySelector(".documentLayout")!);
   disposables.push({ dispose: () => observer.disconnect() });
@@ -745,7 +684,7 @@ window.addEventListener("beforeunload", beforeUnload);
 window.addEventListener("focus", onWindowFocus);
 window.addEventListener("keydown", onDocumentKeydown, true);
 onActivated(() => { active.value = true; for (const session of uniqueSessions()) session.context.active = true; refreshDocuments(true); refreshFileTree(); });
-onDeactivated(() => { filesVisible.value = false; active.value = false; refreshQueue.clear(); visibleSessions.clear(); for (const session of uniqueSessions()) session.context.active = false; });
+onDeactivated(() => { active.value = false; refreshQueue.clear(); visibleSessions.clear(); for (const session of uniqueSessions()) session.context.active = false; });
 onBeforeUnmount(() => {
   window.removeEventListener("beforeunload", beforeUnload);
   window.removeEventListener("focus", onWindowFocus);
@@ -759,12 +698,10 @@ onBeforeUnmount(() => {
 });
 defineExpose({ flushSave, cancelSave, getDocument, openDocument, writeDocument, performFileAction,
   openSelection: (selection: TreeSelection, preview?: boolean) => openSelection(selection, lifetime.signal, false, undefined, preview),
-  openQuickOpen: () => quickOpenRef.value?.open(),
-  openDemoFiles: () => { demoFiles.value = true; } });
+  openQuickOpen: () => quickOpenRef.value?.open() });
 </script>
 
 <style lang="scss">
-.demoFilePicker { height: min(60vh, 520px); }
 .documentPanel {
   position: relative;
   box-sizing: border-box;
@@ -772,7 +709,8 @@ defineExpose({ flushSave, cancelSave, getDocument, openDocument, writeDocument, 
   flex-direction: column;
   width: 100%;
   height: 100%;
-  padding: 14px;
+  // 透明呼吸安全区：让悬浮岛浮于外圈留白上，切换「画布 ↔ 文档」零跳动。
+  padding: 66px calc(14px + var(--agentPush, 0px)) 14px 74px;
   overflow: hidden;
   background: transparent;
 
@@ -781,6 +719,13 @@ defineExpose({ flushSave, cancelSave, getDocument, openDocument, writeDocument, 
     width: 100%;
     height: auto;
     min-height: 0;
+    border: 1px solid var(--tf-line);
+    border-radius: var(--tf-r-panel);
+    background: var(--tf-glass-elevated);
+    backdrop-filter: var(--tf-blur-popover);
+    -webkit-backdrop-filter: var(--tf-blur-popover);
+    box-shadow: inset 0 1px 0 var(--tf-specular-top), var(--tf-shadow-float);
+    overflow: hidden;
   }
 
   .documentConflicts {
@@ -788,41 +733,6 @@ defineExpose({ flushSave, cancelSave, getDocument, openDocument, writeDocument, 
     max-height: 40%;
     margin-bottom: 10px;
     overflow-y: auto;
-  }
-
-  .filesToggle {
-    position: absolute;
-    top: 62px;
-    left: 22px;
-    z-index: 6;
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    height: 30px;
-    padding: 0 11px;
-    border: 1px solid var(--tf-line);
-    border-radius: var(--tf-r-control);
-    background: var(--tf-glass-pill-track);
-    backdrop-filter: var(--tf-blur-popover);
-    -webkit-backdrop-filter: var(--tf-blur-popover);
-    box-shadow: inset 0 1px 0 var(--tf-specular-top);
-    color: var(--tf-text-2);
-    font-size: 12px;
-    font-weight: 500;
-    cursor: pointer;
-    transition:
-      background-color var(--tf-dur-fast) ease,
-      color var(--tf-dur-fast) ease,
-      border-color var(--tf-dur-fast) ease;
-
-    &:hover,
-    &.active {
-      border-color: var(--tf-accent-ring);
-      background: var(--tf-glass-pill-active);
-      color: var(--tf-text);
-    }
-
-    &:focus-visible { outline: 2px solid var(--tf-accent); outline-offset: 2px; }
   }
 
   .dockviewToonflow {
@@ -885,17 +795,13 @@ defineExpose({ flushSave, cancelSave, getDocument, openDocument, writeDocument, 
   }
 }
 
-.filesFloating {
-  .floatingBody {
-    height: min(58vh, 520px);
-  }
-
-  .fileTree {
-    height: 100%;
-  }
+.workspacePage.agentLayoutAnimating .documentPanel {
+  transition: padding-right var(--tf-dur-layout) var(--tf-ease-layout);
 }
 
-.filesFloating .fileTree {
-  height: 100%;
+@media (prefers-reduced-motion: reduce) {
+  .workspacePage.agentLayoutAnimating .documentPanel {
+    transition: none;
+  }
 }
 </style>

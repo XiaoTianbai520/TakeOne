@@ -207,8 +207,8 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown, true));
   color: var(--tf-text-2);
   cursor: pointer;
   transition:
-    color 150ms ease,
-    background-color 150ms ease;
+    color var(--tf-dur-fast) var(--tf-ease-standard),
+    background-color var(--tf-dur-fast) var(--tf-ease-standard);
 }
 
 .modalClose:hover:not(:disabled) {
@@ -319,8 +319,8 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown, true));
   font-size: 12.5px;
   cursor: pointer;
   transition:
-    color 140ms ease,
-    background-color 140ms ease;
+    color var(--tf-dur-fast) var(--tf-ease-standard),
+    background-color var(--tf-dur-fast) var(--tf-ease-standard);
 }
 
 .moveButton:hover:not(:disabled) {

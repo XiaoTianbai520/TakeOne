@@ -1,6 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  checkAssetGlossaryContent,
+  checkLegacyPrototypeRefContent,
+  checkMotionCenterTransformContent,
   checkOldBrandContent,
   checkVueBlockOrderContent,
   extractBareImports,
@@ -42,6 +45,28 @@ test("提取裸导入与 Element Plus 组件并跳过 type-only 与本地路径"
     "dialog",
     "drawer",
   ]);
+});
+
+test("检测素材库禁用旧术语并忽略代码注释", () => {
+  const valid = "<template><!-- 档案 --><button>创作资产 · 待精选</button></template>\n<script setup lang=\"ts\">// 档案字段\nconst label = \"待精选\";</script>";
+  assert.deepEqual(checkAssetGlossaryContent(valid, "apps/web/src/components/assetLibrary/demo.vue"), []);
+
+  const invalid = "<template><button>新建档案</button></template>\n<script setup lang=\"ts\">const tip = \"待整理\";</script>";
+  const errors = checkAssetGlossaryContent(invalid, "apps/web/src/components/assetLibrary/demo.vue");
+  assert.equal(errors.length, 2);
+  assert.match(errors[0], /glossary/);
+  assert.match(errors[1], /glossary/);
+});
+
+test("检测残留 assetPrototype 引用与 Motion translateX(-50%) 冲突", () => {
+  const protoRef = "const demo = import.meta.env.DEV && import.meta.env.assetPrototype;";
+  assert.equal(checkLegacyPrototypeRefContent(protoRef, "demo.vue").length, 1);
+
+  const motionBad = "<template><Motion class=\"pill\" :animate=\"{ y: 0 }\">ok</Motion></template><style>.pill { transform: translateX(-50%); }</style>";
+  assert.equal(checkMotionCenterTransformContent(motionBad, "demo.vue").length, 1);
+
+  const motionOk = "<template><div class=\"anchor\"><Motion class=\"pill\" :animate=\"{ y: 0 }\">ok</Motion></div></template><style>.anchor { transform: translateX(-50%); }</style>";
+  assert.deepEqual(checkMotionCenterTransformContent(motionOk, "demo.vue"), []);
 });
 
 test("当前仓库 Web 源码应通过全部机械约束检查", () => {

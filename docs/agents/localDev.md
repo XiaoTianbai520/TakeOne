@@ -63,6 +63,8 @@ TakeOne 本地开发只需两个进程，均由脚本管理：
 - 不要手工在单次工具调用里用 `Start-Process` / `cmd /c start` 拉起服务：工具调用结束时子进程会被回收；服务必须交给受管后台作业中的 `bun run dev:stack`（脚本内部常驻并托管子进程）。
 - 看到 `spawn EPERM` 或 `Failed to start process` 时，不要改 Vite 源码或依赖：DSH 沙箱下 Node/Bun 无法自行 spawn 子进程，使用 PowerShell 管理器与 `scripts/devVitePreload.cjs` 即可。
 - 启动失败先看脚本自动打印的日志末尾，或直接读 `.tmp/dev-stack/` 下的四个日志，不要凭猜测反复重启或重装依赖。前端先于后端就绪时 `web.err.log` 可能出现短暂的 `ECONNREFUSED 127.0.0.1:3000`；只要 `bun run dev:status` 通过就属于正常启动窗口。
+- Windows PowerShell 下单独运行某几个 Vitest 测试文件时，先设置 `$env:TEMP = "$PWD\apps\web\node_modules"; $env:TMP = $env:TEMP` 再执行 `.\apps\web\node_modules\.bin\vitest run --root apps/web <file>`（避免 `package.json` 的 `TEMP=$PWD/node_modules` 在传参时落回系统 Temp 触发 `EPERM`）。
+- 委派受 3 分钟单次调用上限约束的外部测试代理（如 `deepseek` MCP）时，**每次仅派发单个测试命令**，不要把 `test:ui-smoke` / `verify` / `test:e2e:built` 合并进一次调用。
 
 ## 存量迁移与一次性切换（本地演练）
 

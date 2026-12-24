@@ -66,7 +66,7 @@
         v-if="active && !settingsVisible && project?.directory && canvasReady && !flow.getNodes.value.length"
         :availableNodes="availableNodes"
         @create="createEmptyNode" />
-      <canvasMenu ref="canvasMenuRef" v-model:canvasId="canvasId" :directory="project?.directory" :initialCanvasId="initialCanvasId" :activateCanvas="activateCanvas" :flushSave="flushCanvases ?? flushCanvasSave" @canvasLoaded="setCanvasRevision" />
+      <canvasMenu ref="canvasMenuRef" :active="active" :isCurrentCanvas="isCurrentCanvas" v-model:canvasId="canvasId" :directory="project?.directory" :initialCanvasId="initialCanvasId" :activateCanvas="activateCanvas" :flushSave="flushCanvases ?? flushCanvasSave" @canvasLoaded="setCanvasRevision" />
       <canvasControls
         ref="canvasControlsRef"
         :active="active"
@@ -179,6 +179,7 @@ import "@vue-flow/minimap/dist/style.css";
 
 const props = withDefaults(defineProps<{
   active?: boolean;
+  isCurrentCanvas?: boolean;
   settingsVisible?: boolean;
   runtimeKey?: string;
   initialCanvasId?: string;

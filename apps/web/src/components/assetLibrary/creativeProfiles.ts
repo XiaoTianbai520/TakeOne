@@ -105,8 +105,8 @@ export function validateProfileDraft(
 ): ValidationResult<Omit<CreativeProfilePayload, "scope" | "projectId" | "typeId">> {
   const errors: string[] = [];
   const trimmedName = name.trim();
-  if (!trimmedName) errors.push("请输入档案名称");
-  if (trimmedName.length > MAX_PROFILE_NAME_LENGTH) errors.push(`档案名称最多 ${MAX_PROFILE_NAME_LENGTH} 个字符`);
+  if (!trimmedName) errors.push("请输入创作资产名称");
+  if (trimmedName.length > MAX_PROFILE_NAME_LENGTH) errors.push(`创作资产名称最多 ${MAX_PROFILE_NAME_LENGTH} 个字符`);
   const values: CreativeProfileValues = {};
   for (const field of fields) {
     const raw = (draft[field.key] ?? "").trim();

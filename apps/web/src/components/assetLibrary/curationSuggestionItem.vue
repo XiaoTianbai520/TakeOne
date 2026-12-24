@@ -64,12 +64,12 @@
     <form v-else class="correctForm" @submit.prevent="submitCorrect">
       <div class="correctFields">
         <label class="correctField">
-          <span>目标档案</span>
+          <span>目标创作资产</span>
           <select
             v-model="selectedProfileId"
             :data-testid="`curation-suggestion-${suggestion.id}-correct-profile`"
             :disabled="busy">
-            <option v-if="!profileOptions.length" :value="selectedProfileId">{{ selectedProfileLabel || "请选择档案" }}</option>
+            <option v-if="!profileOptions.length" :value="selectedProfileId">{{ selectedProfileLabel || "请选择创作资产" }}</option>
             <option v-for="option in profileOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
           </select>
         </label>
@@ -334,7 +334,7 @@ function submitCorrect(): void {
   color: var(--tf-text-2);
   font-size: 12.5px;
   cursor: pointer;
-  transition: border-color 0.16s ease, color 0.16s ease, background 0.16s ease;
+  transition: border-color var(--tf-dur-fast) var(--tf-ease-standard), color var(--tf-dur-fast) var(--tf-ease-standard), background var(--tf-dur-fast) var(--tf-ease-standard);
 }
 .rowAction:hover:not(:disabled) {
   color: var(--tf-text);

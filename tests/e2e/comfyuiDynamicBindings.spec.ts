@@ -288,6 +288,10 @@ test("ComfyUI 动态绑定与多参考工作流：界面配置派生绑定并在
   await expect(canvasPicker).toBeEnabled({ timeout: 15000 });
   await expect(canvasPicker).toContainText("画布1", { timeout: 15000 });
 
+  // 收起默认停靠展开的 Agent 面板，避免遮挡画布右侧生成的音频节点操作按钮。
+  const closeAgent = page.locator("#agentPanel").getByRole("button", { name: "关闭对话" });
+  if (await closeAgent.isVisible()) await closeAgent.click();
+
   // 添加视频生成节点
   const pane = page.locator(".vue-flow__pane");
   await pane.dblclick({ position: { x: 160, y: 180 } });

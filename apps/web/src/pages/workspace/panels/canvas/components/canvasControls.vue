@@ -3,22 +3,15 @@
     <mini-map
       v-if="showMap"
       class="canvasMiniMap"
-      position="top-right"
+      position="bottom-left"
       :pannable="true"
       :zoomable="true"
       nodeColor="var(--tf-mini-node)"
       maskColor="var(--tf-scrim)" />
   </Transition>
-  <panel class="canvasControlsPanel" position="top-right">
-    <el-card class="canvasControlsCard" shadow="never" :bodyStyle="{ padding: '3px 6px' }">
+  <panel class="canvasControlsPanel" position="bottom-left">
+    <el-card class="canvasControlsCard" shadow="never" :bodyStyle="{ padding: '5px' }">
       <div class="canvasControls">
-        <template v-if="demoAssets && active">
-          <el-button class="toolButton libraryButton" text aria-label="素材库" aria-haspopup="dialog"
-            aria-controls="workspaceAssets" :aria-expanded="libraryVisible" @click="libraryVisible = !libraryVisible">
-            <icon-photo :size="17" />素材库
-          </el-button>
-          <span class="librarySeparator" aria-hidden="true" />
-        </template>
         <!-- trigger 用 contextmenu 是为了让整理按钮只由 arrangeNodes 控制显隐，同时仍保留点击外部自动关闭 -->
         <el-tooltip :showArrow="false" content="整理画布" placement="top" :hideAfter="0" :enterable="false" :triggerKeys="[]" :disabled="undoPopoverVisible">
           <span class="toolTrigger">
@@ -103,7 +96,7 @@
                 </el-input-number>
                 <el-button class="zoomAction" text @click="zoomIn()">放大</el-button>
                 <el-button class="zoomAction" text @click="zoomOut()">缩小</el-button>
-                <el-button v-if="!demoAssets" class="zoomAction" text @click="fitView()">适合屏幕</el-button>
+                <el-button class="zoomAction" text @click="fitView()">适合屏幕</el-button>
               </div>
             </el-popover>
           </span>
@@ -114,21 +107,19 @@
 </template>
 
 <script setup lang="ts">
-import { computed, inject, onBeforeUnmount, ref, watch, type Ref } from "vue";
+import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { Panel, useVueFlow, type XYPosition } from "@vue-flow/core";
 import { MiniMap } from "@vue-flow/minimap";
-import { IconMap, IconMagnet, IconFocusCentered, IconPhoto } from "@tabler/icons-vue";
+import { IconMap, IconMagnet, IconFocusCentered } from "@tabler/icons-vue";
 import { ElMessage } from "element-plus";
 import { arrangeCanvas } from "../arrangeCanvas";
 
 const props = defineProps<{
-  active: boolean;
+  active?: boolean;
   canvasId: string;
   directory: string | undefined;
   batchHistory: (action: () => Promise<void>) => Promise<void>;
 }>();
-const demoAssets = import.meta.env.DEV && import.meta.env.assetPrototype;
-const libraryVisible = demoAssets ? inject<Ref<boolean>>("demoLibraryVisible")! : ref(false);
 const snapEnabled = defineModel<boolean>("snapEnabled", { required: true });
 const showEdges = defineModel<boolean>("showEdges", { required: true });
 const showMap = ref(false);
@@ -207,38 +198,59 @@ async function undoArrange() {
 </script>
 
 <style lang="scss" scoped>
+.canvasControlsPanel.vue-flow__panel {
+  bottom: 18px;
+  left: calc(14px + var(--assetDrawerOffset, 0px));
+  margin: 0;
+  z-index: 40;
+  transition: left var(--tf-dur-layout) var(--tf-ease-layout);
+}
+
 .canvasMiniMap.vue-flow__minimap {
-  top: 62px;
-  bottom: auto;
+  top: auto;
+  bottom: 70px;
+  left: calc(14px + var(--assetDrawerOffset, 0px));
+  margin: 0;
+  z-index: 39;
   overflow: hidden;
   border: 1px solid var(--tf-line);
   border-radius: var(--tf-r-card);
   background: var(--tf-glass-elevated);
-  backdrop-filter: var(--tf-blur-card);
-  -webkit-backdrop-filter: var(--tf-blur-card);
+  backdrop-filter: var(--tf-blur-popover);
+  -webkit-backdrop-filter: var(--tf-blur-popover);
   box-shadow: inset 0 1px 0 var(--tf-specular-top), var(--tf-shadow-float);
-  transform-origin: top right;
+  transform-origin: bottom left;
+  transition: left var(--tf-dur-layout) var(--tf-ease-layout);
 }
 
 .miniMapPop-enter-active,
 .miniMapPop-leave-active {
-  transition: opacity 200ms ease, transform 320ms var(--tf-ease-bouncy);
+  transition: opacity var(--tf-dur-base) var(--tf-ease-standard), transform var(--tf-dur-layout) var(--tf-ease-bouncy);
 }
 .miniMapPop-enter-from,
 .miniMapPop-leave-to {
   opacity: 0;
-  transform: translateY(-10px) scale(0.92);
+  transform: translateY(10px) scale(0.92);
 }
 
 .canvasControlsCard {
-  height: 40px;
+  height: 44px;
   box-sizing: border-box;
   border: 1px solid var(--tf-line);
   border-radius: var(--tf-r-card);
   background: var(--tf-glass-elevated);
-  backdrop-filter: var(--tf-blur-bar);
-  -webkit-backdrop-filter: var(--tf-blur-bar);
+  backdrop-filter: var(--tf-blur-popover);
+  -webkit-backdrop-filter: var(--tf-blur-popover);
   box-shadow: inset 0 1px 0 var(--tf-specular-top), var(--tf-shadow-float);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .canvasControlsPanel.vue-flow__panel,
+  .canvasMiniMap.vue-flow__minimap,
+  .miniMapPop-enter-active,
+  .miniMapPop-leave-active {
+    transition: none;
+  }
 }
 
 .canvasControls {
@@ -248,15 +260,6 @@ async function undoArrange() {
 
   .toolTrigger {
     display: inline-flex;
-  }
-
-  .librarySeparator { width: 1px; height: 18px; background: var(--tf-line); margin: 0 4px; }
-  .toolButton.libraryButton {
-    width: auto;
-    padding: 0 9px;
-    font-size: 13px;
-    :deep(> span) { display: inline-flex; align-items: center; gap: 6px; }
-    &[aria-expanded="true"] { background: var(--tf-accent-soft); color: var(--tf-accent); }
   }
 
   .toolButton {

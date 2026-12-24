@@ -75,7 +75,7 @@ describe("creativeProfiles value validation", () => {
     const missing = validateProfileDraft("", fields, {});
     expect(missing.ok).toBe(false);
     if (!missing.ok) {
-      expect(missing.errors.join("\n")).toContain("请输入档案名称");
+      expect(missing.errors.join("\n")).toContain("请输入创作资产名称");
       expect(missing.errors.join("\n")).toContain("身高");
     }
     const invalid = validateProfileDraft("阿青", fields, { height: "abc", mood: "狂暴" });

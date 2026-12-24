@@ -376,8 +376,8 @@ onBeforeUnmount(() => {
         color: var(--tf-text-2);
         cursor: pointer;
         transition:
-          color 150ms ease,
-          background-color 150ms ease;
+          color var(--tf-dur-fast) var(--tf-ease-standard),
+          background-color var(--tf-dur-fast) var(--tf-ease-standard);
 
         &:hover:not(:disabled) {
           color: var(--tf-text);
@@ -476,7 +476,7 @@ onBeforeUnmount(() => {
             font-size: 12.5px;
             font-weight: 500;
             cursor: pointer;
-            transition: background-color 140ms ease;
+            transition: background-color var(--tf-dur-fast) var(--tf-ease-standard);
 
             &:hover:not(:disabled) {
               background: color-mix(in srgb, var(--tf-accent) 22%, transparent);
@@ -537,7 +537,7 @@ onBeforeUnmount(() => {
           height: 100%;
           border-radius: inherit;
           background: var(--tf-accent);
-          transition: width 160ms ease;
+          transition: width var(--tf-dur-fast) var(--tf-ease-standard);
         }
       }
 
@@ -568,8 +568,8 @@ onBeforeUnmount(() => {
         font-size: 12.5px;
         cursor: pointer;
         transition:
-          color 140ms ease,
-          background-color 140ms ease;
+          color var(--tf-dur-fast) var(--tf-ease-standard),
+          background-color var(--tf-dur-fast) var(--tf-ease-standard);
 
         &:hover:not(:disabled) {
           color: var(--tf-text);

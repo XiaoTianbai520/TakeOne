@@ -1,0 +1,3227 @@
+<!DOCTYPE html>
+<html lang="zh-CN" class="dark" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TakeOne v4.0 — 全出血悬浮岛工作台与双场景资产库原型</title>
+  <style>
+    /* =====================================================================
+       TakeOne Design System v4.0 — Interactive HTML Prototype
+       - 全出血无顶栏画布 (100vw x 100dvh) + 六大悬浮毛玻璃岛
+       - 内嵌悬浮玻璃卡式 Agent (默认停靠 ↔ 悬浮双态, 不点外误关)
+       - 左侧可调宽紧凑素材库抽屉 (仅平滑右推左下视口岛, 不点外误关)
+       - 文档模式透明呼吸安全区 + 圆角毛玻璃 Dockview 主面板
+       - 双栏完整资产台 (首页 /home 与工作台展开大窗复用同一套视图)
+       - 分层物理动效: 微交互 Bouncy/Snappy, 大容器无过冲 --tf-ease-layout 360ms
+       ===================================================================== */
+    :root {
+      --ui-radius: 10px;
+      --tf-r-chip: max(4px, calc(var(--ui-radius) - 3px));
+      --tf-r-control: var(--ui-radius);
+      --tf-r-inner: calc(var(--ui-radius) + 2px);
+      --tf-r-card: calc(var(--ui-radius) + 6px);
+      --tf-r-panel: calc(var(--ui-radius) + 10px);
+      --tf-r-dialog: calc(var(--ui-radius) + 14px);
+      --tf-r-pill: 999px;
+
+      /* Light Theme */
+      --tf-bg: #eef1f6;
+      --tf-canvas-bg: #ebeff5;
+      --tf-ambient-1: rgba(120, 155, 220, 0.16);
+      --tf-ambient-2: rgba(165, 175, 198, 0.20);
+      --tf-ambient-3: rgba(0, 122, 255, 0.08);
+      --tf-dot: rgba(18, 28, 45, 0.10);
+
+      --tf-glass-bar: rgba(248, 250, 253, 0.78);
+      --tf-glass-card: rgba(255, 255, 255, 0.78);
+      --tf-glass-card-hover: rgba(255, 255, 255, 0.92);
+      --tf-glass-elevated: rgba(255, 255, 255, 0.88);
+      --tf-glass-inset: rgba(15, 23, 42, 0.048);
+      --tf-glass-pill-track: rgba(15, 23, 42, 0.06);
+      --tf-glass-pill-active: rgba(255, 255, 255, 0.96);
+
+      --tf-node-glass: rgba(255, 255, 255, 0.84);
+      --tf-node-glass-hover: rgba(255, 255, 255, 0.95);
+
+      --tf-line: rgba(15, 23, 42, 0.09);
+      --tf-line-soft: rgba(15, 23, 42, 0.06);
+      --tf-line-strong: rgba(15, 23, 42, 0.16);
+      --tf-specular-top: rgba(255, 255, 255, 0.94);
+      --tf-specular-ring: rgba(255, 255, 255, 0.65);
+      --tf-glare-color: rgba(255, 255, 255, 0.55);
+
+      --tf-text: #111318;
+      --tf-text-2: #525965;
+      --tf-text-3: #838b98;
+      --tf-text-msg: #2c3340;
+
+      --tf-accent: #007aff;
+      --tf-accent-hover: #0066d6;
+      --tf-accent-soft: rgba(0, 122, 255, 0.12);
+      --tf-accent-ring: rgba(0, 122, 255, 0.32);
+      --tf-accent-glow: rgba(0, 122, 255, 0.26);
+      --tf-on-accent: #ffffff;
+
+      --tf-brand-gradient: linear-gradient(135deg, #2b3f6e, #16213c);
+      --tf-brand-agent-gradient: linear-gradient(145deg, #2b3f6e, #1a2d57 52%, var(--tf-accent));
+      --tf-brand-logo-border: rgba(255, 255, 255, 0.16);
+      --tf-brand-logo-shadow: 0 6px 16px rgba(10, 20, 45, 0.22);
+
+      --tf-type-text: #d98a16;
+      --tf-type-image: #d94b8a;
+      --tf-type-video: #28a76e;
+      --tf-type-audio: #7a63e6;
+      --tf-success: #28a76e;
+      --tf-warning: #d98a16;
+      --tf-danger: #ff3b30;
+      --tf-danger-soft: rgba(255, 59, 48, 0.12);
+
+      --tf-bubble: rgba(0, 122, 255, 0.10);
+      --tf-bubble-border: rgba(0, 122, 255, 0.24);
+      --tf-scrim: rgba(238, 240, 245, 0.62);
+      --tf-scrim-modal: rgba(15, 23, 42, 0.38);
+
+      --tf-shadow-node: 0 4px 16px rgba(15, 23, 42, 0.06), 0 12px 30px rgba(15, 23, 42, 0.08);
+      --tf-shadow-node-selected: 0 0 0 1.5px var(--tf-accent), 0 0 0 5px var(--tf-accent-soft), 0 14px 36px rgba(0, 122, 255, 0.16);
+      --tf-shadow-float: 0 12px 36px rgba(15, 23, 42, 0.13), 0 2px 8px rgba(15, 23, 42, 0.06);
+      --tf-shadow-pill: 0 2px 8px rgba(15, 23, 42, 0.10), 0 1px 2px rgba(15, 23, 42, 0.06);
+      --tf-shadow-cta: 0 6px 20px rgba(0, 122, 255, 0.28), 0 1px 2px rgba(0, 0, 0, 0.12);
+      --tf-shadow-modal: 0 36px 96px rgba(15, 23, 42, 0.22);
+
+      --tf-blur-bar: blur(24px) saturate(180%);
+      --tf-blur-card: blur(28px) saturate(175%);
+      --tf-blur-popover: blur(34px) saturate(190%);
+      --tf-blur-node: blur(14px) saturate(145%);
+
+      /* Layered Motion Tokens (ADR 0006) */
+      --tf-ease-standard: cubic-bezier(0.22, 1, 0.36, 1);
+      --tf-ease-bouncy: cubic-bezier(0.34, 1.48, 0.64, 1);
+      --tf-ease-snappy: cubic-bezier(0.22, 1.18, 0.36, 1);
+      --tf-ease-layout: cubic-bezier(0.4, 0, 0.2, 1);
+      --tf-dur-fast: 160ms;
+      --tf-dur-base: 280ms;
+      --tf-dur-spring: 360ms;
+      --tf-dur-layout: 360ms;
+
+      /* Dynamic layout offsets */
+      --agent-w: 340px;
+      --agent-push: 352px; /* agent-w + 12px gap when docked */
+      --drawer-w: 360px;
+      --asset-drawer-offset: 0px;
+      --bottom-center-left: calc((100vw - var(--agent-push)) / 2);
+      --bottom-center-tx: -50%;
+      --home-sidebar-w: 224px;
+    }
+
+    html.dark {
+      --tf-bg: #08090c;
+      --tf-canvas-bg: #090a0e;
+      --tf-ambient-1: rgba(132, 152, 192, 0.10);
+      --tf-ambient-2: rgba(190, 202, 224, 0.05);
+      --tf-ambient-3: rgba(10, 132, 255, 0.10);
+      --tf-dot: rgba(255, 255, 255, 0.072);
+
+      --tf-glass-bar: rgba(16, 18, 24, 0.70);
+      --tf-glass-card: rgba(26, 28, 35, 0.66);
+      --tf-glass-card-hover: rgba(36, 39, 49, 0.80);
+      --tf-glass-elevated: rgba(24, 26, 34, 0.82);
+      --tf-glass-inset: rgba(0, 0, 0, 0.30);
+      --tf-glass-pill-track: rgba(255, 255, 255, 0.058);
+      --tf-glass-pill-active: rgba(255, 255, 255, 0.135);
+
+      --tf-node-glass: rgba(24, 26, 34, 0.76);
+      --tf-node-glass-hover: rgba(30, 33, 43, 0.88);
+
+      --tf-line: rgba(255, 255, 255, 0.088);
+      --tf-line-soft: rgba(255, 255, 255, 0.055);
+      --tf-line-strong: rgba(255, 255, 255, 0.16);
+      --tf-specular-top: rgba(255, 255, 255, 0.10);
+      --tf-specular-ring: rgba(255, 255, 255, 0.055);
+      --tf-glare-color: rgba(255, 255, 255, 0.16);
+
+      --tf-text: #f2f4f8;
+      --tf-text-2: #9ca3b0;
+      --tf-text-3: #646b78;
+      --tf-text-msg: #d5d9df;
+
+      --tf-accent: #0a84ff;
+      --tf-accent-hover: #2191ff;
+      --tf-accent-soft: rgba(10, 132, 255, 0.16);
+      --tf-accent-ring: rgba(10, 132, 255, 0.38);
+      --tf-accent-glow: rgba(10, 132, 255, 0.34);
+
+      --tf-type-text: #f0ae4a;
+      --tf-type-image: #f073ab;
+      --tf-type-video: #4fd194;
+      --tf-type-audio: #a794ff;
+      --tf-success: #4fd194;
+      --tf-warning: #f0ae4a;
+      --tf-danger: #ff453a;
+      --tf-danger-soft: rgba(255, 69, 58, 0.16);
+
+      --tf-bubble: color-mix(in srgb, #0a84ff 14%, #23262f);
+      --tf-bubble-border: color-mix(in srgb, #0a84ff 28%, #2c303b);
+      --tf-scrim: rgba(4, 6, 10, 0.56);
+      --tf-scrim-modal: rgba(2, 4, 8, 0.68);
+
+      --tf-shadow-node: 0 10px 30px rgba(0, 0, 0, 0.38);
+      --tf-shadow-node-selected: 0 0 0 1.5px var(--tf-accent), 0 0 0 5px var(--tf-accent-soft), 0 16px 40px rgba(0, 0, 0, 0.52);
+      --tf-shadow-float: 0 14px 40px rgba(0, 0, 0, 0.50), 0 2px 10px rgba(0, 0, 0, 0.28);
+      --tf-shadow-pill: 0 2px 10px rgba(0, 0, 0, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+      --tf-shadow-cta: 0 8px 24px rgba(10, 132, 255, 0.36), 0 1px 2px rgba(0, 0, 0, 0.45);
+      --tf-shadow-modal: 0 40px 120px rgba(0, 0, 0, 0.72);
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      font-family: "PingFang SC", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      font-size: 13px;
+      color: var(--tf-text);
+      background: var(--tf-bg);
+      -webkit-font-smoothing: antialiased;
+    }
+
+    button, input, textarea { font-family: inherit; color: inherit; }
+    button:focus-visible, input:focus-visible, textarea:focus-visible, [tabindex]:focus-visible {
+      outline: 2px solid var(--tf-accent);
+      outline-offset: 2px;
+    }
+
+    .mono, .tabular { font-variant-numeric: tabular-nums; }
+    .hidden { display: none !important; }
+    .noLayoutTransition * { transition: none !important; }
+
+    /* Custom subtle scrollbars */
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: var(--tf-line-strong); border-radius: 4px; }
+    ::-webkit-scrollbar-thumb:hover { background: var(--tf-text-3); }
+
+    /* =====================================================================
+       5D Liquid Glass Button Primitive
+       ===================================================================== */
+    .lbtn {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      height: 32px;
+      padding: 0 11px;
+      border: 1px solid var(--tf-line);
+      border-radius: var(--tf-r-control);
+      background: var(--tf-glass-card);
+      color: var(--tf-text-2);
+      font-size: 12.5px;
+      font-weight: 500;
+      white-space: nowrap;
+      cursor: pointer;
+      overflow: hidden;
+      transform: translate3d(var(--mag-x, 0px), var(--mag-y, 0px), 0) scale(1);
+      box-shadow: inset 0 1px 0 var(--tf-specular-top);
+      transition:
+        transform var(--tf-dur-spring) var(--tf-ease-bouncy),
+        background-color var(--tf-dur-fast) ease,
+        border-color var(--tf-dur-fast) ease,
+        color var(--tf-dur-fast) ease,
+        box-shadow 220ms var(--tf-ease-standard);
+    }
+    .lbtn::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      border-radius: inherit;
+      background: radial-gradient(88px circle at var(--gx, 50%) var(--gy, 50%), var(--tf-glare-color), transparent 72%);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 200ms ease;
+    }
+    .lbtn:hover:not(:disabled) {
+      background: var(--tf-glass-card-hover);
+      border-color: var(--tf-line-strong);
+      color: var(--tf-text);
+      transform: translate3d(var(--mag-x, 0px), calc(var(--mag-y, 0px) - 1px), 0) scale(1.025);
+    }
+    .lbtn:hover:not(:disabled)::before { opacity: 1; }
+    .lbtn:active:not(:disabled) {
+      transform: translate3d(var(--mag-x, 0px), calc(var(--mag-y, 0px) + 0.5px), 0) scale(0.95);
+      transition-duration: 90ms;
+    }
+    .lbtn:disabled { opacity: 0.42; cursor: not-allowed; }
+    .lbtn.iconOnly { width: 32px; padding: 0; }
+    .lbtn.iconSm { width: 28px; height: 28px; padding: 0; border-radius: var(--tf-r-chip); }
+    .lbtn.circle { border-radius: 50%; }
+    .lbtn.pill { border-radius: var(--tf-r-pill); }
+    .lbtn.subtle {
+      background: transparent;
+      border-color: transparent;
+      box-shadow: none;
+    }
+    .lbtn.subtle:hover:not(:disabled) {
+      background: var(--tf-glass-pill-active);
+      border-color: var(--tf-line-soft);
+      box-shadow: inset 0 1px 0 var(--tf-specular-top);
+    }
+    .lbtn.active, .lbtn[aria-pressed="true"] {
+      background: var(--tf-accent-soft);
+      border-color: var(--tf-accent-ring);
+      color: var(--tf-accent);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+    }
+    .lbtn.primary {
+      background: var(--tf-accent);
+      border-color: rgba(255, 255, 255, 0.24);
+      color: var(--tf-on-accent);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.34), var(--tf-shadow-cta);
+    }
+    .lbtn.primary:hover:not(:disabled) {
+      background: var(--tf-accent-hover);
+      border-color: rgba(255, 255, 255, 0.34);
+      color: var(--tf-on-accent);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.42), 0 10px 26px var(--tf-accent-glow);
+    }
+    .lbtn.danger {
+      background: var(--tf-danger-soft);
+      border-color: rgba(255, 69, 58, 0.30);
+      color: var(--tf-danger);
+    }
+    .lbtn.agentOrb {
+      background: var(--tf-brand-agent-gradient);
+      border-color: rgba(255, 255, 255, 0.24);
+      color: #ffffff;
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.32), var(--tf-shadow-cta);
+    }
+    .lbtn.agentOrb.active {
+      box-shadow: 0 0 0 2.5px var(--tf-accent-soft), inset 0 1px 0 rgba(255, 255, 255, 0.36), var(--tf-shadow-cta);
+    }
+    .lbtn svg { flex-shrink: 0; transition: transform 280ms var(--tf-ease-bouncy); }
+    .lbtn[data-motion="rotate"]:hover:not(:disabled) svg { transform: rotate(90deg); }
+    .lbtn[data-motion="spark"]:hover:not(:disabled) svg { transform: scale(1.16) rotate(-10deg); }
+    .lbtn[data-motion="send"]:hover:not(:disabled) svg { transform: translate(1.5px, -1.5px); }
+    .rippleWave {
+      position: absolute;
+      border-radius: 50%;
+      background: rgba(255, 255, 255, 0.34);
+      transform: scale(0);
+      pointer-events: none;
+      animation: rippleOut 520ms var(--tf-ease-standard) forwards;
+    }
+    @keyframes rippleOut {
+      to { transform: scale(2.6); opacity: 0; }
+    }
+
+    /* Glass island shared recipe */
+    .glassIsland {
+      border: 1px solid var(--tf-line);
+      background: var(--tf-glass-elevated);
+      backdrop-filter: var(--tf-blur-popover);
+      -webkit-backdrop-filter: var(--tf-blur-popover);
+      box-shadow: inset 0 1px 0 var(--tf-specular-top), var(--tf-shadow-float);
+    }
+
+    /* Spring Segmented Control */
+    .seg {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      padding: 3px;
+      border: 1px solid var(--tf-line);
+      border-radius: var(--tf-r-pill);
+      background: var(--tf-glass-pill-track);
+      gap: 2px;
+    }
+    .segThumb {
+      position: absolute;
+      top: 3px;
+      bottom: 3px;
+      left: 3px;
+      border-radius: var(--tf-r-pill);
+      background: var(--tf-glass-pill-active);
+      box-shadow: var(--tf-shadow-pill);
+      transition:
+        transform 300ms var(--tf-ease-snappy),
+        width 300ms var(--tf-ease-snappy);
+      pointer-events: none;
+    }
+    .segBtn {
+      position: relative;
+      z-index: 1;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      height: 28px;
+      padding: 0 12px;
+      border: 0;
+      border-radius: var(--tf-r-pill);
+      background: transparent;
+      color: var(--tf-text-2);
+      font-size: 12.5px;
+      font-weight: 500;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: color var(--tf-dur-fast) ease;
+    }
+    .segBtn.active { color: var(--tf-text); }
+    .seg.compact .segBtn { height: 24px; padding: 0 9px; font-size: 12px; }
+
+    /* Brand Logo Badge */
+    .brandLogoBtn {
+      display: grid;
+      place-items: center;
+      width: 30px;
+      height: 30px;
+      padding: 0;
+      border: 1px solid var(--tf-brand-logo-border);
+      border-radius: var(--tf-r-control);
+      background: var(--tf-brand-gradient);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24), var(--tf-brand-logo-shadow);
+      cursor: pointer;
+      flex-shrink: 0;
+      transition: transform var(--tf-dur-spring) var(--tf-ease-bouncy);
+    }
+    .brandLogoBtn:hover { transform: scale(1.06); }
+    .brandLogoBtn:active { transform: scale(0.94); }
+    .brandLogoBtn svg { width: 18px; height: 18px; }
+
+    .islandSep {
+      width: 1px;
+      height: 18px;
+      background: var(--tf-line);
+      flex-shrink: 0;
+    }
+
+    /* =====================================================================
+       Ambient Backdrop
+       ===================================================================== */
+    .appShell {
+      position: relative;
+      width: 100vw;
+      height: 100dvh;
+      overflow: hidden;
+    }
+    .ambientBackdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 0;
+      overflow: hidden;
+      pointer-events: none;
+      background: var(--tf-canvas-bg);
+    }
+    .ambientOrb {
+      position: absolute;
+      border-radius: 50%;
+      filter: blur(110px);
+    }
+    .orb1 { top: -180px; left: 8%; width: 700px; height: 560px; background: var(--tf-ambient-1); }
+    .orb2 { right: 12%; bottom: -200px; width: 640px; height: 540px; background: var(--tf-ambient-3); }
+    .orb3 { top: 36%; left: 44%; width: 480px; height: 480px; background: var(--tf-ambient-2); }
+    .canvasDotGrid {
+      position: absolute;
+      inset: 0;
+      background-image: radial-gradient(var(--tf-dot) 1.25px, transparent 1.25px);
+      background-size: 20px 20px;
+    }
+
+    /* =====================================================================
+       WORKSPACE FULL-BLEED CANVAS
+       ===================================================================== */
+    #workspaceView {
+      position: absolute;
+      inset: 0;
+      z-index: 1;
+    }
+
+    .canvasStage {
+      position: absolute;
+      inset: 0;
+      overflow: hidden;
+      cursor: default;
+      transition: opacity 220ms ease;
+    }
+    .canvasStage.handMode { cursor: grab; }
+    .canvasStage.handMode:active { cursor: grabbing; }
+    .canvasStage.dimmed { opacity: 0; pointer-events: none; visibility: hidden; }
+
+    .canvasWorld {
+      position: absolute;
+      inset: 0;
+      transform-origin: 0 0;
+      will-change: transform;
+    }
+    .canvasEdgesSvg {
+      position: absolute;
+      inset: 0;
+      width: 4000px;
+      height: 3000px;
+      overflow: visible;
+      pointer-events: none;
+      transition: opacity var(--tf-dur-fast) ease;
+    }
+    .canvasEdgesSvg.hiddenEdges { opacity: 0; }
+    .edgePath {
+      fill: none;
+      stroke-width: 2.2;
+      stroke-linecap: round;
+      opacity: 0.72;
+    }
+
+    /* Canvas Node Card */
+    .cNode {
+      position: absolute;
+      width: 248px;
+      user-select: none;
+      transition: box-shadow 200ms var(--tf-ease-standard);
+    }
+    .cNodeTitleBar {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      padding: 0 4px 6px;
+      cursor: grab;
+      color: var(--tf-text-2);
+      font-size: 12px;
+      font-weight: 500;
+    }
+    .cNodeTitleBar:active { cursor: grabbing; }
+    .typeDot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      flex-shrink: 0;
+    }
+    .dot-text { background: var(--tf-type-text); }
+    .dot-image { background: var(--tf-type-image); }
+    .dot-video { background: var(--tf-type-video); }
+    .dot-audio { background: var(--tf-type-audio); }
+    .cNodeTitle {
+      flex: 1;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      color: var(--tf-text);
+    }
+    .cNodeStatus {
+      font-size: 10.5px;
+      padding: 1px 6px;
+      border-radius: var(--tf-r-pill);
+      background: var(--tf-accent-soft);
+      color: var(--tf-accent);
+    }
+    .cNodeCard {
+      position: relative;
+      border: 1px solid var(--tf-line);
+      border-radius: var(--tf-r-card);
+      background: var(--tf-node-glass);
+      backdrop-filter: var(--tf-blur-node);
+      -webkit-backdrop-filter: var(--tf-blur-node);
+      box-shadow: inset 0 1px 0 var(--tf-specular-top), var(--tf-shadow-node);
+      overflow: visible;
+      transition:
+        border-color var(--tf-dur-fast) ease,
+        background-color var(--tf-dur-fast) ease,
+        box-shadow 220ms var(--tf-ease-standard);
+    }
+    .cNodeCardInner {
+      border-radius: calc(var(--tf-r-card) - 1px);
+      overflow: hidden;
+    }
+    .cNode:hover .cNodeCard {
+      border-color: var(--tf-line-strong);
+      background: var(--tf-node-glass-hover);
+    }
+    .cNode.selected .cNodeCard {
+      border-color: var(--tf-accent);
+      box-shadow: var(--tf-shadow-node-selected);
+    }
+    .cNodePort {
+      position: absolute;
+      top: 50%;
+      width: 12px;
+      height: 12px;
+      border-radius: 50%;
+      border: 2px solid var(--tf-bg);
+      transform: translateY(-50%);
+      opacity: 0.72;
+      transition: transform 200ms var(--tf-ease-bouncy), opacity 160ms ease;
+    }
+    .cNode:hover .cNodePort, .cNode.selected .cNodePort { opacity: 1; transform: translateY(-50%) scale(1.22); }
+    .cNodePort.in { left: -6px; }
+    .cNodePort.out { right: -6px; }
+    .cNodeBodyText {
+      padding: 12px;
+      font-size: 12px;
+      line-height: 1.65;
+      color: var(--tf-text-msg);
+    }
+    .cNodeMedia {
+      width: 100%;
+      height: 152px;
+      display: grid;
+      place-items: center;
+      position: relative;
+      overflow: hidden;
+    }
+    .cNodeMedia .badge {
+      position: absolute;
+      bottom: 8px;
+      left: 8px;
+      padding: 2px 7px;
+      border-radius: var(--tf-r-pill);
+      background: rgba(8, 10, 14, 0.62);
+      color: #fff;
+      font-size: 10.5px;
+      backdrop-filter: blur(8px);
+    }
+    .cNodeAudio {
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .waveBars {
+      display: flex;
+      align-items: center;
+      gap: 3px;
+      height: 30px;
+    }
+    .waveBars i {
+      display: block;
+      width: 3px;
+      border-radius: 2px;
+      background: var(--tf-type-audio);
+      opacity: 0.78;
+    }
+    .cNodePrompt {
+      padding: 9px;
+      border-top: 1px solid var(--tf-line-soft);
+      background: var(--tf-glass-inset);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+    .promptPill {
+      font-size: 11px;
+      color: var(--tf-text-2);
+      padding: 3px 8px;
+      border-radius: var(--tf-r-pill);
+      border: 1px solid var(--tf-line);
+      background: var(--tf-glass-card);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      max-width: 140px;
+    }
+    .cNodeSpawn {
+      animation: nodeSpawn 340ms var(--tf-ease-bouncy);
+    }
+    @keyframes nodeSpawn {
+      from { opacity: 0; transform: scale(0.88) translateY(10px); }
+      to { opacity: 1; transform: scale(1) translateY(0); }
+    }
+
+    /* =====================================================================
+       SIX FLOATING GLASS ISLANDS
+       ===================================================================== */
+    /* 1. Top-Left Identity & Canvas Island */
+    .islandTopLeft {
+      position: fixed;
+      top: 14px;
+      left: 14px;
+      z-index: 40;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      height: 44px;
+      padding: 0 8px 0 7px;
+      border-radius: var(--tf-r-panel);
+      max-width: calc(50vw - 120px);
+    }
+    .projNameInput {
+      width: 176px;
+      min-width: 72px;
+      padding: 5px 7px;
+      border: 1px solid transparent;
+      border-radius: var(--tf-r-control);
+      background: transparent;
+      font-size: 13.5px;
+      font-weight: 600;
+      color: var(--tf-text);
+      text-overflow: ellipsis;
+      transition: background-color var(--tf-dur-fast) ease, border-color var(--tf-dur-fast) ease;
+    }
+    .projNameInput:hover { background: var(--tf-glass-pill-track); }
+    .projNameInput:focus {
+      outline: none;
+      background: var(--tf-glass-inset);
+      border-color: var(--tf-accent);
+      box-shadow: 0 0 0 2px var(--tf-accent-soft);
+    }
+    .canvasSwitchWrap {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      overflow: hidden;
+      max-width: 240px;
+      opacity: 1;
+      transition:
+        max-width var(--tf-dur-layout) var(--tf-ease-layout),
+        opacity 200ms ease;
+    }
+    .canvasSwitchWrap.collapsed {
+      max-width: 0;
+      opacity: 0;
+      pointer-events: none;
+    }
+    .canvasTrigger {
+      height: 30px;
+      padding: 0 9px;
+      font-size: 12.5px;
+      max-width: 190px;
+    }
+    .canvasTrigger span {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    /* 2. Top-Center Mode Switcher Island */
+    .islandTopCenter {
+      position: fixed;
+      top: 14px;
+      left: calc((100vw - var(--agent-push)) / 2);
+      transform: translateX(-50%);
+      z-index: 40;
+      height: 44px;
+      display: inline-flex;
+      align-items: center;
+      padding: 4px;
+      border-radius: var(--tf-r-pill);
+      transition: left var(--tf-dur-layout) var(--tf-ease-layout);
+    }
+    .islandTopCenter .seg {
+      border: 0;
+      padding: 0;
+      background: transparent;
+      height: 34px;
+    }
+    .islandTopCenter .segBtn { height: 34px; padding: 0 14px; }
+    .islandTopCenter .segThumb { top: 0; bottom: 0; left: 0; }
+
+    /* 3. Top-Right Agent & System Island */
+    .islandTopRight {
+      position: fixed;
+      top: 14px;
+      right: calc(14px + var(--agent-push));
+      z-index: 40;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      height: 44px;
+      padding: 0 7px 0 6px;
+      border-radius: var(--tf-r-panel);
+      transition: right var(--tf-dur-layout) var(--tf-ease-layout);
+    }
+    .avatarBtn {
+      width: 28px;
+      height: 28px;
+      border-radius: 50%;
+      border: 1px solid var(--tf-line-strong);
+      background: linear-gradient(135deg, #2b3f6e, #48649e);
+      color: #fff;
+      font-size: 11px;
+      font-weight: 600;
+      display: grid;
+      place-items: center;
+      cursor: pointer;
+      margin-left: 2px;
+      transition: transform var(--tf-dur-spring) var(--tf-ease-bouncy);
+    }
+    .avatarBtn:hover { transform: scale(1.08); }
+
+    /* 4. Left-Middle Vertical Utility Island */
+    .islandLeftRail {
+      position: fixed;
+      left: 14px;
+      top: 50%;
+      transform: translateY(-50%);
+      z-index: 42;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 6px;
+      width: 48px;
+      padding: 6px;
+      border-radius: var(--tf-r-panel);
+    }
+    .railBtn {
+      position: relative;
+      width: 34px;
+      height: 34px;
+      padding: 0;
+    }
+    .railIndicator {
+      position: absolute;
+      left: -6px;
+      top: 7px;
+      width: 3px;
+      height: 20px;
+      border-radius: 3px;
+      background: var(--tf-accent);
+      box-shadow: 0 0 8px var(--tf-accent-glow);
+      opacity: 0;
+      transform: scaleY(0.3);
+      transition:
+        opacity 180ms ease,
+        transform 300ms var(--tf-ease-bouncy);
+    }
+    .railBtn.active .railIndicator {
+      opacity: 1;
+      transform: scaleY(1);
+    }
+
+    /* 5. Bottom-Center Core Creation Island */
+    .islandBottomCenter {
+      position: fixed;
+      bottom: 18px;
+      left: var(--bottom-center-left);
+      transform: translateX(var(--bottom-center-tx));
+      z-index: 41;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      height: 44px;
+      padding: 5px;
+      border-radius: var(--tf-r-card);
+      transition:
+        left var(--tf-dur-layout) var(--tf-ease-layout),
+        opacity 200ms ease,
+        transform 280ms var(--tf-ease-snappy);
+    }
+    .islandBottomCenter.hiddenIsland {
+      opacity: 0;
+      pointer-events: none;
+      transform: translateX(var(--bottom-center-tx)) translateY(14px) scale(0.95);
+    }
+
+    /* 6. Bottom-Left Viewport & MiniMap Island */
+    .islandBottomLeft {
+      position: fixed;
+      bottom: 18px;
+      left: calc(14px + var(--asset-drawer-offset));
+      z-index: 40;
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      padding: 5px;
+      border-radius: var(--tf-r-card);
+      transition:
+        left var(--tf-dur-layout) var(--tf-ease-layout),
+        opacity 200ms ease,
+        transform 280ms var(--tf-ease-snappy);
+    }
+    .islandBottomLeft.hiddenIsland {
+      opacity: 0;
+      pointer-events: none;
+      transform: translateY(14px) scale(0.95);
+    }
+    .zoomLabel {
+      min-width: 44px;
+      padding: 0 6px;
+      font-size: 11.5px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* MiniMap pops right above Bottom-Left Island */
+    .miniMapCard {
+      position: fixed;
+      bottom: 70px;
+      left: calc(14px + var(--asset-drawer-offset));
+      z-index: 39;
+      width: 210px;
+      height: 132px;
+      padding: 8px;
+      border-radius: var(--tf-r-card);
+      transform-origin: bottom left;
+      transition:
+        left var(--tf-dur-layout) var(--tf-ease-layout),
+        opacity 200ms ease,
+        transform 300ms var(--tf-ease-bouncy);
+    }
+    .miniMapCard.closed {
+      opacity: 0;
+      pointer-events: none;
+      transform: translateY(10px) scale(0.9);
+    }
+    .miniMapInner {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      border-radius: var(--tf-r-chip);
+      background: var(--tf-glass-inset);
+      overflow: hidden;
+    }
+    .miniNode {
+      position: absolute;
+      border-radius: 3px;
+      background: var(--tf-text-3);
+      opacity: 0.45;
+    }
+    .miniNode.selected { background: var(--tf-accent); opacity: 0.85; }
+    .miniViewport {
+      position: absolute;
+      border: 1px solid var(--tf-accent);
+      background: var(--tf-accent-soft);
+      border-radius: 3px;
+      pointer-events: none;
+    }
+
+    /* =====================================================================
+       LEFT COMPACT ASSET LIBRARY DRAWER
+       ===================================================================== */
+    .assetDrawer {
+      position: fixed;
+      left: 74px;
+      top: 68px;
+      bottom: 14px;
+      width: var(--drawer-w);
+      z-index: 44;
+      display: flex;
+      flex-direction: column;
+      border-radius: var(--tf-r-panel);
+      overflow: visible;
+      transform-origin: left center;
+      transition:
+        opacity 220ms ease,
+        transform 340ms var(--tf-ease-bouncy);
+    }
+    .assetDrawer.closed {
+      opacity: 0;
+      pointer-events: none;
+      transform: translateX(-20px) scale(0.96);
+    }
+    .drawerInner {
+      display: flex;
+      flex-direction: column;
+      width: 100%;
+      height: 100%;
+      border-radius: inherit;
+      overflow: hidden;
+    }
+    .drawerResize {
+      position: absolute;
+      top: 12px;
+      right: -4px;
+      bottom: 12px;
+      width: 8px;
+      cursor: ew-resize;
+      z-index: 5;
+      border-radius: 4px;
+    }
+    .drawerResize:hover::after {
+      content: "";
+      position: absolute;
+      top: 30%;
+      bottom: 30%;
+      left: 3px;
+      width: 2px;
+      border-radius: 2px;
+      background: var(--tf-accent);
+    }
+    .drawerHeader {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 10px 10px 8px;
+      border-bottom: 1px solid var(--tf-line-soft);
+    }
+    .ownerDot {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 11px;
+      color: var(--tf-text-2);
+      padding: 0 4px;
+      white-space: nowrap;
+    }
+    .ownerDot i {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--tf-accent);
+    }
+    .ownerDot.personal i { background: var(--tf-type-audio); }
+    .drawerControls {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      padding: 8px 10px 10px;
+      border-bottom: 1px solid var(--tf-line-soft);
+    }
+    .searchBox {
+      position: relative;
+      display: flex;
+      align-items: center;
+      flex: 1;
+      height: 30px;
+      padding: 0 9px;
+      gap: 6px;
+      border: 1px solid var(--tf-line);
+      border-radius: var(--tf-r-control);
+      background: var(--tf-glass-inset);
+      transition: border-color var(--tf-dur-fast) ease, box-shadow var(--tf-dur-fast) ease;
+    }
+    .searchBox:focus-within {
+      border-color: var(--tf-accent);
+      box-shadow: 0 0 0 2px var(--tf-accent-soft);
+    }
+    .searchBox svg { color: var(--tf-text-3); flex-shrink: 0; }
+    .searchBox input {
+      flex: 1;
+      min-width: 0;
+      border: 0;
+      background: transparent;
+      font-size: 12px;
+      color: var(--tf-text);
+      outline: none;
+    }
+    .searchBox input::placeholder { color: var(--tf-text-3); }
+    .filterStrip {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+    }
+    .catTrigger {
+      height: 26px;
+      padding: 0 8px;
+      font-size: 11.5px;
+      max-width: 118px;
+    }
+    .catTrigger span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .mediaIconGroup {
+      display: inline-flex;
+      align-items: center;
+      gap: 2px;
+      margin-left: auto;
+    }
+    .drawerScroll {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      padding: 10px;
+    }
+    .drawerGrid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 9px;
+    }
+    .drawerList {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .drawerFooter {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 8px 10px;
+      border-top: 1px solid var(--tf-line-soft);
+      background: var(--tf-glass-inset);
+    }
+    .badgeCount {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 18px;
+      height: 18px;
+      padding: 0 5px;
+      border-radius: var(--tf-r-pill);
+      background: var(--tf-accent);
+      color: #fff;
+      font-size: 10.5px;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* Asset Card (shared look between Drawer & Full台) */
+    .assetCard {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      border: 1px solid var(--tf-line);
+      border-radius: var(--tf-r-card);
+      background: var(--tf-glass-card);
+      overflow: hidden;
+      cursor: grab;
+      transition:
+        transform 240ms var(--tf-ease-bouncy),
+        border-color var(--tf-dur-fast) ease,
+        box-shadow 200ms ease;
+    }
+    .assetCard:active { cursor: grabbing; }
+    .assetCard:hover {
+      transform: translateY(-2px);
+      border-color: var(--tf-line-strong);
+      box-shadow: var(--tf-shadow-node);
+    }
+    .assetCard.selected {
+      border-color: var(--tf-accent);
+      box-shadow: 0 0 0 2px var(--tf-accent-soft);
+    }
+    .assetThumb {
+      position: relative;
+      height: 104px;
+      width: 100%;
+      display: grid;
+      place-items: center;
+      overflow: hidden;
+    }
+    .assetCard.listRow {
+      flex-direction: row;
+      align-items: center;
+      gap: 10px;
+      padding: 6px 8px;
+      cursor: grab;
+    }
+    .assetCard.listRow .assetThumb {
+      width: 44px;
+      height: 44px;
+      border-radius: var(--tf-r-chip);
+      flex-shrink: 0;
+    }
+    .assetCard.listRow .assetHoverActions {
+      position: static;
+      opacity: 1;
+      transform: none;
+      margin-left: auto;
+      background: transparent;
+      padding: 0;
+    }
+    .assetHoverActions {
+      position: absolute;
+      inset: auto 6px 6px 6px;
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 4px;
+      opacity: 0;
+      transform: translateY(4px);
+      transition: opacity 160ms ease, transform 220ms var(--tf-ease-bouncy);
+    }
+    .assetCard:hover .assetHoverActions, .assetCard:focus-within .assetHoverActions {
+      opacity: 1;
+      transform: translateY(0);
+    }
+    .cardActBtn {
+      width: 24px;
+      height: 24px;
+      border: 1px solid rgba(255, 255, 255, 0.24);
+      border-radius: 7px;
+      background: rgba(14, 16, 22, 0.72);
+      color: #fff;
+      display: grid;
+      place-items: center;
+      cursor: pointer;
+      backdrop-filter: blur(8px);
+      transition: transform 180ms var(--tf-ease-bouncy), background-color 140ms ease;
+    }
+    .cardActBtn:hover { background: var(--tf-accent); transform: scale(1.08); }
+    .cardActBtn.starred { color: #f0ae4a; }
+    .cardCheck {
+      position: absolute;
+      top: 7px;
+      left: 7px;
+      width: 19px;
+      height: 19px;
+      border-radius: 6px;
+      border: 1px solid rgba(255, 255, 255, 0.42);
+      background: rgba(10, 12, 18, 0.56);
+      color: #fff;
+      display: grid;
+      place-items: center;
+      cursor: pointer;
+      opacity: 0;
+      transition: opacity 150ms ease, background-color 150ms ease, transform 200ms var(--tf-ease-bouncy);
+    }
+    .assetCard:hover .cardCheck, .assetCard.selected .cardCheck { opacity: 1; }
+    .assetCard.selected .cardCheck {
+      background: var(--tf-accent);
+      border-color: var(--tf-accent);
+      transform: scale(1.06);
+    }
+    .typeCorner {
+      position: absolute;
+      top: 7px;
+      right: 7px;
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      box-shadow: 0 0 0 2px rgba(10, 12, 18, 0.5);
+    }
+    .assetMeta {
+      padding: 7px 9px 8px;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      min-width: 0;
+      flex: 1;
+    }
+    .assetName {
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--tf-text);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .assetSub {
+      font-size: 10.5px;
+      color: var(--tf-text-3);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    /* =====================================================================
+       INSET FLOATING GLASS AGENT PANEL (DOCKED ↔ FLOATING)
+       ===================================================================== */
+    .agentPanel {
+      position: fixed;
+      z-index: 46;
+      display: flex;
+      flex-direction: column;
+      border-radius: var(--tf-r-panel);
+      overflow: visible;
+      transform-origin: right center;
+      transition:
+        top var(--tf-dur-layout) var(--tf-ease-layout),
+        right var(--tf-dur-layout) var(--tf-ease-layout),
+        bottom var(--tf-dur-layout) var(--tf-ease-layout),
+        left var(--tf-dur-layout) var(--tf-ease-layout),
+        width var(--tf-dur-layout) var(--tf-ease-layout),
+        height var(--tf-dur-layout) var(--tf-ease-layout),
+        opacity 200ms ease,
+        transform 320ms var(--tf-ease-snappy);
+    }
+    .agentPanel.docked {
+      top: 12px;
+      right: 12px;
+      bottom: 12px;
+      width: var(--agent-w);
+    }
+    .agentPanel.floating {
+      top: 76px;
+      right: 28px;
+      width: 368px;
+      height: min(74vh, 660px);
+    }
+    .agentPanel.closed {
+      opacity: 0;
+      pointer-events: none;
+      transform: translateX(26px) scale(0.96);
+    }
+    .agentInner {
+      display: flex;
+      flex-direction: column;
+      width: 100%;
+      height: 100%;
+      border-radius: inherit;
+      overflow: hidden;
+    }
+    .agentResizeLeft {
+      position: absolute;
+      top: 14px;
+      bottom: 14px;
+      left: -4px;
+      width: 8px;
+      cursor: ew-resize;
+      z-index: 6;
+    }
+    .agentResizeLeft:hover::after {
+      content: "";
+      position: absolute;
+      top: 32%;
+      bottom: 32%;
+      left: 3px;
+      width: 2px;
+      border-radius: 2px;
+      background: var(--tf-accent);
+    }
+    .agentHeader {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      height: 48px;
+      padding: 0 10px 0 14px;
+      border-bottom: 1px solid var(--tf-line-soft);
+      flex-shrink: 0;
+    }
+    .agentPanel.floating .agentHeader { cursor: grab; user-select: none; }
+    .agentPanel.floating .agentHeader:active { cursor: grabbing; }
+    .agentBadge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--tf-text);
+      margin-right: auto;
+    }
+    .agentBadgeDot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--tf-accent);
+      box-shadow: 0 0 8px var(--tf-accent-glow);
+    }
+    .agentMessages {
+      flex: 1;
+      overflow-y: auto;
+      padding: 14px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .userBubble {
+      align-self: flex-end;
+      max-width: 86%;
+      padding: 9px 12px;
+      border-radius: 13px 13px 4px 13px;
+      border: 1px solid var(--tf-bubble-border);
+      background: var(--tf-bubble);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12);
+      font-size: 12.5px;
+      line-height: 1.55;
+      color: var(--tf-text);
+    }
+    .agentReply {
+      font-size: 12.5px;
+      line-height: 1.65;
+      color: var(--tf-text-msg);
+    }
+    .agentReply p { margin: 0 0 8px; }
+    .agentToolCard {
+      padding: 9px 11px;
+      border-radius: var(--tf-r-control);
+      border: 1px solid var(--tf-line-soft);
+      background: var(--tf-glass-inset);
+      font-size: 11.5px;
+      color: var(--tf-text-2);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .agentToolCard > span:not(.ok) {
+      flex: 1;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .agentToolCard .ok {
+      color: var(--tf-success);
+      font-weight: 600;
+      margin-left: auto;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .agentComposerWrap {
+      padding: 10px 12px 12px;
+      border-top: 1px solid var(--tf-line-soft);
+    }
+    .agentComposer {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      padding: 10px 11px;
+      border-radius: var(--tf-r-card);
+      border: 1px solid var(--tf-line);
+      background: var(--tf-glass-inset);
+      transition: border-color var(--tf-dur-fast) ease, box-shadow var(--tf-dur-fast) ease;
+    }
+    .agentComposer:focus-within {
+      border-color: var(--tf-accent);
+      box-shadow: 0 0 0 3px var(--tf-accent-soft);
+    }
+    .agentComposer textarea {
+      width: 100%;
+      resize: none;
+      border: 0;
+      background: transparent;
+      font-size: 12.5px;
+      line-height: 1.5;
+      min-height: 44px;
+      outline: none;
+      color: var(--tf-text);
+    }
+    .agentComposerFooter {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .composerHint { font-size: 11px; color: var(--tf-text-3); }
+
+    /* =====================================================================
+       DOCUMENT MODE (TRANSPARENT SAFE AREA + ROUNDED GLASS DOCKVIEW)
+       ===================================================================== */
+    .documentStage {
+      position: absolute;
+      inset: 0;
+      padding: 66px calc(14px + var(--agent-push)) 14px 74px;
+      transition:
+        padding-right var(--tf-dur-layout) var(--tf-ease-layout),
+        opacity 220ms ease;
+    }
+    .documentStage.closed { opacity: 0; pointer-events: none; visibility: hidden; }
+    .docShell {
+      width: 100%;
+      height: 100%;
+      display: grid;
+      grid-template-columns: 244px minmax(0, 1fr);
+      border-radius: var(--tf-r-panel);
+      overflow: hidden;
+    }
+    .docTree {
+      border-right: 1px solid var(--tf-line-soft);
+      background: var(--tf-glass-bar);
+      display: flex;
+      flex-direction: column;
+      padding: 12px 10px;
+      gap: 4px;
+    }
+    .docTreeHead {
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--tf-text-3);
+      letter-spacing: 0.06em;
+      padding: 0 8px 6px;
+    }
+    .docTreeItem {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      height: 32px;
+      padding: 0 9px;
+      border: 0;
+      border-radius: var(--tf-r-control);
+      background: transparent;
+      color: var(--tf-text-2);
+      font-size: 12.5px;
+      cursor: pointer;
+      text-align: left;
+      transition: background-color 140ms ease, color 140ms ease;
+    }
+    .docTreeItem:hover { background: var(--tf-glass-pill-track); color: var(--tf-text); }
+    .docTreeItem.active { background: var(--tf-accent-soft); color: var(--tf-accent); font-weight: 500; }
+    .docTreeItem.indent { padding-left: 24px; }
+    .docEditorCol { display: flex; flex-direction: column; min-width: 0; }
+    .docTabBar {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      height: 40px;
+      padding: 0 10px;
+      border-bottom: 1px solid var(--tf-line-soft);
+      background: var(--tf-glass-inset);
+    }
+    .docTab {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      height: 28px;
+      padding: 0 11px;
+      border: 1px solid transparent;
+      border-radius: var(--tf-r-control);
+      background: transparent;
+      color: var(--tf-text-2);
+      font-size: 12px;
+      cursor: pointer;
+    }
+    .docTab.active {
+      border-color: var(--tf-line);
+      background: var(--tf-glass-card);
+      color: var(--tf-text);
+      font-weight: 500;
+    }
+    .docEditorBody {
+      flex: 1;
+      overflow-y: auto;
+      padding: 28px 40px;
+      max-width: 780px;
+      line-height: 1.95;
+      font-size: 13.5px;
+      color: var(--tf-text-msg);
+    }
+    .docEditorBody h2 { font-size: 20px; font-weight: 600; color: var(--tf-text); margin: 0 0 14px; letter-spacing: -0.3px; }
+    .docEditorBody h3 { font-size: 14px; font-weight: 600; color: var(--tf-text); margin: 20px 0 8px; }
+    .docEditorBody p { margin: 0 0 10px; }
+
+    /* =====================================================================
+       HOME PERSONAL ASSET LIBRARY VIEW (/home)
+       ===================================================================== */
+    #homeView {
+      position: absolute;
+      inset: 0;
+      z-index: 2;
+      display: flex;
+      background: var(--tf-bg);
+    }
+    .homeSidebar {
+      width: var(--home-sidebar-w);
+      flex-shrink: 0;
+      display: flex;
+      flex-direction: column;
+      padding: 14px 12px;
+      border-right: 1px solid var(--tf-line-soft);
+      background: var(--tf-glass-bar);
+      backdrop-filter: var(--tf-blur-bar);
+    }
+    .homeBrandRow {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      padding: 2px 4px 18px;
+      font-size: 16px;
+      font-weight: 600;
+      letter-spacing: -0.3px;
+    }
+    .homeNavBtn {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      height: 36px;
+      padding: 0 11px;
+      border: 0;
+      border-radius: var(--tf-r-control);
+      background: transparent;
+      color: var(--tf-text-2);
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+      margin-bottom: 3px;
+      transition: background-color 150ms ease, color 150ms ease;
+    }
+    .homeNavBtn:hover { background: var(--tf-glass-pill-track); color: var(--tf-text); }
+    .homeNavBtn.active { background: var(--tf-accent-soft); color: var(--tf-accent); }
+    .homeMainCol {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    .homeUtilBar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      height: 54px;
+      padding: 0 24px;
+      border-bottom: 1px solid var(--tf-line-soft);
+    }
+    .homeContent {
+      flex: 1;
+      min-height: 0;
+      padding: 20px 24px;
+      overflow: hidden;
+      display: flex;
+    }
+
+    /* =====================================================================
+       DUAL-COLUMN FULL ASSET WORKBENCH (shared by Modal & /home)
+       ===================================================================== */
+    .fullAssetWorkbench {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      width: 100%;
+      height: 100%;
+      min-height: 0;
+      border: 1px solid var(--tf-line);
+      border-radius: var(--tf-r-panel);
+      background: var(--tf-glass-card);
+      backdrop-filter: var(--tf-blur-card);
+      overflow: hidden;
+    }
+    .fullHeader {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 14px 18px;
+      border-bottom: 1px solid var(--tf-line-soft);
+      flex-shrink: 0;
+    }
+    .fullTitle {
+      font-size: 16px;
+      font-weight: 600;
+      color: var(--tf-text);
+      margin: 0;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .countPill {
+      font-size: 11px;
+      font-weight: 500;
+      padding: 2px 8px;
+      border-radius: var(--tf-r-pill);
+      background: var(--tf-glass-pill-track);
+      color: var(--tf-text-2);
+      font-variant-numeric: tabular-nums;
+    }
+    .fullBody {
+      flex: 1;
+      min-height: 0;
+      display: grid;
+      grid-template-columns: 224px minmax(0, 1fr);
+    }
+    .fullSidebar {
+      border-right: 1px solid var(--tf-line-soft);
+      background: var(--tf-glass-inset);
+      padding: 12px 10px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .navSectionTitle {
+      font-size: 10.5px;
+      font-weight: 600;
+      letter-spacing: 0.08em;
+      color: var(--tf-text-3);
+      padding: 0 8px 4px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .sideNavItem {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      width: 100%;
+      height: 30px;
+      padding: 0 9px;
+      border: 0;
+      border-radius: var(--tf-r-control);
+      background: transparent;
+      color: var(--tf-text-2);
+      font-size: 12.5px;
+      cursor: pointer;
+      text-align: left;
+      transition: background-color 140ms ease, color 140ms ease;
+    }
+    .sideNavItem:hover { background: var(--tf-glass-pill-track); color: var(--tf-text); }
+    .sideNavItem.active { background: var(--tf-accent-soft); color: var(--tf-accent); font-weight: 500; }
+    .sideNavItem .nCount { margin-left: auto; font-size: 11px; color: var(--tf-text-3); font-variant-numeric: tabular-nums; }
+    .sideNavItem.active .nCount { color: var(--tf-accent); }
+    .fullMain {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+      min-height: 0;
+    }
+    .fullToolbar {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+      padding: 10px 16px;
+      border-bottom: 1px solid var(--tf-line-soft);
+      flex-shrink: 0;
+    }
+    .filterPill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      height: 27px;
+      padding: 0 10px;
+      border: 1px solid var(--tf-line);
+      border-radius: var(--tf-r-pill);
+      background: transparent;
+      color: var(--tf-text-2);
+      font-size: 12px;
+      cursor: pointer;
+      transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+    }
+    .filterPill:hover { background: var(--tf-glass-pill-track); color: var(--tf-text); }
+    .filterPill.active { background: var(--tf-accent-soft); border-color: var(--tf-accent-ring); color: var(--tf-accent); }
+    .fullGridScroll {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      padding: 16px 16px 84px;
+    }
+    .fullGrid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(var(--tile-min, 178px), 1fr));
+      gap: 12px;
+    }
+    .fullGrid.masonry {
+      display: block;
+      column-count: 4;
+      column-gap: 12px;
+    }
+    .fullGrid.masonry .assetCard {
+      break-inside: avoid;
+      margin-bottom: 12px;
+    }
+    .fullGrid.list {
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+
+    /* Floating Batch Action Pill (NO layout push!) */
+    .floatingBatchBar {
+      position: absolute;
+      left: 50%;
+      bottom: 16px;
+      transform: translateX(-50%) translateY(0);
+      z-index: 12;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 8px 6px 14px;
+      border-radius: var(--tf-r-pill);
+      transition:
+        opacity 200ms ease,
+        transform 320ms var(--tf-ease-bouncy);
+    }
+    .floatingBatchBar.closed {
+      opacity: 0;
+      pointer-events: none;
+      transform: translateX(-50%) translateY(20px) scale(0.92);
+    }
+    .batchLabel { font-size: 12px; font-weight: 600; color: var(--tf-accent); margin-right: 4px; }
+
+    /* =====================================================================
+       POPOVERS & MODALS
+       ===================================================================== */
+    .popoverPanel {
+      position: fixed;
+      z-index: 90;
+      min-width: 210px;
+      padding: 6px;
+      border-radius: var(--tf-r-card);
+      transform-origin: top left;
+      animation: popIn 220ms var(--tf-ease-bouncy);
+    }
+    @keyframes popIn {
+      from { opacity: 0; transform: translateY(-6px) scale(0.95); }
+      to { opacity: 1; transform: translateY(0) scale(1); }
+    }
+    .popItem {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      width: 100%;
+      height: 32px;
+      padding: 0 9px;
+      border: 0;
+      border-radius: var(--tf-r-control);
+      background: transparent;
+      color: var(--tf-text-2);
+      font-size: 12.5px;
+      text-align: left;
+      cursor: pointer;
+      transition: background-color 120ms ease, color 120ms ease;
+    }
+    .popItem:hover { background: var(--tf-glass-pill-active); color: var(--tf-text); }
+    .popItem.active { background: var(--tf-accent-soft); color: var(--tf-accent); }
+    .popHead {
+      font-size: 10.5px;
+      font-weight: 600;
+      letter-spacing: 0.06em;
+      color: var(--tf-text-3);
+      padding: 6px 9px 3px;
+    }
+
+    .modalScrim {
+      position: fixed;
+      inset: 0;
+      z-index: 120;
+      display: grid;
+      place-items: center;
+      background: var(--tf-scrim-modal);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      animation: fadeIn 180ms ease;
+    }
+    @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+    .modalPanel {
+      border: 1px solid var(--tf-line-strong);
+      border-radius: var(--tf-r-dialog);
+      background: var(--tf-glass-elevated);
+      backdrop-filter: var(--tf-blur-popover);
+      -webkit-backdrop-filter: var(--tf-blur-popover);
+      box-shadow: inset 0 1px 0 var(--tf-specular-top), var(--tf-shadow-modal);
+      overflow: hidden;
+      animation: modalIn 280ms var(--tf-ease-bouncy);
+    }
+    @keyframes modalIn {
+      from { opacity: 0; transform: translateY(14px) scale(0.96); }
+      to { opacity: 1; transform: translateY(0) scale(1); }
+    }
+    .modalHead {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 14px 18px;
+      border-bottom: 1px solid var(--tf-line-soft);
+      font-size: 15px;
+      font-weight: 600;
+    }
+    .modalCloseFull {
+      width: min(1180px, calc(100vw - 48px));
+      height: min(760px, calc(100dvh - 64px));
+    }
+
+    /* Preview Dialog */
+    .previewGrid {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 310px;
+      width: min(940px, calc(100vw - 48px));
+      height: min(620px, calc(100dvh - 72px));
+    }
+    .previewStage {
+      background: #05070c;
+      display: grid;
+      place-items: center;
+      position: relative;
+      padding: 28px;
+    }
+    .previewArtLarge {
+      width: 100%;
+      height: 100%;
+      border-radius: var(--tf-r-card);
+      display: grid;
+      place-items: center;
+      overflow: hidden;
+    }
+    .previewMeta {
+      padding: 16px 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      border-left: 1px solid var(--tf-line-soft);
+      overflow-y: auto;
+    }
+    .metaRow { display: flex; flex-direction: column; gap: 5px; }
+    .metaLabel { font-size: 11px; color: var(--tf-text-3); font-weight: 600; letter-spacing: 0.04em; }
+    .chipList { display: flex; flex-wrap: wrap; gap: 5px; }
+    .infoChip {
+      padding: 3px 9px;
+      border-radius: var(--tf-r-pill);
+      border: 1px solid var(--tf-line);
+      background: var(--tf-glass-inset);
+      font-size: 11.5px;
+      color: var(--tf-text-2);
+    }
+
+    /* Toast */
+    .toast {
+      position: fixed;
+      top: 70px;
+      left: 50%;
+      transform: translateX(-50%) translateY(-10px);
+      z-index: 200;
+      padding: 8px 16px;
+      border-radius: var(--tf-r-pill);
+      font-size: 12.5px;
+      font-weight: 500;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 180ms ease, transform 280ms var(--tf-ease-bouncy);
+    }
+    .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+    /* Drop zone indicator when dragging asset onto canvas */
+    .canvasStage.dragOver::after {
+      content: "松开以将素材加入画布";
+      position: fixed;
+      bottom: 84px;
+      left: 50%;
+      transform: translateX(-50%);
+      padding: 9px 18px;
+      border-radius: var(--tf-r-pill);
+      background: var(--tf-accent);
+      color: #fff;
+      font-size: 12.5px;
+      font-weight: 600;
+      box-shadow: var(--tf-shadow-cta);
+      z-index: 60;
+      pointer-events: none;
+    }
+
+    /* Reduced Motion */
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="appShell">
+    <!-- ==================== Ambient Backdrop ==================== -->
+    <div class="ambientBackdrop" aria-hidden="true">
+      <div class="ambientOrb orb1"></div>
+      <div class="ambientOrb orb2"></div>
+      <div class="ambientOrb orb3"></div>
+      <div class="canvasDotGrid"></div>
+    </div>
+
+    <!-- ==================== WORKSPACE VIEW (/workspace) ==================== -->
+    <div id="workspaceView">
+      <!-- Full-bleed Canvas Stage -->
+      <section id="canvasStage" class="canvasStage" aria-label="节点画布">
+        <div id="canvasWorld" class="canvasWorld">
+          <svg id="canvasEdgesSvg" class="canvasEdgesSvg" width="4000" height="3000"></svg>
+          <div id="canvasNodesLayer"></div>
+        </div>
+      </section>
+
+      <!-- Document Mode (Transparent Safe Area + Rounded Glass Dockview) -->
+      <section id="documentStage" class="documentStage closed" aria-label="文档工作区">
+        <div class="docShell glassIsland">
+          <aside class="docTree" aria-label="工作区文件">
+            <div class="docTreeHead">工作区文件</div>
+            <button class="docTreeItem active" type="button" data-doc="ep1">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M14 3v4a1 1 0 0 0 1 1h4"/><path d="M17 21H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h7l5 5v11a2 2 0 0 1-2 2z"/></svg>
+              <span>第一集剧本.md</span>
+            </button>
+            <button class="docTreeItem" type="button" data-doc="char">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M14 3v4a1 1 0 0 0 1 1h4"/><path d="M17 21H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h7l5 5v11a2 2 0 0 1-2 2z"/></svg>
+              <span>角色小传 · 林汐.md</span>
+            </button>
+            <div class="docTreeHead" style="margin-top: 12px;">画布节点</div>
+            <button class="docTreeItem" type="button" data-doc="node">
+              <span class="typeDot dot-text"></span>
+              <span>第一集剧本（节点）</span>
+            </button>
+          </aside>
+          <div class="docEditorCol">
+            <div class="docTabBar">
+              <button class="docTab active" type="button" data-doc-tab="ep1">第一集剧本.md</button>
+              <button class="docTab" type="button" data-doc-tab="char">角色小传 · 林汐.md</button>
+            </div>
+            <article id="docEditorBody" class="docEditorBody"></article>
+          </div>
+        </div>
+      </section>
+
+      <!-- Island 1: Top-Left Identity & Canvas Switcher -->
+      <header class="islandTopLeft glassIsland" aria-label="项目与画布">
+        <button id="goHomeLogo" class="brandLogoBtn" type="button" title="返回项目台 / 预览首页个人素材库" aria-label="返回项目台">
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" aria-hidden="true">
+            <g transform="translate(256 260) scale(1.05) translate(-512 -512)">
+              <defs><mask id="logoMask1"><rect x="-200" y="-200" width="1424" height="1424" fill="white"/><polygon points="418,320 454,320 384,460 348,460" fill="black"/><polygon points="528,320 564,320 494,460 458,460" fill="black"/><polygon points="638,320 674,320 604,460 568,460" fill="black"/></mask></defs>
+              <g transform="rotate(-12 312 422)" mask="url(#logoMask1)"><rect x="312" y="364" width="400" height="58" rx="12" ry="12" fill="#CFE0FF"/></g>
+              <path d="M 312 456 Q 312 444 324 444 L 554 444 L 496 502 L 370 502 L 370 670 L 654 670 L 654 534 L 506 534 L 596 444 L 700 444 Q 712 444 712 456 L 712 716 Q 712 728 700 728 L 324 728 Q 312 728 312 716 Z" fill="#CFE0FF"/>
+            </g>
+          </svg>
+        </button>
+        <input id="projectNameInput" class="projNameInput" value="潮汐盛夏 · 短剧第一季" aria-label="项目名称" spellcheck="false" />
+        <div id="canvasSwitchWrap" class="canvasSwitchWrap">
+          <span class="islandSep" aria-hidden="true"></span>
+          <button id="canvasSwitchBtn" class="lbtn subtle canvasTrigger" type="button" aria-label="切换画布" aria-haspopup="menu">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="6" height="6" rx="1"/><rect x="15" y="15" width="6" height="6" rx="1"/><path d="M9 6h3a2 2 0 0 1 2 2v8a2 2 0 0 0 2 2"/></svg>
+            <span id="currentCanvasLabel">画布1 · 第一集分镜</span>
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"/></svg>
+          </button>
+        </div>
+      </header>
+
+      <!-- Island 2: Top-Center Mode Switcher -->
+      <div class="islandTopCenter glassIsland" role="tablist" aria-label="切换面板">
+        <div id="modeSeg" class="seg">
+          <div class="segThumb"></div>
+          <button class="segBtn active" type="button" role="tab" data-panel="canvas" aria-selected="true">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/><path d="M10 6.5h4a2.5 2.5 0 0 1 2.5 2.5v5"/></svg>
+            <span>画布</span>
+          </button>
+          <button class="segBtn" type="button" role="tab" data-panel="document" aria-selected="false">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M14 3v4a1 1 0 0 0 1 1h4"/><path d="M17 21H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h7l5 5v11a2 2 0 0 1-2 2z"/></svg>
+            <span>文档</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Island 3: Top-Right Agent & System Island -->
+      <div class="islandTopRight glassIsland" aria-label="助手与系统操作">
+        <button id="agentToggleBtn" class="lbtn agentOrb iconOnly active" type="button" data-motion="spark" title="TakeOne Agent" aria-label="TakeOne Agent" aria-expanded="true">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M12 3l1.9 5.8a2 2 0 0 0 1.3 1.3L21 12l-5.8 1.9a2 2 0 0 0-1.3 1.3L12 21l-1.9-5.8a2 2 0 0 0-1.3-1.3L3 12l5.8-1.9a2 2 0 0 0 1.3-1.3L12 3z"/></svg>
+        </button>
+        <span class="islandSep" aria-hidden="true"></span>
+        <button class="lbtn subtle iconSm" type="button" title="项目成员" aria-label="项目成员" onclick="showToast('项目成员：当前 3 人协作')">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+        </button>
+        <button class="lbtn subtle iconSm" type="button" title="设置" aria-label="设置" onclick="showToast('打开全局设置中心')">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        </button>
+        <button class="lbtn subtle iconSm" type="button" title="使用手册" aria-label="使用手册" onclick="showToast('打开 TakeOne 使用手册')">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3"/><path d="M12 17h.01"/></svg>
+        </button>
+        <button id="themeToggleBtn" class="lbtn subtle iconSm" type="button" title="切换深浅主题" aria-label="切换深浅主题">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+        </button>
+        <button id="previewHomeBtn" class="avatarBtn" type="button" title="预览首页个人素材库 (/home)" aria-label="预览首页个人素材库">汐</button>
+      </div>
+
+      <!-- Island 4: Left-Middle Vertical Utility Island -->
+      <nav class="islandLeftRail glassIsland" aria-label="工作台辅助入口">
+        <button id="railAssetsBtn" class="lbtn subtle iconOnly railBtn" type="button" title="素材库" aria-label="素材库" aria-expanded="false">
+          <span class="railIndicator" aria-hidden="true"></span>
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="9.5" r="1.5"/><path d="m21 15-4.5-4.5L7 20"/></svg>
+        </button>
+        <button id="railQuickOpenBtn" class="lbtn subtle iconOnly railBtn" type="button" title="快速打开 (Ctrl+P)" aria-label="快速打开">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.35-4.35"/></svg>
+        </button>
+        <button class="lbtn subtle iconOnly railBtn" type="button" title="技能与模型" aria-label="技能与模型" onclick="showToast('打开技能与模型配置')">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+        </button>
+      </nav>
+
+      <!-- Island 5: Bottom-Center Core Creation Island -->
+      <div id="islandBottomCenter" class="islandBottomCenter glassIsland" role="toolbar" aria-label="画布核心工具">
+        <button id="addNodeBtn" class="lbtn primary" type="button" data-motion="rotate" aria-label="添加节点" aria-haspopup="menu">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 5v14M5 12h14"/></svg>
+          <span>添加节点</span>
+        </button>
+        <span class="islandSep" aria-hidden="true"></span>
+        <button id="toolMoveBtn" class="lbtn subtle iconOnly active" type="button" aria-pressed="true" title="移动与选择" aria-label="移动工具">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m4 4 7 17 2.5-7.5L21 11 4 4z"/></svg>
+        </button>
+        <button id="toolHandBtn" class="lbtn subtle iconOnly" type="button" aria-pressed="false" title="抓手平移画布" aria-label="抓手工具">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M18 11V6a2 2 0 0 0-4 0v5"/><path d="M14 10V4a2 2 0 0 0-4 0v6"/><path d="M10 10.5V6a2 2 0 0 0-4 0v8"/><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15"/></svg>
+        </button>
+      </div>
+
+      <!-- Island 6: Bottom-Left Viewport & MiniMap Island -->
+      <div id="islandBottomLeft" class="islandBottomLeft glassIsland" role="toolbar" aria-label="视口控制">
+        <button id="arrangeBtn" class="lbtn subtle iconSm" type="button" title="整理画布" aria-label="整理画布">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="6" height="5" rx="1"/><rect x="15" y="4" width="6" height="5" rx="1"/><rect x="9" y="15" width="6" height="5" rx="1"/><path d="M6 9v3h12V9M12 12v3"/></svg>
+        </button>
+        <button id="miniMapToggleBtn" class="lbtn subtle iconSm" type="button" aria-pressed="false" title="小地图" aria-label="小地图">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 6l6-3 6 3 6-3v15l-6 3-6-3-6 3V6z"/><path d="M9 3v15M15 6v15"/></svg>
+        </button>
+        <button id="snapToggleBtn" class="lbtn subtle iconSm" type="button" aria-pressed="false" title="网格吸附" aria-label="网格吸附">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 10v3a8 8 0 0 0 16 0v-3"/><path d="M4 6h4v4H4zM16 6h4v4h-4z"/></svg>
+        </button>
+        <button id="edgesToggleBtn" class="lbtn subtle iconSm active" type="button" aria-pressed="true" title="连线显隐" aria-label="连线显隐">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="5" cy="18" r="2"/><circle cx="19" cy="6" r="2"/><path d="M7 18h4a4 4 0 0 0 4-4v-4a4 4 0 0 1 2-3.5"/></svg>
+        </button>
+        <button id="fitViewBtn" class="lbtn subtle iconSm" type="button" title="适应视图" aria-label="适应视图">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 9V6a2 2 0 0 1 2-2h3M15 4h3a2 2 0 0 1 2 2v3M20 15v3a2 2 0 0 1-2 2h-3M9 20H6a2 2 0 0 1-2-2v-3"/><circle cx="12" cy="12" r="2"/></svg>
+        </button>
+        <span class="islandSep" style="height: 15px;" aria-hidden="true"></span>
+        <button id="zoomLabelBtn" class="lbtn subtle zoomLabel" type="button" title="重置缩放 100%" aria-label="缩放比例">100%</button>
+      </div>
+
+      <!-- MiniMap Card -->
+      <div id="miniMapCard" class="miniMapCard glassIsland closed" aria-label="画布小地图">
+        <div id="miniMapInner" class="miniMapInner"></div>
+      </div>
+
+      <!-- Left Compact Asset Library Drawer -->
+      <aside id="assetDrawer" class="assetDrawer glassIsland closed" aria-label="素材库抽屉">
+        <div id="drawerResizeHandle" class="drawerResize" title="拖拽调整宽度" aria-hidden="true"></div>
+        <div class="drawerInner">
+          <div class="drawerHeader">
+            <div id="drawerScopeSeg" class="seg compact">
+              <div class="segThumb"></div>
+              <button class="segBtn active" type="button" data-scope="project">项目</button>
+              <button class="segBtn" type="button" data-scope="personal">个人</button>
+            </div>
+            <span id="drawerOwnerDot" class="ownerDot"><i></i><span>项目共享</span></span>
+            <div style="flex:1;"></div>
+            <button class="lbtn subtle iconSm" type="button" title="上传素材" aria-label="上传素材" onclick="showToast('打开上传素材弹窗')">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M12 16V4M7 9l5-5 5 5"/><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/></svg>
+            </button>
+            <button id="expandFullAssetsBtn" class="lbtn subtle iconSm" type="button" title="展开完整管理" aria-label="展开完整管理">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg>
+            </button>
+            <button id="closeDrawerBtn" class="lbtn subtle iconSm" type="button" title="收起素材库 (Esc)" aria-label="收起素材库">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M18 6 6 18M6 6l12 12"/></svg>
+            </button>
+          </div>
+          <div class="drawerControls">
+            <label class="searchBox">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.35-4.35"/></svg>
+              <input id="drawerSearch" type="search" placeholder="搜索素材、标签或创作资产" aria-label="搜索素材" />
+            </label>
+            <div class="filterStrip">
+              <button id="drawerCatBtn" class="lbtn catTrigger" type="button" aria-haspopup="menu">
+                <span id="drawerCatLabel">全部素材</span>
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"/></svg>
+              </button>
+              <div class="mediaIconGroup" role="group" aria-label="按媒体类型筛选">
+                <button class="lbtn subtle iconSm drawerTypeBtn" data-type="image" type="button" title="图片" aria-pressed="false" style="--c:var(--tf-type-image)"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="9" r="1.5"/><path d="m21 15-4.5-4.5L7 20"/></svg></button>
+                <button class="lbtn subtle iconSm drawerTypeBtn" data-type="video" type="button" title="视频" aria-pressed="false"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="2" y="5" width="14" height="14" rx="2"/><path d="m16 10 6-3v10l-6-3"/></svg></button>
+                <button class="lbtn subtle iconSm drawerTypeBtn" data-type="audio" type="button" title="音频" aria-pressed="false"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg></button>
+                <button class="lbtn subtle iconSm drawerTypeBtn" data-type="text" type="button" title="文本" aria-pressed="false"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M14 3v4a1 1 0 0 0 1 1h4"/><path d="M17 21H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h7l5 5v11a2 2 0 0 1-2 2z"/></svg></button>
+              </div>
+              <button id="drawerLayoutBtn" class="lbtn subtle iconSm" type="button" title="切换网格 / 列表" aria-label="切换网格或列表">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+              </button>
+            </div>
+          </div>
+          <div id="drawerScroll" class="drawerScroll">
+            <div id="drawerItems" class="drawerGrid"></div>
+          </div>
+          <footer class="drawerFooter">
+            <button id="drawerCurationBtn" class="lbtn subtle" type="button" style="height:28px;font-size:12px;">
+              <span>待精选</span>
+              <span id="curationBadgeDrawer" class="badgeCount">3</span>
+            </button>
+            <button id="drawerCreativeBtn" class="lbtn subtle" type="button" style="height:28px;font-size:12px;">
+              <span>创作资产</span>
+            </button>
+          </footer>
+        </div>
+      </aside>
+
+      <!-- Inset Floating Glass Agent Panel -->
+      <aside id="agentPanel" class="agentPanel glassIsland docked" aria-label="TakeOne Agent">
+        <div id="agentResizeLeft" class="agentResizeLeft" title="拖拽调整宽度" aria-hidden="true"></div>
+        <div class="agentInner">
+          <div id="agentDragHeader" class="agentHeader">
+            <div class="agentBadge">
+              <span class="agentBadgeDot" aria-hidden="true"></span>
+              <span>TakeOne Agent</span>
+            </div>
+            <button id="agentDockToggleBtn" class="lbtn subtle iconSm" type="button" title="切换悬浮窗" aria-label="切换悬浮或停靠">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 11h6v6h-6z"/></svg>
+            </button>
+            <button id="agentCloseBtn" class="lbtn subtle iconSm" type="button" title="收起助手" aria-label="收起助手">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M18 6 6 18M6 6l12 12"/></svg>
+            </button>
+          </div>
+          <div id="agentMessages" class="agentMessages">
+            <div class="userBubble">把第一集雨夜巷口分镜整理成画布节点，并关联女主林汐的创作资产。</div>
+            <div class="agentReply">
+              <p>好的，我已读取当前画布并基于「第一集剧本」生成了定妆图、分镜视频和独白配音 3 个下游节点。</p>
+            </div>
+            <div class="agentToolCard">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m12 3 9 5-9 5-9-5 9-5z"/><path d="m3 12 9 5 9-5"/><path d="m3 16.5 9 5 9-5"/></svg>
+              <span>已关联创作资产：林汐（角色）· 雨夜巷口（场景）</span>
+              <span class="ok">完成</span>
+            </div>
+            <div class="agentReply">
+              <p>你可以打开左侧「素材库」抽屉，将个人或项目素材直接拖入画布；还有 <strong>3 份</strong> 新生成产物处于<strong>待精选</strong>状态。</p>
+            </div>
+          </div>
+          <div class="agentComposerWrap">
+            <div class="agentComposer">
+              <textarea id="agentInput" placeholder="继续描述分镜修改或引用 @素材…" aria-label="发送消息"></textarea>
+              <div class="agentComposerFooter">
+                <span class="composerHint">Enter 发送 · 悬浮态不点外误关</span>
+                <button id="agentSendBtn" class="lbtn primary circle iconSm" type="button" data-motion="send" aria-label="发送">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 19V5M5 12l7-7 7 7"/></svg>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </aside>
+    </div>
+
+    <!-- ==================== HOME PERSONAL ASSET LIBRARY VIEW (/home) ==================== -->
+    <div id="homeView" class="hidden" aria-label="首页个人素材库预览">
+      <aside class="homeSidebar">
+        <div class="homeBrandRow">
+          <button id="backWorkspaceLogo" class="brandLogoBtn" type="button" title="返回工作台 /workspace" aria-label="返回工作台">
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" aria-hidden="true">
+              <g transform="translate(256 260) scale(1.05) translate(-512 -512)">
+                <defs><mask id="logoMask2"><rect x="-200" y="-200" width="1424" height="1424" fill="white"/><polygon points="418,320 454,320 384,460 348,460" fill="black"/><polygon points="528,320 564,320 494,460 458,460" fill="black"/><polygon points="638,320 674,320 604,460 568,460" fill="black"/></mask></defs>
+                <g transform="rotate(-12 312 422)" mask="url(#logoMask2)"><rect x="312" y="364" width="400" height="58" rx="12" ry="12" fill="#CFE0FF"/></g>
+                <path d="M 312 456 Q 312 444 324 444 L 554 444 L 496 502 L 370 502 L 370 670 L 654 670 L 654 534 L 506 534 L 596 444 L 700 444 Q 712 444 712 456 L 712 716 Q 712 728 700 728 L 324 728 Q 312 728 312 716 Z" fill="#CFE0FF"/>
+              </g>
+            </svg>
+          </button>
+          <span>TakeOne</span>
+        </div>
+        <button class="homeNavBtn" type="button" onclick="showToast('原型预览：点击「返回工作台」查看画布')">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+          <span>首页</span>
+        </button>
+        <button class="homeNavBtn" type="button" id="homeBackProjectBtn">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+          <span>项目</span>
+          <span class="countPill" style="margin-left:auto;">3</span>
+        </button>
+        <button class="homeNavBtn active" type="button">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="9.5" r="1.5"/><path d="m21 15-4.5-4.5L7 20"/></svg>
+          <span>个人素材库</span>
+        </button>
+        <div style="flex:1;"></div>
+        <button class="lbtn" type="button" id="returnWorkspaceBtn" style="width:100%;">返回工作台画布</button>
+      </aside>
+      <div class="homeMainCol">
+        <header class="homeUtilBar">
+          <span style="font-size:13px;font-weight:500;color:var(--tf-text-2);">素材 · 个人素材库（完整管理台）</span>
+          <div style="display:flex;gap:8px;">
+            <button id="homeThemeBtn" class="lbtn pill" type="button">深浅切换</button>
+          </div>
+        </header>
+        <main id="homeAssetMount" class="homeContent"></main>
+      </div>
+    </div>
+
+    <!-- ==================== MODALS & POPOVERS ==================== -->
+    <div id="popoverHost"></div>
+    <div id="modalHost"></div>
+    <div id="toast" class="toast glassIsland" role="status" aria-live="polite"></div>
+  </div>
+
+  <script>
+    /* =====================================================================
+       STATE & SAMPLE DATA
+       ===================================================================== */
+    const state = {
+      route: "workspace", // "workspace" | "home"
+      theme: "dark",
+      activePanel: "canvas", // "canvas" | "document"
+      canvasId: "c1",
+      canvases: [
+        { id: "c1", name: "画布1 · 第一集分镜" },
+        { id: "c2", name: "画布2 · 角色设定板" },
+        { id: "c3", name: "画布3 · 雨夜转场参考" },
+      ],
+      selectedTool: "move",
+      showMiniMap: false,
+      snap: false,
+      showEdges: true,
+      vp: { x: 86, y: 112, zoom: 1 },
+      selectedNodeId: "n3",
+
+      agentOpen: true,
+      agentDocked: true,
+      agentWidth: 340,
+
+      drawerOpen: false,
+      drawerWidth: 360,
+      drawerScope: "project", // "project" | "personal"
+      drawerCategory: "all",
+      drawerSearch: "",
+      drawerTypes: new Set(),
+      drawerLayout: "grid", // "grid" | "list"
+
+      fullModalOpen: false,
+      fullScope: "project",
+      fullNav: "all", // all | starred | recent | artifacts | curation | folder:* | asset:*
+      fullSearch: "",
+      fullTypes: new Set(),
+      fullSort: "updated_desc",
+      fullLayout: "grid", // grid | masonry | list
+      fullThumbSize: "md", // sm | md | lg
+      fullSelectedIds: new Set(),
+
+      nodes: [
+        { id: "n1", type: "text", title: "第一集剧本", x: 18, y: 36, body: "【内景 · 雨夜老巷】霓虹倒映在青石板上，林汐撑着透明雨伞快步走过，袖口隐约露出祖传怀表的银链。" },
+        { id: "n2", type: "image", title: "女主 · 林汐定妆", x: 320, y: 12, prompt: "写实电影感, 雨夜霓虹, 透明伞", grad: "linear-gradient(145deg,#1d2b53,#4f2a66 56%,#b54b84)" },
+        { id: "n3", type: "video", title: "雨夜相遇镜头", x: 626, y: 84, prompt: "5s 慢推镜头, 细雨反光, 景深虚化", grad: "linear-gradient(145deg,#0d2e38,#1b5962 52%,#3fb984)", status: "已就绪" },
+        { id: "n4", type: "audio", title: "海边独白配音", x: 320, y: 274, duration: "00:18", label: "温和女声 · 略带回忆感" },
+      ],
+      edges: [
+        { from: "n1", to: "n2", color: "var(--tf-type-text)" },
+        { from: "n2", to: "n3", color: "var(--tf-type-image)" },
+        { from: "n1", to: "n4", color: "var(--tf-type-text)" },
+      ],
+
+      creativeAssets: [
+        { id: "ca1", type: "角色", name: "林汐", count: 4 },
+        { id: "ca2", type: "角色", name: "陈砚", count: 2 },
+        { id: "ca3", type: "场景", name: "雨夜巷口", count: 3 },
+        { id: "ca4", type: "道具", name: "银质怀表", count: 2 },
+        { id: "ca5", type: "风格", name: "胶片蓝调", count: 2 },
+      ],
+      folders: [
+        { id: "f1", name: "第一集素材", count: 5 },
+        { id: "f2", name: "角色定妆", count: 3 },
+        { id: "f3", name: "环境参考", count: 2 },
+      ],
+      assets: [
+        { id: "a1", scope: "project", type: "image", name: "林汐 · 雨夜定妆照.png", folder: "f2", creative: ["林汐", "胶片蓝调"], tags: ["主角", "定妆"], starred: true, recent: true, artifact: true, size: "2.4 MB", grad: "linear-gradient(145deg,#1e2a50,#6c3271 58%,#d95f97)" },
+        { id: "a2", scope: "project", type: "video", name: "巷口慢推镜头_v2.mp4", folder: "f1", creative: ["雨夜巷口", "林汐"], tags: ["分镜", "雨夜"], starred: true, recent: true, artifact: true, size: "18.6 MB", grad: "linear-gradient(145deg,#0f2f36,#1d6065 55%,#4fd194)" },
+        { id: "a3", scope: "project", type: "image", name: "老巷霓虹倒影.png", folder: "f3", creative: ["雨夜巷口"], tags: ["场景", "夜景"], starred: false, recent: true, artifact: false, size: "3.1 MB", grad: "linear-gradient(145deg,#0c1c3d,#244d8f 54%,#4ea3ff)" },
+        { id: "a4", scope: "project", type: "audio", name: "海边独白_干声.wav", folder: "f1", creative: ["林汐"], tags: ["配音", "对白"], starred: false, recent: false, artifact: true, size: "4.2 MB", grad: "linear-gradient(145deg,#251b4d,#4c378f 56%,#8f78f0)" },
+        { id: "a5", scope: "project", type: "image", name: "银质怀表特写.png", folder: "f1", creative: ["银质怀表"], tags: ["道具", "特写"], starred: true, recent: false, artifact: false, size: "1.9 MB", grad: "linear-gradient(145deg,#332a1d,#73582c 56%,#d8a94c)" },
+        { id: "a6", scope: "project", type: "text", name: "第一集对白精修稿.md", folder: "f1", creative: ["林汐", "陈砚"], tags: ["剧本"], starred: false, recent: true, artifact: false, size: "24 KB", grad: "linear-gradient(145deg,#3a2815,#7a4f1f 58%,#f0ae4a)" },
+        { id: "a7", scope: "project", type: "image", name: "陈砚 · 风衣侧影.png", folder: "f2", creative: ["陈砚"], tags: ["男主", "定妆"], starred: false, recent: false, artifact: true, size: "2.8 MB", grad: "linear-gradient(145deg,#1d2636,#394c6e 56%,#7896c8)" },
+        { id: "a8", scope: "project", type: "video", name: "转场_雨滴落伞面.mp4", folder: "f3", creative: ["雨夜巷口", "胶片蓝调"], tags: ["空镜", "转场"], starred: false, recent: false, artifact: true, size: "9.4 MB", grad: "linear-gradient(145deg,#122938,#1c4d5e 55%,#43b89c)" },
+        { id: "p1", scope: "personal", type: "image", name: "通用_蓝调夜景LUT参考.png", folder: "f3", creative: ["胶片蓝调"], tags: ["参考", "调色"], starred: true, recent: true, artifact: false, size: "1.7 MB", grad: "linear-gradient(145deg,#0f1c3d,#1e3b7a 54%,#4c8dff)" },
+        { id: "p2", scope: "personal", type: "audio", name: "细雨白噪音_循环.mp3", folder: "f1", creative: ["雨夜巷口"], tags: ["音效", "环境"], starred: false, recent: true, artifact: false, size: "5.5 MB", grad: "linear-gradient(145deg,#1e1d42,#413880 56%,#7f72db)" },
+        { id: "p3", scope: "personal", type: "image", name: "旧式怀表线稿.png", folder: "f2", creative: ["银质怀表"], tags: ["道具", "草图"], starred: false, recent: false, artifact: false, size: "1.2 MB", grad: "linear-gradient(145deg,#2e2820,#5c4e38 56%,#b5945b)" },
+      ],
+      curationQueue: [
+        { id: "q1", type: "image", name: "林汐_雨伞回眸_候选03.png", hint: "来自节点「女主 · 林汐定妆」", grad: "linear-gradient(145deg,#2a214a,#703678 58%,#de6da2)" },
+        { id: "q2", type: "video", name: "巷口霓虹_摇镜_候选01.mp4", hint: "来自节点「雨夜相遇镜头」", grad: "linear-gradient(145deg,#0d2e38,#216668 55%,#51cf96)" },
+        { id: "q3", type: "audio", name: "海边独白_柔和版_take2.wav", hint: "来自节点「海边独白配音」", grad: "linear-gradient(145deg,#251d4c,#4f3b96 56%,#a794ff)" },
+      ],
+      docs: {
+        ep1: `<h2>第一集：雨夜重逢</h2><p><strong>【场 1-1 · 内景 · 雨夜老巷】</strong></p><p>潮湿的霓虹光晕在石板路上拉出长长的倒影。镜头从积水中的倒影缓缓抬起，林汐撑着一把透明长柄伞快步穿过巷口。</p><h3>对白</h3><p>林汐（低声独白）：“原来那块停在七点二十的怀表，一直等着今晚的雨。”</p><p>远处传来熟悉的脚步声，她顿住脚步，却没有立刻回头。</p>`,
+        char: `<h2>角色小传 · 林汐</h2><p>二十四岁，修复师。性格克制敏锐，习惯把情绪藏在细节里。与陈砚在七年前的夏天失去联系，如今随一枚停止走动的银质怀表重回旧巷。</p><h3>视觉关键词</h3><p>浅灰风衣 · 透明雨伞 · 冷蓝夜景微暖侧逆光 · 胶片颗粒质感。</p>`,
+        node: `<h2>画布节点：第一集剧本</h2><p>当前标签直接挂载自「画布1 · 第一集分镜」的文本节点。修改后自动与画布输出同步。</p>`,
+      },
+      activeDoc: "ep1",
+    };
+
+    const $ = (id) => document.getElementById(id);
+    const typeColor = { text: "var(--tf-type-text)", image: "var(--tf-type-image)", video: "var(--tf-type-video)", audio: "var(--tf-type-audio)" };
+    const typeLabel = { text: "文本", image: "图片", video: "视频", audio: "音频" };
+    let toastTimer;
+
+    function showToast(msg) {
+      const el = $("toast");
+      el.textContent = msg;
+      el.classList.add("show");
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => el.classList.remove("show"), 2200);
+    }
+
+    /* =====================================================================
+       5D LIQUID BUTTON BINDING
+       ===================================================================== */
+    function bindLiquidButtons(root = document) {
+      root.querySelectorAll(".lbtn").forEach((btn) => {
+        if (btn.dataset.liquidBound) return;
+        btn.dataset.liquidBound = "1";
+        btn.addEventListener("pointermove", (e) => {
+          if (e.pointerType === "touch") return;
+          const r = btn.getBoundingClientRect();
+          const x = e.clientX - r.left, y = e.clientY - r.top;
+          btn.style.setProperty("--gx", `${x}px`);
+          btn.style.setProperty("--gy", `${y}px`);
+          const dx = (x - r.width / 2) / (r.width || 1);
+          const dy = (y - r.height / 2) / (r.height || 1);
+          btn.style.setProperty("--mag-x", `${(dx * 3).toFixed(2)}px`);
+          btn.style.setProperty("--mag-y", `${(dy * 2.2).toFixed(2)}px`);
+        });
+        btn.addEventListener("pointerleave", () => {
+          btn.style.setProperty("--mag-x", "0px");
+          btn.style.setProperty("--mag-y", "0px");
+        });
+        btn.addEventListener("pointerdown", (e) => {
+          if (btn.disabled) return;
+          const r = btn.getBoundingClientRect();
+          const size = Math.max(r.width, r.height);
+          const wave = document.createElement("span");
+          wave.className = "rippleWave";
+          wave.style.width = wave.style.height = `${size}px`;
+          wave.style.left = `${e.clientX - r.left - size / 2}px`;
+          wave.style.top = `${e.clientY - r.top - size / 2}px`;
+          btn.appendChild(wave);
+          setTimeout(() => wave.remove(), 540);
+        });
+      });
+    }
+
+    /* =====================================================================
+       SEGMENTED CONTROL THUMB
+       ===================================================================== */
+    function syncSegThumb(segId) {
+      const seg = $(segId);
+      if (!seg) return;
+      const active = seg.querySelector(".segBtn.active");
+      const thumb = seg.querySelector(".segThumb");
+      if (!active || !thumb) return;
+      const offsetBase = seg.closest(".islandTopCenter") ? 0 : 3;
+      thumb.style.width = `${active.offsetWidth}px`;
+      thumb.style.transform = `translateX(${active.offsetLeft - offsetBase}px)`;
+    }
+
+    /* =====================================================================
+       LAYOUT OFFSETS (AGENT PUSH & DRAWER AVOIDANCE)
+       ===================================================================== */
+    function syncLayoutOffsets() {
+      const root = document.documentElement;
+      const pushNum = state.agentOpen && state.agentDocked ? state.agentWidth + 12 : 0;
+      const drawerOffsetNum = state.drawerOpen ? state.drawerWidth + 72 : 0;
+      const leftEdge = 14 + drawerOffsetNum;
+      const rightEdge = window.innerWidth - pushNum - 14;
+      const blWidth = $("islandBottomLeft")?.offsetWidth || 215;
+      const bcWidth = $("islandBottomCenter")?.offsetWidth || 190;
+      const naturalCenter = (window.innerWidth - pushNum) / 2;
+      const minCenter = leftEdge + blWidth + 12 + bcWidth / 2;
+      const maxCenter = rightEdge - bcWidth / 2;
+      const resolvedCenter = Math.min(Math.max(naturalCenter, minCenter), Math.max(minCenter, maxCenter));
+
+      root.style.setProperty("--agent-w", `${state.agentWidth}px`);
+      root.style.setProperty("--agent-push", `${pushNum}px`);
+      root.style.setProperty("--drawer-w", `${state.drawerWidth}px`);
+      root.style.setProperty("--asset-drawer-offset", `${drawerOffsetNum}px`);
+      root.style.setProperty("--bottom-center-left", `${Math.round(resolvedCenter)}px`);
+      root.style.setProperty("--bottom-center-tx", "-50%");
+
+      const agentEl = $("agentPanel");
+      agentEl.classList.toggle("closed", !state.agentOpen);
+      agentEl.classList.toggle("docked", state.agentDocked);
+      agentEl.classList.toggle("floating", !state.agentDocked);
+      $("agentToggleBtn").classList.toggle("active", state.agentOpen);
+      $("agentToggleBtn").setAttribute("aria-expanded", String(state.agentOpen));
+
+      $("assetDrawer").classList.toggle("closed", !state.drawerOpen);
+      $("railAssetsBtn").classList.toggle("active", state.drawerOpen);
+      $("railAssetsBtn").setAttribute("aria-expanded", String(state.drawerOpen));
+    }
+
+    /* =====================================================================
+       CANVAS RENDERING & INTERACTION
+       ===================================================================== */
+    function applyViewport() {
+      $("canvasWorld").style.transform = `translate3d(${state.vp.x}px, ${state.vp.y}px, 0) scale(${state.vp.zoom})`;
+      $("zoomLabelBtn").textContent = `${Math.round(state.vp.zoom * 100)}%`;
+      renderMiniMap();
+    }
+
+    function renderEdges() {
+      const svg = $("canvasEdgesSvg");
+      svg.classList.toggle("hiddenEdges", !state.showEdges);
+      svg.innerHTML = state.edges.map((e) => {
+        const a = state.nodes.find((n) => n.id === e.from);
+        const b = state.nodes.find((n) => n.id === e.to);
+        if (!a || !b) return "";
+        const x1 = a.x + 248, y1 = a.y + 84;
+        const x2 = b.x, y2 = b.y + 84;
+        const dx = Math.max(60, Math.abs(x2 - x1) * 0.45);
+        return `<path class="edgePath" stroke="${e.color}" d="M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}" />`;
+      }).join("");
+    }
+
+    function renderMiniMap() {
+      const box = $("miniMapInner");
+      if (!box) return;
+      const scale = 0.16;
+      const ox = 16, oy = 16;
+      const nodesHtml = state.nodes.map((n) => {
+        const sel = n.id === state.selectedNodeId ? "selected" : "";
+        return `<div class="miniNode ${sel}" style="left:${ox + n.x * scale}px;top:${oy + n.y * scale}px;width:${248 * scale}px;height:${26}px;"></div>`;
+      }).join("");
+      const vx = ox - state.vp.x * scale / state.vp.zoom;
+      const vy = oy - state.vp.y * scale / state.vp.zoom;
+      const vw = Math.min(180, (window.innerWidth * scale) / state.vp.zoom);
+      const vh = Math.min(100, (window.innerHeight * scale) / state.vp.zoom);
+      box.innerHTML = `${nodesHtml}<div class="miniViewport" style="left:${vx}px;top:${vy}px;width:${vw}px;height:${vh}px;"></div>`;
+    }
+
+    function renderNodes(spawnId = null) {
+      const layer = $("canvasNodesLayer");
+      layer.innerHTML = state.nodes.map((n) => {
+        const sel = n.id === state.selectedNodeId ? "selected" : "";
+        const spawn = n.id === spawnId ? "cNodeSpawn" : "";
+        let inner = "";
+        if (n.type === "text") {
+          inner = `<div class="cNodeBodyText">${n.body || ""}</div>`;
+        } else if (n.type === "image" || n.type === "video") {
+          const icon = n.type === "video"
+            ? `<svg width="30" height="30" viewBox="0 0 24 24" fill="rgba(255,255,255,0.88)"><polygon points="8 5 19 12 8 19 8 5"/></svg>`
+            : `<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.82)" stroke-width="1.6"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="9" r="1.5"/><path d="m21 15-4.5-4.5L7 20"/></svg>`;
+          inner = `
+            <div class="cNodeMedia" style="background:${n.grad || "linear-gradient(135deg,#223,#335)"}">
+              ${icon}
+              <span class="badge">${typeLabel[n.type]}</span>
+            </div>
+            <div class="cNodePrompt">
+              <span class="promptPill">${n.prompt || "已引用素材"}</span>
+              <button class="lbtn primary" type="button" style="height:24px;padding:0 9px;font-size:11px;border-radius:999px;" onclick="event.stopPropagation();showToast('开始生成：${n.title}')">生成</button>
+            </div>`;
+        } else {
+          const bars = [12, 22, 16, 28, 20, 10, 24, 18, 26, 14, 22, 16, 24, 12, 20, 15, 22, 10].map((h) => `<i style="height:${h}px"></i>`).join("");
+          inner = `
+            <div class="cNodeAudio">
+              <div class="waveBars">${bars}</div>
+              <div style="display:flex;justify-content:space-between;font-size:11px;color:var(--tf-text-2);">
+                <span>${n.label || "配音音频"}</span>
+                <span class="tabular">${n.duration || "00:12"}</span>
+              </div>
+            </div>`;
+        }
+        return `
+          <article class="cNode ${sel} ${spawn}" data-node-id="${n.id}" style="left:${n.x}px;top:${n.y}px;">
+            <div class="cNodeTitleBar">
+              <span class="typeDot dot-${n.type}"></span>
+              <span class="cNodeTitle">${n.title}</span>
+              ${n.status ? `<span class="cNodeStatus">${n.status}</span>` : ""}
+            </div>
+            <div class="cNodeCard">
+              <div class="cNodeCardInner">${inner}</div>
+              <span class="cNodePort in" style="background:${typeColor[n.type]}"></span>
+              <span class="cNodePort out" style="background:${typeColor[n.type]}"></span>
+            </div>
+          </article>`;
+      }).join("");
+
+      layer.querySelectorAll(".cNode").forEach((el) => {
+        el.addEventListener("pointerdown", (e) => {
+          if (e.target.closest("button")) return;
+          e.stopPropagation();
+          const id = el.dataset.nodeId;
+          state.selectedNodeId = id;
+          layer.querySelectorAll(".cNode").forEach((c) => c.classList.toggle("selected", c.dataset.nodeId === id));
+          renderMiniMap();
+          const node = state.nodes.find((n) => n.id === id);
+          if (!node) return;
+          const sx = e.clientX, sy = e.clientY, ox = node.x, oy = node.y;
+          el.setPointerCapture(e.pointerId);
+          const onMove = (me) => {
+            let nx = ox + (me.clientX - sx) / state.vp.zoom;
+            let ny = oy + (me.clientY - sy) / state.vp.zoom;
+            if (state.snap) { nx = Math.round(nx / 16) * 16; ny = Math.round(ny / 16) * 16; }
+            node.x = nx; node.y = ny;
+            el.style.left = `${nx}px`; el.style.top = `${ny}px`;
+            renderEdges(); renderMiniMap();
+          };
+          const onUp = () => {
+            el.releasePointerCapture(e.pointerId);
+            el.removeEventListener("pointermove", onMove);
+            el.removeEventListener("pointerup", onUp);
+          };
+          el.addEventListener("pointermove", onMove);
+          el.addEventListener("pointerup", onUp);
+        });
+      });
+      renderEdges();
+      renderMiniMap();
+      bindLiquidButtons(layer);
+    }
+
+    // Canvas pan & wheel zoom
+    const stage = $("canvasStage");
+    stage.addEventListener("pointerdown", (e) => {
+      if (e.target.closest(".cNode")) return;
+      if (e.button === 1 || state.selectedTool === "hand") {
+        e.preventDefault();
+        const sx = e.clientX, sy = e.clientY, ox = state.vp.x, oy = state.vp.y;
+        stage.setPointerCapture(e.pointerId);
+        const onMove = (me) => {
+          state.vp.x = ox + (me.clientX - sx);
+          state.vp.y = oy + (me.clientY - sy);
+          applyViewport();
+        };
+        const onUp = () => {
+          stage.releasePointerCapture(e.pointerId);
+          stage.removeEventListener("pointermove", onMove);
+          stage.removeEventListener("pointerup", onUp);
+        };
+        stage.addEventListener("pointermove", onMove);
+        stage.addEventListener("pointerup", onUp);
+      } else {
+        state.selectedNodeId = null;
+        document.querySelectorAll(".cNode.selected").forEach((c) => c.classList.remove("selected"));
+        renderMiniMap();
+      }
+    });
+    stage.addEventListener("wheel", (e) => {
+      e.preventDefault();
+      if (e.ctrlKey || e.metaKey) {
+        const factor = e.deltaY < 0 ? 1.08 : 0.92;
+        state.vp.zoom = Math.min(2.4, Math.max(0.4, state.vp.zoom * factor));
+      } else {
+        state.vp.x -= e.deltaX * 0.8;
+        state.vp.y -= e.deltaY * 0.8;
+      }
+      applyViewport();
+    }, { passive: false });
+
+    // Drag asset onto canvas
+    stage.addEventListener("dragover", (e) => {
+      if (e.dataTransfer.types.includes("application/x-takeone-asset")) {
+        e.preventDefault();
+        stage.classList.add("dragOver");
+      }
+    });
+    stage.addEventListener("dragleave", () => stage.classList.remove("dragOver"));
+    stage.addEventListener("drop", (e) => {
+      stage.classList.remove("dragOver");
+      const raw = e.dataTransfer.getData("application/x-takeone-asset");
+      if (!raw) return;
+      e.preventDefault();
+      const asset = JSON.parse(raw);
+      const r = stage.getBoundingClientRect();
+      const x = Math.round((e.clientX - r.left - state.vp.x) / state.vp.zoom - 120);
+      const y = Math.round((e.clientY - r.top - state.vp.y) / state.vp.zoom - 60);
+      addAssetAsNode(asset, x, y);
+    });
+
+    function addAssetAsNode(asset, x = 220 + Math.random() * 220, y = 140 + Math.random() * 140) {
+      const id = "n" + Date.now();
+      state.nodes.push({
+        id,
+        type: asset.type,
+        title: asset.name.replace(/\.[^.]+$/, ""),
+        x: Math.round(x),
+        y: Math.round(y),
+        grad: asset.grad,
+        prompt: asset.tags.join(" · "),
+        body: asset.type === "text" ? `引用素材：${asset.name}` : undefined,
+        label: asset.type === "audio" ? asset.name : undefined,
+      });
+      state.selectedNodeId = id;
+      renderNodes(id);
+      if (asset.scope === "personal") {
+        showToast(`已将个人素材复制为项目副本并加入画布：${asset.name}`);
+      } else {
+        showToast(`已加入画布：${asset.name}`);
+      }
+    }
+
+    /* =====================================================================
+       PANEL SWITCHING (CANVAS ↔ DOCUMENT) & ROUTE (WORKSPACE ↔ HOME)
+       ===================================================================== */
+    function switchPanel(panel) {
+      state.activePanel = panel;
+      document.querySelectorAll("#modeSeg .segBtn").forEach((b) => {
+        const active = b.dataset.panel === panel;
+        b.classList.toggle("active", active);
+        b.setAttribute("aria-selected", String(active));
+      });
+      syncSegThumb("modeSeg");
+      const isCanvas = panel === "canvas";
+      $("canvasStage").classList.toggle("dimmed", !isCanvas);
+      $("documentStage").classList.toggle("closed", isCanvas);
+      $("canvasSwitchWrap").classList.toggle("collapsed", !isCanvas);
+      $("islandBottomCenter").classList.toggle("hiddenIsland", !isCanvas);
+      $("islandBottomLeft").classList.toggle("hiddenIsland", !isCanvas);
+      if (!isCanvas) $("miniMapCard").classList.add("closed");
+      else if (state.showMiniMap) $("miniMapCard").classList.remove("closed");
+      $("docEditorBody").innerHTML = state.docs[state.activeDoc];
+    }
+
+    document.querySelectorAll("#modeSeg .segBtn").forEach((b) => b.addEventListener("click", () => switchPanel(b.dataset.panel)));
+    document.querySelectorAll("[data-doc]").forEach((btn) => btn.addEventListener("click", () => {
+      state.activeDoc = btn.dataset.doc;
+      document.querySelectorAll("[data-doc]").forEach((x) => x.classList.toggle("active", x === btn));
+      $("docEditorBody").innerHTML = state.docs[state.activeDoc];
+    }));
+    document.querySelectorAll("[data-doc-tab]").forEach((btn) => btn.addEventListener("click", () => {
+      state.activeDoc = btn.dataset.docTab;
+      document.querySelectorAll("[data-doc-tab]").forEach((x) => x.classList.toggle("active", x === btn));
+      $("docEditorBody").innerHTML = state.docs[state.activeDoc];
+    }));
+
+    function switchRoute(route) {
+      state.route = route;
+      $("workspaceView").classList.toggle("hidden", route !== "workspace");
+      $("homeView").classList.toggle("hidden", route !== "home");
+      if (route === "home") {
+        state.fullScope = "personal";
+        state.fullSelectedIds.clear();
+        renderFullWorkbench($("homeAssetMount"), false);
+      } else {
+        setTimeout(() => { syncLayoutOffsets(); syncSegThumb("modeSeg"); syncSegThumb("drawerScopeSeg"); }, 30);
+      }
+    }
+    $("goHomeLogo").addEventListener("click", () => switchRoute("home"));
+    $("previewHomeBtn").addEventListener("click", () => switchRoute("home"));
+    $("backWorkspaceLogo").addEventListener("click", () => switchRoute("workspace"));
+    $("returnWorkspaceBtn").addEventListener("click", () => switchRoute("workspace"));
+    $("homeBackProjectBtn").addEventListener("click", () => switchRoute("workspace"));
+
+    /* =====================================================================
+       THEME
+       ===================================================================== */
+    function toggleTheme() {
+      state.theme = state.theme === "dark" ? "light" : "dark";
+      document.documentElement.classList.toggle("dark", state.theme === "dark");
+      document.documentElement.dataset.theme = state.theme;
+      showToast(state.theme === "dark" ? "已切换为深色毛玻璃主题" : "已切换为浅色毛玻璃主题");
+    }
+    $("themeToggleBtn").addEventListener("click", toggleTheme);
+    $("homeThemeBtn").addEventListener("click", toggleTheme);
+
+    /* =====================================================================
+       ASSET CARD HTML HELPER
+       ===================================================================== */
+    function assetGlyph(type) {
+      if (type === "video") return `<svg width="24" height="24" viewBox="0 0 24 24" fill="rgba(255,255,255,0.88)"><polygon points="8 5 19 12 8 19 8 5"/></svg>`;
+      if (type === "audio") return `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.86)" stroke-width="1.8"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>`;
+      if (type === "text") return `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.86)" stroke-width="1.8"><path d="M14 3v4a1 1 0 0 0 1 1h4"/><path d="M17 21H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h7l5 5v11a2 2 0 0 1-2 2z"/></svg>`;
+      return `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.78)" stroke-width="1.6"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="9" r="1.5"/><path d="m21 15-4.5-4.5L7 20"/></svg>`;
+    }
+
+    function renderDrawerAssets() {
+      const container = $("drawerItems");
+      container.className = state.drawerLayout === "grid" ? "drawerGrid" : "drawerList";
+      const q = state.drawerSearch.trim().toLowerCase();
+      const filtered = state.assets.filter((a) => {
+        if (a.scope !== state.drawerScope) return false;
+        if (state.drawerTypes.size && !state.drawerTypes.has(a.type)) return false;
+        if (state.drawerCategory === "starred" && !a.starred) return false;
+        if (state.drawerCategory === "recent" && !a.recent) return false;
+        if (state.drawerCategory === "artifacts" && !a.artifact) return false;
+        if (state.drawerCategory.startsWith("folder:") && a.folder !== state.drawerCategory.slice(7)) return false;
+        if (state.drawerCategory.startsWith("asset:") && !a.creative.includes(state.drawerCategory.slice(6))) return false;
+        if (q && !(a.name + a.tags.join(" ") + a.creative.join(" ")).toLowerCase().includes(q)) return false;
+        return true;
+      });
+      container.innerHTML = filtered.length ? filtered.map((a) => `
+        <article class="assetCard ${state.drawerLayout === "list" ? "listRow" : ""}" draggable="true" data-asset-id="${a.id}" title="拖入画布或点击预览">
+          <div class="assetThumb" style="background:${a.grad}">
+            ${assetGlyph(a.type)}
+            <span class="typeCorner" style="background:${typeColor[a.type]}"></span>
+            ${state.drawerLayout === "grid" ? `
+              <div class="assetHoverActions">
+                <button class="cardActBtn" type="button" title="加入画布" data-act="add" data-id="${a.id}"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 5v14M5 12h14"/></svg></button>
+                <button class="cardActBtn" type="button" title="预览" data-act="preview" data-id="${a.id}"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg></button>
+                <button class="cardActBtn ${a.starred ? "starred" : ""}" type="button" title="收藏" data-act="star" data-id="${a.id}"><svg width="12" height="12" viewBox="0 0 24 24" fill="${a.starred ? "currentColor" : "none"}" stroke="currentColor" stroke-width="2"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg></button>
+              </div>` : ""}
+          </div>
+          <div class="assetMeta">
+            <span class="assetName">${a.name}</span>
+            <span class="assetSub">${a.creative.join(" · ") || a.size}</span>
+          </div>
+          ${state.drawerLayout === "list" ? `
+            <div class="assetHoverActions">
+              <button class="cardActBtn" type="button" title="加入画布" data-act="add" data-id="${a.id}"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 5v14M5 12h14"/></svg></button>
+            </div>` : ""}
+        </article>`).join("") : `<div style="grid-column:1/-1;padding:36px 12px;text-align:center;color:var(--tf-text-3);font-size:12px;">没有匹配的素材</div>`;
+
+      container.querySelectorAll(".assetCard").forEach((card) => {
+        const asset = state.assets.find((x) => x.id === card.dataset.assetId);
+        card.addEventListener("dragstart", (e) => {
+          e.dataTransfer.setData("application/x-takeone-asset", JSON.stringify(asset));
+          e.dataTransfer.effectAllowed = "copy";
+        });
+        card.addEventListener("dblclick", () => openPreviewModal(asset));
+      });
+      container.querySelectorAll("[data-act]").forEach((btn) => {
+        btn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          const asset = state.assets.find((x) => x.id === btn.dataset.id);
+          if (!asset) return;
+          if (btn.dataset.act === "add") addAssetAsNode(asset);
+          else if (btn.dataset.act === "preview") openPreviewModal(asset);
+          else if (btn.dataset.act === "star") { asset.starred = !asset.starred; renderDrawerAssets(); }
+        });
+      });
+      $("curationBadgeDrawer").textContent = String(state.curationQueue.length);
+    }
+
+    // Drawer Controls
+    $("railAssetsBtn").addEventListener("click", () => {
+      state.drawerOpen = !state.drawerOpen;
+      syncLayoutOffsets();
+      if (state.drawerOpen) setTimeout(() => syncSegThumb("drawerScopeSeg"), 20);
+    });
+    $("closeDrawerBtn").addEventListener("click", () => { state.drawerOpen = false; syncLayoutOffsets(); });
+    document.querySelectorAll("#drawerScopeSeg .segBtn").forEach((btn) => btn.addEventListener("click", () => {
+      state.drawerScope = btn.dataset.scope;
+      document.querySelectorAll("#drawerScopeSeg .segBtn").forEach((b) => b.classList.toggle("active", b === btn));
+      syncSegThumb("drawerScopeSeg");
+      const dot = $("drawerOwnerDot");
+      dot.classList.toggle("personal", state.drawerScope === "personal");
+      dot.querySelector("span").textContent = state.drawerScope === "personal" ? "仅自己可见" : "项目共享";
+      renderDrawerAssets();
+    }));
+    $("drawerSearch").addEventListener("input", (e) => { state.drawerSearch = e.target.value; renderDrawerAssets(); });
+    document.querySelectorAll(".drawerTypeBtn").forEach((btn) => btn.addEventListener("click", () => {
+      const t = btn.dataset.type;
+      if (state.drawerTypes.has(t)) state.drawerTypes.delete(t); else state.drawerTypes.add(t);
+      btn.classList.toggle("active", state.drawerTypes.has(t));
+      btn.setAttribute("aria-pressed", String(state.drawerTypes.has(t)));
+      renderDrawerAssets();
+    }));
+    $("drawerLayoutBtn").addEventListener("click", () => {
+      state.drawerLayout = state.drawerLayout === "grid" ? "list" : "grid";
+      renderDrawerAssets();
+    });
+
+    // Resize drawer
+    $("drawerResizeHandle").addEventListener("pointerdown", (e) => {
+      e.preventDefault();
+      document.body.classList.add("noLayoutTransition");
+      const sx = e.clientX, ow = state.drawerWidth;
+      const onMove = (me) => {
+        state.drawerWidth = Math.min(560, Math.max(320, ow + me.clientX - sx));
+        syncLayoutOffsets();
+      };
+      const onUp = () => {
+        document.body.classList.remove("noLayoutTransition");
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onUp);
+      };
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onUp);
+    });
+
+    /* =====================================================================
+       AGENT PANEL (DOCKED ↔ FLOATING, NO OUTSIDE-CLICK DISMISS)
+       ===================================================================== */
+    $("agentToggleBtn").addEventListener("click", () => { state.agentOpen = !state.agentOpen; syncLayoutOffsets(); });
+    $("agentCloseBtn").addEventListener("click", () => { state.agentOpen = false; syncLayoutOffsets(); });
+    $("agentDockToggleBtn").addEventListener("click", () => {
+      state.agentDocked = !state.agentDocked;
+      if (state.agentDocked) {
+        const p = $("agentPanel");
+        p.style.left = ""; p.style.top = ""; p.style.right = ""; p.style.bottom = "";
+      }
+      syncLayoutOffsets();
+      showToast(state.agentDocked ? "助手已停靠到右侧" : "助手已切换为悬浮窗（点击画布不自动关闭）");
+    });
+
+    // Resize docked agent
+    $("agentResizeLeft").addEventListener("pointerdown", (e) => {
+      if (!state.agentDocked) return;
+      e.preventDefault();
+      document.body.classList.add("noLayoutTransition");
+      const sx = e.clientX, ow = state.agentWidth;
+      const onMove = (me) => {
+        state.agentWidth = Math.min(Math.round(window.innerWidth * 0.45), Math.max(320, ow + sx - me.clientX));
+        syncLayoutOffsets();
+      };
+      const onUp = () => {
+        document.body.classList.remove("noLayoutTransition");
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onUp);
+      };
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onUp);
+    });
+
+    // Drag floating agent header
+    $("agentDragHeader").addEventListener("pointerdown", (e) => {
+      if (state.agentDocked || e.target.closest("button")) return;
+      e.preventDefault();
+      const panel = $("agentPanel");
+      const r = panel.getBoundingClientRect();
+      const sx = e.clientX, sy = e.clientY;
+      document.body.classList.add("noLayoutTransition");
+      const onMove = (me) => {
+        panel.style.right = "auto";
+        panel.style.left = `${Math.max(12, Math.min(window.innerWidth - r.width - 12, r.left + me.clientX - sx))}px`;
+        panel.style.top = `${Math.max(12, Math.min(window.innerHeight - r.height - 12, r.top + me.clientY - sy))}px`;
+      };
+      const onUp = () => {
+        document.body.classList.remove("noLayoutTransition");
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onUp);
+      };
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onUp);
+    });
+
+    function sendAgentMsg() {
+      const inp = $("agentInput");
+      const text = inp.value.trim();
+      if (!text) return;
+      const box = $("agentMessages");
+      box.insertAdjacentHTML("beforeend", `<div class="userBubble">${text}</div>`);
+      inp.value = "";
+      box.scrollTop = box.scrollHeight;
+      setTimeout(() => {
+        box.insertAdjacentHTML("beforeend", `<div class="agentReply"><p>收到：「${text}」。当前为交互原型，实际工作台会在此流式执行画布与资产库工具。</p></div>`);
+        box.scrollTop = box.scrollHeight;
+      }, 260);
+    }
+    $("agentSendBtn").addEventListener("click", sendAgentMsg);
+    $("agentInput").addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendAgentMsg(); }
+    });
+
+    /* =====================================================================
+       BOTTOM TOOLBAR & VIEWPORT CONTROLS
+       ===================================================================== */
+    $("toolMoveBtn").addEventListener("click", () => {
+      state.selectedTool = "move";
+      stage.classList.remove("handMode");
+      $("toolMoveBtn").classList.add("active"); $("toolMoveBtn").setAttribute("aria-pressed", "true");
+      $("toolHandBtn").classList.remove("active"); $("toolHandBtn").setAttribute("aria-pressed", "false");
+    });
+    $("toolHandBtn").addEventListener("click", () => {
+      state.selectedTool = "hand";
+      stage.classList.add("handMode");
+      $("toolHandBtn").classList.add("active"); $("toolHandBtn").setAttribute("aria-pressed", "true");
+      $("toolMoveBtn").classList.remove("active"); $("toolMoveBtn").setAttribute("aria-pressed", "false");
+    });
+    $("miniMapToggleBtn").addEventListener("click", () => {
+      state.showMiniMap = !state.showMiniMap;
+      $("miniMapToggleBtn").classList.toggle("active", state.showMiniMap);
+      $("miniMapToggleBtn").setAttribute("aria-pressed", String(state.showMiniMap));
+      $("miniMapCard").classList.toggle("closed", !state.showMiniMap);
+    });
+    $("snapToggleBtn").addEventListener("click", () => {
+      state.snap = !state.snap;
+      $("snapToggleBtn").classList.toggle("active", state.snap);
+      $("snapToggleBtn").setAttribute("aria-pressed", String(state.snap));
+      showToast(state.snap ? "已开启网格吸附 (16px)" : "已关闭网格吸附");
+    });
+    $("edgesToggleBtn").addEventListener("click", () => {
+      state.showEdges = !state.showEdges;
+      $("edgesToggleBtn").classList.toggle("active", state.showEdges);
+      $("edgesToggleBtn").setAttribute("aria-pressed", String(state.showEdges));
+      renderEdges();
+    });
+    $("fitViewBtn").addEventListener("click", () => { state.vp = { x: 86, y: 112, zoom: 1 }; applyViewport(); showToast("已适应画布视图"); });
+    $("zoomLabelBtn").addEventListener("click", () => { state.vp.zoom = 1; applyViewport(); });
+    $("arrangeBtn").addEventListener("click", () => {
+      state.nodes.forEach((n, i) => { n.x = (i % 3) * 304 + 20; n.y = Math.floor(i / 3) * 260 + 24; });
+      renderNodes();
+      showToast("已按网格整理画布节点");
+    });
+
+    /* =====================================================================
+       POPOVERS (CANVAS SWITCHER, ADD NODE, CATEGORY, SORT)
+       ===================================================================== */
+    function closePopovers() { $("popoverHost").innerHTML = ""; }
+    function openPopover(anchor, html) {
+      closePopovers();
+      const r = anchor.getBoundingClientRect();
+      const top = r.bottom + 8 > window.innerHeight - 260 ? Math.max(12, r.top - 220) : r.bottom + 8;
+      const left = Math.min(window.innerWidth - 230, Math.max(12, r.left));
+      $("popoverHost").innerHTML = `<div class="popoverPanel glassIsland" style="top:${top}px;left:${left}px;">${html}</div>`;
+    }
+    window.addEventListener("pointerdown", (e) => {
+      if (!e.target.closest(".popoverPanel") && !e.target.closest("#canvasSwitchBtn, #addNodeBtn, #drawerCatBtn, [data-sort-trigger]")) closePopovers();
+    });
+
+    $("canvasSwitchBtn").addEventListener("click", (e) => {
+      e.stopPropagation();
+      const html = `<div class="popHead">切换画布</div>` + state.canvases.map((c) => `
+        <button class="popItem ${c.id === state.canvasId ? "active" : ""}" type="button" data-pick-canvas="${c.id}">
+          <span>${c.name}</span>
+        </button>`).join("") + `<div style="height:1px;background:var(--tf-line-soft);margin:4px 0;"></div>
+        <button class="popItem" type="button" id="popNewCanvas">+ 新建画布</button>`;
+      openPopover(e.currentTarget, html);
+      document.querySelectorAll("[data-pick-canvas]").forEach((b) => b.addEventListener("click", () => {
+        state.canvasId = b.dataset.pickCanvas;
+        $("currentCanvasLabel").textContent = state.canvases.find((c) => c.id === state.canvasId).name;
+        closePopovers();
+        showToast("已切换画布：" + $("currentCanvasLabel").textContent);
+      }));
+      $("popNewCanvas")?.addEventListener("click", () => {
+        const idx = state.canvases.length + 1;
+        state.canvases.push({ id: "c" + idx, name: `画布${idx} · 新建分镜` });
+        closePopovers();
+        showToast(`已新建 画布${idx}`);
+      });
+    });
+
+    $("addNodeBtn").addEventListener("click", (e) => {
+      e.stopPropagation();
+      const html = `<div class="popHead">添加画布节点</div>
+        <button class="popItem" type="button" data-add-node="text"><span class="typeDot dot-text"></span>文本节点</button>
+        <button class="popItem" type="button" data-add-node="image"><span class="typeDot dot-image"></span>图像生成节点</button>
+        <button class="popItem" type="button" data-add-node="video"><span class="typeDot dot-video"></span>视频生成节点</button>
+        <button class="popItem" type="button" data-add-node="audio"><span class="typeDot dot-audio"></span>音频生成节点</button>`;
+      openPopover(e.currentTarget, html);
+      document.querySelectorAll("[data-add-node]").forEach((b) => b.addEventListener("click", () => {
+        const t = b.dataset.addNode;
+        const id = "n" + Date.now();
+        state.nodes.push({
+          id, type: t, title: `新建${typeLabel[t]}节点`,
+          x: 220 + Math.round(Math.random() * 180), y: 120 + Math.round(Math.random() * 140),
+          body: "双击输入文本内容…",
+          prompt: "输入生成提示词",
+          grad: t === "image" ? "linear-gradient(145deg,#2a214a,#73377a)" : "linear-gradient(145deg,#102f39,#2b7b6c)",
+        });
+        state.selectedNodeId = id;
+        renderNodes(id);
+        closePopovers();
+      }));
+    });
+
+    $("drawerCatBtn").addEventListener("click", (e) => {
+      e.stopPropagation();
+      const opts = [
+        ["all", "全部素材"], ["starred", "收藏"], ["recent", "最近使用"], ["artifacts", "项目产物"],
+        ...state.folders.map((f) => ["folder:" + f.id, "文件夹 · " + f.name]),
+        ...state.creativeAssets.map((c) => ["asset:" + c.name, "创作资产 · " + c.name]),
+      ];
+      const html = opts.map(([v, label]) => `<button class="popItem ${state.drawerCategory === v ? "active" : ""}" type="button" data-cat="${v}">${label}</button>`).join("");
+      openPopover(e.currentTarget, html);
+      document.querySelectorAll("[data-cat]").forEach((b) => b.addEventListener("click", () => {
+        state.drawerCategory = b.dataset.cat;
+        $("drawerCatLabel").textContent = b.textContent;
+        closePopovers();
+        renderDrawerAssets();
+      }));
+    });
+
+    /* =====================================================================
+       DUAL-COLUMN FULL ASSET WORKBENCH (MODAL & /home SHARED)
+       ===================================================================== */
+    function renderFullWorkbench(host, isModal) {
+      const sortLabels = { updated_desc: "最近更新", created_desc: "最近添加", name_asc: "名称 A → Z", size_desc: "文件大小" };
+      const q = state.fullSearch.trim().toLowerCase();
+      const items = state.assets.filter((a) => {
+        if (a.scope !== state.fullScope) return false;
+        if (state.fullTypes.size && !state.fullTypes.has(a.type)) return false;
+        if (state.fullNav === "starred" && !a.starred) return false;
+        if (state.fullNav === "recent" && !a.recent) return false;
+        if (state.fullNav === "artifacts" && !a.artifact) return false;
+        if (state.fullNav.startsWith("folder:") && a.folder !== state.fullNav.slice(7)) return false;
+        if (state.fullNav.startsWith("asset:") && !a.creative.includes(state.fullNav.slice(6))) return false;
+        if (q && !(a.name + a.tags.join(" ") + a.creative.join(" ")).toLowerCase().includes(q)) return false;
+        return true;
+      });
+      const tileMin = state.fullThumbSize === "sm" ? 138 : state.fullThumbSize === "lg" ? 236 : 178;
+      const selCount = state.fullSelectedIds.size;
+
+      host.innerHTML = `
+        <div class="fullAssetWorkbench">
+          <div class="fullHeader">
+            <h2 class="fullTitle">
+              <span>${state.fullScope === "project" ? "项目素材库" : "个人素材库"}</span>
+              <span class="countPill">${items.length}</span>
+            </h2>
+            ${isModal ? `
+              <div class="seg compact" id="modalScopeSeg">
+                <button class="segBtn ${state.fullScope === "project" ? "active" : ""}" style="${state.fullScope === "project" ? "background:var(--tf-glass-pill-active)" : ""}" type="button" data-fscope="project">项目</button>
+                <button class="segBtn ${state.fullScope === "personal" ? "active" : ""}" style="${state.fullScope === "personal" ? "background:var(--tf-glass-pill-active)" : ""}" type="button" data-fscope="personal">个人</button>
+              </div>` : ""}
+            <label class="searchBox" style="max-width:300px;margin-left:auto;">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.35-4.35"/></svg>
+              <input id="fullSearchInput" type="search" value="${state.fullSearch}" placeholder="搜索名称、标签或创作资产" aria-label="搜索素材" />
+            </label>
+            <button class="lbtn primary pill" type="button" onclick="showToast('打开上传素材弹窗')">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 16V4M7 9l5-5 5 5"/><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/></svg>
+              <span>上传素材</span>
+            </button>
+            ${isModal ? `<button class="lbtn subtle iconSm" type="button" id="closeFullModalBtn" aria-label="关闭"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6 6 18M6 6l12 12"/></svg></button>` : ""}
+          </div>
+          <div class="fullBody">
+            <aside class="fullSidebar" aria-label="资产导航">
+              <div>
+                <div class="navSectionTitle"><span>智能视图</span></div>
+                <button class="sideNavItem ${state.fullNav === "all" ? "active" : ""}" data-fnav="all" type="button"><span>全部素材</span><span class="nCount">${state.assets.filter(a => a.scope === state.fullScope).length}</span></button>
+                <button class="sideNavItem ${state.fullNav === "starred" ? "active" : ""}" data-fnav="starred" type="button"><span>收藏</span></button>
+                <button class="sideNavItem ${state.fullNav === "recent" ? "active" : ""}" data-fnav="recent" type="button"><span>最近使用</span></button>
+                ${state.fullScope === "project" ? `<button class="sideNavItem ${state.fullNav === "artifacts" ? "active" : ""}" data-fnav="artifacts" type="button"><span>项目产物</span></button>` : ""}
+                <button class="sideNavItem" id="fullOpenCuration" type="button"><span>待精选</span><span class="badgeCount" style="margin-left:auto;">${state.curationQueue.length}</span></button>
+              </div>
+              <div>
+                <div class="navSectionTitle"><span>虚拟文件夹</span><button class="lbtn subtle iconSm" style="width:20px;height:20px;" type="button" title="新建文件夹" onclick="showToast('新建虚拟文件夹')">+</button></div>
+                ${state.folders.map((f) => `<button class="sideNavItem ${state.fullNav === "folder:" + f.id ? "active" : ""}" data-fnav="folder:${f.id}" type="button"><span>${f.name}</span><span class="nCount">${f.count}</span></button>`).join("")}
+              </div>
+              <div>
+                <div class="navSectionTitle"><span>创作资产</span></div>
+                ${state.creativeAssets.map((c) => `<button class="sideNavItem ${state.fullNav === "asset:" + c.name ? "active" : ""}" data-fnav="asset:${c.name}" type="button"><span>${c.name}</span><span class="nCount">${c.type} · ${c.count}</span></button>`).join("")}
+                <button class="sideNavItem" id="fullOpenCreative" type="button" style="color:var(--tf-accent);margin-top:4px;"><span>管理创作资产 →</span></button>
+              </div>
+            </aside>
+            <div class="fullMain">
+              <div class="fullToolbar">
+                ${["image", "video", "audio", "text"].map((t) => `<button class="filterPill ${state.fullTypes.has(t) ? "active" : ""}" data-ftype="${t}" type="button"><span class="typeDot dot-${t}"></span>${typeLabel[t]}</button>`).join("")}
+                <div style="flex:1;"></div>
+                <button class="lbtn subtle" style="height:28px;font-size:12px;" data-sort-trigger="1" type="button">
+                  <span>排序：${sortLabels[state.fullSort]}</span>
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"/></svg>
+                </button>
+                <div class="seg compact">
+                  ${[["grid", "网格"], ["masonry", "瀑布"], ["list", "列表"]].map(([m, label]) => `<button class="segBtn ${state.fullLayout === m ? "active" : ""}" style="${state.fullLayout === m ? "background:var(--tf-glass-pill-active)" : ""}" data-flayout="${m}" type="button">${label}</button>`).join("")}
+                </div>
+                <div class="seg compact">
+                  ${[["sm", "小"], ["md", "中"], ["lg", "大"]].map(([s, label]) => `<button class="segBtn ${state.fullThumbSize === s ? "active" : ""}" style="${state.fullThumbSize === s ? "background:var(--tf-glass-pill-active)" : ""}" data-fsize="${s}" type="button">${label}</button>`).join("")}
+                </div>
+              </div>
+              <div class="fullGridScroll">
+                <div class="fullGrid ${state.fullLayout}" style="--tile-min:${tileMin}px;">
+                  ${items.map((a, idx) => `
+                    <article class="assetCard ${state.fullSelectedIds.has(a.id) ? "selected" : ""} ${state.fullLayout === "list" ? "listRow" : ""}" data-fcard="${a.id}">
+                      <div class="assetThumb" style="background:${a.grad};${state.fullLayout === "masonry" ? `height:${idx % 2 === 0 ? 156 : 112}px` : state.fullLayout === "grid" ? `height:${Math.round(tileMin * 0.66)}px` : ""}">
+                        ${assetGlyph(a.type)}
+                        <button class="cardCheck" type="button" data-fcheck="${a.id}" aria-label="选择 ${a.name}">${state.fullSelectedIds.has(a.id) ? "✓" : ""}</button>
+                        <span class="typeCorner" style="background:${typeColor[a.type]}"></span>
+                      </div>
+                      <div class="assetMeta">
+                        <span class="assetName">${a.name}</span>
+                        <span class="assetSub">${a.creative.join(" · ") || "未关联"} · ${a.size}</span>
+                      </div>
+                    </article>`).join("")}
+                </div>
+              </div>
+              <div class="floatingBatchBar glassIsland ${selCount ? "" : "closed"}" role="region" aria-label="批量操作">
+                <span class="batchLabel">已选 ${selCount} 项</span>
+                <button class="lbtn subtle" style="height:28px;font-size:12px;" type="button" onclick="showToast('已批量收藏所选素材')">收藏</button>
+                <button class="lbtn subtle" style="height:28px;font-size:12px;" type="button" onclick="showToast('打开移动文件夹弹窗')">移动</button>
+                <button class="lbtn subtle" style="height:28px;font-size:12px;" type="button" onclick="showToast('打开批量标签弹窗')">标签</button>
+                <button class="lbtn danger" style="height:28px;font-size:12px;" type="button" onclick="showToast('确认删除所选素材')">删除</button>
+                <button class="lbtn subtle iconSm" type="button" id="clearBatchBtn" title="取消选择" aria-label="取消选择">✕</button>
+              </div>
+            </div>
+          </div>
+        </div>`;
+
+      host.querySelectorAll("[data-fnav]").forEach((b) => b.addEventListener("click", () => { state.fullNav = b.dataset.fnav; renderFullWorkbench(host, isModal); }));
+      host.querySelectorAll("[data-fscope]").forEach((b) => b.addEventListener("click", () => { state.fullScope = b.dataset.fscope; state.fullSelectedIds.clear(); renderFullWorkbench(host, isModal); }));
+      host.querySelectorAll("[data-ftype]").forEach((b) => b.addEventListener("click", () => {
+        const t = b.dataset.ftype;
+        if (state.fullTypes.has(t)) state.fullTypes.delete(t); else state.fullTypes.add(t);
+        renderFullWorkbench(host, isModal);
+      }));
+      host.querySelectorAll("[data-flayout]").forEach((b) => b.addEventListener("click", () => { state.fullLayout = b.dataset.flayout; renderFullWorkbench(host, isModal); }));
+      host.querySelectorAll("[data-fsize]").forEach((b) => b.addEventListener("click", () => { state.fullThumbSize = b.dataset.fsize; renderFullWorkbench(host, isModal); }));
+      host.querySelectorAll("[data-fcheck]").forEach((b) => b.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const id = b.dataset.fcheck;
+        if (state.fullSelectedIds.has(id)) state.fullSelectedIds.delete(id); else state.fullSelectedIds.add(id);
+        renderFullWorkbench(host, isModal);
+      }));
+      host.querySelectorAll("[data-fcard]").forEach((c) => c.addEventListener("dblclick", () => {
+        openPreviewModal(state.assets.find((a) => a.id === c.dataset.fcard));
+      }));
+      host.querySelector("#fullSearchInput")?.addEventListener("input", (e) => { state.fullSearch = e.target.value; });
+      host.querySelector("#clearBatchBtn")?.addEventListener("click", () => { state.fullSelectedIds.clear(); renderFullWorkbench(host, isModal); });
+      host.querySelector("#closeFullModalBtn")?.addEventListener("click", closeModal);
+      host.querySelector("#fullOpenCuration")?.addEventListener("click", openCurationModal);
+      host.querySelector("#fullOpenCreative")?.addEventListener("click", openCreativeModal);
+      host.querySelector("[data-sort-trigger]")?.addEventListener("click", (e) => {
+        e.stopPropagation();
+        openPopover(e.currentTarget, Object.entries(sortLabels).map(([k, l]) => `<button class="popItem ${state.fullSort === k ? "active" : ""}" data-pick-sort="${k}" type="button">${l}</button>`).join(""));
+        document.querySelectorAll("[data-pick-sort]").forEach((sb) => sb.addEventListener("click", () => {
+          state.fullSort = sb.dataset.pickSort; closePopovers(); renderFullWorkbench(host, isModal);
+        }));
+      });
+      bindLiquidButtons(host);
+    }
+
+    /* =====================================================================
+       MODALS (FULL WORKBENCH, PREVIEW, CURATION, CREATIVE ASSETS, QUICK OPEN)
+       ===================================================================== */
+    function closeModal() { $("modalHost").innerHTML = ""; state.fullModalOpen = false; }
+    function openModalShell(innerHtml, extraClass = "") {
+      $("modalHost").innerHTML = `<div class="modalScrim" id="modalScrim"><div class="modalPanel ${extraClass}" role="dialog" aria-modal="true">${innerHtml}</div></div>`;
+      $("modalScrim").addEventListener("pointerdown", (e) => { if (e.target.id === "modalScrim") closeModal(); });
+      bindLiquidButtons($("modalHost"));
+    }
+
+    function openFullModal() {
+      state.fullModalOpen = true;
+      state.fullScope = state.drawerScope;
+      openModalShell(`<div id="fullModalMount" style="width:100%;height:100%;"></div>`, "modalCloseFull");
+      renderFullWorkbench($("fullModalMount"), true);
+    }
+    $("expandFullAssetsBtn").addEventListener("click", openFullModal);
+
+    function openPreviewModal(asset) {
+      if (!asset) return;
+      openModalShell(`
+        <div class="previewGrid">
+          <div class="previewStage">
+            <div class="previewArtLarge" style="background:${asset.grad}">${assetGlyph(asset.type)}</div>
+          </div>
+          <div class="previewMeta">
+            <div style="display:flex;align-items:center;justify-content:space-between;">
+              <strong style="font-size:14px;">${asset.name}</strong>
+              <button class="lbtn subtle iconSm" type="button" onclick="closeModal()">✕</button>
+            </div>
+            <div class="metaRow">
+              <span class="metaLabel">关联的创作资产</span>
+              <div class="chipList">${asset.creative.map((c) => `<span class="infoChip">${c}</span>`).join("") || `<span class="infoChip">未关联</span>`}</div>
+            </div>
+            <div class="metaRow">
+              <span class="metaLabel">标签</span>
+              <div class="chipList">${asset.tags.map((t) => `<span class="infoChip">#${t}</span>`).join("")}</div>
+            </div>
+            <div class="metaRow">
+              <span class="metaLabel">文件与来源</span>
+              <span style="font-size:12px;color:var(--tf-text-2);line-height:1.6;">类型：${typeLabel[asset.type]} · 大小：${asset.size}<br/>归属：${asset.scope === "project" ? "当前项目（成员共享）" : "个人素材库（仅自己可见）"}</span>
+            </div>
+            <div style="margin-top:auto;display:flex;gap:8px;">
+              <button class="lbtn primary pill" style="flex:1;" type="button" id="previewAddBtn">加入画布</button>
+              <button class="lbtn pill" type="button" onclick="showToast('已生成短期预签名下载链接')">下载</button>
+            </div>
+          </div>
+        </div>`);
+      $("previewAddBtn")?.addEventListener("click", () => { addAssetAsNode(asset); closeModal(); });
+    }
+
+    function openCurationModal() {
+      const renderList = () => {
+        const list = state.curationQueue.length ? state.curationQueue.map((q) => `
+          <div style="display:flex;align-items:center;gap:12px;padding:10px;border:1px solid var(--tf-line);border-radius:var(--tf-r-card);background:var(--tf-glass-inset);">
+            <div style="width:68px;height:48px;border-radius:8px;background:${q.grad};display:grid;place-items:center;flex-shrink:0;">${assetGlyph(q.type)}</div>
+            <div style="flex:1;min-width:0;">
+              <div style="font-size:13px;font-weight:500;">${q.name}</div>
+              <div style="font-size:11.5px;color:var(--tf-text-3);margin-top:2px;">${q.hint}</div>
+            </div>
+            <button class="lbtn primary pill" style="height:28px;font-size:12px;" data-curate="${q.id}" type="button">选入项目素材库</button>
+          </div>`).join("") : `<div style="text-align:center;padding:36px;color:var(--tf-text-3);">所有候选生成产物均已精选完毕</div>`;
+        openModalShell(`
+          <div style="width:min(620px, calc(100vw - 48px));">
+            <div class="modalHead"><span>待精选工作台（${state.curationQueue.length}）</span><button class="lbtn subtle iconSm" type="button" onclick="closeModal()">✕</button></div>
+            <div style="padding:16px 18px;display:flex;flex-direction:column;gap:10px;max-height:60vh;overflow-y:auto;">${list}</div>
+          </div>`);
+        document.querySelectorAll("[data-curate]").forEach((b) => b.addEventListener("click", () => {
+          const idx = state.curationQueue.findIndex((x) => x.id === b.dataset.curate);
+          if (idx >= 0) {
+            const [item] = state.curationQueue.splice(idx, 1);
+            state.assets.unshift({ id: "c" + Date.now(), scope: "project", type: item.type, name: item.name, folder: "f1", creative: [], tags: ["精选"], starred: false, recent: true, artifact: true, size: "2.1 MB", grad: item.grad });
+            renderDrawerAssets();
+            showToast(`已精选入库：${item.name}`);
+            renderList();
+          }
+        }));
+      };
+      renderList();
+    }
+    $("drawerCurationBtn").addEventListener("click", openCurationModal);
+
+    function openCreativeModal() {
+      const grouped = {};
+      for (const c of state.creativeAssets) (grouped[c.type] ||= []).push(c);
+      openModalShell(`
+        <div style="width:min(640px, calc(100vw - 48px));">
+          <div class="modalHead"><span>创作资产管理</span><button class="lbtn subtle iconSm" type="button" onclick="closeModal()">✕</button></div>
+          <div style="padding:16px 18px;display:flex;flex-direction:column;gap:14px;max-height:65vh;overflow-y:auto;">
+            ${Object.entries(grouped).map(([type, list]) => `
+              <div>
+                <div style="font-size:11.5px;font-weight:600;color:var(--tf-text-3);margin-bottom:7px;">${type}</div>
+                <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;">
+                  ${list.map((c) => `
+                    <div style="padding:10px 12px;border:1px solid var(--tf-line);border-radius:var(--tf-r-card);background:var(--tf-glass-inset);display:flex;align-items:center;justify-content:space-between;">
+                      <strong style="font-size:13px;">${c.name}</strong>
+                      <span class="countPill">${c.count} 份素材</span>
+                    </div>`).join("")}
+                </div>
+              </div>`).join("")}
+          </div>
+        </div>`);
+    }
+    $("drawerCreativeBtn").addEventListener("click", openCreativeModal);
+
+    function openQuickOpen() {
+      openModalShell(`
+        <div style="width:min(520px, calc(100vw - 48px));padding:12px;">
+          <label class="searchBox" style="height:38px;margin-bottom:10px;">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.35-4.35"/></svg>
+            <input type="search" placeholder="搜索剧本文档、画布或节点…" autofocus />
+          </label>
+          <button class="popItem" type="button" onclick="switchPanel('document');closeModal();">第一集剧本.md（文档）</button>
+          <button class="popItem" type="button" onclick="switchPanel('canvas');closeModal();">画布1 · 第一集分镜（画布）</button>
+          <button class="popItem" type="button" onclick="switchPanel('canvas');closeModal();">雨夜相遇镜头（视频生成节点）</button>
+        </div>`);
+    }
+    $("railQuickOpenBtn").addEventListener("click", openQuickOpen);
+
+    // Keyboard shortcuts
+    window.addEventListener("keydown", (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "p") { e.preventDefault(); openQuickOpen(); }
+      if (e.key === "Escape") {
+        if ($("modalHost").innerHTML) closeModal();
+        else if ($("popoverHost").innerHTML) closePopovers();
+        else if (state.drawerOpen) { state.drawerOpen = false; syncLayoutOffsets(); }
+        else if (state.agentOpen && !state.agentDocked) { state.agentOpen = false; syncLayoutOffsets(); }
+      }
+    });
+
+    /* =====================================================================
+       INIT
+       ===================================================================== */
+    window.addEventListener("resize", () => { syncLayoutOffsets(); syncSegThumb("modeSeg"); syncSegThumb("drawerScopeSeg"); renderMiniMap(); });
+    syncLayoutOffsets();
+    applyViewport();
+    renderNodes();
+    renderDrawerAssets();
+    bindLiquidButtons(document);
+    requestAnimationFrame(() => { syncSegThumb("modeSeg"); syncSegThumb("drawerScopeSeg"); });
+  </script>
+</body>
+</html>

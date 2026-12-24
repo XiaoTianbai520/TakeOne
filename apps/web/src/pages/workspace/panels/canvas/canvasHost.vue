@@ -12,6 +12,7 @@
       :runtimeKey="entry.key"
       :initialCanvasId="entry.fileName"
       :active="active && entry.key === activeKey"
+      :isCurrentCanvas="entry.key === activeKey"
       :settingsVisible="settingsVisible"
       :activateCanvas="activateCanvas"
       :resolveCanvasContext="resolveCanvasContext"

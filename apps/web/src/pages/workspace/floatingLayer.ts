@@ -1,5 +1,3 @@
-import { ref } from "vue";
-
 /**
  * 工作台浮窗分层管理：同一时刻只让最上层浮窗响应「点外部收起」与 Esc，
  * 点击其他浮窗内部或触发按钮时不会误关下层，保证浮窗之间互不抢焦点。
@@ -8,20 +6,25 @@ export interface FloatingLayerEntry {
   id: string;
   element: () => HTMLElement | null;
   onEscape: () => void;
-  onOutside: (target: Node) => void;
+  /** 可选：未提供时点击外部不自动关闭浮窗（仅支持主动按钮与 Esc 收起）。 */
+  onOutside?: (target: Node) => void;
+}
+
+export interface FloatingModalSnapshot {
+  managed: boolean;
+  visible: boolean;
+}
+
+/** 存在未被 floatingLayer 接管的可见模态框时，Esc 应交由模态框自身处理，不越级关闭底层浮窗。 */
+export function shouldIgnoreFloatingEscape(modals: readonly FloatingModalSnapshot[]): boolean {
+  return modals.some(modal => modal.visible && !modal.managed);
 }
 
 const entries: FloatingLayerEntry[] = [];
 let listening = false;
-/** 供组件 computed 订阅层级变化。 */
-export const floatingLayerVersion = ref(0);
 
 function topEntry() {
   return entries.length ? entries[entries.length - 1] : undefined;
-}
-
-function bump() {
-  floatingLayerVersion.value++;
 }
 
 export function isTopFloating(id: string) {
@@ -30,7 +33,10 @@ export function isTopFloating(id: string) {
 
 function isOverlayTarget(target: Node) {
   const element = target instanceof Element ? target : target.parentElement;
-  return !!element?.closest(".el-overlay, .el-popper, .el-message-box, [role='dialog']");
+  if (!element) return false;
+  const managed = element.closest("[data-floating-managed='true']");
+  if (managed) return false;
+  return !!element.closest(".el-overlay, .el-popper, .el-message-box, .assetModalScrim, [role='dialog']");
 }
 
 function isTrigger(target: Node) {
@@ -55,7 +61,13 @@ function hasVisibleOverlay() {
     }
     if (element.getClientRects().length > 0) return true;
   }
-  return false;
+  const customModals = Array.from(document.querySelectorAll<HTMLElement>(".assetModalScrim, [role='dialog']"));
+  return shouldIgnoreFloatingEscape(
+    customModals.map(element => ({
+      managed: element.getAttribute("data-floating-managed") === "true" || !!element.closest("[data-floating-managed='true']"),
+      visible: element.style.display !== "none" && element.getAttribute("aria-hidden") !== "true" && element.getClientRects().length > 0,
+    })),
+  );
 }
 
 function onPointerDown(event: PointerEvent) {
@@ -67,7 +79,7 @@ function onPointerDown(event: PointerEvent) {
   const element = top.element();
   if (element && element.contains(target)) return;
   if (isTrigger(target)) return;
-  top.onOutside(target);
+  top.onOutside?.(target);
 }
 
 function onKeyDown(event: KeyboardEvent) {
@@ -101,12 +113,10 @@ export function registerFloating(entry: FloatingLayerEntry) {
   if (existing >= 0) entries.splice(existing, 1);
   entries.push(entry);
   syncListeners();
-  bump();
   return () => {
     const index = entries.findIndex(item => item.id === entry.id && item === entry);
     if (index >= 0) entries.splice(index, 1);
     syncListeners();
-    bump();
   };
 }
 
@@ -115,5 +125,4 @@ export function bringToFront(id: string) {
   if (index < 0 || index === entries.length - 1) return;
   const [entry] = entries.splice(index, 1);
   entries.push(entry);
-  bump();
 }

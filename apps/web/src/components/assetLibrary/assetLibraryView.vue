@@ -1,31 +1,38 @@
 <template>
-  <section class="assetLibrary" aria-label="素材库">
-    <!-- ==================== 页头 ==================== -->
-    <header class="libraryHero">
+  <section class="assetLibrary" :class="{ isCompact: isCompactMode }" aria-label="素材库">
+    <!-- ==================== 完整模式：紧凑区块头 ==================== -->
+    <header v-if="!isCompactMode" class="libraryHero">
       <div class="heroText">
-        <span class="heroEyebrow">
-          <span class="eyebrowDot" aria-hidden="true"></span>
-          TakeOne 素材库
-        </span>
-        <h2 class="heroTitle">{{ isProjectScope ? "项目素材库" : "个人素材库" }}</h2>
-        <p class="heroSubtitle">
-          {{
-            isProjectScope
-              ? "项目内共享的图片、音视频与文本素材，按项目成员权限访问。"
-              : "图片、音视频与文本原件集中保存在这里，随时预览与下载。"
-          }}
-        </p>
+        <h2 class="heroTitle">
+          {{ isProjectScope ? "项目素材库" : "个人素材库" }}
+          <span class="heroCount">{{ total }}</span>
+        </h2>
       </div>
-      <liquidButton
-        variant="primary"
-        shape="pill"
-        :disabled="!ready || !canUpload"
-        :title="ready && !canUpload ? '当前项目角色仅可查看素材' : undefined"
-        data-testid="asset-upload-trigger"
-        @click="openUpload">
-        <template #icon><IconCloudUpload :size="17" /></template>
-        上传素材
-      </liquidButton>
+      <div class="heroRight">
+        <div class="searchBox heroSearch">
+          <IconSearch class="searchIcon" :size="15" aria-hidden="true" />
+          <input
+            v-model="searchInput"
+            class="searchInput"
+            type="search"
+            placeholder="搜索素材名称、标签或创作资产"
+            aria-label="搜索素材或创作资产名称"
+            autocomplete="off" />
+          <button v-if="searchInput" type="button" class="searchClear" aria-label="清除搜索" @click="clearSearch">
+            <IconX :size="13" />
+          </button>
+        </div>
+        <liquidButton
+          variant="primary"
+          shape="pill"
+          :disabled="!ready || !canUpload"
+          :title="ready && !canUpload ? '当前项目角色仅可查看素材' : undefined"
+          data-testid="asset-upload-trigger"
+          @click="openUpload">
+          <template #icon><IconCloudUpload :size="16" /></template>
+          上传素材
+        </liquidButton>
+      </div>
     </header>
 
     <div v-if="!ready" class="libraryState libraryStateCompact" role="status">
@@ -34,9 +41,9 @@
       <p class="stateDesc">请先进入一个项目，再查看项目素材库。</p>
     </div>
 
-    <div v-else class="libraryWorkspace" :class="{ categoryCollapsed }">
-      <!-- ==================== 文件夹侧栏 ==================== -->
-      <aside v-show="!categoryCollapsed" id="assetFolderPanel" class="folderPanel" aria-label="文件夹">
+    <div v-else class="libraryWorkspace" :class="{ categoryCollapsed: categoryCollapsed || isCompactMode, compactWorkspace: isCompactMode }">
+      <!-- ==================== 文件夹侧栏（完整模式） ==================== -->
+      <aside v-if="!isCompactMode" v-show="!categoryCollapsed" id="assetFolderPanel" class="folderPanel" aria-label="文件夹">
         <div class="folderHead">
           <h3 class="folderTitle">文件夹</h3>
           <button
@@ -141,7 +148,77 @@
 
       <!-- ==================== 主内容 ==================== -->
       <div class="libraryMain">
-        <div class="libraryToolbar">
+        <!-- 紧凑模式：单行搜索 + 统一分类下拉 + 媒体类型图标 + 网格/列表 -->
+        <div v-if="isCompactMode" class="compactToolbar">
+          <div class="searchBox compactSearch">
+            <IconSearch class="searchIcon" :size="14" aria-hidden="true" />
+            <input
+              v-model="searchInput"
+              class="searchInput"
+              type="search"
+              placeholder="搜索素材、标签或创作资产"
+              aria-label="搜索素材或创作资产名称"
+              autocomplete="off" />
+            <button v-if="searchInput" type="button" class="searchClear" aria-label="清除搜索" @click="clearSearch">
+              <IconX :size="12" />
+            </button>
+          </div>
+          <div class="compactFilterStrip">
+            <el-dropdown trigger="click" placement="bottom-start" @command="onCompactCategoryCommand">
+              <button type="button" class="compactCatTrigger" aria-label="选择分类">
+                <span class="compactCatLabel">{{ compactCategoryLabel }}</span>
+                <IconChevronDown :size="13" aria-hidden="true" />
+              </button>
+              <template #dropdown>
+                <el-dropdown-menu>
+                  <el-dropdown-item :command="{ kind: 'view', value: 'library' }">全部素材</el-dropdown-item>
+                  <el-dropdown-item :command="{ kind: 'folder', value: 'root' }">未分类</el-dropdown-item>
+                  <el-dropdown-item :command="{ kind: 'view', value: 'favorites' }">收藏</el-dropdown-item>
+                  <el-dropdown-item :command="{ kind: 'view', value: 'recent' }">最近使用</el-dropdown-item>
+                  <el-dropdown-item v-if="isProjectScope" :command="{ kind: 'view', value: 'artifacts' }">项目产物</el-dropdown-item>
+                  <el-dropdown-item v-if="flatFolders.length" divided disabled>虚拟文件夹</el-dropdown-item>
+                  <el-dropdown-item
+                    v-for="entry in flatFolders"
+                    :key="`cf-${entry.node.id}`"
+                    :command="{ kind: 'folder', value: entry.node.id }">
+                    {{ entry.node.name }}
+                  </el-dropdown-item>
+                  <el-dropdown-item v-if="creativeProfiles.length" divided disabled>创作资产</el-dropdown-item>
+                  <el-dropdown-item
+                    v-for="profile in creativeProfiles"
+                    :key="`cp-${profile.id}`"
+                    :command="{ kind: 'profile', value: profile.id }">
+                    {{ profile.name }}（{{ profile.typeName }}）
+                  </el-dropdown-item>
+                </el-dropdown-menu>
+              </template>
+            </el-dropdown>
+            <div class="compactTypeGroup" role="group" aria-label="按类型筛选">
+              <button
+                v-for="type in typeFilters"
+                :key="`ct-${type.value}`"
+                type="button"
+                class="compactIconBtn"
+                :class="{ active: selectedTypes.includes(type.value) }"
+                :aria-pressed="selectedTypes.includes(type.value)"
+                :title="type.label"
+                :aria-label="type.label"
+                @click="toggleType(type.value)">
+                <component :is="type.icon" :size="14" aria-hidden="true" />
+              </button>
+            </div>
+            <button
+              type="button"
+              class="compactIconBtn"
+              :title="layoutMode === 'list' ? '切换为网格视图' : '切换为列表视图'"
+              :aria-label="layoutMode === 'list' ? '切换为网格视图' : '切换为列表视图'"
+              @click="setLayoutMode(layoutMode === 'list' ? 'grid' : 'list')">
+              <component :is="layoutMode === 'list' ? IconLayoutGrid : IconLayoutList" :size="14" aria-hidden="true" />
+            </button>
+          </div>
+        </div>
+
+        <div v-if="!isCompactMode" class="libraryToolbar">
           <div class="viewTabs" role="tablist" aria-label="素材视图">
             <button
               v-for="tab in viewTabs"
@@ -157,26 +234,26 @@
             </button>
           </div>
           <div class="toolbarRight">
-            <div class="searchBox">
-              <IconSearch class="searchIcon" :size="16" aria-hidden="true" />
-              <input
-                v-model="searchInput"
-                class="searchInput"
-                type="search"
-                placeholder="搜索素材名称、标签或创作资产"
-                aria-label="搜索素材或创作资产名称"
-                autocomplete="off" />
-              <button v-if="searchInput" type="button" class="searchClear" aria-label="清除搜索" @click="clearSearch">
-                <IconX :size="13" />
+            <el-dropdown v-if="activeView !== 'recent'" trigger="click" placement="bottom-end" @command="onSortCommand">
+              <button type="button" class="sortTrigger" aria-label="排序方式">
+                <span>排序：{{ currentSortLabel }}</span>
+                <IconChevronDown :size="13" aria-hidden="true" />
               </button>
-            </div>
-            <select v-if="activeView !== 'recent'" v-model="sort" class="sortSelect" aria-label="排序方式">
-              <option v-for="opt in sortOptions" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
-            </select>
+              <template #dropdown>
+                <el-dropdown-menu>
+                  <el-dropdown-item
+                    v-for="opt in sortOptions"
+                    :key="opt.value"
+                    :command="opt.value">
+                    {{ opt.label }}
+                  </el-dropdown-item>
+                </el-dropdown-menu>
+              </template>
+            </el-dropdown>
           </div>
         </div>
 
-        <div class="displayRow">
+        <div v-if="!isCompactMode" class="displayRow">
           <button
             type="button"
             class="toolbarToggle"
@@ -238,7 +315,7 @@
           <button type="button" class="activeFiltersClear" @click="clearFilters">清除全部筛选</button>
         </div>
 
-        <div class="filterRow">
+        <div v-if="!isCompactMode" class="filterRow">
           <div class="filterGroup" role="group" aria-label="按类型筛选">
             <button
               v-for="type in typeFilters"
@@ -261,7 +338,7 @@
               :aria-pressed="profileFilter === ''"
               data-testid="profile-filter-all"
               @click="profileFilter = ''">
-              <span>全部档案</span>
+              <span>全部创作资产</span>
               <span class="tagCount">{{ linkedAssetCount }}</span>
             </button>
             <button
@@ -282,19 +359,19 @@
               type="button"
               class="filterChip profileManageChip"
               data-testid="profile-manager-open"
-              title="管理创作资产类型、字段与档案"
+              title="管理创作资产类型、字段与关联"
               @click="profileManagerOpen = true">
               <IconStack2 :size="14" aria-hidden="true" />
-              <span>管理档案</span>
+              <span>管理创作资产</span>
             </button>
             <button
               type="button"
               class="filterChip profileManageChip"
               data-testid="curation-open"
-              title="待整理候选、人工纠错与授权后模型分析"
+              title="待精选候选、人工纠错与授权后模型分析"
               @click="curationOpen = true">
               <IconSparkles :size="14" aria-hidden="true" />
-              <span>待整理</span>
+              <span>待精选</span>
             </button>
           </div>
           <div v-if="visibleTagCounts.length" class="filterGroup tagFilterGroup" role="group" aria-label="按标签筛选">
@@ -322,7 +399,59 @@
           <button type="button" class="profileGroupAction" @click="profileFilter = ''">查看全部素材</button>
         </div>
 
-        <div v-if="selectedCount > 0" class="batchBar" role="region" aria-label="批量操作" data-testid="asset-batch-bar">
+        <div v-if="!isCompactMode && selectedCount > 0" class="floatingBatchAnchor">
+          <AnimatePresence>
+            <Motion
+              key="asset-floating-batch-bar"
+              class="batchBar floatingBatchBar"
+              role="region"
+              aria-label="批量操作"
+              data-testid="asset-batch-bar"
+              :initial="{ opacity: 0, y: 18, scale: 0.94 }"
+              :animate="{ opacity: 1, y: 0, scale: 1 }"
+              :exit="{ opacity: 0, y: 14, scale: 0.94, transition: { duration: 0.16 } }"
+              :transition="springBouncy">
+              <div class="batchSummary">
+                <button
+                  type="button"
+                  class="batchSelectAll"
+                  :aria-pressed="allLoadedSelected"
+                  :disabled="batchBusy || items.length === 0"
+                  @click="toggleSelectAllLoaded">
+                  {{ allLoadedSelected ? "取消全选" : "全选已显示" }}
+                </button>
+                <span class="batchCount" role="status" aria-live="polite">已选 {{ selectedCount }} 项</span>
+                <button type="button" class="batchClear" :disabled="batchBusy" @click="clearSelection">取消选择</button>
+              </div>
+              <div class="batchActions">
+                <button type="button" class="batchButton" :disabled="batchBusy" @click="runBatchFavorite(true)">
+                  <icon-star :size="14" aria-hidden="true" /><span>收藏</span>
+                </button>
+                <button type="button" class="batchButton" :disabled="batchBusy" @click="runBatchFavorite(false)">
+                  <icon-star-off :size="14" aria-hidden="true" /><span>取消收藏</span>
+                </button>
+                <button type="button" class="batchButton" :disabled="batchBusy" @click="openBatchMove">
+                  <icon-folder-symlink :size="14" aria-hidden="true" /><span>移动</span>
+                </button>
+                <button type="button" class="batchButton" :disabled="batchBusy" @click="openBatchTags('add')">
+                  <icon-tag :size="14" aria-hidden="true" /><span>添加标签</span>
+                </button>
+                <button type="button" class="batchButton" :disabled="batchBusy" @click="openBatchTags('remove')">
+                  <icon-tag :size="14" aria-hidden="true" /><span>移除标签</span>
+                </button>
+                <button type="button" class="batchButton batchButtonDanger" :disabled="batchBusy" @click="runBatchDelete">
+                  <icon-trash :size="14" aria-hidden="true" /><span>删除</span>
+                </button>
+              </div>
+            </Motion>
+          </AnimatePresence>
+        </div>
+        <div
+          v-else-if="isCompactMode && selectedCount > 0"
+          class="batchBar compactBatchBar"
+          role="region"
+          aria-label="批量操作"
+          data-testid="asset-batch-bar">
           <div class="batchSummary">
             <button
               type="button"
@@ -337,22 +466,22 @@
           </div>
           <div class="batchActions">
             <button type="button" class="batchButton" :disabled="batchBusy" @click="runBatchFavorite(true)">
-              <IconStar :size="14" aria-hidden="true" /><span>收藏</span>
+              <icon-star :size="14" aria-hidden="true" /><span>收藏</span>
             </button>
             <button type="button" class="batchButton" :disabled="batchBusy" @click="runBatchFavorite(false)">
-              <IconStarOff :size="14" aria-hidden="true" /><span>取消收藏</span>
+              <icon-star-off :size="14" aria-hidden="true" /><span>取消收藏</span>
             </button>
             <button type="button" class="batchButton" :disabled="batchBusy" @click="openBatchMove">
-              <IconFolderSymlink :size="14" aria-hidden="true" /><span>移动</span>
+              <icon-folder-symlink :size="14" aria-hidden="true" /><span>移动</span>
             </button>
             <button type="button" class="batchButton" :disabled="batchBusy" @click="openBatchTags('add')">
-              <IconTag :size="14" aria-hidden="true" /><span>添加标签</span>
+              <icon-tag :size="14" aria-hidden="true" /><span>添加标签</span>
             </button>
             <button type="button" class="batchButton" :disabled="batchBusy" @click="openBatchTags('remove')">
-              <IconTag :size="14" aria-hidden="true" /><span>移除标签</span>
+              <icon-tag :size="14" aria-hidden="true" /><span>移除标签</span>
             </button>
             <button type="button" class="batchButton batchButtonDanger" :disabled="batchBusy" @click="runBatchDelete">
-              <IconTrash :size="14" aria-hidden="true" /><span>删除</span>
+              <icon-trash :size="14" aria-hidden="true" /><span>删除</span>
             </button>
           </div>
         </div>
@@ -435,15 +564,16 @@
         <template v-else>
           <div
             class="assetGrid"
-            :class="[`layout-${layoutMode}`, { refreshing: loading }]"
+            :class="[`layout-${effectiveLayoutMode}`, { refreshing: loading }]"
             :style="{ '--assetTileMin': `${thumbMinPx}px` }"
-            :data-layout="layoutMode"
-            :data-thumb-size="layoutMode === 'list' ? undefined : thumbSize">
+            :data-layout="effectiveLayoutMode"
+            :data-thumb-size="effectiveLayoutMode === 'list' ? undefined : thumbSize">
             <assetCard
               v-for="asset in items"
               :key="asset.id"
               :asset="asset"
-              :layout="layoutMode"
+              :layout="effectiveLayoutMode"
+              :compact="isCompactMode"
               :selected="selectedIds.has(asset.id)"
               :active="previewOpen && previewAsset?.id === asset.id"
               :busy="busyIds.has(asset.id)"
@@ -474,6 +604,28 @@
         </template>
       </div>
     </div>
+
+    <!-- 紧凑模式底部轻栏：待精选与创作资产入口 -->
+    <footer v-if="isCompactMode && ready" class="compactFooter">
+      <button
+        type="button"
+        class="compactFooterBtn"
+        data-testid="curation-open"
+        title="待精选候选、人工纠错与授权后模型分析"
+        @click="curationOpen = true">
+        <IconSparkles :size="14" aria-hidden="true" />
+        <span>待精选</span>
+      </button>
+      <button
+        type="button"
+        class="compactFooterBtn"
+        data-testid="profile-manager-open"
+        title="管理创作资产类型、字段与关联"
+        @click="profileManagerOpen = true">
+        <IconStack2 :size="14" aria-hidden="true" />
+        <span>创作资产</span>
+      </button>
+    </footer>
 
     <assetUploadDialog
       v-model="uploadOpen"
@@ -708,6 +860,8 @@ import {
   IconVideo,
   IconX,
 } from "@tabler/icons-vue";
+import { AnimatePresence, Motion } from "motion-v";
+import { springBouncy } from "@/components/ui/motionTokens";
 import liquidButton from "@/components/ui/liquidButton.vue";
 import { currentUser } from "@/stores/auth";
 import assetCard from "./assetCard.vue";
@@ -778,7 +932,9 @@ import {
   THUMB_SIZE_OPTIONS,
   isAllSelected,
   loadViewPrefs,
+  parseAssetSort,
   removeFromSelection,
+  resolveEffectiveLayoutMode,
   saveViewPrefs,
   supportsThumbSize,
   thumbMinTilePx,
@@ -804,6 +960,8 @@ const MAX_VISIBLE_TAG_CHIPS = 16;
 
 const props = defineProps<{
   scope: AssetScope;
+  /** 视图密度：full 用于首页与完整管理大窗，compact 用于工作台左侧紧凑抽屉。 */
+  mode?: "full" | "compact";
   /** 项目作用域必填；个人作用域忽略。 */
   projectId?: number | null;
   /** 当前用户在当前作用域是否有上传权限；未传入时由服务端最终裁决。 */
@@ -813,6 +971,50 @@ const props = defineProps<{
   /** 是否在工作台提供「加入画布」入口；真正的复制与落点由外层画布处理。 */
   canAdd?: boolean;
 }>();
+
+const isCompactMode = computed(() => props.mode === "compact");
+const currentSortLabel = computed(() => sortOptions.find(opt => opt.value === sort.value)?.label ?? "最近更新");
+const compactCategoryLabel = computed(() => {
+  if (profileFilter.value) return creativeProfiles.value.find(p => p.id === profileFilter.value)?.name ?? "创作资产";
+  if (folderFilter.value === "root") return "未分类";
+  if (folderFilter.value !== "all") return flatFolders.value.find(f => f.node.id === folderFilter.value)?.node.name ?? "文件夹";
+  if (activeView.value !== "library") return viewTabs.value.find(t => t.value === activeView.value)?.label ?? "全部素材";
+  return "全部素材";
+});
+
+type CompactCategoryCommand =
+  | { kind: "view"; value: AssetLibraryView }
+  | { kind: "folder"; value: string }
+  | { kind: "profile"; value: string };
+
+function onSortCommand(command: string | number | object): void {
+  const parsed = parseAssetSort(command);
+  if (parsed) sort.value = parsed;
+}
+
+function isCompactCategoryCommand(command: unknown): command is CompactCategoryCommand {
+  if (!command || typeof command !== "object") return false;
+  const candidate = command as { kind?: unknown; value?: unknown };
+  return (candidate.kind === "view" || candidate.kind === "folder" || candidate.kind === "profile")
+    && typeof candidate.value === "string";
+}
+
+function onCompactCategoryCommand(command: string | number | object): void {
+  if (!isCompactCategoryCommand(command)) return;
+  if (command.kind === "view") {
+    activeView.value = command.value;
+    folderFilter.value = "all";
+    profileFilter.value = "";
+  } else if (command.kind === "folder") {
+    activeView.value = "library";
+    folderFilter.value = command.value;
+    profileFilter.value = "";
+  } else {
+    activeView.value = "library";
+    folderFilter.value = "all";
+    profileFilter.value = command.value;
+  }
+}
 
 const emit = defineEmits<{
   add: [asset: AssetView];
@@ -869,6 +1071,7 @@ const layoutModes = LAYOUT_MODES;
 const thumbSizeOptions = THUMB_SIZE_OPTIONS;
 const initialPrefs = loadViewPrefs(props.scope, props.projectId ?? null);
 const layoutMode = ref<AssetLayoutMode>(initialPrefs.mode);
+const effectiveLayoutMode = computed(() => resolveEffectiveLayoutMode(layoutMode.value, isCompactMode.value));
 const thumbSize = ref<AssetThumbSize>(initialPrefs.thumbSize);
 const categoryCollapsed = ref(false);
 const selectedIds = ref<Set<string>>(new Set());
@@ -2159,6 +2362,7 @@ defineExpose({
     void reloadTags();
     void reloadProfiles();
   },
+  openUpload,
   /** 浮窗收起时只关闭临时弹层（预览/移动/标签），保留筛选、布局与多选，供再次打开时恢复。 */
   closeTransient,
 });
@@ -2166,63 +2370,212 @@ defineExpose({
 
 <style scoped lang="scss">
 .assetLibrary {
+  position: relative;
   width: 100%;
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: 14px;
   color: var(--tf-text);
 }
 
-/* ==================== 页头 ==================== */
+.assetLibrary.isCompact {
+  height: 100%;
+  min-height: 0;
+  gap: 0;
+}
+
+/* ==================== 页头（紧凑区块头） ==================== */
 
 .libraryHero {
   display: flex;
-  align-items: flex-end;
+  align-items: center;
   justify-content: space-between;
-  gap: 24px;
-  padding: 4px 2px 2px;
+  gap: 16px;
+  padding: 2px 2px 0;
 }
 
 .heroText {
   min-width: 0;
   display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.heroEyebrow {
-  display: inline-flex;
   align-items: center;
-  gap: 7px;
-  font-size: 11.5px;
-  font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--tf-text-3);
-}
-
-.eyebrowDot {
-  width: 6px;
-  height: 6px;
-  border-radius: 999px;
-  background: var(--tf-accent);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--tf-accent) 18%, transparent);
+  gap: 8px;
 }
 
 .heroTitle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
   margin: 0;
-  font-size: clamp(22px, 1.4vw + 12px, 30px);
-  font-weight: 680;
-  letter-spacing: -0.02em;
-  line-height: 1.2;
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  line-height: 1.3;
   color: var(--tf-text);
 }
 
-.heroSubtitle {
-  margin: 0;
-  font-size: 13px;
-  line-height: 1.55;
+.heroCount {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: var(--tf-glass-pill-track);
   color: var(--tf-text-2);
+  font-size: 11px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.heroRight {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.heroSearch {
+  flex: 0 0 auto;
+  width: clamp(200px, 24vw, 310px);
+  height: 34px;
+}
+
+/* ==================== 紧凑模式工具条与底栏 ==================== */
+
+.compactToolbar {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  display: flex;
+  flex: 0 0 auto;
+  flex-direction: column;
+  gap: 8px;
+  padding: 2px 0 8px;
+  background: var(--tf-glass-elevated);
+}
+
+.compactSearch {
+  flex: 0 0 auto;
+  width: 100%;
+  min-width: 0;
+  height: 32px;
+}
+
+.compactFilterStrip {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.compactCatTrigger,
+.sortTrigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--tf-line);
+  border-radius: var(--tf-r-control);
+  background: var(--tf-glass-card);
+  color: var(--tf-text-2);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background-color var(--tf-dur-fast) var(--tf-ease-standard),
+    border-color var(--tf-dur-fast) var(--tf-ease-standard),
+    color var(--tf-dur-fast) var(--tf-ease-standard);
+
+  &:hover {
+    background: var(--tf-glass-pill-active);
+    border-color: var(--tf-line-strong);
+    color: var(--tf-text);
+  }
+}
+
+.compactCatTrigger {
+  max-width: 132px;
+  height: 26px;
+  padding: 0 8px;
+  font-size: 11.5px;
+}
+
+.compactCatLabel {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.compactTypeGroup {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+}
+
+.compactIconBtn {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--tf-r-chip);
+  background: transparent;
+  color: var(--tf-text-2);
+  cursor: pointer;
+  transition:
+    background-color var(--tf-dur-fast) var(--tf-ease-standard),
+    color var(--tf-dur-fast) var(--tf-ease-standard),
+    transform var(--tf-dur-spring) var(--tf-ease-bouncy);
+
+  &:hover {
+    background: var(--tf-glass-pill-active);
+    color: var(--tf-text);
+  }
+
+  &.active {
+    background: var(--tf-accent-soft);
+    border-color: var(--tf-accent-ring);
+    color: var(--tf-accent);
+  }
+}
+
+.compactFooter {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-top: 1px solid var(--tf-line-soft);
+  background: var(--tf-glass-inset);
+}
+
+.compactFooterBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: var(--tf-r-chip);
+  background: transparent;
+  color: var(--tf-text-2);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    background-color var(--tf-dur-fast) var(--tf-ease-standard),
+    color var(--tf-dur-fast) var(--tf-ease-standard);
+
+  &:hover {
+    background: var(--tf-glass-pill-active);
+    color: var(--tf-text);
+  }
 }
 
 /* ==================== 布局 ==================== */
@@ -2236,6 +2589,30 @@ defineExpose({
 
 .libraryWorkspace.categoryCollapsed {
   grid-template-columns: minmax(0, 1fr);
+}
+
+.libraryWorkspace.compactWorkspace {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 10px 10px 14px;
+  overscroll-behavior: contain;
+
+  .libraryMain {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    min-width: 0;
+  }
+
+  .assetGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 9px;
+  }
 }
 
 /* ==================== 文件夹侧栏 ==================== */
@@ -2284,9 +2661,9 @@ defineExpose({
   color: var(--tf-text-2);
   cursor: pointer;
   transition:
-    color 140ms ease,
-    background-color 140ms ease,
-    border-color 140ms ease;
+    color var(--tf-dur-fast) var(--tf-ease-standard),
+    background-color var(--tf-dur-fast) var(--tf-ease-standard),
+    border-color var(--tf-dur-fast) var(--tf-ease-standard);
 }
 
 .folderAdd:hover {
@@ -2319,8 +2696,8 @@ defineExpose({
   text-align: left;
   cursor: pointer;
   transition:
-    color 140ms ease,
-    background-color 140ms ease;
+    color var(--tf-dur-fast) var(--tf-ease-standard),
+    background-color var(--tf-dur-fast) var(--tf-ease-standard);
 }
 
 .folderItem:hover {
@@ -2406,7 +2783,7 @@ defineExpose({
   gap: 1px;
   padding-right: 3px;
   opacity: 0;
-  transition: opacity 140ms ease;
+  transition: opacity var(--tf-dur-fast) var(--tf-ease-standard);
 }
 
 .folderRow:hover .folderActions,
@@ -2491,9 +2868,9 @@ defineExpose({
   white-space: nowrap;
   cursor: pointer;
   transition:
-    color 150ms ease,
-    background-color 150ms ease,
-    box-shadow 150ms ease;
+    color var(--tf-dur-fast) var(--tf-ease-standard),
+    background-color var(--tf-dur-fast) var(--tf-ease-standard),
+    box-shadow var(--tf-dur-fast) var(--tf-ease-standard);
 }
 
 .viewTab:hover {
@@ -2528,6 +2905,19 @@ defineExpose({
   min-width: 170px;
 }
 
+.compactToolbar .searchBox.compactSearch {
+  flex: 0 0 32px;
+  width: 100%;
+  min-width: 0;
+  height: 32px;
+}
+
+.heroRight .searchBox.heroSearch {
+  flex: 0 0 clamp(200px, 24vw, 310px);
+  min-width: 170px;
+  height: 34px;
+}
+
 .searchIcon {
   position: absolute;
   left: 11px;
@@ -2545,7 +2935,7 @@ defineExpose({
   color: var(--tf-text);
   font-size: 12.5px;
   outline: none;
-  transition: border-color 140ms ease;
+  transition: border-color var(--tf-dur-fast) var(--tf-ease-standard);
   appearance: none;
 }
 
@@ -2581,35 +2971,6 @@ defineExpose({
   background: var(--tf-glass-inset);
 }
 
-.sortSelect {
-  height: 34px;
-  padding: 0 26px 0 12px;
-  border-radius: 999px;
-  border: 1px solid var(--tf-line);
-  background: var(--tf-glass-card);
-  color: var(--tf-text-2);
-  font-size: 12.5px;
-  cursor: pointer;
-  outline: none;
-  appearance: none;
-  background-image:
-    linear-gradient(45deg, transparent 50%, var(--tf-text-3) 50%),
-    linear-gradient(135deg, var(--tf-text-3) 50%, transparent 50%);
-  background-position:
-    calc(100% - 15px) 15px,
-    calc(100% - 11px) 15px;
-  background-size:
-    4px 4px,
-    4px 4px;
-  background-repeat: no-repeat;
-}
-
-.sortSelect:hover,
-.sortSelect:focus {
-  border-color: color-mix(in srgb, var(--tf-accent) 45%, var(--tf-line));
-  color: var(--tf-text);
-}
-
 .sortSelect option {
   background: var(--tf-panel);
   color: var(--tf-text);
@@ -2637,9 +2998,9 @@ defineExpose({
   font-size: 12px;
   cursor: pointer;
   transition:
-    color 140ms ease,
-    border-color 140ms ease,
-    background-color 140ms ease;
+    color var(--tf-dur-fast) var(--tf-ease-standard),
+    border-color var(--tf-dur-fast) var(--tf-ease-standard),
+    background-color var(--tf-dur-fast) var(--tf-ease-standard);
 }
 
 .toolbarToggle:hover {
@@ -2670,8 +3031,8 @@ defineExpose({
   font-size: 12px;
   cursor: pointer;
   transition:
-    color 140ms ease,
-    background-color 140ms ease;
+    color var(--tf-dur-fast) var(--tf-ease-standard),
+    background-color var(--tf-dur-fast) var(--tf-ease-standard);
 }
 
 .layoutButton:hover {
@@ -2715,8 +3076,8 @@ defineExpose({
   font-size: 11.5px;
   cursor: pointer;
   transition:
-    color 140ms ease,
-    background-color 140ms ease;
+    color var(--tf-dur-fast) var(--tf-ease-standard),
+    background-color var(--tf-dur-fast) var(--tf-ease-standard);
 }
 
 .thumbButton:hover {
@@ -2767,7 +3128,7 @@ defineExpose({
   color: var(--tf-text);
   font-size: 11.5px;
   cursor: pointer;
-  transition: border-color 140ms ease;
+  transition: border-color var(--tf-dur-fast) var(--tf-ease-standard);
 }
 
 .activeFilterChip:hover {
@@ -2796,26 +3157,45 @@ defineExpose({
   background: var(--tf-glass-inset);
 }
 
-/* ==================== 批量操作 ==================== */
+/* ==================== 悬浮底部批量操作胶囊 ==================== */
 
-.batchBar {
-  position: sticky;
-  top: 6px;
-  z-index: 5;
-  display: flex;
+.floatingBatchAnchor {
+  position: fixed;
+  bottom: 24px;
+  left: 50%;
+  z-index: 1250;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+.batchBar.floatingBatchBar {
+  pointer-events: auto;
+  display: inline-flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 10px 14px;
-  flex-wrap: wrap;
-  padding: 9px 12px;
-  border-radius: 16px;
-  border: 1px solid color-mix(in srgb, var(--tf-accent) 34%, var(--tf-line));
-  background: var(--tf-glass-elevated, var(--tf-glass-card));
+  justify-content: center;
+  gap: 8px 12px;
+  flex-wrap: nowrap;
+  max-width: calc(100vw - 32px);
+  padding: 7px 12px 7px 14px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--tf-accent) 38%, var(--tf-line));
+  background: var(--tf-glass-elevated);
   box-shadow:
     inset 0 1px 0 var(--tf-specular-top),
-    var(--tf-shadow-card);
-  backdrop-filter: blur(20px) saturate(1.15);
-  -webkit-backdrop-filter: blur(20px) saturate(1.15);
+    var(--tf-shadow-float);
+  backdrop-filter: var(--tf-blur-popover);
+  -webkit-backdrop-filter: var(--tf-blur-popover);
+}
+
+.batchBar.compactBatchBar {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 14px;
+  border: 1px solid color-mix(in srgb, var(--tf-accent) 38%, var(--tf-line));
+  background: var(--tf-glass-elevated);
+  box-shadow: inset 0 1px 0 var(--tf-specular-top);
 }
 
 .batchSummary {
@@ -2870,9 +3250,9 @@ defineExpose({
   font-size: 12px;
   cursor: pointer;
   transition:
-    color 140ms ease,
-    border-color 140ms ease,
-    background-color 140ms ease;
+    color var(--tf-dur-fast) var(--tf-ease-standard),
+    border-color var(--tf-dur-fast) var(--tf-ease-standard),
+    background-color var(--tf-dur-fast) var(--tf-ease-standard);
 }
 
 .batchButton:hover:not(:disabled) {
@@ -3015,9 +3395,9 @@ defineExpose({
   white-space: nowrap;
   cursor: pointer;
   transition:
-    color 140ms ease,
-    background-color 140ms ease,
-    border-color 140ms ease;
+    color var(--tf-dur-fast) var(--tf-ease-standard),
+    background-color var(--tf-dur-fast) var(--tf-ease-standard),
+    border-color var(--tf-dur-fast) var(--tf-ease-standard);
 }
 
 .filterChip:hover {
@@ -3115,7 +3495,7 @@ defineExpose({
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(var(--assetTileMin, 196px), 1fr));
   gap: 14px;
-  transition: opacity 160ms ease;
+  transition: opacity var(--tf-dur-fast) var(--tf-ease-standard);
 }
 
 .assetGrid.layout-masonry {
@@ -3235,7 +3615,7 @@ defineExpose({
   background: transparent;
   color: var(--tf-text-2);
   cursor: pointer;
-  transition: background 140ms ease, color 140ms ease;
+  transition: background var(--tf-dur-fast) var(--tf-ease-standard), color var(--tf-dur-fast) var(--tf-ease-standard);
 }
 
 .operationNoticeClose:hover {
@@ -3397,7 +3777,7 @@ defineExpose({
   color: var(--tf-accent);
   font-size: 12px;
   cursor: pointer;
-  transition: background 140ms ease;
+  transition: background var(--tf-dur-fast) var(--tf-ease-standard);
 }
 
 .copyTextBtn:hover {
