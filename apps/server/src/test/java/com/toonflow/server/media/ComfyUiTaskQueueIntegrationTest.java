@@ -559,7 +559,7 @@ class ComfyUiTaskQueueIntegrationTest extends AbstractServerIntegrationTest {
 
         // 2. running + 已在 /history 完成 -> 恢复下载并原子落盘至发起项目，不重提 /prompt
         String donePromptId = "recovered-done-" + UUID.randomUUID().toString().substring(0, 8);
-        preCompletedHistoryA.add(donePromptId);
+        // 第一次查历史时仍在运行，查队列之前刚好完成。
         String runningDoneId = "rec-done-" + UUID.randomUUID().toString().substring(0, 8);
         mapper.insert(buildRecoveredRow(
                 runningDoneId, "running", donePromptId, "恢复已完成对账", "assets/recDone", serviceKey, baseTime.plusSeconds(1)));
@@ -853,6 +853,10 @@ class ComfyUiTaskQueueIntegrationTest extends AbstractServerIntegrationTest {
             }
             CountDownLatch hold = holdPromptA.get(promptId);
             if (hold != null && hold.getCount() > 0) {
+                writeJson(exchange, 200, "{}");
+                return;
+            }
+            if (promptId.startsWith("recovered-done-") && preCompletedHistoryA.add(promptId)) {
                 writeJson(exchange, 200, "{}");
                 return;
             }

@@ -192,7 +192,8 @@ public class ComfyUiRemoteControlService {
         if (queue.pendingPromptIds().contains(promptId)) {
             return new RemoteStatus(RemoteStatus.State.PENDING, null, "远端 ComfyUI 正在排队");
         }
-        return new RemoteStatus(RemoteStatus.State.MISSING, null, "ComfyUI 队列与历史中均未找到该任务");
+        // 首次查历史后任务可能已完成并离队，判定丢失前再按原 promptId 核对一次。
+        return inspectHistoryOnly(client, instance, promptId);
     }
 
     private RemoteStatus inspectHistoryOnly(HttpClient client, ResolvedComfyUiInstance instance, String promptId) {

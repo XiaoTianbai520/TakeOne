@@ -212,7 +212,16 @@ public class AssetDeleteService {
             throw be(409, "删除确认已过期，请重新发起删除", "DELETE_CONFIRMATION_EXPIRED");
         }
 
-        AssetRow row = loadAuthorized(userId, assetId);
+        AssetRow row = repository.findAsset(assetId);
+        if (row == null || row.deletedAt() != null) {
+            // 读取 pending 后另一个请求可能已经提交删除。仅已绑定且已消费的同一令牌可以重放。
+            TokenRow current = findToken(tokenRow.token());
+            if (current != null && "consumed".equals(current.status())) {
+                return deletedResult(assetId, true);
+            }
+            throw be(409, "素材已被其他操作修改，请刷新后重试", "VERSION_CONFLICT");
+        }
+        requireAuthorized(userId, row);
         if (expectedVersion != row.version() || tokenRow.expectedVersion() != row.version()) {
             throw be(409, "素材已被其他操作修改，请刷新后重试", "VERSION_CONFLICT");
         }
@@ -425,7 +434,10 @@ public class AssetDeleteService {
         if (assetId == null) {
             throw assetNotFound();
         }
-        AssetRow row = repository.findAsset(assetId);
+        return requireAuthorized(userId, repository.findAsset(assetId));
+    }
+
+    private AssetRow requireAuthorized(long userId, AssetRow row) {
         if (row == null || !"ready".equals(row.status()) || row.deletedAt() != null) {
             throw assetNotFound();
         }

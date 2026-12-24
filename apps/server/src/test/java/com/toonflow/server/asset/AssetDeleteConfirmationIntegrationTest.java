@@ -652,12 +652,16 @@ class AssetDeleteConfirmationIntegrationTest extends AbstractServerIntegrationTe
         assertThat(tokenStale.errorCode()).isEqualTo("VERSION_CONFLICT");
         assertThat(alice.request("GET", ASSETS + "/" + aid, null).status()).isEqualTo(200);
 
+        // 另一个已预检请求在删除提交后才读取素材，应返回版本冲突。
+        JsonNode other = preflight(alice, aid).data();
         // 重新发起 → 新版本/新 token → 成功
         JsonNode fresh = preflight(alice, aid).data();
         assertThat(fresh.path("expectedVersion").asLong()).isEqualTo(newVersion);
         TestHttp.Response ok = delete(alice, aid, newVersion, true, fresh.path("token").asText());
         assertThat(ok.status()).as(ok.raw()).isEqualTo(200);
         assertThat(alice.request("GET", ASSETS + "/" + aid, null).status()).isEqualTo(404);
+
+        assertThat(delete(alice, aid, newVersion, true, other.path("token").asText()).status()).isEqualTo(409);
 
         // 已过期 token → 409，不删除
         JsonNode exp = uploadText(alice, "project", p, "过期令牌-" + m + ".txt", "expire");
