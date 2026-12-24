@@ -1,12 +1,13 @@
 import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
+import { parseEnv } from "node:util";
 import { chromium } from "@playwright/test";
 
-function run(command, args, input) {
+function run(command, args, input, env = process.env) {
   const windowsMaven = command === "mvn" && process.platform === "win32";
   const result = spawnSync(windowsMaven ? "cmd.exe" : command,
     windowsMaven ? ["/d", "/c", "mvn.cmd", ...args] : args, {
-    input, encoding: "utf8", timeout: 300000, windowsHide: true,
+    env, input, encoding: "utf8", timeout: 300000, windowsHide: true,
 
   });
   if (result.stdout && command !== "mvn") console.log(result.stdout.trim());
@@ -46,7 +47,15 @@ function storageCheck(mode, ...args) {
   run("mvn", ["-q", "-f", "apps/server/pom.xml", "dependency:build-classpath",
     "-Dmdep.outputFile=target/ops-classpath", "-DincludeScope=runtime"]);
   writeFileSync(path + ".args", '-cp "' + readFileSync(path, "utf8").trim().replaceAll("\\", "/") + '"');
-  run("java", ["@" + path + ".args", "scripts/ops/StorageCheck.java", mode, ...args]);
+  const config = parseEnv(readFileSync(".env.local", "utf8"));
+  const env = { ...process.env };
+  for (const key of ["STORAGE_ENDPOINT", "STORAGE_BUCKET", "STORAGE_ACCESS_KEY", "STORAGE_SECRET_KEY",
+    ...(mode === "data" ? ["DB_URL", "DB_USERNAME", "DB_PASSWORD"] : [])]) {
+    const name = "TOONFLOW_" + key;
+    if (!config[name]) throw new Error("missing " + name);
+    env[name] = config[name];
+  }
+  run("java", ["@" + path + ".args", "scripts/ops/StorageCheck.java", mode, ...args], undefined, env);
 }
 
 function main(mode) {

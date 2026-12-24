@@ -28,6 +28,9 @@ snapshot_proxy() {
     if systemctl is-active --quiet toonflow-public-nginx; then
         cp "$PUBLIC_CONF" "$dir/public.conf"
         cp "$PUBLIC_UNIT" "$dir/toonflow-public-nginx.service"
+    elif systemctl is-enabled --quiet toonflow-public-nginx; then
+        echo "公网代理已启用但未运行，停止发布" >&2
+        return 1
     fi
 }
 

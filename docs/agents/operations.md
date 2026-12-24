@@ -1,6 +1,6 @@
 # TakeOne 生产巡检
 
-在仓库根目录操作。需要可信的 SSH 别名 `myServer`、Bun、Node、JDK 21、Maven、锁定的依赖和 Playwright Chromium 或 Edge。对象校验使用当前工作站未跟踪的 `.env.local`，按 Java Properties 读取无引号的连接值。不要把密钥传到 GitHub 或复制到工单。
+在仓库根目录操作。需要可信的 SSH 别名 `myServer`、Bun、Node、JDK 21、Maven、锁定的依赖和 Playwright Chromium 或 Edge。对象校验使用当前工作站未跟踪的 `.env.local`，由 Node 24 解析并通过环境变量向 Java 注入所需的连接值。不要把密钥传到 GitHub 或复制到工单。
 
 | 命令 | 范围 |
 | --- | --- |

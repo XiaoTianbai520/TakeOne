@@ -2,8 +2,6 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.time.Duration;
 import java.io.OutputStream;
 import java.security.DigestOutputStream;
@@ -11,7 +9,6 @@ import java.security.MessageDigest;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.util.HexFormat;
-import java.util.Properties;
 import java.util.UUID;
 import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
 import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
@@ -22,19 +19,17 @@ import software.amazon.awssdk.services.s3.S3Configuration;
 import software.amazon.awssdk.services.s3.presigner.S3Presigner;
 
 class StorageCheck {
-    private static final Properties env = new Properties();
     private static final String BUCKET = "takeone-assets";
     private static final URI ENDPOINT = URI.create("http://192.168.1.102:9000");
     private static final Duration TTL = Duration.ofMinutes(2);
     private static final HttpClient HTTP = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
 
     private static String setting(String key) {
-        return env.getProperty("TOONFLOW_" + key);
+        return System.getenv("TOONFLOW_" + key);
     }
 
     public static void main(String[] args) {
-        try (var reader = Files.newBufferedReader(Path.of(".env.local"))) {
-            env.load(reader);
+        try {
             if (!BUCKET.equals(setting("STORAGE_BUCKET")) || !ENDPOINT.equals(URI.create(setting("STORAGE_ENDPOINT")))) {
                 throw new IllegalStateException();
             }

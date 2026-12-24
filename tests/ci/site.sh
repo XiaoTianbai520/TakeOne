@@ -31,3 +31,9 @@ echo "${BASH_REMATCH[1]}" > "$tmp/hash"
 [[ $(bash deploy/migrationPlan.sh "$tmp/sql" "$tmp/hash") == unchanged ]]
 echo two > "$tmp/sql/sub/V2.sql"
 [[ $(bash deploy/migrationPlan.sh "$tmp/sql" "$tmp/hash") != unchanged ]]
+
+systemctl() { [[ $1 == is-enabled ]]; }
+if snapshot_proxy "$tmp/empty"; then echo "enabled but stopped proxy ignored" >&2; exit 1; fi
+systemctl() { return 1; }
+snapshot_proxy "$tmp/empty"
+[[ ! -e "$tmp/empty/public.conf" ]]

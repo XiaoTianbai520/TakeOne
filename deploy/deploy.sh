@@ -187,6 +187,14 @@ rollback_live() {
         apply_proxy "$SNAPSHOT_DIR" || rollback_ok=1
     fi
     if [[ -n "$PREV_RELEASE" ]]; then smoke_public "$APP_URL" || rollback_ok=1; fi
+    local marker
+    for marker in currentRelease currentWebRelease currentMigrationsHash; do
+        if [[ -f "$SNAPSHOT_DIR/$marker" ]]; then
+            cp -a "$SNAPSHOT_DIR/$marker" "$APP_ROOT/$marker" || rollback_ok=1
+        else
+            rm -f -- "$APP_ROOT/$marker" || rollback_ok=1
+        fi
+    done
     set -e
     return "$rollback_ok"
 }
