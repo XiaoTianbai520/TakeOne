@@ -294,7 +294,7 @@ public class StorageCleanupService {
     }
 
     private void cleanPrefix(String prefix) {
-        if (!prefix.startsWith("assets/")) {
+        if (!prefix.startsWith("assets/") && !prefix.startsWith("projects/")) {
             storage.deletePrefix(prefix);
             return;
         }
