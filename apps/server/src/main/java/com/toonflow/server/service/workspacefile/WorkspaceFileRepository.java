@@ -73,6 +73,12 @@ public class WorkspaceFileRepository {
         return rows.stream().findFirst();
     }
 
+    Optional<FileRow> lockScript(long project, String path) {
+        return jdbc.query("SELECT " + FILE_COLUMNS + " FROM workspace_file "
+                + "WHERE project_id=:pid AND logical_path=:path AND kind='document' AND deleted_at IS NULL FOR SHARE",
+                Map.of("pid", project, "path", path), FILE_MAPPER).stream().findFirst();
+    }
+
     public Optional<FileRow> findFileById(String id) {
         List<FileRow> rows = jdbc.query("SELECT " + FILE_COLUMNS + " FROM workspace_file "
                 + "WHERE id = :id AND deleted_at IS NULL", Map.of("id", id), FILE_MAPPER);

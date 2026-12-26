@@ -82,14 +82,7 @@ export async function scriptCall(editor: CanvasEditor, call: AgentCanvasToolCall
       throw new Error("请先从画布打开并核对已有正文");
     }
     const { text } = fresh.parse(args);
-    const created = await files.createText(path, text, signal);
-    fileId = created.id;
-    revision = created.revision;
-    editor.edit(doc => {
-      if (!doc.nodes.includes(node)) throw new Error("文本节点已变化，请重新读取");
-      return { ...doc, nodes: doc.nodes.map(item => item === node ? { ...node, data: { ...node.data, textPath: path } } : item) };
-    });
-    await saved(editor);
+    ({ fileId, revision } = await editor.createScript(nodeId, text, signal));
   } else {
     if (node.data.textPath !== path) throw new Error("节点正文引用无效");
     const input = update.parse(args);

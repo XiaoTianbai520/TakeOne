@@ -192,7 +192,7 @@ public class CanvasMedia {
     }
 
     /** 与普通文件写入使用同一事务。已删除的引用转入短期撤销，重开或再次保存不会延长它。 */
-    private JsonNode parse(byte[] bytes) {
+    JsonNode parse(byte[] bytes) {
         if (bytes == null) return null;
         try {
             return mapper.readTree(bytes);

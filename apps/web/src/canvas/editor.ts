@@ -130,12 +130,22 @@ export function createEditor(files: ProjectFiles, path: string, snapshot: { docu
     }
   }
 
+  async function createScript(nodeId: string, text: string, signal: AbortSignal) {
+    if (!await flush()) throw new Error(store.getState().error);
+    const expected = identity();
+    const result = await files.createScript(expected, nodeId, text, signal);
+    // 正文和引用已经一起提交。不能用旧撤销点单独移除引用。
+    await refreshIfSaved();
+    if (revision !== result.canvasRevision) throw new Error("正文已保存，画布另有修改，请重新打开");
+    return result;
+  }
+
   function identity() {
     if (!snapshot.fileId) throw new Error("画布身份已失效，请重新打开");
     return { projectId: files.projectId, path, fileId: snapshot.fileId, revision } as const;
   }
 
-  return { identity, fileId: snapshot.fileId, key: path + ":" + snapshot.revision, files, path, store, flush, edit, locate, openScript, undo, refreshIfSaved,
+  return { createScript, identity, fileId: snapshot.fileId, key: path + ":" + snapshot.revision, files, path, store, flush, edit, locate, openScript, undo, refreshIfSaved,
     revision: () => revision, acceptPlacement };
 }
 

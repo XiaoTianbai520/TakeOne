@@ -108,6 +108,63 @@ class WorkspaceFileIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(stat(admin, pid, "bad.json").status()).isEqualTo(404);
     }
 
+    @Test
+    void firstScriptDeliveryIsAtomicAndRetryableAfterOtherEdits() throws Exception {
+        long pid = createProject(admin, "正文原子挂接");
+        String path = "assets/text-1/content.md";
+        String endpoint = "/api/workspaces/files/script";
+        var canvas = put(admin, pid, "a.json", textCanvas("原稿"));
+        var create = new LinkedHashMap<String, Object>(Map.of("projectId", pid, "path", "a.json",
+                "fileId", canvas.dataText("id"), "revision", "1", "nodeId", "text-1", "text", "雨中"));
+        assertThat(writeWithRevision(admin, pid, "a.json", textCanvas("已改名"), "1").status()).isEqualTo(200);
+        assertThat(admin.request("POST", endpoint, create).status()).isEqualTo(409);
+        assertThat(stat(admin, pid, path).status()).isEqualTo(404);
+        create.put("revision", "2");
+        var result = admin.request("POST", endpoint, create);
+        assertThat(result.status()).as(result.raw()).isEqualTo(200);
+        assertThat(readSnapshot(admin, pid, "a.json").dataText("text")).contains("已改名", path);
+        assertThat(readSnapshot(admin, pid, path).dataText("text")).isEqualTo("雨中");
+        create.put("revision", result.dataText("canvasRevision"));
+        create.put("text", "替换");
+        assertThat(admin.request("POST", endpoint, create).status()).isEqualTo(409);
+        assertThat(readSnapshot(admin, pid, path).dataText("text")).isEqualTo("雨中");
+    }
+
+    @Test
+    void canvasAndDirectoryCopiesHaveTheirOwnScriptAndBindings() throws Exception {
+        long pid = createProject(admin, "副本剧本");
+        String original = "assets/text-1/content.md";
+        String doc = """
+                {"toonflowCanvas":true,"viewport":{"x":0,"y":0,"zoom":1},"nodes":[
+                {"id":"text-1","type":"textNode","position":{"x":0,"y":0},"data":{"label":"剧本","textPath":"assets/text-1/content.md"}},
+                {"id":"v","type":"videoGenerationNode","position":{"x":0,"y":0},"data":{"prompt":"@剧本","mentions":[{"sourceId":"text-1","start":0,"end":3}]}}],
+                "edges":[{"id":"edge","source":"text-1","target":"v","sourceHandle":"text","targetHandle":"in"}]}
+                """;
+        assertThat(put(admin, pid, original, "原稿").status()).isEqualTo(200);
+        assertThat(put(admin, pid, "a/scene.json", doc).status()).isEqualTo(200);
+        var paths = new ArrayList<String>();
+        for (String path : List.of("a/scene.json", "a")) {
+            String target = path.equals("a") ? "b" : "b.json";
+            var copy = admin.request("POST", "/api/workspaces/files/copy",
+                    Map.of("projectId", pid, "path", path, "target", target));
+            assertThat(copy.status()).as(copy.raw()).isEqualTo(200);
+            var canvas = new com.fasterxml.jackson.databind.ObjectMapper().readTree(
+                    readSnapshot(admin, pid, path.equals("a") ? "b/scene.json" : target).dataText("text"));
+            String id = canvas.at("/nodes/0/id").textValue();
+            String body = canvas.at("/nodes/0/data/textPath").textValue();
+            assertThat(body).isNotEqualTo(original).isEqualTo("assets/" + id + "/content.md");
+            assertThat(canvas.at("/edges/0/source").textValue()).isEqualTo(id);
+            assertThat(canvas.at("/nodes/1/data/mentions/0/sourceId").textValue()).isEqualTo(id);
+            assertThat(readSnapshot(admin, pid, body).dataText("text")).isEqualTo("原稿");
+            assertThat(put(admin, pid, body, target).status()).isEqualTo(200);
+            assertThat(readSnapshot(admin, pid, original).dataText("text")).isEqualTo("原稿");
+            paths.add(body);
+        }
+        assertThat(put(admin, pid, original, "修改").status()).isEqualTo(200);
+        assertThat(readSnapshot(admin, pid, paths.getFirst()).dataText("text")).isEqualTo("b.json");
+        assertThat(readSnapshot(admin, pid, paths.getLast()).dataText("text")).isEqualTo("b");
+    }
+
     private static String enc(String value) {
         return URLEncoder.encode(value, StandardCharsets.UTF_8);
     }

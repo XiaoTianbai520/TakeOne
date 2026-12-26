@@ -406,6 +406,8 @@ Web 经 `/api/*` 调用 Java 服务。账号、个人设置、项目、技能、
 - 成功时 `data` 包含 `{id,path,name,kind,mimeType,sizeBytes,revision,sha256}`，下一次保存使用返回的新版本。
 - **错误处理**：`400` 参数冲突（如同时传 `exclusive="true"` 与 `expectedRevision`）或非合法 UTF-8；`403` 越界；`404` 父目录不存在；`409` `EEXIST` 或 `FILE_VERSION_CONFLICT`；`413` 超过 100MB。
 
+首次写剧本用 `POST /api/workspaces/files/script`，提交 `{projectId,path,fileId,revision,nodeId,text}`。服务端在同一事务中检查画布身份和版本、独占创建正文并挂接文本节点。返回 `{fileId,revision,canvasRevision}`，前两项属于正文。既有正文按文件身份和版本修改。
+
 #### 3.2.7 `POST /api/workspaces/files/mkdir`
 - **服务归属**：Spring Boot 3 (`apps/server`)
 - **用途**：在工作区内创建单层目录（父目录必须已存在，不自动递归创建）。

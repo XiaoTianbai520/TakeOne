@@ -159,12 +159,14 @@ export function createWorkspaceFileClient(
     return response;
   }
 
-  async function createBinary(path: string, content: Blob | ArrayBuffer, signal?: AbortSignal) {
-    return (await putFile(path, content, true, signal)).data.data;
+  async function createScript(canvas: { path: string; fileId: string; revision: string }, nodeId: string, text: string, signal: AbortSignal) {
+    const response = await client.post<{ data: {fileId: string; revision: string; canvasRevision: string} }>(
+      "/script", { ...canvas, ...getIdentity(), nodeId, text }, { signal });
+    return response.data.data;
   }
 
-  async function createText(path: string, text: string, signal?: AbortSignal) {
-    return (await putFile(path, text, true, signal)).data.data;
+  async function createBinary(path: string, content: Blob | ArrayBuffer, signal?: AbortSignal) {
+    return (await putFile(path, content, true, signal)).data.data;
   }
 
   async function write(path: string, content: string | Blob | ArrayBuffer, exclusive = false, signal?: AbortSignal) {
@@ -210,5 +212,5 @@ export function createWorkspaceFileClient(
   }
 
   // ACT: 当前目录逐次读取；跨 await 或防抖的操作传入目录字符串，固定本次目标。
-  return { list, stat, read, importImage, acquireUrl, readText, readJson, readTextSnapshot, writeTextSnapshot, write, createBinary, createText, writeJson, writeJsonSnapshot, isRevisionConflict, rename, copy, remove, mkdir };
+  return { list, stat, read, importImage, acquireUrl, readText, readJson, readTextSnapshot, writeTextSnapshot, write, createScript, createBinary, writeJson, writeJsonSnapshot, isRevisionConflict, rename, copy, remove, mkdir };
 }
