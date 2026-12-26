@@ -1,3 +1,4 @@
+import { prepareAttachments, type Enclosure } from "./attachments";
 import axios from "axios";
 import { createStore } from "zustand";
 import type { AgentAttachment, AgentConversation, AgentEvent, AgentHistory, AgentMention } from "../../../web/src/lib/agentTypes";
@@ -8,9 +9,11 @@ import type { SearchGrant } from "../settings/search";
 import { canvasCall } from "./canvas";
 
 export type ModelChoice = { providerId: string; modelId: string; thinkingLevel?: string };
-export type Submission = ModelChoice & { prompt: string; attachments?: AgentAttachment[]; mentions?: AgentMention[] };
+export type Submission = ModelChoice & { prompt: string; enclosures?: Enclosure[]; attachments?: AgentAttachment[]; mentions?: AgentMention[] };
 export type Thread = AgentConversation & {
   draft?: string;
+  enclosures?: Enclosure[];
+  preparing?: boolean;
   searchGrant?: SearchGrant;
   problem?: string;
   recovering?: string;
@@ -29,6 +32,7 @@ export function createAssistant(userId: number, projectId: number, current?: () 
   const owner = new AbortController();
   const { signal } = owner;
   const key = "takeOne.chat." + userId + "." + projectId;
+  let preparing: AbortController | undefined;
   const running = new Map<string, AbortController>();
   const store = createStore<State>(() => ({
     active: "", answers: {}, threads: { "": { file: "", name: "新对话", messages: [] } }, history: [], busy: false, error: "",
@@ -90,7 +94,7 @@ export function createAssistant(userId: number, projectId: number, current?: () 
   }
 
   async function select(file?: string) {
-    if (getState().busy) return;
+    if (getState().busy || preparing) return;
     setState({ busy: true, error: "" });
     try {
       const live = file && thread(file)?.running;
@@ -147,27 +151,51 @@ export function createAssistant(userId: number, projectId: number, current?: () 
   }
 
   function switchRelated(file: string) {
+    if (preparing) return;
     if (thread(file)) setState({ active: file });
     else void select(file);
   }
 
   async function send(input: Submission) {
     const { active, busy } = getState();
-    if (busy || thread(active).running || thread(active).parentFile) return;
+    if (busy || preparing || thread(active).running || thread(active).parentFile) return;
     const editor = current?.();
     const searchGrant = thread(active).searchGrant;
+    const { prompt, providerId, modelId, thinkingLevel, enclosures } = input;
+    const choice = { providerId, modelId, thinkingLevel };
+    const draft = { ...choice, draft: prompt, enclosures };
+    let { mentions, attachments } = input;
+    if (enclosures?.length) {
+      preparing = new AbortController();
+      const uploadSignal = AbortSignal.any([signal, preparing.signal]);
+      update(active, { ...draft, preparing: true, problem: "" });
+      try {
+        checkOwner();
+        if (!editor) throw new Error("请先打开画布");
+        const prepared = await prepareAttachments(editor.files, enclosures, uploadSignal);
+        uploadSignal.throwIfAborted();
+        checkOwner();
+        attachments = [...(attachments ?? []), ...prepared.attachments];
+        mentions = [...(mentions ?? []), ...prepared.mentions];
+      } catch (reason) {
+        update(active, { problem: uploadSignal.aborted ? "附件发送已取消" : errorText(reason) });
+        return;
+      } finally {
+        preparing = undefined;
+        update(active, { preparing: false });
+      }
+    }
     const file = active || await select();
+    if (!file) update(active, draft);
     if (!file || signal.aborted) return;
-    update(active, { searchGrant: undefined });
+    update(active, { searchGrant: undefined, draft: "", enclosures: undefined });
     const controller = new AbortController();
     const streamSignal = AbortSignal.any([signal, controller.signal]);
     running.set(file, controller);
-    const { prompt, mentions, providerId, modelId, thinkingLevel } = input;
-    const attachments = input.attachments?.map(({ name, path, mimeType }) => ({ name, path, mimeType }));
-    const choice = { providerId, modelId, thinkingLevel };
+    attachments = attachments?.map(({ name, path, mimeType }) => ({ name, path, mimeType }));
     const original = thread(file);
     update(file, {
-      ...choice, draft: "", running: true, problem: "",
+      ...choice, draft: "", enclosures: undefined, running: true, problem: "",
       messages: [...original.messages, { id: crypto.randomUUID(), role: "user", content: prompt, attachments, mentions }],
     });
     try {
@@ -181,7 +209,7 @@ export function createAssistant(userId: number, projectId: number, current?: () 
       if (response.status === 401) setSession(null);
       if (!response.ok) {
         const body = await response.json().catch(() => null);
-        update(file, { ...original, draft: thread(file).draft || prompt, running: false, problem: body?.message || "请求失败（" + response.status + "）" });
+        update(file, { ...original, ...draft, draft: thread(file).draft || prompt, running: false, problem: body?.message || "请求失败（" + response.status + "）" });
         return;
       }
       // 短时合并连续文本帧，避免逐 token 重绘整篇 Markdown，工具与终态立刻刷新。
@@ -247,6 +275,7 @@ export function createAssistant(userId: number, projectId: number, current?: () 
   return {
     store, projectId, start, select, send, update, answer, switchRelated,
     refresh: () => history().catch(reason => setState({ error: errorText(reason) })),
+    cancelAttachments: () => preparing?.abort(),
     stop: (file: string) => running.get(file)?.abort(),
     dispose() {
       owner.abort();
