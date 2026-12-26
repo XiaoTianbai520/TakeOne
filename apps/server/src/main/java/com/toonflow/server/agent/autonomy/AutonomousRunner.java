@@ -78,7 +78,8 @@ public class AutonomousRunner {
             Run run = resumed.run();
             var registration = streams.register(run.user(), () -> store.stop(run.access(), run.id()));
             try {
-                for (Shot shot : resumed.shots()) generateOne(run, shot);
+                for (Shot shot : resumed.shots()) generateOne(run, shot, true);
+                store.claimContinuation(run).ifPresent(next -> start(next, List.of()));
             } finally {
                 registration.release();
             }
@@ -111,8 +112,13 @@ public class AutonomousRunner {
         try {
             var agent = agent(run, null);
             if (!history.isEmpty()) agent.observe(history).block();
+            String prompt = run.request().path("prompt").textValue();
+            if (!run.progress().isEmpty()) {
+                prompt += "\n已追加次数，以下为历史执行记录，仅供核对。请重新读取画布与剧本，继续未完成的依赖步骤，"
+                        + "禁止重发已完成、在途和等待额度的镜头，更新最终总结。\n" + run.progress();
+            }
             Msg reply = agent.call(Msg.builder().name("user").role(MsgRole.USER)
-                    .textContent(run.request().path("prompt").textValue()).build()).block();
+                    .textContent(prompt).build()).block();
             store.finish(run, "completed", reply == null ? "" : Objects.toString(reply.getTextContent(), ""));
         } catch (RuntimeException ex) {
             Thread.interrupted();
@@ -120,6 +126,7 @@ public class AutonomousRunner {
         } finally {
             registration.release();
         }
+        store.claimContinuation(run).ifPresent(next -> start(next, List.of()));
     }
 
     private ReActAgent agent(Run run, SpecialistRole child) {
@@ -201,7 +208,7 @@ public class AutonomousRunner {
                 proposals.add(new AutonomousStore.Proposal(rejected, ex.getMessage()));
             }
         }
-        store.plan(run, proposals);
+        var prior = store.plan(run, proposals);
         var results = new ArrayList<Map<String, Object>>();
         for (var proposal : proposals) {
             store.active(run);
@@ -210,16 +217,20 @@ public class AutonomousRunner {
                 results.add(Map.of("nodeId", shot.nodeId(), "status", "failed", "reason", proposal.reason()));
                 continue;
             }
+            if (prior.containsKey(shot.key())) {
+                results.add(prior.get(shot.key()));
+                continue;
+            }
             if (!store.reserve(run, shot)) {
                 results.add(Map.of("nodeId", shot.nodeId(), "status", "paused", "reason", "剩余次数不足"));
                 continue;
             }
-            results.add(generateOne(run, shot));
+            results.add(generateOne(run, shot, false));
         }
         return results;
     }
 
-    private Map<String, Object> generateOne(Run run, Shot shot) {
+    private Map<String, Object> generateOne(Run run, Shot shot, boolean resuming) {
         String status;
         String reason = "";
         var files = mapper.createArrayNode();
@@ -272,7 +283,7 @@ public class AutonomousRunner {
             status = !submitted && ex instanceof BusinessException ? "paused" : "failed";
             reason = failure(ex, "生成步骤失败，请核对输入与模型");
         }
-        store.result(run, shot, status, reason, files).ifPresent(this::resume);
+        store.result(run, shot, status, reason, files, resuming).ifPresent(this::resume);
         return Map.of("nodeId", shot.nodeId(), "status", status, "reason", reason, "files", files, "modelLabel", modelLabel);
     }
 

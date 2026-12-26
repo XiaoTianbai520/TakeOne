@@ -40,11 +40,12 @@ async function scene(page: Page, account: string) {
     let body = "";
     req.setEncoding("utf8");
     for await (const chunk of req) body += chunk;
-    if (req.url === "/audio" || req.url === "/image") {
+    if (req.url === "/audio" || req.url === "/image" || req.url === "/video") {
       sent.push(req.url);
       await delays.get(req.url);
       res.writeHead(errors.has(req.url) ? 400 : 200,{"Content-Type":"application/json"});
-      const result = req.url === "/audio" ? readFileSync("tests/e2e/react/fixtures/pulse.mp3").toString("base64")
+      const result = req.url === "/video" ? readFileSync("tests/e2e/react/fixtures/blue.mp4").toString("base64")
+        : req.url === "/audio" ? readFileSync("tests/e2e/react/fixtures/pulse.mp3").toString("base64")
         : "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
       res.end(JSON.stringify(errors.has(req.url) ? {error:"暂时失败"} : {result}));
       return;
@@ -85,8 +86,9 @@ async function scene(page: Page, account: string) {
     const source = JSON.stringify({
       id:"studio",label:"试拍",baseUrl,
       endpoints:{audio:{path:"/audio",b64Path:"result",body:{text:"{{prompt}}"}},
+        video:{path:"/video",b64Path:"result",inputFormat:"mediaContent",body:{content:"{{mediaContent}}"}},
         image:{path:"/image",b64Path:"result",body:{prompt:"{{prompt}}"}}},
-      models:[{id:"speech",label:"试音",type:"audio"},{id:"photo",label:"定妆",type:"image"}],
+      models:[{id:"clip",label:"镜头",type:"video",mode:[["imageReference:2"]]},{id:"speech",label:"试音",type:"audio"},{id:"photo",label:"定妆",type:"image"}],
     });
     await expect(await page.request.post("/api/providers/media/add",{data:{source}})).toBeOK();
   };
@@ -94,11 +96,11 @@ async function scene(page: Page, account: string) {
   const snapshot = async () => (await (await page.request.get("/api/workspaces/files/read",{
     params:{projectId,path,snapshot:true},
   })).json()).data;
-  const auto = async (image=2,audio=0) => {
+  const auto = async (image=2,audio=0,video=0) => {
     await configure();
     const started = await page.request.post("/api/agent/tasks",{data:{
-      projectId,path,fileId:(await snapshot()).fileId,revision:(await snapshot()).revision,prompt:"按夏日剧本创建夏禾主体",idempotencyKey:crypto.randomUUID(),
-      providerId:"local",modelId:"studio",limits:{image,video:0,audio},
+      projectId,path,fileId:(await snapshot()).fileId,revision:(await snapshot()).revision,prompt:video ? "按夏日剧本创建夏禾主体并生成挥手视频" : "按夏日剧本创建夏禾主体",idempotencyKey:crypto.randomUUID(),
+      providerId:"local",modelId:"studio",limits:{image,video,audio},
     }});
     await expect(started).toBeOK();
     const id = (await started.json()).data;
@@ -168,6 +170,35 @@ for (const late of ["/image", "/audio"]) test("助手按剧本并行确认生成
     const history = await page.request.get("/api/asset-library/generation-history",{params:{projectId:s.projectId}});
     expect((await history.json()).data.total).toBe(2);
   } finally { release(); s.close(); }
+});
+
+test("自主追加图片后继续组装主体与依赖镜头，重复计划不重发", async ({page}) => {
+  test.setTimeout(90000);
+  const s = await scene(page,"story_resume");
+  try {
+    s.actions.splice(0,2,()=>batch(image));
+    const task = await s.auto(0,0,1);
+    expect(task.status).toBe("paused");
+    expect(s.sent).toHaveLength(0);
+    const original = task.steps[0].nodeId;
+    // 首轮规划已返回。恢复时先故意再次提出同一请求，随后读取剧本、组装主体并生成依赖镜头。
+    s.actions[2] = () => batch(image);
+    s.actions.push(s.script, () => s.subject(2, {imageNodeIds:[original]}), async () => {
+      const actor = (await s.read()).nodes.find((node:{type:string})=>node.type==="subjectNode");
+      return batch({mediaType:"video",providerId:"studio",modelId:"clip",prompt:"@夏禾 挥手",
+        mentions:[{sourceId:actor?.id,start:0,end:3}]});
+    });
+    const url = "/api/agent/tasks/" + task.id + "/extend";
+    const data = { projectId:s.projectId, mediaType:"image",amount:2,idempotencyKey:crypto.randomUUID() };
+    await Promise.all([1,2].map(async () => expect(await page.request.post(url,{data})).toBeOK()));
+    const status = async () => (await (await page.request.get("/api/agent/tasks",{params:{projectId:s.projectId}})).json()).data[0];
+    await expect.poll(async () => (await status()).status,{timeout:45000}).toBe("completed");
+    expect(s.sent,JSON.stringify(await status())+s.results.join(" ")).toEqual(["/image","/video"]);
+    expect((await status()).steps).toMatchObject([{nodeId:original,status:"completed",used:1},{mediaType:"video",status:"completed",used:1}]);
+    const doc = await s.read();
+    expect(doc.nodes.at(-2).data.subject.images[0].sourceId).toBe(original);
+    expect(doc.nodes.at(-1).data.outputs.video.value.url).toBeTruthy();
+  } finally { s.close(); }
 });
 
 test("助手按剧本单次音色重试两次失败可标记待补", async ({page}) => {

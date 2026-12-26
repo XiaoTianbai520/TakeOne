@@ -1121,7 +1121,7 @@ Web 经 `/api/*` 调用 Java 服务。账号、个人设置、项目、技能、
 
 - `POST /api/agent/tasks` 传 `{projectId,path,fileId,revision,providerId,modelId,prompt,idempotencyKey,limits,thinkingLevel?,sessionFile?,searchGrant?}`。`path` 为画布 JSON 相对路径。幂等键用小写 UUID。`limits` 同时包含 `image`、`video` 和 `audio`，每项为非负整数或 `"unlimited"`。返回任务 UUID。同键同一请求返回原任务，不能重复授权。
 - `GET /api/agent/tasks?projectId=…` 查询本人项目内的任务，含 `path`、`status`、`summary`、`limits`、`steps` 和 `actions`。生成步骤与画布操作分开。`awaitingQuota` 区分等待次数与其他暂停原因。关页后服务端继续，重开只查进度。
-- `POST /api/agent/tasks/{id}/extend` 传 `{projectId,mediaType,amount,idempotencyKey}`。每次追加一种媒体的正整数次数。相同操作用同一 UUID 重放，仅恢复等待该类次数的步骤。主助手与子助手并发共享同一授权。新提交按请求产物数计次，已提交后失败再发起计新次数，校验失败、预览和查询不计。
+- `POST /api/agent/tasks/{id}/extend` 传 `{projectId,mediaType,amount,idempotencyKey}`。每次追加一种媒体的正整数次数。相同操作用同一 UUID 重放，只为等待该类次数的步骤预留新增次数，沿用原节点和请求键。恢复成功后读取执行记录继续组装与下游镜头，重复规划的同一有效请求复用原结果。主助手与子助手并发共享同一授权。新提交按请求产物数计次，已提交后失败再发起计新次数，校验失败、预览和查询不计。
 - `POST /api/agent/tasks/{id}/stop?projectId=…` 阻止后续调用，已提交项展示真实终态。停止和追加成功均返回任务 UUID。所有操作按当前会话、任务身份和项目权限校验。
 
 ### 3.6 多模态生成、声明式媒体供应商与异步任务
