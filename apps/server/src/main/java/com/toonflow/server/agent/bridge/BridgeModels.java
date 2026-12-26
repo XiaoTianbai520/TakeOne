@@ -55,8 +55,12 @@ public final class BridgeModels {
             String title,
             String question,
             List<String> options,
-            List<QuestionField> fields
+            List<QuestionField> fields,
+            List<Map<String, Object>> generation
     ) {
+        public QuestionRequest(String title, String question, List<String> options, List<QuestionField> fields) {
+            this(title, question, options, fields, null);
+        }
     }
 
     /** 发送给前端 NDJSON 流的提问事件（对应 AgentEvent type="question"）。 */

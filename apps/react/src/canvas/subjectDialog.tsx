@@ -1,3 +1,4 @@
+import { SubjectUpdates } from "./subjectUpdates";
 import { Button, Input, Label, ListBox, Modal, Select, TextArea, TextField } from "@heroui/react";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { AudioLines, ImagePlus, Settings2, X } from "lucide-react";
@@ -220,6 +221,7 @@ export function SubjectBody({node}: {node: CanvasNode}) {
       {main ? <MainReference member={main} name={label(node)} />
         : <p className="line-clamp-3 break-all">{subject.description || "连接图片或视频，或添加素材"}</p>}
     </div>
+    <SubjectUpdates id={node.id} subject={subject} />
     <footer className="nodrag nopan flex flex-wrap items-center justify-between gap-1 p-3 text-xs text-muted">
       <span className="w-full">{subject.category} · {subject.video ? "独立视频" : main ? subject.images.length + " 张图片" + (subject.voice ? " · 含音色" : "") : "草稿"}</span>
       <SubjectLibraryAction node={node} name={label(node)} full={!!main} />

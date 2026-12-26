@@ -133,3 +133,18 @@ export function removeSubjectInput(current: CanvasDocument, source: string, targ
   });
   return main ? { ...next, edges: next.edges.filter(edge => edge.source !== target) } : next;
 }
+
+// 选择新产物前复核用户看见的原绑定及候选，避免并发编辑、重新生成或断连后覆盖当前主体。
+export function updateSubjectReference(current: CanvasDocument, targetId: string, pinned: SubjectReference, candidateUrl: string) {
+  if (!pinned.sourceId) return current;
+  const target = current.nodes.find(node => node.id === targetId);
+  const source = current.nodes.find(node => node.id === pinned.sourceId);
+  const subject = target && completeSubject(target);
+  const candidate = source && referenceOf(source);
+  if (!subject || !candidate || candidate.ref.file.url !== candidateUrl || candidateUrl === pinned.file.url ||
+    !validDuration(candidate.kind, candidate.durationMs) || !pinned.file.mimeType.startsWith(candidate.kind + "/")) return current;
+  const selected = subjectReferences(subject).find(item => item.sourceId === pinned.sourceId);
+  if (selected?.file.url !== pinned.file.url) return current;
+  const members = mapMembers(subject, item => item === selected ? candidate.ref : item);
+  return applySubject(current, targetId, { ...subject, ...members });
+}

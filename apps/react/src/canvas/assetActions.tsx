@@ -4,7 +4,8 @@ import { useEffect, useState } from "react";
 import { errorText } from "../session";
 import { useCanvas, useEditor } from "./editor";
 import type { CanvasDocument, CanvasNode } from "./files";
-import { removeSubjectInput, subjectCopyName, subjectEdges, subjectNameError, subjectOf } from "./subject";
+import { disconnect, rewriteReferences } from "./mentions";
+import { subjectCopyName, subjectEdges, subjectNameError, subjectOf } from "./subject";
 import { label } from "./node";
 
 export function assetNames(nodes: CanvasNode[], except?: string) {
@@ -20,13 +21,14 @@ export function nextAssetName(nodes: CanvasNode[], base: string) {
 
 export function removeAsset(current: CanvasDocument, id: string) {
   for (const edge of current.edges) {
-    if (edge.source === id) current = removeSubjectInput(current, id, edge.target);
+    if (edge.source === id) current = disconnect(current, edge.id);
   }
   return { ...current, nodes: current.nodes.filter(item => item.id !== id),
     edges: current.edges.filter(edge => edge.source !== id && edge.target !== id) };
 }
 
 export function renameAsset(current: CanvasDocument, id: string, name: string) {
+  current = rewriteReferences(current, id, name);
   return { ...current, nodes: current.nodes.map(item => item.id === id
     ? { ...item, data: { ...item.data, label: name } } : item) };
 }
@@ -67,7 +69,9 @@ export function AssetActions({ node }: { node: CanvasNode }) {
         data.label = subject ? subjectCopyName(assetNames(current.nodes), title) : nextAssetName(current.nodes, title);
         const position = { x: node.position.x + 48, y: node.position.y + 48 };
         const duplicate = { ...node, id, position, data };
-        const edges = subject ? [...current.edges, ...subjectEdges(id, subject, [])] : current.edges;
+        const inputs = subject ? subjectEdges(id, subject, []) : current.edges.filter(edge => edge.target === node.id)
+          .map(edge => ({ ...edge, id: crypto.randomUUID(), target: id }));
+        const edges = [...current.edges, ...inputs];
         return { ...current, nodes: [...current.nodes, duplicate], edges };
       }, true);
     } catch (error) {

@@ -19,6 +19,7 @@ import com.toonflow.server.service.asset.GeneratedAssetCaptureService;
 import com.toonflow.server.service.asset.GeneratedAssetCaptureService.CaptureRequest;
 import com.toonflow.server.service.asset.GeneratedAssetCaptureService.CapturedAsset;
 import com.toonflow.server.service.workspace.ProjectAccess;
+import com.toonflow.server.service.workspacefile.CanvasInput;
 import com.toonflow.server.service.workspacefile.WorkspaceFileService;
 import jakarta.annotation.PreDestroy;
 import java.io.ByteArrayInputStream;
@@ -309,7 +310,7 @@ public class MediaTaskService {
         String cleanKey = normalizeIdempotencyKey(key);
         if (cleanKey == null) throw new BusinessException(400, "缺少幂等键", null);
         MediaGenerationTask task = findByIdempotencyKey(userId, cleanKey);
-        if (task == null || !Objects.equals(projectId, task.getProjectId()) || !SOURCE_CANVAS.equals(task.getTaskSource())) {
+        if (task == null || !Objects.equals(projectId, task.getProjectId()) || !Set.of(SOURCE_CANVAS, SOURCE_AGENT).contains(task.getTaskSource())) {
             throw new BusinessException(404, "媒体生成任务不存在", null);
         }
         if ("completed".equals(task.getStatus())) attachResultAssets(List.of(task));
@@ -318,6 +319,20 @@ public class MediaTaskService {
                 "resultFiles", "resultAssets", "queueAheadCount", "canCancel", "cancelState", "cancelMessage",
                 "workflowVersionId", "workflowVersionNumber"));
         return view;
+    }
+
+    /** 助手只等待已经幂等入队的任务。对话中断后仍可用原键恢复，不重发生成请求。 */
+    public MediaGenerationTask awaitAgentTask(long userId, String taskId) {
+        while (true) {
+            MediaGenerationTask task = getTask(userId, taskId);
+            if (isTerminalStatus(task.getStatus())) return task;
+            try {
+                Thread.sleep(350);
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+                throw new BusinessException(499, "已停止等待，请在生成节点查看结果", null);
+            }
+        }
     }
 
     /** 查询单个任务状态与结果（严格按 userId 隔离，非本人任务一律 404）。 */
@@ -1090,9 +1105,11 @@ public class MediaTaskService {
     }
 
     // 与执行用的 requestPayload 分开保存。只有可复用的已知字段可以随成功产物进入历史。
-    private JsonNode generationSnapshot(JsonNode request, String modelLabel) {
+    private JsonNode generationSnapshot(JsonNode request, String modelLabel, JsonNode canvas) {
         var snapshot = objectMapper.createObjectNode();
-        if (request.path("prompt").isTextual()) snapshot.put("originalPrompt", request.path("prompt").textValue());
+        var prompt = canvas == null ? request : canvas;
+        if (prompt.path("prompt").isTextual()) snapshot.put("originalPrompt", prompt.path("prompt").textValue());
+        if (canvas != null) snapshot.set("mentions", canvas.get("mentions"));
         if (modelLabel != null) snapshot.put("modelLabel", modelLabel);
         var parameters = snapshot.putObject("parameters");
         for (String field : List.of("size", "ratio", "n", "duration", "resolution", "generateAudio",
@@ -1116,6 +1133,8 @@ public class MediaTaskService {
         if (projectId == null || projectId <= 0) {
             throw new BusinessException(400, "媒体生成必须提供 projectId", null);
         }
+        JsonNode canvas = requestPayload.has("canvasInput")
+                ? CanvasInput.verify(workspaceFileService, objectMapper, userId, projectId, mediaType, requestPayload) : null;
         String modelLabel;
         ResolvedWorkflowExecution comfyTarget = null;
         if (comfyUiWorkflowService != null && comfyUiWorkflowService.isComfyUiInstance(providerId)) {
@@ -1146,7 +1165,7 @@ public class MediaTaskService {
         task.setStatus("pending");
         task.setProgress(0);
         task.setRequestPayload(requestPayload);
-        task.setGenerationSnapshot(generationSnapshot(requestPayload, modelLabel));
+        task.setGenerationSnapshot(generationSnapshot(requestPayload, modelLabel, canvas));
         task.setResultFiles(objectMapper.createArrayNode());
         task.setTaskSource(taskSource);
         if (comfyTarget != null) {

@@ -83,17 +83,12 @@ public class AgentToolkitAssembler {
             toolkit.registerTool(new MemoryToolkit(context, agentMemoryMapper, objectMapper));
         }
         toolkit.registerTool(new WebToolkit(objectMapper));
-        GenerationAuthorizationGate authGate = new GenerationAuthorizationGate(
-                context.userId(),
-                context.questionSession(),
-                context.activeToolCallIdSupplier(),
-                mediaEngine,
-                objectMapper);
+        GenerationAuthorizationGate authGate = new GenerationAuthorizationGate(context, workspaceFileService, objectMapper);
         toolkit.registerTool(new MediaGenerationToolkit(
                 context, mediaEngine, mediaTaskService, authGate, objectMapper));
 
         if (context.canvasSession() != null) {
-            CanvasToolkit canvasToolkit = new CanvasToolkit(context.canvasSession(), objectMapper, authGate);
+            CanvasToolkit canvasToolkit = new CanvasToolkit(context.canvasSession(), objectMapper);
             toolkit.registerTool(canvasToolkit);
             if (dynamicNodeTools != null) {
                 for (CanvasToolkit.DynamicNodeToolSpec spec : dynamicNodeTools) {
@@ -141,18 +136,13 @@ public class AgentToolkitAssembler {
         if (effectiveRole.allows("web")) {
             toolkit.registerTool(new WebToolkit(objectMapper));
         }
-        GenerationAuthorizationGate authGate = new GenerationAuthorizationGate(
-                context.userId(),
-                context.questionSession(),
-                context.activeToolCallIdSupplier(),
-                mediaEngine,
-                objectMapper);
+        GenerationAuthorizationGate authGate = new GenerationAuthorizationGate(context, workspaceFileService, objectMapper);
         if (effectiveRole.allows("media")) {
             toolkit.registerTool(new MediaGenerationToolkit(
                 context, mediaEngine, mediaTaskService, authGate, objectMapper));
         }
         if (effectiveRole.allows("canvas") && context.canvasSession() != null) {
-            CanvasToolkit canvasToolkit = new CanvasToolkit(context.canvasSession(), objectMapper, authGate);
+            CanvasToolkit canvasToolkit = new CanvasToolkit(context.canvasSession(), objectMapper);
             toolkit.registerTool(canvasToolkit);
             if (dynamicNodeTools != null) {
                 for (CanvasToolkit.DynamicNodeToolSpec spec : dynamicNodeTools) {

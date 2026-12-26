@@ -10,7 +10,19 @@ export type AgentQuestionField = {
   placeholder?: string;
 };
 
+export type AgentGeneration = {
+  nodeId: string;
+  mediaType: "image" | "video" | "audio";
+  modelLabel: string;
+  providerId: string;
+  modelId: string;
+  count: number;
+  prompt: string;
+  parameters: Record<string, unknown>;
+};
+
 export type AgentQuestionRequest = {
+  generation?: AgentGeneration[];
   title: string;
   question: string;
   options?: string[];
