@@ -135,7 +135,7 @@ function Browser({ projectId, projects, membership, generated, saved, usage }: L
       {!onlySubjects && history.isPending && <p className="mt-20 text-center text-sm text-muted" role="status">正在读取{title}…</p>}
       {history.isSuccess && !records.length && (!showSubjects || (subjects.isSuccess && !subjectTotal)) && <div className="grid h-full place-content-center justify-items-center gap-3">
         <Images size={32} className="text-muted" /><p>还没有{title}</p>
-        <p className="text-sm text-muted">{saved ? "从上传记录保存媒体，或在画布上保存完整主体，之后即可跨项目使用" : generated ? "项目成员和助手成功生成的图片、视频和音频会显示在这里"
+        <p className="text-sm text-muted">{saved ? "从生成历史或上传记录保存作品，或在画布上保存完整主体，之后即可跨项目使用" : generated ? "项目成员和助手成功生成的图片、视频和音频会显示在这里"
           : projects.length ? "上传的图片、视频和音频仅你可见" : "创建项目后即可上传媒体"}</p>
       </div>}
       {Array.from(groups, ([day, items]) => <section key={day} className="mb-6">
@@ -155,7 +155,7 @@ function Browser({ projectId, projects, membership, generated, saved, usage }: L
     <footer className="flex h-16 shrink-0 items-center gap-3 border-t border-border px-7 text-sm">
       <span role="status">{savedCount ? savedCount + " 份已存入「我保存的」" : "已选 " + selected.length + " 份"}</span>
       {!!selected.length && <Button size="sm" variant="ghost" onPress={() => select([])}>清空选择</Button>}
-      {!!selected.length && !generated && !saved && <PersonalButton sources={selected} onDone={() => {
+      {!!selected.length && !saved && <PersonalButton sources={selected} onDone={() => {
         setSavedCount(selected.length);
         select([]);
       }} />}

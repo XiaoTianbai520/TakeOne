@@ -11,27 +11,36 @@ import org.springframework.stereotype.Repository;
 
 @Repository
 public class AssetSharePlans {
-    public record Plan(UUID token, String name, long sourceVersion, String projectName, int memberCount) {}
+    public record Plan(UUID token, String name, long sourceVersion, String projectName, int memberCount,
+            List<String> members, List<String> references) {}
     private final JdbcTemplate jdbc;
 
     public AssetSharePlans(JdbcTemplate jdbc) {
         this.jdbc = jdbc;
     }
 
-    private List<Long> audience(long project, boolean lock) {
-        return jdbc.queryForList("SELECT user_id FROM workspace_project_member WHERE project_id=? ORDER BY user_id"
-                + (lock ? " FOR SHARE" : ""), Long.class, project);
+    record Audience(List<Long> ids, List<String> names) {}
+
+    static Audience audience(JdbcTemplate jdbc, long project, long user) {
+        record Member(long id, String username) {}
+        var members = jdbc.query("""
+                SELECT m.user_id,u.username FROM workspace_project_member m JOIN sys_user u ON u.id=m.user_id
+                WHERE m.project_id=? ORDER BY m.user_id
+                """, (rs, index) -> new Member(rs.getLong(1), rs.getString(2)), project);
+        var ids = members.stream().map(Member::id).toList();
+        if (!ids.contains(user)) throw be(403, "无法访问目标项目", "FORBIDDEN");
+        return new Audience(ids, members.stream().map(Member::username).toList());
     }
 
     Plan prepare(long user, AssetRow source, long project, String name, AssetRow target) {
         var token = UUID.randomUUID();
-        var members = audience(project, false);
+        var audience = audience(jdbc, project, user);
         jdbc.update("""
                 INSERT INTO asset_share_plan(token,user_id,source_id,source_version,project_id,project_name,
                     audience,target_id,target_version) VALUES (?,?,?,?,?,?,?,?,?)
-                """, token, user, source.id(), source.version(), project, name, members.toString(),
+                """, token, user, source.id(), source.version(), project, name, audience.ids().toString(),
                 target == null ? null : target.id(), target == null ? null : target.version());
-        return new Plan(token, source.displayName(), source.version(), name, members.size());
+        return new Plan(token, source.displayName(), source.version(), name, audience.ids().size(), audience.names(), List.of());
     }
 
     /** 与新增副本或更新内容在同一事务中消费。锁住成员变更，复核授权在调用方的 lockCopySource 中完成。 */
@@ -41,7 +50,9 @@ public class AssetSharePlans {
             jdbc.queryForList("SELECT user_id FROM workspace_project_member WHERE project_id=? AND user_id=? FOR SHARE",
                     Long.class, source.projectId(), user);
         }
-        var members = audience(project, true);
+        var members = jdbc.queryForList(
+                "SELECT user_id FROM workspace_project_member WHERE project_id=? ORDER BY user_id FOR SHARE",
+                Long.class, project);
         if (token == null || !members.contains(user) || jdbc.update("""
                 DELETE FROM asset_share_plan WHERE token=? AND user_id=? AND source_id=? AND source_version=?
                   AND project_id=? AND project_name=(SELECT name FROM workspace_project WHERE id=?)

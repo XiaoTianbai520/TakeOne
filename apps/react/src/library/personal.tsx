@@ -1,5 +1,6 @@
 import { Button, Input, Label, ListBox, Modal, Select, TextField } from "@heroui/react";
 import { useQuery } from "@tanstack/react-query";
+import type { ReferenceSelection } from "./placement";
 import { FolderPlus } from "lucide-react";
 import { useState } from "react";
 import { errorText, queryClient, request, useUser } from "../session";
@@ -87,14 +88,15 @@ export function FolderPicker({ value, onChange, filter, disabled }: {
 }
 
 type Source = Pick<Upload, "id" | "version" | "displayName">;
-type Action = { sources: Source[]; item?: never } | { sources?: never; item: Saved };
+type Action = { sources: Source[]; item?: never; reference?: ReferenceSelection }
+  | { sources?: never; item: Saved; reference?: never };
 
 export function PersonalButton(props: Action & { onDone?: () => void }) {
   const [batch, setBatch] = useState<Action>();
   const [done, setDone] = useState(false);
   return <>
     <Button size="sm" variant="secondary" onPress={() => { setDone(false); setBatch(props); }}>
-      {props.item ? "移动或改名" : "保存到素材库"}
+      {props.item ? "移动或改名" : props.reference ? "另存参考" : "保存到素材库"}
     </Button>
     {done && !props.item && <span className="text-center text-sm text-muted" role="status">已存入「我保存的」</span>}
     {batch && <PersonalDialog action={batch} close={success => {
@@ -123,6 +125,9 @@ function PersonalDialog({ action, close }: { action: Action; close: (success: bo
       if (action.item) {
         await request({ method: "PATCH", url: assetUrl(action.item.id),
           data: { expectedVersion: action.item.version, folderId: folder, name: names[0] } });
+      } else if (action.reference) {
+        await request({ method: "POST", url: savedUrl + "/from-reference",
+          data: { reference: action.reference, folderId: folder, name: names[0] } });
       } else {
         const sources = records.map(({ id, version }, i) => ({ id, version, name: names[i] }));
         await request({ method: "POST", url: savedUrl, data: { folderId: folder, idempotencyKey: key, sources } });
@@ -142,6 +147,8 @@ function PersonalDialog({ action, close }: { action: Action; close: (success: bo
         <Modal.Heading>{title}</Modal.Heading>
         <Modal.Body className="my-4 space-y-3 text-sm">
           {!action.item && <p className="text-muted">仅你可见。离开项目后仍可使用这 {records.length} 份个人副本。</p>}
+          {records.some(item => "generatedAt" in item) &&
+            <p>每份作品只增加一张卡片，随附原始提示词、生成参数和完整直接参考。</p>}
           <div className="flex items-center gap-2"><FolderPicker disabled={busy} value={folder} onChange={select} /></div>
           <div className="grid max-h-[42vh] gap-3 overflow-y-auto p-1">
             {records.map((item, i) => <TextField key={item.id} value={names[i]} isDisabled={busy}
