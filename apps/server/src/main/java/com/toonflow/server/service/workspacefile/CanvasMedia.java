@@ -102,6 +102,11 @@ public class CanvasMedia {
         }
     }
 
+    static String label(JsonNode node) {
+        JsonNode label = node.path("data").path("label");
+        return label.isMissingNode() ? LABELS.get(node.path("type").asText("")) : label.textValue();
+    }
+
     private static Map<String, Set<String>> byName(JsonNode document) {
         Map<String, Set<String>> names = new HashMap<>();
         if (document == null) return names;
@@ -111,7 +116,7 @@ public class CanvasMedia {
             if (!ids.add(node.path("id").asText(""))) throw invalid("画布节点标识重复");
             if ("canvasGroup".equals(type)) continue;
             JsonNode label = node.path("data").path("label");
-            String name = label.isMissingNode() ? LABELS.get(type) : label.textValue();
+            String name = label(node);
             if (label.isMissingNode() && name == null) continue;
             if (name == null || name.isBlank() || name.codePoints().anyMatch(Character::isISOControl)) {
                 throw invalid("请填写有效的画布资产名称");
@@ -141,6 +146,7 @@ public class CanvasMedia {
         if (!"canvas".equals(kind)) return;
         JsonNode document = parse(bytes);
         validateNames(document, () -> parse(previous.get()));
+        CanvasMentions.validate(document);
         var holds = CanvasSubjects.validate(document, () -> parse(previous.get()));
         if (!holds.generated().isEmpty()) holdGenerated(fileId, holds.generated());
         if (!holds.frames().isEmpty()) holdFrames(fileId, holds.frames());
