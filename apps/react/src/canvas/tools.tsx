@@ -2,13 +2,13 @@ import { Button, Menu } from "@heroui/react";
 import { useReactFlow, useViewport, type XYPosition } from "@xyflow/react";
 import { Maximize, Minus, Plus } from "lucide-react";
 import { useEffect, useRef } from "react";
-import { nodeLabels } from "../../../web/src/nodes/catalog";
+import { emptySubject } from "./subject";
 import { LibraryButton } from "../library/dialog";
 import { useEditor } from "./editor";
-import { kinds } from "./node";
+import { kinds, nodeLabels } from "./node";
 import { nextAssetName, UndoAction } from "./assetActions";
 
-const tools = ["textNode", "imageGenerationNode", "videoGenerationNode", "audioGenerationNode"] as const;
+const tools = ["textNode", "imageGenerationNode", "videoGenerationNode", "audioGenerationNode", "subjectNode"] as const;
 
 export function CanvasTools({ projectId, menu, close }: { projectId: number; menu?: XYPosition; close: () => void }) {
   const flow = useReactFlow();
@@ -37,7 +37,7 @@ export function CanvasTools({ projectId, menu, close }: { projectId: number; men
           position.y += 40;
         }
       }
-      const node = { id, type, position, data: { label: name } };
+      const node = { id, type, position, data: { label: name, ...(type === "subjectNode" ? {subject: emptySubject()} : {}) } };
       return { ...current, nodes: [...current.nodes, node] };
     });
   }
@@ -54,7 +54,7 @@ export function CanvasTools({ projectId, menu, close }: { projectId: number; men
     </aside>
     {menu && <div ref={popup} className="canvasIsland w-44" onKeyDownCapture={event => {
       if (event.key === "Escape") close();
-    }} style={{ left: Math.min(innerWidth - 190, menu.x), top: Math.min(innerHeight - 220, menu.y), zIndex: 10 }}>
+    }} style={{ left: Math.min(innerWidth - 190, menu.x), top: Math.min(innerHeight - 266, menu.y), zIndex: 10 }}>
       <Menu aria-label="添加节点" autoFocus="first" className="w-full" onAction={key => create(key as typeof tools[number], menu)}>
         {tools.map(type => {
           const Icon = kinds[type].icon;

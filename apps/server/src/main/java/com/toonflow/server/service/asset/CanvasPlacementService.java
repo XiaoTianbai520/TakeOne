@@ -30,7 +30,7 @@ import org.springframework.transaction.annotation.Transactional;
 public class CanvasPlacementService {
     public record Source(String id, long version) {}
     public record Request(long projectId, String path, boolean create, String expectedRevision,
-            String idempotencyKey, List<Source> sources) {}
+            String idempotencyKey, List<Source> sources, SubjectPlacement subjectEdit) {}
     public record Plan(String token, String projectName, String path, int memberCount, boolean sharing,
             List<String> names, List<String> references) {}
     public record Confirmation(UUID token, Boolean confirm) {}
@@ -70,6 +70,7 @@ public class CanvasPlacementService {
             throw invalid("请指定有效的目标画布、操作标识和 1–100 份素材");
         }
         List<AssetRow> rows = sources(user, request);
+        if (request.subjectEdit() != null) request.subjectEdit().check(request, rows);
         boolean sharing = rows.stream().anyMatch(row -> row.privateUpload() || !Objects.equals(row.projectId(), project));
         var audience = audience(project);
         String json = mapper.writeValueAsString(request);
@@ -88,7 +89,8 @@ public class CanvasPlacementService {
         if (!plan.request().equals(json)) throw conflict("此操作标识已用于其他请求");
         verifyPlan(plan, access.projectName(), audience);
         return new Plan(plan.token(), plan.name(), path, audience.size(), sharing,
-                rows.stream().map(AssetRow::displayName).toList(), List.of());
+                rows.stream().map(AssetRow::displayName).toList(), request.subjectEdit() == null
+                        ? List.of() : List.of("组装主体「" + request.subjectEdit().label() + "」的图片参考"));
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -185,6 +187,8 @@ public class CanvasPlacementService {
                 document = parse(stream);
             }
         }
+        var edit = request.subjectEdit();
+        var subject = edit == null ? null : edit.target(document);
         Set<String> names = CanvasMedia.names(document);
         List<String> ids = new ArrayList<>();
         ArrayNode nodes = (ArrayNode) document.get("nodes");
@@ -195,6 +199,13 @@ public class CanvasPlacementService {
         if (!Double.isFinite(x) || !Double.isFinite(y) || Math.abs(x) > 1e12 || Math.abs(y) > 1e12) {
             throw invalid("画布视角超出范围");
         }
+        if (subject != null) {
+            x = subject.at("/position/x").asDouble() - 352;
+            y = subject.at("/position/y").asDouble();
+            if (!Double.isFinite(x) || !Double.isFinite(y) || Math.abs(x) > 1e12 || Math.abs(y) > 1e12) {
+                throw invalid("主体位置超出范围");
+            }
+        }
         for (var source : rows) {
             String id = UUID.randomUUID().toString();
             String type = source.mediaType();
@@ -202,7 +213,10 @@ public class CanvasPlacementService {
             int dot = base.lastIndexOf('.');
             if (dot > 0 && !base.substring(0, dot).isBlank()) base = base.substring(0, dot).strip();
             String url = media.hold(fileId, source.objectKey(), source.mimeType(), source.sizeBytes(), source.sha256());
-            while (occupied(nodes, x, y)) x += 336;
+            while (occupied(nodes, x, y)) {
+                if (subject == null) x += 336;
+                else y += 400;
+            }
             ObjectNode node = nodes.addObject().put("id", id).put("type", type + "Node");
             node.putObject("position").put("x", x).put("y", y);
             ObjectNode data = node.putObject("data").put("label", CanvasMedia.allocate(names, base));
@@ -210,6 +224,7 @@ public class CanvasPlacementService {
                     .putObject("value").put("url", url).put("mimeType", source.mimeType());
             ids.add(id);
         }
+        if (subject != null) edit.attach(document, subject, ids);
         var written = write(user, request, document, revision, fileId);
         return new Result(project, path, written.revision(), ids);
     }

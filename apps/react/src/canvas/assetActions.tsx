@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { errorText } from "../session";
 import { useCanvas, useEditor } from "./editor";
 import type { CanvasDocument, CanvasNode } from "./files";
+import { removeSubjectInput, subjectCopyName, subjectEdges, subjectNameError, subjectOf } from "./subject";
 import { label } from "./node";
 
 export function assetNames(nodes: CanvasNode[], except?: string) {
@@ -18,6 +19,9 @@ export function nextAssetName(nodes: CanvasNode[], base: string) {
 }
 
 export function removeAsset(current: CanvasDocument, id: string) {
+  for (const edge of current.edges) {
+    if (edge.source === id) current = removeSubjectInput(current, id, edge.target);
+  }
   return { ...current, nodes: current.nodes.filter(item => item.id !== id),
     edges: current.edges.filter(edge => edge.source !== id && edge.target !== id) };
 }
@@ -36,6 +40,8 @@ export function AssetActions({ node }: { node: CanvasNode }) {
   function rename() {
     const value = name?.trim();
     if (!value) return report("请输入资产名称");
+    const problem = node.type === "subjectNode" && subjectNameError(value);
+    if (problem) return report(problem);
     if (assetNames(editor.store.getState().document.nodes, node.id).has(value)) return report("画布已有同名资产，请另取名称");
     editor.edit(current => renameAsset(current, node.id, value), true);
     change(undefined);
@@ -57,10 +63,12 @@ export function AssetActions({ node }: { node: CanvasNode }) {
       }
       editor.edit(current => {
         if (!current.nodes.some(item => item.id === node.id)) return current;
-        data.label = nextAssetName(current.nodes, title);
+        const subject = subjectOf(node);
+        data.label = subject ? subjectCopyName(assetNames(current.nodes), title) : nextAssetName(current.nodes, title);
         const position = { x: node.position.x + 48, y: node.position.y + 48 };
         const duplicate = { ...node, id, position, data };
-        return { ...current, nodes: [...current.nodes, duplicate] };
+        const edges = subject ? [...current.edges, ...subjectEdges(id, subject, [])] : current.edges;
+        return { ...current, nodes: [...current.nodes, duplicate], edges };
       }, true);
     } catch (error) {
       report(errorText(error));

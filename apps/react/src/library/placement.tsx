@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Plus } from "lucide-react";
 import { createContext, useContext, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import type { Subject, SubjectImage } from "../canvas/subject";
 import { EditorContext } from "../canvas/editor";
 import { listCanvases, projectFiles } from "../canvas/files";
 import { useProjects, workspacePath } from "../projects";
@@ -10,7 +11,12 @@ import { errorText, request, useUser } from "../session";
 
 const url = "/api/asset-library/placements";
 export type PlacementSource = { id: string; version: number };
-type Target = { projectId: number; path: string; create: boolean; expectedRevision?: string };
+export type SubjectEdit = {
+  targetId: string;
+  label: string;
+  subject: Omit<Subject, "images"> & { images: (SubjectImage | { placement: number })[] };
+};
+type Target = { subjectEdit?: SubjectEdit; projectId: number; path: string; create: boolean; expectedRevision?: string };
 type Plan = { token: string; projectName: string; path: string; memberCount: number; sharing: boolean;
   names: string[]; references: string[] };
 type Result = { projectId: number; path: string; revision: string; nodeIds: string[] };
@@ -36,7 +42,8 @@ export function PlacementButton({ sources }: { sources: PlacementSource[] }) {
   </>;
 }
 
-export function PlacementDialog({ sources, close, onAdded }: {
+export function PlacementDialog({ sources, close, onAdded, subjectEdit }: {
+  subjectEdit?: SubjectEdit;
   sources: PlacementSource[];
   close: () => void;
   onAdded?: (result: Result) => void;
@@ -66,7 +73,7 @@ export function PlacementDialog({ sources, close, onAdded }: {
       if (editor && !await editor.flush()) throw new Error("请先处理画布保存问题");
       const create = !editor && path === "new";
       const expectedRevision = editor?.revision();
-      const target = { projectId, path: editor?.path ?? (create ? name.trim() + ".json" : path), create, expectedRevision };
+      const target = { subjectEdit, projectId, path: editor?.path ?? (create ? name.trim() + ".json" : path), create, expectedRevision };
       setPlan({ ...await preparePlacement(target, sources, key), expectedRevision });
     } catch (error) {
       report(errorText(error));

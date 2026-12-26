@@ -4,6 +4,8 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.toonflow.server.common.BusinessException;
+import com.toonflow.server.service.asset.AssetMediaTypes;
+import com.toonflow.server.storage.ObjectStorage;
 import com.toonflow.server.service.workspacefile.WorkspaceFileRepository.FileRow;
 import java.io.IOException;
 import java.util.HashMap;
@@ -29,7 +31,10 @@ public class CanvasMedia {
     private final NamedParameterJdbcTemplate jdbc;
     private final ObjectMapper mapper;
 
-    public CanvasMedia(NamedParameterJdbcTemplate jdbc, ObjectMapper mapper) {
+    private final ObjectStorage storage;
+
+    public CanvasMedia(NamedParameterJdbcTemplate jdbc, ObjectMapper mapper, ObjectStorage storage) {
+        this.storage = storage;
         this.jdbc = jdbc;
         this.mapper = mapper;
     }
@@ -136,6 +141,9 @@ public class CanvasMedia {
         if (!"canvas".equals(kind)) return;
         JsonNode document = parse(bytes);
         validateNames(document, () -> parse(previous.get()));
+        var holds = CanvasSubjects.validate(document, () -> parse(previous.get()));
+        if (!holds.generated().isEmpty()) holdGenerated(fileId, holds.generated());
+        if (!holds.frames().isEmpty()) holdFrames(fileId, holds.frames());
         Map<String, String> required = new HashMap<>();
         collect(document.path("nodes"), required);
         Map<String, Object> params = new HashMap<>();
@@ -155,6 +163,44 @@ public class CanvasMedia {
         }
         jdbc.update("UPDATE canvas_media SET undo_until=now()+interval '30 minutes' "
                 + "WHERE file_id=:file AND undo_until IS NULL" + (required.isEmpty() ? "" : " AND media_id NOT IN (:ids)"), params);
+    }
+
+    // 生成节点的输出仍是逻辑文件路径。第一次选入主体时按业务 ID 取本项目的已完成产物，
+    // 其后沿用本画布独立持有的不可变字节，历史移除后仍可读取。最终统一核对媒体 ID 与 MIME。
+    private void holdGenerated(String fileId, Set<String> ids) {
+        jdbc.update("""
+                INSERT INTO canvas_media(file_id, media_id, object_key, mime_type, size_bytes, sha256)
+                SELECT f.id, a.id, a.object_key, a.mime_type, a.size_bytes, a.sha256 FROM workspace_file f
+                JOIN asset_item a ON a.project_id=f.project_id
+                WHERE f.id=:file AND a.id IN (:ids) AND a.scope='project' AND a.origin='generated'
+                  AND a.status='ready' AND a.deleted_at IS NULL AND a.generation_output_index IS NOT NULL
+                  AND a.generated_at IS NOT NULL
+                ORDER BY a.id FOR SHARE OF a
+                ON CONFLICT (file_id, media_id) DO NOTHING
+                """, Map.of("file", fileId, "ids", ids));
+    }
+
+    // 截帧节点使用以 UUID 命名的独占文件。只解析当前项目的初始帧，不用后来覆盖的字节替换已有选择。
+    private void holdFrames(String fileId, Map<String, String> frames) {
+        record Frame(String path, String key, long size, String sha256) {}
+        var inputs = jdbc.query("""
+                SELECT w.logical_path, w.object_key, w.size_bytes, w.sha256
+                FROM workspace_file f JOIN workspace_file w ON w.project_id=f.project_id
+                WHERE f.id=:file AND w.logical_path IN (:paths) AND w.deleted_at IS NULL AND w.revision=1
+                  AND w.kind='image' AND w.mime_type='image/png' AND w.size_bytes BETWEEN 1 AND 20971520
+                  AND NOT EXISTS (SELECT 1 FROM canvas_media m WHERE m.file_id=f.id AND
+                      m.media_id='f-' || replace(split_part(w.logical_path,'/',2),'-',''))
+                ORDER BY w.id FOR SHARE OF w
+                """, Map.of("file", fileId, "paths", frames.keySet()), (rs, i) ->
+                new Frame(rs.getString(1), rs.getString(2), rs.getLong(3), rs.getString(4)));
+        for (var frame : inputs) {
+            var detected = AssetMediaTypes.sniff(storage.readRange(frame.key(), 0, AssetMediaTypes.sniffBytes()), frame.size());
+            if (detected == null || !"image/png".equals(detected.mimeType())) throw invalid("截帧图片无效");
+            jdbc.getJdbcTemplate().update("""
+                    INSERT INTO canvas_media(file_id, media_id, object_key, mime_type, size_bytes, sha256)
+                    VALUES (?,?,?,'image/png',?,?)
+                    """, fileId, frames.get(frame.path()), frame.key(), frame.size(), frame.sha256());
+        }
     }
 
     private static void collect(JsonNode tree, Map<String, String> references) {
