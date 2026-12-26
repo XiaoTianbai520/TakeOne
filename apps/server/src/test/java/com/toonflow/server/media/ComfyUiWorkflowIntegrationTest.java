@@ -597,4 +597,23 @@ class ComfyUiWorkflowIntegrationTest extends AbstractServerIntegrationTest {
         }
         throw new AssertionError("等待媒体任务终态超时：" + taskId);
     }
+
+    @Test
+    @Order(5)
+    void changedDraftRequiresFreshValidationAndOldRevisionCannotPublish() throws Exception {
+        String url = "/api/comfyui/instances/" + publicInstanceId + "/workflows";
+        TestHttp.Response created = admin.request("POST", url, buildWorkflowPayload(
+                "personal", "并发草稿", "draftRevision", "sd_xl_base_1.0.safetensors", null, "first"));
+        String workflow = "/api/comfyui/workflows/" + created.dataText("id");
+        TestHttp.Response validated = admin.request("POST", workflow + "/validate", Map.of());
+        assertThat(validated.data().path("validation").path("valid").asBoolean()).isTrue();
+        String revision = validated.data().path("workflow").path("revision").asText();
+        TestHttp.Response changed = admin.request("PUT", workflow, buildWorkflowPayload(
+                "personal", "更新草稿", "draftRevision", "sd_xl_base_1.0.safetensors", null, "second"));
+        assertThat(changed.status()).isEqualTo(200);
+        assertThat(admin.request("GET", workflow, null).data().path("lastValidation").isNull()).isTrue();
+        assertThat(admin.request("POST", workflow + "/validate", Map.of("revision", revision)).status()).isEqualTo(409);
+        assertThat(admin.request("POST", workflow + "/publish", Map.of("revision", revision)).status()).isEqualTo(409);
+        assertThat(admin.request("GET", workflow + "/versions", null).data().isEmpty()).isTrue();
+    }
 }

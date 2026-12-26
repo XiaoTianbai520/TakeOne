@@ -1331,10 +1331,15 @@ Web 经 `/api/*` 调用 Java 服务。账号、个人设置、项目、技能、
 #### 3.6.15 `POST /api/ai/media/tasks`
 
 - **权限与入参**：已登录且为目标项目成员。JSON 请求体沿用 3.6.3 的生成参数。可选 `Idempotency-Key` 请求头或请求体 `idempotencyKey`，正文字符串优先。去除两端空白后非空键最长 128 个字符。
-- **响应**：`ApiResponse<MediaGenerationTask>`。返回任务记录，无需等待生成结束。同一用户复用相同幂等键时返回原任务，不重复生成。
+- **响应**：`ApiResponse<MediaGenerationTask>`。返回任务记录，无需等待生成结束。同一用户以相同幂等键重放原请求时返回原任务，不重复生成。更换项目、类型、来源或正文后沿用旧键将返回 `409`。在失败终态后主动重试须使用新键。
+- 图片模型的 `batch` 为 `true` 时可传整数 `n`（1–100），其余模型一次只支持一份。分辨率 `size`、比例 `ratio` 须符合模型声明的可选值。
 - **任务字段**：`id` 为任务标识。归属与输入包括 `userId`、`projectId`、`workspaceDir`、`mediaType`、`providerId`、`modelId`、`idempotencyKey`、`requestPayload`。状态与结果包括 `status`、`progress`、`externalTaskId`、`resultFiles`、`errorMessage`、`createdAt`、`updatedAt`、`completedAt`。
 - **状态**：`pending`、`running`、`completed`、`failed`、`cancelled`。进度为 0–100 的整数。生成成功后 `resultFiles` 包含项目内相对路径。
 - **错误处理**：参数无效返回 `400`，未登录返回 `401`，无项目权限返回 `403`。异步执行失败后通过任务状态和错误信息反馈。
+
+##### 按幂等键恢复画布任务
+
+`GET /api/ai/media/tasks/by-key?projectId=…&idempotencyKey=…` 只查询当前成员本人在指定项目发起的画布任务。未找到匹配记录时返回 `404`。成功时返回任务 ID、类型、状态与进度、结果路径及素材引用、排队与取消状态、工作流版本及错误信息。查询不会新建或重新提交任务，不返回请求载荷和工作流定义。
 
 #### 3.6.16 `GET /api/ai/media/tasks/{id}`
 
@@ -1359,7 +1364,7 @@ Web 经 `/api/*` 调用 Java 服务。账号、个人设置、项目、技能、
 
 - `GET /api/comfyui/instances` 仅返回有权访问的实例。`GET /api/comfyui/presets` 获取预设目录。
 - 向 `/api/comfyui/instances/{instanceId}/presets/{presetId}/install` 或 `/api/comfyui/instances/{instanceId}/preset-families/{familyId}/install` 发送 POST 请求，安装单个预设或整个系列。
-- `GET /api/comfyui/instances/{instanceId}/workflows` 列出工作流。使用 `POST /api/comfyui/workflows/{workflowId}/validate` 校验，使用 `POST /api/comfyui/workflows/{workflowId}/publish` 发布。
+- `GET /api/comfyui/instances/{instanceId}/workflows` 列出工作流。使用 `POST /api/comfyui/workflows/{workflowId}/validate` 校验，使用 `POST /api/comfyui/workflows/{workflowId}/publish` 发布。两者均可在请求体中传入保存草稿返回的 `revision`。版本不符或校验期间有其他人更新了草稿时返回 `409 ESTALE`，保留已保存的修改。保存草稿时清空上次验证结果，已发布版本和在途任务保持不变。
 - `GET /api/comfyui/instances/{instanceId}/tasks` 查询实例任务，`POST /api/comfyui/tasks/{taskId}/cancel` 取消本人任务。
 
 ### 3.7 第七组：账号认证与个人资料（7 个接口，归属：Spring Boot 3）
