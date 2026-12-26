@@ -1,3 +1,4 @@
+import { SubjectHistory } from "../library/dialog";
 import { SubjectUpdates } from "./subjectUpdates";
 import { Button, Input, Label, ListBox, Modal, Select, TextArea, TextField } from "@heroui/react";
 import { useInfiniteQuery } from "@tanstack/react-query";
@@ -211,6 +212,31 @@ function MainReference({ member, name }: { member: SubjectReference; name: strin
   return <MediaPreview key={file.url} file={file} name={name} output={file.mimeType.split("/")[0]} />;
 }
 
+function Usage({ node }: { node: CanvasNode }) {
+  const editor = useEditor();
+  const projectId = editor.files.projectId;
+  const [fileId, inspect] = useState<string>();
+  const [error, report] = useState("");
+  async function open() {
+    report("");
+    if (!await editor.flush()) return;
+    try {
+      const file = await request<{id: string; revision: string; sha256: string}>({
+        url: "/api/workspaces/files/stat", params: { projectId, path: editor.path },
+      });
+      if (![file.revision, file.sha256].includes(editor.revision())) throw new Error("画布已变更，请重新打开");
+      inspect(file.id);
+    } catch (reason) { report(errorText(reason)); }
+  }
+  return <>
+    <button className="ml-auto cursor-pointer underline" aria-label={label(node) + "使用记录"}
+      onClick={() => void open()}>使用记录</button>
+    {error && <span role="alert">{error}</span>}
+    {fileId && <SubjectHistory name={label(node)} projectId={projectId}
+      usage={{canvasFileId: fileId, subjectId: node.id}} close={() => inspect(undefined)} />}
+  </>;
+}
+
 export function SubjectBody({node}: {node: CanvasNode}) {
   const [open, show] = useState(false);
   const subject = subjectOf(node);
@@ -223,7 +249,7 @@ export function SubjectBody({node}: {node: CanvasNode}) {
     </div>
     <SubjectUpdates id={node.id} subject={subject} />
     <footer className="nodrag nopan flex flex-wrap items-center justify-between gap-1 p-3 text-xs text-muted">
-      <span className="w-full">{subject.category} · {subject.video ? "独立视频" : main ? subject.images.length + " 张图片" + (subject.voice ? " · 含音色" : "") : "草稿"}</span>
+      <span className="flex w-full gap-1">{subject.category} · {subject.video ? "独立视频" : main ? subject.images.length + " 张图片" + (subject.voice ? " · 含音色" : "") : "草稿"}<Usage node={node} /></span>
       <SubjectLibraryAction node={node} name={label(node)} full={!!main} />
       <Button variant="secondary" size="sm" onPress={() => show(true)}>
         {main ? <><Settings2 size={14} />主体设置</> : <><ImagePlus size={14} />添加素材</>}

@@ -1,6 +1,7 @@
 import { Button } from "@heroui/react";
 import { Copy } from "lucide-react";
 import { useState } from "react";
+import type { Snapshot } from "./references";
 import type { Saved } from "./personal";
 import { mediaNames, type Upload } from "./upload";
 
@@ -26,7 +27,7 @@ const parameters = {
   negativePrompt: "反向提示词", seed: "种子", steps: "步数",
 };
 
-export type GenerationDetail = Generation & {
+export type GenerationDetail = Generation & Snapshot & {
   originalPrompt: string | null;
   modelLabel: string | null;
   parameters: Partial<Record<keyof typeof parameters, string | boolean | number>>;

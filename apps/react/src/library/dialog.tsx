@@ -15,7 +15,7 @@ import "./library.css";
 
 const dateLabel = new Intl.DateTimeFormat("zh-CN", { year: "numeric", month: "long", day: "numeric" });
 
-type LibraryProps = { projectId?: number };
+type LibraryProps = { projectId?: number; usage?: { canvasFileId: string; subjectId: string } };
 type MediaPage = { items: MediaItem[]; total: number; page: number; size: number };
 
 export function LibraryButton({ compact, projectId }: LibraryProps & { compact?: boolean }) {
@@ -46,6 +46,20 @@ export function LibraryButton({ compact, projectId }: LibraryProps & { compact?:
   </CloseLibrary>;
 }
 
+export function SubjectHistory({ projectId, usage, close, name }: Required<LibraryProps> & { close: () => void; name: string }) {
+  return <CloseLibrary value={close}>
+    <Modal.Backdrop isOpen variant="opaque" onOpenChange={open => !open && close()}>
+      <Modal.Container placement="center">
+        <Modal.Dialog aria-label="主体使用记录" className="nodrag nopan nowheel libraryDialog">
+          <Modal.CloseTrigger aria-label="关闭使用记录" />
+          <Modal.Heading className="px-7 pt-5">引用「{name}」的生成作品</Modal.Heading>
+          <Browser generated projects={[]} membership="" projectId={projectId} usage={usage} />
+        </Modal.Dialog>
+      </Modal.Container>
+    </Modal.Backdrop>
+  </CloseLibrary>;
+}
+
 function ProjectMedia({ projectId, generated }: LibraryProps & { generated: boolean }) {
   const projects = useProjects();
   if (projects.isError) return <p className="m-auto" role="alert">{errorText(projects.error)}</p>;
@@ -55,7 +69,7 @@ function ProjectMedia({ projectId, generated }: LibraryProps & { generated: bool
   return <Browser generated={generated} key={membership} membership={membership} projectId={projectId} projects={projects.data} />;
 }
 
-function Browser({ projectId, projects, membership, generated, saved }: LibraryProps & {
+function Browser({ projectId, projects, membership, generated, saved, usage }: LibraryProps & {
   projects: Project[]; membership: string; generated: boolean; saved?: boolean;
 }) {
   const title = saved ? "个人素材" : generated ? "生成历史" : "上传记录";
@@ -73,11 +87,11 @@ function Browser({ projectId, projects, membership, generated, saved }: LibraryP
   const source = scope === "all" ? undefined : scope === "here" ? projectId : Number(scope);
   const history = useInfiniteQuery({
     enabled: !onlySubjects,
-    queryKey: [...(saved ? [savedUrl, folder] : generated ? ["generationHistory"] : uploadsKey), user.id, membership, source, mediaType], gcTime: 0,
+    queryKey: [...(saved ? [savedUrl, folder] : generated ? ["generationHistory"] : uploadsKey), user.id, membership, source, mediaType, usage], gcTime: 0,
     initialPageParam: 0,
     queryFn: ({ signal, pageParam }) => request<MediaPage>({
       url: saved ? savedUrl : generated ? generationUrl : uploadsUrl, signal,
-      params: { projectId: source, folderId: saved ? folder : undefined, mediaType: mediaType || undefined, page: pageParam, size: 36 },
+      params: { ...usage, projectId: source, folderId: saved ? folder : undefined, mediaType: mediaType || undefined, page: pageParam, size: 36 },
     }),
     getNextPageParam: last => (last.page + 1) * last.size < last.total ? last.page + 1 : undefined,
   });
@@ -95,7 +109,7 @@ function Browser({ projectId, projects, membership, generated, saved }: LibraryP
 
   return <>
     <div className="flex items-center gap-2 px-7 py-4">
-      {saved ? <FolderPicker filter value={folder} onChange={setFolder} /> : <Select aria-label="来源项目" value={scope} onChange={key => setScope(String(key))}>
+      {usage ? null : saved ? <FolderPicker filter value={folder} onChange={setFolder} /> : <Select aria-label="来源项目" value={scope} onChange={key => setScope(String(key))}>
         <Select.Trigger className="w-48"><Select.Value className="truncate" /><Select.Indicator /></Select.Trigger>
         <Select.Popover>
           <ListBox>{options.map(({ id, label }) =>

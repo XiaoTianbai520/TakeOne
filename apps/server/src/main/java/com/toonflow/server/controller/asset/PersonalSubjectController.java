@@ -59,6 +59,10 @@ public class PersonalSubjectController {
             @PathVariable int index, @RequestParam long version,
             @RequestHeader(value = "Range", required = false) String range) throws IOException {
         var part = subjects.preview(identity.resolve(request), id, index, version, range);
+        writePart(response, part, range);
+    }
+
+    static void writePart(HttpServletResponse response, PersonalSubjectService.Preview part, String range) throws IOException {
         try (var stream = part.stream()) {
             response.setHeader("Cache-Control", "no-store");
             response.setHeader("X-Content-Type-Options", "nosniff");

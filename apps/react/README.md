@@ -158,3 +158,12 @@
 - 关键帧由 SubjectFrames 使用已配置的 FFmpeg 生成。预览 frames 为有序的 {sourceId,name,sha256,jpeg}，jpeg 为临时 Base64。fields.images 中的 keyframe:<sha256> 是本次请求内的标记。手动提交须另传 confirmedFrames:[{sourceId,sha256}]，服务端重新解析并比对。自主模式在已授权任务中使用 preview.confirmations()，禁止将该授权带回普通模式。
 - 临时输入和输出文件在提帧后释放。生成任务的私有 generation_snapshot.frames 只记主体 ID 与摘要，HTTP 执行期间从 CreatedTask.frames 读取本次确认的字节，不创建素材或工作区文件。#96 在 MediaTaskService.createTaskRow 的任务持有事务中可使用 preview.frames() 的 jpeg 写入对象存储，以 sourceId 对应原视频主体及 preview.images() 中的顺序和用途。不能将关键帧标记作为可读取的存储路径。
 - 回归用例在 tests/e2e/react/subjectVideoInput.spec.ts，使用测试供应商核对实际请求、普通助手确认、拒绝、首帧冲突、专属音色和无声镜头。
+
+## 生成快照和主体使用记录
+
+在「生成历史」打开作品，原文下方按首次提及排序。点击名称展开完整参考，查看主辅图、音色、独立视频和确认过的关键帧，也可下载单项。编号按当次发送的媒体类型从 1 起算，未发送的组成单独标注。同名的普通文字不影响提及次数。在主体节点点「使用记录」可查看本画布这个副本参与的生成作品。原型分支 codex/64-96-prototype 比较了折叠分组、横排和表格，选用折叠分组。
+
+- GET /api/asset-library/generation-history 可同时传 canvasFileId 和 subjectId，按当前权限过滤后分页。详情新增 mentions（原 UTF-16 区间和 sourceId，未记录时为空）和 references。后者每份含 sourceId、name、kind、category、description、parts。图片主体的组成依次为主图、辅助图、可选音色；视频主体先原视频，再列实际使用的关键帧。parts 中 inputIndex 为空即未发送，keyframe 为真时不作为还原后的主体组成，role 为用途。模型标识 providerId 和 modelId 保留在服务端 generation_metadata 中，展示用 modelLabel，复用参数读 params。恢复时不读取任务或按提及名称猜测绑定。
+- library/references.tsx 的 References 接收 item（id、version、mentions、references），referenceUrl(item, ordinal, index) 对应 GET /api/asset-library/assets/{id}/references/{ordinal}/{index}?version=...。两个数组下标从 0 起，按作品授权，支持 Range。不要把该地址作为新画布的持有证明。
+- GenerationReferences.list(user,id,version) 可读已授权历史或本人个人作品。写事务内用 lock(user,id,version) 重新授权并锁定作品和成员，Part 的 objectKey、sizeBytes、sha256 仅供服务端创建新持有。恢复主体用 CanvasMedia.holdSubjectPart，普通素材用 hold。保存整份个人作品时在同一事务复制 generation_metadata、保持相同不可变成品并调用 copyToPersonal(user,id,version,targetId)。V96 在软删、硬删、覆盖成品以及任务失败取消时释放引用，清理以 live_asset_object 为准。发布时每份成功产物独立持有，直接引用成品不递归复制它的参考。
+- tests/e2e/react/references.spec.ts 复用 dressScene、recordingProvider(可选等待结果的 Promise)，覆盖并发重发、提交后改动、删除画布、撤权和上游成品删除。subjectVideoInput.spec.ts 比较实际确认及下载的 JPEG。GeneratedAssetCaptureIntegrationTest 验证在途、多产物、任务清理、失败取消和最后一份释放。

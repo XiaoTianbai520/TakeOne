@@ -118,7 +118,7 @@ public class CanvasMedia {
         }
     }
 
-    static String label(JsonNode node) {
+    public static String label(JsonNode node) {
         JsonNode label = node.path("data").path("label");
         return label.isMissingNode() ? LABELS.get(node.path("type").asText("")) : label.textValue();
     }

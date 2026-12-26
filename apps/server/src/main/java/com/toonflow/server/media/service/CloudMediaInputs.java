@@ -24,13 +24,16 @@ final class CloudMediaInputs {
     private final long userId;
     private final Long projectId;
     private final List<CanvasPreview.Frame> frames;
+    private final Function<String, WorkspaceFileService.OpenedFile> frozen;
     private int remaining = 100 * 1024 * 1024;
 
     CloudMediaInputs(WorkspaceFileService files, long userId, Long projectId) {
-        this(files, userId, projectId, List.of());
+        this(files, userId, projectId, List.of(), null);
     }
 
-    CloudMediaInputs(WorkspaceFileService files, long userId, Long projectId, List<CanvasPreview.Frame> frames) {
+    CloudMediaInputs(WorkspaceFileService files, long userId, Long projectId, List<CanvasPreview.Frame> frames,
+            Function<String, WorkspaceFileService.OpenedFile> frozen) {
+        this.frozen = frozen;
         this.frames = frames;
         this.files = files;
         this.userId = userId;
@@ -150,7 +153,8 @@ final class CloudMediaInputs {
             throw new BusinessException(400, "关键帧与当前任务不符", null);
         }
         try {
-            var opened = files.open(projectId, ref.get("path").asText(), userId);
+            String path = ref.get("path").asText();
+            var opened = frozen == null ? files.open(projectId, path, userId) : frozen.apply(path);
             try (var input = opened.stream()) {
                 int max = kind.equals("image") ? Math.min(remaining, 20 * 1024 * 1024) : remaining;
                 if (opened.sizeBytes() <= 0 || opened.sizeBytes() > max) {

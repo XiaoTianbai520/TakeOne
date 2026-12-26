@@ -10,6 +10,14 @@ import com.toonflow.server.common.BusinessException;
 import com.toonflow.server.media.entity.MediaGenerationTask;
 import com.toonflow.server.media.mapper.MediaGenerationTaskMapper;
 import com.toonflow.server.media.service.MediaTaskService;
+import com.toonflow.server.media.service.GenerationInputs;
+import com.toonflow.server.service.asset.GenerationReferences;
+import com.toonflow.server.service.composition.CompositionInputGuard;
+import com.toonflow.server.service.workspacefile.CanvasMedia;
+import com.toonflow.server.service.workspacefile.WorkspaceFileService;
+import java.io.ByteArrayInputStream;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import com.toonflow.server.service.asset.GeneratedAssetCaptureService;
 import com.toonflow.server.service.asset.GeneratedAssetCaptureService.CaptureRequest;
 import com.toonflow.server.service.asset.GeneratedAssetCaptureService.CapturedAsset;
@@ -134,6 +142,62 @@ class GeneratedAssetCaptureIntegrationTest extends AbstractServerIntegrationTest
                 null).status()).isEqualTo(200);
         assertThat(editor.request("GET", detail, null).status()).isEqualTo(404);
         assertThat(editor.request("GET", url + filter + "0", null).status()).isEqualTo(403);
+    }
+
+    @Test
+    void referenceOwnershipSurvivesSourceAndTaskDeletionUntilLastOutputOrUnsuccessfulTerminal() throws Exception {
+        var files = bean(WorkspaceFileService.class);
+        var inputs = bean(GenerationInputs.class);
+        var references = bean(GenerationReferences.class);
+        var cleanup = bean(CompositionInputGuard.class);
+        var tx = new TransactionTemplate(bean(PlatformTransactionManager.class));
+        byte[] doc = MAPPER.writeValueAsBytes(Map.of("toonflowCanvas", true, "nodes", List.of(), "edges", List.of()));
+        byte[] original = png(16, 16, Color.YELLOW);
+        for (String end : List.of("completed", "cancelled", "failed")) {
+            long project = createProject(owner, "引用寿命-" + end);
+            var file = files.write(project, "scene.json", ownerId, new ByteArrayInputStream(doc), doc.length, true, null, null);
+            String key = StorageObjectKeys.original("project", null, project, UUID.randomUUID(), 1);
+            storage.putBytes(key, original, "image/png");
+            String path = tx.execute(s -> bean(CanvasMedia.class).hold(file.id(), key, "image/png",
+                    original.length, com.toonflow.server.common.RevisionUtils.sha256(original), null));
+            String id = UUID.randomUUID().toString();
+            var payload = MAPPER.createObjectNode().put("prompt", "第二幕");
+            payload.putArray("images").addObject().put("path", path);
+            MediaGenerationTask task = fixtureTask(id, ownerId, project, "image", "running", payload, null, null, null, "canvas");
+            inputs.submit(task, null, null);
+            files.remove(project, file.path(), false, ownerId);
+            cleanup.cleanupEligibleObjects();
+            assertThat(storage.readAll(key, 65536)).isEqualTo(original);
+            if ("cancelled".equals(end)) {
+                bean(MediaTaskService.class).cancelTask(ownerId, id);
+            } else {
+                task.setStatus(end);
+                taskMapper.updateById(task);
+            }
+            if ("completed".equals(end)) {
+                Output out = new Output("two.png", "image/png", png(16, 16, Color.RED));
+                var capture = new CaptureRequest(ownerId, project, id, "image", List.of(out, out));
+                var results = captureService.capture(capture);
+                assertThat(results).hasSize(2);
+                assertThat(captureService.capture(capture)).isEqualTo(results);
+                taskMapper.deleteById(id);
+                for (var result : results) {
+                    cleanup.cleanupEligibleObjects();
+                    var parts = references.list(ownerId, result.assetId(), 1);
+                    assertThat(parts).hasSize(1);
+                    assertThat(parts.getFirst().parts()).hasSize(1);
+                    try (var stream = references.preview(ownerId, result.assetId(), 1, 0, 0, null).stream()) {
+                        assertThat(stream.readAllBytes()).isEqualTo(original);
+                    }
+                    String url = "/api/asset-library/assets/" + result.assetId();
+                    var token = owner.request("POST", url + "/delete-confirmation", null).dataText("token");
+                    var deleted = owner.request("DELETE", url + "?expectedVersion=1&confirm=true&confirmationToken=" + token, null);
+                    assertThat(deleted.status()).as(deleted.raw()).isEqualTo(200);
+                }
+            }
+            cleanup.cleanupEligibleObjects();
+            assertThat(storage.exists(key)).as(end).isFalse();
+        }
     }
 
     @Test
@@ -898,6 +962,11 @@ class GeneratedAssetCaptureIntegrationTest extends AbstractServerIntegrationTest
 
     private void insertTask(String taskId, long userId, long projectId, String mediaType, String status,
             JsonNode payload, String providerId, String modelId, String taskSource, String source) {
+        taskMapper.insert(fixtureTask(taskId, userId, projectId, mediaType, status, payload, providerId, modelId, taskSource, source));
+    }
+
+    private MediaGenerationTask fixtureTask(String taskId, long userId, long projectId, String mediaType, String status,
+            JsonNode payload, String providerId, String modelId, String taskSource, String source) {
         MediaGenerationTask task = new MediaGenerationTask();
         task.setId(taskId);
         task.setUserId(userId);
@@ -917,7 +986,7 @@ class GeneratedAssetCaptureIntegrationTest extends AbstractServerIntegrationTest
         OffsetDateTime now = OffsetDateTime.now();
         task.setCreatedAt(now);
         task.setUpdatedAt(now);
-        taskMapper.insert(task);
+        return task;
     }
 
     private long createProject(TestHttp actor, String name) throws Exception {

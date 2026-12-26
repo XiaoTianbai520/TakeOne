@@ -1,3 +1,4 @@
+import { References } from "./references";
 import { Modal } from "@heroui/react";
 import { PersonalButton, savedUrl, type Saved } from "./personal";
 import { MediaPlayer } from "../media/player";
@@ -55,6 +56,7 @@ function MediaInfo({ item, onEdited }: { item: Upload | GenerationDetail | Saved
       <dl className={"min-h-0 flex-1 overflow-y-auto px-5 pb-6 text-sm " +
         ("generatedAt" in item ? "space-y-2.5" : "space-y-5")}>
         {"generatedAt" in item && <OriginalPrompt prompt={item.originalPrompt} />}
+        {"generatedAt" in item && <References item={item} />}
         {fields.map(([label, value], index) => value != null && <div key={label + "-" + index}
           className={"generatedAt" in item ? "grid grid-cols-[4rem_1fr] items-baseline gap-2" : ""}>
           <dt className="mb-1 text-xs text-muted">{label}</dt>
