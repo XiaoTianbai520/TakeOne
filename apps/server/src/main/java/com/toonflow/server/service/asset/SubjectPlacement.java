@@ -46,7 +46,7 @@ public record SubjectPlacement(String targetId, String label, JsonNode subject) 
         throw invalid();
     }
 
-    void attach(ObjectNode document, ObjectNode target, List<String> ids) {
+    public void attach(ObjectNode document, ObjectNode target, List<String> ids) {
         ArrayNode edges = (ArrayNode) document.get("edges");
         for (int i = edges.size() - 1; i >= 0; i--) {
             if (targetId.equals(edges.get(i).path("target").textValue())) edges.remove(i);
@@ -68,7 +68,9 @@ public record SubjectPlacement(String targetId, String label, JsonNode subject) 
                     .put("source", item.path("sourceId").textValue()).put("target", targetId)
                     .put("sourceHandle", member.kind()).put("targetHandle", "in");
         }
-        ((ObjectNode) target.get("data")).set("subject", resolved);
+        var data = (ObjectNode) target.get("data");
+        data.set("subject", resolved);
+        if (resolved.has("voice") || resolved.path("images").isEmpty()) data.remove("voicePending");
     }
 
     private static BusinessException invalid() {

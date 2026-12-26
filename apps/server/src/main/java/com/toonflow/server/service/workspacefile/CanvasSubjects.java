@@ -70,7 +70,10 @@ public final class CanvasSubjects {
             nodes.put(id, node);
             if ("subjectNode".equals(node.path("type").textValue())) {
                 var data = node.path("data");
-                if (id.isBlank() || data.size() != 2) throw invalid("主体节点字段无效");
+                boolean pending = data.has("voicePending");
+                if (id.isBlank() || data.size() != (pending ? 3 : 2)) throw invalid("主体节点字段无效");
+                if (pending && (!data.get("voicePending").booleanValue() || data.path("subject").has("voice")
+                        || data.at("/subject/images").isEmpty())) throw invalid("只有缺少音色的图片主体可以标记音色待补");
                 validateDetails(data.path("label").textValue(), data.path("subject"));
                 inputs.put(id, new HashMap<>());
             } else if (node.path("data").has("subject")) {

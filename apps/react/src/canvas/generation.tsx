@@ -12,7 +12,7 @@ import { useReferenceInput } from "./referenceInput";
 import { promptOf } from "./mentions";
 import { completeSubject } from "./subject";
 import { PromptEditor } from "./promptEditor";
-import { avParameters } from "./avParameters";
+import { modelParameters } from "./modelParameters";
 
 const titles = { image: "图片", video: "视频", audio: "音频" };
 const field = "min-w-0 w-full rounded-xl border border-border bg-background p-2 text-sm";
@@ -47,21 +47,22 @@ function Gallery({ node, type, select }: { node: CanvasNode; type: MediaType; se
 type Job = ReturnType<typeof useGenerationTask>;
 type Props = { node: CanvasNode; type: MediaType };
 
-function Speakers({ node, model, job }: { node: CanvasNode; model: MediaModel; job: Job }) {
+function Speakers({ node, model, job }: { node: CanvasNode; model?: MediaModel; job: Job }) {
   const nodes = useCanvas(state => state.document.nodes);
   const { mentions } = promptOf(node);
   const selected = Array.isArray(node.data?.speakers) ? node.data.speakers.filter(id => typeof id === "string") : [];
   const subjects = nodes.filter(source => mentions.some(item => item.sourceId === source.id) && completeSubject(source)?.voice);
-  const available = model.mode.some(mode => Array.isArray(mode) && mode.some(item => item.startsWith("voiceReference:")));
-  if (!subjects.length && !selected.length) return null;
+  const enabled = model && (model.audio === true || model.audio === "optional" && node.data?.generateAudio === true);
+  const available = model?.mode.some(mode => Array.isArray(mode) && mode.some(item => item.startsWith("voiceReference:")));
+  if ((!enabled || !subjects.length) && !selected.length) return null;
   return <fieldset className="grid gap-2">
     <legend>角色发声</legend>
-    {!available && <p className="text-xs text-muted">此模型不支持专属音色。普通音频参考无法保证音色一致。</p>}
+    {!enabled ? <p className="text-xs text-muted">已保留发声选择，启用音轨后生效。</p> : !available && <p className="text-xs text-muted">此模型不支持专属音色。普通音频参考无法保证音色一致。</p>}
     {[...new Set([...subjects.map(source => source.id), ...selected])].map(id => {
       const source = subjects.find(item => item.id === id);
       const active = selected.includes(id);
       return <label key={id} className="flex items-center gap-2">
-        <input type="checkbox" checked={active} disabled={!active && (!source || !available)}
+        <input type="checkbox" checked={active} disabled={!active && (!enabled || !source || !available)}
           onChange={() => job.patch({speakers:active ? selected.filter(item => item !== id) : [...selected, id]})} />
         {source ? asText(source.data?.label) + "发声" : "失效的音色，请取消选择"}
       </label>;
@@ -69,7 +70,7 @@ function Speakers({ node, model, job }: { node: CanvasNode; model: MediaModel; j
   </fieldset>;
 }
 
-function Editor({ node, type, job }: Props & { job: Job }) {
+function Editor({ node, type, job, close }: Props & { job: Job; close: () => void }) {
   const status = useRef<HTMLDivElement>(null);
   const catalog = useMediaModels();
   const models = catalog.data?.filter(item => item.type === type && item.protocol !== "comfyui") ?? [];
@@ -77,19 +78,21 @@ function Editor({ node, type, job }: Props & { job: Job }) {
   const prompt = asText(data.prompt);
   const key = asText(data.model);
   const model = models.find(item => modelKey(item) === key);
-  const av = avParameters(model, data, job.patch);
-  const sizes = Array.isArray(model?.imageSizes) ? model.imageSizes.filter(value => typeof value === "string") : [];
-  const ratios = Array.isArray(model?.imageRatios) ? model.imageRatios.filter(value => typeof value === "string") : [];
-  const size = asText(data.size) || sizes[0];
-  const ratio = asText(data.ratio) || ratios[0];
-  const n = typeof data.n === "number" ? data.n : 1;
-  const max = model?.batch ? 100 : 1;
-  const parameters = av?.values ?? { n, size, ratio };
+  // 只有已确认的参数参与保存和服务端解析，取消、关闭或再次换模型会放弃本次暂存。
+  const [draft, setDraft] = useState<Record<string, unknown>>();
+  function adjust(change: Record<string, unknown>) {
+    if (saved.problems.length || draft) setDraft({ ...draft, ...change });
+    else job.patch(change);
+  }
+  const saved = modelParameters(type, model, data, adjust);
+  const form = draft ? modelParameters(type, model, { ...data, ...draft }, adjust) : saved;
+  const parameters = saved.values;
   const refs = useReferenceInput(node, model, parameters);
   const [review, setReview] = useState<{ preview: typeof refs; accepted: boolean }>();
   const accepted = review?.preview === refs ? review.accepted : undefined;
   const saveError = useCanvas(state => state.error);
   const details = useRef<HTMLDetailsElement>(null);
+  const [expanded, setExpanded] = useState(false);
   useEffect(() => {
     if (details.current?.open && (refs.images.length || refs.videos.length || refs.audios.length)) details.current.scrollIntoView({block:"nearest"});
   }, [refs.images.length, refs.videos.length, refs.audios.length]);
@@ -98,14 +101,13 @@ function Editor({ node, type, job }: Props & { job: Job }) {
     if (catalog.isError) return "模型读取失败，请重新打开";
     if (catalog.isPending) return "正在读取模型…";
     if (!model) return key ? "此模型不可用，请重新选择" : models.length ? "请选择生成模型" : "请先在设置中配置可用的" + titles[type] + "模型";
+    if (draft) return "请确认或取消参数调整";
     if (refs.problem) return refs.problem;
     if (refs.frames.length && !accepted) return "请在模型输入预览中确认使用关键帧，或切换到支持视频参考的模型";
     if (refs.fields.mode === "text" && !model.mode.includes("text")) return "此模型需要提供参考，请选择支持纯文字的模型";
     if (!prompt.trim() || prompt.length > 100000) return "请填写 1 到 100000 字的提示词";
-    if (av) return av.problem;
-    if (size && !sizes.includes(size)) return "当前模型不支持所选分辨率";
-    if (ratio && !ratios.includes(ratio)) return "当前模型不支持所选画面比例";
-    if (!Number.isInteger(n) || n < 1 || n > max) return max === 1 ? "此模型每次只能生成 1 张" : "请求张数应为 1 到 100 的整数";
+    if (saved.problems.length) return "请调整不兼容的参数，或更换模型";
+    if ("invalidCount" in saved && saved.invalidCount) return "请求张数应为 1 到 100 的整数";
     return "";
   }
   const problem = invalid();
@@ -118,44 +120,38 @@ function Editor({ node, type, job }: Props & { job: Job }) {
       <label className="grid gap-2">生成模型
         <select className={field} aria-label="生成模型" value={key} onChange={event => {
           const choice = models.find(item => modelKey(item) === event.target.value);
-          if (choice) job.patch({
+          if (!choice) return;
+          setDraft(undefined);
+          // 试选其他模型时，它独有的默认值只用于展示和请求，不写成原稿的显式参数。
+          job.patch({
             model: modelKey(choice), modelLabel: choice.label,
-            ...(avParameters(choice, data, job.patch)?.values ?? {
-              size: asText(data.size) || choice.imageSizes?.[0],
-              ratio: asText(data.ratio) || choice.imageRatios?.[0], n,
-            }),
+            ...(!key ? modelParameters(type, choice, data, adjust).values : {}),
           });
         }}>
-          <option disabled value="">选择模型</option>
+          <option disabled value="">{!key && asText(data.modelLabel) ? asText(data.modelLabel) + "不可用" : "选择模型"}</option>
           {key && !model && <option disabled value={key}>{asText(data.modelLabel) || "原模型"}不可用</option>}
           {models.map(item => <option key={modelKey(item)} value={modelKey(item)}>{item.label} · {item.providerLabel}</option>)}
         </select>
       </label>
       <MediaUpload node={node} />
-      <PromptEditor node={node} placeholder={type === "audio" ? "填写台词或描述想要生成的声音" : "描述想要生成的画面"} />
-      {type === "image" ? <div className="flex gap-3">
-        {model && (sizes.length > 0 || size) && <label className="grid min-w-0 flex-1 gap-2">分辨率
-          <select aria-label="分辨率" value={size} className={field} onChange={event => job.patch({ size: event.target.value })}>
-            {size && !sizes.includes(size) && <option disabled value={size}>{size} 不可用</option>}
-            {!sizes.length && <option value="">默认</option>}
-            {sizes.map(value => <option key={value}>{value}</option>)}
-          </select>
-        </label>}
-        {model && (ratios.length > 0 || ratio) && <label className="grid min-w-0 flex-1 gap-2">画面比例
-          <select aria-label="画面比例" value={ratio} className={field} onChange={event => job.patch({ ratio: event.target.value })}>
-            {ratio && !ratios.includes(ratio) && <option disabled value={ratio}>{ratio} 不可用</option>}
-            {!ratios.length && <option value="">默认</option>}
-            {ratios.map(value => <option key={value}>{value}</option>)}
-          </select>
-        </label>}
-        <label className="grid min-w-0 flex-1 gap-2">请求张数
-          <input type="number" className={field} min={1} max={max} value={n || ""} disabled={max === 1 && n === 1}
-            onChange={event => job.patch({ n: Number(event.target.value) })} />
-        </label>
-      </div> : av?.fields}
-      {model?.type === "video" && (model.audio === true || data.generateAudio === true) &&
-        <Speakers node={node} model={model} job={job} />}
+      <PromptEditor node={node} closeEditor={close} placeholder={type === "audio" ? "填写台词或描述想要生成的声音" : "描述想要生成的画面"} />
+      <fieldset className="grid min-w-0 gap-3" disabled={!model}>
+        {form.fields}
+      </fieldset>
+      {model && (draft || saved.problems.length > 0) && <section aria-label="参数冲突" className="grid gap-2 rounded-xl bg-background p-3">
+        <strong className="font-medium">调整参数或更换模型</strong>
+        <ul className="grid gap-1 text-xs text-muted">
+          {saved.problems.map(problem => <li className="break-all" key={String(problem)}>{problem}</li>)}
+        </ul>
+        {draft && <div className="flex justify-end gap-2">
+          <Button size="sm" variant="secondary" onPress={() => setDraft(undefined)}>取消调整</Button>
+          <Button size="sm" isDisabled={!!form.problems.length || ("invalidCount" in form && form.invalidCount)}
+            onPress={() => { job.patch(form.values); setDraft(undefined); }}>确认调整</Button>
+        </div>}
+      </section>}
+      {type === "video" && <Speakers node={node} model={model} job={job} />}
       <details ref={details} className="rounded-xl bg-background px-3 py-2" onToggle={event => {
+        setExpanded(event.currentTarget.open);
         if (event.currentTarget.open) event.currentTarget.scrollIntoView({block: "nearest"});
       }}>
         <summary className="cursor-pointer">模型输入预览</summary>
@@ -196,7 +192,12 @@ function Editor({ node, type, job }: Props & { job: Job }) {
       </details>
     </div>
     <footer className="flex items-center justify-between gap-3">
-      <div ref={status} tabIndex={-1} className="text-xs text-muted" role="status">{saveError || job.message || job.status || problem}</div>
+      <div ref={status} tabIndex={-1} className="max-h-24 overflow-auto text-xs break-all text-muted" role="status">
+        {saveError || job.message || job.status}
+        {problem && !saveError && <p>{expanded && problem === refs.problem && (refs.images.length || refs.videos.length || refs.audios.length)
+          ? "请更换模型或修改参考。点击原文中的主体可查看或更换。"
+          : problem}</p>}
+      </div>
       <Button isDisabled={job.busy || !!problem || !!saveError} onPress={() => {
         // 生成按钮随即禁用，把焦点留在弹窗内，方便按 Esc 返回画布。
         status.current?.focus();
@@ -226,7 +227,7 @@ export function Generation({ node, type }: Props) {
           </header>
           <div className="grid min-h-0 grid-cols-2 gap-6">
             <Gallery node={node} type={type} select={job.select} />
-            <Editor node={node} type={type} job={job} />
+            <Editor node={node} type={type} job={job} close={() => setOpen(false)} />
           </div>
         </Modal.Dialog>
       </Modal.Container>

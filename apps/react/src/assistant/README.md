@@ -53,3 +53,15 @@ POST /api/agent/tasks/{id}/extend 接收 { projectId, mediaType, amount, idempot
 设置 → 个性化保存 personalization.assetSearch。canvas、saved 允许 ask 或 allow，history、uploads 允许 ask、project 或 all。初始分别为 canvas=allow、history=project、uploads=ask、saved=ask。输入区「本次选材」只向本次 /api/agent 或 /api/agent/tasks 发送 searchGrant 的额外来源。服务端只接受本人提交的结构化授权，聊天文字、委派内容和模型参数均不能扩大范围。手动 @ 仍只选当前画布。
 
 主助手与子助手均用 searchLibraryAssets({ scope, projectId?, query?, mediaType?, page?, limit? })。scope 为 canvas、history、uploads 或 saved。返回 items 和 hasMore，page 从 0 开始。资产身份取 scope 与 assetId，只有 canvas 的 assetId 是当前画布节点 ID。历史和上传的 projectId 只能缩小范围。库中候选没有可直接共享的链接。需私人或其他项目内容时，提示用户在素材库中确认并放入画布。自主任务在这之前不能拿候选 ID 直接合成或绑定。
+
+## 按同一份剧本组装主体
+
+普通模式的主助手和有画布权限的子助手先取文本节点的 textPath，调用 read，再按当前画布的节点 ID 选材。缺少的素材由 generateMediaBatch 经用户确认后并行生成。返回的 nodeId 是素材节点，先完成的音色留在该节点。不要从文件名猜测绑定，也不要将私人库标识或路径当作节点。
+
+assembleSubject 接收 scriptNodeId、正文 fileId 和 revision、name、category、可选 description。图片方案传 imageNodeIds（主图在前，1–4 项）与可选 voiceNodeId。独立视频只传 videoNodeId。缺视觉参考时不写入。可选音色用原文在同一轮工具会话中另开一批重试，两次均失败后可改传 failedVoiceNodeIds（两个失败节点 ID）。此时图片主体仍有效，节点摘要显示「音色待补」。在主体设置或连线中补上音色后清除提示。该状态保存在 data.voicePending，不写入主体描述。原型分支 codex/64-102-prototype 的三个位置中，摘要不增加高度也不超出节点边界。
+
+普通模式在批量生成返回前用 generationBatchSettled 保存各素材节点的终态，避免轮询晚到使下一张确认卡的版本失效。prepareSubject 仅按本人和项目查回选中任务的终态，先保存再返回编辑器文件身份与版本。服务端检查当前选材范围、成员身份及正文版本，调用 SubjectAssembly.append，按原画布的文件 ID、版本与摘要提交。subjectCommitted 复用放入后的加载和撤销。组装不调用生成接口，也不创建历史卡。工具返回主体 nodeId 和实际消歧后的名称，镜头可用这两项绑定完整原文中的 mentions。
+
+自主模式接入时，在授权画布锁内重新校验任务可运行、编辑和选材权限、文件身份及版本。对 AutonomousCanvas.read 得到的快照调用 agent.tools.SubjectAssembly.append(document, new SubjectAssembly.Plan(name, category, description, imageNodeIds, voiceNodeId, videoNodeId, voicePending))。description 无内容传空串。voicePending 仅由服务端根据本次重试失败记录决定。返回新增的 ObjectNode。对同一快照调用 save，WorkspaceFileService.write 在保存事务内核对实际媒体类型、时长和持有关系。遇到缺失或冲突时保留原文件，不能跳过失败的图片。不要把等待生成放在画布锁内。
+
+在仓库根运行 bun run build:react 和 bun run test:react:built "-De2e.grep=助手按剧本" 复验。

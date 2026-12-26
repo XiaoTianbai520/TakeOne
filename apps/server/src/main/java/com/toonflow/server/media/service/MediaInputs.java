@@ -158,8 +158,10 @@ record MediaInputs(List<JsonNode> modes, String reason, boolean batch) {
 
     static void validateParameters(String type, JsonNode options, JsonNode payload) {
         if ("image".equals(type)) {
-            validateChoice(options.path("imageSizes"), payload.get("size"), "分辨率");
-            validateChoice(options.path("imageRatios"), payload.get("ratio"), "画面比例");
+            // 画布上的原值可能来自另一模型。预览和提交只接受当前目录明确支持的参数。
+            boolean canvas = payload.has("canvasInput");
+            validateChoice(options.path("imageSizes"), payload.get("size"), "分辨率", canvas);
+            validateChoice(options.path("imageRatios"), payload.get("ratio"), "画面比例", canvas);
         } else if ("video".equals(type)) {
             if (payload.has("voice") || payload.has("sampleRate") || payload.has("size")) throw unsupported("视频参数");
             if (payload.has("duration") || payload.has("resolution")) {
@@ -219,11 +221,11 @@ record MediaInputs(List<JsonNode> modes, String reason, boolean batch) {
         return new BusinessException(400, "当前模型不支持该" + label, null);
     }
 
-    private static void validateChoice(JsonNode options, JsonNode choice, String label) {
+    private static void validateChoice(JsonNode options, JsonNode choice, String label, boolean requireDeclared) {
         if (choice == null) return;
         if (choice.isTextual() && !choice.textValue().isBlank() && choice.textValue().length() <= 64) {
-            if (options.isMissingNode() || options.isArray() && options.isEmpty()) return;
-            for (JsonNode option : options) if (option.equals(choice)) return;
+            if (!requireDeclared && (options.isMissingNode() || options.isArray() && options.isEmpty())) return;
+            if (contains(options, choice)) return;
         }
         throw unsupported(label);
     }

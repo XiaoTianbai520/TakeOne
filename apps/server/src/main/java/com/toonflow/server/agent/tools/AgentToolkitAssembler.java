@@ -100,6 +100,7 @@ public class AgentToolkitAssembler {
             CanvasToolkit canvasToolkit = new CanvasToolkit(context.canvasSession(), objectMapper,
                     () -> search.requireCanvas(context.searchTask()));
             toolkit.registerTool(canvasToolkit);
+            toolkit.registerTool(new SubjectToolkit(context, workspaceFileService, search, objectMapper, authGate));
             if (dynamicNodeTools != null) {
                 for (CanvasToolkit.DynamicNodeToolSpec spec : dynamicNodeTools) {
                     canvasToolkit.registerDynamicNodeTool(toolkit, spec);
@@ -155,6 +156,7 @@ public class AgentToolkitAssembler {
             CanvasToolkit canvasToolkit = new CanvasToolkit(context.canvasSession(), objectMapper,
                     () -> search.requireCanvas(context.searchTask()));
             toolkit.registerTool(canvasToolkit);
+            toolkit.registerTool(new SubjectToolkit(context, workspaceFileService, search, objectMapper, authGate));
             if (dynamicNodeTools != null) {
                 for (CanvasToolkit.DynamicNodeToolSpec spec : dynamicNodeTools) {
                     canvasToolkit.registerDynamicNodeTool(toolkit, spec);

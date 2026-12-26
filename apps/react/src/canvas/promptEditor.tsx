@@ -3,23 +3,57 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { useCanvas, useEditor } from "./editor";
 import type { CanvasNode } from "./files";
 import { MediaPreview } from "./mediaPreview";
-import { available, promptOf, setPrompt, splicePrompt } from "./mentions";
+import { available, promptOf, replaceSubject, setPrompt, splicePrompt } from "./mentions";
 import { label, Preview } from "./node";
 import { completeSubject } from "./subject";
 
-function Detail({ node, close }: { node: CanvasNode; close: () => void }) {
+type Target = { target: CanvasNode; close: () => void; closeEditor: () => void };
+
+function Detail({ node, target, close, closeEditor }: Target & { node: CanvasNode }) {
+  const { edit, locate } = useEditor();
+  const nodes = useCanvas(state => state.document.nodes);
+  const [replacement, select] = useState("");
   const subject = completeSubject(node);
+  const alternatives = subject ? nodes.filter(item => item.id !== node.id && completeSubject(item)) : [];
+  const candidate = alternatives.find(item => item.id === replacement);
+  const preview = candidate ?? node;
+  const shown = completeSubject(preview);
+  const speaking = Array.isArray(target.data?.speakers) && target.data.speakers.includes(node.id);
+  const missingVoice = speaking && !shown?.voice;
   return <Modal.Backdrop isOpen variant="opaque" onOpenChange={open => !open && close()}>
     <Modal.Container placement="center">
       <Modal.Dialog aria-label="提及详情" className="grid max-h-[80vh] gap-3 overflow-auto">
         <Modal.CloseTrigger aria-label="关闭详情" />
         <Modal.Heading className="break-all pr-10">{label(node)}</Modal.Heading>
+        {subject && <section className="grid gap-2 text-sm">
+          {alternatives.length ? <label className="grid gap-2">更换主体
+            <select aria-label="更换主体" className="min-w-0 rounded-xl border border-border bg-background p-2"
+              value={replacement} onChange={event => select(event.target.value)}>
+              <option value="">保留当前主体</option>
+              {alternatives.map(item => <option key={item.id} value={item.id}>{label(item)}</option>)}
+            </select>
+          </label> : <p>当前画布没有其他完整主体</p>}
+          {candidate ? <>
+            <p className="break-all text-muted">仅将这个镜头中所有绑定的「{label(node)}」换成「{label(candidate)}」。
+              {missingVoice ? "新主体没有音色，请先取消原角色发声。" : speaking ? "发声音色随主体更换。" : null}</p>
+            <div className="flex justify-end gap-2">
+              <Button size="sm" variant="secondary" onPress={close}>取消更换</Button>
+              <Button size="sm" isDisabled={missingVoice} onPress={() => {
+                edit(current => replaceSubject(current, target.id, node.id, candidate.id), true);
+                close();
+              }}>确认更换</Button>
+            </div>
+          </> : <>
+            <p className="text-xs text-muted">编辑画布副本会影响引用它的其他未提交镜头。</p>
+            <Button size="sm" variant="secondary" onPress={() => { locate(node.id); closeEditor(); }}>回到画布查看主体</Button>
+          </>}
+        </section>}
         <div className="grid gap-3 whitespace-pre-wrap break-all">
-          {subject ? <>
-            <p>{subject.category}{subject.description && " · " + subject.description}</p>
-            {subject.video && <MediaPreview file={subject.video.file} output="video" name="独立视频" />}
-            {subject.images.map(({file}, i) => <MediaPreview key={file.url + i} file={file} output="image" name={i ? "辅助图 " + i : "主图"} />)}
-            {subject.voice && <MediaPreview file={subject.voice.file} output="audio" name="音色" />}
+          {shown ? <>
+            <p>{shown.category}{shown.description && " · " + shown.description}</p>
+            {shown.video && <MediaPreview file={shown.video.file} output="video" name="独立视频" />}
+            {shown.images.map(({file}, i) => <MediaPreview key={file.url + i} file={file} output="image" name={i ? "辅助图 " + i : "主图"} />)}
+            {shown.voice && <MediaPreview file={shown.voice.file} output="audio" name="音色" />}
           </> : <Preview node={node} />}
         </div>
       </Modal.Dialog>
@@ -27,7 +61,7 @@ function Detail({ node, close }: { node: CanvasNode; close: () => void }) {
   </Modal.Backdrop>;
 }
 
-export function PromptEditor({ node, placeholder }: {node: CanvasNode; placeholder: string}) {
+export function PromptEditor({ node, placeholder, closeEditor }: {node: CanvasNode; placeholder: string; closeEditor: () => void}) {
   const { edit, undo } = useEditor();
   const nodes = useCanvas(s => s.document.nodes);
   const [detail, show] = useState<string>();
@@ -133,6 +167,6 @@ export function PromptEditor({ node, placeholder }: {node: CanvasNode; placehold
           className="max-w-full" onPress={() => show(item.sourceId)}><span className="truncate">{text}</span></Button>;
       })}
     </div>}
-    {selected && <Detail node={selected} close={() => show(undefined)} />}
+    {selected && <Detail node={selected} target={node} closeEditor={closeEditor} close={() => show(undefined)} />}
   </div>;
 }

@@ -90,6 +90,30 @@ export function setPrompt(current: CanvasDocument, targetId: string, input: Prom
   return { ...current, nodes, edges };
 }
 
+// 同一镜头重复提及共用一份副本和一条线。使用新名称重算区间，再由 setPrompt 同步边。
+export function replaceSubject(current: CanvasDocument, targetId: string, sourceId: string, nextId: string) {
+  const target = current.nodes.find(item => item.id === targetId);
+  const source = current.nodes.find(item => item.id === sourceId);
+  const next = current.nodes.find(item => item.id === nextId);
+  if (!target || !source || !completeSubject(source) || !next || next === source || !available(next, target)) return current;
+  const subject = completeSubject(next);
+  const input = promptOf(target);
+  if (!subject || !input.mentions.some(item => item.sourceId === sourceId)) return current;
+  const speakers = target.data?.speakers;
+  const speaking = Array.isArray(speakers) && speakers.includes(sourceId);
+  if (speaking && !subject.voice) return current;
+
+  const renamed = mapMentions(input, (item, text) => item.sourceId === sourceId ? "@" + label(next) : text);
+  const updated = setPrompt(current, targetId, {
+    prompt: renamed.prompt,
+    mentions: renamed.mentions.map(item => item.sourceId === sourceId ? { ...item, sourceId: nextId } : item),
+  });
+  if (!speaking) return updated;
+  const ids = [...new Set(speakers.map(id => id === sourceId ? nextId : id))];
+  return { ...updated, nodes: updated.nodes.map(item => item.id === targetId
+    ? { ...item, data: { ...item.data, speakers: ids } } : item) };
+}
+
 export function connectReference(current: CanvasDocument, sourceId: string, targetId: string) {
   const source = current.nodes.find(node => node.id === sourceId);
   const target = current.nodes.find(node => node.id === targetId);
