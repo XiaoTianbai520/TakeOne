@@ -89,9 +89,29 @@ class AssetReuseIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(bobCopy.status()).as("他人个人素材不可见：%s", bobCopy.text()).isEqualTo(404);
         assertThat(listProject(alice, p1).path("total").asLong()).isZero();
 
+        assertThat(alice.request("POST", "/api/asset-library/assets/" + personalId + "/copy",
+                Map.of("targetProjectId", p1)).status()).isEqualTo(409);
+        assertThat(listProject(alice, p1).path("total").asLong()).isZero();
+
+        var wrong = alice.confirmedCopy(personalId, p2);
+        wrong.put("targetProjectId", p1);
+        assertThat(alice.request("POST", "/api/asset-library/assets/" + personalId + "/copy", wrong).status())
+                .isEqualTo(409);
+        wrong.put("targetProjectId", p2);
+        wrong.put("confirm", false);
+        assertThat(alice.request("POST", "/api/asset-library/assets/" + personalId + "/copy", wrong).status())
+                .isEqualTo(409);
+        assertThat(listProject(alice, p2).path("total").asLong()).isZero();
+        long audience = createProject(alice, "成员变更");
+        var outdated = alice.confirmedCopy(personalId, audience);
+        addMember(alice, audience, bobName, "editor");
+        assertThat(alice.request("POST", "/api/asset-library/assets/" + personalId + "/copy", outdated).status())
+                .isEqualTo(409);
+        assertThat(listProject(bob, audience).path("total").asLong()).isZero();
+
         // 上传者复制到自己是成员、且可上传的项目：得到独立项目副本
         HttpResult copied = api(alice, "POST", "/api/asset-library/assets/" + personalId + "/copy",
-                jsonBytes(Map.of("targetProjectId", p1)), "application/json");
+                jsonBytes(alice.confirmedCopy(personalId, p1)), "application/json");
         assertOk(copied);
         JsonNode copy = copied.json().path("data");
         String copyId = copy.path("id").asText();
@@ -115,7 +135,7 @@ class AssetReuseIntegrationTest extends AbstractServerIntegrationTest {
 
         // 幂等：再次复制返回同一项目副本，不产生重复项目素材
         HttpResult copiedAgain = api(alice, "POST", "/api/asset-library/assets/" + personalId + "/copy",
-                jsonBytes(Map.of("targetProjectId", p1)), "application/json");
+                jsonBytes(alice.confirmedCopy(personalId, p1)), "application/json");
         assertOk(copiedAgain);
         assertThat(copiedAgain.json().path("data").path("id").asText()).isEqualTo(copyId);
         assertThat(listProject(alice, p1).path("total").asLong()).isEqualTo(1);
@@ -180,8 +200,10 @@ class AssetReuseIntegrationTest extends AbstractServerIntegrationTest {
                 .isEqualTo(originalBytes);
 
         // 复制到另一项目生成独立的第二份副本；bob 不是 p2 成员，无法读取也不能把素材复制进 p2
+        assertThat(alice.request("POST", "/api/asset-library/assets/" + copyId + "/copy",
+                Map.of("targetProjectId", p2, "confirm", true)).status()).isEqualTo(409);
         HttpResult copyP2 = api(alice, "POST", "/api/asset-library/assets/" + copyId + "/copy",
-                jsonBytes(Map.of("targetProjectId", p2)), "application/json");
+                jsonBytes(alice.confirmedCopy(copyId, p2)), "application/json");
         assertOk(copyP2);
         String p2CopyId = copyP2.json().path("data").path("id").asText();
         assertThat(p2CopyId).isNotIn(copyId, personalId);

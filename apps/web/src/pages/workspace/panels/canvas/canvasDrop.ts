@@ -5,7 +5,7 @@ import type { useVueFlow } from "@vue-flow/core";
 import { uploadNodeFile } from "@/nodes/nodeCore/workspaceFiles";
 import type { NodeOutput } from "@/nodes/nodeCore/values";
 import useWorkspaceFiles from "@/lib/workspaceFiles";
-import { assetRawUrl, copyAssetToProject } from "@/components/assetLibrary/api";
+import { assetRawUrl, copyAssetToProject, prepareShare, type SharePlan } from "@/components/assetLibrary/api";
 import { ASSET_LIBRARY_DRAG_TYPE, readAssetDragPayload, type AssetDragPayload } from "@/components/assetLibrary/assetDrag";
 import { resolveAssetAdd } from "@/components/assetLibrary/assetReuse";
 
@@ -82,7 +82,7 @@ export type CanvasFileContext = {
   /** 当前打开的项目；个人素材必须复制到该项目后才能进入画布。 */
   activeProjectId?: number | null;
   /** 个人素材复制前的确认；返回 false 时中止，不产生副本、节点或上传。 */
-  confirmCopy?: (asset: AssetDragPayload, projectId: number) => Promise<boolean>;
+  confirmCopy?: (plan: SharePlan, projectId: number) => Promise<boolean>;
   /** 导入完成时需要写入新节点的素材来源。 */
   provenance?: CanvasNodeProvenance;
 };
@@ -98,10 +98,13 @@ async function addLibraryAsset(asset: AssetDragPayload, position: { x: number; y
     }
     let assetId: string;
     if (plan.mode === "copy") {
-      if (context.confirmCopy && !(await context.confirmCopy(asset, plan.targetProjectId))) return false;
+      if (!context.confirmCopy) return false;
+      const share = await prepareShare(asset.id, plan.targetProjectId, signal);
+      signal.throwIfAborted();
+      if (!(await context.confirmCopy(share, plan.targetProjectId))) return false;
       signal.throwIfAborted();
       // 先在目标项目生成独立副本；服务端校验素材授权与项目成员身份，取消或失败都不会读取个人原件。
-      const copied = await copyAssetToProject(asset.id, plan.targetProjectId);
+      const copied = await copyAssetToProject(asset.id, plan.targetProjectId, share.token);
       assetId = copied.id;
     } else {
       assetId = plan.assetId;

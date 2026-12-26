@@ -3,6 +3,8 @@ import { Button, Input, Label, ListBox, Modal, Select, TextArea, TextField } fro
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { AudioLines, ImagePlus, Settings2, X } from "lucide-react";
 import { useState } from "react";
+import { SubjectLibraryAction } from "../library/subjects";
+import { savedUrl } from "../library/personal";
 import { PlacementDialog, type SubjectEdit } from "../library/placement";
 import { generationUrl, itemName, type MediaItem } from "../library/history";
 import { assetUrl, uploadsKey, uploadsUrl } from "../library/upload";
@@ -45,12 +47,13 @@ function Picker({ selected, kind, add }: { selected: Members<Choice>; kind: Subj
   const [source, choose] = useState("当前画布");
   const [filter, search] = useState("");
   const generated = source === "生成历史";
+  const personal = source === "我保存的";
   const uploads = useInfiniteQuery({
-    queryKey: [...(generated ? ["generationHistory"] : uploadsKey), user.id, "subject", kind], gcTime: 0,
+    queryKey: [...(personal ? [savedUrl] : generated ? ["generationHistory"] : uploadsKey), user.id, "subject", kind], gcTime: 0,
     enabled: source !== "当前画布",
     initialPageParam: 0,
     queryFn: ({ signal, pageParam }) => request<{items: MediaItem[]; total: number}>({
-      url: generated ? generationUrl : uploadsUrl, signal, params: {mediaType: kind, page: pageParam, size: 36},
+      url: personal ? savedUrl : generated ? generationUrl : uploadsUrl, signal, params: {mediaType: kind, page: pageParam, size: 36},
     }),
     getNextPageParam: (last, pages) => pages.length * 36 < last.total ? pages.length : undefined,
   });
@@ -64,7 +67,7 @@ function Picker({ selected, kind, add }: { selected: Members<Choice>; kind: Subj
   const options = choices.filter(item => item.title.toLowerCase().includes(filter.trim().toLowerCase()));
   return <section className="grid min-h-0 grid-rows-[auto_1fr] gap-2 border-t border-border pt-3" aria-label={"选择" + title}>
     <div className="flex items-center gap-1">
-      {["当前画布", "我上传的", "生成历史"].map(value => <Button key={value} size="sm" aria-pressed={source === value}
+      {["当前画布", "我上传的", "我保存的", "生成历史"].map(value => <Button key={value} size="sm" aria-pressed={source === value}
         variant={source === value ? "secondary" : "ghost"} onPress={() => { choose(value); search(""); }}>{value}</Button>)}
       <TextField className="ml-auto w-48" value={filter} onChange={search} aria-label={"筛选" + title}>
         <Input placeholder={"按名称筛选" + title} />
@@ -101,7 +104,7 @@ function SubjectDialog({ node, subject, close }: { node: CanvasNode; subject: Su
   const [selection, stage] = useState(() => mapMembers<SubjectReference, Choice>(subject, ref => {
     const upstream = nodes.find(n => n.id === ref.sourceId);
     const kind = ref.file.mimeType.split("/")[0] as SubjectKind;
-    return { key: ref.sourceId, kind, ref, title: upstream ? label(upstream) : titles[kind], preview: ref.file };
+    return { key: ref.sourceId ?? ref.file.url, kind, ref, title: upstream ? label(upstream) : titles[kind], preview: ref.file };
   }));
   const { images, voice, video } = selection;
   const [kind, choose] = useState<SubjectKind>("image");
@@ -219,8 +222,9 @@ export function SubjectBody({node}: {node: CanvasNode}) {
         : <p className="line-clamp-3 break-all">{subject.description || "连接图片或视频，或添加素材"}</p>}
     </div>
     <SubjectUpdates id={node.id} subject={subject} />
-    <footer className="nodrag nopan flex items-center justify-between p-3 text-xs text-muted">
-      <span>{subject.category} · {subject.video ? "独立视频" : main ? subject.images.length + " 张图片" + (subject.voice ? " · 含音色" : "") : "草稿"}</span>
+    <footer className="nodrag nopan flex flex-wrap items-center justify-between gap-1 p-3 text-xs text-muted">
+      <span className="w-full">{subject.category} · {subject.video ? "独立视频" : main ? subject.images.length + " 张图片" + (subject.voice ? " · 含音色" : "") : "草稿"}</span>
+      <SubjectLibraryAction node={node} name={label(node)} full={!!main} />
       <Button variant="secondary" size="sm" onPress={() => show(true)}>
         {main ? <><Settings2 size={14} />主体设置</> : <><ImagePlus size={14} />添加素材</>}
       </Button>

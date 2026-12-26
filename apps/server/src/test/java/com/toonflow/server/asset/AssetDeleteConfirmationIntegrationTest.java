@@ -413,7 +413,7 @@ class AssetDeleteConfirmationIntegrationTest extends AbstractServerIntegrationTe
         String aid = asset.path("id").asText();
         long version = asset.path("version").asLong();
 
-        TestHttp.Response copied = alice.request("POST", ASSETS + "/" + aid + "/copy", Map.of("targetProjectId", p2));
+        TestHttp.Response copied = alice.request("POST", ASSETS + "/" + aid + "/copy", alice.confirmedCopy(aid, p2));
         assertThat(copied.status()).as(copied.raw()).isEqualTo(200);
         String copyId = copied.data().path("id").asText();
 
@@ -526,7 +526,7 @@ class AssetDeleteConfirmationIntegrationTest extends AbstractServerIntegrationTe
         String aid = asset.path("id").asText();
         String path = "canvases/取消画布-" + m + ".json";
         putCanvas(alice, p, path, canvasJson(aid));
-        TestHttp.Response copied = alice.request("POST", ASSETS + "/" + aid + "/copy", Map.of("targetProjectId", p2));
+        TestHttp.Response copied = alice.request("POST", ASSETS + "/" + aid + "/copy", alice.confirmedCopy(aid, p2));
         assertThat(copied.status()).as(copied.raw()).isEqualTo(200);
         String copyId = copied.data().path("id").asText();
 
@@ -577,7 +577,7 @@ class AssetDeleteConfirmationIntegrationTest extends AbstractServerIntegrationTe
         JsonNode personal = uploadPng(alice, "personal", null, "个人原件-" + m + ".png");
         String sourceId = personal.path("id").asText();
         long p = createProject(alice, "原件删除后项目-" + m);
-        TestHttp.Response copied = alice.request("POST", ASSETS + "/" + sourceId + "/copy", Map.of("targetProjectId", p));
+        TestHttp.Response copied = alice.request("POST", ASSETS + "/" + sourceId + "/copy", alice.confirmedCopy(sourceId, p));
         assertThat(copied.status()).as(copied.raw()).isEqualTo(200);
         String copyId = copied.data().path("id").asText();
         assertThat(copied.data().path("sourceAssetId").asText()).isEqualTo(sourceId);
@@ -1045,7 +1045,7 @@ class AssetDeleteConfirmationIntegrationTest extends AbstractServerIntegrationTe
         JsonNode alicePersonal = uploadPng(alice, "personal", null, "alice 个人素材-" + m + ".png");
         String alicePersonalId = alicePersonal.path("id").asText();
         TestHttp.Response copied = bob.request("POST", ASSETS + "/" + bobPersonalId + "/copy",
-                Map.of("targetProjectId", bobsProject));
+                bob.confirmedCopy(bobPersonalId, bobsProject));
         assertThat(copied.status()).as(copied.raw()).isEqualTo(200);
         String bobCopyId = copied.data().path("id").asText();
 
@@ -1068,7 +1068,7 @@ class AssetDeleteConfirmationIntegrationTest extends AbstractServerIntegrationTe
         JsonNode davePersonal = uploadPng(dave, "personal", null, "dave 个人素材-" + m + ".png");
         String davePersonalId = davePersonal.path("id").asText();
         TestHttp.Response daveCopy = dave.request("POST", ASSETS + "/" + davePersonalId + "/copy",
-                Map.of("targetProjectId", daveProject));
+                dave.confirmedCopy(davePersonalId, daveProject));
         assertThat(daveCopy.status()).as(daveCopy.raw()).isEqualTo(200);
         String daveCopyId = daveCopy.data().path("id").asText();
 

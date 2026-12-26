@@ -84,8 +84,10 @@ public final class AssetDtos {
         }
     }
 
+    public record ShareTarget(long targetProjectId) implements StrictAssetRequest {}
+
     /** 复制到指定项目，同一个用户提供相同的幂等键时重放结果，缺省按目标项目内活动副本去重。 */
-    public record CopyAssetRequest(Long targetProjectId, String idempotencyKey) implements StrictAssetRequest {
+    public record CopyAssetRequest(Long targetProjectId, String idempotencyKey, java.util.UUID token, Boolean confirm) implements StrictAssetRequest {
     }
 
     /**
@@ -103,7 +105,8 @@ public final class AssetDtos {
      * 主动用原件当前内容更新项目副本（#26）。expectedVersion 为副本版本（乐观锁），
      * sourceVersion 为调用方看到/确认的原件版本（传入时服务端拒绝过期版本）；idempotencyKey 可选。
      */
-    public record UpdateFromSourceRequest(Long expectedVersion, Long sourceVersion, String idempotencyKey) {
+    public record UpdateFromSourceRequest(Long expectedVersion, Long sourceVersion, String idempotencyKey,
+            java.util.UUID token, Boolean confirm) implements StrictAssetRequest {
     }
 
     public record FolderView(String id, String scope, Long ownerUserId, Long projectId, String parentId, String name,

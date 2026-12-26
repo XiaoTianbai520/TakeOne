@@ -5,6 +5,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.toonflow.server.agent.tools.AgentToolContext;
 import com.toonflow.server.agent.tools.AssetLibraryToolkit;
 import com.toonflow.server.common.BusinessException;
@@ -273,6 +275,106 @@ class ProjectAssetScopeIntegrationTest extends AbstractServerIntegrationTest {
     }
 
     private static final String PLACEMENTS = "/api/asset-library/placements";
+
+    @Test
+    void personalSubjectIsPrivateAndImportOwnsOneIndependentNode() throws Exception {
+        long project = createProject(alice, "角色组装");
+        addMember(alice, project, bobName, "editor");
+        byte[] bytes = png(17, 28, Color.BLUE);
+        String upload = privateUpload(alice, project, "主图.png", bytes).path("id").asText();
+        String files = "/api/workspaces/files/";
+        String where = "?projectId=" + project + "&path=";
+        var plan = alice.request("POST", PLACEMENTS + "/prepare", Map.of("projectId", project, "path", "a.json",
+                "create", true, "idempotencyKey", marker(), "sources", List.of(Map.of("id", upload, "version", 1))));
+        var initial = alice.request("POST", PLACEMENTS, Map.of("token", plan.dataText("token"), "confirm", true));
+        JsonNode canvas = api(alice, "GET", files + "read" + where + "a.json", null, null).json();
+        var source = canvas.at("/nodes/0/id").asText();
+        var file = canvas.at("/nodes/0/data/outputs/image/value");
+        var subject = Map.of("category", "角色", "description", "银色耳坠",
+                "images", List.of(Map.of("sourceId", source, "file", file)));
+        ((ArrayNode) canvas.get("nodes")).add((JsonNode) MAPPER.valueToTree(
+                Map.of("id", "s", "type", "subjectNode", "position", Map.of("x", 0, "y", 0),
+                        "data", Map.of("label", "夏禾", "subject", subject))));
+        ((ArrayNode) canvas.get("edges")).add((JsonNode) MAPPER.valueToTree(
+                Map.of("id", "e", "source", source, "sourceHandle", "image", "target", "s", "targetHandle", "in")));
+        JsonNode forged = canvas.deepCopy();
+        ((ObjectNode) forged.at("/nodes/1/data/subject/images/0")).remove("sourceId");
+        ((ArrayNode) forged.get("edges")).removeAll();
+        assertThat(alice.putBytes(files + "write" + where + "a.json", MAPPER.writeValueAsBytes(forged)).status())
+                .isEqualTo(400);
+        var written = alice.putBytes(files + "write" + where + "a.json&expectedRevision=" + initial.dataText("revision"),
+                MAPPER.writeValueAsBytes(canvas));
+        assertThat(written.status()).as(written.raw()).isEqualTo(200);
+        String subjects = "/api/asset-library/subjects";
+        String folder = createFolder(alice, "personal", null, "初稿-" + marker());
+        var save = new LinkedHashMap<String, Object>(Map.of("projectId", project, "path", "a.json", "nodeId", "s",
+                "name", "夏禾", "folderId", folder, "expectedRevision", written.dataText("revision")));
+        var saved = alice.request("POST", subjects, save);
+        assertThat(saved.status()).as(saved.raw()).isEqualTo(200);
+        String id = saved.dataText("id");
+        String item = subjects + "/" + id;
+        String raw = item + "/parts/0?version=1";
+        assertThat(saved.raw()).doesNotContain("objectKey", "sourceId", "canvas-media", upload);
+        assertThat(saved.dataText("description")).isEqualTo("银色耳坠");
+        assertBytesEqual(api(alice, "GET", raw, null, null).body(), bytes);
+        assertThat(bob.request("GET", item, null).status()).isEqualTo(404);
+        assertThat(api(bob, "GET", raw, null, null).status()).isEqualTo(404);
+        assertThat(bob.request("POST", subjects, save).status()).isEqualTo(404);
+        assertThat(alice.request("POST", subjects, save).status()).isEqualTo(409);
+        assertThat(api(alice, "GET", files + "read" + where + "a.json", null, null).json()).isEqualTo(canvas);
+        save.put("objectKey", "forged");
+        assertThat(alice.request("POST", subjects, save).status()).isEqualTo(400);
+        save.remove("objectKey");
+        save.put("folderId", "root");
+        save.put("replace", Map.of("id", id, "version", 1, "confirm", false));
+        assertThat(alice.request("POST", subjects, save).status()).isEqualTo(400);
+        save.put("replace", Map.of("id", id, "version", 1, "confirm", true));
+        assertThat(bob.request("POST", subjects, save).status()).isNotEqualTo(200);
+        var add = new LinkedHashMap<String, Object>(Map.of("projectId", project, "path", "b.json", "create", true,
+                "idempotencyKey", marker(), "sources", List.of(), "savedSubject", Map.of("id", id, "version", 1)));
+        assertThat(bob.request("POST", PLACEMENTS + "/prepare", add).status()).isEqualTo(404);
+        var prepared = alice.request("POST", PLACEMENTS + "/prepare", add);
+        assertThat(prepared.status()).as(prepared.raw()).isEqualTo(200);
+        assertThat(prepared.data().path("sharing").asBoolean()).isTrue();
+        assertThat(prepared.data().path("references").toString()).contains("主图");
+        var confirm = Map.of("token", prepared.dataText("token"), "confirm", true);
+        assertThat(bob.request("POST", PLACEMENTS, confirm).status()).isEqualTo(404);
+        assertThat(alice.request("POST", PLACEMENTS, Map.of("token", prepared.dataText("token"))).status()).isEqualTo(400);
+        var imported = alice.request("POST", PLACEMENTS, confirm);
+        assertThat(imported.status()).as(imported.raw()).isEqualTo(200);
+        assertThat(alice.request("POST", PLACEMENTS, confirm).data()).isEqualTo(imported.data());
+        var other = api(bob, "GET", files + "read" + where + "b.json", null, null).json();
+        assertThat(other.path("nodes")).hasSize(1);
+        assertThat(other.path("edges")).isEmpty();
+        assertThat(other.toString()).doesNotContain(id, "sourceId", "objectKey");
+        String url = other.at("/nodes/0/data/subject/images/0/file/url").asText();
+        assertThat(url).startsWith("assets/canvas-media/").isNotEqualTo(file.path("url").asText());
+        add.put("idempotencyKey", marker());
+        add.put("create", false);
+        var stale = alice.request("POST", PLACEMENTS + "/prepare", add);
+        assertThat(stale.status()).isEqualTo(200);
+        var replaced = alice.request("POST", subjects, save);
+        assertThat(replaced.status()).as(replaced.raw()).isEqualTo(200);
+        assertThat(replaced.dataText("version")).isEqualTo("2");
+        assertThat(alice.request("POST", subjects, save).status()).isEqualTo(409);
+        assertThat(alice.request("POST", PLACEMENTS, Map.of("token", stale.dataText("token"), "confirm", true))
+                .status()).isEqualTo(409);
+        assertThat(api(alice, "GET", raw, null, null).status()).isEqualTo(404);
+        assertThat(alice.request("DELETE", "/api/workspaces/files/remove",
+                Map.of("projectId", project, "path", "a.json")).status()).isEqualTo(200);
+        assertOk(confirmedDelete(alice, upload));
+        assertBytesEqual(api(bob, "GET", files + "read" + where + url, null, null).body(), bytes);
+        assertBytesEqual(api(alice, "GET", item + "/parts/0?version=2", null, null).body(), bytes);
+        add.put("idempotencyKey", marker());
+        add.put("savedSubject", Map.of("id", id, "version", 2));
+        var again = alice.request("POST", PLACEMENTS + "/prepare", add);
+        assertThat(alice.request("POST", PLACEMENTS, Map.of("token", again.dataText("token"), "confirm", true))
+                .status()).isEqualTo(200);
+        var twice = api(bob, "GET", files + "read" + where + "b.json", null, null).json();
+        assertThat(twice.path("nodes")).hasSize(2);
+        assertThat(twice.at("/nodes/1/data/label").asText()).isEqualTo("夏禾 1");
+        assertThat(twice.path("edges")).isEmpty();
+    }
 
     @Test
     void placementRequiresConfirmationAndRetainsIndependentContent() throws Exception {

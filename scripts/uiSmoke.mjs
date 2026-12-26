@@ -308,6 +308,14 @@ async function attachApiMocks(page, state) {
         return {};
       }
     };
+    if (p === "/api/asset-library/assets/" + SMOKE_PERSONAL_ASSET_ID + "/copy/prepare"
+      || p === "/api/asset-library/assets/" + SMOKE_PROJECT_COPY_ID + "/update-from-source/prepare") {
+      const source = state.assetLibraryAssets.find(asset => asset.id === SMOKE_PERSONAL_ASSET_ID);
+      return ok({
+        token: "smoke-confirm", sourceVersion: source.version, name: source.name,
+        projectName: readJsonBody().targetProjectId === 2 ? "历史项目二" : state.project.name, memberCount: 3,
+      });
+    }
     const copyMatch = p.match(/^\/api\/asset-library\/assets\/([^/]+)\/copy$/);
     if (copyMatch) {
       const body = readJsonBody();
@@ -315,6 +323,9 @@ async function attachApiMocks(page, state) {
       const source = state.assetLibraryAssets.find((asset) => asset.id === sourceId);
       if (!source) {
         return route.fulfill({ status: 404, contentType: "application/json", body: JSON.stringify({ code: 404, message: "素材不存在" }) });
+      }
+      if (!body.confirm || body.token !== "smoke-confirm") {
+        return route.fulfill({ status: 409, contentType: "application/json", body: JSON.stringify({ code: 409, message: "请确认分享" }) });
       }
       state.assetCopyCalls.push({
         sourceId,
@@ -350,6 +361,9 @@ async function attachApiMocks(page, state) {
       const index = state.assetLibraryAssets.findIndex((asset) => asset.id === copyId);
       const copy = index >= 0 ? state.assetLibraryAssets[index] : null;
       const source = copy ? state.assetLibraryAssets.find((asset) => asset.id === copy.sourceAssetId) : null;
+      if (!body.confirm || body.token !== "smoke-confirm") {
+        return route.fulfill({ status: 409, contentType: "application/json", body: JSON.stringify({ code: 409, message: "请确认分享" }) });
+      }
       state.assetUpdateCalls.push({
         copyId,
         expectedVersion: body.expectedVersion,
@@ -619,7 +633,7 @@ async function verifyTheme(browser, baseUrl, theme) {
   const copyOption = page.locator(".el-select-dropdown__item:visible", { hasText: "历史项目二" }).first();
   await copyOption.waitFor({ state: "visible", timeout: 6000 });
   await copyOption.click();
-  await copySummary.waitFor({ state: "visible", timeout: 6000 });
+  await copySummary.getByText("当前 3 名成员可见").waitFor({ state: "visible", timeout: 6000 });
   const summaryText = (await copySummary.innerText()).trim();
   for (const text of ["内容：雨夜码头主视觉.png", "v5", "独立素材 ID"]) {
     assertCondition(summaryText.includes(text), `[${theme}] 复制确认摘要缺少 "${text}"，实际为 "${summaryText}"`);
@@ -641,7 +655,7 @@ async function verifyTheme(browser, baseUrl, theme) {
   await copyTarget.click();
   await copyOption.waitFor({ state: "visible", timeout: 6000 });
   await copyOption.click();
-  await copySummary.waitFor({ state: "visible", timeout: 6000 });
+  await copySummary.getByText("当前 3 名成员可见").waitFor({ state: "visible", timeout: 6000 });
   assertCondition(await copyConfirm.isEnabled(), `[${theme}] 重新选择目标项目后复制确认按钮应可用`);
   await copyConfirm.click();
   await copyDialog.waitFor({ state: "hidden", timeout: 6000 });

@@ -741,6 +741,7 @@
         <div v-if="copySummary && copyTargetId" class="copySummary" data-testid="asset-copy-summary">
           <p class="copySummaryLine" data-testid="asset-copy-summary-content">{{ copySummary.contentLine }}</p>
           <p class="copySummaryLine" data-testid="asset-copy-share-scope">{{ copySummary.shareLine }}</p>
+          <p v-if="copyPlan" class="copySummaryLine">当前 {{ copyPlan.memberCount }} 名成员可见，不含其他参考。</p>
           <p class="copySummaryLine copySummaryMuted">{{ copySummary.independenceLine }}</p>
         </div>
 
@@ -797,6 +798,7 @@
             data-testid="asset-update-status">
             {{ updateEvaluation.statusLine }}
           </p>
+          <p v-if="updatePlan" class="copySummaryLine">「{{ updatePlan.projectName }}」全体成员（当前 {{ updatePlan.memberCount }} 人）可见更新后的内容，不含其他参考。</p>
           <p class="copySummaryLine copySummaryMuted">{{ updateEvaluation.detailLine }}</p>
           <div v-if="updateSourceError" class="copyNotice copyNoticeError" role="alert" data-testid="asset-update-source-error">
             <p>{{ updateSourceError }}</p>
@@ -893,6 +895,8 @@ import {
   markAssetUsed,
   updateAsset,
   updateAssetFromSource,
+  prepareShare,
+  type SharePlan,
   updateFolder,
 } from "./api";
 import type {
@@ -1102,6 +1106,7 @@ const {
   copyTargets,
   selectedCopyProject,
   copySummary,
+  copyPlan,
   copyCanConfirm,
   onCardCopy,
   openCopyDialog,
@@ -1126,6 +1131,7 @@ const {
 const updateOpen = ref(false);
 const updateCopy = ref<AssetView | null>(null);
 const updateSource = ref<AssetView | null>(null);
+const updatePlan = ref<SharePlan | null>(null);
 const updateSourceLoading = ref(false);
 const updateSourceError = ref("");
 const updateOperation = ref<UpdateOperation | null>(null);
@@ -1240,7 +1246,7 @@ const updateCanConfirm = computed(
     updateEvaluation.value.canConfirm &&
     !updateSourceLoading.value &&
     !updateSubmitting.value &&
-    !!updateOperation.value &&
+    !!updateOperation.value && !!updatePlan.value &&
     !!buildUpdateRequest(updateOperation.value),
 );
 
@@ -1706,9 +1712,15 @@ async function loadUpdateSource(seq: number): Promise<void> {
   updateSourceLoading.value = true;
   updateSourceError.value = "";
   try {
-    const source = await getAsset(sourceAssetId, controller.signal);
+    updatePlan.value = null;
+    const [source, plan] = await Promise.all([
+      getAsset(sourceAssetId, controller.signal),
+      prepareShare(copy.id, null, controller.signal),
+    ]);
+    if (source.version !== plan.sourceVersion) throw new Error("原件已有变更，请重新加载");
     if (seq !== updateSeq || updateCopy.value?.id !== copy.id) return;
     updateSource.value = source;
+    updatePlan.value = plan;
     const current = updateOperation.value;
     updateOperation.value =
       current && current.assetId === copy.id
@@ -1781,14 +1793,14 @@ async function confirmUpdateSource(): Promise<void> {
   const op = updateOperation.value;
   const evaluation = updateEvaluation.value;
   const payload = buildUpdateRequest(op);
-  if (!copy || !op || !payload || !evaluation.canConfirm || updateSubmitting.value || updateSourceLoading.value) {
+  if (!copy || !op || !payload || !updatePlan.value || !evaluation.canConfirm || updateSubmitting.value || updateSourceLoading.value) {
     return;
   }
   updateSubmitting.value = true;
   updateError.value = "";
   const seq = updateSeq;
   try {
-    const updated = await updateAssetFromSource(copy.id, payload);
+    const updated = await updateAssetFromSource(copy.id, payload, updatePlan.value.token);
     if (seq !== updateSeq || updateCopy.value?.id !== copy.id) return;
     applyAssetUpdate(updated);
     operationNotice.value = { kind: "update", text: updateResultMessage(updated) };

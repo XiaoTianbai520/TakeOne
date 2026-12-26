@@ -56,7 +56,18 @@
 - 从「我上传的」详情或底部勾选栏点击「保存到素材库」。选择或新建个人文件夹，每份可独立命名。批次内及同文件夹内重名均提示改名，不覆盖。个人详情可移动或重命名，预览、下载和「添加到画布」只使用个人身份及版本。
 - React 的 `library/personal.tsx` 提供 `FolderPicker`（`value` 和 `onChange` 传文件夹 ID 或 `root`，筛选模式另有 `all`）及 `PersonalButton`。个人媒体使用 `GET /api/asset-library/saved` 的 `folderId`、`mediaType`、`page`、`size` 筛选，详情为 `GET /api/asset-library/saved/{id}`。独立查询不依赖当前项目列表。改名或移动沿用 `PATCH /api/asset-library/assets/{id}` 及 `expectedVersion`。
 - `POST /api/asset-library/saved` 接收 `{folderId,idempotencyKey,sources:[{id,version,name}]}`。目前只接受本人仍有权访问的成功上传。按用户和请求体重放相同批次，任何一份失效则整批失败。副本独立持有文件及原文件属性，删除原上传或退出项目不影响本人访问。
-- 完整主体应独立校验名称、归属及组成，在保存事务内复用 `PersonalMediaService.lockFolder(user, folderId)`，不能把组成物当个人媒体单独列出。保存生成作品时应在 `PersonalMediaService.save` 分开鉴权和锁定生成来源，在 `persist` 同一事务写入作品、直接参考与快照。不要放宽上传来源授权，也不要接受客户端提供的对象键。
+- 保存生成作品时应在 `PersonalMediaService.save` 分开鉴权和锁定生成来源，在 `persist` 同一事务写入作品、直接参考与快照。不要放宽上传来源授权，也不要接受客户端提供的对象键。
+
+### 保存和整份导入主体
+
+在完整主体上选择「保存到素材库」。选择或新建个人文件夹，名称可改为 1–20 字。本人所有文件夹和类型共用一个主体名称范围。重名时可改名另存，或核对已有主体的文件夹、类型和组成后确认替换。替换使用新选的文件夹和完整内容。另存与替换都不改动其他画布副本、上游节点或连线，也不增加生成历史。原型分支 `codex/64-92-prototype` 比较了三种提示位置，选用表单内说明，方便直接改名。
+
+「我保存的」中按「主体」和类型筛选。点击卡片可检查主辅图、试听音色或播放独立视频，查看描述、文件夹和保存时间，也可移动或改名。「添加到画布」只创建一个自带完整参考的独立主体。在画布的空主体上点「导入主体」则用整份内容填入该草稿。两种方式都要核对目标及成员可见范围。若想逐份添加个人媒体，打开「主体设置」中的「我保存的」。
+
+- `POST /api/asset-library/subjects` 传 `{projectId,path,expectedRevision,nodeId,name,folderId}`。以已保存的画布版本为准。重名返回 409 和 `data.code=SUBJECT_EXISTS`、`data.item`。确认替换才重发并携带 `replace:{id,version,confirm:true}`。服务端验证本人原件、名称及版本，在同一事务锁定画布和有效媒体，写入 `personal_subject` 和有序的 `personal_subject_part`。替换或级联删除时，组成的文件进入现有引用复核流程。
+- 本人列表 `GET /api/asset-library/subjects` 支持 folderId、category、page、size。详情 `GET /api/asset-library/subjects/{id}` 返回与卡片相同的字段。按 parts 顺序用 `GET /api/asset-library/subjects/{id}/parts/{index}?version=…` 预览，支持单段 Range。移动或改名用 `PATCH /api/asset-library/subjects/{id}` 传 `{name,folderId,expectedVersion}`。
+- 整份导入复用 placements 预检与提交。预检传 `sources:[]` 和 `savedSubject:{id,version,targetId?}`，填写草稿须传 targetId 和 expectedRevision。与逐份选择的 subjectEdit 互斥。服务端为整份导入的每项组成分配独立的画布媒体 ID，成员形如 `{file:{url,mimeType}}`，没有 sourceId，也没有上游边。只允许当前画布已有的 `canvas_media.embedded_subject` 持有，普通素材不允许去掉 sourceId。快照恢复可在业务授权和持有校验后用 `CanvasMedia.holdSubjectPart` 建立同类持有。
+- 仍使用通用项目副本时，个人或跨项目复制先向 `POST /api/asset-library/assets/{id}/copy/prepare` 传 `{targetProjectId}`。副本更新先向 `POST /api/asset-library/assets/{id}/update-from-source/prepare` 提交空请求。仅在用户确认所选内容、目标项目和全体成员可见范围后，在对应的 /copy 或 /update-from-source 请求中附上 `token`、`confirm:true`。每份新分享都要确认，令牌有效期十分钟。私人上传只走画布放入流程。
 
 ## 生成历史与原始提示词
 

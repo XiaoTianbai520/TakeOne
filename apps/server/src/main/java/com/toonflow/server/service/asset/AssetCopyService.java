@@ -58,6 +58,13 @@ public class AssetCopyService {
         return library.copyAssetToProject(userId, rawSourceId, request);
     }
 
+    public AssetSharePlans.Plan prepareUpdate(long user, String id) {
+        var target = library.loadReadyAsset(id);
+        library.authorizeAssetRead(target, user);
+        if (!isProjectCopy(target)) throw be(400, "只有项目副本可以更新", "NOT_A_COPY");
+        return library.prepareShare(user, target.sourceAssetId(), target.projectId(), target);
+    }
+
     // ------------------------------------------------------------------ update from source
 
     /**
@@ -68,7 +75,7 @@ public class AssetCopyService {
      * 并发旧版本、撤权、原件不可用或存储失败都不会改变现有副本的内容指针与版本。</p>
      */
     public AssetView updateFromSource(long userId, String rawTargetId, UpdateFromSourceRequest request) {
-        UpdateFromSourceRequest body = request == null ? new UpdateFromSourceRequest(null, null, null) : request;
+        UpdateFromSourceRequest body = request == null ? new UpdateFromSourceRequest(null, null, null, null, null) : request;
         if (body.expectedVersion() == null || body.expectedVersion() < 1) {
             throw be(400, "expectedVersion 必须为正整数", "INVALID_VERSION");
         }
@@ -107,11 +114,15 @@ public class AssetCopyService {
             throw be(409, "副本版本已变化，请刷新后重试", "VERSION_CONFLICT");
         }
 
+        if (source.privateUpload() || body.token() == null || !Boolean.TRUE.equals(body.confirm())) {
+            throw be(409, "请先确认目标项目与成员可见范围", "SHARE_CONFIRMATION_REQUIRED");
+        }
         long nextVersion = expectedVersion + 1;
         library.verifySourceObjects(source);
         try {
             OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
             transactionTemplate.executeWithoutResult(status -> {
+                library.confirmShare(userId, source, targetProjectId, target, body.token());
                 library.lockCopySource(userId, source, targetAccess);
                 AssetRow locked = repository.findAssetForUpdate(target.id());
                 if (locked == null || !"ready".equals(locked.status()) || locked.deletedAt() != null

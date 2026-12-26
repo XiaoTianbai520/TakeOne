@@ -367,7 +367,7 @@ class AgentLibraryReuseRuntimeIntegrationTest extends AbstractServerIntegrationT
             assertThat(alice.request("GET", ASSETS + "/" + externalAssetId, null).data()
                     .path("version").asLong()).isEqualTo(1L);
 
-            // 确认导入：目标项目内生成独立副本与独立对象，元数据可追溯来源项目
+            // 确认导入：目标项目内新增独立副本，共用不可变文件，元数据可追溯来源项目
             AssetLibraryToolkit confirmToolkit = questionToolkit(aliceId, targetProject, session,
                     "call-ext-confirm-" + m);
             Future<String> confirmed = pool.submit(
@@ -385,13 +385,13 @@ class AgentLibraryReuseRuntimeIntegrationTest extends AbstractServerIntegrationT
             long targetRowsAfterCopy = targetRowsBefore + 1;
             long objectsAfterCopy = objectCount();
             assertThat(projectAssetRowCount(targetProject)).isEqualTo(targetRowsAfterCopy);
-            assertThat(objectsAfterCopy).isGreaterThan(objectsBefore);
+            assertThat(objectsAfterCopy).isEqualTo(objectsBefore);
             assertThat(count("SELECT count(*) FROM asset_item WHERE id = '" + copyId + "' AND origin = 'copied'"
                     + " AND source_asset_id = '" + externalAssetId + "' AND source_scope = 'project'"
                     + " AND source_project_id = " + sourceProject + " AND shared_by_user_id = " + aliceId
                     + " AND shared_at IS NOT NULL AND deleted_at IS NULL")).isEqualTo(1L);
             assertThat(queryString("SELECT object_key FROM asset_item WHERE id = '" + copyId + "'"))
-                    .isNotEqualTo(queryString("SELECT object_key FROM asset_item WHERE id = '" + externalAssetId + "'"));
+                    .isEqualTo(queryString("SELECT object_key FROM asset_item WHERE id = '" + externalAssetId + "'"));
             TestHttp.Response bobView = bob.request("GET", ASSETS + "/" + copyId, null);
             assertThat(bobView.status()).as(bobView.raw()).isEqualTo(200);
             assertThat(bobView.data().path("projectId").asLong()).isEqualTo(targetProject);

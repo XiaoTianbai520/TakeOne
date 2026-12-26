@@ -1,6 +1,6 @@
 import { computed, ref } from "vue";
 import { ElMessage } from "element-plus";
-import { copyAsset, listCopyProjects } from "./api";
+import { copyAsset, listCopyProjects, prepareShare, type SharePlan } from "./api";
 import type { AssetView, CopyProjectOption } from "./types";
 import { assetErrorCode, describeAssetError } from "./assetErrors";
 import {
@@ -37,6 +37,7 @@ export function useAssetCopyDialog(deps: AssetCopyDialogDeps) {
   const copyOperation = ref<CopyOperation | null>(null);
   const copySubmitting = ref(false);
   const copyError = ref("");
+  const copyPlan = ref<SharePlan | null>(null);
   let copySeq = 0;
   let copyAbort: AbortController | null = null;
 
@@ -51,7 +52,7 @@ export function useAssetCopyDialog(deps: AssetCopyDialogDeps) {
   );
   const copyCanConfirm = computed(
     () =>
-      !!selectedCopyProject.value &&
+      !!selectedCopyProject.value && !!copyPlan.value &&
       !!copyOperation.value &&
       !!buildCopyRequest(copyOperation.value) &&
       !copySubmitting.value,
@@ -97,6 +98,7 @@ export function useAssetCopyDialog(deps: AssetCopyDialogDeps) {
     copyProjectsLoading.value = true;
     copyProjectsError.value = "";
     copyTargetId.value = null;
+    copyPlan.value = null;
     copyOperation.value = beginCopyOperation({ sourceAssetId: asset.id, targetProjectId: null });
     copySubmitting.value = false;
     copyError.value = "";
@@ -110,7 +112,7 @@ export function useAssetCopyDialog(deps: AssetCopyDialogDeps) {
     void fetchCopyProjects(copySeq);
   }
 
-  function onCopyTargetChange(value: unknown): void {
+  async function onCopyTargetChange(value: unknown): Promise<void> {
     const asset = copyAssetRef.value;
     if (!asset || copySubmitting.value) return;
     const targetId = typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : null;
@@ -120,6 +122,19 @@ export function useAssetCopyDialog(deps: AssetCopyDialogDeps) {
         ? retargetCopyOperation(previous, targetId)
         : beginCopyOperation({ sourceAssetId: asset.id, targetProjectId: targetId });
     copyError.value = "";
+    copyPlan.value = null;
+    const seq = ++copySeq;
+    if (!targetId) return;
+    try {
+      const plan = await prepareShare(asset.id, targetId);
+      if (seq !== copySeq) return;
+      if (plan.sourceVersion !== asset.version || plan.projectName !== selectedCopyProject.value?.name) {
+        throw new Error("素材或项目已变更，请重新选择");
+      }
+      copyPlan.value = plan;
+    } catch (error) {
+      if (seq === copySeq) copyError.value = describeAssetError(error, "请重新选择素材和目标项目");
+    }
   }
 
   function closeCopyDialog(): void {
@@ -136,6 +151,7 @@ export function useAssetCopyDialog(deps: AssetCopyDialogDeps) {
     copyProjectsLoading.value = false;
     copyProjectsError.value = "";
     copyTargetId.value = null;
+    copyPlan.value = null;
     copyOperation.value = null;
     copySubmitting.value = false;
     copyError.value = "";
@@ -151,12 +167,13 @@ export function useAssetCopyDialog(deps: AssetCopyDialogDeps) {
     const op = copyOperation.value;
     const target = selectedCopyProject.value;
     const payload = buildCopyRequest(op);
-    if (!asset || !op || !target || !payload || copySubmitting.value) return;
+    const plan = copyPlan.value;
+    if (!asset || !op || !target || !payload || !plan || target.id !== payload.targetProjectId || copySubmitting.value) return;
     copySubmitting.value = true;
     copyError.value = "";
     const seq = copySeq;
     try {
-      const created = await copyAsset(asset.id, payload);
+      const created = await copyAsset(asset.id, payload, plan.token);
       if (seq !== copySeq) return;
       deps.showNotice({ kind: "copy", text: copyResultMessage(created, target) });
       ElMessage.success("已复制到项目");
@@ -194,6 +211,7 @@ export function useAssetCopyDialog(deps: AssetCopyDialogDeps) {
     copyTargets,
     selectedCopyProject,
     copySummary,
+    copyPlan,
     copyCanConfirm,
     onCardCopy,
     openCopyDialog,

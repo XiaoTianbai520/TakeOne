@@ -10,6 +10,7 @@ import { generationUrl, type MediaItem, itemName } from "./history";
 import { assetUrl, mediaNames, uploadsKey, uploadsUrl } from "./upload";
 import { UploadButton } from "./uploadButton";
 import { CloseLibrary, PlacementButton } from "./placement";
+import { SubjectGrid, SubjectFilter, useSubjects } from "./subjects";
 import "./library.css";
 
 const dateLabel = new Intl.DateTimeFormat("zh-CN", { year: "numeric", month: "long", day: "numeric" });
@@ -62,11 +63,16 @@ function Browser({ projectId, projects, membership, generated, saved }: LibraryP
   const [scope, setScope] = useState(projectId ? "here" : "all");
   const [folder, setFolder] = useState("all");
   const [mediaType, setMediaType] = useState("");
+  const onlySubjects = mediaType === "subject";
+  const [category, classify] = useState("all");
+  const showSubjects = !!saved && (!mediaType || onlySubjects);
+  const subjects = useSubjects(folder, onlySubjects ? category : "all", showSubjects);
   const [selected, select] = useState<MediaItem[]>([]);
   const [savedCount, setSavedCount] = useState(0);
   const [detail, inspect] = useState<string>();
   const source = scope === "all" ? undefined : scope === "here" ? projectId : Number(scope);
   const history = useInfiniteQuery({
+    enabled: !onlySubjects,
     queryKey: [...(saved ? [savedUrl, folder] : generated ? ["generationHistory"] : uploadsKey), user.id, membership, source, mediaType], gcTime: 0,
     initialPageParam: 0,
     queryFn: ({ signal, pageParam }) => request<MediaPage>({
@@ -75,7 +81,8 @@ function Browser({ projectId, projects, membership, generated, saved }: LibraryP
     }),
     getNextPageParam: last => (last.page + 1) * last.size < last.total ? last.page + 1 : undefined,
   });
-  const records = history.data?.pages.flatMap(p => p.items) ?? [];
+  const records = onlySubjects ? [] : history.data?.pages.flatMap(p => p.items) ?? [];
+  const subjectTotal = showSubjects ? subjects.data?.pages[0]?.total ?? 0 : 0;
   const groups = Map.groupBy(records, item => {
     const date = "savedAt" in item ? item.savedAt : "generatedAt" in item ? item.generatedAt : item.uploadedAt;
     return dateLabel.format(new Date(date));
@@ -99,18 +106,22 @@ function Browser({ projectId, projects, membership, generated, saved }: LibraryP
         {Object.entries({ "": "全部", ...mediaNames }).map(([value, name]) =>
           <Button size="sm" variant={value === mediaType ? "primary" : "ghost"} key={value}
             aria-pressed={value === mediaType} onPress={() => setMediaType(value)}>{name}</Button>)}
+        {saved && <Button size="sm" variant={onlySubjects ? "primary" : "ghost"} aria-pressed={onlySubjects}
+          onPress={() => setMediaType("subject")}>主体</Button>}
       </div>
-      <span className="mr-auto text-sm text-muted">{history.data?.pages[0]?.total ?? 0} 份</span>
+      {onlySubjects && <SubjectFilter value={category} change={classify} />}
+      <span className="mr-auto text-sm text-muted">{subjectTotal + (onlySubjects ? 0 : history.data?.pages[0]?.total ?? 0)} 份</span>
       {!saved && !generated && <UploadButton projects={projects} projectId={source} userId={user.id} onFinish={() => setMediaType("")} />}
     </div>
     <section key={scope + mediaType + folder} aria-label={title} className="min-h-0 flex-1 overflow-y-auto px-7 pb-7">
+      {showSubjects && <SubjectGrid query={subjects} filtered={onlySubjects} />}
       {history.isError && <div role="alert" className="flex items-center justify-center gap-3">
         {errorText(history.error)}<Button onPress={() => void history.refetch()}>重新加载</Button>
       </div>}
-      {history.isPending && <p className="mt-20 text-center text-sm text-muted" role="status">正在读取{title}…</p>}
-      {history.isSuccess && !records.length && <div className="grid h-full place-content-center justify-items-center gap-3">
+      {!onlySubjects && history.isPending && <p className="mt-20 text-center text-sm text-muted" role="status">正在读取{title}…</p>}
+      {history.isSuccess && !records.length && (!showSubjects || (subjects.isSuccess && !subjectTotal)) && <div className="grid h-full place-content-center justify-items-center gap-3">
         <Images size={32} className="text-muted" /><p>还没有{title}</p>
-        <p className="text-sm text-muted">{saved ? "在上传记录中选择媒体，保存后即可跨项目使用" : generated ? "项目成员和助手成功生成的图片、视频和音频会显示在这里"
+        <p className="text-sm text-muted">{saved ? "从上传记录保存媒体，或在画布上保存完整主体，之后即可跨项目使用" : generated ? "项目成员和助手成功生成的图片、视频和音频会显示在这里"
           : projects.length ? "上传的图片、视频和音频仅你可见" : "创建项目后即可上传媒体"}</p>
       </div>}
       {Array.from(groups, ([day, items]) => <section key={day} className="mb-6">

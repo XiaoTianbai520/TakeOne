@@ -57,6 +57,30 @@ public final class TestHttp {
         return send(method, path, jsonBody, headers, true);
     }
 
+    /** 正例走公开预检并确认。越权等反例在预检失败后仍直接提交原请求，核验写端独立鉴权。 */
+    public Map<String, Object> confirmedCopy(String id, Long project) throws IOException {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("targetProjectId", project);
+        if (project != null) {
+            Response plan = request("POST", "/api/asset-library/assets/" + id + "/copy/prepare", body);
+            if (plan.status() == 200) {
+                body.put("token", plan.dataText("token"));
+                body.put("confirm", true);
+            }
+        }
+        return body;
+    }
+
+    public Map<String, Object> confirmedUpdate(String id, Map<String, Object> inputs) throws IOException {
+        var body = new LinkedHashMap<>(inputs);
+        Response plan = request("POST", "/api/asset-library/assets/" + id + "/update-from-source/prepare", null);
+        if (plan.status() == 200) {
+            body.put("token", plan.dataText("token"));
+            body.put("confirm", true);
+        }
+        return body;
+    }
+
     /** 匿名请求：不带 Cookie（用于验证 401 门禁与公开端点）。 */
     public Response anonymous(String method, String path, Object jsonBody) throws IOException {
         return anonymous(method, path, jsonBody, Map.of());

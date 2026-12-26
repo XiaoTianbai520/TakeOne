@@ -16,7 +16,8 @@ export type SubjectEdit = {
   label: string;
   subject: Pick<Subject, "category" | "description"> & Members<SubjectReference | { placement: number }>;
 };
-type Target = { subjectEdit?: SubjectEdit; projectId: number; path: string; create: boolean; expectedRevision?: string };
+type SavedSubject = PlacementSource & { targetId?: string };
+type Target = { savedSubject?: SavedSubject; subjectEdit?: SubjectEdit; projectId: number; path: string; create: boolean; expectedRevision?: string };
 type Plan = { token: string; projectName: string; path: string; memberCount: number; sharing: boolean;
   names: string[]; references: string[] };
 type Result = { projectId: number; path: string; revision: string; nodeIds: string[] };
@@ -42,8 +43,9 @@ export function PlacementButton({ sources }: { sources: PlacementSource[] }) {
   </>;
 }
 
-export function PlacementDialog({ sources, close, onAdded, subjectEdit, arrange }: {
+export function PlacementDialog({ sources, close, onAdded, subjectEdit, savedSubject, arrange }: {
   subjectEdit?: SubjectEdit;
+  savedSubject?: SavedSubject;
   sources: PlacementSource[];
   close: () => void;
   onAdded?: (result: Result) => void;
@@ -74,7 +76,7 @@ export function PlacementDialog({ sources, close, onAdded, subjectEdit, arrange 
       if (editor && !await editor.flush()) throw new Error("请先处理画布保存问题");
       const create = !editor && path === "new";
       const expectedRevision = editor?.revision();
-      const target = { subjectEdit, projectId, path: editor?.path ?? (create ? name.trim() + ".json" : path), create, expectedRevision };
+      const target = { savedSubject, subjectEdit, projectId, path: editor?.path ?? (create ? name.trim() + ".json" : path), create, expectedRevision };
       setPlan({ ...await preparePlacement(target, sources, key), expectedRevision });
     } catch (error) {
       report(errorText(error));
@@ -121,6 +123,7 @@ export function PlacementDialog({ sources, close, onAdded, subjectEdit, arrange 
             <div className="max-h-40 overflow-y-auto rounded-xl bg-default p-3">
               {plan.names.map((item, i) => <p className="wrap-anywhere" key={i}>{item}</p>)}
             </div>
+            {savedSubject && <p>{savedSubject.targetId ? "以完整主体替换当前草稿的资料。" : "创建一个独立主体节点。"}包含名称、类型、描述和全部参考。</p>}
             <p className="text-muted">{plan.references.length ? "随附参考：" + plan.references.join("、")
               : "仅添加所选媒体，不含其他参考、对话或任务详情。"}</p>
           </> : !editor && <>
