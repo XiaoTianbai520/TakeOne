@@ -7,6 +7,7 @@ type State = {
   document: CanvasDocument;
   status: "saved" | "pending" | "saving" | "error" | "conflict";
   error: string;
+  scriptId?: string;
 };
 
 // 每个实例绑定一次读取的项目、路径和版本。只排队不可变的文档，不将 React Flow 的展示状态写回文件。
@@ -57,7 +58,11 @@ export function createEditor(files: ProjectFiles, path: string, snapshot: { docu
     timer = setTimeout(flush, 450);
   }
 
-  return { key: path + ":" + snapshot.revision, files, path, store, flush, edit };
+  function openScript(nodeId: string) {
+    if (!store.getState().scriptId) store.setState({ scriptId: nodeId });
+  }
+
+  return { key: path + ":" + snapshot.revision, files, path, store, flush, edit, openScript };
 }
 
 export type CanvasEditor = ReturnType<typeof createEditor>;

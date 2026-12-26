@@ -1,3 +1,4 @@
+import { ScriptDialog } from "./script";
 import { AssistantDock } from "../assistant/dock";
 import { Button } from "@heroui/react";
 import { ReactFlowProvider } from "@xyflow/react";
@@ -105,6 +106,7 @@ export default function CanvasWorkspace({ project }: { project: Project }) {
   }
 
   return <EditorContext value={editor ?? null}>
+    {editor && <ScriptDialog key={editor.key} />}
     <AssistantDock projectId={project.id}>
       {editor && <div className="size-full" inert={busy}>
         <ReactFlowProvider key={editor.key}><CanvasStage projectId={project.id} /></ReactFlowProvider>

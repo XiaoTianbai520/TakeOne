@@ -35,6 +35,13 @@
 - `canvas/stage.tsx` 负责 React Flow 的视图映射、选择、移动、连线，画布管理和定位可在同一 Provider 内使用 `useReactFlow()`。组内坐标和 `parentNode` 保留在文档中。
 - `canvas/node.tsx` 的 `NodeCard` 和 `Preview` 负责各类型节点的标题、端口、正文及媒体预览。正文编辑、生成操作按类型接入此处。工具栏与创建菜单在 `canvas/tools.tsx`，可在左侧工具组加入素材库及上传入口。
 
+## 文本节点和 Markdown
+
+文本节点标题栏的「编辑剧本」打开居中编辑器。全屏写作、预览、撤销和重做共用当前 Tiptap 编辑器，按 Markdown 源文保存。关闭前等待保存完成，返回打开入口。版本冲突保留本页草稿，可先复制需要的文字，确认放弃后再打开最新版本。原型分支 `codex/64-75-prototype` 对比了三种入口，选择标题栏按钮以保留正文预览和节点拖动区域。
+
+- 从当前画布或助手调用 `useEditor().openScript(nodeId)`。跨画布先打开目标画布。按项目、画布路径和节点 ID 校验，只有尚无正文引用的文本节点才独占创建 `assets/<节点 ID>/content.md`。读取失败时不会新建替代文件。
+- 独立 Markdown 文件直接挂载 `markdown/dialog.tsx` 的 `<MarkdownDialog files={files} path={path} title={title} onClose={close} />`，在 onClose 后卸载。对话框直接读写该项目文件，无需节点。文件替换等外部操作可用 `markdown/draft.ts` 的 `previewKey(files, path)` 让对应 TanStack Query 预览失效。
+
 ## 素材库与上传
 
 首页和画布共用 `library/dialog.tsx` 的 `LibraryButton`。首页默认全项目，画布传入当前 `projectId`。在「我上传的」可选择来源项目，按类型筛选，单击缩略图查看详情并下载。关闭详情保留勾选和滚动位置。选择全项目上传时先选择归属项目。离开项目后不能再取回该项目的上传记录。
