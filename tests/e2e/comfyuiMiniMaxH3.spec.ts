@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { expect, test } from "@playwright/test";
 import { installCreatorPresets, openGenerator } from "./comfyuiPresetFixture";
@@ -13,23 +14,7 @@ const validPng = Buffer.from([
   0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
 ]);
 
-function buildValidMp4(timescale = 1000, durationTicks = 5170): Buffer {
-  const ftyp = Buffer.from([
-    0x00, 0x00, 0x00, 0x14, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6f, 0x6d,
-    0x00, 0x00, 0x02, 0x00, 0x69, 0x73, 0x6f, 0x6d,
-  ]);
-  const mvhd = Buffer.alloc(108);
-  mvhd.writeUInt32BE(108, 0);
-  mvhd.write("mvhd", 4, "ascii");
-  mvhd.writeUInt32BE(timescale, 20);
-  mvhd.writeUInt32BE(durationTicks, 24);
-  const moovHeader = Buffer.alloc(8);
-  moovHeader.writeUInt32BE(8 + 108, 0);
-  moovHeader.write("moov", 4, "ascii");
-  return Buffer.concat([ftyp, moovHeader, mvhd]);
-}
-
-const validMp4 = buildValidMp4();
+const validMp4 = readFileSync("tests/e2e/react/fixtures/blue.mp4");
 
 const h3ObjectInfoJson = JSON.stringify({
   UNETLoader: {

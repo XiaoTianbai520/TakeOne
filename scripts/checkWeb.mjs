@@ -10,11 +10,11 @@ const technical = /@toonflow\/|toonflowCanvas|toonflowAgent|toonflow:|toonflow_|
 export function checkWebSource(source, path) {
   const errors = [];
   if (path.endsWith(".vue")) errors.push("[retired] " + path);
-  const lines = source.replace(/\/\*[\s\S]*?\*\//g, match => match.replace(/[^\n]/g, " ")).split(/\r?\n/);
+  const lines = source.replace(/(?<!\w)\/\*[\s\S]*?\*\//g, match => match.replace(/[^\n]/g, " ")).split(/\r?\n/);
   for (const [i, line] of lines.entries()) {
     if (/^\s*\/\//.test(line)) continue;
     const report = name => errors.push("[" + name + "] " + path + ":" + (i + 1));
-    if (path.endsWith(".tsx") && /<(?:select\b|input\b(?![^>]*\btype="file"))/.test(line)) report("form");
+    if (path.endsWith(".tsx") && /<(?:button\b|select\b|input\b(?![^>]*\btype="file"))/.test(line)) report("form");
     if (retired.test(line)) report("retired");
     if (/\bassetPrototype\b/.test(line)) report("prototype");
     if (path !== "package.json" && /(?:(?:["'\x60]|(?<![=])>)[^"'\x60<>]*?)\btoonflow\b/i.test(line.replace(technical, ""))) report("brand");

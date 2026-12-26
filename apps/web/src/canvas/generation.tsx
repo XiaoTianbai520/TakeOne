@@ -38,7 +38,7 @@ function Gallery({ node, type, select }: { node: CanvasNode; type: MediaType; se
           onPress={() => select(item)} aria-pressed={chosen}
           className="relative grid size-16 min-w-0 p-0 shrink-0 cursor-pointer place-items-center overflow-hidden rounded-lg border border-border bg-background aria-pressed:border-foreground [&_img]:size-full">
           <MediaPreview thumbnail file={item} name={"候选 " + (index + 1)} output={type} />
-          {chosen && <span className="absolute right-1 bottom-1 rounded-full bg-foreground p-1 text-background"><Check size={12} /></span>}
+          {chosen && <span className="absolute right-1 bottom-1 grid size-5 place-items-center rounded-full bg-foreground p-1 text-background"><Check size={12} /></span>}
         </Button>;
       })}
     </div>}
@@ -133,7 +133,7 @@ function Editor({ node, type, job, close }: Props & { job: Job; close: () => voi
         }}>
         <Label>生成模型</Label>
         <Select.Trigger>
-          <Select.Value className="truncate" /><Select.Indicator />
+          <Select.Value className="flex min-w-0 items-center gap-2 truncate" /><Select.Indicator />
         </Select.Trigger>
         <Select.Popover><ListBox>
           <ListBox.Item id="empty" textValue="选择模型" isDisabled>
@@ -143,7 +143,7 @@ function Editor({ node, type, job, close }: Props & { job: Job; close: () => voi
             {catalog.isPending ? "正在读取模型…" : (asText(data.modelLabel) || "原模型") + "不可用"}
           </ListBox.Item>}
           {models.map(item => <ListBox.Item key={modelKey(item)} id={modelKey(item)} textValue={item.label + " · " + item.providerLabel}>
-            <ModelIcon id={item.modelId} />{item.label} · {item.providerLabel}
+            <ModelIcon id={item.modelId} /><span className="truncate">{item.label} · {item.providerLabel}</span>
           </ListBox.Item>)}
         </ListBox></Select.Popover>
       </Select>

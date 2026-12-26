@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { chooseOption } from "./react/selection";
 import { createServer } from "node:http";
 import { expect, test } from "@playwright/test";
@@ -5,27 +6,7 @@ import { loginOrBootstrapAdmin } from "./e2eAdmin";
 
 const authToken = "e2e-bind-secret-998877";
 
-function buildMinimalMp4(): Buffer {
-  const ftyp = Buffer.alloc(20);
-  ftyp.writeUInt32BE(20, 0);
-  ftyp.write("ftypisom", 4, "ascii");
-  ftyp.writeUInt32BE(512, 12);
-  ftyp.write("isom", 16, "ascii");
-
-  const mvhd = Buffer.alloc(32);
-  mvhd.writeUInt32BE(32, 0);
-  mvhd.write("mvhd", 4, "ascii");
-  mvhd.writeUInt32BE(1000, 20);
-  mvhd.writeUInt32BE(5000, 24);
-
-  const moov = Buffer.alloc(8 + mvhd.length);
-  moov.writeUInt32BE(moov.length, 0);
-  moov.write("moov", 4, "ascii");
-  mvhd.copy(moov, 8);
-  return Buffer.concat([ftyp, moov]);
-}
-
-const validMp4 = buildMinimalMp4();
+const validMp4 = readFileSync("tests/e2e/react/fixtures/blue.mp4");
 const validFlac = Buffer.from([
   0x66, 0x4c, 0x61, 0x43, 0x00, 0x00, 0x00, 0x22,
   0x10, 0x00, 0x10, 0x00, 0x00, 0x00, 0x00, 0x00,
@@ -263,7 +244,7 @@ test("ComfyUI 动态绑定与多参考工作流：界面配置派生绑定并在
   await expect(page.getByLabel("参考转写")).toBeVisible();
   await expect(page.getByLabel("克隆强度")).toBeVisible();
   await page.getByLabel("原始提示词").fill("缺少参考原声。");
-  await expect(page.getByRole("alert")).toContainText(/参考音频|音频参考/);
+  await expect(page.getByRole("dialog", { name: "音频生成" })).toContainText("缺少必填参考素材：参考音频");
   await expect(button("生成音频")).toBeDisabled();
   expect(submittedPrompts).toHaveLength(beforeCount + 1);
 });

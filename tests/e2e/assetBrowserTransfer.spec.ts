@@ -33,17 +33,18 @@ test("浏览器直传、重试幂等与预签名音视频分段读取", async ({
   expect(total).toBe(2);
   for (const file of files) {
     const entry = items.find((item: { fileName: string }) => item.fileName === file.name);
-    const partial = page.waitForResponse(res => res.request().method() === "GET" && res.url().includes("X-Amz-Signature") &&
-      res.status() === 206 && res.request().headers().range === "bytes=0-0");
-    const byte = await page.evaluate(async id => {
+    const partial = await page.evaluate(async id => {
       const result = await fetch("/api/asset-library/assets/" + id + "/content", { headers: { Range: "bytes=0-0" } });
-      return [...new Uint8Array(await result.arrayBuffer())];
+      return {
+        signed: result.redirected && new URL(result.url).searchParams.has("X-Amz-Signature"),
+        status: result.status, bytes: [...new Uint8Array(await result.arrayBuffer())],
+        range: result.headers.get("content-range"), length: result.headers.get("content-length"),
+        accepts: result.headers.get("accept-ranges"), etag: result.headers.get("etag"),
+      };
     }, entry.id);
-    expect(byte).toEqual([file.buffer[0]]);
-    const headers = (await partial).headers();
-    expect(headers["content-range"]).toBe("bytes 0-0/" + file.buffer.length);
-    expect(headers["content-length"]).toBe("1");
-    expect(headers["accept-ranges"]).toBe("bytes");
-    expect(headers.etag).toBeTruthy();
+    expect(partial).toEqual({
+      signed: true, status: 206, bytes: [file.buffer[0]], range: "bytes 0-0/" + file.buffer.length,
+      length: "1", accepts: "bytes", etag: expect.stringMatching(/.+/),
+    });
   }
 });

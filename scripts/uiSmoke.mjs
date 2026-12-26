@@ -2,8 +2,7 @@ import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { chromium } from "@playwright/test";
-import { expect } from "@playwright/test";
+import { chromium, expect } from "@playwright/test";
 
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const buildDir = path.join(rootDir, "build/web");
@@ -69,13 +68,25 @@ async function verifyTheme(browser, baseUrl, theme, width) {
   };
   await page.route("**/api/**", async route => {
     const url = new URL(route.request().url());
+    if (url.pathname === "/api/workspaces/files/write" && route.request().method() === "PUT") {
+      const snapshot = endpoints["/api/workspaces/files/read"];
+      const params = url.searchParams;
+      if (params.get("projectId") !== String(project.id) || params.get("path") !== file.path ||
+          params.get("expectedRevision") !== snapshot.revision || params.get("expectedFileId") !== snapshot.fileId) {
+        errors.push("定位时写入的画布身份或版本不符");
+        return route.abort();
+      }
+      snapshot.text = route.request().postData();
+      snapshot.revision = file.revision = String(Number(file.revision) + 1);
+      return route.fulfill({ json: { code: 200, data: { revision: snapshot.revision } } });
+    }
     if (!Object.hasOwn(endpoints, url.pathname) || route.request().method() !== "GET") {
       errors.push(route.request().method() + " " + url.pathname);
       console.error("未覆盖接口", errors.at(-1));
       return route.abort();
     }
     if (url.pathname.endsWith("/read") && !url.searchParams.has("snapshot")) {
-      return route.fulfill({ contentType: "application/octet-stream", body: canvas });
+      return route.fulfill({ contentType: "application/octet-stream", body: endpoints[url.pathname].text });
     }
     await route.fulfill({ json: { code: 200, data: endpoints[url.pathname] } });
   });
@@ -98,7 +109,7 @@ async function verifyTheme(browser, baseUrl, theme, width) {
     await settings.focus();
     await page.keyboard.press("Enter");
     await button("使用帮助").click();
-    await expect(page.getByRole("heading", { level: 1, name: /TakeOne .*手册/ })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: "TakeOne 使用手册" })).toBeVisible();
     await capture("help");
     await page.keyboard.press("Escape");
     await expect(settings).toBeFocused();
@@ -111,6 +122,10 @@ async function verifyTheme(browser, baseUrl, theme, width) {
     const manager = page.getByRole("complementary", {name: "画布管理"});
     const assistant = page.getByRole("complementary", {name: "AI 对话"});
     for (const panel of [manager, assistant]) await expect(panel).toBeInViewport({ratio: 1});
+    await expect(button("发送消息")).toBeVisible();
+    await button("定位 车站外景").click();
+    await expect(viewport.locator(".react-flow__node")).toBeInViewport({ratio: 1});
+    await expect(page.getByText("已保存", {exact: true})).toBeVisible();
     const left = await manager.boundingBox(), right = await assistant.boundingBox();
     expect(left.x + left.width).toBeLessThan(right.x);
     expect(right.x + right.width).toBe(width);

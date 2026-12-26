@@ -18,14 +18,14 @@ function option<T extends number | string>(label: string, choices: T[], selected
   const value = typeof selected === "string" || typeof selected === "number" ? selected : choices[0];
   const invalid = value !== undefined && !choices.some(item => item === value);
   const original = value === undefined ? "" : display(value);
-  const field = value !== undefined && <Select className="min-w-0 flex-1" value={String(value)}
-    onChange={key => update(choices.find(item => String(item) === key))}>
+  const field = value !== undefined && <Select className="min-w-0 flex-1" value={"choice:" + String(value)}
+    onChange={key => update(choices.find(item => "choice:" + String(item) === key))}>
     <Label>{label}</Label>
     <Select.Trigger className="w-full"><Select.Value className="truncate" /><Select.Indicator /></Select.Trigger>
     <Select.Popover><ListBox>
-      {invalid && <ListBox.Item isDisabled id={String(value)} textValue={original + " 不可用"}>{original} 不可用</ListBox.Item>}
+      {invalid && <ListBox.Item isDisabled id={"choice:" + String(value)} textValue={original + " 不可用"}>{original} 不可用</ListBox.Item>}
       {!choices.length && <ListBox.Item id="default" textValue="默认">默认</ListBox.Item>}
-      {choices.map(item => <ListBox.Item key={item} id={String(item)} textValue={display(item)}>{display(item)}</ListBox.Item>)}
+      {choices.map(item => <ListBox.Item key={item} id={"choice:" + String(item)} textValue={display(item)}>{display(item)}</ListBox.Item>)}
     </ListBox></Select.Popover>
   </Select>;
   const options = choices.length ? choices.map(display).join("、") : "模型默认值";
@@ -89,7 +89,7 @@ function audioParameters(model: MediaModel | undefined, data: Data, patch: Patch
   const workflow = model?.protocol === "comfyui" ? model : undefined;
   const custom = workflow?.allowCustomVoice;
   const selected = typeof data.voice === "string" ? data.voice : undefined;
-  if (custom && selected && !voices.has(selected)) voices.set(selected, "自定义音色");
+  if (custom && selected !== undefined && !voices.has(selected)) voices.set(selected, "自定义音色");
   const voice = option("音色", [...voices.keys()], data.voice, value => patch({ voice: value }), key => voices.get(String(key)) ?? String(key));
   const rate = option("采样率", positive(model?.supportedSampleRates), data.sampleRate, value => patch({ sampleRate: value }),
     value => value + " Hz");
@@ -108,7 +108,7 @@ function audioParameters(model: MediaModel | undefined, data: Data, patch: Patch
       </label>}
       {(language.field || format.field) && <div className="flex gap-3">{language.field}{format.field}</div>}
       {(workflow?.acceptsAudioTranscript || transcript) && <label className="grid gap-1">参考转写
-        <TextArea rows={2} value={transcript} onChange={e => patch({referenceAudioTranscript: e.target.value || undefined})} />
+        <TextArea rows={2} maxLength={2000} value={transcript} onChange={e => patch({referenceAudioTranscript: e.target.value || undefined})} />
       </label>}
     </>,
   };

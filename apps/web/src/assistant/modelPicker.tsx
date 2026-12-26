@@ -25,7 +25,7 @@ export function ModelPicker({ models, model, choose, disabled }: {
       <Dropdown.Menu aria-label="文本模型">
         {models.map(item => <Dropdown.Item key={JSON.stringify([item.providerId, item.modelId])}
           textValue={item.label} onAction={() => choose({ providerId: item.providerId, modelId: item.modelId })}>
-          <ModelIcon id={item.modelId} />{item.label} · {item.provider}
+          <ModelIcon id={item.modelId} /><span className="truncate">{item.label} · {item.provider}</span>
         </Dropdown.Item>)}
       </Dropdown.Menu>
     </Dropdown.Popover>

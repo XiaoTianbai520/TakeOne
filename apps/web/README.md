@@ -10,7 +10,11 @@
 | `bun run test:e2e` | 构建后运行 React BrowserIT |
 | `bun run test:e2e:built "-De2e.grep=外观和键盘操作"` | 复用构建，按名称筛选 Playwright 用例 |
 
-浏览器测试位于 `tests/e2e/react`，复用 BrowserIT 的远程 PostgreSQL 隔离 Schema 和临时文件空间。测试账号可用 `account.ts` 的 `registerMember`（未完成引导）、`configuredMember`（已配置占位文本模型）或 `../e2eAdmin.ts` 的 `loginOrBootstrapAdmin`。同一次运行的用例共用服务，普通成员请使用独立用户名。
+浏览器测试位于 `tests/e2e/` 和 `tests/e2e/react/`，复用 BrowserIT 的远程 PostgreSQL 隔离 Schema 和临时文件空间。测试账号可用 `account.ts` 的 `registerMember`（未完成引导）、`configuredMember`（已配置占位文本模型）或 `../e2eAdmin.ts` 的 `loginOrBootstrapAdmin`。同一次运行的用例共用服务，普通成员请使用独立用户名。
+
+## 预设与真实请求
+
+通过已发布模型目录校验画布选项。Breeze TTS 保留模型允许的音色描述、语言和格式。参考转写不超过 2000 个字符，由服务端在预览时绑定到唯一的参考音频。H3 首尾帧按工作流声明使用普通图片，主体图不能代替首尾帧。运行 `bun run test:e2e:built "-De2e.grep=ComfyUI"` 验证三组预设与动态绑定，队列与工作流恢复另用 `-De2e.grep=画布工作流`。预设测试使用本地测试供应商，不向真实模型发送请求。
 
 ## 模块接入
 
@@ -97,9 +101,9 @@
 
 - 素材入口直接使用 `library/placement.tsx` 的 `<PlacementButton sources={[{id, version}]} />`。上传完成后也可按需渲染 `<PlacementDialog sources={...} close={...} onAdded={...} />`，来源为 `uploadExternalMedia` 返回的业务 ID 和版本。对话框在 EditorContext 中固定工作台项目与路径，先 flush 取版本，成功后读取服务端新版本。没有编辑器时按首页处理。
 - `POST /api/asset-library/placements/prepare` 发送 `{projectId,path,create,expectedRevision?,idempotencyKey,sources:[{id,version}]}`。顺序决定放入顺序，单批 1–100 份。预检返回 token、projectName、path、memberCount、sharing、names 和 references，确认有效期 10 分钟。用户核对后才调用 `POST /api/asset-library/placements`，发送 `{token,confirm:true}`，返回 projectId、path、revision、nodeIds。失败重试沿用原 token，新操作生成新键。首页未指定版本时在文件锁内追加到最新版本，工作台指定版本冲突时保留人工编辑。预检绑定既有文件身份。新建采用独占创建，和放入一起提交。
-- `CanvasPlacementService` 按顺序解析业务来源，提交时锁定并复核来源、成员、版本和确认范围。后续主体或恢复快照需要扩展服务端来源解析、预检 references 和 append，不把组成的存储键交给客户端。服务端 `CanvasMedia.names/allocate` 与前端 `canvas/assetActions.tsx` 的 `assetNames/nextAssetName` 共用命名规则。改名、删除可在 renameAsset、removeAsset 同步提及与连线，`editor.edit(change, true)` 将变更作为一次可撤销操作。
+- `CanvasPlacementService` 按顺序解析业务来源，提交时锁定并复核来源、成员、版本和确认范围。主体和恢复快照共用服务端来源解析、预检 references 和 append，不把组成的存储键交给客户端。服务端 `CanvasMedia.names/allocate` 与前端 `canvas/assetActions.tsx` 的 `assetNames/nextAssetName` 共用命名规则。改名、删除可在 renameAsset、removeAsset 同步提及与连线，`editor.edit(change, true)` 将变更作为一次可撤销操作。
 - 节点身份按画布文件 ID 与 node.id 识别。媒体值是 `data.outputs.image.value = {url: "assets/canvas-media/<uuid>", mimeType: "image/png"}`，音视频对应 video 和 audio。这个逻辑路径是只读的业务标识，按项目授权，通过现有 files.acquireUrl、files.read、后端 WorkspaceFileService.open/readBinary 读取，支持 Range。不能用路径、对象键或原件 ID 代替副本身份。
-- `canvas_media` 按 (file_id, media_id) 持有不可变字节，多个节点可共享一份只读内容，删除最后一处引用才进入撤销期。普通保存递归检查节点内的 {url,mimeType}，只能引用本文件已合法持有的画布媒体。文件复制独立持有，重命名保留身份。后续服务在写事务内先验证并锁定具体业务来源和目标画布，再用 CanvasMedia.hold 建立新持有关系。任务、个人副本及快照必须在各自的生命周期独立持有；读取现有画布媒体用于转存时在事务内按 file_id、media_id 和 undo_until IS NULL 锁定有效行，并验证成员权限与当前节点绑定。live_asset_object 与释放触发器覆盖画布和撤销期。
+- `canvas_media` 按 (file_id, media_id) 持有不可变字节，多个节点可共享一份只读内容，删除最后一处引用才进入撤销期。普通保存递归检查节点内的 {url,mimeType}，只能引用本文件已合法持有的画布媒体。文件复制独立持有，重命名保留身份。服务端在写事务内先验证并锁定具体业务来源和目标画布，再用 CanvasMedia.hold 建立新持有关系。任务、个人副本及快照必须在各自的生命周期独立持有；读取现有画布媒体用于转存时在事务内按 file_id、media_id 和 undo_until IS NULL 锁定有效行，并验证成员权限与当前节点绑定。live_asset_object 与释放触发器覆盖画布和撤销期。
 - 浏览器夹具 `tests/e2e/react/placement.ts` 提供 `uploadFixture(page, projectId, fileName?, bytes?, mimeType?)` 和 `placeFixtures(page, projectId, "场景.json", sources, true)`，后者返回有序 nodeIds。生成前置数据后再打开工作台。服务端真实 HTTP 与存储回归见 ProjectAssetScopeIntegrationTest 的 placement 用例。
 
 ## 图片主体
