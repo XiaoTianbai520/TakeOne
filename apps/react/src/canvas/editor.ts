@@ -105,7 +105,22 @@ export function createEditor(files: ProjectFiles, path: string, snapshot: { docu
     }
   }
 
-  return { key: path + ":" + snapshot.revision, files, path, store, flush, edit, openScript, undo,
+  async function refreshIfSaved() {
+    if (saving || saved !== store.getState().document) return;
+    const expected = revision;
+    try {
+      const next = await readCanvasDocument(files, path);
+      if (revision !== expected || saved !== store.getState().document || saving || next.revision === expected) return;
+      history.length = 0;
+      revision = next.revision;
+      saved = next.document;
+      store.setState({ document: saved, status: "saved", error: "", undoUntil: undefined });
+    } catch {
+      // 任务与当前页面独立；网络恢复前保留原画布与原版本。
+    }
+  }
+
+  return { key: path + ":" + snapshot.revision, files, path, store, flush, edit, openScript, undo, refreshIfSaved,
     revision: () => revision, acceptPlacement };
 }
 

@@ -643,6 +643,7 @@ public class MediaTaskService {
                             "用户已取消任务", "confirmed", "任务在提交 ComfyUI 前已取消");
                     return;
                 }
+                providerEngine.authorizeDispatch(task);
                 handle.markSubmitting();
                 promptId = comfyUiExecutionService.submitCompiledPrompt(resolvedInstance, compiled);
             } catch (RuntimeException ex) {

@@ -15,6 +15,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.function.Function;
 
 /**
  * 多模态媒体生成工具包（listMediaModels / generateImage / generateVideo / generateAudio）。
@@ -27,6 +28,14 @@ public class MediaGenerationToolkit {
     private final GenerationAuthorizationGate authorizationGate;
     private final ObjectMapper objectMapper;
 
+    /** 仅由服务端自主任务注入。普通对话和模型参数均不能构造此执行入口。 */
+    public interface AutonomousGeneration {
+        List<Map<String, Object>> generate(List<Map<String, Object>> shots,
+                Function<Map<String, Object>, Shot> validate);
+    }
+
+    private final AutonomousGeneration autonomous;
+
     public MediaGenerationToolkit(
             AgentToolContext context,
             DeclarativeMediaProviderEngine mediaEngine,
@@ -34,6 +43,13 @@ public class MediaGenerationToolkit {
             GenerationAuthorizationGate authorizationGate,
             ObjectMapper objectMapper
     ) {
+        this(context, mediaEngine, mediaTaskService, authorizationGate, objectMapper, null);
+    }
+
+    public MediaGenerationToolkit(AgentToolContext context, DeclarativeMediaProviderEngine mediaEngine,
+            MediaTaskService mediaTaskService, GenerationAuthorizationGate authorizationGate,
+            ObjectMapper objectMapper, AutonomousGeneration autonomous) {
+        this.autonomous = autonomous;
         this.context = Objects.requireNonNull(context, "context 不能为空");
         this.mediaEngine = mediaEngine;
         this.mediaTaskService = mediaTaskService;
@@ -149,7 +165,7 @@ public class MediaGenerationToolkit {
         requireWritable();
         if (shots == null || shots.isEmpty() || shots.size() > 20) throw new IllegalArgumentException("需要 1 到 20 个镜头");
         var catalog = mediaEngine.listModels(context.userId());
-        var plan = new ArrayList<Shot>();
+        var inputs = new ArrayList<Map<String, Object>>();
         for (Map<String, Object> raw : shots) {
             if (raw == null || !Set.of("mediaType", "providerId", "modelId", "prompt", "n", "mentions", "ratio", "size",
                     "duration", "resolution", "generateAudio", "voice", "sampleRate", "other").containsAll(raw.keySet())) {
@@ -157,8 +173,10 @@ public class MediaGenerationToolkit {
             }
             Map<String, Object> payload = new LinkedHashMap<>(raw);
             payload.put("projectId", context.projectId());
-            plan.add(prepare(payload, catalog));
+            inputs.add(payload);
         }
+        if (autonomous != null) return serialize(autonomous.generate(inputs, payload -> prepare(payload, catalog)));
+        var plan = inputs.stream().map(payload -> prepare(payload, catalog)).toList();
         var tasks = submit(plan);
         var results = new ArrayList<Map<String, Object>>();
         for (int i = 0; i < tasks.size(); i++) {
@@ -172,7 +190,9 @@ public class MediaGenerationToolkit {
         if (context.projectId() == null || context.projectId() <= 0) {
             throw new com.toonflow.server.common.BusinessException(400, "当前会话未绑定项目工作区", null);
         }
-        var shot = prepare(payload, mediaEngine.listModels(context.userId()));
+        var catalog = mediaEngine.listModels(context.userId());
+        if (autonomous != null) return serialize(autonomous.generate(List.of(payload), item -> prepare(item, catalog)).getFirst());
+        var shot = prepare(payload, catalog);
         var task = submit(List.of(shot)).getFirst();
         var result = mediaTaskService.awaitAgentTask(context.userId(), task.getId());
         if (!"completed".equals(result.getStatus())) {

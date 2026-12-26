@@ -9,6 +9,7 @@ import type { AgentMessage } from "../../../web/src/lib/agentTypes";
 import { providers } from "../settings/providers";
 import { useSettings } from "../settings/store";
 import { Question } from "./question";
+import { TaskProgress, useAuthorization, type TaskQuery } from "./autonomy";
 import type { Assistant, Thread } from "./runtime";
 
 function HistoryMenu({ assistant }: { assistant: Assistant }) {
@@ -91,9 +92,10 @@ function Composer({ assistant, thread }: { assistant: Assistant; thread: Thread 
     providerId: provider.id, modelId: model.id, label: model.label || model.id, provider: provider.label,
   })));
   const model = thread.modelId ? models.find(item => item.modelId === thread.modelId && item.providerId === thread.providerId) : models[0];
+  const authorization = useAuthorization(assistant, thread, model);
   const prompt = thread.draft ?? "";
   const submit = () => {
-    if (!thread.running && model && prompt.trim()) void assistant.send({
+    if (!authorization.enabled && !thread.running && model && prompt.trim()) void assistant.send({
       prompt, providerId: model.providerId, modelId: model.modelId, thinkingLevel: thread.thinkingLevel,
     });
   };
@@ -113,17 +115,18 @@ function Composer({ assistant, thread }: { assistant: Assistant; thread: Thread 
           </Dropdown.Menu>
         </Dropdown.Popover>
       </Dropdown>
-      {thread.running && <span role="status">{thread.recovering || "正在回复…"}</span>}
+      {thread.running ? <span role="status">{thread.recovering || "正在回复…"}</span> : authorization.toggle}
     </div>
+    {authorization.controls}
     <Sender style={{ border: "1px solid var(--border)", background: "var(--background)" }} aria-label="消息" value={prompt} placeholder="给 TakeOne 发消息…" autoSize={{ minRows: 2, maxRows: 6 }}
       onChange={draft => assistant.update(thread.file, { draft })} onSubmit={submit}
-      suffix={thread.recovering ? false : thread.running
+      suffix={authorization.enabled ? authorization.launch : thread.recovering ? false : thread.running
         ? <Button isIconOnly aria-label="停止回复" onPress={() => assistant.stop(thread.file)}><Square size={15} /></Button>
         : <Button isIconOnly aria-label="发送消息" isDisabled={!model || !prompt.trim()} onPress={submit}><ArrowUp size={17} /></Button>} />
   </section>;
 }
 
-export function Conversation({ assistant, close }: { assistant: Assistant; close: () => void }) {
+export function Conversation({ assistant, close, tasks }: { assistant: Assistant; close: () => void; tasks: TaskQuery }) {
   const { active, threads, busy, error } = useStore(assistant.store);
   const thread = threads[active];
   return <XProvider theme={{ token: {
@@ -138,6 +141,7 @@ export function Conversation({ assistant, close }: { assistant: Assistant; close
     </header>
     {error && <p role="alert" className="m-3 text-danger">{error}<Button onPress={() => void assistant.start()}>重试</Button></p>}
     {busy ? <p role="status" className="p-4 text-muted">正在加载对话…</p> : <>
+      <TaskProgress projectId={assistant.projectId} tasks={tasks} />
       <Messages assistant={assistant} thread={thread} key={active} />
       {!!thread.subAgents?.length && <nav aria-label="子助手进度" className="mx-4 flex max-h-24 flex-wrap gap-1 overflow-auto">
         {thread.subAgents.map(agent => <Button size="sm" key={agent.file} variant="secondary"
@@ -149,7 +153,7 @@ export function Conversation({ assistant, close }: { assistant: Assistant; close
       </nav>}
       {thread.parentFile
         ? <Button className="m-4" variant="secondary" onPress={() => assistant.switchRelated(thread.parentFile!)}>返回主对话</Button>
-        : <Composer assistant={assistant} thread={thread} />}
+        : <Composer key={"composer:" + active} assistant={assistant} thread={thread} />}
     </>}
   </XProvider>;
 }

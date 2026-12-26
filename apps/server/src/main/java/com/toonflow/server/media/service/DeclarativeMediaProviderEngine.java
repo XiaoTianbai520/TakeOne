@@ -77,6 +77,20 @@ public class DeclarativeMediaProviderEngine {
         this(providerMapper, pathSandbox, objectMapper, new MediaNetworkGuard(allowPrivateNetwork), null, null);
     }
 
+    private AutonomousDispatch autonomousDispatch;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void setAutonomousDispatch(AutonomousDispatch dispatch) {
+        this.autonomousDispatch = dispatch;
+    }
+
+    void authorizeDispatch(MediaGenerationTask task) {
+        if (task != null && MediaTaskService.SOURCE_AGENT.equals(task.getTaskSource())
+                && task.getIdempotencyKey() != null && task.getIdempotencyKey().startsWith("autonomous:")) {
+            autonomousDispatch.claim(task);
+        }
+    }
+
     @org.springframework.beans.factory.annotation.Autowired
     public DeclarativeMediaProviderEngine(
             AiMediaProviderMapper providerMapper,
@@ -409,8 +423,8 @@ public class DeclarativeMediaProviderEngine {
         }
 
         HttpResponse<byte[]> submitResp = editImage == null
-                ? sendHttp(method, url, auth, endpoint.get("headers"), renderedBody, vars, provider.getConfig())
-                : sendImage(url, auth, editImage, vars, renderedBody);
+                ? sendHttp(method, url, auth, endpoint.get("headers"), renderedBody, vars, provider.getConfig(), pinnedTask)
+                : sendImage(url, auth, editImage, vars, renderedBody, pinnedTask);
         if (submitResp.statusCode() < 200 || submitResp.statusCode() >= 300) {
             String errText = sanitizeSecrets(new String(submitResp.body(), StandardCharsets.UTF_8), provider.getConfig());
             throw new BusinessException(502, "媒体生成请求失败（HTTP " + submitResp.statusCode() + "）：" + truncate(errText, 500), null);
@@ -467,7 +481,7 @@ public class DeclarativeMediaProviderEngine {
             assets.addObject().put("url", image.path("url").asText()).put("name", "image_" + assets.size());
         }
         var response = sendHttp("POST", checkedRequestUrl(baseUrl, "/seedance2/private-avatar"),
-                auth, null, review, vars, config);
+                auth, null, review, vars, config, null);
         if (response.statusCode() / 100 != 2) throw new BusinessException(502, "参考图审核提交失败", null);
         String id = parseJsonResponse(response.body(), config).at("/data/id").asText("");
         if (id.isBlank()) throw new BusinessException(502, "参考图审核未返回任务 ID", null);
@@ -500,7 +514,7 @@ public class DeclarativeMediaProviderEngine {
 
     private String uploadReference(String url, JsonNode auth, CloudMediaInputs.Media image,
             Map<String, Object> vars, JsonNode config) {
-        HttpResponse<byte[]> response = sendImage(url, auth, image, vars, null);
+        HttpResponse<byte[]> response = sendImage(url, auth, image, vars, null, null);
         if (response.statusCode() / 100 != 2) {
             throw new BusinessException(502, "参考图上传失败（HTTP " + response.statusCode() + "）", null);
         }
@@ -510,7 +524,7 @@ public class DeclarativeMediaProviderEngine {
     }
 
     private HttpResponse<byte[]> sendImage(String url, JsonNode auth, CloudMediaInputs.Media image,
-            Map<String, Object> vars, JsonNode fields) {
+            Map<String, Object> vars, JsonNode fields, MediaGenerationTask task) {
         String boundary = "takeone-" + UUID.randomUUID();
         String name = "image." + image.mime().substring("image/".length());
         String field = fields == null ? "file" : "image";
@@ -534,6 +548,7 @@ public class DeclarativeMediaProviderEngine {
                 HttpRequest.BodyPublishers.ofString(header), HttpRequest.BodyPublishers.ofByteArray(image.bytes()),
                 HttpRequest.BodyPublishers.ofString(footer.toString()))).build();
         try {
+            authorizeDispatch(task);
             return httpClient.send(request, HttpResponse.BodyHandlers.ofByteArray());
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
@@ -568,7 +583,7 @@ public class DeclarativeMediaProviderEngine {
                 throw new BusinessException(499, "媒体生成任务已取消", null);
             }
             HttpResponse<byte[]> resp = sendHttp(method, pollUrl, auth, pollSpec.get("headers"),
-                    null, pollVars, providerConfig);
+                    null, pollVars, providerConfig, null);
             if (resp.statusCode() < 200 || resp.statusCode() >= 300) {
                 throw new BusinessException(502, "轮询任务状态失败（HTTP " + resp.statusCode() + "）", null);
             }
@@ -863,7 +878,8 @@ public class DeclarativeMediaProviderEngine {
             JsonNode headersSpec,
             JsonNode body,
             Map<String, Object> vars,
-            JsonNode providerConfig) {
+            JsonNode providerConfig,
+            MediaGenerationTask task) {
         HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(url))
                 .timeout(Duration.ofMinutes(3));
         applyAuthAndHeaders(builder, authSpec, headersSpec, vars);
@@ -875,7 +891,9 @@ public class DeclarativeMediaProviderEngine {
                 builder.header("Content-Type", "application/json; charset=utf-8");
                 builder.method(method, HttpRequest.BodyPublishers.ofString(jsonStr, StandardCharsets.UTF_8));
             }
-            return httpClient.send(builder.build(), HttpResponse.BodyHandlers.ofByteArray());
+            HttpRequest request = builder.build();
+            authorizeDispatch(task);
+            return httpClient.send(request, HttpResponse.BodyHandlers.ofByteArray());
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
             throw new BusinessException(499, "请求已取消", null);
