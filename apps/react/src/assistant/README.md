@@ -26,3 +26,5 @@ GET /api/agent/tasks?projectId= 查询当前账号在项目中的自主任务，
 服务端 agent/autonomy 的 AutonomousRunner 组装最小工具集和受授权约束的文本模型。对生成请求复用 MediaGenerationToolkit 的 validate 以及 MediaTaskService.submitAsync、awaitAgentTask。AutonomousStore.plan 持久化原始步骤，reserve 锁父任务行预留各类次数。排队和校验不计次，media/service/AutonomousDispatch.claim 在 HTTP 或 ComfyUI 发出生成请求前按同一父任务行锁检查身份、授权与步骤，写入 dispatched_at。步骤 request_key 由服务端分配，使用 autonomous: 前缀。恢复已有步骤须按原键和 media_task_id 查回结果，不得另分配键。AutonomousCanvas 只写本次授权的画布文件，读写时校验文件身份、版本及目标数据。
 
 运行 bun run build:react 后以 bun run test:react:built "-De2e.grep=自主任务" 验证。测试启动本机 HTTP 替身，关闭整个浏览器上下文，再以新会话登录检查进度和停止后的真实请求数量。
+
+自主镜头有画布提及时，AutonomousCanvas.prepare 写入原文、提及和输入边，AutonomousRunner.generateOne 在提交前调用 MediaTaskService.preview 和 requireReady()，再合并 fields。超限步骤保留草稿及原因，没有派发就不计次，后续独立步骤可继续。浏览器回归见 tests/e2e/react/modelInput.spec.ts。

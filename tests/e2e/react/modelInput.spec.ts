@@ -103,3 +103,28 @@ test("主体模型输入支持整份导入且使用副本身份", async ({page})
     expect(provider.requests[0]).toEqual({prompt:preview.text,ratio:"1:1",n:1,images:[expect.any(String),expect.any(String)]});
   } finally { provider.close(); }
 });
+
+test("主体模型输入自主模式拒绝超限且不计次，独立镜头完整提交", async ({page}) => {
+  const provider = await recordingProvider();
+  try {
+    const {projectId,path,prompt,mentions} = await dressScene(page,"subject_auto_93",provider.baseUrl,true);
+    provider.shots.push(...["sketch","color"].map(modelId => ({
+      mediaType:"image",providerId:"atelier",modelId,prompt,mentions,ratio:"1:1",
+    })));
+    const revision = (await (await page.request.get("/api/workspaces/files/read",{
+      params:{projectId,path,snapshot:true},
+    })).json()).data.revision;
+    await expect(await page.request.post("/api/agent/tasks",{data:{
+      projectId,path,revision,prompt:"按两种模型生成",idempotencyKey:crypto.randomUUID(),
+      providerId:"local",modelId:"studio",limits:{image:1,video:0,audio:0},
+    }})).toBeOK();
+    const task = async () => (await (await page.request.get("/api/agent/tasks",{params:{projectId}})).json()).data[0];
+    await expect.poll(async () => (await task()).status, {timeout:15000}).not.toBe("running");
+    expect((await task()).steps).toMatchObject([
+      {status:"failed",used:0,reason:expect.stringMatching(/夏禾.*青衣.*4.*3/)},
+      {status:"completed",used:1},
+    ]);
+    expect(provider.requests).toEqual([{prompt:"插画 夏禾（图 1、图 2，短发）穿青衣（图 3、图 4），夏禾（图 1、图 2，短发）回眸 · 1:1",
+      ratio:"1:1",n:1,images:Array(4).fill(expect.stringMatching(/^data:image\/png;base64,/))}]);
+  } finally { provider.close(); }
+});

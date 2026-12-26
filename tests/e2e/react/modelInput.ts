@@ -8,9 +8,25 @@ const pixel = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AA
 
 export async function recordingProvider() {
   const requests: Record<string, unknown>[] = [];
+  const shots: object[] = [];
   const server = createServer(async (req, res) => {
     let raw = "";
     for await (const chunk of req) raw += chunk;
+    if (req.url?.endsWith("/chat/completions")) {
+      const invoke = JSON.parse(raw).messages.at(-1).role === "user";
+      const tool = { index:0, id:"subject_call", type:"function",
+        function:{name:"generateMediaBatch",arguments:JSON.stringify({shots})} };
+      res.writeHead(200, {"Content-Type":"text/event-stream"});
+      for (const choice of [
+        { delta:{role:"assistant",...(invoke ? {tool_calls:[tool]} : {content:"已处理"})},finish_reason:null },
+        { delta:{},finish_reason:invoke ? "tool_calls":"stop" },
+      ]) res.write("data: " + JSON.stringify({
+        id:"chatcmpl-atelier",object:"chat.completion.chunk",created:Math.floor(Date.now()/1000),
+        model:"studio",choices:[{index:0,...choice}],
+      }) + "\n\n");
+      res.end("data: [DONE]\n\n");
+      return;
+    }
     requests.push(JSON.parse(raw));
     res.setHeader("Content-Type", "application/json");
     res.end(JSON.stringify({ images: [pixel] }));
@@ -18,12 +34,16 @@ export async function recordingProvider() {
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
   const address = server.address();
   if (!address || typeof address === "string") throw new Error("测试供应商未就绪");
-  return { requests, baseUrl: "http://127.0.0.1:" + address.port,
+  return { requests, shots, baseUrl: "http://127.0.0.1:" + address.port,
     close() { server.closeAllConnections(); server.close(); } };
 }
 
-export async function dressScene(page: Page, account: string, baseUrl: string) {
+export async function dressScene(page: Page, account: string, baseUrl: string, assistant = false) {
   await configuredMember(page, account);
+  if (assistant) await expect(await page.request.put("/api/settings/save",{data:{settings:{providers:[{
+    id:"local",label:"测试模型",protocol:"openai-completions",apiUrl:baseUrl+"/v1",
+    apiKey:"local-only",enabled:true,models:[{id:"studio",label:"测试助手"}],
+  }]}}})).toBeOK();
   const source = JSON.stringify({
     id: "atelier", label: "画室", baseUrl,
     endpoints: { image: { path: "/create", b64Path: "images", inputFormat: "modelVerseImage",

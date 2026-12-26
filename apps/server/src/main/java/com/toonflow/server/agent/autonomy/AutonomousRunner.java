@@ -160,7 +160,12 @@ public class AutonomousRunner {
         String reason = "";
         var files = mapper.createArrayNode();
         try {
-            var prepared = canvas.prepare(run, shot, media.listModels(run.user()));
+            var prepared = canvas.prepare(run, shot);
+            if (prepared.request().has("canvasInput")) {
+                var preview = tasks.preview(run.user(), run.project(), shot.type(), prepared.request());
+                preview.requireReady();
+                prepared.request().setAll(preview.fields());
+            }
             canvas.verify(run, prepared);
             store.active(run);
             var task = tasks.submitAsync(run.user(), run.project(), shot.type(), prepared.request(),
