@@ -182,11 +182,13 @@ test("图片主体通过拖线固定已选生成图",async ({page}) => {
     await expect.poll(replacement).not.toBe(asset.assetId);
     await button(page,"关闭编辑").click();
     await expect(page.getByText("上游有新结果",{exact:true})).toBeVisible();
+    await expect(page.locator("html")).toHaveAttribute("data-theme","light");
     await page.screenshot({path:".tmp/react/subject-update-light.png",animations:"disabled"});
     await button(page,"设置").click();
     await page.getByText("深色",{exact:true}).click();
     await page.keyboard.press("Escape");
     await expect(button(page,"更新")).toBeInViewport({ratio:1});
+    await expect(page.locator("html")).toHaveAttribute("data-theme","dark");
     await page.screenshot({path:".tmp/react/subject-update-dark.png",animations:"disabled"});
     await button(page,"保留").click();
     await expect(page.getByText("上游有新结果",{exact:true})).toHaveCount(0);

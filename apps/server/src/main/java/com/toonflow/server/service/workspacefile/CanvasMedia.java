@@ -86,6 +86,12 @@ public class CanvasMedia {
                 SELECT :target, media_id, object_key, mime_type, size_bytes, sha256, duration_ms FROM canvas_media
                 WHERE file_id=:source AND undo_until IS NULL
                 """, Map.of("source", source.id(), "target", newId));
+        // 新画布只继承当前主体的有效绑定，不继承原画布的撤销记录。
+        jdbc.update("""
+                INSERT INTO canvas_subject_pin(file_id, media_id, source_id)
+                SELECT :target, media_id, source_id FROM canvas_subject_pin
+                WHERE file_id=:source AND undo_until IS NULL
+                """, Map.of("source", source.id(), "target", newId));
     }
 
     public static Set<String> names(JsonNode document) {

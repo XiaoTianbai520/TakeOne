@@ -8,8 +8,8 @@ async function canvas(page: Page, account: string) {
   const projectId = (await (await page.request.post("/api/workspaces/projects", { data: { name: "夏日" } })).json()).data.id;
   const params = { projectId, path: "夏日.json" };
   const read = async () => (await page.request.get("/api/workspaces/files/read", { params })).json();
-  const write = (data: object) => page.request.put("/api/workspaces/files/write", {
-    params, data: Buffer.from(JSON.stringify(data)), headers: { "Content-Type": "application/octet-stream" },
+  const write = (data: object, path = params.path) => page.request.put("/api/workspaces/files/write", {
+    params: {projectId,path}, data: Buffer.from(JSON.stringify(data)), headers: { "Content-Type": "application/octet-stream" },
   });
   const place = async (sources: {id: string; version: number}[]) => {
     await placeFixtures(page, projectId, params.path, sources, true);
@@ -34,8 +34,14 @@ test("主体断连后可撤销恢复上游已换下的固定产物，仅接受�
   source.data.outputs = other.data.outputs;
   await expect(await write(doc)).toBeOK();
   const before = await read();
+  const target = "副本.json";
+  await expect(await page.request.post("/api/workspaces/files/copy", {
+    data: {projectId, path:"夏日.json", target},
+  })).toBeOK();
   subject.images = [];
   doc.edges = [];
+  await expect(await write(doc, target)).toBeOK();
+  await expect(await write(before, target)).toBeOK();
   await expect(await write(doc)).toBeOK();
   ref.sourceId = other.id;
   subject.images = [ref];
