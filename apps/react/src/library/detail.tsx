@@ -1,4 +1,5 @@
 import { Modal } from "@heroui/react";
+import { MediaPlayer } from "../media/player";
 import { PlacementButton } from "./placement";
 import { useQuery } from "@tanstack/react-query";
 import { Download } from "lucide-react";
@@ -39,9 +40,7 @@ function MediaInfo({ item }: { item: Upload | GenerationDetail }) {
   ];
   return <>
     <section aria-label="完整媒体" className="grid min-h-0 min-w-0 place-items-center bg-background p-5">
-      {item.mediaType === "image" ? <img className="size-full min-h-0 object-contain" src={raw} alt={name} />
-        : item.mediaType === "video" ? <video aria-label={name} className="size-full min-h-0 object-contain" src={raw} controls />
-        : <audio aria-label={name} className="w-4/5" src={raw} controls />}
+      <MediaPlayer src={raw} name={name} output={item.mediaType} expanded />
     </section>
     <aside className="flex min-h-0 min-w-0 flex-col border-l border-border">
       <Modal.Heading className="shrink-0 truncate p-5 pr-14 text-base font-semibold" title={name}>{name}</Modal.Heading>

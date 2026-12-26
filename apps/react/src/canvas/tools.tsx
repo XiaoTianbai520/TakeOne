@@ -3,6 +3,7 @@ import { useReactFlow, useViewport, type XYPosition } from "@xyflow/react";
 import { Maximize, Minus, Plus } from "lucide-react";
 import { useEffect, useRef } from "react";
 import { emptySubject } from "./subject";
+import { MediaUpload } from "./mediaUpload";
 import { LibraryButton } from "../library/dialog";
 import { useEditor } from "./editor";
 import { kinds, nodeLabels } from "./node";
@@ -51,6 +52,7 @@ export function CanvasTools({ projectId, menu, close }: { projectId: number; men
           onPress={() => create(type)}><Icon size={19} /></Button></span>;
       })}
       <LibraryButton compact projectId={projectId} />
+      <MediaUpload />
     </aside>
     {menu && <div ref={popup} className="canvasIsland w-44" onKeyDownCapture={event => {
       if (event.key === "Escape") close();

@@ -55,7 +55,7 @@ export function Preview({ node }: { node: CanvasNode }) {
   const result = output && outputs && typeof outputs === "object" && Reflect.get(outputs, output);
   if (output && isNodeOutput(result)) {
     if (typeof result.value === "string") return <>{result.value}</>;
-    if (typeof result.value === "object") return <MediaPreview key={result.value.url} file={result.value} name={label(node)} output={output} />;
+    if (typeof result.value === "object") return <MediaPreview nodeId={node.id} key={result.value.url} file={result.value} name={label(node)} output={output} />;
   }
   if (typeof data?.prompt === "string" && data.prompt) return <>{data.prompt}</>;
   const Icon = kind(node)?.icon ?? Box;

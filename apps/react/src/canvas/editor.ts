@@ -87,7 +87,7 @@ export function createEditor(files: ProjectFiles, path: string, snapshot: { docu
     return flush();
   }
 
-  async function acceptPlacement(expected: string, committed: string) {
+  async function acceptPlacement(expected: string, committed: string, arrange?: (doc: CanvasDocument) => CanvasDocument) {
     const next = await readCanvasDocument(files, path);
     if (revision !== expected || saved !== store.getState().document || saving) {
       if (revision === next.revision && saved === store.getState().document) return;
@@ -98,6 +98,11 @@ export function createEditor(files: ProjectFiles, path: string, snapshot: { docu
     saved = next.document;
     revision = next.revision;
     store.setState({ document: saved, status: "saved", error: "", undoUntil: history.at(-1)?.until });
+    // 只在本次确认的版本上接线、定位。与放入共用一个撤销点。
+    if (arrange && revision === committed) {
+      const changed = arrange(saved);
+      if (changed !== saved) apply(changed);
+    }
   }
 
   return { key: path + ":" + snapshot.revision, files, path, store, flush, edit, openScript, undo,

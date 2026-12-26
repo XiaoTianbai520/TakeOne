@@ -82,3 +82,11 @@
 - 从库中逐份加入参考时，`PlacementDialog` 使用可选 `subjectEdit: {targetId,label,subject}`。新选项以 `{placement:0}` 等从零连续编号的占位项表示，顺序对应预检的 `sources`。已有项仍是 `{sourceId,file}`。只允许既有画布并传 `expectedRevision`。确认后 `SubjectPlacement` 将新图片放在主体左侧，解析引用、组装和连线与画布写入同一事务。整份主体导入、历史恢复应单独建立自带组成的副本，不使用这一逐份放入接口。
 - `CanvasSubjects.validateDetails` 校验基本字段，`CanvasSubjects.validate` 校验每一处输入和已选图片，`CanvasMedia.reconcile` 在文件写入事务核对并持有图片。引用只读路径以 `assets/canvas-media/` 开头，后面是业务媒体 ID。放入的原图沿用本画布的媒体 ID。上游任务按项目内已发布的生成产物 ID 固定选中结果，截帧从本项目 `assets/<uuid>/frame.png` 的初始版本建立持有，ID 为 `f-` 加去连字符的 UUID。个人保存、生成快照和助手应按当前成员权限、文件版本、节点 ID、引用顺序、媒体 ID 和 MIME 重新核验，将实际需要保留的全部组成独立持有。V89 将工作区历史版本加入清理保护，项目级清理同样核对引用。
 - `tests/e2e/react/subject.spec.ts` 覆盖公开写入接口、真实拖线、选择与复制、深浅主题和截帧持有。原型分支 `codex/64-89-prototype` 比较并排、上下和折叠布局，采用并排以便同时查看资料与参考顺序。
+
+## 媒体节点与详情
+
+画布左侧「上传到画布」支持选择多份图片、视频或音频，也可直接拖入画布、在画布上粘贴外部文件。生成节点的上传按钮和编辑器的「上传参考媒体」会按节点输入类型筛选文件。上传成功即记入「我上传的」。核对项目成员范围后才创建共享副本，取消仍可在本人的上传列表中找到原件。再次使用通过素材库的添加操作，复制、截帧、已有素材放入均不调用外部上传。原型分支 `codex/64-82-prototype` 比较三种截帧工具位置，采用画面下方按钮以保留全部画面与右侧信息区。
+
+- `canvas/mediaUpload.tsx` 的 `<MediaUpload />` 用于唯一的画布工具栏入口，节点与参考区传入 `node`，紧凑模式传 `compact`。批量失败只重试剩余项并沿用同一组幂等键。放入通过 `PlacementDialog` 完成，工作台的 `arrange(document, nodeIds)` 在返回版本一致时接线或定位，连线由 `canvas/attachMedia.ts` 的 `connectUploadedMedia(current, ids, targetId)` 处理，与放入共用一次撤销。
+- 画布、主体音色与视频预览复用 `canvas/mediaPreview.tsx` 的 `<MediaPreview file={file} name={name} output="audio" />`，output 可为 image、video、audio，file 为已授权工作区逻辑路径及 MIME。候选按钮内传 `thumbnail`，避免嵌套其他按钮。传入 `nodeId` 时截帧会在原节点旁创建图片节点，写入独占的 `assets/<uuid>/frame.png`。
+- 素材详情和独立项目文件可用 `media/player.tsx` 的 `<MediaPlayer src={url} name={name} output="video" expanded />`。调用方负责在关闭后释放持有的 URL。默认截帧下载 PNG。两个组件都可传入 `onFrame(image, position, signal)` 接管截帧，不会额外写入或下载。图片为 PNG Blob，position 为 first、current、last。临时关键帧可单独调用 `media/frame.ts` 的 `captureFrame(video, position, signal)`，确认和提交由调用方控制。
