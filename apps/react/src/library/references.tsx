@@ -1,3 +1,7 @@
+import { Button } from "@heroui/react";
+import { PersonalButton } from "./personal";
+import { SubjectForm } from "./subjects";
+import { PlacementDialog, type ReferenceSelection } from "./placement";
 import { useState } from "react";
 import { MediaPlayer } from "../media/player";
 import { assetUrl, type Upload } from "./upload";
@@ -38,6 +42,7 @@ export function References({ item }: { item: Work }) {
             </span>
           </button>
           {open && <div className="grid grid-cols-2 gap-3 pb-3">
+            <ReferenceActions reference={{ id: item.id, version: item.version, ordinal }} source={ref} />
             {ref.description && <p className="col-span-2 max-h-24 overflow-auto text-xs leading-5 whitespace-pre-wrap text-muted wrap-anywhere">{ref.description}</p>}
             {ref.parts.map((part, index) => {
               const url = referenceUrl(item, ordinal, index);
@@ -56,5 +61,23 @@ export function References({ item }: { item: Work }) {
         </div>;
       })}
     </dd>
+  </div>;
+}
+
+function ReferenceActions({ reference, source }: { reference: ReferenceSelection; source: Reference }) {
+  const [action, change] = useState<"place" | "save">();
+  const [done, saved] = useState(false);
+  const subject = source.kind === "subject";
+  return <div className="col-span-2 flex flex-wrap items-center gap-2">
+    <Button size="sm" onPress={() => change("place")}>{subject ? "放入主体" : "放入参考"}</Button>
+    {subject ? <Button size="sm" variant="secondary" onPress={() => { saved(false); change("save"); }}>
+      另存主体
+    </Button> : <PersonalButton reference={reference} sources={[{ ...reference, displayName: source.name }]} />}
+    {done && <span role="status" className="text-xs text-muted">已存入个人库</span>}
+    {action === "place" && <PlacementDialog reference={reference} sources={[]} close={() => change(undefined)} />}
+    {action === "save" && <SubjectForm action={{ reference, name: source.name }} close={result => {
+      saved(!!result);
+      change(undefined);
+    }} />}
   </div>;
 }
