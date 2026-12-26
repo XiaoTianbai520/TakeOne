@@ -28,7 +28,7 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class PersonalSubjectService {
     public record Replace(UUID id, long version, boolean confirm) implements AssetDtos.StrictAssetRequest {}
-    public record Save(long projectId, String path, String expectedRevision, String nodeId,
+    public record Save(long projectId, String path, long expectedUserId, String expectedFileId, String expectedRevision, String nodeId,
             String name, String folderId, Replace replace) implements AssetDtos.StrictAssetRequest {}
     public record SaveReference(GenerationReferences.Selection reference, String name, String folderId, Replace replace)
             implements AssetDtos.StrictAssetRequest {}
@@ -134,7 +134,8 @@ public class PersonalSubjectService {
         if (body.projectId() < 1 || body.nodeId() == null || body.nodeId().isBlank()
                 || body.expectedRevision() == null || body.path() == null) throw invalid();
         var file = files.stat(body.projectId(), body.path(), user);
-        if (!"canvas".equals(file.kind()) || (!body.expectedRevision().equals(file.revision())
+        if (body.expectedUserId() != user) throw new BusinessException(409, "登录账号已变更，请重新打开画布", null);
+        if (!"canvas".equals(file.kind()) || !file.id().equals(body.expectedFileId()) || (!body.expectedRevision().equals(file.revision())
                 && !body.expectedRevision().equals(file.sha256()))) throw changed();
         if (jdbc.queryForList("""
                 SELECT user_id FROM workspace_project_member WHERE project_id=? AND user_id=? FOR SHARE

@@ -1,3 +1,4 @@
+export { mediaNames } from "@/components/assetLibrary/assetFormat";
 import { createXhrPutTransport, uploadAsset, type UploadApi } from "@/components/assetLibrary/uploadManager";
 import { queryClient, request } from "../session";
 
@@ -42,5 +43,4 @@ export type Upload = {
   hasThumbnail: boolean;
 };
 
-export const mediaNames = { image: "图片", video: "视频", audio: "音频" };
 export const assetUrl = (id: string) => "/api/asset-library/assets/" + encodeURIComponent(id);

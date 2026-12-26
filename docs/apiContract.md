@@ -1115,7 +1115,7 @@ Web 经 `/api/*` 调用 Java 服务。账号、个人设置、项目、技能、
 
 `ask` 表示仅在明确要求时，`allow` 允许主动检索，`project` 限本项目，`all` 限本人仍有权访问的项目。`searchGrant` 只带本次明确扩大的来源，不修改账号偏好。搜索授权不能代替放入、分享或删除确认。
 
-- `POST /api/agent/tasks` 传 `{projectId,path,revision,providerId,modelId,prompt,idempotencyKey,limits,thinkingLevel?,sessionFile?,searchGrant?}`。`path` 为画布 JSON 相对路径。幂等键用小写 UUID。`limits` 同时包含 `image`、`video` 和 `audio`，每项为非负整数或 `"unlimited"`。返回任务 UUID。同键同一请求返回原任务，不能重复授权。
+- `POST /api/agent/tasks` 传 `{projectId,path,fileId,revision,providerId,modelId,prompt,idempotencyKey,limits,thinkingLevel?,sessionFile?,searchGrant?}`。`path` 为画布 JSON 相对路径。幂等键用小写 UUID。`limits` 同时包含 `image`、`video` 和 `audio`，每项为非负整数或 `"unlimited"`。返回任务 UUID。同键同一请求返回原任务，不能重复授权。
 - `GET /api/agent/tasks?projectId=…` 查询本人项目内的任务，含 `path`、`status`、`summary`、`limits`、`steps` 和 `actions`。生成步骤与画布操作分开。`awaitingQuota` 区分等待次数与其他暂停原因。关页后服务端继续，重开只查进度。
 - `POST /api/agent/tasks/{id}/extend` 传 `{projectId,mediaType,amount,idempotencyKey}`。每次追加一种媒体的正整数次数。相同操作用同一 UUID 重放，仅恢复等待该类次数的步骤。主助手与子助手并发共享同一授权。新提交按请求产物数计次，已提交后失败再发起计新次数，校验失败、预览和查询不计。
 - `POST /api/agent/tasks/{id}/stop?projectId=…` 阻止后续调用，已提交项展示真实终态。停止和追加成功均返回任务 UUID。所有操作按当前会话、任务身份和项目权限校验。
@@ -1708,12 +1708,12 @@ Web 经 `/api/*` 调用 Java 服务。账号、个人设置、项目、技能、
 - `references[]` 中的 `{sourceId,name,kind,category,description,parts}` 对应当时的直接参考。主体完整保留。`parts[]` 含 `kind,mimeType,durationMs,role,inputIndex,keyframe`。`inputIndex` 按媒体类型从 1 编号，`null` 表示没有送入该次模型。用于生图的关键帧附在相应主体下。
 - `GET /assets/{id}/references/{ordinal}/{index}?version=…` 按作品版本和两个从 0 开始的序号读取参考与组成，支持 Range。读取权来自作品，不能借此读取原来源或递归上游。
 - `POST /saved` 传 `{folderId?,idempotencyKey,sources:[{id,version,name}]}`。核对每个来源及版本，整批写入个人副本，返回条目数组。保存作品只增加结果卡和关联的直接参考。`POST /saved/from-reference` 传 `{reference:{id,version,ordinal},folderId?,name}` 单独保存普通参考。
-- `POST /subjects` 传 `{projectId,path,expectedRevision,nodeId,name,folderId?,replace?}` 从已保存画布另存完整主体。`POST /subjects/from-reference` 传 `{reference:{id,version,ordinal},name,folderId?,replace?}` 从作品保存。重名改名或显式提供 `replace:{id,version,confirm:true}`，不影响其他副本。`PATCH /subjects/{id}` 用 `{expectedVersion,name,folderId}` 整理。`GET /subjects/{id}/parts/{index}?version=…` 读取组成。
+- `POST /subjects` 传 `{projectId,path,expectedUserId,expectedFileId,expectedRevision,nodeId,name,folderId?,replace?}` 从已保存画布另存完整主体。`POST /subjects/from-reference` 传 `{reference:{id,version,ordinal},name,folderId?,replace?}` 从作品保存。重名改名或显式提供 `replace:{id,version,confirm:true}`，不影响其他副本。`PATCH /subjects/{id}` 用 `{expectedVersion,name,folderId}` 整理。`GET /subjects/{id}/parts/{index}?version=…` 读取组成。
 - 个人主体先 `POST /subjects/{id}/delete-confirmation` 获取影响和令牌。取消用 `POST /subjects/{id}/delete-confirmation/{token}/cancel`，确认用 `DELETE /subjects/{id}?expectedVersion=…&confirm=true&confirmationToken=…`。其他素材用 3.9.1.4 的流程。删除仅释放当前记录持有，其他合法副本、快照、撤销期和在途任务仍受保护。
 
 #### 3.9.3 画布放入与编辑
 
-1. `POST /api/asset-library/placements/prepare` 传 `{projectId,path,create,expectedRevision?,idempotencyKey,sources}`。目标为项目内 JSON 画布。新建时省略版本，编辑已有画布时传读取的版本。幂等键由 1–128 个字母、数字、下划线、点、冒号或短横线组成。
+1. `POST /api/asset-library/placements/prepare` 传 `{projectId,path,create,expectedFileId?,expectedRevision?,idempotencyKey,sources}`。目标为项目内 JSON 画布。新建时省略文件身份与版本，编辑已有画布时必须传选择时的文件身份和版本。幂等键由 1–128 个字母、数字、下划线、点、冒号或短横线组成。
 2. 普通添加传 1–100 项 `sources:[{id,version}]`，向已有主体添加时附 `subjectEdit:{targetId,label,subject}`。整份导入、选择作品中的直接参考、恢复草稿三种操作传 `sources:[]`，并分别使用互斥的 `savedSubject:{id,version,targetId?}`、`reference:{id,version,ordinal}` 或 `draft:{id,version}`。
 3. 预检返回 `{token,projectName,path,memberCount,sharing,names,references,members}`。显示目标与随附参考，在需要分享时明确告知可见成员。取消不写画布。确认后 `POST /api/asset-library/placements` 传 `{token,confirm:true}`，服务端锁定并复核权限、来源版本、目标文件身份及成员范围。成功返回 `{projectId,path,revision,nodeIds}`。重放同一次操作使用同一令牌，重新主动添加使用新幂等键。
 4. 每次主动添加产生独立节点，名称冲突时使用可用数字后缀。恢复草稿重新绑定提及并保留原文、直接参考和可复用参数，不自动生成。复制原始提示词只复制纯文本。

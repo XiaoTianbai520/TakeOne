@@ -1,3 +1,4 @@
+import { mediaNames as category } from "@/components/assetLibrary/assetFormat";
 import { Button, Checkbox, Input, Label, ListBox, Radio, RadioGroup, Select, Switch, TextArea } from "@heroui/react";
 import { Controller, useForm } from "react-hook-form";
 import { useState } from "react";
@@ -47,7 +48,6 @@ function validate(spec: AgentQuestionField, value: Value) {
   return typeof value !== "string" || z.string().trim().max(8000).safeParse(value).success || "回答不能超过 8000 字";
 }
 
-const category = { image: "图片", video: "视频", audio: "音频" };
 const fields: Record<string, string> = {
   ratio: "画面比例", size: "分辨率", duration: "时长（秒）", resolution: "分辨率", generateAudio: "音轨",
   sampleRate: "采样率", mode: "模式", voice: "音色", speed: "语速", language: "语种", other: "自定义参数",

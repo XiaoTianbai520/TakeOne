@@ -109,10 +109,14 @@ export function inferMimeType(fileName: string, declaredType: string | null | un
   return MIME_BY_EXTENSION[extensionOf(fileName)] ?? "application/octet-stream";
 }
 
-const MEDIA_TYPE_LABELS: Record<AssetMediaType, string> = {
+export const mediaNames = {
   image: "图片",
   video: "视频",
   audio: "音频",
+};
+
+const MEDIA_TYPE_LABELS: Record<AssetMediaType, string> = {
+  ...mediaNames,
   text: "文本",
 };
 

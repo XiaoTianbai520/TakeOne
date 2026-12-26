@@ -8,6 +8,7 @@ import com.toonflow.server.agent.autonomy.AutonomousStore.Run;
 import com.toonflow.server.agent.tools.GenerationAuthorizationGate.Shot;
 import com.toonflow.server.agent.tools.SubjectAssembly;
 import com.toonflow.server.common.BusinessException;
+import com.toonflow.server.service.workspacefile.CanvasMentions;
 import com.toonflow.server.media.entity.MediaGenerationTask;
 import com.toonflow.server.media.service.AutonomousSelection;
 import com.toonflow.server.service.workspacefile.CanvasInput;
@@ -142,13 +143,10 @@ public class AutonomousCanvas {
         for (var source : doc.get("nodes")) {
             String id = source.path("id").asText("");
             if (!ids.remove(id)) continue;
-            String handle = switch (source.path("type").asText()) {
-                case "subjectNode" -> "subject";
-                case "imageNode", "imageGenerationNode" -> "image";
-                case "audioNode", "audioGenerationNode" -> "audio";
-                case "videoNode", "videoGenerationNode" -> "video";
-                default -> throw new BusinessException(400, "不支持的画布参考类型", null);
-            };
+            String handle = CanvasMentions.outputOf(source);
+            if (handle == null || handle.equals("text")) {
+                throw new BusinessException(400, "不支持的画布参考类型", null);
+            }
             ((ArrayNode) doc.get("edges")).addObject().put("id", UUID.randomUUID().toString())
                     .put("source", id).put("sourceHandle", handle).put("target", target).put("targetHandle", "in");
         }

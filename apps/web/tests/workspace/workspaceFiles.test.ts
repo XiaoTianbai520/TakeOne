@@ -30,6 +30,16 @@ describe("工作区文件保存", () => {
     del.mockReset();
   });
 
+  it("取消截帧仅清理独占创建的文件版本", async () => {
+    put.mockResolvedValueOnce({ data: { data: { id: "created", revision: "1" } } });
+    const files = createWorkspaceFileClient(4);
+    const path = "assets/shot/frame.png";
+    const created = await files.createBinary(path, new Blob(["frame"]));
+    await files.remove(path, false, created);
+    expect(put.mock.calls[0][2].params.exclusive).toBe(true);
+    expect(del.mock.calls[0][1].data).toMatchObject({ path, expectedFileId: "created", expectedRevision: "1" });
+  });
+
   it("切换项目后，固定目录仍写回原项目，默认实例跟随当前项目", async () => {
     const files = createWorkspaceFileClient(() => workspace.project.id);
     const fixed = createWorkspaceFileClient(workspace.project.directory);

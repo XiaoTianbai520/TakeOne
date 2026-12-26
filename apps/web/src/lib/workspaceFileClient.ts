@@ -4,7 +4,7 @@ import axios from "axios";
 // v1.1 新增头统一使用 TakeOne 词根；工作区请求携带该标记，供网关区分流式与普通请求。
 export const workspaceHeaders = { "x-takeone-workspace": "1" } as const;
 
-type WorkspaceEntry = { name: string; path: string; type: "file" | "directory" };
+type WorkspaceEntry = { id: string; revision: string; name: string; path: string; type: "file" | "directory" };
 export type TextSnapshot = { fileId?: string; text: string; revision: string; encoding: "utf-8" | "utf-8-bom" | "utf-16le" | "utf-16be" };
 type FileIdentity = { projectId: number };
 
@@ -159,6 +159,10 @@ export function createWorkspaceFileClient(
     return response;
   }
 
+  async function createBinary(path: string, content: Blob | ArrayBuffer, signal?: AbortSignal) {
+    return (await putFile(path, content, true, signal)).data.data;
+  }
+
   async function createText(path: string, text: string, signal?: AbortSignal) {
     return (await putFile(path, text, true, signal)).data.data;
   }
@@ -206,5 +210,5 @@ export function createWorkspaceFileClient(
   }
 
   // ACT: 当前目录逐次读取；跨 await 或防抖的操作传入目录字符串，固定本次目标。
-  return { list, stat, read, importImage, acquireUrl, readText, readJson, readTextSnapshot, writeTextSnapshot, write, createText, writeJson, writeJsonSnapshot, isRevisionConflict, rename, copy, remove, mkdir };
+  return { list, stat, read, importImage, acquireUrl, readText, readJson, readTextSnapshot, writeTextSnapshot, write, createBinary, createText, writeJson, writeJsonSnapshot, isRevisionConflict, rename, copy, remove, mkdir };
 }

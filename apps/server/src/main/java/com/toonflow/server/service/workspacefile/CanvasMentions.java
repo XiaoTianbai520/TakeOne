@@ -22,6 +22,10 @@ public final class CanvasMentions {
             "videoGenerationNode", Set.of("text", "image", "video", "audio", "subject"),
             "audioGenerationNode", Set.of("text", "image", "audio"));
 
+    public static String outputOf(JsonNode source) {
+        return OUTPUTS.get(source.path("type").asText(""));
+    }
+
     public static Map<String, JsonNode> validate(JsonNode document) {
         Map<String, JsonNode> nodes = new HashMap<>();
         Map<String, Map<String, String>> inputs = new HashMap<>();
@@ -52,7 +56,7 @@ public final class CanvasMentions {
                 var source = nodes.get(id);
                 if (source == null || id.isBlank() || id.equals(entry.getKey()) || item.size() != 3
                         || !item.path("start").isInt() || !item.path("end").isInt()) throw invalid();
-                String output = OUTPUTS.get(source.path("type").asText(""));
+                String output = outputOf(source);
                 String label = CanvasMedia.label(source);
                 int start = item.get("start").intValue();
                 int end = item.get("end").intValue();

@@ -130,7 +130,12 @@ export function createEditor(files: ProjectFiles, path: string, snapshot: { docu
     }
   }
 
-  return { fileId: snapshot.fileId, key: path + ":" + snapshot.revision, files, path, store, flush, edit, locate, openScript, undo, refreshIfSaved,
+  function identity() {
+    if (!snapshot.fileId) throw new Error("画布身份已失效，请重新打开");
+    return { projectId: files.projectId, path, fileId: snapshot.fileId, revision } as const;
+  }
+
+  return { identity, fileId: snapshot.fileId, key: path + ":" + snapshot.revision, files, path, store, flush, edit, locate, openScript, undo, refreshIfSaved,
     revision: () => revision, acceptPlacement };
 }
 

@@ -97,7 +97,7 @@ async function scene(page: Page, account: string) {
   const auto = async (image=2,audio=0) => {
     await configure();
     const started = await page.request.post("/api/agent/tasks",{data:{
-      projectId,path,revision:(await snapshot()).revision,prompt:"按夏日剧本创建夏禾主体",idempotencyKey:crypto.randomUUID(),
+      projectId,path,fileId:(await snapshot()).fileId,revision:(await snapshot()).revision,prompt:"按夏日剧本创建夏禾主体",idempotencyKey:crypto.randomUUID(),
       providerId:"local",modelId:"studio",limits:{image,video:0,audio},
     }});
     await expect(started).toBeOK();

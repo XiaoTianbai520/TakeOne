@@ -128,7 +128,16 @@ public class AutonomousStore {
                 }, request.toString(), access.userId(), access.projectId(), key).stream().findFirst().orElse(null);
     }
 
+    @Transactional
     public boolean insert(Run run, UUID key) {
+        lockMember(run);
+        String revision = run.request().get("revision").textValue();
+        if (jdbc.queryForList("""
+                SELECT 1 FROM workspace_file WHERE project_id=? AND logical_path=? AND id=?
+                  AND (revision::text=? OR sha256=?) AND kind='canvas' AND deleted_at IS NULL FOR SHARE
+                """, Integer.class, run.project(), run.path(), run.fileId(), revision, revision).isEmpty()) {
+            throw AutonomousCanvas.conflict();
+        }
         return jdbc.update("""
                 INSERT INTO autonomous_task(id,user_id,project_id,request_key,canvas_file_id,request,limits)
                 VALUES (?,?,?,?,?,?::jsonb,?::jsonb) ON CONFLICT (user_id,project_id,request_key) DO NOTHING

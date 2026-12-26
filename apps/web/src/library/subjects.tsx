@@ -1,12 +1,12 @@
 import { Button, Input, Label, ListBox, Modal, Select, TextField } from "@heroui/react";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import axios from "axios";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useEditor, type CanvasEditor } from "../canvas/editor";
 import type { CanvasNode } from "../canvas/files";
 import { subjectCategories, subjectNameError, type SubjectKind } from "../canvas/subject";
 import { MediaPlayer } from "../media/player";
-import { errorText, queryClient, request, useUser } from "../session";
+import { errorText, queryClient, request, useUser, type AuthUser } from "../session";
 import { DeleteButton } from "./deleteButton";
 import { FolderPicker, savedUrl } from "./personal";
 import { PlacementDialog, type ReferenceSelection } from "./placement";
@@ -29,6 +29,9 @@ function preview(item: Item, index: number) {
 }
 
 export function SubjectForm({ action, close }: { action: Action; close: (result?: Item) => void }) {
+  const { id: expectedUserId } = useUser();
+  const pending = useRef<AbortController | null>(null);
+  useEffect(() => () => pending.current?.abort(), [expectedUserId]);
   const [name, rename] = useState(action.item?.name ?? action.name ?? "");
   const [folder, select] = useState(action.item?.folderId ?? "root");
   const [same, conflict] = useState<Item>();
@@ -38,6 +41,7 @@ export function SubjectForm({ action, close }: { action: Action; close: (result?
   const heading = action.item ? "移动或改名" : "保存主体到素材库";
   async function submit() {
     if (busy || problem) return;
+    const { signal } = pending.current = new AbortController();
     setBusy(true);
     report("");
     try {
@@ -45,10 +49,10 @@ export function SubjectForm({ action, close }: { action: Action; close: (result?
       const replace = same && { id: same.id, version: same.version, confirm: true };
       let item: Item;
       if (action.item) {
-        item = await request<Item>({ method: "PATCH", url: url + "/" + action.item.id,
+        item = await request<Item>({ method: "PATCH", signal, url: url + "/" + action.item.id,
           data: { ...data, expectedVersion: action.item.version } });
       } else if ("reference" in action) {
-        item = await request<Item>({ method: "POST", url: url + "/from-reference",
+        item = await request<Item>({ method: "POST", signal, url: url + "/from-reference",
           data: { ...data, reference: action.reference, replace } });
       } else {
         const { editor, node } = action;
@@ -56,9 +60,13 @@ export function SubjectForm({ action, close }: { action: Action; close: (result?
         if (editor.store.getState().document.nodes.find(n => n.id === node.id)?.data !== node.data) {
           throw new Error("主体已变更，请重新打开");
         }
-        item = await request<Item>({ method: "POST", url, data: { ...data, replace, projectId: editor.files.projectId,
-          path: editor.path, nodeId: node.id, expectedRevision: editor.revision() } });
+        signal.throwIfAborted();
+        if (queryClient.getQueryData<AuthUser>(["session"])?.id !== expectedUserId) throw new Error("登录账号已变更");
+        const {projectId, path, fileId, revision} = editor.identity();
+        item = await request<Item>({ method: "POST", url, signal, data: { ...data, replace, projectId, expectedUserId,
+          path, nodeId: node.id, expectedRevision: revision, expectedFileId: fileId } });
       }
+      signal.throwIfAborted();
       await queryClient.invalidateQueries({ queryKey: [savedUrl, "subjects"] });
       close(item);
     } catch (error) {

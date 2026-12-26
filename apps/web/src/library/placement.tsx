@@ -5,7 +5,7 @@ import { createContext, useContext, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import type { Members, Subject, SubjectReference } from "../canvas/subject";
 import { EditorContext } from "../canvas/editor";
-import { listCanvases, projectFiles, type CanvasDocument } from "../canvas/files";
+import { canvasEntries, projectFiles, type CanvasDocument } from "../canvas/files";
 import { useProjects, workspacePath } from "../projects";
 import { errorText, request, useUser } from "../session";
 
@@ -18,7 +18,7 @@ export type SubjectEdit = {
 };
 type SavedSubject = PlacementSource & { targetId?: string };
 export type ReferenceSelection = PlacementSource & { ordinal: number };
-type Target = { draft?: PlacementSource; reference?: ReferenceSelection; savedSubject?: SavedSubject; subjectEdit?: SubjectEdit; projectId: number; path: string; create: boolean; expectedRevision?: string };
+type Target = { draft?: PlacementSource; reference?: ReferenceSelection; savedSubject?: SavedSubject; subjectEdit?: SubjectEdit; projectId: number; path: string; create: boolean; expectedFileId?: string; expectedRevision?: string };
 type Plan = { token: string; projectName: string; path: string; memberCount: number; sharing: boolean;
   names: string[]; references: string[]; members: string[] };
 type Result = { projectId: number; path: string; revision: string; nodeIds: string[] };
@@ -63,7 +63,8 @@ export function PlacementDialog({ draft, sources, close, onAdded, subjectEdit, s
   const navigate = useNavigate();
   const projects = useProjects();
   const [projectId, choose] = useState(editor?.files.projectId);
-  const [path, select] = useState("");
+  const [selected, select] = useState<{ path: string; id?: string; revision?: string }>();
+  const path = selected?.path ?? "";
   const [name, rename] = useState("");
   const [plan, setPlan] = useState<(Plan & { expectedRevision?: string })>();
   const [key] = useState(() => crypto.randomUUID());
@@ -71,7 +72,7 @@ export function PlacementDialog({ draft, sources, close, onAdded, subjectEdit, s
   const [busy, setBusy] = useState(false);
   const paths = useQuery({
     queryKey: ["placementPaths", user.id, projectId], gcTime: 0, enabled: !!projectId && !editor,
-    queryFn: ({ signal }) => listCanvases(projectFiles(projectId!, user.id), signal),
+    queryFn: ({ signal }) => canvasEntries(projectFiles(projectId!, user.id), signal),
   });
 
   async function prepare() {
@@ -81,8 +82,10 @@ export function PlacementDialog({ draft, sources, close, onAdded, subjectEdit, s
     try {
       if (editor && !await editor.flush()) throw new Error("请先处理画布保存问题");
       const create = !editor && path === "new";
-      const expectedRevision = editor?.revision();
-      const target = { draft, reference, savedSubject, subjectEdit, projectId, path: editor?.path ?? (create ? name.trim() + ".json" : path), create, expectedRevision };
+      const current = editor?.identity();
+      const expectedRevision = current?.revision ?? selected?.revision;
+      const expectedFileId = current?.fileId ?? selected?.id;
+      const target = { draft, reference, savedSubject, subjectEdit, projectId, path: editor?.path ?? (create ? name.trim() + ".json" : path), create, expectedRevision, expectedFileId };
       setPlan({ ...await preparePlacement(target, sources, key), expectedRevision });
     } catch (error) {
       report(errorText(error));
@@ -144,16 +147,16 @@ export function PlacementDialog({ draft, sources, close, onAdded, subjectEdit, s
             <div className="grid max-h-36 gap-1 overflow-auto">
               {projects.data?.map(p => <Button key={p.id} size="sm" className="justify-start"
                 variant={projectId === p.id ? "secondary" : "ghost"} isDisabled={busy}
-                onPress={() => { choose(p.id); select(""); report(""); }}>{p.name}</Button>)}
+                onPress={() => { choose(p.id); select(undefined); report(""); }}>{p.name}</Button>)}
             </div>
             {projects.data && !projects.data.length && <p>暂无可写项目，请先创建或加入项目。</p>}
             {projectId && <>
               <h3>目标画布</h3>
               <div className="grid max-h-40 gap-1 overflow-auto">
-                {[...(paths.data ?? []), "new"].map(p => <Button key={p} size="sm" className="justify-start"
-                  variant={path === p ? "secondary" : "ghost"} isDisabled={busy}
+                {[...(paths.data ?? []), {path:"new"}].map(p => <Button key={p.path} size="sm" className="justify-start"
+                  variant={path === p.path ? "secondary" : "ghost"} isDisabled={busy}
                   onPress={() => { select(p); report(""); }}>
-                  {p === "new" ? <><Plus size={15} />新建画布</> : p.slice(0, -5)}
+                  {p.path === "new" ? <><Plus size={15} />新建画布</> : p.path.slice(0, -5)}
                 </Button>)}
               </div>
               {path === "new" && <TextField autoFocus isDisabled={busy} value={name} onChange={rename}>
