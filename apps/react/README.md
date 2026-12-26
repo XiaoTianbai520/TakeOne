@@ -50,7 +50,13 @@
 - `POST /api/asset-library/my-uploads` 以项目作用域发起私人上传，传 fileName、mimeType、sizeBytes、idempotencyKey，复用 uploads 的分片、续期、完成和中止。原 `POST /uploads` 保持既有项目共享/个人上传语义。项目共享记录继续按项目权限读取，其上传来源只在上传人本人的列表出现。
 - `GET /api/asset-library/my-uploads` 可传 projectId、mediaType（image/video/audio）、page（从 0 开始）、size（1–100），返回 items、total、page、size。`GET /api/asset-library/my-uploads/{assetId}` 返回 `Upload` 展示字段。历史缺失原文件名时明确显示未记录。探测失败时不伪造时长、尺寸或采样率。
 - 放入画布、个人保存与历史参考使用 `Upload.id` 和 `version`。后端按 ID 排序加锁并复核来源权限、版本、分享确认，创建独立持有引用的副本。私人上传记录的 `AssetRow.privateUpload()` 为真，通用复制入口不能直接公开原件。新建副本和生成物传 false。个人副本应独立保存原文件名和采样率等属性。
-- 新增「我保存的」时从 `library/dialog.tsx` 的“素材来源”切换内容。列表底部 `selected` 为勾选顺序，`library/detail.tsx` 中 `MediaInfo` 提供上传与生成作品共用的媒体预览和操作入口。
+
+## 我保存的
+
+- 从「我上传的」详情或底部勾选栏点击「保存到素材库」。选择或新建个人文件夹，每份可独立命名。批次内及同文件夹内重名均提示改名，不覆盖。个人详情可移动或重命名，预览、下载和「添加到画布」只使用个人身份及版本。
+- React 的 `library/personal.tsx` 提供 `FolderPicker`（`value` 和 `onChange` 传文件夹 ID 或 `root`，筛选模式另有 `all`）及 `PersonalButton`。个人媒体使用 `GET /api/asset-library/saved` 的 `folderId`、`mediaType`、`page`、`size` 筛选，详情为 `GET /api/asset-library/saved/{id}`。独立查询不依赖当前项目列表。改名或移动沿用 `PATCH /api/asset-library/assets/{id}` 及 `expectedVersion`。
+- `POST /api/asset-library/saved` 接收 `{folderId,idempotencyKey,sources:[{id,version,name}]}`。目前只接受本人仍有权访问的成功上传。按用户和请求体重放相同批次，任何一份失效则整批失败。副本独立持有文件及原文件属性，删除原上传或退出项目不影响本人访问。
+- 完整主体应独立校验名称、归属及组成，在保存事务内复用 `PersonalMediaService.lockFolder(user, folderId)`，不能把组成物当个人媒体单独列出。保存生成作品时应在 `PersonalMediaService.save` 分开鉴权和锁定生成来源，在 `persist` 同一事务写入作品、直接参考与快照。不要放宽上传来源授权，也不要接受客户端提供的对象键。
 
 ## 生成历史与原始提示词
 
@@ -77,11 +83,17 @@
 
 从左侧「添加主体节点」或画布创建菜单新建主体。空节点可随画布保存，点击「添加素材」编辑名称、类型和描述，选「保存草稿」可先只保留资料。在「当前画布」选择图片或直接将上游图片输出拖到主体输入。也可在设置中从「我上传的」「生成历史」按名称筛选，逐张选择要放入的图片。第一张为主图，可另加三张辅助图。选择「设为主图」会把原主图留在辅助图中。点「保存」一次应用全部更改，涉及素材放入时再核对可见范围。取消设置不创建节点或连线。生成作品、个人另存和整份主体导入分别使用各自入口。
 
-- `canvas/subject.ts` 的 `subjectOf` 读取主体草稿和完整主体，`completeSubject` 仅返回完整主体。节点是 `{type:"subjectNode", id, data:{label, subject:{category:"角色", description:"", images:[{sourceId, file:{url,mimeType}}]}}}`。名称使用统一的节点标题，去除首尾空白后 1–20 个 Unicode 码点。描述最多 1000 个码点。类型使用中文七个固定值，仅用于展示和筛选。空数组为草稿，无输出。图片顺序决定主辅，图片引用不接受描述等扩展字段。
-- 已有图片输入边为 `{source:sourceId,target:id,sourceHandle:"image",targetHandle:"in"}`。每个来源节点至多一条。选择现有上游时用 `imageOf` 获取预览与固定引用，`connectSubject` 追加输入，`applySubject` 重建该节点输入边，`removeSubjectInput` 区分主图和辅助图。完整主体的输出端口为 `subject`。输出绑定和提及需按画布文件与主体节点 ID 识别，不能按名称、图片 ID 或文件相同合并。
+- `canvas/subject.ts` 的 `subjectOf` 读取主体草稿和完整主体，`completeSubject` 仅返回完整主体。节点是 `{type:"subjectNode", id, data:{label, subject:{category:"角色", description:"", images:[{sourceId, file:{url,mimeType}}]}}}`。名称使用统一的节点标题，去除首尾空白后 1–20 个 Unicode 码点。描述最多 1000 个码点。类型使用中文七个固定值，仅用于展示和筛选。没有图片和视频时为草稿，无输出。图片顺序决定主辅，图片引用不接受描述等扩展字段。
+- 已有图片输入边为 `{source:sourceId,target:id,sourceHandle:"image",targetHandle:"in"}`。每个来源节点至多一条。选择现有上游时用 `referenceOf` 获取预览与固定引用，`connectSubject` 追加输入，`applySubject` 重建该节点输入边，`removeSubjectInput` 区分主图和辅助图。完整主体的输出端口为 `subject`。输出绑定和提及需按画布文件与主体节点 ID 识别，不能按名称、图片 ID 或文件相同合并。
 - 从库中逐份加入参考时，`PlacementDialog` 使用可选 `subjectEdit: {targetId,label,subject}`。新选项以 `{placement:0}` 等从零连续编号的占位项表示，顺序对应预检的 `sources`。已有项仍是 `{sourceId,file}`。只允许既有画布并传 `expectedRevision`。确认后 `SubjectPlacement` 将新图片放在主体左侧，解析引用、组装和连线与画布写入同一事务。整份主体导入、历史恢复应单独建立自带组成的副本，不使用这一逐份放入接口。
 - `CanvasSubjects.validateDetails` 校验基本字段，`CanvasSubjects.validate` 校验每一处输入和已选图片，`CanvasMedia.reconcile` 在文件写入事务核对并持有图片。引用只读路径以 `assets/canvas-media/` 开头，后面是业务媒体 ID。放入的原图沿用本画布的媒体 ID。上游任务按项目内已发布的生成产物 ID 固定选中结果，截帧从本项目 `assets/<uuid>/frame.png` 的初始版本建立持有，ID 为 `f-` 加去连字符的 UUID。个人保存、生成快照和助手应按当前成员权限、文件版本、节点 ID、引用顺序、媒体 ID 和 MIME 重新核验，将实际需要保留的全部组成独立持有。V89 将工作区历史版本加入清理保护，项目级清理同样核对引用。
 - `tests/e2e/react/subject.spec.ts` 覆盖公开写入接口、真实拖线、选择与复制、深浅主题和截帧持有。原型分支 `codex/64-89-prototype` 比较并排、上下和折叠布局，采用并排以便同时查看资料与参考顺序。
+
+## 主体音色与独立视频
+
+- 主体设置先选图片或独立视频。图片可附加一段 2–5 秒音色，视频须为 2–15 秒且不接受其他素材。波形可以点击定位。在设置中移除主图后第一张辅助图递补，末图移除后暂留音色，补图才能保存，清除音色后方可改用视频。取消还原原状。原型分支 `codex/64-90-prototype` 采用图片下方的波形预览。
+- `subject.images` 仍是数组，`voice` 和 `video` 是可选单项，格式同图片 `{sourceId,file:{url,mimeType}}`。独立视频的 images 为空。成员顺序为图片、音色或单独视频，前端用 `subjectReferences(subject)`，服务端用 `CanvasSubjects.references(subject)`。逐份放入的占位项按此顺序编号，连线端口为 image、audio、video。以 `completeSubject(node)` 判定是否可引用。
+- 上游节点媒体值、生成任务结果及历史列表中的 `durationMs` 供筛选。服务端按上传或生成时 FFprobe 实测的毫秒数复核，未探测到时长时禁止用于限时参考。V90 在 `canvas_media.duration_ms` 保存副本时长，新增持有和复制时请随内容传递服务端记录，勿从画布 JSON 取值。主体音视频浏览器用例需 PATH 中有 FFmpeg、FFprobe。
 
 ## 媒体节点与详情
 

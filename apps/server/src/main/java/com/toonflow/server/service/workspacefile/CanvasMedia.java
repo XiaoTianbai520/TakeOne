@@ -40,12 +40,12 @@ public class CanvasMedia {
     }
 
     /** 仅在调用方已锁定、核验业务来源及目标画布的写事务中调用。 */
-    public String hold(String fileId, String objectKey, String mimeType, long size, String sha256) {
+    public String hold(String fileId, String objectKey, String mimeType, long size, String sha256, Long durationMs) {
         String id = UUID.randomUUID().toString();
         jdbc.getJdbcTemplate().update("""
-                INSERT INTO canvas_media(file_id, media_id, object_key, mime_type, size_bytes, sha256)
-                VALUES (?,?,?,?,?,?)
-                """, fileId, id, objectKey, mimeType, size, sha256);
+                INSERT INTO canvas_media(file_id, media_id, object_key, mime_type, size_bytes, sha256, duration_ms)
+                VALUES (?,?,?,?,?,?,?)
+                """, fileId, id, objectKey, mimeType, size, sha256, durationMs);
         return PREFIX + id;
     }
 
@@ -80,8 +80,8 @@ public class CanvasMedia {
         if (!"canvas".equals(source.kind())) return;
         lockFile(source.id(), source.projectId(), source.logicalPath(), source.revision());
         jdbc.update("""
-                INSERT INTO canvas_media(file_id, media_id, object_key, mime_type, size_bytes, sha256)
-                SELECT :target, media_id, object_key, mime_type, size_bytes, sha256 FROM canvas_media
+                INSERT INTO canvas_media(file_id, media_id, object_key, mime_type, size_bytes, sha256, duration_ms)
+                SELECT :target, media_id, object_key, mime_type, size_bytes, sha256, duration_ms FROM canvas_media
                 WHERE file_id=:source AND undo_until IS NULL
                 """, Map.of("source", source.id(), "target", newId));
     }
@@ -157,9 +157,14 @@ public class CanvasMedia {
         if (!required.isEmpty()) {
             params.put("ids", required.keySet());
             var held = jdbc.query("""
-                    SELECT media_id, mime_type FROM canvas_media WHERE file_id=:file AND media_id IN (:ids)
+                    SELECT media_id, mime_type, duration_ms FROM canvas_media WHERE file_id=:file AND media_id IN (:ids)
                       AND (undo_until IS NULL OR undo_until > now()) ORDER BY media_id FOR UPDATE
-                    """, params, (rs, i) -> Map.entry(rs.getString(1), rs.getString(2)));
+                    """, params, (rs, i) -> {
+                String id = rs.getString(1);
+                String timed = holds.timed().get(id);
+                if (timed != null) CanvasSubjects.validateDuration(timed, rs.getObject(3, Long.class));
+                return Map.entry(id, rs.getString(2));
+            });
             if (held.size() != required.size() || held.stream().anyMatch(
                     item -> !item.getValue().equals(required.get(item.getKey())))) {
                 throw invalid("画布媒体引用已失效或不属于此画布，请重新添加");
@@ -175,8 +180,8 @@ public class CanvasMedia {
     // 其后沿用本画布独立持有的不可变字节，历史移除后仍可读取。最终统一核对媒体 ID 与 MIME。
     private void holdGenerated(String fileId, Set<String> ids) {
         jdbc.update("""
-                INSERT INTO canvas_media(file_id, media_id, object_key, mime_type, size_bytes, sha256)
-                SELECT f.id, a.id, a.object_key, a.mime_type, a.size_bytes, a.sha256 FROM workspace_file f
+                INSERT INTO canvas_media(file_id, media_id, object_key, mime_type, size_bytes, sha256, duration_ms)
+                SELECT f.id, a.id, a.object_key, a.mime_type, a.size_bytes, a.sha256, a.duration_ms FROM workspace_file f
                 JOIN asset_item a ON a.project_id=f.project_id
                 WHERE f.id=:file AND a.id IN (:ids) AND a.scope='project' AND a.origin='generated'
                   AND a.status='ready' AND a.deleted_at IS NULL AND a.generation_output_index IS NOT NULL

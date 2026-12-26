@@ -90,7 +90,7 @@ public class CanvasPlacementService {
         verifyPlan(plan, access.projectName(), audience);
         return new Plan(plan.token(), plan.name(), path, audience.size(), sharing,
                 rows.stream().map(AssetRow::displayName).toList(), request.subjectEdit() == null
-                        ? List.of() : List.of("组装主体「" + request.subjectEdit().label() + "」的图片参考"));
+                        ? List.of() : List.of(request.subjectEdit().summary()));
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -125,6 +125,7 @@ public class CanvasPlacementService {
         for (int i = 0; i < checked.size(); i++) {
             if (!locked.get(i).objectKey().equals(checked.get(i).objectKey())) throw conflict("原件内容已变更");
         }
+        if (request.subjectEdit() != null) request.subjectEdit().check(request, locked);
         Result result = append(user, request, plan.fileId(), locked);
         jdbc.update("UPDATE canvas_placement SET result_json=? WHERE token=?",
                 mapper.writeValueAsString(result), confirmation.token());
@@ -212,7 +213,7 @@ public class CanvasPlacementService {
             String base = source.displayName();
             int dot = base.lastIndexOf('.');
             if (dot > 0 && !base.substring(0, dot).isBlank()) base = base.substring(0, dot).strip();
-            String url = media.hold(fileId, source.objectKey(), source.mimeType(), source.sizeBytes(), source.sha256());
+            String url = media.hold(fileId, source.objectKey(), source.mimeType(), source.sizeBytes(), source.sha256(), source.durationMs());
             while (occupied(nodes, x, y)) {
                 if (subject == null) x += 336;
                 else y += 400;
@@ -220,8 +221,9 @@ public class CanvasPlacementService {
             ObjectNode node = nodes.addObject().put("id", id).put("type", type + "Node");
             node.putObject("position").put("x", x).put("y", y);
             ObjectNode data = node.putObject("data").put("label", CanvasMedia.allocate(names, base));
-            data.putObject("outputs").putObject(type).put("dataType", type.toUpperCase(Locale.ROOT))
+            var value = data.putObject("outputs").putObject(type).put("dataType", type.toUpperCase(Locale.ROOT))
                     .putObject("value").put("url", url).put("mimeType", source.mimeType());
+            if (source.durationMs() != null) value.put("durationMs", source.durationMs());
             ids.add(id);
         }
         if (subject != null) edit.attach(document, subject, ids);

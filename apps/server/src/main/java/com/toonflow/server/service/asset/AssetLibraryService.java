@@ -46,9 +46,7 @@ import com.toonflow.server.service.asset.AssetRepository.Filter;
 import com.toonflow.server.service.asset.AssetRepository.FolderCountRow;
 import com.toonflow.server.service.asset.AssetRepository.FolderRow;
 import com.toonflow.server.service.asset.AssetRepository.UploadRow;
-import com.toonflow.server.service.composition.CompositionMediaTools;
 import com.toonflow.server.service.composition.CompositionMediaTools.MediaInfo;
-import com.toonflow.server.service.ffmpeg.FfmpegExecuteService;
 import com.toonflow.server.service.workspace.ProjectAccess;
 import com.toonflow.server.service.workspace.ProjectAccessService;
 import com.toonflow.server.storage.ObjectStorage;
@@ -63,8 +61,6 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
@@ -145,8 +141,7 @@ public class AssetLibraryService {
             Map.entry("size", "a.size_bytes DESC, a.id ASC"));
 
     private final AssetRepository repository;
-    private final CompositionMediaTools mediaTools;
-    private final FfmpegExecuteService ffmpeg;
+    private final AssetMediaProbe mediaProbe;
     private final ObjectStorage storage;
     private final StorageProperties properties;
     private final ProjectAccessService projectAccessService;
@@ -175,9 +170,8 @@ public class AssetLibraryService {
     public AssetLibraryService(AssetRepository repository, ObjectStorage storage, StorageProperties properties,
             ProjectAccessService projectAccessService, ObjectMapper objectMapper,
             PlatformTransactionManager transactionManager, AssetDeleteService deleteService,
-            WorkflowSnapshotService workflowSnapshotService, CompositionMediaTools mediaTools, FfmpegExecuteService ffmpeg) {
-        this.mediaTools = mediaTools;
-        this.ffmpeg = ffmpeg;
+            WorkflowSnapshotService workflowSnapshotService, AssetMediaProbe mediaProbe) {
+        this.mediaProbe = mediaProbe;
         this.repository = repository;
         this.storage = storage;
         this.properties = properties;
@@ -494,12 +488,12 @@ public class AssetLibraryService {
     }
 
     /** 串行化同一作用域 + 文件夹 + 显示名上的查重与写入（需在事务内调用）。 */
-    private void lockAssetName(Access access, String folderId, String displayName) {
+    void lockAssetName(Access access, String folderId, String displayName) {
         repository.lockAssetName(assetNameKey(access, folderId, displayName));
     }
 
     /** 同一素材空间、同一文件夹下不允许同名（不区分大小写），避免导入或改名静默覆盖已有素材。 */
-    private void assertNoAssetNameConflict(Access access, String folderId, String displayName, String excludeAssetId,
+    void assertNoAssetNameConflict(Access access, String folderId, String displayName, String excludeAssetId,
             OffsetDateTime now) {
         String conflict = repository.findConflictingAsset(access.scope(), ownerKey(access), projectKey(access),
                 folderId, displayName, excludeAssetId, now);
@@ -872,8 +866,8 @@ public class AssetLibraryService {
                 previewKey = null;
             }
         }
-        MediaInfo info = ("video".equals(actualMediaType) || "audio".equals(actualMediaType))
-                ? probeUpload(upload) : null;
+        String probeKey = upload.stagingKey();
+        MediaInfo info = mediaProbe.inspect(actualMediaType, () -> storage.open(probeKey));
         if (info != null && "video".equals(actualMediaType)) {
             width = info.width();
             height = info.height();
@@ -961,26 +955,6 @@ public class AssetLibraryService {
             }
         }
         failMultipartUpload(upload, asset);
-    }
-
-    /** 可选探测与图片派生一样，失败时保留原始文件，不推测尺寸、时长或采样率。 */
-    private MediaInfo probeUpload(UploadRow upload) {
-        try {
-            Path ffprobe = ffmpeg.requireTools().ffprobe();
-            Path temp = Files.createTempFile("takeone-media-", ".bin");
-            try {
-                try (InputStream input = storage.open(upload.stagingKey());
-                        var output = Files.newOutputStream(temp)) {
-                    input.transferTo(output);
-                }
-                return mediaTools.probe(ffprobe, temp, 15_000L);
-            } finally {
-                Files.deleteIfExists(temp);
-            }
-        } catch (IOException | RuntimeException exception) {
-            log.warn("素材 {} 媒体探测不可用: {}", upload.assetId(), exception.getClass().getSimpleName());
-            return null;
-        }
     }
 
     // ------------------------------------------------------------------ read / list
@@ -2012,7 +1986,7 @@ public class AssetLibraryService {
         return folder;
     }
 
-    private String resolveFolderForWrite(Access access, String rawFolderId) {
+    String resolveFolderForWrite(Access access, String rawFolderId) {
         if (rawFolderId == null || rawFolderId.isBlank() || "root".equals(rawFolderId.trim())) {
             return null;
         }

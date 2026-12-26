@@ -175,6 +175,103 @@ class ProjectAssetScopeIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(detail.data().path("sampleRateHz").asInt()).isEqualTo(8000);
     }
 
+    private static final String SAVED = "/api/asset-library/saved";
+
+    @Test
+    void personalMediaSurvivesRevocationAndDeletionOfOriginals() throws Exception {
+        long first = createProject(alice, "来源甲");
+        long second = createProject(alice, "来源乙");
+        addMember(alice, first, carolName, "editor");
+        addMember(alice, second, carolName, "editor");
+        byte[] image = png(50, 30, Color.GREEN);
+        var one = privateUpload(carol, first, "海岸.png", image);
+        var two = privateUpload(carol, second, "海岸.png", image);
+        String folder = createFolder(carol, "personal", null, "外景-" + marker());
+        String list = SAVED + "?folderId=" + folder;
+        var before = carol.request("GET", list, null);
+        assertThat(before.status()).as(before.raw()).isEqualTo(200);
+        assertThat(before.data().path("total").asLong()).isZero();
+        var batch = Map.of("folderId", folder, "idempotencyKey", marker(), "sources", List.of(
+                Map.of("id", one.get("id"), "version", one.get("version"), "name", "海岸.png"),
+                Map.of("id", two.get("id"), "version", two.get("version"), "name", "夕阳.png")));
+        var saved = carol.request("POST", SAVED, batch);
+        assertThat(saved.status()).as(saved.raw()).isEqualTo(200);
+        String id = saved.data().get(0).path("id").asText();
+        String sunset = saved.data().get(1).path("id").asText();
+        assertThat(id).isNotEqualTo(one.get("id").asText());
+        assertThat(carol.request("POST", SAVED, batch).data()).isEqualTo(saved.data());
+        assertThat(carol.request("GET", list, null).data().path("total").asLong()).isEqualTo(2);
+        assertOk(confirmedDelete(carol, one.get("id").asText()));
+        assertThat(alice.request("DELETE", "/api/workspaces/projects/" + second + "/members/" + carolId,
+                null).status()).isEqualTo(200);
+        for (String copy : List.of(id, sunset)) {
+            var detail = carol.request("GET", SAVED + "/" + copy, null).data();
+            assertThat(detail.path("fileName").asText()).isEqualTo("海岸.png");
+            assertThat(detail.path("folderId").asText()).isEqualTo(folder);
+            assertThat(detail.path("savedAt").asText()).isNotBlank();
+            assertThat(detail.path("width").asInt()).isEqualTo(50);
+            assertThat(detail.path("height").asInt()).isEqualTo(30);
+            assertThat(detail.path("sizeBytes").asLong()).isEqualTo(image.length);
+            assertThat(detail.toString()).doesNotContain("objectKey", "projectId", "sourceAssetId");
+            String item = "/api/asset-library/assets/" + copy;
+            assertBytesEqual(api(carol, "GET", item + "/raw", null, null).body(), image);
+            assertThat(alice.request("GET", SAVED + "/" + copy, null).status()).isEqualTo(404);
+            assertThat(api(alice, "GET", item + "/raw", null, null).status()).isEqualTo(404);
+            assertThat(alice.request("POST", item + "/delete-confirmation", null).status()).isEqualTo(404);
+            assertThat(alice.request("PATCH", item, Map.of("name", "覆盖", "expectedVersion", 1)).status()).isEqualTo(404);
+        }
+        String path = "/api/asset-library/assets/" + sunset;
+        assertThat(carol.request("PATCH", path, Map.of("expectedVersion", 1, "name", "海岸.png")).status())
+                .isEqualTo(409);
+        var move = Map.of("expectedVersion", 1, "name", "傍晚.png", "folderId", "root");
+        assertThat(carol.request("PATCH", path, move).status()).isEqualTo(200);
+        assertThat(carol.request("PATCH", path, move).status()).isEqualTo(409);
+        assertThat(carol.request("GET", list, null).data().path("total").asLong()).isOne();
+        var moved = carol.request("GET", SAVED + "/" + sunset, null).data();
+        assertThat(moved.path("displayName").asText()).isEqualTo("傍晚.png");
+        assertThat(moved.path("fileName").asText()).isEqualTo("海岸.png");
+        assertThat(moved.get("savedAt")).isEqualTo(saved.data().get(1).get("savedAt"));
+    }
+
+    @Test
+    void personalSaveRejectsForgedReferencesAndRollsBackTheWholeBatch() throws Exception {
+        long project = createProject(alice, "个人批量保存");
+        addMember(alice, project, bobName, "manager");
+        byte[] bytes = png(12, 12, Color.GRAY);
+        var mine = privateUpload(bob, project, "窗.png", bytes);
+        var other = privateUpload(alice, project, "海.png", bytes);
+        String folder = createFolder(bob, "personal", null, "待选-" + marker());
+        var source = Map.of("id", mine.get("id"), "version", mine.get("version"), "name", "窗.png");
+        var forbidden = Map.of("id", other.get("id"), "version", other.get("version"), "name", "海.png");
+        String key = java.util.UUID.randomUUID().toString();
+        assertThat(alice.request("GET", SAVED + "?folderId=" + folder, null).status()).isEqualTo(404);
+        assertThat(alice.request("POST", SAVED, Map.of("idempotencyKey", key, "folderId", folder,
+                "sources", List.of(forbidden))).status()).isEqualTo(404);
+        assertThat(bob.request("POST", SAVED, Map.of("idempotencyKey", key, "folderId", folder,
+                "sources", List.of(source, forbidden))).status()).isEqualTo(404);
+        assertThat(bob.request("POST", SAVED, Map.of("idempotencyKey", key, "folderId", folder,
+                "sources", List.of(Map.of("id", mine.get("id"), "version", 42, "name", "窗.png")))).status())
+                .isEqualTo(409);
+        assertThat(bob.request("POST", SAVED, Map.of("idempotencyKey", key, "folderId", folder,
+                "sources", List.of(Map.of("id", mine.get("id"), "version", mine.get("version"), "name", "窗.png",
+                        "objectKey", "other/file")))).status()).isEqualTo(400);
+        assertThat(bob.request("GET", SAVED + "?folderId=" + folder, null).data().path("total").asInt()).isZero();
+        var request = Map.of("idempotencyKey", key, "folderId", folder, "sources", List.of(source));
+        var response = bob.request("POST", SAVED, request);
+        assertThat(response.status()).as(response.raw()).isEqualTo(200);
+        String id = response.data().get(0).path("id").asText();
+        assertThat(alice.request("POST", "/api/asset-library/assets/" + id + "/content-updates",
+                Map.of("expectedVersion", 1, "fileName", "窗.png", "mimeType", "image/png", "sizeBytes", bytes.length))
+                .status()).isEqualTo(404);
+        assertThat(bob.request("POST", SAVED, Map.of("idempotencyKey", key, "sources", List.of(source)))
+                .status()).isEqualTo(409);
+        assertOk(confirmedDelete(bob, id));
+        assertThat(bob.request("POST", SAVED, request).status()).isNotEqualTo(200);
+        assertThat(bob.request("GET", SAVED + "?folderId=" + folder, null).data().path("total").asInt()).isZero();
+        assertBytesEqual(api(bob, "GET", "/api/asset-library/assets/" + mine.get("id").asText() + "/raw", null, null)
+                .body(), bytes);
+    }
+
     private static final String PLACEMENTS = "/api/asset-library/placements";
 
     @Test

@@ -3,7 +3,7 @@ import type { MediaModel } from "../mediaModels";
 import type { CanvasDocument, CanvasNode } from "./files";
 import { mapMentions, promptOf } from "./mentions";
 import { label } from "./node";
-import { imageOf } from "./subject";
+import { referenceOf } from "./subject";
 
 type Image = { sourceId: string; name: string; file: NodeMediaValue; role: string };
 
@@ -22,8 +22,8 @@ export function referenceInput(doc: CanvasDocument, node: CanvasNode, model?: Me
       return text;
     }
     const name = label(source);
-    const image = imageOf(source);
-    if (!image || model?.type !== "image") {
+    const image = referenceOf(source);
+    if (image?.kind !== "image" || model?.type !== "image") {
       problem ||= "当前模型尚未适配参考「" + name + "」";
       return text;
     }

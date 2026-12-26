@@ -16,8 +16,10 @@ function Detail({ node, close }: { node: CanvasNode; close: () => void }) {
         <Modal.Heading className="break-all pr-10">{label(node)}</Modal.Heading>
         <div className="grid gap-3 whitespace-pre-wrap break-all">
           {subject ? <>
-            <p>{subject.category} · {subject.description}</p>
+            <p>{subject.category}{subject.description && " · " + subject.description}</p>
+            {subject.video && <MediaPreview file={subject.video.file} output="video" name="独立视频" />}
             {subject.images.map(({file}, i) => <MediaPreview key={file.url + i} file={file} output="image" name={i ? "辅助图 " + i : "主图"} />)}
+            {subject.voice && <MediaPreview file={subject.voice.file} output="audio" name="音色" />}
           </> : <Preview node={node} />}
         </div>
       </Modal.Dialog>

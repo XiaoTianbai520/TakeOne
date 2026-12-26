@@ -1,21 +1,22 @@
 import { Button } from "@heroui/react";
 import { Copy } from "lucide-react";
 import { useState } from "react";
+import type { Saved } from "./personal";
 import { mediaNames, type Upload } from "./upload";
 
 export const generationUrl = "/api/asset-library/generation-history";
 
 type Generation = Pick<Upload, "id" | "version" | "projectId" | "projectName" | "displayName" |
-  "mediaType" | "mimeType" | "hasThumbnail"> & {
+  "mediaType" | "mimeType" | "durationMs" | "hasThumbnail"> & {
   creator: string | null;
   assistant: boolean;
   generatedAt: string;
 };
 
-export type MediaItem = Generation | Upload;
+export type MediaItem = Generation | Upload | Saved;
 
 export function itemName(item: MediaItem) {
-  return "fileName" in item && item.fileName ? item.fileName : item.displayName;
+  return "uploadedAt" in item && item.fileName ? item.fileName : item.displayName;
 }
 
 const parameters = {
