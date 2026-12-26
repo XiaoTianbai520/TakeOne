@@ -1,6 +1,5 @@
 import { createServer } from "node:http";
 import { readFileSync } from "node:fs";
-import { execFileSync } from "node:child_process";
 import { expect, test, type Page } from "@playwright/test";
 import { configuredMember } from "./account";
 import { placeFixtures, uploadFixture } from "./placement";
@@ -14,16 +13,14 @@ async function setup(page: Page, username: string, library = false) {
     params, data: Buffer.from(JSON.stringify(data)), headers: { "Content-Type": "application/octet-stream" },
   })).status();
   const sources = [await uploadFixture(page, projectId, "正面.png")];
-  for (const seconds of [1.9, 2, 5, 5.1, 1.9, 2, 15, 15.1]) {
-    const audio = sources.length <= 4;
-    const type = audio ? "wav" : "webm";
-    // 将容器封装到可寻址文件，确保 FFmpeg 能回填时长，管道输出可能缺少该元数据。
-    const path = test.info().outputPath("sample-" + seconds + "." + type);
-    execFileSync("ffmpeg", ["-v", "error", "-f", "lavfi", "-i",
-      audio ? "sine=sample_rate=8000" : "color=blue:s=48x48:r=10", "-t", String(seconds),
-      ...(audio ? [] : ["-c:v", "libvpx"]), "-f", type, path]);
-    const bytes = readFileSync(path);
-    sources.push(await uploadFixture(page, projectId, "样本" + seconds + "." + type, bytes, (audio ? "audio/" : "video/") + type));
+  // FFmpeg 生成的 8 kHz 单音与 10 fps 蓝屏，按实际文件探测时长，不依赖客户端标注。
+  for (const [kind, format, seconds] of [
+    ["audio", "ogg", [1.9, 2, 5, 5.1]], ["video", "webm", [1.9, 2, 15, 15.1]],
+  ] as const) {
+    for (const t of seconds) {
+      const path = "tests/e2e/react/fixtures/" + (kind === "audio" ? "tone-" : "blue-") + t + "." + format;
+      sources.push(await uploadFixture(page, projectId, "样本" + t + "." + format, readFileSync(path), kind + "/" + format));
+    }
   }
   await placeFixtures(page, projectId, params.path, library ? sources.slice(0, 1) : sources, true);
   return { projectId, read, write };
@@ -79,9 +76,9 @@ test("主体音视频在设置中试听、递补主图、取消暂存和切换�
   await button("我上传的").click();
   await button("添加 侧面.png").click();
   await voice.click();
-  for (const t of [1.9, 5.1]) await expect(button("添加 样本" + t + ".wav")).toBeDisabled();
-  await expect(button("添加 样本5.wav")).toBeEnabled();
-  await button("添加 样本2.wav").click();
+  for (const t of [1.9, 5.1]) await expect(button("添加 样本" + t + ".ogg")).toBeDisabled();
+  await expect(button("添加 样本5.ogg")).toBeEnabled();
+  await button("添加 样本2.ogg").click();
   const wave = panel.getByRole("slider", {name: "音频波形"});
   await expect(wave).toHaveAttribute("aria-disabled", "false");
   await wave.click();
