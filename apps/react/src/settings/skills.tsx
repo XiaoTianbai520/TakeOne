@@ -2,6 +2,7 @@ import { Button, Input, Label, Switch } from "@heroui/react";
 import { useQuery } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import { useLocation } from "react-router-dom";
+import { useProjects } from "../projects";
 import { api, errorText, queryClient, request, useUser, type AuthUser } from "../session";
 import { SkillFiles } from "./skillFiles";
 
@@ -19,12 +20,8 @@ export function Skills() {
 
 function SkillScope({ projectId }: { projectId?: number }) {
   const [shared, setShared] = useState(false);
-  const user = useUser();
-  const project = useQuery({
-    queryKey: ["skillProject", user.id, projectId],
-    enabled: shared && !!projectId,
-    queryFn: ({ signal }) => request<{ role: string }>({ url: "/api/workspaces/check", params: { projectId }, signal }),
-  });
+  const projects = useProjects();
+  const project = projects.data?.find(item => item.id === projectId);
   const target: SkillTarget = shared && projectId ? { scope: "project", projectId } : personal;
   return <div className="grid gap-4 text-sm">
     {projectId && <Switch isSelected={shared} onChange={setShared}>
@@ -34,8 +31,8 @@ function SkillScope({ projectId }: { projectId?: number }) {
       </Switch.Content>
     </Switch>}
     {shared && <p className="text-muted">在此安装的技能由当前项目成员共享。项目技能优先于同名个人和内置技能。</p>}
-    {shared && project.isError ? <p role="alert">{errorText(project.error)}</p>
-      : <SkillList key={target.scope} target={target} manager={["owner", "manager"].includes(project.data?.role ?? "")} />}
+    {shared && !project ? <p role="alert">当前项目不可用</p>
+      : <SkillList key={target.scope} target={target} manager={project?.role === "owner" || project?.role === "manager"} />}
   </div>;
 }
 
