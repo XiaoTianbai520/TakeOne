@@ -274,14 +274,41 @@ test("助手按剧本缺必要图片时保留音色，重试后仍缺音色时�
     s.errors.add("/audio");
     let fail!: () => void;
     s.delays.set("/audio", new Promise<void>(resolve=>fail=resolve));
+    // 核对回执送达前先让页面查询一次。此时恢复键已保存，服务端还不能入队。
+    await expect(s.button("确认生成")).toBeVisible();
+    let resume!: () => void;
+    const firstLookup = new Promise<void>(resolve => resume=resolve);
+    await page.route("**/api/agent/canvasResult", async route => {
+      await firstLookup;
+      await route.continue();
+    }, {times:1});
+    let lookupKey: string | null = null;
     const running = page.waitForResponse(async response => {
-      if (!response.url().includes("/api/ai/media/tasks/by-key?")) return false;
-      const task = (await response.json()).data;
-      return task.mediaType === "audio" && ["pending","running"].includes(task.status);
+      const url = new URL(response.url());
+      if (url.pathname !== "/api/ai/media/tasks/by-key") return false;
+      expect(url.searchParams.get("projectId")).toBe(String(s.projectId));
+      const key = url.searchParams.get("idempotencyKey");
+      const body = await response.json();
+      if (response.status() === 404) {
+        expect(body).toMatchObject({code:404, data:null, message:"媒体生成任务不存在"});
+        lookupKey ??= key;
+        expect(key).toBe(lookupKey);
+        resume();
+        return false;
+      }
+      expect(response.status()).toBe(200);
+      expect(body).toMatchObject({code:200, data:{mediaType:expect.any(String), status:expect.any(String)}});
+      return key === lookupKey && body.data.mediaType === "audio" && ["pending","running"].includes(body.data.status);
     });
-    await s.button("确认生成").click();
-    await running;
-    fail();
+    try {
+      await s.button("确认生成").click();
+      await running;
+      expect(lookupKey).toBeTruthy();
+      expect((await s.read()).nodes[4].data.generation.key).toBe(lookupKey);
+    } finally {
+      resume();
+      fail();
+    }
     await expect.poll(()=>s.results.length,{timeout:30000}).toBe(5);
     await expect(s.button("确认生成")).toBeVisible();
     // 用户可在确认卡上停留到上一个失败节点保存完，不能因轮询晚到而使重试失效。
