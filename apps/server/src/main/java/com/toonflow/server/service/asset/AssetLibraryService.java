@@ -494,12 +494,12 @@ public class AssetLibraryService {
     }
 
     /** 串行化同一作用域 + 文件夹 + 显示名上的查重与写入（需在事务内调用）。 */
-    private void lockAssetName(Access access, String folderId, String displayName) {
+    void lockAssetName(Access access, String folderId, String displayName) {
         repository.lockAssetName(assetNameKey(access, folderId, displayName));
     }
 
     /** 同一素材空间、同一文件夹下不允许同名（不区分大小写），避免导入或改名静默覆盖已有素材。 */
-    private void assertNoAssetNameConflict(Access access, String folderId, String displayName, String excludeAssetId,
+    void assertNoAssetNameConflict(Access access, String folderId, String displayName, String excludeAssetId,
             OffsetDateTime now) {
         String conflict = repository.findConflictingAsset(access.scope(), ownerKey(access), projectKey(access),
                 folderId, displayName, excludeAssetId, now);
@@ -2012,7 +2012,7 @@ public class AssetLibraryService {
         return folder;
     }
 
-    private String resolveFolderForWrite(Access access, String rawFolderId) {
+    String resolveFolderForWrite(Access access, String rawFolderId) {
         if (rawFolderId == null || rawFolderId.isBlank() || "root".equals(rawFolderId.trim())) {
             return null;
         }

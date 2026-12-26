@@ -1,4 +1,5 @@
 import { Modal } from "@heroui/react";
+import { PersonalButton, savedUrl, type Saved } from "./personal";
 import { MediaPlayer } from "../media/player";
 import { PlacementButton } from "./placement";
 import { useQuery } from "@tanstack/react-query";
@@ -7,31 +8,38 @@ import { errorText, request } from "../session";
 import { assetUrl, mediaNames, uploadsUrl, type Upload } from "./upload";
 import { generationFields, generationUrl, itemName, OriginalPrompt, type GenerationDetail } from "./history";
 
-export function MediaDetail({ id, generated, close }: { id: string; generated: boolean; close: () => void }) {
-  const title = generated ? "生成详情" : "上传详情";
-  const url = generated ? generationUrl : uploadsUrl;
+export function MediaDetail({ id, generated, saved, close, onEdited }: {
+  id: string; generated: boolean; saved?: boolean; close: () => void; onEdited: () => void;
+}) {
+  const title = saved ? "个人素材详情" : generated ? "生成详情" : "上传详情";
+  const url = saved ? savedUrl : generated ? generationUrl : uploadsUrl;
   const detail = useQuery({
     queryKey: [url, id], gcTime: 0,
-    queryFn: ({ signal }) => request<Upload | GenerationDetail>({ url: url + "/" + id, signal }),
+    queryFn: ({ signal }) => request<Upload | GenerationDetail | Saved>({ url: url + "/" + id, signal }),
   });
   return <Modal.Backdrop isOpen variant="opaque" onOpenChange={open => !open && close()}>
     <Modal.Container placement="center">
       <Modal.Dialog className="libraryDialog libraryDetail" aria-label={title}>
         <Modal.CloseTrigger aria-label="关闭详情" />
         {detail.isError ? <p role="alert" className="m-auto">{errorText(detail.error)}</p>
-          : detail.data ? <MediaInfo item={detail.data} /> : <p role="status" className="m-auto">正在读取{title}…</p>}
+          : detail.data ? <MediaInfo item={detail.data} onEdited={onEdited} /> : <p role="status" className="m-auto">正在读取{title}…</p>}
       </Modal.Dialog>
     </Modal.Container>
   </Modal.Backdrop>;
 }
 
-function MediaInfo({ item }: { item: Upload | GenerationDetail }) {
+function MediaInfo({ item, onEdited }: { item: Upload | GenerationDetail | Saved; onEdited: () => void }) {
   const name = itemName(item);
   const raw = assetUrl(item.id) + "/raw";
   const fields = "generatedAt" in item ? generationFields(item) : [
     ["原文件名", item.fileName ?? "未记录"],
-    ["上传人", item.uploader], ["来源项目", item.projectName],
-    ["上传时间", new Date(item.uploadedAt).toLocaleString("zh-CN", { hour12: false })],
+    ...("savedAt" in item ? [
+      ["保存时间", new Date(item.savedAt).toLocaleString("zh-CN", { hour12: false })],
+      ["个人文件夹", item.folderName ?? "根目录"],
+    ] : [
+      ["上传人", item.uploader], ["来源项目", item.projectName],
+      ["上传时间", new Date(item.uploadedAt).toLocaleString("zh-CN", { hour12: false })],
+    ]),
     ["文件类型", mediaNames[item.mediaType]], ["格式", item.mimeType],
     ["文件大小", item.sizeBytes.toLocaleString("zh-CN") + " 字节"],
     ["尺寸", item.width && item.height ? item.width + " × " + item.height : null],
@@ -54,6 +62,8 @@ function MediaInfo({ item }: { item: Upload | GenerationDetail }) {
         </div>)}
       </dl>
       <footer className="grid shrink-0 gap-2 border-t border-border p-5">
+        {"savedAt" in item && <PersonalButton item={item} onDone={onEdited} />}
+        {"uploadedAt" in item && <PersonalButton sources={[item]} />}
         <PlacementButton sources={[item]} />
         <a className="flex items-center justify-center gap-2 rounded-full bg-accent p-2 text-sm text-accent-foreground"
           href={raw} download={name}><Download size={16} />下载</a>
