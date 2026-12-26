@@ -523,6 +523,7 @@ public class WorkspaceFileService {
         cleanupOnOuterRollback(objectKey);
         try {
             FileRow row = tx.execute(status -> {
+                projects.lockMembership(pid, userId);
                 OffsetDateTime now = OffsetDateTime.now();
                 FileRow created = new FileRow(fileId.toString(), pid, p, kind, WorkspacePaths.nameOf(p), mimeType,
                         objectKey, bytes.length, 1L, sha, encoding, userId, userId, now, now);
@@ -563,6 +564,7 @@ public class WorkspaceFileService {
         cleanupOnOuterRollback(objectKey);
         try {
             Integer updated = tx.execute(status -> {
+                projects.lockMembership(pid, userId);
                 int rows = repo.updateFileOnRevision(pid, current.id(), path, expected, objectKey, newRevision,
                         bytes.length, sha, kind, mimeType, encoding, userId);
                 if (rows == 0) {
@@ -609,6 +611,7 @@ public class WorkspaceFileService {
         }
         try {
             tx.executeWithoutResult(status -> {
+                projects.lockMembership(pid, userId);
                 try {
                     repo.insertDirectory(new DirectoryRow(UUID.randomUUID().toString(), pid, p, WorkspacePaths.nameOf(p),
                             userId, userId, OffsetDateTime.now(), OffsetDateTime.now()));
@@ -648,6 +651,7 @@ public class WorkspaceFileService {
         }
         try {
             tx.executeWithoutResult(status -> {
+                projects.lockMembership(pid, userId);
                 if (srcFile.isPresent()) {
                     repo.updateFilePath(srcFile.get().id(), dst, WorkspacePaths.nameOf(dst), userId);
                 } else {
@@ -702,6 +706,7 @@ public class WorkspaceFileService {
         }
         try {
             tx.executeWithoutResult(status -> {
+                projects.lockMembership(pid, userId);
                 OffsetDateTime now = OffsetDateTime.now();
                 if (srcFile.isPresent()) {
                     FileRow source = srcFile.get();

@@ -329,27 +329,7 @@ public class CanvasPlacementService {
     private ObjectNode parse(java.io.InputStream text) throws IOException {
         try {
             var doc = mapper.readTree(text);
-            if (doc instanceof ObjectNode object && doc.path("toonflowCanvas").isBoolean()
-                    && doc.path("toonflowCanvas").asBoolean() && doc.path("nodes").isArray()
-                    && doc.path("edges").isArray() && doc.at("/viewport/zoom").isNumber()
-                    && doc.at("/viewport/zoom").asDouble() > 0 && Double.isFinite(doc.at("/viewport/zoom").asDouble())
-                    && doc.at("/viewport/x").isNumber() && doc.at("/viewport/y").isNumber()
-                    && !doc.has("position") && !doc.has("zoom") && !doc.has("__toonflowCanvas__")) {
-                var nodeIds = new java.util.HashSet<String>();
-                for (var node : doc.path("nodes")) {
-                    String id = node.path("id").textValue();
-                    if (id == null || id.isBlank() || id.contains("/") || id.contains("\\") || !nodeIds.add(id)
-                            || !node.at("/position/x").isNumber() || !node.at("/position/y").isNumber()
-                            || node.has("data") && !node.path("data").isObject()) throw invalid("画布节点无效");
-                }
-                var edgeIds = new java.util.HashSet<String>();
-                for (var edge : doc.path("edges")) {
-                    String id = edge.path("id").textValue();
-                    if (id == null || id.isBlank() || !edgeIds.add(id) || !nodeIds.contains(edge.path("source").textValue())
-                            || !nodeIds.contains(edge.path("target").textValue())) throw invalid("画布连线无效");
-                }
-                return object;
-            }
+            return CanvasMedia.requireDocument(doc);
         } catch (JsonProcessingException ignored) {
             // 统一拒绝不完整的画布。
         }

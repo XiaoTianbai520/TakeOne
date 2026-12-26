@@ -102,6 +102,37 @@ public class CanvasMedia {
                 """, Map.of("source", source.id(), "target", newId));
     }
 
+    private static boolean point(JsonNode value) {
+        return value.path("x").isNumber() && value.path("y").isNumber()
+                && Double.isFinite(value.get("x").asDouble()) && Double.isFinite(value.get("y").asDouble());
+    }
+
+    public static ObjectNode requireDocument(JsonNode doc) {
+        if (doc instanceof ObjectNode object && doc.path("toonflowCanvas").isBoolean()
+                && doc.path("toonflowCanvas").asBoolean() && doc.path("nodes").isArray()
+                && doc.path("edges").isArray() && doc.at("/viewport/zoom").isNumber()
+                && doc.at("/viewport/zoom").asDouble() > 0 && Double.isFinite(doc.at("/viewport/zoom").asDouble())
+                && point(doc.path("viewport"))
+                && !doc.has("position") && !doc.has("zoom") && !doc.has("__toonflowCanvas__")) {
+            var nodeIds = new HashSet<String>();
+            for (var node : doc.path("nodes")) {
+                String id = node.path("id").textValue();
+                if (id == null || id.isBlank() || id.contains("/") || id.contains("\\") || !nodeIds.add(id)
+                        || id.equals(".") || id.equals("..") || id.indexOf('\0') >= 0
+                        || !point(node.path("position"))
+                        || node.has("data") && !node.path("data").isObject()) throw invalid("画布节点无效");
+            }
+            var edgeIds = new HashSet<String>();
+            for (var edge : doc.path("edges")) {
+                String id = edge.path("id").textValue();
+                if (id == null || id.isBlank() || !edgeIds.add(id) || !nodeIds.contains(edge.path("source").textValue())
+                        || !nodeIds.contains(edge.path("target").textValue())) throw invalid("画布连线无效");
+            }
+            return object;
+        }
+        throw invalid("画布格式无效");
+    }
+
     public static Set<String> names(JsonNode document) {
         return new HashSet<>(byName(document).keySet());
     }
@@ -172,7 +203,7 @@ public class CanvasMedia {
 
     void reconcile(String fileId, String kind, byte[] bytes, Supplier<byte[]> previous) {
         if (!"canvas".equals(kind)) return;
-        JsonNode document = parse(bytes);
+        JsonNode document = requireDocument(parse(bytes));
         validateNames(document, () -> parse(previous.get()));
         CanvasMentions.validate(document);
         var pins = loadPins(fileId);

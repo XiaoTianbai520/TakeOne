@@ -67,6 +67,47 @@ class WorkspaceFileIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(admin.request("GET", "/api/auth/me", null).dataText("role")).isEqualTo("admin");
     }
 
+    @Test
+    void revokeWhileReadingUploadPreventsCanvasCommit() throws Exception {
+        var account = registerNamed("upload_editor", PASSWORD);
+        var editor = (TestHttp) account[0];
+        long user = userId(editor);
+        long pid = createProject(admin, "撤权时的保存");
+        var projects = bean(ProjectAccessService.class);
+        long owner = userId(admin);
+        var files = bean(WorkspaceFileService.class);
+        assertThat(put(admin, pid, "a.json", textCanvas("原文")).status()).isEqualTo(200);
+        for (String path : List.of("a.json", "b.json")) {
+            addMember(admin, pid, (String) account[1], "editor");
+            byte[] bytes = textCanvas("修改").getBytes(StandardCharsets.UTF_8);
+            var body = new ByteArrayInputStream(bytes) {
+                @Override public void close() throws IOException {
+                    projects.removeMember(pid, user, owner);
+                }
+            };
+            assertThatThrownBy(() -> files.write(pid, path, user, body, bytes.length, false, null, null))
+                    .isInstanceOf(BusinessException.class).hasMessageContaining("成员");
+        }
+        assertThat(readSnapshot(admin, pid, "a.json").dataText("text")).isEqualTo(textCanvas("原文"));
+        assertThat(stat(admin, pid, "b.json").status()).isEqualTo(404);
+    }
+
+    @Test
+    void invalidCanvasCannotReplaceOpenableRevision() throws Exception {
+        long pid = createProject(admin, "校验画布结构");
+        String original = textCanvas("原文");
+        assertThat(put(admin, pid, "a.json", original).status()).isEqualTo(200);
+        String edge = "{\"id\":\"e\",\"source\":\"text-1\",\"target\":\"text-1\"}";
+        for (String invalid : List.of("{\"toonflowCanvas\":true}", original.replace("viewport", "view"),
+                original.replace("[]", "[" + edge + "," + edge + "]"),
+                original.replace("[]", "[" + edge.replace("text-1", "missing") + "]"))) {
+            assertThat(put(admin, pid, "bad.json", invalid).status()).isEqualTo(400);
+            assertThat(writeWithRevision(admin, pid, "a.json", invalid, "1").status()).isEqualTo(400);
+            assertThat(readSnapshot(admin, pid, "a.json").dataText("text")).isEqualTo(original);
+        }
+        assertThat(stat(admin, pid, "bad.json").status()).isEqualTo(404);
+    }
+
     private static String enc(String value) {
         return URLEncoder.encode(value, StandardCharsets.UTF_8);
     }
@@ -908,7 +949,7 @@ class WorkspaceFileIntegrationTest extends AbstractServerIntegrationTest {
                 + "&path=" + enc(imagePath), null).status()).isEqualTo(401);
 
         // 其他人在自己的项目中写引用目标项目素材路径的画布：引用只落在本人项目，读取该路径 404，不泄露内容。
-        String foreignCanvas = "{\"toonflowCanvas\":true,\"nodes\":[{\"id\":\"n1\",\"type\":\"imageNode\",\"data\":{\"outputs\":[{\"dataType\":\"IMAGE\",\"value\":{\"url\":\""
+        String foreignCanvas = "{\"toonflowCanvas\":true,\"nodes\":[{\"id\":\"n1\",\"position\":{\"x\":0,\"y\":0},\"type\":\"imageNode\",\"data\":{\"outputs\":[{\"dataType\":\"IMAGE\",\"value\":{\"url\":\""
                 + imagePath + "\",\"mimeType\":\"image/png\"}}]}}],\"edges\":[],\"viewport\":{\"x\":0,\"y\":0,\"zoom\":1}}";
         TestHttp.Response foreignWritten = put(other, otherProjectId, "canvases/引用他人素材.json", foreignCanvas);
         assertThat(foreignWritten.status()).as(foreignWritten.raw()).isEqualTo(200);

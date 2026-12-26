@@ -36,7 +36,8 @@ final class CanvasWorkflowFixture {
         data.put("mentions", mentions);
         data.put("model", mapper.writeValueAsString(List.of(provider, model)));
         nodes.add(Map.of("id", "out", "type", type + "GenerationNode", "position", Map.of("x", 400, "y", 0), "data", data));
-        var body = Map.of("toonflowCanvas", true, "nodes", nodes, "edges", edges);
+        var body = Map.of("toonflowCanvas", true, "viewport", Map.of("x", 0, "y", 0, "zoom", 1),
+                "nodes", nodes, "edges", edges);
         String path = model + ".json";
         var saved = actor.putBytes("/api/workspaces/files/write?projectId=" + project + "&path=" + path,
                 mapper.writeValueAsBytes(body));
