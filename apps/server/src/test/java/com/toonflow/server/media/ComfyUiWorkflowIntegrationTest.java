@@ -485,7 +485,7 @@ class ComfyUiWorkflowIntegrationTest extends AbstractServerIntegrationTest {
 
         String toolkitResultJson = toolkit.generateImage(
                 publicInstanceId, "sdxlAnime", "助手调用生成雨夜街景", "assets/agentOut",
-                null, "16:9", "1K", null, null, Map.of("steps", 33, "samplerName", "euler"));
+                null, "16:9", "1K", null, null, null, Map.of("steps", 33, "samplerName", "euler"));
         JsonNode toolkitFiles = objectMapper.readTree(toolkitResultJson);
         assertThat(toolkitFiles.size()).isEqualTo(1);
         String agentSavedPath = toolkitFiles.get(0).asText();

@@ -59,6 +59,7 @@ public class MediaGenerationToolkit {
             @ToolParam(name = "images", description = "可选，工作区参考图列表 [{path, mimeType}]", required = false) List<Map<String, Object>> images,
             @ToolParam(name = "ratio", description = "可选画幅比例，例如 16:9", required = false) String ratio,
             @ToolParam(name = "size", description = "可选图片尺寸", required = false) String size,
+            @ToolParam(name = "mentions", description = "可选，已绑定的画布参考 [{sourceId,start,end}]，按原文 UTF-16 区间从 0 起左闭右开，包含 @。不得和 images 混用。", required = false) List<Map<String, Object>> mentions,
             @ToolParam(name = "n", description = "请求图片张数，仅支持批量的模型可大于 1", required = false) Integer n,
             @ToolParam(name = "negativePrompt", description = "可选反向提示词", required = false) String negativePrompt,
             @ToolParam(name = "other", description = "可选，工作流自定义参数对象（按 listMediaModels 的 customParameters 传入）", required = false) Map<String, Object> other
@@ -69,6 +70,7 @@ public class MediaGenerationToolkit {
         putIfNotNull(payload, "ratio", ratio);
         putIfNotNull(payload, "size", size);
         putIfNotNull(payload, "n", n);
+        if (mentions != null && !mentions.isEmpty()) payload.put("mentions", mentions);
         putIfNotNull(payload, "negativePrompt", negativePrompt);
         putIfNotNull(payload, "other", other);
         return callGenerate(payload);
@@ -142,14 +144,14 @@ public class MediaGenerationToolkit {
 
     @Tool(name = "generateMediaBatch", description = "将多个镜头分别写入生成节点，合并为一张确认卡。同意后提交，返回各节点真实结果。")
     public String generateMediaBatch(@ToolParam(name = "shots", description =
-            "1 到 20 个镜头，每项必填 mediaType(image/video/audio)、providerId、modelId、prompt 完整原文，选填 n、ratio、size、duration、resolution、generateAudio、voice、sampleRate、other。",
+            "1 到 20 个镜头，每项必填 mediaType(image/video/audio)、providerId、modelId、prompt 完整原文，选填 n、mentions、ratio、size、duration、resolution、generateAudio、voice、sampleRate、other。",
             required = true) List<Map<String, Object>> shots) {
         requireWritable();
         if (shots == null || shots.isEmpty() || shots.size() > 20) throw new IllegalArgumentException("需要 1 到 20 个镜头");
         var catalog = mediaEngine.listModels(context.userId());
         var plan = new ArrayList<Shot>();
         for (Map<String, Object> raw : shots) {
-            if (raw == null || !Set.of("mediaType", "providerId", "modelId", "prompt", "n", "ratio", "size",
+            if (raw == null || !Set.of("mediaType", "providerId", "modelId", "prompt", "n", "mentions", "ratio", "size",
                     "duration", "resolution", "generateAudio", "voice", "sampleRate", "other").containsAll(raw.keySet())) {
                 throw new IllegalArgumentException("批量生成参数不支持");
             }
@@ -190,18 +192,23 @@ public class MediaGenerationToolkit {
                 || n < 1 || n > (Boolean.TRUE.equals(model.get("batch")) ? 100 : 1))) {
             throw new IllegalArgumentException("请求张数超出模型能力");
         }
-        if (!"comfyui".equals(model.get("protocol"))) {
+        if (payload.containsKey("mentions")) {
+            if (!type.equals("image") || payload.containsKey("images") || !(payload.get("mentions") instanceof List<?> mentions)
+                    || mentions.isEmpty()) throw new IllegalArgumentException("请使用图片生成节点的有效画布提及");
+        } else if (!"comfyui".equals(model.get("protocol"))) {
             mediaEngine.validateHttpInputs(context.userId(), type, objectMapper.valueToTree(payload));
         }
-        return Shot.create(type, String.valueOf(model.get("label")), payload);
+        // 私人工作流名称不随节点进入共享画布。
+        Object label = "personal".equals(model.get("workflowScope")) ? model.get("modelId") : model.get("label");
+        return Shot.create(type, String.valueOf(label), payload);
     }
 
     private List<MediaGenerationTask> submit(List<Shot> plan) {
         if (authorizationGate == null) throw new IllegalStateException("缺少生成确认，未提交");
-        authorizationGate.authorize(plan);
+        var authorized = authorizationGate.authorize(plan);
         var tasks = new ArrayList<MediaGenerationTask>();
         try {
-            for (Shot shot : plan) {
+            for (Shot shot : authorized) {
                 if (Thread.currentThread().isInterrupted()) throw new IllegalStateException("生成已取消");
                 tasks.add(mediaTaskService.submitAsync(context.userId(), context.projectId(), shot.type(),
                         objectMapper.valueToTree(shot.payload()), shot.key(), MediaTaskService.SOURCE_AGENT));

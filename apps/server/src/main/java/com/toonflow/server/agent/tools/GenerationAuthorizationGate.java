@@ -4,10 +4,11 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.toonflow.server.agent.bridge.BridgeModels.QuestionRequest;
 import com.toonflow.server.service.workspacefile.WorkspaceFileService;
+import com.toonflow.server.service.workspacefile.CanvasInput;
 import java.io.IOException;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.UUID;
 
 /** 普通模式授权只对这组已经写入画布的具体请求有效，不给后续节点操作签发通行证。 */
@@ -28,7 +29,7 @@ public final class GenerationAuthorizationGate {
         }
 
         Map<String, Object> card() {
-            var parameters = new java.util.LinkedHashMap<>(payload);
+            var parameters = new LinkedHashMap<>(payload);
             parameters.keySet().removeAll(List.of("projectId", "providerId", "modelId", "mediaType", "prompt", "outputDirectory", "n"));
             return Map.of("nodeId", nodeId, "mediaType", type, "modelLabel", modelLabel,
                     "providerId", payload.get("providerId"), "modelId", payload.get("modelId"),
@@ -36,7 +37,7 @@ public final class GenerationAuthorizationGate {
         }
     }
 
-    public void authorize(List<Shot> shots) {
+    public List<Shot> authorize(List<Shot> shots) {
         if (context.canvasSession() == null || context.initialCanvasId() == null || context.questionSession() == null
                 || context.readOnly() || shots.isEmpty()) {
             throw new IllegalStateException("请在可编辑的画布中确认生成");
@@ -45,6 +46,7 @@ public final class GenerationAuthorizationGate {
         Object saved = context.canvasSession().call("prepareGeneration", Map.of("shots", cards));
         if (!(saved instanceof String revision) || revision.isBlank()) throw changed();
         verify(shots, revision);
+        List<Shot> submissions = shots.stream().map(shot -> resolve(shot, revision)).toList();
         String toolId = context.activeToolCallIdSupplier() == null ? null : context.activeToolCallIdSupplier().get();
         var answer = context.questionSession().ask(toolId, new QuestionRequest(
                 "生成确认", "次数仅表示请求的产物数量。", List.of("确认生成", "拒绝"), null, cards));
@@ -55,6 +57,23 @@ public final class GenerationAuthorizationGate {
         Object current = context.canvasSession().call("checkGeneration", Map.of());
         if (!revision.equals(current)) throw changed();
         verify(shots, revision);
+        return submissions;
+    }
+
+    // 仅允许页面提供经统一解析器展开的文字、模式和图片顺序。提交时 CanvasInput 再次按项目权限独立核验。
+    private Shot resolve(Shot shot, String revision) {
+        if (!shot.payload().containsKey("mentions")) return shot;
+        Object result = context.canvasSession().call("resolveGeneration", Map.of("nodeId", shot.nodeId()));
+        if (!(result instanceof Map<?, ?> input) || !(input.get("prompt") instanceof String prompt)
+                || !(input.get("mode") instanceof String mode) || !(input.get("images") instanceof List<?> images)) throw changed();
+        var payload = new LinkedHashMap<>(shot.payload());
+        payload.remove("mentions");
+        payload.put("prompt", prompt);
+        payload.put("mode", mode);
+        payload.put("images", images);
+        payload.put("canvasInput", Map.of("path", context.initialCanvasId(), "revision", revision, "nodeId", shot.nodeId()));
+        CanvasInput.verify(files, mapper, context.userId(), context.projectId(), shot.type(), mapper.valueToTree(payload));
+        return new Shot(shot.nodeId(), shot.key(), shot.type(), shot.modelLabel(), Map.copyOf(payload));
     }
 
     private void verify(List<Shot> shots, String revision) {
@@ -62,22 +81,33 @@ public final class GenerationAuthorizationGate {
             var snapshot = files.readSnapshot(context.projectId(), context.initialCanvasId(), null, context.userId());
             if (!revision.equals(snapshot.revision()) && !revision.equals(snapshot.sha256())) throw changed();
             JsonNode canvas = mapper.readTree(snapshot.text());
-            if (!canvas.path("toonflowCanvas").asBoolean() || !canvas.path("nodes").isArray()) throw changed();
+            if (canvas == null || !canvas.path("toonflowCanvas").isBoolean() || !canvas.path("toonflowCanvas").booleanValue() || !canvas.path("nodes").isArray()) throw changed();
             for (Shot shot : shots) {
                 var nodes = canvas.path("nodes").valueStream().filter(node -> shot.nodeId().equals(node.path("id").textValue())).toList();
                 if (nodes.size() != 1 || !(shot.type() + "GenerationNode").equals(nodes.getFirst().path("type").textValue())) throw changed();
                 JsonNode data = nodes.getFirst().path("data");
                 Map<String, Object> payload = shot.payload();
                 String model = mapper.writeValueAsString(List.of(payload.get("providerId"), payload.get("modelId")));
-                if (!model.equals(data.path("model").textValue()) || !payload.get("prompt").equals(data.path("prompt").textValue())) throw changed();
+                if (!model.equals(data.path("model").textValue()) || data.hasNonNull("generation")
+                        || !payload.get("prompt").equals(data.path("prompt").textValue())) throw changed();
+                if ("image".equals(shot.type()) && !mapper.valueToTree(payload.getOrDefault("n", 1)).equals(data.path("n"))) {
+                    throw changed();
+                }
                 for (var entry : payload.entrySet()) {
                     if (List.of("providerId", "modelId", "mediaType", "projectId", "outputDirectory").contains(entry.getKey())) continue;
-                    if (!Objects.equals(mapper.valueToTree(entry.getValue()), data.get(entry.getKey()))) throw changed();
+                    JsonNode value = mapper.valueToTree(entry.getValue());
+                    // 浏览器保存 JSON 时会把 1.0 写成 1。只对已知数值执行数值比较，不接受数字字符串。
+                    if (!value.equals(GenerationAuthorizationGate::compareValue, data.get(entry.getKey()))) throw changed();
                 }
             }
         } catch (IOException ex) {
             throw new IllegalStateException("无法核对已保存的画布，未提交生成请求", ex);
         }
+    }
+
+    private static int compareValue(JsonNode left, JsonNode right) {
+        if (left.isNumber() && right != null && right.isNumber()) return left.decimalValue().compareTo(right.decimalValue());
+        return left.equals(right) ? 0 : 1;
     }
 
     private static IllegalStateException changed() {

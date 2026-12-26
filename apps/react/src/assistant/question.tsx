@@ -3,7 +3,7 @@ import { Controller, useForm } from "react-hook-form";
 import { useState } from "react";
 import { z } from "zod";
 import { useStore } from "zustand";
-import type { AgentQuestionField, AgentToolCall } from "../../../web/src/lib/agentTypes";
+import type { AgentGeneration, AgentQuestionField, AgentToolCall } from "../../../web/src/lib/agentTypes";
 import type { Assistant } from "./runtime";
 
 type Value = string | number | boolean | string[] | null;
@@ -52,8 +52,16 @@ const fields: Record<string, string> = {
   ratio: "画面比例", size: "分辨率", duration: "时长（秒）", resolution: "分辨率", generateAudio: "音轨",
   sampleRate: "采样率", mode: "模式", voice: "音色", speed: "语速", language: "语种", other: "自定义参数",
   pitch: "音调", volume: "音量", format: "格式", negativePrompt: "反向提示词",
-  images: "参考图", videos: "参考视频", audios: "参考音频", firstFrame: "首帧", lastFrame: "尾帧",
+  mentions: "画布参考", images: "参考图", videos: "参考视频", audios: "参考音频", firstFrame: "首帧", lastFrame: "尾帧",
 };
+
+function parameterValue(shot: AgentGeneration, key: string, value: unknown) {
+  if (key === "mentions" && Array.isArray(value)) {
+    return value.map(ref => shot.prompt.slice(ref.start, ref.end)).join("、");
+  }
+  if (typeof value === "boolean") return value ? "开" : "关";
+  return typeof value === "object" ? JSON.stringify(value) : String(value);
+}
 
 function GenerationQuestion({ assistant, prompt }: { assistant: Assistant; prompt: Prompt }) {
   const { callId } = prompt;
@@ -65,8 +73,7 @@ function GenerationQuestion({ assistant, prompt }: { assistant: Assistant; promp
         <b>{category[shot.mediaType]} · 请求 {shot.count} {shot.mediaType === "image" ? "张" : "段"}</b>
         <p>{shot.modelLabel} · {shot.providerId} / {shot.modelId}</p>
         {Object.entries(shot.parameters).length ? Object.entries(shot.parameters).map(([key, value]) =>
-          <p key={key}>{fields[key] ?? key}　{typeof value === "object" ? JSON.stringify(value)
-            : typeof value === "boolean" ? value ? "开" : "关" : String(value)}</p>) : <p>模型默认参数</p>}
+          <p key={key}>{fields[key] ?? key}　{parameterValue(shot, key, value)}</p>) : <p>模型默认参数</p>}
         <details><summary className="cursor-pointer text-muted">提示词原文</summary>
           <p aria-label="提示词原文" className="whitespace-pre-wrap">{shot.prompt}</p>
         </details>

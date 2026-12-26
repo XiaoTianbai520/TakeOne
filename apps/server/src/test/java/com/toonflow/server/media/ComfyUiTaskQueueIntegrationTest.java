@@ -636,7 +636,7 @@ class ComfyUiTaskQueueIntegrationTest extends AbstractServerIntegrationTest {
                 toolContext, bean(DeclarativeMediaProviderEngine.class), taskService, approved(toolContext, bean(WorkspaceFileService.class)), objectMapper);
         String agentJson = toolkit.generateImage(
                 publicInstanceAId, "queuePublicImg", "助手队列任务", "assets/agentQueue",
-                null, "1:1", "1K", null, null, null);
+                null, "1:1", "1K", null, null, null, null);
         JsonNode agentFiles = objectMapper.readTree(agentJson);
         assertThat(agentFiles).hasSize(1);
         assertThat(logicalWorkspaceBytes(projectA1Id, creatorAId, agentFiles.get(0).asText())).isEqualTo(TINY_PNG);
@@ -654,7 +654,7 @@ class ComfyUiTaskQueueIntegrationTest extends AbstractServerIntegrationTest {
                 nullProjectCtx, bean(DeclarativeMediaProviderEngine.class), taskService, null, objectMapper);
         org.assertj.core.api.Assertions.assertThatThrownBy(() -> nullProjectToolkit.generateImage(
                 publicInstanceAId, "queuePublicImg", "无项目上下文助手任务", "assets/agentQueueNullProj",
-                null, "1:1", "1K", null, null, null))
+                null, "1:1", "1K", null, null, null, null))
                 .isInstanceOf(com.toonflow.server.common.BusinessException.class);
     }
 
