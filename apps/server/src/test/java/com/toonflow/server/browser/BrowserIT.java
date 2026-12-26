@@ -21,7 +21,7 @@ class BrowserIT extends AbstractServerIntegrationTest {
 
     @Override
     protected Path staticDirectory() {
-        return root.resolve("build/web");
+        return root.resolve(Boolean.getBoolean("e2e.react") ? "build/react" : "build/web");
     }
 
     @Override
@@ -52,7 +52,7 @@ class BrowserIT extends AbstractServerIntegrationTest {
 
     @Test
     void runBrowserTests(@TempDir Path tempDirectory) throws Exception {
-        assertTrue(Files.isRegularFile(staticDirectory().resolve("index.html")), "请先运行 bun run build");
+        assertTrue(Files.isRegularFile(staticDirectory().resolve("index.html")), "请先构建待测入口 " + staticDirectory());
         ProcessBuilder runner = new ProcessBuilder("node", "node_modules/@playwright/test/cli.js",
                 "test", "--config=tests/e2e/playwright.config.ts");
         String grep = System.getProperty("e2e.grep", "");
@@ -63,6 +63,7 @@ class BrowserIT extends AbstractServerIntegrationTest {
         runner.directory(root.toFile()).redirectErrorStream(true);
         var env = runner.environment();
         env.keySet().removeIf(key -> key.startsWith("TOONFLOW_"));
+        env.put("E2E_REACT", Boolean.toString(Boolean.getBoolean("e2e.react")));
         env.put("E2E_PORT", Integer.toString(port));
         env.put("TEMP", tempDirectory.toString());
         env.put("TMP", tempDirectory.toString());

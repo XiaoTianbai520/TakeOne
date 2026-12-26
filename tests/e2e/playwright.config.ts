@@ -5,7 +5,8 @@ const port = Number(process.env.E2E_PORT);
 if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("请从仓库根目录运行 bun run test:e2e");
 
 export default defineConfig({
-  testDir: ".",
+  testDir: process.env.E2E_REACT === "true" ? "./react" : ".",
+  testIgnore: process.env.E2E_REACT === "true" ? [] : ["**/react/**"],
   workers: 1,
   timeout: 45000,
   expect: { timeout: 10000 },
