@@ -3,12 +3,13 @@ import { useReactFlow, useViewport, type XYPosition } from "@xyflow/react";
 import { Maximize, Minus, Plus } from "lucide-react";
 import { useEffect, useRef } from "react";
 import { nodeLabels } from "../../../web/src/nodes/catalog";
+import { LibraryButton } from "../library/dialog";
 import { useEditor } from "./editor";
 import { kinds, label } from "./node";
 
 const tools = ["textNode", "imageGenerationNode", "videoGenerationNode", "audioGenerationNode"] as const;
 
-export function CanvasTools({ menu, close }: { menu?: XYPosition; close: () => void }) {
+export function CanvasTools({ projectId, menu, close }: { projectId: number; menu?: XYPosition; close: () => void }) {
   const flow = useReactFlow();
   const { edit } = useEditor();
   const popup = useRef<HTMLDivElement>(null);
@@ -51,6 +52,7 @@ export function CanvasTools({ menu, close }: { menu?: XYPosition; close: () => v
         return <span key={type} title={tooltip}><Button isIconOnly variant="ghost" aria-label={tooltip}
           onPress={() => create(type)}><Icon size={19} /></Button></span>;
       })}
+      <LibraryButton compact projectId={projectId} />
     </aside>
     {menu && <div ref={popup} className="canvasIsland w-44" onKeyDownCapture={event => {
       if (event.key === "Escape") close();

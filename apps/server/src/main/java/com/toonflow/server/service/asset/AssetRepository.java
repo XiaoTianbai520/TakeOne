@@ -27,7 +27,7 @@ public class AssetRepository {
             a.generation_task_id,
             a.generation_metadata::text AS generation_metadata_json, (a.workflow_snapshot IS NOT NULL) AS has_workflow,
             a.created_by,
-            a.created_at, a.updated_at, a.deleted_at
+            a.created_at, a.updated_at, a.deleted_at, a.private_upload
             """;
     /** 未带用户上下文的原件查询不携带个人收藏与使用状态。 */
     private static final String ASSET_COLUMNS = ASSET_COMMON_COLUMNS
@@ -62,7 +62,7 @@ public class AssetRepository {
             Long sourceVersion, Long sourceProjectId, String sourceScope, Long sharedByUserId, String sharedByName,
             OffsetDateTime sharedAt, String generationTaskId, String generationMetadataJson, boolean hasWorkflow,
             long createdBy, OffsetDateTime createdAt, OffsetDateTime updatedAt, OffsetDateTime deletedAt,
-            OffsetDateTime lastUsedAt) {
+            OffsetDateTime lastUsedAt, boolean privateUpload) {
     }
 
     /** 复制/主动更新幂等操作记录（asset_copy_operation）。 */
@@ -150,7 +150,7 @@ public class AssetRepository {
             rs.getObject("created_at", OffsetDateTime.class),
             rs.getObject("updated_at", OffsetDateTime.class),
             rs.getObject("deleted_at", OffsetDateTime.class),
-            rs.getObject("last_used_at", OffsetDateTime.class));
+            rs.getObject("last_used_at", OffsetDateTime.class), rs.getBoolean("private_upload"));
 
     private static final RowMapper<UploadRow> UPLOAD_MAPPER = (rs, rowNum) -> new UploadRow(
             rs.getString("id"),
@@ -230,6 +230,7 @@ public class AssetRepository {
                 .addValue("ownerUserId", row.ownerUserId())
                 .addValue("projectId", row.projectId())
                 .addValue("origin", row.origin())
+                .addValue("privateUpload", row.privateUpload())
                 .addValue("mediaType", row.mediaType())
                 .addValue("displayName", row.displayName())
                 .addValue("mimeType", row.mimeType())
@@ -246,11 +247,11 @@ public class AssetRepository {
         jdbc.update("""
                 INSERT INTO asset_item (id, scope, owner_user_id, project_id, origin, media_type, display_name,
                     mime_type, size_bytes, object_key, folder_id, tags, curated, status, version,
-                    created_by, created_at, updated_at)
+                    created_by, created_at, updated_at, private_upload, original_file_name)
                 VALUES (:id, :scope, CAST(:ownerUserId AS BIGINT), CAST(:projectId AS BIGINT), :origin, :mediaType,
                     :displayName, :mimeType, :sizeBytes, :objectKey, CAST(:folderId AS VARCHAR(36)),
                     CAST(:tagsJson AS jsonb), :curated, :status, :version, :createdBy, :createdAt,
-                    :updatedAt)
+                    :updatedAt, :privateUpload, :displayName)
                 """, params);
     }
 
@@ -536,7 +537,8 @@ public class AssetRepository {
         return rows.isEmpty() ? null : rows.get(0);
     }
     public void markAssetReady(String assetId, long sizeBytes, String mimeType, String mediaType, String sha256,
-            Integer width, Integer height, String thumbnailKey, String previewKey, OffsetDateTime now) {
+            Integer width, Integer height, String thumbnailKey, String previewKey,
+            Long durationMs, Integer sampleRateHz, OffsetDateTime now) {
         MapSqlParameterSource params = new MapSqlParameterSource()
                 .addValue("id", assetId)
                 .addValue("sizeBytes", sizeBytes)
@@ -547,9 +549,12 @@ public class AssetRepository {
                 .addValue("height", height)
                 .addValue("thumbnailKey", thumbnailKey)
                 .addValue("previewKey", previewKey)
+                .addValue("durationMs", durationMs)
+                .addValue("sampleRateHz", sampleRateHz)
                 .addValue("now", now);
         jdbc.update("""
-                UPDATE asset_item SET status = 'ready', size_bytes = :sizeBytes, mime_type = :mimeType,
+                UPDATE asset_item SET status = 'ready', duration_ms = :durationMs, sample_rate_hz = :sampleRateHz,
+                    size_bytes = :sizeBytes, mime_type = :mimeType,
                     media_type = :mediaType, sha256 = :sha256, width = CAST(:width AS INT), height = CAST(:height AS INT),
                     thumbnail_key = :thumbnailKey, preview_key = :previewKey, updated_at = :now
                 WHERE id = :id AND status = 'uploading' AND deleted_at IS NULL
@@ -662,7 +667,7 @@ public class AssetRepository {
                 WHERE a.scope = :scope AND COALESCE(a.owner_user_id, 0) = :ownerKey
                   AND COALESCE(a.project_id, 0) = :projectKey AND a.deleted_at IS NULL
                   AND COALESCE(a.folder_id, '') = COALESCE(CAST(:folderId AS VARCHAR(36)), '')
-                  AND lower(a.display_name) = lower(:displayName)
+                  AND NOT a.private_upload AND lower(a.display_name) = lower(:displayName)
                   AND a.id <> CAST(:excludeId AS VARCHAR(36))
                   AND (a.status = 'ready' OR (a.status = 'uploading' AND EXISTS (
                       SELECT 1 FROM asset_upload u
@@ -742,7 +747,7 @@ public class AssetRepository {
 
     private String assetWhere(Filter filter, MapSqlParameterSource params) {
         StringBuilder where = new StringBuilder("""
-                 WHERE a.status = 'ready' AND a.deleted_at IS NULL AND a.scope = :scope
+                 WHERE NOT a.private_upload AND a.status = 'ready' AND a.deleted_at IS NULL AND a.scope = :scope
                    AND COALESCE(a.owner_user_id, 0) = :ownerKey AND COALESCE(a.project_id, 0) = :projectKey
                 """);
         params.addValue("userId", filter.userId());
@@ -832,7 +837,7 @@ public class AssetRepository {
         return jdbc.query("""
                 SELECT t.tag AS name, count(*) AS cnt
                 FROM asset_item a, LATERAL jsonb_array_elements_text(a.tags) AS t(tag)
-                WHERE a.scope = :scope AND a.status = 'ready' AND a.deleted_at IS NULL
+                WHERE NOT a.private_upload AND a.scope = :scope AND a.status = 'ready' AND a.deleted_at IS NULL
                   AND COALESCE(a.owner_user_id, 0) = :ownerKey AND COALESCE(a.project_id, 0) = :projectKey
                 GROUP BY t.tag ORDER BY cnt DESC, t.tag ASC
                 """, params, (rs, rowNum) -> new TagCountRow(rs.getString("name"), rs.getLong("cnt")));
