@@ -1,3 +1,4 @@
+import { selection } from "./selection";
 import { createServer, type ServerResponse } from "node:http";
 import { expect, test, type Page } from "@playwright/test";
 import { configuredMember } from "./account";
@@ -62,7 +63,8 @@ async function studio(page: Page, user: string, tool: (prompt: string) => Tool, 
   async function launch(images: number) {
     await page.getByLabel("图片次数").fill(String(images));
     await page.getByLabel("视频次数").fill("1");
-    await page.getByLabel("音频不限").check();
+    await page.getByRole("checkbox", { name: "音频不限" }).press("Space");
+    await expect(page.getByRole("checkbox", { name: "音频不限" })).toBeChecked();
     const response = page.waitForResponse(r => r.url().endsWith("/api/agent/tasks") && r.request().method() === "POST");
     await button("启动自主任务").click();
     return (await (await response).json()).data as string;
@@ -100,7 +102,7 @@ test("自主任务按实际提交份数计次，失败重试需追加，重放�
     await expect(progress).toContainText("图片 4/7");
     expect(sent).toHaveLength(3);
     await expect(button("追加并继续")).toBeDisabled();
-    await expect(page.getByLabel("追加类型")).toHaveValue("image");
+    await expect(selection(page, "追加类型")).toContainText("图片");
     await page.getByLabel("追加次数").fill("1");
     await page.screenshot({ path: ".tmp/extend104.png" });
     await button("追加并继续").click();

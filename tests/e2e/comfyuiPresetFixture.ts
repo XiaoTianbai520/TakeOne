@@ -39,12 +39,24 @@ export async function installCreatorPresets(page: Page, endpointUrl: string, fam
   }
 
   await page.goto("/#/home");
-  await page.reload();
   await page.getByRole("button", { name: "设置", exact: true }).click();
-  await page.getByRole("button", { name: "媒体模型供应商", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "旧供应商迁移与兼容" })).toHaveCount(0);
-  const card = page.locator(".instanceCard", { hasText: endpointUrl }).first();
-  await expect(card).toBeVisible();
+  await page.getByRole("button", { name: "ComfyUI", exact: true }).click();
+  const card = page.getByRole("article", { name: "E2E " + familyId });
+  await expect(card).toContainText(endpointUrl);
   await card.getByRole("button", { name: "管理工作流" }).click();
+  for (const { workflow } of data.items) {
+    await expect(page.getByRole("article", { name: workflow.name, exact: true })).toContainText(workflow.modelId);
+  }
+  await page.getByRole("button", { name: "内置预设" }).click();
+  for (const { workflow } of data.items) {
+    await expect(page.getByRole("heading", { name: workflow.name, exact: true })).toBeVisible();
+  }
   return instanceId;
+}
+
+export async function openGenerator(page: Page, type: string, label: string, index = 0) {
+  await page.getByRole("button", { name: "编辑" + type + "生成", exact: true }).nth(index).click();
+  const dialog = page.getByRole("dialog", { name: type + "生成" });
+  await expect(dialog.getByRole("button", { name: /生成模型/ })).toContainText(label);
+  return dialog;
 }

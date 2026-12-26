@@ -1,6 +1,7 @@
+import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { expect, test } from "@playwright/test";
-import { installCreatorPresets } from "./comfyuiPresetFixture";
+import { installCreatorPresets, openGenerator } from "./comfyuiPresetFixture";
 
 const validPng = Buffer.from([
   0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
@@ -13,23 +14,7 @@ const validPng = Buffer.from([
   0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
 ]);
 
-function buildValidMp4(timescale = 1000, durationTicks = 5170): Buffer {
-  const ftyp = Buffer.from([
-    0x00, 0x00, 0x00, 0x14, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6f, 0x6d,
-    0x00, 0x00, 0x02, 0x00, 0x69, 0x73, 0x6f, 0x6d,
-  ]);
-  const mvhd = Buffer.alloc(108);
-  mvhd.writeUInt32BE(108, 0);
-  mvhd.write("mvhd", 4, "ascii");
-  mvhd.writeUInt32BE(timescale, 20);
-  mvhd.writeUInt32BE(durationTicks, 24);
-  const moovHeader = Buffer.alloc(8);
-  moovHeader.writeUInt32BE(8 + 108, 0);
-  moovHeader.write("moov", 4, "ascii");
-  return Buffer.concat([ftyp, moovHeader, mvhd]);
-}
-
-const validMp4 = buildValidMp4();
+const validMp4 = readFileSync("tests/e2e/react/fixtures/blue.mp4");
 
 const h3ObjectInfoJson = JSON.stringify({
   UNETLoader: {
@@ -177,22 +162,6 @@ test.afterAll(() => {
 
 test("ComfyUI MiniMax H3 五模式预设安装与视频画布生成", async ({ page }) => {
   const instanceId = await installCreatorPresets(page, comfyUrl, "minimaxH3", 5);
-  const workflowsDialog = page.getByRole("dialog", { name: /ComfyUI 工作流/ });
-  await expect(workflowsDialog).toBeVisible();
-  for (const modelId of ["h3T2v", "h3I2v", "h3Fl2v", "h3L2v", "h3R2v"]) {
-    await expect(workflowsDialog.locator(".workflowCard", { hasText: modelId })).toBeVisible();
-  }
-
-  await workflowsDialog.getByRole("button", { name: "安装内置预设" }).click();
-  const presetDialog = page.getByRole("dialog", { name: /安装内置预设/ });
-  await expect(presetDialog).toBeVisible();
-  await expect(presetDialog.locator(".familyCard[data-preset-family='minimaxH3']")).toBeVisible();
-  for (const presetId of ["h3T2v", "h3I2v", "h3Fl2v", "h3L2v", "h3R2v"]) {
-    await expect(presetDialog.locator(`.presetRow[data-preset-id='${presetId}']`)).toBeVisible();
-  }
-  await presetDialog.getByRole("button", { name: "关闭", exact: true }).click();
-
-  // 新建项目并写入包含[instanceId,"h3T2v"] 与 [instanceId,"h3L2v"] 的既有视频画布
   const createProjRes = await page.request.post("/api/workspaces/projects", {
     data: { name: "H3视频画布验证" },
   });
@@ -220,10 +189,8 @@ test("ComfyUI MiniMax H3 五模式预设安装与视频画布生成", async ({ p
           resolution: "480p",
           duration: 8,
           ratio: "16:9",
-          mode: JSON.stringify("text"),
           generateAudio: true,
           prompt: "红色复古玩具车在木桌上缓缓前行",
-          promptModel: [[{ type: "Write", text: "红色复古玩具车在木桌上缓缓前行" }]],
           outputs: {},
         },
       },
@@ -248,10 +215,9 @@ test("ComfyUI MiniMax H3 五模式预设安装与视频画布生成", async ({ p
           resolution: "352p",
           duration: 5,
           ratio: "16:9",
-          mode: JSON.stringify("startFrameOptional"),
           generateAudio: true,
-          prompt: "镜头平稳推进并停在尾帧定格",
-          promptModel: [[{ type: "Write", text: "镜头平稳推进并停在尾帧定格" }]],
+          prompt: "@尾帧素材 镜头平稳推进并停在尾帧定格",
+          mentions: [{ sourceId: "ref-tail-img", start: 0, end: 5 }],
           outputs: {},
         },
       },
@@ -277,20 +243,11 @@ test("ComfyUI MiniMax H3 五模式预设安装与视频画布生成", async ({ p
   )).toBeOK();
 
   // 在浏览器打开画布 -> 选中H3 T2V 节点 -> 直接生成并核实精确工作流图
-  await page.goto("/#/home");
-  await page.reload();
-  await page.getByText("H3视频画布验证").first().click();
-  await expect(page.locator(".vue-flow__pane")).toBeVisible({ timeout: 15000 });
-
-  const t2vNode = page.locator(".vue-flow__node-videoGenerationNode", { hasText: "H3 文生视频节点" }).first();
-  await expect(t2vNode).toBeVisible({ timeout: 15000 });
-  await t2vNode.click();
-
-  await expect(page.getByText(/暂不可用/)).toHaveCount(0);
-  await expect(t2vNode.locator(".promptCard .el-select.modelSelect")).toContainText("H3 文生视频");
+  await page.goto("/#/workspace?projectId=" + project.id);
+  const first = await openGenerator(page, "视频", "H3 文生视频");
 
   const promptsBeforeT2v = submittedPrompts.length;
-  await t2vNode.getByRole("button", { name: "生成视频", exact: true }).click();
+  await first.getByRole("button", { name: "生成视频", exact: true }).click();
   await expect.poll(() => submittedPrompts.length, { timeout: 20000 }).toBeGreaterThan(promptsBeforeT2v);
 
   const submittedT2v = submittedPrompts[submittedPrompts.length - 1];
@@ -302,16 +259,11 @@ test("ComfyUI MiniMax H3 五模式预设安装与视频画布生成", async ({ p
   expect(submittedT2v?.prompt?.["5"]?.inputs?.length).toBe(192);
   expect(submittedT2v?.prompt?.["7"]?.inputs?.steps).toBe(8);
   expect(submittedT2v?.prompt?.["14"]?.class_type).toBe("SaveVideo");
-  await expect(t2vNode.locator(".videoContent video")).toBeVisible({ timeout: 20000 });
-
-  // 选中H3 L2V 节点（连着 1 张尾帧图片）-> 直接生成并验证尾帧精确放在节点 16 / last_frame
-  await page.locator(".vue-flow__pane").click({ position: { x: 30, y: 120 } });
-  const l2vNode = page.locator(".vue-flow__node-videoGenerationNode", { hasText: "H3 尾帧视频节点" }).first();
-  await l2vNode.click();
-  await expect(l2vNode.locator(".promptCard .el-select.modelSelect")).toContainText("H3 尾帧生视频");
-
+  await expect(first.locator("video")).toBeAttached({ timeout: 20000 });
+  await first.getByRole("button", { name: "关闭编辑" }).click();
+  const second = await openGenerator(page, "视频", "H3 尾帧生视频", 1);
   const promptsBeforeL2v = submittedPrompts.length;
-  await l2vNode.getByRole("button", { name: "生成视频", exact: true }).click();
+  await second.getByRole("button", { name: "生成视频", exact: true }).click();
   await expect.poll(() => submittedPrompts.length, { timeout: 20000 }).toBeGreaterThan(promptsBeforeL2v);
 
   const submittedL2v = submittedPrompts[submittedPrompts.length - 1];
@@ -320,5 +272,5 @@ test("ComfyUI MiniMax H3 五模式预设安装与视频画布生成", async ({ p
   expect(submittedL2v?.prompt?.["16"]?.class_type).toBe("LoadImage");
   expect(submittedL2v?.prompt?.["5"]?.inputs?.last_frame).toEqual(["16", 0]);
   expect(submittedL2v?.prompt?.["5"]?.inputs?.length).toBe(124);
-  await expect(l2vNode.locator(".videoContent video")).toBeVisible({ timeout: 20000 });
+  await expect(second.locator("video")).toBeAttached({ timeout: 20000 });
 });

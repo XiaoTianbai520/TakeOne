@@ -1,3 +1,4 @@
+import { chooseOption, selection } from "./selection";
 import { expect, test, type Page } from "@playwright/test";
 import { configuredMember } from "./account";
 import { dressScene, recordingProvider } from "./modelInput";
@@ -85,7 +86,7 @@ test("去画布编辑区分复制、添加和恢复，重名仅改绑定，更�
     await page.getByText("模型输入预览").click();
     await expect(page.getByLabel("模型收到的文字")).toContainText("青衣 1（图 3、图 4）");
     await button(page,"查看提及 夏禾 1").first().click();
-    await page.getByLabel("更换主体",{exact:true}).selectOption("autumn");
+    await chooseOption(page, "更换主体", "秋");
     await click("确认更换");
     await expect(page.getByLabel("原始提示词")).toHaveValue("@秋穿@青衣 1，@秋回眸，手写 @夏禾\n<图片 1> ");
     await expect(page.getByLabel("模型收到的文字")).toContainText("青衣 1（图 2、图 3）");
@@ -144,7 +145,7 @@ test("去画布编辑重新校验权限，离开项目后仅本人可恢复个�
     await click("确认分享并恢复");
     await expect(guest.locator(".react-flow__node")).toHaveCount(3);
     await click("编辑图片生成");
-    await expect(guest.getByLabel("生成模型").locator("option:checked")).toContainText("水彩不可用");
+    await expect(selection(guest, "生成模型")).toContainText("水彩不可用");
     await expect(button(guest,"生成图片")).toBeDisabled();
     const prompt = guest.getByLabel("原始提示词");
     await expect(prompt).toHaveValue(original);

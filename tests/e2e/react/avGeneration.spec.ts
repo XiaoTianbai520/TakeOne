@@ -1,3 +1,4 @@
+import { chooseOption, expectChoiceCount, selection } from "./selection";
 import { readFileSync } from "node:fs";
 import { createServer, type ServerResponse } from "node:http";
 import { expect, test, type Page } from "@playwright/test";
@@ -99,23 +100,22 @@ for (const type of ["video", "audio"] as const) {
       }
       await edit.click();
       const prompt = video ? "  海边的夏夜  " : "  晚安。\n夏禾。  ";
-      const model = page.getByLabel("生成模型");
-      await model.selectOption({ label: (video ? "镜头" : "对白") + " · 录音棚" });
-      await expect(model.locator("option")).toHaveCount(2);
+      await chooseOption(page, "生成模型", (video ? "镜头" : "对白") + " · 录音棚");
+      await expectChoiceCount(page, "生成模型", 2);
       await expect(page.getByLabel("请求张数")).toHaveCount(0);
       await page.getByLabel("原始提示词").fill(prompt);
       if (video) {
-        await page.getByLabel("时长").selectOption("5");
-        const resolution = page.getByLabel("分辨率");
-        await expect(resolution.locator("option")).toHaveCount(3);
-        await page.getByLabel("时长").selectOption("8");
-        await expect(resolution.locator("option")).toHaveCount(2);
-        await resolution.selectOption("720p");
-        await page.getByLabel("画面比例").selectOption("9:16");
-        await page.getByLabel("生成音轨").check();
+        await chooseOption(page, "时长", "5 秒");
+        await expectChoiceCount(page, "分辨率", 3);
+        await chooseOption(page, "时长", "8 秒");
+        await expectChoiceCount(page, "分辨率", 2);
+        await chooseOption(page, "分辨率", "720p");
+        await chooseOption(page, "画面比例", "9:16");
+        await page.getByRole("checkbox", { name: "生成音轨" }).press("Space");
+        await expect(page.getByRole("checkbox", { name: "生成音轨" })).toBeChecked();
       } else {
-        await page.getByLabel("音色").selectOption({ label: "秋实" });
-        await page.getByLabel("采样率").selectOption("24000");
+        await chooseOption(page, "音色", "秋实");
+        await chooseOption(page, "采样率", "24000 Hz");
       }
       await page.getByText("模型输入预览").click();
       await expect(page.getByLabel("模型收到的文字")).toHaveJSProperty("textContent", prompt);
@@ -154,8 +154,8 @@ for (const type of ["video", "audio"] as const) {
         Array.from(new Uint8Array(await (await fetch(el.currentSrc)).arrayBuffer())));
       expect(Buffer.from(received).equals(sample)).toBe(true);
       await edit.click();
-      await expect(page.getByLabel(video ? "分辨率" : "音色")).toHaveValue(video ? "720p" : "qiu");
-      await expect(page.getByLabel(video ? "时长" : "采样率")).toHaveValue(video ? "8" : "24000");
+      await expect(selection(page, video ? "分辨率" : "音色")).toContainText(video ? "720p" : "秋实");
+      await expect(selection(page, video ? "时长" : "采样率")).toContainText(video ? "8 秒" : "24000 Hz");
       await expect(page.getByLabel("原始提示词")).toHaveValue(prompt);
       expect(calls).toHaveLength(2);
       expect(submissions).toBe(2);

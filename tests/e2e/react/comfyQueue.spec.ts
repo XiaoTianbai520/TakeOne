@@ -1,3 +1,4 @@
+import { chooseOption } from "./selection";
 import { createServer } from "node:http";
 import { expect, test } from "@playwright/test";
 import { loginOrBootstrapAdmin } from "../e2eAdmin";
@@ -76,7 +77,7 @@ test("画布工作流校验完整参考、动态绑定、断流重开和定向�
     await page.reload();
     const button = (name:string) => page.getByRole("button",{name,exact:true});
     await button("编辑图片生成").click();
-    await page.getByLabel("生成模型").selectOption(JSON.stringify([id,"studio86"]),{timeout:5000});
+    await chooseOption(page, "生成模型", /四图试拍/);
     const generate = button("生成图片");
     await expect(generate).toBeDisabled();
     await page.getByLabel("采样步数").fill("18");
@@ -122,14 +123,14 @@ test("画布工作流校验完整参考、动态绑定、断流重开和定向�
     await button("重试生成").click();
     await expect(page.getByText(/ComfyUI 执行失败/)).toBeVisible({timeout:10000});
     expect(prompts).toHaveLength(3);
-    await page.getByLabel("生成模型").selectOption({label:"水彩 · 画室"});
+    await chooseOption(page, "生成模型", "水彩 · 画室");
     await expect(generate.or(button("重试生成"))).toBeDisabled();
     await button("移除参数 steps").click();
-    await page.getByLabel("分辨率").selectOption({label:"默认"});
+    await chooseOption(page, "分辨率", "默认");
     await button("取消调整").click();
     await expect(button("移除参数 steps")).toBeVisible();
     await button("移除参数 steps").click();
-    await page.getByLabel("分辨率").selectOption({label:"默认"});
+    await chooseOption(page, "分辨率", "默认");
     await button("确认调整").click();
     await expect(button("移除参数 steps")).toHaveCount(0);
     expect(prompts).toHaveLength(3);

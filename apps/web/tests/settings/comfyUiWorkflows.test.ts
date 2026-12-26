@@ -14,7 +14,7 @@ import {
   type ComfyUiWorkflow,
   type ComfyUiWorkflowDraftForm,
 } from "@/components/settings/panels/mediaModel/comfyUiWorkflowApi";
-import { toolDefinitions as videoToolDefinitions } from "@/nodes/videoGenerationNode/toolDefinitions";
+import { modelParameters } from "@/canvas/modelParameters";
 
 vi.mock("axios", () => ({
   default: {
@@ -490,10 +490,25 @@ describe("ComfyUI 工作流声明式解析、参数初始化与接口客户端",
       .toEqual(["audio/flac", "audio/mpeg", "audio/ogg"]);
   });
 
-  it("视频节点 setConfig 工具允许自定义工作流声明的扩展画幅比例（如 21:9）", () => {
-    const parsed = videoToolDefinitions.setConfig.parameters.safeParse({ ratio: "21:9" });
-    expect(parsed.success).toBe(true);
-    const emptyRatio = videoToolDefinitions.setConfig.parameters.safeParse({ ratio: "" });
-    expect(emptyRatio.success).toBe(false);
+  it("按视频模型声明允许扩展画幅比例，空值或未声明的值提示不可用", () => {
+    const check = (ratio: string) => modelParameters("video", { type: "video", label: "影院", id: "film", modelId: "film",
+      providerId: "studio", providerLabel: "工作流", mode: [], supportedRatios: ["21:9"] }, { ratio }, vi.fn());
+    expect(check("21:9").problems).toEqual([]);
+    expect(check("21:9").values.ratio).toBe("21:9");
+    expect(check("").problems).toHaveLength(1);
+    expect(check("4:3").problems).toHaveLength(1);
+  });
+
+  it("工作流保留自定义音色、语言和格式，切换模型时不静默替换", () => {
+    const input = { voice: "轻声细语", language: "zh-CN", format: "mp3", referenceAudioTranscript: "旧唱片" };
+    const model = { type: "audio" as const, protocol: "comfyui" as const, label: "配音", id: "breeze",
+      modelId: "breeze", providerId: "studio", providerLabel: "工作流", mode: [], allowCustomVoice: true,
+      acceptsAudioTranscript: true, supportedLanguages: ["zh-CN"], supportedFormats: ["flac", "mp3"] };
+    const form = modelParameters("audio", model, input, vi.fn());
+    expect(form.problems).toEqual([]);
+    expect(form.values).toMatchObject({ voice: "轻声细语", language: "zh-CN", format: "mp3" });
+    expect(form.values).not.toHaveProperty("referenceAudioTranscript");
+    const changed = modelParameters("audio", { ...model, allowCustomVoice: false, supportedFormats: ["flac"] }, input, vi.fn());
+    expect(changed.problems).toEqual([expect.stringContaining("轻声细语"), expect.stringContaining("mp3")]);
   });
 });

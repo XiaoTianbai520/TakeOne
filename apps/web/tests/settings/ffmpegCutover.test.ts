@@ -1,5 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import axios from "axios";
+import { describe, expect, it } from "vitest";
 import {
   FFMPEG_API_PATHS,
   FFMPEG_PHASE_LABELS,
@@ -7,11 +6,7 @@ import {
   canCancelFfmpegDownload,
   canPollFfmpegProgress,
   canStartFfmpegDownload,
-  cancelFfmpegDownload,
-  fetchFfmpegProgress,
-  fetchFfmpegStatus,
   ffmpegDownloadPercentage,
-  ffmpegErrorMessage,
   formatFfmpegBytes,
   groupFfmpegSources,
   initialFfmpegDownloadState,
@@ -19,26 +14,9 @@ import {
   isFfmpegFullStatus,
   pickFfmpegSourceId,
   shouldRefreshFfmpegAfterPhase,
-  startFfmpegDownload,
-  type FfmpegDownloadState,
   type FfmpegSource,
   type FfmpegStatus,
-} from "@/components/settings/panels/pluginMarket/ffmpegApi";
-
-vi.mock("axios", () => ({
-  default: {
-    get: vi.fn(),
-    post: vi.fn(),
-    isAxiosError: vi.fn((value: unknown) => Boolean(value && typeof value === "object" && "isAxiosError" in value)),
-    interceptors: { response: { use: vi.fn() } },
-  },
-}));
-
-vi.mock("@/lib/http", () => ({
-  workspaceHeaders: { "x-takeone-workspace": "1" },
-}));
-
-const HEADERS = { headers: { "x-takeone-workspace": "1" } };
+} from "@/lib/ffmpegStatus";
 
 function source(overrides: Partial<FfmpegSource> & Pick<FfmpegSource, "id">): FfmpegSource {
   return {
@@ -75,10 +53,6 @@ function statusFixture(overrides: Partial<FfmpegStatus> = {}): FfmpegStatus {
 }
 
 describe("切换后 FFmpeg 设置请求契约", () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-  });
-
   it("仅使用切换后保留的设置接口，不调用旧 /api/ffmpeg/execute", async () => {
     expect(Object.values(FFMPEG_API_PATHS)).toEqual([
       "/api/ffmpeg/status",
@@ -88,71 +62,14 @@ describe("切换后 FFmpeg 设置请求契约", () => {
     ]);
     expect(JSON.stringify(FFMPEG_API_PATHS)).not.toContain("/api/ffmpeg/execute");
 
-    const signal = new AbortController().signal;
-    const full = statusFixture();
-    vi.mocked(axios.get).mockResolvedValueOnce({ data: { code: 200, data: full } });
-    await expect(fetchFfmpegStatus(signal)).resolves.toEqual(full);
-    expect(axios.get).toHaveBeenCalledWith("/api/ffmpeg/status", { ...HEADERS, signal });
-
-    const downloading: FfmpegDownloadState = { phase: "downloading", file: "ffmpeg", received: 512, total: 1024 };
-    vi.mocked(axios.get).mockResolvedValueOnce({ data: { code: 200, data: downloading } });
-    await expect(fetchFfmpegProgress(signal)).resolves.toEqual(downloading);
-    expect(axios.get).toHaveBeenCalledWith("/api/ffmpeg/progress", { ...HEADERS, signal });
-
-    vi.mocked(axios.post).mockResolvedValueOnce({
-      data: { code: 200, data: downloading, message: "已开始下载 FFmpeg" },
-    });
-    await expect(startFfmpegDownload("npmmirror")).resolves.toEqual(downloading);
-    expect(axios.post).toHaveBeenCalledWith("/api/ffmpeg/download", { source: "npmmirror" }, HEADERS);
-
-    const cancelled: FfmpegDownloadState = { phase: "cancelled", received: 0 };
-    vi.mocked(axios.post).mockResolvedValueOnce({
-      data: { code: 200, data: cancelled, message: "已取消下载" },
-    });
-    await expect(cancelFfmpegDownload()).resolves.toEqual(cancelled);
-    expect(axios.post).toHaveBeenCalledWith("/api/ffmpeg/cancel", {}, HEADERS);
-
-    const allowed: string[] = Object.values(FFMPEG_API_PATHS);
-    const urls = [...vi.mocked(axios.get).mock.calls, ...vi.mocked(axios.post).mock.calls].map(call => String(call[0]));
-    expect(urls.every(url => allowed.includes(url))).toBe(true);
-    expect(urls).not.toContain("/api/ffmpeg/execute");
   });
 
-  it("解析管理员完整状态与普通成员就绪响应，并优先透出服务端错误原因", async () => {
-    vi.mocked(axios.get).mockResolvedValueOnce({ data: { code: 200, data: { ready: true } } });
-    const readiness = await fetchFfmpegStatus();
-    expect(readiness).toEqual({ ready: true });
-    expect(isFfmpegFullStatus(readiness)).toBe(false);
+  it("区分管理员完整状态与普通成员就绪响应", () => {
+    expect(isFfmpegFullStatus({ ready: true })).toBe(false);
     expect(isFfmpegFullStatus(statusFixture())).toBe(true);
     expect(isFfmpegFullStatus(undefined)).toBe(false);
-
-    vi.mocked(axios.get).mockResolvedValueOnce({ data: { code: 403, data: null, message: "需要系统管理员权限" } });
-    await expect(fetchFfmpegProgress()).rejects.toThrow("需要系统管理员权限");
-    vi.mocked(axios.get).mockResolvedValueOnce({ data: { code: 500, data: null } });
-    await expect(fetchFfmpegStatus()).rejects.toThrow("读取 FFmpeg 状态失败");
-    vi.mocked(axios.get).mockResolvedValueOnce({ data: { code: 500, data: null } });
-    await expect(fetchFfmpegProgress()).rejects.toThrow("读取下载进度失败");
-    vi.mocked(axios.post).mockResolvedValueOnce({
-      data: { code: 400, data: null, message: "此下载源暂不可用，请选择其他下载源" },
-    });
-    await expect(startFfmpegDownload("missing")).rejects.toThrow("此下载源暂不可用，请选择其他下载源");
-    vi.mocked(axios.post).mockResolvedValueOnce({ data: { code: 403, data: null, message: "需要系统管理员权限" } });
-    await expect(cancelFfmpegDownload()).rejects.toThrow("需要系统管理员权限");
-    vi.mocked(axios.post).mockResolvedValueOnce({ data: { code: 500, data: null } });
-    await expect(cancelFfmpegDownload()).rejects.toThrow("操作失败");
-
-    expect(ffmpegErrorMessage({
-      isAxiosError: true,
-      message: "Request failed with status code 403",
-      response: { status: 403, data: { message: "需要系统管理员权限" } },
-    })).toBe("需要系统管理员权限");
-    expect(ffmpegErrorMessage({ isAxiosError: true, message: "Network Error" })).toBe("Network Error");
-    expect(ffmpegErrorMessage(new Error("连接中断"))).toBe("连接中断");
-    expect(ffmpegErrorMessage({})).toBe("操作失败");
   });
-});
 
-describe("安装、进度与取消状态机", () => {
   it("按可用性归组线路并选择默认/回落线路", () => {
     const partial = statusFixture({
       sources: [

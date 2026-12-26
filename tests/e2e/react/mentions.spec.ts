@@ -1,3 +1,4 @@
+import { chooseOption } from "./selection";
 import { createServer } from "node:http";
 import { expect, test, type Page } from "@playwright/test";
 import { configuredMember } from "./account";
@@ -92,7 +93,7 @@ test("画布提及的图片预览、供应商实际请求和历史原文", async
       endpoints:{ image:{ path:"/create",b64Path:"images", inputFormat:"modelVerseImage",body:{prompt:"{{prompt}}"} } },
       models:[{id:"v1", label:"描摹",type:"image",mode:["singleImage"]}],
     }));
-    await page.getByLabel("生成模型").selectOption({label:"描摹 · 画册"});
+    await chooseOption(page, "生成模型", "描摹 · 画册");
     await prompt.fill("  🌙 @夏禾\n");
     await mention();
     await page.keyboard.insertText("和");

@@ -14,9 +14,6 @@
   },
   "type": "module",
   "packageManager": "bun@1.3.14",
-  "patchedDependencies": {
-    "@vue-flow/core@1.48.2": "patches/vueFlowCore.patch"
-  },
   "workspaces": [
     "apps/*",
     "packages/*"
@@ -36,10 +33,6 @@
     "ops:data": "node scripts/ops/run.mjs data",
     "release:check": "bun scripts/releaseGate.mjs",
     "verify": "bun run test:gate && bun run check:architecture && bun run check:web && bun run typecheck && bun run test:web && mvn -B -ntp -f apps/server/pom.xml clean package -DexcludedGroups=integration -DfailIfNoTests=true && bun run build",
-    "build:react": "bun run --cwd apps/react build",
-    "typecheck:react": "bun run --cwd apps/react typecheck",
-    "test:react:built": "tsc -p tests/e2e && mvn -B -ntp -f apps/server/pom.xml test -Dtest=BrowserIT -De2e.react=true",
-    "test:react": "bun run build:react && bun run test:react:built",
     "test:e2e": "bun run build && bun run test:e2e:built",
     "test:e2e:built": "tsc -p tests/e2e && mvn -B -ntp -f apps/server/pom.xml test -Dtest=BrowserIT",
     "verify:all": "bun run verify && bun run test:integration && bun run test:e2e:built",
@@ -55,9 +48,6 @@
     "@playwright/test": "^1.66.0",
     "@toonflow/file": "workspace:*",
     "@types/bun": "^1.4.2",
-    "@types/postcss-pxtorem": "^6.1.0",
-    "postcss": "^8.5.28",
-    "postcss-pxtorem": "^6.1.0",
     "typescript": "^7.0.2"
   }
 }

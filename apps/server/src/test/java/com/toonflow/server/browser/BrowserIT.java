@@ -23,7 +23,7 @@ class BrowserIT extends AbstractServerIntegrationTest {
 
     @Override
     protected Path staticDirectory() {
-        return root.resolve(Boolean.getBoolean("e2e.react") ? "build/react" : "build/web");
+        return root.resolve("build/web");
     }
 
     @Override
@@ -56,7 +56,7 @@ class BrowserIT extends AbstractServerIntegrationTest {
     void runBrowserTests(@TempDir Path tempDirectory) throws Exception {
         assertTrue(Files.isRegularFile(staticDirectory().resolve("index.html")), "请先构建待测入口 " + staticDirectory());
         // 与合成集成测试相同，在本次隔离的 data-dir 模拟 Windows 下载版安装态。
-        if (Boolean.getBoolean("e2e.react") && FfmpegCatalog.isWindows()) {
+        if (FfmpegCatalog.isWindows()) {
             var tools = bean(FfmpegToolLocator.class).ready("system");
             if (tools != null) {
                 var install = Files.createDirectories(bean(FfmpegCatalog.class).installDirectory());
@@ -75,7 +75,6 @@ class BrowserIT extends AbstractServerIntegrationTest {
         runner.directory(root.toFile()).redirectErrorStream(true);
         var env = runner.environment();
         env.keySet().removeIf(key -> key.startsWith("TOONFLOW_"));
-        env.put("E2E_REACT", Boolean.toString(Boolean.getBoolean("e2e.react")));
         env.put("E2E_PORT", Integer.toString(port));
         env.put("TEMP", tempDirectory.toString());
         env.put("TMP", tempDirectory.toString());
@@ -84,7 +83,7 @@ class BrowserIT extends AbstractServerIntegrationTest {
         Process process = runner.redirectOutput(log.toFile()).start();
         try {
             // React 约 120 条串行用例。Playwright 仍单独限制每条用例和每个操作。
-            int minutes = Boolean.getBoolean("e2e.react") ? 20 : 5;
+            int minutes = 20;
             boolean finished = process.waitFor(minutes, TimeUnit.MINUTES);
             String report = Files.readString(log);
             System.out.println(report);

@@ -1,3 +1,4 @@
+import { chooseOption } from "./selection";
 import { createServer } from "node:http";
 import { expect, test, type Page } from "@playwright/test";
 import { configuredMember } from "./account";
@@ -390,7 +391,7 @@ test("首页创作与对话附件仅归本人，取消不发送，重复引用�
     expect(model.calls).toHaveLength(0);
     expect((await uploads(page)).total).toBe(0);
 
-    await page.getByLabel("创作项目").selectOption(String(projectId));
+    await chooseOption(page, "创作项目", "剧组");
     await attach("港口.png");
     for (let i = 0; i < 2; i++) {
       await button(page, "引用项目文件").click();
@@ -446,7 +447,7 @@ test("首页创作附件确认回包延迟时可撤销，重试沿用原件并�
     await page.getByText("浅色", { exact: true }).click();
     await expect(page.locator("body")).toHaveCSS("color-scheme", "light");
     await page.keyboard.press("Escape");
-    await page.getByLabel("创作项目").selectOption(String(projectId));
+    await chooseOption(page, "创作项目", "分镜");
     await page.getByLabel("创作描述").fill("看看图片和剧本");
     const [chooser] = await Promise.all([page.waitForEvent("filechooser"), button(page, "添加附件").click()]);
     await chooser.setFiles([
@@ -454,7 +455,8 @@ test("首页创作附件确认回包延迟时可撤销，重试沿用原件并�
       { name: "片头.md", mimeType: "text/markdown", buffer: Buffer.from("船靠岸了。") },
     ]);
     await expect(button(page, "开始创作")).toBeDisabled();
-    await page.getByLabel("同意将文档存入共享项目").check();
+    await page.getByRole("checkbox", { name: "同意将文档存入共享项目" }).press("Space");
+    await expect(page.getByRole("checkbox", { name: "同意将文档存入共享项目" })).toBeChecked();
     await page.screenshot({ path: ".tmp/react/homeLight.png", animations: "disabled" });
     await page.route("**/api/asset-library/uploads/*/complete", async route => {
       const response = await route.fetch();
