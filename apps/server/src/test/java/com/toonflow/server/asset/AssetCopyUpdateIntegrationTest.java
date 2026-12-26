@@ -113,7 +113,6 @@ class AssetCopyUpdateIntegrationTest extends AbstractServerIntegrationTest {
         patch.put("expectedVersion", uploaded.path("version").asLong());
         patch.put("folderId", folderId);
         patch.put("tags", List.of("私人标签-" + m));
-        patch.put("favorite", true);
         HttpResult patched = api(alice, "PATCH", "/api/asset-library/assets/" + srcId, jsonBytes(patch),
                 "application/json");
         assertOk(patched);
@@ -175,15 +174,15 @@ class AssetCopyUpdateIntegrationTest extends AbstractServerIntegrationTest {
         assertJsonNull(copy.get("ownerUserId"));
         assertJsonNull(copy.get("folderId"));
         assertThat(copy.path("tags").size()).isZero();
-        assertThat(copy.path("favorite").asBoolean()).isFalse();
-        assertThat(copy.path("curated").asBoolean()).isTrue();
+        assertThat(copy.has("favorite")).isFalse();
+        assertThat(copy.has("curated")).isFalse();
         assertJsonNull(copy.get("generationTaskId"));
         assertJsonNull(copy.get("generationMeta"));
-        assertThat(copy.path("hasWorkflow").asBoolean()).isFalse();
+        assertThat(copy.has("hasWorkflow")).isFalse();
         // 统一契约：canCopyToProject 仅在个人素材为 true；项目副本通过 canUpdateFromSource 主动更新。
         assertThat(copy.path("capabilities").path("canCopyToProject").asBoolean()).isFalse();
         assertThat(copy.path("capabilities").path("canUpdateFromSource").asBoolean()).isTrue();
-        assertThat(copy.path("capabilities").path("canCurate").asBoolean()).isTrue();
+        assertThat(copy.path("capabilities").has("canCurate")).isFalse();
         assertThat(copy.path("contentPath").asText()).isEqualTo("/api/asset-library/assets/" + copyId + "/content");
 
         // 重复提交同一次操作：幂等返回同一份副本，不产生第二份

@@ -25,8 +25,6 @@ import java.util.UUID;
 import java.util.function.Consumer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -53,27 +51,10 @@ public class GeneratedAssetCaptureService {
     private final MediaGenerationTaskMapper taskMapper;
     private final ObjectMapper objectMapper;
     private final TransactionTemplate transactionTemplate;
-    private final WorkflowSnapshotService workflowSnapshotService;
-
-    /** #36 可选：生成产物收录成功后发布就绪事件以触发确定性规则整理；监听异常不影响收录结果。 */
-    @Autowired(required = false)
-    private ApplicationEventPublisher curationEvents;
-
-    private void publishAssetReady(long userId, String assetId) {
-        if (curationEvents == null) {
-            return;
-        }
-        try {
-            curationEvents.publishEvent(new AssetReadyEvent(userId, assetId));
-        } catch (RuntimeException exception) {
-            LOG.warn("event=curation_ready_event_publish_failed assetId={} errorType={}", assetId,
-                    exception.getClass().getSimpleName());
-        }
-    }
 
     public GeneratedAssetCaptureService(AssetRepository repository, ObjectStorage storage,
             ProjectAccessService projectAccessService, MediaGenerationTaskMapper taskMapper, ObjectMapper objectMapper,
-            PlatformTransactionManager transactionManager, WorkflowSnapshotService workflowSnapshotService,
+            PlatformTransactionManager transactionManager,
             AssetMediaProbe mediaProbe, GenerationReferences references) {
         this.references = references;
         this.mediaProbe = mediaProbe;
@@ -83,7 +64,6 @@ public class GeneratedAssetCaptureService {
         this.taskMapper = taskMapper;
         this.objectMapper = objectMapper;
         this.transactionTemplate = new TransactionTemplate(transactionManager);
-        this.workflowSnapshotService = workflowSnapshotService;
     }
 
     /** 上游产出的一份原始产物。 */
@@ -144,14 +124,6 @@ public class GeneratedAssetCaptureService {
         if (!task.getMediaType().equals(request.mediaType())) {
             throw be(400, "生成任务与产物类型不符", "INVALID_MEDIA_TYPE");
         }
-        JsonNode payload = task.getRequestPayload();
-        // #35 / #57 仅显式勾选“保留完整上游工作流”时构造脱敏快照；默认路径保持 workflow_snapshot 为 NULL。
-        // 显式保留时严格校验上游工作流授权与输入引用可分享性，未授权私有引用直接拒绝收录。
-        String workflowSnapshotJson = null;
-        if (WorkflowSnapshotBuilder.shouldPreserve(payload)) {
-            workflowSnapshotJson = workflowSnapshotService.buildForCapture(request.userId(), task, payload);
-        }
-
         OffsetDateTime now = OffsetDateTime.now();
         List<String> writtenKeys = new ArrayList<>();
         List<AssetRow> rows = new ArrayList<>();
@@ -173,19 +145,19 @@ public class GeneratedAssetCaptureService {
                 rows.add(new AssetRow(assetUuid.toString(), SCOPE_PROJECT, null, request.projectId(), ORIGIN_GENERATED,
                         out.mediaType(), out.displayName(), out.mimeType(), out.bytes().length, objectKey, null, null,
                         out.sha256(), null, null, info == null ? null : info.durationMs(), null,
-                        "[]", false, false, "ready", 1L,
+                        "[]", false, "ready", 1L,
                         null, null, null, null, null, null, null,
-                        request.taskId(), metadataJson, false, request.userId(), now, now, null, null, false));
+                        request.taskId(), metadataJson, request.userId(), now, now, null, null, false));
             }
             if (deliver != null) deliver.accept(toCaptured(rows));
-            return persistRows(rows, workflowSnapshotJson, request.userId(), complete);
+            return persistRows(rows, request.userId(), complete);
         } catch (RuntimeException exception) {
             cleanup(writtenKeys);
             throw exception;
         }
     }
 
-    private List<CapturedAsset> persistRows(List<AssetRow> rows, String workflowSnapshotJson, long userId,
+    private List<CapturedAsset> persistRows(List<AssetRow> rows, long userId,
             Runnable complete) {
         List<AssetRow> persisted = transactionTemplate.execute(status -> {
             if (complete != null) complete.run();
@@ -199,14 +171,6 @@ public class GeneratedAssetCaptureService {
                 throw be(500, "生成产物收录不完整", "CAPTURE_INCOMPLETE");
             }
             if (inserted > 0) references.publish(rows.getFirst().generationTaskId(), rowsInDb);
-            if (inserted > 0 && workflowSnapshotJson != null) {
-                for (AssetRow row : rows) {
-                    int updated = repository.updateWorkflowSnapshot(row.id(), workflowSnapshotJson);
-                    if (updated != 1) {
-                        throw be(500, "上游工作流快照保存失败", "CAPTURE_SNAPSHOT_FAILED");
-                    }
-                }
-            }
             return rowsInDb;
         });
         if (persisted == null) {
@@ -223,9 +187,6 @@ public class GeneratedAssetCaptureService {
             }
         }
         cleanup(orphanKeys);
-        for (AssetRow row : rows) {
-            if (persistedIds.contains(row.id())) publishAssetReady(userId, row.id());
-        }
         return toCaptured(persisted);
     }
 

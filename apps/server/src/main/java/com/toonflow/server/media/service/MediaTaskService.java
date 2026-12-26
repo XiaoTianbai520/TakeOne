@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.toonflow.server.common.BusinessException;
+import com.toonflow.server.common.ModelFields;
 import com.toonflow.server.media.entity.MediaGenerationTask;
 import com.toonflow.server.media.mapper.MediaGenerationTaskMapper;
 import com.toonflow.server.media.service.ComfyUiInstanceQueueManager.ExecutionHandle;
@@ -1217,6 +1218,9 @@ public class MediaTaskService {
         task.setRequestPayload(requestPayload);
         var snapshot = generationSnapshot(requestPayload, modelLabel, canvas == null ? null : canvas.data());
         if (preview != null && !preview.frames().isEmpty()) snapshot.set("frames", preview.confirmations());
+        if (comfyTarget != null && preview != null && preview.fields().at("/audios/0/transcript").isTextual()) {
+            ((ObjectNode) snapshot.get("parameters")).set("referenceAudioTranscript", preview.fields().at("/audios/0/transcript"));
+        }
         if (comfyTarget != null && canvas != null && requestPayload.has("other")) {
             ((ObjectNode) snapshot.get("parameters")).set("other", requestPayload.get("other"));
         }
@@ -1620,6 +1624,10 @@ public class MediaTaskService {
                 || requestPayload.path("providerId").asText("").isBlank()
                 || requestPayload.path("modelId").asText("").isBlank()) {
             throw new BusinessException(400, "缺少 providerId 或 modelId", null);
+        }
+        ModelFields.rejectPricing(requestPayload);
+        if (requestPayload.has("preserveWorkflow")) {
+            throw new BusinessException(400, "不支持生成参数 preserveWorkflow", null);
         }
     }
 

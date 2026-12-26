@@ -19,7 +19,6 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.LinkedHashMap;
-import java.util.List;
 import java.util.Map;
 import javax.imageio.ImageIO;
 import org.junit.jupiter.api.BeforeAll;
@@ -83,7 +82,7 @@ class AssetReuseIntegrationTest extends AbstractServerIntegrationTest {
                 .isEqualTo(400);
         assertThat(api(alice, "POST", "/api/asset-library/assets/" + personalId + "/save",
                 jsonBytes(Map.of("scope", "project", "targetProjectId", p1)), "application/json").status())
-                .isEqualTo(400);
+                .isEqualTo(404);
         HttpResult bobCopy = api(bob, "POST", "/api/asset-library/assets/" + personalId + "/copy",
                 jsonBytes(Map.of("targetProjectId", p1)), "application/json");
         assertThat(bobCopy.status()).as("他人个人素材不可见：%s", bobCopy.text()).isEqualTo(404);

@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.toonflow.server.common.BusinessException;
+import com.toonflow.server.common.ModelFields;
 import com.toonflow.server.common.PathSandbox;
 import com.toonflow.server.common.RevisionUtils;
 import com.toonflow.server.entity.AiMediaProvider;
@@ -15,7 +16,6 @@ import com.toonflow.server.media.service.ComfyUiWorkflowService.ResolvedWorkflow
 import com.toonflow.server.service.workspacefile.CanvasInput;
 import com.toonflow.server.service.workspacefile.WorkspaceFileService;
 import java.io.IOException;
-import java.net.InetAddress;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -40,7 +40,6 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 /**
@@ -143,7 +142,7 @@ public class DeclarativeMediaProviderEngine {
             throw new BusinessException(400, "供应商模板根节点必须为 JSON 对象", null);
         }
 
-        rejectPricing(root);
+        ModelFields.rejectPricing(root);
         String id = root.path("id").asText("").trim();
         if (!PROVIDER_ID_PATTERN.matcher(id).matches() || RESERVED_NAMES.matcher(id).matches()) {
             throw new BusinessException(400, "供应商 id 非法（须为小驼峰字母数字且不能是保留名）", null);
@@ -226,7 +225,7 @@ public class DeclarativeMediaProviderEngine {
                 if (modelId.isEmpty() || model.has("modelId")) {
                     continue;
                 }
-                item.keySet().removeAll(PRICING_FIELDS);
+                item.keySet().removeAll(ModelFields.PRICING);
                 item.put("id", modelId);
                 item.put("modelId", modelId);
                 item.put("providerId", provider.getProviderId());
@@ -810,7 +809,7 @@ public class DeclarativeMediaProviderEngine {
         ArrayNode models = objectMapper.createArrayNode();
         if (p.getModels() != null) {
             for (JsonNode model : p.getModels()) {
-                if (model instanceof ObjectNode definition) models.add(definition.deepCopy().remove(PRICING_FIELDS));
+                if (model instanceof ObjectNode definition) models.add(definition.deepCopy().remove(ModelFields.PRICING));
             }
         }
         view.put("models", models);
@@ -979,15 +978,6 @@ public class DeclarativeMediaProviderEngine {
         }
     }
 
-    private static final Set<String> PRICING_FIELDS = Set.of(
-            "unitPrice", "pricePerSecond", "currency", "priceHint", "supportsPrice", "price", "budget");
-
-    private static void rejectPricing(JsonNode node) {
-        if (PRICING_FIELDS.stream().anyMatch(node::has)) {
-            throw new BusinessException(400, "不支持生成报价、模型价格或金额预算，请移除相关字段", null);
-        }
-    }
-
     private ArrayNode normalizeModels(JsonNode rawModels) {
         ArrayNode array = objectMapper.createArrayNode();
         if (rawModels == null || rawModels.isNull()) {
@@ -1001,7 +991,7 @@ public class DeclarativeMediaProviderEngine {
         }
         Set<String> seen = new java.util.HashSet<>();
         for (JsonNode item : rawModels) {
-            rejectPricing(item);
+            ModelFields.rejectPricing(item);
             MediaInputs.rejectClaims(item);
             if (!item.isObject()) {
                 throw new BusinessException(400, "models 元素必须为对象", null);
@@ -1031,7 +1021,7 @@ public class DeclarativeMediaProviderEngine {
             throw new BusinessException(400, "模型未配置或与生成类型不匹配", null);
         }
         var capabilities = MediaInputs.resolve(template, model);
-        return preview(userId, projectId, type, request, original, capabilities, provider.getRevision(),
+        return preview(userId, projectId, type, request, original, capabilities, provider.getRevision(), null,
                 payload -> previewText(requireInputs(provider, template, type, payload), payload));
     }
 
@@ -1040,11 +1030,18 @@ public class DeclarativeMediaProviderEngine {
         var version = target.version();
         var workflow = new ComfyUiCanvas(version.getDefinitionJson(), comfyUiWorkflowService);
         workflow.validate(input, request);
-        return preview(userId, projectId, type, request, input, workflow.capabilities(), version.getId(), workflow::compile);
+        var transcript = workflow.transcript(input);
+        if ("video".equals(type)) {
+            var frames = workflow.framePreview(input, request, version.getId());
+            if (frames != null) return frames;
+        }
+        return preview(userId, projectId, type, request, input, workflow.capabilities(), version.getId(),
+                transcript, workflow::compile);
     }
 
     private CanvasPreview preview(long userId, long projectId, String type, JsonNode request, CanvasInput original,
-                                  MediaInputs capabilities, String revision, java.util.function.Function<ObjectNode, String> render) {
+                                  MediaInputs capabilities, String revision, String transcript,
+                                  java.util.function.Function<ObjectNode, String> render) {
         List<CanvasPreview.Frame> frames = List.of();
         CanvasInput input = original;
         if (type.equals("image") && !original.videos().isEmpty() && capabilities.max("video") == 0
@@ -1069,6 +1066,7 @@ public class DeclarativeMediaProviderEngine {
         int voices = 0;
         for (var audio : input.audios()) {
             var file = fields.withArray("audios").addObject().put("path", audio.file().url());
+            if (transcript != null) file.put("transcript", transcript);
             if (CanvasInput.VOICE.equals(audio.role())) {
                 file.put("role", "reference_voice");
                 voices++;
@@ -1154,7 +1152,7 @@ public class DeclarativeMediaProviderEngine {
             JsonNode original = findModel(existing.getModels(), id);
             if (original == null) original = findModel(declared, id);
             if (!(original instanceof ObjectNode definition)
-                    || !definition.deepCopy().remove(PRICING_FIELDS).set("label", model.get("label")).equals(model)) {
+                    || !definition.deepCopy().remove(ModelFields.PRICING).set("label", model.get("label")).equals(model)) {
                 throw new BusinessException(400, "不能更改未验证的模型能力：" + id, null);
             }
         }

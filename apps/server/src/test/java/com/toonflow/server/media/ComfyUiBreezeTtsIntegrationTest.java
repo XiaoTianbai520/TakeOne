@@ -710,4 +710,36 @@ class ComfyUiBreezeTtsIntegrationTest extends AbstractServerIntegrationTest {
         return bean(ObjectMapper.class);
     }
 
+
+    @Test
+    @Order(4)
+    void canvasBindsTranscriptToTheAuthorizedAudioAndKeepsItInHistory() throws Exception {
+        String transcript = "这是参考音频的原始逐字稿";
+        var request = CanvasWorkflowFixture.request(creator, projectId, presetInstanceId, "breezeTtsClone", "audio",
+                Map.of("format", "mp3", "language", "zh-CN", "referenceAudioTranscript", transcript),
+                List.of("assets/speaker-ref.wav"));
+        var preview = creator.request("POST", "/api/ai/media/preview", request);
+        assertThat(preview.status()).as(preview.raw()).isEqualTo(200);
+        var fields = preview.data().path("fields");
+        assertThat(fields.at("/audios/0/transcript").asText()).isEqualTo(transcript);
+        fields.properties().forEach(entry -> request.put(entry.getKey(), entry.getValue()));
+        int before = submittedPrompts.size();
+        for (var forged : List.of(Map.of("language", "en"), Map.of("format", "ogg_opus"),
+                Map.of("audios", List.of(Map.of("path", "assets/speaker-ref.wav", "transcript", "篡改"))))) {
+            var bad = new java.util.LinkedHashMap<>(request);
+            bad.putAll(forged);
+            assertThat(creator.request("POST", "/api/ai/media/tasks", bad).status()).isEqualTo(400);
+        }
+        assertThat(submittedPrompts).hasSize(before);
+        var task = creator.request("POST", "/api/ai/media/tasks", request);
+        assertThat(task.status()).as(task.raw()).isEqualTo(200);
+        assertThat(waitForTaskTerminal(creator, task.dataText("id")).path("status").asText()).isEqualTo("completed");
+        assertThat(submittedPrompts.getLast().at("/prompt/4/inputs/reference_text").asText()).isEqualTo(transcript);
+        String history = "/api/asset-library/generation-history";
+        String id = creator.request("GET", history + "?projectId=" + projectId, null).data().at("/items/0/id").asText();
+        var parameters = creator.request("GET", history + "/" + id, null).data().path("parameters");
+        assertThat(parameters.path("referenceAudioTranscript").asText()).isEqualTo(transcript);
+        assertThat(parameters.path("language").asText()).isEqualTo("zh-CN");
+        assertThat(parameters.path("format").asText()).isEqualTo("mp3");
+    }
 }

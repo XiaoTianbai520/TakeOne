@@ -369,7 +369,7 @@ class AssetImportFolderIntegrationTest extends AbstractServerIntegrationTest {
         // 他人（bob）看不到、改不了 alice 的个人素材；伪造到他人文件夹的移动被拒绝且不改变归属/内容
         assertThat(assetGet(bob, a1Id).status()).isEqualTo(404);
         assertThat(bob.request("PATCH", "/api/asset-library/assets/" + a1Id,
-                Map.of("expectedVersion", 1, "favorite", true)).status()).isEqualTo(404);
+                Map.of("expectedVersion", 1, "tags", List.of("x"))).status()).isEqualTo(404);
         assertThat(bob.request("GET", "/api/asset-library/assets?scope=personal&q=" + m, null).data()
                 .path("total").asLong()).isZero();
         String bobFolder = personalFolder(bob, "bob私有-" + m, null);

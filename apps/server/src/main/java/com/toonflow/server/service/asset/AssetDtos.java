@@ -15,17 +15,17 @@ public final class AssetDtos {
      * 当前调用者对素材可执行的操作。canUpdateFromSource 仅在“项目作用域、来源为复制的副本且来源 ID 存在”时为真，
      * 真正执行时服务端仍会重新校验来源读取权与目标项目写权限。
      */
-    public record Capabilities(boolean canEdit, boolean canDelete, boolean canCurate, boolean canCopyToProject,
+    public record Capabilities(boolean canEdit, boolean canDelete, boolean canCopyToProject,
             boolean canUpdateFromSource) {
     }
 
     public record AssetView(String id, String scope, Long ownerUserId, Long projectId, String origin, String status,
             String mediaType,
             String name, String mimeType, long sizeBytes, Integer width, Integer height, Long durationMs,
-            String folderId, List<String> tags, boolean favorite, boolean curated, long version, String createdAt,
+            String folderId, List<String> tags, long version, String createdAt,
             String updatedAt, String sha256, boolean hasThumbnail, boolean hasPreview, String sourceAssetId,
             Long sourceVersion, Long sourceProjectId, String sourceScope, Long sharedByUserId, String sharedByName,
-            String sharedAt, String generationTaskId, JsonNode generationMeta, boolean hasWorkflow,
+            String sharedAt, String generationTaskId, JsonNode generationMeta,
             String contentPath, String thumbnailPath, String previewPath, Capabilities capabilities,
             String lastUsedAt) {
     }
@@ -69,13 +69,7 @@ public final class AssetDtos {
             String idempotencyKey) {
     }
 
-    public record UpdateAssetRequest(Long expectedVersion, String name, JsonNode folderId, JsonNode tags,
-            Boolean favorite, Boolean curated, Boolean preserveWorkflow) {
-        public UpdateAssetRequest(Long expectedVersion, String name, JsonNode folderId, JsonNode tags,
-                Boolean favorite, Boolean curated) {
-            this(expectedVersion, name, folderId, tags, favorite, curated, null);
-        }
-    }
+    public record UpdateAssetRequest(Long expectedVersion, String name, JsonNode folderId, JsonNode tags) implements StrictAssetRequest {}
 
     interface StrictAssetRequest {
         @JsonAnySetter
@@ -88,17 +82,6 @@ public final class AssetDtos {
 
     /** 复制到指定项目，同一个用户提供相同的幂等键时重放结果，缺省按目标项目内活动副本去重。 */
     public record CopyAssetRequest(Long targetProjectId, String idempotencyKey, java.util.UUID token, Boolean confirm) implements StrictAssetRequest {
-    }
-
-    /**
-     * #57 节点保存生成产物：保存到当前项目时原地精选（沿用同一素材 ID），跨空间保存时按授权复制；
-     * preserveWorkflow 默认 false，仅显式 true 时才补存/复制脱敏上游工作流快照。
-     * expectedVersion 可选：传入时须等于来源当前版本，同空间更新以该版本做 CAS；
-     * idempotencyKey 可选：服务端校验长度与控制字符。
-     */
-    public record SaveGeneratedAssetRequest(String scope,
-            Long projectId, JsonNode folderId, String name,
-            Boolean preserveWorkflow, Long expectedVersion, String idempotencyKey) implements StrictAssetRequest {
     }
 
     /**
@@ -207,12 +190,12 @@ public final class AssetDtos {
      * 批量删除的逐项确认：令牌必须由对应素材的删除确认预检签发（一次性、短期、绑定用户/素材/版本）。
      * 缺少条目或令牌无效时该项不删除。
      */
-    public record DeleteConfirmationItem(String id, Long expectedVersion, String confirmationToken) {
+    public record DeleteConfirmationItem(String id, Long expectedVersion, String confirmationToken) implements StrictAssetRequest {
     }
 
     /** 批量操作请求（#24）：scope/projectId 可选；传入时整批限定在该素材库内，缺省时逐项按各自归属鉴权。 */
     public record BatchAssetsRequest(String action, String scope, Long projectId, List<JsonNode> assetIds,
-            BatchPayload payload) {
+            BatchPayload payload) implements StrictAssetRequest {
     }
 
     /**
@@ -220,7 +203,7 @@ public final class AssetDtos {
      * {@code items} 仅用于 delete：每项须携带 expectedVersion + confirmationToken，与 assetIds 一一对应。
      */
     public record BatchPayload(JsonNode folderId, JsonNode tags, Boolean confirm,
-            List<DeleteConfirmationItem> items) {
+            List<DeleteConfirmationItem> items) implements StrictAssetRequest {
     }
 
     public record BatchError(int status, String code, String message) {

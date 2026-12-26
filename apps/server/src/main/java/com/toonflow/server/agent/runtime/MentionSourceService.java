@@ -4,8 +4,6 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.toonflow.server.common.BusinessException;
-import com.toonflow.server.service.asset.AssetDtos;
-import com.toonflow.server.service.asset.AssetLibraryService;
 import com.toonflow.server.service.workspacefile.FileEntryView;
 import com.toonflow.server.service.workspacefile.WorkspaceFileService;
 import java.io.IOException;
@@ -28,13 +26,12 @@ import java.util.regex.Pattern;
 import org.springframework.stereotype.Service;
 
 /**
- * 为 /api/agent/mentionSource 提供画布、节点、输出与个人素材库查询服务，
- * 读取逻辑工作区与素材库时校验用户和项目授权。
+ * 为 /api/agent/mentionSource 提供项目画布、节点和输出查询。
+ * 读取逻辑工作区时校验用户和项目授权。
  */
 @Service
 public class MentionSourceService {
     private static final long MAX_CANVAS_BYTES = 256L * 1024 * 1024;
-    private static final long MAX_ASSET_BYTES = 100L * 1024 * 1024;
     private static final int MAX_TEXT_BYTES = 400_000;
     private static final int MAX_TEXT_CHARS = 100_000;
     private static final int MAX_NODE_SCAN = 2000;
@@ -44,41 +41,24 @@ public class MentionSourceService {
     private static final Set<String> MEDIA_DATA_TYPES = Set.of("IMAGE", "MASK", "VIDEO", "AUDIO", "FILE");
     private static final Set<String> THUMBNAIL_DATA_TYPES = Set.of("IMAGE", "MASK", "VIDEO");
 
-    private final AssetLibraryService assetLibraryService;
     private final ObjectMapper objectMapper;
     private final WorkspaceFileService workspaceFileService;
 
-    public MentionSourceService(AssetLibraryService assetLibraryService, ObjectMapper objectMapper,
+    public MentionSourceService(ObjectMapper objectMapper,
             WorkspaceFileService workspaceFileService) {
-        this.assetLibraryService = assetLibraryService;
         this.objectMapper = objectMapper;
         this.workspaceFileService = workspaceFileService;
     }
 
     public Object query(long userId, long projectId, String operation, String canvasId, String nodeId,
-            String outputId, String path, String query, String cursor, Integer limit, String scope,
-            String assetId) throws IOException {
+            String outputId, String query, String cursor, Integer limit) throws IOException {
         if (operation == null) {
             throw new BusinessException(400, "参数错误", null);
         }
         int pageSize = normalizeLimit(limit);
         WorkspaceSource source = logicalSource(userId, projectId);
-        Long libraryProjectId = "project".equals(scope) ? projectId : null;
         return switch (operation) {
             case "canvases" -> paginateList(listCanvases(source), query, cursor, pageSize);
-            case "assets" -> {
-                if (scope == null || scope.isBlank()) {
-                    throw new BusinessException(400, "请选择素材库范围", null);
-                }
-                yield queryLibraryAssets(userId, scope, libraryProjectId, path, query, cursor, pageSize);
-            }
-            case "folders" -> queryLibraryFolders(userId, scope, libraryProjectId);
-            case "selectAsset" -> {
-                if (assetId != null && !assetId.isBlank()) {
-                    yield selectLibraryAsset(userId, assetId);
-                }
-                throw new BusinessException(400, "请选择素材", null);
-            }
             case "nodes" -> {
                 if (canvasId == null || canvasId.isBlank()) {
                     throw new BusinessException(400, "请选择画布", null);
@@ -373,106 +353,6 @@ public class MentionSourceService {
         mention.put("label", trimSlice(nodeName + " · " + outputName, 500));
         mention.put("source", sourceInfo);
         mention.put("dataType", selected.dataType());
-        mention.put("value", value);
-        return mention;
-    }
-
-    // ------------------------------------------------------------------ #28 素材库来源（个人 / 项目）
-
-    /** 素材库菜单项：保持旧字段 name/dataType 可用，同时提供稳定 assetId 与受限读取地址。 */
-    private Map<String, Object> libraryItem(AssetDtos.AssetView view) {
-        Map<String, Object> item = new LinkedHashMap<>();
-        item.put("assetId", view.id());
-        item.put("name", view.name());
-        item.put("mimeType", view.mimeType());
-        item.put("mediaType", view.mediaType());
-        item.put("dataType", libraryDataType(view.mediaType()));
-        item.put("scope", view.scope());
-        item.put("projectId", view.projectId());
-        item.put("folderId", view.folderId());
-        item.put("version", view.version());
-        item.put("sizeBytes", view.sizeBytes());
-        item.put("hasThumbnail", view.hasThumbnail());
-        item.put("thumbnailUrl", view.hasThumbnail()
-                ? "/api/asset-library/assets/" + view.id() + "/thumbnail?v=" + view.version() : null);
-        item.put("rawUrl", "/api/asset-library/assets/" + view.id() + "/raw");
-        item.put("updatedAt", view.updatedAt());
-        return item;
-    }
-
-    private static String libraryDataType(String mediaType) {
-        if (mediaType == null) {
-            return "FILE";
-        }
-        return switch (mediaType) {
-            case "image" -> "IMAGE";
-            case "video" -> "VIDEO";
-            case "audio" -> "AUDIO";
-            case "text" -> "STRING";
-            default -> "FILE";
-        };
-    }
-
-    private Map<String, Object> queryLibraryAssets(long userId, String scope, Long projectId, String rawPath,
-            String rawQuery, String cursor, int limit) {
-        String folderId = rawPath == null || rawPath.isBlank() ? "all" : rawPath.trim();
-        AssetDtos.AssetList list = assetLibraryService.list(userId, scope, projectId, folderId, null, null, null,
-                rawQuery, null, cursor, null, limit);
-        List<Map<String, Object>> items = new ArrayList<>(list.items().size());
-        for (AssetDtos.AssetView view : list.items()) {
-            items.add(libraryItem(view));
-        }
-        Map<String, Object> result = new LinkedHashMap<>();
-        result.put("items", items);
-        result.put("nextCursor", list.nextCursor());
-        result.put("total", list.total());
-        return result;
-    }
-
-    private Map<String, Object> queryLibraryFolders(long userId, String scope, Long projectId) {
-        AssetDtos.FolderList folders = assetLibraryService.listFolders(userId, scope, projectId);
-        Map<String, Object> result = new LinkedHashMap<>();
-        result.put("items", folders.items());
-        return result;
-    }
-
-    private Map<String, Object> selectLibraryAsset(long userId, String assetId) {
-        AssetDtos.AssetView view = assetLibraryService.getAsset(userId, assetId);
-        String dataType = libraryDataType(view.mediaType());
-        Object value;
-        if ("STRING".equals(dataType)) {
-            if (view.sizeBytes() > MAX_TEXT_BYTES) {
-                throw new BusinessException(400, "文本引用最多支持 100000 个字符，请缩小内容后重试", null);
-            }
-            AssetDtos.TextContent content = assetLibraryService.readText(userId, view.id(),
-                    Math.max(1L, view.sizeBytes()));
-            if (content.truncated() || content.text().length() > MAX_TEXT_CHARS) {
-                throw new BusinessException(400, "文本引用最多支持 100000 个字符，请缩小内容后重试", null);
-            }
-            value = content.text();
-        } else {
-            if (view.sizeBytes() <= 0 || view.sizeBytes() > MAX_ASSET_BYTES) {
-                throw new BusinessException(400, "请选择非空且不超过 100 MB 的素材文件", null);
-            }
-            Map<String, Object> media = new LinkedHashMap<>();
-            media.put("url", "/api/asset-library/assets/" + view.id() + "/raw");
-            media.put("mimeType", view.mimeType());
-            value = media;
-            assetLibraryService.markAssetUsed(userId, view.id());
-        }
-        Map<String, Object> source = new LinkedHashMap<>();
-        source.put("kind", "asset");
-        source.put("assetId", view.id());
-        source.put("scope", view.scope());
-        source.put("projectId", view.projectId());
-        source.put("folderId", view.folderId());
-        source.put("version", view.version());
-
-        Map<String, Object> mention = new LinkedHashMap<>();
-        mention.put("id", UUID.randomUUID().toString());
-        mention.put("label", view.name());
-        mention.put("source", source);
-        mention.put("dataType", dataType);
         mention.put("value", value);
         return mention;
     }

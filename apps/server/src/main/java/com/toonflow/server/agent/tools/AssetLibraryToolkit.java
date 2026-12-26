@@ -80,17 +80,16 @@ public class AssetLibraryToolkit {
 
     @Tool(
             name = "organizeLibraryAsset",
-            description = "整理当前用户有权编辑的素材（只允许个人素材，或用户有权限的项目素材；权限与手动素材库一致）。一次只执行一个 action：rename 改名为 name；move 移动到 folderId（传 root 表示根目录）；tag 用字符串数组 tags 整体替换标签；favorite 用 favorite 设置收藏。"
+            description = "整理当前用户有权编辑的素材（只允许个人素材，或用户有权限的项目素材；权限与手动素材库一致）。一次只执行一个 action：rename 改名为 name；move 移动到 folderId（传 root 表示根目录）；tag 用字符串数组 tags 整体替换标签。"
                     + "必须传 expectedVersion（来自最近一次检索结果）；素材被其他操作修改时返回版本冲突，不会覆盖已保存内容，请重新检索后再操作。"
     )
     public String organizeLibraryAsset(
-            @ToolParam(name = "action", description = "整理动作：rename / move / tag / favorite", required = true) String action,
+            @ToolParam(name = "action", description = "整理动作：rename / move / tag", required = true) String action,
             @ToolParam(name = "assetId", description = "素材稳定 ID", required = true) String assetId,
             @ToolParam(name = "expectedVersion", description = "素材最近一次读取/检索得到的版本号，用于乐观锁", required = true) Long expectedVersion,
             @ToolParam(name = "name", description = "rename 必填：新名称（含扩展名）", required = false) String name,
             @ToolParam(name = "folderId", description = "move 必填：目标文件夹 ID，或 root 表示根目录", required = false) String folderId,
-            @ToolParam(name = "tags", description = "tag 必填：完整标签列表（整体替换）", required = false) List<String> tags,
-            @ToolParam(name = "favorite", description = "favorite 必填：是否收藏", required = false) Boolean favorite
+            @ToolParam(name = "tags", description = "tag 必填：完整标签列表（整体替换）", required = false) List<String> tags
     ) {
         if (context.readOnly()) {
             throw new IllegalStateException("当前为只读模式，不能整理素材库");
@@ -104,7 +103,6 @@ public class AssetLibraryToolkit {
         String newName = null;
         JsonNode folderNode = null;
         JsonNode tagsNode = null;
-        Boolean newFavorite = null;
         switch (cleanAction) {
             case "rename" -> newName = requireNonBlank(name, "rename 必须提供 name");
             case "move" -> folderNode = TextNode.valueOf(requireNonBlank(folderId, "move 必须提供 folderId（根目录传 root）"));
@@ -118,16 +116,10 @@ public class AssetLibraryToolkit {
                 }
                 tagsNode = array;
             }
-            case "favorite" -> {
-                if (favorite == null) {
-                    throw new IllegalArgumentException("favorite 必须提供 favorite（true/false）");
-                }
-                newFavorite = favorite;
-            }
-            default -> throw new IllegalArgumentException("不支持的整理动作：" + action + "，可选 rename/move/tag/favorite");
+            default -> throw new IllegalArgumentException("不支持的整理动作：" + action + "，可选 rename/move/tag");
         }
         AssetDtos.UpdateAssetRequest request = new AssetDtos.UpdateAssetRequest(
-                expectedVersion, newName, folderNode, tagsNode, newFavorite, null);
+                expectedVersion, newName, folderNode, tagsNode);
         AssetDtos.AssetView updated = assetLibraryService.updateAsset(context.userId(), cleanAssetId, request);
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("ok", true);
@@ -205,7 +197,7 @@ public class AssetLibraryToolkit {
         result.put("scope", copy.scope());
         result.put("projectId", copy.projectId());
         result.put("version", copy.version());
-        result.put("message", "已导入目标项目，生成项目独立副本；项目成员可见该副本，请继续用 assetId 引用");
+        result.put("message", "已导入目标项目，生成项目独立副本；项目成员可见该副本，请先放入画布，再用画布节点 ID 引用");
         return toJson(result);
     }
 
@@ -347,7 +339,6 @@ public class AssetLibraryToolkit {
         item.put("projectId", view.projectId());
         item.put("folderId", view.folderId());
         item.put("tags", view.tags());
-        item.put("favorite", view.favorite());
         item.put("version", view.version());
         item.put("updatedAt", view.updatedAt());
         return item;

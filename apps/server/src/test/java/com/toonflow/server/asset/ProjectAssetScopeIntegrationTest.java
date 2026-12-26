@@ -140,7 +140,7 @@ class ProjectAssetScopeIntegrationTest extends AbstractServerIntegrationTest {
                 .isInstanceOf(BusinessException.class);
         assertThatThrownBy(tools::listLibraryFolders).isInstanceOf(BusinessException.class);
         assertThatThrownBy(() -> tools.copyLibraryAssetToProject(first, here)).isInstanceOf(BusinessException.class);
-        assertThatThrownBy(() -> tools.organizeLibraryAsset("rename", first, 1L, "新名称", null, null, null))
+        assertThatThrownBy(() -> tools.organizeLibraryAsset("rename", first, 1L, "新名称", null, null))
                 .isInstanceOf(BusinessException.class);
         assertThatThrownBy(() -> tools.deleteLibraryAsset(first, null)).isInstanceOf(BusinessException.class);
         var settings = Map.of("canvas", "ask", "history", "ask", "uploads", "project", "saved", "ask");
@@ -842,9 +842,11 @@ class ProjectAssetScopeIntegrationTest extends AbstractServerIntegrationTest {
             assertForbidden(api(outsider, "GET", "/api/asset-library/assets/" + textA + "/text", null, null));
             assertForbidden(api(outsider, "GET", "/api/asset-library/assets/" + textA + "/raw", null, null));
             // 伪造请求体中的 projectId/scope 也不能改到 P1 的素材或文件夹
-            assertForbidden(api(outsider, "PATCH", "/api/asset-library/assets/" + assetA,
+            assertThat(api(outsider, "PATCH", "/api/asset-library/assets/" + assetA,
                     jsonBytes(Map.of("projectId", p2, "scope", "project", "expectedVersion", 1, "name", "越权改名.png")),
-                    "application/json"));
+                    "application/json").status()).isEqualTo(400);
+            assertForbidden(api(outsider, "PATCH", "/api/asset-library/assets/" + assetA,
+                    jsonBytes(Map.of("expectedVersion", 1, "name", "越权改名.png")), "application/json"));
             // #39 删除确认令牌绑定用户与素材；越权者拿不到有效令牌，伪造令牌同样不能删除（403/404 均不泄露存在性）。
             assertDeleteDenied(api(outsider, "DELETE", "/api/asset-library/assets/" + assetA
                     + "?expectedVersion=1&confirm=true&projectId=" + p2 + "&confirmationToken=forged-delete-token",
@@ -955,10 +957,10 @@ class ProjectAssetScopeIntegrationTest extends AbstractServerIntegrationTest {
         String bobUpload = upload(bob, "project", p, "新owner上传-" + marker() + ".png", "image/png",
                 png(28, 28, Color.MAGENTA), "image/png").path("id").asText();
         assertThat(bobUpload).isNotBlank();
-        HttpResult bobCurate = api(bob, "PATCH", "/api/asset-library/assets/" + assetId,
-                jsonBytes(Map.of("expectedVersion", 1, "curated", true)), "application/json");
-        assertOk(bobCurate);
-        assertThat(bobCurate.json().path("data").path("curated").asBoolean()).isTrue();
+        HttpResult bobEdit = api(bob, "PATCH", "/api/asset-library/assets/" + assetId,
+                jsonBytes(Map.of("expectedVersion", 1, "tags", List.of("owner"))), "application/json");
+        assertOk(bobEdit);
+        assertThat(bobEdit.json().path("data").path("tags").get(0).asText()).isEqualTo("owner");
         // 原所有者 alice 仍是成员（manager）：可读、可建文件夹（curate 权限）
         assertOk(api(alice, "GET", "/api/asset-library/assets/" + assetId, null, null));
         assertBytesEqual(api(alice, "GET", "/api/asset-library/assets/" + assetId + "/raw", null, null).body(), image);

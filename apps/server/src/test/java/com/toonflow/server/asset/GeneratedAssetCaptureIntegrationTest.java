@@ -28,18 +28,14 @@ import com.toonflow.server.storage.ObjectStorage;
 import com.toonflow.server.storage.StorageObjectKeys;
 import com.toonflow.server.support.AbstractServerIntegrationTest;
 import com.toonflow.server.support.TestHttp;
+import com.toonflow.server.service.asset.AssetRepository;
 import java.awt.Color;
 import java.awt.Graphics2D;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
-import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.OffsetDateTime;
 import java.util.HashMap;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -49,8 +45,8 @@ import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 /**
- * #33 生成产物自动收录与精选：真实 PG + RustFS，走真实素材库 HTTP 入口验证。
- * 直接调用捕获服务模拟“媒体任务成功收尾”，覆盖：多输出入库、脱敏元数据、幂等、归属校验、失败清理与原地精选。
+ * #33 生成产物自动收录与保存：真实 PG + RustFS，走真实素材库 HTTP 入口验证。
+ * 直接调用捕获服务模拟“媒体任务成功收尾”，覆盖：多输出入库、脱敏元数据、幂等、归属校验、失败清理与独立副本。
  */
 class GeneratedAssetCaptureIntegrationTest extends AbstractServerIntegrationTest {
     private static final String PASSWORD = "Capture-Pass-12345abc";
@@ -397,12 +393,15 @@ class GeneratedAssetCaptureIntegrationTest extends AbstractServerIntegrationTest
         assertThat(storage.list("assets/projects/" + project + "/")).isEmpty();
     }
 
-    // ------------------------------------------------------------------ 用例 1：多输出入库 + 脱敏元数据 + 原地精选
+    // ------------------------------------------------------------------ 用例 1：多输出入库 + 脱敏元数据 + 独立副本
 
     @Test
-    void captureRegistersAllOutputsAsPrivateCandidatesAndCuratesInPlace() throws Exception {
+    void captureRegistersAllOutputsWithoutChangingTheSourceOnSave() throws Exception {
+        Object[] registration = registerNamed("cap_recipient", PASSWORD);
+        TestHttp recipient = (TestHttp) registration[0];
+        long recipientId = userId(recipient);
         long projectId = createProject(owner, "产物收录项目");
-        addMember(owner, projectId, editorName, "editor");
+        addMember(owner, projectId, (String) registration[1], "editor");
 
         byte[] first = png(64, 48, Color.RED);
         byte[] second = png(32, 32, Color.BLUE);
@@ -451,7 +450,7 @@ class GeneratedAssetCaptureIntegrationTest extends AbstractServerIntegrationTest
         assertThat(storage.readAll(secondKey, 1024 * 1024)).isEqualTo(second);
 
         // 成员（editor）在“全部产物”视图可见候选稿
-        TestHttp.Response artifacts = editor.request("GET", "/api/asset-library/assets?scope=project&projectId="
+        TestHttp.Response artifacts = recipient.request("GET", "/api/asset-library/assets?scope=project&projectId="
                 + projectId + "&view=artifacts&size=100", null);
         assertThat(artifacts.status()).as(artifacts.raw()).isEqualTo(200);
         JsonNode items = artifacts.data().path("items");
@@ -465,7 +464,7 @@ class GeneratedAssetCaptureIntegrationTest extends AbstractServerIntegrationTest
         assertThat(firstItem).isNotNull();
         assertThat(secondItem).isNotNull();
         assertThat(firstItem.path("origin").asText()).isEqualTo("generated");
-        assertThat(firstItem.path("curated").asBoolean()).isFalse();
+        assertThat(firstItem.has("curated")).isFalse();
         assertThat(firstItem.path("generationTaskId").asText()).isEqualTo(taskId);
         assertThat(firstItem.path("name").asText()).isEqualTo("image-a.png");
         assertThat(firstItem.path("sha256").asText()).hasSize(64);
@@ -497,21 +496,20 @@ class GeneratedAssetCaptureIntegrationTest extends AbstractServerIntegrationTest
         assertThat(secondMeta.path("outputIndex").asInt()).isEqualTo(1);
         assertThat(secondMeta.path("originalPrompt").asText()).isEqualTo("一只在雪地里的狐狸");
 
-        // 未精选前不出现在“精选素材”视图
+        // 生成作品只出现在历史，不扩大通用默认列表的范围。
         TestHttp.Response library = owner.request("GET", "/api/asset-library/assets?scope=project&projectId="
                 + projectId + "&view=library&size=100", null);
         assertThat(library.status()).as(library.raw()).isEqualTo(200);
         assertThat(library.data().path("items").size()).isZero();
 
-        // 生成元数据只读：PATCH 不接受 generationMeta，且非法参数不会覆盖
-        // 成员 editor 不是该产物的生成者，不能精选他人（owner）生成的产物
-        Map<String, Object> editorPatch = new LinkedHashMap<>();
-        editorPatch.put("expectedVersion", 1);
-        editorPatch.put("curated", true);
-        TestHttp.Response editorCurate = editor.request("PATCH", "/api/asset-library/assets/" + firstAsset.assetId(),
-                editorPatch);
-        assertThat(editorCurate.status()).as(editorCurate.raw()).isEqualTo(403);
-        assertThat(editorCurate.errorCode()).isEqualTo("FORBIDDEN_ROLE");
+        String path = "/api/asset-library/assets/" + firstAsset.assetId();
+        for (TestHttp actor : List.of(owner, recipient)) {
+            for (String field : List.of("curated", "preserveWorkflow", "generationMeta")) {
+                var response = actor.request("PATCH", path, Map.of("expectedVersion", 1, field, true));
+                assertThat(response.status()).as(response.raw()).isEqualTo(400);
+            }
+            assertThat(actor.request("POST", path + "/save", Map.of("scope", "personal")).status()).isEqualTo(404);
+        }
 
         // 非成员不能读取/列举项目产物
         assertThat(outsider.request("GET", "/api/asset-library/assets?scope=project&projectId=" + projectId
@@ -519,175 +517,70 @@ class GeneratedAssetCaptureIntegrationTest extends AbstractServerIntegrationTest
         assertThat(outsider.request("GET", "/api/asset-library/assets/" + firstAsset.assetId(), null).status())
                 .isIn(403, 404);
 
-        // 项目负责人精选：沿用同一 id，版本递增，进入精选视图
-        Map<String, Object> patch = new LinkedHashMap<>();
-        patch.put("expectedVersion", 1);
-        patch.put("curated", true);
-        TestHttp.Response curated = owner.request("PATCH", "/api/asset-library/assets/" + firstAsset.assetId(), patch);
-        assertThat(curated.status()).as(curated.raw()).isEqualTo(200);
-        assertThat(curated.data().path("id").asText()).isEqualTo(firstAsset.assetId());
-        assertThat(curated.data().path("curated").asBoolean()).isTrue();
-        assertThat(curated.data().path("version").asLong()).isEqualTo(2L);
-        assertThat(curated.data().path("generationTaskId").asText()).isEqualTo(taskId);
-        assertThat(curated.data().path("generationMeta").path("originalPrompt").asText())
-                .isEqualTo("一只在雪地里的狐狸");
-        assertThat(curated.data().path("capabilities").path("canCurate").asBoolean()).isTrue();
-
-        TestHttp.Response curatedLibrary = owner.request("GET", "/api/asset-library/assets?scope=project&projectId="
-                + projectId + "&view=library&size=100", null);
-        assertThat(curatedLibrary.data().path("items").size()).isEqualTo(1);
-        assertThat(curatedLibrary.data().path("items").get(0).path("id").asText()).isEqualTo(firstAsset.assetId());
-        assertThat(curatedLibrary.data().path("items").get(0).path("curated").asBoolean()).isTrue();
-
-        // 全部产物视图仍包含两份，其中已精选那份保留原 id 且版本为 2
-        TestHttp.Response afterCurate = editor.request("GET", "/api/asset-library/assets?scope=project&projectId="
-                + projectId + "&view=artifacts&size=100", null);
-        assertThat(afterCurate.data().path("items").size()).isEqualTo(2);
-        Map<String, JsonNode> afterById = new HashMap<>();
-        for (JsonNode item : afterCurate.data().path("items")) {
-            afterById.put(item.path("id").asText(), item);
+        String saved = "/api/asset-library/saved";
+        String history = "/api/asset-library/generation-history/" + firstAsset.assetId();
+        var request = saveRequest(firstAsset.assetId(), 1, "雪地里的狐狸.png");
+        for (var denied : List.of(admin, outsider)) {
+            assertThat(denied.request("POST", saved, request).status()).isEqualTo(404);
+            assertThat(denied.request("GET", history, null).status()).isEqualTo(404);
         }
-        JsonNode curatedItem = afterById.get(firstAsset.assetId());
-        assertThat(curatedItem.path("curated").asBoolean()).isTrue();
-        assertThat(curatedItem.path("version").asLong()).isEqualTo(2L);
-        assertThat(curatedItem.path("capabilities").path("canCurate").asBoolean()).isFalse();
-        assertThat(afterById.get(secondAsset.assetId()).path("curated").asBoolean()).isFalse();
-
-        // 取消精选后回到候选状态，id 不变
-        Map<String, Object> unpatch = new LinkedHashMap<>();
-        unpatch.put("expectedVersion", 2);
-        unpatch.put("curated", false);
-        TestHttp.Response uncurated = owner.request("PATCH", "/api/asset-library/assets/" + firstAsset.assetId(), unpatch);
-        assertThat(uncurated.status()).as(uncurated.raw()).isEqualTo(200);
-        assertThat(uncurated.data().path("id").asText()).isEqualTo(firstAsset.assetId());
-        assertThat(uncurated.data().path("curated").asBoolean()).isFalse();
-        assertThat(uncurated.data().path("version").asLong()).isEqualTo(3L);
-        TestHttp.Response libraryAfter = owner.request("GET", "/api/asset-library/assets?scope=project&projectId="
-                + projectId + "&view=library&size=100", null);
-        assertThat(libraryAfter.data().path("items").size()).isZero();
-    }
-
-    // ------------------------------------------------------------------ 用例 2：幂等（同一任务 + 输出序号）
-
-    @Test
-    void projectEditorCanSelectOwnGeneratedAssetButNotAnotherCreators() throws Exception {
-        long projectId = createProject(owner, "编辑者精选项目");
-        addMember(owner, projectId, editorName, "editor");
-        addMember(owner, projectId, managerName, "manager");
-        CapturedAsset generated = captureFor(editorId, projectId, "editor-output.png", Color.GREEN);
-        String path = "/api/asset-library/assets/" + generated.assetId();
-
-        TestHttp.Response detail = editor.request("GET", path, null);
+        assertThat(recipient.request("POST", saved, saveRequest(firstAsset.assetId(), 2, "过期.png")).status()).isEqualTo(409);
+        var result = recipient.request("POST", saved, request);
+        assertThat(result.status()).as(result.raw()).isEqualTo(200);
+        assertThat(recipient.request("POST", saved, request).data()).isEqualTo(result.data());
+        String copyId = result.data().at("/0/id").asText();
+        assertThat(copyId).isNotBlank().isNotEqualTo(firstAsset.assetId());
+        assertThat(owner.request("GET", saved + "/" + copyId, null).status()).isEqualTo(404);
+        assertThat(owner.request("GET", path, null).data().path("version").asLong()).isOne();
+        assertThat(owner.request("GET", history, null).dataText("originalPrompt")).isEqualTo("一只在雪地里的狐狸");
+        assertThat(owner.request("DELETE", "/api/workspaces/projects/" + projectId + "/members/" + recipientId,
+                null).status()).isEqualTo(200);
+        assertThat(recipient.request("GET", history, null).status()).isEqualTo(404);
+        assertThat(recipient.request("POST", saved, saveRequest(secondAsset.assetId(), 1, "不能保存.png")).status()).isEqualTo(404);
+        var detail = recipient.request("GET", saved + "/" + copyId, null);
         assertThat(detail.status()).as(detail.raw()).isEqualTo(200);
-        assertThat(detail.data().path("capabilities").path("canCurate").asBoolean()).isTrue();
-        assertThat(owner.request("GET", path, null).data().path("capabilities").path("canCurate").asBoolean()).isTrue();
-        assertThat(manager.request("GET", path, null).data().path("capabilities").path("canCurate").asBoolean()).isTrue();
-        TestHttp.Response ownList = editor.request("GET", "/api/asset-library/assets?scope=project&projectId="
-                + projectId + "&view=artifacts&size=100", null);
-        assertThat(ownList.status()).as(ownList.raw()).isEqualTo(200);
-        assertThat(itemById(ownList.data().path("items"), generated.assetId())
-                .path("capabilities").path("canCurate").asBoolean()).isTrue();
+        assertThat(detail.dataText("originalPrompt")).isEqualTo("一只在雪地里的狐狸");
+        assertThat(detail.raw()).doesNotContain("sk-live-secret", "session-token", "apiKey", "provider-x");
+        var personal = bean(AssetRepository.class).findAsset(copyId);
+        assertThat(storage.readAll(personal.objectKey(), 1024 * 1024)).isEqualTo(first);
+        assertThat(personal.ownerUserId()).isEqualTo(recipientId);
+        assertThat(personal.projectId()).isNull();
+    }
 
-        // 非成员与平台管理员（非项目成员）均不能凭猜测素材 ID 读取或精选
-        for (TestHttp deniedClient : List.of(outsider, admin)) {
-            assertThat(deniedClient.request("GET", path, null).status()).isIn(403, 404);
-            assertThat(deniedClient.request("PATCH", path, Map.of("expectedVersion", 1, "curated", true)).status())
-                    .as(deniedClient == outsider ? "outsider" : "admin").isIn(403, 404);
-        }
-        assertThat(owner.request("GET", path, null).data().path("curated").asBoolean()).isFalse();
-        assertThat(owner.request("GET", path, null).data().path("version").asLong()).isEqualTo(1L);
-
-        TestHttp.Response curated = editor.request("PATCH", path, Map.of("expectedVersion", 1, "curated", true));
-        assertThat(curated.status()).as(curated.raw()).isEqualTo(200);
-        assertThat(curated.data().path("id").asText()).isEqualTo(generated.assetId());
-        assertThat(curated.data().path("curated").asBoolean()).isTrue();
-        assertThat(curated.data().path("version").asLong()).isEqualTo(2L);
-        assertThat(curated.data().path("capabilities").path("canCurate").asBoolean()).isTrue();
-        assertThat(owner.request("GET", path, null).data().path("curated").asBoolean()).isTrue();
-        TestHttp.Response curatedLibrary = owner.request("GET", "/api/asset-library/assets?scope=project&projectId="
-                + projectId + "&view=library&size=100", null);
-        assertThat(curatedLibrary.status()).as(curatedLibrary.raw()).isEqualTo(200);
-        assertThat(curatedLibrary.data().path("items").size()).isEqualTo(1);
-        assertThat(curatedLibrary.data().path("items").get(0).path("id").asText()).isEqualTo(generated.assetId());
-        TestHttp.Response uncurated = editor.request("PATCH", path, Map.of("expectedVersion", 2, "curated", false));
-        assertThat(uncurated.status()).as(uncurated.raw()).isEqualTo(200);
-        assertThat(uncurated.data().path("id").asText()).isEqualTo(generated.assetId());
-        assertThat(uncurated.data().path("curated").asBoolean()).isFalse();
-        assertThat(uncurated.data().path("version").asLong()).isEqualTo(3L);
-        assertThat(owner.request("GET", "/api/asset-library/assets?scope=project&projectId=" + projectId
-                + "&view=library&size=100", null).data().path("items").size()).isZero();
-
-        CapturedAsset other = captureFor(ownerId, projectId, "owner-output.png", Color.BLUE);
-        String otherPath = "/api/asset-library/assets/" + other.assetId();
-        TestHttp.Response otherDetail = editor.request("GET", otherPath, null);
-        assertThat(otherDetail.status()).as(otherDetail.raw()).isEqualTo(200);
-        assertThat(otherDetail.data().path("capabilities").path("canCurate").asBoolean()).isFalse();
-        TestHttp.Response mixedList = editor.request("GET", "/api/asset-library/assets?scope=project&projectId="
-                + projectId + "&view=artifacts&size=100", null);
-        assertThat(itemById(mixedList.data().path("items"), generated.assetId())
-                .path("capabilities").path("canCurate").asBoolean()).isTrue();
-        assertThat(itemById(mixedList.data().path("items"), other.assetId())
-                .path("capabilities").path("canCurate").asBoolean()).isFalse();
-        TestHttp.Response editorDenied = editor.request("PATCH", otherPath,
-                Map.of("expectedVersion", 1, "curated", true));
-        assertThat(editorDenied.status()).as(editorDenied.raw()).isEqualTo(403);
-        assertThat(editorDenied.errorCode()).isEqualTo("FORBIDDEN_ROLE");
-        assertThat(owner.request("GET", otherPath, null).data().path("curated").asBoolean()).isFalse();
-        assertThat(owner.request("GET", otherPath, null).data().path("version").asLong()).isEqualTo(1L);
-
-        // 项目管理员保留对他人生成产物的管理能力，所有者同样保留
-        assertThat(manager.request("GET", otherPath, null).data().path("capabilities").path("canCurate").asBoolean())
-                .isTrue();
-        TestHttp.Response managerCurated = manager.request("PATCH", otherPath,
-                Map.of("expectedVersion", 1, "curated", true));
-        assertThat(managerCurated.status()).as(managerCurated.raw()).isEqualTo(200);
-        assertThat(managerCurated.data().path("curated").asBoolean()).isTrue();
-        TestHttp.Response ownerUncurated = owner.request("PATCH", otherPath,
-                Map.of("expectedVersion", 2, "curated", false));
-        assertThat(ownerUncurated.status()).as(ownerUncurated.raw()).isEqualTo(200);
-        assertThat(ownerUncurated.data().path("curated").asBoolean()).isFalse();
-
-        // 仅成功生成的产物适用：创作者本人上传的普通项目素材仍不对编辑者开放精选
-        CapturedAsset nonGenerated = captureFor(editorId, projectId, "editor-upload.png", Color.ORANGE);
-        String nonGeneratedPath = "/api/asset-library/assets/" + nonGenerated.assetId();
-        setAssetOrigin(nonGenerated.assetId(), "upload");
-        assertThat(editor.request("GET", nonGeneratedPath, null).data()
-                .path("capabilities").path("canCurate").asBoolean()).isFalse();
-        TestHttp.Response nonGeneratedDenied = editor.request("PATCH", nonGeneratedPath,
-                Map.of("expectedVersion", 1, "curated", true));
-        assertThat(nonGeneratedDenied.status()).as(nonGeneratedDenied.raw()).isEqualTo(403);
-        assertThat(owner.request("GET", nonGeneratedPath, null).data().path("curated").asBoolean()).isFalse();
+    private Map<String, Object> saveRequest(String id, int version, String name) {
+        return Map.of("idempotencyKey", UUID.randomUUID().toString(),
+                "sources", List.of(Map.of("id", id, "version", version, "name", name)));
     }
 
     @Test
-    void revokedEditorAndNonMemberAdminCannotCurateOwnGeneratedAssetByGuessingId() throws Exception {
-        long projectId = createProject(owner, "编辑者撤权精选项目");
+    void revokedEditorAndNonMemberAdminCannotEditOwnGeneratedAssetByGuessingId() throws Exception {
+        long projectId = createProject(owner, "编辑者撤权项目");
         addMember(owner, projectId, editorName, "editor");
         addMember(owner, projectId, managerName, "manager");
         CapturedAsset own = captureFor(editorId, projectId, "revoked-editor.png", Color.MAGENTA);
         String path = "/api/asset-library/assets/" + own.assetId();
-        TestHttp.Response curated = editor.request("PATCH", path, Map.of("expectedVersion", 1, "curated", true));
-        assertThat(curated.status()).as(curated.raw()).isEqualTo(200);
-        assertThat(curated.data().path("version").asLong()).isEqualTo(2L);
+        TestHttp.Response tagged = editor.request("PATCH", path, Map.of("expectedVersion", 1, "tags", List.of("标签")));
+        assertThat(tagged.status()).as(tagged.raw()).isEqualTo(200);
+        assertThat(tagged.data().path("version").asLong()).isEqualTo(2L);
 
-        // 撤权后立即失去读取与编辑者精选权，已精选状态与版本保持不变
+        // 撤权后立即失去读取与编辑权，已有版本和标签保持不变。
         TestHttp.Response removed = owner.request("DELETE",
                 "/api/workspaces/projects/" + projectId + "/members/" + editorId, null);
         assertThat(removed.status()).as(removed.raw()).isEqualTo(200);
         assertThat(editor.request("GET", path, null).status()).isEqualTo(403);
         assertThat(editor.request("GET", "/api/asset-library/assets?scope=project&projectId=" + projectId
                 + "&view=artifacts&size=100", null).status()).isIn(403, 404);
-        TestHttp.Response revokedPatch = editor.request("PATCH", path, Map.of("expectedVersion", 2, "curated", false));
+        TestHttp.Response revokedPatch = editor.request("PATCH", path, Map.of("expectedVersion", 2, "tags", List.of("越权")));
         assertThat(revokedPatch.status()).as(revokedPatch.raw()).isIn(403, 404);
-        JsonNode stillCurated = owner.request("GET", path, null).data();
-        assertThat(stillCurated.path("curated").asBoolean()).isTrue();
-        assertThat(stillCurated.path("version").asLong()).isEqualTo(2L);
+        JsonNode unchanged = owner.request("GET", path, null).data();
+        assertThat(unchanged.path("tags").get(0).asText()).isEqualTo("标签");
+        assertThat(unchanged.path("version").asLong()).isEqualTo(2L);
 
-        // 非成员（含平台管理员）不能凭猜测的素材 ID 读取或精选
+        // 非成员（含平台管理员）不能凭猜测的素材 ID 读取或编辑
         for (TestHttp deniedClient : List.of(outsider, admin)) {
             assertThat(deniedClient.request("GET", path, null).status()).isIn(403, 404);
             TestHttp.Response deniedPatch = deniedClient.request("PATCH", path,
-                    Map.of("expectedVersion", 2, "curated", false));
+                    Map.of("expectedVersion", 2, "tags", List.of("越权")));
             assertThat(deniedPatch.status()).as(deniedPatch.raw()).isIn(403, 404);
         }
 
@@ -698,10 +591,10 @@ class GeneratedAssetCaptureIntegrationTest extends AbstractServerIntegrationTest
         for (TestHttp deniedClient : List.of(editor, manager, outsider, admin)) {
             assertThat(deniedClient.request("GET", foreignPath, null).status()).isIn(403, 404);
             TestHttp.Response foreignDenied = deniedClient.request("PATCH", foreignPath,
-                    Map.of("expectedVersion", 1, "curated", true));
+                    Map.of("expectedVersion", 1, "tags", List.of("标签")));
             assertThat(foreignDenied.status()).as(foreignDenied.raw()).isIn(403, 404);
         }
-        assertThat(owner.request("GET", foreignPath, null).data().path("curated").asBoolean()).isFalse();
+        assertThat(owner.request("GET", foreignPath, null).data().path("tags")).isEmpty();
         assertThat(owner.request("GET", foreignPath, null).data().path("version").asLong()).isEqualTo(1L);
     }
 
@@ -757,246 +650,37 @@ class GeneratedAssetCaptureIntegrationTest extends AbstractServerIntegrationTest
                 .data().path("total").asLong(-1)).isZero();
     }
 
-    // ------------------------------------------------------------------ 用例 2b：节点保存原地精选与跨空间复制（#57）
-
     @Test
-    void saveAutoCapturedProjectAssetsPromotesInPlaceAndCopiesAcrossSpaces() throws Exception {
-        long projectId = createProject(owner, "节点保存项目");
-        long otherProjectId = createProject(owner, "节点保存另一项目");
-        addMember(owner, projectId, editorName, "editor");
-        String taskId = UUID.randomUUID().toString();
-        ObjectNode payload = MAPPER.createObjectNode();
-        payload.put("prompt", "节点保存产物 prompt #57");
-        payload.put("seed", 77);
-        insertTask(taskId, ownerId, projectId, "image", "completed", payload, null, null, null, "canvas");
-        byte[] first = png(48, 32, Color.MAGENTA);
-        byte[] second = png(24, 24, Color.ORANGE);
-        List<CapturedAsset> captured = captureService.capture(new CaptureRequest(ownerId, projectId, taskId,
-                "image",
-                List.of(new Output("shot-a.png", "image/png", first), new Output("shot-b.png", "image/png", second))));
-        assertThat(captured).hasSize(2);
-        String sourceId = captured.get(0).assetId();
-        String secondId = captured.get(1).assetId();
-
-        // 任务状态回传结果素材 ID，供节点输出关联稳定 assetId
-        MediaGenerationTask loaded = bean(MediaTaskService.class).getTask(ownerId, taskId);
-        assertThat(loaded.getResultAssets()).isNotNull();
-        assertThat(loaded.getResultAssets()).extracting(item -> String.valueOf(item.get("assetId")))
-                .containsExactly(sourceId, secondId);
-
-        // 保存到当前项目：原地精选，沿用同一素材 ID，不新增重复素材
-        TestHttp.Response promoted = owner.request("POST", "/api/asset-library/assets/" + sourceId + "/save",
-                Map.of("scope", "project", "projectId", projectId, "preserveWorkflow", false));
-        assertThat(promoted.status()).as(promoted.raw()).isEqualTo(200);
-        assertThat(promoted.data().path("id").asText()).isEqualTo(sourceId);
-        assertThat(promoted.data().path("curated").asBoolean()).isTrue();
-        assertThat(promoted.data().path("generationMeta").path("originalPrompt").asText())
-                .isEqualTo("节点保存产物 prompt #57");
-        TestHttp.Response artifactsAfterPromote = owner.request("GET",
-                "/api/asset-library/assets?scope=project&projectId=" + projectId + "&view=artifacts&size=100", null);
-        assertThat(artifactsAfterPromote.data().path("total").asLong()).isEqualTo(2L);
-        TestHttp.Response libraryAfterPromote = owner.request("GET",
-                "/api/asset-library/assets?scope=project&projectId=" + projectId + "&view=library&size=100", null);
-        assertThat(libraryAfterPromote.data().path("total").asLong()).isEqualTo(1L);
-        assertThat(libraryAfterPromote.data().path("items").get(0).path("id").asText()).isEqualTo(sourceId);
-
-        // 重复保存同一产物幂等：仍是同一 ID 与同一精选状态
-        int versionAfterPromote = promoted.data().path("version").asInt();
-        TestHttp.Response promotedAgain = owner.request("POST", "/api/asset-library/assets/" + sourceId + "/save",
-                Map.of("scope", "project", "projectId", projectId, "preserveWorkflow", false));
-        assertThat(promotedAgain.status()).as(promotedAgain.raw()).isEqualTo(200);
-        assertThat(promotedAgain.data().path("id").asText()).isEqualTo(sourceId);
-        assertThat(promotedAgain.data().path("version").asInt()).isEqualTo(versionAfterPromote);
-        // 第二份输出同样可选并原地精选
-        TestHttp.Response secondPromoted = owner.request("POST", "/api/asset-library/assets/" + secondId + "/save",
-                Map.of("scope", "project", "projectId", projectId, "preserveWorkflow", false));
-        assertThat(secondPromoted.status()).as(secondPromoted.raw()).isEqualTo(200);
-        assertThat(secondPromoted.data().path("id").asText()).isEqualTo(secondId);
-        assertThat(secondPromoted.data().path("curated").asBoolean()).isTrue();
-        assertThat(owner.request("GET",
-                "/api/asset-library/assets?scope=project&projectId=" + projectId + "&view=artifacts&size=100", null)
-                .data().path("total").asLong()).isEqualTo(2L);
-
-        // 跨空间保存到个人：独立副本，保留脱敏生成信息，不复制未请求的上游快照
-        TestHttp.Response personal = owner.request("POST", "/api/asset-library/assets/" + sourceId + "/save",
-                Map.of("scope", "personal", "name", "个人收藏.png", "preserveWorkflow", false));
-        assertThat(personal.status()).as(personal.raw()).isEqualTo(200);
-        String personalId = personal.data().path("id").asText();
-        assertThat(personalId).isNotBlank().isNotEqualTo(sourceId);
-        assertThat(personal.data().path("scope").asText()).isEqualTo("personal");
-        assertThat(personal.data().path("ownerUserId").asLong()).isEqualTo(ownerId);
-        assertThat(personal.data().path("name").asText()).isEqualTo("个人收藏.png");
-        assertThat(personal.data().path("curated").asBoolean()).isTrue();
-        assertThat(personal.data().path("generationMeta").path("originalPrompt").asText())
-                .isEqualTo("节点保存产物 prompt #57");
-        assertThat(personal.data().path("sourceAssetId").asText()).isEqualTo(sourceId);
-        assertThat(personal.data().path("hasWorkflow").asBoolean()).isFalse();
-        assertThat(promoted.data().path("hasWorkflow").asBoolean()).isFalse();
-        assertThat(personal.data().path("sourceProjectId").asLong()).isEqualTo(projectId);
-        assertThat(storage.list("assets/users/" + ownerId + "/" + personalId + "/")).isEmpty();
-        assertThat(outsider.request("GET", "/api/asset-library/assets/" + personalId + "/raw", null).status())
-                .isIn(403, 404);
-
-        // 重复跨空间保存同一来源：复用既有个人副本，不重复建档
-        TestHttp.Response personalAgain = owner.request("POST", "/api/asset-library/assets/" + sourceId + "/save",
-                Map.of("scope", "personal", "name", "个人收藏.png", "preserveWorkflow", false));
-        assertThat(personalAgain.status()).as(personalAgain.raw()).isEqualTo(200);
-        assertThat(personalAgain.data().path("id").asText()).isEqualTo(personalId);
-
-        // 旧保存入口不能绕过跨项目分享确认。
-        TestHttp.Response otherProject = owner.request("POST", "/api/asset-library/assets/" + sourceId + "/save",
-                Map.of("scope", "project", "projectId", otherProjectId, "preserveWorkflow", false));
-        assertThat(otherProject.status()).as(otherProject.raw()).isEqualTo(409);
-        assertThat(owner.request("GET",
-                "/api/asset-library/assets?scope=project&projectId=" + otherProjectId + "&view=artifacts&size=100",
-                null).data().path("total").asLong(-1)).isZero();
-        String copyEndpoint = "/api/asset-library/assets/" + sourceId + "/copy";
-        var prepare = owner.request("POST", copyEndpoint + "/prepare", Map.of("targetProjectId", otherProjectId));
-        assertThat(prepare.status()).as(prepare.raw()).isEqualTo(200);
-        assertThat(prepare.data().path("members").size()).isOne();
-        assertThat(prepare.data().path("references").isArray()).isTrue();
-        assertThat(prepare.data().path("references").size()).isZero();
-        otherProject = owner.request("POST", copyEndpoint,
-                Map.of("targetProjectId", otherProjectId, "token", prepare.dataText("token"), "confirm", true));
-        assertThat(otherProject.status()).as(otherProject.raw()).isEqualTo(200);
-        String otherCopyId = otherProject.data().path("id").asText();
-        assertThat(otherCopyId).isNotBlank().isNotEqualTo(sourceId);
-        assertThat(otherProject.data().path("projectId").asLong()).isEqualTo(otherProjectId);
-        assertThat(otherProject.data().path("origin").asText()).isEqualTo("copied");
-        assertThat(otherProject.data().path("generationMeta").isNull()).isTrue();
-        assertThat(otherProject.data().path("sourceAssetId").asText()).isEqualTo(sourceId);
-        assertThat(otherProject.data().path("sourceProjectId").asLong()).isEqualTo(projectId);
-        assertThat(otherProject.data().path("hasWorkflow").asBoolean()).isFalse();
-        assertThat(outsider.request("GET", "/api/asset-library/assets/" + otherCopyId, null).status())
-                .isIn(403, 404);
-        assertThat(owner.request("GET",
-                "/api/asset-library/assets?scope=project&projectId=" + otherProjectId + "&view=library&size=100",
-                null).data().path("total").asLong()).isEqualTo(1L);
-        assertThat(owner.request("GET",
-                "/api/asset-library/assets?scope=project&projectId=" + projectId + "&view=artifacts&size=100", null)
-                .data().path("total").asLong()).isEqualTo(2L);
-
-        // 未授权用户既不能原地保存，也不能借用复制入口读取项目产物
-        assertThat(outsider.request("POST", "/api/asset-library/assets/" + sourceId + "/save",
-                Map.of("scope", "personal", "preserveWorkflow", false)).status()).isIn(403, 404);
-        assertThat(outsider.request("POST", "/api/asset-library/assets/" + sourceId + "/copy",
-                Map.of("targetProjectId", otherProjectId)).status()).isIn(403, 404);
-
-        assertThat(owner.request("DELETE", "/api/workspaces/projects/" + projectId, null).status()).isEqualTo(200);
-        for (String id : List.of(personalId, otherCopyId)) {
-            var download = HttpClient.newHttpClient().send(HttpRequest.newBuilder(
-                    URI.create("http://127.0.0.1:" + port + "/api/asset-library/assets/" + id + "/raw"))
-                    .header("Cookie", "takeOneSession=" + owner.cookie()).GET().build(),
-                    HttpResponse.BodyHandlers.ofByteArray());
-            assertThat(download.statusCode()).isEqualTo(200);
-            assertThat(download.body()).isEqualTo(first);
+    void savingSeveralOutputsChecksNamesVersionsAndSourcesBeforeCopyingAnyItem() throws Exception {
+        Object[] registration = registerNamed("cap_recipient", PASSWORD);
+        TestHttp recipient = (TestHttp) registration[0];
+        long recipientId = userId(recipient);
+        long project = createProject(owner, "批量保存作品");
+        addMember(owner, project, (String) registration[1], "editor");
+        String a = captureFor(ownerId, project, "o.png", Color.BLUE).assetId();
+        String b = captureFor(recipientId, project, "e.png", Color.RED).assetId();
+        String url = "/api/asset-library/saved";
+        var first = Map.of("id", a, "version", 1, "name", "甲.png");
+        for (var invalid : List.of(Map.of("id", b, "version", 2, "name", "乙.png"),
+                Map.of("id", b, "version", 1, "name", "甲.png"),
+                Map.of("id", a, "version", 1, "name", "乙.png"),
+                Map.of("id", UUID.randomUUID().toString(), "version", 1, "name", "乙.png"))) {
+            var response = recipient.request("POST", url, Map.of("idempotencyKey", UUID.randomUUID().toString(),
+                    "sources", List.of(first, invalid)));
+            assertThat(response.status()).as(response.raw()).isIn(400, 404, 409);
+        }
+        String key = UUID.randomUUID().toString();
+        var good = Map.of("idempotencyKey", key, "sources", List.of(first, Map.of("id", b, "version", 1, "name", "乙.png")));
+        var saved = recipient.request("POST", url, good);
+        assertThat(saved.status()).as(saved.raw()).isEqualTo(200);
+        assertThat(saved.data()).hasSize(2);
+        assertThat(recipient.request("POST", url, Map.of("idempotencyKey", key, "sources", List.of(first))).status()).isEqualTo(409);
+        for (String id : List.of(a, b)) {
+            var original = recipient.request("GET", "/api/asset-library/generation-history/" + id, null);
+            assertThat(original.status()).isEqualTo(200);
+            assertThat(original.data().path("version").asLong()).isOne();
         }
     }
-
-    @Test
-    void projectEditorCanSaveOwnGeneratedAssetInPlace() throws Exception {
-        long projectId = createProject(owner, "编辑者本人精选项目");
-        addMember(owner, projectId, editorName, "editor");
-        String taskId = UUID.randomUUID().toString();
-        ObjectNode payload = MAPPER.createObjectNode().put("prompt", "编辑者生成产物");
-        insertTask(taskId, editorId, projectId, "image", "completed", payload, null, null, null, "canvas");
-        CapturedAsset generated = captureService.capture(new CaptureRequest(editorId, projectId, taskId,
-                "image",
-                List.of(new Output("editor-output.png", "image/png", png(16, 16, Color.GREEN))))).getFirst();
-        String path = "/api/asset-library/assets/" + generated.assetId();
-        TestHttp.Response detail = editor.request("GET", path, null);
-        assertThat(detail.status()).as(detail.raw()).isEqualTo(200);
-        assertThat(detail.data().path("capabilities").path("canCurate").asBoolean()).isTrue();
-        TestHttp.Response saved = editor.request("POST", path + "/save",
-                Map.of("scope", "project", "projectId", projectId, "preserveWorkflow", false));
-        assertThat(saved.status()).as(saved.raw()).isEqualTo(200);
-        assertThat(saved.data().path("id").asText()).isEqualTo(generated.assetId());
-        assertThat(owner.request("GET", path, null).data().path("curated").asBoolean()).isTrue();
-
-        String ownerTaskId = UUID.randomUUID().toString();
-        insertTask(ownerTaskId, ownerId, projectId, "image", "completed", payload, null, null, null, "canvas");
-        CapturedAsset other = captureService.capture(new CaptureRequest(ownerId, projectId, ownerTaskId, "image",
-                List.of(new Output("owner-output.png", "image/png", png(16, 16, Color.BLUE))))).getFirst();
-        String otherPath = "/api/asset-library/assets/" + other.assetId();
-        assertThat(editor.request("GET", otherPath, null).data().path("capabilities").path("canCurate").asBoolean())
-                .isFalse();
-        assertThat(editor.request("POST", otherPath + "/save",
-                Map.of("scope", "project", "projectId", projectId, "preserveWorkflow", false)).status())
-                .isIn(403, 404);
-        assertThat(owner.request("POST", otherPath + "/save",
-                Map.of("scope", "project", "projectId", projectId, "preserveWorkflow", false)).status())
-                .isEqualTo(200);
-    }
-
-    @Test
-    void saveGeneratedAssetValidatesOriginVersionIdempotencyTagsAndUsage() throws Exception {
-        long projectId = createProject(owner, "保存校验项目");
-        addMember(owner, projectId, editorName, "editor");
-
-        // 普通上传素材（把已收录记录改为 upload）不能借用保存接口绕过共享确认与精选流程
-        CapturedAsset plain = captureFor(ownerId, projectId, "plain-upload.png", Color.GRAY);
-        setAssetOrigin(plain.assetId(), "upload");
-        TestHttp.Response nonGenerated = owner.request("POST",
-                "/api/asset-library/assets/" + plain.assetId() + "/save",
-                Map.of("scope", "project", "projectId", projectId, "preserveWorkflow", false));
-        assertThat(nonGenerated.status()).as(nonGenerated.raw()).isEqualTo(400);
-        assertThat(nonGenerated.errorCode()).isEqualTo("NOT_GENERATED_ASSET");
-        assertThat(owner.request("GET", "/api/asset-library/assets/" + plain.assetId(), null)
-                .data().path("curated").asBoolean()).isFalse();
-
-        CapturedAsset generated = captureFor(ownerId, projectId, "validate-target.png", Color.GREEN);
-        String path = "/api/asset-library/assets/" + generated.assetId();
-
-        // expectedVersion 与 idempotencyKey 完整输入校验
-        assertSaveError(owner, path, Map.of("scope", "project", "projectId", projectId, "expectedVersion", 0),
-                400, "INVALID_VERSION");
-        assertSaveError(owner, path, Map.of("scope", "project", "projectId", projectId, "expectedVersion", 2),
-                409, "VERSION_CONFLICT");
-        assertSaveError(owner, path, Map.of("scope", "project", "projectId", projectId,
-                "idempotencyKey", "k".repeat(129)), 400, "INVALID_IDEMPOTENCY_KEY");
-        assertSaveError(owner, path, Map.of("scope", "project", "projectId", projectId,
-                "idempotencyKey", "bad\nkey"), 400, "INVALID_IDEMPOTENCY_KEY");
-        JsonNode untouched = owner.request("GET", path, null).data();
-        assertThat(untouched.path("curated").asBoolean()).isFalse();
-        assertThat(untouched.path("version").asLong()).isEqualTo(1L);
-
-        // 同空间按 expectedVersion CAS 保存成功；旧版本再次提交返回 409
-        TestHttp.Response saved = owner.request("POST", path + "/save",
-                Map.of("scope", "project", "projectId", projectId, "expectedVersion", 1,
-                        "idempotencyKey", "save-ok-" + generated.assetId()));
-        assertThat(saved.status()).as(saved.raw()).isEqualTo(200);
-        assertThat(saved.data().path("id").asText()).isEqualTo(generated.assetId());
-        assertThat(saved.data().path("curated").asBoolean()).isTrue();
-        assertThat(saved.data().path("version").asLong()).isEqualTo(2L);
-        assertSaveError(owner, path, Map.of("scope", "project", "projectId", projectId, "expectedVersion", 1),
-                409, "VERSION_CONFLICT");
-
-        // 源素材写入个人私有标签后跨空间保存：副本不继承私有标签，源素材记录真实使用时间
-        TestHttp.Response tagged = owner.request("PATCH", path,
-                Map.of("expectedVersion", 2, "tags", List.of("私有标签")));
-        assertThat(tagged.status()).as(tagged.raw()).isEqualTo(200);
-        assertThat(tagged.data().path("version").asLong()).isEqualTo(3L);
-        assertThat(count("""
-                SELECT count(*) FROM asset_user_state
-                WHERE asset_id = ? AND user_id = ? AND last_used_at IS NOT NULL
-                """, generated.assetId(), ownerId)).isZero();
-
-        TestHttp.Response copy = owner.request("POST", path + "/save",
-                Map.of("scope", "personal", "name", "保存副本.png", "preserveWorkflow", false));
-        assertThat(copy.status()).as(copy.raw()).isEqualTo(200);
-        String copyId = copy.data().path("id").asText();
-        assertThat(copyId).isNotBlank().isNotEqualTo(generated.assetId());
-        assertThat(copy.data().path("tags").size()).isZero();
-        assertThat(count("SELECT count(*) FROM asset_item WHERE id = ? AND tags = '[]'::jsonb", copyId))
-                .isEqualTo(1);
-        assertThat(owner.request("GET", path, null).data().path("tags").toString()).contains("私有标签");
-        assertThat(count("""
-                SELECT count(*) FROM asset_user_state
-                WHERE asset_id = ? AND user_id = ? AND last_used_at IS NOT NULL
-                """, generated.assetId(), ownerId)).isEqualTo(1);
-    }
-
-    // ------------------------------------------------------------------ 用例 3：归属与任务状态校验
 
     @Test
     void captureRejectsForeignTasksAndInactiveTasks() throws Exception {
@@ -1110,38 +794,12 @@ class GeneratedAssetCaptureIntegrationTest extends AbstractServerIntegrationTest
 
     private CapturedAsset captureFor(long actorId, long projectId, String fileName, Color color) throws Exception {
         String taskId = UUID.randomUUID().toString();
-        ObjectNode payload = MAPPER.createObjectNode().put("prompt", "生成产物精选权限回归");
+        ObjectNode payload = MAPPER.createObjectNode().put("prompt", "生成产物编辑权限回归");
         insertTask(taskId, actorId, projectId, "image", "completed", payload, null, null, null, "canvas");
         List<CapturedAsset> captured = captureService.capture(new CaptureRequest(actorId, projectId, taskId, "image",
                 List.of(new Output(fileName, "image/png", png(16, 16, color)))));
         assertThat(captured).hasSize(1);
         return captured.getFirst();
-    }
-
-    private static JsonNode itemById(JsonNode items, String assetId) {
-        for (JsonNode item : items) {
-            if (assetId.equals(item.path("id").asText())) {
-                return item;
-            }
-        }
-        throw new AssertionError("列表中缺少素材 " + assetId);
-    }
-
-    private void setAssetOrigin(String assetId, String origin) throws Exception {
-        try (var connection = remoteInstance().open();
-                var statement = connection.prepareStatement(
-                        "UPDATE " + schema + ".asset_item SET origin = ? WHERE id = ?")) {
-            statement.setString(1, origin);
-            statement.setString(2, assetId);
-            assertThat(statement.executeUpdate()).isEqualTo(1);
-        }
-    }
-
-    private void assertSaveError(TestHttp actor, String path, Map<String, Object> body, int status, String code)
-            throws Exception {
-        TestHttp.Response response = actor.request("POST", path + "/save", body);
-        assertThat(response.status()).as(response.raw()).isEqualTo(status);
-        assertThat(response.errorCode()).isEqualTo(code);
     }
 
     private long count(String sqlText, Object... args) {

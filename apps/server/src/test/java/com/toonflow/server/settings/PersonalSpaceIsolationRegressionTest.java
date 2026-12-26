@@ -92,6 +92,39 @@ class PersonalSpaceIsolationRegressionTest extends AbstractServerIntegrationTest
 
     @Test
     @Order(5)
+    void themeChangePreservesInstalledModelsWhileRejectingNewPrices() throws Exception {
+        var db = bean(org.springframework.jdbc.core.JdbcTemplate.class);
+        var user = userId(userA);
+        db.update("""
+                UPDATE ai_language_provider SET models = jsonb_set(models, '{0,pricing}', '{"inputPricePer1M":8}')
+                WHERE user_id = ? AND provider_id = 'aliceLang'
+                """, user);
+        db.update("""
+                UPDATE ai_media_provider SET models = jsonb_set(models, '{0,unitPrice}', '3')
+                WHERE user_id = ? AND provider_id = 'aliceMedia'
+                """, user);
+        String records = """
+                SELECT jsonb_build_array(l.models, l.api_key, m.models, m.config, m.revision)::text
+                FROM ai_language_provider l JOIN ai_media_provider m ON m.user_id = l.user_id
+                WHERE l.user_id = ? AND l.provider_id = 'aliceLang' AND m.provider_id = 'aliceMedia'
+                """;
+        String before = db.queryForObject(records, String.class, user);
+        assertThat(before).contains("inputPricePer1M", "unitPrice");
+        var settings = (com.fasterxml.jackson.databind.node.ObjectNode) userA.request("GET", "/api/settings/get", null).data();
+        assertThat(settings.toString()).doesNotContain("pricing", "unitPrice").contains("alice-key", "aliceMedia");
+        settings.putObject("ui").put("theme", "dark");
+        assertThat(userA.request("PUT", "/api/settings/save", Map.of("settings", settings)).status()).isEqualTo(200);
+        assertThat(userA.request("GET", "/api/settings/get", null).data().at("/ui/theme").asText()).isEqualTo("dark");
+        for (var location : List.of("/providers/0/models/0", "/mediaProviders/aliceMedia/models/0")) {
+            var invalid = settings.deepCopy();
+            ((com.fasterxml.jackson.databind.node.ObjectNode) invalid.at(location)).putNull("pricing");
+            assertThat(userA.request("PUT", "/api/settings/save", Map.of("settings", invalid)).status()).isEqualTo(400);
+        }
+        assertThat(db.queryForObject(records, String.class, user)).isEqualTo(before);
+    }
+
+    @Test
+    @Order(6)
     void retiredDiskAssetsRoutesAreUnavailable() throws Exception {
         assertThat(userA.putBytes("/api/assets/save?path=note.txt", new byte[] {1}).status()).isIn(404, 405);
         assertThat(userA.request("GET", "/api/assets/read?path=note.txt", null).status()).isEqualTo(404);
@@ -101,7 +134,7 @@ class PersonalSpaceIsolationRegressionTest extends AbstractServerIntegrationTest
     }
 
     @Test
-    @Order(6)
+    @Order(7)
     void personalSkillsAreIsolated() throws Exception {
         installSkill(userA, "alice-skill");
         installSkill(userB, "bob-skill");
@@ -143,7 +176,7 @@ class PersonalSpaceIsolationRegressionTest extends AbstractServerIntegrationTest
     }
 
     @Test
-    @Order(7)
+    @Order(8)
     void settingsAndProviderCredentialsAreNeverWrittenToLocalDisk() {
         for (long userId : List.of(idA, idB)) {
             Path root = dataDirectory.resolve("users").resolve(Long.toString(userId));

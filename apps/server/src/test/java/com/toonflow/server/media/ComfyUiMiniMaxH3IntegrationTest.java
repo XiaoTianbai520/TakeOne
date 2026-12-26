@@ -692,4 +692,28 @@ class ComfyUiMiniMaxH3IntegrationTest extends AbstractServerIntegrationTest {
         return buf.array();
     }
 
+
+    @Test
+    @Order(2)
+    void canvasBindsOnlyOrdinaryImagesToRequiredFrameSlots() throws Exception {
+        int before = submittedPrompts.size();
+        for (String model : List.of("h3L2v", "h3I2v", "h3Fl2v")) {
+            var paths = model.equals("h3Fl2v") ? List.of("assets/first.png", "assets/last.png")
+                    : List.of(model.equals("h3L2v") ? "assets/last.png" : "assets/first.png");
+            var request = CanvasWorkflowFixture.request(creator, projectId, instanceId, model, "video",
+                    Map.of("duration", 5, "resolution", "352p", "ratio", "16:9"), paths);
+            var preview = creator.request("POST", "/api/ai/media/preview", request);
+            assertThat(preview.status()).as(preview.raw()).isEqualTo(200);
+            var fields = preview.data().path("fields");
+            assertThat(fields.has("images")).isFalse();
+            assertThat(fields.has("firstFrame")).isEqualTo(paths.contains("assets/first.png"));
+            assertThat(fields.has("lastFrame")).isEqualTo(paths.contains("assets/last.png"));
+            if (fields.has("firstFrame")) assertThat(fields.at("/firstFrame/path").asText()).isEqualTo("assets/first.png");
+            if (fields.has("lastFrame")) assertThat(fields.at("/lastFrame/path").asText()).isEqualTo("assets/last.png");
+            fields.properties().forEach(entry -> request.put(entry.getKey(), entry.getValue()));
+            request.put("firstFrame", Map.of("path", "assets/char1.png"));
+            assertThat(creator.request("POST", "/api/ai/media/tasks", request).status()).isEqualTo(400);
+        }
+        assertThat(submittedPrompts).hasSize(before);
+    }
 }
