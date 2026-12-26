@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
+import { lazy } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { requireProjectId } from "../../web/src/lib/projectId";
-import { SettingsButton } from "./settings/dialog";
 import { errorText, request, useUser } from "./session";
 
 export type Project = {
@@ -55,7 +55,7 @@ function OpenProject({ projectId }: { projectId: number }) {
   if (access.isPending || !projects.data) return <p role="status">正在打开项目…</p>;
   const project = projects.data.find(item => item.id === projectId);
   if (!project) return <ProjectError message="项目已删除或你已无权访问" />;
-  return <ProjectLanding project={project} />;
+  return <CanvasWorkspace project={project} />;
 }
 
 function ProjectError({ message }: { message: string }) {
@@ -65,11 +65,4 @@ function ProjectError({ message }: { message: string }) {
   </main>;
 }
 
-function ProjectLanding({ project }: { project: Project }) {
-  return <main className="grid min-h-screen place-content-center justify-items-center gap-6">
-    <h1 className="max-w-2xl break-all text-2xl font-semibold">{project.name}</h1>
-    <p className="text-muted">{roleNames[project.role]} · {project.memberCount} 名成员</p>
-    <SettingsButton />
-    <Link to="/home" className="underline">返回首页</Link>
-  </main>;
-}
+const CanvasWorkspace = lazy(() => import("./canvas/workspace"));

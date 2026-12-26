@@ -1,0 +1,44 @@
+.canvasStage.react-flow {
+  --xy-background-color: var(--background);
+  --xy-edge-stroke: var(--muted);
+  --xy-edge-stroke-width: 2;
+  --xy-handle-background-color: var(--muted);
+  --xy-handle-border-color: var(--background);
+  --xy-node-boxshadow-selected: none;
+}
+
+.canvasStage .react-flow__handle {
+  width: 12px;
+  height: 12px;
+}
+
+.canvasStage .react-flow__node:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 3px;
+  border-radius: 16px;
+}
+
+.canvasIsland {
+  position: absolute;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--surface);
+  box-shadow: 0 5px 18px #0002;
+}
+
+/* React Flow 的 light 类同时命中 HeroUI 主题选择器，沿用工作台当前主题。 */
+.canvasStage.react-flow {
+  --foreground: inherit;
+  --background: inherit;
+  --surface: inherit;
+  --muted: inherit;
+  --border: inherit;
+  --focus: inherit;
+  color-scheme: inherit;
+  color: var(--foreground);
+}

@@ -1,5 +1,5 @@
 import axios from "axios";
-import type useWorkspaceFiles from "@/lib/workspaceFiles";
+import type { createWorkspaceFileClient } from "../../lib/workspaceFileClient";
 
 type CanvasAssetNode = { id: string; data?: unknown };
 
@@ -24,7 +24,7 @@ export function getCanvasAssetDirectories(nodes: CanvasAssetNode[], retainedNode
     .map(id => `assets/${id}`);
 }
 
-export async function isCanvasFile(files: Pick<ReturnType<typeof useWorkspaceFiles>, "readText">, path: string, signal?: AbortSignal) {
+export async function isCanvasFile(files: Pick<ReturnType<typeof createWorkspaceFileClient>, "readText">, path: string, signal?: AbortSignal) {
   try {
     signal?.throwIfAborted();
     const headerBytes = 4096;
