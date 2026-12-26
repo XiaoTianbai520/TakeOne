@@ -1,0 +1,175 @@
+import { createServer, type ServerResponse } from "node:http";
+import { expect, test } from "@playwright/test";
+import { configuredMember } from "./account";
+
+const pixel = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+
+test("画布文生图预览、重放、刷新、候选和主动重试", async ({ page }) => {
+  test.setTimeout(90000);
+  const calls: unknown[] = [];
+  let pending: ServerResponse | undefined;
+  const provider = createServer(async (req, res) => {
+    let raw = "";
+    for await (const chunk of req) raw += chunk;
+    calls.push(JSON.parse(raw));
+    res.setHeader("Content-Type", "application/json");
+    if (calls.length === 1) pending = res;
+    else if (calls.length === 2) res.writeHead(422).end("{}");
+    else res.end(JSON.stringify({ images: [pixel] }));
+  });
+  await new Promise<void>(resolve => provider.listen(0, "127.0.0.1", resolve));
+  try {
+    const address = provider.address();
+    if (!address || typeof address === "string") throw new Error("测试供应商启动失败");
+    await configuredMember(page, "canvas_image_84");
+    const source = JSON.stringify({
+      id: "sketch", label: "场景", baseUrl: "http://127.0.0.1:" + address.port,
+      endpoints: { image: { path: "/create", b64Path: "images", body: {
+        prompt: "{{prompt}}", n: "{{n}}", size: "{{size}}", ratio: "{{ratio}}",
+      } } },
+      models: [{ id: "v1", label: "绘图", type: "image", mode: ["text"], imageSizes: ["1K", "2K"], imageRatios: ["1:1", "16:9"] }],
+    });
+    await expect(await page.request.post("/api/providers/media/add", { data: { source } })).toBeOK();
+    const created = await page.request.post("/api/workspaces/projects", { data: { name: "分镜" } });
+    const projectId = (await created.json()).data.id;
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await page.goto("/#/workspace?projectId=" + projectId);
+    let submissions = 0;
+    page.on("request", req => { if (req.method() === "POST" && req.url().endsWith("/api/ai/media/tasks")) submissions++; });
+    const button = (name: string) => page.getByRole("button", { name, exact: true });
+    const saved = () => expect(page.getByText("已保存", { exact: true })).toBeVisible();
+    await button("添加图片生成节点").click();
+    await button("编辑图片生成").click();
+    await page.getByLabel("生成模型").selectOption({ label: "绘图 · 场景" });
+    const generate = button("生成图片");
+    await expect(generate).toBeDisabled();
+    const prompt = "  车站 @夏禾，\n夜色 #1  ";
+    await page.getByLabel("原始提示词").fill(prompt);
+    await page.getByLabel("分辨率").selectOption("2K");
+    await page.getByLabel("画面比例").selectOption("16:9");
+    const count = page.getByLabel("请求张数");
+    await count.fill("101");
+    await expect(generate).toBeDisabled();
+    await count.fill("4");
+    await page.getByText("模型输入预览").click();
+    await expect(page.getByLabel("模型收到的文字")).toHaveJSProperty("textContent", prompt);
+    expect(submissions).toBe(0);
+    const post = page.waitForRequest(req => req.method() === "POST" && req.url().endsWith("/api/ai/media/tasks"));
+    await generate.click();
+    const request = await post;
+    const data = request.postDataJSON();
+    await expect.poll(() => calls).toEqual([{ prompt, n: 4, ratio: "16:9", size: "2K" }]);
+    const replay = await page.request.post("/api/ai/media/tasks", { data });
+    await expect(replay).toBeOK();
+    expect((await page.request.post("/api/ai/media/tasks", { data: { ...data, n: 3 } })).status()).toBe(409);
+    await page.getByLabel("原始提示词").fill("新镜头");
+    await page.keyboard.press("Escape");
+    await saved();
+    await page.reload();
+    await expect(page.getByText(/生成中/)).toBeVisible();
+    pending!.end(JSON.stringify({ images: Array(4).fill(pixel) }));
+    await button("编辑图片生成").click();
+    const candidate = button("选择候选 3");
+    await expect(candidate).toBeVisible();
+    await candidate.click();
+    await expect(candidate).toHaveAttribute("aria-pressed", "true");
+    await page.screenshot({ path: ".tmp/react/image-generation.png", animations: "disabled" });
+    await page.keyboard.press("Escape");
+    await saved();
+    await page.reload();
+    await expect.poll(() => page.getByRole("img", {name: "图片生成"}).evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(1);
+    await button("编辑图片生成").click();
+    await expect(candidate).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByLabel("原始提示词")).toHaveValue("新镜头");
+    expect(calls).toHaveLength(1);
+    expect(submissions).toBe(1);
+    await count.fill("1");
+    await generate.click();
+    await expect(button("重试生成")).toBeVisible();
+    expect(calls).toHaveLength(2);
+    await button("重试生成").click();
+    await expect(generate).toBeEnabled();
+    await expect(candidate).toHaveCount(0);
+    expect(calls.slice(1)).toEqual(Array(2).fill({ prompt: "新镜头", n: 1, size: "2K", ratio: "16:9" }));
+    expect(submissions).toBe(3);
+  } finally {
+    provider.closeAllConnections();
+    provider.close();
+  }
+});
+
+test("画布文生图菜单创建、浅色预览、丢失响应后按项目恢复", async ({ page }) => {
+  const calls: string[] = [];
+  const provider = createServer(async (req, res) => {
+    let raw = "";
+    for await (const chunk of req) raw += chunk;
+    calls.push(raw);
+    res.setHeader("Content-Type", "application/json");
+    res.end(JSON.stringify({ images: [pixel] }));
+  });
+  await new Promise<void>(resolve => provider.listen(0, "127.0.0.1", resolve));
+  try {
+    const address = provider.address();
+    if (!address || typeof address === "string") throw new Error("测试供应商启动失败");
+    await configuredMember(page, "canvas_recover_84");
+    const source = JSON.stringify({
+      id: "solo", label: "独幅", baseUrl: "http://127.0.0.1:" + address.port,
+      endpoints: { image: { path: "/create", b64Path: "images", body: { text: "{{prompt}}", size: "{{size}}" } } },
+      models: [{ id: "solo", label: "单图", type: "image", imageSizes: ["1K"] }],
+    });
+    await expect(await page.request.post("/api/providers/media/add", { data: { source } })).toBeOK();
+    async function create(name: string) {
+      const response = await page.request.post("/api/workspaces/projects", { data: { name } });
+      return (await response.json()).data.id;
+    }
+    const projectId = await create("车站");
+    const other = await create("森林");
+    const url = "/api/ai/media/tasks";
+    const valid = { providerId: "solo", modelId: "solo", mediaType: "image", prompt: "光", projectId };
+    for (const bad of [{ size: "4K" }, { size: [] }, { n: 2 }, { n: 1.5 }, { prompt: "\n " }]) {
+      expect((await page.request.post(url, { data: { ...valid, ...bad } })).status()).toBe(400);
+    }
+    expect(calls).toHaveLength(0);
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await page.goto("/#/workspace?projectId=" + projectId);
+    const button = (name: string) => page.getByRole("button", { name, exact: true });
+    await button("设置").click();
+    await page.getByText("浅色", { exact: true }).click();
+    await expect(page.locator("body")).toHaveCSS("color-scheme", "light");
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await page.getByLabel("画布", { exact: true }).dblclick({ position: { x: 460, y: 300 } });
+    await page.getByRole("menuitem", { name: "图片生成" }).click();
+    await button("编辑图片生成").click();
+    await page.getByLabel("生成模型").selectOption({ label: "单图 · 独幅" });
+    await expect(page.getByLabel("请求张数")).toBeDisabled();
+    await page.getByLabel("原始提示词").fill("光");
+    await page.getByText("模型输入预览").click();
+    await expect(button("生成图片")).toBeInViewport({ ratio: 1 });
+    await page.screenshot({ path: ".tmp/react/image-generation-light.png", animations: "disabled" });
+    await page.route("**/api/ai/media/tasks", async route => {
+      await route.fetch();
+      await route.abort("connectionreset");
+    });
+    const submitted = page.waitForRequest(req => req.url().endsWith(url));
+    await button("生成图片").click();
+    const data = (await submitted).postDataJSON();
+    const result = page.getByRole("img", { name: "当前结果" });
+    await expect(result).toBeVisible();
+    const lookup = (id: number) => page.request.get(url + "/by-key", {
+      params: { projectId: id, idempotencyKey: data.idempotencyKey },
+    });
+    const recovered = await lookup(projectId);
+    await expect(recovered).toBeOK();
+    const status = (await recovered.json()).data;
+    expect(status.status).toBe("completed");
+    expect(status.requestPayload).toBeUndefined();
+    expect(status.workflowDefinitionSnapshot).toBeUndefined();
+    expect((await lookup(other)).status()).toBe(404);
+    expect((await page.request.post(url, { data: { ...data, projectId: other } })).status()).toBe(409);
+    expect(calls.map(raw => JSON.parse(raw))).toEqual([{ text: "光", size: "1K" }]);
+  } finally {
+    provider.closeAllConnections();
+    provider.close();
+  }
+});

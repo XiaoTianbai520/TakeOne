@@ -140,7 +140,7 @@ public class MediaTaskService {
         if (cleanKey != null) {
             MediaGenerationTask existing = findByIdempotencyKey(userId, cleanKey);
             if (existing != null) {
-                return existing;
+                return replay(existing, projectId, mediaType, cleanSource, requestPayload);
             }
         }
 
@@ -294,6 +294,30 @@ public class MediaTaskService {
         }
         throw new BusinessException(502,
                 finished.getErrorMessage() != null ? finished.getErrorMessage() : "试运行执行失败", null);
+    }
+
+    private static MediaGenerationTask replay(MediaGenerationTask task, Long projectId, String type,
+            String source, JsonNode payload) {
+        if (!Objects.equals(task.getProjectId(), projectId) || !type.equals(task.getMediaType())
+                || !source.equals(task.getTaskSource()) || !payload.equals(task.getRequestPayload())) {
+            throw new BusinessException(409, "该幂等键已用于其他生成请求", null);
+        }
+        return task;
+    }
+
+    public Map<String, Object> recoverCanvasTask(long userId, long projectId, String key) {
+        String cleanKey = normalizeIdempotencyKey(key);
+        if (cleanKey == null) throw new BusinessException(400, "缺少幂等键", null);
+        MediaGenerationTask task = findByIdempotencyKey(userId, cleanKey);
+        if (task == null || !Objects.equals(projectId, task.getProjectId()) || !SOURCE_CANVAS.equals(task.getTaskSource())) {
+            throw new BusinessException(404, "媒体生成任务不存在", null);
+        }
+        if ("completed".equals(task.getStatus())) attachResultAssets(List.of(task));
+        Map<String, Object> view = toTaskView(task, null);
+        view.keySet().retainAll(Set.of("id", "mediaType", "status", "progress", "errorMessage",
+                "resultFiles", "resultAssets", "queueAheadCount", "canCancel", "cancelState", "cancelMessage",
+                "workflowVersionId", "workflowVersionNumber"));
+        return view;
     }
 
     /** 查询单个任务状态与结果（严格按 userId 隔离，非本人任务一律 404）。 */
@@ -1064,6 +1088,20 @@ public class MediaTaskService {
     private record CreatedTask(MediaGenerationTask task, boolean newlyInserted) {
     }
 
+    // 与执行用的 requestPayload 分开保存。只有可复用的已知字段可以随成功产物进入历史。
+    private JsonNode generationSnapshot(JsonNode request, String modelLabel) {
+        var snapshot = objectMapper.createObjectNode();
+        if (request.path("prompt").isTextual()) snapshot.put("originalPrompt", request.path("prompt").textValue());
+        if (modelLabel != null) snapshot.put("modelLabel", modelLabel);
+        var parameters = snapshot.putObject("parameters");
+        for (String field : List.of("size", "ratio", "n", "duration", "resolution", "generateAudio",
+                "voice", "speed", "volume", "pitch", "language", "format", "sampleRate", "negativePrompt")) {
+            JsonNode value = request.get(field);
+            if (value != null && (value.isTextual() || value.isNumber() || value.isBoolean())) parameters.set(field, value);
+        }
+        return snapshot;
+    }
+
     private CreatedTask createTaskRow(
             long userId,
             Long projectId,
@@ -1077,18 +1115,19 @@ public class MediaTaskService {
         if (projectId == null || projectId <= 0) {
             throw new BusinessException(400, "媒体生成必须提供 projectId", null);
         }
+        String modelLabel;
         ResolvedWorkflowExecution comfyTarget = null;
         if (comfyUiWorkflowService != null && comfyUiWorkflowService.isComfyUiInstance(providerId)) {
             comfyTarget = comfyUiWorkflowService.resolveExecutionTarget(userId, providerId, modelId, mediaType);
-            if (comfyTarget != null) {
-                // 提交前先校验通用提示词、自定义参数及参考素材授权路径/魔数/时长，非法请求不入库、不入队
-                comfyUiWorkflowService.compileForRequest(comfyTarget.version().getDefinitionJson(), requestPayload);
-                comfyUiWorkflowService.validateReferencesBeforeEnqueue(
-                        comfyTarget.version().getDefinitionJson(), requestPayload,
-                        logicalReferenceResolver(userId, projectId));
-            }
+            if (comfyTarget == null) throw new BusinessException(400, "未找到可用工作流", null);
+            modelLabel = comfyTarget.workflow().getName();
+            // 提交前先校验通用提示词、自定义参数及参考素材授权路径/魔数/时长，非法请求不入库、不入队
+            comfyUiWorkflowService.compileForRequest(comfyTarget.version().getDefinitionJson(), requestPayload);
+            comfyUiWorkflowService.validateReferencesBeforeEnqueue(
+                    comfyTarget.version().getDefinitionJson(), requestPayload,
+                    logicalReferenceResolver(userId, projectId));
         } else {
-            providerEngine.validateHttpInputs(userId, mediaType, requestPayload);
+            modelLabel = providerEngine.validateHttpInputs(userId, mediaType, requestPayload);
         }
 
         OffsetDateTime now = OffsetDateTime.now();
@@ -1104,6 +1143,7 @@ public class MediaTaskService {
         task.setStatus("pending");
         task.setProgress(0);
         task.setRequestPayload(requestPayload);
+        task.setGenerationSnapshot(generationSnapshot(requestPayload, modelLabel));
         task.setResultFiles(objectMapper.createArrayNode());
         task.setTaskSource(taskSource);
         if (comfyTarget != null) {
@@ -1123,7 +1163,7 @@ public class MediaTaskService {
             if (idempotencyKey != null) {
                 MediaGenerationTask existing = findByIdempotencyKey(userId, idempotencyKey);
                 if (existing != null) {
-                    return new CreatedTask(existing, false);
+                    return new CreatedTask(replay(existing, projectId, mediaType, taskSource, requestPayload), false);
                 }
             }
             throw new BusinessException(409, "重复提交的媒体生成任务", null);

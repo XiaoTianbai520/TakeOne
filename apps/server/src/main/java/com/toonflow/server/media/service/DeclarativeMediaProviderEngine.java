@@ -1020,9 +1020,10 @@ public class DeclarativeMediaProviderEngine {
         return array;
     }
 
-    public void validateHttpInputs(long userId, String type, JsonNode payload) {
+    public String validateHttpInputs(long userId, String type, JsonNode payload) {
         AiMediaProvider provider = requireProvider(userId, payload.path("providerId").asText().trim());
         requireInputs(provider, parseStoredTemplate(provider), type, payload);
+        return findModel(provider.getModels(), payload.path("modelId").asText().trim()).path("label").asText();
     }
 
     private static JsonNode requireInputs(AiMediaProvider provider, JsonNode template, String type, JsonNode payload) {
@@ -1035,6 +1036,10 @@ public class DeclarativeMediaProviderEngine {
             throw new BusinessException(400, "请先配置该模型的供应商密钥", null);
         }
         MediaInputs.resolve(template, model).requireMatch(type, payload);
+        if ("image".equals(type)) {
+            MediaInputs.validateChoice(model.path("imageSizes"), payload.get("size"), "分辨率");
+            MediaInputs.validateChoice(model.path("imageRatios"), payload.get("ratio"), "画面比例");
+        }
         JsonNode endpoint = MediaInputs.endpoint(template, model);
         // APIMart 的参考视频提交依赖模式数组触发素材审核和参考类型选择。
         if ("apiMart".equals(endpoint.path("inputFormat").asText()) && "video".equals(type)

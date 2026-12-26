@@ -33,6 +33,8 @@ public class MediaGenerationTask {
     private Integer progress;
     @TableField(value = "request_payload", typeHandler = JsonbTypeHandler.class)
     private JsonNode requestPayload;
+    @TableField(value = "generation_snapshot", typeHandler = JsonbTypeHandler.class)
+    private JsonNode generationSnapshot;
     @TableField(value = "result_files", typeHandler = JsonbTypeHandler.class)
     private JsonNode resultFiles;
     @TableField("external_task_id")
@@ -91,6 +93,9 @@ public class MediaGenerationTask {
     public void setProgress(Integer progress) { this.progress = progress; }
     public JsonNode getRequestPayload() { return requestPayload; }
     public void setRequestPayload(JsonNode requestPayload) { this.requestPayload = requestPayload; }
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    public JsonNode getGenerationSnapshot() { return generationSnapshot; }
+    public void setGenerationSnapshot(JsonNode generationSnapshot) { this.generationSnapshot = generationSnapshot; }
     public JsonNode getResultFiles() { return resultFiles; }
     public void setResultFiles(JsonNode resultFiles) { this.resultFiles = resultFiles; }
     public String getExternalTaskId() { return externalTaskId; }

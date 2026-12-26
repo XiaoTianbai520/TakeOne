@@ -208,6 +208,16 @@ public class MediaGenerationController {
                 access.userId(), access.projectId(), mediaType, body, idempotencyKey));
     }
 
+    /** 页面重载可能丢失提交响应。只查询同一项目内本人已提交的任务，绝不触发入队。 */
+    @GetMapping("/api/ai/media/tasks/by-key")
+    public ApiResponse<Map<String, Object>> recoverTask(
+            @RequestParam("projectId") long projectId,
+            @RequestParam("idempotencyKey") String key,
+            HttpServletRequest request) {
+        ProjectAccess access = workspaceGuard.requireProject(projectId, request);
+        return ApiResponse.success(taskService.recoverCanvasTask(access.userId(), access.projectId(), key));
+    }
+
     /** 新增：GET /api/ai/media/tasks/{id} — 查询单个异步任务进度与产物。 */
     @GetMapping("/api/ai/media/tasks/{id}")
     public ApiResponse<MediaGenerationTask> getTask(@PathVariable("id") String id, HttpServletRequest request) {
