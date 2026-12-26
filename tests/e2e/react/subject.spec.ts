@@ -172,6 +172,36 @@ test("图片主体通过拖线固定已选生成图",async ({page}) => {
     await expect(button(page,"保存")).toBeInViewport({ratio:1});
     await expect.poll(() => page.getByRole("img",{name:"主图 侧脸"}).evaluate((img:HTMLImageElement)=>img.naturalWidth)).toBe(1);
     await page.screenshot({path:".tmp/react/subject-light.png",animations:"disabled"});
+    await button(page,"取消").click();
+    // 已选产物仍由主体持有，再次生成只改变上游选中结果。
+    await button(page,"编辑图片生成").click();
+    await page.getByLabel("生成模型").selectOption({label:"图 · 测试"});
+    await page.getByRole("textbox",{name:"原始提示词"}).fill("回眸");
+    await button(page,"生成图片").click();
+    const replacement = async () => (await read()).nodes[1].data.outputs.image.value.assetId;
+    await expect.poll(replacement).not.toBe(asset.assetId);
+    await button(page,"关闭编辑").click();
+    await expect(page.getByText("上游有新结果",{exact:true})).toBeVisible();
+    await expect(page.locator("html")).toHaveAttribute("data-theme","light");
+    await page.screenshot({path:".tmp/react/subject-update-light.png",animations:"disabled"});
+    await button(page,"设置").click();
+    await page.getByText("深色",{exact:true}).click();
+    await page.keyboard.press("Escape");
+    await expect(button(page,"更新")).toBeInViewport({ratio:1});
+    await expect(page.locator("html")).toHaveAttribute("data-theme","dark");
+    await page.screenshot({path:".tmp/react/subject-update-dark.png",animations:"disabled"});
+    await button(page,"保留").click();
+    await expect(page.getByText("上游有新结果",{exact:true})).toHaveCount(0);
+    expect((await read()).nodes[2].data.subject.images[0]).toEqual(pinned);
+    await page.reload();
+    await expect(button(page,"更新")).toBeVisible();
+    await expect(page.getByText("上游有新结果",{exact:true})).toHaveCount(0);
+    await button(page,"更新").click();
+    await expect(page.getByText("已保存",{exact:true})).toBeVisible();
+    expect((await read()).nodes[2].data.subject.images[0].file.url).toBe("assets/canvas-media/" + await replacement());
+    await button(page,"撤销").click();
+    await expect(page.getByText("已保存",{exact:true})).toBeVisible();
+    expect((await read()).nodes[2].data.subject.images[0]).toEqual(pinned);
   } finally {
     provider.closeAllConnections();
     provider.close();

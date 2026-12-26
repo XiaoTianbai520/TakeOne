@@ -6,8 +6,10 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.toonflow.server.common.BusinessException;
 import com.toonflow.server.service.asset.AssetMediaTypes;
 import com.toonflow.server.storage.ObjectStorage;
+import com.toonflow.server.service.workspacefile.CanvasSubjects.Pin;
 import com.toonflow.server.service.workspacefile.WorkspaceFileRepository.FileRow;
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
@@ -84,6 +86,12 @@ public class CanvasMedia {
                 SELECT :target, media_id, object_key, mime_type, size_bytes, sha256, duration_ms FROM canvas_media
                 WHERE file_id=:source AND undo_until IS NULL
                 """, Map.of("source", source.id(), "target", newId));
+        // 新画布只继承当前主体的有效绑定，不继承原画布的撤销记录。
+        jdbc.update("""
+                INSERT INTO canvas_subject_pin(file_id, media_id, source_id)
+                SELECT :target, media_id, source_id FROM canvas_subject_pin
+                WHERE file_id=:source AND undo_until IS NULL
+                """, Map.of("source", source.id(), "target", newId));
     }
 
     public static Set<String> names(JsonNode document) {
@@ -147,7 +155,9 @@ public class CanvasMedia {
         JsonNode document = parse(bytes);
         validateNames(document, () -> parse(previous.get()));
         CanvasMentions.validate(document);
-        var holds = CanvasSubjects.validate(document, () -> parse(previous.get()));
+        var pins = loadPins(fileId);
+        var kept = new HashSet<Pin>();
+        var holds = CanvasSubjects.validate(document, () -> parse(previous.get()), pins.keySet(), kept);
         if (!holds.generated().isEmpty()) holdGenerated(fileId, holds.generated());
         if (!holds.frames().isEmpty()) holdFrames(fileId, holds.frames());
         Map<String, String> required = new HashMap<>();
@@ -174,6 +184,39 @@ public class CanvasMedia {
         }
         jdbc.update("UPDATE canvas_media SET undo_until=now()+interval '30 minutes' "
                 + "WHERE file_id=:file AND undo_until IS NULL" + (required.isEmpty() ? "" : " AND media_id NOT IN (:ids)"), params);
+        reconcilePins(fileId, pins, kept);
+    }
+
+    private Map<Pin, Boolean> loadPins(String fileId) {
+        var pins = new HashMap<Pin, Boolean>();
+        jdbc.query("""
+                SELECT source_id, media_id, undo_until IS NULL FROM canvas_subject_pin
+                WHERE file_id=:file AND (undo_until IS NULL OR undo_until > now()) FOR UPDATE
+                """, Map.of("file", fileId), rs -> {
+            pins.put(new Pin(rs.getString(1), rs.getString(2)), rs.getBoolean(3));
+        });
+        return pins;
+    }
+
+    // 写画布的事务已锁定文件。只记上游已换下、仍被主体使用的绑定，不能凭画布里恰好有同一份文件来恢复。
+    private void reconcilePins(String fileId, Map<Pin, Boolean> pins, Set<Pin> kept) {
+        var inserts = new ArrayList<Object[]>();
+        var changes = new ArrayList<Object[]>();
+        for (var entry : pins.entrySet()) {
+            var pin = entry.getKey();
+            boolean active = kept.contains(pin);
+            if (entry.getValue() != active) changes.add(new Object[]{active, fileId, pin.mediaId(), pin.sourceId()});
+        }
+        for (var pin : kept) {
+            if (!pins.containsKey(pin)) inserts.add(new Object[]{fileId, pin.mediaId(), pin.sourceId()});
+        }
+        if (!changes.isEmpty()) jdbc.getJdbcTemplate().batchUpdate("""
+                UPDATE canvas_subject_pin SET undo_until=CASE WHEN ? THEN NULL ELSE now()+interval '30 minutes' END
+                WHERE file_id=? AND media_id=? AND source_id=? AND (undo_until IS NULL OR undo_until > now())
+                """, changes);
+        if (!inserts.isEmpty()) jdbc.getJdbcTemplate().batchUpdate("""
+                INSERT INTO canvas_subject_pin(file_id,media_id,source_id) VALUES (?,?,?)
+                """, inserts);
     }
 
     // 生成节点的输出仍是逻辑文件路径。第一次选入主体时按业务 ID 取本项目的已完成产物，
@@ -226,6 +269,7 @@ public class CanvasMedia {
 
     @Scheduled(initialDelay = 60000, fixedDelay = 60000)
     public void expire() {
+        jdbc.getJdbcTemplate().update("DELETE FROM canvas_subject_pin WHERE undo_until <= now()");
         jdbc.getJdbcTemplate().update("DELETE FROM canvas_media WHERE undo_until <= now()");
         jdbc.getJdbcTemplate().update("DELETE FROM canvas_placement WHERE result_json IS NULL AND expires_at <= now()");
     }
