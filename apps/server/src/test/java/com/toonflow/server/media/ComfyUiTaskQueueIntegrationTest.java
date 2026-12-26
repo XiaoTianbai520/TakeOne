@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import com.toonflow.server.agent.tools.AgentToolContext;
@@ -501,15 +502,34 @@ class ComfyUiTaskQueueIntegrationTest extends AbstractServerIntegrationTest {
         String t1Id = t1.dataText("id");
         waitUntilStatus(creatorA, t1Id, "running");
 
-        TestHttp.Response t2 = creatorA.request("POST", "/api/ai/media/tasks", Map.of(
-                "projectId", projectA1Id,
-                "mediaType", "image",
-                "providerId", publicInstanceAId,
-                "modelId", "queuePublicImg",
-                "prompt", "版本固定-排队中v1",
-                "outputDirectory", "assets/qVer"));
+        var data = Map.of("label", "创作", "prompt", "版本固定-排队中v1", "other", Map.of("steps", 17),
+                "model", objectMapper.writeValueAsString(List.of(publicInstanceAId, "queuePublicImg")));
+        var canvas = Map.of("toonflowCanvas", true, "edges", List.of(), "nodes", List.of(Map.of(
+                "id", "shot", "type", "imageGenerationNode", "position", Map.of("x", 0, "y", 0), "data", data)));
+        var saved = creatorA.putBytes("/api/workspaces/files/write?projectId=" + projectA1Id + "&path=queue.json",
+                objectMapper.writeValueAsBytes(canvas));
+        assertThat(saved.status()).isEqualTo(200);
+        var request = new LinkedHashMap<String, Object>(Map.of("projectId", projectA1Id, "mediaType", "image",
+                "providerId", publicInstanceAId, "modelId", "queuePublicImg", "other", data.get("other"),
+                "canvasInput", Map.of("path", "queue.json", "revision", saved.dataText("revision"), "nodeId", "shot")));
+        var preview = creatorA.request("POST", "/api/ai/media/preview", request);
+        assertThat(preview.status()).isEqualTo(200);
+        assertThat(preview.dataText("text")).isEqualTo("版本固定-排队中v1");
+        assertThat(preview.data().at("/fields/revision").asText()).isEqualTo(publicWorkflowAV1Id);
+        preview.data().path("fields").properties().forEach(entry -> request.put(entry.getKey(), entry.getValue()));
+        request.put("idempotencyKey", "canvas-v1-queued-86");
+        var t2 = creatorA.request("POST", "/api/ai/media/tasks", request);
+        assertThat(t2.status()).isEqualTo(200);
         String t2Id = t2.dataText("id");
         assertThat(creatorA.request("GET", "/api/ai/media/tasks/" + t2Id, null).dataText("status")).isEqualTo("pending");
+
+        String lookup = "/api/ai/media/tasks/by-key?projectId=" + projectA1Id + "&idempotencyKey=canvas-v1-queued-86";
+        var recovered = creatorA.request("GET", lookup, null);
+        assertThat(recovered.dataText("id")).isEqualTo(t2Id);
+        assertThat(recovered.data().path("queueAheadCount").asInt()).isEqualTo(1);
+        assertThat(recovered.data().toString()).doesNotContain("requestPayload", "workflowDefinitionSnapshot", "v1Prefix");
+        assertThat(creatorB.request("GET", "/api/comfyui/tasks/" + t2Id, null).status()).isEqualTo(404);
+        assertThat(creatorB.request("POST", "/api/comfyui/tasks/" + t2Id + "/cancel", Map.of()).status()).isEqualTo(404);
 
         // 在 Task1 运行中且 Task2 排队期间，管理员更新工作流并发布 v2（v2Prefix）
         Map<String, Object> v2Body = new LinkedHashMap<>(
@@ -521,6 +541,10 @@ class ComfyUiTaskQueueIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(pubV2.status()).isEqualTo(200);
         assertThat(pubV2.data().path("version").path("versionNumber").asInt()).isEqualTo(2);
 
+        var retry = creatorA.request("POST", "/api/ai/media/tasks", request);
+        assertThat(retry.dataText("id")).isEqualTo(t2Id);
+        request.put("idempotencyKey", "canvas-expired-v1-86");
+        assertThat(creatorA.request("POST", "/api/ai/media/tasks", request).status()).isEqualTo(409);
         // Task3 在 v2 发布后提交
         TestHttp.Response t3 = creatorA.request("POST", "/api/ai/media/tasks", Map.of(
                 "projectId", projectA1Id,
@@ -540,6 +564,7 @@ class ComfyUiTaskQueueIntegrationTest extends AbstractServerIntegrationTest {
         List<JsonNode> slice = submittedPayloadsA.subList(beforeCount, submittedPayloadsA.size());
         assertThat(slice).hasSize(3);
         assertThat(slice.get(0).path("prompt").path("9").path("inputs").path("filename_prefix").asText()).isEqualTo("v1Prefix");
+        assertThat(slice.get(1).at("/prompt/3/inputs/steps").asInt()).isEqualTo(17);
         assertThat(slice.get(1).path("prompt").path("9").path("inputs").path("filename_prefix").asText()).isEqualTo("v1Prefix");
         assertThat(slice.get(2).path("prompt").path("9").path("inputs").path("filename_prefix").asText()).isEqualTo("v2Prefix");
     }
@@ -700,6 +725,40 @@ class ComfyUiTaskQueueIntegrationTest extends AbstractServerIntegrationTest {
 
         JsonNode followupTerminal = waitTerminal(creatorA, followupTaskId);
         assertThat(followupTerminal.path("status").asText()).isEqualTo("completed");
+    }
+
+    @Test
+    @Order(7)
+    void canvasPreviewUsesTheCompiledPromptWithoutExposingTheGraph() throws Exception {
+        var draft = objectMapper.<ObjectNode>valueToTree(
+                buildWorkflowPayload("personal", "私人拍摄", "studio86", "privatePrefix"));
+        var binding = (ObjectNode) draft.at("/definition/bindings/1");
+        binding.remove("source");
+        binding.put("kind", "derived").put("operator", "joinParts").putObject("params")
+                .putArray("parts").addObject().put("source", "prompt").put("prefix", "近景 · ").put("suffix", "，胶片");
+        var created = creatorA.request("POST", "/api/comfyui/instances/" + publicInstanceAId + "/workflows", draft);
+        assertThat(created.status()).isEqualTo(200);
+        var published = creatorA.request("POST", "/api/comfyui/workflows/" + created.dataText("id") + "/publish", Map.of());
+        assertThat(published.status()).isEqualTo(200);
+        var data = Map.of("label", "试拍", "prompt", "雪夜",
+                "model", objectMapper.writeValueAsString(List.of(publicInstanceAId, "studio86")));
+        var canvas = Map.of("toonflowCanvas", true, "edges", List.of(), "nodes", List.of(Map.of(
+                "id", "close-up", "type", "imageGenerationNode", "position", Map.of("x", 0, "y", 0), "data", data)));
+        var saved = creatorA.putBytes("/api/workspaces/files/write?projectId=" + projectA1Id + "&path=studio.json",
+                objectMapper.writeValueAsBytes(canvas));
+        var request = new LinkedHashMap<String, Object>(Map.of("projectId", projectA1Id, "mediaType", "image",
+                "providerId", publicInstanceAId, "modelId", "studio86", "canvasInput", Map.of(
+                        "path", "studio.json", "revision", saved.dataText("revision"), "nodeId", "close-up")));
+        int before = submittedPayloadsA.size();
+        var preview = creatorA.request("POST", "/api/ai/media/preview", request);
+        assertThat(preview.status()).isEqualTo(200);
+        assertThat(preview.dataText("text")).isEqualTo("近景 · 雪夜，胶片");
+        assertThat(preview.data().toString()).doesNotContain("privatePrefix", "workflowJson", "KSampler");
+        assertThat(submittedPayloadsA).hasSize(before);
+        preview.data().path("fields").properties().forEach(entry -> request.put(entry.getKey(), entry.getValue()));
+        var task = creatorA.request("POST", "/api/ai/media/tasks", request);
+        assertThat(waitTerminal(creatorA, task.dataText("id")).path("status").asText()).isEqualTo("completed");
+        assertThat(submittedOrderA.get(before)).isEqualTo("近景 · 雪夜，胶片");
     }
 
     private MediaGenerationTask buildRecoveredRow(
@@ -964,8 +1023,9 @@ class ComfyUiTaskQueueIntegrationTest extends AbstractServerIntegrationTest {
                 "workflowJson", graph,
                 "inputs", Map.of(
                         "prompt", Map.of("enabled", true, "required", true),
-                        "customParameters", List.of()),
+                        "customParameters", List.of(Map.of("name", "steps", "type", "integer", "default", 20))),
                 "bindings", List.of(
+                        Map.of("nodeId", "3", "inputName", "steps", "kind", "input", "source", "custom.steps"),
                         Map.of("nodeId", "6", "inputName", "text", "kind", "input", "source", "prompt"),
                         Map.of("nodeId", "9", "inputName", "filename_prefix", "kind", "fixed", "value", fixedPrefix)),
                 "outputs", List.of(Map.of("nodeId", "9", "mediaType", "image", "field", "images")));

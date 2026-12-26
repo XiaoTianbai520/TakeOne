@@ -8,7 +8,8 @@ import { buildComfyUiInstancePayload, formatAccessPolicySummary, getComfyUiStatu
 } from "../../../web/src/components/settings/panels/mediaModel/comfyUiApi";
 import { errorText, request, useUser } from "../session";
 import { base, Choice, instancePath, Remove, Toggle, useAction, useComfy } from "./comfyShared";
-import { formatTaskVersionBadge, getComfyUiTaskStatusMeta, type ComfyUiTaskItem } from "../../../web/src/components/settings/panels/mediaModel/comfyUiTaskApi";
+import { CancelTask, queueProgress } from "../comfyQueue";
+import { formatTaskVersionBadge, type ComfyUiTaskItem } from "../../../web/src/components/settings/panels/mediaModel/comfyUiTaskApi";
 import { Workflows } from "./comfyWorkflows";
 import type { SettingsSection } from "./types";
 
@@ -95,7 +96,7 @@ function InstanceForm({ instance, back }: { instance?: Instance; back: () => voi
 }
 
 export function InstanceTasks({ instanceId }: { instanceId: string }) {
-  const tasks = useComfy<ComfyUiTaskItem[]>(instancePath(instanceId) + "/tasks");
+  const tasks = useComfy<ComfyUiTaskItem[]>(instancePath(instanceId) + "/tasks", 3000);
   return <section aria-label="我的任务" className="grid gap-2 rounded-xl border border-border p-4 text-sm">
     <Button size="sm" variant="secondary" className="justify-self-end" isDisabled={tasks.isFetching}
       onPress={() => void tasks.refetch()}>刷新任务</Button>
@@ -103,7 +104,8 @@ export function InstanceTasks({ instanceId }: { instanceId: string }) {
       !tasks.data.length ? <p className="text-muted">暂无近期任务</p> :
       tasks.data.map(task => <div key={task.id} className="flex justify-between gap-2">
         <span className="wrap-anywhere">{task.workflowName || task.modelId} · {formatTaskVersionBadge(task)}</span>
-        <span className="shrink-0">{getComfyUiTaskStatusMeta(task.status).label}</span>
+        <span className="ml-auto">{queueProgress(task)}{task.errorMessage && <span className="block text-xs text-muted">{task.errorMessage}</span>}</span>
+        <CancelTask task={task} />
       </div>)}
   </section>;
 }

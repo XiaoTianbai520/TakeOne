@@ -68,7 +68,7 @@ public class AutonomousCanvas {
         var nodes = (ArrayNode) doc.get("nodes");
         var payload = (ObjectNode) mapper.valueToTree(shot.payload());
         var data = mapper.createObjectNode();
-        for (var key : List.of("prompt", "mentions", "speakers", "generateAudio")) {
+        for (var key : List.of("prompt", "mentions", "speakers", "generateAudio", "other")) {
             if (payload.has(key)) data.set(key, payload.get(key));
         }
         String name = switch (shot.type()) {

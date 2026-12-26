@@ -31,17 +31,22 @@ export function useReferenceInput(node: CanvasNode, model: MediaModel | undefine
   const revision = useCanvas(state => state.status === "saved" ? editor.revision() : null);
   const incoming = useCanvas(state => state.document.edges.some(edge => edge.target === node.id));
   const { prompt, mentions } = promptOf(node);
-  const enabled = (model?.type === "image" || model?.type === "video" && !!mentions.length) && model.protocol !== "comfyui" && !!prompt.trim();
+  const enabled = (model?.protocol === "comfyui" || model?.type === "image" || model?.type === "video" && !!mentions.length) && !!prompt.trim();
   const data = { projectId: editor.files.projectId, mediaType: model?.type,
     providerId: model?.providerId, modelId: model?.modelId, ...parameters,
     canvasInput: { path: editor.path, revision, nodeId: node.id } };
   const preview = useQuery({
-    queryKey: ["canvasInput", id, data],
+    queryKey: ["canvasInput", id, data, model?.workflowVersionId],
     queryFn: ({signal}) => request<Preview>({url:"/api/ai/media/preview", method:"POST", data, signal}),
     enabled: enabled && !!revision,
     gcTime: 0,
   });
-  if (enabled && revision && preview.data) return preview.data;
+  if (enabled && revision && preview.data) {
+    if (model?.protocol === "comfyui" && preview.data.fields.revision !== model.workflowVersionId) {
+      return { ...preview.data, problem: "工作流已更新，请重新打开编辑器核对版本和参数" };
+    }
+    return preview.data;
+  }
   const problem = enabled ? preview.error ? errorText(preview.error) : "正在核对模型输入…"
     : incoming || mentions.length ? "当前模型尚未适配该参考" : "";
   return { fields: {prompt, mode:"text"}, images: [], videos: [], audios: [], frames: [], text: prompt, problem };

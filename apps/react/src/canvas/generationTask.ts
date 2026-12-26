@@ -6,12 +6,10 @@ import type { MediaType } from "../mediaModels";
 import { errorText, queryClient, request, useUser, type AuthUser } from "../session";
 import { useEditor, type CanvasEditor } from "./editor";
 import type { CanvasNode } from "./files";
+import { queueProgress, type QueueTask } from "../comfyQueue";
 
-type Task = {
-  id: string;
+type Task = QueueTask & {
   mediaType: MediaType;
-  status: "pending" | "submitting" | "running" | "failed" | "cancelled" | "completed";
-  progress: number;
   resultFiles: string[];
   resultAssets?: { assetId: string; mimeType: string; durationMs?: number }[];
   errorMessage?: string;
@@ -108,7 +106,7 @@ export function useGenerationTask(node: CanvasNode, type: MediaType) {
     if (!task || !key || task.mediaType !== type) return;
     const changes = finished(node, task);
     if (!changes) return;
-    if ("generationFailed" in changes) setMessage(task.errorMessage || (task.status === "cancelled" ? "生成已取消" : "未获得产物"));
+    if ("generationFailed" in changes) setMessage(task.status === "cancelled" ? "生成已取消" : task.errorMessage || "未获得产物");
     patch(changes, key);
   }, [key, task, type]);
 
@@ -148,7 +146,8 @@ export function useGenerationTask(node: CanvasNode, type: MediaType) {
   if (sending) status = "正在提交…";
   else if (job && !key) status = "其他成员正在生成";
   else if (unconfirmed) status = "未查到任务，可按原请求重试";
-  else if (job && query.isError) status = "暂时无法获取进度，正在重连…";
+  else if (job && (query.isError || query.isPaused)) status = "暂时无法获取进度，正在重连…";
+  else if (job && task?.workflowVersionNumber) status = "v" + task.workflowVersionNumber + " · " + queueProgress(task);
   else if (job) status = task?.status === "pending" ? "排队中" : "生成中 " + (task?.progress ?? 0) + "%";
   else if (node.data?.generationFailed) status = "上次生成未完成";
   return { status, message, patch, busy, submit, task, retry: unconfirmed || !!node.data?.generationFailed,

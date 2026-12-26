@@ -27,6 +27,7 @@ export type MediaModel = ModelDefinition & {
   batch?: boolean;
   protocol?: "comfyui";
   generationMode?: string;
+  workflowScope?: "personal" | "public";
   workflowId?: string;
   workflowVersionId?: string;
   workflowVersionNumber?: number;

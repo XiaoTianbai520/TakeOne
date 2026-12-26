@@ -1031,9 +1031,24 @@ public class DeclarativeMediaProviderEngine {
             throw new BusinessException(400, "模型未配置或与生成类型不匹配", null);
         }
         var capabilities = MediaInputs.resolve(template, model);
+        return preview(userId, projectId, type, request, original, capabilities, provider.getRevision(),
+                payload -> previewText(requireInputs(provider, template, type, payload), payload));
+    }
+
+    CanvasPreview workflowPreview(long userId, long projectId, String type, JsonNode request, CanvasInput input,
+                                  ResolvedWorkflowExecution target) {
+        var version = target.version();
+        var workflow = new ComfyUiCanvas(version.getDefinitionJson(), comfyUiWorkflowService);
+        workflow.validate(input, request);
+        return preview(userId, projectId, type, request, input, workflow.capabilities(), version.getId(), workflow::compile);
+    }
+
+    private CanvasPreview preview(long userId, long projectId, String type, JsonNode request, CanvasInput original,
+                                  MediaInputs capabilities, String revision, java.util.function.Function<ObjectNode, String> render) {
         List<CanvasPreview.Frame> frames = List.of();
         CanvasInput input = original;
         if (type.equals("image") && !original.videos().isEmpty() && capabilities.max("video") == 0
+                && original.videos().stream().allMatch(ref -> "主体视频".equals(ref.role()))
                 && original.images().size() + original.videos().size() <= capabilities.maxImages(type)) {
             frames = subjectFrames.extract(userId, projectId, original.videos());
             var replacements = new LinkedHashMap<String, CanvasInput.File>();
@@ -1042,7 +1057,7 @@ public class DeclarativeMediaProviderEngine {
             }
             input = original.withFrames(replacements);
         }
-        ObjectNode fields = objectMapper.createObjectNode().put("prompt", input.prompt()).put("revision", provider.getRevision());
+        ObjectNode fields = objectMapper.createObjectNode().put("prompt", input.prompt()).put("revision", revision);
         if (!input.images().isEmpty()) {
             var images = fields.putArray("images");
             input.images().forEach(image -> images.addObject().put("path", image.file().url()));
@@ -1071,8 +1086,7 @@ public class DeclarativeMediaProviderEngine {
             fields.set("mode", mode);
         }
         ObjectNode payload = ((ObjectNode) request).deepCopy().setAll(fields);
-        JsonNode endpoint = requireInputs(provider, template, type, payload);
-        String text = previewText(endpoint, payload);
+        String text = render.apply(payload);
         return new CanvasPreview(fields, text, input.images(), input.videos(), input.audios(), frames, "");
     }
 

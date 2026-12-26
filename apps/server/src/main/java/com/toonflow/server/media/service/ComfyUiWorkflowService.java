@@ -761,14 +761,12 @@ public class ComfyUiWorkflowService {
                     "在 ComfyUI 实例「" + resolvedInstance.name() + "」下未找到已发布且启用的媒体模型：" + modelId,
                     Map.of("code", CODE_WORKFLOW_MODEL_NOT_FOUND));
         }
-        if (mediaType != null && !mediaType.isBlank() && !mediaType.equals(chosen.getMediaType())) {
-            throw new BusinessException(400,
-                    "模型「" + modelId + "」的媒体类型为 " + chosen.getMediaType() + "，与请求的 " + mediaType + " 不匹配",
-                    null);
-        }
         ComfyUiWorkflowVersion version = versionMapper.selectById(chosen.getPublishedVersionId());
         if (version == null || version.getDefinitionJson() == null) {
             throw new BusinessException(404, "工作流发布版本不存在，请重新发布该工作流", null);
+        }
+        if (mediaType != null && !mediaType.isBlank() && !mediaType.equals(version.getMediaType())) {
+            throw new BusinessException(400, "工作流发布版本与请求的媒体类型不匹配", null);
         }
         return new ResolvedWorkflowExecution(resolvedInstance, chosen, version);
     }

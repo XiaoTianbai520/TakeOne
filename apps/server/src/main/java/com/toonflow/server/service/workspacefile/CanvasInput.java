@@ -25,7 +25,7 @@ public record CanvasInput(String fileId, long revision, JsonNode data, List<Json
         String path = ref.path("path").textValue();
         String revision = ref.path("revision").textValue();
         String id = ref.path("nodeId").textValue();
-        if (!Set.of("image", "video").contains(type) || path == null || !path.endsWith(".json") || revision == null
+        if (!Set.of("image", "video", "audio").contains(type) || path == null || !path.endsWith(".json") || revision == null
                 || id == null || id.isBlank() || ref.size() != 3) throw invalid();
         try {
             var snapshot = files.readSnapshot(projectId, path, null, userId);
@@ -44,7 +44,7 @@ public record CanvasInput(String fileId, long revision, JsonNode data, List<Json
             if (!data.has("mentions")) {
                 for (var edge : document.path("edges")) if (id.equals(edge.path("target").textValue())) throw invalid();
             }
-            for (String key : List.of("n", "size", "ratio", "resolution", "duration", "generateAudio")) {
+            for (String key : List.of("n", "size", "ratio", "resolution", "duration", "generateAudio", "voice", "sampleRate")) {
                 if (data.has(key) && !data.get(key).equals(request.get(key))) throw invalid();
             }
             if (request.has("speakers")) throw invalid();

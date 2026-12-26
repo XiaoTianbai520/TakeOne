@@ -30,7 +30,7 @@ const parameters = {
 type Work = Snapshot & {
   originalPrompt: string | null;
   modelLabel: string | null;
-  parameters: Partial<Record<keyof typeof parameters, string | boolean | number>>;
+  parameters: Partial<Record<keyof typeof parameters, string | boolean | number>> & { other?: Record<string, string | number | boolean> };
 };
 
 export type GenerationDetail = (Generation | Saved) & Work;
@@ -50,6 +50,9 @@ export function generationFields(item: GenerationDetail) {
     if (value == null || value === "") continue;
     const unit = key === "duration" ? " 秒" : key === "sampleRate" ? " Hz" : "";
     fields.push([parameters[key], typeof value === "boolean" ? (value ? "是" : "否") : value + unit]);
+  }
+  for (const [key, value] of Object.entries(item.parameters.other ?? {})) {
+    fields.push(["工作流参数", key + " · " + String(value)]);
   }
   return fields;
 }

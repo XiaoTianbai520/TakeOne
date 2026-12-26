@@ -47,11 +47,12 @@ public final class AutonomousSelection {
             adjust(type, model, proposal);
             try {
                 if (workflow) {
-                    if (input != null || proposal.path("n").asInt(1) > 1) continue;
+                    if (proposal.path("n").asInt(1) > 1) continue;
                     var target = workflows.resolveExecutionTarget(user, model.get("providerId").textValue(),
                             model.get("modelId").textValue(), type);
                     if (target == null) continue;
-                    workflows.compileForRequest(target.version().getDefinitionJson(), proposal);
+                    if (input == null) workflows.compileForRequest(target.version().getDefinitionJson(), proposal);
+                    else media.workflowPreview(user, project, type, proposal, input, target).requireReady();
                 } else if (input != null) {
                     media.preview(user, project, type, proposal, input).requireReady();
                 } else {
