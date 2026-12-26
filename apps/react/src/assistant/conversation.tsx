@@ -4,7 +4,8 @@ import { Bubble, Sender, Think, XProvider } from "@ant-design/x";
 import { XMarkdown } from "@ant-design/x-markdown";
 import { Button, Dropdown } from "@heroui/react";
 import { ArrowUp, History, PanelRightClose, Plus, Square } from "lucide-react";
-import { memo, useLayoutEffect, useRef } from "react";
+import { memo, useContext, useLayoutEffect, useRef } from "react";
+import { EditorContext } from "../canvas/editor";
 import { useStore } from "zustand";
 import type { AgentMessage } from "../../../web/src/lib/agentTypes";
 import { SearchButton } from "../settings/search";
@@ -99,7 +100,8 @@ function Composer({ assistant, thread }: { assistant: Assistant; thread: Thread 
   const enclosures = thread.enclosures ?? [];
   const files = useAttachments(assistant.projectId, enclosures, next => assistant.update(thread.file, { enclosures: next }),
     authorization.enabled || thread.running || thread.preparing);
-  const ready = !files.blocked && !thread.preparing && (prompt.trim() || enclosures.length);
+  const editor = useContext(EditorContext);
+  const ready = !!editor && !files.blocked && !thread.preparing && (prompt.trim() || enclosures.length);
   const submit = () => {
     if (!authorization.enabled && !thread.running && model && ready) void assistant.send({
       prompt, enclosures, providerId: model.providerId, modelId: model.modelId, thinkingLevel: thread.thinkingLevel,

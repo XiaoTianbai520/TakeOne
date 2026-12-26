@@ -46,14 +46,15 @@ test("React_Comfy 管理员连接测试实例并在重开后查看状态", async
   await page.getByLabel("实例名称").fill("测试算力");
   await page.getByLabel("实例地址").fill(endpoint);
   await button(page, "保存实例").click();
-  await button(page, "测试连接").click();
-  await expect(page.getByText("已连通", { exact: true })).toBeVisible();
-  await button(page, "我的任务").click();
-  await expect(page.getByText("暂无近期任务")).toBeVisible();
+  const instance = page.getByRole("article", { name: "测试算力", exact: true });
+  await instance.getByRole("button", { name: "测试连接" }).click();
+  await expect(instance.getByText("已连通", { exact: true })).toBeVisible();
+  await instance.getByRole("button", { name: "我的任务" }).click();
+  await expect(instance.getByText("暂无近期任务")).toBeVisible();
   await page.reload();
   await openSettings(page);
   await expect(page.getByText("测试算力", { exact: true })).toBeVisible();
-  await expect(page.getByText("已连通", { exact: true })).toBeVisible();
+  await expect(instance.getByText("已连通", { exact: true })).toBeVisible();
 });
 
 async function choose(page: Page, field: string, name: string) {

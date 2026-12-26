@@ -83,9 +83,12 @@ class BrowserIT extends AbstractServerIntegrationTest {
         Path log = tempDirectory.resolve("playwright.log");
         Process process = runner.redirectOutput(log.toFile()).start();
         try {
-            assertTrue(process.waitFor(5, TimeUnit.MINUTES), "Playwright 执行超时");
+            // React 约 120 条串行用例。Playwright 仍单独限制每条用例和每个操作。
+            int minutes = Boolean.getBoolean("e2e.react") ? 20 : 5;
+            boolean finished = process.waitFor(minutes, TimeUnit.MINUTES);
             String report = Files.readString(log);
             System.out.println(report);
+            assertTrue(finished, "Playwright 总执行时间超过 " + minutes + " 分钟");
             assertEquals(0, process.exitValue(), "Playwright 测试失败，详见上方报告");
         } finally {
             if (process.isAlive()) {
