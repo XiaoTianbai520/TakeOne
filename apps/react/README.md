@@ -50,7 +50,13 @@
 - `POST /api/asset-library/my-uploads` 以项目作用域发起私人上传，传 fileName、mimeType、sizeBytes、idempotencyKey，复用 uploads 的分片、续期、完成和中止。原 `POST /uploads` 保持既有项目共享/个人上传语义。项目共享记录继续按项目权限读取，其上传来源只在上传人本人的列表出现。
 - `GET /api/asset-library/my-uploads` 可传 projectId、mediaType（image/video/audio）、page（从 0 开始）、size（1–100），返回 items、total、page、size。`GET /api/asset-library/my-uploads/{assetId}` 返回 `Upload` 展示字段。历史缺失原文件名时明确显示未记录。探测失败时不伪造时长、尺寸或采样率。
 - 放入画布、个人保存与历史参考使用 `Upload.id` 和 `version`。后端按 ID 排序加锁并复核来源权限、版本、分享确认，创建独立持有引用的副本。私人上传记录的 `AssetRow.privateUpload()` 为真，通用复制入口不能直接公开原件。新建副本和生成物传 false。个人副本应独立保存原文件名和采样率等属性。
-- 新增「我保存的」时从 `library/dialog.tsx` 的“素材来源”切换内容。列表底部 `selected` 为勾选顺序，`library/detail.tsx` 中 `MediaInfo` 提供上传与生成作品共用的媒体预览和操作入口。
+
+## 我保存的
+
+- 从「我上传的」详情或底部勾选栏点击「保存到素材库」。选择或新建个人文件夹，每份可独立命名。批次内及同文件夹内重名均提示改名，不覆盖。个人详情可移动或重命名，预览、下载和「添加到画布」只使用个人身份及版本。
+- React 的 `library/personal.tsx` 提供 `FolderPicker`（`value` 和 `onChange` 传文件夹 ID 或 `root`，筛选模式另有 `all`）及 `PersonalButton`。个人媒体使用 `GET /api/asset-library/saved` 的 `folderId`、`mediaType`、`page`、`size` 筛选，详情为 `GET /api/asset-library/saved/{id}`。独立查询不依赖当前项目列表。改名或移动沿用 `PATCH /api/asset-library/assets/{id}` 及 `expectedVersion`。
+- `POST /api/asset-library/saved` 接收 `{folderId,idempotencyKey,sources:[{id,version,name}]}`。目前只接受本人仍有权访问的成功上传。按用户和请求体重放相同批次，任何一份失效则整批失败。副本独立持有文件及原文件属性，删除原上传或退出项目不影响本人访问。
+- 完整主体应独立校验名称、归属及组成，在保存事务内复用 `PersonalMediaService.lockFolder(user, folderId)`，不能把组成物当个人媒体单独列出。保存生成作品时应在 `PersonalMediaService.save` 分开鉴权和锁定生成来源，在 `persist` 同一事务写入作品、直接参考与快照。不要放宽上传来源授权，也不要接受客户端提供的对象键。
 
 ## 生成历史与原始提示词
 
