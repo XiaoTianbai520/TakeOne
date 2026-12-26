@@ -610,7 +610,7 @@ public class AgentExecutionService {
                 if ("IMAGE".equals(dataType) && value != null && value.isObject()) {
                     String url = value.path("url").asText("");
                     String mimeType = value.path("mimeType").asText("image/png");
-                    ImageBlock imageBlock = tryReadImageBlock(url, mimeType, userId, projectId);
+                    ImageBlock imageBlock = tryReadImageBlock(url, mimeType, userId, projectId, null);
                     if (imageBlock != null) {
                         blocks.add(imageBlock);
                     }
@@ -653,7 +653,7 @@ public class AgentExecutionService {
                 String path = att.path("path").asText("");
                 String mimeType = att.path("mimeType").asText("");
                 if (mimeType.startsWith("image/") && !path.isBlank()) {
-                    ImageBlock imageBlock = tryReadImageBlock(path, mimeType, userId, projectId);
+                    ImageBlock imageBlock = tryReadImageBlock(path, mimeType, userId, projectId, att);
                     if (imageBlock != null) {
                         blocks.add(imageBlock);
                     }
@@ -772,7 +772,7 @@ public class AgentExecutionService {
         };
     }
 
-    private ImageBlock tryReadImageBlock(String relativePath, String mimeType, long userId, Long projectId) {
+    private ImageBlock tryReadImageBlock(String relativePath, String mimeType, long userId, Long projectId, JsonNode selection) {
         if (relativePath == null || relativePath.isBlank()) {
             return null;
         }
@@ -783,6 +783,10 @@ public class AgentExecutionService {
             }
             WorkspaceFileService.OpenedFile opened = workspaceFileService.open(projectId, relativePath, userId);
             try (InputStream in = opened.stream()) {
+                if (selection != null && (!opened.fileId().equals(selection.path("fileId").textValue())
+                        || !Long.toString(opened.revision()).equals(selection.path("revision").textValue()))) {
+                    throw new BusinessException(409, "附件已变化，请重新选择", null);
+                }
                 if (opened.sizeBytes() > MAX_INLINE_IMAGE_BYTES) {
                     return null;
                 }
@@ -794,6 +798,7 @@ public class AgentExecutionService {
             String b64 = Base64.getEncoder().encodeToString(bytes);
             return new ImageBlock(new Base64Source(mimeType == null || mimeType.isBlank() ? "image/png" : mimeType, b64));
         } catch (IOException | RuntimeException ignored) {
+            if (selection != null) throw new BusinessException(409, "附件已变化或不可用，请重新选择", null);
             return null;
         }
     }

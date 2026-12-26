@@ -171,7 +171,7 @@ public class AssetLibraryToolkit {
         boolean currentProject = targetProjectId.equals(context.projectId());
         String detail = "即将把" + scopeLabel + "「" + plan.name() + "」导入到目标项目「" + plan.projectName() + "」（ID " + targetProjectId + "）"
                 + (currentProject ? "（当前对话所在项目）" : "") + "。\n"
-                + "共享影响：仅导入所选内容，不附带其他参考。项目当前 " + plan.memberCount() + " 人。导入会在目标项目内创建一份独立副本，目标项目成员可见并可复用该副本；"
+                + "共享影响：仅导入所选内容，不附带其他参考。项目当前 " + plan.memberCount() + " 人，" + String.join("、", plan.members()) + "。导入会在目标项目内创建一份独立副本，目标项目成员可见并可复用该副本；"
                 + "源素材仍保持原有可见范围，副本的修改不会影响源素材，源素材的后续修改也不会影响副本。\n"
                 + "确认导入吗？";
         QuestionRequest request = new QuestionRequest(

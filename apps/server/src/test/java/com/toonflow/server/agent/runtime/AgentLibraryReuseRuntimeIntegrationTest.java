@@ -100,6 +100,26 @@ class AgentLibraryReuseRuntimeIntegrationTest extends AbstractServerIntegrationT
             AssetSearchScope.Range.ALL, AssetSearchScope.Range.ALL, true);
 
     @Test
+    void attachmentUsesSelectedFileIdentityAndRevisionUntilModelRead() throws Exception {
+        long project = createProject(alice, "附件身份");
+        String write = "/api/workspaces/files/write?projectId=" + project + "&path=ref.png";
+        var saved = alice.putBytes(write, png(10, 10, Color.RED));
+        var attachments = MAPPER.createArrayNode();
+        attachments.addObject().put("name", "ref.png").put("path", "ref.png").put("mimeType", "image/png")
+                .put("fileId", saved.dataText("id")).put("revision", saved.dataText("revision"));
+        var service = bean(AgentExecutionService.class);
+        assertThat(service.buildUserMsg(aliceId, project, "看图", attachments, null)
+                .getContentBlocks(ImageBlock.class)).hasSize(1);
+        alice.putBytes(write, png(10, 10, Color.BLUE));
+        assertThatThrownBy(() -> service.buildUserMsg(aliceId, project, "看图", attachments, null))
+                .isInstanceOf(BusinessException.class).hasMessageContaining("重新选择");
+        alice.request("DELETE", "/api/workspaces/files/remove", Map.of("projectId", project, "path", "ref.png"));
+        alice.putBytes(write, png(10, 10, Color.GREEN));
+        assertThatThrownBy(() -> service.buildUserMsg(aliceId, project, "看图", attachments, null))
+                .isInstanceOf(BusinessException.class).hasMessageContaining("重新选择");
+    }
+
+    @Test
     void assistantToolsSearchOrganizeAndImportUnderSameAuthorizationWithExplicitConfirmation() throws Exception {
         long p1 = createProject(alice, "工具项目一");
         long p2 = createProject(alice, "工具项目二");
@@ -219,7 +239,7 @@ class AgentLibraryReuseRuntimeIntegrationTest extends AbstractServerIntegrationT
             assertThat(first.toolCallId()).isEqualTo("call-import-1");
             assertThat(first.title()).isEqualTo("导入素材到项目确认");
             assertThat(first.question()).contains(renamed).contains("ID " + p1).contains("项目成员可见")
-                    .contains("共享影响");
+                    .contains("共享影响", aliceName, bobName);
             assertThat(first.options()).containsExactly("确认导入", "取消");
             questionBridge.answerQuestion(String.valueOf(aliceId), workspaceDir, first.callId(),
                     new QuestionAnswerInput("取消", null, null, null));
@@ -359,7 +379,7 @@ class AgentLibraryReuseRuntimeIntegrationTest extends AbstractServerIntegrationT
                     .contains("ID " + targetProject)
                     .contains("独立副本")
                     .contains("项目成员可见")
-                    .contains("共享影响");
+                    .contains("共享影响", aliceName, bobName);
             assertThat(cancelQuestion.options()).containsExactly("确认导入", "取消");
             questionBridge.answerQuestion(String.valueOf(aliceId), workspaceDir, cancelQuestion.callId(),
                     new QuestionAnswerInput("取消", null, null, null));

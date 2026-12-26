@@ -1,5 +1,7 @@
 package com.toonflow.server.agent.tools;
 
+import static com.toonflow.server.service.asset.GeneratedAssetCaptureService.MAX_IMAGE_OUTPUTS;
+
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.toonflow.server.agent.tools.GenerationAuthorizationGate.Shot;
 import com.toonflow.server.media.entity.MediaGenerationTask;
@@ -218,7 +220,7 @@ public class MediaGenerationToolkit {
                 && Objects.equals(payload.get("providerId"), m.get("providerId"))).findFirst()
                 .orElseThrow(() -> new IllegalArgumentException("模型不可用，请重新选择"));
         if (payload.containsKey("n") && (!type.equals("image") || !(payload.get("n") instanceof Integer n)
-                || n < 1 || n > (autonomous != null || Boolean.TRUE.equals(model.get("batch")) ? 100 : 1))) {
+                || n < 1 || n > (autonomous != null || Boolean.TRUE.equals(model.get("batch")) ? MAX_IMAGE_OUTPUTS : 1))) {
             throw new IllegalArgumentException("请求张数超出模型能力");
         }
         if (payload.containsKey("speakers") && (!"video".equals(type) || !payload.containsKey("mentions")

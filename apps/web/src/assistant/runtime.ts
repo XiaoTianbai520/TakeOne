@@ -192,7 +192,6 @@ export function createAssistant(userId: number, projectId: number, current?: () 
     const controller = new AbortController();
     const streamSignal = AbortSignal.any([signal, controller.signal]);
     running.set(file, controller);
-    attachments = attachments?.map(({ name, path, mimeType }) => ({ name, path, mimeType }));
     const original = thread(file);
     update(file, {
       ...choice, draft: "", enclosures: undefined, running: true, problem: "",

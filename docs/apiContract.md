@@ -923,7 +923,7 @@ Web 经 `/api/*` 调用 Java 服务。账号、个人设置、项目、技能、
   | :--- | :--- | :--- | :--- |
   | `prompt` | `string` | 是 | 用户输入文本（当存在非空 `attachments`、非空 `mentions` 或 `resendFrom` 时允许为空字符串 `""`，否则 `trim` 后非空） |
   | `projectId` | `number` | 是 | 正整数项目 ID |
-  | `attachments` | `Array<{ name: string, path: string, mimeType: string }>` | 否 | 最多 `20` 个项目文件附件（每项 `path` 为工作区相对路径，图片体积 <= 20MB） |
+  | `attachments` | `Array<{ name: string, path: string, mimeType: string, fileId: string, revision: string }>` | 否 | 最多 `20` 个项目文件附件（每项 `path` 为工作区相对路径，图片体积 <= 20MB） |
   | `mentions` | `AgentMention[]` | 否 | 最多 `20` 个 `@` 引用对象（联合类型：`canvas` \| `node` \| `output` \| `asset`） |
   | `searchGrant` | `object` | 否 | 本次任务临时扩展的搜索来源，见 3.5.11 |
   | `providerId` | `string` | 是 | 语言模型供应商 ID |

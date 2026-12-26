@@ -133,6 +133,23 @@ class GeneratedAssetCaptureIntegrationTest extends AbstractServerIntegrationTest
     }
 
     @Test
+    void legalImageBatchCapturesEveryCandidateOnce() throws Exception {
+        var image = new Output("batch.png", "image/png", png(16, 16, Color.RED));
+        for (int count : List.of(16, 17, 100)) {
+            long project = createProject(owner, "批量候选" + count);
+            String id = UUID.randomUUID().toString();
+            var payload = MAPPER.createObjectNode().put("prompt", "夕阳").put("n", count);
+            insertTask(id, ownerId, project, "image", "completed", payload, null, null, null, "agent");
+            var request = new CaptureRequest(ownerId, project, id, "image", java.util.Collections.nCopies(count, image));
+            var first = captureService.capture(request);
+            assertThat(first).hasSize(count);
+            assertThat(captureService.capture(request)).isEqualTo(first);
+            var history = owner.request("GET", "/api/asset-library/generation-history?projectId=" + project, null);
+            assertThat(history.data().path("total").asInt()).isEqualTo(count);
+        }
+    }
+
+    @Test
     void historyOnlyPublishesCompletedOutputsWithFrozenOriginalAndCurrentMembership() throws Exception {
         long project = createProject(owner, "原文");
         addMember(owner, project, editorName, "editor");

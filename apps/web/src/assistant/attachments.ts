@@ -38,13 +38,15 @@ async function writeDocument(files: ProjectFiles, path: string, file: File, sign
     }
   }
   try {
-    await files.write(path, file, true, signal);
+    return await files.createBinary(path, file, signal);
   } catch (error) {
     // 上次独占写入成功但回包丢失时，只能复用内容相同的文件。
     if (!axios.isAxiosError(error) || error.response?.data?.data?.code !== "EEXIST") throw error;
     const hash = await crypto.subtle.digest("SHA-256", await file.arrayBuffer());
     const hex = Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, "0")).join("");
-    if ((await files.stat(path, signal)).sha256 !== hex) throw error;
+    const existing = await files.stat(path, signal);
+    if (existing.sha256 !== hex) throw error;
+    return existing;
   }
 }
 
@@ -60,11 +62,11 @@ export async function prepareAttachments(files: ProjectFiles, items: Enclosure[]
       const { path, id, revision } = item.entry;
       const stat = await files.stat(path, signal);
       if (stat.id !== id || stat.revision !== revision) throw new Error("文件已变化，请重新引用 · " + path);
-      attachments.push({ name, path, mimeType: getReadableFileMimeType(name) ?? inferMimeType(name, "") });
+      attachments.push({ name, path, fileId: id, revision, mimeType: getReadableFileMimeType(name) ?? inferMimeType(name, "") });
     } else if (item.document) {
       const path = "assets/chat/" + key + "." + item.document.extension;
-      await writeDocument(files, path, item.file, signal);
-      attachments.push({ name, path, mimeType: item.document.mimeType });
+      const { id, revision } = await writeDocument(files, path, item.file, signal);
+      attachments.push({ name, path, fileId: id, revision, mimeType: item.document.mimeType });
     } else {
       const asset = await uploadExternalMedia(files.projectId, item.file, key, signal);
       mentions.push({

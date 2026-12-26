@@ -41,7 +41,7 @@ public class GeneratedAssetCaptureService {
     private static final String SCOPE_PROJECT = "project";
     private static final String ORIGIN_GENERATED = "generated";
     private static final String SOURCE_DRY_RUN = "dry_run";
-    private static final int MAX_OUTPUTS = 16;
+    public static final int MAX_IMAGE_OUTPUTS = 100;
 
     private final AssetRepository repository;
     private final GenerationReferences references;
@@ -202,7 +202,7 @@ public class GeneratedAssetCaptureService {
         if (request.outputs() == null || request.outputs().isEmpty()) {
             throw be(502, "生成任务没有可收录的产物", "EMPTY_OUTPUTS");
         }
-        if (request.outputs().size() > MAX_OUTPUTS) {
+        if (request.outputs().size() > ("image".equals(request.mediaType()) ? MAX_IMAGE_OUTPUTS : 16)) {
             throw be(502, "生成产物数量超出收录上限", "TOO_MANY_OUTPUTS");
         }
         if (request.mediaType() == null || !Set.of("image", "video", "audio").contains(request.mediaType())) {

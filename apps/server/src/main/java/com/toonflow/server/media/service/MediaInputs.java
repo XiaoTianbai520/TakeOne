@@ -1,5 +1,7 @@
 package com.toonflow.server.media.service;
 
+import static com.toonflow.server.service.asset.GeneratedAssetCaptureService.MAX_IMAGE_OUTPUTS;
+
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -267,7 +269,7 @@ record MediaInputs(List<JsonNode> modes, String reason, boolean batch) {
         boolean last = payload.hasNonNull("lastFrame");
         JsonNode selection = payload.get("mode");
         if (payload.has("n") && (!payload.get("n").isIntegralNumber() || !payload.get("n").canConvertToInt()
-                || payload.path("n").asInt() < 1 || payload.path("n").asInt() > (batch ? 100 : 1))) {
+                || payload.path("n").asInt() < 1 || payload.path("n").asInt() > (batch ? MAX_IMAGE_OUTPUTS : 1))) {
             throw new BusinessException(400, "模型不支持该请求数量", null);
         }
         for (JsonNode mode : modes) {

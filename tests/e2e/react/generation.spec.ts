@@ -5,6 +5,49 @@ import { configuredMember } from "./account";
 
 const pixel = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
 
+test("批量生成 16、17、100 张均保留全部候选与历史", async ({ page }) => {
+  test.setTimeout(180000);
+  const counts: number[] = [];
+  const provider = createServer(async (req, res) => {
+    let raw = "";
+    for await (const chunk of req) raw += chunk;
+    const { n } = JSON.parse(raw);
+    counts.push(n);
+    res.setHeader("Content-Type", "application/json");
+    res.end(JSON.stringify({ images: Array(n).fill(pixel) }));
+  });
+  await new Promise<void>(resolve => provider.listen(0, "127.0.0.1", resolve));
+  try {
+    const address = provider.address();
+    if (!address || typeof address === "string") throw new Error("测试供应商启动失败");
+    await configuredMember(page, "batch_87");
+    const source = JSON.stringify({
+      id: "batch", label: "批量", baseUrl: "http://127.0.0.1:" + address.port,
+      endpoints: { image: { path: "/create", b64Path: "images", body: { prompt: "{{prompt}}", n: "{{n}}" } } },
+      models: [{ id: "series", label: "组图", type: "image", mode: ["text"] }],
+    });
+    await expect(await page.request.post("/api/providers/media/add", { data: { source } })).toBeOK();
+    for (const n of [16, 17, 100]) {
+      const created = await page.request.post("/api/workspaces/projects", { data: { name: "组图" + n } });
+      const projectId = (await created.json()).data.id;
+      const idempotencyKey = crypto.randomUUID();
+      const data = { projectId, idempotencyKey, mediaType: "image", providerId: "batch", modelId: "series", prompt: "海岸", n };
+      await expect(await page.request.post("/api/ai/media/tasks", { data })).toBeOK();
+      await expect.poll(async () => {
+        const response = await page.request.get("/api/ai/media/tasks/by-key", { params: { projectId, idempotencyKey } });
+        const task = (await response.json()).data;
+        return [task.status, task.resultFiles?.length];
+      }, { timeout: 60000 }).toEqual(["completed", n]);
+      const history = await page.request.get("/api/asset-library/generation-history", { params: { projectId } });
+      expect((await history.json()).data.total).toBe(n);
+    }
+    expect(counts).toEqual([16, 17, 100]);
+  } finally {
+    provider.closeAllConnections();
+    provider.close();
+  }
+});
+
 test("画布文生图预览、重放、刷新、候选和主动重试", async ({ page }) => {
   test.setTimeout(90000);
   const calls: unknown[] = [];
@@ -111,6 +154,49 @@ test("画布文生图预览、重放、刷新、候选和主动重试", async ({
     await expect(candidate).toHaveCount(0);
     expect(calls.slice(1)).toEqual(Array(2).fill({ prompt: "新镜头", n: 1, size: "2K", ratio: "16:9" }));
     expect(submissions).toBe(3);
+  } finally {
+    provider.closeAllConnections();
+    provider.close();
+  }
+});
+
+test("批量生成 16、17、100 张均保留全部候选与历史", async ({ page }) => {
+  test.setTimeout(180000);
+  const counts: number[] = [];
+  const provider = createServer(async (req, res) => {
+    let raw = "";
+    for await (const chunk of req) raw += chunk;
+    const { n } = JSON.parse(raw);
+    counts.push(n);
+    res.setHeader("Content-Type", "application/json");
+    res.end(JSON.stringify({ images: Array(n).fill(pixel) }));
+  });
+  await new Promise<void>(resolve => provider.listen(0, "127.0.0.1", resolve));
+  try {
+    const address = provider.address();
+    if (!address || typeof address === "string") throw new Error("测试供应商启动失败");
+    await configuredMember(page, "batch_87");
+    const source = JSON.stringify({
+      id: "batch", label: "批量", baseUrl: "http://127.0.0.1:" + address.port,
+      endpoints: { image: { path: "/create", b64Path: "images", body: { prompt: "{{prompt}}", n: "{{n}}" } } },
+      models: [{ id: "series", label: "组图", type: "image", mode: ["text"] }],
+    });
+    await expect(await page.request.post("/api/providers/media/add", { data: { source } })).toBeOK();
+    for (const n of [16, 17, 100]) {
+      const created = await page.request.post("/api/workspaces/projects", { data: { name: "组图" + n } });
+      const projectId = (await created.json()).data.id;
+      const idempotencyKey = crypto.randomUUID();
+      const data = { projectId, idempotencyKey, mediaType: "image", providerId: "batch", modelId: "series", prompt: "海岸", n };
+      await expect(await page.request.post("/api/ai/media/tasks", { data })).toBeOK();
+      await expect.poll(async () => {
+        const response = await page.request.get("/api/ai/media/tasks/by-key", { params: { projectId, idempotencyKey } });
+        const task = (await response.json()).data;
+        return [task.status, task.resultFiles?.length];
+      }, { timeout: 60000 }).toEqual(["completed", n]);
+      const history = await page.request.get("/api/asset-library/generation-history", { params: { projectId } });
+      expect((await history.json()).data.total).toBe(n);
+    }
+    expect(counts).toEqual([16, 17, 100]);
   } finally {
     provider.closeAllConnections();
     provider.close();
