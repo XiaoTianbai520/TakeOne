@@ -34,3 +34,13 @@
 - `canvas/editor.ts` 的 `useEditor()` 提供当前项目文件客户端、固定画布路径、`edit(current => next)` 和 `await flush()`。按不可变方式返回新文档，使用 `useCanvas(state => state.document)` 订阅。多步操作在开始时取当前实例，失败或冲突时 `flush()` 返回 false。
 - `canvas/stage.tsx` 负责 React Flow 的视图映射、选择、移动、连线，画布管理和定位可在同一 Provider 内使用 `useReactFlow()`。组内坐标和 `parentNode` 保留在文档中。
 - `canvas/node.tsx` 的 `NodeCard` 和 `Preview` 负责各类型节点的标题、端口、正文及媒体预览。正文编辑、生成操作按类型接入此处。工具栏与创建菜单在 `canvas/tools.tsx`，可在左侧工具组加入素材库及上传入口。
+
+## 素材库与上传
+
+首页和画布共用 `library/dialog.tsx` 的 `LibraryButton`。首页默认全项目，画布传入当前 `projectId`。在「我上传的」可选择来源项目，按类型筛选，单击缩略图查看详情并下载。关闭详情保留勾选和滚动位置。选择全项目上传时先选择归属项目。离开项目后不能再取回该项目的上传记录。
+
+- 外部媒体入口（首页附件、工具栏、拖放、粘贴、聊天、节点）使用 `library/upload.ts` 的 `uploadExternalMedia(projectId, file, idempotencyKey?)`。一次操作固定项目和幂等键，失败重试复用同一键，成功返回 `AssetView`。仅外部文件调用。保留 `apps/web/src/components/assetLibrary/{uploadManager,assetFormat,types}.ts` 中复用的纯 TS 逻辑。
+- `POST /api/asset-library/my-uploads` 以项目作用域发起私人上传，传 fileName、mimeType、sizeBytes、idempotencyKey，复用 uploads 的分片、续期、完成和中止。原 `POST /uploads` 保持既有项目共享/个人上传语义。项目共享记录继续按项目权限读取，其上传来源只在上传人本人的列表出现。
+- `GET /api/asset-library/my-uploads` 可传 projectId、mediaType（image/video/audio）、page（从 0 开始）、size（1–100），返回 items、total、page、size。`GET /api/asset-library/my-uploads/{assetId}` 返回 `Upload` 展示字段。历史缺失原文件名时明确显示未记录。探测失败时不伪造时长、尺寸或采样率。
+- 放入画布、个人保存与历史参考使用 `Upload.id` 和 `version`。后端按 ID 排序加锁并复核来源权限、版本、分享确认，创建独立持有引用的副本。私人上传记录的 `AssetRow.privateUpload()` 为真，通用复制入口不能直接公开原件。新建副本和生成物传 false。个人副本应独立保存原文件名和采样率等属性。
+- 新增「我保存的」或「生成历史」时从 `library/dialog.tsx` 的“素材来源”切换内容。列表底部 `selected` 为勾选顺序，`library/detail.tsx` 中 `UploadInfo` 提供媒体预览和底部操作接入位置。

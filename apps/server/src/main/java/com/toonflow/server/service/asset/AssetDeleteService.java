@@ -235,6 +235,7 @@ public class AssetDeleteService {
                 if (locked == null || !"ready".equals(locked.status()) || locked.deletedAt() != null) {
                     throw new IllegalStateException("DELETE_ASSET_STATE_CHANGED");
                 }
+                requireAuthorized(userId, locked);
                 if (locked.version() != expectedVersion || tokenRow.expectedVersion() != expectedVersion) {
                     throw be(409, "素材已被其他操作修改，请刷新后重试", "VERSION_CONFLICT");
                 }
@@ -437,6 +438,9 @@ public class AssetDeleteService {
 
     private AssetRow requireAuthorized(long userId, AssetRow row) {
         if (row == null || !"ready".equals(row.status()) || row.deletedAt() != null) {
+            throw assetNotFound();
+        }
+        if (row.privateUpload() && row.createdBy() != userId) {
             throw assetNotFound();
         }
         if ("personal".equals(row.scope())) {

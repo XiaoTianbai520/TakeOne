@@ -1,9 +1,14 @@
 package com.toonflow.server.asset;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.toonflow.server.agent.tools.AgentToolContext;
+import com.toonflow.server.agent.tools.AssetLibraryToolkit;
+import com.toonflow.server.common.BusinessException;
+import com.toonflow.server.service.asset.AssetLibraryService;
 import com.toonflow.server.support.AbstractServerIntegrationTest;
 import com.toonflow.server.support.TestHttp;
 import java.awt.Color;
@@ -76,6 +81,116 @@ class ProjectAssetScopeIntegrationTest extends AbstractServerIntegrationTest {
         bobId = userId(bob);
         carolId = userId(carol);
         assertThat(aliceId).isNotEqualTo(bobId);
+    }
+
+    @Test
+    void newUploadsStayPrivateAcrossGenericLibraryRoutes() throws Exception {
+        long project = createProject(alice, "上传隐私");
+        addMember(alice, project, bobName, "manager");
+        byte[] bytes = png(36, 20, Color.BLACK);
+        String original = "我上传的-" + marker() + ".png";
+        String id = privateUpload(alice, project, original, bytes).path("id").asText();
+        String root = "/api/asset-library/assets";
+        String item = root + "/" + id;
+        assertThat(bob.request("GET", root + "?scope=project&projectId=" + project, null)
+                .data().path("total").asInt()).isZero();
+        for (String suffix : List.of("", "/content", "/raw", "/thumbnail", "/preview")) {
+            assertThat(api(bob, "GET", item + suffix, null, null).status()).isEqualTo(404);
+        }
+        assertThat(bob.request("POST", item + "/delete-confirmation", null).status()).isEqualTo(404);
+        assertThat(bob.request("POST", item + "/copy", Map.of("targetProjectId", project)).status()).isEqualTo(404);
+        assertThat(bob.request("PATCH", item, Map.of("name", "改名.png", "expectedVersion", 1)).status()).isEqualTo(404);
+        assertThat(alice.request("POST", item + "/copy", Map.of("targetProjectId", project)).status()).isEqualTo(409);
+        var assistant = new AssetLibraryToolkit(
+                AgentToolContext.builder(bobId, "/tmp/toonflow-agent-test").projectId(project).build(),
+                bean(AssetLibraryService.class), MAPPER);
+        assertThat(assistant.searchLibraryAssets("project", project, "all", null, null, 50))
+                .doesNotContain(id, original);
+        assertThatThrownBy(() -> assistant.copyLibraryAssetToProject(id, project))
+                .isInstanceOfSatisfying(BusinessException.class, error -> assertThat(error.getStatus()).isEqualTo(404));
+        assertBytesEqual(api(alice, "GET", item + "/raw", null, null).body(), bytes);
+        assertThat(privateUpload(bob, project, original, bytes).path("id").asText())
+                .isNotEqualTo(id);
+    }
+
+    @Test
+    void mineFiltersBeforePaginationAndRevocationHidesListDetailsAndFiles() throws Exception {
+        long project = createProject(alice, "第一集");
+        long second = createProject(alice, "第二集");
+        addMember(alice, project, carolName, "editor");
+        addMember(alice, second, carolName, "editor");
+        byte[] image = png(57, 38, Color.BLUE);
+        String name = "窗前.png";
+        String firstId = privateUpload(carol, project, name, image).path("id").asText();
+        String secondId = privateUpload(carol, second, name, image).path("id").asText();
+        privateUpload(alice, second, name, image);
+        String url = "/api/asset-library/my-uploads";
+        TestHttp.Response first = carol.request("GET", url + "?mediaType=image&size=1", null);
+        assertThat(first.status()).as(first.raw()).isEqualTo(200);
+        assertThat(first.data().path("items").get(0).path("id").asText()).isEqualTo(secondId);
+        assertThat(carol.request("GET", url + "?size=1&page=1", null).data().path("items").get(0)
+                .path("id").asText()).isEqualTo(firstId);
+        assertThat(carol.request("GET", url + "?projectId=" + project + "&mediaType=audio", null).data()
+                .path("total").asLong()).isZero();
+        assertThat(carol.request("GET", url + "?mediaType=text", null).status()).isEqualTo(400);
+        assertThat(carol.request("GET", url + "?size=0", null).status()).isEqualTo(400);
+        assertThat(alice.request("GET", url + "/" + secondId, null).status()).isEqualTo(404);
+        JsonNode detail = carol.request("GET", url + "/" + secondId, null).data();
+        assertThat(detail.path("fileName").asText()).isEqualTo(name);
+        assertThat(detail.path("projectName").asText()).startsWith("第二集");
+        assertThat(detail.path("uploader").asText()).isEqualTo(carolName);
+        assertThat(detail.path("uploadedAt").asText()).isNotEmpty();
+        assertThat(detail.path("width").asInt()).isEqualTo(57);
+        assertThat(detail.path("height").asInt()).isEqualTo(38);
+        assertThat(detail.path("sizeBytes").asLong()).isEqualTo(image.length);
+        assertThat(detail.path("mimeType").asText()).isEqualTo("image/png");
+        assertThat(detail.toString()).doesNotContain("generation", "objectKey", "prompt", "model", "taskId");
+        assertThat(alice.request("DELETE", "/api/workspaces/projects/" + second + "/members/" + carolId,
+                null).status()).isEqualTo(200);
+        JsonNode remaining = carol.request("GET", url + "?size=1", null).data();
+        assertThat(remaining.path("items").get(0).path("id").asText()).isEqualTo(firstId);
+        assertThat(remaining.path("total").asLong()).isEqualTo(first.data().path("total").asLong() - 1);
+        assertThat(carol.request("GET", url + "/" + secondId, null).status()).isEqualTo(404);
+        assertThat(carol.request("GET", url + "?projectId=" + second, null).status()).isEqualTo(403);
+        assertForbidden(api(carol, "GET", "/api/asset-library/assets/" + secondId + "/raw", null, null));
+    }
+
+    @Test
+    void audioDetailsIncludeMeasuredDurationAndSampleRate() throws Exception {
+        long project = createProject(dave, "收音");
+        byte[] audio = java.nio.ByteBuffer.allocate(8044).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+                .put("RIFF".getBytes()).putInt(8036).put("WAVEfmt ".getBytes()).putInt(16)
+                .putShort((short) 1).putShort((short) 1).putInt(8000).putInt(8000)
+                .putShort((short) 1).putShort((short) 8).put("data".getBytes()).putInt(8000).array();
+        var request = Map.of("scope", "project", "projectId", project, "fileName", "采样.wav",
+                "mimeType", "audio/wav", "sizeBytes", audio.length);
+        var session = dave.request("POST", "/api/asset-library/my-uploads", request);
+        assertThat(session.status()).as(session.raw()).isEqualTo(200);
+        assertOk(send(null, "PUT", session.dataText("uploadUrl"), audio, "audio/wav"));
+        var completed = dave.request("POST", "/api/asset-library/uploads/" + session.dataText("uploadId")
+                + "/complete", null);
+        assertThat(completed.status()).as(completed.raw()).isEqualTo(200);
+        var detail = dave.request("GET", "/api/asset-library/my-uploads/" + completed.dataText("id"), null);
+        assertThat(detail.data().path("durationMs").asInt()).isEqualTo(1000);
+        assertThat(detail.data().path("sampleRateHz").asInt()).isEqualTo(8000);
+    }
+
+    private JsonNode privateUpload(TestHttp actor, long projectId, String name, byte[] bytes) throws Exception {
+        var request = Map.of("scope", "project", "projectId", projectId, "fileName", name, "mimeType", "image/png",
+                "sizeBytes", bytes.length, "idempotencyKey", java.util.UUID.randomUUID().toString());
+        TestHttp.Response response = actor.request("POST", "/api/asset-library/my-uploads", request);
+        assertThat(response.status()).as(response.raw()).isEqualTo(200);
+        JsonNode session = response.data();
+        String path = "/api/asset-library/uploads/" + session.path("uploadId").asText() + "/complete";
+        assertThat(actor.request("POST", path, null).status()).isEqualTo(409);
+        assertThat(actor.request("POST", "/api/asset-library/my-uploads", request).dataText("uploadId"))
+                .isEqualTo(session.path("uploadId").asText());
+        assertThat(actor.request("POST", "/api/asset-library/uploads", request).status()).isEqualTo(409);
+        assertOk(send(null, "PUT", session.path("uploadUrl").asText(), bytes, "image/png"));
+        TestHttp.Response completed = actor.request("POST", path, null);
+        assertThat(completed.status()).as(completed.raw()).isEqualTo(200);
+        assertThat(actor.request("POST", path, null).dataText("id")).isEqualTo(completed.dataText("id"));
+        return completed.data();
     }
 
     // ------------------------------------------------------------------ 用例 1：成员共享与个人/项目隔离

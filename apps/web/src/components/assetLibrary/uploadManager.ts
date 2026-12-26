@@ -153,6 +153,12 @@ export async function uploadAsset(
   try {
     throwIfAborted(signal);
     let completeBody: CompleteUploadRequest = {};
+    // 完成请求的响应丢失时，幂等重放会返回已完成会话，不再签发 PUT 地址。
+    if (session.status === "completed") {
+      const asset = await api.completeUpload(uploadId, completeBody);
+      emit("done", total);
+      return asset;
+    }
     if (session.mode === "multipart") {
       completeBody = { parts: await uploadMultipart(api, transport, session, file, options, emit) };
     } else {
