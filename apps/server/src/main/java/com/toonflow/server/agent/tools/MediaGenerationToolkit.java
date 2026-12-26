@@ -192,7 +192,7 @@ public class MediaGenerationToolkit {
                     "files", result.getResultFiles() == null ? List.of() : result.getResultFiles()));
         }
         // 批次的素材应在下一张确认卡取版本前写回。晚到的终态轮询会使合法重试被误判为人工修改。
-        context.canvasSession().call("generationBatchSettled", Map.of("nodeIds", plan.stream().map(Shot::nodeId).toList()));
+        authorizationGate.settled(plan);
         return serialize(results);
     }
 
@@ -206,7 +206,7 @@ public class MediaGenerationToolkit {
         var task = submit(List.of(shot)).getFirst();
         var result = mediaTaskService.awaitAgentTask(context.userId(), task.getId());
         authorizationGate.recordResult(shot.key(), shot, result.getStatus());
-        context.canvasSession().call("generationBatchSettled", Map.of("nodeIds", List.of(shot.nodeId())));
+        authorizationGate.settled(List.of(shot));
         if (!"completed".equals(result.getStatus())) {
             return serialize(Map.of("nodeId", shot.nodeId(), "status", result.getStatus(), "files", List.of()));
         }
@@ -269,14 +269,11 @@ public class MediaGenerationToolkit {
         if (authorizationGate == null) throw new IllegalStateException("缺少生成确认，未提交");
         var authorized = authorizationGate.authorize(plan, mediaTaskService);
         var tasks = new ArrayList<MediaGenerationTask>();
-        try {
-            for (Shot shot : authorized) {
-                if (Thread.currentThread().isInterrupted()) throw new IllegalStateException("生成已取消");
-                tasks.add(mediaTaskService.submitAsync(context.userId(), context.projectId(), shot.type(),
-                        objectMapper.valueToTree(shot.payload()), shot.key(), MediaTaskService.SOURCE_AGENT));
-            }
-        } finally {
-            authorizationGate.submitted(plan.subList(0, tasks.size()));
+        for (Shot shot : authorized.shots()) {
+            if (Thread.currentThread().isInterrupted()) throw new IllegalStateException("生成已取消");
+            var target = new MediaTaskService.CanvasTarget(authorized.path(), authorized.fileId(), authorized.revision(), shot.nodeId());
+            tasks.add(mediaTaskService.submitAgent(context.userId(), context.projectId(), shot.type(),
+                    objectMapper.valueToTree(shot.payload()), shot.key(), target));
         }
         return tasks;
     }

@@ -49,6 +49,13 @@ public class GenerationInputs {
                 SELECT user_id FROM workspace_project_member WHERE project_id=? AND user_id=? FOR SHARE
                 """, Long.class, task.getProjectId(), task.getUserId()).isEmpty()) throw missing();
         if (canvas == null) {
+            // 无提及的助手请求也必须锁定已落盘的节点恢复标记，禁止在替换画布后入队。
+            var snapshot = task.getGenerationSnapshot();
+            if (snapshot != null && snapshot.path("canvasTarget").isObject()) {
+                var target = snapshot.get("canvasTarget");
+                media.lockFile(target.get("fileId").textValue(), task.getProjectId(),
+                        target.get("path").textValue(), target.get("revision").longValue());
+            }
             holdFileInputs(task);
             return;
         }

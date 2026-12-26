@@ -139,6 +139,20 @@ public class MediaTaskService {
             JsonNode requestPayload,
             String idempotencyKey,
             String taskSource) {
+        return submit(userId, projectId, mediaType, requestPayload, idempotencyKey, taskSource, null);
+    }
+
+    /** 仅由普通助手复核确认画布后传入。不会进入供应商请求。 */
+    public record CanvasTarget(String path, String fileId, long revision, String nodeId) {}
+
+    public MediaGenerationTask submitAgent(long userId, long projectId, String mediaType, JsonNode requestPayload,
+                                            String idempotencyKey, CanvasTarget target) {
+        return submit(userId, projectId, mediaType, requestPayload, idempotencyKey, SOURCE_AGENT,
+                Objects.requireNonNull(target));
+    }
+
+    private MediaGenerationTask submit(long userId, Long projectId, String mediaType, JsonNode requestPayload,
+                                        String idempotencyKey, String taskSource, CanvasTarget target) {
         validateTypeAndModel(mediaType, requestPayload);
         String cleanSource = normalizeTaskSource(taskSource);
         String cleanKey = normalizeIdempotencyKey(idempotencyKey);
@@ -155,7 +169,7 @@ public class MediaTaskService {
                 mediaType,
                 requestPayload,
                 cleanKey,
-                cleanSource);
+                cleanSource, target);
         MediaGenerationTask task = created.task();
         if (!created.newlyInserted()) {
             return task;
@@ -197,7 +211,7 @@ public class MediaTaskService {
                 mediaType,
                 requestPayload,
                 null,
-                cleanSource);
+                cleanSource, null);
         MediaGenerationTask task = created.task();
 
         if (!isQueuedComfyUiTask(task)) {
@@ -323,6 +337,43 @@ public class MediaTaskService {
                 "resultFiles", "resultAssets", "queueAheadCount", "canCancel", "cancelState", "cancelMessage",
                 "workflowVersionId", "workflowVersionNumber"));
         return view;
+    }
+
+    // 成员只能按当前画布节点查询公开产物。账号与幂等键取自文件，后端再核对入队时冻结的目标。
+    public Map<String, Object> sharedResult(ProjectAccess access, String path, String fileId, String nodeId) throws IOException {
+        if (fileId.isBlank() || nodeId.isBlank() || !path.endsWith(".json")) throw CanvasInput.invalid();
+        var snapshot = workspaceFileService.readSnapshot(access.projectId(), path, null, access.userId(), fileId, null);
+        JsonNode doc = objectMapper.readTree(snapshot.text());
+        if (doc == null || !doc.path("toonflowCanvas").booleanValue()) throw CanvasInput.invalid();
+        var nodes = doc.path("nodes").valueStream().filter(n -> nodeId.equals(n.path("id").textValue())).toList();
+        if (nodes.size() != 1) throw missingTarget();
+        var node = nodes.getFirst();
+        var owner = node.at("/data/generation/owner");
+        String key = node.at("/data/generation/key").textValue();
+        if (!owner.isIntegralNumber() || !owner.canConvertToLong() || key == null || key.isBlank() || key.length() > 128) {
+            throw missingTarget();
+        }
+        var task = findByIdempotencyKey(owner.longValue(), key);
+        if (task == null || !Objects.equals(access.projectId(), task.getProjectId())
+                || !(task.getMediaType() + "GenerationNode").equals(node.path("type").textValue())
+                || task.getGenerationSnapshot() == null) throw missingTarget();
+        var target = task.getGenerationSnapshot().path("canvasTarget");
+        if (!fileId.equals(target.path("fileId").textValue()) || !nodeId.equals(target.path("nodeId").textValue())) {
+            throw missingTarget();
+        }
+        var result = new LinkedHashMap<String, Object>();
+        result.put("mediaType", task.getMediaType());
+        result.put("status", isTerminalStatus(task.getStatus()) ? task.getStatus() : "running");
+        if ("completed".equals(task.getStatus())) {
+            attachResultAssets(List.of(task));
+            result.put("resultFiles", task.getResultFiles());
+            result.put("resultAssets", task.getResultAssets());
+        }
+        return result;
+    }
+
+    private static BusinessException missingTarget() {
+        return new BusinessException(404, "未找到该节点的生成结果", null);
     }
 
     /** 助手只等待已经幂等入队的任务。对话中断后仍可用原键恢复，不重发生成请求。 */
@@ -1169,7 +1220,8 @@ public class MediaTaskService {
             String mediaType,
             JsonNode requestPayload,
             String idempotencyKey,
-            String taskSource) {
+            String taskSource,
+            CanvasTarget target) {
         String providerId = requestPayload.path("providerId").asText("").trim();
         String modelId = requestPayload.path("modelId").asText("").trim();
 
@@ -1224,6 +1276,18 @@ public class MediaTaskService {
         if (comfyTarget != null && canvas != null && requestPayload.has("other")) {
             ((ObjectNode) snapshot.get("parameters")).set("other", requestPayload.get("other"));
         }
+        if (canvas != null) {
+            var marker = canvas.data().path("generation");
+            var ref = requestPayload.path("canvasInput");
+            if (idempotencyKey != null && marker.path("owner").isIntegralNumber()
+                    && marker.get("owner").longValue() == userId && idempotencyKey.equals(marker.path("key").textValue())) {
+                var resolved = new CanvasTarget(ref.get("path").textValue(), canvas.fileId(), canvas.revision(),
+                        ref.get("nodeId").textValue());
+                if (target != null && !target.equals(resolved)) throw CanvasInput.invalid();
+                target = resolved;
+            } else if (target != null) throw CanvasInput.invalid();
+        }
+        if (target != null) snapshot.set("canvasTarget", objectMapper.valueToTree(target));
         task.setGenerationSnapshot(snapshot);
         task.setResultFiles(objectMapper.createArrayNode());
         task.setTaskSource(taskSource);

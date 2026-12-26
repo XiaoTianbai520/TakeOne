@@ -2,6 +2,7 @@ package com.toonflow.server.agent.tools;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.toonflow.server.agent.bridge.BridgeModels.QuestionRequest;
 import com.toonflow.server.service.workspacefile.WorkspaceFileService;
 import com.toonflow.server.media.service.MediaTaskService;
@@ -26,6 +27,10 @@ public final class GenerationAuthorizationGate {
         if ("failed".equals(status) && "audio".equals(shot.type())) {
             failedVoices.put(shot.nodeId(), new FailedVoice(batch, (String) shot.payload().get("prompt")));
         }
+    }
+
+    void settled(List<Shot> shots) {
+        context.canvasSession().call("generationBatchSettled", Map.of("nodeIds", shots.stream().map(Shot::nodeId).toList()));
     }
 
     boolean voicePending(List<String> attempts) {
@@ -59,15 +64,18 @@ public final class GenerationAuthorizationGate {
         }
     }
 
-    public List<Shot> authorize(List<Shot> shots, MediaTaskService tasks) {
+    public record Authorization(List<Shot> shots, String path, String fileId, long revision) {}
+
+    public Authorization authorize(List<Shot> shots, MediaTaskService tasks) {
         if (context.canvasSession() == null || context.initialCanvasId() == null || context.questionSession() == null
                 || context.readOnly() || shots.isEmpty()) {
             throw new IllegalStateException("请在可编辑的画布中确认生成");
         }
         List<Map<String, Object>> cards = shots.stream().map(Shot::card).toList();
-        Object saved = context.canvasSession().call("prepareGeneration", Map.of("shots", cards));
-        if (!(saved instanceof String revision) || revision.isBlank()) throw changed();
-        verify(shots, revision);
+        JsonNode saved = mapper.valueToTree(context.canvasSession().call("prepareGeneration", Map.of("shots", cards)));
+        String revision = saved.path("revision").textValue();
+        String fileId = saved.path("fileId").textValue();
+        JsonNode confirmed = verify(shots, fileId, revision, false);
         var submissions = new ArrayList<Shot>();
         var confirmations = new ArrayList<Map<String, Object>>();
         for (var shot : shots) {
@@ -83,11 +91,19 @@ public final class GenerationAuthorizationGate {
         if (Boolean.TRUE.equals(answer.skipped()) || !accept.equals(answer.answer())) {
             throw new IllegalStateException("用户未授权，未提交生成请求");
         }
-        // 先收齐可能尚未自动保存的人工修改，再从已授权的项目文件重新读取，不采信 RPC 传回的正文。
-        Object current = context.canvasSession().call("checkGeneration", Map.of());
-        if (!revision.equals(current)) throw changed();
-        verify(shots, revision);
-        return submissions;
+        // 确认后一次写入所有恢复键。中断时已经入队的镜头可直接查询，未入队的不会自动生成。
+        var jobs = shots.stream().map(shot -> Map.of("nodeId", shot.nodeId(), "key", shot.key())).toList();
+        JsonNode current = mapper.valueToTree(context.canvasSession().call("checkGeneration",
+                Map.of("fileId", fileId, "revision", revision, "jobs", jobs)));
+        String nextRevision = current.path("revision").textValue();
+        if (!confirmed.equals(verify(shots, fileId, nextRevision, true))) throw changed();
+        var authorized = submissions.stream().map(shot -> {
+            if (!shot.payload().containsKey("canvasInput")) return shot;
+            var payload = new LinkedHashMap<>(shot.payload());
+            payload.put("canvasInput", Map.of("path", context.initialCanvasId(), "revision", nextRevision, "nodeId", shot.nodeId()));
+            return new Shot(shot.nodeId(), shot.key(), shot.type(), shot.modelLabel(), Map.copyOf(payload));
+        }).toList();
+        return new Authorization(authorized, context.initialCanvasId(), fileId, Long.parseLong(nextRevision));
     }
 
     private Shot resolve(Shot shot, String revision, MediaTaskService tasks, Map<String, Object> card) {
@@ -110,16 +126,24 @@ public final class GenerationAuthorizationGate {
         return new Shot(shot.nodeId(), shot.key(), shot.type(), shot.modelLabel(), Map.copyOf(payload));
     }
 
-    private void verify(List<Shot> shots, String revision) {
+    private JsonNode verify(List<Shot> shots, String fileId, String revision, boolean armed) {
+        if (fileId == null || fileId.isBlank() || revision == null || revision.isBlank()) throw changed();
         try {
             var snapshot = files.readSnapshot(context.projectId(), context.initialCanvasId(), null, context.userId());
-            if (!revision.equals(snapshot.revision()) && !revision.equals(snapshot.sha256())) throw changed();
+            if (!fileId.equals(snapshot.fileId()) || !revision.equals(snapshot.revision())) throw changed();
             JsonNode canvas = mapper.readTree(snapshot.text());
             if (canvas == null || !canvas.path("toonflowCanvas").isBoolean() || !canvas.path("toonflowCanvas").booleanValue() || !canvas.path("nodes").isArray()) throw changed();
             for (Shot shot : shots) {
                 var nodes = canvas.path("nodes").valueStream().filter(node -> shot.nodeId().equals(node.path("id").textValue())).toList();
                 if (nodes.size() != 1 || !(shot.type() + "GenerationNode").equals(nodes.getFirst().path("type").textValue())) throw changed();
                 JsonNode data = nodes.getFirst().path("data");
+                if (armed) {
+                    var marker = data.path("generation");
+                    var owner = marker.path("owner");
+                    if (!owner.isIntegralNumber() || owner.longValue() != context.userId()
+                            || !shot.key().equals(marker.path("key").textValue())) throw changed();
+                    ((ObjectNode) data).remove("generation");
+                }
                 Map<String, Object> payload = shot.payload();
                 String model = mapper.writeValueAsString(List.of(payload.get("providerId"), payload.get("modelId")));
                 if (!model.equals(data.path("model").textValue()) || data.hasNonNull("generation")
@@ -134,6 +158,7 @@ public final class GenerationAuthorizationGate {
                     if (!value.equals(GenerationAuthorizationGate::compareValue, data.get(entry.getKey()))) throw changed();
                 }
             }
+            return canvas;
         } catch (IOException ex) {
             throw new IllegalStateException("无法核对已保存的画布，未提交生成请求", ex);
         }
@@ -146,11 +171,5 @@ public final class GenerationAuthorizationGate {
 
     private static IllegalStateException changed() {
         return new IllegalStateException("画布已更改，请重新核对生成节点并确认");
-    }
-
-    public void submitted(List<Shot> shots) {
-        if (shots.isEmpty()) return;
-        context.canvasSession().call("generationSubmitted", Map.of("jobs", shots.stream()
-                .map(shot -> Map.of("nodeId", shot.nodeId(), "key", shot.key())).toList()));
     }
 }

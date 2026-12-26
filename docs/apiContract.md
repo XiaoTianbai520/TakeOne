@@ -134,10 +134,10 @@ export interface ApiResponse<T = unknown> {
 
 主助手和子助手都由生成工具发起确认。普通提问工具 `askUser` 的回答不能授权生成。
 
-1. `POST /api/agent` 的 `canvas.id` 绑定本次发送时的画布相对路径。生成工具通过 `canvasCall` 的 `prepareGeneration` 写入各镜头节点和完整原文，网站保存后经 `POST /api/agent/canvasResult` 返回版本。服务端按发起人的项目权限重新读取并核对。
+1. `POST /api/agent` 的 `canvas.id` 绑定本次发送时的画布相对路径。生成工具通过 `canvasCall` 的 `prepareGeneration` 写入各镜头节点和完整原文，网站保存后经 `POST /api/agent/canvasResult` 返回画布身份与版本。服务端按发起人的项目权限重新读取并核对。
 2. `question` 帧的 `generation` 数组逐镜头包含 `nodeId`、`mediaType`、`providerId`、`modelId`、`modelLabel`、`parameters`、`count` 与 `prompt`。卡片由服务端生成。图片按请求张数计，视频和音频每段计一次。次数仅表示规模。
-3. `POST /api/agent/answer` 按当前账号、项目和 `callId` 消费待确认问题。只有 `answer: "确认生成"` 允许继续。拒绝、取消、跳过或重复提交不会发起新调用。再次保存并核对版本、原文、模型和参数，变化时须重新确认。
-4. 同意后每个镜头用独立幂等键提交。服务端通过 `generationSubmitted` 将键与节点 ID 关联，工具等待真实终态。重新打开画布只按键查询。拒绝或取消后已写入的草稿仍可编辑。
+3. `POST /api/agent/answer` 按当前账号、项目和 `callId` 消费待确认问题。只有选择本次问题的确认选项（涉及关键帧时为「确认使用关键帧并生成」）才允许继续。拒绝、取消、跳过或重复提交不会发起新调用。再次保存并核对版本、原文、模型和参数，变化时须重新确认。
+4. 同意后服务端发起 `checkGeneration({fileId,revision,jobs:[{nodeId,key}]})`。客户端先保存并核对原版本，将本批各镜头的 `generation:{owner,key}` 一次写入画布后返回文件身份和新版本。服务端核对除标记外的全部内容未变，逐项入队并在同一事务绑定画布文件和节点。中断后重新打开画布只查状态，未入队的镜头须主动重试。拒绝或取消后已写入的草稿仍可编辑。
 
 
 ---
@@ -147,7 +147,7 @@ export interface ApiResponse<T = unknown> {
 普通对话把画布操作绑定到发送时的编辑器。读取、写入剧本、准备生成、组装主体和合成按以下回路同步。自主任务按服务端保存的画布身份和版本执行。
 
 1. 服务端 `AgentExecutionService` 在 `POST /api/agent` 的 NDJSON 流中下发扁平事件 `{"type":"canvasCall","callId":"...","name":"...","args":{...}}`，并通过 `CanvasCallBridge` 在内存中挂起 `callId` 对应的 `CompletableFuture`（超时时间：**`300,000ms` / 5 分钟**）。
-2. 前端按 `name` 处理当前操作。需要写入时先保存并检查冲突。`prepareGeneration`、`checkGeneration` 与 `generationSubmitted` 负责准备、复核与关联任务，只有服务端能提交助手生成。`prepareSubject` 与 `prepareComposition` 返回文件身份和版本，服务端复核后执行。
+2. 前端按 `name` 处理当前操作。需要写入时先保存并检查冲突。`prepareGeneration` 和 `checkGeneration` 负责准备、复核与关联任务，只有服务端能提交助手生成。`prepareSubject` 与 `prepareComposition` 返回文件身份和版本，服务端复核后执行。
 3. 前端调用 `POST /api/agent/canvasResult` 提交 `{ projectId, callId, result }`（若失败则提交 `error`），唤醒 `CanvasCallBridge` 继续后续推理。
 
 ---
@@ -1349,6 +1349,8 @@ Web 经 `/api/*` 调用 Java 服务。账号、个人设置、项目、技能、
 ##### 按幂等键恢复画布任务
 
 `GET /api/ai/media/tasks/by-key?projectId=…&idempotencyKey=…` 只查询当前成员本人在指定项目发起的画布或助手生成任务。未找到匹配记录时返回 `404`。成功时返回任务 ID、类型、状态与进度、结果路径及素材引用、排队与取消状态、工作流版本及错误信息。查询不会新建或重新提交任务，不返回请求载荷和工作流定义。
+
+`GET /api/ai/media/tasks/shared-result?projectId=…&path=…&fileId=…&nodeId=…` 只同步本项目共享节点的结果。服务端从当前文件取发起人及幂等键，核对任务提交时保存的项目、画布文件、节点和媒体类型。文件身份不一致返回 409，缺失绑定返回 404。成功时只返回 `mediaType` 和 `status`（运行中统一为 `running`），已完成时另含 `resultFiles` 和 `resultAssets`。不含私人配置、任务 ID、取消操作、排队及错误信息。
 
 #### 3.6.16 `GET /api/ai/media/tasks/{id}`
 

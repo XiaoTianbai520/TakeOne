@@ -20,7 +20,7 @@
 
 ## 普通模式生成
 
-`generateImage`（可传 n）、`generateVideo`、`generateAudio` 与 `generateMediaBatch` 共用一次性确认。普通模式用 `prepareGeneration` 新建节点，`checkGeneration` 刷新当前版本，`GenerationAuthorizationGate` 读取项目文件复验节点，`MediaTaskService.submitAsync(..., SOURCE_AGENT)` 以服务端分配的独立键提交。前端收到 `generationSubmitted` 后仅保存恢复标记，通过 `/api/ai/media/tasks/by-key` 查本人在本项目的任务。切勿用页面回传的批准标志或模型工具参数代替发起人的确认。
+`generateImage`（可传 n）、`generateVideo`、`generateAudio` 与 `generateMediaBatch` 共用一次性确认。普通模式用 `prepareGeneration` 新建节点，`checkGeneration` 在同意后比对文件身份和原版本，先写入本批所有恢复标记。`GenerationAuthorizationGate` 读取项目文件复验内容，`MediaTaskService.submitAgent` 在提交事务锁定画布并绑定节点。前端通过 `/api/ai/media/tasks/by-key` 查本人在本项目的任务。其他成员仅通过 `/api/ai/media/tasks/shared-result` 获取仍绑定于该画布及节点的共享状态和产物。切勿用页面回传的批准标志或模型工具参数代替发起人的确认。
 
 `generateMediaBatch` 接收 1 到 20 个镜头的 shots，逐项以 mediaType、providerId、modelId、prompt 和对应参数描述。工具先逐项入队并允许并发执行，再逐个等待，结果含 nodeId、status 和 files。自主模式应复用服务端任务提交与终态读取，改用持久化授权和服务端画布操作。
 

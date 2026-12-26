@@ -48,7 +48,7 @@ test("批量生成 16、17、100 张均保留全部候选与历史", async ({ pa
   }
 });
 
-test("画布文生图预览、重放、刷新、候选和主动重试", async ({ page }) => {
+test("画布文生图预览、重放、刷新、候选和主动重试", async ({ page, browser }) => {
   test.setTimeout(90000);
   const calls: unknown[] = [];
   let pending: ServerResponse | undefined;
@@ -111,7 +111,38 @@ test("画布文生图预览、重放、刷新、候选和主动重试", async ({
     await saved();
     await page.reload();
     await expect(page.getByText(/生成中/)).toBeVisible();
-    pending!.end(JSON.stringify({ images: Array(4).fill(pixel) }));
+    const peer = await browser.newPage();
+    try {
+      const colleague = await configuredMember(peer, "shared_image_84");
+      await expect(await page.request.post("/api/workspaces/projects/" + projectId + "/members", {
+        data: { username: colleague.username },
+      })).toBeOK();
+      await page.goto("about:blank");
+      const { path, nodeId } = data.canvasInput;
+      const snapshot = await peer.request.get("/api/workspaces/files/read", { params: { projectId, path, snapshot: true } });
+      const { fileId } = (await snapshot.json()).data;
+      const params = { projectId, nodeId, path, fileId };
+      const endpoint = "/api/ai/media/tasks/shared-result";
+      expect((await peer.request.get("/api/ai/media/tasks/by-key", {
+        params: { projectId, idempotencyKey: data.idempotencyKey },
+      })).status()).toBe(404);
+      const running = await peer.request.get(endpoint, { params });
+      await expect(running).toBeOK();
+      expect((await running.json()).data).toEqual({ status: "running", mediaType:"image" });
+      expect((await peer.request.get(endpoint, { params: { ...params, nodeId:"other" } })).status()).toBe(404);
+      expect((await peer.request.get(endpoint, { params: { ...params, fileId:crypto.randomUUID() } })).status()).toBe(409);
+      pending!.end(JSON.stringify({ images: Array(4).fill(pixel) }));
+      const result = async () => (await (await peer.request.get(endpoint,{params})).json()).data;
+      await expect.poll(async () => (await result()).status).toBe("completed");
+      expect(Object.keys(await result()).sort()).toEqual(["mediaType","resultAssets","resultFiles","status"]);
+      await peer.goto("/#/workspace?projectId=" + projectId);
+      await expect(peer.getByRole("img", {name:"图片生成"})).toBeVisible();
+      await expect.poll(async () => (await (await peer.request.get("/api/workspaces/files/read", {
+        params:{projectId,path},
+      })).json()).nodes[0].data.candidates?.length).toBe(4);
+      expect((await peer.request.get(endpoint, { params })).status()).toBe(404);
+    } finally { await peer.close(); }
+    await page.goto("/#/workspace?projectId=" + projectId);
     await button("编辑图片生成").click();
     const candidate = button("选择候选 3");
     await expect(candidate).toBeVisible();

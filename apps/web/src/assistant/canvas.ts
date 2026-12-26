@@ -54,19 +54,22 @@ async function run(editor: CanvasEditor, owner: number, { name, args }: Call, si
   }
   if (name === "prepareGeneration") {
     editor.edit(doc => prepare(doc, args.shots as AgentGeneration[]), true);
-  } else if (name === "generationSubmitted") {
+  } else if (name === "checkGeneration") {
+    if (!await editor.flush() || editor.fileId !== args.fileId || editor.revision() !== args.revision) {
+      throw new Error("画布已更改，请重新确认");
+    }
     const jobs = args.jobs as { nodeId: string; key: string }[];
     editor.edit(doc => ({ ...doc, nodes: doc.nodes.map(node => {
       const job = jobs.find(item => item.nodeId === node.id);
       if (!job || node.data?.generation) return node;
       return { ...node, data: { ...node.data, generation: { owner, key: job.key } } };
     }) }));
-  } else if (name !== "checkGeneration") return scriptCall(editor, { name, args }, signal);
+  } else return scriptCall(editor, { name, args }, signal);
   if (!await editor.flush()) throw new Error("画布未保存，请先处理冲突");
-  return editor.revision();
+  return editor.identity();
 }
 
-// 固定发送时的编辑器。只有 Java 端能发起助手生成，浏览器仅写入草稿与已提交任务的恢复标记。
+// 固定发送时的编辑器。只有 Java 端能发起助手生成，浏览器在确认后、入队前持久化恢复标记。
 export async function canvasCall(editor: CanvasEditor, owner: number, event: Call, signal: AbortSignal) {
   const reply = await run(editor, owner, event, signal).then(result => ({ result }), reason => ({ error: errorText(reason) }));
   await request({ method: "POST", url: "/api/agent/canvasResult", signal,

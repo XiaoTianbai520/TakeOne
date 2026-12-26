@@ -172,6 +172,39 @@ for (const late of ["/image", "/audio"]) test("助手按剧本并行确认生成
   } finally { release(); s.close(); }
 });
 
+test("助手批次首项入队后断流，后项未提交也可恢复首项", async ({page}) => {
+  test.setTimeout(90000);
+  const s = await scene(page,"assistant_interrupt");
+  let release!: () => void;
+  s.delays.set("/image", new Promise<void>(resolve=>release=resolve));
+  try {
+    s.actions.splice(0,2,()=>batch(image,voice));
+    await s.start();
+    await expect(s.button("确认生成")).toBeVisible();
+    const [provider] = (await (await page.request.get("/api/providers/media/list")).json()).data;
+    await expect(await page.request.put("/api/providers/media/save",{data:{
+      fileName:provider.fileName,revision:provider.revision,models:provider.models.filter((item:{id:string}) => item.id !== "speech"),
+    }})).toBeOK();
+    // 只放行确认后的首次核对，阻断所有入队后的画布回调。
+    let checks = 0;
+    await page.route("**/api/agent/canvasResult", route => checks++ ? route.abort("connectionreset") : route.continue());
+    await s.button("确认生成").click();
+    await expect.poll(()=>s.sent).toEqual(["/image"]);
+    await page.goto("about:blank");
+    const [picture, audio] = (await s.read()).nodes.slice(-2);
+    expect(picture.data.generation.key).toBeTruthy();
+    const lookup = async (idempotencyKey:string) => page.request.get("/api/ai/media/tasks/by-key",{
+      params:{projectId:s.projectId,idempotencyKey},
+    });
+    await expect(await lookup(picture.data.generation.key)).toBeOK();
+    expect((await lookup(audio.data.generation.key)).status()).toBe(404);
+    release();
+    await page.goto("/#/workspace?projectId="+s.projectId);
+    await expect.poll(async ()=>(await s.read()).nodes.at(-2).data.outputs?.image?.value.assetId).toBeTruthy();
+    expect(s.sent).toEqual(["/image"]);
+  } finally { release(); s.close(); }
+});
+
 test("自主追加图片后继续组装主体与依赖镜头，重复计划不重发", async ({page}) => {
   test.setTimeout(90000);
   const s = await scene(page,"story_resume");
