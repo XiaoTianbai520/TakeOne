@@ -190,3 +190,26 @@ test("个人设置 · 引导保留未启用的已有模型，预设缺少必要�
   const response = await page.request.get("/api/settings/get");
   expect((await response.json()).data.providers).toContainEqual(inactive);
 });
+
+test("个人设置 · 同名个人技能和项目技能各自独立", async ({ page }) => {
+  await configuredMember(page, "project_skill_68");
+  const project = await page.request.post("/api/workspaces/projects", { data: { name: "技能项目" } });
+  await expect(project).toBeOK();
+  const projectId = (await project.json()).data.id;
+  await page.goto("/#/workspace?projectId=" + projectId);
+  const panel = await openPanel(page, "技能");
+  const row = panel.getByRole("article", { name: "dual-68" });
+  async function install(description: string) {
+    await panel.getByLabel("本地技能文件").setInputFiles({
+      name: "SKILL.md", mimeType: "text/markdown",
+      buffer: Buffer.from("---\nname: dual-68\ndescription: " + description + "\n---\n\n分镜。\n"),
+    });
+    await expect(row.getByText(description)).toBeVisible();
+  }
+  await install("我的分镜");
+  await panel.getByText("当前项目技能", { exact: true }).click();
+  await expect(row.getByText("我的分镜")).toBeVisible();
+  await install("项目的分镜");
+  await panel.getByText("当前项目技能", { exact: true }).click();
+  await expect(row.getByText("我的分镜")).toBeVisible();
+});
