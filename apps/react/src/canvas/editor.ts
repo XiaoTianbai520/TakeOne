@@ -10,6 +10,7 @@ type State = {
   scriptId?: string;
   scriptFileId?: string;
   selected?: Set<string>;
+  managerOpen?: boolean;
   locateId?: string;
   undoUntil?: number;
 };

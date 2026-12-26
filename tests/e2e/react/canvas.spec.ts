@@ -181,3 +181,159 @@ test("全屏画布版本冲突保留草稿，明确放弃后才读取同事的�
     await other.close();
   }
 });
+
+async function groupedCanvas(page: Page, account: string) {
+  const files = await project(page, account);
+  const path = "夜景.json";
+  const group = (id: string, label: string, x: number) => ({
+    id, type: "canvasGroup", position: { x, y: 110 }, style: { width: "720px", height: "370px", opacity: 1 }, data: { label },
+  });
+  const text = (id: string, label: string, parentNode: string, x: number) => ({
+    id, type: "textNode", parentNode, position: { x, y: x < 100 ? 65 : 130 }, data: { label, textPath: "assets/" + id + "/content.md" },
+  });
+  const link = (source: string, target: string) => ({ id: source + target, source, sourceHandle: "text", target, targetHandle: "in" });
+  const scene = {
+    toonflowCanvas: true, viewport: { x: 0, y: 0, zoom: 1 },
+    nodes: [group("g", "序幕", 100), text("a", "开场", "g", 32), text("b", "列车", "g", 400),
+      group("h", "终章", 1800), text("c", "街道", "h", 32), text("d", "散场", "h", 400)],
+    edges: [link("a", "b"), link("b", "c"), link("c", "d")],
+  };
+  for (const node of scene.nodes) if ("textPath" in node.data) await files.put(node.data.textPath, "剧本 " + node.data.label);
+  await files.put(path, JSON.stringify(scene));
+  await files.open();
+  await expect(page.getByLabel("开场 → 列车")).toBeVisible();
+  return { scene, read: () => files.read(path) };
+}
+
+test("画布管理按编组和引用定位已有节点，不增加副本", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  const { scene, read } = await groupedCanvas(page, "manager_lookup_74");
+  const panel = page.getByRole("complementary", {name:"画布管理"});
+  await expect(panel).toHaveCount(0);
+  await button(page, "画布管理").click();
+  const resize = panel.getByRole("separator");
+  const width = (await panel.boundingBox())!.width;
+  await resize.press("ArrowRight");
+  await expect.poll(async () => (await panel.boundingBox())!.width).toBeGreaterThan(width);
+  const search = panel.getByRole("textbox", {name:"搜索节点或编组"});
+  await search.fill("终章");
+  await expect(button(page, "定位 开场")).toHaveCount(0);
+  await button(page, "定位 终章").click();
+  const node = (name: string) => page.getByRole("group", {name, exact:true});
+  await expect(node("终章")).toBeInViewport({ratio:1});
+  await button(page, "定位 街道").click();
+  await expect(button(page, "引用 列车")).toBeVisible();
+  await expect(button(page, "被引用 散场")).toBeVisible();
+  await button(page, "引用 列车").click();
+  await expect(button(page, "引用 开场")).toBeVisible();
+  await expect(node("列车")).toBeInViewport({ratio:1});
+  await search.fill("散场");
+  await button(page, "定位 散场").click();
+  await expect(node("散场")).toBeInViewport({ratio:1});
+  await expect(page.getByText("已保存", {exact:true})).toBeVisible();
+  await expect.poll(read).toMatchObject({nodes:scene.nodes,edges:scene.edges});
+  await button(page, "打开助手").click();
+  await expect(page.getByText("正在加载助手…")).toHaveCount(0);
+  for (const theme of ["dark", "light"]) {
+    if (theme === "light") {
+      await button(page, "设置").click();
+      await page.getByText("浅色", {exact:true}).click();
+      await expect(page.locator("body")).toHaveCSS("color-scheme", "light");
+      await button(page, "关闭设置").click();
+    }
+    for (const width of [1280, 1600, 2560]) {
+      await page.setViewportSize({width, height:720});
+      await expect.poll(async () => (await page.getByLabel("画布", {exact:true}).boundingBox())!.width).toBe(width - 400 - 16 - (await panel.boundingBox())!.width);
+      await button(page, "定位 散场").click();
+      const card = node("散场");
+      await expect.poll(async () => (await card.boundingBox())!.x).toBeGreaterThan((await button(page, "添加主体节点").boundingBox())!.x + 48);
+      await expect.poll(async () => {
+        const box = (await card.boundingBox())!;
+        return box.x + box.width;
+      }).toBeLessThan(width - 400);
+      await page.screenshot({path: ".tmp/react/manager-" + theme + "-" + width + ".png", animations:"disabled"});
+    }
+  }
+  await button(page, "关闭画布管理").click();
+  await expect(panel).toHaveCount(0);
+});
+
+test("画布管理深浅主题只高亮选中或拖动节点的直接连线，关闭后重开仍关闭", async ({ page }) => {
+  test.setTimeout(90000);
+  const { read, scene } = await groupedCanvas(page, "manager_lines_74");
+  const stroke = (name: string) => page.getByLabel(name).locator("path").first();
+  const lines = [stroke("开场 → 列车"), stroke("列车 → 街道"), stroke("街道 → 散场")];
+  const title = (name: string) => page.getByRole("heading", { name, exact:true });
+  for (const dark of [true, false]) {
+    if (!dark) {
+      await button(page, "设置").click();
+      await page.getByText("浅色", {exact:true}).click();
+      await expect(page.locator("body")).toHaveCSS("color-scheme", "light");
+      await button(page, "关闭设置").click();
+    }
+    const muted = dark ? "rgb(170, 170, 170)" : "rgb(98, 98, 98)";
+    const active = dark ? "rgb(250, 250, 250)" : "rgb(20, 20, 20)";
+    await title("列车").click();
+    await expect(lines[0]).toHaveCSS("stroke", active);
+    await expect(lines[1]).toHaveCSS("stroke", active);
+    await expect(lines[2]).toHaveCSS("stroke", muted);
+    await page.mouse.click(200, 550);
+    for (const line of lines) await expect(line).toHaveCSS("stroke", muted);
+    const {x,y} = (await title("开场").boundingBox())!;
+    await page.mouse.move(x+3, y+3);
+    await page.mouse.down();
+    await page.mouse.move(x+25, y+27, {steps:5});
+    await expect(lines[0]).toHaveCSS("stroke", active);
+    await expect(lines[1]).toHaveCSS("stroke", muted);
+    await expect(lines[2]).toHaveCSS("stroke", muted);
+    await page.mouse.up();
+    await expect(lines[0]).toHaveCSS("stroke", muted);
+  }
+  await title("列车").click();
+  await button(page, "设置").click();
+  await button(page, "界面偏好").click();
+  await page.getByText("高亮直接连线", {exact:true}).click();
+  await expect(page.getByRole("switch", {name:"高亮直接连线"})).not.toBeChecked();
+  await button(page, "关闭设置").click();
+  for (const line of lines) await expect(line).toHaveCSS("stroke", "rgb(98, 98, 98)");
+  await expect(page.getByText("已保存", {exact:true})).toBeVisible();
+  await page.reload();
+  await title("列车").click();
+  for (const line of lines) await expect(line).toHaveCSS("stroke", "rgb(98, 98, 98)");
+  expect((await read()).edges).toEqual(scene.edges);
+});
+
+test("画布管理自动布局保留组内相对坐标、跨组引用和正文，支持撤销与重开", async ({ page }) => {
+  const { read, scene } = await groupedCanvas(page, "manager_layout_74");
+  const layout = button(page, "自动布局");
+  await expect(layout).toBeEnabled();
+  await layout.click();
+  const node = (name: string) => page.getByRole("group", {name, exact:true});
+  async function checkLayout() {
+    for (const name of ["序幕", "终章"]) await expect(node(name)).toBeInViewport({ratio:0.9999});
+    let last = 0;
+    for (const [group, text] of [["序幕", "开场"], ["序幕", "列车"], ["终章", "街道"], ["终章", "散场"]]) {
+      const parent = (await node(group).boundingBox())!;
+      const child = (await node(text).boundingBox())!;
+      expect(child.x).toBeGreaterThan(Math.max(last, parent.x));
+      expect(child.y).toBeGreaterThan(parent.y);
+      expect(child.x + child.width).toBeLessThan(parent.x + parent.width);
+      expect(child.y + child.height).toBeLessThan(parent.y + parent.height);
+      await expect(node(text)).toContainText("剧本 " + text);
+      last = child.x + child.width;
+    }
+  }
+  await checkLayout();
+  await button(page, "撤销").click();
+  await expect(node("终章")).not.toBeInViewport();
+  await expect.poll(read).toMatchObject({ nodes:scene.nodes, edges:scene.edges });
+  await layout.click();
+  await expect(page.getByText("已保存", {exact:true})).toBeVisible();
+  const result = await read();
+  expect(result.nodes).toHaveLength(scene.nodes.length);
+  expect(result.nodes).toMatchObject(scene.nodes.map(({position, ...node}) =>
+    "style" in node ? {...node, style:{opacity:1}} : node));
+  expect(result.edges).toEqual(scene.edges);
+  await page.reload();
+  await checkLayout();
+});

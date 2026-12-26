@@ -1,7 +1,8 @@
 import { Button, Menu } from "@heroui/react";
-import { useReactFlow, useViewport, type XYPosition } from "@xyflow/react";
+import { useReactFlow, useStore, useViewport, type XYPosition } from "@xyflow/react";
 import { Maximize, Minus, Plus } from "lucide-react";
 import { useEffect, useRef } from "react";
+import { AutoLayout } from "./layout";
 import { emptySubject } from "./subject";
 import { MediaUpload } from "./mediaUpload";
 import { LibraryButton } from "../library/dialog";
@@ -13,6 +14,7 @@ const tools = ["textNode", "imageGenerationNode", "videoGenerationNode", "audioG
 
 export function CanvasTools({ projectId, menu, close }: { projectId: number; menu?: XYPosition; close: () => void }) {
   const flow = useReactFlow();
+  const stage = useStore(state => state.domNode);
   const { edit } = useEditor();
   const popup = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -26,7 +28,9 @@ export function CanvasTools({ projectId, menu, close }: { projectId: number; men
 
   function create(type: typeof tools[number], point?: XYPosition) {
     close();
-    const center = flow.screenToFlowPosition(point ?? { x: innerWidth / 2, y: innerHeight / 2 });
+    if (!stage) return;
+    const rect = stage.getBoundingClientRect();
+    const center = flow.screenToFlowPosition(point ?? { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 });
     const position = { x: center.x - 144, y: center.y - 91 };
     const id = crypto.randomUUID();
     edit(current => {
@@ -56,7 +60,7 @@ export function CanvasTools({ projectId, menu, close }: { projectId: number; men
     </aside>
     {menu && <div ref={popup} className="canvasIsland w-44" onKeyDownCapture={event => {
       if (event.key === "Escape") close();
-    }} style={{ left: Math.min(innerWidth - 190, menu.x), top: Math.min(innerHeight - 266, menu.y), zIndex: 10 }}>
+    }} style={{ position: "fixed", left: Math.min(innerWidth - 190, menu.x), top: Math.min(innerHeight - 266, menu.y), zIndex: 10 }}>
       <Menu aria-label="添加节点" autoFocus="first" className="w-full" onAction={key => create(key as typeof tools[number], menu)}>
         {tools.map(type => {
           const Icon = kinds[type].icon;
@@ -79,5 +83,6 @@ export function ViewControls() {
     <span className="mx-1 h-4 border-l border-border" />
     <Button isIconOnly variant="ghost" aria-label="适应画布"
       onPress={() => void flow.fitView({ padding: 0.2, maxZoom: 1 })}><Maximize size={16} /></Button>
+    <AutoLayout />
   </aside>;
 }
