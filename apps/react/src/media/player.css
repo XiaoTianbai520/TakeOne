@@ -1,0 +1,28 @@
+.mediaVideo {
+  --plyr-color-main: #777;
+  --plyr-control-spacing: 6px;
+  --plyr-control-icon-size: 15px;
+  --plyr-font-family: inherit;
+  --plyr-font-size-time: 12px;
+  white-space: normal;
+}
+
+.mediaVideo .plyr {
+  height: 100%;
+}
+
+.mediaVideo .plyr video {
+  object-fit: contain;
+  max-height: 100%;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mediaVideo .plyr * {
+    transition: none;
+    animation: none;
+  }
+}
+
+:root[data-theme="light"] .mediaWave {
+  filter: invert(1);
+}

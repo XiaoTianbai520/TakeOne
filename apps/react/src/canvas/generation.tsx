@@ -22,7 +22,7 @@ function Gallery({ node, type, select }: { node: CanvasNode; type: MediaType; se
   const file = isNodeOutput(result) && typeof result.value === "object" ? result.value : undefined;
   return <section className="flex min-h-0 flex-col gap-3" aria-label="生成结果">
     <div className="grid min-h-0 flex-1 place-items-center overflow-auto rounded-2xl bg-background p-3">
-      {file ? <MediaPreview key={file.url} file={file} name="当前结果" output={type} /> :
+      {file ? <MediaPreview nodeId={node.id} key={file.url} file={file} name="当前结果" output={type} /> :
         <div className="grid justify-items-center gap-3 text-sm text-muted"><Icon size={32} strokeWidth={1.3} />生成结果会显示在这里</div>}
     </div>
     {candidates.length > 1 && <div className="flex gap-2 overflow-x-auto p-1">
@@ -31,7 +31,7 @@ function Gallery({ node, type, select }: { node: CanvasNode; type: MediaType; se
         return <button type="button" key={item.url} aria-label={"选择候选 " + (index + 1)}
           onClick={() => select(item)} aria-pressed={chosen}
           className="relative grid size-16 shrink-0 cursor-pointer place-items-center overflow-hidden rounded-lg border border-border bg-background aria-pressed:border-foreground [&_img]:size-full">
-          <MediaPreview file={item} name={"候选 " + (index + 1)} output={type} />
+          <MediaPreview thumbnail file={item} name={"候选 " + (index + 1)} output={type} />
           {chosen && <span className="absolute right-1 bottom-1 rounded-full bg-foreground p-1 text-background"><Check size={12} /></span>}
         </button>;
       })}
