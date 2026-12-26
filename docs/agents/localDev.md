@@ -49,7 +49,7 @@ TakeOne 本地开发只需两个进程，均由脚本管理：
 - 入口：`package.json` 的 `dev:stack` / `dev:status` 调用 Windows PowerShell 5.1（`powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File scripts/devStack.ps1`）。管理器特意用 PowerShell 而不是 Node/Bun：在当前 DSH 沙箱中 Node/Bun 的 `spawn` 会 `EPERM`，而 PowerShell 的 `Start-Process` 可正常拉起并托管子进程。脚本保持纯 ASCII，避免 Windows PowerShell 5.1 把无 BOM 的 UTF-8 脚本按 ANSI 解析导致语法错误。
 - 在脚本进程及其子进程内加载 `.env.local`，**不向父进程或日志打印密钥**；缺失 `TOONFLOW_DB_PASSWORD` 时直接报错。
 - 仅清理 `SERVER__PORT`、`SERVER__HOST`、`NODE_OPTIONS`、`ELECTRON_RUN_AS_NODE` 与 HTTP 代理变量，并设置 `NO_PROXY`；`TOONFLOW_DATA_DIR` 非绝对路径时统一落到仓库根 `data/`。
-- 启动前检查 `.env.local` 中 `TOONFLOW_DB_URL` 指向的远程 PostgreSQL（默认 `192.168.1.102:5432`）TCP 可达；不启动本机数据库。
+- 开发与联调仅使用远程 PostgreSQL `192.168.1.102:5432/TakeOne` 的隔离 Schema，不启动或连接本机及嵌入式数据库。脚本启动前检查 `.env.local` 中 `TOONFLOW_DB_URL` 指向的主机和端口是否可达。
 - 后端通过 `cmd.exe /d /s /c "mvn -B -ntp spring-boot:run"` 启动，工作目录 `apps/server`，强制 `SERVER_ADDRESS=127.0.0.1`。
 - 前端用 `node` 直接运行 `apps/web/node_modules/vite/bin/vite.js --host 127.0.0.1 --strictPort`，并通过 `--require scripts/devVitePreload.cjs` 只拦截 Vite 8 在 Windows 上的 `net use` 探测（DSH 沙箱下该探测会报 `spawn EPERM`）。
 - 常驻循环同时监控两个子进程；任一异常退出时打印日志末尾并通过 `taskkill /PID <pid> /T /F` 停掉另一进程，退出码非 `0`。端口被其他进程占用时只报冲突，不擅自杀未知进程；先停掉旧的后台作业或人工桌面启动器再重试。
