@@ -77,6 +77,13 @@ public class DeclarativeMediaProviderEngine {
         this(providerMapper, pathSandbox, objectMapper, new MediaNetworkGuard(allowPrivateNetwork), null, null);
     }
 
+    private SubjectFrames subjectFrames;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void setSubjectFrames(SubjectFrames subjectFrames) {
+        this.subjectFrames = subjectFrames;
+    }
+
     private AutonomousDispatch autonomousDispatch;
 
     @org.springframework.beans.factory.annotation.Autowired
@@ -318,7 +325,7 @@ public class DeclarativeMediaProviderEngine {
             IntConsumer progressCallback,
             Consumer<String> externalTaskIdCallback,
             Consumer<Map<String, Object>> debugTrace) {
-        return executeGeneration(userId, workspaceRoot, mediaType, requestPayload, null,
+        return executeGeneration(userId, workspaceRoot, mediaType, requestPayload, null, List.of(),
                 progressCallback, externalTaskIdCallback, debugTrace);
     }
 
@@ -330,7 +337,7 @@ public class DeclarativeMediaProviderEngine {
             Path workspaceRoot,
             String mediaType,
             JsonNode requestPayload,
-            MediaGenerationTask pinnedTask,
+            MediaGenerationTask pinnedTask, List<CanvasPreview.Frame> frames,
             IntConsumer progressCallback,
             Consumer<String> externalTaskIdCallback,
             Consumer<Map<String, Object>> debugTrace) {
@@ -400,7 +407,7 @@ public class DeclarativeMediaProviderEngine {
         if (!format.isBlank()) {
             validateInputFormat(endpoint);
             CloudMediaInputs inputs = new CloudMediaInputs(workspaceFiles, userId,
-                    pinnedTask == null ? null : pinnedTask.getProjectId());
+                    pinnedTask == null ? null : pinnedTask.getProjectId(), frames);
             String serviceUrl = baseUrl;
             editImage = inputs.prepare(format, mediaType, requestPayload, vars,
                     image -> uploadReference(checkedRequestUrl(serviceUrl, "/uploads/images"), auth, image, vars, provider.getConfig()));
@@ -1007,7 +1014,7 @@ public class DeclarativeMediaProviderEngine {
         return array;
     }
 
-    CanvasPreview preview(long userId, String type, JsonNode request, CanvasInput input) {
+    CanvasPreview preview(long userId, long projectId, String type, JsonNode request, CanvasInput original) {
         AiMediaProvider provider = requireProvider(userId, request.path("providerId").asText().trim());
         JsonNode template = parseStoredTemplate(provider);
         String modelId = request.path("modelId").asText();
@@ -1015,26 +1022,50 @@ public class DeclarativeMediaProviderEngine {
         if (model == null || !type.equals(model.path("type").asText())) {
             throw new BusinessException(400, "模型未配置或与生成类型不匹配", null);
         }
+        var capabilities = MediaInputs.resolve(template, model);
+        List<CanvasPreview.Frame> frames = List.of();
+        CanvasInput input = original;
+        if (type.equals("image") && !original.videos().isEmpty() && capabilities.max("video") == 0
+                && original.images().size() + original.videos().size() <= capabilities.maxImages(type)) {
+            frames = subjectFrames.extract(userId, projectId, original.videos());
+            var replacements = new LinkedHashMap<String, CanvasInput.File>();
+            for (var frame : frames) {
+                replacements.put(frame.sourceId(), new CanvasInput.File("keyframe:" + frame.sha256(), "image/jpeg"));
+            }
+            input = original.withFrames(replacements);
+        }
         ObjectNode fields = objectMapper.createObjectNode().put("prompt", input.prompt()).put("revision", provider.getRevision());
         if (!input.images().isEmpty()) {
             var images = fields.putArray("images");
             input.images().forEach(image -> images.addObject().put("path", image.file().url()));
         }
-        var capabilities = MediaInputs.resolve(template, model);
+        if (!input.videos().isEmpty()) {
+            var videos = fields.putArray("videos");
+            input.videos().forEach(video -> videos.addObject().put("path", video.file().url()));
+        }
+        int voices = 0;
+        for (var audio : input.audios()) {
+            var file = fields.withArray("audios").addObject().put("path", audio.file().url());
+            if (CanvasInput.VOICE.equals(audio.role())) {
+                file.put("role", "reference_voice");
+                voices++;
+            }
+        }
         int count = input.images().size();
-        if (count == 0) {
+        if (count == 0 && input.videos().isEmpty() && input.audios().isEmpty()) {
             fields.put("mode", "text");
         } else {
-            var mode = capabilities.imageMode(count);
+            var mode = capabilities.referenceMode(type, count, input.videos().size(), input.audios().size() - voices, voices);
             if (mode == null) {
-                return new CanvasPreview(fields, "", input.images(), CanvasPreview.imageConflict(input, capabilities.maxImages()));
+                String problem = CanvasPreview.conflict(input, type, capabilities);
+                return new CanvasPreview(fields, "", input.images(), input.videos(), input.audios(), frames, problem);
             }
             fields.set("mode", mode);
         }
         ObjectNode payload = ((ObjectNode) request).deepCopy().setAll(fields);
         JsonNode endpoint = requireInputs(provider, template, type, payload);
         String text = previewText(endpoint, payload);
-        return new CanvasPreview(fields, text, input.images(), "");
+        return new CanvasPreview(fields, text, input.images(), input.videos(), input.audios(), frames, "");
     }
 
     // 与执行共用模板渲染器。只渲染提示词位置，绝不把配置、认证头或整个请求体回显给页面。

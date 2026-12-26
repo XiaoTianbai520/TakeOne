@@ -5,7 +5,7 @@ import axios from "axios";
 export const workspaceHeaders = { "x-takeone-workspace": "1" } as const;
 
 type WorkspaceEntry = { name: string; path: string; type: "file" | "directory" };
-export type TextSnapshot = { text: string; revision: string; encoding: "utf-8" | "utf-8-bom" | "utf-16le" | "utf-16be" };
+export type TextSnapshot = { fileId?: string; text: string; revision: string; encoding: "utf-8" | "utf-8-bom" | "utf-16le" | "utf-16be" };
 type FileIdentity = { projectId: number };
 
 export function workspaceTransport(
@@ -124,19 +124,20 @@ export function createWorkspaceFileClient(
     return JSON.parse(text);
   }
 
-  async function readTextSnapshot(path: string, options?: { maxBytes?: number; signal?: AbortSignal }): Promise<TextSnapshot> {
+  async function readTextSnapshot(path: string, options?: { maxBytes?: number; signal?: AbortSignal; expectedFileId?: string; expectedRevision?: string }): Promise<TextSnapshot> {
     if (options?.maxBytes !== undefined && (!Number.isSafeInteger(options.maxBytes) || options.maxBytes < 1)) throw new Error("读取字节数必须为正整数");
     const { data } = await client.get<{ data: TextSnapshot }>("/read", {
-      params: { ...getIdentity(), path, snapshot: true, maxBytes: options?.maxBytes }, signal: options?.signal,
+      params: { ...getIdentity(), path, snapshot: true, maxBytes: options?.maxBytes,
+        expectedFileId: options?.expectedFileId, expectedRevision: options?.expectedRevision }, signal: options?.signal,
     });
     return data.data;
   }
 
-  async function writeTextSnapshot(path: string, text: string, snapshot: Pick<TextSnapshot, "revision" | "encoding">) {
+  async function writeTextSnapshot(path: string, text: string, snapshot: Pick<TextSnapshot, "revision" | "encoding" | "fileId">) {
     const identity = getIdentity();
     const key = String(identity.projectId);
     const { data } = await client.put<{ data: { revision: string } }>("/write", text, {
-      params: { ...identity, path, expectedRevision: snapshot.revision, encoding: snapshot.encoding },
+      params: { ...identity, path, expectedRevision: snapshot.revision, expectedFileId: snapshot.fileId, encoding: snapshot.encoding },
       headers: { "Content-Type": "application/octet-stream" },
     });
     invalidateUrls(key, path);
@@ -177,10 +178,10 @@ export function createWorkspaceFileClient(
     invalidateUrls(key, target);
   }
 
-  async function remove(path: string, recursive = false) {
+  async function remove(path: string, recursive = false, expected?: { id: string; revision: string }) {
     const identity = getIdentity();
     const key = String(identity.projectId);
-    await client.delete("/remove", { data: { ...identity, path, recursive } });
+    await client.delete("/remove", { data: { ...identity, path, recursive, expectedRevision: expected?.revision, expectedFileId: expected?.id } });
     invalidateUrls(key, path);
   }
 

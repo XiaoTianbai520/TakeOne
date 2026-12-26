@@ -690,7 +690,7 @@ class ComfyUiDynamicBindingsIntegrationTest extends AbstractServerIntegrationTes
         // 4. AgentScope 调用自定义多参考视频，缺少必填参考图/视频时抛出 BusinessException
         assertThatThrownBy(() -> toolkit.generateVideo(
                 instanceId, "customMultiRefVideo", "无参考素材",
-                "assets/agentVideo", null, null, null, null, null,
+                "assets/agentVideo", null, null, null, null, null, null, null,
                 "16:9", "352p", 5, true, null, null, Map.of("profile", "official")))
                 .isInstanceOf(BusinessException.class);
     }

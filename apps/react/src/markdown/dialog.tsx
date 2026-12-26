@@ -14,6 +14,7 @@ type Props = {
   path: string;
   title: string;
   ariaLabel?: string;
+  match?: {line:number; column:number; text:string};
   load?: (signal: AbortSignal) => Promise<Snapshot>;
   onClose: () => void;
 };
@@ -22,7 +23,7 @@ export function MarkdownDialog(props: Props) {
   return <FileDialog key={JSON.stringify([props.files.projectId, props.path])} {...props} />;
 }
 
-function FileDialog({ files, path, load, onClose, title, ariaLabel }: Props) {
+function FileDialog({ files, path, load, onClose, title, ariaLabel, match }: Props) {
   const [draft, setDraft] = useState<ReturnType<typeof createDraft>>();
   const [full, setFull] = useState(false);
   const [error, setError] = useState("");
@@ -48,7 +49,7 @@ function FileDialog({ files, path, load, onClose, title, ariaLabel }: Props) {
       <Modal.Dialog aria-label={ariaLabel ?? "编辑文件"}
         className={"flex flex-col gap-0 overflow-hidden p-0 " + (full ? "" : "h-[80vh] w-[min(860px,90vw)] max-w-none")}>
         {draft
-          ? <Writing draft={draft} title={title} full={full} toggle={() => setFull(!full)} close={close} />
+          ? <Writing match={match} draft={draft} title={title} full={full} toggle={() => setFull(!full)} close={close} />
           : <div className="m-auto text-center">
             {error ? <p role="alert">{error}</p> : <p role="status">正在读取正文…</p>}
             <Button className="mt-4" variant="secondary" onPress={() => void close()}>关闭</Button>
@@ -65,7 +66,8 @@ const source = StarterKit.configure({
   listItem: false, listKeymap: false, orderedList: false, strike: false, underline: false,
 });
 
-function Writing({ draft, title, full, toggle, close }: {
+function Writing({ draft, title, full, toggle, close, match }: {
+  match?: Props["match"];
   draft: ReturnType<typeof createDraft>;
   title: string;
   full: boolean;
@@ -85,7 +87,13 @@ function Writing({ draft, title, full, toggle, close }: {
   }), [snapshot]);
   const editor = useEditor({
     extensions: [source],
-    autofocus: "start",
+    autofocus: match ? false : "start",
+    onCreate: ({editor}) => {
+      if (!match) return;
+      let from = match.column;
+      for (let i = 0; i < match.line - 1; i++) from += editor.state.doc.child(i).nodeSize;
+      editor.chain().setTextSelection({from,to:from + match.text.length}).focus().scrollIntoView().run();
+    },
     content,
     editorProps: {
       attributes: { role: "textbox", "aria-label": "编辑文本内容", "aria-multiline": "true",

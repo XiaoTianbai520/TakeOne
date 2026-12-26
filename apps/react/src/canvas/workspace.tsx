@@ -1,3 +1,4 @@
+import { ProjectOpener, QuickButton } from "../files/open";
 import { ScriptDialog } from "./script";
 import { AssistantDock } from "../assistant/dock";
 import { Button } from "@heroui/react";
@@ -29,7 +30,9 @@ export default function CanvasWorkspace({ project }: { project: Project }) {
   async function load(path: string) {
     const snapshot = await readCanvasDocument(files, path, signal);
     sessionStorage.setItem(key, path);
-    setEditor(createEditor(files, path, snapshot));
+    const next = createEditor(files, path, snapshot);
+    setEditor(next);
+    return next;
   }
 
   useEffect(() => {
@@ -77,7 +80,7 @@ export default function CanvasWorkspace({ project }: { project: Project }) {
     });
   }
 
-  async function transition(action: () => Promise<void> | void, discard = false) {
+  async function transition(action: () => unknown, discard = false) {
     if (busy) return false;
     setBusy(true);
     setError("");
@@ -107,23 +110,33 @@ export default function CanvasWorkspace({ project }: { project: Project }) {
 
   return <EditorContext value={editor ?? null}>
     {editor && <ScriptDialog key={editor.key} />}
-    <AssistantDock projectId={project.id}>
-      {editor && <div className="size-full" inert={busy}>
-        <ReactFlowProvider key={editor.key}><CanvasStage projectId={project.id} /></ReactFlowProvider>
-      </div>}
-      <div className="canvasIsland right-4 top-4">
-        {editor && <SaveStatus busy={busy} reload={() => void transition(() => load(editor.path), true)} />}
-        <SettingsButton compact />
-        <span title={user.nickname || user.username} className="mr-1 grid size-8 place-items-center rounded-full bg-default text-sm">
-          {Array.from(user.nickname || user.username)[0]}
-        </span>
-      </div>
-      <CanvasNavigation project={project} paths={paths} active={editor?.path} open={open} refresh={refresh}
-        leave={url => void transition(() => navigate(url))} busy={busy} error={error} />
-      {error && <div className="canvasIsland top-20 left-4 text-sm" role="alert">
-        {error}<Button variant="ghost" onPress={() => setError("")}>关闭</Button>
-      </div>}
-      {busy && <p className="canvasIsland top-20 left-4 text-sm" role="status">正在切换…</p>}
-    </AssistantDock>
+    <ProjectOpener files={files} busy={busy} refresh={refresh}
+      navigate={(path, nodeId, script) => transition(async () => {
+        const current = editor?.path === path ? editor : await load(path);
+        if (nodeId) {
+          current.locate(nodeId);
+          if (script) current.openScript(nodeId);
+        }
+      })}>
+      <AssistantDock projectId={project.id}>
+        {editor && <div className="size-full" inert={busy}>
+          <ReactFlowProvider key={editor.key}><CanvasStage projectId={project.id} /></ReactFlowProvider>
+        </div>}
+        <div className="canvasIsland right-4 top-4">
+          {editor && <SaveStatus busy={busy} reload={() => void transition(() => load(editor.path), true)} />}
+          <QuickButton />
+          <SettingsButton compact />
+          <span title={user.nickname || user.username} className="mr-1 grid size-8 place-items-center rounded-full bg-default text-sm">
+            {Array.from(user.nickname || user.username)[0]}
+          </span>
+        </div>
+        <CanvasNavigation project={project} paths={paths} active={editor?.path} open={open} refresh={refresh}
+          leave={url => void transition(() => navigate(url))} busy={busy} error={error} />
+        {error && <div className="canvasIsland top-20 left-4 text-sm" role="alert">
+          {error}<Button variant="ghost" onPress={() => setError("")}>关闭</Button>
+        </div>}
+        {busy && <p className="canvasIsland top-20 left-4 text-sm" role="status">正在切换…</p>}
+      </AssistantDock>
+    </ProjectOpener>
   </EditorContext>;
 }

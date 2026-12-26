@@ -137,3 +137,24 @@
 - 单击连线后点「断开连线」或按 Delete。断开主图或唯一视频会清空主体所有输入、输出及下游绑定提及，保留基本资料和普通文字。重新接入需要重新连出。删除共用源时按各主体中的实际用途分别处理。只断辅助图、音色或单个输出不会影响其他镜头。撤销恢复原有节点、连线和提及位置。
 - 主体组成使用 `completeSubject` 及其中的 `file`，忽略上游当前候选。仅对含 `sourceId` 的项检查更新。画布修改用 `editor.edit(current => updateSubjectReference(current, targetId, pinned, candidateUrl), true)`，传入用户看到的旧引用及 `referenceOf(source).ref.file.url`，自动复核最新绑定。断线和删除统一调用 `disconnect`、`removeAsset`，不改已提交任务或生成历史。
 - V91 的 `canvas_subject_pin` 按画布、上游节点和媒体记录已换下的旧产物绑定。移除后保留 30 分钟，随持有记录释放。它只为恢复已有绑定提供校验依据，不单独授予任何读取权限。测试见 `tests/e2e/react/subjectLinks.spec.ts` 及 `subject.spec.ts` 的上游再生成用例。
+
+## 项目文件
+
+在画布右上角点「快速打开」或按 Ctrl/Cmd+P。输入文件路径或节点名称，上下键选择、回车打开。节点按画布与 ID 定位，独立 Markdown 和文本文件直接使用原文编辑器，图片、视频和音频在弹窗中预览并可下载。打开文件不会创建节点。打开期间助手继续运行。原型分支 `codex/64-76-prototype` 对比居中列表、侧栏和底部结果，采用居中列表来保留路径与正文的展示宽度。
+
+- 「全文搜索」也可用 Ctrl/Cmd+Shift+F。搜索已保存的项目正文，跳过画布、媒体和私人会话。点击命中行可选中对应文字。搜索最多读取 1000 份候选文件、累计 20 MiB、每份 2 MiB，展示 500 处匹配。匹配不全的文件不能替换。勾选文件、预览差异、确认后才逐份写入。冲突时保留先保存的版本，停止后续替换不会撤销已完成的写入。
+- 「文件管理」可以浏览、新建、复制、移动、改名和确认删除。目标从项目根目录填写。批量复制或移动填目标文件夹，单项操作填完整目标路径。当前画布、所在目录及节点资源不能直接移动或删除。
+- 助手和交付入口从 `files/open.tsx` 取 `useProjectOpener()`。在当前项目调用 `openFile(path, {id, revision})`，id 为工作区文件身份，revision 为可选的十进制版本字符串。交付记录至少传 id，防止同名重建误开。需要跟踪原文件后续编辑时省略 revision。剧本用 `openNode(canvasPath, nodeId, true)`，省略 true 只定位。当前画布也可用 `useEditor().locate(nodeId)`。
+- `GET /api/workspaces/files/read` 支持可选 expectedFileId、expectedRevision，二进制和 Range 分段使用同一绑定。文本快照返回 fileId、revision、sha256、encoding、text。覆盖写及删除均可同时传 expectedFileId 与 expectedRevision，同名重建也会返回 409 FILE_VERSION_CONFLICT。文件列表和 stat 提供的 id 对应快照的 fileId。用 `bun run test:react:built "-De2e.grep=项目文件"` 复验。
+
+## 视频主体、临时关键帧与发声角色
+
+在图片生成或视频生成的「模型输入预览」核对文字、图片、视频和音频。模型能接收视频时优先使用主体原片。仅支持图片参考的生图模型可由服务器选出代表帧。展开预览，检查画面并选择「确认使用关键帧」才能生成。「放弃提帧」不会调用生成或改变视频主体，可重新查看或换模型。换模型、修改提示词或参考后重新核对。普通助手显示画面并要求「确认使用关键帧并生成」。原型分支 `codex/64-94-prototype` 验证了确认失效与放弃路径。
+
+开启视频「生成音轨」后，勾选需要发声的角色。只有支持专属音色的模型才可勾选。其余主体音色保留在主体内，不参与生成。单独提及的音频用于普通参考，不保证角色音色一致。只接收首帧或尾帧的模型不能自动使用主体图片。
+
+- HTTP 模板在 body 使用 {{mediaContent}}，inputFormat 为 mediaContent。mode 示例为 [["imageReference:2","videoReference:1","audioReference:1","voiceReference:1"]]。各项分别限制参考图、视频、普通音频与专属音色。仅在已验证端点接受 audio_url 的 reference_voice 用途时声明 voiceReference，须同时声明 audio 为 true 或 "optional" 且在 body 绑定 {{generateAudio}}。普通音频使用 reference_audio。生图模型支持 videoReference，不能声明音频或音色。
+- 视频节点的 data.speakers 为选中的发声主体节点 ID 数组。普通和自主助手在 generateVideo 或 generateMediaBatch 时传 mentions、generateAudio 和 speakers，保存后按节点绑定解析。服务端以已授权的画布版本为准。参考按图片、视频、音频分组，组内按首次提及排序，音色和普通音频共用音频序号。CanvasPreview.images、videos、audios 是实际输入，CanvasInput.sources 保留完整的原始主体。切换模型时保留原始绑定，预览有 problem 时不能提交。
+- 关键帧由 SubjectFrames 使用已配置的 FFmpeg 生成。预览 frames 为有序的 {sourceId,name,sha256,jpeg}，jpeg 为临时 Base64。fields.images 中的 keyframe:<sha256> 是本次请求内的标记。手动提交须另传 confirmedFrames:[{sourceId,sha256}]，服务端重新解析并比对。自主模式在已授权任务中使用 preview.confirmations()，禁止将该授权带回普通模式。
+- 临时输入和输出文件在提帧后释放。生成任务的私有 generation_snapshot.frames 只记主体 ID 与摘要，HTTP 执行期间从 CreatedTask.frames 读取本次确认的字节，不创建素材或工作区文件。#96 在 MediaTaskService.createTaskRow 的任务持有事务中可使用 preview.frames() 的 jpeg 写入对象存储，以 sourceId 对应原视频主体及 preview.images() 中的顺序和用途。不能将关键帧标记作为可读取的存储路径。
+- 回归用例在 tests/e2e/react/subjectVideoInput.spec.ts，使用测试供应商核对实际请求、普通助手确认、拒绝、首帧冲突、专属音色和无声镜头。
