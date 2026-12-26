@@ -78,6 +78,13 @@ public class DeclarativeMediaProviderEngine {
     }
 
     private SubjectFrames subjectFrames;
+    private GenerationInputs generationInputs;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void setGenerationInputs(GenerationInputs inputs) {
+        this.generationInputs = inputs;
+    }
+
 
     @org.springframework.beans.factory.annotation.Autowired
     void setSubjectFrames(SubjectFrames subjectFrames) {
@@ -407,7 +414,8 @@ public class DeclarativeMediaProviderEngine {
         if (!format.isBlank()) {
             validateInputFormat(endpoint);
             CloudMediaInputs inputs = new CloudMediaInputs(workspaceFiles, userId,
-                    pinnedTask == null ? null : pinnedTask.getProjectId(), frames);
+                    pinnedTask == null ? null : pinnedTask.getProjectId(), frames,
+                    pinnedTask == null || generationInputs == null ? null : path -> generationInputs.open(pinnedTask, path));
             String serviceUrl = baseUrl;
             editImage = inputs.prepare(format, mediaType, requestPayload, vars,
                     image -> uploadReference(checkedRequestUrl(serviceUrl, "/uploads/images"), auth, image, vars, provider.getConfig()));

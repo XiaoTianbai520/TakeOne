@@ -6,7 +6,7 @@ import { placeFixtures, uploadFixture } from "./placement";
 
 const pixel = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
 
-export async function recordingProvider() {
+export async function recordingProvider(waitForOutput?: Promise<void>) {
   const requests: Record<string, unknown>[] = [];
   const shots: object[] = [];
   const server = createServer(async (req, res) => {
@@ -28,6 +28,7 @@ export async function recordingProvider() {
       return;
     }
     requests.push(JSON.parse(raw));
+    await waitForOutput;
     res.setHeader("Content-Type", "application/json");
     res.end(JSON.stringify(req.url === "/video"
       ? { videos: [readFileSync("tests/e2e/react/fixtures/blue.mp4").toString("base64")] }
