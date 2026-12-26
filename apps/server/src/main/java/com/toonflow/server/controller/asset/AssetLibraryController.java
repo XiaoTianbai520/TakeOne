@@ -21,7 +21,6 @@ import com.toonflow.server.service.asset.AssetDtos.FolderTree;
 import com.toonflow.server.service.asset.AssetDtos.FolderView;
 import com.toonflow.server.service.asset.AssetDtos.PartsRequest;
 import com.toonflow.server.service.asset.AssetDtos.PartsResponse;
-import com.toonflow.server.service.asset.AssetDtos.SaveGeneratedAssetRequest;
 import com.toonflow.server.service.asset.AssetDtos.TagList;
 import com.toonflow.server.service.asset.AssetDtos.TextContent;
 import com.toonflow.server.service.asset.AssetDtos.AssetUseResult;
@@ -33,7 +32,6 @@ import com.toonflow.server.service.asset.AssetDtos.UploadSessionView;
 import com.toonflow.server.service.asset.AssetContentUpdateService;
 import com.toonflow.server.service.asset.AssetLibraryService;
 import com.toonflow.server.service.asset.AssetCopyService;
-import com.toonflow.server.service.asset.AssetWorkflowService;
 import com.toonflow.server.service.asset.UploadHistoryService;
 import com.toonflow.server.service.asset.GenerationHistoryService;
 import com.toonflow.server.service.asset.GenerationReferences;
@@ -46,7 +44,6 @@ import java.io.InputStream;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
-import java.util.Map;
 import org.springframework.http.CacheControl;
 import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
@@ -80,11 +77,10 @@ public class AssetLibraryController {
     private final GenerationHistoryService history;
     private final GenerationReferences references;
     private final AssetContentUpdateService contentUpdateService;
-    private final AssetWorkflowService workflowService;
     private final UserIdentity identity;
 
     public AssetLibraryController(AssetLibraryService service, AssetCopyService copyService,
-            AssetContentUpdateService contentUpdateService, AssetWorkflowService workflowService,
+            AssetContentUpdateService contentUpdateService,
             UserIdentity identity, UploadHistoryService uploads, GenerationHistoryService history,
             GenerationReferences references) {
         this.references = references;
@@ -93,7 +89,6 @@ public class AssetLibraryController {
         this.service = service;
         this.copyService = copyService;
         this.contentUpdateService = contentUpdateService;
-        this.workflowService = workflowService;
         this.identity = identity;
     }
 
@@ -192,17 +187,19 @@ public class AssetLibraryController {
             @RequestParam(required = false) String sort,
             @RequestParam(required = false) String cursor,
             @RequestParam(required = false) Integer page,
-            @RequestParam(required = false) Integer size,
-            @RequestParam(required = false) String profileId) {
+            @RequestParam(required = false) Integer size) {
         long userId = identity.resolve(request);
+        if (request.getParameterMap().containsKey("profileId")) {
+            throw new IllegalArgumentException("不支持的素材参数 profileId");
+        }
         return ApiResponse.success(service.list(userId, scope, projectId, folderId, view, mediaTypes, tags, q, sort,
-                cursor, page, size, profileId));
+                cursor, page, size));
     }
 
     @GetMapping("/assets/{id}")
-    public ApiResponse<Map<String, Object>> get(HttpServletRequest request, @PathVariable String id) {
+    public ApiResponse<AssetView> get(HttpServletRequest request, @PathVariable String id) {
         long userId = identity.resolve(request);
-        return ApiResponse.success(workflowService.getAssetDetail(userId, id));
+        return ApiResponse.success(service.getAsset(userId, id));
     }
 
     /**
@@ -213,22 +210,6 @@ public class AssetLibraryController {
     public ApiResponse<AssetUseResult> use(HttpServletRequest request, @PathVariable String id) {
         long userId = identity.resolve(request);
         return ApiResponse.success(service.markAssetUsed(userId, id));
-    }
-
-    /**
-     * #35 按素材保存的上游工作流快照复用为当前用户可编辑的个人草稿。
-     * 幂等键可来自 {@code Idempotency-Key} 请求头或请求体 {@code idempotencyKey}；重复请求重放同一草稿。
-     */
-    @PostMapping("/assets/{id}/workflow/reuse")
-    public ApiResponse<Map<String, Object>> reuseWorkflow(HttpServletRequest request, @PathVariable String id,
-            @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
-            @RequestBody(required = false) Map<String, Object> body) {
-        long userId = identity.resolve(request);
-        String key = idempotencyKey;
-        if ((key == null || key.isBlank()) && body != null && body.get("idempotencyKey") != null) {
-            key = String.valueOf(body.get("idempotencyKey"));
-        }
-        return ApiResponse.success(workflowService.reuse(userId, id, key));
     }
 
     @GetMapping("/assets/{id}/content")
@@ -297,25 +278,7 @@ public class AssetLibraryController {
         return ApiResponse.success(service.updateAsset(userId, id, body));
     }
 
-    /**
-     * #57 节点保存生成产物：保存到当前空间时原地精选，跨空间时按授权复制独立副本；
-     * preserveWorkflow 默认 false，仅显式 true 时补存/复制脱敏上游工作流快照。
-     */
-    @PostMapping("/assets/{id}/save")
-    public ApiResponse<AssetView> saveGenerated(HttpServletRequest request, @PathVariable String id,
-            @RequestBody(required = false) SaveGeneratedAssetRequest body) {
-        long userId = identity.resolve(request);
-        return ApiResponse.success(service.saveGeneratedAsset(userId, id, body));
-    }
-
-    /** #57 生成之后再决定保存上游工作流：按当前用户权限校验后补存脱敏快照，已有快照幂等复用。 */
-    @PostMapping("/assets/{id}/workflow/snapshot")
-    public ApiResponse<AssetView> workflowSnapshot(HttpServletRequest request, @PathVariable String id) {
-        long userId = identity.resolve(request);
-        return ApiResponse.success(service.attachWorkflowSnapshot(userId, id));
-    }
-
-    /** 批量收藏/取消收藏/移动/增删标签/删除（#24）：逐项鉴权并返回每一项的结果。 */
+    /** 批量移动/增删标签/删除（#24）：逐项鉴权并返回每一项的结果。 */
     @PostMapping("/assets/batch")
     public ApiResponse<BatchResult> batch(HttpServletRequest request,
             @RequestBody(required = false) BatchAssetsRequest body) {

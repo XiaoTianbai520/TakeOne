@@ -138,7 +138,7 @@ public class GenerationHistoryService {
     static ObjectNode publicParameters(JsonNode parameters) {
         var result = JsonNodeFactory.instance.objectNode();
         for (String field : List.of("size", "ratio", "n", "duration", "resolution", "generateAudio", "voice",
-                "speed", "volume", "pitch", "language", "format", "sampleRate", "negativePrompt", "seed", "steps")) {
+                "speed", "volume", "pitch", "language", "format", "sampleRate", "referenceAudioTranscript", "negativePrompt", "seed", "steps")) {
             JsonNode value = parameters.path(field);
             if (value.isTextual() || value.isNumber() || value.isBoolean()) result.set(field, value);
         }

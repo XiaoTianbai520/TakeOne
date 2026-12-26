@@ -161,29 +161,28 @@ class AgentLibraryReuseRuntimeIntegrationTest extends AbstractServerIntegrationT
                 .satisfies(ex -> assertThat(((BusinessException) ex).getStatus()).isEqualTo(404));
 
         // 整理：移动 + 乐观锁改名；过期版本 409 且不覆盖已存内容；他人整理私人素材 404
-        JsonNode moved = json(aliceToolkit.organizeLibraryAsset("move", imageId, 1L, null, personalFolder, null, null));
+        JsonNode moved = json(aliceToolkit.organizeLibraryAsset("move", imageId, 1L, null, personalFolder, null));
         assertThat(moved.path("asset").path("folderId").asText()).isEqualTo(personalFolder);
         assertThat(moved.path("asset").path("version").asLong()).isEqualTo(2);
         String renamed = "工具主视觉-已改名-" + marker() + ".png";
-        assertThatThrownBy(() -> aliceToolkit.organizeLibraryAsset("rename", imageId, 1L, renamed, null, null, null))
+        assertThatThrownBy(() -> aliceToolkit.organizeLibraryAsset("rename", imageId, 1L, renamed, null, null))
                 .isInstanceOf(BusinessException.class)
                 .satisfies(ex -> assertThat(((BusinessException) ex).getStatus()).isEqualTo(409));
         assertThat(assetLibraryService.getAsset(aliceId, imageId).name()).isEqualTo(imageName);
-        JsonNode renamedNode = json(aliceToolkit.organizeLibraryAsset("rename", imageId, 2L, renamed, null, null, null));
+        JsonNode renamedNode = json(aliceToolkit.organizeLibraryAsset("rename", imageId, 2L, renamed, null, null));
         assertThat(renamedNode.path("asset").path("name").asText()).isEqualTo(renamed);
         assertThat(renamedNode.path("asset").path("version").asLong()).isEqualTo(3);
         JsonNode tagged = json(aliceToolkit.organizeLibraryAsset("tag", imageId, 3L, null, null,
-                List.of("主视觉", "角色"), null));
+                List.of("主视觉", "角色")));
         assertThat(tagged.path("asset").path("tags").toString()).contains("主视觉").contains("角色");
-        JsonNode faved = json(aliceToolkit.organizeLibraryAsset("favorite", imageId, 4L, null, null, null, true));
-        assertThat(faved.path("asset").path("favorite").asBoolean()).isTrue();
-        // 个人收藏不改共享元数据，version 保持 4。
-        assertThat(faved.path("asset").path("version").asLong()).isEqualTo(4);
-        assertThatThrownBy(() -> bobToolkit.organizeLibraryAsset("rename", imageId, 4L, "被篡改.png", null, null, null))
+        assertThatThrownBy(() -> aliceToolkit.organizeLibraryAsset("favorite", imageId, 4L, null, null, null))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThat(assetLibraryService.getAsset(aliceId, imageId).version()).isEqualTo(4);
+        assertThatThrownBy(() -> bobToolkit.organizeLibraryAsset("rename", imageId, 4L, "被篡改.png", null, null))
                 .isInstanceOf(BusinessException.class)
                 .satisfies(ex -> assertThat(((BusinessException) ex).getStatus()).isEqualTo(404));
         assertThat(assetLibraryService.getAsset(aliceId, imageId).name()).isEqualTo(renamed);
-        assertThatThrownBy(() -> aliceToolkit.organizeLibraryAsset("favorite", "../../etc/passwd", 1L, null, null, null, true))
+        assertThatThrownBy(() -> aliceToolkit.organizeLibraryAsset("rename", "../../etc/passwd", 1L, "bad.png", null, null))
                 .isInstanceOf(BusinessException.class)
                 .satisfies(ex -> assertThat(((BusinessException) ex).getStatus()).isEqualTo(404));
 
@@ -490,29 +489,11 @@ class AgentLibraryReuseRuntimeIntegrationTest extends AbstractServerIntegrationT
 
         // cutover 态旧个人素材目录查询与磁盘素材选择被拒绝，不读取或回退旧本地目录
         MentionSourceService mentionSource = bean(MentionSourceService.class);
-        assertThatThrownBy(() -> mentionSource.query(aliceId, project, "assets", null, null, null, null,
-                null, null, 50, null, null))
-                .isInstanceOf(BusinessException.class)
-                .satisfies(exception -> {
-                    BusinessException business = (BusinessException) exception;
-                    assertThat(business.getStatus()).isEqualTo(400);
-                });
-        // 新版素材库作用域查询保持可用
-        Object scopedAssets = mentionSource.query(aliceId, project, "assets", null, null, null, null,
-                null, null, 50, "personal", null);
-        assertThat(String.valueOf(scopedAssets)).contains(assetId);
-        // selectAsset 无 assetId 的旧 path 读盘路径同样拒绝
-        assertThatThrownBy(() -> mentionSource.query(aliceId, project, "selectAsset", null, null, null,
-                "legacy-note.txt", null, null, 50, null, null))
-                .isInstanceOf(BusinessException.class)
-                .satisfies(exception -> {
-                    BusinessException business = (BusinessException) exception;
-                    assertThat(business.getStatus()).isEqualTo(400);
-                });
-        // 稳定 assetId 的新版素材库选择保持可用
-        Object selected = mentionSource.query(aliceId, project, "selectAsset", null, null, null, null,
-                null, null, 50, null, assetId);
-        assertThat(String.valueOf(selected)).contains(assetId);
+        for (String operation : List.of("assets", "selectAsset", "folders")) {
+            assertThatThrownBy(() -> mentionSource.query(aliceId, project, operation, null, null, null, null, null, 50))
+                    .isInstanceOf(BusinessException.class)
+                    .satisfies(ex -> assertThat(((BusinessException) ex).getStatus()).isEqualTo(400));
+        }
 
         WorkspaceToolkit workspaceToolkit = new WorkspaceToolkit(
                 context, bean(WorkspaceFileService.class), MAPPER);
@@ -681,11 +662,11 @@ class AgentLibraryReuseRuntimeIntegrationTest extends AbstractServerIntegrationT
         String renamedImage = "引用主视觉-已改名-" + marker() + ".png";
         AssetDtos.AssetView moved = assetLibraryService.updateAsset(aliceId, personalImageId,
                 new AssetDtos.UpdateAssetRequest(1L, renamedImage, MAPPER.getNodeFactory().textNode(personalFolder),
-                        null, null, null));
+                        null));
         assertThat(moved.version()).isEqualTo(2);
         String renamedNote = "引用设定-已改名-" + marker() + ".txt";
         assetLibraryService.updateAsset(aliceId, personalNoteId,
-                new AssetDtos.UpdateAssetRequest(1L, renamedNote, null, null, null, null));
+                new AssetDtos.UpdateAssetRequest(1L, renamedNote, null, null));
         Msg reopened = service.buildUserMsg(aliceId, null, prompt, null, MAPPER.readTree(mentionsJson));
         String reopenedText = reopened.getTextContent();
         assertThat(reopenedText).contains("@" + renamedImage).doesNotContain(personalName);

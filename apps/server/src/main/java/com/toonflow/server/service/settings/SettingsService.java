@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.toonflow.server.common.BusinessException;
+import com.toonflow.server.common.ModelFields;
 import com.toonflow.server.entity.AiLanguageProvider;
 import com.toonflow.server.entity.AiMediaProvider;
 import com.toonflow.server.entity.SysSetting;
@@ -81,7 +82,7 @@ public class SettingsService {
             value.put("apiUrl", provider.getApiUrl());
             value.put("apiKey", provider.getApiKey());
             value.put("protocol", provider.getProtocol());
-            value.set("models", provider.getModels());
+            value.set("models", ModelFields.visibleModels(provider.getModels()));
             value.put("enabled", provider.getEnabled());
         }
         if (!providers.isEmpty()) {
@@ -94,7 +95,7 @@ public class SettingsService {
             ObjectNode value = mediaProviders.putObject(provider.getProviderId());
             value.set("config", provider.getConfig());
             value.put("enabled", provider.getEnabled());
-            value.set("models", provider.getModels());
+            value.set("models", ModelFields.visibleModels(provider.getModels()));
         }
         if (!mediaProviders.isEmpty()) {
             settings.set("mediaProviders", mediaProviders);
@@ -153,9 +154,17 @@ public class SettingsService {
             setting.setUpdatedAt(now);
             settingMapper.insert(setting);
         });
+        // 设置按账号全量保存。只改主题、凭据等无关字段时，保留数据库中原有的模型定义。
+        var existingLanguages = new java.util.HashMap<String, JsonNode>();
+        for (var previous : languageMapper.selectList(new LambdaQueryWrapper<AiLanguageProvider>()
+                .eq(AiLanguageProvider::getUserId, userId))) {
+            existingLanguages.put(previous.getProviderId(), previous.getModels());
+        }
         languageMapper.delete(new LambdaQueryWrapper<AiLanguageProvider>()
                 .eq(AiLanguageProvider::getUserId, userId));
         for (AiLanguageProvider provider : languages) {
+            JsonNode stored = existingLanguages.get(provider.getProviderId());
+            if (provider.getModels().equals(ModelFields.visibleModels(stored))) provider.setModels(stored);
             provider.setUserId(userId);
             provider.setUpdatedAt(now);
             languageMapper.insert(provider);
@@ -163,7 +172,7 @@ public class SettingsService {
         for (AiMediaProvider provider : installed) {
             JsonNode value = media.path(provider.getProviderId());
             // models 仅作当前目录的只读回显，避免伪造能力被当成成功保存。
-            if (value.has("models")) requireMatchingModels(value.get("models"), provider.getModels());
+            if (value.has("models")) requireMatchingModels(value.get("models"), ModelFields.visibleModels(provider.getModels()));
             require(!value.has("capabilities") && !value.has("verifiedModes"));
             // 完整覆盖配置时保留源码、revision、模型定义；安装/删除属于供应商模块。
             AiMediaProvider update = new AiMediaProvider();
@@ -220,6 +229,8 @@ public class SettingsService {
         settings.path("mediaProviders").properties().forEach(entry -> {
             require(!entry.getKey().isBlank() && entry.getKey().length() <= 64 && entry.getValue().isObject());
             JsonNode value = entry.getValue();
+            ModelFields.rejectPricing(value);
+            value.path("models").forEach(ModelFields::rejectPricing);
             require(!value.has("config") || value.get("config").isObject());
             require(!value.has("enabled") || value.get("enabled").isBoolean());
             require(!value.has("models") || value.get("models").isArray());
@@ -235,6 +246,7 @@ public class SettingsService {
         Set<String> ids = new HashSet<>();
         for (JsonNode item : value) {
             require(item.isObject());
+            ModelFields.rejectPricing(item);
             String id = requiredText(item, "id", 64);
             require(id.matches("[a-zA-Z0-9][a-zA-Z0-9._-]*") && ids.add(id));
             String protocol = requiredText(item, "protocol", 32);
@@ -248,6 +260,7 @@ public class SettingsService {
             require(item.path("models").isArray());
             Set<String> modelIds = new HashSet<>();
             for (JsonNode model : item.get("models")) {
+                ModelFields.rejectPricing(model);
                 require(model.isObject() && modelIds.add(requiredText(model, "id", Integer.MAX_VALUE)));
                 optionalText(model, "label", model.get("id").textValue(), Integer.MAX_VALUE);
                 for (String key : List.of("contextWindow", "maxOutputTokens")) {
