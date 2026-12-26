@@ -38,6 +38,7 @@ export function setSession(user: AuthUser | null, announce = true) {
 
 api.interceptors.response.use(undefined, error => {
   if (axios.isAxiosError(error) && error.response?.status === 401 &&
+      !(error.config?.url === "/api/auth/password" && error.response.data?.data?.code === "INVALID_CREDENTIALS") &&
       !["/api/auth/login", "/api/auth/register", "/api/auth/me"].includes(error.config?.url ?? "")) {
     setSession(null);
   }
