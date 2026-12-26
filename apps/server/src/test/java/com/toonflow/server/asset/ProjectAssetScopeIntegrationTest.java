@@ -175,6 +175,136 @@ class ProjectAssetScopeIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(detail.data().path("sampleRateHz").asInt()).isEqualTo(8000);
     }
 
+    private static final String PLACEMENTS = "/api/asset-library/placements";
+
+    @Test
+    void placementRequiresConfirmationAndRetainsIndependentContent() throws Exception {
+        long source = createProject(alice, "个人素材");
+        long target = createProject(alice, "第二集");
+        addMember(alice, target, bobName, "editor");
+        byte[] bytes = png(27, 18, Color.GREEN);
+        JsonNode upload = privateUpload(alice, source, "夏禾.png", bytes);
+        String id = upload.path("id").asText();
+        Map<String, Object> request = Map.of("projectId", target, "path", "new.json", "create", true,
+                "idempotencyKey", marker(), "sources", List.of(Map.of("id", id, "version", 1)));
+        assertThat(bob.request("POST", PLACEMENTS + "/prepare", request).status()).isEqualTo(404);
+        var plan = alice.request("POST", PLACEMENTS + "/prepare", request);
+        assertThat(plan.status()).as(plan.raw()).isEqualTo(200);
+        assertThat(plan.data().path("projectName").asText()).startsWith("第二集");
+        assertThat(plan.data().path("memberCount").asLong()).isEqualTo(2);
+        assertThat(plan.data().path("sharing").asBoolean()).isTrue();
+        Map<String, Object> commit = Map.of("token", plan.dataText("token"), "confirm", true);
+        assertThat(bob.request("POST", PLACEMENTS, commit).status()).isEqualTo(404);
+        assertThat(alice.request("POST", PLACEMENTS, Map.of("token", plan.dataText("token"))).status()).isEqualTo(400);
+        String path = "/api/workspaces/files/read?projectId=" + target + "&path=";
+        assertThat(api(alice, "GET", path + "new.json", null, null).status()).isEqualTo(404);
+        var result = alice.request("POST", PLACEMENTS, commit);
+        assertThat(result.status()).as(result.raw()).isEqualTo(200);
+        assertThat(alice.request("POST", PLACEMENTS, commit).data()).isEqualTo(result.data());
+        JsonNode canvas = api(bob, "GET", path + "new.json", null, null).json();
+        assertThat(canvas.path("nodes")).hasSize(1);
+        assertThat(canvas.toString()).doesNotContain(id, "objectKey");
+        JsonNode node = canvas.path("nodes").get(0);
+        assertThat(node.at("/data/label").asText()).isEqualTo("夏禾");
+        String url = node.at("/data/outputs/image/value/url").asText();
+        assertOk(confirmedDelete(alice, id));
+        assertBytesEqual(api(bob, "GET", path + url, null, null).body(), bytes);
+        assertForbidden(api(admin, "GET", path + url, null, null));
+    }
+
+    @Test
+    void placementSerializesConcurrentNamesAndProtectsExistingEdits() throws Exception {
+        long project = createProject(alice, "并发放入");
+        byte[] bytes = png(37, 28, Color.MAGENTA);
+        String id = privateUpload(alice, project, "夏禾.png", bytes).path("id").asText();
+        var source = Map.of("id", id, "version", 1);
+        String read = "/api/workspaces/files/read?projectId=" + project + "&path=scene.json";
+        String write = "/api/workspaces/files/write?projectId=" + project + "&path=scene.json";
+        var initial = Map.of("projectId", project, "path", "scene.json", "create", true,
+                "idempotencyKey", marker(), "sources", List.of(source));
+        var prepared = alice.request("POST", PLACEMENTS + "/prepare", initial);
+        assertThat(prepared.status()).as(prepared.raw()).isEqualTo(200);
+        assertThat(alice.request("POST", PLACEMENTS + "/prepare", initial).data()).isEqualTo(prepared.data());
+        var changed = new LinkedHashMap<String, Object>(initial);
+        changed.put("path", "other.json");
+        assertThat(alice.request("POST", PLACEMENTS + "/prepare", changed).status()).isEqualTo(409);
+        var first = alice.request("POST", PLACEMENTS, Map.of("token", prepared.dataText("token"), "confirm", true));
+        assertThat(first.status()).as(first.raw()).isEqualTo(200);
+        var next = new LinkedHashMap<String, Object>(initial);
+        next.put("create", false);
+        next.put("idempotencyKey", marker());
+        next.put("expectedRevision", first.dataText("revision"));
+        var stale = alice.request("POST", PLACEMENTS + "/prepare", next);
+        next.remove("expectedRevision");
+        next.put("idempotencyKey", marker());
+        var second = alice.request("POST", PLACEMENTS + "/prepare", next);
+        next.put("idempotencyKey", marker());
+        var third = alice.request("POST", PLACEMENTS + "/prepare", next);
+        try (var executor = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
+            var futures = List.of(second, third, second).stream().map(plan -> executor.submit(() ->
+                    alice.request("POST", PLACEMENTS, Map.of("token", plan.dataText("token"), "confirm", true)))).toList();
+            for (var future : futures) {
+                var result = future.get();
+                assertThat(result.status()).as(result.raw()).isEqualTo(200);
+            }
+            assertThat(futures.get(0).get().data()).isEqualTo(futures.get(2).get().data());
+        }
+        assertThat(alice.request("POST", PLACEMENTS, Map.of("token", stale.dataText("token"), "confirm", true))
+                .status()).isEqualTo(409);
+        JsonNode document = api(alice, "GET", read, null, null).json();
+        assertThat(document.path("nodes")).hasSize(3);
+        assertThat(document.at("/nodes/0/data/label").asText()).isEqualTo("夏禾");
+        assertThat(document.at("/nodes/1/data/label").asText()).isEqualTo("夏禾 1");
+        assertThat(document.at("/nodes/2/data/label").asText()).isEqualTo("夏禾 2");
+        String media = document.at("/nodes/0/data/outputs/image/value/url").asText();
+        assertThat(document.at("/nodes/1/data/outputs/image/value/url").asText()).isNotEqualTo(media);
+        var duplicate = document.toString().replace("夏禾 1", "夏禾").replaceFirst("imageNode", "textNode");
+        assertThat(api(alice, "PUT", write, duplicate.getBytes(StandardCharsets.UTF_8), "application/octet-stream")
+                .status()).isEqualTo(400);
+        var forged = document.toString().replace(media, "assets/canvas-media/" + java.util.UUID.randomUUID());
+        assertThat(api(alice, "PUT", write, forged.getBytes(StandardCharsets.UTF_8), "application/octet-stream")
+                .status()).isEqualTo(400);
+        assertThat(api(alice, "GET", read, null, null).json()).isEqualTo(document);
+        assertThat(alice.request("POST", "/api/workspaces/files/copy",
+                Map.of("projectId", project, "path", "scene.json", "target", "copy.json")).status()).isEqualTo(200);
+        assertThat(alice.request("DELETE", "/api/workspaces/files/remove",
+                Map.of("projectId", project, "path", "scene.json")).status()).isEqualTo(200);
+        assertOk(confirmedDelete(alice, id));
+        String url = "/api/workspaces/files/read?projectId=" + project + "&path=" + media;
+        assertBytesEqual(api(alice, "GET", url, null, null).body(), bytes);
+        assertThat(alice.request("DELETE", "/api/workspaces/files/remove",
+                Map.of("projectId", project, "path", "copy.json")).status()).isEqualTo(200);
+        assertThat(api(alice, "GET", url, null, null).status()).isEqualTo(404);
+    }
+
+    @Test
+    void placementRejectsChangedAudienceOrRevokedSourceAccess() throws Exception {
+        long source = createProject(alice, "素材来源");
+        addMember(alice, source, bobName, "editor");
+        long target = createProject(bob, "故事板");
+        String id = privateUpload(bob, source, "林川.png", png(40, 23, Color.BLUE)).path("id").asText();
+        var request = new LinkedHashMap<String, Object>();
+        request.put("projectId", target);
+        request.put("path", "test.json");
+        request.put("create", true);
+        request.put("idempotencyKey", marker());
+        request.put("sources", List.of(Map.of("id", id, "version", 2)));
+        assertThat(bob.request("POST", PLACEMENTS + "/prepare", request).status()).isEqualTo(409);
+        request.put("sources", List.of(Map.of("id", id, "version", 1)));
+        var plan = bob.request("POST", PLACEMENTS + "/prepare", request);
+        addMember(bob, target, carolName, "manager");
+        assertThat(bob.request("POST", PLACEMENTS, Map.of("token", plan.dataText("token"), "confirm", true))
+                .status()).isEqualTo(409);
+        request.put("idempotencyKey", marker());
+        var next = bob.request("POST", PLACEMENTS + "/prepare", request);
+        assertThat(alice.request("DELETE", "/api/workspaces/projects/" + source + "/members/" + bobId,
+                null).status()).isEqualTo(200);
+        assertThat(bob.request("POST", PLACEMENTS, Map.of("token", next.dataText("token"), "confirm", true))
+                .status()).isEqualTo(403);
+        assertThat(bob.request("GET", "/api/workspaces/files/stat?projectId=" + target + "&path=test.json",
+                null).status()).isEqualTo(404);
+    }
+
     private JsonNode privateUpload(TestHttp actor, long projectId, String name, byte[] bytes) throws Exception {
         var request = Map.of("scope", "project", "projectId", projectId, "fileName", name, "mimeType", "image/png",
                 "sizeBytes", bytes.length, "idempotencyKey", java.util.UUID.randomUUID().toString());

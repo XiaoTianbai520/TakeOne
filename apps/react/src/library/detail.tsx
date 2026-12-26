@@ -1,4 +1,5 @@
 import { Modal } from "@heroui/react";
+import { PlacementButton } from "./placement";
 import { useQuery } from "@tanstack/react-query";
 import { Download } from "lucide-react";
 import { errorText, request } from "../session";
@@ -47,7 +48,8 @@ function UploadInfo({ item }: { item: Upload }) {
           <dd className="wrap-anywhere">{value}</dd>
         </div>)}
       </dl>
-      <footer className="shrink-0 border-t border-border p-5">
+      <footer className="grid shrink-0 gap-2 border-t border-border p-5">
+        <PlacementButton sources={[item]} />
         <a className="flex items-center justify-center gap-2 rounded-full bg-accent p-2 text-sm text-accent-foreground"
           href={raw} download={name}><Download size={16} />下载</a>
       </footer>

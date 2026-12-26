@@ -7,6 +7,7 @@ import { errorText, request, useUser } from "../session";
 import { UploadDetail } from "./detail";
 import { assetUrl, mediaNames, uploadsKey, uploadsUrl, type Upload } from "./upload";
 import { UploadButton } from "./uploadButton";
+import { CloseLibrary, PlacementButton } from "./placement";
 import "./library.css";
 
 const dateLabel = new Intl.DateTimeFormat("zh-CN", { year: "numeric", month: "long", day: "numeric" });
@@ -15,12 +16,13 @@ type LibraryProps = { projectId?: number };
 type UploadPage = { items: Upload[]; total: number; page: number; size: number };
 
 export function LibraryButton({ compact, projectId }: LibraryProps & { compact?: boolean }) {
-  return <Modal>
-    <Button variant="ghost" aria-label="素材库" isIconOnly={compact} fullWidth={!compact}
+  const [open, setOpen] = useState(false);
+  return <CloseLibrary value={() => setOpen(false)}>
+    <Button variant="ghost" aria-label="素材库" onPress={() => setOpen(true)} isIconOnly={compact} fullWidth={!compact}
       className={compact ? "" : "justify-start rounded-xl"}>
       <Images size={18} />{!compact && "素材库"}
     </Button>
-    <Modal.Backdrop variant="opaque">
+    <Modal.Backdrop isOpen={open} onOpenChange={setOpen} variant="opaque">
       <Modal.Container placement="center">
         <Modal.Dialog aria-label="素材库" className="libraryDialog">
           <Modal.CloseTrigger aria-label="关闭素材库" />
@@ -34,7 +36,7 @@ export function LibraryButton({ compact, projectId }: LibraryProps & { compact?:
         </Modal.Dialog>
       </Modal.Container>
     </Modal.Backdrop>
-  </Modal>;
+  </CloseLibrary>;
 }
 
 function Uploads({ projectId }: LibraryProps) {
@@ -109,6 +111,7 @@ function Browser({ projectId, projects, membership }: LibraryProps & { projects:
     <footer className="flex h-16 shrink-0 items-center gap-3 border-t border-border px-7 text-sm">
       <span role="status">已选 {selected.length} 份</span>
       {!!selected.length && <Button size="sm" variant="ghost" onPress={() => select([])}>清空选择</Button>}
+      {!!selected.length && <PlacementButton sources={selected} />}
     </footer>
     {detail && <UploadDetail id={detail} close={() => inspect(undefined)} />}
   </>;
