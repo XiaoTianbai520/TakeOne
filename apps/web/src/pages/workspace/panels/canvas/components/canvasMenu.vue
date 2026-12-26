@@ -62,11 +62,12 @@
 import { v4 } from "uuid";
 import axios from "axios";
 import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch, type ShallowRef } from "vue";
-import { useVueFlow, type FlowExportObject } from "@vue-flow/core";
+import { useVueFlow } from "@vue-flow/core";
 import { ElMessage, ElMessageBox, type DropdownInstance, type FilterNodeMethodFunction, type InputInstance, type LoadFunction, type TreeInstance } from "element-plus";
 import { IconVector, IconCheck, IconChevronDown, IconChevronUp, IconChevronRight, IconDots, IconFolder, IconFolderOpen, IconFolderPlus, IconPlus, IconSearch } from "@tabler/icons-vue";
 import useWorkspaceFiles from "@/lib/workspaceFiles";
-import { getCanvasAssetDirectories, isCanvasFile, readCanvasSnapshot } from "@/pages/workspace/canvasFile";
+import { readCanvasDocument } from "@/lib/canvasDocument";
+import { getCanvasAssetDirectories, isCanvasFile } from "@/pages/workspace/canvasFile";
 
 const props = withDefaults(defineProps<{
   active?: boolean;
@@ -349,11 +350,9 @@ async function applyCanvas(canvasId: string, directory: string, signal?: AbortSi
     return;
   }
   await props.flushSave();
-  const snapshot = await readCanvasSnapshot(useWorkspaceFiles(directory), nextCanvas.id, signal);
+  const snapshot = await readCanvasDocument(useWorkspaceFiles(directory), nextCanvas.id, signal);
   checkCanvasDirectory(directory, signal);
-  const data = JSON.parse(snapshot.text) as Partial<Pick<FlowExportObject, "nodes" | "edges" | "viewport">> & { toonflowCanvas?: boolean } | null;
-  if (data?.toonflowCanvas !== true || !Array.isArray(data.nodes) || !Array.isArray(data.edges) || !data.viewport
-    || ![data.viewport.x, data.viewport.y, data.viewport.zoom].every(Number.isFinite) || data.viewport.zoom <= 0) throw new Error("画布文件格式无效");
+  const data = snapshot.document;
   // 旧画布可能保存了临时导出进度，重新打开时任务已不存在。
   for (const node of data.nodes) if (["videoNode", "remote-videoNode"].includes(node.type ?? "") && node.data) delete node.data.exportProgress;
   // 应用画布数据时暂时清空文件名，避免初始化触发自动保存。

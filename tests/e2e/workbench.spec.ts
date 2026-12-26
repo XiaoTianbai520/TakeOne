@@ -598,6 +598,112 @@ test("画布自动保存文本节点，重新打开能恢复正文", async ({ pa
   await expect(page.getByLabel("文本内容", { exact: true })).toHaveText(text);
 });
 
+test("画布超过文本快照上限时仍能编辑、保存并重开", async ({ page }) => {
+  test.setTimeout(90000);
+  await register(page);
+  const project = await page.request.post("/api/workspaces/projects", { data: { name: "长篇分镜" } });
+  await expect(project).toBeOK();
+  const projectId = (await project.json()).data.id;
+  const path = "长篇.json";
+  const textPath = "assets/opening/content.md";
+  const text = "第一幕，清晨。";
+  const prompt = "幕".repeat(7 * 1024 * 1024);
+  const node = { id: "opening", type: "textNode", position: { x: 125, y: 80 }, data: { label: "开场", textPath, prompt } };
+  const canvas = { toonflowCanvas: true, nodes: [node], edges: [], viewport: { x: 0, y: 0, zoom: 1 } };
+  const put = async (target: string, data: string) => {
+    const response = await page.request.put("/api/workspaces/files/write", {
+      params: { projectId, path: target, exclusive: true }, headers: { "Content-Type": "application/octet-stream" }, data: Buffer.from(data),
+    });
+    await expect(response).toBeOK();
+    return (await response.json()).data;
+  };
+  await put(textPath, text);
+  const original = await put(path, JSON.stringify(canvas));
+  const firstSave = page.waitForResponse(response => {
+    const url = new URL(response.url());
+    return url.searchParams.get("path") === path && url.searchParams.get("expectedRevision") === original.sha256;
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "打开项目 长篇分镜" }).click();
+  await expect(page.getByLabel("文本内容", { exact: true })).toHaveText(text);
+  await page.getByRole("button", { name: "添加节点", exact: true }).click();
+  await page.getByRole("menuitem", { name: "文本", exact: true }).click();
+  expect((await firstSave).status()).toBe(200);
+  await page.goto("/#/home");
+  const open = page.getByRole("button", { name: "打开项目 长篇分镜" });
+  await expect(open).toBeVisible();
+  const response = await page.request.get("/api/workspaces/files/read", { params: { projectId, path } });
+  await expect(response).toBeOK();
+  const updated = await response.json();
+  expect(updated.nodes).toHaveLength(2);
+  const opening = updated.nodes.find((item: { id: string }) => item.id === "opening");
+  expect(opening.data.prompt === prompt).toBe(true);
+  expect(opening.position).toEqual(node.position);
+  expect(opening.data.textPath).toBe(textPath);
+  await open.click();
+  await expect(page.getByLabel("文本内容", { exact: true })).toHaveText(text);
+});
+
+test("画布并发编辑时两名成员使用同一版本，后保存者看到冲突且先保存的版本可重开", async ({ page, browser, baseURL }) => {
+  const path = "画布1.json";
+  const [created] = await Promise.all([
+    waitForWriteRequest(page, path, body => body.includes('"toonflowCanvas"')),
+    createProject(page, "共同分镜"),
+  ]);
+  const projectId = created.url.searchParams.get("projectId")!;
+  const editor = await browser.newPage({ baseURL });
+  try {
+    const { username } = await register(editor);
+    await expect(await page.request.post(`/api/workspaces/projects/${projectId}/members`, {
+      data: { username, role: "editor" },
+    })).toBeOK();
+    await editor.goto("/");
+    await editor.getByRole("button", { name: "打开项目 共同分镜" }).click();
+    for (const user of [page, editor]) {
+      await expect(user.getByRole("button", { name: "切换画布" })).toContainText("画布1");
+    }
+    await editor.getByRole("button", { name: "添加节点", exact: true }).click();
+    const [first] = await Promise.all([
+      waitForWriteRequest(editor, path, body => body.includes('"textPath"')),
+      editor.getByRole("menuitem", { name: "文本", exact: true }).click(),
+    ]);
+    const script = "第一幕，先保存的剧本。";
+    await editor.locator(".textContent").hover();
+    await editor.getByRole("button", { name: "编辑", exact: true }).click();
+    await Promise.all([
+      waitForWrite(editor, JSON.parse(first.body).nodes[0].data.textPath, body => body.trim() === script),
+      editor.getByRole("textbox", { name: "编辑文本内容" }).fill(script),
+    ]);
+    // 离开项目会冲刷首位成员仍在排队的画布自动保存，之后记录真正的基准版本。
+    await editor.goto("/#/home");
+    await expect(editor.getByRole("button", { name: "打开项目 共同分镜" })).toBeVisible();
+    const snapshot = async () => {
+      const response = await page.request.get("/api/workspaces/files/read", { params: { projectId, path, snapshot: true } });
+      await expect(response).toBeOK();
+      return (await response.json()).data;
+    };
+    const saved = await snapshot();
+    expect(JSON.parse(saved.text)).toEqual(JSON.parse(first.body));
+
+    await page.getByRole("button", { name: "添加节点", exact: true }).click();
+    const [conflict] = await Promise.all([
+      page.waitForResponse(response => new URL(response.url()).searchParams.get("path") === path && response.request().method() === "PUT"),
+      page.getByRole("menuitem", { name: "图片生成", exact: true }).click(),
+    ]);
+    expect(conflict.status()).toBe(409);
+    expect(new URL(conflict.url()).searchParams.get("expectedRevision")).toBe(first.url.searchParams.get("expectedRevision"));
+    const banner = page.getByRole("alert").filter({ hasText: "文件已在其他位置被修改" });
+    await expect(banner).toContainText(path);
+    expect(await snapshot()).toMatchObject({ revision: saved.revision, text: saved.text });
+    await banner.getByRole("button", { name: "载入最新版本" }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "载入最新版本" }).click();
+    await expect(banner).toBeHidden();
+    await expect(page.getByLabel("文本内容", { exact: true })).toHaveText(script);
+  } finally {
+    await editor.close();
+  }
+});
+
 async function waitForWrite(page: Page, path: string, matches: (body: string) => boolean) {
   return (await waitForWriteRequest(page, path, matches)).body;
 }
