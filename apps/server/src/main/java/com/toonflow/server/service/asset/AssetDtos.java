@@ -77,7 +77,7 @@ public final class AssetDtos {
         }
     }
 
-    private interface StrictAssetRequest {
+    interface StrictAssetRequest {
         @JsonAnySetter
         default void rejectUnknownField(String field, Object value) {
             throw new IllegalArgumentException("不支持的素材参数 " + field);

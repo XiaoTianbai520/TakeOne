@@ -4,6 +4,7 @@ import { AudioLines, Images, Video } from "lucide-react";
 import { useState } from "react";
 import { useProjects, type Project } from "../projects";
 import { errorText, request, useUser } from "../session";
+import { FolderPicker, PersonalButton, savedUrl } from "./personal";
 import { MediaDetail } from "./detail";
 import { generationUrl, type MediaItem, itemName } from "./history";
 import { assetUrl, mediaNames, uploadsKey, uploadsUrl } from "./upload";
@@ -31,12 +32,13 @@ export function LibraryButton({ compact, projectId }: LibraryProps & { compact?:
           <header className="flex items-center gap-8 border-b border-border px-7 py-5">
             <Modal.Heading className="text-lg font-semibold">素材库</Modal.Heading>
             <nav aria-label="素材来源" className="flex items-center gap-2">
-              {["生成历史", "我上传的"].map(label =>
+              {["生成历史", "我保存的", "我上传的"].map(label =>
                 <Button size="sm" key={label} aria-pressed={tab === label} onPress={() => setTab(label)}
                   variant={tab === label ? "secondary" : "ghost"}>{label}</Button>)}
             </nav>
           </header>
-          <ProjectMedia key={tab} projectId={projectId} generated={tab === "生成历史"} />
+          {tab === "我保存的" ? <Browser saved projects={[]} membership="" generated={false} />
+            : <ProjectMedia key={tab} projectId={projectId} generated={tab === "生成历史"} />}
         </Modal.Dialog>
       </Modal.Container>
     </Modal.Backdrop>
@@ -52,26 +54,32 @@ function ProjectMedia({ projectId, generated }: LibraryProps & { generated: bool
   return <Browser generated={generated} key={membership} membership={membership} projectId={projectId} projects={projects.data} />;
 }
 
-function Browser({ projectId, projects, membership, generated }: LibraryProps & {
-  projects: Project[]; membership: string; generated: boolean;
+function Browser({ projectId, projects, membership, generated, saved }: LibraryProps & {
+  projects: Project[]; membership: string; generated: boolean; saved?: boolean;
 }) {
-  const title = generated ? "生成历史" : "上传记录";
+  const title = saved ? "个人素材" : generated ? "生成历史" : "上传记录";
   const user = useUser();
   const [scope, setScope] = useState(projectId ? "here" : "all");
+  const [folder, setFolder] = useState("all");
   const [mediaType, setMediaType] = useState("");
   const [selected, select] = useState<MediaItem[]>([]);
+  const [savedCount, setSavedCount] = useState(0);
   const [detail, inspect] = useState<string>();
   const source = scope === "all" ? undefined : scope === "here" ? projectId : Number(scope);
   const history = useInfiniteQuery({
-    queryKey: [...(generated ? ["generationHistory"] : uploadsKey), user.id, membership, source, mediaType], gcTime: 0,
+    queryKey: [...(saved ? [savedUrl, folder] : generated ? ["generationHistory"] : uploadsKey), user.id, membership, source, mediaType], gcTime: 0,
     initialPageParam: 0,
     queryFn: ({ signal, pageParam }) => request<MediaPage>({
-      url: generated ? generationUrl : uploadsUrl, signal, params: { projectId: source, mediaType: mediaType || undefined, page: pageParam, size: 36 },
+      url: saved ? savedUrl : generated ? generationUrl : uploadsUrl, signal,
+      params: { projectId: source, folderId: saved ? folder : undefined, mediaType: mediaType || undefined, page: pageParam, size: 36 },
     }),
     getNextPageParam: last => (last.page + 1) * last.size < last.total ? last.page + 1 : undefined,
   });
   const records = history.data?.pages.flatMap(p => p.items) ?? [];
-  const groups = Map.groupBy(records, item => dateLabel.format(new Date("generatedAt" in item ? item.generatedAt : item.uploadedAt)));
+  const groups = Map.groupBy(records, item => {
+    const date = "savedAt" in item ? item.savedAt : "generatedAt" in item ? item.generatedAt : item.uploadedAt;
+    return dateLabel.format(new Date(date));
+  });
   const options = [
     ...(projectId ? [{ id: "here", label: "本项目" }] : []),
     { id: "all", label: "全项目" },
@@ -80,29 +88,29 @@ function Browser({ projectId, projects, membership, generated }: LibraryProps & 
 
   return <>
     <div className="flex items-center gap-2 px-7 py-4">
-      <Select aria-label="来源项目" value={scope} onChange={key => setScope(String(key))}>
+      {saved ? <FolderPicker filter value={folder} onChange={setFolder} /> : <Select aria-label="来源项目" value={scope} onChange={key => setScope(String(key))}>
         <Select.Trigger className="w-48"><Select.Value className="truncate" /><Select.Indicator /></Select.Trigger>
         <Select.Popover>
           <ListBox>{options.map(({ id, label }) =>
             <ListBox.Item key={id} id={id} textValue={label}>{label}</ListBox.Item>)}</ListBox>
         </Select.Popover>
-      </Select>
+      </Select>}
       <div className="ml-3 flex gap-1" role="group" aria-label="文件类型">
         {Object.entries({ "": "全部", ...mediaNames }).map(([value, name]) =>
           <Button size="sm" variant={value === mediaType ? "primary" : "ghost"} key={value}
             aria-pressed={value === mediaType} onPress={() => setMediaType(value)}>{name}</Button>)}
       </div>
       <span className="mr-auto text-sm text-muted">{history.data?.pages[0]?.total ?? 0} 份</span>
-      {!generated && <UploadButton projects={projects} projectId={source} userId={user.id} onFinish={() => setMediaType("")} />}
+      {!saved && !generated && <UploadButton projects={projects} projectId={source} userId={user.id} onFinish={() => setMediaType("")} />}
     </div>
-    <section key={scope + mediaType} aria-label={title} className="min-h-0 flex-1 overflow-y-auto px-7 pb-7">
+    <section key={scope + mediaType + folder} aria-label={title} className="min-h-0 flex-1 overflow-y-auto px-7 pb-7">
       {history.isError && <div role="alert" className="flex items-center justify-center gap-3">
         {errorText(history.error)}<Button onPress={() => void history.refetch()}>重新加载</Button>
       </div>}
       {history.isPending && <p className="mt-20 text-center text-sm text-muted" role="status">正在读取{title}…</p>}
       {history.isSuccess && !records.length && <div className="grid h-full place-content-center justify-items-center gap-3">
         <Images size={32} className="text-muted" /><p>还没有{title}</p>
-        <p className="text-sm text-muted">{generated ? "项目成员和助手成功生成的图片、视频和音频会显示在这里"
+        <p className="text-sm text-muted">{saved ? "在上传记录中选择媒体，保存后即可跨项目使用" : generated ? "项目成员和助手成功生成的图片、视频和音频会显示在这里"
           : projects.length ? "上传的图片、视频和音频仅你可见" : "创建项目后即可上传媒体"}</p>
       </div>}
       {Array.from(groups, ([day, items]) => <section key={day} className="mb-6">
@@ -110,18 +118,26 @@ function Browser({ projectId, projects, membership, generated }: LibraryProps & 
         <div className="grid grid-cols-[repeat(auto-fill,minmax(156px,1fr))] gap-4">
           {items.map(item => <MediaCard key={item.id} item={item} inspect={() => inspect(item.id)}
             selected={selected.some(s => s.id === item.id)}
-            toggle={checked => select(prev => checked ? [...prev, item] : prev.filter(s => s.id !== item.id))} />)}
+            toggle={checked => {
+              setSavedCount(0);
+              select(prev => checked ? [...prev, item] : prev.filter(s => s.id !== item.id));
+            }} />)}
         </div>
       </section>)}
       {history.hasNextPage && <Button className="mx-auto flex" variant="secondary" isDisabled={history.isFetching}
         onPress={() => void history.fetchNextPage()}>加载更多</Button>}
     </section>
     <footer className="flex h-16 shrink-0 items-center gap-3 border-t border-border px-7 text-sm">
-      <span role="status">已选 {selected.length} 份</span>
+      <span role="status">{savedCount ? savedCount + " 份已存入「我保存的」" : "已选 " + selected.length + " 份"}</span>
       {!!selected.length && <Button size="sm" variant="ghost" onPress={() => select([])}>清空选择</Button>}
+      {!!selected.length && !generated && !saved && <PersonalButton sources={selected} onDone={() => {
+        setSavedCount(selected.length);
+        select([]);
+      }} />}
       {!!selected.length && <PlacementButton sources={selected} />}
     </footer>
-    {detail && <MediaDetail generated={generated} id={detail} close={() => inspect(undefined)} />}
+    {detail && <MediaDetail saved={saved} generated={generated} id={detail} close={() => inspect(undefined)}
+      onEdited={() => select(items => items.filter(i => i.id !== detail))} />}
   </>;
 }
 
@@ -141,7 +157,7 @@ function MediaCard({ item, inspect, selected, toggle }: {
           : <img loading="lazy" src={url + (item.hasThumbnail ? "/thumbnail" : "/raw")} alt="" className="size-full min-h-0 object-cover" />}
       </span>
       <span title={name} className="mt-2 block truncate text-sm">{name}</span>
-      <span className="block truncate text-xs text-muted">{item.projectName}</span>
+      <span className="block truncate text-xs text-muted">{"savedAt" in item ? item.folderName ?? "根目录" : item.projectName}</span>
     </button>
     <Checkbox aria-label={"选择 " + name} isSelected={selected} onChange={toggle}
       className="absolute top-2 left-2 rounded-lg bg-surface p-1">
