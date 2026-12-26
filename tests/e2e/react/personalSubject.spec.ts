@@ -1,0 +1,113 @@
+import { readFileSync } from "node:fs";
+import { expect, test } from "@playwright/test";
+import { configuredMember } from "./account";
+import { placeFixtures, uploadFixture } from "./placement";
+
+test("个人主体跨文件夹冲突、整份导入、改名另存及替换", async ({ page }) => {
+  test.setTimeout(120000);
+  await configuredMember(page, "personal_subject_92");
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const projectId = (await (await page.request.post("/api/workspaces/projects", { data: { name: "第一集" } })).json()).data.id;
+  const path = "分镜.json";
+  const read = async () => (await page.request.get("/api/workspaces/files/read", { params: {projectId, path} })).json();
+  const list = async () => (await (await page.request.get("/api/asset-library/subjects")).json()).data;
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  const input = (name: string) => page.getByRole("textbox", { name, exact: true });
+  const nodes = page.locator(".react-flow__node");
+  const sample = readFileSync("tests/e2e/react/fixtures/tone-2.ogg");
+  await placeFixtures(page, projectId, path, [
+    await uploadFixture(page, projectId,"正面.png"), await uploadFixture(page, projectId,"侧面.png"),
+    await uploadFixture(page, projectId,"声音.ogg",sample,"audio/ogg"),
+  ], true);
+  await page.goto("/#/workspace?projectId=" + projectId);
+  await button("添加主体节点").click();
+  await button("添加素材").click();
+  await input("主体名称").fill("夏禾");
+  await input("主体描述").fill("银色耳坠");
+  await button("添加 正面").click();
+  await button("添加 侧面").click();
+  await button("音色").click();
+  await button("添加 声音").click();
+  await button("保存").click();
+  const saved = page.getByText("已保存", {exact: true});
+  await expect(saved).toBeVisible();
+  const before = await read();
+  async function start(folder?: string) {
+    await button("保存到素材库").first().click();
+    if (folder) {
+      await button("新建文件夹").click();
+      await input("文件夹名称").fill(folder);
+      await button("创建").click();
+    } else {
+      await page.getByRole("button", {name:/目标文件夹/}).click();
+      await page.getByRole("option", {name:"衣橱"}).click();
+    }
+    await button("确认保存").click();
+  }
+  await start("演员");
+  await expect.poll(async () => (await list()).total).toBe(1);
+  expect((await read()).nodes).toEqual(before.nodes);
+  expect((await read()).edges).toEqual(before.edges);
+  await button("主体设置").click();
+  await page.getByRole("button", {name:/主体类型/}).click();
+  await page.getByRole("option", {name:"服装"}).click();
+  await button("移除音色").click();
+  await button("保存").click();
+  await start("衣橱");
+  const warning = page.getByRole("alert");
+  await expect(warning).toContainText("演员");
+  await expect(warning).toContainText("角色");
+  await page.screenshot({path: ".tmp/react/personal-subject-conflict.png"});
+  await button("取消").click();
+  expect((await list()).items[0].category).toBe("角色");
+  await start();
+  await expect(button("确认替换")).toBeVisible();
+  await input("主体名称").fill("夏禾外套");
+  await button("确认保存").click();
+  await expect.poll(async () => (await list()).total).toBe(2);
+  await button("添加主体节点").click();
+  const header = nodes.last().locator("header");
+  const box = (await header.boundingBox())!;
+  await page.mouse.move(box.x + 20, box.y + 14);
+  await page.mouse.down();
+  await page.mouse.move(150, 250, { steps: 12 });
+  await page.mouse.up();
+  await expect(saved).toBeVisible();
+  await button("导入主体").click();
+  await page.getByRole("button", {name:/筛选主体类型/}).click();
+  await page.getByRole("option", {name:"角色"}).click();
+  await expect(button("查看主体 夏禾外套")).toHaveCount(0);
+  await button("查看主体 夏禾").click();
+  await expect(page.getByRole("dialog",{name:"主体详情"}).getByRole("slider", {name:"音频波形"})).toHaveAttribute("aria-disabled","false");
+  await button("添加到画布").click();
+  const share = page.getByRole("dialog", {name:"确认添加到画布"});
+  await expect(share).toContainText("主图、辅助图 1、音色");
+  await share.getByRole("button", {name:"取消"}).click();
+  expect((await read()).nodes.at(-1).data.subject.images).toHaveLength(0);
+  await button("添加到画布").click();
+  await button("确认分享并添加").click();
+  await expect(button("导入主体")).toHaveCount(0);
+  await expect(nodes).toHaveCount(5);
+  const firstCopy = (await read()).nodes.at(-1);
+  expect(firstCopy.data).toMatchObject({ label:"夏禾 1", subject:{ category:"角色",description:"银色耳坠"} });
+  expect(firstCopy.data.subject.voice.file.mimeType).toBe("audio/ogg");
+  expect(JSON.stringify(firstCopy)).not.toContain("sourceId");
+  await start();
+  await button("确认替换").click();
+  await expect.poll(async () => (await list()).items[0].version).toBe(2);
+  await page.reload();
+  await button("素材库").click();
+  await button("我保存的").click();
+  await button("主体").click();
+  await button("查看主体 夏禾").click();
+  await expect(page.getByRole("dialog",{name:"主体详情"})).toContainText("衣橱");
+  await button("添加到画布").click();
+  await button("确认分享并添加").click();
+  await expect(nodes).toHaveCount(6);
+  const after = await read();
+  expect(after.nodes.at(-1).data).toMatchObject({label:"夏禾 2",subject:{category:"服装"}});
+  expect(after.nodes.at(-1).data.subject.voice).toBeUndefined();
+  expect(after.nodes.at(-2)).toEqual(firstCopy);
+  expect(after.edges).toHaveLength(2);
+  expect((await (await page.request.get("/api/asset-library/generation-history")).json()).data.total).toBe(0);
+});

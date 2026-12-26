@@ -6,7 +6,7 @@ export const subjectCategories = ["角色", "场景", "服装", "道具", "产�
 const prefix = "assets/canvas-media/";
 export type SubjectKind = "image" | "audio" | "video";
 const member = (kind: SubjectKind) => z.strictObject({
-  sourceId: z.string().min(1),
+  sourceId: z.string().min(1).optional(),
   file: z.strictObject({ url: z.string().startsWith(prefix), mimeType: z.string().startsWith(kind + "/") }),
 });
 const schema = z.strictObject({
@@ -96,8 +96,11 @@ export function canAddToSubject(source: CanvasNode, target: CanvasNode) {
 }
 
 export function subjectEdges(target: string, subject: Subject, edges: CanvasEdge[]) {
-  return subjectReferences(subject).map(({ sourceId: source, file }) => edges.find(edge => edge.source === source && edge.target === target)
-    ?? { id: crypto.randomUUID(), source, target, sourceHandle: file.mimeType.split("/")[0], targetHandle: "in" });
+  return subjectReferences(subject).flatMap(({ sourceId: source, file }) => {
+    if (!source) return [];
+    return [edges.find(edge => edge.source === source && edge.target === target)
+      ?? { id: crypto.randomUUID(), source, target, sourceHandle: file.mimeType.split("/")[0], targetHandle: "in" }];
+  });
 }
 
 export function applySubject(current: CanvasDocument, id: string, subject: Subject): CanvasDocument {

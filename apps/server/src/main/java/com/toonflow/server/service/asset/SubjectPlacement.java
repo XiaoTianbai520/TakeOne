@@ -61,6 +61,7 @@ public record SubjectPlacement(String targetId, String label, JsonNode subject) 
                 ref.putObject("file").put("url", value.get("url").textValue())
                         .put("mimeType", value.get("mimeType").textValue());
             }
+            if (!item.has("sourceId")) continue;
             edges.addObject().put("id", UUID.randomUUID().toString())
                     .put("source", item.path("sourceId").textValue()).put("target", targetId)
                     .put("sourceHandle", member.kind()).put("targetHandle", "in");

@@ -9,6 +9,7 @@ import com.toonflow.server.common.BusinessException;
 import com.toonflow.server.service.asset.AssetRepository.AssetRow;
 import com.toonflow.server.service.workspace.ProjectAccessService;
 import com.toonflow.server.service.workspacefile.CanvasMedia;
+import com.toonflow.server.service.workspacefile.CanvasSubjects;
 import com.toonflow.server.service.workspacefile.FileWriteResult;
 import com.toonflow.server.service.workspacefile.WorkspaceFileService;
 import com.toonflow.server.service.workspacefile.WorkspacePaths;
@@ -28,12 +29,14 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class CanvasPlacementService {
-    public record Source(String id, long version) {}
+    public record Source(String id, long version) implements AssetDtos.StrictAssetRequest {}
+    public record SavedSubject(UUID id, long version, String targetId) implements AssetDtos.StrictAssetRequest {}
     public record Request(long projectId, String path, boolean create, String expectedRevision,
-            String idempotencyKey, List<Source> sources, SubjectPlacement subjectEdit) {}
+            String idempotencyKey, List<Source> sources, SubjectPlacement subjectEdit, SavedSubject savedSubject)
+            implements AssetDtos.StrictAssetRequest {}
     public record Plan(String token, String projectName, String path, int memberCount, boolean sharing,
             List<String> names, List<String> references) {}
-    public record Confirmation(UUID token, Boolean confirm) {}
+    public record Confirmation(UUID token, Boolean confirm) implements AssetDtos.StrictAssetRequest {}
     public record Result(long projectId, String path, String revision, List<String> nodeIds) {}
     private record Operation(String token, String request, String fileId, String name, String audience,
             boolean expired, String result) {}
@@ -45,9 +48,12 @@ public class CanvasPlacementService {
     private final AssetRepository assets;
     private final WorkspaceFileService files;
     private final CanvasMedia media;
+    private final PersonalSubjectService subjects;
 
     public CanvasPlacementService(JdbcTemplate jdbc, ObjectMapper mapper, ProjectAccessService projects,
-            AssetLibraryService library, AssetRepository assets, WorkspaceFileService files, CanvasMedia media) {
+            AssetLibraryService library, AssetRepository assets, WorkspaceFileService files, CanvasMedia media,
+            PersonalSubjectService subjects) {
+        this.subjects = subjects;
         this.jdbc = jdbc;
         this.mapper = mapper;
         this.projects = projects;
@@ -65,10 +71,15 @@ public class CanvasPlacementService {
         if (!path.toLowerCase(Locale.ROOT).endsWith(".json") || path.startsWith(".agent/")
                 || path.toLowerCase(Locale.ROOT).startsWith("assets/")
                 || request.idempotencyKey() == null || !request.idempotencyKey().matches("[a-zA-Z0-9_.:-]{1,128}")
-                || request.sources() == null || request.sources().isEmpty() || request.sources().size() > 100
+                || request.sources() == null || request.sources().size() > 100
+                || request.sources().isEmpty() != (request.savedSubject() != null)
                 || request.expectedRevision() != null && (request.create() || request.expectedRevision().isBlank())) {
             throw invalid("请指定有效的目标画布、操作标识和 1–100 份素材");
         }
+        var saved = request.savedSubject();
+        if (saved != null && (request.subjectEdit() != null || saved.targetId() != null
+                && (saved.targetId().isBlank() || request.expectedRevision() == null))) throw invalid("请选择空主体节点");
+        var item = saved == null ? null : subjects.forPlacement(user, saved, false);
         List<AssetRow> rows = sources(user, request);
         if (request.subjectEdit() != null) request.subjectEdit().check(request, rows);
         boolean sharing = rows.stream().anyMatch(row -> row.privateUpload() || !Objects.equals(row.projectId(), project));
@@ -88,6 +99,19 @@ public class CanvasPlacementService {
         Operation plan = operation(user, "operation_key=?", request.idempotencyKey());
         if (!plan.request().equals(json)) throw conflict("此操作标识已用于其他请求");
         verifyPlan(plan, access.projectName(), audience);
+        if (item != null) {
+            List<String> references = new ArrayList<>();
+            for (String kind : item.parts()) {
+                references.add(switch (kind) {
+                    case "image" -> references.isEmpty() ? "主图" : "辅助图 " + references.size();
+                    case "audio" -> "音色";
+                    case "video" -> "独立视频";
+                    default -> throw invalid("无效的主体组成");
+                });
+            }
+            return new Plan(plan.token(), plan.name(), path, audience.size(), true,
+                    List.of(item.name() + " · " + item.category()), references);
+        }
         return new Plan(plan.token(), plan.name(), path, audience.size(), sharing,
                 rows.stream().map(AssetRow::displayName).toList(), request.subjectEdit() == null
                         ? List.of() : List.of(request.subjectEdit().summary()));
@@ -207,6 +231,20 @@ public class CanvasPlacementService {
                 throw invalid("主体位置超出范围");
             }
         }
+        if (request.savedSubject() != null) {
+            var saved = request.savedSubject();
+            ObjectNode target;
+            if (saved.targetId() == null) {
+                while (occupied(nodes, x, y)) x += 336;
+                target = nodes.addObject().put("id", UUID.randomUUID().toString()).put("type", "subjectNode");
+                target.putObject("position").put("x", x).put("y", y);
+                target.putObject("data").put("label", "主体");
+            } else {
+                target = emptySubject(nodes, saved.targetId());
+            }
+            subjects.importInto(user, saved, fileId, document, target);
+            ids.add(target.get("id").textValue());
+        }
         for (var source : rows) {
             String id = UUID.randomUUID().toString();
             String type = source.mediaType();
@@ -229,6 +267,17 @@ public class CanvasPlacementService {
         if (subject != null) edit.attach(document, subject, ids);
         var written = write(user, request, document, revision, fileId);
         return new Result(project, path, written.revision(), ids);
+    }
+
+    private static ObjectNode emptySubject(ArrayNode nodes, String id) {
+        for (var node : nodes) {
+            if (node instanceof ObjectNode target && id.equals(node.path("id").textValue())
+                    && "subjectNode".equals(node.path("type").textValue())
+                    && CanvasSubjects.references(node.at("/data/subject")).isEmpty()) {
+                return target;
+            }
+        }
+        throw conflict("请选择尚未添加参考的主体节点");
     }
 
     private static boolean occupied(ArrayNode nodes, double x, double y) {

@@ -57,13 +57,13 @@ public final class CanvasSubjects {
         return refs;
     }
 
-    record Holds(Set<String> generated, Map<String, String> frames, Map<String, String> timed) {}
+    record Holds(Set<String> generated, Map<String, String> frames, Map<String, String> timed, Set<String> embedded) {}
 
     /** 返回需要在本画布持有的本项目生成产物和截帧。普通上传只能引用已确认分享的画布媒体。 */
     static Holds validate(JsonNode document, Supplier<JsonNode> previous) {
         Map<String, JsonNode> nodes = new HashMap<>();
         Map<String, Map<String, String>> inputs = new HashMap<>();
-        Holds holds = new Holds(new HashSet<>(), new HashMap<>(), new HashMap<>());
+        Holds holds = new Holds(new HashSet<>(), new HashMap<>(), new HashMap<>(), new HashSet<>());
         for (var node : document.path("nodes")) {
             String id = node.path("id").asText("");
             nodes.put(id, node);
@@ -99,12 +99,6 @@ public final class CanvasSubjects {
             for (var ref : references(nodes.get(entry.getKey()).at("/data/subject"))) {
                 var item = ref.item();
                 var kind = ref.kind();
-                String sourceId = item.path("sourceId").textValue();
-                JsonNode source = nodes.get(sourceId);
-                if (!item.isObject() || item.size() != 2 || source == null || !kind.equals(incoming.remove(sourceId))
-                        || !Set.of(kind + "Node", kind + "GenerationNode").contains(source.path("type").asText(""))) {
-                    throw invalid("请连接对应类型的上游素材节点");
-                }
                 var file = item.path("file");
                 String url = file.path("url").asText("");
                 if (!file.isObject() || file.size() != 2 || !url.startsWith(CanvasMedia.PREFIX)
@@ -112,6 +106,17 @@ public final class CanvasSubjects {
                     throw invalid("主体参考必须是本画布的对应类型素材");
                 }
                 if (!"image".equals(kind)) holds.timed().put(url.substring(CanvasMedia.PREFIX.length()), kind);
+                if (item.isObject() && item.size() == 1) {
+                    // 无输入线的组成须有本文件整份导入时建立的持有证明，普通放入的媒体不能冒充。
+                    holds.embedded().add(url.substring(CanvasMedia.PREFIX.length()));
+                    continue;
+                }
+                String sourceId = item.path("sourceId").textValue();
+                JsonNode source = nodes.get(sourceId);
+                if (!item.isObject() || item.size() != 2 || source == null || !kind.equals(incoming.remove(sourceId))
+                        || !Set.of(kind + "Node", kind + "GenerationNode").contains(source.path("type").asText(""))) {
+                    throw invalid("请连接对应类型的上游素材节点");
+                }
                 var output = source.at("/data/outputs/" + kind);
                 var value = output.path("value");
                 var generatedId = value.path("assetId").asText("");

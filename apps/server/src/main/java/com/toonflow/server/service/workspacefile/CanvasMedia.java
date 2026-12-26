@@ -41,11 +41,19 @@ public class CanvasMedia {
 
     /** 仅在调用方已锁定、核验业务来源及目标画布的写事务中调用。 */
     public String hold(String fileId, String objectKey, String mimeType, long size, String sha256, Long durationMs) {
+        return hold(fileId, objectKey, mimeType, size, sha256, durationMs, false);
+    }
+
+    public String holdSubjectPart(String fileId, String key, String mime, long size, String sha256, Long durationMs) {
+        return hold(fileId, key, mime, size, sha256, durationMs, true);
+    }
+
+    private String hold(String fileId, String key, String mime, long size, String sha256, Long durationMs, boolean embedded) {
         String id = UUID.randomUUID().toString();
         jdbc.getJdbcTemplate().update("""
-                INSERT INTO canvas_media(file_id, media_id, object_key, mime_type, size_bytes, sha256, duration_ms)
-                VALUES (?,?,?,?,?,?,?)
-                """, fileId, id, objectKey, mimeType, size, sha256, durationMs);
+                INSERT INTO canvas_media(file_id, media_id, object_key, mime_type, size_bytes, sha256, duration_ms, embedded_subject)
+                VALUES (?,?,?,?,?,?,?,?)
+                """, fileId, id, key, mime, size, sha256, durationMs, embedded);
         return PREFIX + id;
     }
 
@@ -80,8 +88,8 @@ public class CanvasMedia {
         if (!"canvas".equals(source.kind())) return;
         lockFile(source.id(), source.projectId(), source.logicalPath(), source.revision());
         jdbc.update("""
-                INSERT INTO canvas_media(file_id, media_id, object_key, mime_type, size_bytes, sha256, duration_ms)
-                SELECT :target, media_id, object_key, mime_type, size_bytes, sha256, duration_ms FROM canvas_media
+                INSERT INTO canvas_media(file_id, media_id, object_key, mime_type, size_bytes, sha256, duration_ms, embedded_subject)
+                SELECT :target, media_id, object_key, mime_type, size_bytes, sha256, duration_ms, embedded_subject FROM canvas_media
                 WHERE file_id=:source AND undo_until IS NULL
                 """, Map.of("source", source.id(), "target", newId));
     }
@@ -121,6 +129,18 @@ public class CanvasMedia {
         return names;
     }
 
+    public static String subjectName(JsonNode document, String targetId, String base) {
+        var names = byName(document);
+        names.values().removeIf(ids -> ids.equals(Set.of(targetId)));
+        String name = base;
+        for (int i = 1; names.containsKey(name); i++) {
+            String suffix = " " + i;
+            int count = Math.min(base.codePointCount(0, base.length()), 20 - suffix.length());
+            name = base.substring(0, base.offsetByCodePoints(0, count)).stripTrailing() + suffix;
+        }
+        return name;
+    }
+
     public static String allocate(Set<String> names, String base) {
         String name = base;
         for (int i = 1; !names.add(name); i++) name = base + " " + i;
@@ -151,10 +171,13 @@ public class CanvasMedia {
         if (!required.isEmpty()) {
             params.put("ids", required.keySet());
             var held = jdbc.query("""
-                    SELECT media_id, mime_type, duration_ms FROM canvas_media WHERE file_id=:file AND media_id IN (:ids)
+                    SELECT media_id, mime_type, duration_ms, embedded_subject FROM canvas_media WHERE file_id=:file AND media_id IN (:ids)
                       AND (undo_until IS NULL OR undo_until > now()) ORDER BY media_id FOR UPDATE
                     """, params, (rs, i) -> {
                 String id = rs.getString(1);
+                if (holds.embedded().contains(id) && !rs.getBoolean(4)) {
+                    throw invalid("无连线的主体参考必须通过整份导入取得");
+                }
                 String timed = holds.timed().get(id);
                 if (timed != null) CanvasSubjects.validateDuration(timed, rs.getObject(3, Long.class));
                 return Map.entry(id, rs.getString(2));
