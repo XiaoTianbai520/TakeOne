@@ -94,15 +94,19 @@ public class WorkspaceController {
             @RequestParam(defaultValue = "") String path,
             @RequestParam(required = false) String snapshot,
             @RequestParam(required = false) Integer maxBytes,
+            @RequestParam(required = false) String expectedFileId,
+            @RequestParam(required = false) String expectedRevision,
             HttpServletRequest request, HttpServletResponse response) throws IOException {
         long userId = identity.resolve(request);
         if (snapshot != null && !snapshot.equals("true")) {
             throw new BusinessException(400, "snapshot 只能为 true", null);
         }
         if (snapshot != null) {
-            return ApiResponse.success(files.readSnapshot(projectId, path, maxBytes, userId));
+            return ApiResponse.success(files.readSnapshot(projectId, path, maxBytes, userId,
+                    checkedFileId(expectedFileId), expectedRevision));
         }
-        files.readBinary(projectId, path, request.getHeader("Range"), userId, response);
+        files.readBinary(projectId, path, request.getHeader("Range"), userId,
+                checkedFileId(expectedFileId), expectedRevision, response);
         return null;
     }
 
@@ -111,13 +115,15 @@ public class WorkspaceController {
             @RequestParam(defaultValue = "") String path,
             @RequestParam(required = false) String exclusive,
             @RequestParam(required = false) String expectedRevision,
+            @RequestParam(required = false) String expectedFileId,
             @RequestParam(required = false) String encoding, HttpServletRequest request) throws IOException {
         long userId = identity.resolve(request);
         if (exclusive != null && !exclusive.equals("true") && !exclusive.equals("false")) {
             throw new BusinessException(400, "exclusive 只能为 true 或 false", null);
         }
         return ApiResponse.success(files.write(projectId, path, userId, request.getInputStream(),
-                request.getContentLengthLong(), "true".equals(exclusive), expectedRevision, encoding));
+                request.getContentLengthLong(), "true".equals(exclusive), expectedRevision, encoding,
+                checkedFileId(expectedFileId), null));
     }
 
     @GetMapping("/files/stat")
@@ -173,9 +179,16 @@ public class WorkspaceController {
     public ApiResponse<Void> remove(@Valid @RequestBody RemoveRequest request, HttpServletRequest http)
             throws IOException {
         long userId = identity.resolve(http);
-        files.remove(request.projectId(), request.path(),
-                Boolean.TRUE.equals(request.recursive()), userId, request.expectedRevision());
+        files.removeConditional(request.projectId(), request.path(), Boolean.TRUE.equals(request.recursive()),
+                userId, request.expectedRevision(), checkedFileId(request.expectedFileId()), null);
         return ApiResponse.success(null);
+    }
+
+    private static String checkedFileId(String id) {
+        if (id != null && (id.isBlank() || id.length() > 128 || !id.equals(id.trim()))) {
+            throw new BusinessException(400, "文件标识无效", null);
+        }
+        return id;
     }
 
     @PostMapping("/files/importImage")
@@ -239,7 +252,7 @@ public class WorkspaceController {
 
     public record RemoveRequest(@NotNull Long projectId,
             @NotNull @Size(max = 4096) String path, Boolean recursive,
-            @Size(max = 128) String expectedRevision) implements CurrentRequest {
+            @Size(max = 128) String expectedRevision, @Size(max = 128) String expectedFileId) implements CurrentRequest {
     }
 
     public record ImageRequest(@NotNull Long projectId,

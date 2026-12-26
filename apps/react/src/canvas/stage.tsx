@@ -3,7 +3,7 @@ import { available, connectReference, disconnect } from "./mentions";
 import { removeAsset } from "./assetActions";
 import { Button } from "@heroui/react";
 import { CanvasTools, ViewControls } from "./tools";
-import { Background, ReactFlow, addEdge, type Edge, type NodeChange } from "@xyflow/react";
+import { Background, ReactFlow, addEdge, useStore, getViewportForBounds, useReactFlow, type Edge, type NodeChange } from "@xyflow/react";
 import { useEffect, useMemo, useState } from "react";
 import { useCanvas, useEditor } from "./editor";
 import type { CanvasNode } from "./files";
@@ -44,10 +44,22 @@ function flowNodes(nodes: CanvasNode[], selected: Set<string>) {
 
 export function CanvasStage({ projectId }: { projectId: number }) {
   const [menu, setMenu] = useState<{ x: number; y: number }>();
-  const { edit } = useEditor();
+  const { edit, store } = useEditor();
+  const locateId = useCanvas(state => state.locateId);
+  const ready = useStore(state => !!(locateId && state.nodeLookup.get(locateId)?.measured?.width && state.width && state.height));
+  const width = useStore(state => state.width);
+  const height = useStore(state => state.height);
+  const flow = useReactFlow();
   const document = useCanvas(state => state.document);
   const [selected, select] = useState(new Set<string>());
   const [chosen, choose] = useState<string>();
+  useEffect(() => {
+    if (!ready || !locateId || !flow.viewportInitialized) return;
+    store.setState({ locateId: undefined });
+    choose(undefined);
+    select(new Set([locateId]));
+    void flow.setViewport(getViewportForBounds(flow.getNodesBounds([locateId]), width, height, 0.05, 1, 0.35));
+  }, [ready, locateId, flow, store, width, height]);
   const edge = document.edges.find(item => item.id === chosen);
   function unlink(id: string) {
     edit(current => disconnect(current, id), true);

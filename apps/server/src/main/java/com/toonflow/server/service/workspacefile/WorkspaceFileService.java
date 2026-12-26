@@ -209,6 +209,11 @@ public class WorkspaceFileService {
     /** 读取文本快照（正文 + 编码 + 乐观锁 revision + sha256）。超过 maxBytes 或文件体积上限 → 413；二进制 → 415。 */
     public TextSnapshotView readSnapshot(Long projectId, String path, Integer maxBytes, long userId)
             throws IOException {
+        return readSnapshot(projectId, path, maxBytes, userId, null, null);
+    }
+
+    public TextSnapshotView readSnapshot(Long projectId, String path, Integer maxBytes, long userId,
+            String expectedFileId, String expectedRevision) throws IOException {
         ProjectAccess access = projects.authorize(projectId, userId);
         long pid = access.projectId();
         String p = WorkspacePaths.requireFile(path);
@@ -217,10 +222,10 @@ public class WorkspaceFileService {
         if (limit < 1 || limit > MAX_SNAPSHOT_BYTES) {
             throw new BusinessException(400, "maxBytes 必须为 1..20971520 的整数", Map.of("code", "INVALID_MAX_BYTES"));
         }
-        FileRow row = requireActiveFile(pid, p);
+        FileRow row = requireReadVersion(pid, p, expectedFileId, expectedRevision);
         byte[] bytes = storageCall(() -> storage.readAll(row.objectKey(), limit));
         WorkspaceTextCodec.Snapshot snapshot = WorkspaceTextCodec.snapshot(bytes);
-        return new TextSnapshotView(snapshot.text(), snapshot.encoding(), Long.toString(row.revision()), row.sha256());
+        return new TextSnapshotView(snapshot.text(), snapshot.encoding(), Long.toString(row.revision()), row.sha256(), row.id());
     }
 
     /** 打开二进制内容流（服务端鉴权后用于流式响应或后续内部复用）。 */
@@ -239,12 +244,13 @@ public class WorkspaceFileService {
      * 非法或越界范围返回 416 与 {@code Content-Range: bytes *}{@code /size}，不泄露对象存储地址。
      */
     public void readBinary(Long projectId, String path, String rangeHeader, long userId,
-            HttpServletResponse response) throws IOException {
+            String expectedFileId, String expectedRevision, HttpServletResponse response) throws IOException {
         ProjectAccess access = projects.authorize(projectId, userId);
         long pid = access.projectId();
         String p = WorkspacePaths.requireFile(path);
         ProjectAccessService.requireOwnAgentSessions(p, userId, true);
-        FileRow row = requireActiveFile(pid, p);
+        FileRow row = requireReadVersion(pid, p, expectedFileId, expectedRevision);
+        response.setHeader("Cache-Control", "private, no-store");
         response.setHeader("Accept-Ranges", "bytes");
         response.setHeader("X-Content-Type-Options", "nosniff");
         response.setContentType(row.mimeType());
@@ -886,6 +892,18 @@ public class WorkspaceFileService {
 
     private ProjectAccess authorize(Long projectId, long userId) throws IOException {
         return projects.authorize(projectId, userId);
+    }
+
+    private FileRow requireReadVersion(long pid, String path, String expectedFileId, String expectedRevision) {
+        FileRow row = requireActiveFile(pid, path);
+        if (expectedFileId != null && !expectedFileId.equals(row.id())) {
+            throw conflictFor(path, row);
+        }
+        if (expectedRevision != null) {
+            validateExpectedRevisionFormat(expectedRevision);
+            requireRevisionMatch(expectedRevision, row);
+        }
+        return row;
     }
 
     private FileRow requireActiveFile(long pid, String path) {
