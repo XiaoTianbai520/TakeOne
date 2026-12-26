@@ -9,6 +9,7 @@ import { Hello } from "./hello";
 import { AccountSettings } from "./settings/appearance";
 import "./style.css";
 
+const ProjectRoute = lazy(() => import("./projects").then(module => ({ default: module.ProjectRoute })));
 const Home = lazy(() => import("./home").then(module => ({ default: module.Home })));
 
 function App() {
@@ -31,7 +32,7 @@ function App() {
     return <Navigate to={target && /^\/workspace(?:\?|$)/.test(target) ? target : "/home"} replace />;
   }
   if (pathname === "/canvas") return <Navigate to={"/workspace" + search} replace />;
-  if (pathname === "/workspace" || pathname === "/home") return <AccountSettings key={session.data.id}><Home /></AccountSettings>;
+  if (pathname === "/workspace" || pathname === "/home") return <AccountSettings key={session.data.id}>{pathname === "/workspace" ? <ProjectRoute /> : <Home />}</AccountSettings>;
   return <Navigate to="/home" replace />;
 }
 
