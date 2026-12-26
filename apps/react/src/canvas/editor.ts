@@ -7,6 +7,7 @@ type State = {
   document: CanvasDocument;
   status: "saved" | "pending" | "saving" | "error" | "conflict";
   error: string;
+  scriptId?: string;
   undoUntil?: number;
 };
 
@@ -71,6 +72,10 @@ export function createEditor(files: ProjectFiles, path: string, snapshot: { docu
     timer = setTimeout(flush, 450);
   }
 
+  function openScript(nodeId: string) {
+    if (!store.getState().scriptId) store.setState({ scriptId: nodeId });
+  }
+
   function undo() {
     const item = history.pop();
     if (!item || Date.now() >= item.until) {
@@ -95,7 +100,7 @@ export function createEditor(files: ProjectFiles, path: string, snapshot: { docu
     store.setState({ document: saved, status: "saved", error: "", undoUntil: history.at(-1)?.until });
   }
 
-  return { key: path + ":" + snapshot.revision, files, path, store, flush, edit, undo,
+  return { key: path + ":" + snapshot.revision, files, path, store, flush, edit, openScript, undo,
     revision: () => revision, acceptPlacement };
 }
 

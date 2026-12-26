@@ -2,8 +2,10 @@ import { AssetActions } from "./assetActions";
 import { MediaPreview } from "./mediaPreview";
 import { Generation } from "./generation";
 import { Handle, Position, type Node, type NodeProps } from "@xyflow/react";
-import { AudioLines, Box, Image, Type, Video } from "lucide-react";
-import { useEffect, useState } from "react";
+import { AudioLines, Box, Image, NotebookPen, Type, Video } from "lucide-react";
+import { Button } from "@heroui/react";
+import { useQuery } from "@tanstack/react-query";
+import { previewKey } from "../markdown/draft";
 import { nodeLabels, type NodeType } from "../../../web/src/nodes/catalog";
 import { isNodeOutput } from "../../../web/src/nodes/nodeCore/values";
 import { useEditor } from "./editor";
@@ -32,16 +34,12 @@ export function label(node: CanvasNode) {
 
 function TextPreview({ path }: { path: string }) {
   const { files } = useEditor();
-  const [preview, setPreview] = useState("加载中…");
-  useEffect(() => {
-    const controller = new AbortController();
-    files.readText(path, 4096, controller.signal).then(
-      text => { if (!controller.signal.aborted) setPreview(text || "暂无正文"); },
-      () => { if (!controller.signal.aborted) setPreview("正文读取失败"); },
-    );
-    return () => controller.abort();
-  }, [files, path]);
-  return <>{preview}</>;
+  const preview = useQuery({
+    queryKey: previewKey(files, path),
+    queryFn: ({signal}) => files.readText(path, 4096, signal),
+  });
+  if (preview.isError) return <>正文读取失败</>;
+  return <>{preview.isPending ? "加载中…" : preview.data || "暂无正文"}</>;
 }
 
 export function Preview({ node }: { node: CanvasNode }) {
@@ -62,15 +60,21 @@ export function Preview({ node }: { node: CanvasNode }) {
 export type FlowNode = Node<{ node: CanvasNode }>;
 
 export function NodeCard({ data: { node }, selected }: NodeProps<FlowNode>) {
+  const { openScript } = useEditor();
   const definition = kind(node);
   const Icon = definition?.icon ?? Box;
   const group = node.type === "canvasGroup";
   return <article className={group ? "size-full rounded-2xl bg-foreground/5" : "w-72 rounded-2xl bg-surface shadow-lg"}
     style={{ border: selected ? "1px solid var(--foreground)" : "1px solid var(--border)" }}>
-    <div className="group flex items-center gap-2 px-4 py-2 text-sm font-medium">
-      <Icon size={16} /><h3 className="truncate">{label(node)}</h3>
+    <header className="group flex items-center gap-2 px-4 py-2 text-sm font-medium">
+      <Icon className="shrink-0" size={16} />
+      <h3 className="truncate" title={label(node)}>{label(node)}</h3>
       {!group && <AssetActions node={node} />}
-    </div>
+      {node.type === "textNode" && <Button className="nodrag nopan" size="sm" variant="ghost"
+        isIconOnly aria-label="编辑剧本" title="编辑剧本" onPress={() => openScript(node.id)}>
+        <NotebookPen size={16} />
+      </Button>}
+    </header>
     {!group && <>
       <div className="mx-2 mb-2 flex min-h-32 items-center overflow-hidden rounded-xl bg-background px-3 py-2 text-sm leading-6 whitespace-pre-wrap text-muted">
         <div className="line-clamp-6 w-full break-all"><Preview node={node} /></div>
