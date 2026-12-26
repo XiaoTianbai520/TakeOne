@@ -17,6 +17,7 @@ public final class SubjectAssembly {
     public record Plan(String name, String category, String description, List<String> imageNodeIds,
                        String voiceNodeId, String videoNodeId, boolean voicePending) {
         public Plan {
+            if (imageNodeIds != null && imageNodeIds.stream().anyMatch(id -> id == null || id.isBlank())) throw missingVisual();
             imageNodeIds = imageNodeIds == null ? List.of() : List.copyOf(imageNodeIds);
             if (imageNodeIds.size() > 4 || new HashSet<>(imageNodeIds).size() != imageNodeIds.size()) {
                 throw new IllegalArgumentException("请指定 1–4 个不同的图片节点");
@@ -60,7 +61,7 @@ public final class SubjectAssembly {
         return new IllegalArgumentException("必要视觉参考尚未就绪，暂缓组装");
     }
 
-    private static ObjectNode reference(ObjectNode document, String id, String kind) {
+    public static ObjectNode reference(ObjectNode document, String id, String kind) {
         var source = node(document, id);
         var output = source.at("/data/outputs/" + kind);
         var value = output.path("value");
@@ -85,7 +86,7 @@ public final class SubjectAssembly {
         return item;
     }
 
-    static JsonNode node(ObjectNode document, String id) {
+    public static JsonNode node(ObjectNode document, String id) {
         if (id == null || id.isBlank()) throw new IllegalArgumentException("请指定画布节点");
         return document.path("nodes").valueStream().filter(item -> id.equals(item.path("id").textValue()))
                 .findFirst().orElseThrow(() -> new IllegalArgumentException("当前画布没有指定节点，请重新选材"));

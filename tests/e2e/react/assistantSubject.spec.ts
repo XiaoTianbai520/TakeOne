@@ -67,12 +67,15 @@ async function scene(page: Page, account: string) {
   if (!address || typeof address === "string") throw new Error("测试模型启动失败");
   const baseUrl = "http://127.0.0.1:" + address.port;
   const button = (name: string) => page.getByRole("button",{name,exact:true});
-  const start = async () => {
+  const configure = async () => {
     await expect(await page.request.put("/api/settings/save", {data:{settings:{providers:[{
       id:"local",label:"测试模型",protocol:"openai-completions",apiUrl:baseUrl+"/v1",
       apiKey:"local-only",enabled:true,models:[{id:"studio",label:"测试助手"}],
     }]}}})).toBeOK();
     await generate();
+  };
+  const start = async () => {
+    await configure();
     await page.goto("/#/workspace?projectId="+projectId);
     await button("打开助手").click();
     await page.getByRole("textbox",{name:"消息",exact:true}).fill("按夏日剧本创建夏禾主体");
@@ -88,7 +91,29 @@ async function scene(page: Page, account: string) {
     await expect(await page.request.post("/api/providers/media/add",{data:{source}})).toBeOK();
   };
   const ids = (index = 2) => [...(results[index] ?? "").matchAll(/"nodeId":"([^"]+)"/g)].map(match => match[1]);
-  return {sent, delays, errors, ids, read, start, actions, assemble, results, sourceId, button, projectId, close:()=>model.close()};
+  const snapshot = async () => (await (await page.request.get("/api/workspaces/files/read",{
+    params:{projectId,path,snapshot:true},
+  })).json()).data;
+  const auto = async (image=2,audio=0) => {
+    await configure();
+    const started = await page.request.post("/api/agent/tasks",{data:{
+      projectId,path,revision:(await snapshot()).revision,prompt:"按夏日剧本创建夏禾主体",idempotencyKey:crypto.randomUUID(),
+      providerId:"local",modelId:"studio",limits:{image,video:0,audio},
+    }});
+    await expect(started).toBeOK();
+    const id = (await started.json()).data;
+    const task = async () => (await (await page.request.get("/api/agent/tasks",{params:{projectId}})).json())
+      .data.find((item:{id:string})=>item.id===id);
+    await expect.poll(async ()=>(await task()).status,{timeout:30000}).not.toBe("running");
+    return task();
+  };
+  const script = () => ({name:"readCanvasScript",args:{scriptNodeId:"scenario"}});
+  const subject = (index:number, plan:object) => assemble({
+    fileId:results[index]?.match(/"fileId":"([^"]+)"/)?.[1],
+    revision:results[index]?.match(/"revision":"([0-9]+)"/)?.[1],
+    canvasRevision:results[index]?.match(/"canvasRevision":"([0-9]+)"/)?.[1], ...plan,
+  });
+  return {auto,script,subject,snapshot,sent, delays, errors, ids, read, start, actions, assemble, results, sourceId, button, projectId, close:()=>model.close()};
 }
 
 test("助手按剧本复用当前画布选中的素材，按节点身份绑定",async ({page})=>{
@@ -246,4 +271,140 @@ test("助手按剧本复用独立视频，拒绝混用、无图和超时音色",
     expect(doc.nodes.at(-1).data).toMatchObject({label:"列车 1",subject:{images:[],video:{sourceId:videoNodeId}}});
     expect(doc.edges).toEqual([expect.objectContaining({source:videoNodeId,sourceHandle:"video",targetHandle:"in"})]);
   } finally {s.close();}
+});
+
+test("自主组装保留成员的先行编辑，缺图只暂停对应主体，独立镜头保留原文和成果", async ({page,browser})=>{
+  const s = await scene(page,"subject_conflict106");
+  const peer = await browser.newPage();
+  let release!: () => void;
+  s.delays.set("/image",new Promise<void>(resolve=>release=resolve));
+  try {
+    const member = await configuredMember(peer,"editor_conflict106");
+    await expect(await page.request.post("/api/workspaces/projects/"+s.projectId+"/members",{
+      data:{username:member.username},
+    })).toBeOK();
+    s.actions.splice(0,2,()=>batch(image),s.script,
+      ()=>s.subject(1,{name:"缺图",imageNodeIds:[s.ids(0)[0]]}),
+      ()=>batch({...image,prompt:"@缺图",mentions:[{sourceId:"missing",start:0,end:3}]},
+        {...image,prompt:"蓝裙独立镜头"}),s.script,
+      ()=>s.subject(4,{imageNodeIds:[s.ids(3)[1]]}));
+    const running = s.auto();
+    await expect.poll(()=>s.sent).toEqual(["/image"]);
+    const snapshot = await s.snapshot();
+    const doc = JSON.parse(snapshot.text);
+    doc.nodes.at(-1).data.prompt = "成员已保存";
+    await expect(await peer.request.put("/api/workspaces/files/write",{
+      params:{projectId:s.projectId,path,expectedRevision:snapshot.revision},
+      data:Buffer.from(JSON.stringify(doc)),headers:{"Content-Type":"application/octet-stream"},
+    })).toBeOK();
+    release();
+    const task = await running;
+    expect(task.steps).toMatchObject([{status:"completed",used:1,reason:expect.stringContaining("人工版本")},
+      {status:"paused",used:0,awaitingQuota:false,reason:expect.stringContaining("参考不在当前画布")},
+      {status:"completed",used:1,reason:""}]);
+    expect(s.results[1]).toContain(story);
+    expect(task.actions,s.results.join(" ")).toMatchObject([
+      {status:"paused",name:"缺图",reason:expect.stringContaining("必要视觉参考")},
+      {status:"assembled",name:"夏禾"},
+    ]);
+    expect(task.summary).toMatch(/缺图.*必要视觉参考/);
+    expect(task.summary).toContain("人工版本");
+    const saved = await s.read();
+    expect(saved.nodes[2].data.prompt).toBe("成员已保存");
+    expect(saved.nodes[2].data.outputs).toBeUndefined();
+    expect(saved.nodes[3].data.outputs.image.value.assetId).toBeTruthy();
+    expect(saved.nodes.slice(4)).toMatchObject([{type:"subjectNode",data:{subject:{images:[{sourceId:s.ids(3)[1]}]}}}]);
+    expect(s.sent).toEqual(["/image","/image"]);
+    const history = await page.request.get("/api/asset-library/generation-history",{params:{projectId:s.projectId}});
+    const {total,items} = (await history.json()).data;
+    expect(total).toBe(2);
+    const prompts = await Promise.all(items.map(async ({id}:{id:string})=>
+      (await (await peer.request.get("/api/asset-library/generation-history/"+id)).json()).data.originalPrompt));
+    expect(prompts).toEqual(["蓝裙独立镜头",image.prompt]);
+  } finally { release(); s.close(); await peer.close(); }
+});
+
+test("自主组装按真实音色重试计次，仅清理本次未使用的失败草稿",async ({page})=>{
+  const s = await scene(page,"subject_retry106");
+  try {
+    s.errors.add("/audio");
+    const discard = (nodeId?:string) => ({name:"discardDraft",args:{nodeId,canvasRevision:s.results[4]?.match(/"canvasRevision":"([0-9]+)"/)?.[1]}});
+    s.actions.splice(0,2,()=>batch(voice),s.script,
+      ()=>s.subject(1,{imageNodeIds:[s.sourceId],failedVoiceNodeIds:[s.ids(0)[0],s.ids(0)[0]]}),
+      ()=>batch(voice),s.script,
+      ()=>discard(s.sourceId),()=>discard(s.ids(0)[0]),s.script,
+      ()=>s.subject(7,{imageNodeIds:[s.sourceId],failedVoiceNodeIds:[s.ids(0)[0],s.ids(3)[0]]}),
+      ()=>batch(voice));
+    const task = await s.auto(0,2);
+    expect(task.actions,s.results.join(" ")).toMatchObject([
+      {status:"paused",reason:expect.stringContaining("重试")},
+      {status:"paused",reason:expect.stringContaining("草稿")},
+      {status:"discarded",nodeId:s.ids(0)[0]},
+      {status:"assembled",reason:expect.stringContaining("音色待补")},
+    ]);
+    expect(task.steps).toMatchObject([{status:"failed",used:1},{status:"failed",used:1},
+      {status:"paused",used:0,awaitingQuota:true}]);
+    expect(s.sent).toEqual(["/audio","/audio"]);
+    expect(task.summary).toContain("音色待补");
+    const saved = await s.read();
+    expect(saved.nodes).toMatchObject([{id:s.sourceId},{id:"scenario"},{id:s.ids(3)[0]},
+      {type:"subjectNode",data:{voicePending:true,subject:{images:[{sourceId:s.sourceId}]}}}]);
+    await expect(await page.request.post("/api/agent/tasks/"+task.id+"/stop",{params:{projectId:s.projectId}})).toBeOK();
+  } finally { s.close(); }
+});
+
+test("自主组装先重读成员更新的主体，再按当前版本采用上游新结果，选材授权可撤回",async ({page,browser})=>{
+  const s = await scene(page,"subject_update106");
+  const peer = await browser.newPage();
+  try {
+    const member = await configuredMember(peer,"editor_update106");
+    await expect(await page.request.post("/api/workspaces/projects/"+s.projectId+"/members",{
+      data:{username:member.username},
+    })).toBeOK();
+    const privateAsset = await uploadFixture(page,s.projectId,"私人.png");
+    await placeFixtures(page,s.projectId,path,[await uploadFixture(page,s.projectId,"新造型.png")]);
+    const save = async (doc:object) => expect(await peer.request.put("/api/workspaces/files/write",{
+      params:{projectId:s.projectId,path},data:Buffer.from(JSON.stringify(doc)),headers:{"Content-Type":"application/octet-stream"},
+    })).toBeOK();
+    const doc = await s.read();
+    const pin = {sourceId:s.sourceId,file:doc.nodes[0].data.outputs.image.value};
+    doc.nodes.push({id:"xia",type:"subjectNode",position:{x:870,y:280},data:{
+      label:"夏禾",subject:{category:"角色",description:"夜景",images:[pin]},
+    }});
+    doc.edges.push({id:"main",source:s.sourceId,target:"xia",sourceHandle:"image",targetHandle:"in"});
+    await save(doc);
+    const get = () => ({name:"getCanvas",args:{}});
+    const update = (index:number,extra:object={})=>({name:"updateSubject",args:{
+      nodeId:"xia",sourceId:s.sourceId,canvasRevision:s.results[index]?.match(/"canvasRevision":"([0-9]+)"/)?.[1],...extra,
+    }});
+    s.actions.splice(0,2,get,async ()=>{
+      doc.nodes[0].data.outputs = doc.nodes[2].data.outputs;
+      doc.nodes[3].data.subject.description = "人工保留";
+      await save(doc);
+      return update(0,{description:"旧计划"});
+    },get,()=>update(2),s.script,
+    ()=>s.subject(4,{imageNodeIds:[privateAsset.id]}),
+    ()=>s.subject(4,{imageNodeIds:[s.sourceId],revision:"999"}),
+    async ()=>{
+      const settings = (await (await page.request.get("/api/settings/get")).json()).data;
+      settings.personalization = {assetSearch:{canvas:"ask",saved:"ask",uploads:"ask",history:"project"}};
+      await page.request.put("/api/settings/save",{data:{settings}});
+      return update(4,{description:"不应生效"});
+    });
+    const task = await s.auto(0);
+    expect(task.actions,s.results.join(" ")).toMatchObject([
+      {status:"paused",reason:expect.stringContaining("人工版本")},
+      {status:"updated",nodeId:"xia"},
+      {status:"paused",reason:expect.stringContaining("当前画布")},
+      {status:"paused",reason:expect.stringContaining("剧本")},
+      {status:"paused",reason:expect.stringContaining("选材范围")},
+    ]);
+    const saved = await s.read();
+    expect(saved.nodes).toHaveLength(4);
+    expect(saved.nodes[3].data.subject).toMatchObject({description:"人工保留",
+      images:[{sourceId:s.sourceId,file:doc.nodes[2].data.outputs.image.value}]});
+    expect(saved.edges).toEqual(doc.edges);
+    expect(s.sent).toHaveLength(0);
+    expect(task.steps).toHaveLength(0);
+  } finally { s.close(); await peer.close(); }
 });

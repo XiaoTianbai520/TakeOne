@@ -70,6 +70,17 @@ assembleSubject 接收 scriptNodeId、正文 fileId 和 revision、name、catego
 
 普通模式在批量生成返回前用 generationBatchSettled 保存各素材节点的终态，避免轮询晚到使下一张确认卡的版本失效。prepareSubject 仅按本人和项目查回选中任务的终态，先保存再返回编辑器文件身份与版本。服务端检查当前选材范围、成员身份及正文版本，调用 SubjectAssembly.append，按原画布的文件 ID、版本与摘要提交。subjectCommitted 复用放入后的加载和撤销。组装不调用生成接口，也不创建历史卡。工具返回主体 nodeId 和实际消歧后的名称，镜头可用这两项绑定完整原文中的 mentions。
 
-自主模式接入时，在授权画布锁内重新校验任务可运行、编辑和选材权限、文件身份及版本。对 AutonomousCanvas.read 得到的快照调用 agent.tools.SubjectAssembly.append(document, new SubjectAssembly.Plan(name, category, description, imageNodeIds, voiceNodeId, videoNodeId, voicePending))。description 无内容传空串。voicePending 仅由服务端根据本次重试失败记录决定。返回新增的 ObjectNode。对同一快照调用 save，WorkspaceFileService.write 在保存事务内核对实际媒体类型、时长和持有关系。遇到缺失或冲突时保留原文件，不能跳过失败的图片。不要把等待生成放在画布锁内。
-
 在仓库根运行 bun run build:react 和 bun run test:react:built "-De2e.grep=助手按剧本" 复验。
+
+## 自主组装与人工冲突
+
+自主任务的主助手、general 和 canvas_director 通过同一套服务端工具操作本次授权画布。创作者先给出任务和各类次数，后续组装无需打开网页。工具读取和提交均复核任务状态、当前成员资格、选材范围和原文件身份。
+
+- 用 `getCanvas()` 检查节点、产物和 canvasRevision。用 `readCanvasScript({scriptNodeId})` 读取该画布文本节点对应的正文，核对 text、fileId、revision 和 canvasRevision。
+- 用 `assembleSubject` 传入与普通模式相同的参数，额外提供检查产物时的 canvasRevision。生成失败后用同一原文重新发起生成，每次真实提交各计一次。只有首次失败后另行安排的同原文音色重试也已提交并失败，才能按顺序提供两个 failedVoiceNodeIds。缺视觉参考会暂停本次组装，继续其他镜头。
+- 用 `updateSubject({canvasRevision,nodeId,sourceId})` 采用已连接上游的最新产物，其他组成保持原样。也可传 voiceNodeId 补音色，或传 name、category、description 调整主体。成员先保存时，旧计划会被拒绝，重新读取后按新版本调整。已提交镜头保留锁定输入。生成节点发生写回冲突时，成果可从任务和生成历史查看。
+- `discardDraft({canvasRevision,nodeId})` 只清理本次任务中失败、未修改、无连线的临时生成节点，一次清理成功后不能再次自动清理。没有删除资产、历史或项目的工具。私人素材仍须本人确认放入。
+
+GET /api/agent/tasks 返回的 steps 只计算生成步骤。actions 单独记录画布操作，含 tool、name、status、reason 和成功后的 nodeId、canvasRevision。status 为 assembled、updated、discarded 或 paused。summary 汇总模型回复、实际生成问题和画布操作结果。追加额度只会恢复等待次数的镜头。
+
+#108 演练可在构建后运行 `bun run test:react:built "-De2e.grep=自主组装"`。assistantSubject.spec.ts 通过受控模型和两个成员会话核对人工先保存、独立结果、音色重试、清理与撤权。autonomousSelection.spec.ts 在第一个请求送达后修改主体，按供应商收到的两组图片比较锁定与后续输入。停止、关闭网页、追加与并行争用另用 `-De2e.grep=自主任务` 验证。
