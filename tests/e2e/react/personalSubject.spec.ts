@@ -111,3 +111,46 @@ test("个人主体跨文件夹冲突、整份导入、改名另存及替换", as
   expect(after.edges).toHaveLength(2);
   expect((await (await page.request.get("/api/asset-library/generation-history")).json()).data.total).toBe(0);
 });
+
+test("个人视频主体移动和整份放入保留可播放的独立视频", async ({ page }) => {
+  await configuredMember(page, "personal_video_92");
+  const projectId = (await (await page.request.post("/api/workspaces/projects", { data: { name: "雨夜" } })).json()).data.id;
+  const path = "雨夜.json";
+  await placeFixtures(page, projectId, path, [
+    await uploadFixture(page, projectId, "雨夜.webm", readFileSync("tests/e2e/react/fixtures/blue-2.webm"), "video/webm"),
+  ], true);
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  const detail = page.getByRole("dialog", {name:"主体详情"});
+  await page.goto("/#/workspace?projectId=" + projectId);
+  await button("添加主体节点").click();
+  await button("添加素材").click();
+  await page.getByRole("textbox", {name:"主体名称"}).fill("夜景");
+  await button("独立视频").click();
+  await button("添加 雨夜").click();
+  await button("保存").click();
+  await button("保存到素材库").click();
+  await button("确认保存").click();
+  await button("素材库").click();
+  await button("我保存的").click();
+  await button("查看主体 夜景").click();
+  await expect.poll(() => detail.locator("video").evaluate((v: HTMLVideoElement) => v.duration)).toBe(2);
+  await button("移动或改名").click();
+  await page.getByRole("dialog", { name:"移动或改名" }).getByRole("button", {name:"新建文件夹"}).click();
+  await page.getByRole("textbox", {name:"文件夹名称"}).fill("场景");
+  await button("创建").click();
+  await page.getByRole("textbox", {name:"主体名称"}).fill("街灯");
+  await button("确认修改").click();
+  await expect(detail).toContainText("场景");
+  await expect(detail).toContainText("街灯");
+  await button("添加到画布").click();
+  await expect(page.getByRole("dialog", {name:"确认添加到画布"})).toContainText("独立视频");
+  await button("确认分享并添加").click();
+  await expect(page.locator(".react-flow__node")).toHaveCount(3);
+  await page.reload();
+  const copy = page.getByRole("group", { name:"街灯", exact:true });
+  await expect.poll(() => copy.locator("video").evaluate((v: HTMLVideoElement) => v.duration)).toBe(2);
+  const canvas = await (await page.request.get("/api/workspaces/files/read", { params: {projectId, path} })).json();
+  expect(canvas.edges).toHaveLength(1);
+  expect(canvas.nodes.at(-1).data.subject).toMatchObject({ images:[], video:{ file:{ mimeType:"video/webm" } } });
+  expect(canvas.nodes.at(-1).data.subject.video.sourceId).toBeUndefined();
+});

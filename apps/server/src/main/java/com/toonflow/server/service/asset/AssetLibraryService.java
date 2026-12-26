@@ -1844,7 +1844,7 @@ public class AssetLibraryService {
         String key = AssetLibraryCodec.normalizeIdempotencyKey(body.idempotencyKey());
         AssetRow source = loadReadyAsset(rawAssetId);
         authorizeAssetRead(source, userId);
-        // 通用复制既没有成员范围确认，也会在同项目直接返回原件，不能用于分享私人上传。
+        // 同项目复用会直接返回原件。私人上传一律通过放入画布建立独立持有。
         if (source.privateUpload()) {
             throw be(409, "私人上传需确认分享范围后放入画布", "SHARE_CONFIRMATION_REQUIRED");
         }
