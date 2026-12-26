@@ -1,0 +1,123 @@
+import { Button, Input, Label, Modal, TextField } from "@heroui/react";
+import { Copy, Pencil, Trash2, Undo2 } from "lucide-react";
+import { useEffect, useState } from "react";
+import { errorText } from "../session";
+import { useCanvas, useEditor } from "./editor";
+import type { CanvasDocument, CanvasNode } from "./files";
+import { label } from "./node";
+
+export function assetNames(nodes: CanvasNode[], except?: string) {
+  return new Set(nodes.filter(n => n.type !== "canvasGroup" && n.id !== except).map(n => label(n).trim()));
+}
+
+export function nextAssetName(nodes: CanvasNode[], base: string) {
+  const names = assetNames(nodes);
+  let name = base.trim();
+  for (let i = 1; names.has(name); i++) name = base.trim() + " " + i;
+  return name;
+}
+
+export function removeAsset(current: CanvasDocument, id: string) {
+  return { ...current, nodes: current.nodes.filter(item => item.id !== id),
+    edges: current.edges.filter(edge => edge.source !== id && edge.target !== id) };
+}
+
+export function renameAsset(current: CanvasDocument, id: string, name: string) {
+  return { ...current, nodes: current.nodes.map(item => item.id === id
+    ? { ...item, data: { ...item.data, label: name } } : item) };
+}
+
+export function AssetActions({ node }: { node: CanvasNode }) {
+  const editor = useEditor();
+  const [name, change] = useState<string>();
+  const [message, report] = useState("");
+  const [busy, setBusy] = useState(false);
+  const title = label(node);
+  function rename() {
+    const value = name?.trim();
+    if (!value) return report("请输入资产名称");
+    if (assetNames(editor.store.getState().document.nodes, node.id).has(value)) return report("画布已有同名资产，请另取名称");
+    editor.edit(current => renameAsset(current, node.id, value), true);
+    change(undefined);
+  }
+
+  async function copy() {
+    if (busy) return;
+    setBusy(true);
+    report("");
+    try {
+      const id = crypto.randomUUID();
+      const data = structuredClone(node.data ?? {});
+      delete data.generation;
+      if (node.type === "textNode" && typeof data.textPath === "string") {
+        if (data.textPath !== "assets/" + node.id + "/content.md") throw new Error("文本路径无效");
+        const text = await editor.files.readTextSnapshot(data.textPath);
+        data.textPath = "assets/" + id + "/content.md";
+        await editor.files.write(data.textPath as string, text.text, true);
+      }
+      editor.edit(current => {
+        if (!current.nodes.some(item => item.id === node.id)) return current;
+        data.label = nextAssetName(current.nodes, title);
+        const position = { x: node.position.x + 48, y: node.position.y + 48 };
+        const duplicate = { ...node, id, position, data };
+        return { ...current, nodes: [...current.nodes, duplicate] };
+      }, true);
+    } catch (error) {
+      report(errorText(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <>
+    <div className="nodrag ml-auto flex opacity-0 group-hover:opacity-100 focus-within:opacity-100">
+      <Button variant="ghost" size="sm" isIconOnly aria-label={"重命名 " + title}
+        onPress={() => { report(""); change(title); }}><Pencil size={14} /></Button>
+      <Button variant="ghost" size="sm" isIconOnly aria-label={"复制 " + title} isDisabled={busy}
+        onPress={() => void copy()}><Copy size={14} /></Button>
+      <Button variant="ghost" size="sm" isIconOnly aria-label={"删除 " + title} isDisabled={busy}
+        onPress={() => editor.edit(current => removeAsset(current, node.id), true)}><Trash2 size={14} /></Button>
+    </div>
+    {name === undefined && message && <span role="alert">{message}</span>}
+    {name !== undefined && <Modal.Backdrop isOpen variant="opaque" onOpenChange={open => {
+      if (!open) { change(undefined); report(""); }
+    }}>
+      <Modal.Container placement="center">
+        <Modal.Dialog aria-label="重命名资产">
+          <Modal.Heading>重命名资产</Modal.Heading>
+          <form className="nodrag mt-4 grid gap-4" onSubmit={event => { event.preventDefault(); rename(); }}>
+            <TextField autoFocus value={name} onChange={value => { change(value); report(""); }}>
+              <Label>资产名称</Label><Input />
+            </TextField>
+            {message && <p role="alert" className="text-sm text-danger">{message}</p>}
+            <Modal.Footer>
+              <Button variant="ghost" type="button" onPress={() => { report(""); change(undefined); }}>取消</Button>
+              <Button type="submit">确定</Button>
+            </Modal.Footer>
+          </form>
+        </Modal.Dialog>
+      </Modal.Container>
+    </Modal.Backdrop>}
+  </>;
+}
+
+export function UndoAction() {
+  const { undo } = useEditor();
+  const until = useCanvas(state => state.undoUntil);
+  const [now, tick] = useState(Date.now);
+  useEffect(() => {
+    if (!until) return;
+    function onKey(e: KeyboardEvent) {
+      if (e.defaultPrevented || e.shiftKey || !(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== "z"
+        || document.querySelector('[role="dialog"]')
+        || e.target instanceof Element && e.target.closest("input,textarea,[contenteditable]")) return;
+      e.preventDefault();
+      void undo();
+    }
+    const timer = setTimeout(() => tick(Date.now()), Math.max(1, until - Date.now()));
+    document.addEventListener("keydown", onKey);
+    return () => { clearTimeout(timer); document.removeEventListener("keydown", onKey); };
+  }, [undo, until]);
+  if (!until || now >= until) return null;
+  return <Button variant="ghost" isIconOnly aria-label="撤销" onPress={() => void undo()}><Undo2 size={16} /></Button>;
+}

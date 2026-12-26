@@ -8,6 +8,7 @@ import com.toonflow.server.ToonflowServerApplication;
 import com.toonflow.server.common.BusinessException;
 import com.toonflow.server.service.workspace.ProjectAccessService;
 import com.toonflow.server.service.workspace.WorkspaceImageImporter;
+import com.toonflow.server.service.workspacefile.CanvasMedia;
 import com.toonflow.server.service.workspacefile.WorkspaceFileRepository;
 import com.toonflow.server.service.workspacefile.WorkspaceFileService;
 import com.toonflow.server.storage.ObjectStorage;
@@ -402,7 +403,7 @@ class WorkspaceFileIntegrationTest extends AbstractServerIntegrationTest {
                 });
         WorkspaceFileService failingService = new WorkspaceFileService(failingStorage,
                 bean(WorkspaceFileRepository.class), bean(ProjectAccessService.class),
-                bean(WorkspaceImageImporter.class), bean(PlatformTransactionManager.class));
+                bean(WorkspaceImageImporter.class), bean(PlatformTransactionManager.class), bean(CanvasMedia.class));
         assertThatThrownBy(() -> failingService.write(projectId, "story.txt", ownerId,
                 new ByteArrayInputStream("uncommitted-new-content".getBytes(StandardCharsets.UTF_8)),
                 22L, false, "1", null))

@@ -37,6 +37,8 @@ import org.slf4j.LoggerFactory;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
@@ -68,9 +70,11 @@ public class WorkspaceFileService {
     private final ProjectAccessService projects;
     private final WorkspaceImageImporter imageImporter;
     private final TransactionTemplate tx;
+    private final CanvasMedia media;
 
     public WorkspaceFileService(ObjectStorage storage, WorkspaceFileRepository repo, ProjectAccessService projects,
-            WorkspaceImageImporter imageImporter, PlatformTransactionManager transactionManager) {
+            WorkspaceImageImporter imageImporter, PlatformTransactionManager transactionManager, CanvasMedia media) {
+        this.media = media;
         this.storage = storage;
         this.repo = repo;
         this.projects = projects;
@@ -186,7 +190,7 @@ public class WorkspaceFileService {
         long pid = access.projectId();
         String p = WorkspacePaths.requireFile(path);
         ProjectAccessService.requireOwnAgentSessions(p, userId, true);
-        Optional<FileRow> row = repo.findFile(pid, p);
+        Optional<FileRow> row = media.read(pid, p).or(() -> repo.findFile(pid, p));
         if (row.isPresent()) {
             return FileView.of(row.get());
         }
@@ -509,6 +513,7 @@ public class WorkspaceFileService {
         UUID fileId = UUID.randomUUID();
         String objectKey = StorageObjectKeys.workspaceFileAttempt(pid, fileId, 1L, UUID.randomUUID());
         putObject(objectKey, bytes, mimeType);
+        cleanupOnOuterRollback(objectKey);
         try {
             FileRow row = tx.execute(status -> {
                 OffsetDateTime now = OffsetDateTime.now();
@@ -521,6 +526,7 @@ public class WorkspaceFileService {
                 }
                 repo.insertRevision(new WorkspaceFileRepository.RevisionRow(fileId.toString(), pid, 1L, objectKey,
                         bytes.length, sha, mimeType, encoding, userId, now));
+                media.reconcile(created.id(), kind, bytes, () -> null);
                 return created;
             });
             return FileWriteResult.of(row);
@@ -547,6 +553,7 @@ public class WorkspaceFileService {
         UUID fileId = UUID.fromString(current.id());
         String objectKey = StorageObjectKeys.workspaceFileAttempt(pid, fileId, newRevision, UUID.randomUUID());
         putObject(objectKey, bytes, mimeType);
+        cleanupOnOuterRollback(objectKey);
         try {
             Integer updated = tx.execute(status -> {
                 int rows = repo.updateFileOnRevision(pid, current.id(), path, expected, objectKey, newRevision,
@@ -556,6 +563,8 @@ public class WorkspaceFileService {
                 }
                 repo.insertRevision(new WorkspaceFileRepository.RevisionRow(current.id(), pid, newRevision, objectKey,
                         bytes.length, sha, mimeType, encoding, userId, OffsetDateTime.now()));
+                media.reconcile(current.id(), kind, bytes, () -> "canvas".equals(current.kind())
+                        ? storageCall(() -> storage.readAll(current.objectKey(), MAX_WRITE_BYTES)) : null);
                 return rows;
             });
             if (updated == null || updated == 0) {
@@ -725,6 +734,7 @@ public class WorkspaceFileService {
                 source.mimeType(), source.objectKey(), source.sizeBytes(), 1L, source.sha256(), source.encoding(),
                 userId, userId, now, now);
         repo.insertFile(copy);
+        media.copy(source, newId);
         repo.insertRevision(new WorkspaceFileRepository.RevisionRow(newId, pid, 1L, source.objectKey(),
                 source.sizeBytes(), source.sha256(), source.mimeType(), source.encoding(), userId, now));
     }
@@ -879,7 +889,7 @@ public class WorkspaceFileService {
     }
 
     private FileRow requireActiveFile(long pid, String path) {
-        return repo.findFile(pid, path).orElseThrow(() -> notFound(path));
+        return media.read(pid, path).or(() -> repo.findFile(pid, path)).orElseThrow(() -> notFound(path));
     }
 
     private boolean dirExists(long pid, String path) {
@@ -1009,6 +1019,17 @@ public class WorkspaceFileService {
             cleanupObject(objectKey);
             throw storageFailure(failure);
         }
+    }
+
+    // 画布放入等外层事务可能在文件写入成功后回滚，不能留下本次写入的无主对象。
+    private void cleanupOnOuterRollback(String objectKey) {
+        if (!TransactionSynchronizationManager.isSynchronizationActive()) return;
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCompletion(int status) {
+                if (status == STATUS_ROLLED_BACK) cleanupObject(objectKey);
+            }
+        });
     }
 
     private void cleanupObject(String objectKey) {

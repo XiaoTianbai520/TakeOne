@@ -1,3 +1,4 @@
+import { AssetActions } from "./assetActions";
 import { MediaPreview } from "./mediaPreview";
 import { Generation } from "./generation";
 import { Handle, Position, type Node, type NodeProps } from "@xyflow/react";
@@ -66,7 +67,10 @@ export function NodeCard({ data: { node }, selected }: NodeProps<FlowNode>) {
   const group = node.type === "canvasGroup";
   return <article className={group ? "size-full rounded-2xl bg-foreground/5" : "w-72 rounded-2xl bg-surface shadow-lg"}
     style={{ border: selected ? "1px solid var(--foreground)" : "1px solid var(--border)" }}>
-    <h3 className="flex items-center gap-2 px-4 py-3 text-sm font-medium"><Icon size={16} /><span className="truncate">{label(node)}</span></h3>
+    <div className="group flex items-center gap-2 px-4 py-2 text-sm font-medium">
+      <Icon size={16} /><h3 className="truncate">{label(node)}</h3>
+      {!group && <AssetActions node={node} />}
+    </div>
     {!group && <>
       <div className="mx-2 mb-2 flex min-h-32 items-center overflow-hidden rounded-xl bg-background px-3 py-2 text-sm leading-6 whitespace-pre-wrap text-muted">
         <div className="line-clamp-6 w-full break-all"><Preview node={node} /></div>
