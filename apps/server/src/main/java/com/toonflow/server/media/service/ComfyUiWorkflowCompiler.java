@@ -1526,7 +1526,7 @@ public class ComfyUiWorkflowCompiler {
         return values;
     }
 
-    private Object coerceAndValidateValue(String display, String type, JsonNode rawValue, JsonNode spec) {
+    static Object coerceAndValidateValue(String display, String type, JsonNode rawValue, JsonNode spec) {
         return switch (type) {
             case "string" -> {
                 if (!rawValue.isTextual()) {

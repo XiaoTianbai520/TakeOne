@@ -2,6 +2,7 @@ package com.toonflow.server.media.service;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.toonflow.server.common.BusinessException;
 import com.toonflow.server.media.service.ComfyUiInstanceService.ResolvedComfyUiInstance;
 import java.io.IOException;
 import java.net.URI;
@@ -251,7 +252,8 @@ public class ComfyUiWorkflowValidator {
                     switch (kind) {
                         case "fixed" -> validateFixedBinding(b, basePath, nodeIds, fixedOverrides, errors);
                         case "input" -> validateInputBinding(
-                                b, basePath, nodeIds, declaredCustomParams, declaredDerivedVars, refBoundInputs, errors);
+                                b, basePath, nodeIds, declaredCustomParams, declaredDerivedVars, refBoundInputs,
+                                definition.path("inputs").path("referenceInputs"), errors);
                         case "derived" -> validateDerivedBinding(b, basePath, nodeIds, declaredCustomParams, declaredDerivedVars, errors);
                         case "conditional" -> validateConditionalBinding(
                                 b, basePath, nodeIds, outputNodeIds, declaredCustomParams, declaredDerivedVars, dynamicNodes, errors);
@@ -325,6 +327,7 @@ public class ComfyUiWorkflowValidator {
             Set<String> declaredCustomParams,
             Set<String> declaredDerivedVars,
             Set<String> refBoundInputs,
+            JsonNode referenceInputs,
             List<ValidationIssue> errors) {
         String nodeId = b.path("nodeId").asText("").trim();
         String inputName = b.path("inputName").asText("").trim();
@@ -333,6 +336,25 @@ public class ComfyUiWorkflowValidator {
         validateSourceReference(source, basePath + ".source", declaredCustomParams, declaredDerivedVars, errors);
         if (!nodeId.isEmpty() && !inputName.isEmpty() && source.startsWith("ref.")) {
             refBoundInputs.add(nodeId + "." + inputName);
+            Matcher ref = ComfyUiWorkflowCompiler.REF_SOURCE_PATTERN.matcher(source);
+            if (ref.matches() && ref.group(3) != null) {
+                JsonNode slot = referenceInputs.path(ref.group(3));
+                int limit = slot.path("maxCount").asInt(ComfyUiWorkflowCompiler.MAX_REPEAT_CAP);
+                int index;
+                try {
+                    index = Integer.parseInt(ref.group(4));
+                } catch (NumberFormatException ex) {
+                    index = Integer.MAX_VALUE;
+                }
+                if (!slot.path("enabled").asBoolean(false) || index >= limit) {
+                    errors.add(new ValidationIssue("BINDING_SOURCE_NOT_FOUND", basePath + ".source",
+                            "参考素材未启用或序号超出上限：" + source));
+                }
+            } else if (("ref.firstFrame".equals(source) || "ref.lastFrame".equals(source))
+                    && !referenceInputs.path(source.substring(4)).path("enabled").asBoolean(false)) {
+                errors.add(new ValidationIssue("BINDING_SOURCE_NOT_FOUND", basePath + ".source",
+                        "参考素材未启用：" + source));
+            }
         }
     }
 
@@ -961,6 +983,25 @@ public class ComfyUiWorkflowValidator {
                     "不支持的自定义参数类型：" + type));
             return;
         }
+        if (param.has("required") && !param.get("required").isBoolean()) {
+            errors.add(new ValidationIssue("INVALID_CUSTOM_PARAM", basePath + ".required", "required 必须为布尔值"));
+        }
+        if ("integer".equals(type) || "number".equals(type)) {
+            for (String key : List.of("min", "max")) {
+                if (param.hasNonNull(key) && !param.get(key).isNumber()) {
+                    errors.add(new ValidationIssue("INVALID_CUSTOM_PARAM_RANGE", basePath + "." + key, key + " 必须为数字"));
+                }
+            }
+        }
+        for (String key : List.of("default", "defaultValue")) {
+            if (param.hasNonNull(key)) {
+                try {
+                    ComfyUiWorkflowCompiler.coerceAndValidateValue(name, type, param.get(key), param);
+                } catch (BusinessException ex) {
+                    errors.add(new ValidationIssue("INVALID_CUSTOM_PARAM_DEFAULT", basePath + "." + key, ex.getMessage()));
+                }
+            }
+        }
         if (("integer".equals(type) || "number".equals(type))
                 && param.has("min") && param.has("max")
                 && param.get("min").isNumber() && param.get("max").isNumber()
@@ -1033,6 +1074,11 @@ public class ComfyUiWorkflowValidator {
                 errors.add(new ValidationIssue("INVALID_REFERENCE_CONSTRAINT", path,
                         "参考素材槽位 " + key + " 必须为 JSON 对象"));
                 continue;
+            }
+            for (String flag : List.of("enabled", "required", "acceptsTranscript", "fallbackFromImages")) {
+                if (val.has(flag) && !val.get(flag).isBoolean()) {
+                    errors.add(new ValidationIssue("INVALID_REFERENCE_CONSTRAINT", path + "." + flag, flag + " 必须为布尔值"));
+                }
             }
             boolean isSingleSlot = "firstFrame".equals(key) || "lastFrame".equals(key);
             Integer minCount = null;

@@ -244,6 +244,33 @@ class ComfyUiWorkflowValidatorTest {
     }
 
     @Test
+    void rejectsMistypedDefaultsAndUnavailableReferenceBindingsBeforePublish() throws Exception {
+        ComfyUiWorkflowValidator validator = new ComfyUiWorkflowValidator(new MediaNetworkGuard(true), objectMapper);
+        JsonNode invalid = objectMapper.readTree("""
+                {
+                  "name": "失效参考", "modelId": "badDefaults", "mediaType": "image", "generationMode": "image2image",
+                  "workflowJson": {
+                    "1": { "class_type": "LoadImage", "inputs": { "image": "" } },
+                    "2": { "class_type": "SaveImage", "inputs": { "images": ["1", 0] } }
+                  },
+                  "inputs": {
+                    "customParameters": [
+                      { "name": "steps", "type": "integer", "default": "20" },
+                      { "name": "quality", "type": "select", "default": "high", "options": ["low"] }
+                    ],
+                    "referenceInputs": { "images": { "enabled": true, "maxCount": 1 } }
+                  },
+                  "bindings": [{ "kind": "input", "nodeId": "1", "inputName": "image", "source": "ref.images[1]" }],
+                  "outputs": [{ "nodeId": "2", "mediaType": "image", "field": "images" }]
+                }
+                """);
+        ValidationResult result = validator.validateStaticOnly(invalid);
+        assertFalse(result.valid());
+        assertEquals(2, result.errors().stream().filter(e -> "INVALID_CUSTOM_PARAM_DEFAULT".equals(e.code())).count());
+        assertTrue(result.errors().stream().anyMatch(e -> "bindings[0].source".equals(e.path())));
+    }
+
+    @Test
     void rejectsUnknownDerivedOperatorsDivByZeroAndOutOfBoundsParams() throws Exception {
         ComfyUiWorkflowValidator validator = new ComfyUiWorkflowValidator(
                 new MediaNetworkGuard(true), objectMapper);
