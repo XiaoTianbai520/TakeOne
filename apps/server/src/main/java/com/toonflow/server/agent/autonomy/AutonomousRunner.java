@@ -135,7 +135,9 @@ public class AutonomousRunner {
         if (child == null || child.allows("asset")) {
             toolkit.registerTool(new AssetSearchToolkit(search, searchTask(run), mapper, () -> store.active(run)));
         }
-        if (child == null || child.allows("canvas")) toolkit.registerTool(new CanvasReader(run));
+        if (child == null || child.allows("canvas")) {
+            toolkit.registerTool(new AutonomousSubjectToolkit(run, canvas, canvasLock(run), store, search, searchTask(run), mapper));
+        }
         if (child == null) toolkit.registerTool(new Branches(run));
         String role = child == null ? "可用 subAgent 并行委派独立镜头。\n" : child.rolePrompt() + "\n";
         return ReActAgent.builder().name("TakeOne").model(guardedModel(run)).toolkit(toolkit)
@@ -145,6 +147,11 @@ public class AutonomousRunner {
                         选材使用 searchLibraryAssets。只有当前画布节点能直接绑定，搜索权限不包括分享或导入许可。
                         用 canvas 返回的 assetId 填入 mentions 的 sourceId，逐处标记原文 @名称。禁止传裸路径、删减主体图片或改用首尾帧。
                         命中库中未放入画布的候选时需本人确认分享，暂停依赖项。生成前服务器自动查验并调整模型与参数。
+                        按剧本组装前用 getCanvas 检查产物、readCanvasScript 核对正文，用返回的版本和已就绪节点调用 assembleSubject。
+                        缺必要视觉参考只暂停依赖步骤。发现人工修改时保留人工版本，重新读取并调整计划，不重复提交已完成的生成。
+                        核对当前画布版本后可用 updateSubject 调整主体、补音色或采用指定上游新产物，不影响已提交镜头。
+                        音色失败可用原文另发一次生成请求重试。仍失败则将两个节点 ID 按顺序传 failedVoiceNodeIds，图片主体标注音色待补。
+                        只可用 discardDraft 清理本次任务中无人修改、没有连线的失败临时节点。
                         完整镜头提示词中不要包含个人聊天、私人信息或密钥。不可删除、分享私有素材或修改账号设置。
                         受限或失败时说明原因，继续独立工作，禁止绕开授权。额度不足的步骤由服务器自动恢复，禁止重复安排。
                         最终汇报完成项和未完成项。以下是主助手和所有子助手共享的初始上限，0 表示禁止生成，unlimited 表示不限。
@@ -174,17 +181,8 @@ public class AutonomousRunner {
                 AssetSearchScope.grant(run.request().get("searchGrant")));
     }
 
-    public final class CanvasReader {
-        private final Run run;
-
-        CanvasReader(Run run) { this.run = run; }
-
-        @Tool(name = "getCanvas", description = "读取当前授权画布的节点、引用与产物", readOnly = true)
-        public String getCanvas() {
-            store.active(run);
-            search.requireCanvas(searchTask(run));
-            return canvas.read(run).document().toString();
-        }
+    private ReentrantLock canvasLock(Run run) {
+        return canvasLocks.get(Math.floorMod(run.fileId().hashCode(), canvasLocks.size()));
     }
 
     private List<Map<String, Object>> generate(Run run, List<Map<String, Object>> inputs,
@@ -227,7 +225,7 @@ public class AutonomousRunner {
         var files = mapper.createArrayNode();
         String modelLabel = shot.modelLabel();
         boolean submitted = false;
-        var lock = canvasLocks.get(Math.floorMod(run.fileId().hashCode(), canvasLocks.size()));
+        var lock = canvasLock(run);
         try {
             AutonomousCanvas.Prepared prepared;
             String mediaId;

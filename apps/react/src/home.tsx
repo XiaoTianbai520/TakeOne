@@ -1,3 +1,6 @@
+import { Creation } from "./creation";
+import { stageCreation } from "./assistant/creation";
+import type { Submission } from "./assistant/runtime";
 import { Button, Input, Label, Modal, TextField } from "@heroui/react";
 import { useMutation } from "@tanstack/react-query";
 import { ChevronRight, Folder, FolderOpen, House, PanelLeftClose, PanelLeftOpen, Pencil, Plus, Trash2, Users } from "lucide-react";
@@ -11,7 +14,7 @@ import { projectsUrl, roleNames, useProjects, workspacePath, type Project } from
 import { errorText, queryClient, request, useUser } from "./session";
 import { SettingsButton } from "./settings/dialog";
 
-type ProjectAction = { type: "create" } | { type: "rename" | "delete"; project: Project };
+type ProjectAction = { type: "create"; input?: Submission } | { type: "rename" | "delete"; project: Project };
 
 type Action = ProjectAction | { type: "members"; project: Project };
 
@@ -64,12 +67,18 @@ export function Home() {
       (action.project.role !== selected.role || action.project.name !== selected.name))) setAction(undefined);
   }, [action, selected]);
   const visible = all ? items.filter(p => p.name.toLowerCase().includes(filter.trim().toLowerCase())) : items.slice(0, 3);
+  const navigate = useNavigate();
+  function submit(input: Submission, projectId?: number) {
+    if (!projectId) setAction({ type: "create", input });
+    else void navigate(workspacePath(projectId), { state: stageCreation(user.id, projectId, input) });
+  }
   const create = () => setAction({ type: "create" });
   return <div className="flex h-screen">
     <Navigation all={all} />
     <main className="min-w-0 flex-1 overflow-y-auto px-12">
       <div className="mx-auto max-w-6xl py-14">
-        {!all && <h1 className="my-[12vh] truncate text-center text-3xl font-semibold">欢迎回来，{user.nickname}</h1>}
+        {!all && <h1 className="mt-[4vh] truncate text-center text-3xl font-semibold">欢迎回来，{user.nickname}</h1>}
+        {!all && <Creation projects={items} submit={submit} />}
         <header className="mb-5 flex items-center gap-4">
           {all ? <>
             <h1 className="mr-auto text-2xl font-semibold">全部项目</h1>
@@ -132,7 +141,8 @@ function ProjectDialog({ action, close }: { action: ProjectAction; close: () => 
   const navigate = useNavigate();
   const deleting = action.type === "delete";
   const creating = action.type === "create";
-  const title = creating ? "创建空白项目" : deleting ? "删除项目" : "重命名项目";
+  const input = creating ? action.input : undefined;
+  const title = input ? "新建创作项目" : creating ? "创建空白项目" : deleting ? "删除项目" : "重命名项目";
   const change = useMutation({
     mutationFn: async (name: string) => {
       if (deleting) return request<null>({ method: "DELETE", url: projectsUrl + "/" + action.project.id });
@@ -151,7 +161,9 @@ function ProjectDialog({ action, close }: { action: ProjectAction; close: () => 
     const name = new FormData(event.currentTarget).get("name");
     change.mutate(String(name ?? "").trim(), { onSuccess: result => {
       close();
-      if (creating && result) void navigate(workspacePath(result.id));
+      if (creating && result) void navigate(workspacePath(result.id), {
+        state: input && stageCreation(user.id, result.id, input),
+      });
     } });
   }
   return <Modal.Backdrop isOpen onOpenChange={open => !open && !change.isPending && close()} variant="opaque">
@@ -160,7 +172,7 @@ function ProjectDialog({ action, close }: { action: ProjectAction; close: () => 
         <Modal.Heading>{title}</Modal.Heading>
         <form className="mt-4 grid gap-5" onSubmit={submit}>
           {deleting ? <p className="break-all text-sm">将永久删除「{action.project.name}」的项目文件和内容，所有成员都将失去访问权限。此操作无法撤销。</p> :
-            <TextField autoFocus isRequired name="name" defaultValue={creating ? "" : action.project.name}>
+            <TextField autoFocus isRequired name="name" defaultValue={creating ? (input ? "新创作" : "") : action.project.name}>
               <Label>项目名称</Label><Input placeholder="最多 56 个字" />
             </TextField>}
           {change.isError && <p role="alert" className="text-sm text-danger">{errorText(change.error)}</p>}

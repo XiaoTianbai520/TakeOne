@@ -2,6 +2,7 @@ import { createServer } from "node:http";
 import { expect, test, type Page } from "@playwright/test";
 import { configuredMember } from "./account";
 
+const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aXe0AAAAASUVORK5CYII=", "base64");
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
 const panel = (page: Page) => page.getByRole("complementary", { name: "AI 对话" });
 
@@ -88,7 +89,7 @@ async function controlledModel(page: Page, ask = false) {
   if (!address || typeof address === "string") throw new Error("模拟供应商启动失败");
   const saved = await page.request.put("/api/settings/save", { data: { settings: { providers: [{
     id: "local", label: "测试模型", protocol: "openai-completions", apiUrl: "http://127.0.0.1:" + address.port + "/v1",
-    apiKey: "local-only", enabled: true, models: [{ id: "studio", label: "测试助手" }],
+    apiKey: "local-only", enabled: true, models: [{ id: "studio", label: "测试助手" }, { id: "story", label: "剧本助手" }],
   }] } } });
   await expect(saved).toBeOK();
   return { calls, finish, close() { finish(); model.close(); } };
@@ -317,4 +318,170 @@ test("右侧助手拒绝发送时草稿可修正，子助手内容独立，回�
   await expect(region).toContainText("子对话内容");
   await button(page, "返回主对话").click();
   await expect(region).toContainText("修改稿");
+});
+
+test("首页创作带入模板与所选模型，新项目自动展开且重开不重复发送", async ({ page }) => {
+  await configuredMember(page, "home_create_79");
+  const model = await controlledModel(page);
+  model.finish();
+  try {
+    await page.goto("/#/home");
+    await button(page, "故事分镜").click();
+    const prompt = page.getByRole("textbox", { name: "创作描述" });
+    await expect(prompt).toHaveValue(/6 个连贯分镜/);
+    await prompt.press("End");
+    await prompt.pressSequentially("来自港口");
+    await button(page, "选择文本模型").click();
+    await page.getByRole("menuitem", { name: /剧本助手/ }).click();
+    await page.screenshot({ path: ".tmp/react/homeCreate.png", animations: "disabled" });
+    await button(page, "开始创作").click();
+    await button(page, "创建").dblclick();
+    await expect(panel(page)).toContainText("码头的落日映着渔船。");
+    await expect(button(page, "选择文本模型")).toContainText("剧本助手");
+    const projectId = Number(new URLSearchParams(page.url().split("?")[1]).get("projectId"));
+    expect(projectId).toBeGreaterThan(0);
+    await page.reload();
+    await expect(button(page, "打开助手")).toBeVisible();
+    await expect(panel(page)).toBeHidden();
+    await button(page, "打开助手").click();
+    await expect(panel(page)).toContainText("来自港口");
+    const { data } = await (await page.request.get("/api/agent/list", { params: { projectId } })).json();
+    expect(data).toHaveLength(1);
+    expect(data[0].messageCount).toBe(2);
+    expect(model.calls).toHaveLength(1);
+    expect(JSON.parse(model.calls[0]).model).toBe("story");
+    expect(model.calls[0]).toContain("6 个连贯分镜");
+    expect(model.calls[0]).toContain("来自港口");
+  } finally {
+    model.close();
+  }
+});
+
+test("首页创作与对话附件仅归本人，取消不发送，重复引用不新增上传", async ({ page, browser }) => {
+  test.setTimeout(90000);
+  const peer = await browser.newPage();
+  const member = await configuredMember(page, "home_owner_79");
+  const model = await controlledModel(page);
+  model.finish();
+  async function attach(name: string) {
+    const [chooser] = await Promise.all([page.waitForEvent("filechooser"), button(page, "添加附件").click()]);
+    await chooser.setFiles({ name, mimeType: "image/png", buffer: png });
+  }
+  try {
+    await configuredMember(peer, "home_peer_79");
+    const projects = "/api/workspaces/projects";
+    const projectId = (await (await peer.request.post(projects, { data: { name: "剧组" } })).json()).data.id;
+    await expect(await peer.request.post(projects + "/" + projectId + "/members", {
+      data: { username: member.username, role: "editor" },
+    })).toBeOK();
+    const uploads = async (client: Page) => (await (await client.request.get("/api/asset-library/my-uploads", {
+      params: { projectId },
+    })).json()).data;
+    await expect(await page.request.put("/api/workspaces/files/write", {
+      params: { projectId, path: "故事.md", exclusive: true }, headers: { "Content-Type": "application/octet-stream" }, data: Buffer.from("第一幕"),
+    })).toBeOK();
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await page.goto("/#/home");
+    await attach("放弃.png");
+    await button(page, "移除附件 放弃.png").click();
+    await page.getByLabel("创作描述").fill("画面节奏");
+    await button(page, "开始创作").click();
+    await button(page, "取消").click();
+    expect(model.calls).toHaveLength(0);
+    expect((await uploads(page)).total).toBe(0);
+
+    await page.getByLabel("创作项目").selectOption(String(projectId));
+    await attach("港口.png");
+    for (let i = 0; i < 2; i++) {
+      await button(page, "引用项目文件").click();
+      await button(page, "引用 故事.md").click();
+    }
+    await expect(button(page, "移除附件 故事.md")).toHaveCount(1);
+    await page.screenshot({ path: ".tmp/react/homeFiles.png", animations: "disabled" });
+    await button(page, "开始创作").click();
+    await expect(panel(page)).toContainText("码头的落日映着渔船。");
+    expect(model.calls).toHaveLength(1);
+    expect(model.calls[0]).toContain("故事.md");
+    expect(model.calls[0]).toContain(png.toString("base64"));
+    expect((await uploads(page)).total).toBe(1);
+    await button(page, "引用项目文件").click();
+    await button(page, "引用 故事.md").click();
+    await attach("近景.png");
+    await page.getByRole("textbox", { name: "消息", exact: true }).fill("换成近景");
+    await page.screenshot({ path: ".tmp/react/chatFiles.png", animations: "disabled" });
+    await button(page, "发送消息").dblclick();
+    await expect(panel(page).getByText("码头的落日映着渔船。")).toHaveCount(2);
+    expect(model.calls).toHaveLength(2);
+    expect(model.calls[1]).toContain("近景.png");
+    expect(model.calls[1]).toContain(png.toString("base64"));
+    const history = await uploads(page);
+    expect(history.total).toBe(2);
+    expect(history.items.map((x: { fileName: string }) => x.fileName).sort()).toEqual(["港口.png", "近景.png"]);
+    expect((await uploads(peer)).total).toBe(0);
+    await expect(await peer.request.get("/api/asset-library/my-uploads/" + history.items[0].id)).not.toBeOK();
+    const { data } = await (await page.request.get("/api/agent/list", { params: { projectId } })).json();
+    expect(data).toHaveLength(1);
+    const chat = (await (await page.request.get("/api/agent/get", {
+      params: { projectId, sessionFile: data[0].file },
+    })).json()).data;
+    expect(chat.messages.filter((msg: { role: string }) => msg.role === "user")).toHaveLength(2);
+  } finally {
+    model.close();
+    await peer.close();
+  }
+});
+
+test("首页创作附件确认回包延迟时可撤销，重试沿用原件并明确文档共享范围", async ({ page }) => {
+  test.setTimeout(90000);
+  const projectId = await workspace(page, "home_retry_79");
+  const model = await controlledModel(page);
+  model.finish();
+  let release!: () => void;
+  let received!: () => void;
+  const hold = new Promise<void>(resolve => { release = resolve; });
+  const uploaded = new Promise<void>(resolve => { received = resolve; });
+  try {
+    await page.goto("/#/home");
+    await button(page, "设置").click();
+    await page.getByText("浅色", { exact: true }).click();
+    await expect(page.locator("body")).toHaveCSS("color-scheme", "light");
+    await page.keyboard.press("Escape");
+    await page.getByLabel("创作项目").selectOption(String(projectId));
+    await page.getByLabel("创作描述").fill("看看图片和剧本");
+    const [chooser] = await Promise.all([page.waitForEvent("filechooser"), button(page, "添加附件").click()]);
+    await chooser.setFiles([
+      { name: "开场.png", mimeType: "image/png", buffer: png },
+      { name: "片头.md", mimeType: "text/markdown", buffer: Buffer.from("船靠岸了。") },
+    ]);
+    await expect(button(page, "开始创作")).toBeDisabled();
+    await page.getByLabel("同意将文档存入共享项目").check();
+    await page.screenshot({ path: ".tmp/react/homeLight.png", animations: "disabled" });
+    await page.route("**/api/asset-library/uploads/*/complete", async route => {
+      const response = await route.fetch();
+      received();
+      await hold;
+      await route.fulfill({ response });
+    }, { times: 1 });
+    await button(page, "开始创作").dblclick();
+    await expect(button(page, "取消发送")).toBeVisible();
+    await uploaded;
+    await button(page, "取消发送").click();
+    release();
+    await expect(panel(page)).toContainText("附件发送已取消");
+    await expect(page.getByRole("textbox", { name: "消息", exact: true })).toHaveValue("看看图片和剧本");
+    const { data } = await (await page.request.get("/api/agent/list", { params: { projectId } })).json();
+    expect(data).toHaveLength(0);
+    expect(model.calls).toHaveLength(0);
+    await button(page, "发送消息").click();
+    await expect(panel(page)).toContainText("码头的落日映着渔船。");
+    expect(model.calls).toHaveLength(1);
+    expect(model.calls[0]).toContain("片头.md");
+    expect(model.calls[0]).toContain(png.toString("base64"));
+    const history = (await (await page.request.get("/api/asset-library/my-uploads", { params: { projectId } })).json()).data;
+    expect(history.total).toBe(1);
+    await page.screenshot({ path: ".tmp/react/chatLight.png", animations: "disabled" });
+  } finally {
+    release();
+    model.close();
+  }
 });

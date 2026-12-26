@@ -70,9 +70,20 @@ assembleSubject 接收 scriptNodeId、正文 fileId 和 revision、name、catego
 
 普通模式在批量生成返回前用 generationBatchSettled 保存各素材节点的终态，避免轮询晚到使下一张确认卡的版本失效。prepareSubject 仅按本人和项目查回选中任务的终态，先保存再返回编辑器文件身份与版本。服务端检查当前选材范围、成员身份及正文版本，调用 SubjectAssembly.append，按原画布的文件 ID、版本与摘要提交。subjectCommitted 复用放入后的加载和撤销。组装不调用生成接口，也不创建历史卡。工具返回主体 nodeId 和实际消歧后的名称，镜头可用这两项绑定完整原文中的 mentions。
 
-自主模式接入时，在授权画布锁内重新校验任务可运行、编辑和选材权限、文件身份及版本。对 AutonomousCanvas.read 得到的快照调用 agent.tools.SubjectAssembly.append(document, new SubjectAssembly.Plan(name, category, description, imageNodeIds, voiceNodeId, videoNodeId, voicePending))。description 无内容传空串。voicePending 仅由服务端根据本次重试失败记录决定。返回新增的 ObjectNode。对同一快照调用 save，WorkspaceFileService.write 在保存事务内核对实际媒体类型、时长和持有关系。遇到缺失或冲突时保留原文件，不能跳过失败的图片。不要把等待生成放在画布锁内。
-
 在仓库根运行 bun run build:react 和 bun run test:react:built "-De2e.grep=助手按剧本" 复验。
+
+## 自主组装与人工冲突
+
+自主任务的主助手、general 和 canvas_director 通过同一套服务端工具操作本次授权画布。创作者先给出任务和各类次数，后续组装无需打开网页。工具读取和提交均复核任务状态、当前成员资格、选材范围和原文件身份。
+
+- 用 `getCanvas()` 检查节点、产物和 canvasRevision。用 `readCanvasScript({scriptNodeId})` 读取该画布文本节点对应的正文，核对 text、fileId、revision 和 canvasRevision。
+- 用 `assembleSubject` 传入与普通模式相同的参数，额外提供检查产物时的 canvasRevision。生成失败后用同一原文重新发起生成，每次真实提交各计一次。只有首次失败后另行安排的同原文音色重试也已提交并失败，才能按顺序提供两个 failedVoiceNodeIds。缺视觉参考会暂停本次组装，继续其他镜头。
+- 用 `updateSubject({canvasRevision,nodeId,sourceId})` 采用已连接上游的最新产物，其他组成保持原样。也可传 voiceNodeId 补音色，或传 name、category、description 调整主体。成员先保存时，旧计划会被拒绝，重新读取后按新版本调整。已提交镜头保留锁定输入。生成节点发生写回冲突时，成果可从任务和生成历史查看。
+- `discardDraft({canvasRevision,nodeId})` 只清理本次任务中失败、未修改、无连线的临时生成节点，一次清理成功后不能再次自动清理。没有删除资产、历史或项目的工具。私人素材仍须本人确认放入。
+
+GET /api/agent/tasks 返回的 steps 只计算生成步骤。actions 单独记录画布操作，含 tool、name、status、reason 和成功后的 nodeId、canvasRevision。status 为 assembled、updated、discarded 或 paused。summary 汇总模型回复、实际生成问题和画布操作结果。追加额度只会恢复等待次数的镜头。
+
+#108 演练可在构建后运行 `bun run test:react:built "-De2e.grep=自主组装"`。assistantSubject.spec.ts 通过受控模型和两个成员会话核对人工先保存、独立结果、音色重试、清理与撤权。autonomousSelection.spec.ts 在第一个请求送达后修改主体，按供应商收到的两组图片比较锁定与后续输入。停止、关闭网页、追加与并行争用另用 `-De2e.grep=自主任务` 验证。
 
 ## 成片合成
 
@@ -81,3 +92,20 @@ assembleSubject 接收 scriptNodeId、正文 fileId 和 revision、name、catego
 `prepareComposition` 仅同步本人的待完成结果并保存原编辑器。服务端按文件 ID 和版本读取绑定的当前画布，确认节点输出及画布持有或生成文件。在提交事务内锁定项目成员和画布，复核选材权限与不可变对象，执行时只读取 `composition_input`。成功事务再锁定成员，在项目根目录独占创建成片，与合成记录共用不可变对象。相同文件名、丢失权限或任务取消均不替换原文件。对话交付实时查询作业，按原文件 ID 与版本打开项目文件预览，原型分支 `codex/64-107-prototype` 选用工具下方按钮。
 
 在仓库根目录用 `bun run build:react` 和 `bun run test:react:built "-De2e.grep=对话合成"` 复验。需要系统可用的 ffmpeg 和 ffprobe。浏览器测试使用本地受控模型、自制分镜、测试音轨及隔离存储。
+
+## 首页创作与对话附件
+
+首页选快捷模板会将内容追加到正文，可编辑后再选文本模型和项目。默认新建项目，点击「开始创作」后确认名称。也可直接选择已有项目。创作使用新对话。普通打开项目、刷新或回到历史页面只显示收起的助手。
+
+- 原型分支 `codex/64-79-prototype` 比较居中双行、左工具栏和单行布局。1280px 桌面端采用居中双行，项目和模型并排放在正文下方。
+- `stageCreation` 只在当前账号的内存中暂存正文和附件，导航只带随机标识。工作台验证项目并打开画布后，`takeCreation` 按账号、项目和标识取走需求，直接执行一次 `assistant.send`。刷新不会恢复未发送的草稿，也不会再次发送。
+- 首页和普通对话可点回形针、拖放或粘贴外部媒体。发送时通过 `uploadExternalMedia` 写入本人「我上传的」，用素材 ID 走服务端鉴权读取。图片按现行对话能力内联，视频和音频提供素材引用。取消发送不删除已成功上传的媒体，同一草稿重试沿用原幂等键。外部文档须勾选同意后才独占写入项目 `assets/chat`。选择其他项目会撤销文档共享确认并清除原项目文件引用。
+- 选中已有项目后，用「引用项目文件」按文件名或路径查找。按文件 ID 去重，发送前核对身份和版本，已有文件只传项目附件引用。附件适用于普通对话，自主模式沿用授权画布选材。
+
+### #108 演练
+
+在隔离环境运行 `bun run build:react` 和 `bun run test:react:built "-De2e.grep=首页创作"`。三个场景使用本机受控文本模型，截图在 `.tmp/react/`。
+
+1. 快捷模板加补充正文并选择第二个模型，双击创建。核对模型实收一次、会话一条用户消息和一条回复。刷新后收起，手动打开不重发。
+2. 两人项目先移除附件并取消新建，再在首页和对话各发送一张图片，多次引用同一项目文档。核对实际模型请求两次、图片字节、用户消息两条。上传者有两份媒体，另一成员没有记录且不能打开详情。
+3. 浅色主题下附加媒体与文档，未同意共享文档不能发送。延迟已完成上传的回包，取消后新对话和模型请求均为零。重试后模型只收一次，上传记录只有一份。

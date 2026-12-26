@@ -95,6 +95,48 @@ class GeneratedAssetCaptureIntegrationTest extends AbstractServerIntegrationTest
     }
 
     @Test
+    void deletingHistoryRequiresCurrentCreatorOrProjectManagementEvenAfterConfirmation() throws Exception {
+        long project = createProject(owner, "删除项目历史");
+        addMember(owner, project, editorName, "editor");
+        addMember(owner, project, managerName, "manager");
+        String id = captureFor(ownerId, project, "海滩.png", Color.BLUE).assetId();
+        String detail = "/api/asset-library/generation-history/" + id;
+        String url = "/api/asset-library/assets/" + id;
+        String prepare = url + "/delete-confirmation";
+        for (TestHttp other : List.of(admin, editor)) {
+            assertThat(other.request("POST", prepare, null).status()).isIn(403, 404);
+        }
+        // 公开的内容更新不能被用来绕过删除确认，抹去整份历史的原件和快照。
+        var overwrite = editor.request("POST", url + "/content-updates", Map.of("expectedVersion", 1,
+                "fileName", "海滩.png", "mimeType", "image/png", "sizeBytes", 80));
+        assertThat(overwrite.status()).isEqualTo(400);
+        assertThat(overwrite.errorCode()).isEqualTo("IMMUTABLE_HISTORY");
+        assertThat(editor.request("GET", url, null).data().at("/capabilities/canDelete").asBoolean(true)).isFalse();
+        assertThat(manager.request("GET", url, null).data().at("/capabilities/canDelete").asBoolean()).isTrue();
+        assertThat(editor.request("GET", detail, null).data().path("canDelete").asBoolean(true)).isFalse();
+        assertThat(manager.request("GET", detail, null).data().path("canDelete").asBoolean()).isTrue();
+        var plan = manager.request("POST", prepare, null).data();
+        assertThat(plan.path("notice").asText()).contains("所有成员");
+        String remove = url + "?confirm=true&expectedVersion=1&confirmationToken=" + plan.path("token").asText();
+        String member = "/api/workspaces/projects/" + project + "/members/" + userId(manager);
+        assertThat(owner.request("PATCH", member, Map.of("role", "editor")).status()).isEqualTo(200);
+        assertThat(manager.request("DELETE", remove, null).status()).isIn(403, 404);
+        assertThat(owner.request("GET", detail, null).status()).isEqualTo(200);
+        assertThat(owner.request("PATCH", member, Map.of("role", "manager")).status()).isEqualTo(200);
+        assertThat(manager.request("DELETE", remove, null).status()).isEqualTo(200);
+        assertThat(owner.request("GET", detail, null).status()).isEqualTo(404);
+
+        for (var actor : List.of(owner, editor)) {
+            String work = captureFor(editorId, project, "海岸.png", Color.CYAN).assetId();
+            String path = "/api/asset-library/assets/" + work;
+            String token = actor.request("POST", path + "/delete-confirmation", null).dataText("token");
+            assertThat(actor.request("DELETE", path + "?confirm=true&expectedVersion=1&confirmationToken=" + token,
+                    null).status()).isEqualTo(200);
+            assertThat(manager.request("GET", path + "/raw", null).status()).isEqualTo(404);
+        }
+    }
+
+    @Test
     void historyOnlyPublishesCompletedOutputsWithFrozenOriginalAndCurrentMembership() throws Exception {
         long project = createProject(owner, "原文");
         addMember(owner, project, editorName, "editor");

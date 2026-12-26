@@ -166,3 +166,104 @@ test("去画布编辑重新校验权限，离开项目后仅本人可恢复个�
     provider.close();
   }
 });
+
+test("删除与回收，项目历史、上传、个人作品和主体独立，草稿可继续编辑与播放", async ({ page, browser }) => {
+  test.setTimeout(100000);
+  const provider = await recordingProvider();
+  const guest = await browser.newPage();
+  const saved = "/api/asset-library/saved";
+  const subjects = "/api/asset-library/subjects";
+  const read = async (url: string) => (await (await guest.request.get(url)).json()).data;
+  const cards = (actor: Page) => actor.getByRole("region", { name: "生成历史" }).getByRole("button", { name: /^查看 / });
+  const remove = async (actor: Page, label: string, effect: string) => {
+    await button(actor, label).click();
+    const dialog = actor.getByRole("dialog", { name: "确认删除" });
+    await expect(dialog).toContainText(effect);
+    await expect(dialog).toContainText("已有画布");
+    if (actor === page && label === "删除生成历史") {
+      await actor.screenshot({path:".tmp/react/delete-history.png",animations:"disabled"});
+    }
+    await button(actor, "确认删除").click();
+    await expect(dialog).toHaveCount(0);
+  };
+  try {
+    const { projectId, path, draft, original, history } = await generate(page, "delete_owner99", provider.baseUrl);
+    const actor = await configuredMember(guest, "delete_member99");
+    const memberPath = "/api/workspaces/projects/" + projectId + "/members";
+    await expect(await page.request.post(memberPath, { data: { username: actor.username } })).toBeOK();
+    await guest.goto("/#/home");
+    await page.setViewportSize({width:1280,height:720});
+    await button(guest, "素材库").click();
+    await button(guest, "生成历史").click();
+    await cards(guest).click();
+    await expect(button(guest, "去画布编辑")).toBeVisible();
+    await expect(button(guest, "删除生成历史")).toHaveCount(0);
+    await expect(await guest.request.post(saved, {data:{
+      sources:[{...draft,name:"回眸"}],idempotencyKey:crypto.randomUUID(),
+    }})).toBeOK();
+    const copy = (await read(saved)).items[0];
+    const ref = { id:copy.id, version:copy.version, ordinal:0 };
+    await expect(await guest.request.post(subjects + "/from-reference", {data:{ reference:ref,name:"银耳环" }})).toBeOK();
+
+    const uploadUrl = "/api/asset-library/my-uploads?mediaType=audio";
+    const upload = (await (await page.request.get(uploadUrl)).json()).data.items[0];
+    const transfer = "/api/asset-library/assets/" + upload.id;
+    expect((await guest.request.post(transfer + "/delete-confirmation")).status()).toBe(404);
+    await button(page, "素材库").click();
+    await page.getByRole("checkbox", {name:"选择 声音.ogg"}).check({ force:true });
+    await button(page, "查看 声音.ogg").click();
+    await button(page, "删除上传记录").click();
+    await button(page, "取消").click();
+    await expect(button(page, "删除上传记录")).toBeVisible();
+    await remove(page, "删除上传记录", "这条上传记录");
+    await expect(button(page, "查看 声音.ogg")).toHaveCount(0);
+    expect((await page.request.get(transfer + "/raw")).status()).toBe(404);
+    await expect(page.getByText("已选 0 份")).toBeVisible();
+    await expect(await page.request.delete("/api/workspaces/files/remove", { data:{projectId,path} })).toBeOK();
+    await button(page, "生成历史").click();
+    await cards(page).click();
+    await remove(page, "删除生成历史", "所有成员");
+    await expect(cards(page)).toHaveCount(0);
+    expect((await history()).total).toBe(0);
+    expect((await guest.request.get(historyUrl+"/"+draft.id)).status()).toBe(404);
+
+    await guest.reload();
+    await button(guest, "素材库").click();
+    await button(guest, "我保存的").click();
+    await button(guest, "查看 回眸").click();
+    await expect(guest.getByLabel("提示词原文")).toHaveText(original);
+    const references = guest.getByLabel("直接参考");
+    await references.getByText("夏禾", {exact:true}).click();
+    const audio = references.locator("audio");
+    await expect(references.getByRole("slider")).toHaveAttribute("aria-disabled","false");
+    await audio.evaluate(async (el: HTMLAudioElement) => { el.muted = true; await el.play(); });
+    await expect.poll(() => audio.evaluate((el: HTMLAudioElement) => el.currentTime)).toBeGreaterThan(0);
+    const voice = await (await guest.request.get("/api/asset-library/assets/"+copy.id+"/references/0/2?version="+copy.version)).body();
+    expect(voice.toString("ascii",0,4)).toBe("OggS");
+    const target = "重开.json";
+    const plan = await guest.request.post(placements + "/prepare", {data:{
+      projectId,path:target,create:true,sources:[],draft:{id:copy.id,version:copy.version},idempotencyKey:crypto.randomUUID(),
+    }});
+    await expect(plan).toBeOK();
+    await expect(await guest.request.post(placements, {data:{token:(await plan.json()).data.token,confirm:true}})).toBeOK();
+    await remove(guest, "删除个人副本", "个人副本");
+    await expect(button(guest, "查看 回眸")).toHaveCount(0);
+    await button(guest, "查看主体 银耳环").click();
+    await expect(guest.getByRole("slider")).toHaveAttribute("aria-disabled","false");
+    await remove(guest, "删除主体", "主体和随附参考");
+    expect((await read(subjects)).total).toBe(0);
+    expect((await read(saved)).total).toBe(0);
+    await guest.goto("/#/workspace?projectId="+projectId);
+    await button(guest, "编辑图片生成").click();
+    await expect(guest.getByLabel("原始提示词")).toBeEditable();
+    await expect(guest.getByLabel("原始提示词")).toHaveValue(original);
+    const files = "/api/workspaces/files/read";
+    const canvas = await (await guest.request.get(files,{params:{projectId,path:target}})).json();
+    const source = canvas.nodes[0].data.subject.voice.file.url;
+    expect(await (await guest.request.get(files,{params:{projectId,path:source}})).body()).toEqual(voice);
+    expect(provider.requests).toHaveLength(1);
+  } finally {
+    await guest.close();
+    provider.close();
+  }
+});

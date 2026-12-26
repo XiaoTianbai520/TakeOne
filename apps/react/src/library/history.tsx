@@ -33,7 +33,7 @@ type Work = Snapshot & {
   parameters: Partial<Record<keyof typeof parameters, string | boolean | number>> & { other?: Record<string, string | number | boolean> };
 };
 
-export type GenerationDetail = (Generation | Saved) & Work;
+export type GenerationDetail = ((Generation & { canDelete: boolean }) | Saved) & Work;
 
 export function generationFields(item: GenerationDetail) {
   const fields = "savedAt" in item ? [

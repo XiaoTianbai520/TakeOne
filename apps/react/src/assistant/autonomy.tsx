@@ -18,7 +18,7 @@ type Step = {
 };
 type Task = {
   id: string; path: string; prompt: string; status: "running" | "paused" | "stopped" | "completed" | "failed";
-  limits: Record<Kind, number | "unlimited">; steps: Step[]; summary: string;
+  limits: Record<Kind, number | "unlimited">; steps: Step[]; actions: { status: string }[]; summary: string;
 };
 
 function active(task: Task) {
@@ -38,8 +38,8 @@ export function useAutonomousTasks(projectId: number, expanded: boolean) {
     queryFn: ({ signal }) => request<Task[]>({ url: api, signal, params: { projectId } }),
     refetchInterval: query => query.state.data?.some(active) ? 1100 : expanded ? 15000 : false,
   });
-  const activity = query.data?.filter(t => t.path === editor?.path && t.steps.length)
-    .map(t => t.id + t.steps.map(s => s.status).join()).join();
+  const activity = query.data?.filter(t => t.path === editor?.path && (t.steps.length || t.actions.length))
+    .map(t => t.id + t.actions.length + t.steps.map(s => s.status).join()).join();
   useEffect(() => {
     if (activity && editor) void editor.refreshIfSaved();
   }, [activity, editor]);
@@ -171,7 +171,7 @@ export function useAuthorization(assistant: Assistant, thread: Thread, model?: M
   }
   return {
     enabled: !!limits,
-    toggle: <Button size="sm" variant="ghost" aria-pressed={!!limits} isDisabled={sending || !editor || thread.running}
+    toggle: <Button size="sm" variant="ghost" aria-pressed={!!limits} isDisabled={sending || !editor || thread.running || !!thread.enclosures?.length}
       onPress={() => set(limits ? undefined : { image: "0", video: "0", audio: "0" })}>
       {limits ? "返回普通模式" : "自主模式"}
     </Button>,

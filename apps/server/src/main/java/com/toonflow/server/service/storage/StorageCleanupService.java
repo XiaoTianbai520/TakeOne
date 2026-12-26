@@ -17,6 +17,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 /** 清理目标与业务删除在同一事务登记，提交后再清理私有对象；部分/全部失败会保留可追踪、可重试的任务。 */
 @Service
@@ -233,6 +234,8 @@ public class StorageCleanupService {
 
     /** 同步尝试所有清理目标；仅对象删除真实失败时返回可重试业务错误。 */
     public void clean(String scope, long id) {
+        // 只允许清理已经提交的范围。外层事务提交后由定时重试处理，回滚则没有清理任务。
+        if (TransactionSynchronizationManager.isActualTransactionActive()) return;
         ReentrantLock lock = lockFor(scope, id);
         lock.lock();
         try {

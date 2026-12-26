@@ -78,3 +78,26 @@ test("自主选材执行时核对范围，私人候选暂停，授权画布调�
     expect(JSON.stringify(doc)).not.toContain(privateId);
   } finally {provider.close();}
 });
+
+test("自主组装已派发镜头固定参考，尚未安排的镜头采用新画布版本",async ({page})=>{
+  let release!: () => void;
+  const provider = await recordingProvider(new Promise<void>(resolve=>release=resolve));
+  try {
+    const {projectId,path,read,write,mentions}=await dressScene(page,"subject_lock106",provider.baseUrl,true);
+    const shot={mediaType:"image",providerId:"atelier",modelId:"sketch",prompt:"@夏禾",mentions:mentions.slice(0,1)};
+    provider.shots.push(shot,{...shot,prompt:"@夏禾，侧身"});
+    const running=autonomousScene(page,projectId,path,undefined,2);
+    await expect.poll(()=>provider.requests.length,{timeout:15000}).toBe(1);
+    const doc = await read();
+    const xia=doc.nodes.find((node:{id:string})=>node.id==="xia");
+    xia.data.subject.images[0].file=doc.nodes[0].data.outputs.image.value;
+    await write(doc);
+    release();
+    const task=await running;
+    expect(task.steps).toMatchObject([{status:"completed",used:1},{status:"completed",used:1}]);
+    const first=provider.requests[0]?.images as string[];
+    expect(first[0]).not.toBe(first[1]);
+    expect(provider.requests[1]?.images).toEqual([first[1],first[1]]);
+    expect(provider.requests[1]?.prompt).toContain("侧身");
+  } finally {release();provider.close();}
+});

@@ -211,7 +211,7 @@ public class AssetLibraryToolkit {
 
     @Tool(
             name = "deleteLibraryAsset",
-            description = "删除当前用户有权访问的素材（与素材库界面共用同一套删除确认与引用保护规则）。"
+            description = "删除当前用户有权删除的素材（与素材库界面共用同一套删除确认与引用保护规则）。"
                     + "调用时先展示删除目标、关联与引用影响，并弹出确认卡片；用户必须选择“确认删除”才会真正删除，取消会保留全部内容。"
                     + "删除不可恢复：原素材内容会被移除；项目副本与已解除关联的创作资产不会随原件删除，画布、历史对话与保存的工作流中的引用会保留但不再随原件更新。"
                     + "素材正被进行中的合成或整理分析使用时会被阻塞，不会弹确认也不会删除。"
@@ -313,7 +313,7 @@ public class AssetLibraryToolkit {
         detail.append("即将删除").append(scopeLabel).append("「").append(target.name()).append("」")
                 .append("（素材 ID ").append(target.id()).append("，当前版本 v").append(target.version())
                 .append("）。\n")
-                .append("删除后不可恢复：原素材内容将被移除，之后无法再凭来源重新恢复该素材。\n")
+                .append(impact.notice()).append("\n")
                 .append("关联与引用影响（仅展示安全聚合，不含他人的私有引用详情）：\n")
                 .append("- 项目副本：").append(associations.copies().count())
                 .append(" 份（删除原件不会删除副本，副本仍可独立使用）\n")

@@ -1,3 +1,5 @@
+import { useLocation } from "react-router-dom";
+import { takeCreation } from "./creation";
 import { Button } from "@heroui/react";
 import { MessagesSquare } from "lucide-react";
 import { EditorContext } from "../canvas/editor";
@@ -17,6 +19,15 @@ export function AssistantDock({ children, projectId }: { children: ReactNode; pr
   const started = useRef(false);
   useEffect(() => assistant.dispose, [assistant]);
   const [expanded, setExpanded] = useState(false);
+  const { state } = useLocation();
+  useLayoutEffect(() => {
+    if (!editor || !state?.creation) return;
+    const input = takeCreation(user.id, projectId, state.creation);
+    if (!input) return;
+    started.current = true;
+    setExpanded(true);
+    void assistant.send(input);
+  }, [assistant, editor, state, user.id, projectId]);
   const tasks = useAutonomousTasks(projectId, expanded);
   const [width, setWidth] = useState(400);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -40,7 +51,7 @@ export function AssistantDock({ children, projectId }: { children: ReactNode; pr
     <div className="relative min-w-0 flex-1">
       {children}
       {!expanded && <div className="canvasIsland right-4 bottom-4">
-        <Button ref={trigger} aria-controls="agentPanel" aria-label="打开助手" aria-expanded={false} onPress={() => {
+        <Button ref={trigger} isDisabled={!editor && !!state?.creation} aria-controls="agentPanel" aria-label="打开助手" aria-expanded={false} onPress={() => {
           if (!started.current) void assistant.start();
           started.current = true;
           setExpanded(true);
