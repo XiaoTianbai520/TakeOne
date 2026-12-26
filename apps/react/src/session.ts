@@ -37,6 +37,12 @@ export function setSession(user: AuthUser | null, announce = true) {
 }
 
 api.interceptors.response.use(undefined, error => {
+  // 被其他管理员降级时登录仍有效，重新读取系统角色并卸载管理面板。
+  if (axios.isAxiosError(error) && error.response?.status === 403 &&
+      error.response.data?.data?.code === "FORBIDDEN_ROLE" && error.config?.url !== "/api/auth/me" &&
+      queryClient.getQueryData<AuthUser>(sessionKey)?.role === "admin") {
+    void refreshSession();
+  }
   if (axios.isAxiosError(error) && error.response?.status === 401 &&
       !(error.config?.url === "/api/auth/password" && error.response.data?.data?.code === "INVALID_CREDENTIALS") &&
       !["/api/auth/login", "/api/auth/register", "/api/auth/me"].includes(error.config?.url ?? "")) {
