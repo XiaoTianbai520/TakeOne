@@ -1169,7 +1169,10 @@ public class ComfyUiWorkflowService {
         item.put("instanceStatus", inst.getLastCheckStatus());
         item.put("instanceStatusMessage", inst.getLastCheckMessage());
         item.put("promptRequired", inputs.path("prompt").path("required").asBoolean(true));
-        item.put("negativePromptEnabled", inputs.path("negativePrompt").path("enabled").asBoolean(false));
+        item.put("negativePromptEnabled", ComfyUiCanvas.bound(def, "negativePrompt"));
+        item.put("audioControls", List.of("speed", "volume", "pitch").stream()
+                .filter(key -> "audio".equals(ver.getMediaType()) && ComfyUiCanvas.bound(def, key)).toList());
+        item.put("numericControls", ComfyUiCanvas.bound(def, "seed") ? List.of("seed") : List.of());
 
         JsonNode refInputs = inputs.path("referenceInputs");
         if (refInputs.isObject() && !refInputs.isEmpty()) {

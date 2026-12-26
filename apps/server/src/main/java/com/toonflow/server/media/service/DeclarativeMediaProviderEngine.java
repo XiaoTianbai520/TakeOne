@@ -234,6 +234,11 @@ public class DeclarativeMediaProviderEngine {
                 if (inputs.modes().isEmpty() || MediaInputs.missingKey(template, model, provider.getConfig())) continue;
                 item.put("mode", inputs.modes());
                 item.put("batch", inputs.batch());
+                var body = MediaInputs.endpoint(template, model).path("body");
+                item.put("negativePromptEnabled", MediaInputs.binds(body, "negativePrompt"));
+                item.put("audioControls", List.of("speed", "volume", "pitch").stream()
+                        .filter(key -> "audio".equals(model.path("type").asText()) && MediaInputs.binds(body, key)).toList());
+                item.put("numericControls", List.of("seed", "steps").stream().filter(key -> MediaInputs.binds(body, key)).toList());
                 result.add(item);
             }
         }
@@ -1093,7 +1098,8 @@ public class DeclarativeMediaProviderEngine {
         var texts = new ArrayList<String>();
         var vars = new LinkedHashMap<String, Object>();
         for (String key : List.of("prompt", "modelId", "mediaType", "ratio", "size", "n", "duration",
-                "resolution", "generateAudio", "voice", "sampleRate", "negativePrompt")) {
+                "resolution", "generateAudio", "voice", "sampleRate", "negativePrompt", "speed", "volume", "pitch",
+                "format", "language", "steps", "seed")) {
             if (payload.has(key)) vars.put(key, objectMapper.convertValue(payload.get(key), Object.class));
         }
         vars.put("model", vars.get("modelId"));
@@ -1135,6 +1141,9 @@ public class DeclarativeMediaProviderEngine {
         MediaInputs.resolve(template, model).requireMatch(type, payload);
         MediaInputs.validateParameters(type, MediaInputs.parameterOptions(template, model), payload);
         JsonNode endpoint = MediaInputs.endpoint(template, model);
+        if (payload.has("canvasInput")) {
+            MediaInputs.requireControls(payload, key -> MediaInputs.binds(endpoint.path("body"), key));
+        }
         // APIMart 的参考视频提交依赖模式数组触发素材审核和参考类型选择。
         if ("apiMart".equals(endpoint.path("inputFormat").asText()) && "video".equals(type)
                 && (!payload.path("images").isEmpty() || !payload.path("videos").isEmpty())

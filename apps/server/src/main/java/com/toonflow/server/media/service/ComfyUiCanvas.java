@@ -35,7 +35,15 @@ record ComfyUiCanvas(JsonNode definition, ComfyUiWorkflowService workflows) {
         return new MediaInputs(List.of(available), "", false);
     }
 
+    static boolean bound(JsonNode definition, String key) {
+        var inputs = definition.path("inputs");
+        if ("negativePrompt".equals(key) && !inputs.at("/negativePrompt/enabled").asBoolean()) return false;
+        if (!inputs.path("allow" + Character.toUpperCase(key.charAt(0)) + key.substring(1)).asBoolean(true)) return false;
+        return definition.path("bindings").valueStream().anyMatch(item -> key.equals(item.path("source").textValue()));
+    }
+
     void validate(CanvasInput input, JsonNode request) {
+        MediaInputs.requireControls(request, key -> bound(definition, key));
         MediaInputs.rejectClaims(request);
         if (request.has("text") || request.has("mask") || request.has("n") && (!request.get("n").isInt() || request.get("n").intValue() != 1)) {
             throw CanvasInput.invalid();

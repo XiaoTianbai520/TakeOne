@@ -137,13 +137,50 @@ function commonParameters(type: MediaType, model: MediaModel | undefined, data: 
   };
 }
 
+function restoredParameters(model: MediaModel | undefined, data: Data, patch: Patch) {
+  const values: Data = {};
+  const problems: string[] = [];
+  const controls = [
+    ["negativePrompt", "反向提示词", model?.negativePromptEnabled],
+    ["speed", "语速", model?.audioControls?.includes("speed")],
+    ["volume", "音量", model?.audioControls?.includes("volume")],
+    ["pitch", "音调", model?.audioControls?.includes("pitch")],
+    ["seed", "随机种子", model?.numericControls?.includes("seed")],
+    ["steps", "采样步数", model?.numericControls?.includes("steps")],
+  ] as const;
+  const fields = controls.map(([key, title, supported]) => {
+    const value = data[key];
+    if (value === undefined && (!supported || key === "seed" || key === "steps")) return null;
+    if (!supported) {
+      problems.push("当前模型不支持" + title + "（" + String(value) + "）");
+      return <Button size="sm" key={key} variant="secondary" onPress={() => patch({[key]:undefined})}>移除{title}</Button>;
+    }
+    if (value !== undefined) values[key] = value;
+    if (key === "negativePrompt") {
+      if (value !== undefined && typeof value !== "string") problems.push("请核对反向提示词");
+      return <label key={key} className="grid gap-1">{title}
+        <TextArea aria-label={title} rows={2} maxLength={100000} value={typeof value === "string" ? value : ""}
+          onChange={event => patch({[key]:event.target.value})} />
+      </label>;
+    }
+    if (value !== undefined && (typeof value !== "number" || !Number.isFinite(value) ||
+        (key === "steps" || key === "seed") && !Number.isSafeInteger(value))) problems.push("请核对" + title);
+    return <label key={key} className="grid gap-1">{title}
+      <Input aria-label={title} type="number" step="any" value={typeof value === "number" ? String(value) : ""}
+        onChange={event => patch({[key]:event.target.value ? Number(event.target.value) : undefined})} />
+    </label>;
+  });
+  return { values, problems, fields };
+}
+
 export function modelParameters(type: MediaType, model: MediaModel | undefined, data: Data, patch: Patch) {
   const common = commonParameters(type, model, data, patch);
+  const restored = restoredParameters(model, data, patch);
   const custom = workflowParameters(model, data, patch);
   return {
     invalidCount: "invalidCount" in common && common.invalidCount === true,
-    values: { ...common.values, ...custom.values },
-    fields: <>{common.fields}{custom.fields}</>,
-    problems: [...common.problems, ...custom.problems],
+    values: { ...common.values, ...restored.values, ...custom.values },
+    fields: <>{common.fields}{restored.fields}{custom.fields}</>,
+    problems: [...common.problems, ...restored.problems, ...custom.problems],
   };
 }

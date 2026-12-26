@@ -32,7 +32,7 @@ export function useReferenceInput(node: CanvasNode, model: MediaModel | undefine
   const { prompt, mentions } = promptOf(node);
   const incoming = useCanvas(state => state.document.edges.some(edge =>
     edge.target === node.id && !mentions.some(item => item.sourceId === edge.source)));
-  const enabled = (model?.protocol === "comfyui" || model?.type === "image" || model?.type === "video" && !!mentions.length) && !!prompt.trim();
+  const enabled = !!model && !!prompt.trim();
   const data = { projectId: editor.files.projectId, mediaType: model?.type,
     providerId: model?.providerId, modelId: model?.modelId, ...parameters,
     canvasInput: { path: editor.path, revision, nodeId: node.id } };

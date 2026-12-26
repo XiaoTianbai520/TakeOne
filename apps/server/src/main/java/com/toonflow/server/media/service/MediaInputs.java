@@ -19,7 +19,7 @@ record MediaInputs(List<JsonNode> modes, String reason, boolean batch) {
             "singleImage", "startEndRequired", "startFrameOptional", "endFrameOptional");
     private static final Set<String> SERVER_FIELDS = Set.of(
             "verifiedModes", "capabilities", "verified", "referenceInputs", "workflowId", "workflowVersionId",
-            "batch", "subjects", "subjectReferences");
+            "batch", "subjects", "subjectReferences", "audioControls", "numericControls", "negativePromptEnabled");
 
     static void rejectClaims(JsonNode value) {
         for (String key : SERVER_FIELDS) {
@@ -85,7 +85,22 @@ record MediaInputs(List<JsonNode> modes, String reason, boolean batch) {
         return new MediaInputs(List.copyOf(accepted), reason, type.equals("image") && binds(body, "n"));
     }
 
-    private static boolean binds(JsonNode node, String key) {
+    static void requireControls(JsonNode request, java.util.function.Predicate<String> supported) {
+        for (String key : List.of("negativePrompt", "seed", "steps", "speed", "volume", "pitch")) {
+            if (!request.has(key)) continue;
+            JsonNode value = request.get(key);
+            if (!supported.test(key) || !(switch (key) {
+                case "negativePrompt" -> value.isTextual() && value.textValue().length() <= 100000;
+                case "seed", "steps" -> value.isIntegralNumber() && value.canConvertToLong();
+                case "speed" -> value.isNumber() && value.asDouble() > 0 && value.asDouble() <= 10;
+                case "volume" -> value.isNumber() && value.asDouble() >= 0 && value.asDouble() <= 1000;
+                case "pitch" -> value.isNumber() && Math.abs(value.asDouble()) <= 100;
+                default -> false;
+            })) throw unsupported(key);
+        }
+    }
+
+    static boolean binds(JsonNode node, String key) {
         if (node.isTextual()) {
             String placeholder = "{{" + key + "}}";
             return key.equals("prompt") ? node.textValue().contains(placeholder) : node.textValue().equals(placeholder);

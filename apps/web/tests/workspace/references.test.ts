@@ -1,4 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
+import { modelParameters } from "@/canvas/modelParameters";
+import type { MediaModel } from "@/mediaModels";
 import type { CanvasDocument } from "@/canvas/files";
 import { disconnect, setPrompt } from "@/canvas/mentions";
 
@@ -12,6 +14,17 @@ const doc: CanvasDocument = {
         {sourceId:"b",start:4,end:6}], speakers:["a","b"] }}],
   edges: ["a","b"].map(source => ({ id:source, source, target:"shot", sourceHandle:"subject", targetHandle:"in" })),
 };
+
+it("恢复的模型参数进入预览和请求，未绑定当前模型的参数须确认移除", () => {
+  const image = { type:"image", protocol:"comfyui", negativePromptEnabled:true } as MediaModel;
+  const speech = { type:"audio", audioControls:["pitch","volume","speed"] } as MediaModel;
+  const fields = { pitch:-2, volume:0, speed:1.2 };
+  const neg = { negativePrompt:"  模糊  " };
+  expect(modelParameters("image",image,neg,()=>{}).values).toMatchObject(neg);
+  expect(modelParameters("audio",speech,fields,()=>{}).values).toMatchObject(fields);
+  expect(modelParameters("image",{...image,negativePromptEnabled:false},neg,()=>{}).problems).not.toEqual([]);
+  expect(modelParameters("audio",{...speech,audioControls:[]},fields,()=>{}).problems).toHaveLength(3);
+});
 
 describe("发声主体断线", () => {
   it("断开输出或移除最后一次提及时只清理该发声角色", () => {

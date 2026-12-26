@@ -45,8 +45,11 @@ public record CanvasInput(String fileId, long revision, JsonNode data, List<Json
                 for (var edge : document.path("edges")) if (id.equals(edge.path("target").textValue())) throw invalid();
             }
             for (String key : List.of("n", "size", "ratio", "resolution", "duration", "generateAudio", "voice", "sampleRate",
-                    "language", "format")) {
-                if (data.has(key) && !data.get(key).equals(request.get(key))) throw invalid();
+                    "language", "format", "speed", "volume", "pitch", "negativePrompt", "seed", "steps")) {
+                var value = data.get(key);
+                if (value == null || value.equals(request.get(key))) continue;
+                if (!value.isNumber() || !request.path(key).isNumber()
+                        || value.decimalValue().compareTo(request.get(key).decimalValue()) != 0) throw invalid();
             }
             if (request.has("speakers") || request.has("referenceAudioTranscript")) throw invalid();
             CanvasInput input = expand(snapshot.fileId(), Long.parseLong(snapshot.revision()), data, nodes,
