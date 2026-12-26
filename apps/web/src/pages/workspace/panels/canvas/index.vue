@@ -169,7 +169,7 @@ import { useWorkspaceStore } from "@/stores/workspace";
 import { generalSettings } from "@/stores/settings";
 import { getShortcutBindings, shortcutLabel, shortcutMatches, shortcutPressed } from "@/lib/canvasShortcuts";
 import useWorkspaceFiles from "@/lib/workspaceFiles";
-import { readCanvasSnapshot } from "@/pages/workspace/canvasFile";
+import { readCanvasDocument, writeCanvasDocument } from "@/lib/canvasDocument";
 import { addLibraryAssetToCanvas, createClipboardMediaFile, dropCanvasFiles, getClipboardMediaFiles, importCanvasFiles, isCanvasFileDrag } from "./canvasDrop";
 import { copyConfirmMessage } from "@/components/assetLibrary/assetReuse";
 import type { AssetDragPayload } from "@/components/assetLibrary/assetDrag";
@@ -384,10 +384,9 @@ function documentHandles(node: Node<DocumentNodeData>) {
 async function readDocumentCanvas(directory: string, canvasPath: string, nodeId: string) {
   checkDocumentDirectory(directory);
   const files = useWorkspaceFiles(directory);
-  const canvas = await files.readJson<{ toonflowCanvas?: boolean; nodes?: Node<DocumentNodeData>[] }>(canvasPath);
+  const { document: canvas, revision } = await readCanvasDocument(files, canvasPath);
   checkDocumentDirectory(directory);
-  if (canvas?.toonflowCanvas !== true || !Array.isArray(canvas.nodes)) throw new Error("文件不是有效画布");
-  const node = canvas.nodes.find((item) => item && item.id === nodeId);
+  const node: Node<DocumentNodeData> | undefined = canvas.nodes.find((item) => item.id === nodeId);
   if (!node) throw new Error("节点已删除，请刷新文件树");
   if (node.data !== undefined && (!node.data || typeof node.data !== "object" || Array.isArray(node.data))) throw new Error("节点数据无效");
   const liveNode = canvasId.value === canvasPath ? findNode(nodeId) : undefined;
@@ -402,7 +401,7 @@ async function readDocumentCanvas(directory: string, canvasPath: string, nodeId:
       textPath.split(/[\\/]/).includes(".."))
   )
     throw new Error("文本文件路径必须位于工作区内");
-  return { files, canvas, node, liveNode, textPath };
+  return { files, canvas, revision, node, liveNode, textPath };
 }
 
 async function readDocumentNode(directory: string, canvasPath: string, nodeId: string) {
@@ -429,12 +428,14 @@ async function readDocumentNode(directory: string, canvasPath: string, nodeId: s
 async function saveDocumentNode(directory: string, canvasPath: string, nodeId: string, handleId: string, text: string, expectedText?: string) {
   checkDocumentDirectory(directory);
   await flushCanvasSave(async () => {
-    const { files, canvas, node, liveNode, textPath } = await readDocumentCanvas(directory, canvasPath, nodeId);
+    const { files, canvas, revision, node, liveNode, textPath } = await readDocumentCanvas(directory, canvasPath, nodeId);
     if (!documentHandles(liveNode ?? node).some((handle) => handle.id === handleId)) throw new Error("文本输出已删除，请重新打开节点");
+    const body = textPath === undefined ? undefined : await files.readTextSnapshot(textPath);
+    checkDocumentDirectory(directory);
     if (expectedText !== undefined) {
       const output = (liveNode ?? node).data?.outputs?.[handleId];
-      const currentText = output?.dataType === "STRING" && typeof output.value === "string" ? output.value : textPath === undefined ? "" : await files.readText(textPath);
-      if (currentText !== expectedText) throw new Error("文档内容已变化，请重新读取后编辑");
+      const currentText = output?.dataType === "STRING" && typeof output.value === "string" ? output.value : body?.text ?? "";
+      if (currentText !== expectedText || (body && body.text !== expectedText)) throw new Error("文档内容已变化，请重新读取后编辑");
     }
     if (liveNode && ["textNode", "remote-textNode"].includes(liveNode.type)) {
       await getNodeTools().call({ nodeId, name: "node:setText", args: { text } }, canvasController.signal);
@@ -447,17 +448,17 @@ async function saveDocumentNode(directory: string, canvasPath: string, nodeId: s
       if (output?.dataType === "STRING") output.value = text;
       else if (textPath === undefined) (liveNode.data.outputs ??= {})[handleId] = { dataType: "STRING", value: text };
     }
-    if (textPath !== undefined) {
-      await files.write(textPath, text);
+    if (textPath !== undefined && body) {
+      await files.writeTextSnapshot(textPath, text, body);
     } else {
       const data = (node.data ??= {});
       const output = data.outputs?.[handleId];
       if (output?.dataType === "STRING") output.value = text;
       else (data.outputs ??= {})[handleId] = { dataType: "STRING", value: text };
       if (canvasId.value === canvasPath && savedCanvasRevision !== null) {
-        savedCanvasRevision = await files.writeJsonSnapshot(canvasPath, canvas, savedCanvasRevision);
+        savedCanvasRevision = await writeCanvasDocument(files, canvasPath, canvas, savedCanvasRevision);
       } else {
-        await files.writeJson(canvasPath, canvas);
+        await writeCanvasDocument(files, canvasPath, canvas, revision);
       }
     }
     checkDocumentDirectory(directory);
@@ -622,14 +623,14 @@ function canvasConflictError() {
 
 const saveCanvas = debounce((directory: string, fileName: string) => {
   const flow = toObject();
-  const payload = { toonflowCanvas: true, nodes: flow.nodes, edges: flow.edges, viewport: flow.viewport };
+  const payload = { toonflowCanvas: true as const, nodes: flow.nodes, edges: flow.edges, viewport: flow.viewport };
   const revision = saveRevision;
   // ACT: 同页保存按顺序完成，防止慢请求覆盖后续修改；跨成员并发由 expectedRevision 乐观锁拦截。
   saving = saving.then(async () => {
     if (canvasConflict.value) return;
     try {
       if (savedCanvasRevision === null) throw new Error("画布版本尚未载入，请重新打开画布");
-      savedCanvasRevision = await useWorkspaceFiles(directory).writeJsonSnapshot(fileName, payload, savedCanvasRevision);
+      savedCanvasRevision = await writeCanvasDocument(useWorkspaceFiles(directory), fileName, payload, savedCanvasRevision);
       saveError = undefined;
       canvasSaveError.value = "";
       if (revision === saveRevision) canvasDirty.value = false;
@@ -771,7 +772,7 @@ async function reloadCanvasConflict() {
   }
   canvasReloading.value = true;
   try {
-    const snapshot = await readCanvasSnapshot(useWorkspaceFiles(directory), fileName);
+    const snapshot = await readCanvasDocument(useWorkspaceFiles(directory), fileName);
     if (project.value?.directory !== directory || canvasId.value !== fileName) return;
     if (snapshot.revision === savedCanvasRevision) {
       // 其他成员保存后内容又回到我们已确认的版本，说明无实质差异，直接解除冲突。
@@ -781,8 +782,7 @@ async function reloadCanvasConflict() {
       ElMessage.info("画布内容与当前版本一致，已解除冲突提示");
       return;
     }
-    const data = JSON.parse(snapshot.text) as { toonflowCanvas?: boolean; nodes: Node[]; edges: Edge[]; viewport: { x: number; y: number; zoom: number } };
-    if (data?.toonflowCanvas !== true || !Array.isArray(data.nodes) || !Array.isArray(data.edges) || !data.viewport) throw new Error("画布文件格式无效");
+    const data = snapshot.document;
     saveCanvas.cancel();
     flow.setNodes(data.nodes);
     flow.setEdges(data.edges);
