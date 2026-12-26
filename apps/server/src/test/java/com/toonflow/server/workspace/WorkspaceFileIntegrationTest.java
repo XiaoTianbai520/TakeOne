@@ -165,6 +165,32 @@ class WorkspaceFileIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(readSnapshot(admin, pid, paths.getLast()).dataText("text")).isEqualTo("b");
     }
 
+    @Test
+    void addingMentionPreservesUnboundInputUntilExplicitlyResolved() throws Exception {
+        long pid = createProject(admin, "核对旧连线");
+        String original = """
+                {"toonflowCanvas":true,"viewport":{"x":0,"y":0,"zoom":1},"nodes":[
+                {"id":"story","type":"textNode","position":{"x":0,"y":0},"data":{"label":"开场"}},
+                {"id":"still","type":"imageNode","position":{"x":1,"y":0},"data":{"label":"夕阳"}},
+                {"id":"shot","type":"imageGenerationNode","position":{"x":2,"y":0},"data":{"label":"车站"}}],
+                "edges":[{"id":"e","source":"story","sourceHandle":"text","target":"shot","targetHandle":"in"}]}
+                """;
+        var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+        var doc = mapper.readTree(original);
+        var data = (com.fasterxml.jackson.databind.node.ObjectNode) doc.at("/nodes/2/data");
+        data.put("prompt", "@夕阳").putArray("mentions").addObject().put("sourceId", "still").put("start", 0).put("end", 3);
+        var edges = (com.fasterxml.jackson.databind.node.ArrayNode) doc.get("edges");
+        edges.addObject().put("id", "new").put("source", "still").put("sourceHandle", "image")
+                .put("target", "shot").put("targetHandle", "in");
+        assertThat(put(admin, pid, "scene.json", original).status()).isEqualTo(200);
+        assertThat(writeWithRevision(admin, pid, "scene.json", doc.toString(), "1").status()).isEqualTo(200);
+        assertThat(readSnapshot(admin, pid, "scene.json").dataText("text")).isEqualTo(doc.toString());
+        edges.remove(0);
+        assertThat(writeWithRevision(admin, pid, "scene.json", doc.toString(), "2").status()).isEqualTo(200);
+        edges.removeAll();
+        assertThat(writeWithRevision(admin, pid, "scene.json", doc.toString(), "3").status()).isEqualTo(400);
+    }
+
     private static String enc(String value) {
         return URLEncoder.encode(value, StandardCharsets.UTF_8);
     }

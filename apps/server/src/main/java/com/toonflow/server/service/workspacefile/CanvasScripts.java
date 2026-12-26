@@ -56,7 +56,6 @@ final class CanvasScripts {
             remap(node, "parentNode", ids);
             for (var mention : node.at("/data/mentions")) remap(mention, "sourceId", ids);
         }
-        CanvasMentions.validate(document);
         return true;
     }
 

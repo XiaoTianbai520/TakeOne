@@ -205,7 +205,7 @@ public class CanvasMedia {
         if (!"canvas".equals(kind)) return;
         JsonNode document = requireDocument(parse(bytes));
         validateNames(document, () -> parse(previous.get()));
-        CanvasMentions.validate(document);
+        CanvasMentions.validate(document, () -> parse(previous.get()));
         var pins = loadPins(fileId);
         var kept = new HashSet<Pin>();
         var holds = CanvasSubjects.validate(document, () -> parse(previous.get()), pins.keySet(), kept);

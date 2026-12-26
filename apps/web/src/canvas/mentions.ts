@@ -41,13 +41,24 @@ export function mapMentions(input: Prompt, change: (item: Mention, text: string)
   return { prompt: prompt + input.prompt.slice(offset), mentions };
 }
 
+function promptChange(node: CanvasNode, input: Prompt) {
+  const speakers = node.data?.speakers;
+  const previous = promptOf(node).mentions;
+  const removed = new Set(previous.map(item => item.sourceId));
+  for (const item of input.mentions) removed.delete(item.sourceId);
+  return {
+    prompt: input.prompt, mentions: input.mentions.length ? input.mentions : undefined,
+    ...(Array.isArray(speakers) && removed.size ? { speakers: speakers.filter(id => !removed.has(id)) } : {}),
+  };
+}
+
 export function rewriteReferences(current: CanvasDocument, sourceId: string, name?: string, targetId?: string) {
   const nodes = current.nodes.map(node => {
     if ((targetId && node.id !== targetId) || !node.data?.mentions) return node;
     const input = promptOf(node);
     if (!input.mentions.some(item => item.sourceId === sourceId)) return node;
     const next = mapMentions(input, (item, text) => item.sourceId === sourceId ? name ? "@" + name : null : text);
-    return { ...node, data: { ...node.data, ...next } };
+    return { ...node, data: { ...node.data, ...promptChange(node, next), mentions: next.mentions } };
   });
   return { ...current, nodes, edges: name ? current.edges : current.edges.filter(edge =>
     edge.source !== sourceId || (targetId && edge.target !== targetId)) };
@@ -85,7 +96,7 @@ export function setPrompt(current: CanvasDocument, targetId: string, input: Prom
     edges.push({ id: crypto.randomUUID(), source, target: targetId, sourceHandle: kind(node)?.output, targetHandle: "in" });
   }
   // 仅有普通文字时不凭已有手工连线补造绑定。未绑定的输入由模型预览提示处理。
-  const change = input.mentions.length ? input : { prompt: input.prompt, mentions: undefined };
+  const change = promptChange(target, input);
   const nodes = current.nodes.map(node => node === target ? { ...node, data: { ...node.data, ...change } } : node);
   return { ...current, nodes, edges };
 }
