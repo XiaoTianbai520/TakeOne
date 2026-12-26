@@ -120,6 +120,9 @@ record MediaInputs(List<JsonNode> modes, String reason, boolean batch) {
     }
 
     static boolean acceptsVideo(JsonNode catalogModel) {
+        if ("comfyui".equals(catalogModel.path("protocol").textValue())) {
+            return catalogModel.at("/referenceInputs/videos/enabled").asBoolean();
+        }
         return catalogModel.path("mode").valueStream().anyMatch(mode -> limit(mode, "video") > 0);
     }
 

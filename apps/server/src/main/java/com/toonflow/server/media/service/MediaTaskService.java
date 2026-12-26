@@ -923,7 +923,9 @@ public class MediaTaskService {
                     throw new BusinessException(413, "参考文件超过体积上限", null);
                 }
                 byte[] bytes = stream.readNBytes((int) Math.min(Integer.MAX_VALUE - 8, size));
-                return new ComfyUiReferenceAssetUploader.ResolvedReference(bytes, fileNameOf(pathText));
+                String fileName = fileNameOf(pathText);
+                if (!fileName.contains(".")) fileName += "." + extensionFor(fileName, opened.mimeType());
+                return new ComfyUiReferenceAssetUploader.ResolvedReference(bytes, fileName);
             }
         };
     }
@@ -1135,7 +1137,29 @@ public class MediaTaskService {
     public CanvasPreview preview(long userId, long projectId, String type, JsonNode request) {
         validateTypeAndModel(type, request);
         var input = CanvasInput.resolve(workspaceFileService, objectMapper, userId, projectId, type, request);
-        return providerEngine.preview(userId, projectId, type, request, input);
+        var target = workflow(userId, type, request);
+        return target == null ? providerEngine.preview(userId, projectId, type, request, input)
+                : providerEngine.workflowPreview(userId, projectId, type, request, input, target);
+    }
+
+    private ResolvedWorkflowExecution workflow(long userId, String type, JsonNode request) {
+        String provider = request.get("providerId").asText().trim();
+        if (comfyUiWorkflowService == null || !comfyUiWorkflowService.isComfyUiInstance(provider)) return null;
+        return comfyUiWorkflowService.resolveExecutionTarget(userId, provider, request.get("modelId").asText().trim(), type);
+    }
+
+    // 提交前的关键帧仅来自本次解析。入队后通过 GenerationInputs 持有和读取同一份字节。
+    private ComfyUiReferenceAssetUploader.ReferenceResolver frameResolver(long userId, long projectId, CanvasPreview preview) {
+        var files = logicalReferenceResolver(userId, projectId);
+        return (path, limit) -> {
+            for (var frame : preview.frames()) {
+                if (path.equals("keyframe:" + frame.sha256())) {
+                    return new ComfyUiReferenceAssetUploader.ResolvedReference(
+                            java.util.Base64.getDecoder().decode(frame.jpeg()), "frame.jpg");
+                }
+            }
+            return files.read(path, limit);
+        };
     }
 
     private CreatedTask createTaskRow(
@@ -1151,26 +1175,29 @@ public class MediaTaskService {
         if (projectId == null || projectId <= 0) {
             throw new BusinessException(400, "媒体生成必须提供 projectId", null);
         }
+        var comfyTarget = workflow(userId, mediaType, requestPayload);
         CanvasInput canvas = null;
         CanvasPreview preview = null;
         if (requestPayload.has("canvasInput")) {
             canvas = CanvasInput.resolve(workspaceFileService, objectMapper, userId, projectId, mediaType, requestPayload);
-            preview = providerEngine.preview(userId, projectId, mediaType, requestPayload, canvas);
+            if (comfyTarget != null && !comfyTarget.version().getId().equals(requestPayload.path("revision").textValue())) {
+                throw new BusinessException(409, "工作流已更新，请重新核对版本和输入", null);
+            }
+            preview = comfyTarget == null ? providerEngine.preview(userId, projectId, mediaType, requestPayload, canvas)
+                    : providerEngine.workflowPreview(userId, projectId, mediaType, requestPayload, canvas, comfyTarget);
             preview.verify(requestPayload);
         }
         String modelLabel;
-        ResolvedWorkflowExecution comfyTarget = null;
-        if (comfyUiWorkflowService != null && comfyUiWorkflowService.isComfyUiInstance(providerId)) {
-            comfyTarget = comfyUiWorkflowService.resolveExecutionTarget(userId, providerId, modelId, mediaType);
-            if (comfyTarget == null) throw new BusinessException(400, "未找到可用工作流", null);
+        if (comfyTarget != null) {
             // 私有工作流名称可能带有仅本人可见的业务信息。共享详情只展示模型标识。
             modelLabel = ComfyUiWorkflowService.SCOPE_PUBLIC.equals(comfyTarget.workflow().getScope())
-                    ? comfyTarget.workflow().getName() : modelId;
+                    ? comfyTarget.version().getDefinitionJson().path("name").asText(modelId) : modelId;
             // 提交前先校验通用提示词、自定义参数及参考素材授权路径/魔数/时长，非法请求不入库、不入队
             comfyUiWorkflowService.compileForRequest(comfyTarget.version().getDefinitionJson(), requestPayload);
             comfyUiWorkflowService.validateReferencesBeforeEnqueue(
                     comfyTarget.version().getDefinitionJson(), requestPayload,
-                    logicalReferenceResolver(userId, projectId));
+                    preview == null ? logicalReferenceResolver(userId, projectId)
+                            : frameResolver(userId, projectId, preview));
         } else {
             modelLabel = providerEngine.validateHttpInputs(userId, mediaType, requestPayload);
         }
@@ -1190,6 +1217,9 @@ public class MediaTaskService {
         task.setRequestPayload(requestPayload);
         var snapshot = generationSnapshot(requestPayload, modelLabel, canvas == null ? null : canvas.data());
         if (preview != null && !preview.frames().isEmpty()) snapshot.set("frames", preview.confirmations());
+        if (comfyTarget != null && canvas != null && requestPayload.has("other")) {
+            ((ObjectNode) snapshot.get("parameters")).set("other", requestPayload.get("other"));
+        }
         task.setGenerationSnapshot(snapshot);
         task.setResultFiles(objectMapper.createArrayNode());
         task.setTaskSource(taskSource);

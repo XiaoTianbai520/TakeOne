@@ -1,3 +1,4 @@
+import { workflowParameters } from "./workflowParameters";
 import { Button } from "@heroui/react";
 import type { MediaModel, MediaType } from "../mediaModels";
 
@@ -91,7 +92,7 @@ function audioParameters(model: MediaModel | undefined, data: Data, patch: Patch
   };
 }
 
-export function modelParameters(type: MediaType, model: MediaModel | undefined, data: Data, patch: Patch) {
+function commonParameters(type: MediaType, model: MediaModel | undefined, data: Data, patch: Patch) {
   if (type === "video") return videoParameters(model, data, patch);
   if (type === "audio") return audioParameters(model, data, patch);
 
@@ -111,5 +112,16 @@ export function modelParameters(type: MediaType, model: MediaModel | undefined, 
           onChange={event => patch({ n: Number(event.target.value) })} />
       </label>
     </div>,
+  };
+}
+
+export function modelParameters(type: MediaType, model: MediaModel | undefined, data: Data, patch: Patch) {
+  const common = commonParameters(type, model, data, patch);
+  const custom = workflowParameters(model, data, patch);
+  return {
+    invalidCount: "invalidCount" in common && common.invalidCount === true,
+    values: { ...common.values, ...custom.values },
+    fields: <>{common.fields}{custom.fields}</>,
+    problems: [...common.problems, ...custom.problems],
   };
 }

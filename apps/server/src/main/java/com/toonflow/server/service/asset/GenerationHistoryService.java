@@ -142,6 +142,14 @@ public class GenerationHistoryService {
             JsonNode value = parameters.path(field);
             if (value.isTextual() || value.isNumber() || value.isBoolean()) result.set(field, value);
         }
+        // 仅生成节点中显式填写且经已发布工作流校验的标量。不能把工作流默认配置一起公开。
+        if (parameters.path("other").isObject()) {
+            var custom = result.putObject("other");
+            parameters.get("other").properties().forEach(entry -> {
+                var value = entry.getValue();
+                if (value.isTextual() || value.isNumber() || value.isBoolean()) custom.set(entry.getKey(), value);
+            });
+        }
         return result;
     }
 }

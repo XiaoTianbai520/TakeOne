@@ -203,3 +203,12 @@
 - 媒体使用 `/api/asset-library/assets/{id}`，主体使用 `/api/asset-library/subjects/{id}`。先向对应路径加 `/delete-confirmation` 发 POST，展示 `notice` 和阻塞原因。版本和详情不一致时重新打开详情。取消向 `/delete-confirmation/{token}/cancel` 发 POST。确认向原路径发 DELETE，参数为 `expectedVersion`、`confirmationToken` 和 `confirm=true`。令牌十分钟有效，绑定用户、目标类型、ID 与版本。重试同一次删除沿用同一令牌。
 - 业务记录加锁后再复核授权和确认。删除时仅释放对应持有，提交后逐键和按项目或账号前缀清理均检查 `live_asset_object`。新增引用只能由锁定的有效业务来源转存，禁止从待回收键恢复引用。存储失败保留清理登记。
 - 浏览器回归用 `bun run test:react:built "-De2e.grep=删除与回收"`，测试在 `tests/e2e/react/draft.spec.ts`，覆盖双账号、删除原件后播放、重开草稿与音频字节比对。服务端回归见 `AssetDeleteConfirmationIntegrationTest`、`AssetDeleteAssistantIntegrationTest`、`GeneratedAssetCaptureIntegrationTest` 和 `StorageLifecycleIntegrationTest`。
+
+## 从画布提交 ComfyUI 工作流
+
+在生成节点里选择已发布且已启用的工作流，按需填写工作流参数，展开「模型输入预览」检查提示词和每份参考。手动填写的参数跟随画布和作品共享，个人工作流在共享数据中仅显示模型 ID。工作流改版后重新打开编辑器核对新版，排队中的任务仍按提交时的版本执行。
+
+- 画布编辑器底部显示本次任务版本、前方数量或当前进度，可点「取消任务」。断线重开后按本人、项目和幂等键查询任务，不会再发起生成。也可在「设置 → ComfyUI → 我的任务」查看本人近期的完成、取消或失败记录。远端取消未确认时仍显示实际进度和原因。原型分支 `codex/64-86-prototype` 验证了改版、重连与取消竞态。
+- 预览和提交共用 `CanvasInput` 与 `ComfyUiCanvas`。预览的 `fields.revision` 为已发布工作流版本 ID。提交重新校验画布版本、参考槽位、完整动态绑定与工作流版本。重复请求优先匹配已保存的任务。普通提及不隐式替换首尾帧，专属音色不降级为普通音频。仅支持图片参考时，视频主体按相同规则提帧并确认。
+- 工作流的显式自定义参数存为节点 `data.other`，请求同名。按工作流声明校验后将标量写入作品的 `parameters.other`，恢复时沿用这些值。未显式填写的默认值仍由工作流提供。普通助手和自主选模用同一画布预览核对引用。
+- 浏览器回归用 `bun run test:react:built "-De2e.grep=comfy"`。服务端用 `ComfyUiTaskQueueIntegrationTest` 对照受控队列实际执行的图、参数和次数，并覆盖账号隔离及重启对账。

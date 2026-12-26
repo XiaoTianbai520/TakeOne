@@ -8,12 +8,12 @@ export const base = "/api/comfyui";
 export const instancePath = (id: string) => "/instances/" + encodeURIComponent(id);
 export const workflowPath = (id: string) => "/workflows/" + encodeURIComponent(id);
 
-export function useComfy<T>(path: string) {
+export function useComfy<T>(path: string, refetchInterval?: number) {
   const { id } = useUser();
   return useQuery({
     queryKey: ["comfy", id, path],
     queryFn: ({ signal }) => request<T>({ url: base + path, signal }),
-    gcTime: 0,
+    gcTime: 0, refetchInterval,
   });
 }
 

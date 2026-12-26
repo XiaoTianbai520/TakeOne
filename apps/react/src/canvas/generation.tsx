@@ -12,6 +12,7 @@ import { useReferenceInput } from "./referenceInput";
 import { promptOf } from "./mentions";
 import { completeSubject } from "./subject";
 import { PromptEditor } from "./promptEditor";
+import { CancelTask } from "../comfyQueue";
 import { modelParameters } from "./modelParameters";
 
 const titles = { image: "图片", video: "视频", audio: "音频" };
@@ -73,7 +74,7 @@ function Speakers({ node, model, job }: { node: CanvasNode; model?: MediaModel; 
 function Editor({ node, type, job, close }: Props & { job: Job; close: () => void }) {
   const status = useRef<HTMLDivElement>(null);
   const catalog = useMediaModels();
-  const models = catalog.data?.filter(item => item.type === type && item.protocol !== "comfyui") ?? [];
+  const models = catalog.data?.filter(item => item.type === type) ?? [];
   const data = node.data ?? {};
   const prompt = asText(data.prompt);
   const key = asText(data.model);
@@ -104,10 +105,10 @@ function Editor({ node, type, job, close }: Props & { job: Job; close: () => voi
     if (draft) return "请确认或取消参数调整";
     if (refs.problem) return refs.problem;
     if (refs.frames.length && !accepted) return "请在模型输入预览中确认使用关键帧，或切换到支持视频参考的模型";
-    if (refs.fields.mode === "text" && !model.mode.includes("text")) return "此模型需要提供参考，请选择支持纯文字的模型";
+    if (model.protocol !== "comfyui" && refs.fields.mode === "text" && !model.mode.includes("text")) return "此模型需要提供参考，请选择支持纯文字的模型";
     if (!prompt.trim() || prompt.length > 100000) return "请填写 1 到 100000 字的提示词";
     if (saved.problems.length) return "请调整不兼容的参数，或更换模型";
-    if ("invalidCount" in saved && saved.invalidCount) return "请求张数应为 1 到 100 的整数";
+    if (saved.invalidCount) return "请求张数应为 1 到 100 的整数";
     return "";
   }
   const problem = invalid();
@@ -124,12 +125,12 @@ function Editor({ node, type, job, close }: Props & { job: Job; close: () => voi
           setDraft(undefined);
           // 试选其他模型时，它独有的默认值只用于展示和请求，不写成原稿的显式参数。
           job.patch({
-            model: modelKey(choice), modelLabel: choice.label,
+            model: modelKey(choice), modelLabel: choice.workflowScope === "personal" ? choice.modelId : choice.label,
             ...(!key ? modelParameters(type, choice, data, adjust).values : {}),
           });
         }}>
           <option disabled value="">{!key && asText(data.modelLabel) ? asText(data.modelLabel) + "不可用" : "选择模型"}</option>
-          {key && !model && <option disabled value={key}>{asText(data.modelLabel) || "原模型"}不可用</option>}
+          {key && !model && <option disabled value={key}>{catalog.isPending ? "正在读取模型…" : (asText(data.modelLabel) || "原模型") + "不可用"}</option>}
           {models.map(item => <option key={modelKey(item)} value={modelKey(item)}>{item.label} · {item.providerLabel}</option>)}
         </select>
       </label>
@@ -145,7 +146,7 @@ function Editor({ node, type, job, close }: Props & { job: Job; close: () => voi
         </ul>
         {draft && <div className="flex justify-end gap-2">
           <Button size="sm" variant="secondary" onPress={() => setDraft(undefined)}>取消调整</Button>
-          <Button size="sm" isDisabled={!!form.problems.length || ("invalidCount" in form && form.invalidCount)}
+          <Button size="sm" isDisabled={!!form.problems.length || form.invalidCount}
             onPress={() => { job.patch(form.values); setDraft(undefined); }}>确认调整</Button>
         </div>}
       </section>}
@@ -156,7 +157,7 @@ function Editor({ node, type, job, close }: Props & { job: Job; close: () => voi
       }}>
         <summary className="cursor-pointer">模型输入预览</summary>
         {refs.problem ? <p role="alert" className="mt-2">{refs.problem}</p> :
-          <p aria-label="模型收到的文字" className="mt-2 leading-6 whitespace-pre-wrap break-all">{refs.text}</p>}
+          <p aria-label="模型收到的文字" className="mt-2 leading-6 whitespace-pre-wrap break-all">{refs.text || (model?.protocol === "comfyui" ? "此工作流未绑定可预览的提示词" : "")}</p>}
           {refs.images.map(({sourceId, name, file, role}, index) => {
             const title = "图 " + (index + 1) + " · " + name + " · " + role;
             const frame = refs.frames.find(item => item.sourceId === sourceId);
@@ -194,17 +195,18 @@ function Editor({ node, type, job, close }: Props & { job: Job; close: () => voi
     <footer className="flex items-center justify-between gap-3">
       <div ref={status} tabIndex={-1} className="max-h-24 overflow-auto text-xs break-all text-muted" role="status">
         {saveError || job.message || job.status}
-        {problem && !saveError && <p>{expanded && problem === refs.problem && (refs.images.length || refs.videos.length || refs.audios.length)
+        {problem && !job.busy && !saveError && <p>{expanded && problem === refs.problem && (refs.images.length || refs.videos.length || refs.audios.length)
           ? "请更换模型或修改参考。点击原文中的主体可查看或更换。"
           : problem}</p>}
       </div>
+      {job.task?.workflowVersionNumber && job.task.canCancel ? <CancelTask key={job.task.id} task={job.task} /> :
       <Button isDisabled={job.busy || !!problem || !!saveError} onPress={() => {
         // 生成按钮随即禁用，把焦点留在弹窗内，方便按 Esc 返回画布。
         status.current?.focus();
         void job.submit(input);
       }}>
         {job.retry ? "重试生成" : "生成" + titles[type]}
-      </Button>
+      </Button>}
     </footer>
   </div>;
 }
