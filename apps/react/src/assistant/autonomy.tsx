@@ -171,7 +171,7 @@ export function useAuthorization(assistant: Assistant, thread: Thread, model?: M
   }
   return {
     enabled: !!limits,
-    toggle: <Button size="sm" variant="ghost" aria-pressed={!!limits} isDisabled={sending || !editor || thread.running}
+    toggle: <Button size="sm" variant="ghost" aria-pressed={!!limits} isDisabled={sending || !editor || thread.running || !!thread.enclosures?.length}
       onPress={() => set(limits ? undefined : { image: "0", video: "0", audio: "0" })}>
       {limits ? "返回普通模式" : "自主模式"}
     </Button>,

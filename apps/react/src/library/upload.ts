@@ -17,8 +17,8 @@ function sessionRequest<T>(id: string, action: string, data?: unknown) {
 }
 
 // 每次主动上传创建一个键。网络重试传回同一键，已入库内容通过副本操作复用。
-export async function uploadExternalMedia(projectId: number, file: File, idempotencyKey?: string) {
-  const asset = await uploadAsset(api, createXhrPutTransport(), { file, projectId, scope: "project", idempotencyKey });
+export async function uploadExternalMedia(projectId: number, file: File, idempotencyKey?: string, signal?: AbortSignal) {
+  const asset = await uploadAsset(api, createXhrPutTransport(), { file, projectId, scope: "project", idempotencyKey, signal });
   void queryClient.invalidateQueries({ queryKey: uploadsKey });
   return asset;
 }

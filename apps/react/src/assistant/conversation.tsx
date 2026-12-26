@@ -1,14 +1,14 @@
+import { useAttachments } from "./attachmentPicker";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { Bubble, Sender, Think, XProvider } from "@ant-design/x";
 import { XMarkdown } from "@ant-design/x-markdown";
 import { Button, Dropdown } from "@heroui/react";
-import { ArrowUp, ChevronDown, History, PanelRightClose, Plus, Square } from "lucide-react";
+import { ArrowUp, History, PanelRightClose, Plus, Square } from "lucide-react";
 import { memo, useLayoutEffect, useRef } from "react";
 import { useStore } from "zustand";
 import type { AgentMessage } from "../../../web/src/lib/agentTypes";
 import { SearchButton } from "../settings/search";
-import { providers } from "../settings/providers";
-import { useSettings } from "../settings/store";
+import { ModelPicker, useTextModels } from "./modelPicker";
 import { Delivery } from "./delivery";
 import { Question } from "./question";
 import { TaskProgress, useAuthorization, type TaskQuery } from "./autonomy";
@@ -38,7 +38,7 @@ const Message = memo(function Message({ message, assistant }: { message: AgentMe
       content={<div className="min-w-0 space-y-2">
         {message.report && <b>{message.report.name}</b>}
         {message.attachments?.map(item => <p key={item.path}>{item.name}</p>)}
-        {message.mentions?.map(item => <span key={item.id}>@{item.label}</span>)}
+        {message.mentions?.map(item => <p key={item.id}>{item.source?.kind === "asset" ? "" : "@"}{item.label}</p>)}
         {message.parts?.length ? message.parts.map(part => {
           if (part.type === "thinking") return <Think key={part.id} title="思考过程" defaultExpanded={false}>{part.content}</Think>;
           if (part.type === "tool") {
@@ -92,43 +92,40 @@ function Messages({ thread, assistant }: { thread: Thread; assistant: Assistant 
 }
 
 function Composer({ assistant, thread }: { assistant: Assistant; thread: Thread }) {
-  const models = providers(useSettings()).filter(item => item.enabled).flatMap(provider => provider.models.map(model => ({
-    providerId: provider.id, modelId: model.id, label: model.label || model.id, provider: provider.label,
-  })));
+  const models = useTextModels();
   const model = thread.modelId ? models.find(item => item.modelId === thread.modelId && item.providerId === thread.providerId) : models[0];
   const authorization = useAuthorization(assistant, thread, model);
   const prompt = thread.draft ?? "";
+  const enclosures = thread.enclosures ?? [];
+  const files = useAttachments(assistant.projectId, enclosures, next => assistant.update(thread.file, { enclosures: next }),
+    authorization.enabled || thread.running || thread.preparing);
+  const ready = !files.blocked && !thread.preparing && (prompt.trim() || enclosures.length);
   const submit = () => {
-    if (!authorization.enabled && !thread.running && model && prompt.trim()) void assistant.send({
-      prompt, providerId: model.providerId, modelId: model.modelId, thinkingLevel: thread.thinkingLevel,
+    if (!authorization.enabled && !thread.running && model && ready) void assistant.send({
+      prompt, enclosures, providerId: model.providerId, modelId: model.modelId, thinkingLevel: thread.thinkingLevel,
     });
   };
-  return <section className="p-4 pt-1">
+  return <section {...files.handlers} className="p-4 pt-1">
     {thread.problem && <p role="alert" className="text-danger">{thread.problem}</p>}
-    <div className="mb-2 flex items-center justify-between text-xs text-muted">
-      <Dropdown>
-        <Button size="sm" variant="ghost" aria-label="选择文本模型" isDisabled={thread.running || !models.length}>
-          <span className="max-w-28 truncate">{model?.label || "模型不可用"}</span><ChevronDown size={14} />
-        </Button>
-        <Dropdown.Popover placement="top start">
-          <Dropdown.Menu aria-label="文本模型">
-            {models.map(item => <Dropdown.Item key={JSON.stringify([item.providerId, item.modelId])}
-              textValue={item.label} onAction={() => assistant.update(thread.file, { providerId: item.providerId, modelId: item.modelId })}>
-              {item.label} · {item.provider}
-            </Dropdown.Item>)}
-          </Dropdown.Menu>
-        </Dropdown.Popover>
-      </Dropdown>
+    {thread.preparing ? <div className="flex items-center justify-between">
+      <span role="status" className="text-xs text-muted">正在准备附件…</span>
+      <Button variant="ghost" size="sm" onPress={assistant.cancelAttachments}>取消发送</Button>
+    </div> : <div className="mb-2 flex flex-wrap items-center justify-between text-xs text-muted">
+      <ModelPicker model={model} models={models} disabled={thread.running} choose={choice => assistant.update(thread.file, choice)} />
       {!thread.running && <SearchButton grant={thread.searchGrant}
         apply={searchGrant => assistant.update(thread.file, { searchGrant })} />}
       {thread.running ? <span role="status">{thread.recovering || "正在回复…"}</span> : authorization.toggle}
-    </div>
+    </div>}
+    {files.chips}
     {authorization.controls}
-    <Sender style={{ border: "1px solid var(--border)", background: "var(--background)" }} aria-label="消息" value={prompt} placeholder="给 TakeOne 发消息…" autoSize={{ minRows: 2, maxRows: 6 }}
+    <Sender disabled={thread.preparing}
+      prefix={!thread.running && !authorization.enabled && !thread.preparing && <div className="flex">{files.buttons}</div>}
+      style={{ border: "1px solid var(--border)", background: "var(--background)" }}
+      aria-label="消息" value={prompt} placeholder="给 TakeOne 发消息…" autoSize={{ minRows: 2, maxRows: 6 }}
       onChange={draft => assistant.update(thread.file, { draft })} onSubmit={submit}
       suffix={authorization.enabled ? authorization.launch : thread.recovering ? false : thread.running
         ? <Button isIconOnly aria-label="停止回复" onPress={() => assistant.stop(thread.file)}><Square size={15} /></Button>
-        : <Button isIconOnly aria-label="发送消息" isDisabled={!model || !prompt.trim()} onPress={submit}><ArrowUp size={17} /></Button>} />
+        : <Button isIconOnly aria-label="发送消息" isDisabled={!model || !ready} onPress={submit}><ArrowUp size={17} /></Button>} />
   </section>;
 }
 
@@ -141,8 +138,8 @@ export function Conversation({ assistant, close, tasks }: { assistant: Assistant
   } }}>
     <header className="flex items-center gap-1 border-b border-border px-4 py-3">
       <h2 className="mr-auto truncate font-medium">{thread.name}</h2>
-      <Button variant="ghost" isDisabled={busy} isIconOnly aria-label="新建对话" onPress={() => void assistant.select()}><Plus size={17} /></Button>
-      <HistoryMenu assistant={assistant} />
+      <Button variant="ghost" isDisabled={busy || thread.preparing} isIconOnly aria-label="新建对话" onPress={() => void assistant.select()}><Plus size={17} /></Button>
+      {!thread.preparing && <HistoryMenu assistant={assistant} />}
       <Button variant="ghost" isIconOnly aria-label="收起助手" onPress={close}><PanelRightClose size={17} /></Button>
     </header>
     {error && <p role="alert" className="m-3 text-danger">{error}<Button onPress={() => void assistant.start()}>重试</Button></p>}
