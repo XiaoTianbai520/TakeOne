@@ -430,7 +430,7 @@ public class MediaTaskService {
             if (future != null) {
                 future.cancel(true);
             }
-            updateTerminalState(taskId, userId, "cancelled", task.getProgress(), null, null,
+            updateTerminalIfActive(taskId, userId, "cancelled", task.getProgress(), null, null,
                     "用户已取消任务", "confirmed", "任务已取消");
             return getTask(userId, taskId);
         }
@@ -760,12 +760,7 @@ public class MediaTaskService {
                     outputDir,
                     pct -> updateRunningProgress(taskId, userId, pct, null),
                     handle::isCancelConfirmed);
-            List<String> files = finalizeGeneratedOutputs(task, targetRoot, task.getMediaType(), produced);
-            if (!captureEnabled(task)) {
-                files = writeOutputsToLogicalWorkspace(task, targetRoot, files);
-            }
-            updateTerminalIfActive(taskId, userId, "completed", 100, objectMapper.valueToTree(files), null,
-                    null, null, null);
+            finalizeGeneratedOutputs(task, targetRoot, task.getMediaType(), produced);
         } else {
             DryRunOutput dry = comfyUiExecutionService.pollAndBuildDryRun(
                     resolvedInstance,
@@ -799,12 +794,7 @@ public class MediaTaskService {
                     targetRoot,
                     outputDir,
                     pct -> updateRunningProgress(taskId, userId, pct, null));
-            List<String> files = finalizeGeneratedOutputs(task, targetRoot, task.getMediaType(), produced);
-            if (!captureEnabled(task)) {
-                files = writeOutputsToLogicalWorkspace(task, targetRoot, files);
-            }
-            updateTerminalIfActive(taskId, userId, "completed", 100, objectMapper.valueToTree(files), null,
-                    null, null, null);
+            finalizeGeneratedOutputs(task, targetRoot, task.getMediaType(), produced);
         } else {
             DryRunOutput dry = comfyUiExecutionService.buildDryRunFromHistory(
                     resolvedInstance,
@@ -841,7 +831,6 @@ public class MediaTaskService {
             String mediaType,
             JsonNode requestPayload) {
         String taskId = task.getId();
-        boolean capture = captureEnabled(task);
         Path execRoot = null;
         updateRunningProgress(taskId, userId, 5, null);
         try {
@@ -855,10 +844,7 @@ public class MediaTaskService {
                     pct -> updateRunningProgress(taskId, userId, pct, null),
                     extId -> updateRunningProgress(taskId, userId, 15, extId),
                     null);
-            List<String> files = capture
-                    ? finalizeGeneratedOutputs(task, execRoot, mediaType, produced)
-                    : writeOutputsToLogicalWorkspace(task, execRoot, produced);
-            updateTerminalState(taskId, userId, "completed", 100, objectMapper.valueToTree(files), null, null, null, null);
+            List<String> files = finalizeGeneratedOutputs(task, execRoot, mediaType, produced);
             if (task.getComfyuiInstanceId() == null) {
                 String providerId = requestPayload.path("providerId").asText().trim();
                 executor.execute(() -> providerEngine.refreshSubscribedBalance(userId, providerId));
@@ -866,7 +852,7 @@ public class MediaTaskService {
             return files;
         } catch (BusinessException ex) {
             String status = ex.getStatus() == 499 ? "cancelled" : "failed";
-            updateTerminalState(taskId, userId, status, null, null, null, ex.getMessage(), null, null);
+            updateTerminalIfActive(taskId, userId, status, null, null, null, ex.getMessage(), null, null);
             throw ex;
         } catch (RuntimeException ex) {
             boolean interrupted = Thread.currentThread().isInterrupted();
@@ -876,7 +862,7 @@ public class MediaTaskService {
                         taskId, ex.getClass().getSimpleName());
             }
             String msg = interrupted ? "媒体生成任务已取消" : "媒体生成失败";
-            updateTerminalState(taskId, userId, status, null, null, null, msg, null, null);
+            updateTerminalIfActive(taskId, userId, status, null, null, null, msg, null, null);
             throw new BusinessException(interrupted ? 499 : 500, msg, null);
         } finally {
             runningTasks.remove(taskId);
@@ -994,14 +980,20 @@ public class MediaTaskService {
     }
 
     /**
-     * 成功生成的产物统一收录：先全部写入 RustFS 并幂等入库 asset_item，再以稳定产物 ID 的
-     * 逻辑路径写入项目工作区，最后把逻辑路径作为任务 resultFiles 返回给现有调用方。
+     * 成功生成的产物先写入 RustFS 并分配稳定产物 ID，再以对应的
+     * 逻辑路径写入项目工作区，再将任务成功和素材发布一并提交。
      * 任一产物读取/收录/逻辑写失败都会抛出，使任务进入 failed 而不是留下半套产物。
      */
     private List<String> finalizeGeneratedOutputs(
             MediaGenerationTask task, Path execRoot, String mediaType, List<String> produced) {
-        if (!captureEnabled(task) || execRoot == null || produced == null || produced.isEmpty()) {
-            return produced;
+        if (execRoot == null || produced == null || produced.isEmpty()) {
+            throw new BusinessException(502, "生成任务没有产物", null);
+        }
+        if (!captureEnabled(task)) {
+            List<String> files = writeOutputsToLogicalWorkspace(task, execRoot, produced);
+            updateTerminalIfActive(task.getId(), task.getUserId(), "completed", 100, objectMapper.valueToTree(files),
+                    null, null, null, null);
+            return files;
         }
         List<GeneratedAssetCaptureService.Output> outputs = new ArrayList<>(produced.size());
         for (String rel : produced) {
@@ -1013,30 +1005,39 @@ public class MediaTaskService {
                 throw new BusinessException(500, "读取生成产物失败", null);
             }
         }
-        List<CapturedAsset> assets = generatedAssetCaptureService.capture(new CaptureRequest(
+        List<String> logicalPaths = new ArrayList<>(produced.size());
+        generatedAssetCaptureService.capture(new CaptureRequest(
                 task.getUserId(),
                 task.getProjectId(),
                 task.getId(),
                 mediaType,
-                task.getTaskSource(),
-                task.getRequestPayload(),
-                task.getProviderId(),
-                task.getModelId(),
-                task.getWorkflowId(),
-                task.getWorkflowVersionId(),
-                task.getWorkflowVersionNumber(),
-                outputs));
-        if (assets == null || assets.size() != produced.size()) {
-            throw new BusinessException(500, "生成产物收录结果不完整", null);
-        }
-        List<String> logicalPaths = new ArrayList<>(produced.size());
+                outputs), assets -> {
+            if (assets.size() != produced.size()) throw new BusinessException(500, "生成产物收录结果不完整", null);
+            writeCapturedFiles(task, produced, outputs, assets, logicalPaths);
+        }, () -> {
+            if (Thread.currentThread().isInterrupted()) throw new BusinessException(499, "任务已取消", null);
+            var patch = buildTerminalPatch("completed", 100, objectMapper.valueToTree(logicalPaths),
+                    null, null, null, null, OffsetDateTime.now());
+            int changed = taskMapper.update(patch, new LambdaQueryWrapper<MediaGenerationTask>()
+                    .eq(MediaGenerationTask::getId, task.getId())
+                    .eq(MediaGenerationTask::getUserId, task.getUserId())
+                    .in(MediaGenerationTask::getStatus, ACTIVE_STATUSES));
+            if (changed != 1) throw new BusinessException(409, "任务已结束", null);
+        });
+        // 成功通知重放时，收录服务不会再次写入工作区。
+        return logicalPaths.isEmpty() ? extractResultFileList(getTask(task.getUserId(), task.getId()).getResultFiles())
+                : logicalPaths;
+    }
+
+    private void writeCapturedFiles(MediaGenerationTask task, List<String> produced,
+            List<GeneratedAssetCaptureService.Output> outputs, List<CapturedAsset> assets, List<String> logicalPaths) {
         for (int i = 0; i < assets.size(); i++) {
             CapturedAsset asset = assets.get(i);
             String original = produced.get(i).replace('\\', '/');
             int slash = original.lastIndexOf('/');
             String dir = slash > 0 ? original.substring(0, slash) : "assets";
             String ext = extensionFor(asset.fileName(), asset.mimeType());
-            String logicalPath = dir + "/" + outputNamePrefix(mediaType) + "-" + asset.assetId() + "." + ext;
+            String logicalPath = dir + "/" + outputNamePrefix(task.getMediaType()) + "-" + asset.assetId() + "." + ext;
             byte[] bytes = outputs.get(i).bytes();
             try {
                 workspaceFileService.write(
@@ -1047,7 +1048,6 @@ public class MediaTaskService {
             }
             logicalPaths.add(logicalPath);
         }
-        return logicalPaths;
     }
 
     private static String outputNamePrefix(String mediaType) {
@@ -1120,7 +1120,9 @@ public class MediaTaskService {
         if (comfyUiWorkflowService != null && comfyUiWorkflowService.isComfyUiInstance(providerId)) {
             comfyTarget = comfyUiWorkflowService.resolveExecutionTarget(userId, providerId, modelId, mediaType);
             if (comfyTarget == null) throw new BusinessException(400, "未找到可用工作流", null);
-            modelLabel = comfyTarget.workflow().getName();
+            // 私有工作流名称可能带有仅本人可见的业务信息。共享详情只展示模型标识。
+            modelLabel = ComfyUiWorkflowService.SCOPE_PUBLIC.equals(comfyTarget.workflow().getScope())
+                    ? comfyTarget.workflow().getName() : modelId;
             // 提交前先校验通用提示词、自定义参数及参考素材授权路径/魔数/时长，非法请求不入库、不入队
             comfyUiWorkflowService.compileForRequest(comfyTarget.version().getDefinitionJson(), requestPayload);
             comfyUiWorkflowService.validateReferencesBeforeEnqueue(
@@ -1442,34 +1444,6 @@ public class MediaTaskService {
                     .eq(MediaGenerationTask::getId, taskId)
                     .eq(MediaGenerationTask::getUserId, userId)
                     .in(MediaGenerationTask::getStatus, ACTIVE_STATUSES));
-        } catch (RuntimeException ex) {
-            LOG.warn("event=media_task_terminal_update_failed taskId={} status={} errorType={}",
-                    taskId, status, ex.getClass().getSimpleName());
-        } finally {
-            if (wasInterrupted) {
-                Thread.currentThread().interrupt();
-            }
-        }
-    }
-
-    private void updateTerminalState(
-            String taskId,
-            long userId,
-            String status,
-            Integer progress,
-            JsonNode resultFiles,
-            JsonNode previewResult,
-            String errorMessage,
-            String cancelState,
-            String cancelMessage) {
-        boolean wasInterrupted = Thread.interrupted();
-        try {
-            OffsetDateTime now = OffsetDateTime.now();
-            MediaGenerationTask patch = buildTerminalPatch(
-                    status, progress, resultFiles, previewResult, errorMessage, cancelState, cancelMessage, now);
-            taskMapper.update(patch, new LambdaQueryWrapper<MediaGenerationTask>()
-                    .eq(MediaGenerationTask::getId, taskId)
-                    .eq(MediaGenerationTask::getUserId, userId));
         } catch (RuntimeException ex) {
             LOG.warn("event=media_task_terminal_update_failed taskId={} status={} errorType={}",
                     taskId, status, ex.getClass().getSimpleName());

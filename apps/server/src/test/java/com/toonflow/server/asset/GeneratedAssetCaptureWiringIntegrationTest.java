@@ -3,7 +3,12 @@ package com.toonflow.server.asset;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpServer;
+import com.toonflow.server.agent.tools.AgentToolContext;
+import com.toonflow.server.agent.tools.MediaGenerationToolkit;
+import com.toonflow.server.media.service.DeclarativeMediaProviderEngine;
+import com.toonflow.server.media.service.MediaTaskService;
 import com.toonflow.server.service.workspacefile.WorkspaceFileService;
 import com.toonflow.server.support.AbstractServerIntegrationTest;
 import com.toonflow.server.support.TestHttp;
@@ -151,6 +156,28 @@ class GeneratedAssetCaptureWiringIntegrationTest extends AbstractServerIntegrati
 
         // 6) 进程临时执行目录已清理
         awaitTempCleanup(tempBefore);
+    }
+
+    @Test
+    void assistantMediaToolPublishesItsOwnPromptAndOnlySharedDisplayFields() throws Exception {
+        Project project = newProject("assistant-media");
+        var context = AgentToolContext.builder(aliceId, "logical://project/" + project.id() + "/workspace")
+                .projectId(project.id()).build();
+        var toolkit = new MediaGenerationToolkit(context, bean(DeclarativeMediaProviderEngine.class),
+                bean(MediaTaskService.class), null, bean(ObjectMapper.class));
+        String prompt = "  @夏禾 在 @车站  等车。\n远景，<图片 1>  ";
+        String delivered = toolkit.generateImage(PROVIDER_ID, MODEL_ID, prompt, "assets/assistant",
+                null, null, null, null, null);
+        String url = "/api/asset-library/generation-history";
+        JsonNode items = alice.request("GET", url + "?projectId=" + project.id(), null).data().path("items");
+        assertThat(items.size()).isEqualTo(1);
+        String id = items.get(0).path("id").asText();
+        assertThat(delivered).contains(id);
+        JsonNode detail = alice.request("GET", url + "/" + id, null).data();
+        assertThat(detail.path("assistant").asBoolean()).isTrue();
+        assertThat(detail.path("originalPrompt").asText()).isEqualTo(prompt);
+        assertThat(detail.path("modelLabel").asText()).isEqualTo("Capture Image");
+        assertThat(detail.toString()).doesNotContain(PROVIDER_ID, "requestPayload", "assets/assistant");
     }
 
     @Test

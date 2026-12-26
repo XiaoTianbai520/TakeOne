@@ -50,7 +50,13 @@
 - `POST /api/asset-library/my-uploads` 以项目作用域发起私人上传，传 fileName、mimeType、sizeBytes、idempotencyKey，复用 uploads 的分片、续期、完成和中止。原 `POST /uploads` 保持既有项目共享/个人上传语义。项目共享记录继续按项目权限读取，其上传来源只在上传人本人的列表出现。
 - `GET /api/asset-library/my-uploads` 可传 projectId、mediaType（image/video/audio）、page（从 0 开始）、size（1–100），返回 items、total、page、size。`GET /api/asset-library/my-uploads/{assetId}` 返回 `Upload` 展示字段。历史缺失原文件名时明确显示未记录。探测失败时不伪造时长、尺寸或采样率。
 - 放入画布、个人保存与历史参考使用 `Upload.id` 和 `version`。后端按 ID 排序加锁并复核来源权限、版本、分享确认，创建独立持有引用的副本。私人上传记录的 `AssetRow.privateUpload()` 为真，通用复制入口不能直接公开原件。新建副本和生成物传 false。个人副本应独立保存原文件名和采样率等属性。
-- 新增「我保存的」或「生成历史」时从 `library/dialog.tsx` 的“素材来源”切换内容。列表底部 `selected` 为勾选顺序，`library/detail.tsx` 中 `UploadInfo` 提供媒体预览和底部操作接入位置。
+- 新增「我保存的」时从 `library/dialog.tsx` 的“素材来源”切换内容。列表底部 `selected` 为勾选顺序，`library/detail.tsx` 中 `MediaInfo` 提供上传与生成作品共用的媒体预览和操作入口。
+
+## 生成历史与原始提示词
+
+- `GET /api/asset-library/generation-history` 使用与上传记录相同的项目、媒体与分页参数。后端按当前成员资格过滤，记录独立于媒体任务保留。详情 `GET /api/asset-library/generation-history/{assetId}` 返回卡片字段及 `originalPrompt`、`modelLabel`、`parameters`。缺少可信原文时显示「未记录」，不提供复制。助手代为生成时 `creator` 为发起人，`assistant` 为真。
+- 用户与助手的正式媒体任务均在 `MediaTaskService.createTaskRow` 写入 `generation_snapshot`。解析模型输入时必须在改写执行请求前冻结生成节点原文。私聊、工作流定义、供应商请求和临时文件链接不能写入历史。私有工作流用模型标识展示，隐藏私有工作流名称。
+- #96 扩展直接参考时，提交事务中持有引用。在 `GeneratedAssetCaptureService.persistRows` 的成功事务内，按 `generationTaskId` 将引用交给每个新产物的 `id`，重复回调、失败和取消不新增历史。每份作品的 `generation_metadata` 保留原文、模型与白名单参数 `params`。参考内容应另建独立持有关系，与作品或个人副本一起释放，不能只在 JSON 里保存引用 ID。
 
 ## 添加到画布与副本
 

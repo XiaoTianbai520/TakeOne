@@ -5,27 +5,30 @@ import { useQuery } from "@tanstack/react-query";
 import { Download } from "lucide-react";
 import { errorText, request } from "../session";
 import { assetUrl, mediaNames, uploadsUrl, type Upload } from "./upload";
+import { generationFields, generationUrl, itemName, OriginalPrompt, type GenerationDetail } from "./history";
 
-export function UploadDetail({ id, close }: { id: string; close: () => void }) {
+export function MediaDetail({ id, generated, close }: { id: string; generated: boolean; close: () => void }) {
+  const title = generated ? "生成详情" : "上传详情";
+  const url = generated ? generationUrl : uploadsUrl;
   const detail = useQuery({
-    queryKey: ["uploadDetail", id], gcTime: 0,
-    queryFn: ({ signal }) => request<Upload>({ url: uploadsUrl + "/" + id, signal }),
+    queryKey: [url, id], gcTime: 0,
+    queryFn: ({ signal }) => request<Upload | GenerationDetail>({ url: url + "/" + id, signal }),
   });
   return <Modal.Backdrop isOpen variant="opaque" onOpenChange={open => !open && close()}>
     <Modal.Container placement="center">
-      <Modal.Dialog className="libraryDialog libraryDetail" aria-label="上传详情">
+      <Modal.Dialog className="libraryDialog libraryDetail" aria-label={title}>
         <Modal.CloseTrigger aria-label="关闭详情" />
         {detail.isError ? <p role="alert" className="m-auto">{errorText(detail.error)}</p>
-          : detail.data ? <UploadInfo item={detail.data} /> : <p role="status" className="m-auto">正在读取上传详情…</p>}
+          : detail.data ? <MediaInfo item={detail.data} /> : <p role="status" className="m-auto">正在读取{title}…</p>}
       </Modal.Dialog>
     </Modal.Container>
   </Modal.Backdrop>;
 }
 
-function UploadInfo({ item }: { item: Upload }) {
-  const name = item.fileName ?? item.displayName;
+function MediaInfo({ item }: { item: Upload | GenerationDetail }) {
+  const name = itemName(item);
   const raw = assetUrl(item.id) + "/raw";
-  const fields = [
+  const fields = "generatedAt" in item ? generationFields(item) : [
     ["原文件名", item.fileName ?? "未记录"],
     ["上传人", item.uploader], ["来源项目", item.projectName],
     ["上传时间", new Date(item.uploadedAt).toLocaleString("zh-CN", { hour12: false })],
@@ -41,8 +44,11 @@ function UploadInfo({ item }: { item: Upload }) {
     </section>
     <aside className="flex min-h-0 min-w-0 flex-col border-l border-border">
       <Modal.Heading className="shrink-0 truncate p-5 pr-14 text-base font-semibold" title={name}>{name}</Modal.Heading>
-      <dl className="min-h-0 flex-1 space-y-5 overflow-y-auto px-5 pb-6 text-sm">
-        {fields.map(([label, value]) => value != null && <div key={label}>
+      <dl className={"min-h-0 flex-1 overflow-y-auto px-5 pb-6 text-sm " +
+        ("generatedAt" in item ? "space-y-2.5" : "space-y-5")}>
+        {"generatedAt" in item && <OriginalPrompt prompt={item.originalPrompt} />}
+        {fields.map(([label, value], index) => value != null && <div key={label + "-" + index}
+          className={"generatedAt" in item ? "grid grid-cols-[4rem_1fr] items-baseline gap-2" : ""}>
           <dt className="mb-1 text-xs text-muted">{label}</dt>
           <dd className="wrap-anywhere">{value}</dd>
         </div>)}
