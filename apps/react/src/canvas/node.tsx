@@ -70,10 +70,11 @@ export function NodeCard({ data: { node }, selected }: NodeProps<FlowNode>) {
       <Icon className="shrink-0" size={16} />
       <h3 className="truncate" title={label(node)}>{label(node)}</h3>
       {!group && <AssetActions node={node} />}
-      {node.type === "textNode" && <Button className="nodrag nopan" size="sm" variant="ghost"
-        isIconOnly aria-label="编辑剧本" title="编辑剧本" onPress={() => openScript(node.id)}>
-        <NotebookPen size={16} />
-      </Button>}
+      {node.type === "textNode" && <span className="nodrag nopan" title="编辑剧本">
+        <Button size="sm" variant="ghost" isIconOnly aria-label="编辑剧本" onPress={() => openScript(node.id)}>
+          <NotebookPen size={16} />
+        </Button>
+      </span>}
     </header>
     {!group && <>
       <div className="mx-2 mb-2 flex min-h-32 items-center overflow-hidden rounded-xl bg-background px-3 py-2 text-sm leading-6 whitespace-pre-wrap text-muted">
