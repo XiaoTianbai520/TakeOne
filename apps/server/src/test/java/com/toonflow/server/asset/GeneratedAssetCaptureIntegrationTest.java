@@ -144,14 +144,77 @@ class GeneratedAssetCaptureIntegrationTest extends AbstractServerIntegrationTest
         assertThat(result.path("assistant").asBoolean()).isTrue();
         assertThat(result.path("creator").asText()).isNotBlank();
         assertThat(result.toString()).doesNotContain("isolated-key", "私聊", "已解析内容", "provider-x", id);
+        String saved = "/api/asset-library/saved";
+        var sources = List.of(Map.of("id", results.getFirst().assetId(), "version", 1, "name", "第一帧"),
+                Map.of("id", results.getLast().assetId(), "version", 1, "name", "尾帧"));
+        var body = Map.of("idempotencyKey", UUID.randomUUID().toString(), "sources", sources);
+        assertThat(outsider.request("POST", saved, body).status()).isEqualTo(404);
+        var copies = editor.request("POST", saved, body);
+        assertThat(copies.status()).as(copies.raw()).isEqualTo(200);
+        assertThat(copies.data().size()).isEqualTo(2);
+        String copy = saved + "/" + copies.data().get(0).path("id").asText();
+        assertThat(editor.request("POST", saved, body).data()).isEqualTo(copies.data());
+        assertThat(owner.request("GET", copy, null).status()).isEqualTo(404);
         assertThat(admin.request("GET", detail, null).status()).isEqualTo(404);
         assertThat(admin.request("GET", url + "?size=1", null).data().path("total").asLong(-1)).isZero();
         assertThat(owner.request("DELETE", "/api/workspaces/projects/" + project + "/members/" + editorId,
                 null).status()).isEqualTo(200);
         assertThat(editor.request("GET", detail, null).status()).isEqualTo(404);
+        var personal = editor.request("GET", copy, null).data();
+        assertThat(personal.path("originalPrompt").asText()).isEqualTo(original);
+        assertThat(personal.path("parameters").path("ratio").asText()).isEqualTo("1:1");
+        assertThat(personal.toString()).doesNotContain("isolated-key", "私聊", "已解析内容", "providerId", "projectId", id);
+        assertThat(editor.request("GET", saved, null).data().path("total").asInt()).isEqualTo(2);
+        assertThat(editor.request("POST", saved, Map.of("idempotencyKey", UUID.randomUUID().toString(),
+                "sources", sources)).status()).isEqualTo(404);
         assertThat(editor.request("GET", url + filter + "0", null).status()).isEqualTo(403);
         assertThatThrownBy(() -> search.search(selection, "history", null, null, null, 0, 1))
                 .isInstanceOf(BusinessException.class);
+    }
+
+    @Test
+    void restoreRequiresFrozenSnapshotAndBindingsButNeverTreatsPlainTextAsAMention() throws Exception {
+        long project = createProject(owner, "还原");
+        var original = "  @夏禾 ↗ <图片 1>\n  ";
+        var payload = MAPPER.createObjectNode().put("prompt", original).put("apiKey", "never-share").put("n", 4);
+        var placements = "/api/asset-library/placements";
+        for (var kind : List.of("missing", "broken", "plain")) {
+            var id = UUID.randomUUID().toString();
+            var task = fixtureTask(id, ownerId, project, "image", "completed", payload, null, null, null, "canvas");
+            if ("missing".equals(kind)) task.setGenerationSnapshot(null);
+            if ("broken".equals(kind)) ((ObjectNode) task.getGenerationSnapshot()).putArray("mentions")
+                    .addObject().put("start", 2).put("end", 5).put("sourceId", "xia");
+            taskMapper.insert(task);
+            var output = new Output("shot.png", "image/png", png(16, 16, Color.RED));
+            var work = captureService.capture(new CaptureRequest(ownerId, project, id, "image", List.of(output))).getFirst();
+            taskMapper.deleteById(id);
+            var path = kind + ".json";
+            var read = "/api/workspaces/files/read?projectId=" + project + "&path=" + path + "&snapshot=true";
+            var plan = owner.request("POST", placements + "/prepare", Map.of(
+                    "projectId", project, "path", path, "create", true, "sources", List.of(),
+                    "idempotencyKey", UUID.randomUUID().toString(), "draft", Map.of("id", work.assetId(), "version", 1)));
+            if ("missing".equals(kind)) {
+                assertThat(plan.errorCode()).isEqualTo("INVALID_GENERATION_SNAPSHOT");
+                continue;
+            }
+            assertThat(plan.status()).as(plan.raw()).isEqualTo(200);
+            var commit = owner.request("POST", placements, Map.of("token", plan.data().get("token"), "confirm", true));
+            if ("broken".equals(kind)) {
+                assertThat(commit.errorCode()).isEqualTo("INVALID_GENERATION_SNAPSHOT");
+                assertThat(owner.request("GET", read, null).status()).isEqualTo(404);
+                continue;
+            }
+            assertThat(commit.status()).as(commit.raw()).isEqualTo(200);
+            var canvas = MAPPER.readTree(owner.request("GET", read, null).data().get("text").textValue());
+            assertThat(canvas.path("nodes").size()).isOne();
+            assertThat(canvas.path("edges").size()).isZero();
+            var data = canvas.at("/nodes/0/data");
+            assertThat(data.path("prompt").textValue()).isEqualTo(original);
+            assertThat(data.path("mentions").size()).isZero();
+            assertThat(data.path("n").intValue()).isEqualTo(4);
+            assertThat(data.toString()).doesNotContain("never-share", "apiKey", "taskId", "outputs");
+        }
+        assertThat(count("SELECT count(*) FROM media_generation_task WHERE project_id=?", project)).isZero();
     }
 
     @Test
@@ -207,6 +270,60 @@ class GeneratedAssetCaptureIntegrationTest extends AbstractServerIntegrationTest
             }
             cleanup.cleanupEligibleObjects();
             assertThat(storage.exists(key)).as(end).isFalse();
+        }
+    }
+
+    @Test
+    void personalWorkAllowsSeparateMediaOnlyAfterExplicitSelection() throws Exception {
+        long project = createProject(owner, "直接参考");
+        var files = bean(WorkspaceFileService.class);
+        var tx = new TransactionTemplate(bean(PlatformTransactionManager.class));
+        byte[] doc = MAPPER.writeValueAsBytes(Map.of("toonflowCanvas", true, "nodes", List.of(), "edges", List.of()));
+        byte[] original = png(16, 16, Color.YELLOW);
+        var file = files.write(project, "shot.json", ownerId, new ByteArrayInputStream(doc), doc.length, true, null, null);
+        String key = StorageObjectKeys.original("project", null, project, UUID.randomUUID(), 1);
+        storage.putBytes(key, original, "image/png");
+        String path = tx.execute(s -> bean(CanvasMedia.class).hold(file.id(), key, "image/png",
+                original.length, com.toonflow.server.common.RevisionUtils.sha256(original), null));
+        String taskId = UUID.randomUUID().toString();
+        var payload = MAPPER.createObjectNode().put("prompt", "海边");
+        payload.putArray("images").addObject().put("path", path);
+        MediaGenerationTask task = fixtureTask(taskId, ownerId, project, "image", "running", payload, null, null, null, "canvas");
+        bean(GenerationInputs.class).submit(task, null, null);
+        task.setStatus("completed");
+        taskMapper.updateById(task);
+        var out = new Output("blue.png", "image/png", png(16, 16, Color.BLUE));
+        var work = captureService.capture(new CaptureRequest(ownerId, project, taskId, "image", List.of(out))).getFirst();
+        String saved = "/api/asset-library/saved";
+        var response = owner.request("POST", saved, Map.of("idempotencyKey", UUID.randomUUID().toString(),
+                "sources", List.of(Map.of("id", work.assetId(), "version", 1, "name", "蓝色海洋"))));
+        assertThat(response.status()).as(response.raw()).isEqualTo(200);
+        String id = response.data().get(0).path("id").asText();
+        assertThat(owner.request("DELETE", "/api/workspaces/projects/" + project, null).status()).isEqualTo(200);
+        assertThat(owner.request("GET", saved + "/" + id, null).data().path("references").size()).isOne();
+        var selection = Map.of("id", id, "version", 1, "ordinal", 0);
+        var body = Map.of("reference", selection, "name", "金色海岸");
+        assertThat(outsider.request("POST", saved + "/from-reference", body).status()).isEqualTo(404);
+        var media = owner.request("POST", saved + "/from-reference", body);
+        assertThat(media.status()).as(media.raw()).isEqualTo(200);
+        assertThat(media.dataText("id")).isNotEqualTo(id);
+        assertThat(media.dataText("displayName")).isEqualTo("金色海岸");
+        assertThat(media.dataText("mediaType")).isEqualTo("image");
+        String placement = "/api/asset-library/placements";
+        long destination = createProject(owner, "新分镜");
+        var plan = owner.request("POST", placement + "/prepare", Map.of("projectId", destination, "path", "sea.json",
+                "create", true, "sources", List.of(), "reference", selection, "idempotencyKey", UUID.randomUUID().toString()));
+        assertThat(plan.status()).as(plan.raw()).isEqualTo(200);
+        assertThat(plan.data().path("sharing").asBoolean()).isTrue();
+        var confirm = Map.of("token", plan.dataText("token"), "confirm", true);
+        var added = owner.request("POST", placement, confirm);
+        assertThat(added.status()).as(added.raw()).isEqualTo(200);
+        assertThat(owner.request("POST", placement, confirm).data()).isEqualTo(added.data());
+        try (var stream = files.open(destination, "sea.json", ownerId).stream()) {
+            String url = MAPPER.readTree(stream).at("/nodes/0/data/outputs/image/value/url").asText();
+            try (var image = files.open(destination, url, ownerId).stream()) {
+                assertThat(image.readAllBytes()).isEqualTo(original);
+            }
         }
     }
 
@@ -675,23 +792,34 @@ class GeneratedAssetCaptureIntegrationTest extends AbstractServerIntegrationTest
         assertThat(personalAgain.status()).as(personalAgain.raw()).isEqualTo(200);
         assertThat(personalAgain.data().path("id").asText()).isEqualTo(personalId);
 
-        // 跨空间保存到另一项目：独立项目副本，保留生成信息与来源追溯
+        // 旧保存入口不能绕过跨项目分享确认。
         TestHttp.Response otherProject = owner.request("POST", "/api/asset-library/assets/" + sourceId + "/save",
                 Map.of("scope", "project", "projectId", otherProjectId, "preserveWorkflow", false));
+        assertThat(otherProject.status()).as(otherProject.raw()).isEqualTo(409);
+        assertThat(owner.request("GET",
+                "/api/asset-library/assets?scope=project&projectId=" + otherProjectId + "&view=artifacts&size=100",
+                null).data().path("total").asLong(-1)).isZero();
+        String copyEndpoint = "/api/asset-library/assets/" + sourceId + "/copy";
+        var prepare = owner.request("POST", copyEndpoint + "/prepare", Map.of("targetProjectId", otherProjectId));
+        assertThat(prepare.status()).as(prepare.raw()).isEqualTo(200);
+        assertThat(prepare.data().path("members").size()).isOne();
+        assertThat(prepare.data().path("references").isArray()).isTrue();
+        assertThat(prepare.data().path("references").size()).isZero();
+        otherProject = owner.request("POST", copyEndpoint,
+                Map.of("targetProjectId", otherProjectId, "token", prepare.dataText("token"), "confirm", true));
         assertThat(otherProject.status()).as(otherProject.raw()).isEqualTo(200);
         String otherCopyId = otherProject.data().path("id").asText();
         assertThat(otherCopyId).isNotBlank().isNotEqualTo(sourceId);
         assertThat(otherProject.data().path("projectId").asLong()).isEqualTo(otherProjectId);
         assertThat(otherProject.data().path("origin").asText()).isEqualTo("copied");
-        assertThat(otherProject.data().path("generationMeta").path("originalPrompt").asText())
-                .isEqualTo("节点保存产物 prompt #57");
+        assertThat(otherProject.data().path("generationMeta").isNull()).isTrue();
         assertThat(otherProject.data().path("sourceAssetId").asText()).isEqualTo(sourceId);
         assertThat(otherProject.data().path("sourceProjectId").asLong()).isEqualTo(projectId);
         assertThat(otherProject.data().path("hasWorkflow").asBoolean()).isFalse();
         assertThat(outsider.request("GET", "/api/asset-library/assets/" + otherCopyId, null).status())
                 .isIn(403, 404);
         assertThat(owner.request("GET",
-                "/api/asset-library/assets?scope=project&projectId=" + otherProjectId + "&view=artifacts&size=100",
+                "/api/asset-library/assets?scope=project&projectId=" + otherProjectId + "&view=library&size=100",
                 null).data().path("total").asLong()).isEqualTo(1L);
         assertThat(owner.request("GET",
                 "/api/asset-library/assets?scope=project&projectId=" + projectId + "&view=artifacts&size=100", null)

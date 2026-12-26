@@ -35,8 +35,14 @@ public class PersonalMediaController {
     }
 
     @GetMapping("/{id}")
-    public ApiResponse<Item> detail(HttpServletRequest request, @PathVariable String id) {
+    public ApiResponse<PersonalMediaService.Detail> detail(HttpServletRequest request, @PathVariable String id) {
         return ApiResponse.success(media.detail(identity.resolve(request), id));
+    }
+
+    @PostMapping("/from-reference")
+    public ApiResponse<Item> saveReference(HttpServletRequest request,
+            @RequestBody PersonalMediaService.SaveReference body) {
+        return ApiResponse.success(media.saveReference(identity.resolve(request), body));
     }
 
     @PostMapping

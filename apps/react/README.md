@@ -53,10 +53,12 @@
 
 ## 我保存的
 
-- 从「我上传的」详情或底部勾选栏点击「保存到素材库」。选择或新建个人文件夹，每份可独立命名。批次内及同文件夹内重名均提示改名，不覆盖。个人详情可移动或重命名，预览、下载和「添加到画布」只使用个人身份及版本。
+- 从「我上传的」或「生成历史」的详情或底部勾选栏点击「保存到素材库」。选择或新建个人文件夹，每份可独立命名。批次内及同文件夹内重名均提示改名，不覆盖。个人详情可移动或重命名，预览、下载和「添加到画布」只使用个人身份及版本。
 - React 的 `library/personal.tsx` 提供 `FolderPicker`（`value` 和 `onChange` 传文件夹 ID 或 `root`，筛选模式另有 `all`）及 `PersonalButton`。个人媒体使用 `GET /api/asset-library/saved` 的 `folderId`、`mediaType`、`page`、`size` 筛选，详情为 `GET /api/asset-library/saved/{id}`。独立查询不依赖当前项目列表。改名或移动沿用 `PATCH /api/asset-library/assets/{id}` 及 `expectedVersion`。
-- `POST /api/asset-library/saved` 接收 `{folderId,idempotencyKey,sources:[{id,version,name}]}`。目前只接受本人仍有权访问的成功上传。按用户和请求体重放相同批次，任何一份失效则整批失败。副本独立持有文件及原文件属性，删除原上传或退出项目不影响本人访问。
-- 保存生成作品时应在 `PersonalMediaService.save` 分开鉴权和锁定生成来源，在 `persist` 同一事务写入作品、直接参考与快照。不要放宽上传来源授权，也不要接受客户端提供的对象键。
+- `POST /api/asset-library/saved` 接收 `{folderId,idempotencyKey,sources:[{id,version,name}]}`。接受本人仍有权访问的成功上传和项目成员可读的已发布生成作品。按用户和请求体重放相同批次，任何一份失效则整批失败。副本独立持有文件及原文件属性，删除原上传或退出项目不影响本人访问。
+- 每份作品增加一张个人卡片。详情在个人保存信息外展示与历史同形的 originalPrompt、modelLabel、parameters、mentions、references。退出来源项目后仍可从个人详情按作品授权预览和下载。展开直接参考，选择「放入主体」或「另存主体」可整体复用当时的主体。普通媒体用「放入参考」或「另存参考」。仅「另存」会新增个人卡片。临时原型 `codex/64-98-prototype` 对比了分组、表格和统一入口，选用组内操作。
+- 直接参考选择传 `reference:{id,version,ordinal}`，id、version 取自作品，ordinal 从 0 开始。放入走 placements 预检，sources 传空数组。预检返回 members 和 references，确认后锁内重新核对成员、作品权限和版本。普通媒体另存用 `POST /api/asset-library/saved/from-reference`，主体用 `POST /api/asset-library/subjects/from-reference`，均传 reference、name、folderId。主体替换另传 replace，遵循下方同名处理规则。关键帧可单独下载，导入或另存主体时只取原视频。
+- `PersonalMediaService.save` 在保存事务内按个人上传和项目历史分别复核身份及版本，每份作品独立持有成品和参考。移除作品时沿用 `asset_item` 删除与 V96 触发器。另存的主体走 `personal_subject` 及有序组成的级联释放。旧 /save 不接受跨项目共享。旧 /copy 仅经确认分享所选成品。
 
 ### 保存和整份导入主体
 
@@ -176,3 +178,11 @@
 - library/references.tsx 的 References 接收 item（id、version、mentions、references），referenceUrl(item, ordinal, index) 对应 GET /api/asset-library/assets/{id}/references/{ordinal}/{index}?version=...。两个数组下标从 0 起，按作品授权，支持 Range。不要把该地址作为新画布的持有证明。
 - GenerationReferences.list(user,id,version) 可读已授权历史或本人个人作品。写事务内用 lock(user,id,version) 重新授权并锁定作品和成员，Part 的 objectKey、sizeBytes、sha256 仅供服务端创建新持有。恢复主体用 CanvasMedia.holdSubjectPart，普通素材用 hold。保存整份个人作品时在同一事务复制 generation_metadata、保持相同不可变成品并调用 copyToPersonal(user,id,version,targetId)。V96 在软删、硬删、覆盖成品以及任务失败取消时释放引用，清理以 live_asset_object 为准。发布时每份成功产物独立持有，直接引用成品不递归复制它的参考。
 - tests/e2e/react/references.spec.ts 复用 dressScene、recordingProvider(可选等待结果的 Promise)，覆盖并发重发、提交后改动、删除画布、撤权和上游成品删除。subjectVideoInput.spec.ts 比较实际确认及下载的 JPEG。GeneratedAssetCaptureIntegrationTest 验证在途、多产物、任务清理、失败取消和最后一份释放。
+
+## 去画布编辑
+
+在「生成历史」或「我保存的」打开作品。复制提示词只复制原文，添加到画布只放入独立成品。带可恢复快照的作品还可选择「去画布编辑」。首页先选目标项目和已有或新建画布，工作台默认当前画布。核对成员、参考和目标后确认，即可在画布中定位新草稿。没有配置原模型时仍能编辑。恢复不发起生成，也不占次数。原型分支 codex/64-97-prototype 比较了底栏、原文旁和折叠菜单，采用底栏并列按钮，方便区分两种操作。
+
+- 作品详情用 canRestore 标记快照是否具备原文、模型身份和参数。POST /api/asset-library/placements/prepare 传 sources:[] 及 draft:{id,version}，与逐份放入、导入主体和选择单份参考互斥。确认复用 placements 的令牌、成员范围和幂等校验。结果 nodeIds 按首次提及顺序返回每个独立副本，最后一项是新生成节点。
+- DraftPlacement 只从有权读取的作品恢复，直接参考由 ReferencePlacement 重新持有。按原 UTF-16 绑定更新名称和偏移，专属音色实际发送过才恢复对应发声选择。历史原文和普通文字保持不变。旧任务、来源画布、原项目和原模型配置均不参与个人作品恢复。
+- 浏览器回归见 tests/e2e/react/draft.spec.ts、references.spec.ts。GeneratedAssetCaptureIntegrationTest 覆盖缺失快照、失效绑定整笔回滚、纯文字和任务数量。

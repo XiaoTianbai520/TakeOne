@@ -42,9 +42,9 @@ public class GenerationHistoryService {
             String generatedAt, String displayName, String mediaType, String mimeType, Long durationMs, boolean hasThumbnail) {
     }
 
-    public record Detail(@JsonUnwrapped Item item, String originalPrompt, String modelLabel, JsonNode parameters,
-            JsonNode mentions, List<GenerationReferences.Reference> references) {
-    }
+    public record Snapshot(String originalPrompt, String modelLabel, JsonNode parameters,
+            JsonNode mentions, List<GenerationReferences.Reference> references, boolean canRestore) {}
+    public record Detail(@JsonUnwrapped Item item, @JsonUnwrapped Snapshot snapshot) {}
 
     public record Page(List<Item> items, long total, int page, int size) {
     }
@@ -118,11 +118,15 @@ public class GenerationHistoryService {
     }
 
     private Detail detail(long userId, Item item, String metadata) {
+        return new Detail(item, snapshot(userId, item.id(), item.version(), metadata));
+    }
+
+    Snapshot snapshot(long userId, String id, long version, String metadata) {
         try {
             JsonNode meta = metadata == null ? mapper.createObjectNode() : mapper.readTree(metadata);
-            return new Detail(item, meta.path("originalPrompt").textValue(), meta.path("modelLabel").textValue(),
+            return new Snapshot(meta.path("originalPrompt").textValue(), meta.path("modelLabel").textValue(),
                     publicParameters(meta.path("params")),
-                    meta.get("mentions"), references.list(userId, item.id(), item.version()));
+                    meta.get("mentions"), references.list(userId, id, version), DraftPlacement.available(meta));
         } catch (JsonProcessingException e) {
             throw be(500, "无法读取生成信息", "INVALID_GENERATION_METADATA");
         }

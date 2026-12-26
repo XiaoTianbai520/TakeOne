@@ -143,5 +143,31 @@ test("生成快照只保留直接的上一件成品，删除上游历史和逻�
     const url = assets + final.assetId + "/references/0/0";
     expect((await page.request.get(url,{params:{version:detail.version+1}})).status()).toBe(404);
     expect(await (await page.request.get(url,{params:{version:detail.version}})).body()).toEqual(oldBytes);
+    // 仅凭仍有权限的下游作品复原直接参考，既不访问原历史也不重建上游制作流程。
+    const placements = "/api/asset-library/placements";
+    const target = "回看.json";
+    const plan = await page.request.post(placements + "/prepare", { data: {
+      projectId, path: target, create: true, sources: [], idempotencyKey: crypto.randomUUID(),
+      draft: { id: detail.id, version: detail.version },
+    } });
+    await expect(plan).toBeOK();
+    const { token: planToken } = (await plan.json()).data;
+    const commit = () => page.request.post(placements, {data:{token:planToken, confirm:true}});
+    const result = await commit();
+    await expect(result).toBeOK();
+    expect((await (await commit()).json()).data).toEqual((await result.json()).data);
+    const restored = await (await page.request.get("/api/workspaces/files/read",{params:{projectId,path:target}})).json();
+    expect(restored.nodes).toHaveLength(2);
+    const [image, draft] = restored.nodes;
+    expect(image).toMatchObject({type:"imageNode", data:{label:"造型"}});
+    expect(draft).toMatchObject({type:"imageGenerationNode", data:{...model,modelLabel:"水彩",
+      prompt:"@造型 定格",mentions:[{sourceId:image.id,start:0,end:3}]}});
+    expect(draft.data).not.toHaveProperty("outputs");
+    expect(restored.edges).toMatchObject([{source:image.id,target:draft.id,sourceHandle:"image",targetHandle:"in"}]);
+    const content = await page.request.get("/api/workspaces/files/read",{params:{projectId,path:image.data.outputs.image.value.url}});
+    expect(await content.body()).toEqual(oldBytes);
+    expect((await page.request.get(source + "/raw")).status()).toBe(404);
+    expect((await (await page.request.get(historyUrl,{params:{projectId}})).json()).data.total).toBe(1);
+    expect(provider.requests).toHaveLength(2);
   } finally { provider.close(); }
 });

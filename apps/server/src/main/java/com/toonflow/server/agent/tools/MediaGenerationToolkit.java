@@ -185,8 +185,12 @@ public class MediaGenerationToolkit {
         var results = new ArrayList<Map<String, Object>>();
         for (int i = 0; i < tasks.size(); i++) {
             var result = mediaTaskService.awaitAgentTask(context.userId(), tasks.get(i).getId());
-            results.add(Map.of("nodeId", plan.get(i).nodeId(), "status", result.getStatus(), "files", result.getResultFiles()));
+            authorizationGate.recordResult(plan.getFirst().key(), plan.get(i), result.getStatus());
+            results.add(Map.of("nodeId", plan.get(i).nodeId(), "status", result.getStatus(),
+                    "files", result.getResultFiles() == null ? List.of() : result.getResultFiles()));
         }
+        // 批次的素材应在下一张确认卡取版本前写回。晚到的终态轮询会使合法重试被误判为人工修改。
+        context.canvasSession().call("generationBatchSettled", Map.of("nodeIds", plan.stream().map(Shot::nodeId).toList()));
         return serialize(results);
     }
 

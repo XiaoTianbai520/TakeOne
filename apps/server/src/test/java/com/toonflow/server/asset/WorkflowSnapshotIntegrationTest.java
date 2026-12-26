@@ -603,18 +603,10 @@ class WorkflowSnapshotIntegrationTest extends AbstractServerIntegrationTest {
         }
         assertThat(personalSnapshot).contains(lateWorkflowId, lateVersionId, "refs/char1.png");
 
-        // 跨空间保存到另一项目：独立副本保留生成信息与脱敏快照
+        // 携带快照也不能绕过跨项目分享确认
         TestHttp.Response projectCopy = creator.request("POST", "/api/asset-library/assets/" + assetId + "/save",
                 Map.of("scope", "project", "projectId", secondProject.id(), "preserveWorkflow", true));
-        assertThat(projectCopy.status()).as(projectCopy.raw()).isEqualTo(200);
-        String projectCopyId = projectCopy.data().path("id").asText();
-        assertThat(projectCopyId).isNotBlank().isNotEqualTo(assetId);
-        assertThat(projectCopy.data().path("projectId").asLong()).isEqualTo(secondProject.id());
-        assertThat(projectCopy.data().path("hasWorkflow").asBoolean()).isTrue();
-        assertThat(projectCopy.data().path("generationMeta").path("originalPrompt").asText()).isEqualTo(prompt);
-        String copiedSnapshot = snapshotInDb(projectCopyId);
-        assertThat(copiedSnapshot).isNotBlank().doesNotContain("sk-live-late-SECRET-57");
-        assertThat(copiedSnapshot).contains(lateWorkflowId, lateVersionId);
+        assertThat(projectCopy.status()).as(projectCopy.raw()).isEqualTo(409);
     }
 
     @Test
