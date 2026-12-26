@@ -1,7 +1,7 @@
 import { Sha256 } from "@aws-crypto/sha256-browser";
 import { v4 } from "uuid";
 import { canvasSchemas, type CanvasToolCall } from "./canvasSchemas";
-import type { NodeToolsContext } from "@/nodes/nodeCore/types";
+import type { NodeToolInfo } from "../../../../lib/agentTypes";
 
 type CanvasNode = { id: string; type?: string; label?: unknown; position: { x: number; y: number }; selected?: boolean; data: Record<string, unknown> };
 type CanvasEdge = { id: string; source: string; target: string; sourceHandle?: string | null; targetHandle?: string | null };
@@ -139,11 +139,11 @@ export function createCanvasQueries(source: {
   findNode(id: string): CanvasNode | undefined;
   viewport(): { x: number; y: number; zoom: number };
   selectedCount(): number;
-  nodeRevision(): number;
-  edgeRevision(): number;
+  nodeRevision(): number | string;
+  edgeRevision(): number | string;
   canvases(signal?: AbortSignal): Promise<{ id: string; name: string }[]>;
   nodeTypes(): { type: string; label: string }[];
-  nodeTools(): NodeToolsContext;
+  nodeTools(): { version: number; list(nodeIds: string[], names?: string[]): IterableIterator<NodeToolInfo> };
 }) {
   const sessionId = v4();
   function findNode(id: string) {

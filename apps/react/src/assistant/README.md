@@ -9,6 +9,15 @@
 
 在仓库根目录运行 `bun run build:react` 后，用 `bun run test:react:built "-De2e.grep=右侧助手"` 验证。测试仅使用受控本地 HTTP 模型与 BrowserIT 隔离的远程 PostgreSQL Schema。
 
+## 剧本和独立文件交付
+
+点成功工具下方的「打开剧本」可跨画布回到同一个文本节点。关闭后保留原视角。点「打开文件」进入项目文件编辑或预览。交付按钮跟踪原文件的最新版本，移动、删除、同名重建或撤权后都不会猜测新目标。原型分支 `codex/64-80-prototype` 对比工具下方、集中卡片和折叠区三种布局，采用工具下方按钮，窄面板中仍能直接打开。
+
+- 普通模式复用发送时固定的 `canvasCall` 和项目文件客户端。画布查询用纯 TS `canvasQueries.ts` 和 `canvasSchemas.ts`，共享类型来自 `agentTypes.ts`。按 `addNode({type:"textNode", position, label})` 返回的 `node.id` 发现 `getNodeTools`，调用 `nodeTools({nodeId, name:"node:setText", args:{text}})` 首次独占写入。已有正文须在 args 加入读取时的 fileId、revision。
+- 组装主体时，先查 `getCanvasNodes({nodeIds:[id], fields:["data"], dataKeys:["textPath"]})`，再用 `read({path})` 读取该路径，首行含 fileId 和 revision。画布、对话和项目文件使用相同的工作区授权与版本校验。独立文件 `write` 默认为独占创建，覆盖和 `edit` 都须提供原 fileId 和 revision。
+- `delivery.tsx` 只处理成功工具的结构化结果。合成工具可在写入成功后从 FileWriteResult 取值，Java String 返回 JSON `{delivery:{type:"file",projectId,path,fileId,revision,mimeType}}`，在该组件增加工具白名单并校验实际目标。固定成片版本时调用 `openFile(path,{id:fileId,revision})`。不要解析助手回复文字、日志或文件名来定位目标。
+- 运行 `bun run test:react:built "-De2e.grep=助手交付剧本"` 和 `bun run test:integration "-Dtest=WorkspaceDocsToolsIntegrationTest"` 复验。
+
 ## 普通模式生成
 
 `generateImage`（可传 n）、`generateVideo`、`generateAudio` 与 `generateMediaBatch` 共用一次性确认。普通模式用 `prepareGeneration` 新建节点，`checkGeneration` 刷新当前版本，`GenerationAuthorizationGate` 读取项目文件复验节点，`MediaTaskService.submitAsync(..., SOURCE_AGENT)` 以服务端分配的独立键提交。前端收到 `generationSubmitted` 后仅保存恢复标记，通过 `/api/ai/media/tasks/by-key` 查本人在本项目的任务。切勿用页面回传的批准标志或模型工具参数代替发起人的确认。
@@ -38,3 +47,9 @@ POST /api/agent/tasks/{id}/extend 接收 { projectId, mediaType, amount, idempot
 运行 bun run test:react:built "-De2e.grep=自主任务" 覆盖四张图、独立音视频、并行子助手争用、并发追加、授权隔离与停止在途请求。
 
 自主镜头有画布提及时，AutonomousCanvas.prepare 写入原文、提及和输入边，AutonomousRunner.generateOne 在提交前调用 MediaTaskService.preview 和 requireReady()，再合并 fields。超限步骤保留草稿及原因，没有派发就不计次，后续独立步骤可继续。浏览器回归见 tests/e2e/react/modelInput.spec.ts。
+
+## 助手主动搜索范围
+
+设置 → 个性化保存 personalization.assetSearch。canvas、saved 允许 ask 或 allow，history、uploads 允许 ask、project 或 all。初始分别为 canvas=allow、history=project、uploads=ask、saved=ask。输入区「本次选材」只向本次 /api/agent 或 /api/agent/tasks 发送 searchGrant 的额外来源。服务端只接受本人提交的结构化授权，聊天文字、委派内容和模型参数均不能扩大范围。手动 @ 仍只选当前画布。
+
+主助手与子助手均用 searchLibraryAssets({ scope, projectId?, query?, mediaType?, page?, limit? })。scope 为 canvas、history、uploads 或 saved。返回 items 和 hasMore，page 从 0 开始。资产身份取 scope 与 assetId，只有 canvas 的 assetId 是当前画布节点 ID。历史和上传的 projectId 只能缩小范围。库中候选没有可直接共享的链接。需私人或其他项目内容时，提示用户在素材库中确认并放入画布。自主任务在这之前不能拿候选 ID 直接合成或绑定。

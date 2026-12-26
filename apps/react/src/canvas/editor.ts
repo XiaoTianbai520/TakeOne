@@ -8,12 +8,14 @@ type State = {
   status: "saved" | "pending" | "saving" | "error" | "conflict";
   error: string;
   scriptId?: string;
+  scriptFileId?: string;
+  selected?: Set<string>;
   locateId?: string;
   undoUntil?: number;
 };
 
 // 每个实例绑定一次读取的项目、路径和版本。只排队不可变的文档，不将 React Flow 的展示状态写回文件。
-export function createEditor(files: ProjectFiles, path: string, snapshot: { document: CanvasDocument; revision: string }) {
+export function createEditor(files: ProjectFiles, path: string, snapshot: { document: CanvasDocument; revision: string; fileId?: string }) {
   const store = createStore<State>(() => ({ document: snapshot.document, status: "saved", error: "" }));
   let { revision, document: saved } = snapshot;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -31,7 +33,7 @@ export function createEditor(files: ProjectFiles, path: string, snapshot: { docu
       while (saved !== store.getState().document) {
         const current = store.getState().document;
         store.setState({ status: "saving", error: "" });
-        revision = await writeCanvasDocument(files, path, current, revision);
+        revision = await writeCanvasDocument(files, path, current, revision, snapshot.fileId);
         saved = current;
       }
       store.setState({ status: "saved" });
@@ -78,8 +80,8 @@ export function createEditor(files: ProjectFiles, path: string, snapshot: { docu
     store.setState({ locateId: nodeId });
   }
 
-  function openScript(nodeId: string) {
-    if (!store.getState().scriptId) store.setState({ scriptId: nodeId });
+  function openScript(nodeId: string, fileId?: string) {
+    if (!store.getState().scriptId) store.setState({ scriptId: nodeId, scriptFileId: fileId });
   }
 
   function undo() {
@@ -95,6 +97,7 @@ export function createEditor(files: ProjectFiles, path: string, snapshot: { docu
 
   async function acceptPlacement(expected: string, committed: string, arrange?: (doc: CanvasDocument) => CanvasDocument) {
     const next = await readCanvasDocument(files, path);
+    if (next.fileId !== snapshot.fileId) throw new Error("画布文件已被替换，请重新打开");
     if (revision !== expected || saved !== store.getState().document || saving) {
       if (revision === next.revision && saved === store.getState().document) return;
       throw new Error("已添加到画布。页面另有修改，请先处理版本冲突");
@@ -116,7 +119,7 @@ export function createEditor(files: ProjectFiles, path: string, snapshot: { docu
     const expected = revision;
     try {
       const next = await readCanvasDocument(files, path);
-      if (revision !== expected || saved !== store.getState().document || saving || next.revision === expected) return;
+      if (next.fileId !== snapshot.fileId || revision !== expected || saved !== store.getState().document || saving || next.revision === expected) return;
       history.length = 0;
       revision = next.revision;
       saved = next.document;
@@ -126,7 +129,7 @@ export function createEditor(files: ProjectFiles, path: string, snapshot: { docu
     }
   }
 
-  return { key: path + ":" + snapshot.revision, files, path, store, flush, edit, locate, openScript, undo, refreshIfSaved,
+  return { fileId: snapshot.fileId, key: path + ":" + snapshot.revision, files, path, store, flush, edit, locate, openScript, undo, refreshIfSaved,
     revision: () => revision, acceptPlacement };
 }
 

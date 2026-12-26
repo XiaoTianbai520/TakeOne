@@ -59,8 +59,15 @@ export function createWorkspaceFileClient(
     return { ...data.data, directory: String(identity.projectId) };
   }
 
-  async function read(path: string, signal?: AbortSignal) {
-    const { data } = await client.get<ArrayBuffer>("/read", { params: { ...getIdentity(), path }, responseType: "arraybuffer", signal });
+  async function stat(path: string, signal?: AbortSignal) {
+    const { data } = await client.get<{ data: { id: string; revision: string; sha256: string } }>("/stat", {
+      params: { ...getIdentity(), path }, signal,
+    });
+    return data.data;
+  }
+
+  async function read(path: string, signal?: AbortSignal, expected?: { id: string; revision: string }) {
+    const { data } = await client.get<ArrayBuffer>("/read", { params: { ...getIdentity(), path, expectedFileId: expected?.id, expectedRevision: expected?.revision }, responseType: "arraybuffer", signal });
     return data;
   }
 
@@ -144,11 +151,20 @@ export function createWorkspaceFileClient(
     return data.data.revision;
   }
 
-  async function write(path: string, content: string | Blob | ArrayBuffer, exclusive = false, signal?: AbortSignal) {
+  async function putFile(path: string, content: string | Blob | ArrayBuffer, exclusive: boolean, signal?: AbortSignal) {
     const identity = getIdentity();
     const key = String(identity.projectId);
-    await client.put("/write", content, { params: { ...identity, path, exclusive }, signal, headers: { "Content-Type": "application/octet-stream" } });
+    const response = await client.put<{ data: { id: string; revision: string } }>("/write", content, { params: { ...identity, path, exclusive }, signal, headers: { "Content-Type": "application/octet-stream" } });
     invalidateUrls(key, path);
+    return response;
+  }
+
+  async function createText(path: string, text: string, signal?: AbortSignal) {
+    return (await putFile(path, text, true, signal)).data.data;
+  }
+
+  async function write(path: string, content: string | Blob | ArrayBuffer, exclusive = false, signal?: AbortSignal) {
+    await putFile(path, content, exclusive, signal);
   }
 
   function writeJson(path: string, data: unknown, exclusive = false) {
@@ -156,8 +172,8 @@ export function createWorkspaceFileClient(
   }
 
   // 乐观锁写入：携带读取时的 revision，服务端内容已变化时返回 409 FILE_VERSION_CONFLICT，由调用方提示冲突而不是静默覆盖。
-  async function writeJsonSnapshot(path: string, data: unknown, revision: string) {
-    return writeTextSnapshot(path, `${JSON.stringify(data, null, 2)}\n`, { revision, encoding: "utf-8" });
+  async function writeJsonSnapshot(path: string, data: unknown, revision: string, fileId?: string) {
+    return writeTextSnapshot(path, `${JSON.stringify(data, null, 2)}\n`, { revision, fileId, encoding: "utf-8" });
   }
 
   // 判断 409 是否为 revision 乐观锁冲突（而非同名占用等其他 409）。
@@ -190,5 +206,5 @@ export function createWorkspaceFileClient(
   }
 
   // ACT: 当前目录逐次读取；跨 await 或防抖的操作传入目录字符串，固定本次目标。
-  return { list, read, importImage, acquireUrl, readText, readJson, readTextSnapshot, writeTextSnapshot, write, writeJson, writeJsonSnapshot, isRevisionConflict, rename, copy, remove, mkdir };
+  return { list, stat, read, importImage, acquireUrl, readText, readJson, readTextSnapshot, writeTextSnapshot, write, createText, writeJson, writeJsonSnapshot, isRevisionConflict, rename, copy, remove, mkdir };
 }

@@ -12,6 +12,8 @@ import com.toonflow.server.agent.multi.SpecialistRole;
 import com.toonflow.server.agent.tools.AgentToolContext;
 import com.toonflow.server.agent.tools.AgentToolkitAssembler;
 import com.toonflow.server.agent.tools.AssetLibraryToolkit;
+import com.toonflow.server.service.asset.AssistantAssetSearch;
+import com.toonflow.server.service.settings.AssetSearchScope;
 import com.toonflow.server.common.BusinessException;
 import com.toonflow.server.service.asset.AssetLibraryService;
 import com.toonflow.server.support.AbstractServerIntegrationTest;
@@ -80,6 +82,9 @@ class AssetDeleteAssistantIntegrationTest extends AbstractServerIntegrationTest 
 
     // ------------------------------------------------------------------ tests
 
+    private static final AssetSearchScope REQUESTED = new AssetSearchScope(false,
+            AssetSearchScope.Range.ALL, AssetSearchScope.Range.ALL, true);
+
     @Test
     void assistantDeletionShowsImpactRequiresConfirmationAndKeepsCopy() throws Exception {
         String m = marker();
@@ -97,14 +102,14 @@ class AssetDeleteAssistantIntegrationTest extends AbstractServerIntegrationTest 
 
         // 组装器注册：主助手与专职子 Agent 都能看到删除工具（与界面同一套服务端规则）。
         AgentToolContext plainCtx = AgentToolContext.builder(aliceId, "/tmp/toonflow-agent-test")
-                .projectId(p1).build();
+                .projectId(p1).searchGrant(REQUESTED).build();
         assertThat(assembler.assemble(plainCtx).getToolNames()).contains("deleteLibraryAsset");
         assertThat(assembler.assembleForRole(plainCtx, List.of(), SpecialistRole.GENERAL, null).getToolNames())
                 .contains("deleteLibraryAsset");
-        AssetLibraryToolkit aliceToolkit = new AssetLibraryToolkit(plainCtx, assetLibraryService, MAPPER);
+        AssetLibraryToolkit aliceToolkit = new AssetLibraryToolkit(plainCtx, assetLibraryService, bean(AssistantAssetSearch.class), MAPPER);
         AgentToolContext bobCtx = AgentToolContext.builder(bobId, "/tmp/toonflow-agent-test-bob")
-                .projectId(p1).build();
-        AssetLibraryToolkit bobToolkit = new AssetLibraryToolkit(bobCtx, assetLibraryService, MAPPER);
+                .projectId(p1).searchGrant(REQUESTED).build();
+        AssetLibraryToolkit bobToolkit = new AssetLibraryToolkit(bobCtx, assetLibraryService, bean(AssistantAssetSearch.class), MAPPER);
 
         // 他人私密素材：同一鉴权规则 404，绝不弹确认卡片、不泄露名称。
         assertThatThrownBy(() -> bobToolkit.deleteLibraryAsset(aid, null))
@@ -125,11 +130,11 @@ class AssetDeleteAssistantIntegrationTest extends AbstractServerIntegrationTest 
         UserQuestionBridge.QuestionSession session = questionBridge.openSession(
                 String.valueOf(aliceId), workspaceDir, events::add, null);
         AgentToolContext ctx = AgentToolContext.builder(aliceId, "/tmp/toonflow-agent-test")
-                .projectId(p1)
+                .projectId(p1).searchGrant(REQUESTED)
                 .questionSession(session)
                 .activeToolCallIdSupplier(() -> "call-delete-1")
                 .build();
-        AssetLibraryToolkit toolkit = new AssetLibraryToolkit(ctx, assetLibraryService, MAPPER);
+        AssetLibraryToolkit toolkit = new AssetLibraryToolkit(ctx, assetLibraryService, bean(AssistantAssetSearch.class), MAPPER);
         ExecutorService pool = Executors.newSingleThreadExecutor();
         try {
             // 第一次取消：先展示影响说明，取消后所有内容保留。
@@ -195,11 +200,11 @@ class AssetDeleteAssistantIntegrationTest extends AbstractServerIntegrationTest 
         UserQuestionBridge.QuestionSession session = questionBridge.openSession(
                 String.valueOf(aliceId), workspaceDir, events::add, null);
         AgentToolContext ctx = AgentToolContext.builder(aliceId, "/tmp/toonflow-agent-test")
-                .projectId(p1)
+                .projectId(p1).searchGrant(REQUESTED)
                 .questionSession(session)
                 .activeToolCallIdSupplier(() -> "call-delete-2")
                 .build();
-        AssetLibraryToolkit toolkit = new AssetLibraryToolkit(ctx, assetLibraryService, MAPPER);
+        AssetLibraryToolkit toolkit = new AssetLibraryToolkit(ctx, assetLibraryService, bean(AssistantAssetSearch.class), MAPPER);
         try {
             // 进行中的合成引用：不弹确认卡片，直接返回阻塞说明，不删除。
             JsonNode blocked = json(toolkit.deleteLibraryAsset(inUseId, null));

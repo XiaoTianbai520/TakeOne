@@ -18,6 +18,8 @@ import com.toonflow.server.service.workspacefile.WorkspaceFileService;
 import java.io.ByteArrayInputStream;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
+import com.toonflow.server.service.asset.AssistantAssetSearch;
+import com.toonflow.server.service.settings.AssetSearchScope;
 import com.toonflow.server.service.asset.GeneratedAssetCaptureService;
 import com.toonflow.server.service.asset.GeneratedAssetCaptureService.CaptureRequest;
 import com.toonflow.server.service.asset.GeneratedAssetCaptureService.CapturedAsset;
@@ -128,6 +130,12 @@ class GeneratedAssetCaptureIntegrationTest extends AbstractServerIntegrationTest
         for (JsonNode item : next.path("items")) {
             assertThat(page.toString()).doesNotContain(item.path("id").asText());
         }
+        var search = bean(AssistantAssetSearch.class);
+        var selection = new AssistantAssetSearch.Task(editorId, project, null, null, AssetSearchScope.NONE);
+        var matches = search.search(selection, "history", null, null, null, 0, 20);
+        assertThat(matches.items()).extracting(AssistantAssetSearch.Item::assetId)
+                .containsExactlyInAnyOrderElementsOf(results.stream().map(CapturedAsset::assetId).toList());
+        assertThat(matches.toString()).doesNotContain("isolated-key", "私聊", "已解析内容", "provider-x", id);
         String detail = url + "/" + results.getFirst().assetId();
         JsonNode result = editor.request("GET", detail, null).data();
         assertThat(result.path("originalPrompt").asText()).isEqualTo(original);
@@ -142,6 +150,8 @@ class GeneratedAssetCaptureIntegrationTest extends AbstractServerIntegrationTest
                 null).status()).isEqualTo(200);
         assertThat(editor.request("GET", detail, null).status()).isEqualTo(404);
         assertThat(editor.request("GET", url + filter + "0", null).status()).isEqualTo(403);
+        assertThatThrownBy(() -> search.search(selection, "history", null, null, null, 0, 1))
+                .isInstanceOf(BusinessException.class);
     }
 
     @Test

@@ -1,5 +1,6 @@
 package com.toonflow.server.agent.controller;
 
+import com.toonflow.server.service.settings.AssetSearchScope;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -122,7 +123,8 @@ public class AgentController {
                 resendFrom,
                 hasAttachments ? attachments : null,
                 hasMentions ? mentions : null,
-                canvas != null && canvas.isObject() ? canvas : null);
+                canvas != null && canvas.isObject() ? canvas : null,
+                AssetSearchScope.grant(body.get("searchGrant")));
 
         executionService.execute(access, chatRequest, response);
     }

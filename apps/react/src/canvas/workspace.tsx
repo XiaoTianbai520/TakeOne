@@ -27,8 +27,9 @@ export default function CanvasWorkspace({ project }: { project: Project }) {
   const { signal } = controller;
   const scan = useRef<AbortController | null>(null);
 
-  async function load(path: string) {
+  async function load(path: string, expectedId?: string) {
     const snapshot = await readCanvasDocument(files, path, signal);
+    if (expectedId && snapshot.fileId !== expectedId) throw new Error("交付画布已被替换");
     sessionStorage.setItem(key, path);
     const next = createEditor(files, path, snapshot);
     setEditor(next);
@@ -111,11 +112,13 @@ export default function CanvasWorkspace({ project }: { project: Project }) {
   return <EditorContext value={editor ?? null}>
     {editor && <ScriptDialog key={editor.key} />}
     <ProjectOpener files={files} busy={busy} refresh={refresh}
-      navigate={(path, nodeId, script) => transition(async () => {
-        const current = editor?.path === path ? editor : await load(path);
+      navigate={(path, nodeId, script, expected) => transition(async () => {
+        const current = editor?.path === path ? editor : await load(path, expected?.canvasFileId);
+        if (expected && current.fileId !== expected.canvasFileId) throw new Error("交付画布已被替换");
+        if (expected && current === editor) await current.refreshIfSaved();
         if (nodeId) {
-          current.locate(nodeId);
-          if (script) current.openScript(nodeId);
+          if (script) current.openScript(nodeId, expected?.fileId);
+          else current.locate(nodeId);
         }
       })}>
       <AssistantDock projectId={project.id}>

@@ -89,6 +89,7 @@ class AgentAssetToolAuthorizationTest {
         return new AgentToolkitAssembler(
                 dummy(WorkspaceFileService.class),
                 dummy(AssetLibraryService.class),
+                dummy(com.toonflow.server.service.asset.AssistantAssetSearch.class),
                 dummy(CompositionService.class),
                 dummy(FfmpegExecuteService.class),
                 dummy(FfmpegPathGuard.class),

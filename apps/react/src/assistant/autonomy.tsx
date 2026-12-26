@@ -152,7 +152,7 @@ export function useAuthorization(assistant: Assistant, thread: Thread, model?: M
         throw new Error("请先保存当前画布并核对账号");
       }
       const data = { projectId: assistant.projectId, path: editor.path, revision: editor.revision(),
-        prompt: thread.draft, providerId: model.providerId, modelId: model.modelId,
+        prompt: thread.draft, searchGrant: thread.searchGrant, providerId: model.providerId, modelId: model.modelId,
         thinkingLevel: thread.thinkingLevel, sessionFile: file || undefined,
         limits: Object.fromEntries(kinds.map(k => [k, limits[k] === "unlimited" ? "unlimited" : Number(limits[k])])) };
       const body = JSON.stringify(data);
@@ -160,7 +160,7 @@ export function useAuthorization(assistant: Assistant, thread: Thread, model?: M
       await request({ url: api, method: "POST", data: { ...data, idempotencyKey: retry.current.key } });
       retry.current = undefined;
       set(undefined);
-      assistant.update(file, { problem: "", ...(assistant.store.getState().threads[file]?.draft === thread.draft ? { draft: "" } : {}) });
+      assistant.update(file, { problem: "", searchGrant: undefined, ...(assistant.store.getState().threads[file]?.draft === thread.draft ? { draft: "" } : {}) });
     } catch (ex) {
       assistant.update(file, { problem: errorText(ex) });
     } finally {

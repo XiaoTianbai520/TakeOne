@@ -9,6 +9,8 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.toonflow.server.agent.tools.AgentToolContext;
 import com.toonflow.server.agent.tools.AssetLibraryToolkit;
+import com.toonflow.server.service.asset.AssistantAssetSearch;
+import com.toonflow.server.service.settings.AssetSearchScope;
 import com.toonflow.server.common.BusinessException;
 import com.toonflow.server.service.asset.AssetLibraryService;
 import com.toonflow.server.support.AbstractServerIntegrationTest;
@@ -105,14 +107,78 @@ class ProjectAssetScopeIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(alice.request("POST", item + "/copy", Map.of("targetProjectId", project)).status()).isEqualTo(409);
         var assistant = new AssetLibraryToolkit(
                 AgentToolContext.builder(bobId, "/tmp/toonflow-agent-test").projectId(project).build(),
-                bean(AssetLibraryService.class), MAPPER);
-        assertThat(assistant.searchLibraryAssets("project", project, "all", null, null, 50))
-                .doesNotContain(id, original);
+                bean(AssetLibraryService.class), bean(AssistantAssetSearch.class), MAPPER);
+        var query = bean(AssistantAssetSearch.class);
+        var task = new AssistantAssetSearch.Task(bobId, project, null, null,
+                new AssetSearchScope(false, AssetSearchScope.Range.ASK, AssetSearchScope.Range.ALL, false));
+        assertThat(query.search(task, "uploads", project, null, null, 0, 50).items()).isEmpty();
         assertThatThrownBy(() -> assistant.copyLibraryAssetToProject(id, project))
                 .isInstanceOfSatisfying(BusinessException.class, error -> assertThat(error.getStatus()).isEqualTo(404));
         assertBytesEqual(api(alice, "GET", item + "/raw", null, null).body(), bytes);
         assertThat(privateUpload(bob, project, original, bytes).path("id").asText())
                 .isNotEqualTo(id);
+    }
+
+    @Test
+    void assistantSearchIntersectsLivePreferencesWithMembershipBeforePaging() throws Exception {
+        var pair = registerNamed("search", PASSWORD);
+        var member = (TestHttp) pair[0];
+        long user = userId(member);
+        long here = createProject(alice, "选材项目");
+        long other = createProject(alice, "其他选材项目");
+        addMember(alice, here, (String) pair[1], "editor");
+        addMember(alice, other, (String) pair[1], "editor");
+        byte[] image = png(22, 18, Color.BLUE);
+        String first = privateUpload(member, here, "月台甲.png", image).path("id").asText();
+        String second = privateUpload(member, other, "月台乙.png", image).path("id").asText();
+        String hidden = privateUpload(alice, here, "月台丙.png", image).path("id").asText();
+        var search = bean(AssistantAssetSearch.class);
+        var context = AgentToolContext.builder(user, "logical://project/" + here + "/workspace").projectId(here).build();
+        var task = context.searchTask();
+        var tools = new AssetLibraryToolkit(context, bean(AssetLibraryService.class), search, MAPPER);
+        assertThatThrownBy(() -> search.search(task, "uploads", here, null, null, 0, 10))
+                .isInstanceOf(BusinessException.class);
+        assertThatThrownBy(tools::listLibraryFolders).isInstanceOf(BusinessException.class);
+        assertThatThrownBy(() -> tools.copyLibraryAssetToProject(first, here)).isInstanceOf(BusinessException.class);
+        assertThatThrownBy(() -> tools.organizeLibraryAsset("rename", first, 1L, "新名称", null, null, null))
+                .isInstanceOf(BusinessException.class);
+        assertThatThrownBy(() -> tools.deleteLibraryAsset(first, null)).isInstanceOf(BusinessException.class);
+        var settings = Map.of("canvas", "ask", "history", "ask", "uploads", "project", "saved", "ask");
+        var body = Map.of("settings", Map.of("personalization", Map.of("assetSearch", settings)));
+        assertThat(member.request("PUT", "/api/settings/save", body).status()).isEqualTo(200);
+        assertThatThrownBy(() -> search.requireCanvas(task)).isInstanceOf(BusinessException.class);
+        assertThatThrownBy(() -> search.search(task, "history", null, null, null, 0, 10))
+                .isInstanceOf(BusinessException.class);
+        assertThat(search.search(task, "uploads", null, "月台", "image", 0, 1).items())
+                .extracting(AssistantAssetSearch.Item::assetId).containsExactly(first);
+        assertThatThrownBy(() -> search.search(task, "uploads", other, null, null, 0, 1))
+                .isInstanceOf(BusinessException.class);
+        var grant = AssetSearchScope.grant(MAPPER.createObjectNode().put("uploads", "all"));
+        var once = new AssistantAssetSearch.Task(user, here, null, null, grant);
+        assertThat(search.search(once, "uploads", null, null, null, 0, 1).items())
+                .extracting(AssistantAssetSearch.Item::assetId).containsExactly(second);
+        assertThat(search.search(once, "uploads", null, null, null, 1, 1).items())
+                .extracting(AssistantAssetSearch.Item::assetId).containsExactly(first);
+        assertThatThrownBy(() -> search.requireItem(once, hidden)).isInstanceOf(BusinessException.class);
+        assertThatThrownBy(() -> search.requireItem(task, second)).isInstanceOf(BusinessException.class);
+        assertThatThrownBy(() -> tools.copyLibraryAssetToProject(first, here))
+                .isInstanceOfSatisfying(BusinessException.class, error -> assertThat(error.getStatus()).isEqualTo(409));
+        var invalid = Map.of("settings", Map.of("personalization", Map.of("assetSearch",
+                Map.of("canvas", "all", "history", "project", "uploads", "all", "saved", "allow"))));
+        assertThat(member.request("PUT", "/api/settings/save", invalid).status()).isEqualTo(400);
+        assertThat(member.request("GET", "/api/settings/get", null).data().at("/personalization/assetSearch"))
+                .isEqualTo(MAPPER.valueToTree(settings));
+        assertThat(alice.request("DELETE", "/api/workspaces/projects/" + other + "/members/" + user, null).status())
+                .isEqualTo(200);
+        assertThat(search.search(once, "uploads", null, null, null, 0, 1).items())
+                .extracting(AssistantAssetSearch.Item::assetId).containsExactly(first);
+        assertThatThrownBy(() -> search.requireItem(once, second)).isInstanceOf(BusinessException.class);
+        assertThat(alice.request("GET", "/api/asset-library/assets?scope=project&projectId=" + here, null)
+                .data().path("total").asLong(-1)).isZero();
+        assertThat(alice.request("DELETE", "/api/workspaces/projects/" + here + "/members/" + user, null).status())
+                .isEqualTo(200);
+        assertThatThrownBy(() -> search.search(once, "uploads", null, null, null, 0, 1))
+                .isInstanceOf(BusinessException.class);
     }
 
     @Test
@@ -312,6 +378,16 @@ class ProjectAssetScopeIntegrationTest extends AbstractServerIntegrationTest {
         var saved = alice.request("POST", subjects, save);
         assertThat(saved.status()).as(saved.raw()).isEqualTo(200);
         String id = saved.dataText("id");
+        var selection = bean(AssistantAssetSearch.class);
+        var current = new AssistantAssetSearch.Task(aliceId, project, "a.json", null, AssetSearchScope.NONE);
+        assertThat(selection.search(current, "canvas", null, null, "subject", 0, 10).items())
+                .extracting(AssistantAssetSearch.Item::assetId).containsExactly("s");
+        assertThatThrownBy(() -> selection.search(current, "saved", null, null, null, 0, 1))
+                .isInstanceOf(BusinessException.class);
+        var once = new AssistantAssetSearch.Task(aliceId, project, "a.json", null,
+                AssetSearchScope.grant(MAPPER.createObjectNode().put("saved", "allow")));
+        assertThat(selection.search(once, "saved", null, "夏禾", "subject", 0, 10).items())
+                .extracting(AssistantAssetSearch.Item::assetId).containsExactly(id);
         String item = subjects + "/" + id;
         String raw = item + "/parts/0?version=1";
         assertThat(saved.raw()).doesNotContain("objectKey", "sourceId", "canvas-media", upload);

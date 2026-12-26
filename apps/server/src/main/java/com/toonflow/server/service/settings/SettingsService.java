@@ -216,6 +216,7 @@ public class SettingsService {
         for (String key : List.of("general", "personalization", "mediaProviders")) {
             require(!settings.has(key) || settings.get(key).isObject());
         }
+        AssetSearchScope.preferences(settings.at("/personalization/assetSearch"));
         settings.path("mediaProviders").properties().forEach(entry -> {
             require(!entry.getKey().isBlank() && entry.getKey().length() <= 64 && entry.getValue().isObject());
             JsonNode value = entry.getValue();

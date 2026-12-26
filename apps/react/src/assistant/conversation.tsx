@@ -6,8 +6,10 @@ import { ArrowUp, ChevronDown, History, PanelRightClose, Plus, Square } from "lu
 import { memo, useLayoutEffect, useRef } from "react";
 import { useStore } from "zustand";
 import type { AgentMessage } from "../../../web/src/lib/agentTypes";
+import { SearchButton } from "../settings/search";
 import { providers } from "../settings/providers";
 import { useSettings } from "../settings/store";
+import { Delivery } from "./delivery";
 import { Question } from "./question";
 import { TaskProgress, useAuthorization, type TaskQuery } from "./autonomy";
 import type { Assistant, Thread } from "./runtime";
@@ -43,13 +45,15 @@ const Message = memo(function Message({ message, assistant }: { message: AgentMe
             const tool = part.tool;
             const status = tool.status === "running" && !message.streaming ? "interrupted" : tool.status;
             if (status === "running" && tool.question) return <Question key={tool.question.callId} assistant={assistant} prompt={tool.question} />;
-            return <details key={part.id} className="rounded-xl border border-border p-3 text-sm" open={status === "error"}>
+            return <div key={part.id} className="space-y-2"><details className="rounded-xl border border-border p-3 text-sm" open={status === "error"}>
               <summary className="cursor-pointer">{tool.name === "askUser" ? "追问" : tool.name} · {{
                 running: "执行中", success: "已完成", interrupted: "已中断", error: "失败",
               }[status]}</summary>
               {tool.args && <pre className="whitespace-pre-wrap text-xs text-muted">{JSON.stringify(tool.args, null, 2)}</pre>}
               {tool.result && <p className="whitespace-pre-wrap">{tool.result}</p>}
-            </details>;
+            </details>
+              {status === "success" && <Delivery tool={tool} projectId={assistant.projectId} />}
+            </div>;
           }
           return <XMarkdown key={part.id} content={part.content} escapeRawHtml openLinksInNewTab
             dompurifyConfig={{ FORBID_TAGS: ["img"] }} streaming={{ hasNextChunk: !!message.streaming, incremental: true }} />;
@@ -104,7 +108,7 @@ function Composer({ assistant, thread }: { assistant: Assistant; thread: Thread 
     <div className="mb-2 flex items-center justify-between text-xs text-muted">
       <Dropdown>
         <Button size="sm" variant="ghost" aria-label="选择文本模型" isDisabled={thread.running || !models.length}>
-          <span className="max-w-44 truncate">{model?.label || "模型不可用"}</span><ChevronDown size={14} />
+          <span className="max-w-28 truncate">{model?.label || "模型不可用"}</span><ChevronDown size={14} />
         </Button>
         <Dropdown.Popover placement="top start">
           <Dropdown.Menu aria-label="文本模型">
@@ -115,6 +119,8 @@ function Composer({ assistant, thread }: { assistant: Assistant; thread: Thread 
           </Dropdown.Menu>
         </Dropdown.Popover>
       </Dropdown>
+      {!thread.running && <SearchButton grant={thread.searchGrant}
+        apply={searchGrant => assistant.update(thread.file, { searchGrant })} />}
       {thread.running ? <span role="status">{thread.recovering || "正在回复…"}</span> : authorization.toggle}
     </div>
     {authorization.controls}
