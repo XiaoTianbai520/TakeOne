@@ -220,6 +220,7 @@ public class AutonomousRunner {
                     var preview = tasks.preview(run.user(), run.project(), shot.type(), prepared.request());
                     preview.requireReady();
                     prepared.request().setAll(preview.fields());
+                    if (!preview.frames().isEmpty()) prepared.request().set("confirmedFrames", preview.confirmations());
                 }
                 canvas.verify(run, prepared);
                 store.active(run);

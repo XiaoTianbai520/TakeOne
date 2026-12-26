@@ -11,6 +11,8 @@ export type AgentQuestionField = {
 };
 
 export type AgentGeneration = {
+  frames?: { sourceId: string; name: string; sha256: string; jpeg: string }[];
+  references?: string[];
   nodeId: string;
   mediaType: "image" | "video" | "audio";
   modelLabel: string;

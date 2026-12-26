@@ -99,6 +99,8 @@ public class MediaGenerationToolkit {
             @ToolParam(name = "prompt", description = "镜头完整原文，保留空白和换行，不含私人指令", required = true) String prompt,
             @ToolParam(name = "outputDirectory", description = "可选，工作区输出相对目录", required = false) String outputDirectory,
             @ToolParam(name = "images", description = "可选参考图列表", required = false) List<Map<String, Object>> images,
+            @ToolParam(name = "mentions", description = "画布参考 [{sourceId,start,end}]，UTF-16 区间含 @，不能与裸文件、首尾帧混用", required = false) List<Map<String, Object>> mentions,
+            @ToolParam(name = "speakers", description = "需发声的主体节点 ID 列表。仅同时开启音轨和支持 voiceReference 模式时使用", required = false) List<String> speakers,
             @ToolParam(name = "videos", description = "可选参考视频列表", required = false) List<Map<String, Object>> videos,
             @ToolParam(name = "audios", description = "可选参考音频列表", required = false) List<Map<String, Object>> audios,
             @ToolParam(name = "firstFrame", description = "可选首帧 {path, mimeType}", required = false) Map<String, Object> firstFrame,
@@ -114,6 +116,8 @@ public class MediaGenerationToolkit {
         requireWritable();
         Map<String, Object> payload = basePayload("video", providerId, modelId, prompt, outputDirectory);
         putIfNotNull(payload, "images", images);
+        if (mentions != null && !mentions.isEmpty()) payload.put("mentions", mentions);
+        if (speakers != null && !speakers.isEmpty()) payload.put("speakers", speakers);
         putIfNotNull(payload, "videos", videos);
         putIfNotNull(payload, "audios", audios);
         putIfNotNull(payload, "firstFrame", firstFrame);
@@ -160,14 +164,14 @@ public class MediaGenerationToolkit {
 
     @Tool(name = "generateMediaBatch", description = "将多个镜头分别写入生成节点，合并为一张确认卡。同意后提交，返回各节点真实结果。")
     public String generateMediaBatch(@ToolParam(name = "shots", description =
-            "1 到 20 个镜头，每项必填 mediaType(image/video/audio)、providerId、modelId、prompt 完整原文，选填 n、mentions、ratio、size、duration、resolution、generateAudio、voice、sampleRate、other。",
+            "1 到 20 个镜头，每项必填 mediaType(image/video/audio)、providerId、modelId、prompt 完整原文，选填 n、mentions、speakers（发声主体 ID 列表）、ratio、size、duration、resolution、generateAudio、voice、sampleRate、other。",
             required = true) List<Map<String, Object>> shots) {
         requireWritable();
         if (shots == null || shots.isEmpty() || shots.size() > 20) throw new IllegalArgumentException("需要 1 到 20 个镜头");
         var catalog = mediaEngine.listModels(context.userId());
         var inputs = new ArrayList<Map<String, Object>>();
         for (Map<String, Object> raw : shots) {
-            if (raw == null || !Set.of("mediaType", "providerId", "modelId", "prompt", "n", "mentions", "ratio", "size",
+            if (raw == null || !Set.of("mediaType", "providerId", "modelId", "prompt", "n", "mentions", "speakers", "ratio", "size",
                     "duration", "resolution", "generateAudio", "voice", "sampleRate", "other").containsAll(raw.keySet())) {
                 throw new IllegalArgumentException("批量生成参数不支持");
             }
@@ -212,9 +216,16 @@ public class MediaGenerationToolkit {
                 || n < 1 || n > (Boolean.TRUE.equals(model.get("batch")) ? 100 : 1))) {
             throw new IllegalArgumentException("请求张数超出模型能力");
         }
+        if (payload.containsKey("speakers") && (!"video".equals(type) || !payload.containsKey("mentions")
+                || !Boolean.TRUE.equals(payload.get("generateAudio")) || !(payload.get("speakers") instanceof List<?>))) {
+            throw new IllegalArgumentException("请提及发声角色并开启音轨");
+        }
         if (payload.containsKey("mentions")) {
-            if (!type.equals("image") || payload.containsKey("images") || !(payload.get("mentions") instanceof List<?> mentions)
-                    || mentions.isEmpty()) throw new IllegalArgumentException("请使用图片生成节点的有效画布提及");
+            if (!Set.of("image", "video").contains(type)
+                    || List.of("images", "videos", "audios", "firstFrame", "lastFrame", "mode").stream().anyMatch(payload::containsKey)
+                    || !(payload.get("mentions") instanceof List<?> mentions) || mentions.isEmpty()) {
+                throw new IllegalArgumentException("请使用生成节点的有效画布提及，不要混用文件或首尾帧");
+            }
         } else if (!"comfyui".equals(model.get("protocol"))) {
             mediaEngine.validateHttpInputs(context.userId(), type, objectMapper.valueToTree(payload));
         }
