@@ -1,13 +1,14 @@
 import { createContext, useContext } from "react";
 import { createStore, useStore } from "zustand";
 import { errorText } from "../session";
-import { writeCanvasDocument, type CanvasDocument, type ProjectFiles } from "./files";
+import { readCanvasDocument, writeCanvasDocument, type CanvasDocument, type ProjectFiles } from "./files";
 
 type State = {
   document: CanvasDocument;
   status: "saved" | "pending" | "saving" | "error" | "conflict";
   error: string;
   scriptId?: string;
+  undoUntil?: number;
 };
 
 // 每个实例绑定一次读取的项目、路径和版本。只排队不可变的文档，不将 React Flow 的展示状态写回文件。
@@ -16,6 +17,13 @@ export function createEditor(files: ProjectFiles, path: string, snapshot: { docu
   let { revision, document: saved } = snapshot;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let saving: Promise<boolean> | undefined;
+
+  // 服务端从成功保存删除起保留媒体 30 分钟。客户端从编辑起算，预留一分钟提交窗口。
+  const history: { document: CanvasDocument; until: number }[] = [];
+  function remember(document: CanvasDocument) {
+    if (history.length >= 50) history.shift();
+    history.push({ document, until: Date.now() + 29 * 60_000 });
+  }
 
   async function drain() {
     try {
@@ -47,12 +55,18 @@ export function createEditor(files: ProjectFiles, path: string, snapshot: { docu
     return saving = drain();
   }
 
-  function edit(change: (current: CanvasDocument) => CanvasDocument) {
+  function edit(change: (current: CanvasDocument) => CanvasDocument, undoable = false) {
     const state = store.getState();
     const document = change(state.document);
     if (document === state.document) return;
-    store.setState({ document });
-    if (saving || state.error) return;
+    if (undoable) remember(state.document);
+    else if (document.nodes !== state.document.nodes || document.edges !== state.document.edges) history.length = 0;
+    apply(document);
+  }
+
+  function apply(document: CanvasDocument) {
+    store.setState({ document, undoUntil: history.at(-1)?.until });
+    if (saving || store.getState().error) return;
     store.setState({ status: "pending" });
     clearTimeout(timer);
     timer = setTimeout(flush, 450);
@@ -62,7 +76,32 @@ export function createEditor(files: ProjectFiles, path: string, snapshot: { docu
     if (!store.getState().scriptId) store.setState({ scriptId: nodeId });
   }
 
-  return { key: path + ":" + snapshot.revision, files, path, store, flush, edit, openScript };
+  function undo() {
+    const item = history.pop();
+    if (!item || Date.now() >= item.until) {
+      history.length = 0;
+      store.setState({ undoUntil: undefined });
+      return;
+    }
+    apply({ ...item.document, viewport: store.getState().document.viewport });
+    return flush();
+  }
+
+  async function acceptPlacement(expected: string, committed: string) {
+    const next = await readCanvasDocument(files, path);
+    if (revision !== expected || saved !== store.getState().document || saving) {
+      if (revision === next.revision && saved === store.getState().document) return;
+      throw new Error("已添加到画布。页面另有修改，请先处理版本冲突");
+    }
+    if (next.revision === committed) remember(saved);
+    else history.length = 0;
+    saved = next.document;
+    revision = next.revision;
+    store.setState({ document: saved, status: "saved", error: "", undoUntil: history.at(-1)?.until });
+  }
+
+  return { key: path + ":" + snapshot.revision, files, path, store, flush, edit, openScript, undo,
+    revision: () => revision, acceptPlacement };
 }
 
 export type CanvasEditor = ReturnType<typeof createEditor>;

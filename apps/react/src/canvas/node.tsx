@@ -1,7 +1,8 @@
+import { AssetActions } from "./assetActions";
 import { MediaPreview } from "./mediaPreview";
 import { Generation } from "./generation";
 import { Handle, Position, type Node, type NodeProps } from "@xyflow/react";
-import { AudioLines, Box, Image, Pencil, Type, Video } from "lucide-react";
+import { AudioLines, Box, Image, NotebookPen, Type, Video } from "lucide-react";
 import { Button } from "@heroui/react";
 import { useQuery } from "@tanstack/react-query";
 import { previewKey } from "../markdown/draft";
@@ -65,17 +66,22 @@ export function NodeCard({ data: { node }, selected }: NodeProps<FlowNode>) {
   const group = node.type === "canvasGroup";
   return <article className={group ? "size-full rounded-2xl bg-foreground/5" : "w-72 rounded-2xl bg-surface shadow-lg"}
     style={{ border: selected ? "1px solid var(--foreground)" : "1px solid var(--border)" }}>
-    <header className="flex items-center gap-2 px-4 py-3">
+    <header className="group flex items-center gap-2 px-4 py-2 text-sm font-medium">
       <Icon className="shrink-0" size={16} />
-      <h3 className="truncate text-sm font-medium">{label(node)}</h3>
-      {node.type === "textNode" && <Button className="nodrag nopan ml-auto" size="sm" variant="ghost"
-        onPress={() => openScript(node.id)}><Pencil size={14} />编辑剧本</Button>}
+      <h3 className="truncate" title={label(node)}>{label(node)}</h3>
+      {!group && <AssetActions node={node} />}
+      {node.type === "textNode" && <Button className="nodrag nopan" size="sm" variant="ghost"
+        isIconOnly aria-label="编辑剧本" title="编辑剧本" onPress={() => openScript(node.id)}>
+        <NotebookPen size={16} />
+      </Button>}
     </header>
     {!group && <>
       <div className="mx-2 mb-2 flex min-h-32 items-center overflow-hidden rounded-xl bg-background px-3 py-2 text-sm leading-6 whitespace-pre-wrap text-muted">
         <div className="line-clamp-6 w-full break-all"><Preview node={node} /></div>
       </div>
       {node.type === "imageGenerationNode" && <Generation node={node} type="image" />}
+      {node.type === "videoGenerationNode" && <Generation node={node} type="video" />}
+      {node.type === "audioGenerationNode" && <Generation node={node} type="audio" />}
       {!!definition?.inputs.length && <Handle type="target" aria-label={label(node) + "输入"} id="in" position={Position.Left} />}
       <Handle type="source" aria-label={label(node) + "输出"} id={definition?.output} position={Position.Right} />
     </>}

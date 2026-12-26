@@ -1,12 +1,13 @@
 import { Button, Modal } from "@heroui/react";
-import { Check, Image, SlidersHorizontal, X } from "lucide-react";
-import { useState } from "react";
+import { AudioLines, Check, Image, SlidersHorizontal, Video, X } from "lucide-react";
+import { useRef, useState } from "react";
 import { isNodeOutput } from "../../../web/src/nodes/nodeCore/values";
 import { useMediaModels, type MediaModel, type MediaType } from "../mediaModels";
 import { useCanvas } from "./editor";
 import type { CanvasNode } from "./files";
 import { candidatesOf, useGenerationTask } from "./generationTask";
 import { MediaPreview } from "./mediaPreview";
+import { avParameters } from "./avParameters";
 
 const titles = { image: "图片", video: "视频", audio: "音频" };
 const field = "min-w-0 w-full rounded-xl border border-border bg-background p-2 text-sm";
@@ -15,13 +16,14 @@ const asText = (value: unknown) => typeof value === "string" ? value : "";
 
 function Gallery({ node, type, select }: { node: CanvasNode; type: MediaType; select: Job["select"] }) {
   const candidates = candidatesOf(node, type);
+  const Icon = { image: Image, video: Video, audio: AudioLines }[type];
   const outputs = node.data?.outputs;
   const result = outputs && typeof outputs === "object" && Reflect.get(outputs, type);
   const file = isNodeOutput(result) && typeof result.value === "object" ? result.value : undefined;
   return <section className="flex min-h-0 flex-col gap-3" aria-label="生成结果">
     <div className="grid min-h-0 flex-1 place-items-center overflow-auto rounded-2xl bg-background p-3">
       {file ? <MediaPreview key={file.url} file={file} name="当前结果" output={type} /> :
-        <div className="grid justify-items-center gap-3 text-sm text-muted"><Image size={32} strokeWidth={1.3} />生成结果会显示在这里</div>}
+        <div className="grid justify-items-center gap-3 text-sm text-muted"><Icon size={32} strokeWidth={1.3} />生成结果会显示在这里</div>}
     </div>
     {candidates.length > 1 && <div className="flex gap-2 overflow-x-auto p-1">
       {candidates.map((item, index) => {
@@ -41,12 +43,14 @@ type Job = ReturnType<typeof useGenerationTask>;
 type Props = { node: CanvasNode; type: MediaType };
 
 function Editor({ node, type, job }: Props & { job: Job }) {
+  const status = useRef<HTMLDivElement>(null);
   const catalog = useMediaModels();
   const models = catalog.data?.filter(item => item.type === type && item.protocol !== "comfyui") ?? [];
   const data = node.data ?? {};
   const prompt = asText(data.prompt);
   const key = asText(data.model);
   const model = models.find(item => modelKey(item) === key);
+  const av = avParameters(model, data, job.patch);
   const sizes = Array.isArray(model?.imageSizes) ? model.imageSizes.filter(value => typeof value === "string") : [];
   const ratios = Array.isArray(model?.imageRatios) ? model.imageRatios.filter(value => typeof value === "string") : [];
   const size = asText(data.size) || sizes[0];
@@ -59,17 +63,19 @@ function Editor({ node, type, job }: Props & { job: Job }) {
   function invalid() {
     if (catalog.isError) return "模型读取失败，请重新打开";
     if (catalog.isPending) return "正在读取模型…";
-    if (!model) return key ? "此模型不可用，请重新选择" : models.length ? "请选择生成模型" : "请先在设置中配置可用的图片模型";
+    if (!model) return key ? "此模型不可用，请重新选择" : models.length ? "请选择生成模型" : "请先在设置中配置可用的" + titles[type] + "模型";
     if (connected) return "当前仅支持纯文字输入，请先检查上游连线";
     if (!model.mode.includes("text")) return "此模型需要提供参考，请选择支持纯文字的模型";
     if (!prompt.trim() || prompt.length > 100000) return "请填写 1 到 100000 字的提示词";
+    if (av) return av.problem;
     if (size && !sizes.includes(size)) return "当前模型不支持所选分辨率";
     if (ratio && !ratios.includes(ratio)) return "当前模型不支持所选画面比例";
     if (!Number.isInteger(n) || n < 1 || n > max) return max === 1 ? "此模型每次只能生成 1 张" : "请求张数应为 1 到 100 的整数";
     return "";
   }
   const problem = invalid();
-  const input = { providerId: model?.providerId, modelId: model?.modelId, prompt, mode: "text", n, size, ratio };
+  const input = { providerId: model?.providerId, modelId: model?.modelId, prompt, mode: "text",
+    ...(av?.values ?? { n, size, ratio }) };
 
   return <div className="grid min-h-0 grid-rows-[1fr_auto] gap-3">
     <div className="flex flex-col gap-4 overflow-y-auto px-1 pb-1 text-sm">
@@ -78,8 +84,10 @@ function Editor({ node, type, job }: Props & { job: Job }) {
           const choice = models.find(item => modelKey(item) === event.target.value);
           if (choice) job.patch({
             model: modelKey(choice), modelLabel: choice.label,
-            size: asText(data.size) || choice.imageSizes?.[0],
-            ratio: asText(data.ratio) || choice.imageRatios?.[0], n,
+            ...(avParameters(choice, data, job.patch)?.values ?? {
+              size: asText(data.size) || choice.imageSizes?.[0],
+              ratio: asText(data.ratio) || choice.imageRatios?.[0], n,
+            }),
           });
         }}>
           <option disabled value="">选择模型</option>
@@ -88,10 +96,11 @@ function Editor({ node, type, job }: Props & { job: Job }) {
         </select>
       </label>
       <label className="grid gap-2">原始提示词
-        <textarea value={prompt} rows={5} className={field + " resize-none leading-6"} placeholder="描述想要生成的画面"
+        <textarea value={prompt} rows={5} className={field + " resize-none leading-6"}
+          placeholder={type === "audio" ? "填写台词或描述想要生成的声音" : "描述想要生成的画面"}
           onChange={event => job.patch({ prompt: event.target.value })} />
       </label>
-      <div className="flex gap-3">
+      {type === "image" ? <div className="flex gap-3">
         {model && (sizes.length > 0 || size) && <label className="grid min-w-0 flex-1 gap-2">分辨率
           <select aria-label="分辨率" value={size} className={field} onChange={event => job.patch({ size: event.target.value })}>
             {size && !sizes.includes(size) && <option disabled value={size}>{size} 不可用</option>}
@@ -110,15 +119,19 @@ function Editor({ node, type, job }: Props & { job: Job }) {
           <input type="number" className={field} min={1} max={max} value={n || ""} disabled={max === 1 && n === 1}
             onChange={event => job.patch({ n: Number(event.target.value) })} />
         </label>
-      </div>
+      </div> : av?.fields}
       <details className="rounded-xl bg-background px-3 py-2">
         <summary className="cursor-pointer">模型输入预览</summary>
         <p aria-label="模型收到的文字" className="mt-2 leading-6 whitespace-pre-wrap break-all">{input.prompt}</p>
       </details>
     </div>
     <footer className="flex items-center justify-between gap-3">
-      <div className="text-xs text-muted" role="status">{saveError || job.message || job.status || problem}</div>
-      <Button isDisabled={job.busy || !!problem || !!saveError} onPress={() => void job.submit(input)}>
+      <div ref={status} tabIndex={-1} className="text-xs text-muted" role="status">{saveError || job.message || job.status || problem}</div>
+      <Button isDisabled={job.busy || !!problem || !!saveError} onPress={() => {
+        // 生成按钮随即禁用，把焦点留在弹窗内，方便按 Esc 返回画布。
+        status.current?.focus();
+        void job.submit(input);
+      }}>
         {job.retry ? "重试生成" : "生成" + titles[type]}
       </Button>
     </footer>

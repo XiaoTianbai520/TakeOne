@@ -51,3 +51,18 @@
 - `GET /api/asset-library/my-uploads` 可传 projectId、mediaType（image/video/audio）、page（从 0 开始）、size（1–100），返回 items、total、page、size。`GET /api/asset-library/my-uploads/{assetId}` 返回 `Upload` 展示字段。历史缺失原文件名时明确显示未记录。探测失败时不伪造时长、尺寸或采样率。
 - 放入画布、个人保存与历史参考使用 `Upload.id` 和 `version`。后端按 ID 排序加锁并复核来源权限、版本、分享确认，创建独立持有引用的副本。私人上传记录的 `AssetRow.privateUpload()` 为真，通用复制入口不能直接公开原件。新建副本和生成物传 false。个人副本应独立保存原文件名和采样率等属性。
 - 新增「我保存的」或「生成历史」时从 `library/dialog.tsx` 的“素材来源”切换内容。列表底部 `selected` 为勾选顺序，`library/detail.tsx` 中 `UploadInfo` 提供媒体预览和底部操作接入位置。
+
+## 添加到画布与副本
+
+在「我上传的」勾选多份素材，或在详情点「添加到画布」。首页选择可写项目和已有画布，也可输入新画布名称。工作台固定当前画布。核对目标、全体项目成员可见范围和随附参考后确认，取消不会创建画布或节点。普通添加只放入所选媒体。上传文件去掉文件扩展名作为节点名称，冲突时从 1 起取最小可用后缀。移除副本不重排其他名称。已有重名可逐项改名，不会因保存其他改动而被自动改写。
+
+指向节点标题时可改名、复制和删除。左下角「撤销」或 Ctrl/Cmd+Z 恢复近期操作。当前页最多保留 50 次可撤销操作，每次 29 分钟，刷新、切换画布或未登记撤销的节点与连线变更会结束这段撤销历史。平移和缩放保留历史。服务端从成功提交移除起保留 30 分钟以覆盖撤销和提交，整份画布文件删除则直接释放该文件的持有关系。
+
+### 复用入口
+
+- 素材入口直接使用 `library/placement.tsx` 的 `<PlacementButton sources={[{id, version}]} />`。上传完成后也可按需渲染 `<PlacementDialog sources={...} close={...} onAdded={...} />`，来源为 `uploadExternalMedia` 返回的业务 ID 和版本。对话框在 EditorContext 中固定工作台项目与路径，先 flush 取版本，成功后读取服务端新版本。没有编辑器时按首页处理。
+- `POST /api/asset-library/placements/prepare` 发送 `{projectId,path,create,expectedRevision?,idempotencyKey,sources:[{id,version}]}`。顺序决定放入顺序，单批 1–100 份。预检返回 token、projectName、path、memberCount、sharing、names 和 references，确认有效期 10 分钟。用户核对后才调用 `POST /api/asset-library/placements`，发送 `{token,confirm:true}`，返回 projectId、path、revision、nodeIds。失败重试沿用原 token，新操作生成新键。首页未指定版本时在文件锁内追加到最新版本，工作台指定版本冲突时保留人工编辑。预检绑定既有文件身份。新建采用独占创建，和放入一起提交。
+- `CanvasPlacementService` 按顺序解析业务来源，提交时锁定并复核来源、成员、版本和确认范围。后续主体或恢复快照需要扩展服务端来源解析、预检 references 和 append，不把组成的存储键交给客户端。服务端 `CanvasMedia.names/allocate` 与前端 `canvas/assetActions.tsx` 的 `assetNames/nextAssetName` 共用命名规则。改名、删除可在 renameAsset、removeAsset 同步提及与连线，`editor.edit(change, true)` 将变更作为一次可撤销操作。
+- 节点身份按画布文件 ID 与 node.id 识别。媒体值是 `data.outputs.image.value = {url: "assets/canvas-media/<uuid>", mimeType: "image/png"}`，音视频对应 video 和 audio。这个逻辑路径是只读的业务标识，按项目授权，通过现有 files.acquireUrl、files.read、后端 WorkspaceFileService.open/readBinary 读取，支持 Range。不能用路径、对象键或原件 ID 代替副本身份。
+- `canvas_media` 按 (file_id, media_id) 持有不可变字节，多个节点可共享一份只读内容，删除最后一处引用才进入撤销期。普通保存递归检查节点内的 {url,mimeType}，只能引用本文件已合法持有的画布媒体。文件复制独立持有，重命名保留身份。后续服务在写事务内先验证并锁定具体业务来源和目标画布，再用 CanvasMedia.hold 建立新持有关系。任务、个人副本及快照必须在各自的生命周期独立持有；读取现有画布媒体用于转存时在事务内按 file_id、media_id 和 undo_until IS NULL 锁定有效行，并验证成员权限与当前节点绑定。live_asset_object 与释放触发器覆盖画布和撤销期。
+- 浏览器夹具 `tests/e2e/react/placement.ts` 提供 `uploadFixture(page, projectId, fileName?, bytes?, mimeType?)` 和 `placeFixtures(page, projectId, "场景.json", sources, true)`，后者返回有序 nodeIds。生成前置数据后再打开工作台。服务端真实 HTTP 与存储回归见 ProjectAssetScopeIntegrationTest 的 placement 用例。

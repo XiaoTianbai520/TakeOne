@@ -5,7 +5,8 @@ import { useEffect, useRef } from "react";
 import { nodeLabels } from "../../../web/src/nodes/catalog";
 import { LibraryButton } from "../library/dialog";
 import { useEditor } from "./editor";
-import { kinds, label } from "./node";
+import { kinds } from "./node";
+import { nextAssetName, UndoAction } from "./assetActions";
 
 const tools = ["textNode", "imageGenerationNode", "videoGenerationNode", "audioGenerationNode"] as const;
 
@@ -28,10 +29,7 @@ export function CanvasTools({ projectId, menu, close }: { projectId: number; men
     const position = { x: center.x - 144, y: center.y - 91 };
     const id = crypto.randomUUID();
     edit(current => {
-      const names = new Set(current.nodes.map(label));
-      const base = nodeLabels[type];
-      let name = base;
-      for (let i = 1; names.has(name); i++) name = base + " " + i;
+      const name = nextAssetName(current.nodes, nodeLabels[type]);
       if (!point) {
         while (current.nodes.some(node => !node.parentNode &&
           Math.abs(node.position.x - position.x) < 32 && Math.abs(node.position.y - position.y) < 32)) {
@@ -71,6 +69,7 @@ export function ViewControls() {
   const flow = useReactFlow();
   const { zoom } = useViewport();
   return <aside className="canvasIsland bottom-4 left-4" aria-label="视图控制">
+    <UndoAction />
     <Button isIconOnly variant="ghost" aria-label="缩小" onPress={() => void flow.zoomOut()}><Minus size={16} /></Button>
     <Button variant="ghost" aria-label="恢复原始大小" className="min-w-14 text-xs tabular-nums"
       onPress={() => void flow.zoomTo(1)}>{Math.round(zoom * 100)}%</Button>
