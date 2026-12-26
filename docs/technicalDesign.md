@@ -7,43 +7,11 @@
 PostgreSQL 管理身份、权限和业务元数据，RustFS 保存业务文件。见 [ADR 0007](adr/0007-rustfs-business-files.md) 和 [ADR 0008](adr/0008-current-configuration-only.md)。
 
 
-```mermaid
-flowchart TB
-    subgraph Browser["浏览器客户端: apps/web (Vue 3)"]
-        LoginUI["/login 登录与注册页<br/>(唯一用户名 + 密码 + 记住我)"]
-        HelloUI["/hello 个人模型引导页<br/>(按当前用户模型状态判定)"]
-        HomeUI["/home 多用户项目台<br/>(全部 / 我拥有的 / 共享给我的 + 成员管理弹窗)"]
-        WorkUI["/workspace 协作工作台<br/>(共享画布与文档 + 多智能体协作流)"]
-        AdminUI["设置中心: 个人资料 + 系统管理面板(仅 admin 可见)<br/>(注册开关 / 用户启停 / 重置密码 / 级联删号)"]
-    end
+`apps/web` 是唯一 Web 应用。Vite 从 `src/main.tsx` 加载 React 19，静态文件输出到 `build/web`。Hash 路由由浏览器解析，`/api/*` 由 Java 应用提供。开发端口和启动步骤见[本地启动 SOP](agents/localDev.md)。发布可分离静态目录和后端镜像，详见[部署手册](deploymentRunbook.md)。
 
-    subgraph JavaServer["统一核心后端与智能体运行时: apps/server (JDK 21 + Spring Boot 3 + AgentScope Java, 端口 3000)"]
-        AuthFilter["Session Cookie 鉴权过滤器 + 滑动窗口登录限流<br/>解析 currentUser (userId, username, role)"]
-        AdminAcl["系统管理与角色守卫<br/>(/api/auth/*, /api/admin/*, FFmpeg 管控)"]
-        ProjectAcl["项目成员三级 RBAC 守卫<br/>校验 directory -> project -> memberRole (owner/manager/editor)"]
-        UserSvc["用户隔离业务服务<br/>(Settings / Providers / Personalization / Assets / Skills 按 userId 隔离)"]
-        AgentEngine["AgentScope Java 执行引擎 & Multi-Agent 编排<br/>ReActAgent + 并行 Fan-out / 串行 Pipeline + 反向 RPC 桥接"]
-        MediaEngine["声明式 HTTP 媒体供应商引擎 & 异步任务状态机<br/>JSON 模板 + SSRF 防护 + 幂等任务队列"]
-    end
-
-    subgraph DB["PostgreSQL 16 · TakeOne"]
-        Tables[("账号、项目成员、模型配置、会话、任务与文件版本")]
-    end
-
-    subgraph Disk["文件存储"]
-        SysDir[("data/ffmpeg/ (服务器共享二进制)")]
-        UserDir[("RustFS 个人素材与自定义技能")]
-        ProjDir[("RustFS 项目文件与成员共享素材")]
-    end
-
-    Browser -->|"REST / Range 媒体流 / SSE / NDJSON / Chunked JSON"| AuthFilter
-    AuthFilter --> AdminAcl & ProjectAcl & UserSvc
-    ProjectAcl --> AgentEngine & MediaEngine
-    AdminAcl & UserSvc & ProjectAcl & AgentEngine & MediaEngine <--> Tables
-    UserSvc & AgentEngine & MediaEngine <--> UserDir & ProjDir & SysDir
-```
-
-前端使用 Vue 3、Pinia、Vue Flow 和 Dockview，画布节点与文档视图均随 Web 源码发布。后端以 JDK 21 虚拟线程承载 Spring Boot 3 与 AgentScope Java 2.x。媒体供应商扩展采用声明式 JSON，技能采用 Markdown 技能包，不加载外部可执行脚本。单后端收敛的背景见 [ADR 0001](adr/0001-single-java-backend.md)。
+- 客户端用 Zustand 保存局部状态，TanStack Query 管理服务端数据。画布用 React Flow，正文编辑复用 Tiptap。助手用 Ant Design X 显示对话。组件与主题边界见[设计规范](design.md)。
+- Spring Boot 3 在 Java 21 上提供身份、工作区、文件、模型和任务 API。AgentScope Java 负责助手工具和多助手编排。媒体供应商扩展使用声明式 JSON 或已发布的 ComfyUI 工作流。技能以 Markdown 技能包提供。单后端背景见 [ADR 0001](adr/0001-single-java-backend.md)。
+- 对话和媒体流保留各自的传输协议。助手生成授权、版本冲突、断开与停止的语义见[接口契约](apiContract.md)。服务端工具可在临时目录处理文件，项目内容以逻辑文件和对象存储为准。
 
 ## 2. 身份认证与前端路由
 
@@ -57,9 +25,9 @@ flowchart TB
 
 ### 2.3 路由守卫
 
-- 公开路由 `/login`（已登录访问 `/login` 按当前账号的引导状态重定向至 `/home` 或 `/hello`）；
-- 访问 `/hello`、`/home`、`/workspace` 前，前端 `authStore` 先通过 `GET /api/auth/me` 确认登录态（未登录跳转 `/login`，目标非首页时通过 `redirect` 保留路径）；
-- 已登录用户若尚未完成当前账号的引导（`!helloCompleted`）且没有可用文本模型，跳转 `/hello`；否则可进入 `/home` 或目标工作区。账号级 `helloCompleted` 一旦成立，移除最后一个可用模型或重载页面后仍可进入工作台。需要模型的操作仍需按当前账号配置可用模型。
+入口先请求 `GET /api/auth/me`。未登录显示 `/#/login`，登录回跳只接受受限工作区目标。未完成引导的账号进入 `/#/hello`，配置文本模型并保存后进入 `/#/home`。以服务端的 `helloCompleted` 为准。已完成引导后移除最后一个模型不会重新触发引导，需要模型的操作仍须检查当前可用配置。
+
+进入 `/#/workspace?projectId=<正整数>` 时用 `GET /api/workspaces/check` 复核成员资格并更新最近访问。账号切换隔离缓存和设置，项目文件客户端绑定项目，异步操作再固定画布路径和编辑器。保存配置时按账号串行重读最新整份设置后合并修改，保留其他有效配置及既有个人偏好。
 
 ## 3. 权限实现
 
@@ -71,7 +39,7 @@ flowchart TB
 | **系统级：修改全站公开注册开关（`allowRegistration`）** | 仅 `admin` | 仅 `admin` | 仅 `admin` | ❌ 拒绝 (`403`) | ✅ 允许 |
 | **系统级：查看 FFmpeg 安装详情与进度、下载或取消安装、在线调试本人的媒体供应商** | 仅 `admin` | 仅 `admin` | 仅 `admin` | ❌ 拒绝 (`403`) | ✅ 允许 |
 | **个人级：读写个人模型 Key / 设置 / 记忆 / 个人素材 / 个人技能** | ✅ 仅本人 | ✅ 仅本人 | ✅ 仅本人 | ✅ 仅本人 | ✅ 仅本人（不可读写他人） |
-| **项目级：在 `/home` 看到该项目并进入 `/workspace` 工作台** | ✅ 允许 | ✅ 允许 | ✅ 允许 | ❌ 拒绝 (`403`) | ❌ 拒绝 (`403`) |
+| **项目级：在 `/#/home` 看到该项目并进入 `/#/workspace` 工作台** | ✅ 允许 | ✅ 允许 | ✅ 允许 | ❌ 拒绝 (`403`) | ❌ 拒绝 (`403`) |
 | **项目级：读写项目画布、文档与项目 `assets/` 文件** | ✅ 允许 | ✅ 允许 | ✅ 允许 | ❌ 拒绝 (`403`) | ❌ 拒绝 (`403`) |
 | **项目级：在项目内使用本人模型算力调 Agent / 生图生视频 / 调 FFmpeg 合成** | ✅ 允许（本人会话/算力） | ✅ 允许（本人会话/算力） | ✅ 允许（本人会话/算力） | ❌ 拒绝 (`403`) | ❌ 拒绝 (`403`) |
 | **项目级：查看项目成员列表** | ✅ 允许 | ✅ 允许 | ✅ 允许 | ❌ 拒绝 (`403`) | ❌ 拒绝 (`403`) |
@@ -82,21 +50,33 @@ flowchart TB
 | **项目级：转让项目 `Owner` 身份给项目内其他成员** | ✅ 允许 | ❌ 拒绝 (`403`) | ❌ 拒绝 (`403`) | ❌ 拒绝 (`403`) | ❌ 拒绝 (`403`) |
 | **项目级：永久删除整个项目及其业务文件（`DELETE`）** | ✅ 允许 | ❌ 拒绝 (`403`) | ❌ 拒绝 (`403`) | ❌ 拒绝 (`403`) | ❌ 拒绝 (`403`，仅强制级联删除 `Owner` 账号时连带触发） |
 
-## 4. 数据模型与迁移
+### 3.1 素材与任务的授权来源
 
-新库由 Flyway 以 `V1__takeOne.sql` 建立 44 张业务表。V2 移除素材主表的共享收藏和使用时间列，这两项状态只保存在 `asset_user_state`。首个注册用户成为系统管理员。个人设置、供应商凭据、任务和会话按用户隔离，系统管理员也须具备项目成员身份才能读取项目内容。项目授权依据 `workspace_project.id` 和 `workspace_project_member`，移交项目不移动存储对象。
+| 内容 | 可以访问的人 | 分享、变更与撤权 |
+| --- | --- | --- |
+| 画布、正文、独立文档、项目技能和已分享副本 | 本项目现任成员 | 通过成员关系与内容版本写入。撤权后不可继续从项目读取 |
+| 生成历史 | 本项目现任成员，含同事与助手的成功作品 | 展示原文、可复用参数、模型展示名和直接参考。仍有权限的创作者、所有者或项目管理员可确认删除 |
+| 我上传的 | 仍为来源项目成员的上传者 | 新媒体走私人上传。已明确共享的项目记录按其归属读取。私人原件不会因放入画布而公开 |
+| 我保存的 | 仅所属账号 | 保存时核对来源权限与版本。个人副本持有独立引用，退出来源项目仍可用 |
+| 对话、个人技能、记忆、媒体任务详情和自主授权 | 仅本人，项目操作另验成员资格 | 项目成员可读共享成品，不能接管发起人的任务或查看凭据。公共 ComfyUI 实例的可用性与个人配置分开判断 |
 
-## 5. 智能体与媒体运行时
+全项目查询先按实时权限及来源过滤，再分页。助手搜索设置进一步限制范围。个人或跨项目内容进入项目时列出成员和随附参考，确认时重新核对来源、目标、身份、版本和成员范围。任何一项变化都不得扩大原授权。持有业务记录的权限不能反推对原件的访问权。
 
-1. **身份与项目权限**：`apps/server` 从有效的 `takeOneSession` 解析当前用户。涉及项目的操作需校验成员身份及角色，客户端提供的用户标识或请求头不能替代鉴权。
-2. **个人配置与文件**：按用户从 PostgreSQL 读取配置和凭据。RustFS 保存个人素材、自定义技能和项目文件。
-3. **智能体会话**：AgentScope Java 按用户与项目隔离会话和工具调用历史。主智能体可并行或按流水线调度编剧、提示词设计、画布导演和后期编辑。成员只能操作自己的会话，写入项目的剧本、画布和媒体文件按项目权限共享。
-4. **媒体生成**：声明式引擎校验 JSON 模板与请求目标，执行 SSRF 防护并脱敏凭据。生成、估价和余额查询使用发起人的配置。余额订阅在发送首帧前一次性验证全部账户的归属，错误语义见[接口契约第 3.6.6 节](apiContract.md)。
-5. **异步任务**：提交和列出任务时校验项目成员身份。列表限定当前用户和项目，按任务 ID 查询或取消时校验发起人。其他成员可访问已写入共享目录的产物，不能据此查看或取消他人的任务。
+## 4. 数据与引用
 
-主智能体按任务依赖调度 scriptwriter、prompt_designer、canvas_director 和 post_editor。会话恢复时回灌历史消息与工具结果。画布和提问通过反向调用桥接前端，流式协议和取消语义见[接口契约第 1 章](apiContract.md)。
+结构由 `apps/server/src/main/resources/db/migration` 中的 Flyway 迁移按版本建立。首个注册用户成为系统管理员。项目授权由 `workspace_project` 与 `workspace_project_member` 决定，转让不移动对象。变更结构只追加迁移，停用入口不删除历史数据或改写配置。已保存的画布、正文、引用和合法作品按现行格式打开，不从文字或旧请求推断缺失快照。
 
-余额订阅按进程内临时密钥、用户、供应商版本与配置派生账户摘要。注册表保留最新快照，慢连接按版本读取变更。未订阅的旧快照可淘汰，活跃订阅关闭后释放。生成完成后异步刷新，刷新失败保留最后一次有效余额。
+- 项目文件以 `projectId` 和逻辑路径访问。读出的 `fileId` 识别同名重建，`revision` 检测修改，`sha256` 标识字节。保存冲突返回 `409 FILE_VERSION_CONFLICT`。画布记录节点与端口，文本节点按 `textPath` 共享一份正文。独立文档按需打开。
+- 每次主动放入都产生独立节点。提及按节点 ID 和原文区间绑定。主体保留选中的文件，上游新结果由用户或获授权的自主任务明确采用。普通引用和主体组成使用画布持有证明。服务端拒绝只凭路径、对象键或猜测 ID 建立引用。
+- 作品快照保存完整直接参考，区分主体所有组成和当次实际发送的输入。每份合法个人副本、主体、画布、快照、短期撤销、未结束生成或合成各自持有需要的文件。仅解除目标记录的引用。最后一份持有解除后复核并回收，清理失败可重试。
+
+## 5. 助手和媒体运行时
+
+普通对话通过 NDJSON 传输。画布反向调用固定到发送时的编辑器。助手和子助手生成前由服务端生成确认卡，按镜头展示模型、数量、参数与原文。拒绝或取消时不提交。服务端按原文、提及和模型能力生成预览，提交前重新检查。成功后逐份登记作品，同一幂等键恢复已有请求。
+
+自主创作由服务器保存任务、授权、步骤、画布操作和媒体任务关联。关闭网页不取消执行。各分支按图片、视频、音频共用本次次数，在提交时按请求产物数量计入。追加次数只恢复对应的等待步骤。停止阻止新的付费请求，已提交项按真实结果展示。遇到人工先保存时保留人工修改，重新读取并调整计划。即使授予不限次数，仍要检查项目权限、分享和永久删除确认。
+
+媒体生成和余额查询使用发起人配置。余额订阅先校验全部账户，再发送快照，刷新失败保留最后有效余额。供应商请求、凭据和内部任务快照不得用于拼装共享详情。ComfyUI 按发布版本固定任务。合成服务锁定有权使用的项目输入，完成后写入项目成片。对话文件交付绑定项目、路径、文件身份和版本。
 
 ## 6. 设计取舍
 
@@ -104,9 +84,6 @@ flowchart TB
 - [个人算力与项目共享独立](adr/0002-personal-compute-and-project-sharing.md)
 - [服务端托管项目与稳定目录标识](adr/0003-managed-project-storage.md)
 - [声明式媒体供应商](adr/0004-declarative-media-providers.md)
-
-内网采用用户名和密码，减少外部邮件和认证服务依赖；服务端会话支持即时撤销和浏览器原生媒体请求。
-
-## 7. 对象存储与逻辑工作区
-
-项目接口使用 `projectId` 和项目内逻辑路径。后端工具按项目解析授权的逻辑工作区，生成、合成时使用临时目录，完成后将产物写入 RustFS。文件覆盖更新按版本做并发检查。合成任务固定已提交的输入版本，任务终止后才能回收受保护的对象。
+- [ComfyUI 实例与工作流](adr/0005-comfyui-instance-and-workflow.md)
+- [当前工作台与交互](design.md)
+- [版本变化和回归复现](releaseNotes.md)
