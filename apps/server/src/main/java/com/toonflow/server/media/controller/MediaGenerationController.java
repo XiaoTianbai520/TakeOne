@@ -6,6 +6,7 @@ import com.toonflow.server.common.ApiResponse;
 import com.toonflow.server.common.BusinessException;
 import com.toonflow.server.media.entity.MediaGenerationTask;
 import com.toonflow.server.media.service.BalanceRegistry;
+import com.toonflow.server.media.service.CanvasPreview;
 import com.toonflow.server.media.service.ComfyUiWorkflowExecutionService;
 import com.toonflow.server.media.service.DeclarativeMediaProviderEngine;
 import com.toonflow.server.media.service.MediaTaskService;
@@ -179,6 +180,13 @@ public class MediaGenerationController {
                 registration.release();
             }
         }
+    }
+
+    @PostMapping("/api/ai/media/preview")
+    public ApiResponse<CanvasPreview> preview(HttpServletRequest request) throws IOException {
+        JsonNode body = requests.object(requests.body(request, MAX_BODY_BYTES));
+        ProjectAccess access = workspaceGuard.requireProject(ProxyRequests.projectId(body), request);
+        return ApiResponse.success(taskService.preview(access.userId(), access.projectId(), body.path("mediaType").asText(), body));
     }
 
     /** 新增：POST /api/ai/media/tasks — 幂等提交异步媒体生成任务，立即返回 taskId。 */

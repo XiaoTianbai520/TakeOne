@@ -61,7 +61,7 @@ record MediaInputs(List<JsonNode> modes, String reason, boolean batch) {
             for (JsonNode mode : declared) {
                 String name = mode.asText();
                 if (name.equals("text")
-                        || image && (name.equals("singleImage") || name.equals("multiReference")
+                        || image && (name.equals("singleImage") || (name.equals("multiReference") || imageLimit(mode) > 0)
                                 && !(id.equals("gpt-image-2") && !mart))
                         || video && (FRAME_MODES.contains(name) || validReferenceMode(mode, mart && id.startsWith("wan")))) {
                     accepted.add(mode);
@@ -81,6 +81,24 @@ record MediaInputs(List<JsonNode> modes, String reason, boolean batch) {
         }
         for (JsonNode child : node) if (binds(child, key)) return true;
         return false;
+    }
+
+    private static int imageLimit(JsonNode mode) {
+        if (mode.asText().equals("singleImage")) return 1;
+        if (mode.asText().equals("multiReference")) return Integer.MAX_VALUE;
+        if (!mode.isArray() || mode.size() != 1) return 0;
+        var match = LIMIT.matcher(mode.get(0).asText());
+        return match.matches() && match.group(1).equals("image") ? Integer.parseInt(match.group(2)) : 0;
+    }
+
+    /** 有多个可用模式时，优先选择足以容纳全部参考的最小一档。 */
+    JsonNode imageMode(int count) {
+        return modes.stream().filter(mode -> imageLimit(mode) >= count)
+                .min(java.util.Comparator.comparingInt(MediaInputs::imageLimit)).orElse(null);
+    }
+
+    int maxImages() {
+        return modes.stream().mapToInt(MediaInputs::imageLimit).max().orElse(0);
     }
 
     private static boolean validReferenceMode(JsonNode mode, boolean wan) {

@@ -14,9 +14,8 @@ import com.toonflow.server.service.workspacefile.TextSnapshotView;
 import com.toonflow.server.service.workspacefile.WorkspaceFileService;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
-import java.util.LinkedHashMap;
+import java.util.HashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.UUID;
 import org.springframework.stereotype.Component;
 
@@ -60,7 +59,7 @@ public class AutonomousCanvas {
         }
     }
 
-    Prepared prepare(Run run, Shot shot, List<Map<String, Object>> catalog) {
+    Prepared prepare(Run run, Shot shot) {
         var snapshot = read(run);
         ObjectNode doc = snapshot.document();
         var nodes = (ArrayNode) doc.get("nodes");
@@ -88,7 +87,8 @@ public class AutonomousCanvas {
         node.putObject("position").put("x", x).put("y", y);
         node.set("data", data);
         if (data.has("mentions")) {
-            resolveImages(doc, shot, payload, catalog);
+            connectMentions(doc, shot.nodeId(), payload.remove("mentions"));
+            if ("image".equals(shot.type())) payload.set("n", data.get("n"));
             payload.putObject("canvasInput").put("path", run.path()).put("nodeId", shot.nodeId());
         }
         String revision = save(run, snapshot);
@@ -96,43 +96,17 @@ public class AutonomousCanvas {
         return new Prepared(data, revision, payload);
     }
 
-    // 生成服务的 CanvasInput.verify 会再次按版本核实每一处绑定和实际图片顺序。
-    private void resolveImages(ObjectNode doc, Shot shot, ObjectNode payload, List<Map<String, Object>> catalog) {
-        var sources = new LinkedHashMap<String, Integer>();
-        for (var mention : payload.path("mentions")) {
-            String id = mention.path("sourceId").textValue();
-            if (id == null) throw conflict();
-            if (sources.putIfAbsent(id, sources.size() + 1) == null) {
-                ((ArrayNode) doc.get("edges")).addObject().put("id", UUID.randomUUID().toString())
-                        .put("source", id).put("sourceHandle", "image").put("target", shot.nodeId()).put("targetHandle", "in");
-            }
+    private static void connectMentions(ObjectNode doc, String target, JsonNode mentions) {
+        var ids = new HashSet<String>();
+        for (var mention : mentions) ids.add(mention.path("sourceId").textValue());
+        for (var source : doc.get("nodes")) {
+            String id = source.path("id").asText("");
+            if (!ids.remove(id)) continue;
+            String handle = "subjectNode".equals(source.path("type").textValue()) ? "subject" : "image";
+            ((ArrayNode) doc.get("edges")).addObject().put("id", UUID.randomUUID().toString())
+                    .put("source", id).put("sourceHandle", handle).put("target", target).put("targetHandle", "in");
         }
-        var nodes = CanvasMentions.validate(doc);
-        var images = payload.putArray("images");
-        for (var id : sources.keySet()) {
-            String url = nodes.get(id).at("/data/outputs/image/value/url").textValue();
-            if (url == null) throw new BusinessException(400, "参考图片尚未准备好", null);
-            images.addObject().put("path", url);
-        }
-        var model = catalog.stream().filter(item -> item.get("providerId").equals(shot.payload().get("providerId"))
-                && item.get("modelId").equals(shot.payload().get("modelId"))).findFirst().orElseThrow();
-        var modes = mapper.valueToTree(model.get("mode"));
-        String mode = images.size() == 1 && modes.valueStream().anyMatch(m -> "singleImage".equals(m.textValue()))
-                ? "singleImage" : "multiReference";
-        if (modes.valueStream().noneMatch(m -> mode.equals(m.textValue()))) {
-            throw new BusinessException(400, "模型无法接收完整参考", null);
-        }
-        String original = payload.path("prompt").textValue();
-        StringBuilder parsed = new StringBuilder();
-        int offset = 0;
-        for (var item : payload.remove("mentions")) {
-            int start = item.get("start").intValue();
-            int end = item.get("end").intValue();
-            parsed.append(original, offset, start).append(original, start + 1, end)
-                    .append("（图 ").append(sources.get(item.get("sourceId").textValue())).append("）");
-            offset = end;
-        }
-        payload.put("prompt", parsed.append(original.substring(offset)).toString()).put("mode", mode);
+        CanvasMentions.validate(doc);
     }
 
     void verify(Run run, Prepared prepared) {

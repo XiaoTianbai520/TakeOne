@@ -225,7 +225,7 @@ public class MediaGenerationToolkit {
 
     private List<MediaGenerationTask> submit(List<Shot> plan) {
         if (authorizationGate == null) throw new IllegalStateException("缺少生成确认，未提交");
-        var authorized = authorizationGate.authorize(plan);
+        var authorized = authorizationGate.authorize(plan, mediaTaskService);
         var tasks = new ArrayList<MediaGenerationTask>();
         try {
             for (Shot shot : authorized) {

@@ -3,8 +3,6 @@ import { nextAssetName } from "../canvas/assetActions";
 import type { CanvasEditor } from "../canvas/editor";
 import type { CanvasDocument } from "../canvas/files";
 import { setPrompt, type Mention } from "../canvas/mentions";
-import { referenceInput } from "../canvas/referenceInput";
-import type { MediaModel } from "../mediaModels";
 import { errorText, request } from "../session";
 
 type Call = Extract<AgentEvent, { type: "canvasCall" }>;
@@ -43,15 +41,6 @@ function prepare(doc: CanvasDocument, shots: AgentGeneration[]) {
 async function run(editor: CanvasEditor, owner: number, { name, args }: Call) {
   if (name === "prepareGeneration") {
     editor.edit(doc => prepare(doc, args.shots as AgentGeneration[]), true);
-  } else if (name === "resolveGeneration") {
-    const models = await request<MediaModel[]>({ url: "/api/ai/media/models" });
-    const doc = editor.store.getState().document;
-    const node = doc.nodes.find(item => item.id === args.nodeId);
-    const model = models.find(item => JSON.stringify([item.providerId, item.modelId]) === node?.data?.model);
-    if (!node || !model?.mode) throw new Error("生成节点或模型已更改");
-    const refs = referenceInput(doc, node, model);
-    if (refs.problem) throw new Error(refs.problem);
-    return refs.fields;
   } else if (name === "generationSubmitted") {
     const jobs = args.jobs as { nodeId: string; key: string }[];
     editor.edit(doc => ({ ...doc, nodes: doc.nodes.map(node => {
