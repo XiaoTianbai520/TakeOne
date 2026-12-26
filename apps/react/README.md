@@ -186,3 +186,12 @@
 - 作品详情用 canRestore 标记快照是否具备原文、模型身份和参数。POST /api/asset-library/placements/prepare 传 sources:[] 及 draft:{id,version}，与逐份放入、导入主体和选择单份参考互斥。确认复用 placements 的令牌、成员范围和幂等校验。结果 nodeIds 按首次提及顺序返回每个独立副本，最后一项是新生成节点。
 - DraftPlacement 只从有权读取的作品恢复，直接参考由 ReferencePlacement 重新持有。按原 UTF-16 绑定更新名称和偏移，专属音色实际发送过才恢复对应发声选择。历史原文和普通文字保持不变。旧任务、来源画布、原项目和原模型配置均不参与个人作品恢复。
 - 浏览器回归见 tests/e2e/react/draft.spec.ts、references.spec.ts。GeneratedAssetCaptureIntegrationTest 覆盖缺失快照、失效绑定整笔回滚、纯文字和任务数量。
+
+## 删除与回收
+
+从「我上传的」「生成历史」「我保存的」打开媒体或主体详情。选择删除后，核对项目、名称、受影响的人和仍会保留的内容。取消会作废本次确认。原型分支 `codex/64-99-prototype` 比较了居中提示、详情内联和侧栏，采用居中确认框，避免窄详情栏挤占预览。删除成功后只移除该记录及其勾选。
+
+- 生成详情的 `canDelete` 仅供界面展示。预检和提交均检查当前项目成员及创作者、管理员或所有者身份，删除对所有成员生效。项目上传必须由仍在项目的上传者删除，个人副本和主体仅本人可删。
+- 媒体使用 `/api/asset-library/assets/{id}`，主体使用 `/api/asset-library/subjects/{id}`。先向对应路径加 `/delete-confirmation` 发 POST，展示 `notice` 和阻塞原因。版本和详情不一致时重新打开详情。取消向 `/delete-confirmation/{token}/cancel` 发 POST。确认向原路径发 DELETE，参数为 `expectedVersion`、`confirmationToken` 和 `confirm=true`。令牌十分钟有效，绑定用户、目标类型、ID 与版本。重试同一次删除沿用同一令牌。
+- 业务记录加锁后再复核授权和确认。删除时仅释放对应持有，提交后逐键和按项目或账号前缀清理均检查 `live_asset_object`。新增引用只能由锁定的有效业务来源转存，禁止从待回收键恢复引用。存储失败保留清理登记。
+- 浏览器回归用 `bun run test:react:built "-De2e.grep=删除与回收"`，测试在 `tests/e2e/react/draft.spec.ts`，覆盖双账号、删除原件后播放、重开草稿与音频字节比对。服务端回归见 `AssetDeleteConfirmationIntegrationTest`、`AssetDeleteAssistantIntegrationTest`、`GeneratedAssetCaptureIntegrationTest` 和 `StorageLifecycleIntegrationTest`。

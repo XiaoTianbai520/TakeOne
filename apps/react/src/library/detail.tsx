@@ -1,3 +1,4 @@
+import { DeleteButton } from "./deleteButton";
 import { References } from "./references";
 import { Modal } from "@heroui/react";
 import { PersonalButton, savedUrl, type Saved } from "./personal";
@@ -5,8 +6,8 @@ import { MediaPlayer } from "../media/player";
 import { PlacementButton } from "./placement";
 import { useQuery } from "@tanstack/react-query";
 import { Download } from "lucide-react";
-import { errorText, request } from "../session";
-import { assetUrl, mediaNames, uploadsUrl, type Upload } from "./upload";
+import { errorText, request, queryClient } from "../session";
+import { assetUrl, mediaNames, uploadsKey, uploadsUrl, type Upload } from "./upload";
 import { generationFields, generationUrl, itemName, OriginalPrompt, type GenerationDetail } from "./history";
 
 export function MediaDetail({ id, generated, saved, close, onEdited }: {
@@ -23,13 +24,21 @@ export function MediaDetail({ id, generated, saved, close, onEdited }: {
       <Modal.Dialog className="libraryDialog libraryDetail" aria-label={title}>
         <Modal.CloseTrigger aria-label="关闭详情" />
         {detail.isError ? <p role="alert" className="m-auto">{errorText(detail.error)}</p>
-          : detail.data ? <MediaInfo item={detail.data} onEdited={onEdited} /> : <p role="status" className="m-auto">正在读取{title}…</p>}
+          : detail.data ? <MediaInfo item={detail.data} onEdited={onEdited} onDeleted={() => {
+            onEdited();
+            close();
+            void queryClient.invalidateQueries({
+              queryKey: saved ? [savedUrl] : generated ? ["generationHistory"] : uploadsKey,
+            });
+          }} /> : <p role="status" className="m-auto">正在读取{title}…</p>}
       </Modal.Dialog>
     </Modal.Container>
   </Modal.Backdrop>;
 }
 
-function MediaInfo({ item, onEdited }: { item: Upload | GenerationDetail | Saved; onEdited: () => void }) {
+function MediaInfo({ item, onEdited, onDeleted }: {
+  item: Upload | GenerationDetail | Saved; onEdited: () => void; onDeleted: () => void;
+}) {
   const name = itemName(item);
   const raw = assetUrl(item.id) + "/raw";
   const fields = "parameters" in item ? generationFields(item) : [
@@ -72,6 +81,10 @@ function MediaInfo({ item, onEdited }: { item: Upload | GenerationDetail | Saved
         </div> : <PlacementButton sources={[item]} />}
         <a className="flex items-center justify-center gap-2 rounded-full bg-accent p-2 text-sm text-accent-foreground"
           href={raw} download={name}><Download size={16} />下载</a>
+        {(!("generatedAt" in item) || item.canDelete) && <DeleteButton
+          label={"savedAt" in item ? "删除个人副本" : "generatedAt" in item ? "删除生成历史" : "删除上传记录"}
+          name={"savedAt" in item ? name : item.projectName + " / " + name}
+          url={assetUrl(item.id)} version={item.version} onDeleted={onDeleted} />}
       </footer>
     </aside>
   </>;

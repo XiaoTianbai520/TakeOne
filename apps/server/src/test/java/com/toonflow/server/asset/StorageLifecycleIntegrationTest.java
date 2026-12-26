@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import com.toonflow.server.common.BusinessException;
+import com.toonflow.server.service.asset.AssetDeleteService;
 import com.toonflow.server.service.composition.CompositionInputGuard;
 import com.toonflow.server.service.storage.StorageCleanupService;
 import com.toonflow.server.storage.ObjectStorage;
@@ -38,6 +39,8 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
 import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
 import software.amazon.awssdk.regions.Region;
@@ -162,6 +165,101 @@ class StorageLifecycleIntegrationTest extends AbstractServerIntegrationTest {
         bean(StorageCleanupService.class).retryPending();
         assertThat(storage.list(prefix)).hasSize(1);
         assertDownload(owner, original, changed);
+    }
+
+    @Test
+    void savedSubjectRequiresItsOwnLiveConfirmationAndReleasesOnlyItsParts() throws Exception {
+        TestHttp owner = register("subject_delete", PASSWORD);
+        String media = upload(owner, null, "front.png", "image/png", PNG_1X1);
+        UUID id = UUID.randomUUID();
+        jdbc.update("INSERT INTO personal_subject(id,owner_user_id,name,category,description) VALUES (?,?,'夏禾','角色','')",
+                id, userId(owner));
+        jdbc.update("""
+                INSERT INTO personal_subject_part(subject_id,ordinal,kind,object_key,mime_type,size_bytes)
+                SELECT ?,0,'image',object_key,mime_type,size_bytes FROM asset_item WHERE id=?
+                """, id, media);
+        String url = "/api/asset-library/subjects/" + id;
+        String prepare = url + "/delete-confirmation";
+        assertThat(admin.request("POST", prepare, null).status()).isEqualTo(404);
+        var plan = owner.request("POST", prepare, null);
+        assertThat(plan.status()).as(plan.raw()).isEqualTo(200);
+        String token = plan.dataText("token");
+        String suffix = "?confirm=true&expectedVersion=1&confirmationToken=" + token;
+        assertThat(admin.request("DELETE", url + suffix, null).status()).isEqualTo(404);
+        assertThat(owner.request("DELETE", "/api/asset-library/assets/" + id + suffix, null).status()).isEqualTo(404);
+        assertThat(owner.request("DELETE", url + suffix.replace("true", "false"), null).status()).isEqualTo(400);
+        assertThat(owner.request("PATCH", url, Map.of("name", "小夏", "expectedVersion", 1)).status()).isEqualTo(200);
+        assertThat(owner.request("DELETE", url + suffix, null).status()).isEqualTo(409);
+        String cancelled = owner.request("POST", prepare, null).dataText("token");
+        assertThat(owner.request("POST", prepare + "/" + cancelled + "/cancel", null).status()).isEqualTo(200);
+        String remove = url + "?confirm=true&expectedVersion=2&confirmationToken=";
+        assertThat(owner.request("DELETE", remove + cancelled, null).status()).isEqualTo(409);
+        String confirmed = remove + owner.request("POST", prepare, null).dataText("token");
+        try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            var first = pool.submit(() -> owner.request("DELETE", confirmed, null));
+            var again = pool.submit(() -> owner.request("DELETE", confirmed, null));
+            var cleanup = pool.submit(() -> bean(StorageCleanupService.class).retryPending());
+            assertThat(List.of(first.get().dataText("replayed"), again.get().dataText("replayed")))
+                    .containsExactlyInAnyOrder("true", "false");
+            cleanup.get();
+        }
+        assertThat(owner.request("GET", url, null).status()).isEqualTo(404);
+        assertDownload(owner, media, PNG_1X1);
+        String prefix = "assets/users/" + userId(owner) + "/" + media + "/";
+        assertThat(owner.request("DELETE", confirmedDeletePath(owner, media, 1), null).status()).isEqualTo(200);
+        assertThat(storage.list(prefix)).isEmpty();
+    }
+
+    @Test
+    void rolledBackReleaseCannotRemoveBytesEvenWhenCleanupIsRequestedBeforeCommit() throws Exception {
+        TestHttp user = register("rollback_delete", PASSWORD);
+        long owner = userId(user);
+        String media = upload(user, null, "voice.wav", "audio/wav", MediaHeaders.wavBytes());
+        var deletion = bean(AssetDeleteService.class);
+        var plan = deletion.preflight(owner, media);
+        var tx = new TransactionTemplate(bean(PlatformTransactionManager.class));
+        tx.executeWithoutResult(status -> {
+            deletion.confirmDelete(owner, media, plan.expectedVersion(), true, plan.token());
+            bean(CompositionInputGuard.class).cleanupEligibleObjects();
+            status.setRollbackOnly();
+        });
+        assertDownload(user, media, MediaHeaders.wavBytes());
+        assertThat(deletion.confirmDelete(owner, media, plan.expectedVersion(), true, plan.token()).replayed()).isFalse();
+        assertThat(storage.list("assets/users/" + owner + "/" + media + "/")).isEmpty();
+    }
+
+    @Test
+    void personalSaveAndConcurrentReleaseKeepEverySuccessfulCopyReadable() throws Exception {
+        TestHttp user = register("save_release", PASSWORD);
+        long project = createProject(user, "个人副本");
+        String saved = "/api/asset-library/saved";
+        String original = upload(user, project, "雨.png", "image/png", PNG_1X1);
+        String source = confirmedDeletePath(user, original, 1);
+        String prefix = "assets/projects/" + project + "/" + original + "/";
+        var first = user.request("POST", saved, Map.of("idempotencyKey", UUID.randomUUID().toString(),
+                "sources", List.of(Map.of("id", original, "version", 1, "name", "雨一.png"))));
+        assertThat(first.status()).as(first.raw()).isEqualTo(200);
+        String copy = first.data().get(0).path("id").asText();
+        try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            var another = pool.submit(() -> user.request("POST", saved, Map.of("idempotencyKey",
+                    UUID.randomUUID().toString(), "sources", List.of(Map.of("id", original,
+                            "version", 1, "name", "雨二.png")))));
+            var remove = pool.submit(() -> user.request("DELETE", source, null));
+            var cleanup = pool.submit(() -> bean(StorageCleanupService.class).retryPending());
+            assertThat(remove.get().status()).isEqualTo(200);
+            cleanup.get();
+            var result = another.get();
+            assertThat(result.status()).as(result.raw()).isIn(200, 404, 409);
+            assertDownload(user, copy, PNG_1X1);
+            assertThat(user.request("DELETE", confirmedDeletePath(user, copy, 1), null).status()).isEqualTo(200);
+            if (result.status() == 200) {
+                String id = result.data().get(0).path("id").asText();
+                assertDownload(user, id, PNG_1X1);
+                assertThat(user.request("DELETE", confirmedDeletePath(user, id, 1), null).status()).isEqualTo(200);
+            }
+        }
+        bean(StorageCleanupService.class).retryPending();
+        assertThat(storage.list(prefix)).isEmpty();
     }
 
     private String confirmedDeletePath(TestHttp actor, String assetId, long version) throws Exception {

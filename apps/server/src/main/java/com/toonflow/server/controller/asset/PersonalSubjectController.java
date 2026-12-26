@@ -1,6 +1,9 @@
 package com.toonflow.server.controller.asset;
 
 import com.toonflow.server.common.ApiResponse;
+import com.toonflow.server.service.asset.AssetDeleteService;
+import com.toonflow.server.service.asset.AssetDtos.AssetDeleteResult;
+import com.toonflow.server.service.asset.AssetDtos.DeleteCancelResult;
 import com.toonflow.server.service.asset.PersonalSubjectService;
 import com.toonflow.server.service.asset.PersonalSubjectService.Item;
 import com.toonflow.server.service.asset.PersonalSubjectService.Move;
@@ -11,6 +14,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.util.UUID;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -26,8 +30,10 @@ import org.springframework.web.bind.annotation.RestController;
 public class PersonalSubjectController {
     private final UserIdentity identity;
     private final PersonalSubjectService subjects;
+    private final AssetDeleteService deletions;
 
-    public PersonalSubjectController(UserIdentity identity, PersonalSubjectService subjects) {
+    public PersonalSubjectController(UserIdentity identity, PersonalSubjectService subjects, AssetDeleteService deletions) {
+        this.deletions = deletions;
         this.identity = identity;
         this.subjects = subjects;
     }
@@ -53,6 +59,23 @@ public class PersonalSubjectController {
     @PostMapping
     public ApiResponse<Item> save(HttpServletRequest request, @RequestBody Save body) throws IOException {
         return ApiResponse.success(subjects.save(identity.resolve(request), body));
+    }
+
+    @PostMapping("/{id}/delete-confirmation")
+    public ApiResponse<AssetDeleteService.SubjectImpact> prepare(HttpServletRequest request, @PathVariable UUID id) {
+        return ApiResponse.success(deletions.preflightSubject(identity.resolve(request), id));
+    }
+
+    @PostMapping("/{id}/delete-confirmation/{token}/cancel")
+    public ApiResponse<DeleteCancelResult> cancel(HttpServletRequest request, @PathVariable UUID id, @PathVariable String token) {
+        return ApiResponse.success(deletions.cancelSubject(identity.resolve(request), id, token));
+    }
+
+    @DeleteMapping("/{id}")
+    public ApiResponse<AssetDeleteResult> delete(HttpServletRequest request, @PathVariable UUID id,
+            @RequestParam long expectedVersion, @RequestParam boolean confirm, @RequestParam String confirmationToken) {
+        return ApiResponse.success(deletions.confirmSubject(identity.resolve(request), id, expectedVersion, confirm,
+                confirmationToken));
     }
 
     @PatchMapping("/{id}")

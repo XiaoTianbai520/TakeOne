@@ -79,6 +79,7 @@ public class AssetContentUpdateService {
         }
         AssetRow asset = library.loadReadyAsset(rawAssetId);
         library.authorizeAssetRead(asset, userId);
+        requireMutable(userId, asset);
         if (asset.privateUpload()) {
             throw be(400, "上传原件不可替换", "IMMUTABLE_UPLOAD");
         }
@@ -121,6 +122,17 @@ public class AssetContentUpdateService {
             throw be(409, "请求与现有数据冲突，请重试", "CONFLICT");
         }
         return buildSessionView(row, true);
+    }
+
+    private static void requireMutable(long userId, AssetRow asset) {
+        // 内容替换会释放原件和参考，不能让通用更新接口绕过历史及上传的删除权限。
+        if ("text".equals(asset.mediaType())) return;
+        if ("project".equals(asset.scope()) && "generated".equals(asset.origin())) {
+            throw be(400, "生成历史保留生成时的内容，无法替换", "IMMUTABLE_HISTORY");
+        }
+        if ("upload".equals(asset.origin()) && asset.createdBy() != userId) {
+            throw be(403, "仅上传者可以更新原件", "FORBIDDEN_ROLE");
+        }
     }
 
     private void validateDeclaredForAsset(AssetRow asset, AssetMediaTypes.Declared declared) {
@@ -350,6 +362,11 @@ public class AssetContentUpdateService {
                 if (locked == null || !"ready".equals(locked.status()) || locked.deletedAt() != null) {
                     throw be(404, "素材不存在", "ASSET_NOT_FOUND");
                 }
+                if (locked.projectId() != null && !repository.lockProjectMember(locked.projectId(), userId)) {
+                    throw be(404, "素材不存在", "ASSET_NOT_FOUND");
+                }
+                requireMutable(userId, locked);
+                library.authorizeAssetRead(locked, userId);
                 ContentUpdateRow latest = repository.findContentUpdate(update.id());
                 if (latest != null && "completed".equals(latest.status())) {
                     replayed[0] = true;

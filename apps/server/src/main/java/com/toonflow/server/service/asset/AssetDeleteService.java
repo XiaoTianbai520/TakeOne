@@ -86,9 +86,6 @@ public class AssetDeleteService {
     /** 删除前影响说明：目标 + 关联 + 引用影响 + 阻塞项 + 一次性确认令牌。 */
     public AssetDeleteImpactView preflight(long userId, String rawAssetId) {
         AssetRow row = loadAuthorized(userId, rawAssetId);
-        OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
-        OffsetDateTime expiresAt = now.plus(TOKEN_TTL);
-
         long copies = count("SELECT count(*) FROM asset_item WHERE source_asset_id = :id AND status = 'ready'"
                 + " AND deleted_at IS NULL", Map.of("id", row.id()));
         long profiles = count("SELECT count(*) FROM creative_profile_asset WHERE asset_id = :id", Map.of("id", row.id()));
@@ -127,30 +124,74 @@ public class AssetDeleteService {
                 new DeleteCompositionReferences(compositionActive, compositionTotal),
                 new DeleteCurationAnalysisReferences(curationRunning, curationPending));
 
-        String token = newToken();
-        MapSqlParameterSource insert = new MapSqlParameterSource()
-                .addValue("token", token)
-                .addValue("assetId", row.id())
-                .addValue("userId", userId)
-                .addValue("version", row.version())
-                .addValue("now", now)
-                .addValue("expiresAt", expiresAt);
-        jdbc.update("INSERT INTO asset_delete_confirmation (token, asset_id, user_id, expected_version, status,"
-                + " created_at, expires_at) VALUES (:token, :assetId, :userId, :version, 'pending', :now, :expiresAt)",
-                insert);
-
+        OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
+        OffsetDateTime expiresAt = now.plus(TOKEN_TTL);
+        String token = issue(userId, Target.asset(row.id()), row.version(), now);
         return new AssetDeleteImpactView(row.id(), token, row.version(), expiresAt.toString(), TOKEN_TTL.toSeconds(),
                 target, associations, references, blocking, blocking.isEmpty(), false,
-                "删除后不可恢复；解除关联不会删除素材，项目副本、画布与历史对话中的引用会保留，但不再随原件更新。");
+                notice(row));
     }
 
-    /** 取消本次删除确认：只作废令牌，素材与所有关联内容保持不变。 */
-    public DeleteCancelResult cancel(long userId, String rawAssetId, String token) {
-        String assetId = normalizeUuid(rawAssetId);
-        TokenRow row = findToken(token);
-        if (assetId == null || row == null || row.userId() != userId || !row.assetId().equals(assetId)) {
-            throw confirmationInvalid();
+    private static String notice(AssetRow row) {
+        String effect = "personal".equals(row.scope()) ? "只移除「我保存的」中的这份个人副本。"
+                : "generated".equals(row.origin()) ? "本项目所有成员都将失去这条生成历史和随附快照。"
+                : row.privateUpload() ? "只移除「我上传的」中的这条上传记录。"
+                : "upload".equals(row.origin()) ? "移除你的上传记录，本项目所有成员将无法再访问这份共享原件。"
+                : "本项目所有成员将无法再访问这份素材。";
+        return effect + "删除后不可恢复。已有画布、主体、其他个人副本和其他作品的参考均保留。";
+    }
+
+    private record Target(String id, boolean subject) {
+        static Target asset(String raw) {
+            String id = normalizeUuid(raw);
+            if (id == null) throw confirmationInvalid();
+            return new Target(id, false);
         }
+
+        static Target subject(UUID id) {
+            return new Target(id.toString(), true);
+        }
+    }
+
+    private String issue(long userId, Target target, long version, OffsetDateTime now) {
+        String token = newToken();
+        jdbc.update("""
+                INSERT INTO asset_delete_confirmation
+                    (token, asset_id, subject_id, user_id, expected_version, created_at, expires_at)
+                VALUES (:token, :asset, :subject, :user, :version, :now, :expires)
+                """, new MapSqlParameterSource("token", token)
+                .addValue("asset", target.subject() ? null : target.id())
+                .addValue("subject", target.subject() ? UUID.fromString(target.id()) : null)
+                .addValue("user", userId).addValue("version", version)
+                .addValue("now", now).addValue("expires", now.plus(TOKEN_TTL)));
+        return token;
+    }
+
+    public record SubjectImpact(String token, long expectedVersion, String notice) {}
+
+    public SubjectImpact preflightSubject(long userId, UUID id) {
+        var target = Target.subject(id);
+        long version = subjectVersion(userId, target, false);
+        return new SubjectImpact(issue(userId, target, version, OffsetDateTime.now(ZoneOffset.UTC)), version,
+                "只移除「我保存的」中的这份主体和随附参考，删除后不可恢复。已有画布、其他副本和作品的参考均保留。");
+    }
+
+    private long subjectVersion(long userId, Target target, boolean lock) {
+        return jdbc.queryForList("SELECT version FROM personal_subject WHERE id=:id AND owner_user_id=:user"
+                + (lock ? " FOR UPDATE" : ""), Map.of("id", UUID.fromString(target.id()), "user", userId), Long.class)
+                .stream().findFirst().orElseThrow(AssetDeleteService::assetNotFound);
+    }
+
+    public DeleteCancelResult cancelSubject(long userId, UUID id, String token) {
+        return cancel(userId, Target.subject(id), token);
+    }
+
+    public DeleteCancelResult cancel(long userId, String rawAssetId, String token) {
+        return cancel(userId, Target.asset(rawAssetId), token);
+    }
+
+    private DeleteCancelResult cancel(long userId, Target target, String token) {
+        TokenRow row = requireToken(userId, target, token, false);
         if ("consumed".equals(row.status())) {
             throw be(409, "该删除确认已被使用，无法取消", "DELETE_CONFIRMATION_CONSUMED");
         }
@@ -167,14 +208,14 @@ public class AssetDeleteService {
             int updated = jdbc.update("UPDATE asset_delete_confirmation SET status = 'cancelled', cancelled_at = now()"
                     + " WHERE token = :token AND status = 'pending'", Map.of("token", row.token()));
             if (updated == 0) {
-                TokenRow latest = findToken(token);
-                if (latest != null && "consumed".equals(latest.status())) {
+                TokenRow latest = requireToken(userId, target, token, false);
+                if ("consumed".equals(latest.status())) {
                     throw be(409, "该删除确认已被使用，无法取消", "DELETE_CONFIRMATION_CONSUMED");
                 }
-                already = latest != null && "cancelled".equals(latest.status());
+                already = "cancelled".equals(latest.status());
             }
         }
-        return new DeleteCancelResult(assetId, true, already, expired);
+        return new DeleteCancelResult(target.id(), true, already, expired);
     }
 
     /**
@@ -183,100 +224,61 @@ public class AssetDeleteService {
      */
     public AssetDeleteResult confirmDelete(long userId, String rawAssetId, Long expectedVersion, Boolean confirm,
             String token) {
-        if (expectedVersion == null || expectedVersion < 1) {
-            throw be(400, "expectedVersion 必填且 >= 1", "INVALID_VERSION");
-        }
-        if (!Boolean.TRUE.equals(confirm)) {
-            throw be(400, "删除素材需要 confirm=true 确认", "DELETE_CONFIRM_REQUIRED");
-        }
-        String assetId = normalizeUuid(rawAssetId);
-        TokenRow tokenRow = findToken(token);
-        if (assetId == null || tokenRow == null || tokenRow.userId() != userId
-                || !tokenRow.assetId().equals(assetId)) {
-            throw confirmationInvalid();
-        }
-        if ("consumed".equals(tokenRow.status())) {
-            AssetRow latest = repository.findAsset(assetId);
-            if (latest == null || latest.deletedAt() != null) {
-                return deletedResult(assetId, true);
-            }
-            throw be(409, "该删除确认已被使用", "DELETE_CONFIRMATION_CONSUMED");
-        }
-        if ("cancelled".equals(tokenRow.status())) {
-            throw be(409, "该删除确认已取消，请重新发起删除", "DELETE_CONFIRMATION_CANCELLED");
-        }
-        if ("expired".equals(tokenRow.status())
-                || !tokenRow.expiresAt().isAfter(OffsetDateTime.now(ZoneOffset.UTC))) {
-            jdbc.update("UPDATE asset_delete_confirmation SET status = 'expired' WHERE token = :token"
-                    + " AND status = 'pending'", Map.of("token", tokenRow.token()));
-            throw be(409, "删除确认已过期，请重新发起删除", "DELETE_CONFIRMATION_EXPIRED");
-        }
+        return confirm(userId, Target.asset(rawAssetId), expectedVersion, confirm, token);
+    }
 
-        AssetRow row = repository.findAsset(assetId);
-        if (row == null || row.deletedAt() != null) {
-            // 读取 pending 后另一个请求可能已经提交删除。仅已绑定且已消费的同一令牌可以重放。
-            TokenRow current = findToken(tokenRow.token());
-            if (current != null && "consumed".equals(current.status())) {
-                return deletedResult(assetId, true);
-            }
-            throw be(409, "素材已被其他操作修改，请刷新后重试", "VERSION_CONFLICT");
-        }
-        requireAuthorized(userId, row);
-        if (expectedVersion != row.version() || tokenRow.expectedVersion() != row.version()) {
-            throw be(409, "素材已被其他操作修改，请刷新后重试", "VERSION_CONFLICT");
-        }
-        assertNotBlocked(row.id());
+    public AssetDeleteResult confirmSubject(long userId, UUID id, long version, boolean confirm, String token) {
+        return confirm(userId, Target.subject(id), version, confirm, token);
+    }
 
-        OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
-        try {
-            transactionTemplate.executeWithoutResult(status -> {
-                // 共享一致边界：先锁定素材行，再在锁内复核版本/阻塞/令牌，禁止与合成提交或更新并发绕过保护。
-                AssetRow locked = repository.findAssetForUpdate(row.id());
-                if (locked == null || !"ready".equals(locked.status()) || locked.deletedAt() != null) {
-                    throw new IllegalStateException("DELETE_ASSET_STATE_CHANGED");
-                }
-                requireAuthorized(userId, locked);
-                if (locked.version() != expectedVersion || tokenRow.expectedVersion() != expectedVersion) {
-                    throw be(409, "素材已被其他操作修改，请刷新后重试", "VERSION_CONFLICT");
-                }
-                assertNotBlocked(locked.id());
-                MapSqlParameterSource params = new MapSqlParameterSource()
-                        .addValue("token", tokenRow.token())
-                        .addValue("now", now);
-                int claimed = jdbc.update("UPDATE asset_delete_confirmation SET status = 'consumed',"
-                        + " consumed_at = :now WHERE token = :token AND status = 'pending' AND expires_at > :now",
-                        params);
-                if (claimed == 0) {
-                    throw new IllegalStateException("DELETE_CONFIRMATION_STATE_CHANGED");
-                }
-                int updated = repository.softDeleteAsset(locked.id(), expectedVersion, now);
-                if (updated == 0) {
-                    throw new IllegalStateException("DELETE_VERSION_CHANGED");
-                }
-                cleanupCurationOnDelete(locked.id(), userId, now);
-            });
-        } catch (RuntimeException exception) {
-            if (exception instanceof BusinessException business) {
-                throw business;
+    private AssetDeleteResult confirm(long userId, Target target, Long version, Boolean confirm, String token) {
+        if (version == null || version < 1) throw be(400, "expectedVersion 必填且 >= 1", "INVALID_VERSION");
+        if (!Boolean.TRUE.equals(confirm)) throw be(400, "请确认删除素材", "DELETE_CONFIRM_REQUIRED");
+        // 先排除不匹配的请求，避免未经授权的调用占用业务行锁。
+        requireToken(userId, target, token, false);
+        AssetDeleteResult result = transactionTemplate.execute(status -> {
+            AssetRow asset = target.subject() ? null : repository.findAssetForUpdate(target.id());
+            TokenRow plan = requireToken(userId, target, token, true);
+            if (plan.expectedVersion() != version) throw changed();
+            if (asset != null && asset.projectId() != null
+                    && !repository.lockProjectMember(asset.projectId(), userId)) throw assetNotFound();
+            if ("consumed".equals(plan.status())) {
+                if (asset != null) requirePermission(userId, asset);
+                return deletedResult(target.id(), true);
             }
-            // 并发竞态：回读确认令牌与素材状态，同一令牌的并发确认按幂等重放处理；其余一律不删除。
-            TokenRow after = findToken(tokenRow.token());
-            AssetRow latest = repository.findAsset(assetId);
-            boolean gone = latest == null || latest.deletedAt() != null;
-            if (after != null && "consumed".equals(after.status()) && gone) {
-                inputGuard.cleanupEligibleObjects();
-                return deletedResult(assetId, true);
+            if ("cancelled".equals(plan.status())) {
+                throw be(409, "删除确认已取消，请重新发起删除", "DELETE_CONFIRMATION_CANCELLED");
             }
-            if (after != null && "expired".equals(after.status())) {
+            if (target.subject()) {
+                if (subjectVersion(userId, target, true) != version) throw changed();
+            } else {
+                if (asset == null || asset.deletedAt() != null || asset.version() != version) throw changed();
+                requireAuthorized(userId, asset);
+                assertNotBlocked(asset.id());
+            }
+            // 必须取等待全部业务锁后的实际时间，事务开始时间可能仍在有效期内。
+            if (jdbc.update("""
+                    UPDATE asset_delete_confirmation SET status='consumed', consumed_at=clock_timestamp()
+                    WHERE token=:token AND status='pending' AND expires_at > clock_timestamp()
+                    """, Map.of("token", token)) != 1) {
                 throw be(409, "删除确认已过期，请重新发起删除", "DELETE_CONFIRMATION_EXPIRED");
             }
-            if (after != null && "cancelled".equals(after.status())) {
-                throw be(409, "该删除确认已取消，请重新发起删除", "DELETE_CONFIRMATION_CANCELLED");
+            if (target.subject()) {
+                if (jdbc.update("DELETE FROM personal_subject WHERE id=:id AND owner_user_id=:user AND version=:version",
+                        Map.of("id", UUID.fromString(target.id()), "user", userId, "version", version)) != 1) throw changed();
+            } else {
+                var now = OffsetDateTime.now(ZoneOffset.UTC);
+                if (repository.softDeleteAsset(target.id(), version, now) != 1) throw changed();
+                cleanupCurationOnDelete(target.id(), userId, now);
             }
-            throw be(409, "素材已被其他操作修改，请刷新后重试", "VERSION_CONFLICT");
-        }
+            return deletedResult(target.id(), false);
+        });
         inputGuard.cleanupEligibleObjects();
-        return deletedResult(row.id(), false);
+        return result;
+    }
+
+    private static BusinessException changed() {
+        return be(409, "素材已被其他操作修改，请刷新后重试", "VERSION_CONFLICT");
     }
 
     /** 进行中的合成或整理分析会依赖素材原对象：阻塞删除，避免运行中任务读取已清理的对象。 */
@@ -440,42 +442,51 @@ public class AssetDeleteService {
         if (row == null || !"ready".equals(row.status()) || row.deletedAt() != null) {
             throw assetNotFound();
         }
-        if (row.privateUpload() && row.createdBy() != userId) {
-            throw assetNotFound();
-        }
+        requirePermission(userId, row);
+        return row;
+    }
+
+    /** 仅在已验证项目成员身份后使用。共享读取不授予删除上传、历史的权限。 */
+    static boolean canDeleteProjectItem(String origin, long creator, long userId, boolean canManage) {
+        return switch (origin) {
+            case "upload" -> creator == userId;
+            case "generated" -> creator == userId || canManage;
+            default -> true;
+        };
+    }
+
+    private void requirePermission(long userId, AssetRow row) {
         if ("personal".equals(row.scope())) {
             if (row.ownerUserId() == null || row.ownerUserId() != userId) {
                 throw assetNotFound();
             }
-            return row;
+            return;
         }
         try {
-            projectAccessService.access(row.projectId(), userId);
+            var member = projectAccessService.authorize(row.projectId(), userId);
+            if (!canDeleteProjectItem(row.origin(), row.createdBy(), userId, member.canManage())) {
+                throw assetNotFound();
+            }
         } catch (BusinessException exception) {
-            if (exception.getStatus() == 404) {
+            if (exception.getStatus() == 404 || (row.privateUpload() && exception.getStatus() == 403)) {
                 throw assetNotFound();
             }
             if (exception.getStatus() == 403) {
                 throw be(403, "无权访问该素材", "FORBIDDEN_ROLE");
             }
             throw exception;
-        } catch (IOException exception) {
-            throw be(500, "无法解析项目存储位置", "PROJECT_ACCESS_FAILED");
         }
-        return row;
     }
 
-    private TokenRow findToken(String token) {
-        if (token == null || token.isBlank()) {
-            return null;
-        }
-        List<TokenRow> rows = jdbc.query(
-                "SELECT token, asset_id, user_id, expected_version, status, expires_at"
-                        + " FROM asset_delete_confirmation WHERE token = :token",
-                Map.of("token", token), (rs, index) -> new TokenRow(rs.getString("token"),
-                        rs.getString("asset_id"), rs.getLong("user_id"), rs.getLong("expected_version"),
-                        rs.getString("status"), rs.getObject("expires_at", OffsetDateTime.class)));
-        return rows.isEmpty() ? null : rows.get(0);
+    private TokenRow requireToken(long userId, Target target, String token, boolean lock) {
+        if (token == null || token.isBlank() || token.length() > 64) throw confirmationInvalid();
+        String column = target.subject() ? "subject_id::text" : "asset_id";
+        return jdbc.query("SELECT token, expected_version, status, expires_at FROM asset_delete_confirmation"
+                + " WHERE token=:token AND user_id=:user AND " + column + "=:target" + (lock ? " FOR UPDATE" : ""),
+                Map.of("token", token, "user", userId, "target", target.id()),
+                (rs, index) -> new TokenRow(rs.getString("token"), rs.getLong("expected_version"),
+                        rs.getString("status"), rs.getObject("expires_at", OffsetDateTime.class)))
+                .stream().findFirst().orElseThrow(AssetDeleteService::confirmationInvalid);
     }
 
     private long count(String sql, Map<String, ?> params) {
@@ -520,7 +531,7 @@ public class AssetDeleteService {
         return be(404, "删除确认不存在或已失效", "DELETE_CONFIRMATION_INVALID");
     }
 
-    private record TokenRow(String token, String assetId, long userId, long expectedVersion, String status,
+    private record TokenRow(String token, long expectedVersion, String status,
             OffsetDateTime expiresAt) {
     }
 }

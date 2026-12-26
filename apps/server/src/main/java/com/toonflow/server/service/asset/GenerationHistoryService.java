@@ -44,7 +44,7 @@ public class GenerationHistoryService {
 
     public record Snapshot(String originalPrompt, String modelLabel, JsonNode parameters,
             JsonNode mentions, List<GenerationReferences.Reference> references, boolean canRestore) {}
-    public record Detail(@JsonUnwrapped Item item, @JsonUnwrapped Snapshot snapshot) {}
+    public record Detail(@JsonUnwrapped Item item, @JsonUnwrapped Snapshot snapshot, boolean canDelete) {}
 
     public record Page(List<Item> items, long total, int page, int size) {
     }
@@ -109,16 +109,19 @@ public class GenerationHistoryService {
     public Detail detail(long userId, String id) {
         String normalized = AssetLibraryCodec.normalizeUuidOrNull(id);
         if (normalized != null) {
-            var items = jdbc.query(SELECT + ", a.generation_metadata " + VISIBLE + " AND a.id = :id",
+            var items = jdbc.query(SELECT + ", a.generation_metadata, a.created_by " + VISIBLE + " AND a.id = :id",
                     Map.of("userId", userId, "id", normalized),
-                    (rs, i) -> detail(userId, MAPPER.mapRow(rs, i), rs.getString("generation_metadata")));
+                    (rs, i) -> detail(userId, MAPPER.mapRow(rs, i), rs.getString("generation_metadata"),
+                            rs.getLong("created_by")));
             if (!items.isEmpty()) return items.getFirst();
         }
         throw be(404, "生成记录不存在", "ASSET_NOT_FOUND");
     }
 
-    private Detail detail(long userId, Item item, String metadata) {
-        return new Detail(item, snapshot(userId, item.id(), item.version(), metadata));
+    private Detail detail(long userId, Item item, String metadata, long creatorId) {
+        boolean canDelete = AssetDeleteService.canDeleteProjectItem("generated", creatorId, userId,
+                projects.authorize(item.projectId(), userId).canManage());
+        return new Detail(item, snapshot(userId, item.id(), item.version(), metadata), canDelete);
     }
 
     Snapshot snapshot(long userId, String id, long version, String metadata) {

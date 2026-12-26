@@ -10,6 +10,7 @@ import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.PlatformTransactionManager;
 
 /**
@@ -130,6 +131,9 @@ public class CompositionInputGuard {
      * 本方法永不向调用方抛出存储/数据库异常，避免清理影响作业终态或更新主流程。
      */
     public void cleanupEligibleObjects() {
+        // 调用者可能还在外层事务内。此时逐键查询会看到尚可回滚的释放，不能删除远端字节。
+        // 提交后登记行保留给下一次清理，回滚则连登记一起撤销。
+        if (TransactionSynchronizationManager.isActualTransactionActive()) return;
         try {
             List<String> skippedKeys = new ArrayList<>();
             while (true) {
@@ -154,13 +158,20 @@ public class CompositionInputGuard {
                 }
                 for (StaleObjectRow row : rows) {
                     try {
+                        // 每个复用方必须从持锁的有效业务来源转存；一旦所有来源均已释放，
+                        // 不允许按键重新挂回。批次和重试都在远程删除前单独复核本键。
+                        var key = Map.of("key", row.objectKey());
+                        Boolean eligible = jdbc.queryForObject("""
+                                SELECT EXISTS(SELECT 1 FROM asset_stale_object WHERE object_key=:key)
+                                   AND NOT EXISTS(SELECT 1 FROM live_asset_object WHERE object_key=:key)
+                                """, key, Boolean.class);
+                        if (!Boolean.TRUE.equals(eligible)) continue;
                         storage.delete(row.objectKey());
-                        // 删除对象成功后再用短事务条件删行；删除前再次确认未被活跃合成或活动素材重新引用。
                         transactionTemplate.executeWithoutResult(status -> jdbc.update("""
                                 DELETE FROM asset_stale_object s
                                 WHERE s.object_key = :key
                                   AND NOT EXISTS (SELECT 1 FROM live_asset_object WHERE object_key = s.object_key)
-                                """, Map.of("key", row.objectKey())));
+                                """, key));
                     } catch (RuntimeException exception) {
                         skippedKeys.add(row.objectKey());
                         log.warn("延迟清理旧对象失败 assetId={} version={}: {}", row.assetId(), row.assetVersion(),

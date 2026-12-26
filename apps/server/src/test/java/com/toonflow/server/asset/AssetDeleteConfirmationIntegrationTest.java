@@ -442,7 +442,12 @@ class AssetDeleteConfirmationIntegrationTest extends AbstractServerIntegrationTe
         insertHumanDecision("cd-" + m, inUseId, p1, profileId, aliceId);
         insertAnalysis("car-" + m, inUseId, p1, aliceId, "running");
 
-        TestHttp.Response pre = preflight(bob, aid);
+        assertThat(bob.request("GET", ASSETS + "/" + aid, null).data()
+                .at("/capabilities/canDelete").asBoolean(true)).isFalse();
+        assertThat(preflight(bob, aid).status()).isIn(403, 404);
+        assertThat(bob.request("POST", ASSETS + "/" + aid + "/content-updates", Map.of("expectedVersion", version,
+                "fileName", "替换.png", "mimeType", "image/png", "sizeBytes", 80)).status()).isEqualTo(403);
+        TestHttp.Response pre = preflight(alice, aid);
         assertThat(pre.status()).as(pre.raw()).isEqualTo(200);
         JsonNode data = pre.data();
         assertThat(data.path("assetId").asText()).isEqualTo(aid);
@@ -808,15 +813,17 @@ class AssetDeleteConfirmationIntegrationTest extends AbstractServerIntegrationTe
 
         // 加入后又移除的成员：preflight 拿到的 token 在移除后确认 → 403，不删除
         addMember(bob, bp, carolName, "editor");
-        TestHttp.Response carolPre = preflight(carol, paid);
+        String own = uploadPng(carol, "project", bp, "本人上传-" + m + ".png").path("id").asText();
+        assertThat(preflight(bob, own).status()).isIn(403, 404);
+        TestHttp.Response carolPre = preflight(carol, own);
         assertThat(carolPre.status()).as(carolPre.raw()).isEqualTo(200);
         String carolToken = carolPre.data().path("token").asText();
         long carolVersion = carolPre.data().path("expectedVersion").asLong();
         assertThat(bob.request("DELETE", "/api/workspaces/projects/" + bp + "/members/" + carolId, null).status())
                 .isEqualTo(200);
-        TestHttp.Response removed = delete(carol, paid, carolVersion, true, carolToken);
+        TestHttp.Response removed = delete(carol, own, carolVersion, true, carolToken);
         assertThat(removed.status()).as(removed.raw()).isIn(403, 404);
-        assertThat(bob.request("GET", ASSETS + "/" + paid, null).status()).isEqualTo(200);
+        assertThat(bob.request("GET", ASSETS + "/" + own, null).status()).isEqualTo(200);
 
         // 跨素材使用 token：另一素材的 token 不能删除本素材
         JsonNode another = uploadPng(bob, "project", bp, "bob 另一素材-" + m + ".png");
@@ -1173,15 +1180,17 @@ class AssetDeleteConfirmationIntegrationTest extends AbstractServerIntegrationTe
         assertThat(alice.request("GET", ASSETS + "/" + bid, null).status()).isEqualTo(404);
 
         // 被移出成员后：即使已持有合法逐项令牌，整批在作用域校验阶段拒绝且不删除
-        TestHttp.Response bobPre = preflight(bob, cid);
+        String own = uploadText(bob, "project", p, "上传者撤权-" + m + ".txt", "d").path("id").asText();
+        TestHttp.Response bobPre = preflight(bob, own);
         assertThat(bobPre.status()).as(bobPre.raw()).isEqualTo(200);
         String bobToken = bobPre.data().path("token").asText();
         TestHttp.Response removed = alice.request("DELETE",
                 "/api/workspaces/projects/" + p + "/members/" + bobId, null);
         assertThat(removed.status()).as(removed.raw()).isEqualTo(200);
-        TestHttp.Response revoked = batch(bob, "delete", "project", p, List.of(cid),
-                deletePayload(List.of(deleteItem(cid, cv, bobToken))));
+        TestHttp.Response revoked = batch(bob, "delete", "project", p, List.of(own),
+                deletePayload(List.of(deleteItem(own, bobPre.data().path("expectedVersion").asLong(), bobToken))));
         assertThat(revoked.status()).as(revoked.raw()).isIn(403, 404);
+        assertThat(alice.request("GET", ASSETS + "/" + own, null).status()).isEqualTo(200);
         assertThat(alice.request("GET", ASSETS + "/" + cid, null).status()).isEqualTo(200);
     }
 }

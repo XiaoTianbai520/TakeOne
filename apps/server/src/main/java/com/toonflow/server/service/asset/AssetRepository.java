@@ -255,6 +255,13 @@ public class AssetRepository {
                 """, params);
     }
 
+    /** 确认删除或覆盖的事务在锁定业务行后锁定成员，避免权限复核后撤权。 */
+    public boolean lockProjectMember(long projectId, long userId) {
+        return !jdbc.queryForList("SELECT user_id FROM workspace_project_member"
+                + " WHERE project_id=:project AND user_id=:user FOR SHARE",
+                Map.of("project", projectId, "user", userId), Long.class).isEmpty();
+    }
+
     public AssetRow findAsset(String id) {
         List<AssetRow> rows = jdbc.query("SELECT " + ASSET_COLUMNS + " FROM asset_item a WHERE a.id = :id",
                 Map.of("id", id), ASSET_MAPPER);
