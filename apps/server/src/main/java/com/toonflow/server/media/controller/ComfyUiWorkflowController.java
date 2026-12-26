@@ -91,15 +91,29 @@ public class ComfyUiWorkflowController {
     @PostMapping("/workflows/{workflowId}/validate")
     public ApiResponse<Map<String, Object>> validateWorkflow(
             @RequestAttribute(CurrentUser.ATTRIBUTE) CurrentUser current,
-            @PathVariable("workflowId") String workflowId) {
-        return ApiResponse.success(workflowService.validateWorkflow(current, workflowId));
+            @PathVariable("workflowId") String workflowId,
+            HttpServletRequest request) throws IOException {
+        return ApiResponse.success(workflowService.validateWorkflow(current, workflowId, revision(request)));
     }
 
     @PostMapping("/workflows/{workflowId}/publish")
     public ApiResponse<Map<String, Object>> publishWorkflow(
             @RequestAttribute(CurrentUser.ATTRIBUTE) CurrentUser current,
-            @PathVariable("workflowId") String workflowId) {
-        return new ApiResponse<>(200, workflowService.publishWorkflow(current, workflowId), "工作流已发布");
+            @PathVariable("workflowId") String workflowId,
+            HttpServletRequest request) throws IOException {
+        return new ApiResponse<>(200, workflowService.publishWorkflow(current, workflowId, revision(request)), "工作流已发布");
+    }
+
+    private String revision(HttpServletRequest request) throws IOException {
+        byte[] raw = requests.body(request, MAX_BODY_BYTES);
+        if (raw.length == 0) {
+            return null;
+        }
+        JsonNode body = requests.object(raw);
+        if (body.has("revision") && (!body.get("revision").isTextual() || body.get("revision").asText().isBlank())) {
+            throw new BusinessException(400, "revision 必须为非空字符串", null);
+        }
+        return body.path("revision").asText(null);
     }
 
     @GetMapping("/workflows/{workflowId}/versions")

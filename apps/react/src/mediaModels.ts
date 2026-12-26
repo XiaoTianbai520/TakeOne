@@ -1,4 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
+import type { ComfyUiCustomParameter, ComfyUiReferenceInputsConfig } from "../../web/src/components/settings/panels/mediaModel/comfyUiWorkflowApi";
 import { request, useUser } from "./session";
 
 export type MediaType = "image" | "video" | "audio";
@@ -26,8 +27,11 @@ export type MediaModel = ModelDefinition & {
   batch?: boolean;
   protocol?: "comfyui";
   generationMode?: string;
+  workflowId?: string;
   workflowVersionId?: string;
-  referenceInputs?: Record<string, { enabled?: boolean; required?: boolean; maxCount?: number }>;
+  workflowVersionNumber?: number;
+  customParameters?: ComfyUiCustomParameter[];
+  referenceInputs?: ComfyUiReferenceInputsConfig;
 };
 
 export const mediaModelsKey = (userId: number) => ["mediaModels", userId] as const;
@@ -42,7 +46,10 @@ export function useMediaModels() {
       return models.filter(model => ["image", "video", "audio"].includes(model.type))
         .map(model => {
           if (model.protocol !== "comfyui" || model.mode) return model;
-          const requiresReference = Object.values(model.referenceInputs ?? {}).some(ref => ref.enabled && ref.required);
+          const refs = model.referenceInputs;
+          const requiresReference = refs && (refs.requireAtLeastOneOf?.length ||
+            [refs.images, refs.audios, refs.videos, refs.firstFrame, refs.lastFrame]
+              .some(ref => ref?.enabled && (ref.required || (ref.minCount ?? 0) > 0)));
           return { ...model, mode: requiresReference ? [] : ["text"] as MediaMode[] };
         });
     },

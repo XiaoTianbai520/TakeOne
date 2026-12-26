@@ -246,24 +246,12 @@ public class ComfyUiWorkflowService {
         existing.setMediaType(mediaType);
         existing.setGenerationMode(generationMode);
         existing.setDraftDefinition(definition);
+        existing.setLastValidation(null);
         existing.setUpdatedAt(OffsetDateTime.now());
         existing.setRevision(computeRevision(existing));
 
-        final String expectedRevision = oldRevision;
         try {
-            transaction.executeWithoutResult(tx -> {
-                var casWrapper = Wrappers.<ComfyUiWorkflow>lambdaQuery()
-                        .eq(ComfyUiWorkflow::getId, existing.getId());
-                if (expectedRevision == null) {
-                    casWrapper.isNull(ComfyUiWorkflow::getRevision);
-                } else {
-                    casWrapper.eq(ComfyUiWorkflow::getRevision, expectedRevision);
-                }
-                int affected = workflowMapper.update(existing, casWrapper);
-                if (affected == 0) {
-                    throw new BusinessException(409, "工作流草稿已被他人修改，请刷新后重试", Map.of("code", "ESTALE"));
-                }
-            });
+            transaction.executeWithoutResult(tx -> updateCurrentDraft(existing, oldRevision));
         } catch (DuplicateKeyException ex) {
             throw new BusinessException(409, "同一实例下模型 ID「" + modelId + "」已存在", Map.of("code", "EEXIST"));
         }
@@ -281,17 +269,31 @@ public class ComfyUiWorkflowService {
         transaction.executeWithoutResult(tx -> workflowMapper.deleteById(existing.getId()));
     }
 
+    // 实例探测在事务外执行。写入验证结果或发布版本时，草稿仍须与探测前一致。
+    private void updateCurrentDraft(ComfyUiWorkflow workflow, String expectedRevision) {
+        var where = Wrappers.<ComfyUiWorkflow>lambdaUpdate()
+                .eq(ComfyUiWorkflow::getId, workflow.getId())
+                .eq(ComfyUiWorkflow::getRevision, expectedRevision);
+        if (workflow.getLastValidation() == null) {
+            where.set(ComfyUiWorkflow::getLastValidation, null);
+        }
+        if (workflowMapper.update(workflow, where) == 0) {
+            throw new BusinessException(409, "工作流草稿已被他人修改，请刷新后重试", Map.of("code", "ESTALE"));
+        }
+    }
+
     /** 验证工作流草稿（实例访问权限 + 静态声明校验 + 实时 /object_info 节点/模型检查）；无效配置保留草稿并记录错误。 */
-    public Map<String, Object> validateWorkflow(CurrentUser current, String workflowId) {
+    public Map<String, Object> validateWorkflow(CurrentUser current, String workflowId, String revision) {
         ComfyUiWorkflow wf = requireManageableWorkflow(current, workflowId);
+        checkRevision(wf, revision);
+        String expectedRevision = wf.getRevision();
         ResolvedComfyUiInstance resolvedInstance = instanceService.requireAccessibleInstance(current, wf.getInstanceId());
         ValidationResult validation = validator.validate(wf.getDraftDefinition(), resolvedInstance);
         JsonNode validationJson = objectMapper.valueToTree(validation);
 
         wf.setLastValidation(validationJson);
         wf.setUpdatedAt(OffsetDateTime.now());
-        wf.setRevision(computeRevision(wf));
-        transaction.executeWithoutResult(tx -> workflowMapper.updateById(wf));
+        transaction.executeWithoutResult(tx -> updateCurrentDraft(wf, expectedRevision));
 
         ComfyUiWorkflowVersion published = wf.getPublishedVersionId() == null
                 ? null
@@ -306,8 +308,14 @@ public class ComfyUiWorkflowService {
 
     /** 验证并发布工作流，生成不可变版本；验证失败则拒绝发布且保留草稿与旧发布版本。 */
     public Map<String, Object> publishWorkflow(CurrentUser current, String workflowId) {
+        return publishWorkflow(current, workflowId, null);
+    }
+
+    public Map<String, Object> publishWorkflow(CurrentUser current, String workflowId, String revision) {
         long userId = current.requireId();
         ComfyUiWorkflow wf = requireManageableWorkflow(current, workflowId);
+        checkRevision(wf, revision);
+        String expectedRevision = wf.getRevision();
         ResolvedComfyUiInstance resolvedInstance = instanceService.requireAccessibleInstance(current, wf.getInstanceId());
         ValidationResult validation = validator.validate(wf.getDraftDefinition(), resolvedInstance);
         JsonNode validationJson = objectMapper.valueToTree(validation);
@@ -316,8 +324,7 @@ public class ComfyUiWorkflowService {
         if (!validation.valid()) {
             wf.setLastValidation(validationJson);
             wf.setUpdatedAt(now);
-            wf.setRevision(computeRevision(wf));
-            transaction.executeWithoutResult(tx -> workflowMapper.updateById(wf));
+            transaction.executeWithoutResult(tx -> updateCurrentDraft(wf, expectedRevision));
             throw new BusinessException(400, buildValidationFailureMessage(validation),
                     Map.of("code", CODE_WORKFLOW_VALIDATION_FAILED, "validation", validationJson));
         }
@@ -342,8 +349,8 @@ public class ComfyUiWorkflowService {
         wf.setRevision(computeRevision(wf));
 
         transaction.executeWithoutResult(tx -> {
+            updateCurrentDraft(wf, expectedRevision);
             versionMapper.insert(version);
-            workflowMapper.updateById(wf);
             // 首次发布时为发布者本人默认启用，其他创作者保持各自独立启用状态（默认不启用公共工作流）
             if (nextVersionNumber == 1) {
                 upsertUserEnabled(userId, wf.getId(), true, now);
