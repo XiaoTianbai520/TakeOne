@@ -1,14 +1,14 @@
 import { readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
 import { configuredMember } from "./account";
-import { recordingProvider } from "./modelInput";
+import { autonomousScene, recordingProvider } from "./modelInput";
 import { placeFixtures, uploadFixture } from "./placement";
 
 const video = readFileSync("tests/e2e/react/fixtures/blue-2.webm");
 const audio = readFileSync("tests/e2e/react/fixtures/tone-2.ogg");
 const url = (bytes: Buffer, mime: string) => "data:" + mime + ";base64," + bytes.toString("base64");
 
-async function scene(page: Page, account: string, baseUrl: string, assistant = false) {
+async function scene(page: Page, account: string, baseUrl: string, assistant = false, native = true) {
   await configuredMember(page, account);
   if (assistant) await expect(await page.request.put("/api/settings/save",{data:{settings:{providers:[{
       id:"local",label:"测试模型",protocol:"openai-completions",apiUrl:baseUrl+"/v1",
@@ -24,7 +24,7 @@ async function scene(page: Page, account: string, baseUrl: string, assistant = f
       drawing: {path:"/draw", b64Path:"images", inputFormat:"modelVerseImage", body:{prompt:"{{prompt}}"}},
     },
     models:[
-      {id:"original", type:"image", label:"原片", mode:[["imageReference:1","videoReference:1"]]},
+      ...(native ? [{id:"original", type:"image", label:"原片", mode:[["imageReference:1","videoReference:1"]]}] : []),
       {id:"drawing", type:"image", label:"绘画", mode:["singleImage"]},
       {id:"motion", type:"video", label:"有声", audio:"optional",
         mode:[["imageReference:2","videoReference:1","audioReference:1","voiceReference:1"]]},
@@ -67,8 +67,39 @@ async function scene(page: Page, account: string, baseUrl: string, assistant = f
     await page.getByRole("button",{name:shot.type.startsWith("image")?"编辑图片生成":"编辑视频生成"}).click();
     await page.getByText("模型输入预览").click();
   };
-  return {open,doc,shot,part,connect,read,projectId};
+  return {open,doc,shot,part,connect,read,write,projectId,path};
 }
+
+for (const native of [true,false]) test("自主选材视频主体" + (native ? "优先原片" : "自动确认并记录关键帧"), async ({page}) => {
+  const provider = await recordingProvider();
+  try {
+    const {projectId,path,shot,doc,write,read} = await scene(page,"video_105_"+Number(native),provider.baseUrl,true,native);
+    await write(doc);
+    provider.shots.push({mediaType:"image",providerId:"theatre",modelId:"drawing",prompt:shot.data.prompt,mentions:shot.data.mentions});
+    const {steps} = await autonomousScene(page,projectId,path);
+    expect(steps).toMatchObject([{status:"completed",used:1,modelLabel:native ? "原片" : "绘画"}]);
+    const history = "/api/asset-library/generation-history";
+    const {id,version} = (await (await page.request.get(history,{params:{projectId}})).json()).data.items[0];
+    const detail = (await (await page.request.get(history+"/"+id)).json()).data;
+    if (native) {
+      expect(provider.requests).toEqual([{content:[
+        {type:"text",text:"海面（视频 1）倒映海面（视频 1）"},
+        {type:"video_url",role:"reference_video",video_url:{url:url(video,"video/webm")}},
+      ]}]);
+      expect(detail.references[0].parts).toMatchObject([{kind:"video",inputIndex:1,keyframe:false}]);
+    } else {
+      const frame = await page.request.get("/api/asset-library/assets/"+id+"/references/0/1",{params:{version}});
+      await expect(frame).toBeOK();
+      expect(detail.references[0]).toMatchObject({sourceId:"sea",parts:[
+        {kind:"video",inputIndex:null,keyframe:false},{kind:"image",inputIndex:1,keyframe:true},
+      ]});
+      expect(provider.requests).toEqual([{prompt:"海面（图 1）倒映海面（图 1）",image:url(await frame.body(),"image/jpeg")}]);
+    }
+    const saved = await read();
+    expect(saved.nodes).toHaveLength(doc.nodes.length+1);
+    expect(saved.nodes[3]).toEqual(doc.nodes[3]);
+  } finally {provider.close();}
+});
 
 test("视频主体生图优先原视频且重复提及只发送一次", async ({page}) => {
   const provider = await recordingProvider();

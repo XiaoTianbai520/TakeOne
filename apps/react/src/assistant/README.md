@@ -46,7 +46,15 @@ POST /api/agent/tasks/{id}/extend 接收 { projectId, mediaType, amount, idempot
 
 运行 bun run test:react:built "-De2e.grep=自主任务" 覆盖四张图、独立音视频、并行子助手争用、并发追加、授权隔离与停止在途请求。
 
-自主镜头有画布提及时，AutonomousCanvas.prepare 写入原文、提及和输入边，AutonomousRunner.generateOne 在提交前调用 MediaTaskService.preview 和 requireReady()，再合并 fields。超限步骤保留草稿及原因，没有派发就不计次，后续独立步骤可继续。浏览器回归见 tests/e2e/react/modelInput.spec.ts。
+自主镜头有画布提及时，AutonomousCanvas.prepare 写入原文、提及和输入边，AutonomousRunner.generateOne 在提交前调用 MediaTaskService.preview 和 requireReady()，再合并 fields。超限步骤保留草稿及原因，没有派发就不计次，后续独立步骤可继续。浏览器回归见 tests/e2e/react/autonomousSelection.spec.ts。
+
+## 自主选材和换模
+
+自主任务通过 mentions 绑定授权画布中的节点，不接受裸文件路径。生成步骤实际执行时和供应商请求发出前均核验选材授权。普通模式仍由创作者确认具体模型和关键帧。
+
+AutonomousSelection 按发起人的当前模型目录试选，优先保留可用的原视频和首选模型。若当前模型容纳不了全部参考，会尝试同类兼容模型。保留可用参数，超出范围时选择目录允许的值，图片张数和发声角色始终不变。视频主体用于生图时，只有无法使用原片才尝试代表性关键帧。成功后可在生成历史核对实际模型、参数、参考顺序和关键帧。
+
+没有兼容模型时，保留完整镜头草稿供后续编辑。缺少画布授权、需要额外共享确认或模型不兼容都会暂停对应步骤，并在任务中显示原因。steps[].awaitingQuota 仅在等待追加次数时为 true。用 `bun run test:react:built "-De2e.grep=自主选材"` 核对测试供应商请求和授权。
 
 ## 助手主动搜索范围
 

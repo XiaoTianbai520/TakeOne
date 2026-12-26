@@ -173,6 +173,51 @@ class GeneratedAssetCaptureIntegrationTest extends AbstractServerIntegrationTest
     }
 
     @Test
+    void restoreRequiresFrozenSnapshotAndBindingsButNeverTreatsPlainTextAsAMention() throws Exception {
+        long project = createProject(owner, "还原");
+        var original = "  @夏禾 ↗ <图片 1>\n  ";
+        var payload = MAPPER.createObjectNode().put("prompt", original).put("apiKey", "never-share").put("n", 4);
+        var placements = "/api/asset-library/placements";
+        for (var kind : List.of("missing", "broken", "plain")) {
+            var id = UUID.randomUUID().toString();
+            var task = fixtureTask(id, ownerId, project, "image", "completed", payload, null, null, null, "canvas");
+            if ("missing".equals(kind)) task.setGenerationSnapshot(null);
+            if ("broken".equals(kind)) ((ObjectNode) task.getGenerationSnapshot()).putArray("mentions")
+                    .addObject().put("start", 2).put("end", 5).put("sourceId", "xia");
+            taskMapper.insert(task);
+            var output = new Output("shot.png", "image/png", png(16, 16, Color.RED));
+            var work = captureService.capture(new CaptureRequest(ownerId, project, id, "image", List.of(output))).getFirst();
+            taskMapper.deleteById(id);
+            var path = kind + ".json";
+            var read = "/api/workspaces/files/read?projectId=" + project + "&path=" + path + "&snapshot=true";
+            var plan = owner.request("POST", placements + "/prepare", Map.of(
+                    "projectId", project, "path", path, "create", true, "sources", List.of(),
+                    "idempotencyKey", UUID.randomUUID().toString(), "draft", Map.of("id", work.assetId(), "version", 1)));
+            if ("missing".equals(kind)) {
+                assertThat(plan.errorCode()).isEqualTo("INVALID_GENERATION_SNAPSHOT");
+                continue;
+            }
+            assertThat(plan.status()).as(plan.raw()).isEqualTo(200);
+            var commit = owner.request("POST", placements, Map.of("token", plan.data().get("token"), "confirm", true));
+            if ("broken".equals(kind)) {
+                assertThat(commit.errorCode()).isEqualTo("INVALID_GENERATION_SNAPSHOT");
+                assertThat(owner.request("GET", read, null).status()).isEqualTo(404);
+                continue;
+            }
+            assertThat(commit.status()).as(commit.raw()).isEqualTo(200);
+            var canvas = MAPPER.readTree(owner.request("GET", read, null).data().get("text").textValue());
+            assertThat(canvas.path("nodes").size()).isOne();
+            assertThat(canvas.path("edges").size()).isZero();
+            var data = canvas.at("/nodes/0/data");
+            assertThat(data.path("prompt").textValue()).isEqualTo(original);
+            assertThat(data.path("mentions").size()).isZero();
+            assertThat(data.path("n").intValue()).isEqualTo(4);
+            assertThat(data.toString()).doesNotContain("never-share", "apiKey", "taskId", "outputs");
+        }
+        assertThat(count("SELECT count(*) FROM media_generation_task WHERE project_id=?", project)).isZero();
+    }
+
+    @Test
     void referenceOwnershipSurvivesSourceAndTaskDeletionUntilLastOutputOrUnsuccessfulTerminal() throws Exception {
         var files = bean(WorkspaceFileService.class);
         var inputs = bean(GenerationInputs.class);

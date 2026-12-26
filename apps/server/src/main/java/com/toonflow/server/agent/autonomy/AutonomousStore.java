@@ -169,9 +169,9 @@ public class AutonomousStore {
         return shots.isEmpty() ? Optional.empty() : Optional.of(new Resume(run, shots));
     }
 
-    public void link(Run run, Shot shot, String mediaId) {
-        jdbc.update("UPDATE autonomous_step SET media_task_id=? WHERE task_id=? AND request_key=?",
-                mediaId, run.id(), shot.key());
+    public void link(Run run, Shot shot, String mediaId, String modelLabel) {
+        jdbc.update("UPDATE autonomous_step SET media_task_id=?,model_label=? WHERE task_id=? AND request_key=?",
+                mediaId, modelLabel, run.id(), shot.key());
     }
 
     @Transactional
@@ -229,7 +229,7 @@ public class AutonomousStore {
                 SELECT t.id, t.request->>'path' AS path, t.request->>'prompt' AS prompt, t.status, t.summary, t.limits,
                        coalesce(jsonb_agg(jsonb_build_object(
                            'nodeId',s.node_id,'mediaType',s.media_type,'modelLabel',s.model_label,
-                           'status',s.status,'reason',s.reason,'files',s.files,'quantity',s.quantity,
+                           'status',s.status,'reason',s.reason,'files',s.files,'quantity',s.quantity,'awaitingQuota',s.awaiting_quota,
                            'used',CASE WHEN s.dispatched_at IS NOT NULL THEN s.quantity ELSE 0 END
                        ) ORDER BY s.sequence) FILTER (WHERE s.sequence IS NOT NULL),'[]') AS steps
                 FROM autonomous_task t LEFT JOIN autonomous_step s ON s.task_id=t.id

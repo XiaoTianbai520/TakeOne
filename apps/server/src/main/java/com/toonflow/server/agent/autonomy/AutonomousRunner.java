@@ -143,6 +143,8 @@ public class AutonomousRunner {
                         你在 TakeOne 的本次自主创作任务中。仅可操作当前项目授权画布，主动查询模型，按镜头完成任务。
                         generateMediaBatch 的每项由服务器顺序处理，无需再次提问。生成工具会创建节点、提交并记录结果。
                         选材使用 searchLibraryAssets。只有当前画布节点能直接绑定，搜索权限不包括分享或导入许可。
+                        用 canvas 返回的 assetId 填入 mentions 的 sourceId，逐处标记原文 @名称。禁止传裸路径、删减主体图片或改用首尾帧。
+                        命中库中未放入画布的候选时需本人确认分享，暂停依赖项。生成前服务器自动查验并调整模型与参数。
                         完整镜头提示词中不要包含个人聊天、私人信息或密钥。不可删除、分享私有素材或修改账号设置。
                         受限或失败时说明原因，继续独立工作，禁止绕开授权。额度不足的步骤由服务器自动恢复，禁止重复安排。
                         最终汇报完成项和未完成项。以下是主助手和所有子助手共享的初始上限，0 表示禁止生成，unlimited 表示不限。
@@ -223,6 +225,8 @@ public class AutonomousRunner {
         String status;
         String reason = "";
         var files = mapper.createArrayNode();
+        String modelLabel = shot.modelLabel();
+        boolean submitted = false;
         var lock = canvasLocks.get(Math.floorMod(run.fileId().hashCode(), canvasLocks.size()));
         try {
             AutonomousCanvas.Prepared prepared;
@@ -230,7 +234,12 @@ public class AutonomousRunner {
             lock.lock();
             try {
                 store.active(run);
+                if (shot.payload().containsKey("mentions")) search.requireCanvas(searchTask(run));
+                if (List.of("images", "videos", "audios", "firstFrame", "lastFrame").stream().anyMatch(shot.payload()::containsKey)) {
+                    throw new BusinessException(403, "请先确认分享并放入画布，再通过画布提及绑定参考，不能直接使用文件路径", null);
+                }
                 prepared = canvas.prepare(run, shot);
+                modelLabel = prepared.modelLabel();
                 if (prepared.request().has("canvasInput")) {
                     var preview = tasks.preview(run.user(), run.project(), shot.type(), prepared.request());
                     preview.requireReady();
@@ -241,7 +250,8 @@ public class AutonomousRunner {
                 store.active(run);
                 mediaId = tasks.submitAsync(run.user(), run.project(), shot.type(), prepared.request(),
                         shot.key(), MediaTaskService.SOURCE_AGENT).getId();
-                store.link(run, shot, mediaId);
+                submitted = true;
+                store.link(run, shot, mediaId, modelLabel);
             } finally {
                 lock.unlock();
             }
@@ -261,11 +271,11 @@ public class AutonomousRunner {
                 reason = Objects.toString(result.getErrorMessage(), "生成未完成");
             }
         } catch (RuntimeException ex) {
-            status = "failed";
+            status = !submitted && ex instanceof BusinessException ? "paused" : "failed";
             reason = failure(ex, "生成步骤失败，请核对输入与模型");
         }
         store.result(run, shot, status, reason, files).ifPresent(this::resume);
-        return Map.of("nodeId", shot.nodeId(), "status", status, "reason", reason, "files", files);
+        return Map.of("nodeId", shot.nodeId(), "status", status, "reason", reason, "files", files, "modelLabel", modelLabel);
     }
 
     private static String failure(RuntimeException ex, String fallback) {

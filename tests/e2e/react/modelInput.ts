@@ -9,13 +9,27 @@ const pixel = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AA
 export async function recordingProvider(waitForOutput?: Promise<void>) {
   const requests: Record<string, unknown>[] = [];
   const shots: object[] = [];
+  const searches: string[] = [];
+  type Item = {assetId:string;name:string};
+  const tools: {args:object; select?:(items:Item[]) => object[]}[] = [];
   const server = createServer(async (req, res) => {
     let raw = "";
     for await (const chunk of req) raw += chunk;
     if (req.url?.endsWith("/chat/completions")) {
-      const invoke = JSON.parse(raw).messages.at(-1).role === "user";
-      const tool = { index:0, id:"subject_call", type:"function",
-        function:{name:"generateMediaBatch",arguments:JSON.stringify({shots})} };
+      const last = JSON.parse(raw).messages.at(-1);
+      const search = last.role === "user" && tools[0];
+      const selected = last.tool_call_id === "select_materials";
+      if (selected) {
+        // AgentScope 将 String 工具返回值作为 JSON 字符串写入 tool 消息。
+        const content = JSON.parse(typeof last.content === "string" ? last.content : last.content[0].text);
+        searches.push(content);
+        const select = tools.shift()?.select;
+        if (select) shots.push(...select(JSON.parse(content).items));
+      }
+      const invoke = last.role === "user" || selected;
+      const tool = { index:0, id:search ? "select_materials" : "subject_call", type:"function",
+        function:search ? {name:"searchLibraryAssets",arguments:JSON.stringify(search.args)}
+          : {name:"generateMediaBatch",arguments:JSON.stringify({shots})} };
       res.writeHead(200, {"Content-Type":"text/event-stream"});
       for (const choice of [
         { delta:{role:"assistant",...(invoke ? {tool_calls:[tool]} : {content:"已处理"})},finish_reason:null },
@@ -37,11 +51,11 @@ export async function recordingProvider(waitForOutput?: Promise<void>) {
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
   const address = server.address();
   if (!address || typeof address === "string") throw new Error("测试供应商未就绪");
-  return { requests, shots, baseUrl: "http://127.0.0.1:" + address.port,
+  return { requests, shots, searches, tools, baseUrl: "http://127.0.0.1:" + address.port,
     close() { server.closeAllConnections(); server.close(); } };
 }
 
-export async function dressScene(page: Page, account: string, baseUrl: string, assistant = false) {
+export async function dressScene(page: Page, account: string, baseUrl: string, assistant = false, withColor = true) {
   await configuredMember(page, account);
   if (assistant) await expect(await page.request.put("/api/settings/save",{data:{settings:{providers:[{
     id:"local",label:"测试模型",protocol:"openai-completions",apiUrl:baseUrl+"/v1",
@@ -50,10 +64,11 @@ export async function dressScene(page: Page, account: string, baseUrl: string, a
   const source = JSON.stringify({
     id: "atelier", label: "画室", baseUrl,
     endpoints: { image: { path: "/create", b64Path: "images", inputFormat: "modelVerseImage",
-      body: { prompt: "插画 {{prompt}} · {{ratio}}", ratio: "{{ratio}}", n: "{{n}}" } } },
+      body: { prompt: "插画 {{prompt}} · {{ratio}}", ratio: "{{ratio}}", n: "{{n}}",
+        ...(assistant ? {model:"{{modelId}}"} : {}) } } },
     models: [
       { id: "sketch", label: "速写", mode: [["imageReference:3"]] },
-      { id: "color", label: "水彩", mode: ["multiReference"] },
+      ...(withColor ? [{ id: "color", label: "水彩", mode: ["multiReference"] }] : []),
       { id: "plain", label: "素描", mode: ["text"] },
     ].map(model => ({ ...model, type: "image", imageRatios: ["1:1", "4:3"] })),
   });
@@ -98,4 +113,20 @@ export async function dressScene(page: Page, account: string, baseUrl: string, a
   await write(doc);
   await page.goto("/#/workspace?projectId=" + projectId);
   return {projectId, path, read, write, prompt, mentions};
+}
+
+export async function autonomousScene(page:Page, projectId:number, path:string, searchGrant?:object, image=1) {
+  const revision = (await (await page.request.get("/api/workspaces/files/read",{
+    params:{projectId,path,snapshot:true},
+  })).json()).data.revision;
+  const started = await page.request.post("/api/agent/tasks",{data:{
+    projectId,path,revision,prompt:"选择素材生成镜头",idempotencyKey:crypto.randomUUID(),searchGrant,
+    providerId:"local",modelId:"studio",limits:{image,video:1,audio:0},
+  }});
+  await expect(started).toBeOK();
+  const id = (await started.json()).data;
+  const task = async () => (await (await page.request.get("/api/agent/tasks",{params:{projectId}})).json())
+    .data.find((item:{id:string}) => item.id === id);
+  await expect.poll(async () => (await task()).status,{timeout:20000}).not.toBe("running");
+  return task();
 }

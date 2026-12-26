@@ -61,6 +61,14 @@ public record CanvasInput(String fileId, long revision, JsonNode data, List<Json
         }
     }
 
+    /** 已授权画布上的内存草稿，仅用于选模。提交仍须按落盘后的版本 resolve。 */
+    public static CanvasInput draft(TextSnapshotView file, JsonNode document, String nodeId) {
+        var nodes = CanvasMentions.validate(document);
+        var data = nodes.get(nodeId).path("data");
+        return expand(file.fileId(), Long.parseLong(file.revision()), data, nodes,
+                data.path("generateAudio").booleanValue(), Map.of());
+    }
+
     /** 以同一份节点和提及顺序重新编号，视频仅在生图模型没有原片输入时替换。 */
     public CanvasInput withFrames(Map<String, File> frames) {
         var nodes = new LinkedHashMap<String, JsonNode>();
