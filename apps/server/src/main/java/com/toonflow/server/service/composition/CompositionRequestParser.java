@@ -25,9 +25,9 @@ import java.util.regex.Pattern;
 public final class CompositionRequestParser {
     private static final Set<String> ROOT_KEYS = Set.of("projectId", "idempotencyKey", "name", "clips", "audio",
             "output", "durationMs");
-    private static final Set<String> CLIP_KEYS = Set.of("assetId", "startMs", "durationMs", "sourceNodeId",
+    private static final Set<String> CLIP_KEYS = Set.of("nodeId", "assetId", "startMs", "durationMs", "sourceNodeId",
             "sourceCanvasId");
-    private static final Set<String> AUDIO_KEYS = Set.of("assetId", "startMs", "durationMs", "volume", "sourceNodeId",
+    private static final Set<String> AUDIO_KEYS = Set.of("nodeId", "assetId", "startMs", "durationMs", "volume", "sourceNodeId",
             "sourceCanvasId");
     private static final Set<String> OUTPUT_KEYS = Set.of("format", "width", "height", "fps", "videoBitrateKbps",
             "audioBitrateKbps");
@@ -100,7 +100,7 @@ public final class CompositionRequestParser {
             String assetId = requiredAssetId(item, "clips[" + i + "]");
             long startMs = optionalLong(item, "startMs", 0L, 0L, limits.maxDurationMs(), "clips[" + i + "].startMs");
             Long durationMs = optionalPositiveLong(item, "durationMs", limits.maxDurationMs(), "clips[" + i + "].durationMs");
-            clips.add(new Clip(assetId, startMs, durationMs, optionalText(item, "sourceNodeId", 128),
+            clips.add(new Clip(assetId, startMs, durationMs, optionalText(item, assetId == null ? "nodeId" : "sourceNodeId", 128),
                     optionalText(item, "sourceCanvasId", 128)));
         }
 
@@ -124,15 +124,19 @@ public final class CompositionRequestParser {
                 Long durationMs = optionalPositiveLong(item, "durationMs", limits.maxDurationMs(),
                         "audio[" + i + "].durationMs");
                 double volume = optionalDouble(item, "volume", 1.0, 0.0, 2.0, "audio[" + i + "].volume");
-                audio.add(new Audio(assetId, startMs, durationMs, volume, optionalText(item, "sourceNodeId", 128),
+                audio.add(new Audio(assetId, startMs, durationMs, volume, optionalText(item, assetId == null ? "nodeId" : "sourceNodeId", 128),
                         optionalText(item, "sourceCanvasId", 128)));
             }
         }
 
+        if (audio.stream().anyMatch(track -> track.assetId() == null)
+                && audio.stream().anyMatch(track -> track.assetId() != null)) {
+            throw bad("画布配音与共享混音轨不可混用，请先放入同一画布", "INVALID_AUDIO");
+        }
         Output output = parseOutput(body.get("output"));
         Long durationMs = optionalPositiveLong(body, "durationMs", limits.maxDurationMs(), "durationMs");
 
-        Spec spec = new Spec(name, List.copyOf(clips), List.copyOf(audio), output, durationMs);
+        Spec spec = new Spec(name, List.copyOf(clips), List.copyOf(audio), output, durationMs, null);
         return new Parsed(projectId, key, spec, hash(mapper, projectId, spec));
     }
 
@@ -227,6 +231,13 @@ public final class CompositionRequestParser {
     }
 
     private static String requiredAssetId(JsonNode node, String where) {
+        if (node.has("nodeId")) {
+            if (node.has("assetId") || node.has("sourceNodeId") || node.has("sourceCanvasId")
+                    || optionalText(node, "nodeId", 128) == null) {
+                throw bad(where + " 请只指定有效的画布 nodeId", "INVALID_NODE_ID");
+            }
+            return null;
+        }
         JsonNode value = node.get("assetId");
         if (value == null || !value.isTextual() || value.asText().isBlank()) {
             throw bad(where + ".assetId 不能为空", "INVALID_ASSET_ID");

@@ -18,6 +18,8 @@ import org.springframework.stereotype.Component;
  */
 @Component
 public class CompositionMediaTools {
+    // 仅接收媒体文件容器，避免把播放列表或外部协议当作媒体输入。
+    static final String FORMATS = "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,wav,mp3,ogg,flac,aac";
     private static final int OUTPUT_TAIL_BYTES = 32_768;
 
     private final ObjectMapper objectMapper;
@@ -36,7 +38,7 @@ public class CompositionMediaTools {
     /** 探测失败（损坏、非媒体、超时）返回 null，由调用方区分“输入不可用”与“内部错误”。 */
     public MediaInfo probe(Path ffprobe, Path file, long timeoutMs) {
         Path parent = file.toAbsolutePath().getParent();
-        CommandOutcome outcome = run(ffprobe, List.of("-v", "error", "-protocol_whitelist", "file",
+        CommandOutcome outcome = run(ffprobe, List.of("-v", "error", "-protocol_whitelist", "file", "-format_whitelist", FORMATS,
                 "-print_format", "json", "-show_format",
                 "-show_streams", file.toAbsolutePath().toString()), parent == null ? file.toAbsolutePath() : parent,
                 timeoutMs, null);
