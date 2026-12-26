@@ -1,3 +1,4 @@
+import { chooseOption, selection } from "./selection";
 import { expect, test, type Page } from "@playwright/test";
 import { dressScene, recordingProvider } from "./modelInput";
 
@@ -33,19 +34,18 @@ test("换模型时保留下线模型草稿，纯文字视频拒绝全部参考�
   try {
     await page.setViewportSize({width:1280,height:720});
     const {read,doc,target,prompt} = await videoScene(page,"switch_video_95",provider.baseUrl);
-    const model = page.getByLabel("生成模型");
     const generate = page.getByRole("button",{name:"生成视频",exact:true});
-    await expect(model.locator("option:checked")).toContainText("原片场");
+    await expect(selection(page, "生成模型")).toContainText("原片场");
     await expect(page.getByLabel("原始提示词")).toBeEditable();
-    await expect(page.getByLabel("时长",{exact:true})).toHaveValue("8");
+    await expect(selection(page, "时长")).toContainText("8 秒");
     await expect(page.getByLabel("生成音轨")).toBeChecked();
     await expect(generate).toBeDisabled();
-    await model.selectOption({label:"舞台 · 摄影棚"});
+    await chooseOption(page, "生成模型", "舞台 · 摄影棚");
     await page.getByText("模型输入预览").click();
     const text = "夏禾（图 1、图 2，短发）穿青衣（图 3、图 4），夏禾（图 1、图 2，短发）回眸";
     await expect(page.getByLabel("模型收到的文字")).toHaveText(text);
     const response = page.waitForResponse(r => r.url().endsWith("/api/ai/media/preview") && r.request().postDataJSON().modelId === "plain");
-    await model.selectOption({label:"文生视频 · 摄影棚"});
+    await chooseOption(page, "生成模型", "文生视频 · 摄影棚");
     await expect(page.getByRole("alert")).toContainText(/夏禾.*青衣.*4 张.*不支持参考图/);
     await expect(page.getByLabel("生成音轨")).toBeChecked();
     await expect(page.getByLabel("原始提示词")).toHaveValue(prompt);
@@ -59,7 +59,7 @@ test("换模型时保留下线模型草稿，纯文字视频拒绝全部参考�
       prompt,mode:"text",idempotencyKey:crypto.randomUUID()}});
     expect(rejected.status()).toBe(400);
     expect(provider.requests).toHaveLength(0);
-    await model.selectOption({label:"舞台 · 摄影棚"});
+    await chooseOption(page, "生成模型", "舞台 · 摄影棚");
     await expect(page.getByLabel("模型收到的文字")).toHaveText(text);
     await expect(generate).toBeInViewport({ratio:1});
     await generate.click();
@@ -74,20 +74,20 @@ test("换模型调整参数先暂存，取消恢复全部原值，确认后才�
   try {
     const {read, target} = await videoScene(page,"switch_params_95",provider.baseUrl);
     const button = (name:string) => page.getByRole("button",{name,exact:true});
-    await page.getByLabel("生成模型").selectOption({label:"短片 · 摄影棚"});
+    await chooseOption(page, "生成模型", "短片 · 摄影棚");
     const summary = page.getByRole("region",{name:"参数冲突"});
     await expect(summary).toContainText(/8.*5.*1080p.*720p.*9:16.*16:9.*开启.*关闭/);
     await expect(button("生成视频")).toBeDisabled();
     const adjust = async () => {
-      await page.getByLabel("时长",{exact:true}).selectOption("5");
-      await page.getByLabel("分辨率",{exact:true}).selectOption("720p");
-      await page.getByLabel("画面比例",{exact:true}).selectOption("16:9");
+      await chooseOption(page, "时长", "5 秒");
+      await chooseOption(page, "分辨率", "720p");
+      await chooseOption(page, "画面比例", "16:9");
       await button("改为关闭音轨").click();
       await expect(button("生成视频")).toBeDisabled();
     };
     await adjust();
     await button("取消调整").click();
-    await expect(page.getByLabel("时长",{exact:true})).toHaveValue("8");
+    await expect(selection(page, "时长")).toContainText("8 秒");
     await expect(page.getByLabel("生成音轨")).toBeChecked();
     await expect.poll(async () => (await read()).nodes.at(-1).data).toMatchObject({...target.data,
       model:JSON.stringify(["theatre","short"]), modelLabel:"短片"});
@@ -96,9 +96,9 @@ test("换模型调整参数先暂存，取消恢复全部原值，确认后才�
     await expect(button("生成视频")).toBeEnabled();
     await page.reload();
     await button("编辑视频生成").click();
-    await expect(page.getByLabel("时长",{exact:true})).toHaveValue("5");
-    await expect(page.getByLabel("分辨率",{exact:true})).toHaveValue("720p");
-    await expect(page.getByLabel("画面比例",{exact:true})).toHaveValue("16:9");
+    await expect(selection(page, "时长")).toContainText("5 秒");
+    await expect(selection(page, "分辨率")).toContainText("720p");
+    await expect(selection(page, "画面比例")).toContainText("16:9");
     await expect(page.getByLabel("生成音轨")).not.toBeChecked();
     await expect(button("生成视频")).toBeEnabled();
     expect(provider.requests).toHaveLength(0);
@@ -122,12 +122,12 @@ test("换模型超限时更换完整主体可取消，仅改本镜头的绑定�
     await page.reload();
     const button = (name:string) => page.getByRole("button",{name,exact:true});
     await button("编辑图片生成").click();
-    await page.getByLabel("生成模型").selectOption({label:"速写 · 画室"});
+    await chooseOption(page, "生成模型", "速写 · 画室");
     await page.getByText("模型输入预览").click();
     await expect(page.getByRole("alert")).toContainText(/夏禾.*青衣.*4.*3/);
     const choose = async () => {
       await button("查看提及 夏禾").first().click();
-      await page.getByLabel("更换主体",{exact:true}).selectOption("autumn");
+      await chooseOption(page, "更换主体", "秋");
     };
     await choose();
     await page.screenshot({path:".tmp/react/switch-subject.png",animations:"disabled"});
@@ -193,13 +193,12 @@ test("换模型试选另一模型后切回，原先未指定的参数仍使用�
     await expect(await page.request.post("/api/providers/media/add",{data:{source}})).toBeOK();
     await page.reload();
     await page.getByRole("button",{name:"编辑图片生成"}).click();
-    const model = page.getByLabel("生成模型");
     const generate = page.getByRole("button",{name:"生成图片",exact:true});
-    await model.selectOption({label:"墨线 · 画册"});
+    await chooseOption(page, "生成模型", "墨线 · 画册");
     await expect(generate).toBeEnabled();
-    await model.selectOption({label:"素描 · 画室"});
+    await chooseOption(page, "生成模型", "素描 · 画室");
     await expect(page.getByRole("status").filter({hasText:"不支持参考图"})).toBeVisible();
-    await model.selectOption({label:"墨线 · 画册"});
+    await chooseOption(page, "生成模型", "墨线 · 画册");
     await expect(generate).toBeEnabled();
     expect((await read()).nodes.at(-1).data.ratio).toBeUndefined();
     expect(provider.requests).toHaveLength(0);

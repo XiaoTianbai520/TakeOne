@@ -1,3 +1,4 @@
+import { chooseOption } from "./selection";
 import { readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
 import { configuredMember } from "./account";
@@ -106,7 +107,7 @@ test("视频主体生图优先原视频且重复提及只发送一次", async ({
   try {
     const {open} = await scene(page,"original_94",provider.baseUrl);
     await open();
-    await page.getByLabel("生成模型").selectOption({label:"原片 · 影棚"});
+    await chooseOption(page, "生成模型", "原片 · 影棚");
     const text = "海面（视频 1）倒映海面（视频 1）";
     await expect(page.getByLabel("模型收到的文字")).toHaveText(text);
     await expect(page.getByText("视频 1 · 海面 · 主体视频")).toBeVisible();
@@ -135,12 +136,14 @@ for (const speak of [true,false]) test("视频主体镜头分开校验普通音�
       connect(doc.nodes[1].id,"shot","audio");
     }
     await open();
-    await page.getByLabel("生成模型").selectOption({label:"有声 · 影棚"});
+    await chooseOption(page, "生成模型", "有声 · 影棚");
     const text = "海面（视频 1）与夏禾（图 1" + (speak ? "、音色 1）声音（音频 2）":"）");
     if (speak) {
-      await page.getByLabel("生成音轨").check();
+      await page.getByRole("checkbox", { name: "生成音轨" }).press("Space");
+      await expect(page.getByRole("checkbox", { name: "生成音轨" })).toBeChecked();
       await expect(page.getByLabel("模型收到的文字")).toHaveText("海面（视频 1）与夏禾（图 1）声音（音频 1）");
-      await page.getByLabel("夏禾发声").check();
+      await page.getByRole("checkbox", { name: "夏禾发声" }).press("Space");
+      await expect(page.getByRole("checkbox", { name: "夏禾发声" })).toBeChecked();
       await expect(page.getByText("音频 1 · 夏禾 · 专属音色")).toBeVisible();
       await expect(page.getByText(/音频 2 · 声音 · 普通音频/)).toBeVisible();
     }
@@ -161,9 +164,8 @@ test("视频主体临时关键帧要确认，放弃或伪造确认不生成、�
   try {
     const {open,read,doc,projectId} = await scene(page,"frame_94",provider.baseUrl);
     await open();
-    const model = page.getByLabel("生成模型");
     const response = page.waitForResponse(r => r.url().endsWith("/api/ai/media/preview"));
-    await model.selectOption({label:"绘画 · 影棚"});
+    await chooseOption(page, "生成模型", "绘画 · 影棚");
     const preview = await response;
     const {fields,frames} = (await preview.json()).data;
     expect(frames).toMatchObject([{sourceId:"sea",sha256:expect.any(String)}]);
@@ -191,9 +193,9 @@ test("视频主体临时关键帧要确认，放弃或伪造确认不生成、�
     const confirm = page.getByRole("button",{name:"确认使用关键帧"});
     await confirm.click();
     await expect(generate).toBeEnabled();
-    await model.selectOption({label:"原片 · 影棚"});
+    await chooseOption(page, "生成模型", "原片 · 影棚");
     await expect(page.getByLabel("模型收到的文字")).toHaveText(/视频 1/);
-    await model.selectOption({label:"绘画 · 影棚"});
+    await chooseOption(page, "生成模型", "绘画 · 影棚");
     await expect(confirm).toBeVisible();
     await expect(generate).toBeDisabled();
     await page.screenshot({path:".tmp/react/frame-review.png",animations:"disabled"});
@@ -261,12 +263,12 @@ test("视频主体能力冲突不能把主图当首帧，也不能把音色当�
     }}});
     connect("xia","shot");
     await open();
-    const model=page.getByLabel("生成模型");
-    await model.selectOption({label:"首帧 · 影棚"});
+    await chooseOption(page, "生成模型", "首帧 · 影棚");
     await expect(page.getByRole("alert")).toHaveText(/夏禾.*不支持参考图/);
     await expect(page.getByRole("button",{name:"生成视频",exact:true})).toBeDisabled();
-    await model.selectOption({label:"环境 · 影棚"});
-    await page.getByLabel("生成音轨").check();
+    await chooseOption(page, "生成模型", "环境 · 影棚");
+    await page.getByRole("checkbox", { name: "生成音轨" }).press("Space");
+    await expect(page.getByRole("checkbox", { name: "生成音轨" })).toBeChecked();
     await expect(page.getByLabel("夏禾发声")).toBeDisabled();
     await expect(page.getByLabel("模型收到的文字")).toHaveText("夏禾（图 1）");
     await page.getByRole("button",{name:"生成视频",exact:true}).click();

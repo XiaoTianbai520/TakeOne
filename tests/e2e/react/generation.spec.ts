@@ -1,3 +1,4 @@
+import { chooseOption } from "./selection";
 import { createServer, type ServerResponse } from "node:http";
 import { expect, test } from "@playwright/test";
 import { configuredMember } from "./account";
@@ -40,13 +41,13 @@ test("画布文生图预览、重放、刷新、候选和主动重试", async ({
     const saved = () => expect(page.getByText("已保存", { exact: true })).toBeVisible();
     await button("添加图片生成节点").click();
     await button("编辑图片生成").click();
-    await page.getByLabel("生成模型").selectOption({ label: "绘图 · 场景" });
+    await chooseOption(page, "生成模型", "绘图 · 场景");
     const generate = button("生成图片");
     await expect(generate).toBeDisabled();
     const prompt = "  车站 @夏禾，\n夜色 #1 <图片 1>  ".repeat(120);
     await page.getByLabel("原始提示词").fill(prompt);
-    await page.getByLabel("分辨率").selectOption("2K");
-    await page.getByLabel("画面比例").selectOption("16:9");
+    await chooseOption(page, "分辨率", "2K");
+    await chooseOption(page, "画面比例", "16:9");
     const count = page.getByLabel("请求张数");
     await count.fill("101");
     await expect(generate).toBeDisabled();
@@ -159,7 +160,7 @@ test("画布文生图菜单创建、浅色预览、丢失响应后按项目恢�
     await page.getByLabel("画布", { exact: true }).dblclick({ position: { x: 460, y: 300 } });
     await page.getByRole("menuitem", { name: "图片生成" }).click();
     await button("编辑图片生成").click();
-    await page.getByLabel("生成模型").selectOption({ label: "单图 · 独幅" });
+    await chooseOption(page, "生成模型", "单图 · 独幅");
     await expect(page.getByLabel("请求张数")).toBeDisabled();
     await page.getByLabel("原始提示词").fill("光");
     await page.getByText("模型输入预览").click();

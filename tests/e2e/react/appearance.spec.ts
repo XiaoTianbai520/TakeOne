@@ -22,6 +22,10 @@ for (const [width, height] of [[1280, 720], [1600, 960], [2560, 1440]]) {
     await expect(dialog).toBeInViewport({ ratio: 1 });
     await page.screenshot({ path: ".tmp/react/dark-" + width + ".png", animations: "disabled" });
     await expect(dialog.getByText("系统管理")).toHaveCount(0);
+    await dialog.getByRole("button", { name: "使用帮助" }).click();
+    await expect(dialog.getByRole("heading", { level: 1, name: "TakeOne 使用手册" })).toBeVisible();
+    await expect(dialog.getByRole("heading", { name: /从首页完成第一件作品/ })).toBeVisible();
+    await dialog.getByRole("button", { name: "外观" }).click();
     const body = page.locator("body");
     await expect(body).toHaveCSS("background-color", "rgb(13, 13, 13)");
     await expect(dialog.getByRole("radio", { name: "深色" })).toBeChecked();

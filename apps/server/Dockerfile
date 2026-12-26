@@ -3,8 +3,7 @@
 # 前后端分离部署使用 `docker build --target backend`，不构建、也不打包前端产物。
 FROM oven/bun:1.3.14 AS web-build
 WORKDIR /app
-COPY package.json bun.lock tsconfig.base.json postcss.config.ts ./
-COPY patches ./patches
+COPY package.json bun.lock tsconfig.base.json ./
 COPY packages ./packages
 COPY apps/web ./apps/web
 ARG BUN_TARBALL_REGISTRY=""

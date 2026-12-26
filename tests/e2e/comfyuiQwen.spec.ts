@@ -1,6 +1,6 @@
 import { createServer } from "node:http";
 import { expect, test } from "@playwright/test";
-import { installCreatorPresets } from "./comfyuiPresetFixture";
+import { installCreatorPresets, openGenerator } from "./comfyuiPresetFixture";
 
 const validPng = Buffer.from([
   0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
@@ -125,19 +125,6 @@ test.afterAll(() => {
 
 test("ComfyUI Qwen 两种工作流预设安装与画布生成", async ({ page }) => {
   const instanceId = await installCreatorPresets(page, comfyUrl, "qwenImage21", 2);
-  const workflowsDialog = page.getByRole("dialog", { name: /ComfyUI 工作流/ });
-  await expect(workflowsDialog).toBeVisible();
-  await expect(workflowsDialog.locator(".workflowCard", { hasText: "qwenImage21Text" })).toBeVisible();
-  await expect(workflowsDialog.locator(".workflowCard", { hasText: "qwenImage21Edit" })).toBeVisible();
-
-  await workflowsDialog.getByRole("button", { name: "安装内置预设" }).click();
-  const presetDialog = page.getByRole("dialog", { name: /安装内置预设/ });
-  await expect(presetDialog).toBeVisible();
-  await expect(presetDialog.locator(".presetRow[data-preset-id='qwenImage21Text']")).toBeVisible();
-  await expect(presetDialog.locator(".presetRow[data-preset-id='qwenImage21Edit']")).toBeVisible();
-  await presetDialog.getByRole("button", { name: "关闭", exact: true }).click();
-
-  // 新建项目并写入包含[instanceId,"qwenImage21Text"] 引用的既有画布文件
   const createProjRes = await page.request.post("/api/workspaces/projects", {
     data: { name: "Qwen画布验证" },
   });
@@ -157,7 +144,6 @@ test("ComfyUI Qwen 两种工作流预设安装与画布生成", async ({ page })
           size: "1K",
           ratio: "21:9",
           prompt: "一辆红色复古玩具汽车停在浅色木桌上",
-          promptModel: [[{ type: "Write", text: "一辆红色复古玩具汽车停在浅色木桌上" }]],
           outputs: {},
         },
       },
@@ -176,21 +162,11 @@ test("ComfyUI Qwen 两种工作流预设安装与画布生成", async ({ page })
   await expect(writeCanvasRes).toBeOK();
 
   // 在浏览器中打开该既有画布 -> 选中节点 -> 无需重新选择模型即可识别并直接点击「生成图片」
-  await page.goto("/#/home");
-  await page.reload();
-  await page.getByText("Qwen画布验证").first().click();
-  await expect(page.locator(".vue-flow__pane")).toBeVisible({ timeout: 15000 });
-
-  const imageNode = page.locator(".vue-flow__node-imageGenerationNode").first();
-  await expect(imageNode).toBeVisible({ timeout: 15000 });
-  await imageNode.click();
-
-  // 下拉框已自动解析并显示 Qwen 2.1 文生图，而非「暂不可用」
-  await expect(page.getByText(/暂不可用/)).toHaveCount(0);
-  await expect(imageNode.locator(".promptCard .el-select.modelSelect")).toContainText("Qwen 2.1 文生图");
+  await page.goto("/#/workspace?projectId=" + project.id);
+  const first = await openGenerator(page, "图片", "Qwen 2.1 文生图");
 
   const promptsBefore = submittedPrompts.length;
-  await imageNode.getByRole("button", { name: "生成图片", exact: true }).click();
+  await first.getByRole("button", { name: "生成图片", exact: true }).click();
 
   // 验证模拟 ComfyUI 收到精确的 Qwen 节点图（1K + 21:9 => 1568x672）并且节点渲染生成的 PNG 图片
   await expect.poll(() => submittedPrompts.length, { timeout: 20000 }).toBeGreaterThan(promptsBefore);
@@ -203,5 +179,5 @@ test("ComfyUI Qwen 两种工作流预设安装与画布生成", async ({ page })
   expect(submitted?.prompt?.["5"]?.inputs?.height).toBe(672);
   expect(submitted?.prompt?.["9"]?.class_type).toBe("SaveImage");
 
-  await expect(imageNode.locator(".imageContent img")).toBeVisible({ timeout: 20000 });
+  await expect(first.getByRole("img", { name: "当前结果" })).toBeVisible({ timeout: 20000 });
 });

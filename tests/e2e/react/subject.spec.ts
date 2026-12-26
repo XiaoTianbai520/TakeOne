@@ -1,3 +1,4 @@
+import { chooseOption } from "./selection";
 import { createServer } from "node:http";
 import { expect, test, type Page } from "@playwright/test";
 import { configuredMember } from "./account";
@@ -175,7 +176,7 @@ test("图片主体通过拖线固定已选生成图",async ({page}) => {
     await button(page,"取消").click();
     // 已选产物仍由主体持有，再次生成只改变上游选中结果。
     await button(page,"编辑图片生成").click();
-    await page.getByLabel("生成模型").selectOption({label:"图 · 测试"});
+    await chooseOption(page, "生成模型", "图 · 测试");
     await page.getByRole("textbox",{name:"原始提示词"}).fill("回眸");
     await button(page,"生成图片").click();
     const replacement = async () => (await read()).nodes[1].data.outputs.image.value.assetId;

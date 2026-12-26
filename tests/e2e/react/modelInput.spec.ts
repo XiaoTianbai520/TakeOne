@@ -1,3 +1,4 @@
+import { chooseOption } from "./selection";
 import { expect, test } from "@playwright/test";
 import { dressScene, recordingProvider } from "./modelInput";
 
@@ -6,13 +7,13 @@ test("主体模型输入逐项对应真实请求，保留固定图片、重复�
   try {
     await dressScene(page, "subject_input_93", provider.baseUrl);
     await page.getByRole("button",{name:"编辑图片生成"}).click();
-    await page.getByLabel("生成模型").selectOption({label:"水彩 · 画室"});
+    await chooseOption(page, "生成模型", "水彩 · 画室");
     const preview = page.getByLabel("模型收到的文字");
     await expect(preview).toBeHidden();
     await page.getByText("模型输入预览").click();
     const text = "插画 夏禾（图 1、图 2，短发）穿青衣（图 3、图 4），夏禾（图 1、图 2，短发）回眸";
     await expect(preview).toHaveText(text + " · 1:1", {timeout:6000});
-    await page.getByLabel("画面比例").selectOption("4:3");
+    await chooseOption(page, "画面比例", "4:3");
     await expect(preview).toHaveText(text + " · 4:3");
     const images = [];
     for (const name of ["图 1 · 夏禾 · 主图", "图 2 · 夏禾 · 辅助图 1", "图 3 · 青衣 · 主图", "图 4 · 青衣 · 辅助图 1"]) {
@@ -38,7 +39,7 @@ test("主体模型输入超过三张上限时保留四图、说明来源且无�
     const { read, prompt } = await dressScene(page,"subject_limit_93",provider.baseUrl);
     await page.getByRole("button",{name:"编辑图片生成"}).click();
     const response = page.waitForResponse(r => r.url().endsWith("/api/ai/media/preview"));
-    await page.getByLabel("生成模型").selectOption({label:"速写 · 画室"},{timeout:5000});
+    await chooseOption(page, "生成模型", "速写 · 画室");
     await page.getByText("模型输入预览").click();
     const preview = await response;
     const body = preview.request().postDataJSON();

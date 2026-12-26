@@ -67,7 +67,8 @@ test("自主任务在关闭浏览器会话后继续，重开可看结果并停�
     await page.getByRole("textbox", { name: "消息", exact: true }).fill("私人指令，创建三个镜头");
     await button("自主模式").click();
     await page.getByLabel("图片次数").fill("3");
-    await page.getByLabel("音频不限").check();
+    await page.getByRole("checkbox", { name: "音频不限" }).press("Space");
+    await expect(page.getByRole("checkbox", { name: "音频不限" })).toBeChecked();
     await expect(button("启动自主任务")).toBeInViewport();
     await page.screenshot({ path: ".tmp/authorization103.png" });
     const submitted = page.waitForResponse(r => r.url().endsWith("/api/agent/tasks") && r.request().method() === "POST");

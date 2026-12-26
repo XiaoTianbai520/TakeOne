@@ -1,3 +1,4 @@
+import { chooseOption } from "./react/selection";
 import { createServer } from "node:http";
 import { expect, test } from "@playwright/test";
 import { loginOrBootstrapAdmin } from "./e2eAdmin";
@@ -194,131 +195,57 @@ test("ComfyUI 动态绑定与多参考工作流：界面配置派生绑定并在
   const audioWfId = ((await audioDraftRes.json()) as { data: { id: string } }).data.id;
   await expect(await page.request.post(`/api/comfyui/workflows/${audioWfId}/publish`, { data: {} })).toBeOK();
 
-  // 1. 在设置界面通过编辑器导入并配置带有 derived 派生算子与自定义参数的视频工作流
   await page.goto("/#/home");
-  await page.reload();
-  await page.getByRole("button", { name: "设置", exact: true }).click();
-  await page.getByRole("button", { name: "媒体模型供应商", exact: true }).click();
-
-  const card = page.locator(".instanceCard", { hasText: "E2E 动态绑定实例" });
-  await expect(card).toBeVisible();
-  await card.getByRole("button", { name: "管理工作流" }).click();
-
-  const workflowsDialog = page.getByRole("dialog", { name: /ComfyUI 工作流：E2E 动态绑定实例/ });
-  await expect(workflowsDialog).toBeVisible();
-  await workflowsDialog.getByRole("button", { name: "导入 ComfyUI API JSON" }).click();
-
-  const editorDialog = page.getByRole("dialog", { name: /导入 ComfyUI 工作流 JSON/ });
-  await expect(editorDialog).toBeVisible();
-  await editorDialog.getByRole("textbox", { name: "工作流名称" }).fill("E2E 动态帧率视频");
-  await editorDialog.getByRole("textbox", { name: "媒体模型 ID" }).fill("e2eDynamicVideo");
-
-  // 切换媒体类型为视频
-  await editorDialog.locator(".metaGrid .el-select").first().click();
-  await page.getByRole("option", { name: "视频 (video)" }).click();
-
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  await button("设置").click();
+  await button("ComfyUI").click();
+  await page.getByRole("article", { name: "E2E 动态绑定实例" }).getByRole("button", { name: "管理工作流" }).click();
+  await button("导入 ComfyUI API JSON").click();
+  await page.getByLabel("工作流名称").fill("E2E 动态帧率视频");
+  await page.getByLabel("媒体模型 ID").fill("e2eDynamicVideo");
+  await chooseOption(page, "媒体类型", "视频");
   const videoGraph = JSON.stringify({
     "5": { class_type: "MiniMaxH3ImageToVideo", inputs: { prompt: "", width: 608, height: 352, length: 124 } },
     "7": { class_type: "BasicScheduler", inputs: { steps: 20 } },
     "14": { class_type: "SaveVideo", inputs: { video: ["5", 0], filename_prefix: "e2eVid" } },
   }, null, 2);
-  await editorDialog.getByRole("textbox", { name: "ComfyUI API JSON" }).fill(videoGraph);
-  await expect(editorDialog.getByText("已识别 3 个 API 节点")).toBeVisible();
-
-  await editorDialog.getByRole("textbox", { name: "支持时长" }).fill("5, 8");
-
-  // 添加自定义参数 profile (select: official, turbo4, default turbo4)
-  await editorDialog.getByRole("button", { name: "添加参数" }).click();
-  await editorDialog.getByRole("textbox", { name: "自定义参数名", exact: true }).fill("profile");
-  await editorDialog.getByRole("textbox", { name: "自定义参数名称", exact: true }).fill("加速档位");
-  await editorDialog.locator(".paramRow .el-select").first().click();
-  await page.getByRole("option", { name: "下拉 (select)" }).click();
-  await editorDialog.getByRole("textbox", { name: "自定义参数默认值", exact: true }).fill("turbo4");
-  await editorDialog.getByRole("textbox", { name: "下拉选项", exact: true }).fill("official, turbo4");
-
-  // 绑定 1：5.prompt <- prompt
-  await editorDialog.getByRole("button", { name: "添加绑定" }).click();
-  const bindingCards = editorDialog.locator(".bindingCard");
-  await bindingCards.nth(0).locator(".bindingRow .el-select").nth(0).click();
-  await page.getByRole("option", { name: "#5 MiniMaxH3ImageToVideo" }).click();
-  await bindingCards.nth(0).locator(".bindingRow .el-select").nth(1).click();
-  await page.getByRole("option", { name: "prompt", exact: true }).click();
-
-  // 绑定 2：5.length <- derived durationToFrames (17k+5 网格)
-  await editorDialog.getByRole("button", { name: "添加绑定" }).click();
-  await bindingCards.nth(1).locator(".bindingRow .el-select").nth(0).click();
-  await page.getByRole("option", { name: "#5 MiniMaxH3ImageToVideo" }).click();
-  await bindingCards.nth(1).locator(".bindingRow .el-select").nth(1).click();
-  await page.getByRole("option", { name: "length", exact: true }).click();
-  await bindingCards.nth(1).locator(".bindingRow .el-select").nth(2).click();
-  await page.getByRole("option", { name: "派生计算", exact: true }).click();
-  await bindingCards.nth(1).locator(".bindingRow .el-select").nth(3).click();
-  await page.getByRole("option", { name: /durationToFrames/ }).click();
-
-  // 绑定 3：7.steps <- derived mapLookup (official:20, turbo4:4)
-  await editorDialog.getByRole("button", { name: "添加绑定" }).click();
-  await bindingCards.nth(2).locator(".bindingRow .el-select").nth(0).click();
-  await page.getByRole("option", { name: "#7 BasicScheduler" }).click();
-  await bindingCards.nth(2).locator(".bindingRow .el-select").nth(1).click();
-  await page.getByRole("option", { name: "steps", exact: true }).click();
-  await bindingCards.nth(2).locator(".bindingRow .el-select").nth(2).click();
-  await page.getByRole("option", { name: "派生计算", exact: true }).click();
-  await bindingCards.nth(2).locator(".bindingRow .el-select").nth(3).click();
-  await page.getByRole("option", { name: /mapLookup/ }).click();
-  await bindingCards.nth(2).getByRole("textbox", { name: "派生参数 JSON" }).fill(
-    JSON.stringify({ source: "custom.profile", map: { official: 20, turbo4: 4 }, fallback: 20 }),
-  );
-
-  // 发布版本
-  await editorDialog.getByRole("button", { name: "发布版本" }).click();
-  await expect(editorDialog).toBeHidden();
-  await expect(workflowsDialog.locator(".workflowCard", { hasText: "E2E 动态帧率视频" })).toBeVisible();
-
-  // 2. 关闭设置弹窗并新建项目进入画布，验证视频节点的动态自定义参数与派生帧数生效
-  await page.keyboard.press("Escape");
-  await page.keyboard.press("Escape");
-  await page.goto("/#/home");
-  await page.reload();
-  await page.getByRole("button", { name: "新建项目", exact: true }).click();
-  const createDialog = page.getByRole("dialog", { name: "新建项目" });
-  await createDialog.getByRole("textbox").fill("动态绑定画布项目");
-  await createDialog.getByRole("button", { name: "创建" }).click();
-  await expect(page.locator(".vue-flow__pane")).toBeVisible();
-  const canvasPicker = page.getByRole("button", { name: "切换画布" });
-  await expect(canvasPicker).toBeEnabled({ timeout: 15000 });
-  await expect(canvasPicker).toContainText("画布1", { timeout: 15000 });
-
-  // 收起默认停靠展开的 Agent 面板，避免遮挡画布右侧生成的音频节点操作按钮。
-  const closeAgent = page.locator("#agentPanel").getByRole("button", { name: "关闭对话" });
-  if (await closeAgent.isVisible()) await closeAgent.click();
-
-  // 添加视频生成节点
-  const pane = page.locator(".vue-flow__pane");
-  await pane.dblclick({ position: { x: 160, y: 180 } });
-  const videoMenuItem = page.getByRole("menuitem", { name: "视频生成", exact: true });
-  await expect(videoMenuItem).toBeVisible();
-  await videoMenuItem.click();
-  const videoNode = page.locator(".vue-flow__node-videoGenerationNode").first();
-  await expect(videoNode).toBeVisible();
-  await videoNode.click();
-
-  // 打开视频设置弹窗，验证自定义参数「加速档位」并切换时长为 8 秒
-  await videoNode.locator(".promptCard .el-select.modelSelect").click();
-  await page.getByRole("option", { name: "E2E 动态帧率视频" }).click();
-  const videoSettingsBtn = page.getByRole("button", { name: "视频生成设置" });
-  await expect(videoSettingsBtn).toBeEnabled();
-  await videoSettingsBtn.click();
-  await expect(page.getByText("工作流参数")).toBeVisible();
-  await expect(page.getByText("加速档位")).toBeVisible();
-  await page.locator(".generationSettings .outputField .el-select").first().click();
-  await page.getByRole("option", { name: "8秒", exact: true }).click();
-  await videoSettingsBtn.click();
-
-  // 输入提示词并点击生成视频
-  const promptArea = page.locator(".promptCard .el-textarea__inner, .promptCard [contenteditable='true']").first();
-  await promptArea.click();
-  await page.keyboard.type("赛博雨夜镜头推进");
-
+  await page.getByLabel("ComfyUI API JSON", { exact: true }).fill(videoGraph);
+  await page.getByText("通用参数 · 提示词、尺寸、时长与音色").click();
+  await page.getByLabel("通用参数 JSON").fill(JSON.stringify({
+    prompt: { enabled: true, required: true }, supportedDurations: [5, 8],
+  }));
+  await button("添加参数").click();
+  await page.getByLabel("参数名", { exact: true }).fill("profile");
+  await page.getByLabel("显示名称", { exact: true }).fill("加速档位");
+  await chooseOption(page, "参数类型", "下拉");
+  await page.getByLabel("默认值", { exact: true }).fill("turbo4");
+  await page.getByLabel("下拉选项 JSON 数组").fill(JSON.stringify(["official", "turbo4"]));
+  for (const [index, node, input, config] of [
+    [1, "#5 MiniMaxH3ImageToVideo", "prompt", null],
+    [2, "#5 MiniMaxH3ImageToVideo", "length", { operator: "durationToFrames", params: { source: "duration", mode: "grid", fps: 24, step: 17, offset: 5 } }],
+    [3, "#7 BasicScheduler", "steps", { operator: "mapLookup", params: { source: "custom.profile", map: { official: 20, turbo4: 4 }, fallback: 20 } }],
+  ] as const) {
+    await button("添加绑定").click();
+    await chooseOption(page, "目标节点 " + index, node);
+    await chooseOption(page, "节点输入 " + index, input);
+    if (config) {
+      await chooseOption(page, "绑定方式 " + index, "派生计算");
+      await page.getByLabel("绑定配置 " + index).fill(JSON.stringify(config));
+    } else await page.getByLabel("输入来源 1").fill("prompt");
+  }
+  await button("保存并验证").click();
+  await expect(page.getByText("验证通过", { exact: true })).toBeVisible();
+  await button("发布版本").click();
+  await expect(page.getByRole("article", {name: "E2E 动态帧率视频"})).toContainText("已发布 v1");
+  const created = await page.request.post("/api/workspaces/projects", { data: { name: "动态绑定画布项目" } });
+  await expect(created).toBeOK();
+  await page.goto("/#/workspace?projectId=" + (await created.json()).data.id);
+  await button("添加视频生成节点").click();
+  await button("编辑视频生成").click();
+  await chooseOption(page, "生成模型", /E2E 动态帧率视频/);
+  await expect(page.getByRole("button", { name: /加速档位/ })).toContainText("turbo4");
+  await chooseOption(page, "时长", "8 秒");
+  await page.getByLabel("原始提示词").fill("赛博雨夜镜头推进");
   const beforeCount = submittedPrompts.length;
   await page.getByRole("button", { name: "生成视频", exact: true }).click();
 
@@ -329,31 +256,14 @@ test("ComfyUI 动态绑定与多参考工作流：界面配置派生绑定并在
   expect(submitted?.prompt?.["5"]?.inputs?.length).toBe(192);
   expect(submitted?.prompt?.["7"]?.inputs?.steps).toBe(4);
 
-  // 3. 添加音频生成节点，验证缺少必填参考音频时提交前即弹出清晰错误提示（不提交到 ComfyUI）
-  await expect(canvasPicker).toBeEnabled();
-  await pane.dblclick({ position: { x: 900, y: 180 } });
-  const audioMenuItem = page.getByRole("menuitem", { name: "音频生成", exact: true });
-  await expect(audioMenuItem).toBeVisible();
-  await audioMenuItem.click();
-  const audioNode = page.locator(".vue-flow__node-audioGenerationNode").first();
-  await expect(audioNode).toBeVisible();
-  await audioNode.click();
-
-  await audioNode.locator(".promptCard .el-select.modelSelect").click();
-  await page.getByRole("option", { name: "E2E 条件声音克隆" }).click();
-  const audioSettingsBtn = page.getByRole("button", { name: "音频生成设置" });
-  await expect(audioSettingsBtn).toBeEnabled();
-  await audioSettingsBtn.click();
-  await expect(page.getByText("参考转写")).toBeVisible();
-  await expect(page.getByText("克隆强度")).toBeVisible();
-  await audioSettingsBtn.click();
-
-  const audioPromptArea = page.locator(".promptCard .el-textarea__inner, .promptCard [contenteditable='true']").last();
-  await audioPromptArea.click();
-  await page.keyboard.type("没有参考音频的克隆尝试");
-
-  const promptsBeforeAudio = submittedPrompts.length;
-  await page.getByRole("button", { name: "生成音频", exact: true }).click();
-  await expect(page.getByText(/缺少必填参考素材：参考音频/)).toBeVisible({ timeout: 10000 });
-  expect(submittedPrompts.length).toBe(promptsBeforeAudio);
+  await button("关闭编辑").click();
+  await button("添加音频生成节点").click();
+  await button("编辑音频生成").click();
+  await chooseOption(page, "生成模型", /E2E 条件声音克隆/);
+  await expect(page.getByLabel("参考转写")).toBeVisible();
+  await expect(page.getByLabel("克隆强度")).toBeVisible();
+  await page.getByLabel("原始提示词").fill("缺少参考原声。");
+  await expect(page.getByRole("alert")).toContainText(/参考音频|音频参考/);
+  await expect(button("生成音频")).toBeDisabled();
+  expect(submittedPrompts).toHaveLength(beforeCount + 1);
 });

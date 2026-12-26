@@ -26,7 +26,7 @@ if (pathToFileURL(process.argv[1]).href === import.meta.url) {
   const files = execFileSync("git", ["ls-files", "-co", "--exclude-standard", "-z"],
     { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 });
   for (const path of files.split("\0")) {
-    if (!/(\.(java|ts|js|mjs|vue|json|md|sql|ya?ml|properties|sh|example|html)|Dockerfile|Jenkinsfile)$/.test(path)) continue;
+    if (!/(\.(java|tsx?|jsx?|mjs|vue|json|md|sql|ya?ml|properties|sh|example|html)|Dockerfile|Jenkinsfile)$/.test(path)) continue;
     for (const hit of violations(path, readFileSync(path, "utf8"))) {
       console.error("ADR 0008", hit);
       process.exitCode = 1;

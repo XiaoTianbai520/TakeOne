@@ -1,6 +1,6 @@
 import { createServer } from "node:http";
 import { expect, test } from "@playwright/test";
-import { installCreatorPresets } from "./comfyuiPresetFixture";
+import { installCreatorPresets, openGenerator } from "./comfyuiPresetFixture";
 
 function buildMinimalWav(): Buffer {
   const sampleRate = 24000;
@@ -230,21 +230,6 @@ test.afterAll(() => {
 
 test("ComfyUI Breeze TTS 三种预设安装、音频画布生成与参考音频克隆", async ({ page }) => {
   const instanceId = await installCreatorPresets(page, comfyUrl, "breezeTts", 3);
-  const workflowsDialog = page.getByRole("dialog", { name: /ComfyUI 工作流/ });
-  await expect(workflowsDialog).toBeVisible();
-  await expect(workflowsDialog.locator(".workflowCard", { hasText: "breezeTtsDesign" })).toBeVisible();
-  await expect(workflowsDialog.locator(".workflowCard", { hasText: "breezeTtsClone" })).toBeVisible();
-  await expect(workflowsDialog.locator(".workflowCard", { hasText: "breezeTtsDirection" })).toBeVisible();
-
-  await workflowsDialog.getByRole("button", { name: "安装内置预设" }).click();
-  const presetDialog = page.getByRole("dialog", { name: /安装内置预设/ });
-  await expect(presetDialog).toBeVisible();
-  await expect(presetDialog.locator(".presetRow[data-preset-id='breezeTtsDesign']")).toBeVisible();
-  await expect(presetDialog.locator(".presetRow[data-preset-id='breezeTtsClone']")).toBeVisible();
-  await expect(presetDialog.locator(".presetRow[data-preset-id='breezeTtsDirection']")).toBeVisible();
-  await presetDialog.getByRole("button", { name: "关闭", exact: true }).click();
-
-  // 创建项目，写入参考音频与包含[instanceId,"breezeTtsDesign"] 和 [instanceId,"breezeTtsDirection"] 节点的画布
   const createProjRes = await page.request.post("/api/workspaces/projects", {
     data: { name: "Breeze音频画布验证" },
   });
@@ -286,7 +271,6 @@ test("ComfyUI Breeze TTS 三种预设安装、音频画布生成与参考音频�
           sampleRate: 24000,
           format: "wav",
           prompt: "欢迎收听 TakeOne 声音设计测试。",
-          promptModel: [[{ type: "Write", text: "欢迎收听 TakeOne 声音设计测试。" }]],
           outputs: {},
         },
       },
@@ -302,8 +286,8 @@ test("ComfyUI Breeze TTS 三种预设安装、音频画布生成与参考音频�
           sampleRate: 24000,
           format: "mp3",
           referenceAudioTranscript: "参考原声台词文本",
-          prompt: "嘘，别说话，安静听。",
-          promptModel: [[{ type: "Write", text: "嘘，别说话，安静听。" }]],
+          prompt: "@参考原声 嘘，别说话，安静听。",
+          mentions: [{ sourceId: "ref-audio-1", start: 0, end: 5 }],
           outputs: {},
         },
       },
@@ -326,20 +310,11 @@ test("ComfyUI Breeze TTS 三种预设安装、音频画布生成与参考音频�
   )).toBeOK();
 
   // 打开画布 -> 选中声音设计节点 -> 无需重选模型直接生成，验证 BreezeTTS2VoiceDesign 图与音频产物渲染
-  await page.goto("/#/home");
-  await page.reload();
-  await page.getByText("Breeze音频画布验证").first().click();
-  await expect(page.locator(".vue-flow__pane")).toBeVisible({ timeout: 15000 });
-
-  const designNode = page.locator(".vue-flow__node-audioGenerationNode").first();
-  await expect(designNode).toBeVisible({ timeout: 15000 });
-  await designNode.click();
-
-  await expect(page.getByText(/暂不可用/)).toHaveCount(0);
-  await expect(designNode.locator(".promptCard .el-select.modelSelect")).toContainText("Breeze 声音设计");
+  await page.goto("/#/workspace?projectId=" + project.id);
+  const first = await openGenerator(page, "音频", "Breeze 声音设计");
 
   const promptsBeforeDesign = submittedPrompts.length;
-  await designNode.getByRole("button", { name: "生成音频", exact: true }).click();
+  await first.getByRole("button", { name: "生成音频", exact: true }).click();
   await expect.poll(() => submittedPrompts.length, { timeout: 20000 }).toBeGreaterThan(promptsBeforeDesign);
 
   const designPrompt = submittedPrompts[submittedPrompts.length - 1]?.prompt;
@@ -351,17 +326,12 @@ test("ComfyUI Breeze TTS 三种预设安装、音频画布生成与参考音频�
   expect(designPrompt?.["9"]?.class_type).toBe("SaveAudioAdvanced");
   expect(designPrompt?.["9"]?.inputs?.format).toBe("flac");
 
-  await expect(designNode.locator(".audioPreview")).toBeVisible({ timeout: 20000 });
-
-  // 选中声音导演节点（连线了参考音频并带参考逐字稿）-> 生成，验证上传参考音频、跳过 Whisper 并提交 BreezeTTS2VoiceDirection
-  await page.locator(".vue-flow__pane").click({ position: { x: 30, y: 120 } });
-  const directionNode = page.locator(".vue-flow__node-audioGenerationNode").nth(1);
-  await directionNode.click();
-  await expect(directionNode.locator(".promptCard .el-select.modelSelect")).toContainText("Breeze 声音导演");
-
+  await expect(first.locator("audio")).toBeAttached({ timeout: 20000 });
+  await first.getByRole("button", { name: "关闭编辑" }).click();
+  const second = await openGenerator(page, "音频", "Breeze 声音导演", 1);
   const uploadsBeforeDir = uploadCount;
   const promptsBeforeDir = submittedPrompts.length;
-  await directionNode.getByRole("button", { name: "生成音频", exact: true }).click();
+  await second.getByRole("button", { name: "生成音频", exact: true }).click();
   await expect.poll(() => submittedPrompts.length, { timeout: 20000 }).toBeGreaterThan(promptsBeforeDir);
   expect(uploadCount).toBeGreaterThan(uploadsBeforeDir);
 
@@ -376,5 +346,5 @@ test("ComfyUI Breeze TTS 三种预设安装、音频画布生成与参考音频�
   expect(dirPrompt?.["9"]?.inputs?.format).toBe("mp3");
   expect(dirPrompt?.["9"]?.inputs?.["format.quality"]).toBe("V0");
 
-  await expect(directionNode.locator(".audioPreview")).toBeVisible({ timeout: 20000 });
+  await expect(second.locator("audio")).toBeAttached({ timeout: 20000 });
 });
