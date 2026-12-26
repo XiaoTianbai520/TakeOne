@@ -27,4 +27,14 @@ GET /api/agent/tasks?projectId= 查询当前账号在项目中的自主任务，
 
 运行 bun run build:react 后以 bun run test:react:built "-De2e.grep=自主任务" 验证。测试启动本机 HTTP 替身，关闭整个浏览器上下文，再以新会话登录检查进度和停止后的真实请求数量。
 
+## 并发计次与追加
+
+自主模式可调用 subAgent({ tasks: [{ name, task, role? }] }) 并行处理独立镜头。主、子助手复用 AutonomousRunner.agent 的授权、工具和角色白名单。子助手不再委派，工作区并发限制与普通模式共用。generateMediaBatch 内部保持顺序，独立分支可以同时生成。图片按请求的 n 占用，未传时为 1，视频和音频按请求各 1 份。排队只预留，HTTP 与 ComfyUI 提交前写 dispatched_at 计次，提交后失败仍计次。停止会取消所有尚未提交的步骤，已提交的继续显示真实结果。
+
+POST /api/agent/tasks/{id}/extend 接收 { projectId, mediaType, amount, idempotencyKey }，发起人可为运行中或等待追加的任务追加一种类型的正整数次数。幂等键为 UUID，网络重发沿用原键和参数。限额按类别独立，只有创建任务时可显式选择不限。追加与预留在同一数据库事务持有父任务锁，按原步骤顺序选取该类可负担且从未提交的步骤，不重跑编排。服务器和模型服务须保持运行。GET 返回的 steps 中 quantity 为请求份数，used 为已提交份数，父任务 paused 表示编排已退出且仍有步骤等待追加。
+
+扩展自主选材或组装时，主、子助手工具在 AutonomousRunner.agent 同一处注册。校验、预览、搜索和草稿操作不调用生成服务。非额度原因暂停的步骤保留 awaiting_quota=false，追加不会重试它们。重新提交失败镜头须新建 Shot，恢复已有任务只能用原键。AutonomousRunner.generateOne 持画布锁准备、验证和提交，释放后等待供应商，回写时重新获取画布锁并核对版本。不要把等待生成放在画布锁或 PostgreSQL 事务内。
+
+运行 bun run test:react:built "-De2e.grep=自主任务" 覆盖四张图、独立音视频、并行子助手争用、并发追加、授权隔离与停止在途请求。
+
 自主镜头有画布提及时，AutonomousCanvas.prepare 写入原文、提及和输入边，AutonomousRunner.generateOne 在提交前调用 MediaTaskService.preview 和 requireReady()，再合并 fields。超限步骤保留草稿及原因，没有派发就不计次，后续独立步骤可继续。浏览器回归见 tests/e2e/react/modelInput.spec.ts。

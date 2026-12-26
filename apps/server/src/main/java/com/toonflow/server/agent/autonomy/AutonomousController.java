@@ -77,6 +77,25 @@ public class AutonomousController {
         return ApiResponse.success(id);
     }
 
+    @PostMapping("/{id}/extend")
+    public ApiResponse<UUID> extend(@PathVariable UUID id, HttpServletRequest request) throws IOException {
+        var body = requests.object(requests.body(request, 1024));
+        var access = guard.requireProject(ProxyRequests.projectId(body), request);
+        var type = body.path("mediaType").asText("");
+        var amount = body.path("amount");
+        if (body.size() != 4 || !List.of("image", "video", "audio").contains(type)
+                || !amount.isInt() || amount.intValue() <= 0 || !validKey(body)) {
+            throw new BusinessException(400, "请选择一种媒体并填写要追加的正整数次数", null);
+        }
+        var key = UUID.fromString(body.get("idempotencyKey").textValue());
+        store.extend(access, id, key, type, amount.intValue()).ifPresent(runner::resume);
+        return ApiResponse.success(id);
+    }
+
+    private static boolean validKey(JsonNode body) {
+        return body.path("idempotencyKey").asText("").matches("[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}");
+    }
+
     private static void validate(JsonNode body) {
         if (body.propertyStream().anyMatch(e -> !FIELDS.contains(e.getKey()))
                 || !body.path("projectId").isIntegralNumber()
@@ -86,7 +105,7 @@ public class AutonomousController {
                 || body.has("sessionFile") && !text(body, "sessionFile", 128)
                 || body.has("thinkingLevel") && (!text(body, "thinkingLevel", 16)
                     || !Set.of("off", "low", "medium", "high").contains(body.get("thinkingLevel").textValue()))
-                || !body.path("idempotencyKey").asText("").matches("[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}")) {
+                || !validKey(body)) {
             throw new BusinessException(400, "请检查自主任务、模型与画布参数", null);
         }
         JsonNode limits = body.path("limits");

@@ -17,6 +17,10 @@ public class AutonomousDispatch {
 
     @Transactional
     public void claim(MediaGenerationTask task) {
+        var n = task.getRequestPayload().get("n");
+        if (n != null && (!"image".equals(task.getMediaType()) || !n.isInt() || n.intValue() < 1)) {
+            throw new BusinessException(400, "生成份数无效，未提交", null);
+        }
         var parents = jdbc.queryForList("""
                 SELECT t.id FROM autonomous_task t
                 JOIN autonomous_step s ON s.task_id=t.id
@@ -29,8 +33,10 @@ public class AutonomousDispatch {
                 task.getIdempotencyKey(), task.getMediaType());
         if (parents.isEmpty() || jdbc.update("""
                 UPDATE autonomous_step SET dispatched_at=now(), media_task_id=?
-                WHERE task_id=? AND request_key=? AND dispatched_at IS NULL
-                """, task.getId(), parents.getFirst(), task.getIdempotencyKey()) != 1) {
+                WHERE task_id=? AND request_key=? AND dispatched_at IS NULL AND status='running'
+                  AND quantity=? AND (media_task_id IS NULL OR media_task_id=?)
+                """, task.getId(), parents.getFirst(), task.getIdempotencyKey(),
+                n == null ? 1 : n.intValue(), task.getId()) != 1) {
             throw new BusinessException(499, "自主任务已停止或授权失效，未再次提交", null);
         }
     }

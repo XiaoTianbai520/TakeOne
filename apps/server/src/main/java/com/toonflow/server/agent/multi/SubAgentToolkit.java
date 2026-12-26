@@ -52,7 +52,7 @@ public class SubAgentToolkit {
                     required = true
             ) List<Map<String, Object>> tasks
     ) {
-        List<SubTaskSpec> specs = parseSpecs(tasks, 1, MAX_PARALLEL_TASKS, "tasks");
+        List<SubTaskSpec> specs = parallelTasks(tasks);
         List<SubTaskResult> results = orchestrator.runParallel(scope, specs);
         return toJson(Map.of("tasks", results));
     }
@@ -76,7 +76,11 @@ public class SubAgentToolkit {
         return toJson(result);
     }
 
-    private List<SubTaskSpec> parseSpecs(List<Map<String, Object>> rawList, int min, int max, String fieldName) {
+    public static List<SubTaskSpec> parallelTasks(List<Map<String, Object>> tasks) {
+        return parseSpecs(tasks, 1, MAX_PARALLEL_TASKS, "tasks");
+    }
+
+    private static List<SubTaskSpec> parseSpecs(List<Map<String, Object>> rawList, int min, int max, String fieldName) {
         if (rawList == null || rawList.size() < min || rawList.size() > max) {
             throw new IllegalArgumentException(fieldName + " 数量必须在 " + min + " 到 " + max + " 之间");
         }

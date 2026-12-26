@@ -1,12 +1,15 @@
 package com.toonflow.server.agent.autonomy;
 
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.toonflow.server.agent.tools.GenerationAuthorizationGate.Shot;
 import com.toonflow.server.common.BusinessException;
 import com.toonflow.server.service.workspace.ProjectAccess;
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
@@ -95,6 +98,10 @@ public class AutonomousStore {
     @Transactional
     public boolean reserve(Run run, Shot shot) {
         JsonNode limit = lockRunning(run).get(shot.type());
+        return reserveLocked(run, shot, limit, false);
+    }
+
+    private boolean reserveLocked(Run run, Shot shot, JsonNode limit, boolean resuming) {
         long reserved = jdbc.queryForObject("""
                 SELECT coalesce(sum(quantity),0) FROM autonomous_step
                 WHERE task_id=? AND media_type=? AND (status='running' OR dispatched_at IS NOT NULL)
@@ -102,11 +109,64 @@ public class AutonomousStore {
         boolean enough = "unlimited".equals(limit.textValue())
                 || reserved + (int) shot.payload().getOrDefault("n", 1) <= limit.intValue();
         int updated = jdbc.update("""
-                UPDATE autonomous_step SET status=?,reason=?
-                WHERE task_id=? AND request_key=? AND status='planned' AND dispatched_at IS NULL
-                """, enough ? "running" : "paused", enough ? "" : "剩余次数不足，未提交",
-                run.id(), shot.key());
+                UPDATE autonomous_step SET status=?,reason=?,awaiting_quota=?
+                WHERE task_id=? AND request_key=? AND status=? AND awaiting_quota=?
+                  AND dispatched_at IS NULL AND media_task_id IS NULL
+                """, enough ? "running" : "paused", enough ? "" : "剩余次数不足，未提交", !enough,
+                run.id(), shot.key(), resuming ? "paused" : "planned", resuming);
         return updated == 1 && enough;
+    }
+
+    public record Resume(Run run, List<Shot> shots) {}
+
+    @Transactional
+    public Optional<Resume> extend(ProjectAccess access, UUID id, UUID key, String type, int amount) {
+        record Task(Run run, String status, JsonNode limit) {}
+        var task = jdbc.query("""
+                SELECT canvas_file_id, request, status, limits FROM autonomous_task
+                WHERE id=? AND user_id=? AND project_id=? FOR UPDATE
+                """, (rs, i) -> new Task(new Run(id, access, rs.getString(1), parse(rs.getString(2))),
+                rs.getString(3), parse(rs.getString(4)).get(type)), id, access.userId(), access.projectId())
+                .stream().findFirst().orElseThrow(() -> new BusinessException(404, "未找到自主任务", null));
+        var existing = jdbc.queryForList("""
+                SELECT media_type=? AND amount=? FROM autonomous_grant WHERE task_id=? AND request_key=?
+                """, Boolean.class, type, amount, id, key);
+        if (!existing.isEmpty()) {
+            if (!existing.getFirst()) throw new BusinessException(409, "该追加请求已使用，不能更改内容", null);
+            return Optional.empty();
+        }
+        if (!List.of("running", "paused").contains(task.status())) {
+            throw new BusinessException(409, "任务已结束，不能追加", null);
+        }
+        if (!task.limit().isInt() || task.limit().intValue() > Integer.MAX_VALUE - amount) {
+            throw new BusinessException(400, "该类型已不限次数或追加后超出允许范围", null);
+        }
+        int next = task.limit().intValue() + amount;
+        jdbc.update("INSERT INTO autonomous_grant(task_id,request_key,media_type,amount) VALUES(?,?,?,?)",
+                id, key, type, amount);
+        jdbc.update("""
+                UPDATE autonomous_task SET limits=jsonb_set(limits, ARRAY[?]::text[], to_jsonb(?::int)),
+                    status='running' WHERE id=?
+                """, type, next, id);
+        var resumed = resumeLocked(task.run(), type, mapper.valueToTree(next));
+        settle(id);
+        return resumed;
+    }
+
+    // 只恢复额度不足且从未提交的步骤，沿用原节点和请求键。其他原因的暂停需单独解决。
+    private Optional<Resume> resumeLocked(Run run, String type, JsonNode limit) {
+        var waiting = jdbc.query("""
+                SELECT node_id, request_key, model_label, payload FROM autonomous_step
+                WHERE task_id=? AND media_type=? AND status='paused' AND awaiting_quota
+                  AND dispatched_at IS NULL AND media_task_id IS NULL ORDER BY sequence
+                """, (rs, i) -> new Shot(rs.getString(1), rs.getString(2), type, rs.getString(3),
+                mapper.convertValue(parse(rs.getString(4)), new TypeReference<>() {})),
+                run.id(), type);
+        var shots = new ArrayList<Shot>();
+        for (Shot shot : waiting) {
+            if (reserveLocked(run, shot, limit, true)) shots.add(shot);
+        }
+        return shots.isEmpty() ? Optional.empty() : Optional.of(new Resume(run, shots));
     }
 
     public void link(Run run, Shot shot, String mediaId) {
@@ -114,17 +174,39 @@ public class AutonomousStore {
                 mediaId, run.id(), shot.key());
     }
 
-    public void result(Run run, Shot shot, String status, String reason, JsonNode files) {
-        jdbc.update("""
+    @Transactional
+    public Optional<Resume> result(Run run, Shot shot, String status, String reason, JsonNode files) {
+        var limits = jdbc.query("""
+                SELECT limits FROM autonomous_task WHERE id=? AND status='running' FOR UPDATE
+                """, (rs, i) -> parse(rs.getString(1)), run.id());
+        var released = jdbc.queryForList("""
                 UPDATE autonomous_step SET status=?,reason=?,files=?::jsonb
                 WHERE task_id=? AND request_key=? AND status='running'
-                """, status, reason, files == null ? "[]" : files.toString(), run.id(), shot.key());
+                RETURNING dispatched_at IS NULL
+                """, Boolean.class, status, reason, files == null ? "[]" : files.toString(), run.id(), shot.key());
+        // 校验阶段失败须释放预留，避免同类并行步骤在实际仍有余额时永久等待。
+        Optional<Resume> resumed = !limits.isEmpty() && released.contains(true)
+                ? resumeLocked(run, shot.type(), limits.getFirst().get(shot.type())) : Optional.empty();
+        settle(run.id());
+        return resumed;
     }
 
+    @Transactional
     public void finish(Run run, String status, String summary) {
         jdbc.update("""
-                UPDATE autonomous_task SET status=?,summary=? WHERE id=? AND status='running'
+                UPDATE autonomous_task SET planner_result=?,summary=? WHERE id=? AND status='running'
                 """, status, summary, run.id());
+        settle(run.id());
+    }
+
+    private void settle(UUID id) {
+        jdbc.update("""
+                UPDATE autonomous_task t SET status=CASE
+                    WHEN EXISTS(SELECT 1 FROM autonomous_step WHERE task_id=t.id AND status='running') THEN 'running'
+                    WHEN EXISTS(SELECT 1 FROM autonomous_step WHERE task_id=t.id AND awaiting_quota) THEN 'paused'
+                    ELSE planner_result END
+                WHERE id=? AND status='running' AND planner_result IS NOT NULL
+                """, id);
     }
 
     @Transactional
@@ -133,10 +215,10 @@ public class AutonomousStore {
                 SELECT status FROM autonomous_task WHERE id=? AND user_id=? AND project_id=? FOR UPDATE
                 """, String.class, id, access.userId(), access.projectId());
         if (states.isEmpty()) throw new BusinessException(404, "未找到自主任务", null);
-        if (!"running".equals(states.getFirst())) return;
+        if (!List.of("running", "paused").contains(states.getFirst())) return;
         jdbc.update("UPDATE autonomous_task SET status='stopped' WHERE id=?", id);
         jdbc.update("""
-                UPDATE autonomous_step SET status='cancelled', reason='停止后未提交'
+                UPDATE autonomous_step SET status='cancelled', awaiting_quota=false, reason='停止后未提交'
                 WHERE task_id=? AND dispatched_at IS NULL AND status IN ('planned','running','paused')
                 """, id);
     }
@@ -147,7 +229,7 @@ public class AutonomousStore {
                 SELECT t.id, t.request->>'path' AS path, t.request->>'prompt' AS prompt, t.status, t.summary, t.limits,
                        coalesce(jsonb_agg(jsonb_build_object(
                            'nodeId',s.node_id,'mediaType',s.media_type,'modelLabel',s.model_label,
-                           'status',s.status,'reason',s.reason,'files',s.files,
+                           'status',s.status,'reason',s.reason,'files',s.files,'quantity',s.quantity,
                            'used',CASE WHEN s.dispatched_at IS NOT NULL THEN s.quantity ELSE 0 END
                        ) ORDER BY s.sequence) FILTER (WHERE s.sequence IS NOT NULL),'[]') AS steps
                 FROM autonomous_task t LEFT JOIN autonomous_step s ON s.task_id=t.id
