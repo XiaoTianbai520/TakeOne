@@ -1,5 +1,6 @@
 package com.toonflow.server.agent.tools;
 
+import com.toonflow.server.service.asset.AssistantAssetSearch;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -35,74 +36,30 @@ public class AssetLibraryToolkit {
     static final String CANCEL_IMPORT = "取消";
     static final String CONFIRM_DELETE = "确认删除";
     static final String CANCEL_DELETE = "取消";
-    private static final int DEFAULT_PAGE_SIZE = 20;
-    private static final int MAX_PAGE_SIZE = 50;
-
     private final AgentToolContext context;
     private final AssetLibraryService assetLibraryService;
+    private final AssistantAssetSearch search;
     private final ObjectMapper objectMapper;
 
     public AssetLibraryToolkit(
             AgentToolContext context,
             AssetLibraryService assetLibraryService,
+            AssistantAssetSearch search,
             ObjectMapper objectMapper
     ) {
         this.context = Objects.requireNonNull(context, "context 不能为空");
+        this.search = search;
         this.assetLibraryService = Objects.requireNonNull(assetLibraryService, "assetLibraryService 不能为空");
         this.objectMapper = Objects.requireNonNull(objectMapper, "objectMapper 不能为空");
     }
 
     @Tool(
-            name = "searchLibraryAssets",
-            description = "检索当前用户有权访问的素材库（只返回本人或个人/项目授权范围内的素材）。scope=personal 为个人素材库（默认）；scope=project 为项目素材库，projectId 省略时使用当前项目。"
-                    + "folderId 省略或 all 表示整个素材库，root 表示根目录，也可传文件夹 ID；query 按名称关键词过滤；mediaType 可选过滤 image/video/audio/text/other。"
-                    + "results 返回稳定 assetId、名称与版本；可把返回的 assetId 交给 listLibraryFolders / organizeLibraryAsset / copyLibraryAssetToProject，或在回复中引用素材名。引用个人素材不会向项目公开它。"
-    )
-    public String searchLibraryAssets(
-            @ToolParam(name = "scope", description = "素材库作用域：personal（默认，个人素材库）或 project", required = false) String scope,
-            @ToolParam(name = "projectId", description = "scope=project 时的项目 ID；省略则使用当前项目", required = false) Long projectId,
-            @ToolParam(name = "folderId", description = "可选：文件夹 ID；省略或 all 表示整个素材库，root 表示根目录", required = false) String folderId,
-            @ToolParam(name = "query", description = "可选：按素材名称关键词搜索", required = false) String query,
-            @ToolParam(name = "mediaType", description = "可选：image/video/audio/text/other", required = false) String mediaType,
-            @ToolParam(name = "limit", description = "每页返回数量，默认 20，最大 50", required = false) Integer limit
-    ) {
-        String cleanScope = normalizeScope(scope);
-        Long cleanProjectId = resolveProjectId(cleanScope, projectId);
-        String cleanFolder = folderId == null || folderId.isBlank() ? "all" : folderId.trim();
-        String cleanQuery = query == null || query.isBlank() ? null : query.trim();
-        List<String> mediaTypes = null;
-        if (mediaType != null && !mediaType.isBlank()) {
-            mediaTypes = List.of(mediaType.trim().toLowerCase(Locale.ROOT));
-        }
-        int pageSize = limit == null || limit < 1 ? DEFAULT_PAGE_SIZE : Math.min(limit, MAX_PAGE_SIZE);
-        AssetDtos.AssetList list = assetLibraryService.list(
-                context.userId(), cleanScope, cleanProjectId, cleanFolder, "library", mediaTypes, null,
-                cleanQuery, null, null, null, pageSize);
-        List<Map<String, Object>> items = new ArrayList<>(list.items().size());
-        for (AssetDtos.AssetView view : list.items()) {
-            items.add(assetSummary(view));
-        }
-        Map<String, Object> result = new LinkedHashMap<>();
-        result.put("ok", true);
-        result.put("scope", cleanScope);
-        result.put("projectId", cleanProjectId);
-        result.put("items", items);
-        result.put("total", list.total());
-        result.put("nextCursor", list.nextCursor());
-        return toJson(result);
-    }
-
-    @Tool(
             name = "listLibraryFolders",
-            description = "列出当前用户有权访问的素材库文件夹（用途与授权范围同 searchLibraryAssets），返回 folderId、parentId、name 与 assetCount，用于整理或移动素材时确定目标 folderId。"
+            description = "获得我保存的选材授权后列出我的个人文件夹，供整理使用。"
     )
-    public String listLibraryFolders(
-            @ToolParam(name = "scope", description = "素材库作用域：personal（默认，个人素材库）或 project", required = false) String scope,
-            @ToolParam(name = "projectId", description = "scope=project 时的项目 ID；省略则使用当前项目", required = false) Long projectId
-    ) {
-        String cleanScope = normalizeScope(scope);
-        Long cleanProjectId = resolveProjectId(cleanScope, projectId);
-        AssetDtos.FolderList folders = assetLibraryService.listFolders(context.userId(), cleanScope, cleanProjectId);
+    public String listLibraryFolders() {
+        search.requireSaved(context.searchTask());
+        AssetDtos.FolderList folders = assetLibraryService.listFolders(context.userId(), "personal", null);
         List<Map<String, Object>> items = new ArrayList<>(folders.items().size());
         for (AssetDtos.FolderView folder : folders.items()) {
             Map<String, Object> item = new LinkedHashMap<>();
@@ -116,8 +73,7 @@ public class AssetLibraryToolkit {
         }
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("ok", true);
-        result.put("scope", cleanScope);
-        result.put("projectId", cleanProjectId);
+        result.put("scope", "saved");
         result.put("items", items);
         return toJson(result);
     }
@@ -141,6 +97,7 @@ public class AssetLibraryToolkit {
         }
         String cleanAction = action == null ? "" : action.trim().toLowerCase(Locale.ROOT);
         String cleanAssetId = requireNonBlank(assetId, "assetId 不能为空");
+        search.requireItem(context.searchTask(), cleanAssetId);
         if (expectedVersion == null || expectedVersion < 1) {
             throw new IllegalArgumentException("expectedVersion 必填且 >= 1");
         }
@@ -183,7 +140,7 @@ public class AssetLibraryToolkit {
             name = "copyLibraryAssetToProject",
             description = "把当前用户有权读取的素材导入到项目（默认当前项目，可用 projectId 指定其他项目）。"
                     + "调用前会弹出确认卡片说明目标项目与共享影响，用户必须选择“确认导入”才会创建项目副本；取消不会新增任何项目素材。"
-                    + "导入后生成项目内独立副本，项目成员可见并可复用该副本。即使已导入，也请继续用稳定 assetId 引用，不要假定文件路径不变。"
+                    + "导入后生成项目内独立副本，项目成员可见并可复用该副本。使用前须先放入画布，并按画布节点 ID 引用。"
     )
     public String copyLibraryAssetToProject(
             @ToolParam(name = "assetId", description = "要导入的素材稳定 ID", required = true) String assetId,
@@ -193,6 +150,7 @@ public class AssetLibraryToolkit {
             throw new IllegalStateException("当前为只读模式，不能导入项目素材");
         }
         String cleanAssetId = requireNonBlank(assetId, "assetId 不能为空");
+        search.requireShareSource(context.searchTask(), cleanAssetId);
         Long targetProjectId = projectId != null ? projectId : context.projectId();
         if (targetProjectId == null) {
             throw new IllegalArgumentException("必须提供目标项目 projectId");
@@ -209,7 +167,7 @@ public class AssetLibraryToolkit {
             result.put("alreadyInProject", true);
             result.put("assetId", source.id());
             result.put("projectId", targetProjectId);
-            result.put("message", "该素材已是目标项目素材，直接按稳定 assetId 引用即可，无需复制");
+            result.put("message", "该素材已在项目中。画布引用须先放入，再使用画布节点 ID");
             return toJson(result);
         }
         // 目标项目不可访问时在弹出确认卡片前就按同一套项目授权返回 403/404，避免为无权访问的目标打扰用户。
@@ -237,6 +195,7 @@ public class AssetLibraryToolkit {
             result.put("message", "用户取消导入，未创建项目副本，也未新增项目素材");
             return toJson(result);
         }
+        search.requireShareSource(context.searchTask(), cleanAssetId);
         AssetDtos.AssetView copy = assetLibraryService.copyAssetToProject(
                 context.userId(), cleanAssetId, new AssetDtos.CopyAssetRequest(targetProjectId, null, plan.token(), true));
         result.put("ok", true);
@@ -265,6 +224,7 @@ public class AssetLibraryToolkit {
             throw new IllegalStateException("当前为只读模式，不能删除素材");
         }
         String cleanAssetId = requireNonBlank(assetId, "assetId 不能为空");
+        search.requireItem(context.searchTask(), cleanAssetId);
         // 先用与界面相同的归属鉴权汇总影响：未授权素材直接 404/403，绝不向用户确认或泄露其名称。
         AssetDeleteImpactView impact = assetLibraryService.preflightDelete(context.userId(), cleanAssetId);
         String token = impact.token();
@@ -310,6 +270,7 @@ public class AssetLibraryToolkit {
             return toJson(result);
         }
         try {
+            search.requireItem(context.searchTask(), cleanAssetId);
             assetLibraryService.deleteAsset(context.userId(), cleanAssetId, currentVersion, true, token);
             result.put("ok", true);
             result.put("deleted", true);
@@ -374,28 +335,6 @@ public class AssetLibraryToolkit {
         return detail.toString();
     }
 
-    private String normalizeScope(String scope) {
-        if (scope == null || scope.isBlank()) {
-            return "personal";
-        }
-        String clean = scope.trim().toLowerCase(Locale.ROOT);
-        if (!"personal".equals(clean) && !"project".equals(clean)) {
-            throw new IllegalArgumentException("scope 只能是 personal 或 project");
-        }
-        return clean;
-    }
-
-    private Long resolveProjectId(String scope, Long projectId) {
-        if (!"project".equals(scope)) {
-            return null;
-        }
-        Long resolved = projectId != null ? projectId : context.projectId();
-        if (resolved == null || resolved <= 0) {
-            throw new IllegalArgumentException("scope=project 时必须提供有效的 projectId");
-        }
-        return resolved;
-    }
-
     private Map<String, Object> assetSummary(AssetDtos.AssetView view) {
         Map<String, Object> item = new LinkedHashMap<>();
         item.put("assetId", view.id());
@@ -411,9 +350,6 @@ public class AssetLibraryToolkit {
         item.put("favorite", view.favorite());
         item.put("version", view.version());
         item.put("updatedAt", view.updatedAt());
-        item.put("rawUrl", "/api/asset-library/assets/" + view.id() + "/raw");
-        item.put("thumbnailUrl", view.hasThumbnail()
-                ? "/api/asset-library/assets/" + view.id() + "/thumbnail?v=" + view.version() : null);
         return item;
     }
 

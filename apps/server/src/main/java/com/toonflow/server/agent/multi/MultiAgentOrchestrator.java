@@ -1,5 +1,6 @@
 package com.toonflow.server.agent.multi;
 
+import com.toonflow.server.service.settings.AssetSearchScope;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -314,6 +315,7 @@ public class MultiAgentOrchestrator {
                     .readOnly(false)
                     .memoryEnabled(true)
                     .initialCanvasId(scope.initialCanvasId())
+                    .searchGrant(scope.searchGrant)
                     .canvasSession(canvasSession)
                     .questionSession(questionSession)
                     .activeToolCallIdSupplier(acc::pollNextAskUserToolId)
@@ -584,6 +586,7 @@ public class MultiAgentOrchestrator {
         private final String thinkingLevel;
         private final boolean hasCanvas;
         private final String initialCanvasId;
+        private final AssetSearchScope searchGrant;
         private final List<CanvasToolkit.DynamicNodeToolSpec> dynamicNodeTools;
         private final AgentNdjsonEmitter parentEmitter;
         private final AtomicBoolean cancelled = new AtomicBoolean(false);
@@ -599,6 +602,7 @@ public class MultiAgentOrchestrator {
                 boolean hasCanvas,
                 String initialCanvasId,
                 List<CanvasToolkit.DynamicNodeToolSpec> dynamicNodeTools,
+                AssetSearchScope searchGrant,
                 AgentNdjsonEmitter parentEmitter) {
             this.userId = userId;
             this.projectId = projectId;
@@ -608,6 +612,7 @@ public class MultiAgentOrchestrator {
             this.thinkingLevel = thinkingLevel;
             this.hasCanvas = hasCanvas;
             this.initialCanvasId = initialCanvasId;
+            this.searchGrant = searchGrant;
             this.dynamicNodeTools = dynamicNodeTools == null ? List.of() : dynamicNodeTools;
             this.parentEmitter = parentEmitter;
         }

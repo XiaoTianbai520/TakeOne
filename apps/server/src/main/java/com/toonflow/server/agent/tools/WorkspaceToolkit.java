@@ -50,6 +50,10 @@ public class WorkspaceToolkit {
     ) {
         try {
             TextSnapshotView snapshot = fileService.readSnapshot(projectId(), path, MAX_SNAPSHOT_BYTES, context.userId());
+            var stat = fileService.stat(projectId(), path, context.userId());
+            if ("canvas".equals(stat.kind()) || !Objects.equals(stat.sha256(), snapshot.sha256())) {
+                throw new BusinessException(403, "画布选材请使用 searchLibraryAssets", null);
+            }
             String text = snapshot.text() == null ? "" : snapshot.text();
             String[] lines = text.isEmpty() ? new String[0] : text.split("\n", -1);
 

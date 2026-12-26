@@ -36,7 +36,7 @@ public class PersonalMediaService {
                 a.media_type, a.mime_type, a.size_bytes, a.width, a.height, a.duration_ms, a.sample_rate_hz,
                 a.thumbnail_key IS NOT NULL AS thumbnail
             """;
-    private static final String PERSONAL = """
+    static final String PERSONAL = """
             FROM asset_item a
             LEFT JOIN asset_folder f ON f.id = a.folder_id AND f.owner_user_id = :user
             WHERE a.scope = 'personal' AND a.owner_user_id = :user AND a.status = 'ready'

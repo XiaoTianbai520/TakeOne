@@ -1,5 +1,6 @@
 package com.toonflow.server.agent.runtime;
 
+import com.toonflow.server.service.settings.AssetSearchScope;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -239,6 +240,7 @@ public class AgentExecutionService {
                     .readOnly(false)
                     .memoryEnabled(true)
                     .initialCanvasId(initialCanvasId)
+                    .searchGrant(request.searchGrant())
                     .canvasSession(canvasSession)
                     .questionSession(questionSession)
                     .activeToolCallIdSupplier(accumulator::pollNextAskUserToolId)
@@ -256,6 +258,7 @@ public class AgentExecutionService {
                             canvasSession != null,
                             initialCanvasId,
                             dynamicNodeTools,
+                            request.searchGrant(),
                             emitter);
             orchestrationScopeRef.set(orchestrationScope);
             toolkit.registerTool(new SubAgentToolkit(multiAgentOrchestrator, orchestrationScope, objectMapper));
@@ -480,6 +483,8 @@ public class AgentExecutionService {
             sb.append("当前激活画布：").append(activeCanvasId).append("\n");
         }
         sb.append("请优先复用已注册工具读取或修改工作区文件、操作画布与素材库，切勿直接修改画布 JSON 文件。\n");
+        sb.append("选材使用 searchLibraryAssets。搜索结果仅供本次选择，不能把库中素材或私人信息直接写入共享项目。"
+                + "权限不足时请用户在输入区的本次选材中明确扩展来源。\n");
         sb.append("【多智能体协作编排能力】\n");
         sb.append("- 简单单步任务直接自行完成；遇到复杂多阶段制作或相互独立的并行子任务，可调用 subAgent（并行委派）或 runPipeline（串行流水线）调度专职子 Agent：\n");
         sb.append("  1. scriptwriter（剧本分镜师）：小说改编、分集大纲与分镜拆解；\n");
@@ -1183,6 +1188,7 @@ public class AgentExecutionService {
             String resendFrom,
             JsonNode attachments,
             JsonNode mentions,
-            JsonNode canvas) {
+            JsonNode canvas,
+            AssetSearchScope searchGrant) {
     }
 }

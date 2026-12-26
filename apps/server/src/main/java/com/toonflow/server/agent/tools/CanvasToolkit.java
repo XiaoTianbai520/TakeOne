@@ -28,7 +28,10 @@ public class CanvasToolkit {
 
     private final CanvasCallBridge.CanvasSession session;
     private final ObjectMapper objectMapper;
-    public CanvasToolkit(CanvasCallBridge.CanvasSession session, ObjectMapper objectMapper) {
+    private final Runnable checkSearch;
+
+    public CanvasToolkit(CanvasCallBridge.CanvasSession session, ObjectMapper objectMapper, Runnable checkSearch) {
+        this.checkSearch = checkSearch;
         this.session = Objects.requireNonNull(session, "canvasSession 不能为空");
         this.objectMapper = Objects.requireNonNull(objectMapper, "objectMapper 不能为空");
     }
@@ -298,6 +301,9 @@ public class CanvasToolkit {
     }
 
     private String invoke(String operationName, Map<String, Object> args) {
+        if (operationName.startsWith("get") || operationName.equals("findCanvasNodes") || operationName.equals("nodeTools")) {
+            checkSearch.run();
+        }
         Object result = session.call(operationName, args);
         try {
             return objectMapper.writeValueAsString(result);

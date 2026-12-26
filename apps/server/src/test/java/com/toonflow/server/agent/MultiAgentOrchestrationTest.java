@@ -191,6 +191,7 @@ class MultiAgentOrchestrationTest {
         AgentModelFactory.ResolvedModel model = new AgentModelFactory.ResolvedModel(
                 null, "openai", "gpt-4o", "openai", 128000, 4096);
         return new OrchestrationScope(
-                1L, 10L, "/ws/demo", "parent-1.jsonl", model, "medium", true, "画布1.json", List.of(), emitter);
+                1L, 10L, "/ws/demo", "parent-1.jsonl", model, "medium", true, "画布1.json", List.of(),
+                com.toonflow.server.service.settings.AssetSearchScope.NONE, emitter);
     }
 }

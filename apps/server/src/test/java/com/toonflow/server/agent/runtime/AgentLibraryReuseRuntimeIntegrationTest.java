@@ -12,6 +12,9 @@ import com.toonflow.server.agent.multi.SpecialistRole;
 import com.toonflow.server.agent.tools.AgentToolContext;
 import com.toonflow.server.agent.tools.AgentToolkitAssembler;
 import com.toonflow.server.agent.tools.AssetLibraryToolkit;
+import com.toonflow.server.agent.tools.AssetSearchToolkit;
+import com.toonflow.server.service.asset.AssistantAssetSearch;
+import com.toonflow.server.service.settings.AssetSearchScope;
 import com.toonflow.server.agent.tools.WorkspaceToolkit;
 import com.toonflow.server.common.BusinessException;
 import com.toonflow.server.service.asset.AssetDtos;
@@ -93,6 +96,9 @@ class AgentLibraryReuseRuntimeIntegrationTest extends AbstractServerIntegrationT
 
     // ------------------------------------------------------------------ 用例 2：工具读写与确认复制
 
+    private static final AssetSearchScope REQUESTED = new AssetSearchScope(false,
+            AssetSearchScope.Range.ALL, AssetSearchScope.Range.ALL, true);
+
     @Test
     void assistantToolsSearchOrganizeAndImportUnderSameAuthorizationWithExplicitConfirmation() throws Exception {
         long p1 = createProject(alice, "工具项目一");
@@ -106,9 +112,9 @@ class AgentLibraryReuseRuntimeIntegrationTest extends AbstractServerIntegrationT
         String noteName = "工具设定-" + marker() + ".txt";
         String noteId = upload(alice, "personal", null, noteName, "text/plain",
                 "第一幕：雨夜独白。".getBytes(StandardCharsets.UTF_8), "text/plain").path("id").asText();
-        String projectNoteName = "项目设定-" + marker() + ".txt";
-        String projectNoteId = upload(alice, "project", p1, projectNoteName, "text/plain",
-                "项目共享设定".getBytes(StandardCharsets.UTF_8), "text/plain").path("id").asText();
+        String projectNoteName = "项目设定-" + marker() + ".png";
+        String projectNoteId = upload(alice, "project", p1, projectNoteName, "image/png",
+                imageBytes, "image/png").path("id").asText();
         String bobSecretName = "bob秘密-" + marker() + ".txt";
         String bobSecretId = upload(bob, "personal", null, bobSecretName, "text/plain",
                 "不可见".getBytes(StandardCharsets.UTF_8), "text/plain").path("id").asText();
@@ -116,7 +122,7 @@ class AgentLibraryReuseRuntimeIntegrationTest extends AbstractServerIntegrationT
         String projectFolder = createFolder(alice, "project", p1, "项目工具夹-" + marker());
 
         AgentToolContext plainCtx = AgentToolContext.builder(aliceId, "/tmp/toonflow-agent-test")
-                .projectId(p1)
+                .projectId(p1).searchGrant(REQUESTED)
                 .build();
         // 组装器注册：主助手与具备 asset 权限的专职子 Agent 都能看到素材库工具
         Toolkit mainToolkit = assembler.assemble(plainCtx);
@@ -127,31 +133,30 @@ class AgentLibraryReuseRuntimeIntegrationTest extends AbstractServerIntegrationT
         assertThat(roleToolkit.getToolNames()).contains(
                 "searchLibraryAssets", "listLibraryFolders", "organizeLibraryAsset", "copyLibraryAssetToProject")
                 .doesNotContain("assetOperator");
-        AssetLibraryToolkit aliceToolkit = new AssetLibraryToolkit(plainCtx, assetLibraryService, MAPPER);
+        AssetLibraryToolkit aliceToolkit = new AssetLibraryToolkit(plainCtx, assetLibraryService, bean(AssistantAssetSearch.class), MAPPER);
 
         // 检索：只返回授权范围
-        JsonNode personal = json(aliceToolkit.searchLibraryAssets(null, null, null, null, null, 50));
-        assertThat(assetIds(personal.path("items"))).contains(imageId, noteId)
-                .doesNotContain(projectNoteId, bobSecretId);
-        JsonNode project = json(aliceToolkit.searchLibraryAssets("project", null, "all", null, null, 50));
+        var search = new AssetSearchToolkit(bean(AssistantAssetSearch.class), plainCtx.searchTask(), MAPPER, () -> {});
+        JsonNode personal = json(search.searchLibraryAssets("saved", null, null, null, null, 50));
+        assertThat(assetIds(personal.path("items"))).contains(imageId)
+                .doesNotContain(noteId, projectNoteId, bobSecretId);
+        JsonNode project = json(search.searchLibraryAssets("uploads", null, null, null, null, 50));
         assertThat(assetIds(project.path("items"))).contains(projectNoteId)
                 .doesNotContain(imageId, noteId, bobSecretId);
-        JsonNode filtered = json(aliceToolkit.searchLibraryAssets("personal", null, null, "工具设定", null, 50));
-        assertThat(assetIds(filtered.path("items"))).containsExactly(noteId);
-        JsonNode folders = json(aliceToolkit.listLibraryFolders("personal", null));
+        JsonNode filtered = json(search.searchLibraryAssets("saved", null, "工具主视觉", null, null, 50));
+        assertThat(assetIds(filtered.path("items"))).containsExactly(imageId);
+        JsonNode folders = json(aliceToolkit.listLibraryFolders());
         assertThat(folderIds(folders.path("items"))).contains(personalFolder).doesNotContain(projectFolder);
-        JsonNode projectFolders = json(aliceToolkit.listLibraryFolders("project", p1));
-        assertThat(folderIds(projectFolders.path("items"))).contains(projectFolder).doesNotContain(personalFolder);
 
         // 越界检索：非成员看项目 → 403/404；非法 scope → 400；不存在的项目 → 404
         AgentToolContext bobCtx = AgentToolContext.builder(bobId, "/tmp/toonflow-agent-test-bob").projectId(p1).build();
-        AssetLibraryToolkit bobToolkit = new AssetLibraryToolkit(bobCtx, assetLibraryService, MAPPER);
-        assertThatThrownBy(() -> bobToolkit.searchLibraryAssets("project", p2, null, null, null, 10))
+        AssetLibraryToolkit bobToolkit = new AssetLibraryToolkit(bobCtx, assetLibraryService, bean(AssistantAssetSearch.class), MAPPER);
+        assertThatThrownBy(() -> new AssetSearchToolkit(bean(AssistantAssetSearch.class), bobCtx.searchTask(), MAPPER, () -> {}).searchLibraryAssets("history", p2, null, null, null, 10))
                 .isInstanceOf(BusinessException.class)
                 .satisfies(ex -> assertThat(((BusinessException) ex).getStatus()).isEqualTo(403));
-        assertThatThrownBy(() -> bobToolkit.searchLibraryAssets("galaxy", null, null, null, null, 10))
-                .isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> aliceToolkit.searchLibraryAssets("project", 999999999L, null, null, null, 10))
+        assertThatThrownBy(() -> search.searchLibraryAssets("galaxy", null, null, null, null, 10))
+                .isInstanceOf(BusinessException.class);
+        assertThatThrownBy(() -> search.searchLibraryAssets("history", 999999999L, null, null, null, 10))
                 .isInstanceOf(BusinessException.class)
                 .satisfies(ex -> assertThat(((BusinessException) ex).getStatus()).isEqualTo(404));
 
@@ -195,11 +200,11 @@ class AgentLibraryReuseRuntimeIntegrationTest extends AbstractServerIntegrationT
         UserQuestionBridge.QuestionSession session = questionBridge.openSession(
                 String.valueOf(aliceId), workspaceDir, events::add, null);
         AgentToolContext confirmedCtx = AgentToolContext.builder(aliceId, "/tmp/toonflow-agent-test")
-                .projectId(p1)
+                .projectId(p1).searchGrant(REQUESTED)
                 .questionSession(session)
                 .activeToolCallIdSupplier(() -> "call-import-1")
                 .build();
-            AssetLibraryToolkit confirmingToolkit = new AssetLibraryToolkit(confirmedCtx, assetLibraryService, MAPPER);
+            AssetLibraryToolkit confirmingToolkit = new AssetLibraryToolkit(confirmedCtx, assetLibraryService, bean(AssistantAssetSearch.class), MAPPER);
             int projectTotalBefore = projectLibraryTotal(p1);
             long targetRowsBeforeCancel = projectAssetRowCount(p1);
             long sourceCopyRowsBeforeCancel = count("SELECT count(*) FROM asset_item WHERE source_asset_id = '"
@@ -279,7 +284,7 @@ class AgentLibraryReuseRuntimeIntegrationTest extends AbstractServerIntegrationT
                     .isInstanceOf(IllegalArgumentException.class);
             assertThatThrownBy(() -> bobToolkit.copyLibraryAssetToProject(projectNoteId, p2))
                     .isInstanceOf(BusinessException.class)
-                    .satisfies(ex -> assertThat(((BusinessException) ex).getStatus()).isEqualTo(403));
+                    .satisfies(ex -> assertThat(((BusinessException) ex).getStatus()).isIn(403, 404));
             assertThat(projectLibraryTotal(p2)).isZero();
             assertThat(projectLibraryTotal(p1)).isEqualTo(projectTotalBefore + 1);
 
@@ -332,8 +337,8 @@ class AgentLibraryReuseRuntimeIntegrationTest extends AbstractServerIntegrationT
 
             // 无确认会话不得静默复制，也不写入任何对象/元数据
             AssetLibraryToolkit noConfirmToolkit = new AssetLibraryToolkit(
-                    AgentToolContext.builder(aliceId, "/tmp/toonflow-agent-test").projectId(targetProject).build(),
-                    assetLibraryService, MAPPER);
+                    AgentToolContext.builder(aliceId, "/tmp/toonflow-agent-test").projectId(targetProject).searchGrant(REQUESTED).build(),
+                    assetLibraryService, bean(AssistantAssetSearch.class), MAPPER);
             assertThatThrownBy(() -> noConfirmToolkit.copyLibraryAssetToProject(externalAssetId, targetProject))
                     .isInstanceOf(IllegalStateException.class);
             assertNoCopySideEffects(targetProject, externalAssetId, targetRowsBefore, sourceRowsBefore,
@@ -417,8 +422,8 @@ class AgentLibraryReuseRuntimeIntegrationTest extends AbstractServerIntegrationT
 
             // 非来源项目成员不能借助手复制外部项目素材：不弹确认、不写入
             AssetLibraryToolkit bobToolkit = new AssetLibraryToolkit(
-                    AgentToolContext.builder(bobId, "/tmp/toonflow-agent-test-bob").projectId(targetProject).build(),
-                    assetLibraryService, MAPPER);
+                    AgentToolContext.builder(bobId, "/tmp/toonflow-agent-test-bob").projectId(targetProject).searchGrant(REQUESTED).build(),
+                    assetLibraryService, bean(AssistantAssetSearch.class), MAPPER);
             assertThatThrownBy(() -> bobToolkit.copyLibraryAssetToProject(externalAssetId, targetProject))
                     .isInstanceOf(BusinessException.class)
                     .satisfies(ex -> assertThat(((BusinessException) ex).getStatus()).isIn(403, 404));
@@ -428,8 +433,8 @@ class AgentLibraryReuseRuntimeIntegrationTest extends AbstractServerIntegrationT
             // 确认等待期间撤销来源项目成员资格：不能沿用确认前授权
             long revocableSource = createProject(bob, "可撤权来源-" + m);
             addMember(bob, revocableSource, aliceName, "editor");
-            String revocableId = upload(bob, "project", revocableSource, "待撤权素材-" + m + ".txt", "text/plain",
-                    "撤权后不可复制".getBytes(StandardCharsets.UTF_8), "text/plain").path("id").asText();
+            String revocableId = upload(alice, "project", revocableSource, "待撤权素材-" + m + ".png", "image/png",
+                    imageBytes, "image/png").path("id").asText();
             long rowsBeforeRevoke = projectAssetRowCount(targetProject);
             long objectsBeforeRevoke = objectCount();
             AssetLibraryToolkit revokeToolkit = questionToolkit(aliceId, targetProject, session,
@@ -478,10 +483,10 @@ class AgentLibraryReuseRuntimeIntegrationTest extends AbstractServerIntegrationT
         byte[] bytes = png(20, 20, new Color(20, 160, 120));
         String assetId = upload(alice, "personal", null, "切换后个人素材-" + m + ".png", "image/png",
                 bytes, "image/png").path("id").asText();
-        AssetLibraryToolkit toolkit = new AssetLibraryToolkit(context, assetLibraryService, MAPPER);
+        var toolkit = new AssetSearchToolkit(bean(AssistantAssetSearch.class), context.searchTask(), MAPPER, () -> {});
         JsonNode searched = json(toolkit.searchLibraryAssets(null, null, null, null, null, 50));
         assertThat(searched.path("ok").asBoolean()).isTrue();
-        assertThat(assetIds(searched.path("items"))).contains(assetId);
+        assertThat(assetIds(searched.path("items"))).doesNotContain(assetId);
 
         // cutover 态旧个人素材目录查询与磁盘素材选择被拒绝，不读取或回退旧本地目录
         MentionSourceService mentionSource = bean(MentionSourceService.class);
@@ -523,8 +528,8 @@ class AgentLibraryReuseRuntimeIntegrationTest extends AbstractServerIntegrationT
         String m = marker();
         long project = createProject(alice, "助手删除令牌项目-" + m);
         addMember(alice, project, bobName, "editor");
-        JsonNode assetA = upload(alice, "project", project, "令牌素材A-" + m + ".txt", "text/plain",
-                "A".getBytes(StandardCharsets.UTF_8), "text/plain");
+        JsonNode assetA = upload(alice, "project", project, "令牌素材A-" + m + ".png", "image/png",
+                png(20, 20, Color.BLUE), "image/png");
         JsonNode assetB = upload(alice, "project", project, "令牌素材B-" + m + ".txt", "text/plain",
                 "B".getBytes(StandardCharsets.UTF_8), "text/plain");
         String aId = assetA.path("id").asText();
@@ -588,7 +593,9 @@ class AgentLibraryReuseRuntimeIntegrationTest extends AbstractServerIntegrationT
             try {
                 AssetLibraryToolkit bobToolkit = questionToolkit(bobId, project, bobSession,
                         "call-del-revoke-" + m);
-                Future<String> revoked = pool.submit(() -> bobToolkit.deleteLibraryAsset(aId, null));
+                String bobAsset = upload(bob, "project", project, "撤权-" + m + ".png", "image/png",
+                        png(20, 20, Color.RED), "image/png").path("id").asText();
+                Future<String> revoked = pool.submit(() -> bobToolkit.deleteLibraryAsset(bobAsset, null));
                 awaitEvents(bobEvents, 1);
                 TestHttp.Response removal = alice.request("DELETE",
                         "/api/workspaces/projects/" + project + "/members/" + bobId, null);
@@ -598,10 +605,10 @@ class AgentLibraryReuseRuntimeIntegrationTest extends AbstractServerIntegrationT
                 JsonNode revokedResult = json(revoked.get(10, TimeUnit.SECONDS));
                 assertThat(revokedResult.path("ok").asBoolean()).isFalse();
                 assertThat(revokedResult.path("deleted").asBoolean()).isFalse();
-                assertThat(revokedResult.path("code").asText()).isIn("ASSET_NOT_FOUND", "FORBIDDEN_ROLE");
+                assertThat(revokedResult.path("code").asText()).isIn("ASSET_NOT_FOUND", "FORBIDDEN_ROLE", "PROJECT_ACCESS_DENIED");
                 assertThat(alice.request("GET", ASSETS + "/" + aId, null).status()).isEqualTo(200);
                 // 被移出后再次调用：预检即拒绝，不再弹确认卡片
-                assertThatThrownBy(() -> bobToolkit.deleteLibraryAsset(aId, null))
+                assertThatThrownBy(() -> bobToolkit.deleteLibraryAsset(bobAsset, null))
                         .isInstanceOf(BusinessException.class)
                         .satisfies(ex -> assertThat(((BusinessException) ex).getStatus()).isIn(403, 404));
                 assertThat(bobEvents).hasSize(1);
@@ -882,11 +889,11 @@ class AgentLibraryReuseRuntimeIntegrationTest extends AbstractServerIntegrationT
             UserQuestionBridge.QuestionSession session,
             String callId) {
         AgentToolContext context = AgentToolContext.builder(actorId, "/tmp/toonflow-agent-test")
-                .projectId(projectId)
+                .projectId(projectId).searchGrant(REQUESTED)
                 .questionSession(session)
                 .activeToolCallIdSupplier(() -> callId)
                 .build();
-        return new AssetLibraryToolkit(context, assetLibraryService, MAPPER);
+        return new AssetLibraryToolkit(context, assetLibraryService, bean(AssistantAssetSearch.class), MAPPER);
     }
 
     private long objectCount() {

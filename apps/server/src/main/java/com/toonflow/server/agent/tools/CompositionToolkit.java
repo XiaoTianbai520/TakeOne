@@ -35,7 +35,7 @@ public class CompositionToolkit {
 
     @Tool(
             name = "composeVideo",
-            description = "把当前用户有权访问的视频素材与可选音频合成为新的成片素材（origin=composed，登记在当前项目素材库，可直接播放/下载/定位）。"
+            description = "把本项目已共享且获准选材的视频和可选音频合成为新的成片素材（origin=composed，登记在当前项目素材库，可直接播放/下载/定位）。"
                     + "clipsJson 为 JSON 数组，每项 {assetId, startMs?, durationMs?, sourceNodeId?, sourceCanvasId?}，按顺序拼接；"
                     + "audioJson 为可选 JSON 数组 {assetId, startMs?, durationMs?, volume?, sourceNodeId?, sourceCanvasId?}，显式提供时作为音轨混音；"
                     + "outputJson 为可选 {format?: 'mp4'|'webm', width?, height?, fps?, videoBitrateKbps?, audioBitrateKbps?}，时长/分辨率默认取首段素材；"
@@ -83,7 +83,7 @@ public class CompositionToolkit {
                 body.put("durationMs", durationMs);
             }
             String key = resolveIdempotencyKey(idempotencyKey);
-            JobView view = compositionService.submit(context.userId(), body, key);
+            JobView view = compositionService.submitForAssistant(context.searchTask(), body, key);
             return toJson(success(view));
         } catch (BusinessException exception) {
             return toJson(failure(exception));

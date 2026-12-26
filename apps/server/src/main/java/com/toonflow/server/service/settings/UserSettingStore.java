@@ -40,11 +40,16 @@ public class UserSettingStore {
         return values;
     }
 
-    public boolean flag(long userId, String key) {
+    public JsonNode value(long userId, String key) {
         SysSetting setting = mapper.selectOne(Wrappers.<SysSetting>lambdaQuery()
                 .eq(SysSetting::getUserId, userId)
                 .eq(SysSetting::getSettingKey, key));
-        return setting != null && setting.getSettingValue() != null && setting.getSettingValue().asBoolean(false);
+        return setting == null ? null : setting.getSettingValue();
+    }
+
+    public boolean flag(long userId, String key) {
+        JsonNode value = value(userId, key);
+        return value != null && value.asBoolean(false);
     }
 
     /** 完整覆盖当前用户的设置行（调用方负责事务边界）。 */

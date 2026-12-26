@@ -7,6 +7,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.toonflow.server.ToonflowServerApplication;
 import com.toonflow.server.agent.multi.SpecialistRole;
 import com.toonflow.server.agent.tools.AgentToolContext;
+import com.toonflow.server.service.settings.AssetSearchScope;
 import com.toonflow.server.agent.tools.AgentToolkitAssembler;
 import com.toonflow.server.agent.tools.CompositionToolkit;
 import com.toonflow.server.service.asset.AssetRepository;
@@ -788,6 +789,7 @@ class CompositionIntegrationTest extends AbstractServerIntegrationTest {
         AgentToolkitAssembler assembler = bean(AgentToolkitAssembler.class);
         CompositionService compositionService = bean(CompositionService.class);
         AgentToolContext aliceCtx = AgentToolContext.builder(aliceId, "/workspace/alice")
+                .searchGrant(new AssetSearchScope(false, AssetSearchScope.Range.ASK, AssetSearchScope.Range.ALL, true))
                 .projectId(projectId).readOnly(false)
                 .activeToolCallIdSupplier(() -> "call-" + marker).build();
         // 工具已注册进助手完整工具面与专职角色白名单（ffmpeg 组）。
@@ -893,6 +895,12 @@ class CompositionIntegrationTest extends AbstractServerIntegrationTest {
         AgentToolContext carolCtx = AgentToolContext.builder(userId(carol), "/workspace/carol").projectId(projectId).build();
         CompositionToolkit carolTools = new CompositionToolkit(carolCtx, compositionService, JSON);
         long jobsBeforeDenied = count("SELECT count(*) FROM composition_job");
+        String ownPrivate = uploadAsset(alice, "personal", null, "个人片段-" + marker + ".mp4", clipA, "video/mp4");
+        String ownClips = JSON.writeValueAsString(List.of(clip(ownPrivate, 0, 500L, null, null)));
+        JsonNode forbidden = JSON.readTree(aliceTools.composeVideo(ownClips, projectId, null, outputJson,
+                "未确认分享-" + marker, null, "comp-own-private-" + marker));
+        assertThat(forbidden.path("success").asBoolean()).as(forbidden.toString()).isFalse();
+        assertThat(forbidden.path("errorCode").asText()).isEqualTo("SHARE_CONFIRMATION_REQUIRED");
         JsonNode carolSubmit = JSON.readTree(carolTools.composeVideo(clipsJson, projectId, null, outputJson,
                 "越权-" + marker, null, "comp-carol-" + marker));
         assertThat(carolSubmit.path("success").asBoolean()).isFalse();
