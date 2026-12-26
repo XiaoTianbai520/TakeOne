@@ -1,0 +1,66 @@
+@import "tailwindcss";
+@import "@heroui/styles";
+
+:root {
+  --background: #0d0d0d;
+  --foreground: #fafafa;
+  --surface: #202020;
+  --overlay: #202020;
+  --muted: #aaa;
+  --border: #424242;
+  --default: #303030;
+  --field-background: #202020;
+  --field-foreground: var(--foreground);
+  --field-border: var(--border);
+  --field-border-width: 1px;
+  --accent: white;
+  --accent-foreground: black;
+  --focus: var(--foreground);
+}
+
+body {
+  background: var(--background);
+  color: var(--foreground);
+  font-family: system-ui, "Microsoft YaHei", sans-serif;
+}
+
+:root[data-theme="light"] {
+  --background: #f7f7f7;
+  --foreground: #141414;
+  --surface: white;
+  --overlay: white;
+  --muted: #626262;
+  --border: #d7d7d7;
+  --default: #eee;
+  --field-background: white;
+  --accent: black;
+  --accent-foreground: white;
+}
+
+.settingsDialog {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  width: min(1024px, 90vw);
+  max-width: none;
+  height: min(720px, 86vh);
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 20px;
+}
+
+:root[data-reduce-motion="true"] *,
+:root[data-reduce-motion="true"] *::before,
+:root[data-reduce-motion="true"] *::after {
+  animation: none !important;
+  transition: none !important;
+  scroll-behavior: auto !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+}

@@ -1,0 +1,19 @@
+# TakeOne React 工作台联调
+
+在仓库根目录用 `bun install --frozen-lockfile` 安装依赖。正式 Web 入口和 `build/web` 继续由 Vue 构建。独立应用构建到 `build/react`。
+
+| 命令 | 用途 |
+| --- | --- |
+| `bun run --cwd apps/react dev` | 单独启动 Vite，/api 转发到已运行的 Java 服务 3000 端口 |
+| `bun run typecheck:react` | 检查 React 工程类型 |
+| `bun run build:react` | 构建独立入口 |
+| `bun run test:react` | 构建后运行 React BrowserIT |
+| `bun run test:react:built "-De2e.grep=外观和键盘操作"` | 复用构建，按名称筛选 Playwright 用例 |
+
+浏览器测试位于 `tests/e2e/react`，复用 BrowserIT 的远程 PostgreSQL 隔离 Schema 和临时文件空间。测试账号可用 `account.ts` 的 `registerMember`（未完成引导）、`configuredMember`（已配置占位文本模型）或 `../e2eAdmin.ts` 的 `loginOrBootstrapAdmin`。同一次运行的用例共用服务，普通成员请使用独立用户名。
+
+## 模块接入
+
+- 登录后的页面通过 `useUser()` 读取当前账号，调用 `refreshSession()` 更新引导完成状态。HTTP 请求使用 `request<T>({ url, method, data })`，返回现行接口的 data。
+- `settings/dialog.tsx` 导出 `SettingsButton`，支持 compact 图标按钮。各分类在 personal、admin、media、comfy 文件中导出 `SettingsSection[]`，服务端仍需逐项鉴权。
+- 账号设置由 `settings/store.ts` 提供。用 `useSettings()` 读取，`saveSettings(current => ({ ui: { ...current.ui, theme: "dark" } }))` 合并顶层字段。服务端为整份覆盖，嵌套对象须基于回调内的最新值更新。队列只协调当前页面的保存。
