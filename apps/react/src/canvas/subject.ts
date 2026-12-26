@@ -106,7 +106,12 @@ export function subjectEdges(target: string, subject: Subject, edges: CanvasEdge
 export function applySubject(current: CanvasDocument, id: string, subject: Subject): CanvasDocument {
   return {
     ...current,
-    nodes: current.nodes.map(node => node.id === id ? { ...node, data: { ...node.data, subject } } : node),
+    nodes: current.nodes.map(node => {
+      if (node.id !== id) return node;
+      const data: Record<string, unknown> = { ...node.data, subject };
+      if (subject.voice || !subject.images.length) delete data.voicePending;
+      return { ...node, data };
+    }),
     edges: [...current.edges.filter(edge => edge.target !== id), ...subjectEdges(id, subject, current.edges)],
   };
 }

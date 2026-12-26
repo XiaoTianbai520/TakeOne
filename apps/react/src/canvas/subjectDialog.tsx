@@ -242,6 +242,7 @@ export function SubjectBody({node}: {node: CanvasNode}) {
   const subject = subjectOf(node);
   if (!subject) return <p role="alert">主体资料无效</p>;
   const main = subject.video ?? subject.images[0];
+  const voice = subject.voice ? " · 含音色" : node.data?.voicePending === true ? " · 音色待补" : "";
   return <>
     <div className="mx-2 grid min-h-28 place-items-center overflow-hidden rounded-xl bg-background px-3 py-2 text-sm text-muted">
       {main ? <MainReference member={main} name={label(node)} />
@@ -249,7 +250,7 @@ export function SubjectBody({node}: {node: CanvasNode}) {
     </div>
     <SubjectUpdates id={node.id} subject={subject} />
     <footer className="nodrag nopan flex flex-wrap items-center justify-between gap-1 p-3 text-xs text-muted">
-      <span className="flex w-full gap-1">{subject.category} · {subject.video ? "独立视频" : main ? subject.images.length + " 张图片" + (subject.voice ? " · 含音色" : "") : "草稿"}<Usage node={node} /></span>
+      <span className="flex w-full gap-1">{subject.category} · {subject.video ? "独立视频" : main ? subject.images.length + " 张图片" + voice : "草稿"}<Usage node={node} /></span>
       <SubjectLibraryAction node={node} name={label(node)} full={!!main} />
       <Button variant="secondary" size="sm" onPress={() => show(true)}>
         {main ? <><Settings2 size={14} />主体设置</> : <><ImagePlus size={14} />添加素材</>}
