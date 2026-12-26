@@ -19,6 +19,7 @@ vi.mock("@/lib/workspaceFiles", () => ({
 }));
 vi.mock("@/components/assetLibrary/api", () => ({
   assetRawUrl: (id: string) => `/api/asset-library/assets/${encodeURIComponent(id)}/raw`,
+  prepareShare: async () => ({ token: "approved", sourceVersion: 1, name: "角色.png", projectName: "项目一", memberCount: 2 }),
   copyAssetToProject: (...args: unknown[]) => copyAssetToProject(...args),
 }));
 
@@ -69,11 +70,19 @@ beforeEach(() => {
 });
 
 describe("个人素材加入画布前确认独立项目副本", () => {
+  it("没有确认入口时不能直接共享个人原件", async () => {
+    const { context, addNodes } = makeContext({ confirmCopy: undefined });
+    await dropCanvasFiles(dropEvent(personalImage), context);
+    expect(copyAssetToProject).not.toHaveBeenCalled();
+    expect(get).not.toHaveBeenCalled();
+    expect(addNodes).not.toHaveBeenCalled();
+  });
+
   it("取消确认时不请求复制、不读取内容也不新增节点", async () => {
     const confirmCopy = vi.fn(async () => false);
     const { context, addNodes } = makeContext({ confirmCopy });
     await dropCanvasFiles(dropEvent(personalImage), context);
-    expect(confirmCopy).toHaveBeenCalledWith(expect.objectContaining({ id: "p1" }), 7);
+    expect(confirmCopy).toHaveBeenCalledWith(expect.objectContaining({ name: "角色.png", projectName: "项目一", memberCount: 2 }), 7);
     expect(copyAssetToProject).not.toHaveBeenCalled();
     expect(get).not.toHaveBeenCalled();
     expect(addNodes).not.toHaveBeenCalled();
@@ -85,7 +94,7 @@ describe("个人素材加入画布前确认独立项目副本", () => {
     const { context, addNodes, confirmCopy } = makeContext();
     await dropCanvasFiles(dropEvent(personalImage), context);
     expect(confirmCopy).toHaveBeenCalledTimes(1);
-    expect(copyAssetToProject).toHaveBeenCalledWith("p1", 7);
+    expect(copyAssetToProject).toHaveBeenCalledWith("p1", 7, "approved");
     expect(get).toHaveBeenCalledWith("/api/asset-library/assets/copy-1/raw", expect.objectContaining({ responseType: "blob" }));
     expect(addNodes).toHaveBeenCalledTimes(1);
     const node = addNodes.mock.calls[0]![0];

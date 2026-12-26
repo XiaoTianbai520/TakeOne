@@ -943,7 +943,7 @@ class AssetCopyUpdateIntegrationTest extends AbstractServerIntegrationTest {
     private HttpResult copyAsset(TestHttp actor, String sourceId, Long targetProjectId, String idempotencyKey)
             throws Exception {
         Map<String, Object> body = new LinkedHashMap<>();
-        body.put("targetProjectId", targetProjectId);
+        body.putAll(actor.confirmedCopy(sourceId, targetProjectId));
         if (idempotencyKey != null) {
             body.put("idempotencyKey", idempotencyKey);
         }
@@ -954,7 +954,7 @@ class AssetCopyUpdateIntegrationTest extends AbstractServerIntegrationTest {
     private HttpResult copyAssetWithHeader(TestHttp actor, String sourceId, Long targetProjectId, String headerKey)
             throws Exception {
         Map<String, Object> body = new LinkedHashMap<>();
-        body.put("targetProjectId", targetProjectId);
+        body.putAll(actor.confirmedCopy(sourceId, targetProjectId));
         return api(actor, "POST", "/api/asset-library/assets/" + sourceId + "/copy", jsonBytes(body),
                 "application/json", Map.of("Idempotency-Key", headerKey));
     }
@@ -971,7 +971,7 @@ class AssetCopyUpdateIntegrationTest extends AbstractServerIntegrationTest {
         if (idempotencyKey != null) {
             body.put("idempotencyKey", idempotencyKey);
         }
-        return api(actor, "POST", "/api/asset-library/assets/" + copyId + "/update-from-source", jsonBytes(body),
+        return api(actor, "POST", "/api/asset-library/assets/" + copyId + "/update-from-source", jsonBytes(actor.confirmedUpdate(copyId, body)),
                 "application/json");
     }
 

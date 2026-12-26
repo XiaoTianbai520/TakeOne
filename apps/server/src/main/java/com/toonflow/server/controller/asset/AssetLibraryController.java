@@ -12,6 +12,8 @@ import com.toonflow.server.service.asset.AssetDtos.DeleteCancelResult;
 import com.toonflow.server.service.asset.AssetDtos.FolderDeleteResult;
 import com.toonflow.server.service.asset.AssetDtos.CompleteRequest;
 import com.toonflow.server.service.asset.AssetDtos.CopyAssetRequest;
+import com.toonflow.server.service.asset.AssetDtos.ShareTarget;
+import com.toonflow.server.service.asset.AssetSharePlans;
 import com.toonflow.server.service.asset.AssetDtos.CreateFolderRequest;
 import com.toonflow.server.service.asset.AssetDtos.CreateUploadRequest;
 import com.toonflow.server.service.asset.AssetDtos.FolderList;
@@ -333,11 +335,23 @@ public class AssetLibraryController {
 
     /**
      * 复制为项目副本（统一 #26 / #28）：来源需可读、目标项目需为成员（可写）。
-     * 请求体使用 {@code targetProjectId}；{@code idempotencyKey} 或
+     * 个人与跨项目来源先预检展示共享范围，确认后提交 token、confirm 和 targetProjectId。
+     * {@code idempotencyKey} 或
      * {@code Idempotency-Key} 请求头可选。个人素材与项目素材均生成目标项目独立副本；同项目素材直接返回稳定 ID；
      * 缺省幂等键时按目标项目活动副本自然去重，显式提供幂等键时按 (用户, 键) 严格重放/冲突。
      * 返回独立项目副本的素材视图（含 #26 来源谱系与版本字段）。
      */
+    @PostMapping("/assets/{id}/copy/prepare")
+    public ApiResponse<AssetSharePlans.Plan> prepareCopy(HttpServletRequest request, @PathVariable String id,
+            @RequestBody ShareTarget target) {
+        return ApiResponse.success(service.prepareCopy(identity.resolve(request), id, target.targetProjectId()));
+    }
+
+    @PostMapping("/assets/{id}/update-from-source/prepare")
+    public ApiResponse<AssetSharePlans.Plan> prepareUpdate(HttpServletRequest request, @PathVariable String id) {
+        return ApiResponse.success(copyService.prepareUpdate(identity.resolve(request), id));
+    }
+
     @PostMapping("/assets/{id}/copy")
     public ApiResponse<AssetView> copyToProject(HttpServletRequest request, @PathVariable String id,
             @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
@@ -347,7 +361,7 @@ public class AssetLibraryController {
         if (idempotencyKey != null && !idempotencyKey.isBlank()
                 && (body == null || body.idempotencyKey() == null || body.idempotencyKey().isBlank())) {
             effective = new CopyAssetRequest(body == null ? null : body.targetProjectId(),
-                    idempotencyKey);
+                    idempotencyKey, body == null ? null : body.token(), body == null ? null : body.confirm());
         }
         return ApiResponse.success(copyService.copyToProject(userId, id, effective));
     }
@@ -365,7 +379,7 @@ public class AssetLibraryController {
         if (idempotencyKey != null && !idempotencyKey.isBlank()
                 && (body == null || body.idempotencyKey() == null || body.idempotencyKey().isBlank())) {
             effective = new UpdateFromSourceRequest(body == null ? null : body.expectedVersion(),
-                    body == null ? null : body.sourceVersion(), idempotencyKey);
+                    body == null ? null : body.sourceVersion(), idempotencyKey, body == null ? null : body.token(), body == null ? null : body.confirm());
         }
         return ApiResponse.success(copyService.updateFromSource(userId, id, effective));
     }

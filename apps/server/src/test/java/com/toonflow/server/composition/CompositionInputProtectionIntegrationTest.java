@@ -468,7 +468,7 @@ class CompositionInputProtectionIntegrationTest extends AbstractServerIntegratio
 
             Future<TestHttp.Response> updateFuture = pool.submit(() -> updateClient.request("POST",
                     "/api/asset-library/assets/" + copyId + "/update-from-source",
-                    Map.of("expectedVersion", 1L, "sourceVersion", 2L, "idempotencyKey", "race-upd-" + m)));
+                    updateClient.confirmedUpdate(copyId, Map.of("expectedVersion", 1L, "sourceVersion", 2L, "idempotencyKey", "race-upd-" + m))));
             awaitTrue("副本更新应完成（旧实现）或等待素材行锁（受保护实现）", 15_000,
                     () -> updateFuture.isDone() || dbLockWaitCount("FOR UPDATE") > 0);
 
@@ -717,7 +717,7 @@ class CompositionInputProtectionIntegrationTest extends AbstractServerIntegratio
     private static JsonNode copyAsset(TestHttp actor, String sourceId, long targetProjectId, String key)
             throws Exception {
         Map<String, Object> body = new LinkedHashMap<>();
-        body.put("targetProjectId", targetProjectId);
+        body.putAll(actor.confirmedCopy(sourceId, targetProjectId));
         body.put("idempotencyKey", key);
         TestHttp.Response response = actor.request("POST", "/api/asset-library/assets/" + sourceId + "/copy", body);
         assertThat(response.status()).as(response.raw()).isEqualTo(200);
@@ -730,7 +730,7 @@ class CompositionInputProtectionIntegrationTest extends AbstractServerIntegratio
         body.put("expectedVersion", expectedVersion);
         body.put("sourceVersion", sourceVersion);
         body.put("idempotencyKey", key);
-        return actor.request("POST", "/api/asset-library/assets/" + copyId + "/update-from-source", body);
+        return actor.request("POST", "/api/asset-library/assets/" + copyId + "/update-from-source", actor.confirmedUpdate(copyId, body));
     }
 
     private static TestHttp.Response deleteAsset(TestHttp actor, String assetId, long expectedVersion,

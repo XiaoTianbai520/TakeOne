@@ -114,8 +114,9 @@ class StorageLifecycleIntegrationTest extends AbstractServerIntegrationTest {
         String base = "/api/asset-library/assets/";
         String prefix = "assets/users/" + userId(owner) + "/" + original + "/";
         String first = copyToProject(owner, original, project);
-        String kept = owner.request("POST", base + original + "/copy",
-                Map.of("targetProjectId", project, "idempotencyKey", "keep-" + original)).dataText("id");
+        var keep = owner.confirmedCopy(original, project);
+        keep.put("idempotencyKey", "keep-" + original);
+        String kept = owner.request("POST", base + original + "/copy", keep).dataText("id");
         assertThat(kept).isNotBlank().isNotEqualTo(first);
         long destination = createProject(editor, "另一项目");
         String deletion = confirmedDeletePath(owner, first, 1);
@@ -123,7 +124,8 @@ class StorageLifecycleIntegrationTest extends AbstractServerIntegrationTest {
         changed[22] = 2;
         String updateId = startContentUpdate(owner, userId(owner), original, "voice.wav", "audio/wav", changed);
         String update = base + original + "/content-updates/" + updateId + "/complete";
-        Map<String, Object> copyRequest = Map.of("targetProjectId", destination, "idempotencyKey", "voice-" + original);
+        Map<String, Object> copyRequest = editor.confirmedCopy(kept, destination);
+        copyRequest.put("idempotencyKey", "voice-" + original);
         String copied;
         try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
             var replace = pool.submit(() -> owner.request("POST", update, null));
@@ -601,7 +603,7 @@ class StorageLifecycleIntegrationTest extends AbstractServerIntegrationTest {
                 "image/png");
 
         TestHttp.Response copied = victim.request("POST", "/api/asset-library/assets/" + textId + "/copy",
-                Map.of("targetProjectId", sharedProject));
+                victim.confirmedCopy(textId, sharedProject));
         assertThat(copied.status()).as(copied.raw()).isEqualTo(200);
         String copyId = copied.dataText("id");
         assertThat(admin.request("GET", "/api/asset-library/assets/" + copyId + "/raw", null).raw())
@@ -741,7 +743,7 @@ class StorageLifecycleIntegrationTest extends AbstractServerIntegrationTest {
                 Map.of("username", victimName, "role", "editor")).status()).isEqualTo(200);
         String personalTextId = upload(victim, null, "failure-personal.txt", "text/plain", bytes("恢复后仍保留副本"));
         TestHttp.Response copied = victim.request("POST", "/api/asset-library/assets/" + personalTextId + "/copy",
-                Map.of("targetProjectId", sharedProject));
+                victim.confirmedCopy(personalTextId, sharedProject));
         assertThat(copied.status()).as(copied.raw()).isEqualTo(200);
         String copyId = copied.dataText("id");
 
@@ -974,7 +976,7 @@ class StorageLifecycleIntegrationTest extends AbstractServerIntegrationTest {
 
     private String copyToProject(TestHttp actor, String assetId, long targetProjectId) throws Exception {
         TestHttp.Response copied = actor.request("POST", "/api/asset-library/assets/" + assetId + "/copy",
-                Map.of("targetProjectId", targetProjectId));
+                actor.confirmedCopy(assetId, targetProjectId));
         assertThat(copied.status()).as(copied.raw()).isEqualTo(200);
         return copied.dataText("id");
     }

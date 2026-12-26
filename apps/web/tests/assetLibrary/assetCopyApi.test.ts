@@ -18,35 +18,38 @@ describe("assetCopy REST 客户端", () => {
   it("copyAsset 向 copy 端点 POST 目标项目与幂等键并返回新副本", async () => {
     const created = { id: "copy-1", version: 1, sourceAssetId: "asset-1" };
     http.post.mockResolvedValueOnce(envelope(created));
-    const result = await copyAsset("asset-1", { targetProjectId: 9, idempotencyKey: "copy-key-1" });
+    const result = await copyAsset("asset-1", { targetProjectId: 9, idempotencyKey: "copy-key-1" }, "approved");
     expect(result).toEqual(created);
     expect(http.post).toHaveBeenCalledTimes(1);
     expect(http.post).toHaveBeenCalledWith("/api/asset-library/assets/asset-1/copy", {
       targetProjectId: 9,
       idempotencyKey: "copy-key-1",
+      token: "approved", confirm: true,
     });
   });
 
   it("copyAsset 对特殊字符 id 做 URL 编码并透传业务错误", async () => {
     http.post.mockResolvedValueOnce({ data: { code: 409, data: null, message: "幂等键已用于不同的复制请求" } });
-    await expect(copyAsset("a/b c", { targetProjectId: 2, idempotencyKey: "k" })).rejects.toThrow(
+    await expect(copyAsset("a/b c", { targetProjectId: 2, idempotencyKey: "k" }, "approved")).rejects.toThrow(
       "幂等键已用于不同的复制请求",
     );
     expect(http.post).toHaveBeenCalledWith("/api/asset-library/assets/a%2Fb%20c/copy", {
       targetProjectId: 2,
       idempotencyKey: "k",
+      token: "approved", confirm: true,
     });
   });
 
   it("updateAssetFromSource 向 update-from-source 端点 POST 预期版本、原件版本与幂等键", async () => {
     const updated = { id: "copy-1", version: 4, sourceVersion: 5 };
     http.post.mockResolvedValueOnce(envelope(updated));
-    const result = await updateAssetFromSource("copy-1", { expectedVersion: 3, sourceVersion: 5, idempotencyKey: "u-1" });
+    const result = await updateAssetFromSource("copy-1", { expectedVersion: 3, sourceVersion: 5, idempotencyKey: "u-1" }, "approved");
     expect(result).toEqual(updated);
     expect(http.post).toHaveBeenCalledWith("/api/asset-library/assets/copy-1/update-from-source", {
       expectedVersion: 3,
       sourceVersion: 5,
       idempotencyKey: "u-1",
+      token: "approved", confirm: true,
     });
   });
 
@@ -55,10 +58,11 @@ describe("assetCopy REST 客户端", () => {
       response: { status: 409, data: { code: 409, message: "副本版本已变化", data: { code: "VERSION_CONFLICT" } } },
     });
     http.post.mockRejectedValueOnce(conflict);
-    await expect(updateAssetFromSource("copy-1", { expectedVersion: 2, idempotencyKey: "u-2" })).rejects.toBe(conflict);
+    await expect(updateAssetFromSource("copy-1", { expectedVersion: 2, idempotencyKey: "u-2" }, "approved")).rejects.toBe(conflict);
     expect(http.post).toHaveBeenCalledWith("/api/asset-library/assets/copy-1/update-from-source", {
       expectedVersion: 2,
       idempotencyKey: "u-2",
+      token: "approved", confirm: true,
     });
   });
 

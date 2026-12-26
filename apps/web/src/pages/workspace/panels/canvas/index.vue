@@ -536,9 +536,10 @@ function addNodeAtPointer() {
 }
 
 /** 个人素材加入画布前必须经用户确认复制为当前项目的独立副本；取消则不产生任何写入。 */
-async function confirmAssetCopy(asset: { name: string }, targetProjectId: number): Promise<boolean> {
+async function confirmAssetCopy(asset: { name: string; projectName: string; memberCount: number }, targetProjectId: number): Promise<boolean> {
   try {
-    await ElMessageBox.confirm(copyConfirmMessage(asset, project.value?.name, targetProjectId), "复制为项目素材副本", {
+    await ElMessageBox.confirm(copyConfirmMessage(asset, asset.projectName, targetProjectId)
+      + `当前 ${asset.memberCount} 名成员可见，不含其他参考。`, "复制为项目素材副本", {
       confirmButtonText: "复制并加入画布",
       cancelButtonText: "取消",
       type: "info",

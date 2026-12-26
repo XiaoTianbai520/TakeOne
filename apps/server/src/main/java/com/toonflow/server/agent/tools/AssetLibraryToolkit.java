@@ -213,16 +213,15 @@ public class AssetLibraryToolkit {
             return toJson(result);
         }
         // 目标项目不可访问时在弹出确认卡片前就按同一套项目授权返回 403/404，避免为无权访问的目标打扰用户。
-        assetLibraryService.list(context.userId(), "project", targetProjectId, "all", "library", null, null, null,
-                null, null, null, 1);
+        var plan = assetLibraryService.prepareCopy(context.userId(), cleanAssetId, targetProjectId);
         if (context.questionSession() == null) {
             throw new IllegalStateException("当前会话无法向用户确认，未导入项目素材");
         }
         String scopeLabel = "personal".equals(source.scope()) ? "个人素材" : "来自项目 " + source.projectId() + " 的素材";
         boolean currentProject = targetProjectId.equals(context.projectId());
-        String detail = "即将把" + scopeLabel + "「" + source.name() + "」导入到目标项目（ID " + targetProjectId + "）"
+        String detail = "即将把" + scopeLabel + "「" + plan.name() + "」导入到目标项目「" + plan.projectName() + "」（ID " + targetProjectId + "）"
                 + (currentProject ? "（当前对话所在项目）" : "") + "。\n"
-                + "共享影响：导入会在目标项目内创建一份独立副本，目标项目成员可见并可复用该副本；"
+                + "共享影响：仅导入所选内容，不附带其他参考。项目当前 " + plan.memberCount() + " 人。导入会在目标项目内创建一份独立副本，目标项目成员可见并可复用该副本；"
                 + "源素材仍保持原有可见范围，副本的修改不会影响源素材，源素材的后续修改也不会影响副本。\n"
                 + "确认导入吗？";
         QuestionRequest request = new QuestionRequest(
@@ -239,7 +238,7 @@ public class AssetLibraryToolkit {
             return toJson(result);
         }
         AssetDtos.AssetView copy = assetLibraryService.copyAssetToProject(
-                context.userId(), cleanAssetId, new AssetDtos.CopyAssetRequest(targetProjectId, null));
+                context.userId(), cleanAssetId, new AssetDtos.CopyAssetRequest(targetProjectId, null, plan.token(), true));
         result.put("ok", true);
         result.put("copied", true);
         result.put("assetId", copy.id());

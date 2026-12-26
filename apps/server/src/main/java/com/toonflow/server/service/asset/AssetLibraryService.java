@@ -142,6 +142,7 @@ public class AssetLibraryService {
 
     private final AssetRepository repository;
     private final AssetMediaProbe mediaProbe;
+    private final AssetSharePlans sharePlans;
     private final ObjectStorage storage;
     private final StorageProperties properties;
     private final ProjectAccessService projectAccessService;
@@ -170,7 +171,8 @@ public class AssetLibraryService {
     public AssetLibraryService(AssetRepository repository, ObjectStorage storage, StorageProperties properties,
             ProjectAccessService projectAccessService, ObjectMapper objectMapper,
             PlatformTransactionManager transactionManager, AssetDeleteService deleteService,
-            WorkflowSnapshotService workflowSnapshotService, AssetMediaProbe mediaProbe) {
+            WorkflowSnapshotService workflowSnapshotService, AssetMediaProbe mediaProbe, AssetSharePlans sharePlans) {
+        this.sharePlans = sharePlans;
         this.mediaProbe = mediaProbe;
         this.repository = repository;
         this.storage = storage;
@@ -286,7 +288,7 @@ public class AssetLibraryService {
         }
     }
 
-    private BusinessException storageFailure(RuntimeException exception) {
+    BusinessException storageFailure(RuntimeException exception) {
         if (exception instanceof BusinessException business) {
             return business;
         }
@@ -1803,6 +1805,23 @@ public class AssetLibraryService {
         }
     }
 
+    public AssetSharePlans.Plan prepareCopy(long user, String sourceId, long project) {
+        return prepareShare(user, sourceId, project, null);
+    }
+
+    AssetSharePlans.Plan prepareShare(long user, String sourceId, long project, AssetRow target) {
+        var source = loadReadyAsset(sourceId);
+        authorizeAssetRead(source, user);
+        if (source.privateUpload()) {
+            throw be(409, "私人上传需确认分享范围后放入画布", "SHARE_CONFIRMATION_REQUIRED");
+        }
+        return sharePlans.prepare(user, source, project, projectAccess(project, user).projectName(), target);
+    }
+
+    void confirmShare(long user, AssetRow source, long project, AssetRow target, UUID token) {
+        sharePlans.consume(user, source, project, target, token);
+    }
+
     // ------------------------------------------------------------------ #28 复制到项目
 
     /**
@@ -1813,7 +1832,7 @@ public class AssetLibraryService {
      * 在锁定来源的事务内创建独立记录，共享不可变文件。个人副本不向其他成员暴露来源素材 ID。</p>
      */
     public AssetView copyAssetToProject(long userId, String rawAssetId, CopyAssetRequest request) {
-        CopyAssetRequest body = request == null ? new CopyAssetRequest(null, null) : request;
+        CopyAssetRequest body = request == null ? new CopyAssetRequest(null, null, null, null) : request;
         Long requestedTarget = body.targetProjectId();
         if (requestedTarget == null) {
             throw be(400, "必须指定目标项目", "TARGET_PROJECT_REQUIRED");
@@ -1831,6 +1850,10 @@ public class AssetLibraryService {
         }
         ProjectAccess project = projectAccess(targetProjectId, userId);
         Access targetAccess = new Access("project", null, targetProjectId, project.canManage(), userId);
+        if (!Objects.equals(source.projectId(), targetProjectId)
+                && (body.token() == null || !Boolean.TRUE.equals(body.confirm()))) {
+            throw be(409, "请先确认目标项目与成员可见范围", "SHARE_CONFIRMATION_REQUIRED");
+        }
         // #24 复制到项目是真实使用：目标项目已通过权限校验后刷新来源素材的最近使用时间。
         touchAssetLastUsed(userId, source.id());
         if (key != null) {
@@ -1866,6 +1889,7 @@ public class AssetLibraryService {
                 CopyOperationRow operation = new CopyOperationRow(0L, userId, key, "copy", source.id(),
                         targetProjectId, copyId, 1L, 1L, source.version(), now);
                 transactionTemplate.executeWithoutResult(status -> {
+                    confirmShare(userId, source, targetProjectId, null, body.token());
                     lockCopySource(userId, source, targetAccess);
                     repository.insertCopiedAsset(copyRow);
                     repository.insertCopyOperation(operation);
@@ -1879,6 +1903,7 @@ public class AssetLibraryService {
                         result[0] = existing;
                         return;
                     }
+                    confirmShare(userId, source, targetProjectId, null, body.token());
                     lockCopySource(userId, source, targetAccess);
                     repository.insertCopiedAsset(copyRow);
                     result[0] = copyRow;

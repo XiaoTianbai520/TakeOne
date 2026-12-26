@@ -285,8 +285,8 @@ export async function saveAssetWorkflowSnapshot(id: string): Promise<AssetView> 
 }
 
 /** 把个人素材复制为指定项目的独立副本；服务端按素材授权与项目成员身份校验，重复调用幂等。 */
-export async function copyAssetToProject(id: string, projectId: number): Promise<AssetView> {
-  return copyAsset(id, { targetProjectId: projectId });
+export async function copyAssetToProject(id: string, projectId: number, token: string): Promise<AssetView> {
+  return copyAsset(id, { targetProjectId: projectId }, token);
 }
 
 /**
@@ -363,17 +363,35 @@ export function assetImageUrl(asset: AssetView, variant: "thumbnail" | "preview"
 
 // ------------------------------------------------------------------ 项目副本与主动更新
 
-/** 把个人/项目素材复制到目标项目：服务端拷贝独立对象并返回新的项目素材；同一幂等键重复提交返回同一副本。 */
-export async function copyAsset(id: string, payload: CopyAssetRequest): Promise<AssetView> {
-  const { data } = await axios.post<ApiEnvelope<AssetView>>(`${BASE}/assets/${encodeURIComponent(id)}/copy`, payload);
+export interface SharePlan {
+  token: string;
+  sourceVersion: number;
+  name: string;
+  projectName: string;
+  memberCount: number;
+}
+
+export async function prepareShare(id: string, targetProjectId: number | null, signal?: AbortSignal): Promise<SharePlan> {
+  const operation = targetProjectId === null ? "update-from-source" : "copy";
+  const { data } = await axios.post<ApiEnvelope<SharePlan>>(
+    `${BASE}/assets/${encodeURIComponent(id)}/${operation}/prepare`,
+    targetProjectId === null ? undefined : { targetProjectId },
+    { signal },
+  );
+  return unwrap(data);
+}
+
+/** 仅在用户确认预检范围后调用。同一幂等键重试返回同一业务副本。 */
+export async function copyAsset(id: string, payload: CopyAssetRequest, token: string): Promise<AssetView> {
+  const { data } = await axios.post<ApiEnvelope<AssetView>>(`${BASE}/assets/${encodeURIComponent(id)}/copy`, { ...payload, token, confirm: true });
   return unwrap(data);
 }
 
 /** 用原件的新内容主动更新项目副本：保留目标素材 ID 与位置，旧内容在新内容就绪后才切换。 */
-export async function updateAssetFromSource(id: string, payload: UpdateFromSourceRequest): Promise<AssetView> {
+export async function updateAssetFromSource(id: string, payload: UpdateFromSourceRequest, token: string): Promise<AssetView> {
   const { data } = await axios.post<ApiEnvelope<AssetView>>(
     `${BASE}/assets/${encodeURIComponent(id)}/update-from-source`,
-    payload,
+    { ...payload, token, confirm: true },
   );
   return unwrap(data);
 }

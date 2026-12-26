@@ -330,7 +330,7 @@ class AssetRecentUseIntegrationTest extends AbstractServerIntegrationTest {
         // A 复制 first 到新项目（复制属于对来源的真实使用）：A 的排序变为 first 在前，B 的时间与排序仍不变。
         long targetProjectId = createProject("creator-state-copy-" + marker());
         TestHttp.Response copied = alice.request("POST", ASSETS + "/" + firstId + "/copy",
-                Map.of("targetProjectId", targetProjectId));
+                alice.confirmedCopy(firstId, targetProjectId));
         assertThat(copied.status()).as(copied.raw()).isEqualTo(200);
         assertThat(asset(bob, secondId).path("lastUsedAt").asText()).isEqualTo(bobSecondUsedAt);
         assertThat(recentItems(freshLogin(aliceName), "project", projectId, firstId, secondId))
@@ -493,7 +493,7 @@ class AssetRecentUseIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(hasUseTimestamp(asset(srcId))).isFalse();
 
         TestHttp.Response copied = alice.request("POST", ASSETS + "/" + srcId + "/copy",
-                Map.of("targetProjectId", projectId));
+                alice.confirmedCopy(srcId, projectId));
         assertThat(copied.status()).as(copied.raw()).isEqualTo(200);
         String copyId = copied.data().path("id").asText();
         assertThat(copyId).isNotEqualTo(srcId);
