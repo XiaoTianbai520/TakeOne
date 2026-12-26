@@ -66,10 +66,11 @@ test("素材库上传后查看详情，关闭保留选择与位置，项目撤�
     await expect(button(page, "查看 镜头0.png")).toBeVisible();
     await page.screenshot({ path: ".tmp/react/uploadGrid.png", animations: "disabled" });
     await picker.getByRole("button", { name: "来源项目" }).click();
-    await page.getByRole("option", { name: "第二集" }).click();
+    const sources = page.getByRole("listbox", { name: "来源项目", exact: true });
+    await sources.getByRole("option", { name: "第二集", exact: true }).click();
     await expect(picker.getByText("还没有上传记录")).toBeVisible();
     await picker.getByRole("button", { name: "来源项目" }).click();
-    await page.getByRole("option", { name: "全项目" }).click();
+    await sources.getByRole("option", { name: "全项目", exact: true }).click();
     await expect(button(page, "查看 镜头0.png")).toBeVisible();
     await button(page, "视频").click();
     await expect(picker.getByText("还没有上传记录")).toBeVisible();

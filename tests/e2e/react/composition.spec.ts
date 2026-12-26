@@ -12,11 +12,13 @@ test("对话合成固定分镜与配音，交付和项目文件均可重开播�
   const button = (name: string) => page.getByRole("button", { name, exact: true });
   let voice = "";
   let result = "";
+  const generated: string[] = [];
   const provider = createServer(async (req, res) => {
     let body = "";
     for await (const bytes of req) body += bytes;
     const data = JSON.parse(body);
     if (req.url === "/clip") {
+      generated.push(data.prompt);
       const color = data.prompt === "海" ? "blue" : "red";
       const clip = execFileSync("ffmpeg", ["-loglevel","error","-f","lavfi","-i","color=c=" + color + ":size=160x90:rate=15",
         "-t","1","-c:v","libx264","-movflags","+frag_keyframe+empty_moov","-f","mp4","pipe:1"]);
@@ -136,8 +138,31 @@ test("对话合成固定分镜与配音，交付和项目文件均可重开播�
     const guest = await configuredMember(other,"movie_guest_107");
     await expect(await page.request.post(members,{data:{username:guest.username}})).toBeOK();
     await expect(await other.request.get(url)).toBeOK();
+    const history = "/api/asset-library/generation-history";
+    const openingId = doc.nodes.find((node: { id: string }) => node.id === "sea").data.outputs.video.value.assetId;
+    const shot = (await (await other.request.get(history + "/" + openingId)).json()).data;
+    const original = await other.request.get("/api/asset-library/assets/" + openingId + "/raw");
+    await expect(original).toBeOK();
+    const saved = await other.request.post("/api/asset-library/saved", { data: {
+      sources: [{ id: openingId, version: shot.version, name: "海上开场" }], idempotencyKey: crypto.randomUUID(),
+    } });
+    await expect(saved).toBeOK();
+    const [{ id, version }] = (await saved.json()).data;
     await expect(await page.request.delete(members+"/"+guest.id)).toBeOK();
     for(const endpoint of [jobUrl,url]) expect((await other.request.get(endpoint)).status()).toBe(403);
+    // 离组后只能复用本人保存的独立分镜，原项目的交付和历史都不再可取。
+    expect((await other.request.get(history + "/" + openingId)).status()).toBe(404);
+    const sequel = (await (await other.request.post("/api/workspaces/projects", { data: { name: "第二集" } })).json()).data.id;
+    const path = "第二集.json";
+    await placeFixtures(other, sequel, path, [{ id, version }], true);
+    const readSequel = (path: string) => other.request.get("/api/workspaces/files/read", { params: { projectId: sequel, path } });
+    const copy = await (await readSequel(path)).json();
+    expect(copy.nodes).toHaveLength(1);
+    const media = await readSequel(copy.nodes[0].data.outputs.video.value.url);
+    await expect(media).toBeOK();
+    expect(await media.body()).toEqual(await original.body());
+    expect(generated).toEqual(["落日", "海"]);
+    expect((await page.request.get("/api/workspaces/files/read", { params: { projectId: sequel, path } })).status()).toBe(403);
     await expect(await page.request.delete("/api/workspaces/files/remove",{data:{projectId,path:movie}})).toBeOK();
     await delivery.click();
     await expect(preview.getByRole("alert")).toBeVisible();

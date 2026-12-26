@@ -65,6 +65,13 @@ test("助手普通模式确认完整原文，拒绝和取消不提交，同意�
       data: { username: colleague.username },
     })).toBeOK();
     const [sourceId] = await placeFixtures(page, projectId, "镜头.json", [await uploadFixture(page, projectId)], true);
+    // 打开助手可以早于画布加载，输入的第一条指令也必须绑定到当前画布。
+    let release!: () => void;
+    const loaded = new Promise<void>(resolve => { release = resolve; });
+    await page.route("**/api/workspaces/files/list?*", async route => {
+      await loaded;
+      await route.continue();
+    }, { times: 1 });
     await page.goto("/#/workspace?projectId=" + projectId);
     const button = (name: string) => page.getByRole("button", { name, exact: true });
     await button("打开助手").click();
@@ -78,6 +85,14 @@ test("助手普通模式确认完整原文，拒绝和取消不提交，同意�
     }, { times: 1 });
     for (const action of ["拒绝", "取消", "确认生成"]) {
       await page.getByRole("textbox", { name: "消息", exact: true }).fill("私人指令不要公开，画月台");
+      if (action === "拒绝") {
+        await expect(button("选择文本模型")).toContainText("测试助手");
+        try {
+          await expect(button("发送消息")).toBeDisabled({ timeout: 1500 });
+        } finally {
+          release();
+        }
+      }
       await button("发送消息").click();
       const card = page.getByRole("region", { name: "生成确认" });
       for (const label of ["图片", "2 张", "绘图", "16:9", "2K"]) await expect(card).toContainText(label);

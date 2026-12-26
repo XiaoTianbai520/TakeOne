@@ -93,11 +93,6 @@ class AgentRoutingConditionTest {
         }
 
         @Bean
-        DeclarativeMediaProviderEngine declarativeMediaProviderEngine() {
-            return mock(DeclarativeMediaProviderEngine.class);
-        }
-
-        @Bean
         MediaTaskService mediaTaskService() {
             return mock(MediaTaskService.class);
         }
@@ -105,6 +100,9 @@ class AgentRoutingConditionTest {
 
     private ApplicationContextRunner baseRunner() {
         return new ApplicationContextRunner()
+                // 本测试只装配控制器。预先注册模拟引擎，避免 Spring 给 mock 注入引擎内部的依赖。
+                .withInitializer(context -> context.getBeanFactory().registerSingleton(
+                        "declarativeMediaProviderEngine", mock(DeclarativeMediaProviderEngine.class)))
                 .withUserConfiguration(
                         RuntimeConfiguration.class,
                         StubDependenciesConfig.class,

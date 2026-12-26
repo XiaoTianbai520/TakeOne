@@ -236,6 +236,15 @@ class GeneratedAssetCaptureIntegrationTest extends AbstractServerIntegrationTest
                     "projectId", project, "path", path, "create", true, "sources", List.of(),
                     "idempotencyKey", UUID.randomUUID().toString(), "draft", Map.of("id", work.assetId(), "version", 1)));
             if ("missing".equals(kind)) {
+                // 存量作品可查阅。执行请求中的提示词和 n 不能冒充创作者提交的原文与参数。
+                var history = owner.request("GET", "/api/asset-library/generation-history/" + work.assetId(), null);
+                assertThat(history.status()).isEqualTo(200);
+                assertThat(history.data().hasNonNull("originalPrompt")).isFalse();
+                assertThat(history.data().hasNonNull("mentions")).isFalse();
+                assertThat(history.data().path("references").isEmpty()).isTrue();
+                assertThat(history.data().path("parameters").isEmpty()).isTrue();
+                assertThat(history.data().path("canRestore").asBoolean(true)).isFalse();
+                assertThat(history.raw()).doesNotContain("夏禾", "never-share");
                 assertThat(plan.errorCode()).isEqualTo("INVALID_GENERATION_SNAPSHOT");
                 continue;
             }
