@@ -3,7 +3,7 @@ import type { Match } from "./search";
 
 export type Expected = { id?: string; revision?: string; match?: Match };
 export type FileTarget = Expected & { path: string };
-export type Navigate = (path: string, nodeId?: string, script?: boolean) => Promise<boolean>;
+export type Navigate = (path: string, nodeId?: string, script?: boolean, expected?: {canvasFileId: string; fileId: string}) => Promise<boolean>;
 type Opener = {
   openFile: (path: string, expected?: Expected) => void;
   openNode: Navigate;

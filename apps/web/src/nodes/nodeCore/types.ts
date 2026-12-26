@@ -1,12 +1,7 @@
 import type { ComfyUiReferenceInputsConfig } from "@/components/settings/panels/mediaModel/comfyUiWorkflowApi";
 
-export interface NodeToolInfo {
-  nodeId: string;
-  name: `node:${string}`;
-  nodeLabel?: string;
-  description: string;
-  parameters: Record<string, unknown>;
-}
+import type { NodeToolInfo } from "../../lib/agentTypes";
+export type { NodeToolInfo } from "../../lib/agentTypes";
 
 export interface NodeToolCall {
   nodeId: string;

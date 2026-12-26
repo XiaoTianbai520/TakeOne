@@ -130,3 +130,11 @@ export type AgentConversation = {
   subAgents?: AgentSubAgent[];
   running?: boolean;
 };
+
+export interface NodeToolInfo {
+  nodeId: string;
+  name: `node:${string}`;
+  nodeLabel?: string;
+  description: string;
+  parameters: Record<string, unknown>;
+}

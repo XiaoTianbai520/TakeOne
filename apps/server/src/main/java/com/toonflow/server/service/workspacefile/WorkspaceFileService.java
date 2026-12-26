@@ -880,7 +880,7 @@ public class WorkspaceFileService {
         String kind = WorkspaceFileKinds.detect(name, mimeType, bytes);
         try {
             FileWriteResult result = tryCreate(pid, path, userId, bytes, sha, kind, mimeType, null);
-            return new ImageImportResult(result.path(), result.mimeType(), result.sizeBytes(), result.revision());
+            return new ImageImportResult(result.id(), result.path(), result.mimeType(), result.sizeBytes(), result.revision());
         } catch (PathExistsRace race) {
             throw new BusinessException(409, "目标路径已存在", Map.of("code", "EEXIST", "path", path));
         } catch (FileStorageFailure failure) {
@@ -1134,7 +1134,7 @@ public class WorkspaceFileService {
     }
 
     /** 图片导入结果。 */
-    public record ImageImportResult(String path, String mimeType, long sizeBytes, String revision) {
+    public record ImageImportResult(String fileId, String path, String mimeType, long sizeBytes, String revision) {
     }
 
     /** 创建时唯一索引冲突（内部信号）。 */

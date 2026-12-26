@@ -70,6 +70,7 @@ it("超过 20 MiB 的画布按同一批原始字节计算版本，编辑后能�
   const hash = async () => Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)), b => b.toString(16).padStart(2, "0")).join("");
   const files = {
     readTextSnapshot: async () => { throw { isAxiosError: true, response: { status: 413 } }; },
+    stat: async () => ({ id: "large-canvas", revision: "1" }),
     read: async () => bytes.buffer,
     writeJsonSnapshot: async (_file: string, data: unknown, expected: string) => {
       if (expected !== await hash()) throw new Error("版本不一致");
@@ -81,6 +82,7 @@ it("超过 20 MiB 的画布按同一批原始字节计算版本，编辑后能�
   document.viewport.x = 100;
   await writeCanvasDocument(files, path, document, revision);
   const reopened = await readCanvasDocument(files, path);
+  expect(reopened.fileId).toBe("large-canvas");
   expect(reopened.document.viewport.x).toBe(100);
   expect(reopened.document.nodes).toEqual(large.nodes);
   expect(reopened.document.edges).toEqual(large.edges);
