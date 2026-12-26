@@ -133,6 +133,7 @@ public class DeclarativeMediaProviderEngine {
         validateExternalUrl(baseUrl);
 
         requireHttpTemplate(root);
+        MediaInputs.rejectClaims(root);
         JsonNode endpoints = root.get("endpoints");
         if (endpoints == null || !endpoints.isObject() || endpoints.isEmpty()) {
             throw new BusinessException(400, "供应商模板至少需要配置一个 endpoints（image/video/audio）", null);
@@ -201,6 +202,10 @@ public class DeclarativeMediaProviderEngine {
                 item.put("modelId", modelId);
                 item.put("providerId", provider.getProviderId());
                 item.put("providerLabel", provider.getLabel() == null ? provider.getProviderId() : provider.getLabel());
+                MediaInputs inputs = MediaInputs.resolve(template, model);
+                if (inputs.modes().isEmpty() || MediaInputs.missingKey(template, model, provider.getConfig())) continue;
+                item.put("mode", inputs.modes());
+                item.put("batch", inputs.batch());
                 boolean supportsPrice = hasPriceHint
                         || model.path("unitPrice").asDouble(0.0) > 0
                         || model.path("pricePerSecond").asDouble(0.0) > 0;
@@ -397,22 +402,8 @@ public class DeclarativeMediaProviderEngine {
                 && !requestPayload.path("revision").asText("").equals(provider.getRevision())) {
             throw new BusinessException(409, "供应商模板已更改，请重新选择 JSON 文件", null);
         }
-        if (Boolean.FALSE.equals(provider.getEnabled())) {
-            throw new BusinessException(400, "该媒体供应商未启用", null);
-        }
         JsonNode template = parseStoredTemplate(provider);
-        JsonNode endpoint = template.path("modelEndpoints").get(modelId);
-        if (endpoint != null) {
-            JsonNode model = findModel(template.path("models"), modelId);
-            if (model == null || !mediaType.equals(model.path("type").asText())) {
-                throw new BusinessException(400, "模型与生成类型不匹配", null);
-            }
-        } else {
-            endpoint = template.path("endpoints").get(mediaType);
-        }
-        if (endpoint == null || !endpoint.isObject()) {
-            throw new BusinessException(400, "供应商 " + providerId + " 未配置 " + mediaType + " 生成端点", null);
-        }
+        JsonNode endpoint = requireInputs(provider, template, mediaType, requestPayload);
 
         Map<String, Object> reqMap = objectMapper.convertValue(requestPayload, LinkedHashMap.class);
         Map<String, Object> vars = buildContextVars(provider, reqMap);
@@ -440,12 +431,6 @@ public class DeclarativeMediaProviderEngine {
         CloudMediaInputs.Media editImage = null;
         if (!format.isBlank()) {
             validateInputFormat(endpoint);
-            if (auth != null && auth.has("apiKeyField")) {
-                String field = auth.get("apiKeyField").asText();
-                if (provider.getConfig() == null || provider.getConfig().path(field).asText("").isBlank()) {
-                    throw new BusinessException(400, "未配置供应商密钥字段：" + field, null);
-                }
-            }
             CloudMediaInputs inputs = new CloudMediaInputs(workspaceFiles, userId,
                     pinnedTask == null ? null : pinnedTask.getProjectId());
             String serviceUrl = baseUrl;
@@ -846,12 +831,20 @@ public class DeclarativeMediaProviderEngine {
             template = parseStoredTemplate(p);
         } catch (BusinessException ex) {
             view.put("models", objectMapper.createArrayNode());
+            view.put("capabilities", Map.of());
             view.put("rules", List.of());
             view.put("supportsPrice", false);
             view.put("supportsBalance", false);
             view.put("loadError", ex.getMessage());
             return view;
         }
+        var capabilities = new LinkedHashMap<String, MediaInputs>();
+        if (p.getModels() != null) {
+            for (JsonNode model : p.getModels()) {
+                capabilities.put(model.path("id").asText(), MediaInputs.resolve(template, model));
+            }
+        }
+        view.put("capabilities", capabilities);
         view.put("rules", extractRules(template));
         view.put("supportsPrice", true);
         JsonNode balanceSpec = template.get("balance");
@@ -900,7 +893,7 @@ public class DeclarativeMediaProviderEngine {
         defaultRule.put("field", keyField);
         defaultRule.put("label", "API Key");
         defaultRule.put("type", "password");
-        defaultRule.put("required", true);
+        defaultRule.put("required", template.path("auth").isObject());
         return List.of(defaultRule);
     }
 
@@ -1007,13 +1000,16 @@ public class DeclarativeMediaProviderEngine {
         }
         Set<String> seen = new java.util.HashSet<>();
         for (JsonNode item : rawModels) {
+            MediaInputs.rejectClaims(item);
             if (!item.isObject()) {
                 throw new BusinessException(400, "models 元素必须为对象", null);
             }
             String id = item.path("id").asText("").trim();
             String label = item.path("label").asText("").trim();
             String type = item.path("type").asText("").trim();
-            if (id.isEmpty() || label.isEmpty() || !VALID_MEDIA_TYPES.contains(type)) {
+            if (id.isEmpty() || !id.equals(item.path("id").textValue()) || label.isEmpty()
+                    || !item.path("label").isTextual() || item.has("protocol") || item.has("modelId")
+                    || !VALID_MEDIA_TYPES.contains(type) || !type.equals(item.path("type").textValue())) {
                 throw new BusinessException(400, "模型定义缺少合法的 id / label / type", null);
             }
             if (!seen.add(id)) {
@@ -1022,6 +1018,45 @@ public class DeclarativeMediaProviderEngine {
             array.add(item);
         }
         return array;
+    }
+
+    public void validateHttpInputs(long userId, String type, JsonNode payload) {
+        AiMediaProvider provider = requireProvider(userId, payload.path("providerId").asText().trim());
+        requireInputs(provider, parseStoredTemplate(provider), type, payload);
+    }
+
+    private static JsonNode requireInputs(AiMediaProvider provider, JsonNode template, String type, JsonNode payload) {
+        if (Boolean.FALSE.equals(provider.getEnabled())) throw new BusinessException(400, "该媒体供应商未启用", null);
+        JsonNode model = findModel(provider.getModels(), payload.path("modelId").asText().trim());
+        if (model == null || !type.equals(model.path("type").asText())) {
+            throw new BusinessException(400, "模型未配置或与生成类型不匹配", null);
+        }
+        if (MediaInputs.missingKey(template, model, provider.getConfig())) {
+            throw new BusinessException(400, "请先配置该模型的供应商密钥", null);
+        }
+        MediaInputs.resolve(template, model).requireMatch(type, payload);
+        JsonNode endpoint = MediaInputs.endpoint(template, model);
+        // APIMart 的参考视频提交依赖模式数组触发素材审核和参考类型选择。
+        if ("apiMart".equals(endpoint.path("inputFormat").asText()) && "video".equals(type)
+                && (!payload.path("images").isEmpty() || !payload.path("videos").isEmpty())
+                && !payload.path("mode").isArray()) {
+            throw new BusinessException(400, "请明确选择视频参考模式", null);
+        }
+        return endpoint;
+    }
+
+    /** 安装时校验过的模板及已保存的个人模型是能力边界，编辑列表只能改名或选取子集。 */
+    public void validateModelSelection(AiMediaProvider existing, JsonNode models) {
+        JsonNode declared = parseStoredTemplate(existing).path("models");
+        for (JsonNode model : normalizeModels(models)) {
+            String id = model.path("id").asText();
+            JsonNode original = findModel(existing.getModels(), id);
+            if (original == null) original = findModel(declared, id);
+            if (!(original instanceof ObjectNode definition)
+                    || !definition.deepCopy().set("label", model.get("label")).equals(model)) {
+                throw new BusinessException(400, "不能更改未验证的模型能力：" + id, null);
+            }
+        }
     }
 
     private static JsonNode findModel(JsonNode models, String modelId) {
