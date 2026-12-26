@@ -18,6 +18,27 @@ public final class GenerationAuthorizationGate {
     private final WorkspaceFileService files;
     private final ObjectMapper mapper;
 
+    private record FailedVoice(String batch, String prompt) {}
+    private final Map<String, FailedVoice> failedVoices = new java.util.concurrent.ConcurrentHashMap<>();
+
+    // 只根据本轮经确认的两次真实失败标记待补，不能由模型传布尔值或伪造画布字段代替。
+    void recordResult(String batch, Shot shot, String status) {
+        if ("failed".equals(status) && "audio".equals(shot.type())) {
+            failedVoices.put(shot.nodeId(), new FailedVoice(batch, (String) shot.payload().get("prompt")));
+        }
+    }
+
+    boolean voicePending(List<String> attempts) {
+        if (attempts == null || attempts.isEmpty()) return false;
+        if (attempts.size() == 2) {
+            var first = failedVoices.get(attempts.getFirst());
+            var retry = failedVoices.get(attempts.getLast());
+            if (first != null && retry != null && !first.batch().equals(retry.batch())
+                    && first.prompt().equals(retry.prompt())) return true;
+        }
+        throw new IllegalArgumentException("音色待补需要生成和重试均失败的两个音频节点");
+    }
+
     public GenerationAuthorizationGate(AgentToolContext context, WorkspaceFileService files, ObjectMapper mapper) {
         this.context = context;
         this.files = files;

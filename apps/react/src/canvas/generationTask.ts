@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { isNodeOutput, type NodeMediaValue } from "../../../web/src/nodes/nodeCore/values";
 import type { MediaType } from "../mediaModels";
 import { errorText, queryClient, request, useUser, type AuthUser } from "../session";
-import { useEditor } from "./editor";
+import { useEditor, type CanvasEditor } from "./editor";
 import type { CanvasNode } from "./files";
 
 type Task = {
@@ -46,6 +46,34 @@ function missing(error: unknown) {
   return axios.isAxiosError(error) && error.response?.status === 404;
 }
 
+function finished(node: CanvasNode, task: Task) {
+  if (task.status === "completed" && task.resultFiles.length) {
+    const candidates = results(task);
+    return { generation: undefined, candidates, outputs: selectedOutput(node, task.mediaType, candidates[0]) };
+  }
+  if (["completed", "failed", "cancelled"].includes(task.status)) return { generation: undefined, generationFailed: true };
+}
+
+// 工具拿到任务终态可能早于下一轮页面轮询。只查一次本人待处理的键，切换画布后仍写入原编辑器。
+export async function syncGenerationResults(editor: CanvasEditor, owner: number, ids: string[], signal: AbortSignal) {
+  const { projectId } = editor.files;
+  await Promise.all(ids.map(async id => {
+    const job = pending(editor.store.getState().document.nodes.find(item => item.id === id));
+    if (job?.owner !== owner) return;
+    const task = await request<Task>({ url: "/api/ai/media/tasks/by-key", signal,
+      params: { projectId, idempotencyKey: job.key } });
+    signal.throwIfAborted();
+    editor.edit(current => {
+      const target = current.nodes.find(item => item.id === id && item.type === task.mediaType + "GenerationNode");
+      if (!target || pending(target)?.key !== job.key || pending(target)?.owner !== owner) return current;
+      const changes = finished(target, task);
+      if (!changes) return current;
+      return { ...current, nodes: current.nodes.map(item => item === target
+        ? { ...target, data: { ...target.data, ...changes } } : item) };
+    });
+  }));
+}
+
 export function useGenerationTask(node: CanvasNode, type: MediaType) {
   const { id: owner } = useUser();
   const editor = useEditor();
@@ -78,13 +106,10 @@ export function useGenerationTask(node: CanvasNode, type: MediaType) {
   const task = query.data;
   useEffect(() => {
     if (!task || !key || task.mediaType !== type) return;
-    if (task.status === "completed" && task.resultFiles.length) {
-      const candidates = results(task);
-      patch({ generation: undefined, candidates, outputs: selectedOutput(node, type, candidates[0]) }, key);
-    } else if (["completed", "failed", "cancelled"].includes(task.status)) {
-      setMessage(task.errorMessage || (task.status === "cancelled" ? "生成已取消" : "未获得产物"));
-      patch({ generation: undefined, generationFailed: true }, key);
-    }
+    const changes = finished(node, task);
+    if (!changes) return;
+    if ("generationFailed" in changes) setMessage(task.errorMessage || (task.status === "cancelled" ? "生成已取消" : "未获得产物"));
+    patch(changes, key);
   }, [key, task, type]);
 
   const unconfirmed = !!key && query.isError && missing(query.error);

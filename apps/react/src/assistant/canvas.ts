@@ -1,3 +1,4 @@
+import { syncGenerationResults } from "../canvas/generationTask";
 import { scriptCall } from "./script";
 import type { AgentEvent, AgentGeneration } from "../../../web/src/lib/agentTypes";
 import { nextAssetName } from "../canvas/assetActions";
@@ -40,6 +41,17 @@ function prepare(doc: CanvasDocument, shots: AgentGeneration[]) {
 }
 
 async function run(editor: CanvasEditor, owner: number, { name, args }: Call, signal: AbortSignal) {
+  if (name === "prepareSubject" || name === "generationBatchSettled") {
+    await syncGenerationResults(editor, owner, args.nodeIds as string[], signal);
+    if (!await editor.flush()) throw new Error("请先处理画布冲突");
+    if (name === "generationBatchSettled") return editor.revision();
+    if (editor.store.getState().scriptId === args.scriptNodeId) throw new Error("正在编辑剧本，请稍后重读正文");
+    return { fileId: editor.fileId, revision: editor.revision() };
+  }
+  if (name === "subjectCommitted") {
+    await editor.acceptPlacement(String(args.expected), String(args.committed));
+    return editor.revision();
+  }
   if (name === "prepareGeneration") {
     editor.edit(doc => prepare(doc, args.shots as AgentGeneration[]), true);
   } else if (name === "generationSubmitted") {
