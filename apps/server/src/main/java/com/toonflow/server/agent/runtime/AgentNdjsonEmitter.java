@@ -222,7 +222,14 @@ public class AgentNdjsonEmitter implements AutoCloseable {
 
     public void emitQuestion(String callId, String toolCallId, String title, String question,
             List<String> options, List<Map<String, Object>> fields, List<Map<String, Object>> questions) {
+        emitQuestion(callId, toolCallId, title, question, options, fields, questions, null);
+    }
+
+    public void emitQuestion(String callId, String toolCallId, String title, String question,
+            List<String> options, List<Map<String, Object>> fields, List<Map<String, Object>> questions,
+            List<Map<String, Object>> generation) {
         Map<String, Object> event = new LinkedHashMap<>();
+        if (generation != null) event.put("generation", generation);
         event.put("type", "question");
         event.put("callId", callId);
         event.put("toolCallId", toolCallId);

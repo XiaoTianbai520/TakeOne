@@ -416,7 +416,7 @@ public class AgentExecutionService {
                 event.question(),
                 event.options(),
                 fieldMaps,
-                questionMaps);
+                questionMaps, event.questions().getFirst().generation());
     }
 
     private Map<String, Object> toFieldMap(QuestionField field) {
@@ -564,7 +564,7 @@ public class AgentExecutionService {
                 || "generateImage".equals(toolName)
                 || "generateVideo".equals(toolName)
                 || "generateAudio".equals(toolName)
-                || "authorizeCanvasGenerationBatch".equals(toolName)
+                || "generateMediaBatch".equals(toolName)
                 || toolName.startsWith("node:generate");
     }
 

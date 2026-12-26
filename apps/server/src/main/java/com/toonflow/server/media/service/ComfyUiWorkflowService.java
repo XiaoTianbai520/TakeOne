@@ -721,26 +721,6 @@ public class ComfyUiWorkflowService {
         return workflowMapper.selectOne(wrapper.last("LIMIT 1"));
     }
 
-    /** 估算 ComfyUI 实例工作流的生成费用（未匹配返回 null）。 */
-    public Map<String, Object> estimateComfyUiPrice(long userId, String instanceId, String modelId) {
-        if (!isComfyUiInstance(instanceId)) {
-            return null;
-        }
-        ResolvedWorkflowExecution target = resolveExecutionTarget(userId, instanceId, modelId, null);
-        if (target == null) {
-            return null;
-        }
-        Map<String, Object> result = new LinkedHashMap<>();
-        result.put("providerId", target.instance().id());
-        result.put("modelId", target.version().getModelId());
-        result.put("price", "本地算力");
-        result.put("tips", "使用 ComfyUI 实例「" + target.instance().name() + "」算力，无平台额外费用");
-        result.put("amount", 0.0);
-        result.put("currency", "CNY");
-        result.put("estimated", true);
-        return result;
-    }
-
     /** 判断 providerId 是否指向已登记的 ComfyUI 服务实例。 */
     public boolean isComfyUiInstance(String providerId) {
         return instanceService.findInstanceById(providerId) != null;
@@ -1184,7 +1164,6 @@ public class ComfyUiWorkflowService {
         item.put("type", ver.getMediaType());
         item.put("protocol", "comfyui");
         item.put("generationMode", ver.getGenerationMode());
-        item.put("supportsPrice", true);
         item.put("workflowId", wf.getId());
         item.put("workflowScope", wf.getScope());
         item.put("workflowVersionId", ver.getId());

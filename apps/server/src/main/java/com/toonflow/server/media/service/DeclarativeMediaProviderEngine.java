@@ -114,6 +114,7 @@ public class DeclarativeMediaProviderEngine {
             throw new BusinessException(400, "供应商模板根节点必须为 JSON 对象", null);
         }
 
+        rejectPricing(root);
         String id = root.path("id").asText("").trim();
         if (!PROVIDER_ID_PATTERN.matcher(id).matches() || RESERVED_NAMES.matcher(id).matches()) {
             throw new BusinessException(400, "供应商 id 非法（须为小驼峰字母数字且不能是保留名）", null);
@@ -187,8 +188,6 @@ public class DeclarativeMediaProviderEngine {
             if (template == null) {
                 continue;
             }
-            boolean hasPriceHint = template.path("priceHint").isObject()
-                    && !template.path("priceHint").path("price").asText("").isBlank();
             for (JsonNode model : models) {
                 if (!model.isObject()) {
                     continue;
@@ -198,6 +197,7 @@ public class DeclarativeMediaProviderEngine {
                 if (modelId.isEmpty() || model.has("modelId")) {
                     continue;
                 }
+                item.keySet().removeAll(PRICING_FIELDS);
                 item.put("id", modelId);
                 item.put("modelId", modelId);
                 item.put("providerId", provider.getProviderId());
@@ -206,10 +206,6 @@ public class DeclarativeMediaProviderEngine {
                 if (inputs.modes().isEmpty() || MediaInputs.missingKey(template, model, provider.getConfig())) continue;
                 item.put("mode", inputs.modes());
                 item.put("batch", inputs.batch());
-                boolean supportsPrice = hasPriceHint
-                        || model.path("unitPrice").asDouble(0.0) > 0
-                        || model.path("pricePerSecond").asDouble(0.0) > 0;
-                item.putIfAbsent("supportsPrice", supportsPrice);
                 result.add(item);
             }
         }
@@ -226,49 +222,6 @@ public class DeclarativeMediaProviderEngine {
             list.add(toProviderView(p));
         }
         return list;
-    }
-
-    /** 估算媒体生成价格（支持 ComfyUI 实例工作流、模板级 priceHint 与模型级 unitPrice / pricePerSecond）。 */
-    public Map<String, Object> estimatePrice(long userId, String providerId, String modelId, JsonNode params) {
-        if (comfyUiWorkflowService != null && comfyUiWorkflowService.isComfyUiInstance(providerId)) {
-            Map<String, Object> comfyPrice = comfyUiWorkflowService.estimateComfyUiPrice(userId, providerId, modelId);
-            if (comfyPrice != null) {
-                return comfyPrice;
-            }
-        }
-        AiMediaProvider provider = requireProvider(userId, providerId);
-        JsonNode model = findModel(provider.getModels(), modelId);
-        if (model == null) {
-            throw new BusinessException(404, "媒体模型不存在", null);
-        }
-        JsonNode template = parseStoredTemplate(provider);
-        JsonNode priceHint = template.get("priceHint");
-        if (priceHint != null && priceHint.isObject() && !priceHint.path("price").asText("").isBlank()) {
-            Map<String, Object> hintResult = new LinkedHashMap<>();
-            hintResult.put("providerId", providerId);
-            hintResult.put("modelId", modelId);
-            hintResult.put("price", priceHint.path("price").asText());
-            hintResult.put("tips", priceHint.path("tips").asText(""));
-            hintResult.put("amount", 0.0);
-            hintResult.put("currency", "CNY");
-            hintResult.put("estimated", true);
-            return hintResult;
-        }
-        double unitPrice = model.path("unitPrice").asDouble(0.0);
-        double pricePerSecond = model.path("pricePerSecond").asDouble(0.0);
-        int duration = params != null ? params.path("duration").asInt(0) : 0;
-        double amount = pricePerSecond > 0 && duration > 0 ? pricePerSecond * duration : unitPrice;
-        String currency = model.path("currency").asText("CNY");
-
-        Map<String, Object> result = new LinkedHashMap<>();
-        result.put("providerId", providerId);
-        result.put("modelId", modelId);
-        result.put("amount", amount);
-        result.put("currency", currency);
-        result.put("price", amount > 0 ? String.format(Locale.ROOT, "%.2f %s", amount, currency) : "算力消耗未知");
-        result.put("tips", "");
-        result.put("estimated", true);
-        return result;
     }
 
     public BalanceRegistry.Subscription subscribeBalance(long userId, String ids) {
@@ -822,7 +775,14 @@ public class DeclarativeMediaProviderEngine {
         view.put("fileName", p.getFileName());
         view.put("label", p.getLabel() == null ? p.getProviderId() : p.getLabel());
         view.put("revision", p.getRevision());
-        view.put("models", p.getModels() == null ? objectMapper.createArrayNode() : p.getModels());
+        // 只投影可用能力，不改写账号已保存的供应商原文与余额查询配置。
+        ArrayNode models = objectMapper.createArrayNode();
+        if (p.getModels() != null) {
+            for (JsonNode model : p.getModels()) {
+                if (model instanceof ObjectNode definition) models.add(definition.deepCopy().remove(PRICING_FIELDS));
+            }
+        }
+        view.put("models", models);
         view.put("enabled", !Boolean.FALSE.equals(p.getEnabled()));
         view.put("updatedAt", p.getUpdatedAt() == null ? OffsetDateTime.now().toString() : p.getUpdatedAt().toString());
 
@@ -833,7 +793,6 @@ public class DeclarativeMediaProviderEngine {
             view.put("models", objectMapper.createArrayNode());
             view.put("capabilities", Map.of());
             view.put("rules", List.of());
-            view.put("supportsPrice", false);
             view.put("supportsBalance", false);
             view.put("loadError", ex.getMessage());
             return view;
@@ -846,7 +805,6 @@ public class DeclarativeMediaProviderEngine {
         }
         view.put("capabilities", capabilities);
         view.put("rules", extractRules(template));
-        view.put("supportsPrice", true);
         JsonNode balanceSpec = template.get("balance");
         boolean supportsBalance = balanceSpec != null && balanceSpec.isObject()
                 && !balanceSpec.path("path").asText("").isBlank();
@@ -987,6 +945,15 @@ public class DeclarativeMediaProviderEngine {
         }
     }
 
+    private static final Set<String> PRICING_FIELDS = Set.of(
+            "unitPrice", "pricePerSecond", "currency", "priceHint", "supportsPrice", "price", "budget");
+
+    private static void rejectPricing(JsonNode node) {
+        if (PRICING_FIELDS.stream().anyMatch(node::has)) {
+            throw new BusinessException(400, "不支持生成报价、模型价格或金额预算，请移除相关字段", null);
+        }
+    }
+
     private ArrayNode normalizeModels(JsonNode rawModels) {
         ArrayNode array = objectMapper.createArrayNode();
         if (rawModels == null || rawModels.isNull()) {
@@ -1000,6 +967,7 @@ public class DeclarativeMediaProviderEngine {
         }
         Set<String> seen = new java.util.HashSet<>();
         for (JsonNode item : rawModels) {
+            rejectPricing(item);
             MediaInputs.rejectClaims(item);
             if (!item.isObject()) {
                 throw new BusinessException(400, "models 元素必须为对象", null);
@@ -1055,7 +1023,7 @@ public class DeclarativeMediaProviderEngine {
             JsonNode original = findModel(existing.getModels(), id);
             if (original == null) original = findModel(declared, id);
             if (!(original instanceof ObjectNode definition)
-                    || !definition.deepCopy().set("label", model.get("label")).equals(model)) {
+                    || !definition.deepCopy().remove(PRICING_FIELDS).set("label", model.get("label")).equals(model)) {
                 throw new BusinessException(400, "不能更改未验证的模型能力：" + id, null);
             }
         }

@@ -8,6 +8,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpServer;
 import com.toonflow.server.agent.tools.AgentToolContext;
 import com.toonflow.server.agent.tools.MediaGenerationToolkit;
+import static com.toonflow.server.agent.GenerationFixture.approved;
+import com.toonflow.server.service.workspacefile.WorkspaceFileService;
 import com.toonflow.server.common.BusinessException;
 import com.toonflow.server.media.service.DeclarativeMediaProviderEngine;
 import com.toonflow.server.media.service.MediaTaskService;
@@ -651,7 +653,7 @@ class ComfyUiDynamicBindingsIntegrationTest extends AbstractServerIntegrationTes
                 ctx,
                 bean(DeclarativeMediaProviderEngine.class),
                 bean(MediaTaskService.class),
-                null,
+                approved(ctx, bean(WorkspaceFileService.class)),
                 mapper);
 
         // 1. AgentScope listMediaModels 返回一致的动态模型能力

@@ -310,7 +310,7 @@ public class MediaTaskService {
         String cleanKey = normalizeIdempotencyKey(key);
         if (cleanKey == null) throw new BusinessException(400, "缺少幂等键", null);
         MediaGenerationTask task = findByIdempotencyKey(userId, cleanKey);
-        if (task == null || !Objects.equals(projectId, task.getProjectId()) || !SOURCE_CANVAS.equals(task.getTaskSource())) {
+        if (task == null || !Objects.equals(projectId, task.getProjectId()) || !Set.of(SOURCE_CANVAS, SOURCE_AGENT).contains(task.getTaskSource())) {
             throw new BusinessException(404, "媒体生成任务不存在", null);
         }
         if ("completed".equals(task.getStatus())) attachResultAssets(List.of(task));
@@ -319,6 +319,20 @@ public class MediaTaskService {
                 "resultFiles", "resultAssets", "queueAheadCount", "canCancel", "cancelState", "cancelMessage",
                 "workflowVersionId", "workflowVersionNumber"));
         return view;
+    }
+
+    /** 助手只等待已经幂等入队的任务。对话中断后仍可用原键恢复，不重发生成请求。 */
+    public MediaGenerationTask awaitAgentTask(long userId, String taskId) {
+        while (true) {
+            MediaGenerationTask task = getTask(userId, taskId);
+            if (isTerminalStatus(task.getStatus())) return task;
+            try {
+                Thread.sleep(350);
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+                throw new BusinessException(499, "已停止等待，请在生成节点查看结果", null);
+            }
+        }
     }
 
     /** 查询单个任务状态与结果（严格按 userId 隔离，非本人任务一律 404）。 */

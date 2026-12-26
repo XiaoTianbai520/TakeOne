@@ -1,14 +1,18 @@
 import { Button } from "@heroui/react";
 import { MessagesSquare } from "lucide-react";
+import { EditorContext } from "../canvas/editor";
 import { useUser } from "../session";
 import { createAssistant } from "./runtime";
-import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 const Conversation = lazy(() => import("./conversation").then(module => ({ default: module.Conversation })));
 
 export function AssistantDock({ children, projectId }: { children: ReactNode; projectId: number }) {
   const user = useUser();
-  const [assistant] = useState(() => createAssistant(user.id, projectId));
+  const editor = useContext(EditorContext);
+  const current = useRef(editor);
+  useLayoutEffect(() => { current.current = editor; }, [editor]);
+  const [assistant] = useState(() => createAssistant(user.id, projectId, () => current.current));
   const started = useRef(false);
   useEffect(() => assistant.dispose, [assistant]);
   const [expanded, setExpanded] = useState(false);

@@ -2,8 +2,6 @@ package com.toonflow.server.agent;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
-import com.toonflow.server.agent.bridge.BridgeModels.QuestionAnswerInput;
-import com.toonflow.server.agent.bridge.BridgeModels.QuestionEvent;
 import com.toonflow.server.agent.bridge.UserQuestionBridge;
 import com.toonflow.server.agent.multi.MultiAgentOrchestrator;
 import com.toonflow.server.agent.runtime.AgentExecutionService;
@@ -11,7 +9,8 @@ import com.toonflow.server.agent.runtime.AgentModelFactory;
 import com.toonflow.server.agent.runtime.AgentSessionService;
 import com.toonflow.server.agent.tools.AgentToolkitAssembler;
 import com.toonflow.server.agent.tools.GenerationAuthorizationGate;
-import com.toonflow.server.agent.tools.GenerationAuthorizationGate.BatchItem;
+import com.toonflow.server.agent.tools.GenerationAuthorizationGate.Shot;
+import com.toonflow.server.agent.tools.AgentToolContext;
 import com.toonflow.server.common.BusinessException;
 import com.toonflow.server.common.PathSandbox;
 import com.toonflow.server.entity.AiMediaProvider;
@@ -20,11 +19,8 @@ import com.toonflow.server.media.service.DeclarativeMediaProviderEngine;
 import com.toonflow.server.proxy.UserStreamRegistry;
 import com.toonflow.server.service.skill.SkillService;
 import java.nio.file.Path;
-import java.time.Duration;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -38,7 +34,7 @@ import static org.mockito.Mockito.when;
 
 /**
  * 覆盖声明式供应商拒绝 ComfyUI 内嵌工作流、
- * 算力确认卡门控（单次 + authorizeCanvasGenerationBatch 批量放行）及 /skillName 自动展开 SKILL.md。
+ * 普通模式授权门控及 /skillName 自动展开 SKILL.md。
  */
 class ComfyUiAndSkillGateTest {
 
@@ -86,50 +82,11 @@ class ComfyUiAndSkillGateTest {
     }
 
     @Test
-    void authorizationGateEnforcesConfirmationAndBatchPreAuthorizesNodes() throws Exception {
-        UserQuestionBridge bridge = new UserQuestionBridge(Duration.ofSeconds(5));
-        CompletableFuture<QuestionEvent> firstEvent = new CompletableFuture<>();
-        try (UserQuestionBridge.QuestionSession qSession = bridge.openSession(
-                "7", "/ws/demo", firstEvent::complete, () -> {})) {
-            GenerationAuthorizationGate gate = new GenerationAuthorizationGate(
-                    7L, qSession, () -> "tool_batch_1", null, objectMapper);
-
-            CompletableFuture<Map<String, Object>> batchFuture = CompletableFuture.supplyAsync(() ->
-                    gate.authorizeCanvasBatch(List.of(
-                            new BatchItem("node-1", "角色图", "qwenImage21Local", "qwenImage21Text", "女主三视图", null),
-                            new BatchItem("node-2", "场景图", "qwenImage21Local", "qwenImage21Text", "客栈夜景", null))));
-
-            QuestionEvent card = firstEvent.get(2, TimeUnit.SECONDS);
-            assertEquals("tool_batch_1", card.toolCallId());
-            assertTrue(card.question().contains("node-1"));
-            assertTrue(card.question().contains("node-2"));
-
-            bridge.answerQuestion("7", "/ws/demo", card.callId(),
-                    new QuestionAnswerInput("确认生成", null, false, false));
-
-            Map<String, Object> result = batchFuture.get(2, TimeUnit.SECONDS);
-            assertEquals(true, result.get("authorized"));
-            assertTrue(gate.isNodeAuthorized("node-1"));
-            assertTrue(gate.isNodeAuthorized("node-2"));
-
-            // 批量授权过的节点调用 authorizeCanvasNode 直接放行，不再弹窗
-            gate.authorizeCanvasNode("node-1", "node:generateImage", Map.of());
-            assertFalse(gate.isNodeAuthorized("node-1"), "单次消费后应移除授权");
-        }
-
-        // 用户点取消时抛出拒绝异常
-        CompletableFuture<QuestionEvent> cancelEvent = new CompletableFuture<>();
-        try (UserQuestionBridge.QuestionSession qSession = bridge.openSession(
-                "7", "/ws/demo", cancelEvent::complete, () -> {})) {
-            GenerationAuthorizationGate gate = new GenerationAuthorizationGate(
-                    7L, qSession, () -> "tool_media_1", null, objectMapper);
-            CompletableFuture<Void> mediaFuture = CompletableFuture.runAsync(() ->
-                    gate.authorizeMedia("image", "demo", "img-1", "一只猫", Map.of()));
-            QuestionEvent card = cancelEvent.get(2, TimeUnit.SECONDS);
-            bridge.answerQuestion("7", "/ws/demo", card.callId(),
-                    new QuestionAnswerInput("取消", null, false, false));
-            assertThrows(Exception.class, () -> mediaFuture.get(2, TimeUnit.SECONDS));
-        }
+    void generationFailsClosedWhenNoCanvasOrQuestionSessionIsBound() {
+        var context = AgentToolContext.builder(7L, "/ws/demo").projectId(1L).build();
+        var gate = new GenerationAuthorizationGate(context, null, objectMapper);
+        var shot = new Shot("node", "key", "image", "绘图", Map.of("prompt", "  码头  "));
+        assertThrows(IllegalStateException.class, () -> gate.authorize(List.of(shot)));
     }
 
     @Test

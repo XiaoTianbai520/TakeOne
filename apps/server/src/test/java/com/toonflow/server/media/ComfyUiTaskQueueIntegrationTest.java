@@ -8,6 +8,8 @@ import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import com.toonflow.server.agent.tools.AgentToolContext;
 import com.toonflow.server.agent.tools.MediaGenerationToolkit;
+import static com.toonflow.server.agent.GenerationFixture.approved;
+import com.toonflow.server.service.workspacefile.WorkspaceFileService;
 import com.toonflow.server.media.entity.MediaGenerationTask;
 import com.toonflow.server.media.mapper.MediaGenerationTaskMapper;
 import com.toonflow.server.media.service.DeclarativeMediaProviderEngine;
@@ -631,10 +633,10 @@ class ComfyUiTaskQueueIntegrationTest extends AbstractServerIntegrationTest {
                 .activeToolCallIdSupplier(() -> "tc-queue-agent")
                 .build();
         MediaGenerationToolkit toolkit = new MediaGenerationToolkit(
-                toolContext, bean(DeclarativeMediaProviderEngine.class), taskService, null, objectMapper);
+                toolContext, bean(DeclarativeMediaProviderEngine.class), taskService, approved(toolContext, bean(WorkspaceFileService.class)), objectMapper);
         String agentJson = toolkit.generateImage(
                 publicInstanceAId, "queuePublicImg", "助手队列任务", "assets/agentQueue",
-                null, "1:1", "1K", null, null);
+                null, "1:1", "1K", null, null, null, null);
         JsonNode agentFiles = objectMapper.readTree(agentJson);
         assertThat(agentFiles).hasSize(1);
         assertThat(logicalWorkspaceBytes(projectA1Id, creatorAId, agentFiles.get(0).asText())).isEqualTo(TINY_PNG);
@@ -652,7 +654,7 @@ class ComfyUiTaskQueueIntegrationTest extends AbstractServerIntegrationTest {
                 nullProjectCtx, bean(DeclarativeMediaProviderEngine.class), taskService, null, objectMapper);
         org.assertj.core.api.Assertions.assertThatThrownBy(() -> nullProjectToolkit.generateImage(
                 publicInstanceAId, "queuePublicImg", "无项目上下文助手任务", "assets/agentQueueNullProj",
-                null, "1:1", "1K", null, null))
+                null, "1:1", "1K", null, null, null, null))
                 .isInstanceOf(com.toonflow.server.common.BusinessException.class);
     }
 

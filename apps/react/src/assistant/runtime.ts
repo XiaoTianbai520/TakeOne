@@ -3,6 +3,8 @@ import { createStore } from "zustand";
 import type { AgentAttachment, AgentConversation, AgentEvent, AgentHistory, AgentMention } from "../../../web/src/lib/agentTypes";
 import { errorText, queryClient, request, setSession, type AuthUser } from "../session";
 import { events, receive } from "./stream";
+import type { CanvasEditor } from "../canvas/editor";
+import { canvasCall } from "./canvas";
 
 export type ModelChoice = { providerId: string; modelId: string; thinkingLevel?: string };
 export type Submission = ModelChoice & { prompt: string; attachments?: AgentAttachment[]; mentions?: AgentMention[] };
@@ -21,7 +23,7 @@ type State = {
 };
 
 // 每个项目实例只拥有自己的流。选中项和正在读取的流相互独立，切换画布或收起面板都不结束请求。
-export function createAssistant(userId: number, projectId: number) {
+export function createAssistant(userId: number, projectId: number, current?: () => CanvasEditor | null) {
   const owner = new AbortController();
   const { signal } = owner;
   const key = "takeOne.chat." + userId + "." + projectId;
@@ -150,6 +152,7 @@ export function createAssistant(userId: number, projectId: number) {
   async function send(input: Submission) {
     const { active, busy } = getState();
     if (busy || thread(active).running || thread(active).parentFile) return;
+    const editor = current?.();
     const file = active || await select();
     if (!file || signal.aborted) return;
     const controller = new AbortController();
@@ -168,7 +171,8 @@ export function createAssistant(userId: number, projectId: number) {
       const response = await fetch("/api/agent", {
         method: "POST", signal: streamSignal,
         headers: { "Content-Type": "application/json", "x-takeone-workspace": "1" },
-        body: JSON.stringify({ ...choice, prompt, attachments, mentions, sessionFile: file, projectId }),
+        body: JSON.stringify({ ...choice, prompt, attachments, mentions, sessionFile: file, projectId,
+          canvas: editor ? { id: editor.path } : undefined }),
       });
       if (response.status === 401) setSession(null);
       if (!response.ok) {
@@ -187,6 +191,13 @@ export function createAssistant(userId: number, projectId: number) {
       try {
         for await (const event of events(response, streamSignal)) {
           checkOwner();
+          let nested: AgentEvent = event;
+          while (nested.type === "subAgentEvent") nested = nested.event;
+          if (nested.type === "canvasCall" && editor) {
+            flush();
+            await canvasCall(editor, userId, nested, streamSignal);
+            continue;
+          }
           if ((event.type === "text" || event.type === "thinking") && !event.done && event.delta) {
             if (queued && queued.blockId === event.blockId && queued.type === event.type) {
               queued.delta = (queued.delta ?? "") + event.delta;
