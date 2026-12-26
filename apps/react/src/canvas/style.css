@@ -34,6 +34,8 @@
 /* React Flow 的 light 类同时命中 HeroUI 主题选择器，沿用工作台当前主题。 */
 .canvasStage.react-flow {
   --foreground: inherit;
+  --default: inherit;
+  --default-foreground: var(--foreground);
   --background: inherit;
   --surface: inherit;
   --muted: inherit;
