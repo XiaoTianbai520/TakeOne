@@ -36,9 +36,12 @@ import com.toonflow.server.service.asset.AssetCopyService;
 import com.toonflow.server.service.asset.AssetWorkflowService;
 import com.toonflow.server.service.asset.UploadHistoryService;
 import com.toonflow.server.service.asset.GenerationHistoryService;
+import com.toonflow.server.service.asset.GenerationReferences;
 import com.toonflow.server.service.user.UserIdentity;
 import com.toonflow.server.storage.ObjectStorage;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import java.io.IOException;
 import java.io.InputStream;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
@@ -75,13 +78,16 @@ public class AssetLibraryController {
     private final AssetCopyService copyService;
     private final UploadHistoryService uploads;
     private final GenerationHistoryService history;
+    private final GenerationReferences references;
     private final AssetContentUpdateService contentUpdateService;
     private final AssetWorkflowService workflowService;
     private final UserIdentity identity;
 
     public AssetLibraryController(AssetLibraryService service, AssetCopyService copyService,
             AssetContentUpdateService contentUpdateService, AssetWorkflowService workflowService,
-            UserIdentity identity, UploadHistoryService uploads, GenerationHistoryService history) {
+            UserIdentity identity, UploadHistoryService uploads, GenerationHistoryService history,
+            GenerationReferences references) {
+        this.references = references;
         this.history = history;
         this.uploads = uploads;
         this.service = service;
@@ -93,9 +99,18 @@ public class AssetLibraryController {
 
     @GetMapping("/generation-history")
     public ApiResponse<GenerationHistoryService.Page> listGenerations(HttpServletRequest request,
+            @RequestParam(required = false) String canvasFileId, @RequestParam(required = false) String subjectId,
             @RequestParam(required = false) Long projectId, @RequestParam(required = false) String mediaType,
             @RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "36") int size) {
-        return ApiResponse.success(history.list(identity.resolve(request), projectId, mediaType, page, size));
+        return ApiResponse.success(history.list(identity.resolve(request), projectId, mediaType, page, size, canvasFileId, subjectId));
+    }
+
+    @GetMapping("/assets/{id}/references/{ordinal}/{index}")
+    public void reference(HttpServletRequest request, HttpServletResponse response, @PathVariable String id,
+            @PathVariable int ordinal, @PathVariable int index, @RequestParam long version,
+            @RequestHeader(value = "Range", required = false) String range) throws IOException {
+        var part = references.preview(identity.resolve(request), id, version, ordinal, index, range);
+        PersonalSubjectController.writePart(response, part, range);
     }
 
     @GetMapping("/generation-history/{id}")

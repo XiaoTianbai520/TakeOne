@@ -46,6 +46,7 @@ public class GeneratedAssetCaptureService {
     private static final int MAX_OUTPUTS = 16;
 
     private final AssetRepository repository;
+    private final GenerationReferences references;
     private final AssetMediaProbe mediaProbe;
     private final ObjectStorage storage;
     private final ProjectAccessService projectAccessService;
@@ -73,7 +74,8 @@ public class GeneratedAssetCaptureService {
     public GeneratedAssetCaptureService(AssetRepository repository, ObjectStorage storage,
             ProjectAccessService projectAccessService, MediaGenerationTaskMapper taskMapper, ObjectMapper objectMapper,
             PlatformTransactionManager transactionManager, WorkflowSnapshotService workflowSnapshotService,
-            AssetMediaProbe mediaProbe) {
+            AssetMediaProbe mediaProbe, GenerationReferences references) {
+        this.references = references;
         this.mediaProbe = mediaProbe;
         this.repository = repository;
         this.storage = storage;
@@ -196,6 +198,7 @@ public class GeneratedAssetCaptureService {
             if (rowsInDb.size() != rows.size()) {
                 throw be(500, "生成产物收录不完整", "CAPTURE_INCOMPLETE");
             }
+            if (inserted > 0) references.publish(rows.getFirst().generationTaskId(), rowsInDb);
             if (inserted > 0 && workflowSnapshotJson != null) {
                 for (AssetRow row : rows) {
                     int updated = repository.updateWorkflowSnapshot(row.id(), workflowSnapshotJson);
@@ -351,7 +354,7 @@ public class GeneratedAssetCaptureService {
             meta.put("providerId", truncate(providerId.trim(), 64));
         }
         if (nonBlank(modelId)) {
-            meta.put("modelId", truncate(modelId.trim(), 128));
+            meta.put("modelId", modelId.trim());
         }
         if (nonBlank(workflowId)) {
             ObjectNode workflow = meta.putObject("workflow");
@@ -375,6 +378,7 @@ public class GeneratedAssetCaptureService {
             for (String field : List.of("originalPrompt", "modelLabel")) {
                 if (frozen.path(field).isTextual()) meta.set(field, frozen.get(field));
             }
+            if (frozen.path("mentions").isArray()) meta.set("mentions", frozen.get("mentions"));
             meta.set("params", GenerationHistoryService.publicParameters(frozen.path("parameters")));
         }
         return meta.toString();

@@ -247,16 +247,8 @@ public class PersonalSubjectService {
         if (CanvasSubjects.references(subject).isEmpty()) throw invalid();
     }
 
-    public record Preview(String mimeType, long size, InputStream stream, long start, long length) {}
-
-    public Preview preview(long user, UUID id, int index, long version, String header) {
-        return jdbc.query("""
-                SELECT p.* FROM personal_subject_part p JOIN personal_subject s ON s.id=p.subject_id
-                WHERE s.owner_user_id=? AND s.id=? AND s.version=? AND p.ordinal=?
-                """, (rs, i) -> {
-            long size = rs.getLong("size_bytes");
-            String mime = rs.getString("mime_type");
-            String key = rs.getString("object_key");
+    public record Preview(String mimeType, long size, InputStream stream, long start, long length) {
+        static Preview open(ObjectStorage storage, String key, long size, String mime, String header) {
             long start = 0, length = size;
             if (header != null) {
                 try {
@@ -270,9 +262,21 @@ public class PersonalSubjectService {
                     return new Preview(mime, size, null, 0, 0);
                 }
             }
+            return new Preview(mime, size, header == null ? storage.open(key) : storage.openRange(key, start, length),
+                    start, length);
+        }
+    }
+
+    public Preview preview(long user, UUID id, int index, long version, String header) {
+        return jdbc.query("""
+                SELECT p.* FROM personal_subject_part p JOIN personal_subject s ON s.id=p.subject_id
+                WHERE s.owner_user_id=? AND s.id=? AND s.version=? AND p.ordinal=?
+                """, (rs, i) -> {
+            long size = rs.getLong("size_bytes");
+            String mime = rs.getString("mime_type");
+            String key = rs.getString("object_key");
             try {
-                return new Preview(mime, size, header == null ? storage.open(key) : storage.openRange(key, start, length),
-                        start, length);
+                return Preview.open(storage, key, size, mime, header);
             } catch (RuntimeException e) {
                 throw library.storageFailure(e);
             }

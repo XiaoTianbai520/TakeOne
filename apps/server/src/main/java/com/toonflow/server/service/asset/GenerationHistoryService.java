@@ -42,7 +42,8 @@ public class GenerationHistoryService {
             String generatedAt, String displayName, String mediaType, String mimeType, Long durationMs, boolean hasThumbnail) {
     }
 
-    public record Detail(@JsonUnwrapped Item item, String originalPrompt, String modelLabel, JsonNode parameters) {
+    public record Detail(@JsonUnwrapped Item item, String originalPrompt, String modelLabel, JsonNode parameters,
+            JsonNode mentions, List<GenerationReferences.Reference> references) {
     }
 
     public record Page(List<Item> items, long total, int page, int size) {
@@ -57,15 +58,19 @@ public class GenerationHistoryService {
     private final NamedParameterJdbcTemplate jdbc;
     private final ProjectAccessService projects;
     private final ObjectMapper mapper;
+    private final GenerationReferences references;
 
-    public GenerationHistoryService(NamedParameterJdbcTemplate jdbc, ProjectAccessService projects, ObjectMapper mapper) {
+    public GenerationHistoryService(NamedParameterJdbcTemplate jdbc, ProjectAccessService projects, ObjectMapper mapper,
+            GenerationReferences references) {
+        this.references = references;
         this.jdbc = jdbc;
         this.projects = projects;
         this.mapper = mapper;
     }
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
-    public Page list(long userId, Long projectId, String mediaType, int page, int size) {
+    public Page list(long userId, Long projectId, String mediaType, int page, int size,
+            String canvasFileId, String subjectId) {
         if (page < 0 || size < 1 || size > 100) {
             throw be(400, "页码从 0 开始，每页 1 至 100 条", "INVALID_PAGINATION");
         }
@@ -83,6 +88,16 @@ public class GenerationHistoryService {
             where += " AND a.media_type = :mediaType";
             params.addValue("mediaType", mediaType);
         }
+        if (canvasFileId != null || subjectId != null) {
+            if (AssetLibraryCodec.normalizeUuidOrNull(canvasFileId) == null || subjectId == null || subjectId.isBlank()) {
+                throw be(400, "请选择画布和主体", "INVALID_SUBJECT");
+            }
+            where += """
+                     AND EXISTS (SELECT 1 FROM generation_reference r WHERE r.asset_id=a.id
+                        AND r.canvas_file_id=:file AND r.source_id=:subject AND r.category IS NOT NULL)
+                    """;
+            params.addValue("file", canvasFileId).addValue("subject", subjectId);
+        }
         Long total = jdbc.queryForObject("SELECT count(*) " + where, params, Long.class);
         params.addValue("size", size).addValue("offset", (long) page * size);
         var items = jdbc.query(SELECT + where + " ORDER BY a.generated_at DESC, a.id DESC LIMIT :size OFFSET :offset",
@@ -90,22 +105,24 @@ public class GenerationHistoryService {
         return new Page(items, total == null ? 0 : total, page, size);
     }
 
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public Detail detail(long userId, String id) {
         String normalized = AssetLibraryCodec.normalizeUuidOrNull(id);
         if (normalized != null) {
             var items = jdbc.query(SELECT + ", a.generation_metadata " + VISIBLE + " AND a.id = :id",
                     Map.of("userId", userId, "id", normalized),
-                    (rs, i) -> detail(MAPPER.mapRow(rs, i), rs.getString("generation_metadata")));
+                    (rs, i) -> detail(userId, MAPPER.mapRow(rs, i), rs.getString("generation_metadata")));
             if (!items.isEmpty()) return items.getFirst();
         }
         throw be(404, "生成记录不存在", "ASSET_NOT_FOUND");
     }
 
-    private Detail detail(Item item, String metadata) {
+    private Detail detail(long userId, Item item, String metadata) {
         try {
             JsonNode meta = metadata == null ? mapper.createObjectNode() : mapper.readTree(metadata);
             return new Detail(item, meta.path("originalPrompt").textValue(), meta.path("modelLabel").textValue(),
-                    publicParameters(meta.path("params")));
+                    publicParameters(meta.path("params")),
+                    meta.get("mentions"), references.list(userId, item.id(), item.version()));
         } catch (JsonProcessingException e) {
             throw be(500, "无法读取生成信息", "INVALID_GENERATION_METADATA");
         }

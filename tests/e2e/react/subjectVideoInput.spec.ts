@@ -174,6 +174,16 @@ test("视频主体临时关键帧要确认，放弃或伪造确认不生成、�
     expect(actual.nodes[3].data.subject).toEqual(doc.nodes[3].data.subject);
     const count = async (name:string) => (await (await page.request.get("/api/asset-library/"+name,{params:{projectId}})).json()).data.total;
     await expect.poll(() => count("generation-history")).toBe(1);
+    const history = "/api/asset-library/generation-history";
+    const {id,version} = (await (await page.request.get(history,{params:{projectId}})).json()).data.items[0];
+    const detail = (await (await page.request.get(history + "/" + id)).json()).data;
+    expect(detail.references).toMatchObject([{sourceId:"sea",kind:"subject",parts:[
+      {kind:"video",role:"主体视频",inputIndex:null,keyframe:false},
+      {kind:"image",role:"视频关键帧",inputIndex:1,keyframe:true},
+    ]}]);
+    const frame = await page.request.get("/api/asset-library/assets/"+id+"/references/0/1",{params:{version}});
+    await expect(frame).toBeOK();
+    expect("data:image/jpeg;base64,"+(await frame.body()).toString("base64")).toBe(src);
     expect(await count("my-uploads")).toBe(3);
   } finally {provider.close();}
 });

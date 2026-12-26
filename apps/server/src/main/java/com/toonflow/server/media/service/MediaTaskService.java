@@ -84,6 +84,7 @@ public class MediaTaskService {
     private final ObjectMapper objectMapper;
     private final GeneratedAssetCaptureService generatedAssetCaptureService;
     private final WorkspaceFileService workspaceFileService;
+    private final GenerationInputs generationInputs;
     private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
     private final ConcurrentHashMap<String, Future<?>> runningTasks = new ConcurrentHashMap<>();
 
@@ -91,7 +92,7 @@ public class MediaTaskService {
             MediaGenerationTaskMapper taskMapper,
             DeclarativeMediaProviderEngine providerEngine,
             ObjectMapper objectMapper) {
-        this(taskMapper, providerEngine, null, null, null, null, null, objectMapper, null, null);
+        this(taskMapper, providerEngine, null, null, null, null, null, objectMapper, null, null, null);
     }
 
     @Autowired
@@ -105,7 +106,8 @@ public class MediaTaskService {
             UserStreamRegistry userStreamRegistry,
             ObjectMapper objectMapper,
             GeneratedAssetCaptureService generatedAssetCaptureService,
-            WorkspaceFileService workspaceFileService) {
+            WorkspaceFileService workspaceFileService, GenerationInputs generationInputs) {
+        this.generationInputs = generationInputs;
         this.taskMapper = taskMapper;
         this.providerEngine = providerEngine;
         this.comfyUiWorkflowService = comfyUiWorkflowService;
@@ -637,7 +639,7 @@ public class MediaTaskService {
                         resolvedInstance,
                         task.getWorkflowDefinitionSnapshot(),
                         task.getRequestPayload(),
-                        logicalReferenceResolver(userId, task.getProjectId()));
+                        logicalReferenceResolver(userId, task.getProjectId(), SOURCE_DRY_RUN.equals(task.getTaskSource()) ? null : task));
                 if (handle.isCancelRequested()) {
                     handle.markSubmitEndedWithoutPromptId();
                     updateTerminalIfActive(taskId, userId, "cancelled", 5, null, null,
@@ -901,11 +903,17 @@ public class MediaTaskService {
 
     /** 按项目成员关系授权后，从逻辑工作区解析参考素材。 */
     private ComfyUiReferenceAssetUploader.ReferenceResolver logicalReferenceResolver(long userId, Long projectId) {
+        return logicalReferenceResolver(userId, projectId, null);
+    }
+
+    private ComfyUiReferenceAssetUploader.ReferenceResolver logicalReferenceResolver(
+            long userId, Long projectId, MediaGenerationTask task) {
         if (workspaceFileService == null || projectId == null) {
             return null;
         }
         return (pathText, maxBytes) -> {
-            WorkspaceFileService.OpenedFile opened = workspaceFileService.open(projectId, pathText, userId);
+            var opened = task == null ? workspaceFileService.open(projectId, pathText, userId)
+                    : generationInputs.open(task, pathText);
             try (InputStream stream = opened.stream()) {
                 long size = opened.sizeBytes();
                 if (size <= 0) {
@@ -1113,11 +1121,11 @@ public class MediaTaskService {
         var snapshot = objectMapper.createObjectNode();
         var prompt = canvas == null ? request : canvas;
         if (prompt.path("prompt").isTextual()) snapshot.put("originalPrompt", prompt.path("prompt").textValue());
-        if (canvas != null) snapshot.set("mentions", canvas.get("mentions"));
+        if (canvas != null && canvas.has("mentions")) snapshot.set("mentions", canvas.get("mentions"));
         if (modelLabel != null) snapshot.put("modelLabel", modelLabel);
         var parameters = snapshot.putObject("parameters");
         for (String field : List.of("size", "ratio", "n", "duration", "resolution", "generateAudio",
-                "voice", "speed", "volume", "pitch", "language", "format", "sampleRate", "negativePrompt")) {
+                "voice", "speed", "volume", "pitch", "language", "format", "sampleRate", "negativePrompt", "seed", "steps")) {
             JsonNode value = request.get(field);
             if (value != null && (value.isTextual() || value.isNumber() || value.isBoolean())) parameters.set(field, value);
         }
@@ -1196,7 +1204,8 @@ public class MediaTaskService {
         task.setCreatedAt(now);
         task.setUpdatedAt(now);
         try {
-            taskMapper.insert(task);
+            if (generationInputs == null) taskMapper.insert(task);
+            else generationInputs.submit(task, canvas, preview);
             return new CreatedTask(task, true, preview == null ? List.of() : preview.frames());
         } catch (DuplicateKeyException ex) {
             if (idempotencyKey != null) {

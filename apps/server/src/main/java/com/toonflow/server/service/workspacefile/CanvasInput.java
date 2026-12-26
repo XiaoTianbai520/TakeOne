@@ -13,7 +13,7 @@ import java.util.Set;
 import java.util.StringJoiner;
 
 /** 在指定画布版本上展开全部绑定。sources 保留完整副本供快照使用，各媒体列表只含实际提交项。 */
-public record CanvasInput(JsonNode data, List<JsonNode> sources, String prompt,
+public record CanvasInput(String fileId, long revision, JsonNode data, List<JsonNode> sources, String prompt,
                           List<Reference> images, List<Reference> videos, List<Reference> audios) {
     public static final String VOICE = "专属音色";
     public record Reference(String sourceId, String name, String role, File file) {}
@@ -48,7 +48,8 @@ public record CanvasInput(JsonNode data, List<JsonNode> sources, String prompt,
                 if (data.has(key) && !data.get(key).equals(request.get(key))) throw invalid();
             }
             if (request.has("speakers")) throw invalid();
-            CanvasInput input = expand(data, nodes, "video".equals(type) && request.path("generateAudio").isBoolean()
+            CanvasInput input = expand(snapshot.fileId(), Long.parseLong(snapshot.revision()), data, nodes,
+                    "video".equals(type) && request.path("generateAudio").isBoolean()
                     && request.get("generateAudio").booleanValue(), Map.of());
             for (var file : java.util.stream.Stream.of(input.images, input.videos, input.audios)
                     .flatMap(List::stream).map(Reference::file).distinct().toList()) {
@@ -64,10 +65,10 @@ public record CanvasInput(JsonNode data, List<JsonNode> sources, String prompt,
     public CanvasInput withFrames(Map<String, File> frames) {
         var nodes = new LinkedHashMap<String, JsonNode>();
         for (var node : sources) nodes.put(node.get("id").textValue(), node);
-        return expand(data, nodes, false, frames);
+        return expand(fileId, revision, data, nodes, false, frames);
     }
 
-    private static CanvasInput expand(JsonNode data, Map<String, JsonNode> nodes, boolean sound, Map<String, File> frames) {
+    private static CanvasInput expand(String fileId, long revision, JsonNode data, Map<String, JsonNode> nodes, boolean sound, Map<String, File> frames) {
         String original = data.path("prompt").textValue();
         if (original == null || original.isBlank() || original.length() > 100000) throw invalid();
         var result = new StringBuilder();
@@ -89,7 +90,7 @@ public record CanvasInput(JsonNode data, List<JsonNode> sources, String prompt,
         }
         result.append(original, offset, original.length());
         if (!media.speakers.isEmpty()) throw new BusinessException(400, "发声角色已变化，请重新选择专属音色", null);
-        return new CanvasInput(data, bindings.keySet().stream().map(nodes::get).toList(), result.toString(),
+        return new CanvasInput(fileId, revision, data, bindings.keySet().stream().map(nodes::get).toList(), result.toString(),
                 List.copyOf(media.images), List.copyOf(media.videos), List.copyOf(media.audios));
     }
 
