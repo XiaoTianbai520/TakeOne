@@ -10,6 +10,11 @@ type State = {
   scriptId?: string;
   scriptFileId?: string;
   selected?: Set<string>;
+  view?: {
+    select(ids: string[]): void;
+    fit(ids: string[]): Promise<void>;
+    arrange(): Promise<void>;
+  };
   managerOpen?: boolean;
   locateId?: string;
   undoUntil?: number;

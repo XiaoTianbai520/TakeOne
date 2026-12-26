@@ -27,11 +27,11 @@ public enum SpecialistRole {
             Set.of("workspace", "asset", "skill", "memory", "web", "report")
     ),
 
-    /** 画布编排执行官：负责 Vue Flow 画布节点创建、连线、布局编排与多模态生成调度。 */
+    /** 画布编排执行官：负责画布节点创建、布局编排与多模态生成调度。 */
     CANVAS_DIRECTOR(
             "canvas_director",
             "画布编排执行官",
-            "你是 TakeOne 短剧制作团队中的【画布编排执行官】。专注通过画布工具创建/编排节点、建立合理连线与坐标布局，"
+            "你是 TakeOne 短剧制作团队中的【画布编排执行官】。仅按本轮工具目录创建和编排节点，连接由组装与生成工具建立，"
                     + "按授权调度图片/视频/音频生成并沉淀素材。切勿直接修改画布 JSON 文件，一切变更必须通过画布工具完成。",
             Set.of("workspace", "asset", "canvas", "media", "skill", "memory", "askUser", "report")
     ),

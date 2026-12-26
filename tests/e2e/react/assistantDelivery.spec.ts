@@ -7,18 +7,27 @@ test("助手交付剧本，聊天与画布交替编辑，重开仍共用同一�
   const note = "外景/场记.md";
   let sequence = 0;
   let result = "";
+  let names: string[] = [];
+  const changes: string[] = [];
   let stale: {nodeId:string; fileId:string; revision:string} | undefined;
   const model = createServer(async (req, res) => {
     let body = "";
     req.setEncoding("utf8");
     for await (const chunk of req) body += chunk;
-    const messages = JSON.parse(body).messages;
+    const {messages, tools} = JSON.parse(body);
+    if (!sequence) names = tools.map((item:{function:{name:string}}) => item.function.name);
     const id = JSON.stringify(messages).replaceAll("\\", "").match(/"node":\{[^}]*?"id":"([0-9a-f-]{36})"/)?.[1];
     if (messages.at(-1).role === "tool") result = JSON.stringify(messages.at(-1).content);
+    if (sequence === 2 || (sequence >= 5 && sequence <= 8)) changes.push(result.replaceAll("\\", ""));
     const action = [
-      { name: "addNode", args: { type: "textNode", label: "夜班列车", position: {x: 180, y: 140} } },
+      { name: "addNode", args: { type: "textNode", label: "剧本初稿", position: {x: 180, y: 140} } },
+      { name: "renameNodes", args: { renames: [{nodeId:id, label:"夜班列车"}] } },
       { name: "getNodeTools", args: { nodeIds: [id] } },
       { name: "nodeTools", args: { nodeId: id, name: "node:setText", args: { text: "列车靠站。" } } },
+      { name: "moveNodes", args: { moves: [{nodeId:id, position:{x:230,y:270}}] } },
+      { name: "selectNodes", args: { nodeIds:[id] } },
+      { name: "fitCanvas", args: { nodeIds:[id] } },
+      { name: "arrangeCanvas", args: {} },
       { name: "write", args: { path: note, content: "室外下雨。" } },
       { name: "getCanvasNodes", args: { nodeIds: [id], fields: ["data"], dataKeys: ["textPath"] } },
       { name: "read", args: { path: "assets/" + id + "/content.md" } },
@@ -62,12 +71,24 @@ test("助手交付剧本，聊天与画布交替编辑，重开仍共用同一�
     await button("打开助手").click();
     await page.getByRole("textbox", { name: "消息", exact: true }).fill("写一份剧本");
     await button("发送消息").click();
-    await expect(page.getByText("交付结束")).toBeVisible();
+    await expect(page.getByText("交付结束")).toBeVisible({timeout:30000});
+    expect(names).toEqual(expect.arrayContaining(["getCanvas","findCanvasNodes","getCanvasNodes","getCanvasEdges",
+      "getNodeTools","nodeTools","addNode","moveNodes","renameNodes","selectNodes","fitCanvas","arrangeCanvas"]));
+    for (const removed of ["addCanvas","renameCanvas","switchCanvas","deleteNodes","connectNodes","deleteEdges"]) {
+      expect(names).not.toContain(removed);
+    }
+    expect(changes).toHaveLength(5);
+    for (const change of changes) expect(change).toContain('"ok":true');
     await expect(script).toBeVisible();
     const card = page.getByRole("group", { name:"夜班列车", exact:true });
     await expect(card).toContainText("列车靠站。");
-    const nodes = JSON.parse((await read("画布1.json")).text).nodes;
+    const currentNodes = async () => JSON.parse((await read("画布1.json")).text).nodes;
+    expect((await currentNodes())[0].position).not.toEqual({x:230,y:270});
+    await button("撤销").click();
+    await expect.poll(async () => (await currentNodes())[0].position).toEqual({x:230,y:270});
+    const nodes = await currentNodes();
     expect(nodes).toHaveLength(1);
+    expect(nodes[0].data.label).toBe("夜班列车");
     const path = "assets/" + nodes[0].id + "/content.md";
     expect(nodes[0].data).toMatchObject({textPath:path});
     const original = await read(path);

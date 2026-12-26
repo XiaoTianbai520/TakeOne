@@ -144,7 +144,7 @@ export interface ApiResponse<T = unknown> {
 
 ### 1.7 画布实时双向受控桥协议（`canvasCall` Loop）
 
-普通对话把画布操作绑定到发送时的编辑器。读取、写入剧本、准备生成、组装主体和合成按以下回路同步。自主任务按服务端保存的画布身份和版本执行。
+普通对话把画布操作绑定到发送时的编辑器。通过 `getCanvas`、`findCanvasNodes`、`getCanvasNodes`、`getCanvasEdges` 和 `getNodeTools` 查询。用 `addNode` 建立文本节点，`nodeTools` 调用 `node:setText`。整理操作包括 `moveNodes`、`renameNodes`、`selectNodes`、`fitCanvas` 和 `arrangeCanvas`。移动、改名、布局共用编辑器的冲突检查与撤销历史。读取、写入剧本、准备生成、组装主体和合成按以下回路同步。自主任务按服务端保存的画布身份和版本执行。
 
 1. 服务端 `AgentExecutionService` 在 `POST /api/agent` 的 NDJSON 流中下发扁平事件 `{"type":"canvasCall","callId":"...","name":"...","args":{...}}`，并通过 `CanvasCallBridge` 在内存中挂起 `callId` 对应的 `CompletableFuture`（超时时间：**`300,000ms` / 5 分钟**）。
 2. 前端按 `name` 处理当前操作。需要写入时先保存并检查冲突。`prepareGeneration` 和 `checkGeneration` 负责准备、复核与关联任务，只有服务端能提交助手生成。`prepareSubject` 与 `prepareComposition` 返回文件身份和版本，服务端复核后执行。
@@ -919,7 +919,7 @@ Web 经 `/api/*` 调用 Java 服务。账号、个人设置、项目、技能、
 
 #### 3.5.1 `POST /api/agent`
 - **服务归属**：Spring Boot 3（`apps/server`）
-- **用途**：发起主 Agent 流式对话推理（支持多模态图片附件、`@` 引用画布/节点/资产、重发历史消息、动态注入当前打开画布的 `node:*` 工具集，以及流式输出思考过程、工具调用、子 Agent 状态与 `askUser` 提问）。
+- **用途**：发起主 Agent 流式对话推理（支持多模态图片附件、`@` 引用画布/节点/资产、重发历史消息、通过 `getNodeTools` 发现绑定画布的 `node:setText` 参数，以及流式输出思考过程、工具调用、子 Agent 状态与 `askUser` 提问）。
 - **请求体（`application/json`）**：
   | 字段名 | 类型 | 必填 | 校验规则与说明 |
   | :--- | :--- | :--- | :--- |
@@ -933,7 +933,7 @@ Web 经 `/api/*` 调用 Java 服务。账号、个人设置、项目、技能、
   | `thinkingLevel` | `"off" \| "low" \| "medium" \| "high"` | 否 | 深度思考等级 |
   | `sessionFile` | `string` | 否 | 会话标识，正则 `/^[\w-]+\.jsonl$/`；省略时自动创建新会话 |
   | `resendFrom` | `string` | 否 | 历史消息条目 ID，长度 `1..128`；传入时将该条目及其后续记录标记删除并重新推理 |
-  | `canvas` | `{ id: string, tools: CanvasNodeTool[] }` | 否 | 当前打开画布绑定的节点工具集（最多 `1000` 个工具，`name` 正则 `/^node:[a-z][a-zA-Z0-9]*$/`） |
+  | `canvas` | `{ id: string, tools?: CanvasNodeTool[] }` | 否 | 发送时画布相对路径。当前 Web 仅传 id，动态节点工具名称只支持 `node:setText` |
 - **响应协议（NDJSON `application/x-ndjson; charset=utf-8`）**：
   - 每行输出一个 `AgentEvent` JSON 对象（20s `\n` 保活心跳）：
     ```ts
@@ -1153,7 +1153,7 @@ Web 经 `/api/*` 调用 Java 服务。账号、个人设置、项目、技能、
 - **服务归属**：Spring Boot 3（`apps/server`）
 - **用途**：获取所有已启用媒体供应商下的可用媒体模型列表及其扁平参数约束字段（供画布图片/视频/音频生成节点渲染动态表单）。
 - **请求参数**：无。
-- **响应结构（`200 OK`）**：`data: MediaModelItem[]`（每项包含 `providerId`、`providerLabel`、`modelId`、`label`、`type: "image" | "video" | "audio"`，以及按类型可选的扁平约束字段：`mode`、`durationResolutionMap`、`audio`（视频模型），`imageSizes`、`imageRatios`（图片模型），`voices`（音频模型）；节点表单直接消费扁平字段，不返回嵌套 `rules` 键）。
+- **响应结构（`200 OK`）**：`data: MediaModelItem[]`（每项包含 `providerId`、`providerLabel`、`modelId`、`label`、`type: "image" | "video" | "audio"`，以及按类型可选的扁平约束字段：`mode`、`durationResolutionMap`、`audio`（视频模型），`imageSizes`、`imageRatios`（图片模型），`voices`（音频模型）；另含 `negativePromptEnabled`、`audioControls`、`numericControls` 等实际参数能力，节点表单直接消费扁平字段，不返回嵌套 `rules` 键）。
 
 #### 3.6.3 `POST /api/ai/media/generate`
 - **服务归属**：Spring Boot 3（`apps/server`）
@@ -1171,7 +1171,7 @@ Web 经 `/api/*` 调用 Java 服务。账号、个人设置、项目、技能、
     | `images` | `Record<string, string[]>` | 否 | 参考图槽位映射（最多 32 个槽位，每槽位最多 32 张工作区相对路径图片） |
     | `ratio` | `string` | 否 | 画面比例，`trim` 后长度 `1..64` |
   - **`mediaType === "image"` 专属可选字段**：
-    - `size?: string (1..64)`、`count?: int (1..100)`、`seed?: int`、`guidanceScale?: number (0..100)`、`steps?: int (1..500)`、`style?: string (1..200)`、`strength?: number (0..1)`、`enhancePrompt?: boolean`、`transparent?: boolean`、`optimizePromptMode?: string (1..64)`、`watermark?: boolean`、`negativePrompt?: string (max 100000)`。
+    - `size?: string (1..64)`、`n?: int (1..100)`、`seed?: int`、`guidanceScale?: number (0..100)`、`steps?: int`、`style?: string (1..200)`、`strength?: number (0..1)`、`enhancePrompt?: boolean`、`transparent?: boolean`、`optimizePromptMode?: string (1..64)`、`watermark?: boolean`、`negativePrompt?: string (max 100000)`。
   - **`mediaType === "video"` 专属可选字段**：
     - `resolution?: string (1..64)`、`duration?: number (0 < d <= 3600)`、`fps?: int (1..240)`、`seed?: int`、`motionStrength?: number (0..100)`、`cameraMotion?: string (1..128)`、`style?: string (1..200)`、`loop?: boolean`、`generateAudio?: boolean`、`watermark?: boolean`、`camerafixed?: boolean`、`negativePrompt?: string (max 100000)`、`videos?: Record<string, string[]>`、`audios?: Record<string, string[]>`。
   - **`mediaType === "audio"` 专属可选字段**：
@@ -1335,7 +1335,7 @@ Web 经 `/api/*` 调用 Java 服务。账号、个人设置、项目、技能、
 
 - 返回 `{fields,text,images,videos,audios,frames,problem}`。媒体项含 `sourceId,name,role,file`。同一副本按首次出现的顺序传一组参考，重复提及的原文保留。每个图片主体发送主图和全部辅助图。生图不使用音色。视频需要启用音轨、明确 `speakers` 中的角色且模型支持专属音色。
 - 视频主体优先使用原片。仅支持图片参考的生图模型可返回临时关键帧 `{sourceId,name,sha256,jpeg}`，手动提交用 `confirmedFrames:[{sourceId,sha256}]` 明确确认。预览不入队、不计次。
-- 异步提交携带同一 `canvasInput` 及预览解析字段。服务端重新核对权限、画布版本、模型能力、参数、参考与工作流版本。非空 `problem` 或失效引用须先处理。不能通过删减参考或替换模型绕过校验。历史原文取提交时的节点原文，禁止用解析后的输入、私人聊天内容或完成时的新正文替代。
+- 纯文字的图片、视频和音频也需预览。异步提交携带同一画布目标和当前保存版本的 `canvasInput`、预览解析字段和所用模型或工作流版本 `revision`。反向提示词 `negativePrompt`、语速 `speed`、音量 `volume`、音调 `pitch`、种子 `seed`、采样步数 `steps` 按模型实际绑定校验。服务端重新核对权限、画布版本、模型能力、参数、参考与工作流版本。非空 `problem` 或失效引用须先处理。不能通过删减参考或替换模型绕过校验。历史原文取提交时的节点原文，禁止用解析后的输入、私人聊天内容或完成时的新正文替代。
 
 #### 3.6.15 `POST /api/ai/media/tasks`
 

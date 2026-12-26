@@ -61,7 +61,13 @@ metadata:
 
 - 首次写入用 `nodeTools({nodeId,name:"node:setText",args:{text}})`，传完整正文。
 - 修改时先查 `getCanvasNodes({nodeIds:[id],fields:["data"],dataKeys:["textPath"]})`，用 `read({path})` 读取正文。提交完整正文和同次读取返回的 `fileId`、`revision`。冲突时重读，用户正在编辑时暂停。
-- 不用文件写入工具直接覆盖画布。当前未支持的布局、删除和切换操作不宣称完成。
+- 不用文件写入工具直接覆盖画布。
+
+## 整理当前画布
+
+- `moveNodes({moves:[{nodeId,position:{x,y}}]})` 移动节点，组内坐标相对父组。`renameNodes({renames:[{nodeId,label}]})` 修改资产名称及其绑定提及。一次 1–64 项，节点 ID 不重复，失败时先核对目标和冲突。
+- `selectNodes({nodeIds})` 选择节点，空数组取消选择。`fitCanvas({nodeIds})` 展示指定节点，省略列表时适应全图。`arrangeCanvas({})` 自动排列并调整视口。视图操作需要打开本次发送时的画布。
+- 本轮不提供切换、新建、改名画布、删除节点和直接增删连线。用组装主体及生成工具建立所需连接。
 
 ## 当前画布的素材与生成
 
