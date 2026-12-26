@@ -8,15 +8,16 @@ import { subjectCategories, subjectNameError, type SubjectKind } from "../canvas
 import { MediaPlayer } from "../media/player";
 import { errorText, queryClient, request, useUser } from "../session";
 import { FolderPicker, savedUrl } from "./personal";
-import { PlacementDialog } from "./placement";
+import { PlacementDialog, type ReferenceSelection } from "./placement";
 
 const url = "/api/asset-library/subjects";
 type Item = {
   id: string; version: number; name: string; category: string; description: string;
   folderId: string | null; folderName: string | null; savedAt: string; parts: SubjectKind[];
 };
-type Action = { item: Item; editor?: never; node?: never; name?: never }
-  | { item?: never; editor: CanvasEditor; node: CanvasNode; name: string };
+type Action = { item: Item; name?: never }
+  | { item?: never; editor: CanvasEditor; node: CanvasNode; name: string }
+  | { item?: never; reference: ReferenceSelection; name: string };
 
 function title(kind: SubjectKind, index: number) {
   return kind === "audio" ? "音色" : kind === "video" ? "独立视频" : index ? "辅助图 " + index : "主图";
@@ -26,7 +27,7 @@ function preview(item: Item, index: number) {
   return url + "/" + item.id + "/parts/" + index + "?version=" + item.version;
 }
 
-function SubjectForm({ action, close }: { action: Action; close: (result?: Item) => void }) {
+export function SubjectForm({ action, close }: { action: Action; close: (result?: Item) => void }) {
   const [name, rename] = useState(action.item?.name ?? action.name ?? "");
   const [folder, select] = useState(action.item?.folderId ?? "root");
   const [same, conflict] = useState<Item>();
@@ -40,17 +41,20 @@ function SubjectForm({ action, close }: { action: Action; close: (result?: Item)
     report("");
     try {
       const data = { name: name.trim(), folderId: folder };
+      const replace = same && { id: same.id, version: same.version, confirm: true };
       let item: Item;
       if (action.item) {
         item = await request<Item>({ method: "PATCH", url: url + "/" + action.item.id,
           data: { ...data, expectedVersion: action.item.version } });
+      } else if ("reference" in action) {
+        item = await request<Item>({ method: "POST", url: url + "/from-reference",
+          data: { ...data, reference: action.reference, replace } });
       } else {
         const { editor, node } = action;
         if (!await editor.flush()) throw new Error("请先处理画布保存问题");
         if (editor.store.getState().document.nodes.find(n => n.id === node.id)?.data !== node.data) {
           throw new Error("主体已变更，请重新打开");
         }
-        const replace = same && { id: same.id, version: same.version, confirm: true };
         item = await request<Item>({ method: "POST", url, data: { ...data, replace, projectId: editor.files.projectId,
           path: editor.path, nodeId: node.id, expectedRevision: editor.revision() } });
       }

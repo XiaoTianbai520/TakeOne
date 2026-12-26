@@ -53,10 +53,12 @@
 
 ## 我保存的
 
-- 从「我上传的」详情或底部勾选栏点击「保存到素材库」。选择或新建个人文件夹，每份可独立命名。批次内及同文件夹内重名均提示改名，不覆盖。个人详情可移动或重命名，预览、下载和「添加到画布」只使用个人身份及版本。
+- 从「我上传的」或「生成历史」的详情或底部勾选栏点击「保存到素材库」。选择或新建个人文件夹，每份可独立命名。批次内及同文件夹内重名均提示改名，不覆盖。个人详情可移动或重命名，预览、下载和「添加到画布」只使用个人身份及版本。
 - React 的 `library/personal.tsx` 提供 `FolderPicker`（`value` 和 `onChange` 传文件夹 ID 或 `root`，筛选模式另有 `all`）及 `PersonalButton`。个人媒体使用 `GET /api/asset-library/saved` 的 `folderId`、`mediaType`、`page`、`size` 筛选，详情为 `GET /api/asset-library/saved/{id}`。独立查询不依赖当前项目列表。改名或移动沿用 `PATCH /api/asset-library/assets/{id}` 及 `expectedVersion`。
-- `POST /api/asset-library/saved` 接收 `{folderId,idempotencyKey,sources:[{id,version,name}]}`。目前只接受本人仍有权访问的成功上传。按用户和请求体重放相同批次，任何一份失效则整批失败。副本独立持有文件及原文件属性，删除原上传或退出项目不影响本人访问。
-- 保存生成作品时应在 `PersonalMediaService.save` 分开鉴权和锁定生成来源，在 `persist` 同一事务写入作品、直接参考与快照。不要放宽上传来源授权，也不要接受客户端提供的对象键。
+- `POST /api/asset-library/saved` 接收 `{folderId,idempotencyKey,sources:[{id,version,name}]}`。接受本人仍有权访问的成功上传和项目成员可读的已发布生成作品。按用户和请求体重放相同批次，任何一份失效则整批失败。副本独立持有文件及原文件属性，删除原上传或退出项目不影响本人访问。
+- 每份作品增加一张个人卡片。详情在个人保存信息外展示与历史同形的 originalPrompt、modelLabel、parameters、mentions、references。退出来源项目后仍可从个人详情按作品授权预览和下载。展开直接参考，选择「放入主体」或「另存主体」可整体复用当时的主体。普通媒体用「放入参考」或「另存参考」。仅「另存」会新增个人卡片。临时原型 `codex/64-98-prototype` 对比了分组、表格和统一入口，选用组内操作。
+- 直接参考选择传 `reference:{id,version,ordinal}`，id、version 取自作品，ordinal 从 0 开始。放入走 placements 预检，sources 传空数组。预检返回 members 和 references，确认后锁内重新核对成员、作品权限和版本。普通媒体另存用 `POST /api/asset-library/saved/from-reference`，主体用 `POST /api/asset-library/subjects/from-reference`，均传 reference、name、folderId。主体替换另传 replace，遵循下方同名处理规则。关键帧可单独下载，导入或另存主体时只取原视频。
+- `PersonalMediaService.save` 在保存事务内按个人上传和项目历史分别复核身份及版本，每份作品独立持有成品和参考。移除作品时沿用 `asset_item` 删除与 V96 触发器。另存的主体走 `personal_subject` 及有序组成的级联释放。旧 /save 不接受跨项目共享。旧 /copy 仅经确认分享所选成品。
 
 ### 保存和整份导入主体
 

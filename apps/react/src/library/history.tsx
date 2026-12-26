@@ -27,19 +27,24 @@ const parameters = {
   negativePrompt: "反向提示词", seed: "种子", steps: "步数",
 };
 
-export type GenerationDetail = Generation & Snapshot & {
+type Work = Snapshot & {
   originalPrompt: string | null;
   modelLabel: string | null;
   parameters: Partial<Record<keyof typeof parameters, string | boolean | number>>;
 };
 
+export type GenerationDetail = (Generation | Saved) & Work;
+
 export function generationFields(item: GenerationDetail) {
-  const fields = [
+  const fields = "savedAt" in item ? [
+    ["保存时间", new Date(item.savedAt).toLocaleString("zh-CN", { hour12: false })],
+    ["个人文件夹", item.folderName ?? "根目录"],
+  ] : [
     ["创作者", (item.creator ?? "已注销用户") + (item.assistant ? "（助手代为生成）" : "")],
     ["生成时间", new Date(item.generatedAt).toLocaleString("zh-CN", { hour12: false })],
-    ["来源项目", item.projectName], ["文件类型", mediaNames[item.mediaType]],
-    ["模型", item.modelLabel ?? "未记录"],
+    ["来源项目", item.projectName],
   ];
+  fields.push(["文件类型", mediaNames[item.mediaType]], ["模型", item.modelLabel ?? "未记录"]);
   for (const key of Object.keys(parameters) as (keyof typeof parameters)[]) {
     const value = item.parameters[key];
     if (value == null || value === "") continue;

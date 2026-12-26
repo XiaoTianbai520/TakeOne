@@ -1397,7 +1397,7 @@ public class AssetLibraryService {
 
     /**
      * #57 节点保存生成产物：保存到当前项目时原地精选（沿用同一素材 ID，重复保存幂等不重复递增版本），
-     * 跨空间保存时按授权复制独立副本；preserveWorkflow 仅显式 true 时才补存/复制脱敏上游工作流快照。
+     * 仅可跨空间保存到本人个人库；preserveWorkflow 仅显式 true 时才补存/复制脱敏上游工作流快照。
      */
     public AssetView saveGeneratedAsset(long userId, String rawAssetId, SaveGeneratedAssetRequest request) {
         if (request == null) {
@@ -1468,20 +1468,17 @@ public class AssetLibraryService {
             });
             return toView(loadReadyAsset(source.id()), targetAccess);
         }
-        AssetView copy = copyGeneratedAssetToSpace(userId, source, targetAccess, request, snapshotJson);
+        AssetView copy = copyGeneratedAssetToPersonal(userId, source, targetAccess, request, snapshotJson);
         touchAssetLastUsed(userId, source.id());
         return copy;
     }
 
-    private AssetView copyGeneratedAssetToSpace(long userId, AssetRow source, Access targetAccess,
+    private AssetView copyGeneratedAssetToPersonal(long userId, AssetRow source, Access targetAccess,
             SaveGeneratedAssetRequest request, String snapshotJson) {
         String targetName = request.name() == null ? source.displayName()
                 : AssetMediaTypes.normalizeFileName(request.name());
         String targetFolderId = resolveTargetFolder(targetAccess, request.folderId(), null);
-        boolean personalTarget = "personal".equals(targetAccess.scope());
-        AssetRow existing = personalTarget
-                ? repository.findActivePersonalAssetCopy(userId, source.id(), targetName)
-                : repository.findActiveProjectAssetCopy(targetAccess.projectId(), source.id(), targetName);
+        AssetRow existing = repository.findActivePersonalAssetCopy(userId, source.id(), targetName);
         if (existing != null) {
             if (snapshotJson != null) {
                 repository.updateWorkflowSnapshotIfAbsent(existing.id(), snapshotJson);
@@ -1492,11 +1489,9 @@ public class AssetLibraryService {
         ensureStorageReady();
         verifySourceObjects(source);
         String copyId = UUID.randomUUID().toString();
-        Long targetProjectId = personalTarget ? null : targetAccess.projectId();
         OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
         Long sourceProjectId = "project".equals(source.scope()) ? source.projectId() : null;
-        AssetRow copyRow = new AssetRow(copyId, targetAccess.scope(),
-                personalTarget ? userId : null, targetProjectId, "copied", source.mediaType(),
+        AssetRow copyRow = new AssetRow(copyId, "personal", userId, null, "copied", source.mediaType(),
                 targetName, source.mimeType(), source.sizeBytes(), source.objectKey(), source.thumbnailKey(),
                 source.previewKey(), source.sha256(), source.width(), source.height(), source.durationMs(), targetFolderId,
                 "[]", false, true, "ready", 1L, source.id(),
@@ -1505,14 +1500,10 @@ public class AssetLibraryService {
         AssetRow[] result = new AssetRow[1];
         try {
             transactionTemplate.executeWithoutResult(status -> {
-                String lockKey = personalTarget
-                        ? "asset-save:personal:" + userId + ":" + source.id() + ":" + targetName.toLowerCase(Locale.ROOT)
-                        : "asset-save:project:" + targetProjectId + ":" + source.id() + ":"
-                                + targetName.toLowerCase(Locale.ROOT);
+                String lockKey = "asset-save:personal:" + userId + ":" + source.id() + ":"
+                        + targetName.toLowerCase(Locale.ROOT);
                 repository.lockCopyKey(lockKey);
-                AssetRow raced = personalTarget
-                        ? repository.findActivePersonalAssetCopy(userId, source.id(), targetName)
-                        : repository.findActiveProjectAssetCopy(targetProjectId, source.id(), targetName);
+                AssetRow raced = repository.findActivePersonalAssetCopy(userId, source.id(), targetName);
                 if (raced != null) {
                     if (snapshotJson != null) {
                         repository.updateWorkflowSnapshotIfAbsent(raced.id(), snapshotJson);
@@ -1530,9 +1521,7 @@ public class AssetLibraryService {
                 result[0] = copyRow;
             });
         } catch (DataIntegrityViolationException exception) {
-            AssetRow raced = personalTarget
-                    ? repository.findActivePersonalAssetCopy(userId, source.id(), targetName)
-                    : repository.findActiveProjectAssetCopy(targetProjectId, source.id(), targetName);
+            AssetRow raced = repository.findActivePersonalAssetCopy(userId, source.id(), targetName);
             if (raced != null) {
                 if (snapshotJson != null) {
                     repository.updateWorkflowSnapshotIfAbsent(raced.id(), snapshotJson);
