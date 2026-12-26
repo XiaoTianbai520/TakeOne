@@ -1,0 +1,215 @@
+import { createServer } from "node:http";
+import { expect, test, type Page } from "@playwright/test";
+import { configuredMember, registerMember } from "./account";
+
+async function login(page: Page, member: { username: string; password: string }) {
+  await page.getByLabel("用户名").fill(member.username);
+  await page.getByLabel("密码", { exact: true }).fill(member.password);
+  await page.getByRole("button", { name: "登录", exact: true }).click();
+  await expect(page).toHaveURL(/#\/home$/);
+}
+
+async function openPanel(page: Page, name: string) {
+  await page.getByRole("button", { name: "设置", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "设置" });
+  await dialog.getByRole("button", { name, exact: true }).click();
+  return dialog;
+}
+
+test("个人设置 · 引导修正缺项，重登后校验已保存的模型，其他账号无法读取密钥", async ({ page }) => {
+  const probes: string[] = [];
+  const key = "test-" + crypto.randomUUID();
+  const server = createServer((req, res) => {
+    probes.push(req.method + " " + req.url);
+    if (req.headers.authorization !== "Bearer " + key) return res.writeHead(401).end();
+    res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ data: [{ id: "story-68" }] }));
+  });
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("测试供应商未启动");
+    const member = await registerMember(page, "model_owner_68");
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await page.goto("/#/home");
+    await expect(page).toHaveURL(/#\/hello$/);
+    const enter = page.getByRole("button", { name: "保存并进入首页" });
+    await expect(enter).toBeInViewport({ ratio: 1 });
+    await page.getByLabel("供应商 ID").fill("local68");
+    await page.getByLabel("供应商名称").fill("编剧");
+    await page.getByLabel("API 地址").fill("http://127.0.0.1:" + address.port + "/v1");
+    await page.getByLabel("API 密钥").fill(key);
+    await enter.click();
+    await expect(page.getByRole("alert")).toContainText("模型 ID");
+    await page.getByLabel("模型 ID", { exact: true }).fill("story-68");
+    await page.screenshot({ path: ".tmp/react/hello68.png", animations: "disabled" });
+    await enter.click();
+    await expect(page).toHaveURL(/#\/home$/);
+    await page.getByRole("button", { name: "退出登录" }).click();
+    await login(page, member);
+    const panel = await openPanel(page, "文本模型");
+    await panel.getByRole("button", { name: "编辑 编剧" }).click();
+    await expect(panel.getByLabel("模型 ID", { exact: true })).toHaveValue("story-68");
+    await panel.getByRole("button", { name: "测试连接" }).click();
+    await expect(panel.getByRole("status")).toContainText("连接成功");
+    expect(probes).toEqual(["GET /v1/models"]);
+    await panel.getByLabel("模型显示名称").fill("分镜助手");
+    await panel.getByRole("button", { name: "保存修改" }).click();
+    await expect(panel.getByText("分镜助手")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "退出登录" }).click();
+    await login(page, member);
+    await expect((await openPanel(page, "文本模型")).getByText("分镜助手")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "退出登录" }).click();
+    await expect(page).toHaveURL(/#\/login$/);
+    await registerMember(page, "model_peer_68");
+    await page.reload();
+    await expect(page).toHaveURL(/#\/hello$/);
+    await expect(page.getByLabel("API 密钥")).toHaveValue("");
+    const settings = await page.request.get("/api/settings/get");
+    await expect(settings).toBeOK();
+    expect(await settings.text()).not.toContain(key);
+  } finally {
+    server.close();
+  }
+});
+
+test("个人设置 · 账号资料和界面偏好可更改，保留原有配置并使用新密码登录", async ({ page }) => {
+  const member = await configuredMember(page, "profile_68");
+  const before = (await (await page.request.get("/api/settings/get")).json()).data;
+  const ui = { theme: "light", primaryColor: "#339966" };
+  const general = { canvasEdgeColor: "#228855", canvasEdgeColorMode: "custom" };
+  await expect(await page.request.put("/api/settings/save", { data: { settings: { ...before, ui, general } } })).toBeOK();
+  await page.goto("/#/home");
+  const panel = await openPanel(page, "个人账号");
+  await panel.getByLabel("昵称").fill("灯光师");
+  await panel.getByRole("button", { name: "保存资料" }).click();
+  await expect(panel.getByRole("status")).toContainText("资料已保存");
+  const password = "Changed-68!";
+  await panel.getByLabel("当前密码").fill("wrong-password");
+  await panel.getByLabel("新密码", { exact: true }).fill(password);
+  await panel.getByLabel("确认新密码").fill(password);
+  await panel.getByRole("button", { name: "修改密码" }).click();
+  await expect(panel.getByRole("alert")).toContainText("原密码不正确");
+  await panel.getByLabel("当前密码").fill(member.password);
+  await panel.getByRole("button", { name: "修改密码" }).click();
+  await expect(panel.getByRole("status")).toContainText("密码已修改");
+  await panel.getByRole("button", { name: "界面偏好" }).click();
+  await expect(panel.getByText(/自定义主题色|高亮颜色/)).toHaveCount(0);
+  await panel.getByText("高亮直接连线", { exact: true }).click();
+  await expect(panel.getByRole("switch", { name: "高亮直接连线" })).not.toBeChecked();
+  await panel.getByRole("button", { name: "关闭设置" }).click();
+  await page.getByRole("button", { name: "退出登录" }).click();
+  await login(page, { ...member, password });
+  await openPanel(page, "个人账号");
+  await expect(panel.getByLabel("昵称")).toHaveValue("灯光师");
+  const after = (await (await page.request.get("/api/settings/get")).json()).data;
+  expect(after).toMatchObject({ ui, general: { ...general, canvasEdgeColorMode: "none" }, providers: before.providers });
+});
+
+test("个人设置 · 个人记忆可保存、停用和重开，冲突时不丢草稿", async ({ page }) => {
+  await configuredMember(page, "memory_68");
+  await page.goto("/#/home");
+  const panel = await openPanel(page, "个人记忆");
+  const memory = panel.getByLabel("个人记忆内容");
+  await memory.fill("偏爱黑白场景");
+  const save = panel.getByRole("button", { name: "保存个人记忆" });
+  await save.click();
+  await expect(panel.getByText("个人记忆已保存")).toBeVisible();
+  await panel.getByText("启用个人记忆", { exact: true }).click();
+  await expect(panel.getByRole("switch", { name: "启用个人记忆" })).not.toBeChecked();
+  await page.reload();
+  await openPanel(page, "个人记忆");
+  await expect(memory).toHaveValue("偏爱黑白场景");
+  const snapshot = await page.request.get("/api/settings/personalization/get?document=memory");
+  const revision = (await snapshot.json()).data.revision;
+  await expect(await page.request.put("/api/settings/personalization/save", {
+    data: { document: "memory", content: "他处更新", revision },
+  })).toBeOK();
+  await memory.fill("本页草稿");
+  await save.click();
+  await expect(panel.getByRole("alert")).toContainText("草稿");
+  await expect(memory).toHaveValue("本页草稿");
+  await panel.getByRole("button", { name: "重新加载个人记忆" }).click();
+  await panel.getByRole("button", { name: "放弃修改并加载" }).click();
+  await expect(memory).toHaveValue("他处更新");
+  await panel.getByRole("button", { name: "删除个人记忆" }).click();
+  await panel.getByRole("button", { name: "取消" }).click();
+  await expect(memory).toHaveValue("他处更新");
+});
+
+test("个人设置 · 个人技能可安装、编辑、停用和确认卸载", async ({ page }) => {
+  await configuredMember(page, "skill_68");
+  await page.goto("/#/home");
+  const panel = await openPanel(page, "技能");
+  const skill = "---\nname: storyboard-68\ndescription: 拆分场景\n---\n\n先看场景。\n";
+  await panel.getByLabel("本地技能文件").setInputFiles({
+    name: "SKILL.md", mimeType: "text/markdown", buffer: Buffer.from(skill),
+  });
+  const row = panel.getByRole("article", { name: "storyboard-68" });
+  await row.getByRole("button", { name: "编辑" }).click();
+  const content = panel.getByLabel("技能文件内容");
+  await expect(content).toHaveValue(skill);
+  await content.fill(skill.replace("拆分场景", "按地点拆分场景"));
+  await panel.getByRole("button", { name: "保存文件" }).click();
+  await expect(panel.getByText("文件已保存")).toBeVisible();
+  await panel.getByRole("button", { name: "返回技能列表" }).click();
+  await expect(row.getByText("按地点拆分场景")).toBeVisible();
+  await row.getByText("启用", { exact: true }).click();
+  await expect(row.getByRole("switch")).not.toBeChecked();
+  await page.reload();
+  await openPanel(page, "技能");
+  await expect(row.getByRole("switch")).not.toBeChecked();
+  await row.getByRole("button", { name: "卸载" }).click();
+  await row.getByRole("button", { name: "取消" }).click();
+  await expect(row).toBeVisible();
+  await row.getByRole("button", { name: "卸载" }).click();
+  await row.getByRole("button", { name: "确认卸载" }).click();
+  await expect(row).toHaveCount(0);
+});
+
+test("个人设置 · 引导保留未启用的已有模型，预设缺少必要密钥时可改用本地服务", async ({ page }) => {
+  await registerMember(page, "inactive_68");
+  const inactive = {
+    id: "inactive", label: "已停用", enabled: false, apiUrl: "http://127.0.0.1:1/v1",
+    apiKey: "inactive-only", protocol: "openai-completions", models: [{ id: "retained", contextWindow: 8192 }],
+  };
+  await expect(await page.request.put("/api/settings/save", { data: { settings: { providers: [inactive] } } })).toBeOK();
+  await page.goto("/#/home");
+  await expect(page).toHaveURL(/#\/hello$/);
+  await page.getByRole("button", { name: "DeepSeek" }).click();
+  await page.getByLabel("模型 ID", { exact: true }).fill("local-only");
+  const enter = page.getByRole("button", { name: "保存并进入首页" });
+  await enter.click();
+  await expect(page.getByRole("alert")).toContainText("密钥");
+  await page.getByLabel("供应商 ID").fill("private");
+  await page.getByLabel("供应商名称").fill("个人服务");
+  await page.getByLabel("API 地址").fill("http://127.0.0.1:1/v1");
+  await enter.click();
+  await expect(page).toHaveURL(/#\/home$/);
+  const response = await page.request.get("/api/settings/get");
+  expect((await response.json()).data.providers).toContainEqual(inactive);
+});
+
+test("个人设置 · 同名个人技能和项目技能各自独立", async ({ page }) => {
+  await configuredMember(page, "project_skill_68");
+  const project = await page.request.post("/api/workspaces/projects", { data: { name: "技能项目" } });
+  await expect(project).toBeOK();
+  const projectId = (await project.json()).data.id;
+  await page.goto("/#/workspace?projectId=" + projectId);
+  const panel = await openPanel(page, "技能");
+  const row = panel.getByRole("article", { name: "dual-68" });
+  async function install(description: string) {
+    await panel.getByLabel("本地技能文件").setInputFiles({
+      name: "SKILL.md", mimeType: "text/markdown",
+      buffer: Buffer.from("---\nname: dual-68\ndescription: " + description + "\n---\n\n分镜。\n"),
+    });
+    await expect(row.getByText(description)).toBeVisible();
+  }
+  await install("我的分镜");
+  await panel.getByText("当前项目技能", { exact: true }).click();
+  await expect(row.getByText("我的分镜")).toBeVisible();
+  await install("项目的分镜");
+  await panel.getByText("当前项目技能", { exact: true }).click();
+  await expect(row.getByText("我的分镜")).toBeVisible();
+});

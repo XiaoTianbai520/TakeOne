@@ -23,3 +23,14 @@
 首页位于 `#/home`，项目列表位于 `#/home?view=projects`。使用 `projects.tsx` 的 `workspacePath(projectId)` 生成 React Router 目标，浏览器地址为 `#/workspace?projectId=42`。仅接受单个正整数项目 ID。
 
 `ProjectRoute` 按项目 ID 重新挂载工作区。进入时调用一次 `/api/workspaces/check` 校验成员身份并记录最近打开时间，使用 `useProjects()` 读取当前账号的项目和角色。可见页面每 5 秒刷新列表，撤权时卸载对应项目。实际权限由服务端逐请求检查。
+
+## 画布
+
+进入空项目会以独占方式创建 `画布1.json`。左上角切换项目、切换画布和新建画布，当前标签页按账号与项目记住最近的画布路径。拖动空白区域平移，滚轮缩放，左下角调整视图。左侧工具直接创建节点，也可双击或右击空白区域打开菜单。拖动输出端口连接兼容的输入端口。
+
+画布按文件版本自动保存。切换前等待保存完成。保存失败可重试，版本冲突保留当前页的改动，只有明确放弃修改才重新加载。离开前请确认右上角显示「已保存」。
+
+- `canvas/workspace.tsx` 是项目级入口。助手等跨画布状态放在 `ReactFlowProvider` 外，保持项目不变时不会因切换画布而卸载。
+- `canvas/editor.ts` 的 `useEditor()` 提供当前项目文件客户端、固定画布路径、`edit(current => next)` 和 `await flush()`。按不可变方式返回新文档，使用 `useCanvas(state => state.document)` 订阅。多步操作在开始时取当前实例，失败或冲突时 `flush()` 返回 false。
+- `canvas/stage.tsx` 负责 React Flow 的视图映射、选择、移动、连线，画布管理和定位可在同一 Provider 内使用 `useReactFlow()`。组内坐标和 `parentNode` 保留在文档中。
+- `canvas/node.tsx` 的 `NodeCard` 和 `Preview` 负责各类型节点的标题、端口、正文及媒体预览。正文编辑、生成操作按类型接入此处。工具栏与创建菜单在 `canvas/tools.tsx`，可在左侧工具组加入素材库及上传入口。
