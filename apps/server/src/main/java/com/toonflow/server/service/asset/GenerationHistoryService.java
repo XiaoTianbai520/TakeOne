@@ -43,7 +43,7 @@ public class GenerationHistoryService {
     }
 
     public record Snapshot(String originalPrompt, String modelLabel, JsonNode parameters,
-            JsonNode mentions, List<GenerationReferences.Reference> references) {}
+            JsonNode mentions, List<GenerationReferences.Reference> references, boolean canRestore) {}
     public record Detail(@JsonUnwrapped Item item, @JsonUnwrapped Snapshot snapshot) {}
 
     public record Page(List<Item> items, long total, int page, int size) {
@@ -126,7 +126,7 @@ public class GenerationHistoryService {
             JsonNode meta = metadata == null ? mapper.createObjectNode() : mapper.readTree(metadata);
             return new Snapshot(meta.path("originalPrompt").textValue(), meta.path("modelLabel").textValue(),
                     publicParameters(meta.path("params")),
-                    meta.get("mentions"), references.list(userId, id, version));
+                    meta.get("mentions"), references.list(userId, id, version), DraftPlacement.available(meta));
         } catch (JsonProcessingException e) {
             throw be(500, "无法读取生成信息", "INVALID_GENERATION_METADATA");
         }

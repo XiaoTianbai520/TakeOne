@@ -66,7 +66,10 @@ function MediaInfo({ item, onEdited }: { item: Upload | GenerationDetail | Saved
       <footer className="grid shrink-0 gap-2 border-t border-border p-5">
         {"savedAt" in item && <PersonalButton item={item} onDone={onEdited} />}
         {!("savedAt" in item) && <PersonalButton sources={[item]} />}
-        <PlacementButton sources={[item]} />
+        {"parameters" in item && item.canRestore ? <div className="grid grid-cols-2 gap-2">
+          <PlacementButton sources={[item]} />
+          <PlacementButton draft={item} />
+        </div> : <PlacementButton sources={[item]} />}
         <a className="flex items-center justify-center gap-2 rounded-full bg-accent p-2 text-sm text-accent-foreground"
           href={raw} download={name}><Download size={16} />下载</a>
       </footer>

@@ -13,6 +13,7 @@ export type Reference = {
   description: string | null; parts: Part[];
 };
 export type Snapshot = {
+  canRestore: boolean;
   mentions: { sourceId: string; start: number; end: number }[] | null;
   references: Reference[];
 };
