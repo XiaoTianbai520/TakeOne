@@ -72,6 +72,8 @@ export function NodeCard({ data: { node }, selected }: NodeProps<FlowNode>) {
         <div className="line-clamp-6 w-full break-all"><Preview node={node} /></div>
       </div>
       {node.type === "imageGenerationNode" && <Generation node={node} type="image" />}
+      {node.type === "videoGenerationNode" && <Generation node={node} type="video" />}
+      {node.type === "audioGenerationNode" && <Generation node={node} type="audio" />}
       {!!definition?.inputs.length && <Handle type="target" aria-label={label(node) + "输入"} id="in" position={Position.Left} />}
       <Handle type="source" aria-label={label(node) + "输出"} id={definition?.output} position={Position.Right} />
     </>}

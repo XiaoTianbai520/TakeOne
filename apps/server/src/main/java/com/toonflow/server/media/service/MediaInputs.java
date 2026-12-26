@@ -2,6 +2,7 @@ package com.toonflow.server.media.service;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.toonflow.server.common.BusinessException;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -94,13 +95,97 @@ record MediaInputs(List<JsonNode> modes, String reason, boolean batch) {
         return true;
     }
 
-    static void validateChoice(JsonNode options, JsonNode choice, String label) {
+    // 目录和实际执行使用同一组选择项。只显示能通过当前端点发送的参数。
+    static JsonNode parameterOptions(JsonNode template, JsonNode model) {
+        String type = model.path("type").asText();
+        if (!type.equals("audio") && !type.equals("video")) return model;
+        ObjectNode options = model.deepCopy();
+        JsonNode body = endpoint(template, model).path("body");
+        if (type.equals("audio")) {
+            if (!binds(body, "voice")) options.remove("voices");
+            if (!binds(body, "sampleRate")) options.remove("supportedSampleRates");
+        } else {
+            if (!binds(body, "duration") || !binds(body, "resolution")) options.remove("durationResolutionMap");
+            if (!binds(body, "generateAudio")) options.remove("audio");
+            if (!binds(body, "ratio")) options.remove("supportedRatios");
+            else if (!options.has("supportedRatios")) {
+                if (model.has("imageRatios")) options.set("supportedRatios", model.get("imageRatios"));
+                else options.putArray("supportedRatios").add("16:9").add("9:16").add("1:1").add("4:3").add("3:4");
+            }
+        }
+        return options;
+    }
+
+    static void validateParameters(String type, JsonNode options, JsonNode payload) {
+        if ("image".equals(type)) {
+            validateChoice(options.path("imageSizes"), payload.get("size"), "分辨率");
+            validateChoice(options.path("imageRatios"), payload.get("ratio"), "画面比例");
+        } else if ("video".equals(type)) {
+            if (payload.has("voice") || payload.has("sampleRate") || payload.has("size")) throw unsupported("视频参数");
+            if (payload.has("duration") || payload.has("resolution")) {
+                if (!matchesVideoFormat(options.path("durationResolutionMap"), payload)) throw unsupported("时长和分辨率组合");
+            }
+            if (payload.has("ratio") && !contains(options.path("supportedRatios"), payload.get("ratio"))) {
+                throw unsupported("画面比例");
+            }
+            JsonNode sound = payload.get("generateAudio");
+            JsonNode audio = options.path("audio");
+            if (sound != null && (!sound.isBoolean() || !audio.asText().equals("optional") && !audio.equals(sound))) {
+                throw unsupported("音轨选项");
+            }
+        } else if ("audio".equals(type)) {
+            if (payload.has("ratio") || payload.has("size") || payload.has("resolution") || payload.has("generateAudio")
+                    || payload.has("duration")) throw unsupported("音频参数");
+            if (payload.has("sampleRate") && !positiveOption(options.path("supportedSampleRates"), payload.get("sampleRate"))) {
+                throw unsupported("采样率");
+            }
+            if (payload.has("voice")) {
+                JsonNode voice = payload.get("voice");
+                JsonNode voices = options.path("voices");
+                if (voice.isTextual() && !voice.asText().isBlank() && voices.isArray()) {
+                    for (JsonNode choice : voices) if (voice.equals(choice.get("voice"))) return;
+                }
+                throw unsupported("音色");
+            }
+        }
+    }
+
+    private static boolean matchesVideoFormat(JsonNode formats, JsonNode payload) {
+        if (!formats.isArray()) return false;
+        for (JsonNode format : formats) {
+            if ((!payload.has("duration") || positiveOption(format.path("duration"), payload.get("duration")))
+                    && (!payload.has("resolution") || contains(format.path("resolution"), payload.get("resolution")))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean positiveOption(JsonNode options, JsonNode choice) {
+        if (!options.isArray() || !choice.isIntegralNumber() || !choice.canConvertToInt() || choice.asInt() <= 0) return false;
+        for (JsonNode option : options) {
+            if (option.isIntegralNumber() && option.canConvertToInt() && option.asInt() == choice.asInt()) return true;
+        }
+        return false;
+    }
+
+    private static boolean contains(JsonNode options, JsonNode choice) {
+        if (!options.isArray() || !choice.isTextual() || choice.asText().isBlank()) return false;
+        for (JsonNode option : options) if (option.equals(choice)) return true;
+        return false;
+    }
+
+    private static BusinessException unsupported(String label) {
+        return new BusinessException(400, "当前模型不支持该" + label, null);
+    }
+
+    private static void validateChoice(JsonNode options, JsonNode choice, String label) {
         if (choice == null) return;
         if (choice.isTextual() && !choice.textValue().isBlank() && choice.textValue().length() <= 64) {
             if (options.isMissingNode() || options.isArray() && options.isEmpty()) return;
             for (JsonNode option : options) if (option.equals(choice)) return;
         }
-        throw new BusinessException(400, "当前模型不支持该" + label, null);
+        throw unsupported(label);
     }
 
     void requireMatch(String type, JsonNode payload) {
