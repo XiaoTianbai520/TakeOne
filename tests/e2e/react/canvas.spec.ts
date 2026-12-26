@@ -1,0 +1,182 @@
+import { expect, test, type Page } from "@playwright/test";
+import { configuredMember } from "./account";
+
+const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
+
+async function project(page: Page, username: string) {
+  await configuredMember(page, username);
+  const response = await page.request.post("/api/workspaces/projects", { data: { name: "分镜" } });
+  await expect(response).toBeOK();
+  const projectId = (await response.json()).data.id;
+  return {
+    open: () => page.goto("/#/workspace?projectId=" + projectId),
+    async put(path: string, data: string | Buffer) {
+      await expect(await page.request.put("/api/workspaces/files/write", {
+        params: { projectId, path, exclusive: true }, headers: { "Content-Type": "application/octet-stream" }, data: Buffer.from(data),
+      })).toBeOK();
+    },
+    async read(path: string) {
+      const file = await page.request.get("/api/workspaces/files/read", { params: { projectId, path } });
+      await expect(file).toBeOK();
+      return file.json();
+    },
+  };
+}
+
+async function drag(page: Page, x: number, y: number, dx: number, dy: number) {
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + dx, y + dy, { steps: 8 });
+  await page.mouse.up();
+}
+
+test("全屏画布打开现行分镜，移动后重开保留编组、连线与文件引用", async ({ page }) => {
+  const files = await project(page, "canvas_existing_73");
+  const textPath = "assets/story/content.md";
+  const url = "assets/scene/result.png";
+  const path = "第一集/开场.json";
+  await files.put(textPath, "夜班列车进站");
+  await files.put(url, Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64"));
+  const scene = {
+    toonflowCanvas: true, viewport: { x: 0, y: 0, zoom: 1 },
+    nodes: [
+      { id: "group", type: "canvasGroup", position: { x: 100, y: 100 }, style: { width: "400px", height: "360px" }, data: { label: "序章" } },
+      { id: "story", type: "textNode", parentNode: "group", position: { x: 40, y: 60 }, data: { label: "开场", textPath } },
+      { id: "scene", type: "imageGenerationNode", position: { x: 600, y: 160 }, data: {
+        label: "车站", model: '["local","studio"]', prompt: "夜景", outputs: { image: { dataType: "IMAGE", value: { url, mimeType: "image/png" } } },
+      } },
+    ],
+    edges: [{ id: "ref", source: "story", sourceHandle: "text", target: "scene", targetHandle: "in" }],
+  };
+  await files.put(path, JSON.stringify(scene));
+  await files.open();
+  await expect(page.getByText("夜班列车进站")).toBeVisible();
+  await expect.poll(() => page.getByRole("img", {name: "车站"}).evaluate((el: HTMLImageElement) => el.naturalWidth)).toBe(1);
+  await expect(page.getByLabel("开场 → 车站")).toBeVisible();
+  await drag(page, 180, 180, 30, 45);
+  await expect(page.getByText("已保存", {exact:true})).toBeVisible();
+  scene.nodes[1].position = { x: 70, y: 105 };
+  await expect.poll(() => files.read(path)).toEqual(scene);
+  await page.reload();
+  await expect(page.getByText("夜班列车进站")).toBeVisible();
+  await expect(page.getByLabel("开场 → 车站")).toBeVisible();
+  const box = await page.getByRole("group", {name: "开场", exact: true}).boundingBox();
+  expect(box?.x).toBeCloseTo(170, 0);
+  expect(box?.y).toBeCloseTo(205, 0);
+});
+
+test("全屏画布深浅主题下菜单、画布边界、平移和缩放可达", async ({ page }) => {
+  test.setTimeout(90000);
+  const files = await project(page, "canvas_layout_73");
+  await files.open();
+  const stage = page.getByLabel("画布", {exact:true});
+  await expect(stage).toBeVisible();
+  await button(page, "添加文本节点").click();
+  const node = page.getByRole("group", {name:"文本", exact:true});
+  await expect(node).toBeVisible();
+  const start = (await node.boundingBox())!;
+  await drag(page, 300, 300, 50, 80);
+  await expect.poll(async () => (await node.boundingBox())!.x).toBeGreaterThan(start.x + 40);
+  await expect.poll(async () => (await node.boundingBox())!.y).toBeGreaterThan(start.y + 70);
+  for (const theme of ["dark", "light"]) {
+    if (theme === "light") {
+      await button(page, "设置").click();
+      await page.getByText("浅色", {exact:true}).click();
+      await expect(page.locator("body")).toHaveCSS("color-scheme", "light");
+      await page.keyboard.press("Escape");
+    }
+    await expect(stage).toHaveCSS("background-color", theme === "light" ? "rgb(247, 247, 247)" : "rgb(13, 13, 13)");
+    const brightness = await button(page, "添加文本节点").evaluate(el => {
+      const ctx = document.createElement("canvas").getContext("2d")!;
+      ctx.fillStyle = getComputedStyle(el).color;
+      ctx.fillRect(0, 0, 1, 1);
+      return ctx.getImageData(0, 0, 1, 1).data[0];
+    });
+    if (theme === "dark") expect(brightness).toBeGreaterThan(220);
+    else expect(brightness).toBeLessThan(50);
+    for (const [width, height] of [[1280,720],[1600,960],[2560,1440]]) {
+      await page.setViewportSize({width, height});
+      await expect.poll(() => stage.boundingBox()).toEqual({x:0, y:0, width, height});
+      for (const action of ["添加文本节点", "添加图片生成节点", "添加视频生成节点", "添加音频生成节点", "切换画布", "设置", "适应画布"]) {
+        await expect(button(page, action)).toBeInViewport({ ratio: 1 });
+      }
+      await button(page, "适应画布").click();
+      await expect(node).toBeInViewport({ratio:1});
+      const fit = (await node.boundingBox())!;
+      await button(page, "缩小").click();
+      await expect.poll(async () => (await node.boundingBox())!.width).toBeLessThan(fit.width);
+      await button(page, "放大").click();
+      await expect.poll(async () => (await node.boundingBox())!.width).toBeCloseTo(fit.width, 0);
+      await page.mouse.click(width - 12, height - 64, {button: "right"});
+      await expect(page.getByRole("menuitem", {name:"音频生成"})).toBeInViewport({ratio:1});
+      await page.screenshot({path: ".tmp/react/canvas-" + theme + "-" + width + ".png", animations:"disabled"});
+      await page.keyboard.press("Escape");
+      await expect(page.getByRole("menu")).toHaveCount(0);
+    }
+  }
+  await page.mouse.dblclick(220, 220);
+  await page.getByRole("menuitem", {name:"图片生成"}).click();
+  await expect(page.getByRole("group", {name:"图片生成", exact:true})).toBeVisible();
+  await expect(page.getByText("已保存", {exact:true})).toBeVisible();
+  await page.reload();
+  await expect(node).toBeVisible();
+  await expect.poll(async () => (await node.boundingBox())!.width).toBeCloseTo(start.width, 0);
+});
+
+const item = (page: Page, name: string) => page.getByRole("menuitem", {name, exact:true});
+
+test("全屏画布连续编辑、连线后立即切换，重开项目恢复最后的画布", async ({ page }) => {
+  const files = await project(page, "canvas_switch_73");
+  await files.open();
+  await button(page, "切换画布").click();
+  await item(page, "新建画布").click();
+  await page.getByRole("textbox", {name:"画布名称"}).fill("夜景");
+  await button(page, "创建画布").click();
+  await expect(button(page,"切换画布")).toContainText("夜景");
+  await button(page,"添加图片生成节点").click();
+  await page.mouse.dblclick(330, 460);
+  await item(page, "文本").click();
+  const source = (await page.getByLabel("文本输出", {exact:true}).boundingBox())!;
+  const target = (await page.getByLabel("图片生成输入", {exact:true}).boundingBox())!;
+  await drag(page, source.x+6, source.y+6, target.x-source.x, target.y-source.y);
+  await expect(page.getByLabel("文本 → 图片生成")).toBeVisible();
+  await button(page,"切换画布").click();
+  await item(page, "画布1").click();
+  await expect(button(page,"切换画布")).toContainText("画布1");
+  await expect(page.getByLabel("文本 → 图片生成")).toHaveCount(0);
+  expect((await files.read("夜景.json")).edges).toHaveLength(1);
+  await button(page,"添加视频生成节点").click();
+  await button(page,"切换画布").click();
+  await item(page,"夜景").click();
+  await expect(page.getByLabel("文本 → 图片生成")).toBeVisible();
+  expect((await files.read("画布1.json")).nodes).toMatchObject([{type:"videoGenerationNode"}]);
+  await page.reload();
+  await expect(button(page,"切换画布")).toContainText("夜景");
+  await expect(page.getByLabel("文本 → 图片生成")).toBeVisible();
+});
+
+test("全屏画布版本冲突保留草稿，明确放弃后才读取同事的新版本", async ({ page }) => {
+  const files = await project(page, "canvas_conflict_73");
+  await files.open();
+  await expect(button(page, "添加文本节点")).toBeVisible();
+  const other = await page.context().newPage();
+  try {
+    await other.goto(page.url());
+    await button(other, "添加音频生成节点").click();
+    await expect(other.getByText("已保存", { exact: true })).toBeVisible();
+    await button(page, "添加文本节点").click();
+    await expect(page.getByRole("alert")).toContainText("版本冲突");
+    await button(page, "返回首页").click();
+    await expect(page.getByRole("group", {name:"文本", exact:true})).toBeVisible();
+    await button(page, "载入最新版本").click();
+    await button(page, "取消").click();
+    await expect(page.getByRole("group", {name:"文本", exact:true})).toBeVisible();
+    await button(page, "载入最新版本").click();
+    await button(page, "放弃本页修改").click();
+    await expect(page.getByRole("group", {name:"音频生成", exact:true})).toBeVisible();
+    await expect(page.getByRole("group", {name:"文本", exact:true})).toHaveCount(0);
+    expect((await files.read("画布1.json")).nodes).toMatchObject([{type:"audioGenerationNode"}]);
+  } finally {
+    await other.close();
+  }
+});

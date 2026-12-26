@@ -1,0 +1,98 @@
+import { CanvasTools, ViewControls } from "./tools";
+import { Background, ReactFlow, addEdge, type Edge, type NodeChange } from "@xyflow/react";
+import { useMemo, useState } from "react";
+import { useCanvas, useEditor } from "./editor";
+import type { CanvasNode } from "./files";
+import { kind, label, NodeCard, type FlowNode } from "./node";
+import "@xyflow/react/dist/style.css";
+import "./style.css";
+
+const nodeTypes = { card: NodeCard };
+
+function groupSize(node: CanvasNode) {
+  const { style } = node as CanvasNode & { style?: { width?: unknown; height?: unknown } };
+  function pixels(value: unknown, fallback: number) {
+    const size = typeof value === "string" && /^\d+(\.\d+)?px$/.test(value) ? parseFloat(value) : value;
+    return typeof size === "number" && size > 0 && Number.isFinite(size) ? size : fallback;
+  }
+  return { width: pixels(style?.width, 480), height: pixels(style?.height, 320) };
+}
+
+function flowNodes(nodes: CanvasNode[], selected: Set<string>) {
+  // React Flow 需要父节点在前。排序不影响原文件顺序和组内坐标。
+  const result: FlowNode[] = [];
+  const index = new Map(nodes.map(node => [node.id, node]));
+  const added = new Set<string>();
+  function add(node: CanvasNode) {
+    if (added.has(node.id)) return;
+    added.add(node.id);
+    const parent = node.parentNode && index.get(node.parentNode);
+    if (parent) add(parent);
+    result.push({
+      id: node.id, type: "card", data: { node }, ariaLabel: label(node),
+      position: node.position, parentId: node.parentNode, selected: selected.has(node.id),
+      style: node.type === "canvasGroup" ? groupSize(node) : undefined,
+    });
+  }
+  nodes.forEach(add);
+  return result;
+}
+
+export function CanvasStage() {
+  const [menu, setMenu] = useState<{ x: number; y: number }>();
+  const { edit } = useEditor();
+  const document = useCanvas(state => state.document);
+  const [selected, select] = useState(new Set<string>());
+  const nodes = useMemo(() => flowNodes(document.nodes, selected), [document.nodes, selected]);
+  const edges = useMemo(() => {
+    const names = new Map(document.nodes.map(node => [node.id, label(node)]));
+    return document.edges.map<Edge>(({ id, source, target, sourceHandle, targetHandle }) => ({
+      id, source, target, sourceHandle, targetHandle,
+      ariaLabel: names.get(source) + " → " + names.get(target),
+    }));
+  }, [document.nodes, document.edges]);
+
+  function onNodesChange(changes: NodeChange<FlowNode>[]) {
+    const moved = new Map<string, CanvasNode["position"]>();
+    const next = new Set(selected);
+    for (const change of changes) {
+      if (change.type === "select") {
+        if (change.selected) next.add(change.id);
+        else next.delete(change.id);
+      }
+      if (change.type === "position" && change.position) moved.set(change.id, change.position);
+    }
+    if (changes.some(item => item.type === "select")) select(next);
+    if (moved.size) edit(current => ({ ...current, nodes: current.nodes.map(node => {
+      const position = moved.get(node.id);
+      return position ? { ...node, position } : node;
+    }) }));
+  }
+
+  return <>
+    <ReactFlow className="canvasStage" aria-label="画布" nodes={nodes} edges={edges} nodeTypes={nodeTypes}
+      zoomOnDoubleClick={false} onMoveStart={() => setMenu(undefined)}
+      onPaneClick={event => setMenu(event.detail === 2 ? { x: event.clientX, y: event.clientY } : undefined)}
+      onPaneContextMenu={event => {
+        event.preventDefault();
+        setMenu({ x: event.clientX, y: event.clientY });
+      }}
+      deleteKeyCode={null} nodeDragThreshold={0} defaultViewport={document.viewport} onNodesChange={onNodesChange}
+      minZoom={0.05} maxZoom={4} isValidConnection={connection => {
+        if (connection.source === connection.target) return false;
+        const source = document.nodes.find(node => node.id === connection.source);
+        const target = document.nodes.find(node => node.id === connection.target);
+        const output = source && kind(source)?.output;
+        return !!(output && target && connection.sourceHandle === output && connection.targetHandle === "in" &&
+          kind(target)?.inputs.includes(output));
+      }}
+      onConnect={connection => edit(current => ({
+        ...current, edges: addEdge({ ...connection, id: crypto.randomUUID() }, current.edges),
+      }))} onMoveEnd={(_, viewport) => edit(current => ({ ...current, viewport }))}>
+      <Background gap={22} size={1} color="color-mix(in srgb, var(--foreground) 18%, transparent)" />
+    </ReactFlow>
+    <CanvasTools menu={menu} close={() => setMenu(undefined)} />
+    <ViewControls />
+    {!nodes.length && <p className="pointer-events-none absolute top-1/2 left-1/2 -translate-1/2 text-sm text-muted">双击空白处添加节点</p>}
+  </>;
+}
