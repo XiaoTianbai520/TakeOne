@@ -17,9 +17,10 @@ export type SubjectEdit = {
   subject: Pick<Subject, "category" | "description"> & Members<SubjectReference | { placement: number }>;
 };
 type SavedSubject = PlacementSource & { targetId?: string };
-type Target = { savedSubject?: SavedSubject; subjectEdit?: SubjectEdit; projectId: number; path: string; create: boolean; expectedRevision?: string };
+export type ReferenceSelection = PlacementSource & { ordinal: number };
+type Target = { reference?: ReferenceSelection; savedSubject?: SavedSubject; subjectEdit?: SubjectEdit; projectId: number; path: string; create: boolean; expectedRevision?: string };
 type Plan = { token: string; projectName: string; path: string; memberCount: number; sharing: boolean;
-  names: string[]; references: string[] };
+  names: string[]; references: string[]; members: string[] };
 type Result = { projectId: number; path: string; revision: string; nodeIds: string[] };
 
 export function preparePlacement(target: Target, sources: PlacementSource[], idempotencyKey: string) {
@@ -43,9 +44,10 @@ export function PlacementButton({ sources }: { sources: PlacementSource[] }) {
   </>;
 }
 
-export function PlacementDialog({ sources, close, onAdded, subjectEdit, savedSubject, arrange }: {
+export function PlacementDialog({ sources, close, onAdded, subjectEdit, savedSubject, reference, arrange }: {
   subjectEdit?: SubjectEdit;
   savedSubject?: SavedSubject;
+  reference?: ReferenceSelection;
   sources: PlacementSource[];
   close: () => void;
   onAdded?: (result: Result) => void;
@@ -76,7 +78,7 @@ export function PlacementDialog({ sources, close, onAdded, subjectEdit, savedSub
       if (editor && !await editor.flush()) throw new Error("请先处理画布保存问题");
       const create = !editor && path === "new";
       const expectedRevision = editor?.revision();
-      const target = { savedSubject, subjectEdit, projectId, path: editor?.path ?? (create ? name.trim() + ".json" : path), create, expectedRevision };
+      const target = { reference, savedSubject, subjectEdit, projectId, path: editor?.path ?? (create ? name.trim() + ".json" : path), create, expectedRevision };
       setPlan({ ...await preparePlacement(target, sources, key), expectedRevision });
     } catch (error) {
       report(errorText(error));
@@ -120,10 +122,11 @@ export function PlacementDialog({ sources, close, onAdded, subjectEdit, savedSub
           {plan ? <>
             <p className="font-medium wrap-anywhere">{plan.projectName} / {plan.path.slice(0, -5)}</p>
             <p>项目全体成员（当前 {plan.memberCount} 人）可查看和使用这些副本。原件保持不变。</p>
+            <p className="max-h-20 overflow-y-auto text-muted wrap-anywhere">当前成员：{plan.members.join("、")}</p>
             <div className="max-h-40 overflow-y-auto rounded-xl bg-default p-3">
               {plan.names.map((item, i) => <p className="wrap-anywhere" key={i}>{item}</p>)}
             </div>
-            {savedSubject && <p>{savedSubject.targetId ? "以完整主体替换当前草稿的资料。" : "创建一个独立主体节点。"}包含名称、类型、描述和全部参考。</p>}
+            {(savedSubject || (reference && plan.references.length > 0)) && <p>{savedSubject?.targetId ? "以完整主体替换当前草稿的资料。" : "创建一个独立主体节点。"}包含名称、类型、描述和全部参考。</p>}
             <p className="text-muted">{plan.references.length ? "随附参考：" + plan.references.join("、")
               : "仅添加所选媒体，不含其他参考、对话或任务详情。"}</p>
           </> : !editor && <>

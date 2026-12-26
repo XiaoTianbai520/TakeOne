@@ -30,6 +30,8 @@ public class PersonalSubjectService {
     public record Replace(UUID id, long version, boolean confirm) implements AssetDtos.StrictAssetRequest {}
     public record Save(long projectId, String path, String expectedRevision, String nodeId,
             String name, String folderId, Replace replace) implements AssetDtos.StrictAssetRequest {}
+    public record SaveReference(GenerationReferences.Selection reference, String name, String folderId, Replace replace)
+            implements AssetDtos.StrictAssetRequest {}
     public record Move(String folderId, String name, long expectedVersion) implements AssetDtos.StrictAssetRequest {}
     public record Item(UUID id, long version, String name, String category, String description,
             String folderId, String folderName, String savedAt, List<String> parts) {}
@@ -58,10 +60,12 @@ public class PersonalSubjectService {
     private final WorkspaceFileService files;
     private final ObjectMapper mapper;
     private final ObjectStorage storage;
+    private final GenerationReferences references;
 
     public PersonalSubjectService(NamedParameterJdbcTemplate named, PersonalMediaService personal,
             AssetLibraryService library, AssetRepository assets, CanvasMedia media, WorkspaceFileService files,
-            ObjectMapper mapper, ObjectStorage storage) {
+            ObjectMapper mapper, ObjectStorage storage, GenerationReferences references) {
+        this.references = references;
         this.named = named;
         this.jdbc = named.getJdbcTemplate();
         this.personal = personal;
@@ -148,7 +152,8 @@ public class PersonalSubjectService {
         }
         if (subject == null || CanvasSubjects.references(subject).isEmpty()) throw invalid();
         String folder = personal.lockFolder(user, body.folderId());
-        UUID id = reserve(user, folder, name, subject, body.replace());
+        UUID id = reserve(user, folder, name, subject.path("category").textValue(),
+                subject.path("description").textValue(), body.replace());
         int index = 0;
         for (var ref : CanvasSubjects.references(subject)) {
             String url = ref.item().at("/file/url").asText("");
@@ -183,10 +188,28 @@ public class PersonalSubjectService {
         assets.lockAssetName("personal-subject|" + user + "|" + name);
     }
 
-    private UUID reserve(long user, String folder, String name, JsonNode subject, Replace replace) {
+    @Transactional
+    public Item saveReference(long user, SaveReference body) {
+        var ref = references.select(user, body.reference(), true);
+        if (ref.category() == null) throw invalid();
+        String folder = personal.lockFolder(user, body.folderId());
+        UUID id = reserve(user, folder, name(body.name()), ref.category(), ref.description(), body.replace());
+        int index = 0;
+        for (var part : ref.parts()) {
+            if (part.keyframe()) continue;
+            CanvasSubjects.validateDuration(part.kind(), part.durationMs());
+            jdbc.update("""
+                    INSERT INTO personal_subject_part(subject_id,ordinal,kind,object_key,mime_type,size_bytes,sha256,duration_ms)
+                    VALUES (?,?,?,?,?,?,?,?)
+                    """, id, index++, part.kind(), part.objectKey(), part.mimeType(), part.sizeBytes(),
+                    part.sha256(), part.durationMs());
+        }
+        if (index == 0) throw invalid();
+        return detail(user, id);
+    }
+
+    private UUID reserve(long user, String folder, String name, String category, String description, Replace replace) {
         lockName(user, name);
-        String category = subject.path("category").textValue();
-        String description = subject.path("description").textValue();
         if (replace == null) {
             UUID id = UUID.randomUUID();
             if (jdbc.update("""

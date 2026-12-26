@@ -32,10 +32,11 @@ public class CanvasPlacementService {
     public record Source(String id, long version) implements AssetDtos.StrictAssetRequest {}
     public record SavedSubject(UUID id, long version, String targetId) implements AssetDtos.StrictAssetRequest {}
     public record Request(long projectId, String path, boolean create, String expectedRevision,
-            String idempotencyKey, List<Source> sources, SubjectPlacement subjectEdit, SavedSubject savedSubject)
+            String idempotencyKey, List<Source> sources, SubjectPlacement subjectEdit, SavedSubject savedSubject,
+            GenerationReferences.Selection reference)
             implements AssetDtos.StrictAssetRequest {}
     public record Plan(String token, String projectName, String path, int memberCount, boolean sharing,
-            List<String> names, List<String> references) {}
+            List<String> names, List<String> references, List<String> members) {}
     public record Confirmation(UUID token, Boolean confirm) implements AssetDtos.StrictAssetRequest {}
     public record Result(long projectId, String path, String revision, List<String> nodeIds) {}
     private record Operation(String token, String request, String fileId, String name, String audience,
@@ -49,10 +50,14 @@ public class CanvasPlacementService {
     private final WorkspaceFileService files;
     private final CanvasMedia media;
     private final PersonalSubjectService subjects;
+    private final GenerationReferences references;
+    private final ReferencePlacement referencePlacement;
 
     public CanvasPlacementService(JdbcTemplate jdbc, ObjectMapper mapper, ProjectAccessService projects,
             AssetLibraryService library, AssetRepository assets, WorkspaceFileService files, CanvasMedia media,
-            PersonalSubjectService subjects) {
+            PersonalSubjectService subjects, GenerationReferences references, ReferencePlacement referencePlacement) {
+        this.references = references;
+        this.referencePlacement = referencePlacement;
         this.subjects = subjects;
         this.jdbc = jdbc;
         this.mapper = mapper;
@@ -72,7 +77,8 @@ public class CanvasPlacementService {
                 || path.toLowerCase(Locale.ROOT).startsWith("assets/")
                 || request.idempotencyKey() == null || !request.idempotencyKey().matches("[a-zA-Z0-9_.:-]{1,128}")
                 || request.sources() == null || request.sources().size() > 100
-                || request.sources().isEmpty() != (request.savedSubject() != null)
+                || request.sources().isEmpty() != (request.savedSubject() != null || request.reference() != null)
+                || request.reference() != null && (request.savedSubject() != null || request.subjectEdit() != null)
                 || request.expectedRevision() != null && (request.create() || request.expectedRevision().isBlank())) {
             throw invalid("请指定有效的目标画布、操作标识和 1–100 份素材");
         }
@@ -83,7 +89,10 @@ public class CanvasPlacementService {
         List<AssetRow> rows = sources(user, request);
         if (request.subjectEdit() != null) request.subjectEdit().check(request, rows);
         boolean sharing = rows.stream().anyMatch(row -> row.privateUpload() || !Objects.equals(row.projectId(), project));
+        var reference = request.reference() == null ? null : references.select(user, request.reference(), false);
         var audience = audience(project);
+        var members = audience.stream().map(Member::username).toList();
+        var memberIds = audience.stream().map(Member::id).toList();
         String json = mapper.writeValueAsString(request);
         String target = null;
         if (!request.create()) {
@@ -95,10 +104,16 @@ public class CanvasPlacementService {
                 INSERT INTO canvas_placement(token, user_id, project_id, operation_key, request_json,
                         target_id, project_name, audience) VALUES (?,?,?,?,?,?,?,?)
                 ON CONFLICT (user_id, operation_key) DO NOTHING
-                """, UUID.randomUUID(), user, project, request.idempotencyKey(), json, target, access.projectName(), audience.toString());
+                """, UUID.randomUUID(), user, project, request.idempotencyKey(), json, target, access.projectName(), memberIds.toString());
         Operation plan = operation(user, "operation_key=?", request.idempotencyKey());
         if (!plan.request().equals(json)) throw conflict("此操作标识已用于其他请求");
-        verifyPlan(plan, access.projectName(), audience);
+        verifyPlan(plan, access.projectName(), memberIds);
+        if (reference != null) {
+            var attached = reference.category() == null ? List.<String>of() : reference.parts().stream()
+                    .filter(part -> !part.keyframe()).map(GenerationReferences.Part::role).toList();
+            String label = reference.name() + (reference.category() == null ? "" : " · " + reference.category());
+            return new Plan(plan.token(), plan.name(), path, audience.size(), true, List.of(label), attached, members);
+        }
         if (item != null) {
             List<String> references = new ArrayList<>();
             for (String kind : item.parts()) {
@@ -110,11 +125,11 @@ public class CanvasPlacementService {
                 });
             }
             return new Plan(plan.token(), plan.name(), path, audience.size(), true,
-                    List.of(item.name() + " · " + item.category()), references);
+                    List.of(item.name() + " · " + item.category()), references, members);
         }
         return new Plan(plan.token(), plan.name(), path, audience.size(), sharing,
                 rows.stream().map(AssetRow::displayName).toList(), request.subjectEdit() == null
-                        ? List.of() : List.of(request.subjectEdit().summary()));
+                        ? List.of() : List.of(request.subjectEdit().summary()), members);
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -156,9 +171,13 @@ public class CanvasPlacementService {
         return result;
     }
 
-    private List<Long> audience(long project) {
-        return jdbc.queryForList("SELECT user_id FROM workspace_project_member WHERE project_id=? ORDER BY user_id",
-                Long.class, project);
+    private record Member(long id, String username) {}
+
+    private List<Member> audience(long project) {
+        return jdbc.query("""
+                SELECT m.user_id,u.username FROM workspace_project_member m JOIN sys_user u ON u.id=m.user_id
+                WHERE m.project_id=? ORDER BY m.user_id
+                """, (rs, index) -> new Member(rs.getLong(1), rs.getString(2)), project);
     }
 
     private static void verifyPlan(Operation plan, String projectName, List<Long> audience) {
@@ -230,6 +249,12 @@ public class CanvasPlacementService {
             if (!Double.isFinite(x) || !Double.isFinite(y) || Math.abs(x) > 1e12 || Math.abs(y) > 1e12) {
                 throw invalid("主体位置超出范围");
             }
+        }
+        if (request.reference() != null) {
+            var ref = references.select(user, request.reference(), true);
+            while (occupied(nodes, x, y)) x += 336;
+            var node = referencePlacement.append(fileId, document, names, x, y, ref);
+            ids.add(node.get("id").textValue());
         }
         if (request.savedSubject() != null) {
             var saved = request.savedSubject();

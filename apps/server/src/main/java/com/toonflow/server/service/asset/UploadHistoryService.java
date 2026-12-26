@@ -82,12 +82,6 @@ public class UploadHistoryService {
         return new Page(items, total == null ? 0 : total, page, size);
     }
 
-    // 保存事务同时锁定来源、成功上传与当前成员关系，避免撤权或删除后再创建新引用。
-    List<Upload> lockUploads(long userId, List<String> ids) {
-        return jdbc.query(SELECT + VISIBLE + " AND a.id IN (:ids) ORDER BY a.id FOR SHARE OF a, u, m",
-                Map.of("userId", userId, "ids", ids), MAPPER);
-    }
-
     public Upload detail(long userId, String id) {
         String normalized = AssetLibraryCodec.normalizeUuidOrNull(id);
         if (normalized != null) {
