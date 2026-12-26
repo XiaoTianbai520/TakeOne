@@ -14,10 +14,10 @@ const states = {
 };
 type Step = {
   nodeId: string; mediaType: Kind; status: keyof typeof states; modelLabel: string;
-  used: number; files: string[]; reason: string;
+  used: number; quantity: number; files: string[]; reason: string;
 };
 type Task = {
-  id: string; path: string; prompt: string; status: "running" | "stopped" | "completed" | "failed";
+  id: string; path: string; prompt: string; status: "running" | "paused" | "stopped" | "completed" | "failed";
   limits: Record<Kind, number | "unlimited">; steps: Step[]; summary: string;
 };
 
@@ -48,6 +48,50 @@ export function useAutonomousTasks(projectId: number, expanded: boolean) {
 
 export type TaskQuery = ReturnType<typeof useAutonomousTasks>;
 
+function Extend({ projectId, task, refresh }: { projectId: number; task: Task; refresh: () => Promise<unknown> }) {
+  const options = kinds.filter(k => task.limits[k] !== "unlimited" && task.limits[k] !== 2147483647);
+  const [kind, select] = useState<Kind>();
+  const [amount, set] = useState("");
+  const [sending, busy] = useState(false);
+  const [problem, report] = useState("");
+  const retry = useRef<{ mediaType: Kind; amount: number; idempotencyKey: string } | undefined>(undefined);
+  if (!options.length) return null;
+  const preferred = kind ?? task.steps.find(step => step.status === "paused")?.mediaType;
+  const mediaType = preferred && options.includes(preferred) ? preferred : options[0]!;
+  const max = 2147483647 - Number(task.limits[mediaType]);
+  const valid = /^\d+$/.test(amount) && Number(amount) > 0 && Number(amount) <= max;
+  async function extend() {
+    if (!valid || sending) return;
+    if (retry.current?.mediaType !== mediaType || retry.current.amount !== Number(amount)) {
+      retry.current = { mediaType, amount: Number(amount), idempotencyKey: crypto.randomUUID() };
+    }
+    busy(true);
+    report("");
+    try {
+      await request({ url: api + "/" + task.id + "/extend", method: "POST", data: { projectId, ...retry.current } });
+      retry.current = undefined;
+      set("");
+    } catch (ex) {
+      report(errorText(ex));
+    } finally {
+      await refresh();
+      busy(false);
+    }
+  }
+  return <>
+    <fieldset disabled={sending} className="my-2 flex min-w-0 items-center gap-2 text-xs">
+      <select aria-label="追加类型" className="rounded-md border border-border bg-background p-1" value={mediaType}
+        onChange={event => select(event.target.value as Kind)}>
+        {options.map(k => <option key={k} value={k}>{labels[k]}</option>)}
+      </select>
+      <input aria-label="追加次数" type="number" min="1" max={max} step="1" value={amount} placeholder="次数"
+        className="min-w-0 flex-1 rounded-md border border-border bg-background px-2 py-1" onChange={event => set(event.target.value)} />
+      <Button size="sm" variant="secondary" isDisabled={sending || !valid} onPress={() => void extend()}>追加并继续</Button>
+    </fieldset>
+    {problem && <p role="alert" className="text-danger">{problem}</p>}
+  </>;
+}
+
 export function TaskProgress({ projectId, tasks }: { projectId: number; tasks: TaskQuery }) {
   const { data, refetch, error } = tasks;
   const [problem, setProblem] = useState("");
@@ -66,15 +110,19 @@ export function TaskProgress({ projectId, tasks }: { projectId: number; tasks: T
       <Button size="sm" variant="ghost" onPress={() => void refetch()}>刷新进度</Button></p>}
     {data?.map((task, index) => <details key={task.id} open={!index || active(task)} className="rounded-xl bg-default/60 p-3">
       <summary className="cursor-pointer truncate font-medium" title={task.prompt}>
-        {{ running: "自主创作中", stopped: "已停止", failed: "任务失败", completed: "任务结束" }[task.status]} · {task.prompt}
+        {{ running: "自主创作中", paused: "等待追加", stopped: "已停止", failed: "任务失败", completed: "任务结束" }[task.status]} · {task.prompt}
       </summary>
       <p className="my-1 truncate text-xs text-muted">{task.path} · 已完成 {task.steps.filter(s => s.status === "completed").length}/{task.steps.length}</p>
       <div className="mb-1 flex flex-wrap gap-x-3 text-xs">{kinds.map(kind => <span key={kind}>{labels[kind]} {task.steps
         .reduce((sum, step) => sum + (step.mediaType === kind ? step.used : 0), 0)}/{task.limits[kind] === "unlimited" ? "不限" : task.limits[kind]}</span>)}</div>
-      {task.status === "running" && <Button size="sm" variant="secondary" onPress={() => void stop(task.id)}>停止自主任务</Button>}
+      {(task.status === "running" || task.status === "paused") && <>
+        <Extend projectId={projectId} task={task} refresh={refetch} />
+        <Button size="sm" variant="secondary" onPress={() => void stop(task.id)}>停止自主任务</Button>
+      </>}
       {task.status === "stopped" && active(task) && <p>在途请求仍在处理，等待实际结果</p>}
       <ol>{task.steps.map((step, i) => <li key={step.nodeId} className="mt-2 wrap-anywhere text-xs">
         {i + 1}. {labels[step.mediaType]} · {step.modelLabel} · {states[step.status]}
+        {step.status === "paused" && <span> · 需 {step.quantity} 次</span>}
         {step.reason && <p>{step.reason}</p>}
         {step.files.map((file, n) => <a key={file} className="ml-2 underline" target="_blank" rel="noreferrer"
           href={"/api/workspaces/files/read?" + new URLSearchParams({ projectId: String(projectId), path: file })}>产物 {n + 1}</a>)}

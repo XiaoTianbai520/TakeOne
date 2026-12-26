@@ -2,6 +2,9 @@ package com.toonflow.server.agent.autonomy;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.toonflow.server.agent.autonomy.AutonomousStore.Run;
+import com.toonflow.server.agent.multi.MultiAgentOrchestrator;
+import com.toonflow.server.agent.multi.SpecialistRole;
+import com.toonflow.server.agent.multi.SubAgentToolkit;
 import com.toonflow.server.agent.runtime.AgentModelFactory;
 import com.toonflow.server.agent.tools.AgentToolContext;
 import com.toonflow.server.agent.tools.GenerationAuthorizationGate.Shot;
@@ -18,6 +21,7 @@ import io.agentscope.core.model.GenerateOptions;
 import io.agentscope.core.model.Model;
 import io.agentscope.core.model.ToolSchema;
 import io.agentscope.core.tool.Tool;
+import io.agentscope.core.tool.ToolParam;
 import io.agentscope.core.tool.Toolkit;
 import jakarta.annotation.PreDestroy;
 import java.util.ArrayList;
@@ -28,6 +32,8 @@ import java.util.UUID;
 import java.util.function.Function;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.locks.ReentrantLock;
+import java.util.stream.Stream;
 import org.springframework.stereotype.Service;
 import reactor.core.publisher.Flux;
 
@@ -40,10 +46,14 @@ public class AutonomousRunner {
     private final MediaTaskService tasks;
     private final ObjectMapper mapper;
     private final UserStreamRegistry streams;
+    private final MultiAgentOrchestrator orchestrator;
+    // 同一画布的准备与回写串行，等待供应商时释放锁。跨进程并发仍由文件版本保护。
+    private final List<ReentrantLock> canvasLocks = Stream.generate(ReentrantLock::new).limit(64).toList();
     private final ExecutorService workers = Executors.newVirtualThreadPerTaskExecutor();
 
     public AutonomousRunner(AutonomousStore store, AutonomousCanvas canvas, AgentModelFactory models,
-            DeclarativeMediaProviderEngine media, MediaTaskService tasks, ObjectMapper mapper, UserStreamRegistry streams) {
+            DeclarativeMediaProviderEngine media, MediaTaskService tasks, ObjectMapper mapper, UserStreamRegistry streams,
+            MultiAgentOrchestrator orchestrator) {
         this.store = store;
         this.canvas = canvas;
         this.models = models;
@@ -51,10 +61,23 @@ public class AutonomousRunner {
         this.tasks = tasks;
         this.mapper = mapper;
         this.streams = streams;
+        this.orchestrator = orchestrator;
     }
 
     public void start(Run run, List<Msg> history) {
         workers.execute(() -> execute(run, history));
+    }
+
+    public void resume(AutonomousStore.Resume resumed) {
+        workers.execute(() -> {
+            Run run = resumed.run();
+            var registration = streams.register(run.user(), () -> store.stop(run.access(), run.id()));
+            try {
+                for (Shot shot : resumed.shots()) generateOne(run, shot);
+            } finally {
+                registration.release();
+            }
+        });
     }
 
     Model resolve(Run run) {
@@ -81,22 +104,7 @@ public class AutonomousRunner {
     private void execute(Run run, List<Msg> history) {
         var registration = streams.register(run.user(), () -> store.stop(run.access(), run.id()));
         try {
-            store.active(run);
-            var context = AgentToolContext.builder(run.user(), run.access().workspaceRef())
-                    .projectId(run.project()).initialCanvasId(run.path()).memoryEnabled(false).build();
-            // 独立白名单。不能注册普通模式的任意文件写入、删除、复制、账户设置或页面 RPC 工具。
-            var toolkit = new Toolkit();
-            toolkit.registerTool(new MediaGenerationToolkit(context, media, tasks, null, mapper,
-                    (inputs, validate) -> generate(run, inputs, validate)));
-            toolkit.registerTool(new CanvasReader(run));
-            var agent = ReActAgent.builder().name("TakeOne").model(guardedModel(run)).toolkit(toolkit)
-                    .maxIters(50).checkRunning(false).sysPrompt("""
-                            你在 TakeOne 的本次自主创作任务中。仅可操作当前项目授权画布，主动查询模型，按镜头完成任务。
-                            generateMediaBatch 的每项由服务器顺序处理，无需再次提问。生成工具会创建节点、提交并记录结果。
-                            完整镜头提示词中不要包含个人聊天、私人信息或密钥。不可删除、分享私有素材或修改账号设置。
-                            受限或失败时说明原因，继续独立工作，禁止绕开授权。最终汇报完成项和未完成项。
-                            图片、视频和音频各自的本次上限如下，0 表示禁止生成，unlimited 表示不限。
-                            """ + run.request().get("limits")).build();
+            var agent = agent(run, null);
             if (!history.isEmpty()) agent.observe(history).block();
             Msg reply = agent.call(Msg.builder().name("user").role(MsgRole.USER)
                     .textContent(run.request().path("prompt").textValue()).build()).block();
@@ -106,6 +114,47 @@ public class AutonomousRunner {
             store.finish(run, "failed", failure(ex, "助手执行失败，请检查模型配置或网络"));
         } finally {
             registration.release();
+        }
+    }
+
+    private ReActAgent agent(Run run, SpecialistRole child) {
+        store.active(run);
+        var context = AgentToolContext.builder(run.user(), run.access().workspaceRef())
+                .projectId(run.project()).initialCanvasId(run.path()).memoryEnabled(false).build();
+        // 主、子助手共用授权和工具白名单，子助手不得递归委派或提升角色权限。
+        var toolkit = new Toolkit();
+        if (child == null || child.allows("media")) {
+            toolkit.registerTool(new MediaGenerationToolkit(context, media, tasks, null, mapper,
+                    (inputs, validate) -> generate(run, inputs, validate)));
+        }
+        if (child == null || child.allows("canvas")) toolkit.registerTool(new CanvasReader(run));
+        if (child == null) toolkit.registerTool(new Branches(run));
+        String role = child == null ? "可用 subAgent 并行委派独立镜头。\n" : child.rolePrompt() + "\n";
+        return ReActAgent.builder().name("TakeOne").model(guardedModel(run)).toolkit(toolkit)
+                .maxIters(child == null ? 50 : 24).checkRunning(false).sysPrompt(role + """
+                        你在 TakeOne 的本次自主创作任务中。仅可操作当前项目授权画布，主动查询模型，按镜头完成任务。
+                        generateMediaBatch 的每项由服务器顺序处理，无需再次提问。生成工具会创建节点、提交并记录结果。
+                        完整镜头提示词中不要包含个人聊天、私人信息或密钥。不可删除、分享私有素材或修改账号设置。
+                        受限或失败时说明原因，继续独立工作，禁止绕开授权。额度不足的步骤由服务器自动恢复，禁止重复安排。
+                        最终汇报完成项和未完成项。以下是主助手和所有子助手共享的初始上限，0 表示禁止生成，unlimited 表示不限。
+                        """ + run.request().get("limits")).build();
+    }
+
+    public final class Branches {
+        private final Run run;
+        Branches(Run run) { this.run = run; }
+
+        @Tool(name = "subAgent", description = "并行执行 1 至 8 个相互独立的子任务，所有助手共用同一次数上限。")
+        public String subAgent(@ToolParam(name = "tasks", required = true,
+                description = "每项包含 name、task 完整任务，可选 role。需要生成时选 general 或 canvas_director。")
+                List<Map<String, Object>> tasks) {
+            var specs = SubAgentToolkit.parallelTasks(tasks);
+            var results = orchestrator.runAutonomous(run.user(), run.access().workspaceRef(), specs, spec -> {
+                Msg reply = agent(run, spec.role()).call(Msg.builder().name("user").role(MsgRole.USER)
+                        .textContent(spec.task()).build()).block();
+                return reply == null ? "" : Objects.toString(reply.getTextContent(), "");
+            });
+            return mapper.valueToTree(Map.of("tasks", results)).toString();
         }
     }
 
@@ -159,21 +208,33 @@ public class AutonomousRunner {
         String status;
         String reason = "";
         var files = mapper.createArrayNode();
+        var lock = canvasLocks.get(Math.floorMod(run.fileId().hashCode(), canvasLocks.size()));
         try {
-            var prepared = canvas.prepare(run, shot, media.listModels(run.user()));
-            canvas.verify(run, prepared);
-            store.active(run);
-            var task = tasks.submitAsync(run.user(), run.project(), shot.type(), prepared.request(),
-                    shot.key(), MediaTaskService.SOURCE_AGENT);
-            store.link(run, shot, task.getId());
-            var result = tasks.awaitAgentTask(run.user(), task.getId());
+            AutonomousCanvas.Prepared prepared;
+            String mediaId;
+            lock.lock();
+            try {
+                store.active(run);
+                prepared = canvas.prepare(run, shot, media.listModels(run.user()));
+                canvas.verify(run, prepared);
+                store.active(run);
+                mediaId = tasks.submitAsync(run.user(), run.project(), shot.type(), prepared.request(),
+                        shot.key(), MediaTaskService.SOURCE_AGENT).getId();
+                store.link(run, shot, mediaId);
+            } finally {
+                lock.unlock();
+            }
+            var result = tasks.awaitAgentTask(run.user(), mediaId);
             status = result.getStatus();
             if ("completed".equals(status)) {
                 result.getResultFiles().forEach(files::add);
+                lock.lock();
                 try {
                     canvas.publish(run, shot, prepared, result);
                 } catch (RuntimeException ex) {
                     reason = "产物已保留，未写回画布。" + failure(ex, "请检查画布和编辑权限");
+                } finally {
+                    lock.unlock();
                 }
             } else {
                 reason = Objects.toString(result.getErrorMessage(), "生成未完成");
@@ -182,7 +243,7 @@ public class AutonomousRunner {
             status = "failed";
             reason = failure(ex, "生成步骤失败，请核对输入与模型");
         }
-        store.result(run, shot, status, reason, files);
+        store.result(run, shot, status, reason, files).ifPresent(this::resume);
         return Map.of("nodeId", shot.nodeId(), "status", status, "reason", reason, "files", files);
     }
 
