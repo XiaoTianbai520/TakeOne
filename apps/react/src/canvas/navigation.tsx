@@ -1,6 +1,7 @@
 import { Button, Dropdown, Input, Label, Modal, TextField } from "@heroui/react";
 import { Check, ChevronDown, House, Plus } from "lucide-react";
 import { useState } from "react";
+import { ManagerToggle } from "./manager";
 import { useCanvas } from "./editor";
 import { roleNames, useProjects, workspacePath, type Project } from "../projects";
 
@@ -53,6 +54,7 @@ export function CanvasNavigation({ project, paths, active, leave, open, refresh,
         </Dropdown.Menu>
       </Dropdown.Popover>
     </Dropdown>
+    {active && <ManagerToggle />}
     {creating && <Modal.Backdrop isOpen onOpenChange={visible => { if (!visible && !busy) setCreating(false); }} variant="opaque">
       <Modal.Container placement="center">
         <Modal.Dialog aria-label="新建画布">

@@ -2,9 +2,11 @@ import { canAddToSubject, completeSubject, connectSubject } from "./subject";
 import { available, connectReference, disconnect } from "./mentions";
 import { removeAsset } from "./assetActions";
 import { Button } from "@heroui/react";
-import { CanvasTools, ViewControls } from "./tools";
+import { CanvasTools } from "./tools";
 import { Background, ReactFlow, addEdge, useStore, getViewportForBounds, useReactFlow, type Edge, type NodeChange } from "@xyflow/react";
 import { useEffect, useMemo, useState } from "react";
+import { useSettings } from "../settings/store";
+import { CanvasArea } from "./manager";
 import { useCanvas, useEditor } from "./editor";
 import type { CanvasNode } from "./files";
 import { kind, label, NodeCard, type FlowNode } from "./node";
@@ -59,7 +61,7 @@ export function CanvasStage({ projectId }: { projectId: number }) {
     store.setState({ locateId: undefined });
     choose(undefined);
     select(new Set([locateId]));
-    void flow.setViewport(getViewportForBounds(flow.getNodesBounds([locateId]), width, height, 0.05, 1, 0.35));
+    void flow.setViewport(getViewportForBounds(flow.getNodesBounds([locateId]), width, height, 0.05, 1, "80px"));
   }, [ready, locateId, flow, store, width, height]);
   const edge = document.edges.find(item => item.id === chosen);
   function unlink(id: string) {
@@ -81,13 +83,16 @@ export function CanvasStage({ projectId }: { projectId: number }) {
     return () => window.removeEventListener("keydown", key);
   }, [edge, selected, document.nodes, edit]);
   const nodes = useMemo(() => flowNodes(document.nodes, selected), [document.nodes, selected]);
+  const [dragging, setDragging] = useState<Set<string>>();
+  const highlight = useSettings().general?.canvasEdgeColorMode !== "none" ? dragging ?? selected : undefined;
   const edges = useMemo(() => {
     const names = new Map(document.nodes.map(node => [node.id, label(node)]));
     return document.edges.map<Edge>(({ id, source, target, sourceHandle, targetHandle }) => ({
       id, source, target, sourceHandle, targetHandle, selected: chosen === id,
+      style: highlight?.has(source) || highlight?.has(target) ? { stroke: "var(--foreground)", strokeWidth: 3 } : undefined,
       ariaLabel: names.get(source) + " → " + names.get(target),
     }));
-  }, [document.nodes, document.edges, chosen]);
+  }, [document.nodes, document.edges, chosen, highlight]);
 
   function onNodesChange(changes: NodeChange<FlowNode>[]) {
     const moved = new Map<string, CanvasNode["position"]>();
@@ -106,11 +111,13 @@ export function CanvasStage({ projectId }: { projectId: number }) {
     }) }));
   }
 
-  return <>
+  return <CanvasArea>
     <ReactFlow className="canvasStage" aria-label="画布" nodes={nodes} edges={edges} nodeTypes={nodeTypes}
       zoomOnDoubleClick={false} onMoveStart={() => setMenu(undefined)}
       onEdgeClick={(_, item) => { select(new Set()); choose(item.id); }}
       onNodeClick={() => choose(undefined)}
+      onNodeDragStart={(_, _node, moving) => { choose(undefined); setDragging(new Set(moving.map(item => item.id))); }}
+      onNodeDragStop={() => setDragging(undefined)}
       onPaneClick={event => { choose(undefined); setMenu(event.detail === 2 ? { x: event.clientX, y: event.clientY } : undefined); }}
       onPaneContextMenu={event => {
         event.preventDefault();
@@ -140,10 +147,10 @@ export function CanvasStage({ projectId }: { projectId: number }) {
       <Background gap={22} size={1} color="color-mix(in srgb, var(--foreground) 18%, transparent)" />
     </ReactFlow>
     <CanvasTools projectId={projectId} menu={menu} close={() => setMenu(undefined)} />
-    <ViewControls />
-    {edge && <div className="canvasIsland bottom-4 left-1/2 -translate-x-1/2">
+
+    {edge && <div className="canvasIsland bottom-20 left-1/2 -translate-x-1/2">
       <Button size="sm" variant="ghost" onPress={() => unlink(edge.id)}>断开连线</Button>
     </div>}
     {!nodes.length && <p className="pointer-events-none absolute top-1/2 left-1/2 -translate-1/2 text-sm text-muted">双击空白处添加节点</p>}
-  </>;
+  </CanvasArea>;
 }
