@@ -22,6 +22,10 @@ import java.awt.Color;
 import java.awt.Graphics2D;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.OffsetDateTime;
 import java.util.HashMap;
@@ -510,9 +514,9 @@ class GeneratedAssetCaptureIntegrationTest extends AbstractServerIntegrationTest
         assertThat(personal.data().path("hasWorkflow").asBoolean()).isFalse();
         assertThat(promoted.data().path("hasWorkflow").asBoolean()).isFalse();
         assertThat(personal.data().path("sourceProjectId").asLong()).isEqualTo(projectId);
-        String personalKey = StorageObjectKeys.original("personal", ownerId, null,
-                UUID.fromString(personalId), 1L);
-        assertThat(storage.readAll(personalKey, 1024 * 1024)).isEqualTo(first);
+        assertThat(storage.list("assets/users/" + ownerId + "/" + personalId + "/")).isEmpty();
+        assertThat(outsider.request("GET", "/api/asset-library/assets/" + personalId + "/raw", null).status())
+                .isIn(403, 404);
 
         // 重复跨空间保存同一来源：复用既有个人副本，不重复建档
         TestHttp.Response personalAgain = owner.request("POST", "/api/asset-library/assets/" + sourceId + "/save",
@@ -547,6 +551,16 @@ class GeneratedAssetCaptureIntegrationTest extends AbstractServerIntegrationTest
                 Map.of("scope", "personal", "preserveWorkflow", false)).status()).isIn(403, 404);
         assertThat(outsider.request("POST", "/api/asset-library/assets/" + sourceId + "/copy",
                 Map.of("targetProjectId", otherProjectId)).status()).isIn(403, 404);
+
+        assertThat(owner.request("DELETE", "/api/workspaces/projects/" + projectId, null).status()).isEqualTo(200);
+        for (String id : List.of(personalId, otherCopyId)) {
+            var download = HttpClient.newHttpClient().send(HttpRequest.newBuilder(
+                    URI.create("http://127.0.0.1:" + port + "/api/asset-library/assets/" + id + "/raw"))
+                    .header("Cookie", "takeOneSession=" + owner.cookie()).GET().build(),
+                    HttpResponse.BodyHandlers.ofByteArray());
+            assertThat(download.statusCode()).isEqualTo(200);
+            assertThat(download.body()).isEqualTo(first);
+        }
     }
 
     @Test
