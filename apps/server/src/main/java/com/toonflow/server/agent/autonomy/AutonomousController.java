@@ -25,7 +25,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequestMapping("/api/agent/tasks")
 public class AutonomousController {
-    private static final Set<String> FIELDS = Set.of("projectId", "path", "revision", "prompt", "limits", "searchGrant",
+    private static final Set<String> FIELDS = Set.of("projectId", "path", "fileId", "revision", "prompt", "limits", "searchGrant",
             "providerId", "modelId", "thinkingLevel", "sessionFile", "idempotencyKey");
     private final WorkspaceGuard guard;
     private final ProxyRequests requests;
@@ -56,7 +56,7 @@ public class AutonomousController {
         String path = body.get("path").textValue();
         var stat = files.stat(access.projectId(), path, access.userId());
         String revision = body.get("revision").textValue();
-        if (!"canvas".equals(stat.kind()) || !(revision.equals(stat.revision()) || revision.equals(stat.sha256()))) {
+        if (!stat.id().equals(body.path("fileId").textValue()) || !"canvas".equals(stat.kind()) || !(revision.equals(stat.revision()) || revision.equals(stat.sha256()))) {
             throw AutonomousCanvas.conflict();
         }
         Run run = new Run(UUID.randomUUID(), access, stat.id(), body);
@@ -103,7 +103,7 @@ public class AutonomousController {
                 || !body.path("projectId").isIntegralNumber()
                 || !text(body, "providerId", 256) || !text(body, "modelId", 256)
                 || !text(body, "path", 1024) || !body.get("path").textValue().endsWith(".json")
-                || !text(body, "revision", 64) || !text(body, "prompt", 100_000)
+                || !text(body, "fileId", 36) || !text(body, "revision", 64) || !text(body, "prompt", 100_000)
                 || body.has("sessionFile") && !text(body, "sessionFile", 128)
                 || body.has("thinkingLevel") && (!text(body, "thinkingLevel", 16)
                     || !Set.of("off", "low", "medium", "high").contains(body.get("thinkingLevel").textValue()))

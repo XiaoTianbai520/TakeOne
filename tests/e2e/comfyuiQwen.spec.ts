@@ -143,6 +143,7 @@ test("ComfyUI Qwen 两种工作流预设安装与画布生成", async ({ page })
           model: JSON.stringify([instanceId, "qwenImage21Text"]),
           size: "1K",
           ratio: "21:9",
+          negativePrompt: "  模糊、重复  ",
           prompt: "一辆红色复古玩具汽车停在浅色木桌上",
           outputs: {},
         },
@@ -165,6 +166,7 @@ test("ComfyUI Qwen 两种工作流预设安装与画布生成", async ({ page })
   await page.goto("/#/workspace?projectId=" + project.id);
   const first = await openGenerator(page, "图片", "Qwen 2.1 文生图");
 
+  await expect(first.getByLabel("反向提示词")).toHaveValue("  模糊、重复  ");
   const promptsBefore = submittedPrompts.length;
   await first.getByRole("button", { name: "生成图片", exact: true }).click();
 
@@ -174,6 +176,7 @@ test("ComfyUI Qwen 两种工作流预设安装与画布生成", async ({ page })
   expect(submitted?.prompt?.["1"]?.inputs?.unet_name).toBe("qwen_image_2.1_int8_convrot.safetensors");
   expect(submitted?.prompt?.["2"]?.inputs?.clip_name).toBe("qwen3vl_8b_w4a8.safetensors");
   expect(submitted?.prompt?.["3"]?.inputs?.vae_name).toBe("qwen_image_2.1_vae_bf16.safetensors");
+  expect(submitted?.prompt?.["4"]?.inputs?.negative_prompt).toBe("  模糊、重复  ");
   expect(submitted?.prompt?.["4"]?.inputs?.resolution).toBe(1024);
   expect(submitted?.prompt?.["5"]?.inputs?.width).toBe(1568);
   expect(submitted?.prompt?.["5"]?.inputs?.height).toBe(672);

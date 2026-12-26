@@ -151,6 +151,11 @@ public class WorkspaceController {
         return ApiResponse.success(files.search(projectId, q, kind, limit, identity.resolve(request)));
     }
 
+    @PostMapping("/files/script")
+    public ApiResponse<?> script(@Valid @RequestBody WorkspaceFileService.Script request, HttpServletRequest http) {
+        return ApiResponse.success(files.createScript(request, identity.resolve(http)));
+    }
+
     @PostMapping("/files/mkdir")
     public ApiResponse<Void> mkdir(@Valid @RequestBody FileRequest request, HttpServletRequest http)
             throws IOException {

@@ -1,3 +1,4 @@
+import { mediaNames as titles } from "@/components/assetLibrary/assetFormat";
 import { ModelIcon } from "../modelIcon";
 import { Button, Checkbox, Label, ListBox, Select, Modal } from "@heroui/react";
 import { AudioLines, Check, Image, SlidersHorizontal, Video, X } from "lucide-react";
@@ -16,7 +17,6 @@ import { PromptEditor } from "./promptEditor";
 import { CancelTask } from "../comfyQueue";
 import { modelParameters } from "./modelParameters";
 
-const titles = { image: "图片", video: "视频", audio: "音频" };
 const modelKey = (model: MediaModel) => JSON.stringify([model.providerId, model.modelId]);
 const asText = (value: unknown) => typeof value === "string" ? value : "";
 

@@ -1,3 +1,4 @@
+import { mediaNames as labels } from "@/components/assetLibrary/assetFormat";
 import { Button, Checkbox, Input, ListBox, Select } from "@heroui/react";
 import { useQuery } from "@tanstack/react-query";
 import { useContext, useEffect, useRef, useState } from "react";
@@ -8,7 +9,6 @@ import type { Assistant, ModelChoice, Thread } from "./runtime";
 const api = "/api/agent/tasks";
 const kinds = ["image", "video", "audio"] as const;
 type Kind = typeof kinds[number];
-const labels = { image: "图片", video: "视频", audio: "音频" };
 const states = {
   planned: "待处理", running: "生成中", paused: "已暂停", cancelled: "已取消", failed: "失败", completed: "已完成",
 };
@@ -153,7 +153,7 @@ export function useAuthorization(assistant: Assistant, thread: Thread, model?: M
       if (!await editor.flush() || queryClient.getQueryData<AuthUser>(["session"])?.id !== id) {
         throw new Error("请先保存当前画布并核对账号");
       }
-      const data = { projectId: assistant.projectId, path: editor.path, revision: editor.revision(),
+      const data = { ...editor.identity(),
         prompt: thread.draft, searchGrant: thread.searchGrant, providerId: model.providerId, modelId: model.modelId,
         thinkingLevel: thread.thinkingLevel, sessionFile: file || undefined,
         limits: Object.fromEntries(kinds.map(k => [k, limits[k] === "unlimited" ? "unlimited" : Number(limits[k])])) };

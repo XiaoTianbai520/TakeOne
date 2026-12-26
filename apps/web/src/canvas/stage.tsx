@@ -2,9 +2,10 @@ import { canAddToSubject, completeSubject, connectSubject } from "./subject";
 import { available, connectReference, disconnect } from "./mentions";
 import { removeAsset } from "./assetActions";
 import { Button } from "@heroui/react";
+import { positionView } from "./layout";
 import { CanvasTools } from "./tools";
 import { Background, ReactFlow, addEdge, useStore, getViewportForBounds, useReactFlow, type Edge, type NodeChange } from "@xyflow/react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { useSettings } from "../settings/store";
 import { CanvasArea } from "./manager";
 import { useCanvas, useEditor } from "./editor";
@@ -46,7 +47,8 @@ function flowNodes(nodes: CanvasNode[], selected: Set<string>) {
 
 export function CanvasStage({ projectId }: { projectId: number }) {
   const [menu, setMenu] = useState<{ x: number; y: number }>();
-  const { edit, store } = useEditor();
+  const editor = useEditor();
+  const { edit, store } = editor;
   const locateId = useCanvas(state => state.locateId);
   const ready = useStore(state => !!(locateId && state.nodeLookup.get(locateId)?.measured?.width && state.width && state.height));
   const width = useStore(state => state.width);
@@ -56,6 +58,15 @@ export function CanvasStage({ projectId }: { projectId: number }) {
   const [selected, select] = useState(new Set<string>());
   useEffect(() => { store.setState({ selected }); }, [selected, store]);
   const [chosen, choose] = useState<string>();
+  // 与发送时绑定的编辑器共存。切换画布后，旧会话不能控制新视图。
+  useLayoutEffect(() => {
+    store.setState({ view: {
+      select(ids) { choose(undefined); select(new Set(ids)); },
+      fit: ids => positionView(editor, flow, width, height, ids),
+      arrange: () => positionView(editor, flow, width, height),
+    } });
+    return () => store.setState({ view: undefined });
+  }, [editor, store, flow, width, height]);
   useEffect(() => {
     if (!ready || !locateId || !flow.viewportInitialized) return;
     store.setState({ locateId: undefined });

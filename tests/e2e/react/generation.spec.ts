@@ -5,7 +5,50 @@ import { configuredMember } from "./account";
 
 const pixel = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
 
-test("画布文生图预览、重放、刷新、候选和主动重试", async ({ page }) => {
+test("批量生成 16、17、100 张均保留全部候选与历史", async ({ page }) => {
+  test.setTimeout(180000);
+  const counts: number[] = [];
+  const provider = createServer(async (req, res) => {
+    let raw = "";
+    for await (const chunk of req) raw += chunk;
+    const { n } = JSON.parse(raw);
+    counts.push(n);
+    res.setHeader("Content-Type", "application/json");
+    res.end(JSON.stringify({ images: Array(n).fill(pixel) }));
+  });
+  await new Promise<void>(resolve => provider.listen(0, "127.0.0.1", resolve));
+  try {
+    const address = provider.address();
+    if (!address || typeof address === "string") throw new Error("测试供应商启动失败");
+    await configuredMember(page, "batch_87");
+    const source = JSON.stringify({
+      id: "batch", label: "批量", baseUrl: "http://127.0.0.1:" + address.port,
+      endpoints: { image: { path: "/create", b64Path: "images", body: { prompt: "{{prompt}}", n: "{{n}}" } } },
+      models: [{ id: "series", label: "组图", type: "image", mode: ["text"] }],
+    });
+    await expect(await page.request.post("/api/providers/media/add", { data: { source } })).toBeOK();
+    for (const n of [16, 17, 100]) {
+      const created = await page.request.post("/api/workspaces/projects", { data: { name: "组图" + n } });
+      const projectId = (await created.json()).data.id;
+      const idempotencyKey = crypto.randomUUID();
+      const data = { projectId, idempotencyKey, mediaType: "image", providerId: "batch", modelId: "series", prompt: "海岸", n };
+      await expect(await page.request.post("/api/ai/media/tasks", { data })).toBeOK();
+      await expect.poll(async () => {
+        const response = await page.request.get("/api/ai/media/tasks/by-key", { params: { projectId, idempotencyKey } });
+        const task = (await response.json()).data;
+        return [task.status, task.resultFiles?.length];
+      }, { timeout: 60000 }).toEqual(["completed", n]);
+      const history = await page.request.get("/api/asset-library/generation-history", { params: { projectId } });
+      expect((await history.json()).data.total).toBe(n);
+    }
+    expect(counts).toEqual([16, 17, 100]);
+  } finally {
+    provider.closeAllConnections();
+    provider.close();
+  }
+});
+
+test("画布文生图预览、重放、刷新、候选和主动重试", async ({ page, browser }) => {
   test.setTimeout(90000);
   const calls: unknown[] = [];
   let pending: ServerResponse | undefined;
@@ -68,7 +111,38 @@ test("画布文生图预览、重放、刷新、候选和主动重试", async ({
     await saved();
     await page.reload();
     await expect(page.getByText(/生成中/)).toBeVisible();
-    pending!.end(JSON.stringify({ images: Array(4).fill(pixel) }));
+    const peer = await browser.newPage();
+    try {
+      const colleague = await configuredMember(peer, "shared_image_84");
+      await expect(await page.request.post("/api/workspaces/projects/" + projectId + "/members", {
+        data: { username: colleague.username },
+      })).toBeOK();
+      await page.goto("about:blank");
+      const { path, nodeId } = data.canvasInput;
+      const snapshot = await peer.request.get("/api/workspaces/files/read", { params: { projectId, path, snapshot: true } });
+      const { fileId } = (await snapshot.json()).data;
+      const params = { projectId, nodeId, path, fileId };
+      const endpoint = "/api/ai/media/tasks/shared-result";
+      expect((await peer.request.get("/api/ai/media/tasks/by-key", {
+        params: { projectId, idempotencyKey: data.idempotencyKey },
+      })).status()).toBe(404);
+      const running = await peer.request.get(endpoint, { params });
+      await expect(running).toBeOK();
+      expect((await running.json()).data).toEqual({ status: "running", mediaType:"image" });
+      expect((await peer.request.get(endpoint, { params: { ...params, nodeId:"other" } })).status()).toBe(404);
+      expect((await peer.request.get(endpoint, { params: { ...params, fileId:crypto.randomUUID() } })).status()).toBe(409);
+      pending!.end(JSON.stringify({ images: Array(4).fill(pixel) }));
+      const result = async () => (await (await peer.request.get(endpoint,{params})).json()).data;
+      await expect.poll(async () => (await result()).status).toBe("completed");
+      expect(Object.keys(await result()).sort()).toEqual(["mediaType","resultAssets","resultFiles","status"]);
+      await peer.goto("/#/workspace?projectId=" + projectId);
+      await expect(peer.getByRole("img", {name:"图片生成"})).toBeVisible();
+      await expect.poll(async () => (await (await peer.request.get("/api/workspaces/files/read", {
+        params:{projectId,path},
+      })).json()).nodes[0].data.candidates?.length).toBe(4);
+      expect((await peer.request.get(endpoint, { params })).status()).toBe(404);
+    } finally { await peer.close(); }
+    await page.goto("/#/workspace?projectId=" + projectId);
     await button("编辑图片生成").click();
     const candidate = button("选择候选 3");
     await expect(candidate).toBeVisible();

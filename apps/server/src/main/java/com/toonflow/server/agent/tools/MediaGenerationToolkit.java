@@ -1,5 +1,7 @@
 package com.toonflow.server.agent.tools;
 
+import static com.toonflow.server.service.asset.GeneratedAssetCaptureService.MAX_IMAGE_OUTPUTS;
+
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.toonflow.server.agent.tools.GenerationAuthorizationGate.Shot;
 import com.toonflow.server.media.entity.MediaGenerationTask;
@@ -190,7 +192,7 @@ public class MediaGenerationToolkit {
                     "files", result.getResultFiles() == null ? List.of() : result.getResultFiles()));
         }
         // 批次的素材应在下一张确认卡取版本前写回。晚到的终态轮询会使合法重试被误判为人工修改。
-        context.canvasSession().call("generationBatchSettled", Map.of("nodeIds", plan.stream().map(Shot::nodeId).toList()));
+        authorizationGate.settled(plan);
         return serialize(results);
     }
 
@@ -203,8 +205,10 @@ public class MediaGenerationToolkit {
         var shot = prepare(payload, catalog);
         var task = submit(List.of(shot)).getFirst();
         var result = mediaTaskService.awaitAgentTask(context.userId(), task.getId());
+        authorizationGate.recordResult(shot.key(), shot, result.getStatus());
+        authorizationGate.settled(List.of(shot));
         if (!"completed".equals(result.getStatus())) {
-            throw new IllegalStateException("cancelled".equals(result.getStatus()) ? "生成已取消" : "生成失败，请检查任务详情");
+            return serialize(Map.of("nodeId", shot.nodeId(), "status", result.getStatus(), "files", List.of()));
         }
         return serialize(result.getResultFiles());
     }
@@ -218,7 +222,7 @@ public class MediaGenerationToolkit {
                 && Objects.equals(payload.get("providerId"), m.get("providerId"))).findFirst()
                 .orElseThrow(() -> new IllegalArgumentException("模型不可用，请重新选择"));
         if (payload.containsKey("n") && (!type.equals("image") || !(payload.get("n") instanceof Integer n)
-                || n < 1 || n > (autonomous != null || Boolean.TRUE.equals(model.get("batch")) ? 100 : 1))) {
+                || n < 1 || n > (autonomous != null || Boolean.TRUE.equals(model.get("batch")) ? MAX_IMAGE_OUTPUTS : 1))) {
             throw new IllegalArgumentException("请求张数超出模型能力");
         }
         if (payload.containsKey("speakers") && (!"video".equals(type) || !payload.containsKey("mentions")
@@ -265,14 +269,11 @@ public class MediaGenerationToolkit {
         if (authorizationGate == null) throw new IllegalStateException("缺少生成确认，未提交");
         var authorized = authorizationGate.authorize(plan, mediaTaskService);
         var tasks = new ArrayList<MediaGenerationTask>();
-        try {
-            for (Shot shot : authorized) {
-                if (Thread.currentThread().isInterrupted()) throw new IllegalStateException("生成已取消");
-                tasks.add(mediaTaskService.submitAsync(context.userId(), context.projectId(), shot.type(),
-                        objectMapper.valueToTree(shot.payload()), shot.key(), MediaTaskService.SOURCE_AGENT));
-            }
-        } finally {
-            authorizationGate.submitted(plan.subList(0, tasks.size()));
+        for (Shot shot : authorized.shots()) {
+            if (Thread.currentThread().isInterrupted()) throw new IllegalStateException("生成已取消");
+            var target = new MediaTaskService.CanvasTarget(authorized.path(), authorized.fileId(), authorized.revision(), shot.nodeId());
+            tasks.add(mediaTaskService.submitAgent(context.userId(), context.projectId(), shot.type(),
+                    objectMapper.valueToTree(shot.payload()), shot.key(), target));
         }
         return tasks;
     }

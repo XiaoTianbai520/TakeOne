@@ -3,12 +3,15 @@ package com.toonflow.server.agent.autonomy;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.toonflow.server.agent.tools.GenerationAuthorizationGate.Shot;
 import com.toonflow.server.common.BusinessException;
 import com.toonflow.server.service.workspace.ProjectAccess;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Supplier;
@@ -26,7 +29,11 @@ public class AutonomousStore {
         this.mapper = mapper;
     }
 
-    public record Run(UUID id, ProjectAccess access, String fileId, JsonNode request) {
+    public record Run(UUID id, ProjectAccess access, String fileId, JsonNode request, String progress) {
+        public Run(UUID id, ProjectAccess access, String fileId, JsonNode request) {
+            this(id, access, fileId, request, "");
+        }
+
         String path() { return request.path("path").textValue(); }
         long user() { return access.userId(); }
         long project() { return access.projectId(); }
@@ -128,7 +135,16 @@ public class AutonomousStore {
                 }, request.toString(), access.userId(), access.projectId(), key).stream().findFirst().orElse(null);
     }
 
+    @Transactional
     public boolean insert(Run run, UUID key) {
+        lockMember(run);
+        String revision = run.request().get("revision").textValue();
+        if (jdbc.queryForList("""
+                SELECT 1 FROM workspace_file WHERE project_id=? AND logical_path=? AND id=?
+                  AND (revision::text=? OR sha256=?) AND kind='canvas' AND deleted_at IS NULL FOR SHARE
+                """, Integer.class, run.project(), run.path(), run.fileId(), revision, revision).isEmpty()) {
+            throw AutonomousCanvas.conflict();
+        }
         return jdbc.update("""
                 INSERT INTO autonomous_task(id,user_id,project_id,request_key,canvas_file_id,request,limits)
                 VALUES (?,?,?,?,?,?::jsonb,?::jsonb) ON CONFLICT (user_id,project_id,request_key) DO NOTHING
@@ -150,11 +166,26 @@ public class AutonomousStore {
     public record Proposal(Shot shot, String reason) {}
 
     @Transactional
-    public void plan(Run run, List<Proposal> proposals) {
+    public Map<String, Map<String, Object>> plan(Run run, List<Proposal> proposals) {
+        var prior = new HashMap<String, Map<String, Object>>();
         lockRunning(run);
         for (var proposal : proposals) {
             Shot shot = proposal.shot();
             boolean valid = proposal.reason().isEmpty();
+            if (valid && !run.progress().isEmpty()) {
+                var existing = jdbc.query("""
+                        SELECT node_id,status,reason,files,model_label FROM autonomous_step
+                        WHERE task_id=? AND media_type=? AND payload=?::jsonb
+                          AND (status IN ('completed','running','planned') OR awaiting_quota)
+                        ORDER BY sequence LIMIT 1
+                        """, (rs, i) -> Map.<String, Object>of("nodeId", rs.getString(1), "status", rs.getString(2),
+                        "reason", rs.getString(3), "files", parse(rs.getString(4)), "modelLabel", rs.getString(5)),
+                        run.id(), shot.type(), mapper.valueToTree(shot.payload()).toString());
+                if (!existing.isEmpty()) {
+                    prior.put(shot.key(), existing.getFirst());
+                    continue;
+                }
+            }
             // 必须先有真实失败记录。同批并发请求、校验失败和等待额度都不能冒充音色重试。
             String retry = valid && "audio".equals(shot.type()) ? jdbc.queryForList("""
                     SELECT node_id FROM autonomous_step WHERE task_id=? AND media_type='audio'
@@ -167,6 +198,7 @@ public class AutonomousStore {
                     """, run.id(), shot.key(), shot.nodeId(), shot.type(), valid ? shot.payload().getOrDefault("n", 1) : 1,
                     shot.modelLabel(), mapper.valueToTree(shot.payload()).toString(), valid ? "planned" : "failed", proposal.reason(), retry);
         }
+        return prior;
     }
 
     private JsonNode lockRunning(Run run) {
@@ -257,7 +289,7 @@ public class AutonomousStore {
     }
 
     @Transactional
-    public Optional<Resume> result(Run run, Shot shot, String status, String reason, JsonNode files) {
+    public Optional<Resume> result(Run run, Shot shot, String status, String reason, JsonNode files, boolean resuming) {
         var limits = jdbc.query("""
                 SELECT limits FROM autonomous_task WHERE id=? AND status='running' FOR UPDATE
                 """, (rs, i) -> parse(rs.getString(1)), run.id());
@@ -266,6 +298,9 @@ public class AutonomousStore {
                 WHERE task_id=? AND request_key=? AND status='running'
                 RETURNING dispatched_at IS NULL
                 """, Boolean.class, status, reason, files == null ? "[]" : files.toString(), run.id(), shot.key());
+        if (resuming && !released.isEmpty() && "completed".equals(status) && reason.isEmpty()) {
+            jdbc.update("UPDATE autonomous_task SET continuation_pending=true WHERE id=? AND status='running'", run.id());
+        }
         // 校验阶段失败须释放预留，避免同类并行步骤在实际仍有余额时永久等待。
         Optional<Resume> resumed = !limits.isEmpty() && released.contains(true)
                 ? resumeLocked(run, shot.type(), limits.getFirst().get(shot.type())) : Optional.empty();
@@ -284,11 +319,38 @@ public class AutonomousStore {
     private void settle(UUID id) {
         jdbc.update("""
                 UPDATE autonomous_task t SET status=CASE
-                    WHEN EXISTS(SELECT 1 FROM autonomous_step WHERE task_id=t.id AND status='running') THEN 'running'
+                    WHEN continuation_pending OR EXISTS(SELECT 1 FROM autonomous_step WHERE task_id=t.id AND status='running') THEN 'running'
                     WHEN EXISTS(SELECT 1 FROM autonomous_step WHERE task_id=t.id AND awaiting_quota) THEN 'paused'
                     ELSE planner_result END
                 WHERE id=? AND status='running' AND planner_result IS NOT NULL
                 """, id);
+    }
+
+    // 原规划和追加步骤可能并行。最后结束的一方在父任务锁下领取下一轮，避免重复规划。
+    @Transactional
+    public Optional<Run> claimContinuation(Run run) {
+        List<ObjectNode> ready = jdbc.query("""
+                SELECT limits,summary,actions FROM autonomous_task
+                WHERE id=? AND user_id=? AND project_id=? AND status='running'
+                  AND planner_result IS NOT NULL AND continuation_pending FOR UPDATE
+                """, (rs, i) -> mapper.createObjectNode().put("summary", rs.getString(2))
+                .setAll(Map.of("actions", parse(rs.getString(3)), "limits", parse(rs.getString(1)))),
+                run.id(), run.user(), run.project());
+        if (ready.isEmpty() || jdbc.update("""
+                UPDATE autonomous_task SET continuation_pending=false, planner_result=NULL, summary=''
+                WHERE id=? AND NOT EXISTS(SELECT 1 FROM autonomous_step
+                  WHERE task_id=? AND status IN ('running','planned'))
+                """, run.id(), run.id()) != 1) return Optional.empty();
+        var progress = ready.getFirst();
+        progress.putArray("steps").addAll(jdbc.query("""
+                SELECT jsonb_build_object('nodeId',node_id,'mediaType',media_type,'prompt',payload->>'prompt',
+                    'quantity',quantity,'status',status,'reason',reason,'used',
+                    CASE WHEN dispatched_at IS NULL THEN 0 ELSE quantity END)
+                FROM autonomous_step WHERE task_id=? ORDER BY sequence
+                """, (rs, i) -> parse(rs.getString(1)), run.id()));
+        JsonNode request = ((ObjectNode) run.request()).deepCopy()
+                .set("limits", progress.get("limits"));
+        return Optional.of(new Run(run.id(), run.access(), run.fileId(), request, progress.toString()));
     }
 
     @Transactional

@@ -48,7 +48,7 @@ function createFrameNode(editor: CanvasEditor, nodeId: string, name: string): Fr
   return async (image, position, signal) => {
     const id = crypto.randomUUID();
     const path = "assets/" + id + "/frame.png";
-    await editor.files.write(path, image, true);
+    const created = await editor.files.createBinary(path, image);
     let added = false;
     try {
       signal.throwIfAborted();
@@ -66,7 +66,7 @@ function createFrameNode(editor: CanvasEditor, nodeId: string, name: string): Fr
       }, true);
       added = true;
     } finally {
-      if (!added) await editor.files.remove(path);
+      if (!added) await editor.files.remove(path, false, created);
     }
   };
 }

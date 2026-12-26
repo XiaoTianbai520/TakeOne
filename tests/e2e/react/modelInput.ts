@@ -116,11 +116,11 @@ export async function dressScene(page: Page, account: string, baseUrl: string, a
 }
 
 export async function autonomousScene(page:Page, projectId:number, path:string, searchGrant?:object, image=1) {
-  const revision = (await (await page.request.get("/api/workspaces/files/read",{
+  const {fileId, revision} = (await (await page.request.get("/api/workspaces/files/read",{
     params:{projectId,path,snapshot:true},
-  })).json()).data.revision;
+  })).json()).data;
   const started = await page.request.post("/api/agent/tasks",{data:{
-    projectId,path,revision,prompt:"选择素材生成镜头",idempotencyKey:crypto.randomUUID(),searchGrant,
+    projectId,path,fileId,revision,prompt:"选择素材生成镜头",idempotencyKey:crypto.randomUUID(),searchGrant,
     providerId:"local",modelId:"studio",limits:{image,video:1,audio:0},
   }});
   await expect(started).toBeOK();

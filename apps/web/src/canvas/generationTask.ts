@@ -33,7 +33,9 @@ function selectedOutput(node: CanvasNode, type: MediaType, file: NodeMediaValue)
   return { ...(outputs && typeof outputs === "object" ? outputs : {}), [type]: { dataType: type.toUpperCase(), value: file } };
 }
 
-function results(task: Task): NodeMediaValue[] {
+type Output = Pick<Task, "mediaType" | "status" | "resultFiles" | "resultAssets">;
+
+function results(task: Output): NodeMediaValue[] {
   return task.resultFiles.map(url => {
     const asset = task.resultAssets?.find(item => url.includes("-" + item.assetId + "."));
     return { url, assetId: asset?.assetId, durationMs: asset?.durationMs, mimeType: asset?.mimeType || task.mediaType + "/" + url.split(".").pop() };
@@ -44,7 +46,7 @@ function missing(error: unknown) {
   return axios.isAxiosError(error) && error.response?.status === 404;
 }
 
-function finished(node: CanvasNode, task: Task) {
+function finished(node: CanvasNode, task: Output) {
   if (task.status === "completed" && task.resultFiles.length) {
     const candidates = results(task);
     return { generation: undefined, candidates, outputs: selectedOutput(node, task.mediaType, candidates[0]) };
@@ -92,30 +94,43 @@ export function useGenerationTask(node: CanvasNode, type: MediaType) {
     refetchInterval: 1500,
   });
 
+  // 其他成员只能取回仍绑定于此文件、此节点的公开终态，不向取消控件提供任何任务信息。
+  const shared = useQuery({
+    queryKey: ["sharedResult", owner, projectId, editor.fileId, editor.path, node.id, job?.owner, job?.key],
+    queryFn: ({ signal }) => request<Output>({ url: "/api/ai/media/tasks/shared-result", signal,
+      params: { projectId, fileId: editor.fileId, path: editor.path, nodeId: node.id } }),
+    enabled: !!job && !key && !!editor.fileId && !sending,
+    retry: 3,
+    retryDelay: 1000,
+    refetchInterval: 1500,
+  });
+
   function patch(changes: Record<string, unknown>, expectedKey?: string) {
     editor.edit(current => {
       const target = current.nodes.find(item => item.id === node.id && item.type === node.type);
-      if (!target || (expectedKey && pending(target)?.key !== expectedKey)) return current;
+      if (!target || (expectedKey && (pending(target)?.key !== expectedKey || pending(target)?.owner !== job?.owner))) return current;
       return { ...current, nodes: current.nodes.map(item => item === target
         ? { ...target, data: { ...target.data, ...changes } } : item) };
     });
   }
 
-  const task = query.data;
+  const task = key ? query.data : undefined;
+  const lookup = key ? query : shared;
+  const output = lookup.data;
   useEffect(() => {
-    if (!task || !key || task.mediaType !== type) return;
-    const changes = finished(node, task);
+    if (!output || !job || output.mediaType !== type) return;
+    const changes = finished(node, output);
     if (!changes) return;
-    if ("generationFailed" in changes) setMessage(task.status === "cancelled" ? "生成已取消" : task.errorMessage || "未获得产物");
-    patch(changes, key);
-  }, [key, task, type]);
+    if ("generationFailed" in changes) setMessage(output.status === "cancelled" ? "生成已取消" : task?.errorMessage || "未获得产物");
+    patch(changes, job.key);
+  }, [job?.owner, job?.key, output, type]);
 
-  const unconfirmed = !!key && query.isError && missing(query.error);
+  const unconfirmed = !!job && lookup.isError && missing(lookup.error);
   const busy = sending || (!!job && !unconfirmed);
 
   async function submit(input: Record<string, unknown>) {
     const current = editor.store.getState().document.nodes.find(item => item.id === node.id);
-    if (!current || busy || pending(current)?.key !== key) return;
+    if (!current || busy || pending(current)?.key !== job?.key || pending(current)?.owner !== job?.owner) return;
     const idempotencyKey = key ?? crypto.randomUUID();
     setSending(true);
     setMessage("");
@@ -144,9 +159,9 @@ export function useGenerationTask(node: CanvasNode, type: MediaType) {
 
   let status = "";
   if (sending) status = "正在提交…";
+  else if (unconfirmed) status = key ? "未查到任务，可按原请求重试" : "未查到共享任务，可自行生成";
+  else if (job && (lookup.isError || lookup.isPaused)) status = "暂时无法获取进度，正在重连…";
   else if (job && !key) status = "其他成员正在生成";
-  else if (unconfirmed) status = "未查到任务，可按原请求重试";
-  else if (job && (query.isError || query.isPaused)) status = "暂时无法获取进度，正在重连…";
   else if (job && task?.workflowVersionNumber) status = "v" + task.workflowVersionNumber + " · " + queueProgress(task);
   else if (job) status = task?.status === "pending" ? "排队中" : "生成中 " + (task?.progress ?? 0) + "%";
   else if (node.data?.generationFailed) status = "上次生成未完成";

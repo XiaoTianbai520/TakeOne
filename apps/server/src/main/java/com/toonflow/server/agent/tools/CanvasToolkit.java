@@ -16,15 +16,12 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.regex.Pattern;
 
 /**
- * 画布操作工具包（18 个内置画布操作 + 动态节点函数注册），底层通过 {@link CanvasCallBridge.CanvasSession}
+ * 画布操作工具包（绑定本轮编辑器，节点函数限剧本写入），底层通过 {@link CanvasCallBridge.CanvasSession}
  * 向前端 NDJSON 流发送 canvasCall 反向 RPC 并同步阻塞等待 /api/agent/canvasResult 回传。
  */
 public class CanvasToolkit {
-
-    private static final Pattern NODE_TOOL_NAME_PATTERN = Pattern.compile("^node:[a-z][a-zA-Z0-9]{0,63}$");
 
     private final CanvasCallBridge.CanvasSession session;
     private final ObjectMapper objectMapper;
@@ -56,8 +53,8 @@ public class CanvasToolkit {
         if (spec.nodeId() == null || spec.nodeId().isBlank()) {
             throw new IllegalArgumentException("nodeId 不能为空");
         }
-        if (spec.name() == null || !NODE_TOOL_NAME_PATTERN.matcher(spec.name()).matches()) {
-            throw new IllegalArgumentException("节点工具名必须匹配 node:<lowerCamelCase>");
+        if (!"node:setText".equals(spec.name())) {
+            throw new IllegalArgumentException("仅支持文本节点的 node:setText");
         }
         String toolName = spec.name() + "__" + spec.nodeId();
         Map<String, Object> schema = spec.parametersSchema() == null
@@ -187,34 +184,7 @@ public class CanvasToolkit {
         return invoke("getNodeTools", args);
     }
 
-    @Tool(name = "addCanvas", description = "在当前工作区创建空白画布 JSON 并切换到新画布。name 可选且不含 .json 扩展名。")
-    public String addCanvas(
-            @ToolParam(name = "name", description = "可选画布名称（不含 .json）", required = false) String name
-    ) {
-        Map<String, Object> args = new LinkedHashMap<>();
-        putIfNotNull(args, "name", name);
-        return invoke("addCanvas", args);
-    }
-
-    @Tool(name = "switchCanvas", description = "切换到指定 canvasId 的画布（先通过 getCanvas({include:['canvases']}) 获取 canvasId）。")
-    public String switchCanvas(
-            @ToolParam(name = "canvasId", description = "目标画布 ID", required = true) String canvasId
-    ) {
-        return invoke("switchCanvas", Map.of("canvasId", canvasId));
-    }
-
-    @Tool(name = "renameCanvas", description = "重命名当前工作区画布并同步修改 JSON 文件名。省略 canvasId 时重命名激活画布。")
-    public String renameCanvas(
-            @ToolParam(name = "name", description = "新画布名称（不含 .json）", required = true) String name,
-            @ToolParam(name = "canvasId", description = "可选画布 ID", required = false) String canvasId
-    ) {
-        Map<String, Object> args = new LinkedHashMap<>();
-        putIfNotNull(args, "canvasId", canvasId);
-        args.put("name", name);
-        return invoke("renameCanvas", args);
-    }
-
-    @Tool(name = "addNode", description = "在激活画布坐标 position 新增节点，type 必须来自 getCanvas({include:['nodeTypes']}) 的 availableNodeTypes。")
+    @Tool(name = "addNode", description = "在激活画布坐标 position 新增节点，只支持 textNode 文本节点。生成和主体使用专门工具。")
     public String addNode(
             @ToolParam(name = "type", description = "节点类型名", required = true) String type,
             @ToolParam(name = "position", description = "画布坐标对象 {x, y}", required = true) Map<String, Object> position,
@@ -227,39 +197,18 @@ public class CanvasToolkit {
         return invoke("addNode", args);
     }
 
-    @Tool(name = "deleteNodes", description = "从激活画布批量删除指定 nodeIds 的节点及其连接边。")
-    public String deleteNodes(
-            @ToolParam(name = "nodeIds", description = "要删除的节点 ID 列表（1..64）", required = true) List<String> nodeIds
-    ) {
-        return invoke("deleteNodes", Map.of("nodeIds", nodeIds));
-    }
-
-    @Tool(name = "moveNodes", description = "将激活画布指定节点批量移动到各自的画布坐标 position。")
+    @Tool(name = "moveNodes", description = "移动最多 64 个节点。组内节点按相对父组的坐标移动。")
     public String moveNodes(
             @ToolParam(name = "moves", description = "移动项列表，每项为 {nodeId, position: {x, y}}", required = true) List<Map<String, Object>> moves
     ) {
         return invoke("moveNodes", Map.of("moves", moves));
     }
 
-    @Tool(name = "renameNodes", description = "批量修改激活画布指定节点的显示名称。")
+    @Tool(name = "renameNodes", description = "批量修改最多 64 个资产节点的显示名称，同步更新已绑定提及。")
     public String renameNodes(
             @ToolParam(name = "renames", description = "重命名列表，每项为 {nodeId, label}", required = true) List<Map<String, Object>> renames
     ) {
         return invoke("renameNodes", Map.of("renames", renames));
-    }
-
-    @Tool(name = "connectNodes", description = "批量连接激活画布的输出端口 sourceHandle 和输入端口 targetHandle。")
-    public String connectNodes(
-            @ToolParam(name = "connections", description = "连接列表，每项为 {source, sourceHandle, target, targetHandle}", required = true) List<Map<String, Object>> connections
-    ) {
-        return invoke("connectNodes", Map.of("connections", connections));
-    }
-
-    @Tool(name = "deleteEdges", description = "从激活画布批量删除指定 edgeIds 的连线。")
-    public String deleteEdges(
-            @ToolParam(name = "edgeIds", description = "要删除的连线 ID 列表（1..64）", required = true) List<String> edgeIds
-    ) {
-        return invoke("deleteEdges", Map.of("edgeIds", edgeIds));
     }
 
     @Tool(name = "selectNodes", description = "选择激活画布中指定 nodeIds 的节点；传空数组取消节点选择。")
@@ -283,27 +232,22 @@ public class CanvasToolkit {
         return invoke("fitCanvas", args);
     }
 
-    @Tool(name = "nodeTools", description = "调用激活画布节点注册的 node:functionName。先通过 getNodeTools 读取该节点实际函数的完整 parameters，再按 schema 填写 args。")
+    @Tool(name = "nodeTools", description = "调用文本节点的 node:setText。先通过 getNodeTools 读取该节点实际函数的完整 parameters，再按 schema 填写 args。")
     public String nodeTools(
             @ToolParam(name = "nodeId", description = "目标节点 ID", required = true) String nodeId,
-            @ToolParam(name = "name", description = "节点函数全名，格式为 node:<functionName>", required = true) String name,
+            @ToolParam(name = "name", description = "节点函数全名 node:setText", required = true) String name,
             @ToolParam(name = "args", description = "按该函数 schema 构造的参数对象", required = true) Map<String, Object> args
     ) {
-        if (name == null || !NODE_TOOL_NAME_PATTERN.matcher(name).matches()) {
-            throw new IllegalArgumentException("name 必须符合 node:<lowerCamelCase> 格式");
-        }
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("nodeId", nodeId);
-        if (name.startsWith("node:generate")) throw new IllegalArgumentException("请通过服务端媒体生成工具提交并确认");
+        if (!"node:setText".equals(name)) throw new IllegalArgumentException("仅支持文本节点的 node:setText，生成请用专门工具");
         payload.put("name", name);
         payload.put("args", args == null ? Map.of() : args);
         return invoke("nodeTools", payload);
     }
 
     private String invoke(String operationName, Map<String, Object> args) {
-        if (operationName.startsWith("get") || operationName.equals("findCanvasNodes") || operationName.equals("nodeTools")) {
-            checkSearch.run();
-        }
+        if (!operationName.equals("addNode")) checkSearch.run();
         Object result = session.call(operationName, args);
         try {
             return objectMapper.writeValueAsString(result);

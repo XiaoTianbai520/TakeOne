@@ -31,7 +31,7 @@ import org.springframework.transaction.annotation.Transactional;
 public class CanvasPlacementService {
     public record Source(String id, long version) implements AssetDtos.StrictAssetRequest {}
     public record SavedSubject(UUID id, long version, String targetId) implements AssetDtos.StrictAssetRequest {}
-    public record Request(long projectId, String path, boolean create, String expectedRevision,
+    public record Request(long projectId, String path, boolean create, String expectedFileId, String expectedRevision,
             String idempotencyKey, List<Source> sources, SubjectPlacement subjectEdit, SavedSubject savedSubject,
             GenerationReferences.Selection reference, Source draft)
             implements AssetDtos.StrictAssetRequest {}
@@ -80,7 +80,8 @@ public class CanvasPlacementService {
                 || request.sources().isEmpty() != (request.savedSubject() != null || request.reference() != null || request.draft() != null)
                 || request.draft() != null && (request.savedSubject() != null || request.reference() != null || request.subjectEdit() != null)
                 || request.reference() != null && (request.savedSubject() != null || request.subjectEdit() != null)
-                || request.expectedRevision() != null && (request.create() || request.expectedRevision().isBlank())) {
+                || request.create() && (request.expectedRevision() != null || request.expectedFileId() != null)
+                || !request.create() && (request.expectedFileId() == null || request.expectedRevision() == null)) {
             throw invalid("请指定有效的目标画布、操作标识和 1–100 份素材");
         }
         var saved = request.savedSubject();
@@ -100,6 +101,8 @@ public class CanvasPlacementService {
         if (!request.create()) {
             var file = files.stat(project, path, user);
             if (!"canvas".equals(file.kind())) throw invalid("目标文件不是画布");
+            if (!file.id().equals(request.expectedFileId()) || !(request.expectedRevision().equals(file.revision())
+                    || request.expectedRevision().equals(file.sha256()))) throw conflict("画布已变更，请重新选择");
             target = file.id();
         }
         jdbc.update("""
@@ -172,8 +175,12 @@ public class CanvasPlacementService {
         }
         if (request.subjectEdit() != null) request.subjectEdit().check(request, locked);
         Result result = append(user, request, plan.fileId(), locked);
-        jdbc.update("UPDATE canvas_placement SET result_json=? WHERE token=?",
-                mapper.writeValueAsString(result), confirmation.token());
+        if (jdbc.update("""
+                UPDATE canvas_placement SET result_json=?
+                WHERE token=? AND result_json IS NULL AND expires_at > clock_timestamp()
+                """, mapper.writeValueAsString(result), confirmation.token()) != 1) {
+            throw conflict("确认已过期，请重新添加");
+        }
         return result;
     }
 
@@ -186,7 +193,7 @@ public class CanvasPlacementService {
 
     private Operation operation(long user, String field, Object value) {
         var rows = jdbc.query("""
-                SELECT token, request_json, target_id, project_name, audience, expires_at <= now(), result_json
+                SELECT token, request_json, target_id, project_name, audience, expires_at <= clock_timestamp(), result_json
                 FROM canvas_placement WHERE user_id=? AND
                 """ + field + " FOR UPDATE", (rs, i) -> new Operation(rs.getString(1), rs.getString(2),
                 rs.getString(3), rs.getString(4), rs.getString(5), rs.getBoolean(6), rs.getString(7)), user, value);
@@ -239,7 +246,7 @@ public class CanvasPlacementService {
             media.lockFile(fileId, project, path, null);
             var opened = files.open(project, path, user);
             try (var stream = opened.stream()) {
-                revision = request.expectedRevision() == null ? Long.toString(opened.revision()) : request.expectedRevision();
+                revision = request.expectedRevision();
                 document = parse(stream);
             }
         }
@@ -329,27 +336,7 @@ public class CanvasPlacementService {
     private ObjectNode parse(java.io.InputStream text) throws IOException {
         try {
             var doc = mapper.readTree(text);
-            if (doc instanceof ObjectNode object && doc.path("toonflowCanvas").isBoolean()
-                    && doc.path("toonflowCanvas").asBoolean() && doc.path("nodes").isArray()
-                    && doc.path("edges").isArray() && doc.at("/viewport/zoom").isNumber()
-                    && doc.at("/viewport/zoom").asDouble() > 0 && Double.isFinite(doc.at("/viewport/zoom").asDouble())
-                    && doc.at("/viewport/x").isNumber() && doc.at("/viewport/y").isNumber()
-                    && !doc.has("position") && !doc.has("zoom") && !doc.has("__toonflowCanvas__")) {
-                var nodeIds = new java.util.HashSet<String>();
-                for (var node : doc.path("nodes")) {
-                    String id = node.path("id").textValue();
-                    if (id == null || id.isBlank() || id.contains("/") || id.contains("\\") || !nodeIds.add(id)
-                            || !node.at("/position/x").isNumber() || !node.at("/position/y").isNumber()
-                            || node.has("data") && !node.path("data").isObject()) throw invalid("画布节点无效");
-                }
-                var edgeIds = new java.util.HashSet<String>();
-                for (var edge : doc.path("edges")) {
-                    String id = edge.path("id").textValue();
-                    if (id == null || id.isBlank() || !edgeIds.add(id) || !nodeIds.contains(edge.path("source").textValue())
-                            || !nodeIds.contains(edge.path("target").textValue())) throw invalid("画布连线无效");
-                }
-                return object;
-            }
+            return CanvasMedia.requireDocument(doc);
         } catch (JsonProcessingException ignored) {
             // 统一拒绝不完整的画布。
         }

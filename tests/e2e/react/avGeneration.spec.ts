@@ -10,11 +10,11 @@ async function project(page: Page, user: string, port: number) {
     id: "studio", label: "录音棚", baseUrl: "http://127.0.0.1:" + port,
     endpoints: {
       video: { path: "/clip", b64Path: "result", body: {
-        prompt: "{{prompt}}", duration: "{{duration}}", resolution: "{{resolution}}",
+        prompt: "镜头 {{duration}} 秒 {{prompt}}。", duration: "{{duration}}", resolution: "{{resolution}}",
         ratio: "{{ratio}}", sound: "{{generateAudio}}",
       } },
       audio: { path: "/speech", b64Path: "result", body: {
-        prompt: "{{prompt}}", voice: "{{voice}}", sampleRate: "{{sampleRate}}",
+        prompt: "旁白 {{voice}} {{prompt}}。", voice: "{{voice}}", sampleRate: "{{sampleRate}}",
       } },
     },
     models: [
@@ -118,14 +118,15 @@ for (const type of ["video", "audio"] as const) {
         await chooseOption(page, "采样率", "24000 Hz");
       }
       await page.getByText("模型输入预览").click();
-      await expect(page.getByLabel("模型收到的文字")).toHaveJSProperty("textContent", prompt);
+      const rendered = (video ? "镜头 8 秒 " : "旁白 qiu ") + prompt + "。";
+      await expect(page.getByLabel("模型收到的文字")).toHaveJSProperty("textContent", rendered);
       await expect(button("生成" + label)).toBeInViewport({ ratio: 1 });
       await page.screenshot({ path: ".tmp/react/" + type + "-generation.png", animations: "disabled" });
       await button("生成" + label).click();
       await button("重试生成").click();
       const expected = video
-        ? { path: "/clip", body: { prompt, duration: 8, resolution: "720p", ratio: "9:16", sound: true } }
-        : { path: "/speech", body: { prompt, voice: "qiu", sampleRate: 24000 } };
+        ? { path: "/clip", body: { prompt: rendered, duration: 8, resolution: "720p", ratio: "9:16", sound: true } }
+        : { path: "/speech", body: { prompt: rendered, voice: "qiu", sampleRate: 24000 } };
       await expect.poll(() => calls).toEqual([expected, expected]);
       if (video) await page.keyboard.press("Escape");
       else await button("关闭编辑").click();

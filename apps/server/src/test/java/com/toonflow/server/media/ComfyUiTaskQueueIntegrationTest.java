@@ -504,7 +504,8 @@ class ComfyUiTaskQueueIntegrationTest extends AbstractServerIntegrationTest {
 
         var data = Map.of("label", "创作", "prompt", "版本固定-排队中v1", "other", Map.of("steps", 17),
                 "model", objectMapper.writeValueAsString(List.of(publicInstanceAId, "queuePublicImg")));
-        var canvas = Map.of("toonflowCanvas", true, "edges", List.of(), "nodes", List.of(Map.of(
+        var canvas = Map.of("toonflowCanvas", true, "viewport", Map.of("x", 0, "y", 0, "zoom", 1),
+                "edges", List.of(), "nodes", List.of(Map.of(
                 "id", "shot", "type", "imageGenerationNode", "position", Map.of("x", 0, "y", 0), "data", data)));
         var saved = creatorA.putBytes("/api/workspaces/files/write?projectId=" + projectA1Id + "&path=queue.json",
                 objectMapper.writeValueAsBytes(canvas));
@@ -742,7 +743,8 @@ class ComfyUiTaskQueueIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(published.status()).isEqualTo(200);
         var data = Map.of("label", "试拍", "prompt", "雪夜",
                 "model", objectMapper.writeValueAsString(List.of(publicInstanceAId, "studio86")));
-        var canvas = Map.of("toonflowCanvas", true, "edges", List.of(), "nodes", List.of(Map.of(
+        var canvas = Map.of("toonflowCanvas", true, "viewport", Map.of("x", 0, "y", 0, "zoom", 1),
+                "edges", List.of(), "nodes", List.of(Map.of(
                 "id", "close-up", "type", "imageGenerationNode", "position", Map.of("x", 0, "y", 0), "data", data)));
         var saved = creatorA.putBytes("/api/workspaces/files/write?projectId=" + projectA1Id + "&path=studio.json",
                 objectMapper.writeValueAsBytes(canvas));

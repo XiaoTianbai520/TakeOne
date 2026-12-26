@@ -29,6 +29,9 @@ export type MediaModel = ModelDefinition & {
   modelId: string;
   mode: MediaMode[];
   batch?: boolean;
+  negativePromptEnabled?: boolean;
+  audioControls?: string[];
+  numericControls?: string[];
   protocol?: "comfyui";
   generationMode?: string;
   workflowScope?: "personal" | "public";

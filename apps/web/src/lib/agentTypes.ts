@@ -86,7 +86,7 @@ export type AgentEvent =
   | ({ type: "question"; callId: string; toolCallId: string } & AgentQuestionRequest)
   | { type: "error"; message: string }
   | { type: "session"; file: string }
-  | { type: "userMessage"; id: string; content?: string; attachments?: { name: string; path: string; mimeType: string }[]; mentions?: AgentMention[] }
+  | { type: "userMessage"; id: string; content?: string; attachments?: AgentAttachment[]; mentions?: AgentMention[] }
   | { type: "subAgent"; agent: AgentSubAgent }
   | { type: "subAgentEvent"; file: string; event: AgentEvent }
   | { type: "report"; parentFile: string; file: string; name: string; content: string; id: string }
@@ -94,7 +94,7 @@ export type AgentEvent =
   | { type: "stats"; stats: AgentStats; contextUsage?: AgentContext }
   | { type: "done" };
 
-export type AgentAttachment = { name: string; path: string; mimeType: string; file?: File };
+export type AgentAttachment = { name: string; path: string; mimeType: string; fileId: string; revision: string };
 
 export type AgentMessagePart =
   | { id: string; type: "text"; content: string }

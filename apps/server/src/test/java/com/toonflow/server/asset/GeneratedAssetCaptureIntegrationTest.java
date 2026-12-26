@@ -133,6 +133,23 @@ class GeneratedAssetCaptureIntegrationTest extends AbstractServerIntegrationTest
     }
 
     @Test
+    void legalImageBatchCapturesEveryCandidateOnce() throws Exception {
+        var image = new Output("batch.png", "image/png", png(16, 16, Color.RED));
+        for (int count : List.of(16, 17, 100)) {
+            long project = createProject(owner, "批量候选" + count);
+            String id = UUID.randomUUID().toString();
+            var payload = MAPPER.createObjectNode().put("prompt", "夕阳").put("n", count);
+            insertTask(id, ownerId, project, "image", "completed", payload, null, null, null, "agent");
+            var request = new CaptureRequest(ownerId, project, id, "image", java.util.Collections.nCopies(count, image));
+            var first = captureService.capture(request);
+            assertThat(first).hasSize(count);
+            assertThat(captureService.capture(request)).isEqualTo(first);
+            var history = owner.request("GET", "/api/asset-library/generation-history?projectId=" + project, null);
+            assertThat(history.data().path("total").asInt()).isEqualTo(count);
+        }
+    }
+
+    @Test
     void historyOnlyPublishesCompletedOutputsWithFrozenOriginalAndCurrentMembership() throws Exception {
         long project = createProject(owner, "原文");
         addMember(owner, project, editorName, "editor");
@@ -271,7 +288,8 @@ class GeneratedAssetCaptureIntegrationTest extends AbstractServerIntegrationTest
         var references = bean(GenerationReferences.class);
         var cleanup = bean(CompositionInputGuard.class);
         var tx = new TransactionTemplate(bean(PlatformTransactionManager.class));
-        byte[] doc = MAPPER.writeValueAsBytes(Map.of("toonflowCanvas", true, "nodes", List.of(), "edges", List.of()));
+        byte[] doc = MAPPER.writeValueAsBytes(Map.of("toonflowCanvas", true, "viewport", Map.of("x", 0, "y", 0, "zoom", 1),
+                "nodes", List.of(), "edges", List.of()));
         byte[] original = png(16, 16, Color.YELLOW);
         for (String end : List.of("completed", "cancelled", "failed")) {
             long project = createProject(owner, "引用寿命-" + end);
@@ -325,7 +343,8 @@ class GeneratedAssetCaptureIntegrationTest extends AbstractServerIntegrationTest
         long project = createProject(owner, "直接参考");
         var files = bean(WorkspaceFileService.class);
         var tx = new TransactionTemplate(bean(PlatformTransactionManager.class));
-        byte[] doc = MAPPER.writeValueAsBytes(Map.of("toonflowCanvas", true, "nodes", List.of(), "edges", List.of()));
+        byte[] doc = MAPPER.writeValueAsBytes(Map.of("toonflowCanvas", true, "viewport", Map.of("x", 0, "y", 0, "zoom", 1),
+                "nodes", List.of(), "edges", List.of()));
         byte[] original = png(16, 16, Color.YELLOW);
         var file = files.write(project, "shot.json", ownerId, new ByteArrayInputStream(doc), doc.length, true, null, null);
         String key = StorageObjectKeys.original("project", null, project, UUID.randomUUID(), 1);

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { changeNodes } from "./nodeCommands";
 import type { AgentCanvasToolCall, NodeToolInfo } from "@/lib/agentTypes";
 import { canvasSchemas } from "@/pages/workspace/panels/canvas/canvasSchemas";
 import { createCanvasQueries, isCanvasRead } from "@/pages/workspace/panels/canvas/canvasQueries";
@@ -70,7 +71,12 @@ export async function scriptCall(editor: CanvasEditor, call: AgentCanvasToolCall
     await saved(editor);
     return { node: { id: node.id, type: node.type, label: title, position: node.position } };
   }
-  if (call.name !== "nodeTools" || call.args.name !== "node:setText") throw new Error("暂不支持此画布操作");
+  if (call.name !== "nodeTools") {
+    await changeNodes(editor, call);
+    await saved(editor);
+    return { ok: true, revision: editor.revision() };
+  }
+  if (call.args.name !== "node:setText") throw new Error("仅支持文本节点的剧本写入");
   const { nodeId, args } = canvasSchemas.nodeTools.parse(call.args);
   const node = store.getState().document.nodes.find(item => item.id === nodeId);
   if (node?.type !== "textNode") throw new Error("未找到目标文本节点");
@@ -82,14 +88,7 @@ export async function scriptCall(editor: CanvasEditor, call: AgentCanvasToolCall
       throw new Error("请先从画布打开并核对已有正文");
     }
     const { text } = fresh.parse(args);
-    const created = await files.createText(path, text, signal);
-    fileId = created.id;
-    revision = created.revision;
-    editor.edit(doc => {
-      if (!doc.nodes.includes(node)) throw new Error("文本节点已变化，请重新读取");
-      return { ...doc, nodes: doc.nodes.map(item => item === node ? { ...node, data: { ...node.data, textPath: path } } : item) };
-    });
-    await saved(editor);
+    ({ fileId, revision } = await editor.createScript(nodeId, text, signal));
   } else {
     if (node.data.textPath !== path) throw new Error("节点正文引用无效");
     const input = update.parse(args);

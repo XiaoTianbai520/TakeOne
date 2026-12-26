@@ -67,14 +67,16 @@ test("主体模型输入支持整份导入且使用副本身份", async ({page})
     const snapshot = async () => (await (await page.request.get("/api/workspaces/files/read",{
       params:{projectId,path,snapshot:true},
     })).json()).data.revision;
+    const expectedFileId = (await (await page.request.get("/api/workspaces/files/stat",{params:{projectId,path}})).json()).data.id;
+    const expectedUserId = (await (await page.request.get("/api/auth/me")).json()).data.id;
     const saved = await page.request.post("/api/asset-library/subjects", {data:{
-      projectId,path,nodeId:"xia",expectedRevision:await snapshot(),folderId:"root",name:"小夏",
+      projectId,path,nodeId:"xia",expectedUserId,expectedFileId,expectedRevision:await snapshot(),folderId:"root",name:"小夏",
     }});
     await expect(saved).toBeOK();
     const { id, version } = (await saved.json()).data;
     const url = "/api/asset-library/placements";
     const plan = await page.request.post(url+"/prepare",{data:{
-      projectId,path,create:false,sources:[],savedSubject:{id,version},idempotencyKey:crypto.randomUUID(),
+      projectId,path,create:false,expectedFileId,expectedRevision:await snapshot(),sources:[],savedSubject:{id,version},idempotencyKey:crypto.randomUUID(),
     }});
     await expect(plan).toBeOK();
     await expect(await page.request.post(url,{data:{token:(await plan.json()).data.token,confirm:true}})).toBeOK();

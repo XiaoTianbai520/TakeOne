@@ -482,14 +482,14 @@ public class AgentExecutionService {
         if (activeCanvasId != null && !activeCanvasId.isBlank()) {
             sb.append("当前激活画布：").append(activeCanvasId).append("\n");
         }
-        sb.append("请优先复用已注册工具读取或修改工作区文件、操作画布与素材库，切勿直接修改画布 JSON 文件。\n");
+        sb.append("请按本次注册的工具操作发送时的画布。文本节点通过 addNode 创建，再用 getNodeTools 和 nodeTools 写入。生成和组装工具自动建立必要连接。切勿直接修改画布 JSON 文件。\n");
         sb.append("选材使用 searchLibraryAssets。搜索结果仅供本次选择，不能把库中素材或私人信息直接写入共享项目。"
                 + "权限不足时请用户在输入区的本次选材中明确扩展来源。\n");
         sb.append("【多智能体协作编排能力】\n");
         sb.append("- 简单单步任务直接自行完成；遇到复杂多阶段制作或相互独立的并行子任务，可调用 subAgent（并行委派）或 runPipeline（串行流水线）调度专职子 Agent：\n");
         sb.append("  1. scriptwriter（剧本分镜师）：小说改编、分集大纲与分镜拆解；\n");
         sb.append("  2. prompt_designer（视觉提示词设计师）：角色三视图、场景光影与运镜提示词优化；\n");
-        sb.append("  3. canvas_director（画布编排执行官）：画布节点创建连线、批量排布与多模态生成；\n");
+        sb.append("  3. canvas_director（画布编排执行官）：创建文本节点、编排已有节点与多模态生成；\n");
         sb.append("  4. post_editor（剪辑后期师）：ffprobe 探测、ffmpeg 剪辑拼接与成片导出。\n");
         sb.append("- 并行委派时禁止多个子 Agent 同时写同一文件或同一画布；有先后依赖的工作请使用 runPipeline 顺序衔接。\n");
         try {
@@ -610,7 +610,7 @@ public class AgentExecutionService {
                 if ("IMAGE".equals(dataType) && value != null && value.isObject()) {
                     String url = value.path("url").asText("");
                     String mimeType = value.path("mimeType").asText("image/png");
-                    ImageBlock imageBlock = tryReadImageBlock(url, mimeType, userId, projectId);
+                    ImageBlock imageBlock = tryReadImageBlock(url, mimeType, userId, projectId, null);
                     if (imageBlock != null) {
                         blocks.add(imageBlock);
                     }
@@ -653,7 +653,7 @@ public class AgentExecutionService {
                 String path = att.path("path").asText("");
                 String mimeType = att.path("mimeType").asText("");
                 if (mimeType.startsWith("image/") && !path.isBlank()) {
-                    ImageBlock imageBlock = tryReadImageBlock(path, mimeType, userId, projectId);
+                    ImageBlock imageBlock = tryReadImageBlock(path, mimeType, userId, projectId, att);
                     if (imageBlock != null) {
                         blocks.add(imageBlock);
                     }
@@ -772,7 +772,7 @@ public class AgentExecutionService {
         };
     }
 
-    private ImageBlock tryReadImageBlock(String relativePath, String mimeType, long userId, Long projectId) {
+    private ImageBlock tryReadImageBlock(String relativePath, String mimeType, long userId, Long projectId, JsonNode selection) {
         if (relativePath == null || relativePath.isBlank()) {
             return null;
         }
@@ -783,6 +783,10 @@ public class AgentExecutionService {
             }
             WorkspaceFileService.OpenedFile opened = workspaceFileService.open(projectId, relativePath, userId);
             try (InputStream in = opened.stream()) {
+                if (selection != null && (!opened.fileId().equals(selection.path("fileId").textValue())
+                        || !Long.toString(opened.revision()).equals(selection.path("revision").textValue()))) {
+                    throw new BusinessException(409, "附件已变化，请重新选择", null);
+                }
                 if (opened.sizeBytes() > MAX_INLINE_IMAGE_BYTES) {
                     return null;
                 }
@@ -794,6 +798,7 @@ public class AgentExecutionService {
             String b64 = Base64.getEncoder().encodeToString(bytes);
             return new ImageBlock(new Base64Source(mimeType == null || mimeType.isBlank() ? "image/png" : mimeType, b64));
         } catch (IOException | RuntimeException ignored) {
+            if (selection != null) throw new BusinessException(409, "附件已变化或不可用，请重新选择", null);
             return null;
         }
     }

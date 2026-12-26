@@ -47,16 +47,20 @@ export async function firstCanvas(files: ProjectFiles, signal: AbortSignal) {
 }
 
 export async function listCanvases(files: ProjectFiles, signal: AbortSignal) {
-  const paths: string[] = [];
+  return (await canvasEntries(files, signal)).map(entry => entry.path);
+}
+
+export async function canvasEntries(files: ProjectFiles, signal: AbortSignal) {
+  const paths = [];
   const folders = [""];
   for (const folder of folders) {
     for (const entry of (await files.list(folder, signal)).entries) {
       if (entry.type === "directory") {
         if (entry.name.toLowerCase() !== "assets") folders.push(entry.path);
       } else if (/\.json$/i.test(entry.name) && await isCanvasFile(files, entry.path, signal)) {
-        paths.push(entry.path);
+        paths.push(entry);
       }
     }
   }
-  return paths.sort((a, b) => a.localeCompare(b, "zh", { numeric: true }));
+  return paths.sort((a, b) => a.path.localeCompare(b.path, "zh", { numeric: true }));
 }

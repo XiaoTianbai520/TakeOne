@@ -449,6 +449,39 @@ public class WorkspaceFileService {
         return writeBytes(pid, p, userId, bytes, exclusive, expected, expectedId, expectedSha, encoding);
     }
 
+    public record Script(long projectId, String path, String fileId, String revision, String nodeId, String text) {}
+    public record ScriptCreated(String fileId, String revision, String canvasRevision) {}
+
+    /** 第一次写正文和建立节点引用共享画布锁和事务，任一步失败都会回滚新对象。 */
+    public ScriptCreated createScript(Script request, long userId) {
+        long pid = projects.authorize(request.projectId(), userId).projectId();
+        String path = WorkspacePaths.requireFile(request.path());
+        ProjectAccessService.requireOwnAgentSessions(path, userId, false);
+        if (request.fileId() == null || request.revision() == null || request.nodeId() == null
+                || request.text() == null || WorkspacePaths.isSameOrUnder(".agent", path)) {
+            throw new BusinessException(400, "请指定画布身份、版本、节点和正文", null);
+        }
+        byte[] text = request.text().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        if (text.length > MAX_SNAPSHOT_BYTES) throw tooLarge();
+        return tx.execute(status -> {
+            projects.lockMembership(pid, userId);
+            media.lockFile(request.fileId(), pid, path, null);
+            var source = requireReadVersion(pid, path, request.fileId(), request.revision());
+            var doc = canvasDocument(source);
+            String body = CanvasScripts.attach(doc, request.nodeId(), request.text());
+            var created = writeBytes(pid, body, userId, text, true, null, null, null, "utf-8");
+            byte[] json = doc.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            if (json.length > MAX_WRITE_BYTES) throw tooLarge();
+            var written = writeBytes(pid, path, userId, json, false, request.revision(), source.id(), null, "utf-8");
+            return new ScriptCreated(created.id(), created.revision(), written.revision());
+        });
+    }
+
+    private com.fasterxml.jackson.databind.node.ObjectNode canvasDocument(FileRow source) {
+        byte[] bytes = storageCall(() -> storage.readAll(source.objectKey(), MAX_WRITE_BYTES));
+        return CanvasMedia.requireDocument(media.parse(bytes));
+    }
+
     private FileWriteResult writeBytes(long pid, String p, long userId, byte[] bytes, boolean exclusive,
             String expected, String expectedFileId, String expectedSha, String encoding) {
         String name = WorkspacePaths.nameOf(p);
@@ -523,6 +556,7 @@ public class WorkspaceFileService {
         cleanupOnOuterRollback(objectKey);
         try {
             FileRow row = tx.execute(status -> {
+                projects.lockMembership(pid, userId);
                 OffsetDateTime now = OffsetDateTime.now();
                 FileRow created = new FileRow(fileId.toString(), pid, p, kind, WorkspacePaths.nameOf(p), mimeType,
                         objectKey, bytes.length, 1L, sha, encoding, userId, userId, now, now);
@@ -563,6 +597,7 @@ public class WorkspaceFileService {
         cleanupOnOuterRollback(objectKey);
         try {
             Integer updated = tx.execute(status -> {
+                projects.lockMembership(pid, userId);
                 int rows = repo.updateFileOnRevision(pid, current.id(), path, expected, objectKey, newRevision,
                         bytes.length, sha, kind, mimeType, encoding, userId);
                 if (rows == 0) {
@@ -609,6 +644,7 @@ public class WorkspaceFileService {
         }
         try {
             tx.executeWithoutResult(status -> {
+                projects.lockMembership(pid, userId);
                 try {
                     repo.insertDirectory(new DirectoryRow(UUID.randomUUID().toString(), pid, p, WorkspacePaths.nameOf(p),
                             userId, userId, OffsetDateTime.now(), OffsetDateTime.now()));
@@ -648,6 +684,7 @@ public class WorkspaceFileService {
         }
         try {
             tx.executeWithoutResult(status -> {
+                projects.lockMembership(pid, userId);
                 if (srcFile.isPresent()) {
                     repo.updateFilePath(srcFile.get().id(), dst, WorkspacePaths.nameOf(dst), userId);
                 } else {
@@ -702,6 +739,7 @@ public class WorkspaceFileService {
         }
         try {
             tx.executeWithoutResult(status -> {
+                projects.lockMembership(pid, userId);
                 OffsetDateTime now = OffsetDateTime.now();
                 if (srcFile.isPresent()) {
                     FileRow source = srcFile.get();
@@ -759,13 +797,33 @@ public class WorkspaceFileService {
 
     private void insertCopy(long pid, FileRow source, String targetPath, long userId, OffsetDateTime now) {
         String newId = UUID.randomUUID().toString();
+        String key = source.objectKey(), sha = source.sha256(), encoding = source.encoding();
+        long size = source.sizeBytes();
+        if ("canvas".equals(source.kind())) {
+            media.lockFile(source.id(), pid, source.logicalPath(), source.revision());
+            var document = canvasDocument(source);
+            if (CanvasScripts.duplicate(document, (path, target) -> {
+                var body = repo.lockScript(pid, path).orElseThrow(() -> notFound(path));
+                requireNoFileAncestor(pid, target);
+                insertCopy(pid, body, target, userId, now);
+            })) {
+                byte[] bytes = document.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                if (bytes.length > MAX_WRITE_BYTES) throw tooLarge();
+                key = StorageObjectKeys.workspaceFileAttempt(pid, UUID.fromString(newId), 1L, UUID.randomUUID());
+                putObject(key, bytes, source.mimeType());
+                cleanupOnOuterRollback(key);
+                sha = sha256(bytes);
+                size = bytes.length;
+                encoding = "utf-8";
+            }
+        }
         FileRow copy = new FileRow(newId, pid, targetPath, source.kind(), WorkspacePaths.nameOf(targetPath),
-                source.mimeType(), source.objectKey(), source.sizeBytes(), 1L, source.sha256(), source.encoding(),
+                source.mimeType(), key, size, 1L, sha, encoding,
                 userId, userId, now, now);
         repo.insertFile(copy);
         media.copy(source, newId);
-        repo.insertRevision(new WorkspaceFileRepository.RevisionRow(newId, pid, 1L, source.objectKey(),
-                source.sizeBytes(), source.sha256(), source.mimeType(), source.encoding(), userId, now));
+        repo.insertRevision(new WorkspaceFileRepository.RevisionRow(newId, pid, 1L, key,
+                size, sha, source.mimeType(), encoding, userId, now));
     }
 
     /** 删除文件或目录（目录非空需 recursive=true，否则 409 ENOTEMPTY）。软删除元数据，对象保留供历史/审计。 */

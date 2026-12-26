@@ -3,7 +3,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { useCanvas, useEditor } from "./editor";
 import type { CanvasNode } from "./files";
 import { MediaPreview } from "./mediaPreview";
-import { available, promptOf, replaceSubject, setPrompt, splicePrompt } from "./mentions";
+import { available, connectReference, disconnect, fileInputs, promptOf, replaceSubject, setPrompt, splicePrompt } from "./mentions";
 import { label, Preview } from "./node";
 import { completeSubject } from "./subject";
 
@@ -70,6 +70,9 @@ export function PromptEditor({ node, placeholder, closeEditor }: {node: CanvasNo
   const selected = nodes.find(n => n.id === detail);
   const input = promptOf(node);
   const { prompt, mentions } = input;
+  const edges = useCanvas(state => state.document.edges);
+  const files = fileInputs(node);
+  const unbound = edges.filter(edge => edge.target === node.id && !files.some(item => item.sourceId === edge.source) && !mentions.some(item => item.sourceId === edge.source));
   const field = useRef<HTMLTextAreaElement>(null);
   const mirror = useRef<HTMLDivElement>(null);
   const cursor = useRef<number>(undefined);
@@ -110,6 +113,27 @@ export function PromptEditor({ node, placeholder, closeEditor }: {node: CanvasNo
   }
 
   return <div className="grid gap-2">
+    {files.map(item => {
+      const source = nodes.find(n => n.id === item.sourceId);
+      const edge = edges.find(e => e.source === item.sourceId && e.target === node.id);
+      return source && edge && <div key={item.sourceId} className="flex items-center gap-2">
+        <span className="min-w-0 flex-1 truncate">{item.role} · {label(source)}</span>
+        <Button size="sm" variant="ghost" onPress={() => edit(doc => disconnect(doc, edge.id), true)}>断开连线</Button>
+      </div>;
+    })}
+    {unbound.length > 0 && <section aria-label="核对未绑定连线" className="grid gap-2 rounded-xl bg-background p-3">
+      <p>以下连线尚未绑定到提示词，请核对后再生成。</p>
+      {unbound.map(edge => {
+        const source = nodes.find(item => item.id === edge.source)!;
+        return <div className="flex items-center gap-2" key={edge.id}>
+          <span className="min-w-0 flex-1 truncate">{label(source)}</span>
+          {available(source, node) && <Button size="sm" onPress={() => edit(doc => connectReference(doc, source.id, node.id), true)}>
+            添加提及
+          </Button>}
+          <Button size="sm" variant="ghost" onPress={() => edit(doc => disconnect(doc, edge.id), true)}>断开连线</Button>
+        </div>;
+      })}
+    </section>}
     <div className="flex justify-between">原始提示词<span className="text-xs text-muted">@ 引用画布资产</span></div>
     <div className="relative grid rounded-xl border border-border bg-background focus-within:border-foreground">
       <div aria-hidden ref={mirror} className="pointer-events-none absolute inset-0 overflow-hidden p-2 leading-6 whitespace-pre-wrap text-transparent [overflow-wrap:break-word]">

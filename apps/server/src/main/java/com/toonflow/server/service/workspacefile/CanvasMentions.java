@@ -22,13 +22,23 @@ public final class CanvasMentions {
             "videoGenerationNode", Set.of("text", "image", "video", "audio", "subject"),
             "audioGenerationNode", Set.of("text", "image", "audio"));
 
+    public static String outputOf(JsonNode source) {
+        return OUTPUTS.get(source.path("type").asText(""));
+    }
+
     public static Map<String, JsonNode> validate(JsonNode document) {
+        return validate(document, () -> null);
+    }
+
+    /** 保存时允许保留原先尚未绑定的入线。预览和提交仍要求用户逐条核对。 */
+    static Map<String, JsonNode> validate(JsonNode document, java.util.function.Supplier<JsonNode> previous) {
+        Set<JsonNode> preserved = null;
         Map<String, JsonNode> nodes = new HashMap<>();
         Map<String, Map<String, String>> inputs = new HashMap<>();
         for (var node : document.path("nodes")) {
             String id = node.path("id").asText("");
             nodes.put(id, node);
-            if (node.path("data").has("mentions")) inputs.put(id, new HashMap<>());
+            if (node.path("data").has("mentions") || node.path("data").has("fileInputs")) inputs.put(id, new HashMap<>());
         }
         if (inputs.isEmpty()) return nodes;
         for (var edge : document.path("edges")) {
@@ -52,7 +62,7 @@ public final class CanvasMentions {
                 var source = nodes.get(id);
                 if (source == null || id.isBlank() || id.equals(entry.getKey()) || item.size() != 3
                         || !item.path("start").isInt() || !item.path("end").isInt()) throw invalid();
-                String output = OUTPUTS.get(source.path("type").asText(""));
+                String output = outputOf(source);
                 String label = CanvasMedia.label(source);
                 int start = item.get("start").intValue();
                 int end = item.get("end").intValue();
@@ -63,9 +73,46 @@ public final class CanvasMentions {
                 offset = end;
                 bound.add(id);
             }
-            if (!bound.equals(entry.getValue().keySet())) throw invalid();
+            if (data.has("fileInputs") && !data.get("fileInputs").isArray()) throw invalid();
+            for (var item : data.path("fileInputs")) {
+                String id = item.path("sourceId").textValue();
+                String output = switch (item.path("role").asText()) {
+                    case "参考图", "首帧", "尾帧" -> "image";
+                    case "参考视频" -> "video";
+                    case "参考音频" -> "audio";
+                    default -> throw invalid();
+                };
+                if (item.size() != 2 || id == null || !nodes.containsKey(id) || !bound.add(id)
+                        || !output.equals(outputOf(nodes.get(id))) || !output.equals(entry.getValue().get(id))
+                        || !allowed.contains(output) || id.equals(entry.getKey())) throw invalid();
+            }
+            if (!bound.equals(entry.getValue().keySet())) {
+                if (preserved == null) preserved = unbound(previous.get());
+                for (var edge : document.path("edges")) {
+                    if (entry.getKey().equals(edge.path("target").textValue())
+                            && !bound.contains(edge.path("source").textValue()) && !preserved.contains(edge)) throw invalid();
+                }
+            }
         }
         return nodes;
+    }
+
+    private static Set<JsonNode> unbound(JsonNode document) {
+        Set<JsonNode> edges = new HashSet<>();
+        if (document == null) return edges;
+        var bound = new HashMap<String, Set<String>>();
+        for (var node : document.path("nodes")) {
+            var ids = new HashSet<String>();
+            for (var mention : node.at("/data/mentions")) ids.add(mention.path("sourceId").asText());
+            for (var file : node.at("/data/fileInputs")) ids.add(file.path("sourceId").asText());
+            bound.put(node.path("id").asText(), ids);
+        }
+        for (var edge : document.path("edges")) {
+            if (!bound.getOrDefault(edge.path("target").asText(), Set.of()).contains(edge.path("source").asText())) {
+                edges.add(edge);
+            }
+        }
+        return edges;
     }
 
     /** 从库放入主体组成时也可能同步改名。先检查原区间，再按顺序更新所有后续偏移。 */

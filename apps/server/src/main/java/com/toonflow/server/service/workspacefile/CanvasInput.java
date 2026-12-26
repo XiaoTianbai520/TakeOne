@@ -45,8 +45,11 @@ public record CanvasInput(String fileId, long revision, JsonNode data, List<Json
                 for (var edge : document.path("edges")) if (id.equals(edge.path("target").textValue())) throw invalid();
             }
             for (String key : List.of("n", "size", "ratio", "resolution", "duration", "generateAudio", "voice", "sampleRate",
-                    "language", "format")) {
-                if (data.has(key) && !data.get(key).equals(request.get(key))) throw invalid();
+                    "language", "format", "speed", "volume", "pitch", "negativePrompt", "seed", "steps")) {
+                var value = data.get(key);
+                if (value == null || value.equals(request.get(key))) continue;
+                if (!value.isNumber() || !request.path(key).isNumber()
+                        || value.decimalValue().compareTo(request.get(key).decimalValue()) != 0) throw invalid();
             }
             if (request.has("speakers") || request.has("referenceAudioTranscript")) throw invalid();
             CanvasInput input = expand(snapshot.fileId(), Long.parseLong(snapshot.revision()), data, nodes,
@@ -89,6 +92,20 @@ public record CanvasInput(String fileId, long revision, JsonNode data, List<Json
             }
         }
         Map<String, String> bindings = new LinkedHashMap<>();
+        // 显式文件输入有独立的用途和顺序，不能改变原始文字或造出提及。
+        for (var file : data.path("fileInputs")) {
+            String id = file.get("sourceId").textValue();
+            JsonNode node = nodes.get(id);
+            String kind = CanvasMentions.outputOf(node);
+            var entry = reference(kind, id, CanvasMedia.label(node), file.get("role").textValue(), output(node, kind));
+            switch (kind) {
+                case "image" -> media.images.add(entry);
+                case "video" -> media.videos.add(entry);
+                case "audio" -> media.audios.add(entry);
+                default -> throw invalid();
+            }
+            bindings.put(id, "");
+        }
         int offset = 0;
         for (var item : data.path("mentions")) {
             String sourceId = item.get("sourceId").textValue();

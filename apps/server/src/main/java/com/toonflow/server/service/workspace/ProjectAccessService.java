@@ -70,6 +70,17 @@ public class ProjectAccessService {
         return member;
     }
 
+    /** 与文件提交同一事务，直至提交前都不能删除或变更该成员。 */
+    public void lockMembership(long projectId, long userId) {
+        var member = memberMapper.selectOne(Wrappers.<WorkspaceProjectMember>lambdaQuery()
+                .eq(WorkspaceProjectMember::getProjectId, projectId)
+                .eq(WorkspaceProjectMember::getUserId, userId)
+                .last("FOR SHARE"));
+        if (member == null || ProjectRole.of(member.getRole()) == null) {
+            throw new BusinessException(403, "当前用户不是有效项目成员", Map.of("code", "FORBIDDEN_ROLE"));
+        }
+    }
+
     public ProjectRole roleOf(WorkspaceProject project, WorkspaceProjectMember member) {
         ProjectRole role = ProjectRole.of(member.getRole());
         if (role == null) {

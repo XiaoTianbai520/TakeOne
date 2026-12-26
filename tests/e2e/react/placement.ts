@@ -21,8 +21,11 @@ export async function uploadFixture(page: Page, projectId: number, fileName = "å
 export async function placeFixtures(page: Page, projectId: number, path: string,
   sources: { id: string; version: number }[], create = false) {
   const url = "/api/asset-library/placements";
+  const file = create ? undefined : (await (await page.request.get("/api/workspaces/files/stat", {
+    params: {projectId, path},
+  })).json()).data;
   const plan = await page.request.post(url + "/prepare", {
-    data: { projectId, path, create, sources, idempotencyKey: crypto.randomUUID() },
+    data: { projectId, path, create, sources, expectedFileId: file?.id, expectedRevision: file?.revision, idempotencyKey: crypto.randomUUID() },
   });
   await expect(plan).toBeOK();
   const token = (await plan.json()).data.token;

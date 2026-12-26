@@ -375,6 +375,13 @@ class ProjectAssetScopeIntegrationTest extends AbstractServerIntegrationTest {
         String folder = createFolder(alice, "personal", null, "初稿-" + marker());
         var save = new LinkedHashMap<String, Object>(Map.of("projectId", project, "path", "a.json", "nodeId", "s",
                 "name", "夏禾", "folderId", folder, "expectedRevision", written.dataText("revision")));
+        save.put("expectedFileId", written.dataText("id"));
+        save.put("expectedUserId", bobId);
+        assertThat(alice.request("POST", subjects, save).status()).isEqualTo(409);
+        save.put("expectedUserId", aliceId);
+        save.put("expectedFileId", java.util.UUID.randomUUID());
+        assertThat(alice.request("POST", subjects, save).status()).isEqualTo(409);
+        save.put("expectedFileId", written.dataText("id"));
         var saved = alice.request("POST", subjects, save);
         assertThat(saved.status()).as(saved.raw()).isEqualTo(200);
         String id = saved.dataText("id");
@@ -395,7 +402,9 @@ class ProjectAssetScopeIntegrationTest extends AbstractServerIntegrationTest {
         assertBytesEqual(api(alice, "GET", raw, null, null).body(), bytes);
         assertThat(bob.request("GET", item, null).status()).isEqualTo(404);
         assertThat(api(bob, "GET", raw, null, null).status()).isEqualTo(404);
+        save.put("expectedUserId", bobId);
         assertThat(bob.request("POST", subjects, save).status()).isEqualTo(404);
+        save.put("expectedUserId", aliceId);
         assertThat(alice.request("POST", subjects, save).status()).isEqualTo(409);
         assertThat(api(alice, "GET", files + "read" + where + "a.json", null, null).json()).isEqualTo(canvas);
         save.put("objectKey", "forged");
@@ -427,6 +436,8 @@ class ProjectAssetScopeIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(url).startsWith("assets/canvas-media/").isNotEqualTo(file.path("url").asText());
         add.put("idempotencyKey", marker());
         add.put("create", false);
+        add.put("expectedFileId", alice.request("GET", files + "stat" + where + "b.json", null).dataText("id"));
+        add.put("expectedRevision", imported.dataText("revision"));
         var stale = alice.request("POST", PLACEMENTS + "/prepare", add);
         assertThat(stale.status()).isEqualTo(200);
         var replaced = alice.request("POST", subjects, save);
@@ -488,6 +499,46 @@ class ProjectAssetScopeIntegrationTest extends AbstractServerIntegrationTest {
     }
 
     @Test
+    void placementRejectsSameRevisionReplacementAndExpiryDuringCommit() throws Exception {
+        long pid = createProject(alice, "放入身份和有效期");
+        String id = privateUpload(alice, pid, "图.png", png(12, 12, Color.BLUE)).path("id").asText();
+        String write = "/api/workspaces/files/write?projectId=" + pid + "&path=target.json";
+        byte[] canvas = MAPPER.writeValueAsBytes(Map.of("toonflowCanvas", true, "nodes", List.of(), "edges", List.of(),
+                "viewport", Map.of("x", 0, "y", 0, "zoom", 1)));
+        var original = alice.putBytes(write, canvas);
+        assertThat(alice.request("DELETE", "/api/workspaces/files/remove",
+                Map.of("projectId", pid, "path", "target.json")).status()).isEqualTo(200);
+        var second = alice.putBytes(write, canvas);
+        assertThat(second.dataText("id")).isNotEqualTo(original.dataText("id"));
+        var request = new LinkedHashMap<String, Object>(Map.of("projectId", pid, "path", "target.json",
+                "expectedRevision", original.dataText("revision"), "expectedFileId", original.dataText("id"),
+                "idempotencyKey", marker(), "sources", List.of(Map.of("id", id, "version", 1))));
+        assertThat(alice.request("POST", PLACEMENTS + "/prepare", request).status()).isEqualTo(409);
+        request.put("expectedFileId", second.dataText("id"));
+        var prepared = alice.request("POST", PLACEMENTS + "/prepare", request);
+        assertThat(prepared.status()).as(prepared.raw()).isEqualTo(200);
+        var token = java.util.UUID.fromString(prepared.dataText("token"));
+        var jdbc = bean(org.springframework.jdbc.core.JdbcTemplate.class);
+        jdbc.update("UPDATE canvas_placement SET expires_at=clock_timestamp()+interval '1 second' WHERE token=?", token);
+        try (var lock = remoteInstance().open();
+             var executor = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
+            lock.setAutoCommit(false);
+            try (var set = lock.createStatement()) {
+                set.execute("SET LOCAL search_path TO " + schema);
+            }
+            try (var ps = lock.prepareStatement("SELECT 1 FROM workspace_project WHERE id=? FOR UPDATE")) {
+                ps.setLong(1, pid);
+                ps.execute();
+            }
+            var commit = executor.submit(() -> alice.request("POST", PLACEMENTS, Map.of("token", token, "confirm", true)));
+            Thread.sleep(1300);
+            lock.rollback();
+            assertThat(commit.get().status()).isEqualTo(409);
+        }
+        assertThat(alice.request("GET", write.replace("/write?", "/stat?"), null).dataText("revision")).isEqualTo("1");
+    }
+
+    @Test
     void placementSerializesConcurrentNamesAndProtectsExistingEdits() throws Exception {
         long project = createProject(alice, "并发放入");
         byte[] bytes = png(37, 28, Color.MAGENTA);
@@ -508,9 +559,10 @@ class ProjectAssetScopeIntegrationTest extends AbstractServerIntegrationTest {
         var next = new LinkedHashMap<String, Object>(initial);
         next.put("create", false);
         next.put("idempotencyKey", marker());
+        next.put("expectedFileId", alice.request("GET", read.replace("/read?", "/stat?"), null).dataText("id"));
         next.put("expectedRevision", first.dataText("revision"));
         var stale = alice.request("POST", PLACEMENTS + "/prepare", next);
-        next.remove("expectedRevision");
+        assertThat(stale.status()).isEqualTo(200);
         next.put("idempotencyKey", marker());
         var second = alice.request("POST", PLACEMENTS + "/prepare", next);
         next.put("idempotencyKey", marker());
@@ -518,12 +570,17 @@ class ProjectAssetScopeIntegrationTest extends AbstractServerIntegrationTest {
         try (var executor = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
             var futures = List.of(second, third, second).stream().map(plan -> executor.submit(() ->
                     alice.request("POST", PLACEMENTS, Map.of("token", plan.dataText("token"), "confirm", true)))).toList();
-            for (var future : futures) {
-                var result = future.get();
-                assertThat(result.status()).as(result.raw()).isEqualTo(200);
-            }
-            assertThat(futures.get(0).get().data()).isEqualTo(futures.get(2).get().data());
+            var a = futures.get(0).get();
+            var b = futures.get(1).get();
+            assertThat(List.of(a.status(), b.status())).containsExactlyInAnyOrder(200, 409);
+            assertThat(futures.get(2).get().status()).isEqualTo(a.status());
+            assertThat(futures.get(2).get().data()).isEqualTo(a.data());
+            next.put("expectedRevision", (a.status() == 200 ? a : b).dataText("revision"));
         }
+        next.put("idempotencyKey", marker());
+        var retry = alice.request("POST", PLACEMENTS + "/prepare", next);
+        assertThat(alice.request("POST", PLACEMENTS, Map.of("token", retry.dataText("token"), "confirm", true))
+                .status()).isEqualTo(200);
         assertThat(alice.request("POST", PLACEMENTS, Map.of("token", stale.dataText("token"), "confirm", true))
                 .status()).isEqualTo(409);
         JsonNode document = api(alice, "GET", read, null, null).json();

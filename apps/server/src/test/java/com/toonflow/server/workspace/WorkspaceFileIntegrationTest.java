@@ -67,6 +67,130 @@ class WorkspaceFileIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(admin.request("GET", "/api/auth/me", null).dataText("role")).isEqualTo("admin");
     }
 
+    @Test
+    void revokeWhileReadingUploadPreventsCanvasCommit() throws Exception {
+        var account = registerNamed("upload_editor", PASSWORD);
+        var editor = (TestHttp) account[0];
+        long user = userId(editor);
+        long pid = createProject(admin, "撤权时的保存");
+        var projects = bean(ProjectAccessService.class);
+        long owner = userId(admin);
+        var files = bean(WorkspaceFileService.class);
+        assertThat(put(admin, pid, "a.json", textCanvas("原文")).status()).isEqualTo(200);
+        for (String path : List.of("a.json", "b.json")) {
+            addMember(admin, pid, (String) account[1], "editor");
+            byte[] bytes = textCanvas("修改").getBytes(StandardCharsets.UTF_8);
+            var body = new ByteArrayInputStream(bytes) {
+                @Override public void close() throws IOException {
+                    projects.removeMember(pid, user, owner);
+                }
+            };
+            assertThatThrownBy(() -> files.write(pid, path, user, body, bytes.length, false, null, null))
+                    .isInstanceOf(BusinessException.class).hasMessageContaining("成员");
+        }
+        assertThat(readSnapshot(admin, pid, "a.json").dataText("text")).isEqualTo(textCanvas("原文"));
+        assertThat(stat(admin, pid, "b.json").status()).isEqualTo(404);
+    }
+
+    @Test
+    void invalidCanvasCannotReplaceOpenableRevision() throws Exception {
+        long pid = createProject(admin, "校验画布结构");
+        String original = textCanvas("原文");
+        assertThat(put(admin, pid, "a.json", original).status()).isEqualTo(200);
+        String edge = "{\"id\":\"e\",\"source\":\"text-1\",\"target\":\"text-1\"}";
+        for (String invalid : List.of("{\"toonflowCanvas\":true}", original.replace("viewport", "view"),
+                original.replace("[]", "[" + edge + "," + edge + "]"),
+                original.replace("[]", "[" + edge.replace("text-1", "missing") + "]"))) {
+            assertThat(put(admin, pid, "bad.json", invalid).status()).isEqualTo(400);
+            assertThat(writeWithRevision(admin, pid, "a.json", invalid, "1").status()).isEqualTo(400);
+            assertThat(readSnapshot(admin, pid, "a.json").dataText("text")).isEqualTo(original);
+        }
+        assertThat(stat(admin, pid, "bad.json").status()).isEqualTo(404);
+    }
+
+    @Test
+    void firstScriptDeliveryIsAtomicAndRetryableAfterOtherEdits() throws Exception {
+        long pid = createProject(admin, "正文原子挂接");
+        String path = "assets/text-1/content.md";
+        String endpoint = "/api/workspaces/files/script";
+        var canvas = put(admin, pid, "a.json", textCanvas("原稿"));
+        var create = new LinkedHashMap<String, Object>(Map.of("projectId", pid, "path", "a.json",
+                "fileId", canvas.dataText("id"), "revision", "1", "nodeId", "text-1", "text", "雨中"));
+        assertThat(writeWithRevision(admin, pid, "a.json", textCanvas("已改名"), "1").status()).isEqualTo(200);
+        assertThat(admin.request("POST", endpoint, create).status()).isEqualTo(409);
+        assertThat(stat(admin, pid, path).status()).isEqualTo(404);
+        create.put("revision", "2");
+        var result = admin.request("POST", endpoint, create);
+        assertThat(result.status()).as(result.raw()).isEqualTo(200);
+        assertThat(readSnapshot(admin, pid, "a.json").dataText("text")).contains("已改名", path);
+        assertThat(readSnapshot(admin, pid, path).dataText("text")).isEqualTo("雨中");
+        create.put("revision", result.dataText("canvasRevision"));
+        create.put("text", "替换");
+        assertThat(admin.request("POST", endpoint, create).status()).isEqualTo(409);
+        assertThat(readSnapshot(admin, pid, path).dataText("text")).isEqualTo("雨中");
+    }
+
+    @Test
+    void canvasAndDirectoryCopiesHaveTheirOwnScriptAndBindings() throws Exception {
+        long pid = createProject(admin, "副本剧本");
+        String original = "assets/text-1/content.md";
+        String doc = """
+                {"toonflowCanvas":true,"viewport":{"x":0,"y":0,"zoom":1},"nodes":[
+                {"id":"text-1","type":"textNode","position":{"x":0,"y":0},"data":{"label":"剧本","textPath":"assets/text-1/content.md"}},
+                {"id":"v","type":"videoGenerationNode","position":{"x":0,"y":0},"data":{"prompt":"@剧本","mentions":[{"sourceId":"text-1","start":0,"end":3}]}}],
+                "edges":[{"id":"edge","source":"text-1","target":"v","sourceHandle":"text","targetHandle":"in"}]}
+                """;
+        assertThat(put(admin, pid, original, "原稿").status()).isEqualTo(200);
+        assertThat(put(admin, pid, "a/scene.json", doc).status()).isEqualTo(200);
+        var paths = new ArrayList<String>();
+        for (String path : List.of("a/scene.json", "a")) {
+            String target = path.equals("a") ? "b" : "b.json";
+            var copy = admin.request("POST", "/api/workspaces/files/copy",
+                    Map.of("projectId", pid, "path", path, "target", target));
+            assertThat(copy.status()).as(copy.raw()).isEqualTo(200);
+            var canvas = new com.fasterxml.jackson.databind.ObjectMapper().readTree(
+                    readSnapshot(admin, pid, path.equals("a") ? "b/scene.json" : target).dataText("text"));
+            String id = canvas.at("/nodes/0/id").textValue();
+            String body = canvas.at("/nodes/0/data/textPath").textValue();
+            assertThat(body).isNotEqualTo(original).isEqualTo("assets/" + id + "/content.md");
+            assertThat(canvas.at("/edges/0/source").textValue()).isEqualTo(id);
+            assertThat(canvas.at("/nodes/1/data/mentions/0/sourceId").textValue()).isEqualTo(id);
+            assertThat(readSnapshot(admin, pid, body).dataText("text")).isEqualTo("原稿");
+            assertThat(put(admin, pid, body, target).status()).isEqualTo(200);
+            assertThat(readSnapshot(admin, pid, original).dataText("text")).isEqualTo("原稿");
+            paths.add(body);
+        }
+        assertThat(put(admin, pid, original, "修改").status()).isEqualTo(200);
+        assertThat(readSnapshot(admin, pid, paths.getFirst()).dataText("text")).isEqualTo("b.json");
+        assertThat(readSnapshot(admin, pid, paths.getLast()).dataText("text")).isEqualTo("b");
+    }
+
+    @Test
+    void addingMentionPreservesUnboundInputUntilExplicitlyResolved() throws Exception {
+        long pid = createProject(admin, "核对旧连线");
+        String original = """
+                {"toonflowCanvas":true,"viewport":{"x":0,"y":0,"zoom":1},"nodes":[
+                {"id":"story","type":"textNode","position":{"x":0,"y":0},"data":{"label":"开场"}},
+                {"id":"still","type":"imageNode","position":{"x":1,"y":0},"data":{"label":"夕阳"}},
+                {"id":"shot","type":"imageGenerationNode","position":{"x":2,"y":0},"data":{"label":"车站"}}],
+                "edges":[{"id":"e","source":"story","sourceHandle":"text","target":"shot","targetHandle":"in"}]}
+                """;
+        var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+        var doc = mapper.readTree(original);
+        var data = (com.fasterxml.jackson.databind.node.ObjectNode) doc.at("/nodes/2/data");
+        data.put("prompt", "@夕阳").putArray("mentions").addObject().put("sourceId", "still").put("start", 0).put("end", 3);
+        var edges = (com.fasterxml.jackson.databind.node.ArrayNode) doc.get("edges");
+        edges.addObject().put("id", "new").put("source", "still").put("sourceHandle", "image")
+                .put("target", "shot").put("targetHandle", "in");
+        assertThat(put(admin, pid, "scene.json", original).status()).isEqualTo(200);
+        assertThat(writeWithRevision(admin, pid, "scene.json", doc.toString(), "1").status()).isEqualTo(200);
+        assertThat(readSnapshot(admin, pid, "scene.json").dataText("text")).isEqualTo(doc.toString());
+        edges.remove(0);
+        assertThat(writeWithRevision(admin, pid, "scene.json", doc.toString(), "2").status()).isEqualTo(200);
+        edges.removeAll();
+        assertThat(writeWithRevision(admin, pid, "scene.json", doc.toString(), "3").status()).isEqualTo(400);
+    }
+
     private static String enc(String value) {
         return URLEncoder.encode(value, StandardCharsets.UTF_8);
     }
@@ -908,7 +1032,7 @@ class WorkspaceFileIntegrationTest extends AbstractServerIntegrationTest {
                 + "&path=" + enc(imagePath), null).status()).isEqualTo(401);
 
         // 其他人在自己的项目中写引用目标项目素材路径的画布：引用只落在本人项目，读取该路径 404，不泄露内容。
-        String foreignCanvas = "{\"toonflowCanvas\":true,\"nodes\":[{\"id\":\"n1\",\"type\":\"imageNode\",\"data\":{\"outputs\":[{\"dataType\":\"IMAGE\",\"value\":{\"url\":\""
+        String foreignCanvas = "{\"toonflowCanvas\":true,\"nodes\":[{\"id\":\"n1\",\"position\":{\"x\":0,\"y\":0},\"type\":\"imageNode\",\"data\":{\"outputs\":[{\"dataType\":\"IMAGE\",\"value\":{\"url\":\""
                 + imagePath + "\",\"mimeType\":\"image/png\"}}]}}],\"edges\":[],\"viewport\":{\"x\":0,\"y\":0,\"zoom\":1}}";
         TestHttp.Response foreignWritten = put(other, otherProjectId, "canvases/引用他人素材.json", foreignCanvas);
         assertThat(foreignWritten.status()).as(foreignWritten.raw()).isEqualTo(200);

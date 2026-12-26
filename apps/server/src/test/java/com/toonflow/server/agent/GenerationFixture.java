@@ -43,8 +43,23 @@ public final class GenerationFixture {
                     files.write(context.projectId(), path, context.userId(), new ByteArrayInputStream(bytes),
                             bytes.length, false, null, null);
                 }
+                if ("checkGeneration".equals(event.name())) {
+                    var prior = files.readSnapshot(context.projectId(), path, null, context.userId());
+                    var doc = mapper.readTree(prior.text());
+                    for (var shot : mapper.valueToTree(event.args().get("jobs"))) {
+                        for (var node : doc.path("nodes")) {
+                            if (node.path("id").equals(shot.get("nodeId"))) {
+                                ((com.fasterxml.jackson.databind.node.ObjectNode) node.path("data"))
+                                        .putObject("generation").put("owner", context.userId()).set("key", shot.get("key"));
+                            }
+                        }
+                    }
+                    byte[] bytes = mapper.writeValueAsBytes(doc);
+                    files.write(context.projectId(), path, context.userId(), new ByteArrayInputStream(bytes),
+                            bytes.length, false, prior.revision(), null);
+                }
                 var saved = files.readSnapshot(context.projectId(), path, null, context.userId());
-                bridge.finishCall(user, ws, event.callId(), saved.revision(), null);
+                bridge.finishCall(user, ws, event.callId(), Map.of("fileId", saved.fileId(), "revision", saved.revision()), null);
             } catch (IOException ex) {
                 throw new UncheckedIOException(ex);
             }

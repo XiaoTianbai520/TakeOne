@@ -234,6 +234,11 @@ public class DeclarativeMediaProviderEngine {
                 if (inputs.modes().isEmpty() || MediaInputs.missingKey(template, model, provider.getConfig())) continue;
                 item.put("mode", inputs.modes());
                 item.put("batch", inputs.batch());
+                var body = MediaInputs.endpoint(template, model).path("body");
+                item.put("negativePromptEnabled", MediaInputs.binds(body, "negativePrompt"));
+                item.put("audioControls", List.of("speed", "volume", "pitch").stream()
+                        .filter(key -> "audio".equals(model.path("type").asText()) && MediaInputs.binds(body, key)).toList());
+                item.put("numericControls", List.of("seed", "steps").stream().filter(key -> MediaInputs.binds(body, key)).toList());
                 result.add(item);
             }
         }
@@ -1055,6 +1060,26 @@ public class DeclarativeMediaProviderEngine {
             input = original.withFrames(replacements);
         }
         ObjectNode fields = objectMapper.createObjectNode().put("prompt", input.prompt()).put("revision", revision);
+        if (input.images().stream().anyMatch(item -> "首帧".equals(item.role()) || "尾帧".equals(item.role()))) {
+            if (!type.equals("video") || !input.audios().isEmpty() || !input.videos().isEmpty()) throw CanvasInput.invalid();
+            for (var item : input.images()) {
+                String key = switch (item.role()) {
+                    case "首帧" -> "firstFrame";
+                    case "尾帧" -> "lastFrame";
+                    default -> throw CanvasInput.invalid();
+                };
+                if (fields.has(key)) throw CanvasInput.invalid();
+                fields.putObject(key).put("path", item.file().url());
+            }
+            boolean first = fields.has("firstFrame"), last = fields.has("lastFrame");
+            var modes = first ? last ? List.of("startEndRequired", "endFrameOptional")
+                    : List.of("singleImage", "endFrameOptional") : List.of("startFrameOptional");
+            var mode = capabilities.modes().stream().filter(item -> modes.contains(item.asText())).findFirst()
+                    .orElseThrow(() -> new BusinessException(400, "当前模型不支持原有的首尾帧用途", null));
+            fields.set("mode", mode);
+            String text = render.apply(((ObjectNode) request).deepCopy().setAll(fields));
+            return new CanvasPreview(fields, text, input.images(), input.videos(), input.audios(), frames, "");
+        }
         if (!input.images().isEmpty()) {
             var images = fields.putArray("images");
             input.images().forEach(image -> images.addObject().put("path", image.file().url()));
@@ -1093,7 +1118,8 @@ public class DeclarativeMediaProviderEngine {
         var texts = new ArrayList<String>();
         var vars = new LinkedHashMap<String, Object>();
         for (String key : List.of("prompt", "modelId", "mediaType", "ratio", "size", "n", "duration",
-                "resolution", "generateAudio", "voice", "sampleRate", "negativePrompt")) {
+                "resolution", "generateAudio", "voice", "sampleRate", "negativePrompt", "speed", "volume", "pitch",
+                "format", "language", "steps", "seed")) {
             if (payload.has(key)) vars.put(key, objectMapper.convertValue(payload.get(key), Object.class));
         }
         vars.put("model", vars.get("modelId"));
@@ -1135,6 +1161,9 @@ public class DeclarativeMediaProviderEngine {
         MediaInputs.resolve(template, model).requireMatch(type, payload);
         MediaInputs.validateParameters(type, MediaInputs.parameterOptions(template, model), payload);
         JsonNode endpoint = MediaInputs.endpoint(template, model);
+        if (payload.has("canvasInput")) {
+            MediaInputs.requireControls(payload, key -> MediaInputs.binds(endpoint.path("body"), key));
+        }
         // APIMart 的参考视频提交依赖模式数组触发素材审核和参考类型选择。
         if ("apiMart".equals(endpoint.path("inputFormat").asText()) && "video".equals(type)
                 && (!payload.path("images").isEmpty() || !payload.path("videos").isEmpty())

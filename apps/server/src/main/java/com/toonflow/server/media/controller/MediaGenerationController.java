@@ -211,6 +211,17 @@ public class MediaGenerationController {
         return ApiResponse.success(taskService.recoverCanvasTask(access.userId(), access.projectId(), key));
     }
 
+    @GetMapping("/api/ai/media/tasks/shared-result")
+    public ApiResponse<Map<String, Object>> sharedResult(
+            @RequestParam("projectId") long projectId,
+            @RequestParam("path") String path,
+            @RequestParam("fileId") String fileId,
+            @RequestParam("nodeId") String nodeId,
+            HttpServletRequest request) throws IOException {
+        ProjectAccess access = workspaceGuard.requireProject(projectId, request);
+        return ApiResponse.success(taskService.sharedResult(access, path, fileId, nodeId));
+    }
+
     /** 新增：GET /api/ai/media/tasks/{id} — 查询单个异步任务进度与产物。 */
     @GetMapping("/api/ai/media/tasks/{id}")
     public ApiResponse<MediaGenerationTask> getTask(@PathVariable("id") String id, HttpServletRequest request) {

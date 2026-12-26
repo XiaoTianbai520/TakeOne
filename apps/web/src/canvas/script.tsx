@@ -1,4 +1,3 @@
-import axios from "axios";
 import { lazy, Suspense } from "react";
 import { isNodeOutput } from "@/nodes/nodeCore/values";
 import { useCanvas, useEditor, type CanvasEditor } from "./editor";
@@ -36,22 +35,8 @@ async function openBody(editor: CanvasEditor, id: string, path: string, signal: 
   if (expectedFileId) throw new Error("交付正文引用已移除");
   // 仅无引用的节点需要首次创建正文。已有引用即使读取失败也不能创建空文件代替。
   const text = inlineText(node);
-  try {
-    await files.write(path, text, true, signal);
-  } catch (error) {
-    if (!axios.isAxiosError(error) || error.response?.status !== 409 || error.response.data?.data?.code !== "EEXIST") throw error;
-  }
-  const snapshot = await files.readTextSnapshot(path, {signal});
-  if (snapshot.text !== text) throw new Error("正文版本冲突，请重新打开画布");
-  signal.throwIfAborted();
-  editor.edit(current => ({ ...current, nodes: current.nodes.map(item => {
-    if (item.id !== id) return item;
-    const { textSnapshot, outputs, ...data } = item.data ?? {};
-    const remaining = outputs && typeof outputs === "object" ? Object.fromEntries(Object.entries(outputs).filter(([key]) => key !== "text")) : {};
-    return { ...item, data: { ...data, textPath: path, outputs: remaining } };
-  }) }));
-  if (!await editor.flush()) throw new Error(store.getState().error);
-  return snapshot;
+  const created = await editor.createScript(id, text, signal);
+  return files.readTextSnapshot(path, { signal, expectedFileId: created.fileId, expectedRevision: created.revision });
 }
 
 export function ScriptDialog() {

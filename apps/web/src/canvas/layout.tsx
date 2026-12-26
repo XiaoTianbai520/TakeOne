@@ -1,9 +1,9 @@
 import { Graph, layout, type GraphLabel, type NodeLabel } from "@dagrejs/dagre";
 import { Button } from "@heroui/react";
-import { getViewportForBounds, useReactFlow, useStore } from "@xyflow/react";
+import { getViewportForBounds, useStore, type ReactFlowInstance } from "@xyflow/react";
 import { Network } from "lucide-react";
 import { useState } from "react";
-import { useEditor } from "./editor";
+import { useEditor, type CanvasEditor } from "./editor";
 import type { CanvasDocument, CanvasNode } from "./files";
 
 function arrange(document: CanvasDocument, measure: (id: string) => { width?: number; height?: number } | undefined) {
@@ -40,19 +40,27 @@ function arrange(document: CanvasDocument, measure: (id: string) => { width?: nu
   return { nodes, bounds: { x: 0, y: 0, width: graph.graph().width!, height: graph.graph().height! } };
 }
 
+export async function positionView(editor: CanvasEditor, flow: ReactFlowInstance, width: number, height: number, ids?: string[]) {
+  const document = editor.store.getState().document;
+  if (!document.nodes.length || !flow.viewportInitialized || !width || !height) throw new Error("画布尚未就绪");
+  const { nodes, bounds } = ids
+    ? { nodes: document.nodes, bounds: flow.getNodesBounds(ids.length ? ids : document.nodes.map(node => node.id)) }
+    : arrange(document, id => flow.getInternalNode(id)?.measured);
+  if (!bounds.width || !bounds.height) throw new Error("节点尺寸尚未就绪");
+  const viewport = getViewportForBounds(bounds, width, height, 0.05, 1, "80px");
+  editor.edit(current => ({ ...current, nodes, viewport }), !ids);
+  await flow.setViewport(viewport);
+}
+
 export function AutoLayout() {
-  const { edit, store } = useEditor();
-  const flow = useReactFlow();
+  const { store } = useEditor();
   const ready = useStore(state => state.nodeLookup.size > 0);
-  const width = useStore(state => state.width);
-  const height = useStore(state => state.height);
   const [error, report] = useState("");
-  function run() {
+  async function run() {
     try {
-      const { nodes, bounds } = arrange(store.getState().document, id => flow.getInternalNode(id)?.measured);
-      const viewport = getViewportForBounds(bounds, width, height, 0.05, 1, "80px");
-      edit(current => ({ ...current, nodes, viewport }), true);
-      void flow.setViewport(viewport);
+      const view = store.getState().view;
+      if (!view) throw new Error("请打开目标画布");
+      await view.arrange();
       report("");
     } catch {
       report("无法自动布局，请检查编组和连线后重试");

@@ -38,7 +38,7 @@ public class GenerationInputs {
         this.storage = storage;
     }
 
-    private record Source(String fileId, int index, String id, String name, String category, String description) {}
+    private record Source(String fileId, int index, String id, String name, String category, String description, boolean fileInput) {}
     private record Content(String key, String mime, long size, String sha, Long duration) {}
 
     @Transactional
@@ -49,6 +49,13 @@ public class GenerationInputs {
                 SELECT user_id FROM workspace_project_member WHERE project_id=? AND user_id=? FOR SHARE
                 """, Long.class, task.getProjectId(), task.getUserId()).isEmpty()) throw missing();
         if (canvas == null) {
+            // 无提及的助手请求也必须锁定已落盘的节点恢复标记，禁止在替换画布后入队。
+            var snapshot = task.getGenerationSnapshot();
+            if (snapshot != null && snapshot.path("canvasTarget").isObject()) {
+                var target = snapshot.get("canvasTarget");
+                media.lockFile(target.get("fileId").textValue(), task.getProjectId(),
+                        target.get("path").textValue(), target.get("revision").longValue());
+            }
             holdFileInputs(task);
             return;
         }
@@ -60,7 +67,8 @@ public class GenerationInputs {
             String id = node.get("id").textValue();
             var subject = node.at("/data/subject");
             Source source = new Source(canvas.fileId(), index++, id, CanvasMedia.label(node),
-                    subject.path("category").textValue(), subject.path("description").textValue());
+                    subject.path("category").textValue(), subject.path("description").textValue(),
+                    canvas.data().path("fileInputs").valueStream().anyMatch(item -> id.equals(item.path("sourceId").textValue())));
             int part = 0;
             if (source.category() != null) {
                 // 从锁定的主体顺序出发，保留未发送音色和被帧代替的原视频。按用途匹配，不能按字节去重。
@@ -133,7 +141,7 @@ public class GenerationInputs {
             for (var ref : items) {
                 String path = ref.path("path").asText("");
                 var source = new Source(null, ordinal++, UUID.randomUUID().toString(),
-                        path.substring(path.lastIndexOf('/') + 1), null, null);
+                        path.substring(path.lastIndexOf('/') + 1), null, null, true);
                 hold(task, source, 0, kind, role, kind.equals("image") ? ++image : ++count,
                         new CanvasInput.File(path, null));
             }
@@ -190,7 +198,7 @@ public class GenerationInputs {
                 INSERT INTO generation_reference(task_id,source_path,canvas_file_id,source_id,ordinal,name,category,
                     description,part_index,kind,role,input_index,keyframe,object_key,mime_type,size_bytes,sha256,duration_ms)
                 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
-                """, task.getId(), path, source.fileId(), source.id(), source.index(), source.name(), source.category(),
+                """, task.getId(), path, source.fileInput() ? null : source.fileId(), source.id(), source.index(), source.name(), source.category(),
                 source.description(), part, kind, role, input, keyframe, content.key(), content.mime(),
                 content.size(), content.sha(), content.duration());
     }

@@ -4,7 +4,7 @@ import type { MediaModel, MediaMode } from "../mediaModels";
 import { errorText, request, useUser } from "../session";
 import { useCanvas, useEditor } from "./editor";
 import type { CanvasNode } from "./files";
-import { promptOf } from "./mentions";
+import { fileInputs, promptOf } from "./mentions";
 
 type Reference = { sourceId: string; name: string; file: NodeMediaValue; role: string };
 type Preview = {
@@ -29,18 +29,22 @@ export function useReferenceInput(node: CanvasNode, model: MediaModel | undefine
   const { id } = useUser();
   const editor = useEditor();
   const revision = useCanvas(state => state.status === "saved" ? editor.revision() : null);
-  const incoming = useCanvas(state => state.document.edges.some(edge => edge.target === node.id));
   const { prompt, mentions } = promptOf(node);
-  const enabled = (model?.protocol === "comfyui" || model?.type === "image" || model?.type === "video" && !!mentions.length) && !!prompt.trim();
+  const files = fileInputs(node);
+  const incoming = useCanvas(state => state.document.edges.some(edge =>
+    edge.target === node.id && !files.some(item => item.sourceId === edge.source) && !mentions.some(item => item.sourceId === edge.source)));
+  const enabled = !!model && !!prompt.trim();
   const data = { projectId: editor.files.projectId, mediaType: model?.type,
     providerId: model?.providerId, modelId: model?.modelId, ...parameters,
     canvasInput: { path: editor.path, revision, nodeId: node.id } };
   const preview = useQuery({
     queryKey: ["canvasInput", id, data, model?.workflowVersionId],
     queryFn: ({signal}) => request<Preview>({url:"/api/ai/media/preview", method:"POST", data, signal}),
-    enabled: enabled && !!revision,
+    enabled: enabled && !!revision && !incoming,
     gcTime: 0,
   });
+  if (incoming) return {fields:{prompt, mode:"text"}, images:[], videos:[], audios:[], frames:[], text:prompt,
+    problem:"请核对未绑定连线，添加提及或断开连线"};
   if (enabled && revision && preview.data) {
     if (model?.protocol === "comfyui" && preview.data.fields.revision !== model.workflowVersionId) {
       return { ...preview.data, problem: "工作流已更新，请重新打开编辑器核对版本和参数" };

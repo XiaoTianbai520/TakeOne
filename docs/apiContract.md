@@ -134,20 +134,20 @@ export interface ApiResponse<T = unknown> {
 
 主助手和子助手都由生成工具发起确认。普通提问工具 `askUser` 的回答不能授权生成。
 
-1. `POST /api/agent` 的 `canvas.id` 绑定本次发送时的画布相对路径。生成工具通过 `canvasCall` 的 `prepareGeneration` 写入各镜头节点和完整原文，网站保存后经 `POST /api/agent/canvasResult` 返回版本。服务端按发起人的项目权限重新读取并核对。
+1. `POST /api/agent` 的 `canvas.id` 绑定本次发送时的画布相对路径。生成工具通过 `canvasCall` 的 `prepareGeneration` 写入各镜头节点和完整原文，网站保存后经 `POST /api/agent/canvasResult` 返回画布身份与版本。服务端按发起人的项目权限重新读取并核对。
 2. `question` 帧的 `generation` 数组逐镜头包含 `nodeId`、`mediaType`、`providerId`、`modelId`、`modelLabel`、`parameters`、`count` 与 `prompt`。卡片由服务端生成。图片按请求张数计，视频和音频每段计一次。次数仅表示规模。
-3. `POST /api/agent/answer` 按当前账号、项目和 `callId` 消费待确认问题。只有 `answer: "确认生成"` 允许继续。拒绝、取消、跳过或重复提交不会发起新调用。再次保存并核对版本、原文、模型和参数，变化时须重新确认。
-4. 同意后每个镜头用独立幂等键提交。服务端通过 `generationSubmitted` 将键与节点 ID 关联，工具等待真实终态。重新打开画布只按键查询。拒绝或取消后已写入的草稿仍可编辑。
+3. `POST /api/agent/answer` 按当前账号、项目和 `callId` 消费待确认问题。只有选择本次问题的确认选项（涉及关键帧时为「确认使用关键帧并生成」）才允许继续。拒绝、取消、跳过或重复提交不会发起新调用。再次保存并核对版本、原文、模型和参数，变化时须重新确认。
+4. 同意后服务端发起 `checkGeneration({fileId,revision,jobs:[{nodeId,key}]})`。客户端先保存并核对原版本，将本批各镜头的 `generation:{owner,key}` 一次写入画布后返回文件身份和新版本。服务端核对除标记外的全部内容未变，逐项入队并在同一事务绑定画布文件和节点。中断后重新打开画布只查状态，未入队的镜头须主动重试。拒绝或取消后已写入的草稿仍可编辑。
 
 
 ---
 
 ### 1.7 画布实时双向受控桥协议（`canvasCall` Loop）
 
-普通对话把画布操作绑定到发送时的编辑器。读取、写入剧本、准备生成、组装主体和合成按以下回路同步。自主任务按服务端保存的画布身份和版本执行。
+普通对话把画布操作绑定到发送时的编辑器。通过 `getCanvas`、`findCanvasNodes`、`getCanvasNodes`、`getCanvasEdges` 和 `getNodeTools` 查询。用 `addNode` 建立文本节点，`nodeTools` 调用 `node:setText`。整理操作包括 `moveNodes`、`renameNodes`、`selectNodes`、`fitCanvas` 和 `arrangeCanvas`。移动、改名、布局共用编辑器的冲突检查与撤销历史。读取、写入剧本、准备生成、组装主体和合成按以下回路同步。自主任务按服务端保存的画布身份和版本执行。
 
 1. 服务端 `AgentExecutionService` 在 `POST /api/agent` 的 NDJSON 流中下发扁平事件 `{"type":"canvasCall","callId":"...","name":"...","args":{...}}`，并通过 `CanvasCallBridge` 在内存中挂起 `callId` 对应的 `CompletableFuture`（超时时间：**`300,000ms` / 5 分钟**）。
-2. 前端按 `name` 处理当前操作。需要写入时先保存并检查冲突。`prepareGeneration`、`checkGeneration` 与 `generationSubmitted` 负责准备、复核与关联任务，只有服务端能提交助手生成。`prepareSubject` 与 `prepareComposition` 返回文件身份和版本，服务端复核后执行。
+2. 前端按 `name` 处理当前操作。需要写入时先保存并检查冲突。`prepareGeneration` 和 `checkGeneration` 负责准备、复核与关联任务，只有服务端能提交助手生成。`prepareSubject` 与 `prepareComposition` 返回文件身份和版本，服务端复核后执行。
 3. 前端调用 `POST /api/agent/canvasResult` 提交 `{ projectId, callId, result }`（若失败则提交 `error`），唤醒 `CanvasCallBridge` 继续后续推理。
 
 ---
@@ -405,6 +405,10 @@ Web 经 `/api/*` 调用 Java 服务。账号、个人设置、项目、技能、
 - **请求体**：`application/octet-stream`（原始二进制字节流，上限 `100MB`）。
 - 成功时 `data` 包含 `{id,path,name,kind,mimeType,sizeBytes,revision,sha256}`，下一次保存使用返回的新版本。
 - **错误处理**：`400` 参数冲突（如同时传 `exclusive="true"` 与 `expectedRevision`）或非合法 UTF-8；`403` 越界；`404` 父目录不存在；`409` `EEXIST` 或 `FILE_VERSION_CONFLICT`；`413` 超过 100MB。
+
+首次写剧本用 `POST /api/workspaces/files/script`，提交 `{projectId,path,fileId,revision,nodeId,text}`。服务端在同一事务中检查画布身份和版本、独占创建正文并挂接文本节点。返回 `{fileId,revision,canvasRevision}`，前两项属于正文。既有正文按文件身份和版本修改。
+
+从作品恢复草稿时，显式项目文件参考按原顺序存入生成节点的 `data.fileInputs: {sourceId,role}[]`。每项绑定一份独立副本及对应入线，保留参考图、参考视频、参考音频、首帧或尾帧用途，不改变提示词。断开入线同时解除该项。
 
 #### 3.2.7 `POST /api/workspaces/files/mkdir`
 - **服务归属**：Spring Boot 3 (`apps/server`)
@@ -915,13 +919,13 @@ Web 经 `/api/*` 调用 Java 服务。账号、个人设置、项目、技能、
 
 #### 3.5.1 `POST /api/agent`
 - **服务归属**：Spring Boot 3（`apps/server`）
-- **用途**：发起主 Agent 流式对话推理（支持多模态图片附件、`@` 引用画布/节点/资产、重发历史消息、动态注入当前打开画布的 `node:*` 工具集，以及流式输出思考过程、工具调用、子 Agent 状态与 `askUser` 提问）。
+- **用途**：发起主 Agent 流式对话推理（支持多模态图片附件、`@` 引用画布/节点/资产、重发历史消息、通过 `getNodeTools` 发现绑定画布的 `node:setText` 参数，以及流式输出思考过程、工具调用、子 Agent 状态与 `askUser` 提问）。
 - **请求体（`application/json`）**：
   | 字段名 | 类型 | 必填 | 校验规则与说明 |
   | :--- | :--- | :--- | :--- |
   | `prompt` | `string` | 是 | 用户输入文本（当存在非空 `attachments`、非空 `mentions` 或 `resendFrom` 时允许为空字符串 `""`，否则 `trim` 后非空） |
   | `projectId` | `number` | 是 | 正整数项目 ID |
-  | `attachments` | `Array<{ name: string, path: string, mimeType: string }>` | 否 | 最多 `20` 个项目文件附件（每项 `path` 为工作区相对路径，图片体积 <= 20MB） |
+  | `attachments` | `Array<{ name: string, path: string, mimeType: string, fileId: string, revision: string }>` | 否 | 最多 `20` 个项目文件附件（每项 `path` 为工作区相对路径，图片体积 <= 20MB） |
   | `mentions` | `AgentMention[]` | 否 | 最多 `20` 个 `@` 引用对象（联合类型：`canvas` \| `node` \| `output` \| `asset`） |
   | `searchGrant` | `object` | 否 | 本次任务临时扩展的搜索来源，见 3.5.11 |
   | `providerId` | `string` | 是 | 语言模型供应商 ID |
@@ -929,7 +933,7 @@ Web 经 `/api/*` 调用 Java 服务。账号、个人设置、项目、技能、
   | `thinkingLevel` | `"off" \| "low" \| "medium" \| "high"` | 否 | 深度思考等级 |
   | `sessionFile` | `string` | 否 | 会话标识，正则 `/^[\w-]+\.jsonl$/`；省略时自动创建新会话 |
   | `resendFrom` | `string` | 否 | 历史消息条目 ID，长度 `1..128`；传入时将该条目及其后续记录标记删除并重新推理 |
-  | `canvas` | `{ id: string, tools: CanvasNodeTool[] }` | 否 | 当前打开画布绑定的节点工具集（最多 `1000` 个工具，`name` 正则 `/^node:[a-z][a-zA-Z0-9]*$/`） |
+  | `canvas` | `{ id: string, tools?: CanvasNodeTool[] }` | 否 | 发送时画布相对路径。当前 Web 仅传 id，动态节点工具名称只支持 `node:setText` |
 - **响应协议（NDJSON `application/x-ndjson; charset=utf-8`）**：
   - 每行输出一个 `AgentEvent` JSON 对象（20s `\n` 保活心跳）：
     ```ts
@@ -1115,9 +1119,9 @@ Web 经 `/api/*` 调用 Java 服务。账号、个人设置、项目、技能、
 
 `ask` 表示仅在明确要求时，`allow` 允许主动检索，`project` 限本项目，`all` 限本人仍有权访问的项目。`searchGrant` 只带本次明确扩大的来源，不修改账号偏好。搜索授权不能代替放入、分享或删除确认。
 
-- `POST /api/agent/tasks` 传 `{projectId,path,revision,providerId,modelId,prompt,idempotencyKey,limits,thinkingLevel?,sessionFile?,searchGrant?}`。`path` 为画布 JSON 相对路径。幂等键用小写 UUID。`limits` 同时包含 `image`、`video` 和 `audio`，每项为非负整数或 `"unlimited"`。返回任务 UUID。同键同一请求返回原任务，不能重复授权。
+- `POST /api/agent/tasks` 传 `{projectId,path,fileId,revision,providerId,modelId,prompt,idempotencyKey,limits,thinkingLevel?,sessionFile?,searchGrant?}`。`path` 为画布 JSON 相对路径。幂等键用小写 UUID。`limits` 同时包含 `image`、`video` 和 `audio`，每项为非负整数或 `"unlimited"`。返回任务 UUID。同键同一请求返回原任务，不能重复授权。
 - `GET /api/agent/tasks?projectId=…` 查询本人项目内的任务，含 `path`、`status`、`summary`、`limits`、`steps` 和 `actions`。生成步骤与画布操作分开。`awaitingQuota` 区分等待次数与其他暂停原因。关页后服务端继续，重开只查进度。
-- `POST /api/agent/tasks/{id}/extend` 传 `{projectId,mediaType,amount,idempotencyKey}`。每次追加一种媒体的正整数次数。相同操作用同一 UUID 重放，仅恢复等待该类次数的步骤。主助手与子助手并发共享同一授权。新提交按请求产物数计次，已提交后失败再发起计新次数，校验失败、预览和查询不计。
+- `POST /api/agent/tasks/{id}/extend` 传 `{projectId,mediaType,amount,idempotencyKey}`。每次追加一种媒体的正整数次数。相同操作用同一 UUID 重放，只为等待该类次数的步骤预留新增次数，沿用原节点和请求键。恢复成功后读取执行记录继续组装与下游镜头，重复规划的同一有效请求复用原结果。主助手与子助手并发共享同一授权。新提交按请求产物数计次，已提交后失败再发起计新次数，校验失败、预览和查询不计。
 - `POST /api/agent/tasks/{id}/stop?projectId=…` 阻止后续调用，已提交项展示真实终态。停止和追加成功均返回任务 UUID。所有操作按当前会话、任务身份和项目权限校验。
 
 ### 3.6 多模态生成、声明式媒体供应商与异步任务
@@ -1149,7 +1153,7 @@ Web 经 `/api/*` 调用 Java 服务。账号、个人设置、项目、技能、
 - **服务归属**：Spring Boot 3（`apps/server`）
 - **用途**：获取所有已启用媒体供应商下的可用媒体模型列表及其扁平参数约束字段（供画布图片/视频/音频生成节点渲染动态表单）。
 - **请求参数**：无。
-- **响应结构（`200 OK`）**：`data: MediaModelItem[]`（每项包含 `providerId`、`providerLabel`、`modelId`、`label`、`type: "image" | "video" | "audio"`，以及按类型可选的扁平约束字段：`mode`、`durationResolutionMap`、`audio`（视频模型），`imageSizes`、`imageRatios`（图片模型），`voices`（音频模型）；节点表单直接消费扁平字段，不返回嵌套 `rules` 键）。
+- **响应结构（`200 OK`）**：`data: MediaModelItem[]`（每项包含 `providerId`、`providerLabel`、`modelId`、`label`、`type: "image" | "video" | "audio"`，以及按类型可选的扁平约束字段：`mode`、`durationResolutionMap`、`audio`（视频模型），`imageSizes`、`imageRatios`（图片模型），`voices`（音频模型）；另含 `negativePromptEnabled`、`audioControls`、`numericControls` 等实际参数能力，节点表单直接消费扁平字段，不返回嵌套 `rules` 键）。
 
 #### 3.6.3 `POST /api/ai/media/generate`
 - **服务归属**：Spring Boot 3（`apps/server`）
@@ -1167,7 +1171,7 @@ Web 经 `/api/*` 调用 Java 服务。账号、个人设置、项目、技能、
     | `images` | `Record<string, string[]>` | 否 | 参考图槽位映射（最多 32 个槽位，每槽位最多 32 张工作区相对路径图片） |
     | `ratio` | `string` | 否 | 画面比例，`trim` 后长度 `1..64` |
   - **`mediaType === "image"` 专属可选字段**：
-    - `size?: string (1..64)`、`count?: int (1..100)`、`seed?: int`、`guidanceScale?: number (0..100)`、`steps?: int (1..500)`、`style?: string (1..200)`、`strength?: number (0..1)`、`enhancePrompt?: boolean`、`transparent?: boolean`、`optimizePromptMode?: string (1..64)`、`watermark?: boolean`、`negativePrompt?: string (max 100000)`。
+    - `size?: string (1..64)`、`n?: int (1..100)`、`seed?: int`、`guidanceScale?: number (0..100)`、`steps?: int`、`style?: string (1..200)`、`strength?: number (0..1)`、`enhancePrompt?: boolean`、`transparent?: boolean`、`optimizePromptMode?: string (1..64)`、`watermark?: boolean`、`negativePrompt?: string (max 100000)`。
   - **`mediaType === "video"` 专属可选字段**：
     - `resolution?: string (1..64)`、`duration?: number (0 < d <= 3600)`、`fps?: int (1..240)`、`seed?: int`、`motionStrength?: number (0..100)`、`cameraMotion?: string (1..128)`、`style?: string (1..200)`、`loop?: boolean`、`generateAudio?: boolean`、`watermark?: boolean`、`camerafixed?: boolean`、`negativePrompt?: string (max 100000)`、`videos?: Record<string, string[]>`、`audios?: Record<string, string[]>`。
   - **`mediaType === "audio"` 专属可选字段**：
@@ -1331,7 +1335,7 @@ Web 经 `/api/*` 调用 Java 服务。账号、个人设置、项目、技能、
 
 - 返回 `{fields,text,images,videos,audios,frames,problem}`。媒体项含 `sourceId,name,role,file`。同一副本按首次出现的顺序传一组参考，重复提及的原文保留。每个图片主体发送主图和全部辅助图。生图不使用音色。视频需要启用音轨、明确 `speakers` 中的角色且模型支持专属音色。
 - 视频主体优先使用原片。仅支持图片参考的生图模型可返回临时关键帧 `{sourceId,name,sha256,jpeg}`，手动提交用 `confirmedFrames:[{sourceId,sha256}]` 明确确认。预览不入队、不计次。
-- 异步提交携带同一 `canvasInput` 及预览解析字段。服务端重新核对权限、画布版本、模型能力、参数、参考与工作流版本。非空 `problem` 或失效引用须先处理。不能通过删减参考或替换模型绕过校验。历史原文取提交时的节点原文，禁止用解析后的输入、私人聊天内容或完成时的新正文替代。
+- 纯文字的图片、视频和音频也需预览。异步提交携带同一画布目标和当前保存版本的 `canvasInput`、预览解析字段和所用模型或工作流版本 `revision`。反向提示词 `negativePrompt`、语速 `speed`、音量 `volume`、音调 `pitch`、种子 `seed`、采样步数 `steps` 按模型实际绑定校验。服务端重新核对权限、画布版本、模型能力、参数、参考与工作流版本。非空 `problem` 或失效引用须先处理。不能通过删减参考或替换模型绕过校验。历史原文取提交时的节点原文，禁止用解析后的输入、私人聊天内容或完成时的新正文替代。
 
 #### 3.6.15 `POST /api/ai/media/tasks`
 
@@ -1345,6 +1349,8 @@ Web 经 `/api/*` 调用 Java 服务。账号、个人设置、项目、技能、
 ##### 按幂等键恢复画布任务
 
 `GET /api/ai/media/tasks/by-key?projectId=…&idempotencyKey=…` 只查询当前成员本人在指定项目发起的画布或助手生成任务。未找到匹配记录时返回 `404`。成功时返回任务 ID、类型、状态与进度、结果路径及素材引用、排队与取消状态、工作流版本及错误信息。查询不会新建或重新提交任务，不返回请求载荷和工作流定义。
+
+`GET /api/ai/media/tasks/shared-result?projectId=…&path=…&fileId=…&nodeId=…` 只同步本项目共享节点的结果。服务端从当前文件取发起人及幂等键，核对任务提交时保存的项目、画布文件、节点和媒体类型。文件身份不一致返回 409，缺失绑定返回 404。成功时只返回 `mediaType` 和 `status`（运行中统一为 `running`），已完成时另含 `resultFiles` 和 `resultAssets`。不含私人配置、任务 ID、取消操作、排队及错误信息。
 
 #### 3.6.16 `GET /api/ai/media/tasks/{id}`
 
@@ -1708,12 +1714,12 @@ Web 经 `/api/*` 调用 Java 服务。账号、个人设置、项目、技能、
 - `references[]` 中的 `{sourceId,name,kind,category,description,parts}` 对应当时的直接参考。主体完整保留。`parts[]` 含 `kind,mimeType,durationMs,role,inputIndex,keyframe`。`inputIndex` 按媒体类型从 1 编号，`null` 表示没有送入该次模型。用于生图的关键帧附在相应主体下。
 - `GET /assets/{id}/references/{ordinal}/{index}?version=…` 按作品版本和两个从 0 开始的序号读取参考与组成，支持 Range。读取权来自作品，不能借此读取原来源或递归上游。
 - `POST /saved` 传 `{folderId?,idempotencyKey,sources:[{id,version,name}]}`。核对每个来源及版本，整批写入个人副本，返回条目数组。保存作品只增加结果卡和关联的直接参考。`POST /saved/from-reference` 传 `{reference:{id,version,ordinal},folderId?,name}` 单独保存普通参考。
-- `POST /subjects` 传 `{projectId,path,expectedRevision,nodeId,name,folderId?,replace?}` 从已保存画布另存完整主体。`POST /subjects/from-reference` 传 `{reference:{id,version,ordinal},name,folderId?,replace?}` 从作品保存。重名改名或显式提供 `replace:{id,version,confirm:true}`，不影响其他副本。`PATCH /subjects/{id}` 用 `{expectedVersion,name,folderId}` 整理。`GET /subjects/{id}/parts/{index}?version=…` 读取组成。
+- `POST /subjects` 传 `{projectId,path,expectedUserId,expectedFileId,expectedRevision,nodeId,name,folderId?,replace?}` 从已保存画布另存完整主体。`POST /subjects/from-reference` 传 `{reference:{id,version,ordinal},name,folderId?,replace?}` 从作品保存。重名改名或显式提供 `replace:{id,version,confirm:true}`，不影响其他副本。`PATCH /subjects/{id}` 用 `{expectedVersion,name,folderId}` 整理。`GET /subjects/{id}/parts/{index}?version=…` 读取组成。
 - 个人主体先 `POST /subjects/{id}/delete-confirmation` 获取影响和令牌。取消用 `POST /subjects/{id}/delete-confirmation/{token}/cancel`，确认用 `DELETE /subjects/{id}?expectedVersion=…&confirm=true&confirmationToken=…`。其他素材用 3.9.1.4 的流程。删除仅释放当前记录持有，其他合法副本、快照、撤销期和在途任务仍受保护。
 
 #### 3.9.3 画布放入与编辑
 
-1. `POST /api/asset-library/placements/prepare` 传 `{projectId,path,create,expectedRevision?,idempotencyKey,sources}`。目标为项目内 JSON 画布。新建时省略版本，编辑已有画布时传读取的版本。幂等键由 1–128 个字母、数字、下划线、点、冒号或短横线组成。
+1. `POST /api/asset-library/placements/prepare` 传 `{projectId,path,create,expectedFileId?,expectedRevision?,idempotencyKey,sources}`。目标为项目内 JSON 画布。新建时省略文件身份与版本，编辑已有画布时必须传选择时的文件身份和版本。幂等键由 1–128 个字母、数字、下划线、点、冒号或短横线组成。
 2. 普通添加传 1–100 项 `sources:[{id,version}]`，向已有主体添加时附 `subjectEdit:{targetId,label,subject}`。整份导入、选择作品中的直接参考、恢复草稿三种操作传 `sources:[]`，并分别使用互斥的 `savedSubject:{id,version,targetId?}`、`reference:{id,version,ordinal}` 或 `draft:{id,version}`。
 3. 预检返回 `{token,projectName,path,memberCount,sharing,names,references,members}`。显示目标与随附参考，在需要分享时明确告知可见成员。取消不写画布。确认后 `POST /api/asset-library/placements` 传 `{token,confirm:true}`，服务端锁定并复核权限、来源版本、目标文件身份及成员范围。成功返回 `{projectId,path,revision,nodeIds}`。重放同一次操作使用同一令牌，重新主动添加使用新幂等键。
 4. 每次主动添加产生独立节点，名称冲突时使用可用数字后缀。恢复草稿重新绑定提及并保留原文、直接参考和可复用参数，不自动生成。复制原始提示词只复制纯文本。
