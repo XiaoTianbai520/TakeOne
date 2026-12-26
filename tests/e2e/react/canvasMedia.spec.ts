@@ -82,3 +82,78 @@ test("媒体节点与上传详情使用同一段音频波形定位", async ({ pa
   await page.screenshot({ path: ".tmp/react/wave.png", animations: "disabled" });
   expect(await count(page)).toBe(1);
 });
+
+test("媒体节点从工具栏、拖放、粘贴、节点和参考位置各收录一次", async ({ page }) => {
+  test.setTimeout(100000);
+  const id = await project(page, "upload_test82");
+  await page.goto("/#/workspace?projectId=" + id);
+  const bytes = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aXe0AAAAASUVORK5CYII=";
+  const stage = page.getByRole("application", { name: "画布" });
+  const dialog = page.getByRole("dialog", { name: "确认添加到画布" });
+  async function pick(buttonName: string, name: string) {
+    const [chooser] = await Promise.all([page.waitForEvent("filechooser"), button(page, buttonName).click()]);
+    await chooser.setFiles({ name, mimeType: "image/png", buffer: Buffer.from(bytes, "base64") });
+  }
+  async function place(total: number) {
+    await dialog.getByRole("button", { name: "确认分享并添加" }).click();
+    await expect(dialog).toHaveCount(0);
+    expect(await count(page)).toBe(total);
+  }
+
+  await expect(button(page, "上传到画布")).toBeVisible();
+  await pick("上传到画布", "工具栏.png");
+  await place(1);
+  await expect(page.getByRole("img", { name: "工具栏" })).toBeVisible();
+  for (const event of ["drop", "paste"] as const) {
+    await stage.evaluate((el, { bytes, event }) => {
+      const transfer = new DataTransfer();
+      transfer.items.add(new File([Uint8Array.from(atob(bytes), char => char.charCodeAt(0))], event + ".png", { type: "image/png" }));
+      el.dispatchEvent(event === "drop"
+        ? new DragEvent(event, { dataTransfer: transfer, bubbles: true, clientX: 240, clientY: 260 })
+        : new ClipboardEvent(event, { clipboardData: transfer, bubbles: true }));
+    }, { bytes, event });
+    await place(event === "drop" ? 2 : 3);
+  }
+  await button(page, "添加图片生成节点").click();
+  await pick("上传节点参考", "节点.png");
+  await place(4);
+  await button(page, "编辑图片生成").click();
+  await pick("上传参考媒体", "参考.png");
+  await place(5);
+  await button(page, "关闭编辑").click();
+  await expect(page.getByText("已保存", { exact: true })).toBeVisible();
+  await page.reload();
+  await expect(stage.locator(".react-flow__node")).toHaveCount(6);
+  await expect(stage.locator(".react-flow__edge")).toHaveCount(2);
+  await button(page, "复制 工具栏").click();
+  await expect(stage.locator(".react-flow__node")).toHaveCount(7);
+  expect(await count(page)).toBe(5);
+});
+
+test("媒体节点批量上传断网重试保留进度，取消分享后可从库复用并查看大图", async ({ page }) => {
+  const id = await project(page, "retry_test82");
+  await page.goto("/#/workspace?projectId=" + id);
+  let attempt = 0;
+  await page.route("**/api/asset-library/my-uploads", async route => {
+    if (route.request().method() === "POST" && ++attempt === 2) await route.abort();
+    else await route.continue();
+  });
+  const [chooser] = await Promise.all([page.waitForEvent("filechooser"), button(page, "上传到画布").click()]);
+  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aXe0AAAAASUVORK5CYII=", "base64");
+  await chooser.setFiles(["风景.png", "海岸.png"].map(name => ({ name, mimeType: "image/png", buffer: png })));
+  await button(page, "重试上传").click();
+  await expect(button(page, "确认分享并添加")).toBeVisible();
+  await button(page, "取消").click();
+  await expect(page.locator(".react-flow__node")).toHaveCount(0);
+  expect(await count(page)).toBe(2);
+  await button(page, "素材库").click();
+  await button(page, "查看 海岸.png").click();
+  await button(page, "添加到画布").click();
+  await button(page, "确认分享并添加").click();
+  await button(page, "查看大图 海岸").click();
+  const image = page.getByRole("dialog", { name: "查看大图" }).getByRole("img", { name: "海岸" });
+  await expect(image).toBeInViewport();
+  await expect(image).toHaveCSS("object-fit", "contain");
+  await page.keyboard.press("Escape");
+  expect(await count(page)).toBe(2);
+});

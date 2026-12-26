@@ -4,7 +4,7 @@ import { Plus } from "lucide-react";
 import { createContext, useContext, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { EditorContext } from "../canvas/editor";
-import { listCanvases, projectFiles } from "../canvas/files";
+import { listCanvases, projectFiles, type CanvasDocument } from "../canvas/files";
 import { useProjects, workspacePath } from "../projects";
 import { errorText, request, useUser } from "../session";
 
@@ -36,10 +36,11 @@ export function PlacementButton({ sources }: { sources: PlacementSource[] }) {
   </>;
 }
 
-export function PlacementDialog({ sources, close, onAdded }: {
+export function PlacementDialog({ sources, close, onAdded, arrange }: {
   sources: PlacementSource[];
   close: () => void;
   onAdded?: (result: Result) => void;
+  arrange?: (document: CanvasDocument, ids: string[]) => CanvasDocument;
 }) {
   const editor = useContext(EditorContext);
   const closeLibrary = useContext(CloseLibrary);
@@ -85,7 +86,8 @@ export function PlacementDialog({ sources, close, onAdded }: {
     report("");
     try {
       const result = await commitPlacement(plan.token);
-      if (editor) await editor.acceptPlacement(plan.expectedRevision!, result.revision);
+      if (editor) await editor.acceptPlacement(plan.expectedRevision!, result.revision,
+        arrange ? document => arrange(document, result.nodeIds) : undefined);
       else {
         sessionStorage.setItem("takeOne.canvas." + user.id + "." + result.projectId, result.path);
         navigate(workspacePath(result.projectId));

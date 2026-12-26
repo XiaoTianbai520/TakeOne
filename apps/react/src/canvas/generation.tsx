@@ -6,6 +6,7 @@ import { useMediaModels, type MediaModel, type MediaType } from "../mediaModels"
 import { useCanvas } from "./editor";
 import type { CanvasNode } from "./files";
 import { candidatesOf, useGenerationTask } from "./generationTask";
+import { MediaUpload } from "./mediaUpload";
 import { MediaPreview } from "./mediaPreview";
 import { avParameters } from "./avParameters";
 
@@ -95,6 +96,7 @@ function Editor({ node, type, job }: Props & { job: Job }) {
           {models.map(item => <option key={modelKey(item)} value={modelKey(item)}>{item.label} · {item.providerLabel}</option>)}
         </select>
       </label>
+      <MediaUpload node={node} />
       <label className="grid gap-2">原始提示词
         <textarea value={prompt} rows={5} className={field + " resize-none leading-6"}
           placeholder={type === "audio" ? "填写台词或描述想要生成的声音" : "描述想要生成的画面"}
@@ -145,6 +147,7 @@ export function Generation({ node, type }: Props) {
   const count = candidatesOf(node, type).length;
   return <div className="nodrag nopan flex items-center justify-between gap-2 px-3 pb-3">
     <span className="truncate text-xs text-muted">{job.status || (count ? count + " 个结果" : "待生成")}</span>
+    <MediaUpload node={node} compact />
     <Button size="sm" variant="secondary" onPress={() => setOpen(true)}><SlidersHorizontal size={14} />编辑{title}</Button>
     {open && <Modal.Backdrop isOpen onOpenChange={setOpen} variant="opaque">
       <Modal.Container placement="center">

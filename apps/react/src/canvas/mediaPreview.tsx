@@ -1,3 +1,4 @@
+import { Modal } from "@heroui/react";
 import { useEffect, useState } from "react";
 import type { NodeMediaValue } from "../../../web/src/nodes/nodeCore/values";
 import { frameLabels, type FrameHandler } from "../media/frame";
@@ -10,6 +11,7 @@ type PreviewProps = {
 };
 
 export function MediaPreview({ file, name, output, thumbnail, nodeId, onFrame }: PreviewProps) {
+  const [expanded, setExpanded] = useState(false);
   const editor = useEditor();
   const { files } = editor;
   const [src, setSrc] = useState<string>();
@@ -23,6 +25,21 @@ export function MediaPreview({ file, name, output, thumbnail, nodeId, onFrame }:
   if (!src) return <>{src === "" ? "媒体读取失败" : "加载中…"}</>;
   if (thumbnail && output === "video") return <video aria-label={name} className="size-full object-contain" src={src} muted />;
   if (thumbnail && output === "audio") return <span>{name}</span>;
+  if (nodeId && output === "image" && !thumbnail) return <>
+    <button type="button" className="nodrag nopan block w-full cursor-zoom-in" aria-label={"查看大图 " + name}
+      onClick={() => setExpanded(true)}>
+      <MediaPlayer src={src} name={name} output={output} />
+    </button>
+    {expanded && <Modal.Backdrop isOpen variant="opaque" onOpenChange={setExpanded}>
+      <Modal.Container placement="center">
+        <Modal.Dialog aria-label="查看大图" className="grid h-[90vh] w-[90vw] max-w-none grid-rows-[auto_minmax(0,1fr)] gap-3">
+          <Modal.CloseTrigger aria-label="关闭大图" />
+          <Modal.Heading className="truncate pr-12">{name}</Modal.Heading>
+          <MediaPlayer src={src} name={name} output={output} expanded />
+        </Modal.Dialog>
+      </Modal.Container>
+    </Modal.Backdrop>}
+  </>;
   return <MediaPlayer src={src} name={name} output={output}
     onFrame={onFrame ?? (nodeId ? createFrameNode(editor, nodeId, name) : undefined)} />;
 }
