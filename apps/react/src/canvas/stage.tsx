@@ -1,3 +1,4 @@
+import { canAddToSubject, completeSubject, connectSubject } from "./subject";
 import { CanvasTools, ViewControls } from "./tools";
 import { Background, ReactFlow, addEdge, type Edge, type NodeChange } from "@xyflow/react";
 import { useMemo, useState } from "react";
@@ -82,13 +83,18 @@ export function CanvasStage({ projectId }: { projectId: number }) {
         if (connection.source === connection.target) return false;
         const source = document.nodes.find(node => node.id === connection.source);
         const target = document.nodes.find(node => node.id === connection.target);
+        if (source?.type === "subjectNode" && !completeSubject(source)) return false;
+        if (target?.type === "subjectNode" && (!source || !canAddToSubject(source, target))) return false;
         const output = source && kind(source)?.output;
         return !!(output && target && connection.sourceHandle === output && connection.targetHandle === "in" &&
           kind(target)?.inputs.includes(output));
       }}
-      onConnect={connection => edit(current => ({
-        ...current, edges: addEdge({ ...connection, id: crypto.randomUUID() }, current.edges),
-      }))} onMoveEnd={(_, viewport) => edit(current => ({ ...current, viewport }))}>
+      onConnect={connection => edit(current => {
+        if (current.nodes.some(node => node.id === connection.target && node.type === "subjectNode")) {
+          return connectSubject(current, connection.source, connection.target);
+        }
+        return { ...current, edges: addEdge({ ...connection, id: crypto.randomUUID() }, current.edges) };
+      }, true)} onMoveEnd={(_, viewport) => edit(current => ({ ...current, viewport }))}>
       <Background gap={22} size={1} color="color-mix(in srgb, var(--foreground) 18%, transparent)" />
     </ReactFlow>
     <CanvasTools projectId={projectId} menu={menu} close={() => setMenu(undefined)} />
