@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.toonflow.server.agent.autonomy.AutonomousStore.Run;
 import com.toonflow.server.agent.tools.GenerationAuthorizationGate.Shot;
+import com.toonflow.server.agent.tools.SubjectAssembly;
 import com.toonflow.server.common.BusinessException;
 import com.toonflow.server.media.entity.MediaGenerationTask;
 import com.toonflow.server.media.service.AutonomousSelection;
@@ -19,15 +20,18 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.UUID;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Transactional;
 
-/** 只允许在授权的同一文件追加节点，回写只更新未被编辑的本次节点。 */
+/** 只读写授权时绑定的同一文件。生成结果只回填未被编辑的本次节点。 */
 @Component
 public class AutonomousCanvas {
     private final WorkspaceFileService files;
     private final ObjectMapper mapper;
     private final AutonomousSelection selection;
+    private final AutonomousStore store;
 
-    public AutonomousCanvas(WorkspaceFileService files, ObjectMapper mapper, AutonomousSelection selection) {
+    public AutonomousCanvas(WorkspaceFileService files, ObjectMapper mapper, AutonomousSelection selection, AutonomousStore store) {
+        this.store = store;
         this.files = files;
         this.mapper = mapper;
         this.selection = selection;
@@ -38,7 +42,7 @@ public class AutonomousCanvas {
 
     Snapshot read(Run run) {
         try {
-            var file = files.readSnapshot(run.project(), run.path(), null, run.user());
+            var file = files.readSnapshot(run.project(), run.path(), null, run.user(), run.fileId(), null);
             var stat = files.stat(run.project(), run.path(), run.user());
             if (!stat.id().equals(run.fileId()) || !stat.sha256().equals(file.sha256())
                     || !(mapper.readTree(file.text()) instanceof ObjectNode doc)
@@ -51,7 +55,7 @@ public class AutonomousCanvas {
         }
     }
 
-    private String save(Run run, Snapshot snapshot) {
+    String save(Run run, Snapshot snapshot) {
         try {
             var file = snapshot.file();
             byte[] content = mapper.writeValueAsBytes(snapshot.document());
@@ -59,6 +63,28 @@ public class AutonomousCanvas {
                     content.length, false, file.revision(), null, run.fileId(), file.sha256()).revision();
         } catch (IOException ex) {
             throw new BusinessException(409, "无法写入当前画布", null);
+        }
+    }
+
+    static String scriptPath(Snapshot snapshot, String id) {
+        if (id == null || id.isBlank() || id.contains("/") || id.contains("\\") || id.equals(".") || id.equals("..")) {
+            throw new IllegalArgumentException("请指定有效的剧本节点");
+        }
+        String path = "assets/" + id + "/content.md";
+        var script = SubjectAssembly.node(snapshot.document(), id);
+        if (!"textNode".equals(script.path("type").textValue()) || !path.equals(script.at("/data/textPath").textValue())) {
+            throw new IllegalArgumentException("请重新读取同一份画布剧本");
+        }
+        return path;
+    }
+
+    TextSnapshotView script(Run run, String path) {
+        try {
+            var script = files.readSnapshot(run.project(), path, null, run.user());
+            if (script.text().isBlank()) throw new IllegalArgumentException("剧本正文为空");
+            return script;
+        } catch (IOException ex) {
+            throw new BusinessException(400, "无法读取当前画布剧本", null);
         }
     }
 
@@ -104,7 +130,7 @@ public class AutonomousCanvas {
         data.put("model", mapper.createArrayNode().add(payload.get("providerId")).add(payload.get("modelId")).toString());
         data.put("modelLabel", selected.problem().isEmpty() ? selected.label() : shot.modelLabel());
         // 无兼容模型时保留完整的原始草稿，禁止继续提交。无授权、缺少画布绑定在写入前已拦截。
-        String revision = save(run, snapshot);
+        String revision = store.draft(run, shot, node, () -> save(run, snapshot));
         selected.requireReady();
         if (payload.get("canvasInput") instanceof ObjectNode ref) ref.put("revision", revision);
         return new Prepared(data, revision, payload, selected.label());
@@ -133,7 +159,10 @@ public class AutonomousCanvas {
         if (!read(run).file().revision().equals(prepared.revision())) throw conflict();
     }
 
-    void publish(Run run, Shot shot, Prepared prepared, MediaGenerationTask result) {
+    // 停止前已提交的结果仍可收取。成员被移除或停用时禁止写回。
+    @Transactional
+    public void publish(Run run, Shot shot, Prepared prepared, MediaGenerationTask result) {
+        store.lockMember(run);
         var snapshot = read(run);
         var matches = snapshot.document().path("nodes").valueStream()
                 .filter(item -> shot.nodeId().equals(item.path("id").textValue())).toList();

@@ -11,6 +11,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.function.Supplier;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
@@ -32,7 +33,82 @@ public class AutonomousStore {
     }
 
     public record View(UUID id, String path, String prompt, String status, String summary, JsonNode limits,
-                       JsonNode steps) {}
+                       JsonNode steps, JsonNode actions) {
+        public View {
+            // 按实际结果汇总，避免依赖模型回复或在追加后显示旧原因。
+            var lines = new ArrayList<String>();
+            if (!summary.isBlank()) lines.add(summary);
+            for (int i = 0; i < steps.size(); i++) {
+                String reason = steps.path(i).path("reason").asText("");
+                if (!reason.isBlank()) lines.add("镜头 " + (i + 1) + " " + reason);
+            }
+            for (var action : actions) lines.add(action.path("name").asText() + " " + action.path("reason").asText());
+            summary = String.join("\n", lines);
+        }
+    }
+
+    // 与停止共用父任务锁，文件的条件写和成功记录一起提交。事务内禁止等待模型。
+    @Transactional
+    public JsonNode edit(Run run, Supplier<JsonNode> change) {
+        lockRunning(run);
+        lockMember(run);
+        var result = change.get();
+        recordAction(run, result);
+        return result;
+    }
+
+    void lockMember(Run run) {
+        if (jdbc.queryForList("""
+                SELECT 1 FROM workspace_project_member m JOIN sys_user u ON u.id=m.user_id
+                WHERE m.project_id=? AND m.user_id=? AND u.status='active' FOR SHARE OF m,u
+                """, Integer.class, run.project(), run.user()).isEmpty()) {
+            throw new BusinessException(403, "任务已停止或项目权限已失效", null);
+        }
+    }
+
+    @Transactional
+    public String draft(Run run, Shot shot, JsonNode node, Supplier<String> save) {
+        lockRunning(run);
+        lockMember(run);
+        jdbc.update("""
+                UPDATE autonomous_step SET draft_hash=sha256(convert_to(?::jsonb::text,'UTF8'))
+                WHERE task_id=? AND request_key=? AND status='running'
+                """, node.toString(), run.id(), shot.key());
+        return save.get();
+    }
+
+    // 清理授权随条件写一起消费。成员撤销清理后不能再次自动清理同一个草稿。
+    boolean claimDraft(Run run, JsonNode node) {
+        return jdbc.update("""
+                UPDATE autonomous_step SET draft_hash=NULL WHERE task_id=? AND node_id=?
+                  AND status='failed' AND draft_hash=sha256(convert_to(?::jsonb::text,'UTF8'))
+                """, run.id(), node.path("id").textValue(), node.toString()) == 1;
+    }
+
+    public boolean voicePending(Run run, List<String> ids) {
+        if (ids == null || ids.isEmpty()) return false;
+        if (ids.size() == 2 && Boolean.TRUE.equals(jdbc.queryForObject("""
+                SELECT EXISTS (SELECT 1 FROM autonomous_step WHERE task_id=? AND media_type='audio'
+                  AND retry_of=? AND node_id=? AND status='failed' AND dispatched_at IS NOT NULL)
+                """, Boolean.class, run.id(), ids.getFirst(), ids.getLast()))) return true;
+        throw new IllegalArgumentException("音色待补需要本次任务中同一原文的首次生成和重试均失败");
+    }
+
+    public void recordAction(Run run, JsonNode result) {
+        jdbc.update("""
+                UPDATE autonomous_task SET actions=actions || jsonb_build_array(?::jsonb)
+                WHERE id=? AND user_id=? AND project_id=? AND status='running'
+                """, result.toString(), run.id(), run.user(), run.project());
+    }
+
+    public void lockScript(Run run, String path, String fileId, String revision) {
+        if (jdbc.queryForList("""
+                SELECT 1 FROM workspace_file WHERE project_id=? AND logical_path=? AND id=?
+                  AND revision::text=? AND deleted_at IS NULL FOR SHARE
+                """, Integer.class, run.project(), path, fileId, revision).isEmpty()) {
+            throw new BusinessException(409, "剧本已有其他修改，请重新读取并调整计划", null);
+        }
+    }
 
     private JsonNode parse(String text) {
         try {
@@ -79,11 +155,17 @@ public class AutonomousStore {
         for (var proposal : proposals) {
             Shot shot = proposal.shot();
             boolean valid = proposal.reason().isEmpty();
+            // 必须先有真实失败记录。同批并发请求、校验失败和等待额度都不能冒充音色重试。
+            String retry = valid && "audio".equals(shot.type()) ? jdbc.queryForList("""
+                    SELECT node_id FROM autonomous_step WHERE task_id=? AND media_type='audio'
+                      AND status='failed' AND dispatched_at IS NOT NULL AND payload->>'prompt'=?
+                    ORDER BY sequence DESC LIMIT 1
+                    """, String.class, run.id(), shot.payload().get("prompt")).stream().findFirst().orElse(null) : null;
             jdbc.update("""
-                    INSERT INTO autonomous_step(task_id,request_key,node_id,media_type,quantity,model_label,payload,status,reason)
-                    VALUES (?,?,?,?,?,?,?::jsonb,?,?)
+                    INSERT INTO autonomous_step(task_id,request_key,node_id,media_type,quantity,model_label,payload,status,reason,retry_of)
+                    VALUES (?,?,?,?,?,?,?::jsonb,?,?,?)
                     """, run.id(), shot.key(), shot.nodeId(), shot.type(), valid ? shot.payload().getOrDefault("n", 1) : 1,
-                    shot.modelLabel(), mapper.valueToTree(shot.payload()).toString(), valid ? "planned" : "failed", proposal.reason());
+                    shot.modelLabel(), mapper.valueToTree(shot.payload()).toString(), valid ? "planned" : "failed", proposal.reason(), retry);
         }
     }
 
@@ -226,7 +308,7 @@ public class AutonomousStore {
     public List<View> list(ProjectAccess access) {
         // 一次快照读取任务和步骤，禁止把供应商载荷、幂等键或其他成员的提示词放入视图。
         return jdbc.query("""
-                SELECT t.id, t.request->>'path' AS path, t.request->>'prompt' AS prompt, t.status, t.summary, t.limits,
+                SELECT t.id, t.request->>'path' AS path, t.request->>'prompt' AS prompt, t.status, t.summary, t.limits, t.actions,
                        coalesce(jsonb_agg(jsonb_build_object(
                            'nodeId',s.node_id,'mediaType',s.media_type,'modelLabel',s.model_label,
                            'status',s.status,'reason',s.reason,'files',s.files,'quantity',s.quantity,'awaitingQuota',s.awaiting_quota,
@@ -236,6 +318,6 @@ public class AutonomousStore {
                 WHERE t.user_id=? AND t.project_id=? GROUP BY t.id ORDER BY t.created_at DESC
                 """, (rs, i) -> new View(rs.getObject("id", UUID.class), rs.getString("path"),
                 rs.getString("prompt"), rs.getString("status"), rs.getString("summary"),
-                parse(rs.getString("limits")), parse(rs.getString("steps"))), access.userId(), access.projectId());
+                parse(rs.getString("limits")), parse(rs.getString("steps")), parse(rs.getString("actions"))), access.userId(), access.projectId());
     }
 }
