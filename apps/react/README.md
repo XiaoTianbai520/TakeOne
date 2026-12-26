@@ -111,3 +111,10 @@
 - canvas/mentions.ts 的 promptOf(node)、mapMentions(input, (item,text) => replacement) 读取与改写绑定区间，返回 null 表示删除该次提及。setPrompt(doc,targetId,{prompt,mentions}) 同步输入边。connectReference(doc,sourceId,targetId) 为拖线添加首次提及，disconnect(doc,edgeId) 处理普通和主体断线。rewriteReferences(doc,sourceId,name?,targetId?) 带 name 改名，省略 name 删除对应提及与输出边。上述操作组合在一次 editor.edit(change,true) 中。
 - canvas/referenceInput.ts 的 referenceInput(doc,node,model) 同时提供 fields、images 和 problem。普通图片按首次提及顺序编号，相同副本只提交一次。支持 HTTP 图片模型的 singleImage 或 multiReference，不兼容的参考保留且阻止提交。其他媒体与完整主体由对应模型适配扩展。
 - 有图片参考时 useGenerationTask 在 flush 成功后给 /api/ai/media/tasks 加上 canvasInput:{path,revision,nodeId}，顶层 prompt 为模型收到的文字，images 为按顺序排列的 {path}。CanvasMentions.validate 在画布写入时校验绑定、区间和边，SubjectPlacement.target 在放入时调用 CanvasMentions.rename。MediaTaskService.createTaskRow 使用 CanvasInput.verify 按授权用户、项目和版本核验实际请求，generationSnapshot 从节点取 originalPrompt 和 mentions。任务、历史和个人副本独立持有完整参考的扩展见生成快照工单。
+
+## 主体上游更新与断连
+
+- 完整主体可直接从右侧端口连到多个生成节点。重新生成或切换上游候选后，主体继续使用原先选中的产物。主体卡片按主图、辅助图、音色或独立视频提示「上游有新结果」。选「保留」会在当前账号的标签页记住这次选择，刷新后仍可点「更新」。更新只替换当前主体中这一项，可一次撤销。音色、视频的新时长不符合要求时不能更新。原型分支 `codex/64-91-prototype` 比较了卡片、浮层和画布底部提示，采用卡片内操作以明确副本归属。
+- 单击连线后点「断开连线」或按 Delete。断开主图或唯一视频会清空主体所有输入、输出及下游绑定提及，保留基本资料和普通文字。重新接入需要重新连出。删除共用源时按各主体中的实际用途分别处理。只断辅助图、音色或单个输出不会影响其他镜头。撤销恢复原有节点、连线和提及位置。
+- 主体组成使用 `completeSubject` 及其中的 `file`，忽略上游当前候选。仅对含 `sourceId` 的项检查更新。画布修改用 `editor.edit(current => updateSubjectReference(current, targetId, pinned, candidateUrl), true)`，传入用户看到的旧引用及 `referenceOf(source).ref.file.url`，自动复核最新绑定。断线和删除统一调用 `disconnect`、`removeAsset`，不改已提交任务或生成历史。
+- V91 的 `canvas_subject_pin` 按画布、上游节点和媒体记录已换下的旧产物绑定。移除后保留 30 分钟，随持有记录释放。它只为恢复已有绑定提供校验依据，不单独授予任何读取权限。测试见 `tests/e2e/react/subjectLinks.spec.ts` 及 `subject.spec.ts` 的上游再生成用例。

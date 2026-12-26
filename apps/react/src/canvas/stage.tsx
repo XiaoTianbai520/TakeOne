@@ -103,7 +103,7 @@ export function CanvasStage({ projectId }: { projectId: number }) {
         event.preventDefault();
         setMenu({ x: event.clientX, y: event.clientY });
       }}
-      deleteKeyCode={null} nodeDragThreshold={0} defaultViewport={document.viewport} onNodesChange={onNodesChange}
+      deleteKeyCode={null} nodeDragThreshold={0} selectNodesOnDrag={false} defaultViewport={document.viewport} onNodesChange={onNodesChange}
       minZoom={0.05} maxZoom={4} isValidConnection={connection => {
         if (connection.source === connection.target) return false;
         const source = document.nodes.find(node => node.id === connection.source);

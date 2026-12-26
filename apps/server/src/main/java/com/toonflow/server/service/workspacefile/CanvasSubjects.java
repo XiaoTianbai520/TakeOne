@@ -57,10 +57,12 @@ public final class CanvasSubjects {
         return refs;
     }
 
+    record Pin(String sourceId, String mediaId) {}
+
     record Holds(Set<String> generated, Map<String, String> frames, Map<String, String> timed) {}
 
     /** 返回需要在本画布持有的本项目生成产物和截帧。普通上传只能引用已确认分享的画布媒体。 */
-    static Holds validate(JsonNode document, Supplier<JsonNode> previous) {
+    static Holds validate(JsonNode document, Supplier<JsonNode> previous, Set<Pin> known, Set<Pin> kept) {
         Map<String, JsonNode> nodes = new HashMap<>();
         Map<String, Map<String, String>> inputs = new HashMap<>();
         Holds holds = new Holds(new HashSet<>(), new HashMap<>(), new HashMap<>());
@@ -127,8 +129,12 @@ public final class CanvasSubjects {
                     else if (fromTask) holds.generated().add(generatedId);
                 } else {
                     // 变更上游选中产物时允许保留旧绑定，也允许复制这一整份主体。
-                    if (pinned == null) pinned = priorReferences(previous.get());
-                    if (!pinned.contains(item)) throw invalid("主体参考与选中产物不符");
+                    var pin = new Pin(sourceId, url.substring(CanvasMedia.PREFIX.length()));
+                    if (!known.contains(pin)) {
+                        if (pinned == null) pinned = priorReferences(previous.get());
+                        if (!pinned.contains(item)) throw invalid("主体参考与选中产物不符");
+                    }
+                    kept.add(pin);
                 }
             }
             if (!incoming.isEmpty()) throw invalid("主体存在未指定用途的输入");
