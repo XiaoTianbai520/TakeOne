@@ -40,7 +40,7 @@ const templates = [apiMart, compshare, metaso];
 
 function modeLabel(mode: MediaMode, type: ModelDefinition["type"]) {
   if (Array.isArray(mode)) return mode.map(limit => limit.replace("imageReference:", "图片 ×")
-    .replace("videoReference:", "视频 ×").replace("audioReference:", "音频 ×")).join(" · ");
+    .replace("videoReference:", "视频 ×").replace("audioReference:", "音频 ×").replace("voiceReference:", "专属音色 ×")).join(" · ");
   return {
     text: { image: "文生图", video: "文生视频", audio: "文生音频" }[type],
     singleImage: type === "video" ? "单图首帧" : "单图参考",

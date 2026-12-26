@@ -9,6 +9,8 @@ import { candidatesOf, useGenerationTask } from "./generationTask";
 import { MediaUpload } from "./mediaUpload";
 import { MediaPreview } from "./mediaPreview";
 import { useReferenceInput } from "./referenceInput";
+import { promptOf } from "./mentions";
+import { completeSubject } from "./subject";
 import { PromptEditor } from "./promptEditor";
 import { avParameters } from "./avParameters";
 
@@ -45,6 +47,28 @@ function Gallery({ node, type, select }: { node: CanvasNode; type: MediaType; se
 type Job = ReturnType<typeof useGenerationTask>;
 type Props = { node: CanvasNode; type: MediaType };
 
+function Speakers({ node, model, job }: { node: CanvasNode; model: MediaModel; job: Job }) {
+  const nodes = useCanvas(state => state.document.nodes);
+  const { mentions } = promptOf(node);
+  const selected = Array.isArray(node.data?.speakers) ? node.data.speakers.filter(id => typeof id === "string") : [];
+  const subjects = nodes.filter(source => mentions.some(item => item.sourceId === source.id) && completeSubject(source)?.voice);
+  const available = model.mode.some(mode => Array.isArray(mode) && mode.some(item => item.startsWith("voiceReference:")));
+  if (!subjects.length && !selected.length) return null;
+  return <fieldset className="grid gap-2">
+    <legend>角色发声</legend>
+    {!available && <p className="text-xs text-muted">此模型不支持专属音色。普通音频参考无法保证音色一致。</p>}
+    {[...new Set([...subjects.map(source => source.id), ...selected])].map(id => {
+      const source = subjects.find(item => item.id === id);
+      const active = selected.includes(id);
+      return <label key={id} className="flex items-center gap-2">
+        <input type="checkbox" checked={active} disabled={!active && (!source || !available)}
+          onChange={() => job.patch({speakers:active ? selected.filter(item => item !== id) : [...selected, id]})} />
+        {source ? asText(source.data?.label) + "发声" : "失效的音色，请取消选择"}
+      </label>;
+    })}
+  </fieldset>;
+}
+
 function Editor({ node, type, job }: Props & { job: Job }) {
   const status = useRef<HTMLDivElement>(null);
   const catalog = useMediaModels();
@@ -62,17 +86,20 @@ function Editor({ node, type, job }: Props & { job: Job }) {
   const max = model?.batch ? 100 : 1;
   const parameters = av?.values ?? { n, size, ratio };
   const refs = useReferenceInput(node, model, parameters);
+  const [review, setReview] = useState<{ preview: typeof refs; accepted: boolean }>();
+  const accepted = review?.preview === refs ? review.accepted : undefined;
   const saveError = useCanvas(state => state.error);
   const details = useRef<HTMLDetailsElement>(null);
   useEffect(() => {
-    if (details.current?.open && refs.images.length) details.current.scrollIntoView({block:"nearest"});
-  }, [refs.images.length]);
+    if (details.current?.open && (refs.images.length || refs.videos.length || refs.audios.length)) details.current.scrollIntoView({block:"nearest"});
+  }, [refs.images.length, refs.videos.length, refs.audios.length]);
 
   function invalid() {
     if (catalog.isError) return "模型读取失败，请重新打开";
     if (catalog.isPending) return "正在读取模型…";
     if (!model) return key ? "此模型不可用，请重新选择" : models.length ? "请选择生成模型" : "请先在设置中配置可用的" + titles[type] + "模型";
     if (refs.problem) return refs.problem;
+    if (refs.frames.length && !accepted) return "请在模型输入预览中确认使用关键帧，或切换到支持视频参考的模型";
     if (refs.fields.mode === "text" && !model.mode.includes("text")) return "此模型需要提供参考，请选择支持纯文字的模型";
     if (!prompt.trim() || prompt.length > 100000) return "请填写 1 到 100000 字的提示词";
     if (av) return av.problem;
@@ -83,6 +110,7 @@ function Editor({ node, type, job }: Props & { job: Job }) {
   }
   const problem = invalid();
   const input = { providerId: model?.providerId, modelId: model?.modelId, ...refs.fields,
+    ...(refs.frames.length && accepted ? {confirmedFrames:refs.frames.map(({sourceId,sha256}) => ({sourceId,sha256}))} : {}),
     ...parameters };
 
   return <div className="grid min-h-0 grid-rows-[1fr_auto] gap-3">
@@ -125,6 +153,8 @@ function Editor({ node, type, job }: Props & { job: Job }) {
             onChange={event => job.patch({ n: Number(event.target.value) })} />
         </label>
       </div> : av?.fields}
+      {model?.type === "video" && (model.audio === true || data.generateAudio === true) &&
+        <Speakers node={node} model={model} job={job} />}
       <details ref={details} className="rounded-xl bg-background px-3 py-2" onToggle={event => {
         if (event.currentTarget.open) event.currentTarget.scrollIntoView({block: "nearest"});
       }}>
@@ -133,6 +163,11 @@ function Editor({ node, type, job }: Props & { job: Job }) {
           <p aria-label="模型收到的文字" className="mt-2 leading-6 whitespace-pre-wrap break-all">{refs.text}</p>}
           {refs.images.map(({sourceId, name, file, role}, index) => {
             const title = "图 " + (index + 1) + " · " + name + " · " + role;
+            const frame = refs.frames.find(item => item.sourceId === sourceId);
+            if (frame) return accepted === false ? null : <figure key={sourceId} className="mt-2 grid gap-2">
+              <img alt={title} src={"data:image/jpeg;base64," + frame.jpeg} className="max-h-44 w-full rounded-lg object-contain" />
+              <figcaption className="break-all text-xs">{title}</figcaption>
+            </figure>;
             return <figure key={sourceId + ":" + index} className="mt-2 flex items-center gap-3">
               <div className="grid size-16 shrink-0 place-items-center overflow-hidden rounded-lg bg-surface">
                 <MediaPreview thumbnail file={file} output="image" name={title} />
@@ -140,6 +175,24 @@ function Editor({ node, type, job }: Props & { job: Job }) {
               <figcaption className="break-all text-xs">{title}</figcaption>
             </figure>;
           })}
+          {(["video", "audio"] as const).map(kind => (kind === "video" ? refs.videos : refs.audios)
+            .map(({sourceId, name, file, role}, index) => {
+              const title = titles[kind] + " " + (index + 1) + " · " + name + " · " + role;
+              return <figure key={sourceId} className="mt-2 grid gap-2">
+                <figcaption className="break-all text-xs">{title}</figcaption>
+                <MediaPreview file={file} output={kind} name={title} />
+              </figure>;
+            }))}
+          {!!refs.frames.length && <section className="mt-3 grid gap-2">
+            <p className="text-xs text-muted">此模型仅接收图片。关键帧仅用于本次生图，保留主体原片，不新增素材。</p>
+            <div className="flex items-center gap-2">
+              {accepted === false ? <Button size="sm" variant="secondary" onPress={() => setReview(undefined)}>重新查看关键帧</Button> : <>
+                {accepted ? <span>已确认关键帧</span> :
+                  <Button size="sm" onPress={() => setReview({preview: refs, accepted:true})}>确认使用关键帧</Button>}
+                <Button size="sm" variant="secondary" onPress={() => setReview({preview: refs, accepted:false})}>放弃提帧</Button>
+              </>}
+            </div>
+          </section>}
       </details>
     </div>
     <footer className="flex items-center justify-between gap-3">

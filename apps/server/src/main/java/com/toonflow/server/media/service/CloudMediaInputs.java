@@ -8,6 +8,7 @@ import com.toonflow.server.common.BusinessException;
 import com.toonflow.server.service.workspacefile.WorkspaceFileService;
 import java.io.IOException;
 import java.util.Base64;
+import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
 
@@ -22,9 +23,15 @@ final class CloudMediaInputs {
     private final WorkspaceFileService files;
     private final long userId;
     private final Long projectId;
+    private final List<CanvasPreview.Frame> frames;
     private int remaining = 100 * 1024 * 1024;
 
     CloudMediaInputs(WorkspaceFileService files, long userId, Long projectId) {
+        this(files, userId, projectId, List.of());
+    }
+
+    CloudMediaInputs(WorkspaceFileService files, long userId, Long projectId, List<CanvasPreview.Frame> frames) {
+        this.frames = frames;
         this.files = files;
         this.userId = userId;
         this.projectId = projectId;
@@ -54,7 +61,8 @@ final class CloudMediaInputs {
                 Media media = read(ref, kind);
                 String url = mart && kind.equals("image") ? upload.apply(media) : media.dataUrl();
                 if (format.equals("mediaContent")) {
-                    addContent(content, kind, "reference_" + kind, url);
+                    String role = "audio".equals(kind) ? ref.path("role").asText("reference_audio") : "reference_" + kind;
+                    addContent(content, kind, role, url);
                 } else if (mart && type.equals("video") && kind.equals("image") && !wan) {
                     fields.withArray("image_with_roles").addObject().put("role", "reference_image").put("url", url);
                 } else {
@@ -129,6 +137,17 @@ final class CloudMediaInputs {
         }
         if (files == null || projectId == null || !ref.path("path").isTextual() || ref.get("path").asText().isBlank()) {
             throw new BusinessException(400, "参考素材必须指定已授权的项目文件 path", null);
+        }
+        // 只使用本次授权后由服务端提取并冻结的字节。请求不能直接传入图片数据。
+        if ("image".equals(kind) && ref.get("path").asText().startsWith("keyframe:")) {
+            for (var frame : frames) {
+                if (!ref.get("path").asText().equals("keyframe:" + frame.sha256())) continue;
+                byte[] bytes = Base64.getDecoder().decode(frame.jpeg());
+                if (bytes.length > remaining) throw new BusinessException(413, "关键帧超过大小限制", null);
+                remaining -= bytes.length;
+                return new Media("image/jpeg", bytes);
+            }
+            throw new BusinessException(400, "关键帧与当前任务不符", null);
         }
         try {
             var opened = files.open(projectId, ref.get("path").asText(), userId);

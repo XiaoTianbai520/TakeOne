@@ -29,7 +29,9 @@ export async function recordingProvider() {
     }
     requests.push(JSON.parse(raw));
     res.setHeader("Content-Type", "application/json");
-    res.end(JSON.stringify({ images: [pixel] }));
+    res.end(JSON.stringify(req.url === "/video"
+      ? { videos: [readFileSync("tests/e2e/react/fixtures/blue.mp4").toString("base64")] }
+      : { images: [pixel] }));
   });
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
   const address = server.address();

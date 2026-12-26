@@ -88,6 +88,7 @@ public class AutonomousCanvas {
         node.set("data", data);
         if (data.has("mentions")) {
             connectMentions(doc, shot.nodeId(), payload.remove("mentions"));
+            payload.remove("speakers");
             if ("image".equals(shot.type())) payload.set("n", data.get("n"));
             payload.putObject("canvasInput").put("path", run.path()).put("nodeId", shot.nodeId());
         }
@@ -102,7 +103,13 @@ public class AutonomousCanvas {
         for (var source : doc.get("nodes")) {
             String id = source.path("id").asText("");
             if (!ids.remove(id)) continue;
-            String handle = "subjectNode".equals(source.path("type").textValue()) ? "subject" : "image";
+            String handle = switch (source.path("type").asText()) {
+                case "subjectNode" -> "subject";
+                case "imageNode", "imageGenerationNode" -> "image";
+                case "audioNode", "audioGenerationNode" -> "audio";
+                case "videoNode", "videoGenerationNode" -> "video";
+                default -> throw new BusinessException(400, "不支持的画布参考类型", null);
+            };
             ((ArrayNode) doc.get("edges")).addObject().put("id", UUID.randomUUID().toString())
                     .put("source", id).put("sourceHandle", handle).put("target", target).put("targetHandle", "in");
         }
