@@ -426,7 +426,7 @@ public class CurationRepository {
     public List<String> listReadyAssetIds(String scope, long ownerKey, long projectKey, int limit) {
         return jdbc.query("""
                 SELECT id FROM asset_item
-                 WHERE status = 'ready' AND deleted_at IS NULL AND scope = :scope
+                 WHERE NOT private_upload AND status = 'ready' AND deleted_at IS NULL AND scope = :scope
                    AND COALESCE(owner_user_id, 0) = :ownerKey AND COALESCE(project_id, 0) = :projectKey
                  ORDER BY created_at ASC, id ASC LIMIT :limit
                 """, new MapSqlParameterSource().addValue("scope", scope).addValue("ownerKey", ownerKey)

@@ -120,7 +120,7 @@ public class AssetCurationService {
                 }
                 AssetRow asset = assetService.loadReadyAsset(id);
                 AssetLibraryService.Access readAccess = assetService.authorizeAssetRead(asset, userId);
-                if (!inAccess(readAccess, asset, access)) {
+                if (asset.privateUpload() || !inAccess(readAccess, asset, access)) {
                     throw be(404, "素材不存在", "ASSET_NOT_FOUND");
                 }
                 assets.add(asset);

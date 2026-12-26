@@ -32,6 +32,7 @@ import com.toonflow.server.service.asset.AssetContentUpdateService;
 import com.toonflow.server.service.asset.AssetLibraryService;
 import com.toonflow.server.service.asset.AssetCopyService;
 import com.toonflow.server.service.asset.AssetWorkflowService;
+import com.toonflow.server.service.asset.UploadHistoryService;
 import com.toonflow.server.service.user.UserIdentity;
 import com.toonflow.server.storage.ObjectStorage;
 import jakarta.servlet.http.HttpServletRequest;
@@ -69,13 +70,15 @@ import org.springframework.web.bind.annotation.RestController;
 public class AssetLibraryController {
     private final AssetLibraryService service;
     private final AssetCopyService copyService;
+    private final UploadHistoryService uploads;
     private final AssetContentUpdateService contentUpdateService;
     private final AssetWorkflowService workflowService;
     private final UserIdentity identity;
 
     public AssetLibraryController(AssetLibraryService service, AssetCopyService copyService,
             AssetContentUpdateService contentUpdateService, AssetWorkflowService workflowService,
-            UserIdentity identity) {
+            UserIdentity identity, UploadHistoryService uploads) {
+        this.uploads = uploads;
         this.service = service;
         this.copyService = copyService;
         this.contentUpdateService = contentUpdateService;
@@ -84,6 +87,24 @@ public class AssetLibraryController {
     }
 
     // ------------------------------------------------------------------ upload sessions
+
+    @GetMapping("/my-uploads")
+    public ApiResponse<UploadHistoryService.Page> listUploads(HttpServletRequest request,
+            @RequestParam(required = false) Long projectId, @RequestParam(required = false) String mediaType,
+            @RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "36") int size) {
+        return ApiResponse.success(uploads.list(identity.resolve(request), projectId, mediaType, page, size));
+    }
+
+    @GetMapping("/my-uploads/{id}")
+    public ApiResponse<UploadHistoryService.Upload> uploadDetail(HttpServletRequest request, @PathVariable String id) {
+        return ApiResponse.success(uploads.detail(identity.resolve(request), id));
+    }
+
+    @PostMapping("/my-uploads")
+    public ApiResponse<UploadSessionView> createPrivateUpload(HttpServletRequest request,
+            @RequestBody CreateUploadRequest body) {
+        return ApiResponse.success(service.createPrivateUpload(identity.resolve(request), body));
+    }
 
     @PostMapping("/uploads")
     public ApiResponse<UploadSessionView> createUpload(HttpServletRequest request,

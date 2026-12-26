@@ -1,0 +1,140 @@
+import { Button, Checkbox, ListBox, Modal, Select } from "@heroui/react";
+import { useInfiniteQuery } from "@tanstack/react-query";
+import { AudioLines, Images, Video } from "lucide-react";
+import { useState } from "react";
+import { useProjects, type Project } from "../projects";
+import { errorText, request, useUser } from "../session";
+import { UploadDetail } from "./detail";
+import { assetUrl, mediaNames, uploadsKey, uploadsUrl, type Upload } from "./upload";
+import { UploadButton } from "./uploadButton";
+import "./library.css";
+
+const dateLabel = new Intl.DateTimeFormat("zh-CN", { year: "numeric", month: "long", day: "numeric" });
+
+type LibraryProps = { projectId?: number };
+type UploadPage = { items: Upload[]; total: number; page: number; size: number };
+
+export function LibraryButton({ compact, projectId }: LibraryProps & { compact?: boolean }) {
+  return <Modal>
+    <Button variant="ghost" aria-label="素材库" isIconOnly={compact} fullWidth={!compact}
+      className={compact ? "" : "justify-start rounded-xl"}>
+      <Images size={18} />{!compact && "素材库"}
+    </Button>
+    <Modal.Backdrop variant="opaque">
+      <Modal.Container placement="center">
+        <Modal.Dialog aria-label="素材库" className="libraryDialog">
+          <Modal.CloseTrigger aria-label="关闭素材库" />
+          <header className="flex items-center gap-8 border-b border-border px-7 py-5">
+            <Modal.Heading className="text-lg font-semibold">素材库</Modal.Heading>
+            <nav aria-label="素材来源" className="flex items-center gap-2">
+              <span aria-current="page" className="rounded-full bg-default px-4 py-2 text-sm">我上传的</span>
+            </nav>
+          </header>
+          <Uploads projectId={projectId} />
+        </Modal.Dialog>
+      </Modal.Container>
+    </Modal.Backdrop>
+  </Modal>;
+}
+
+function Uploads({ projectId }: LibraryProps) {
+  const projects = useProjects();
+  if (projects.isError) return <p className="m-auto" role="alert">{errorText(projects.error)}</p>;
+  if (!projects.data) return <p className="m-auto" role="status">正在读取项目…</p>;
+  // 成员列表变更后卸载失效的详情、勾选与旧分页。最近打开顺序变化不重置浏览位置。
+  const membership = projects.data.map(p => p.id).sort().join(",");
+  return <Browser key={membership} membership={membership} projectId={projectId} projects={projects.data} />;
+}
+
+function Browser({ projectId, projects, membership }: LibraryProps & { projects: Project[]; membership: string }) {
+  const user = useUser();
+  const [scope, setScope] = useState(projectId ? "here" : "all");
+  const [mediaType, setMediaType] = useState("");
+  const [selected, select] = useState<Upload[]>([]);
+  const [detail, inspect] = useState<string>();
+  const source = scope === "all" ? undefined : scope === "here" ? projectId : Number(scope);
+  const history = useInfiniteQuery({
+    queryKey: [...uploadsKey, user.id, membership, source, mediaType], gcTime: 0,
+    initialPageParam: 0,
+    queryFn: ({ signal, pageParam }) => request<UploadPage>({
+      url: uploadsUrl, signal, params: { projectId: source, mediaType: mediaType || undefined, page: pageParam, size: 36 },
+    }),
+    getNextPageParam: last => (last.page + 1) * last.size < last.total ? last.page + 1 : undefined,
+  });
+  const uploads = history.data?.pages.flatMap(p => p.items) ?? [];
+  const groups = Map.groupBy(uploads, item => dateLabel.format(new Date(item.uploadedAt)));
+  const options = [
+    ...(projectId ? [{ id: "here", label: "本项目" }] : []),
+    { id: "all", label: "全项目" },
+    ...projects.map(p => ({ id: String(p.id), label: p.name })),
+  ];
+
+  return <>
+    <div className="flex items-center gap-2 px-7 py-4">
+      <Select aria-label="来源项目" value={scope} onChange={key => setScope(String(key))}>
+        <Select.Trigger className="w-48"><Select.Value className="truncate" /><Select.Indicator /></Select.Trigger>
+        <Select.Popover>
+          <ListBox>{options.map(({ id, label }) =>
+            <ListBox.Item key={id} id={id} textValue={label}>{label}</ListBox.Item>)}</ListBox>
+        </Select.Popover>
+      </Select>
+      <div className="ml-3 flex gap-1" role="group" aria-label="文件类型">
+        {Object.entries({ "": "全部", ...mediaNames }).map(([value, name]) =>
+          <Button size="sm" variant={value === mediaType ? "primary" : "ghost"} key={value}
+            aria-pressed={value === mediaType} onPress={() => setMediaType(value)}>{name}</Button>)}
+      </div>
+      <span className="mr-auto text-sm text-muted">{history.data?.pages[0]?.total ?? 0} 份</span>
+      <UploadButton projects={projects} projectId={source} userId={user.id} onFinish={() => setMediaType("")} />
+    </div>
+    <section key={scope + mediaType} aria-label="上传记录" className="min-h-0 flex-1 overflow-y-auto px-7 pb-7">
+      {history.isError && <div role="alert" className="flex items-center justify-center gap-3">
+        {errorText(history.error)}<Button onPress={() => void history.refetch()}>重新加载</Button>
+      </div>}
+      {history.isPending && <p className="mt-20 text-center text-sm text-muted" role="status">正在读取上传记录…</p>}
+      {history.isSuccess && !uploads.length && <div className="grid h-full place-content-center justify-items-center gap-3">
+        <Images size={32} className="text-muted" /><p>还没有上传记录</p>
+        <p className="text-sm text-muted">{projects.length ? "上传的图片、视频和音频仅你可见" : "创建项目后即可上传媒体"}</p>
+      </div>}
+      {Array.from(groups, ([day, items]) => <section key={day} className="mb-6">
+        <h3 className="mb-3 text-sm font-medium">{day}</h3>
+        <div className="grid grid-cols-[repeat(auto-fill,minmax(156px,1fr))] gap-4">
+          {items.map(item => <UploadCard key={item.id} item={item} inspect={() => inspect(item.id)}
+            selected={selected.some(s => s.id === item.id)}
+            toggle={checked => select(prev => checked ? [...prev, item] : prev.filter(s => s.id !== item.id))} />)}
+        </div>
+      </section>)}
+      {history.hasNextPage && <Button className="mx-auto flex" variant="secondary" isDisabled={history.isFetching}
+        onPress={() => void history.fetchNextPage()}>加载更多</Button>}
+    </section>
+    <footer className="flex h-16 shrink-0 items-center gap-3 border-t border-border px-7 text-sm">
+      <span role="status">已选 {selected.length} 份</span>
+      {!!selected.length && <Button size="sm" variant="ghost" onPress={() => select([])}>清空选择</Button>}
+    </footer>
+    {detail && <UploadDetail id={detail} close={() => inspect(undefined)} />}
+  </>;
+}
+
+function UploadCard({ item, inspect, selected, toggle }: {
+  item: Upload; inspect: () => void; selected: boolean; toggle: (checked: boolean) => void;
+}) {
+  const name = item.fileName ?? item.displayName;
+  const url = assetUrl(item.id);
+  return <article className="relative min-w-0">
+    <button aria-label={"查看 " + name} onClick={inspect}
+      className="block w-full cursor-pointer rounded-xl text-left outline-offset-2 hover:opacity-85">
+      <span className={"grid aspect-[4/3] place-items-center overflow-hidden rounded-xl bg-default " +
+        (selected ? "ring-2 ring-foreground" : "ring-1 ring-border/60")}>
+        {item.mediaType === "audio" ? <AudioLines size={36} /> : item.mediaType === "video"
+          ? <><video src={url + "/content"} preload="metadata" muted className="size-full min-h-0 object-cover" />
+            <Video className="absolute right-2 top-2 rounded-lg bg-surface p-1" /></>
+          : <img loading="lazy" src={url + (item.hasThumbnail ? "/thumbnail" : "/raw")} alt="" className="size-full min-h-0 object-cover" />}
+      </span>
+      <span title={name} className="mt-2 block truncate text-sm">{name}</span>
+      <span className="block truncate text-xs text-muted">{item.projectName}</span>
+    </button>
+    <Checkbox aria-label={"选择 " + name} isSelected={selected} onChange={toggle}
+      className="absolute top-2 left-2 rounded-lg bg-surface p-1">
+      <Checkbox.Content><Checkbox.Control><Checkbox.Indicator /></Checkbox.Control></Checkbox.Content>
+    </Checkbox>
+  </article>;
+}

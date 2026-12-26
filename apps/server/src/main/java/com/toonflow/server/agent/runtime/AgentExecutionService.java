@@ -349,6 +349,11 @@ public class AgentExecutionService {
             emitter.emitError(errorMessage);
         } finally {
             accumulator.finishOpenBlocks();
+            // 普通会话被取消时可能已有部分文本。通过现行消息错误字段标记，避免重开时误认作完整回复。
+            if ("cancelled".equals(finalStatus) && userMessageId != null) {
+                errorMessage = "回复已中断";
+                emitter.emitError(errorMessage);
+            }
             Map<String, Object> doneExtras = new LinkedHashMap<>();
 
             // 清除线程中断标志后再执行终态持久化（并带 1 次短退避重试），防止封号/断连中断标志污染 Hikari 连接池

@@ -26,7 +26,8 @@ public class CompositionMediaTools {
         this.objectMapper = objectMapper;
     }
 
-    public record MediaInfo(Integer width, Integer height, Long durationMs, boolean hasVideo, boolean hasAudio) {
+    public record MediaInfo(Integer width, Integer height, Long durationMs, boolean hasVideo, boolean hasAudio,
+            Integer sampleRateHz) {
     }
 
     public record CommandOutcome(int exitCode, boolean timedOut, String outputTail) {
@@ -35,7 +36,8 @@ public class CompositionMediaTools {
     /** 探测失败（损坏、非媒体、超时）返回 null，由调用方区分“输入不可用”与“内部错误”。 */
     public MediaInfo probe(Path ffprobe, Path file, long timeoutMs) {
         Path parent = file.toAbsolutePath().getParent();
-        CommandOutcome outcome = run(ffprobe, List.of("-v", "error", "-print_format", "json", "-show_format",
+        CommandOutcome outcome = run(ffprobe, List.of("-v", "error", "-protocol_whitelist", "file",
+                "-print_format", "json", "-show_format",
                 "-show_streams", file.toAbsolutePath().toString()), parent == null ? file.toAbsolutePath() : parent,
                 timeoutMs, null);
         if (outcome.timedOut() || outcome.exitCode() != 0) {
@@ -50,6 +52,7 @@ public class CompositionMediaTools {
             boolean hasAudio = false;
             Integer width = null;
             Integer height = null;
+            Integer sampleRateHz = null;
             for (JsonNode stream : root.path("streams")) {
                 String type = stream.path("codec_type").asText("");
                 if ("video".equals(type) && stream.path("disposition").path("attached_pic").asInt(0) == 0) {
@@ -60,6 +63,8 @@ public class CompositionMediaTools {
                     }
                 } else if ("audio".equals(type)) {
                     hasAudio = true;
+                    int rate = stream.path("sample_rate").asInt();
+                    if (sampleRateHz == null && rate > 0) sampleRateHz = rate;
                 }
             }
             if (!hasVideo && !hasAudio) {
@@ -76,7 +81,7 @@ public class CompositionMediaTools {
                 }
                 durationMs = best > 0 ? best : null;
             }
-            return new MediaInfo(width, height, durationMs, hasVideo, hasAudio);
+            return new MediaInfo(width, height, durationMs, hasVideo, hasAudio, sampleRateHz);
         } catch (IOException | RuntimeException exception) {
             return null;
         }
