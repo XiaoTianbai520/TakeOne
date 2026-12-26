@@ -1,4 +1,4 @@
-export type NodeMediaValue = { url: string; mimeType: string; assetId?: string };
+export type NodeMediaValue = { url: string; mimeType: string; assetId?: string; durationMs?: number };
 
 export type NodeValueMap = {
   STRING: string;

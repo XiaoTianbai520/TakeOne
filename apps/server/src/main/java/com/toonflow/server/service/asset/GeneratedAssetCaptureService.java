@@ -10,6 +10,7 @@ import com.toonflow.server.service.asset.AssetRepository.AssetRow;
 import com.toonflow.server.service.workspace.ProjectAccessService;
 import com.toonflow.server.storage.ObjectStorage;
 import com.toonflow.server.storage.StorageObjectKeys;
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -45,6 +46,7 @@ public class GeneratedAssetCaptureService {
     private static final int MAX_OUTPUTS = 16;
 
     private final AssetRepository repository;
+    private final AssetMediaProbe mediaProbe;
     private final ObjectStorage storage;
     private final ProjectAccessService projectAccessService;
     private final MediaGenerationTaskMapper taskMapper;
@@ -70,7 +72,9 @@ public class GeneratedAssetCaptureService {
 
     public GeneratedAssetCaptureService(AssetRepository repository, ObjectStorage storage,
             ProjectAccessService projectAccessService, MediaGenerationTaskMapper taskMapper, ObjectMapper objectMapper,
-            PlatformTransactionManager transactionManager, WorkflowSnapshotService workflowSnapshotService) {
+            PlatformTransactionManager transactionManager, WorkflowSnapshotService workflowSnapshotService,
+            AssetMediaProbe mediaProbe) {
+        this.mediaProbe = mediaProbe;
         this.repository = repository;
         this.storage = storage;
         this.projectAccessService = projectAccessService;
@@ -80,7 +84,7 @@ public class GeneratedAssetCaptureService {
         this.workflowSnapshotService = workflowSnapshotService;
     }
 
-    /** 上游产出的一份原始产物（仅在内存中暂存，不落盘）。 */
+    /** 上游产出的一份原始产物。 */
     public record Output(String fileName, String contentType, byte[] bytes) {
     }
 
@@ -90,7 +94,7 @@ public class GeneratedAssetCaptureService {
 
     /** 收录后的产物引用；contentPath 为稳定的服务端素材内容接口，不含临时签名链接。 */
     public record CapturedAsset(String assetId, String mediaType, String mimeType, String fileName, long sizeBytes,
-            String contentPath) {
+            String contentPath, Long durationMs) {
     }
 
     private record PreparedOutput(String originalFileName, String displayName, String mimeType,
@@ -163,9 +167,11 @@ public class GeneratedAssetCaptureService {
                 }
                 writtenKeys.add(objectKey);
                 String metadataJson = buildGenerationMetadata(task, i, prepared.size(), out.originalFileName());
+                var info = mediaProbe.inspect(out.mediaType(), () -> new ByteArrayInputStream(out.bytes()));
                 rows.add(new AssetRow(assetUuid.toString(), SCOPE_PROJECT, null, request.projectId(), ORIGIN_GENERATED,
                         out.mediaType(), out.displayName(), out.mimeType(), out.bytes().length, objectKey, null, null,
-                        out.sha256(), null, null, null, null, "[]", false, false, "ready", 1L,
+                        out.sha256(), null, null, info == null ? null : info.durationMs(), null,
+                        "[]", false, false, "ready", 1L,
                         null, null, null, null, null, null, null,
                         request.taskId(), metadataJson, false, request.userId(), now, now, null, null, false));
             }
@@ -380,7 +386,7 @@ public class GeneratedAssetCaptureService {
         List<CapturedAsset> items = new ArrayList<>(rows.size());
         for (AssetRow row : rows) {
             items.add(new CapturedAsset(row.id(), row.mediaType(), row.mimeType(), row.displayName(), row.sizeBytes(),
-                    "/api/asset-library/assets/" + row.id() + "/content"));
+                    "/api/asset-library/assets/" + row.id() + "/content", row.durationMs()));
         }
         return items;
     }

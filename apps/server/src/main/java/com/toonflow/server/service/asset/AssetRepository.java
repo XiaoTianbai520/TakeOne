@@ -583,6 +583,7 @@ public class AssetRepository {
                 .addValue("sizeBytes", row.sizeBytes())
                 .addValue("objectKey", row.objectKey())
                 .addValue("sha256", row.sha256())
+                .addValue("durationMs", row.durationMs())
                 .addValue("tagsJson", row.tagsJson() == null ? "[]" : row.tagsJson())
                 .addValue("curated", row.curated())
                 .addValue("status", "ready")
@@ -595,11 +596,11 @@ public class AssetRepository {
                 .addValue("updatedAt", row.updatedAt());
         return jdbc.update("""
                 INSERT INTO asset_item (id, scope, owner_user_id, project_id, origin, media_type, display_name,
-                    mime_type, size_bytes, object_key, sha256, tags, curated, status, version,
+                    mime_type, size_bytes, object_key, sha256, duration_ms, tags, curated, status, version,
                     generation_task_id, generation_metadata, generation_output_index, generated_at, created_by, created_at,
                     updated_at)
                 VALUES (:id, :scope, NULL, CAST(:projectId AS BIGINT), :origin, :mediaType, :displayName, :mimeType,
-                    :sizeBytes, :objectKey, :sha256, CAST(:tagsJson AS jsonb), :curated, :status, :version,
+                    :sizeBytes, :objectKey, :sha256, :durationMs, CAST(:tagsJson AS jsonb), :curated, :status, :version,
                     :generationTaskId, CAST(:generationMetadataJson AS jsonb), :generationOutputIndex, transaction_timestamp(), :createdBy,
                     :createdAt, :updatedAt)
                 ON CONFLICT (generation_task_id, generation_output_index)

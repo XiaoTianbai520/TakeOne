@@ -16,7 +16,7 @@ import type { CanvasNode } from "./files";
 export const nodeLabels = { ...baseLabels, subjectNode: "主体" };
 type NodeType = keyof typeof nodeLabels;
 export const kinds = {
-  subjectNode: { icon: Box, output: "subject", inputs: ["image"] },
+  subjectNode: { icon: Box, output: "subject", inputs: ["image", "audio", "video"] },
   textNode: { icon: Type, output: "text", inputs: ["text", "image", "video"] },
   imageGenerationNode: { icon: Image, output: "image", inputs: ["text", "image", "subject"] },
   videoGenerationNode: { icon: Video, output: "video", inputs: ["text", "image", "video", "audio", "subject"] },
