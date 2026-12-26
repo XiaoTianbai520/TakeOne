@@ -119,6 +119,10 @@ record MediaInputs(List<JsonNode> modes, String reason, boolean batch) {
         return modes.stream().mapToInt(mode -> limit(mode, kind)).max().orElse(0);
     }
 
+    static boolean acceptsVideo(JsonNode catalogModel) {
+        return catalogModel.path("mode").valueStream().anyMatch(mode -> limit(mode, "video") > 0);
+    }
+
     int maxImages(String type) {
         return modes.stream().filter(mode -> mode.isArray() || "image".equals(type)).mapToInt(MediaInputs::imageLimit).max().orElse(0);
     }
