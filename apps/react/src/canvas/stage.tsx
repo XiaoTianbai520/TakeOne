@@ -52,6 +52,7 @@ export function CanvasStage({ projectId }: { projectId: number }) {
   const flow = useReactFlow();
   const document = useCanvas(state => state.document);
   const [selected, select] = useState(new Set<string>());
+  useEffect(() => { store.setState({ selected }); }, [selected, store]);
   const [chosen, choose] = useState<string>();
   useEffect(() => {
     if (!ready || !locateId || !flow.viewportInitialized) return;

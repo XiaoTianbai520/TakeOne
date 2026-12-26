@@ -7,13 +7,14 @@ import com.toonflow.server.service.workspacefile.FileListing;
 import com.toonflow.server.service.workspacefile.FileWriteResult;
 import com.toonflow.server.service.workspacefile.TextSnapshotView;
 import com.toonflow.server.service.workspacefile.WorkspaceFileService;
+import com.toonflow.server.service.workspacefile.WorkspaceFileKinds;
+import com.toonflow.server.service.workspacefile.WorkspacePaths;
 import io.agentscope.core.tool.Tool;
 import io.agentscope.core.tool.ToolParam;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
 
@@ -58,7 +59,8 @@ public class WorkspaceToolkit {
             int fromIdx = Math.min(startLine - 1, lines.length);
             int toIdx = Math.min(fromIdx + maxLines, lines.length);
 
-            StringBuilder sb = new StringBuilder();
+            StringBuilder sb = new StringBuilder("fileId=").append(snapshot.fileId())
+                    .append(" revision=").append(snapshot.revision()).append('\n');
             for (int i = fromIdx; i < toIdx; i++) {
                 if (i > fromIdx) {
                     sb.append('\n');
@@ -96,76 +98,87 @@ public class WorkspaceToolkit {
         }
     }
 
-    @Tool(name = "write", description = "在当前工作区创建或覆盖文本文件，若父目录不存在将自动在工作区内创建。只读模式下不可用。")
+    public String write(String path, String content) {
+        return write(path, content, null, null);
+    }
+
+    @Tool(name = "write", description = "创建并交付独立文本文件。覆盖时先 read，再传回 fileId 和 revision。剧本请用画布文本节点的 node:setText。")
     public String write(
-            @ToolParam(name = "path", description = "工作区内的相对文件路径", required = true) String path,
-            @ToolParam(name = "content", description = "完整文本内容", required = true) String content
+            @ToolParam(name = "path", description = "项目内相对路径", required = true) String path,
+            @ToolParam(name = "content", description = "完整正文", required = true) String content,
+            @ToolParam(name = "fileId", description = "覆盖时必填，读取时的文件 ID", required = false) String fileId,
+            @ToolParam(name = "revision", description = "覆盖时必填，读取时的版本号", required = false) String revision
     ) {
-        requireWritable();
+        requireDocument(path);
         try {
-            byte[] bytes = (content == null ? "" : content).getBytes(StandardCharsets.UTF_8);
-            FileWriteResult result = fileService.write(
-                    projectId(),
-                    path,
-                    context.userId(),
-                    new ByteArrayInputStream(bytes),
-                    bytes.length,
-                    false,
-                    null,
-                    "utf-8"
-            );
-            return "已写入工作区文件：" + result.path() + "（" + bytes.length + " 字节，版本 " + result.revision() + "）";
+            TextSnapshotView base = fileId == null && revision == null ? null : document(path, fileId, revision);
+            return save(path, Objects.requireNonNull(content), base);
         } catch (IOException ex) {
             throw new IllegalStateException("写入工作区文件失败：" + ex.getMessage(), ex);
         }
     }
 
-    @Tool(name = "edit", description = "精确替换当前工作区文本文件中的指定片段（基于 revision 乐观锁原子写入）。只读模式下不可用。")
+    @Tool(name = "edit", description = "替换独立文本文件中唯一匹配的片段。先 read 读取正文和版本。")
     public String edit(
-            @ToolParam(name = "path", description = "工作区内的相对文件路径", required = true) String path,
-            @ToolParam(name = "oldText", description = "需要被替换的原文片段（必须精确匹配且唯一）", required = true) String oldText,
-            @ToolParam(name = "newText", description = "替换后的新文本", required = true) String newText
+            @ToolParam(name = "path", description = "项目内相对路径", required = true) String path,
+            @ToolParam(name = "oldText", description = "需要替换的原文片段", required = true) String oldText,
+            @ToolParam(name = "newText", description = "替换后的新文本", required = true) String newText,
+            @ToolParam(name = "fileId", description = "读取时的文件 ID", required = true) String fileId,
+            @ToolParam(name = "revision", description = "读取时的版本号", required = true) String revision
     ) {
-        requireWritable();
-        if (oldText == null || oldText.isEmpty()) {
-            throw new IllegalArgumentException("oldText 不能为空");
-        }
+        requireDocument(path);
+        if (oldText == null || oldText.isEmpty()) throw new IllegalArgumentException("oldText 不能为空");
         try {
-            TextSnapshotView snapshot = fileService.readSnapshot(projectId(), path, MAX_SNAPSHOT_BYTES, context.userId());
-            String current = snapshot.text() == null ? "" : snapshot.text();
-            String revision = snapshot.revision();
-
-            int firstIndex = current.indexOf(oldText);
-            if (firstIndex < 0) {
-                throw new IllegalArgumentException("未在文件中找到完全匹配的 oldText：" + path);
+            TextSnapshotView base = document(path, fileId, revision);
+            String current = base.text();
+            int start = current.indexOf(oldText);
+            if (start < 0 || current.indexOf(oldText, start + 1) >= 0) {
+                throw new IllegalArgumentException("请提供精确且唯一的原文片段：" + path);
             }
-            if (current.indexOf(oldText, firstIndex + oldText.length()) >= 0) {
-                throw new IllegalArgumentException("oldText 在文件中出现多次，请提供更多上下文以唯一匹配：" + path);
-            }
-            String updated = current.substring(0, firstIndex)
-                    + (newText == null ? "" : newText)
-                    + current.substring(firstIndex + oldText.length());
-            byte[] bytes = updated.getBytes(StandardCharsets.UTF_8);
-            FileWriteResult result = fileService.write(
-                    projectId(),
-                    path,
-                    context.userId(),
-                    new ByteArrayInputStream(bytes),
-                    bytes.length,
-                    false,
-                    revision,
-                    "utf-8"
-            );
-            return "已更新工作区文件：" + result.path() + "（版本 " + result.revision() + "）";
-        } catch (BusinessException ex) {
-            if (ex.getStatus() == 409 && ex.getData() instanceof Map<?, ?> data
-                    && "FILE_VERSION_CONFLICT".equals(String.valueOf(data.get("code")))) {
-                throw new IllegalStateException("编辑工作区文件冲突：文件已被其他会话更新，请先重新读取最新内容再编辑（" + path + "）");
-            }
-            throw ex;
+            return save(path, current.substring(0, start) + Objects.requireNonNull(newText)
+                    + current.substring(start + oldText.length()), base);
         } catch (IOException ex) {
             throw new IllegalStateException("编辑工作区文件失败：" + ex.getMessage(), ex);
         }
+    }
+
+    private void requireDocument(String path) {
+        requireWritable();
+        String target = WorkspacePaths.requireFile(path);
+        if (target.matches("(?i)assets/[^/]+/content[.]md") || WorkspacePaths.isSameOrUnder(".agent", target)) {
+            throw new BusinessException(400, "只能交付独立文件，剧本请用文本节点工具", null);
+        }
+    }
+
+    private TextSnapshotView document(String path, String fileId, String revision) throws IOException {
+        if (fileId == null || fileId.isBlank() || revision == null || !revision.matches("[1-9][0-9]*")) {
+            throw new IllegalArgumentException("请先读取文件并传入原 fileId 和 revision");
+        }
+        var file = fileService.stat(projectId(), path, context.userId());
+        if (!WorkspaceFileKinds.DOCUMENT.equals(file.kind())) {
+            throw new BusinessException(400, "只能编辑独立文本文件", null);
+        }
+        if (!fileId.equals(file.id()) || !revision.equals(file.revision())) {
+            throw new BusinessException(409, "文件版本冲突，请重新读取", Map.of("code", "FILE_VERSION_CONFLICT"));
+        }
+        return fileService.readSnapshot(projectId(), path, MAX_SNAPSHOT_BYTES, context.userId(), fileId, revision);
+    }
+
+    private String save(String path, String text, TextSnapshotView base) throws IOException {
+        byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
+        String name = WorkspacePaths.nameOf(path);
+        if (WorkspaceFileKinds.CANVAS.equals(WorkspaceFileKinds.detect(name, WorkspaceFileKinds.mimeType(name), bytes))) {
+            throw new BusinessException(400, "请使用画布工具修改画布", null);
+        }
+        FileWriteResult result = fileService.write(projectId(), path, context.userId(), new ByteArrayInputStream(bytes),
+                bytes.length, base == null, base == null ? null : base.revision(), base == null ? "utf-8" : base.encoding(),
+                base == null ? null : base.fileId(), null);
+        return delivery(result.path(), result.id(), result.revision(), result.mimeType());
+    }
+
+    private String delivery(String path, String fileId, String revision, String mimeType) {
+        return toJson(Map.of("delivery", Map.of("type", "file", "projectId", projectId(), "path", path,
+                "fileId", fileId, "revision", revision, "mimeType", mimeType)));
     }
 
     @Tool(name = "downloadImage", description = "下载公开 HTTP(S) 图片并保存到当前工作区，返回工作区相对路径和 MIME 类型。支持 PNG、JPEG、WebP、GIF、AVIF、BMP，单张不超过 20 MB。")
@@ -175,7 +188,7 @@ public class WorkspaceToolkit {
         requireWritable();
         try {
             WorkspaceFileService.ImageImportResult result = fileService.importImage(projectId(), "", url, context.userId());
-            return "图片已保存到工作区：" + result.path() + "\nMIME 类型：" + result.mimeType() + "\n![下载图片](<" + result.path() + ">)";
+            return delivery(result.path(), result.fileId(), result.revision(), result.mimeType());
         } catch (IOException ex) {
             throw new IllegalStateException("下载图片失败：" + ex.getMessage(), ex);
         }

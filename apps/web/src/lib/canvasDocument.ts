@@ -7,10 +7,11 @@ export type CanvasEdge = { id: string; source: string; target: string; sourceHan
 export type CanvasDocument = { toonflowCanvas: true; nodes: CanvasNode[]; edges: CanvasEdge[]; viewport: Point & { zoom: number } };
 
 type Reader = {
-  readTextSnapshot(path: string, options?: { signal?: AbortSignal }): Promise<{ text: string; revision: string }>;
-  read(path: string, signal?: AbortSignal): Promise<ArrayBuffer>;
+  readTextSnapshot(path: string, options?: { signal?: AbortSignal }): Promise<{ text: string; revision: string; fileId?: string }>;
+  stat?(path: string, signal?: AbortSignal): Promise<{ id: string; revision: string }>;
+  read(path: string, signal?: AbortSignal, expected?: { id: string; revision: string }): Promise<ArrayBuffer>;
 };
-type Writer = { writeJsonSnapshot(path: string, data: unknown, revision: string): Promise<string> };
+type Writer = { writeJsonSnapshot(path: string, data: unknown, revision: string, fileId?: string): Promise<string> };
 
 function isPoint(point: Point) {
   return point && Number.isFinite(point.x) && Number.isFinite(point.y);
@@ -47,14 +48,15 @@ async function readCanvasSnapshot(files: Reader, path: string, signal?: AbortSig
     if (!axios.isAxiosError(error) || error.response?.status !== 413) throw error;
   }
   // 大画布可能超过文本快照上限，用同一次读取的原始字节计算版本并解码。
-  const bytes = new Uint8Array(await files.read(path, signal));
+  const identity = await files.stat?.(path, signal);
+  const bytes = new Uint8Array(await files.read(path, signal, identity));
   const hash = new Sha256();
   hash.update(bytes);
   const digest = await hash.digest();
   signal?.throwIfAborted();
   const revision = Array.from(digest, byte => byte.toString(16).padStart(2, "0")).join("");
   const encoding = bytes[0] === 0xff && bytes[1] === 0xfe ? "utf-16le" : bytes[0] === 0xfe && bytes[1] === 0xff ? "utf-16be" : "utf-8";
-  return { text: new TextDecoder(encoding, { fatal: true }).decode(bytes), revision };
+  return { text: new TextDecoder(encoding, { fatal: true }).decode(bytes), revision, fileId: identity?.id };
 }
 
 export async function readCanvasDocument(files: Reader, path: string, signal?: AbortSignal) {
@@ -62,11 +64,11 @@ export async function readCanvasDocument(files: Reader, path: string, signal?: A
   signal?.throwIfAborted();
   const document: CanvasDocument = JSON.parse(snapshot.text);
   validateCanvas(document, path);
-  return { document, revision: snapshot.revision };
+  return { document, revision: snapshot.revision, ...(snapshot.fileId ? { fileId: snapshot.fileId } : {}) };
 }
 
-export async function writeCanvasDocument(files: Writer, path: string, document: CanvasDocument, revision: string) {
+export async function writeCanvasDocument(files: Writer, path: string, document: CanvasDocument, revision: string, fileId?: string) {
   if (!revision?.trim()) throw new Error("画布版本尚未载入，请重新打开画布");
   validateCanvas(document, path);
-  return files.writeJsonSnapshot(path, document, revision);
+  return files.writeJsonSnapshot(path, document, revision, fileId);
 }

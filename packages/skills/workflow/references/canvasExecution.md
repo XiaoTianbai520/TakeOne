@@ -39,7 +39,8 @@
 
 ## 内容与素材节点
 
-- 文本使用该节点实际注册的 `node:setText({text})`。成功后用 `getCanvasNodes({ nodeIds: [目标ID], fields: ["data"], dataKeys: ["textPath"] })` 回读路径，读取对应正文核对并登记；`setText` 当前只返回正文，不返回路径。需要查看当前内存正文时用 `getCanvasNodes` 的 `path: ["outputs", "text", "value"]` 分段读取；持久化画布 JSON 不保存这份内联正文，不能据此判断文本为空。
+- 剧本在画布文本节点上交付。新建时用 `addNode`，取返回的 `node.id`。先查 `getNodeTools`，再通过 `nodeTools` 调用 `node:setText` 写入完整正文。已有剧本先用 `getCanvasNodes({ nodeIds: [目标ID], fields: ["data"], dataKeys: ["textPath"] })` 获取正文路径，再用 `read` 分段读取。按节点函数声明传入 `text` 和读取时的 `fileId`、`revision`。遇到版本冲突时重读并保留人工修改。写入后回读核对，不另存一份可编辑剧本。
+- 用户要求独立文档时用 `write` 创建。覆盖或用 `edit` 修订前先 `read`，传回同一份文件的 `fileId`、`revision`。不要通过文件工具修改画布 JSON 或节点正文。
 - 正文由节点编辑与保存，不直接写其 `textPath` 绕过界面。状态文件和版本快照用实际文本文件工具保存；快照不作为第二份可编辑正文。
 - 素材通过发现的 `node:setImage`、`node:setVideo`、`node:setAudio` 挂载，当前通常为 `{path,mimeType}`。`path` 使用工作区相对路径，指向本工作区实际存在、可读取的文件，不能填写预期输出或外部尚未导入的路径。
 - 新图以图片生成节点制作，已采用的图优先用图片素材节点固定。下一版使用新候选生成节点，保留已采用节点和连接；不为重生成替换仍被下游引用的源节点。

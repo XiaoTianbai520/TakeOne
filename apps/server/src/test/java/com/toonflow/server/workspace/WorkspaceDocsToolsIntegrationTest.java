@@ -221,9 +221,26 @@ class WorkspaceDocsToolsIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(written).contains("assistant/draft.md");
         TestHttp.Response toolDoc = readSnapshot(alice, projectId, "assistant/draft.md");
         assertThat(toolDoc.status()).as(toolDoc.raw()).isEqualTo(200);
+        JsonNode delivery = objectMapper.readTree(written).path("delivery");
+        assertThat(delivery.path("fileId").asText()).isEqualTo(toolDoc.dataText("fileId"));
+        assertThat(delivery.path("revision").asText()).isEqualTo("1");
+        assertThat(delivery.path("projectId").asLong()).isEqualTo(projectId);
+        assertThat(bobToolkit.read("assistant/draft.md", null, null)).contains(toolDoc.dataText("fileId"));
+        assertThatThrownBy(() -> bobToolkit.write("assistant/draft.md", "覆盖"))
+                .isInstanceOf(BusinessException.class);
+        assertThatThrownBy(() -> bobToolkit.write("assets/draft/content.md", "替换节点正文"))
+                .isInstanceOf(BusinessException.class);
+        assertThatThrownBy(() -> bobToolkit.write("画布.json", "{\"toonflowCanvas\":true}"))
+                .isInstanceOf(BusinessException.class);
         assertThat(toolDoc.dataText("text")).isEqualTo("助手草稿第一行\n助手草稿第二行");
         assertThat(search(alice, projectId, "draft").raw()).contains("assistant/draft.md");
-        String edited = bobToolkit.edit("assistant/draft.md", "第二行", "第二行（已修订）");
+        String id = toolDoc.dataText("fileId");
+        String edited = bobToolkit.edit("assistant/draft.md", "第二行", "第二行（已修订）", id, "1");
+        assertThat(objectMapper.readTree(edited).path("delivery").path("fileId").asText()).isEqualTo(id);
+        assertThatThrownBy(() -> bobToolkit.write("assistant/draft.md", "过期写入", id, "1"))
+                .isInstanceOf(BusinessException.class);
+        assertThatThrownBy(() -> bobToolkit.edit("assistant/draft.md", "第一行", "已替换", fileId, "2"))
+                .isInstanceOf(BusinessException.class);
         assertThat(edited).contains("assistant/draft.md");
         assertThat(readSnapshot(alice, projectId, "assistant/draft.md").dataText("text"))
                 .isEqualTo("助手草稿第一行\n助手草稿第二行（已修订）");
@@ -232,7 +249,7 @@ class WorkspaceDocsToolsIntegrationTest extends AbstractServerIntegrationTest {
         // 8) 助手工具拒绝路径逃逸、无权项目与只读写入；不暴露服务器或项目外目录。
         assertThatThrownBy(() -> bobToolkit.read("../secret.txt", null, null)).isInstanceOf(BusinessException.class);
         assertThatThrownBy(() -> bobToolkit.write("../../escape.md", "x")).isInstanceOf(BusinessException.class);
-        assertThatThrownBy(() -> bobToolkit.edit("assistant/draft.md", "不存在的片段", "x"))
+        assertThatThrownBy(() -> bobToolkit.edit("assistant/draft.md", "不存在的片段", "x", id, "2"))
                 .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> toolkitFor(aliceId, null, false).ls(""))
                 .isInstanceOf(IllegalStateException.class).hasMessageContaining("未绑定项目");
@@ -296,7 +313,7 @@ class WorkspaceDocsToolsIntegrationTest extends AbstractServerIntegrationTest {
                     objectMapper
             );
             assertThat(freshToolkit.read("assistant/draft.md", null, null)).contains("助手草稿第二行（已修订）");
-            String restartEdit = freshToolkit.edit("assistant/draft.md", "已修订", "重启后再次修订");
+            String restartEdit = freshToolkit.edit("assistant/draft.md", "已修订", "重启后再次修订", id, "2");
             assertThat(restartEdit).contains("assistant/draft.md");
             TestHttp.Response afterRestartEdit = fresh.request("GET", "/api/workspaces/files/read?projectId=" + projectId
                     + "&path=" + enc("assistant/draft.md") + "&snapshot=true", null);

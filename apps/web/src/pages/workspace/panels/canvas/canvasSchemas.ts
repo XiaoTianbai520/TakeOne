@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { NodeToolInfo } from "@/nodes/nodeCore/types";
+import type { NodeToolInfo } from "../../../../lib/agentTypes";
 
 // 前端校验画布工具参数，Java Agent 运行时维护工具描述与注册表。
 
