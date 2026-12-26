@@ -143,6 +143,7 @@ public class AssetLibraryService {
     private final AssetRepository repository;
     private final AssetMediaProbe mediaProbe;
     private final AssetSharePlans sharePlans;
+    private final GenerationReferences references;
     private final ObjectStorage storage;
     private final StorageProperties properties;
     private final ProjectAccessService projectAccessService;
@@ -171,7 +172,9 @@ public class AssetLibraryService {
     public AssetLibraryService(AssetRepository repository, ObjectStorage storage, StorageProperties properties,
             ProjectAccessService projectAccessService, ObjectMapper objectMapper,
             PlatformTransactionManager transactionManager, AssetDeleteService deleteService,
-            WorkflowSnapshotService workflowSnapshotService, AssetMediaProbe mediaProbe, AssetSharePlans sharePlans) {
+            WorkflowSnapshotService workflowSnapshotService, AssetMediaProbe mediaProbe, AssetSharePlans sharePlans,
+            GenerationReferences references) {
+        this.references = references;
         this.sharePlans = sharePlans;
         this.mediaProbe = mediaProbe;
         this.repository = repository;
@@ -1055,7 +1058,8 @@ public class AssetLibraryService {
                 AssetLibraryCodec.iso(row.createdAt()), AssetLibraryCodec.iso(row.updatedAt()), row.sha256(), hasThumbnail, hasPreview,
                 visibleSourceAssetId, visibleSourceVersion, row.sourceProjectId(), row.sourceScope(),
                 row.sharedByUserId(), row.sharedByName(), AssetLibraryCodec.iso(row.sharedAt()), row.generationTaskId(),
-                parseJsonOrNull(row.generationMetadataJson()), row.hasWorkflow(), base + "/content",
+                "personal".equals(row.scope()) && "copied".equals(row.origin()) && row.sourceAssetId() == null
+                        ? null : parseJsonOrNull(row.generationMetadataJson()), row.hasWorkflow(), base + "/content",
                 hasThumbnail ? base + "/thumbnail" : null, hasPreview ? base + "/preview" : null,
                 new Capabilities(!row.privateUpload(), true, !row.privateUpload() && access.canCurate(row),
                         "personal".equals(row.scope()), isProjectCopy),
@@ -1414,6 +1418,9 @@ public class AssetLibraryService {
             throw be(409, "素材版本已变化，请刷新后重试", "VERSION_CONFLICT");
         }
         Access targetAccess = authorizeScope(userId, request.scope(), request.projectId());
+        if ("project".equals(targetAccess.scope()) && !Objects.equals(source.projectId(), targetAccess.projectId())) {
+            throw be(409, "请先确认目标项目与成员可见范围", "SHARE_CONFIRMATION_REQUIRED");
+        }
         boolean preserveWorkflow = Boolean.TRUE.equals(request.preserveWorkflow());
         // 先校验来源授权与上游工作流可保存性：无权访问私有上游时严格拒绝且不产生任何精选/复制副作用。
         String snapshotJson = preserveWorkflow ? workflowSnapshotService.ensureSnapshotForAsset(userId, source) : null;
@@ -1517,6 +1524,9 @@ public class AssetLibraryService {
                 assertNoAssetNameConflict(targetAccess, targetFolderId, targetName, null, now);
                 lockCopySource(userId, source, targetAccess);
                 repository.insertCopiedAssetWithGeneration(copyRow, source.generationMetadataJson(), snapshotJson);
+                if ("generated".equals(source.origin()) && source.projectId() != null) {
+                    references.copyToPersonal(userId, source.id(), source.version(), copyId);
+                }
                 result[0] = copyRow;
             });
         } catch (DataIntegrityViolationException exception) {

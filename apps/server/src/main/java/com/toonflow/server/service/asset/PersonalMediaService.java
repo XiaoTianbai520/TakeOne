@@ -2,7 +2,9 @@ package com.toonflow.server.service.asset;
 
 import static com.toonflow.server.service.asset.AssetLibraryService.be;
 
+import com.fasterxml.jackson.annotation.JsonUnwrapped;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.toonflow.server.common.BusinessException;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -27,8 +29,11 @@ public class PersonalMediaService {
     public record Item(String id, long version, String displayName, String folderId, String folderName,
             String savedAt, String fileName, String mediaType, String mimeType, long sizeBytes, Integer width,
             Integer height, Long durationMs, Integer sampleRateHz, boolean hasThumbnail) {}
+    public record Detail(@JsonUnwrapped Item item, @JsonUnwrapped GenerationHistoryService.Snapshot snapshot) {}
     public record Page(List<Item> items, long total, int page, int size) {}
     public record Source(String id, long version, String name) implements AssetDtos.StrictAssetRequest {}
+    public record SaveReference(GenerationReferences.Selection reference, String folderId, String name)
+            implements AssetDtos.StrictAssetRequest {}
     public record Save(String folderId, String idempotencyKey, List<Source> sources) implements AssetDtos.StrictAssetRequest {}
 
     private static final String FIELDS = """
@@ -54,17 +59,20 @@ public class PersonalMediaService {
     private final NamedParameterJdbcTemplate jdbc;
     private final AssetLibraryService library;
     private final AssetRepository assets;
-    private final UploadHistoryService uploads;
+    private final GenerationHistoryService history;
+    private final GenerationReferences references;
     private final ObjectMapper mapper;
     private final TransactionTemplate transactions;
 
     public PersonalMediaService(NamedParameterJdbcTemplate jdbc, AssetLibraryService library, AssetRepository assets,
-            UploadHistoryService uploads, ObjectMapper mapper, PlatformTransactionManager manager) {
+            GenerationHistoryService history, GenerationReferences references, ObjectMapper mapper,
+            PlatformTransactionManager manager) {
         this.transactions = new TransactionTemplate(manager);
         this.jdbc = jdbc;
         this.library = library;
         this.assets = assets;
-        this.uploads = uploads;
+        this.history = history;
+        this.references = references;
         this.mapper = mapper;
     }
 
@@ -92,7 +100,17 @@ public class PersonalMediaService {
         return new Page(items, total == null ? 0 : total, page, size);
     }
 
-    public Item detail(long user, String id) {
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public Detail detail(long user, String id) {
+        return jdbc.query(FIELDS + ", a.generation_metadata " + PERSONAL + " AND a.id = :id",
+                Map.of("user", user, "id", id), (rs, index) -> {
+                    Item item = ITEM.mapRow(rs, index);
+                    String metadata = rs.getString("generation_metadata");
+                    return new Detail(item, metadata == null ? null : history.snapshot(user, id, item.version(), metadata));
+                }).stream().findFirst().orElseThrow(() -> be(404, "个人素材不存在", "ASSET_NOT_FOUND"));
+    }
+
+    private Item item(long user, String id) {
         var results = jdbc.query(FIELDS + PERSONAL + " AND a.id = :id", Map.of("user", user, "id", id), ITEM);
         if (results.isEmpty()) throw be(404, "个人素材不存在", "ASSET_NOT_FOUND");
         return results.getFirst();
@@ -120,28 +138,44 @@ public class PersonalMediaService {
         if (!prior.isEmpty()) return prior;
 
         // 先用本人可见的记录探测对象，避免在数据库行锁内等待远端存储。
+        var generated = checkSources(user, versions, false);
         for (String id : versions.keySet()) {
-            var upload = uploads.detail(user, id);
-            var row = library.loadReadyAsset(upload.id());
-            if (row.version() != versions.get(id)) {
-                throw be(409, "上传记录已变更，请重新选择", "SOURCE_VERSION_CONFLICT");
-            }
+            var row = library.loadReadyAsset(id);
+            if (row.version() != versions.get(id)) throw changed();
             library.verifySourceObjects(row);
+            if (generated.contains(id)) references.verify(references.list(user, id, row.version()));
         }
 
         return transactions.execute(status -> {
             assets.lockAssetName("personal-save|" + user + "|" + key);
             var concurrent = replay(user, params);
             if (!concurrent.isEmpty()) return concurrent;
-            var locked = uploads.lockUploads(user, List.copyOf(versions.keySet()));
-            if (locked.size() != versions.size()) throw be(404, "上传记录不存在", "ASSET_NOT_FOUND");
-            for (var upload : locked) {
-                if (upload.version() != versions.get(upload.id())) {
-                    throw be(409, "上传记录已变更，请重新选择", "SOURCE_VERSION_CONFLICT");
-                }
-            }
-            return persist(user, request, params, names);
+            assets.lockAssetsForShare(versions.keySet());
+            if (!generated.equals(checkSources(user, versions, true))) throw changed();
+            return persist(user, request, params, names, generated);
         });
+    }
+
+    private static BusinessException changed() {
+        return be(409, "来源记录已变更，请重新选择", "SOURCE_VERSION_CONFLICT");
+    }
+
+    // 两类来源分别沿用列表可见范围。整批锁定来源后再复查版本、上传完成状态以及项目成员身份。
+    private Set<String> checkSources(long user, Map<String, Long> versions, boolean lock) {
+        var params = Map.of("userId", user, "ids", versions.keySet());
+        String select = "SELECT a.id, a.version ";
+        String filter = " AND a.id IN (:ids) ORDER BY a.id";
+        RowMapper<String> check = (rs, index) -> {
+            String id = rs.getString("id");
+            if (versions.get(id) != rs.getLong("version")) throw changed();
+            return id;
+        };
+        var generated = jdbc.query(select + GenerationHistoryService.VISIBLE + filter
+                + (lock ? " FOR SHARE OF a,m" : ""), params, check);
+        var uploads = jdbc.query(select + UploadHistoryService.VISIBLE + filter
+                + (lock ? " FOR SHARE OF a,m,u" : ""), params, check);
+        if (uploads.size() + generated.size() != versions.size()) throw be(404, "来源记录不存在", "ASSET_NOT_FOUND");
+        return Set.copyOf(generated);
     }
 
     private List<Item> replay(long user, MapSqlParameterSource params) {
@@ -153,10 +187,11 @@ public class PersonalMediaService {
                     return rs.getString("saved_ids");
                 });
         if (prior.isEmpty()) return List.of();
-        return Arrays.stream(prior.getFirst().split(",")).map(id -> detail(user, id)).toList();
+        return Arrays.stream(prior.getFirst().split(",")).map(id -> item(user, id)).toList();
     }
 
-    private List<Item> persist(long user, Save request, MapSqlParameterSource params, TreeSet<String> names) {
+    private List<Item> persist(long user, Save request, MapSqlParameterSource params,
+            TreeSet<String> names, Set<String> generated) {
         String folder = lockFolder(user, request.folderId());
         var access = library.authorizeScope(user, "personal", null);
         names.forEach(name -> library.lockAssetName(access, folder, name));
@@ -164,13 +199,37 @@ public class PersonalMediaService {
         for (var source : request.sources()) {
             var name = AssetMediaTypes.normalizeFileName(source.name());
             library.assertNoAssetNameConflict(access, folder, name, null, OffsetDateTime.now());
-            ids.add(copyUpload(user, folder, name, source.id()));
+            String target = copy(user, folder, name, source.id());
+            if (generated.contains(source.id())) references.copyToPersonal(user, source.id(), source.version(), target);
+            ids.add(target);
         }
         jdbc.update("""
                 INSERT INTO personal_save_operation (user_id, operation_key, request_body, saved_ids)
                 VALUES (:user, :key, :body, :ids)
                 """, params.addValue("ids", String.join(",", ids)));
-        return ids.stream().map(id -> detail(user, id)).toList();
+        return ids.stream().map(id -> item(user, id)).toList();
+    }
+
+    @Transactional
+    public Item saveReference(long user, SaveReference request) {
+        var ref = references.select(user, request.reference(), true);
+        if (ref.category() != null || ref.parts().size() != 1) {
+            throw be(400, "请整体保存主体", "INVALID_REFERENCE");
+        }
+        var part = ref.parts().getFirst();
+        String name = AssetMediaTypes.normalizeFileName(request.name());
+        String folder = lockFolder(user, request.folderId());
+        var access = library.authorizeScope(user, "personal", null);
+        library.lockAssetName(access, folder, name);
+        library.assertNoAssetNameConflict(access, folder, name, null, OffsetDateTime.now());
+        String id = UUID.randomUUID().toString();
+        jdbc.getJdbcTemplate().update("""
+                INSERT INTO asset_item (id, scope, owner_user_id, origin, media_type, display_name, mime_type,
+                    size_bytes, object_key, sha256, duration_ms, folder_id, curated, status, created_by)
+                VALUES (?, 'personal', ?, 'copied', ?, ?, ?, ?, ?, ?, ?, ?, false, 'ready', ?)
+                """, id, user, part.kind(), name, part.mimeType(), part.sizeBytes(), part.objectKey(),
+                part.sha256(), part.durationMs(), folder, user);
+        return item(user, id);
     }
 
     String lockFolder(long user, String target) {
@@ -185,15 +244,16 @@ public class PersonalMediaService {
     }
 
     // 来源已按 ID 加锁。复制文件属性与不可变对象引用，个人读取不依赖任何来源记录。
-    private String copyUpload(long user, String folder, String name, String source) {
+    private String copy(long user, String folder, String name, String source) {
         String id = UUID.randomUUID().toString();
         jdbc.update("""
                 INSERT INTO asset_item (id, scope, owner_user_id, origin, media_type, display_name, mime_type,
                     size_bytes, object_key, thumbnail_key, preview_key, sha256, width, height, duration_ms,
-                    sample_rate_hz, original_file_name, folder_id, curated, status, created_by)
+                    sample_rate_hz, original_file_name, generation_metadata, folder_id, curated, status, created_by)
                 SELECT :id, 'personal', :user, 'copied', media_type, :name, mime_type, size_bytes, object_key,
                     thumbnail_key, preview_key, sha256, width, height, duration_ms, sample_rate_hz, original_file_name,
-                    :folder, false, 'ready', :user FROM asset_item WHERE id = :source
+                    CASE WHEN origin='generated' THEN generation_metadata END, :folder, false, 'ready', :user
+                FROM asset_item WHERE id = :source
                 """, new MapSqlParameterSource("id", id).addValue("user", user).addValue("name", name)
                         .addValue("folder", folder).addValue("source", source));
         return id;

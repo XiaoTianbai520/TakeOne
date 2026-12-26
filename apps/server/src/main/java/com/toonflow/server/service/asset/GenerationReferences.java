@@ -18,6 +18,8 @@ import org.springframework.transaction.annotation.Transactional;
 /** 引用随作品授权，永远不借原件或任务授权。只有锁定的内部复制流程使用存储信息。 */
 @Service
 public class GenerationReferences {
+    public record Selection(String id, long version, Integer ordinal) implements AssetDtos.StrictAssetRequest {}
+
     public record Reference(String sourceId, String name, String kind, String category, String description,
             List<Part> parts) {}
     public record Part(String kind, String mimeType, Long durationMs, String role, Integer inputIndex,
@@ -110,6 +112,28 @@ public class GenerationReferences {
                 WHERE asset_id=? AND ordinal=? AND part_index=?
                 """, (rs, i) -> PersonalSubjectService.Preview.open(storage, rs.getString(1), rs.getLong(2),
                 rs.getString(3), range), id, ordinal, index).stream().findFirst().orElseThrow(GenerationReferences::missing);
+    }
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    public Reference select(long user, Selection selection, boolean lock) {
+        if (selection == null || AssetLibraryCodec.normalizeUuidOrNull(selection.id()) == null
+                || selection.version() < 1 || selection.ordinal() == null || selection.ordinal() < 0) {
+            throw be(400, "请选择一份有效的作品参考", "INVALID_REFERENCE");
+        }
+        authorize(user, selection.id(), selection.version(), lock);
+        var refs = read(selection.id());
+        if (selection.ordinal() >= refs.size()) throw missing();
+        var ref = refs.get(selection.ordinal());
+        if (lock) verify(List.of(ref));
+        return ref;
+    }
+
+    void verify(List<Reference> references) {
+        for (var ref : references) {
+            for (var part : ref.parts()) {
+                if (storage.head(part.objectKey()).size() != part.sizeBytes()) throw missing();
+            }
+        }
     }
 
     private static BusinessException missing() {

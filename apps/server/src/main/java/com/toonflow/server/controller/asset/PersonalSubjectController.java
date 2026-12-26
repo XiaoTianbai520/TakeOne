@@ -44,6 +44,12 @@ public class PersonalSubjectController {
         return ApiResponse.success(subjects.detail(identity.resolve(request), id));
     }
 
+    @PostMapping("/from-reference")
+    public ApiResponse<Item> saveReference(HttpServletRequest request,
+            @RequestBody PersonalSubjectService.SaveReference body) {
+        return ApiResponse.success(subjects.saveReference(identity.resolve(request), body));
+    }
+
     @PostMapping
     public ApiResponse<Item> save(HttpServletRequest request, @RequestBody Save body) throws IOException {
         return ApiResponse.success(subjects.save(identity.resolve(request), body));
