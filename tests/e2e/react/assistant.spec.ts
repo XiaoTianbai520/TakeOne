@@ -94,7 +94,7 @@ async function controlledModel(page: Page, ask = false) {
   return { calls, finish, close() { finish(); model.close(); } };
 }
 
-test("右侧助手流式对话跨画布与历史切换，刷新只恢复本人会话", async ({ page, browser }) => {
+test("右侧助手流式对话跨画布与历史切换，打开项目文件保持运行，刷新只恢复本人会话", async ({ page, browser }) => {
   test.setTimeout(90000);
   const projectId = await workspace(page, "assistant_stream_77");
   const model = await controlledModel(page);
@@ -107,6 +107,17 @@ test("右侧助手流式对话跨画布与历史切换，刷新只恢复本人�
     await button(page, "发送消息").click();
     const messages = page.getByRole("region", { name: "对话消息" });
     await expect(messages).toContainText("码头的落日");
+    for (const path of ["分镜.md","道具.md"]) {
+      await expect(await page.request.put("/api/workspaces/files/write", {
+        params:{projectId,path,exclusive:true}, headers:{"Content-Type":"application/octet-stream"}, data:Buffer.from(path),
+      })).toBeOK();
+      await button(page,"快速打开").click();
+      await button(page,"打开 " + path).click();
+      await expect(page.getByRole("textbox",{name:"编辑文本内容"})).toHaveText(path);
+      await button(page,"关闭编辑器").click();
+      await expect(messages).toContainText("码头的落日");
+      await expect(button(page, "停止回复")).toBeVisible();
+    }
     await button(page, "收起助手").click();
     await button(page, "切换画布").click();
     await page.getByRole("menuitem", { name: "新建画布" }).click();

@@ -129,3 +129,12 @@
 - 单击连线后点「断开连线」或按 Delete。断开主图或唯一视频会清空主体所有输入、输出及下游绑定提及，保留基本资料和普通文字。重新接入需要重新连出。删除共用源时按各主体中的实际用途分别处理。只断辅助图、音色或单个输出不会影响其他镜头。撤销恢复原有节点、连线和提及位置。
 - 主体组成使用 `completeSubject` 及其中的 `file`，忽略上游当前候选。仅对含 `sourceId` 的项检查更新。画布修改用 `editor.edit(current => updateSubjectReference(current, targetId, pinned, candidateUrl), true)`，传入用户看到的旧引用及 `referenceOf(source).ref.file.url`，自动复核最新绑定。断线和删除统一调用 `disconnect`、`removeAsset`，不改已提交任务或生成历史。
 - V91 的 `canvas_subject_pin` 按画布、上游节点和媒体记录已换下的旧产物绑定。移除后保留 30 分钟，随持有记录释放。它只为恢复已有绑定提供校验依据，不单独授予任何读取权限。测试见 `tests/e2e/react/subjectLinks.spec.ts` 及 `subject.spec.ts` 的上游再生成用例。
+
+## 项目文件
+
+在画布右上角点「快速打开」或按 Ctrl/Cmd+P。输入文件路径或节点名称，上下键选择、回车打开。节点按画布与 ID 定位，独立 Markdown 和文本文件直接使用原文编辑器，图片、视频和音频在弹窗中预览并可下载。打开文件不会创建节点。打开期间助手继续运行。原型分支 `codex/64-76-prototype` 对比居中列表、侧栏和底部结果，采用居中列表来保留路径与正文的展示宽度。
+
+- 「全文搜索」也可用 Ctrl/Cmd+Shift+F。搜索已保存的项目正文，跳过画布、媒体和私人会话。点击命中行可选中对应文字。搜索最多读取 1000 份候选文件、累计 20 MiB、每份 2 MiB，展示 500 处匹配。匹配不全的文件不能替换。勾选文件、预览差异、确认后才逐份写入。冲突时保留先保存的版本，停止后续替换不会撤销已完成的写入。
+- 「文件管理」可以浏览、新建、复制、移动、改名和确认删除。目标从项目根目录填写。批量复制或移动填目标文件夹，单项操作填完整目标路径。当前画布、所在目录及节点资源不能直接移动或删除。
+- 助手和交付入口从 `files/open.tsx` 取 `useProjectOpener()`。在当前项目调用 `openFile(path, {id, revision})`，id 为工作区文件身份，revision 为可选的十进制版本字符串。交付记录至少传 id，防止同名重建误开。需要跟踪原文件后续编辑时省略 revision。剧本用 `openNode(canvasPath, nodeId, true)`，省略 true 只定位。当前画布也可用 `useEditor().locate(nodeId)`。
+- `GET /api/workspaces/files/read` 支持可选 expectedFileId、expectedRevision，二进制和 Range 分段使用同一绑定。文本快照返回 fileId、revision、sha256、encoding、text。覆盖写及删除均可同时传 expectedFileId 与 expectedRevision，同名重建也会返回 409 FILE_VERSION_CONFLICT。文件列表和 stat 提供的 id 对应快照的 fileId。用 `bun run test:react:built "-De2e.grep=项目文件"` 复验。

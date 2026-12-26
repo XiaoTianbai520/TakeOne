@@ -8,6 +8,7 @@ type State = {
   status: "saved" | "pending" | "saving" | "error" | "conflict";
   error: string;
   scriptId?: string;
+  locateId?: string;
   undoUntil?: number;
 };
 
@@ -72,6 +73,11 @@ export function createEditor(files: ProjectFiles, path: string, snapshot: { docu
     timer = setTimeout(flush, 450);
   }
 
+  function locate(nodeId: string) {
+    if (!store.getState().document.nodes.some(node => node.id === nodeId)) throw new Error("节点已不存在，请重新查找");
+    store.setState({ locateId: nodeId });
+  }
+
   function openScript(nodeId: string) {
     if (!store.getState().scriptId) store.setState({ scriptId: nodeId });
   }
@@ -105,7 +111,7 @@ export function createEditor(files: ProjectFiles, path: string, snapshot: { docu
     }
   }
 
-  return { key: path + ":" + snapshot.revision, files, path, store, flush, edit, openScript, undo,
+  return { key: path + ":" + snapshot.revision, files, path, store, flush, edit, locate, openScript, undo,
     revision: () => revision, acceptPlacement };
 }
 
