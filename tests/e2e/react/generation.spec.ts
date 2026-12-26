@@ -43,7 +43,7 @@ test("画布文生图预览、重放、刷新、候选和主动重试", async ({
     await page.getByLabel("生成模型").selectOption({ label: "绘图 · 场景" });
     const generate = button("生成图片");
     await expect(generate).toBeDisabled();
-    const prompt = "  车站 @夏禾，\n夜色 #1  ";
+    const prompt = "  车站 @夏禾，\n夜色 #1 <图片 1>  ".repeat(120);
     await page.getByLabel("原始提示词").fill(prompt);
     await page.getByLabel("分辨率").selectOption("2K");
     await page.getByLabel("画面比例").selectOption("16:9");
@@ -78,6 +78,24 @@ test("画布文生图预览、重放、刷新、候选和主动重试", async ({
     await saved();
     await page.reload();
     await expect.poll(() => page.getByRole("img", {name: "图片生成"}).evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(1);
+    await button("素材库").click();
+    await button("生成历史").click();
+    const history = page.getByRole("region", { name: "生成历史" });
+    await expect(history.getByRole("article")).toHaveCount(4);
+    await history.getByRole("button", { name: /^查看 / }).nth(2).click();
+    const detail = page.getByRole("dialog", { name: "生成详情" });
+    await expect(detail.getByLabel("提示词原文")).toHaveJSProperty("textContent", prompt);
+    for (const text of ["绘图", "2K", "16:9", "分镜"]) {
+      await expect(detail.getByText(text, { exact: true })).toHaveCount(1);
+    }
+    await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+    await button("复制提示词").click();
+    await expect(detail.getByRole("status")).toHaveText("已复制");
+    expect(await page.evaluate(async () => (await navigator.clipboard.readText()).replaceAll("\r\n", "\n"))).toBe(prompt);
+    await page.screenshot({ path: ".tmp/react/history.png", animations: "disabled" });
+    await button("关闭详情").click();
+    await expect(history.getByRole("article")).toHaveCount(4);
+    await button("关闭素材库").click();
     await button("编辑图片生成").click();
     await expect(candidate).toHaveAttribute("aria-pressed", "true");
     await expect(page.getByLabel("原始提示词")).toHaveValue("新镜头");

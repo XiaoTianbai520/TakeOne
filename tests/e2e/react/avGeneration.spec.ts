@@ -159,6 +159,18 @@ for (const type of ["video", "audio"] as const) {
       await expect(page.getByLabel("原始提示词")).toHaveValue(prompt);
       expect(calls).toHaveLength(2);
       expect(submissions).toBe(2);
+      await page.keyboard.press("Escape");
+      await button("素材库").click();
+      await button("生成历史").click();
+      const history = page.getByRole("region", { name: "生成历史" });
+      await expect(history.getByRole("article")).toHaveCount(1);
+      await history.getByRole("button", { name: /^查看 / }).click();
+      const detail = page.getByRole("dialog", { name: "生成详情" });
+      await expect(detail.getByLabel("提示词原文")).toHaveJSProperty("textContent", prompt);
+      await expect(detail.getByText(video ? "720p" : "qiu", { exact: true })).toBeVisible();
+      await expect(detail.getByText(video ? "8 秒" : "24000 Hz", { exact: true })).toBeVisible();
+      await expect.poll(() => detail.locator(type).evaluate((el: HTMLMediaElement) => el.readyState)).toBeGreaterThan(0);
+      await page.screenshot({ path: ".tmp/react/history-" + type + ".png", animations: "disabled" });
     } finally {
       provider.closeAllConnections();
       provider.close();

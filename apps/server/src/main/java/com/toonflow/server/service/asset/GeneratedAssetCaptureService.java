@@ -11,18 +11,17 @@ import com.toonflow.server.service.workspace.ProjectAccessService;
 import com.toonflow.server.storage.ObjectStorage;
 import com.toonflow.server.storage.StorageObjectKeys;
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Consumer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -32,16 +31,9 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
- * #33 生成产物自动收录：把一次成功生成任务的全部产物写入 RustFS 私有对象并登记为项目素材。
- *
- * <p>约定（Issue #33 / architecture-contract §5）：</p>
- * <ul>
- *   <li>作用域固定为 {@code project}，归属取任务提交时的项目与发起者；捕获前再次校验项目成员关系与任务归属。</li>
- *   <li>按 (generation_task_id, generation_output_index) 幂等：重复通知/重试返回既有产物，不重复写对象、不新建条目。</li>
- *   <li>多输出全有或全无：先校验并上传全部对象，再在同一事务中插入全部条目；任一步失败都会清理已写对象。</li>
- *   <li>{@code origin='generated'}、{@code curated=false}：候选稿只在“全部产物”出现，主动精选后沿用同一 id。</li>
- *   <li>generation_metadata 只保留来源/模型/工作流版本与脱敏后的可复用参数，不写入密钥、会话、临时链接或费用。</li>
- * </ul>
+ * 项目生成的图片、视频、音频按任务及产物序号发布。重放只返回仍然可见的作品。
+ * 先校验并上传全部对象，交付工作区文件后，在任务成功事务中复核成员资格、登记整批作品。
+ * 每份作品只携带冻结的原文、模型、可复用参数及来源标识，不透传执行请求或会话。
  */
 @Service
 public class GeneratedAssetCaptureService {
@@ -51,7 +43,6 @@ public class GeneratedAssetCaptureService {
     private static final String ORIGIN_GENERATED = "generated";
     private static final String SOURCE_DRY_RUN = "dry_run";
     private static final int MAX_OUTPUTS = 16;
-    private static final int MAX_SANITIZE_DEPTH = 6;
 
     private final AssetRepository repository;
     private final ObjectStorage storage;
@@ -93,15 +84,8 @@ public class GeneratedAssetCaptureService {
     public record Output(String fileName, String contentType, byte[] bytes) {
     }
 
-    /** 一次成功生成的产物集合；来源、模型与工作流版本缺省时回落到任务记录。 */
-    public record CaptureRequest(long userId, long projectId, String taskId, String mediaType, String taskSource,
-            JsonNode requestPayload, String providerId, String modelId, String workflowId, String workflowVersionId,
-            Integer workflowVersionNumber, List<Output> outputs) {
-    }
-
-    /** 文本生成（画布文本 SSE / 助手对话）直接捕获请求：以稳定 sourceRunId + outputIndex 幂等。 */
-    public record TextCaptureRequest(long userId, long projectId, String sourceRunId, String source,
-            JsonNode requestPayload, String providerId, String modelId, List<Output> outputs) {
+    /** 任务来源、模型、原文与参数只读库内记录，不接受完成回调覆盖。 */
+    public record CaptureRequest(long userId, long projectId, String taskId, String mediaType, List<Output> outputs) {
     }
 
     /** 收录后的产物引用；contentPath 为稳定的服务端素材内容接口，不含临时签名链接。 */
@@ -109,12 +93,19 @@ public class GeneratedAssetCaptureService {
             String contentPath) {
     }
 
-    private record PreparedOutput(String originalFileName, String displayName, String extension, String mimeType,
+    private record PreparedOutput(String originalFileName, String displayName, String mimeType,
             String mediaType, byte[] bytes, String sha256) {
     }
 
-    /** 收录生成产物；返回顺序与输出序号一致。 */
+    /** 已完成任务的成功通知，重复通知只读取已有产物。 */
     public List<CapturedAsset> capture(CaptureRequest request) {
+        return capture(request, null, null);
+    }
+
+    /** 交付工作区文件后，在同一事务内提交任务成功终态及历史。终态更新失败必须抛出。 */
+    public List<CapturedAsset> capture(CaptureRequest request, Consumer<List<CapturedAsset>> deliver,
+            Runnable complete) {
+        if ((deliver == null) != (complete == null)) throw new IllegalArgumentException("必须同时指定交付和完成操作");
         validateRequest(request);
         List<PreparedOutput> prepared = new ArrayList<>(request.outputs().size());
         for (int i = 0; i < request.outputs().size(); i++) {
@@ -137,26 +128,23 @@ public class GeneratedAssetCaptureService {
             throw be(409, "失败或已取消的任务不能收录产物", "TASK_NOT_ACTIVE");
         }
 
-        List<AssetRow> existing = repository.findGeneratedByTask(request.taskId());
-        if (!existing.isEmpty()) {
-            return toCaptured(existing);
+        if (repository.hasGeneratedOutputs(request.taskId())) {
+            return toCaptured(repository.findGeneratedByTask(request.taskId()));
         }
 
-        String taskSource = firstNonBlank(request.taskSource(), task.getTaskSource());
-        String providerId = firstNonBlank(request.providerId(), task.getProviderId());
-        String modelId = firstNonBlank(request.modelId(), task.getModelId());
-        String workflowId = firstNonBlank(request.workflowId(), task.getWorkflowId());
-        String workflowVersionId = firstNonBlank(request.workflowVersionId(), task.getWorkflowVersionId());
-        Integer workflowVersionNumber = request.workflowVersionNumber() != null
-                ? request.workflowVersionNumber() : task.getWorkflowVersionNumber();
-        JsonNode payload = request.requestPayload() != null ? request.requestPayload() : task.getRequestPayload();
+        if (complete == null && !"completed".equals(task.getStatus())) {
+            throw be(409, "任务尚未成功完成", "TASK_NOT_COMPLETED");
+        }
+        if (!task.getMediaType().equals(request.mediaType())) {
+            throw be(400, "生成任务与产物类型不符", "INVALID_MEDIA_TYPE");
+        }
+        JsonNode payload = task.getRequestPayload();
         // #35 / #57 仅显式勾选“保留完整上游工作流”时构造脱敏快照；默认路径保持 workflow_snapshot 为 NULL。
         // 显式保留时严格校验上游工作流授权与输入引用可分享性，未授权私有引用直接拒绝收录。
         String workflowSnapshotJson = null;
         if (WorkflowSnapshotBuilder.shouldPreserve(payload)) {
             workflowSnapshotJson = workflowSnapshotService.buildForCapture(request.userId(), task, payload);
         }
-        final String finalWorkflowSnapshotJson = workflowSnapshotJson;
 
         OffsetDateTime now = OffsetDateTime.now();
         List<String> writtenKeys = new ArrayList<>();
@@ -169,107 +157,40 @@ public class GeneratedAssetCaptureService {
                 try {
                     storage.putBytes(objectKey, out.bytes(), out.mimeType());
                 } catch (RuntimeException exception) {
-                    cleanup(writtenKeys);
                     LOG.warn("event=generated_asset_capture_storage_failed taskId={} errorType={}", request.taskId(),
                             exception.getClass().getSimpleName());
                     throw be(500, "生成产物写入对象存储失败", "CAPTURE_STORAGE_FAILED");
                 }
                 writtenKeys.add(objectKey);
-                String metadataJson = buildGenerationMetadata(taskSource, providerId, modelId, workflowId,
-                        workflowVersionId, workflowVersionNumber, out.mediaType(), i, prepared.size(),
-                        out.originalFileName(), payload);
+                String metadataJson = buildGenerationMetadata(task, i, prepared.size(), out.originalFileName());
                 rows.add(new AssetRow(assetUuid.toString(), SCOPE_PROJECT, null, request.projectId(), ORIGIN_GENERATED,
                         out.mediaType(), out.displayName(), out.mimeType(), out.bytes().length, objectKey, null, null,
                         out.sha256(), null, null, null, null, "[]", false, false, "ready", 1L,
                         null, null, null, null, null, null, null,
                         request.taskId(), metadataJson, false, request.userId(), now, now, null, null, false));
             }
-            return persistRows(rows, writtenKeys, finalWorkflowSnapshotJson, request.userId());
+            if (deliver != null) deliver.accept(toCaptured(rows));
+            return persistRows(rows, workflowSnapshotJson, request.userId(), complete);
         } catch (RuntimeException exception) {
             cleanup(writtenKeys);
             throw exception;
         }
     }
 
-    /**
-     * 助手/画布文本生成产物直接收录：项目成员校验、纯文本 UTF-8 校验、RustFS 持久化与
-     * {@code (generation_task_id, generation_output_index)} 幂等登记。
-     */
-    public List<CapturedAsset> captureText(TextCaptureRequest request) {
-        validateTextRequest(request);
-        List<PreparedOutput> prepared = new ArrayList<>(request.outputs().size());
-        for (int i = 0; i < request.outputs().size(); i++) {
-            prepared.add(prepare(i, request.outputs().get(i), AssetMediaTypes.TEXT));
-        }
-        try {
-            projectAccessService.access(request.projectId(), request.userId());
-        } catch (IOException exception) {
-            throw be(404, "项目不存在或无权访问", "PROJECT_NOT_FOUND");
-        }
-        String sourceRunId = request.sourceRunId().trim();
-        String source = request.source().trim();
-        String generationTaskId = textGenerationTaskId(request.userId(), request.projectId(), sourceRunId);
-        List<AssetRow> existing = repository.findGeneratedByTask(generationTaskId);
-        if (!existing.isEmpty()) {
-            for (AssetRow row : existing) {
-                if (row.projectId() == null || row.projectId() != request.projectId()
-                        || row.createdBy() != request.userId()) {
-                    throw be(409, "生成产物幂等键冲突", "CAPTURE_IDEMPOTENCY_CONFLICT");
-                }
-            }
-            if (existing.size() != prepared.size()) {
-                throw be(409, "生成产物幂等键对应的输出数量不一致", "CAPTURE_IDEMPOTENCY_CONFLICT");
-            }
-            return toCaptured(existing);
-        }
-
-        OffsetDateTime now = OffsetDateTime.now();
-        List<String> writtenKeys = new ArrayList<>();
-        List<AssetRow> rows = new ArrayList<>();
-        try {
-            for (int i = 0; i < prepared.size(); i++) {
-                PreparedOutput out = prepared.get(i);
-                UUID assetUuid = UUID.randomUUID();
-                String objectKey = StorageObjectKeys.original(SCOPE_PROJECT, null, request.projectId(), assetUuid, 1L);
-                try {
-                    storage.putBytes(objectKey, out.bytes(), out.mimeType());
-                } catch (RuntimeException exception) {
-                    cleanup(writtenKeys);
-                    LOG.warn("event=generated_text_capture_storage_failed taskId={} errorType={}", generationTaskId,
-                            exception.getClass().getSimpleName());
-                    throw be(500, "生成产物写入对象存储失败", "CAPTURE_STORAGE_FAILED");
-                }
-                writtenKeys.add(objectKey);
-                String metadataJson = buildTextGenerationMetadata(source, request.providerId(), request.modelId(),
-                        out.mediaType(), i, prepared.size(), out.originalFileName(), request.requestPayload());
-                rows.add(new AssetRow(assetUuid.toString(), SCOPE_PROJECT, null, request.projectId(), ORIGIN_GENERATED,
-                        out.mediaType(), out.displayName(), out.mimeType(), out.bytes().length, objectKey, null, null,
-                        out.sha256(), null, null, null, null, "[]", false, false, "ready", 1L,
-                        null, null, null, null, null, null, null,
-                        generationTaskId, metadataJson, false, request.userId(), now, now, null, null, false));
-            }
-            return persistRows(rows, writtenKeys, null, request.userId());
-        } catch (RuntimeException exception) {
-            cleanup(writtenKeys);
-            throw exception;
-        }
-    }
-
-    private List<CapturedAsset> persistRows(List<AssetRow> rows, List<String> writtenKeys,
-            String workflowSnapshotJson, long userId) {
+    private List<CapturedAsset> persistRows(List<AssetRow> rows, String workflowSnapshotJson, long userId,
+            Runnable complete) {
         List<AssetRow> persisted = transactionTemplate.execute(status -> {
+            if (complete != null) complete.run();
+            repository.lockCompletedGeneration(rows.getFirst().generationTaskId(), rows.getFirst().projectId(), userId);
             int inserted = 0;
             for (int i = 0; i < rows.size(); i++) {
                 inserted += repository.insertGeneratedAsset(rows.get(i), rows.get(i).generationMetadataJson(), i);
             }
             List<AssetRow> rowsInDb = repository.findGeneratedByTask(rows.get(0).generationTaskId());
-            if (inserted != rows.size() && rowsInDb.size() != rows.size()) {
-                throw be(500, "生成产物收录不完整", "CAPTURE_INCOMPLETE");
-            }
             if (rowsInDb.size() != rows.size()) {
                 throw be(500, "生成产物收录不完整", "CAPTURE_INCOMPLETE");
             }
-            if (workflowSnapshotJson != null) {
+            if (inserted > 0 && workflowSnapshotJson != null) {
                 for (AssetRow row : rows) {
                     int updated = repository.updateWorkflowSnapshot(row.id(), workflowSnapshotJson);
                     if (updated != 1) {
@@ -293,8 +214,8 @@ public class GeneratedAssetCaptureService {
             }
         }
         cleanup(orphanKeys);
-        for (AssetRow row : persisted) {
-            publishAssetReady(userId, row.id());
+        for (AssetRow row : rows) {
+            if (persistedIds.contains(row.id())) publishAssetReady(userId, row.id());
         }
         return toCaptured(persisted);
     }
@@ -314,37 +235,9 @@ public class GeneratedAssetCaptureService {
         if (request.outputs().size() > MAX_OUTPUTS) {
             throw be(502, "生成产物数量超出收录上限", "TOO_MANY_OUTPUTS");
         }
-        if (request.mediaType() != null && !request.mediaType().isBlank()
-                && !AssetMediaTypes.MEDIA_TYPES.contains(request.mediaType())) {
+        if (request.mediaType() == null || !Set.of("image", "video", "audio").contains(request.mediaType())) {
             throw be(400, "生成产物的媒体类型非法", "INVALID_MEDIA_TYPE");
         }
-    }
-
-    private static void validateTextRequest(TextCaptureRequest request) {
-        if (request == null || request.userId() <= 0 || request.projectId() <= 0) {
-            throw be(400, "生成产物收录缺少合法的用户或项目", "INVALID_CAPTURE_REQUEST");
-        }
-        if (request.sourceRunId() == null
-                || !request.sourceRunId().trim().matches("^[A-Za-z0-9._:-]{1,128}$")) {
-            throw be(400, "生成来源运行标识非法", "INVALID_SOURCE_RUN_ID");
-        }
-        if (request.source() == null || !request.source().trim().matches("^[a-z][a-z0-9_-]{0,31}$")) {
-            throw be(400, "生成来源非法", "INVALID_SOURCE");
-        }
-        if (request.outputs() == null || request.outputs().isEmpty()) {
-            throw be(502, "生成任务没有可收录的产物", "EMPTY_OUTPUTS");
-        }
-        if (request.outputs().size() > MAX_OUTPUTS) {
-            throw be(502, "生成产物数量超出收录上限", "TOO_MANY_OUTPUTS");
-        }
-    }
-
-    private static String textGenerationTaskId(long userId, long projectId, String sourceRunId) {
-        String digest = sha256Hex((userId + ":" + projectId + ":" + sourceRunId)
-                .getBytes(StandardCharsets.UTF_8));
-        // asset_item.generation_task_id 为 VARCHAR(64)：按用户/项目隔离命名空间，避免跨空间幂等键碰撞。
-        String id = "text-" + projectId + "-" + digest.substring(0, 38);
-        return id.length() <= 64 ? id : id.substring(0, 64);
     }
 
     private static PreparedOutput prepare(int index, Output output, String hintMediaType) {
@@ -355,43 +248,20 @@ public class GeneratedAssetCaptureService {
         byte[] head = bytes.length > AssetMediaTypes.sniffBytes() ? Arrays.copyOf(bytes, AssetMediaTypes.sniffBytes())
                 : bytes;
         AssetMediaTypes.Detected detected = AssetMediaTypes.sniff(head, bytes.length);
-        // 长文本在嗅探窗口边界可能截断多字节 UTF-8 字符；整段严格校验通过时仍按文本收录。
-        if (detected == null && AssetMediaTypes.isValidUtf8Text(bytes)) {
-            detected = new AssetMediaTypes.Detected(AssetMediaTypes.TEXT, "text/plain");
-        }
         if (detected == null) {
             throw be(502, "生成产物格式不受支持", Map.of("code", "UNSUPPORTED_OUTPUT_TYPE", "outputIndex", index));
         }
-        String hint = hintMediaType == null || hintMediaType.isBlank() ? null : hintMediaType;
-        String declaredName = cleanDeclaredName(output.fileName());
-        String declaredExt = declaredExtension(declaredName);
-        String mediaType;
-        String mimeType;
-        String extension;
-        if (AssetMediaTypes.TEXT.equals(detected.mediaType())) {
-            if (hint != null && !AssetMediaTypes.TEXT.equals(hint)) {
-                throw be(502, "生成产物内容与声明的媒体类型不一致",
-                        Map.of("code", "OUTPUT_TYPE_MISMATCH", "outputIndex", index));
-            }
-            if (!AssetMediaTypes.isValidUtf8Text(bytes)) {
-                throw be(502, "生成产物不是有效的 UTF-8 文本",
-                        Map.of("code", "INVALID_TEXT_OUTPUT", "outputIndex", index));
-            }
-            mediaType = AssetMediaTypes.TEXT;
-            extension = declaredExt != null && "text".equals(AssetMediaTypes.mediaTypeOf(declaredExt)) ? declaredExt : "txt";
-            mimeType = textMimeType(extension, output.contentType());
-        } else {
-            if (hint != null && !hint.equals(detected.mediaType())) {
-                throw be(502, "生成产物内容与声明的媒体类型不一致",
-                        Map.of("code", "OUTPUT_TYPE_MISMATCH", "outputIndex", index));
-            }
-            mediaType = detected.mediaType();
-            extension = extensionForMime(detected.mimeType());
-            mimeType = detected.mimeType();
+        if (!hintMediaType.equals(detected.mediaType())) {
+            throw be(502, "生成产物内容与声明的媒体类型不一致",
+                    Map.of("code", "OUTPUT_TYPE_MISMATCH", "outputIndex", index));
         }
+        String declaredName = cleanDeclaredName(output.fileName());
+        String mediaType = detected.mediaType();
+        String mimeType = detected.mimeType();
+        String extension = extensionForMime(mimeType);
         String displayName = displayName(index, declaredName, extension, mediaType);
         String originalName = declaredName == null || declaredName.isEmpty() ? null : truncate(declaredName, 120);
-        return new PreparedOutput(originalName, displayName, extension, mimeType, mediaType, bytes, sha256Hex(bytes));
+        return new PreparedOutput(originalName, displayName, mimeType, mediaType, bytes, sha256Hex(bytes));
     }
 
     private static String extensionForMime(String mime) {
@@ -415,22 +285,6 @@ public class GeneratedAssetCaptureService {
         };
     }
 
-    private static String textMimeType(String extension, String rawContentType) {
-        return switch (extension) {
-            case "json" -> "application/json";
-            case "md", "markdown" -> "text/markdown";
-            case "csv" -> "text/csv";
-            case "tsv" -> "text/tab-separated-values";
-            case "yaml", "yml" -> "application/yaml";
-            case "xml" -> "application/xml";
-            case "srt" -> "application/x-subrip";
-            default -> {
-                String normalized = AssetMediaTypes.normalizeMime(rawContentType);
-                yield normalized != null && normalized.matches("^text/[a-z0-9.+-]+$") ? normalized : "text/plain";
-            }
-        };
-    }
-
     private static String cleanDeclaredName(String raw) {
         if (raw == null) {
             return "";
@@ -442,18 +296,6 @@ public class GeneratedAssetCaptureService {
         }
         text = text.replaceAll("[\\p{Cntrl}]", "").trim();
         return text;
-    }
-
-    private static String declaredExtension(String declaredName) {
-        if (declaredName == null || declaredName.isEmpty()) {
-            return null;
-        }
-        try {
-            String extension = AssetMediaTypes.extensionOf(declaredName);
-            return AssetMediaTypes.supportedExtensions().contains(extension) ? extension : null;
-        } catch (BusinessException exception) {
-            return null;
-        }
     }
 
     private static String displayName(int index, String declaredName, String extension, String mediaType) {
@@ -487,9 +329,14 @@ public class GeneratedAssetCaptureService {
 
     // ------------------------------------------------------------------ metadata sanitization
 
-    private String buildGenerationMetadata(String taskSource, String providerId, String modelId, String workflowId,
-            String workflowVersionId, Integer workflowVersionNumber, String mediaType, int outputIndex, int outputCount,
-            String originalFileName, JsonNode payload) {
+    private String buildGenerationMetadata(MediaGenerationTask task, int outputIndex, int outputCount,
+            String originalFileName) {
+        String taskSource = task.getTaskSource();
+        String providerId = task.getProviderId();
+        String modelId = task.getModelId();
+        String workflowId = task.getWorkflowId();
+        String workflowVersionId = task.getWorkflowVersionId();
+        Integer workflowVersionNumber = task.getWorkflowVersionNumber();
         ObjectNode meta = objectMapper.createObjectNode();
         if (nonBlank(taskSource)) {
             meta.put("taskSource", truncate(taskSource.trim(), 32));
@@ -510,46 +357,21 @@ public class GeneratedAssetCaptureService {
                 workflow.put("versionNumber", workflowVersionNumber);
             }
         }
-        meta.put("mediaType", mediaType);
+        meta.put("mediaType", task.getMediaType());
         meta.put("outputIndex", outputIndex);
         meta.put("outputCount", outputCount);
         if (nonBlank(originalFileName)) {
             meta.put("originalFileName", originalFileName);
         }
-        JsonNode sanitized = GeneratedContentSanitizer.sanitize(objectMapper, payload, MAX_SANITIZE_DEPTH, "", null);
-        meta.set("params", sanitized == null ? objectMapper.createObjectNode() : sanitized);
-        try {
-            return objectMapper.writeValueAsString(meta);
-        } catch (IOException exception) {
-            throw be(500, "生成产物元数据序列化失败", "CAPTURE_METADATA_FAILED");
+        // 仅共享提交时单独冻结的原文和可复用参数。旧任务没有快照时不可从执行请求推断。
+        JsonNode frozen = task.getGenerationSnapshot();
+        if (frozen != null) {
+            for (String field : List.of("originalPrompt", "modelLabel")) {
+                if (frozen.path(field).isTextual()) meta.set(field, frozen.get(field));
+            }
+            meta.set("params", GenerationHistoryService.publicParameters(frozen.path("parameters")));
         }
-    }
-
-    private String buildTextGenerationMetadata(String taskSource, String providerId, String modelId,
-            String mediaType, int outputIndex, int outputCount, String originalFileName, JsonNode payload) {
-        ObjectNode meta = objectMapper.createObjectNode();
-        if (nonBlank(taskSource)) {
-            meta.put("taskSource", truncate(taskSource.trim(), 32));
-        }
-        if (nonBlank(providerId)) {
-            meta.put("providerId", truncate(providerId.trim(), 64));
-        }
-        if (nonBlank(modelId)) {
-            meta.put("modelId", truncate(modelId.trim(), 128));
-        }
-        meta.put("mediaType", mediaType);
-        meta.put("outputIndex", outputIndex);
-        meta.put("outputCount", outputCount);
-        if (nonBlank(originalFileName)) {
-            meta.put("originalFileName", originalFileName);
-        }
-        JsonNode sanitized = GeneratedContentSanitizer.sanitize(objectMapper, payload, MAX_SANITIZE_DEPTH, "", null);
-        meta.set("params", sanitized == null ? objectMapper.createObjectNode() : sanitized);
-        try {
-            return objectMapper.writeValueAsString(meta);
-        } catch (IOException exception) {
-            throw be(500, "生成产物元数据序列化失败", "CAPTURE_METADATA_FAILED");
-        }
+        return meta.toString();
     }
 
     // ------------------------------------------------------------------ helpers
@@ -571,31 +393,6 @@ public class GeneratedAssetCaptureService {
         return toCaptured(repository.findGeneratedByTask(taskId));
     }
 
-    /** 生成入口 SSE/NDJSON 结束帧下发的稳定产物引用字段；无产物时返回空 Map。 */
-    public static Map<String, Object> toEventFields(List<CapturedAsset> captured) {
-        Map<String, Object> fields = new LinkedHashMap<>();
-        if (captured == null || captured.isEmpty()) {
-            return fields;
-        }
-        List<String> assetIds = new ArrayList<>(captured.size());
-        List<Map<String, Object>> assets = new ArrayList<>(captured.size());
-        for (CapturedAsset asset : captured) {
-            assetIds.add(asset.assetId());
-            Map<String, Object> item = new LinkedHashMap<>();
-            item.put("assetId", asset.assetId());
-            item.put("mediaType", asset.mediaType());
-            item.put("mimeType", asset.mimeType());
-            item.put("fileName", asset.fileName());
-            item.put("sizeBytes", asset.sizeBytes());
-            item.put("contentPath", asset.contentPath());
-            assets.add(item);
-        }
-        fields.put("assetId", assetIds.get(0));
-        fields.put("assetIds", assetIds);
-        fields.put("assets", assets);
-        return fields;
-    }
-
     private void cleanup(List<String> keys) {
         if (keys == null || keys.isEmpty()) {
             return;
@@ -612,10 +409,6 @@ public class GeneratedAssetCaptureService {
 
     private static boolean nonBlank(String value) {
         return value != null && !value.isBlank();
-    }
-
-    private static String firstNonBlank(String primary, String fallback) {
-        return nonBlank(primary) ? primary : fallback;
     }
 
     private static String truncate(String value, int max) {
