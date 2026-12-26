@@ -1,6 +1,9 @@
 package com.toonflow.server.service.workspacefile;
 
-import java.nio.charset.StandardCharsets;
+import com.fasterxml.jackson.core.JsonFactory;
+import com.fasterxml.jackson.core.JsonParser;
+import com.fasterxml.jackson.core.JsonToken;
+import java.io.IOException;
 import java.util.Locale;
 import java.util.Set;
 import org.springframework.http.MediaTypeFactory;
@@ -16,7 +19,7 @@ public final class WorkspaceFileKinds {
     public static final String VIDEO = "video";
     public static final String AUDIO = "audio";
     public static final String BINARY = "binary";
-    private static final byte[] CANVAS_MARKER = "toonflowCanvas".getBytes(StandardCharsets.US_ASCII);
+    private static final JsonFactory JSON = new JsonFactory();
     /** 常见纯文本扩展名（Spring 默认 mime.types 未覆盖 .md/.yml/.vue 等）；用于 kind 推导。 */
     private static final Set<String> TEXT_EXTENSIONS = Set.of(
             "md", "markdown", "mdx", "txt", "csv", "tsv", "log", "yml", "yaml", "toml", "ini", "conf",
@@ -73,18 +76,27 @@ public final class WorkspaceFileKinds {
     }
 
     private static boolean containsCanvasMarker(byte[] bytes) {
-        if (bytes == null || bytes.length < CANVAS_MARKER.length) {
+        if (bytes == null) {
             return false;
         }
-        outer:
-        for (int i = 0; i <= bytes.length - CANVAS_MARKER.length; i++) {
-            for (int j = 0; j < CANVAS_MARKER.length; j++) {
-                if (bytes[i + j] != CANVAS_MARKER[j]) {
-                    continue outer;
-                }
+        // 只扫描根字段，不把正文、嵌套对象或旧字段名当成画布。跳过节点子树以免复制大画布。
+        try (JsonParser parser = JSON.createParser(bytes)) {
+            if (parser.nextToken() != JsonToken.START_OBJECT) {
+                return false;
             }
-            return true;
+            boolean canvas = false;
+            while (parser.nextToken() == JsonToken.FIELD_NAME) {
+                String field = parser.currentName();
+                JsonToken value = parser.nextToken();
+                if ("toonflowCanvas".equals(field)) {
+                    canvas = value == JsonToken.VALUE_TRUE;
+                }
+                parser.skipChildren();
+            }
+            return canvas && parser.currentToken() == JsonToken.END_OBJECT && parser.nextToken() == null;
+        } catch (IOException ignored) {
+            // 工作区也允许保存普通文本和未写完的 JSON，不能把不完整内容登记为画布。
+            return false;
         }
-        return false;
     }
 }

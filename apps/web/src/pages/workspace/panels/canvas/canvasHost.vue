@@ -34,6 +34,7 @@ import { computed, nextTick, onScopeDispose, provide, shallowReactive, shallowRe
 import type { CanvasContext } from "./canvasSchemas";
 import { waitForControlValue } from "./waitForControlValue";
 import canvasPanel from "./index.vue";
+import { readCanvasDocument } from "@/lib/canvasDocument";
 import useWorkspaceFiles from "@/lib/workspaceFiles";
 import { useWorkspaceStore } from "@/stores/workspace";
 import { createCanvasMention, mentionNodeOutputs, queryMentionNodes, type MentionCanvasSource } from "@/components/agent/mentionSources";
@@ -97,11 +98,9 @@ async function ensureCanvas(fileName: string, signal?: AbortSignal, activate = f
   if (!canvases.value.some(canvas => canvas.id === fileName)) {
     const directory = workspaceStore.project?.directory;
     if (!directory) throw new Error("请先选择工作目录");
-    const data = await useWorkspaceFiles(directory).readJson<{ toonflowCanvas?: boolean; nodes?: unknown[]; edges?: unknown[]; viewport?: { x: number; y: number; zoom: number } }>(fileName);
+    await readCanvasDocument(useWorkspaceFiles(directory), fileName, callSignal);
     checkDirectory(directory);
     callSignal.throwIfAborted();
-    if (data?.toonflowCanvas !== true || !Array.isArray(data.nodes) || !Array.isArray(data.edges) || !data.viewport
-      || ![data.viewport.x, data.viewport.y, data.viewport.zoom].every(Number.isFinite) || data.viewport.zoom <= 0) throw new Error("画布文件格式无效");
     fileName = canonicalCanvasPath(fileName);
     if (!canvases.value.some(canvas => canvas.id === fileName)) canvases.value = [...canvases.value, { id: fileName, name: canvasName(fileName) }];
   }

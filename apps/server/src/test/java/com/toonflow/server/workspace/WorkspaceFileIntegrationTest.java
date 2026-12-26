@@ -282,7 +282,7 @@ class WorkspaceFileIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(stat(owner, projectId, "docs/renamed.txt").status()).isEqualTo(404);
 
         // 重启：新 Spring 上下文 + 新端口 + 新会话，仍可读取同一画布内容。
-        String canvas = "{\"__canvas\":\"toonflowCanvas\",\"nodes\":[{\"id\":\"n1\",\"text\":\"重启后仍在\"}]}";
+        String canvas = textCanvas("重启后仍在");
         TestHttp.Response canvasWritten = put(owner, projectId, "canvases/episode-1.json", canvas);
         assertThat(canvasWritten.status()).as(canvasWritten.raw()).isEqualTo(200);
         assertThat(canvasWritten.dataText("kind")).isEqualTo("canvas");
@@ -645,6 +645,13 @@ class WorkspaceFileIntegrationTest extends AbstractServerIntegrationTest {
 
     // ------------------------------------------------------------------ 画布 + 改名
 
+    private static String textCanvas(String label) {
+        return """
+                {"toonflowCanvas":true,"nodes":[{"id":"text-1","type":"textNode","position":{"x":30,"y":-20},
+                "data":{"label":"%s"}}],"edges":[],"viewport":{"x":0,"y":0,"zoom":1}}
+                """.formatted(label);
+    }
+
     @Test
     void projectRenameKeepsCanvasIdentityAndMembersShareSameCanvas() throws Exception {
         Object[] ow = registerNamed("wfile_rename_owner", PASSWORD);
@@ -655,9 +662,7 @@ class WorkspaceFileIntegrationTest extends AbstractServerIntegrationTest {
         long projectId = createProject(owner, "改名前的项目");
         addMember(owner, projectId, editorName, "editor");
 
-        String canvasJson = "{\"canvasKey\":\"main\",\"__toonflowCanvas__\":true,"
-                + "\"nodes\":[{\"id\":\"text-1\",\"type\":\"text\",\"text\":\"第一幕文本\"}],"
-                + "\"edges\":[]}";
+        String canvasJson = textCanvas("第一幕文本");
         TestHttp.Response written = put(owner, projectId, "canvases/主线画布.json", canvasJson);
         assertThat(written.status()).as(written.raw()).isEqualTo(200);
         assertThat(written.dataText("kind")).isEqualTo("canvas");
@@ -667,6 +672,11 @@ class WorkspaceFileIntegrationTest extends AbstractServerIntegrationTest {
         // 非画布 JSON 仍为 document。
         TestHttp.Response plain = put(owner, projectId, "notes/plan.json", "{\"title\":\"不是画布\"}");
         assertThat(plain.dataText("kind")).isEqualTo("document");
+        // 通用工作区可保存普通 JSON，但旧标记、嵌套标记、字符串不能被当作现行画布。
+        for (String invalid : List.of("{\"__toonflowCanvas__\":true}", "{\"data\":{\"toonflowCanvas\":true}}",
+                "{\"toonflowCanvas\":\"true\"}", "{\"label\":\"toonflowCanvas\"}")) {
+            assertThat(put(owner, projectId, "notes/other.json", invalid).dataText("kind")).isEqualTo("document");
+        }
         assertThat(owner.request("GET", "/api/workspaces/files/stats?projectId=" + projectId, null)
                 .data().path("canvases").asLong()).isEqualTo(1);
 
@@ -686,7 +696,7 @@ class WorkspaceFileIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(reopened.dataText("revision")).isEqualTo("1");
 
         // 多画布：再建第二张画布，成员可列举全部画布并各自读取；保存其中一张不影响另一张。
-        String secondCanvas = "{\"canvasKey\":\"second\",\"__toonflowCanvas__\":true,\"nodes\":[],\"edges\":[]}";
+        String secondCanvas = textCanvas("第二幕文本");
         TestHttp.Response second = put(editor, projectId, "canvases/第二张画布.json", secondCanvas);
         assertThat(second.status()).as(second.raw()).isEqualTo(200);
         TestHttp.Response listing = owner.request("GET",
