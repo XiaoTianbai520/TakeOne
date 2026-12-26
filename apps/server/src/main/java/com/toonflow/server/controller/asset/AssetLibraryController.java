@@ -33,6 +33,7 @@ import com.toonflow.server.service.asset.AssetLibraryService;
 import com.toonflow.server.service.asset.AssetCopyService;
 import com.toonflow.server.service.asset.AssetWorkflowService;
 import com.toonflow.server.service.asset.UploadHistoryService;
+import com.toonflow.server.service.asset.GenerationHistoryService;
 import com.toonflow.server.service.user.UserIdentity;
 import com.toonflow.server.storage.ObjectStorage;
 import jakarta.servlet.http.HttpServletRequest;
@@ -71,19 +72,34 @@ public class AssetLibraryController {
     private final AssetLibraryService service;
     private final AssetCopyService copyService;
     private final UploadHistoryService uploads;
+    private final GenerationHistoryService history;
     private final AssetContentUpdateService contentUpdateService;
     private final AssetWorkflowService workflowService;
     private final UserIdentity identity;
 
     public AssetLibraryController(AssetLibraryService service, AssetCopyService copyService,
             AssetContentUpdateService contentUpdateService, AssetWorkflowService workflowService,
-            UserIdentity identity, UploadHistoryService uploads) {
+            UserIdentity identity, UploadHistoryService uploads, GenerationHistoryService history) {
+        this.history = history;
         this.uploads = uploads;
         this.service = service;
         this.copyService = copyService;
         this.contentUpdateService = contentUpdateService;
         this.workflowService = workflowService;
         this.identity = identity;
+    }
+
+    @GetMapping("/generation-history")
+    public ApiResponse<GenerationHistoryService.Page> listGenerations(HttpServletRequest request,
+            @RequestParam(required = false) Long projectId, @RequestParam(required = false) String mediaType,
+            @RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "36") int size) {
+        return ApiResponse.success(history.list(identity.resolve(request), projectId, mediaType, page, size));
+    }
+
+    @GetMapping("/generation-history/{id}")
+    public ApiResponse<GenerationHistoryService.Detail> generationDetail(HttpServletRequest request,
+            @PathVariable String id) {
+        return ApiResponse.success(history.detail(identity.resolve(request), id));
     }
 
     // ------------------------------------------------------------------ upload sessions

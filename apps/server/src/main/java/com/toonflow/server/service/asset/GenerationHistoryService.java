@@ -1,0 +1,123 @@
+package com.toonflow.server.service.asset;
+
+import static com.toonflow.server.service.asset.AssetLibraryService.be;
+
+import com.fasterxml.jackson.annotation.JsonUnwrapped;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.JsonNodeFactory;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.toonflow.server.service.workspace.ProjectAccessService;
+import java.time.OffsetDateTime;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import org.springframework.jdbc.core.RowMapper;
+import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Transactional;
+
+@Service
+public class GenerationHistoryService {
+    // 发布与任务完成同一事务。查询不依赖任务存续，复制件没有产物序号或发布时间。
+    private static final String VISIBLE = """
+             FROM asset_item a
+             JOIN workspace_project_member m ON m.project_id = a.project_id AND m.user_id = :userId
+             JOIN workspace_project p ON p.id = m.project_id
+             LEFT JOIN sys_user usr ON usr.id = a.created_by
+             WHERE a.scope = 'project' AND a.origin = 'generated' AND a.status = 'ready'
+               AND a.generated_at IS NOT NULL AND a.generation_output_index IS NOT NULL
+               AND a.deleted_at IS NULL AND a.media_type IN ('image', 'video', 'audio')
+            """;
+    private static final String SELECT = """
+            SELECT a.id, a.version, a.project_id, p.name, usr.username, a.generated_at,
+                a.display_name, a.media_type, a.mime_type, (a.thumbnail_key IS NOT NULL) AS thumbnail,
+                (a.generation_metadata->>'taskSource' = 'agent') AS assistant
+            """;
+
+    public record Item(String id, long version, long projectId, String projectName, String creator, boolean assistant,
+            String generatedAt, String displayName, String mediaType, String mimeType, boolean hasThumbnail) {
+    }
+
+    public record Detail(@JsonUnwrapped Item item, String originalPrompt, String modelLabel, JsonNode parameters) {
+    }
+
+    public record Page(List<Item> items, long total, int page, int size) {
+    }
+
+    private static final RowMapper<Item> MAPPER = (rs, index) -> new Item(
+            rs.getString("id"), rs.getLong("version"), rs.getLong("project_id"), rs.getString("name"),
+            rs.getString("username"), rs.getBoolean("assistant"),
+            rs.getObject("generated_at", OffsetDateTime.class).toString(), rs.getString("display_name"),
+            rs.getString("media_type"), rs.getString("mime_type"), rs.getBoolean("thumbnail"));
+
+    private final NamedParameterJdbcTemplate jdbc;
+    private final ProjectAccessService projects;
+    private final ObjectMapper mapper;
+
+    public GenerationHistoryService(NamedParameterJdbcTemplate jdbc, ProjectAccessService projects, ObjectMapper mapper) {
+        this.jdbc = jdbc;
+        this.projects = projects;
+        this.mapper = mapper;
+    }
+
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public Page list(long userId, Long projectId, String mediaType, int page, int size) {
+        if (page < 0 || size < 1 || size > 100) {
+            throw be(400, "页码从 0 开始，每页 1 至 100 条", "INVALID_PAGINATION");
+        }
+        var params = new MapSqlParameterSource("userId", userId);
+        String where = VISIBLE;
+        if (projectId != null) {
+            projects.authorize(projectId, userId);
+            where += " AND a.project_id = :projectId";
+            params.addValue("projectId", projectId);
+        }
+        if (mediaType != null) {
+            if (!Set.of("image", "video", "audio").contains(mediaType)) {
+                throw be(400, "无效的媒体类型", "INVALID_MEDIA_TYPE");
+            }
+            where += " AND a.media_type = :mediaType";
+            params.addValue("mediaType", mediaType);
+        }
+        Long total = jdbc.queryForObject("SELECT count(*) " + where, params, Long.class);
+        params.addValue("size", size).addValue("offset", (long) page * size);
+        var items = jdbc.query(SELECT + where + " ORDER BY a.generated_at DESC, a.id DESC LIMIT :size OFFSET :offset",
+                params, MAPPER);
+        return new Page(items, total == null ? 0 : total, page, size);
+    }
+
+    public Detail detail(long userId, String id) {
+        String normalized = AssetLibraryCodec.normalizeUuidOrNull(id);
+        if (normalized != null) {
+            var items = jdbc.query(SELECT + ", a.generation_metadata " + VISIBLE + " AND a.id = :id",
+                    Map.of("userId", userId, "id", normalized),
+                    (rs, i) -> detail(MAPPER.mapRow(rs, i), rs.getString("generation_metadata")));
+            if (!items.isEmpty()) return items.getFirst();
+        }
+        throw be(404, "生成记录不存在", "ASSET_NOT_FOUND");
+    }
+
+    private Detail detail(Item item, String metadata) {
+        try {
+            JsonNode meta = metadata == null ? mapper.createObjectNode() : mapper.readTree(metadata);
+            return new Detail(item, meta.path("originalPrompt").textValue(), meta.path("modelLabel").textValue(),
+                    publicParameters(meta.path("params")));
+        } catch (JsonProcessingException e) {
+            throw be(500, "无法读取生成信息", "INVALID_GENERATION_METADATA");
+        }
+    }
+
+    static ObjectNode publicParameters(JsonNode parameters) {
+        var result = JsonNodeFactory.instance.objectNode();
+        for (String field : List.of("size", "ratio", "n", "duration", "resolution", "generateAudio", "voice",
+                "speed", "volume", "pitch", "language", "format", "sampleRate", "negativePrompt", "seed", "steps")) {
+            JsonNode value = parameters.path(field);
+            if (value.isTextual() || value.isNumber() || value.isBoolean()) result.set(field, value);
+        }
+        return result;
+    }
+}

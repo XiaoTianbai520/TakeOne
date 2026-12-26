@@ -596,11 +596,11 @@ public class AssetRepository {
         return jdbc.update("""
                 INSERT INTO asset_item (id, scope, owner_user_id, project_id, origin, media_type, display_name,
                     mime_type, size_bytes, object_key, sha256, tags, curated, status, version,
-                    generation_task_id, generation_metadata, generation_output_index, created_by, created_at,
+                    generation_task_id, generation_metadata, generation_output_index, generated_at, created_by, created_at,
                     updated_at)
                 VALUES (:id, :scope, NULL, CAST(:projectId AS BIGINT), :origin, :mediaType, :displayName, :mimeType,
                     :sizeBytes, :objectKey, :sha256, CAST(:tagsJson AS jsonb), :curated, :status, :version,
-                    :generationTaskId, CAST(:generationMetadataJson AS jsonb), :generationOutputIndex, :createdBy,
+                    :generationTaskId, CAST(:generationMetadataJson AS jsonb), :generationOutputIndex, transaction_timestamp(), :createdBy,
                     :createdAt, :updatedAt)
                 ON CONFLICT (generation_task_id, generation_output_index)
                     WHERE generation_task_id IS NOT NULL AND generation_output_index IS NOT NULL
@@ -608,11 +608,32 @@ public class AssetRepository {
                 """, params);
     }
 
+    /** 发布前再次验证终态和成员资格。已取消、删除或撤权时整笔回滚。 */
+    public void lockCompletedGeneration(String taskId, long projectId, long userId) {
+        var rows = jdbc.queryForList("""
+                SELECT 1 FROM media_generation_task t
+                JOIN workspace_project_member m ON m.project_id = t.project_id AND m.user_id = t.user_id
+                WHERE t.id = :task AND t.project_id = :project AND t.user_id = :user
+                  AND t.status = 'completed' AND t.task_source IN ('canvas', 'agent')
+                FOR SHARE OF t, m
+                """, Map.of("task", taskId, "project", projectId, "user", userId), Integer.class);
+        if (rows.isEmpty()) throw AssetLibraryService.be(409, "任务未成功或已失去项目权限", "CAPTURE_CONFLICT");
+    }
+
+    /** 包括已删除的原产物。重放通知不能复活删除结果或再写一份工作区文件。 */
+    public boolean hasGeneratedOutputs(String taskId) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("""
+                SELECT EXISTS(SELECT 1 FROM asset_item
+                    WHERE generation_task_id = :task AND generation_output_index IS NOT NULL)
+                """, Map.of("task", taskId), Boolean.class));
+    }
+
     /** 按生成任务查询已收录产物，顺序与输出序号一致。 */
     public List<AssetRow> findGeneratedByTask(String generationTaskId) {
         return jdbc.query("SELECT " + ASSET_COLUMNS + """
                 FROM asset_item a
                 WHERE a.generation_task_id = :taskId AND a.origin = 'generated' AND a.deleted_at IS NULL
+                  AND a.generation_output_index IS NOT NULL
                 ORDER BY a.generation_output_index NULLS LAST, a.created_at
                 """, Map.of("taskId", generationTaskId), ASSET_MAPPER);
     }

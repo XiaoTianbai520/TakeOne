@@ -433,6 +433,10 @@ class WorkflowSnapshotIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(editorDetail.raw()).doesNotContain("CheckpointLoaderSimple", "KSampler", "privPrefix",
                 "sd_xl_base_1.0.safetensors", "私有上游机密流");
         assertThat(editorDetail.raw()).doesNotContain("definition");
+        TestHttp.Response history = editor.request("GET", "/api/asset-library/generation-history/" + assetId, null);
+        assertThat(history.status()).isEqualTo(200);
+        assertThat(history.data().path("modelLabel").asText()).isEqualTo("privSnapFlowImg");
+        assertThat(history.raw()).doesNotContain("私有上游机密流", "workflowId", "versionId", "definition");
 
         TestHttp.Response editorReuse = editor.request("POST",
                 "/api/asset-library/assets/" + assetId + "/workflow/reuse", Map.of(),
@@ -579,7 +583,7 @@ class WorkflowSnapshotIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(personalNoWorkflowId).isNotEqualTo(assetId);
         assertThat(personalNoWorkflow.data().path("hasWorkflow").asBoolean()).isFalse();
         assertThat(snapshotInDb(personalNoWorkflowId)).isNull();
-        assertThat(personalNoWorkflow.data().path("generationMeta").path("params").path("prompt").asText())
+        assertThat(personalNoWorkflow.data().path("generationMeta").path("originalPrompt").asText())
                 .isEqualTo(prompt);
         assertThat(personalNoWorkflow.data().path("generationMeta").toString())
                 .doesNotContain("sk-live-late-SECRET-57", "late-secret-token-57", "late-temp.example.com");
@@ -607,7 +611,7 @@ class WorkflowSnapshotIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(projectCopyId).isNotBlank().isNotEqualTo(assetId);
         assertThat(projectCopy.data().path("projectId").asLong()).isEqualTo(secondProject.id());
         assertThat(projectCopy.data().path("hasWorkflow").asBoolean()).isTrue();
-        assertThat(projectCopy.data().path("generationMeta").path("params").path("prompt").asText()).isEqualTo(prompt);
+        assertThat(projectCopy.data().path("generationMeta").path("originalPrompt").asText()).isEqualTo(prompt);
         String copiedSnapshot = snapshotInDb(projectCopyId);
         assertThat(copiedSnapshot).isNotBlank().doesNotContain("sk-live-late-SECRET-57");
         assertThat(copiedSnapshot).contains(lateWorkflowId, lateVersionId);
@@ -680,7 +684,7 @@ class WorkflowSnapshotIntegrationTest extends AbstractServerIntegrationTest {
         forged.setMediaType("image");
         forged.setProviderId(instanceId);
         forged.setModelId("privStrictFlowImg");
-        forged.setStatus("running");
+        forged.setStatus("completed");
         forged.setProgress(10);
         Map<String, Object> forgedPayload = new LinkedHashMap<>();
         forgedPayload.put("prompt", "越权收录");
@@ -699,8 +703,8 @@ class WorkflowSnapshotIntegrationTest extends AbstractServerIntegrationTest {
         bean(MediaGenerationTaskMapper.class).insert(forged);
         try {
             bean(GeneratedAssetCaptureService.class).capture(new CaptureRequest(editorId, project.id(), forgedTaskId,
-                    "image", "canvas", forged.getRequestPayload(), "provider-x", "model-y", privateWorkflowId,
-                    privateVersionId, 1, List.of(new Output("forged.png", "image/png", PNG_1X1))));
+                    "image",
+                List.of(new Output("forged.png", "image/png", PNG_1X1))));
             org.junit.jupiter.api.Assertions.fail("未授权私有上游引用必须被拒绝");
         } catch (BusinessException exception) {
             assertThat(exception.getStatus()).isEqualTo(403);

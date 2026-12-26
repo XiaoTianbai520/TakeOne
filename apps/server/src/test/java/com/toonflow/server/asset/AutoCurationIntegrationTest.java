@@ -136,7 +136,6 @@ class AutoCurationIntegrationTest extends AbstractServerIntegrationTest {
         payload.put("prompt", "无指定角色的夜景");
         insertTask(taskId, aliceId, projectId, payload);
         List<CapturedAsset> captured = captureService.capture(new CaptureRequest(aliceId, projectId, taskId, "image",
-                "canvas", payload, "provider-x", "model-y", null, null, null,
                 List.of(new Output(generatedFile, "image/png", png(Color.ORANGE)))));
         assertThat(captured).hasSize(1);
         String a2 = captured.get(0).assetId();
@@ -223,7 +222,6 @@ class AutoCurationIntegrationTest extends AbstractServerIntegrationTest {
         payload.put("prompt", "无指定角色的夜景");
         insertTask(taskId, aliceId, projectId, payload);
         List<CapturedAsset> captured = captureService.capture(new CaptureRequest(aliceId, projectId, taskId, "image",
-                "canvas", payload, "provider-x", "model-y", null, null, null,
                 List.of(new Output("青梧.png", "image/png", png(Color.CYAN)))));
         String a3Id = captured.get(0).assetId();
         await("冲突候选与来源自动关联出现",
@@ -1721,7 +1719,7 @@ class AutoCurationIntegrationTest extends AbstractServerIntegrationTest {
         task.setMediaType("image");
         task.setProviderId("provider-x");
         task.setModelId("model-y");
-        task.setStatus("running");
+        task.setStatus("completed");
         task.setProgress(10);
         task.setRequestPayload(payload);
         task.setResultFiles(MAPPER.createArrayNode());
