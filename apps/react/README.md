@@ -17,3 +17,9 @@
 - 登录后的页面通过 `useUser()` 读取当前账号，调用 `refreshSession()` 更新引导完成状态。HTTP 请求使用 `request<T>({ url, method, data })`，返回现行接口的 data。
 - `settings/dialog.tsx` 导出 `SettingsButton`，支持 compact 图标按钮。各分类在 personal、admin、media、comfy 文件中导出 `SettingsSection[]`，服务端仍需逐项鉴权。
 - 账号设置由 `settings/store.ts` 提供。用 `useSettings()` 读取，`saveSettings(current => ({ ui: { ...current.ui, theme: "dark" } }))` 合并顶层字段。服务端为整份覆盖，嵌套对象须基于回调内的最新值更新。队列只协调当前页面的保存。
+
+## 项目入口
+
+首页位于 `#/home`，项目列表位于 `#/home?view=projects`。使用 `projects.tsx` 的 `workspacePath(projectId)` 生成 React Router 目标，浏览器地址为 `#/workspace?projectId=42`。仅接受单个正整数项目 ID。
+
+`ProjectRoute` 按项目 ID 重新挂载工作区。进入时调用一次 `/api/workspaces/check` 校验成员身份并记录最近打开时间，使用 `useProjects()` 读取当前账号的项目和角色。可见页面每 5 秒刷新列表，撤权时卸载对应项目。实际权限由服务端逐请求检查。
