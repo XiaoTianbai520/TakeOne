@@ -162,6 +162,9 @@ public class SettingsService {
         }
         for (AiMediaProvider provider : installed) {
             JsonNode value = media.path(provider.getProviderId());
+            // models 仅作当前目录的只读回显，避免伪造能力被当成成功保存。
+            if (value.has("models")) requireMatchingModels(value.get("models"), provider.getModels());
+            require(!value.has("capabilities") && !value.has("verifiedModes"));
             // 完整覆盖配置时保留源码、revision、模型定义；安装/删除属于供应商模块。
             AiMediaProvider update = new AiMediaProvider();
             update.setConfig(value.has("config") ? value.get("config") : json.createObjectNode());
@@ -172,6 +175,16 @@ public class SettingsService {
                     .eq(AiMediaProvider::getProviderId, provider.getProviderId()));
         }
         return result;
+    }
+
+    private void requireMatchingModels(JsonNode submitted, JsonNode installed) {
+        // 用户刚通过供应商接口修改显示名称时，设置页可能还持有旧名称。
+        require(installed != null && submitted.size() == installed.size());
+        for (int i = 0; i < submitted.size(); i++) {
+            JsonNode current = installed.path(i);
+            require(current instanceof ObjectNode && submitted.path(i).path("label").isTextual());
+            require(((ObjectNode) current.deepCopy()).set("label", submitted.path(i).get("label")).equals(submitted.get(i)));
+        }
     }
 
     public Map<String, Object> systemPrompt() {

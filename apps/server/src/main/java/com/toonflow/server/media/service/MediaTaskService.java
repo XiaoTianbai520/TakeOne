@@ -1087,6 +1087,8 @@ public class MediaTaskService {
                         comfyTarget.version().getDefinitionJson(), requestPayload,
                         logicalReferenceResolver(userId, projectId));
             }
+        } else {
+            providerEngine.validateHttpInputs(userId, mediaType, requestPayload);
         }
 
         OffsetDateTime now = OffsetDateTime.now();

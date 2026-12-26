@@ -103,7 +103,7 @@ public class DeclarativeMediaProviderController {
         long userId = identity.resolve(request);
         JsonNode body = requests.object(requests.body(request, MAX_BODY_BYTES));
         String fileName = requireText(body, "fileName");
-        String revision = optionalText(body, "revision");
+        String revision = requireText(body, "revision");
         JsonNode models = body.get("models");
         if (models == null || !models.isArray()) {
             throw new BusinessException(400, "models 必须为数组", null);
@@ -111,6 +111,7 @@ public class DeclarativeMediaProviderController {
 
         AiMediaProvider existing = requireByFileName(userId, fileName);
         checkRevision(existing, revision);
+        engine.validateModelSelection(existing, models);
 
         String nextRevision = com.toonflow.server.common.RevisionUtils.sha256(
                 (existing.getSourceCode() == null ? "" : existing.getSourceCode()) + "|" + models.toString());
@@ -118,9 +119,7 @@ public class DeclarativeMediaProviderController {
         patch.setModels(models);
         patch.setRevision(nextRevision);
         patch.setUpdatedAt(OffsetDateTime.now());
-        providerMapper.update(patch, new LambdaQueryWrapper<AiMediaProvider>()
-                .eq(AiMediaProvider::getUserId, userId)
-                .eq(AiMediaProvider::getProviderId, existing.getProviderId()));
+        checkWrite(providerMapper.update(patch, currentVersion(existing)));
 
         existing.setModels(models);
         existing.setRevision(nextRevision);
@@ -133,7 +132,7 @@ public class DeclarativeMediaProviderController {
         long userId = identity.resolve(request);
         JsonNode body = requests.object(requests.body(request, MAX_BODY_BYTES));
         String fileName = requireText(body, "fileName");
-        String revision = optionalText(body, "revision");
+        String revision = requireText(body, "revision");
 
         AiMediaProvider existing = requireByFileName(userId, fileName);
         checkRevision(existing, revision);
@@ -143,9 +142,7 @@ public class DeclarativeMediaProviderController {
         patch.setModels(validated.models());
         patch.setRevision(validated.revision());
         patch.setUpdatedAt(OffsetDateTime.now());
-        providerMapper.update(patch, new LambdaQueryWrapper<AiMediaProvider>()
-                .eq(AiMediaProvider::getUserId, userId)
-                .eq(AiMediaProvider::getProviderId, existing.getProviderId()));
+        checkWrite(providerMapper.update(patch, currentVersion(existing)));
 
         existing.setModels(validated.models());
         existing.setRevision(validated.revision());
@@ -158,14 +155,12 @@ public class DeclarativeMediaProviderController {
         long userId = identity.resolve(request);
         JsonNode body = requests.object(requests.body(request, MAX_BODY_BYTES));
         String fileName = requireText(body, "fileName");
-        String revision = optionalText(body, "revision");
+        String revision = requireText(body, "revision");
 
         AiMediaProvider existing = requireByFileName(userId, fileName);
         checkRevision(existing, revision);
 
-        providerMapper.delete(new LambdaQueryWrapper<AiMediaProvider>()
-                .eq(AiMediaProvider::getUserId, userId)
-                .eq(AiMediaProvider::getProviderId, existing.getProviderId()));
+        checkWrite(providerMapper.delete(currentVersion(existing)));
         return new ApiResponse<>(200, null, "媒体供应商已删除");
     }
 
@@ -187,8 +182,19 @@ public class DeclarativeMediaProviderController {
         return existing;
     }
 
+    private static LambdaQueryWrapper<AiMediaProvider> currentVersion(AiMediaProvider existing) {
+        return new LambdaQueryWrapper<AiMediaProvider>()
+                .eq(AiMediaProvider::getUserId, existing.getUserId())
+                .eq(AiMediaProvider::getProviderId, existing.getProviderId())
+                .eq(AiMediaProvider::getRevision, existing.getRevision());
+    }
+
+    private static void checkWrite(int affected) {
+        if (affected != 1) throw new BusinessException(409, "供应商已更新，请刷新后重试", null);
+    }
+
     private static void checkRevision(AiMediaProvider existing, String revision) {
-        if (revision != null && existing.getRevision() != null && !revision.equals(existing.getRevision())) {
+        if (!revision.equals(existing.getRevision())) {
             throw new BusinessException(409, "供应商已被其他操作更新，请刷新后重试", null);
         }
     }

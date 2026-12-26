@@ -1137,6 +1137,7 @@ Web 经 `/api/*` 调用 Java 服务。账号、个人设置、项目、技能、
   - 错误帧：`data: {"type":"error","message":"..."}\n\n`
 
 #### 3.6.2 `GET /api/ai/media/models`
+- 画布与助手以此目录为准。HTTP 模型的 `mode` 只返回声明与端点实际适配的交集。只有包含 `"text"` 的模型支持纯文字输入。混合参考数组是一整组模式，各项数量上限不能跨组拼接。`batch` 表示图片端点有 `{{n}}` 数量绑定。缺少所需密钥或没有可用模式的模型不会进入目录。
 - **服务归属**：Spring Boot 3（`apps/server`）
 - **用途**：获取所有已启用媒体供应商下的可用媒体模型列表及其扁平参数约束字段（供画布图片/视频/音频生成节点渲染动态表单）。
 - **请求参数**：无。
@@ -1251,6 +1252,7 @@ Web 经 `/api/*` 调用 Java 服务。账号、个人设置、项目、技能、
     modelsUrl?: string;
     rules: MediaRules;
     models: MediaModel[];
+    capabilities: Record<string, { modes: (string | string[])[]; reason: string; batch: boolean }>;
     supportsPrice: boolean;
     supportsBalance: boolean;
     revision: string;         // 64位十六进制 SHA-256
@@ -1280,6 +1282,7 @@ Web 经 `/api/*` 调用 Java 服务。账号、个人设置、项目、技能、
 - **错误处理**：`400` 校验不通过；`409` 同名 `id` 或 `fileName` 的供应商已存在。
 
 #### 3.6.10 `PUT /api/providers/media/save`
+- 允许从已保存或模板声明的模型中选择并修改显示名称。服务端拒绝客户端扩展能力。设置页按模型 ID 读取 `capabilities`，将未适配原因和可用模式分开展示。提交任务及实际请求前重新检查模型、启用状态、模式和参考数量。
 - **服务归属**：Spring Boot 3（`apps/server`）
 - **用途**：校验 `revision` 后保存当前用户的供应商模型列表，返回更新后的版本。
 - **请求体（`application/json`）**：
