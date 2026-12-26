@@ -145,6 +145,22 @@ class BuiltinCloudProviderTest {
     }
 
     @Test
+    void rejectsExcessAndMixedReferenceClaimsBeforeUploadingAnything() {
+        for (String payload : List.of(
+                "{\"images\":[{\"path\":\"assets/frame.png\"}]}",
+                "{\"images\":[{},{}],\"mode\":[\"imageReference:100\"]}",
+                "{\"images\":[{},{},{},{},{},{},{},{},{},{}]}",
+                "{\"images\":[{}],\"firstFrame\":{}}",
+                "{\"videos\":[{}],\"mode\":\"text\"}",
+                "{\"audios\":[{}]}")) {
+            org.junit.jupiter.api.Assertions.assertThrows(com.toonflow.server.common.BusinessException.class,
+                    () -> generate("apiMart", "video", "seedance-2.5", payload));
+        }
+        assertTrue(requests.isEmpty());
+        org.mockito.Mockito.verifyNoInteractions(files);
+    }
+
+    @Test
     void seedanceUsesReviewedPrivateReferences() throws Exception {
         mockImage();
         responses.add("""
