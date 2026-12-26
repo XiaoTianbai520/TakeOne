@@ -6,6 +6,7 @@ import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.toonflow.server.common.BusinessException;
 import com.toonflow.server.service.asset.AssetRepository.AssetRow;
 import com.toonflow.server.storage.ObjectStorage;
+import com.toonflow.server.storage.StorageExceptions;
 import java.util.ArrayList;
 import java.util.List;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -131,7 +132,13 @@ public class GenerationReferences {
     void verify(List<Reference> references) {
         for (var ref : references) {
             for (var part : ref.parts()) {
-                if (storage.head(part.objectKey()).size() != part.sizeBytes()) throw missing();
+                try {
+                    if (storage.head(part.objectKey()).size() != part.sizeBytes()) throw missing();
+                } catch (StorageExceptions.StorageObjectNotFoundException absent) {
+                    throw missing();
+                } catch (StorageExceptions.StorageUnavailableException unavailable) {
+                    throw be(502, "参考文件暂时不可用", "STORAGE_UNAVAILABLE");
+                }
             }
         }
     }

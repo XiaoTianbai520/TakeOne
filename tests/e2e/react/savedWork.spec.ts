@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
 import { configuredMember } from "./account";
 import { dressScene, recordingProvider } from "./modelInput";
@@ -49,7 +50,15 @@ test("个人作品随附完整主体，离开项目后可独立分享或另存",
     const target = (await (await member.request.post("/api/workspaces/projects", { data: { name: "第二集" } })).json()).data.id;
     await expect(await member.request.post("/api/workspaces/projects/" + target + "/members",
       { data: { username: "saved_owner_98" } })).toBeOK();
+    const placement = base + "placements";
+    const prepared = await member.request.post(placement + "/prepare", { data: {
+      projectId: target, path: "重逢.json", create: true, idempotencyKey: crypto.randomUUID(), sources: [],
+      reference: { id: original.id, version: original.version, ordinal: 0 },
+    } });
+    await expect(prepared).toBeOK();
     await expect(await page.request.delete(members + "/" + guest.id)).toBeOK();
+    const token = (await prepared.json()).data.token;
+    expect((await member.request.post(placement, { data: { token, confirm: true } })).status()).toBe(404);
     expect((await read(history)).total).toBe(0);
     for (const url of [history + "/" + original.id, base + "my-uploads/" + privateUpload.id,
       base + "assets/" + original.id + "/references/0/0?version=" + original.version]) {
@@ -73,6 +82,9 @@ test("个人作品随附完整主体，离开项目后可独立分享或另存",
     await expect(group.getByText("专属音色 · 未发送")).toBeVisible();
     await expect(group.getByRole("slider")).toHaveAttribute("aria-disabled", "false");
     await member.screenshot({ path: ".tmp/react/saved-work.png" });
+    const [download] = await Promise.all([member.waitForEvent("download"),
+      group.getByRole("link", { name: "下载 夏禾 · 专属音色" }).click()]);
+    expect(await readFile(await download.path())).toEqual(voice);
     const pick = async () => {
       await button("放入主体").click();
       await button("第二集").click();

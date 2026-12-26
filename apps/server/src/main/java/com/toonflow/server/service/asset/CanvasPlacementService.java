@@ -90,9 +90,9 @@ public class CanvasPlacementService {
         if (request.subjectEdit() != null) request.subjectEdit().check(request, rows);
         boolean sharing = rows.stream().anyMatch(row -> row.privateUpload() || !Objects.equals(row.projectId(), project));
         var reference = request.reference() == null ? null : references.select(user, request.reference(), false);
-        var audience = audience(project);
-        var members = audience.stream().map(Member::username).toList();
-        var memberIds = audience.stream().map(Member::id).toList();
+        var audience = AssetSharePlans.audience(jdbc, project, user);
+        var members = audience.names();
+        var memberIds = audience.ids();
         String json = mapper.writeValueAsString(request);
         String target = null;
         if (!request.create()) {
@@ -112,7 +112,7 @@ public class CanvasPlacementService {
             var attached = reference.category() == null ? List.<String>of() : reference.parts().stream()
                     .filter(part -> !part.keyframe()).map(GenerationReferences.Part::role).toList();
             String label = reference.name() + (reference.category() == null ? "" : " · " + reference.category());
-            return new Plan(plan.token(), plan.name(), path, audience.size(), true, List.of(label), attached, members);
+            return new Plan(plan.token(), plan.name(), path, members.size(), true, List.of(label), attached, members);
         }
         if (item != null) {
             List<String> references = new ArrayList<>();
@@ -124,10 +124,10 @@ public class CanvasPlacementService {
                     default -> throw invalid("无效的主体组成");
                 });
             }
-            return new Plan(plan.token(), plan.name(), path, audience.size(), true,
+            return new Plan(plan.token(), plan.name(), path, members.size(), true,
                     List.of(item.name() + " · " + item.category()), references, members);
         }
-        return new Plan(plan.token(), plan.name(), path, audience.size(), sharing,
+        return new Plan(plan.token(), plan.name(), path, members.size(), sharing,
                 rows.stream().map(AssetRow::displayName).toList(), request.subjectEdit() == null
                         ? List.of() : List.of(request.subjectEdit().summary()), members);
     }
@@ -169,15 +169,6 @@ public class CanvasPlacementService {
         jdbc.update("UPDATE canvas_placement SET result_json=? WHERE token=?",
                 mapper.writeValueAsString(result), confirmation.token());
         return result;
-    }
-
-    private record Member(long id, String username) {}
-
-    private List<Member> audience(long project) {
-        return jdbc.query("""
-                SELECT m.user_id,u.username FROM workspace_project_member m JOIN sys_user u ON u.id=m.user_id
-                WHERE m.project_id=? ORDER BY m.user_id
-                """, (rs, index) -> new Member(rs.getLong(1), rs.getString(2)), project);
     }
 
     private static void verifyPlan(Operation plan, String projectName, List<Long> audience) {

@@ -754,8 +754,14 @@ class GeneratedAssetCaptureIntegrationTest extends AbstractServerIntegrationTest
         assertThat(owner.request("GET",
                 "/api/asset-library/assets?scope=project&projectId=" + otherProjectId + "&view=artifacts&size=100",
                 null).data().path("total").asLong(-1)).isZero();
-        otherProject = owner.request("POST", "/api/asset-library/assets/" + sourceId + "/copy",
-                owner.confirmedCopy(sourceId, otherProjectId));
+        String copyEndpoint = "/api/asset-library/assets/" + sourceId + "/copy";
+        var prepare = owner.request("POST", copyEndpoint + "/prepare", Map.of("targetProjectId", otherProjectId));
+        assertThat(prepare.status()).as(prepare.raw()).isEqualTo(200);
+        assertThat(prepare.data().path("members").size()).isOne();
+        assertThat(prepare.data().path("references").isArray()).isTrue();
+        assertThat(prepare.data().path("references").size()).isZero();
+        otherProject = owner.request("POST", copyEndpoint,
+                Map.of("targetProjectId", otherProjectId, "token", prepare.dataText("token"), "confirm", true));
         assertThat(otherProject.status()).as(otherProject.raw()).isEqualTo(200);
         String otherCopyId = otherProject.data().path("id").asText();
         assertThat(otherCopyId).isNotBlank().isNotEqualTo(sourceId);
