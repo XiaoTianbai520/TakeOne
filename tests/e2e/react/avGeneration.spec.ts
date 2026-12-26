@@ -1,0 +1,167 @@
+import { readFileSync } from "node:fs";
+import { createServer, type ServerResponse } from "node:http";
+import { expect, test, type Page } from "@playwright/test";
+import { configuredMember } from "./account";
+
+async function project(page: Page, user: string, port: number) {
+  await configuredMember(page, user);
+  const source = JSON.stringify({
+    id: "studio", label: "录音棚", baseUrl: "http://127.0.0.1:" + port,
+    endpoints: {
+      video: { path: "/clip", b64Path: "result", body: {
+        prompt: "{{prompt}}", duration: "{{duration}}", resolution: "{{resolution}}",
+        ratio: "{{ratio}}", sound: "{{generateAudio}}",
+      } },
+      audio: { path: "/speech", b64Path: "result", body: {
+        prompt: "{{prompt}}", voice: "{{voice}}", sampleRate: "{{sampleRate}}",
+      } },
+    },
+    models: [
+      { id: "clip", label: "镜头", type: "video", audio: "optional", supportedRatios: ["16:9", "9:16"],
+        durationResolutionMap: [
+          { duration: [4, 5], resolution: ["1080p"] },
+          { duration: [5, 8], resolution: ["480p", "720p"] },
+        ] },
+      { id: "speech", label: "对白", type: "audio", supportedSampleRates: [16000, 24000],
+        voices: [{ title: "夏禾", voice: "xia" }, { title: "秋实", voice: "qiu" }] },
+    ],
+  });
+  await expect(await page.request.post("/api/providers/media/add", { data: { source } })).toBeOK();
+  const response = await page.request.post("/api/workspaces/projects", { data: { name: "夏夜" } });
+  return (await response.json()).data.id as number;
+}
+
+test("画布视听拒绝不匹配的参数且不提交供应商", async ({ page }) => {
+  let calls = 0;
+  const provider = createServer((_, res) => { calls++; res.writeHead(422).end("{}"); });
+  await new Promise<void>(resolve => provider.listen(0, "127.0.0.1", resolve));
+  try {
+    const address = provider.address();
+    if (!address || typeof address === "string") throw new Error("测试供应商启动失败");
+    const projectId = await project(page, "canvas_options_85", address.port);
+    const base = { projectId, providerId: "studio", prompt: "夏夜" };
+    const video = { ...base, mediaType: "video", modelId: "clip", duration: 8, resolution: "720p" };
+    const audio = { ...base, mediaType: "audio", modelId: "speech", voice: "qiu", sampleRate: 24000 };
+    const url = "/api/ai/media/tasks";
+    for (const bad of [{ resolution: "1080p" }, { duration: 6 }, { duration: "8" }, { ratio: "1:1" },
+      { generateAudio: "true" }, { voice: "qiu" }, { resolution: ["720p"] }]) {
+      expect((await page.request.post(url, { data: { ...video, ...bad } })).status(), JSON.stringify(bad)).toBe(400);
+    }
+    for (const bad of [{ voice: "秋实" }, { voice: [] }, { sampleRate: "24000" }, { sampleRate: 8000 }, { resolution: "720p" }]) {
+      expect((await page.request.post(url, { data: { ...audio, ...bad } })).status(), JSON.stringify(bad)).toBe(400);
+    }
+    expect(calls).toBe(0);
+  } finally {
+    provider.closeAllConnections();
+    provider.close();
+  }
+});
+
+for (const type of ["video", "audio"] as const) {
+  const video = type === "video";
+  const label = video ? "视频" : "音频";
+  test("画布视听" + label + "参数、失败重试、切换和重开后恢复播放", async ({ page }) => {
+    test.setTimeout(90000);
+    // FFmpeg 生成的 1 秒蓝屏 VP9/MP4 与 24kHz 静音 MP3。运行测试无需本机编码器。
+    const sample = readFileSync("tests/e2e/react/fixtures/" + (video ? "blue.mp4" : "silence.mp3"));
+    let pending: ServerResponse | undefined;
+    const calls: unknown[] = [];
+    const provider = createServer(async (req, res) => {
+      let raw = "";
+      for await (const chunk of req) raw += chunk;
+      calls.push({ path: req.url, body: JSON.parse(raw) });
+      res.setHeader("Content-Type", "application/json");
+      if (calls.length === 1) res.writeHead(422).end("{}");
+      else pending = res;
+    });
+    await new Promise<void>(resolve => provider.listen(0, "127.0.0.1", resolve));
+    try {
+      const address = provider.address();
+      if (!address || typeof address === "string") throw new Error("测试供应商启动失败");
+      const projectId = await project(page, "canvas_" + type + "_85", address.port);
+      await page.setViewportSize({ width: 1280, height: 720 });
+      await page.goto("/#/workspace?projectId=" + projectId);
+      const button = (name: string) => page.getByRole("button", { name, exact: true });
+      const menu = (name: string) => page.getByRole("menuitem", { name, exact: true });
+      const edit = button("编辑" + label + "生成");
+      const saved = () => expect(page.getByText("已保存", { exact: true })).toBeVisible();
+      let submissions = 0;
+      page.on("request", req => { if (req.method() === "POST" && req.url().endsWith("/api/ai/media/tasks")) submissions++; });
+      if (video) await button("添加视频生成节点").click();
+      else {
+        await button("设置").click();
+        await page.getByText("浅色", { exact: true }).click();
+        await expect(page.locator("body")).toHaveCSS("color-scheme", "light");
+        await page.keyboard.press("Escape");
+        await expect(page.getByRole("dialog")).toHaveCount(0);
+        await page.getByLabel("画布", { exact: true }).dblclick({ position: { x: 460, y: 300 } });
+        await menu("音频生成").click();
+      }
+      await edit.click();
+      const prompt = video ? "  海边的夏夜  " : "  晚安。\n夏禾。  ";
+      const model = page.getByLabel("生成模型");
+      await model.selectOption({ label: (video ? "镜头" : "对白") + " · 录音棚" });
+      await expect(model.locator("option")).toHaveCount(2);
+      await expect(page.getByLabel("请求张数")).toHaveCount(0);
+      await page.getByLabel("原始提示词").fill(prompt);
+      if (video) {
+        await page.getByLabel("时长").selectOption("5");
+        const resolution = page.getByLabel("分辨率");
+        await expect(resolution.locator("option")).toHaveCount(3);
+        await page.getByLabel("时长").selectOption("8");
+        await expect(resolution.locator("option")).toHaveCount(2);
+        await resolution.selectOption("720p");
+        await page.getByLabel("画面比例").selectOption("9:16");
+        await page.getByLabel("生成音轨").check();
+      } else {
+        await page.getByLabel("音色").selectOption({ label: "秋实" });
+        await page.getByLabel("采样率").selectOption("24000");
+      }
+      await page.getByText("模型输入预览").click();
+      await expect(page.getByLabel("模型收到的文字")).toHaveJSProperty("textContent", prompt);
+      await expect(button("生成" + label)).toBeInViewport({ ratio: 1 });
+      await page.screenshot({ path: ".tmp/react/" + type + "-generation.png", animations: "disabled" });
+      await button("生成" + label).click();
+      await button("重试生成").click();
+      const expected = video
+        ? { path: "/clip", body: { prompt, duration: 8, resolution: "720p", ratio: "9:16", sound: true } }
+        : { path: "/speech", body: { prompt, voice: "qiu", sampleRate: 24000 } };
+      await expect.poll(() => calls).toEqual([expected, expected]);
+      if (video) await page.keyboard.press("Escape");
+      else await button("关闭编辑").click();
+      await expect(page.getByRole("dialog")).toHaveCount(0);
+      await saved();
+      await button("切换画布").click();
+      await menu("新建画布").click();
+      await page.getByRole("textbox", { name: "画布名称" }).fill("另一张");
+      await button("创建画布").click();
+      await expect(button("切换画布")).toContainText("另一张");
+      await expect(edit).toHaveCount(0);
+      await button("切换画布").click();
+      await menu("画布1").click();
+      await expect(edit).toBeVisible();
+      await page.reload();
+      await expect(page.getByText(/生成中 10%/)).toBeVisible();
+      pending!.end(JSON.stringify({ result: sample.toString("base64") }));
+      const player = page.locator(type);
+      await expect(player).toBeVisible();
+      await saved();
+      await page.reload();
+      await expect(player).toBeVisible();
+      await player.evaluate(async (el: HTMLMediaElement) => { el.muted = true; await el.play(); });
+      await expect.poll(() => player.evaluate((el: HTMLMediaElement) => el.currentTime)).toBeGreaterThan(0);
+      const received = await player.evaluate(async (el: HTMLMediaElement) =>
+        Array.from(new Uint8Array(await (await fetch(el.currentSrc)).arrayBuffer())));
+      expect(Buffer.from(received).equals(sample)).toBe(true);
+      await edit.click();
+      await expect(page.getByLabel(video ? "分辨率" : "音色")).toHaveValue(video ? "720p" : "qiu");
+      await expect(page.getByLabel(video ? "时长" : "采样率")).toHaveValue(video ? "8" : "24000");
+      await expect(page.getByLabel("原始提示词")).toHaveValue(prompt);
+      expect(calls).toHaveLength(2);
+      expect(submissions).toBe(2);
+    } finally {
+      provider.closeAllConnections();
+      provider.close();
+    }
+  });
+}
