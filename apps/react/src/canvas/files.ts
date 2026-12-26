@@ -4,7 +4,7 @@ import { isCanvasFile } from "../../../web/src/pages/workspace/canvasFile";
 import { queryClient, setSession, type AuthUser } from "../session";
 
 export { readCanvasDocument, writeCanvasDocument, type CanvasDocument, type CanvasNode, type CanvasEdge } from "../../../web/src/lib/canvasDocument";
-export type ProjectFiles = ReturnType<typeof createWorkspaceFileClient>;
+export type ProjectFiles = ReturnType<typeof projectFiles>;
 
 export function projectFiles(projectId: number, userId: number) {
   function checkUser() {
@@ -23,7 +23,7 @@ export function projectFiles(projectId: number, userId: number) {
     checkUser();
     return config;
   });
-  return createWorkspaceFileClient(projectId, transport);
+  return { projectId, ...createWorkspaceFileClient(projectId, transport) };
 }
 
 export async function createCanvas(files: ProjectFiles, path: string) {

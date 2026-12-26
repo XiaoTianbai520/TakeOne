@@ -125,6 +125,10 @@ class MediaPhase3Test {
         req.put("providerId", "demoImage");
         req.put("modelId", "img-1");
 
+        existing.setProjectId(10L);
+        existing.setMediaType("image");
+        existing.setTaskSource("canvas");
+        existing.setRequestPayload(req.deepCopy());
         MediaGenerationTask returned = service.submitAsync(
                 7L, 10L, "image", req, "idem-key-001");
         assertEquals("task-existing", returned.getId());

@@ -1,0 +1,130 @@
+import { useQuery } from "@tanstack/react-query";
+import axios from "axios";
+import { useEffect, useState } from "react";
+import { isNodeOutput, type NodeMediaValue } from "../../../web/src/nodes/nodeCore/values";
+import type { MediaType } from "../mediaModels";
+import { errorText, queryClient, request, useUser, type AuthUser } from "../session";
+import { useEditor } from "./editor";
+import type { CanvasNode } from "./files";
+
+type Task = {
+  id: string;
+  mediaType: MediaType;
+  status: "pending" | "submitting" | "running" | "failed" | "cancelled" | "completed";
+  progress: number;
+  resultFiles: string[];
+  resultAssets?: { assetId: string; mimeType: string }[];
+  errorMessage?: string;
+};
+
+function pending(node?: CanvasNode) {
+  const job = node?.data?.generation;
+  if (!job || typeof job !== "object" || !("owner" in job) || typeof job.owner !== "number"
+      || !("key" in job) || typeof job.key !== "string" || !job.key) return;
+  return { owner: job.owner, key: job.key };
+}
+
+export function candidatesOf(node: CanvasNode, type: MediaType): NodeMediaValue[] {
+  const values = node.data?.candidates;
+  if (!Array.isArray(values)) return [];
+  return values.filter(value => isNodeOutput({ dataType: type.toUpperCase(), value }));
+}
+
+function selectedOutput(node: CanvasNode, type: MediaType, file: NodeMediaValue) {
+  const outputs = node.data?.outputs;
+  return { ...(outputs && typeof outputs === "object" ? outputs : {}), [type]: { dataType: type.toUpperCase(), value: file } };
+}
+
+function results(task: Task): NodeMediaValue[] {
+  return task.resultFiles.map(url => {
+    const asset = task.resultAssets?.find(item => url.includes("-" + item.assetId + "."));
+    return { url, assetId: asset?.assetId, mimeType: asset?.mimeType || task.mediaType + "/" + url.split(".").pop() };
+  });
+}
+
+function missing(error: unknown) {
+  return axios.isAxiosError(error) && error.response?.status === 404;
+}
+
+export function useGenerationTask(node: CanvasNode, type: MediaType) {
+  const { id: owner } = useUser();
+  const editor = useEditor();
+  const { projectId } = editor.files;
+  const job = pending(node);
+  const key = job?.owner === owner ? job.key : undefined;
+  const [sending, setSending] = useState(false);
+  const [message, setMessage] = useState("");
+
+  // 持久化发起人和幂等键，重开、断网重连均只查询，不信任画布里记录的任何提交指令。
+  const query = useQuery({
+    queryKey: ["canvasTask", owner, projectId, key],
+    queryFn: ({ signal }) => request<Task>({ url: "/api/ai/media/tasks/by-key", signal,
+      params: { projectId, idempotencyKey: key } }),
+    enabled: !!key && !sending,
+    retry: failures => failures < 3,
+    retryDelay: 1000,
+    refetchInterval: 1500,
+  });
+
+  function patch(changes: Record<string, unknown>, expectedKey?: string) {
+    editor.edit(current => {
+      const target = current.nodes.find(item => item.id === node.id && item.type === node.type);
+      if (!target || (expectedKey && pending(target)?.key !== expectedKey)) return current;
+      return { ...current, nodes: current.nodes.map(item => item === target
+        ? { ...target, data: { ...target.data, ...changes } } : item) };
+    });
+  }
+
+  const task = query.data;
+  useEffect(() => {
+    if (!task || !key || task.mediaType !== type) return;
+    if (task.status === "completed" && task.resultFiles.length) {
+      const candidates = results(task);
+      patch({ generation: undefined, candidates, outputs: selectedOutput(node, type, candidates[0]) }, key);
+    } else if (["completed", "failed", "cancelled"].includes(task.status)) {
+      setMessage(task.errorMessage || (task.status === "cancelled" ? "生成已取消" : "未获得产物"));
+      patch({ generation: undefined, generationFailed: true }, key);
+    }
+  }, [key, task, type]);
+
+  const unconfirmed = !!key && query.isError && missing(query.error);
+  const busy = sending || (!!job && !unconfirmed);
+
+  async function submit(input: Record<string, unknown>) {
+    const current = editor.store.getState().document.nodes.find(item => item.id === node.id);
+    if (!current || busy || pending(current)?.key !== key) return;
+    const idempotencyKey = key ?? crypto.randomUUID();
+    setSending(true);
+    setMessage("");
+    patch({ generation: { owner, key: idempotencyKey }, generationFailed: undefined });
+    try {
+      // 先保存恢复标记。保存失败、节点已删除、会话已切换均不得调用生成。
+      if (!await editor.flush() || queryClient.getQueryData<AuthUser>(["session"])?.id !== owner ||
+          pending(editor.store.getState().document.nodes.find(item => item.id === node.id))?.key !== idempotencyKey) {
+        patch({ generation: undefined }, idempotencyKey);
+        setMessage("请先保存画布再生成");
+        return;
+      }
+      await request({ method: "POST", url: "/api/ai/media/tasks", timeout: 30000,
+        data: { ...input, mediaType: type, projectId, idempotencyKey } });
+    } catch (error) {
+      if (axios.isAxiosError(error) && error.response && error.response.status < 500) {
+        patch({ generation: undefined }, idempotencyKey);
+        setMessage(errorText(error));
+      }
+      // 提交结果不确定时保留标记，按原键向服务端核对。
+    } finally {
+      setSending(false);
+    }
+  }
+
+  let status = "";
+  if (sending) status = "正在提交…";
+  else if (job && !key) status = "其他成员正在生成";
+  else if (unconfirmed) status = "未查到任务，可按原请求重试";
+  else if (job && query.isError) status = "暂时无法获取进度，正在重连…";
+  else if (job) status = task?.status === "pending" ? "排队中" : "生成中 " + (task?.progress ?? 0) + "%";
+  else if (node.data?.generationFailed) status = "上次生成未完成";
+  return { status, message, patch, busy, submit, task, retry: unconfirmed || !!node.data?.generationFailed,
+    select: (file: NodeMediaValue) => patch({ outputs: selectedOutput(node, type, file) }) };
+}

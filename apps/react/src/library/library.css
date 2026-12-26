@@ -1,0 +1,21 @@
+.libraryDialog {
+  display: flex;
+  flex-direction: column;
+  width: min(1760px, 90vw);
+  max-width: none;
+  height: min(1060px, 86vh);
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 20px;
+}
+
+.libraryDialog.libraryDetail {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(280px, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+}
+
+.libraryDetail > section {
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+}

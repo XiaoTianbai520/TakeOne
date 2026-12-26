@@ -1,8 +1,10 @@
+import { MediaPreview } from "./mediaPreview";
+import { Generation } from "./generation";
 import { Handle, Position, type Node, type NodeProps } from "@xyflow/react";
 import { AudioLines, Box, Image, Type, Video } from "lucide-react";
 import { useEffect, useState } from "react";
 import { nodeLabels, type NodeType } from "../../../web/src/nodes/catalog";
-import { isNodeOutput, type NodeMediaValue } from "../../../web/src/nodes/nodeCore/values";
+import { isNodeOutput } from "../../../web/src/nodes/nodeCore/values";
 import { useEditor } from "./editor";
 import type { CanvasNode } from "./files";
 
@@ -41,21 +43,6 @@ function TextPreview({ path }: { path: string }) {
   return <>{preview}</>;
 }
 
-function MediaPreview({ file, name, output }: { file: NodeMediaValue; name: string; output: string }) {
-  const { files } = useEditor();
-  const [src, setSrc] = useState<string>();
-  useEffect(() => {
-    let active = true;
-    const media = files.acquireUrl(file.url, file.mimeType);
-    media.url.then(url => { if (active) setSrc(url); }, () => { if (active) setSrc(""); });
-    return () => { active = false; media.release(); };
-  }, [files, file.url, file.mimeType]);
-  if (!src) return <>{src === "" ? "媒体读取失败" : "加载中…"}</>;
-  if (output === "video") return <video className="nodrag w-full" aria-label={name} src={src} controls />;
-  if (output === "audio") return <audio className="nodrag w-full" aria-label={name} src={src} controls />;
-  return <img className="max-h-80 w-full object-contain" alt={name} src={src} draggable={false} />;
-}
-
 export function Preview({ node }: { node: CanvasNode }) {
   const output = kind(node)?.output;
   const data = node.data;
@@ -84,6 +71,7 @@ export function NodeCard({ data: { node }, selected }: NodeProps<FlowNode>) {
       <div className="mx-2 mb-2 flex min-h-32 items-center overflow-hidden rounded-xl bg-background px-3 py-2 text-sm leading-6 whitespace-pre-wrap text-muted">
         <div className="line-clamp-6 w-full break-all"><Preview node={node} /></div>
       </div>
+      {node.type === "imageGenerationNode" && <Generation node={node} type="image" />}
       {!!definition?.inputs.length && <Handle type="target" aria-label={label(node) + "输入"} id="in" position={Position.Left} />}
       <Handle type="source" aria-label={label(node) + "输出"} id={definition?.output} position={Position.Right} />
     </>}

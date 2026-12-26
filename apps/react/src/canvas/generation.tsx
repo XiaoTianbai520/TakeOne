@@ -1,0 +1,151 @@
+import { Button, Modal } from "@heroui/react";
+import { Check, Image, SlidersHorizontal, X } from "lucide-react";
+import { useState } from "react";
+import { isNodeOutput } from "../../../web/src/nodes/nodeCore/values";
+import { useMediaModels, type MediaModel, type MediaType } from "../mediaModels";
+import { useCanvas } from "./editor";
+import type { CanvasNode } from "./files";
+import { candidatesOf, useGenerationTask } from "./generationTask";
+import { MediaPreview } from "./mediaPreview";
+
+const titles = { image: "图片", video: "视频", audio: "音频" };
+const field = "min-w-0 w-full rounded-xl border border-border bg-background p-2 text-sm";
+const modelKey = (model: MediaModel) => JSON.stringify([model.providerId, model.modelId]);
+const asText = (value: unknown) => typeof value === "string" ? value : "";
+
+function Gallery({ node, type, select }: { node: CanvasNode; type: MediaType; select: Job["select"] }) {
+  const candidates = candidatesOf(node, type);
+  const outputs = node.data?.outputs;
+  const result = outputs && typeof outputs === "object" && Reflect.get(outputs, type);
+  const file = isNodeOutput(result) && typeof result.value === "object" ? result.value : undefined;
+  return <section className="flex min-h-0 flex-col gap-3" aria-label="生成结果">
+    <div className="grid min-h-0 flex-1 place-items-center overflow-auto rounded-2xl bg-background p-3">
+      {file ? <MediaPreview key={file.url} file={file} name="当前结果" output={type} /> :
+        <div className="grid justify-items-center gap-3 text-sm text-muted"><Image size={32} strokeWidth={1.3} />生成结果会显示在这里</div>}
+    </div>
+    {candidates.length > 1 && <div className="flex gap-2 overflow-x-auto p-1">
+      {candidates.map((item, index) => {
+        const chosen = item.url === file?.url;
+        return <button type="button" key={item.url} aria-label={"选择候选 " + (index + 1)}
+          onClick={() => select(item)} aria-pressed={chosen}
+          className="relative grid size-16 shrink-0 cursor-pointer place-items-center overflow-hidden rounded-lg border border-border bg-background aria-pressed:border-foreground [&_img]:size-full">
+          <MediaPreview file={item} name={"候选 " + (index + 1)} output={type} />
+          {chosen && <span className="absolute right-1 bottom-1 rounded-full bg-foreground p-1 text-background"><Check size={12} /></span>}
+        </button>;
+      })}
+    </div>}
+  </section>;
+}
+
+type Job = ReturnType<typeof useGenerationTask>;
+type Props = { node: CanvasNode; type: MediaType };
+
+function Editor({ node, type, job }: Props & { job: Job }) {
+  const catalog = useMediaModels();
+  const models = catalog.data?.filter(item => item.type === type && item.protocol !== "comfyui") ?? [];
+  const data = node.data ?? {};
+  const prompt = asText(data.prompt);
+  const key = asText(data.model);
+  const model = models.find(item => modelKey(item) === key);
+  const sizes = Array.isArray(model?.imageSizes) ? model.imageSizes.filter(value => typeof value === "string") : [];
+  const ratios = Array.isArray(model?.imageRatios) ? model.imageRatios.filter(value => typeof value === "string") : [];
+  const size = asText(data.size) || sizes[0];
+  const ratio = asText(data.ratio) || ratios[0];
+  const n = typeof data.n === "number" ? data.n : 1;
+  const max = model?.batch ? 100 : 1;
+  const connected = useCanvas(state => state.document.edges.some(edge => edge.target === node.id));
+  const saveError = useCanvas(state => state.error);
+
+  function invalid() {
+    if (catalog.isError) return "模型读取失败，请重新打开";
+    if (catalog.isPending) return "正在读取模型…";
+    if (!model) return key ? "此模型不可用，请重新选择" : models.length ? "请选择生成模型" : "请先在设置中配置可用的图片模型";
+    if (connected) return "当前仅支持纯文字输入，请先检查上游连线";
+    if (!model.mode.includes("text")) return "此模型需要提供参考，请选择支持纯文字的模型";
+    if (!prompt.trim() || prompt.length > 100000) return "请填写 1 到 100000 字的提示词";
+    if (size && !sizes.includes(size)) return "当前模型不支持所选分辨率";
+    if (ratio && !ratios.includes(ratio)) return "当前模型不支持所选画面比例";
+    if (!Number.isInteger(n) || n < 1 || n > max) return max === 1 ? "此模型每次只能生成 1 张" : "请求张数应为 1 到 100 的整数";
+    return "";
+  }
+  const problem = invalid();
+  const input = { providerId: model?.providerId, modelId: model?.modelId, prompt, mode: "text", n, size, ratio };
+
+  return <div className="grid min-h-0 grid-rows-[1fr_auto] gap-3">
+    <div className="flex flex-col gap-4 overflow-y-auto px-1 pb-1 text-sm">
+      <label className="grid gap-2">生成模型
+        <select className={field} aria-label="生成模型" value={key} onChange={event => {
+          const choice = models.find(item => modelKey(item) === event.target.value);
+          if (choice) job.patch({
+            model: modelKey(choice), modelLabel: choice.label,
+            size: asText(data.size) || choice.imageSizes?.[0],
+            ratio: asText(data.ratio) || choice.imageRatios?.[0], n,
+          });
+        }}>
+          <option disabled value="">选择模型</option>
+          {key && !model && <option disabled value={key}>{asText(data.modelLabel) || "原模型"}不可用</option>}
+          {models.map(item => <option key={modelKey(item)} value={modelKey(item)}>{item.label} · {item.providerLabel}</option>)}
+        </select>
+      </label>
+      <label className="grid gap-2">原始提示词
+        <textarea value={prompt} rows={5} className={field + " resize-none leading-6"} placeholder="描述想要生成的画面"
+          onChange={event => job.patch({ prompt: event.target.value })} />
+      </label>
+      <div className="flex gap-3">
+        {model && (sizes.length > 0 || size) && <label className="grid min-w-0 flex-1 gap-2">分辨率
+          <select aria-label="分辨率" value={size} className={field} onChange={event => job.patch({ size: event.target.value })}>
+            {size && !sizes.includes(size) && <option disabled value={size}>{size} 不可用</option>}
+            {!sizes.length && <option value="">默认</option>}
+            {sizes.map(value => <option key={value}>{value}</option>)}
+          </select>
+        </label>}
+        {model && (ratios.length > 0 || ratio) && <label className="grid min-w-0 flex-1 gap-2">画面比例
+          <select aria-label="画面比例" value={ratio} className={field} onChange={event => job.patch({ ratio: event.target.value })}>
+            {ratio && !ratios.includes(ratio) && <option disabled value={ratio}>{ratio} 不可用</option>}
+            {!ratios.length && <option value="">默认</option>}
+            {ratios.map(value => <option key={value}>{value}</option>)}
+          </select>
+        </label>}
+        <label className="grid min-w-0 flex-1 gap-2">请求张数
+          <input type="number" className={field} min={1} max={max} value={n || ""} disabled={max === 1 && n === 1}
+            onChange={event => job.patch({ n: Number(event.target.value) })} />
+        </label>
+      </div>
+      <details className="rounded-xl bg-background px-3 py-2">
+        <summary className="cursor-pointer">模型输入预览</summary>
+        <p aria-label="模型收到的文字" className="mt-2 leading-6 whitespace-pre-wrap break-all">{input.prompt}</p>
+      </details>
+    </div>
+    <footer className="flex items-center justify-between gap-3">
+      <div className="text-xs text-muted" role="status">{saveError || job.message || job.status || problem}</div>
+      <Button isDisabled={job.busy || !!problem || !!saveError} onPress={() => void job.submit(input)}>
+        {job.retry ? "重试生成" : "生成" + titles[type]}
+      </Button>
+    </footer>
+  </div>;
+}
+
+export function Generation({ node, type }: Props) {
+  const [open, setOpen] = useState(false);
+  const job = useGenerationTask(node, type);
+  const title = titles[type] + "生成";
+  const count = candidatesOf(node, type).length;
+  return <div className="nodrag nopan flex items-center justify-between gap-2 px-3 pb-3">
+    <span className="truncate text-xs text-muted">{job.status || (count ? count + " 个结果" : "待生成")}</span>
+    <Button size="sm" variant="secondary" onPress={() => setOpen(true)}><SlidersHorizontal size={14} />编辑{title}</Button>
+    {open && <Modal.Backdrop isOpen onOpenChange={setOpen} variant="opaque">
+      <Modal.Container placement="center">
+        <Modal.Dialog aria-label={title} className="grid h-[min(640px,88vh)] w-[min(940px,90vw)] max-w-none grid-rows-[auto_minmax(0,1fr)] gap-4">
+          <header className="flex items-center justify-between">
+            <Modal.Heading>{asText(node.data?.label) || title}</Modal.Heading>
+            <Button isIconOnly variant="ghost" aria-label="关闭编辑" onPress={() => setOpen(false)}><X size={18} /></Button>
+          </header>
+          <div className="grid min-h-0 grid-cols-2 gap-6">
+            <Gallery node={node} type={type} select={job.select} />
+            <Editor node={node} type={type} job={job} />
+          </div>
+        </Modal.Dialog>
+      </Modal.Container>
+    </Modal.Backdrop>}
+  </div>;
+}

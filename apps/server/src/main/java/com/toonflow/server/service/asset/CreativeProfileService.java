@@ -366,6 +366,7 @@ public class CreativeProfileService {
         }
         ProfileRow profile = loadAuthorizedProfile(userId, profileId);
         AssetRow asset = assetService.loadReadyAsset(assetId);
+        if (asset.privateUpload()) throw be(404, "素材不存在", "ASSET_NOT_FOUND");
         if ("personal".equals(asset.scope())) {
             if (!Objects.equals(asset.ownerUserId(), userId)) {
                 throw be(404, "素材不存在", "ASSET_NOT_FOUND");
@@ -387,6 +388,7 @@ public class CreativeProfileService {
     public void unlinkAsset(long userId, String profileId, String assetId) {
         ProfileRow profile = loadAuthorizedProfile(userId, profileId);
         AssetRow asset = assetService.loadReadyAsset(assetId);
+        if (asset.privateUpload()) throw be(404, "素材不存在", "ASSET_NOT_FOUND");
         if ("personal".equals(asset.scope())) {
             if (!Objects.equals(asset.ownerUserId(), userId)) {
                 throw be(404, "素材不存在", "ASSET_NOT_FOUND");

@@ -56,6 +56,14 @@ function fakeApi(overrides: Partial<UploadApi> = {}) {
 }
 
 describe("uploadManager 单文件直传", () => {
+  it("完成响应丢失后重试直接取回同一素材，不重新上传字节", async () => {
+    const api = fakeApi({ createUpload: async () => session({ status: "completed", uploadUrl: null }) });
+    const transport = { put: vi.fn() };
+    const options = { scope: "project" as const, projectId: 1, file: makeFile(new Uint8Array(12)), idempotencyKey: "retry" };
+    expect(await uploadAsset(api, transport, options)).toEqual(asset);
+    expect(transport.put).not.toHaveBeenCalled();
+  });
+
   it("创建会话、PUT、complete 并上报进度", async () => {
     const bytes = new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
     const file = makeFile(bytes);

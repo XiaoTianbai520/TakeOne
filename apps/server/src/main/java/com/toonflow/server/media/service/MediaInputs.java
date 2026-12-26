@@ -94,6 +94,15 @@ record MediaInputs(List<JsonNode> modes, String reason, boolean batch) {
         return true;
     }
 
+    static void validateChoice(JsonNode options, JsonNode choice, String label) {
+        if (choice == null) return;
+        if (choice.isTextual() && !choice.textValue().isBlank() && choice.textValue().length() <= 64) {
+            if (options.isMissingNode() || options.isArray() && options.isEmpty()) return;
+            for (JsonNode option : options) if (option.equals(choice)) return;
+        }
+        throw new BusinessException(400, "当前模型不支持该" + label, null);
+    }
+
     void requireMatch(String type, JsonNode payload) {
         rejectClaims(payload);
         if (!payload.path("prompt").isTextual() || payload.path("prompt").asText().isBlank()

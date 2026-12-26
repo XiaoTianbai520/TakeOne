@@ -3,6 +3,7 @@ import { useMutation } from "@tanstack/react-query";
 import { ChevronRight, Folder, FolderOpen, House, PanelLeftClose, PanelLeftOpen, Pencil, Plus, Trash2, Users } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { LibraryButton } from "./library/dialog";
 import { ProjectMembers } from "./projectMembers";
 import { Brand } from "./brand";
 import { LogoutButton } from "./logout";
@@ -34,6 +35,7 @@ function Navigation({ all }: { all: boolean }) {
         aria-current={active ? "page" : undefined} variant={active ? "secondary" : "ghost"}
         isIconOnly={compact} fullWidth={!compact} className={compact ? "" : "justify-start rounded-xl"}
         onPress={() => navigate(path)}><Icon size={18} />{!compact && name}</Button>)}
+      <LibraryButton compact={compact} />
     </nav>
     <div className="mt-auto flex flex-col items-start gap-2">
       <SettingsButton compact={compact} />

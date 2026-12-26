@@ -79,6 +79,9 @@ public class AssetContentUpdateService {
         }
         AssetRow asset = library.loadReadyAsset(rawAssetId);
         library.authorizeAssetRead(asset, userId);
+        if (asset.privateUpload()) {
+            throw be(400, "上传原件不可替换", "IMMUTABLE_UPLOAD");
+        }
         // 项目副本保留独立引用与来源版本，修改副本内容必须走「从原件更新」以维持溯源真实性。
         if ("copied".equals(asset.origin()) || asset.sourceAssetId() != null) {
             throw be(400, "项目副本请使用从原件更新", "CANNOT_UPDATE_COPY_CONTENT");

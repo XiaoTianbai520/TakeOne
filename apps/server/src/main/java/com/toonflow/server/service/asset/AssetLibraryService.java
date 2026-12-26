@@ -46,6 +46,9 @@ import com.toonflow.server.service.asset.AssetRepository.Filter;
 import com.toonflow.server.service.asset.AssetRepository.FolderCountRow;
 import com.toonflow.server.service.asset.AssetRepository.FolderRow;
 import com.toonflow.server.service.asset.AssetRepository.UploadRow;
+import com.toonflow.server.service.composition.CompositionMediaTools;
+import com.toonflow.server.service.composition.CompositionMediaTools.MediaInfo;
+import com.toonflow.server.service.ffmpeg.FfmpegExecuteService;
 import com.toonflow.server.service.workspace.ProjectAccess;
 import com.toonflow.server.service.workspace.ProjectAccessService;
 import com.toonflow.server.storage.ObjectStorage;
@@ -60,6 +63,8 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
@@ -140,6 +145,8 @@ public class AssetLibraryService {
             Map.entry("size", "a.size_bytes DESC, a.id ASC"));
 
     private final AssetRepository repository;
+    private final CompositionMediaTools mediaTools;
+    private final FfmpegExecuteService ffmpeg;
     private final ObjectStorage storage;
     private final StorageProperties properties;
     private final ProjectAccessService projectAccessService;
@@ -168,7 +175,9 @@ public class AssetLibraryService {
     public AssetLibraryService(AssetRepository repository, ObjectStorage storage, StorageProperties properties,
             ProjectAccessService projectAccessService, ObjectMapper objectMapper,
             PlatformTransactionManager transactionManager, AssetDeleteService deleteService,
-            WorkflowSnapshotService workflowSnapshotService) {
+            WorkflowSnapshotService workflowSnapshotService, CompositionMediaTools mediaTools, FfmpegExecuteService ffmpeg) {
+        this.mediaTools = mediaTools;
+        this.ffmpeg = ffmpeg;
         this.repository = repository;
         this.storage = storage;
         this.properties = properties;
@@ -318,18 +327,30 @@ public class AssetLibraryService {
     // ------------------------------------------------------------------ upload session
 
     public UploadSessionView createUpload(long userId, CreateUploadRequest request) {
+        return createUpload(userId, request, false);
+    }
+
+    public UploadSessionView createPrivateUpload(long userId, CreateUploadRequest request) {
+        return createUpload(userId, request, true);
+    }
+
+    private UploadSessionView createUpload(long userId, CreateUploadRequest request, boolean privateUpload) {
         if (request == null) {
             throw be(400, "请求体不能为空", "INVALID_REQUEST");
         }
         Access access = authorizeScope(userId, request.scope(), request.projectId());
         AssetMediaTypes.Declared declared = AssetMediaTypes.validate(request.fileName(), request.mimeType(),
                 request.sizeBytes(), properties.getMaxUploadBytes());
+        if (privateUpload && (!"project".equals(access.scope()) || "text".equals(declared.mediaType())
+                || request.folderId() != null)) {
+            throw be(400, "我上传的仅支持指定项目的图片、视频或音频", "INVALID_UPLOAD");
+        }
         String folderId = resolveFolderForWrite(access, request.folderId());
         String idempotencyKey = AssetLibraryCodec.normalizeIdempotencyKey(request.idempotencyKey());
         if (idempotencyKey != null) {
             UploadRow existing = repository.findIdempotentUpload(userId, idempotencyKey);
             if (existing != null) {
-                return replayIdempotent(existing, access, folderId, declared, request.sizeBytes());
+                return replayIdempotent(existing, access, folderId, declared, request.sizeBytes(), privateUpload);
             }
         }
         ensureStorageReady();
@@ -362,14 +383,16 @@ public class AssetLibraryService {
         AssetRow assetRow = new AssetRow(assetId, access.scope(), access.ownerUserId(), access.projectId(), "upload",
                 declared.mediaType(), declared.displayName(), declared.mimeType(), size, objectKey, null, null, null,
                 null, null, null, folderId, "[]", false, true, "uploading", 1L, null, null, null, null, null, null,
-                null, null, null, false, userId, now, now, null, null);
+                null, null, null, false, userId, now, now, null, null, privateUpload);
         UploadRow uploadRow = new UploadRow(uploadId, assetId, objectKey, stagingKey, userId, size,
                 declared.mimeType(), declared.mediaType(), multipart, s3UploadId, "pending", expiresAt, now, null,
                 idempotencyKey, 1L, multipart ? partSize : null, partCount, false, null, null, null, null);
         try {
             transactionTemplate.executeWithoutResult(status -> {
-                lockAssetName(access, folderId, declared.displayName());
-                assertNoAssetNameConflict(access, folderId, declared.displayName(), null, now);
+                if (!privateUpload) {
+                    lockAssetName(access, folderId, declared.displayName());
+                    assertNoAssetNameConflict(access, folderId, declared.displayName(), null, now);
+                }
                 repository.insertAsset(assetRow);
                 repository.insertUpload(uploadRow);
             });
@@ -381,7 +404,7 @@ public class AssetLibraryService {
                     || exception instanceof DataIntegrityViolationException)) {
                 UploadRow existing = repository.findIdempotentUpload(userId, idempotencyKey);
                 if (existing != null) {
-                    return replayIdempotent(existing, access, folderId, declared, size);
+                    return replayIdempotent(existing, access, folderId, declared, size, privateUpload);
                 }
             }
             if (exception instanceof BusinessException business) {
@@ -396,9 +419,9 @@ public class AssetLibraryService {
     }
 
     private UploadSessionView replayIdempotent(UploadRow existing, Access access, String folderId,
-            AssetMediaTypes.Declared declared, long size) {
+            AssetMediaTypes.Declared declared, long size, boolean privateUpload) {
         AssetRow asset = repository.findAsset(existing.assetId());
-        boolean same = asset != null
+        boolean same = asset != null && asset.privateUpload() == privateUpload
                 && sameOwner(access, asset.scope(), asset.ownerUserId(), asset.projectId())
                 && Objects.equals(asset.folderId(), folderId)
                 && Objects.equals(asset.displayName(), declared.displayName())
@@ -439,8 +462,10 @@ public class AssetLibraryService {
         String reopenedS3UploadId = newS3UploadId;
         try {
             transactionTemplate.executeWithoutResult(status -> {
-                lockAssetName(access, asset.folderId(), asset.displayName());
-                assertNoAssetNameConflict(access, asset.folderId(), asset.displayName(), asset.id(), now);
+                if (!asset.privateUpload()) {
+                    lockAssetName(access, asset.folderId(), asset.displayName());
+                    assertNoAssetNameConflict(access, asset.folderId(), asset.displayName(), asset.id(), now);
+                }
                 if (repository.reopenUpload(stale.id(), reopenedS3UploadId, expiresAt, now) == 0) {
                     throw be(409, "上传会话状态已变化，请重试", "UPLOAD_STATE_CHANGED");
                 }
@@ -847,6 +872,12 @@ public class AssetLibraryService {
                 previewKey = null;
             }
         }
+        MediaInfo info = ("video".equals(actualMediaType) || "audio".equals(actualMediaType))
+                ? probeUpload(upload) : null;
+        if (info != null && "video".equals(actualMediaType)) {
+            width = info.width();
+            height = info.height();
+        }
         // 5) 转正：服务端 copy staging -> 最终版本键
         try {
             storage.copy(upload.stagingKey(), upload.objectKey(), actualMime);
@@ -867,8 +898,12 @@ public class AssetLibraryService {
         boolean[] committed = {false};
         boolean[] nameConflict = {false};
         transactionTemplate.executeWithoutResult(status -> {
-            lockAssetName(access, completedAsset.folderId(), completedAsset.displayName());
-            if (repository.findConflictingAsset(access.scope(), ownerKey(access), projectKey(access),
+            if (completedAsset.privateUpload()) {
+                projectAccessService.authorize(completedAsset.projectId(), userId);
+            } else {
+                lockAssetName(access, completedAsset.folderId(), completedAsset.displayName());
+            }
+            if (!completedAsset.privateUpload() && repository.findConflictingAsset(access.scope(), ownerKey(access), projectKey(access),
                     completedAsset.folderId(), completedAsset.displayName(), completedAsset.id(),
                     completedAt) != null) {
                 nameConflict[0] = true;
@@ -878,7 +913,8 @@ public class AssetLibraryService {
                     finalSha256, completedAt);
             if (updated == 1) {
                 repository.markAssetReady(completedAsset.id(), finalSize, finalMime, finalMediaType, finalSha256,
-                        finalWidth, finalHeight, finalThumbnailKey, finalPreviewKey, completedAt);
+                        finalWidth, finalHeight, finalThumbnailKey, finalPreviewKey,
+                        info == null ? null : info.durationMs(), info == null ? null : info.sampleRateHz(), completedAt);
                 committed[0] = true;
             }
         });
@@ -905,7 +941,9 @@ public class AssetLibraryService {
         if (current == null) {
             throw be(404, "素材不存在", "ASSET_NOT_FOUND");
         }
-        publishAssetReady(userId, current.id());
+        if (!current.privateUpload()) {
+            publishAssetReady(userId, current.id());
+        }
         return toView(current, access);
     }
 
@@ -925,9 +963,29 @@ public class AssetLibraryService {
         failMultipartUpload(upload, asset);
     }
 
+    /** 可选探测与图片派生一样，失败时保留原始文件，不推测尺寸、时长或采样率。 */
+    private MediaInfo probeUpload(UploadRow upload) {
+        try {
+            Path ffprobe = ffmpeg.requireTools().ffprobe();
+            Path temp = Files.createTempFile("takeone-media-", ".bin");
+            try {
+                try (InputStream input = storage.open(upload.stagingKey());
+                        var output = Files.newOutputStream(temp)) {
+                    input.transferTo(output);
+                }
+                return mediaTools.probe(ffprobe, temp, 15_000L);
+            } finally {
+                Files.deleteIfExists(temp);
+            }
+        } catch (IOException | RuntimeException exception) {
+            log.warn("素材 {} 媒体探测不可用: {}", upload.assetId(), exception.getClass().getSimpleName());
+            return null;
+        }
+    }
+
     // ------------------------------------------------------------------ read / list
 
-    /** 读取授权：本人（个人）或项目当前成员（项目）。管理员非成员无内容特权；他人个人素材按不存在处理。 */
+    /** 项目共享副本只检查当前成员身份，私有上传还须本人，个人副本只检查归属。 */
     Access authorizeAssetRead(AssetRow row, long userId) {
         if ("personal".equals(row.scope())) {
             if (row.ownerUserId() == null || row.ownerUserId() != userId) {
@@ -935,9 +993,12 @@ public class AssetLibraryService {
             }
             return new Access("personal", userId, null, true, userId);
         }
+        if (row.privateUpload() && row.createdBy() != userId) {
+            throw be(404, "素材不存在", "ASSET_NOT_FOUND");
+        }
         try {
             ProjectAccess access = projectAccessService.access(row.projectId(), userId);
-            return new Access("project", null, row.projectId(), access.canManage(), userId);
+            return new Access("project", null, row.projectId(), !row.privateUpload() && access.canManage(), userId);
         } catch (BusinessException exception) {
             if (exception.getStatus() == 403) {
                 throw be(403, "无权访问该素材", "FORBIDDEN_ROLE");
@@ -1020,7 +1081,8 @@ public class AssetLibraryService {
                 row.sharedByUserId(), row.sharedByName(), AssetLibraryCodec.iso(row.sharedAt()), row.generationTaskId(),
                 parseJsonOrNull(row.generationMetadataJson()), row.hasWorkflow(), base + "/content",
                 hasThumbnail ? base + "/thumbnail" : null, hasPreview ? base + "/preview" : null,
-                new Capabilities(true, true, access.canCurate(row), "personal".equals(row.scope()), isProjectCopy),
+                new Capabilities(!row.privateUpload(), true, !row.privateUpload() && access.canCurate(row),
+                        "personal".equals(row.scope()), isProjectCopy),
                 AssetLibraryCodec.iso(state.lastUsedAt()));
     }
 
@@ -1253,6 +1315,9 @@ public class AssetLibraryService {
         }
         AssetRow row = loadReadyAsset(rawId);
         Access access = authorizeAssetRead(row, userId);
+        if (row.privateUpload()) {
+            throw be(400, "上传记录不支持修改，请先保存到个人库", "IMMUTABLE_UPLOAD");
+        }
         if (request.curated() != null && !access.canCurate(row)) {
             throw be(403, "只有作用域管理者或生成产物创作者可以调整精选状态", "FORBIDDEN_ROLE");
         }
@@ -1453,7 +1518,7 @@ public class AssetLibraryService {
                 source.previewKey(), source.sha256(), source.width(), source.height(), source.durationMs(), targetFolderId,
                 "[]", false, true, "ready", 1L, source.id(),
                 source.version(), sourceProjectId, source.scope(), userId, null, now, source.generationTaskId(),
-                source.generationMetadataJson(), snapshotJson != null, userId, now, now, null, null);
+                source.generationMetadataJson(), snapshotJson != null, userId, now, now, null, null, false);
         AssetRow[] result = new AssetRow[1];
         try {
             transactionTemplate.executeWithoutResult(status -> {
@@ -1685,6 +1750,9 @@ public class AssetLibraryService {
         }
         AssetRow row = loadReadyAsset(normalized);
         Access access = authorizeAssetRead(row, userId);
+        if (row.privateUpload() && !"delete".equals(action)) {
+            throw be(400, "上传记录不支持修改，请先保存到个人库", "IMMUTABLE_UPLOAD");
+        }
         if (scopeAccess != null && !sameOwner(scopeAccess, row.scope(), row.ownerUserId(), row.projectId())) {
             // 混入其他个人库/其他项目的 ID：即使调用者对两者都有权限，也不得跨库批量写入。
             throw be(404, "素材不属于当前素材库", "SCOPE_MISMATCH");
@@ -1783,6 +1851,10 @@ public class AssetLibraryService {
         String key = AssetLibraryCodec.normalizeIdempotencyKey(body.idempotencyKey());
         AssetRow source = loadReadyAsset(rawAssetId);
         authorizeAssetRead(source, userId);
+        // 通用复制既没有成员范围确认，也会在同项目直接返回原件，不能用于分享私人上传。
+        if (source.privateUpload()) {
+            throw be(409, "私人上传需确认分享范围后放入画布", "SHARE_CONFIRMATION_REQUIRED");
+        }
         ProjectAccess project = projectAccess(targetProjectId, userId);
         Access targetAccess = new Access("project", null, targetProjectId, project.canManage(), userId);
         // #24 复制到项目是真实使用：目标项目已通过权限校验后刷新来源素材的最近使用时间。
@@ -1813,7 +1885,7 @@ public class AssetLibraryService {
                 source.thumbnailKey(), source.previewKey(),
                 source.sha256(), source.width(), source.height(), source.durationMs(), null, "[]", false, true,
                 "ready", 1L, source.id(), source.version(), sourceProjectId, source.scope(), userId, null, now,
-                null, null, false, userId, now, now, null, null);
+                null, null, false, userId, now, now, null, null, false);
         AssetRow[] result = new AssetRow[1];
         try {
             if (key != null) {

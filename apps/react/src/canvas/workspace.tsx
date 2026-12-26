@@ -107,7 +107,7 @@ export default function CanvasWorkspace({ project }: { project: Project }) {
   return <EditorContext value={editor ?? null}>
     <AssistantDock projectId={project.id}>
       {editor && <div className="size-full" inert={busy}>
-        <ReactFlowProvider key={editor.key}><CanvasStage /></ReactFlowProvider>
+        <ReactFlowProvider key={editor.key}><CanvasStage projectId={project.id} /></ReactFlowProvider>
       </div>}
       <div className="canvasIsland right-4 top-4">
         {editor && <SaveStatus busy={busy} reload={() => void transition(() => load(editor.path), true)} />}

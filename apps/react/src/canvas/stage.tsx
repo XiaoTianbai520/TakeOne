@@ -38,7 +38,7 @@ function flowNodes(nodes: CanvasNode[], selected: Set<string>) {
   return result;
 }
 
-export function CanvasStage() {
+export function CanvasStage({ projectId }: { projectId: number }) {
   const [menu, setMenu] = useState<{ x: number; y: number }>();
   const { edit } = useEditor();
   const document = useCanvas(state => state.document);
@@ -91,7 +91,7 @@ export function CanvasStage() {
       }))} onMoveEnd={(_, viewport) => edit(current => ({ ...current, viewport }))}>
       <Background gap={22} size={1} color="color-mix(in srgb, var(--foreground) 18%, transparent)" />
     </ReactFlow>
-    <CanvasTools menu={menu} close={() => setMenu(undefined)} />
+    <CanvasTools projectId={projectId} menu={menu} close={() => setMenu(undefined)} />
     <ViewControls />
     {!nodes.length && <p className="pointer-events-none absolute top-1/2 left-1/2 -translate-1/2 text-sm text-muted">双击空白处添加节点</p>}
   </>;
