@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.toonflow.server.common.BusinessException;
 import com.toonflow.server.service.asset.AssetDtos.AssetView;
 import com.toonflow.server.service.asset.AssetLibraryService;
+import com.toonflow.server.service.asset.AssistantAssetSearch;
 import com.toonflow.server.service.asset.AssetRepository;
 import com.toonflow.server.service.asset.AssetRepository.AssetRow;
 import com.toonflow.server.service.composition.CompositionMediaTools.CommandOutcome;
@@ -37,12 +38,14 @@ import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
@@ -91,6 +94,7 @@ public class CompositionService {
     private final ObjectMapper objectMapper;
     private final TransactionTemplate transactionTemplate;
     private final CompositionInputGuard inputGuard;
+    private final AssistantAssetSearch search;
     private final ExecutorService executor;
     private final Map<String, ActiveJob> activeJobs = new ConcurrentHashMap<>();
 
@@ -98,7 +102,8 @@ public class CompositionService {
             CompositionMediaTools mediaTools, FfmpegExecuteService ffmpegExecuteService,
             AssetLibraryService assetLibraryService, AssetRepository assetRepository,
             ProjectAccessService projectAccessService, ObjectStorage storage, ObjectMapper objectMapper,
-            PlatformTransactionManager transactionManager, CompositionInputGuard inputGuard) {
+            PlatformTransactionManager transactionManager, CompositionInputGuard inputGuard, AssistantAssetSearch search) {
+        this.search = search;
         this.properties = properties;
         this.repository = repository;
         this.mediaTools = mediaTools;
@@ -123,9 +128,26 @@ public class CompositionService {
 
     /** 提交合成（用户 REST 与助手工具共用）：同一用户 + 幂等键 + 同一请求体返回既有作业，不重复生成。 */
     public JobView submit(long userId, JsonNode body, String headerKey) {
+        return submit(userId, body, headerKey, null);
+    }
+
+    public JobView submitForAssistant(AssistantAssetSearch.Task task, JsonNode body, String key) {
+        return submit(task.user(), body, key, task);
+    }
+
+    private JobView submit(long userId, JsonNode body, String headerKey, AssistantAssetSearch.Task task) {
         CompositionRequestParser.Parsed parsed = CompositionRequestParser.parse(body, headerKey, properties.limits(),
                 objectMapper);
         authorizeProject(parsed.projectId(), userId);
+        if (task != null) {
+            if (!Objects.equals(task.project(), parsed.projectId())) {
+                throw new BusinessException(403, "只能在当前项目中合成", Map.of("code", "CROSS_PROJECT_INPUT"));
+            }
+            var ids = new HashSet<String>();
+            parsed.spec().clips().forEach(clip -> ids.add(clip.assetId()));
+            parsed.spec().audio().forEach(audio -> ids.add(audio.assetId()));
+            search.requireCompositionInputs(task, ids);
+        }
         JobRow existing = repository.findJobByUserAndKey(userId, parsed.idempotencyKey());
         if (existing != null) {
             return replay(existing, parsed.requestHash(), userId);
@@ -144,6 +166,7 @@ public class CompositionService {
             }
             // 共享一致边界：对输入素材行加 FOR SHARE 锁并重读校验，与删除确认/副本更新的 FOR UPDATE 互斥。
             assetRepository.lockAssetsForShare(inputAssetIds);
+            if (task != null) search.requireCompositionInputs(task, Set.copyOf(inputAssetIds));
             Map<String, AssetRow> lockedAssets = new HashMap<>();
             for (String assetId : inputAssetIds) {
                 AssetRow row = assetRepository.findAsset(assetId);

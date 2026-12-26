@@ -1,5 +1,6 @@
 package com.toonflow.server.agent.tools;
 
+import com.toonflow.server.service.asset.AssistantAssetSearch;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.toonflow.server.agent.mapper.AgentMemoryMapper;
 import com.toonflow.server.agent.multi.ReportToolkit;
@@ -26,6 +27,7 @@ public class AgentToolkitAssembler {
 
     private final WorkspaceFileService workspaceFileService;
     private final AssetLibraryService assetLibraryService;
+    private final AssistantAssetSearch search;
     private final CompositionService compositionService;
     private final FfmpegExecuteService ffmpegExecuteService;
     private final FfmpegPathGuard ffmpegPathGuard;
@@ -38,6 +40,7 @@ public class AgentToolkitAssembler {
     public AgentToolkitAssembler(
             WorkspaceFileService workspaceFileService,
             AssetLibraryService assetLibraryService,
+            AssistantAssetSearch search,
             CompositionService compositionService,
             FfmpegExecuteService ffmpegExecuteService,
             FfmpegPathGuard ffmpegPathGuard,
@@ -49,6 +52,7 @@ public class AgentToolkitAssembler {
     ) {
         this.workspaceFileService = workspaceFileService;
         this.assetLibraryService = assetLibraryService;
+        this.search = search;
         this.compositionService = compositionService;
         this.ffmpegExecuteService = ffmpegExecuteService;
         this.ffmpegPathGuard = ffmpegPathGuard;
@@ -57,6 +61,11 @@ public class AgentToolkitAssembler {
         this.mediaEngine = mediaEngine;
         this.mediaTaskService = mediaTaskService;
         this.objectMapper = objectMapper;
+    }
+
+    private void registerAssets(Toolkit toolkit, AgentToolContext context) {
+        toolkit.registerTool(new AssetSearchToolkit(search, context.searchTask(), objectMapper, () -> {}));
+        toolkit.registerTool(new AssetLibraryToolkit(context, assetLibraryService, search, objectMapper));
     }
 
     /**
@@ -74,7 +83,7 @@ public class AgentToolkitAssembler {
         Toolkit toolkit = new Toolkit();
 
         toolkit.registerTool(new WorkspaceToolkit(context, workspaceFileService, objectMapper));
-        toolkit.registerTool(new AssetLibraryToolkit(context, assetLibraryService, objectMapper));
+        registerAssets(toolkit, context);
         toolkit.registerTool(new CompositionToolkit(context, compositionService, objectMapper));
         toolkit.registerTool(new FfmpegToolkit(
                 context, ffmpegExecuteService, ffmpegPathGuard, objectMapper, workspaceFileService));
@@ -88,7 +97,8 @@ public class AgentToolkitAssembler {
                 context, mediaEngine, mediaTaskService, authGate, objectMapper));
 
         if (context.canvasSession() != null) {
-            CanvasToolkit canvasToolkit = new CanvasToolkit(context.canvasSession(), objectMapper);
+            CanvasToolkit canvasToolkit = new CanvasToolkit(context.canvasSession(), objectMapper,
+                    () -> search.requireCanvas(context.searchTask()));
             toolkit.registerTool(canvasToolkit);
             if (dynamicNodeTools != null) {
                 for (CanvasToolkit.DynamicNodeToolSpec spec : dynamicNodeTools) {
@@ -120,7 +130,7 @@ public class AgentToolkitAssembler {
             toolkit.registerTool(new WorkspaceToolkit(context, workspaceFileService, objectMapper));
         }
         if (effectiveRole.allows("asset")) {
-            toolkit.registerTool(new AssetLibraryToolkit(context, assetLibraryService, objectMapper));
+            registerAssets(toolkit, context);
         }
         if (effectiveRole.allows("ffmpeg")) {
             toolkit.registerTool(new CompositionToolkit(context, compositionService, objectMapper));
@@ -142,7 +152,8 @@ public class AgentToolkitAssembler {
                 context, mediaEngine, mediaTaskService, authGate, objectMapper));
         }
         if (effectiveRole.allows("canvas") && context.canvasSession() != null) {
-            CanvasToolkit canvasToolkit = new CanvasToolkit(context.canvasSession(), objectMapper);
+            CanvasToolkit canvasToolkit = new CanvasToolkit(context.canvasSession(), objectMapper,
+                    () -> search.requireCanvas(context.searchTask()));
             toolkit.registerTool(canvasToolkit);
             if (dynamicNodeTools != null) {
                 for (CanvasToolkit.DynamicNodeToolSpec spec : dynamicNodeTools) {

@@ -4,12 +4,14 @@ import type { AgentAttachment, AgentConversation, AgentEvent, AgentHistory, Agen
 import { errorText, queryClient, request, setSession, type AuthUser } from "../session";
 import { events, receive } from "./stream";
 import type { CanvasEditor } from "../canvas/editor";
+import type { SearchGrant } from "../settings/search";
 import { canvasCall } from "./canvas";
 
 export type ModelChoice = { providerId: string; modelId: string; thinkingLevel?: string };
 export type Submission = ModelChoice & { prompt: string; attachments?: AgentAttachment[]; mentions?: AgentMention[] };
 export type Thread = AgentConversation & {
   draft?: string;
+  searchGrant?: SearchGrant;
   problem?: string;
   recovering?: string;
 };
@@ -153,8 +155,10 @@ export function createAssistant(userId: number, projectId: number, current?: () 
     const { active, busy } = getState();
     if (busy || thread(active).running || thread(active).parentFile) return;
     const editor = current?.();
+    const searchGrant = thread(active).searchGrant;
     const file = active || await select();
     if (!file || signal.aborted) return;
+    update(active, { searchGrant: undefined });
     const controller = new AbortController();
     const streamSignal = AbortSignal.any([signal, controller.signal]);
     running.set(file, controller);
@@ -171,7 +175,7 @@ export function createAssistant(userId: number, projectId: number, current?: () 
       const response = await fetch("/api/agent", {
         method: "POST", signal: streamSignal,
         headers: { "Content-Type": "application/json", "x-takeone-workspace": "1" },
-        body: JSON.stringify({ ...choice, prompt, attachments, mentions, sessionFile: file, projectId,
+        body: JSON.stringify({ ...choice, prompt, searchGrant, attachments, mentions, sessionFile: file, projectId,
           canvas: editor ? { id: editor.path } : undefined }),
       });
       if (response.status === 401) setSession(null);

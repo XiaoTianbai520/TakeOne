@@ -23,7 +23,7 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class GenerationHistoryService {
     // 发布与任务完成同一事务。查询不依赖任务存续，复制件没有产物序号或发布时间。
-    private static final String VISIBLE = """
+    static final String VISIBLE = """
              FROM asset_item a
              JOIN workspace_project_member m ON m.project_id = a.project_id AND m.user_id = :userId
              JOIN workspace_project p ON p.id = m.project_id

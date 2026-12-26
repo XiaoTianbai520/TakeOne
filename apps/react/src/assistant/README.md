@@ -38,3 +38,9 @@ POST /api/agent/tasks/{id}/extend 接收 { projectId, mediaType, amount, idempot
 运行 bun run test:react:built "-De2e.grep=自主任务" 覆盖四张图、独立音视频、并行子助手争用、并发追加、授权隔离与停止在途请求。
 
 自主镜头有画布提及时，AutonomousCanvas.prepare 写入原文、提及和输入边，AutonomousRunner.generateOne 在提交前调用 MediaTaskService.preview 和 requireReady()，再合并 fields。超限步骤保留草稿及原因，没有派发就不计次，后续独立步骤可继续。浏览器回归见 tests/e2e/react/modelInput.spec.ts。
+
+## 助手主动搜索范围
+
+设置 → 个性化保存 personalization.assetSearch。canvas、saved 允许 ask 或 allow，history、uploads 允许 ask、project 或 all。初始分别为 canvas=allow、history=project、uploads=ask、saved=ask。输入区「本次选材」只向本次 /api/agent 或 /api/agent/tasks 发送 searchGrant 的额外来源。服务端只接受本人提交的结构化授权，聊天文字、委派内容和模型参数均不能扩大范围。手动 @ 仍只选当前画布。
+
+主助手与子助手均用 searchLibraryAssets({ scope, projectId?, query?, mediaType?, page?, limit? })。scope 为 canvas、history、uploads 或 saved。返回 items 和 hasMore，page 从 0 开始。资产身份取 scope 与 assetId，只有 canvas 的 assetId 是当前画布节点 ID。历史和上传的 projectId 只能缩小范围。库中候选没有可直接共享的链接。需私人或其他项目内容时，提示用户在素材库中确认并放入画布。自主任务在这之前不能拿候选 ID 直接合成或绑定。

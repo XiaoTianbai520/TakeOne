@@ -1,5 +1,6 @@
 package com.toonflow.server.agent.autonomy;
 
+import com.toonflow.server.service.settings.AssetSearchScope;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.toonflow.server.agent.autonomy.AutonomousStore.Run;
 import com.toonflow.server.agent.runtime.AgentSessionService;
@@ -24,7 +25,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequestMapping("/api/agent/tasks")
 public class AutonomousController {
-    private static final Set<String> FIELDS = Set.of("projectId", "path", "revision", "prompt", "limits",
+    private static final Set<String> FIELDS = Set.of("projectId", "path", "revision", "prompt", "limits", "searchGrant",
             "providerId", "modelId", "thinkingLevel", "sessionFile", "idempotencyKey");
     private final WorkspaceGuard guard;
     private final ProxyRequests requests;
@@ -48,6 +49,7 @@ public class AutonomousController {
         var body = requests.object(requests.body(request, 500_000));
         var access = guard.requireProject(ProxyRequests.projectId(body), request);
         validate(body);
+        AssetSearchScope.grant(body.get("searchGrant"));
         UUID key = UUID.fromString(body.get("idempotencyKey").textValue());
         UUID existing = store.existing(access, key, body);
         if (existing != null) return ApiResponse.success(existing);

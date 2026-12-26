@@ -169,6 +169,21 @@ class AgentDefectRegressionTest {
     }
 
     @Test
+    void priorSelectionsAreNotReplayedAfterTheTask() {
+        var parts = objectMapper.createArrayNode();
+        parts.addObject().put("type", "tool").putObject("tool").put("id", "one")
+                .put("name", "searchLibraryAssets").put("result", "其他项目私人选材");
+        var message = new AgentMessage();
+        message.setId("a1");
+        message.setSeq(1L);
+        message.setRole("assistant");
+        message.setParts(parts);
+        var messages = AgentSessionService.toAgentMsgs(List.of(message), Long.MAX_VALUE, objectMapper);
+        ToolResultBlock result = (ToolResultBlock) messages.get(1).getContent().get(0);
+        assertEquals("请按本次权限重新选材", ((TextBlock) result.getOutput().get(0)).getText());
+    }
+
+    @Test
     void n1_toAgentMsgsRestoresToolUseAndToolResultAcrossTurns() {
         AgentMessage userMsg = new AgentMessage();
         userMsg.setId("u1");

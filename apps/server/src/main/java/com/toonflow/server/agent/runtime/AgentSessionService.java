@@ -40,6 +40,9 @@ public class AgentSessionService {
     public static final String DEFAULT_SESSION_NAME = "新对话";
     private static final String SESSION_FILE_SUFFIX = ".jsonl";
     private static final Pattern SESSION_FILE_PATTERN = Pattern.compile("^[\\w-]+\\.jsonl$");
+    // 用户仍能回看私人对话。给模型恢复上下文时，不重放仅在上一任务获准的选材清单。
+    private static final Set<String> SELECTION_TOOLS = Set.of("searchLibraryAssets", "listLibraryFolders",
+            "findCanvasNodes", "getCanvasNodes", "getCanvasEdges", "getCanvas", "getNodeTools");
     private static final Set<String> VALID_ROLES = Set.of("user", "assistant", "tool", "system");
     private static final Set<String> VALID_STATUSES = Set.of("idle", "running", "completed", "error", "cancelled");
     private static final Set<String> VALID_THINKING_LEVELS = Set.of("off", "low", "medium", "high");
@@ -340,7 +343,7 @@ public class AgentSessionService {
     /**
      * 将持久化历史消息按序转换为 AgentScope {@link Msg} 序列（排除 seq >= exclusiveSeq）。
      * 对 assistant 消息的 {@code parts}，将 tool 块还原为 {@link ToolUseBlock}（ASSISTANT）+
-     * {@link ToolResultBlock}（TOOL）成对消息，确保跨轮追问完整保留 askUser、画布查询、记忆等所有工具结果。
+     * {@link ToolResultBlock}（TOOL）成对消息，保留提问与记忆等工具结果，素材检索需按新任务权限重查。
      */
     public static List<Msg> toAgentMsgs(List<AgentMessage> history, long exclusiveSeq, ObjectMapper mapper) {
         List<Msg> msgs = new ArrayList<>();
@@ -413,7 +416,8 @@ public class AgentSessionService {
                 if (argsNode != null && argsNode.isObject() && mapper != null) {
                     args = mapper.convertValue(argsNode, new TypeReference<>() {});
                 }
-                String resultText = toolNode.path("result").asText("");
+                String resultText = SELECTION_TOOLS.contains(toolName)
+                        ? "请按本次权限重新选材" : toolNode.path("result").asText("");
                 if (resultText.isEmpty()) {
                     String status = toolNode.path("status").asText("");
                     resultText = "error".equals(status) ? "(工具执行失败)" : "(工具调用已完成，无文本输出)";

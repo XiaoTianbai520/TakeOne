@@ -18,7 +18,7 @@ import org.springframework.transaction.annotation.Transactional;
 public class UploadHistoryService {
     private static final Set<String> MEDIA = Set.of("image", "video", "audio");
     // 计数、分页、详情共用授权谓词。以实际完成的上传为准，已替换内容不冒充原文件。
-    private static final String VISIBLE = """
+    static final String VISIBLE = """
              FROM asset_upload u
              JOIN asset_item a ON a.id = u.asset_id AND a.object_key = u.object_key
              JOIN workspace_project_member m ON m.project_id = a.project_id AND m.user_id = u.uploader_user_id
