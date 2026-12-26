@@ -1,6 +1,6 @@
 import { Button, Modal } from "@heroui/react";
 import { AudioLines, Check, Image, SlidersHorizontal, Video, X } from "lucide-react";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { isNodeOutput } from "../../../web/src/nodes/nodeCore/values";
 import { useMediaModels, type MediaModel, type MediaType } from "../mediaModels";
 import { useCanvas } from "./editor";
@@ -8,7 +8,7 @@ import type { CanvasNode } from "./files";
 import { candidatesOf, useGenerationTask } from "./generationTask";
 import { MediaUpload } from "./mediaUpload";
 import { MediaPreview } from "./mediaPreview";
-import { referenceInput } from "./referenceInput";
+import { useReferenceInput } from "./referenceInput";
 import { PromptEditor } from "./promptEditor";
 import { avParameters } from "./avParameters";
 
@@ -60,8 +60,13 @@ function Editor({ node, type, job }: Props & { job: Job }) {
   const ratio = asText(data.ratio) || ratios[0];
   const n = typeof data.n === "number" ? data.n : 1;
   const max = model?.batch ? 100 : 1;
-  const refs = referenceInput(useCanvas(state => state.document), node, model);
+  const parameters = av?.values ?? { n, size, ratio };
+  const refs = useReferenceInput(node, model, parameters);
   const saveError = useCanvas(state => state.error);
+  const details = useRef<HTMLDetailsElement>(null);
+  useEffect(() => {
+    if (details.current?.open && refs.images.length) details.current.scrollIntoView({block:"nearest"});
+  }, [refs.images.length]);
 
   function invalid() {
     if (catalog.isError) return "模型读取失败，请重新打开";
@@ -78,7 +83,7 @@ function Editor({ node, type, job }: Props & { job: Job }) {
   }
   const problem = invalid();
   const input = { providerId: model?.providerId, modelId: model?.modelId, ...refs.fields,
-    ...(av?.values ?? { n, size, ratio }) };
+    ...parameters };
 
   return <div className="grid min-h-0 grid-rows-[1fr_auto] gap-3">
     <div className="flex flex-col gap-4 overflow-y-auto px-1 pb-1 text-sm">
@@ -120,22 +125,21 @@ function Editor({ node, type, job }: Props & { job: Job }) {
             onChange={event => job.patch({ n: Number(event.target.value) })} />
         </label>
       </div> : av?.fields}
-      <details className="rounded-xl bg-background px-3 py-2" onToggle={event => {
+      <details ref={details} className="rounded-xl bg-background px-3 py-2" onToggle={event => {
         if (event.currentTarget.open) event.currentTarget.scrollIntoView({block: "nearest"});
       }}>
         <summary className="cursor-pointer">模型输入预览</summary>
-        {refs.problem ? <p role="alert" className="mt-2">{refs.problem}</p> : <>
-          <p aria-label="模型收到的文字" className="mt-2 leading-6 whitespace-pre-wrap break-all">{input.prompt}</p>
+        {refs.problem ? <p role="alert" className="mt-2">{refs.problem}</p> :
+          <p aria-label="模型收到的文字" className="mt-2 leading-6 whitespace-pre-wrap break-all">{refs.text}</p>}
           {refs.images.map(({sourceId, name, file, role}, index) => {
             const title = "图 " + (index + 1) + " · " + name + " · " + role;
-            return <figure key={sourceId} className="mt-2 flex items-center gap-3">
+            return <figure key={sourceId + ":" + index} className="mt-2 flex items-center gap-3">
               <div className="grid size-16 shrink-0 place-items-center overflow-hidden rounded-lg bg-surface">
                 <MediaPreview thumbnail file={file} output="image" name={title} />
               </div>
               <figcaption className="break-all text-xs">{title}</figcaption>
             </figure>;
           })}
-        </>}
       </details>
     </div>
     <footer className="flex items-center justify-between gap-3">

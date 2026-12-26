@@ -1121,6 +1121,12 @@ public class MediaTaskService {
         return snapshot;
     }
 
+    public CanvasPreview preview(long userId, long projectId, String type, JsonNode request) {
+        validateTypeAndModel(type, request);
+        var input = CanvasInput.resolve(workspaceFileService, objectMapper, userId, projectId, type, request);
+        return providerEngine.preview(userId, type, request, input);
+    }
+
     private CreatedTask createTaskRow(
             long userId,
             Long projectId,
@@ -1134,8 +1140,11 @@ public class MediaTaskService {
         if (projectId == null || projectId <= 0) {
             throw new BusinessException(400, "媒体生成必须提供 projectId", null);
         }
-        JsonNode canvas = requestPayload.has("canvasInput")
-                ? CanvasInput.verify(workspaceFileService, objectMapper, userId, projectId, mediaType, requestPayload) : null;
+        CanvasInput canvas = null;
+        if (requestPayload.has("canvasInput")) {
+            canvas = CanvasInput.resolve(workspaceFileService, objectMapper, userId, projectId, mediaType, requestPayload);
+            providerEngine.preview(userId, mediaType, requestPayload, canvas).verify(requestPayload);
+        }
         String modelLabel;
         ResolvedWorkflowExecution comfyTarget = null;
         if (comfyUiWorkflowService != null && comfyUiWorkflowService.isComfyUiInstance(providerId)) {
@@ -1166,7 +1175,7 @@ public class MediaTaskService {
         task.setStatus("pending");
         task.setProgress(0);
         task.setRequestPayload(requestPayload);
-        task.setGenerationSnapshot(generationSnapshot(requestPayload, modelLabel, canvas));
+        task.setGenerationSnapshot(generationSnapshot(requestPayload, modelLabel, canvas == null ? null : canvas.data()));
         task.setResultFiles(objectMapper.createArrayNode());
         task.setTaskSource(taskSource);
         if (comfyTarget != null) {

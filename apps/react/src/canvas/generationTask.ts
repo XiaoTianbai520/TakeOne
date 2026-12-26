@@ -105,7 +105,7 @@ export function useGenerationTask(node: CanvasNode, type: MediaType) {
         setMessage("请先保存画布再生成");
         return;
       }
-      const canvasInput = input.images ? {path: editor.path, revision: editor.revision(), nodeId: node.id} : undefined;
+      const canvasInput = input.revision ? {path: editor.path, revision: editor.revision(), nodeId: node.id} : undefined;
       await request({ method: "POST", url: "/api/ai/media/tasks", timeout: 30000,
         data: { ...input, canvasInput, mediaType: type, projectId, idempotencyKey } });
     } catch (error) {
