@@ -7,7 +7,7 @@ import { mediaNames, type Upload } from "./upload";
 export const generationUrl = "/api/asset-library/generation-history";
 
 type Generation = Pick<Upload, "id" | "version" | "projectId" | "projectName" | "displayName" |
-  "mediaType" | "mimeType" | "hasThumbnail"> & {
+  "mediaType" | "mimeType" | "durationMs" | "hasThumbnail"> & {
   creator: string | null;
   assistant: boolean;
   generatedAt: string;

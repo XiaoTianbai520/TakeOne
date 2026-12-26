@@ -83,11 +83,17 @@
 
 从左侧「添加主体节点」或画布创建菜单新建主体。空节点可随画布保存，点击「添加素材」编辑名称、类型和描述，选「保存草稿」可先只保留资料。在「当前画布」选择图片或直接将上游图片输出拖到主体输入。也可在设置中从「我上传的」「生成历史」按名称筛选，逐张选择要放入的图片。第一张为主图，可另加三张辅助图。选择「设为主图」会把原主图留在辅助图中。点「保存」一次应用全部更改，涉及素材放入时再核对可见范围。取消设置不创建节点或连线。生成作品、个人另存和整份主体导入分别使用各自入口。
 
-- `canvas/subject.ts` 的 `subjectOf` 读取主体草稿和完整主体，`completeSubject` 仅返回完整主体。节点是 `{type:"subjectNode", id, data:{label, subject:{category:"角色", description:"", images:[{sourceId, file:{url,mimeType}}]}}}`。名称使用统一的节点标题，去除首尾空白后 1–20 个 Unicode 码点。描述最多 1000 个码点。类型使用中文七个固定值，仅用于展示和筛选。空数组为草稿，无输出。图片顺序决定主辅，图片引用不接受描述等扩展字段。
-- 已有图片输入边为 `{source:sourceId,target:id,sourceHandle:"image",targetHandle:"in"}`。每个来源节点至多一条。选择现有上游时用 `imageOf` 获取预览与固定引用，`connectSubject` 追加输入，`applySubject` 重建该节点输入边，`removeSubjectInput` 区分主图和辅助图。完整主体的输出端口为 `subject`。输出绑定和提及需按画布文件与主体节点 ID 识别，不能按名称、图片 ID 或文件相同合并。
+- `canvas/subject.ts` 的 `subjectOf` 读取主体草稿和完整主体，`completeSubject` 仅返回完整主体。节点是 `{type:"subjectNode", id, data:{label, subject:{category:"角色", description:"", images:[{sourceId, file:{url,mimeType}}]}}}`。名称使用统一的节点标题，去除首尾空白后 1–20 个 Unicode 码点。描述最多 1000 个码点。类型使用中文七个固定值，仅用于展示和筛选。没有图片和视频时为草稿，无输出。图片顺序决定主辅，图片引用不接受描述等扩展字段。
+- 已有图片输入边为 `{source:sourceId,target:id,sourceHandle:"image",targetHandle:"in"}`。每个来源节点至多一条。选择现有上游时用 `referenceOf` 获取预览与固定引用，`connectSubject` 追加输入，`applySubject` 重建该节点输入边，`removeSubjectInput` 区分主图和辅助图。完整主体的输出端口为 `subject`。输出绑定和提及需按画布文件与主体节点 ID 识别，不能按名称、图片 ID 或文件相同合并。
 - 从库中逐份加入参考时，`PlacementDialog` 使用可选 `subjectEdit: {targetId,label,subject}`。新选项以 `{placement:0}` 等从零连续编号的占位项表示，顺序对应预检的 `sources`。已有项仍是 `{sourceId,file}`。只允许既有画布并传 `expectedRevision`。确认后 `SubjectPlacement` 将新图片放在主体左侧，解析引用、组装和连线与画布写入同一事务。整份主体导入、历史恢复应单独建立自带组成的副本，不使用这一逐份放入接口。
 - `CanvasSubjects.validateDetails` 校验基本字段，`CanvasSubjects.validate` 校验每一处输入和已选图片，`CanvasMedia.reconcile` 在文件写入事务核对并持有图片。引用只读路径以 `assets/canvas-media/` 开头，后面是业务媒体 ID。放入的原图沿用本画布的媒体 ID。上游任务按项目内已发布的生成产物 ID 固定选中结果，截帧从本项目 `assets/<uuid>/frame.png` 的初始版本建立持有，ID 为 `f-` 加去连字符的 UUID。个人保存、生成快照和助手应按当前成员权限、文件版本、节点 ID、引用顺序、媒体 ID 和 MIME 重新核验，将实际需要保留的全部组成独立持有。V89 将工作区历史版本加入清理保护，项目级清理同样核对引用。
 - `tests/e2e/react/subject.spec.ts` 覆盖公开写入接口、真实拖线、选择与复制、深浅主题和截帧持有。原型分支 `codex/64-89-prototype` 比较并排、上下和折叠布局，采用并排以便同时查看资料与参考顺序。
+
+## 主体音色与独立视频
+
+- 主体设置先选图片或独立视频。图片可附加一段 2–5 秒音色，视频须为 2–15 秒且不接受其他素材。波形可以点击定位。在设置中移除主图后第一张辅助图递补，末图移除后暂留音色，补图才能保存，清除音色后方可改用视频。取消还原原状。原型分支 `codex/64-90-prototype` 采用图片下方的波形预览。
+- `subject.images` 仍是数组，`voice` 和 `video` 是可选单项，格式同图片 `{sourceId,file:{url,mimeType}}`。独立视频的 images 为空。成员顺序为图片、音色或单独视频，前端用 `subjectReferences(subject)`，服务端用 `CanvasSubjects.references(subject)`。逐份放入的占位项按此顺序编号，连线端口为 image、audio、video。以 `completeSubject(node)` 判定是否可引用。
+- 上游节点媒体值、生成任务结果及历史列表中的 `durationMs` 供筛选。服务端按上传或生成时 FFprobe 实测的毫秒数复核，未探测到时长时禁止用于限时参考。V90 在 `canvas_media.duration_ms` 保存副本时长，新增持有和复制时请随内容传递服务端记录，勿从画布 JSON 取值。主体音视频浏览器用例需 PATH 中有 FFmpeg、FFprobe。
 
 ## 媒体节点与详情
 
@@ -96,3 +102,12 @@
 - `canvas/mediaUpload.tsx` 的 `<MediaUpload />` 用于唯一的画布工具栏入口，节点与参考区传入 `node`，紧凑模式传 `compact`。批量失败只重试剩余项并沿用同一组幂等键。放入通过 `PlacementDialog` 完成，工作台的 `arrange(document, nodeIds)` 在返回版本一致时接线或定位，连线由 `canvas/attachMedia.ts` 的 `connectUploadedMedia(current, ids, targetId)` 处理，与放入共用一次撤销。
 - 画布、主体音色与视频预览复用 `canvas/mediaPreview.tsx` 的 `<MediaPreview file={file} name={name} output="audio" />`，output 可为 image、video、audio，file 为已授权工作区逻辑路径及 MIME。候选按钮内传 `thumbnail`，避免嵌套其他按钮。传入 `nodeId` 时截帧会在原节点旁创建图片节点，写入独占的 `assets/<uuid>/frame.png`。
 - 素材详情和独立项目文件可用 `media/player.tsx` 的 `<MediaPlayer src={url} name={name} output="video" expanded />`。调用方负责在关闭后释放持有的 URL。默认截帧下载 PNG。两个组件都可传入 `onFrame(image, position, signal)` 接管截帧，不会额外写入或下载。图片为 PNG Blob，position 为 first、current、last。临时关键帧可单独调用 `media/frame.ts` 的 `captureFrame(video, position, signal)`，确认和提交由调用方控制。
+
+## 画布提及与参考图
+
+在生成弹窗手动输入 @，继续输入名称筛选当前画布可用的副本。点击候选或按回车选中第一项。直接拖线、上传参考媒体也会在提示词末尾添加提及。正文中有底色的名称和下方的提及按钮均可打开详情。粘贴只插入文字。重复提及共用一条线，删除最后一次提及会断线。选中连线后点「断开连线」，或按 Delete / Backspace，清除该目标中的对应提及。撤销恢复完整操作。原型分支 codex/64-88-prototype 对比了上下和并排布局，采用下方候选列表以保留正文行宽和当前位置。
+
+- 节点保存 data.prompt 原文和 data.mentions 数组，每项为 {sourceId,start,end}。位置为包含 @ 的 UTF-16 左闭右开区间，按原文顺序排列，不重叠。身份是本画布的源节点 ID。无绑定的同名文字永远是普通文字。
+- canvas/mentions.ts 的 promptOf(node)、mapMentions(input, (item,text) => replacement) 读取与改写绑定区间，返回 null 表示删除该次提及。setPrompt(doc,targetId,{prompt,mentions}) 同步输入边。connectReference(doc,sourceId,targetId) 为拖线添加首次提及，disconnect(doc,edgeId) 处理普通和主体断线。rewriteReferences(doc,sourceId,name?,targetId?) 带 name 改名，省略 name 删除对应提及与输出边。上述操作组合在一次 editor.edit(change,true) 中。
+- canvas/referenceInput.ts 的 referenceInput(doc,node,model) 同时提供 fields、images 和 problem。普通图片按首次提及顺序编号，相同副本只提交一次。支持 HTTP 图片模型的 singleImage 或 multiReference，不兼容的参考保留且阻止提交。其他媒体与完整主体由对应模型适配扩展。
+- 有图片参考时 useGenerationTask 在 flush 成功后给 /api/ai/media/tasks 加上 canvasInput:{path,revision,nodeId}，顶层 prompt 为模型收到的文字，images 为按顺序排列的 {path}。CanvasMentions.validate 在画布写入时校验绑定、区间和边，SubjectPlacement.target 在放入时调用 CanvasMentions.rename。MediaTaskService.createTaskRow 使用 CanvasInput.verify 按授权用户、项目和版本核验实际请求，generationSnapshot 从节点取 originalPrompt 和 mentions。任务、历史和个人副本独立持有完整参考的扩展见生成快照工单。

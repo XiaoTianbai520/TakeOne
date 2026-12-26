@@ -13,7 +13,7 @@ type Task = {
   status: "pending" | "submitting" | "running" | "failed" | "cancelled" | "completed";
   progress: number;
   resultFiles: string[];
-  resultAssets?: { assetId: string; mimeType: string }[];
+  resultAssets?: { assetId: string; mimeType: string; durationMs?: number }[];
   errorMessage?: string;
 };
 
@@ -38,7 +38,7 @@ function selectedOutput(node: CanvasNode, type: MediaType, file: NodeMediaValue)
 function results(task: Task): NodeMediaValue[] {
   return task.resultFiles.map(url => {
     const asset = task.resultAssets?.find(item => url.includes("-" + item.assetId + "."));
-    return { url, assetId: asset?.assetId, mimeType: asset?.mimeType || task.mediaType + "/" + url.split(".").pop() };
+    return { url, assetId: asset?.assetId, durationMs: asset?.durationMs, mimeType: asset?.mimeType || task.mediaType + "/" + url.split(".").pop() };
   });
 }
 
@@ -105,8 +105,9 @@ export function useGenerationTask(node: CanvasNode, type: MediaType) {
         setMessage("请先保存画布再生成");
         return;
       }
+      const canvasInput = input.images ? {path: editor.path, revision: editor.revision(), nodeId: node.id} : undefined;
       await request({ method: "POST", url: "/api/ai/media/tasks", timeout: 30000,
-        data: { ...input, mediaType: type, projectId, idempotencyKey } });
+        data: { ...input, canvasInput, mediaType: type, projectId, idempotencyKey } });
     } catch (error) {
       if (axios.isAxiosError(error) && error.response && error.response.status < 500) {
         patch({ generation: undefined }, idempotencyKey);
