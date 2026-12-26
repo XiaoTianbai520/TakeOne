@@ -504,7 +504,7 @@ public class MultiAgentOrchestrator {
             questionMaps = event.questions().stream().map(this::toQuestionRequestMap).toList();
         }
         emitter.emitQuestion(event.callId(), event.toolCallId(), event.title(), event.question(),
-                event.options(), fieldMaps, questionMaps);
+                event.options(), fieldMaps, questionMaps, event.questions().getFirst().generation());
     }
 
     private Map<String, Object> toFieldMap(QuestionField field) {
@@ -724,7 +724,7 @@ public class MultiAgentOrchestrator {
                                 || "generateImage".equals(toolName)
                                 || "generateVideo".equals(toolName)
                                 || "generateAudio".equals(toolName)
-                                || "authorizeCanvasGenerationBatch".equals(toolName)
+                                || "generateMediaBatch".equals(toolName)
                                 || toolName.startsWith("node:generate")) {
                             pendingAskUserToolIds.add(toolId);
                         }
