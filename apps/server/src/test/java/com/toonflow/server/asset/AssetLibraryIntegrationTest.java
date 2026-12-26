@@ -22,10 +22,8 @@ import java.net.http.HttpHeaders;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
-import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -254,7 +252,7 @@ class AssetLibraryIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(asset.path("sha256").asText()).hasSize(64);
         assertThat(asset.path("capabilities").path("canEdit").asBoolean()).isTrue();
         assertThat(asset.path("capabilities").path("canDelete").asBoolean()).isTrue();
-        assertThat(asset.path("capabilities").path("canCurate").asBoolean()).isTrue();
+        assertThat(asset.path("capabilities").has("canCurate")).isFalse();
         assertThat(asset.path("contentPath").asText()).isEqualTo("/api/asset-library/assets/" + assetId + "/content");
 
         // GET detail 与列表
@@ -429,24 +427,23 @@ class AssetLibraryIntegrationTest extends AbstractServerIntegrationTest {
         patch.put("expectedVersion", 1);
         patch.put("folderId", folderId);
         patch.put("tags", List.of(" 剧本 ", "参考", "剧本"));
-        patch.put("favorite", true);
         patch.put("name", "剧本-修订-" + marker + ".txt");
         TestHttp.Response patched = alice.request("PATCH", "/api/asset-library/assets/" + assetId, patch);
         assertThat(patched.status()).as(patched.raw()).isEqualTo(200);
         assertThat(patched.data().path("version").asLong()).isEqualTo(2);
         assertThat(patched.data().path("folderId").asText()).isEqualTo(folderId);
         assertThat(patched.data().path("name").asText()).isEqualTo("剧本-修订-" + marker + ".txt");
-        assertThat(patched.data().path("favorite").asBoolean()).isTrue();
+        assertThat(patched.data().has("favorite")).isFalse();
         List<String> tags = new ArrayList<>();
         patched.data().path("tags").forEach(tag -> tags.add(tag.asText()));
         assertThat(tags).containsExactlyInAnyOrder("剧本", "参考");
         // 旧版本号 409；缺少版本号 400
         TestHttp.Response stale = alice.request("PATCH", "/api/asset-library/assets/" + assetId,
-                Map.of("expectedVersion", 1, "favorite", false));
+                Map.of("expectedVersion", 1, "tags", List.of()));
         assertThat(stale.status()).isEqualTo(409);
         assertThat(stale.errorCode()).isEqualTo("VERSION_CONFLICT");
         TestHttp.Response missingVersion = alice.request("PATCH", "/api/asset-library/assets/" + assetId,
-                Map.of("favorite", false));
+                Map.of("tags", List.of()));
         assertThat(missingVersion.status()).isEqualTo(400);
         assertThat(missingVersion.errorCode()).isEqualTo("INVALID_VERSION");
         // 非法标签/文件夹
@@ -455,12 +452,6 @@ class AssetLibraryIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(alice.request("PATCH", "/api/asset-library/assets/" + assetId,
                 Map.of("expectedVersion", 2, "folderId", "not-a-uuid")).status()).isEqualTo(400);
 
-        // 列表按 view=favorites / folderId / tags / mediaTypes / sort 过滤
-        TestHttp.Response favorites = alice
-                .request("GET", "/api/asset-library/assets?scope=personal&view=favorites&size=100", null);
-        List<String> favoriteIds = new ArrayList<>();
-        favorites.data().path("items").forEach(item -> favoriteIds.add(item.path("id").asText()));
-        assertThat(favoriteIds).contains(assetId);
 
         TestHttp.Response inFolder = alice.request("GET",
                 "/api/asset-library/assets?scope=personal&folderId=" + folderId, null);
@@ -1007,7 +998,7 @@ class AssetLibraryIntegrationTest extends AbstractServerIntegrationTest {
             assertThat(other.request("GET", "/api/asset-library/assets/" + assetId + "/text", null).status())
                     .isEqualTo(404);
             assertThat(other.request("PATCH", "/api/asset-library/assets/" + assetId,
-                    Map.of("expectedVersion", 1, "favorite", true)).status()).isEqualTo(404);
+                    Map.of("expectedVersion", 1, "tags", List.of("x"))).status()).isEqualTo(404);
             // #39 删除必须带删除确认令牌；他人拿不到令牌，伪造令牌仍按不存在处理（404，不泄露名称/存在性）。
             assertThat(other.request("DELETE", "/api/asset-library/assets/" + assetId
                     + "?expectedVersion=1&confirm=true&confirmationToken=forged-delete-token", null).status())
@@ -1051,25 +1042,19 @@ class AssetLibraryIntegrationTest extends AbstractServerIntegrationTest {
         JsonNode asset = done.data();
         assertThat(asset.path("scope").asText()).isEqualTo("project");
         assertThat(asset.path("projectId").asLong()).isEqualTo(projectId);
-        assertThat(asset.path("capabilities").path("canCurate").asBoolean()).isTrue();
+        assertThat(asset.path("capabilities").has("canCurate")).isFalse();
 
-        // 成员（editor=bob）可读可改基础字段，但不能调整 curated（管理者权限）
+        // 成员可读可改基础字段，不能提交已停用字段
         TestHttp.Response bobDetail = bob.request("GET", "/api/asset-library/assets/" + assetId, null);
         assertThat(bobDetail.status()).as(bobDetail.raw()).isEqualTo(200);
-        assertThat(bobDetail.data().path("capabilities").path("canCurate").asBoolean()).isFalse();
+        assertThat(bobDetail.data().path("capabilities").has("canCurate")).isFalse();
         assertThat(openAndFetch(bob, "/api/asset-library/assets/" + assetId + "/content").body()).isEqualTo(text);
         TestHttp.Response bobText = bob.request("GET", "/api/asset-library/assets/" + assetId + "/text", null);
         assertThat(bobText.status()).as(bobText.raw()).isEqualTo(200);
         assertThat(bobText.data().path("text").asText()).isEqualTo(new String(text, StandardCharsets.UTF_8));
         TestHttp.Response bobCurate = bob.request("PATCH", "/api/asset-library/assets/" + assetId,
                 Map.of("expectedVersion", 1, "curated", false));
-        assertThat(bobCurate.status()).isEqualTo(403);
-        assertThat(bobCurate.errorCode()).isEqualTo("FORBIDDEN_ROLE");
-        TestHttp.Response bobFavorite = bob.request("PATCH", "/api/asset-library/assets/" + assetId,
-                Map.of("expectedVersion", 1, "favorite", true));
-        assertThat(bobFavorite.status()).as(bobFavorite.raw()).isEqualTo(200);
-        assertThat(bobFavorite.data().path("version").asLong()).isEqualTo(1);
-        assertThat(bobFavorite.data().path("favorite").asBoolean()).isTrue();
+        assertThat(bobCurate.status()).isEqualTo(400);
         TestHttp.Response bobRename = bob.request("PATCH", "/api/asset-library/assets/" + assetId,
                 Map.of("expectedVersion", 1, "name", "项目素材-改-" + marker + ".txt"));
         assertThat(bobRename.status()).as(bobRename.raw()).isEqualTo(200);
@@ -1108,7 +1093,7 @@ class AssetLibraryIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(carol.request("GET", "/api/asset-library/assets/" + assetId + "/content", null).status())
                 .isEqualTo(403);
         assertThat(carol.request("PATCH", "/api/asset-library/assets/" + assetId,
-                Map.of("expectedVersion", 2, "favorite", false)).status()).isEqualTo(403);
+                Map.of("expectedVersion", 2, "tags", List.of())).status()).isEqualTo(403);
         // #39 删除确认令牌绑定用户与素材；非成员 carol 无有效令牌，伪造令牌被 403/404 拒绝且不误删。
         assertThat(carol.request("DELETE", "/api/asset-library/assets/" + assetId
                 + "?expectedVersion=2&confirm=true&confirmationToken=forged-delete-token", null).status())
@@ -1155,12 +1140,12 @@ class AssetLibraryIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(bob.request("POST", "/api/asset-library/uploads/" + bobUploadId + "/abort", null).status())
                 .isEqualTo(200);
         assertThat(alice.request("GET", "/api/asset-library/assets/" + bobAssetId, null).status()).isEqualTo(404);
-        // 项目管理者（alice）可调整 curated
-        TestHttp.Response curate = alice.request("PATCH", "/api/asset-library/assets/" + assetId,
-                Map.of("expectedVersion", 2, "curated", false));
-        assertThat(curate.status()).as(curate.raw()).isEqualTo(200);
-        assertThat(curate.data().path("version").asLong()).isEqualTo(3);
-        assertThat(curate.data().path("curated").asBoolean()).isFalse();
+        // 项目管理者可以更新标签
+        TestHttp.Response taggedAsset = alice.request("PATCH", "/api/asset-library/assets/" + assetId,
+                Map.of("expectedVersion", 2, "tags", List.of("项目")));
+        assertThat(taggedAsset.status()).as(taggedAsset.raw()).isEqualTo(200);
+        assertThat(taggedAsset.data().path("version").asLong()).isEqualTo(3);
+        assertThat(taggedAsset.data().path("tags").get(0).asText()).isEqualTo("项目");
         // 清理素材与文件夹
         TestHttp.Response cleanupImpact = alice.request("POST",
                 "/api/asset-library/assets/" + assetId + "/delete-confirmation", null);
@@ -1231,9 +1216,9 @@ class AssetLibraryIntegrationTest extends AbstractServerIntegrationTest {
         String imgId = uploadPersonalImage(dave, "分页图-" + marker + ".png", img).data().path("id").asText();
         String txtId = uploadPersonalText(dave, "分页文-" + marker + ".txt", "hello paging\n" + marker)
                 .data().path("id").asText();
-        // 收藏文本
+        // 标记文本
         assertThat(dave.request("PATCH", "/api/asset-library/assets/" + txtId,
-                Map.of("expectedVersion", 1, "favorite", true)).status()).isEqualTo(200);
+                Map.of("expectedVersion", 1, "tags", List.of("paging"))).status()).isEqualTo(200);
 
         TestHttp.Response page1 = dave.request("GET",
                 "/api/asset-library/assets?scope=personal&size=1&sort=updated_desc", null);
@@ -1258,11 +1243,11 @@ class AssetLibraryIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(legacy.status()).as(legacy.raw()).isEqualTo(200);
         assertThat(legacy.data().path("page").asInt()).isEqualTo(1);
         assertThat(legacy.data().path("items")).hasSize(1);
-        // 过滤：view=favorites / view=artifacts / mediaTypes / 按名称排序
-        TestHttp.Response favorites = dave.request("GET",
-                "/api/asset-library/assets?scope=personal&view=favorites", null);
-        assertThat(favorites.data().path("total").asLong()).isEqualTo(1);
-        assertThat(favorites.data().path("items").get(0).path("id").asText()).isEqualTo(txtId);
+        // 过滤：tags / view=artifacts / mediaTypes / 按名称排序
+        TestHttp.Response byTag = dave.request("GET",
+                "/api/asset-library/assets?scope=personal&tags=paging", null);
+        assertThat(byTag.data().path("total").asLong()).isEqualTo(1);
+        assertThat(byTag.data().path("items").get(0).path("id").asText()).isEqualTo(txtId);
         TestHttp.Response artifacts = dave.request("GET",
                 "/api/asset-library/assets?scope=personal&view=artifacts", null);
         assertThat(artifacts.data().path("total").asLong()).isZero();

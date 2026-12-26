@@ -260,21 +260,23 @@ public class AgentController {
         return ApiResponse.success(null);
     }
 
-    /** 9. GET /api/agent/mentionSource — 查询 @ 引用来源（画布/节点/输出/个人素材）。 */
+    /** 9. GET /api/agent/mentionSource — 查询画布节点及其输出。 */
     @GetMapping("/api/agent/mentionSource")
     public ResponseEntity<ApiResponse<Object>> mentionSource(
             @RequestParam("operation") String operation,
             @RequestParam(value = "canvasId", required = false) String canvasId,
             @RequestParam(value = "nodeId", required = false) String nodeId,
             @RequestParam(value = "outputId", required = false) String outputId,
-            @RequestParam(value = "path", required = false) String path,
             @RequestParam(value = "query", required = false) String query,
             @RequestParam(value = "cursor", required = false) String cursor,
             @RequestParam(value = "limit", required = false) Integer limit,
-            @RequestParam(value = "scope", required = false) String scope,
-            @RequestParam(value = "assetId", required = false) String assetId,
             HttpServletRequest request) throws IOException {
         ProjectAccess access = workspaceGuard.requireProject(requests.projectIdParameter(request), request);
+        for (String key : List.of("path", "scope", "assetId")) {
+            if (request.getParameterMap().containsKey(key)) {
+                throw new BusinessException(400, "不支持的画布引用参数 " + key, null);
+            }
+        }
         Object result = mentionSourceService.query(
                 access.userId(),
                 access.projectId(),
@@ -282,12 +284,9 @@ public class AgentController {
                 canvasId,
                 nodeId,
                 outputId,
-                path,
                 query,
                 cursor,
-                limit,
-                scope,
-                assetId);
+                limit);
         return ResponseEntity.ok()
                 .cacheControl(CacheControl.noStore())
                 .body(ApiResponse.success(result));

@@ -44,10 +44,11 @@ public record CanvasInput(String fileId, long revision, JsonNode data, List<Json
             if (!data.has("mentions")) {
                 for (var edge : document.path("edges")) if (id.equals(edge.path("target").textValue())) throw invalid();
             }
-            for (String key : List.of("n", "size", "ratio", "resolution", "duration", "generateAudio", "voice", "sampleRate")) {
+            for (String key : List.of("n", "size", "ratio", "resolution", "duration", "generateAudio", "voice", "sampleRate",
+                    "language", "format")) {
                 if (data.has(key) && !data.get(key).equals(request.get(key))) throw invalid();
             }
-            if (request.has("speakers")) throw invalid();
+            if (request.has("speakers") || request.has("referenceAudioTranscript")) throw invalid();
             CanvasInput input = expand(snapshot.fileId(), Long.parseLong(snapshot.revision()), data, nodes,
                     "video".equals(type) && request.path("generateAudio").isBoolean()
                     && request.get("generateAudio").booleanValue(), Map.of());

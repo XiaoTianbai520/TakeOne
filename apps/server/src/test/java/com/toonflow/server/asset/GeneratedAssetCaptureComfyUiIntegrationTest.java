@@ -171,8 +171,8 @@ class GeneratedAssetCaptureComfyUiIntegrationTest extends AbstractServerIntegrat
         assertThat(assetId).isNotBlank();
         assertThat(item.path("origin").asText()).isEqualTo("generated");
         assertThat(item.path("mediaType").asText()).isEqualTo("image");
-        assertThat(item.path("curated").asBoolean()).isFalse();
-        assertThat(item.path("capabilities").path("canCurate").asBoolean()).isTrue();
+        assertThat(item.has("curated")).isFalse();
+        assertThat(item.path("capabilities").has("canCurate")).isFalse();
         assertThat(item.path("generationMeta").path("taskSource").asText()).isEqualTo("canvas");
         assertThat(item.path("generationMeta").path("providerId").asText()).isEqualTo(instanceId);
         assertThat(item.path("generationMeta").path("modelId").asText()).isEqualTo(MODEL_ID);
@@ -231,7 +231,7 @@ class GeneratedAssetCaptureComfyUiIntegrationTest extends AbstractServerIntegrat
             assertThat(forTask).allSatisfy(n -> {
                 assertThat(n.path("origin").asText()).isEqualTo("generated");
                 assertThat(n.path("mediaType").asText()).isEqualTo("image");
-                assertThat(n.path("curated").asBoolean()).isFalse();
+                assertThat(n.has("curated")).isFalse();
                 assertThat(n.path("generationMeta").path("workflow").path("versionId").asText())
                         .isEqualTo(workflowVersionId);
             });

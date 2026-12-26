@@ -31,7 +31,7 @@ import org.junit.jupiter.api.Test;
  * tests/&lt;schema&gt;/）。
  *
  * <p>覆盖个人/项目两库的组合检索（名称/标签/文件夹/媒体类型/视图）、服务端计数与稳定分页、跨项目与撤权后的
- * 不泄露、收藏与最近使用跨会话找回，以及批量收藏/取消收藏/移动/打标签/移除标签/删除的逐项鉴权与部分失败。</p>
+ * 不泄露、最近使用跨会话找回，以及批量移动/打标签/移除标签/删除的逐项鉴权与部分失败。</p>
  */
 class AssetSearchBatchIntegrationTest extends AbstractServerIntegrationTest {
     private static final String PASSWORD = "Search-Batch-12345abc";
@@ -77,6 +77,38 @@ class AssetSearchBatchIntegrationTest extends AbstractServerIntegrationTest {
 
 
     // ------------------------------------------------------------------ helpers
+
+    @Test
+    void rejectsRetiredKeysEvenWhenMixedWithValidEdits() throws Exception {
+        JsonNode asset = uploadPng(alice, "personal", null, marker() + ".png");
+        String id = asset.path("id").asText();
+        for (String key : List.of("favorite", "curated", "preserveWorkflow")) {
+            Map<String, Object> patch = new LinkedHashMap<>();
+            patch.put("name", "must-not-change");
+            patch.put(key, false);
+            assertThat(patch(alice, id, patch).status()).as(key).isEqualTo(400);
+            patch.put(key, null);
+            assertThat(patch(alice, id, patch).status()).as(key).isEqualTo(400);
+            assertThat(batch(alice, "addTags", "personal", null, List.of(id),
+                    Map.of("tags", List.of("bad"), key, false)).status()).isEqualTo(400);
+            assertThat(alice.request("POST", "/api/asset-library/assets/batch",
+                    Map.of("action", "addTags", "assetIds", List.of(id), "payload", Map.of("tags", List.of("bad")),
+                            key, false)).status()).isEqualTo(400);
+        }
+        for (String action : List.of("favorite", "unfavorite")) {
+            assertThat(batch(alice, action, "personal", null, List.of(id), null).status()).isEqualTo(400);
+        }
+        assertThat(list(alice, "scope=personal&view=favorites").status()).isEqualTo(400);
+        assertThat(list(alice, "scope=personal&profileId=" + UUID.randomUUID()).status()).isEqualTo(400);
+        JsonNode detail = alice.request("GET", "/api/asset-library/assets/" + id, null).data();
+        assertThat(detail.path("version")).isEqualTo(asset.path("version"));
+        assertThat(detail.path("name")).isEqualTo(asset.path("name"));
+        assertThat(detail.path("tags")).isEmpty();
+        for (String key : List.of("favorite", "curated", "hasWorkflow", "workflow")) {
+            assertThat(detail.has(key)).as(key).isFalse();
+        }
+        assertThat(detail.path("capabilities").has("canCurate")).isFalse();
+    }
 
     private static String marker() {
         return Long.toHexString(System.nanoTime() & 0xffffffL);
@@ -455,18 +487,7 @@ class AssetSearchBatchIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(afterRemoval.status()).isIn(403, 404);
         assertThat(afterRemoval.raw()).doesNotContain(pj1).doesNotContain(suffix);
 
-        // ---- 收藏 / 最近使用跨会话找回（重新登录的新会话）
-        TestHttp.Response favResp = batch(alice, "favorite", "project", projectId, List.of(pj1), null);
-        assertThat(favResp.status()).as(favResp.raw()).isEqualTo(200);
-        assertThat(resultFor(favResp, pj1).path("ok").asBoolean()).isTrue();
         TestHttp fresh = freshLogin(aliceName);
-        JsonNode favView = listOk(fresh, "scope=project&projectId=" + projectId + "&view=favorites&size=100");
-        assertThat(ids(favView.path("items"))).containsExactly(pj1);
-        assertThat(favView.path("total").asLong()).isEqualTo(1);
-        // 同项目成员的收藏互相独立。
-        JsonNode bobFavView = listOk(bob, "scope=project&projectId=" + projectId + "&view=favorites&size=100");
-        assertThat(ids(bobFavView.path("items"))).isEmpty();
-        assertThat(bobFavView.path("total").asLong()).isZero();
         assertThat(alice.request("POST", "/api/asset-library/assets/" + pj1 + "/use", null).status()).isEqualTo(200);
         // 最近使用：新会话仍可找回真实使用；可按筛选范围检索
         JsonNode recentView = listOk(fresh, "scope=project&projectId=" + projectId + "&view=recent&q=" + enc("龙")
@@ -516,70 +537,63 @@ class AssetSearchBatchIntegrationTest extends AbstractServerIntegrationTest {
         String idPb1 = pb1.path("id").asText();
         String missingId = UUID.randomUUID().toString();
 
-        // ---- favorite：混入个人素材、其他项目、无权项目素材、不存在 ID → 逐项部分失败
-        TestHttp.Response fav = batch(alice, "favorite", "project", projectId,
-                List.of(idJ1, idPa1, idQ1, idC1, missingId, idPb1), null);
-        assertThat(fav.status()).as(fav.raw()).isEqualTo(200);
-        JsonNode favData = fav.data();
-        assertThat(favData.path("total").asInt()).isEqualTo(6);
-        assertThat(favData.path("succeeded").asInt()).as(fav.raw()).isEqualTo(1);
-        assertThat(favData.path("failed").asInt()).isEqualTo(5);
-        assertThat(ids(favData.path("results"))).containsExactly(idJ1, idPa1, idQ1, idC1, missingId, idPb1);
-        JsonNode okJ1 = favData.path("results").get(0);
+        // 混入个人素材、其他项目、无权项目素材、不存在 ID → 逐项部分失败
+        TestHttp.Response tagged = batch(alice, "addTags", "project", projectId,
+                List.of(idJ1, idPa1, idQ1, idC1, missingId, idPb1), Map.of("tags", List.of("角色")));
+        assertThat(tagged.status()).as(tagged.raw()).isEqualTo(200);
+        JsonNode tagData = tagged.data();
+        assertThat(tagData.path("total").asInt()).isEqualTo(6);
+        assertThat(tagData.path("succeeded").asInt()).as(tagged.raw()).isEqualTo(1);
+        assertThat(tagData.path("failed").asInt()).isEqualTo(5);
+        assertThat(ids(tagData.path("results"))).containsExactly(idJ1, idPa1, idQ1, idC1, missingId, idPb1);
+        JsonNode okJ1 = tagData.path("results").get(0);
         assertThat(okJ1.path("ok").asBoolean()).isTrue();
-        assertThat(okJ1.path("asset").path("favorite").asBoolean()).isTrue();
-        // 个人收藏不修改共享元数据：批量收藏不提升 version/updatedAt。
-        assertThat(okJ1.path("asset").path("version").asLong()).isEqualTo(j1.path("version").asLong());
-        assertThat(okJ1.path("asset").path("updatedAt").asText()).isEqualTo(j1.path("updatedAt").asText());
-        assertThat(favData.path("results").get(1).path("ok").asBoolean()).isFalse();
-        assertThat(favData.path("results").get(1).path("error").path("code").asText()).isEqualTo("SCOPE_MISMATCH");
-        assertThat(favData.path("results").get(2).path("error").path("code").asText()).isEqualTo("SCOPE_MISMATCH");
-        assertThat(favData.path("results").get(2).path("error").path("status").asInt()).isEqualTo(404);
+        assertThat(okJ1.path("asset").path("tags").get(0).asText()).isEqualTo("角色");
+        assertThat(okJ1.path("asset").path("version").asLong()).isEqualTo(j1.path("version").asLong() + 1);
+        assertThat(okJ1.path("asset").path("updatedAt").asText()).isNotEqualTo(j1.path("updatedAt").asText());
+        assertThat(tagData.path("results").get(1).path("ok").asBoolean()).isFalse();
+        assertThat(tagData.path("results").get(1).path("error").path("code").asText()).isEqualTo("SCOPE_MISMATCH");
+        assertThat(tagData.path("results").get(2).path("error").path("code").asText()).isEqualTo("SCOPE_MISMATCH");
+        assertThat(tagData.path("results").get(2).path("error").path("status").asInt()).isEqualTo(404);
         // 无成员管理员对他人的项目素材按项目权限拒绝（403），不暴露素材细节
-        assertThat(favData.path("results").get(3).path("error").path("code").asText()).isIn("FORBIDDEN_ROLE", "ASSET_NOT_FOUND");
-        assertThat(favData.path("results").get(3).path("error").path("status").asInt()).isIn(403, 404);
-        assertThat(favData.path("results").get(4).path("error").path("code").asText()).isEqualTo("ASSET_NOT_FOUND");
-        assertThat(favData.path("results").get(5).path("error").path("code").asText()).isEqualTo("ASSET_NOT_FOUND");
-        assertThat(favData.path("results").get(1).has("asset")).isFalse();
+        assertThat(tagData.path("results").get(3).path("error").path("code").asText()).isIn("FORBIDDEN_ROLE", "ASSET_NOT_FOUND");
+        assertThat(tagData.path("results").get(3).path("error").path("status").asInt()).isIn(403, 404);
+        assertThat(tagData.path("results").get(4).path("error").path("code").asText()).isEqualTo("ASSET_NOT_FOUND");
+        assertThat(tagData.path("results").get(5).path("error").path("code").asText()).isEqualTo("ASSET_NOT_FOUND");
+        assertThat(tagData.path("results").get(1).has("asset")).isFalse();
         // 失败项没有任何副作用
-        assertThat(alice.request("GET", "/api/asset-library/assets/" + idPa1, null).data().path("favorite").asBoolean())
-                .isFalse();
-        assertThat(alice.request("GET", "/api/asset-library/assets/" + idQ1, null).data().path("favorite").asBoolean())
-                .isFalse();
-        assertThat(carol.request("GET", "/api/asset-library/assets/" + idC1, null).data().path("favorite")
-                .asBoolean()).isFalse();
-        assertThat(bob.request("GET", "/api/asset-library/assets/" + idPb1, null).data().path("favorite").asBoolean())
-                .isFalse();
+        assertThat(alice.request("GET", "/api/asset-library/assets/" + idPa1, null).data().path("tags")).isEmpty();
+        assertThat(alice.request("GET", "/api/asset-library/assets/" + idQ1, null).data().path("tags")).isEmpty();
+        assertThat(carol.request("GET", "/api/asset-library/assets/" + idC1, null).data().path("tags")).isEmpty();
+        assertThat(bob.request("GET", "/api/asset-library/assets/" + idPb1, null).data().path("tags")).isEmpty();
         assertThat(alice.request("GET", "/api/asset-library/assets/" + idPa1, null).data().path("version").asLong())
                 .isEqualTo(pa1.path("version").asLong());
 
         // 非 UUID 的 ID 也只是该项失败，不影响同批合法项
-        TestHttp.Response mixedInvalid = batch(alice, "favorite", "project", projectId,
-                List.of("not-a-uuid", idJ2), null);
+        TestHttp.Response mixedInvalid = batch(alice, "addTags", "project", projectId,
+                List.of("not-a-uuid", idJ2), Map.of("tags", List.of("角色")));
         assertThat(mixedInvalid.status()).as(mixedInvalid.raw()).isEqualTo(200);
         assertThat(resultFor(mixedInvalid, "not-a-uuid").path("ok").asBoolean()).isFalse();
         assertThat(resultFor(mixedInvalid, "not-a-uuid").path("error").path("code").asText()).isEqualTo("INVALID_ASSET_ID");
         assertThat(resultFor(mixedInvalid, idJ2).path("ok").asBoolean()).isTrue();
 
         // editor 可在所属项目内批量操作；越项目 ID 仍逐项拒绝
-        TestHttp.Response bobFav = batch(bob, "favorite", "project", projectId, List.of(idJ2, idQ1), null);
-        assertThat(resultFor(bobFav, idJ2).path("ok").asBoolean()).isTrue();
-        assertThat(resultFor(bobFav, idQ1).path("error").path("code").asText()).isIn("SCOPE_MISMATCH", "FORBIDDEN_ROLE");
-        assertThat(alice.request("GET", "/api/asset-library/assets/" + idQ1, null).data().path("favorite").asBoolean())
-                .isFalse();
+        TestHttp.Response bobTags = batch(bob, "addTags", "project", projectId, List.of(idJ2, idQ1), Map.of("tags", List.of("角色")));
+        assertThat(resultFor(bobTags, idJ2).path("ok").asBoolean()).isTrue();
+        assertThat(resultFor(bobTags, idQ1).path("error").path("code").asText()).isIn("SCOPE_MISMATCH", "FORBIDDEN_ROLE");
+        assertThat(alice.request("GET", "/api/asset-library/assets/" + idQ1, null).data().path("tags")).isEmpty();
 
         // 未加入项目者以该项目为作用域发起批处理：整个请求拒绝且无副作用
-        TestHttp.Response bobP2 = batch(bob, "favorite", "project", otherProjectId, List.of(idQ1), null);
+        TestHttp.Response bobP2 = batch(bob, "addTags", "project", otherProjectId, List.of(idQ1), Map.of("tags", List.of("角色")));
         assertThat(bobP2.status()).isIn(403, 404);
-        assertThat(alice.request("GET", "/api/asset-library/assets/" + idQ1, null).data().path("favorite").asBoolean())
-                .isFalse();
+        assertThat(alice.request("GET", "/api/asset-library/assets/" + idQ1, null).data().path("tags")).isEmpty();
         TestHttp.Response carolP1 = batch(carol, "delete", "project", projectId, List.of(idJ1),
                 Map.of("confirm", true));
         assertThat(carolP1.status()).isIn(403, 404);
         assertThat(alice.request("GET", "/api/asset-library/assets/" + idJ1, null).status()).isEqualTo(200);
 
         // 未显式传 scope 的兼容调用：每个素材各自鉴权
-        TestHttp.Response unscoped = batch(alice, "favorite", null, null, List.of(idPa2, idC1), null);
+        TestHttp.Response unscoped = batch(alice, "addTags", null, null, List.of(idPa2, idC1), Map.of("tags", List.of("本次批量")));
         assertThat(unscoped.status()).as(unscoped.raw()).isEqualTo(200);
         assertThat(resultFor(unscoped, idPa2).path("ok").asBoolean()).isTrue();
         assertThat(resultFor(unscoped, idC1).path("error").path("code").asText()).isIn("FORBIDDEN_ROLE", "ASSET_NOT_FOUND");
@@ -673,12 +687,6 @@ class AssetSearchBatchIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(alice.request("GET", "/api/asset-library/assets/" + idJ1, null).data().path("folderId").asText())
                 .isEqualTo(folderA);
 
-        // ---- unfavorite
-        TestHttp.Response unfav = batch(bob, "unfavorite", "project", projectId, List.of(idJ1, idJ2), null);
-        assertThat(resultFor(unfav, idJ1).path("ok").asBoolean()).isTrue();
-        assertThat(resultFor(unfav, idJ1).path("asset").path("favorite").asBoolean()).isFalse();
-        assertThat(resultFor(unfav, idJ2).path("asset").path("favorite").asBoolean()).isFalse();
-
         // ---- delete：必须先逐项预检并持有一次性令牌（#39）；逐项鉴权；成功后详情不可再读，其他库素材不受影响
         assertThat(batch(alice, "delete", "project", projectId, List.of(idJ1), null).errorCode())
                 .isEqualTo("DELETE_CONFIRM_REQUIRED");
@@ -746,34 +754,28 @@ class AssetSearchBatchIntegrationTest extends AbstractServerIntegrationTest {
                 Map.of("confirm", true));
         assertThat(daveDeniedDelete.status()).isIn(403, 404);
         assertThat(alice.request("GET", "/api/asset-library/assets/" + idJd, null).status()).isEqualTo(200);
-        TestHttp.Response daveDeniedUnscoped = batch(dave, "favorite", null, null, List.of(idJd), null);
+        TestHttp.Response daveDeniedUnscoped = batch(dave, "addTags", null, null, List.of(idJd), Map.of("tags", List.of("角色")));
         assertThat(daveDeniedUnscoped.status()).as(daveDeniedUnscoped.raw()).isEqualTo(200);
         assertThat(resultFor(daveDeniedUnscoped, idJd).path("ok").asBoolean()).isFalse();
-        assertThat(alice.request("GET", "/api/asset-library/assets/" + idJd, null).data().path("favorite").asBoolean())
-                .isFalse();
+        assertThat(alice.request("GET", "/api/asset-library/assets/" + idJd, null).data().path("tags")).isEqualTo(jdAfter.path("tags"));
 
         // ---- 请求级校验
         assertThat(batch(alice, "explode", "project", projectId, List.of(idJ2), null).errorCode())
                 .isEqualTo("INVALID_BATCH_ACTION");
-        assertThat(batch(alice, "favorite", "project", projectId, List.of(), null).status()).isEqualTo(400);
-        assertThat(batch(alice, "favorite", "project", projectId, List.of(idJ2, idJ2), null).status()).isEqualTo(400);
-        assertThat(batch(alice, "favorite", "project", projectId, java.util.Arrays.asList(idJ2, 42), null).status()).isEqualTo(400);
-        assertThat(batch(alice, "favorite", "weird", null, List.of(idJ2), null).status()).isEqualTo(400);
-        assertThat(batch(alice, "favorite", "personal", projectId, List.of(idJ2), null).status()).isEqualTo(400);
+        assertThat(batch(alice, "addTags", "project", projectId, List.of(), Map.of("tags", List.of("角色"))).status()).isEqualTo(400);
+        assertThat(batch(alice, "addTags", "project", projectId, List.of(idJ2, idJ2), Map.of("tags", List.of("角色"))).status()).isEqualTo(400);
+        assertThat(batch(alice, "addTags", "project", projectId, java.util.Arrays.asList(idJ2, 42), Map.of("tags", List.of("角色"))).status()).isEqualTo(400);
+        assertThat(batch(alice, "addTags", "weird", null, List.of(idJ2), Map.of("tags", List.of("角色"))).status()).isEqualTo(400);
+        assertThat(batch(alice, "addTags", "personal", projectId, List.of(idJ2), Map.of("tags", List.of("角色"))).status()).isEqualTo(400);
         List<String> tooMany = new ArrayList<>();
         for (int i = 0; i < 101; i++) {
             tooMany.add(UUID.randomUUID().toString());
         }
-        assertThat(batch(alice, "favorite", "project", projectId, tooMany, null).status()).isEqualTo(400);
+        assertThat(batch(alice, "addTags", "project", projectId, tooMany, Map.of("tags", List.of("角色"))).status()).isEqualTo(400);
         // 匿名调用不可用
         TestHttp anonymous = client();
         assertThat(anonymous.request("POST", "/api/asset-library/assets/batch",
-                Map.of("action", "favorite", "scope", "project", "projectId", projectId, "assetIds", List.of(idJ2))))
+                Map.of("action", "addTags", "scope", "project", "projectId", projectId, "assetIds", List.of(idJ2), "payload", Map.of("tags", List.of("x")))))
                 .matches(response -> response.status() == 401 || response.status() == 403);
-        // 收藏按创作者隔离：bob 的批量取消收藏只影响自己的视图，alice 仍保留此前对 J2 的收藏。
-        assertThat(bob.request("GET", "/api/asset-library/assets/" + idJ2, null).data().path("favorite").asBoolean())
-                .isFalse();
-        assertThat(alice.request("GET", "/api/asset-library/assets/" + idJ2, null).data().path("favorite").asBoolean())
-                .isTrue();
     }
 }

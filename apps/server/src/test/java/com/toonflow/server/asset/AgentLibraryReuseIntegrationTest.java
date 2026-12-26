@@ -18,7 +18,6 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
-import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -26,11 +25,6 @@ import javax.imageio.ImageIO;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
-/**
- * #28 助手引用与素材操作的真实 HTTP 集成验证：
- * 1) mentionSource 在个人/项目作用域内检索、文件夹、按稳定 assetId 解析引用（改名/移动后仍可解析，撤权/删除后不可刷新）；
- * 2) 助手素材库工具复用同一授权与复制规则，私有引用不公开，导入项目必须经用户确认。
- */
 class AgentLibraryReuseIntegrationTest extends AbstractServerIntegrationTest {
     private static final String PASSWORD = "Reuse-Pass-12345abc";
     private static final ObjectMapper MAPPER = new ObjectMapper();
@@ -60,7 +54,7 @@ class AgentLibraryReuseIntegrationTest extends AbstractServerIntegrationTest {
     // ------------------------------------------------------------------ 用例 1：mentionSource 素材库来源
 
     @Test
-    void mentionSourceResolvesLibraryAssetsWithinScopeEvenAfterRenameMoveAndRejectsRevokedAccess() throws Exception {
+    void retiredMenusDoNotExposeAssetsAndDirectReadsStillEnforceMembership() throws Exception {
         long p1 = createProject(alice, "助手项目一");
         long p2 = createProject(alice, "助手项目二");
         addMember(alice, p1, bobName, "editor");
@@ -81,18 +75,13 @@ class AgentLibraryReuseIntegrationTest extends AbstractServerIntegrationTest {
                 "不可见".getBytes(StandardCharsets.UTF_8), "text/plain");
         String bobSecretId = bobSecret.path("id").asText();
 
-        // 个人作用域：只返回本人个人素材
-        JsonNode mine = data(mentionSource(alice, p1, "operation=assets&scope=personal&limit=50"));
-        assertThat(ids(mine.path("items"))).contains(imageId, noteId).doesNotContain(projectNoteId, bobSecretId);
-        // 关键词筛选
-        JsonNode filtered = data(mentionSource(alice, p1,
-                "operation=assets&scope=personal&limit=50&query=" + q(noteName)));
-        assertThat(ids(filtered.path("items"))).containsExactly(noteId);
-        // 项目作用域：项目成员可见项目素材，非成员被拒绝；他人个人素材永不出现
-        JsonNode p1Items = data(mentionSource(bob, p1, "operation=assets&scope=project&limit=50"));
-        assertThat(ids(p1Items.path("items"))).contains(projectNoteId).doesNotContain(imageId, noteId, bobSecretId);
-        JsonNode bobMine = data(mentionSource(bob, p1, "operation=assets&scope=personal&limit=50"));
-        assertThat(ids(bobMine.path("items"))).contains(bobSecretId).doesNotContain(imageId, noteId);
+        for (String query : List.of("operation=assets&scope=personal", "operation=folders&scope=project",
+                "operation=selectAsset&assetId=" + imageId, "operation=selectAsset&assetId=../../etc/passwd",
+                "operation=selectAsset", "operation=assets", "operation=folders")) {
+            var result = mentionSource(alice, p1, query);
+            assertThat(result.status()).as(query).isEqualTo(400);
+            assertThat(result.text()).doesNotContain(imageName, noteName, bobSecretId);
+        }
         assertThat(mentionSource(bob, p2, "operation=assets&scope=project").status())
                 .as("非目标项目成员不能列出该项目素材").isEqualTo(403);
         assertThat(mentionSource(alice, 999999999, "operation=assets&scope=project").status())
@@ -101,75 +90,34 @@ class AgentLibraryReuseIntegrationTest extends AbstractServerIntegrationTest {
 
         // 文件夹
         String personalFolder = createFolder(alice, "personal", null, "个人助手夹-" + marker());
-        String projectFolder = createFolder(alice, "project", p1, "项目助手夹-" + marker());
-        JsonNode personalFolders = data(mentionSource(alice, p1, "operation=folders&scope=personal"));
-        assertThat(folderIds(personalFolders.path("items"))).contains(personalFolder)
-                .doesNotContain(projectFolder);
-        JsonNode projectFolders = data(mentionSource(bob, p1,
-                "operation=folders&scope=project"));
-        assertThat(folderIds(projectFolders.path("items"))).contains(projectFolder).doesNotContain(personalFolder);
-
-        // 按稳定 assetId 解析引用：图片 → IMAGE + 同源 raw 地址，文本 → STRING 快照
-        JsonNode imgMention = data(mentionSource(alice, p1, "operation=selectAsset&assetId=" + imageId));
-        assertThat(imgMention.path("label").asText()).isEqualTo(imageName);
-        assertThat(imgMention.path("dataType").asText()).isEqualTo("IMAGE");
-        assertThat(imgMention.path("source").path("kind").asText()).isEqualTo("asset");
-        assertThat(imgMention.path("source").path("assetId").asText()).isEqualTo(imageId);
-        assertThat(imgMention.path("source").path("scope").asText()).isEqualTo("personal");
-        assertThat(imgMention.path("source").path("version").asLong()).isEqualTo(1);
-        String rawUrl = imgMention.path("value").path("url").asText();
-        assertThat(rawUrl).isEqualTo("/api/asset-library/assets/" + imageId + "/raw");
-        assertThat(imgMention.path("value").path("mimeType").asText()).isEqualTo("image/png");
-        HttpResult raw = api(alice, "GET", rawUrl, null, null);
-        assertThat(raw.status()).isEqualTo(200);
-        assertThat(raw.body()).isEqualTo(imageBytes);
-
-        JsonNode textMention = data(mentionSource(alice, p1, "operation=selectAsset&assetId=" + noteId));
-        assertThat(textMention.path("dataType").asText()).isEqualTo("STRING");
-        assertThat(textMention.path("value").asText()).isEqualTo(noteText);
-        assertThat(textMention.path("source").path("scope").asText()).isEqualTo("personal");
-        assertThat(textMention.path("source").path("projectId").isNull()).isTrue();
-
-        // 项目素材：成员 bob 可解析（同一稳定 assetId）
-        JsonNode projectMention = data(mentionSource(bob, p1, "operation=selectAsset&assetId=" + projectNoteId));
-        assertThat(projectMention.path("label").asText()).isEqualTo(projectNote.path("name").asText());
-        assertThat(projectMention.path("dataType").asText()).isEqualTo("STRING");
-        assertThat(projectMention.path("value").asText()).isEqualTo("项目共享设定");
-        assertThat(projectMention.path("source").path("scope").asText()).isEqualTo("project");
-        assertThat(projectMention.path("source").path("projectId").asLong()).isEqualTo(p1);
-        assertThat(data(mentionSource(alice, p1, "operation=selectAsset&assetId=" + imageId))
-                .path("value").path("url").asText()).isEqualTo(rawUrl);
-
-        // 越权 / 伪造输入：他人个人素材 → 404；非成员项目素材 → 403；非法 / 缺失 → 400/404
-        assertThat(mentionSource(bob, p1, "operation=selectAsset&assetId=" + imageId).status()).isEqualTo(404);
-        assertThat(mentionSource(bob, p2, "operation=selectAsset&assetId=" + projectNoteId).status())
-                .isEqualTo(403);
-        assertThat(mentionSource(alice, p1, "operation=selectAsset&assetId=../../etc/passwd").status())
-                .isEqualTo(404);
-        assertThat(mentionSource(alice, p1, "operation=selectAsset").status()).isEqualTo(400);
-
+        String assets = "/api/asset-library/assets/";
+        String rawUrl = assets + imageId + "/raw";
+        assertThat(api(alice, "GET", rawUrl, null, null).body()).isEqualTo(imageBytes);
+        assertThat(api(bob, "GET", rawUrl, null, null).status()).isEqualTo(404);
+        assertThat(data(api(alice, "GET", assets + noteId + "/text", null, null)).path("text").asText()).isEqualTo(noteText);
+        assertThat(api(bob, "GET", assets + noteId + "/text", null, null).status()).isEqualTo(404);
+        assertThat(api(alice, "GET", assets + bobSecretId, null, null).status()).isEqualTo(404);
+        assertThat(data(api(bob, "GET", assets + projectNoteId + "/text", null, null)).path("text").asText()).isEqualTo("项目共享设定");
         // 浏览器重命名 + 移动到文件夹后：按 assetId 重新解析得到新名称/新文件夹/新版本，raw 内容保持正确
         String renamed = "助手主视觉改名-" + marker() + ".png";
         HttpResult patched = api(alice, "PATCH", "/api/asset-library/assets/" + imageId,
                 jsonBytes(Map.of("expectedVersion", 1, "name", renamed, "folderId", personalFolder)),
                 "application/json");
         assertThat(patched.status()).as(patched.text()).isEqualTo(200);
-        JsonNode refreshed = data(mentionSource(alice, p1, "operation=selectAsset&assetId=" + imageId));
-        assertThat(refreshed.path("label").asText()).isEqualTo(renamed);
-        assertThat(refreshed.path("source").path("folderId").asText()).isEqualTo(personalFolder);
-        assertThat(refreshed.path("source").path("version").asLong()).isEqualTo(2);
-        assertThat(refreshed.path("value").path("url").asText()).isEqualTo(rawUrl);
+        JsonNode refreshed = data(api(alice, "GET", assets + imageId, null, null));
+        assertThat(refreshed.path("name").asText()).isEqualTo(renamed);
+        assertThat(refreshed.path("folderId").asText()).isEqualTo(personalFolder);
+        assertThat(refreshed.path("version").asLong()).isEqualTo(2);
         assertThat(api(alice, "GET", rawUrl, null, null).body()).isEqualTo(imageBytes);
         // 过期 expectedVersion 不覆盖已保存改名
         assertThat(api(alice, "PATCH", "/api/asset-library/assets/" + imageId,
                 jsonBytes(Map.of("expectedVersion", 1, "name", "过期覆盖.png")), "application/json").status())
                 .isEqualTo(409);
-        assertThat(data(mentionSource(alice, p1, "operation=selectAsset&assetId=" + imageId))
-                .path("label").asText()).isEqualTo(renamed);
+        assertThat(data(api(alice, "GET", assets + imageId, null, null)).path("name").asText()).isEqualTo(renamed);
 
         // 删除个人素材后（#39：先预检领取一次性令牌再带令牌确认）：无法再解析或读取受限链接
         assertThat(confirmedDelete(alice, imageId).status()).isEqualTo(200);
-        assertThat(mentionSource(alice, p1, "operation=selectAsset&assetId=" + imageId).status()).isEqualTo(404);
+        assertThat(api(alice, "GET", assets + imageId, null, null).status()).isEqualTo(404);
         assertThat(api(alice, "GET", rawUrl, null, null).status()).isEqualTo(404);
 
         // 移出项目成员后：bob 不能继续解析项目素材引用，raw 返回 403
@@ -191,30 +139,6 @@ class AgentLibraryReuseIntegrationTest extends AbstractServerIntegrationTest {
     private JsonNode data(HttpResult result) {
         assertThat(result.status()).as("期望 200，实际 %d：%s", result.status(), result.text()).isEqualTo(200);
         return result.json().path("data");
-    }
-
-    private static List<String> ids(JsonNode items) {
-        List<String> values = new ArrayList<>();
-        if (items != null && items.isArray()) {
-            for (JsonNode item : items) {
-                values.add(item.path("assetId").asText());
-            }
-        }
-        return values;
-    }
-
-    private static List<String> folderIds(JsonNode items) {
-        List<String> values = new ArrayList<>();
-        if (items != null && items.isArray()) {
-            for (JsonNode item : items) {
-                values.add(item.path("id").asText());
-            }
-        }
-        return values;
-    }
-
-    private void assertOk(HttpResult result) {
-        assertThat(result.status()).as("期望 200，实际 %d：%s", result.status(), result.text()).isEqualTo(200);
     }
 
     record HttpResult(int status, HttpHeaders headers, byte[] body) {
@@ -276,7 +200,7 @@ class AgentLibraryReuseIntegrationTest extends AbstractServerIntegrationTest {
     private HttpResult confirmedDelete(TestHttp actor, String assetId) throws Exception {
         HttpResult preflight = api(actor, "POST",
                 "/api/asset-library/assets/" + assetId + "/delete-confirmation", null, null);
-        assertOk(preflight);
+        data(preflight);
         JsonNode impact = preflight.json().path("data");
         return api(actor, "DELETE", "/api/asset-library/assets/" + assetId + "?expectedVersion="
                 + impact.path("expectedVersion").asLong() + "&confirm=true&confirmationToken="

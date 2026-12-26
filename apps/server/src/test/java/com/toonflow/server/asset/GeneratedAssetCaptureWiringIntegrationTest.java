@@ -128,11 +128,11 @@ class GeneratedAssetCaptureWiringIntegrationTest extends AbstractServerIntegrati
         assertThat(item.path("origin").asText()).isEqualTo("generated");
         assertThat(item.path("generationTaskId").asText()).isEqualTo(taskId);
         assertThat(item.path("mediaType").asText()).isEqualTo("image");
-        assertThat(item.path("curated").asBoolean()).isFalse();
+        assertThat(item.has("curated")).isFalse();
         assertThat(item.path("generationMeta").path("taskSource").asText()).isEqualTo("canvas");
         assertThat(item.path("generationMeta").path("providerId").asText()).isEqualTo(PROVIDER_ID);
         assertThat(item.path("generationMeta").path("modelId").asText()).isEqualTo(MODEL_ID);
-        assertThat(item.path("capabilities").path("canCurate").asBoolean()).isTrue();
+        assertThat(item.path("capabilities").has("canCurate")).isFalse();
 
         // 2) 新生成产物默认不进入精选库视图（需用户显式精选）
         JsonNode library = listAssets(project.id(), "library");

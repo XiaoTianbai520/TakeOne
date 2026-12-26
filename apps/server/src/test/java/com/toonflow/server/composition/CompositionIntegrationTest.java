@@ -36,7 +36,6 @@ import java.security.MessageDigest;
 import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
-import java.util.Base64;
 import java.util.Comparator;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
@@ -242,7 +241,7 @@ class CompositionIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(firstAsset.path("durationMs").asLong()).isBetween(1800L, 2300L);
         assertThat(firstAsset.path("hasThumbnail").asBoolean()).isTrue();
         assertThat(firstAsset.path("hasPreview").asBoolean()).isTrue();
-        assertThat(firstAsset.path("curated").asBoolean()).isFalse();
+        assertThat(firstAsset.has("curated")).isFalse();
         assertThat(firstAsset.path("generationTaskId").asText()).isEqualTo(jobId);
         assertThat(firstAsset.path("contentPath").asText()).isEqualTo("/api/asset-library/assets/" + outputId + "/content");
         assertThat(firstAsset.has("objectKey")).isFalse();
@@ -317,7 +316,7 @@ class CompositionIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(detail.data().path("origin").asText()).isEqualTo("composed");
         assertThat(detail.data().path("hasThumbnail").asBoolean()).isTrue();
         assertThat(detail.data().path("hasPreview").asBoolean()).isTrue();
-        assertThat(detail.data().path("capabilities").path("canCurate").asBoolean()).isFalse();
+        assertThat(detail.data().path("capabilities").has("canCurate")).isFalse();
         assertThat(detail.data().path("capabilities").path("canDelete").asBoolean()).isTrue();
         // 成片是非 curated 的生成物，归于 artifacts 视图；library 视图只展示已策展素材。
         TestHttp.Response listed = bob.request("GET", "/api/asset-library/assets?scope=project&projectId=" + projectId + "&view=artifacts&size=100", null);
@@ -1207,9 +1206,9 @@ class CompositionIntegrationTest extends AbstractServerIntegrationTest {
         OffsetDateTime now = OffsetDateTime.now();
         bean(AssetRepository.class).insertCopiedAsset(new AssetRepository.AssetRow(
                 assetId, "project", null, pid, "generated", "video", name, "video/mp4", (long) bytes.length,
-                key, null, null, sha256(bytes), 320, 180, durationMs, null, "[]", false, false, "ready", 1L,
+                key, null, null, sha256(bytes), 320, 180, durationMs, null, "[]", false, "ready", 1L,
                 null, null, null, null, null, null, null,
-                "gen-task-" + marker(), "{\"model\":\"test\"}", false, aliceId, now, now, null, null, false));
+                "gen-task-" + marker(), "{\"model\":\"test\"}", aliceId, now, now, null, null, false));
         return assetId;
     }
 

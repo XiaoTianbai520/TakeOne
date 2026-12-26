@@ -81,6 +81,37 @@ class AssetDeleteConfirmationIntegrationTest extends AbstractServerIntegrationTe
         carolId = userId(carol);
     }
 
+    @Test
+    void retiredCurationAndProfileRoutesCannotReadOrChangeStoredAssociations() throws Exception {
+        long project = createProject(alice, "停用关联-" + marker());
+        String name = "同名主图-" + marker();
+        String profile = seedExistingProfile(project, name);
+        String id = uploadPng(alice, "project", project, name + ".png").path("id").asText();
+        var db = bean(org.springframework.jdbc.core.JdbcTemplate.class);
+        assertThat(db.queryForObject("SELECT count(*) FROM creative_profile_asset WHERE asset_id = ?", Long.class, id)).isZero();
+        assertThat(db.queryForObject("SELECT count(*) FROM curation_suggestion WHERE asset_id = ?", Long.class, id)).isZero();
+        seedExistingLink(profile, id);
+        String base = "/api/asset-library/";
+        for (var actor : List.of(alice, bob)) {
+            for (String route : List.of("creative-profiles", "creative-asset-types", "creative-profiles/" + profile,
+                    "creative-profiles/" + profile + "/assets", "assets/" + id + "/creative-profiles",
+                    "curation/models", "curation/suggestions", "curation/analyses", "curation/assets/" + id + "/decisions")) {
+                var result = actor.request("GET", base + route + "?scope=project&projectId=" + project, null);
+                assertThat(result.status()).as(route).isEqualTo(404);
+                assertThat(result.raw()).doesNotContain(name);
+            }
+            for (String route : List.of("creative-asset-types", "creative-profiles", "creative-profiles/" + profile + "/assets",
+                    "curation/run", "curation/analyses", "curation/analyses/" + id + "/authorize",
+                    "curation/suggestions/" + id + "/confirm")) {
+                var result = actor.request("POST", base + route, Map.of("projectId", project, "scope", "project", "assetId", id));
+                assertThat(result.status()).as(route).isEqualTo(404);
+            }
+        }
+        assertThat(preflight(alice, id).data().at("/associations/creativeProfiles/count").asLong()).isOne();
+        assertThat(contentFetchStatus(alice, id)).isEqualTo(200);
+        assertThat(bob.request("GET", ASSETS + "/" + id, null).status()).isEqualTo(403);
+    }
+
     // ------------------------------------------------------------------ helpers
 
     private static String marker() {
@@ -316,24 +347,19 @@ class AssetDeleteConfirmationIntegrationTest extends AbstractServerIntegrationTe
                 + "&snapshot=true", null);
     }
 
-    private String createProfile(TestHttp actor, String scope, Long pid, String name) throws IOException {
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("scope", scope);
-        if (pid != null) {
-            body.put("projectId", pid);
-        }
-        body.put("typeId", "preset-role");
-        body.put("name", name);
-        body.put("values", Map.of());
-        TestHttp.Response response = actor.request("POST", PROFILES, body);
-        assertThat(response.status()).as(response.raw()).isEqualTo(200);
-        return response.data().path("id").asText();
+    private String seedExistingProfile(long projectId, String name) {
+        String id = java.util.UUID.randomUUID().toString();
+        bean(org.springframework.jdbc.core.JdbcTemplate.class).update("""
+                INSERT INTO creative_profile (id, type_id, scope, project_id, name, created_by)
+                VALUES (?, 'preset-role', 'project', ?, ?, ?)
+                """, id, projectId, name, aliceId);
+        return id;
     }
 
-    private void linkProfile(TestHttp actor, String profileId, String assetId) throws IOException {
-        TestHttp.Response response = actor.request("POST", PROFILES + "/" + profileId + "/assets",
-                Map.of("assetId", assetId));
-        assertThat(response.status()).as(response.raw()).isEqualTo(200);
+    private void seedExistingLink(String profileId, String assetId) {
+        bean(org.springframework.jdbc.core.JdbcTemplate.class).update("""
+                INSERT INTO creative_profile_asset (profile_id, asset_id, created_by) VALUES (?, ?, ?)
+                """, profileId, assetId, aliceId);
     }
 
     private void insertSession(String sid, long uid, long pid, String name) throws Exception {
@@ -420,8 +446,8 @@ class AssetDeleteConfirmationIntegrationTest extends AbstractServerIntegrationTe
         String canvasName = "分镜-" + m + ".json";
         putCanvas(alice, p1, "canvases/" + canvasName, canvasJson(aid));
 
-        String profileId = createProfile(alice, "project", p1, "私密角色档案-" + m);
-        linkProfile(alice, profileId, aid);
+        String profileId = seedExistingProfile(p1, "私密角色档案-" + m);
+        seedExistingLink(profileId, aid);
 
         String aliceSession = "sess-alice-" + m;
         String bobSession = "sess-bob-" + m;
@@ -883,7 +909,7 @@ class AssetDeleteConfirmationIntegrationTest extends AbstractServerIntegrationTe
         assertThat(replay.data().path("replayed").asBoolean()).isTrue();
 
         // curation 清理：pending 建议 → superseded；pending 授权 → expired；人工决定台账保留
-        String profileId = createProfile(alice, "project", p, "台账档案-" + m);
+        String profileId = seedExistingProfile(p, "台账档案-" + m);
         JsonNode cur = uploadPng(alice, "project", p, "整理素材-" + m + ".png");
         String curId = cur.path("id").asText();
         insertPendingSuggestion("cs-p-" + m, curId, p, profileId, "dk-p-" + m);
@@ -1028,19 +1054,19 @@ class AssetDeleteConfirmationIntegrationTest extends AbstractServerIntegrationTe
     @Test
     void unlinkAndLifecycleOperationsDoNotDeleteUnrelatedAssets() throws Exception {
         String m = marker();
-        // 解除创作资产关联不删除素材
+        // 关联管理已停用，存量关联与素材仍可通过删除预检核对
         long p = createProject(alice, "解除关联项目-" + m);
         JsonNode asset = uploadPng(alice, "project", p, "解除关联素材-" + m + ".png");
         String aid = asset.path("id").asText();
-        String profileId = createProfile(alice, "project", p, "解除关联档案-" + m);
-        linkProfile(alice, profileId, aid);
+        String profileId = seedExistingProfile(p, "解除关联档案-" + m);
+        seedExistingLink(profileId, aid);
         assertThat(preflight(alice, aid).data().path("associations").path("creativeProfiles").path("count").asLong())
                 .isEqualTo(1L);
         TestHttp.Response unlinked = alice.request("DELETE", PROFILES + "/" + profileId + "/assets/" + aid, null);
-        assertThat(unlinked.status()).as(unlinked.raw()).isEqualTo(200);
+        assertThat(unlinked.status()).as(unlinked.raw()).isEqualTo(404);
         assertThat(alice.request("GET", ASSETS + "/" + aid, null).status()).isEqualTo(200);
         assertThat(preflight(alice, aid).data().path("associations").path("creativeProfiles").path("count").asLong())
-                .isEqualTo(0L);
+                .isEqualTo(1L);
         assertThat(contentFetchStatus(alice, aid)).isEqualTo(200);
 
         // 项目生命周期：删除 bob 的项目，不误删 alice 的项目素材 / bob 的个人素材 / 其他项目副本

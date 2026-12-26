@@ -76,6 +76,17 @@ class MediaCapabilitiesIntegrationTest extends AbstractServerIntegrationTest {
             long projectId = owner.request("POST", "/api/workspaces/projects", Map.of("name", "片场")).data().path("id").asLong();
             var prompt = Map.of("projectId", projectId, "providerId", "recording", "modelId", "v1", "mediaType", "video",
                     "prompt", "海边落日");
+            for (String field : List.of("preserveWorkflow", "unitPrice", "pricePerSecond", "currency",
+                    "priceHint", "supportsPrice", "price", "pricing", "budget")) {
+                var invalid = new java.util.LinkedHashMap<String, Object>(prompt);
+                invalid.put(field, field.equals("preserveWorkflow") ? false : null);
+                for (String route : List.of("tasks", "preview", "generate")) {
+                    var response = owner.request("POST", "/api/ai/media/" + route, invalid);
+                    assertThat(response.body().path("code").asInt()).as(route + " " + field).isEqualTo(400);
+                    assertThat(response.body().path("message").asText()).contains(field);
+                }
+            }
+            assertThat(calls).hasSize(1);
             for (var patch : List.of(Map.of("mode", "singleImage"), Map.of("modelId", "fake"),
                     Map.of("images", List.of(Map.of("path", "photo.png"))), Map.of("mediaType", "image"),
                     Map.of("verifiedModes", List.of("singleImage")), Map.of("prompt", "  "))) {
