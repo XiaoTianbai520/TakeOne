@@ -34,12 +34,12 @@ public class GenerationHistoryService {
             """;
     private static final String SELECT = """
             SELECT a.id, a.version, a.project_id, p.name, usr.username, a.generated_at,
-                a.display_name, a.media_type, a.mime_type, (a.thumbnail_key IS NOT NULL) AS thumbnail,
+                a.display_name, a.media_type, a.mime_type, a.duration_ms, (a.thumbnail_key IS NOT NULL) AS thumbnail,
                 (a.generation_metadata->>'taskSource' = 'agent') AS assistant
             """;
 
     public record Item(String id, long version, long projectId, String projectName, String creator, boolean assistant,
-            String generatedAt, String displayName, String mediaType, String mimeType, boolean hasThumbnail) {
+            String generatedAt, String displayName, String mediaType, String mimeType, Long durationMs, boolean hasThumbnail) {
     }
 
     public record Detail(@JsonUnwrapped Item item, String originalPrompt, String modelLabel, JsonNode parameters) {
@@ -52,7 +52,7 @@ public class GenerationHistoryService {
             rs.getString("id"), rs.getLong("version"), rs.getLong("project_id"), rs.getString("name"),
             rs.getString("username"), rs.getBoolean("assistant"),
             rs.getObject("generated_at", OffsetDateTime.class).toString(), rs.getString("display_name"),
-            rs.getString("media_type"), rs.getString("mime_type"), rs.getBoolean("thumbnail"));
+            rs.getString("media_type"), rs.getString("mime_type"), rs.getObject("duration_ms", Long.class), rs.getBoolean("thumbnail"));
 
     private final NamedParameterJdbcTemplate jdbc;
     private final ProjectAccessService projects;

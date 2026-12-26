@@ -13,7 +13,7 @@ type Task = {
   status: "pending" | "submitting" | "running" | "failed" | "cancelled" | "completed";
   progress: number;
   resultFiles: string[];
-  resultAssets?: { assetId: string; mimeType: string }[];
+  resultAssets?: { assetId: string; mimeType: string; durationMs?: number }[];
   errorMessage?: string;
 };
 
@@ -38,7 +38,7 @@ function selectedOutput(node: CanvasNode, type: MediaType, file: NodeMediaValue)
 function results(task: Task): NodeMediaValue[] {
   return task.resultFiles.map(url => {
     const asset = task.resultAssets?.find(item => url.includes("-" + item.assetId + "."));
-    return { url, assetId: asset?.assetId, mimeType: asset?.mimeType || task.mediaType + "/" + url.split(".").pop() };
+    return { url, assetId: asset?.assetId, durationMs: asset?.durationMs, mimeType: asset?.mimeType || task.mediaType + "/" + url.split(".").pop() };
   });
 }
 

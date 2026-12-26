@@ -13,15 +13,24 @@ import java.util.UUID;
 public record SubjectPlacement(String targetId, String label, JsonNode subject) {
     void check(CanvasPlacementService.Request request, List<AssetRepository.AssetRow> rows) {
         if (request.create() || request.expectedRevision() == null || targetId == null || targetId.isBlank()
-                || subject == null || rows.stream().anyMatch(row -> !"image".equals(row.mediaType()))) throw invalid();
+                || subject == null) throw invalid();
         CanvasSubjects.validateDetails(label, subject);
         int next = 0;
-        for (var item : subject.path("images")) {
+        for (var member : CanvasSubjects.references(subject)) {
+            var item = member.item();
             if (!item.has("placement")) continue;
             var index = item.path("placement");
-            if (item.size() != 1 || !index.isInt() || index.intValue() != next++) throw invalid();
+            if (item.size() != 1 || !index.isInt() || index.intValue() != next || next >= rows.size()) throw invalid();
+            var row = rows.get(next++);
+            if (!member.kind().equals(row.mediaType())) throw invalid();
+            CanvasSubjects.validateDuration(member.kind(), row.durationMs());
         }
         if (next != rows.size()) throw invalid();
+    }
+
+    String summary() {
+        String refs = subject.has("video") ? "独立视频" : subject.has("voice") ? "图片参考和音色" : "图片参考";
+        return "组装主体「" + label + "」的" + refs;
     }
 
     ObjectNode target(ObjectNode document) {
@@ -42,21 +51,24 @@ public record SubjectPlacement(String targetId, String label, JsonNode subject) 
         }
         var resolved = subject.deepCopy();
         var nodes = document.path("nodes");
-        for (var item : resolved.path("images")) {
+        for (var member : CanvasSubjects.references(resolved)) {
+            var item = member.item();
             if (item instanceof ObjectNode ref && ref.has("placement")) {
                 int index = ref.remove("placement").intValue();
                 var source = nodes.get(nodes.size() - ids.size() + index);
                 ref.put("sourceId", ids.get(index));
-                ref.set("file", source.at("/data/outputs/image/value"));
+                var value = source.at("/data/outputs/" + member.kind() + "/value");
+                ref.putObject("file").put("url", value.get("url").textValue())
+                        .put("mimeType", value.get("mimeType").textValue());
             }
             edges.addObject().put("id", UUID.randomUUID().toString())
                     .put("source", item.path("sourceId").textValue()).put("target", targetId)
-                    .put("sourceHandle", "image").put("targetHandle", "in");
+                    .put("sourceHandle", member.kind()).put("targetHandle", "in");
         }
         ((ObjectNode) target.get("data")).set("subject", resolved);
     }
 
     private static BusinessException invalid() {
-        return new BusinessException(400, "请重新选择主体和图片参考", Map.of("code", "INVALID_SUBJECT"));
+        return new BusinessException(400, "请重新选择主体和参考素材", Map.of("code", "INVALID_SUBJECT"));
     }
 }

@@ -3,7 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Plus } from "lucide-react";
 import { createContext, useContext, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import type { Subject, SubjectImage } from "../canvas/subject";
+import type { Members, Subject, SubjectReference } from "../canvas/subject";
 import { EditorContext } from "../canvas/editor";
 import { listCanvases, projectFiles, type CanvasDocument } from "../canvas/files";
 import { useProjects, workspacePath } from "../projects";
@@ -14,7 +14,7 @@ export type PlacementSource = { id: string; version: number };
 export type SubjectEdit = {
   targetId: string;
   label: string;
-  subject: Omit<Subject, "images"> & { images: (SubjectImage | { placement: number })[] };
+  subject: Pick<Subject, "category" | "description"> & Members<SubjectReference | { placement: number }>;
 };
 type Target = { subjectEdit?: SubjectEdit; projectId: number; path: string; create: boolean; expectedRevision?: string };
 type Plan = { token: string; projectName: string; path: string; memberCount: number; sharing: boolean;

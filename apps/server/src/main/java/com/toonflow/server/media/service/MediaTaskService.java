@@ -391,6 +391,7 @@ public class MediaTaskService {
                 view.put("mimeType", asset.mimeType());
                 view.put("mediaType", asset.mediaType());
                 view.put("sizeBytes", asset.sizeBytes());
+                if (asset.durationMs() != null) view.put("durationMs", asset.durationMs());
                 view.put("contentPath", asset.contentPath());
                 views.add(view);
             }
