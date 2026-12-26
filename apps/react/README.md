@@ -178,3 +178,11 @@
 - library/references.tsx 的 References 接收 item（id、version、mentions、references），referenceUrl(item, ordinal, index) 对应 GET /api/asset-library/assets/{id}/references/{ordinal}/{index}?version=...。两个数组下标从 0 起，按作品授权，支持 Range。不要把该地址作为新画布的持有证明。
 - GenerationReferences.list(user,id,version) 可读已授权历史或本人个人作品。写事务内用 lock(user,id,version) 重新授权并锁定作品和成员，Part 的 objectKey、sizeBytes、sha256 仅供服务端创建新持有。恢复主体用 CanvasMedia.holdSubjectPart，普通素材用 hold。保存整份个人作品时在同一事务复制 generation_metadata、保持相同不可变成品并调用 copyToPersonal(user,id,version,targetId)。V96 在软删、硬删、覆盖成品以及任务失败取消时释放引用，清理以 live_asset_object 为准。发布时每份成功产物独立持有，直接引用成品不递归复制它的参考。
 - tests/e2e/react/references.spec.ts 复用 dressScene、recordingProvider(可选等待结果的 Promise)，覆盖并发重发、提交后改动、删除画布、撤权和上游成品删除。subjectVideoInput.spec.ts 比较实际确认及下载的 JPEG。GeneratedAssetCaptureIntegrationTest 验证在途、多产物、任务清理、失败取消和最后一份释放。
+
+## 去画布编辑
+
+在「生成历史」或「我保存的」打开作品。复制提示词只复制原文，添加到画布只放入独立成品。带可恢复快照的作品还可选择「去画布编辑」。首页先选目标项目和已有或新建画布，工作台默认当前画布。核对成员、参考和目标后确认，即可在画布中定位新草稿。没有配置原模型时仍能编辑。恢复不发起生成，也不占次数。原型分支 codex/64-97-prototype 比较了底栏、原文旁和折叠菜单，采用底栏并列按钮，方便区分两种操作。
+
+- 作品详情用 canRestore 标记快照是否具备原文、模型身份和参数。POST /api/asset-library/placements/prepare 传 sources:[] 及 draft:{id,version}，与逐份放入、导入主体和选择单份参考互斥。确认复用 placements 的令牌、成员范围和幂等校验。结果 nodeIds 按首次提及顺序返回每个独立副本，最后一项是新生成节点。
+- DraftPlacement 只从有权读取的作品恢复，直接参考由 ReferencePlacement 重新持有。按原 UTF-16 绑定更新名称和偏移，专属音色实际发送过才恢复对应发声选择。历史原文和普通文字保持不变。旧任务、来源画布、原项目和原模型配置均不参与个人作品恢复。
+- 浏览器回归见 tests/e2e/react/draft.spec.ts、references.spec.ts。GeneratedAssetCaptureIntegrationTest 覆盖缺失快照、失效绑定整笔回滚、纯文字和任务数量。

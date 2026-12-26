@@ -4,8 +4,8 @@ import { AssistantDock } from "../assistant/dock";
 import { Button } from "@heroui/react";
 import { ReactFlowProvider } from "@xyflow/react";
 import { useEffect, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
-import type { Project } from "../projects";
+import { useLocation, useNavigate } from "react-router-dom";
+import { workspacePath, type Project } from "../projects";
 import { errorText, useUser } from "../session";
 import { SettingsButton } from "../settings/dialog";
 import { CanvasStage } from "./stage";
@@ -17,6 +17,7 @@ import { SaveStatus } from "./saveStatus";
 export default function CanvasWorkspace({ project }: { project: Project }) {
   const user = useUser();
   const navigate = useNavigate();
+  const { state } = useLocation();
   const key = "takeOne.canvas." + user.id + "." + project.id;
   const [files] = useState(() => projectFiles(project.id, user.id));
   const [paths, setPaths] = useState<string[]>([]);
@@ -41,7 +42,11 @@ export default function CanvasWorkspace({ project }: { project: Project }) {
       const paths = await firstCanvas(files, signal);
       setPaths(paths);
       const previous = sessionStorage.getItem(key);
-      await load(previous && paths.includes(previous) ? previous : paths[0]);
+      const current = await load(previous && paths.includes(previous) ? previous : paths[0]);
+      if (state?.draftId && state.path === current.path) {
+        navigate(workspacePath(project.id), { replace: true, state: null });
+        current.locate(state.draftId);
+      }
     }
     void start().catch(reason => { if (!signal.aborted) setError(errorText(reason)); }).finally(() => setBusy(false));
     return () => {

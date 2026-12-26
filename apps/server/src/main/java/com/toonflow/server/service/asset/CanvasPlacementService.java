@@ -33,7 +33,7 @@ public class CanvasPlacementService {
     public record SavedSubject(UUID id, long version, String targetId) implements AssetDtos.StrictAssetRequest {}
     public record Request(long projectId, String path, boolean create, String expectedRevision,
             String idempotencyKey, List<Source> sources, SubjectPlacement subjectEdit, SavedSubject savedSubject,
-            GenerationReferences.Selection reference)
+            GenerationReferences.Selection reference, Source draft)
             implements AssetDtos.StrictAssetRequest {}
     public record Plan(String token, String projectName, String path, int memberCount, boolean sharing,
             List<String> names, List<String> references, List<String> members) {}
@@ -77,7 +77,8 @@ public class CanvasPlacementService {
                 || path.toLowerCase(Locale.ROOT).startsWith("assets/")
                 || request.idempotencyKey() == null || !request.idempotencyKey().matches("[a-zA-Z0-9_.:-]{1,128}")
                 || request.sources() == null || request.sources().size() > 100
-                || request.sources().isEmpty() != (request.savedSubject() != null || request.reference() != null)
+                || request.sources().isEmpty() != (request.savedSubject() != null || request.reference() != null || request.draft() != null)
+                || request.draft() != null && (request.savedSubject() != null || request.reference() != null || request.subjectEdit() != null)
                 || request.reference() != null && (request.savedSubject() != null || request.subjectEdit() != null)
                 || request.expectedRevision() != null && (request.create() || request.expectedRevision().isBlank())) {
             throw invalid("请指定有效的目标画布、操作标识和 1–100 份素材");
@@ -90,6 +91,7 @@ public class CanvasPlacementService {
         if (request.subjectEdit() != null) request.subjectEdit().check(request, rows);
         boolean sharing = rows.stream().anyMatch(row -> row.privateUpload() || !Objects.equals(row.projectId(), project));
         var reference = request.reference() == null ? null : references.select(user, request.reference(), false);
+        var draft = draft(user, request.draft(), false);
         var audience = AssetSharePlans.audience(jdbc, project, user);
         var members = audience.names();
         var memberIds = audience.ids();
@@ -108,6 +110,10 @@ public class CanvasPlacementService {
         Operation plan = operation(user, "operation_key=?", request.idempotencyKey());
         if (!plan.request().equals(json)) throw conflict("此操作标识已用于其他请求");
         verifyPlan(plan, access.projectName(), memberIds);
+        if (draft != null) {
+            return new Plan(plan.token(), plan.name(), path, members.size(), true,
+                    List.of(draft.name()), draft.summary(), members);
+        }
         if (reference != null) {
             var attached = reference.category() == null ? List.<String>of() : reference.parts().stream()
                     .filter(part -> !part.keyframe()).map(GenerationReferences.Part::role).toList();
@@ -201,9 +207,24 @@ public class CanvasPlacementService {
         return rows;
     }
 
+    private DraftPlacement draft(long user, Source source, boolean verify) throws IOException {
+        if (source == null) return null;
+        if (AssetLibraryCodec.normalizeUuidOrNull(source.id()) == null || source.version() < 1) throw invalid("请选择有效作品");
+        var refs = references.lock(user, source.id(), source.version());
+        var row = library.loadReadyAsset(source.id());
+        if (row.generationMetadataJson() == null || !List.of("image", "video", "audio").contains(row.mediaType())) {
+            throw DraftPlacement.invalid();
+        }
+        var meta = mapper.readTree(row.generationMetadataJson());
+        if (!DraftPlacement.available(meta)) throw DraftPlacement.invalid();
+        if (verify) references.verify(refs);
+        return new DraftPlacement(row.displayName(), row.mediaType(), meta, refs);
+    }
+
     private Result append(long user, Request request, String fileId, List<AssetRow> rows) throws IOException {
         long project = request.projectId();
         String path = request.path();
+        var draft = draft(user, request.draft(), true);
         ObjectNode document;
         String revision;
         if (request.create()) {
@@ -241,6 +262,7 @@ public class CanvasPlacementService {
                 throw invalid("主体位置超出范围");
             }
         }
+        if (draft != null) draft.append(fileId, document, names, ids, x, y, referencePlacement);
         if (request.reference() != null) {
             var ref = references.select(user, request.reference(), true);
             while (occupied(nodes, x, y)) x += 336;
@@ -296,7 +318,7 @@ public class CanvasPlacementService {
         throw conflict("请选择尚未添加参考的主体节点");
     }
 
-    private static boolean occupied(ArrayNode nodes, double x, double y) {
+    static boolean occupied(ArrayNode nodes, double x, double y) {
         for (var node : nodes) {
             if (!node.has("parentNode") && Math.abs(node.at("/position/x").asDouble() - x) < 320
                     && Math.abs(node.at("/position/y").asDouble() - y) < 300) return true;
