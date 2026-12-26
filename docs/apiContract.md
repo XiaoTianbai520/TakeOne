@@ -1,4 +1,4 @@
-# TakeOne Next-Gen API 接口契约规范（API Contract Specification）
+# TakeOne API 接口契约
 
 > 当前接口使用 [ADR 0008](adr/0008-current-configuration-only.md) 定义的版本边界。
 > **品牌基准**：产品品牌名为 **TakeOne**；文档标题、示例文案中的品牌一律为 `TakeOne`，`@toonflow/*` 等属历史代码标识符不随品牌更名，新增 Cookie 与会话字段统一采用新品牌命名（`takeOneSession`）。
@@ -37,7 +37,7 @@ export interface ApiResponse<T = unknown> {
 | `401 Unauthorized` | `401` | `{ code?: "UNAUTHENTICATED" \| "USER_DISABLED" \| "INVALID_CREDENTIALS" } \| null` | 1. 未携带 `takeOneSession` Cookie、会话已过期或已被服务端吊销（`UNAUTHENTICATED`）；<br>2. 账号已被管理员禁用（`USER_DISABLED`，同时清除 Cookie）；<br>3. 登录密码错误或修改密码时原密码错误（`INVALID_CREDENTIALS`） |
 | `403 Forbidden` | `403` | `{ code?: "EACCES" \| "EPERM" \| "REGISTRATION_CLOSED" \| "FORBIDDEN_ROLE" } \| null` | 1. 公开注册已关闭时调用 `/api/auth/register`（`REGISTRATION_CLOSED`）；<br>2. 非系统管理员调用 `/api/admin/*` 或 `/api/ffmpeg/download`、`/api/ffmpeg/cancel`（`FORBIDDEN_ROLE`）；<br>3. 非项目成员访问 `projectId` 指定的项目 或项目内角色权限不足（如 `editor` 修改项目名/管成员、`manager` 删除项目/修改其他 `manager`）；<br>4. 路径越界（逃逸工作区或受保护目录 `.toonflow`）、禁止删除工作区根目录 |
 | `404 Not Found` | `404` | `{ code?: "ENOENT" \| "ENOTDIR" } \| null` | 目标工作区、文件、目录、技能、供应商、用户、项目成员、会话条目或当前用户名下的临时 `accountId` 不存在 |
-| `409 Conflict` | `409` | `{ code?: "EEXIST" \| "ENOTEMPTY" \| "ESTALE" } \| null` | 1. `EEXIST`：注册/创建用户时用户名已被占用（大小写不敏感）、重复添加已存在的项目成员、`exclusive=true` 新建文件或重命名/移动/复制时目标已存在；<br>2. `ENOTEMPTY`：非递归删除非空目录；<br>3. `ESTALE`：**SHA-256 `revision` 乐观锁版本冲突**（目标文件或配置已被其他端修改或删除）；<br>4. 同一工作区下当前用户存在运行中的主 Agent 会话，或存在同名 `requestId` 的 FFmpeg 任务 |
+| `409 Conflict` | `409` | `{ code?: string }` 或 `null` | 包括目标已存在、目录非空、配置修订冲突 `ESTALE`、工作区文件版本或身份冲突 `FILE_VERSION_CONFLICT` 和幂等键冲突。按具体接口区分处理 |
 | `413 Payload Too Large` | `413` | `null` | 上传或读取的文件超过接口上限（如快照读取超过 `maxBytes`、技能文件超过 `20MB`、文件写入超过 `100MB`、图片导入超过 `20MB`） |
 | `415 Unsupported Media Type` | `415` | `null` | 快照模式读取了含空字节的二进制文件/非受支持文本编码，或导入的图片魔数（Magic Bytes）校验不合法 |
 | `424 Failed Dependency` | `424` | `{ code: "FFMPEG_REQUIRED" \| "STORAGE_CLEANUP_PENDING" }` | `POST /api/ffmpeg/execute` 调用时服务器 FFmpeg 或 FFprobe 二进制未安装或不可用，或永久删除项目时业务数据已删但对象存储清理失败待重试（`STORAGE_CLEANUP_PENDING`，所有者可重放 `DELETE` 或等待自动重试） |
@@ -108,20 +108,13 @@ export interface ApiResponse<T = unknown> {
 
 ---
 
-### 1.4 文件 SHA-256 `revision` 乐观锁与编码保持协议
+### 1.4 文件身份与版本
 
-为防止前端画布自动保存、用户手动编辑与后台 Agent 工具并发写入发生静默覆盖（Lost Update），所有支持并发保护的文本/配置/模板接口均遵循以下 SHA-256 乐观锁协议：
+`GET /api/workspaces/files/read?snapshot=true&projectId=…&path=…` 返回 `{fileId,text,encoding,revision,sha256}`。逻辑文件的 `revision` 为十进制字符串，`sha256` 为原始字节摘要。`fileId` 对应目录条目中的 `id`，可发现同名重建。项目文件与个人记忆、供应商模板分别使用各自的修订号。
 
-1. **版本号计算规则**：
-   - `revision` 为目标磁盘文件**原始字节（Raw Bytes，含 BOM）**或数据库文本字段 UTF-8 字节的 **64 位小写十六进制 SHA-256 摘要**（正则：`/^[a-f0-9]{64}$/`）。
-2. **读取阶段**：
-   - 工作区文本文件通过 `GET /api/workspaces/files/read?snapshot=true` 读取，返回 `{ text, encoding, revision }`，其中 `encoding` 自动识别为 `"utf-8" | "utf-8-bom" | "utf-16le" | "utf-16be"`，且返回的 `text` 已剥离 BOM 并解码为标准 UTF-8 字符串。
-   - 长期记忆/手册（`GET /api/settings/personalization/get`）与媒体供应商模板（`GET /api/providers/media/list`）同样在读取时返回当前 `revision`。
-3. **写入阶段（Compare-And-Swap + 原子替换）**：
-   - 调用方在更新时必须携带上次读取获得的 `expectedRevision`（或 `revision` 字段）。
-   - 服务端在**进程内同路径互斥队列（Per-Path Mutex Queue）**中重新计算磁盘/数据库当前内容的 SHA-256：
-     - 若文件已被删除，或当前 SHA-256 !== `expectedRevision`，立即拒绝写入并返回 **HTTP `409 Conflict`**，响应体为 `{"code": 409, "data": {"code": "ESTALE"}, "message": "...已被其他位置修改，请刷新后再试"}`。
-     - 若校验一致，工作区文件按传入的 `encoding` 还原原始字节（包括补回 BOM 或重编码为 UTF-16LE/BE），通过临时文件 + `rename` 原子落盘（`writeAtomic`），并返回新的 `{ revision: "<new_sha256>" }`。
+- 读取快照、二进制和 Range，覆盖写、条件删除时可同时校验 `expectedFileId`、`expectedRevision`。使用刚读取的文件身份及版本，不以路径代替身份。支持的版本值为十进制版本号或小写 SHA-256 摘要。
+- 身份或版本冲突按 `409 FILE_VERSION_CONFLICT` 处理。保留用户改动，重新读取并核对，禁止静默重试覆盖。`exclusive=true` 用于独占新建。
+- 项目文件只接收项目 ID 与逻辑路径。不得暴露服务器绝对路径、存储对象键或使用个人身份绕过项目权限。
 
 ---
 
@@ -129,7 +122,7 @@ export interface ApiResponse<T = unknown> {
 
 1. **HTTP 连接断开级联取消**：
    - 客户端断开请求时，服务端须停止关联的流式推理、工具等待、同步媒体轮询或 FFmpeg 进程，释放会话锁与订阅。长连接按用户登记至 `UserStreamRegistry`，管理员禁用或删除账号时关闭该用户的活跃流。
-   - 独立提交的媒体任务按 3.6.15–3.6.18 管理，关闭进度查询不会取消已提交的任务。
+   - 独立提交的媒体任务按 3.6.15–3.6.18 管理，关闭进度查询不会取消已提交的任务。自主创作任务由服务端独立执行，停止与追加见第 3.5.11 节。
 2. **显式控制指令取消**：
    - **FFmpeg 下载取消**：调用 `POST /api/ffmpeg/cancel` 终止当前正在进行的二进制包下载。
    - **FFmpeg 任务取消**：调用 `POST /api/ffmpeg/execute` 且 `operation.method === "cancel"`，传入需要取消的 `requestId`，服务端终止对应 FFmpeg 进程并清理临时资源。
@@ -151,10 +144,10 @@ export interface ApiResponse<T = unknown> {
 
 ### 1.7 画布实时双向受控桥协议（`canvasCall` Loop）
 
-当主 Agent 调用 `canvas` 工具（`read` / `edit` / `executeNode`）或画布暴露的 `node:*` 节点工具时，若目标画布已在前端打开，通过如下异步回路完成实时操作与 `revision` 同步：
+普通对话把画布操作绑定到发送时的编辑器。读取、写入剧本、准备生成、组装主体和合成按以下回路同步。自主任务按服务端保存的画布身份和版本执行。
 
 1. 服务端 `AgentExecutionService` 在 `POST /api/agent` 的 NDJSON 流中下发扁平事件 `{"type":"canvasCall","callId":"...","name":"...","args":{...}}`，并通过 `CanvasCallBridge` 在内存中挂起 `callId` 对应的 `CompletableFuture`（超时时间：**`300,000ms` / 5 分钟**）。
-2. 前端接收 `canvasCall` 事件，在内存中执行画布读取、节点增删改连线或运行指定节点，并将最新画布 JSON 通过 `PUT /api/workspaces/files/write` 落盘取得最新 `revision`。
+2. 前端按 `name` 处理当前操作。需要写入时先保存并检查冲突。`prepareGeneration`、`checkGeneration` 与 `generationSubmitted` 负责准备、复核与关联任务，只有服务端能提交助手生成。`prepareSubject` 与 `prepareComposition` 返回文件身份和版本，服务端复核后执行。
 3. 前端调用 `POST /api/agent/canvasResult` 提交 `{ projectId, callId, result }`（若失败则提交 `error`），唤醒 `CanvasCallBridge` 继续后续推理。
 
 ---
@@ -162,11 +155,11 @@ export interface ApiResponse<T = unknown> {
 ### 1.8 用户会话认证、Cookie 协议与项目三级 RBAC 守卫规范（`DEC-11`）
 
 1. **全局登录门槛与公开端点白名单**：
-   - 全量 **157 个 API** 中，仅以下 **3 个接口**允许未登录公开调用：
+   - 仅以下 **3 个接口**允许未登录公开调用：
      - `GET /api/auth/bootstrap`
      - `POST /api/auth/register`
      - `POST /api/auth/login`
-   - 其余 **154 个接口**（涵盖 REST JSON、二进制文件/Range 媒体流、SSE 流、NDJSON 流与 Chunked JSON 流）一律强制校验 `takeOneSession` Cookie：
+   - 其余受保护接口（涵盖 REST JSON、二进制文件/Range 媒体流、SSE 流、NDJSON 流与 Chunked JSON 流）一律强制校验 `takeOneSession` Cookie：
      - 未携带 Cookie、数据库 `sys_user_session` 中无对应 `SHA-256(token)` 记录或 `expires_at <= now()`：返回 HTTP `401 Unauthorized`（`{"code":401,"data":{"code":"UNAUTHENTICATED"},"message":"未登录或登录已过期"}`）。`POST /api/auth/logout` 即使缺少 Cookie 也发送清除 Cookie 的响应头；
      - 关联用户不存在或 `sys_user.status === "disabled"`：立即清除响应 Cookie 并返回 HTTP `401 Unauthorized`（`{"code":401,"data":{"code":"USER_DISABLED"},"message":"账号已被禁用，请联系管理员"}`）。
 2. **`takeOneSession` Cookie 传输与存储约定**：
@@ -177,9 +170,9 @@ export interface ApiResponse<T = unknown> {
    - **全协议透明携带**：浏览器对 Axios 请求、画布 `<img/video/audio src="/api/...">` 媒体流、原生 `EventSource` SSE 与 `fetch` NDJSON 请求均自动携带同源 `takeOneSession` Cookie，**严禁在 URL Query 中拼接会话 Token**。
 3. **双层权限模型与无超管穿透原则**：
    - **系统角色（`sys_user.role`）**：`"admin" | "user"`。`"admin"` 额外授权访问 `/api/admin/*`、FFmpeg 安装详情及管理接口、供应商在线调试接口；**`"admin"` 不具备越权访问他人个人配置/模型 Key 或未授权私有项目的后门权限**。
-   - **个人空间强隔离**：`/api/settings/*`、`/api/skills/*`、`/api/plugins/export`、`/api/providers/*`、`/api/ai/*` 一律从服务端鉴权上下文提取 `currentUser.id` 定位至该用户专属数据库记录与 RustFS 个人空间，客户端无需且不得传入 `userId` 覆盖目标用户。
+   - 个人设置、凭据、记忆、个人技能、对话与私人素材从服务端鉴权上下文取得所属账号。项目技能与公开工作流分别按项目和实例权限访问。客户端不能指定其他用户替代当前账号。
    - **项目三级 RBAC**：项目请求通过正整数 `projectId` 定位项目，成员角色为 owner、manager 或 editor。
-     2. 查询 `workspace_project` 与 `workspace_project_member` 校验当前 `currentUser.id` 具备该项目成员身份且满足操作最低角色要求（不满足一律返回 `403 Forbidden`）；
+     服务端按 `workspace_project` 与 `workspace_project_member` 复核当前成员和最低角色要求。不可见的资源可按接口返回 `403` 或 `404`。
 
 ---
 
@@ -197,7 +190,7 @@ Web 经 `/api/*` 调用 Java 服务。账号、个人设置、项目、技能、
 
 ---
 
-## 3. 全量接口契约明细（共 157 个接口）
+## 3. 接口契约明细
 
 ---
 
@@ -233,7 +226,8 @@ Web 经 `/api/*` 调用 Java 服务。账号、个人设置、项目、技能、
   | `settings` | `Record<string, JSONValue>` | 是 | 顶层设置对象 |
   | `settings.helloCompleted` | `boolean` | 否 | 首次置为 `true` 时须有启用且含可用模型的文本供应商。已完成或保存前已有可用模型的账号会保留完成状态，包括移除模型、遗漏字段或传入 `false` 时。 |
   | `settings.agentSystemPrompt` | `string` | 否 | 最大长度 `50000` 字符（超出返回 400 `"系统提示词不能超过 50000 字"`） |
-  > 仅接受当前设置字段。废弃字段、过深菜单和重复组均返回 400，不自动转换。模型供应商仅接受当前协议名称。
+  | `settings.personalization.assetSearch` | `object` | 否 | 四类搜索偏好，字段含义见 3.5.11 |
+  > 仅接受当前设置字段。保存按账号整份写入。前端串行重读最新配置再合并，保留模型、快捷键、文档扩展和其他有效设置。`ui.theme`、`ui.reduceMotion` 与 `general.canvasEdgeColorMode` 分别控制主题、减少动态效果与直接连线高亮，后者为 `none` 时关闭。移除颜色编辑入口不清空已存值。模型对外仅返回当前支持的配置，拒绝新增生成价格字段。
 - **响应结构（`200 OK`）**：
   ```ts
   interface SaveSettingsData {
@@ -313,10 +307,10 @@ Web 经 `/api/*` 调用 Java 服务。账号、个人设置、项目、技能、
 
 ---
 
-### 3.2 第二组：工作区、项目与多用户成员管理（18 个接口，归属：Spring Boot 3）
+### 3.2 工作区、项目与多用户成员管理
 
 > **鉴权与项目三级 RBAC 守卫规则（`DEC-10` + `DEC-11` + `DEC-14`）**：
-> 1. 本组全部 18 个接口均须登录鉴权（未登录返回 `401`）。原 `3.2.2 GET /api/workspaces/list` 与 `3.2.3 POST /api/workspaces/selectDirectory` 已按 `DEC-14` 下线移除。
+> 1. 本组接口均须登录鉴权（未登录返回 `401`）。原 `3.2.2 GET /api/workspaces/list` 与 `3.2.3 POST /api/workspaces/selectDirectory` 已按 `DEC-14` 下线移除。
 > 2. 所有项目文件操作以 `projectId` 授权，路径限定于该项目的逻辑工作区。
 
 #### 3.2.1 `GET /api/workspaces/check`
@@ -342,7 +336,7 @@ Web 经 `/api/*` 调用 Java 服务。账号、个人设置、项目、技能、
 
 #### 3.2.4 `GET /api/workspaces/files/list`
 - **服务归属**：Spring Boot 3 (`apps/server`)
-- **用途**：列出工作区内指定相对路径下的一层文件与子目录（自动过滤隐藏系统目录 `.toonflow` 以及其他用户的私有会话；排序规则：目录在前、文件在后，同类型按名称排序）。
+- 列出工作区内项目相对路径下的文件与目录。默认一层，`recursive=true` 递归列出。
 - **Query 参数**：
   | 参数名 | 类型 | 必填 | 校验规则与说明 |
   | :--- | :--- | :--- | :--- |
@@ -351,13 +345,19 @@ Web 经 `/api/*` 调用 Java 服务。账号、个人设置、项目、技能、
 - **响应结构（`200 OK`）**：
   ```ts
   interface WorkspaceFilesListData {
-    directory: string;
+    projectId: number;
     /** 当列出工作区根目录且目录内没有任何可见项（且非仅含 .toonflow）时标识是否为空 */
     empty: boolean;
     entries: Array<{
+      id: string;
       name: string;
       path: string;
       type: "file" | "directory";
+      kind: string;
+      mimeType: string;
+      sizeBytes: number;
+      revision: string | null;
+      updatedAt: string;
     }>;
   }
   ```
@@ -373,13 +373,17 @@ Web 经 `/api/*` 调用 Java 服务。账号、个人设置、项目、技能、
   | `path` | `string` | 是 | 工作区内相对文件路径，最大长度 `4096` |
   | `snapshot` | `"true"` | 否 | 传 `"true"` 时启用文本快照与 `revision` 计算模式 |
   | `maxBytes` | `number` | 否 | 仅 `snapshot="true"` 时生效，正整数 `1..20971520`（最大 20MB），默认 `20971520` |
+  | `expectedFileId` | `string` | 否 | 目录条目或已打开文件的身份 |
+  | `expectedRevision` | `string` | 否 | 同时保护快照和媒体分段读取，见 1.4 |
 - **响应结构**：
   - **模式 A（`snapshot="true"`，`200 OK` JSON）**：
     ```ts
     interface FileSnapshotData {
       text: string;
       encoding: "utf-8" | "utf-8-bom" | "utf-16le" | "utf-16be";
-      revision: string; // 64位十六进制 SHA-256
+      fileId: string;
+      revision: string;
+      sha256: string;
     }
     ```
   - **模式 B（未传 `snapshot`，`200 OK` 或 `206 Partial Content` 二进制流）**：
@@ -388,20 +392,19 @@ Web 经 `/api/*` 调用 Java 服务。账号、个人设置、项目、技能、
 
 #### 3.2.6 `PUT /api/workspaces/files/write`
 - **服务归属**：Spring Boot 3 (`apps/server`)
-- **用途**：向工作区写入文件（支持二进制流、原子覆盖、仅新建 `exclusive` 模式、原始编码还原以及 `expectedRevision` SHA-256 乐观锁校验）。
+- 写入项目文件，支持二进制流、独占新建、编码保持和并发校验。
 - **Query 参数**：
   | 参数名 | 类型 | 必填 | 校验规则与说明 |
   | :--- | :--- | :--- | :--- |
   | `projectId` | `number` | 是 | 正整数项目 ID |
   | `path` | `string` | 是 | 工作区内相对文件路径，最大长度 `4096` |
   | `exclusive` | `"true" \| "false"` | 否 | `"true"` 时仅允许新建（文件已存在返回 `409 EEXIST`） |
-  | `expectedRevision` | `string` | 否 | 64 位小写十六进制 SHA-256，与 `exclusive="true"` 互斥 |
+  | `expectedFileId` | `string` | 否 | 覆盖时核对文件身份 |
+  | `expectedRevision` | `string` | 否 | 见 1.4，与 `exclusive="true"` 互斥 |
   | `encoding` | `"utf-8" \| "utf-8-bom" \| "utf-16le" \| "utf-16be"` | 否 | 文本编码；传入时要求请求体为合法 UTF-8 字节并由服务端转换为目标编码落盘 |
 - **请求体**：`application/octet-stream`（原始二进制字节流，上限 `100MB`）。
-- **响应结构（`200 OK`）**：
-  - 当传入了 `expectedRevision` 时：`data` 为 `{ "revision": "<new_64_char_sha256>" }`；
-  - 当未传 `expectedRevision` 时：`data` 为 `null`。
-- **错误处理**：`400` 参数冲突（如同时传 `exclusive="true"` 与 `expectedRevision`）或非合法 UTF-8；`403` 越界；`404` 父目录不存在；`409` `EEXIST` 或 `ESTALE`；`413` 超过 100MB。
+- 成功时 `data` 包含 `{id,path,name,kind,mimeType,sizeBytes,revision,sha256}`，下一次保存使用返回的新版本。
+- **错误处理**：`400` 参数冲突（如同时传 `exclusive="true"` 与 `expectedRevision`）或非合法 UTF-8；`403` 越界；`404` 父目录不存在；`409` `EEXIST` 或 `FILE_VERSION_CONFLICT`；`413` 超过 100MB。
 
 #### 3.2.7 `POST /api/workspaces/files/mkdir`
 - **服务归属**：Spring Boot 3 (`apps/server`)
@@ -447,7 +450,8 @@ Web 经 `/api/*` 调用 Java 服务。账号、个人设置、项目、技能、
   | `projectId` | `number` | 是 | 正整数项目 ID |
   | `path` | `string` | 是 | 待删除相对路径，最大长度 `4096`（不能为空或指向根目录） |
   | `recursive` | `boolean` | 否 | 默认 `false`；传 `true` 时递归删除目录内容 |
-  | `expectedRevision` | `string` | 否 | 最大长度 `128`；文件当前 revision（十进制版本号或 64 位小写 SHA-256 摘要）。传入时必须与当前文件一致才删除，不匹配（含文件已修改、移动、删除或删除重建）返回 `409 FILE_VERSION_CONFLICT` 且不误删新版本；格式非法返回 `400 INVALID_EXPECTED_REVISION`。 |
+  | `expectedFileId` | `string` | 否 | 条件删除时核对文件身份，防止误删同名重建的文件 |
+  | `expectedRevision` | `string` | 否 | 当前文件的十进制版本号或小写 SHA-256 摘要。身份及版本校验见 1.4 |
 - **响应结构（`200 OK`）**：`data: null`。
 - **错误处理**：`400` 参数错误或 `expectedRevision` 格式非法；`403` 试图删除工作区根目录或越界；`404` 目标不存在；`409` `ENOTEMPTY` 目录非空且未传 `recursive: true`；传入 `expectedRevision` 但版本/身份不符时 `409 FILE_VERSION_CONFLICT`（响应含当前 `currentRevision`/`currentSha256`/`currentFileId`/`exists`）。
 
@@ -464,8 +468,11 @@ Web 经 `/api/*` 调用 Java 服务。账号、个人设置、项目、技能、
   {
     "code": 200,
     "data": {
+      "fileId": "3484f0a1-2ee1-4cab-b195-6483c0896065",
       "path": "assets/chatImages/image-1730000000000-a1b2c3d4.png",
-      "mimeType": "image/png"
+      "mimeType": "image/png",
+      "sizeBytes": 2080,
+      "revision": "1"
     },
     "message": "成功"
   }
@@ -899,11 +906,11 @@ Web 经 `/api/*` 调用 Java 服务。账号、个人设置、项目、技能、
 
 ---
 
-### 3.5 第五组：主 Agent 会话与推理（10 个接口，AgentScope Java）
+### 3.5 主助手会话、普通对话与自主创作
 
 > **鉴权、会话隔离与个人算力规则（`DEC-11`）**：
 > 1. 本组接口要求登录，并校验 `projectId` 对应项目的成员身份。
-> 2. 会话及消息分别存入 `agent_session` 和 `agent_message`，按当前用户与项目隔离。`sessionFile` 保留 `<sessionId>.jsonl` 格式作为兼容标识，不接受磁盘路径。
+> 2. 会话及消息分别存入 `agent_session` 和 `agent_message`，按当前用户与项目隔离。`sessionFile` 使用 `<sessionId>.jsonl` 作为会话标识，不接受磁盘路径。
 > 3. 同项目不同成员可独立运行智能体。提问与画布调用须校验用户、项目和挂起的 `callId`。模型、个人记忆和技能使用发起人的配置，写入项目的剧本、画布和素材由项目成员共享。
 
 #### 3.5.1 `POST /api/agent`
@@ -914,8 +921,9 @@ Web 经 `/api/*` 调用 Java 服务。账号、个人设置、项目、技能、
   | :--- | :--- | :--- | :--- |
   | `prompt` | `string` | 是 | 用户输入文本（当存在非空 `attachments`、非空 `mentions` 或 `resendFrom` 时允许为空字符串 `""`，否则 `trim` 后非空） |
   | `projectId` | `number` | 是 | 正整数项目 ID |
-  | `attachments` | `Array<{ name: string, path: string, mimeType: string }>` | 否 | 最多 `20` 个工作区图片附件（每项 `path` 为工作区相对路径，图片体积 <= 20MB） |
+  | `attachments` | `Array<{ name: string, path: string, mimeType: string }>` | 否 | 最多 `20` 个项目文件附件（每项 `path` 为工作区相对路径，图片体积 <= 20MB） |
   | `mentions` | `AgentMention[]` | 否 | 最多 `20` 个 `@` 引用对象（联合类型：`canvas` \| `node` \| `output` \| `asset`） |
+  | `searchGrant` | `object` | 否 | 本次任务临时扩展的搜索来源，见 3.5.11 |
   | `providerId` | `string` | 是 | 语言模型供应商 ID |
   | `modelId` | `string` | 是 | 语言模型 ID |
   | `thinkingLevel` | `"off" \| "low" \| "medium" \| "high"` | 否 | 深度思考等级 |
@@ -1057,23 +1065,22 @@ Web 经 `/api/*` 调用 Java 服务。账号、个人设置、项目、技能、
 
 #### 3.5.9 `GET /api/agent/mentionSource`
 - **服务归属**：Spring Boot 3（`apps/server`）
-- **用途**：为聊天输入框的 `@` 提及菜单提供分页检索与条目解析（支持检索画布、画布内节点、节点输出项以及工作区图片/视频资产）。
+- 用于检索画布、节点和输出。工作台手动 `@` 仅从当前画布选取。新上传的对话媒体附件和历史消息中的 `kind=asset` 由服务端重新鉴权，不作为手动提及菜单来源。
 - **Query 参数**：
   | 参数名 | 类型 | 必填 | 校验规则与说明 |
   | :--- | :--- | :--- | :--- |
-  | `operation` | `"canvases" \| "nodes" \| "outputs" \| "selectCanvas" \| "assets" \| "selectAsset"` | 是 | 查询操作类型 |
+  | `operation` | `"canvases" \| "nodes" \| "outputs" \| "selectCanvas"` | 是 | 查询操作类型 |
   | `projectId` | `number` | 是 | 正整数项目 ID |
   | `canvasId` | `string` | 条件必填 | 当 `operation` 为 `nodes` \| `outputs` \| `selectCanvas` 时必填，长度 `1..1024` |
   | `nodeId` | `string` | 条件必填 | 当 `operation` 为 `outputs` \| `selectCanvas`（定位节点时）必填，长度 `1..256` |
   | `outputId` | `string` | 否 | 当 `operation === "selectCanvas"` 且定位具体输出项时传入，长度 `1..256` |
-  | `path` | `string` | 条件必填 | 当 `operation === "selectAsset"` 时必填，资产相对路径，长度 `1..4096` |
   | `query` | `string` | 否 | 搜索关键字，最大长度 `200` |
   | `cursor` | `string` | 否 | 分页游标，最大长度 `64` |
   | `limit` | `number` | 否 | 每页条数，整数 `1..50`，默认 `20` |
 - **响应结构（`200 OK`）**：
-  - 列表操作（`canvases` / `nodes` / `outputs` / `assets`）：返回 `{ items: MentionCandidateItem[], nextCursor: string | null }`；
-  - 选中操作（`selectCanvas` / `selectAsset`）：返回解析后的 `AgentMention` 对象。
-- **错误处理**：`400` 缺少条件必填参数；`404` 目标画布、节点或资产不存在。
+  - 列表操作（`canvases` / `nodes` / `outputs`）：返回 `{ items: MentionCandidateItem[], nextCursor: string | null }`；
+  - 选中操作（`selectCanvas`）：返回解析后的 `AgentMention` 对象。
+- 参数不符合当前操作要求返回 `400`。目标不可用时不得改用同名素材。
 
 #### 3.5.10 `GET /api/agent/skills`
 - **服务归属**：Spring Boot 3（`apps/server`）
@@ -1095,10 +1102,28 @@ Web 经 `/api/*` 调用 Java 服务。账号、个人设置、项目、技能、
 
 ---
 
-### 3.6 第六组：多模态生成、声明式媒体供应商与异步任务（18 个接口，Spring Boot 3）
+#### 3.5.11 选材范围与自主创作
+
+普通对话、自主模式和子助手按 `settings.personalization.assetSearch` 限定搜索，再与当前用户的真实读权限取交集。
+
+| 字段 | 可选值 | 默认 |
+| --- | --- | --- |
+| `canvas` 当前画布 | `ask`、`allow` | `allow` |
+| `history` 生成历史 | `ask`、`project`、`all` | `project` |
+| `uploads` 我上传的 | `ask`、`project`、`all` | `ask` |
+| `saved` 我保存的 | `ask`、`allow` | `ask` |
+
+`ask` 表示仅在明确要求时，`allow` 允许主动检索，`project` 限本项目，`all` 限本人仍有权访问的项目。`searchGrant` 只带本次明确扩大的来源，不修改账号偏好。搜索授权不能代替放入、分享或删除确认。
+
+- `POST /api/agent/tasks` 传 `{projectId,path,revision,providerId,modelId,prompt,idempotencyKey,limits,thinkingLevel?,sessionFile?,searchGrant?}`。`path` 为画布 JSON 相对路径。幂等键用小写 UUID。`limits` 同时包含 `image`、`video` 和 `audio`，每项为非负整数或 `"unlimited"`。返回任务 UUID。同键同一请求返回原任务，不能重复授权。
+- `GET /api/agent/tasks?projectId=…` 查询本人项目内的任务，含 `path`、`status`、`summary`、`limits`、`steps` 和 `actions`。生成步骤与画布操作分开。`awaitingQuota` 区分等待次数与其他暂停原因。关页后服务端继续，重开只查进度。
+- `POST /api/agent/tasks/{id}/extend` 传 `{projectId,mediaType,amount,idempotencyKey}`。每次追加一种媒体的正整数次数。相同操作用同一 UUID 重放，仅恢复等待该类次数的步骤。主助手与子助手并发共享同一授权。新提交按请求产物数计次，已提交后失败再发起计新次数，校验失败、预览和查询不计。
+- `POST /api/agent/tasks/{id}/stop?projectId=…` 阻止后续调用，已提交项展示真实终态。停止和追加成功均返回任务 UUID。所有操作按当前会话、任务身份和项目权限校验。
+
+### 3.6 多模态生成、声明式媒体供应商与异步任务
 
 > **鉴权与独立算力隔离规则（`DEC-11`）**：
-> 1. 全部 18 个接口均需登录。供应商调试仅限系统管理员，仍按当前账号隔离配置。带有项目目录的操作校验成员权限。
+> 1. 本组接口均需登录。供应商调试仅限系统管理员，仍按当前账号隔离配置。带有项目目录的操作校验成员权限。
 > 2. `ai_media_provider` 按 `(user_id, provider_id)` 保存声明式 JSON 模板及配置。模板包含 `id`、`baseUrl`、模型列表和按协议定义的生成配置。通用 HTTP 模板使用 `endpoints`，ComfyUI 模板由对应适配器校验。服务端校验请求目标并对凭据脱敏，禁止执行上传脚本。
 
 #### 3.6.1 `POST /api/ai/generate`
@@ -1300,12 +1325,20 @@ Web 经 `/api/*` 调用 Java 服务。账号、个人设置、项目、技能、
 
 响应为 NDJSON，逐行发送 `progress`、`externalTask`、`trace`、`result` 或 `error`，以 `done` 收尾。`result.files` 记录调试产物名称，临时文件在运行结束后清理。
 
+#### 画布模型输入预览
+
+`POST /api/ai/media/preview` 提交 `{projectId,mediaType,providerId,modelId,canvasInput:{path,revision,nodeId}}` 及当前模型支持的参数。服务端读取已保存节点的完整 `data.prompt` 和 `data.mentions: [{sourceId,start,end}]`。区间按 UTF-16 左闭右开计数，包含 `@`。绑定使用节点 ID，粘贴的文本和模型输入编号不建立引用。
+
+- 返回 `{fields,text,images,videos,audios,frames,problem}`。媒体项含 `sourceId,name,role,file`。同一副本按首次出现的顺序传一组参考，重复提及的原文保留。每个图片主体发送主图和全部辅助图。生图不使用音色。视频需要启用音轨、明确 `speakers` 中的角色且模型支持专属音色。
+- 视频主体优先使用原片。仅支持图片参考的生图模型可返回临时关键帧 `{sourceId,name,sha256,jpeg}`，手动提交用 `confirmedFrames:[{sourceId,sha256}]` 明确确认。预览不入队、不计次。
+- 异步提交携带同一 `canvasInput` 及预览解析字段。服务端重新核对权限、画布版本、模型能力、参数、参考与工作流版本。非空 `problem` 或失效引用须先处理。不能通过删减参考或替换模型绕过校验。历史原文取提交时的节点原文，禁止用解析后的输入、私人聊天内容或完成时的新正文替代。
+
 #### 3.6.15 `POST /api/ai/media/tasks`
 
 - **权限与入参**：已登录且为目标项目成员。JSON 请求体沿用 3.6.3 的生成参数。可选 `Idempotency-Key` 请求头或请求体 `idempotencyKey`，正文字符串优先。去除两端空白后非空键最长 128 个字符。
 - **响应**：`ApiResponse<MediaGenerationTask>`。返回任务记录，无需等待生成结束。同一用户以相同幂等键重放原请求时返回原任务，不重复生成。更换项目、类型、来源或正文后沿用旧键将返回 `409`。在失败终态后主动重试须使用新键。
 - 图片模型的 `batch` 为 `true` 时可传整数 `n`（1–100），其余模型一次只支持一份。分辨率 `size`、比例 `ratio` 须符合模型声明的可选值。
-- **任务字段**：`id` 为任务标识。归属与输入包括 `userId`、`projectId`、`workspaceDir`、`mediaType`、`providerId`、`modelId`、`idempotencyKey`、`requestPayload`。状态与结果包括 `status`、`progress`、`externalTaskId`、`resultFiles`、`errorMessage`、`createdAt`、`updatedAt`、`completedAt`。
+- 本人任务按 `id`、`projectId`、`mediaType`、`providerId`、`modelId`、`idempotencyKey` 识别。进度与结果使用 `status`、`progress`、`resultFiles` 和 `errorMessage`。跨成员展示作品须读取第 3.9.2 节的历史详情，不能向成员转发内部请求、工作流定义或任务快照。
 - **状态**：`pending`、`running`、`completed`、`failed`、`cancelled`。进度为 0–100 的整数。生成成功后 `resultFiles` 包含项目内相对路径。
 - **错误处理**：参数无效返回 `400`，未登录返回 `401`，无项目权限返回 `403`。异步执行失败后通过任务状态和错误信息反馈。
 
@@ -1320,8 +1353,8 @@ Web 经 `/api/*` 调用 Java 服务。账号、个人设置、项目、技能、
 
 #### 3.6.17 `GET /api/ai/media/tasks`
 
-- **权限与入参**：已登录且为项目成员。Query 参数 `projectId` 必填，`limit` 默认为 20，取值限制在 1–100。
-- **响应**：`ApiResponse<MediaGenerationTask[]>`，仅列出当前用户在该项目下的任务，按创建时间倒序排列。无项目权限返回 `403`。
+- 登录后可按 `projectId`、`instanceId` 和 `status` 过滤，`active` 查询活跃任务。`limit` 默认 20，范围 1–100。提供项目 ID 时校验成员资格。
+- 返回 `ApiResponse<MediaGenerationTask[]>`，只列出本人符合条件的任务。
 
 #### 3.6.18 `POST /api/ai/media/tasks/{id}/cancel`
 
@@ -1561,43 +1594,42 @@ Web 经 `/api/*` 调用 Java 服务。账号、个人设置、项目、技能、
 
 ---
 
-### 3.9 资产库、逻辑文件层与成片合成
+### 3.9 素材库、逻辑文件与成片合成
 
 > 所有项目操作按当前成员关系授权，文件内容使用 RustFS。
 >
 > **鉴权与数据归属**：
-> 1. 全部接口先经 `UserIdentity.resolve(HttpServletRequest)` 解析 `takeOneSession` 会话（未登录 `401 UNAUTHENTICATED`），再由服务层按对象归属与项目成员角色授权；管理员不例外。不可见的他人个人素材、非成员项目素材一律按 `404` 处理（不泄露对象是否存在）。
-> 2. 素材作用域 `scope` 取 `personal`（个人空间，`ownerUserId` 作用域）或 `project`（项目空间，需 `projectId` 且调用者为该项目成员）。`projectId` 缺省时按个人作用域处理；`scope=project` 必须携带 `projectId`，`scope=personal` 不得携带他人标识。`scope` 与 `projectId` 冲突或越权返回 `403` / `404 SCOPE_MISMATCH`。
-> 3. 响应一律为 `ApiResponse<T> = { code, data, message }`；错误响应保留同一信封，并携带固定错误码 `code`（形如 `{ "code": "DELETE_CONFIRMATION_REQUIRED", "message": "..." }`）。私有引用只返回聚合计数，不暴露他人会话名或他人私有素材名。
+> 1. 全部接口先经 `UserIdentity.resolve(HttpServletRequest)` 解析 `takeOneSession` 会话（未登录 `401 UNAUTHENTICATED`），再由服务层按对象归属与项目成员角色授权；管理员不例外。无权访问时依接口拒绝请求，不泄露私人内容。
+> 2. `scope` 为 `personal` 或 `project`。私人上传还须验证上传者。项目成员资格不授予他人的私有内容。系统管理员没有项目授权特例。
+> 3. JSON 响应遵循第 1.1 节。媒体字节流、预签名上传与短时跳转按相应接口处理。
 > 4. 所有写入均使用服务端生成的对象键与随机 ID；响应**不返回**对象存储 `objectKey` 或预签名 URL 的长时凭据。内容读取走 `GET /api/asset-library/assets/{id}/raw`（同源流式）或 `.../content`、`.../thumbnail`、`.../preview`（短时 `302` 重定向）。
 
-#### 3.9.1 素材库（base `/api/asset-library`，33 个接口）
+#### 3.9.1 通用素材与传输（`/api/asset-library`）
 
-**通用对象 `AssetView`**（列表项与写操作返回）：`id, scope, ownerUserId, projectId, origin (upload|generated|copy|import), status (ready|deleted…), mediaType (image|video|audio|text|other), name, mimeType, sizeBytes, width, height, durationMs, folderId, tags[], favorite, curated, version, createdAt, updatedAt, lastUsedAt, sha256, hasThumbnail, hasPreview, sourceAssetId, sourceVersion, sourceProjectId, sourceScope, sharedByUserId, sharedByName, sharedAt, generationTaskId, generationMeta, hasWorkflow, contentPath, thumbnailPath, previewPath, capabilities{canEdit, canDelete, canCurate, canCopyToProject, …}`。其中 `favorite` 与 `lastUsedAt` 按当前请求的创作者身份读取与返回。`version` 为乐观锁版本号，任何更新/删除确认均以 `expectedVersion` 校验，过期返回 `409 VERSION_CONFLICT`。
+**通用对象 `AssetView`**（列表项与写操作返回）：`id, scope, ownerUserId, projectId, origin (upload|generated|copied|composed), status (ready|deleted…), mediaType (image|video|audio|text|other), name, mimeType, sizeBytes, width, height, durationMs, folderId, tags[], version, createdAt, updatedAt, lastUsedAt, sha256, hasThumbnail, hasPreview, sourceAssetId, sourceVersion, sourceProjectId, sourceScope, sharedByUserId, sharedByName, sharedAt, generationTaskId, generationMeta, contentPath, thumbnailPath, previewPath, capabilities{canEdit, canDelete, canCopyToProject, canUpdateFromSource}`。其中 `lastUsedAt` 按当前请求的创作者身份读取与返回。`version` 为乐观锁版本号，任何更新/删除确认均以 `expectedVersion` 校验，过期返回 `409 VERSION_CONFLICT`。
 
 ##### 3.9.1.1 上传会话
-- `POST /api/asset-library/uploads` — 创建上传会话。请求体 `CreateUploadRequest { scope, projectId, folderId?, fileName, mimeType, sizeBytes, idempotencyKey? }`；`idempotencyKey` 也可通过 `Idempotency-Key` 请求头提供。相同 `(用户, 幂等键, 请求体摘要)` 重放返回同一会话；同键不同请求返回 `409 IDEMPOTENCY_CONFLICT`。响应 `UploadSessionView { uploadId, assetId, mode (single|multipart), method, uploadUrl, headers, partSize, partCount, expiresAt, sessionExpiresAt, status }`。
+- `POST /api/asset-library/my-uploads` 创建工作台私人媒体上传会话。请求体含 `scope:"project"`、`projectId`、`fileName`、`mimeType`、`sizeBytes` 和 `idempotencyKey`。成功后仅上传者在有权访问该项目期间可读。下面的分片、完成、续签和中止接口共用。
+- `POST /api/asset-library/uploads` — 创建指定作用域的上传会话。项目作用域沿用明确共享语义。请求体 `CreateUploadRequest { scope, projectId, folderId?, fileName, mimeType, sizeBytes, idempotencyKey? }`；`idempotencyKey` 也可通过 `Idempotency-Key` 请求头提供。相同 `(用户, 幂等键, 请求体摘要)` 重放返回同一会话；同键不同请求返回 `409 IDEMPOTENCY_CONFLICT`。响应 `UploadSessionView { uploadId, assetId, mode (single|multipart), method, uploadUrl, headers, partSize, partCount, expiresAt, sessionExpiresAt, status }`。
 - `POST /api/asset-library/uploads/{uploadId}/parts` — 为分片上传签发分片 URL。请求体 `PartsRequest { partNumbers: number[] }`；响应 `PartsResponse { parts: [{ partNumber, url, expiresAt }] }`。
 - `POST /api/asset-library/uploads/{uploadId}/complete` — 完成上传并落库（分片 `CompleteRequest { parts: [{ partNumber, etag }] }`；单段上传可传空体）。服务端校验对象大小、类型与摘要（`413 FILE_TOO_LARGE`；类型/摘要/字节数不符分别返回 `INVALID_MEDIA_TYPE`、`MIME_EXTENSION_MISMATCH`、`UPLOAD_SIZE_MISMATCH`；`400` 结构错误），成功后返回 `AssetView`。
 - `POST /api/asset-library/uploads/{uploadId}/abort` — 取消并清理暂存对象；`DELETE /api/asset-library/uploads/{uploadId}` 等价。响应 `AbortResult { uploadId, status }`。
 - `POST /api/asset-library/uploads/{uploadId}/renew` — 续期未过期的上传会话并重新签发上传凭据，返回 `UploadSessionView`；已过期/已完成返回 `409` 或 `404`。
 
 ##### 3.9.1.2 列表、详情与使用（#24）
-- `GET /api/asset-library/assets` — 查询参数：`scope`、`projectId`、`folderId`、`view`（`library` | `artifacts` | `favorites` | `recent`，缺省 `library`）、`mediaTypes`（可重复：`image|video|audio|text|other`）、`tags`（可重复）、`q`（名称/类型关键字）、`sort`（`updated_desc`（缺省）|`updated_asc`|`created_desc`|`created_asc`|`name_asc`|`name_desc`|`size_desc`|`size_asc`|`updated`|`recent`|`created`|`newest`|`name`|`size`）、`cursor`、`page`、`size`（缺省 40，上限 100）、`profileId`（按创意档案关联过滤）。响应 `AssetList { items: AssetView[], total, nextCursor, page, size }`；`nextCursor` 非空时表示还有下一页，游标分页与 `page/size` 分页二选一。
-  - `view=library`（缺省，“全部素材”）按 `curated` 标记过滤；`view=artifacts`（“项目产物”）展示 `origin IN ('generated','composed')` 的产物，以及从生成产物跨空间保存、保留生成信息的 `origin='copied'` 副本；`view=favorites` 为当前创作者的收藏视图。
-  - `view=recent`（“最近使用”）的排序为 `last_used_at DESC NULLS LAST, updated_at DESC, id ASC`：按当前创作者自己的使用记录排序，只有真正的使用事件（打开预览、读取正文/原件、下载、复制/复用、助手解析引用、`POST .../use`）会刷新 `last_used_at`；**列表/详情/缩略图/预览图加载与改名、移动、标签、收藏等元数据编辑不会提升“最近使用”**。
-- `GET /api/asset-library/assets/{id}` — 素材详情（`AssetView` + 工作流/生成元数据等补充字段）。**读取详情不刷新 `last_used_at`**；需要记录使用时显式调用下一接口或触发真实使用事件。
+- `GET /api/asset-library/assets` — 查询参数：`scope`、`projectId`、`folderId`、`view`（`library` | `artifacts` | `recent`，缺省 `library`）、`mediaTypes`（可重复：`image|video|audio|text|other`）、`tags`（可重复）、`q`（名称/类型关键字）、`sort`（`updated_desc`（缺省）|`updated_asc`|`created_desc`|`created_asc`|`name_asc`|`name_desc`|`size_desc`|`size_asc`|`updated`|`recent`|`created`|`newest`|`name`|`size`）、`cursor`、`page`、`size`（缺省 40，上限 100）。响应 `AssetList { items: AssetView[], total, nextCursor, page, size }`；`nextCursor` 非空时表示还有下一页，游标分页与 `page/size` 分页二选一。
+  - `view=library` 保持既有收录范围，`view=artifacts` 查询产物。工作台的三类来源和生成详情使用第 3.9.2 节专用接口。
+  - `view=recent`（“最近使用”）的排序为 `last_used_at DESC NULLS LAST, updated_at DESC, id ASC`：按当前创作者自己的使用记录排序，只有真正的使用事件（打开预览、读取正文/原件、下载、复制/复用、助手解析引用、`POST .../use`）会刷新 `last_used_at`；**列表/详情/缩略图/预览图加载与改名、移动、标签等元数据编辑不会提升“最近使用”**。
+- `GET /api/asset-library/assets/{id}` — 素材详情（`AssetView`）。**读取详情不刷新 `last_used_at`**；需要记录使用时显式调用下一接口或触发真实使用事件。
 - `POST /api/asset-library/assets/{id}/use` — 记录当前创作者的一次使用事件（个人状态 `last_used_at = now`），不修改共享 `version`、不更新 `updated_at`；响应 `AssetUseResult { id, lastUsedAt }`。权限与 `GET` 详情一致（本人/项目成员/分享可见）。
-- `POST /api/asset-library/assets/{id}/workflow/reuse` — 复用素材保存的工作流快照（#26/#38 复用链路）。`Idempotency-Key` 请求头或请求体 `idempotencyKey` 可选；相同键 + 相同请求重放返回同一复用结果（含 `replayed=true`），同键不同请求 `409 IDEMPOTENCY_CONFLICT`。响应为复用后的工作流快照（包含来源素材 `id`/`version` 与复用标记），不返回对象键。
 - `GET /api/asset-library/assets/{id}/content?download=0|1` — 302 跳转到短时下载/内容地址（`download=1` 触发附件下载并计为一次使用）。
 - `GET /api/asset-library/assets/{id}/raw` — 同源流式读取原始字节（支持 `Range`）；读取正文/原图计为一次使用。
 - `GET /api/asset-library/assets/{id}/thumbnail`、`GET /api/asset-library/assets/{id}/preview` — 缩略图/预览图 302 短时跳转；**缩略图加载不计使用**。
 - `GET /api/asset-library/assets/{id}/text?maxBytes=` — 文本素材正文 `TextContent { assetId, name, mimeType, encoding, text, truncated, maxBytes }`；读取文本计为一次使用。
-- `PATCH /api/asset-library/assets/{id}` — 修改元数据：`UpdateAssetRequest { expectedVersion, name?, folderId?, tags?, favorite?, curated? }`（`folderId`/`tags` 允许显式 `null` 清空）。返回更新后的 `AssetView`。**收藏、改名、移动、改标签、整理标记都不改变当前创作者的 `last_used_at`**。仅收藏的 PATCH 和批量收藏/取消收藏不修改共享 `version` 与 `updated_at`。收藏和使用时间按创作者隔离。历史个人素材记录迁至所有者，历史项目共享记录因无法确认行为人而保留原始数据、停止作为个人行为展示。`409 VERSION_CONFLICT` 表示版本过期。
+- `PATCH /api/asset-library/assets/{id}` 接收 `{expectedVersion,name?,folderId?,tags?}`。`folderId` 或 `tags` 可显式用 `null` 清空。拒绝未知键，版本变化返回 `409 VERSION_CONFLICT`。
 
 ##### 3.9.1.3 批量操作（#22/#24）
-- `POST /api/asset-library/assets/batch` — 请求体 `BatchAssetsRequest { action: "favorite"|"unfavorite"|"move"|"addTags"|"removeTags"|"delete", scope, projectId, assetIds: string[], payload: BatchPayload { folderId?, tags?, confirm?, items? } }`。响应 `BatchResult { results: [{ id, ok, error?: { status, code, message }, asset?: AssetView }], total, succeeded, failed }`。
-  - `favorite` / `unfavorite`：只写入当前创作者的个人收藏状态，不修改共享 `version`/`updatedAt`、其他成员的收藏或当前创作者的 `lastUsedAt`。
+- `POST /api/asset-library/assets/batch` — 请求体 `BatchAssetsRequest { action: "move"|"addTags"|"removeTags"|"delete", scope, projectId, assetIds: string[], payload: BatchPayload { folderId?, tags?, confirm?, items? } }`。响应 `BatchResult { results: [{ id, ok, error?: { status, code, message }, asset?: AssetView }], total, succeeded, failed }`。
   - `move`：`payload.folderId` 为目标文件夹（`null` 表示根目录）。
   - `addTags` / `removeTags`：`payload.tags` 为待合并/移除的标签字符串数组，仍受单素材标签数量与长度上限约束。
   - `delete`：**每一被删素材都必须携带由预检签发的一次性确认凭据**。`payload.confirm=true` 为必需；`payload.items`（`[{ id, expectedVersion, confirmationToken }]`，或 `assetIds` 中以对象形式给出）必须与去重后的 `assetIds` 一一对应（数量一致、`id` 唯一、顺序不限）。缺少 token/confirm → 整体 `400 DELETE_CONFIRMATION_REQUIRED`；`items` 与 `assetIds` 不匹配 → 整体 `400 INVALID_REQUEST`。逐项校验：令牌无效/不属于该素材 → 该项 `error.code=DELETE_CONFIRMATION_INVALID`（`404`）；已用/已取消/已过期 → `DELETE_CONFIRMATION_CONSUMED` / `DELETE_CONFIRMATION_CANCELLED` / `DELETE_CONFIRMATION_EXPIRED`（`409`）；版本过期 → `VERSION_CONFLICT`；被引用阻断 → `ASSET_IN_USE`（`409`，见 3.9.1.4）。**失败项不删除、不影响其他项**；部分成功时 `succeeded/failed` 计数与逐项结果同时返回。若请求者不是任一素材的可读成员，则整批在作用域校验阶段被拒绝（`403`/`404`），不进入逐项删除。
@@ -1623,8 +1655,9 @@ Web 经 `/api/*` 调用 Java 服务。账号、个人设置、项目、技能、
 
 跨空间保存、复制和从来源更新均按业务记录检查来源读取权与目标写入权。各记录拥有独立 ID 和版本，可以共用不可变的原件、缩略图与预览图。对象键不能代替素材 ID 发起下载或复制。删除账号或项目、删除素材或替换内容均保留其他记录和在途合成使用的文件。
 
-- `POST /api/asset-library/assets/{id}/copy` — 将个人/项目素材复制为项目内副本。请求体 `CopyAssetRequest { targetProjectId, idempotencyKey? }`；`Idempotency-Key` 请求头可替代 body 的 `idempotencyKey`。需要目标项目 `editor` 及以上角色。显式幂等键：同键同请求重放返回同一副本，同键不同请求 `409 IDEMPOTENCY_KEY_CONFLICT`；缺省幂等键时按目标项目内活动副本自然去重。响应 `AssetView`（含 `sourceAssetId/sourceVersion/sourceProjectId` 来源信息）。
-- `POST /api/asset-library/assets/{id}/update-from-source` — 用原件当前内容更新副本。请求体 `UpdateFromSourceRequest { expectedVersion, sourceVersion?, idempotencyKey? }`：`expectedVersion` 为副本乐观锁版本，`sourceVersion` 为调用方确认看到的原件版本（传入时服务端拒绝过期版本，`409 SOURCE_VERSION_CONFLICT`；副本版本过期 `409 VERSION_CONFLICT`）；`Idempotency-Key` 头或 body 键均可用，语义同上。响应更新后的 `AssetView`。
+- `POST /api/asset-library/assets/{id}/copy/prepare` 传 `{targetProjectId}`。按计划展示共享范围，确认后 `POST /api/asset-library/assets/{id}/copy` 传 `{targetProjectId,token,confirm:true,idempotencyKey?}`。禁止通过通用复制把私人上传直接交给项目。画布副本使用 3.9.3 的放入接口。
+- `POST /api/asset-library/assets/{id}/update-from-source/prepare` 预检选中的项目副本，确认后 `POST /api/asset-library/assets/{id}/update-from-source` 传 `{expectedVersion,sourceVersion,token,confirm:true,idempotencyKey?}`。只改变该副本，保留身份并递增版本。版本冲突或撤权时保留原副本。
+- 两种操作均使用服务端签发的确认令牌，复核授权、来源及目标。可用 `Idempotency-Key` 请求头提供幂等键，重试不得重复复制或更新。成功返回 `AssetView`。
 
 ##### 3.9.1.6 文件夹与标签
 - `GET /api/asset-library/folders?scope&projectId` — 扁平文件夹列表 `{ items: FolderView[] }`（`FolderView { id, scope, ownerUserId, projectId, parentId, name, assetCount, createdAt, updatedAt }`）。
@@ -1647,21 +1680,10 @@ Web 经 `/api/*` 调用 Java 服务。账号、个人设置、项目、技能、
 | `INVALID_REQUEST` / `INVALID_UPLOAD` | 400 | 参数或上传状态不合法 |
 | `FILE_TOO_LARGE` | 413 | 超出上传体积上限 |
 | `INVALID_MEDIA_TYPE` / `MIME_EXTENSION_MISMATCH` | 400 / 415 | 媒体类型不在白名单或扩展名与 MIME 不符 |
-| `NOT_GENERATED_ASSET` | 400 | 保存接口只接受 `origin` 为 `generated` 或 `composed` 的生成产物；普通上传素材须走共享确认复制 |
 | `CANNOT_UPDATE_COPY_CONTENT` | 400 | 项目副本禁止直接发起原件内容更新，请使用 `POST /api/asset-library/assets/{id}/update-from-source` 从原件更新 |
-| `WORKFLOW_NOT_AVAILABLE` / `WORKFLOW_ACCESS_DENIED` | 400 / 403 | 产物无可保存的上游工作流 / 当前用户无权访问其私有上游工作流 |
 | `INVALID_VERSION` / `INVALID_IDEMPOTENCY_KEY` | 400 | `expectedVersion` 非正 / `idempotencyKey` 超长或含控制字符 |
 
-##### 3.9.1.8 生成产物保存与上游工作流快照（#57，2 个接口）
-- `POST /api/asset-library/assets/{id}/save` — 保存生成产物。请求体 `SaveGeneratedAssetRequest { scope, projectId, folderId?, name?, preserveWorkflow?, expectedVersion?, idempotencyKey? }`。
-  - 来源必须是可读的生成/合成产物（`origin=generated|composed`），否则 `400 NOT_GENERATED_ASSET`；目标作用域按 `scope`（个人/项目成员）重新授权。
-  - 同空间保存：原地设置 `curated=true` 并沿用同一素材 ID，重复保存幂等且不重复递增版本；跨空间保存：复制为独立副本（保留生成信息，不复制个人私有标签，同时记录来源最近使用时间），幂等返回已有副本。
-  - `expectedVersion` 可选：传入时须 `>= 1`（否则 `400 INVALID_VERSION`）且必须等于来源当前 `version`（否则 `409 VERSION_CONFLICT`）；同空间更新以该版本做 CAS。`idempotencyKey` 可选：经服务端规范化校验（最长 128 字符且不含控制字符），非法返回 `400 INVALID_IDEMPOTENCY_KEY`。
-  - `preserveWorkflow` 仅显式 `true` 时补存/复制脱敏上游工作流快照；无权访问私有上游返回 `403 WORKFLOW_ACCESS_DENIED`，无可保存上游返回 `400 WORKFLOW_NOT_AVAILABLE`。
-  - 响应为保存/复制后的 `AssetView`。
-- `POST /api/asset-library/assets/{id}/workflow/snapshot` — 生成后再决定保存上游工作流快照（请求体空）。先校验当前用户对素材的整理/精选权限，无权直接返回 `403 FORBIDDEN_ROLE`（不会探测上游工作流是否存在）；随后生成脱敏快照并幂等保存（已有快照直接复用，不改变素材 `version`/`updatedAt`），响应更新后的 `AssetView`；无可保存上游返回 `400 WORKFLOW_NOT_AVAILABLE`，私有上游不可访问返回 `403 WORKFLOW_ACCESS_DENIED`。
-
-##### 3.9.1.9 公开原件内容更新（#54，3 个接口）
+##### 3.9.1.8 公开原件内容更新（#54，3 个接口）
 - `POST /api/asset-library/assets/{id}/content-updates` — 创建原件内容更新上传会话（保留原素材 ID，完成后版本 + 1）。请求体 `UpdateAssetContentRequest { expectedVersion, fileName, mimeType, sizeBytes, idempotencyKey? }`；`Idempotency-Key` 请求头可替代 body 的 `idempotencyKey`。
   - 仅可读素材可发起；`origin=copied` 或存在 `sourceAssetId` 的项目副本禁止直接更新原件内容，返回 `400 CANNOT_UPDATE_COPY_CONTENT`（请改用 `POST .../update-from-source`）。
   - `expectedVersion` 必填且 `>= 1`（否则 `400 INVALID_VERSION`），必须等于素材当前 `version`（否则 `409 VERSION_CONFLICT`）；替换文件媒体类型、扩展名与 MIME 必须与原件一致（不一致 `400 CONTENT_TYPE_MISMATCH` / `MIME_EXTENSION_MISMATCH` / `415 UNSUPPORTED_FILE_TYPE`，超限 `413 FILE_TOO_LARGE`）。
@@ -1669,69 +1691,55 @@ Web 经 `/api/*` 调用 Java 服务。账号、个人设置、项目、技能、
 - `POST /api/asset-library/assets/{id}/content-updates/{uploadId}/complete` — 完成内容更新：校验暂存对象大小、真实类型、扩展名/UTF-8 与 SHA-256，校验会话归属、有效期与 `expectedVersion` 后，在素材行锁事务内 CAS 切换新版本对象指针并递增 `version`、标记会话 `completed`。活跃合成引用期间旧版本对象进入延迟清理队列，既有项目副本不自动同步；已完成会话重复完成幂等返回当前 `AssetView`。失败返回 `409 VERSION_CONFLICT` / `409 UPLOAD_INCOMPLETE` / `409 UPLOAD_EXPIRED` / `400 UPLOAD_SIZE_MISMATCH` / `415 CONTENT_TYPE_MISMATCH` / `502 STORAGE_UNAVAILABLE` 等。
 - `DELETE /api/asset-library/assets/{id}/content-updates/{uploadId}` — 中止未完成的内容更新会话并清理暂存对象；已完成会话返回 `409 UPLOAD_ALREADY_COMPLETED`，已中止会话幂等返回 `AbortResult { uploadId, status }`。
 
-#### 3.9.2 创意档案与创意素材类型（base `/api/asset-library`，13 个接口）
+#### 3.9.2 三类来源与直接参考
 
-创意素材类型（`creative-asset-types`）定义可复用的字段 Schema；创意档案（`creative-profiles`）是按类型填写的结构化条目，可关联素材。
+下列相对路径统一以 `/api/asset-library` 开头。列表先按授权和来源筛选再分页，默认 `page=0&size=36`。图片、视频和音频分别取 `image`、`video`、`audio`。文本、画布、主体组装与复制操作不自动登记成新媒体。
 
-- `GET /api/asset-library/creative-asset-types?scope&projectId` → `TypeList { items: TypeView[] }`；`TypeView { id, scope, ownerUserId, projectId, key, name, fields, version, capabilities{canEdit, canDelete, canAssign}, createdAt, updatedAt }`；`fields: FieldDefinition { key, label, type, required, options[] }`。
-- `POST /api/asset-library/creative-asset-types` — `CreateTypeRequest { scope, projectId?, name, fields }` → `TypeView`；字段 key 重复/保留字 `400`。
-- `PATCH /api/asset-library/creative-asset-types/{id}` — `UpdateTypeRequest { expectedVersion, name?, fields? }` → `TypeView`；版本过期 `409 VERSION_CONFLICT`。
-- `DELETE /api/asset-library/creative-asset-types/{id}` — 删除未被档案引用的类型；被引用 `409 TYPE_IN_USE`。
-- `GET /api/asset-library/creative-profiles?scope&projectId&typeId&q` — `ProfileList { items: ProfileView[], total, linkedAssetCount }`；`ProfileView { id, typeId, typeKey, typeName, scope, ownerUserId, projectId, name, values, version, capabilities{canEdit, canDelete, canAssign}, createdAt, updatedAt }`。
-- `POST /api/asset-library/creative-profiles` — `CreateProfileRequest { scope, projectId?, typeId, name, values }` → `ProfileView`；`values` 按类型字段校验（必填/类型/枚举）。
-- `GET /api/asset-library/creative-profiles/{id}` → `ProfileView`。
-- `PATCH /api/asset-library/creative-profiles/{id}` — `UpdateProfileRequest { expectedVersion, name?, values? }` → `ProfileView`。
-- `DELETE /api/asset-library/creative-profiles/{id}` — 删除档案并解除素材关联，返回 `{ id, deleted: true }`。
-- `POST /api/asset-library/creative-profiles/{id}/assets` — `{ assetId }` 关联素材到档案（素材需可读且同作用域）；响应 `{ profileId, assetId, linked: true }` 形态；重复关联幂等。
-- `DELETE /api/asset-library/creative-profiles/{id}/assets/{assetId}` — 解除关联。
-- `GET /api/asset-library/creative-profiles/{id}/assets` — 档案下素材列表（`AssetList`，支持 `cursor/page/size` 与排序参数同 3.9.1.2）。
-- `GET /api/asset-library/assets/{id}/creative-profiles` — 素材关联的档案引用 `ProfileRefList { items: ProfileView[] }`。
-- 越权/不存在统一 `404`；`scope=project` 需项目成员角色（`editor` 可写、`viewer` 只读）。
+| 入口 | 列表及查询参数 | 详情与可见范围 |
+| --- | --- | --- |
+| 生成历史 | `GET /generation-history`，可选 `projectId`、`mediaType`。按主体筛选时同时传 `canvasFileId` 与 `subjectId` | `GET /generation-history/{id}`。当前项目成员共享，按成功产物分别收录。详情含 `creator`、`assistant`、`generatedAt`、`canDelete` 和快照字段。仍为成员的创作者、所有者和项目管理员可确认删除 |
+| 我上传的 | `GET /my-uploads`，可选 `projectId`、`mediaType` | `GET /my-uploads/{id}`。限本人在仍有权限的项目中成功上传的媒体，含文件名、上传人、时间及媒体属性，不含生成信息 |
+| 我保存的 | `GET /saved`，可选 `folderId`、`mediaType`。另用 `GET /subjects`，可选 `folderId`、`category` | `GET /saved/{id}` 和 `GET /subjects/{id}`。仅本人可见。合法副本在本人退出来源项目后仍可用 |
 
-#### 3.9.3 自动整理与授权模型分析（base `/api/asset-library/curation`，14 个接口，#36）
+不传项目时，生成历史与上传范围仅含当前账号仍有权访问的项目。媒体页返回 `{items,total,page,size}`，主体页返回 `{items,total}`。列表和详情不接受外部用户 ID 提权。
 
-**规则整理（只读素材 + 创意档案，本地规则，不调用外部模型）**
-- `POST /api/asset-library/curation/run` — `RunRequest { scope, projectId?, assetIds? }`；对当前空间（或指定素材）运行确定性整理规则。响应 `RunResult { scope, projectId, processedAssets, autoLinked, suggestionsCreated, pendingSuggestions, protectedAssets }`。
-- `GET /api/asset-library/curation/suggestions?scope&projectId&assetId` — 待处理建议 `SuggestionList { items: SuggestionView[], total, conflictCount }`；`SuggestionView { id, assetId, assetName, assetMediaType, assetMimeType, assetOrigin, assetVersion, kind, source, status (pending|confirmed|corrected|skipped|dismissed|superseded), profileId, profileName, profileTypeKey, profileTypeName, fieldKey, fieldLabel, proposedValue, confidence, reason, evidence, conflict, analysisRequestId, resolvedProfileId, resolvedFieldKey, resolvedValue, canConfirm, canCorrect, canSkip, canDismiss, createdAt, updatedAt }`。
-- `POST /api/asset-library/curation/suggestions/{id}/confirm` — 采纳建议并写入档案字段 → `SuggestionView`。
-- `POST /api/asset-library/curation/suggestions/{id}/correct` — `CorrectRequest { profileId?, fieldKey, value }` 人工纠错后写入 → `SuggestionView`。
-- `POST /api/asset-library/curation/suggestions/{id}/skip`、`.../dismiss` — 跳过/忽略；幂等，返回 `SuggestionView`。
-- `POST /api/asset-library/curation/assets/{assetId}/skip` — 将素材标记为“不再提示整理”；`GET /api/asset-library/curation/assets/{assetId}/decisions` — 该素材的人工决定记录（列表）。
-- 人工决定（confirm/correct/skip/dismiss）优先于后续规则或模型建议：重复运行不会覆盖人工结论，冲突建议标为 `superseded`；`canConfirm/canCorrect/canSkip/canDismiss` 由服务端根据当前状态判定（客户端不能代替）。
+生成历史和个人媒体详情按可用信息返回 `originalPrompt,modelLabel,parameters,mentions,references,canRestore`。模型展示名与白名单参数供展示，原始供应商配置、内部任务载荷和私人对话不随作品下发。缺失的历史信息不补造。`canRestore` 决定是否允许恢复草稿。
 
-**授权后模型分析（付费/外部调用前必须显式授权）**
-- `GET /api/asset-library/curation/models` — 可用的受控模型列表 `{ items: [...] }`（仅服务端配置的声明式模型；不返回密钥）。
-- `POST /api/asset-library/curation/analyses` — 创建分析请求。`AnalysisCreateRequest { assetIds, providerId?, modelId?, idempotencyKey? }`，`assetIds` 1–20 个且须可读。服务端生成估价（`estimate`、`estimateNote`、`costBasis`、`estimateTotalTokens`）并返回 `AnalysisView`（状态 `pending_authorization`）。**幂等**：相同 `idempotencyKey` 且请求体（资产集合、`providerId`、`modelId` 规范化后）一致 → 返回已存在的分析（不重复建单）；同键但请求体不同 → `409 IDEMPOTENCY_CONFLICT`。
-- `GET /api/asset-library/curation/analyses?scope&projectId&limit` — 最近分析列表 `{ items: AnalysisView[] }`（`limit` 缺省 20）。
-- `GET /api/asset-library/curation/analyses/{id}` → `AnalysisView { id, scope, ownerUserId, projectId, status, createdBy, providerId, modelId, modelLabel, protocol, assetCount, assetIds, items, scopeHash, estimate, estimateNote, costBasis, estimateTotalTokens, expiresAt, authorizedAt, createdAt, updatedAt, completedAt, errorCode, errorMessage, providerCallCount, resultSummary, suggestions, authorizationToken }`。
-- `POST /api/asset-library/curation/analyses/{id}/authorize` — 显式授权并执行一次模型分析。`AnalysisAuthorizeRequest { confirm, scopeHash, assetIds, providerId, modelId, idempotencyKey }`：`confirm=true` 且 `scopeHash`、资产集合、供应商、模型与创建时快照一致才可执行。授权对象在授权前发生变化 → `409 SCOPE_CHANGED`（服务端把分析落为 `failed` 并保留 `provider_call_count` 自增，不会“失败又被回滚”）；估价过期 → `409 ANALYSIS_EXPIRED`；状态不允许/重复授权 → `409 ANALYSIS_NOT_AUTHORIZABLE`（或返回当前不可授权的状态说明）；模型已不可用 → `failed` + `MODEL_NOT_AVAILABLE`。授权记录、令牌与调用计数独立于外部调用事务提交：先原子占用（`pending_authorization → running`，令牌一次性消费，`providerCallCount++`），再在事务外调用模型，最后单独提交成功结果或失败态。
-- `POST /api/asset-library/curation/analyses/{id}/reject` — `AnalysisRejectRequest { scopeHash?, idempotencyKey? }`，拒绝/作废授权（不产生外部调用）；幂等。
+- `references[]` 中的 `{sourceId,name,kind,category,description,parts}` 对应当时的直接参考。主体完整保留。`parts[]` 含 `kind,mimeType,durationMs,role,inputIndex,keyframe`。`inputIndex` 按媒体类型从 1 编号，`null` 表示没有送入该次模型。用于生图的关键帧附在相应主体下。
+- `GET /assets/{id}/references/{ordinal}/{index}?version=…` 按作品版本和两个从 0 开始的序号读取参考与组成，支持 Range。读取权来自作品，不能借此读取原来源或递归上游。
+- `POST /saved` 传 `{folderId?,idempotencyKey,sources:[{id,version,name}]}`。核对每个来源及版本，整批写入个人副本，返回条目数组。保存作品只增加结果卡和关联的直接参考。`POST /saved/from-reference` 传 `{reference:{id,version,ordinal},folderId?,name}` 单独保存普通参考。
+- `POST /subjects` 传 `{projectId,path,expectedRevision,nodeId,name,folderId?,replace?}` 从已保存画布另存完整主体。`POST /subjects/from-reference` 传 `{reference:{id,version,ordinal},name,folderId?,replace?}` 从作品保存。重名改名或显式提供 `replace:{id,version,confirm:true}`，不影响其他副本。`PATCH /subjects/{id}` 用 `{expectedVersion,name,folderId}` 整理。`GET /subjects/{id}/parts/{index}?version=…` 读取组成。
+- 个人主体先 `POST /subjects/{id}/delete-confirmation` 获取影响和令牌。取消用 `POST /subjects/{id}/delete-confirmation/{token}/cancel`，确认用 `DELETE /subjects/{id}?expectedVersion=…&confirm=true&confirmationToken=…`。其他素材用 3.9.1.4 的流程。删除仅释放当前记录持有，其他合法副本、快照、撤销期和在途任务仍受保护。
+
+#### 3.9.3 画布放入与编辑
+
+1. `POST /api/asset-library/placements/prepare` 传 `{projectId,path,create,expectedRevision?,idempotencyKey,sources}`。目标为项目内 JSON 画布。新建时省略版本，编辑已有画布时传读取的版本。幂等键由 1–128 个字母、数字、下划线、点、冒号或短横线组成。
+2. 普通添加传 1–100 项 `sources:[{id,version}]`，向已有主体添加时附 `subjectEdit:{targetId,label,subject}`。整份导入、选择作品中的直接参考、恢复草稿三种操作传 `sources:[]`，并分别使用互斥的 `savedSubject:{id,version,targetId?}`、`reference:{id,version,ordinal}` 或 `draft:{id,version}`。
+3. 预检返回 `{token,projectName,path,memberCount,sharing,names,references,members}`。显示目标与随附参考，在需要分享时明确告知可见成员。取消不写画布。确认后 `POST /api/asset-library/placements` 传 `{token,confirm:true}`，服务端锁定并复核权限、来源版本、目标文件身份及成员范围。成功返回 `{projectId,path,revision,nodeIds}`。重放同一次操作使用同一令牌，重新主动添加使用新幂等键。
+4. 每次主动添加产生独立节点，名称冲突时使用可用数字后缀。恢复草稿重新绑定提及并保留原文、直接参考和可复用参数，不自动生成。复制原始提示词只复制纯文本。
+
+画布主体节点为 `subjectNode`，名称来自 `data.label`。`data.subject` 使用 `category,description,images` 及可选 `voice,video`，音色待补时可标记 `data.voicePending`。名称去除首尾空白后 1–20 字，描述最多 1000 字，类型限角色、场景、服装、道具、产品、风格、其他。可引用的图片主体有 1–4 张图片，首张为主图，可带 2–5 秒音色。独立视频主体只用一段 2–15 秒视频。未完成节点只能作为草稿。
+
+组成引用的 `file` 含画布持有路径 `url` 与 `mimeType`。有上游时固定 `sourceId`，整份导入的内嵌组成由服务端验证持有。上游重新生成不改变已选产物。设置内移除主图可由首张辅助图递补。在画布断开主图或唯一视频输入时，删除主体的全部输入、输出和相应的下游提及。撤销时一并恢复关联和提及位置。已提交的任务保留原输入。
 
 #### 3.9.4 成片合成（base `/api/compositions`，3 个接口，#38）
 
-- `POST /api/compositions` — 提交异步合成作业。请求体（JSON，也支持 `Idempotency-Key` 头）：`{ name?, projectId, clips: [{ assetId, startMs, durationMs?, sourceNodeId?, sourceCanvasId? }], audio?: [{ assetId, startMs, durationMs?, volume?, sourceNodeId?, sourceCanvasId? }], output?: { format?, width?, height?, fps?, videoBitrateKbps?, audioBitrateKbps? }, idempotencyKey? }`。`clips` 至少 1 个且引用可读视频素材；`audio` 引用可读音频素材；`projectId` 必须为调用者具 `editor` 权限的项目。服务端规范化默认值（`fps` 缺省 25、`format` 缺省 `mp4`，尺寸缺省取首片段源尺寸并取偶）并计算 `requestHash`。响应 `JobView { id, projectId, createdBy, status, errorCode, errorMessage, idempotencyKey, requestHash, request{name,clips,audio,output,durationMs}, inputs[{position,role,assetId,scope,ownerUserId,projectId,origin,assetVersion,startMs,durationMs,volume,sourceNodeId,sourceCanvasId}], outputAssetId, result{assetId,format,width,height,fps,durationMs,sizeBytes,sha256,hasThumbnail,hasPreview}, outputAsset, createdAt, startedAt, finishedAt, replayed }`。**幂等**：同 `(用户, idempotencyKey)` 且 `requestHash` 一致 → 返回既有作业（`replayed=true`）；同键不同请求 → `409 IDEMPOTENCY_CONFLICT`。输入素材为“可读”快照；提交后素材被删除/变更按删除阻断规则处理（进行中的合成会阻断素材删除，见 3.9.1.4）。
-- `GET /api/compositions/{jobId}` — 查询作业（仅提交者本人或项目成员可见；不可见按 `404`）。
-- `POST /api/compositions/{jobId}/cancel` — 取消未完成作业；已结束状态幂等返回当前 `JobView`。成功后成片自动登记为项目素材（`origin=generated` 或合成来源），通过 `outputAssetId` 指回素材库，不返回对象键。
+- `POST /api/compositions` — 提交异步合成作业。请求体（JSON，也支持 `Idempotency-Key` 头）：`{ name?, projectId, clips: [{ assetId, startMs, durationMs?, sourceNodeId?, sourceCanvasId? }], audio?: [{ assetId, startMs, durationMs?, volume?, sourceNodeId?, sourceCanvasId? }], output?: { format?, width?, height?, fps?, videoBitrateKbps?, audioBitrateKbps? }, idempotencyKey? }`。`clips` 至少 1 个且引用项目共享视频素材；`audio` 引用可读音频素材；`projectId` 必须为调用者具 `editor` 权限的项目。服务端规范化默认值（`fps` 缺省 25、`format` 缺省 `mp4`，尺寸缺省取首片段源尺寸并取偶）并计算 `requestHash`。响应 `JobView { id, projectId, createdBy, status, errorCode, errorMessage, idempotencyKey, requestHash, request{name,clips,audio,output,durationMs}, inputs[{position,role,assetId,scope,ownerUserId,projectId,origin,assetVersion,startMs,durationMs,volume,sourceNodeId,sourceCanvasId}], outputAssetId, result{assetId,format,width,height,fps,durationMs,sizeBytes,sha256,hasThumbnail,hasPreview}, outputAsset, createdAt, startedAt, finishedAt, replayed }`。**幂等**：同 `(用户, idempotencyKey)` 且 `requestHash` 一致 → 返回既有作业（`replayed=true`）；同键不同请求 → `409 IDEMPOTENCY_CONFLICT`。输入限同一项目已共享的素材，拒绝私人原件及跨项目 ID；提交后素材被删除/变更按删除阻断规则处理（进行中的合成会阻断素材删除，见 3.9.1.4）。
+- `GET /api/compositions/{jobId}` 仅供当前项目成员查询。退出项目后不能凭创建者身份继续访问。
+- `POST /api/compositions/{jobId}/cancel` 校验当前成员资格，取消未结束作业，终态幂等返回。成功成片以项目素材和项目文件交付，不返回对象键。
+- 助手 `composeVideo` 还可使用当前画布的有权节点，按 `nodeId` 核对文件身份、版本和媒体持有。提交后按锁定输入合成。画布配音按顺序接续替换原声，未提供配音时保留原声。交付按 `projectId,path,fileId,revision` 绑定，不能覆盖同名文件。
 
 #### 3.9.5 逻辑工作区文件增强（base `/api/workspaces`，新增 4 个接口）
 
 项目文件以逻辑文件层为唯一权威。以下请求均需有效的 `projectId`。
-- `GET /api/workspaces/files/stat?projectId&path` → `FileView { id, projectId, path, name, type, kind, mimeType, sizeBytes, revision, sha256, encoding, createdBy, updatedBy, createdAt, updatedAt }`。`projectId` 缺省按调用者个人空间解析。
+- `GET /api/workspaces/files/stat?projectId&path` → `FileView { id, projectId, path, name, type, kind, mimeType, sizeBytes, revision, sha256, encoding, createdBy, updatedBy, createdAt, updatedAt }`。
 - `GET /api/workspaces/files/revisions?projectId&path` → `FileRevisionView[] { revision, sha256, sizeBytes, mimeType, encoding, createdBy, createdAt }`（文件历史版本倒序）。
 - `GET /api/workspaces/files/stats?projectId` → `WorkspaceStats { files, directories, bytes, canvases }`。
 - `GET /api/workspaces/files/search?projectId&q&kind&limit` → `FileView[]`（按名称/路径匹配，`kind` 可过滤 `text|canvas|image|…`）。
-- 既有接口语义同步：`GET /files/list` → `FileListing { directory, empty, entries: FileEntryView[] }`；`GET /files/read?snapshot=true&maxBytes=` → `TextSnapshotView { text, encoding, revision, sha256 }`，否则返回二进制流（支持 `Range`）；`PUT /files/write`（`application/octet-stream`，查询参数 `exclusive`、`expectedRevision`、`encoding`）→ `FileWriteResult { id, path, name, kind, mimeType, sizeBytes, revision, sha256 }`，`expectedRevision` 不匹配 `409 FILE_VERSION_CONFLICT`；`POST /files/mkdir|rename|copy`、`DELETE /files/remove`（`recursive`）、`POST /files/importImage` 保持原路径，底层改为逻辑层实现。个人空间与项目空间的授权规则同前（项目成员 `viewer` 只读、`editor` 可写）。
 
-#### 3.9.6 生成物自动收录（#33，不新增路径）
-- 媒体生成任务（`POST /api/ai/media/generate`、`/api/ai/media/tasks/**`）与 ComfyUI 工作流在**项目空间、非试运行**场景下，生成成功后自动把产物登记为项目素材（`origin=generated`，`generationTaskId` 指向任务，`generationMeta` 记录工作流/模型/来源画布等），并把产物写入项目逻辑工作区（`assets/` 等相对路径）。调用方通过素材库列表（`scope=project&projectId=...`，可按 `generationTaskId`/时间过滤）或任务结果中的相对路径访问；不返回本地绝对路径与对象键。试运行（dry-run）不进入素材库。
-- 媒体任务在临时执行目录运行，产物按项目归属持久化。
+目录、读写和并发控制见第 1.4 与 3.2 节。项目技能按成员关系授权。个人技能与账号配置隔离，详见 3.3。媒体生成成功后按任务及产物序号幂等登记。失败、取消、运行中和试运行不创建历史卡。
 
-#### 3.9.7 既有接口的扩展（路径不变）
-- **技能（`/api/skills/*`，#30）**：`get`、`list`、`read`、`save`、`install`、`uninstall`、`create`、`move`、`order` 增加可选 `projectId`（或 `scope`）以支持项目级技能；项目技能同名优先于个人技能，项目成员按角色读写；越权项目返回 `403/404`。不传 `projectId` 时保持原有个人技能语义。
-- **助手引用（`GET /api/agent/mentionSource`，#24/#30）**：新增可选参数 `scope`、`projectId`、`assetId`，用于把素材库条目解析为会话引用；`projectId` 需成员权限；解析结果不暴露对象键；助手解析/复用素材会记录 `last_used_at`。
-- **引用式生成输入**：按项目成员权限从逻辑文件层读取参考素材。
-- **媒体生成**：提交和列出任务使用 `projectId`，按发起人校验查看、取消权限。
-#### 3.9.9 本组新增通用错误码与语义
+#### 3.9.6 错误码与语义
 | 错误码 | HTTP | 含义 |
 | :--- | :--- | :--- |
 | `UNAUTHENTICATED` | 401 | 会话缺失/失效（沿用全站统一语义） |
@@ -1740,7 +1748,6 @@ Web 经 `/api/*` 调用 Java 服务。账号、个人设置、项目、技能、
 | `INVALID_REQUEST` | 400 | 请求体/参数校验失败（含批量删除 items 与 assetIds 不一致） |
 | `VERSION_CONFLICT` / `FILE_VERSION_CONFLICT` | 409 | 乐观锁版本/文件修订号过期 |
 | `IDEMPOTENCY_CONFLICT` | 409 | 同一幂等键被不同请求体使用 |
-| `SCOPE_CHANGED` | 409 | 授权分析的对象/范围在授权时已变化（分析落 `failed`，保留调用计数） |
 | `ASSET_IN_USE` | 409 | 素材被进行中引用阻断删除 |
 | `FILE_TOO_LARGE` | 413 | 上传或生成产物体积超限 |
 | `NOT_FOUND` | 404 | 资源不存在或对调用者不可见（含他人私有素材、非成员项目） |
