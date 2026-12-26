@@ -1,47 +1,38 @@
+import { useQuery } from "@tanstack/react-query";
 import type { NodeMediaValue } from "../../../web/src/nodes/nodeCore/values";
-import type { MediaModel } from "../mediaModels";
-import type { CanvasDocument, CanvasNode } from "./files";
-import { mapMentions, promptOf } from "./mentions";
-import { label } from "./node";
-import { referenceOf } from "./subject";
+import type { MediaModel, MediaMode } from "../mediaModels";
+import { errorText, request, useUser } from "../session";
+import { useCanvas, useEditor } from "./editor";
+import type { CanvasNode } from "./files";
+import { promptOf } from "./mentions";
 
 type Image = { sourceId: string; name: string; file: NodeMediaValue; role: string };
+type Preview = {
+  fields: { prompt: string; mode: MediaMode; images?: {path: string}[]; revision?: string };
+  images: Image[];
+  text: string;
+  problem: string;
+};
 
-// 生成按钮和实时预览消费同一个结果。正文不做正则替换，引用顺序也与连线创建顺序无关。
-export function referenceInput(doc: CanvasDocument, node: CanvasNode, model?: MediaModel) {
-  const input = promptOf(node);
-  const incoming = new Set(doc.edges.filter(edge => edge.target === node.id).map(edge => edge.source));
-  const images: Image[] = [];
-  const positions = new Map<string, number>();
-  const nodes = new Map(doc.nodes.map(item => [item.id, item]));
-  let problem = "";
-  const parsed = mapMentions(input, ({sourceId}, text) => {
-    const source = nodes.get(sourceId);
-    if (!source || text !== "@" + label(source) || (!incoming.delete(sourceId) && !positions.has(sourceId))) {
-      problem ||= "画布引用已失效，请重新选择参考";
-      return text;
-    }
-    const name = label(source);
-    const image = referenceOf(source);
-    if (image?.kind !== "image" || model?.type !== "image") {
-      problem ||= "当前模型尚未适配参考「" + name + "」";
-      return text;
-    }
-    if (!positions.has(sourceId)) {
-      images.push({ sourceId, name, file: image.preview, role: "参考图" });
-      positions.set(sourceId, images.length);
-    }
-    return name + "（图 " + positions.get(sourceId) + "）";
+// 只解析已保存的版本。保存中不复用上个版本的结果，切换文档或模型自动取消旧查询。
+export function useReferenceInput(node: CanvasNode, model: MediaModel | undefined, parameters: object): Preview {
+  const { id } = useUser();
+  const editor = useEditor();
+  const revision = useCanvas(state => state.status === "saved" ? editor.revision() : null);
+  const incoming = useCanvas(state => state.document.edges.some(edge => edge.target === node.id));
+  const { prompt, mentions } = promptOf(node);
+  const enabled = model?.type === "image" && model.protocol !== "comfyui" && !!prompt.trim();
+  const data = { projectId: editor.files.projectId, mediaType: model?.type,
+    providerId: model?.providerId, modelId: model?.modelId, ...parameters,
+    canvasInput: { path: editor.path, revision, nodeId: node.id } };
+  const preview = useQuery({
+    queryKey: ["canvasInput", id, data],
+    queryFn: ({signal}) => request<Preview>({url:"/api/ai/media/preview", method:"POST", data, signal}),
+    enabled: enabled && !!revision,
+    gcTime: 0,
   });
-  if (incoming.size) problem ||= "存在未绑定的连线，请重新选择参考";
-  let mode = "text";
-  if (images.length) {
-    if (images.length === 1 && model?.mode.includes("singleImage")) mode = "singleImage";
-    else if (model?.mode.includes("multiReference")) mode = "multiReference";
-    else problem ||= model?.mode.includes("singleImage")
-      ? "当前模型最多使用 1 张参考图，无法使用「" + images[1].name + "」"
-      : "当前模型不支持参考图「" + images[0].name + "」";
-  }
-  const fields = { prompt: parsed.prompt, mode, ...(images.length ? {images: images.map(image => ({ path: image.file.url }))} : {}) };
-  return { fields, images, problem };
+  if (enabled && revision && preview.data) return preview.data;
+  const problem = enabled ? preview.error ? errorText(preview.error) : "正在核对模型输入…"
+    : incoming || mentions.length ? "当前模型尚未适配该参考" : "";
+  return { fields: {prompt, mode:"text"}, images: [], text: prompt, problem };
 }

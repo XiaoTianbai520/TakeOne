@@ -15,4 +15,4 @@
 
 `generateMediaBatch` 接收 1 到 20 个镜头的 shots，逐项以 mediaType、providerId、modelId、prompt 和对应参数描述。工具先逐项入队并允许并发执行，再逐个等待，结果含 nodeId、status 和 files。自主模式应复用服务端任务提交与终态读取，改用持久化授权和服务端画布操作。
 
-图片镜头可额外传入 mentions，每处均为 {sourceId,start,end}，按 UTF-16 左闭右开标出原文里的 @名称。不要与手工传入的 images 混用。前端用 setPrompt 绑定并建立连线，resolveGeneration 复用 referenceInput，Java 端通过 CanvasInput.verify 复核实际文字和图片列表。扩展模型或主体时应同步检查这两个共享入口。未绑定的 @名称 仍为普通文字。
+图片镜头可额外传入 mentions，每处均为 {sourceId,start,end}，按 UTF-16 左闭右开标出原文里的 @名称。不要与手工传入的 images 混用。前端用 setPrompt 绑定并建立连线。Java 端 GenerationAuthorizationGate 在确认前调用 MediaTaskService.preview，提交时重新执行 CanvasInput.resolve 和供应商输入校验。未绑定的 @名称 仍为普通文字。

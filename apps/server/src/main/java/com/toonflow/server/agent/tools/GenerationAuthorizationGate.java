@@ -4,7 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.toonflow.server.agent.bridge.BridgeModels.QuestionRequest;
 import com.toonflow.server.service.workspacefile.WorkspaceFileService;
-import com.toonflow.server.service.workspacefile.CanvasInput;
+import com.toonflow.server.media.service.MediaTaskService;
 import java.io.IOException;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -37,7 +37,7 @@ public final class GenerationAuthorizationGate {
         }
     }
 
-    public List<Shot> authorize(List<Shot> shots) {
+    public List<Shot> authorize(List<Shot> shots, MediaTaskService tasks) {
         if (context.canvasSession() == null || context.initialCanvasId() == null || context.questionSession() == null
                 || context.readOnly() || shots.isEmpty()) {
             throw new IllegalStateException("请在可编辑的画布中确认生成");
@@ -46,7 +46,7 @@ public final class GenerationAuthorizationGate {
         Object saved = context.canvasSession().call("prepareGeneration", Map.of("shots", cards));
         if (!(saved instanceof String revision) || revision.isBlank()) throw changed();
         verify(shots, revision);
-        List<Shot> submissions = shots.stream().map(shot -> resolve(shot, revision)).toList();
+        List<Shot> submissions = shots.stream().map(shot -> resolve(shot, revision, tasks)).toList();
         String toolId = context.activeToolCallIdSupplier() == null ? null : context.activeToolCallIdSupplier().get();
         var answer = context.questionSession().ask(toolId, new QuestionRequest(
                 "生成确认", "次数仅表示请求的产物数量。", List.of("确认生成", "拒绝"), null, cards));
@@ -60,19 +60,16 @@ public final class GenerationAuthorizationGate {
         return submissions;
     }
 
-    // 仅允许页面提供经统一解析器展开的文字、模式和图片顺序。提交时 CanvasInput 再次按项目权限独立核验。
-    private Shot resolve(Shot shot, String revision) {
+    private Shot resolve(Shot shot, String revision, MediaTaskService tasks) {
         if (!shot.payload().containsKey("mentions")) return shot;
-        Object result = context.canvasSession().call("resolveGeneration", Map.of("nodeId", shot.nodeId()));
-        if (!(result instanceof Map<?, ?> input) || !(input.get("prompt") instanceof String prompt)
-                || !(input.get("mode") instanceof String mode) || !(input.get("images") instanceof List<?> images)) throw changed();
         var payload = new LinkedHashMap<>(shot.payload());
         payload.remove("mentions");
-        payload.put("prompt", prompt);
-        payload.put("mode", mode);
-        payload.put("images", images);
+        payload.putIfAbsent("n", 1);
         payload.put("canvasInput", Map.of("path", context.initialCanvasId(), "revision", revision, "nodeId", shot.nodeId()));
-        CanvasInput.verify(files, mapper, context.userId(), context.projectId(), shot.type(), mapper.valueToTree(payload));
+        var preview = tasks.preview(context.userId(), context.projectId(), shot.type(), mapper.valueToTree(payload));
+        preview.requireReady();
+        preview.fields().properties().forEach(field ->
+                payload.put(field.getKey(), mapper.convertValue(field.getValue(), Object.class)));
         return new Shot(shot.nodeId(), shot.key(), shot.type(), shot.modelLabel(), Map.copyOf(payload));
     }
 

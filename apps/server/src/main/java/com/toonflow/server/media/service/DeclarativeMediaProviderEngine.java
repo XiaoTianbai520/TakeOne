@@ -12,6 +12,7 @@ import com.toonflow.server.entity.AiMediaProvider;
 import com.toonflow.server.mapper.AiMediaProviderMapper;
 import com.toonflow.server.media.entity.MediaGenerationTask;
 import com.toonflow.server.media.service.ComfyUiWorkflowService.ResolvedWorkflowExecution;
+import com.toonflow.server.service.workspacefile.CanvasInput;
 import com.toonflow.server.service.workspacefile.WorkspaceFileService;
 import java.io.IOException;
 import java.net.InetAddress;
@@ -351,7 +352,7 @@ public class DeclarativeMediaProviderEngine {
             }
         }
         AiMediaProvider provider = requireProvider(userId, providerId);
-        if (debugTrace != null && requestPayload.has("revision")
+        if ((debugTrace != null || requestPayload.has("canvasInput")) && requestPayload.has("revision")
                 && !requestPayload.path("revision").asText("").equals(provider.getRevision())) {
             throw new BusinessException(409, "供应商模板已更改，请重新选择 JSON 文件", null);
         }
@@ -986,6 +987,65 @@ public class DeclarativeMediaProviderEngine {
             array.add(item);
         }
         return array;
+    }
+
+    CanvasPreview preview(long userId, String type, JsonNode request, CanvasInput input) {
+        AiMediaProvider provider = requireProvider(userId, request.path("providerId").asText().trim());
+        JsonNode template = parseStoredTemplate(provider);
+        String modelId = request.path("modelId").asText();
+        JsonNode model = findModel(provider.getModels(), modelId);
+        if (model == null || !type.equals(model.path("type").asText())) {
+            throw new BusinessException(400, "模型未配置或与生成类型不匹配", null);
+        }
+        ObjectNode fields = objectMapper.createObjectNode().put("prompt", input.prompt()).put("revision", provider.getRevision());
+        if (!input.images().isEmpty()) {
+            var images = fields.putArray("images");
+            input.images().forEach(image -> images.addObject().put("path", image.file().url()));
+        }
+        var capabilities = MediaInputs.resolve(template, model);
+        int count = input.images().size();
+        if (count == 0) {
+            fields.put("mode", "text");
+        } else {
+            var mode = capabilities.imageMode(count);
+            if (mode == null) {
+                return new CanvasPreview(fields, "", input.images(), CanvasPreview.imageConflict(input, capabilities.maxImages()));
+            }
+            fields.set("mode", mode);
+        }
+        ObjectNode payload = ((ObjectNode) request).deepCopy().setAll(fields);
+        JsonNode endpoint = requireInputs(provider, template, type, payload);
+        String text = previewText(endpoint, payload);
+        return new CanvasPreview(fields, text, input.images(), "");
+    }
+
+    // 与执行共用模板渲染器。只渲染提示词位置，绝不把配置、认证头或整个请求体回显给页面。
+    private String previewText(JsonNode endpoint, JsonNode payload) {
+        var texts = new ArrayList<String>();
+        var vars = new LinkedHashMap<String, Object>();
+        for (String key : List.of("prompt", "modelId", "mediaType", "ratio", "size", "n", "duration",
+                "resolution", "generateAudio", "voice", "sampleRate", "negativePrompt")) {
+            if (payload.has(key)) vars.put(key, objectMapper.convertValue(payload.get(key), Object.class));
+        }
+        vars.put("model", vars.get("modelId"));
+        collectPrompt(endpoint.path("body"), vars, texts);
+        return String.join("\n", texts);
+    }
+
+    private static void collectPrompt(JsonNode node, Map<String, Object> vars, List<String> texts) {
+        if (node.isTextual() && node.textValue().contains("{{prompt}}")) {
+            Matcher placeholders = PLACEHOLDER_PATTERN.matcher(node.textValue());
+            while (placeholders.find()) {
+                if (!vars.containsKey(placeholders.group(1))) {
+                    throw new BusinessException(400, "模板提示词含未适配的变量，无法安全预览", null);
+                }
+            }
+            texts.add(renderString(node.textValue(), vars));
+        } else if ("{{mediaContent}}".equals(node.textValue())) {
+            texts.add((String) vars.get("prompt"));
+        } else {
+            for (JsonNode child : node) collectPrompt(child, vars, texts);
+        }
     }
 
     public String validateHttpInputs(long userId, String type, JsonNode payload) {
