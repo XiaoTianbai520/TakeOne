@@ -147,6 +147,15 @@
 - 助手和交付入口从 `files/open.tsx` 取 `useProjectOpener()`。在当前项目调用 `openFile(path, {id, revision})`，id 为工作区文件身份，revision 为可选的十进制版本字符串。交付记录至少传 id，防止同名重建误开。需要跟踪原文件后续编辑时省略 revision。剧本用 `openNode(canvasPath, nodeId, true)`，省略 true 只定位。当前画布也可用 `useEditor().locate(nodeId)`。
 - `GET /api/workspaces/files/read` 支持可选 expectedFileId、expectedRevision，二进制和 Range 分段使用同一绑定。文本快照返回 fileId、revision、sha256、encoding、text。覆盖写及删除均可同时传 expectedFileId 与 expectedRevision，同名重建也会返回 409 FILE_VERSION_CONFLICT。文件列表和 stat 提供的 id 对应快照的 fileId。用 `bun run test:react:built "-De2e.grep=项目文件"` 复验。
 
+## 换模型与解决输入冲突
+
+原模型不可用时，仍可打开编辑、查看原始参数和提及。选择其他模型前不会自动替换。新模型的参数选项与原值冲突时，在参数区修改，点「确认调整」后一次保存。同一轮内点「取消调整」、关闭或再次换模型都会放弃暂存的参数改动。参考过多时点击原文中的主体，查看或更换为当前画布的另一完整主体。确认更换会同步本镜头里该副本的全部提及、发声选择和连线，其他镜头保留原状。也可以定位回画布，编辑共享的主体副本。
+
+- 原型分支 `codex/64-95-prototype` 对比了折叠预览、结果栏和参数区，采用参数区内联提示，便于对照原文与选项。回归见 `tests/e2e/react/modelSwitch.spec.ts`。
+- #97 恢复时在生成节点 data 写入 `model: JSON.stringify([providerId, modelId])` 和 `modelLabel`，沿用 `prompt`、`mentions` 和扁平参数。将 mentions、speakers 和连线统一映射到新副本 ID。发声选择可从直接参考的已发送专属音色还原。遇到重名只改绑定区间。之后可调用 `replaceSubject(doc, targetId, sourceId, nextId)` 原子更换并重算区间。恢复时无需选用该账号的其他模型或发起任务。
+- `canvas/modelParameters.tsx` 的 `modelParameters(type, model, data, patch)` 返回 values、problems 和 fields。画布图片仅接受模型明确列出的 imageSizes 和 imageRatios。没有选项时用户可选择默认值，确认后省略该参数。
+- #105 自主模式在授权范围内查询当前用户的有效模型，候选模型与参数写入指定画布版本后，传 `canvasInput` 给 `MediaTaskService.preview`。捕获校验错误，并在提交前调用 `CanvasPreview.requireReady()`。冲突时保持输入不变，按授权尝试下一组完整输入或暂停该步骤。成功时使用本次 fields 及确认项，禁止按旧预览编号拼接或截断参考。
+
 ## 视频主体、临时关键帧与发声角色
 
 在图片生成或视频生成的「模型输入预览」核对文字、图片、视频和音频。模型能接收视频时优先使用主体原片。仅支持图片参考的生图模型可由服务器选出代表帧。展开预览，检查画面并选择「确认使用关键帧」才能生成。「放弃提帧」不会调用生成或改变视频主体，可重新查看或换模型。换模型、修改提示词或参考后重新核对。普通助手显示画面并要求「确认使用关键帧并生成」。原型分支 `codex/64-94-prototype` 验证了确认失效与放弃路径。
