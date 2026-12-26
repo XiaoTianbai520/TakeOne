@@ -12,7 +12,7 @@ import java.util.regex.Pattern;
 
 /** 目录与提交共用的 HTTP 输入契约。只允许模板和平台适配器都能表达的完整组合。 */
 record MediaInputs(List<JsonNode> modes, String reason, boolean batch) {
-    private static final Pattern LIMIT = Pattern.compile("(image|video|audio)Reference:([1-9][0-9]?)");
+    private static final Pattern LIMIT = Pattern.compile("(image|video|audio|voice)Reference:([1-9][0-9]?)");
     private static final Set<String> FRAME_MODES = Set.of(
             "singleImage", "startEndRequired", "startFrameOptional", "endFrameOptional");
     private static final Set<String> SERVER_FIELDS = Set.of(
@@ -55,17 +55,26 @@ record MediaInputs(List<JsonNode> modes, String reason, boolean batch) {
         JsonNode declared = model.path("mode");
         if (declared.isMissingNode()) accepted.add(JsonNodeFactory.instance.textNode("text"));
         boolean mart = "apiMart".equals(format);
-        boolean image = type.equals("image") && (mart || format.equals("modelVerseImage"));
-        boolean video = type.equals("video") && (mart || content);
+        boolean supportsSpeech = content && binds(body, "generateAudio")
+                && (model.path("audio").booleanValue() || "optional".equals(model.path("audio").asText()));
         if (declared.isArray()) {
             for (JsonNode mode : declared) {
                 String name = mode.asText();
-                if (name.equals("text")
-                        || image && (name.equals("singleImage") || (name.equals("multiReference") || imageLimit(mode) > 0)
-                                && !(id.equals("gpt-image-2") && !mart))
-                        || video && (FRAME_MODES.contains(name) || validReferenceMode(mode, mart && id.startsWith("wan")))) {
-                    accepted.add(mode);
-                }
+                boolean supported = switch (type) {
+                    case "image" -> {
+                        if (content && mode.isArray()) {
+                            yield validReferenceMode(mode, false) && limit(mode, "audio") == 0 && limit(mode, "voice") == 0;
+                        }
+                        boolean adapter = mart || content || format.equals("modelVerseImage");
+                        boolean batch = name.equals("multiReference") || mode.size() == 1 && imageLimit(mode) > 0;
+                        yield adapter && (name.equals("singleImage") || batch && !(id.equals("gpt-image-2") && !mart));
+                    }
+                    case "video" -> (mart || content) && (FRAME_MODES.contains(name)
+                            || validReferenceMode(mode, mart && id.startsWith("wan"))
+                            && (limit(mode, "voice") == 0 || supportsSpeech));
+                    default -> false;
+                };
+                if (name.equals("text") || supported) accepted.add(mode);
             }
         }
         String reason = accepted.isEmpty() ? "尚无已验证的输入模式"
@@ -86,19 +95,32 @@ record MediaInputs(List<JsonNode> modes, String reason, boolean batch) {
     private static int imageLimit(JsonNode mode) {
         if (mode.asText().equals("singleImage")) return 1;
         if (mode.asText().equals("multiReference")) return Integer.MAX_VALUE;
-        if (!mode.isArray() || mode.size() != 1) return 0;
-        var match = LIMIT.matcher(mode.get(0).asText());
-        return match.matches() && match.group(1).equals("image") ? Integer.parseInt(match.group(2)) : 0;
+        return limit(mode, "image");
+    }
+
+    private static int limit(JsonNode mode, String type) {
+        if (!mode.isArray()) return 0;
+        for (JsonNode spec : mode) {
+            var match = LIMIT.matcher(spec.asText());
+            if (match.matches() && match.group(1).equals(type)) return Integer.parseInt(match.group(2));
+        }
+        return 0;
     }
 
     /** 有多个可用模式时，优先选择足以容纳全部参考的最小一档。 */
-    JsonNode imageMode(int count) {
-        return modes.stream().filter(mode -> imageLimit(mode) >= count)
+    JsonNode referenceMode(String type, int images, int videos, int audios, int voices) {
+        return modes.stream().filter(mode -> (mode.isArray() || "image".equals(type))
+                && imageLimit(mode) >= images && limit(mode, "video") >= videos
+                && limit(mode, "audio") >= audios && limit(mode, "voice") >= voices)
                 .min(java.util.Comparator.comparingInt(MediaInputs::imageLimit)).orElse(null);
     }
 
-    int maxImages() {
-        return modes.stream().mapToInt(MediaInputs::imageLimit).max().orElse(0);
+    int max(String kind) {
+        return modes.stream().mapToInt(mode -> limit(mode, kind)).max().orElse(0);
+    }
+
+    int maxImages(String type) {
+        return modes.stream().filter(mode -> mode.isArray() || "image".equals(type)).mapToInt(MediaInputs::imageLimit).max().orElse(0);
     }
 
     private static boolean validReferenceMode(JsonNode mode, boolean wan) {
@@ -208,13 +230,30 @@ record MediaInputs(List<JsonNode> modes, String reason, boolean batch) {
 
     void requireMatch(String type, JsonNode payload) {
         rejectClaims(payload);
+        if (payload.has("speakers") || payload.has("confirmedFrames") && !payload.has("canvasInput")) {
+            throw unsupported("画布参考");
+        }
         if (!payload.path("prompt").isTextual() || payload.path("prompt").asText().isBlank()
                 || payload.path("prompt").asText().length() > 100000) {
             throw new BusinessException(400, "提示词不能为空或超过 100000 个字符", null);
         }
         int images = count(payload, "images");
+        if (!payload.has("canvasInput")) {
+            for (var ref : payload.path("images")) {
+                if (ref.path("path").asText().startsWith("keyframe:")) throw unsupported("临时关键帧");
+            }
+        }
         int videos = count(payload, "videos");
         int audios = count(payload, "audios");
+        int voices = 0;
+        for (var ref : payload.path("audios")) {
+            if (!ref.has("role")) continue;
+            if (!"reference_voice".equals(ref.path("role").textValue()) || !payload.has("canvasInput")
+                    || !payload.path("generateAudio").isBoolean() || !payload.get("generateAudio").booleanValue()) {
+                throw unsupported("音频用途");
+            }
+            voices++;
+        }
         boolean first = payload.hasNonNull("firstFrame");
         boolean last = payload.hasNonNull("lastFrame");
         JsonNode selection = payload.get("mode");
@@ -235,7 +274,8 @@ record MediaInputs(List<JsonNode> modes, String reason, boolean batch) {
                 default -> !first && !last && images + videos > 0
                         && within(selection == null ? mode : selection, "image", images)
                         && within(selection == null ? mode : selection, "video", videos)
-                        && within(selection == null ? mode : selection, "audio", audios);
+                        && within(selection == null ? mode : selection, "audio", audios - voices)
+                        && within(selection == null ? mode : selection, "voice", voices);
             };
             if (fits) return;
         }
@@ -256,11 +296,6 @@ record MediaInputs(List<JsonNode> modes, String reason, boolean batch) {
     }
 
     private static boolean within(JsonNode mode, String type, int count) {
-        if (count == 0) return true;
-        for (JsonNode spec : mode) {
-            var match = LIMIT.matcher(spec.asText());
-            if (match.matches() && match.group(1).equals(type)) return count <= Integer.parseInt(match.group(2));
-        }
-        return false;
+        return count <= limit(mode, type);
     }
 }

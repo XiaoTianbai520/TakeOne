@@ -6,6 +6,7 @@ import com.toonflow.server.agent.bridge.BridgeModels.QuestionRequest;
 import com.toonflow.server.service.workspacefile.WorkspaceFileService;
 import com.toonflow.server.media.service.MediaTaskService;
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -46,11 +47,19 @@ public final class GenerationAuthorizationGate {
         Object saved = context.canvasSession().call("prepareGeneration", Map.of("shots", cards));
         if (!(saved instanceof String revision) || revision.isBlank()) throw changed();
         verify(shots, revision);
-        List<Shot> submissions = shots.stream().map(shot -> resolve(shot, revision, tasks)).toList();
+        var submissions = new ArrayList<Shot>();
+        var confirmations = new ArrayList<Map<String, Object>>();
+        for (var shot : shots) {
+            var card = new LinkedHashMap<>(shot.card());
+            submissions.add(resolve(shot, revision, tasks, card));
+            confirmations.add(card);
+        }
+        String accept = confirmations.stream().anyMatch(card -> card.containsKey("frames"))
+                ? "确认使用关键帧并生成" : "确认生成";
         String toolId = context.activeToolCallIdSupplier() == null ? null : context.activeToolCallIdSupplier().get();
         var answer = context.questionSession().ask(toolId, new QuestionRequest(
-                "生成确认", "次数仅表示请求的产物数量。", List.of("确认生成", "拒绝"), null, cards));
-        if (Boolean.TRUE.equals(answer.skipped()) || !"确认生成".equals(answer.answer())) {
+                "生成确认", "次数仅表示请求的产物数量。", List.of(accept, "拒绝"), null, confirmations));
+        if (Boolean.TRUE.equals(answer.skipped()) || !accept.equals(answer.answer())) {
             throw new IllegalStateException("用户未授权，未提交生成请求");
         }
         // 先收齐可能尚未自动保存的人工修改，再从已授权的项目文件重新读取，不采信 RPC 传回的正文。
@@ -60,14 +69,21 @@ public final class GenerationAuthorizationGate {
         return submissions;
     }
 
-    private Shot resolve(Shot shot, String revision, MediaTaskService tasks) {
+    private Shot resolve(Shot shot, String revision, MediaTaskService tasks, Map<String, Object> card) {
         if (!shot.payload().containsKey("mentions")) return shot;
         var payload = new LinkedHashMap<>(shot.payload());
         payload.remove("mentions");
-        payload.putIfAbsent("n", 1);
+        payload.remove("speakers");
+        if ("image".equals(shot.type())) payload.putIfAbsent("n", 1);
         payload.put("canvasInput", Map.of("path", context.initialCanvasId(), "revision", revision, "nodeId", shot.nodeId()));
         var preview = tasks.preview(context.userId(), context.projectId(), shot.type(), mapper.valueToTree(payload));
         preview.requireReady();
+        if (!preview.frames().isEmpty()) {
+            card.put("frames", preview.frames());
+            payload.put("confirmedFrames", preview.confirmations());
+        }
+        card.put("references", java.util.stream.Stream.of(preview.images(), preview.videos(), preview.audios())
+                .flatMap(List::stream).map(ref -> ref.name() + " · " + ref.role()).toList());
         preview.fields().properties().forEach(field ->
                 payload.put(field.getKey(), mapper.convertValue(field.getValue(), Object.class)));
         return new Shot(shot.nodeId(), shot.key(), shot.type(), shot.modelLabel(), Map.copyOf(payload));

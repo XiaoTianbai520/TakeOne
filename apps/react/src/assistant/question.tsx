@@ -52,10 +52,15 @@ const fields: Record<string, string> = {
   ratio: "画面比例", size: "分辨率", duration: "时长（秒）", resolution: "分辨率", generateAudio: "音轨",
   sampleRate: "采样率", mode: "模式", voice: "音色", speed: "语速", language: "语种", other: "自定义参数",
   pitch: "音调", volume: "音量", format: "格式", negativePrompt: "反向提示词",
-  mentions: "画布参考", images: "参考图", videos: "参考视频", audios: "参考音频", firstFrame: "首帧", lastFrame: "尾帧",
+  speakers: "发声角色", mentions: "画布参考", images: "参考图", videos: "参考视频", audios: "参考音频", firstFrame: "首帧", lastFrame: "尾帧",
 };
 
 function parameterValue(shot: AgentGeneration, key: string, value: unknown) {
+  if (key === "speakers" && Array.isArray(value) && Array.isArray(shot.parameters.mentions)) {
+    const mentions = shot.parameters.mentions;
+    return value.map(id => mentions.find(item => item.sourceId === id)).filter(Boolean)
+      .map(item => shot.prompt.slice(item.start, item.end)).join("、");
+  }
   if (key === "mentions" && Array.isArray(value)) {
     return value.map(ref => shot.prompt.slice(ref.start, ref.end)).join("、");
   }
@@ -65,6 +70,7 @@ function parameterValue(shot: AgentGeneration, key: string, value: unknown) {
 
 function GenerationQuestion({ assistant, prompt }: { assistant: Assistant; prompt: Prompt }) {
   const { callId } = prompt;
+  const approval = prompt.generation?.some(shot => shot.frames?.length) ? "确认使用关键帧并生成" : "确认生成";
   const sent = useStore(assistant.store, state => state.answers[callId]);
   return <section aria-label="生成确认" className="grid gap-3 rounded-xl border border-border p-3 text-sm">
     <strong>生成确认</strong>
@@ -74,6 +80,12 @@ function GenerationQuestion({ assistant, prompt }: { assistant: Assistant; promp
         <p>{shot.modelLabel} · {shot.providerId} / {shot.modelId}</p>
         {Object.entries(shot.parameters).length ? Object.entries(shot.parameters).map(([key, value]) =>
           <p key={key}>{fields[key] ?? key}　{parameterValue(shot, key, value)}</p>) : <p>模型默认参数</p>}
+        {shot.references?.map((ref,index) => <p key={index} className="text-xs text-muted">{ref}</p>)}
+        {shot.frames?.map(frame => <figure key={frame.sourceId}>
+          <img alt={frame.name + " · 视频关键帧"} className="max-h-36 w-full object-contain"
+            src={"data:image/jpeg;base64," + frame.jpeg} />
+          <figcaption className="text-xs">{frame.name} · 仅本次生图使用关键帧，保留原片</figcaption>
+        </figure>)}
         <details><summary className="cursor-pointer text-muted">提示词原文</summary>
           <p aria-label="提示词原文" className="whitespace-pre-wrap">{shot.prompt}</p>
         </details>
@@ -82,7 +94,7 @@ function GenerationQuestion({ assistant, prompt }: { assistant: Assistant; promp
     <p className="text-xs text-muted">{prompt.question}</p>
     {sent?.error && <p role="alert" className="text-danger">{sent.error}</p>}
     {sent?.result ? <p role="status">{sent.result}</p> : <div className="flex flex-wrap gap-1">
-      <Button size="sm" isDisabled={sent?.busy} onPress={() => void assistant.answer(callId, { answer: "确认生成" })}>确认生成</Button>
+      <Button size="sm" isDisabled={sent?.busy} onPress={() => void assistant.answer(callId, { answer: approval })}>{approval}</Button>
       <Button size="sm" variant="secondary" isDisabled={sent?.busy} onPress={() => void assistant.answer(callId, { answer: "拒绝" })}>拒绝</Button>
       <Button size="sm" variant="ghost" isDisabled={sent?.busy} onPress={() => void assistant.answer(callId, { cancelled: true })}>取消</Button>
     </div>}

@@ -6,10 +6,20 @@ import { useCanvas, useEditor } from "./editor";
 import type { CanvasNode } from "./files";
 import { promptOf } from "./mentions";
 
-type Image = { sourceId: string; name: string; file: NodeMediaValue; role: string };
+type Reference = { sourceId: string; name: string; file: NodeMediaValue; role: string };
 type Preview = {
-  fields: { prompt: string; mode: MediaMode; images?: {path: string}[]; revision?: string };
-  images: Image[];
+  fields: {
+    prompt: string;
+    mode: MediaMode;
+    images?: {path: string}[];
+    videos?: {path: string}[];
+    audios?: {path: string; role?: string}[];
+    revision?: string;
+  };
+  images: Reference[];
+  videos: Reference[];
+  audios: Reference[];
+  frames: {sourceId: string; sha256: string; jpeg: string}[];
   text: string;
   problem: string;
 };
@@ -21,7 +31,7 @@ export function useReferenceInput(node: CanvasNode, model: MediaModel | undefine
   const revision = useCanvas(state => state.status === "saved" ? editor.revision() : null);
   const incoming = useCanvas(state => state.document.edges.some(edge => edge.target === node.id));
   const { prompt, mentions } = promptOf(node);
-  const enabled = model?.type === "image" && model.protocol !== "comfyui" && !!prompt.trim();
+  const enabled = (model?.type === "image" || model?.type === "video" && !!mentions.length) && model.protocol !== "comfyui" && !!prompt.trim();
   const data = { projectId: editor.files.projectId, mediaType: model?.type,
     providerId: model?.providerId, modelId: model?.modelId, ...parameters,
     canvasInput: { path: editor.path, revision, nodeId: node.id } };
@@ -34,5 +44,5 @@ export function useReferenceInput(node: CanvasNode, model: MediaModel | undefine
   if (enabled && revision && preview.data) return preview.data;
   const problem = enabled ? preview.error ? errorText(preview.error) : "正在核对模型输入…"
     : incoming || mentions.length ? "当前模型尚未适配该参考" : "";
-  return { fields: {prompt, mode:"text"}, images: [], text: prompt, problem };
+  return { fields: {prompt, mode:"text"}, images: [], videos: [], audios: [], frames: [], text: prompt, problem };
 }
