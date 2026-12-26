@@ -12,6 +12,7 @@ import com.toonflow.server.entity.AiMediaProvider;
 import com.toonflow.server.mapper.AiMediaProviderMapper;
 import com.toonflow.server.media.entity.MediaGenerationTask;
 import com.toonflow.server.media.service.ComfyUiWorkflowService.ResolvedWorkflowExecution;
+import com.toonflow.server.service.workspacefile.CanvasInput;
 import com.toonflow.server.service.workspacefile.WorkspaceFileService;
 import java.io.IOException;
 import java.net.InetAddress;
@@ -74,6 +75,20 @@ public class DeclarativeMediaProviderEngine {
             ObjectMapper objectMapper,
             boolean allowPrivateNetwork) {
         this(providerMapper, pathSandbox, objectMapper, new MediaNetworkGuard(allowPrivateNetwork), null, null);
+    }
+
+    private AutonomousDispatch autonomousDispatch;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void setAutonomousDispatch(AutonomousDispatch dispatch) {
+        this.autonomousDispatch = dispatch;
+    }
+
+    void authorizeDispatch(MediaGenerationTask task) {
+        if (task != null && MediaTaskService.SOURCE_AGENT.equals(task.getTaskSource())
+                && task.getIdempotencyKey() != null && task.getIdempotencyKey().startsWith("autonomous:")) {
+            autonomousDispatch.claim(task);
+        }
     }
 
     @org.springframework.beans.factory.annotation.Autowired
@@ -351,7 +366,7 @@ public class DeclarativeMediaProviderEngine {
             }
         }
         AiMediaProvider provider = requireProvider(userId, providerId);
-        if (debugTrace != null && requestPayload.has("revision")
+        if ((debugTrace != null || requestPayload.has("canvasInput")) && requestPayload.has("revision")
                 && !requestPayload.path("revision").asText("").equals(provider.getRevision())) {
             throw new BusinessException(409, "供应商模板已更改，请重新选择 JSON 文件", null);
         }
@@ -408,8 +423,8 @@ public class DeclarativeMediaProviderEngine {
         }
 
         HttpResponse<byte[]> submitResp = editImage == null
-                ? sendHttp(method, url, auth, endpoint.get("headers"), renderedBody, vars, provider.getConfig())
-                : sendImage(url, auth, editImage, vars, renderedBody);
+                ? sendHttp(method, url, auth, endpoint.get("headers"), renderedBody, vars, provider.getConfig(), pinnedTask)
+                : sendImage(url, auth, editImage, vars, renderedBody, pinnedTask);
         if (submitResp.statusCode() < 200 || submitResp.statusCode() >= 300) {
             String errText = sanitizeSecrets(new String(submitResp.body(), StandardCharsets.UTF_8), provider.getConfig());
             throw new BusinessException(502, "媒体生成请求失败（HTTP " + submitResp.statusCode() + "）：" + truncate(errText, 500), null);
@@ -466,7 +481,7 @@ public class DeclarativeMediaProviderEngine {
             assets.addObject().put("url", image.path("url").asText()).put("name", "image_" + assets.size());
         }
         var response = sendHttp("POST", checkedRequestUrl(baseUrl, "/seedance2/private-avatar"),
-                auth, null, review, vars, config);
+                auth, null, review, vars, config, null);
         if (response.statusCode() / 100 != 2) throw new BusinessException(502, "参考图审核提交失败", null);
         String id = parseJsonResponse(response.body(), config).at("/data/id").asText("");
         if (id.isBlank()) throw new BusinessException(502, "参考图审核未返回任务 ID", null);
@@ -499,7 +514,7 @@ public class DeclarativeMediaProviderEngine {
 
     private String uploadReference(String url, JsonNode auth, CloudMediaInputs.Media image,
             Map<String, Object> vars, JsonNode config) {
-        HttpResponse<byte[]> response = sendImage(url, auth, image, vars, null);
+        HttpResponse<byte[]> response = sendImage(url, auth, image, vars, null, null);
         if (response.statusCode() / 100 != 2) {
             throw new BusinessException(502, "参考图上传失败（HTTP " + response.statusCode() + "）", null);
         }
@@ -509,7 +524,7 @@ public class DeclarativeMediaProviderEngine {
     }
 
     private HttpResponse<byte[]> sendImage(String url, JsonNode auth, CloudMediaInputs.Media image,
-            Map<String, Object> vars, JsonNode fields) {
+            Map<String, Object> vars, JsonNode fields, MediaGenerationTask task) {
         String boundary = "takeone-" + UUID.randomUUID();
         String name = "image." + image.mime().substring("image/".length());
         String field = fields == null ? "file" : "image";
@@ -533,6 +548,7 @@ public class DeclarativeMediaProviderEngine {
                 HttpRequest.BodyPublishers.ofString(header), HttpRequest.BodyPublishers.ofByteArray(image.bytes()),
                 HttpRequest.BodyPublishers.ofString(footer.toString()))).build();
         try {
+            authorizeDispatch(task);
             return httpClient.send(request, HttpResponse.BodyHandlers.ofByteArray());
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
@@ -567,7 +583,7 @@ public class DeclarativeMediaProviderEngine {
                 throw new BusinessException(499, "媒体生成任务已取消", null);
             }
             HttpResponse<byte[]> resp = sendHttp(method, pollUrl, auth, pollSpec.get("headers"),
-                    null, pollVars, providerConfig);
+                    null, pollVars, providerConfig, null);
             if (resp.statusCode() < 200 || resp.statusCode() >= 300) {
                 throw new BusinessException(502, "轮询任务状态失败（HTTP " + resp.statusCode() + "）", null);
             }
@@ -862,7 +878,8 @@ public class DeclarativeMediaProviderEngine {
             JsonNode headersSpec,
             JsonNode body,
             Map<String, Object> vars,
-            JsonNode providerConfig) {
+            JsonNode providerConfig,
+            MediaGenerationTask task) {
         HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(url))
                 .timeout(Duration.ofMinutes(3));
         applyAuthAndHeaders(builder, authSpec, headersSpec, vars);
@@ -874,7 +891,9 @@ public class DeclarativeMediaProviderEngine {
                 builder.header("Content-Type", "application/json; charset=utf-8");
                 builder.method(method, HttpRequest.BodyPublishers.ofString(jsonStr, StandardCharsets.UTF_8));
             }
-            return httpClient.send(builder.build(), HttpResponse.BodyHandlers.ofByteArray());
+            HttpRequest request = builder.build();
+            authorizeDispatch(task);
+            return httpClient.send(request, HttpResponse.BodyHandlers.ofByteArray());
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
             throw new BusinessException(499, "请求已取消", null);
@@ -986,6 +1005,65 @@ public class DeclarativeMediaProviderEngine {
             array.add(item);
         }
         return array;
+    }
+
+    CanvasPreview preview(long userId, String type, JsonNode request, CanvasInput input) {
+        AiMediaProvider provider = requireProvider(userId, request.path("providerId").asText().trim());
+        JsonNode template = parseStoredTemplate(provider);
+        String modelId = request.path("modelId").asText();
+        JsonNode model = findModel(provider.getModels(), modelId);
+        if (model == null || !type.equals(model.path("type").asText())) {
+            throw new BusinessException(400, "模型未配置或与生成类型不匹配", null);
+        }
+        ObjectNode fields = objectMapper.createObjectNode().put("prompt", input.prompt()).put("revision", provider.getRevision());
+        if (!input.images().isEmpty()) {
+            var images = fields.putArray("images");
+            input.images().forEach(image -> images.addObject().put("path", image.file().url()));
+        }
+        var capabilities = MediaInputs.resolve(template, model);
+        int count = input.images().size();
+        if (count == 0) {
+            fields.put("mode", "text");
+        } else {
+            var mode = capabilities.imageMode(count);
+            if (mode == null) {
+                return new CanvasPreview(fields, "", input.images(), CanvasPreview.imageConflict(input, capabilities.maxImages()));
+            }
+            fields.set("mode", mode);
+        }
+        ObjectNode payload = ((ObjectNode) request).deepCopy().setAll(fields);
+        JsonNode endpoint = requireInputs(provider, template, type, payload);
+        String text = previewText(endpoint, payload);
+        return new CanvasPreview(fields, text, input.images(), "");
+    }
+
+    // 与执行共用模板渲染器。只渲染提示词位置，绝不把配置、认证头或整个请求体回显给页面。
+    private String previewText(JsonNode endpoint, JsonNode payload) {
+        var texts = new ArrayList<String>();
+        var vars = new LinkedHashMap<String, Object>();
+        for (String key : List.of("prompt", "modelId", "mediaType", "ratio", "size", "n", "duration",
+                "resolution", "generateAudio", "voice", "sampleRate", "negativePrompt")) {
+            if (payload.has(key)) vars.put(key, objectMapper.convertValue(payload.get(key), Object.class));
+        }
+        vars.put("model", vars.get("modelId"));
+        collectPrompt(endpoint.path("body"), vars, texts);
+        return String.join("\n", texts);
+    }
+
+    private static void collectPrompt(JsonNode node, Map<String, Object> vars, List<String> texts) {
+        if (node.isTextual() && node.textValue().contains("{{prompt}}")) {
+            Matcher placeholders = PLACEHOLDER_PATTERN.matcher(node.textValue());
+            while (placeholders.find()) {
+                if (!vars.containsKey(placeholders.group(1))) {
+                    throw new BusinessException(400, "模板提示词含未适配的变量，无法安全预览", null);
+                }
+            }
+            texts.add(renderString(node.textValue(), vars));
+        } else if ("{{mediaContent}}".equals(node.textValue())) {
+            texts.add((String) vars.get("prompt"));
+        } else {
+            for (JsonNode child : node) collectPrompt(child, vars, texts);
+        }
     }
 
     public String validateHttpInputs(long userId, String type, JsonNode payload) {

@@ -43,6 +43,8 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.Semaphore;
+import java.util.function.BooleanSupplier;
+import java.util.function.Function;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
@@ -88,6 +90,34 @@ public class MultiAgentOrchestrator {
     /** 并行委派多个独立子任务（JDK 21 虚拟线程 + 工作区级 4 并发信号量限流）。 */
     public List<SubTaskResult> runParallel(OrchestrationScope scope, List<SubTaskSpec> specs) {
         Objects.requireNonNull(scope, "scope 不能为空");
+        return parallel(specs, spec -> executeSingle(scope, spec), scope::isCancelled);
+    }
+
+    /** 自主任务复用同一工作区的并行上限，不创建依赖网页 RPC 的普通会话。 */
+    public List<SubTaskResult> runAutonomous(long userId, String workspace, List<SubTaskSpec> specs,
+            Function<SubTaskSpec, String> execute) {
+        Semaphore permits = semaphoreFor(userId, workspace);
+        return parallel(specs, spec -> {
+            try {
+                permits.acquire();
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+                return new SubTaskResult(spec.name(), spec.role().code(), null, "cancelled", "任务排队已取消", 0);
+            }
+            try {
+                String text = execute.apply(spec);
+                return new SubTaskResult(spec.name(), spec.role().code(), null,
+                        "completed", truncate(text, MAX_RESULT_CHARS), 0);
+            } catch (RuntimeException ex) {
+                return new SubTaskResult(spec.name(), spec.role().code(), null, "error", "子任务未完成，检查步骤详情", 0);
+            } finally {
+                permits.release();
+            }
+        }, () -> false);
+    }
+
+    private List<SubTaskResult> parallel(List<SubTaskSpec> specs, Function<SubTaskSpec, SubTaskResult> execute,
+            BooleanSupplier cancelled) {
         if (specs == null || specs.isEmpty()) {
             return List.of();
         }
@@ -95,7 +125,7 @@ public class MultiAgentOrchestrator {
         try (ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor()) {
             List<Future<SubTaskResult>> futures = new ArrayList<>(specs.size());
             for (SubTaskSpec spec : specs) {
-                futures.add(executor.submit(() -> executeSingle(scope, spec)));
+                futures.add(executor.submit(() -> execute.apply(spec)));
             }
             for (int i = 0; i < futures.size(); i++) {
                 SubTaskSpec spec = specs.get(i);
@@ -110,7 +140,7 @@ public class MultiAgentOrchestrator {
                             ? ex.getCause().getMessage() : "子任务执行失败";
                     results.add(new SubTaskResult(
                             spec.name(), spec.role().code(), null,
-                            scope.isCancelled() ? "cancelled" : "error", msg, 0));
+                            cancelled.getAsBoolean() ? "cancelled" : "error", msg, 0));
                 }
             }
         }

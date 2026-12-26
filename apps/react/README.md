@@ -120,8 +120,16 @@
 
 - 节点保存 data.prompt 原文和 data.mentions 数组，每项为 {sourceId,start,end}。位置为包含 @ 的 UTF-16 左闭右开区间，按原文顺序排列，不重叠。身份是本画布的源节点 ID。无绑定的同名文字永远是普通文字。
 - canvas/mentions.ts 的 promptOf(node)、mapMentions(input, (item,text) => replacement) 读取与改写绑定区间，返回 null 表示删除该次提及。setPrompt(doc,targetId,{prompt,mentions}) 同步输入边。connectReference(doc,sourceId,targetId) 为拖线添加首次提及，disconnect(doc,edgeId) 处理普通和主体断线。rewriteReferences(doc,sourceId,name?,targetId?) 带 name 改名，省略 name 删除对应提及与输出边。上述操作组合在一次 editor.edit(change,true) 中。
-- canvas/referenceInput.ts 的 referenceInput(doc,node,model) 同时提供 fields、images 和 problem。普通图片按首次提及顺序编号，相同副本只提交一次。支持 HTTP 图片模型的 singleImage 或 multiReference，不兼容的参考保留且阻止提交。其他媒体与完整主体由对应模型适配扩展。
-- 有图片参考时 useGenerationTask 在 flush 成功后给 /api/ai/media/tasks 加上 canvasInput:{path,revision,nodeId}，顶层 prompt 为模型收到的文字，images 为按顺序排列的 {path}。CanvasMentions.validate 在画布写入时校验绑定、区间和边，SubjectPlacement.target 在放入时调用 CanvasMentions.rename。MediaTaskService.createTaskRow 使用 CanvasInput.verify 按授权用户、项目和版本核验实际请求，generationSnapshot 从节点取 originalPrompt 和 mentions。任务、历史和个人副本独立持有完整参考的扩展见生成快照工单。
+- CanvasMentions.validate 在画布写入时校验绑定、区间和边，SubjectPlacement.target 在放入时调用 CanvasMentions.rename。
+
+### 图片模型输入预览
+
+「模型输入预览」默认折叠。展开后按实际发送顺序查看文字、图片编号、主体名称和用途。角色、服装等按首次提及展开，主图在前，随后是全部辅助图。多次提及同一副本沿用原编号，不同副本独立编号。图片生成不发送主体音色。原型分支 codex/64-93-prototype 比较了逐行、分组和横排，采用逐行方式以便核对编号和长名称。
+
+- React 的 canvas/referenceInput.ts 提供 useReferenceInput(node, model, parameters)。已保存后调用 POST /api/ai/media/preview，传 projectId、mediaType、providerId、modelId、当前参数及 canvasInput:{path,revision,nodeId}。返回 text 为模板渲染后的提示词，images 为有序的 {sourceId,name,role,file}，problem 非空时不能提交。预览不创建任务或访问供应商。
+- HTTP 图片模型在 modelVerseImage 或 apiMart 适配器中声明 mode，例如 [["imageReference:3"]] 表示至多三张。也可使用 singleImage、multiReference。重复提及仅算一组，超限列出每个来源的数量，全部参考保持原样。
+- 提交采用预览 fields 中的 prompt、mode、images 和供应商模板 revision，另传当前参数。useGenerationTask 先保存恢复标记，再传新版本的 canvasInput。服务端 MediaTaskService.preview 和 createTaskRow 均执行 CanvasInput.resolve 及 DeclarativeMediaProviderEngine.preview。普通助手直接在授权前调用同一预览。服务端重新验证原文、模型能力、文件和顺序，模板变更后不执行过期请求。
+- CanvasInput.data 是生成节点原始资料，sources 为按首次提及排序的完整来源节点，images 只含实际使用项。主体取每个成员的 file，不依赖上游 sourceId。生成快照和独立持有关系使用完整来源，包括未参与生图的音色。测试夹具 tests/e2e/react/modelInput.ts 提供 recordingProvider() 和 dressScene(page, account, baseUrl)，包含共用文件、被换下的上游图片、音色和重复提及。
 
 ## 主体上游更新与断连
 

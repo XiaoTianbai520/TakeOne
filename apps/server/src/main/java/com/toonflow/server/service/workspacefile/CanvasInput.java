@@ -4,16 +4,20 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.toonflow.server.common.BusinessException;
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.StringJoiner;
 
-/** 提交前按持久化的画布版本核对原文、实际图片顺序和绑定，不接受客户端声明的原文。 */
-public final class CanvasInput {
-    private CanvasInput() {}
+/** 在指定画布版本上展开全部绑定。sources 保留完整副本供快照使用，images 只含实际提交项。 */
+public record CanvasInput(JsonNode data, List<JsonNode> sources, String prompt, List<Reference> images) {
+    public record Reference(String sourceId, String name, String role, File file) {}
+    public record File(String url, String mimeType) {}
 
-    public static JsonNode verify(WorkspaceFileService files, ObjectMapper mapper, long userId, long projectId,
-                                  String type, JsonNode request) {
+    public static CanvasInput resolve(WorkspaceFileService files, ObjectMapper mapper, long userId, long projectId,
+                                      String type, JsonNode request) {
         var ref = request.path("canvasInput");
         String path = ref.path("path").textValue();
         String revision = ref.path("revision").textValue();
@@ -30,44 +34,79 @@ public final class CanvasInput {
                     || !document.path("toonflowCanvas").booleanValue()) throw invalid();
             var nodes = CanvasMentions.validate(document);
             var target = nodes.get(id);
-            if (target == null || !"imageGenerationNode".equals(target.path("type").textValue())) throw invalid();
+            if (target == null || !(type + "GenerationNode").equals(target.path("type").textValue())) throw invalid();
             var data = target.path("data");
-            if (data.path("mentions").isEmpty() || !request.path("images").isArray()
-                    || !mapper.createArrayNode().add(request.path("providerId")).add(request.path("modelId"))
-                            .equals(mapper.readTree(data.path("model").asText("")))) throw invalid();
-            String original = data.get("prompt").textValue();
-            var result = new StringBuilder();
-            var images = mapper.createArrayNode();
-            Map<String, Integer> positions = new LinkedHashMap<>();
-            int offset = 0;
-            for (var item : data.get("mentions")) {
-                String sourceId = item.get("sourceId").textValue();
-                var source = nodes.get(sourceId);
-                if (!Set.of("imageNode", "imageGenerationNode").contains(source.path("type").asText(""))) throw invalid();
-                if (!positions.containsKey(sourceId)) {
-                    var output = source.at("/data/outputs/image");
-                    String url = output.at("/value/url").textValue();
-                    if (url == null || !"IMAGE".equals(output.path("dataType").textValue())
-                            || !output.at("/value/mimeType").asText("").startsWith("image/")
-                            || !WorkspaceFileKinds.IMAGE.equals(files.stat(projectId, url, userId).kind())) throw invalid();
-                    images.addObject().put("path", url);
-                    positions.put(sourceId, images.size());
-                }
-                result.append(original, offset, item.get("start").intValue()).append(CanvasMedia.label(source))
-                        .append("（图 ").append(positions.get(sourceId)).append("）");
-                offset = item.get("end").intValue();
+            if (!mapper.createArrayNode().add(request.path("providerId")).add(request.path("modelId"))
+                    .equals(mapper.readTree(data.path("model").asText("")))) throw invalid();
+            if (!data.has("mentions")) {
+                for (var edge : document.path("edges")) if (id.equals(edge.path("target").textValue())) throw invalid();
             }
-            result.append(original, offset, original.length());
-            if (!images.equals(request.get("images")) || !result.toString().equals(request.path("prompt").textValue())) {
-                throw invalid();
+            for (String key : List.of("n", "size", "ratio")) {
+                if (data.has(key) && !data.get(key).equals(request.get(key))) throw invalid();
             }
-            return data;
+            CanvasInput input = expand(data, nodes);
+            for (var file : input.images.stream().map(Reference::file).distinct().toList()) {
+                if (!WorkspaceFileKinds.IMAGE.equals(files.stat(projectId, file.url(), userId).kind())) throw invalid();
+            }
+            return input;
         } catch (IOException ex) {
             throw invalid();
         }
     }
 
-    private static BusinessException invalid() {
-        return new BusinessException(400, "参考图片或模型输入与当前画布不符，请检查提及后再生成", null);
+    private static CanvasInput expand(JsonNode data, Map<String, JsonNode> nodes) {
+        String original = data.path("prompt").textValue();
+        if (original == null || original.isBlank() || original.length() > 100000) throw invalid();
+        var result = new StringBuilder();
+        List<Reference> images = new ArrayList<>();
+        Map<String, String> bindings = new LinkedHashMap<>();
+        int offset = 0;
+        for (var item : data.path("mentions")) {
+            String sourceId = item.get("sourceId").textValue();
+            String text = bindings.computeIfAbsent(sourceId, key -> describe(nodes.get(key), images));
+            result.append(original, offset, item.get("start").intValue()).append(text);
+            if (result.length() > 100000) throw new BusinessException(400, "展开主体后的提示词超过 100000 字", null);
+            offset = item.get("end").intValue();
+        }
+        result.append(original, offset, original.length());
+        return new CanvasInput(data, bindings.keySet().stream().map(nodes::get).toList(), result.toString(), List.copyOf(images));
+    }
+
+    private static String describe(JsonNode source, List<Reference> images) {
+        String id = source.get("id").textValue();
+        String name = CanvasMedia.label(source);
+        String type = source.path("type").asText("");
+        var refs = new StringJoiner("、");
+        String description = "";
+        if ("subjectNode".equals(type)) {
+            var subject = source.at("/data/subject");
+            CanvasSubjects.validateDetails(name, subject);
+            description = subject.get("description").textValue();
+            int i = 0;
+            for (var part : subject.get("images")) {
+                // 始终使用本副本锁定的文件。整份导入没有上游，已有上游也可能已换下原图。
+                images.add(image(id, name, i == 0 ? "主图" : "辅助图 " + i, part.path("file")));
+                refs.add("图 " + images.size());
+                i++;
+            }
+        } else if (Set.of("imageNode", "imageGenerationNode").contains(type)) {
+            var output = source.at("/data/outputs/image");
+            if (!"IMAGE".equals(output.path("dataType").textValue())) throw invalid();
+            images.add(image(id, name, "参考图", output.path("value")));
+            refs.add("图 " + images.size());
+        }
+        if (refs.length() == 0) throw new BusinessException(400, "当前模型尚未适配参考「" + name + "」", null);
+        return name + "（" + refs + (description.isBlank() ? "" : "，" + description) + "）";
+    }
+
+    private static Reference image(String id, String name, String role, JsonNode value) {
+        String url = value.path("url").textValue();
+        String mime = value.path("mimeType").asText("");
+        if (url == null || !mime.startsWith("image/")) throw invalid();
+        return new Reference(id, name, role, new File(url, mime));
+    }
+
+    public static BusinessException invalid() {
+        return new BusinessException(400, "参考图片、参数或模型输入与当前画布不符，请检查后再生成", null);
     }
 }
