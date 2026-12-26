@@ -7,6 +7,7 @@ import type { CanvasNode } from "../canvas/files";
 import { subjectCategories, subjectNameError, type SubjectKind } from "../canvas/subject";
 import { MediaPlayer } from "../media/player";
 import { errorText, queryClient, request, useUser } from "../session";
+import { DeleteButton } from "./deleteButton";
 import { FolderPicker, savedUrl } from "./personal";
 import { PlacementDialog, type ReferenceSelection } from "./placement";
 
@@ -138,6 +139,11 @@ function SubjectDetail({ initial, targetId, close, onAdded }: {
           </div>
         </Modal.Body>
         <Modal.Footer>
+          {!targetId && <DeleteButton label="删除主体" name={item.name} version={item.version}
+            url={url + "/" + item.id} onDeleted={() => {
+              close();
+              void queryClient.invalidateQueries({ queryKey: [savedUrl, "subjects"] });
+            }} />}
           {!targetId && <Button variant="secondary" onPress={() => edit(true)}>移动或改名</Button>}
           <Button onPress={() => place(true)}>添加到画布</Button>
         </Modal.Footer>

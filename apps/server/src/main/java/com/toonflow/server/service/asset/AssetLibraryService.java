@@ -1051,6 +1051,10 @@ public class AssetLibraryService {
                 && row.createdBy() != access.viewerUserId();
         String visibleSourceAssetId = hidePrivateSource ? null : row.sourceAssetId();
         Long visibleSourceVersion = row.sourceVersion();
+        boolean canDelete = "personal".equals(row.scope())
+                ? Objects.equals(row.ownerUserId(), access.viewerUserId())
+                : AssetDeleteService.canDeleteProjectItem(row.origin(), row.createdBy(), access.viewerUserId(),
+                        access.canCurate());
         return new AssetView(row.id(), row.scope(), row.ownerUserId(), row.projectId(), row.origin(), row.status(),
                 row.mediaType(),
                 row.displayName(), row.mimeType(), row.sizeBytes(), row.width(), row.height(), row.durationMs(),
@@ -1061,7 +1065,7 @@ public class AssetLibraryService {
                 "personal".equals(row.scope()) && "copied".equals(row.origin()) && row.sourceAssetId() == null
                         ? null : parseJsonOrNull(row.generationMetadataJson()), row.hasWorkflow(), base + "/content",
                 hasThumbnail ? base + "/thumbnail" : null, hasPreview ? base + "/preview" : null,
-                new Capabilities(!row.privateUpload(), true, !row.privateUpload() && access.canCurate(row),
+                new Capabilities(!row.privateUpload(), canDelete, !row.privateUpload() && access.canCurate(row),
                         "personal".equals(row.scope()), isProjectCopy),
                 AssetLibraryCodec.iso(state.lastUsedAt()));
     }
