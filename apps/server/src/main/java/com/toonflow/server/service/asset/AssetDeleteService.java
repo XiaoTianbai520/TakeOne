@@ -263,7 +263,6 @@ public class AssetDeleteService {
             AssetRow latest = repository.findAsset(assetId);
             boolean gone = latest == null || latest.deletedAt() != null;
             if (after != null && "consumed".equals(after.status()) && gone) {
-                cleanupAssetObjects(latest == null ? row : latest);
                 inputGuard.cleanupEligibleObjects();
                 return deletedResult(assetId, true);
             }
@@ -275,7 +274,6 @@ public class AssetDeleteService {
             }
             throw be(409, "素材已被其他操作修改，请刷新后重试", "VERSION_CONFLICT");
         }
-        cleanupAssetObjects(row);
         inputGuard.cleanupEligibleObjects();
         return deletedResult(row.id(), false);
     }
@@ -479,19 +477,6 @@ public class AssetDeleteService {
     private long count(String sql, Map<String, ?> params) {
         Long value = jdbc.queryForObject(sql, params, Long.class);
         return value == null ? 0L : value;
-    }
-
-    private void cleanupAssetObjects(AssetRow row) {
-        for (String key : new String[] {row.objectKey(), row.thumbnailKey(), row.previewKey()}) {
-            if (key == null || key.isBlank()) {
-                continue;
-            }
-            try {
-                storage.delete(key);
-            } catch (RuntimeException exception) {
-                log.warn("删除素材 {} 的对象清理失败: {}", row.id(), exception.getClass().getSimpleName());
-            }
-        }
     }
 
     private static AssetDeleteResult deletedResult(String assetId, boolean replayed) {

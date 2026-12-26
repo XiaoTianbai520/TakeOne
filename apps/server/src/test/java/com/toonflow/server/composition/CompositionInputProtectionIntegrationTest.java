@@ -187,7 +187,7 @@ class CompositionInputProtectionIntegrationTest extends AbstractServerIntegratio
         assertThat(bean(ObjectStorage.class).exists(oldKey)).isTrue();
 
         // 原件获得新内容（v2，红色 320x180），但副本尚未更新。
-        replaceSourceContent(sourceId, newRedVideo, 320, 180, 1000L, "video/mp4");
+        replaceSourceContent(sourceId, newRedVideo);
 
         String blockerId = startBlocker(m);
         try {
@@ -210,25 +210,21 @@ class CompositionInputProtectionIntegrationTest extends AbstractServerIntegratio
             AssetRow copyV2 = bean(AssetRepository.class).findAsset(copyId);
             assertThat(copyV2.version()).isEqualTo(2L);
             assertThat(copyV2.objectKey()).isNotEqualTo(oldKey);
-            assertThat(copyV2.objectKey()).contains("/v2/");
+            assertThat(assetRaw(alice, sourceId)).isEqualTo(newRedVideo);
             assertThat(bean(ObjectStorage.class).exists(oldKey)).as("旧输入对象在合成活跃期间不得被清理").isTrue();
             assertThat(bean(ObjectStorage.class).exists(copyV2.objectKey())).isTrue();
             assertThat(queryString("SELECT object_key FROM composition_input WHERE job_id = '" + q(jobId)
                     + "' AND asset_id = '" + copyId + "'")).isEqualTo(oldKey);
             assertThat(queryLong("SELECT asset_version FROM composition_input WHERE job_id = '" + q(jobId)
                     + "' AND asset_id = '" + copyId + "'")).isEqualTo(1L);
-            assertThat(queryLong("SELECT count(*) FROM asset_stale_object WHERE asset_id = '" + copyId
-                    + "' AND asset_version = 1")).isEqualTo(1L);
 
             // 更新幂等重放：不产生新版本、不重复写对象/重复登记延迟清理。
-            int keysAfterUpdate = assetObjectKeys(copyId).size();
+            int keysAfterUpdate = bean(ObjectStorage.class).list("assets/").size();
             TestHttp.Response updateReplay = updateFromSource(alice, copyId, 1L, 2L, "upd-" + m);
             assertThat(updateReplay.status()).as(updateReplay.raw()).isEqualTo(200);
             assertThat(updateReplay.data().path("version").asLong()).isEqualTo(2L);
             assertThat(updateReplay.data().path("sha256").asText()).isEqualTo(sha256(newRedVideo));
-            assertThat(assetObjectKeys(copyId)).hasSize(keysAfterUpdate);
-            assertThat(queryLong("SELECT count(*) FROM asset_stale_object WHERE asset_id = '" + copyId + "'"))
-                    .isEqualTo(1L);
+            assertThat(bean(ObjectStorage.class).list("assets/")).hasSize(keysAfterUpdate);
             assertThat(bean(ObjectStorage.class).exists(oldKey)).isTrue();
 
             releaseBlocker(blockerId, m);
@@ -259,9 +255,6 @@ class CompositionInputProtectionIntegrationTest extends AbstractServerIntegratio
             assertThat(bean(ObjectStorage.class).exists(copyV2.objectKey())).isTrue();
             assertThat(assetRaw(alice, copyId)).isEqualTo(newRedVideo);
             assertThat(bean(AssetRepository.class).findAsset(copyId).sha256()).isEqualTo(sha256(newRedVideo));
-            assertThat(assetObjectKeys(copyId)).hasSize(1);
-            assertThat(queryLong("SELECT count(*) FROM asset_stale_object WHERE asset_id = '" + copyId + "'"))
-                    .isZero();
             assertThat(queryLong("SELECT count(*) FROM composition_input WHERE job_id = '" + q(jobId)
                     + "' AND released_at IS NOT NULL")).isEqualTo(1L);
 
@@ -354,7 +347,7 @@ class CompositionInputProtectionIntegrationTest extends AbstractServerIntegratio
             assertThat(deleted.status()).as(deleted.raw()).isEqualTo(200);
             assertThat(deleted.data().path("deleted").asBoolean()).isTrue();
             assertThat(alice.request("GET", "/api/asset-library/assets/" + copyId, null).status()).isEqualTo(404);
-            assertThat(assetObjectKeys(copyId)).isEmpty();
+            assertThat(assetRaw(alice, sourceId)).isEqualTo(oldBlueVideo);
         } finally {
             releaseBlockerQuietly(blockerId);
         }
@@ -424,7 +417,7 @@ class CompositionInputProtectionIntegrationTest extends AbstractServerIntegratio
             assertThat(count("SELECT count(*) FROM composition_job WHERE request_json::text LIKE '%" + copyId + "%'"))
                     .isZero();
             assertThat(alice.request("GET", "/api/asset-library/assets/" + copyId, null).status()).isEqualTo(404);
-            assertThat(assetObjectKeys(copyId)).isEmpty();
+            assertThat(assetRaw(alice, sourceId)).isEqualTo(oldBlueVideo);
         } finally {
             pool.shutdownNow();
             if (lockConnection != null) {
@@ -451,7 +444,7 @@ class CompositionInputProtectionIntegrationTest extends AbstractServerIntegratio
         String copyId = copyAsset(alice, sourceId, projectId, "race-upd-copy-" + m).path("id").asText();
         AssetRow copyV1 = bean(AssetRepository.class).findAsset(copyId);
         String oldKey = copyV1.objectKey();
-        replaceSourceContent(sourceId, newRedVideo, 320, 180, 1000L, "video/mp4");
+        replaceSourceContent(sourceId, newRedVideo);
 
         String blockerId = startBlocker(m);
         Connection gate = null;
@@ -502,10 +495,9 @@ class CompositionInputProtectionIntegrationTest extends AbstractServerIntegratio
             assertThat(done.path("status").asText()).as(done.toString()).isEqualTo("succeeded");
             assertThat(done.path("result").path("width").asInt()).isEqualTo(160);
             assertThat(done.path("result").path("height").asInt()).isEqualTo(90);
-            assertThat(assetRaw(alice, copyId)).isEqualTo(newRedVideo);
             awaitTrue("终态后旧版本对象应被清理", 20_000,
                     () -> !bean(ObjectStorage.class).exists(oldKey));
-            assertThat(assetObjectKeys(copyId)).hasSize(1);
+            assertThat(assetRaw(alice, copyId)).isEqualTo(newRedVideo);
         } finally {
             pool.shutdownNow();
             if (gate != null) {
@@ -532,7 +524,7 @@ class CompositionInputProtectionIntegrationTest extends AbstractServerIntegratio
         String copyId = copyAsset(alice, sourceId, projectId, "cancel-copy-" + m).path("id").asText();
         AssetRow copyV1 = bean(AssetRepository.class).findAsset(copyId);
         String oldKey = copyV1.objectKey();
-        replaceSourceContent(sourceId, newRedVideo, 320, 180, 1000L, "video/mp4");
+        replaceSourceContent(sourceId, newRedVideo);
 
         String blockerId = startBlocker(m);
         try {
@@ -569,9 +561,8 @@ class CompositionInputProtectionIntegrationTest extends AbstractServerIntegratio
             assertThat(count("SELECT count(*) FROM asset_item WHERE generation_task_id = '" + q(jobId) + "'"))
                     .isZero();
             assertThat(assetRaw(alice, copyId)).isEqualTo(newRedVideo);
-            assertThat(assetObjectKeys(copyId)).hasSize(1);
 
-            // 取消后保护释放：正常确认删除副本成功且清理新版本对象。
+            // 取消后保护释放：正常确认删除副本成功，原件仍保留新版本。
             TestHttp.Response pre = alice.request("POST",
                     "/api/asset-library/assets/" + copyId + "/delete-confirmation", null);
             assertThat(pre.status()).as(pre.raw()).isEqualTo(200);
@@ -580,7 +571,7 @@ class CompositionInputProtectionIntegrationTest extends AbstractServerIntegratio
             TestHttp.Response deleted = deleteAsset(alice, copyId, pre.data().path("expectedVersion").asLong(), true,
                     pre.data().path("token").asText());
             assertThat(deleted.status()).as(deleted.raw()).isEqualTo(200);
-            assertThat(assetObjectKeys(copyId)).isEmpty();
+            assertThat(assetRaw(alice, sourceId)).isEqualTo(newRedVideo);
         } finally {
             releaseBlockerQuietly(blockerId);
         }
@@ -594,7 +585,7 @@ class CompositionInputProtectionIntegrationTest extends AbstractServerIntegratio
         AssetRow copyV1 = bean(AssetRepository.class).findAsset(copyId);
         String oldKey = copyV1.objectKey();
         // 原件内容变为可用的新视频（v2），供副本更新后使用；旧副本仍是损坏内容。
-        replaceSourceContent(sourceId, newRedVideo, 320, 180, 1000L, "video/mp4");
+        replaceSourceContent(sourceId, newRedVideo);
 
         String blockerId = startBlocker(m);
         try {
@@ -617,10 +608,7 @@ class CompositionInputProtectionIntegrationTest extends AbstractServerIntegratio
                     () -> !bean(ObjectStorage.class).exists(oldKey));
             assertThat(queryLong("SELECT count(*) FROM composition_input WHERE job_id = '" + q(jobId)
                     + "' AND released_at IS NOT NULL")).isEqualTo(1L);
-            assertThat(queryLong("SELECT count(*) FROM asset_stale_object WHERE asset_id = '" + copyId + "'"))
-                    .isZero();
             assertThat(assetRaw(alice, copyId)).isEqualTo(newRedVideo);
-            assertThat(assetObjectKeys(copyId)).hasSize(1);
 
             TestHttp.Response pre = alice.request("POST",
                     "/api/asset-library/assets/" + copyId + "/delete-confirmation", null);
@@ -630,7 +618,7 @@ class CompositionInputProtectionIntegrationTest extends AbstractServerIntegratio
             TestHttp.Response deleted = deleteAsset(alice, copyId, pre.data().path("expectedVersion").asLong(), true,
                     pre.data().path("token").asText());
             assertThat(deleted.status()).as(deleted.raw()).isEqualTo(200);
-            assertThat(assetObjectKeys(copyId)).isEmpty();
+            assertThat(assetRaw(alice, sourceId)).isEqualTo(newRedVideo);
         } finally {
             releaseBlockerQuietly(blockerId);
         }
@@ -921,16 +909,6 @@ class CompositionInputProtectionIntegrationTest extends AbstractServerIntegratio
         return holder.get();
     }
 
-    private void exec(String sqlText) throws Exception {
-        sql(statement -> {
-            try {
-                statement.execute(sqlText);
-            } catch (Exception exception) {
-                throw new IllegalStateException(exception);
-            }
-        });
-    }
-
     /** 统计其它连接中当前处于锁等待且语句包含指定片段的会话数（仅用于并发测试编排）。 */
     private long dbLockWaitCount(String fragment) {
         try (Connection connection = remoteInstance().open();
@@ -948,19 +926,17 @@ class CompositionInputProtectionIntegrationTest extends AbstractServerIntegratio
         }
     }
 
-    private List<String> assetObjectKeys(String assetId) {
-        return bean(ObjectStorage.class).list("assets/projects/" + projectId + "/" + assetId + "/").stream()
-                .map(ObjectStorage.StoredObjectEntry::key).sorted().toList();
-    }
-
-    /** 模拟原件内容更新（#54 落地前的测试夹具）：替换原件对象字节并同步元数据/版本。 */
-    private void replaceSourceContent(String sourceId, byte[] newBytes, int width, int height, long durationMs,
-            String mimeType) throws Exception {
-        AssetRow row = bean(AssetRepository.class).findAsset(sourceId);
-        bean(ObjectStorage.class).putBytes(row.objectKey(), newBytes, mimeType);
-        exec("UPDATE asset_item SET size_bytes = " + newBytes.length + ", sha256 = '" + sha256(newBytes)
-                + "', width = " + width + ", height = " + height + ", duration_ms = " + durationMs + ", version = "
-                + (row.version() + 1) + " WHERE id = '" + sourceId + "'");
+    /** 经正式更新接口切换内容。不可在原键上覆盖已共享文件。 */
+    private void replaceSourceContent(String sourceId, byte[] newBytes) throws Exception {
+        String path = "/api/asset-library/assets/" + sourceId + "/content-updates";
+        TestHttp.Response created = alice.request("POST", path, Map.of("expectedVersion", 1L,
+                "fileName", "source.mp4", "mimeType", "video/mp4", "sizeBytes", newBytes.length,
+                "idempotencyKey", "update-" + sourceId));
+        assertThat(created.status()).as(created.raw()).isEqualTo(200);
+        assertThat(raw(alice, "PUT", created.dataText("uploadUrl"), newBytes, "video/mp4", Map.of()).status())
+                .isEqualTo(200);
+        TestHttp.Response completed = alice.request("POST", path + "/" + created.dataText("uploadId") + "/complete", null);
+        assertThat(completed.status()).as(completed.raw()).isEqualTo(200);
     }
 
     // ------------------------------------------------------------- media helpers

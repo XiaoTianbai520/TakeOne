@@ -1442,39 +1442,15 @@ public class AssetLibraryService {
             return toView(existing, targetAccess);
         }
         ensureStorageReady();
-        UUID copyUuid = UUID.randomUUID();
-        String copyId = copyUuid.toString();
+        verifySourceObjects(source);
+        String copyId = UUID.randomUUID().toString();
         Long targetProjectId = personalTarget ? null : targetAccess.projectId();
-        String newOriginal = StorageObjectKeys.original(targetAccess.scope(),
-                personalTarget ? userId : null, targetProjectId, copyUuid, 1L);
-        String newThumbnail = source.thumbnailKey() == null ? null
-                : StorageObjectKeys.thumbnail(targetAccess.scope(),
-                        personalTarget ? userId : null, targetProjectId, copyUuid, 1L);
-        String newPreview = source.previewKey() == null ? null
-                : StorageObjectKeys.preview(targetAccess.scope(),
-                        personalTarget ? userId : null, targetProjectId, copyUuid, 1L);
-        List<String> writtenKeys = new ArrayList<>();
-        try {
-            storage.copy(source.objectKey(), newOriginal, source.mimeType());
-            writtenKeys.add(newOriginal);
-            if (newThumbnail != null) {
-                storage.copy(source.thumbnailKey(), newThumbnail, "image/png");
-                writtenKeys.add(newThumbnail);
-            }
-            if (newPreview != null) {
-                storage.copy(source.previewKey(), newPreview, "image/png");
-                writtenKeys.add(newPreview);
-            }
-        } catch (RuntimeException exception) {
-            discardQuietly(writtenKeys);
-            throw translateCopyFailure(exception);
-        }
         OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
         Long sourceProjectId = "project".equals(source.scope()) ? source.projectId() : null;
         AssetRow copyRow = new AssetRow(copyId, targetAccess.scope(),
                 personalTarget ? userId : null, targetProjectId, "copied", source.mediaType(),
-                targetName, source.mimeType(), source.sizeBytes(), newOriginal, newThumbnail, newPreview,
-                source.sha256(), source.width(), source.height(), source.durationMs(), targetFolderId,
+                targetName, source.mimeType(), source.sizeBytes(), source.objectKey(), source.thumbnailKey(),
+                source.previewKey(), source.sha256(), source.width(), source.height(), source.durationMs(), targetFolderId,
                 "[]", false, true, "ready", 1L, source.id(),
                 source.version(), sourceProjectId, source.scope(), userId, null, now, source.generationTaskId(),
                 source.generationMetadataJson(), snapshotJson != null, userId, now, now, null, null);
@@ -1498,39 +1474,28 @@ public class AssetLibraryService {
                 }
                 lockAssetName(targetAccess, targetFolderId, targetName);
                 assertNoAssetNameConflict(targetAccess, targetFolderId, targetName, null, now);
+                lockCopySource(userId, source, targetAccess);
                 repository.insertCopiedAssetWithGeneration(copyRow, source.generationMetadataJson(), snapshotJson);
                 result[0] = copyRow;
             });
-        } catch (RuntimeException exception) {
-            discardQuietly(writtenKeys);
-            if (exception instanceof BusinessException business) {
-                throw business;
-            }
-            if (exception instanceof DuplicateKeyException
-                    || exception instanceof DataIntegrityViolationException) {
-                AssetRow raced = personalTarget
-                        ? repository.findActivePersonalAssetCopy(userId, source.id(), targetName)
-                        : repository.findActiveProjectAssetCopy(targetProjectId, source.id(), targetName);
-                if (raced != null) {
-                    if (snapshotJson != null) {
-                        repository.updateWorkflowSnapshotIfAbsent(raced.id(), snapshotJson);
-                        AssetRow refreshed = repository.findAsset(raced.id());
-                        if (refreshed != null) {
-                            raced = refreshed;
-                        }
+        } catch (DataIntegrityViolationException exception) {
+            AssetRow raced = personalTarget
+                    ? repository.findActivePersonalAssetCopy(userId, source.id(), targetName)
+                    : repository.findActiveProjectAssetCopy(targetProjectId, source.id(), targetName);
+            if (raced != null) {
+                if (snapshotJson != null) {
+                    repository.updateWorkflowSnapshotIfAbsent(raced.id(), snapshotJson);
+                    AssetRow refreshed = repository.findAsset(raced.id());
+                    if (refreshed != null) {
+                        raced = refreshed;
                     }
-                    return toView(raced, targetAccess);
                 }
-                throw be(409, "请求与现有数据冲突，请重试", "CONFLICT");
+                return toView(raced, targetAccess);
             }
-            throw translateCopyFailure(exception);
+            throw be(409, "请求与现有数据冲突，请重试", "CONFLICT");
         }
         if (result[0] == null) {
-            discardQuietly(writtenKeys);
             throw be(500, "保存生成产物失败", "SAVE_FAILED");
-        }
-        if (!copyId.equals(result[0].id())) {
-            discardQuietly(writtenKeys);
         }
         return toView(loadReadyAsset(result[0].id()), targetAccess);
     }
@@ -1803,8 +1768,7 @@ public class AssetLibraryService {
      *
      * <p>规则：调用者必须能读取来源（个人仅本人；项目仅成员），且是目标项目成员；目标项目已存在同一来源的
      * 活动副本时幂等返回该副本；来源本身已属于目标项目时直接返回原素材（稳定 ID 引用，不生成新素材）。
-     * 内容先以服务端 copy 写入目标项目独立对象键（不与来源共享对象键/生命周期），再在事务内串行查重并插入元数据；
-     * 冲突或失败时清理本次写入的对象。从个人素材复制出的副本不向其他成员暴露来源素材 ID。</p>
+     * 在锁定来源的事务内创建独立记录，共享不可变文件。个人副本不向其他成员暴露来源素材 ID。</p>
      */
     public AssetView copyAssetToProject(long userId, String rawAssetId, CopyAssetRequest request) {
         CopyAssetRequest body = request == null ? new CopyAssetRequest(null, null) : request;
@@ -1840,33 +1804,13 @@ public class AssetLibraryService {
             }
         }
         ensureStorageReady();
-        UUID copyUuid = UUID.randomUUID();
-        String copyId = copyUuid.toString();
-        String newOriginal = StorageObjectKeys.original("project", null, targetProjectId, copyUuid, 1L);
-        String newThumbnail = source.thumbnailKey() == null ? null
-                : StorageObjectKeys.thumbnail("project", null, targetProjectId, copyUuid, 1L);
-        String newPreview = source.previewKey() == null ? null
-                : StorageObjectKeys.preview("project", null, targetProjectId, copyUuid, 1L);
-        List<String> writtenKeys = new ArrayList<>();
-        try {
-            storage.copy(source.objectKey(), newOriginal, source.mimeType());
-            writtenKeys.add(newOriginal);
-            if (newThumbnail != null) {
-                storage.copy(source.thumbnailKey(), newThumbnail, "image/png");
-                writtenKeys.add(newThumbnail);
-            }
-            if (newPreview != null) {
-                storage.copy(source.previewKey(), newPreview, "image/png");
-                writtenKeys.add(newPreview);
-            }
-        } catch (RuntimeException exception) {
-            discardQuietly(writtenKeys);
-            throw translateCopyFailure(exception);
-        }
+        verifySourceObjects(source);
+        String copyId = UUID.randomUUID().toString();
         OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
         Long sourceProjectId = "project".equals(source.scope()) ? source.projectId() : null;
         AssetRow copyRow = new AssetRow(copyId, "project", null, targetProjectId, "copied", source.mediaType(),
-                source.displayName(), source.mimeType(), source.sizeBytes(), newOriginal, newThumbnail, newPreview,
+                source.displayName(), source.mimeType(), source.sizeBytes(), source.objectKey(),
+                source.thumbnailKey(), source.previewKey(),
                 source.sha256(), source.width(), source.height(), source.durationMs(), null, "[]", false, true,
                 "ready", 1L, source.id(), source.version(), sourceProjectId, source.scope(), userId, null, now,
                 null, null, false, userId, now, now, null, null);
@@ -1876,6 +1820,7 @@ public class AssetLibraryService {
                 CopyOperationRow operation = new CopyOperationRow(0L, userId, key, "copy", source.id(),
                         targetProjectId, copyId, 1L, 1L, source.version(), now);
                 transactionTemplate.executeWithoutResult(status -> {
+                    lockCopySource(userId, source, targetAccess);
                     repository.insertCopiedAsset(copyRow);
                     repository.insertCopyOperation(operation);
                 });
@@ -1888,34 +1833,59 @@ public class AssetLibraryService {
                         result[0] = existing;
                         return;
                     }
+                    lockCopySource(userId, source, targetAccess);
                     repository.insertCopiedAsset(copyRow);
                     result[0] = copyRow;
                 });
             }
-        } catch (RuntimeException exception) {
-            discardQuietly(writtenKeys);
-            if (exception instanceof DuplicateKeyException
-                    || exception instanceof DataIntegrityViolationException) {
-                if (key != null) {
-                    CopyOperationRow raced = repository.findCopyOperation(userId, key);
-                    if (raced != null) {
-                        return replayCopy(raced, targetProjectId, source.id(), targetAccess);
-                    }
-                } else {
-                    AssetRow raced = repository.findActiveAssetCopy(targetProjectId, source.id());
-                    if (raced != null) {
-                        return toView(raced, targetAccess);
-                    }
+        } catch (DataIntegrityViolationException exception) {
+            if (key != null) {
+                CopyOperationRow raced = repository.findCopyOperation(userId, key);
+                if (raced != null) {
+                    return replayCopy(raced, targetProjectId, source.id(), targetAccess);
                 }
-                throw be(409, "请求与现有数据冲突，请重试", "CONFLICT");
+            } else {
+                AssetRow raced = repository.findActiveAssetCopy(targetProjectId, source.id());
+                if (raced != null) {
+                    return toView(raced, targetAccess);
+                }
             }
-            throw translateCopyFailure(exception);
-        }
-        if (!copyId.equals(result[0].id())) {
-            // 并发复制已由另一请求落库：清理本次多余对象，返回已存在副本。
-            discardQuietly(writtenKeys);
+            throw be(409, "请求与现有数据冲突，请重试", "CONFLICT");
         }
         return toView(loadReadyAsset(result[0].id()), targetAccess);
+    }
+
+    /** 存储探测在事务外执行；版本锁保证最终提交的仍是这组已验证对象。 */
+    void verifySourceObjects(AssetRow source) {
+        try {
+            if (storage.head(source.objectKey()).size() != source.sizeBytes()) {
+                throw be(409, "原件内容与记录不符，请检查来源", "SOURCE_UNAVAILABLE");
+            }
+            if (source.thumbnailKey() != null) {
+                storage.head(source.thumbnailKey());
+            }
+            if (source.previewKey() != null) {
+                storage.head(source.previewKey());
+            }
+        } catch (RuntimeException exception) {
+            throw translateCopyFailure(exception);
+        }
+    }
+
+    /**
+     * 新引用只能从持有共享行锁的有效来源创建。锁一直持有到目标记录提交，因此清理器一旦
+     * 观察到没有任何已提交引用，就不可能再有合法的新引用指向这个不可变键。
+     */
+    void lockCopySource(long userId, AssetRow source, Access target) {
+        repository.lockAssetsForShare(List.of(source.id()));
+        AssetRow current = loadReadyAsset(source.id());
+        authorizeAssetRead(current, userId);
+        authorizeScope(userId, target.scope(), target.projectId());
+        if (current.version() != source.version() || !current.objectKey().equals(source.objectKey())
+                || !Objects.equals(current.thumbnailKey(), source.thumbnailKey())
+                || !Objects.equals(current.previewKey(), source.previewKey())) {
+            throw be(409, "原件已有更新版本，请刷新后重新确认", "SOURCE_VERSION_CONFLICT");
+        }
     }
 
     private AssetView replayCopy(CopyOperationRow operation, long targetProjectId, String sourceAssetId,
@@ -1943,16 +1913,6 @@ public class AssetLibraryService {
         }
         log.warn("复制素材到项目失败: {}", exception.getClass().getSimpleName());
         return be(502, "对象存储暂不可用", "STORAGE_UNAVAILABLE");
-    }
-
-    private void discardQuietly(List<String> keys) {
-        for (String key : keys) {
-            try {
-                storage.delete(key);
-            } catch (RuntimeException exception) {
-                log.warn("清理复制素材的残留对象失败: {}", exception.getClass().getSimpleName());
-            }
-        }
     }
 
     // ------------------------------------------------------------------ folders

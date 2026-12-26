@@ -41,6 +41,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import javax.imageio.ImageIO;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
@@ -255,24 +256,24 @@ class AssetCopyUpdateIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(fetchSameOrigin(bob, "/api/asset-library/assets/" + copyId + "/content")).isEqualTo(bytesA);
         assertThat(projectAssetIds(alice, p1)).containsExactly(copyId);
 
-        // 原件对象不可用：已有副本仍可读（独立对象），再次复制失败且不留半成品
-        ObjectStorage storage = bean(ObjectStorage.class);
-        storage.delete(srcRow.objectKey());
+        // 原件记录指向不可用对象时，不能从错误指针创建新副本。已授权副本仍能读取当时的文件。
+        bean(JdbcTemplate.class).update("UPDATE asset_item SET object_key = ? WHERE id = ?",
+                "assets/missing-original/" + m, srcId);
         assertThat(api(bob, "GET", "/api/asset-library/assets/" + copyId + "/raw", null, null).body())
                 .isEqualTo(bytesA);
         assertThat(fetchSameOrigin(bob, "/api/asset-library/assets/" + copyId + "/content")).isEqualTo(bytesA);
         assertThat(followPresigned(bob, "/api/asset-library/assets/" + copyId + "/thumbnail").status()).isEqualTo(200);
         assertError(copyAsset(alice, srcId, p1, "copy-unavailable-" + m), 409, "SOURCE_UNAVAILABLE");
         assertThat(projectAssetIds(alice, p1)).containsExactly(copyId);
-        assertThat(projectObjectKeys(p1)).hasSize(3);
+        assertThat(projectObjectKeys(p1)).isEmpty();
 
-        // 中途失败（原件已拷贝、缩略图缺失）：清理已写入的新对象，项目里无任何半成品记录
+        // 缩略图缺失：拒绝新建引用，项目里无任何半成品记录
         byte[] bytesC = png(40, 40, new Color(20, 160, 90));
         JsonNode src2 = upload(alice, "personal", null, "个人第三张-" + m + ".png", "image/png", bytesC, "image/png");
         String src2Id = src2.path("id").asText();
         int before = projectObjectKeys(p1).size();
-        exec("UPDATE asset_item SET thumbnail_key = 'assets/missing-thumb/"
-                + src2Id + "' WHERE id = '" + src2Id + "'");
+        bean(JdbcTemplate.class).update("UPDATE asset_item SET thumbnail_key = ? WHERE id = ?",
+                "assets/missing-thumb/" + src2Id, src2Id);
         assertError(copyAsset(alice, src2Id, p1, "copy-midfail-" + m), 409, "SOURCE_UNAVAILABLE");
         assertThat(projectAssetIds(alice, p1)).containsExactly(copyId);
         assertThat(projectObjectKeys(p1)).hasSize(before);
@@ -282,7 +283,7 @@ class AssetCopyUpdateIntegrationTest extends AbstractServerIntegrationTest {
         assertOk(deleted);
         assertError(copyAsset(alice, src2Id, p1, "copy-deleted-" + m), 404, "ASSET_NOT_FOUND");
         assertThat(projectAssetIds(alice, p1)).containsExactly(copyId);
-        assertThat(projectObjectKeys(p1)).hasSize(3);
+        assertThat(projectObjectKeys(p1)).isEmpty();
     }
 
     // ------------------------------------------------------------------ 用例 2：复制授权与作用域规则
@@ -359,6 +360,35 @@ class AssetCopyUpdateIntegrationTest extends AbstractServerIntegrationTest {
     }
 
     // ------------------------------------------------------------------ 用例 3：主动更新（个人原件 → 项目副本）
+
+    @Test
+    void simultaneousRetriesApplyOneSourceUpdateAndKeepOneReadableVersion() throws Exception {
+        long target = createProject(alice, "重复更新");
+        String name = "重复更新-" + marker() + ".png";
+        byte[] first = png(64, 48, Color.BLUE);
+        byte[] second = png(72, 54, Color.RED);
+        String source = upload(alice, "personal", null, name, "image/png", first, "image/png").path("id").asText();
+        String copy = copyAsset(alice, source, target, "copy-" + source).json().path("data").path("id").asText();
+        updateOriginalContent(alice, source, 1L, name, second, "image/png", "original-" + source);
+        CountDownLatch go = new CountDownLatch(1);
+        try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            List<Future<HttpResult>> retries = new ArrayList<>();
+            for (int i = 0; i < 4; i++) {
+                retries.add(pool.submit(() -> {
+                    go.await();
+                    return updateFromSource(alice, copy, 1L, 2L, "update-" + copy);
+                }));
+            }
+            go.countDown();
+            for (var retry : retries) {
+                HttpResult response = retry.get(30, TimeUnit.SECONDS);
+                assertOk(response);
+                assertThat(response.json().path("data").path("version").asLong()).isEqualTo(2L);
+            }
+        }
+        assertThat(raw(alice, copy)).isEqualTo(second);
+        assertThat(raw(alice, source)).isEqualTo(second);
+    }
 
     @Test
     void updateCopyUsesNewSourceContentKeepsTargetIdAndSurvivesFailures() throws Exception {
@@ -467,13 +497,12 @@ class AssetCopyUpdateIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(getAsset(carol, copy2Id).path("version").asLong()).isEqualTo(1L);
         assertError(updateFromSource(alice, copy1Id, 1L, 3L, updateKey), 409, "IDEMPOTENCY_KEY_CONFLICT");
 
-        // 存储失败（原件缩略图缺失，原件本体已克隆后才失败）：旧版本仍可读，新对象被清理
+        // 存储失败（来源指向缺失的缩略图）：旧版本仍可读，新对象被清理
         AssetRepository.AssetRow srcRow = bean(AssetRepository.class).findAsset(srcId);
         int objectsBeforeFail = assetObjectKeys(p1, copy1Id).size();
-        assertThat(objectsBeforeFail).isEqualTo(3); // 更新成功后旧版本对象被替换清理，只保留当前版本 3 个对象
+        assertThat(objectsBeforeFail).isZero(); // 更新只切换引用
         String missingThumb = "assets/missing-thumb/" + m;
-        exec("UPDATE asset_item SET thumbnail_key = '" + missingThumb
-                + "' WHERE id = '" + srcId + "'");
+        bean(JdbcTemplate.class).update("UPDATE asset_item SET thumbnail_key = ? WHERE id = ?", missingThumb, srcId);
         assertError(updateFromSource(alice, copy1Id, 2L, 2L, "u-storagefail-" + m), 409, "SOURCE_UNAVAILABLE");
         assertThat(getAsset(alice, copy1Id).path("version").asLong()).isEqualTo(2L);
         assertThat(raw(alice, copy1Id)).isEqualTo(bytesB);
@@ -481,17 +510,17 @@ class AssetCopyUpdateIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(followPresigned(bob, "/api/asset-library/assets/" + copy1Id + "/thumbnail").status()).isEqualTo(200);
         assertThat(assetObjectKeys(p1, copy1Id)).hasSize(objectsBeforeFail);
 
-        // 原件本体也不可用（移走对象）：更新失败，现有副本仍可读
-        bean(ObjectStorage.class).delete(srcRow.objectKey());
+        // 原件本体也不可用（错误指针）：更新失败，现有副本仍可读
+        bean(JdbcTemplate.class).update("UPDATE asset_item SET object_key = ? WHERE id = ?",
+                "assets/missing-original/" + m, srcId);
         assertError(updateFromSource(alice, copy1Id, 2L, 2L, "u-missing-" + m), 409, "SOURCE_UNAVAILABLE");
         assertThat(getAsset(alice, copy1Id).path("version").asLong()).isEqualTo(2L);
         assertThat(raw(bob, copy1Id)).isEqualTo(bytesB);
         assertThat(assetObjectKeys(p1, copy1Id)).hasSize(objectsBeforeFail);
 
         // 恢复原件对象后可再次更新成功（v3）；随后删除原件，再更新被拒绝且现有副本不变
-        exec("UPDATE asset_item SET thumbnail_key = '" + srcRow.thumbnailKey()
-                + "' WHERE id = '" + srcId + "'");
-        bean(ObjectStorage.class).putBytes(srcRow.objectKey(), bytesB, "image/png");
+        bean(JdbcTemplate.class).update("UPDATE asset_item SET thumbnail_key = ?, object_key = ? WHERE id = ?",
+                srcRow.thumbnailKey(), srcRow.objectKey(), srcId);
         HttpResult updated3 = updateFromSource(alice, copy1Id, 2L, 2L, "u-ok3-" + m);
         assertOk(updated3);
         assertThat(updated3.json().path("data").path("id").asText()).isEqualTo(copy1Id);
@@ -648,9 +677,9 @@ class AssetCopyUpdateIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(finalView.path("sha256").asText()).isEqualTo(sha256(bytesF));
         assertThat(raw(bob, copyId)).isEqualTo(bytesF);
         assertThat(fetchSameOrigin(bob, "/api/asset-library/assets/" + copyId + "/content")).isEqualTo(bytesF);
-        // 只保留胜者当前版本的 3 个对象：旧版本对象与失败尝试写入的对象都已清理
-        assertThat(objectsBeforeRace).isEqualTo(3);
-        assertThat(assetObjectKeys(p2, copyId)).hasSize(3);
+        // 更新只引用胜者当前版本的对象，不产生额外写入。
+        assertThat(objectsBeforeRace).isZero();
+        assertThat(assetObjectKeys(p2, copyId)).isEmpty();
         // 被移出来源项目的 bob 仍可读目标项目里的副本（副本独立于来源授权）
         HttpResult bobRaw = api(bob, "GET", "/api/asset-library/assets/" + copyId + "/raw", null, null);
         assertOk(bobRaw);

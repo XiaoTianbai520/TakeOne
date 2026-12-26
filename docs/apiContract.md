@@ -1636,11 +1636,14 @@ Web 经 `/api/*` 调用 Java 服务。账号、个人设置、项目、技能、
    - 令牌已被使用但素材仍在（并发占用等）→ `409 DELETE_CONFIRMATION_CONSUMED`；
    - `expectedVersion` 与当前版本不一致 → `409 VERSION_CONFLICT`（不删除）；
    - 有阻断引用 → `409 ASSET_IN_USE`（附 `blocking` 列表，不删除）；
-   - 成功 → `200 AssetDeleteResult { id, deleted: true, replayed: false }`；级联清理该素材的整理建议/决策等关联并删除对象存储内容（软删元数据 + 对象清理）。**同一令牌成功后的重放**返回 `200 { id, deleted: true, replayed: true }`（幂等，不会二次删除）；并发场景下只有一个请求真正执行删除。
+   - 成功 → `200 AssetDeleteResult { id, deleted: true, replayed: false }`；级联清理该素材的整理建议和决策，解除本条记录的文件引用。只有最后一份有效引用解除后才回收文件，失败会重试。**同一令牌成功后的重放**返回 `200 { id, deleted: true, replayed: true }`（幂等，不会二次删除）；并发场景下只有一个请求真正执行删除。
 3. `POST /api/asset-library/assets/{id}/delete-confirmation/{token}/cancel` — 用户取消确认，幂等作废令牌并保留全部内容与引用。响应 `DeleteCancelResult { assetId, cancelled, alreadyCancelled, expired }`；重复取消返回 `alreadyCancelled=true`；已过期返回 `expired=true`。
 
-##### 3.9.1.5 复制与来源更新（#26/#28）
-- `POST /api/asset-library/assets/{id}/copy` — 将个人/项目素材复制为项目内副本。请求体 `CopyAssetRequest { targetProjectId, idempotencyKey? }`；`Idempotency-Key` 请求头可替代 body 的 `idempotencyKey`。需要目标项目 `editor` 及以上角色。显式幂等键：同键同请求重放返回同一副本，同键不同请求 `409 IDEMPOTENCY_CONFLICT`；缺省幂等键时按目标项目内活动副本自然去重。响应 `AssetView`（含 `sourceAssetId/sourceVersion/sourceProjectId` 来源信息）。
+##### 3.9.1.5 复制与来源更新（#26/#28/#66）
+
+跨空间保存、复制和从来源更新均按业务记录检查来源读取权与目标写入权。各记录拥有独立 ID 和版本，可以共用不可变的原件、缩略图与预览图。对象键不能代替素材 ID 发起下载或复制。删除账号或项目、删除素材或替换内容均保留其他记录和在途合成使用的文件。
+
+- `POST /api/asset-library/assets/{id}/copy` — 将个人/项目素材复制为项目内副本。请求体 `CopyAssetRequest { targetProjectId, idempotencyKey? }`；`Idempotency-Key` 请求头可替代 body 的 `idempotencyKey`。需要目标项目 `editor` 及以上角色。显式幂等键：同键同请求重放返回同一副本，同键不同请求 `409 IDEMPOTENCY_KEY_CONFLICT`；缺省幂等键时按目标项目内活动副本自然去重。响应 `AssetView`（含 `sourceAssetId/sourceVersion/sourceProjectId` 来源信息）。
 - `POST /api/asset-library/assets/{id}/update-from-source` — 用原件当前内容更新副本。请求体 `UpdateFromSourceRequest { expectedVersion, sourceVersion?, idempotencyKey? }`：`expectedVersion` 为副本乐观锁版本，`sourceVersion` 为调用方确认看到的原件版本（传入时服务端拒绝过期版本，`409 SOURCE_VERSION_CONFLICT`；副本版本过期 `409 VERSION_CONFLICT`）；`Idempotency-Key` 头或 body 键均可用，语义同上。响应更新后的 `AssetView`。
 
 ##### 3.9.1.6 文件夹与标签

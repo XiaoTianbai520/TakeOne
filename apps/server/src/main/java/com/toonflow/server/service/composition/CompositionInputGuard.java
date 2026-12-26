@@ -1,8 +1,6 @@
 package com.toonflow.server.service.composition;
 
 import com.toonflow.server.storage.ObjectStorage;
-import java.time.OffsetDateTime;
-import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -22,9 +20,7 @@ import org.springframework.transaction.PlatformTransactionManager;
  * 标记在同一事务内完成。素材删除/更新在持有对应 {@code asset_item} 行锁时调用本服务：</p>
  * <ul>
  *   <li>删除：{@link #isAssetInUse(String)} / {@link #countActiveReferencesForAsset(String)} 阻止活跃引用期间删除；</li>
- *   <li>更新：{@link #isVersionProtected(String, long, String)} 判断旧版本内容是否仍被占用；若被占用，
- *       在更新事务内调用 {@link #deferReplacedObjects(String, long, String, String, String, String)}
- *       登记延迟清理，避免清理活跃合成仍需读取的旧对象。</li>
+ *   <li>更新和删除：release_asset_objects 触发器与引用变更在同一事务内登记旧文件，包含级联删除。</li>
  * </ul>
  *
  * <p>延迟对象由 {@link #cleanupEligibleObjects()} 在作业终态释放、素材删除或并发补偿时清理：仅删除
@@ -77,7 +73,7 @@ public class CompositionInputGuard {
 
     /**
      * 旧版本内容（资产 ID + 版本号 + 对象键）是否受活跃合成保护。
-     * 素材更新服务在切换当前内容指针前/持锁事务中调用，为 true 时应改用延迟清理而非立即删除旧对象。
+     * 只反映合成使用情况。回收时还必须检查其他素材和任务引用。
      */
     public boolean isVersionProtected(String assetId, long assetVersion, String objectKey) {
         return isAssetVersionInUse(assetId, assetVersion) || isObjectKeyInUse(objectKey);
@@ -126,38 +122,7 @@ public class CompositionInputGuard {
                 """, Map.of("value", assetId), Long.class);
     }
 
-    // ------------------------------------------------------------------ 延迟清理登记与收敛
-
-    /**
-     * 在当前更新事务内登记被替换的旧版本对象。必须由已持有 {@code asset_item} 行锁的调用方在同一事务调用，
-     * 以便保护检查与登记原子生效；{@code ON CONFLICT DO NOTHING} 保证幂等重试不重复登记。
-     */
-    public void deferReplacedObjects(String assetId, long assetVersion, String originalKey, String thumbnailKey,
-            String previewKey, String reason) {
-        String safeReason = "deleted".equals(reason) ? "deleted" : "updated";
-        OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
-        deferOne(assetId, assetVersion, originalKey, "original", safeReason, now);
-        deferOne(assetId, assetVersion, thumbnailKey, "thumbnail", safeReason, now);
-        deferOne(assetId, assetVersion, previewKey, "preview", safeReason, now);
-    }
-
-    private void deferOne(String assetId, long assetVersion, String objectKey, String role, String reason,
-            OffsetDateTime now) {
-        if (objectKey == null || objectKey.isBlank()) {
-            return;
-        }
-        jdbc.update("""
-                INSERT INTO asset_stale_object (object_key, asset_id, asset_version, role, reason, created_at)
-                VALUES (:objectKey, :assetId, :assetVersion, :role, :reason, :now)
-                ON CONFLICT (object_key) DO NOTHING
-                """, new MapSqlParameterSource()
-                .addValue("objectKey", objectKey)
-                .addValue("assetId", assetId)
-                .addValue("assetVersion", assetVersion)
-                .addValue("role", role)
-                .addValue("reason", reason)
-                .addValue("now", now));
-    }
+    // ------------------------------------------------------------------ 延迟清理
 
     /**
      * 清理当前满足条件的延迟旧对象：不再被 queued/running 合成引用（按精确对象键或资产版本），
@@ -177,20 +142,7 @@ public class CompositionInputGuard {
                 List<StaleObjectRow> rows = transactionTemplate.execute(status -> jdbc.query("""
                         SELECT s.object_key, s.asset_id, s.asset_version
                         FROM asset_stale_object s
-                        WHERE NOT EXISTS (
-                            SELECT 1 FROM composition_input ci
-                            JOIN composition_job cj ON cj.id = ci.job_id
-                            WHERE cj.status IN ('queued', 'running')
-                              AND (ci.object_key = s.object_key
-                                   OR (ci.asset_id = s.asset_id AND ci.asset_version = s.asset_version))
-                        )
-                        AND NOT EXISTS (
-                            SELECT 1 FROM asset_item a
-                            WHERE a.status = 'ready' AND a.deleted_at IS NULL
-                              AND (a.object_key = s.object_key
-                                   OR a.thumbnail_key = s.object_key
-                                   OR a.preview_key = s.object_key)
-                        )""" + exclusion + """
+                        WHERE NOT EXISTS (SELECT 1 FROM live_asset_object WHERE object_key = s.object_key)""" + exclusion + """
 
                         ORDER BY s.object_key
                         LIMIT 100
@@ -207,20 +159,7 @@ public class CompositionInputGuard {
                         transactionTemplate.executeWithoutResult(status -> jdbc.update("""
                                 DELETE FROM asset_stale_object s
                                 WHERE s.object_key = :key
-                                  AND NOT EXISTS (
-                                      SELECT 1 FROM composition_input ci
-                                      JOIN composition_job cj ON cj.id = ci.job_id
-                                      WHERE cj.status IN ('queued', 'running')
-                                        AND (ci.object_key = s.object_key
-                                             OR (ci.asset_id = s.asset_id AND ci.asset_version = s.asset_version))
-                                  )
-                                  AND NOT EXISTS (
-                                      SELECT 1 FROM asset_item a
-                                      WHERE a.status = 'ready' AND a.deleted_at IS NULL
-                                        AND (a.object_key = s.object_key
-                                             OR a.thumbnail_key = s.object_key
-                                             OR a.preview_key = s.object_key)
-                                  )
+                                  AND NOT EXISTS (SELECT 1 FROM live_asset_object WHERE object_key = s.object_key)
                                 """, Map.of("key", row.objectKey())));
                     } catch (RuntimeException exception) {
                         skippedKeys.add(row.objectKey());

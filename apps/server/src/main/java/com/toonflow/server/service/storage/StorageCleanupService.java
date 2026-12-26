@@ -1,11 +1,13 @@
 package com.toonflow.server.service.storage;
 
 import com.toonflow.server.common.BusinessException;
+import com.toonflow.server.service.composition.CompositionInputGuard;
 import com.toonflow.server.storage.ObjectStorage;
 import com.toonflow.server.storage.StorageExceptions;
 import com.toonflow.server.storage.StorageObjectKeys;
 import com.toonflow.server.storage.StorageProperties;
 import java.time.OffsetDateTime;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -25,11 +27,14 @@ public class StorageCleanupService {
     private static final String SCOPE_PERSONAL = "personal";
 
     private final JdbcTemplate jdbc;
+    private final CompositionInputGuard inputGuard;
     private final ObjectStorage storage;
     private final StorageProperties properties;
     private final ReentrantLock[] locks = new ReentrantLock[LOCK_STRIPES];
 
-    public StorageCleanupService(JdbcTemplate jdbc, ObjectStorage storage, StorageProperties properties) {
+    public StorageCleanupService(JdbcTemplate jdbc, ObjectStorage storage, StorageProperties properties,
+            CompositionInputGuard inputGuard) {
+        this.inputGuard = inputGuard;
         this.jdbc = jdbc;
         this.storage = storage;
         this.properties = properties;
@@ -71,10 +76,6 @@ public class StorageCleanupService {
                 WHERE a.project_id = ?
                 """);
         registerCompositionStaging(projectId);
-        jdbc.update("""
-                DELETE FROM asset_stale_object
-                WHERE asset_id IN (SELECT id FROM asset_item WHERE project_id = ?)
-                """, projectId);
         jdbc.update("""
                 DELETE FROM asset_workflow_reuse
                 WHERE asset_id::text IN (SELECT id FROM asset_item WHERE project_id = ?)
@@ -118,10 +119,6 @@ public class StorageCleanupService {
                 FROM asset_content_update u
                 WHERE u.uploader_user_id = ?
                 """);
-        jdbc.update("""
-                DELETE FROM asset_stale_object
-                WHERE asset_id IN (SELECT id FROM asset_item WHERE scope = 'personal' AND owner_user_id = ?)
-                """, userId);
     }
 
     /** 账号已删除后的清理重试：personal 任务与其名下已删除项目的 project 任务一并重试，任一失败仍返回 424。 */
@@ -240,6 +237,7 @@ public class StorageCleanupService {
         lock.lock();
         try {
             cleanLocked(scope, id);
+            inputGuard.cleanupEligibleObjects();
         } finally {
             lock.unlock();
         }
@@ -261,7 +259,7 @@ public class StorageCleanupService {
                 failure = exception;
             }
             try {
-                storage.deletePrefix(action.prefix());
+                cleanPrefix(action.prefix());
             } catch (RuntimeException exception) {
                 if (failure == null) {
                     failure = exception;
@@ -295,6 +293,27 @@ public class StorageCleanupService {
         }
     }
 
+    private void cleanPrefix(String prefix) {
+        if (!prefix.startsWith("assets/")) {
+            storage.deletePrefix(prefix);
+            return;
+        }
+        // 归属已删除，但其前缀内的文件仍可能被其他业务记录引用。重试时重新计算保护集合。
+        var live = new HashSet<>(jdbc.queryForList(
+                "SELECT object_key FROM live_asset_object WHERE starts_with(object_key, ?)", String.class, prefix));
+        if (live.isEmpty()) {
+            storage.deletePrefix(prefix);
+            // 归属已删除且该前缀不再有有效引用。批量清理成功后，避免逐对象重复请求存储。
+            jdbc.update("DELETE FROM asset_stale_object WHERE starts_with(object_key, ?)", prefix);
+            return;
+        }
+        for (var object : storage.list(prefix)) {
+            if (!live.contains(object.key())) {
+                storage.delete(object.key());
+            }
+        }
+    }
+
     private static String safeErrorCode(RuntimeException failure) {
         if (failure instanceof StorageExceptions.StorageUnavailableException unavailable) {
             String code = unavailable.code();
@@ -313,6 +332,7 @@ public class StorageCleanupService {
 
     @Scheduled(initialDelay = 15000, fixedDelay = 15000)
     public void retryPending() {
+        inputGuard.cleanupEligibleObjects();
         var pending = jdbc.query("""
                 SELECT scope, scope_id FROM storage_cleanup_action WHERE retry_at <= now()
                 GROUP BY scope, scope_id ORDER BY min(retry_at), scope, scope_id LIMIT 100

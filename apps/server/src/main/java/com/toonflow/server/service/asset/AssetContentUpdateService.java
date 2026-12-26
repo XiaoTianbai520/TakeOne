@@ -43,8 +43,8 @@ import org.springframework.transaction.support.TransactionTemplate;
  *
  * <p>流程与首次上传一致：创建短时预签名更新会话 → 客户端 PUT 暂存 → 完成时服务端严格校验真实类型、
  * 大小与摘要 → 生成新版本独立尝试对象 → 在持有 {@code asset_item} 行锁的事务内 CAS 切换内容指针并登记幂等。
- * 既有项目副本拥有独立对象键，不会自动同步；旧对象仅在未被活跃合成引用时于提交后尽力清理，
- * 被保护时通过 {@link CompositionInputGuard#deferReplacedObjects} 延迟到合成终态释放后再删除。</p>
+ * 既有项目副本保留原版本，不会自动同步。
+ * 事务内登记释放的旧对象，待所有引用解除后回收。</p>
  */
 @Service
 public class AssetContentUpdateService {
@@ -79,7 +79,7 @@ public class AssetContentUpdateService {
         }
         AssetRow asset = library.loadReadyAsset(rawAssetId);
         library.authorizeAssetRead(asset, userId);
-        // 项目副本保留独立对象与来源版本，修改副本内容必须走「从原件更新」以维持溯源真实性。
+        // 项目副本保留独立引用与来源版本，修改副本内容必须走「从原件更新」以维持溯源真实性。
         if ("copied".equals(asset.origin()) || asset.sourceAssetId() != null) {
             throw be(400, "项目副本请使用从原件更新", "CANNOT_UPDATE_COPY_CONTENT");
         }
@@ -289,9 +289,7 @@ public class AssetContentUpdateService {
         String thumbnailKey = null;
         String previewKey = null;
         List<String> written = new ArrayList<>();
-        boolean[] deferredCleanup = {false};
         boolean[] replayed = {false};
-        List<String> oldKeys = new ArrayList<>();
         final String finalMime = actualMime;
         final String finalMediaType = actualMediaType;
         final String finalSha256 = sha256;
@@ -366,16 +364,6 @@ public class AssetContentUpdateService {
                 if (updated == 0) {
                     throw be(409, "素材版本已变化，请刷新后重试", "VERSION_CONFLICT");
                 }
-                // #53：旧版本对象仍被活跃合成引用时延迟清理，避免清理排队/运行中合成仍需读取的内容。
-                if (inputGuard.isVersionProtected(locked.id(), locked.version(), locked.objectKey())) {
-                    inputGuard.deferReplacedObjects(locked.id(), locked.version(), locked.objectKey(),
-                            locked.thumbnailKey(), locked.previewKey(), "updated");
-                    deferredCleanup[0] = true;
-                } else {
-                    addIfKey(oldKeys, locked.objectKey());
-                    addIfKey(oldKeys, locked.thumbnailKey());
-                    addIfKey(oldKeys, locked.previewKey());
-                }
                 if (repository.markContentUpdateCompleted(update.id(), finalSize, finalMime, finalMediaType,
                         finalSha256, commitNow) == 0) {
                     throw be(409, "内容更新会话状态已变化，请重试", "UPLOAD_NOT_PENDING");
@@ -393,11 +381,7 @@ public class AssetContentUpdateService {
             return currentView(asset.id(), access);
         }
         cleanupStaging(update);
-        if (deferredCleanup[0]) {
-            inputGuard.cleanupEligibleObjects();
-        } else {
-            deleteQuietly(oldKeys);
-        }
+        inputGuard.cleanupEligibleObjects();
         return currentView(asset.id(), access);
     }
 
@@ -505,12 +489,6 @@ public class AssetContentUpdateService {
                 log.warn("清理内容更新对象失败 key 尾段={}: {}", key.substring(key.lastIndexOf('/') + 1),
                         exception.getClass().getSimpleName());
             }
-        }
-    }
-
-    private static void addIfKey(List<String> keys, String key) {
-        if (key != null && !key.isBlank()) {
-            keys.add(key);
         }
     }
 

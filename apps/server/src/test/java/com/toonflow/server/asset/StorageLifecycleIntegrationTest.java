@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import com.toonflow.server.common.BusinessException;
+import com.toonflow.server.service.composition.CompositionInputGuard;
 import com.toonflow.server.service.storage.StorageCleanupService;
 import com.toonflow.server.storage.ObjectStorage;
 import com.toonflow.server.storage.StorageExceptions;
@@ -18,6 +19,7 @@ import java.io.UncheckedIOException;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Proxy;
 import java.net.URI;
+import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
@@ -28,6 +30,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
@@ -62,6 +65,116 @@ class StorageLifecycleIntegrationTest extends AbstractServerIntegrationTest {
         storage = bean(ObjectStorage.class);
         properties = bean(StorageProperties.class);
         jdbc = bean(JdbcTemplate.class);
+    }
+
+    @Test
+    void sharedImageSurvivesRemovalOfItsOriginalProjectUntilLastCopyIsDeleted() throws Exception {
+        assumeTrue(storageConfigured());
+        TestHttp owner = register("shared_owner", PASSWORD);
+        Object[] guest = registerNamed("shared_editor", PASSWORD);
+        TestHttp editor = (TestHttp) guest[0];
+        long source = createProject(owner, "来源");
+        long destination = createProject(owner, "已分享");
+        addMember(owner, destination, (String) guest[1], "editor");
+        String original = upload(owner, source, "frame.png", "image/png", PNG_1X1);
+        String assets = "/api/asset-library/assets/";
+        assertThat(editor.request("GET", assets + original + "/raw", null).status()).isIn(403, 404);
+        assertThat(editor.request("POST", assets + original + "/copy",
+                Map.of("targetProjectId", destination)).status()).isIn(403, 404);
+
+        String key = storage.list("assets/projects/" + source + "/").stream().map(ObjectStorage.StoredObjectEntry::key)
+                .filter(value -> value.endsWith("/original")).findFirst().orElseThrow();
+        String forged = assets + URLEncoder.encode(key, StandardCharsets.UTF_8);
+        assertThat(editor.request("GET", forged + "/raw", null).status()).isIn(400, 403, 404);
+        assertThat(editor.request("POST", forged + "/copy", Map.of("targetProjectId", destination)).status())
+                .isIn(400, 403, 404);
+
+        String copy = copyToProject(owner, original, destination);
+        assertThat(copy).isNotEqualTo(original);
+        assertThat(copyToProject(owner, original, destination)).isEqualTo(copy);
+        assertThat(storage.list("assets/projects/" + destination + "/")).as("副本复用不可变原图和衍生图").isEmpty();
+        assertThat(owner.request("DELETE", "/api/workspaces/projects/" + source, null).status()).isEqualTo(200);
+        assertThat(storage.list("assets/projects/" + source + "/")).hasSize(3);
+        assertDownload(editor, copy, PNG_1X1);
+        assertThat(admin.request("GET", assets + copy + "/raw", null).status()).isIn(403, 404);
+        assertThat(owner.request("DELETE", "/api/workspaces/projects/" + destination, null).status()).isEqualTo(200);
+        assertThat(storage.list("assets/projects/" + source + "/")).isEmpty();
+    }
+
+    @Test
+    void concurrentReplaceDeleteAndCopyRetainAuthorizedAudioAndRetryFailedCleanup() throws Exception {
+        assumeTrue(storageConfigured());
+        TestHttp owner = register("audio_owner", PASSWORD);
+        Object[] guest = registerNamed("audio_editor", PASSWORD);
+        TestHttp editor = (TestHttp) guest[0];
+        long project = createProject(owner, "配音");
+        addMember(owner, project, (String) guest[1], "editor");
+        byte[] audio = MediaHeaders.wavBytes();
+        String original = upload(owner, null, "voice.wav", "audio/wav", audio);
+        String base = "/api/asset-library/assets/";
+        String prefix = "assets/users/" + userId(owner) + "/" + original + "/";
+        String first = copyToProject(owner, original, project);
+        String kept = owner.request("POST", base + original + "/copy",
+                Map.of("targetProjectId", project, "idempotencyKey", "keep-" + original)).dataText("id");
+        assertThat(kept).isNotBlank().isNotEqualTo(first);
+        long destination = createProject(editor, "另一项目");
+        String deletion = confirmedDeletePath(owner, first, 1);
+        byte[] changed = audio.clone();
+        changed[22] = 2;
+        String updateId = startContentUpdate(owner, userId(owner), original, "voice.wav", "audio/wav", changed);
+        String update = base + original + "/content-updates/" + updateId + "/complete";
+        Map<String, Object> copyRequest = Map.of("targetProjectId", destination, "idempotencyKey", "voice-" + original);
+        String copied;
+        try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            var replace = pool.submit(() -> owner.request("POST", update, null));
+            var delete = pool.submit(() -> owner.request("DELETE", deletion, null));
+            var copy = pool.submit(() -> editor.request("POST", base + kept + "/copy", copyRequest));
+            var retry = pool.submit(() -> bean(StorageCleanupService.class).retryPending());
+            assertThat(replace.get().status()).isEqualTo(200);
+            assertThat(delete.get().status()).isEqualTo(200);
+            assertThat(copy.get().status()).isEqualTo(200);
+            copied = copy.get().dataText("id");
+            assertThat(copied).isNotEqualTo(kept);
+            retry.get();
+        }
+        assertThat(owner.request("DELETE", deletion, null).status()).isEqualTo(200);
+        assertDownload(editor, kept, audio);
+        assertDownload(owner, original, changed);
+        assertThat(editor.request("GET", base + original + "/raw", null).status()).isIn(403, 404);
+        assertThat(editor.request("POST", base + original + "/copy", copyRequest).status()).isIn(403, 404);
+        assertThat(storage.list(prefix)).hasSize(2);
+
+        assertThat(editor.request("POST", base + kept + "/copy", copyRequest).dataText("id")).isEqualTo(copied);
+        assertThat(owner.request("DELETE", confirmedDeletePath(owner, kept, 1), null).status()).isEqualTo(200);
+        assertDownload(editor, copied, audio);
+        assertThat(owner.request("GET", base + copied + "/raw", null).status()).isIn(403, 404);
+        String last = confirmedDeletePath(editor, copied, 1);
+        String bucket = properties.getBucket();
+        try {
+            properties.setBucket("tests-missing-" + UUID.randomUUID());
+            assertThat(editor.request("DELETE", last, null).status()).isEqualTo(200);
+        } finally {
+            properties.setBucket(bucket);
+        }
+        assertThat(storage.list(prefix)).hasSize(2);
+        bean(StorageCleanupService.class).retryPending();
+        assertThat(storage.list(prefix)).hasSize(1);
+        assertDownload(owner, original, changed);
+    }
+
+    private String confirmedDeletePath(TestHttp actor, String assetId, long version) throws Exception {
+        String path = "/api/asset-library/assets/" + assetId;
+        TestHttp.Response confirmation = actor.request("POST", path + "/delete-confirmation", null);
+        assertThat(confirmation.status()).as(confirmation.raw()).isEqualTo(200);
+        return path + "?expectedVersion=" + version + "&confirm=true&confirmationToken=" + confirmation.dataText("token");
+    }
+
+    private void assertDownload(TestHttp actor, String id, byte[] expected) throws Exception {
+        HttpResponse<byte[]> response = HttpClient.newHttpClient().send(HttpRequest.newBuilder(
+                URI.create("http://127.0.0.1:" + port + "/api/asset-library/assets/" + id + "/raw"))
+                .header("Cookie", "takeOneSession=" + actor.cookie()).GET().build(), HttpResponse.BodyHandlers.ofByteArray());
+        assertThat(response.statusCode()).isEqualTo(200);
+        assertThat(response.body()).isEqualTo(expected);
     }
 
     @Test
@@ -210,7 +323,7 @@ class StorageLifecycleIntegrationTest extends AbstractServerIntegrationTest {
                 .isEqualTo("个人原件");
         assertThat(owner.request("GET", "/api/asset-library/assets/" + otherCopyId + "/raw", null).raw())
                 .isEqualTo("个人原件");
-        assertThat(storage.list("assets/projects/" + otherProjectId + "/")).isNotEmpty();
+        assertThat(storage.list("assets/projects/" + otherProjectId + "/")).isEmpty();
         assertThat(storage.list(personalStagingPrefix)).isNotEmpty();
         assertThat(storage.list("users/" + ownerId + "/skills/")).isNotEmpty();
         assertThat(owner.request("GET", "/api/skills/read?name=personal-lifecycle&path=SKILL.md", null)
@@ -389,7 +502,8 @@ class StorageLifecycleIntegrationTest extends AbstractServerIntegrationTest {
                         throw exception.getCause();
                     }
                 });
-        StorageCleanupService partialCleanup = new StorageCleanupService(jdbc, partialStorage, properties);
+        StorageCleanupService partialCleanup = new StorageCleanupService(jdbc, partialStorage, properties,
+                bean(CompositionInputGuard.class));
         assertThatThrownBy(() -> partialCleanup.clean("project", projectId))
                 .isInstanceOfSatisfying(BusinessException.class, exception -> {
                     assertThat(exception.getStatus()).isEqualTo(424);
@@ -492,7 +606,7 @@ class StorageLifecycleIntegrationTest extends AbstractServerIntegrationTest {
         String copyId = copied.dataText("id");
         assertThat(admin.request("GET", "/api/asset-library/assets/" + copyId + "/raw", null).raw())
                 .isEqualTo("个人文本原件");
-        assertThat(storage.list("assets/projects/" + sharedProject + "/" + copyId + "/")).isNotEmpty();
+        assertThat(storage.list("assets/projects/" + sharedProject + "/" + copyId + "/")).isEmpty();
 
         String skillName = "victim-skill";
         installSkill(victim, null, skillName, "Victim personal skill");
@@ -537,14 +651,16 @@ class StorageLifecycleIntegrationTest extends AbstractServerIntegrationTest {
         TestHttp.Response deleted = admin.request("DELETE", endpoint, Map.of("confirmUsername", victimName));
         assertThat(deleted.status()).as(deleted.raw()).isEqualTo(200);
 
-        assertThat(storage.list(personalAssetsPrefix)).isEmpty();
+        assertThat(storage.list(personalAssetsPrefix)).extracting(ObjectStorage.StoredObjectEntry::key)
+                .containsExactly(personalAssetsPrefix + textId + "/v1/original");
         assertThat(storage.list(victimSkillsPrefix)).isEmpty();
         assertThat(storage.list(victimStagingPrefix)).isEmpty();
         assertThat(storage.list(victimContentStagingPrefix)).isEmpty();
         assertThat(count("SELECT count(*) FROM sys_user WHERE id = ?", victimId)).isZero();
         assertThat(count("SELECT count(*) FROM asset_item WHERE owner_user_id = ?", victimId)).isZero();
         assertThat(count("SELECT count(*) FROM asset_content_update WHERE id = ?", contentUpdateId)).isZero();
-        assertThat(count("SELECT count(*) FROM asset_stale_object WHERE asset_id = ?", textId)).isZero();
+        assertThat(count("SELECT count(*) FROM asset_stale_object WHERE object_key = ?",
+                personalAssetsPrefix + "stale-metadata-only")).isZero();
         assertThat(count("SELECT count(*) FROM asset_upload WHERE uploader_user_id = ?", victimId)).isZero();
         assertThat(count("SELECT count(*) FROM asset_folder WHERE owner_user_id = ?", victimId)).isZero();
         assertThat(count("""
@@ -592,7 +708,7 @@ class StorageLifecycleIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(victim.request("GET", "/api/auth/me", null).status()).isEqualTo(401);
         assertThat(admin.request("GET", "/api/asset-library/assets/" + copyId + "/raw", null).raw())
                 .isEqualTo("个人文本原件");
-        assertThat(storage.list("assets/projects/" + sharedProject + "/" + copyId + "/")).isNotEmpty();
+        assertThat(storage.list("assets/projects/" + sharedProject + "/" + copyId + "/")).isEmpty();
         assertThat(bystander.request("GET", "/api/asset-library/assets/" + bystanderAssetId + "/raw", null).raw())
                 .isEqualTo("其他用户个人素材");
         assertThat(bystander.request("GET", "/api/skills/read?name=bystander-skill&path=SKILL.md", null)
@@ -722,7 +838,8 @@ class StorageLifecycleIntegrationTest extends AbstractServerIntegrationTest {
         TestHttp.Response recovered = admin.request("DELETE", endpoint, Map.of("confirmUsername", victimName));
         assertThat(recovered.status()).as(recovered.raw()).isEqualTo(200);
 
-        assertThat(storage.list("assets/users/" + victimId + "/")).isEmpty();
+        assertThat(storage.list("assets/users/" + victimId + "/")).extracting(ObjectStorage.StoredObjectEntry::key)
+                .containsExactly("assets/users/" + victimId + "/" + personalTextId + "/v1/original");
         assertThat(storage.list(victimSkillsPrefix)).isEmpty();
         assertThat(storage.list(victimStagingPrefix)).isEmpty();
         assertThat(storage.list(ownedAssetsPrefix)).isEmpty();
@@ -759,7 +876,7 @@ class StorageLifecycleIntegrationTest extends AbstractServerIntegrationTest {
 
         assertThat(admin.request("GET", "/api/asset-library/assets/" + copyId + "/raw", null).raw())
                 .isEqualTo("恢复后仍保留副本");
-        assertThat(storage.list("assets/projects/" + sharedProject + "/" + copyId + "/")).isNotEmpty();
+        assertThat(storage.list("assets/projects/" + sharedProject + "/" + copyId + "/")).isEmpty();
         assertThat(bystander.request("GET", "/api/asset-library/assets/" + bystanderAssetId + "/raw", null).raw())
                 .isEqualTo("旁观者素材");
         assertThat(storage.list("assets/users/" + bystanderId + "/")).isNotEmpty();
