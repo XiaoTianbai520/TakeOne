@@ -8,8 +8,9 @@ import com.toonflow.server.agent.autonomy.AutonomousStore.Run;
 import com.toonflow.server.agent.tools.GenerationAuthorizationGate.Shot;
 import com.toonflow.server.common.BusinessException;
 import com.toonflow.server.media.entity.MediaGenerationTask;
+import com.toonflow.server.media.service.AutonomousSelection;
+import com.toonflow.server.service.workspacefile.CanvasInput;
 import com.toonflow.server.service.workspacefile.CanvasMedia;
-import com.toonflow.server.service.workspacefile.CanvasMentions;
 import com.toonflow.server.service.workspacefile.TextSnapshotView;
 import com.toonflow.server.service.workspacefile.WorkspaceFileService;
 import java.io.ByteArrayInputStream;
@@ -24,13 +25,15 @@ import org.springframework.stereotype.Component;
 public class AutonomousCanvas {
     private final WorkspaceFileService files;
     private final ObjectMapper mapper;
+    private final AutonomousSelection selection;
 
-    public AutonomousCanvas(WorkspaceFileService files, ObjectMapper mapper) {
+    public AutonomousCanvas(WorkspaceFileService files, ObjectMapper mapper, AutonomousSelection selection) {
         this.files = files;
         this.mapper = mapper;
+        this.selection = selection;
     }
 
-    record Prepared(JsonNode data, String revision, ObjectNode request) {}
+    record Prepared(JsonNode data, String revision, ObjectNode request, String modelLabel) {}
     record Snapshot(ObjectNode document, TextSnapshotView file) {}
 
     Snapshot read(Run run) {
@@ -64,8 +67,10 @@ public class AutonomousCanvas {
         ObjectNode doc = snapshot.document();
         var nodes = (ArrayNode) doc.get("nodes");
         var payload = (ObjectNode) mapper.valueToTree(shot.payload());
-        var data = payload.deepCopy();
-        data.remove(List.of("providerId", "modelId", "mediaType", "projectId", "outputDirectory"));
+        var data = mapper.createObjectNode();
+        for (var key : List.of("prompt", "mentions", "speakers", "generateAudio")) {
+            if (payload.has(key)) data.set(key, payload.get(key));
+        }
         String name = switch (shot.type()) {
             case "image" -> "图片生成";
             case "audio" -> "音频生成";
@@ -73,9 +78,7 @@ public class AutonomousCanvas {
             default -> throw new BusinessException(400, "不支持的媒体类型", null);
         };
         data.put("label", CanvasMedia.allocate(CanvasMedia.names(doc), name));
-        data.put("model", mapper.createArrayNode().add(payload.get("providerId")).add(payload.get("modelId")).toString());
-        data.put("modelLabel", shot.modelLabel());
-        if ("image".equals(shot.type()) && !data.has("n")) data.put("n", 1);
+        if ("image".equals(shot.type())) data.put("n", payload.path("n").asInt(1));
         double zoom = doc.at("/viewport/zoom").asDouble();
         double x = (420 - doc.at("/viewport/x").asDouble()) / zoom - 144;
         double y = (360 - doc.at("/viewport/y").asDouble()) / zoom - 91;
@@ -86,15 +89,25 @@ public class AutonomousCanvas {
         var node = nodes.addObject().put("id", shot.nodeId()).put("type", shot.type() + "GenerationNode");
         node.putObject("position").put("x", x).put("y", y);
         node.set("data", data);
+        CanvasInput input = null;
         if (data.has("mentions")) {
             connectMentions(doc, shot.nodeId(), payload.remove("mentions"));
+            input = CanvasInput.draft(snapshot.file(), doc, shot.nodeId());
             payload.remove("speakers");
             if ("image".equals(shot.type())) payload.set("n", data.get("n"));
             payload.putObject("canvasInput").put("path", run.path()).put("nodeId", shot.nodeId());
         }
+        var selected = selection.choose(run.user(), run.project(), shot.type(), input, payload);
+        payload = selected.request();
+        data.setAll(payload);
+        data.remove(List.of("providerId", "modelId", "mediaType", "projectId", "outputDirectory", "canvasInput"));
+        data.put("model", mapper.createArrayNode().add(payload.get("providerId")).add(payload.get("modelId")).toString());
+        data.put("modelLabel", selected.problem().isEmpty() ? selected.label() : shot.modelLabel());
+        // 无兼容模型时保留完整的原始草稿，禁止继续提交。无授权、缺少画布绑定在写入前已拦截。
         String revision = save(run, snapshot);
+        selected.requireReady();
         if (payload.get("canvasInput") instanceof ObjectNode ref) ref.put("revision", revision);
-        return new Prepared(data, revision, payload);
+        return new Prepared(data, revision, payload, selected.label());
     }
 
     private static void connectMentions(ObjectNode doc, String target, JsonNode mentions) {
@@ -113,7 +126,7 @@ public class AutonomousCanvas {
             ((ArrayNode) doc.get("edges")).addObject().put("id", UUID.randomUUID().toString())
                     .put("source", id).put("sourceHandle", handle).put("target", target).put("targetHandle", "in");
         }
-        CanvasMentions.validate(doc);
+        if (!ids.isEmpty()) throw new BusinessException(409, "参考不在当前画布，请先确认分享并放入画布", null);
     }
 
     void verify(Run run, Prepared prepared) {

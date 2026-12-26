@@ -14,7 +14,7 @@ const states = {
 };
 type Step = {
   nodeId: string; mediaType: Kind; status: keyof typeof states; modelLabel: string;
-  used: number; quantity: number; files: string[]; reason: string;
+  used: number; quantity: number; awaitingQuota: boolean; files: string[]; reason: string;
 };
 type Task = {
   id: string; path: string; prompt: string; status: "running" | "paused" | "stopped" | "completed" | "failed";
@@ -56,7 +56,7 @@ function Extend({ projectId, task, refresh }: { projectId: number; task: Task; r
   const [problem, report] = useState("");
   const retry = useRef<{ mediaType: Kind; amount: number; idempotencyKey: string } | undefined>(undefined);
   if (!options.length) return null;
-  const preferred = kind ?? task.steps.find(step => step.status === "paused")?.mediaType;
+  const preferred = kind ?? task.steps.find(step => step.awaitingQuota)?.mediaType;
   const mediaType = preferred && options.includes(preferred) ? preferred : options[0]!;
   const max = 2147483647 - Number(task.limits[mediaType]);
   const valid = /^\d+$/.test(amount) && Number(amount) > 0 && Number(amount) <= max;
@@ -122,7 +122,7 @@ export function TaskProgress({ projectId, tasks }: { projectId: number; tasks: T
       {task.status === "stopped" && active(task) && <p>在途请求仍在处理，等待实际结果</p>}
       <ol>{task.steps.map((step, i) => <li key={step.nodeId} className="mt-2 wrap-anywhere text-xs">
         {i + 1}. {labels[step.mediaType]} · {step.modelLabel} · {states[step.status]}
-        {step.status === "paused" && <span> · 需 {step.quantity} 次</span>}
+        {step.awaitingQuota && <span> · 需 {step.quantity} 次</span>}
         {step.reason && <p>{step.reason}</p>}
         {step.files.map((file, n) => <a key={file} className="ml-2 underline" target="_blank" rel="noreferrer"
           href={"/api/workspaces/files/read?" + new URLSearchParams({ projectId: String(projectId), path: file })}>产物 {n + 1}</a>)}

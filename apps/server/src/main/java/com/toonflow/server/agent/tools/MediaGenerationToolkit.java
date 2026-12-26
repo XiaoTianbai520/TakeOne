@@ -208,12 +208,13 @@ public class MediaGenerationToolkit {
     private Shot prepare(Map<String, Object> payload, List<Map<String, Object>> catalog) {
         if (!(payload.get("prompt") instanceof String prompt) || prompt.isBlank() || prompt.length() > 100000
                 || !(payload.get("mediaType") instanceof String type)) throw new IllegalArgumentException("需要镜头完整原文和媒体类型");
+        if (autonomous != null) validateProposal(payload, type);
         var model = catalog.stream().filter(m -> type.equals(m.get("type"))
                 && Objects.equals(payload.get("modelId"), m.get("modelId"))
                 && Objects.equals(payload.get("providerId"), m.get("providerId"))).findFirst()
                 .orElseThrow(() -> new IllegalArgumentException("模型不可用，请重新选择"));
         if (payload.containsKey("n") && (!type.equals("image") || !(payload.get("n") instanceof Integer n)
-                || n < 1 || n > (Boolean.TRUE.equals(model.get("batch")) ? 100 : 1))) {
+                || n < 1 || n > (autonomous != null || Boolean.TRUE.equals(model.get("batch")) ? 100 : 1))) {
             throw new IllegalArgumentException("请求张数超出模型能力");
         }
         if (payload.containsKey("speakers") && (!"video".equals(type) || !payload.containsKey("mentions")
@@ -226,12 +227,34 @@ public class MediaGenerationToolkit {
                     || !(payload.get("mentions") instanceof List<?> mentions) || mentions.isEmpty()) {
                 throw new IllegalArgumentException("请使用生成节点的有效画布提及，不要混用文件或首尾帧");
             }
-        } else if (!"comfyui".equals(model.get("protocol"))) {
+        } else if (autonomous == null && !"comfyui".equals(model.get("protocol"))) {
             mediaEngine.validateHttpInputs(context.userId(), type, objectMapper.valueToTree(payload));
         }
         // 私人工作流名称不随节点进入共享画布。
         Object label = "personal".equals(model.get("workflowScope")) ? model.get("modelId") : model.get("label");
         return Shot.create(type, String.valueOf(label), payload);
+    }
+
+    // 只能在合法的参数值之间调整，不能用目录默认项掩盖畸形输入。
+    private static void validateProposal(Map<String, Object> payload, String type) {
+        for (String key : List.of("ratio", "size", "resolution", "voice")) {
+            if (payload.containsKey(key) && (!(payload.get(key) instanceof String text) || text.isBlank())) {
+                throw new IllegalArgumentException("生成参数需要非空文字：" + key);
+            }
+        }
+        for (String key : List.of("duration", "sampleRate")) {
+            if (payload.containsKey(key) && (!(payload.get(key) instanceof Integer value) || value <= 0)) {
+                throw new IllegalArgumentException("生成参数需要正整数：" + key);
+            }
+        }
+        if (payload.containsKey("other") && !(payload.get("other") instanceof Map<?, ?>)
+                || payload.containsKey("generateAudio") && !(payload.get("generateAudio") instanceof Boolean)
+                || !"video".equals(type) && List.of("duration", "resolution", "generateAudio").stream().anyMatch(payload::containsKey)
+                || !"image".equals(type) && payload.containsKey("size")
+                || "audio".equals(type) && payload.containsKey("ratio")
+                || !"audio".equals(type) && (payload.containsKey("sampleRate") || payload.containsKey("voice"))) {
+            throw new IllegalArgumentException("生成参数与镜头类型不匹配");
+        }
     }
 
     private List<MediaGenerationTask> submit(List<Shot> plan) {
