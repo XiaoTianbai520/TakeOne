@@ -1060,6 +1060,26 @@ public class DeclarativeMediaProviderEngine {
             input = original.withFrames(replacements);
         }
         ObjectNode fields = objectMapper.createObjectNode().put("prompt", input.prompt()).put("revision", revision);
+        if (input.images().stream().anyMatch(item -> "首帧".equals(item.role()) || "尾帧".equals(item.role()))) {
+            if (!type.equals("video") || !input.audios().isEmpty() || !input.videos().isEmpty()) throw CanvasInput.invalid();
+            for (var item : input.images()) {
+                String key = switch (item.role()) {
+                    case "首帧" -> "firstFrame";
+                    case "尾帧" -> "lastFrame";
+                    default -> throw CanvasInput.invalid();
+                };
+                if (fields.has(key)) throw CanvasInput.invalid();
+                fields.putObject(key).put("path", item.file().url());
+            }
+            boolean first = fields.has("firstFrame"), last = fields.has("lastFrame");
+            var modes = first ? last ? List.of("startEndRequired", "endFrameOptional")
+                    : List.of("singleImage", "endFrameOptional") : List.of("startFrameOptional");
+            var mode = capabilities.modes().stream().filter(item -> modes.contains(item.asText())).findFirst()
+                    .orElseThrow(() -> new BusinessException(400, "当前模型不支持原有的首尾帧用途", null));
+            fields.set("mode", mode);
+            String text = render.apply(((ObjectNode) request).deepCopy().setAll(fields));
+            return new CanvasPreview(fields, text, input.images(), input.videos(), input.audios(), frames, "");
+        }
         if (!input.images().isEmpty()) {
             var images = fields.putArray("images");
             input.images().forEach(image -> images.addObject().put("path", image.file().url()));

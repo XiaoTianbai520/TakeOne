@@ -22,7 +22,7 @@ public class GenerationReferences {
     public record Selection(String id, long version, Integer ordinal) implements AssetDtos.StrictAssetRequest {}
 
     public record Reference(String sourceId, String name, String kind, String category, String description,
-            List<Part> parts) {}
+            @JsonIgnore boolean fileInput, List<Part> parts) {}
     public record Part(String kind, String mimeType, Long durationMs, String role, Integer inputIndex,
             boolean keyframe, @JsonIgnore String objectKey, @JsonIgnore long sizeBytes, @JsonIgnore String sha256) {}
 
@@ -96,7 +96,8 @@ public class GenerationReferences {
             if (rs.getInt("part_index") == 0) {
                 String category = rs.getString("category");
                 result.add(new Reference(rs.getString("source_id"), rs.getString("name"),
-                        category == null ? kind : "subject", category, rs.getString("description"), new ArrayList<>()));
+                        category == null ? kind : "subject", category, rs.getString("description"),
+                        rs.getString("canvas_file_id") == null, new ArrayList<>()));
             }
             result.getLast().parts().add(new Part(kind, rs.getString("mime_type"), rs.getObject("duration_ms", Long.class),
                     rs.getString("role"), rs.getObject("input_index", Integer.class), rs.getBoolean("keyframe"),

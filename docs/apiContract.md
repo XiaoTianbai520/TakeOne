@@ -408,6 +408,8 @@ Web 经 `/api/*` 调用 Java 服务。账号、个人设置、项目、技能、
 
 首次写剧本用 `POST /api/workspaces/files/script`，提交 `{projectId,path,fileId,revision,nodeId,text}`。服务端在同一事务中检查画布身份和版本、独占创建正文并挂接文本节点。返回 `{fileId,revision,canvasRevision}`，前两项属于正文。既有正文按文件身份和版本修改。
 
+从作品恢复草稿时，显式项目文件参考按原顺序存入生成节点的 `data.fileInputs: {sourceId,role}[]`。每项绑定一份独立副本及对应入线，保留参考图、参考视频、参考音频、首帧或尾帧用途，不改变提示词。断开入线同时解除该项。
+
 #### 3.2.7 `POST /api/workspaces/files/mkdir`
 - **服务归属**：Spring Boot 3 (`apps/server`)
 - **用途**：在工作区内创建单层目录（父目录必须已存在，不自动递归创建）。

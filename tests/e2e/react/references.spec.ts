@@ -4,6 +4,53 @@ import { configuredMember } from "./account";
 
 const historyUrl = "/api/asset-library/generation-history";
 
+test("显式项目文件参考从历史和个人作品恢复，保留顺序、用途与无绑定原文", async ({page}) => {
+  const provider = await recordingProvider();
+  try {
+    const {projectId, read} = await dressScene(page, "explicit_97", provider.baseUrl);
+    const doc = await read();
+    const images = doc.nodes[3].data.subject.images.map((item:{file:{url:string}}) => ({path:item.file.url}));
+    const prompt = "  @夏禾 只是文字";
+    const base = {projectId, mediaType:"image", providerId:"atelier", modelId:"color", ratio:"4:3", n:1};
+    await expect(await page.request.post("/api/ai/media/tasks", {data:{...base, prompt, images, mode:"multiReference",
+      idempotencyKey:crypto.randomUUID()}})).toBeOK();
+    const history = async () => (await (await page.request.get(historyUrl, {params:{projectId}})).json()).data;
+    await expect.poll(async () => (await history()).total).toBe(1);
+    const {id, version} = (await history()).items[0];
+    const personal = await page.request.post("/api/asset-library/saved", {data:{
+      sources:[{id,version,name:"海风"}],idempotencyKey:crypto.randomUUID(),
+    }});
+    await expect(personal).toBeOK();
+    const item = (await personal.json()).data[0];
+    const placements = "/api/asset-library/placements";
+    for (const draft of [{id,version},{id:item.id,version:item.version}]) {
+      const path = draft.id + ".json";
+      const plan = await page.request.post(placements + "/prepare", {data:{
+        projectId,path,create:true,sources:[],draft,idempotencyKey:crypto.randomUUID(),
+      }});
+      await expect(plan).toBeOK();
+      const token = (await plan.json()).data.token;
+      await expect(await page.request.post(placements, {data:{token,confirm:true}})).toBeOK();
+      const snapshot = (await (await page.request.get("/api/workspaces/files/read",{
+        params:{projectId,path,snapshot:true},
+      })).json()).data;
+      const {nodes, edges} = JSON.parse(snapshot.text);
+      const shot = nodes.at(-1);
+      expect(edges).toHaveLength(2);
+      expect(shot.data.prompt).toBe(prompt);
+      expect(shot.data.mentions).toEqual([]);
+      const preview = await page.request.post("/api/ai/media/preview",{data:{...base,
+        canvasInput:{path,revision:snapshot.revision,nodeId:shot.id}}});
+      await expect(preview).toBeOK();
+      const result = (await preview.json()).data;
+      expect(result.fields.prompt).toBe(prompt);
+      expect(result.images.map((ref:{sourceId:string;role:string}) => [ref.sourceId,ref.role]))
+        .toEqual([[nodes[0].id,"参考图"], [nodes[1].id,"参考图"]]);
+    }
+    expect(provider.requests).toHaveLength(1);
+  } finally { provider.close(); }
+});
+
 test("生成快照保留每处提及、完整主体与发送顺序，源画布删除后按作品授权", async ({page, browser}) => {
   let release!: () => void;
   const provider = await recordingProvider(new Promise<void>(resolve => { release = resolve; }));

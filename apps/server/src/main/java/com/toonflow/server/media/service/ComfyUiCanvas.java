@@ -103,10 +103,12 @@ record ComfyUiCanvas(JsonNode definition, ComfyUiWorkflowService workflows) {
         var slots = definition.at("/inputs/referenceInputs");
         boolean first = slots.at("/firstFrame/enabled").asBoolean();
         boolean last = slots.at("/lastFrame/enabled").asBoolean();
-        if ((!first && !last) || slots.at("/images/enabled").asBoolean() || input.images().isEmpty()) return null;
+        boolean explicit = input.images().stream().anyMatch(ref -> "首帧".equals(ref.role()) || "尾帧".equals(ref.role()));
+        if (!explicit && ((!first && !last) || slots.at("/images/enabled").asBoolean() || input.images().isEmpty())) return null;
+        if (explicit && !first && !last) throw new BusinessException(400, "工作流不支持原有的首尾帧用途", null);
         if (!input.audios().isEmpty() || !input.videos().isEmpty()
                 || input.images().size() != (first && last ? 2 : 1)
-                || input.images().stream().anyMatch(ref -> !"参考图".equals(ref.role()))) {
+                || !explicit && input.images().stream().anyMatch(ref -> !"参考图".equals(ref.role()))) {
             throw new BusinessException(400, "请按工作流首尾帧要求选择普通图片，主体不能用作首尾帧", null);
         }
         String mode = first ? (last ? "startEndRequired" : "singleImage") : "startFrameOptional";
@@ -119,6 +121,7 @@ record ComfyUiCanvas(JsonNode definition, ComfyUiWorkflowService workflows) {
         for (int i = 0; i < input.images().size(); i++) {
             var image = input.images().get(i);
             boolean start = first && i == 0;
+            if (explicit && !(start ? "首帧" : "尾帧").equals(image.role())) throw CanvasInput.invalid();
             fields.putObject(start ? "firstFrame" : "lastFrame").put("path", image.file().url());
             images.add(new CanvasInput.Reference(image.sourceId(), image.name(), start ? "首帧" : "尾帧", image.file()));
         }

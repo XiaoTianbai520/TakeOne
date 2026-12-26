@@ -205,8 +205,10 @@ public class MediaGenerationToolkit {
         var shot = prepare(payload, catalog);
         var task = submit(List.of(shot)).getFirst();
         var result = mediaTaskService.awaitAgentTask(context.userId(), task.getId());
+        authorizationGate.recordResult(shot.key(), shot, result.getStatus());
+        context.canvasSession().call("generationBatchSettled", Map.of("nodeIds", List.of(shot.nodeId())));
         if (!"completed".equals(result.getStatus())) {
-            throw new IllegalStateException("cancelled".equals(result.getStatus()) ? "生成已取消" : "生成失败，请检查任务详情");
+            return serialize(Map.of("nodeId", shot.nodeId(), "status", result.getStatus(), "files", List.of()));
         }
         return serialize(result.getResultFiles());
     }

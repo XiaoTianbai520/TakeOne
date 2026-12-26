@@ -14,8 +14,13 @@ export function promptOf(node: CanvasNode): Prompt {
   return { prompt, mentions: schema.safeParse(node.data?.mentions).data ?? [] };
 }
 
+export function fileInputs(node: CanvasNode) {
+  return z.array(z.object({sourceId:z.string(),role:z.string()})).safeParse(node.data?.fileInputs).data ?? [];
+}
+
 export function available(source: CanvasNode, target: CanvasNode) {
   const output = kind(source)?.output;
+  if (fileInputs(target).some(item => item.sourceId === source.id)) return false;
   if (!output || source.id === target.id || !kind(target)?.inputs.includes(output)) return false;
   if (output === "subject") return !!completeSubject(source);
   if (output === "text") return true;
@@ -47,14 +52,19 @@ function promptChange(node: CanvasNode, input: Prompt) {
   const removed = new Set(previous.map(item => item.sourceId));
   for (const item of input.mentions) removed.delete(item.sourceId);
   return {
-    prompt: input.prompt, mentions: input.mentions.length ? input.mentions : undefined,
+    prompt: input.prompt, mentions: input.mentions.length || node.data?.fileInputs ? input.mentions : undefined,
     ...(Array.isArray(speakers) && removed.size ? { speakers: speakers.filter(id => !removed.has(id)) } : {}),
   };
 }
 
 export function rewriteReferences(current: CanvasDocument, sourceId: string, name?: string, targetId?: string) {
   const nodes = current.nodes.map(node => {
-    if ((targetId && node.id !== targetId) || !node.data?.mentions) return node;
+    if (targetId && node.id !== targetId) return node;
+    const files = fileInputs(node);
+    if (!name && files.some(item => item.sourceId === sourceId)) {
+      return { ...node, data: { ...node.data, fileInputs: files.filter(item => item.sourceId !== sourceId) } };
+    }
+    if (!node.data?.mentions) return node;
     const input = promptOf(node);
     if (!input.mentions.some(item => item.sourceId === sourceId)) return node;
     const next = mapMentions(input, (item, text) => item.sourceId === sourceId ? name ? "@" + name : null : text);

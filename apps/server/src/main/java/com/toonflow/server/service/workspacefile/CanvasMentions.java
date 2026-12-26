@@ -38,7 +38,7 @@ public final class CanvasMentions {
         for (var node : document.path("nodes")) {
             String id = node.path("id").asText("");
             nodes.put(id, node);
-            if (node.path("data").has("mentions")) inputs.put(id, new HashMap<>());
+            if (node.path("data").has("mentions") || node.path("data").has("fileInputs")) inputs.put(id, new HashMap<>());
         }
         if (inputs.isEmpty()) return nodes;
         for (var edge : document.path("edges")) {
@@ -73,6 +73,19 @@ public final class CanvasMentions {
                 offset = end;
                 bound.add(id);
             }
+            if (data.has("fileInputs") && !data.get("fileInputs").isArray()) throw invalid();
+            for (var item : data.path("fileInputs")) {
+                String id = item.path("sourceId").textValue();
+                String output = switch (item.path("role").asText()) {
+                    case "参考图", "首帧", "尾帧" -> "image";
+                    case "参考视频" -> "video";
+                    case "参考音频" -> "audio";
+                    default -> throw invalid();
+                };
+                if (item.size() != 2 || id == null || !nodes.containsKey(id) || !bound.add(id)
+                        || !output.equals(outputOf(nodes.get(id))) || !output.equals(entry.getValue().get(id))
+                        || !allowed.contains(output) || id.equals(entry.getKey())) throw invalid();
+            }
             if (!bound.equals(entry.getValue().keySet())) {
                 if (preserved == null) preserved = unbound(previous.get());
                 for (var edge : document.path("edges")) {
@@ -91,6 +104,7 @@ public final class CanvasMentions {
         for (var node : document.path("nodes")) {
             var ids = new HashSet<String>();
             for (var mention : node.at("/data/mentions")) ids.add(mention.path("sourceId").asText());
+            for (var file : node.at("/data/fileInputs")) ids.add(file.path("sourceId").asText());
             bound.put(node.path("id").asText(), ids);
         }
         for (var edge : document.path("edges")) {

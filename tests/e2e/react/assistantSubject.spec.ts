@@ -170,6 +170,25 @@ for (const late of ["/image", "/audio"]) test("助手按剧本并行确认生成
   } finally { release(); s.close(); }
 });
 
+test("助手按剧本单次音色重试两次失败可标记待补", async ({page}) => {
+  test.setTimeout(90000);
+  const s = await scene(page,"subject_voice_retry");
+  try {
+    s.errors.add("/audio");
+    const single = () => ({name:"generateAudio", args:{providerId:voice.providerId,modelId:voice.modelId,prompt:voice.prompt}});
+    s.actions.push(single, single,
+      ()=>s.assemble({imageNodeIds:[s.sourceId],failedVoiceNodeIds:[s.ids(2)[0],s.ids(3)[0]]}));
+    await s.start();
+    await s.button("确认生成").click();
+    await expect.poll(()=>s.results.length,{timeout:30000}).toBe(3);
+    await s.button("确认生成").click();
+    await expect(page.getByText("本轮结束")).toBeVisible({timeout:30000});
+    expect(s.sent).toHaveLength(2);
+    expect(s.results[4],s.results.slice(2).join(" ")).toContain("音色待补");
+    expect((await s.read()).nodes.at(-1).data.voicePending).toBe(true);
+  } finally { s.close(); }
+});
+
 test("助手按剧本缺必要图片时保留音色，重试后仍缺音色时可标注待补", async ({page})=>{
   test.setTimeout(90000);
   const s = await scene(page,"subject_fail102");

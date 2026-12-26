@@ -4,7 +4,7 @@ import type { MediaModel, MediaMode } from "../mediaModels";
 import { errorText, request, useUser } from "../session";
 import { useCanvas, useEditor } from "./editor";
 import type { CanvasNode } from "./files";
-import { promptOf } from "./mentions";
+import { fileInputs, promptOf } from "./mentions";
 
 type Reference = { sourceId: string; name: string; file: NodeMediaValue; role: string };
 type Preview = {
@@ -30,8 +30,9 @@ export function useReferenceInput(node: CanvasNode, model: MediaModel | undefine
   const editor = useEditor();
   const revision = useCanvas(state => state.status === "saved" ? editor.revision() : null);
   const { prompt, mentions } = promptOf(node);
+  const files = fileInputs(node);
   const incoming = useCanvas(state => state.document.edges.some(edge =>
-    edge.target === node.id && !mentions.some(item => item.sourceId === edge.source)));
+    edge.target === node.id && !files.some(item => item.sourceId === edge.source) && !mentions.some(item => item.sourceId === edge.source)));
   const enabled = !!model && !!prompt.trim();
   const data = { projectId: editor.files.projectId, mediaType: model?.type,
     providerId: model?.providerId, modelId: model?.modelId, ...parameters,

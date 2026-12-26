@@ -3,7 +3,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { useCanvas, useEditor } from "./editor";
 import type { CanvasNode } from "./files";
 import { MediaPreview } from "./mediaPreview";
-import { available, connectReference, disconnect, promptOf, replaceSubject, setPrompt, splicePrompt } from "./mentions";
+import { available, connectReference, disconnect, fileInputs, promptOf, replaceSubject, setPrompt, splicePrompt } from "./mentions";
 import { label, Preview } from "./node";
 import { completeSubject } from "./subject";
 
@@ -71,7 +71,8 @@ export function PromptEditor({ node, placeholder, closeEditor }: {node: CanvasNo
   const input = promptOf(node);
   const { prompt, mentions } = input;
   const edges = useCanvas(state => state.document.edges);
-  const unbound = edges.filter(edge => edge.target === node.id && !mentions.some(item => item.sourceId === edge.source));
+  const files = fileInputs(node);
+  const unbound = edges.filter(edge => edge.target === node.id && !files.some(item => item.sourceId === edge.source) && !mentions.some(item => item.sourceId === edge.source));
   const field = useRef<HTMLTextAreaElement>(null);
   const mirror = useRef<HTMLDivElement>(null);
   const cursor = useRef<number>(undefined);
@@ -112,6 +113,14 @@ export function PromptEditor({ node, placeholder, closeEditor }: {node: CanvasNo
   }
 
   return <div className="grid gap-2">
+    {files.map(item => {
+      const source = nodes.find(n => n.id === item.sourceId);
+      const edge = edges.find(e => e.source === item.sourceId && e.target === node.id);
+      return source && edge && <div key={item.sourceId} className="flex items-center gap-2">
+        <span className="min-w-0 flex-1 truncate">{item.role} · {label(source)}</span>
+        <Button size="sm" variant="ghost" onPress={() => edit(doc => disconnect(doc, edge.id), true)}>断开连线</Button>
+      </div>;
+    })}
     {unbound.length > 0 && <section aria-label="核对未绑定连线" className="grid gap-2 rounded-xl bg-background p-3">
       <p>以下连线尚未绑定到提示词，请核对后再生成。</p>
       {unbound.map(edge => {

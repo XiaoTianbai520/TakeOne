@@ -69,6 +69,13 @@ record DraftPlacement(String name, String type, JsonNode metadata, List<Referenc
         String original = metadata.get("originalPrompt").textValue();
         var result = new StringBuilder();
         var mentions = data.putArray("mentions");
+        var bound = references.stream().filter(ref -> !ref.fileInput()).toList();
+        for (var ref : references) {
+            if (!ref.fileInput()) continue;
+            if (ref.category() != null || ref.parts().size() != 1 || ref.parts().getFirst().inputIndex() == null) throw invalid();
+            data.withArray("fileInputs").addObject().put("sourceId", copies.get(ref.sourceId()).get("id").textValue())
+                    .put("role", ref.parts().getFirst().role());
+        }
         int offset = 0;
         Map<String, String> labels = new HashMap<>();
         if (metadata.has("mentions") && !metadata.get("mentions").isArray()) throw invalid();
@@ -77,7 +84,8 @@ record DraftPlacement(String name, String type, JsonNode metadata, List<Referenc
             var copy = copies.get(source);
             if (copy == null || item.size() != 3 || !item.path("start").isInt() || !item.path("end").isInt()) throw invalid();
             if (!labels.containsKey(source)) {
-                var ref = references.get(labels.size());
+                if (labels.size() >= bound.size()) throw invalid();
+                var ref = bound.get(labels.size());
                 if (!source.equals(ref.sourceId())) throw invalid();
                 labels.put(source, "@" + ref.name());
             }
@@ -91,7 +99,7 @@ record DraftPlacement(String name, String type, JsonNode metadata, List<Referenc
             mention.put("end", result.length());
             offset = end;
         }
-        if (labels.size() != copies.size()) throw invalid();
+        if (labels.size() != bound.size()) throw invalid();
         data.put("prompt", result.append(original, offset, original.length()).toString());
     }
 
