@@ -1,7 +1,10 @@
 import { canAddToSubject, completeSubject, connectSubject } from "./subject";
+import { available, connectReference, disconnect } from "./mentions";
+import { removeAsset } from "./assetActions";
+import { Button } from "@heroui/react";
 import { CanvasTools, ViewControls } from "./tools";
 import { Background, ReactFlow, addEdge, type Edge, type NodeChange } from "@xyflow/react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useCanvas, useEditor } from "./editor";
 import type { CanvasNode } from "./files";
 import { kind, label, NodeCard, type FlowNode } from "./node";
@@ -44,14 +47,34 @@ export function CanvasStage({ projectId }: { projectId: number }) {
   const { edit } = useEditor();
   const document = useCanvas(state => state.document);
   const [selected, select] = useState(new Set<string>());
+  const [chosen, choose] = useState<string>();
+  const edge = document.edges.find(item => item.id === chosen);
+  function unlink(id: string) {
+    edit(current => disconnect(current, id), true);
+    choose(undefined);
+  }
+  useEffect(() => {
+    function key(event: KeyboardEvent) {
+      if (event.defaultPrevented || !["Backspace", "Delete"].includes(event.key) || window.document.querySelector('[role="dialog"]')
+        || event.target instanceof Element && event.target.closest("textarea,input,[contenteditable],[role=textbox]")) return;
+      if (edge) unlink(edge.id);
+      else if (selected.size) {
+        const ids = document.nodes.filter(n => selected.has(n.id) && n.type !== "canvasGroup");
+        edit(current => ids.reduce((doc, node) => removeAsset(doc, node.id), current), true);
+        select(new Set());
+      }
+    }
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, [edge, selected, document.nodes, edit]);
   const nodes = useMemo(() => flowNodes(document.nodes, selected), [document.nodes, selected]);
   const edges = useMemo(() => {
     const names = new Map(document.nodes.map(node => [node.id, label(node)]));
     return document.edges.map<Edge>(({ id, source, target, sourceHandle, targetHandle }) => ({
-      id, source, target, sourceHandle, targetHandle,
+      id, source, target, sourceHandle, targetHandle, selected: chosen === id,
       ariaLabel: names.get(source) + " → " + names.get(target),
     }));
-  }, [document.nodes, document.edges]);
+  }, [document.nodes, document.edges, chosen]);
 
   function onNodesChange(changes: NodeChange<FlowNode>[]) {
     const moved = new Map<string, CanvasNode["position"]>();
@@ -73,7 +96,9 @@ export function CanvasStage({ projectId }: { projectId: number }) {
   return <>
     <ReactFlow className="canvasStage" aria-label="画布" nodes={nodes} edges={edges} nodeTypes={nodeTypes}
       zoomOnDoubleClick={false} onMoveStart={() => setMenu(undefined)}
-      onPaneClick={event => setMenu(event.detail === 2 ? { x: event.clientX, y: event.clientY } : undefined)}
+      onEdgeClick={(_, item) => { select(new Set()); choose(item.id); }}
+      onNodeClick={() => choose(undefined)}
+      onPaneClick={event => { choose(undefined); setMenu(event.detail === 2 ? { x: event.clientX, y: event.clientY } : undefined); }}
       onPaneContextMenu={event => {
         event.preventDefault();
         setMenu({ x: event.clientX, y: event.clientY });
@@ -85,6 +110,7 @@ export function CanvasStage({ projectId }: { projectId: number }) {
         const target = document.nodes.find(node => node.id === connection.target);
         if (source?.type === "subjectNode" && !completeSubject(source)) return false;
         if (target?.type === "subjectNode" && (!source || !canAddToSubject(source, target))) return false;
+        if (target?.type?.endsWith("GenerationNode") && (!source || !available(source, target))) return false;
         const output = source && kind(source)?.output;
         return !!(output && target && connection.sourceHandle === output && connection.targetHandle === "in" &&
           kind(target)?.inputs.includes(output));
@@ -93,12 +119,18 @@ export function CanvasStage({ projectId }: { projectId: number }) {
         if (current.nodes.some(node => node.id === connection.target && node.type === "subjectNode")) {
           return connectSubject(current, connection.source, connection.target);
         }
+        if (current.nodes.some(node => node.id === connection.target && node.type?.endsWith("GenerationNode"))) {
+          return connectReference(current, connection.source, connection.target);
+        }
         return { ...current, edges: addEdge({ ...connection, id: crypto.randomUUID() }, current.edges) };
       }, true)} onMoveEnd={(_, viewport) => edit(current => ({ ...current, viewport }))}>
       <Background gap={22} size={1} color="color-mix(in srgb, var(--foreground) 18%, transparent)" />
     </ReactFlow>
     <CanvasTools projectId={projectId} menu={menu} close={() => setMenu(undefined)} />
     <ViewControls />
+    {edge && <div className="canvasIsland bottom-4 left-1/2 -translate-x-1/2">
+      <Button size="sm" variant="ghost" onPress={() => unlink(edge.id)}>断开连线</Button>
+    </div>}
     {!nodes.length && <p className="pointer-events-none absolute top-1/2 left-1/2 -translate-1/2 text-sm text-muted">双击空白处添加节点</p>}
   </>;
 }

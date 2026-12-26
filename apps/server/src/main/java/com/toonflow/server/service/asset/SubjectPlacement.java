@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.toonflow.server.common.BusinessException;
+import com.toonflow.server.service.workspacefile.CanvasMentions;
 import com.toonflow.server.service.workspacefile.CanvasSubjects;
 import java.util.List;
 import java.util.Map;
@@ -28,6 +29,7 @@ public record SubjectPlacement(String targetId, String label, JsonNode subject) 
         for (var node : document.path("nodes")) {
             if (targetId.equals(node.path("id").textValue()) && "subjectNode".equals(node.path("type").textValue())
                     && node.path("data") instanceof ObjectNode data) {
+                CanvasMentions.rename(document, targetId, label);
                 data.put("label", label);
                 return (ObjectNode) node;
             }

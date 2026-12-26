@@ -8,6 +8,8 @@ import type { CanvasNode } from "./files";
 import { candidatesOf, useGenerationTask } from "./generationTask";
 import { MediaUpload } from "./mediaUpload";
 import { MediaPreview } from "./mediaPreview";
+import { referenceInput } from "./referenceInput";
+import { PromptEditor } from "./promptEditor";
 import { avParameters } from "./avParameters";
 
 const titles = { image: "图片", video: "视频", audio: "音频" };
@@ -58,15 +60,15 @@ function Editor({ node, type, job }: Props & { job: Job }) {
   const ratio = asText(data.ratio) || ratios[0];
   const n = typeof data.n === "number" ? data.n : 1;
   const max = model?.batch ? 100 : 1;
-  const connected = useCanvas(state => state.document.edges.some(edge => edge.target === node.id));
+  const refs = referenceInput(useCanvas(state => state.document), node, model);
   const saveError = useCanvas(state => state.error);
 
   function invalid() {
     if (catalog.isError) return "模型读取失败，请重新打开";
     if (catalog.isPending) return "正在读取模型…";
     if (!model) return key ? "此模型不可用，请重新选择" : models.length ? "请选择生成模型" : "请先在设置中配置可用的" + titles[type] + "模型";
-    if (connected) return "当前仅支持纯文字输入，请先检查上游连线";
-    if (!model.mode.includes("text")) return "此模型需要提供参考，请选择支持纯文字的模型";
+    if (refs.problem) return refs.problem;
+    if (refs.fields.mode === "text" && !model.mode.includes("text")) return "此模型需要提供参考，请选择支持纯文字的模型";
     if (!prompt.trim() || prompt.length > 100000) return "请填写 1 到 100000 字的提示词";
     if (av) return av.problem;
     if (size && !sizes.includes(size)) return "当前模型不支持所选分辨率";
@@ -75,7 +77,7 @@ function Editor({ node, type, job }: Props & { job: Job }) {
     return "";
   }
   const problem = invalid();
-  const input = { providerId: model?.providerId, modelId: model?.modelId, prompt, mode: "text",
+  const input = { providerId: model?.providerId, modelId: model?.modelId, ...refs.fields,
     ...(av?.values ?? { n, size, ratio }) };
 
   return <div className="grid min-h-0 grid-rows-[1fr_auto] gap-3">
@@ -97,11 +99,7 @@ function Editor({ node, type, job }: Props & { job: Job }) {
         </select>
       </label>
       <MediaUpload node={node} />
-      <label className="grid gap-2">原始提示词
-        <textarea value={prompt} rows={5} className={field + " resize-none leading-6"}
-          placeholder={type === "audio" ? "填写台词或描述想要生成的声音" : "描述想要生成的画面"}
-          onChange={event => job.patch({ prompt: event.target.value })} />
-      </label>
+      <PromptEditor node={node} placeholder={type === "audio" ? "填写台词或描述想要生成的声音" : "描述想要生成的画面"} />
       {type === "image" ? <div className="flex gap-3">
         {model && (sizes.length > 0 || size) && <label className="grid min-w-0 flex-1 gap-2">分辨率
           <select aria-label="分辨率" value={size} className={field} onChange={event => job.patch({ size: event.target.value })}>
@@ -122,9 +120,22 @@ function Editor({ node, type, job }: Props & { job: Job }) {
             onChange={event => job.patch({ n: Number(event.target.value) })} />
         </label>
       </div> : av?.fields}
-      <details className="rounded-xl bg-background px-3 py-2">
+      <details className="rounded-xl bg-background px-3 py-2" onToggle={event => {
+        if (event.currentTarget.open) event.currentTarget.scrollIntoView({block: "nearest"});
+      }}>
         <summary className="cursor-pointer">模型输入预览</summary>
-        <p aria-label="模型收到的文字" className="mt-2 leading-6 whitespace-pre-wrap break-all">{input.prompt}</p>
+        {refs.problem ? <p role="alert" className="mt-2">{refs.problem}</p> : <>
+          <p aria-label="模型收到的文字" className="mt-2 leading-6 whitespace-pre-wrap break-all">{input.prompt}</p>
+          {refs.images.map(({sourceId, name, file, role}, index) => {
+            const title = "图 " + (index + 1) + " · " + name + " · " + role;
+            return <figure key={sourceId} className="mt-2 flex items-center gap-3">
+              <div className="grid size-16 shrink-0 place-items-center overflow-hidden rounded-lg bg-surface">
+                <MediaPreview thumbnail file={file} output="image" name={title} />
+              </div>
+              <figcaption className="break-all text-xs">{title}</figcaption>
+            </figure>;
+          })}
+        </>}
       </details>
     </div>
     <footer className="flex items-center justify-between gap-3">

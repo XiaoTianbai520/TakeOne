@@ -19,6 +19,7 @@ import com.toonflow.server.service.asset.GeneratedAssetCaptureService;
 import com.toonflow.server.service.asset.GeneratedAssetCaptureService.CaptureRequest;
 import com.toonflow.server.service.asset.GeneratedAssetCaptureService.CapturedAsset;
 import com.toonflow.server.service.workspace.ProjectAccess;
+import com.toonflow.server.service.workspacefile.CanvasInput;
 import com.toonflow.server.service.workspacefile.WorkspaceFileService;
 import jakarta.annotation.PreDestroy;
 import java.io.ByteArrayInputStream;
@@ -1089,9 +1090,11 @@ public class MediaTaskService {
     }
 
     // 与执行用的 requestPayload 分开保存。只有可复用的已知字段可以随成功产物进入历史。
-    private JsonNode generationSnapshot(JsonNode request, String modelLabel) {
+    private JsonNode generationSnapshot(JsonNode request, String modelLabel, JsonNode canvas) {
         var snapshot = objectMapper.createObjectNode();
-        if (request.path("prompt").isTextual()) snapshot.put("originalPrompt", request.path("prompt").textValue());
+        var prompt = canvas == null ? request : canvas;
+        if (prompt.path("prompt").isTextual()) snapshot.put("originalPrompt", prompt.path("prompt").textValue());
+        if (canvas != null) snapshot.set("mentions", canvas.get("mentions"));
         if (modelLabel != null) snapshot.put("modelLabel", modelLabel);
         var parameters = snapshot.putObject("parameters");
         for (String field : List.of("size", "ratio", "n", "duration", "resolution", "generateAudio",
@@ -1115,6 +1118,8 @@ public class MediaTaskService {
         if (projectId == null || projectId <= 0) {
             throw new BusinessException(400, "媒体生成必须提供 projectId", null);
         }
+        JsonNode canvas = requestPayload.has("canvasInput")
+                ? CanvasInput.verify(workspaceFileService, objectMapper, userId, projectId, mediaType, requestPayload) : null;
         String modelLabel;
         ResolvedWorkflowExecution comfyTarget = null;
         if (comfyUiWorkflowService != null && comfyUiWorkflowService.isComfyUiInstance(providerId)) {
@@ -1145,7 +1150,7 @@ public class MediaTaskService {
         task.setStatus("pending");
         task.setProgress(0);
         task.setRequestPayload(requestPayload);
-        task.setGenerationSnapshot(generationSnapshot(requestPayload, modelLabel));
+        task.setGenerationSnapshot(generationSnapshot(requestPayload, modelLabel, canvas));
         task.setResultFiles(objectMapper.createArrayNode());
         task.setTaskSource(taskSource);
         if (comfyTarget != null) {
