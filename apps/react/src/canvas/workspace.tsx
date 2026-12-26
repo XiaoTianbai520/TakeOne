@@ -1,3 +1,4 @@
+import { AssistantDock } from "../assistant/dock";
 import { Button } from "@heroui/react";
 import { ReactFlowProvider } from "@xyflow/react";
 import { useEffect, useRef, useState } from "react";
@@ -103,8 +104,8 @@ export default function CanvasWorkspace({ project }: { project: Project }) {
     });
   }
 
-  return <main className="relative h-dvh overflow-hidden">
-    <EditorContext value={editor ?? null}>
+  return <EditorContext value={editor ?? null}>
+    <AssistantDock projectId={project.id}>
       {editor && <div className="size-full" inert={busy}>
         <ReactFlowProvider key={editor.key}><CanvasStage projectId={project.id} /></ReactFlowProvider>
       </div>}
@@ -121,6 +122,6 @@ export default function CanvasWorkspace({ project }: { project: Project }) {
         {error}<Button variant="ghost" onPress={() => setError("")}>关闭</Button>
       </div>}
       {busy && <p className="canvasIsland top-20 left-4 text-sm" role="status">正在切换…</p>}
-    </EditorContext>
-  </main>;
+    </AssistantDock>
+  </EditorContext>;
 }
