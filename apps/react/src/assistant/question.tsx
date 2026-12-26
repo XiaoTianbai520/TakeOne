@@ -47,7 +47,46 @@ function validate(spec: AgentQuestionField, value: Value) {
   return typeof value !== "string" || z.string().trim().max(8000).safeParse(value).success || "回答不能超过 8000 字";
 }
 
-export function Question({ assistant, prompt }: { assistant: Assistant; prompt: Prompt }) {
+const category = { image: "图片", video: "视频", audio: "音频" };
+const fields: Record<string, string> = {
+  ratio: "画面比例", size: "分辨率", duration: "时长（秒）", resolution: "分辨率", generateAudio: "音轨",
+  sampleRate: "采样率", mode: "模式", voice: "音色", speed: "语速", language: "语种", other: "自定义参数",
+  pitch: "音调", volume: "音量", format: "格式", negativePrompt: "反向提示词",
+  images: "参考图", videos: "参考视频", audios: "参考音频", firstFrame: "首帧", lastFrame: "尾帧",
+};
+
+function GenerationQuestion({ assistant, prompt }: { assistant: Assistant; prompt: Prompt }) {
+  const { callId } = prompt;
+  const sent = useStore(assistant.store, state => state.answers[callId]);
+  return <section aria-label="生成确认" className="grid gap-3 rounded-xl border border-border p-3 text-sm">
+    <strong>生成确认</strong>
+    <div className="grid max-h-[45vh] gap-3 overflow-y-auto">
+      {prompt.generation!.map(shot => <div key={shot.nodeId} className="grid gap-1 rounded-lg bg-background p-3">
+        <b>{category[shot.mediaType]} · 请求 {shot.count} {shot.mediaType === "image" ? "张" : "段"}</b>
+        <p>{shot.modelLabel} · {shot.providerId} / {shot.modelId}</p>
+        {Object.entries(shot.parameters).length ? Object.entries(shot.parameters).map(([key, value]) =>
+          <p key={key}>{fields[key] ?? key}　{typeof value === "object" ? JSON.stringify(value)
+            : typeof value === "boolean" ? value ? "开" : "关" : String(value)}</p>) : <p>模型默认参数</p>}
+        <details><summary className="cursor-pointer text-muted">提示词原文</summary>
+          <p aria-label="提示词原文" className="whitespace-pre-wrap">{shot.prompt}</p>
+        </details>
+      </div>)}
+    </div>
+    <p className="text-xs text-muted">{prompt.question}</p>
+    {sent?.error && <p role="alert" className="text-danger">{sent.error}</p>}
+    {sent?.result ? <p role="status">{sent.result}</p> : <div className="flex flex-wrap gap-1">
+      <Button size="sm" isDisabled={sent?.busy} onPress={() => void assistant.answer(callId, { answer: "确认生成" })}>确认生成</Button>
+      <Button size="sm" variant="secondary" isDisabled={sent?.busy} onPress={() => void assistant.answer(callId, { answer: "拒绝" })}>拒绝</Button>
+      <Button size="sm" variant="ghost" isDisabled={sent?.busy} onPress={() => void assistant.answer(callId, { cancelled: true })}>取消</Button>
+    </div>}
+  </section>;
+}
+
+export function Question(props: { assistant: Assistant; prompt: Prompt }) {
+  return props.prompt.generation?.length ? <GenerationQuestion {...props} /> : <FormQuestion {...props} />;
+}
+
+function FormQuestion({ assistant, prompt }: { assistant: Assistant; prompt: Prompt }) {
   const { callId, title, question, fields, options } = prompt;
   const [error, setError] = useState("");
   const sent = useStore(assistant.store, state => state.answers[callId]);

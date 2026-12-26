@@ -131,21 +131,6 @@ public class MediaGenerationController {
         }
     }
 
-    /** 3. POST /api/ai/media/price — 实时估价。 */
-    @PostMapping("/api/ai/media/price")
-    public ApiResponse<Map<String, Object>> price(HttpServletRequest request) throws IOException {
-        byte[] raw = requests.body(request, MAX_BODY_BYTES);
-        JsonNode body = requests.object(raw);
-        ProjectAccess access = workspaceGuard.requireIfPresent(body, request);
-        long userId = access == null ? workspaceGuard.requireUser(request) : access.userId();
-        String providerId = body.path("providerId").asText("").trim();
-        String modelId = body.path("modelId").asText("").trim();
-        if (providerId.isEmpty() || modelId.isEmpty()) {
-            throw new BusinessException(400, "缺少 providerId 或 modelId", null);
-        }
-        return ApiResponse.success(providerEngine.estimatePrice(userId, providerId, modelId, body));
-    }
-
     /** 4. POST /api/ai/media/balance — 查询第三方供应商余额。 */
     @PostMapping("/api/ai/media/balance")
     public ApiResponse<BalanceRegistry.Snapshot> balance(HttpServletRequest request) throws IOException {

@@ -57,7 +57,7 @@ class MediaPhase3Test {
                     }
                   },
                   "models": [
-                    { "id": "img-1", "label": "标准生图", "type": "image", "unitPrice": 0.12 }
+                    { "id": "img-1", "label": "标准生图", "type": "image" }
                   ]
                 }
                 """;
@@ -67,6 +67,9 @@ class MediaPhase3Test {
         assertEquals("demoImage.json", validated.fileName());
         assertEquals(1, validated.models().size());
         assertEquals(64, validated.revision().length());
+
+        String priced = validJson.replace("\"id\": \"img-1\"", "\"id\": \"img-1\", \"unitPrice\": 0.1");
+        assertEquals(400, assertThrows(BusinessException.class, () -> engine.validateTemplate(priced)).getStatus());
 
         String conflicting = validJson.replace("\"id\": \"img-1\"", "\"id\": \"img-1\", \"modelId\": \"other\"");
         assertEquals(400, assertThrows(BusinessException.class,
@@ -161,7 +164,7 @@ class MediaPhase3Test {
     }
 
     @Test
-    void p3_2_providerViewIncludesRulesSupportsPriceSupportsBalanceAndLoadError() {
+    void providerViewSupportsBalanceWithoutGenerationPrices() {
         DeclarativeMediaProviderEngine engine = new DeclarativeMediaProviderEngine(
                 mock(AiMediaProviderMapper.class), mock(PathSandbox.class), objectMapper, false);
 
@@ -179,7 +182,7 @@ class MediaPhase3Test {
                 }
                 """);
         Map<String, Object> view = engine.toProviderView(withBalance);
-        assertEquals(true, view.get("supportsPrice"));
+        assertFalse(view.containsKey("supportsPrice"));
         assertEquals(true, view.get("supportsBalance"));
         assertEquals(null, view.get("loadError"));
         assertFalse(((List<?>) view.get("rules")).isEmpty());

@@ -7,6 +7,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpServer;
 import com.toonflow.server.agent.tools.AgentToolContext;
 import com.toonflow.server.agent.tools.MediaGenerationToolkit;
+import static com.toonflow.server.agent.GenerationFixture.approved;
+import com.toonflow.server.service.workspacefile.WorkspaceFileService;
 import com.toonflow.server.media.service.DeclarativeMediaProviderEngine;
 import com.toonflow.server.media.service.MediaTaskService;
 import com.toonflow.server.support.AbstractServerIntegrationTest;
@@ -476,14 +478,14 @@ class ComfyUiWorkflowIntegrationTest extends AbstractServerIntegrationTest {
                 .activeToolCallIdSupplier(() -> "tc-1")
                 .build();
         MediaGenerationToolkit toolkit = new MediaGenerationToolkit(
-                toolContext, mediaEngine, mediaTaskService, null, objectMapper);
+                toolContext, mediaEngine, mediaTaskService, approved(toolContext, bean(WorkspaceFileService.class)), objectMapper);
 
         String toolkitModelsJson = toolkit.listMediaModels();
         assertThat(toolkitModelsJson).contains("sdxlPublic").contains("sdxlAnime");
 
         String toolkitResultJson = toolkit.generateImage(
                 publicInstanceId, "sdxlAnime", "助手调用生成雨夜街景", "assets/agentOut",
-                null, "16:9", "1K", null, Map.of("steps", 33, "samplerName", "euler"));
+                null, "16:9", "1K", null, null, Map.of("steps", 33, "samplerName", "euler"));
         JsonNode toolkitFiles = objectMapper.readTree(toolkitResultJson);
         assertThat(toolkitFiles.size()).isEqualTo(1);
         String agentSavedPath = toolkitFiles.get(0).asText();
@@ -494,13 +496,11 @@ class ComfyUiWorkflowIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(agentPrompt.path("6").path("inputs").path("text").asText()).isEqualTo("助手调用生成雨夜街景");
         assertThat(agentPrompt.path("3").path("inputs").path("steps").asInt()).isEqualTo(33);
 
-        // 7. 估价接口兼容 ComfyUI 实例模型并返回 tips 字段
+        // 7. 报价接口已下线
         TestHttp.Response priceResp = creatorA.request("POST", "/api/ai/media/price", Map.of(
                 "providerId", publicInstanceId,
                 "modelId", "sdxlAnime"));
-        assertThat(priceResp.status()).isEqualTo(200);
-        assertThat(priceResp.dataText("price")).isEqualTo("本地算力");
-        assertThat(priceResp.data().has("tips")).isTrue();
+        assertThat(priceResp.status()).isEqualTo(404);
     }
 
     @Test
@@ -574,7 +574,7 @@ class ComfyUiWorkflowIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(offlineTest.status()).isEqualTo(200);
         TestHttp.Response catalogOffline = creatorA.request("GET", "/api/ai/media/models", null);
         assertThat(catalogOffline.status()).isEqualTo(200);
-        assertThat(catalogOffline.data().toString()).contains("sdxlPublic").contains("sdxlAnime").contains("\"supportsPrice\":true");
+        assertThat(catalogOffline.data().toString()).contains("sdxlPublic").contains("sdxlAnime").doesNotContain("supportsPrice");
         simulateOffline.set(false);
 
         // 5. 删号级联清理个人工作流与启用配置

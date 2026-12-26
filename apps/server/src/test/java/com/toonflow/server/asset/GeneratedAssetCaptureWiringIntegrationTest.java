@@ -7,6 +7,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpServer;
 import com.toonflow.server.agent.tools.AgentToolContext;
 import com.toonflow.server.agent.tools.MediaGenerationToolkit;
+import static com.toonflow.server.agent.GenerationFixture.approved;
 import com.toonflow.server.media.service.DeclarativeMediaProviderEngine;
 import com.toonflow.server.media.service.MediaTaskService;
 import com.toonflow.server.service.workspacefile.WorkspaceFileService;
@@ -164,10 +165,10 @@ class GeneratedAssetCaptureWiringIntegrationTest extends AbstractServerIntegrati
         var context = AgentToolContext.builder(aliceId, "logical://project/" + project.id() + "/workspace")
                 .projectId(project.id()).build();
         var toolkit = new MediaGenerationToolkit(context, bean(DeclarativeMediaProviderEngine.class),
-                bean(MediaTaskService.class), null, bean(ObjectMapper.class));
+                bean(MediaTaskService.class), approved(context, bean(WorkspaceFileService.class)), bean(ObjectMapper.class));
         String prompt = "  @夏禾 在 @车站  等车。\n远景，<图片 1>  ";
         String delivered = toolkit.generateImage(PROVIDER_ID, MODEL_ID, prompt, "assets/assistant",
-                null, null, null, null, null);
+                null, null, null, null, null, null);
         String url = "/api/asset-library/generation-history";
         JsonNode items = alice.request("GET", url + "?projectId=" + project.id(), null).data().path("items");
         assertThat(items.size()).isEqualTo(1);

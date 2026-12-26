@@ -8,6 +8,8 @@ import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import com.toonflow.server.agent.tools.AgentToolContext;
 import com.toonflow.server.agent.tools.MediaGenerationToolkit;
+import static com.toonflow.server.agent.GenerationFixture.approved;
+import com.toonflow.server.service.workspacefile.WorkspaceFileService;
 import com.toonflow.server.media.service.DeclarativeMediaProviderEngine;
 import com.toonflow.server.media.service.MediaTaskService;
 import com.toonflow.server.support.AbstractServerIntegrationTest;
@@ -603,13 +605,12 @@ class ComfyUiBreezeTtsIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(modelsStr).contains("breezeTtsDesign", "breezeTtsClone", "breezeTtsDirection")
                 .doesNotContain("breezeTtsLocal");
 
-        // 2. 当前实例模型走同步 /api/ai/media/generate + 估价 /api/ai/media/price
+        // 2. 当前实例模型走同步 /api/ai/media/generate，不再提供报价
         var priceResp = creator.request("POST", "/api/ai/media/price", Map.of(
                 "projectId", projectId,
                 "providerId", presetInstanceId,
                 "modelId", "breezeTtsDesign"));
-        assertThat(priceResp.status()).isEqualTo(200);
-        assertThat(json(priceResp).path("data").path("price").asText()).isEqualTo("本地算力");
+        assertThat(priceResp.status()).isEqualTo(404);
 
         var syncGenResp = creator.request("POST", "/api/ai/media/generate", Map.of(
                 "projectId", projectId,
@@ -633,7 +634,7 @@ class ComfyUiBreezeTtsIntegrationTest extends AbstractServerIntegrationTest {
                 ctx,
                 bean(DeclarativeMediaProviderEngine.class),
                 bean(MediaTaskService.class),
-                null,
+                approved(ctx, bean(WorkspaceFileService.class)),
                 om);
 
         String listedModels = toolkit.listMediaModels();

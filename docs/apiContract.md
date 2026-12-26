@@ -137,32 +137,15 @@ export interface ApiResponse<T = unknown> {
 
 ---
 
-### 1.6 算力消耗硬性授权门控协议（`askUser` Question-Answer Loop）
+### 1.6 助手普通模式生成确认
 
-根据[产品需求](takeOnePrd.md)第 2.8.3 节，Agent（含主 Agent 与子 Agent）在触发任何高成本媒体生成或批量重绘动作前，**必须通过 `askUser` 工具挂起当前执行协程，向前端发起结构化授权提问**：
+主助手和子助手都由生成工具发起确认。普通提问工具 `askUser` 的回答不能授权生成。
 
-```mermaid
-sequenceDiagram
-    autonumber
-    participant Web as Vue 3 前端 (apps/web)
-    participant Boot as Spring Boot 3 (apps/server)
-    participant Runtime as AgentScope Java（进程内）
+1. `POST /api/agent` 的 `canvas.id` 绑定本次发送时的画布相对路径。生成工具通过 `canvasCall` 的 `prepareGeneration` 写入各镜头节点和完整原文，网站保存后经 `POST /api/agent/canvasResult` 返回版本。服务端按发起人的项目权限重新读取并核对。
+2. `question` 帧的 `generation` 数组逐镜头包含 `nodeId`、`mediaType`、`providerId`、`modelId`、`modelLabel`、`parameters`、`count` 与 `prompt`。卡片由服务端生成。图片按请求张数计，视频和音频每段计一次。次数仅表示规模。
+3. `POST /api/agent/answer` 按当前账号、项目和 `callId` 消费待确认问题。只有 `answer: "确认生成"` 允许继续。拒绝、取消、跳过或重复提交不会发起新调用。再次保存并核对版本、原文、模型和参数，变化时须重新确认。
+4. 同意后每个镜头用独立幂等键提交。服务端通过 `generationSubmitted` 将键与节点 ID 关联，工具等待真实终态。重新打开画布只按键查询。拒绝或取消后已写入的草稿仍可编辑。
 
-    Web->>Boot: POST /api/agent (开启 NDJSON 流)
-    Boot->>Runtime: 校验用户与项目后启动会话
-    Runtime-->>Boot: 挂起工具并生成提问事件
-    Boot-->>Web: NDJSON question（callId、questions）
-    Note over Runtime: 等待当前用户对该 callId 的答复
-    Web->>Boot: POST /api/agent/answer { projectId, callId: "uuid-1", answer: "...", values: {...} }
-    Boot->>Runtime: 校验用户、工作区和 callId 后提交答复
-    Runtime-->>Boot: 接收答复
-    Boot-->>Web: 200 OK
-    Note over Runtime: 按授权结果执行或中止媒体生成
-    Runtime-->>Boot: 工具执行事件
-    Boot-->>Web: NDJSON tool
-```
-
-- **算力授权提问约定**：当 `askUser` 用于算力消耗门控时，`questions` 数组中必须说明预计调用的模型名称、生成张数/条数及预计消耗，由用户点击确认或拒绝后再通过 `POST /api/agent/answer` 唤醒。
 
 ---
 
@@ -1042,7 +1025,7 @@ Web 经 `/api/*` 调用 Java 服务。账号、个人设置、项目、技能、
 
 #### 3.5.7 `POST /api/agent/answer`
 - **服务归属**：Spring Boot 3（`apps/server`）
-- **用途**：提交用户对 `askUser` 工具提问的回答（包括算力消耗授权确认、多选题/表单回答、跳过或取消），唤醒挂起的 Agent 工具协程）。
+- **用途**：提交生成确认或普通提问的回答，唤醒等待中的工具。
 - **请求体（`application/json`）**：
   | 字段名 | 类型 | 必填 | 校验规则与说明 |
   | :--- | :--- | :--- | :--- |
@@ -1141,7 +1124,7 @@ Web 经 `/api/*` 调用 Java 服务。账号、个人设置、项目、技能、
 - **服务归属**：Spring Boot 3（`apps/server`）
 - **用途**：获取所有已启用媒体供应商下的可用媒体模型列表及其扁平参数约束字段（供画布图片/视频/音频生成节点渲染动态表单）。
 - **请求参数**：无。
-- **响应结构（`200 OK`）**：`data: MediaModelItem[]`（每项包含 `providerId`、`providerLabel`、`modelId`、`label`、`type: "image" | "video" | "audio"`、`supportsPrice`，以及按类型可选的扁平约束字段：`mode`、`durationResolutionMap`、`audio`（视频模型），`imageSizes`、`imageRatios`（图片模型），`voices`（音频模型）；节点表单直接消费扁平字段，不返回嵌套 `rules` 键）。
+- **响应结构（`200 OK`）**：`data: MediaModelItem[]`（每项包含 `providerId`、`providerLabel`、`modelId`、`label`、`type: "image" | "video" | "audio"`，以及按类型可选的扁平约束字段：`mode`、`durationResolutionMap`、`audio`（视频模型），`imageSizes`、`imageRatios`（图片模型），`voices`（音频模型）；节点表单直接消费扁平字段，不返回嵌套 `rules` 键）。
 
 #### 3.6.3 `POST /api/ai/media/generate`
 - **服务归属**：Spring Boot 3（`apps/server`）
@@ -1174,19 +1157,9 @@ Web 经 `/api/*` 调用 Java 服务。账号、个人设置、项目、技能、
   type MediaGenerateResponse = ApiResponse<GeneratedMediaAsset[]>;
   ```
 
-#### 3.6.4 `POST /api/ai/media/price`
-- **服务归属**：Spring Boot 3（`apps/server`）
-- **用途**：根据当前用户的声明式供应商模板、模型单价与时长估价。优先使用模板 `priceHint`，否则按模型的 `pricePerSecond` 与时长或 `unitPrice` 计算。
-- **Agent 算力确认**：单次和批量生成工具用实际请求参数取得报价并出卡。供应商未提供有效报价时展示「算力消耗未知」，用户可在卡片上选择是否继续。报价查询失败时暂停生成。工具在确认后复核模型、参数、引用与报价，批量节点在消耗授权前再次复核，每个已批准节点可生成一次。
-- **请求体（`application/json`）**：与 `POST /api/ai/media/generate` 结构一致（区别：`projectId` 可选，`prompt` 允许为空字符串且最大长度 `100000`）。
-- **响应结构（`200 OK`）**：
-  ```ts
-  /** price 用于展示预计消耗，最终费用以第三方供应商为准。 */
-  type MediaPriceData = {
-    price: string; // 非空展示字符串，如 "0.15 USD"
-    tips: string;  // 提示文本，如 "以实际扣费为准"
-  } | null;
-  ```
+#### 3.6.4 生成授权
+
+普通模式的生成确认见第 1.6 节。生成前不提供报价接口。供应商模板和模型定义不接受生成价格或金额预算，余额查询仍独立可用。
 
 #### 3.6.5 `POST /api/ai/media/balance`
 - **服务归属**：Spring Boot 3（`apps/server`）
@@ -1253,7 +1226,6 @@ Web 经 `/api/*` 调用 Java 服务。账号、个人设置、项目、技能、
     rules: MediaRules;
     models: MediaModel[];
     capabilities: Record<string, { modes: (string | string[])[]; reason: string; batch: boolean }>;
-    supportsPrice: boolean;
     supportsBalance: boolean;
     revision: string;         // 64位十六进制 SHA-256
     loadError: string | null; // 模板解析失败时的错误描述
@@ -1339,7 +1311,7 @@ Web 经 `/api/*` 调用 Java 服务。账号、个人设置、项目、技能、
 
 ##### 按幂等键恢复画布任务
 
-`GET /api/ai/media/tasks/by-key?projectId=…&idempotencyKey=…` 只查询当前成员本人在指定项目发起的画布任务。未找到匹配记录时返回 `404`。成功时返回任务 ID、类型、状态与进度、结果路径及素材引用、排队与取消状态、工作流版本及错误信息。查询不会新建或重新提交任务，不返回请求载荷和工作流定义。
+`GET /api/ai/media/tasks/by-key?projectId=…&idempotencyKey=…` 只查询当前成员本人在指定项目发起的画布或助手生成任务。未找到匹配记录时返回 `404`。成功时返回任务 ID、类型、状态与进度、结果路径及素材引用、排队与取消状态、工作流版本及错误信息。查询不会新建或重新提交任务，不返回请求载荷和工作流定义。
 
 #### 3.6.16 `GET /api/ai/media/tasks/{id}`
 

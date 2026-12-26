@@ -1,7 +1,10 @@
 package com.toonflow.server.agent.tools;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.JsonNode;
+import com.toonflow.server.agent.tools.GenerationAuthorizationGate.Shot;
+import com.toonflow.server.media.entity.MediaGenerationTask;
+import java.util.ArrayList;
+import java.util.Set;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.toonflow.server.media.service.DeclarativeMediaProviderEngine;
 import com.toonflow.server.media.service.MediaTaskService;
@@ -51,11 +54,12 @@ public class MediaGenerationToolkit {
     public String generateImage(
             @ToolParam(name = "providerId", description = "媒体供应商 ID", required = true) String providerId,
             @ToolParam(name = "modelId", description = "媒体模型 ID", required = true) String modelId,
-            @ToolParam(name = "prompt", description = "生成提示词", required = true) String prompt,
+            @ToolParam(name = "prompt", description = "镜头完整原文，保留空白和换行，不含私人指令", required = true) String prompt,
             @ToolParam(name = "outputDirectory", description = "可选，工作区输出相对目录", required = false) String outputDirectory,
             @ToolParam(name = "images", description = "可选，工作区参考图列表 [{path, mimeType}]", required = false) List<Map<String, Object>> images,
             @ToolParam(name = "ratio", description = "可选画幅比例，例如 16:9", required = false) String ratio,
             @ToolParam(name = "size", description = "可选图片尺寸", required = false) String size,
+            @ToolParam(name = "n", description = "请求图片张数，仅支持批量的模型可大于 1", required = false) Integer n,
             @ToolParam(name = "negativePrompt", description = "可选反向提示词", required = false) String negativePrompt,
             @ToolParam(name = "other", description = "可选，工作流自定义参数对象（按 listMediaModels 的 customParameters 传入）", required = false) Map<String, Object> other
     ) {
@@ -64,6 +68,7 @@ public class MediaGenerationToolkit {
         putIfNotNull(payload, "images", images);
         putIfNotNull(payload, "ratio", ratio);
         putIfNotNull(payload, "size", size);
+        putIfNotNull(payload, "n", n);
         putIfNotNull(payload, "negativePrompt", negativePrompt);
         putIfNotNull(payload, "other", other);
         return callGenerate(payload);
@@ -73,7 +78,7 @@ public class MediaGenerationToolkit {
     public String generateVideo(
             @ToolParam(name = "providerId", description = "媒体供应商 ID", required = true) String providerId,
             @ToolParam(name = "modelId", description = "媒体模型 ID", required = true) String modelId,
-            @ToolParam(name = "prompt", description = "生成提示词", required = true) String prompt,
+            @ToolParam(name = "prompt", description = "镜头完整原文，保留空白和换行，不含私人指令", required = true) String prompt,
             @ToolParam(name = "outputDirectory", description = "可选，工作区输出相对目录", required = false) String outputDirectory,
             @ToolParam(name = "images", description = "可选参考图列表", required = false) List<Map<String, Object>> images,
             @ToolParam(name = "videos", description = "可选参考视频列表", required = false) List<Map<String, Object>> videos,
@@ -135,27 +140,83 @@ public class MediaGenerationToolkit {
         return callGenerate(payload);
     }
 
+    @Tool(name = "generateMediaBatch", description = "将多个镜头分别写入生成节点，合并为一张确认卡。同意后提交，返回各节点真实结果。")
+    public String generateMediaBatch(@ToolParam(name = "shots", description =
+            "1 到 20 个镜头，每项必填 mediaType(image/video/audio)、providerId、modelId、prompt 完整原文，选填 n、ratio、size、duration、resolution、generateAudio、voice、sampleRate、other。",
+            required = true) List<Map<String, Object>> shots) {
+        requireWritable();
+        if (shots == null || shots.isEmpty() || shots.size() > 20) throw new IllegalArgumentException("需要 1 到 20 个镜头");
+        var catalog = mediaEngine.listModels(context.userId());
+        var plan = new ArrayList<Shot>();
+        for (Map<String, Object> raw : shots) {
+            if (raw == null || !Set.of("mediaType", "providerId", "modelId", "prompt", "n", "ratio", "size",
+                    "duration", "resolution", "generateAudio", "voice", "sampleRate", "other").containsAll(raw.keySet())) {
+                throw new IllegalArgumentException("批量生成参数不支持");
+            }
+            Map<String, Object> payload = new LinkedHashMap<>(raw);
+            payload.put("projectId", context.projectId());
+            plan.add(prepare(payload, catalog));
+        }
+        var tasks = submit(plan);
+        var results = new ArrayList<Map<String, Object>>();
+        for (int i = 0; i < tasks.size(); i++) {
+            var result = mediaTaskService.awaitAgentTask(context.userId(), tasks.get(i).getId());
+            results.add(Map.of("nodeId", plan.get(i).nodeId(), "status", result.getStatus(), "files", result.getResultFiles()));
+        }
+        return serialize(results);
+    }
+
     private String callGenerate(Map<String, Object> payload) {
         if (context.projectId() == null || context.projectId() <= 0) {
             throw new com.toonflow.server.common.BusinessException(400, "当前会话未绑定项目工作区", null);
         }
-        if (authorizationGate != null) {
-            authorizationGate.authorizeMedia(
-                    String.valueOf(payload.getOrDefault("mediaType", "")),
-                    String.valueOf(payload.getOrDefault("providerId", "")),
-                    String.valueOf(payload.getOrDefault("modelId", "")),
-                    String.valueOf(payload.getOrDefault("prompt", "")),
-                    payload);
+        var shot = prepare(payload, mediaEngine.listModels(context.userId()));
+        var task = submit(List.of(shot)).getFirst();
+        var result = mediaTaskService.awaitAgentTask(context.userId(), task.getId());
+        if (!"completed".equals(result.getStatus())) {
+            throw new IllegalStateException("cancelled".equals(result.getStatus()) ? "生成已取消" : "生成失败，请检查任务详情");
         }
-        String mediaType = String.valueOf(payload.get("mediaType"));
-        JsonNode payloadNode = objectMapper.valueToTree(payload);
-        List<String> files = mediaTaskService.executeSync(
-                context.userId(), context.projectId(), mediaType, payloadNode,
-                MediaTaskService.SOURCE_AGENT);
+        return serialize(result.getResultFiles());
+    }
+
+    private Shot prepare(Map<String, Object> payload, List<Map<String, Object>> catalog) {
+        if (!(payload.get("prompt") instanceof String prompt) || prompt.isBlank() || prompt.length() > 100000
+                || !(payload.get("mediaType") instanceof String type)) throw new IllegalArgumentException("需要镜头完整原文和媒体类型");
+        var model = catalog.stream().filter(m -> type.equals(m.get("type"))
+                && Objects.equals(payload.get("modelId"), m.get("modelId"))
+                && Objects.equals(payload.get("providerId"), m.get("providerId"))).findFirst()
+                .orElseThrow(() -> new IllegalArgumentException("模型不可用，请重新选择"));
+        if (payload.containsKey("n") && (!type.equals("image") || !(payload.get("n") instanceof Integer n)
+                || n < 1 || n > (Boolean.TRUE.equals(model.get("batch")) ? 100 : 1))) {
+            throw new IllegalArgumentException("请求张数超出模型能力");
+        }
+        if (!"comfyui".equals(model.get("protocol"))) {
+            mediaEngine.validateHttpInputs(context.userId(), type, objectMapper.valueToTree(payload));
+        }
+        return Shot.create(type, String.valueOf(model.get("label")), payload);
+    }
+
+    private List<MediaGenerationTask> submit(List<Shot> plan) {
+        if (authorizationGate == null) throw new IllegalStateException("缺少生成确认，未提交");
+        authorizationGate.authorize(plan);
+        var tasks = new ArrayList<MediaGenerationTask>();
         try {
-            return objectMapper.writeValueAsString(files);
+            for (Shot shot : plan) {
+                if (Thread.currentThread().isInterrupted()) throw new IllegalStateException("生成已取消");
+                tasks.add(mediaTaskService.submitAsync(context.userId(), context.projectId(), shot.type(),
+                        objectMapper.valueToTree(shot.payload()), shot.key(), MediaTaskService.SOURCE_AGENT));
+            }
+        } finally {
+            authorizationGate.submitted(plan.subList(0, tasks.size()));
+        }
+        return tasks;
+    }
+
+    private String serialize(Object value) {
+        try {
+            return objectMapper.writeValueAsString(value);
         } catch (JsonProcessingException ex) {
-            throw new IllegalStateException("序列化生成文件列表失败", ex);
+            throw new IllegalStateException("序列化生成结果失败", ex);
         }
     }
 
