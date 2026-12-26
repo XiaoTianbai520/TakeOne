@@ -338,7 +338,7 @@ class CompositionIntegrationTest extends AbstractServerIntegrationTest {
         // 模拟重启：清空全部本地临时目录，起一个全新实例读取同一库与同一 RustFS。
         deleteTree(WORK_DIR);
         assertThat(Files.exists(WORK_DIR)).isFalse();
-        ConfigurableApplicationContext secondary = bootSecondaryContext();
+        ConfigurableApplicationContext secondary = bootSecondaryContext(true);
         try {
             int secondaryPort = ((ServletWebServerApplicationContext) secondary).getWebServer().getPort();
             String freshBase = "http://127.0.0.1:" + secondaryPort;
@@ -396,6 +396,16 @@ class CompositionIntegrationTest extends AbstractServerIntegrationTest {
         String carolPersonal = uploadAsset(carol, "personal", null, "私密片段-" + marker + ".mp4", video, "video/mp4");
         String bobPersonal = uploadAsset(bob, "personal", null, "成员私密-" + marker + ".mp4", video, "video/mp4");
         String projectVideo = uploadProjectAsset(alice, projectId, "项目片段-" + marker + ".mp4", video, "video/mp4");
+
+        TestHttp.Response ownPrivate = bob.request("POST", "/api/compositions",
+                composeBody(projectId, "comp-own-" + marker, null, List.of(clip(bobPersonal, 0, 500L, null, null)), List.of(), null, null));
+        assertThat(ownPrivate.status()).as(ownPrivate.raw()).isEqualTo(409);
+        assertThat(ownPrivate.errorCode()).isEqualTo("SHARE_CONFIRMATION_REQUIRED");
+        String upload = uploadAsset(alice, "private", projectId, "未分享-" + marker + ".mp4", video, "video/mp4");
+        TestHttp.Response unshared = alice.request("POST", "/api/compositions",
+                composeBody(projectId, "comp-hidden-" + marker, null, List.of(clip(upload, 0, 500L, null, null)), List.of(), null, null));
+        assertThat(unshared.status()).as(unshared.raw()).isEqualTo(409);
+        assertThat(unshared.errorCode()).isEqualTo("SHARE_CONFIRMATION_REQUIRED");
 
         // 私有他人素材：404，不泄漏存在性。
         TestHttp.Response carolAsset = alice.request("POST", "/api/compositions",
@@ -536,6 +546,50 @@ class CompositionIntegrationTest extends AbstractServerIntegrationTest {
         TestHttp.Response personalList = bob.request("GET", "/api/asset-library/assets?scope=personal&view=artifacts&size=100", null);
         assertThat(personalList.status()).isEqualTo(200);
         assertThat(personalList.data().path("items").findValuesAsText("id")).doesNotContain(raceDone.path("outputAssetId").asText());
+    }
+
+    @Test
+    void refusesCollisionsAndPreservesTheExistingMovieAndSource() throws Exception {
+        String marker = marker();
+        var bytes = generateVideo("original.mp4", "color=blue:size=160x90:rate=15", "0.6", false);
+        var original = uploadProjectAsset(alice, projectId, "原片-" + marker + ".mp4", bytes, "video/mp4");
+        var clips = List.of(clip(original, 0, 500L, null, null));
+        String name = "同名-" + marker;
+        String path = name + ".mp4";
+        var first = alice.request("POST", "/api/compositions",
+                composeBody(projectId, "first-" + marker, name, clips, List.of(), null, null));
+        var done = awaitJob(alice, first.dataText("id"), 30000, "succeeded");
+        String url = "http://127.0.0.1:" + port + "/api/workspaces/files/read?projectId=" + projectId + "&path=" + q(path);
+        var download = raw(alice, "GET", url, null, null, Map.of());
+        assertThat(download.status()).isEqualTo(200);
+        assertThat(sha256(download.body())).isEqualTo(done.at("/result/sha256").asText());
+        var second = bob.request("POST", "/api/compositions",
+                composeBody(projectId, "second-" + marker, name, clips, List.of(), null, null));
+        var conflict = awaitJob(bob, second.dataText("id"), 30000, "failed");
+        assertThat(conflict.path("errorCode").asText()).isEqualTo("EEXIST");
+        assertThat(conflict.path("errorMessage").asText()).contains("同名");
+        assertThat(conflict.path("outputAssetId").isNull()).isTrue();
+        assertThat(raw(bob, "GET", url, null, null, Map.of()).body()).isEqualTo(download.body());
+        var redirected = raw(bob, "GET", "http://127.0.0.1:" + port + "/api/asset-library/assets/" + original + "/content",
+                null, null, Map.of());
+        assertThat(fetch(null, redirected.header("location"), Map.of()).body()).isEqualTo(bytes);
+    }
+
+    @Test
+    void missingEnvironmentIsReportedWithoutServerConfiguration() throws Exception {
+        String marker = marker();
+        var bytes = generateVideo("env.mp4", "color=blue:size=160x90:rate=15", "0.6", false);
+        var source = uploadProjectAsset(alice, projectId, "环境-" + marker + ".mp4", bytes, "video/mp4");
+        try (var isolated = bootSecondaryContext(false)) {
+            var service = isolated.getBean(CompositionService.class);
+            var request = composeBody(projectId, "env-" + marker, null, List.of(clip(source, 0, 500L, null, null)),
+                    List.of(), null, null);
+            var job = service.submit(aliceId, JSON.valueToTree(request), null);
+            var result = awaitJob(alice, job.id(), 30000, "failed");
+            assertThat(result.path("errorCode").asText()).isEqualTo("FFMPEG_REQUIRED");
+            assertThat(result.path("errorMessage").asText()).contains("FFmpeg", "管理员");
+            assertThat(result.toString()).doesNotContain("objectKey", dataDirectory.toString(), WORK_DIR.toString());
+        }
     }
 
     @Test
@@ -690,7 +744,7 @@ class CompositionIntegrationTest extends AbstractServerIntegrationTest {
             }
         });
 
-        ConfigurableApplicationContext secondary = bootSecondaryContext();
+        ConfigurableApplicationContext secondary = bootSecondaryContext(true);
         try {
             int secondaryPort = ((ServletWebServerApplicationContext) secondary).getWebServer().getPort();
             TestHttp freshAlice = new TestHttp(secondaryPort);
@@ -836,6 +890,10 @@ class CompositionIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(done.path("status").asText()).as(done.toString()).isEqualTo("succeeded");
         String outputAssetId = done.path("outputAssetId").asText();
         assertThat(outputAssetId).isNotBlank();
+        assertThat(done.at("/delivery/type").asText()).isEqualTo("file");
+        assertThat(done.at("/delivery/path").asText()).isEqualTo(name + ".mp4");
+        assertThat(done.at("/delivery/revision").asText()).isEqualTo("1");
+        assertThat(done.at("/delivery/fileId").asText()).isNotBlank();
         JsonNode assetSummary = done.path("outputAsset");
         assertThat(assetSummary.path("assetId").asText()).isEqualTo(outputAssetId);
         assertThat(assetSummary.path("hasThumbnail").asBoolean()).isTrue();
@@ -948,7 +1006,7 @@ class CompositionIntegrationTest extends AbstractServerIntegrationTest {
 
     // ------------------------------------------------------------- helpers
 
-    private ConfigurableApplicationContext bootSecondaryContext() {
+    private ConfigurableApplicationContext bootSecondaryContext(boolean available) {
         TestDatabase.Remote db = remoteInstance();
         SpringApplication application = new SpringApplication(ToonflowServerApplication.class);
         application.setWebApplicationType(WebApplicationType.SERVLET);
@@ -975,9 +1033,9 @@ class CompositionIntegrationTest extends AbstractServerIntegrationTest {
                 "--spring.flyway.schemas=" + schema,
                 "--spring.flyway.default-schema=" + schema,
                 "--spring.flyway.create-schemas=false",
-                "--toonflow.data-dir=" + dataDirectory,
+                "--toonflow.data-dir=" + (available ? dataDirectory : dataDirectory.resolve("missing-tools")),
                 "--spring.web.resources.static-locations=" + staticDirectory().toUri(),
-                "--toonflow.ffmpeg.mode=auto",
+                "--toonflow.ffmpeg.mode=" + (available ? "auto" : "download"),
                 "--toonflow.composition.work-dir=" + WORK_DIR,
                 "--toonflow.composition.max-concurrent=1",
                 "--toonflow.composition.timeout-ms=60000"
@@ -1122,14 +1180,16 @@ class CompositionIntegrationTest extends AbstractServerIntegrationTest {
     private static String uploadAsset(TestHttp actor, String scope, Long pid, String fileName, byte[] bytes,
             String mime) throws Exception {
         Map<String, Object> create = new LinkedHashMap<>();
-        create.put("scope", scope);
+        boolean privateUpload = scope.equals("private");
+        create.put("scope", privateUpload ? "project" : scope);
         if (pid != null) {
             create.put("projectId", pid);
         }
         create.put("fileName", fileName);
         create.put("mimeType", mime);
         create.put("sizeBytes", (long) bytes.length);
-        TestHttp.Response created = actor.request("POST", "/api/asset-library/uploads", create);
+        TestHttp.Response created = actor.request("POST", privateUpload ? "/api/asset-library/my-uploads"
+                : "/api/asset-library/uploads", create);
         assertThat(created.status()).as("创建上传会话 " + created.raw()).isEqualTo(200);
         String uploadId = created.dataText("uploadId");
         HttpResult put = raw(actor, "PUT", created.dataText("uploadUrl"), bytes, mime, Map.of());

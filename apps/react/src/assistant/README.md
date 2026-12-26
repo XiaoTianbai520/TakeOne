@@ -84,3 +84,11 @@ assembleSubject 接收 scriptNodeId、正文 fileId 和 revision、name、catego
 GET /api/agent/tasks 返回的 steps 只计算生成步骤。actions 单独记录画布操作，含 tool、name、status、reason 和成功后的 nodeId、canvasRevision。status 为 assembled、updated、discarded 或 paused。summary 汇总模型回复、实际生成问题和画布操作结果。追加额度只会恢复等待次数的镜头。
 
 #108 演练可在构建后运行 `bun run test:react:built "-De2e.grep=自主组装"`。assistantSubject.spec.ts 通过受控模型和两个成员会话核对人工先保存、独立结果、音色重试、清理与撤权。autonomousSelection.spec.ts 在第一个请求送达后修改主体，按供应商收到的两组图片比较锁定与后续输入。停止、关闭网页、追加与并行争用另用 `-De2e.grep=自主任务` 验证。
+
+## 成片合成
+
+在已打开的画布对话中按顺序提供视频和配音节点。助手调用 `composeVideo`，`clipsJson` 和 `audioJson` 分别传入含 `nodeId` 的 JSON 数组字符串。画布配音依次接续并替换原声，未提供配音时使用分镜原声。仅使用已获授权的共享项目素材 ID 时，沿用原有多音轨混音规则。私人上传和个人原件需要先确认分享并添加到画布。
+
+`prepareComposition` 仅同步本人的待完成结果并保存原编辑器。服务端按文件 ID 和版本读取绑定的当前画布，确认节点输出及画布持有或生成文件。在提交事务内锁定项目成员和画布，复核选材权限与不可变对象，执行时只读取 `composition_input`。成功事务再锁定成员，在项目根目录独占创建成片，与合成记录共用不可变对象。相同文件名、丢失权限或任务取消均不替换原文件。对话交付实时查询作业，按原文件 ID 与版本打开项目文件预览，原型分支 `codex/64-107-prototype` 选用工具下方按钮。
+
+在仓库根目录用 `bun run build:react` 和 `bun run test:react:built "-De2e.grep=对话合成"` 复验。需要系统可用的 ffmpeg 和 ffprobe。浏览器测试使用本地受控模型、自制分镜、测试音轨及隔离存储。

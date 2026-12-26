@@ -3,6 +3,8 @@ package com.toonflow.server.browser;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.toonflow.server.service.ffmpeg.FfmpegCatalog;
+import com.toonflow.server.service.ffmpeg.FfmpegToolLocator;
 import com.toonflow.server.support.AbstractServerIntegrationTest;
 import java.io.IOException;
 import java.net.ServerSocket;
@@ -53,6 +55,16 @@ class BrowserIT extends AbstractServerIntegrationTest {
     @Test
     void runBrowserTests(@TempDir Path tempDirectory) throws Exception {
         assertTrue(Files.isRegularFile(staticDirectory().resolve("index.html")), "请先构建待测入口 " + staticDirectory());
+        // 与合成集成测试相同，在本次隔离的 data-dir 模拟 Windows 下载版安装态。
+        if (Boolean.getBoolean("e2e.react") && FfmpegCatalog.isWindows()) {
+            var tools = bean(FfmpegToolLocator.class).ready("system");
+            if (tools != null) {
+                var install = Files.createDirectories(bean(FfmpegCatalog.class).installDirectory());
+                for (var tool : List.of(tools.ffmpeg(), tools.ffprobe())) {
+                    Files.copy(tool, install.resolve(tool.getFileName()), java.nio.file.StandardCopyOption.COPY_ATTRIBUTES);
+                }
+            }
+        }
         ProcessBuilder runner = new ProcessBuilder("node", "node_modules/@playwright/test/cli.js",
                 "test", "--config=tests/e2e/playwright.config.ts");
         String grep = System.getProperty("e2e.grep", "");

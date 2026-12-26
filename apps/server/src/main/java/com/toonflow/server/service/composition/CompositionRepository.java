@@ -29,6 +29,13 @@ public class CompositionRepository {
         this.jdbc = jdbc;
     }
 
+    public boolean lockMember(long projectId, long userId) {
+        return !jdbc.queryForList("""
+                SELECT user_id FROM workspace_project_member
+                WHERE project_id=:project AND user_id=:user FOR SHARE
+                """, Map.of("project", projectId, "user", userId), Long.class).isEmpty();
+    }
+
     public record JobRow(String id, long projectId, long createdBy, String idempotencyKey, String requestHash,
             String status, String outputAssetId, String errorCode, String errorMessage, String requestJson,
             String resultJson, OffsetDateTime createdAt, OffsetDateTime startedAt, OffsetDateTime finishedAt,

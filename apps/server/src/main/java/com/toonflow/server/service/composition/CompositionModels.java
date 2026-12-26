@@ -1,5 +1,6 @@
 package com.toonflow.server.service.composition;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.toonflow.server.service.asset.AssetDtos.AssetView;
 import java.util.List;
@@ -11,7 +12,9 @@ public final class CompositionModels {
     private CompositionModels() {
     }
 
-    /** 时间线片段：引用一个已授权且可读的视频素材。 */
+    public record CanvasVersion(String id, String revision) {}
+
+    /** assetId 为空时按绑定画布的 sourceNodeId 选择已采用的结果；其余调用直接验证共享素材。 */
     public record Clip(String assetId, long startMs, Long durationMs, String sourceNodeId, String sourceCanvasId) {
     }
 
@@ -26,7 +29,11 @@ public final class CompositionModels {
     }
 
     /** 规范化后的合成参数（默认值已填充，可直接用于幂等哈希）。 */
-    public record Spec(String name, List<Clip> clips, List<Audio> audio, Output output, Long durationMs) {
+    public record Spec(String name, List<Clip> clips, List<Audio> audio, Output output, Long durationMs,
+            @JsonInclude(JsonInclude.Include.NON_NULL) CanvasVersion canvas) {
+        Spec withCanvas(CanvasVersion version) {
+            return new Spec(name, clips, audio, output, durationMs, version);
+        }
     }
 
     /** 提交时捕获的输入引用快照（用于授权复核、执行与 #39 引用保护）。 */
