@@ -1,5 +1,8 @@
 package com.toonflow.server.agent.runtime;
 
+import com.toonflow.server.agent.bridge.BridgeModels.QuestionEvent;
+import com.toonflow.server.agent.bridge.BridgeModels.QuestionField;
+import com.toonflow.server.agent.bridge.BridgeModels.QuestionRequest;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
@@ -220,6 +223,55 @@ public class AgentNdjsonEmitter implements AutoCloseable {
         event.put("name", name);
         event.put("args", args == null ? Map.of() : args);
         emit(event);
+    }
+
+    public void emitQuestion(QuestionEvent event) {
+        List<Map<String, Object>> fieldMaps = null;
+        if (event.fields() != null && !event.fields().isEmpty()) {
+            fieldMaps = event.fields().stream().map(this::toFieldMap).toList();
+        }
+        List<Map<String, Object>> questionMaps = null;
+        if (event.questions() != null && !event.questions().isEmpty()) {
+            questionMaps = event.questions().stream().map(this::toQuestionRequestMap).toList();
+        }
+        emitQuestion(
+                event.callId(),
+                event.toolCallId(),
+                event.title(),
+                event.question(),
+                event.options(),
+                fieldMaps,
+                questionMaps, event.questions().getFirst().generation());
+    }
+
+    private Map<String, Object> toFieldMap(QuestionField field) {
+        Map<String, Object> map = new LinkedHashMap<>();
+        map.put("field", field.field());
+        map.put("title", field.title());
+        map.put("type", field.type());
+        if (field.required() != null) {
+            map.put("required", field.required());
+        }
+        if (field.options() != null && !field.options().isEmpty()) {
+            map.put("options", field.options());
+        }
+        if (field.placeholder() != null) {
+            map.put("placeholder", field.placeholder());
+        }
+        return map;
+    }
+
+    private Map<String, Object> toQuestionRequestMap(QuestionRequest req) {
+        Map<String, Object> map = new LinkedHashMap<>();
+        map.put("title", req.title());
+        map.put("question", req.question());
+        if (req.options() != null && !req.options().isEmpty()) {
+            map.put("options", req.options());
+        }
+        if (req.fields() != null && !req.fields().isEmpty()) {
+            map.put("fields", req.fields().stream().map(this::toFieldMap).toList());
+        }
+        return map;
     }
 
     public void emitQuestion(String callId, String toolCallId, String title, String question,

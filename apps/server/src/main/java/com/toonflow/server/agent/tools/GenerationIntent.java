@@ -7,6 +7,8 @@ import java.util.regex.Pattern;
 /** 只解析本轮创作者下达的生成指令。无法区分说明文字和实际请求时，要求本人重新指明。 */
 record GenerationIntent(Set<String> types, Set<String> shotNumbers) {
     static final GenerationIntent NONE = new GenerationIntent(Set.of(), Set.of());
+    private static final Pattern SOURCE = Pattern.compile(
+            "^(?:请)?(?:按|根据|参考|基于)[^，。！？；：\\n]{0,60}?(?:剧本|分镜脚本|小说|大纲)(?=生成|制作|创建|并|，|\\s)");
     private static final Pattern DISCUSSION = Pattern.compile(
             "如何|为何|怎么|为什么|是否|讲解|解释|能否|在哪|原因|[？?]|取消|撤销|停止|暂停|不需|不用|不想|无需|"
                     + "修改|调整|编辑|改写|改成|提示词|文案|正文|脚本|剧本|小说|大纲|计划|说明|分析|历史|记录|"
@@ -19,27 +21,29 @@ record GenerationIntent(Set<String> types, Set<String> shotNumbers) {
                     + "|(?i:\\b(generate|draw|render|retry)\\b)");
     private static final Pattern IMAGE = Pattern.compile("图片|图像|插图|画面|张图|幅图|出图|生图|绘制|画一|画出|(?i:\\b(?:images?|draw|pictures?)\\b)");
     private static final Pattern VIDEO = Pattern.compile("视频|动画|(?i:\\bvideos?\\b)");
-    private static final Pattern AUDIO = Pattern.compile("音频|配音|语音|音效|音乐|(?i:\\b(?:audio|voice|music)\\b)");
+    private static final Pattern AUDIO = Pattern.compile("音频|音色|配音|语音|音效|音乐|(?i:\\b(?:audio|voice|music)\\b)");
     private static final Pattern NUMBER = Pattern.compile(
             "(?:第\\s*([0-9零〇一二两三四五六七八九十百千]+)\\s*镜|镜号\\s*([0-9零〇一二两三四五六七八九十百千]+))");
 
     static GenerationIntent parse(String text, Set<String> previousTypes) {
+        text = SOURCE.matcher(text.strip()).replaceFirst("");
         if (DISCUSSION.matcher(text).find()) return NONE;
-        var action = ACTION.matcher(text);
-        if (!action.find()) {
-            return RETRY.matcher(text).find() ? new GenerationIntent(previousTypes, Set.of()) : NONE;
-        }
-        String request = text.substring(action.start());
         var types = new HashSet<String>();
-        if (IMAGE.matcher(request).find()) types.add("image");
-        if (VIDEO.matcher(request).find()) types.add("video");
-        if (AUDIO.matcher(request).find()) types.add("audio");
         var numbers = new HashSet<String>();
         var number = NUMBER.matcher(text);
         while (number.find()) numbers.add(normalize(number.group(1) == null ? number.group(2) : number.group(1)));
-        if (types.isEmpty()) {
-            if (request.contains("镜头") || !numbers.isEmpty()) types.addAll(Set.of("image", "video"));
-            else if (request.strip().matches("(?:请|继续|重新|再)*(?:委派生成|重试)[吧！!。 ]*")) types.addAll(previousTypes);
+        for (var clause : text.split("[，,。；;！!\\n]")) {
+            var action = ACTION.matcher(clause);
+            if (!action.find()) continue;
+            String request = clause.substring(action.start()).split("参考|使用|采用|(?i:\\b(?:using|with|from)\\b)", 2)[0];
+            if (IMAGE.matcher(request).find()) types.add("image");
+            if (VIDEO.matcher(request).find()) types.add("video");
+            if (AUDIO.matcher(request).find()) types.add("audio");
+            if (types.isEmpty() && (request.contains("镜头") || !numbers.isEmpty())) types.addAll(Set.of("image", "video"));
+        }
+        if (types.isEmpty() && (RETRY.matcher(text).find()
+                || text.matches("(?:请|继续|重新|再)*(?:委派生成|重试)[吧！!。 ]*"))) {
+            types.addAll(previousTypes);
         }
         return new GenerationIntent(Set.copyOf(types), Set.copyOf(numbers));
     }

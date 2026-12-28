@@ -27,7 +27,7 @@ public final class GenerationAuthorizationGate {
     private final AutonomousSelection selection;
 
     private record FailedVoice(String batch, String prompt) {}
-    private final Map<String, FailedVoice> failedVoices = new java.util.concurrent.ConcurrentHashMap<>();
+    private final Map<String, FailedVoice> failedVoices;
 
     // 只根据本轮经确认的两次真实失败标记待补，不能由模型传布尔值或伪造画布字段代替。
     void recordResult(String batch, Shot shot, String status) {
@@ -59,6 +59,16 @@ public final class GenerationAuthorizationGate {
 
     public GenerationAuthorizationGate(AgentToolContext context, WorkspaceFileService files, ObjectMapper mapper,
             AssistantAssetSearch search, AutonomousSelection selection) {
+        this(context, files, mapper, search, selection, new java.util.concurrent.ConcurrentHashMap<>());
+    }
+
+    GenerationAuthorizationGate forCall(AgentToolContext bound) {
+        return new GenerationAuthorizationGate(bound, files, mapper, search, selection, failedVoices);
+    }
+
+    private GenerationAuthorizationGate(AgentToolContext context, WorkspaceFileService files, ObjectMapper mapper,
+            AssistantAssetSearch search, AutonomousSelection selection, Map<String, FailedVoice> failedVoices) {
+        this.failedVoices = failedVoices;
         this.context = context;
         this.files = files;
         this.mapper = mapper;

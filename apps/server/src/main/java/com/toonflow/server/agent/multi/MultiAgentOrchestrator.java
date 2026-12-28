@@ -4,9 +4,6 @@ import com.toonflow.server.service.settings.AssetSearchScope;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
-import com.toonflow.server.agent.bridge.BridgeModels.QuestionEvent;
-import com.toonflow.server.agent.bridge.BridgeModels.QuestionField;
-import com.toonflow.server.agent.bridge.BridgeModels.QuestionRequest;
 import com.toonflow.server.agent.bridge.CanvasCallBridge;
 import com.toonflow.server.agent.bridge.UserQuestionBridge;
 import com.toonflow.server.agent.runtime.AgentModelFactory;
@@ -38,7 +35,6 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -280,7 +276,7 @@ public class MultiAgentOrchestrator {
             UserQuestionBridge.QuestionSession questionSession = null;
             if (spec.role().allows("askUser")) {
                 questionSession = questionBridge.openSession(userIdStr, scope.workspaceDir(), scope.parentSessionFile(),
-                        event -> emitQuestionEvent(childEmitter, event), cancelChild);
+                        childEmitter::emitQuestion, cancelChild);
                 questionRef.set(questionSession);
             }
 
@@ -315,7 +311,6 @@ public class MultiAgentOrchestrator {
                     .searchGrant(scope.searchGrant)
                     .canvasSession(canvasSession)
                     .questionSession(questionSession)
-                    .activeToolCallIdSupplier(acc::pollNextAskUserToolId)
                     .build();
 
             Toolkit childToolkit = toolkitAssembler.assembleForRole(
@@ -525,49 +520,6 @@ public class MultiAgentOrchestrator {
         return workspaceSemaphores.computeIfAbsent(key, k -> new Semaphore(MAX_CONCURRENT_PER_WORKSPACE, true));
     }
 
-    private void emitQuestionEvent(AgentNdjsonEmitter emitter, QuestionEvent event) {
-        List<Map<String, Object>> fieldMaps = null;
-        if (event.fields() != null && !event.fields().isEmpty()) {
-            fieldMaps = event.fields().stream().map(this::toFieldMap).toList();
-        }
-        List<Map<String, Object>> questionMaps = null;
-        if (event.questions() != null && !event.questions().isEmpty()) {
-            questionMaps = event.questions().stream().map(this::toQuestionRequestMap).toList();
-        }
-        emitter.emitQuestion(event.callId(), event.toolCallId(), event.title(), event.question(),
-                event.options(), fieldMaps, questionMaps, event.questions().getFirst().generation());
-    }
-
-    private Map<String, Object> toFieldMap(QuestionField field) {
-        Map<String, Object> map = new LinkedHashMap<>();
-        map.put("field", field.field());
-        map.put("title", field.title());
-        map.put("type", field.type());
-        if (field.required() != null) {
-            map.put("required", field.required());
-        }
-        if (field.options() != null && !field.options().isEmpty()) {
-            map.put("options", field.options());
-        }
-        if (field.placeholder() != null) {
-            map.put("placeholder", field.placeholder());
-        }
-        return map;
-    }
-
-    private Map<String, Object> toQuestionRequestMap(QuestionRequest req) {
-        Map<String, Object> map = new LinkedHashMap<>();
-        map.put("title", req.title());
-        map.put("question", req.question());
-        if (req.options() != null && !req.options().isEmpty()) {
-            map.put("options", req.options());
-        }
-        if (req.fields() != null && !req.fields().isEmpty()) {
-            map.put("fields", req.fields().stream().map(this::toFieldMap).toList());
-        }
-        return map;
-    }
-
     private static String truncate(String text, int maxLen) {
         if (text == null || text.length() <= maxLen) {
             return text == null ? "" : text;
@@ -693,7 +645,6 @@ public class MultiAgentOrchestrator {
         private final List<ObjectNode> parts = new ArrayList<>();
         private final Map<String, ObjectNode> toolPartsById = new ConcurrentHashMap<>();
         private final Map<String, Map<String, Object>> toolArgsById = new ConcurrentHashMap<>();
-        private final ConcurrentLinkedQueue<String> pendingAskUserToolIds = new ConcurrentLinkedQueue<>();
 
         private String currentThinkingBlockId;
         private final StringBuilder currentThinking = new StringBuilder();
@@ -767,15 +718,6 @@ public class MultiAgentOrchestrator {
                         String toolName = tu.getName() == null ? "" : tu.getName();
                         Map<String, Object> args = tu.getInput() == null ? Map.of() : tu.getInput();
                         toolArgsById.put(toolId, args);
-                        if ("askUser".equals(toolName)
-                                || "generateImage".equals(toolName)
-                                || "generateVideo".equals(toolName)
-                                || "generateAudio".equals(toolName)
-                                || "generateMediaBatch".equals(toolName)
-                                || "generateStoryboard".equals(toolName)
-                                || toolName.startsWith("node:generate")) {
-                            pendingAskUserToolIds.add(toolId);
-                        }
                         emitter.emitTool(toolId, toolId, toolName, args, "running", null, null);
                         recordToolPart(toolId, toolName, args, "running", null);
                     }
@@ -921,9 +863,6 @@ public class MultiAgentOrchestrator {
             };
         }
 
-        String pollNextAskUserToolId() {
-            return pendingAskUserToolIds.poll();
-        }
 
         boolean hasOutput() {
             return !parts.isEmpty() || !allText.isEmpty();

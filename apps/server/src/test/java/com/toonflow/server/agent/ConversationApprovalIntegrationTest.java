@@ -210,6 +210,44 @@ class ConversationApprovalIntegrationTest extends AbstractServerIntegrationTest 
     }
 
     @Test
+    void aScriptAsContextDoesNotChangeWhichOutputsWereRequested() throws Exception {
+        for (var instruction : List.of("按夏日剧本创建夏禾主体", "按夏日剧本创建夏禾主体并生成挥手视频",
+                "请生成夏禾的图片脚本", "请引用“生成图片”", "请生成配音，使用这张图片做参考")) {
+            try (var run = new Conversation(instruction, Map.of("approvalMode", "autonomous"))) {
+                run.next("done");
+                assertThat(submitted).as(instruction).isEmpty();
+            }
+        }
+        try (var run = new Conversation("按夏日剧本生成夏禾的图片和音色，并生成挥手视频", Map.of("approvalMode", "autonomous"))) {
+            run.next("done");
+            assertThat(submitted).hasSize(1);
+        }
+    }
+
+    @Test
+    void anAutonomousToolCannotClaimTheFollowingQuestion() throws Exception {
+        try (var run = new Conversation("请生成图片后追问", Map.of("approvalMode", "autonomous"))) {
+            var question = run.next("question");
+            assertThat(submitted).hasSize(1);
+            assertThat(question.path("toolCallId").asText()).isEqualTo("follow-up");
+            assertThat(user.request("POST", "/api/agent/answer", Map.of("projectId", project,
+                    "sessionFile", run.session, "callId", question.get("callId"), "answer", "是")).status()).isEqualTo(200);
+            run.next("done");
+        }
+    }
+
+    @Test
+    void aWaitingStoryboardCannotClaimTheFollowingApproval() throws Exception {
+        try (var run = new Conversation("先生成待输入镜头再画图", Map.of())) {
+            var question = run.next("question");
+            assertThat(question.path("toolCallId").asText()).isEqualTo("follow-up");
+            assertThat(decide(run.session, question.get("callId").asText(), "reject")).isEqualTo(200);
+            run.next("done");
+            assertThat(submitted).isEmpty();
+        }
+    }
+
+    @Test
     void autonomousThreeShotInstructionFromTheClientDispatchesOnlyTheApprovedMedia() throws Exception {
         try (var run = new Conversation("自主生成三个镜头", Map.of("approvalMode", "autonomous"))) {
             run.next("done");
@@ -582,7 +620,23 @@ class ConversationApprovalIntegrationTest extends AbstractServerIntegrationTest 
                             .put("mediaType", "image").put("prompt", prompt).put("n", 2).put("ratio", "16:9");
                 }
             }
-            var tool = Map.of("index", 0, "id", UUID.randomUUID().toString(), "type", "function", "function",
+            String toolId = UUID.randomUUID().toString();
+            boolean waiting = messages.toString().contains("先生成待输入镜头再画图");
+            boolean followUp = messages.toString().contains("生成图片后追问");
+            if (waiting && invoke) {
+                toolName = "generateStoryboard";
+                input.removeAll().putArray("nodeIds").add("waiting");
+            }
+            if ((waiting || followUp) && messages.valueStream().filter(item -> item.has("tool_calls")).count() == 1) {
+                if (waiting) assertThat(messages.toString()).contains("等待输入");
+                invoke = true;
+                toolId = "follow-up";
+                if (followUp) {
+                    toolName = "askUser";
+                    input.removeAll().put("title", "确认").put("question", "继续吗").putArray("options").add("是").add("否");
+                }
+            }
+            var tool = Map.of("index", 0, "id", toolId, "type", "function", "function",
                     Map.of("name", toolName, "arguments", input.toString()));
             var delta = invoke ? Map.of("role", "assistant", "tool_calls", List.of(tool))
                     : Map.of("role", "assistant", "content", "结束");
@@ -613,6 +667,13 @@ class ConversationApprovalIntegrationTest extends AbstractServerIntegrationTest 
             canvas.putArray("nodes");
             canvas.putArray("edges");
             canvas.putObject("viewport").put("x", 0).put("y", 0).put("zoom", 1);
+            if (instruction.contains("待输入镜头")) {
+                var nodes = canvas.withArray("nodes");
+                nodes.addObject().put("id", "empty").put("type", "imageGenerationNode").putObject("position").put("x", 0).put("y", 0);
+                nodes.addObject().put("id", "waiting").put("type", "videoGenerationNode").putObject("position").put("x", 300).put("y", 0);
+                canvas.withArray("edges").addObject().put("id", "line").put("source", "empty").put("target", "waiting")
+                        .put("sourceHandle", "image").put("targetHandle", "in");
+            }
             save();
             ObjectNode body = JSON.valueToTree(fields);
             body.put("projectId", project).put("providerId", "local").put("modelId", "studio")
@@ -671,6 +732,8 @@ class ConversationApprovalIntegrationTest extends AbstractServerIntegrationTest 
                     yield save();
                 }
                 case "generationBatchSettled" -> revision;
+                case "prepareComposition" -> Map.of("fileId", bean(WorkspaceFileService.class).stat(project, path, userId).id(),
+                        "revision", revision);
                 default -> throw new AssertionError("未知画布操作");
             };
             var reply = user.request("POST", "/api/agent/canvasResult",
