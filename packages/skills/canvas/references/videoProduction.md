@@ -52,7 +52,7 @@
 
 ## 4. 触发生成前核对当前能力
 
-用 `listMediaModels` 确认模型、比例、分辨率、模式、时长和声音。用户只要求文稿时不生成。单项用 `generateVideo`，独立镜头可用 `generateMediaBatch({shots})`，普通模式下同批合并确认。片段依赖上段输出或本地显存有限时逐项生成。
+用 `listMediaModels` 确认模型、比例、分辨率、模式、时长和声音。用户只要求文稿时不生成。单项用 `generateVideo`，独立镜头可用 `generateMediaBatch({shots})`，选择「需审批」时同批合并确认。片段依赖上段输出或本地显存有限时逐项生成。
 
 ## 5. 回读结果
 

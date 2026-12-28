@@ -100,6 +100,23 @@ class AgentAssetToolAuthorizationTest {
 
     }
 
+    @Test
+    void workflowGuidesTeachTheCurrentCanvasAndConversationContract() throws Exception {
+        Path root = findRepoRoot().resolve("packages/skills");
+        for (String name : List.of("canvas/SKILL.md", "workflow/SKILL.md", "workflow/references/canvasExecution.md",
+                "workflow/references/ffmpegAssembly.md", "workflow/references/stateAndDelivery.md")) {
+            String guidance = Files.readString(root.resolve(name));
+            assertThat(guidance).as(name).doesNotContain("productionState.md", "production-state.md",
+                    "文档工作台", "项目文件", "状态文件", "剩余次数", "追加次数", "自主任务",
+                    "`read({path})`", "`write`", "`clipsJson`", "`audioJson`");
+        }
+        assertThat(Files.readString(root.resolve("workflow/SKILL.md"))).contains(
+                "需审批", "自主模式", "arrangeStoryboard", "generateStoryboard", "readCanvasText", "writeCanvasText");
+        assertThat(Files.readString(root.resolve("workflow/references/ffmpegAssembly.md"))).contains(
+                "getVideoEditorDraft", "updateVideoEditorDraft", "expectedFileId", "expectedRevision", "composeVideo",
+                "getComposition", "idempotencyKey");
+    }
+
     private static AgentToolkitAssembler newAssembler() {
         return new AgentToolkitAssembler(
                 dummy(WorkspaceFileService.class),

@@ -57,10 +57,10 @@ metadata:
 
 ## 写入和修订剧本
 
-普通模式绑定发送消息时的画布。用 `addNode({type:"textNode",position:{x,y},label})` 创建文本节点，读取返回的 `node.id`。通过 `getNodeTools` 获取当前节点的函数定义。
+绑定发送消息时的画布。用 `addNode({type:"textNode",position:{x,y},label})` 创建文本节点，读取返回的 `node.id`。通过 `getNodeTools` 获取当前节点的函数定义。
 
 - 首次写入用 `nodeTools({nodeId,name:"node:setText",args:{text}})`，传完整正文。
-- 修改时先查 `getCanvasNodes({nodeIds:[id],fields:["data"],dataKeys:["textPath"]})`，用 `read({path})` 读取正文。提交完整正文和同次读取返回的 `fileId`、`revision`。冲突时重读，用户正在编辑时暂停。
+- 改稿时用 `readCanvasText({path,canvasFileId,nodeId,start,end})` 读取约定范围，`path` 和 `canvasFileId` 属于本轮画布。`start` 与 `end` 按 UTF-16 左闭右开计数，整篇读取时省略两者。用 `writeCanvasText({source,text})` 原样传回读取结果中的 `source`，只替换授权范围。冲突时停止写入，重新核对人工修改。
 - 不用文件写入工具直接覆盖画布。
 
 ## 整理当前画布
@@ -71,6 +71,6 @@ metadata:
 
 ## 当前画布的素材与生成
 
-用 `searchLibraryAssets` 按授权范围搜索。只有当前画布的节点 ID 可以用于绑定，私人素材或跨项目素材先经用户确认放入。普通模式按剧本组装主体时调用 `assembleSubject`，用实际返回的节点名和 ID 绑定提示词中的每处提及。详见[画布执行](../workflow/references/canvasExecution.md)。
+用 `searchLibraryAssets` 按授权范围搜索。只有当前画布的节点 ID 可以用于绑定，私人素材或跨项目素材先经用户确认放入。按剧本组装主体时调用 `assembleSubject`，用实际返回的节点名和 ID 绑定提示词中的每处提及。详见[画布执行](../workflow/references/canvasExecution.md)。
 
-需要生成时先用 `listMediaModels` 核对模型和有效参数。单项用 `generateImage`、`generateVideo`、`generateAudio`。独立镜头可用 `generateMediaBatch({shots})`，每批 1–20 项。生成工具负责准备节点和复核授权。普通模式等待对应确认卡批准，自主模式遵守任务授权及次数限制。详见[生成授权](../workflow/SKILL.md#生成授权)。
+只编排分镜时用 `listMediaModels` 和 `arrangeStoryboard` 建立各组图片、视频与同一剪辑器的连接。已有生成节点只在用户明确要求时通过 `generateStoryboard` 执行，按当前对话的审批模式处理。新建单项或批量生成见[生成授权](../workflow/SKILL.md#生成授权)。剪辑修改与导出分别处理，详见[剪辑与导出](../workflow/references/ffmpegAssembly.md)。
