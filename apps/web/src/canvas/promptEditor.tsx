@@ -1,5 +1,6 @@
 import { Button, Label, ListBox, Select, Modal } from "@heroui/react";
 import { useLayoutEffect, useRef, useState } from "react";
+import { isPendingUpstream } from "./connections";
 import { useCanvas, useEditor } from "./editor";
 import type { CanvasNode } from "./files";
 import { MediaPreview } from "./mediaPreview";
@@ -118,6 +119,7 @@ export function PromptEditor({ node, placeholder, closeEditor }: {node: CanvasNo
       const edge = edges.find(e => e.source === item.sourceId && e.target === node.id);
       return source && edge && <div key={item.sourceId} className="flex items-center gap-2">
         <span className="min-w-0 flex-1 truncate">{item.role} · {label(source)}</span>
+        {isPendingUpstream(source) && <span className="shrink-0 rounded border border-dashed border-border px-1.5 py-0.5 text-xs text-muted">等待输入</span>}
         <Button size="sm" variant="ghost" onPress={() => edit(doc => disconnect(doc, edge.id), true)}>断开连线</Button>
       </div>;
     })}
@@ -183,7 +185,10 @@ export function PromptEditor({ node, placeholder, closeEditor }: {node: CanvasNo
     </div>
     {search && <div className="grid max-h-36 overflow-auto rounded-xl border border-border p-1">
       {options.map(item => <Button size="sm" variant="ghost" key={item.id} aria-label={"提及 " + label(item)}
-        className="justify-start" onPress={() => choose(item)}>{label(item)}</Button>)}
+        className="justify-between" onPress={() => choose(item)}>
+        <span className="truncate">{label(item)}</span>
+        {isPendingUpstream(item) && <span className="text-xs text-muted">等待输入</span>}
+      </Button>)}
       {!options.length && <p className="p-2 text-muted">当前画布没有匹配的资产</p>}
     </div>}
     {mentions.length > 0 && <div className="flex flex-wrap gap-1">

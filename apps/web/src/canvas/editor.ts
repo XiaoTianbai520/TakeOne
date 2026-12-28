@@ -9,6 +9,8 @@ type State = {
   error: string;
   scriptId?: string;
   scriptFileId?: string;
+  videoEditorId?: string;
+  videoEditorPickerId?: string;
   selected?: Set<string>;
   view?: {
     select(ids: string[]): void;
@@ -90,6 +92,26 @@ export function createEditor(files: ProjectFiles, path: string, snapshot: { docu
     if (!store.getState().scriptId) store.setState({ scriptId: nodeId, scriptFileId: fileId });
   }
 
+  function openVideoEditor(nodeId: string) {
+    if (store.getState().document.nodes.some(node => node.id === nodeId && node.type === "videoEditorNode")) {
+      store.setState({ videoEditorId: nodeId });
+    }
+  }
+
+  function closeVideoEditor() {
+    store.setState({ videoEditorId: undefined });
+  }
+
+  function openVideoEditorPicker(nodeId: string) {
+    if (store.getState().document.nodes.some(node => node.id === nodeId && node.type === "videoEditorNode")) {
+      store.setState({ videoEditorPickerId: nodeId });
+    }
+  }
+
+  function closeVideoEditorPicker() {
+    store.setState({ videoEditorPickerId: undefined });
+  }
+
   function undo() {
     const item = history.pop();
     if (!item || Date.now() >= item.until) {
@@ -150,7 +172,8 @@ export function createEditor(files: ProjectFiles, path: string, snapshot: { docu
     return { projectId: files.projectId, path, fileId: snapshot.fileId, revision } as const;
   }
 
-  return { createScript, identity, fileId: snapshot.fileId, key: path + ":" + snapshot.revision, files, path, store, flush, edit, locate, openScript, undo, refreshIfSaved,
+  return { createScript, identity, fileId: snapshot.fileId, key: path + ":" + snapshot.revision, files, path, store, flush, edit, locate, openScript,
+    openVideoEditor, closeVideoEditor, openVideoEditorPicker, closeVideoEditorPicker, undo, refreshIfSaved,
     revision: () => revision, acceptPlacement };
 }
 

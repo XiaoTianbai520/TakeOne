@@ -106,3 +106,69 @@ test("主体模型输入支持整份导入且使用副本身份", async ({page})
     expect(provider.requests[0]).toEqual({prompt:preview.text,ratio:"1:1",n:1,images:[expect.any(String),expect.any(String)]});
   } finally { provider.close(); }
 });
+
+test("分镜编排三组待输入镜头接入同一剪辑器，局部改第二镜不影响其他镜头与正文且零提交", async ({ page }) => {
+  const provider = await recordingProvider();
+  try {
+    const { projectId, write, read } = await dressScene(page, "storyboard_three_116", provider.baseUrl);
+    const scene = {
+      toonflowCanvas: true,
+      viewport: { x: 0, y: 0, zoom: 0.7 },
+      nodes: [
+        { id: "script", type: "textNode", position: { x: 40, y: 120 }, data: { label: "分镜脚本" } },
+        { id: "cut", type: "videoEditorNode", position: { x: 1120, y: 160 }, data: { label: "第 1 集剪辑器" } },
+        ...[1, 2, 3].flatMap(n => [
+          {
+            id: `img-${n}`,
+            type: "imageGenerationNode",
+            position: { x: 380, y: (n - 1) * 280 },
+            data: { label: `镜头 0${n} 图片`, shotNumber: `0${n}`, prompt: `海面 0${n}`, mentions: [], fileInputs: [] },
+          },
+          {
+            id: `vid-${n}`,
+            type: "videoGenerationNode",
+            position: { x: 740, y: (n - 1) * 280 },
+            data: {
+              label: `镜头 0${n} 视频`,
+              shotNumber: `0${n}`,
+              prompt: `推镜 0${n}`,
+              mentions: [],
+              fileInputs: [{ sourceId: `img-${n}`, role: "参考图" }],
+            },
+          },
+        ]),
+      ],
+      edges: [1, 2, 3].flatMap(n => [
+        { id: `e-iv-${n}`, source: `img-${n}`, target: `vid-${n}`, sourceHandle: "image", targetHandle: "in" },
+        { id: `e-vc-${n}`, source: `vid-${n}`, target: "cut", sourceHandle: "video", targetHandle: "in" },
+      ]),
+    };
+    await write(scene);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/#/workspace?projectId=" + projectId);
+
+    for (const n of [1, 2, 3]) {
+      await expect(page.getByRole("heading", { name: `镜头 0${n} 图片`, exact: true })).toBeVisible();
+      await expect(page.getByRole("heading", { name: `镜头 0${n} 视频`, exact: true })).toBeVisible();
+    }
+    await expect(page.getByText("生成中")).toHaveCount(0);
+    await expect(page.getByText("等待输入").first()).toBeVisible();
+
+    await page.getByRole("heading", { name: "镜头 02 视频", exact: true }).click();
+    const panel = page.getByRole("region", { name: "镜头 02 视频 视频提示词面板" });
+    await expect(panel).toBeVisible();
+    await expect(panel.getByRole("button", { name: "提交视频生成" })).toBeDisabled();
+    await panel.getByRole("textbox", { name: "视频提示词" }).fill("改为航拍俯冲 02");
+    await expect(page.getByText("已保存", { exact: true })).toBeVisible();
+
+    await page.reload();
+    const saved = await read();
+    expect(saved.nodes.find((n: { id: string }) => n.id === "vid-1").data.prompt).toBe("推镜 01");
+    expect(saved.nodes.find((n: { id: string }) => n.id === "vid-2").data.prompt).toBe("改为航拍俯冲 02");
+    expect(saved.nodes.find((n: { id: string }) => n.id === "vid-3").data.prompt).toBe("推镜 03");
+    expect(saved.nodes.find((n: { id: string }) => n.id === "script").data.label).toBe("分镜脚本");
+    expect(provider.requests).toHaveLength(0);
+  } finally {
+    provider.close();
+  }
+});
