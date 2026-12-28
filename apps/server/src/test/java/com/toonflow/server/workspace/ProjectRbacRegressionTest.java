@@ -8,7 +8,6 @@ import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.BeforeAll;
@@ -151,41 +150,47 @@ class ProjectRbacRegressionTest extends AbstractServerIntegrationTest {
     @Test
     @Order(6)
     void agentSessionsAreIsolatedBetweenMembers() throws Exception {
-        // 会话数据只经公开 HTTP 入口写入逻辑工作区（RustFS），不再依赖本地物理目录。
+        // 用户各自通过当前对话入口读取自己的会话；文件接口不再能读写任何会话。
+        var first = owner.request("POST", "/api/agent/create", Map.of("projectId", projectId));
+        var second = editor.request("POST", "/api/agent/create", Map.of("projectId", projectId));
+        assertThat(first.status()).isEqualTo(200);
+        assertThat(second.status()).isEqualTo(200);
+        String get = "/api/agent/get?projectId=" + projectId + "&sessionFile=";
+        assertThat(editor.request("GET", get + first.dataText("file"), null).status()).isEqualTo(404);
+        assertThat(editor.request("GET", get + second.dataText("file"), null).data()).isEqualTo(second.data());
+        assertThat(editor.request("GET", "/api/agent/list?projectId=" + projectId, null).raw())
+                .contains(second.dataText("file")).doesNotContain(first.dataText("file"));
         String otherPath = ".agent/sessions/" + ownerId + "/owner-only.jsonl";
         String ownPath = ".agent/sessions/" + editorId + "/editor-only.jsonl";
         assertThat(owner.putBytes("/api/workspaces/files/write?projectId=" + projectId
                 + "&path=" + URLEncoder.encode(otherPath, StandardCharsets.UTF_8),
                 "{\"type\":\"session\",\"owner\":\"owner\"}\n".getBytes(StandardCharsets.UTF_8)).status())
-                .isEqualTo(200);
+                .isEqualTo(415);
         assertThat(editor.putBytes("/api/workspaces/files/write?projectId=" + projectId
                 + "&path=" + URLEncoder.encode(ownPath, StandardCharsets.UTF_8),
                 "{\"type\":\"session\",\"owner\":\"editor\"}\n".getBytes(StandardCharsets.UTF_8)).status())
-                .isEqualTo(200);
+                .isEqualTo(415);
         assertThat(editor.request("GET", "/api/workspaces/files/read?projectId=" + projectId
                 + "&path=" + URLEncoder.encode(otherPath, StandardCharsets.UTF_8), null).status()).isEqualTo(403);
         assertThat(editor.putBytes("/api/workspaces/files/write?projectId=" + projectId
                 + "&path=" + URLEncoder.encode(otherPath, StandardCharsets.UTF_8),
                 "hack".getBytes(StandardCharsets.UTF_8)).status()).isEqualTo(403);
-        // 本人会话可完整读取，修复既有 404 回归。
+        // 本人的会话也不通过文件接口访问。
         assertThat(editor.request("GET", "/api/workspaces/files/read?projectId=" + projectId
-                + "&path=" + URLEncoder.encode(ownPath, StandardCharsets.UTF_8), null).raw())
-                .contains("\"owner\":\"editor\"");
+                + "&path=" + URLEncoder.encode(ownPath, StandardCharsets.UTF_8), null).status()).isEqualTo(404);
         TestHttp.Response listing = editor.request("GET", "/api/workspaces/files/list?projectId=" + projectId
                 + "&path=" + URLEncoder.encode(".agent/sessions", StandardCharsets.UTF_8), null);
-        assertThat(listing.status()).isEqualTo(200);
-        List<String> names = new ArrayList<>();
-        listing.data().path("entries").forEach(entry -> names.add(entry.path("name").asText()));
-        assertThat(names).containsExactly(Long.toString(editorId));
+        assertThat(listing.status()).isEqualTo(404);
+        assertThat(listing.raw()).doesNotContain("owner-only.jsonl", "editor-only.jsonl");
         // 递归列举父目录与项目根都不得泄露他人会话路径、名称、大小、revision 或时间。
         for (String parent : List.of(".agent", "")) {
             String query = "/api/workspaces/files/list?recursive=true&projectId=" + projectId
                     + "&path=" + URLEncoder.encode(parent, StandardCharsets.UTF_8);
             TestHttp.Response recursive = editor.request("GET", query, null);
-            assertThat(recursive.status()).isEqualTo(200);
+            assertThat(recursive.status()).isEqualTo(parent.isEmpty() ? 200 : 404);
             assertThat(recursive.raw()).doesNotContain(".agent/sessions/" + ownerId)
                     .doesNotContain("owner-only.jsonl")
-                    .contains("editor-only.jsonl");
+                    .doesNotContain("editor-only.jsonl");
         }
         // 非递归根目录也不出现他人会话 ID。
         TestHttp.Response rootListing = editor.request("GET",
@@ -198,13 +203,13 @@ class ProjectRbacRegressionTest extends AbstractServerIntegrationTest {
                 + "&path=" + URLEncoder.encode(otherPath, StandardCharsets.UTF_8), null).status()).isEqualTo(403);
         assertThat(editor.request("POST", "/api/workspaces/files/copy", Map.of("projectId", projectId,
                 "path", ".agent/sessions/" + ownerId,
-                "target", ".agent/sessions/" + editorId + "/stolen")).status()).isEqualTo(403);
+                "target", ".agent/sessions/" + editorId + "/stolen")).status()).isEqualTo(404);
         assertThat(editor.request("DELETE", "/api/workspaces/files/remove", Map.of("projectId", projectId,
                 "path", ".agent", "recursive", true)).status()).isEqualTo(403);
         assertThat(editor.request("GET", "/api/workspaces/files/search?projectId=" + projectId
                 + "&q=owner-only", null).raw()).doesNotContain("owner-only.jsonl");
         assertThat(editor.request("POST", "/api/workspaces/files/rename",
-                Map.of("projectId", projectId, "path", ".agent", "target", ".agentMoved")).status()).isEqualTo(403);
+                Map.of("projectId", projectId, "path", ".agent", "target", ".agentMoved")).status()).isEqualTo(404);
     }
 
     @Test

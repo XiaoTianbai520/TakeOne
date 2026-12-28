@@ -639,7 +639,8 @@ class CompositionInputProtectionIntegrationTest extends AbstractServerIntegratio
             var memberKey = ExportCanvas.ok(bob.request("GET", secondUrl, null)).path("idempotencyKey").asText();
             var ownerView = ExportCanvas.ok(alice.request("GET", secondUrl, null));
             ExportCanvas.ok(alice.request("DELETE", "/api/workspaces/files/remove",
-                    Map.of("projectId", pid, "path", ownerCanvas.path())));
+                    Map.of("projectId", pid, "path", ownerCanvas.path(), "expectedFileId", ownerCanvas.fileId(),
+                            "expectedRevision", ownerCanvas.revision())));
             var replacement = ExportCanvas.ok(alice.putBytes("/api/workspaces/files/write?projectId=" + pid
                     + "&path=" + ownerCanvas.path() + "&exclusive=true",
                     """
@@ -675,6 +676,9 @@ class CompositionInputProtectionIntegrationTest extends AbstractServerIntegratio
     private String startBlocker(String marker) throws Exception {
         var canvas = ExportCanvas.create(alice, projectId, ref(heavyAssetId));
         canvas.draft().withObjectProperty("exportSettings").put("resolution", "1080P").put("fps", 25);
+        // 复用同一份输入撑满排队窗口。短片在较快的编码器上会提前完成，提交额外的成片对象。
+        var clips = canvas.draft().withArray("videoClips");
+        for (int i = 1; i < 10; i++) clips.add(((ObjectNode) clips.get(0)).deepCopy().put("id", "wait-" + i));
         var body = canvas.save().request().put("idempotencyKey", "prot-blocker-" + marker);
         TestHttp.Response submitted = alice.request("POST", "/api/compositions", body);
         assertThat(submitted.status()).as("提交阻塞作业 " + submitted.raw()).isEqualTo(200);

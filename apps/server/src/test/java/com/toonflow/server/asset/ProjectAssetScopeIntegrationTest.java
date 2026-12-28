@@ -1,5 +1,7 @@
 package com.toonflow.server.asset;
 
+import com.toonflow.server.support.CanvasFiles;
+
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -366,10 +368,12 @@ class ProjectAssetScopeIntegrationTest extends AbstractServerIntegrationTest {
         JsonNode forged = canvas.deepCopy();
         ((ObjectNode) forged.at("/nodes/1/data/subject/images/0")).remove("sourceId");
         ((ArrayNode) forged.get("edges")).removeAll();
-        assertThat(alice.putBytes(files + "write" + where + "a.json", MAPPER.writeValueAsBytes(forged)).status())
+        assertThat(alice.putBytes(CanvasFiles.writeUrl(alice, project, "a.json"), MAPPER.writeValueAsBytes(forged)).status())
                 .isEqualTo(400);
-        var written = alice.putBytes(files + "write" + where + "a.json&expectedRevision=" + initial.dataText("revision"),
-                MAPPER.writeValueAsBytes(canvas));
+        var savedFile = alice.request("GET", files + "stat" + where + "a.json", null);
+        assertThat(savedFile.dataText("revision")).isEqualTo(initial.dataText("revision"));
+        var written = alice.putBytes(files + "write" + where + "a.json&expectedRevision=" + initial.dataText("revision")
+                + "&expectedFileId=" + savedFile.dataText("id"), MAPPER.writeValueAsBytes(canvas));
         assertThat(written.status()).as(written.raw()).isEqualTo(200);
         String subjects = "/api/asset-library/subjects";
         String folder = createFolder(alice, "personal", null, "初稿-" + marker());
@@ -447,8 +451,7 @@ class ProjectAssetScopeIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(alice.request("POST", PLACEMENTS, Map.of("token", stale.dataText("token"), "confirm", true))
                 .status()).isEqualTo(409);
         assertThat(api(alice, "GET", raw, null, null).status()).isEqualTo(404);
-        assertThat(alice.request("DELETE", "/api/workspaces/files/remove",
-                Map.of("projectId", project, "path", "a.json")).status()).isEqualTo(200);
+        assertThat(CanvasFiles.remove(alice, project, "a.json").status()).isEqualTo(200);
         assertOk(confirmedDelete(alice, upload));
         assertBytesEqual(api(bob, "GET", files + "read" + where + url, null, null).body(), bytes);
         assertBytesEqual(api(alice, "GET", item + "/parts/0?version=2", null, null).body(), bytes);
@@ -506,8 +509,7 @@ class ProjectAssetScopeIntegrationTest extends AbstractServerIntegrationTest {
         byte[] canvas = MAPPER.writeValueAsBytes(Map.of("toonflowCanvas", true, "nodes", List.of(), "edges", List.of(),
                 "viewport", Map.of("x", 0, "y", 0, "zoom", 1)));
         var original = alice.putBytes(write, canvas);
-        assertThat(alice.request("DELETE", "/api/workspaces/files/remove",
-                Map.of("projectId", pid, "path", "target.json")).status()).isEqualTo(200);
+        assertThat(CanvasFiles.remove(alice, pid, "target.json").status()).isEqualTo(200);
         var second = alice.putBytes(write, canvas);
         assertThat(second.dataText("id")).isNotEqualTo(original.dataText("id"));
         var request = new LinkedHashMap<String, Object>(Map.of("projectId", pid, "path", "target.json",
@@ -545,7 +547,7 @@ class ProjectAssetScopeIntegrationTest extends AbstractServerIntegrationTest {
         String id = privateUpload(alice, project, "夏禾.png", bytes).path("id").asText();
         var source = Map.of("id", id, "version", 1);
         String read = "/api/workspaces/files/read?projectId=" + project + "&path=scene.json";
-        String write = "/api/workspaces/files/write?projectId=" + project + "&path=scene.json";
+
         var initial = Map.of("projectId", project, "path", "scene.json", "create", true,
                 "idempotencyKey", marker(), "sources", List.of(source));
         var prepared = alice.request("POST", PLACEMENTS + "/prepare", initial);
@@ -590,6 +592,7 @@ class ProjectAssetScopeIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(document.at("/nodes/2/data/label").asText()).isEqualTo("夏禾 2");
         String media = document.at("/nodes/0/data/outputs/image/value/url").asText();
         assertThat(document.at("/nodes/1/data/outputs/image/value/url").asText()).isNotEqualTo(media);
+        String write = CanvasFiles.writeUrl(alice, project, "scene.json");
         var duplicate = document.toString().replace("夏禾 1", "夏禾").replaceFirst("imageNode", "textNode");
         assertThat(api(alice, "PUT", write, duplicate.getBytes(StandardCharsets.UTF_8), "application/octet-stream")
                 .status()).isEqualTo(400);
@@ -597,15 +600,12 @@ class ProjectAssetScopeIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(api(alice, "PUT", write, forged.getBytes(StandardCharsets.UTF_8), "application/octet-stream")
                 .status()).isEqualTo(400);
         assertThat(api(alice, "GET", read, null, null).json()).isEqualTo(document);
-        assertThat(alice.request("POST", "/api/workspaces/files/copy",
-                Map.of("projectId", project, "path", "scene.json", "target", "copy.json")).status()).isEqualTo(200);
-        assertThat(alice.request("DELETE", "/api/workspaces/files/remove",
-                Map.of("projectId", project, "path", "scene.json")).status()).isEqualTo(200);
+        assertThat(CanvasFiles.duplicate(alice, project, "scene.json", "copy.json").status()).isEqualTo(200);
+        assertThat(CanvasFiles.remove(alice, project, "scene.json").status()).isEqualTo(200);
         assertOk(confirmedDelete(alice, id));
         String url = "/api/workspaces/files/read?projectId=" + project + "&path=" + media;
         assertBytesEqual(api(alice, "GET", url, null, null).body(), bytes);
-        assertThat(alice.request("DELETE", "/api/workspaces/files/remove",
-                Map.of("projectId", project, "path", "copy.json")).status()).isEqualTo(200);
+        assertThat(CanvasFiles.remove(alice, project, "copy.json").status()).isEqualTo(200);
         assertThat(api(alice, "GET", url, null, null).status()).isEqualTo(404);
     }
 

@@ -1,5 +1,7 @@
 package com.toonflow.server.agent;
 
+import com.toonflow.server.support.CanvasFiles;
+
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -165,12 +167,7 @@ class StoryboardIntegrationTest extends AbstractServerIntegrationTest {
     }
 
     private TestHttp.Response save(String path, JsonNode doc) throws Exception {
-        var snapshot = creator.request("GET", "/api/workspaces/files/read?projectId=" + project + "&path=" + path
-                + "&snapshot=true", null);
-        assertThat(snapshot.status()).isIn(200, 404);
-        var version = snapshot.status() == 404 ? "&exclusive=true" : "&expectedFileId=" + snapshot.dataText("fileId")
-                + "&expectedRevision=" + snapshot.dataText("revision");
-        return creator.putBytes("/api/workspaces/files/write?projectId=" + project + "&path=" + path + version,
+        return creator.putBytes(CanvasFiles.writeUrl(creator, project, path),
                 mapper.writeValueAsBytes(doc));
     }
 
@@ -445,8 +442,7 @@ class StoryboardIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(save(path, changed).status()).isEqualTo(400);
         image.putObject("outputs").putObject("image").put("dataType", "IMAGE").set("value", candidate);
         assertThat(save(path, doc).status()).isEqualTo(200);
-        assertThat(creator.request("DELETE", "/api/workspaces/files/remove",
-                Map.of("projectId", project, "path", candidate.get("url").asText())).status()).isEqualTo(200);
+        assertThat(CanvasFiles.remove(creator, project, candidate.get("url").asText()).status()).isEqualTo(200);
         completed(path, video);
         assertThat(requests.getLast().at("/content/1/image_url/url").asText()).isEqualTo("data:image/png;base64," + images.get(2));
     }
@@ -476,7 +472,7 @@ class StoryboardIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(read(path)).isEqualTo(doc);
         var verified = preview(path, saved.dataText("revision"), video);
         assertThat(verified.status()).isEqualTo(200);
-        var replaced = creator.putBytes("/api/workspaces/files/write?projectId=" + project + "&path=" + original.get("url").textValue(),
+        var replaced = creator.putBytes(CanvasFiles.writeUrl(creator, project, original.get("url").textValue()),
                 Base64.getDecoder().decode(images.get(2)));
         assertThat(replaced.status()).as(replaced.raw()).isEqualTo(200);
         assertThat(preview(path, saved.dataText("revision"), video).status()).isEqualTo(400);
@@ -588,8 +584,7 @@ class StoryboardIntegrationTest extends AbstractServerIntegrationTest {
         var original = video.get("outputs").deepCopy();
         video.put("prompt", "续作").put("model", "[\"studio\",\"clip\"]").put("duration", 5).put("resolution", "720p");
         assertThat(save(path, copy).status()).isEqualTo(200);
-        var duplicate = creator.request("POST", "/api/workspaces/files/copy", Map.of("projectId", project, "path", path,
-                "target", "copy.json"));
+        var duplicate = CanvasFiles.duplicate(creator, project, path, "copy.json");
         assertThat(duplicate.status()).as(duplicate.raw()).isEqualTo(200);
         var duplicateDoc = read("copy.json");
         assertThat(save("copy.json", duplicateDoc).status()).isEqualTo(200);

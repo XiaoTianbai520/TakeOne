@@ -112,7 +112,7 @@ export interface ApiResponse<T = unknown> {
 
 `GET /api/workspaces/files/read?snapshot=true&projectId=…&path=…` 返回 `{fileId,text,encoding,revision,sha256}`。逻辑文件的 `revision` 为十进制字符串，`sha256` 为原始字节摘要。`fileId` 对应目录条目中的 `id`，可发现同名重建。项目文件与个人记忆、供应商模板分别使用各自的修订号。
 
-- 读取快照、二进制和 Range，覆盖写、条件删除时可同时校验 `expectedFileId`、`expectedRevision`。使用刚读取的文件身份及版本，不以路径代替身份。支持的版本值为十进制版本号或小写 SHA-256 摘要。
+- 快照、二进制和 Range 读取可携带 `expectedFileId` 和 `expectedRevision`。覆盖写和删除必须同时携带两者。版本为十进制版本号或小写 SHA-256 摘要，路径不能代替身份。
 - 身份或版本冲突按 `409 FILE_VERSION_CONFLICT` 处理。保留用户改动，重新读取并核对，禁止静默重试覆盖。`exclusive=true` 用于独占新建。
 - 项目文件只接收项目 ID 与逻辑路径。不得暴露服务器绝对路径、存储对象键或使用个人身份绕过项目权限。
 
@@ -122,7 +122,7 @@ export interface ApiResponse<T = unknown> {
 
 1. **HTTP 连接断开级联取消**：
    - 客户端断开请求时，服务端须停止关联的流式推理、工具等待、同步媒体轮询或 FFmpeg 进程，释放会话锁与订阅。长连接按用户登记至 `UserStreamRegistry`，管理员禁用或删除账号时关闭该用户的活跃流。
-   - 独立提交的媒体任务按 3.6.15–3.6.18 管理，关闭进度查询不会取消已提交的任务。自主创作任务由服务端独立执行，停止与追加见第 3.5.11 节。
+   - 已提交的媒体任务按 3.6.15–3.6.18 管理。停止、离页或断连后不再发起新调用，重开只查询已提交项。见[对话审批与恢复](api/113-approval.md)。
 2. **显式控制指令取消**：
    - **FFmpeg 下载取消**：调用 `POST /api/ffmpeg/cancel` 终止当前正在进行的二进制包下载。
    - **FFmpeg 任务取消**：调用 `POST /api/ffmpeg/execute` 且 `operation.method === "cancel"`，传入需要取消的 `requestId`，服务端终止对应 FFmpeg 进程并清理临时资源。
@@ -130,9 +130,11 @@ export interface ApiResponse<T = unknown> {
 
 ---
 
-### 1.6 助手普通模式生成确认
+### 1.6 助手审批模式与生成确认
 
-主助手和子助手都由生成工具发起确认。普通提问工具 `askUser` 的回答不能授权生成。
+新对话默认「需审批」，主助手和子助手共享本对话当前选择。「自主模式」免除常规协作和生成的逐次确认，仍须遵守明确意图和只编排约束。永久删除与私人内容共享始终需要本人二次确认。审批切换、已提交任务恢复和停止规则见[单对话审批契约](api/113-approval.md)。
+
+需审批时，主助手和子助手均通过生成工具发起确认。普通提问工具 `askUser` 的回答不能授权生成。
 
 1. `POST /api/agent` 的 `canvas.id` 绑定本次发送时的画布相对路径。生成工具通过 `canvasCall` 的 `prepareGeneration` 写入各镜头节点和完整原文，网站保存后经 `POST /api/agent/canvasResult` 返回画布身份与版本。服务端按发起人的项目权限重新读取并核对。
 2. `question` 帧的 `generation` 数组逐镜头包含 `nodeId`、`mediaType`、`providerId`、`modelId`、`modelLabel`、`parameters`、`count` 与 `prompt`。卡片由服务端生成。图片按请求张数计，视频和音频每段计一次。次数仅表示规模。
@@ -144,7 +146,7 @@ export interface ApiResponse<T = unknown> {
 
 ### 1.7 画布实时双向受控桥协议（`canvasCall` Loop）
 
-普通对话把画布操作绑定到发送时的编辑器。通过 `getCanvas`、`findCanvasNodes`、`getCanvasNodes`、`getCanvasEdges` 和 `getNodeTools` 查询。用 `addNode` 建立文本节点，`nodeTools` 调用 `node:setText`。整理操作包括 `moveNodes`、`renameNodes`、`selectNodes`、`fitCanvas` 和 `arrangeCanvas`。移动、改名、布局共用编辑器的冲突检查与撤销历史。读取、写入剧本、准备生成、组装主体和合成按以下回路同步。自主任务按服务端保存的画布身份和版本执行。
+对话把画布操作绑定到发送时的编辑器。通过 `getCanvas`、`findCanvasNodes`、`getCanvasNodes`、`getCanvasEdges` 和 `getNodeTools` 查询。用 `addNode` 建立文本节点，`nodeTools` 调用 `node:setText`。整理操作包括 `moveNodes`、`renameNodes`、`selectNodes`、`fitCanvas` 和 `arrangeCanvas`。移动、改名、布局共用编辑器的冲突检查与撤销历史。读取、写入剧本、准备生成、组装主体和合成按以下回路同步。改稿使用 `readCanvasText` 返回的完整 `source` 调用 `writeCanvasText`。
 
 1. 服务端 `AgentExecutionService` 在 `POST /api/agent` 的 NDJSON 流中下发扁平事件 `{"type":"canvasCall","callId":"...","name":"...","args":{...}}`，并通过 `CanvasCallBridge` 在内存中挂起 `callId` 对应的 `CompletableFuture`（超时时间：**`300,000ms` / 5 分钟**）。
 2. 前端按 `name` 处理当前操作。需要写入时先保存并检查冲突。`prepareGeneration` 和 `checkGeneration` 负责准备、复核与关联任务，只有服务端能提交助手生成。`prepareSubject` 与 `prepareComposition` 返回文件身份和版本，服务端复核后执行。
@@ -336,28 +338,29 @@ Web 经 `/api/*` 调用 Java 服务。账号、个人设置、项目、技能、
 
 #### 3.2.4 `GET /api/workspaces/files/list`
 - **服务归属**：Spring Boot 3 (`apps/server`)
-- 列出工作区内项目相对路径下的文件与目录。默认一层，`recursive=true` 递归列出。
+- 仅发现当前成员可见的画布及其祖先目录。默认返回一层，`recursive=true` 包含各级画布与祖先。目录由画布路径推导，无单独身份。
 - **Query 参数**：
   | 参数名 | 类型 | 必填 | 校验规则与说明 |
   | :--- | :--- | :--- | :--- |
   | `projectId` | `number` | 是 | 正整数项目 ID |
   | `path` | `string` | 否 | 工作区内相对路径，最大长度 `4096`，默认 `""` |
+  | `recursive` | `string` | 否 | 仅 `true` 启用递归 |
 - **响应结构（`200 OK`）**：
   ```ts
   interface WorkspaceFilesListData {
     projectId: number;
-    /** 当列出工作区根目录且目录内没有任何可见项（且非仅含 .toonflow）时标识是否为空 */
+    /** 当前范围内无可见画布时为 true */
     empty: boolean;
     entries: Array<{
-      id: string;
+      id: string | null;
       name: string;
       path: string;
       type: "file" | "directory";
-      kind: string;
+      kind: "canvas" | "directory";
       mimeType: string;
       sizeBytes: number;
       revision: string | null;
-      updatedAt: string;
+      updatedAt: string | null;
     }>;
   }
   ```
@@ -365,7 +368,7 @@ Web 经 `/api/*` 调用 Java 服务。账号、个人设置、项目、技能、
 
 #### 3.2.5 `GET /api/workspaces/files/read`
 - **服务归属**：Spring Boot 3 (`apps/server`)
-- **用途**：读取工作区内的文件。支持两种模式：**快照文本模式（`snapshot=true`）**返回解码文本、编码类型与 SHA-256 `revision`；**二进制流模式（默认）**直接传输原始文件流并支持 HTTP `Range` 分片读取。
+- 读取画布、按当前画布身份绑定的正文与原件、可访问的媒体。`snapshot=true` 返回解码文本、编码、身份、十进制版本与 SHA-256 摘要。默认返回二进制流并支持 HTTP `Range`。未绑定的独立文档与不存在的文件均返回 `404`。
 - **Query 参数**：
   | 参数名 | 类型 | 必填 | 校验规则与说明 |
   | :--- | :--- | :--- | :--- |
@@ -392,72 +395,49 @@ Web 经 `/api/*` 调用 Java 服务。账号、个人设置、项目、技能、
 
 #### 3.2.6 `PUT /api/workspaces/files/write`
 - **服务归属**：Spring Boot 3 (`apps/server`)
-- 写入项目文件，支持二进制流、独占新建、编码保持和并发校验。
+- 只接受有效画布和通过内容与扩展名核对的图片、音频、视频。未提供身份和版本时只允许新建。既有画布须核对正文绑定、媒体持有和剪辑状态。
 - **Query 参数**：
   | 参数名 | 类型 | 必填 | 校验规则与说明 |
   | :--- | :--- | :--- | :--- |
   | `projectId` | `number` | 是 | 正整数项目 ID |
   | `path` | `string` | 是 | 工作区内相对文件路径，最大长度 `4096` |
-  | `exclusive` | `"true" \| "false"` | 否 | `"true"` 时仅允许新建（文件已存在返回 `409 EEXIST`） |
-  | `expectedFileId` | `string` | 否 | 覆盖时核对文件身份 |
-  | `expectedRevision` | `string` | 否 | 见 1.4，与 `exclusive="true"` 互斥 |
+  | `exclusive` | `"true" \| "false"` | 否 | `"true"` 时强制新建（文件已存在返回 `409 EEXIST`） |
+  | `expectedFileId` | `string` | 覆盖必填 | 读取时返回的身份 |
+  | `expectedRevision` | `string` | 覆盖必填 | 与上一项同时提供，不能与 `exclusive=true` 同传 |
   | `encoding` | `"utf-8" \| "utf-8-bom" \| "utf-16le" \| "utf-16be"` | 否 | 文本编码；传入时要求请求体为合法 UTF-8 字节并由服务端转换为目标编码落盘 |
 - **请求体**：`application/octet-stream`（原始二进制字节流，上限 `100MB`）。
 - 成功时 `data` 包含 `{id,path,name,kind,mimeType,sizeBytes,revision,sha256}`，下一次保存使用返回的新版本。
-- **错误处理**：`400` 参数冲突（如同时传 `exclusive="true"` 与 `expectedRevision`）或非合法 UTF-8；`403` 越界；`404` 父目录不存在；`409` `EEXIST` 或 `FILE_VERSION_CONFLICT`；`413` 超过 100MB。
+- 参数冲突返回 `400`，权限不足返回 `403`，冲突返回 `409`，超限返回 `413`。独立文档及不受支持的媒体返回 `415`。
 
-首次写剧本用 `POST /api/workspaces/files/script`，提交 `{projectId,path,fileId,revision,nodeId,text}`。服务端在同一事务中检查画布身份和版本、独占创建正文并挂接文本节点。返回 `{fileId,revision,canvasRevision}`，前两项属于正文。既有正文按文件身份和版本修改。
+正文创建和保存走 `POST /api/workspaces/text/save`。导入 Markdown、选段、与原件分别读取、跨画布复制和分享见[正文契约](api/111-text.md)。
 
 从作品恢复草稿时，显式项目文件参考按原顺序存入生成节点的 `data.fileInputs: {sourceId,role}[]`。每项绑定一份独立副本及对应入线，保留参考图、参考视频、参考音频、首帧或尾帧用途，不改变提示词。断开入线同时解除该项。
 
-#### 3.2.7 `POST /api/workspaces/files/mkdir`
-- **服务归属**：Spring Boot 3 (`apps/server`)
-- **用途**：在工作区内创建单层目录（父目录必须已存在，不自动递归创建）。
-- **请求体（`application/json`）**：
-  | 字段名 | 类型 | 必填 | 校验规则与说明 |
-  | :--- | :--- | :--- | :--- |
-  | `projectId` | `number` | 是 | 正整数项目 ID |
-  | `path` | `string` | 是 | 新目录相对路径，最大长度 `4096` |
-- **响应结构（`200 OK`）**：`data: null`。
-- **错误处理**：`400` 路径为空；`403` 越界；`404` 父目录不存在；`409` `EEXIST` 同名文件或目录已存在。
+#### 3.2.7 画布复制与内容共享
 
-#### 3.2.8 `POST /api/workspaces/files/rename`
-- **服务归属**：Spring Boot 3 (`apps/server`)
-- **用途**：在工作区内重命名或移动文件/目录（非覆盖模式，目标已存在时报错；禁止将目录移动到自身或其子目录下）。
-- **请求体（`application/json`）**：
-  | 字段名 | 类型 | 必填 | 校验规则与说明 |
-  | :--- | :--- | :--- | :--- |
-  | `projectId` | `number` | 是 | 正整数项目 ID |
-  | `path` | `string` | 是 | 源相对路径，最大长度 `4096` |
-  | `target` | `string` | 是 | 目标相对路径，长度 `1..4096` |
-- **响应结构（`200 OK`）**：`data: null`。
-- **错误处理**：`400` 参数错误或非法移动；`403` 越界；`404` 源不存在或目标父目录不存在；`409` `EEXIST` 目标已存在。
+使用 `POST /api/workspaces/text/duplicate` 提交 `{canvas:{projectId,path,fileId,revision},target}`。副本换用新身份，正文和原件独立绑定。跨项目放入或分享私人选段须本人按实际范围确认。只编排和改稿均不会触发生成。详见[正文](api/111-text.md)与[分镜](api/115-storyboard.md)契约。
 
-#### 3.2.9 `POST /api/workspaces/files/copy`
-- **服务归属**：Spring Boot 3 (`apps/server`)
-- **用途**：在工作区内复制文件或递归复制目录（排除符号链接；禁止将目录复制到自身或其子目录内；目标已存在时拒绝覆盖）。
-- **请求体（`application/json`）**：
-  | 字段名 | 类型 | 必填 | 校验规则与说明 |
-  | :--- | :--- | :--- | :--- |
-  | `projectId` | `number` | 是 | 正整数项目 ID |
-  | `path` | `string` | 是 | 源相对路径，长度 `1..4096` |
-  | `target` | `string` | 是 | 目标相对路径，长度 `1..4096` |
-- **响应结构（`200 OK`）**：`data: null`。
-- **错误处理**：`400` 包含符号链接或复制目录至自身子目录；`403` 越界；`404` 源不存在；`409` `EEXIST`；`500` 若复制中断且回滚清理未完全成功，返回 `data: { code: "ECOPYINCOMPLETE", partial: true, target: string }`。
+#### 3.2.8 文件身份核对
+
+`GET /api/workspaces/files/stat?projectId=…&path=…` 返回可读取画布、正文、原件或媒体的身份和当前版本。授权范围与第 3.2.5 节相同。
+
+#### 3.2.9 独立文档退役
+
+独立文档及目录管理、全文检索、版本列表、总体统计、剧本文件写入和文件交付入口已移除。现行接口与隔离复核见[切换说明](api/121-cutover.md)。
 
 #### 3.2.10 `DELETE /api/workspaces/files/remove`
 - **服务归属**：Spring Boot 3 (`apps/server`)
-- **用途**：删除工作区内的文件或目录（禁止删除工作区根目录本身；非空目录必须显式传 `recursive: true`）。`#52` 起支持可选 `expectedRevision` 乐观锁，用于保护并发编辑下的条件删除。
+- 仅对单个画布或媒体执行有条件删除。删除不改变其他有效身份对同一对象的引用。
 - **请求体（`application/json`）**：
   | 字段名 | 类型 | 必填 | 校验规则与说明 |
   | :--- | :--- | :--- | :--- |
   | `projectId` | `number` | 是 | 正整数项目 ID |
   | `path` | `string` | 是 | 待删除相对路径，最大长度 `4096`（不能为空或指向根目录） |
-  | `recursive` | `boolean` | 否 | 默认 `false`；传 `true` 时递归删除目录内容 |
-  | `expectedFileId` | `string` | 否 | 条件删除时核对文件身份，防止误删同名重建的文件 |
-  | `expectedRevision` | `string` | 否 | 当前文件的十进制版本号或小写 SHA-256 摘要。身份及版本校验见 1.4 |
+  | `recursive` | `boolean` | 否 | 只接受省略或 `false` |
+  | `expectedFileId` | `string` | 是 | 防止误删同路径重建的文件 |
+  | `expectedRevision` | `string` | 是 | 当前文件的十进制版本号或小写 SHA-256 摘要。身份及版本校验见 1.4 |
 - **响应结构（`200 OK`）**：`data: null`。
-- **错误处理**：`400` 参数错误或 `expectedRevision` 格式非法；`403` 试图删除工作区根目录或越界；`404` 目标不存在；`409` `ENOTEMPTY` 目录非空且未传 `recursive: true`；传入 `expectedRevision` 但版本/身份不符时 `409 FILE_VERSION_CONFLICT`（响应含当前 `currentRevision`/`currentSha256`/`currentFileId`/`exists`）。
+- 缺少身份或版本、递归删除请求返回 `400`。对象不可见返回 `404`，身份或版本不符时返回 `409 FILE_VERSION_CONFLICT`。
 
 #### 3.2.11 `POST /api/workspaces/files/importImage`
 - **服务归属**：Spring Boot 3 (`apps/server`)
@@ -878,7 +858,7 @@ Web 经 `/api/*` 调用 Java 服务。账号、个人设置、项目、技能、
 
 #### 3.4.8 `POST /api/ffmpeg/execute`
 - **服务归属**：Spring Boot 3 (`apps/server`)
-- **用途**：在指定工作区上下文中执行流式 FFmpeg 合成指令链、预检（`prepare`）或取消正在运行的合成任务（`cancel`）。
+- 此接口执行媒体处理、预检（`prepare`）或取消（`cancel`）。临时目录仅暂存当前成员可读的工作区媒体。回写再次核对身份、版本、摘要及实际媒体类型。画布 JSON、节点正文、原件和独立文档均不参与暂存与回写。剪辑器导出使用第 3.9.4 节的合成作业。
 - **请求体（`application/json`，对应源码 [`FfmpegExecuteController.java`](../apps/server/src/main/java/com/toonflow/server/controller/ffmpeg/FfmpegExecuteController.java)）**：
   | 字段名 | 类型 | 必填 | 校验规则与说明 |
   | :--- | :--- | :--- | :--- |
@@ -910,7 +890,7 @@ Web 经 `/api/*` 调用 Java 服务。账号、个人设置、项目、技能、
 
 ---
 
-### 3.5 主助手会话、普通对话与自主创作
+### 3.5 主助手会话与审批
 
 > **鉴权、会话隔离与个人算力规则（`DEC-11`）**：
 > 1. 本组接口要求登录，并校验 `projectId` 对应项目的成员身份。
@@ -925,7 +905,9 @@ Web 经 `/api/*` 调用 Java 服务。账号、个人设置、项目、技能、
   | :--- | :--- | :--- | :--- |
   | `prompt` | `string` | 是 | 用户输入文本（当存在非空 `attachments`、非空 `mentions` 或 `resendFrom` 时允许为空字符串 `""`，否则 `trim` 后非空） |
   | `projectId` | `number` | 是 | 正整数项目 ID |
-  | `attachments` | `Array<{ name: string, path: string, mimeType: string, fileId: string, revision: string }>` | 否 | 最多 `20` 个项目文件附件（每项 `path` 为工作区相对路径，图片体积 <= 20MB） |
+  | `attachments` | `Array<object>` | 否 | 画布正文、私人 Markdown 与选段按[正文契约](api/111-text.md)提交引用，图片沿用媒体附件校验 |
+  | `approvalMode` | `"required" \| "autonomous"` | 否 | 省略时沿用当前对话设置 |
+  | `operation` | `"arrange" \| "execute"` | 否 | 只编排传 `"arrange"`，禁止生成和导出 |
   | `mentions` | `AgentMention[]` | 否 | 最多 `20` 个 `@` 引用对象（联合类型：`canvas` \| `node` \| `output` \| `asset`） |
   | `searchGrant` | `object` | 否 | 本次任务临时扩展的搜索来源，见 3.5.11 |
   | `providerId` | `string` | 是 | 语言模型供应商 ID |
@@ -1106,9 +1088,9 @@ Web 经 `/api/*` 调用 Java 服务。账号、个人设置、项目、技能、
 
 ---
 
-#### 3.5.11 选材范围与自主创作
+#### 3.5.11 选材范围与审批模式
 
-普通对话、自主模式和子助手按 `settings.personalization.assetSearch` 限定搜索，再与当前用户的真实读权限取交集。
+两种审批模式下的主助手与子助手按 `settings.personalization.assetSearch` 限定搜索，再与当前用户的真实读权限取交集。
 
 | 字段 | 可选值 | 默认 |
 | --- | --- | --- |
@@ -1119,10 +1101,7 @@ Web 经 `/api/*` 调用 Java 服务。账号、个人设置、项目、技能、
 
 `ask` 表示仅在明确要求时，`allow` 允许主动检索，`project` 限本项目，`all` 限本人仍有权访问的项目。`searchGrant` 只带本次明确扩大的来源，不修改账号偏好。搜索授权不能代替放入、分享或删除确认。
 
-- `POST /api/agent/tasks` 传 `{projectId,path,fileId,revision,providerId,modelId,prompt,idempotencyKey,limits,thinkingLevel?,sessionFile?,searchGrant?}`。`path` 为画布 JSON 相对路径。幂等键用小写 UUID。`limits` 同时包含 `image`、`video` 和 `audio`，每项为非负整数或 `"unlimited"`。返回任务 UUID。同键同一请求返回原任务，不能重复授权。
-- `GET /api/agent/tasks?projectId=…` 查询本人项目内的任务，含 `path`、`status`、`summary`、`limits`、`steps` 和 `actions`。生成步骤与画布操作分开。`awaitingQuota` 区分等待次数与其他暂停原因。关页后服务端继续，重开只查进度。
-- `POST /api/agent/tasks/{id}/extend` 传 `{projectId,mediaType,amount,idempotencyKey}`。每次追加一种媒体的正整数次数。相同操作用同一 UUID 重放，只为等待该类次数的步骤预留新增次数，沿用原节点和请求键。恢复成功后读取执行记录继续组装与下游镜头，重复规划的同一有效请求复用原结果。主助手与子助手并发共享同一授权。新提交按请求产物数计次，已提交后失败再发起计新次数，校验失败、预览和查询不计。
-- `POST /api/agent/tasks/{id}/stop?projectId=…` 阻止后续调用，已提交项展示真实终态。停止和追加成功均返回任务 UUID。所有操作按当前会话、任务身份和项目权限校验。
+`PATCH /api/agent/approval-mode` 仅更新本人当前会话的审批模式。切换不提交生成或处理待确认卡。独立后台任务和次数追加入口已移除。请求字段、停止与恢复见[审批契约](api/113-approval.md)。
 
 ### 3.6 多模态生成、声明式媒体供应商与异步任务
 
@@ -1188,7 +1167,7 @@ Web 经 `/api/*` 调用 Java 服务。账号、个人设置、项目、技能、
 
 #### 3.6.4 生成授权
 
-普通模式的生成确认见第 1.6 节。生成前不提供报价接口。供应商模板和模型定义不接受生成价格或金额预算，余额查询仍独立可用。
+两种审批模式的生成授权见第 1.6 节。生成前不提供报价接口。供应商模板和模型定义不接受生成价格或金额预算，余额查询仍独立可用。
 
 #### 3.6.5 `POST /api/ai/media/balance`
 - **服务归属**：Spring Boot 3（`apps/server`）
@@ -1728,22 +1707,19 @@ Web 经 `/api/*` 调用 Java 服务。账号、个人设置、项目、技能、
 
 组成引用的 `file` 含画布持有路径 `url` 与 `mimeType`。有上游时固定 `sourceId`，整份导入的内嵌组成由服务端验证持有。上游重新生成不改变已选产物。设置内移除主图可由首张辅助图递补。在画布断开主图或唯一视频输入时，删除主体的全部输入、输出和相应的下游提及。撤销时一并恢复关联和提及位置。已提交的任务保留原输入。
 
-#### 3.9.4 成片合成（base `/api/compositions`，3 个接口，#38）
+#### 3.9.4 剪辑器与成片合成
 
-- `POST /api/compositions` — 提交异步合成作业。请求体（JSON，也支持 `Idempotency-Key` 头）：`{ name?, projectId, clips: [{ assetId, startMs, durationMs?, sourceNodeId?, sourceCanvasId? }], audio?: [{ assetId, startMs, durationMs?, volume?, sourceNodeId?, sourceCanvasId? }], output?: { format?, width?, height?, fps?, videoBitrateKbps?, audioBitrateKbps? }, idempotencyKey? }`。`clips` 至少 1 个且引用项目共享视频素材；`audio` 引用可读音频素材；`projectId` 必须为调用者具 `editor` 权限的项目。服务端规范化默认值（`fps` 缺省 25、`format` 缺省 `mp4`，尺寸缺省取首片段源尺寸并取偶）并计算 `requestHash`。响应 `JobView { id, projectId, createdBy, status, errorCode, errorMessage, idempotencyKey, requestHash, request{name,clips,audio,output,durationMs}, inputs[{position,role,assetId,scope,ownerUserId,projectId,origin,assetVersion,startMs,durationMs,volume,sourceNodeId,sourceCanvasId}], outputAssetId, result{assetId,format,width,height,fps,durationMs,sizeBytes,sha256,hasThumbnail,hasPreview}, outputAsset, createdAt, startedAt, finishedAt, replayed }`。**幂等**：同 `(用户, idempotencyKey)` 且 `requestHash` 一致 → 返回既有作业（`replayed=true`）；同键不同请求 → `409 IDEMPOTENCY_CONFLICT`。输入限同一项目已共享的素材，拒绝私人原件及跨项目 ID；提交后素材被删除/变更按删除阻断规则处理（进行中的合成会阻断素材删除，见 3.9.1.4）。
+剪辑器草稿、输入连线及采用版本见[时间线契约](api/117-timeline.md)。只有明确要求导出才发起合成。请求、重放、取消、播放与定位示例见[导出契约](api/119-export.md)。
+
+- `POST /api/compositions` 根据项目、已保存的画布身份和版本、剪辑器、片段和输出设置提交异步合成。同次重试复用幂等键。
 - `GET /api/compositions/{jobId}` 仅供当前项目成员查询。退出项目后不能凭创建者身份继续访问。
-- `POST /api/compositions/{jobId}/cancel` 校验当前成员资格，取消未结束作业，终态幂等返回。成功成片以项目素材和项目文件交付，不返回对象键。
-- 助手 `composeVideo` 还可使用当前画布的有权节点，按 `nodeId` 核对文件身份、版本和媒体持有。提交后按锁定输入合成。画布配音按顺序接续替换原声，未提供配音时保留原声。交付按 `projectId,path,fileId,revision` 绑定，不能覆盖同名文件。
+- `POST /api/compositions/{jobId}/cancel` 校验当前成员资格，取消未结束作业，终态幂等返回。
+- 导出成功交付独立视频节点与一条合成历史。后续编辑保留原成片。合成结果可另存到个人空间或作为视频放回画布，剪辑器不登记为作品。
 
-#### 3.9.5 逻辑工作区文件增强（base `/api/workspaces`，新增 4 个接口）
+#### 3.9.5 画布与正文
 
-项目文件以逻辑文件层为唯一权威。以下请求均需有效的 `projectId`。
-- `GET /api/workspaces/files/stat?projectId&path` → `FileView { id, projectId, path, name, type, kind, mimeType, sizeBytes, revision, sha256, encoding, createdBy, updatedBy, createdAt, updatedAt }`。
-- `GET /api/workspaces/files/revisions?projectId&path` → `FileRevisionView[] { revision, sha256, sizeBytes, mimeType, encoding, createdBy, createdAt }`（文件历史版本倒序）。
-- `GET /api/workspaces/files/stats?projectId` → `WorkspaceStats { files, directories, bytes, canvases }`。
-- `GET /api/workspaces/files/search?projectId&q&kind&limit` → `FileView[]`（按名称/路径匹配，`kind` 可过滤 `text|canvas|image|…`）。
 
-目录、读写和并发控制见第 1.4 与 3.2 节。项目技能按成员关系授权。个人技能与账号配置隔离，详见 3.3。媒体生成成功后按任务及产物序号幂等登记。失败、取消、运行中和试运行不创建历史卡。
+画布发现、读写和并发控制见第 1.4 与 3.2 节。项目技能按成员关系授权。个人技能与账号配置隔离，详见 3.3。媒体生成成功后按任务及产物序号幂等登记。失败、取消、运行中和试运行不创建历史卡。
 
 #### 3.9.6 错误码与语义
 | 错误码 | HTTP | 含义 |

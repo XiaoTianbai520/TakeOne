@@ -331,7 +331,7 @@ public class MultiAgentOrchestrator {
                     .role(MsgRole.USER)
                     .name("director")
                     .textContent("【委派任务：" + spec.name() + "】\n" + spec.task()
-                            + "\n\n请专注完成上述任务，完成后给出清晰结论、实际修改或创建的文件/节点清单与未完成项。")
+                            + "\n\n完成后给出结论、实际修改的画布节点或成片身份与未完成项。内部记录只留在本人对话。")
                     .build();
 
             StreamOptions streamOptions = StreamOptions.builder()

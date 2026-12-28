@@ -15,7 +15,6 @@ import com.toonflow.server.agent.tools.AssetLibraryToolkit;
 import com.toonflow.server.agent.tools.AssetSearchToolkit;
 import com.toonflow.server.service.asset.AssistantAssetSearch;
 import com.toonflow.server.service.settings.AssetSearchScope;
-import com.toonflow.server.agent.tools.WorkspaceToolkit;
 import com.toonflow.server.common.BusinessException;
 import com.toonflow.server.service.asset.AssetDtos;
 import com.toonflow.server.service.asset.AssetLibraryService;
@@ -119,7 +118,8 @@ class AgentLibraryReuseRuntimeIntegrationTest extends AbstractServerIntegrationT
                 .getContentBlocks(ImageBlock.class)).hasSize(1);
         assertThat(mentions.at("/0/source/fileId").textValue()).isEqualTo(saved.dataText("id"));
         assertThat(mentions.at("/0/source/canvasFileId").textValue()).isEqualTo(canvas.dataText("id"));
-        alice.putBytes(write + "photo.png", png(10, 10, Color.BLUE));
+        assertThat(alice.putBytes(write + "photo.png&expectedRevision=1&expectedFileId=" + saved.dataText("id"),
+                png(10, 10, Color.BLUE)).status()).isEqualTo(200);
         assertThatThrownBy(() -> service.buildUserMsg(aliceId, project, "查看图片", null, mentions))
                 .isInstanceOf(BusinessException.class).hasMessageContaining("重新选择");
     }
@@ -129,9 +129,13 @@ class AgentLibraryReuseRuntimeIntegrationTest extends AbstractServerIntegrationT
         long project = createProject(alice, "图片导出中断");
         var saved = alice.putBytes("/api/workspaces/files/write?projectId=" + project + "&path=photo.png",
                 "导出未完成".getBytes(StandardCharsets.UTF_8));
+        assertThat(saved.status()).isEqualTo(415);
+        var bytes = "导出未完成".getBytes(StandardCharsets.UTF_8);
+        var partial = bean(WorkspaceFileService.class).write(project, "photo.png", aliceId,
+                new java.io.ByteArrayInputStream(bytes), bytes.length, true, null, null);
         var attachments = MAPPER.createArrayNode();
         attachments.addObject().put("name", "photo.png").put("path", "photo.png").put("mimeType", "image/png")
-                .put("fileId", saved.dataText("id")).put("revision", saved.dataText("revision"));
+                .put("fileId", partial.id()).put("revision", partial.revision());
         var service = bean(AgentExecutionService.class);
         assertThatThrownBy(() -> service.buildUserMsg(aliceId, project, "看图", attachments, null))
                 .isInstanceOf(BusinessException.class).hasMessageContaining("重新选择");
@@ -148,11 +152,14 @@ class AgentLibraryReuseRuntimeIntegrationTest extends AbstractServerIntegrationT
         var service = bean(AgentExecutionService.class);
         assertThat(service.buildUserMsg(aliceId, project, "看图", attachments, null)
                 .getContentBlocks(ImageBlock.class)).hasSize(1);
-        alice.putBytes(write, png(10, 10, Color.BLUE));
+        var updated = alice.putBytes(write + "&expectedRevision=1&expectedFileId=" + saved.dataText("id"),
+                png(10, 10, Color.BLUE));
+        assertThat(updated.status()).isEqualTo(200);
         assertThatThrownBy(() -> service.buildUserMsg(aliceId, project, "看图", attachments, null))
                 .isInstanceOf(BusinessException.class).hasMessageContaining("重新选择");
-        alice.request("DELETE", "/api/workspaces/files/remove", Map.of("projectId", project, "path", "ref.png"));
-        alice.putBytes(write, png(10, 10, Color.GREEN));
+        assertThat(alice.request("DELETE", "/api/workspaces/files/remove", Map.of("projectId", project,
+                "path", "ref.png", "expectedFileId", updated.dataText("id"), "expectedRevision", "2")).status()).isEqualTo(200);
+        assertThat(alice.putBytes(write, png(10, 10, Color.GREEN)).status()).isEqualTo(200);
         assertThatThrownBy(() -> service.buildUserMsg(aliceId, project, "看图", attachments, null))
                 .isInstanceOf(BusinessException.class).hasMessageContaining("重新选择");
     }
@@ -186,11 +193,11 @@ class AgentLibraryReuseRuntimeIntegrationTest extends AbstractServerIntegrationT
         Toolkit mainToolkit = assembler.assemble(plainCtx);
         assertThat(mainToolkit.getToolNames()).contains(
                 "searchLibraryAssets", "listLibraryFolders", "organizeLibraryAsset", "copyLibraryAssetToProject")
-                .doesNotContain("assetOperator");
+                .doesNotContain("assetOperator", "ls", "read", "write", "edit");
         Toolkit roleToolkit = assembler.assembleForRole(plainCtx, List.of(), SpecialistRole.GENERAL, null);
         assertThat(roleToolkit.getToolNames()).contains(
                 "searchLibraryAssets", "listLibraryFolders", "organizeLibraryAsset", "copyLibraryAssetToProject")
-                .doesNotContain("assetOperator");
+                .doesNotContain("assetOperator", "ls", "read", "write", "edit");
         AssetLibraryToolkit aliceToolkit = new AssetLibraryToolkit(plainCtx, assetLibraryService, bean(AssistantAssetSearch.class), MAPPER);
 
         // 检索：只返回授权范围
@@ -529,12 +536,12 @@ class AgentLibraryReuseRuntimeIntegrationTest extends AbstractServerIntegrationT
         Toolkit mainToolkit = assembler.assemble(context);
         assertThat(mainToolkit.getToolNames()).contains("searchLibraryAssets", "listLibraryFolders",
                 "organizeLibraryAsset", "copyLibraryAssetToProject", "deleteLibraryAsset")
-                .doesNotContain("assetOperator");
+                .doesNotContain("assetOperator", "ls", "read", "write", "edit");
         for (SpecialistRole role : SpecialistRole.values()) {
             Toolkit roleToolkit = assembler.assembleForRole(context, List.of(), role, null);
             assertThat(roleToolkit.getToolNames()).as("角色 %s", role)
                     .contains("searchLibraryAssets", "copyLibraryAssetToProject", "deleteLibraryAsset")
-                    .doesNotContain("assetOperator");
+                    .doesNotContain("assetOperator", "ls", "read", "write", "edit");
         }
 
         byte[] bytes = png(20, 20, new Color(20, 160, 120));
@@ -553,12 +560,10 @@ class AgentLibraryReuseRuntimeIntegrationTest extends AbstractServerIntegrationT
                     .satisfies(ex -> assertThat(((BusinessException) ex).getStatus()).isEqualTo(400));
         }
 
-        WorkspaceToolkit workspaceToolkit = new WorkspaceToolkit(
-                context, bean(WorkspaceFileService.class), MAPPER);
         String path = "cutover/" + m + ".txt";
-        workspaceToolkit.write(path, "切换后逻辑工作区写入");
-        assertThat(workspaceToolkit.read(path, null, null)).contains("切换后逻辑工作区写入");
-        assertThat(logicalWorkspaceExists(project, aliceId, path)).isTrue();
+        assertThat(alice.putBytes("/api/workspaces/files/write?projectId=" + project + "&path=" + path,
+                "内部进度".getBytes(StandardCharsets.UTF_8)).status()).isEqualTo(415);
+        assertThat(logicalWorkspaceExists(project, aliceId, path)).isFalse();
     }
 
     @Test

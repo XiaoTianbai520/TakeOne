@@ -1,5 +1,7 @@
 package com.toonflow.server.composition;
 
+import com.toonflow.server.support.CanvasFiles;
+
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -293,8 +295,7 @@ class TimelineIntegrationTest extends AbstractServerIntegrationTest {
         var preflight = ok(creator.request("POST", asset + "/delete-confirmation", null));
         ok(creator.request("DELETE", asset + "?expectedVersion=" + preflight.get("expectedVersion").asLong()
                 + "&confirm=true&confirmationToken=" + preflight.get("token").asText(), null));
-        ok(creator.request("DELETE", "/api/workspaces/files/remove",
-                Map.of("projectId", project, "path", first.get("url").asText())));
+        ok(CanvasFiles.remove(creator, project, first.get("url").asText()));
         assertThat(logicalWorkspaceBytes(project, userId(colleague), clip.get("adoptedOutputUrl").asText()))
                 .isEqualTo(fiveSeconds);
         clip.put("volume", 65);
@@ -354,7 +355,7 @@ class TimelineIntegrationTest extends AbstractServerIntegrationTest {
         ok(write(path, read(path), complete));
 
         String copy = "undo-copy.json";
-        ok(creator.request("POST", "/api/workspaces/files/copy", Map.of("projectId", project, "path", path, "target", copy)));
+        ok(CanvasFiles.duplicate(creator, project, path, copy));
         var independent = read(copy);
         assertThat(doc(independent)).isEqualTo(complete);
         var changed = doc(independent);
@@ -435,7 +436,8 @@ class TimelineIntegrationTest extends AbstractServerIntegrationTest {
         stale.withArray("nodes").removeAll();
         assertThat(creator.putBytes(url, mapper.writeValueAsBytes(stale)).status()).isEqualTo(409);
         assertThat(doc(read(path))).isEqualTo(connected);
-        ok(creator.request("DELETE", "/api/workspaces/files/remove", Map.of("projectId", project, "path", path)));
+        ok(creator.request("DELETE", "/api/workspaces/files/remove", Map.of("projectId", project, "path", path,
+                "expectedFileId", saved.get("fileId"), "expectedRevision", saved.get("revision"))));
         ok(creator.putBytes(url + "&exclusive=true", mapper.writeValueAsBytes(stale)));
         assertThat(write(path, empty, connected).status()).isEqualTo(409);
         assertThat(creator.putBytes(url, mapper.writeValueAsBytes(connected)).status()).isEqualTo(409);

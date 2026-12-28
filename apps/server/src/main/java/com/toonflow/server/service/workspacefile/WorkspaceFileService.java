@@ -3,7 +3,6 @@ package com.toonflow.server.service.workspacefile;
 import com.toonflow.server.common.BusinessException;
 import com.toonflow.server.service.workspace.ProjectAccessService;
 import com.toonflow.server.service.workspace.ProjectAccess;
-import com.toonflow.server.service.workspacefile.WorkspaceFileRepository.DirectoryRow;
 import com.toonflow.server.service.workspacefile.WorkspaceFileRepository.FileRow;
 import com.toonflow.server.service.workspacefile.WorkspaceFileRepository.RevisionRow;
 import com.toonflow.server.service.workspace.WorkspaceImageImporter;
@@ -21,14 +20,12 @@ import java.security.NoSuchAlgorithmException;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
-import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.UUID;
 import java.util.function.Supplier;
@@ -42,14 +39,14 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
- * 项目逻辑工作区文件服务（#19，后续 #20 文档/文件树/助手工具复用）。
+ * 画布、文本节点及媒体的逻辑存储。
  *
  * <p>身份与路径解耦：所有操作以稳定 {@code projectId} 为项目身份、以 {@code logical_path} 为项目内唯一逻辑路径；
  * 内容保存在 RustFS，对象键由服务端生成 {@code projects/{projectId}/files/{fileId}/v{revision}/{attemptId}/content}，
  * 每次写入都使用全新不可变对象、先 PUT 再在单事务内条件切换数据库指针，绝不原地覆盖。</p>
  *
- * <p>授权：每次操作都经 {@link ProjectAccessService#authorize(Long, String, Long)} 重新校验当前用户对目标项目的
- * 成员身份（读取=项目成员；写入/移动/删除=可写成员，沿用项目文件 API 的既有角色语义）；非成员、已移除成员、
+ * <p>授权：每次操作都经 {@link ProjectAccessService#authorize(Long, Long)} 重新校验当前用户对目标项目的
+ * 成员身份（读取=项目成员；写入/删除=可写成员，沿用项目文件 API 的既有角色语义）；非成员、已移除成员、
  * 无成员身份的 system admin 与跨项目请求一律被拒绝，请求参数中的 projectId 无法绕过。</p>
  */
 @Service
@@ -61,9 +58,7 @@ public class WorkspaceFileService {
     /** 文本快照读取上限 20MB。 */
     public static final int MAX_SNAPSHOT_BYTES = 20 * 1024 * 1024;
     private static final int UNCONDITIONAL_WRITE_ATTEMPTS = 6;
-    private static final int MAX_REVISIONS_RETURNED = 100;
     private static final Set<String> TEXT_ENCODINGS = Set.of("utf-8", "utf-8-bom", "utf-16le", "utf-16be");
-    private static final int MAX_SEARCH_RESULTS = 500;
 
     private final ObjectStorage storage;
     private final WorkspaceFileRepository repo;
@@ -84,96 +79,27 @@ public class WorkspaceFileService {
 
     // ---------------------------------------------------------------- 读取
 
-    /**
-     * 列出目录条目。{@code path} 为逻辑目录路径（空表示项目根）；
-     * {@code recursive=true} 返回该目录下的全部文件与目录（扁平）。隐式目录（仅由文件路径派生的父目录）也会列出。
-     * 列举 {@code .agent/sessions} 时只返回当前用户自己的会话目录。
-     */
-    public FileListing list(Long projectId, String path, boolean recursive, long userId)
-            throws IOException {
-        ProjectAccess access = projects.authorize(projectId, userId);
-        long pid = access.projectId();
+    /** 只从活动画布派生目录。即便递归发现画布，也不枚举其他项目内容。 */
+    public FileListing list(Long projectId, String path, boolean recursive, long userId) {
+        long pid = projects.authorize(projectId, userId).projectId();
         String dir = WorkspacePaths.requireDirectoryOrRoot(path);
         ProjectAccessService.requireOwnAgentSessions(dir, userId, true);
-        if (!dir.isEmpty()) {
-            if (repo.findFile(pid, dir).isPresent()) {
-                throw new BusinessException(404, "目标不是目录", Map.of("code", "ENOTDIR", "path", dir));
-            }
-            if (!dirExists(pid, dir)) {
-                throw notFound(dir);
-            }
+        String prefix = dir.isEmpty() ? "" : dir + "/";
+        var directories = new TreeSet<String>();
+        var entries = new ArrayList<FileEntryView>();
+        for (var file : repo.canvasesUnder(pid, prefix)) {
+            var relative = file.logicalPath().substring(prefix.length());
+            int slash = relative.indexOf('/');
+            if (recursive) addImplicitAncestors(directories, prefix, relative);
+            if (!recursive && slash > 0) directories.add(prefix + relative.substring(0, slash));
+            else entries.add(FileEntryView.file(file));
         }
-        // 非递归列举也读取子树文件以派生隐式目录（仅由文件路径派生、没有显式目录行的父目录），
-        // 下面按父目录过滤后只保留直接子文件。
-        List<FileRow> files = repo.filesUnder(pid, dir);
-        Map<String, String> explicitDirs = new HashMap<>();
-        for (DirectoryRow row : repo.directoriesUnder(pid, dir)) {
-            if (!row.logicalPath().equals(dir)) {
-                explicitDirs.put(row.logicalPath(), row.id());
-            }
+        for (var directory : directories) {
+            entries.add(FileEntryView.directory(null, WorkspacePaths.nameOf(directory), directory, null));
         }
-        String basePrefix = dir.isEmpty() ? "" : dir + "/";
-        Set<String> directories = new TreeSet<>();
-        for (String explicit : explicitDirs.keySet()) {
-            if (recursive) {
-                directories.add(explicit);
-            } else {
-                String rel = explicit.substring(basePrefix.length());
-                if (rel.indexOf('/') < 0) {
-                    directories.add(explicit);
-                    continue;
-                }
-                addImplicitAncestors(directories, basePrefix, rel);
-            }
-        }
-        for (FileRow file : files) {
-            String relative = file.logicalPath().substring(basePrefix.length());
-            if (recursive) {
-                addImplicitAncestors(directories, basePrefix, relative);
-            } else {
-                int slash = relative.indexOf('/');
-                if (slash > 0) {
-                    directories.add(basePrefix + relative.substring(0, slash));
-                }
-            }
-        }
-        List<FileEntryView> entries = new ArrayList<>();
-        for (String dirPath : directories) {
-            if (!visibleAgentSessionEntry(dirPath, userId)) {
-                continue;
-            }
-            entries.add(FileEntryView.directory(explicitDirs.get(dirPath), WorkspacePaths.nameOf(dirPath), dirPath, null));
-        }
-        for (FileRow file : files) {
-            if (!recursive && !WorkspacePaths.parentOf(file.logicalPath()).equals(dir)) {
-                continue;
-            }
-            if (!visibleAgentSessionEntry(file.logicalPath(), userId)) {
-                continue;
-            }
-            entries.add(FileEntryView.file(file));
-        }
-        if (dir.equals(".agent/sessions")) {
-            String own = Long.toString(userId);
-            entries.removeIf(entry -> !entry.name().equals(own));
-        }
+        if (entries.isEmpty() && !dir.isEmpty()) throw notFound(dir);
         entries.sort(Comparator.comparing(FileEntryView::type).thenComparing(FileEntryView::name));
-        boolean empty = dir.isEmpty() && entries.isEmpty();
-        return new FileListing(pid, empty, entries);
-    }
-
-    /**
-     * 递归/非递归列举都不能暴露其他成员的私有 Agent 会话路径、名称与元数据：
-     * {@code .agent} 与 {@code .agent/sessions} 两级父目录保留，但其下只放行当前用户自己的会话子树。
-     */
-    private static boolean visibleAgentSessionEntry(String logicalPath, long userId) {
-        String prefix = ".agent/sessions/";
-        if (!logicalPath.startsWith(prefix)) {
-            return true;
-        }
-        String rest = logicalPath.substring(prefix.length());
-        String owner = rest.contains("/") ? rest.substring(0, rest.indexOf('/')) : rest;
-        return owner.equals(Long.toString(userId));
+        return new FileListing(pid, entries.isEmpty(), entries);
     }
 
     private static void addImplicitAncestors(Set<String> directories, String basePrefix, String relativePath) {
@@ -184,30 +110,17 @@ public class WorkspaceFileService {
         }
     }
 
-    /** 文件或目录元数据（目录 type=directory、revision="0"）。 */
+    /** 画布、媒体以及按身份绑定的正文或原件。 */
     public FileView stat(Long projectId, String path, long userId) throws IOException {
         ProjectAccess access = projects.authorize(projectId, userId);
         long pid = access.projectId();
         String p = WorkspacePaths.requireFile(path);
         ProjectAccessService.requireOwnAgentSessions(p, userId, true);
-        Optional<FileRow> row = media.read(pid, p).or(() -> repo.findFile(pid, p));
-        if (row.isPresent()) {
-            return FileView.of(row.get());
-        }
-        if (dirExists(pid, p)) {
-            return directoryView(pid, p);
-        }
-        throw notFound(p);
+        return FileView.of(requireActiveFile(pid, p));
     }
 
     void verifyCanvasSources(CanvasInput input) {
         media.verifySources(input.fileId(), input.sources());
-    }
-
-    private FileView directoryView(long pid, String path) {
-        OffsetDateTime updated = repo.findDirectory(pid, path).map(DirectoryRow::updatedAt).orElse(null);
-        return new FileView(null, pid, path, WorkspacePaths.nameOf(path), "directory", "directory", "", 0L, "0",
-                null, null, 0L, 0L, null, updated == null ? null : updated.toString());
     }
 
     /** 读取文本快照（正文 + 编码 + 乐观锁 revision + sha256）。超过 maxBytes 或文件体积上限 → 413；二进制 → 415。 */
@@ -340,63 +253,6 @@ public class WorkspaceFileService {
         out.flush();
     }
 
-    /** 历史版本列表（新到旧，最多 100 条）。 */
-    public List<FileRevisionView> listRevisions(Long projectId, String path, long userId)
-            throws IOException {
-        ProjectAccess access = projects.authorize(projectId, userId);
-        long pid = access.projectId();
-        String p = WorkspacePaths.requireFile(path);
-        ProjectAccessService.requireOwnAgentSessions(p, userId, true);
-        FileRow row = requireActiveFile(pid, p);
-        List<WorkspaceFileRepository.RevisionRow> revisions = repo.revisions(row.id());
-        return revisions.stream()
-                .limit(MAX_REVISIONS_RETURNED)
-                .map(FileRevisionView::of)
-                .toList();
-    }
-
-    /** 项目内逻辑文件统计（仅未删除条目）。 */
-    public WorkspaceStats stats(Long projectId, long userId) throws IOException {
-        ProjectAccess access = projects.authorize(projectId, userId);
-        long pid = access.projectId();
-        return new WorkspaceStats(
-                repo.countActiveFiles(pid),
-                repo.countActiveDirectories(pid),
-                repo.sumActiveFileBytes(pid),
-                repo.countActiveFilesByKind(pid, WorkspaceFileKinds.CANVAS));
-    }
-
-    /** 按名称/路径包含匹配搜索项目内未删除文件。 */
-    public List<FileView> search(Long projectId, String query, String kind, Integer limit,
-            long userId) throws IOException {
-        ProjectAccess access = projects.authorize(projectId, userId);
-        long pid = access.projectId();
-        if (query == null || query.isBlank()) {
-            throw new BusinessException(400, "搜索关键字不能为空", Map.of("code", "INVALID_QUERY"));
-        }
-        String trimmed = query.strip();
-        if (trimmed.length() > 200) {
-            throw new BusinessException(400, "搜索关键字过长", Map.of("code", "INVALID_QUERY"));
-        }
-        int max = limit == null ? 100 : limit;
-        if (max < 1 || max > MAX_SEARCH_RESULTS) {
-            throw new BusinessException(400, "limit 必须为 1.." + MAX_SEARCH_RESULTS + " 的整数",
-                    Map.of("code", "INVALID_LIMIT"));
-        }
-        String kindFilter = kind == null || kind.isBlank() ? null : kind.trim();
-        return repo.search(pid, trimmed, kindFilter, max).stream()
-                .filter(row -> {
-                    try {
-                        ProjectAccessService.requireOwnAgentSessions(row.logicalPath(), userId, true);
-                        return true;
-                    } catch (BusinessException ex) {
-                        return false;
-                    }
-                })
-                .map(FileView::of)
-                .toList();
-    }
-
     // ---------------------------------------------------------------- 写入
 
     /**
@@ -424,6 +280,33 @@ public class WorkspaceFileService {
     public FileWriteResult write(Long projectId, String path, long userId, InputStream body,
             long contentLength, boolean exclusive, String expectedRevision, String encoding,
             String expectedFileId, String expectedSha256) throws IOException {
+        return write(projectId, path, userId, body, contentLength, exclusive, expectedRevision, encoding,
+                expectedFileId, expectedSha256, WriteScope.INTERNAL);
+    }
+
+    public FileWriteResult writeFromWorkbench(Long projectId, String path, long userId, InputStream body,
+            long contentLength, boolean exclusive, String expectedRevision, String encoding,
+            String expectedFileId) throws IOException {
+        return write(projectId, path, userId, body, contentLength, exclusive, expectedRevision, encoding,
+                expectedFileId, null, WriteScope.WORKBENCH);
+    }
+
+    public List<FileEntryView> mediaInputs(long projectId, long userId) {
+        long project = projects.authorize(projectId, userId).projectId();
+        return repo.mediaInputs(project).stream().map(FileEntryView::file).toList();
+    }
+
+    public FileWriteResult writeMedia(long project, String path, long user, InputStream stream, long length,
+            String revision, String fileId, String sha256) throws IOException {
+        return write(project, path, user, stream, length, revision == null, revision, null,
+                fileId, sha256, WriteScope.MEDIA);
+    }
+
+    private enum WriteScope { INTERNAL, WORKBENCH, MEDIA }
+
+    private FileWriteResult write(Long projectId, String path, long userId, InputStream body,
+            long contentLength, boolean exclusive, String expectedRevision, String encoding,
+            String expectedFileId, String expectedSha256, WriteScope scope) throws IOException {
         ProjectAccess access = projects.authorize(projectId, userId);
         long pid = access.projectId();
         String p = WorkspacePaths.requireFile(path);
@@ -449,6 +332,16 @@ public class WorkspaceFileService {
         }
         byte[] raw = readLimited(body, MAX_WRITE_BYTES);
         byte[] bytes = encoding == null ? raw : WorkspaceTextCodec.encode(raw, encoding);
+        if (scope != WriteScope.INTERNAL) {
+            String kind = WorkspaceFileKinds.requireCanvasOrMedia(p, bytes);
+            if (scope == WriteScope.MEDIA && !WorkspaceFileKinds.isMedia(kind)) {
+                throw new BusinessException(415, "FFmpeg 只允许写入媒体", null);
+            }
+            var current = repo.findFile(pid, p);
+            if (current.isPresent() && !current.get().kind().equals(kind)) throw notFound(p);
+            if (expectedId == null && expected == null) exclusive = true;
+            else if (expected == null || expectedId == null) throw TextSource.conflict();
+        }
         return writeBytes(pid, p, userId, bytes, exclusive, expected, expectedId, expectedSha, encoding);
     }
 
@@ -487,6 +380,10 @@ public class WorkspaceFileService {
         return requireReadVersion(pid, canvas.path(), canvas.fileId(), canvas.revision());
     }
 
+    void bindText(String fileId, com.fasterxml.jackson.databind.node.ObjectNode document) {
+        media.bindText(fileId, document);
+    }
+
     TextSnapshotView lockedText(long pid, String path, long userId, String fileId, String revision) throws IOException {
         repo.lockScript(pid, path).orElseThrow(TextSource::conflict);
         return readSnapshot(pid, path, null, userId, fileId, revision);
@@ -510,6 +407,7 @@ public class WorkspaceFileService {
             var doc = canvasDocument(source);
             String body = CanvasScripts.attach(doc, request.nodeId(), request.text());
             var created = writeBytes(pid, body, userId, text, true, null, null, null, "utf-8");
+            media.bindText(source.id(), doc);
             byte[] json = doc.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
             if (json.length > MAX_WRITE_BYTES) throw tooLarge();
             var written = writeBytes(pid, path, userId, json, false, request.revision(), source.id(), null, "utf-8");
@@ -692,149 +590,21 @@ public class WorkspaceFileService {
         }
     }
 
-    /** 新建目录（显式目录行）；已存在（显式/隐式/同名文件）→ 409 EEXIST；父目录不存在 → 404 ENOENT。 */
-    public FileView mkdir(Long projectId, String path, long userId) throws IOException {
-        ProjectAccess access = projects.authorize(projectId, userId);
-        long pid = access.projectId();
-        String p = WorkspacePaths.requireFile(path);
-        ProjectAccessService.requireOwnAgentSessions(p, userId, false);
-        requireNoFileAncestor(pid, p);
-        if (targetExists(pid, p)) {
-            throw new BusinessException(409, "目标路径已存在", Map.of("code", "EEXIST", "path", p));
-        }
-        String parent = WorkspacePaths.parentOf(p);
-        if (!parent.isEmpty() && !dirExists(pid, parent)) {
-            throw new BusinessException(404, "父目录不存在", Map.of("code", "ENOENT", "path", p));
-        }
+    /** 调用方已锁定当前画布及成员。复制正文和导入原件时保留独立身份。 */
+    FileView copyCanvas(FileRow source, String dst, long user) throws IOException {
+        long project = source.projectId();
+        requireNoFileAncestor(project, dst);
+        if (targetExists(project, dst)) throw targetExistsConflict(dst);
         try {
-            tx.executeWithoutResult(status -> {
-                projects.lockMembership(pid, userId);
-                try {
-                    repo.insertDirectory(new DirectoryRow(UUID.randomUUID().toString(), pid, p, WorkspacePaths.nameOf(p),
-                            userId, userId, OffsetDateTime.now(), OffsetDateTime.now()));
-                } catch (DuplicateKeyException duplicate) {
-                    throw new PathExistsRace();
-                }
-            });
-        } catch (PathExistsRace race) {
-            throw new BusinessException(409, "目标路径已存在", Map.of("code", "EEXIST", "path", p));
+            insertCopy(project, source, dst, user, OffsetDateTime.now());
+        } catch (DuplicateKeyException duplicate) {
+            throw targetExistsConflict(dst);
         }
-        return directoryView(pid, p);
+        return stat(project, dst, user);
     }
 
-    /** 移动/重命名文件或目录（含子树级联）。保持 fileId、revision 与对象键不变，因此改名不破坏节点/媒体引用。 */
-    public FileView rename(Long projectId, String path, String target, long userId) throws IOException {
-        ProjectAccess access = projects.authorize(projectId, userId);
-        long pid = access.projectId();
-        String src = WorkspacePaths.requireFile(path);
-        String dst = WorkspacePaths.requireFile(target);
-        ProjectAccessService.requireOwnAgentSessions(src, userId, false);
-        ProjectAccessService.requireOwnAgentSessions(dst, userId, false);
-        Optional<FileRow> srcFile = repo.findFile(pid, src);
-        boolean srcDir = srcFile.isEmpty() && dirExists(pid, src);
-        if (srcFile.isEmpty() && !srcDir) {
-            throw notFound(src);
-        }
-        if (src.equals(dst) || (srcDir && WorkspacePaths.isSameOrUnder(src, dst))) {
-            throw new BusinessException(400, "不能移动或复制到自身或子目录", Map.of("code", "EINVAL", "path", src));
-        }
-        requireNoFileAncestor(pid, dst);
-        if (targetExists(pid, dst)) {
-            throw new BusinessException(409, "目标路径已存在", Map.of("code", "EEXIST", "path", dst));
-        }
-        String parent = WorkspacePaths.parentOf(dst);
-        if (!parent.isEmpty() && !dirExists(pid, parent)) {
-            throw new BusinessException(404, "父目录不存在", Map.of("code", "ENOENT", "path", dst));
-        }
-        try {
-            tx.executeWithoutResult(status -> {
-                projects.lockMembership(pid, userId);
-                if (srcFile.isPresent()) {
-                    repo.updateFilePath(srcFile.get().id(), dst, WorkspacePaths.nameOf(dst), userId);
-                } else {
-                    for (DirectoryRow row : repo.directoriesUnder(pid, src)) {
-                        String newPath = dst + row.logicalPath().substring(src.length());
-                        repo.updateDirectoryPath(row.id(), newPath, WorkspacePaths.nameOf(newPath), userId);
-                    }
-                    for (FileRow row : repo.filesUnder(pid, src)) {
-                        String newPath = dst + row.logicalPath().substring(src.length());
-                        repo.updateFilePath(row.id(), newPath, WorkspacePaths.nameOf(newPath), userId);
-                    }
-                }
-            });
-        } catch (RuntimeException failure) {
-            if (failure instanceof BusinessException be) {
-                throw be;
-            }
-            if (isUniqueViolation(failure)) {
-                throw new BusinessException(409, "目标路径已存在", Map.of("code", "EEXIST", "path", dst));
-            }
-            throw writeFailed(failure);
-        }
-        return stat(projectId, dst, userId);
-    }
-
-    /**
-     * 复制文件或目录（含子树）。副本获得新 fileId、revision=1 并共享源不可变对象键（对象从不被覆盖，因此安全）；
-     * 源与目标相同或目录目标位于源子树内 → 400；目标已存在 → 409 EEXIST。
-     */
-    public FileView copy(Long projectId, String path, String target, long userId) throws IOException {
-        ProjectAccess access = projects.authorize(projectId, userId);
-        long pid = access.projectId();
-        String src = WorkspacePaths.requireFile(path);
-        String dst = WorkspacePaths.requireFile(target);
-        ProjectAccessService.requireOwnAgentSessions(src, userId, true);
-        ProjectAccessService.requireOwnAgentSessions(dst, userId, false);
-        Optional<FileRow> srcFile = repo.findFile(pid, src);
-        boolean srcDir = srcFile.isEmpty() && dirExists(pid, src);
-        if (srcFile.isEmpty() && !srcDir) {
-            throw notFound(src);
-        }
-        if (src.equals(dst) || (srcDir && WorkspacePaths.isSameOrUnder(src, dst))) {
-            throw new BusinessException(400, "不能移动或复制到自身或子目录", Map.of("code", "EINVAL", "path", src));
-        }
-        requireNoFileAncestor(pid, dst);
-        if (targetExists(pid, dst)) {
-            throw new BusinessException(409, "目标路径已存在", Map.of("code", "EEXIST", "path", dst));
-        }
-        String parent = WorkspacePaths.parentOf(dst);
-        if (!parent.isEmpty() && !dirExists(pid, parent)) {
-            throw new BusinessException(404, "父目录不存在", Map.of("code", "ENOENT", "path", dst));
-        }
-        try {
-            tx.executeWithoutResult(status -> {
-                projects.lockMembership(pid, userId);
-                OffsetDateTime now = OffsetDateTime.now();
-                if (srcFile.isPresent()) {
-                    FileRow source = srcFile.get();
-                    insertCopy(pid, source, dst, userId, now);
-                } else {
-                    repo.insertDirectory(new DirectoryRow(UUID.randomUUID().toString(), pid, dst,
-                            WorkspacePaths.nameOf(dst), userId, userId, now, now));
-                    for (DirectoryRow row : repo.directoriesUnder(pid, src)) {
-                        if (row.logicalPath().equals(src)) {
-                            continue;
-                        }
-                        String newPath = dst + row.logicalPath().substring(src.length());
-                        repo.insertDirectory(new DirectoryRow(UUID.randomUUID().toString(), pid, newPath,
-                                WorkspacePaths.nameOf(newPath), userId, userId, now, now));
-                    }
-                    for (FileRow row : repo.filesUnder(pid, src)) {
-                        String newPath = dst + row.logicalPath().substring(src.length());
-                        insertCopy(pid, row, newPath, userId, now);
-                    }
-                }
-            });
-        } catch (RuntimeException failure) {
-            if (failure instanceof BusinessException be) {
-                throw be;
-            }
-            if (isUniqueViolation(failure)) {
-                throw new BusinessException(409, "目标路径已存在", Map.of("code", "EEXIST", "path", dst));
-            }
-            throw writeFailed(failure);
-        }
-        return stat(projectId, dst, userId);
+    private BusinessException targetExistsConflict(String path) {
+        return new BusinessException(409, "目标路径已存在", Map.of("code", "EEXIST", "path", path));
     }
 
     private void insertCopy(long pid, FileRow source, String targetPath, long userId, OffsetDateTime now) {
@@ -869,93 +639,30 @@ public class WorkspaceFileService {
                 size, sha, source.mimeType(), encoding, userId, now));
     }
 
-    /** 删除文件或目录（目录非空需 recursive=true，否则 409 ENOTEMPTY）。软删除元数据，对象保留供历史/审计。 */
-    public void remove(Long projectId, String path, boolean recursive, long userId) throws IOException {
-        removeInternal(projectId, path, recursive, userId, null, null, null);
-    }
-
-    /**
-     * 带乐观锁的删除：{@code expectedRevision} 必须等于当前文件的 revision（十进制版本号）或 SHA-256 摘要；
-     * 不匹配（含文件已修改、移动、删除或删除重建）返回 409 {@code FILE_VERSION_CONFLICT}，不误删新版本。
-     */
-    public void remove(Long projectId, String path, boolean recursive, long userId,
-            String expectedRevision) throws IOException {
-        String expected = expectedRevision == null || expectedRevision.isBlank() ? null : expectedRevision.trim();
-        if (expected != null) {
-            validateExpectedRevisionFormat(expected);
-        }
-        removeInternal(projectId, path, recursive, userId, expected, null, null);
-    }
-
-    /**
-     * 写回/内部条件删除：同时绑定读取时的文件身份 id 与内容摘要，覆盖“删除后重建同名文件”导致
-     * revision 数值相同但文件身份已变化的场景。
-     */
+    /** 仅解除一个指定版本的画布或媒体。保留版本及底层持有，绝不递归删除。 */
     public void removeConditional(Long projectId, String path, boolean recursive, long userId,
             String expectedRevision, String expectedFileId, String expectedSha256) throws IOException {
-        String expected = expectedRevision == null || expectedRevision.isBlank() ? null : expectedRevision.trim();
-        String expectedId = expectedFileId == null || expectedFileId.isBlank() ? null : expectedFileId.trim();
-        String expectedSha = expectedSha256 == null || expectedSha256.isBlank() ? null : expectedSha256.trim();
-        if (expected != null) {
-            validateExpectedRevisionFormat(expected);
-        }
-        if (expectedSha != null) {
-            validateSha256Format(expectedSha, "expectedSha256");
-        }
-        removeInternal(projectId, path, recursive, userId, expected, expectedId, expectedSha);
-    }
-
-    private void removeInternal(Long projectId, String path, boolean recursive, long userId,
-            String expected, String expectedFileId, String expectedSha) throws IOException {
-        ProjectAccess access = projects.authorize(projectId, userId);
-        long pid = access.projectId();
+        long pid = projects.authorize(projectId, userId).projectId();
         String p = WorkspacePaths.requireFile(path);
         ProjectAccessService.requireOwnAgentSessions(p, userId, false);
-        boolean conditional = expected != null || expectedFileId != null || expectedSha != null;
-        Optional<FileRow> file = repo.findFile(pid, p);
-        if (conditional) {
-            if (file.isEmpty()) {
-                throw deleteConflict(p, null);
-            }
-            FileRow current = file.get();
-            if (expected != null) {
-                requireRevisionMatchForDelete(expected, current);
-            }
-            if (expectedFileId != null && !expectedFileId.equals(current.id())) {
-                throw deleteConflict(p, current);
-            }
-            if (expectedSha != null && !expectedSha.equalsIgnoreCase(current.sha256())) {
-                throw deleteConflict(p, current);
-            }
-            int deleted;
-            try {
-                deleted = repo.softDeleteFileOnRevision(pid, current.id(), p, current.revision(),
-                        current.sha256(), userId);
-            } catch (RuntimeException failure) {
-                throw writeFailed(failure);
-            }
-            if (deleted == 0) {
-                throw deleteConflict(p, repo.findFile(pid, p).orElse(null));
-            }
-            return;
+        if (recursive || expectedFileId == null || expectedFileId.isBlank()
+                || expectedRevision == null || expectedRevision.isBlank()) {
+            throw new BusinessException(400, "请指定单个画布或媒体的身份和版本", null);
         }
-        if (file.isPresent()) {
-            repo.softDeleteFile(file.get().id(), userId);
-            return;
-        }
-        if (!dirExists(pid, p)) {
-            throw notFound(p);
-        }
-        List<FileRow> files = repo.filesUnder(pid, p);
-        List<DirectoryRow> dirs = repo.directoriesUnder(pid, p);
-        boolean hasChildDir = dirs.stream().anyMatch(row -> !row.logicalPath().equals(p));
-        if (!recursive && (!files.isEmpty() || hasChildDir)) {
-            throw new BusinessException(409, "目录非空", Map.of("code", "ENOTEMPTY", "path", p));
-        }
+        validateExpectedRevisionFormat(expectedRevision);
+        if (expectedSha256 != null) validateSha256Format(expectedSha256, "expectedSha256");
         tx.executeWithoutResult(status -> {
-            repo.softDeleteFilesUnder(pid, p, userId);
-            for (DirectoryRow row : dirs) {
-                repo.softDeleteDirectory(row.id(), userId);
+            projects.lockMembership(pid, userId);
+            var current = repo.findFile(pid, p).orElseThrow(() -> deleteConflict(p, null));
+            if (!"canvas".equals(current.kind()) && !WorkspaceFileKinds.isMedia(current.kind())
+                    || WorkspacePaths.isSameOrUnder(".agent", p)) throw notFound(p);
+            requireRevisionMatchForDelete(expectedRevision, current);
+            if (!expectedFileId.equals(current.id())
+                    || expectedSha256 != null && !expectedSha256.equalsIgnoreCase(current.sha256())) {
+                throw deleteConflict(p, current);
+            }
+            if (repo.softDeleteFileOnRevision(pid, current.id(), p, current.revision(), current.sha256(), userId) != 1) {
+                throw deleteConflict(p, repo.findFile(pid, p).orElse(null));
             }
         });
     }
@@ -967,6 +674,11 @@ public class WorkspaceFileService {
      * {@code fallbackPrefix} 缺省时使用 {@code assets/chatImages/image-<ts>-<rand>.<ext>}）。
      */
     public ImageImportResult importImage(Long projectId, String basePath, String url, long userId)
+            throws IOException {
+        return importImage(projectId, basePath, url, userId, () -> {});
+    }
+
+    public ImageImportResult importImage(Long projectId, String basePath, String url, long userId, Runnable requireActive)
             throws IOException {
         ProjectAccess access = projects.authorize(projectId, userId);
         long pid = access.projectId();
@@ -980,6 +692,9 @@ public class WorkspaceFileService {
             }
         }
         ProjectAccessService.requireOwnAgentSessions(prefix, userId, false);
+        if (WorkspacePaths.isSameOrUnder(".agent", prefix) || (prefix + "/").startsWith(CanvasMedia.PREFIX)) {
+            throw new BusinessException(400, "不能导入到内部目录或画布持有区", Map.of("code", "INVALID_PATH"));
+        }
         if (url == null || url.isBlank() || url.length() > 4096) {
             throw new BusinessException(400, "url 非法", Map.of("code", "INVALID_URL"));
         }
@@ -1002,6 +717,7 @@ public class WorkspaceFileService {
         String mimeType = image.mimeType() == null ? WorkspaceFileKinds.mimeType(name) : image.mimeType();
         String sha = sha256(bytes);
         String kind = WorkspaceFileKinds.detect(name, mimeType, bytes);
+        requireActive.run();
         try {
             FileWriteResult result = tryCreate(pid, path, userId, bytes, sha, kind, mimeType, null);
             return new ImageImportResult(result.id(), result.path(), result.mimeType(), result.sizeBytes(), result.revision());
@@ -1013,10 +729,6 @@ public class WorkspaceFileService {
     }
 
     // ---------------------------------------------------------------- 内部工具
-
-    private ProjectAccess authorize(Long projectId, long userId) throws IOException {
-        return projects.authorize(projectId, userId);
-    }
 
     private FileRow requireReadVersion(long pid, String path, String expectedFileId, String expectedRevision) {
         FileRow row = requireActiveFile(pid, path);
@@ -1031,7 +743,11 @@ public class WorkspaceFileService {
     }
 
     private FileRow requireActiveFile(long pid, String path) {
-        return media.read(pid, path).or(() -> repo.findFile(pid, path)).orElseThrow(() -> notFound(path));
+        if (WorkspacePaths.isSameOrUnder(".agent", path)) throw notFound(path);
+        var row = media.read(pid, path).or(() -> repo.findFile(pid, path)).orElseThrow(() -> notFound(path));
+        if ("canvas".equals(row.kind()) || WorkspaceFileKinds.isMedia(row.kind())
+                || "document".equals(row.kind()) && repo.boundText(pid, row.id())) return row;
+        throw notFound(path);
     }
 
     private boolean dirExists(long pid, String path) {
@@ -1229,20 +945,6 @@ public class WorkspaceFileService {
         }
         log.warn("工作区对象存储调用失败: {}", failure.getClass().getSimpleName());
         return new BusinessException(502, "对象存储暂不可用，请稍后重试", Map.of("code", "STORAGE_UNAVAILABLE"));
-    }
-
-    private static boolean isUniqueViolation(Throwable failure) {
-        Throwable cursor = failure;
-        while (cursor != null) {
-            if (cursor instanceof DuplicateKeyException) {
-                return true;
-            }
-            if (cursor instanceof java.sql.SQLException sql && "23505".equals(sql.getSQLState())) {
-                return true;
-            }
-            cursor = cursor.getCause();
-        }
-        return false;
     }
 
     private static byte[] readLimited(InputStream body, long max) {

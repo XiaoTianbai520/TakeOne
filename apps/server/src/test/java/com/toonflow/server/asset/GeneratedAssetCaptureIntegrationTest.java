@@ -303,7 +303,7 @@ class GeneratedAssetCaptureIntegrationTest extends AbstractServerIntegrationTest
             payload.putArray("images").addObject().put("path", path);
             MediaGenerationTask task = fixtureTask(id, ownerId, project, "image", "running", payload, null, null, null, "canvas");
             inputs.submit(task, null, null, null);
-            files.remove(project, file.path(), false, ownerId);
+            files.removeConditional(project, file.path(), false, ownerId, file.revision(), file.id(), file.sha256());
             cleanup.cleanupEligibleObjects();
             assertThat(storage.readAll(key, 65536)).isEqualTo(original);
             if ("cancelled".equals(end)) {

@@ -35,6 +35,21 @@ class AgentAssetToolAuthorizationTest {
     private static final ObjenesisStd OBJENESIS = new ObjenesisStd();
 
     @Test
+    void projectToolsDeliverCanvasTextWithoutAnyStandaloneFileTools() {
+        var assembler = newAssembler();
+        var context = AgentToolContext.builder(1, "logical://project/2/workspace")
+                .projectId(2L).initialCanvasId("scene.json").build();
+        assertThat(assembler.assemble(context).getToolNames())
+                .contains("readCanvasText", "writeCanvasText", "downloadImage", "composeVideo")
+                .doesNotContain("read", "write", "edit", "ls");
+        for (var role : SpecialistRole.values()) {
+            var names = assembler.assembleForRole(context, List.of(), role, null).getToolNames();
+            assertThat(names).as("角色 %s", role).doesNotContain("read", "write", "edit", "ls");
+            if (role.allows("workspace")) assertThat(names).contains("readCanvasText", "writeCanvasText", "downloadImage");
+        }
+    }
+
+    @Test
     void mainAndSpecialistAssistantsOnlyExposeAuthorizedLibraryTools() throws Exception {
         AgentToolkitAssembler assembler = newAssembler();
         assertThatThrownBy(() -> Class.forName("com.toonflow.server.agent.tools.AssetToolkit"))
@@ -83,6 +98,23 @@ class AgentAssetToolAuthorizationTest {
         }
         assertThat(offenders).as("内置技能文档不得再引导调用旧个人目录素材工具").isEmpty();
 
+    }
+
+    @Test
+    void workflowGuidesTeachTheCurrentCanvasAndConversationContract() throws Exception {
+        Path root = findRepoRoot().resolve("packages/skills");
+        for (String name : List.of("canvas/SKILL.md", "workflow/SKILL.md", "workflow/references/canvasExecution.md",
+                "workflow/references/ffmpegAssembly.md", "workflow/references/stateAndDelivery.md")) {
+            String guidance = Files.readString(root.resolve(name));
+            assertThat(guidance).as(name).doesNotContain("productionState.md", "production-state.md",
+                    "文档工作台", "项目文件", "状态文件", "剩余次数", "追加次数", "自主任务",
+                    "`read({path})`", "`write`", "`clipsJson`", "`audioJson`");
+        }
+        assertThat(Files.readString(root.resolve("workflow/SKILL.md"))).contains(
+                "需审批", "自主模式", "arrangeStoryboard", "generateStoryboard", "readCanvasText", "writeCanvasText");
+        assertThat(Files.readString(root.resolve("workflow/references/ffmpegAssembly.md"))).contains(
+                "getVideoEditorDraft", "updateVideoEditorDraft", "expectedFileId", "expectedRevision", "composeVideo",
+                "getComposition", "idempotencyKey");
     }
 
     private static AgentToolkitAssembler newAssembler() {

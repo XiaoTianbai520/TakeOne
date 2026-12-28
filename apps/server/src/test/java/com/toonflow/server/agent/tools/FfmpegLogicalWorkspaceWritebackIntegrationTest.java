@@ -68,8 +68,37 @@ class FfmpegLogicalWorkspaceWritebackIntegrationTest extends AbstractServerInteg
     // ------------------------------------------------------------------ 并发修改已有文件
 
     @Test
+    void onlyMediaCanEnterOrLeaveTheTemporaryWorkspace() throws Exception {
+        var canvas = owner.putBytes("/api/workspaces/files/write?projectId=" + projectId + "&path=scene.json", """
+                {"toonflowCanvas":true,"nodes":[{"id":"n","type":"textNode","position":{"x":0,"y":0}}],
+                 "edges":[],"viewport":{"x":0,"y":0,"zoom":1}}
+                """.getBytes(StandardCharsets.UTF_8));
+        var ref = Map.of("projectId", projectId, "fileId", canvas.dataText("id"), "path", "scene.json", "revision", "1");
+        var text = owner.request("POST", "/api/workspaces/text/save",
+                Map.of("canvas", ref, "nodeId", "n", "text", "正文"));
+        assertThat(text.status()).as(text.raw()).isEqualTo(200);
+        try (var staging = LogicalWorkspaceStaging.materialize(files, projectId, ownerId)) {
+            assertThat(staging.root().resolve("scene.json")).doesNotExist();
+            assertThat(staging.root().resolve("assets/n/content.md")).doesNotExist();
+            Files.writeString(staging.root().resolve("progress.md"), "visible");
+            Files.writeString(staging.root().resolve("fake.png"), "visible");
+            Files.writeString(staging.root().resolve("copy.json"), """
+                    {"toonflowCanvas":true,"nodes":[],"edges":[],"viewport":{"x":0,"y":0,"zoom":1}}
+                    """);
+            var denied = syncBackConflict(staging);
+            assertThat(denied).isNotNull();
+            assertThat(denied.getStatus()).isEqualTo(415);
+            assertThat(listOf(dataOf(denied), "failed")).hasSize(3);
+        }
+        assertThat(bean(org.springframework.jdbc.core.JdbcTemplate.class).queryForList(
+                "SELECT logical_path FROM workspace_file WHERE project_id=?", String.class, projectId))
+                .containsExactlyInAnyOrder("scene.json", "assets/n/content.md");
+        assertThat(owner.request("POST", "/api/workspaces/text/read", text.data()).dataText("text")).isEqualTo("正文");
+    }
+
+    @Test
     void existingFileConcurrentUpdateConflictsAndPreservesCollaboratorRevision() throws Exception {
-        String path = "media/source.txt";
+        String path = "media/source.png";
         TestHttp.Response created = put(owner, projectId, path, "source-v1");
         assertThat(created.status()).as(created.raw()).isEqualTo(200);
         assertThat(created.dataText("revision")).isEqualTo("1");
@@ -81,9 +110,9 @@ class FfmpegLogicalWorkspaceWritebackIntegrationTest extends AbstractServerInteg
         try (LogicalWorkspaceStaging staging = LogicalWorkspaceStaging.materialize(files, projectId, ownerId)) {
             tempRoot = staging.root();
             Path staged = tempRoot.resolve(path);
-            assertThat(Files.readString(staged)).isEqualTo("source-v1");
+            assertThat(Files.readAllBytes(staged)).isEqualTo(frame("source-v1"));
             // FFmpeg 基于物化时的 v1 产生新内容。
-            Files.writeString(staged, "ffmpeg-output-based-on-v1");
+            Files.write(staged, frame("ffmpeg-output-based-on-v1"));
 
             // 任务执行期间协作者先更新为 v2。
             collabSave = writeWithRevision(collaborator, projectId, path, "collaborator-v2", "1");
@@ -107,21 +136,21 @@ class FfmpegLogicalWorkspaceWritebackIntegrationTest extends AbstractServerInteg
         assertThat(listOf(data, "applied")).isEmpty();
 
         // 协作者的新版本完整保留，FFmpeg 结果未覆盖且没有生成第三个 revision。
-        TestHttp.Response snap = readSnapshot(owner, projectId, path);
+        TestHttp.Response snap = stat(owner, projectId, path);
         assertThat(snap.status()).as(snap.raw()).isEqualTo(200);
-        assertThat(snap.dataText("text")).isEqualTo("collaborator-v2");
+        checkFrame(path, "collaborator-v2");
         assertThat(snap.dataText("revision")).isEqualTo("2");
         assertThat(snap.dataText("sha256")).isEqualTo(collabSave.dataText("sha256"));
         assertThat(stat(owner, projectId, path).dataText("id")).isEqualTo(fileId);
         assertThat(stat(owner, projectId, path).dataText("updatedBy")).isEqualTo(Long.toString(collaboratorId));
-        assertThat(revisions(owner, projectId, path).data().size()).isEqualTo(2);
+        assertThat(revisionCount(path)).isEqualTo(2);
     }
 
     // ------------------------------------------------------------------ 并发新建同名文件
 
     @Test
     void newFileConcurrentCreateUsesExclusiveCreateAndReportsConflict() throws Exception {
-        String path = "generated/new-scene.txt";
+        String path = "generated/new-scene.png";
 
         Path tempRoot;
         BusinessException conflict = null;
@@ -129,7 +158,7 @@ class FfmpegLogicalWorkspaceWritebackIntegrationTest extends AbstractServerInteg
             tempRoot = staging.root();
             Path staged = tempRoot.resolve(path);
             Files.createDirectories(staged.getParent());
-            Files.writeString(staged, "ffmpeg-created-new-file");
+            Files.write(staged, frame("ffmpeg-created-new-file"));
 
             // 任务执行期间协作者先创建同名文件。
             TestHttp.Response collabCreate = put(collaborator, projectId, path, "collaborator-created-first");
@@ -140,12 +169,12 @@ class FfmpegLogicalWorkspaceWritebackIntegrationTest extends AbstractServerInteg
             conflict = syncBackConflict(staging);
             // 在目录清理前确认逻辑层已有协作者版本。
             assertThat(conflict).isNotNull();
-            TestHttp.Response snap = readSnapshot(owner, projectId, path);
-            assertThat(snap.dataText("text")).isEqualTo("collaborator-created-first");
+            TestHttp.Response snap = stat(owner, projectId, path);
+            checkFrame(path, "collaborator-created-first");
             assertThat(snap.dataText("revision")).isEqualTo("1");
             assertThat(snap.dataText("sha256")).isEqualTo(collabCreate.dataText("sha256"));
             assertThat(stat(owner, projectId, path).dataText("id")).isEqualTo(collabId);
-            assertThat(revisions(owner, projectId, path).data().size()).isEqualTo(1);
+            assertThat(revisionCount(path)).isEqualTo(1);
         }
         assertThat(Files.exists(tempRoot)).as("冲突后临时目录必须清理").isFalse();
         assertThat(conflict).as("排他创建冲突不得静默覆盖").isNotNull();
@@ -164,7 +193,7 @@ class FfmpegLogicalWorkspaceWritebackIntegrationTest extends AbstractServerInteg
 
     @Test
     void deleteAfterCollaboratorModificationConflictsAndKeepsUpdatedFile() throws Exception {
-        String path = "docs/obsolete.txt";
+        String path = "docs/obsolete.png";
         TestHttp.Response created = put(owner, projectId, path, "obsolete-v1");
         assertThat(created.status()).as(created.raw()).isEqualTo(200);
         String fileId = created.dataText("id");
@@ -194,16 +223,16 @@ class FfmpegLogicalWorkspaceWritebackIntegrationTest extends AbstractServerInteg
         assertThat(String.valueOf(entry.get("currentRevision"))).isEqualTo("2");
         assertThat(listOf(data, "applied")).isEmpty();
 
-        TestHttp.Response snap = readSnapshot(owner, projectId, path);
+        TestHttp.Response snap = stat(owner, projectId, path);
         assertThat(snap.status()).as(snap.raw()).isEqualTo(200);
-        assertThat(snap.dataText("text")).isEqualTo("collaborator-modified");
+        checkFrame(path, "collaborator-modified");
         assertThat(snap.dataText("revision")).isEqualTo("2");
         assertThat(stat(owner, projectId, path).dataText("id")).isEqualTo(fileId);
     }
 
     @Test
     void deleteAfterCollaboratorDeleteAndRecreateConflictsAndKeepsRebornFile() throws Exception {
-        String path = "docs/reborn.txt";
+        String path = "docs/reborn.png";
         TestHttp.Response created = put(owner, projectId, path, "old-version");
         assertThat(created.status()).as(created.raw()).isEqualTo(200);
         String oldId = created.dataText("id");
@@ -225,9 +254,9 @@ class FfmpegLogicalWorkspaceWritebackIntegrationTest extends AbstractServerInteg
 
             conflict = syncBackConflict(staging);
             // 删除 CAS 不得删掉协作者重建的新文件。
-            TestHttp.Response snap = readSnapshot(owner, projectId, path);
+            TestHttp.Response snap = stat(owner, projectId, path);
             assertThat(snap.status()).as(snap.raw()).isEqualTo(200);
-            assertThat(snap.dataText("text")).isEqualTo("new-version-after-recreate");
+            checkFrame(path, "new-version-after-recreate");
             assertThat(snap.dataText("revision")).isEqualTo("1");
             assertThat(stat(owner, projectId, path).dataText("id")).isEqualTo(newId);
         }
@@ -245,7 +274,7 @@ class FfmpegLogicalWorkspaceWritebackIntegrationTest extends AbstractServerInteg
 
     @Test
     void updateAfterDeleteAndRecreateWithSameContentStillConflictsByIdentity() throws Exception {
-        String path = "docs/identity-recreated.txt";
+        String path = "docs/identity-recreated.png";
         TestHttp.Response created = put(owner, projectId, path, "same-content");
         assertThat(created.status()).as(created.raw()).isEqualTo(200);
         String oldId = created.dataText("id");
@@ -254,7 +283,7 @@ class FfmpegLogicalWorkspaceWritebackIntegrationTest extends AbstractServerInteg
         BusinessException conflict = null;
         try (LogicalWorkspaceStaging staging = LogicalWorkspaceStaging.materialize(files, projectId, ownerId)) {
             tempRoot = staging.root();
-            Files.writeString(tempRoot.resolve(path), "ffmpeg-overwrite-attempt");
+            Files.write(tempRoot.resolve(path), frame("ffmpeg-overwrite-attempt"));
 
             // 删除后以相同内容重建：revision 与 sha256 都相同，但文件身份 id 已变化。
             TestHttp.Response removed = remove(collaborator, projectId, path);
@@ -267,9 +296,9 @@ class FfmpegLogicalWorkspaceWritebackIntegrationTest extends AbstractServerInteg
             assertThat(newId).isNotEqualTo(oldId);
 
             conflict = syncBackConflict(staging);
-            TestHttp.Response snap = readSnapshot(owner, projectId, path);
+            TestHttp.Response snap = stat(owner, projectId, path);
             assertThat(snap.status()).as(snap.raw()).isEqualTo(200);
-            assertThat(snap.dataText("text")).isEqualTo("same-content");
+            checkFrame(path, "same-content");
             assertThat(snap.dataText("revision")).isEqualTo("1");
             assertThat(stat(owner, projectId, path).dataText("id")).isEqualTo(newId);
         }
@@ -288,12 +317,12 @@ class FfmpegLogicalWorkspaceWritebackIntegrationTest extends AbstractServerInteg
 
     @Test
     void multiFileMixedWritebackReportsPerFileResultsAndKeepsConsistentState() throws Exception {
-        String updateOk = "docs/update-ok.txt";
-        String updateConflict = "docs/update-conflict.txt";
-        String deleteOk = "docs/delete-ok.txt";
-        String deleteConflict = "docs/delete-conflict.txt";
-        String createOk = "generated/new-ok.txt";
-        String createConflict = "generated/new-conflict.txt";
+        String updateOk = "docs/update-ok.png";
+        String updateConflict = "docs/update-conflict.png";
+        String deleteOk = "docs/delete-ok.png";
+        String deleteConflict = "docs/delete-conflict.png";
+        String createOk = "generated/new-ok.png";
+        String createConflict = "generated/new-conflict.png";
         assertThat(put(owner, projectId, updateOk, "u1").status()).isEqualTo(200);
         assertThat(put(owner, projectId, updateConflict, "uc1").status()).isEqualTo(200);
         assertThat(put(owner, projectId, deleteOk, "d1").status()).isEqualTo(200);
@@ -304,15 +333,15 @@ class FfmpegLogicalWorkspaceWritebackIntegrationTest extends AbstractServerInteg
         TestHttp.Response collabNew;
         try (LogicalWorkspaceStaging staging = LogicalWorkspaceStaging.materialize(files, projectId, ownerId)) {
             tempRoot = staging.root();
-            Files.writeString(tempRoot.resolve(updateOk), "u2-ffmpeg");
-            Files.writeString(tempRoot.resolve(updateConflict), "uc2-ffmpeg");
+            Files.write(tempRoot.resolve(updateOk), frame("u2-ffmpeg"));
+            Files.write(tempRoot.resolve(updateConflict), frame("uc2-ffmpeg"));
             Files.delete(tempRoot.resolve(deleteOk));
             Files.delete(tempRoot.resolve(deleteConflict));
             Path stagedNewOk = tempRoot.resolve(createOk);
             Path stagedNewConflict = tempRoot.resolve(createConflict);
             Files.createDirectories(stagedNewOk.getParent());
-            Files.writeString(stagedNewOk, "new-ok-ffmpeg");
-            Files.writeString(stagedNewConflict, "new-conflict-ffmpeg");
+            Files.write(stagedNewOk, frame("new-ok-ffmpeg"));
+            Files.write(stagedNewConflict, frame("new-conflict-ffmpeg"));
 
             // 协作者在任务执行期间制造三类冲突：更新、删除目标被更新、新建同名文件。
             assertThat(writeWithRevision(collaborator, projectId, updateConflict, "uc2-collab", "1").status())
@@ -351,18 +380,18 @@ class FfmpegLogicalWorkspaceWritebackIntegrationTest extends AbstractServerInteg
         assertThat(entryFor(applied, deleteOk).get("action")).isEqualTo("delete");
 
         // 非冲突写入均已生效；冲突文件保留协作者版本，无半写或数据损坏。
-        assertThat(readSnapshot(owner, projectId, updateOk).dataText("text")).isEqualTo("u2-ffmpeg");
-        assertThat(readSnapshot(owner, projectId, updateOk).dataText("revision")).isEqualTo("2");
-        assertThat(readSnapshot(owner, projectId, updateConflict).dataText("text")).isEqualTo("uc2-collab");
-        assertThat(readSnapshot(owner, projectId, updateConflict).dataText("revision")).isEqualTo("2");
+        checkFrame(updateOk, "u2-ffmpeg");
+        assertThat(stat(owner, projectId, updateOk).dataText("revision")).isEqualTo("2");
+        checkFrame(updateConflict, "uc2-collab");
+        assertThat(stat(owner, projectId, updateConflict).dataText("revision")).isEqualTo("2");
         assertThat(stat(owner, projectId, deleteOk).status()).isEqualTo(404);
-        assertThat(readSnapshot(owner, projectId, deleteConflict).dataText("text")).isEqualTo("dc2-collab");
-        assertThat(readSnapshot(owner, projectId, deleteConflict).dataText("revision")).isEqualTo("2");
-        assertThat(readSnapshot(owner, projectId, createOk).dataText("text")).isEqualTo("new-ok-ffmpeg");
-        assertThat(readSnapshot(owner, projectId, createOk).dataText("revision")).isEqualTo("1");
-        assertThat(readSnapshot(owner, projectId, createConflict).dataText("text")).isEqualTo("new-conflict-collab");
-        assertThat(readSnapshot(owner, projectId, createConflict).dataText("revision")).isEqualTo("1");
-        assertThat(readSnapshot(owner, projectId, createConflict).dataText("sha256"))
+        checkFrame(deleteConflict, "dc2-collab");
+        assertThat(stat(owner, projectId, deleteConflict).dataText("revision")).isEqualTo("2");
+        checkFrame(createOk, "new-ok-ffmpeg");
+        assertThat(stat(owner, projectId, createOk).dataText("revision")).isEqualTo("1");
+        checkFrame(createConflict, "new-conflict-collab");
+        assertThat(stat(owner, projectId, createConflict).dataText("revision")).isEqualTo("1");
+        assertThat(stat(owner, projectId, createConflict).dataText("sha256"))
                 .isEqualTo(collabNew.dataText("sha256"));
     }
 
@@ -370,40 +399,40 @@ class FfmpegLogicalWorkspaceWritebackIntegrationTest extends AbstractServerInteg
 
     @Test
     void conflictFreeWritebackUsesMaterializedRevisionAndCleansStagingDirectory() throws Exception {
-        String updatePath = "media/source.txt";
-        String deletePath = "media/obsolete.txt";
-        String createPath = "media/derived.txt";
+        String updatePath = "media/source.png";
+        String deletePath = "media/obsolete.png";
+        String createPath = "media/derived.png";
         assertThat(put(owner, projectId, updatePath, "v1").status()).isEqualTo(200);
         assertThat(put(owner, projectId, deletePath, "old").status()).isEqualTo(200);
 
         Path tempRoot;
         try (LogicalWorkspaceStaging staging = LogicalWorkspaceStaging.materialize(files, projectId, ownerId)) {
             tempRoot = staging.root();
-            Files.writeString(tempRoot.resolve(updatePath), "v2-from-ffmpeg");
+            Files.write(tempRoot.resolve(updatePath), frame("v2-from-ffmpeg"));
             Files.delete(tempRoot.resolve(deletePath));
-            Files.writeString(tempRoot.resolve(createPath), "derived-by-ffmpeg");
+            Files.write(tempRoot.resolve(createPath), frame("derived-by-ffmpeg"));
             staging.syncBack();
         }
         assertThat(Files.exists(tempRoot)).as("成功写回后临时目录必须清理").isFalse();
-        TestHttp.Response updated = readSnapshot(owner, projectId, updatePath);
-        assertThat(updated.dataText("text")).isEqualTo("v2-from-ffmpeg");
+        TestHttp.Response updated = stat(owner, projectId, updatePath);
+        checkFrame(updatePath, "v2-from-ffmpeg");
         assertThat(updated.dataText("revision")).isEqualTo("2");
         assertThat(stat(owner, projectId, deletePath).status()).isEqualTo(404);
-        TestHttp.Response createdNew = readSnapshot(owner, projectId, createPath);
+        TestHttp.Response createdNew = stat(owner, projectId, createPath);
         assertThat(createdNew.status()).isEqualTo(200);
-        assertThat(createdNew.dataText("text")).isEqualTo("derived-by-ffmpeg");
+        checkFrame(createPath, "derived-by-ffmpeg");
         assertThat(createdNew.dataText("revision")).isEqualTo("1");
     }
 
     @Test
     void ffmpegToolkitPropagatesWritebackConflictAndCleansStagingDirectory() throws Exception {
-        String path = "tool/source.txt";
+        String path = "tool/source.png";
         assertThat(put(owner, projectId, path, "tool-v1").status()).isEqualTo(200);
 
         Path[] stagingRoot = new Path[1];
         ScriptedFfmpegExecuteService service = new ScriptedFfmpegExecuteService(root -> {
             stagingRoot[0] = root;
-            Files.writeString(root.resolve(path), "tool-ffmpeg-output");
+            Files.write(root.resolve(path), frame("tool-ffmpeg-output"));
             TestHttp.Response collabSave = writeWithRevision(collaborator, projectId, path,
                     "collaborator-tool-v2", "1");
             assertThat(collabSave.status()).as(collabSave.raw()).isEqualTo(200);
@@ -429,8 +458,8 @@ class FfmpegLogicalWorkspaceWritebackIntegrationTest extends AbstractServerInteg
         Map<String, Object> entry = entryFor(listOf(data, "conflicts"), path);
         assertThat(entry.get("action")).isEqualTo("update");
         assertThat(String.valueOf(entry.get("currentRevision"))).isEqualTo("2");
-        TestHttp.Response snap = readSnapshot(owner, projectId, path);
-        assertThat(snap.dataText("text")).isEqualTo("collaborator-tool-v2");
+        TestHttp.Response snap = stat(owner, projectId, path);
+        checkFrame(path, "collaborator-tool-v2");
         assertThat(snap.dataText("revision")).isEqualTo("2");
     }
 
@@ -440,34 +469,46 @@ class FfmpegLogicalWorkspaceWritebackIntegrationTest extends AbstractServerInteg
         return URLEncoder.encode(value, StandardCharsets.UTF_8);
     }
 
+    private static byte[] frame(String label) throws IOException {
+        var image = new java.awt.image.BufferedImage(8, 8, java.awt.image.BufferedImage.TYPE_INT_RGB);
+        image.setRGB(0, 0, label.hashCode());
+        var bytes = new java.io.ByteArrayOutputStream();
+        assertThat(javax.imageio.ImageIO.write(image, "png", bytes)).isTrue();
+        return bytes.toByteArray();
+    }
+
+    private void checkFrame(String path, String label) throws Exception {
+        try (var stream = files.open(projectId, path, ownerId).stream()) {
+            assertThat(stream.readAllBytes()).isEqualTo(frame(label));
+        }
+    }
+
     private TestHttp.Response put(TestHttp actor, long projectId, String path, String content) throws Exception {
         return actor.putBytes("/api/workspaces/files/write?projectId=" + projectId + "&path=" + enc(path),
-                content.getBytes(StandardCharsets.UTF_8));
+                frame(content));
     }
 
     private TestHttp.Response writeWithRevision(TestHttp actor, long projectId, String path, String content,
             String expectedRevision) throws Exception {
         return actor.putBytes("/api/workspaces/files/write?projectId=" + projectId + "&path=" + enc(path)
-                + "&expectedRevision=" + enc(expectedRevision), content.getBytes(StandardCharsets.UTF_8));
+                + "&expectedRevision=" + enc(expectedRevision) + "&expectedFileId="
+                + stat(actor, projectId, path).dataText("id"), frame(content));
     }
 
     private TestHttp.Response remove(TestHttp actor, long projectId, String path) throws Exception {
+        var current = stat(actor, projectId, path);
         return actor.request("DELETE", "/api/workspaces/files/remove",
-                Map.of("projectId", projectId, "path", path));
-    }
-
-    private TestHttp.Response readSnapshot(TestHttp actor, long projectId, String path) throws Exception {
-        return actor.request("GET", "/api/workspaces/files/read?projectId=" + projectId + "&path=" + enc(path)
-                + "&snapshot=true", null);
+                Map.of("projectId", projectId, "path", path, "expectedFileId", current.dataText("id"),
+                        "expectedRevision", current.dataText("revision")));
     }
 
     private TestHttp.Response stat(TestHttp actor, long projectId, String path) throws Exception {
         return actor.request("GET", "/api/workspaces/files/stat?projectId=" + projectId + "&path=" + enc(path), null);
     }
 
-    private TestHttp.Response revisions(TestHttp actor, long projectId, String path) throws Exception {
-        return actor.request("GET", "/api/workspaces/files/revisions?projectId=" + projectId + "&path=" + enc(path),
-                null);
+    private int revisionCount(String path) throws Exception {
+        return bean(com.toonflow.server.service.workspacefile.WorkspaceFileRepository.class)
+                .revisions(stat(owner, projectId, path).dataText("id")).size();
     }
 
     private BusinessException syncBackConflict(LogicalWorkspaceStaging staging) {

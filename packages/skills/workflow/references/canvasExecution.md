@@ -12,20 +12,20 @@
 
 顶层 `nextCursor` 仅用于保持原参数继续节点分页。处理节点任一 `truncated` 时，仅查询所属节点，使用该项路径及偏移，不携带原 `cursor`：`text` 用该项 `path` 和 `nextOffset` 作为 `textOffset` 续读；`entries` 改用 `valueOffset`，没有 `nextOffset` 表示该路径已到末尾。`depth/budget` 沿该项 `path` 缩小范围重新查询，不携带旧 `cursor`；对象/数组的 `valueLimit` 最多 100，字符串的 `textLimit` 最多 4000，正偏移必须指定 `path`。路径最多 64 层和 2048 JSON UTF-8 字节，每段最多 256 字符；`pathDepthLimit/pathBytesLimit/circular` 不可靠重复请求补齐，`keyTooLong` 可用返回的 `nextOffset` 作为 `valueOffset` 跳过该键继续，但被跳过的值仍未读取。不把截断内容当完整证据。
 
-普通模式固定发送时的画布。只操作实际授权的目标，读取和版本核对见[画布操作手册](../../canvas/SKILL.md)。切换项目或画布后重新核对绑定。
+固定发送时的画布。只操作实际授权的目标，读取和版本核对见[画布操作手册](../../canvas/SKILL.md)。切换项目或画布后重新核对绑定。
 
 ## 内容与素材节点
 
 - 剧本通过 `addNode({type:"textNode",position:{x,y},label})` 创建。用返回的 `node.id` 查询 `getNodeTools`，按当前参数定义调用 `nodeTools({nodeId,name:"node:setText",args:{text}})` 首次写入完整正文。
-- 修订已有正文时用 `getCanvasNodes({nodeIds:[id],fields:["data"],dataKeys:["textPath"]})` 查询路径，调用 `read({path})` 读完原文，提交完整 `text` 及同次读取的 `fileId`、`revision`。有冲突或用户正在编辑时暂停写入。
+- 改稿时用 `readCanvasText({path,canvasFileId,nodeId,start,end})` 读取约定范围，`path` 和 `canvasFileId` 属于本轮画布。`start` 与 `end` 按 UTF-16 左闭右开计数，整篇读取时省略两者。用 `writeCanvasText({source,text})` 原样传回读取结果中的 `source`，只替换授权范围。冲突时停止写入，重新核对人工修改。
 - `searchLibraryAssets` 按授权查询 `canvas`、`history`、`uploads` 或 `saved`。只有当前画布已有的节点可直接绑定。私人素材或其他项目的结果必须先由用户确认放入。不得用素材 ID、同名文件或猜测的路径替代画布节点 ID。
 
 ## 按剧本组装主体
 
-普通模式提供 `assembleSubject` 时，按用户指定的画布剧本取 `textPath` 并用 `read` 读取同一份正文。先确定每个主体需要的素材。复用当前画布已有节点，或用 `generateMediaBatch` 将缺少的图片、音频等合并确认、并行生成。每次重试也要确认。按返回的节点 ID 核对每项终态，不拿私人素材标识、文件名或裸路径代替节点 ID。
+提供 `assembleSubject` 时，用 `readCanvasText` 读取用户指定的剧本。先确定每个主体需要的素材。复用当前画布已有节点，或用 `generateMediaBatch` 将缺少的图片、音频等合并确认、并行生成。重试同样受本对话的审批模式约束。按返回的节点 ID 核对每项终态，不拿私人素材标识、文件名或裸路径代替节点 ID。
 
-- 全部就绪后调用 `assembleSubject({scriptNodeId,fileId,revision,name,category,description,imageNodeIds,voiceNodeId})`。fileId 和 revision 取自正文读取结果。图片按主图、辅助图排序，音色可选。独立视频方案用 videoNodeId 替代图片与音色。工具会创建主体和所有输入连线。不要预建空主体，先完成的音色留在音频节点。
-- 缺少任何计划使用的视觉参考，暂停该主体及其依赖镜头。仅缺音色时，在同一轮用原文另发一个请求重试。单次音色生成失败也会返回节点 ID 和状态。依然失败可去掉 voiceNodeId，传 `failedVoiceNodeIds` 指定两次失败的音频节点，结果会标明待补。继续独立步骤并汇报缺失项和原因。
+- 全部就绪后调用 `assembleSubject({scriptNodeId,fileId,revision,name,category,description,imageNodeIds,voiceNodeId})`。fileId 和 revision 取自正文读取结果的 source。图片按主图、辅助图排序，音色可选。独立视频方案用 videoNodeId 替代图片与音色。工具会创建主体和所有输入连线。不要预建空主体，先完成的音色留在音频节点。
+- 缺少任何计划使用的视觉参考，暂停该主体及其依赖镜头。仅缺音色且已明确要求重试时，按本轮授权用原文重试。单次音色生成失败也会返回节点 ID 和状态。依然失败可去掉 voiceNodeId，传 `failedVoiceNodeIds` 指定两次失败的音频节点，结果会标明待补。继续独立步骤并汇报缺失项和原因。
 - 使用返回的实际名称和 nodeId，通过镜头的 `mentions` 标明完整原文中每处提及的 UTF-16 区间，保留上游产物和主体的独立身份。正文或画布变化时先重读再决定后续步骤。
 
 ## 真实引用与提示词
@@ -48,7 +48,7 @@
 ## 生成前准备
 
 1. 用 `listMediaModels` 确认模型、规格和引用能力。工作流自定义参数只按该模型声明传入 `other`。缺必要参考时保留草稿，不静默降级。
-2. 按主技能的[生成授权](../SKILL.md#生成授权)调用单项或批量工具。生成工具会准备节点并核对授权，无需预建空媒体节点。普通模式中拒绝后停止，修改方案或重试需再次确认。
+2. 按主技能的[生成授权](../SKILL.md#生成授权)调用单项或批量工具。生成工具会准备节点并核对授权，无需预建空媒体节点。需审批时，拒绝后停止，修改方案或重试需再次确认。
 
 ## 生成中与结果回读
 

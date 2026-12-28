@@ -232,7 +232,7 @@ public class CanvasToolkit {
         return invoke("fitCanvas", args);
     }
 
-    @Tool(name = "nodeTools", description = "调用文本节点的 node:setText。先通过 getNodeTools 读取该节点实际函数的完整 parameters，再按 schema 填写 args。")
+    @Tool(name = "nodeTools", description = "新文本节点首次写入用 node:setText，先查 getNodeTools 的参数。修改已有正文请用 readCanvasText 和 writeCanvasText。")
     public String nodeTools(
             @ToolParam(name = "nodeId", description = "目标节点 ID", required = true) String nodeId,
             @ToolParam(name = "name", description = "节点函数全名 node:setText", required = true) String name,
