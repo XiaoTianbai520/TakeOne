@@ -1,7 +1,7 @@
 import { Button, Checkbox, ListBox, Modal, Select } from "@heroui/react";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { AudioLines, Images, Video } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useProjects, type Project } from "../projects";
 import { errorText, request, useUser } from "../session";
 import { FolderPicker, PersonalButton, savedUrl } from "./personal";
@@ -18,32 +18,68 @@ const dateLabel = new Intl.DateTimeFormat("zh-CN", { year: "numeric", month: "lo
 type LibraryProps = { projectId?: number; usage?: { canvasFileId: string; subjectId: string } };
 type MediaPage = { items: MediaItem[]; total: number; page: number; size: number };
 
+type LibraryTab = "生成历史" | "我保存的" | "我上传的";
+
+export function LibraryModal({
+  open,
+  onOpenChange,
+  projectId,
+  initialTab = "我上传的",
+}: LibraryProps & { open: boolean; onOpenChange: (open: boolean) => void; initialTab?: LibraryTab }) {
+  const [tab, setTab] = useState<LibraryTab>(initialTab);
+  useEffect(() => {
+    if (open) setTab(initialTab);
+  }, [open, initialTab]);
+  return (
+    <CloseLibrary value={() => onOpenChange(false)}>
+      <Modal.Backdrop isOpen={open} onOpenChange={onOpenChange} variant="opaque">
+        <Modal.Container placement="center">
+          <Modal.Dialog aria-label="素材库" className="libraryDialog">
+            <Modal.CloseTrigger aria-label="关闭素材库" />
+            <header className="flex items-center gap-8 border-b border-border px-7 py-5">
+              <Modal.Heading className="text-lg font-semibold">素材库</Modal.Heading>
+              <nav aria-label="素材来源" className="flex items-center gap-2">
+                {(["生成历史", "我保存的", "我上传的"] as const).map(label => (
+                  <Button
+                    size="sm"
+                    key={label}
+                    aria-pressed={tab === label}
+                    onPress={() => setTab(label)}
+                    variant={tab === label ? "secondary" : "ghost"}>
+                    {label}
+                  </Button>
+                ))}
+              </nav>
+            </header>
+            {tab === "我保存的" ? (
+              <Browser saved projects={[]} membership="" generated={false} />
+            ) : (
+              <ProjectMedia key={tab} projectId={projectId} generated={tab === "生成历史"} />
+            )}
+          </Modal.Dialog>
+        </Modal.Container>
+      </Modal.Backdrop>
+    </CloseLibrary>
+  );
+}
+
 export function LibraryButton({ compact, projectId }: LibraryProps & { compact?: boolean }) {
   const [open, setOpen] = useState(false);
-  const [tab, setTab] = useState("我上传的");
-  return <CloseLibrary value={() => setOpen(false)}>
-    <Button variant="ghost" aria-label="素材库" onPress={() => setOpen(true)} isIconOnly={compact} fullWidth={!compact}
-      className={compact ? "" : "justify-start rounded-xl"}>
-      <Images size={18} />{!compact && "素材库"}
-    </Button>
-    <Modal.Backdrop isOpen={open} onOpenChange={setOpen} variant="opaque">
-      <Modal.Container placement="center">
-        <Modal.Dialog aria-label="素材库" className="libraryDialog">
-          <Modal.CloseTrigger aria-label="关闭素材库" />
-          <header className="flex items-center gap-8 border-b border-border px-7 py-5">
-            <Modal.Heading className="text-lg font-semibold">素材库</Modal.Heading>
-            <nav aria-label="素材来源" className="flex items-center gap-2">
-              {["生成历史", "我保存的", "我上传的"].map(label =>
-                <Button size="sm" key={label} aria-pressed={tab === label} onPress={() => setTab(label)}
-                  variant={tab === label ? "secondary" : "ghost"}>{label}</Button>)}
-            </nav>
-          </header>
-          {tab === "我保存的" ? <Browser saved projects={[]} membership="" generated={false} />
-            : <ProjectMedia key={tab} projectId={projectId} generated={tab === "生成历史"} />}
-        </Modal.Dialog>
-      </Modal.Container>
-    </Modal.Backdrop>
-  </CloseLibrary>;
+  return (
+    <>
+      <Button
+        variant="ghost"
+        aria-label="素材库"
+        onPress={() => setOpen(true)}
+        isIconOnly={compact}
+        fullWidth={!compact}
+        className={compact ? "" : "justify-start rounded-xl"}>
+        <Images size={18} />
+        {!compact && "素材库"}
+      </Button>
+      <LibraryModal open={open} onOpenChange={setOpen} projectId={projectId} />
+    </>
+  );
 }
 
 export function SubjectHistory({ projectId, usage, close, name }: Required<LibraryProps> & { close: () => void; name: string }) {

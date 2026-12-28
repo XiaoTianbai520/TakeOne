@@ -7,6 +7,7 @@ import { ChevronRight, Folder, FolderOpen, House, PanelLeftClose, PanelLeftOpen,
 import { useEffect, useState, type FormEvent } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { LibraryButton } from "./library/dialog";
+import { AccountMenu } from "./canvas/actionsMenu";
 import { ProjectMembers } from "./projectMembers";
 import { Brand } from "./brand";
 import { LogoutButton } from "./logout";
@@ -19,7 +20,6 @@ type ProjectAction = { type: "create"; input?: Submission } | { type: "rename" |
 type Action = ProjectAction | { type: "members"; project: Project };
 
 function Navigation({ all }: { all: boolean }) {
-  const user = useUser();
   const navigate = useNavigate();
   const [compact, collapse] = useState(false);
   const Toggle = compact ? PanelLeftOpen : PanelLeftClose;
@@ -40,11 +40,10 @@ function Navigation({ all }: { all: boolean }) {
         onPress={() => navigate(path)}><Icon size={18} />{!compact && name}</Button>)}
       <LibraryButton compact={compact} />
     </nav>
-    <div className="mt-auto flex flex-col items-start gap-2">
+    <div className="mt-auto flex w-full flex-col items-start gap-2">
       <SettingsButton compact={compact} />
-      <div className="flex w-full items-center gap-2 border-t border-border pt-4" title={user.username}>
-        <span className="grid size-9 shrink-0 place-content-center rounded-full bg-default">{Array.from(user.nickname)[0]}</span>
-        {!compact && <span className="truncate text-sm">{user.nickname}</span>}
+      <div className="flex w-full items-center border-t border-border pt-3">
+        <AccountMenu compact={compact} />
       </div>
       <LogoutButton compact={compact} />
     </div>

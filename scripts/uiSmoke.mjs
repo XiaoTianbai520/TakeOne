@@ -61,10 +61,12 @@ async function verifyTheme(browser, baseUrl, theme, width) {
     "/api/workspaces/files/list": { entries: [file], empty: false },
     "/api/workspaces/files/read": { fileId: file.id, text: canvas, revision: file.revision, encoding: "utf-8" },
     "/api/agent/list": [],
-    "/api/agent/tasks": [],
     "/api/ai/media/models": [],
     "/api/asset-library/my-uploads": { items: [], page: 0, size: 36, total: 0 },
     "/api/asset-library/generation-history": { items: [], page: 0, size: 36, total: 0 },
+    "/api/asset-library/saved": { items: [], page: 0, size: 36, total: 0 },
+    "/api/asset-library/folders": { items: [] },
+    "/api/asset-library/subjects": { items: [], page: 0, size: 36, total: 0 },
   };
   await page.route("**/api/**", async route => {
     const url = new URL(route.request().url());
@@ -116,6 +118,19 @@ async function verifyTheme(browser, baseUrl, theme, width) {
     await page.getByRole("link", { name: "打开项目 雨夜重逢" }).click();
     const viewport = page.locator(".react-flow__viewport");
     await expect(viewport.locator(".react-flow__node")).toHaveCount(1);
+    await expect(button("快速打开")).toHaveCount(0);
+    await button("更多操作").click();
+    await expect(page.getByRole("menuitem", { name: "复制画布", exact: true })).toBeVisible();
+    await expect(page.getByRole("menuitem", { name: "自动整理画布", exact: true })).toBeVisible();
+    await expect(page.getByRole("menuitem", { name: /查看项目文件|查看空白画布|我保存的/ })).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await button("账号菜单").click();
+    await page.getByRole("menuitem", { name: "我保存的", exact: true }).click();
+    const savedLibrary = page.getByRole("dialog", { name: "素材库", exact: true });
+    await expect(savedLibrary).toBeVisible();
+    await expect(savedLibrary.getByRole("button", { name: "我保存的", exact: true })).toHaveAttribute("aria-pressed", "true");
+    await page.keyboard.press("Escape");
+    await expect(savedLibrary).toHaveCount(0);
     await capture("workspace");
     await button("画布管理").click();
     await button("打开助手").click();
@@ -123,6 +138,8 @@ async function verifyTheme(browser, baseUrl, theme, width) {
     const assistant = page.getByRole("complementary", {name: "AI 对话"});
     for (const panel of [manager, assistant]) await expect(panel).toBeInViewport({ratio: 1});
     await expect(button("发送消息")).toBeVisible();
+    await expect(button("切换审批模式")).toContainText("需审批");
+    await expect(page.getByRole("region", { name: "自主任务" })).toHaveCount(0);
     await button("定位 车站外景").click();
     await expect(viewport.locator(".react-flow__node")).toBeInViewport({ratio: 1});
     await expect(page.getByText("已保存", {exact: true})).toBeVisible();

@@ -12,6 +12,7 @@ import { Button } from "@heroui/react";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { previewKey } from "../markdown/draft";
+import { stripMarkdownPreview } from "../markdown/outline";
 import { nodeLabels as baseLabels } from "@/nodes/catalog";
 import { isNodeOutput } from "@/nodes/nodeCore/values";
 import { useCanvas, useEditor } from "./editor";
@@ -46,10 +47,12 @@ function TextPreview({ path }: { path: string }) {
   const { files } = useEditor();
   const preview = useQuery({
     queryKey: previewKey(files, path),
-    queryFn: ({signal}) => files.readText(path, 4096, signal),
+    queryFn: ({ signal }) => files.readText(path, 4096, signal),
   });
   if (preview.isError) return <>正文读取失败</>;
-  return <>{preview.isPending ? "加载中…" : preview.data || "暂无正文"}</>;
+  if (preview.isPending) return <>加载中…</>;
+  const cleaned = stripMarkdownPreview(preview.data ?? "");
+  return <>{cleaned || "暂无正文"}</>;
 }
 
 export function Preview({ node }: { node: CanvasNode }) {
@@ -93,6 +96,9 @@ export function NodeCard({ data: { node }, selected }: NodeProps<FlowNode>) {
     <header className="group flex items-center gap-2 px-4 py-2 text-sm font-medium">
       <Icon className="shrink-0" size={16} />
       <h3 className="truncate" title={label(node)}>{label(node)}</h3>
+      {node.type === "textNode" && typeof node.data?.originalName === "string" && (
+        <span className="shrink-0 rounded-md bg-default px-1.5 py-0.5 text-[11px] font-normal text-muted">导入 .md</span>
+      )}
       {composed && <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-default px-1.5 py-0.5 text-[11px] font-medium text-foreground">
         <Sparkles size={11} />合成
       </span>}
@@ -100,8 +106,8 @@ export function NodeCard({ data: { node }, selected }: NodeProps<FlowNode>) {
         <Clock size={11} />等待输入
       </span>}
       {!group && <AssetActions node={node} />}
-      {node.type === "textNode" && <span className="nodrag nopan" title="编辑剧本">
-        <Button size="sm" variant="ghost" isIconOnly aria-label="编辑剧本" onPress={() => openScript(node.id)}>
+      {node.type === "textNode" && <span className="nodrag nopan" title="编辑正文">
+        <Button size="sm" variant="ghost" isIconOnly aria-label="编辑正文" onPress={() => openScript(node.id)}>
           <NotebookPen size={16} />
         </Button>
       </span>}
@@ -109,7 +115,9 @@ export function NodeCard({ data: { node }, selected }: NodeProps<FlowNode>) {
     {!group && <>
       {node.type === "subjectNode" ? <SubjectBody node={node} />
         : isEditorNode ? <VideoEditorCard node={node} />
-        : <div className="mx-2 mb-2 flex min-h-32 items-center overflow-hidden rounded-xl bg-background px-3 py-2 text-sm leading-6 whitespace-pre-wrap text-muted">
+        : <div
+          onDoubleClick={node.type === "textNode" ? () => openScript(node.id) : undefined}
+          className="mx-2 mb-2 flex min-h-32 items-center overflow-hidden rounded-xl bg-background px-3 py-2 text-sm leading-6 whitespace-pre-wrap text-muted">
           <div className="line-clamp-6 w-full break-all"><Preview node={node} /></div>
         </div>}
       {node.type === "imageGenerationNode" && <Generation node={node} type="image" onOpenChange={setModalOpen} />}

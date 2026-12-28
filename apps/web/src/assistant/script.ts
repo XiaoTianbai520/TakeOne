@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { saveCanvasText } from "@/lib/canvasText";
 import { changeNodes } from "./nodeCommands";
 import type { AgentCanvasToolCall, NodeToolInfo } from "@/lib/agentTypes";
 import { canvasSchemas } from "@/pages/workspace/panels/canvas/canvasSchemas";
@@ -430,15 +431,28 @@ export async function scriptCall(editor: CanvasEditor, call: AgentCanvasToolCall
       throw new Error("请先从画布打开并核对已有正文");
     }
     const { text } = fresh.parse(args);
-    ({ fileId, revision } = await editor.createScript(nodeId, text, signal));
+    const savedRef = await editor.createScript(nodeId, text, signal);
+    fileId = savedRef.fileId;
+    revision = savedRef.revision;
   } else {
     if (node.data.textPath !== path) throw new Error("节点正文引用无效");
     const input = update.parse(args);
-    const snapshot = await files.readTextSnapshot(path, { signal, expectedFileId: input.fileId, expectedRevision: input.revision });
+    const savedRef = await saveCanvasText(
+      {
+        canvas: editor.identity(),
+        nodeId,
+        fileId: input.fileId,
+        revision: input.revision,
+        text: input.text,
+      },
+      signal,
+    );
     signal.throwIfAborted();
-    if (store.getState().scriptId === nodeId || !store.getState().document.nodes.includes(node)) throw new Error("节点已变化，请重新核对正文");
-    fileId = input.fileId;
-    revision = await files.writeTextSnapshot(path, input.text, snapshot);
+    if (store.getState().scriptId === nodeId || !store.getState().document.nodes.some(item => item.id === nodeId)) {
+      throw new Error("节点已变化，请重新核对正文");
+    }
+    fileId = savedRef.fileId;
+    revision = savedRef.revision;
   }
   void queryClient.invalidateQueries({ queryKey: previewKey(files, path) });
   return { delivery: { type: "script", projectId: files.projectId, canvasPath, canvasFileId, nodeId, label: label(node), fileId, revision, path } };
