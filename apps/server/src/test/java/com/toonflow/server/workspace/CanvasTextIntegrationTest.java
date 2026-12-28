@@ -315,6 +315,50 @@ class CanvasTextIntegrationTest extends AbstractServerIntegrationTest {
     }
 
     @Test
+    void failedRollbackDeletesOfTheOriginalBodyAndCanvasAreRetriedWithoutRemovingTheLiveRevision() throws Exception {
+        long project = project();
+        long user = userId(author);
+        var canvas = JSON.treeToValue(canvas(project, "import.json"), TextSource.Canvas.class);
+        var storage = bean(ObjectStorage.class);
+        var failed = new java.util.HashSet<String>();
+        var unavailable = (ObjectStorage) java.lang.reflect.Proxy.newProxyInstance(
+                ObjectStorage.class.getClassLoader(), new Class<?>[]{ObjectStorage.class}, (proxy, method, args) -> {
+                    if ("delete".equals(method.getName())) {
+                        failed.add((String) args[0]);
+                        throw new IllegalStateException("首次清理失败");
+                    }
+                    return method.invoke(storage, args);
+                });
+        var tm = bean(PlatformTransactionManager.class);
+        var projects = bean(ProjectAccessService.class);
+        var jdbc = bean(JdbcTemplate.class);
+        var files = new WorkspaceFileService(unavailable, bean(WorkspaceFileRepository.class), projects,
+                bean(WorkspaceImageImporter.class), tm, bean(CanvasMedia.class));
+        var service = new CanvasTextService(files, new PrivateMarkdownStore(jdbc, projects, files));
+        var input = new TextSource.Import(canvas, "故事.md", "text/markdown", "原件".getBytes(StandardCharsets.UTF_8),
+                new TextSource.Position(20.0, 30.0));
+        assertThatThrownBy(() -> new TransactionTemplate(tm).executeWithoutResult(status -> {
+            try {
+                service.importMarkdown(input, user);
+                throw new IllegalStateException("交付版本冲突");
+            } catch (java.io.IOException ex) {
+                throw new java.io.UncheckedIOException(ex);
+            }
+        })).hasMessage("交付版本冲突");
+        assertThat(failed.size()).isEqualTo(3);
+        for (String key : failed) assertThat(storage.exists(key)).isTrue();
+        assertThat(jdbc.update("""
+                INSERT INTO asset_stale_object(object_key,asset_id,asset_version,role,reason)
+                SELECT object_key,id,revision,'original','deleted' FROM workspace_file WHERE project_id=? AND id=?
+                """, project, canvas.fileId())).isOne();
+        bean(CompositionInputGuard.class).cleanupEligibleObjects();
+        for (String key : failed) assertThat(storage.exists(key)).isFalse();
+        var saved = files.readSnapshot(project, canvas.path(), null, user);
+        assertThat(saved.revision()).isEqualTo("1");
+        assertThat(saved.text()).isEqualTo(CANVAS);
+    }
+
+    @Test
     void aFailedRollbackDeleteIsRetriedWithoutLosingACommittedAttachment() throws Exception {
         long project = project();
         var storage = bean(ObjectStorage.class);

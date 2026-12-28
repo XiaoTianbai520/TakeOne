@@ -526,9 +526,8 @@ public class WorkspaceFileService {
     private FileWriteResult tryCreate(long pid, String p, long userId, byte[] bytes, String sha, String kind,
             String mimeType, String encoding) {
         UUID fileId = UUID.randomUUID();
-        String objectKey = StorageObjectKeys.workspaceFileAttempt(pid, fileId, 1L, UUID.randomUUID());
-        putObject(objectKey, bytes, mimeType);
-        cleanupOnOuterRollback(objectKey);
+        var attempt = putFile(pid, fileId, 1, bytes, mimeType);
+        String objectKey = attempt.key();
         try {
             FileRow row = tx.execute(status -> {
                 lockWriter(pid, userId);
@@ -547,7 +546,7 @@ public class WorkspaceFileService {
             });
             return FileWriteResult.of(row);
         } catch (RuntimeException failure) {
-            cleanupObject(objectKey);
+            cleanupObject(attempt);
             if (failure instanceof PathExistsRace race) {
                 throw race;
             }
@@ -567,9 +566,8 @@ public class WorkspaceFileService {
         long expected = current.revision();
         long newRevision = expected + 1;
         UUID fileId = UUID.fromString(current.id());
-        String objectKey = StorageObjectKeys.workspaceFileAttempt(pid, fileId, newRevision, UUID.randomUUID());
-        putObject(objectKey, bytes, mimeType);
-        cleanupOnOuterRollback(objectKey);
+        var attempt = putFile(pid, fileId, newRevision, bytes, mimeType);
+        String objectKey = attempt.key();
         try {
             Integer updated = tx.execute(status -> {
                 lockWriter(pid, userId);
@@ -592,7 +590,7 @@ public class WorkspaceFileService {
                     current.createdAt(), OffsetDateTime.now());
             return FileWriteResult.of(after);
         } catch (RuntimeException failure) {
-            cleanupObject(objectKey);
+            cleanupObject(attempt);
             if (failure instanceof StaleWrite stale) {
                 throw stale;
             }
@@ -635,9 +633,7 @@ public class WorkspaceFileService {
             })) {
                 byte[] bytes = document.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
                 if (bytes.length > MAX_WRITE_BYTES) throw tooLarge();
-                key = StorageObjectKeys.workspaceFileAttempt(pid, UUID.fromString(newId), 1L, UUID.randomUUID());
-                putObject(key, bytes, source.mimeType());
-                cleanupOnOuterRollback(key);
+                key = putFile(pid, UUID.fromString(newId), 1, bytes, source.mimeType()).key();
                 sha = sha256(bytes);
                 size = bytes.length;
                 encoding = "utf-8";
@@ -883,29 +879,25 @@ public class WorkspaceFileService {
                 Map.of("code", "FILE_WRITE_FAILED"));
     }
 
-    private void putObject(String objectKey, byte[] bytes, String mimeType) {
+    private record UploadAttempt(String key, UUID file, long revision) {}
+
+    private UploadAttempt putFile(long project, UUID file, long revision, byte[] bytes, String mimeType) {
+        var key = StorageObjectKeys.workspaceFileAttempt(project, file, revision, UUID.randomUUID());
+        var attempt = new UploadAttempt(key, file, revision);
         try {
-            storage.putBytes(objectKey, bytes, mimeType);
+            storage.putBytes(key, bytes, mimeType);
         } catch (RuntimeException failure) {
-            cleanupObject(objectKey);
+            cleanupObject(attempt);
             throw storageFailure(failure);
         }
+        cleanupOnOuterRollback(attempt);
+        return attempt;
     }
 
     /** 仅供私人附件仓库使用，业务记录鉴权后才能打开对象。 */
     void putAttachment(String key, byte[] bytes, UUID id) {
         // 先挂回滚处理，存储已写入却未返回成功时也能重试清理。
-        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-            @Override
-            public void afterCompletion(int status) {
-                if (status != STATUS_ROLLED_BACK) return;
-                try {
-                    storage.delete(key);
-                } catch (RuntimeException failure) {
-                    repo.retryAttachmentCleanup(key, id);
-                }
-            }
-        });
+        cleanupOnOuterRollback(new UploadAttempt(key, id, 1));
         storageCall(() -> {
             storage.putBytes(key, bytes, "text/markdown");
             return null;
@@ -917,21 +909,22 @@ public class WorkspaceFileService {
     }
 
     // 画布放入等外层事务可能在文件写入成功后回滚，不能留下本次写入的无主对象。
-    private void cleanupOnOuterRollback(String objectKey) {
+    private void cleanupOnOuterRollback(UploadAttempt attempt) {
         if (!TransactionSynchronizationManager.isSynchronizationActive()) return;
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
             @Override
             public void afterCompletion(int status) {
-                if (status == STATUS_ROLLED_BACK) cleanupObject(objectKey);
+                if (status == STATUS_ROLLED_BACK) cleanupObject(attempt);
             }
         });
     }
 
-    private void cleanupObject(String objectKey) {
+    private void cleanupObject(UploadAttempt attempt) {
         try {
-            storage.delete(objectKey);
+            // 提交回执也可能丢失。独立事务只看已提交持有，重试清理器还会逐键复核。
+            if (!repo.isLiveObject(attempt.key())) storage.delete(attempt.key());
         } catch (RuntimeException cleanupFailure) {
-            log.warn("清理未生效的工作区对象失败: {}", cleanupFailure.getClass().getSimpleName());
+            repo.retryObjectCleanup(attempt.key(), attempt.file(), attempt.revision());
         }
     }
 

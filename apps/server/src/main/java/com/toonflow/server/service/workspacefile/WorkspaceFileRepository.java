@@ -69,12 +69,18 @@ public class WorkspaceFileRepository {
         this.jdbc = jdbc;
     }
 
+    @Transactional(propagation = Propagation.REQUIRES_NEW, readOnly = true)
+    public boolean isLiveObject(String key) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT FROM live_asset_object WHERE object_key=:key)",
+                Map.of("key", key), Boolean.class));
+    }
+
     @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public void retryAttachmentCleanup(String key, UUID attachment) {
+    public void retryObjectCleanup(String key, UUID file, long revision) {
         jdbc.update("""
                 INSERT INTO asset_stale_object(object_key,asset_id,asset_version,role,reason)
-                VALUES (:key,:id,1,'original','deleted') ON CONFLICT (object_key) DO NOTHING
-                """, Map.of("key", key, "id", attachment.toString()));
+                VALUES (:key,:id,:version,'original','deleted') ON CONFLICT (object_key) DO NOTHING
+                """, Map.of("key", key, "id", file.toString(), "version", revision));
     }
 
     public Optional<FileRow> findFile(long projectId, String logicalPath) {
