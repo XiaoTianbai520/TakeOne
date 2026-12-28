@@ -73,6 +73,22 @@ function editorNode(id = "editor-1", data: Record<string, unknown> = {}): Canvas
 }
 
 describe("videoEditorDraft 时间轴初始化与草稿读写", () => {
+  it.each(["music", undefined])("接入音频时按类型选背景音乐轨，保留自定义轨道 %s 并避开同名配音轨", musicId => {
+    const audioTracks = [{ id: "bgm", name: "对白", kind: "voice" }];
+    if (musicId) audioTracks.push({ id: musicId, name: "配乐", kind: "bgm" });
+    const ed = editorNode("ed", { audioTracks });
+    const doc = makeDoc([ed, audioNode("a", "雨", "assets/rain.mp3")], [
+      { id: "e", source: "a", target: "ed", sourceHandle: "audio", targetHandle: "in" },
+    ]);
+    const draft = readEditorDraft(ed, doc);
+    const next = addClipFromSource(draft, {
+      sourceNodeId: "b", label: "风", kind: "audio", ready: true, version: 1, url: "assets/wind.mp3", durationSec: 3,
+    });
+    const expected = musicId ?? "bgm-2";
+    expect(next.audioTracks.filter(t => t.kind === "bgm").map(t => t.id)).toEqual([expected]);
+    expect(next.audioClips.map(c => c.trackId)).toEqual([expected, expected]);
+  });
+
   it("按接入连线顺序自动初始化已就绪视频到主视频轨，并跳过等待输入的节点", () => {
     const doc = makeDoc(
       [
@@ -416,10 +432,10 @@ NOTE 测试说明
         adoptedVersion: 1,
         offsetFromLinkedSec: 0,
         startTimeSec: 0,
-        durationSec: 3,
+        durationSec: 8,
         volume: 100,
-        fadeInSec: 0,
-        fadeOutSec: 0,
+        fadeInSec: 3,
+        fadeOutSec: 4,
         muted: false,
       }],
       subtitles: [],
@@ -447,8 +463,9 @@ NOTE 测试说明
       version: 2,
       url: "assets/canvas-media/new-audio",
       mimeType: "audio/wav",
-      durationSec: 4,
+      durationSec: 2,
     });
+    expect(nextAudio.audioClips[0]).toMatchObject({ durationSec: 2, fadeInSec: 2, fadeOutSec: 2 });
     expect(nextAudio.audioClips[0].url).toBe("assets/canvas-media/new-audio");
     expect(nextAudio.audioClips[0].assetId).toBeUndefined();
     expect("assetId" in nextAudio.audioClips[0]).toBe(false);

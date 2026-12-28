@@ -217,9 +217,19 @@ function parseAudioTracks(raw: unknown): AudioTrackMeta[] {
     result.push({ id: rec.id, name, kind: trackKind });
   }
   for (const def of DEFAULT_AUDIO_TRACKS) {
-    if (!seen.has(def.id)) result.push({ ...def });
+    if (def.kind !== "bgm" && !seen.has(def.id)) result.push({ ...def });
   }
   return result;
+}
+
+// 只修改新建的轨道数组，保留助手已保存的轨道 ID 和用途。
+function ensureBackgroundTrack(tracks: AudioTrackMeta[]): string {
+  const existing = tracks.find(track => track.kind === "bgm");
+  if (existing) return existing.id;
+  let id = "bgm";
+  for (let n = 2; tracks.some(track => track.id === id); n++) id = `bgm-${n}`;
+  tracks.push({ id, kind: "bgm", name: "背景音乐" });
+  return id;
 }
 
 function normalizeVideoClip(raw: unknown, index: number): VideoClip | null {
@@ -358,7 +368,7 @@ export function readEditorDraft(node: CanvasNode, doc?: CanvasDocument): VideoEd
         });
       } else {
         autoAudios.push({
-          ...createAudioClipFromSource(src, { trackId: "bgm", startTimeSec: 0 }),
+          ...createAudioClipFromSource(src, { trackId: ensureBackgroundTrack(audioTracks), startTimeSec: 0 }),
           id: `ac-init-${src.sourceNodeId}`,
         });
       }
@@ -574,8 +584,9 @@ export function addClipFromSource(
       draftInitialized: true,
     });
   }
-  const trackId = options?.trackId ?? "bgm";
-  const allowLink = !isBgmTrack(draft.audioTracks, trackId);
+  const audioTracks = [...draft.audioTracks];
+  const trackId = options?.trackId ?? ensureBackgroundTrack(audioTracks);
+  const allowLink = !isBgmTrack(audioTracks, trackId);
   const starts = computeClipStarts(draft.videoClips);
   const linkedStart = allowLink && options?.linkedClipId ? starts.get(options.linkedClipId) : undefined;
   const startTimeSec = options?.startTimeSec ?? linkedStart ?? 0;
@@ -589,6 +600,7 @@ export function addClipFromSource(
   });
   return syncLinkedTimes({
     ...draft,
+    audioTracks,
     audioClips: [...draft.audioClips, clip],
     draftInitialized: true,
   });
@@ -879,6 +891,8 @@ export function adoptSourceVersion(draft: VideoEditorDraft, source: ConnectedEdi
       ...(source.mimeType ? { mimeType: source.mimeType } : {}),
       ...(source.assetId ? { assetId: source.assetId } : {}),
       durationSec: newDuration,
+      fadeInSec: Math.min(clip.fadeInSec, newDuration),
+      fadeOutSec: Math.min(clip.fadeOutSec, newDuration),
     };
   });
   return syncLinkedTimes({ ...draft, audioClips: nextAudios, draftInitialized: true });

@@ -411,7 +411,6 @@ export function VideoEditorModal({ onExportToCanvas, onReloadConflict }: VideoEd
     let createdId = "";
     commitDraft(curr => {
       const next = addClipFromSource(curr, src, {
-        trackId: src.kind === "audio" ? "bgm" : undefined,
         startTimeSec: src.kind === "audio" ? playhead : undefined,
       });
       createdId = src.kind === "video"
