@@ -331,7 +331,8 @@ public class CompositionService {
                     throw new CompositionFailure("INVALID_MEDIA", "无法解析所选片段");
                 }
                 long trim = video ? spec.tracks().clips().get(row.position()).trimStartMs() : 0;
-                if (trim >= info.durationMs() || trim + row.durationMs() > info.durationMs() + DURATION_TOLERANCE_MS) {
+                long available = info.streamLength(video);
+                if (trim >= available || trim + row.durationMs() > available + DURATION_TOLERANCE_MS) {
                     throw new CompositionFailure("INVALID_TIME_RANGE", "裁剪范围超出素材时长");
                 }
             }
@@ -370,10 +371,7 @@ public class CompositionService {
 
             // 6) 校验成片并写入私有对象存储。
             MediaInfo outputProbe = mediaTools.probe(tools.ffprobe(), outputFile, probeTimeout);
-            if (outputProbe == null || !outputProbe.hasVideo()
-                    || !Objects.equals(outputProbe.width(), output.width()) || !Objects.equals(outputProbe.height(), output.height())
-                    || outputProbe.durationMs() == null || Math.abs(outputProbe.durationMs() - totalMs) > 50
-                    || !outputProbe.hasAudio() && probed.values().stream().anyMatch(MediaInfo::hasAudio)) {
+            if (outputProbe == null || !outputProbe.matches(output, totalMs, probed.values().stream().anyMatch(MediaInfo::hasAudio))) {
                 throw new CompositionFailure("FFMPEG_FAILED", "成片校验失败");
             }
             int actualWidth = outputProbe.width();

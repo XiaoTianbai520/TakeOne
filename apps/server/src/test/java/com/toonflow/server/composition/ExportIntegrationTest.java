@@ -308,4 +308,15 @@ class ExportIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(ok(creator.request("POST", JOBS, request)).path("replayed").booleanValue()).isTrue();
         assertThat(creator.request("GET", detail, null).status()).isEqualTo(404);
     }
+
+    @Test
+    void aLongAudioStreamCannotHideMissingPictureFrames(@TempDir Path dir) throws Exception {
+        var media = new TimelineMedia(bean(FfmpegExecuteService.class).requireTools().ffmpeg(), dir);
+        var shot = TimelineMedia.upload(creator, project, "短画面.mp4", "video/mp4", media.shortPicture());
+        var canvas = ExportCanvas.create(creator, project, shot);
+        assertThat(canvas.draft().at("/videoClips/0/trimEndSec").asDouble()).isEqualTo(5);
+        var job = await(ok(creator.request("POST", JOBS, canvas.request())).get("id").asText(), "failed");
+        assertThat(job.get("errorCode").asText()).isEqualTo("INVALID_TIME_RANGE");
+        assertThat(ExportCanvas.open(creator, project, canvas.path()).revision()).isEqualTo(canvas.revision());
+    }
 }

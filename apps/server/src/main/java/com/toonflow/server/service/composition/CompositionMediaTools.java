@@ -29,7 +29,23 @@ public class CompositionMediaTools {
     }
 
     public record MediaInfo(Integer width, Integer height, Long durationMs, boolean hasVideo, boolean hasAudio,
-            Integer sampleRateHz) {
+            Integer sampleRateHz, Long videoDurationMs, Long audioDurationMs, String videoFrameRate) {
+        long streamLength(boolean video) {
+            Long stream = video ? videoDurationMs : audioDurationMs;
+            return stream != null ? stream : durationMs == null ? 0 : durationMs;
+        }
+
+        boolean matches(CompositionModels.Output output, long duration, boolean sound) {
+            return hasVideo && Integer.valueOf(output.width()).equals(width)
+                    && Integer.valueOf(output.height()).equals(height)
+                    && (output.fps() + "/1").equals(videoFrameRate)
+                    && complete(durationMs, duration) && complete(videoDurationMs, duration)
+                    && (!sound || hasAudio && complete(audioDurationMs, duration));
+        }
+
+        private static boolean complete(Long actual, long expected) {
+            return actual != null && Math.abs(actual - expected) <= 50;
+        }
     }
 
     public record CommandOutcome(int exitCode, boolean timedOut, String outputTail) {
@@ -55,15 +71,21 @@ public class CompositionMediaTools {
             Integer width = null;
             Integer height = null;
             Integer sampleRateHz = null;
+            Long videoMs = null;
+            Long audioMs = null;
+            String frameRate = null;
             for (JsonNode stream : root.path("streams")) {
                 String type = stream.path("codec_type").asText("");
                 if ("video".equals(type) && stream.path("disposition").path("attached_pic").asInt(0) == 0) {
                     hasVideo = true;
                     if (width == null && stream.hasNonNull("width") && stream.hasNonNull("height")) {
+                        videoMs = parseDurationMs(stream.path("duration").asText(null));
+                        frameRate = stream.path("avg_frame_rate").textValue();
                         width = stream.get("width").asInt();
                         height = stream.get("height").asInt();
                     }
                 } else if ("audio".equals(type)) {
+                    if (!hasAudio) audioMs = parseDurationMs(stream.path("duration").asText(null));
                     hasAudio = true;
                     int rate = stream.path("sample_rate").asInt();
                     if (sampleRateHz == null && rate > 0) sampleRateHz = rate;
@@ -83,7 +105,7 @@ public class CompositionMediaTools {
                 }
                 durationMs = best > 0 ? best : null;
             }
-            return new MediaInfo(width, height, durationMs, hasVideo, hasAudio, sampleRateHz);
+            return new MediaInfo(width, height, durationMs, hasVideo, hasAudio, sampleRateHz, videoMs, audioMs, frameRate);
         } catch (IOException | RuntimeException exception) {
             return null;
         }
