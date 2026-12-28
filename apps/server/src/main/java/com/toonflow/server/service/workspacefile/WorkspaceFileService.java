@@ -1,7 +1,6 @@
 package com.toonflow.server.service.workspacefile;
 
 import com.toonflow.server.common.BusinessException;
-import com.toonflow.server.service.composition.CompositionRepository.ComposedAssetRow;
 import com.toonflow.server.service.workspace.ProjectAccessService;
 import com.toonflow.server.service.workspace.ProjectAccess;
 import com.toonflow.server.service.workspacefile.WorkspaceFileRepository.DirectoryRow;
@@ -836,28 +835,6 @@ public class WorkspaceFileService {
             throw writeFailed(failure);
         }
         return stat(projectId, dst, userId);
-    }
-
-    /** 仅在合成成功事务内使用。与已登记的成片共享不可变文件，历史版本由 live_asset_object 独立保护。 */
-    public void publishComposition(ComposedAssetRow output, String fileId) {
-        long user = output.createdBy();
-        long pid = projects.authorize(output.projectId(), user).projectId();
-        String path = WorkspacePaths.requireFile(output.displayName());
-        ProjectAccessService.requireOwnAgentSessions(path, user, false);
-        if (!WorkspacePaths.nameOf(path).equals(path)) {
-            throw new BusinessException(400, "成片名称无效", Map.of("code", "INVALID_NAME"));
-        }
-        var now = output.createdAt();
-        var file = new FileRow(fileId, pid, path, "video", path, output.mimeType(), output.objectKey(),
-                output.sizeBytes(), 1L, output.sha256(), null, user, user, now, now);
-        try {
-            if (targetExists(pid, path)) throw new PathExistsRace();
-            repo.insertFile(file);
-            repo.insertRevision(new RevisionRow(fileId, pid, 1L, file.objectKey(), file.sizeBytes(), file.sha256(),
-                    file.mimeType(), null, user, now));
-        } catch (DuplicateKeyException | PathExistsRace conflict) {
-            throw new BusinessException(409, "同名文件已存在，请更换成片名称", Map.of("code", "EEXIST"));
-        }
     }
 
     private void insertCopy(long pid, FileRow source, String targetPath, long userId, OffsetDateTime now) {

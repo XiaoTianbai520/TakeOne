@@ -29,11 +29,10 @@ public class CompositionRepository {
         this.jdbc = jdbc;
     }
 
-    public boolean lockMember(long projectId, long userId) {
-        return !jdbc.queryForList("""
-                SELECT user_id FROM workspace_project_member
-                WHERE project_id=:project AND user_id=:user FOR SHARE
-                """, Map.of("project", projectId, "user", userId), Long.class).isEmpty();
+    /** 同一人同一键串行化，避免并发重试在首次交付后再次检查旧画布版本。 */
+    public void lockRequest(long user, String key) {
+        jdbc.query("SELECT pg_advisory_xact_lock(hashtextextended(:key, :user))",
+                Map.of("key", key, "user", user), rs -> { });
     }
 
     public record JobRow(String id, long projectId, long createdBy, String idempotencyKey, String requestHash,
@@ -186,6 +185,11 @@ public class CompositionRepository {
                 """, new MapSqlParameterSource().addValue("id", id).addValue("now", now));
     }
 
+    public boolean lockRunning(String id) {
+        return !jdbc.queryForList("SELECT id FROM composition_job WHERE id=:id AND status='running' FOR UPDATE",
+                Map.of("id", id), String.class).isEmpty();
+    }
+
     public int markSucceeded(String id, String outputAssetId, String resultJson, OffsetDateTime now) {
         return jdbc.update("""
                 UPDATE composition_job
@@ -236,12 +240,12 @@ public class CompositionRepository {
                     mime_type, size_bytes, object_key, thumbnail_key, preview_key, sha256, width, height, duration_ms,
                     folder_id, tags, curated, status, version, source_asset_id, source_version,
                     source_project_id, source_scope, shared_by_user_id, shared_at, generation_task_id,
-                    generation_metadata, generation_output_index, created_by, created_at, updated_at)
+                    generation_metadata, generation_output_index, created_by, created_at, updated_at, generated_at)
                 VALUES (:id, :scope, :ownerUserId, :projectId, :origin, :mediaType, :displayName, :mimeType,
                     :sizeBytes, :objectKey, :thumbnailKey, :previewKey, :sha256, :width, :height, :durationMs,
                     :folderId, CAST(:tagsJson AS jsonb), :curated, :status, :version,
                     NULL, NULL, NULL, NULL, NULL, NULL, :generationTaskId, CAST(:generationMetadataJson AS jsonb),
-                    :generationOutputIndex, :createdBy, :createdAt, :updatedAt)
+                    :generationOutputIndex, :createdBy, :createdAt, :updatedAt, :createdAt)
                 ON CONFLICT DO NOTHING
                 """;
         MapSqlParameterSource params = new MapSqlParameterSource()

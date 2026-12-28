@@ -8,16 +8,10 @@ import com.toonflow.server.common.BusinessException;
 import com.toonflow.server.service.asset.AssetDtos.AssetView;
 import com.toonflow.server.service.asset.AssetLibraryService;
 import com.toonflow.server.service.asset.AssistantAssetSearch;
-import com.toonflow.server.service.asset.AssetRepository;
-import com.toonflow.server.service.asset.AssetRepository.AssetRow;
-import com.toonflow.server.service.composition.CompositionCanvas.Snapshot;
-import com.toonflow.server.service.composition.CompositionCanvas.Source;
+import com.toonflow.server.service.workspacefile.CanvasTimeline.Source;
 import com.toonflow.server.service.composition.CompositionMediaTools.CommandOutcome;
 import com.toonflow.server.service.composition.CompositionMediaTools.MediaInfo;
-import com.toonflow.server.service.composition.CompositionModels.Audio;
 import com.toonflow.server.service.composition.CompositionModels.CanvasVersion;
-import com.toonflow.server.service.composition.CompositionModels.Clip;
-import com.toonflow.server.service.composition.CompositionModels.InputView;
 import com.toonflow.server.service.composition.CompositionModels.JobView;
 import com.toonflow.server.service.composition.CompositionModels.Output;
 import com.toonflow.server.service.composition.CompositionModels.Result;
@@ -28,14 +22,12 @@ import com.toonflow.server.service.composition.CompositionRepository.JobRow;
 import com.toonflow.server.service.ffmpeg.FfmpegExecuteService;
 import com.toonflow.server.service.ffmpeg.FfmpegToolLocator;
 import com.toonflow.server.service.workspace.ProjectAccessService;
-import com.toonflow.server.service.workspacefile.WorkspaceFileService;
 import com.toonflow.server.storage.ObjectStorage;
 import com.toonflow.server.storage.StorageObjectKeys;
 import com.toonflow.server.storage.StorageExceptions.StorageObjectNotFoundException;
 import jakarta.annotation.PreDestroy;
 import java.io.IOException;
 import java.io.InputStream;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
@@ -45,14 +37,11 @@ import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
@@ -73,7 +62,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * #38 成片合成与回放：异步合成作业的提交（权限 + 幂等）、执行（FFmpeg 临时目录 → 私有对象存储）、
- * 取消、失败清理与启动恢复。成片与项目文件同事务登记，共用不可变对象。
+ * 取消、失败清理与启动恢复。成片与画布视频节点同事务登记，共用不可变对象。
  *
  * <p>核心约束：</p>
  * <ul>
@@ -89,40 +78,36 @@ public class CompositionService {
     private static final String STAGING_ROOT = "compositions/attempts/";
     private static final Pattern UUID_PATTERN = Pattern.compile(
             "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}");
-    private static final long DURATION_TOLERANCE_MS = 250L;
+    private static final long DURATION_TOLERANCE_MS = 50L;
 
     private final CompositionProperties properties;
     private final CompositionRepository repository;
     private final CompositionMediaTools mediaTools;
     private final FfmpegExecuteService ffmpegExecuteService;
     private final AssetLibraryService assetLibraryService;
-    private final AssetRepository assetRepository;
     private final ProjectAccessService projectAccessService;
     private final ObjectStorage storage;
     private final ObjectMapper objectMapper;
     private final TransactionTemplate transactionTemplate;
     private final CompositionInputGuard inputGuard;
     private final AssistantAssetSearch search;
-    private final WorkspaceFileService files;
     private final CompositionCanvas canvas;
     private final ExecutorService executor;
     private final Map<String, ActiveJob> activeJobs = new ConcurrentHashMap<>();
 
     public CompositionService(CompositionProperties properties, CompositionRepository repository,
             CompositionMediaTools mediaTools, FfmpegExecuteService ffmpegExecuteService,
-            AssetLibraryService assetLibraryService, AssetRepository assetRepository,
+            AssetLibraryService assetLibraryService,
             ProjectAccessService projectAccessService, ObjectStorage storage, ObjectMapper objectMapper,
             PlatformTransactionManager transactionManager, CompositionInputGuard inputGuard, AssistantAssetSearch search,
-            WorkspaceFileService files, CompositionCanvas canvas) {
+            CompositionCanvas canvas) {
         this.canvas = canvas;
-        this.files = files;
         this.search = search;
         this.properties = properties;
         this.repository = repository;
         this.mediaTools = mediaTools;
         this.ffmpegExecuteService = ffmpegExecuteService;
         this.assetLibraryService = assetLibraryService;
-        this.assetRepository = assetRepository;
         this.projectAccessService = projectAccessService;
         this.storage = storage;
         this.objectMapper = objectMapper;
@@ -141,98 +126,83 @@ public class CompositionService {
 
     /** 提交合成（用户 REST 与助手工具共用）：同一用户 + 幂等键 + 同一请求体返回既有作业，不重复生成。 */
     public JobView submit(long userId, JsonNode body, String headerKey) {
-        return submit(userId, body, headerKey, null, null);
+        return submit(userId, body, headerKey, null, null, null);
     }
 
     public JobView submitForAssistant(AssistantAssetSearch.Task task, JsonNode body, String key,
-            Function<List<String>, CanvasVersion> prepare) {
-        return submit(task.user(), body, key, task, prepare);
+            Function<List<String>, CanvasVersion> prepare, Runnable requireExport) {
+        return submit(task.user(), body, key, task, prepare, requireExport);
     }
 
     private JobView submit(long userId, JsonNode body, String headerKey, AssistantAssetSearch.Task task,
-            Function<List<String>, CanvasVersion> prepare) {
-        CompositionRequestParser.Parsed parsed = CompositionRequestParser.parse(body, headerKey, properties.limits(),
-                objectMapper);
-        authorizeProject(parsed.projectId(), userId);
-        Set<String> shared = new HashSet<>();
-        Set<String> nodes = new HashSet<>();
-        for (Clip clip : parsed.spec().clips()) {
-            if (clip.assetId() == null) nodes.add(clip.sourceNodeId());
-            else shared.add(clip.assetId());
-        }
-        for (Audio track : parsed.spec().audio()) {
-            if (track.assetId() == null) nodes.add(track.sourceNodeId());
-            else shared.add(track.assetId());
-        }
+            Function<List<String>, CanvasVersion> prepare, Runnable requireExport) {
+        var parsed = CompositionRequestParser.parse(body, headerKey, task != null, objectMapper);
+        var target = parsed.target();
+        long project = target.projectId();
+        authorizeProject(project, userId);
         if (task != null) {
-            if (!Objects.equals(task.project(), parsed.projectId())) {
-                throw new BusinessException(403, "只能在当前项目中合成", Map.of("code", "CROSS_PROJECT_INPUT"));
+            if (!Objects.equals(project, task.project()) || !target.canvasPath().equals(task.path())
+                    || task.fileId() != null && !target.canvasFileId().equals(task.fileId())) {
+                throw new BusinessException(403, "只能在当前画布中合成", Map.of("code", "CROSS_PROJECT_INPUT"));
             }
-            if (!shared.isEmpty()) search.requireCompositionInputs(task, shared);
-            if (!nodes.isEmpty()) search.requireCanvas(task);
-        } else if (!nodes.isEmpty()) {
-            throw CompositionRequestParser.bad("请从当前画布对话选择节点", "CANVAS_REQUIRED");
+            search.requireCanvas(task);
         }
-        CanvasVersion version = nodes.isEmpty() ? null : prepare.apply(List.copyOf(nodes));
-        String hash = version == null ? parsed.requestHash() : CompositionRequestParser.sha256Hex(
-                (parsed.requestHash() + "/" + version.id()).getBytes(StandardCharsets.UTF_8));
-        JobRow existing = repository.findJobByUserAndKey(userId, parsed.idempotencyKey());
-        if (existing != null) {
-            return replay(existing, parsed.projectId(), hash, userId);
-        }
-        Snapshot snapshot = version == null ? null : canvas.read(task, version);
-        List<PreparedInput> prepared = prepareInputs(userId, parsed, snapshot);
         String jobId = UUID.randomUUID().toString();
-        OffsetDateTime now = now();
-        String requestJson = writeJson(parsed.spec().withCanvas(version));
-        JobRow newJob = new JobRow(jobId, parsed.projectId(), userId, parsed.idempotencyKey(), hash,
-                "queued", null, null, null, requestJson, null, now, null, null, now);
-        Boolean inserted = transactionTemplate.execute(status -> {
-            // 幂等并发：已有同键作业时不重复校验/写入，由外层按既有请求体重放。
-            if (repository.findJobByUserAndKey(userId, parsed.idempotencyKey()) != null) {
-                return false;
-            }
-            if (!repository.lockMember(parsed.projectId(), userId)) {
-                throw new BusinessException(403, "项目权限已失效", Map.of("code", "FORBIDDEN_ROLE"));
-            }
-            // 共享一致边界：对输入素材行加 FOR SHARE 锁并重读校验，与删除确认/副本更新的 FOR UPDATE 互斥。
-            if (snapshot != null) {
-                canvas.lock(snapshot);
+        JobRow job = transactionTemplate.execute(status -> {
+            projectAccessService.lockMembership(project, userId);
+            if (task != null) {
+                requireExport.run();
                 search.requireCanvas(task);
             }
-            // 素材库将输入 UUID 规范化后才读取，按实际行 ID 上锁。
-            assetRepository.lockAssetsForShare(prepared.stream().filter(input -> !input.fromCanvas())
-                    .map(input -> input.asset().id()).toList());
-            if (task != null && !shared.isEmpty()) search.requireCompositionInputs(task, shared);
-            List<InputRow> inputRows = new ArrayList<>();
-            for (PreparedInput input : prepared) {
-                var asset = input.asset();
-                var current = input.fromCanvas() ? canvas.resolve(snapshot, input.sourceNodeId(), input.role(), true)
-                        : sharedSource(assetRepository.findAsset(asset.id()), parsed.projectId(), input.role());
-                if (!current.equals(asset)) {
-                    throw new BusinessException(409, "合成输入素材已更新，请重新提交", Map.of(
-                            "code", "INPUT_VERSION_CONFLICT", "assetId", current.id()));
+            repository.lockRequest(userId, parsed.key());
+            var existing = repository.findJobByUserAndKey(userId, parsed.key());
+            if (existing != null) {
+                if (existing.projectId() != project) {
+                    throw new BusinessException(409, "幂等键已被不同的合成请求使用", Map.of("code", "IDEMPOTENCY_CONFLICT"));
                 }
-                inputRows.add(new InputRow(jobId, input.role(), input.position(), asset.id(), "project",
-                        null, parsed.projectId(), asset.origin(), asset.version(), asset.objectKey(),
-                        input.startMs(), input.durationMs(), input.volume(), input.sourceNodeId(),
-                        input.fromCanvas() ? version.id() : input.sourceCanvasId(), now));
+                if (!existing.requestHash().equals(parsed.hash())
+                        || !parsed.matches(readSpec(existing.requestJson()), objectMapper)) {
+                    var details = new LinkedHashMap<String, Object>();
+                    details.put("code", "IDEMPOTENCY_CONFLICT");
+                    details.put("jobId", existing.id());
+                    if (existing.outputAssetId() != null) details.put("outputAssetId", existing.outputAssetId());
+                    throw new BusinessException(409, "幂等键已被不同的合成请求使用", details);
+                }
+                return existing;
             }
-            int rows = repository.insertJob(newJob);
-            if (rows == 0) {
-                return false;
+            if (task != null) {
+                var ref = prepare.apply(List.of(target.editorNodeId()));
+                if (!target.canvasFileId().equals(ref.id()) || !target.canvasRevision().equals(ref.revision())) {
+                    throw new BusinessException(409, "画布已变更，请重读草稿", Map.of("code", "FILE_VERSION_CONFLICT"));
+                }
             }
-            repository.insertInputs(inputRows);
-            return true;
+            var snapshot = canvas.lockAndRead(userId, target, task != null, properties.limits());
+            if (!parsed.matches(snapshot.spec(), objectMapper)) {
+                throw CompositionRequestParser.bad("片段或导出设置与已保存的草稿不一致", "DRAFT_MISMATCH");
+            }
+            if (task != null) requireExport.run();
+            var now = now();
+            var created = new JobRow(jobId, project, userId, parsed.key(), parsed.hash(), "queued", null, null,
+                    null, writeJson(snapshot.spec()), null, now, null, null, now);
+            if (repository.insertJob(created) != 1) {
+                throw new BusinessException(409, "请检查导出请求", Map.of("code", "IDEMPOTENCY_CONFLICT"));
+            }
+            var rows = new ArrayList<InputRow>();
+            var timeline = snapshot.timeline();
+            for (int i = 0; i < timeline.videos().size(); i++) {
+                var clip = timeline.videos().get(i);
+                rows.add(input(created, "video", i, clip.source(), clip.startMs(), clip.durationMs(),
+                        clip.muted() ? 0 : clip.volume() / 100, target.canvasFileId()));
+            }
+            for (int i = 0; i < timeline.audios().size(); i++) {
+                var audio = timeline.audios().get(i);
+                rows.add(input(created, "audio", i, audio.source(), audio.startMs(), audio.durationMs(),
+                        audio.muted() ? 0 : audio.volume() / 100, target.canvasFileId()));
+            }
+            repository.insertInputs(rows);
+            return created;
         });
-        if (!Boolean.TRUE.equals(inserted)) {
-            JobRow concurrent = repository.findJobByUserAndKey(userId, parsed.idempotencyKey());
-            if (concurrent != null) {
-                return replay(concurrent, parsed.projectId(), hash, userId);
-            }
-            throw new BusinessException(409, "幂等键已被占用，请更换 idempotencyKey 后重试",
-                    Map.of("code", "IDEMPOTENCY_CONFLICT"));
-        }
+        if (!job.id().equals(jobId)) return buildView(job, userId, true);
         try {
             executor.submit(() -> execute(jobId));
         } catch (RejectedExecutionException exception) {
@@ -242,7 +212,7 @@ public class CompositionService {
             }
         }
         JobRow current = repository.findJobById(jobId);
-        return buildView(current == null ? newJob : current, userId, false);
+        return buildView(current == null ? job : current, userId, false);
     }
 
     /** 读取作业：仅项目成员可见；不可见/非成员统一 403，防跨作用域读取。 */
@@ -257,7 +227,7 @@ public class CompositionService {
         JobRow job = requireJob(rawJobId);
         authorizeProject(job.projectId(), viewerUserId);
         if ("queued".equals(job.status()) || "running".equals(job.status())) {
-            int updated = markCancelledAndRelease(job.id());
+            int updated = markCancelledAndRelease(job, viewerUserId);
             if (updated > 0) {
                 ActiveJob active = activeJobs.get(job.id());
                 if (active != null) {
@@ -306,20 +276,10 @@ public class CompositionService {
 
     // ------------------------------------------------------------------ 提交阶段
 
-    private JobView replay(JobRow existing, long project, String requestHash, long userId) {
-        if (existing.projectId() != project) {
-            throw new BusinessException(409, "请更换幂等键", Map.of("code", "IDEMPOTENCY_CONFLICT"));
-        }
-        if (!existing.requestHash().equals(requestHash)) {
-            Map<String, Object> details = new LinkedHashMap<>();
-            details.put("code", "IDEMPOTENCY_CONFLICT");
-            details.put("jobId", existing.id());
-            if (existing.outputAssetId() != null) {
-                details.put("outputAssetId", existing.outputAssetId());
-            }
-            throw new BusinessException(409, "幂等键已被不同的合成请求使用", details);
-        }
-        return buildView(existing, userId, true);
+    private InputRow input(JobRow job, String role, int position, Source source, long startMs, long durationMs,
+                           double gain, String fileId) {
+        return new InputRow(job.id(), role, position, source.id(), "project", null, job.projectId(), source.origin(),
+                source.version(), source.objectKey(), startMs, durationMs, gain, source.nodeId(), fileId, job.createdAt());
     }
 
     private void authorizeProject(long projectId, long userId) {
@@ -327,101 +287,6 @@ public class CompositionService {
             projectAccessService.access(projectId, userId);
         } catch (IOException exception) {
             throw new BusinessException(500, "项目权限校验失败", Map.of("code", "PROJECT_ACCESS_FAILED"));
-        }
-    }
-
-    private List<PreparedInput> prepareInputs(long userId, CompositionRequestParser.Parsed parsed, Snapshot snapshot) {
-        Spec spec = parsed.spec();
-        Path probeDir = properties.workDirPath().resolve("probe-" + UUID.randomUUID());
-        List<PreparedInput> prepared = new ArrayList<>();
-        Map<String, MediaInfo> probeCache = new HashMap<>();
-        try {
-            Files.createDirectories(probeDir);
-            for (int i = 0; i < spec.clips().size(); i++) {
-                Clip clip = spec.clips().get(i);
-                prepared.add(prepareOne(snapshot, userId, parsed.projectId(), "video", i, clip.assetId(), clip.startMs(),
-                        clip.durationMs(), null, clip.sourceNodeId(), clip.sourceCanvasId(), probeDir, probeCache));
-            }
-            for (int j = 0; j < spec.audio().size(); j++) {
-                Audio audio = spec.audio().get(j);
-                prepared.add(prepareOne(snapshot, userId, parsed.projectId(), "audio", j, audio.assetId(), audio.startMs(),
-                        audio.durationMs(), audio.volume(), audio.sourceNodeId(), audio.sourceCanvasId(), probeDir,
-                        probeCache));
-            }
-        } catch (IOException exception) {
-            throw new BusinessException(500, "无法准备合成输入", Map.of("code", "INTERNAL_ERROR"));
-        } finally {
-            deleteTree(probeDir);
-        }
-        return prepared;
-    }
-
-    private Source sharedSource(AssetRow asset, long projectId, String role) {
-        if (asset == null || !"ready".equals(asset.status()) || asset.deletedAt() != null) {
-            throw new BusinessException(404, "素材不存在", Map.of("code", "ASSET_NOT_FOUND"));
-        }
-        if (!"project".equals(asset.scope()) || asset.privateUpload()) {
-            throw new BusinessException(409, "请先确认分享并放入当前画布", Map.of("code", "SHARE_CONFIRMATION_REQUIRED"));
-        }
-        if (!Objects.equals(projectId, asset.projectId())) {
-            throw new BusinessException(403, "不能引用其他项目的素材", Map.of("code", "CROSS_PROJECT_INPUT"));
-        }
-        if (!role.equals(asset.mediaType())) {
-            throw new BusinessException(400, "素材类型与合成用途不符", Map.of("code", "INVALID_INPUT_MEDIA_TYPE"));
-        }
-        return Source.shared(asset);
-    }
-
-    private PreparedInput prepareOne(Snapshot snapshot, long userId, long projectId, String role, int position,
-            String assetId, long startMs, Long durationMs, Double volume, String sourceNodeId, String sourceCanvasId,
-            Path probeDir, Map<String, MediaInfo> probeCache) {
-        var asset = assetId == null ? canvas.resolve(snapshot, sourceNodeId, role, false)
-                : sharedSource(assetLibraryService.requireReadableAsset(userId, assetId), projectId, role);
-        MediaInfo probe;
-        if (probeCache.containsKey(asset.id())) {
-            probe = probeCache.get(asset.id());
-        } else {
-            probe = probeAtSubmit(asset, probeDir, probeCache.size());
-            probeCache.put(asset.id(), probe);
-        }
-        if (probe != null) {
-            if ("video".equals(role) && !probe.hasVideo()) {
-                throw new BusinessException(400, "所选素材不是有效的视频", Map.of("code", "INVALID_INPUT_MEDIA_TYPE"));
-            }
-            if ("audio".equals(role) && !probe.hasAudio()) {
-                throw new BusinessException(400, "所选素材不是有效的音频", Map.of("code", "INVALID_INPUT_MEDIA_TYPE"));
-            }
-        }
-        Long sourceDuration = probe != null && probe.durationMs() != null && probe.durationMs() > 0 ? probe.durationMs()
-                : asset.durationMs();
-        long effectiveStart = startMs;
-        Long effectiveDuration = durationMs;
-        if (sourceDuration != null && sourceDuration > 0) {
-            if (effectiveStart >= sourceDuration) {
-                throw new BusinessException(400, "起始时间超出素材时长", Map.of("code", "INVALID_TIME_RANGE"));
-            }
-            if (effectiveDuration != null && effectiveStart + effectiveDuration > sourceDuration + DURATION_TOLERANCE_MS) {
-                throw new BusinessException(400, "裁剪范围超出素材时长", Map.of("code", "INVALID_TIME_RANGE"));
-            }
-            if (effectiveDuration == null) {
-                effectiveDuration = sourceDuration - effectiveStart;
-            }
-        }
-        return new PreparedInput(role, position, asset, assetId == null, effectiveStart, effectiveDuration, volume, sourceNodeId,
-                sourceCanvasId);
-    }
-
-    private MediaInfo probeAtSubmit(Source asset, Path probeDir, int index) {
-        Path file = probeDir.resolve("source_" + index + extensionFor(asset.mimeType()));
-        try {
-            try (InputStream in = storage.open(asset.objectKey())) {
-                Files.copy(in, file, StandardCopyOption.REPLACE_EXISTING);
-            }
-            FfmpegToolLocator.Tools tools = ffmpegExecuteService.requireTools();
-            return mediaTools.probe(tools.ffprobe(), file, Math.min(properties.getTimeoutMs(), 15_000L));
-        } catch (IOException | RuntimeException exception) {
-            // 探测不可用时放行提交，由后台作业给出失败结果（损坏/不可读素材不会登记成片）。
-            return null;
         }
     }
 
@@ -442,10 +307,8 @@ public class CompositionService {
             }
             Spec spec = readSpec(job.requestJson());
             List<InputRow> inputs = repository.findInputs(jobId);
-            List<InputRow> clips = inputs.stream().filter(row -> "video".equals(row.role())).toList();
-            List<InputRow> audioRows = inputs.stream().filter(row -> "audio".equals(row.role())).toList();
-            if (clips.isEmpty()) {
-                throw new CompositionFailure("INVALID_MEDIA", "缺少可用的视频片段");
+            if (spec.tracks().clips().isEmpty() || inputs.size() != spec.tracks().clips().size() + spec.tracks().audio().size()) {
+                throw new CompositionFailure("INVALID_MEDIA", "缺少已提交的片段");
             }
             FfmpegToolLocator.Tools tools;
             try {
@@ -455,90 +318,32 @@ public class CompositionService {
             }
             Files.createDirectories(workDir);
 
-            // 1) 从私有对象存储拉取已快照的输入到本次作业临时目录。
+            // 每个不可变输入只下载、探测一次，重复使用的片段分别裁剪和调音。
             Map<String, Path> downloaded = new HashMap<>();
-            for (InputRow row : clips) {
-                materialize(row, workDir, "in_video_" + row.position(), downloaded);
-            }
-            for (InputRow row : audioRows) {
-                materialize(row, workDir, "in_audio_" + row.position(), downloaded);
-            }
-            if (cancelledOrNotRunning(jobId, active)) {
-                return;
-            }
-
-            // 2) 探测源时长/尺寸/流。
             Map<String, MediaInfo> probed = new HashMap<>();
             long probeTimeout = Math.min(properties.getTimeoutMs(), 20_000L);
-            for (InputRow row : clips) {
-                MediaInfo info = mediaTools.probe(tools.ffprobe(), downloaded.get(row.assetId()), probeTimeout);
-                if (info == null || !info.hasVideo()) {
-                    throw new CompositionFailure("INVALID_MEDIA", "视频片段无法被解析为有效的媒体文件");
+            for (InputRow row : inputs) {
+                if (cancelledOrNotRunning(jobId, active)) return;
+                String key = row.objectKey();
+                materialize(row, workDir, "in_" + row.role() + "_" + row.position(), downloaded);
+                var info = probed.computeIfAbsent(key,
+                        ignored -> mediaTools.probe(tools.ffprobe(), downloaded.get(key), probeTimeout));
+                boolean video = "video".equals(row.role());
+                if (info == null || info.durationMs() == null || (video ? !info.hasVideo() : !info.hasAudio())) {
+                    throw new CompositionFailure("INVALID_MEDIA", "无法解析所选片段");
                 }
-                probed.put(row.assetId(), info);
-            }
-            for (InputRow row : audioRows) {
-                MediaInfo info = mediaTools.probe(tools.ffprobe(), downloaded.get(row.assetId()), probeTimeout);
-                if (info == null || !info.hasAudio()) {
-                    throw new CompositionFailure("INVALID_MEDIA", "音频素材无法被解析为有效的媒体文件");
+                long trim = video ? spec.tracks().clips().get(row.position()).trimStartMs() : 0;
+                long available = info.streamLength(video);
+                if (trim >= available || trim + row.durationMs() > available + DURATION_TOLERANCE_MS) {
+                    throw new CompositionFailure("INVALID_TIME_RANGE", "裁剪范围超出素材时长");
                 }
-                probed.put(row.assetId(), info);
             }
-            if (cancelledOrNotRunning(jobId, active)) {
-                return;
-            }
-
-            // 3) 归一化时间线参数。
-            List<VideoSegment> videoSegments = new ArrayList<>();
-            long timelineMs = 0L;
-            Integer firstWidth = null;
-            Integer firstHeight = null;
-            for (InputRow row : clips) {
-                MediaInfo info = probed.get(row.assetId());
-                long sourceMs = info.durationMs() != null && info.durationMs() > 0 ? info.durationMs() : 0L;
-                if (sourceMs <= 0) {
-                    throw new CompositionFailure("INVALID_MEDIA", "视频片段缺少有效时长");
-                }
-                long startMs = Math.min(row.startMs(), Math.max(0L, sourceMs - 1));
-                long remaining = Math.max(1L, sourceMs - startMs);
-                long wanted = row.durationMs() != null ? row.durationMs() : remaining;
-                long durationMs = Math.min(wanted, remaining);
-                if (videoSegments.isEmpty()) {
-                    firstWidth = info.width();
-                    firstHeight = info.height();
-                }
-                videoSegments.add(new VideoSegment(downloaded.get(row.assetId()), startMs, durationMs, info.hasAudio()));
-                timelineMs += durationMs;
-            }
-            if (timelineMs <= 0) {
-                throw new CompositionFailure("INVALID_MEDIA", "时间线时长无效");
-            }
-            long totalMs = spec.durationMs() != null ? Math.min(spec.durationMs(), timelineMs) : timelineMs;
-            if (totalMs <= 0) {
-                throw new CompositionFailure("INVALID_MEDIA", "成片时长无效");
-            }
-            Output output = spec.output();
-            String format = "webm".equals(output.format()) ? "webm" : "mp4";
-            int outWidth = output.width() != null ? output.width() : evenOrFallback(firstWidth, 1280);
-            int outHeight = output.height() != null ? output.height() : evenOrFallback(firstHeight, 720);
+            Output output = spec.tracks().output();
+            String format = output.format();
             int fps = output.fps();
-            List<AudioSegment> audioSegments = new ArrayList<>();
-            for (InputRow row : audioRows) {
-                MediaInfo info = probed.get(row.assetId());
-                long sourceMs = info.durationMs() != null && info.durationMs() > 0 ? info.durationMs() : totalMs;
-                long startMs = Math.min(row.startMs(), Math.max(0L, sourceMs - 1));
-                long remaining = Math.max(1L, sourceMs - startMs);
-                long wanted = row.durationMs() != null ? row.durationMs() : remaining;
-                long durationMs = Math.min(wanted, remaining);
-                double volume = row.volume() == null ? 1.0 : row.volume();
-                audioSegments.add(new AudioSegment(downloaded.get(row.assetId()), startMs, durationMs, volume));
-            }
-            boolean hasAudio = !audioSegments.isEmpty() || videoSegments.stream().anyMatch(VideoSegment::hasAudio);
-
-            // 4) FFmpeg 编码到临时目录。
-            Path outputFile = workDir.resolve("out." + format);
-            List<String> ffmpegArgs = buildFfmpegArgs(videoSegments, audioSegments, outWidth, outHeight, fps, format,
-                    totalMs, output, hasAudio, !spec.audio().isEmpty() && spec.audio().getFirst().assetId() == null, outputFile);
+            long totalMs = spec.tracks().durationMs();
+            Path outputFile = workDir.resolve("out.mp4");
+            var ffmpegArgs = new CompositionEncoding(spec.tracks()).command(inputs, downloaded, probed, outputFile);
             CommandOutcome encode = mediaTools.run(tools.ffmpeg(), ffmpegArgs, workDir, properties.getTimeoutMs(),
                     active::attach);
             if (active.isAborted()) {
@@ -568,14 +373,13 @@ public class CompositionService {
 
             // 6) 校验成片并写入私有对象存储。
             MediaInfo outputProbe = mediaTools.probe(tools.ffprobe(), outputFile, probeTimeout);
-            if (outputProbe == null || !outputProbe.hasVideo()) {
+            if (outputProbe == null || !outputProbe.matches(output, totalMs, probed.values().stream().anyMatch(MediaInfo::hasAudio))) {
                 throw new CompositionFailure("FFMPEG_FAILED", "成片校验失败");
             }
-            int actualWidth = outputProbe.width() != null ? outputProbe.width() : outWidth;
-            int actualHeight = outputProbe.height() != null ? outputProbe.height() : outHeight;
-            long actualDurationMs = outputProbe.durationMs() != null && outputProbe.durationMs() > 0
-                    ? outputProbe.durationMs() : totalMs;
-            String mimeType = "webm".equals(format) ? "video/webm" : "video/mp4";
+            int actualWidth = outputProbe.width();
+            int actualHeight = outputProbe.height();
+            long actualDurationMs = outputProbe.durationMs();
+            String mimeType = "video/mp4";
             long sizeBytes = Files.size(outputFile);
             String sha256 = sha256File(outputFile);
 
@@ -597,75 +401,38 @@ public class CompositionService {
             writtenKeys.add(previewKey);
 
             // 7) 成功：作业终态切换与成片素材登记在同一事务内完成；被取消/中断则不登记并清理已写对象。
-            String displayName = CompositionRequestParser.displayName(spec, assetId.substring(0, 8), format);
-            List<Map<String, Object>> inputTrace = new ArrayList<>();
-            for (InputRow row : inputs) {
-                Map<String, Object> item = new LinkedHashMap<>();
-                item.put("role", row.role());
-                item.put("position", row.position());
-                item.put("assetId", row.assetId());
-                item.put("scope", row.scope());
-                item.put("origin", row.origin());
-                item.put("assetVersion", row.assetVersion());
-                item.put("startMs", row.startMs());
-                if (row.durationMs() != null) {
-                    item.put("durationMs", row.durationMs());
-                }
-                if (row.volume() != null) {
-                    item.put("volume", row.volume());
-                }
-                if (row.sourceNodeId() != null) {
-                    item.put("sourceNodeId", row.sourceNodeId());
-                }
-                if (row.sourceCanvasId() != null) {
-                    item.put("sourceCanvasId", row.sourceCanvasId());
-                }
-                inputTrace.add(item);
-            }
-            Map<String, Object> metadata = new LinkedHashMap<>();
-            metadata.put("source", "composition");
-            metadata.put("jobId", jobId);
-            metadata.put("format", format);
-            metadata.put("width", actualWidth);
-            metadata.put("height", actualHeight);
-            metadata.put("fps", fps);
-            metadata.put("durationMs", actualDurationMs);
-            metadata.put("inputs", inputTrace);
-            String metadataJson = writeJson(metadata);
-
-            Result result = new Result(assetId, format, actualWidth, actualHeight, fps, actualDurationMs, sizeBytes,
-                    sha256, true, true);
-            String fileId = UUID.randomUUID().toString();
-            ObjectNode resultWithFile = objectMapper.valueToTree(result);
-            resultWithFile.putObject("delivery")
-                    .put("type", "file").put("projectId", job.projectId()).put("path", displayName)
-                    .put("fileId", fileId).put("revision", "1").put("mimeType", mimeType);
-            String resultJson = writeJson(resultWithFile);
+            String displayName = CompositionRequestParser.displayName(spec);
+            String videoId = UUID.randomUUID().toString();
             OffsetDateTime now = now();
+            var metadata = objectMapper.createObjectNode().put("taskSource", spec.assistant() ? "agent" : "web")
+                    .put("format", format).put("fps", fps).put("exportedAt", text(now))
+                    .put("canvasFileId", spec.target().canvasFileId()).put("sourceEditorNodeId", spec.target().editorNodeId())
+                    .put("exportedNodeId", videoId).put("jobId", jobId);
+            var result = new Result(assetId, format, actualWidth, actualHeight, fps, actualDurationMs, sizeBytes,
+                    sha256, true, true);
+            ObjectNode delivery = objectMapper.valueToTree(result);
+            delivery.put("exportedNodeId", videoId);
             ComposedAssetRow assetRow = new ComposedAssetRow(assetId, "project", null, job.projectId(), "composed",
                     "video", displayName, mimeType, sizeBytes, originalKey, thumbnailKey, previewKey, sha256,
                     actualWidth, actualHeight, actualDurationMs, null, "[]", false, "ready", 1L, job.createdBy(),
-                    now, now, jobId, metadataJson, 0);
+                    now, now, jobId, writeJson(metadata), 0);
             Boolean committed = transactionTemplate.execute(status -> {
-                if (!repository.lockMember(job.projectId(), job.createdBy())) {
+                try {
+                    projectAccessService.lockMembership(job.projectId(), job.createdBy());
+                } catch (BusinessException denied) {
                     throw new CompositionFailure("FORBIDDEN_ROLE", "已失去项目权限，未写入成片");
                 }
-                int updated = repository.markSucceeded(jobId, assetId, resultJson, now);
-                if (updated == 0) {
-                    return false;
+                if (!repository.lockRunning(jobId)) return false;
+                try {
+                    canvas.publish(spec, assetRow, delivery);
+                } catch (IOException | BusinessException failure) {
+                    throw new CompositionFailure("WRITE_FAILED", "成片交付失败，请检查原画布与项目权限");
+                }
+                if (repository.insertComposedAsset(assetRow) != 1
+                        || repository.markSucceeded(jobId, assetId, writeJson(delivery), now) != 1) {
+                    throw new CompositionFailure("WRITE_FAILED", "无法登记成片");
                 }
                 repository.releaseInputs(jobId, now);
-                try {
-                    files.publishComposition(assetRow, fileId);
-                    if (repository.insertComposedAsset(assetRow) != 1) {
-                        throw new CompositionFailure("EEXIST", "同名成片已存在，请更换成片名称后重新合成");
-                    }
-                } catch (BusinessException failure) {
-                    if (failure.getStatus() == 409) {
-                        throw new CompositionFailure("EEXIST", "同名文件已存在，请更换成片名称后重新合成");
-                    }
-                    throw new CompositionFailure("WRITE_FAILED", "成片写入失败，请检查文件名与项目权限");
-                }
                 return true;
             });
             if (Boolean.TRUE.equals(committed)) {
@@ -704,12 +471,13 @@ public class CompositionService {
     }
 
     /** 终态切换与输入快照引用释放在同一事务内完成，避免出现“已终态仍占用”或“已释放仍活跃”的中间态。 */
-    private int markCancelledAndRelease(String jobId) {
+    private int markCancelledAndRelease(JobRow job, long user) {
         OffsetDateTime now = now();
         Integer updated = transactionTemplate.execute(status -> {
-            int rows = repository.markCancelled(jobId, now);
+            projectAccessService.lockMembership(job.projectId(), user);
+            int rows = repository.markCancelled(job.id(), now);
             if (rows > 0) {
-                repository.releaseInputs(jobId, now);
+                repository.releaseInputs(job.id(), now);
             }
             return rows;
         });
@@ -738,7 +506,7 @@ public class CompositionService {
 
     private void materialize(InputRow row, Path workDir, String baseName, Map<String, Path> downloaded)
             throws IOException {
-        if (downloaded.containsKey(row.assetId())) {
+        if (downloaded.containsKey(row.objectKey())) {
             return;
         }
         // 输入格式由 FFmpeg 按内容探测，扩展名仅用于临时文件命名，不信任原始 MIME。
@@ -748,7 +516,7 @@ public class CompositionService {
         } catch (StorageObjectNotFoundException missing) {
             throw new CompositionFailure("INPUT_MISSING", "合成源文件缺失，请检查后重试");
         }
-        downloaded.put(row.assetId(), target);
+        downloaded.put(row.objectKey(), target);
     }
 
     private void runPoster(Path ffmpeg, Path source, Path target, int width, Path workDir, ActiveJob active) {
@@ -764,106 +532,6 @@ public class CompositionService {
         }
     }
 
-    private List<String> buildFfmpegArgs(List<VideoSegment> videos, List<AudioSegment> audios, int width, int height,
-            int fps, String format, long totalMs, Output output, boolean hasAudio, boolean sequentialAudio, Path outputFile) {
-        List<String> args = new ArrayList<>();
-        args.addAll(List.of("-y", "-nostdin", "-hide_banner", "-loglevel", "error"));
-        for (VideoSegment segment : videos) {
-            args.addAll(List.of("-protocol_whitelist", "file", "-format_whitelist", CompositionMediaTools.FORMATS,
-                    "-ss", seconds(segment.startMs()), "-t", seconds(segment.durationMs() + 60L), "-i",
-                    segment.file().toString()));
-        }
-        for (AudioSegment segment : audios) {
-            args.addAll(List.of("-protocol_whitelist", "file", "-format_whitelist", CompositionMediaTools.FORMATS,
-                    "-ss", seconds(segment.startMs()), "-t", seconds(segment.durationMs() + 60L), "-i",
-                    segment.file().toString()));
-        }
-        List<String> chains = new ArrayList<>();
-        List<String> videoLabels = new ArrayList<>();
-        for (int i = 0; i < videos.size(); i++) {
-            VideoSegment segment = videos.get(i);
-            chains.add("[" + i + ":v:0]trim=duration=" + seconds(segment.durationMs())
-                    + ",setpts=PTS-STARTPTS"
-                    + ",scale=" + width + ":" + height + ":force_original_aspect_ratio=decrease:force_divisible_by=2"
-                    + ",pad=" + width + ":" + height + ":(ow-iw)/2:(oh-ih)/2"
-                    + ",setsar=1,fps=" + fps + ",format=yuv420p[v" + i + "]");
-            videoLabels.add("[v" + i + "]");
-        }
-        String audioMapLabel;
-        String totalSeconds = seconds(totalMs);
-        if (!audios.isEmpty()) {
-            int base = videos.size();
-            List<String> audioLabels = new ArrayList<>();
-            for (int j = 0; j < audios.size(); j++) {
-                AudioSegment segment = audios.get(j);
-                chains.add("[" + (base + j) + ":a:0]atrim=duration=" + seconds(segment.durationMs())
-                        + ",asetpts=PTS-STARTPTS,aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo"
-                        + ",volume=" + String.format(Locale.ROOT, "%.4f", segment.volume()) + "[a" + j + "]");
-                audioLabels.add("[a" + j + "]");
-            }
-            String mix = String.join("", audioLabels);
-            if (audioLabels.size() > 1) {
-                mix += sequentialAudio ? "concat=n=" + audioLabels.size() + ":v=0:a=1,"
-                        : "amix=inputs=" + audioLabels.size() + ":duration=longest:normalize=0,";
-            }
-            chains.add(mix + "apad=whole_dur=" + totalSeconds + ",atrim=duration=" + totalSeconds + "[aout]");
-            chains.add(String.join("", videoLabels) + "concat=n=" + videos.size() + ":v=1:a=0[vcat]");
-            audioMapLabel = "[aout]";
-        } else if (hasAudio) {
-            for (int i = 0; i < videos.size(); i++) {
-                VideoSegment segment = videos.get(i);
-                if (segment.hasAudio()) {
-                    chains.add("[" + i + ":a:0]atrim=duration=" + seconds(segment.durationMs())
-                            + ",asetpts=PTS-STARTPTS,aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo"
-                            + ",apad=whole_dur=" + seconds(segment.durationMs()) + ",atrim=duration="
-                            + seconds(segment.durationMs()) + "[a" + i + "]");
-                } else {
-                    chains.add("anullsrc=channel_layout=stereo:sample_rate=48000,atrim=duration="
-                            + seconds(segment.durationMs())
-                            + ",asetpts=PTS-STARTPTS,aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo[a"
-                            + i + "]");
-                }
-            }
-            StringBuilder concat = new StringBuilder();
-            for (int i = 0; i < videos.size(); i++) {
-                concat.append("[v").append(i).append("][a").append(i).append("]");
-            }
-            concat.append("concat=n=").append(videos.size()).append(":v=1:a=1[vcat][acat]");
-            chains.add(concat.toString());
-            audioMapLabel = "[acat]";
-        } else {
-            chains.add(String.join("", videoLabels) + "concat=n=" + videos.size() + ":v=1:a=0[vcat]");
-            audioMapLabel = null;
-        }
-        args.add("-filter_complex");
-        args.add(String.join(";", chains));
-        args.add("-map");
-        args.add("[vcat]");
-        if (audioMapLabel != null) {
-            args.add("-map");
-            args.add(audioMapLabel);
-        }
-        args.addAll(List.of("-t", totalSeconds));
-        int videoBitrate = output.videoBitrateKbps() != null ? output.videoBitrateKbps()
-                : ("webm".equals(format) ? 1200 : 2500);
-        int audioBitrate = output.audioBitrateKbps() != null ? output.audioBitrateKbps() : 128;
-        if ("webm".equals(format)) {
-            args.addAll(List.of("-c:v", "libvpx", "-b:v", videoBitrate + "k", "-deadline", "realtime", "-cpu-used", "8",
-                    "-auto-alt-ref", "0", "-pix_fmt", "yuv420p"));
-            if (audioMapLabel != null) {
-                args.addAll(List.of("-c:a", "libvorbis", "-b:a", audioBitrate + "k", "-ar", "48000", "-ac", "2"));
-            }
-        } else {
-            args.addAll(List.of("-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-b:v",
-                    videoBitrate + "k", "-movflags", "+faststart"));
-            if (audioMapLabel != null) {
-                args.addAll(List.of("-c:a", "aac", "-b:a", audioBitrate + "k", "-ar", "48000", "-ac", "2"));
-            }
-        }
-        args.add(outputFile.toString());
-        return args;
-    }
-
     // ------------------------------------------------------------------ 视图与工具函数
 
     private JobRow requireJob(String rawJobId) {
@@ -876,19 +544,6 @@ public class CompositionService {
     }
 
     private JobView buildView(JobRow job, long viewerUserId, boolean replayed) {
-        Spec spec = null;
-        if (job.requestJson() != null) {
-            try {
-                spec = objectMapper.readValue(job.requestJson(), Spec.class);
-            } catch (JsonProcessingException ignored) {
-                spec = null;
-            }
-        }
-        List<InputView> inputs = repository.findInputs(job.id()).stream()
-                .map(row -> new InputView(row.position(), row.role(), row.assetId(), row.scope(), row.ownerUserId(),
-                        row.projectId(), row.origin(), row.assetVersion(), row.startMs(), row.durationMs(),
-                        row.volume(), row.sourceNodeId(), row.sourceCanvasId()))
-                .toList();
         JsonNode resultNode = null;
         if (job.resultJson() != null) {
             try {
@@ -906,7 +561,7 @@ public class CompositionService {
             }
         }
         return new JobView(job.id(), job.projectId(), job.createdBy(), job.status(), job.errorCode(),
-                job.errorMessage(), job.idempotencyKey(), job.requestHash(), spec, inputs, job.outputAssetId(),
+                job.errorMessage(), viewerUserId == job.createdBy() ? job.idempotencyKey() : null, job.outputAssetId(),
                 resultNode, outputAsset, text(job.createdAt()), text(job.startedAt()), text(job.finishedAt()),
                 replayed);
     }
@@ -984,37 +639,6 @@ public class CompositionService {
         return HexFormat.of().formatHex(digest.digest());
     }
 
-    private static int evenOrFallback(Integer value, int fallback) {
-        if (value == null || value < 16) {
-            return fallback;
-        }
-        int even = value - (value % 2);
-        if (even < 16) {
-            return fallback;
-        }
-        return Math.min(even, 4096);
-    }
-
-    private static String extensionFor(String mimeType) {
-        String mime = mimeType == null ? "" : mimeType.toLowerCase(Locale.ROOT);
-        return switch (mime) {
-            case "video/mp4" -> ".mp4";
-            case "video/webm" -> ".webm";
-            case "video/quicktime" -> ".mov";
-            case "video/x-matroska" -> ".mkv";
-            case "audio/wav", "audio/x-wav", "audio/wave" -> ".wav";
-            case "audio/mpeg" -> ".mp3";
-            case "audio/mp4", "audio/x-m4a", "audio/m4a" -> ".m4a";
-            case "audio/ogg" -> ".ogg";
-            case "audio/webm" -> ".webm";
-            default -> ".bin";
-        };
-    }
-
-    private static String seconds(long ms) {
-        return String.format(Locale.ROOT, "%.3f", Math.max(0L, ms) / 1000.0);
-    }
-
     private static String text(OffsetDateTime value) {
         return value == null ? null : value.toString();
     }
@@ -1024,16 +648,6 @@ public class CompositionService {
     }
 
     // ------------------------------------------------------------------ 内部类型
-
-    private record PreparedInput(String role, int position, Source asset, boolean fromCanvas, long startMs,
-            Long durationMs, Double volume, String sourceNodeId, String sourceCanvasId) {
-    }
-
-    private record VideoSegment(Path file, long startMs, long durationMs, boolean hasAudio) {
-    }
-
-    private record AudioSegment(Path file, long startMs, long durationMs, double volume) {
-    }
 
     private static final class CompositionFailure extends RuntimeException {
         private final String code;

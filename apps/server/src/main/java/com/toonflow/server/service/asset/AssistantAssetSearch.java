@@ -127,17 +127,6 @@ public class AssistantAssetSearch {
         }
     }
 
-    public void requireCompositionInputs(Task task, Set<String> ids) {
-        for (var row : requireItems(task, ids)) {
-            if (row.project() == null || row.privateUpload()) {
-                throw new BusinessException(409, "请先确认分享并放入当前画布", Map.of("code", "SHARE_CONFIRMATION_REQUIRED"));
-            }
-            if (!row.project().equals(task.project())) {
-                throw new BusinessException(403, "不能引用其他项目的素材", Map.of("code", "CROSS_PROJECT_INPUT"));
-            }
-        }
-    }
-
     private List<Input> requireItems(Task task, Set<String> ids) {
         var allowed = permissions(task);
         var params = parameters(task).addValue("ids", ids);

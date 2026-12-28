@@ -40,7 +40,6 @@ import com.toonflow.server.storage.ObjectStorage;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
-import java.io.InputStream;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
@@ -48,9 +47,7 @@ import org.springframework.http.CacheControl;
 import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
-import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
-import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
@@ -94,10 +91,11 @@ public class AssetLibraryController {
 
     @GetMapping("/generation-history")
     public ApiResponse<GenerationHistoryService.Page> listGenerations(HttpServletRequest request,
+            @RequestParam(required = false) String origin,
             @RequestParam(required = false) String canvasFileId, @RequestParam(required = false) String subjectId,
             @RequestParam(required = false) Long projectId, @RequestParam(required = false) String mediaType,
             @RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "36") int size) {
-        return ApiResponse.success(history.list(identity.resolve(request), projectId, mediaType, page, size, canvasFileId, subjectId));
+        return ApiResponse.success(history.list(identity.resolve(request), projectId, mediaType, page, size, canvasFileId, subjectId, origin));
     }
 
     @GetMapping("/assets/{id}/references/{ordinal}/{index}")
@@ -226,30 +224,12 @@ public class AssetLibraryController {
      * 授权语义与 {@link #content} 完全一致（个人仅本人、项目仅成员），错误码也一致。
      */
     @GetMapping("/assets/{id}/raw")
-    public ResponseEntity<StreamingResponseBody> raw(HttpServletRequest request, @PathVariable String id) {
-        long userId = identity.resolve(request);
-        AssetLibraryService.RawContent raw = service.openRaw(userId, id);
-        MediaType contentType;
-        try {
-            contentType = MediaType.parseMediaType(raw.mimeType());
-        } catch (RuntimeException exception) {
-            contentType = MediaType.APPLICATION_OCTET_STREAM;
-        }
-        ContentDisposition disposition = ContentDisposition.inline()
-                .filename(raw.displayName(), StandardCharsets.UTF_8)
-                .build();
-        StreamingResponseBody body = output -> {
-            try (InputStream input = raw.stream()) {
-                input.transferTo(output);
-            }
-        };
-        return ResponseEntity.ok()
-                .contentType(contentType)
-                .contentLength(raw.sizeBytes())
-                .cacheControl(CacheControl.noStore())
-                .header(HttpHeaders.CONTENT_DISPOSITION, disposition.toString())
-                .header("X-Content-Type-Options", "nosniff")
-                .body(body);
+    public void raw(HttpServletRequest request, HttpServletResponse response, @PathVariable String id,
+            @RequestHeader(value = HttpHeaders.RANGE, required = false) String range) throws IOException {
+        var raw = service.openRaw(identity.resolve(request), id, range);
+        response.setHeader(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.inline()
+                .filename(raw.displayName(), StandardCharsets.UTF_8).build().toString());
+        PersonalSubjectController.writePart(response, raw.part(), range);
     }
 
     @GetMapping("/assets/{id}/thumbnail")

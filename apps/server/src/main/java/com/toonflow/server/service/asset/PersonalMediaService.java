@@ -28,7 +28,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 public class PersonalMediaService {
     public record Item(String id, long version, String displayName, String folderId, String folderName,
             String savedAt, String fileName, String mediaType, String mimeType, long sizeBytes, Integer width,
-            Integer height, Long durationMs, Integer sampleRateHz, boolean hasThumbnail) {}
+            Integer height, Long durationMs, Integer sampleRateHz, boolean hasThumbnail,
+            String origin, Integer fps, String format, String exportedAt) {}
     public record Detail(@JsonUnwrapped Item item, @JsonUnwrapped GenerationHistoryService.Snapshot snapshot) {}
     public record Page(List<Item> items, long total, int page, int size) {}
     public record Source(String id, long version, String name) implements AssetDtos.StrictAssetRequest {}
@@ -39,7 +40,10 @@ public class PersonalMediaService {
     private static final String FIELDS = """
             SELECT a.id, a.version, a.display_name, a.folder_id, f.name, a.created_at, a.original_file_name,
                 a.media_type, a.mime_type, a.size_bytes, a.width, a.height, a.duration_ms, a.sample_rate_hz,
-                a.thumbnail_key IS NOT NULL AS thumbnail
+                a.thumbnail_key IS NOT NULL AS thumbnail, a.origin,
+                CASE WHEN a.origin='composed' THEN (a.generation_metadata->>'fps')::int END AS fps,
+                CASE WHEN a.origin='composed' THEN a.generation_metadata->>'format' END AS format,
+                CASE WHEN a.origin='composed' THEN a.generation_metadata->>'exportedAt' END AS exported_at
             """;
     static final String PERSONAL = """
             FROM asset_item a
@@ -54,7 +58,8 @@ public class PersonalMediaService {
             rs.getString("original_file_name"), rs.getString("media_type"), rs.getString("mime_type"),
             rs.getLong("size_bytes"), rs.getObject("width", Integer.class), rs.getObject("height", Integer.class),
             rs.getObject("duration_ms", Long.class), rs.getObject("sample_rate_hz", Integer.class),
-            rs.getBoolean("thumbnail"));
+            rs.getBoolean("thumbnail"), "composed".equals(rs.getString("origin")) ? "composed" : null,
+            rs.getObject("fps", Integer.class), rs.getString("format"), rs.getString("exported_at"));
 
     private final NamedParameterJdbcTemplate jdbc;
     private final AssetLibraryService library;
@@ -106,7 +111,8 @@ public class PersonalMediaService {
                 Map.of("user", user, "id", id), (rs, index) -> {
                     Item item = ITEM.mapRow(rs, index);
                     String metadata = rs.getString("generation_metadata");
-                    return new Detail(item, metadata == null ? null : history.snapshot(user, id, item.version(), metadata));
+                    return new Detail(item, metadata == null || "composed".equals(item.origin()) ? null
+                            : history.snapshot(user, id, item.version(), metadata));
                 }).stream().findFirst().orElseThrow(() -> be(404, "个人素材不存在", "ASSET_NOT_FOUND"));
     }
 
@@ -163,18 +169,20 @@ public class PersonalMediaService {
     // 两类来源分别沿用列表可见范围。整批锁定来源后再复查版本、上传完成状态以及项目成员身份。
     private Set<String> checkSources(long user, Map<String, Long> versions, boolean lock) {
         var params = Map.of("userId", user, "ids", versions.keySet());
-        String select = "SELECT a.id, a.version ";
+        String select = "SELECT a.id, a.version, a.origin ";
+        var generated = new java.util.HashSet<String>();
         String filter = " AND a.id IN (:ids) ORDER BY a.id";
         RowMapper<String> check = (rs, index) -> {
             String id = rs.getString("id");
             if (versions.get(id) != rs.getLong("version")) throw changed();
+            if ("generated".equals(rs.getString("origin"))) generated.add(id);
             return id;
         };
-        var generated = jdbc.query(select + GenerationHistoryService.VISIBLE + filter
+        var works = jdbc.query(select + GenerationHistoryService.VISIBLE + filter
                 + (lock ? " FOR SHARE OF a,m" : ""), params, check);
         var uploads = jdbc.query(select + UploadHistoryService.VISIBLE + filter
                 + (lock ? " FOR SHARE OF a,m,u" : ""), params, check);
-        if (uploads.size() + generated.size() != versions.size()) throw be(404, "来源记录不存在", "ASSET_NOT_FOUND");
+        if (uploads.size() + works.size() != versions.size()) throw be(404, "来源记录不存在", "ASSET_NOT_FOUND");
         return Set.copyOf(generated);
     }
 
@@ -250,9 +258,13 @@ public class PersonalMediaService {
                 INSERT INTO asset_item (id, scope, owner_user_id, origin, media_type, display_name, mime_type,
                     size_bytes, object_key, thumbnail_key, preview_key, sha256, width, height, duration_ms,
                     sample_rate_hz, original_file_name, generation_metadata, folder_id, curated, status, created_by)
-                SELECT :id, 'personal', :user, 'copied', media_type, :name, mime_type, size_bytes, object_key,
+                SELECT :id, 'personal', :user, CASE WHEN origin='composed' THEN 'composed' ELSE 'copied' END,
+                    media_type, :name, mime_type, size_bytes, object_key,
                     thumbnail_key, preview_key, sha256, width, height, duration_ms, sample_rate_hz, original_file_name,
-                    CASE WHEN origin='generated' THEN generation_metadata END, :folder, false, 'ready', :user
+                    CASE WHEN origin='generated' THEN generation_metadata
+                         WHEN origin='composed' THEN jsonb_build_object('fps',generation_metadata->'fps',
+                             'format',generation_metadata->'format','exportedAt',generation_metadata->'exportedAt') END,
+                    :folder, false, 'ready', :user
                 FROM asset_item WHERE id = :source
                 """, new MapSqlParameterSource("id", id).addValue("user", user).addValue("name", name)
                         .addValue("folder", folder).addValue("source", source));
