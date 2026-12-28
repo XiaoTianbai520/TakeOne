@@ -1,5 +1,6 @@
 import { XMarkdown } from "@ant-design/x-markdown";
 import { Button, Input, Modal } from "@heroui/react";
+import { Selection } from "@tiptap/pm/state";
 import { EditorContent, useEditor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import {
@@ -170,6 +171,13 @@ function Writing({ projectId, draft, title, full, toggle, close, match }: {
     },
     content,
     editorProps: {
+      handleKeyDown(view, event) {
+        if (event.key !== "End" || !event.ctrlKey || event.shiftKey || event.altKey || event.metaKey || event.isComposing) return false;
+        // 原生 selectionchange 可能晚于聚焦后的选区恢复。让文末定位同步更新编辑器和浏览器选区。
+        const { state } = view;
+        view.dispatch(state.tr.setSelection(Selection.atEnd(state.doc)).scrollIntoView());
+        return true;
+      },
       attributes: {
         role: "textbox",
         "aria-label": "编辑文本内容",

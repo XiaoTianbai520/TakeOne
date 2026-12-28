@@ -86,7 +86,12 @@ async function verifyEditorCursor(page, snapshot, file, projectId) {
   for (let i = 0; i < 6; i++) {
     const expected = saved + "雨停了。";
     await page.getByRole("button", { name: "编辑正文", exact: true }).click();
-    await body.press("Control+End");
+    if (i === 0) {
+      await expect(body).toBeFocused();
+      await page.keyboard.press("Control+End");
+    } else {
+      await body.press("Control+End");
+    }
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     await page.keyboard.insertText("雨停了。");
     await expect(body).toHaveText(expected);
