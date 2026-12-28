@@ -59,6 +59,10 @@ class BuiltinCloudProviderTest {
     }
 
     private void generate(String id, String type, String model, String extra) throws Exception {
+        generate(id, type, model, extra, null);
+    }
+
+    private void generate(String id, String type, String model, String extra, Runnable beforeDispatch) throws Exception {
         String source = Files.readString(Path.of("../../packages/providers/src/media", id + ".json"));
         AiMediaProvider provider = new AiMediaProvider();
         provider.setSourceCode(source);
@@ -71,7 +75,7 @@ class BuiltinCloudProviderTest {
         responses.add("media");
         MediaGenerationTask task = new MediaGenerationTask();
         task.setProjectId(7L);
-        List<String> outputs = engine.executeGeneration(1, root, type, request, task, List.of(), null, null, null, null);
+        List<String> outputs = engine.executeGeneration(1, root, type, request, task, List.of(), null, null, null, beforeDispatch);
         assertEquals("media", Files.readString(root.resolve(outputs.getFirst())));
         assertTrue(responses.isEmpty());
     }
@@ -186,6 +190,25 @@ class BuiltinCloudProviderTest {
     }
 
     @Test
+    void stoppingDuringAnUploadPreventsBothMoreUploadsAndSeedanceReview() throws Exception {
+        for (int count : List.of(1, 2)) {
+            mockImage();
+            requests.clear();
+            responses.clear();
+            responses.add("{\"url\":\"https://cdn.example/frame.png\"}");
+            responses.add("{\"url\":\"https://cdn.example/frame2.png\"}");
+            var item = "{\"path\":\"assets/frame.png\"}";
+            String body = "{\"images\":[" + item + (count == 2 ? "," + item : "") + "],\"mode\":[\"imageReference:9\"]}";
+            var failure = org.junit.jupiter.api.Assertions.assertThrows(com.toonflow.server.common.BusinessException.class,
+                    () -> generate("apiMart", "video", "seedance-2.5", body, () -> {
+                        if (!requests.isEmpty()) throw new com.toonflow.server.common.BusinessException(499, "已停止", null);
+                    }));
+            assertEquals(1, requests.size());
+            assertEquals("已停止", failure.getMessage());
+        }
+    }
+
+    @Test
     void apimartUploadsProjectFramesAndReadsTopLevelStatus() throws Exception {
         config.put("isOverseas", "2");
         mockImage();
@@ -208,7 +231,7 @@ class BuiltinCloudProviderTest {
 
     private void mockImage() throws Exception {
         byte[] image = java.util.Base64.getDecoder().decode("iVBORw0KGgo=");
-        when(files.open(7L, "assets/frame.png", 1L)).thenReturn(new WorkspaceFileService.OpenedFile(
+        when(files.open(7L, "assets/frame.png", 1L)).thenAnswer(call -> new WorkspaceFileService.OpenedFile(
                 new java.io.ByteArrayInputStream(image), image.length, "image/png", "", 1L, "file"));
     }
 

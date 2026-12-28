@@ -684,7 +684,8 @@ public class MediaTaskService {
                         resolvedInstance,
                         task.getWorkflowDefinitionSnapshot(),
                         task.getRequestPayload(),
-                        logicalReferenceResolver(userId, task.getProjectId(), SOURCE_DRY_RUN.equals(task.getTaskSource()) ? null : task));
+                        logicalReferenceResolver(userId, task.getProjectId(), SOURCE_DRY_RUN.equals(task.getTaskSource()) ? null : task),
+                        beforeDispatch);
                 if (handle.isCancelRequested()) {
                     handle.markSubmitEndedWithoutPromptId();
                     updateTerminalIfActive(taskId, userId, "cancelled", 5, null, null,
@@ -693,7 +694,7 @@ public class MediaTaskService {
                 }
                 if (beforeDispatch != null) beforeDispatch.run();
                 handle.markSubmitting();
-                promptId = comfyUiExecutionService.submitCompiledPrompt(resolvedInstance, compiled);
+                promptId = comfyUiExecutionService.submitCompiledPrompt(resolvedInstance, compiled, beforeDispatch);
             } catch (RuntimeException ex) {
                 handle.markSubmitEndedWithoutPromptId();
                 throw ex;

@@ -790,9 +790,9 @@ public class ComfyUiWorkflowService {
             ResolvedComfyUiInstance resolvedInstance,
             JsonNode definition,
             JsonNode requestPayload,
-            ComfyUiReferenceAssetUploader.ReferenceResolver resolver) {
+            ComfyUiReferenceAssetUploader.ReferenceResolver resolver, Runnable beforeDispatch) {
         compiler.compile(definition, requestPayload);
-        UploadedReferences uploadedRefs = referenceUploader.uploadAll(resolvedInstance, definition, requestPayload, resolver);
+        UploadedReferences uploadedRefs = referenceUploader.uploadAll(resolvedInstance, definition, requestPayload, resolver, beforeDispatch);
         return compiler.compile(definition, requestPayload, uploadedRefs);
     }
 
@@ -823,7 +823,7 @@ public class ComfyUiWorkflowService {
         // 1. 先执行参数与引用约束快速校验
         compiler.compile(pinnedDefinition, requestPayload);
         // 2. 从项目逻辑工作区读取并上传所有参考素材至 ComfyUI
-        UploadedReferences uploadedRefs = referenceUploader.uploadAll(resolvedInstance, pinnedDefinition, requestPayload, resolver);
+        UploadedReferences uploadedRefs = referenceUploader.uploadAll(resolvedInstance, pinnedDefinition, requestPayload, resolver, null);
         // 3. 使用真实远端文件名编译最终图（含派生/条件/重复子图）
         CompiledWorkflow compiled = compiler.compile(pinnedDefinition, requestPayload, uploadedRefs);
         String outputDir = requestPayload == null ? "" : requestPayload.path("outputDirectory").asText("").trim();
