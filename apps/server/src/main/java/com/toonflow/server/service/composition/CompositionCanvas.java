@@ -65,16 +65,14 @@ final class CompositionCanvas {
             var clips = new ArrayList<Clip>();
             for (var video : timeline.videos()) {
                 var source = video.source();
-                long version = draft.get("videoClips").get(clips.size()).get("adoptedVersion").longValue();
-                clips.add(new Clip(video.id(), fileId, source.nodeId(), generatedId(source), version,
+                clips.add(new Clip(video.id(), fileId, source.nodeId(), generatedId(source), video.adoptedVersion(),
                         video.startMs(), video.trimStartMs(), video.durationMs(), video.muted() ? 0 : video.volume(),
                         video.muted()));
             }
             var audio = new ArrayList<Audio>();
             for (var item : timeline.audios()) {
                 var source = item.source();
-                String track = draft.get("audioClips").get(audio.size()).get("trackId").textValue();
-                audio.add(new Audio(item.id(), track, fileId, source.nodeId(), generatedId(source), item.startMs(),
+                audio.add(new Audio(item.id(), item.trackId(), fileId, source.nodeId(), generatedId(source), item.startMs(),
                         item.durationMs(), item.muted() ? 0 : Math.round(item.volume() * 10) / 1000.0,
                         item.muted(), item.fadeInMs(), item.fadeOutMs()));
             }

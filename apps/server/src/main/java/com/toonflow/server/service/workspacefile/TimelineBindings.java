@@ -59,24 +59,6 @@ final class TimelineBindings {
             var source = known.get(pin).source();
             required.put(source.id(), source.mimeType());
         }
-        // 已采用的生成产物还可能作为上游候选存在。仅保留已在本画布取得的独立持有。
-        var candidates = new HashSet<String>();
-        for (var node : nodes.values()) {
-            var kind = CanvasMentions.outputOf(node);
-            if (!"video".equals(kind) && !"audio".equals(kind)) continue;
-            var selected = CanvasConnections.selected(node, kind);
-            if (selected.has("assetId")) candidates.add(selected.get("assetId").asText());
-            for (var value : node.at("/data/candidates")) candidates.add(value.path("assetId").asText());
-        }
-        if (!candidates.isEmpty()) {
-            jdbc.query("""
-                    SELECT media_id,mime_type FROM canvas_media
-                    WHERE file_id=:file AND media_id IN (:ids) AND timeline_output_url IS NOT NULL
-                      AND (undo_until IS NULL OR undo_until>now()) FOR SHARE
-                    """, Map.of("file", file, "ids", candidates), rs -> {
-                required.put(rs.getString(1), rs.getString(2));
-            });
-        }
         reconcile();
     }
 
@@ -127,21 +109,7 @@ final class TimelineBindings {
 
     // CanvasSources 已在同一事务中核对完整候选、当前项目的生成记录和逻辑文件摘要。
     private Binding acquire(Pin pin, String path, String mime, JsonNode selected, boolean canvas) {
-        var params = Map.of("file", file, "id", pin.mediaId(), "mime", mime, "url", path);
-        if (!canvas) {
-            jdbc.update("""
-                    INSERT INTO canvas_media(file_id,media_id,object_key,mime_type,size_bytes,sha256,duration_ms,
-                        timeline_output_url,timeline_asset_version)
-                    SELECT f.id,a.id,a.object_key,a.mime_type,a.size_bytes,a.sha256,a.duration_ms,:url,a.version
-                    FROM workspace_file f JOIN asset_item a ON a.project_id=f.project_id
-                    WHERE f.id=:file AND a.id=:id AND a.mime_type=:mime AND a.scope='project'
-                      AND a.origin='generated' AND a.status='ready' AND a.deleted_at IS NULL AND NOT a.private_upload
-                      AND a.generation_output_index IS NOT NULL AND a.generated_at IS NOT NULL FOR SHARE OF a
-                    ON CONFLICT(file_id,media_id) DO UPDATE SET timeline_output_url=:url,
-                        timeline_asset_version=excluded.timeline_asset_version
-                    WHERE canvas_media.timeline_output_url IS NULL AND canvas_media.sha256=excluded.sha256
-                    """, params);
-        }
+        var params = Map.of("file", file, "id", pin.mediaId(), "mime", mime);
         var matches = jdbc.query("""
                 SELECT object_key, duration_ms, timeline_output_url, timeline_asset_version FROM canvas_media
                 WHERE file_id=:file AND media_id=:id AND mime_type=:mime
