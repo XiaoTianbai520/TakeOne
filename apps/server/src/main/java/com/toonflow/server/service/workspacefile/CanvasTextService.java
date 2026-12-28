@@ -1,0 +1,151 @@
+package com.toonflow.server.service.workspacefile;
+
+import com.toonflow.server.common.BusinessException;
+import com.toonflow.server.service.workspacefile.TextSource.Canvas;
+import com.toonflow.server.service.workspacefile.TextSource.Imported;
+import com.toonflow.server.service.workspacefile.TextSource.Node;
+import com.toonflow.server.service.workspacefile.TextSource.Original;
+import com.toonflow.server.service.workspacefile.TextSource.Position;
+import com.toonflow.server.service.workspacefile.TextSource.Read;
+import com.toonflow.server.service.workspacefile.TextSource.Save;
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.util.Map;
+import java.util.UUID;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+@Service
+@Transactional(rollbackFor = Exception.class)
+public class CanvasTextService {
+    private final WorkspaceFileService files;
+    private final PrivateMarkdownStore attachments;
+
+    public CanvasTextService(WorkspaceFileService files, PrivateMarkdownStore attachments) {
+        this.files = files;
+        this.attachments = attachments;
+    }
+
+    public TextSource.Attachment upload(TextSource.Upload request, long user) {
+        return attachments.store(request, user);
+    }
+
+    public Read read(TextSource source, long user) throws IOException {
+        if (source instanceof TextSource.Attachment ref) return attachments.read(ref, user);
+        if (!(source instanceof Node ref)) throw TextSource.invalid();
+        var canvas = files.lockCanvas(ref.canvas(), user);
+        var document = files.canvasDocument(canvas);
+        String path = CanvasScripts.path(ref.nodeId());
+        for (var node : document.path("nodes")) {
+            if (!ref.nodeId().equals(node.path("id").textValue())) continue;
+            if (!"textNode".equals(node.path("type").textValue()) || !path.equals(node.at("/data/textPath").textValue())) {
+                throw TextSource.conflict();
+            }
+            var body = files.lockedText(canvas.projectId(), path, user, ref.fileId(), ref.revision());
+            var current = new Node(ref.canvas().at(Long.toString(canvas.revision())), ref.nodeId(),
+                    body.fileId(), body.revision(), ref.range());
+            return new Read(current, ref.range() == null ? body.text() : ref.range().select(body.text()));
+        }
+        throw TextSource.conflict();
+    }
+
+    public Node save(Save request, long user) throws IOException {
+        var canvas = request.canvas();
+        if (canvas == null || canvas.revision() == null || request.text() == null) throw TextSource.invalid();
+        var ref = new Node(canvas, request.nodeId(), request.fileId(), request.revision(), null);
+        if (ref.fileId() != null || ref.revision() != null || request.range() != null) {
+            if (ref.fileId() == null || ref.revision() == null) throw TextSource.invalid();
+            String previous = read(ref, user).text();
+            String next = request.text();
+            var range = request.range();
+            if (range != null) {
+                range.select(previous);
+                next = previous.substring(0, range.start()) + next + previous.substring(range.end());
+            }
+            var bytes = encode(next);
+            var saved = files.write(canvas.projectId(), CanvasScripts.path(ref.nodeId()), user,
+                    new ByteArrayInputStream(bytes), bytes.length, false, ref.revision(), "utf-8", ref.fileId(), null);
+            return new Node(canvas, ref.nodeId(), saved.id(), saved.revision(), null);
+        }
+        encode(request.text());
+        var result = files.createScript(new WorkspaceFileService.Script(canvas.projectId(), canvas.path(),
+                canvas.fileId(), canvas.revision(), request.nodeId(), request.text()), user);
+        return new Node(canvas.at(result.canvasRevision()), request.nodeId(), result.fileId(), result.revision(), null);
+    }
+
+    public Imported importMarkdown(TextSource.Import request, long user) throws IOException {
+        var markdown = MarkdownDocument.parse(request.fileName(), request.mimeType(), request.bytes());
+        String label = markdown.name().substring(0, markdown.name().lastIndexOf('.')).strip();
+        return append(request.canvas(), request.position(), label, markdown.text(), markdown, user);
+    }
+
+    public Canvas duplicate(TextSource.Duplicate request, long user) throws IOException {
+        var source = request.canvas();
+        String target = WorkspacePaths.requireFile(request.target());
+        if (source == null || source.revision() == null || !target.endsWith(".json")
+                || WorkspacePaths.isSameOrUnder(".agent", target)) throw TextSource.invalid();
+        files.lockCanvas(source, user);
+        var copy = files.copy(source.projectId(), source.path(), target, user);
+        return new Canvas(copy.projectId(), copy.path(), copy.id(), copy.revision());
+    }
+
+    public Node copy(TextSource.Copy request, long user) throws IOException {
+        if (!(request.source() instanceof Node ref) || ref.canvas().projectId() != request.canvas().projectId()) {
+            throw TextSharingService.expired();
+        }
+        return place(request, user);
+    }
+
+    String previewLabel(TextSource.Copy request, long user) {
+        var doc = files.canvasDocument(files.lockCanvas(request.canvas(), user));
+        return CanvasMedia.allocate(CanvasMedia.names(doc), request.label().strip());
+    }
+
+    Node place(TextSource.Copy request, long user) throws IOException {
+        if (request.source() instanceof Node source
+                && request.canvas().fileId().compareTo(source.canvas().fileId()) < 0) {
+            files.lockCanvas(request.canvas(), user);
+        }
+        String text = read(request.source(), user).text();
+        return append(request.canvas(), request.position(), request.label(), text, null, user).source();
+    }
+
+    private Imported append(Canvas canvas, Position position, String label, String text,
+                            MarkdownDocument original, long user) throws IOException {
+        if (canvas == null || canvas.revision() == null || position == null || label == null || label.isBlank()
+                || label.length() > 255 || label.chars().anyMatch(Character::isISOControl)) throw TextSource.invalid();
+        var doc = files.canvasDocument(files.lockCanvas(canvas, user));
+        String id = UUID.randomUUID().toString();
+        String name = CanvasMedia.allocate(CanvasMedia.names(doc), label.strip());
+        var node = doc.withArray("nodes").addObject().put("id", id).put("type", "textNode");
+        node.putObject("position").put("x", position.x()).put("y", position.y());
+        String path = CanvasScripts.path(id);
+        var data = node.putObject("data").put("label", name).put("textPath", path);
+        Original kept = null;
+        if (original != null) {
+            String originalPath = CanvasScripts.original(id);
+            var saved = create(canvas.projectId(), originalPath, original.bytes(), user);
+            data.put("originalPath", originalPath).put("originalName", original.name());
+            kept = new Original(originalPath, saved.id(), saved.revision());
+        }
+        var body = create(canvas.projectId(), path, encode(text), user);
+        byte[] json = doc.toString().getBytes(StandardCharsets.UTF_8);
+        var updated = files.write(canvas.projectId(), canvas.path(), user, new ByteArrayInputStream(json),
+                json.length, false, canvas.revision(), "utf-8", canvas.fileId(), null);
+        return new Imported(new Node(canvas.at(updated.revision()), id, body.id(), body.revision(), null), kept);
+    }
+
+    private FileWriteResult create(long project, String path, byte[] bytes, long user) throws IOException {
+        return files.write(project, path, user, new ByteArrayInputStream(bytes), bytes.length, true, null, null);
+    }
+
+    private static byte[] encode(String text) {
+        if (text.indexOf('\0') >= 0 || !StandardCharsets.UTF_8.newEncoder().canEncode(text)) throw TextSource.invalid();
+        var bytes = text.getBytes(StandardCharsets.UTF_8);
+        if (bytes.length > WorkspaceFileService.MAX_SNAPSHOT_BYTES) {
+            throw new BusinessException(413, "正文超过 20 MiB", Map.of("code", "FILE_TOO_LARGE"));
+        }
+        return bytes;
+    }
+}

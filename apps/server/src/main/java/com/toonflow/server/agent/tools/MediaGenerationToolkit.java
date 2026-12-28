@@ -17,7 +17,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.function.Function;
 
 /**
  * 多模态媒体生成工具包（listMediaModels / generateImage / generateVideo / generateAudio）。
@@ -30,14 +29,6 @@ public class MediaGenerationToolkit {
     private final GenerationAuthorizationGate authorizationGate;
     private final ObjectMapper objectMapper;
 
-    /** 仅由服务端自主任务注入。普通对话和模型参数均不能构造此执行入口。 */
-    public interface AutonomousGeneration {
-        List<Map<String, Object>> generate(List<Map<String, Object>> shots,
-                Function<Map<String, Object>, Shot> validate);
-    }
-
-    private final AutonomousGeneration autonomous;
-
     public MediaGenerationToolkit(
             AgentToolContext context,
             DeclarativeMediaProviderEngine mediaEngine,
@@ -45,13 +36,6 @@ public class MediaGenerationToolkit {
             GenerationAuthorizationGate authorizationGate,
             ObjectMapper objectMapper
     ) {
-        this(context, mediaEngine, mediaTaskService, authorizationGate, objectMapper, null);
-    }
-
-    public MediaGenerationToolkit(AgentToolContext context, DeclarativeMediaProviderEngine mediaEngine,
-            MediaTaskService mediaTaskService, GenerationAuthorizationGate authorizationGate,
-            ObjectMapper objectMapper, AutonomousGeneration autonomous) {
-        this.autonomous = autonomous;
         this.context = Objects.requireNonNull(context, "context 不能为空");
         this.mediaEngine = mediaEngine;
         this.mediaTaskService = mediaTaskService;
@@ -164,7 +148,7 @@ public class MediaGenerationToolkit {
         return callGenerate(payload);
     }
 
-    @Tool(name = "generateMediaBatch", description = "将多个镜头分别写入生成节点，合并为一张确认卡。同意后提交，返回各节点真实结果。")
+    @Tool(name = "generateMediaBatch", description = "将多个镜头分别写入生成节点，按对话审批模式提交，返回各节点真实结果。只编排时不要调用。")
     public String generateMediaBatch(@ToolParam(name = "shots", description =
             "1 到 20 个镜头，每项必填 mediaType(image/video/audio)、providerId、modelId、prompt 完整原文，选填 n、mentions、speakers（发声主体 ID 列表）、ratio、size、duration、resolution、generateAudio、voice、sampleRate、other。",
             required = true) List<Map<String, Object>> shots) {
@@ -181,18 +165,14 @@ public class MediaGenerationToolkit {
             payload.put("projectId", context.projectId());
             inputs.add(payload);
         }
-        if (autonomous != null) return serialize(autonomous.generate(inputs, payload -> prepare(payload, catalog)));
         var plan = inputs.stream().map(payload -> prepare(payload, catalog)).toList();
-        var tasks = submit(plan);
+        var tasks = generate(plan);
         var results = new ArrayList<Map<String, Object>>();
         for (int i = 0; i < tasks.size(); i++) {
-            var result = mediaTaskService.awaitAgentTask(context.userId(), tasks.get(i).getId());
-            authorizationGate.recordResult(plan.getFirst().key(), plan.get(i), result.getStatus());
+            var result = tasks.get(i);
             results.add(Map.of("nodeId", plan.get(i).nodeId(), "status", result.getStatus(),
                     "files", result.getResultFiles() == null ? List.of() : result.getResultFiles()));
         }
-        // 批次的素材应在下一张确认卡取版本前写回。晚到的终态轮询会使合法重试被误判为人工修改。
-        authorizationGate.settled(plan);
         return serialize(results);
     }
 
@@ -201,12 +181,8 @@ public class MediaGenerationToolkit {
             throw new com.toonflow.server.common.BusinessException(400, "当前会话未绑定项目工作区", null);
         }
         var catalog = mediaEngine.listModels(context.userId());
-        if (autonomous != null) return serialize(autonomous.generate(List.of(payload), item -> prepare(item, catalog)).getFirst());
         var shot = prepare(payload, catalog);
-        var task = submit(List.of(shot)).getFirst();
-        var result = mediaTaskService.awaitAgentTask(context.userId(), task.getId());
-        authorizationGate.recordResult(shot.key(), shot, result.getStatus());
-        authorizationGate.settled(List.of(shot));
+        var result = generate(List.of(shot)).getFirst();
         if (!"completed".equals(result.getStatus())) {
             return serialize(Map.of("nodeId", shot.nodeId(), "status", result.getStatus(), "files", List.of()));
         }
@@ -216,13 +192,14 @@ public class MediaGenerationToolkit {
     private Shot prepare(Map<String, Object> payload, List<Map<String, Object>> catalog) {
         if (!(payload.get("prompt") instanceof String prompt) || prompt.isBlank() || prompt.length() > 100000
                 || !(payload.get("mediaType") instanceof String type)) throw new IllegalArgumentException("需要镜头完整原文和媒体类型");
-        if (autonomous != null) validateProposal(payload, type);
+        validateProposal(payload, type);
+        boolean automatic = context.policy().autonomousGeneration();
         var model = catalog.stream().filter(m -> type.equals(m.get("type"))
                 && Objects.equals(payload.get("modelId"), m.get("modelId"))
                 && Objects.equals(payload.get("providerId"), m.get("providerId"))).findFirst()
                 .orElseThrow(() -> new IllegalArgumentException("模型不可用，请重新选择"));
         if (payload.containsKey("n") && (!type.equals("image") || !(payload.get("n") instanceof Integer n)
-                || n < 1 || n > (autonomous != null || Boolean.TRUE.equals(model.get("batch")) ? MAX_IMAGE_OUTPUTS : 1))) {
+                || n < 1 || n > (automatic || Boolean.TRUE.equals(model.get("batch")) ? MAX_IMAGE_OUTPUTS : 1))) {
             throw new IllegalArgumentException("请求张数超出模型能力");
         }
         if (payload.containsKey("speakers") && (!"video".equals(type) || !payload.containsKey("mentions")
@@ -235,7 +212,7 @@ public class MediaGenerationToolkit {
                     || !(payload.get("mentions") instanceof List<?> mentions) || mentions.isEmpty()) {
                 throw new IllegalArgumentException("请使用生成节点的有效画布提及，不要混用文件或首尾帧");
             }
-        } else if (autonomous == null && !"comfyui".equals(model.get("protocol"))) {
+        } else if (!automatic && !"comfyui".equals(model.get("protocol"))) {
             mediaEngine.validateHttpInputs(context.userId(), type, objectMapper.valueToTree(payload));
         }
         // 私人工作流名称不随节点进入共享画布。
@@ -265,17 +242,9 @@ public class MediaGenerationToolkit {
         }
     }
 
-    private List<MediaGenerationTask> submit(List<Shot> plan) {
+    private List<MediaGenerationTask> generate(List<Shot> plan) {
         if (authorizationGate == null) throw new IllegalStateException("缺少生成确认，未提交");
-        var authorized = authorizationGate.authorize(plan, mediaTaskService);
-        var tasks = new ArrayList<MediaGenerationTask>();
-        for (Shot shot : authorized.shots()) {
-            if (Thread.currentThread().isInterrupted()) throw new IllegalStateException("生成已取消");
-            var target = new MediaTaskService.CanvasTarget(authorized.path(), authorized.fileId(), authorized.revision(), shot.nodeId());
-            tasks.add(mediaTaskService.submitAgent(context.userId(), context.projectId(), shot.type(),
-                    objectMapper.valueToTree(shot.payload()), shot.key(), target));
-        }
-        return tasks;
+        return authorizationGate.generate(plan, mediaTaskService);
     }
 
     private String serialize(Object value) {

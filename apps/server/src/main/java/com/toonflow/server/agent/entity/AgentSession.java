@@ -21,6 +21,7 @@ public class AgentSession {
     private String providerId;
     private String modelId;
     private String thinkingLevel;
+    private String approvalMode;
     private String status;
     @TableField(value = "stats", typeHandler = JsonbTypeHandler.class)
     private JsonNode stats;
@@ -104,6 +105,14 @@ public class AgentSession {
 
     public String getStatus() {
         return status;
+    }
+
+    public String getApprovalMode() {
+        return approvalMode;
+    }
+
+    public void setApprovalMode(String approvalMode) {
+        this.approvalMode = approvalMode;
     }
 
     public void setStatus(String status) {

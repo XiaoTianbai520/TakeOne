@@ -211,7 +211,7 @@ class MediaPhase3Test {
         MediaGenerationTaskMapper mapper = mock(MediaGenerationTaskMapper.class);
         DeclarativeMediaProviderEngine engine = mock(DeclarativeMediaProviderEngine.class);
         when(engine.executeGeneration(
-                any(Long.class), any(), any(), any(), any(), any(), any(), any(), any()))
+                any(Long.class), any(), any(), any(), any(), any(), any(), any(), any(), any()))
                 .thenThrow(new IllegalStateException("FATAL: password authentication failed for jdbc://secret-db-pass"));
 
         MediaTaskService service = new MediaTaskService(mapper, engine, objectMapper);

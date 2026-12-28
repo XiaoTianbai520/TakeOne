@@ -53,6 +53,7 @@ public class CompositionToolkit {
             @ToolParam(name = "idempotencyKey", description = "可选：幂等键；相同用户使用相同键与相同请求重试会返回既有作业", required = false) String idempotencyKey
     ) {
         try {
+            context.policy().requireExecution();
             if (context.readOnly()) throw new BusinessException(403, "当前会话只读", null);
             Long targetProject = projectId != null ? projectId : context.projectId();
             if (targetProject == null) {

@@ -6,6 +6,7 @@ import com.toonflow.server.agent.mapper.AgentMemoryMapper;
 import com.toonflow.server.agent.multi.ReportToolkit;
 import com.toonflow.server.agent.multi.SpecialistRole;
 import com.toonflow.server.media.service.DeclarativeMediaProviderEngine;
+import com.toonflow.server.media.service.AutonomousSelection;
 import com.toonflow.server.media.service.MediaTaskService;
 import com.toonflow.server.service.asset.AssetLibraryService;
 import com.toonflow.server.service.composition.CompositionService;
@@ -13,6 +14,7 @@ import com.toonflow.server.service.ffmpeg.FfmpegExecuteService;
 import com.toonflow.server.service.ffmpeg.FfmpegPathGuard;
 import com.toonflow.server.service.skill.SkillService;
 import com.toonflow.server.service.workspacefile.WorkspaceFileService;
+import com.toonflow.server.service.workspacefile.CanvasTextService;
 import io.agentscope.core.tool.Toolkit;
 import org.springframework.stereotype.Component;
 
@@ -26,6 +28,7 @@ import java.util.Objects;
 public class AgentToolkitAssembler {
 
     private final WorkspaceFileService workspaceFileService;
+    private final CanvasTextService texts;
     private final AssetLibraryService assetLibraryService;
     private final AssistantAssetSearch search;
     private final CompositionService compositionService;
@@ -35,10 +38,12 @@ public class AgentToolkitAssembler {
     private final AgentMemoryMapper agentMemoryMapper;
     private final DeclarativeMediaProviderEngine mediaEngine;
     private final MediaTaskService mediaTaskService;
+    private final AutonomousSelection selection;
     private final ObjectMapper objectMapper;
 
     public AgentToolkitAssembler(
             WorkspaceFileService workspaceFileService,
+            CanvasTextService texts,
             AssetLibraryService assetLibraryService,
             AssistantAssetSearch search,
             CompositionService compositionService,
@@ -48,9 +53,11 @@ public class AgentToolkitAssembler {
             AgentMemoryMapper agentMemoryMapper,
             DeclarativeMediaProviderEngine mediaEngine,
             MediaTaskService mediaTaskService,
+            AutonomousSelection selection,
             ObjectMapper objectMapper
     ) {
         this.workspaceFileService = workspaceFileService;
+        this.texts = texts;
         this.assetLibraryService = assetLibraryService;
         this.search = search;
         this.compositionService = compositionService;
@@ -60,11 +67,20 @@ public class AgentToolkitAssembler {
         this.agentMemoryMapper = agentMemoryMapper;
         this.mediaEngine = mediaEngine;
         this.mediaTaskService = mediaTaskService;
+        this.selection = selection;
         this.objectMapper = objectMapper;
     }
 
+    private void registerWorkspace(Toolkit toolkit, AgentToolContext context) {
+        toolkit.registerTool(new WorkspaceToolkit(context, workspaceFileService, objectMapper));
+        if (context.initialCanvasId() != null) {
+            toolkit.registerTool(new CanvasTextToolkit(context, texts, objectMapper, List.of(),
+                    () -> search.requireCanvas(context.searchTask())));
+        }
+    }
+
     private void registerAssets(Toolkit toolkit, AgentToolContext context) {
-        toolkit.registerTool(new AssetSearchToolkit(search, context.searchTask(), objectMapper, () -> {}));
+        toolkit.registerTool(new AssetSearchToolkit(search, context.searchTask(), objectMapper, context.policy()::requireActive));
         toolkit.registerTool(new AssetLibraryToolkit(context, assetLibraryService, search, objectMapper));
     }
 
@@ -82,7 +98,7 @@ public class AgentToolkitAssembler {
         Objects.requireNonNull(context, "context 不能为空");
         Toolkit toolkit = new Toolkit();
 
-        toolkit.registerTool(new WorkspaceToolkit(context, workspaceFileService, objectMapper));
+        registerWorkspace(toolkit, context);
         registerAssets(toolkit, context);
         toolkit.registerTool(new CompositionToolkit(context, compositionService, objectMapper));
         toolkit.registerTool(new FfmpegToolkit(
@@ -92,7 +108,8 @@ public class AgentToolkitAssembler {
             toolkit.registerTool(new MemoryToolkit(context, agentMemoryMapper, objectMapper));
         }
         toolkit.registerTool(new WebToolkit(objectMapper));
-        GenerationAuthorizationGate authGate = new GenerationAuthorizationGate(context, workspaceFileService, objectMapper);
+        GenerationAuthorizationGate authGate = new GenerationAuthorizationGate(context, workspaceFileService, objectMapper,
+                search, selection);
         toolkit.registerTool(new MediaGenerationToolkit(
                 context, mediaEngine, mediaTaskService, authGate, objectMapper));
 
@@ -130,7 +147,7 @@ public class AgentToolkitAssembler {
         Toolkit toolkit = new Toolkit();
 
         if (effectiveRole.allows("workspace")) {
-            toolkit.registerTool(new WorkspaceToolkit(context, workspaceFileService, objectMapper));
+            registerWorkspace(toolkit, context);
         }
         if (effectiveRole.allows("asset")) {
             registerAssets(toolkit, context);
@@ -149,7 +166,8 @@ public class AgentToolkitAssembler {
         if (effectiveRole.allows("web")) {
             toolkit.registerTool(new WebToolkit(objectMapper));
         }
-        GenerationAuthorizationGate authGate = new GenerationAuthorizationGate(context, workspaceFileService, objectMapper);
+        GenerationAuthorizationGate authGate = new GenerationAuthorizationGate(context, workspaceFileService, objectMapper,
+                search, selection);
         if (effectiveRole.allows("media")) {
             toolkit.registerTool(new MediaGenerationToolkit(
                 context, mediaEngine, mediaTaskService, authGate, objectMapper));

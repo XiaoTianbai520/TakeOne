@@ -13,6 +13,7 @@ import com.toonflow.server.agent.runtime.AgentModelFactory;
 import com.toonflow.server.agent.runtime.AgentNdjsonEmitter;
 import com.toonflow.server.agent.runtime.AgentSessionService;
 import com.toonflow.server.agent.tools.AgentToolContext;
+import com.toonflow.server.agent.tools.ConversationPolicy;
 import com.toonflow.server.agent.tools.AgentToolkitAssembler;
 import com.toonflow.server.agent.tools.CanvasToolkit;
 import io.agentscope.core.ReActAgent;
@@ -43,7 +44,10 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.Phaser;
 import java.util.concurrent.Semaphore;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.function.BooleanSupplier;
 import java.util.function.Function;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -91,30 +95,14 @@ public class MultiAgentOrchestrator {
     /** 并行委派多个独立子任务（JDK 21 虚拟线程 + 工作区级 4 并发信号量限流）。 */
     public List<SubTaskResult> runParallel(OrchestrationScope scope, List<SubTaskSpec> specs) {
         Objects.requireNonNull(scope, "scope 不能为空");
-        return parallel(specs, spec -> executeSingle(scope, spec), scope::isCancelled);
-    }
-
-    /** 自主任务复用同一工作区的并行上限，不创建依赖网页 RPC 的普通会话。 */
-    public List<SubTaskResult> runAutonomous(long userId, String workspace, List<SubTaskSpec> specs,
-            Function<SubTaskSpec, String> execute) {
-        Semaphore permits = semaphoreFor(userId, workspace);
         return parallel(specs, spec -> {
+            scope.children.register();
             try {
-                permits.acquire();
-            } catch (InterruptedException ex) {
-                Thread.currentThread().interrupt();
-                return new SubTaskResult(spec.name(), spec.role().code(), null, "cancelled", "任务排队已取消", 0);
-            }
-            try {
-                String text = execute.apply(spec);
-                return new SubTaskResult(spec.name(), spec.role().code(), null,
-                        "completed", truncate(text, MAX_RESULT_CHARS), 0);
-            } catch (RuntimeException ex) {
-                return new SubTaskResult(spec.name(), spec.role().code(), null, "error", "子任务未完成，检查步骤详情", 0);
+                return executeSingle(scope, spec);
             } finally {
-                permits.release();
+                scope.children.arriveAndDeregister();
             }
-        }, () -> false);
+        }, scope::isCancelled);
     }
 
     private List<SubTaskResult> parallel(List<SubTaskSpec> specs, Function<SubTaskSpec, SubTaskResult> execute,
@@ -123,7 +111,8 @@ public class MultiAgentOrchestrator {
             return List.of();
         }
         List<SubTaskResult> results = new ArrayList<>(specs.size());
-        try (ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor()) {
+        ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
+        try {
             List<Future<SubTaskResult>> futures = new ArrayList<>(specs.size());
             for (SubTaskSpec spec : specs) {
                 futures.add(executor.submit(() -> execute.apply(spec)));
@@ -144,6 +133,9 @@ public class MultiAgentOrchestrator {
                             cancelled.getAsBoolean() ? "cancelled" : "error", msg, 0));
                 }
             }
+        } finally {
+            // 父订阅取消时 close() 会中断仍在持久化终态的虚拟线程。只由对话作用域取消工具与订阅。
+            executor.shutdown();
         }
         return results;
     }
@@ -174,8 +166,8 @@ public class MultiAgentOrchestrator {
                 enrichedTask = enrichedTask + "\n\n【前序流水线阶段交付上下文（仅供参考，勿重复执行已完成步骤）】\n"
                         + handoffContext;
             }
-            SubTaskResult stepResult = executeSingle(scope,
-                    new SubTaskSpec(stage.name(), enrichedTask, stage.role()));
+            SubTaskResult stepResult = runParallel(scope,
+                    List.of(new SubTaskSpec(stage.name(), enrichedTask, stage.role()))).getFirst();
             stageResults.add(stepResult);
 
             if ("completed".equals(stepResult.status())) {
@@ -206,6 +198,10 @@ public class MultiAgentOrchestrator {
             return new SubTaskResult(spec.name(), spec.role().code(), null, "cancelled", "任务排队已取消", 0);
         }
 
+        if (scope.isCancelled()) {
+            semaphore.release();
+            return new SubTaskResult(spec.name(), spec.role().code(), null, "cancelled", "任务排队已取消", 0);
+        }
         String parentSessionId = AgentSessionService.parseSessionId(scope.parentSessionFile());
         AgentSessionService.SessionDetail childSession = sessionService.create(
                 scope.userId(),
@@ -283,7 +279,7 @@ public class MultiAgentOrchestrator {
             }
             UserQuestionBridge.QuestionSession questionSession = null;
             if (spec.role().allows("askUser")) {
-                questionSession = questionBridge.openSession(userIdStr, scope.workspaceDir(),
+                questionSession = questionBridge.openSession(userIdStr, scope.workspaceDir(), scope.parentSessionFile(),
                         event -> emitQuestionEvent(childEmitter, event), cancelChild);
                 questionRef.set(questionSession);
             }
@@ -311,6 +307,7 @@ public class MultiAgentOrchestrator {
             });
 
             AgentToolContext childContext = AgentToolContext.builder(scope.userId(), scope.workspaceDir())
+                    .policy(scope.policy)
                     .projectId(scope.projectId())
                     .readOnly(false)
                     .memoryEnabled(true)
@@ -350,6 +347,7 @@ public class MultiAgentOrchestrator {
                     .build();
 
             AtomicReference<Throwable> streamErrorRef = new AtomicReference<>();
+            if (childCancelled.get() || scope.isCancelled()) throw new IllegalStateException("子任务已停止");
             Disposable disposable = subAgent.stream(List.of(taskMsg), streamOptions).subscribe(
                     event -> {
                         if (!childCancelled.get() && !scope.isCancelled()) {
@@ -446,7 +444,7 @@ public class MultiAgentOrchestrator {
                 sessionService.appendMessage(scope.userId(), scope.projectId(), childFile,
                         new AgentSessionService.AppendMessageCommand(
                                 null, "assistant", userMsgId, acc.fullText(), acc.partsNode(),
-                                null, null, null, acc.usageNode(), errorMessage,
+                                null, null, null, acc.usageNode(), "cancelled".equals(finalStatus) ? "回复已中断" : errorMessage,
                                 scope.resolvedModel().providerId(), scope.resolvedModel().modelId(),
                                 scope.thinkingLevel()));
             } catch (RuntimeException appendErr) {
@@ -512,6 +510,7 @@ public class MultiAgentOrchestrator {
     private String buildSubAgentSystemPrompt(OrchestrationScope scope, SpecialistRole role) {
         StringBuilder sb = new StringBuilder();
         sb.append(role.rolePrompt()).append("\n");
+        sb.append(scope.policy.instructions());
         sb.append("当前项目工作区目录：").append(scope.workspaceDir()).append("\n");
         if (scope.initialCanvasId() != null && !scope.initialCanvasId().isBlank()) {
             sb.append("当前激活画布：").append(scope.initialCanvasId()).append("\n");
@@ -587,9 +586,11 @@ public class MultiAgentOrchestrator {
         private final boolean hasCanvas;
         private final String initialCanvasId;
         private final AssetSearchScope searchGrant;
+        private final ConversationPolicy policy;
         private final List<CanvasToolkit.DynamicNodeToolSpec> dynamicNodeTools;
         private final AgentNdjsonEmitter parentEmitter;
         private final AtomicBoolean cancelled = new AtomicBoolean(false);
+        private final Phaser children = new Phaser(1);
         private final CopyOnWriteArrayList<Runnable> cancelHooks = new CopyOnWriteArrayList<>();
 
         public OrchestrationScope(
@@ -603,6 +604,7 @@ public class MultiAgentOrchestrator {
                 String initialCanvasId,
                 List<CanvasToolkit.DynamicNodeToolSpec> dynamicNodeTools,
                 AssetSearchScope searchGrant,
+                ConversationPolicy policy,
                 AgentNdjsonEmitter parentEmitter) {
             this.userId = userId;
             this.projectId = projectId;
@@ -613,6 +615,7 @@ public class MultiAgentOrchestrator {
             this.hasCanvas = hasCanvas;
             this.initialCanvasId = initialCanvasId;
             this.searchGrant = searchGrant;
+            this.policy = Objects.requireNonNull(policy);
             this.dynamicNodeTools = dynamicNodeTools == null ? List.of() : dynamicNodeTools;
             this.parentEmitter = parentEmitter;
         }
@@ -630,10 +633,19 @@ public class MultiAgentOrchestrator {
         public boolean isCancelled() { return cancelled.get(); }
 
         void registerCancelHook(Runnable hook) {
-            if (cancelled.get()) {
-                hook.run();
-            } else {
-                cancelHooks.add(hook);
+            cancelHooks.add(hook);
+            if (cancelled.get() && cancelHooks.remove(hook)) hook.run();
+        }
+
+        /** 主流发出 done 前让已经启动的子助手写完终态，不等待已交给供应商的媒体作业。 */
+        public void awaitFinalStates() {
+            int phase = children.arriveAndDeregister();
+            try {
+                children.awaitAdvanceInterruptibly(phase, 5, TimeUnit.SECONDS);
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+            } catch (TimeoutException ex) {
+                LOG.warn("event=subagent_final_state_timeout sessionFile={}", parentSessionFile);
             }
         }
 

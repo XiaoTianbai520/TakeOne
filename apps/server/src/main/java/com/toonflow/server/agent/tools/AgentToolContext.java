@@ -22,7 +22,8 @@ public record AgentToolContext(
         CanvasCallBridge.CanvasSession canvasSession,
         UserQuestionBridge.QuestionSession questionSession,
         Supplier<String> activeToolCallIdSupplier,
-        AssetSearchScope searchGrant
+        AssetSearchScope searchGrant,
+        ConversationPolicy policy
 ) {
     public AgentToolContext(
             long userId,
@@ -35,7 +36,7 @@ public record AgentToolContext(
             UserQuestionBridge.QuestionSession questionSession
     ) {
         this(userId, projectId, workspaceDir, readOnly, memoryEnabled, initialCanvasId,
-                canvasSession, questionSession, null, AssetSearchScope.NONE);
+                canvasSession, questionSession, null, AssetSearchScope.NONE, new ConversationPolicy(() -> "required"));
     }
 
     public AgentToolContext {
@@ -67,6 +68,12 @@ public record AgentToolContext(
         private boolean memoryEnabled = true;
         private String initialCanvasId;
         private AssetSearchScope searchGrant = AssetSearchScope.NONE;
+        private ConversationPolicy policy = new ConversationPolicy(() -> "required");
+
+        public Builder policy(ConversationPolicy policy) {
+            this.policy = Objects.requireNonNull(policy);
+            return this;
+        }
 
         public Builder searchGrant(AssetSearchScope grant) {
             this.searchGrant = Objects.requireNonNull(grant);
@@ -127,7 +134,8 @@ public record AgentToolContext(
                     canvasSession,
                     questionSession,
                     activeToolCallIdSupplier,
-                    searchGrant
+                    searchGrant,
+                    policy
             );
         }
     }

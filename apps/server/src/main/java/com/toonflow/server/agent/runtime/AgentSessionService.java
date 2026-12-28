@@ -112,6 +112,7 @@ public class AgentSessionService {
         session.setProviderId(blankToNull(providerId));
         session.setModelId(blankToNull(modelId));
         session.setThinkingLevel(normalizeThinkingLevel(thinkingLevel));
+        session.setApprovalMode("required");
         session.setStatus("idle");
         session.setStats(objectMapper.createObjectNode());
         session.setMetadata(objectMapper.createObjectNode());
@@ -136,7 +137,8 @@ public class AgentSessionService {
                     toSessionFile(session.getId()),
                     normalizeSessionName(session.getName()),
                     session.getUpdatedAt() != null ? session.getUpdatedAt() : session.getCreatedAt(),
-                    session.getMessageCount() == null ? 0 : session.getMessageCount()));
+                    session.getMessageCount() == null ? 0 : session.getMessageCount(),
+                    session.getApprovalMode()));
         }
         return result;
     }
@@ -151,6 +153,25 @@ public class AgentSessionService {
                 .eq(AgentSession::getParentSessionId, session.getId())
                 .orderByAsc(AgentSession::getCreatedAt));
         return buildSessionDetail(session, messages, children);
+    }
+
+    /** 只有本人主对话能选择模式。子助手在执行时只读取主对话的选择。 */
+    @Transactional
+    public String approvalMode(long userId, long projectId, String sessionFile, String requested) {
+        AgentSession session = requireOwnedSession(userId, projectId, sessionFile);
+        if (session.getParentSessionId() != null) throw new BusinessException(400, "请在主对话中操作", null);
+        if (requested == null) return session.getApprovalMode();
+        if (!Set.of("required", "autonomous").contains(requested)) {
+            throw new BusinessException(400, "审批模式无效", null);
+        }
+        int changed = sessionMapper.update(null, new LambdaUpdateWrapper<AgentSession>()
+                .eq(AgentSession::getId, session.getId())
+                .eq(AgentSession::getUserId, userId)
+                .eq(AgentSession::getProjectId, projectId)
+                .isNull(AgentSession::getParentSessionId)
+                .set(AgentSession::getApprovalMode, requested));
+        if (changed != 1) throw new BusinessException(404, "会话不存在", null);
+        return requested;
     }
 
     /** 重命名会话，返回 { name } 与原 PATCH /api/agent/rename 保持一致。 */
@@ -174,6 +195,12 @@ public class AgentSessionService {
     /** 追加一条会话消息并同步更新会话计数、默认标题与模型元数据。 */
     @Transactional
     public AgentMessage appendMessage(long userId, long projectId, String sessionFile, AppendMessageCommand command) {
+        return appendMessage(userId, projectId, sessionFile, command, false);
+    }
+
+    @Transactional
+    public AgentMessage appendMessage(long userId, long projectId, String sessionFile, AppendMessageCommand command,
+                                      boolean privateText) {
         if (command == null || command.role() == null || !VALID_ROLES.contains(command.role())) {
             throw new BusinessException(400, "消息角色无效", null);
         }
@@ -199,6 +226,7 @@ public class AgentSessionService {
         message.setUsage(command.usage());
         message.setErrorMessage(blankToNull(command.errorMessage()));
         message.setDeleted(false);
+        message.setPrivateText(privateText);
         message.setCreatedAt(now);
         messageMapper.insert(message);
 
@@ -337,7 +365,8 @@ public class AgentSessionService {
 
     /** 将会话历史消息转换为 AgentScope {@link Msg} 列表（完整还原工具调用与工具结果，避免跨轮失忆）。 */
     public List<Msg> loadHistoryAsMsgs(long userId, long projectId, String sessionFile) {
-        return toAgentMsgs(loadHistory(userId, projectId, sessionFile), Long.MAX_VALUE, objectMapper);
+        var visible = loadHistory(userId, projectId, sessionFile).stream().filter(item -> !item.isPrivateText()).toList();
+        return toAgentMsgs(visible, Long.MAX_VALUE, objectMapper);
     }
 
     /**
@@ -649,7 +678,10 @@ public class AgentSessionService {
                 session.getThinkingLevel(),
                 session.getParentSessionId() == null ? null : toSessionFile(session.getParentSessionId()),
                 subAgents,
-                "running".equals(session.getStatus()));
+                "running".equals(session.getStatus()),
+                session.getParentSessionId() == null ? session.getApprovalMode()
+                        : requireOwnedSession(session.getUserId(), session.getProjectId(),
+                                toSessionFile(session.getParentSessionId())).getApprovalMode());
     }
 
     private static ContextUsage extractContextUsage(JsonNode statsNode) {
@@ -752,7 +784,8 @@ public class AgentSessionService {
             String file,
             String name,
             OffsetDateTime modified,
-            int messageCount) {
+            int messageCount,
+            String approvalMode) {
     }
 
     public record RenameResult(String name) {
@@ -818,6 +851,7 @@ public class AgentSessionService {
             String thinkingLevel,
             String parentFile,
             List<SubAgentView> subAgents,
-            boolean running) {
+            boolean running,
+            String approvalMode) {
     }
 }
