@@ -1,0 +1,63 @@
+# 从剪辑草稿导出成片
+
+适用 #119、#120。先按 [剪辑草稿](117-timeline.md) 保存整个画布，取得文件身份和新版本。导出不会发起模型请求。下面的示例使用该文中的 4 秒草稿，实际请求以保存后读取的字段值为准。
+
+## 提交与重试
+
+`POST /api/compositions`，`Idempotency-Key: book-cut-2`。响应使用标准 `ApiResponse.data`。
+
+```json
+{
+  "projectId":8, "canvasPath":"book.json", "canvasFileId":"canvas-id", "canvasRevision":"9",
+  "editorNodeId":"cut", "name":"剪辑器 · 成片", "idempotencyKey":"book-cut-2",
+  "clips":[{"id":"v1","sourceCanvasId":"canvas-id","sourceNodeId":"shot","startMs":0,"trimStartMs":500,"durationMs":4000,"volume":100,"muted":false,"adoptedVersion":1}],
+  "audio":[{"id":"a1","trackId":"voice","sourceCanvasId":"canvas-id","sourceNodeId":"line","startMs":1000,"durationMs":2000,"volume":0.8,"fadeInMs":100,"fadeOutMs":100,"muted":false}],
+  "subtitles":[{"id":"s1","text":"归来","startMs":1000,"durationMs":2000}],
+  "output":{"format":"mp4","width":1280,"height":720,"fps":25},
+  "durationMs":4000
+}
+```
+
+- `clips` 至少一段，音频和字幕可为空数组。时间为整数毫秒。视频起点为时间轴位置，`trimStartMs` 为源起点。视频音量 0–100，音轨音量 0–1（按百分数乘 10 取整后除 1000），静音传 0。总时长包含末尾音频和字幕。
+- 已采用的生成作品还须传入对应片段的 `assetId`。画布持有的输出省略该字段。服务端以保存的剪辑器、输入连线和已采用版本为准，逐项核对片段及设置。输出为 1280×720 或 1920×1080 的 MP4，24、25 或 30 fps。
+- 响应丢失时原样重发同一请求和键，返回同一作业且 `replayed=true`。已提交的作业不要求画布仍停在提交版本。更改请求须用新键，主动再导出先读取当前版本。成员失权不再可查或重放。版本冲突或幂等键冲突返回 409。
+- 主助手和剪辑后期师用 `getVideoEditorDraft` 取得版本。仅在获准执行时调用 `composeVideo({editorId,expectedFileId,expectedRevision,name?,idempotencyKey?})`，使用当前绑定画布和同一套导出规则。可用 `getComposition({jobId})` 查询和 `cancelComposition({jobId})` 取消。不能提交原件标识、临时地址或任意时间轴。
+
+## 状态与交付
+
+`GET /api/compositions/{jobId}` 查询，`POST /api/compositions/{jobId}/cancel` 取消。状态为 `queued`、`running`、`succeeded`、`failed`、`cancelled`，取消与完成相遇时以返回终态为准。只有成功会交付。成功响应的关键字段如下。
+
+```json
+{
+  "id":"job-id","projectId":8,"createdBy":12,"status":"succeeded","replayed":false,
+  "idempotencyKey":"book-cut-2","outputAssetId":"history-id",
+  "result":{"assetId":"history-id","exportedNodeId":"video-id","canvasRevision":"11",
+    "canvasPath":"book.json","canvasFileId":"canvas-id","durationMs":4000,
+    "width":1280,"height":720,"fps":25,"format":"mp4"}
+}
+```
+
+服务器在提交时固定输入和时间轴，在成功事务中向原画布的最新内容追加独立的 `videoNode`。客户端重载已保存版本并定位 `result.exportedNodeId`，不能补造节点、覆盖未保存修改或复活已删除节点。节点位于剪辑器右侧，无预览连线。节点数据示例如下。
+
+```json
+{"label":"剪辑器 · 成片","origin":"composed","composedFromEditorId":"cut","exportJobId":"job-id",
+ "outputs":{"video":{"dataType":"VIDEO","value":{"url":"assets/canvas-media/media-id","mimeType":"video/mp4","durationMs":4000}}}}
+```
+
+## 历史与副本
+
+`GET /api/asset-library/generation-history?projectId=8&mediaType=video&origin=composed&page=0&size=36`。省略项目时查本人可访问的全部项目。来源支持 `composed` 和 `generated`，省略时查全部。详情用 `GET /api/asset-library/generation-history/{id}`。
+
+```json
+{
+  "id":"history-id","version":1,"projectId":8,"projectName":"归来","creator":"director",
+  "assistant":false,"displayName":"剪辑器 · 成片","mediaType":"video","mimeType":"video/mp4",
+  "origin":"composed","generatedAt":"2026-12-28T10:30:00Z","exportedAt":"2026-12-28T10:30:00Z",
+  "width":1280,"height":720,"fps":25,"format":"mp4","durationMs":4000,"sizeBytes":240000,"hasThumbnail":true,
+  "canvasPath":"book.json","canvasFileId":"canvas-id","exportedNodeId":"video-id","sourceEditorNodeId":"cut",
+  "canLocateOnCanvas":true,"canOpenEditor":true,"canDelete":true,
+  "originalPrompt":null,"modelLabel":null,"parameters":{},"mentions":null,"references":[],"canRestore":false
+}
+```
+
+原视频与原剪辑器的定位分别核验，删除其中一个不会使另一个失效。打开剪辑器读取当前草稿。播放与下载沿用 `/api/asset-library/assets/{id}/raw`。放入画布沿用选材预检与确认，仅传 `sources:[{id,version}]`，不传 `draft`。个人保存项独立授权，不能通过个人副本定位原项目。删除历史须按现有流程确认，其他合法副本继续可用。
