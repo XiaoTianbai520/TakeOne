@@ -40,6 +40,31 @@ function startStaticServer() {
   });
 }
 
+async function verifyVideoSwitch(page, snapshot) {
+  const titles = ["直接导出成片", "历史重新添加成片"];
+  const nodes = titles.map((label, index) => ({
+    id: "film" + index, type: "videoNode", position: { x: 100 + 420 * index, y: 120 },
+    data: { label, origin: "composed", outputs: { video: { dataType: "VIDEO", value: {
+      url: "assets/canvas-media/film" + index, mimeType: "video/mp4", durationMs: 2000,
+    } } } },
+  }));
+  snapshot.text = JSON.stringify({ toonflowCanvas: true, nodes, edges: [], viewport: { x: 0, y: 0, zoom: 1 } });
+  await page.route(url => url.pathname.endsWith("/files/read") && url.searchParams.get("path")?.startsWith("assets/canvas-media/"),
+    route => route.fulfill({ contentType: "video/mp4", body: Buffer.alloc(0) }));
+  await page.reload();
+  const prompt = title => page.getByRole("region", { name: title + " 视频提示词面板", exact: true })
+    .getByRole("textbox", { name: "视频提示词", exact: true });
+  for (const title of titles) {
+    await page.getByRole("heading", { name: title, exact: true }).click();
+    await expect(prompt(title)).toHaveValue("");
+    await prompt(title).fill("续写 " + title);
+    await expect(page.getByText("已保存", { exact: true })).toBeVisible();
+  }
+  await page.getByRole("heading", { name: titles[0], exact: true }).click();
+  await expect(prompt(titles[0])).toHaveValue("续写 " + titles[0]);
+  expect(JSON.parse(snapshot.text).nodes.map(n => n.data.prompt)).toEqual(titles.map(title => "续写 " + title));
+}
+
 async function verifyTheme(browser, baseUrl, theme, width) {
   const height = width === 1280 ? 720 : 960;
   const page = await browser.newPage({viewport: {width, height}, reducedMotion: "reduce"});
@@ -223,6 +248,7 @@ async function verifyTheme(browser, baseUrl, theme, width) {
     await expect(library).toHaveCount(0);
     await expect(trigger).toBeFocused();
     expect(await geometry()).toEqual(before);
+    if (width === 1280) await verifyVideoSwitch(page, endpoints["/api/workspaces/files/read"]);
     expect(errors).toEqual([]);
   } finally {
     await page.close();

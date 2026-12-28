@@ -27,7 +27,7 @@ function groupSize(node: CanvasNode) {
   return { width: pixels(style?.width, 480), height: pixels(style?.height, 320) };
 }
 
-function flowNodes(nodes: CanvasNode[], selected: Set<string>) {
+function flowNodes(nodes: CanvasNode[], selected: Set<string>, measure: (node: CanvasNode) => FlowNode["measured"]) {
   // React Flow 需要父节点在前。排序不影响原文件顺序和组内坐标。
   const result: FlowNode[] = [];
   const index = new Map(nodes.map(node => [node.id, node]));
@@ -40,6 +40,7 @@ function flowNodes(nodes: CanvasNode[], selected: Set<string>) {
     result.push({
       id: node.id, type: "card", data: { node }, ariaLabel: label(node),
       position: node.position, parentId: node.parentNode, selected: selected.has(node.id),
+      measured: measure(node),
       style: node.type === "canvasGroup" ? groupSize(node) : undefined,
     });
   }
@@ -102,7 +103,11 @@ export function CanvasStage({ projectId }: { projectId: number }) {
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
   }, [edge, selected, document.nodes, edit]);
-  const nodes = useMemo(() => flowNodes(document.nodes, selected), [document.nodes, selected]);
+  const nodes = useMemo(() => flowNodes(document.nodes, selected, node => {
+    // 按下鼠标会先清除旧选择。保留未变节点的尺寸，避免重新测量时隐藏松开鼠标的目标。
+    const current = flow.getInternalNode(node.id);
+    return current?.data.node === node ? current.measured : undefined;
+  }), [document.nodes, selected, flow]);
   const [dragging, setDragging] = useState<Set<string>>();
   const highlight = useSettings().general?.canvasEdgeColorMode !== "none" ? dragging ?? selected : undefined;
   const edges = useMemo(() => {
