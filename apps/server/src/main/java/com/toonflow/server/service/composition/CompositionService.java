@@ -254,21 +254,17 @@ public class CompositionService {
     /** 启动恢复：上次进程退出时遗留的 queued/running 作业标记为 failed(INTERRUPTED)，并清理其临时目录与 staging 对象。 */
     public void recoverOnStartup() {
         List<JobRow> stale = repository.findJobsByStatuses(List.of("queued", "running"));
-        boolean released = false;
         for (JobRow job : stale) {
             try {
                 int updated = markFailedAndRelease(job.id(), "INTERRUPTED", "服务重启导致合成作业中断，请重新提交");
                 if (updated > 0) {
                     cleanupAttempt(job.id());
-                    released = true;
                 }
             } catch (RuntimeException exception) {
                 log.warn("composition recovery failed for job {}: {}", job.id(), exception.getClass().getSimpleName());
             }
         }
-        if (released) {
-            inputGuard.cleanupEligibleObjects();
-        }
+        cleanupOutputs(null);
     }
 
     @PreDestroy
@@ -305,7 +301,6 @@ public class CompositionService {
         ActiveJob active = new ActiveJob();
         activeJobs.put(jobId, active);
         Path workDir = properties.workDirPath().resolve(jobId);
-        List<String> writtenKeys = new ArrayList<>();
         try {
             if (repository.markRunning(jobId, now()) == 0) {
                 return;
@@ -397,17 +392,14 @@ public class CompositionService {
             String originalKey = StorageObjectKeys.original("project", null, job.projectId(), assetUuid, 1L);
             String thumbnailKey = StorageObjectKeys.thumbnail("project", null, job.projectId(), assetUuid, 1L);
             String previewKey = StorageObjectKeys.preview("project", null, job.projectId(), assetUuid, 1L);
-            if (cancelledOrNotRunning(jobId, active)) {
+            if (active.isAborted() || !repository.reserveOutputs(jobId, assetId, originalKey, thumbnailKey, previewKey)) {
                 return;
             }
             try (InputStream in = Files.newInputStream(outputFile)) {
                 storage.put(originalKey, in, sizeBytes, mimeType);
             }
-            writtenKeys.add(originalKey);
             storage.putBytes(thumbnailKey, Files.readAllBytes(thumbnailFile), "image/jpeg");
-            writtenKeys.add(thumbnailKey);
             storage.putBytes(previewKey, Files.readAllBytes(previewFile), "image/jpeg");
-            writtenKeys.add(previewKey);
 
             // 7) 成功：作业终态切换与成片素材登记在同一事务内完成；被取消/中断则不登记并清理已写对象。
             String displayName = CompositionRequestParser.displayName(spec);
@@ -425,7 +417,7 @@ public class CompositionService {
                     "video", displayName, mimeType, sizeBytes, originalKey, thumbnailKey, previewKey, sha256,
                     actualWidth, actualHeight, actualDurationMs, null, "[]", false, "ready", 1L, job.createdBy(),
                     now, now, jobId, writeJson(metadata), 0);
-            Boolean committed = transactionTemplate.execute(status -> {
+            transactionTemplate.executeWithoutResult(status -> {
                 if (!repository.lockProject(job.projectId())) {
                     throw new CompositionFailure("FORBIDDEN_ROLE", "项目已不存在，未写入成片");
                 }
@@ -434,7 +426,7 @@ public class CompositionService {
                 } catch (BusinessException denied) {
                     throw new CompositionFailure("FORBIDDEN_ROLE", "已失去项目权限，未写入成片");
                 }
-                if (!repository.lockRunning(jobId)) return false;
+                if (!repository.lockRunning(jobId)) return;
                 try {
                     canvas.publish(spec, assetRow, delivery);
                 } catch (IOException | BusinessException failure) {
@@ -445,36 +437,15 @@ public class CompositionService {
                     throw new CompositionFailure("WRITE_FAILED", "无法登记成片");
                 }
                 repository.releaseInputs(jobId, now);
-                return true;
+                repository.publishOutputs(jobId);
             });
-            if (Boolean.TRUE.equals(committed)) {
-                writtenKeys.clear();
-                // 终态释放后清理活跃期间被延迟的旧版本对象；清理失败保留登记，不影响成功结果。
-                inputGuard.cleanupEligibleObjects();
-            } else {
-                cleanupFinalObjects(writtenKeys);
-                writtenKeys.clear();
-            }
         } catch (CompositionFailure failure) {
-            cleanupFinalObjects(writtenKeys);
-            writtenKeys.clear();
-            if (!active.isAborted()) {
-                int failed = markFailedAndRelease(jobId, failure.code(), failure.getMessage());
-                if (failed > 0) {
-                    inputGuard.cleanupEligibleObjects();
-                }
-            }
+            if (!active.isAborted()) markFailedAndRelease(jobId, failure.code(), failure.getMessage());
         } catch (Exception exception) {
             log.warn("composition job {} failed unexpectedly: {}", jobId, exception.getClass().getSimpleName());
-            cleanupFinalObjects(writtenKeys);
-            writtenKeys.clear();
-            if (!active.isAborted()) {
-                int failed = markFailedAndRelease(jobId, "INTERNAL_ERROR", "合成过程发生内部错误，请稍后重试");
-                if (failed > 0) {
-                    inputGuard.cleanupEligibleObjects();
-                }
-            }
+            if (!active.isAborted()) markFailedAndRelease(jobId, "INTERNAL_ERROR", "合成过程发生内部错误，请稍后重试");
         } finally {
+            cleanupOutputs(jobId);
             deleteTree(workDir);
             deleteStaging(jobId);
             activeJobs.remove(jobId, active);
@@ -594,14 +565,13 @@ public class CompositionService {
         }
     }
 
-    private void cleanupFinalObjects(List<String> keys) {
-        for (String key : keys) {
-            try {
-                storage.delete(key);
-            } catch (RuntimeException exception) {
-                log.warn("composition object cleanup failed: {}", exception.getClass().getSimpleName());
-            }
+    private void cleanupOutputs(String jobId) {
+        try {
+            repository.releaseUnpublishedOutputs(jobId);
+        } catch (RuntimeException exception) {
+            log.warn("composition output release failed: {}", exception.getClass().getSimpleName());
         }
+        inputGuard.cleanupEligibleObjects();
     }
 
     private void cleanupAttempt(String jobId) {

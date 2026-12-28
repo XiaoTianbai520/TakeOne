@@ -7,6 +7,8 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.toonflow.server.service.asset.AssetRepository;
 import com.toonflow.server.service.asset.CanvasPlacementService;
+import com.toonflow.server.service.composition.CompositionInputGuard;
+import com.toonflow.server.service.composition.ExportFaults;
 import com.toonflow.server.storage.ObjectStorage;
 import com.toonflow.server.service.ffmpeg.FfmpegCatalog;
 import com.toonflow.server.service.ffmpeg.FfmpegExecuteService;
@@ -102,6 +104,44 @@ class ExportIntegrationTest extends AbstractServerIntegrationTest {
             }
             assertThat(System.nanoTime()).isLessThan(deadline);
             Thread.sleep(120);
+        }
+    }
+
+    @Test
+    void anUnacknowledgedPutAndFailedDeleteCanBeRetriedWithoutPublishing() throws Exception {
+        var canvas = ExportCanvas.create(creator, project, red);
+        var storage = bean(ObjectStorage.class);
+        try (var faults = new ExportFaults(this::bean, ExportFaults.Failure.PUT_AND_FIRST_DELETE)) {
+            var job = faults.worker.submit(userId(creator), canvas.request(), null);
+            faults.await();
+            assertThat(faults.lostReceipt).isTrue();
+            assertThat(faults.written).hasSize(1);
+            assertThat(await(job.id(), "failed").path("outputAssetId").asText("")).isEmpty();
+            assertThat(ExportCanvas.open(creator, project, canvas.path()).revision()).isEqualTo(canvas.revision());
+            assertThat(faults.failedDelete).isTrue();
+            bean(CompositionInputGuard.class).cleanupEligibleObjects();
+            assertThat(storage.exists(faults.written.getFirst())).isFalse();
+        }
+    }
+
+    @Test
+    void losingTheCommitReceiptCannotDeletePublishedFiles() throws Exception {
+        var canvas = ExportCanvas.create(creator, project, red);
+        var request = canvas.request();
+        var storage = bean(ObjectStorage.class);
+        try (var faults = new ExportFaults(this::bean, ExportFaults.Failure.COMMIT_RECEIPT)) {
+            var job = faults.worker.submit(userId(creator), request, null);
+            faults.await();
+            assertThat(faults.lostReceipt).isTrue();
+            assertThat(faults.written).hasSize(3);
+            var success = await(job.id(), "succeeded");
+            bean(CompositionInputGuard.class).cleanupEligibleObjects();
+            for (var key : faults.written) assertThat(storage.exists(key)).isTrue();
+            assertThat(download(creator, success.get("outputAssetId").asText()).statusCode()).isEqualTo(200);
+            var retry = ok(creator.request("POST", JOBS, request));
+            assertThat(retry.path("replayed").asBoolean()).isTrue();
+            assertThat(retry.get("id").asText()).isEqualTo(job.id());
+            assertThat(ExportCanvas.open(creator, project, canvas.path()).document().get("nodes")).hasSize(3);
         }
     }
 

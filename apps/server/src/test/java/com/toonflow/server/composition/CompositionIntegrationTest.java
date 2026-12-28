@@ -49,12 +49,12 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Stream;
 import javax.imageio.ImageIO;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.WebApplicationType;
 import org.springframework.boot.web.servlet.context.ServletWebServerApplicationContext;
@@ -235,7 +235,7 @@ class CompositionIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(replay.dataText("outputAssetId")).isEqualTo(outputId);
         assertThat(count("SELECT count(*) FROM composition_job")).isEqualTo(jobsBefore + 1);
         assertThat(count("SELECT count(*) FROM asset_item")).isEqualTo(assetsBefore + 1);
-        assertThat(count("SELECT count(*) FROM asset_item WHERE generation_task_id='" + jobId + "'")).isEqualTo(1);
+        assertThat(count("SELECT count(*) FROM asset_item WHERE generation_task_id=?", jobId)).isEqualTo(1);
 
         // 对象已真实写入 RustFS（原始成片 + 缩略图 + 预览各一个逻辑对象）。
         ObjectStorage storage = bean(ObjectStorage.class);
@@ -427,7 +427,7 @@ class CompositionIntegrationTest extends AbstractServerIntegrationTest {
         var forged = okBody.deepCopy();
         ((ObjectNode) forged.at("/audio/0")).put("assetId", projectVideo);
         assertThat(alice.request("POST", "/api/compositions", forged).status()).isEqualTo(400);
-        assertThat(count("SELECT count(*) FROM composition_job WHERE idempotency_key LIKE 'comp-%" + marker + "'")).isZero();
+        assertThat(count("SELECT count(*) FROM composition_job WHERE idempotency_key LIKE ?", "comp-%" + marker)).isZero();
 
         // 幂等键冲突只在当前仍获授权的同一项目中告知原作业号。
         TestHttp.Response first = alice.request("POST", "/api/compositions", okBody);
@@ -441,7 +441,8 @@ class CompositionIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(conflict.errorCode()).isEqualTo("IDEMPOTENCY_CONFLICT");
         assertThat(conflict.data().path("jobId").asText()).isEqualTo(firstId);
         assertThat(conflict.data().path("outputAssetId").asText()).isEqualTo(firstOutput);
-        assertThat(count("SELECT count(*) FROM composition_job WHERE created_by=" + aliceId + " AND idempotency_key='comp-conflict-" + marker + "'")).isEqualTo(1);
+        assertThat(count("SELECT count(*) FROM composition_job WHERE created_by=? AND idempotency_key=?",
+                aliceId, "comp-conflict-" + marker)).isEqualTo(1);
 
         // 并发重复提交同键同体：只产生一个作业与一个成片。
         String raceKey = "comp-race-" + marker;
@@ -475,8 +476,8 @@ class CompositionIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(raceIds).hasSize(1);
         String raceId = raceIds.iterator().next();
         JsonNode raceDone = awaitJob(alice, raceId, 60_000, "succeeded");
-        assertThat(count("SELECT count(*) FROM composition_job WHERE idempotency_key='" + raceKey + "'")).isEqualTo(1);
-        assertThat(count("SELECT count(*) FROM asset_item WHERE generation_task_id='" + raceId + "'")).isEqualTo(1);
+        assertThat(count("SELECT count(*) FROM composition_job WHERE idempotency_key=?", raceKey)).isEqualTo(1);
+        assertThat(count("SELECT count(*) FROM asset_item WHERE generation_task_id=?", raceId)).isEqualTo(1);
         JsonNode raceAsset = alice.request("GET", "/api/asset-library/assets/" + raceDone.path("outputAssetId").asText(), null).data();
         assertThat(raceAsset.path("origin").asText()).isEqualTo("composed");
 
@@ -571,7 +572,7 @@ class CompositionIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(ExportCanvas.open(alice, projectId, damaged.path()).revision()).isEqualTo(damaged.revision());
         assertThat(listKeys(storage, "compositions/attempts/" + badJobId + "/")).isEmpty();
         assertThat(Files.exists(WORK_DIR.resolve(badJobId))).as("失败任务必须清理临时目录").isFalse();
-        assertThat(count("SELECT count(*) FROM asset_item WHERE generation_task_id='" + badJobId + "'")).isEqualTo(0);
+        assertThat(count("SELECT count(*) FROM asset_item WHERE generation_task_id=?", badJobId)).isEqualTo(0);
 
         String rawBase = "http://127.0.0.1:" + port;
         HttpResult priorRedirect = raw(bob, "GET", rawBase + "/api/asset-library/assets/" + priorAssetId + "/content?download=1", null, null, Map.of());
@@ -627,7 +628,7 @@ class CompositionIntegrationTest extends AbstractServerIntegrationTest {
 
         Thread.sleep(300);
         ObjectStorage storage = bean(ObjectStorage.class);
-        assertThat(count("SELECT count(*) FROM asset_item WHERE generation_task_id='" + jobId + "'")).isEqualTo(0);
+        assertThat(count("SELECT count(*) FROM asset_item WHERE generation_task_id=?", jobId)).isEqualTo(0);
         assertThat(listKeys(storage, "compositions/attempts/" + jobId + "/")).isEmpty();
         assertThat(Files.exists(WORK_DIR.resolve(jobId))).as("取消任务必须清理临时目录").isFalse();
 
@@ -662,27 +663,27 @@ class CompositionIntegrationTest extends AbstractServerIntegrationTest {
         Files.createDirectories(partialDir);
         Files.writeString(partialDir.resolve("partial.tmp"), "partial");
         String key = "comp-stale-" + marker;
-        sql(statement -> {
-            try {
-                statement.executeUpdate("INSERT INTO composition_job (id, project_id, created_by, idempotency_key, request_hash, status, request_json, created_at, started_at, updated_at) VALUES ('"
-                        + fakeJobId + "', " + projectId + ", " + aliceId + ", '" + key + "', '" + "0".repeat(64)
-                        + "', 'running', '{\"clips\":[]}'::jsonb, now() - interval '2 minutes', now() - interval '1 minute', now() - interval '1 minute')");
-            } catch (Exception exception) {
-                throw new RuntimeException(exception);
-            }
-        });
+        var jdbc = bean(JdbcTemplate.class);
+        jdbc.update("""
+                INSERT INTO composition_job (id,project_id,created_by,idempotency_key,request_hash,status,request_json,
+                    created_at,started_at,updated_at)
+                VALUES (?,?,?,?,?,'running','{"clips":[]}'::jsonb,now()-interval '2 minutes',now()-interval '1 minute',now())
+                """, fakeJobId, projectId, aliceId, key, "0".repeat(64));
+        var abandoned = com.toonflow.server.storage.StorageObjectKeys.original("project", null, projectId,
+                UUID.fromString(fakeAssetId), 1);
+        jdbc.update("""
+                INSERT INTO composition_output_attempt(job_id,asset_id,role,object_key) VALUES (?,?,'original',?)
+                """, fakeJobId, fakeAssetId, abandoned);
+        bean(ObjectStorage.class).putBytes(abandoned, "partial".getBytes(StandardCharsets.UTF_8), "video/mp4");
         long assetsBefore = count("SELECT count(*) FROM asset_item");
-        // 另一个历史成功任务的记录不应受启动恢复影响（用一个模拟的 succeeded 行验证）。
+        // 另一个历史成功任务的记录不应受启动恢复影响。
         String doneJobId = UUID.randomUUID().toString();
-        sql(statement -> {
-            try {
-                statement.executeUpdate("INSERT INTO composition_job (id, project_id, created_by, idempotency_key, request_hash, status, request_json, result_json, created_at, started_at, finished_at, updated_at) VALUES ('"
-                        + doneJobId + "', " + projectId + ", " + aliceId + ", 'comp-stale-done-" + marker + "', '" + "1".repeat(64)
-                        + "', 'succeeded', '{\"clips\":[]}'::jsonb, '{\"assetId\":\"" + fakeAssetId + "\"}'::jsonb, now() - interval '3 minutes', now() - interval '2 minutes', now() - interval '2 minutes', now() - interval '2 minutes')");
-            } catch (Exception exception) {
-                throw new RuntimeException(exception);
-            }
-        });
+        jdbc.update("""
+                INSERT INTO composition_job (id,project_id,created_by,idempotency_key,request_hash,status,request_json,
+                    result_json,created_at,started_at,finished_at,updated_at)
+                VALUES (?,?,?,?,?,'succeeded','{"clips":[]}'::jsonb,jsonb_build_object('assetId',?::text),
+                    now()-interval '3 minutes',now()-interval '2 minutes',now()-interval '2 minutes',now()-interval '2 minutes')
+                """, doneJobId, projectId, aliceId, "comp-stale-done-" + marker, "1".repeat(64), fakeAssetId);
 
         ConfigurableApplicationContext secondary = bootSecondaryContext(true);
         try {
@@ -706,6 +707,7 @@ class CompositionIntegrationTest extends AbstractServerIntegrationTest {
             // 残留的临时目录与 staging 对象均被清除；未登记任何新素材。
             assertThat(Files.exists(partialDir)).as("启动恢复需清理中断任务的本地临时目录").isFalse();
             assertThat(bean(ObjectStorage.class).exists(stagingKey)).isFalse();
+            assertThat(bean(ObjectStorage.class).exists(abandoned)).isFalse();
             assertThat(count("SELECT count(*) FROM asset_item")).isEqualTo(assetsBefore);
             assertThat(count("SELECT count(*) FROM composition_job WHERE status='running' OR status='queued'")).isEqualTo(0);
         } finally {
@@ -936,18 +938,8 @@ class CompositionIntegrationTest extends AbstractServerIntegrationTest {
         return java.net.URLEncoder.encode(value, StandardCharsets.UTF_8);
     }
 
-    private long count(String selectCountSql) throws java.sql.SQLException {
-        AtomicReference<Long> ref = new AtomicReference<>(0L);
-        sql(statement -> {
-            try (var rs = statement.executeQuery(selectCountSql)) {
-                if (rs.next()) {
-                    ref.set(rs.getLong(1));
-                }
-            } catch (java.sql.SQLException exception) {
-                throw new RuntimeException(exception);
-            }
-        });
-        return ref.get();
+    private long count(String sql, Object... args) {
+        return bean(JdbcTemplate.class).queryForObject(sql, Long.class, args);
     }
 
     private static long createProject(TestHttp owner, String name) throws Exception {

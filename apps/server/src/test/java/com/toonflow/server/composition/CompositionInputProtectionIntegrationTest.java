@@ -45,13 +45,13 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 import java.util.stream.Stream;
 import javax.imageio.ImageIO;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.springframework.jdbc.core.JdbcTemplate;
 
 /**
  * #53 合成输入版本与引用保护：真实 HTTP + 远程 PG 隔离 Schema + 真实 RustFS + 真实 FFmpeg。
@@ -193,10 +193,10 @@ class CompositionInputProtectionIntegrationTest extends AbstractServerIntegratio
             assertThat(assetRaw(alice, sourceId)).isEqualTo(newRedVideo);
             assertThat(bean(ObjectStorage.class).exists(oldKey)).as("旧输入对象在合成活跃期间不得被清理").isTrue();
             assertThat(bean(ObjectStorage.class).exists(copyV2.objectKey())).isTrue();
-            assertThat(queryString("SELECT object_key FROM composition_input WHERE job_id = '" + q(jobId)
-                    + "' AND asset_id = '" + mediaId(canvas) + "'")).isEqualTo(oldKey);
-            assertThat(queryLong("SELECT asset_version FROM composition_input WHERE job_id = '" + q(jobId)
-                    + "' AND asset_id = '" + mediaId(canvas) + "'")).isEqualTo(1L);
+            assertThat(queryString("SELECT object_key FROM composition_input WHERE job_id=? AND asset_id=?",
+                    jobId, mediaId(canvas))).isEqualTo(oldKey);
+            assertThat(queryLong("SELECT asset_version FROM composition_input WHERE job_id=? AND asset_id=?",
+                    jobId, mediaId(canvas))).isEqualTo(1L);
 
             // 更新幂等重放：不产生新版本、不重复写对象/重复登记延迟清理。
             int keysAfterUpdate = bean(ObjectStorage.class).list("assets/").size();
@@ -235,8 +235,7 @@ class CompositionInputProtectionIntegrationTest extends AbstractServerIntegratio
             assertThat(bean(ObjectStorage.class).exists(copyV2.objectKey())).isTrue();
             assertThat(assetRaw(alice, copyId)).isEqualTo(newRedVideo);
             assertThat(bean(AssetRepository.class).findAsset(copyId).sha256()).isEqualTo(sha256(newRedVideo));
-            assertThat(queryLong("SELECT count(*) FROM composition_input WHERE job_id = '" + q(jobId)
-                    + "' AND released_at IS NOT NULL")).isEqualTo(1L);
+            assertThat(queryLong("SELECT count(*) FROM composition_input WHERE job_id=? AND released_at IS NOT NULL", jobId)).isEqualTo(1L);
 
             // 幂等重试不重复建作业/重复写对象。
             int allObjectsBefore = bean(ObjectStorage.class).list("assets/").size();
@@ -247,11 +246,11 @@ class CompositionInputProtectionIntegrationTest extends AbstractServerIntegratio
             assertThat(replay.dataText("status")).isEqualTo("succeeded");
             assertThat(replay.dataText("outputAssetId")).isEqualTo(outputId);
             assertThat(bean(ObjectStorage.class).list("assets/")).hasSize(allObjectsBefore);
-            assertThat(count("SELECT count(*) FROM composition_job WHERE idempotency_key = 'prot-success-" + m + "'"))
+            assertThat(queryLong("SELECT count(*) FROM composition_job WHERE idempotency_key=?", "prot-success-" + m))
                     .isEqualTo(1L);
-            assertThat(count("SELECT count(*) FROM composition_input WHERE job_id = '" + q(jobId) + "'"))
+            assertThat(queryLong("SELECT count(*) FROM composition_input WHERE job_id=?", jobId))
                     .isEqualTo(1L);
-            assertThat(count("SELECT count(*) FROM asset_item WHERE generation_task_id = '" + q(jobId) + "'"))
+            assertThat(queryLong("SELECT count(*) FROM asset_item WHERE generation_task_id=?", jobId))
                     .isEqualTo(1L);
         } finally {
             releaseBlockerQuietly(blockerId);
@@ -353,10 +352,11 @@ class CompositionInputProtectionIntegrationTest extends AbstractServerIntegratio
             // 测试连接持有删除确认令牌行锁，使确认删除在事务中暂停，制造“检查后-修改前”窗口。
             lockConnection = remoteInstance().open();
             lockConnection.setAutoCommit(false);
-            try (Statement statement = lockConnection.createStatement()) {
-                statement.execute("SET search_path TO " + schema);
-                try (ResultSet rs = statement.executeQuery(
-                        "SELECT token FROM asset_delete_confirmation WHERE token = '" + q(token) + "' FOR UPDATE")) {
+            lockConnection.setSchema(schema);
+            try (var statement = lockConnection.prepareStatement(
+                    "SELECT token FROM asset_delete_confirmation WHERE token=? FOR UPDATE")) {
+                statement.setString(1, token);
+                try (ResultSet rs = statement.executeQuery()) {
                     assertThat(rs.next()).isTrue();
                 }
             }
@@ -404,8 +404,8 @@ class CompositionInputProtectionIntegrationTest extends AbstractServerIntegratio
                     .as("删除先获得行锁并提交后，并发合成提交不得再接受已删除素材: " + submitted.raw())
                     .isIn(404, 409);
             assertThat(submitted.status()).as("不得出现删除与合成同时成功绕过引用保护").isNotEqualTo(200);
-            assertThat(count("SELECT count(*) FROM composition_input WHERE asset_id = '" + copyId + "'")).isZero();
-            assertThat(count("SELECT count(*) FROM composition_job WHERE idempotency_key='prot-race-del-" + m + "'"))
+            assertThat(queryLong("SELECT count(*) FROM composition_input WHERE asset_id=?", copyId)).isZero();
+            assertThat(queryLong("SELECT count(*) FROM composition_job WHERE idempotency_key=?", "prot-race-del-" + m))
                     .isZero();
             assertThat(alice.request("GET", "/api/asset-library/assets/" + copyId, null).status()).isEqualTo(404);
             assertThat(ExportCanvas.open(alice, projectId, canvas.path()).document().path("nodes")).hasSize(1);
@@ -445,8 +445,8 @@ class CompositionInputProtectionIntegrationTest extends AbstractServerIntegratio
             // 表级 SHARE 锁允许 SELECT、阻塞 INSERT（composition_job），暂停提交事务但不阻塞更新。
             gate = remoteInstance().open();
             gate.setAutoCommit(false);
+            gate.setSchema(schema);
             try (Statement statement = gate.createStatement()) {
-                statement.execute("SET search_path TO " + schema);
                 statement.execute("LOCK TABLE composition_job IN SHARE MODE");
             }
             TestHttp submitClient = loggedIn(aliceName);
@@ -479,8 +479,8 @@ class CompositionInputProtectionIntegrationTest extends AbstractServerIntegratio
             // 更新提交后旧对象仍必须存在，供已提交快照在排队/运行时读取。
             assertThat(bean(ObjectStorage.class).exists(oldKey))
                     .as("并发更新不得清理已提交合成作业仍引用的旧对象").isTrue();
-            assertThat(queryString("SELECT object_key FROM composition_input WHERE job_id = '" + q(jobId)
-                    + "' AND asset_id = '" + mediaId(canvas) + "'")).isEqualTo(oldKey);
+            assertThat(queryString("SELECT object_key FROM composition_input WHERE job_id=? AND asset_id=?",
+                    jobId, mediaId(canvas))).isEqualTo(oldKey);
 
             releaseCanvasSource(canvas, oldKey);
             releaseBlocker(blockerId, m);
@@ -536,8 +536,7 @@ class CompositionInputProtectionIntegrationTest extends AbstractServerIntegratio
             assertThat(cancelled.dataText("status")).isEqualTo("cancelled");
             awaitTrue("取消终态应清理旧对象", 20_000,
                     () -> !bean(ObjectStorage.class).exists(oldKey));
-            assertThat(queryLong("SELECT count(*) FROM composition_input WHERE job_id = '" + q(jobId)
-                    + "' AND released_at IS NOT NULL")).isEqualTo(1L);
+            assertThat(queryLong("SELECT count(*) FROM composition_input WHERE job_id=? AND released_at IS NOT NULL", jobId)).isEqualTo(1L);
 
             // 幂等取消与同键重提：不重复作业、不重复清理/写入。
             TestHttp.Response cancelAgain = alice.request("POST", "/api/compositions/" + jobId + "/cancel", null);
@@ -550,9 +549,9 @@ class CompositionInputProtectionIntegrationTest extends AbstractServerIntegratio
             assertThat(replay.data().path("replayed").asBoolean()).isTrue();
             assertThat(replay.dataText("status")).isEqualTo("cancelled");
             assertThat(bean(ObjectStorage.class).list("assets/")).hasSize(objectsBefore);
-            assertThat(count("SELECT count(*) FROM composition_job WHERE idempotency_key = 'prot-cancel-" + m + "'"))
+            assertThat(queryLong("SELECT count(*) FROM composition_job WHERE idempotency_key=?", "prot-cancel-" + m))
                     .isEqualTo(1L);
-            assertThat(count("SELECT count(*) FROM asset_item WHERE generation_task_id = '" + q(jobId) + "'"))
+            assertThat(queryLong("SELECT count(*) FROM asset_item WHERE generation_task_id=?", jobId))
                     .isZero();
             assertThat(assetRaw(alice, copyId)).isEqualTo(newRedVideo);
 
@@ -601,8 +600,7 @@ class CompositionInputProtectionIntegrationTest extends AbstractServerIntegratio
             assertThat(done.path("outputAssetId").isNull() || done.path("outputAssetId").isMissingNode()).isTrue();
             awaitTrue("失败终态应清理旧对象", 20_000,
                     () -> !bean(ObjectStorage.class).exists(oldKey));
-            assertThat(queryLong("SELECT count(*) FROM composition_input WHERE job_id = '" + q(jobId)
-                    + "' AND released_at IS NOT NULL")).isEqualTo(1L);
+            assertThat(queryLong("SELECT count(*) FROM composition_input WHERE job_id=? AND released_at IS NOT NULL", jobId)).isEqualTo(1L);
             assertThat(assetRaw(alice, copyId)).isEqualTo(newRedVideo);
 
             TestHttp.Response pre = alice.request("POST",
@@ -657,9 +655,8 @@ class CompositionInputProtectionIntegrationTest extends AbstractServerIntegratio
                 assertThat(done.path("errorCode").asText()).as(done.toString())
                         .isEqualTo(job == first ? "WRITE_FAILED" : "FORBIDDEN_ROLE");
                 assertThat(done.path("outputAssetId").asText("")).isEmpty();
-                assertThat(count("SELECT count(*) FROM asset_item WHERE generation_task_id='" + id + "'")).isZero();
-                assertThat(count("SELECT count(*) FROM composition_input WHERE job_id='" + id
-                        + "' AND released_at IS NOT NULL")).isOne();
+                assertThat(queryLong("SELECT count(*) FROM asset_item WHERE generation_task_id=?", id)).isZero();
+                assertThat(queryLong("SELECT count(*) FROM composition_input WHERE job_id=? AND released_at IS NOT NULL", id)).isOne();
             }
             assertThat(ExportCanvas.open(alice, pid, ownerCanvas.path()).document().get("nodes")).isEmpty();
             assertThat(ExportCanvas.open(alice, pid, memberCanvas.path()).revision()).isEqualTo(memberCanvas.revision());
@@ -806,12 +803,12 @@ class CompositionInputProtectionIntegrationTest extends AbstractServerIntegratio
         canvas.document().withArray("edges").removeAll();
         canvas.document().withArray("nodes").remove(1);
         assertThat(canvas.save().draft().path("videoClips")).isEmpty();
-        var jdbc = bean(org.springframework.jdbc.core.JdbcTemplate.class);
+        var jdbc = bean(JdbcTemplate.class);
         jdbc.update("UPDATE canvas_timeline_pin SET undo_until=now() WHERE file_id=? AND undo_until IS NOT NULL",
                 canvas.fileId());
         jdbc.update("UPDATE canvas_media SET undo_until=now() WHERE file_id=? AND undo_until IS NOT NULL", canvas.fileId());
         bean(CanvasMedia.class).expire();
-        assertThat(queryLong("SELECT count(*) FROM canvas_media WHERE file_id='" + canvas.fileId() + "'")).isZero();
+        assertThat(queryLong("SELECT count(*) FROM canvas_media WHERE file_id=?", canvas.fileId())).isZero();
         bean(CompositionInputGuard.class).cleanupEligibleObjects();
         assertThat(bean(ObjectStorage.class).exists(oldKey)).as("作业单独保护输入").isTrue();
     }
@@ -893,40 +890,12 @@ class CompositionInputProtectionIntegrationTest extends AbstractServerIntegratio
 
     // ------------------------------------------------------------- DB / storage helpers
 
-    private static String q(String value) {
-        return value == null ? null : value.replace("'", "''");
+    private String queryString(String sql, Object... args) {
+        return bean(JdbcTemplate.class).queryForObject(sql, String.class, args);
     }
 
-    private long count(String selectCountSql) throws Exception {
-        return queryLong(selectCountSql);
-    }
-
-    private String queryString(String sqlText) throws Exception {
-        AtomicReference<String> holder = new AtomicReference<>();
-        sql(statement -> {
-            try (ResultSet rs = statement.executeQuery(sqlText)) {
-                if (rs.next()) {
-                    holder.set(rs.getString(1));
-                }
-            } catch (Exception exception) {
-                throw new IllegalStateException(exception);
-            }
-        });
-        return holder.get();
-    }
-
-    private long queryLong(String sqlText) throws Exception {
-        AtomicReference<Long> holder = new AtomicReference<>(0L);
-        sql(statement -> {
-            try (ResultSet rs = statement.executeQuery(sqlText)) {
-                if (rs.next()) {
-                    holder.set(rs.getLong(1));
-                }
-            } catch (Exception exception) {
-                throw new IllegalStateException(exception);
-            }
-        });
-        return holder.get();
+    private long queryLong(String sql, Object... args) {
+        return bean(JdbcTemplate.class).queryForObject(sql, Long.class, args);
     }
 
     /** 统计其它连接中当前处于锁等待且语句包含指定片段的会话数（仅用于并发测试编排）。 */
