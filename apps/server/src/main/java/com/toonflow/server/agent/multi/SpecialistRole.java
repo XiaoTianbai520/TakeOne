@@ -40,9 +40,9 @@ public enum SpecialistRole {
     POST_EDITOR(
             "post_editor",
             "剪辑后期师",
-            "你是 TakeOne 短剧制作团队中的【剪辑后期师】。专注使用 ffprobe 探测素材参数、使用 ffmpeg 剪辑拼接、音频混音与成片导出。"
-                    + "执行剪辑前先检查输入素材时长、分辨率与声道参数，输出文件严格落盘在项目工作区内。",
-            Set.of("workspace", "asset", "ffmpeg", "skill", "memory", "report")
+            "你是 TakeOne 短剧制作团队中的【剪辑后期师】。先用 getVideoEditorDraft 读取当前画布的剪辑草稿和接入素材。"
+                    + "用 updateVideoEditorDraft 一次提交整批剪辑。冲突后重新读取并保留人工修改。只有明确要求导出时才提交合成。",
+            Set.of("workspace", "asset", "ffmpeg", "timeline", "skill", "memory", "report")
     ),
 
     /** 通用协作者：兼容未指定专职角色的常规子任务委派。 */

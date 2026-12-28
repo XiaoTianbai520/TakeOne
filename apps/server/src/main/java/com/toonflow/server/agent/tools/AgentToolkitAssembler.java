@@ -119,6 +119,7 @@ public class AgentToolkitAssembler {
             toolkit.registerTool(canvasToolkit);
             toolkit.registerTool(new StoryboardToolkit(context, workspaceFileService, search, objectMapper,
                     mediaEngine, mediaTaskService, authGate));
+            toolkit.registerTool(new TimelineToolkit(context, workspaceFileService, search, objectMapper));
             toolkit.registerTool(new SubjectToolkit(context, workspaceFileService, search, objectMapper, authGate));
             if (dynamicNodeTools != null) {
                 for (CanvasToolkit.DynamicNodeToolSpec spec : dynamicNodeTools) {
@@ -171,6 +172,9 @@ public class AgentToolkitAssembler {
         if (effectiveRole.allows("media")) {
             toolkit.registerTool(new MediaGenerationToolkit(
                 context, mediaEngine, mediaTaskService, authGate, objectMapper));
+        }
+        if (context.canvasSession() != null && (effectiveRole.allows("canvas") || effectiveRole.allows("timeline"))) {
+            toolkit.registerTool(new TimelineToolkit(context, workspaceFileService, search, objectMapper));
         }
         if (effectiveRole.allows("canvas") && context.canvasSession() != null) {
             CanvasToolkit canvasToolkit = new CanvasToolkit(context.canvasSession(), objectMapper,
