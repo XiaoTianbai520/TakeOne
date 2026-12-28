@@ -597,15 +597,15 @@ public class WorkspaceFileService {
 
     private byte[] prepareDraft(long pid, byte[] bytes, String kind, FileRow current, String encoding, boolean bound) {
         var document = "canvas".equals(kind) ? CanvasMedia.requireDocument(media.parse(bytes)) : null;
-        boolean editing = document != null && document.get("nodes").valueStream().anyMatch(
-                node -> CanvasConnections.EDITOR.equals(node.path("type").textValue()));
+        boolean editing = CanvasDraft.hasEditor(document);
         if (!editing && bound) return bytes;
         var previous = current != null && "canvas".equals(current.kind()) ? parseCanvas(current) : null;
-        if (!bound && CanvasDraft.initialized(previous)) throw conflictFor(current.logicalPath(), current);
+        if (current != null && !bound && (editing || CanvasDraft.hasEditor(previous))) {
+            throw conflictFor(current.logicalPath(), current);
+        }
         if (!editing) return bytes;
         media.completeTimelineDurations(pid, current == null ? null : current.id(), document);
-        CanvasDraft.prepare(document, previous);
-        if (current != null && !bound && CanvasDraft.initialized(document)) throw conflictFor(current.logicalPath(), current);
+        CanvasDraft.prepare(document, previous, media.emptyUndo(current == null ? null : current.id()));
         byte[] prepared = WorkspaceTextCodec.encode(document.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8), encoding);
         if (prepared.length > MAX_WRITE_BYTES) throw tooLarge();
         return prepared;

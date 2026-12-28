@@ -388,6 +388,61 @@ class TimelineIntegrationTest extends AbstractServerIntegrationTest {
 
 
     @Test
+    void undoingAnEmptyInputDisconnectRestoresOnlyItsEdgeAndDoesNotShiftDialogue() throws Exception {
+        String path = "empty-link.json";
+        var initial = place(path, red, blue, voice);
+        var graph = doc(initial);
+        var draft = draft(graph);
+        draft.withArray("videoClips").remove(0);
+        ((ObjectNode) draft.at("/audioClips/0")).put("linkedClipId", draft.at("/videoClips/0/id").asText())
+                .put("startTimeSec", 1).put("offsetFromLinkedSec", 1).put("trackId", "voice");
+        ok(write(path, initial, graph));
+        var saved = read(path);
+        var disconnected = doc(saved);
+        disconnected.withArray("edges").remove(0);
+        for (int i = 0; i < 2; i++) {
+            ok(write(path, read(path), disconnected));
+            ok(write(path, read(path), doc(saved)));
+            assertThat(doc(read(path))).isEqualTo(doc(saved));
+            assertThat(timeline(path).videos()).hasSize(1);
+            assertThat(timeline(path).audios().getFirst().startMs()).isEqualTo(1000);
+        }
+        ok(write(path, read(path), disconnected));
+        var fresh = doc(saved);
+        ((ObjectNode) fresh.at("/edges/0")).put("id", "new-line");
+        ok(write(path, read(path), fresh));
+        assertThat(timeline(path).videos()).hasSize(2);
+        assertThat(timeline(path).audios().getFirst().startMs()).isEqualTo(6000);
+    }
+
+    @Test
+    void aWaitingEditorAlreadyNeedsBothCanvasIdentityAndRevision() throws Exception {
+        var path = "waiting-version.json";
+        create(path);
+        var empty = read(path);
+        var stale = doc(empty);
+        var connected = stale.deepCopy();
+        connected.withArray("nodes").addObject().put("id", "source").put("type", "videoGenerationNode")
+                .putObject("position").put("x", 100).put("y", 0);
+        connected.withArray("edges").addObject().put("id", "line").put("source", "source")
+                .put("sourceHandle", "video").put("target", "cut").put("targetHandle", "in");
+        ok(write(path, empty, connected));
+        var saved = read(path);
+        var url = "/api/workspaces/files/write?projectId=" + project + "&path=" + path;
+        assertThat(creator.putBytes(url, mapper.writeValueAsBytes(stale)).status()).isEqualTo(409);
+        assertThat(creator.putBytes(url + "&expectedRevision=" + saved.get("revision").asText(),
+                mapper.writeValueAsBytes(stale)).status()).isEqualTo(409);
+        stale.withArray("nodes").removeAll();
+        assertThat(creator.putBytes(url, mapper.writeValueAsBytes(stale)).status()).isEqualTo(409);
+        assertThat(doc(read(path))).isEqualTo(connected);
+        ok(creator.request("DELETE", "/api/workspaces/files/remove", Map.of("projectId", project, "path", path)));
+        ok(creator.putBytes(url + "&exclusive=true", mapper.writeValueAsBytes(stale)));
+        assertThat(write(path, empty, connected).status()).isEqualTo(409);
+        assertThat(creator.putBytes(url, mapper.writeValueAsBytes(connected)).status()).isEqualTo(409);
+        assertThat(doc(read(path))).isEqualTo(stale);
+    }
+
+    @Test
     void genericSaveRequiresCanvasIdentityAndKeepsInitializedUsageAcrossOtherCanvasEdits() throws Exception {
         String path = "conditional.json";
         var initial = place(path, red);
