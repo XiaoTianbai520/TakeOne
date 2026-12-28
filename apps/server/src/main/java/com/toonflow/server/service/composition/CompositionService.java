@@ -149,7 +149,7 @@ public class CompositionService {
         }
         String jobId = UUID.randomUUID().toString();
         JobRow job = transactionTemplate.execute(status -> {
-            requireMember(project, userId);
+            projectAccessService.lockMembership(project, userId);
             if (task != null) {
                 requireExport.run();
                 search.requireCanvas(task);
@@ -275,12 +275,6 @@ public class CompositionService {
     }
 
     // ------------------------------------------------------------------ 提交阶段
-
-    private void requireMember(long project, long user) {
-        if (!repository.lockMember(project, user)) {
-            throw new BusinessException(403, "项目权限已失效", Map.of("code", "FORBIDDEN_ROLE"));
-        }
-    }
 
     private InputRow input(JobRow job, String role, int position, Source source, long startMs, long durationMs,
                            double gain, String fileId) {
@@ -423,7 +417,9 @@ public class CompositionService {
                     actualWidth, actualHeight, actualDurationMs, null, "[]", false, "ready", 1L, job.createdBy(),
                     now, now, jobId, writeJson(metadata), 0);
             Boolean committed = transactionTemplate.execute(status -> {
-                if (!repository.lockMember(job.projectId(), job.createdBy())) {
+                try {
+                    projectAccessService.lockMembership(job.projectId(), job.createdBy());
+                } catch (BusinessException denied) {
                     throw new CompositionFailure("FORBIDDEN_ROLE", "已失去项目权限，未写入成片");
                 }
                 if (!repository.lockRunning(jobId)) return false;
@@ -478,7 +474,7 @@ public class CompositionService {
     private int markCancelledAndRelease(JobRow job, long user) {
         OffsetDateTime now = now();
         Integer updated = transactionTemplate.execute(status -> {
-            requireMember(job.projectId(), user);
+            projectAccessService.lockMembership(job.projectId(), user);
             int rows = repository.markCancelled(job.id(), now);
             if (rows > 0) {
                 repository.releaseInputs(job.id(), now);
