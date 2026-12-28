@@ -32,6 +32,7 @@ import {
   cancelVideoEditorExport,
   dismissVideoEditorExport,
   exportProblem,
+  isExportBusy,
   retryVideoEditorExport,
   startVideoEditorExport,
   useVideoEditorExport,
@@ -215,7 +216,7 @@ export function VideoEditorModal({ onExportToCanvas, onReloadConflict }: VideoEd
   const [notice, setNotice] = useState("");
   const exportState = useVideoEditorExport(editor, editorId);
   const problem = exportProblem(exportState);
-  const exportBusy = exportState.phase === "submitting" || exportState.phase === "queued" || exportState.phase === "running";
+  const exportBusy = isExportBusy(exportState);
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
   const subtitleInputRef = useRef<HTMLInputElement | null>(null);

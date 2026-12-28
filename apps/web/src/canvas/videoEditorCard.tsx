@@ -14,6 +14,7 @@ import {
   cancelVideoEditorExport,
   dismissVideoEditorExport,
   exportProblem,
+  isExportBusy,
   retryVideoEditorExport,
   startVideoEditorExport,
   useVideoEditorExport,
@@ -25,7 +26,7 @@ export function VideoEditorCard({ node }: { node: CanvasNode }) {
   const document = useCanvas(state => state.document);
   const exportState = useVideoEditorExport(editor, node.id);
   const problem = exportProblem(exportState);
-  const exportBusy = exportState.phase === "submitting" || exportState.phase === "queued" || exportState.phase === "running";
+  const exportBusy = isExportBusy(exportState);
   const inputs = editorConnectedInputs(document, node.id);
   const draft = readEditorDraft(node, document);
   const replaceable = detectReplaceableSources(document, node.id);

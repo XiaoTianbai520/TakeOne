@@ -117,6 +117,10 @@ export type VideoEditorExportEntry = {
 const IDLE_ENTRY: VideoEditorExportEntry = { phase: "idle", runToken: 0 };
 const PENDING_RELOAD_MESSAGE = "成片已导出到画布，请先保存或刷新画布后查看";
 
+export function isExportBusy({ phase }: VideoEditorExportEntry) {
+  return phase === "submitting" || phase === "queued" || phase === "running";
+}
+
 export function exportProblem(entry: VideoEditorExportEntry) {
   if (entry.phase === "unconfirmed") {
     return { label: "导出结果待确认", message: "暂时无法确认导出结果，请重试", action: "重试导出" };
@@ -295,17 +299,17 @@ export function useVideoEditorExport(editor: CanvasEditor | null, editorId?: str
 }
 
 export function abortVideoEditorExportPolls(editor?: CanvasEditor) {
-  if (!editor) {
-    for (const controller of activePolls.values()) controller.abort();
-    activePolls.clear();
-    return;
-  }
-  const needle = `:${editor.files.projectId}:${editor.fileId ?? ""}:${editor.path}:`;
-  for (const [key, controller] of activePolls) {
-    if (key.includes(needle)) {
-      controller.abort();
-      activePolls.delete(key);
-    }
+  const needle = editor && `:${editor.files.projectId}:${editor.fileId ?? ""}:${editor.path}:`;
+  for (const [key, entry] of Object.entries(exportStore.getState().entries)) {
+    if (needle && !key.includes(needle)) continue;
+    if (!isExportBusy(entry)) continue;
+    activePolls.get(key)?.abort();
+    activePolls.delete(key);
+    // 离开画布仅中断本地等待，已发出的请求仍需用原键确认。
+    const runToken = entry.runToken + 1;
+    setEntry(key, entry.payload
+      ? { ...entry, phase: "unconfirmed", cancelling: false, runToken }
+      : { phase: "idle", runToken });
   }
 }
 
@@ -318,7 +322,7 @@ export function resetVideoEditorExportStore() {
 export function dismissVideoEditorExport(editor: CanvasEditor, editorId: string, userId?: number) {
   const key = storeKey(editor, editorId, userId);
   const current = getEntry(key);
-  if (current.phase === "submitting" || current.phase === "queued" || current.phase === "running") return;
+  if (isExportBusy(current)) return;
   setEntry(key, { phase: "idle", runToken: current.runToken + 1 });
 }
 
@@ -491,11 +495,14 @@ export async function startVideoEditorExport(
   const ownerUserId = activeUserId(options?.userId);
   const key = storeKey(editor, editorId, ownerUserId);
   const current = getEntry(key);
-  if (current.phase === "submitting" || current.phase === "queued" || current.phase === "running") {
-    return;
-  }
+  if (isExportBusy(current) || current.phase === "unconfirmed") return;
 
+  // 在等待保存前占位。画布或账号切换后，旧编辑器不能继续提交。
+  const preparing: VideoEditorExportEntry = { phase: "submitting", runToken: current.runToken + 1 };
+  setEntry(key, preparing);
+  const stillPreparing = () => getEntry(key) === preparing && activeUserId(options?.userId) === ownerUserId;
   const saved = await editor.flush();
+  if (!stillPreparing()) return;
   if (!saved) {
     setEntry(key, {
       phase: "failed",
@@ -519,7 +526,7 @@ export async function startVideoEditorExport(
   // 若草稿尚未由服务端初始化，导出前先刷新已保存画布以获取服务端核验的片段与时长。
   if (!editorNode.data?.draftInitialized) {
     await editor.refreshIfSaved();
-    if (ownerUserId !== undefined && activeUserId(options?.userId) !== ownerUserId) return;
+    if (!stillPreparing()) return;
     doc = editor.store.getState().document;
     editorNode = doc.nodes.find(node => node.id === editorId && node.type === "videoEditorNode");
     if (!editorNode) {

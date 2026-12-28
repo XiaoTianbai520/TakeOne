@@ -6,6 +6,7 @@ import { removeAsset } from "@/canvas/assetActions";
 import { isComposedVideo } from "@/canvas/connections";
 import { readEditorDraft, trimVideoClip, writeEditorDraft } from "@/canvas/videoEditorDraft";
 import {
+  abortVideoEditorExportPolls,
   buildCompositionExportPayload,
   cancelVideoEditorExport,
   getVideoEditorExportState,
@@ -455,6 +456,34 @@ describe("videoEditorExport 契约与服务端权威重载 (#119/#120)", () => {
 
     await startVideoEditorExport(editor, "ed-1", { pollIntervalMs: 5 });
     expect(capturedDuration).toBe(25000);
+  });
+
+  it("切换画布中断轮询后，回到原画布可按原键确认导出结果", async () => {
+    const { editor } = makeEditor(makeDoc(30));
+    mockRequest.mockResolvedValueOnce({ id: "job", projectId: 42, status: "queued" })
+      .mockResolvedValueOnce({ id: "job", projectId: 42, status: "cancelled" });
+    const pending = startVideoEditorExport(editor, "ed-1");
+    await vi.waitFor(() => expect(getVideoEditorExportState(editor, "ed-1").phase).toBe("queued"));
+    const key = getVideoEditorExportState(editor, "ed-1").idempotencyKey;
+    abortVideoEditorExportPolls(editor);
+    await pending;
+    const reopened = makeEditor(makeDoc(30)).editor;
+    expect(getVideoEditorExportState(reopened, "ed-1").phase).toBe("unconfirmed");
+    await retryVideoEditorExport(reopened, "ed-1");
+    expect(mockRequest.mock.calls[1][0].data.idempotencyKey).toBe(key);
+    expect(getVideoEditorExportState(reopened, "ed-1").phase).toBe("cancelled");
+  });
+
+  it("保存画布时连点导出只提交一次，离开后不派发尚未提交的请求", async () => {
+    const { editor } = makeEditor(makeDoc(30));
+    mockRequest.mockResolvedValue({ id: "once", projectId: 42, status: "cancelled" });
+    await Promise.all([startVideoEditorExport(editor, "ed-1"), startVideoEditorExport(editor, "ed-1")]);
+    expect(mockRequest).toHaveBeenCalledTimes(1);
+    const pending = startVideoEditorExport(editor, "ed-1");
+    abortVideoEditorExportPolls(editor);
+    await pending;
+    expect(mockRequest).toHaveBeenCalledTimes(1);
+    expect(getVideoEditorExportState(editor, "ed-1").phase).toBe("idle");
   });
 
   it("排队/运行中取消导出：调用 /cancel，不新增视频节点也不刷新生成历史", async () => {
