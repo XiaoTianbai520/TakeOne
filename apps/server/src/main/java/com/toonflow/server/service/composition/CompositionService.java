@@ -38,6 +38,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HexFormat;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -161,7 +162,7 @@ public class CompositionService {
                 }
                 if (!existing.requestHash().equals(parsed.hash())
                         || !parsed.matches(readSpec(existing.requestJson()), objectMapper)) {
-                    var details = new java.util.LinkedHashMap<String, Object>();
+                    var details = new LinkedHashMap<String, Object>();
                     details.put("code", "IDEMPOTENCY_CONFLICT");
                     details.put("jobId", existing.id());
                     if (existing.outputAssetId() != null) details.put("outputAssetId", existing.outputAssetId());
@@ -226,7 +227,7 @@ public class CompositionService {
         JobRow job = requireJob(rawJobId);
         authorizeProject(job.projectId(), viewerUserId);
         if ("queued".equals(job.status()) || "running".equals(job.status())) {
-            int updated = markCancelledAndRelease(job.id());
+            int updated = markCancelledAndRelease(job, viewerUserId);
             if (updated > 0) {
                 ActiveJob active = activeJobs.get(job.id());
                 if (active != null) {
@@ -474,12 +475,13 @@ public class CompositionService {
     }
 
     /** 终态切换与输入快照引用释放在同一事务内完成，避免出现“已终态仍占用”或“已释放仍活跃”的中间态。 */
-    private int markCancelledAndRelease(String jobId) {
+    private int markCancelledAndRelease(JobRow job, long user) {
         OffsetDateTime now = now();
         Integer updated = transactionTemplate.execute(status -> {
-            int rows = repository.markCancelled(jobId, now);
+            requireMember(job.projectId(), user);
+            int rows = repository.markCancelled(job.id(), now);
             if (rows > 0) {
-                repository.releaseInputs(jobId, now);
+                repository.releaseInputs(job.id(), now);
             }
             return rows;
         });
@@ -563,7 +565,7 @@ public class CompositionService {
             }
         }
         return new JobView(job.id(), job.projectId(), job.createdBy(), job.status(), job.errorCode(),
-                job.errorMessage(), job.idempotencyKey(), job.outputAssetId(),
+                job.errorMessage(), viewerUserId == job.createdBy() ? job.idempotencyKey() : null, job.outputAssetId(),
                 resultNode, outputAsset, text(job.createdAt()), text(job.startedAt()), text(job.finishedAt()),
                 replayed);
     }

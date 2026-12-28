@@ -619,6 +619,57 @@ class CompositionInputProtectionIntegrationTest extends AbstractServerIntegratio
         }
     }
 
+    @Test
+    void queuedExportCannotWriteToReplacementCanvasOrAfterRoleRemoval() throws Exception {
+        String m = marker();
+        var pid = createProject(alice, "交付权限-" + m);
+        var members = "/api/workspaces/projects/" + pid + "/members";
+        ExportCanvas.ok(alice.request("POST", members, Map.of("username", bobName, "role", "editor")));
+        var asset = uploadProjectAsset(alice, pid, "待交付-" + m + ".mp4", oldBlueVideo, "video/mp4");
+        var ownerCanvas = ExportCanvas.create(alice, pid, ref(asset));
+        var memberCanvas = ExportCanvas.create(bob, pid, ref(asset));
+        var memberPayload = memberCanvas.request().put("idempotencyKey", "private-retry-" + m);
+        var blocker = startBlocker(m);
+        try {
+            var first = ExportCanvas.ok(alice.request("POST", "/api/compositions", ownerCanvas.request()));
+            var second = ExportCanvas.ok(bob.request("POST", "/api/compositions", memberPayload));
+            assertThat(second.path("status").asText()).isEqualTo("queued");
+            String secondUrl = "/api/compositions/" + second.get("id").asText();
+            var memberKey = ExportCanvas.ok(bob.request("GET", secondUrl, null)).path("idempotencyKey").asText();
+            var ownerView = ExportCanvas.ok(alice.request("GET", secondUrl, null));
+            ExportCanvas.ok(alice.request("DELETE", "/api/workspaces/files/remove",
+                    Map.of("projectId", pid, "path", ownerCanvas.path())));
+            var replacement = ExportCanvas.ok(alice.putBytes("/api/workspaces/files/write?projectId=" + pid
+                    + "&path=" + ownerCanvas.path() + "&exclusive=true",
+                    """
+                    {"toonflowCanvas":true,"nodes":[],"edges":[],"viewport":{"x":0,"y":0,"zoom":1}}
+                    """.getBytes(StandardCharsets.UTF_8)));
+            assertThat(replacement.get("id").asText()).isNotEqualTo(ownerCanvas.fileId());
+            ExportCanvas.ok(alice.request("DELETE", members + "/" + bobId, null));
+            assertThat(bob.request("GET", secondUrl, null).status()).isIn(403, 404);
+            assertThat(bob.request("POST", secondUrl + "/cancel", null).status()).isIn(403, 404);
+            assertThat(bob.request("POST", "/api/compositions", memberPayload).status()).isIn(403, 404);
+
+            releaseBlocker(blocker, m);
+            for (var job : List.of(first, second)) {
+                String id = job.path("id").asText();
+                var done = awaitJob(alice, id, 90_000, "failed");
+                assertThat(done.path("errorCode").asText()).as(done.toString())
+                        .isEqualTo(job == first ? "WRITE_FAILED" : "FORBIDDEN_ROLE");
+                assertThat(done.path("outputAssetId").asText("")).isEmpty();
+                assertThat(count("SELECT count(*) FROM asset_item WHERE generation_task_id='" + id + "'")).isZero();
+                assertThat(count("SELECT count(*) FROM composition_input WHERE job_id='" + id
+                        + "' AND released_at IS NOT NULL")).isOne();
+            }
+            assertThat(ExportCanvas.open(alice, pid, ownerCanvas.path()).document().get("nodes")).isEmpty();
+            assertThat(ExportCanvas.open(alice, pid, memberCanvas.path()).revision()).isEqualTo(memberCanvas.revision());
+            assertThat(memberKey).isEqualTo("private-retry-" + m);
+            assertThat(ownerView.toString()).doesNotContain(memberKey);
+        } finally {
+            releaseBlockerQuietly(blocker);
+        }
+    }
+
     // ------------------------------------------------------------- queue helpers
 
     private String startBlocker(String marker) throws Exception {

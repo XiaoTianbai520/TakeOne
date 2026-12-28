@@ -50,7 +50,7 @@
 
 ## 状态与交付
 
-`GET /api/compositions/{jobId}` 查询，`POST /api/compositions/{jobId}/cancel` 取消。状态为 `queued`、`running`、`succeeded`、`failed`、`cancelled`，取消与完成相遇时以返回终态为准。只有成功会交付。成功响应的关键字段如下。
+`GET /api/compositions/{jobId}` 查询，`POST /api/compositions/{jobId}/cancel` 取消。只有提交者能从作业接口读回 `idempotencyKey`。交付前会再次核验成员资格和原画布身份。同名替换的画布不会收到旧作业的结果。状态为 `queued`、`running`、`succeeded`、`failed`、`cancelled`，取消与完成相遇时以返回终态为准。只有成功会交付。成功响应的关键字段如下。
 
 ```json
 {
