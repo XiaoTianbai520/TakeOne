@@ -99,7 +99,7 @@ export type CompositionExportPayload = {
   idempotencyKey: string;
 };
 
-export type ExportPhase = "idle" | "submitting" | "unconfirmed" | CompositionJobStatus;
+export type ExportPhase = "idle" | "submitting" | "unconfirmed" | "conflict" | CompositionJobStatus;
 
 export type VideoEditorExportEntry = {
   phase: ExportPhase;
@@ -115,8 +115,20 @@ export type VideoEditorExportEntry = {
 };
 
 const IDLE_ENTRY: VideoEditorExportEntry = { phase: "idle", runToken: 0 };
-const UNCONFIRMED_MESSAGE = "暂时无法确认导出结果，请重试";
 const PENDING_RELOAD_MESSAGE = "成片已导出到画布，请先保存或刷新画布后查看";
+
+export function exportProblem(entry: VideoEditorExportEntry) {
+  if (entry.phase === "unconfirmed") {
+    return { label: "导出结果待确认", message: "暂时无法确认导出结果，请重试", action: "重试导出" };
+  }
+  if (entry.phase === "conflict") {
+    return { label: "导出成片失败", message: "画布版本冲突，请保留修改并重新打开画布核对草稿", action: undefined };
+  }
+  if (entry.phase === "failed") {
+    const detail = entry.jobId ? "（未新增视频节点或生成历史）" : "";
+    return { label: "导出成片失败", message: `导出失败：${entry.error || "请重试"}${detail}`, action: "重新导出" };
+  }
+}
 
 const RESOLUTION_DIMENSIONS: Record<ExportResolution, { width: number; height: number }> = {
   "1080P": { width: 1920, height: 1080 },
@@ -457,8 +469,7 @@ async function runExportAttempt(
     const status = isAxiosError(err) ? err.response?.status : undefined;
     const rejected = !jobId && status !== undefined && status >= 400 && status < 500 && status !== 408;
     setEntry(key, {
-      phase: rejected ? "failed" : "unconfirmed",
-      statusMessage: rejected ? undefined : UNCONFIRMED_MESSAGE,
+      phase: !rejected ? "unconfirmed" : editor.files.isRevisionConflict(err) ? "conflict" : "failed",
       jobId,
       idempotencyKey: payload.idempotencyKey,
       payload,
@@ -555,13 +566,9 @@ export async function retryVideoEditorExport(
   const ownerUserId = activeUserId(options?.userId);
   const key = storeKey(editor, editorId, ownerUserId);
   const current = getEntry(key);
-  if (current.phase === "submitting" || current.phase === "queued" || current.phase === "running") {
-    return;
-  }
-  if (!current.payload) {
-    await startVideoEditorExport(editor, editorId, options);
-    return;
-  }
+  // 真实失败已经是终态，重放旧键只能拿到原失败。用户主动重新导出时读取当前草稿。
+  if (current.phase === "failed") return startVideoEditorExport(editor, editorId, options);
+  if (current.phase !== "unconfirmed" || !current.payload) return;
   // 严格复用同一次导出请求的 idempotencyKey 与快照，确保重试不产生重复成片或历史。
   await runExportAttempt(editor, editorId, current.payload, options);
 }
@@ -579,13 +586,8 @@ export async function cancelVideoEditorExport(
     getEntry(key).runToken === expectedRunToken &&
     (ownerUserId === undefined || activeUserId(options?.userId) === ownerUserId);
 
-  if (!current.jobId) {
-    activePolls.get(key)?.abort();
-    activePolls.delete(key);
-    if (!isStillActive()) return;
-    setEntry(key, { ...current, phase: "cancelled", cancelling: false, runToken: expectedRunToken + 1 });
-    return;
-  }
+  // 本地中止提交不能取消服务端作业，必须等到拿到作业编号。
+  if (!current.jobId || current.cancelling || (current.phase !== "queued" && current.phase !== "running")) return;
 
   const cancelController = new AbortController();
   const previousPoll = activePolls.get(key);
@@ -593,6 +595,10 @@ export async function cancelVideoEditorExport(
   try {
     const result = await cancelCompositionExportJob(current.jobId, cancelController.signal);
     if (!isStillActive()) return;
+    if (result.status === "queued" || result.status === "running") {
+      setEntry(key, { ...getEntry(key), cancelling: false });
+      return;
+    }
     if (activePolls.get(key) === previousPoll) {
       previousPoll?.abort();
       activePolls.delete(key);
@@ -615,13 +621,13 @@ export async function cancelVideoEditorExport(
     }
     setEntry(key, {
       ...current,
-      phase: "cancelled",
+      phase: result.status,
       cancelling: false,
-      error: undefined,
+      error: result.status === "failed" ? result.errorMessage || "导出成片失败" : undefined,
       runToken: expectedRunToken + 1,
     });
   } catch (err) {
-    if (cancelController.signal.aborted || !isStillActive()) return;
+    if (cancelController.signal.aborted || !isStillActive() || !getEntry(key).cancelling) return;
     setEntry(key, {
       ...current,
       cancelling: false,

@@ -31,6 +31,7 @@ import { label } from "./node";
 import {
   cancelVideoEditorExport,
   dismissVideoEditorExport,
+  exportProblem,
   retryVideoEditorExport,
   startVideoEditorExport,
   useVideoEditorExport,
@@ -213,6 +214,7 @@ export function VideoEditorModal({ onExportToCanvas, onReloadConflict }: VideoEd
   const [zoom, setZoom] = useState(1);
   const [notice, setNotice] = useState("");
   const exportState = useVideoEditorExport(editor, editorId);
+  const problem = exportProblem(exportState);
   const exportBusy = exportState.phase === "submitting" || exportState.phase === "queued" || exportState.phase === "running";
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
@@ -634,7 +636,7 @@ export function VideoEditorModal({ onExportToCanvas, onReloadConflict }: VideoEd
           <Button
             size="sm"
             variant="secondary"
-            isDisabled={exportState.cancelling}
+            isDisabled={!exportState.jobId || exportState.cancelling}
             aria-label="取消导出"
             onPress={() => void cancelVideoEditorExport(editor, currentEditorId)}
           >
@@ -642,25 +644,18 @@ export function VideoEditorModal({ onExportToCanvas, onReloadConflict }: VideoEd
           </Button>
         </div>
       )}
-      {(exportState.phase === "failed" || exportState.phase === "unconfirmed") && (
-        <div role="alert" aria-label={exportState.phase === "unconfirmed" ? "导出结果待确认" : "导出成片失败"} className="flex shrink-0 items-center justify-between gap-3 border-b border-danger/40 bg-danger/10 px-4 py-2 text-xs text-foreground">
+      {problem && (
+        <div role="alert" aria-label={problem.label} className="flex shrink-0 items-center justify-between gap-3 border-b border-danger/40 bg-danger/10 px-4 py-2 text-xs text-foreground">
           <div className="flex min-w-0 items-center gap-2">
             <AlertTriangle size={14} className="shrink-0 text-danger" />
-            <span className="truncate">
-              {exportState.phase === "unconfirmed"
-                ? exportState.statusMessage
-                : <>导出失败：{exportState.error || "请重试"}{exportState.jobId && "（未新增视频节点或生成历史）"}</>}
-            </span>
+            <span className="truncate">{problem.message}</span>
           </div>
           <div className="flex shrink-0 items-center gap-1.5">
-            <Button
-              size="sm"
-              variant="primary"
-              aria-label="重试导出"
-              onPress={() => void retryVideoEditorExport(editor, currentEditorId)}
-            >
-              重试导出
-            </Button>
+            {problem.action && (
+              <Button size="sm" variant="primary" onPress={() => void retryVideoEditorExport(editor, currentEditorId)}>
+                {problem.action}
+              </Button>
+            )}
             <Button
               size="sm"
               variant="ghost"

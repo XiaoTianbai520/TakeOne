@@ -12,6 +12,8 @@ import {
 } from "./videoEditorDraft";
 import {
   cancelVideoEditorExport,
+  dismissVideoEditorExport,
+  exportProblem,
   retryVideoEditorExport,
   startVideoEditorExport,
   useVideoEditorExport,
@@ -22,6 +24,7 @@ export function VideoEditorCard({ node }: { node: CanvasNode }) {
   const { files, openVideoEditor, openVideoEditorPicker } = editor;
   const document = useCanvas(state => state.document);
   const exportState = useVideoEditorExport(editor, node.id);
+  const problem = exportProblem(exportState);
   const exportBusy = exportState.phase === "submitting" || exportState.phase === "queued" || exportState.phase === "running";
   const inputs = editorConnectedInputs(document, node.id);
   const draft = readEditorDraft(node, document);
@@ -171,19 +174,23 @@ export function VideoEditorCard({ node }: { node: CanvasNode }) {
           <Button
             size="sm"
             variant="secondary"
-            isDisabled={exportState.cancelling}
+            isDisabled={!exportState.jobId || exportState.cancelling}
             aria-label="取消导出"
             onPress={() => void cancelVideoEditorExport(editor, node.id)}
           >
             取消导出
           </Button>
         </div>
-      ) : exportState.phase === "failed" || exportState.phase === "unconfirmed" ? (
-        <div role="alert" className="flex items-center justify-between gap-2 rounded-lg border border-danger/40 bg-danger/10 px-2 py-1.5 text-[11px] text-foreground">
-          <span>{exportState.statusMessage || exportState.error || "导出失败"}</span>
-          <Button size="sm" variant="primary" aria-label="重试导出" onPress={() => void retryVideoEditorExport(editor, node.id)}>
-            重试导出
-          </Button>
+      ) : problem ? (
+        <div role="alert" aria-label={problem.label} className="flex items-center justify-between gap-2 rounded-lg border border-danger/40 bg-danger/10 px-2 py-1.5 text-[11px] text-foreground">
+          <span className="min-w-0 break-words">{problem.message}</span>
+          {problem.action ? (
+            <Button size="sm" variant="primary" onPress={() => void retryVideoEditorExport(editor, node.id)}>
+              {problem.action}
+            </Button>
+          ) : (
+            <Button size="sm" variant="ghost" onPress={() => dismissVideoEditorExport(editor, node.id)}>关闭</Button>
+          )}
         </div>
       ) : exportState.phase === "cancelled" ? (
         <div role="status" className="flex items-center justify-between gap-2 rounded-lg border border-border bg-background px-2 py-1.5 text-[11px] text-muted">
