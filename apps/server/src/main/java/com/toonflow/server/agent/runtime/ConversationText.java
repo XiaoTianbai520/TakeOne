@@ -8,6 +8,8 @@ import com.toonflow.server.service.workspacefile.CanvasTextService;
 import com.toonflow.server.service.workspacefile.TextSource;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 
 /** 每次附上文稿都重新授权。上下文切回项目时不能带上私稿讨论中的回复或工具记录。 */
@@ -17,6 +19,8 @@ record ConversationText(boolean privateDiscussion, List<TextSource.Read> documen
                                     CanvasTextService texts, ObjectMapper mapper) throws IOException {
         List<TextSource.Read> documents = new ArrayList<>();
         if (attachments != null) {
+            var unique = new LinkedHashSet<TextSource>();
+            var selected = new HashSet<TextSource>();
             for (var item : attachments) {
                 if (!item.has("kind")) continue;
                 TextSource source;
@@ -30,8 +34,12 @@ record ConversationText(boolean privateDiscussion, List<TextSource.Read> documen
                     if (node.canvas().projectId() != project) throw TextSource.invalid();
                 } else if (!(source instanceof TextSource.Attachment privateFile)
                         || privateFile.projectId() != project) throw TextSource.invalid();
-                documents.add(texts.read(source, user));
+                unique.add(source);
+                if (source.range() != null) selected.add(whole(source));
             }
+            // 附上整本后再框选章节时，先收窄同一版本的范围，再读取正文。
+            unique.removeAll(selected);
+            for (var source : unique) documents.add(texts.read(source, user));
         }
         boolean personal = documents.stream().anyMatch(doc -> doc.source() instanceof TextSource.Attachment);
         if (!documents.isEmpty()) return new ConversationText(personal, documents, List.of());
@@ -45,6 +53,13 @@ record ConversationText(boolean privateDiscussion, List<TextSource.Read> documen
                     .anyMatch(kind -> "privateMarkdown".equals(kind) || "canvasText".equals(kind))) break;
         }
         return new ConversationText(personal, documents, history.subList(start, history.size()));
+    }
+
+    private static TextSource whole(TextSource source) {
+        return switch (source) {
+            case TextSource.Node node -> new TextSource.Node(node.canvas(), node.nodeId(), node.fileId(), node.revision(), null);
+            case TextSource.Attachment ref -> new TextSource.Attachment(ref.projectId(), ref.attachmentId(), ref.revision(), null);
+        };
     }
 
     List<TextSource.Node> nodes() {

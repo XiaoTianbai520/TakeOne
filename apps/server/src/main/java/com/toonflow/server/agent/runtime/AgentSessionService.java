@@ -42,7 +42,8 @@ public class AgentSessionService {
     private static final Pattern SESSION_FILE_PATTERN = Pattern.compile("^[\\w-]+\\.jsonl$");
     // 用户仍能回看私人对话。给模型恢复上下文时，不重放仅在上一任务获准的选材清单。
     private static final Set<String> SELECTION_TOOLS = Set.of("searchLibraryAssets", "listLibraryFolders",
-            "findCanvasNodes", "getCanvasNodes", "getCanvasEdges", "getCanvas", "getNodeTools");
+            "findCanvasNodes", "getCanvasNodes", "getCanvasEdges", "getCanvas", "getNodeTools",
+            "readCanvasText", "read", "ls");
     private static final Set<String> VALID_ROLES = Set.of("user", "assistant", "tool", "system");
     private static final Set<String> VALID_STATUSES = Set.of("idle", "running", "completed", "error", "cancelled");
     private static final Set<String> VALID_THINKING_LEVELS = Set.of("off", "low", "medium", "high");
@@ -153,6 +154,18 @@ public class AgentSessionService {
                 .eq(AgentSession::getParentSessionId, session.getId())
                 .orderByAsc(AgentSession::getCreatedAt));
         return buildSessionDetail(session, messages, children);
+    }
+
+    /** 仅取上一轮实际委派的工具记录，不把子助手的提示词作为授权。 */
+    List<AgentMessage> delegatedMessages(AgentMessage previousUser) {
+        long userId = previousUser.getUserId();
+        long projectId = previousUser.getProjectId();
+        var children = sessionMapper.selectList(new LambdaQueryWrapper<AgentSession>()
+                .eq(AgentSession::getUserId, userId)
+                .eq(AgentSession::getProjectId, projectId)
+                .eq(AgentSession::getParentSessionId, previousUser.getSessionId())
+                .ge(AgentSession::getCreatedAt, previousUser.getCreatedAt()));
+        return children.stream().flatMap(child -> queryActiveMessages(child.getId(), userId, projectId).stream()).toList();
     }
 
     /** 只有本人主对话能选择模式。子助手在执行时只读取主对话的选择。 */

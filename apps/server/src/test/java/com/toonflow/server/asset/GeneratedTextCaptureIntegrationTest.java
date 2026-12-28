@@ -288,6 +288,94 @@ class GeneratedTextCaptureIntegrationTest extends AbstractServerIntegrationTest 
     }
 
     @Test
+    void selectingAChapterNarrowsTheExistingWholeDocumentAttachment() throws Exception {
+        stub.reset();
+        long project = createProject(owner, "选段替换整本");
+        var source = importChapter(project);
+        var selected = source.deepCopy();
+        selected.putObject("range").put("start", 4).put("end", 8);
+        var request = agentBody(project, "请讨论选中的尾声", null, null);
+        request.put("attachments", List.of(source, selected));
+        var result = owner.request("POST", "/api/agent", request);
+        assertThat(result.status()).isEqualTo(200);
+        assertThat(stub.bodies).hasSize(1);
+        assertThat(stub.bodies.getFirst()).contains("海边落日").doesNotContain("初章寻友");
+    }
+
+    @Test
+    void importedManuscriptsStayInCanvasTools() throws Exception {
+        stub.reset();
+        long project = createProject(owner, "临时画布选材");
+        var source = importChapter(project);
+        assertThat(owner.putBytes("/api/workspaces/files/write?projectId=" + project + "&path=assets/notes/setup.md",
+                "拍摄准备".getBytes(StandardCharsets.UTF_8)).status()).isEqualTo(200);
+        String node = source.path("nodeId").textValue();
+        var original = owner.request("GET", "/api/settings/get", null).data();
+        ObjectNode restricted = original.deepCopy();
+        restricted.putObject("personalization").putObject("assetSearch")
+                .put("canvas", "ask").put("history", "ask").put("uploads", "ask").put("saved", "ask");
+        assertThat(owner.request("PUT", "/api/settings/save", Map.of("settings", restricted)).status()).isEqualTo(200);
+        try {
+            var request = agentBody(project, "整理独立项目文档", null, null);
+            request.put("canvas", Map.of("id", "episode.json"));
+            stub.tool("ls", Map.of("path", "assets"));
+            stub.tool("ls", Map.of("path", "assets/" + node));
+            stub.tool("read", Map.of("path", "assets/" + node + "/content.md"));
+            stub.tool("read", Map.of("path", "assets/" + node + "/original.md"));
+            assertThat(owner.request("POST", "/api/agent", request).status()).isEqualTo(200);
+            assertThat(stub.bodies).hasSize(5);
+            assertThat(stub.bodies.get(1)).contains("assets/notes").doesNotContain(node);
+            assertThat(stub.bodies.get(2)).doesNotContain("content.md", "original.md");
+            assertThat(stub.bodies.getLast()).doesNotContain("初章寻友");
+        } finally {
+            assertThat(owner.request("PUT", "/api/settings/save", Map.of("settings", original)).status()).isEqualTo(200);
+        }
+    }
+
+    @Test
+    void singleTurnCanvasReadingIsNotReplayed() throws Exception {
+        stub.reset();
+        long project = createProject(owner, "一次阅读");
+        var source = importChapter(project);
+        String node = source.path("nodeId").textValue();
+        var original = owner.request("GET", "/api/settings/get", null).data();
+        ObjectNode restricted = original.deepCopy();
+        restricted.putObject("personalization").putObject("assetSearch")
+                .put("canvas", "ask").put("history", "ask").put("uploads", "ask").put("saved", "ask");
+        assertThat(owner.request("PUT", "/api/settings/save", Map.of("settings", restricted)).status()).isEqualTo(200);
+        try {
+            var reading = agentBody(project, "本次阅读画布", null, null);
+            reading.put("canvas", Map.of("id", "episode.json"));
+            reading.put("searchGrant", Map.of("canvas", "allow"));
+            stub.tool("readCanvasText", Map.of("path", "episode.json", "canvasFileId",
+                    source.at("/canvas/fileId").asText(), "nodeId", node));
+            var response = owner.request("POST", "/api/agent", reading);
+            assertThat(response.status()).isEqualTo(200);
+            assertThat(stub.bodies.getLast()).contains("初章寻友");
+            String session = parseNdjson(response.raw()).stream().filter(e -> "session".equals(e.path("type").asText()))
+                    .findFirst().orElseThrow().path("file").asText();
+            var follow = agentBody(project, "现在讨论其他创意", session, null);
+            assertThat(owner.request("POST", "/api/agent", follow).status()).isEqualTo(200);
+            assertThat(stub.bodies.getLast()).doesNotContain("初章寻友");
+        } finally {
+            assertThat(owner.request("PUT", "/api/settings/save", Map.of("settings", original)).status()).isEqualTo(200);
+        }
+    }
+
+    private ObjectNode importChapter(long project) throws IOException {
+        var canvas = owner.putBytes("/api/workspaces/files/write?projectId=" + project + "&path=episode.json",
+                """
+                {"toonflowCanvas":true,"viewport":{"x":0,"y":0,"zoom":1},"nodes":[],"edges":[]}
+                """.getBytes(StandardCharsets.UTF_8));
+        String book = java.util.Base64.getEncoder().encodeToString("初章寻友海边落日".getBytes(StandardCharsets.UTF_8));
+        var imported = owner.request("POST", "/api/workspaces/text/import", Map.of(
+                "canvas", Map.of("projectId", project, "path", "episode.json", "fileId", canvas.dataText("id"), "revision", "1"),
+                "position", Map.of("x", 2, "y", 4), "fileName", "旅途.md", "mimeType", "text/markdown", "base64", book));
+        assertThat(imported.status()).isEqualTo(200);
+        return (ObjectNode) imported.data().path("source");
+    }
+
+    @Test
     void agentToolsCanOnlyWriteTheReadSelectionAndDeliverItsStableNode() throws Exception {
         stub.reset();
         long project = createProject(owner, "分镜选段改写");

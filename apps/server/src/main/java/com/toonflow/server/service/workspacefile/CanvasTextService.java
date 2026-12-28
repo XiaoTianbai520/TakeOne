@@ -51,6 +51,11 @@ public class CanvasTextService {
     }
 
     public Node save(Save request, long user) throws IOException {
+        return save(request, user, () -> {});
+    }
+
+    public Node save(Save request, long user, Runnable requireActive) throws IOException {
+        requireActive.run();
         var canvas = request.canvas();
         if (canvas == null || canvas.revision() == null || request.text() == null) throw TextSource.invalid();
         var ref = new Node(canvas, request.nodeId(), request.fileId(), request.revision(), null);
@@ -64,13 +69,16 @@ public class CanvasTextService {
                 next = previous.substring(0, range.start()) + next + previous.substring(range.end());
             }
             var bytes = encode(next);
+            requireActive.run();
             var saved = files.write(canvas.projectId(), CanvasScripts.path(ref.nodeId()), user,
                     new ByteArrayInputStream(bytes), bytes.length, false, ref.revision(), "utf-8", ref.fileId(), null);
+            requireActive.run();
             return new Node(canvas, ref.nodeId(), saved.id(), saved.revision(), null);
         }
         encode(request.text());
         var result = files.createScript(new WorkspaceFileService.Script(canvas.projectId(), canvas.path(),
                 canvas.fileId(), canvas.revision(), request.nodeId(), request.text()), user);
+        requireActive.run();
         return new Node(canvas.at(result.canvasRevision()), request.nodeId(), result.fileId(), result.revision(), null);
     }
 
@@ -94,7 +102,7 @@ public class CanvasTextService {
         if (!(request.source() instanceof Node ref) || ref.canvas().projectId() != request.canvas().projectId()) {
             throw TextSharingService.expired();
         }
-        return place(request, user);
+        return place(request, readForPlacement(request, user), user);
     }
 
     String previewLabel(TextSource.Copy request, long user) {
@@ -102,13 +110,18 @@ public class CanvasTextService {
         return CanvasMedia.allocate(CanvasMedia.names(doc), request.label().strip());
     }
 
-    Node place(TextSource.Copy request, long user) throws IOException {
-        if (request.source() instanceof Node source
-                && request.canvas().fileId().compareTo(source.canvas().fileId()) < 0) {
-            files.lockCanvas(request.canvas(), user);
-        }
-        String text = read(request.source(), user).text();
-        return append(request.canvas(), request.position(), request.label(), text, null, user).source();
+    /** 预检、确认和直接复制按相同的画布 ID 顺序取锁，然后再锁定目标项目的可见成员。 */
+    Read readForPlacement(TextSource.Copy request, long user) throws IOException {
+        boolean targetFirst = request.source() instanceof Node source
+                && request.canvas().fileId().compareTo(source.canvas().fileId()) < 0;
+        if (targetFirst) files.lockCanvas(request.canvas(), user);
+        var selected = read(request.source(), user);
+        if (!targetFirst) files.lockCanvas(request.canvas(), user);
+        return selected;
+    }
+
+    Node place(TextSource.Copy request, Read selected, long user) throws IOException {
+        return append(request.canvas(), request.position(), request.label(), selected.text(), null, user).source();
     }
 
     private Imported append(Canvas canvas, Position position, String label, String text,

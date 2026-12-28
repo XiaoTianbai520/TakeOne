@@ -27,8 +27,7 @@ public record CanvasInput(String fileId, long revision, JsonNode data, List<Json
         String id = ref.path("nodeId").textValue();
         String fileId = ref.path("fileId").textValue();
         if (!Set.of("image", "video", "audio").contains(type) || path == null || !path.endsWith(".json") || revision == null
-                || id == null || id.isBlank() || ref.size() != (fileId == null ? 3 : 4)
-                || fileId != null && fileId.isBlank()) throw invalid();
+                || id == null || id.isBlank() || ref.size() != 4 || fileId == null || fileId.isBlank()) throw invalid();
         try {
             var snapshot = files.readSnapshot(projectId, path, null, userId, fileId, revision);
             JsonNode document = mapper.readTree(snapshot.text());

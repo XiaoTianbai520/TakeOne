@@ -5,9 +5,12 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.UUID;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
 
 /**
  * 逻辑工作区文件元数据访问（#19）。只操作 PostgreSQL 元数据；对象内容由 {@link WorkspaceFileService} 写入 RustFS。
@@ -64,6 +67,14 @@ public class WorkspaceFileRepository {
 
     public WorkspaceFileRepository(NamedParameterJdbcTemplate jdbc) {
         this.jdbc = jdbc;
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void retryAttachmentCleanup(String key, UUID attachment) {
+        jdbc.update("""
+                INSERT INTO asset_stale_object(object_key,asset_id,asset_version,role,reason)
+                VALUES (:key,:id,1,'original','deleted') ON CONFLICT (object_key) DO NOTHING
+                """, Map.of("key", key, "id", attachment.toString()));
     }
 
     public Optional<FileRow> findFile(long projectId, String logicalPath) {

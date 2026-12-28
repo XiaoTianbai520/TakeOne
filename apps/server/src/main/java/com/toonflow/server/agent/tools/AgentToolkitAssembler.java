@@ -81,7 +81,7 @@ public class AgentToolkitAssembler {
 
     private void registerAssets(Toolkit toolkit, AgentToolContext context) {
         toolkit.registerTool(new AssetSearchToolkit(search, context.searchTask(), objectMapper, context.policy()::requireActive));
-        toolkit.registerTool(new AssetLibraryToolkit(context, assetLibraryService, search, objectMapper));
+        CallBoundTool.register(toolkit, context, bound -> new AssetLibraryToolkit(bound, assetLibraryService, search, objectMapper));
     }
 
     /**
@@ -100,7 +100,7 @@ public class AgentToolkitAssembler {
 
         registerWorkspace(toolkit, context);
         registerAssets(toolkit, context);
-        toolkit.registerTool(new CompositionToolkit(context, compositionService, objectMapper));
+        CallBoundTool.register(toolkit, context, bound -> new CompositionToolkit(bound, compositionService, objectMapper));
         toolkit.registerTool(new FfmpegToolkit(
                 context, ffmpegExecuteService, ffmpegPathGuard, objectMapper, workspaceFileService));
         toolkit.registerTool(new SkillToolkit(context, skillService, objectMapper));
@@ -110,15 +110,15 @@ public class AgentToolkitAssembler {
         toolkit.registerTool(new WebToolkit(objectMapper));
         GenerationAuthorizationGate authGate = new GenerationAuthorizationGate(context, workspaceFileService, objectMapper,
                 search, selection);
-        toolkit.registerTool(new MediaGenerationToolkit(
-                context, mediaEngine, mediaTaskService, authGate, objectMapper));
+        CallBoundTool.register(toolkit, context, bound -> new MediaGenerationToolkit(
+                bound, mediaEngine, mediaTaskService, authGate.forCall(bound), objectMapper));
 
         if (context.canvasSession() != null) {
             CanvasToolkit canvasToolkit = new CanvasToolkit(context.canvasSession(), objectMapper,
                     () -> search.requireCanvas(context.searchTask()));
             toolkit.registerTool(canvasToolkit);
-            toolkit.registerTool(new StoryboardToolkit(context, workspaceFileService, search, objectMapper,
-                    mediaEngine, mediaTaskService, authGate));
+            CallBoundTool.register(toolkit, context, bound -> new StoryboardToolkit(bound, workspaceFileService, search,
+                    objectMapper, mediaEngine, mediaTaskService, authGate.forCall(bound)));
             toolkit.registerTool(new TimelineToolkit(context, workspaceFileService, search, objectMapper));
             toolkit.registerTool(new SubjectToolkit(context, workspaceFileService, search, objectMapper, authGate));
             if (dynamicNodeTools != null) {
@@ -128,8 +128,8 @@ public class AgentToolkitAssembler {
             }
         }
         if (context.questionSession() != null) {
-            toolkit.registerTool(new AskUserToolkit(
-                    context.questionSession(), objectMapper, context.activeToolCallIdSupplier()));
+            CallBoundTool.register(toolkit, context, bound -> new AskUserToolkit(
+                    bound.questionSession(), objectMapper, bound.activeToolCallIdSupplier()));
         }
         return toolkit;
     }
@@ -154,7 +154,7 @@ public class AgentToolkitAssembler {
             registerAssets(toolkit, context);
         }
         if (effectiveRole.allows("ffmpeg")) {
-            toolkit.registerTool(new CompositionToolkit(context, compositionService, objectMapper));
+            CallBoundTool.register(toolkit, context, bound -> new CompositionToolkit(bound, compositionService, objectMapper));
             toolkit.registerTool(new FfmpegToolkit(
                     context, ffmpegExecuteService, ffmpegPathGuard, objectMapper, workspaceFileService));
         }
@@ -170,8 +170,8 @@ public class AgentToolkitAssembler {
         GenerationAuthorizationGate authGate = new GenerationAuthorizationGate(context, workspaceFileService, objectMapper,
                 search, selection);
         if (effectiveRole.allows("media")) {
-            toolkit.registerTool(new MediaGenerationToolkit(
-                context, mediaEngine, mediaTaskService, authGate, objectMapper));
+            CallBoundTool.register(toolkit, context, bound -> new MediaGenerationToolkit(
+                    bound, mediaEngine, mediaTaskService, authGate.forCall(bound), objectMapper));
         }
         if (context.canvasSession() != null && (effectiveRole.allows("canvas") || effectiveRole.allows("timeline"))) {
             toolkit.registerTool(new TimelineToolkit(context, workspaceFileService, search, objectMapper));
@@ -180,8 +180,8 @@ public class AgentToolkitAssembler {
             CanvasToolkit canvasToolkit = new CanvasToolkit(context.canvasSession(), objectMapper,
                     () -> search.requireCanvas(context.searchTask()));
             toolkit.registerTool(canvasToolkit);
-            if (effectiveRole.allows("media")) toolkit.registerTool(new StoryboardToolkit(context,
-                    workspaceFileService, search, objectMapper, mediaEngine, mediaTaskService, authGate));
+            if (effectiveRole.allows("media")) CallBoundTool.register(toolkit, context, bound -> new StoryboardToolkit(
+                    bound, workspaceFileService, search, objectMapper, mediaEngine, mediaTaskService, authGate.forCall(bound)));
             toolkit.registerTool(new SubjectToolkit(context, workspaceFileService, search, objectMapper, authGate));
             if (dynamicNodeTools != null) {
                 for (CanvasToolkit.DynamicNodeToolSpec spec : dynamicNodeTools) {
@@ -190,8 +190,8 @@ public class AgentToolkitAssembler {
             }
         }
         if (effectiveRole.allows("askUser") && context.questionSession() != null) {
-            toolkit.registerTool(new AskUserToolkit(
-                    context.questionSession(), objectMapper, context.activeToolCallIdSupplier()));
+            CallBoundTool.register(toolkit, context, bound -> new AskUserToolkit(
+                    bound.questionSession(), objectMapper, bound.activeToolCallIdSupplier()));
         }
         if (effectiveRole.allows("report") && reportToolkit != null) {
             toolkit.registerTool(reportToolkit);

@@ -32,6 +32,8 @@ public final class WorkspaceFileKinds {
     /** 依据文件名推导 MIME（未知扩展名返回 application/octet-stream）。 */
     public static String mimeType(String name) {
         String lower = name == null ? "" : name.toLowerCase(Locale.ROOT);
+        // Spring 的扩展名映射为 audio/x-wav，画布和实际文件嗅探使用 audio/wav。
+        if (lower.endsWith(".wav")) return "audio/wav";
         if (lower.endsWith(".md") || lower.endsWith(".markdown") || lower.endsWith(".mdx")) {
             return "text/markdown";
         }
