@@ -133,7 +133,8 @@ public class AgentExecutionService {
         }
         var attachments = anchor == null ? request.attachments() : anchor.getAttachments();
         var history = anchor == null ? existingHistory : existingHistory.subList(0, existingHistory.indexOf(anchor));
-        var reading = ConversationText.resolve(userId, projectId, history, attachments, texts, objectMapper);
+        var reading = ConversationText.resolve(userId, projectId, history, attachments,
+                anchor != null && anchor.isPrivateText(), texts, objectMapper);
         Msg currentUserMsg = buildUserMsg(userId, projectId, anchor == null ? request.prompt() : anchor.getContent(),
                 attachments, anchor == null ? request.mentions() : anchor.getMentions(), reading);
         List<Msg> priorHistoryMsgs = buildHistoryMsgs(reading.history());
@@ -238,8 +239,8 @@ public class AgentExecutionService {
 
             AgentToolContext toolContext = AgentToolContext.builder(userId, workspaceDir)
                     .projectId(projectId)
-                    .readOnly(false)
-                    .memoryEnabled(true)
+                    .readOnly(reading.privateDiscussion())
+                    .memoryEnabled(!reading.privateDiscussion())
                     .initialCanvasId(initialCanvasId)
                     .searchGrant(request.searchGrant())
                     .canvasSession(canvasSession)
@@ -598,7 +599,7 @@ public class AgentExecutionService {
     Msg buildUserMsg(long userId, Long projectId, String prompt, JsonNode attachments, JsonNode mentions) {
         try {
             var reading = ConversationText.resolve(userId, projectId == null ? 0 : projectId, List.of(),
-                    attachments, texts, objectMapper);
+                    attachments, false, texts, objectMapper);
             return buildUserMsg(userId, projectId, prompt, attachments, mentions, reading);
         } catch (IOException ex) {
             throw ConversationText.unsupported();

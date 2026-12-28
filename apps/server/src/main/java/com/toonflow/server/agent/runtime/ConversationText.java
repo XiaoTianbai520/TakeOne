@@ -13,6 +13,7 @@ import java.util.List;
 /** 每次附上文稿都重新授权。上下文切回项目时不能带上私稿讨论中的回复或工具记录。 */
 record ConversationText(boolean privateDiscussion, List<TextSource.Read> documents, List<AgentMessage> history) {
     static ConversationText resolve(long user, long project, List<AgentMessage> history, JsonNode attachments,
+                                    boolean retryPrivate,
                                     CanvasTextService texts, ObjectMapper mapper) throws IOException {
         List<TextSource.Read> documents = new ArrayList<>();
         if (attachments != null) {
@@ -35,7 +36,7 @@ record ConversationText(boolean privateDiscussion, List<TextSource.Read> documen
         boolean personal = documents.stream().anyMatch(doc -> doc.source() instanceof TextSource.Attachment);
         if (!documents.isEmpty()) return new ConversationText(personal, documents, List.of());
         // 上下文只能沿用相同授权范围内的连续消息。删除附件消息、重发早期消息都不能释放私稿回复。
-        personal = !history.isEmpty() && history.getLast().isPrivateText();
+        personal = retryPrivate || !history.isEmpty() && history.getLast().isPrivateText();
         int start = history.size();
         while (start > 0 && history.get(start - 1).isPrivateText() == personal) {
             var item = history.get(--start);

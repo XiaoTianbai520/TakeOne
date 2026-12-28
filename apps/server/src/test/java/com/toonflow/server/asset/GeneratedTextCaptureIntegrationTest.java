@@ -212,18 +212,27 @@ class GeneratedTextCaptureIntegrationTest extends AbstractServerIntegrationTest 
         assertThat(stub.calls.get()).isEqualTo(1);
 
         var follow = agentBody(project, "接着讨论", session, null);
-        assertThat(owner.request("POST", "/api/agent", follow).status()).isEqualTo(200);
+        var followReply = owner.request("POST", "/api/agent", follow);
+        assertThat(followReply.status()).isEqualTo(200);
         var next = MAPPER.readTree(stub.bodies.getLast());
         assertThat(next.path("messages").toString()).contains("私稿讨论专属回复");
         assertThat(next.path("tools").toString()).doesNotContain("write", "subAgent", "runPipeline");
         String anchor = parseNdjson(response.raw()).stream().filter(e -> "userMessage".equals(e.path("type").asText()))
                 .findFirst().orElseThrow().path("id").asText();
+        assertThat(owner.request("DELETE", "/api/agent/message", Map.of("projectId", project, "sessionFile", session,
+                "replyTo", anchor)).status()).isEqualTo(200);
         var removed = owner.request("DELETE", "/api/agent/message",
                 Map.of("projectId", project, "sessionFile", session, "entryIds", List.of(anchor)));
         assertThat(removed.status()).isEqualTo(200);
         assertThat(owner.request("POST", "/api/agent", follow).status()).isEqualTo(200);
         var afterRemoval = MAPPER.readTree(stub.bodies.getLast());
         assertThat(afterRemoval.path("tools").toString()).doesNotContain("subAgent", "runPipeline", "generateMedia");
+        String followId = parseNdjson(followReply.raw()).stream().filter(e -> "userMessage".equals(e.path("type").asText()))
+                .findFirst().orElseThrow().path("id").asText();
+        var retry = owner.request("POST", "/api/agent", agentBody(project, "再试", session, followId));
+        assertThat(retry.status()).isEqualTo(200);
+        assertThat(MAPPER.readTree(stub.bodies.getLast()).path("tools").toString())
+                .doesNotContain("subAgent", "runPipeline", "generateMedia");
         var canvas = owner.putBytes("/api/workspaces/files/write?projectId=" + project + "&path=last.json",
                 """
                 {"toonflowCanvas":true,"viewport":{"x":0,"y":0,"zoom":1},"nodes":[],"edges":[]}
