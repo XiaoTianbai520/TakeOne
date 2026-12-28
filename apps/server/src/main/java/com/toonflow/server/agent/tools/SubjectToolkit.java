@@ -11,7 +11,7 @@ import java.io.IOException;
 import java.util.List;
 import java.util.Map;
 
-/** 普通模式只编辑发送时绑定的画布。客户端负责提交未保存编辑，资料、引用和版本由服务端读取。 */
+/** 只编辑发送时绑定的画布。客户端负责提交未保存编辑，资料、引用和版本由服务端读取。 */
 public record SubjectToolkit(AgentToolContext context, WorkspaceFileService files, AssistantAssetSearch search,
                              ObjectMapper mapper, GenerationAuthorizationGate authGate) {
     @Tool(name = "assembleSubject", description = """
@@ -66,6 +66,7 @@ public record SubjectToolkit(AgentToolContext context, WorkspaceFileService file
         var target = SubjectAssembly.append(document, plan);
         byte[] data = mapper.writeValueAsBytes(document);
         search.requireCanvas(context.searchTask());
+        context.policy().requireActive();
         var saved = files.write(project, path, user, new ByteArrayInputStream(data), data.length, false,
                 canvas.revision(), null, canvas.fileId(), canvas.sha256());
         context.canvasSession().call("subjectCommitted", Map.of("expected", expected, "committed", saved.revision()));

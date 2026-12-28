@@ -61,10 +61,15 @@ public class UserQuestionBridge {
             Consumer<QuestionEvent> sender,
             Runnable onCancel
     ) {
+        return openSession(userId, workspaceDir, null, sender, onCancel);
+    }
+
+    public QuestionSession openSession(String userId, String workspaceDir, String sessionFile,
+            Consumer<QuestionEvent> sender, Runnable onCancel) {
         requireNonBlank(userId, "userId 不能为空");
         requireNonBlank(workspaceDir, "workspaceDir 不能为空");
         Objects.requireNonNull(sender, "sender 不能为空");
-        return new QuestionSession(userId, workspaceDir, sender, onCancel);
+        return new QuestionSession(userId, workspaceDir, sessionFile, sender, onCancel);
     }
 
     public QuestionSession openSession(
@@ -93,6 +98,9 @@ public class UserQuestionBridge {
         if (pending == null || !sameWorkspace(pending.workspaceDir(), workspaceDir)) {
             throw new BusinessException(404, "提问不存在或已结束", null);
         }
+        if (pending.request().generation() != null) {
+            throw new BusinessException(400, "请在本对话的生成确认卡中操作", null);
+        }
 
         if (Boolean.TRUE.equals(response.cancelled())) {
             pending.cancel();
@@ -108,6 +116,25 @@ public class UserQuestionBridge {
         QuestionAnswer validated = validateAndFormatAnswer(pending.request(), response);
         pending.complete(validated);
         return validated;
+    }
+
+    /** 只有服务端生成工具创建的确认卡能消费这类决定。普通提问文本不能替代批准。 */
+    public QuestionAnswer decideGeneration(String userId, String workspaceDir, String sessionFile,
+            String callId, String decision) {
+        PendingQuestion pending = pendingQuestions.get(buildKey(userId, workspaceDir, callId));
+        if (pending == null || sessionFile == null || !sessionFile.equals(pending.sessionFile())
+                || pending.request().generation() == null || pending.request().generation().isEmpty()) {
+            throw new BusinessException(404, "生成确认不存在或已结束", null);
+        }
+        QuestionAnswer answer = switch (decision) {
+            case "approve" -> new QuestionAnswer(pending.request().options().getFirst(), null, null);
+            case "reject" -> new QuestionAnswer("拒绝", null, null);
+            case "skip" -> new QuestionAnswer("跳过", null, true);
+            case "cancel" -> new QuestionAnswer("取消", null, null);
+            default -> throw new BusinessException(400, "生成确认操作无效", null);
+        };
+        pending.complete(answer);
+        return answer;
     }
 
     public int pendingCount() {
@@ -245,6 +272,7 @@ public class UserQuestionBridge {
     private record PendingQuestion(
             String key,
             String workspaceDir,
+            String sessionFile,
             String callId,
             QuestionRequest request,
             CompletableFuture<QuestionAnswer> future,
@@ -254,7 +282,7 @@ public class UserQuestionBridge {
     ) {
         void complete(QuestionAnswer answer) {
             if (!registry.remove(key, this)) {
-                return;
+                throw new BusinessException(404, "提问不存在或已结束", null);
             }
             sessionActiveIds.remove(callId);
             future.complete(answer);
@@ -283,6 +311,7 @@ public class UserQuestionBridge {
     public final class QuestionSession implements AutoCloseable {
         private final String userId;
         private final String workspaceDir;
+        private final String sessionFile;
         private final Consumer<QuestionEvent> sender;
         private final Runnable onCancel;
         private final Set<String> activeCallIds = ConcurrentHashMap.newKeySet();
@@ -291,11 +320,13 @@ public class UserQuestionBridge {
         private QuestionSession(
                 String userId,
                 String workspaceDir,
+                String sessionFile,
                 Consumer<QuestionEvent> sender,
                 Runnable onCancel
         ) {
             this.userId = userId;
             this.workspaceDir = workspaceDir;
+            this.sessionFile = sessionFile;
             this.sender = sender;
             this.onCancel = onCancel;
         }
@@ -329,7 +360,7 @@ public class UserQuestionBridge {
             String key = buildKey(userId, workspaceDir, callId);
             CompletableFuture<QuestionAnswer> future = new CompletableFuture<>();
             PendingQuestion pending = new PendingQuestion(
-                    key, workspaceDir, callId, request, future, onCancel, activeCallIds, pendingQuestions
+                    key, workspaceDir, sessionFile, callId, request, future, onCancel, activeCallIds, pendingQuestions
             );
 
             pendingQuestions.put(key, pending);

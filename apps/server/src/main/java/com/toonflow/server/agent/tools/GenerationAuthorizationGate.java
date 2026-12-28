@@ -6,6 +6,10 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.toonflow.server.agent.bridge.BridgeModels.QuestionRequest;
 import com.toonflow.server.service.workspacefile.WorkspaceFileService;
 import com.toonflow.server.media.service.MediaTaskService;
+import com.toonflow.server.media.entity.MediaGenerationTask;
+import com.toonflow.server.common.BusinessException;
+import com.toonflow.server.media.service.AutonomousSelection;
+import com.toonflow.server.service.asset.AssistantAssetSearch;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -13,11 +17,13 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
-/** 普通模式授权只对这组已经写入画布的具体请求有效，不给后续节点操作签发通行证。 */
+/** 授权只对这组已经写入画布的具体请求有效，后续请求重新读取主对话的选择。 */
 public final class GenerationAuthorizationGate {
     private final AgentToolContext context;
     private final WorkspaceFileService files;
     private final ObjectMapper mapper;
+    private final AssistantAssetSearch search;
+    private final AutonomousSelection selection;
 
     private record FailedVoice(String batch, String prompt) {}
     private final Map<String, FailedVoice> failedVoices = new java.util.concurrent.ConcurrentHashMap<>();
@@ -45,9 +51,16 @@ public final class GenerationAuthorizationGate {
     }
 
     public GenerationAuthorizationGate(AgentToolContext context, WorkspaceFileService files, ObjectMapper mapper) {
+        this(context, files, mapper, null, null);
+    }
+
+    public GenerationAuthorizationGate(AgentToolContext context, WorkspaceFileService files, ObjectMapper mapper,
+            AssistantAssetSearch search, AutonomousSelection selection) {
         this.context = context;
         this.files = files;
         this.mapper = mapper;
+        this.search = search;
+        this.selection = selection;
     }
 
     public record Shot(String nodeId, String key, String type, String modelLabel, Map<String, Object> payload) {
@@ -64,17 +77,62 @@ public final class GenerationAuthorizationGate {
         }
     }
 
-    public record Authorization(List<Shot> shots, String path, String fileId, long revision) {}
+    public record Authorization(List<Shot> shots, String path, String fileId, long revision, boolean confirmed,
+            boolean references) {}
+
+    private boolean checkReferences(List<Shot> shots, boolean automatic) {
+        boolean references = false;
+        for (var shot : shots) {
+            var payload = shot.payload();
+            context.policy().requireNotDeclined(shot.type(), (String) payload.get("prompt"));
+            boolean paths = List.of("images", "videos", "audios", "firstFrame", "lastFrame")
+                    .stream().anyMatch(key -> populated(payload.get(key)));
+            if (automatic && paths) throw new IllegalStateException("自主生成请使用画布参考，不能直接提交文件路径");
+            references |= paths || populated(payload.get("mentions")) || populated(payload.get("fileInputs"));
+        }
+        if (references && search != null) search.requireCanvas(context.searchTask());
+        return references;
+    }
+
+    private static boolean populated(Object value) {
+        return value instanceof List<?> list ? !list.isEmpty() : value != null;
+    }
+
+    private void requireEditable(List<Shot> shots) {
+        context.policy().requireActive();
+        if (context.canvasSession() == null || context.initialCanvasId() == null || context.questionSession() == null
+                || context.readOnly() || shots.isEmpty() || context.canvasSession().isDisposed()
+                || context.questionSession().isDisposed() || Thread.currentThread().isInterrupted()) {
+            throw new IllegalStateException("请在可编辑的画布中确认生成");
+        }
+    }
 
     public Authorization authorize(List<Shot> shots, MediaTaskService tasks) {
-        if (context.canvasSession() == null || context.initialCanvasId() == null || context.questionSession() == null
-                || context.readOnly() || shots.isEmpty()) {
-            throw new IllegalStateException("请在可编辑的画布中确认生成");
+        requireEditable(shots);
+        boolean automatic = context.policy().autonomousGeneration();
+        checkReferences(shots, automatic);
+        if (automatic) {
+            shots = shots.stream().map(this::selectModel).toList();
         }
         List<Map<String, Object>> cards = shots.stream().map(Shot::card).toList();
         JsonNode saved = mapper.valueToTree(context.canvasSession().call("prepareGeneration", Map.of("shots", cards)));
-        String revision = saved.path("revision").textValue();
-        String fileId = saved.path("fileId").textValue();
+        return authorizePrepared(shots, tasks, saved.path("fileId").textValue(), saved.path("revision").textValue());
+    }
+
+    private Shot selectModel(Shot shot) {
+        if (selection == null) throw new IllegalStateException("无法核对可用模型");
+        var chosen = selection.choose(context.userId(), context.projectId(), context.initialCanvasId(), shot.nodeId(),
+                shot.type(), mapper.valueToTree(shot.payload()));
+        chosen.requireReady();
+        var payload = mapper.convertValue(chosen.request(), new com.fasterxml.jackson.core.type.TypeReference<Map<String, Object>>() {});
+        return new Shot(shot.nodeId(), shot.key(), shot.type(), chosen.label(), Map.copyOf(payload));
+    }
+
+    public Authorization authorizePrepared(List<Shot> shots, MediaTaskService tasks, String fileId, String revision) {
+        context.policy().requireExecution();
+        requireEditable(shots);
+        boolean manual = !context.policy().autonomousGeneration();
+        boolean references = checkReferences(shots, !manual);
         JsonNode confirmed = verify(shots, fileId, revision, false);
         var submissions = new ArrayList<Shot>();
         var confirmations = new ArrayList<Map<String, Object>>();
@@ -83,13 +141,25 @@ public final class GenerationAuthorizationGate {
             submissions.add(resolve(shot, revision, tasks, card));
             confirmations.add(card);
         }
-        String accept = confirmations.stream().anyMatch(card -> card.containsKey("frames"))
-                ? "确认使用关键帧并生成" : "确认生成";
-        String toolId = context.activeToolCallIdSupplier() == null ? null : context.activeToolCallIdSupplier().get();
-        var answer = context.questionSession().ask(toolId, new QuestionRequest(
-                "生成确认", "次数仅表示请求的产物数量。", List.of(accept, "拒绝"), null, confirmations));
-        if (Boolean.TRUE.equals(answer.skipped()) || !accept.equals(answer.answer())) {
-            throw new IllegalStateException("用户未授权，未提交生成请求");
+        if (manual) {
+            boolean frames = confirmations.stream().anyMatch(card -> card.containsKey("frames"));
+            String accept = frames ? "确认使用关键帧并生成" : "确认生成";
+            String toolId = context.activeToolCallIdSupplier() == null ? null : context.activeToolCallIdSupplier().get();
+            var answer = context.questionSession().ask(toolId, new QuestionRequest(
+                    "生成确认", frames ? "模型仅支持图片，将用视频主体的关键帧作为参考。" : "请核对本次生成内容。",
+                    List.of(accept, "拒绝"), null, confirmations));
+            if (Boolean.TRUE.equals(answer.skipped()) || !accept.equals(answer.answer())) {
+                shots.forEach(shot -> context.policy().decline(shot.type(), (String) shot.payload().get("prompt")));
+                throw new IllegalStateException("用户未授权，保留草稿，请勿重试");
+            }
+            requireEditable(shots);
+            checkReferences(shots, false);
+            if (!confirmed.equals(verify(shots, fileId, revision, false))) throw changed();
+        }
+        // 等待本人确认期间模型配置也可能改变。先核对整批，再写入任何恢复键。
+        for (var shot : submissions) {
+            String current = tasks.approvalRevision(context.userId(), shot.type(), mapper.valueToTree(shot.payload()));
+            if (!current.equals(shot.payload().get("revision"))) throw changed();
         }
         // 确认后一次写入所有恢复键。中断时已经入队的镜头可直接查询，未入队的不会自动生成。
         var jobs = shots.stream().map(shot -> Map.of("nodeId", shot.nodeId(), "key", shot.key())).toList();
@@ -103,13 +173,49 @@ public final class GenerationAuthorizationGate {
             payload.put("canvasInput", Map.of("path", context.initialCanvasId(), "revision", nextRevision, "nodeId", shot.nodeId()));
             return new Shot(shot.nodeId(), shot.key(), shot.type(), shot.modelLabel(), Map.copyOf(payload));
         }).toList();
-        return new Authorization(authorized, context.initialCanvasId(), fileId, Long.parseLong(nextRevision));
+        return new Authorization(authorized, context.initialCanvasId(), fileId, Long.parseLong(nextRevision), manual, references);
+    }
+
+    public MediaGenerationTask submit(Authorization authorization, MediaTaskService tasks, Shot shot) {
+        if (!authorization.shots().contains(shot)) throw new IllegalStateException("镜头未经授权");
+        requireSubmission(authorization);
+        var target = new MediaTaskService.CanvasTarget(authorization.path(), authorization.fileId(),
+                authorization.revision(), shot.nodeId());
+        var task = tasks.submitAgent(context.userId(), context.projectId(), shot.type(),
+                mapper.valueToTree(shot.payload()), shot.key(), target, () -> {
+                    // HTTP 参考准备和 ComfyUI 排队期间可能已停止或撤权。只在首次派发前检查，不中止结果轮询。
+                    try {
+                        var file = files.stat(context.projectId(), authorization.path(), context.userId());
+                        if (!authorization.fileId().equals(file.id())) throw changed();
+                        requireSubmission(authorization);
+                    } catch (IllegalStateException | IOException ex) {
+                        throw new BusinessException(499, "对话已停止或本次授权已失效，未提交生成", null);
+                    }
+                });
+        if (task.getServiceKey() != null) {
+            context.policy().onStop(() -> tasks.cancelQueuedAgent(context.userId(), task));
+        }
+        return task;
+    }
+
+    private void requireSubmission(Authorization authorization) {
+        context.policy().requireExecution();
+        requireEditable(authorization.shots());
+        if (authorization.references() && search != null) search.requireCanvas(context.searchTask());
+        if (!authorization.confirmed() && !context.policy().autonomousGeneration()) {
+            throw new IllegalStateException("已切回需审批，请重新确认生成");
+        }
+        context.policy().checkConnection();
     }
 
     private Shot resolve(Shot shot, String revision, MediaTaskService tasks, Map<String, Object> card) {
-        if (!shot.payload().containsKey("mentions")) return shot;
         var payload = new LinkedHashMap<>(shot.payload());
+        if (!payload.containsKey("mentions") && !payload.containsKey("fileInputs")) {
+            payload.put("revision", tasks.approvalRevision(context.userId(), shot.type(), mapper.valueToTree(payload)));
+            return new Shot(shot.nodeId(), shot.key(), shot.type(), shot.modelLabel(), Map.copyOf(payload));
+        }
         payload.remove("mentions");
+        payload.remove("fileInputs");
         payload.remove("speakers");
         if ("image".equals(shot.type())) payload.putIfAbsent("n", 1);
         payload.put("canvasInput", Map.of("path", context.initialCanvasId(), "revision", revision, "nodeId", shot.nodeId()));
@@ -170,6 +276,6 @@ public final class GenerationAuthorizationGate {
     }
 
     private static IllegalStateException changed() {
-        return new IllegalStateException("画布已更改，请重新核对生成节点并确认");
+        return new IllegalStateException("画布或模型设置已更改，请重新核对生成节点并确认");
     }
 }

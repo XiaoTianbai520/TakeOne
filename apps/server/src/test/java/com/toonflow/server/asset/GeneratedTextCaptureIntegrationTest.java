@@ -176,6 +176,35 @@ class GeneratedTextCaptureIntegrationTest extends AbstractServerIntegrationTest 
         Thread.sleep(1500L);
         assertThat(listAssets(owner, failedProject, "artifacts").path("total").asLong()).isZero();
     }
+    @Test
+    void approvalModeBelongsOnlyToTheCreatorsCurrentConversation() throws Exception {
+        stub.reset();
+        long projectId = createProject(owner, "对话审批");
+        addMember(owner, projectId, editorName, "editor");
+        var project = Map.of("projectId", projectId);
+        var created = owner.request("POST", "/api/agent/create", project);
+        assertThat(created.dataText("approvalMode")).isEqualTo("required");
+        var session = created.dataText("file");
+        var request = agentBody(projectId, "讨论剧本", session, null);
+        request.put("approvalMode", "autonomous");
+        assertThat(parseNdjson(owner.request("POST", "/api/agent", request).raw()).getFirst()
+                .path("approvalMode").asText()).isEqualTo("autonomous");
+        var followUp = agentBody(projectId, "补充背景", session, null);
+        assertThat(parseNdjson(owner.request("POST", "/api/agent", followUp).raw()).getFirst()
+                .path("approvalMode").asText()).isEqualTo("autonomous");
+        var change = Map.of("projectId", projectId, "sessionFile", session, "approvalMode", "required");
+        assertThat(editor.request("PATCH", "/api/agent/approval-mode", change).status()).isIn(403, 404);
+        assertThat(owner.request("GET", "/api/agent/get?projectId=" + projectId + "&sessionFile=" + session, null)
+                .dataText("approvalMode")).isEqualTo("autonomous");
+        assertThat(owner.request("POST", "/api/agent/create", project).dataText("approvalMode")).isEqualTo("required");
+        assertThat(owner.request("PATCH", "/api/agent/approval-mode", change).dataText("approvalMode")).isEqualTo("required");
+        assertThat(owner.request("GET", "/api/agent/list?projectId=" + projectId, null).data())
+                .allMatch(item -> "required".equals(item.path("approvalMode").asText()));
+        request.put("approvalMode", "auto");
+        assertThat(owner.request("POST", "/api/agent", request).status()).isEqualTo(400);
+        assertThat(stub.calls.get()).isEqualTo(2);
+    }
+
     private void configureTextProvider(TestHttp actor) throws IOException {
         Map<String, Object> model = new LinkedHashMap<>();
         model.put("id", MODEL_ID);

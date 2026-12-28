@@ -74,6 +74,7 @@ public class FfmpegToolkit {
             @ToolParam(name = "options", description = "可选构造选项 {source?, cwd?, niceness?, priority?, stdoutLines?, timeout?}", required = false) Map<String, Object> options
     ) {
         String opMethod = operation != null && operation.get("method") instanceof String m ? m : "run";
+        if (!FfmpegCallPlan.QUERY_METHODS.contains(opMethod)) context.policy().requireExecution();
         if (context.readOnly() && !FfmpegCallPlan.QUERY_METHODS.contains(opMethod)) {
             throw new IllegalStateException("当前工作区处于只读模式，FFmpeg 仅允许探测与能力查询");
         }

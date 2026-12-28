@@ -6,6 +6,7 @@ import com.toonflow.server.agent.mapper.AgentMemoryMapper;
 import com.toonflow.server.agent.multi.ReportToolkit;
 import com.toonflow.server.agent.multi.SpecialistRole;
 import com.toonflow.server.media.service.DeclarativeMediaProviderEngine;
+import com.toonflow.server.media.service.AutonomousSelection;
 import com.toonflow.server.media.service.MediaTaskService;
 import com.toonflow.server.service.asset.AssetLibraryService;
 import com.toonflow.server.service.composition.CompositionService;
@@ -35,6 +36,7 @@ public class AgentToolkitAssembler {
     private final AgentMemoryMapper agentMemoryMapper;
     private final DeclarativeMediaProviderEngine mediaEngine;
     private final MediaTaskService mediaTaskService;
+    private final AutonomousSelection selection;
     private final ObjectMapper objectMapper;
 
     public AgentToolkitAssembler(
@@ -48,6 +50,7 @@ public class AgentToolkitAssembler {
             AgentMemoryMapper agentMemoryMapper,
             DeclarativeMediaProviderEngine mediaEngine,
             MediaTaskService mediaTaskService,
+            AutonomousSelection selection,
             ObjectMapper objectMapper
     ) {
         this.workspaceFileService = workspaceFileService;
@@ -60,11 +63,12 @@ public class AgentToolkitAssembler {
         this.agentMemoryMapper = agentMemoryMapper;
         this.mediaEngine = mediaEngine;
         this.mediaTaskService = mediaTaskService;
+        this.selection = selection;
         this.objectMapper = objectMapper;
     }
 
     private void registerAssets(Toolkit toolkit, AgentToolContext context) {
-        toolkit.registerTool(new AssetSearchToolkit(search, context.searchTask(), objectMapper, () -> {}));
+        toolkit.registerTool(new AssetSearchToolkit(search, context.searchTask(), objectMapper, context.policy()::requireActive));
         toolkit.registerTool(new AssetLibraryToolkit(context, assetLibraryService, search, objectMapper));
     }
 
@@ -92,7 +96,8 @@ public class AgentToolkitAssembler {
             toolkit.registerTool(new MemoryToolkit(context, agentMemoryMapper, objectMapper));
         }
         toolkit.registerTool(new WebToolkit(objectMapper));
-        GenerationAuthorizationGate authGate = new GenerationAuthorizationGate(context, workspaceFileService, objectMapper);
+        GenerationAuthorizationGate authGate = new GenerationAuthorizationGate(context, workspaceFileService, objectMapper,
+                search, selection);
         toolkit.registerTool(new MediaGenerationToolkit(
                 context, mediaEngine, mediaTaskService, authGate, objectMapper));
 
@@ -147,7 +152,8 @@ public class AgentToolkitAssembler {
         if (effectiveRole.allows("web")) {
             toolkit.registerTool(new WebToolkit(objectMapper));
         }
-        GenerationAuthorizationGate authGate = new GenerationAuthorizationGate(context, workspaceFileService, objectMapper);
+        GenerationAuthorizationGate authGate = new GenerationAuthorizationGate(context, workspaceFileService, objectMapper,
+                search, selection);
         if (effectiveRole.allows("media")) {
             toolkit.registerTool(new MediaGenerationToolkit(
                 context, mediaEngine, mediaTaskService, authGate, objectMapper));
