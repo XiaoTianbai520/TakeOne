@@ -1,0 +1,362 @@
+import { describe, expect, it, vi } from "vitest";
+import { createEditor } from "@/canvas/editor";
+import type { CanvasDocument, CanvasNode, ProjectFiles } from "@/canvas/files";
+import { disconnect } from "@/canvas/mentions";
+import { removeAsset } from "@/canvas/assetActions";
+import { readEditorDraft, trimVideoClip, writeEditorDraft } from "@/canvas/videoEditorDraft";
+import { scriptCall } from "@/assistant/script";
+
+vi.mock("plyr", () => ({ default: class {} }));
+
+function makeFiles(initialRevision = "1", opts?: { failWriteConflict?: boolean; statRevision?: string }) {
+  let rev = Number(initialRevision);
+  const files = {
+    projectId: 7,
+    isRevisionConflict: (error: unknown) => error instanceof Error && error.message.includes("FILE_VERSION_CONFLICT"),
+    async stat() {
+      return { id: "file-canvas-1", revision: opts?.statRevision ?? String(rev), sha256: opts?.statRevision ?? String(rev) };
+    },
+    async writeJsonSnapshot(_path: string, _data: unknown, expectedRevision?: string) {
+      if (opts?.failWriteConflict) {
+        throw new Error("409 FILE_VERSION_CONFLICT");
+      }
+      if (expectedRevision && expectedRevision !== String(rev)) {
+        throw new Error("409 FILE_VERSION_CONFLICT");
+      }
+      rev += 1;
+      return String(rev);
+    },
+  } as unknown as ProjectFiles;
+  return { files, currentRev: () => String(rev) };
+}
+
+function multiEditorDoc(): CanvasDocument {
+  const v1: CanvasNode = {
+    id: "v1",
+    type: "videoGenerationNode",
+    position: { x: 0, y: 0 },
+    data: {
+      label: "海边镜头",
+      outputs: { video: { dataType: "VIDEO", value: { url: "assets/sea-v1.mp4", mimeType: "video/mp4", durationMs: 10000 } } },
+    },
+  };
+  const v1Copy: CanvasNode = {
+    id: "v1-copy",
+    type: "videoNode",
+    position: { x: 0, y: 180 },
+    data: {
+      label: "海边镜头（独立副本）",
+      outputs: { video: { dataType: "VIDEO", value: { url: "assets/sea-copy.mp4", mimeType: "video/mp4", durationMs: 10000 } } },
+    },
+  };
+  const exported: CanvasNode = {
+    id: "exported-1",
+    type: "videoNode",
+    position: { x: 900, y: 0 },
+    data: {
+      label: "第 1 集 · 成片 v1",
+      origin: "composed",
+      composedFromEditorId: "ed-1",
+      outputs: { video: { dataType: "VIDEO", value: { url: "assets/out/ep1.mp4", mimeType: "video/mp4", durationMs: 10000 } } },
+    },
+  };
+  const ed1: CanvasNode = {
+    id: "ed-1",
+    type: "videoEditorNode",
+    position: { x: 420, y: 0 },
+    data: {
+      label: "剪辑器 1",
+      draftInitialized: true,
+      videoClips: [
+        {
+          id: "intro",
+          sourceNodeId: "v1",
+          sourceName: "片头",
+          adoptedVersion: 1,
+          adoptedOutputUrl: "assets/sea-v1.mp4",
+          trimStartSec: 0,
+          trimEndSec: 3,
+          sourceDurationSec: 10,
+          volume: 90,
+          muted: false,
+        },
+        {
+          id: "outro",
+          sourceNodeId: "v1",
+          sourceName: "片尾",
+          adoptedVersion: 1,
+          adoptedOutputUrl: "assets/sea-v1.mp4",
+          trimStartSec: 6,
+          trimEndSec: 10,
+          sourceDurationSec: 10,
+          volume: 80,
+          muted: false,
+        },
+      ],
+      audioClips: [
+        {
+          id: "bgm-1",
+          trackId: "bgm",
+          name: "背景音乐",
+          url: "assets/bgm.mp3",
+          offsetFromLinkedSec: 0,
+          startTimeSec: 0,
+          durationSec: 10,
+          volume: 70,
+          fadeInSec: 0.5,
+          fadeOutSec: 0.5,
+          muted: false,
+        },
+      ],
+      subtitles: [
+        {
+          id: "sub-1",
+          text: "初始字幕",
+          linkedClipId: "intro",
+          offsetFromLinkedSec: 0.5,
+          startTimeSec: 0.5,
+          durationSec: 2,
+        },
+      ],
+    },
+  };
+  const ed2: CanvasNode = {
+    id: "ed-2",
+    type: "videoEditorNode",
+    position: { x: 420, y: 320 },
+    data: {
+      label: "剪辑器 2",
+      draftInitialized: true,
+      videoClips: [
+        {
+          id: "ed2-clip",
+          sourceNodeId: "v1",
+          sourceName: "海边镜头",
+          adoptedVersion: 1,
+          adoptedOutputUrl: "assets/sea-v1.mp4",
+          trimStartSec: 1,
+          trimEndSec: 5,
+          sourceDurationSec: 10,
+          volume: 100,
+          muted: false,
+        },
+        {
+          id: "ed2-copy-clip",
+          sourceNodeId: "v1-copy",
+          sourceName: "独立副本片段",
+          adoptedVersion: 1,
+          adoptedOutputUrl: "assets/sea-copy.mp4",
+          trimStartSec: 0,
+          trimEndSec: 4,
+          sourceDurationSec: 10,
+          volume: 100,
+          muted: false,
+        },
+      ],
+      audioClips: [],
+      subtitles: [],
+    },
+  };
+
+  return {
+    toonflowCanvas: true,
+    viewport: { x: 10, y: 20, zoom: 1 },
+    nodes: [v1, v1Copy, exported, ed1, ed2],
+    edges: [
+      { id: "e-v1-ed1", source: "v1", target: "ed-1", sourceHandle: "video", targetHandle: "in" },
+      { id: "e-v1-ed2", source: "v1", target: "ed-2", sourceHandle: "video", targetHandle: "in" },
+      { id: "e-copy-ed2", source: "v1-copy", target: "ed-2", sourceHandle: "video", targetHandle: "in" },
+    ],
+  };
+}
+
+describe("画布断线、删源节点与撤销/重做精确还原", () => {
+  it("断开输入线仅移除该剪辑器内的全部对应片段，撤销恢复版本/位置/裁剪区间，重做再次移除", async () => {
+    const { files } = makeFiles();
+    const editor = createEditor(files, "ep1.json", {
+      document: multiEditorDoc(),
+      revision: "1",
+      fileId: "file-canvas-1",
+    });
+
+    editor.edit(doc => disconnect(doc, "e-v1-ed1"), true);
+    expect(editor.store.getState().canUndo).toBe(true);
+    expect(editor.store.getState().canRedo).toBe(false);
+
+    let doc = editor.store.getState().document;
+    // 源节点仍存在，剪辑器 1 的片头片尾均已移除，剪辑器 2 不受影响
+    expect(doc.nodes.some(n => n.id === "v1")).toBe(true);
+    expect(readEditorDraft(doc.nodes.find(n => n.id === "ed-1")!, doc).videoClips).toHaveLength(0);
+    expect(readEditorDraft(doc.nodes.find(n => n.id === "ed-2")!, doc).videoClips).toHaveLength(2);
+    expect(doc.edges.some(e => e.id === "e-v1-ed1")).toBe(false);
+
+    // 撤销恢复连线、片头(0..3s, v1)与片尾(6..10s, v1)
+    await editor.undo();
+    expect(editor.store.getState().canRedo).toBe(true);
+    doc = editor.store.getState().document;
+    expect(doc.edges.some(e => e.id === "e-v1-ed1")).toBe(true);
+    const restored = readEditorDraft(doc.nodes.find(n => n.id === "ed-1")!, doc);
+    expect(restored.videoClips.map(c => [c.id, c.adoptedVersion, c.trimStartSec, c.trimEndSec])).toEqual([
+      ["intro", 1, 0, 3],
+      ["outro", 1, 6, 10],
+    ]);
+
+    // 重做再次移除
+    await editor.redo();
+    doc = editor.store.getState().document;
+    expect(doc.edges.some(e => e.id === "e-v1-ed1")).toBe(false);
+    expect(readEditorDraft(doc.nodes.find(n => n.id === "ed-1")!, doc).videoClips).toHaveLength(0);
+  });
+
+  it("删除来源节点同步移除所有相连剪辑器里的片段，保留独立副本和已导出成片，撤销与重做均完整还原", async () => {
+    const { files } = makeFiles();
+    const editor = createEditor(files, "ep1.json", {
+      document: multiEditorDoc(),
+      revision: "1",
+      fileId: "file-canvas-1",
+    });
+
+    editor.edit(doc => removeAsset(doc, "v1"), true);
+    let doc = editor.store.getState().document;
+    expect(doc.nodes.some(n => n.id === "v1")).toBe(false);
+    expect(doc.nodes.some(n => n.id === "v1-copy")).toBe(true);
+    expect(doc.nodes.some(n => n.id === "exported-1")).toBe(true);
+    // 两个剪辑器来自 v1 的片段均移除，剪辑器 2 的独立副本片段保留
+    expect(readEditorDraft(doc.nodes.find(n => n.id === "ed-1")!, doc).videoClips).toHaveLength(0);
+    expect(readEditorDraft(doc.nodes.find(n => n.id === "ed-2")!, doc).videoClips.map(c => c.id)).toEqual(["ed2-copy-clip"]);
+
+    // 撤销恢复 v1 节点、全部连线以及两个剪辑器的精确裁剪区间与版本
+    await editor.undo();
+    doc = editor.store.getState().document;
+    expect(doc.nodes.some(n => n.id === "v1")).toBe(true);
+    expect(doc.edges.filter(e => e.source === "v1")).toHaveLength(2);
+    expect(readEditorDraft(doc.nodes.find(n => n.id === "ed-1")!, doc).videoClips.map(c => [c.id, c.trimStartSec, c.trimEndSec])).toEqual([
+      ["intro", 0, 3],
+      ["outro", 6, 10],
+    ]);
+    expect(readEditorDraft(doc.nodes.find(n => n.id === "ed-2")!, doc).videoClips.map(c => [c.id, c.trimStartSec, c.trimEndSec])).toEqual([
+      ["ed2-clip", 1, 5],
+      ["ed2-copy-clip", 0, 4],
+    ]);
+
+    // 重做再次删除
+    await editor.redo();
+    doc = editor.store.getState().document;
+    expect(doc.nodes.some(n => n.id === "v1")).toBe(false);
+    expect(readEditorDraft(doc.nodes.find(n => n.id === "ed-1")!, doc).videoClips).toHaveLength(0);
+  });
+});
+
+describe("助手时间轴协作：整批一次撤销与 409 版本冲突保留人工编辑", () => {
+  it("助手批量调音和改字幕仅占一个撤销步，一次撤销还原助手改动并保留此前人工裁剪", async () => {
+    const { files } = makeFiles();
+    const editor = createEditor(files, "ep1.json", {
+      document: multiEditorDoc(),
+      revision: "1",
+      fileId: "file-canvas-1",
+    });
+    const controller = new AbortController();
+
+    // 1. 人工先将片头裁剪为 0..2s
+    editor.edit(doc => {
+      const ed = doc.nodes.find(n => n.id === "ed-1")!;
+      const draft = trimVideoClip(readEditorDraft(ed, doc), "intro", 0, 2);
+      return writeEditorDraft(doc, "ed-1", draft);
+    }, true);
+    await editor.flush();
+
+    // 2. 助手读取当前草稿
+    const snapshot = await scriptCall(editor, {
+      name: "getVideoEditorDraft",
+      args: { editorId: "ed-1" },
+    }, controller.signal) as { revision: string; draft: { videoClips: Array<{ trimEndSec: number }> } };
+    expect(snapshot.draft.videoClips[0].trimEndSec).toBe(2);
+
+    // 3. 助手提交批量调音 + 改字幕
+    await scriptCall(editor, {
+      name: "updateVideoEditorDraft",
+      args: {
+        editorId: "ed-1",
+        expectedRevision: snapshot.revision,
+        audioUpdates: [{ id: "bgm-1", volume: 30, fadeInSec: 1.5, fadeOutSec: 2.0 }],
+        subtitleUpdates: [{ id: "sub-1", text: "助手润色后的字幕" }],
+      },
+    }, controller.signal);
+
+    let afterAssistant = readEditorDraft(editor.store.getState().document.nodes.find(n => n.id === "ed-1")!);
+    expect(afterAssistant.videoClips[0].trimEndSec).toBe(2);
+    expect(afterAssistant.audioClips[0].volume).toBe(30);
+    expect(afterAssistant.audioClips[0].fadeInSec).toBe(1.5);
+    expect(afterAssistant.subtitles[0].text).toBe("助手润色后的字幕");
+
+    // 4. 一次撤销：助手批量调音与改字幕整体还原，但人工裁剪的 0..2s 保持不变！
+    await editor.undo();
+    const afterOneUndo = readEditorDraft(editor.store.getState().document.nodes.find(n => n.id === "ed-1")!);
+    expect(afterOneUndo.videoClips[0].trimEndSec).toBe(2);
+    expect(afterOneUndo.audioClips[0].volume).toBe(70);
+    expect(afterOneUndo.audioClips[0].fadeInSec).toBe(0.5);
+    expect(afterOneUndo.subtitles[0].text).toBe("初始字幕");
+
+    // 5. 重做恢复助手整批改动
+    await editor.redo();
+    const afterRedo = readEditorDraft(editor.store.getState().document.nodes.find(n => n.id === "ed-1")!);
+    expect(afterRedo.audioClips[0].volume).toBe(30);
+    expect(afterRedo.subtitles[0].text).toBe("助手润色后的字幕");
+  });
+
+  it("遇到过期的 expectedRevision 或 409 FILE_VERSION_CONFLICT 时保留人工本地修改且不覆盖", async () => {
+    const { files } = makeFiles("1");
+    const editor = createEditor(files, "ep1.json", {
+      document: multiEditorDoc(),
+      revision: "1",
+      fileId: "file-canvas-1",
+    });
+    const controller = new AbortController();
+
+    // 人工先修改片头为 0..2.5s 并保存（版本变为 2）
+    editor.edit(doc => {
+      const ed = doc.nodes.find(n => n.id === "ed-1")!;
+      const draft = trimVideoClip(readEditorDraft(ed, doc), "intro", 0, 2.5);
+      return writeEditorDraft(doc, "ed-1", draft);
+    }, true);
+    await editor.flush();
+    expect(editor.revision()).toBe("2");
+
+    // 助手仍基于旧版本 "1" 试图写入 -> 应报冲突且绝不覆盖人工修改
+    await expect(scriptCall(editor, {
+      name: "updateVideoEditorDraft",
+      args: {
+        editorId: "ed-1",
+        expectedRevision: "1",
+        subtitleUpdates: [{ id: "sub-1", text: "不应覆盖的旧版助手修改" }],
+      },
+    }, controller.signal)).rejects.toThrow(/冲突|版本/);
+
+    const preserved = readEditorDraft(editor.store.getState().document.nodes.find(n => n.id === "ed-1")!);
+    expect(preserved.videoClips[0].trimEndSec).toBe(2.5);
+    expect(preserved.subtitles[0].text).toBe("初始字幕");
+  });
+
+  it("助手写入落盘时触发服务端 409 FILE_VERSION_CONFLICT，保留本地人工修改并标记冲突状态", async () => {
+    const { files } = makeFiles("1", { failWriteConflict: true });
+    const editor = createEditor(files, "ep1.json", {
+      document: multiEditorDoc(),
+      revision: "1",
+      fileId: "file-canvas-1",
+    });
+    const controller = new AbortController();
+
+    await expect(scriptCall(editor, {
+      name: "updateVideoEditorDraft",
+      args: {
+        editorId: "ed-1",
+        expectedRevision: "1",
+        subtitleUpdates: [{ id: "sub-1", text: "并发冲突写入" }],
+      },
+    }, controller.signal)).rejects.toThrow(/冲突/);
+
+    expect(editor.store.getState().status).toBe("conflict");
+    const preserved = readEditorDraft(editor.store.getState().document.nodes.find(n => n.id === "ed-1")!);
+    expect(preserved.subtitles[0].text).toBe("初始字幕");
+  });
+});

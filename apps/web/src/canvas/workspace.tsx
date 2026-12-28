@@ -1,5 +1,7 @@
 import { ProjectOpener } from "../files/open";
 import { ScriptDialog } from "./script";
+import { VideoEditorModal } from "./videoEditorModal";
+import { VideoEditorPicker } from "./videoEditorPicker";
 import { AssistantDock } from "../assistant/dock";
 import { Button } from "@heroui/react";
 import { ReactFlowProvider } from "@xyflow/react";
@@ -156,6 +158,8 @@ export default function CanvasWorkspace({ project }: { project: Project }) {
         })}>
         <AssistantDock projectId={project.id}>
           {editor && <ScriptDialog key={editor.key} />}
+          {editor && <VideoEditorModal key={editor.key + ":videoEditor"} onReloadConflict={() => void transition(() => load(editor.path), true)} />}
+          {editor && <VideoEditorPicker key={editor.key + ":videoEditorPicker"} />}
           {editor && (
             <div className="size-full" inert={busy}>
               <ReactFlowProvider key={editor.key}>

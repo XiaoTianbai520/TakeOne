@@ -1,6 +1,7 @@
 import { connectSubject } from "./subject";
 import { connectReference, disconnect } from "./mentions";
 import { validateConnection } from "./connections";
+import { appendConnectedSourceToEditor } from "./videoEditorDraft";
 import { removeAsset } from "./assetActions";
 import { Button } from "@heroui/react";
 import { positionView } from "./layout";
@@ -177,10 +178,14 @@ export function CanvasStage({ projectId }: { projectId: number }) {
           }
           const sourceNode = current.nodes.find(node => node.id === connection.source);
           const sourceHandle = connection.sourceHandle ?? (sourceNode ? kind(sourceNode)?.output : undefined);
-          return {
+          const withEdge = {
             ...current,
             edges: addEdge({ ...connection, sourceHandle, targetHandle: "in", id: crypto.randomUUID() }, current.edges),
           };
+          if (current.nodes.some(node => node.id === connection.target && node.type === "videoEditorNode")) {
+            return appendConnectedSourceToEditor(withEdge, connection.target, connection.source);
+          }
+          return withEdge;
         }, true);
       }} onMoveEnd={(_, viewport) => edit(current => ({ ...current, viewport }))}>
       <Background gap={22} size={1} color="color-mix(in srgb, var(--foreground) 18%, transparent)" />
