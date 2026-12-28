@@ -542,13 +542,16 @@ class CompositionInputProtectionIntegrationTest extends AbstractServerIntegratio
             TestHttp.Response cancelAgain = alice.request("POST", "/api/compositions/" + jobId + "/cancel", null);
             assertThat(cancelAgain.status()).as(cancelAgain.raw()).isEqualTo(200);
             assertThat(cancelAgain.dataText("status")).isEqualTo("cancelled");
-            int objectsBefore = bean(ObjectStorage.class).list("assets/").size();
+            // 槽位已完成保护目的。先等辅助作业退出，避免它的成片与缩略图跨过重放前后的快照。
+            releaseBlocker(blockerId, m);
+            var objectsBefore = bean(ObjectStorage.class).list("assets/");
             TestHttp.Response replay = alice.request("POST", "/api/compositions", body);
             assertThat(replay.status()).as(replay.raw()).isEqualTo(200);
             assertThat(replay.dataText("id")).isEqualTo(jobId);
             assertThat(replay.data().path("replayed").asBoolean()).isTrue();
             assertThat(replay.dataText("status")).isEqualTo("cancelled");
-            assertThat(bean(ObjectStorage.class).list("assets/")).hasSize(objectsBefore);
+            assertThat(bean(ObjectStorage.class).list("assets/")).hasSize(objectsBefore.size())
+                    .containsExactlyInAnyOrderElementsOf(objectsBefore);
             assertThat(queryLong("SELECT count(*) FROM composition_job WHERE idempotency_key=?", "prot-cancel-" + m))
                     .isEqualTo(1L);
             assertThat(queryLong("SELECT count(*) FROM asset_item WHERE generation_task_id=?", jobId))
