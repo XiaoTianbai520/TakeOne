@@ -83,6 +83,22 @@ class WorkspaceFileIntegrationTest extends AbstractServerIntegrationTest {
     }
 
     @Test
+    void importingAnImageCannotPlaceFilesInHiddenOrHeldNamespaces() throws Exception {
+        long pid = createProject(admin, "图片导入边界");
+        String url = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=";
+        String endpoint = "/api/workspaces/files/importImage";
+        var accepted = admin.request("POST", endpoint, Map.of("projectId", pid, "url", url));
+        assertThat(accepted.status()).as(accepted.raw()).isEqualTo(200);
+        assertThat(stat(admin, pid, accepted.dataText("path")).dataText("kind")).isEqualTo("image");
+        assertThat(admin.request("POST", endpoint, Map.of("projectId", pid, "url", url,
+                "basePath", ".agent/internal")).status()).isEqualTo(403);
+        for (String path : List.of(".agent/sessions/" + userId(admin), "assets/canvas-media", "assets/canvas-media/nested")) {
+            var rejected = admin.request("POST", endpoint, Map.of("projectId", pid, "url", url, "basePath", path));
+            assertThat(rejected.status()).as(path).isEqualTo(400);
+        }
+    }
+
+    @Test
     void nestedCanvasDiscoveryExposesNeitherRetiredFilesNorUnboundText() throws Exception {
         long pid = createProject(admin, "嵌套画布");
         var files = bean(WorkspaceFileService.class);

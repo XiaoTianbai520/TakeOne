@@ -543,13 +543,16 @@ class CompositionInputProtectionIntegrationTest extends AbstractServerIntegratio
             TestHttp.Response cancelAgain = alice.request("POST", "/api/compositions/" + jobId + "/cancel", null);
             assertThat(cancelAgain.status()).as(cancelAgain.raw()).isEqualTo(200);
             assertThat(cancelAgain.dataText("status")).isEqualTo("cancelled");
-            int objectsBefore = bean(ObjectStorage.class).list("assets/").size();
+            // 槽位已完成保护目的。先等辅助作业退出，避免它的成片与缩略图跨过重放前后的快照。
+            releaseBlocker(blockerId, m);
+            var objectsBefore = bean(ObjectStorage.class).list("assets/");
             TestHttp.Response replay = alice.request("POST", "/api/compositions", body);
             assertThat(replay.status()).as(replay.raw()).isEqualTo(200);
             assertThat(replay.dataText("id")).isEqualTo(jobId);
             assertThat(replay.data().path("replayed").asBoolean()).isTrue();
             assertThat(replay.dataText("status")).isEqualTo("cancelled");
-            assertThat(bean(ObjectStorage.class).list("assets/")).hasSize(objectsBefore);
+            assertThat(bean(ObjectStorage.class).list("assets/")).hasSize(objectsBefore.size())
+                    .containsExactlyInAnyOrderElementsOf(objectsBefore);
             assertThat(count("SELECT count(*) FROM composition_job WHERE idempotency_key = 'prot-cancel-" + m + "'"))
                     .isEqualTo(1L);
             assertThat(count("SELECT count(*) FROM asset_item WHERE generation_task_id = '" + q(jobId) + "'"))
@@ -676,6 +679,9 @@ class CompositionInputProtectionIntegrationTest extends AbstractServerIntegratio
     private String startBlocker(String marker) throws Exception {
         var canvas = ExportCanvas.create(alice, projectId, ref(heavyAssetId));
         canvas.draft().withObjectProperty("exportSettings").put("resolution", "1080P").put("fps", 25);
+        // 复用同一份输入撑满排队窗口。短片在较快的编码器上会提前完成，提交额外的成片对象。
+        var clips = canvas.draft().withArray("videoClips");
+        for (int i = 1; i < 10; i++) clips.add(((ObjectNode) clips.get(0)).deepCopy().put("id", "wait-" + i));
         var body = canvas.save().request().put("idempotencyKey", "prot-blocker-" + marker);
         TestHttp.Response submitted = alice.request("POST", "/api/compositions", body);
         assertThat(submitted.status()).as("提交阻塞作业 " + submitted.raw()).isEqualTo(200);

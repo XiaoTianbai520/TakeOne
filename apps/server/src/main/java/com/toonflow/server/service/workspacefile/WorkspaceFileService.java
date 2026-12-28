@@ -20,14 +20,12 @@ import java.security.NoSuchAlgorithmException;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
-import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.UUID;
 import java.util.function.Supplier;
@@ -47,8 +45,8 @@ import org.springframework.transaction.support.TransactionTemplate;
  * 内容保存在 RustFS，对象键由服务端生成 {@code projects/{projectId}/files/{fileId}/v{revision}/{attemptId}/content}，
  * 每次写入都使用全新不可变对象、先 PUT 再在单事务内条件切换数据库指针，绝不原地覆盖。</p>
  *
- * <p>授权：每次操作都经 {@link ProjectAccessService#authorize(Long, String, Long)} 重新校验当前用户对目标项目的
- * 成员身份（读取=项目成员；写入/移动/删除=可写成员，沿用项目文件 API 的既有角色语义）；非成员、已移除成员、
+ * <p>授权：每次操作都经 {@link ProjectAccessService#authorize(Long, Long)} 重新校验当前用户对目标项目的
+ * 成员身份（读取=项目成员；写入/删除=可写成员，沿用项目文件 API 的既有角色语义）；非成员、已移除成员、
  * 无成员身份的 system admin 与跨项目请求一律被拒绝，请求参数中的 projectId 无法绕过。</p>
  */
 @Service
@@ -694,6 +692,9 @@ public class WorkspaceFileService {
             }
         }
         ProjectAccessService.requireOwnAgentSessions(prefix, userId, false);
+        if (WorkspacePaths.isSameOrUnder(".agent", prefix) || (prefix + "/").startsWith(CanvasMedia.PREFIX)) {
+            throw new BusinessException(400, "不能导入到内部目录或画布持有区", Map.of("code", "INVALID_PATH"));
+        }
         if (url == null || url.isBlank() || url.length() > 4096) {
             throw new BusinessException(400, "url 非法", Map.of("code", "INVALID_URL"));
         }
@@ -728,10 +729,6 @@ public class WorkspaceFileService {
     }
 
     // ---------------------------------------------------------------- 内部工具
-
-    private ProjectAccess authorize(Long projectId, long userId) throws IOException {
-        return projects.authorize(projectId, userId);
-    }
 
     private FileRow requireReadVersion(long pid, String path, String expectedFileId, String expectedRevision) {
         FileRow row = requireActiveFile(pid, path);
@@ -948,20 +945,6 @@ public class WorkspaceFileService {
         }
         log.warn("工作区对象存储调用失败: {}", failure.getClass().getSimpleName());
         return new BusinessException(502, "对象存储暂不可用，请稍后重试", Map.of("code", "STORAGE_UNAVAILABLE"));
-    }
-
-    private static boolean isUniqueViolation(Throwable failure) {
-        Throwable cursor = failure;
-        while (cursor != null) {
-            if (cursor instanceof DuplicateKeyException) {
-                return true;
-            }
-            if (cursor instanceof java.sql.SQLException sql && "23505".equals(sql.getSQLState())) {
-                return true;
-            }
-            cursor = cursor.getCause();
-        }
-        return false;
     }
 
     private static byte[] readLimited(InputStream body, long max) {
