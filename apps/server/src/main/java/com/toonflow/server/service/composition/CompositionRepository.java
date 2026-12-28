@@ -29,6 +29,12 @@ public class CompositionRepository {
         this.jdbc = jdbc;
     }
 
+    /** 选材先锁项目再写画布。提前取得交付新版本和资产所需的外键行锁，避免反序等待。 */
+    public boolean lockProject(long project) {
+        return !jdbc.queryForList("SELECT id FROM workspace_project WHERE id=:project FOR KEY SHARE",
+                Map.of("project", project), Long.class).isEmpty();
+    }
+
     /** 同一人同一键串行化，避免并发重试在首次交付后再次检查旧画布版本。 */
     public void lockRequest(long user, String key) {
         jdbc.query("SELECT pg_advisory_xact_lock(hashtextextended(:key, :user))",

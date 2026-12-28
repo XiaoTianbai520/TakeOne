@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.toonflow.server.service.asset.AssetRepository;
+import com.toonflow.server.service.asset.CanvasPlacementService;
 import com.toonflow.server.storage.ObjectStorage;
 import com.toonflow.server.service.ffmpeg.FfmpegCatalog;
 import com.toonflow.server.service.ffmpeg.FfmpegExecuteService;
@@ -25,6 +26,9 @@ import java.util.UUID;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 class ExportIntegrationTest extends AbstractServerIntegrationTest {
     private static final String JOBS = "/api/compositions";
@@ -44,6 +48,21 @@ class ExportIntegrationTest extends AbstractServerIntegrationTest {
         MediaTestTools.install(bean(FfmpegCatalog.class));
         var media = new TimelineMedia(bean(FfmpegExecuteService.class).requireTools().ffmpeg(), dir);
         red = TimelineMedia.upload(creator, project, "红.mp4", "video/mp4", media.video("red", 5, 440));
+    }
+
+    @Test
+    void everySavedSourceIdIsAcceptedByTheExportSnapshot() throws Exception {
+        for (int length : List.of(128, 129)) {
+            var canvas = ExportCanvas.create(creator, project, red);
+            String id = "s".repeat(length);
+            ((ObjectNode) canvas.document().at("/nodes/1")).put("id", id);
+            ((ObjectNode) canvas.document().at("/edges/0")).put("source", id);
+            ((ObjectNode) canvas.draft().at("/videoClips/0")).put("sourceNodeId", id);
+            var request = canvas.save().request();
+            assertThat(request.at("/clips/0/sourceNodeId").asText()).isEqualTo(id);
+            var job = ok(creator.request("POST", JOBS, request));
+            assertThat(await(job.get("id").asText(), "succeeded").get("outputAssetId").asText()).isNotBlank();
+        }
     }
 
     @Test
@@ -83,6 +102,71 @@ class ExportIntegrationTest extends AbstractServerIntegrationTest {
             }
             assertThat(System.nanoTime()).isLessThan(deadline);
             Thread.sleep(120);
+        }
+    }
+
+    @Test
+    void aPlacementHoldingTheProjectCanFinishBeforeDeliveryLocksTheSameCanvas() throws Exception {
+        var canvas = ExportCanvas.create(creator, project, red);
+        var placement = Map.of("projectId", project, "path", canvas.path(), "expectedFileId", canvas.fileId(),
+                "expectedRevision", canvas.revision(), "idempotencyKey", UUID.randomUUID().toString(),
+                "editorId", "cut", "sources", List.of(red));
+        var plan = ok(creator.request("POST", "/api/asset-library/placements/prepare", placement));
+        var confirmation = new CanvasPlacementService.Confirmation(UUID.fromString(plan.get("token").asText()), true);
+        long user = userId(creator);
+        var jdbc = bean(JdbcTemplate.class);
+        var job = ok(creator.request("POST", JOBS, canvas.request()));
+        new TransactionTemplate(bean(PlatformTransactionManager.class)).executeWithoutResult(status -> {
+            jdbc.queryForObject("SELECT id FROM workspace_project WHERE id=? FOR UPDATE", Long.class, project);
+            // 仅等待此事务阻挡的另一个事务。交付若已拿到画布，下面的选材写入便构成循环等待。
+            long deadline = System.nanoTime() + java.time.Duration.ofSeconds(45).toNanos();
+            while (!jdbc.queryForObject("""
+                    SELECT EXISTS (SELECT 1 FROM pg_locks
+                      WHERE NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid)))
+                    """, Boolean.class)) {
+                assertThat(System.nanoTime()).isLessThan(deadline);
+                java.util.concurrent.locks.LockSupport.parkNanos(50_000_000L);
+            }
+            try {
+                assertThat(bean(CanvasPlacementService.class).commit(user, confirmation).nodeIds()).hasSize(1);
+            } catch (java.io.IOException failure) {
+                throw new java.io.UncheckedIOException(failure);
+            }
+        });
+        var done = await(job.get("id").asText(), "succeeded");
+        assertThat(done.at("/result/durationMs").asLong()).isEqualTo(5000);
+        var latest = ExportCanvas.open(creator, project, canvas.path());
+        assertThat(latest.draft().get("videoClips")).hasSize(2);
+        assertThat(latest.document().get("nodes")).hasSize(4);
+        assertThat(creator.request("POST", JOBS, canvas.request()).status()).isEqualTo(409);
+    }
+
+    @Test
+    void deliveryUsesTheEditorsGlobalPositionEvenWhenTheEditorWasRemoved() throws Exception {
+        for (boolean remove : List.of(false, true)) {
+            var canvas = ExportCanvas.create(creator, project, red);
+            var nodes = canvas.document().withArray("nodes");
+            var editor = (ObjectNode) nodes.get(0);
+            editor.put("parentNode", "group").withObjectProperty("position").put("x", 100).put("y", 100);
+            nodes.addObject().put("id", "group").put("type", "canvasGroup").put("parentNode", "root")
+                    .putObject("position").put("x", 1500).put("y", 800);
+            nodes.addObject().put("id", "root").put("type", "canvasGroup").putObject("position").put("x", 500).put("y", 200);
+            canvas = canvas.save();
+            var job = ok(creator.request("POST", JOBS, canvas.request()));
+            if (remove) {
+                canvas.document().withArray("edges").removeAll();
+                canvas.document().withArray("nodes").remove(0);
+            } else {
+                ((ObjectNode) canvas.document().at("/nodes/3/position")).put("x", 600);
+            }
+            canvas.save();
+            var done = await(job.get("id").asText(), "succeeded");
+            var saved = ExportCanvas.open(creator, project, canvas.path());
+            var video = saved.document().path("nodes").valueStream()
+                    .filter(n -> n.get("id").equals(done.at("/result/exportedNodeId"))).findFirst().orElseThrow();
+            assertThat(video.has("parentNode")).isFalse();
+            assertThat(video.at("/position/x").asDouble()).isEqualTo(remove ? 2520 : 2620);
+            assertThat(video.at("/position/y").asDouble()).isEqualTo(1100);
         }
     }
 

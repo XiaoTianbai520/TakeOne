@@ -417,6 +417,9 @@ public class CompositionService {
                     actualWidth, actualHeight, actualDurationMs, null, "[]", false, "ready", 1L, job.createdBy(),
                     now, now, jobId, writeJson(metadata), 0);
             Boolean committed = transactionTemplate.execute(status -> {
+                if (!repository.lockProject(job.projectId())) {
+                    throw new CompositionFailure("FORBIDDEN_ROLE", "项目已不存在，未写入成片");
+                }
                 try {
                     projectAccessService.lockMembership(job.projectId(), job.createdBy());
                 } catch (BusinessException denied) {
