@@ -890,21 +890,23 @@ class WorkspaceFileIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(stat(owner, projectId, videoPath).dataText("kind")).isEqualTo("video");
         assertThat(stat(owner, projectId, audioPath).dataText("kind")).isEqualTo("audio");
 
-        String canvasV1 = "{\n"
-                + "  \"toonflowCanvas\": true,\n"
-                + "  \"nodes\": [\n"
-                + "    {\"id\":\"text-1\",\"type\":\"textNode\",\"position\":{\"x\":0,\"y\":0},\"data\":{\"label\":\"旁白\",\"textPath\":\""
-                + textPath + "\"}},\n"
-                + "    {\"id\":\"image-1\",\"type\":\"imageNode\",\"position\":{\"x\":320,\"y\":0},\"data\":{\"label\":\"分镜\",\"outputs\":[{\"dataType\":\"IMAGE\",\"value\":{\"url\":\""
-                + imagePath + "\",\"mimeType\":\"image/png\"}}]}},\n"
-                + "    {\"id\":\"video-1\",\"type\":\"videoNode\",\"position\":{\"x\":640,\"y\":0},\"data\":{\"label\":\"成片\",\"outputs\":[{\"dataType\":\"VIDEO\",\"value\":{\"url\":\""
-                + videoPath + "\",\"mimeType\":\"video/mp4\"}}]}},\n"
-                + "    {\"id\":\"audio-1\",\"type\":\"audioNode\",\"position\":{\"x\":960,\"y\":0},\"data\":{\"label\":\"配音\",\"outputs\":[{\"dataType\":\"AUDIO\",\"value\":{\"url\":\""
-                + audioPath + "\",\"mimeType\":\"audio/mpeg\"}}]}}\n"
-                + "  ],\n"
-                + "  \"edges\": [{\"id\":\"e1\",\"source\":\"text-1\",\"target\":\"image-1\"}],\n"
-                + "  \"viewport\": {\"x\": 0, \"y\": 0, \"zoom\": 1}\n"
-                + "}\n";
+        String canvasV1 = """
+                {
+                  "toonflowCanvas": true,
+                  "nodes": [
+                    {"id":"text-1","type":"textNode","position":{"x":320,"y":0},
+                     "data":{"label":"旁白","textPath":"%s"}},
+                    {"id":"image-1","type":"imageNode","position":{"x":0,"y":0},
+                     "data":{"label":"分镜","outputs":{"image":{"dataType":"IMAGE","value":{"url":"%s","mimeType":"image/png"}}}}},
+                    {"id":"video-1","type":"videoNode","position":{"x":640,"y":0},
+                     "data":{"label":"成片","outputs":{"video":{"dataType":"VIDEO","value":{"url":"%s","mimeType":"video/mp4"}}}}},
+                    {"id":"audio-1","type":"audioNode","position":{"x":960,"y":0},
+                     "data":{"label":"配音","outputs":{"audio":{"dataType":"AUDIO","value":{"url":"%s","mimeType":"audio/mpeg"}}}}}
+                  ],
+                  "edges":[{"id":"e1","source":"image-1","sourceHandle":"image","target":"text-1","targetHandle":"in"}],
+                  "viewport":{"x":0,"y":0,"zoom":1}
+                }
+                """.formatted(textPath, imagePath, videoPath, audioPath);
         // 画布 JSON 只持久化工作区相对路径，不包含会过期的预签名 URL 或对象存储地址。
         assertThat(canvasV1).doesNotContain("X-Amz", "Signature=", "http://", "https://", "192.168.1.102");
         TestHttp.Response canvasWritten = put(owner, projectId, canvasPath, canvasV1);
@@ -1031,11 +1033,17 @@ class WorkspaceFileIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(other.anonymous("GET", "/api/workspaces/files/read?projectId=" + projectId
                 + "&path=" + enc(imagePath), null).status()).isEqualTo(401);
 
-        // 其他人在自己的项目中写引用目标项目素材路径的画布：引用只落在本人项目，读取该路径 404，不泄露内容。
-        String foreignCanvas = "{\"toonflowCanvas\":true,\"nodes\":[{\"id\":\"n1\",\"position\":{\"x\":0,\"y\":0},\"type\":\"imageNode\",\"data\":{\"outputs\":[{\"dataType\":\"IMAGE\",\"value\":{\"url\":\""
-                + imagePath + "\",\"mimeType\":\"image/png\"}}]}}],\"edges\":[],\"viewport\":{\"x\":0,\"y\":0,\"zoom\":1}}";
-        TestHttp.Response foreignWritten = put(other, otherProjectId, "canvases/引用他人素材.json", foreignCanvas);
-        assertThat(foreignWritten.status()).as(foreignWritten.raw()).isEqualTo(200);
+        // 目标项目没有该文件时，不能保存指向其他项目同名素材的引用，也不能读取其字节。
+        String foreignCanvas = """
+                {"toonflowCanvas":true,"nodes":[{"id":"n1","position":{"x":0,"y":0},"type":"imageNode",
+                  "data":{"outputs":{"image":{"dataType":"IMAGE","value":{"url":"%s","mimeType":"image/png"}}}}}],
+                 "edges":[],"viewport":{"x":0,"y":0,"zoom":1}}
+                """.formatted(imagePath);
+        String foreignPath = "canvases/引用他人素材.json";
+        TestHttp.Response refused = put(other, otherProjectId, foreignPath, foreignCanvas);
+        assertThat(refused.status()).as(refused.raw()).isEqualTo(400);
+        assertThat(refused.errorCode()).isEqualTo("INVALID_CANVAS_SOURCE");
+        assertThat(stat(other, otherProjectId, foreignPath).status()).isEqualTo(404);
         assertThat(getBinary(port, other, otherProjectId, imagePath, Map.of()).status()).isEqualTo(404);
         // 路径穿越 / 绝对路径 / 反斜杠一律 400 INVALID_PATH，不能借此跨项目或读主机文件。
         for (String bad : List.of("../assets/image-1/storyboard.png", "../../etc/passwd", "/etc/passwd",
@@ -1048,6 +1056,8 @@ class WorkspaceFileIntegrationTest extends AbstractServerIntegrationTest {
         // 同一相对路径在两个项目各自独立：other 在自己项目写入同名路径只影响自己的内容。
         byte[] otherPng = concat(png, "other".getBytes(StandardCharsets.UTF_8));
         assertThat(putBytes(other, otherProjectId, imagePath, otherPng, "").status()).isEqualTo(200);
+        TestHttp.Response foreignWritten = put(other, otherProjectId, foreignPath, foreignCanvas);
+        assertThat(foreignWritten.status()).as(foreignWritten.raw()).isEqualTo(200);
         RawBinary otherOwn = getBinary(port, other, otherProjectId, imagePath, Map.of());
         assertThat(otherOwn.status()).isEqualTo(200);
         assertThat(otherOwn.body()).isEqualTo(otherPng);
