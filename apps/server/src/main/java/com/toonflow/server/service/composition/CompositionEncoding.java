@@ -80,7 +80,8 @@ final class CompositionEncoding {
     }
 
     private void sound(int index, InputRow row, boolean original) {
-        var chain = "[" + index + ":a:0]asetpts=PTS-STARTPTS,atrim=duration=" + seconds(row.durationMs())
+        // 输入 -ss 已将两流定位到同一裁剪起点。按解码时间戳补齐迟到的首个采样，避免把原声提前。
+        var chain = "[" + index + ":a:0]aresample=48000:async=1:first_pts=0,atrim=duration=" + seconds(row.durationMs())
                 + ",aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo,volume=" + row.volume();
         if (!original) {
             var clip = tracks.audio().get(row.position());

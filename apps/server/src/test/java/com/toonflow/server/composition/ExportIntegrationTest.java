@@ -157,6 +157,31 @@ class ExportIntegrationTest extends AbstractServerIntegrationTest {
     }
 
     @Test
+    void originalSoundKeepsItsOffsetWhenCutsIncludeAllSomeOrNoneOfTheAudio(@TempDir Path dir) throws Exception {
+        var tools = bean(FfmpegExecuteService.class).requireTools();
+        var media = new TimelineMedia(tools.ffmpeg(), dir);
+        var video = TimelineMedia.upload(creator, project, "延迟.mp4", "video/mp4", media.delayedSound());
+        var canvas = ExportCanvas.create(creator, project, video);
+        var data = canvas.draft();
+        data.withObjectProperty("exportSettings").put("resolution", "720P").put("fps", 25);
+        var first = (ObjectNode) data.at("/videoClips/0");
+        var clips = data.withArray("videoClips");
+        clips.add(first.deepCopy().put("id", "before").put("trimEndSec", 1));
+        clips.add(first.deepCopy().put("id", "trim").put("trimStartSec", 1));
+        clips.add(first.deepCopy().put("id", "after").put("trimStartSec", 3));
+        var job = await(ok(creator.request("POST", JOBS, canvas.save().request())).get("id").asText(), "succeeded");
+        var response = download(creator, job.get("outputAssetId").asText());
+        assertThat(response.statusCode()).isEqualTo(200);
+        var movie = DecodedExport.read(tools, Files.write(dir.resolve("delayed.mp4"), response.body()), 9);
+        for (double time : List.of(0.4, 1.4, 3.4, 4.4, 5.4, 7.4, 8.4)) {
+            assertThat(movie.amplitude(time, 440)).as("静音 %s", time).isLessThan(0.002);
+        }
+        for (double time : List.of(2.4, 6.4)) {
+            assertThat(movie.amplitude(time, 440)).as("原声 %s", time).isBetween(0.065, 0.14);
+        }
+    }
+
+    @Test
     void preservesLateSoundAndCaptionsAfterPictureEnds(@TempDir Path dir) throws Exception {
         var tools = bean(FfmpegExecuteService.class).requireTools();
         var media = new TimelineMedia(tools.ffmpeg(), dir);
