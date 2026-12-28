@@ -172,9 +172,24 @@ final class CanvasDraft {
             clip.put("trimStartSec", 0).put("trimEndSec", seconds(duration)).put("sourceDurationSec", seconds(duration));
         } else {
             clip.set("url", selected.get("url"));
-            clip.put("trackId", "bgm").put("startTimeSec", 0).put("durationSec", seconds(duration))
+            clip.put("trackId", backgroundTrack(data)).put("startTimeSec", 0).put("durationSec", seconds(duration))
                     .put("fadeInSec", 0).put("fadeOutSec", 0).put("offsetFromLinkedSec", 0);
         }
+    }
+
+    private static String backgroundTrack(ObjectNode data) {
+        if (!(data.get("audioTracks") instanceof ArrayNode tracks)) throw invalid();
+        var ids = new HashSet<String>();
+        for (var track : tracks) {
+            String id = CanvasTimeline.text(track, "id");
+            if ("bgm".equals(track.path("kind").textValue())) return id;
+            ids.add(id);
+        }
+        String id = "bgm";
+        for (int n = 2; ids.contains(id); n++) id = "bgm-" + n;
+        String name = "A" + (tracks.size() + 1) + " 背景音乐";
+        tracks.addObject().put("id", id).put("kind", "bgm").put("name", name);
+        return id;
     }
 
     static Map<String, Long> starts(JsonNode data) {
