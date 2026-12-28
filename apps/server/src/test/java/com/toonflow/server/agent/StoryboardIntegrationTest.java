@@ -409,6 +409,9 @@ class StoryboardIntegrationTest extends AbstractServerIntegrationTest {
         int before = requests.size();
         call(path, "generateStoryboard", Map.of("nodeIds", List.of(first)), null, "autonomous", "只生成第十二镜的图片");
         assertThat(requests).hasSize(before);
+        call(path, "generateStoryboard", Map.of("nodeIds", List.of(first)), null, "autonomous",
+                "生成第十一镜的视频并生成第十二镜的图片");
+        assertThat(requests).hasSize(before);
         var result = call(path, "generateStoryboard", Map.of("nodeIds", List.of(second)), null,
                 "autonomous", "只生成第十二镜的图片");
         assertThat(result).contains("completed");

@@ -278,7 +278,7 @@ class ConversationApprovalIntegrationTest extends AbstractServerIntegrationTest 
 
     @Test
     void autonomousGenerationCannotExceedTheCreatorsInstruction() throws Exception {
-        for (String instruction : List.of("请取消生成图片", "这次先修改生成视频的提示词", "请生成一份分镜脚本",
+        for (String instruction : List.of("先等我确认，再生成图片", "请取消生成图片", "这次先修改生成视频的提示词", "请生成一份分镜脚本",
                 "暂时不需要生成图片", "请只生成配音", "请委派生成视频", "把「生成图片」四个字加在说明里")) {
             try (var run = new Conversation(instruction, Map.of("approvalMode", "autonomous"))) {
                 run.next("done");
