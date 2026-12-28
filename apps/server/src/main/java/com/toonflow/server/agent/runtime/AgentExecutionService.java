@@ -17,6 +17,7 @@ import com.toonflow.server.agent.multi.SubAgentToolkit;
 import com.toonflow.server.agent.tools.AgentToolContext;
 import com.toonflow.server.agent.tools.AgentToolkitAssembler;
 import com.toonflow.server.agent.tools.CanvasToolkit;
+import com.toonflow.server.agent.tools.ConversationPolicy;
 import com.toonflow.server.agent.tools.CanvasTextToolkit;
 import com.toonflow.server.common.BusinessException;
 import com.toonflow.server.proxy.UserStreamRegistry;
@@ -53,7 +54,7 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import org.slf4j.Logger;
@@ -85,6 +86,17 @@ public class AgentExecutionService {
     private final WorkspaceFileService workspaceFileService;
     private final CanvasTextService texts;
     private final ObjectMapper objectMapper;
+    private record Conversation(long userId, long projectId, String file) {}
+    private record ActiveRun(String id, Runnable cancel) {}
+    private final ConcurrentHashMap<Conversation, ActiveRun> active = new ConcurrentHashMap<>();
+
+    /** 只停止本次流。延迟到达的 pagehide 请求不能取消同一对话中的下一条消息。 */
+    public boolean stop(ProjectAccess access, String sessionFile, String runId) {
+        var current = active.get(new Conversation(access.userId(), access.projectId(), sessionFile));
+        if (current == null || !current.id().equals(runId)) return false;
+        current.cancel().run();
+        return true;
+    }
 
     public AgentExecutionService(
             AgentModelFactory modelFactory,
@@ -135,7 +147,8 @@ public class AgentExecutionService {
         var history = anchor == null ? existingHistory : existingHistory.subList(0, existingHistory.indexOf(anchor));
         var reading = ConversationText.resolve(userId, projectId, history, attachments,
                 anchor != null && anchor.isPrivateText(), texts, objectMapper);
-        Msg currentUserMsg = buildUserMsg(userId, projectId, anchor == null ? request.prompt() : anchor.getContent(),
+        String instruction = anchor == null ? request.prompt() : anchor.getContent();
+        Msg currentUserMsg = buildUserMsg(userId, projectId, instruction,
                 attachments, anchor == null ? request.mentions() : anchor.getMentions(), reading);
         List<Msg> priorHistoryMsgs = buildHistoryMsgs(reading.history());
         if (sessionFile == null || sessionFile.isBlank()) {
@@ -146,7 +159,7 @@ public class AgentExecutionService {
         }
 
         String resolvedSessionFile = sessionFile;
-        AtomicBoolean cancelled = new AtomicBoolean(false);
+        CompletableFuture<Void> cancelled = new CompletableFuture<>();
         AtomicReference<Disposable> subscriptionRef = new AtomicReference<>();
         AtomicReference<ReActAgent> agentRef = new AtomicReference<>();
         AtomicReference<CanvasCallBridge.CanvasSession> canvasSessionRef = new AtomicReference<>();
@@ -155,7 +168,7 @@ public class AgentExecutionService {
         CountDownLatch finished = new CountDownLatch(1);
 
         Runnable cancelAll = () -> {
-            if (cancelled.compareAndSet(false, true)) {
+            if (cancelled.complete(null)) {
                 MultiAgentOrchestrator.OrchestrationScope scope = orchestrationScopeRef.get();
                 if (scope != null) {
                     scope.cancelAll();
@@ -185,7 +198,20 @@ public class AgentExecutionService {
         };
 
         // 2. 开启 NDJSON 流式响应并登记到 UserStreamRegistry（支持封号/删号即时中断）
-        AgentNdjsonEmitter emitter = AgentNdjsonEmitter.forResponse(response, objectMapper, cancelAll);
+        var key = new Conversation(userId, projectId, resolvedSessionFile);
+        var run = new ActiveRun(runId, cancelAll);
+        if (active.putIfAbsent(key, run) != null) {
+            throw new BusinessException(409, "本对话正在执行，请先停止或等待结束", null);
+        }
+        String mode;
+        AgentNdjsonEmitter emitter;
+        try {
+            mode = sessionService.approvalMode(userId, projectId, resolvedSessionFile, request.approvalMode());
+            emitter = AgentNdjsonEmitter.forResponse(response, objectMapper, cancelAll);
+        } catch (RuntimeException | IOException ex) {
+            active.remove(key, run);
+            throw ex;
+        }
         UserStreamRegistry.Registration registration = streamRegistry.register(userId, cancelAll);
 
         String userMessageId = null;
@@ -194,8 +220,12 @@ public class AgentExecutionService {
         StreamAccumulator accumulator = new StreamAccumulator(emitter, objectMapper, resolvedModel.contextWindow());
 
         try {
-            emitter.emitSession(resolvedSessionFile);
+            emitter.emitSession(resolvedSessionFile, mode, runId);
             emitter.emitAccepted();
+            if (cancelled.isDone()) {
+                finalStatus = "cancelled";
+                return;
+            }
 
             sessionService.updateSessionState(userId, projectId, resolvedSessionFile,
                     "running", request.providerId(), request.modelId(), request.thinkingLevel(), null);
@@ -233,11 +263,16 @@ public class AgentExecutionService {
             UserQuestionBridge.QuestionSession questionSession = questionBridge.openSession(
                     userIdStr,
                     workspaceDir,
+                    resolvedSessionFile,
                     event -> emitQuestionEvent(emitter, event),
                     cancelAll);
             questionSessionRef.set(questionSession);
 
+            var policy = ConversationPolicy.forMessage(() ->
+                    sessionService.approvalMode(userId, projectId, resolvedSessionFile, null),
+                    request.operation(), instruction, cancelled, emitter::sendHeartbeat, previousGeneration(history));
             AgentToolContext toolContext = AgentToolContext.builder(userId, workspaceDir)
+                    .policy(policy)
                     .projectId(projectId)
                     .readOnly(reading.privateDiscussion())
                     .memoryEnabled(!reading.privateDiscussion())
@@ -265,6 +300,7 @@ public class AgentExecutionService {
                             initialCanvasId,
                             dynamicNodeTools,
                             request.searchGrant(),
+                            policy,
                             emitter);
             orchestrationScopeRef.set(orchestrationScope);
             if (!limited) {
@@ -275,7 +311,7 @@ public class AgentExecutionService {
             String systemPrompt = reading.privateDiscussion()
                     ? "你是 TakeOne 助手。仅在本次私人讨论中阅读和回答。请由本人在附件上选择分享范围并确认，再附上项目副本继续创作。"
                     : reading.selected() ? "你是 TakeOne 助手。只处理用户选中的正文。仅在用户要求改稿时用原 source 和 writeCanvasText 替换选段。"
-                    : buildSystemPrompt(userId, projectId, workspaceDir, initialCanvasId);
+                    : buildSystemPrompt(userId, projectId, workspaceDir, initialCanvasId) + policy.instructions();
             ReActAgent agent = ReActAgent.builder()
                     .name("TakeOne")
                     .sysPrompt(systemPrompt)
@@ -299,9 +335,13 @@ public class AgentExecutionService {
                     .build();
 
             AtomicReference<Throwable> streamErrorRef = new AtomicReference<>();
+            if (cancelled.isDone()) {
+                finalStatus = "cancelled";
+                return;
+            }
             Disposable disposable = agent.stream(List.of(currentUserMsg), streamOptions).subscribe(
                     event -> {
-                        if (!cancelled.get()) {
+                        if (!cancelled.isDone()) {
                             accumulator.onEvent(event);
                         }
                     },
@@ -311,14 +351,14 @@ public class AgentExecutionService {
                     },
                     finished::countDown);
             subscriptionRef.set(disposable);
-            if (cancelled.get() && !disposable.isDisposed()) {
+            if (cancelled.isDone() && !disposable.isDisposed()) {
                 disposable.dispose();
             }
 
             finished.await();
 
             Throwable streamError = streamErrorRef.get();
-            if (cancelled.get()) {
+            if (cancelled.isDone()) {
                 finalStatus = "cancelled";
             } else if (streamError != null) {
                 finalStatus = "error";
@@ -335,6 +375,7 @@ public class AgentExecutionService {
                     userId, projectId, exception.getClass().getSimpleName());
             emitter.emitError(errorMessage);
         } finally {
+            cancelled.complete(null);
             accumulator.finishOpenBlocks();
             // 普通会话被取消时可能已有部分文本。通过现行消息错误字段标记，避免重开时误认作完整回复。
             if ("cancelled".equals(finalStatus) && userMessageId != null) {
@@ -395,6 +436,7 @@ public class AgentExecutionService {
             MultiAgentOrchestrator.OrchestrationScope scope = orchestrationScopeRef.getAndSet(null);
             if (scope != null) {
                 scope.cancelAll();
+                scope.awaitFinalStates();
             }
             CanvasCallBridge.CanvasSession cs = canvasSessionRef.getAndSet(null);
             if (cs != null) {
@@ -408,6 +450,7 @@ public class AgentExecutionService {
             if (disposable != null && !disposable.isDisposed()) {
                 disposable.dispose();
             }
+            active.remove(key, run);
             emitter.emitDone();
             emitter.close();
             registration.release();
@@ -578,6 +621,16 @@ public class AgentExecutionService {
                     skillName, ex.getClass().getSimpleName());
             return trimmed;
         }
+    }
+
+    private static boolean previousGeneration(List<AgentMessage> history) {
+        if (history.isEmpty()) return false;
+        var last = history.getLast();
+        return "assistant".equals(last.getRole()) && last.getParts() != null
+                && last.getParts().valueStream().anyMatch(part -> {
+                    String tool = part.at("/tool/name").asText();
+                    return !"askUser".equals(tool) && isInteractiveQuestionTool(tool);
+                });
     }
 
     private static boolean isInteractiveQuestionTool(String toolName) {
@@ -1233,6 +1286,8 @@ public class AgentExecutionService {
             JsonNode attachments,
             JsonNode mentions,
             JsonNode canvas,
-            AssetSearchScope searchGrant) {
+            AssetSearchScope searchGrant,
+            String approvalMode,
+            String operation) {
     }
 }

@@ -4,7 +4,6 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.toonflow.server.agent.tools.GenerationAuthorizationGate.Shot;
-import com.toonflow.server.media.entity.MediaGenerationTask;
 import com.toonflow.server.media.service.DeclarativeMediaProviderEngine;
 import com.toonflow.server.media.service.MediaTaskService;
 import com.toonflow.server.service.asset.AssistantAssetSearch;
@@ -75,22 +74,17 @@ public record StoryboardToolkit(AgentToolContext context, WorkspaceFileService f
             else ready.add(board.prepare(id, context.projectId(), mapper));
         }
         if (ready.isEmpty()) return results;
-        var authorized = authorizationGate.authorizePrepared(ready, tasks, file.fileId(), file.revision());
-        var submitted = new ArrayList<MediaGenerationTask>();
-        for (var shot : authorized.shots()) {
-            requireAccess();
-            submitted.add(authorizationGate.submit(authorized, tasks, shot));
-        }
+        var submitted = authorizationGate.generatePrepared(ready, tasks, file.fileId(), file.revision());
         for (int i = 0; i < submitted.size(); i++) {
-            var result = tasks.awaitAgentTask(context.userId(), submitted.get(i).getId());
+            var result = submitted.get(i);
             results.add(Map.of("nodeId", ready.get(i).nodeId(), "status", result.getStatus(),
                     "files", result.getResultFiles() == null ? List.of() : result.getResultFiles()));
         }
-        authorizationGate.settled(ready);
         return results;
     }
 
     private void requireAccess() {
+        context.policy().requireActive();
         if (context.readOnly() || context.projectId() == null || context.initialCanvasId() == null
                 || context.canvasSession() == null || Thread.currentThread().isInterrupted()) {
             throw new IllegalStateException("请在当前可编辑的画布中操作分镜");

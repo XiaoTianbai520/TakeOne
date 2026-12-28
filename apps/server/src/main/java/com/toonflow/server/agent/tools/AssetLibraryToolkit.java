@@ -188,6 +188,7 @@ public class AssetLibraryToolkit {
             return toJson(result);
         }
         search.requireShareSource(context.searchTask(), cleanAssetId);
+        context.policy().requireActive();
         AssetDtos.AssetView copy = assetLibraryService.copyAssetToProject(
                 context.userId(), cleanAssetId, new AssetDtos.CopyAssetRequest(targetProjectId, null, plan.token(), true));
         result.put("ok", true);
@@ -263,6 +264,7 @@ public class AssetLibraryToolkit {
         }
         try {
             search.requireItem(context.searchTask(), cleanAssetId);
+            context.policy().requireActive();
             assetLibraryService.deleteAsset(context.userId(), cleanAssetId, currentVersion, true, token);
             result.put("ok", true);
             result.put("deleted", true);

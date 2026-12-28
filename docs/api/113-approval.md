@@ -1,0 +1,45 @@
+# 对话审批与停止
+
+## 选择模式
+
+`POST /api/agent/create`、`GET /api/agent/get` 和 `GET /api/agent/list` 的单个会话增加 `approvalMode`，值为 `required`（需审批）或 `autonomous`（自主模式）。新对话默认为 `required`。选择只保存在本人当前项目的主对话，子助手共享主对话的实时授权。
+
+在 `POST /api/agent` 原请求中可传 `approvalMode`，省略时沿用本对话的选择。明确要求只编排时传 `operation: "arrange"`，本轮不确认、不生成、不导出。常规请求可省略 `operation` 或传 `"execute"`。切换模式用 `PATCH /api/agent/approval-mode`，不重发对话、不处理待确认卡。
+
+```json
+{"projectId":9,"sessionFile":"a.jsonl","approvalMode":"autonomous"}
+```
+
+成功响应的 `data` 为 `{"approvalMode":"autonomous"}`。流开始时的第一个 NDJSON 事件示例如下。
+
+```json
+{"type":"session","file":"a.jsonl","runId":"run-35077515-25d1-4afd-b963-d9b97f3ffe3f","approvalMode":"required"}
+```
+
+## 生成与确认
+
+主助手和子助手共用 `prepareGeneration`（保存草稿）、`checkGeneration`（验证版本并写入当前一镜的恢复键）和 `generationBatchSettled`（查询终态）画布调用。已编排镜头从保存版本开始核对。整批一次确认，逐镜派发。每次 `checkGeneration` 只传一项 `jobs` 并沿用上一次保存后的版本。上一镜到达终态才处理下一镜，停止时后续镜头保持草稿。需审批时，保存后发送带 `generation` 数组的 `question`。子助手沿用 `subAgentEvent` 包装。逐镜展示原始提示词、供应商、模型、参数、数量和可选的 `references`、`frames`，有关键帧时明确说明将作为图片参考提交。
+
+```json
+{"type":"question","callId":"afc4b141-8225-4b27-917f-46d2951ce182","toolCallId":"tool-1","title":"生成确认","question":"请核对本次生成内容。","options":["确认生成","拒绝"],"generation":[{"nodeId":"shot-1","mediaType":"image","providerId":"studio","modelId":"img","modelLabel":"镜头图","prompt":"  雨夜\n远景","parameters":{"ratio":"16:9"},"count":2}]}
+```
+
+用 `POST /api/agent/answer` 提交决定。始终传主对话的 `sessionFile`，包括子助手的卡片。每张卡的 `callId` 仅在原对话流中有效且只能消费一次。
+
+```json
+{"projectId":9,"sessionFile":"a.jsonl","callId":"afc4b141-8225-4b27-917f-46d2951ce182","decision":"approve"}
+```
+
+仅 `approve` 同意本批，`reject`、`cancel`、`skip` 均保留草稿且不提交。普通提问仍用 `answer`、`values`、`skipped` 或 `cancelled`，不可混用。重新核对时输入、版本或设置已变则停止本次提交，需重新发起确认。自主模式跳过生成卡，仍核对画布、模型、选材授权和项目权限。删除及私人分享使用各自的本人确认流程。
+
+自主生成从本轮用户原话判断明确生成或重试指令。普通讨论、只改提示词和操作范围不清时不派发。工具结果、附件内容和子助手指令都不能扩大授权。拒绝后同一轮内不能改用自主模式重试相同镜头。自动选材仅允许已授权的画布引用，不能直接传文件路径。
+
+## 停止与结果恢复
+
+点击停止或 `pagehide` 时用 `POST /api/agent/stop` 发送下例，离开时使用 `fetch(..., {keepalive:true})`，同时中止原对话流。停止绑定主对话及该次流的 `runId`，响应 `data.stopped` 为布尔值，过期的运行标识不能停止新消息。
+
+```json
+{"projectId":9,"sessionFile":"a.jsonl","runId":"run-35077515-25d1-4afd-b963-d9b97f3ffe3f"}
+```
+
+停止后主子助手都不再派发。尚在本地排队的任务撤下，已出队的在提交前复核对话和授权。已提交供应商的任务继续按原恢复键查询媒体任务，状态沿用 `pending`、`submitting`、`running`、`completed`、`failed`、`cancelled`。重开只读取状态与成果，不补交未提交镜头。独立自主任务和追加次数接口已移除。

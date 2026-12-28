@@ -90,20 +90,6 @@ public class DeclarativeMediaProviderEngine {
         this.subjectFrames = subjectFrames;
     }
 
-    private AutonomousDispatch autonomousDispatch;
-
-    @org.springframework.beans.factory.annotation.Autowired
-    void setAutonomousDispatch(AutonomousDispatch dispatch) {
-        this.autonomousDispatch = dispatch;
-    }
-
-    void authorizeDispatch(MediaGenerationTask task) {
-        if (task != null && MediaTaskService.SOURCE_AGENT.equals(task.getTaskSource())
-                && task.getIdempotencyKey() != null && task.getIdempotencyKey().startsWith("autonomous:")) {
-            autonomousDispatch.claim(task);
-        }
-    }
-
     @org.springframework.beans.factory.annotation.Autowired
     public DeclarativeMediaProviderEngine(
             AiMediaProviderMapper providerMapper,
@@ -337,7 +323,7 @@ public class DeclarativeMediaProviderEngine {
             Consumer<String> externalTaskIdCallback,
             Consumer<Map<String, Object>> debugTrace) {
         return executeGeneration(userId, workspaceRoot, mediaType, requestPayload, null, List.of(),
-                progressCallback, externalTaskIdCallback, debugTrace);
+                progressCallback, externalTaskIdCallback, debugTrace, null);
     }
 
     /**
@@ -351,7 +337,9 @@ public class DeclarativeMediaProviderEngine {
             MediaGenerationTask pinnedTask, List<CanvasPreview.Frame> frames,
             IntConsumer progressCallback,
             Consumer<String> externalTaskIdCallback,
-            Consumer<Map<String, Object>> debugTrace) {
+            Consumer<Map<String, Object>> debugTrace,
+            Runnable beforeDispatch) {
+        if (beforeDispatch != null) beforeDispatch.run();
         String providerId = requestPayload.path("providerId").asText("").trim();
         String modelId = requestPayload.path("modelId").asText("").trim();
         if (providerId.isEmpty() || modelId.isEmpty()) {
@@ -384,7 +372,7 @@ public class DeclarativeMediaProviderEngine {
             }
         }
         AiMediaProvider provider = requireProvider(userId, providerId);
-        if ((debugTrace != null || requestPayload.has("canvasInput")) && requestPayload.has("revision")
+        if ((debugTrace != null || requestPayload.has("canvasInput") || beforeDispatch != null) && requestPayload.has("revision")
                 && !requestPayload.path("revision").asText("").equals(provider.getRevision())) {
             throw new BusinessException(409, "供应商模板已更改，请重新选择 JSON 文件", null);
         }
@@ -442,8 +430,8 @@ public class DeclarativeMediaProviderEngine {
         }
 
         HttpResponse<byte[]> submitResp = editImage == null
-                ? sendHttp(method, url, auth, endpoint.get("headers"), renderedBody, vars, provider.getConfig(), pinnedTask)
-                : sendImage(url, auth, editImage, vars, renderedBody, pinnedTask);
+                ? sendHttp(method, url, auth, endpoint.get("headers"), renderedBody, vars, provider.getConfig(), beforeDispatch)
+                : sendImage(url, auth, editImage, vars, renderedBody, beforeDispatch);
         if (submitResp.statusCode() < 200 || submitResp.statusCode() >= 300) {
             String errText = sanitizeSecrets(new String(submitResp.body(), StandardCharsets.UTF_8), provider.getConfig());
             throw new BusinessException(502, "媒体生成请求失败（HTTP " + submitResp.statusCode() + "）：" + truncate(errText, 500), null);
@@ -543,7 +531,7 @@ public class DeclarativeMediaProviderEngine {
     }
 
     private HttpResponse<byte[]> sendImage(String url, JsonNode auth, CloudMediaInputs.Media image,
-            Map<String, Object> vars, JsonNode fields, MediaGenerationTask task) {
+            Map<String, Object> vars, JsonNode fields, Runnable beforeDispatch) {
         String boundary = "takeone-" + UUID.randomUUID();
         String name = "image." + image.mime().substring("image/".length());
         String field = fields == null ? "file" : "image";
@@ -567,7 +555,7 @@ public class DeclarativeMediaProviderEngine {
                 HttpRequest.BodyPublishers.ofString(header), HttpRequest.BodyPublishers.ofByteArray(image.bytes()),
                 HttpRequest.BodyPublishers.ofString(footer.toString()))).build();
         try {
-            authorizeDispatch(task);
+            if (beforeDispatch != null) beforeDispatch.run();
             return httpClient.send(request, HttpResponse.BodyHandlers.ofByteArray());
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
@@ -898,7 +886,7 @@ public class DeclarativeMediaProviderEngine {
             JsonNode body,
             Map<String, Object> vars,
             JsonNode providerConfig,
-            MediaGenerationTask task) {
+            Runnable beforeDispatch) {
         HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(url))
                 .timeout(Duration.ofMinutes(3));
         applyAuthAndHeaders(builder, authSpec, headersSpec, vars);
@@ -911,7 +899,7 @@ public class DeclarativeMediaProviderEngine {
                 builder.method(method, HttpRequest.BodyPublishers.ofString(jsonStr, StandardCharsets.UTF_8));
             }
             HttpRequest request = builder.build();
-            authorizeDispatch(task);
+            if (beforeDispatch != null) beforeDispatch.run();
             return httpClient.send(request, HttpResponse.BodyHandlers.ofByteArray());
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
@@ -949,6 +937,10 @@ public class DeclarativeMediaProviderEngine {
                 }
             }
         }
+    }
+
+    String revision(long userId, String providerId) {
+        return requireProvider(userId, providerId).getRevision();
     }
 
     private AiMediaProvider requireProvider(long userId, String providerId) {

@@ -38,7 +38,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * 接管全部 10 个 /api/agent/* 接口。
+ * 对话与执行控制。
  * 所有接口严格复用 WorkspaceGuard 完成登录与项目成员权限校验，并按 (userId, projectId/workspaceDir) 隔离。
  */
 @RestController
@@ -46,6 +46,8 @@ public class AgentController {
     private static final int MAX_BODY_BYTES = 32 * 1024 * 1024;
     private static final Pattern SESSION_FILE_PATTERN = Pattern.compile("^[\\w-]+\\.jsonl$");
     private static final Set<String> VALID_THINKING_LEVELS = Set.of("off", "low", "medium", "high");
+    private static final Set<String> CHAT_FIELDS = Set.of("projectId", "prompt", "providerId", "modelId", "thinkingLevel",
+            "sessionFile", "resendFrom", "attachments", "mentions", "canvas", "searchGrant", "approvalMode", "operation");
 
     private final WorkspaceGuard workspaceGuard;
     private final ProxyRequests requests;
@@ -85,6 +87,9 @@ public class AgentController {
         JsonNode body = requests.object(raw);
         ProjectAccess access = workspaceGuard.requireProject(ProxyRequests.projectId(body), request);
 
+        if (body.propertyStream().anyMatch(field -> !CHAT_FIELDS.contains(field.getKey()))) {
+            throw new BusinessException(400, "对话参数无效", null);
+        }
         String prompt = body.path("prompt").isTextual() ? body.path("prompt").textValue().trim() : "";
         String providerId = requireNonBlankText(body, "providerId");
         String modelId = requireNonBlankText(body, "modelId");
@@ -110,6 +115,10 @@ public class AgentController {
         }
         JsonNode mentions = body.get("mentions");
         JsonNode canvas = body.get("canvas");
+        String operation = body.has("operation") ? body.get("operation").textValue() : "execute";
+        if (!"execute".equals(operation) && !"arrange".equals(operation)) {
+            throw new BusinessException(400, "对话操作范围无效", null);
+        }
 
         boolean hasAttachments = attachments != null && attachments.isArray() && !attachments.isEmpty();
         boolean hasMentions = mentions != null && mentions.isArray() && !mentions.isEmpty();
@@ -127,9 +136,42 @@ public class AgentController {
                 hasAttachments ? attachments : null,
                 hasMentions ? mentions : null,
                 canvas != null && canvas.isObject() ? canvas : null,
-                AssetSearchScope.grant(body.get("searchGrant")));
+                AssetSearchScope.grant(body.get("searchGrant")),
+                body.has("approvalMode") ? approvalMode(body) : null,
+                operation);
 
         executionService.execute(access, chatRequest, response);
+    }
+
+    @PatchMapping("/api/agent/approval-mode")
+    public ApiResponse<Map<String, String>> changeApprovalMode(HttpServletRequest request) throws IOException {
+        JsonNode body = requests.object(requests.body(request, 2048));
+        ProjectAccess access = workspaceGuard.requireProject(ProxyRequests.projectId(body), request);
+        if (body.size() != 3) throw new BusinessException(400, "审批模式参数无效", null);
+        String mode = sessionService.approvalMode(access.userId(), access.projectId(),
+                requireNonBlankText(body, "sessionFile"), approvalMode(body));
+        return ApiResponse.success(Map.of("approvalMode", mode));
+    }
+
+    private static String approvalMode(JsonNode body) {
+        String mode = body.path("approvalMode").textValue();
+        if (!"required".equals(mode) && !"autonomous".equals(mode)) {
+            throw new BusinessException(400, "审批模式无效", null);
+        }
+        return mode;
+    }
+
+    @PostMapping("/api/agent/stop")
+    public ApiResponse<Map<String, Boolean>> stop(HttpServletRequest request) throws IOException {
+        JsonNode body = requests.object(requests.body(request, 2048));
+        ProjectAccess access = workspaceGuard.requireProject(ProxyRequests.projectId(body), request);
+        String sessionFile = requireNonBlankText(body, "sessionFile");
+        String runId = requireNonBlankText(body, "runId");
+        if (body.size() != 3 || !runId.matches("run-[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}")) {
+            throw new BusinessException(400, "停止参数无效", null);
+        }
+        sessionService.approvalMode(access.userId(), access.projectId(), sessionFile, null);
+        return ApiResponse.success(Map.of("stopped", executionService.stop(access, sessionFile, runId)));
     }
 
     /** 2. POST /api/agent/create — 创建新对话会话。 */
@@ -208,6 +250,16 @@ public class AgentController {
         JsonNode body = requests.object(raw);
         ProjectAccess access = workspaceGuard.requireProject(ProxyRequests.projectId(body), request);
         String callId = requireUuid(body, "callId");
+
+        if (body.has("decision")) {
+            if (body.size() != 4 || !body.path("decision").isTextual()) {
+                throw new BusinessException(400, "生成确认参数无效", null);
+            }
+            String sessionFile = requireNonBlankText(body, "sessionFile");
+            sessionService.approvalMode(access.userId(), access.projectId(), sessionFile, null);
+            return ApiResponse.success(questionBridge.decideGeneration(Long.toString(access.userId()),
+                    access.workspaceRef(), sessionFile, callId, body.get("decision").textValue()));
+        }
 
         Boolean cancelled = body.has("cancelled") && body.get("cancelled").isBoolean()
                 ? body.get("cancelled").booleanValue() : null;

@@ -1,7 +1,6 @@
 package com.toonflow.server.agent;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.toonflow.server.agent.bridge.BridgeModels.QuestionAnswerInput;
 import com.toonflow.server.agent.bridge.CanvasCallBridge;
 import com.toonflow.server.agent.bridge.UserQuestionBridge;
 import com.toonflow.server.agent.tools.AgentToolContext;
@@ -65,10 +64,10 @@ public final class GenerationFixture {
             }
         });
         var questions = new UserQuestionBridge(Duration.ofSeconds(10));
-        var session = questions.openSession(user, ws, event -> questions.answerQuestion(user, ws, event.callId(),
-                new QuestionAnswerInput("确认生成", Map.of(), false, false)));
+        var session = questions.openSession(user, ws, "test.jsonl", event ->
+                questions.decideGeneration(user, ws, "test.jsonl", event.callId(), "approve"), null);
         var bound = AgentToolContext.builder(context.userId(), ws).projectId(context.projectId()).initialCanvasId(path)
-                .canvasSession(canvas).questionSession(session).build();
+                .canvasSession(canvas).questionSession(session).policy(context.policy()).readOnly(context.readOnly()).build();
         return new GenerationAuthorizationGate(bound, files, mapper);
     }
 }

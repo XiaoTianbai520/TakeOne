@@ -98,6 +98,7 @@ class AgentAssetToolAuthorizationTest {
                 memoryMapper(),
                 dummy(DeclarativeMediaProviderEngine.class),
                 dummy(MediaTaskService.class),
+                dummy(com.toonflow.server.media.service.AutonomousSelection.class),
                 new ObjectMapper());
     }
 

@@ -6,21 +6,29 @@ import com.fasterxml.jackson.databind.node.MissingNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.toonflow.server.common.BusinessException;
 import com.toonflow.server.service.workspacefile.CanvasInput;
+import com.toonflow.server.service.workspacefile.CanvasMentions;
+import com.toonflow.server.service.workspacefile.WorkspaceFileService;
+import java.io.IOException;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
+import java.util.UUID;
 import org.springframework.stereotype.Component;
 
-/** 仅在服务端自主任务内试选。所有候选复用同一份完整输入，不创建任务、不改写原文。 */
+/** 只为自主模式新建的草稿试选兼容模型，已有节点仍按用户保存的设置执行。 */
 @Component
 public final class AutonomousSelection {
     private final DeclarativeMediaProviderEngine media;
     private final ComfyUiWorkflowService workflows;
     private final ObjectMapper mapper;
+    private final WorkspaceFileService files;
 
-    AutonomousSelection(DeclarativeMediaProviderEngine media, ComfyUiWorkflowService workflows, ObjectMapper mapper) {
+    AutonomousSelection(DeclarativeMediaProviderEngine media, ComfyUiWorkflowService workflows, ObjectMapper mapper,
+            WorkspaceFileService files) {
         this.media = media;
         this.workflows = workflows;
         this.mapper = mapper;
+        this.files = files;
     }
 
     public record Choice(String label, ObjectNode request, String problem) {
@@ -29,13 +37,44 @@ public final class AutonomousSelection {
         }
     }
 
-    public Choice choose(long user, long project, String type, CanvasInput input, ObjectNode request) {
-        boolean preferVideo = input != null && "image".equals(type) && !input.videos().isEmpty();
+    public Choice choose(long user, long project, String path, String nodeId, String type, ObjectNode request) {
+        if (!request.has("mentions")) return choose(user, project, type, null, request);
+        // 只在内存中试选。写入、预览和派发时分别复核当前画布及其实际绑定。
+        try {
+            var file = files.readSnapshot(project, path, null, user);
+            if (!(mapper.readTree(file.text()) instanceof ObjectNode doc) || !doc.path("toonflowCanvas").booleanValue()
+                    || !doc.path("nodes").isArray() || !doc.path("edges").isArray()) throw CanvasInput.invalid();
+            var data = request.deepCopy();
+            var sources = new HashSet<String>();
+            for (var mention : data.get("mentions")) sources.add(mention.path("sourceId").textValue());
+            for (var node : doc.get("nodes")) {
+                String id = node.path("id").asText();
+                if (!sources.remove(id)) continue;
+                String handle = CanvasMentions.outputOf(node);
+                if (handle == null || "text".equals(handle)) throw CanvasInput.invalid();
+                doc.withArray("edges").addObject().put("id", UUID.randomUUID().toString())
+                        .put("source", id).put("sourceHandle", handle).put("target", nodeId).put("targetHandle", "in");
+            }
+            if (!sources.isEmpty()) throw new BusinessException(409, "请先确认分享并放入当前画布", null);
+            doc.withArray("nodes").addObject().put("id", nodeId).put("type", type + "GenerationNode").set("data", data);
+            request.remove(List.of("mentions", "speakers"));
+            if ("image".equals(type) && !request.has("n")) request.put("n", 1);
+            request.putObject("canvasInput").put("path", path).put("nodeId", nodeId);
+            var selected = choose(user, project, type, CanvasInput.draft(file, doc, nodeId), request);
+            selected.request().remove("canvasInput");
+            selected.request().set("mentions", data.get("mentions"));
+            if (data.has("speakers")) selected.request().set("speakers", data.get("speakers"));
+            return selected;
+        } catch (IOException ex) {
+            throw new BusinessException(409, "请重新打开并核对画布参考", null);
+        }
+    }
+
+    private Choice choose(long user, long project, String type, CanvasInput input, ObjectNode request) {
         var candidates = media.listModels(user).stream()
                 .filter(model -> type.equals(model.get("type")))
                 .map(model -> mapper.<JsonNode>valueToTree(model))
-                .sorted(Comparator.<JsonNode, Boolean>comparing(model -> preferVideo && !MediaInputs.acceptsVideo(model))
-                        .thenComparing(model -> !sameModel(request, model))).toList();
+                .sorted(Comparator.comparing(model -> !sameModel(request, model))).toList();
         String reason = "";
         for (var model : candidates) {
             boolean workflow = "comfyui".equals(model.path("protocol").asText());

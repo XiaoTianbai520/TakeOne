@@ -19,11 +19,11 @@ import org.slf4j.LoggerFactory;
 
 /**
  * 线程安全的 NDJSON 事件发射器，严格对齐前端 AgentEvent 协议。
- * 支持逐行立即 flush、20s 空换行心跳保活与断连回调触发。
+ * 支持逐行立即 flush、空换行心跳与断连回调。
  */
 public class AgentNdjsonEmitter implements AutoCloseable {
     private static final Logger LOG = LoggerFactory.getLogger(AgentNdjsonEmitter.class);
-    private static final long HEARTBEAT_INTERVAL_MS = 20_000L;
+    private static final long HEARTBEAT_INTERVAL_MS = 2_000L;
     private static final byte[] NEWLINE = "\n".getBytes(StandardCharsets.UTF_8);
 
     private static final ScheduledThreadPoolExecutor HEARTBEAT_EXECUTOR = createHeartbeatExecutor();
@@ -118,10 +118,12 @@ public class AgentNdjsonEmitter implements AutoCloseable {
         return writeFrame(payload, true);
     }
 
-    public void emitSession(String sessionFile) {
+    public void emitSession(String sessionFile, String approvalMode, String runId) {
         Map<String, Object> event = new LinkedHashMap<>();
         event.put("type", "session");
         event.put("file", sessionFile);
+        event.put("approvalMode", approvalMode);
+        event.put("runId", runId);
         emit(event);
     }
 
@@ -338,7 +340,7 @@ public class AgentNdjsonEmitter implements AutoCloseable {
         }
     }
 
-    private void sendHeartbeat() {
+    void sendHeartbeat() {
         if (closed.get()) {
             return;
         }

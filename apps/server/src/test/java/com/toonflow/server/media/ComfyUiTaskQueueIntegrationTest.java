@@ -8,6 +8,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import com.toonflow.server.agent.tools.AgentToolContext;
+import com.toonflow.server.agent.tools.ConversationPolicy;
 import com.toonflow.server.agent.tools.MediaGenerationToolkit;
 import static com.toonflow.server.agent.GenerationFixture.approved;
 import com.toonflow.server.service.workspacefile.WorkspaceFileService;
@@ -29,6 +30,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -726,6 +728,48 @@ class ComfyUiTaskQueueIntegrationTest extends AbstractServerIntegrationTest {
 
         JsonNode followupTerminal = waitTerminal(creatorA, followupTaskId);
         assertThat(followupTerminal.path("status").asText()).isEqualTo("completed");
+    }
+
+    @Test
+    @Order(8)
+    void stoppingTheConversationCancelsQueuedShotsWithoutTouchingTheRunningPrompt() throws Exception {
+        var hold = new CountDownLatch(1);
+        int before = submittedOrderA.size();
+        holdNextPromptA.set(hold);
+        var blocker = creatorA.request("POST", "/api/ai/media/tasks", Map.of(
+                "projectId", projectA1Id, "mediaType", "image", "providerId", publicInstanceAId,
+                "modelId", "queuePublicImg", "prompt", "已交给供应商", "outputDirectory", "assets/sent"));
+        String blockerId = blocker.dataText("id");
+        try {
+            waitUntilStatus(creatorA, blockerId, "running");
+            var stopped = new CompletableFuture<Void>();
+            var context = AgentToolContext.builder(creatorAId, "logical://project/" + projectA1Id + "/workspace")
+                    .projectId(projectA1Id)
+                    .policy(ConversationPolicy.forMessage(() -> "required", "execute", "请生成图片", stopped, () -> {}))
+                    .build();
+            var tasks = bean(MediaTaskService.class);
+            var toolkit = new MediaGenerationToolkit(context, bean(DeclarativeMediaProviderEngine.class), tasks,
+                    approved(context, bean(WorkspaceFileService.class)), objectMapper);
+            var waiting = CompletableFuture.supplyAsync(() -> toolkit.generateImage(
+                    publicInstanceAId, "queuePublicImg", "尚在本地排队", "assets/waiting",
+                    null, "1:1", "1K", null, null, null, null));
+            String id = null;
+            for (int i = 0; i < 100 && id == null && !waiting.isDone(); i++) {
+                id = tasks.listTasks(creatorAId, projectA1Id, 10).stream()
+                        .filter(task -> "agent".equals(task.getTaskSource()) && "pending".equals(task.getStatus()))
+                        .map(MediaGenerationTask::getId).findFirst().orElse(null);
+                if (id == null) Thread.sleep(50);
+            }
+            if (waiting.isCompletedExceptionally()) waiting.join();
+            assertThat(id).isNotNull();
+            stopped.complete(null);
+            assertThat(waiting.get(5, TimeUnit.SECONDS)).contains("cancelled");
+            assertThat(tasks.getTask(creatorAId, id).getStatus()).isEqualTo("cancelled");
+        } finally {
+            hold.countDown();
+        }
+        assertThat(waitTerminal(creatorA, blockerId).path("status").asText()).isEqualTo("completed");
+        assertThat(submittedOrderA.subList(before, submittedOrderA.size())).containsExactly("已交给供应商");
     }
 
     @Test
