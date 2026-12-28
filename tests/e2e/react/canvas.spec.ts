@@ -344,7 +344,9 @@ test("画布剪辑器入口、待产出连线等待输入、非法端口拦截�
   let submissions = 0;
   page.on("request", req => { if (req.method() === "POST" && req.url().endsWith("/api/ai/media/tasks")) submissions++; });
   await files.open();
-  await button(page, "添加图片生成节点").click();
+  // 在三个独立的空白位置添加节点，避免双击到默认位于画布中央的图片节点。
+  await page.mouse.dblclick(280, 320);
+  await item(page, "图片生成").click();
   await page.mouse.dblclick(620, 320);
   await item(page, "视频生成").click();
   await page.mouse.dblclick(960, 320);
