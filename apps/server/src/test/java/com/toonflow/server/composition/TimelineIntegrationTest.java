@@ -477,6 +477,12 @@ class TimelineIntegrationTest extends AbstractServerIntegrationTest {
     private String tool(String path, String name, Map<String, Object> args, List<String> committed, boolean specialist,
                         String instruction)
             throws Exception {
+        return tool(path, name, args, committed, specialist, instruction, () -> {});
+    }
+
+    private String tool(String path, String name, Map<String, Object> args, List<String> committed, boolean specialist,
+                        String instruction, Runnable beforeReply)
+            throws Exception {
         long user = userId(colleague);
         String owner = String.valueOf(user);
         String workspace = "projects/" + project + "/workspace";
@@ -493,6 +499,7 @@ class TimelineIntegrationTest extends AbstractServerIntegrationTest {
                     }
                     default -> throw new AssertionError(event.name());
                 };
+                if ("prepareComposition".equals(event.name())) beforeReply.run();
                 bridge.finishCall(owner, workspace, event.callId(), reply, null);
             } catch (IOException ex) {
                 throw new UncheckedIOException(ex);
@@ -646,6 +653,44 @@ class TimelineIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(timeline(path).videos()).isEmpty();
     }
 
+
+    @Test
+    void pendingCanvasSaveDoesNotBlockRevocationOrAuthorizeReadsAndExportsAfterIt() throws Exception {
+        var path = "permission-during-save.json";
+        var saved = place(path, red);
+        long user = userId(colleague);
+        var changes = new ArrayList<String>();
+        var args = Map.<String, Object>of("editorId", "cut", "expectedFileId", saved.get("fileId").asText(),
+                "expectedRevision", saved.get("revision").asText(), "idempotencyKey", UUID.randomUUID().toString());
+        Runnable revoke = () -> {
+            try {
+                ok(colleague.request("PUT", "/api/settings/save", canvasPermission("ask")));
+            } catch (IOException failure) {
+                throw new UncheckedIOException(failure);
+            }
+            var jdbc = bean(org.springframework.jdbc.core.JdbcTemplate.class);
+            assertThat(CompletableFuture.supplyAsync(() -> jdbc.queryForObject("""
+                    SELECT user_id FROM workspace_project_member WHERE project_id=? AND user_id=? FOR UPDATE NOWAIT
+                    """, Long.class, project, user)).join()).isEqualTo(user);
+        };
+        for (boolean specialist : List.of(true, false)) {
+            try {
+                assertThat(tool(path, "composeVideo", args, changes, specialist, "导出成片", revoke)).contains("选材范围");
+                ok(colleague.request("PUT", "/api/settings/save", canvasPermission("allow")));
+                assertThat(tool(path, "getVideoEditorDraft", Map.of("editorId", "cut"), changes, specialist,
+                        "读剪辑草稿", revoke)).contains("选材范围").doesNotContain("videoClips");
+            } finally {
+                ok(colleague.request("PUT", "/api/settings/save", canvasPermission("allow")));
+            }
+        }
+        assertThat(read(path).get("revision")).isEqualTo(saved.get("revision"));
+        assertThat(changes).isEmpty();
+    }
+
+    private Map<String, Object> canvasPermission(String canvas) {
+        var settings = Map.of("canvas", canvas, "history", "project", "uploads", "ask", "saved", "ask");
+        return Map.of("settings", Map.of("personalization", Map.of("assetSearch", settings)));
+    }
 
     @Test
     void bothAssistantsRecheckCanvasAccessBeforeReadingOrWritingAndNeverSharePrivateInputs() throws Exception {

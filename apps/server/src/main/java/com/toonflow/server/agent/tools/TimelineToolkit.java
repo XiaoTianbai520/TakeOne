@@ -87,6 +87,7 @@ public record TimelineToolkit(AgentToolContext context, WorkspaceFileService fil
         search.requireCanvas(context.searchTask());
         JsonNode current = mapper.valueToTree(context.canvasSession().call("prepareComposition", Map.of("nodeIds", List.of())));
         context.policy().requireActive();
+        search.requireCanvas(context.searchTask());
         String fileId = current.path("fileId").textValue();
         String revision = current.path("revision").textValue();
         if (fileId == null || fileId.isBlank() || revision == null || !revision.matches("[1-9][0-9]*")) {

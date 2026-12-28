@@ -140,47 +140,33 @@ public class CompositionService {
         var target = parsed.target();
         long project = target.projectId();
         authorizeProject(project, userId);
+        CanvasVersion prepared;
         if (task != null) {
             if (!Objects.equals(project, task.project()) || !target.canvasPath().equals(task.path())
                     || task.fileId() != null && !target.canvasFileId().equals(task.fileId())) {
                 throw new BusinessException(403, "只能在当前画布中合成", Map.of("code", "CROSS_PROJECT_INPUT"));
             }
-            search.requireCanvas(task);
-        }
+            // 命中原请求时不再等待浏览器或要求原画布版本仍是最新。等待期间不持有成员和幂等锁。
+            var replay = transactionTemplate.execute(status -> lockAndFindRequest(userId, parsed, task, requireExport));
+            if (replay != null) return buildView(replay, userId, true);
+            prepared = prepare.apply(List.of(target.editorNodeId()));
+        } else prepared = null;
         String jobId = UUID.randomUUID().toString();
         JobRow job = transactionTemplate.execute(status -> {
-            projectAccessService.lockMembership(project, userId);
-            if (task != null) {
-                requireExport.run();
-                search.requireCanvas(task);
-            }
-            repository.lockRequest(userId, parsed.key());
-            var existing = repository.findJobByUserAndKey(userId, parsed.key());
-            if (existing != null) {
-                if (existing.projectId() != project) {
-                    throw new BusinessException(409, "幂等键已被不同的合成请求使用", Map.of("code", "IDEMPOTENCY_CONFLICT"));
-                }
-                if (!existing.requestHash().equals(parsed.hash())
-                        || !parsed.matches(readSpec(existing.requestJson()), objectMapper)) {
-                    var details = new LinkedHashMap<String, Object>();
-                    details.put("code", "IDEMPOTENCY_CONFLICT");
-                    details.put("jobId", existing.id());
-                    if (existing.outputAssetId() != null) details.put("outputAssetId", existing.outputAssetId());
-                    throw new BusinessException(409, "幂等键已被不同的合成请求使用", details);
-                }
-                return existing;
-            }
-            if (task != null) {
-                var ref = prepare.apply(List.of(target.editorNodeId()));
-                if (!target.canvasFileId().equals(ref.id()) || !target.canvasRevision().equals(ref.revision())) {
-                    throw new BusinessException(409, "画布已变更，请重读草稿", Map.of("code", "FILE_VERSION_CONFLICT"));
-                }
+            var existing = lockAndFindRequest(userId, parsed, task, requireExport);
+            if (existing != null) return existing;
+            if (task != null && (prepared == null || !target.canvasFileId().equals(prepared.id())
+                    || !target.canvasRevision().equals(prepared.revision()))) {
+                throw new BusinessException(409, "画布已变更，请重读草稿", Map.of("code", "FILE_VERSION_CONFLICT"));
             }
             var snapshot = canvas.lockAndRead(userId, target, task != null, properties.limits());
             if (!parsed.matches(snapshot.spec(), objectMapper)) {
                 throw CompositionRequestParser.bad("片段或导出设置与已保存的草稿不一致", "DRAFT_MISMATCH");
             }
-            if (task != null) requireExport.run();
+            if (task != null) {
+                requireExport.run();
+                search.requireCanvas(task);
+            }
             var now = now();
             var created = new JobRow(jobId, project, userId, parsed.key(), parsed.hash(), "queued", null, null,
                     null, writeJson(snapshot.spec()), null, now, null, null, now);
@@ -213,6 +199,29 @@ public class CompositionService {
         }
         JobRow current = repository.findJobById(jobId);
         return buildView(current == null ? job : current, userId, false);
+    }
+
+    private JobRow lockAndFindRequest(long user, CompositionRequestParser.Parsed parsed,
+                                      AssistantAssetSearch.Task task, Runnable requireExport) {
+        long project = parsed.target().projectId();
+        projectAccessService.lockMembership(project, user);
+        repository.lockRequest(user, parsed.key());
+        if (task != null) {
+            requireExport.run();
+            search.requireCanvas(task);
+        }
+        var existing = repository.findJobByUserAndKey(user, parsed.key());
+        if (existing == null) return null;
+        if (existing.projectId() != project) {
+            throw new BusinessException(409, "幂等键已被不同的合成请求使用", Map.of("code", "IDEMPOTENCY_CONFLICT"));
+        }
+        if (existing.requestHash().equals(parsed.hash())
+                && parsed.matches(readSpec(existing.requestJson()), objectMapper)) return existing;
+        var details = new LinkedHashMap<String, Object>();
+        details.put("code", "IDEMPOTENCY_CONFLICT");
+        details.put("jobId", existing.id());
+        if (existing.outputAssetId() != null) details.put("outputAssetId", existing.outputAssetId());
+        throw new BusinessException(409, "幂等键已被不同的合成请求使用", details);
     }
 
     /** 读取作业：仅项目成员可见；不可见/非成员统一 403，防跨作用域读取。 */
