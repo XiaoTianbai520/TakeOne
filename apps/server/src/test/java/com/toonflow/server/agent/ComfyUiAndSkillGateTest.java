@@ -108,6 +108,7 @@ class ComfyUiAndSkillGateTest {
                 skillService,
                 mock(com.toonflow.server.service.asset.AssetLibraryService.class),
                 mock(com.toonflow.server.service.workspacefile.WorkspaceFileService.class),
+                mock(com.toonflow.server.agent.runtime.MentionSourceService.class),
                 mock(com.toonflow.server.service.workspacefile.CanvasTextService.class),
                 objectMapper);
 

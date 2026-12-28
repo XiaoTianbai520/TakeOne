@@ -42,7 +42,8 @@ public class AgentSessionService {
     private static final Pattern SESSION_FILE_PATTERN = Pattern.compile("^[\\w-]+\\.jsonl$");
     // 用户仍能回看私人对话。给模型恢复上下文时，不重放仅在上一任务获准的选材清单。
     private static final Set<String> SELECTION_TOOLS = Set.of("searchLibraryAssets", "listLibraryFolders",
-            "findCanvasNodes", "getCanvasNodes", "getCanvasEdges", "getCanvas", "getNodeTools");
+            "findCanvasNodes", "getCanvasNodes", "getCanvasEdges", "getCanvas", "getNodeTools",
+            "readCanvasText", "read", "ls");
     private static final Set<String> VALID_ROLES = Set.of("user", "assistant", "tool", "system");
     private static final Set<String> VALID_STATUSES = Set.of("idle", "running", "completed", "error", "cancelled");
     private static final Set<String> VALID_THINKING_LEVELS = Set.of("off", "low", "medium", "high");

@@ -100,6 +100,44 @@ class AgentLibraryReuseRuntimeIntegrationTest extends AbstractServerIntegrationT
             AssetSearchScope.Range.ALL, AssetSearchScope.Range.ALL, true);
 
     @Test
+    void conversationMediaUsesTheActualFormatAndTheSelectedCanvasOutputVersion() throws Exception {
+        long project = createProject(alice, "画布提及与附件");
+        String write = "/api/workspaces/files/write?projectId=" + project + "&path=";
+        byte[] photo = png(10, 10, Color.RED);
+        var saved = alice.putBytes(write + "photo.png", photo);
+        var canvas = alice.putBytes(write + "scene.json", """
+                {"toonflowCanvas":true,"viewport":{"x":0,"y":0,"zoom":1},"nodes":[
+                   {"id":"photo","type":"imageNode","position":{"x":0,"y":0},"data":{"label":"彩照",
+                    "outputs":{"image":{"dataType":"IMAGE","value":{"url":"photo.png","mimeType":"image/png"}}}}}
+                ],"edges":[]}
+                """.getBytes(StandardCharsets.UTF_8));
+        assertThat(canvas.status()).isEqualTo(200);
+        var mentions = MAPPER.createArrayNode().add(MAPPER.<JsonNode>valueToTree(bean(MentionSourceService.class)
+                .query(aliceId, project, "selectCanvas", "scene.json", "photo", "image", null, null, null)));
+        var service = bean(AgentExecutionService.class);
+        assertThat(service.buildUserMsg(aliceId, project, "查看图片", null, mentions)
+                .getContentBlocks(ImageBlock.class)).hasSize(1);
+        assertThat(mentions.at("/0/source/fileId").textValue()).isEqualTo(saved.dataText("id"));
+        assertThat(mentions.at("/0/source/canvasFileId").textValue()).isEqualTo(canvas.dataText("id"));
+        alice.putBytes(write + "photo.png", png(10, 10, Color.BLUE));
+        assertThatThrownBy(() -> service.buildUserMsg(aliceId, project, "查看图片", null, mentions))
+                .isInstanceOf(BusinessException.class).hasMessageContaining("重新选择");
+    }
+
+    @Test
+    void anIncompleteImageExportIsNotPresentedAsAnImage() throws Exception {
+        long project = createProject(alice, "图片导出中断");
+        var saved = alice.putBytes("/api/workspaces/files/write?projectId=" + project + "&path=photo.png",
+                "导出未完成".getBytes(StandardCharsets.UTF_8));
+        var attachments = MAPPER.createArrayNode();
+        attachments.addObject().put("name", "photo.png").put("path", "photo.png").put("mimeType", "image/png")
+                .put("fileId", saved.dataText("id")).put("revision", saved.dataText("revision"));
+        var service = bean(AgentExecutionService.class);
+        assertThatThrownBy(() -> service.buildUserMsg(aliceId, project, "看图", attachments, null))
+                .isInstanceOf(BusinessException.class).hasMessageContaining("重新选择");
+    }
+
+    @Test
     void attachmentUsesSelectedFileIdentityAndRevisionUntilModelRead() throws Exception {
         long project = createProject(alice, "附件身份");
         String write = "/api/workspaces/files/write?projectId=" + project + "&path=ref.png";
@@ -644,7 +682,7 @@ class AgentLibraryReuseRuntimeIntegrationTest extends AbstractServerIntegrationT
 
         // buildUserMsg 只依赖 AssetLibraryService；其余执行期协作者与本次解析无关，传 null 以保持测试无 Mockito 依赖。
         AgentExecutionService service = new AgentExecutionService(
-                null, null, null, null, null, questionBridge, null, null, assetLibraryService, null, null, MAPPER);
+                null, null, null, null, null, questionBridge, null, null, assetLibraryService, null, null, null, MAPPER);
         String prompt = "请参考 {{mention:m1}} 与 {{mention:m2}} 继续创作";
         String mentionsJson = "[{\"id\":\"m1\",\"label\":\"旧名称-绝不应出现\",\"source\":{\"kind\":\"asset\",\"assetId\":\""
                 + personalImageId + "\",\"scope\":\"personal\",\"version\":1},\"dataType\":\"IMAGE\","

@@ -20,6 +20,7 @@ import com.toonflow.server.common.BusinessException;
 import com.toonflow.server.proxy.UserStreamRegistry;
 import com.toonflow.server.service.asset.AssetDtos;
 import com.toonflow.server.service.asset.AssetLibraryService;
+import com.toonflow.server.service.asset.AssetMediaTypes;
 import com.toonflow.server.service.skill.SkillService;
 import com.toonflow.server.service.workspacefile.WorkspaceFileService;
 import com.toonflow.server.service.workspacefile.CanvasTextService;
@@ -81,6 +82,7 @@ public class AgentExecutionService {
     private final SkillService skillService;
     private final AssetLibraryService assetLibraryService;
     private final WorkspaceFileService workspaceFileService;
+    private final MentionSourceService mentionSources;
     private final CanvasTextService texts;
     private final ObjectMapper objectMapper;
     private record Conversation(long userId, long projectId, String file) {}
@@ -106,6 +108,7 @@ public class AgentExecutionService {
             SkillService skillService,
             AssetLibraryService assetLibraryService,
             WorkspaceFileService workspaceFileService,
+            MentionSourceService mentionSources,
             CanvasTextService texts,
             ObjectMapper objectMapper) {
         this.modelFactory = modelFactory;
@@ -118,6 +121,7 @@ public class AgentExecutionService {
         this.skillService = skillService;
         this.assetLibraryService = assetLibraryService;
         this.workspaceFileService = workspaceFileService;
+        this.mentionSources = mentionSources;
         this.texts = texts;
         this.objectMapper = objectMapper;
     }
@@ -637,19 +641,22 @@ public class AgentExecutionService {
                     effectiveMentions.add(resolved);
                     continue;
                 }
+                if (projectId == null) throw ConversationText.unsupported();
+                // 同一节点既有文字提及又有正文选段时，以明确选段为准。
+                var source = mention.path("source");
+                if ("canvas".equals(sourceKind) && "STRING".equals(mention.path("dataType").textValue())
+                        && reading.nodes().stream().anyMatch(node -> node.range() != null
+                        && node.canvas().fileId().equals(source.path("canvasFileId").textValue())
+                        && node.nodeId().equals(source.path("nodeId").textValue()))) continue;
+                mention = mentionSources.resolve(userId, projectId, mention);
                 String label = mention.path("label").asText("");
                 if (!mentionId.isBlank() && !label.isBlank()) {
                     labelById.put(mentionId, label);
                 }
-                String dataType = mention.path("dataType").asText("");
                 JsonNode value = mention.get("value");
-                if ("IMAGE".equals(dataType) && value != null && value.isObject()) {
-                    String url = value.path("url").asText("");
-                    String mimeType = value.path("mimeType").asText("image/png");
-                    ImageBlock imageBlock = tryReadImageBlock(url, mimeType, userId, projectId, null);
-                    if (imageBlock != null) {
-                        blocks.add(imageBlock);
-                    }
+                if (value.isObject()) {
+                    appendMedia(blocks, projectId, userId, value.path("url").asText(), value.path("mimeType").asText(),
+                            mention.path("source"));
                 }
                 effectiveMentions.add(mention);
             }
@@ -690,17 +697,7 @@ public class AgentExecutionService {
                 if (!mimeType.matches("(image|video|audio)/[^/]+") || projectId == null || path.isBlank()) {
                     throw ConversationText.unsupported();
                 }
-                var media = workspaceFileService.stat(projectId, path, userId);
-                if (!mimeType.startsWith(media.kind() + "/") || !media.id().equals(att.path("fileId").textValue())
-                        || !media.revision().equals(att.path("revision").textValue())) {
-                    throw new BusinessException(409, "媒体附件已变化，请重新选择", null);
-                }
-                if (mimeType.startsWith("image/") && !path.isBlank()) {
-                    ImageBlock imageBlock = tryReadImageBlock(path, mimeType, userId, projectId, att);
-                    if (imageBlock != null) {
-                        blocks.add(imageBlock);
-                    }
-                }
+                appendMedia(blocks, projectId, userId, path, mimeType, att);
                 appendLine(textBuilder, "\n[附件 " + name + ": " + path + " (" + mimeType + ")]");
             }
         }
@@ -816,35 +813,32 @@ public class AgentExecutionService {
         };
     }
 
-    private ImageBlock tryReadImageBlock(String relativePath, String mimeType, long userId, Long projectId, JsonNode selection) {
-        if (relativePath == null || relativePath.isBlank()) {
-            return null;
-        }
+    /** 媒体附件与画布输出用同一份已打开文件核对身份、类型和真实内容。 */
+    private void appendMedia(List<ContentBlock> blocks, long project, long user, String path,
+                             String mimeType, JsonNode selection) {
         try {
-            byte[] bytes;
-            if (projectId == null || workspaceFileService == null) {
-                return null;
-            }
-            WorkspaceFileService.OpenedFile opened = workspaceFileService.open(projectId, relativePath, userId);
+            var opened = workspaceFileService.open(project, path, user);
             try (InputStream in = opened.stream()) {
-                if (selection != null && (!opened.fileId().equals(selection.path("fileId").textValue())
-                        || !Long.toString(opened.revision()).equals(selection.path("revision").textValue()))) {
-                    throw new BusinessException(409, "附件已变化，请重新选择", null);
+                if (!opened.fileId().equals(selection.path("fileId").textValue())
+                        || !Long.toString(opened.revision()).equals(selection.path("revision").textValue())
+                        || !mimeType.equals(opened.mimeType())) throw mediaChanged();
+                boolean inline = mimeType.startsWith("image/") && opened.sizeBytes() <= MAX_INLINE_IMAGE_BYTES;
+                byte[] bytes = in.readNBytes(inline ? (int) MAX_INLINE_IMAGE_BYTES + 1 : AssetMediaTypes.sniffBytes());
+                var actual = AssetMediaTypes.sniff(bytes, opened.sizeBytes());
+                if (actual == null || !mimeType.equals(actual.mimeType())
+                        || !mimeType.startsWith(actual.mediaType() + "/")) throw mediaChanged();
+                if (inline) {
+                    if (bytes.length != opened.sizeBytes()) throw mediaChanged();
+                    blocks.add(new ImageBlock(new Base64Source(actual.mimeType(), Base64.getEncoder().encodeToString(bytes))));
                 }
-                if (opened.sizeBytes() > MAX_INLINE_IMAGE_BYTES) {
-                    return null;
-                }
-                bytes = in.readNBytes((int) MAX_INLINE_IMAGE_BYTES + 1);
             }
-            if (bytes.length > MAX_INLINE_IMAGE_BYTES) {
-                return null;
-            }
-            String b64 = Base64.getEncoder().encodeToString(bytes);
-            return new ImageBlock(new Base64Source(mimeType == null || mimeType.isBlank() ? "image/png" : mimeType, b64));
-        } catch (IOException | RuntimeException ignored) {
-            if (selection != null) throw new BusinessException(409, "附件已变化或不可用，请重新选择", null);
-            return null;
+        } catch (IOException ex) {
+            throw mediaChanged();
         }
+    }
+
+    private static BusinessException mediaChanged() {
+        return new BusinessException(409, "媒体附件已变化或格式不匹配，请重新选择", null);
     }
 
     private static AgentMessage findUserAnchor(List<AgentMessage> history, String entryId) {
