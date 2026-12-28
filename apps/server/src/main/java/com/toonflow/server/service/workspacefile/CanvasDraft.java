@@ -18,12 +18,41 @@ final class CanvasDraft {
             "audioClips", "subtitles", "exportSettings");
     private CanvasDraft() {}
 
+    static boolean hasEditor(JsonNode document) {
+        return document != null && document.path("nodes").valueStream()
+                .anyMatch(node -> CanvasConnections.EDITOR.equals(node.path("type").textValue()));
+    }
+
     static boolean initialized(JsonNode document) {
         return document != null && document.path("nodes").valueStream().anyMatch(node ->
                 CanvasConnections.EDITOR.equals(node.path("type").textValue()) && node.at("/data/draftInitialized").booleanValue());
     }
 
-    static void prepare(JsonNode document, JsonNode previous) {
+    record Input(String editor, String edge, String source) {
+        static Input of(JsonNode edge) {
+            return new Input(edge.get("target").asText(), edge.get("id").asText(), edge.get("source").asText());
+        }
+    }
+
+    static Set<Input> detachedEmptyInputs(JsonNode previous, JsonNode document) {
+        if (!initialized(previous)) return Set.of();
+        var old = nodes(previous);
+        var present = new HashSet<Input>();
+        for (var edge : document.path("edges")) present.add(Input.of(edge));
+        var detached = new HashSet<Input>();
+        for (var edge : previous.path("edges")) {
+            var link = Input.of(edge);
+            var editor = old.get(link.editor());
+            if (present.contains(link) || !CanvasConnections.EDITOR.equals(editor.path("type").textValue())) continue;
+            var kind = edge.get("sourceHandle").asText();
+            if (!CanvasConnections.selected(old.get(link.source()), kind).isMissingNode()
+                    && editor.path("data").path(kind + "Clips").valueStream().noneMatch(
+                    clip -> link.source().equals(clip.path("sourceNodeId").textValue()))) detached.add(link);
+        }
+        return detached;
+    }
+
+    static void prepare(JsonNode document, JsonNode previous, Set<Input> emptyUndo) {
         var nodes = nodes(document);
         var old = nodes(previous);
         // 连线身份决定是否是新接入的素材。不能从片段是否为空推断用户是否已经删过它。
@@ -61,6 +90,7 @@ final class CanvasDraft {
                 if (selected.isMissingNode()) continue;
                 String id = source.get("id").asText();
                 var earlier = oldInputs.get(edge.get("id").asText());
+                if (earlier == null && emptyUndo.contains(Input.of(edge))) continue;
                 if (earlier != null && id.equals(earlier.path("source").textValue())
                         && editorId.equals(earlier.path("target").textValue())
                         && !CanvasConnections.selected(old.get(id), kind).isMissingNode()) continue;

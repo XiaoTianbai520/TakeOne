@@ -34,6 +34,12 @@ record TimelineMedia(Path ffmpeg, Path directory) {
                 "-pix_fmt", "yuv420p", "-c:a", "aac"));
     }
 
+    byte[] delayedSound() throws Exception {
+        return generate(".mp4", List.of("-f", "lavfi", "-i", "color=c=red:size=320x180:rate=25:duration=4",
+                "-itsoffset", "2", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=1",
+                "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac"));
+    }
+
     byte[] shortPicture() throws Exception {
         return generate(".mp4", List.of("-f", "lavfi", "-i", "color=c=red:size=320x180:rate=25:duration=1",
                 "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=5",

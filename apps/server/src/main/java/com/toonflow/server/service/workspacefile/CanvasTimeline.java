@@ -15,9 +15,9 @@ import java.util.function.BiFunction;
 public record CanvasTimeline(List<Video> videos, List<Audio> audios, List<Subtitle> subtitles, long durationMs) {
     public record Source(String nodeId, String id, String origin, long version, String objectKey,
                          String mimeType, Long durationMs) {}
-    public record Video(String id, Source source, long startMs, long trimStartMs, long durationMs,
+    public record Video(String id, Source source, long adoptedVersion, long startMs, long trimStartMs, long durationMs,
                         double volume, boolean muted) {}
-    public record Audio(String id, Source source, long startMs, long durationMs, double volume,
+    public record Audio(String id, Source source, String trackId, long startMs, long durationMs, double volume,
                         boolean muted, long fadeInMs, long fadeOutMs) {}
     public record Subtitle(String id, String text, long startMs, long durationMs) {}
 
@@ -62,7 +62,8 @@ public record CanvasTimeline(List<Video> videos, List<Audio> audios, List<Subtit
             long end = millis(clip, "trimEndSec");
             if (source.durationMs() != null && source.durationMs() != length
                     || start < 0 || end - start < 200 || end > length) throw invalid();
-            videos.add(new Video(id, source, cursor, start, end - start, volume(clip), clip.get("muted").booleanValue()));
+            videos.add(new Video(id, source, clip.get("adoptedVersion").longValue(), cursor, start, end - start,
+                    volume(clip), clip.get("muted").booleanValue()));
             cursor += end - start;
             if (cursor > CanvasDraft.MAX_SAFE_INTEGER) throw invalid();
         }
@@ -71,7 +72,8 @@ public record CanvasTimeline(List<Video> videos, List<Audio> audios, List<Subtit
             fields(clip, AUDIO);
             String id = unique(clip, ids);
             text(clip, "name");
-            String track = tracks.get(text(clip, "trackId"));
+            String trackId = text(clip, "trackId");
+            String track = tracks.get(trackId);
             if (track == null || "bgm".equals(track) && clip.has("linkedClipId")
                     || !text(clip, "url").equals(text(clip, "adoptedOutputUrl"))) throw invalid();
             var source = resolve.apply(clip, "audio");
@@ -81,7 +83,7 @@ public record CanvasTimeline(List<Video> videos, List<Audio> audios, List<Subtit
             long out = millis(clip, "fadeOutSec");
             if (source.durationMs() != null && length > source.durationMs()
                     || in < 0 || in > length || out < 0 || out > length) throw invalid();
-            audios.add(new Audio(id, source, start, length, volume(clip), clip.get("muted").booleanValue(), in, out));
+            audios.add(new Audio(id, source, trackId, start, length, volume(clip), clip.get("muted").booleanValue(), in, out));
             duration = Math.max(duration, start + length);
         }
         for (var item : data.get("subtitles")) {

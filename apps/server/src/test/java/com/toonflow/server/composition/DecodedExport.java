@@ -57,6 +57,19 @@ record DecodedExport(FfmpegToolLocator.Tools tools, Path file, byte[] mono) {
         assertThat(white > 35).as("subtitle at %s (%s white pixels)", time, white).isEqualTo(subtitle);
     }
 
+    int glyphHeight(double time) throws Exception {
+        var frame = run(file, tools.ffmpeg(), List.of("-ss", Double.toString(time), "-i", file.toString(),
+                "-frames:v", "1", "-vf", "crop=1280:160:0:560", "-pix_fmt", "gray", "-f", "rawvideo", "pipe:1"));
+        assertThat(frame).hasSize(1280 * 160);
+        int first = 160, last = -1;
+        for (int i = 0; i < frame.length; i++) {
+            if (Byte.toUnsignedInt(frame[i]) < 185) continue;
+            first = Math.min(first, i / 1280);
+            last = i / 1280;
+        }
+        return last - first + 1;
+    }
+
     double amplitude(double time, int hz) {
         var data = ByteBuffer.wrap(mono).order(ByteOrder.LITTLE_ENDIAN);
         data.position((int) Math.round(time * 8000) * 2);

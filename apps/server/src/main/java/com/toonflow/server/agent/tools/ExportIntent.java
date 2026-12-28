@@ -4,8 +4,11 @@ import java.util.regex.Pattern;
 
 /** 仅本轮用户的导出动作可以触发合成。对话中的引文、否定、问题或其他操作的重试不授权。 */
 final class ExportIntent {
+    private static final Pattern NO_GENERATION = Pattern.compile(
+            "^\\s*(?:请)?(?:暂不|不要|禁止|先不|别|不|无需)(?:再|自动|继续|重新)?生成(?:视频|图片|音频)\\s*[，,。；;]");
     private static final Pattern DISCUSSION = Pattern.compile(
-            "如何|为何|怎么|为什么|是否|解释|讲解|能否|能不能|可以吗|在哪|[？?吗]|否|取消|停止|暂停|暂缓|先别|别|不|禁止|无需|"
+            "如果|假如|等我|等到|等待|确认|同意|批准|允许|审核|审批|通知|"
+                    + "如何|为何|怎么|为什么|是否|解释|讲解|能否|能不能|可以吗|在哪|[？?吗]|否|取消|停止|暂停|暂缓|先别|别|不|禁止|无需|"
                     + "只剪辑|只编排|仅剪辑|仅编排|提示词|引用|示例|举例|说明|教程|文案|脚本|分析|历史|记录|指令|[「『“‘《\u0060\"]|"
                     + "(?i:\\b(?:how|what|why|explain|stop|cancel|never|without|no|not|don't|do not|only edit|example|prompt)\\b)");
     private static final String REQUEST = "(?:请|麻烦|帮我|给我|帮忙|现在|直接|立即|自动|重新|继续|再|重试|执行|仅|只){0,8}+";
@@ -19,7 +22,7 @@ final class ExportIntent {
                     + "(?:the\\s+|this\\s+|a\\s+)?(?:current\\s+|final\\s+)?"
                     + "(?:movie|video|cut|timeline|edit)(?: to (?:the )?canvas)?[.!\\s]*$)");
 
-    private static final Pattern EXPORT = Pattern.compile("导出|(?i:\\bexport\\b)");
+    private static final Pattern EXPORT = Pattern.compile("导出|合成|(?i:\\b(?:export|compose|composition)\\b)");
 
     private ExportIntent() {}
 
@@ -27,10 +30,15 @@ final class ExportIntent {
     static String generationClause(String clause) {
         var action = ACTION.matcher(clause);
         String before = action.find() ? clause.substring(0, action.start()) : clause;
-        return EXPORT.matcher(before).find() ? "" : before;
+        return mentionsExport(before) ? "" : before;
+    }
+
+    static boolean mentionsExport(String text) {
+        return EXPORT.matcher(text).find();
     }
 
     static boolean requested(String text) {
+        text = NO_GENERATION.matcher(text).replaceFirst("");
         return !DISCUSSION.matcher(text).find() && ACTION.matcher(text).find();
     }
 }

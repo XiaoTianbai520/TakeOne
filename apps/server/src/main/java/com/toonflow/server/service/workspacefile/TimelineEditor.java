@@ -14,6 +14,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.BiConsumer;
 
 /** 仅编辑调用时读取的画布副本。提交仍走普通画布的连线、版本、区间及持有校验。 */
 public final class TimelineEditor {
@@ -61,7 +62,15 @@ public final class TimelineEditor {
         return view;
     }
 
-    public void apply(ObjectNode changes) {
+    public void apply(ObjectNode changes, BiConsumer<String, String> authorizeReplacement) {
+        for (var id : changes.path("adoptSourceIds")) {
+            var input = inputs.get(id.textValue());
+            if (input == null) throw invalid();
+            authorizeReplacement.accept(id.textValue(), input.path("label").asText());
+        }
+        for (var key : List.of("videoClips", "audioClips")) {
+            if (changes.has(key)) requireKeptVersions(key, changes.get(key));
+        }
         for (var key : List.of("videoClips", "audioClips", "subtitles", "audioTracks")) {
             if (changes.has(key)) data.set(key, changes.get(key));
         }
@@ -88,6 +97,33 @@ public final class TimelineEditor {
             offset(item, starts);
         }
         for (var id : changes.path("adoptSourceIds")) adopt(id.textValue());
+    }
+
+    // 分割和重复使用可以分配新片段 ID。换版只能经明确授权的 adoptSourceIds，不能夹带在完整数组中。
+    private record Adoption(String source, String url, String asset, long version) {
+        static Adoption of(JsonNode clip) {
+            return new Adoption(text(clip, "sourceNodeId"), text(clip, "adoptedOutputUrl"),
+                    clip.path("adoptedAssetId").asText(clip.path("assetId").asText()), clip.path("adoptedVersion").asLong());
+        }
+    }
+
+    private void requireKeptVersions(String key, JsonNode proposed) {
+        var previous = index(key);
+        var versions = new HashSet<Adoption>();
+        var sources = new HashSet<String>();
+        for (var clip : previous.values()) {
+            var adoption = Adoption.of(clip);
+            versions.add(adoption);
+            sources.add(adoption.source());
+        }
+        for (var clip : proposed) {
+            var adoption = Adoption.of(clip);
+            var old = previous.get(text(clip, "id"));
+            if (old != null ? !adoption.equals(Adoption.of(old))
+                    : sources.contains(adoption.source()) && !versions.contains(adoption)) {
+                throw new IllegalStateException("完整片段数组须保留采用版本，明确替换时请使用 adoptSourceIds");
+            }
+        }
     }
 
     private void adopt(String id) {

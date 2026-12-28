@@ -74,8 +74,10 @@ class ConversationApprovalIntegrationTest extends AbstractServerIntegrationTest 
                 {"id":"sketch","label":"场景","baseUrl":"%s",
                  "endpoints":{"image":{"path":"/draw","b64Path":"images",
                    "inputFormat":"mediaContent",
-                   "body":{"content":"{{mediaContent}}","prompt":"{{prompt}}","n":"{{n}}","ratio":"{{ratio}}"}}},
-                 "models":[{"id":"v1","label":"绘图","type":"image","mode":["text",["imageReference:2"]],"imageRatios":["16:9"]}]}
+                   "body":{"content":"{{mediaContent}}","prompt":"{{prompt}}","n":"{{n}}","ratio":"{{ratio}}"}},
+                   "video":{"path":"/clip","body":{"prompt":"{{prompt}}"},"binaryResponse":true}},
+                 "models":[{"id":"v1","label":"绘图","type":"image","mode":["text",["imageReference:2"]],"imageRatios":["16:9"]},
+                   {"id":"clip","label":"短片","type":"video","mode":["text"]}]}
                 """.formatted(url);
         var added = user.request("POST", "/api/providers/media/add", Map.of("source", source));
         assertThat(added.status()).as(added.raw()).isEqualTo(200);
@@ -253,6 +255,24 @@ class ConversationApprovalIntegrationTest extends AbstractServerIntegrationTest 
             run.next("done");
             assertThat(submitted).extracting(request -> request.path("prompt").textValue())
                     .containsExactly("月台", "站牌", "末班车");
+        }
+    }
+
+    @Test
+    void aCompositionRetryCannotRepeatThePreviousVideoModelRequest() throws Exception {
+        String session;
+        try (var run = new Conversation("生成测试视频", Map.of("approvalMode", "autonomous"))) {
+            run.next("done");
+            session = run.session;
+            assertThat(submitted).hasSize(1);
+        }
+        submitted.clear();
+        for (String instruction : List.of("视频导出失败，再试一次", "请重试视频合成", "导出成片，再试一次")) {
+            try (var run = new Conversation(instruction, Map.of("sessionFile", session))) {
+                run.next("done");
+                assertThat(submitted).as(instruction).isEmpty();
+                assertThat(run.canvas.path("nodes").size()).isZero();
+            }
         }
     }
 
@@ -578,6 +598,11 @@ class ConversationApprovalIntegrationTest extends AbstractServerIntegrationTest 
     private void respond(HttpExchange exchange) throws IOException {
         try (exchange) {
             var body = JSON.readTree(exchange.getRequestBody());
+            if ("/clip".equals(exchange.getRequestURI().getPath())) {
+                submitted.add(body);
+                exchange.sendResponseHeaders(400, -1);
+                return;
+            }
             if ("/draw".equals(exchange.getRequestURI().getPath())) {
                 submitted.add(body);
                 received.countDown();
@@ -611,6 +636,10 @@ class ConversationApprovalIntegrationTest extends AbstractServerIntegrationTest 
                         .put("start", 0).put("end", 3);
             }
             String toolName = delegate ? "subAgent" : "generateImage";
+            if (messages.toString().contains("生成测试视频")) {
+                toolName = "generateVideo";
+                input.removeAll().put("providerId", "sketch").put("modelId", "clip").put("prompt", PROMPT);
+            }
             if (last.path("content").toString().contains("关页前再试一次") || last.path("content").toString().contains("生成三个镜头")) {
                 toolName = "generateMediaBatch";
                 input.removeAll();
@@ -714,10 +743,12 @@ class ConversationApprovalIntegrationTest extends AbstractServerIntegrationTest 
             Object result = switch (event.get("name").asText()) {
                 case "prepareGeneration" -> {
                     for (JsonNode shot : args.get("shots")) {
+                        boolean video = "video".equals(shot.path("mediaType").asText());
                         var node = canvas.withArray("nodes").addObject().put("id", shot.path("nodeId").asText())
-                                .put("type", "imageGenerationNode");
+                                .put("type", video ? "videoGenerationNode" : "imageGenerationNode");
                         node.putObject("position").put("x", 0).put("y", 0);
-                        node.putObject("data").put("label", "图片生成" + canvas.path("nodes").size()).put("model", "[\"sketch\",\"v1\"]")
+                        node.putObject("data").put("label", (video ? "视频生成" : "图片生成") + canvas.path("nodes").size())
+                                .put("model", video ? "[\"sketch\",\"clip\"]" : "[\"sketch\",\"v1\"]")
                                 .put("n", shot.path("count").asInt()).put("prompt", shot.path("prompt").asText())
                                 .setAll((ObjectNode) shot.path("parameters"));
                     }

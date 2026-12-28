@@ -21,8 +21,9 @@ import com.toonflow.server.service.workspacefile.WorkspaceFileService;
 import com.toonflow.server.service.workspacefile.WorkspaceFileRepository;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
-import java.util.Map;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.Map;
 import org.springframework.stereotype.Service;
 
 /** 提交时在画布锁内读取已采用的版本。执行器只消费快照，不跟随来源节点的后续更改。 */
@@ -64,22 +65,20 @@ final class CompositionCanvas {
             var clips = new ArrayList<Clip>();
             for (var video : timeline.videos()) {
                 var source = video.source();
-                long version = draft.get("videoClips").get(clips.size()).get("adoptedVersion").longValue();
-                clips.add(new Clip(video.id(), fileId, source.nodeId(), generatedId(source), version,
+                clips.add(new Clip(video.id(), fileId, source.nodeId(), generatedId(source), video.adoptedVersion(),
                         video.startMs(), video.trimStartMs(), video.durationMs(), video.muted() ? 0 : video.volume(),
                         video.muted()));
             }
             var audio = new ArrayList<Audio>();
             for (var item : timeline.audios()) {
                 var source = item.source();
-                String track = draft.get("audioClips").get(audio.size()).get("trackId").textValue();
-                audio.add(new Audio(item.id(), track, fileId, source.nodeId(), generatedId(source), item.startMs(),
+                audio.add(new Audio(item.id(), item.trackId(), fileId, source.nodeId(), generatedId(source), item.startMs(),
                         item.durationMs(), item.muted() ? 0 : Math.round(item.volume() * 10) / 1000.0,
                         item.muted(), item.fadeInMs(), item.fadeOutMs()));
             }
             var tracks = new Tracks(clips, audio, timeline.subtitles(), output, timeline.durationMs());
-            return new Snapshot(new Spec(target, tracks, assistant, editor.at("/position/x").asDouble(),
-                    editor.at("/position/y").asDouble()), timeline);
+            var position = positions(document.get("nodes")).get(target.editorNodeId());
+            return new Snapshot(new Spec(target, tracks, assistant, position.x(), position.y()), timeline);
         } catch (IOException invalid) {
             throw bad("请检查已保存的剪辑草稿", "INVALID_CANVAS");
         }
@@ -100,12 +99,14 @@ final class CompositionCanvas {
         var nodes = document.withArray("nodes");
         var editor = nodes.valueStream().filter(n -> target.editorNodeId().equals(n.path("id").textValue())
                 && "videoEditorNode".equals(n.path("type").textValue())).findFirst();
-        double x = editor.map(n -> n.at("/position/x").asDouble()).orElse(spec.editorX()) + 420;
-        double y = editor.map(n -> n.at("/position/y").asDouble()).orElse(spec.editorY());
+        var positions = positions(nodes);
+        var origin = editor.map(n -> positions.get(target.editorNodeId())).orElse(new Point(spec.editorX(), spec.editorY()));
+        double x = origin.x() + 420;
+        double y = origin.y();
         if (!Double.isFinite(x) || !Double.isFinite(y) || Math.abs(x) > 1e12 || Math.abs(y) > 1e12) {
             throw bad("剪辑器位置超出范围", "INVALID_CANVAS");
         }
-        while (occupied(nodes, x, y)) y += 260;
+        while (occupied(positions, x, y)) y += 260;
         String videoId = result.get("exportedNodeId").textValue();
         String name = asset.displayName().substring(0, asset.displayName().length() - 4);
         String label = CanvasMedia.allocate(CanvasMedia.names(document), name);
@@ -127,9 +128,35 @@ final class CompositionCanvas {
                 .put("durationMs", asset.durationMs());
     }
 
-    private static boolean occupied(JsonNode nodes, double x, double y) {
-        return nodes.valueStream().anyMatch(node -> Math.abs(node.at("/position/x").asDouble() - x) < 260
-                && Math.abs(node.at("/position/y").asDouble() - y) < 200);
+    private record Point(double x, double y) {}
+
+    /** 子节点位置相对于父组。迭代展开父链并复用已换算的位置，拒绝循环。 */
+    private static Map<String, Point> positions(JsonNode nodes) {
+        var index = new HashMap<String, JsonNode>();
+        var result = new HashMap<String, Point>();
+        for (var node : nodes) index.put(node.get("id").asText(), node);
+        var chain = new ArrayList<JsonNode>();
+        for (var id : index.keySet()) {
+            String parent = id;
+            while (index.containsKey(parent) && !result.containsKey(parent)) {
+                if (chain.size() >= index.size()) throw bad("画布分组存在循环", "INVALID_CANVAS");
+                var item = index.get(parent);
+                chain.add(item);
+                parent = item.path("parentNode").textValue();
+            }
+            var point = result.getOrDefault(parent, new Point(0, 0));
+            while (!chain.isEmpty()) {
+                var item = chain.removeLast();
+                point = new Point(point.x() + item.at("/position/x").asDouble(),
+                        point.y() + item.at("/position/y").asDouble());
+                result.put(item.get("id").asText(), point);
+            }
+        }
+        return result;
+    }
+
+    private static boolean occupied(Map<String, Point> positions, double x, double y) {
+        return positions.values().stream().anyMatch(point -> Math.abs(point.x() - x) < 260 && Math.abs(point.y() - y) < 200);
     }
 
     private static String generatedId(Source source) {
