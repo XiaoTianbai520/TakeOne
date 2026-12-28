@@ -410,7 +410,8 @@ public class DeclarativeMediaProviderEngine {
                     pinnedTask == null || generationInputs == null ? null : path -> generationInputs.open(pinnedTask, path));
             String serviceUrl = baseUrl;
             editImage = inputs.prepare(format, mediaType, requestPayload, vars,
-                    image -> uploadReference(checkedRequestUrl(serviceUrl, "/uploads/images"), auth, image, vars, provider.getConfig()));
+                    image -> uploadReference(checkedRequestUrl(serviceUrl, "/uploads/images"), auth, image, vars,
+                            provider.getConfig(), beforeDispatch));
             if (editImage != null) url = checkedRequestUrl(baseUrl, "/images/edits");
         }
         JsonNode renderedBody = endpoint.has("body") ? renderJsonNode(endpoint.get("body"), vars) : null;
@@ -418,7 +419,7 @@ public class DeclarativeMediaProviderEngine {
             CloudMediaInputs.applyParameters(format, mediaType, body, vars, findModel(template.path("models"), modelId));
             if (format.equals("apiMart") && modelId.startsWith("seedance-") && requestPayload.path("mode").isArray()
                     && body.has("image_with_roles")) {
-                reviewSeedanceImages(baseUrl, auth, body, vars, provider.getConfig());
+                reviewSeedanceImages(baseUrl, auth, body, vars, provider.getConfig(), beforeDispatch);
             }
         }
         if (debugTrace != null) {
@@ -465,7 +466,7 @@ public class DeclarativeMediaProviderEngine {
                 externalTaskIdCallback.accept(externalTaskId);
             }
             finalJson = pollUntilComplete(baseUrl, auth, pollSpec, externalTaskId, vars,
-                    provider.getConfig(), progressCallback, debugTrace);
+                    provider.getConfig(), progressCallback, debugTrace, null);
         }
 
         List<String> savedPaths = extractAndSaveOutputs(workspaceRoot, outputDir, mediaType, endpoint, finalJson, provider.getConfig());
@@ -476,7 +477,7 @@ public class DeclarativeMediaProviderEngine {
     }
 
     private void reviewSeedanceImages(String baseUrl, JsonNode auth, ObjectNode body,
-            Map<String, Object> vars, JsonNode config) {
+            Map<String, Object> vars, JsonNode config, Runnable beforeDispatch) {
         JsonNode images = body.get("image_with_roles");
         ObjectNode review = objectMapper.createObjectNode().put("project_name", "default").put("asset_type", "Image");
         review.putObject("group").put("name", "takeone-" + UUID.randomUUID()).put("description", "TakeOne 参考图");
@@ -488,13 +489,13 @@ public class DeclarativeMediaProviderEngine {
             assets.addObject().put("url", image.path("url").asText()).put("name", "image_" + assets.size());
         }
         var response = sendHttp("POST", checkedRequestUrl(baseUrl, "/seedance2/private-avatar"),
-                auth, null, review, vars, config, null);
+                auth, null, review, vars, config, beforeDispatch);
         if (response.statusCode() / 100 != 2) throw new BusinessException(502, "参考图审核提交失败", null);
         String id = parseJsonResponse(response.body(), config).at("/data/id").asText("");
         if (id.isBlank()) throw new BusinessException(502, "参考图审核未返回任务 ID", null);
         ObjectNode poll = objectMapper.createObjectNode().put("path", "/tasks/{{taskId}}")
                 .put("statusPath", "data.status").put("maxAttempts", 120).put("intervalMs", 5000);
-        JsonNode approved = pollUntilComplete(baseUrl, auth, poll, id, vars, config, null, null)
+        JsonNode approved = pollUntilComplete(baseUrl, auth, poll, id, vars, config, null, null, beforeDispatch)
                 .at("/data/result/usable_assets");
         if (!approved.isArray() || approved.size() != images.size()) {
             throw new BusinessException(502, "参考图未全部通过审核", null);
@@ -520,8 +521,8 @@ public class DeclarativeMediaProviderEngine {
     }
 
     private String uploadReference(String url, JsonNode auth, CloudMediaInputs.Media image,
-            Map<String, Object> vars, JsonNode config) {
-        HttpResponse<byte[]> response = sendImage(url, auth, image, vars, null, null);
+            Map<String, Object> vars, JsonNode config, Runnable beforeDispatch) {
+        HttpResponse<byte[]> response = sendImage(url, auth, image, vars, null, beforeDispatch);
         if (response.statusCode() / 100 != 2) {
             throw new BusinessException(502, "参考图上传失败（HTTP " + response.statusCode() + "）", null);
         }
@@ -573,7 +574,7 @@ public class DeclarativeMediaProviderEngine {
             Map<String, Object> baseVars,
             JsonNode providerConfig,
             IntConsumer progressCallback,
-            Consumer<Map<String, Object>> debugTrace) {
+            Consumer<Map<String, Object>> debugTrace, Runnable beforeDispatch) {
         Map<String, Object> pollVars = new LinkedHashMap<>(baseVars);
         pollVars.put("taskId", externalTaskId);
         String method = pollSpec.path("method").asText("GET").toUpperCase(Locale.ROOT);
@@ -590,7 +591,7 @@ public class DeclarativeMediaProviderEngine {
                 throw new BusinessException(499, "媒体生成任务已取消", null);
             }
             HttpResponse<byte[]> resp = sendHttp(method, pollUrl, auth, pollSpec.get("headers"),
-                    null, pollVars, providerConfig, null);
+                    null, pollVars, providerConfig, beforeDispatch);
             if (resp.statusCode() < 200 || resp.statusCode() >= 300) {
                 throw new BusinessException(502, "轮询任务状态失败（HTTP " + resp.statusCode() + "）", null);
             }

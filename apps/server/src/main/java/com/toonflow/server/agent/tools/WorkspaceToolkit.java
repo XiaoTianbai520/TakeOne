@@ -17,6 +17,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
 import java.util.Objects;
+import java.util.stream.Collectors;
 
 /**
  * 工作区文件工具包（read / ls / write / edit / downloadImage）。
@@ -50,6 +51,9 @@ public class WorkspaceToolkit {
             @ToolParam(name = "limit", description = "可选，最多读取行数（1..2000，默认 500）", required = false) Integer limit
     ) {
         try {
+            if (isCanvasDocument(WorkspacePaths.requireFile(path))) {
+                throw new BusinessException(403, "请用 readCanvasText 读取画布正文", null);
+            }
             TextSnapshotView snapshot = fileService.readSnapshot(projectId(), path, MAX_SNAPSHOT_BYTES, context.userId());
             var stat = fileService.stat(projectId(), path, context.userId());
             if ("canvas".equals(stat.kind()) || !Objects.equals(stat.sha256(), snapshot.sha256())) {
@@ -86,16 +90,16 @@ public class WorkspaceToolkit {
             @ToolParam(name = "path", description = "可选，工作区内的相对目录路径，默认根目录", required = false) String path
     ) {
         try {
-            FileListing listing = fileService.list(
-                    projectId(),
-                    path == null ? "" : path,
-                    false,
-                    context.userId()
-            );
+            String dir = WorkspacePaths.requireDirectoryOrRoot(path);
+            FileListing listing = fileService.list(projectId(), dir, "assets".equals(dir), context.userId());
+            var managed = listing.entries().stream().filter(entry -> isCanvasDocument(entry.path()))
+                    .map(entry -> WorkspacePaths.parentOf(entry.path())).collect(Collectors.toSet());
+            var visible = listing.entries().stream().filter(entry -> WorkspacePaths.parentOf(entry.path()).equals(dir)
+                    && !isCanvasDocument(entry.path()) && !managed.contains(entry.path())).toList();
             return toJson(Map.of(
                     "projectId", listing.projectId(),
-                    "empty", listing.empty(),
-                    "entries", listing.entries()
+                    "empty", dir.isEmpty() && visible.isEmpty(),
+                    "entries", visible
             ));
         } catch (IOException ex) {
             throw new IllegalStateException("列出工作区目录失败：" + ex.getMessage(), ex);
@@ -144,10 +148,14 @@ public class WorkspaceToolkit {
         }
     }
 
+    private static boolean isCanvasDocument(String path) {
+        return path.matches("(?i)assets/[^/]+/(content|original)[.]md");
+    }
+
     private void requireDocument(String path) {
         requireWritable();
         String target = WorkspacePaths.requireFile(path);
-        if (target.matches("(?i)assets/[^/]+/content[.]md") || WorkspacePaths.isSameOrUnder(".agent", target)) {
+        if (isCanvasDocument(target) || WorkspacePaths.isSameOrUnder(".agent", target)) {
             throw new BusinessException(400, "只能交付独立文件，剧本请用文本节点工具", null);
         }
     }

@@ -37,6 +37,7 @@ public final class CanvasTextToolkit {
             @ToolParam(name = "nodeId", description = "当前画布的文本节点 ID") String nodeId,
             @ToolParam(name = "start", description = "选段开始", required = false) Integer start,
             @ToolParam(name = "end", description = "选段结束", required = false) Integer end) throws IOException {
+        context.policy().requireActive();
         if (context.projectId() == null) throw TextSource.invalid();
         var range = start == null && end == null ? null : new TextSource.Range(start, end);
         var canvas = new TextSource.Canvas(context.projectId(), path, canvasFileId, null);
@@ -52,6 +53,7 @@ public final class CanvasTextToolkit {
             source = new TextSource.Node(canvas, nodeId, null, null, range);
         }
         var result = texts.read(source, context.userId());
+        context.policy().requireActive();
         authorized.add((TextSource.Node) result.source());
         return mapper.writeValueAsString(result);
     }
@@ -60,6 +62,7 @@ public final class CanvasTextToolkit {
     public String write(
             @ToolParam(name = "source", description = "原样提交读取返回的完整 source 对象") Map<String, Object> source,
             @ToolParam(name = "text", description = "替换内容") String text) throws IOException {
+        context.policy().requireActive();
         if (!(mapper.convertValue(source, TextSource.class) instanceof TextSource.Node node)
                 || context.readOnly() || context.projectId() == null || context.projectId() != node.canvas().projectId()
                 || !authorized.contains(node)) {
@@ -67,7 +70,7 @@ public final class CanvasTextToolkit {
         }
         if (checkCanvas != null) checkCanvas.run();
         var updated = texts.save(new TextSource.Save(node.canvas(), node.nodeId(), node.fileId(), node.revision(),
-                node.range(), text), context.userId());
+                node.range(), text), context.userId(), context.policy()::requireActive);
         return mapper.writeValueAsString(Map.of("delivery", updated));
     }
 }

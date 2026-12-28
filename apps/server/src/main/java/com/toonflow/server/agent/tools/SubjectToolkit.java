@@ -15,15 +15,15 @@ import java.util.Map;
 public record SubjectToolkit(AgentToolContext context, WorkspaceFileService files, AssistantAssetSearch search,
                              ObjectMapper mapper, GenerationAuthorizationGate authGate) {
     @Tool(name = "assembleSubject", description = """
-            按同一画布剧本创建主体并接线。先从文本节点获取 textPath 并 read 正文，保留 fileId、revision。
+            按同一画布剧本创建主体并接线。先用 readCanvasText 读取剧本，保留 source.fileId 和 source.revision。
             选用当前画布节点，缺少的素材用 generateMediaBatch 确认并行生成。等选中的全部素材完成再组装。
             音色失败用 generateMediaBatch 单独重试同一原文。仍失败可传两次失败的音频节点 ID，先创建图片主体并标注音色待补。
             必要视觉参考缺失时暂缓该主体，继续独立步骤，结束时汇总缺失和原因。返回 nodeId 可供镜头 mentions 绑定。
             """)
     public String assembleSubject(
             @ToolParam(name = "scriptNodeId", description = "本画布的剧本文本节点 ID") String scriptNodeId,
-            @ToolParam(name = "fileId", description = "read 返回的剧本正文文件 ID") String fileId,
-            @ToolParam(name = "revision", description = "read 返回的剧本正文版本") String revision,
+            @ToolParam(name = "fileId", description = "readCanvasText 返回的剧本正文文件 ID") String fileId,
+            @ToolParam(name = "revision", description = "readCanvasText 返回的剧本正文版本") String revision,
             @ToolParam(name = "name", description = "主体名称，1–20 字") String name,
             @ToolParam(name = "category", description = "角色、场景、服装、道具、产品、风格或其他") String category,
             @ToolParam(name = "description", description = "主体描述，最多 1000 字", required = false) String description,

@@ -26,7 +26,7 @@ public class PrivateMarkdownStore {
         var markdown = MarkdownDocument.parse(request.fileName(), request.mimeType(), request.bytes());
         var id = UUID.randomUUID();
         String key = StorageObjectKeys.original("personal", user, null, id, 1);
-        files.putAttachment(key, markdown.bytes());
+        files.putAttachment(key, markdown.bytes(), id);
         jdbc.update("""
                 INSERT INTO private_markdown(id,user_id,project_id,file_name,object_key,sha256)
                 VALUES (?,?,?,?,?,?)

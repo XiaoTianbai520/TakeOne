@@ -165,7 +165,7 @@ class ComfyUiReferenceAssetUploaderTest {
                     }
                     """);
 
-            UploadedReferences uploaded = uploader.uploadAll(instance, def, payload, resolverFor(projectDir));
+            UploadedReferences uploaded = uploader.uploadAll(instance, def, payload, resolverFor(projectDir), null);
             assertEquals(3, uploadedBodies.size());
             assertEquals("takeone/remote_1.bin", uploaded.images().get(0).remoteFilename());
             assertEquals("takeone/remote_2.bin", uploaded.videos().get(0).remoteFilename());
@@ -177,6 +177,11 @@ class ComfyUiReferenceAssetUploaderTest {
             for (String body : uploadedBodies) {
                 assertTrue(!body.contains("name=\"overwrite\""), "上传参考素材不得发送 overwrite=true");
             }
+            assertThrows(IllegalStateException.class, () -> uploader.uploadAll(instance, def, payload,
+                    resolverFor(projectDir), () -> {
+                        if (seq.get() > 3) throw new IllegalStateException("对话已停止");
+                    }));
+            assertEquals(4, seq.get(), "只应发出停止前的第一份参考");
         } finally {
             server.stop(0);
         }
@@ -226,14 +231,14 @@ class ComfyUiReferenceAssetUploaderTest {
                     { "images": [{ "path": "../projB/secret.png", "mimeType": "image/png" }] }
                     """);
             assertThrows(BusinessException.class,
-                    () -> uploader.uploadAll(instance, def, traversalPayload, resolverFor(projectA)));
+                    () -> uploader.uploadAll(instance, def, traversalPayload, resolverFor(projectA), null));
 
             // 2. 伪造图片魔数必须被拦截
             JsonNode fakeImgPayload = objectMapper.readTree("""
                     { "images": [{ "path": "refs/fake.png", "mimeType": "image/png" }] }
                     """);
             BusinessException fakeEx = assertThrows(BusinessException.class,
-                    () -> uploader.uploadAll(instance, def, fakeImgPayload, resolverFor(projectA)));
+                    () -> uploader.uploadAll(instance, def, fakeImgPayload, resolverFor(projectA), null));
             assertEquals(400, fakeEx.getStatus());
 
             // 3. 音频时长短于 2.0s 必须在上传前拦截
@@ -241,7 +246,7 @@ class ComfyUiReferenceAssetUploaderTest {
                     { "audios": [{ "path": "refs/short.wav", "mimeType": "audio/wav" }] }
                     """);
             BusinessException durEx = assertThrows(BusinessException.class,
-                    () -> uploader.uploadAll(instance, def, shortAudioPayload, resolverFor(projectA)));
+                    () -> uploader.uploadAll(instance, def, shortAudioPayload, resolverFor(projectA), null));
             assertEquals(400, durEx.getStatus());
             assertTrue(durEx.getMessage().contains("时长"));
 

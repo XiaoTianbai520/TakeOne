@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.toonflow.server.common.BusinessException;
 import com.toonflow.server.service.workspacefile.FileEntryView;
+import com.toonflow.server.service.workspacefile.FileView;
 import com.toonflow.server.service.workspacefile.WorkspaceFileService;
 import java.io.IOException;
 import java.io.InputStream;
@@ -90,6 +91,8 @@ public class MentionSourceService {
     private interface WorkspaceSource {
         List<String> listCandidateFiles() throws IOException;
 
+        FileView stat(String path) throws IOException;
+
         byte[] readPrefix(String relativePath, int maxBytes) throws IOException;
 
         byte[] read(String relativePath, long maxBytes, String tooLargeMessage) throws IOException;
@@ -99,6 +102,11 @@ public class MentionSourceService {
 
     private WorkspaceSource logicalSource(long userId, long projectId) {
         return new WorkspaceSource() {
+            @Override
+            public FileView stat(String path) throws IOException {
+                return workspaceFileService.stat(projectId, path, userId);
+            }
+
             @Override
             public List<String> listCandidateFiles() throws IOException {
                 List<String> files = new ArrayList<>();
@@ -310,9 +318,29 @@ public class MentionSourceService {
         return mentionNodeOutputs(node);
     }
 
+    /** 读取时重建提及，只使用已选择的画布、节点和输出版本。 */
+    JsonNode resolve(long user, long project, JsonNode mention) throws IOException {
+        var ref = mention.path("source");
+        if (!"canvas".equals(ref.path("kind").textValue()) || !ref.path("canvasId").isTextual()
+                || !ref.path("nodeId").isTextual() || !ref.path("outputId").isTextual()) throw changed();
+        var output = selectCanvasOutput(logicalSource(user, project), ref.path("canvasId").asText(),
+                ref.path("nodeId").asText(), ref.path("outputId").asText());
+        output.put("id", mention.path("id").asText());
+        JsonNode fresh = objectMapper.valueToTree(output);
+        if (!ref.equals(fresh.path("source")) || !fresh.path("dataType").equals(mention.path("dataType"))
+                || !fresh.path("value").equals(mention.path("value"))) throw changed();
+        return fresh;
+    }
+
+    private static BusinessException changed() {
+        return new BusinessException(409, "画布引用已变化，请重新选择", null);
+    }
+
     private Map<String, Object> selectCanvasOutput(WorkspaceSource source, String canvasId,
             String nodeId, String outputId) throws IOException {
         StoredCanvas canvas = readCanvas(source, canvasId);
+        var file = source.stat(canvasId);
+        if (!"canvas".equals(file.kind()) || !canvas.revision().equals("logical:" + file.sha256())) throw changed();
         JsonNode node = canvas.byId().get(nodeId);
         if (node == null) {
             throw new BusinessException(404, "节点已删除，请重新选择", Map.of("code", "ENOENT"));
@@ -342,6 +370,20 @@ public class MentionSourceService {
         Map<String, Object> sourceInfo = new LinkedHashMap<>();
         sourceInfo.put("kind", "canvas");
         sourceInfo.put("canvasId", canvasId);
+        sourceInfo.put("canvasFileId", file.id());
+        sourceInfo.put("canvasRevision", file.revision());
+        if (value instanceof Map<?, ?> media && media.get("url") instanceof String path) {
+            var output = source.stat(path);
+            String kind = switch (selected.dataType()) {
+                case "IMAGE", "MASK" -> "image";
+                case "VIDEO" -> "video";
+                case "AUDIO" -> "audio";
+                default -> throw changed();
+            };
+            if (!kind.equals(output.kind()) || !output.mimeType().equals(media.get("mimeType"))) throw changed();
+            sourceInfo.put("fileId", output.id());
+            sourceInfo.put("revision", output.revision());
+        }
         sourceInfo.put("canvasName", canvasName);
         sourceInfo.put("nodeId", nodeId);
         sourceInfo.put("nodeName", nodeName);

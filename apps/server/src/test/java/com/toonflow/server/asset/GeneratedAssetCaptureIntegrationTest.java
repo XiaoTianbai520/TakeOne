@@ -302,7 +302,7 @@ class GeneratedAssetCaptureIntegrationTest extends AbstractServerIntegrationTest
             var payload = MAPPER.createObjectNode().put("prompt", "第二幕");
             payload.putArray("images").addObject().put("path", path);
             MediaGenerationTask task = fixtureTask(id, ownerId, project, "image", "running", payload, null, null, null, "canvas");
-            inputs.submit(task, null, null);
+            inputs.submit(task, null, null, null);
             files.remove(project, file.path(), false, ownerId);
             cleanup.cleanupEligibleObjects();
             assertThat(storage.readAll(key, 65536)).isEqualTo(original);
@@ -355,7 +355,7 @@ class GeneratedAssetCaptureIntegrationTest extends AbstractServerIntegrationTest
         var payload = MAPPER.createObjectNode().put("prompt", "海边");
         payload.putArray("images").addObject().put("path", path);
         MediaGenerationTask task = fixtureTask(taskId, ownerId, project, "image", "running", payload, null, null, null, "canvas");
-        bean(GenerationInputs.class).submit(task, null, null);
+        bean(GenerationInputs.class).submit(task, null, null, null);
         task.setStatus("completed");
         taskMapper.updateById(task);
         var out = new Output("blue.png", "image/png", png(16, 16, Color.BLUE));

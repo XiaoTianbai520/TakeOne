@@ -145,10 +145,10 @@ public class ComfyUiWorkflowExecutionService {
     }
 
     /** 仅向 ComfyUI 提交 /prompt 并返回远端 prompt_id（供队列调度器先落盘外键再轮询）。 */
-    public String submitCompiledPrompt(ResolvedComfyUiInstance instance, CompiledWorkflow compiled) {
+    public String submitCompiledPrompt(ResolvedComfyUiInstance instance, CompiledWorkflow compiled, Runnable beforeDispatch) {
         HttpClient client = selectClient(instance);
         ObjectNode finalGraph = applyModelPreferencesAndPreflight(client, instance, compiled);
-        return submitPrompt(client, instance, finalGraph);
+        return submitPrompt(client, instance, finalGraph, beforeDispatch);
     }
 
     /** 针对已提交的 prompt_id 持续轮询、下载产物并原子保存到授权项目工作区。 */
@@ -258,7 +258,7 @@ public class ComfyUiWorkflowExecutionService {
             progressCallback.accept(10);
         }
         ObjectNode finalGraph = applyModelPreferencesAndPreflight(client, instance, compiled);
-        String promptId = submitPrompt(client, instance, finalGraph);
+        String promptId = submitPrompt(client, instance, finalGraph, null);
         if (externalTaskIdCallback != null) {
             externalTaskIdCallback.accept(promptId);
         }
@@ -269,7 +269,7 @@ public class ComfyUiWorkflowExecutionService {
         return new ExecutionBundle(promptId, assets);
     }
 
-    private String submitPrompt(HttpClient client, ResolvedComfyUiInstance instance, ObjectNode promptGraph) {
+    private String submitPrompt(HttpClient client, ResolvedComfyUiInstance instance, ObjectNode promptGraph, Runnable beforeDispatch) {
         ObjectNode body = objectMapper.createObjectNode();
         body.set("prompt", promptGraph);
         body.put("client_id", "takeone-" + instance.id());
@@ -285,6 +285,7 @@ public class ComfyUiWorkflowExecutionService {
                 .header("Accept", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofByteArray(payloadBytes));
         applyAuthHeaders(builder, instance.authHeaders());
+        if (beforeDispatch != null) beforeDispatch.run();
         JsonNode respJson = sendJson(client, builder.build(), "提交 /prompt", instance.secretValues());
         if (respJson.has("node_errors") && respJson.get("node_errors").isObject() && !respJson.get("node_errors").isEmpty()) {
             String errSummary = sanitize(respJson.get("node_errors").toString(), instance.secretValues());

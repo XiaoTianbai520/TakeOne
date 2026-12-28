@@ -42,7 +42,7 @@ public class GenerationInputs {
     private record Content(String key, String mime, long size, String sha, Long duration) {}
 
     @Transactional
-    public void submit(MediaGenerationTask task, CanvasInput canvas, CanvasPreview preview) {
+    public void submit(MediaGenerationTask task, CanvasInput canvas, CanvasPreview preview, Runnable verifyInputs) {
         // 唯一键竞争先于写入任何新对象，冲突由外层在本事务回滚后处理。
         tasks.insert(task);
         if (jdbc.queryForList("""
@@ -57,6 +57,8 @@ public class GenerationInputs {
                         target.get("path").textValue(), target.get("revision").longValue());
             }
             holdFileInputs(task);
+            // hold 持有引用文件的 FOR SHARE 锁，此时复核出卡时看到的身份与摘要。
+            if (verifyInputs != null) verifyInputs.run();
             return;
         }
         String path = task.getRequestPayload().at("/canvasInput/path").textValue();
@@ -110,6 +112,7 @@ public class GenerationInputs {
                 insert(task, source, part++, "image", ref.role(), position + 1, key, true, writeFrame(task, frame));
             }
         }
+        if (verifyInputs != null) verifyInputs.run();
     }
 
     private static List<CanvasInput.Reference> sent(CanvasPreview preview, String kind) {
@@ -180,6 +183,15 @@ public class GenerationInputs {
                     SELECT object_key,mime_type,size_bytes,sha256,NULL::bigint FROM workspace_file
                     WHERE project_id=? AND logical_path=? AND kind=? AND deleted_at IS NULL FOR SHARE
                     """, row, task.getProjectId(), path, kind);
+            if (rows.isEmpty() && source.fileId() != null) {
+                // 历史和逻辑文件都已移除时，仅取已锁定画布、来源节点和原始路径共同持有的候选。
+                rows = jdbc.query("""
+                        SELECT m.object_key,m.mime_type,m.size_bytes,m.sha256,m.duration_ms
+                        FROM canvas_media m JOIN canvas_candidate_pin p ON p.file_id=m.file_id AND p.media_id=m.media_id
+                        WHERE m.file_id=? AND p.node_id=? AND m.timeline_output_url=?
+                          AND p.undo_until IS NULL AND m.undo_until IS NULL FOR SHARE OF m,p
+                        """, row, source.fileId(), source.id(), path);
+            }
         }
         if (rows.isEmpty()) throw CanvasInput.invalid();
         Content content = rows.getFirst();

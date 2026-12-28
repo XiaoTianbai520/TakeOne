@@ -6,9 +6,6 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
-import com.toonflow.server.agent.bridge.BridgeModels.QuestionEvent;
-import com.toonflow.server.agent.bridge.BridgeModels.QuestionField;
-import com.toonflow.server.agent.bridge.BridgeModels.QuestionRequest;
 import com.toonflow.server.agent.bridge.CanvasCallBridge;
 import com.toonflow.server.agent.bridge.UserQuestionBridge;
 import com.toonflow.server.agent.entity.AgentMessage;
@@ -23,6 +20,7 @@ import com.toonflow.server.common.BusinessException;
 import com.toonflow.server.proxy.UserStreamRegistry;
 import com.toonflow.server.service.asset.AssetDtos;
 import com.toonflow.server.service.asset.AssetLibraryService;
+import com.toonflow.server.service.asset.AssetMediaTypes;
 import com.toonflow.server.service.skill.SkillService;
 import com.toonflow.server.service.workspacefile.WorkspaceFileService;
 import com.toonflow.server.service.workspacefile.CanvasTextService;
@@ -84,6 +82,7 @@ public class AgentExecutionService {
     private final SkillService skillService;
     private final AssetLibraryService assetLibraryService;
     private final WorkspaceFileService workspaceFileService;
+    private final MentionSourceService mentionSources;
     private final CanvasTextService texts;
     private final ObjectMapper objectMapper;
     private record Conversation(long userId, long projectId, String file) {}
@@ -109,6 +108,7 @@ public class AgentExecutionService {
             SkillService skillService,
             AssetLibraryService assetLibraryService,
             WorkspaceFileService workspaceFileService,
+            MentionSourceService mentionSources,
             CanvasTextService texts,
             ObjectMapper objectMapper) {
         this.modelFactory = modelFactory;
@@ -121,6 +121,7 @@ public class AgentExecutionService {
         this.skillService = skillService;
         this.assetLibraryService = assetLibraryService;
         this.workspaceFileService = workspaceFileService;
+        this.mentionSources = mentionSources;
         this.texts = texts;
         this.objectMapper = objectMapper;
     }
@@ -264,13 +265,13 @@ public class AgentExecutionService {
                     userIdStr,
                     workspaceDir,
                     resolvedSessionFile,
-                    event -> emitQuestionEvent(emitter, event),
+                    emitter::emitQuestion,
                     cancelAll);
             questionSessionRef.set(questionSession);
 
             var policy = ConversationPolicy.forMessage(() ->
                     sessionService.approvalMode(userId, projectId, resolvedSessionFile, null),
-                    request.operation(), instruction, cancelled, emitter::sendHeartbeat, previousGeneration(history));
+                    request.operation(), instruction, cancelled, emitter::sendHeartbeat, previousGeneration(history, instruction));
             AgentToolContext toolContext = AgentToolContext.builder(userId, workspaceDir)
                     .policy(policy)
                     .projectId(projectId)
@@ -280,7 +281,6 @@ public class AgentExecutionService {
                     .searchGrant(request.searchGrant())
                     .canvasSession(canvasSession)
                     .questionSession(questionSession)
-                    .activeToolCallIdSupplier(accumulator::pollNextAskUserToolId)
                     .build();
 
             boolean limited = reading.privateDiscussion() || reading.selected();
@@ -457,55 +457,6 @@ public class AgentExecutionService {
         }
     }
 
-    private void emitQuestionEvent(AgentNdjsonEmitter emitter, QuestionEvent event) {
-        List<Map<String, Object>> fieldMaps = null;
-        if (event.fields() != null && !event.fields().isEmpty()) {
-            fieldMaps = event.fields().stream().map(this::toFieldMap).toList();
-        }
-        List<Map<String, Object>> questionMaps = null;
-        if (event.questions() != null && !event.questions().isEmpty()) {
-            questionMaps = event.questions().stream().map(this::toQuestionRequestMap).toList();
-        }
-        emitter.emitQuestion(
-                event.callId(),
-                event.toolCallId(),
-                event.title(),
-                event.question(),
-                event.options(),
-                fieldMaps,
-                questionMaps, event.questions().getFirst().generation());
-    }
-
-    private Map<String, Object> toFieldMap(QuestionField field) {
-        Map<String, Object> map = new LinkedHashMap<>();
-        map.put("field", field.field());
-        map.put("title", field.title());
-        map.put("type", field.type());
-        if (field.required() != null) {
-            map.put("required", field.required());
-        }
-        if (field.options() != null && !field.options().isEmpty()) {
-            map.put("options", field.options());
-        }
-        if (field.placeholder() != null) {
-            map.put("placeholder", field.placeholder());
-        }
-        return map;
-    }
-
-    private Map<String, Object> toQuestionRequestMap(QuestionRequest req) {
-        Map<String, Object> map = new LinkedHashMap<>();
-        map.put("title", req.title());
-        map.put("question", req.question());
-        if (req.options() != null && !req.options().isEmpty()) {
-            map.put("options", req.options());
-        }
-        if (req.fields() != null && !req.fields().isEmpty()) {
-            map.put("fields", req.fields().stream().map(this::toFieldMap).toList());
-        }
-        return map;
-    }
-
     private List<CanvasToolkit.DynamicNodeToolSpec> parseDynamicNodeTools(JsonNode toolsNode) {
         if (toolsNode == null || !toolsNode.isArray() || toolsNode.isEmpty()) {
             return List.of();
@@ -625,27 +576,30 @@ public class AgentExecutionService {
         }
     }
 
-    private static boolean previousGeneration(List<AgentMessage> history) {
-        if (history.isEmpty()) return false;
+    private java.util.Set<String> previousGeneration(List<AgentMessage> history, String instruction) {
+        if (history.isEmpty()) return java.util.Set.of();
         var last = history.getLast();
-        return "assistant".equals(last.getRole()) && last.getParts() != null
-                && last.getParts().valueStream().anyMatch(part -> {
-                    String tool = part.at("/tool/name").asText();
-                    return !"askUser".equals(tool) && isInteractiveQuestionTool(tool);
-                });
+        var types = new java.util.HashSet<String>();
+        collectTypes(last, types);
+        if (types.isEmpty() && instruction != null && instruction.contains("委派")) {
+            history.reversed().stream().filter(item -> "user".equals(item.getRole())).findFirst()
+                    .ifPresent(user -> sessionService.delegatedMessages(user).forEach(message -> collectTypes(message, types)));
+        }
+        return types;
     }
 
-    private static boolean isInteractiveQuestionTool(String toolName) {
-        if (toolName == null || toolName.isBlank()) {
-            return false;
+    private static void collectTypes(AgentMessage last, java.util.Set<String> types) {
+        if ("assistant".equals(last.getRole()) && last.getParts() != null) {
+            for (var part : last.getParts()) {
+                switch (part.at("/tool/name").asText()) {
+                    case "generateImage" -> types.add("image");
+                    case "generateVideo" -> types.add("video");
+                    case "generateAudio" -> types.add("audio");
+                    case "generateMediaBatch" -> part.at("/tool/args/shots")
+                            .forEach(shot -> types.add(shot.path("mediaType").asText()));
+                }
+            }
         }
-        return "askUser".equals(toolName)
-                || "generateImage".equals(toolName)
-                || "generateVideo".equals(toolName)
-                || "generateAudio".equals(toolName)
-                || "generateMediaBatch".equals(toolName)
-                || "generateStoryboard".equals(toolName)
-                || toolName.startsWith("node:generate");
     }
 
     /**
@@ -687,19 +641,22 @@ public class AgentExecutionService {
                     effectiveMentions.add(resolved);
                     continue;
                 }
+                if (projectId == null) throw ConversationText.unsupported();
+                // 同一节点既有文字提及又有正文选段时，以明确选段为准。
+                var source = mention.path("source");
+                if ("canvas".equals(sourceKind) && "STRING".equals(mention.path("dataType").textValue())
+                        && reading.nodes().stream().anyMatch(node -> node.range() != null
+                        && node.canvas().fileId().equals(source.path("canvasFileId").textValue())
+                        && node.nodeId().equals(source.path("nodeId").textValue()))) continue;
+                mention = mentionSources.resolve(userId, projectId, mention);
                 String label = mention.path("label").asText("");
                 if (!mentionId.isBlank() && !label.isBlank()) {
                     labelById.put(mentionId, label);
                 }
-                String dataType = mention.path("dataType").asText("");
                 JsonNode value = mention.get("value");
-                if ("IMAGE".equals(dataType) && value != null && value.isObject()) {
-                    String url = value.path("url").asText("");
-                    String mimeType = value.path("mimeType").asText("image/png");
-                    ImageBlock imageBlock = tryReadImageBlock(url, mimeType, userId, projectId, null);
-                    if (imageBlock != null) {
-                        blocks.add(imageBlock);
-                    }
+                if (value.isObject()) {
+                    appendMedia(blocks, projectId, userId, value.path("url").asText(), value.path("mimeType").asText(),
+                            mention.path("source"));
                 }
                 effectiveMentions.add(mention);
             }
@@ -740,17 +697,7 @@ public class AgentExecutionService {
                 if (!mimeType.matches("(image|video|audio)/[^/]+") || projectId == null || path.isBlank()) {
                     throw ConversationText.unsupported();
                 }
-                var media = workspaceFileService.stat(projectId, path, userId);
-                if (!mimeType.startsWith(media.kind() + "/") || !media.id().equals(att.path("fileId").textValue())
-                        || !media.revision().equals(att.path("revision").textValue())) {
-                    throw new BusinessException(409, "媒体附件已变化，请重新选择", null);
-                }
-                if (mimeType.startsWith("image/") && !path.isBlank()) {
-                    ImageBlock imageBlock = tryReadImageBlock(path, mimeType, userId, projectId, att);
-                    if (imageBlock != null) {
-                        blocks.add(imageBlock);
-                    }
-                }
+                appendMedia(blocks, projectId, userId, path, mimeType, att);
                 appendLine(textBuilder, "\n[附件 " + name + ": " + path + " (" + mimeType + ")]");
             }
         }
@@ -866,35 +813,32 @@ public class AgentExecutionService {
         };
     }
 
-    private ImageBlock tryReadImageBlock(String relativePath, String mimeType, long userId, Long projectId, JsonNode selection) {
-        if (relativePath == null || relativePath.isBlank()) {
-            return null;
-        }
+    /** 媒体附件与画布输出用同一份已打开文件核对身份、类型和真实内容。 */
+    private void appendMedia(List<ContentBlock> blocks, long project, long user, String path,
+                             String mimeType, JsonNode selection) {
         try {
-            byte[] bytes;
-            if (projectId == null || workspaceFileService == null) {
-                return null;
-            }
-            WorkspaceFileService.OpenedFile opened = workspaceFileService.open(projectId, relativePath, userId);
+            var opened = workspaceFileService.open(project, path, user);
             try (InputStream in = opened.stream()) {
-                if (selection != null && (!opened.fileId().equals(selection.path("fileId").textValue())
-                        || !Long.toString(opened.revision()).equals(selection.path("revision").textValue()))) {
-                    throw new BusinessException(409, "附件已变化，请重新选择", null);
+                if (!opened.fileId().equals(selection.path("fileId").textValue())
+                        || !Long.toString(opened.revision()).equals(selection.path("revision").textValue())
+                        || !mimeType.equals(opened.mimeType())) throw mediaChanged();
+                boolean inline = mimeType.startsWith("image/") && opened.sizeBytes() <= MAX_INLINE_IMAGE_BYTES;
+                byte[] bytes = in.readNBytes(inline ? (int) MAX_INLINE_IMAGE_BYTES + 1 : AssetMediaTypes.sniffBytes());
+                var actual = AssetMediaTypes.sniff(bytes, opened.sizeBytes());
+                if (actual == null || !mimeType.equals(actual.mimeType())
+                        || !mimeType.startsWith(actual.mediaType() + "/")) throw mediaChanged();
+                if (inline) {
+                    if (bytes.length != opened.sizeBytes()) throw mediaChanged();
+                    blocks.add(new ImageBlock(new Base64Source(actual.mimeType(), Base64.getEncoder().encodeToString(bytes))));
                 }
-                if (opened.sizeBytes() > MAX_INLINE_IMAGE_BYTES) {
-                    return null;
-                }
-                bytes = in.readNBytes((int) MAX_INLINE_IMAGE_BYTES + 1);
             }
-            if (bytes.length > MAX_INLINE_IMAGE_BYTES) {
-                return null;
-            }
-            String b64 = Base64.getEncoder().encodeToString(bytes);
-            return new ImageBlock(new Base64Source(mimeType == null || mimeType.isBlank() ? "image/png" : mimeType, b64));
-        } catch (IOException | RuntimeException ignored) {
-            if (selection != null) throw new BusinessException(409, "附件已变化或不可用，请重新选择", null);
-            return null;
+        } catch (IOException ex) {
+            throw mediaChanged();
         }
+    }
+
+    private static BusinessException mediaChanged() {
+        return new BusinessException(409, "媒体附件已变化或格式不匹配，请重新选择", null);
     }
 
     private static AgentMessage findUserAnchor(List<AgentMessage> history, String entryId) {
@@ -950,8 +894,6 @@ public class AgentExecutionService {
         private final List<ObjectNode> parts = new ArrayList<>();
         private final Map<String, ObjectNode> toolPartsById = new ConcurrentHashMap<>();
         private final Map<String, Map<String, Object>> toolArgsById = new ConcurrentHashMap<>();
-        private final java.util.concurrent.ConcurrentLinkedQueue<String> pendingAskUserToolIds =
-                new java.util.concurrent.ConcurrentLinkedQueue<>();
 
         private String currentThinkingBlockId;
         private final StringBuilder currentThinking = new StringBuilder();
@@ -1027,9 +969,6 @@ public class AgentExecutionService {
                         String toolName = tu.getName() == null ? "" : tu.getName();
                         Map<String, Object> args = tu.getInput() == null ? Map.of() : tu.getInput();
                         toolArgsById.put(toolId, args);
-                        if (isInteractiveQuestionTool(toolName)) {
-                            pendingAskUserToolIds.add(toolId);
-                        }
                         emitter.emitTool(toolId, toolId, toolName, args, "running", null, null);
                         recordToolPart(toolId, toolName, args, "running", null);
                     }
@@ -1273,9 +1212,6 @@ public class AgentExecutionService {
             return stats;
         }
 
-        String pollNextAskUserToolId() {
-            return pendingAskUserToolIds.poll();
-        }
     }
 
     public record ChatRequest(

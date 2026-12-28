@@ -48,7 +48,9 @@
 
 `data.candidates` 按生成输出顺序存放 `{url,mimeType,assetId,durationMs?}`。当前选择为 `data.outputs.image={dataType:"IMAGE",value:<候选>}`，视频和音频同理。无显式选择时用第一份。保存时核对所有候选的项目、媒体类型、资产与逻辑文件摘要，提交时按所选输入再次核对并在同一事务冻结引用。尚未提交的下游跟随新选择，已提交的参考可在作品历史查看。
 
-`referenceInput.ts` 调用 `POST /api/ai/media/preview`，`generationTask.ts` 调用 `POST /api/ai/media/tasks`。两处应在 `canvasInput` 传入 `{path,fileId,revision,nodeId}`。有 `fileId` 时拒绝同名重建，版本失配返回 409。未提供时从已授权快照解析并在提交事务锁定真实文件 ID 和版本。先保存恢复键，再用新画布版本、原预览的模型版本与参数提交。依赖未就绪时返回 400 和 `data.code=WAITING_FOR_INPUT`。直接提交也校验实际模型能力、绑定、所选版本与项目权限。
+`referenceInput.ts` 调用 `POST /api/ai/media/preview`，`generationTask.ts` 调用 `POST /api/ai/media/tasks`。两处的 `canvasInput` 都必须传入 `{path,fileId,revision,nodeId}`。缺少 `fileId` 返回 400，同名重建或版本失配返回 409。先保存恢复键，再用新画布版本、原预览的模型版本与参数提交。依赖未就绪时返回 400 和 `data.code=WAITING_FOR_INPUT`。直接提交也校验实际模型能力、绑定、所选版本与项目权限。
+
+画布独立持有已核实的每一份生成候选，含未选中的候选。删除生成历史后，既有节点依然可以读写和切换候选。不能将已删历史重新挂到另一节点或另一画布。复制整张画布时保留有效持有，撤销仅在对应节点有效。
 
 ## 成片继续创作
 

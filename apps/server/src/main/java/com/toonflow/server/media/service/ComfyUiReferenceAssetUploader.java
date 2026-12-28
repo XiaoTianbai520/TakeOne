@@ -81,7 +81,7 @@ public class ComfyUiReferenceAssetUploader {
             ResolvedComfyUiInstance instance,
             JsonNode definition,
             JsonNode requestPayload,
-            ReferenceResolver resolver) {
+            ReferenceResolver resolver, Runnable beforeDispatch) {
         PreparedBatch batch = prepareAll(definition, requestPayload, resolver);
         if (batch == null) {
             return UploadedReferences.empty();
@@ -91,12 +91,12 @@ public class ComfyUiReferenceAssetUploader {
         HttpClient client = httpSupport.selectClient(instance);
 
         UploadedReferenceItem uploadedFirst = batch.firstFrame() == null
-                ? null : uploadSingle(client, instance, batch.firstFrame());
+                ? null : uploadSingle(client, instance, batch.firstFrame(), beforeDispatch);
         UploadedReferenceItem uploadedLast = batch.lastFrame() == null
-                ? null : uploadSingle(client, instance, batch.lastFrame());
-        List<UploadedReferenceItem> uploadedImages = uploadList(client, instance, batch.images());
-        List<UploadedReferenceItem> uploadedVideos = uploadList(client, instance, batch.videos());
-        List<UploadedReferenceItem> uploadedAudios = uploadList(client, instance, batch.audios());
+                ? null : uploadSingle(client, instance, batch.lastFrame(), beforeDispatch);
+        List<UploadedReferenceItem> uploadedImages = uploadList(client, instance, batch.images(), beforeDispatch);
+        List<UploadedReferenceItem> uploadedVideos = uploadList(client, instance, batch.videos(), beforeDispatch);
+        List<UploadedReferenceItem> uploadedAudios = uploadList(client, instance, batch.audios(), beforeDispatch);
 
         return new UploadedReferences(uploadedFirst, uploadedLast, uploadedImages, uploadedVideos, uploadedAudios);
     }
@@ -282,13 +282,13 @@ public class ComfyUiReferenceAssetUploader {
     private List<UploadedReferenceItem> uploadList(
             HttpClient client,
             ResolvedComfyUiInstance instance,
-            List<PreparedAsset> assets) {
+            List<PreparedAsset> assets, Runnable beforeDispatch) {
         if (assets.isEmpty()) {
             return List.of();
         }
         List<UploadedReferenceItem> out = new ArrayList<>(assets.size());
         for (PreparedAsset asset : assets) {
-            out.add(uploadSingle(client, instance, asset));
+            out.add(uploadSingle(client, instance, asset, beforeDispatch));
         }
         return out;
     }
@@ -296,7 +296,7 @@ public class ComfyUiReferenceAssetUploader {
     private UploadedReferenceItem uploadSingle(
             HttpClient client,
             ResolvedComfyUiInstance instance,
-            PreparedAsset asset) {
+            PreparedAsset asset, Runnable beforeDispatch) {
         String boundary = "----TakeOneBoundary" + UUID.randomUUID().toString().replace("-", "");
         byte[] multipartBody = buildMultipartPayload(boundary, asset);
         HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(instance.endpointUrl() + "/upload/image"))
@@ -306,6 +306,7 @@ public class ComfyUiReferenceAssetUploader {
                 .POST(HttpRequest.BodyPublishers.ofByteArray(multipartBody));
         ComfyUiHttpSupport.applyAuthHeaders(builder, instance.authHeaders());
         try {
+            if (beforeDispatch != null) beforeDispatch.run();
             HttpResponse<byte[]> resp = client.send(builder.build(), HttpResponse.BodyHandlers.ofByteArray());
             int status = resp.statusCode();
             if (status == 401 || status == 403) {

@@ -67,7 +67,7 @@ public class CanvasMedia {
 
     Optional<FileRow> read(long projectId, String path) {
         boolean canvas = path.startsWith(PREFIX);
-        if (!canvas && !WorkspacePaths.nameOf(path).matches("(video|audio)-[a-f0-9-]{36}[.].+")) return Optional.empty();
+        if (!canvas && !WorkspacePaths.nameOf(path).matches("(image|video|audio)-[a-f0-9-]{36}[.].+")) return Optional.empty();
         String id = canvas ? path.substring(PREFIX.length()) : path;
         return jdbc.query("""
                 SELECT m.*, f.created_by, f.created_at FROM canvas_media m
@@ -138,14 +138,24 @@ public class CanvasMedia {
         return new TimelineBindings(jdbc, fileId, requireDocument(document)).read(editorId, false);
     }
 
-    void copy(FileRow source, String newId) {
+    void verifyText(String fileId, JsonNode document) {
+        CanvasTextBindings.verify(jdbc, fileId, document, false);
+    }
+
+    void copy(FileRow source, String newId, JsonNode document) {
         if (!"canvas".equals(source.kind())) return;
         lockFile(source.id(), source.projectId(), source.logicalPath(), source.revision());
+        CanvasTextBindings.verify(jdbc, newId, document, true);
         jdbc.update("""
                 INSERT INTO canvas_media(file_id, media_id, object_key, mime_type, size_bytes, sha256, duration_ms,
                     embedded_subject, composed, timeline_output_url, timeline_asset_version)
                 SELECT :target, media_id, object_key, mime_type, size_bytes, sha256, duration_ms,
                     embedded_subject, composed, timeline_output_url, timeline_asset_version FROM canvas_media
+                WHERE file_id=:source AND undo_until IS NULL
+                """, Map.of("source", source.id(), "target", newId));
+        jdbc.update("""
+                INSERT INTO canvas_candidate_pin(file_id,node_id,media_id,task_id,output_index)
+                SELECT :target,node_id,media_id,task_id,output_index FROM canvas_candidate_pin
                 WHERE file_id=:source AND undo_until IS NULL
                 """, Map.of("source", source.id(), "target", newId));
         // 新画布只继承当前主体的有效绑定，不继承原画布的撤销记录。
@@ -264,14 +274,16 @@ public class CanvasMedia {
         if (!"canvas".equals(kind)) return;
         JsonNode document = requireDocument(parse(bytes));
         validateNames(document, () -> parse(previous.get()));
+        CanvasTextBindings.verify(jdbc, fileId, document, true);
         CanvasMentions.validate(document, () -> parse(previous.get()));
-        verifySources(fileId, document.path("nodes"));
+        var candidates = CanvasSources.verify(jdbc, fileId, document.path("nodes"));
         var pins = loadPins(fileId);
         var kept = new HashSet<Pin>();
         var holds = CanvasSubjects.validate(document, () -> parse(previous.get()), pins.keySet(), kept);
         if (!holds.generated().isEmpty()) holdGenerated(fileId, holds.generated());
         if (!holds.frames().isEmpty()) holdFrames(fileId, holds.frames());
         Map<String, String> required = new HashMap<>();
+        CanvasSources.retain(jdbc, fileId, candidates, required);
         new TimelineBindings(jdbc, fileId, document).validate(required);
         collect(document.path("nodes"), required);
         Map<String, Object> params = new HashMap<>();
@@ -389,6 +401,7 @@ public class CanvasMedia {
 
     @Scheduled(initialDelay = 60000, fixedDelay = 60000)
     public void expire() {
+        jdbc.getJdbcTemplate().update("DELETE FROM canvas_candidate_pin WHERE undo_until <= now()");
         jdbc.getJdbcTemplate().update("DELETE FROM canvas_timeline_pin WHERE undo_until <= now()");
         jdbc.getJdbcTemplate().update("DELETE FROM canvas_subject_pin WHERE undo_until <= now()");
         jdbc.getJdbcTemplate().update("DELETE FROM canvas_media WHERE undo_until <= now()");

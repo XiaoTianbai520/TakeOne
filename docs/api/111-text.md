@@ -18,7 +18,7 @@
 
 - 向 `/read` 直接发送 S，返回 `{source:S,text:"…"}`。定位到最新版本时可省略两个 `revision`，仍须保留两个 `fileId` 和 `nodeId`。从画布首次打开正文可只传 `{kind:"canvasText",canvas:C,nodeId:"story"}`。读取不创建任何副本。
 - 再次 `/save` 发送 `{canvas:S.canvas,nodeId:S.nodeId,fileId:S.fileId,revision:S.revision,text:"新稿"}`，返回最新 S。带 `range` 时只替换旧正文该范围，返回整篇新版本的引用。冲突为 `409 FILE_VERSION_CONFLICT`，请保留本地草稿。交付和画布均按同一身份打开，不能根据名称重找。
-- `/duplicate` 接收 `{canvas:C,target:"book-2.json"}`，返回新画布对象。整张复制在同一项目内执行，目标路径必须空闲。
+- `/duplicate` 接收 `{canvas:C,target:"book-2.json"}`，返回新画布对象。整张复制在同一项目内执行，目标路径必须空闲。副本有独立的节点、正文和导入原件身份。原画布撤销删除时保留旧绑定，直接复用其他画布的正文或在原路径重建文件会返回 `409 FILE_VERSION_CONFLICT`。
 - `/copy` 接收 `{source:S,canvas:目标画布,label:"尾声",position:{x:100,y:200}}`，返回新 S。可在 source 上附加 `range`。只允许同项目的画布正文，跨项目和私人附件走分享确认。每次操作都用返回的最新画布版本刷新本地状态。
 
 ## 导入与对话
@@ -33,7 +33,9 @@
 {"kind":"privateMarkdown","projectId":8,"attachmentId":"b446544e-f04b-4406-835b-96205960f578","revision":"1"}
 ```
 
-`POST /api/agent` 的 `attachments` 数组中使用 S 或 P，附加选段即可只读该范围。只发送引用，不重复在提示词或提及中发送全文。例如上述正文的末章为 `{...P,range:{start:7,end:17}}`。
+`POST /api/agent` 的 `attachments` 数组中使用 S 或 P，附加选段即可只读该范围。只发送引用，不重复在提示词或提及中发送全文。例如上述正文的末章为 `{...P,range:{start:7,end:17}}`。同一版本同时附上全文和选段时只读取选段。导入原件和正文不出现在助手的独立文档列表里，临时阅读得到的工具结果也不会在下一轮自动重放。
+
+普通媒体附件需要 `{name,path,fileId,revision,mimeType}`，发送前会核对内容格式。画布输出使用 `selectCanvas` 返回的提及，保留 `source.canvasFileId` 和 `source.canvasRevision`，媒体输出还需保留 `source.fileId` 和 `source.revision`。画布或文件版本变化时请重新选择。
 
 每次附上文稿时按当前引用重新建立模型上下文。私人附件只用于讨论，本次和后续追问不注册项目写入、媒体生成或委派工具。删除原附件消息也不放开私稿回复。要回到项目创作，可在同一对话主动附上项目文本节点（包括已确认的项目副本），或另开对话。项目选段当轮只开放针对所选范围的正文工具，普通项目追问恢复常规工具。历史消息仍仅本人可见。
 

@@ -290,7 +290,7 @@ class ComfyUiWorkflowExecutionServiceTest {
                             List.of("qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
                                     "qwen3vl_32b_minimax_h3_int8_convrot.safetensors"))));
 
-            String promptId = service.submitCompiledPrompt(instance, compiled);
+            String promptId = service.submitCompiledPrompt(instance, compiled, null);
             assertEquals("pref-upgrade-001", promptId);
             assertEquals("qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
                     submittedPrompt.get().path("prompt").path("2").path("inputs").path("clip_name").asText());
@@ -302,7 +302,7 @@ class ComfyUiWorkflowExecutionServiceTest {
                     missingNodeGraph, "14", "videos", "video", Map.of(), List.of("video/mp4"), 14_400_000L,
                     compiled.modelPreferences());
             BusinessException missingEx = assertThrows(BusinessException.class,
-                    () -> service.submitCompiledPrompt(instance, missingCompiled));
+                    () -> service.submitCompiledPrompt(instance, missingCompiled, null));
             assertEquals(400, missingEx.getStatus());
             assertTrue(missingEx.getMessage().contains("BlockSparseAttention"));
         } finally {
