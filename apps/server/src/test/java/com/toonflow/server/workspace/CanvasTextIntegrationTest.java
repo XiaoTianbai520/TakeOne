@@ -158,6 +158,47 @@ class CanvasTextIntegrationTest extends AbstractServerIntegrationTest {
     }
 
     @Test
+    void sharingWaitsForProjectsBeforeTakingEitherCanvasAndRespectsManualEdits() throws Exception {
+        var jdbc = bean(JdbcTemplate.class);
+        var tx = new TransactionTemplate(bean(PlatformTransactionManager.class));
+        var files = bean(WorkspaceFileService.class);
+        long user = userId(editor);
+        long origin = project();
+        long target = project();
+        var source = post(author, "save", Map.of("canvas", canvas(origin, "from.json"), "nodeId", "story", "text", "原文"));
+        try (var worker = Executors.newVirtualThreadPerTaskExecutor()) {
+            for (boolean confirm : List.of(false, true)) {
+                String path = confirm ? "confirm.json" : "prepare.json";
+                var destination = canvas(target, path);
+                var request = transfer(source, destination, "分享");
+                Object body = confirm ? confirm(post(author, "share/prepare", request)) : request;
+                String endpoint = API + (confirm ? "share/confirm" : "share/prepare");
+                var pending = tx.execute(status -> {
+                    jdbc.queryForObject("SELECT id FROM workspace_project WHERE id=? FOR UPDATE", Long.class,
+                            confirm ? origin : target);
+                    var response = worker.submit(() -> author.request("POST", endpoint, body));
+                    awaitLockWaiter(jdbc);
+                    for (var id : List.of(destination.path("fileId").asText(), source.at("/canvas/fileId").asText())) {
+                        jdbc.queryForObject("SELECT id FROM workspace_file WHERE id=? FOR UPDATE NOWAIT", String.class, id);
+                    }
+                    byte[] edited = CANVAS.replace("小说", "人工保留").getBytes(StandardCharsets.UTF_8);
+                    try {
+                        files.write(target, path, user, new java.io.ByteArrayInputStream(edited), edited.length, false, "1",
+                                "utf-8", destination.path("fileId").asText(), null);
+                    } catch (java.io.IOException ex) {
+                        throw new java.io.UncheckedIOException(ex);
+                    }
+                    return response;
+                });
+                assertThat(pending.get(10, TimeUnit.SECONDS).status()).isEqualTo(409);
+                var saved = files.readSnapshot(target, path, null, user);
+                assertThat(saved.revision()).isEqualTo("2");
+                assertThat(saved.text()).contains("人工保留").doesNotContain("分享");
+            }
+        }
+    }
+
+    @Test
     void sharingPreflightWaitsForTheFirstCanvasBeforeLockingTheSecond() throws Exception {
         long project = project();
         var a = canvas(project, "a.json");

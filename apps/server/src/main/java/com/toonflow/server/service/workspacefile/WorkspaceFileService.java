@@ -351,7 +351,7 @@ public class WorkspaceFileService {
                                  java.util.function.BooleanSupplier submitted) {
         projects.authorize(pid, userId);
         tx.executeWithoutResult(status -> {
-            projects.lockMembership(pid, userId);
+            lockWriter(pid, userId);
             media.lockFile(fileId, pid, path, null);
             if (submitted.getAsBoolean()) return;
             var source = requireReadVersion(pid, path, fileId, null);
@@ -373,10 +373,16 @@ public class WorkspaceFileService {
     public record Script(long projectId, String path, String fileId, String revision, String nodeId, String text) {}
     public record ScriptCreated(String fileId, String revision, String canvasRevision) {}
 
-    /** 先锁成员及画布，正文读写、选段复制和分享确认在调用方事务内完成。 */
+    /** 文件与版本行的项目外键会请求 KEY SHARE。必须在锁住画布之前取得，避免反向等待分享或选材。 */
+    private void lockWriter(long project, long user) {
+        repo.lockProject(project);
+        projects.lockMembership(project, user);
+    }
+
+    /** 先锁项目、成员及画布，正文读写、选段复制和分享确认在调用方事务内完成。 */
     FileRow lockCanvas(TextSource.Canvas canvas, long userId) {
         long pid = projects.authorize(canvas.projectId(), userId).projectId();
-        projects.lockMembership(pid, userId);
+        lockWriter(pid, userId);
         media.lockFile(canvas.fileId(), pid, canvas.path(), null);
         return requireReadVersion(pid, canvas.path(), canvas.fileId(), canvas.revision());
     }
@@ -402,7 +408,7 @@ public class WorkspaceFileService {
         byte[] text = request.text().getBytes(java.nio.charset.StandardCharsets.UTF_8);
         if (text.length > MAX_SNAPSHOT_BYTES) throw tooLarge();
         return tx.execute(status -> {
-            projects.lockMembership(pid, userId);
+            lockWriter(pid, userId);
             media.lockFile(request.fileId(), pid, path, null);
             var source = requireReadVersion(pid, path, request.fileId(), request.revision());
             var doc = canvasDocument(source);
@@ -525,7 +531,7 @@ public class WorkspaceFileService {
         cleanupOnOuterRollback(objectKey);
         try {
             FileRow row = tx.execute(status -> {
-                projects.lockMembership(pid, userId);
+                lockWriter(pid, userId);
                 OffsetDateTime now = OffsetDateTime.now();
                 FileRow created = new FileRow(fileId.toString(), pid, p, kind, WorkspacePaths.nameOf(p), mimeType,
                         objectKey, bytes.length, 1L, sha, encoding, userId, userId, now, now);
@@ -566,7 +572,7 @@ public class WorkspaceFileService {
         cleanupOnOuterRollback(objectKey);
         try {
             Integer updated = tx.execute(status -> {
-                projects.lockMembership(pid, userId);
+                lockWriter(pid, userId);
                 int rows = repo.updateFileOnRevision(pid, current.id(), path, expected, objectKey, newRevision,
                         bytes.length, sha, kind, mimeType, encoding, userId);
                 if (rows == 0) {

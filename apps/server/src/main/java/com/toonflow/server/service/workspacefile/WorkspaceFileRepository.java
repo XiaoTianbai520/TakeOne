@@ -100,6 +100,11 @@ public class WorkspaceFileRepository {
                 """, Map.of("project", project), FILE_MAPPER);
     }
 
+    void lockProject(long project) {
+        if (jdbc.queryForList("SELECT id FROM workspace_project WHERE id=:project FOR KEY SHARE",
+                Map.of("project", project), Long.class).isEmpty()) throw TextSource.conflict();
+    }
+
     boolean boundText(long project, String documentId) {
         return Boolean.TRUE.equals(jdbc.queryForObject("""
                 SELECT EXISTS (SELECT 1 FROM canvas_text_binding b
