@@ -62,7 +62,7 @@ export function SearchPreferences() {
   }
   return <section className="grid max-w-lg gap-4">
     <h3 className="font-semibold">助手主动搜索范围</h3>
-    <p className="text-sm text-muted">普通模式、自主模式和子助手共用。全项目只包括你仍可访问的项目。手动 @ 只查当前画布。</p>
+    <p className="text-sm text-muted">需审批、自主模式和子助手共用。全项目只包括你仍可访问的项目。手动 @ 只查当前画布。</p>
     <Ranges value={value} disabled={pending} change={save} />
     {error && <p role="alert" className="text-danger">{error}</p>}
   </section>;

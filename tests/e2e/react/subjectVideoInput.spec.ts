@@ -76,9 +76,9 @@ for (const native of [true,false]) test("自主选材视频主体" + (native ? "
   try {
     const {projectId,path,shot,doc,write,read} = await scene(page,"video_105_"+Number(native),provider.baseUrl,true,native);
     await write(doc);
+    await page.goto("/#/workspace?projectId=" + projectId);
     provider.shots.push({mediaType:"image",providerId:"theatre",modelId:"drawing",prompt:shot.data.prompt,mentions:shot.data.mentions});
-    const {steps} = await autonomousScene(page,projectId,path);
-    expect(steps).toMatchObject([{status:"completed",used:1,modelLabel:native ? "原片" : "绘画"}]);
+    await autonomousScene(page,projectId,path);
     const history = "/api/asset-library/generation-history";
     const {id,version} = (await (await page.request.get(history,{params:{projectId}})).json()).data.items[0];
     const detail = (await (await page.request.get(history+"/"+id)).json()).data;
@@ -239,7 +239,7 @@ test("视频主体助手须先展示关键帧，拒绝不提交，再次同意�
       const src = await image.getAttribute("src");
       expect(provider.requests).toHaveLength(0);
       await button(name).click();
-      await expect(button("停止回复")).toBeHidden({timeout:30000});
+      await expect(button("停止执行")).toBeHidden({timeout:30000});
       if (name === "拒绝") {
         expect(provider.requests).toHaveLength(0);
         await button("新建对话").click();
