@@ -1,5 +1,7 @@
 import { ProjectOpener, QuickButton } from "../files/open";
 import { ScriptDialog } from "./script";
+import { VideoEditorModal } from "./videoEditorModal";
+import { VideoEditorPicker } from "./videoEditorPicker";
 import { AssistantDock } from "../assistant/dock";
 import { Button } from "@heroui/react";
 import { ReactFlowProvider } from "@xyflow/react";
@@ -116,6 +118,8 @@ export default function CanvasWorkspace({ project }: { project: Project }) {
 
   return <EditorContext value={editor ?? null}>
     {editor && <ScriptDialog key={editor.key} />}
+    {editor && <VideoEditorModal key={editor.key + ":videoEditor"} onReloadConflict={() => void transition(() => load(editor.path), true)} />}
+    {editor && <VideoEditorPicker key={editor.key + ":videoEditorPicker"} />}
     <ProjectOpener files={files} busy={busy} refresh={refresh}
       navigate={(path, nodeId, script, expected) => transition(async () => {
         const current = editor?.path === path ? editor : await load(path, expected?.canvasFileId);

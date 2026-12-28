@@ -139,9 +139,11 @@ export type EditorInputItem = {
 };
 
 type ClipLike = {
+  id?: unknown;
   sourceNodeId?: unknown;
   adoptedOutputUrl?: unknown;
   adoptedUrl?: unknown;
+  linkedClipId?: unknown;
 };
 
 function readClips(value: unknown): ClipLike[] {
@@ -180,13 +182,33 @@ export function removeEditorSourceClips(doc: CanvasDocument, editorId: string, s
       if (node.id !== editorId || node.type !== "videoEditorNode" || !node.data) return node;
       const hasVideo = Array.isArray(node.data.videoClips);
       const hasAudio = Array.isArray(node.data.audioClips);
+      const hasSubtitles = Array.isArray(node.data.subtitles);
       if (!hasVideo && !hasAudio) return node;
       const nextData: Record<string, unknown> = { ...node.data };
+      const removedVideoIds = new Set<string>();
       if (hasVideo) {
-        nextData.videoClips = (node.data.videoClips as ClipLike[]).filter(clip => clip?.sourceNodeId !== sourceId);
+        const remainingVideos: ClipLike[] = [];
+        for (const clip of node.data.videoClips as ClipLike[]) {
+          if (clip?.sourceNodeId === sourceId) {
+            if (typeof clip.id === "string") removedVideoIds.add(clip.id);
+          } else {
+            remainingVideos.push(clip);
+          }
+        }
+        nextData.videoClips = remainingVideos;
       }
       if (hasAudio) {
-        nextData.audioClips = (node.data.audioClips as ClipLike[]).filter(clip => clip?.sourceNodeId !== sourceId);
+        nextData.audioClips = (node.data.audioClips as ClipLike[])
+          .filter(clip => clip?.sourceNodeId !== sourceId)
+          .map(clip => typeof clip?.linkedClipId === "string" && removedVideoIds.has(clip.linkedClipId)
+            ? { ...clip, linkedClipId: undefined, offsetFromLinkedSec: 0 }
+            : clip);
+      }
+      if (hasSubtitles && removedVideoIds.size > 0) {
+        nextData.subtitles = (node.data.subtitles as ClipLike[]).map(sub =>
+          typeof sub?.linkedClipId === "string" && removedVideoIds.has(sub.linkedClipId)
+            ? { ...sub, linkedClipId: undefined, offsetFromLinkedSec: 0 }
+            : sub);
       }
       return { ...node, data: nextData };
     }),

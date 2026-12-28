@@ -9,6 +9,21 @@ import { kind, label, nodeLabels } from "../canvas/node";
 import { nextAssetName } from "../canvas/assetActions";
 import { validateConnection } from "../canvas/connections";
 import { fileInputs } from "../canvas/mentions";
+import {
+  addSubtitle,
+  adoptSourceVersion,
+  connectedEditorSources,
+  detectReplaceableSources,
+  linkAudioClip,
+  linkSubtitle,
+  readEditorDraft,
+  syncLinkedTimes,
+  updateAudioClip,
+  updateSubtitle,
+  updateVideoClip,
+  writeEditorDraft,
+  type VideoEditorDraft,
+} from "../canvas/videoEditorDraft";
 import { previewKey } from "../markdown/draft";
 import { queryClient } from "../session";
 
@@ -293,6 +308,110 @@ export async function scriptCall(editor: CanvasEditor, call: AgentCanvasToolCall
     editor.edit(() => arranged.document, true);
     await saved(editor);
     return { editorId: args.editorId, shots: arranged.shots, revision: editor.revision() };
+  }
+  if (call.name === "getVideoEditorDraft") {
+    const args = canvasSchemas.getVideoEditorDraft.parse(call.args);
+    const doc = store.getState().document;
+    const node = doc.nodes.find(item => item.id === args.editorId && item.type === "videoEditorNode");
+    if (!node) throw new Error("未找到目标剪辑器节点");
+    const draft = readEditorDraft(node, doc);
+    return {
+      editorId: args.editorId,
+      fileId: canvasFileId,
+      revision: editor.revision(),
+      draft,
+      connectedSources: connectedEditorSources(doc, args.editorId),
+      replaceableSources: detectReplaceableSources(doc, args.editorId),
+    };
+  }
+  if (call.name === "updateVideoEditorDraft") {
+    const args = canvasSchemas.updateVideoEditorDraft.parse(call.args);
+    if (args.expectedFileId && args.expectedFileId !== canvasFileId) {
+      throw new Error("草稿版本冲突，画布文件已更换，已保留本地人工修改");
+    }
+    if (args.expectedRevision && args.expectedRevision !== editor.revision()) {
+      throw new Error("草稿版本冲突，检测到人工已保存的新修改，请重新读取后再规划");
+    }
+    const beforeDoc = store.getState().document;
+    const node = beforeDoc.nodes.find(item => item.id === args.editorId && item.type === "videoEditorNode");
+    if (!node) throw new Error("未找到目标剪辑器节点");
+
+    // 合并整批助手修改为一次草稿变更，单次撤销即可整体还原。
+    const baseNode: CanvasNode = {
+      ...node,
+      data: {
+        ...node.data,
+        ...(args.videoClips ? { videoClips: args.videoClips } : {}),
+        ...(args.audioClips ? { audioClips: args.audioClips } : {}),
+        ...(args.subtitles ? { subtitles: args.subtitles } : {}),
+        ...(args.audioTracks ? { audioTracks: args.audioTracks } : {}),
+      },
+    };
+    let nextDraft: VideoEditorDraft = readEditorDraft(baseNode, beforeDoc);
+    if (args.exportSettings) {
+      nextDraft = {
+        ...nextDraft,
+        exportSettings: { ...nextDraft.exportSettings, ...args.exportSettings },
+      };
+    }
+    if (args.videoOrder?.length) {
+      const byId = new Map(nextDraft.videoClips.map(c => [c.id, c]));
+      const ordered = args.videoOrder.map(id => byId.get(id)).filter((c): c is NonNullable<typeof c> => !!c);
+      const rest = nextDraft.videoClips.filter(c => !args.videoOrder!.includes(c.id));
+      nextDraft = syncLinkedTimes({ ...nextDraft, videoClips: [...ordered, ...rest], draftInitialized: true });
+    }
+    if (args.videoUpdates) {
+      for (const patch of args.videoUpdates) {
+        nextDraft = updateVideoClip(nextDraft, patch.id, patch);
+      }
+    }
+    if (args.audioUpdates) {
+      for (const patch of args.audioUpdates) {
+        const { linkedClipId, ...rest } = patch;
+        nextDraft = updateAudioClip(nextDraft, patch.id, rest);
+        if (linkedClipId !== undefined) {
+          nextDraft = linkAudioClip(nextDraft, patch.id, linkedClipId ?? undefined);
+        }
+      }
+    }
+    if (args.subtitleUpdates) {
+      for (const patch of args.subtitleUpdates) {
+        const { linkedClipId, ...rest } = patch;
+        nextDraft = updateSubtitle(nextDraft, patch.id, rest);
+        if (linkedClipId !== undefined) {
+          nextDraft = linkSubtitle(nextDraft, patch.id, linkedClipId ?? undefined);
+        }
+      }
+    }
+    if (args.addSubtitles) {
+      for (const item of args.addSubtitles) {
+        nextDraft = addSubtitle(nextDraft, item);
+      }
+    }
+    if (args.adoptSourceIds?.length) {
+      const sources = connectedEditorSources(beforeDoc, args.editorId);
+      for (const sourceId of args.adoptSourceIds) {
+        const src = sources.find(item => item.sourceNodeId === sourceId && item.ready);
+        if (src) nextDraft = adoptSourceVersion(nextDraft, src);
+      }
+    }
+
+    editor.edit(doc => writeEditorDraft(doc, args.editorId, nextDraft), true);
+    const flushed = await editor.flush();
+    if (!flushed) {
+      // 发生 409 版本冲突时，绝不覆盖本地人工修改，回退助手未落库的写入并保留冲突提示。
+      if (store.getState().status === "conflict") {
+        store.setState({ document: beforeDoc });
+        throw new Error("画布版本冲突，已保留本地人工修改，请重新读取最新草稿");
+      }
+      throw new Error(store.getState().error || "画布未保存，请先处理冲突");
+    }
+    return {
+      editorId: args.editorId,
+      fileId: canvasFileId,
+      revision: editor.revision(),
+      draft: nextDraft,
+    };
   }
   if (call.name !== "nodeTools") {
     await changeNodes(editor, call);

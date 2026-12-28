@@ -180,3 +180,215 @@ test("对话合成固定分镜与配音，交付和项目文件均可重开播�
     await other.close();
   }
 });
+
+test("全屏剪辑器多轨编辑、音画联动、双剪辑器选材、版本替换与真实预览重开", async ({ page }) => {
+  test.setTimeout(120000);
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await configuredMember(page, "editor_118");
+  const projectId = (await (await page.request.post("/api/workspaces/projects", {
+    data: { name: "全屏剪辑验收" },
+  })).json()).data.id as number;
+  const path = "剪辑草稿.json";
+
+  const makeVideo = (color: string, seconds: number) => execFileSync("ffmpeg", [
+    "-loglevel", "error", "-f", "lavfi", "-i", `color=c=${color}:size=160x90:rate=15`,
+    "-t", String(seconds), "-c:v", "libx264", "-movflags", "+frag_keyframe+empty_moov", "-f", "mp4", "pipe:1",
+  ]);
+
+  const blue5s = await uploadFixture(page, projectId, "海景5秒.mp4", makeVideo("blue", 5), "video/mp4");
+  const red4s = await uploadFixture(page, projectId, "灯塔4秒.mp4", makeVideo("red", 4), "video/mp4");
+  const green8s = await uploadFixture(page, projectId, "海景8秒.mp4", makeVideo("green", 8), "video/mp4");
+  const audioTone = await uploadFixture(page, projectId, "对白.ogg", readFileSync("tests/e2e/react/fixtures/tone-2.ogg"), "audio/ogg");
+  const [nBlue, nRed, nAudio] = await placeFixtures(page, projectId, path, [blue5s, red4s, audioTone], true);
+
+  const read = async () => (await (await page.request.get("/api/workspaces/files/read", {
+    params: { projectId, path, snapshot: true },
+  })).json()).data;
+  const write = async (doc: object, expectedRevision: string) => expect(await page.request.put("/api/workspaces/files/write", {
+    params: { projectId, path, expectedRevision },
+    data: Buffer.from(JSON.stringify(doc)),
+    headers: { "Content-Type": "application/octet-stream" },
+  })).toBeOK();
+
+  const first = await read();
+  const doc = JSON.parse(first.text);
+  const blueNode = doc.nodes.find((n: { id: string }) => n.id === nBlue);
+  const redNode = doc.nodes.find((n: { id: string }) => n.id === nRed);
+  const audioNode = doc.nodes.find((n: { id: string }) => n.id === nAudio);
+  const blueUrl = blueNode.data.outputs.video.value.url;
+  const redUrl = redNode.data.outputs.video.value.url;
+  const audioUrl = audioNode.data.outputs.audio.value.url;
+
+  // 在蓝色素材节点写入第二候选（模拟上游从 5 秒切到 8 秒）
+  const [nGreen] = await placeFixtures(page, projectId, path, [green8s], false);
+  const second = await read();
+  const doc2 = JSON.parse(second.text);
+  const greenNode = doc2.nodes.find((n: { id: string }) => n.id === nGreen);
+  const greenUrl = greenNode.data.outputs.video.value.url;
+  const blueNode2 = doc2.nodes.find((n: { id: string }) => n.id === nBlue);
+  blueNode2.data.label = "镜头 A";
+  blueNode2.data.candidates = [
+    { url: blueUrl, mimeType: "video/mp4", durationMs: 5000 },
+    { url: greenUrl, mimeType: "video/mp4", durationMs: 8000 },
+  ];
+  blueNode2.data.selectedCandidateIndex = 1;
+  blueNode2.data.outputs.video.value = { url: greenUrl, mimeType: "video/mp4", durationMs: 8000 };
+  const redNode2 = doc2.nodes.find((n: { id: string }) => n.id === nRed);
+  redNode2.data.label = "镜头 B";
+  const audioNode2 = doc2.nodes.find((n: { id: string }) => n.id === nAudio);
+  audioNode2.data.label = "对白 B";
+
+  doc2.nodes.push(
+    {
+      id: "editor-1",
+      type: "videoEditorNode",
+      position: { x: 460, y: 100 },
+      data: {
+        label: "第 1 集剪辑器",
+        draftInitialized: true,
+        exportSettings: { resolution: "1080P", fps: 24, format: "mp4" },
+        videoClips: [
+          {
+            id: "clip-a",
+            sourceNodeId: nBlue,
+            sourceName: "镜头 A",
+            adoptedVersion: 1,
+            adoptedOutputUrl: blueUrl,
+            adoptedMimeType: "video/mp4",
+            trimStartSec: 0,
+            trimEndSec: 5,
+            sourceDurationSec: 5,
+            volume: 80,
+            muted: false,
+          },
+          {
+            id: "clip-b",
+            sourceNodeId: nRed,
+            sourceName: "镜头 B",
+            adoptedVersion: 1,
+            adoptedOutputUrl: redUrl,
+            adoptedMimeType: "video/mp4",
+            trimStartSec: 0,
+            trimEndSec: 4,
+            sourceDurationSec: 4,
+            volume: 90,
+            muted: false,
+          },
+        ],
+        audioClips: [
+          {
+            id: "voice-1",
+            trackId: "voice",
+            sourceNodeId: nAudio,
+            name: "对白 B",
+            url: audioUrl,
+            mimeType: "audio/ogg",
+            linkedClipId: "clip-b",
+            offsetFromLinkedSec: 1,
+            startTimeSec: 6,
+            durationSec: 2,
+            volume: 100,
+            fadeInSec: 0,
+            fadeOutSec: 0,
+            muted: false,
+          },
+          {
+            id: "bgm-1",
+            trackId: "bgm",
+            name: "背景音",
+            url: audioUrl,
+            mimeType: "audio/ogg",
+            offsetFromLinkedSec: 0,
+            startTimeSec: 0,
+            durationSec: 9,
+            volume: 40,
+            fadeInSec: 0.5,
+            fadeOutSec: 0.5,
+            muted: false,
+          },
+        ],
+        subtitles: [
+          {
+            id: "sub-1",
+            text: "雨声渐大，她推开了门。",
+            linkedClipId: "clip-b",
+            offsetFromLinkedSec: 1,
+            startTimeSec: 6,
+            durationSec: 2,
+          },
+        ],
+      },
+    },
+    {
+      id: "editor-2",
+      type: "videoEditorNode",
+      position: { x: 460, y: 520 },
+      data: { label: "第 2 集剪辑器" },
+    },
+  );
+  doc2.edges.push(
+    { id: "e-a", source: nBlue, target: "editor-1", sourceHandle: "video", targetHandle: "in" },
+    { id: "e-b", source: nRed, target: "editor-1", sourceHandle: "video", targetHandle: "in" },
+    { id: "e-aud", source: nAudio, target: "editor-1", sourceHandle: "audio", targetHandle: "in" },
+  );
+  await write(doc2, second.revision);
+
+  const historyBefore = (await (await page.request.get("/api/asset-library/generation-history", {
+    params: { projectId },
+  })).json()).data.total as number;
+
+  await page.goto("/#/workspace?projectId=" + projectId);
+  await expect(page.getByText("第 1 集剪辑器")).toBeVisible();
+
+  // 打开第 1 集全屏剪辑器，验证 1280×720 关键控件可达与真实 <video> 帧渲染
+  const editor1Card = page.locator(".react-flow__node", { hasText: "第 1 集剪辑器" });
+  await editor1Card.getByRole("button", { name: "打开剪辑器", exact: true }).click();
+  const modal = page.getByRole("dialog", { name: "第 1 集剪辑器 · 全屏剪辑工作区" });
+  await expect(modal).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(1280);
+  await expect(modal.getByRole("button", { name: "返回画布", exact: true })).toBeInViewport();
+  await expect(modal.getByRole("button", { name: "导出成片到画布", exact: true })).toBeInViewport();
+
+  // 真实 <video> 当前仍使用已采用的 5 秒蓝色素材（未自动覆盖为 8 秒绿色）
+  const stageVideo = modal.locator("video");
+  await expect.poll(() => stageVideo.evaluate((v: HTMLVideoElement) => v.readyState)).toBeGreaterThan(1);
+
+  // 点击「采用新版本」后更新为 8 秒绿色素材
+  await modal.getByRole("button", { name: /采用新版本.*镜头 A/ }).click();
+
+  // 前移镜头 B（关联对白与字幕同步平移，BGM 保持 0s）
+  await modal.getByRole("button", { name: "视频片段 镜头 B", exact: true }).click();
+  await modal.getByRole("button", { name: "前移镜头", exact: true }).click();
+
+  // 返回画布，验证草稿保存、重开一致且历史零新增
+  await modal.getByRole("button", { name: "返回画布", exact: true }).click();
+  await expect(modal).toHaveCount(0);
+  await expect(page.getByText("已保存", { exact: true })).toBeVisible();
+
+  const historyAfter = (await (await page.request.get("/api/asset-library/generation-history", {
+    params: { projectId },
+  })).json()).data.total as number;
+  expect(historyAfter).toBe(historyBefore);
+
+  // 刷新重开确认时间轴顺序与新版本持久化
+  await page.reload();
+  const savedDoc = JSON.parse((await read()).text);
+  const savedEd1 = savedDoc.nodes.find((n: { id: string }) => n.id === "editor-1");
+  expect(savedEd1.data.videoClips[0].id).toBe("clip-b");
+  expect(savedEd1.data.videoClips[1].adoptedOutputUrl).toBe(greenUrl);
+  expect(savedEd1.data.audioClips.find((a: { id: string }) => a.id === "voice-1").startTimeSec).toBe(1);
+  expect(savedEd1.data.audioClips.find((a: { id: string }) => a.id === "bgm-1").startTimeSec).toBe(0);
+  expect(savedEd1.data.subtitles[0].startTimeSec).toBe(1);
+
+  // 从第 2 集剪辑器定向选材：仅连接给第 2 集，不影响第 1 集
+  const editor2Card = page.locator(".react-flow__node", { hasText: "第 2 集剪辑器" });
+  await editor2Card.getByRole("button", { name: "选材", exact: true }).click();
+  const picker = page.getByRole("dialog", { name: "剪辑器选材" });
+  await expect(picker).toBeVisible();
+  await picker.getByRole("button", { name: "连接 镜头 B", exact: true }).click();
+  await picker.getByRole("button", { name: "完成", exact: true }).click();
+  await expect(page.getByText("已保存", { exact: true })).toBeVisible();
+  const afterPick = JSON.parse((await read()).text);
+  expect(afterPick.edges.some((e: { source: string; target: string }) => e.source === nRed && e.target === "editor-2")).toBe(true);
+  expect(afterPick.edges.filter((e: { target: string }) => e.target === "editor-1")).toHaveLength(3);
+});

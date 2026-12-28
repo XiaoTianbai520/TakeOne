@@ -20,20 +20,42 @@ type State = {
   managerOpen?: boolean;
   locateId?: string;
   undoUntil?: number;
+  redoUntil?: number;
+  canUndo: boolean;
+  canRedo: boolean;
 };
 
 // 每个实例绑定一次读取的项目、路径和版本。只排队不可变的文档，不将 React Flow 的展示状态写回文件。
 export function createEditor(files: ProjectFiles, path: string, snapshot: { document: CanvasDocument; revision: string; fileId?: string }) {
-  const store = createStore<State>(() => ({ document: snapshot.document, status: "saved", error: "" }));
+  const store = createStore<State>(() => ({
+    document: snapshot.document,
+    status: "saved",
+    error: "",
+    canUndo: false,
+    canRedo: false,
+  }));
   let { revision, document: saved } = snapshot;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let saving: Promise<boolean> | undefined;
 
   // 服务端从成功保存删除起保留媒体 30 分钟。客户端从编辑起算，预留一分钟提交窗口。
   const history: { document: CanvasDocument; until: number }[] = [];
+  const redoHistory: { document: CanvasDocument; until: number }[] = [];
+  function historyState() {
+    const undoUntil = history.at(-1)?.until;
+    const redoUntil = redoHistory.at(-1)?.until;
+    const now = Date.now();
+    return {
+      undoUntil,
+      redoUntil,
+      canUndo: !!undoUntil && now < undoUntil,
+      canRedo: !!redoUntil && now < redoUntil,
+    };
+  }
   function remember(document: CanvasDocument) {
     if (history.length >= 50) history.shift();
     history.push({ document, until: Date.now() + 29 * 60_000 });
+    redoHistory.length = 0;
   }
 
   async function drain() {
@@ -71,12 +93,15 @@ export function createEditor(files: ProjectFiles, path: string, snapshot: { docu
     const document = change(state.document);
     if (document === state.document) return;
     if (undoable) remember(state.document);
-    else if (document.nodes !== state.document.nodes || document.edges !== state.document.edges) history.length = 0;
+    else if (document.nodes !== state.document.nodes || document.edges !== state.document.edges) {
+      history.length = 0;
+      redoHistory.length = 0;
+    }
     apply(document);
   }
 
   function apply(document: CanvasDocument) {
-    store.setState({ document, undoUntil: history.at(-1)?.until });
+    store.setState({ document, ...historyState() });
     if (saving || store.getState().error) return;
     store.setState({ status: "pending" });
     clearTimeout(timer);
@@ -116,9 +141,24 @@ export function createEditor(files: ProjectFiles, path: string, snapshot: { docu
     const item = history.pop();
     if (!item || Date.now() >= item.until) {
       history.length = 0;
-      store.setState({ undoUntil: undefined });
+      store.setState(historyState());
       return;
     }
+    if (redoHistory.length >= 50) redoHistory.shift();
+    redoHistory.push({ document: store.getState().document, until: Date.now() + 29 * 60_000 });
+    apply({ ...item.document, viewport: store.getState().document.viewport });
+    return flush();
+  }
+
+  function redo() {
+    const item = redoHistory.pop();
+    if (!item || Date.now() >= item.until) {
+      redoHistory.length = 0;
+      store.setState(historyState());
+      return;
+    }
+    if (history.length >= 50) history.shift();
+    history.push({ document: store.getState().document, until: Date.now() + 29 * 60_000 });
     apply({ ...item.document, viewport: store.getState().document.viewport });
     return flush();
   }
@@ -131,10 +171,13 @@ export function createEditor(files: ProjectFiles, path: string, snapshot: { docu
       throw new Error("已添加到画布。页面另有修改，请先处理版本冲突");
     }
     if (next.revision === committed) remember(saved);
-    else history.length = 0;
+    else {
+      history.length = 0;
+      redoHistory.length = 0;
+    }
     saved = next.document;
     revision = next.revision;
-    store.setState({ document: saved, status: "saved", error: "", undoUntil: history.at(-1)?.until });
+    store.setState({ document: saved, status: "saved", error: "", ...historyState() });
     // 只在本次确认的版本上接线、定位。与放入共用一个撤销点。
     if (arrange && revision === committed) {
       const changed = arrange(saved);
@@ -149,9 +192,10 @@ export function createEditor(files: ProjectFiles, path: string, snapshot: { docu
       const next = await readCanvasDocument(files, path);
       if (next.fileId !== snapshot.fileId || revision !== expected || saved !== store.getState().document || saving || next.revision === expected) return;
       history.length = 0;
+      redoHistory.length = 0;
       revision = next.revision;
       saved = next.document;
-      store.setState({ document: saved, status: "saved", error: "", undoUntil: undefined });
+      store.setState({ document: saved, status: "saved", error: "", ...historyState() });
     } catch {
       // 任务与当前页面独立；网络恢复前保留原画布与原版本。
     }
@@ -173,7 +217,7 @@ export function createEditor(files: ProjectFiles, path: string, snapshot: { docu
   }
 
   return { createScript, identity, fileId: snapshot.fileId, key: path + ":" + snapshot.revision, files, path, store, flush, edit, locate, openScript,
-    openVideoEditor, closeVideoEditor, openVideoEditorPicker, closeVideoEditorPicker, undo, refreshIfSaved,
+    openVideoEditor, closeVideoEditor, openVideoEditorPicker, closeVideoEditorPicker, undo, redo, refreshIfSaved,
     revision: () => revision, acceptPlacement };
 }
 
