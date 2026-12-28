@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { configuredMember } from "./account";
+import { saveNodeText, unboundTextNodes } from "./canvasFixture";
 
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
 
@@ -11,9 +12,12 @@ async function project(page: Page, username: string) {
   return {
     open: () => page.goto("/#/workspace?projectId=" + projectId),
     async put(path: string, data: string | Buffer) {
-      await expect(await page.request.put("/api/workspaces/files/write", {
+      const saved = await page.request.put("/api/workspaces/files/write", {
         params: { projectId, path, exclusive: true }, headers: { "Content-Type": "application/octet-stream" }, data: Buffer.from(data),
-      })).toBeOK();
+      });
+      await expect(saved).toBeOK();
+      const { id: fileId, revision } = (await saved.json()).data;
+      return { projectId, path, fileId, revision };
     },
     async read(path: string) {
       const file = await page.request.get("/api/workspaces/files/read", { params: { projectId, path } });
@@ -198,8 +202,13 @@ async function groupedCanvas(page: Page, account: string) {
       group("h", "终章", 1800), text("c", "街道", "h", 32), text("d", "散场", "h", 400)],
     edges: [link("a", "b"), link("b", "c"), link("c", "d")],
   };
-  for (const node of scene.nodes) if ("textPath" in node.data) await files.put(node.data.textPath, "剧本 " + node.data.label);
-  await files.put(path, JSON.stringify(scene));
+  const nodes = unboundTextNodes(scene.nodes);
+  let canvas = await files.put(path, JSON.stringify({ ...scene, nodes }));
+  for (const node of nodes) {
+    if (node.type !== "textNode") continue;
+    canvas = (await saveNodeText(page, canvas, node.id, "剧本 " + node.data.label)).canvas;
+  }
+  expect(await files.read(path)).toEqual(scene);
   await files.open();
   await expect(page.getByLabel("开场 → 列车")).toBeVisible();
   return { scene, read: () => files.read(path) };

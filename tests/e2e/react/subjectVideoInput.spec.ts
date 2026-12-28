@@ -1,3 +1,4 @@
+import { editableCanvas } from "./canvasFixture";
 import { chooseOption } from "./selection";
 import { readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
@@ -43,10 +44,7 @@ async function scene(page: Page, account: string, baseUrl: string, assistant = f
     await uploadFixture(page,projectId,"主图.png"),
   ],true);
   const read = async () => (await page.request.get("/api/workspaces/files/read",{params})).json();
-  const write = async (doc: object) => expect(await page.request.put("/api/workspaces/files/write",{
-    params, data:Buffer.from(JSON.stringify(doc)), headers:{"Content-Type":"application/octet-stream"},
-  })).toBeOK();
-  const doc = await read();
+  const { doc, write } = await editableCanvas(page, projectId, path);
   const connect = (source:string,target:string,sourceHandle="subject") =>
     doc.edges.push({id:source+"-"+target,source,target,sourceHandle,targetHandle:"in"});
   const part = (target:string,i:number,kind:string) => {

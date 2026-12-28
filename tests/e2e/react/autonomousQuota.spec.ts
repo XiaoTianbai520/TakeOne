@@ -86,7 +86,7 @@ test("自主模式无次数上限与追加流程，并行子助手共享主对�
     expect((await page.request.post("/api/agent/tasks", { data: { projectId } })).status()).toBeGreaterThanOrEqual(400);
 
     await switchApprovalMode(page, "自主模式");
-    await page.getByRole("textbox", { name: "消息", exact: true }).fill("分镜与子助手并行生成");
+    await page.getByRole("textbox", { name: "消息", exact: true }).fill("请先生成一张主镜头图片，再交给两名子助手并行生成东站和西站的图片各一张。");
     await button("发送消息").click();
 
     await expect.poll(() => sent.length, { timeout: 25000 }).toBeGreaterThanOrEqual(2);

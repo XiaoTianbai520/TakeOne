@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import { editableCanvas } from "./canvasFixture";
+import { placeFixtures, uploadFixture } from "./placement";
 import { expect, type Page, test } from "@playwright/test";
 import { dressScene, recordingProvider } from "./modelInput";
 import { configuredMember } from "./account";
@@ -220,66 +223,101 @@ test("生成快照只保留直接的上一件成品，删除上游历史和逻�
 });
 
 test("选中直接导出与历史重新添加的合成视频均显示提示词面板，不回填且不自动提交", async ({ page }) => {
+  test.setTimeout(90_000);
   await configuredMember(page, "composed_prompt_116");
   const created = await page.request.post("/api/workspaces/projects", { data: { name: "成片复用" } });
-  const projectId = (await created.json()).data.id;
-  const put = async (path: string, data: string | Buffer) => {
-    await expect(await page.request.put("/api/workspaces/files/write", {
-      params: { projectId, path, exclusive: true },
-      headers: { "Content-Type": "application/octet-stream" },
-      data: Buffer.from(data),
-    })).toBeOK();
-  };
-  const clip = Buffer.from("00000018667479706d703432000000006d70343269736f6d", "hex");
-  await put("assets/out/v1.mp4", clip);
-  await put("assets/out/v2.mp4", clip);
-  const scene = {
-    toonflowCanvas: true,
-    viewport: { x: 0, y: 0, zoom: 1 },
-    nodes: [
-      {
-        id: "direct",
-        type: "videoNode",
-        position: { x: 100, y: 120 },
-        data: {
-          label: "直接导出成片",
-          origin: "composed",
-          composedFromEditorId: "cut-1",
-          outputs: { video: { dataType: "VIDEO", value: { url: "assets/out/v1.mp4", mimeType: "video/mp4" } } },
-        },
-      },
-      {
-        id: "readded",
-        type: "videoNode",
-        position: { x: 520, y: 120 },
-        data: {
-          label: "历史重新添加成片",
-          origin: "composed",
-          outputs: { video: { dataType: "VIDEO", value: { url: "assets/out/v2.mp4", mimeType: "video/mp4" } } },
-        },
-      },
-    ],
-    edges: [],
-  };
-  await put("成片.json", JSON.stringify(scene));
+  expect(created.status()).toBe(200);
+  const projectId: number = (await created.json()).data.id;
+  const path = "成片.json";
+  const editorId = "cut-1";
+  const media = readFileSync("tests/e2e/react/fixtures/blue-2.webm");
+  const upload = await uploadFixture(page, projectId, "开场.webm", media, "video/webm");
+  const [sourceId] = await placeFixtures(page, projectId, path, [upload], true);
+  const draft = await editableCanvas(page, projectId, path);
+  expect(draft.doc.nodes).toMatchObject([{ id: sourceId, type: "videoNode" }]);
+  draft.doc.nodes[0].position = { x: 50, y: 480 };
+  draft.doc.nodes.push({
+    id: editorId, type: "videoEditorNode", position: { x: 460, y: 480 }, data: { label: "剪辑器" },
+  });
+  draft.doc.edges.push({ id: "shot", source: sourceId, target: editorId, sourceHandle: "video", targetHandle: "in" });
+  const savedDraft = await draft.write(draft.doc);
   let submissions = 0;
   page.on("request", req => { if (req.method() === "POST" && req.url().endsWith("/api/ai/media/tasks")) submissions++; });
-  await page.setViewportSize({ width: 1280, height: 720 });
-  await page.goto("/#/workspace?projectId=" + projectId);
 
-  for (const title of ["直接导出成片", "历史重新添加成片"]) {
-    await page.getByRole("heading", { name: title, exact: true }).click();
-    const panel = page.getByRole("region", { name: `${title} 视频提示词面板` });
-    await expect(panel).toBeVisible();
-    await expect(panel.getByLabel("来源：合成")).toBeVisible();
-    const prompt = panel.getByRole("textbox", { name: "视频提示词" });
-    await expect(prompt).toHaveValue("");
-    await prompt.fill(`续写 ${title}`);
-    await expect(prompt).toHaveValue(`续写 ${title}`);
+  // 由平台真正导出并从对应历史添加独立副本，普通视频不能自行标记成片来源。
+  await page.goto("/#/workspace?projectId=" + projectId);
+  await page.getByRole("button", { name: "打开剪辑器", exact: true }).click();
+  const editor = page.getByRole("dialog", { name: "剪辑器 · 全屏剪辑工作区" });
+  const button = (name: string) => editor.getByRole("button", { name, exact: true });
+  const [response] = await Promise.all([
+    page.waitForResponse(r => r.request().method() === "POST" && new URL(r.url()).pathname === "/api/compositions"),
+    button("导出成片到画布").click(),
+  ]);
+  expect(response.status()).toBe(200);
+  expect(response.request().postDataJSON()).toMatchObject({
+    projectId, canvasPath: path, canvasFileId: savedDraft.fileId, canvasRevision: savedDraft.revision, editorNodeId: editorId,
+  });
+  const job = (await response.json()).data;
+  await expect(button("查看画布成片")).toBeVisible({ timeout: 60_000 });
+  const result = await page.request.get("/api/compositions/" + job.id);
+  expect(result.status()).toBe(200);
+  const { status, result: film, outputAssetId } = (await result.json()).data;
+  expect(status).toBe("succeeded");
+  const history = await page.request.get(historyUrl + "/" + outputAssetId);
+  expect(history.status()).toBe(200);
+  const item = (await history.json()).data;
+  expect(item).toMatchObject({
+    id: outputAssetId, origin: "composed", mediaType: "video", exportedNodeId: film.exportedNodeId,
+    canvasFileId: savedDraft.fileId, sourceEditorNodeId: editorId, canRestore: false,
+  });
+  const [copyId] = await placeFixtures(page, projectId, path, [{ id: item.id, version: item.version }]);
+  expect(copyId).not.toBe(film.exportedNodeId);
+  const placed = await editableCanvas(page, projectId, path);
+  const find = (id: string) => placed.doc.nodes.find((node: { id: string }) => node.id === id);
+  const direct = find(film.exportedNodeId);
+  const copy = find(copyId);
+  expect(direct.data).toMatchObject({ composedFromEditorId: editorId, exportJobId: job.id });
+  const titles = ["直接导出成片", "历史重新添加成片"];
+  const urls = [direct, copy].map((node, i) => {
+    expect(node).toMatchObject({ type: "videoNode", data: { origin: "composed" } });
+    node.position = { x: 100 + 420 * i, y: 120 };
+    node.data.label = titles[i];
+    return node.data.outputs.video.value.url as string;
+  });
+  expect(urls[0]).not.toBe(urls[1]);
+  await placed.write(placed.doc);
+  await page.setViewportSize({ width: 1280, height: 720 });
+  for (const reopened of [false, true]) {
+    await page.reload();
+    for (const title of titles) {
+      await page.getByRole("heading", { name: title, exact: true }).click();
+      const panel = page.getByRole("region", { name: `${title} 视频提示词面板`, exact: true });
+      await expect(panel).toBeVisible();
+      await expect(panel.getByLabel("来源：合成")).toBeVisible();
+      const prompt = panel.getByRole("textbox", { name: "视频提示词", exact: true });
+      const value = `续写 ${title}`;
+      if (!reopened) {
+        await expect(prompt).toHaveValue("");
+        await prompt.fill(value);
+        await expect(page.getByText("已保存", { exact: true })).toBeVisible();
+      }
+      await expect(prompt).toHaveValue(value);
+    }
   }
-  await expect(page.getByText("已保存", { exact: true })).toBeVisible();
-  const saved = await (await page.request.get("/api/workspaces/files/read", { params: { projectId, path: "成片.json" } })).json();
-  expect(saved.nodes[0].data.outputs.video.value.url).toBe("assets/out/v1.mp4");
-  expect(saved.nodes[1].data.outputs.video.value.url).toBe("assets/out/v2.mp4");
+  const saved = await editableCanvas(page, projectId, path);
+  const raw = await page.request.get("/api/asset-library/assets/" + outputAssetId + "/raw");
+  expect(raw.status()).toBe(200);
+  const content = await raw.body();
+  expect(content.length).toBeGreaterThan(0);
+  for (const [i, node] of [direct, copy].entries()) {
+    const persisted = saved.doc.nodes.find((entry: { id: string }) => entry.id === node.id);
+    expect(persisted.data).toMatchObject({ prompt: `续写 ${titles[i]}`, outputs: node.data.outputs, origin: "composed" });
+    const media = await page.request.get("/api/workspaces/files/read", { params: { projectId, path: urls[i] } });
+    expect(media.status()).toBe(200);
+    expect((await media.body()).equals(content)).toBe(true);
+  }
+  const tasks = await page.request.get("/api/ai/media/tasks", { params: { projectId } });
+  expect(tasks.status()).toBe(200);
+  expect((await tasks.json()).data).toEqual([]);
   expect(submissions).toBe(0);
 });

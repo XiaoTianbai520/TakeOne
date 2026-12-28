@@ -1,3 +1,4 @@
+import { editableCanvas } from "./canvasFixture";
 import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { expect, type Page } from "@playwright/test";
@@ -82,10 +83,7 @@ export async function dressScene(page: Page, account: string, baseUrl: string, a
     await uploadFixture(page, projectId, "声音.ogg", readFileSync("tests/e2e/react/fixtures/tone-2.ogg"), "audio/ogg"),
   ], true);
   const read = async () => (await page.request.get("/api/workspaces/files/read", {params})).json();
-  const write = async (data: object) => expect(await page.request.put("/api/workspaces/files/write", {
-    params, data: Buffer.from(JSON.stringify(data)), headers: {"Content-Type":"application/octet-stream"},
-  })).toBeOK();
-  const doc = await read();
+  const { doc, write } = await editableCanvas(page, projectId, path);
   const connect = (source: string, target: string, sourceHandle = "subject") =>
     doc.edges.push({id: source + "-" + target, source, target, sourceHandle, targetHandle: "in"});
   const part = (target: string, i: number, kind = "image") => {
@@ -120,7 +118,7 @@ export async function switchApprovalMode(page: Page, mode: "需审批" | "自主
   await expect(trigger).toBeVisible();
   if ((await trigger.textContent())?.includes(mode)) return;
   await trigger.click();
-  await page.getByRole("menuitemradio", { name: new RegExp(mode) }).click();
+  await page.getByRole("menuitemradio", { name: new RegExp(`^${mode}(?:\\s|$)`) }).click();
   await expect(trigger).toContainText(mode);
 }
 

@@ -1,3 +1,4 @@
+import { textCanvas } from "./canvasFixture";
 import { expect, test, type Page } from "@playwright/test";
 import { configuredMember } from "./account";
 
@@ -125,19 +126,9 @@ test("百万字长文支持章节目录跳转、全文搜索至末章、主动�
   const files = await project(page, "script_million_112");
   const path = "assets/novel/content.md";
   const initial = "# 第一章 启程\n" + "列车驶进雨夜车站。".repeat(120_000) + "\n# 终章 归来\n归来🌙与星辰。";
-  const node = { id: "novel", type: "textNode", position: { x: 260, y: 210 }, data: { label: "长篇小说", textPath: path } };
-  const scene = { toonflowCanvas: true, viewport: { x: 0, y: 0, zoom: 1 }, nodes: [node], edges: [] };
-  async function put(targetPath: string, text: string) {
-    await expect(
-      await page.request.put("/api/workspaces/files/write", {
-        params: { projectId: files.projectId, path: targetPath, exclusive: true },
-        headers: { "Content-Type": "application/octet-stream" },
-        data: Buffer.from(text),
-      }),
-    ).toBeOK();
-  }
-  await put(path, initial);
-  await put("画布1.json", JSON.stringify(scene));
+  const source = await textCanvas(page, files.projectId, {
+    path: "画布1.json", nodeId: "novel", label: "长篇小说", text: initial, position: { x: 260, y: 210 },
+  });
   await files.open();
   await button(page, "设置").click();
   await page.getByText("浅色", { exact: true }).click();
@@ -151,7 +142,7 @@ test("百万字长文支持章节目录跳转、全文搜索至末章、主动�
   // 目录跳转到末章 & 全文搜索命中末章
   await expect(button(page, "跳转到 终章 归来")).toBeVisible();
   await button(page, "跳转到 终章 归来").click();
-  await page.getByLabel("全文搜索").fill("归来🌙");
+  await page.getByRole("textbox", { name: "全文搜索", exact: true }).fill("归来🌙");
   await expect(page.getByText("1/1")).toBeVisible();
   await page.screenshot({ path: ".tmp/react/scriptLight.png", animations: "disabled" });
 
@@ -169,5 +160,7 @@ test("百万字长文支持章节目录跳转、全文搜索至末章、主动�
   expect(await page.getByRole("textbox", { name: "消息", exact: true }).inputValue()).toBe("");
   const updatedCanvas = await files.canvas();
   expect(updatedCanvas.nodes).toHaveLength(2);
+  expect(updatedCanvas.nodes[0]).toMatchObject({ id: source.nodeId, data: { textPath: path } });
+  expect(await files.read(path)).toBe(initial);
   expect(await files.read(updatedCanvas.nodes[1].data.textPath)).toBe("# 终章 归来\n归来🌙与星辰。");
 });

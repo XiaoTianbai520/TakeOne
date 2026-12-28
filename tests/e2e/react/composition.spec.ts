@@ -192,20 +192,24 @@ test("全屏剪辑器多轨编辑、音画联动、双剪辑器选材、版本�
 
   const makeVideo = (color: string, seconds: number) => execFileSync("ffmpeg", [
     "-loglevel", "error", "-f", "lavfi", "-i", `color=c=${color}:size=160x90:rate=15`,
-    "-t", String(seconds), "-c:v", "libx264", "-movflags", "+frag_keyframe+empty_moov", "-f", "mp4", "pipe:1",
+    "-t", String(seconds), "-c:v", "libx264", "-bf", "0", "-movflags", "+frag_keyframe+empty_moov", "-f", "mp4", "pipe:1",
   ]);
 
   const blue5s = await uploadFixture(page, projectId, "海景5秒.mp4", makeVideo("blue", 5), "video/mp4");
   const red4s = await uploadFixture(page, projectId, "灯塔4秒.mp4", makeVideo("red", 4), "video/mp4");
   const green8s = await uploadFixture(page, projectId, "海景8秒.mp4", makeVideo("green", 8), "video/mp4");
-  const audioTone = await uploadFixture(page, projectId, "对白.ogg", readFileSync("tests/e2e/react/fixtures/tone-2.ogg"), "audio/ogg");
+  // 同一条输入线供对白和背景音分别取用前 2 秒、9 秒。
+  const tone = execFileSync("ffmpeg", [
+    "-loglevel", "error", "-f", "lavfi", "-i", "sine=frequency=660:duration=9", "-c:a", "libvorbis", "-f", "ogg", "pipe:1",
+  ]);
+  const audioTone = await uploadFixture(page, projectId, "对白.ogg", tone, "audio/ogg");
   const [nBlue, nRed, nAudio] = await placeFixtures(page, projectId, path, [blue5s, red4s, audioTone], true);
 
   const read = async () => (await (await page.request.get("/api/workspaces/files/read", {
     params: { projectId, path, snapshot: true },
   })).json()).data;
-  const write = async (doc: object, expectedRevision: string) => expect(await page.request.put("/api/workspaces/files/write", {
-    params: { projectId, path, expectedRevision },
+  const write = async (doc: object, snapshot: { fileId: string; revision: string }) => expect(await page.request.put("/api/workspaces/files/write", {
+    params: { projectId, path, expectedFileId: snapshot.fileId, expectedRevision: snapshot.revision },
     data: Buffer.from(JSON.stringify(doc)),
     headers: { "Content-Type": "application/octet-stream" },
   })).toBeOK();
@@ -219,30 +223,19 @@ test("全屏剪辑器多轨编辑、音画联动、双剪辑器选材、版本�
   const redUrl = redNode.data.outputs.video.value.url;
   const audioUrl = audioNode.data.outputs.audio.value.url;
 
-  // 在蓝色素材节点写入第二候选（模拟上游从 5 秒切到 8 秒）
-  const [nGreen] = await placeFixtures(page, projectId, path, [green8s], false);
-  const second = await read();
-  const doc2 = JSON.parse(second.text);
-  const greenNode = doc2.nodes.find((n: { id: string }) => n.id === nGreen);
-  const greenUrl = greenNode.data.outputs.video.value.url;
-  const blueNode2 = doc2.nodes.find((n: { id: string }) => n.id === nBlue);
-  blueNode2.data.label = "镜头 A";
-  blueNode2.data.candidates = [
-    { url: blueUrl, mimeType: "video/mp4", durationMs: 5000 },
-    { url: greenUrl, mimeType: "video/mp4", durationMs: 8000 },
-  ];
-  blueNode2.data.selectedCandidateIndex = 1;
-  blueNode2.data.outputs.video.value = { url: greenUrl, mimeType: "video/mp4", durationMs: 8000 };
-  const redNode2 = doc2.nodes.find((n: { id: string }) => n.id === nRed);
-  redNode2.data.label = "镜头 B";
-  const audioNode2 = doc2.nodes.find((n: { id: string }) => n.id === nAudio);
-  audioNode2.data.label = "对白 B";
-
-  doc2.nodes.push(
+  blueNode.data.label = "镜头 A";
+  redNode.data.label = "镜头 B";
+  audioNode.data.label = "对白 B";
+  // 素材与两个剪辑器分列，避免第二张卡片遮挡第一张的操作区。
+  doc.viewport.zoom = 0.7;
+  blueNode.position = { x: 50, y: 40 };
+  redNode.position = { x: 50, y: 440 };
+  audioNode.position = { x: 430, y: 600 };
+  doc.nodes.push(
     {
       id: "editor-1",
       type: "videoEditorNode",
-      position: { x: 460, y: 100 },
+      position: { x: 430, y: 40 },
       data: {
         label: "第 1 集剪辑器",
         draftInitialized: true,
@@ -275,12 +268,19 @@ test("全屏剪辑器多轨编辑、音画联动、双剪辑器选材、版本�
             muted: false,
           },
         ],
+        audioTracks: [
+          { id: "voice", name: "A1 配音/对白", kind: "voice" },
+          { id: "bgm", name: "A2 背景音乐", kind: "bgm" },
+          { id: "sfx", name: "A3 音效", kind: "sfx" },
+        ],
         audioClips: [
           {
             id: "voice-1",
             trackId: "voice",
             sourceNodeId: nAudio,
             name: "对白 B",
+            adoptedVersion: 1,
+            adoptedOutputUrl: audioUrl,
             url: audioUrl,
             mimeType: "audio/ogg",
             linkedClipId: "clip-b",
@@ -295,7 +295,10 @@ test("全屏剪辑器多轨编辑、音画联动、双剪辑器选材、版本�
           {
             id: "bgm-1",
             trackId: "bgm",
+            sourceNodeId: nAudio,
             name: "背景音",
+            adoptedVersion: 1,
+            adoptedOutputUrl: audioUrl,
             url: audioUrl,
             mimeType: "audio/ogg",
             offsetFromLinkedSec: 0,
@@ -322,16 +325,27 @@ test("全屏剪辑器多轨编辑、音画联动、双剪辑器选材、版本�
     {
       id: "editor-2",
       type: "videoEditorNode",
-      position: { x: 460, y: 520 },
+      position: { x: 830, y: 40 },
       data: { label: "第 2 集剪辑器" },
     },
   );
-  doc2.edges.push(
+  doc.edges.push(
     { id: "e-a", source: nBlue, target: "editor-1", sourceHandle: "video", targetHandle: "in" },
     { id: "e-b", source: nRed, target: "editor-1", sourceHandle: "video", targetHandle: "in" },
     { id: "e-aud", source: nAudio, target: "editor-1", sourceHandle: "audio", targetHandle: "in" },
   );
-  await write(doc2, second.revision);
+  // 先采用蓝色 5 秒片段，随后只替换上游节点的输出，原剪辑仍持有已采用版本。
+  await write(doc, first);
+  const [nGreen] = await placeFixtures(page, projectId, path, [green8s]);
+  const second = await read();
+  const updated = JSON.parse(second.text);
+  const green = updated.nodes.find((n: { id: string }) => n.id === nGreen).data.outputs.video.value;
+  const greenUrl = green.url;
+  const shot = updated.nodes.find((n: { id: string }) => n.id === nBlue);
+  shot.data.outputs.video.value = green;
+  shot.data.version = 2;
+  updated.nodes = updated.nodes.filter((n: { id: string }) => n.id !== nGreen);
+  await write(updated, second);
 
   const historyBefore = (await (await page.request.get("/api/asset-library/generation-history", {
     params: { projectId },
@@ -342,6 +356,7 @@ test("全屏剪辑器多轨编辑、音画联动、双剪辑器选材、版本�
 
   // 打开第 1 集全屏剪辑器，验证 1280×720 关键控件可达与真实 <video> 帧渲染
   const editor1Card = page.getByLabel("第 1 集剪辑器", { exact: true });
+  await expect(editor1Card.getByText("上游有新版本，可替换")).toBeVisible();
   await editor1Card.getByRole("button", { name: "打开剪辑器", exact: true }).click();
   const modal = page.getByRole("dialog", { name: "第 1 集剪辑器 · 全屏剪辑工作区" });
   await expect(modal).toBeVisible();
@@ -352,9 +367,19 @@ test("全屏剪辑器多轨编辑、音画联动、双剪辑器选材、版本�
   // 真实 <video> 当前仍使用已采用的 5 秒蓝色素材（未自动覆盖为 8 秒绿色）
   const stageVideo = modal.locator("video");
   await expect.poll(() => stageVideo.evaluate((v: HTMLVideoElement) => v.readyState)).toBeGreaterThan(1);
+  const frame = () => stageVideo.evaluate((video: HTMLVideoElement) => {
+    if (video.readyState < 2) return;
+    const context = document.createElement("canvas").getContext("2d")!;
+    context.drawImage(video, 0, 0);
+    const [r, g, b] = context.getImageData(40, 40, 1, 1).data;
+    const color = b > g && b > r ? "blue" : g > r && g > b ? "green" : "other";
+    return { color, durationMs: Math.round(video.duration * 1000) };
+  });
+  await expect.poll(frame).toEqual({ color: "blue", durationMs: 5000 });
 
   // 点击「采用新版本」后更新为 8 秒绿色素材
   await modal.getByRole("button", { name: /采用新版本.*镜头 A/ }).click();
+  await expect.poll(frame).toEqual({ color: "green", durationMs: 8000 });
 
   // 前移镜头 B（关联对白与字幕同步平移，BGM 保持 0s）
   await modal.getByRole("button", { name: "视频片段 镜头 B", exact: true }).click();
@@ -376,6 +401,7 @@ test("全屏剪辑器多轨编辑、音画联动、双剪辑器选材、版本�
   const savedEd1 = savedDoc.nodes.find((n: { id: string }) => n.id === "editor-1");
   expect(savedEd1.data.videoClips[0].id).toBe("clip-b");
   expect(savedEd1.data.videoClips[1].adoptedOutputUrl).toBe(greenUrl);
+  expect(savedEd1.data.videoClips[1]).toMatchObject({ adoptedVersion: 2, trimEndSec: 8, sourceDurationSec: 8 });
   expect(savedEd1.data.audioClips.find((a: { id: string }) => a.id === "voice-1").startTimeSec).toBe(1);
   expect(savedEd1.data.audioClips.find((a: { id: string }) => a.id === "bgm-1").startTimeSec).toBe(0);
   expect(savedEd1.data.subtitles[0].startTimeSec).toBe(1);

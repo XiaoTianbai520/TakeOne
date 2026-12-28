@@ -1,6 +1,6 @@
 import { chooseOption } from "./selection";
 import { createServer, type ServerResponse } from "node:http";
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { configuredMember } from "./account";
 
 const pixel = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
@@ -267,19 +267,15 @@ test("画布文生图菜单创建、浅色预览、丢失响应后按项目恢�
   }
 });
 
-test("四份候选默认第一份，卡片切换第三份后剪辑器保留原版并提示可替换", async ({ page }) => {
-  await configuredMember(page, "candidate_switch_116");
+async function withCandidateProject(
+  page: Page,
+  name: string,
+  verify: (fixture: { projectId: number; owner: number; path: string; fileId: string; revision: string; calls: number[] }) => Promise<void>,
+) {
+  const { id: owner } = await configuredMember(page, name);
   const created = await page.request.post("/api/workspaces/projects", { data: { name: "候选切换" } });
   const projectId = (await created.json()).data.id;
-  const put = async (path: string, data: string | Buffer) => {
-    await expect(await page.request.put("/api/workspaces/files/write", {
-      params: { projectId, path, exclusive: true },
-      headers: { "Content-Type": "application/octet-stream" },
-      data: Buffer.from(data),
-    })).toBeOK();
-  };
-  const candidates = [1, 2, 3, 4].map(i => ({ url: `assets/shot/c${i}.png`, mimeType: "image/png" }));
-  for (const item of candidates) await put(item.url, Buffer.from(pixel, "base64"));
+  const path = "候选.json";
   const scene = {
     toonflowCanvas: true,
     viewport: { x: 0, y: 0, zoom: 1 },
@@ -290,9 +286,11 @@ test("四份候选默认第一份，卡片切换第三份后剪辑器保留原�
         position: { x: 80, y: 120 },
         data: {
           label: "镜头 01 图片",
-          candidates,
-          selectedCandidateIndex: 0,
-          outputs: { image: { dataType: "IMAGE", value: candidates[0] } },
+          model: JSON.stringify(["shots", "still"]),
+          prompt: "海面",
+          n: 4,
+          mentions: [],
+          fileInputs: [],
         },
       },
       {
@@ -311,20 +309,143 @@ test("四份候选默认第一份，卡片切换第三份后剪辑器保留原�
       { id: "e1", source: "img1", target: "vid1", sourceHandle: "image", targetHandle: "in" },
     ],
   };
-  await put("候选.json", JSON.stringify(scene));
-  let submissions = 0;
-  page.on("request", req => { if (req.method() === "POST" && req.url().endsWith("/api/ai/media/tasks")) submissions++; });
-  await page.setViewportSize({ width: 1280, height: 720 });
-  await page.goto("/#/workspace?projectId=" + projectId);
+  const createdCanvas = await page.request.put("/api/workspaces/files/write", {
+    params: { projectId, path, exclusive: true },
+    headers: { "Content-Type": "application/octet-stream" },
+    data: Buffer.from(JSON.stringify(scene)),
+  });
+  expect(createdCanvas.status()).toBe(200);
+  const { id: fileId, revision } = (await createdCanvas.json()).data;
+  const calls: number[] = [];
+  const provider = createServer(async (req, res) => {
+    let raw = "";
+    for await (const chunk of req) raw += chunk;
+    const { n } = JSON.parse(raw);
+    calls.push(n);
+    res.setHeader("Content-Type", "application/json");
+    res.end(JSON.stringify({ images: Array(n).fill(pixel) }));
+  });
+  await new Promise<void>(resolve => provider.listen(0, "127.0.0.1", resolve));
+  try {
+    const address = provider.address();
+    if (!address || typeof address === "string") throw new Error("测试供应商启动失败");
+    const source = JSON.stringify({
+      id: "shots", label: "分镜", baseUrl: "http://127.0.0.1:" + address.port,
+      endpoints: { image: { path: "/create", b64Path: "images", body: { prompt: "{{prompt}}", n: "{{n}}" } } },
+      models: [{ id: "still", label: "底图", type: "image", mode: ["text"] }],
+    });
+    await expect(await page.request.post("/api/providers/media/add", { data: { source } })).toBeOK();
+    await verify({ projectId, owner, path, fileId, revision, calls });
+  } finally {
+    provider.closeAllConnections();
+    provider.close();
+  }
+}
 
-  await expect(page.getByText("候选 1/4")).toBeVisible();
-  await page.getByRole("button", { name: "切换至候选 3", exact: true }).click();
-  await expect(page.getByText("候选 3/4")).toBeVisible();
-  await expect(page.getByText("已保存", { exact: true })).toBeVisible();
+async function fourCandidateResults(page: Page, projectId: number, idempotencyKey: string): Promise<string[]> {
+  const lookup = async () => {
+    const task = await page.request.get("/api/ai/media/tasks/by-key", { params: { projectId, idempotencyKey } });
+    expect(task.status()).toBe(200);
+    return (await task.json()).data;
+  };
+  await expect.poll(async () => (await lookup()).status).toBe("completed");
+  const { resultFiles, resultAssets } = await lookup();
+  expect(resultFiles).toHaveLength(4);
+  expect(new Set(resultFiles).size).toBe(4);
+  const history = await page.request.get("/api/asset-library/generation-history", { params: { projectId } });
+  expect(history.status()).toBe(200);
+  const { items, total } = (await history.json()).data;
+  expect(total).toBe(4);
+  expect(items.map((item: { id: string }) => item.id).sort()).toEqual(
+    resultAssets.map((asset: { assetId: string }) => asset.assetId).sort(),
+  );
+  return resultFiles;
+}
 
-  await page.reload();
-  await expect(page.getByText("候选 3/4")).toBeVisible();
-  const saved = await (await page.request.get("/api/workspaces/files/read", { params: { projectId, path: "候选.json" } })).json();
-  expect(saved.nodes[0].data.outputs.image.value.url).toBe("assets/shot/c3.png");
-  expect(submissions).toBe(0);
+test("四份候选默认第一份，卡片切换第三份后剪辑器保留原版并提示可替换", async ({ page }) => {
+  await withCandidateProject(page, "candidate_switch_116", async ({ projectId, path, fileId, revision, calls }) => {
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await page.goto("/#/workspace?projectId=" + projectId);
+    // 手动发起一次真实的四图任务，用任务回执独立核对默认输出及切换后的文件。
+    const preview = page.waitForResponse(r => r.request().method() === "POST" && r.url().endsWith("/api/ai/media/preview"));
+    await page.getByRole("button", { name: "编辑图片生成", exact: true }).click();
+    const checked = await preview;
+    expect(checked.request().postDataJSON().canvasInput).toEqual({ path, fileId, revision, nodeId: "img1" });
+    expect(checked.status()).toBe(200);
+    const taskUrl = "/api/ai/media/tasks";
+    const [submitted] = await Promise.all([
+      page.waitForRequest(req => req.method() === "POST" && req.url().endsWith(taskUrl)),
+      page.getByRole("button", { name: "生成图片", exact: true }).click(),
+    ]);
+    const { idempotencyKey, canvasInput } = submitted.postDataJSON();
+    expect(canvasInput).toMatchObject({ path, fileId, nodeId: "img1" });
+    expect(Number(canvasInput.revision)).toBeGreaterThan(Number(revision));
+    await expect(page.getByRole("button", { name: "选择候选 1", exact: true })).toHaveAttribute("aria-pressed", "true");
+    await page.keyboard.press("Escape");
+    await expect(page.getByText("已保存", { exact: true })).toBeVisible();
+    const resultFiles = await fourCandidateResults(page, projectId, idempotencyKey);
+    const read = async () => (await page.request.get("/api/workspaces/files/read", { params: { projectId, path } })).json();
+    expect((await read()).nodes[0].data.outputs.image.value.url).toBe(resultFiles[0]);
+
+    let submissions = 0;
+    page.on("request", req => { if (req.method() === "POST" && req.url().endsWith(taskUrl)) submissions++; });
+    await page.reload();
+    await expect(page.getByText("候选 1/4")).toBeVisible();
+    await page.getByRole("button", { name: "切换至候选 3", exact: true }).click();
+    await expect(page.getByText("候选 3/4")).toBeVisible();
+    await expect(page.getByText("已保存", { exact: true })).toBeVisible();
+
+    await page.reload();
+    await expect(page.getByText("候选 3/4")).toBeVisible();
+    const saved = await read();
+    expect(saved.nodes[0].data.outputs.image.value.url).toBe(resultFiles[2]);
+    expect(submissions).toBe(0);
+    expect(calls).toEqual([4]);
+  });
+});
+
+test("四图生成接口按画布身份校验预览和提交，单次生成的四份候选全部入历史", async ({ page }) => {
+  await withCandidateProject(page, "candidate_api_116", async ({ projectId, owner, path, fileId, revision, calls }) => {
+    const previewURL = "/api/ai/media/preview";
+    const taskURL = "/api/ai/media/tasks";
+    const media = { projectId, mediaType: "image", providerId: "shots", modelId: "still", n: 4 };
+    const nodeId = "img1";
+    const input = { path, revision, nodeId };
+    const preview = (canvasInput: object) => page.request.post(previewURL, { data: { ...media, canvasInput } });
+    expect((await preview(input)).status()).toBe(400);
+    expect((await preview({ ...input, fileId: crypto.randomUUID() })).status()).toBe(409);
+    const accepted = await preview({ ...input, fileId });
+    expect(accepted.status()).toBe(200);
+    const { fields } = (await accepted.json()).data;
+    expect(fields).toMatchObject({ mode: "text", prompt: "海面" });
+
+    // 和画布客户端一样，先持久化本次任务的恢复键，再按新画布版本提交。
+    const snapshot = await page.request.get("/api/workspaces/files/read", {
+      params: { projectId, path, expectedFileId: fileId, expectedRevision: revision },
+    });
+    expect(snapshot.status()).toBe(200);
+    const canvas = await snapshot.json();
+    const idempotencyKey = crypto.randomUUID();
+    expect(canvas.nodes[0].id).toBe(nodeId);
+    canvas.nodes[0].data.generation = { owner, key: idempotencyKey };
+    const commit = await page.request.put("/api/workspaces/files/write", {
+      params: { projectId, path, expectedFileId: fileId, expectedRevision: revision },
+      data: Buffer.from(JSON.stringify(canvas)),
+    });
+    expect(commit.status()).toBe(200);
+    const saved = (await commit.json()).data;
+    expect(saved.id).toBe(fileId);
+    expect(saved.revision).not.toBe(revision);
+    const bound = { path, nodeId, revision: saved.revision };
+    const submit = (canvasInput: object) => page.request.post(taskURL, {
+      data: { ...media, ...fields, idempotencyKey, canvasInput },
+    });
+    expect((await submit(bound)).status()).toBe(400);
+    expect((await submit({ ...input, fileId })).status()).toBe(409);
+    expect((await submit({ ...bound, fileId: crypto.randomUUID() })).status()).toBe(409);
+    expect(calls).toHaveLength(0);
+    expect((await submit({ ...bound, fileId })).status()).toBe(200);
+    await fourCandidateResults(page, projectId, idempotencyKey);
+    expect(calls).toEqual([4]);
+  });
 });

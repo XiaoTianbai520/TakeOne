@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { expect, test, type Page } from "@playwright/test";
 import { configuredMember } from "./account";
+import { editableCanvas, saveNodeText } from "./canvasFixture";
 import { switchApprovalMode } from "./modelInput";
 import { placeFixtures, uploadFixture } from "./placement";
 
@@ -15,13 +16,13 @@ async function scene(page: Page, account: string) {
   const projectId = (await (await page.request.post("/api/workspaces/projects", {data:{name:"夏日"}})).json()).data.id;
   const [sourceId] = await placeFixtures(page, projectId, path, [await uploadFixture(page, projectId, "侧面.png")], true);
   const read = async () => (await page.request.get("/api/workspaces/files/read", {params:{projectId,path}})).json();
-  const write = (path: string, text: string) => page.request.put("/api/workspaces/files/write", {
-    params:{projectId,path}, data:Buffer.from(text), headers:{"Content-Type":"application/octet-stream"},
-  });
-  const doc = await read();
-  doc.nodes.push({id:"scenario",type:"textNode",position:{x:90,y:420},data:{label:"夏日",textPath:scriptPath}});
-  await expect(await write(scriptPath, story)).toBeOK();
-  await expect(await write(path, JSON.stringify(doc))).toBeOK();
+  const { doc, write } = await editableCanvas(page, projectId, path);
+  doc.nodes.push({ id: "scenario", type: "textNode", position: { x: 90, y: 420 }, data: { label: "夏日" } });
+  const source = await saveNodeText(page, await write(doc), "scenario", story);
+  const body = await page.request.post("/api/workspaces/text/read", { data: source });
+  expect(body.status()).toBe(200);
+  expect((await body.json()).data).toMatchObject({ source, text: story });
+  expect((await read()).nodes.at(-1).data.textPath).toBe(scriptPath);
   const results: string[] = [];
   const actions: (() => Action | Promise<Action>)[] = [
     () => ({name:"getCanvasNodes",args:{nodeIds:["scenario"],fields:["data"],dataKeys:["textPath"]}}),
@@ -76,11 +77,11 @@ async function scene(page: Page, account: string) {
     }]}}})).toBeOK();
     await generate();
   };
-  const start = async () => {
+  const start = async (promptText = "按夏日剧本创建夏禾主体") => {
     await configure();
     await page.goto("/#/workspace?projectId="+projectId);
     await button("打开助手").click();
-    await page.getByRole("textbox",{name:"消息",exact:true}).fill("按夏日剧本创建夏禾主体");
+    await page.getByRole("textbox",{name:"消息",exact:true}).fill(promptText);
     await button("发送消息").click();
   };
   const generate = async () => {
@@ -177,28 +178,87 @@ test("助手批次首项入队后断流，后项未提交也可恢复首项", as
   s.delays.set("/image", new Promise<void>(resolve=>release=resolve));
   try {
     s.actions.splice(0,2,()=>batch(image,voice));
-    await s.start();
+    const prompt = "请按夏日剧本生成夏禾的定妆图片和配音各一份。";
+    await s.start(prompt);
     await expect(s.button("确认生成")).toBeVisible();
-    const [provider] = (await (await page.request.get("/api/providers/media/list")).json()).data;
-    await expect(await page.request.put("/api/providers/media/save",{data:{
-      fileName:provider.fileName,revision:provider.revision,models:provider.models.filter((item:{id:string}) => item.id !== "speech"),
-    }})).toBeOK();
+    const card = page.getByRole("region", { name: "生成确认" });
+    await expect(card.getByLabel("提示词原文")).toHaveText([image.prompt, voice.prompt]);
+    expect(s.sent).toEqual([]);
+    const tasks = async () => {
+      const list = await page.request.get("/api/ai/media/tasks", { params: { projectId: s.projectId } });
+      expect(list.status()).toBe(200);
+      return (await list.json()).data.map(({ id, mediaType }: { id: string; mediaType: string }) => ({ id, mediaType }));
+    };
+    expect(await tasks()).toEqual([]);
+
+    // 审批前移除配音模型会导致整批失效，不能把这种拒绝当作离页停止。
+    const listed = await page.request.get("/api/providers/media/list");
+    expect(listed.status()).toBe(200);
+    const [provider] = (await listed.json()).data;
+    expect(provider.models).toContainEqual(expect.objectContaining({ id: "speech" }));
+    const saveModels = async (revision: string, models: { id: string }[]) => {
+      const saved = await page.request.put("/api/providers/media/save", { data: { fileName: provider.fileName, revision, models } });
+      expect(saved.status()).toBe(200);
+      return (await saved.json()).data;
+    };
+    const changed = await saveModels(provider.revision, provider.models.filter((item: { id: string }) => item.id !== "speech"));
+    await s.button("确认生成").click();
+    await expect(page.getByText(/画布或模型设置已更改/)).toBeVisible();
+    await expect(page.getByText("本轮结束")).toBeVisible();
+    expect(await tasks()).toEqual([]);
+    expect(s.sent).toEqual([]);
+
+    // 恢复模型并重新申请，断流时两项都具备派发条件。
+    const restored = await saveModels(changed.revision, provider.models);
+    expect(restored.models).toEqual(provider.models);
+    // 受控对话前两次请求分别返回批次工具和“本轮结束”。
+    s.actions[2] = () => batch(image, voice);
+    await s.button("新建对话").click();
+    await page.getByRole("textbox", { name: "消息", exact: true }).fill(prompt);
+    await s.button("发送消息").click();
+    await expect(card.getByLabel("提示词原文")).toHaveText([image.prompt, voice.prompt]);
+    expect(s.sent).toEqual([]);
+    expect(await tasks()).toEqual([]);
     // 只放行确认后的首次核对，阻断所有入队后的画布回调。
     let checks = 0;
     await page.route("**/api/agent/canvasResult", route => checks++ ? route.abort("connectionreset") : route.continue());
     await s.button("确认生成").click();
-    await expect.poll(()=>s.sent).toEqual(["/image"]);
+    await expect.poll(() => s.sent).toEqual(["/image"]);
+    await expect(s.button("停止执行")).toBeVisible();
     await page.goto("about:blank");
-    const [picture, audio] = (await s.read()).nodes.slice(-2);
+    expect(checks).toBe(1);
+    const snapshot = await s.snapshot();
+    const [picture, audio] = JSON.parse(snapshot.text).nodes.slice(-2);
+    expect(picture).toMatchObject({ type: "imageGenerationNode", data: { prompt: image.prompt } });
     expect(picture.data.generation.key).toBeTruthy();
-    const lookup = async (idempotencyKey:string) => page.request.get("/api/ai/media/tasks/by-key",{
-      params:{projectId:s.projectId,idempotencyKey},
+    expect(audio).toMatchObject({ type: "audioGenerationNode", data: { prompt: voice.prompt } });
+    expect(audio.data).not.toHaveProperty("generation");
+    const lookup = async () => {
+      const result = await page.request.get("/api/ai/media/tasks/by-key", {
+        params: { projectId: s.projectId, idempotencyKey: picture.data.generation.key },
+      });
+      expect(result.status()).toBe(200);
+      return (await result.json()).data;
+    };
+    // 后项尚未派发，不应有恢复键。按真实节点身份取结果应为 404，项目也仅有首项任务。
+    const absent = () => page.request.get("/api/ai/media/tasks/shared-result", {
+      params: { projectId: s.projectId, path, fileId: snapshot.fileId, nodeId: audio.id },
     });
-    await expect(await lookup(picture.data.generation.key)).toBeOK();
-    expect((await lookup(audio.data.generation.key)).status()).toBe(404);
+    const first = await lookup();
+    expect(first).toMatchObject({ status: "running", mediaType: "image" });
+    expect((await absent()).status()).toBe(404);
+    expect(await tasks()).toEqual([{ id: first.id, mediaType: "image" }]);
     release();
-    await page.goto("/#/workspace?projectId="+s.projectId);
-    await expect.poll(async ()=>(await s.read()).nodes.at(-2).data.outputs?.image?.value.assetId).toBeTruthy();
+    await page.goto("/#/workspace?projectId=" + s.projectId);
+    await expect.poll(async () => (await s.read()).nodes.at(-2).data.outputs?.image?.value.assetId).toBeTruthy();
+    const [recovered, draft] = (await s.read()).nodes.slice(-2);
+    expect(recovered.id).toBe(picture.id);
+    expect(draft).toEqual(audio);
+    expect(await lookup()).toMatchObject({
+      id: first.id, status: "completed", resultAssets: [{ assetId: recovered.data.outputs.image.value.assetId }],
+    });
+    expect((await absent()).status()).toBe(404);
+    expect(await tasks()).toEqual([{ id: first.id, mediaType: "image" }]);
     expect(s.sent).toEqual(["/image"]);
   } finally { release(); s.close(); }
 });

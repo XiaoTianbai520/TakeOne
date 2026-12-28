@@ -1,3 +1,4 @@
+import { textCanvas } from "./canvasFixture";
 import { createServer } from "node:http";
 import { expect, test } from "@playwright/test";
 import { configuredMember } from "./account";
@@ -7,6 +8,8 @@ test("助手交付正文与画布共用同一身份，不展示内部工作记�
   const internalNote = ".agent/plan.md";
   let sequence = 0;
   let result = "";
+  let canvasFileId = "";
+  let readBack = "";
   let names: string[] = [];
   const changes: string[] = [];
   let stale: { nodeId: string; fileId: string; revision: string } | undefined;
@@ -18,6 +21,7 @@ test("助手交付正文与画布共用同一身份，不展示内部工作记�
     if (!sequence) names = tools.map((item: { function: { name: string } }) => item.function.name);
     const id = JSON.stringify(messages).replaceAll("\\", "").match(/"node":\{[^}]*?"id":"([0-9a-f-]{36})"/)?.[1];
     if (messages.at(-1).role === "tool") result = JSON.stringify(messages.at(-1).content);
+    if (sequence === 11) readBack = result;
     if (sequence === 2 || (sequence >= 5 && sequence <= 8)) changes.push(result.replaceAll("\\", ""));
     const action = [
       { name: "addNode", args: { type: "textNode", label: "正文初稿", position: { x: 180, y: 140 } } },
@@ -30,7 +34,7 @@ test("助手交付正文与画布共用同一身份，不展示内部工作记�
       { name: "arrangeCanvas", args: {} },
       { name: "write", args: { path: internalNote, content: "内部进度记录。" } },
       { name: "getCanvasNodes", args: { nodeIds: [id], fields: ["data"], dataKeys: ["textPath"] } },
-      { name: "read", args: { path: "assets/" + id + "/content.md" } },
+      { name: "readCanvasText", args: { path: "画布1.json", canvasFileId, nodeId: id } },
       undefined,
       {
         name: "nodeTools",
@@ -108,6 +112,7 @@ test("助手交付正文与画布共用同一身份，不展示内部工作记�
     };
     await page.goto("/#/workspace?projectId=" + projectId);
     await expect(button("切换画布")).toContainText("画布1");
+    canvasFileId = (await read("画布1.json")).fileId;
     await button("打开助手").click();
     await page.getByRole("textbox", { name: "消息", exact: true }).fill("写一份正文");
     await button("发送消息").click();
@@ -126,8 +131,10 @@ test("助手交付正文与画布共用同一身份，不展示内部工作记�
         "selectNodes",
         "fitCanvas",
         "arrangeCanvas",
+        "readCanvasText",
       ]),
     );
+    expect(readBack).toContain("列车靠站。");
     expect(changes).toHaveLength(5);
     for (const change of changes) expect(change).toContain('"ok":true');
 
@@ -187,21 +194,26 @@ test("助手交付正文与画布共用同一身份，不展示内部工作记�
     await expect(script).toHaveCount(1);
     expect((await read(path)).text).toBe("列车靠站。门开了。雨停了。");
 
-    // 原正文文件被同名重建替换后，交付入口明确提示且不展示替换文件
-    await expect(
-      await page.request.delete("/api/workspaces/files/remove", {
-        data: { projectId, path, expectedFileId: original.fileId, expectedRevision: "3" },
-      }),
-    ).toBeOK();
-    await expect(
-      await page.request.put("/api/workspaces/files/write", {
-        params: { projectId, path, exclusive: true },
-        headers: { "Content-Type": "application/octet-stream" },
-        data: Buffer.from("不同文件"),
-      }),
-    ).toBeOK();
+    // 受绑定的正文不能通过独立文件接口替换。真实地在原画布上重建同名节点。
+    expect((await page.request.delete("/api/workspaces/files/remove", {
+      data: { projectId, path, expectedFileId: original.fileId, expectedRevision: "3" },
+    })).status()).toBe(404);
+    expect((await page.request.put("/api/workspaces/files/write", {
+      params: { projectId, path, expectedFileId: original.fileId, expectedRevision: "3" },
+      data: Buffer.from("不同文件"),
+    })).status()).toBe(415);
+    expect((await read(path)).text).toBe("列车靠站。门开了。雨停了。");
+    const canvas = await read("画布1.json");
+    const replacement = await textCanvas(page, projectId, {
+      path: "画布1.json", nodeId: crypto.randomUUID(), label: "夜班列车", position: nodes[0].position, text: "不同文件",
+    }, canvas);
+    expect(replacement.fileId).not.toBe(original.fileId);
+    expect(replacement.nodeId).not.toBe(nodes[0].id);
+    expect((await read("assets/" + replacement.nodeId + "/content.md")).text).toBe("不同文件");
     await script.click();
-    await expect(page.getByRole("dialog", { name: "编辑正文" }).getByRole("alert")).toBeVisible();
+    const warning = page.getByRole("dialog", { name: "编辑正文" }).getByRole("alert");
+    await expect(warning).toBeVisible();
+    await expect(warning).toContainText("无法按同名内容替代");
     await expect(editor).toBeHidden();
   } finally {
     model.close();

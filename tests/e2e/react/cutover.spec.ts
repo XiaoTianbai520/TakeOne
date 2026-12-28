@@ -2,6 +2,7 @@ import { createServer } from "node:http";
 import { expect, test, type APIResponse, type Page } from "@playwright/test";
 import { loginOrBootstrapAdmin } from "../e2eAdmin";
 import { configuredMember } from "./account";
+import { saveNodeText, unboundTextNodes } from "./canvasFixture";
 
 const projects = "/api/workspaces/projects";
 const files = "/api/workspaces/files/";
@@ -13,12 +14,16 @@ const scene = {
   toonflowCanvas: true, viewport: { x: 0, y: 0, zoom: 1 },
   nodes: [
     { id: "story", type: "textNode", position: { x: 120, y: 160 }, data: { label: "开场", textPath: script } },
-    // 只有成品，没有当时的生成输入。不得从相连的正文或私人对话补写。
-    { id: "station", type: "imageGenerationNode", position: { x: 650, y: 160 }, data: {
-      label: "车站", outputs: { image: { dataType: "IMAGE", value: { url: art, mimeType: "image/png" } } },
+    // 只有成品，没有当时的生成输入。保留原画和关联草稿，不从正文或私人对话补写提示词。
+    { id: "station", type: "imageGenerationNode", position: { x: 650, y: 160 }, data: { label: "车站" } },
+    { id: "original", type: "imageNode", position: { x: 120, y: 470 }, data: {
+      label: "车站原画", outputs: { image: { dataType: "IMAGE", value: { url: art, mimeType: "image/png" } } },
     } },
   ],
-  edges: [{ id: "link", source: "story", sourceHandle: "text", target: "station", targetHandle: "in" }],
+  edges: [
+    { id: "link", source: "story", sourceHandle: "text", target: "station", targetHandle: "in" },
+    { id: "ref", source: "original", sourceHandle: "image", target: "station", targetHandle: "in" },
+  ],
 };
 
 async function result(request: Promise<APIResponse>) {
@@ -68,17 +73,28 @@ async function prepareProject(owner: Page, username: string, endpoint: string) {
       ...target, fileName: "SKILL.md", base64: Buffer.from(source).toString("base64"),
     } })).toBeOK();
   }
-  for (const [path, data] of [[script, Buffer.from("列车进站。")], [art, image], [canvas, Buffer.from(JSON.stringify(scene))]] as const) {
-    await expect(await api.put(files + "write", {
-      params: { projectId, path, exclusive: true }, headers: { "Content-Type": "application/octet-stream" }, data,
-    })).toBeOK();
-  }
+  const put = (path: string, data: Buffer) => api.put(files + "write", {
+    params: { projectId, path, exclusive: true }, headers: { "Content-Type": "application/octet-stream" }, data,
+  });
+  expect((await put(script, Buffer.from("列车进站。"))).status()).toBe(415);
+  await expect(await put(art, image)).toBeOK();
+  const nodes = unboundTextNodes(scene.nodes);
+  // 普通原画没有生成记录，不能仅凭文件路径登记为生成结果。
+  const unverified = {
+    ...scene, edges: [scene.edges[0]],
+    nodes: [nodes[0], { ...nodes[1], data: { ...nodes[1].data, outputs: scene.nodes[2].data.outputs } }],
+  };
+  const rejected = await put(canvas, Buffer.from(JSON.stringify(unverified)));
+  expect(rejected.status()).toBe(400);
+  expect((await rejected.json()).data.code).toBe("INVALID_CANVAS_SOURCE");
+  const created = await result(put(canvas, Buffer.from(JSON.stringify({ ...scene, nodes }))));
+  const source = await saveNodeText(owner, { projectId, path: canvas, fileId: created.id, revision: created.revision }, "story", "列车进站。");
   const { file } = await result(api.post("/api/agent/create", { data: { projectId } }));
   const chat = { projectId, sessionFile: file };
   await expect(await api.post("/api/agent", { data: {
     ...chat, providerId: "local", modelId: "studio", prompt: "私人分镜意见",
   } })).toBeOK();
-  return { projectId, members, personal, shared, chat, settings };
+  return { projectId, members, personal, shared, chat, settings, source };
 }
 
 test("现行项目切换演练，双人编辑重开只改变指定正文和布局，离组撤销共享读取", async ({ page, browser }) => {
@@ -113,7 +129,7 @@ test("现行项目切换演练，双人编辑重开只改变指定正文和布�
     const owner = await configuredMember(page, "cutover_owner108");
     const peer = await configuredMember(editor, "cutover_editor108");
     const versions = await prepareWorkflow(page, admin, owner.id, endpoint);
-    const { projectId, members, personal, shared, chat, settings } = await prepareProject(page, peer.username, endpoint);
+    const { projectId, members, personal, shared, chat, settings, source } = await prepareProject(page, peer.username, endpoint);
     const get = (url: string, params = {}) => result(page.request.get(url, { params }));
     const file = (actor: Page, path: string) => actor.request.get(files + "read", { params: { projectId, path } });
     const snapshot = async () => ({
@@ -136,7 +152,12 @@ test("现行项目切换演练，双人编辑重开只改变指定正文和布�
     ]));
     expect(before.settings).toMatchObject(settings);
     expect(before.peerSettings.providers).not.toEqual(settings.providers);
-    expect(before.entries).toEqual(expect.arrayContaining([canvas, script, art]));
+    expect(before.entries).toEqual(["第一集", canvas]);
+    expect(await (await file(page, canvas)).json()).toEqual(scene);
+    expect(await (await file(page, art)).body()).toEqual(image);
+    expect(await result(page.request.post("/api/workspaces/text/read", { data: source }))).toMatchObject({
+      source, text: "列车进站。",
+    });
     expect(before.personal.content).toContain(personal.name);
     expect(before.shared.content).toContain(shared.name);
     expect(before.conversation.messages).toHaveLength(2);
@@ -145,16 +166,36 @@ test("现行项目切换演练，双人编辑重开只改变指定正文和布�
     expect(before.history.total).toBe(0);
     const stat = (path: string) => get(files + "stat", { projectId, path });
     const original = [await stat(script), await stat(canvas)];
+    expect(original[0]).toMatchObject({ id: source.fileId, revision: source.revision });
+    expect(original[1]).toMatchObject({ id: source.canvas.fileId, revision: source.canvas.revision });
     const workspace = "/#/workspace?projectId=" + projectId;
     await editor.goto(workspace);
     await editor.getByRole("button", { name: "编辑正文" }).click();
     const body = editor.getByRole("textbox", { name: "编辑文本内容" });
-    await expect(body).toHaveText("列车进站。");
     await body.press("Control+End");
+    await expect(body).toHaveText("列车进站。");
+    const editedText = "列车进站。雨停了。";
+    const saved = editor.waitForResponse(r => r.request().method() === "POST" && r.url().endsWith("/api/workspaces/text/save")
+      && r.request().postDataJSON().nodeId === source.nodeId);
     await editor.keyboard.insertText("雨停了。");
+    await expect(body).toHaveText(editedText);
     await editor.getByRole("button", { name: "关闭编辑器" }).click();
     await expect(editor.getByRole("dialog", { name: "编辑正文" })).toHaveCount(0);
-    await expect(editor.getByText("列车进站。雨停了。")).toBeVisible();
+    const receipt = await saved;
+    expect(receipt.status()).toBe(200);
+    expect(receipt.request().postDataJSON()).toMatchObject({
+      canvas: source.canvas, nodeId: source.nodeId, fileId: source.fileId, revision: source.revision, text: editedText,
+    });
+    const updated = (await receipt.json()).data;
+    expect(updated).toMatchObject({
+      kind: source.kind, canvas: { projectId, path: canvas, fileId: source.canvas.fileId },
+      nodeId: source.nodeId, fileId: source.fileId, revision: expect.stringMatching(/^\d+$/),
+    });
+    expect(updated.revision).not.toBe(source.revision);
+    expect(await result(page.request.post("/api/workspaces/text/read", { data: updated }))).toMatchObject({
+      source: updated, text: editedText,
+    });
+    await expect(editor.getByText(editedText)).toBeVisible();
     const title = editor.getByRole("heading", { name: "开场", exact: true });
     await title.hover();
     const box = (await title.boundingBox())!;
@@ -168,10 +209,11 @@ test("现行项目切换演练，双人编辑重开只改变指定正文和布�
     await editor.reload();
     await page.goto(workspace);
     for (const actor of [page, editor]) {
-      await expect(actor.getByText("列车进站。雨停了。")).toBeVisible();
+      await expect(actor.getByText(editedText)).toBeVisible();
       await expect(actor.getByLabel("开场 → 车站")).toBeVisible();
-      await expect.poll(() => actor.getByRole("img", { name: "车站" }).evaluate((el: HTMLImageElement) => el.naturalWidth)).toBe(1);
-      expect(await (await file(actor, script)).text()).toBe("列车进站。雨停了。");
+      await expect(actor.getByLabel("车站原画 → 车站")).toBeVisible();
+      await expect.poll(() => actor.getByRole("img", { name: "车站原画", exact: true }).evaluate((el: HTMLImageElement) => el.naturalWidth)).toBe(1);
+      expect(await (await file(actor, script)).text()).toBe(editedText);
       expect(await (await file(actor, art)).body()).toEqual(image);
       expect(await (await file(actor, canvas)).json()).toEqual(expected);
     }
@@ -191,6 +233,7 @@ test("现行项目切换演练，双人编辑重开只改变指定正文和布�
     await expect(await page.request.delete(members + "/" + peer.id)).toBeOK();
     for (const path of [canvas, art, script]) expect((await file(editor, path)).status()).toBe(403);
     expect((await editor.request.get("/api/skills/read", { params: shared })).status()).toBe(403);
+    expect((await editor.request.post("/api/workspaces/text/read", { data: source })).status()).toBe(403);
     expect(await (await file(page, art)).body()).toEqual(image);
     expect(calls).toEqual(["/v1/chat/completions"]);
   } finally {
