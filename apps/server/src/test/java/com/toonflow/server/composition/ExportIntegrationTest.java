@@ -306,6 +306,27 @@ class ExportIntegrationTest extends AbstractServerIntegrationTest {
     }
 
     @Test
+    void chineseCaptionsRenderDistinctStrokesInsteadOfMissingGlyphBoxes(@TempDir Path dir) throws Exception {
+        var tools = bean(FfmpegExecuteService.class).requireTools();
+        var canvas = ExportCanvas.create(creator, project, red);
+        var data = canvas.draft();
+        data.withObjectProperty("exportSettings").put("resolution", "720P").put("fps", 25);
+        data.withArray("subtitles").addObject().put("id", "line").put("startTimeSec", 0)
+                .put("durationSec", 2).put("offsetFromLinkedSec", 0).put("text", "一");
+        data.withArray("subtitles").addObject().put("id", "field").put("startTimeSec", 2)
+                .put("durationSec", 2).put("offsetFromLinkedSec", 0).put("text", "田");
+        var job = await(ok(creator.request("POST", JOBS, canvas.save().request())).get("id").asText(), "succeeded");
+        var response = download(creator, job.get("outputAssetId").asText());
+        assertThat(response.statusCode()).isEqualTo(200);
+        var movie = DecodedExport.read(tools, Files.write(dir.resolve("glyphs.mp4"), response.body()), 5);
+        int line = movie.glyphHeight(1), field = movie.glyphHeight(3);
+        System.out.printf("720P ASS 字形高度 一=%d px 田=%d px%n", line, field);
+        assertThat(line).isBetween(1, 8);
+        assertThat(field).isBetween(18, 48);
+        movie.frame(4.5, "red", false);
+    }
+
+    @Test
     void preservesLateSoundAndCaptionsAfterPictureEnds(@TempDir Path dir) throws Exception {
         var tools = bean(FfmpegExecuteService.class).requireTools();
         var media = new TimelineMedia(tools.ffmpeg(), dir);
