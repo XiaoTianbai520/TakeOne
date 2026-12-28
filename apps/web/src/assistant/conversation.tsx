@@ -215,7 +215,7 @@ function Composer({ assistant, thread }: { assistant: Assistant; thread: Thread 
   const prompt = thread.draft ?? "";
   const enclosures = thread.enclosures ?? [];
   const files = useAttachments(assistant.projectId, enclosures, next => assistant.update(thread.file, { enclosures: next }),
-    thread.running || thread.preparing);
+    thread.running || thread.preparing, thread.file);
   const editor = useContext(EditorContext);
   const ready = !!editor && !files.blocked && !thread.preparing && (prompt.trim() || enclosures.length);
   const submit = () => {

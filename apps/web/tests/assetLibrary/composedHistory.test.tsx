@@ -298,8 +298,10 @@ describe("生成历史「合成」标记与成片详情 (#120)", () => {
     // 点击定位到画布 -> 定位原 60s 节点，不创建副本
     fireEvent.click(screen.getByRole("button", { name: "定位到画布" }));
     expect(openNode).toHaveBeenCalledWith("ep1.json", "node-60s", "locate", { canvasFileId: "canvas-file-10" });
-    expect(close).toHaveBeenCalled();
-    expect(closeLibrary).toHaveBeenCalled();
+    await waitFor(() => {
+      expect(close).toHaveBeenCalled();
+      expect(closeLibrary).toHaveBeenCalled();
+    });
     expect(editor.store.getState().document.nodes).toHaveLength(countBefore);
 
     // 点击打开剪辑器 -> 打开原剪辑器当前 45s 草稿，不创建副本
@@ -455,5 +457,96 @@ describe("生成历史「合成」标记与成片详情 (#120)", () => {
         openVideoEditorId: "ed-1",
       },
     });
+  });
+
+  it("生成历史支持 origin 筛选（全部来源/模型生成/合成），卡片视频使用 /thumbnail 或 /raw 且重开弹窗保留当前页签与筛选", async () => {
+    const historyRequests: Array<Record<string, unknown>> = [];
+    const thumbComposed: GenerationHistoryItem = { ...composedItem60s, hasThumbnail: true };
+    mockRequest.mockImplementation(async (cfg: { url: string; params?: Record<string, unknown> }) => {
+      if (cfg.url === "/api/asset-library/generation-history") {
+        historyRequests.push(cfg.params ?? {});
+        const origin = cfg.params?.origin;
+        const items = origin === "composed"
+          ? [thumbComposed]
+          : origin === "generated"
+            ? [generatedItem]
+            : [thumbComposed, generatedItem];
+        return { items, total: items.length, page: 0, size: 36 };
+      }
+      return { items: [], total: 0, page: 0, size: 36 };
+    });
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const onOpenChange = vi.fn();
+    const { rerender } = render(
+      <QueryClientProvider client={qc}>
+        <LibraryModal open onOpenChange={onOpenChange} projectId={10} />
+      </QueryClientProvider>,
+    );
+
+    // 切换到「生成历史」并筛选「合成」
+    fireEvent.click(screen.getByRole("button", { name: "生成历史" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "合成" })).toBeTruthy());
+
+    // 验证缩略图与 /raw（绝不使用 /content）
+    await waitFor(() => {
+      const thumbImg = document.querySelector('img[src="/api/asset-library/assets/hist-60s/thumbnail"]');
+      expect(thumbImg).toBeTruthy();
+      const rawVideo = document.querySelector('video[src="/api/asset-library/assets/hist-gen-1/raw"]');
+      expect(rawVideo).toBeTruthy();
+      expect(document.querySelector('video[src*="/content"]')).toBeNull();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "合成" }));
+    await waitFor(() => {
+      expect(historyRequests.some(p => p.origin === "composed")).toBe(true);
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "模型生成" }));
+    await waitFor(() => {
+      expect(historyRequests.some(p => p.origin === "generated")).toBe(true);
+    });
+
+    // 关闭并再次打开（不传 initialTab），保留「生成历史」页签和「模型生成」筛选
+    rerender(
+      <QueryClientProvider client={qc}>
+        <LibraryModal open={false} onOpenChange={onOpenChange} projectId={10} />
+      </QueryClientProvider>,
+    );
+    rerender(
+      <QueryClientProvider client={qc}>
+        <LibraryModal open onOpenChange={onOpenChange} projectId={10} />
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "生成历史" }).getAttribute("aria-pressed")).toBe("true");
+      expect(screen.getByRole("button", { name: "模型生成" }).getAttribute("aria-pressed")).toBe("true");
+    });
+  });
+
+  it("定位到画布失败或返回 false 时保持详情弹窗打开并在原地展示错误提示", async () => {
+    mockRequest.mockResolvedValue(composedDetail60s);
+    const editor = makeCanvasEditor({ includeVideoNode: true, includeEditorNode: true });
+    const close = vi.fn();
+    const closeLibrary = vi.fn();
+    const openNode = vi.fn().mockRejectedValueOnce(new Error("目标画布版本冲突"));
+
+    render(wrapWithProviders(
+      <MediaDetail id="hist-60s" generated close={close} onEdited={vi.fn()} />,
+      { editor, closeLibrary, openNode },
+    ));
+
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "定位到画布" })).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "定位到画布" }));
+
+    await waitFor(() => {
+      expect(screen.getByRole("alert").textContent).toContain("目标画布版本冲突");
+    });
+    expect(close).not.toHaveBeenCalled();
+    expect(closeLibrary).not.toHaveBeenCalled();
   });
 });

@@ -346,4 +346,111 @@ NOTE 测试说明
     expect(draftAfter.videoClips[0].trimEndSec).toBe(8);
     expect(draftAfter.videoClips[0].adoptedVersion).toBe(replaceable[0].version);
   });
+
+  it("背景音乐（bgm）轨道始终独立不可关联镜头，将已关联音轨移至 bgm 时自动清除 linkedClipId（117-timeline.md）", () => {
+    const base = readEditorDraft(editorNode("ed"));
+    let draft = addClipFromSource(base, {
+      sourceNodeId: "v1", label: "镜头 1", kind: "video", ready: true, version: 1,
+      url: "assets/v1.mp4", mimeType: "video/mp4", durationSec: 5,
+    });
+    const vidId = draft.videoClips[0].id;
+    draft = addClipFromSource(draft, {
+      sourceNodeId: "a-bgm", label: "配乐", kind: "audio", ready: true, version: 1,
+      url: "assets/bgm.mp3", mimeType: "audio/mpeg", durationSec: 10,
+    }, { trackId: "bgm", startTimeSec: 1, linkedClipId: vidId });
+    const bgmClipId = draft.audioClips[0].id;
+    expect(draft.audioClips[0].linkedClipId).toBeUndefined();
+
+    // linkAudioClip 对 bgm 轨道拒绝关联并返回原草稿
+    const attempted = linkAudioClip(draft, bgmClipId, vidId);
+    expect(attempted).toBe(draft);
+    expect(attempted.audioClips[0].linkedClipId).toBeUndefined();
+
+    // 将配音轨上的已关联片段改移到 bgm 轨道时，自动解除 linkedClipId 和 offsetFromLinkedSec
+    draft = addClipFromSource(draft, {
+      sourceNodeId: "a-voice", label: "对白", kind: "audio", ready: true, version: 1,
+      url: "assets/voice.mp3", mimeType: "audio/mpeg", durationSec: 2,
+    }, { trackId: "voice", startTimeSec: 1.5, linkedClipId: vidId });
+    const voiceId = draft.audioClips[1].id;
+    expect(draft.audioClips[1].linkedClipId).toBe(vidId);
+
+    const movedToBgm = updateAudioClip(draft, voiceId, { trackId: "bgm" });
+    const bgmVoice = movedToBgm.audioClips.find(c => c.id === voiceId)!;
+    expect(bgmVoice.trackId).toBe("bgm");
+    expect(bgmVoice.linkedClipId).toBeUndefined();
+    expect(bgmVoice.offsetFromLinkedSec).toBe(0);
+  });
+
+  it("adoptSourceVersion 切换至画布持有媒体（无 assetId）时清除旧的 adoptedAssetId / assetId（117-timeline.md）", () => {
+    const draft: VideoEditorDraft = {
+      draftInitialized: true,
+      exportSettings: { resolution: "1080P", fps: 24, format: "mp4" },
+      audioTracks: [
+        { id: "voice", name: "A1 配音", kind: "voice" },
+        { id: "bgm", name: "A2 背景音乐", kind: "bgm" },
+        { id: "sfx", name: "A3 音效", kind: "sfx" },
+      ],
+      videoClips: [{
+        id: "vc-1",
+        sourceNodeId: "v1",
+        sourceName: "镜头 1",
+        adoptedVersion: 1,
+        adoptedOutputUrl: "assets/gen-v1.mp4",
+        adoptedMimeType: "video/mp4",
+        adoptedAssetId: "stale-video-asset-id",
+        trimStartSec: 0,
+        trimEndSec: 5,
+        sourceDurationSec: 5,
+        volume: 100,
+        muted: false,
+      }],
+      audioClips: [{
+        id: "ac-1",
+        trackId: "voice",
+        sourceNodeId: "a1",
+        name: "对白 1",
+        url: "assets/gen-a1.wav",
+        adoptedOutputUrl: "assets/gen-a1.wav",
+        mimeType: "audio/wav",
+        assetId: "stale-audio-asset-id",
+        adoptedVersion: 1,
+        offsetFromLinkedSec: 0,
+        startTimeSec: 0,
+        durationSec: 3,
+        volume: 100,
+        fadeInSec: 0,
+        fadeOutSec: 0,
+        muted: false,
+      }],
+      subtitles: [],
+    };
+
+    const nextVideo = adoptSourceVersion(draft, {
+      sourceNodeId: "v1",
+      label: "镜头 1",
+      kind: "video",
+      ready: true,
+      version: 2,
+      url: "assets/canvas-media/new-video",
+      mimeType: "video/mp4",
+      durationSec: 6,
+    });
+    expect(nextVideo.videoClips[0].adoptedOutputUrl).toBe("assets/canvas-media/new-video");
+    expect(nextVideo.videoClips[0].adoptedAssetId).toBeUndefined();
+    expect("adoptedAssetId" in nextVideo.videoClips[0]).toBe(false);
+
+    const nextAudio = adoptSourceVersion(nextVideo, {
+      sourceNodeId: "a1",
+      label: "对白 1",
+      kind: "audio",
+      ready: true,
+      version: 2,
+      url: "assets/canvas-media/new-audio",
+      mimeType: "audio/wav",
+      durationSec: 4,
+    });
+    expect(nextAudio.audioClips[0].url).toBe("assets/canvas-media/new-audio");
+    expect(nextAudio.audioClips[0].assetId).toBeUndefined();
+    expect("assetId" in nextAudio.audioClips[0]).toBe(false);
+  });
 });

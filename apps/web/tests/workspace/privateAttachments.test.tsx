@@ -18,6 +18,7 @@ const {
   cancelShareMock,
   uploadMediaMock,
   canvasEntriesMock,
+  requestMock,
 } = vi.hoisted(() => ({
   uploadPrivateMock: vi.fn(),
   readTextMock: vi.fn(),
@@ -26,6 +27,7 @@ const {
   cancelShareMock: vi.fn(),
   uploadMediaMock: vi.fn(),
   canvasEntriesMock: vi.fn(),
+  requestMock: vi.fn(),
 }));
 
 vi.mock("@/lib/canvasText", async importOriginal => {
@@ -52,7 +54,7 @@ vi.mock("@/projects", () => ({
 
 vi.mock("@/session", () => ({
   errorText: (err: unknown) => (err instanceof Error ? err.message : String(err)),
-  request: vi.fn(),
+  request: requestMock,
   useUser: () => ({ id: 1, username: "author", nickname: "林晓", role: "user", status: "active", helloCompleted: true }),
 }));
 
@@ -81,6 +83,7 @@ describe("私人 Markdown 附件、分享确认与助手交付", () => {
     cancelShareMock.mockReset();
     uploadMediaMock.mockReset();
     canvasEntriesMock.mockReset();
+    requestMock.mockReset();
   });
 
   afterEach(() => {
@@ -248,10 +251,133 @@ describe("私人 Markdown 附件、分享确认与助手交付", () => {
 
     const openBtn = screen.getByRole("button", { name: "打开正文 第一集剧本" });
     fireEvent.click(openBtn);
-    expect(openNode).toHaveBeenCalledWith("画布1.json", "story-1", true, expect.objectContaining({
+    expect(openNode).toHaveBeenCalledWith("画布1.json", "story-1", "script", expect.objectContaining({
       canvasFileId: "canvas-1",
       fileId: "body-1",
     }));
     expect(screen.queryByRole("button", { name: /打开文件/ })).toBeNull();
+  });
+
+  it("Delivery 支持 writeCanvasText 正文交付与 composeVideo/getComposition 的 canvasVideo 节点定位", async () => {
+    const openNode = vi.fn().mockResolvedValue(true);
+    const openFile = vi.fn();
+
+    const writeTextTool: AgentToolCall = {
+      id: "wt-1",
+      name: "writeCanvasText",
+      args: { source: { kind: "canvasText", nodeId: "story-2" }, text: "修订后正文" },
+      status: "success",
+      result: JSON.stringify(JSON.stringify({
+        label: "第二集正文",
+        delivery: {
+          kind: "canvasText",
+          canvas: { projectId: 8, path: "book.json", fileId: "canvas-8", revision: "5" },
+          nodeId: "story-2",
+          fileId: "body-2",
+          revision: "4",
+        },
+      })),
+    };
+
+    const composeTool: AgentToolCall = {
+      id: "cv-1",
+      name: "composeVideo",
+      args: { editorId: "cut-1" },
+      status: "success",
+      result: JSON.stringify(JSON.stringify({
+        success: true,
+        jobId: "11111111-1111-4111-8111-111111111111",
+        projectId: 8,
+      })),
+    };
+
+    requestMock.mockResolvedValueOnce({
+      id: "11111111-1111-4111-8111-111111111111",
+      projectId: 8,
+      status: "succeeded",
+      outputAssetId: "history-1",
+      result: {
+        assetId: "history-1",
+        exportedNodeId: "video-out-1",
+        canvasPath: "book.json",
+        canvasFileId: "canvas-8",
+        canvasRevision: "11",
+        durationMs: 4000,
+        delivery: {
+          type: "canvasVideo",
+          projectId: 8,
+          path: "book.json",
+          fileId: "canvas-8",
+          revision: "11",
+          nodeId: "video-out-1",
+          exportedNodeId: "video-out-1",
+          assetId: "history-1",
+          mimeType: "video/mp4",
+          durationMs: 4000,
+        },
+      },
+    });
+
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <OpenerContext value={{ openNode, openFile, busy: false }}>
+          <Delivery tool={writeTextTool} projectId={8} />
+          <Delivery tool={composeTool} projectId={8} />
+        </OpenerContext>
+      </QueryClientProvider>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "打开正文 第二集正文" }));
+    expect(openNode).toHaveBeenCalledWith("book.json", "story-2", "script", expect.objectContaining({
+      canvasFileId: "canvas-8",
+      fileId: "body-2",
+      revision: "4",
+    }));
+
+    const locateBtn = await screen.findByRole("button", { name: /在画布查看成片/ });
+    fireEvent.click(locateBtn);
+    expect(openNode).toHaveBeenCalledWith("book.json", "video-out-1", "locate", { canvasFileId: "canvas-8" });
+    expect(openFile).not.toHaveBeenCalled();
+  });
+
+  it("openPrivateShare 上传过程中并发移除或新增附件不会用旧闭包覆盖最新附件列表", async () => {
+    let resolveUpload!: (val: unknown) => void;
+    uploadPrivateMock.mockImplementationOnce(() => new Promise(resolve => { resolveUpload = resolve; }));
+    canvasEntriesMock.mockResolvedValue([]);
+
+    const fileA = localFile(new File(["# A\n内容"], "a.md", { type: "text/markdown" }));
+    const fileB = localFile(new File(["# B\n内容"], "b.md", { type: "text/markdown" }));
+
+    function ConcurrentHarness() {
+      const [items, setItems] = useState<Enclosure[]>([fileA]);
+      const picker = useAttachments(8, items, setItems, false, "thread-1");
+      return (
+        <div>
+          <button type="button" onClick={() => setItems(prev => [...prev, fileB])}>add-b</button>
+          <span data-testid="count">{items.length}</span>
+          {picker.chips}
+        </div>
+      );
+    }
+
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <ConcurrentHarness />
+      </QueryClientProvider>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "分享 a.md 到画布" }));
+    await waitFor(() => expect(uploadPrivateMock).toHaveBeenCalledTimes(1));
+
+    // 在上传尚未完成时新增 fileB
+    fireEvent.click(screen.getByText("add-b"));
+    expect(screen.getByTestId("count").textContent).toBe("2");
+
+    // 上传完成后不应把 fileB 覆盖丢失
+    resolveUpload({ kind: "privateMarkdown", projectId: 8, attachmentId: "att-a", revision: "1" });
+    await screen.findByRole("dialog", { name: "分享私人 Markdown 到画布" });
+    expect(screen.getByTestId("count").textContent).toBe("2");
   });
 });

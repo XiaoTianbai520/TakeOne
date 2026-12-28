@@ -155,8 +155,10 @@ export function CanvasStage({ projectId }: { projectId: number }) {
         const targetEl = event.target instanceof Element ? event.target.closest<HTMLElement>(".react-flow__node") : null;
         const dropId = targetEl?.dataset.id;
         if (!dropId) return;
+        const dropNode = document.nodes.find(n => n.id === dropId);
+        if (!dropNode) return;
         const attempt = start.handleType === "target"
-          ? { source: dropId, target: start.nodeId, sourceHandle: kind(document.nodes.find(n => n.id === dropId)!)?.output, targetHandle: start.handleId ?? "in" }
+          ? { source: dropId, target: start.nodeId, sourceHandle: kind(dropNode)?.output, targetHandle: start.handleId ?? "in" }
           : { source: start.nodeId, target: dropId, sourceHandle: start.handleId, targetHandle: "in" };
         const check = validateConnection(document, attempt);
         if (!check.valid) setConnectError(check.reason);

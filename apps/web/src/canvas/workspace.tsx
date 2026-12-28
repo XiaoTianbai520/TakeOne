@@ -2,6 +2,7 @@ import { ProjectOpener } from "../files/open";
 import { ScriptDialog } from "./script";
 import { VideoEditorModal } from "./videoEditorModal";
 import { VideoEditorPicker } from "./videoEditorPicker";
+import { abortVideoEditorExportPolls } from "./videoEditorExport";
 import { AssistantDock } from "../assistant/dock";
 import { Button } from "@heroui/react";
 import { ReactFlowProvider } from "@xyflow/react";
@@ -87,6 +88,7 @@ export default function CanvasWorkspace({ project }: { project: Project }) {
     return () => {
       window.removeEventListener("beforeunload", beforeUnload);
       document.removeEventListener("visibilitychange", flush);
+      abortVideoEditorExportPolls(editor);
       flush();
     };
   }, [editor]);
@@ -160,7 +162,7 @@ export default function CanvasWorkspace({ project }: { project: Project }) {
           const current = editor?.path === path ? editor : await load(path, expected?.canvasFileId);
           if (expected?.canvasFileId && current.fileId !== expected.canvasFileId) throw new Error("交付画布已被替换，无法按同名内容替代");
           if (expected && current === editor) await current.refreshIfSaved();
-          const mode = script === true ? "script" : script === "videoEditor" ? "videoEditor" : "locate";
+          const mode = script === true || script === "script" ? "script" : script === "videoEditor" ? "videoEditor" : "locate";
           if (nodeId) {
             if (mode === "script") current.openScript(nodeId, expected?.fileId);
             else if (mode === "videoEditor") current.openVideoEditor(nodeId);

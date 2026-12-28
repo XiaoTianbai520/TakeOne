@@ -39,17 +39,17 @@ export function useReferenceInput(node: CanvasNode, model: MediaModel | undefine
   const enabled = !!model && !!prompt.trim();
   const data = { projectId: editor.files.projectId, mediaType: model?.type,
     providerId: model?.providerId, modelId: model?.modelId, ...parameters,
-    canvasInput: { path: editor.path, revision, nodeId: node.id } };
+    canvasInput: { path: editor.path, fileId: editor.fileId, revision, nodeId: node.id } };
   const preview = useQuery({
     queryKey: ["canvasInput", id, data, model?.workflowVersionId],
     queryFn: ({signal}) => request<Preview>({url:"/api/ai/media/preview", method:"POST", data, signal}),
-    enabled: enabled && !!revision && !incoming && !waiting.waiting,
+    enabled: enabled && !!revision && !!editor.fileId && !incoming && !waiting.waiting,
     gcTime: 0,
   });
   if (waiting.waiting) return { fields: { prompt, mode: "text" }, images: [], videos: [], audios: [], frames: [], text: prompt, problem: waiting.reason };
   if (incoming) return {fields:{prompt, mode:"text"}, images:[], videos:[], audios:[], frames:[], text:prompt,
     problem:"请核对未绑定连线，添加提及或断开连线"};
-  if (enabled && revision && preview.data) {
+  if (enabled && revision && editor.fileId && preview.data) {
     if (model?.protocol === "comfyui" && preview.data.fields.revision !== model.workflowVersionId) {
       return { ...preview.data, problem: "工作流已更新，请重新打开编辑器核对版本和参数" };
     }

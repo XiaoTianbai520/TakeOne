@@ -1,14 +1,16 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ReactFlowProvider } from "@xyflow/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createEditor, EditorContext } from "@/canvas/editor";
 import type { CanvasDocument, ProjectFiles } from "@/canvas/files";
+import { AssetActions } from "@/canvas/assetActions";
 import { VideoEditorCard } from "@/canvas/videoEditorCard";
 import { InlinePromptComposer } from "@/canvas/inlinePromptComposer";
 import { Generation } from "@/canvas/generation";
 import type { MediaModel } from "@/mediaModels";
+import { queryClient as sessionQueryClient } from "@/session";
 
 vi.mock("plyr", () => ({ default: class {} }));
 
@@ -302,5 +304,200 @@ describe("Generation 卡片候选切换", () => {
     expect((updated.data?.outputs as { image: { value: { url: string } } }).image.value.url)
       .toBe("assets/img/c3.png");
     expect(mockRequest).not.toHaveBeenCalled();
+  });
+
+  it("预览与提交媒体生成任务均在 canvasInput 中携带 fileId（115-storyboard.md）", async () => {
+    sessionQueryClient.setQueryData(["session"], { id: 1, username: "director", nickname: "导演" });
+    mockRequest.mockImplementation(async (config: { url: string }) => {
+      if (config.url === "/api/ai/media/preview") {
+        return {
+          fields: { prompt: "海面推镜", mode: "text", revision: "1" },
+          images: [],
+          videos: [],
+          audios: [],
+          frames: [],
+          text: "海面推镜",
+          problem: "",
+        };
+      }
+      if (config.url === "/api/ai/media/tasks") {
+        return { taskId: "t-1" };
+      }
+      return null;
+    });
+
+    const doc: CanvasDocument = {
+      toonflowCanvas: true,
+      viewport: { x: 0, y: 0, zoom: 1 },
+      nodes: [
+        {
+          id: "vid-1",
+          type: "videoGenerationNode",
+          position: { x: 0, y: 0 },
+          data: {
+            label: "镜头 01 视频",
+            model: JSON.stringify(["studio", "clip"]),
+            prompt: "海面推镜",
+            mentions: [],
+            fileInputs: [],
+            speakers: ["hero-subject"],
+            negativePrompt: "模糊，重影",
+            seed: 42,
+            steps: 28,
+            workflowParameters: { cfg: 7.5 },
+            other: { cfg: 7.5 },
+          },
+        },
+      ],
+      edges: [],
+    };
+
+    const { wrap } = setupWorkspace(doc);
+    render(wrap(<InlinePromptComposer node={doc.nodes[0]} />));
+
+    await waitFor(() => {
+      const previewCall = mockRequest.mock.calls.find(([c]) => (c as { url?: string })?.url === "/api/ai/media/preview");
+      expect(previewCall).toBeTruthy();
+      expect((previewCall![0] as { data: { canvasInput: unknown } }).data.canvasInput).toEqual({
+        path: "episode.json",
+        fileId: "file-1",
+        revision: "1",
+        nodeId: "vid-1",
+      });
+    });
+
+    const submitBtn = screen.getByRole("button", { name: "提交视频生成" }) as HTMLButtonElement;
+    await waitFor(() => expect(submitBtn.disabled).toBe(false));
+    fireEvent.click(submitBtn);
+
+    await waitFor(() => {
+      const taskCall = mockRequest.mock.calls.find(([c]) => (c as { url?: string })?.url === "/api/ai/media/tasks");
+      expect(taskCall).toBeTruthy();
+      const payload = (taskCall![0] as { data: Record<string, unknown> }).data;
+      expect(payload.canvasInput).toEqual({
+        path: "episode.json",
+        fileId: "file-1",
+        revision: "2",
+        nodeId: "vid-1",
+      });
+      expect(payload.speakers).toEqual(["hero-subject"]);
+      expect(payload.negativePrompt).toBe("模糊，重影");
+      expect(payload.seed).toBe(42);
+      expect(payload.steps).toBe(28);
+      expect(payload.workflowParameters).toEqual({ cfg: 7.5 });
+      expect(payload.other).toEqual({ cfg: 7.5 });
+    });
+  });
+
+  it("InlinePromptComposer 在预览返回关键帧时阻断未确认提交，确认后透传 confirmedFrames", async () => {
+    sessionQueryClient.setQueryData(["session"], { id: 1, username: "director", nickname: "导演" });
+    mockRequest.mockImplementation(async (config: { url: string }) => {
+      if (config.url === "/api/ai/media/preview") {
+        return {
+          fields: { prompt: "@主角 奔跑", mode: "singleImage", revision: "1" },
+          images: [{ sourceId: "subj-1", name: "主角", file: { url: "a.mp4", mimeType: "video/mp4" }, role: "关键帧" }],
+          videos: [],
+          audios: [],
+          frames: [{ sourceId: "subj-1", sha256: "abc123", jpeg: "AAAA" }],
+          text: "@主角 奔跑",
+          problem: "",
+        };
+      }
+      if (config.url === "/api/ai/media/tasks") return { taskId: "t-2" };
+      return null;
+    });
+
+    const doc: CanvasDocument = {
+      toonflowCanvas: true,
+      viewport: { x: 0, y: 0, zoom: 1 },
+      nodes: [
+        {
+          id: "vid-kf",
+          type: "videoGenerationNode",
+          position: { x: 0, y: 0 },
+          data: {
+            label: "镜头关键帧测试",
+            model: JSON.stringify(["studio", "clip"]),
+            prompt: "主角奔跑",
+            mentions: [],
+            fileInputs: [],
+          },
+        },
+      ],
+      edges: [],
+    };
+
+    const { wrap } = setupWorkspace(doc);
+    render(wrap(<InlinePromptComposer node={doc.nodes[0]} />));
+
+    const confirmBtn = await screen.findByRole("button", { name: "确认使用关键帧" });
+    const submitBtn = screen.getByRole("button", { name: "提交视频生成" }) as HTMLButtonElement;
+    expect(submitBtn.disabled).toBe(true);
+
+    fireEvent.click(confirmBtn);
+    await waitFor(() => expect(submitBtn.disabled).toBe(false));
+
+    fireEvent.click(submitBtn);
+    await waitFor(() => {
+      const taskCall = mockRequest.mock.calls.find(([c]) => (c as { url?: string })?.url === "/api/ai/media/tasks");
+      expect(taskCall).toBeTruthy();
+      expect((taskCall![0] as { data: { confirmedFrames: unknown } }).data.confirmedFrames).toEqual([
+        { sourceId: "subj-1", sha256: "abc123" },
+      ]);
+    });
+  });
+
+  it("复制画布 textNode 时剥离 originalPath 与 originalName，避免 409 冲突（111-text.md）", async () => {
+    const written: Array<{ path: string; text: string }> = [];
+    const doc: CanvasDocument = {
+      toonflowCanvas: true,
+      viewport: { x: 0, y: 0, zoom: 1 },
+      nodes: [
+        {
+          id: "text-1",
+          type: "textNode",
+          position: { x: 0, y: 0 },
+          data: {
+            label: "导入原稿",
+            textPath: "assets/text-1/content.md",
+            originalPath: "assets/text-1/original.md",
+            originalName: "原稿.md",
+          },
+        },
+      ],
+      edges: [],
+    };
+    const files = {
+      projectId: 1,
+      isRevisionConflict: () => false,
+      acquireUrl: () => ({ url: Promise.resolve("blob:mock"), release: () => {} }),
+      async readTextSnapshot() { return { text: "# 正文", revision: "1", fileId: "body-1" }; },
+      async write(path: string, text: string) { written.push({ path, text }); },
+      async writeJsonSnapshot() { return "2"; },
+    } as unknown as ProjectFiles;
+    const editor = createEditor(files, "episode.json", {
+      document: structuredClone(doc),
+      revision: "1",
+      fileId: "file-1",
+    });
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <EditorContext value={editor}>
+          <AssetActions node={doc.nodes[0]} />
+        </EditorContext>
+      </QueryClientProvider>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "复制 导入原稿" }));
+
+    await waitFor(() => {
+      expect(editor.store.getState().document.nodes).toHaveLength(2);
+    });
+    const copy = editor.store.getState().document.nodes[1];
+    expect(copy.data?.textPath).toBe(`assets/${copy.id}/content.md`);
+    expect(copy.data?.originalPath).toBeUndefined();
+    expect(copy.data?.originalName).toBeUndefined();
+    expect(written).toEqual([{ path: `assets/${copy.id}/content.md`, text: "# 正文" }]);
   });
 });

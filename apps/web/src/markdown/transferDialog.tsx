@@ -59,6 +59,7 @@ export function TextTransferDialog({
   const headings = useMemo(() => parseHeadings(fullText), [fullText]);
 
   const [scopeKey, setScopeKey] = useState<string>(defaultRange ? "default" : "full");
+  const [chapterQuery, setChapterQuery] = useState("");
   const [label, setLabel] = useState(defaultLabel);
   const [projectId, setProjectId] = useState<number>(currentProjectId);
   const [selectedCanvas, setSelectedCanvas] = useState<{ path: string; id: string; revision: string } | undefined>(() => {
@@ -77,6 +78,12 @@ export function TextTransferDialog({
     enabled: mode !== "split" && !!projectId,
     queryFn: ({ signal }) => canvasEntries(projectFiles(projectId, user.id), signal),
   });
+
+  const filteredHeadings = useMemo(() => {
+    const term = chapterQuery.trim().toLowerCase();
+    if (!term) return headings;
+    return headings.filter(heading => heading.text.toLowerCase().includes(term));
+  }, [headings, chapterQuery]);
 
   const activeRange: TextRange | undefined = useMemo(() => {
     if (scopeKey === "full") return undefined;
@@ -257,8 +264,22 @@ export function TextTransferDialog({
                 </TextField>
 
                 <div className="space-y-2">
-                  <p className="text-xs font-medium text-muted">内容范围：{activeScopeDescription}</p>
-                  <div className="flex flex-wrap gap-1.5" role="group" aria-label="选择内容范围">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-xs font-medium text-muted">内容范围：{activeScopeDescription}</p>
+                    {headings.length > 0 && (
+                      <span className="shrink-0 text-[11px] text-muted">共 {headings.length} 章</span>
+                    )}
+                  </div>
+                  {headings.length > 6 && (
+                    <TextField
+                      aria-label="筛选章节"
+                      isDisabled={busy}
+                      value={chapterQuery}
+                      onChange={setChapterQuery}>
+                      <Input placeholder="输入关键词筛选章节…" className="h-8 text-xs" />
+                    </TextField>
+                  )}
+                  <div className="flex max-h-44 flex-wrap gap-1.5 overflow-y-auto pr-1" role="group" aria-label="选择内容范围">
                     {defaultRange && (
                       <Button
                         size="sm"
@@ -277,7 +298,7 @@ export function TextTransferDialog({
                       onPress={() => setScopeKey("full")}>
                       全文
                     </Button>
-                    {headings.slice(0, 12).map(heading => (
+                    {filteredHeadings.map(heading => (
                       <Button
                         key={heading.id}
                         size="sm"
@@ -288,6 +309,9 @@ export function TextTransferDialog({
                         {heading.text}
                       </Button>
                     ))}
+                    {chapterQuery.trim() && filteredHeadings.length === 0 && (
+                      <p className="w-full py-1 text-xs text-muted">未找到匹配章节</p>
+                    )}
                   </div>
                 </div>
 

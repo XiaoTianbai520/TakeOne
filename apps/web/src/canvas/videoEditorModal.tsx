@@ -77,6 +77,25 @@ type Selection =
   | { kind: "subtitle"; id: string }
   | null;
 
+const MAX_SUBTITLE_BYTES = 5 * 1024 * 1024;
+const FOCUSABLE_SELECTOR = [
+  "button:not([disabled])",
+  "[href]",
+  'input:not([disabled]):not([type="hidden"])',
+  "select:not([disabled])",
+  "textarea:not([disabled])",
+  '[tabindex]:not([tabindex="-1"])',
+].join(",");
+
+function getFocusableElements(container: HTMLElement | null): HTMLElement[] {
+  if (!container) return [];
+  return Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(el => {
+    if (el.hasAttribute("hidden") || el.getAttribute("aria-hidden") === "true") return false;
+    const style = window.getComputedStyle(el);
+    return style.display !== "none" && style.visibility !== "hidden";
+  });
+}
+
 export type VideoEditorModalProps = {
   onExportToCanvas?: (editorId: string, draft: VideoEditorDraft) => void;
   onReloadConflict?: () => void;
@@ -195,8 +214,26 @@ export function VideoEditorModal({ onExportToCanvas, onReloadConflict }: VideoEd
   const [notice, setNotice] = useState("");
   const exportState = useVideoEditorExport(editor, editorId);
   const exportBusy = exportState.phase === "submitting" || exportState.phase === "queued" || exportState.phase === "running";
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
   const subtitleInputRef = useRef<HTMLInputElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const modalOpen = Boolean(editorId && editorNode);
+
+  // 打开全屏剪辑器时记录并捕获焦点，关闭时将焦点归还触发控件
+  useEffect(() => {
+    if (!modalOpen) return;
+    previousFocusRef.current = window.document.activeElement instanceof HTMLElement ? window.document.activeElement : null;
+    const focusables = getFocusableElements(dialogRef.current);
+    (focusables[0] ?? dialogRef.current)?.focus();
+    return () => {
+      const target = previousFocusRef.current;
+      previousFocusRef.current = null;
+      if (target && target.isConnected) {
+        target.focus();
+      }
+    };
+  }, [modalOpen]);
 
   const totalDuration = useMemo(
     () => Math.max(1, draft ? computeDraftDuration(draft) : 1),
@@ -281,11 +318,33 @@ export function VideoEditorModal({ onExportToCanvas, onReloadConflict }: VideoEd
     }
   }, [activeVideoSrc, playback.video, playing, scrubToken]);
 
-  // 弹窗内键盘快捷键：Esc 返回画布（无子弹窗时）、Space 播放/暂停、Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y 撤销重做
+  // 弹窗内键盘快捷键：Tab/Shift+Tab 焦点捕获、Esc 返回画布（无子弹窗时）、Space 播放/暂停、Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y 撤销重做
   useEffect(() => {
     if (!editorId || !editorNode) return;
     function onKeyDown(event: KeyboardEvent) {
       if (pickerOpen || event.defaultPrevented) return;
+      if (event.key === "Tab") {
+        const container = dialogRef.current;
+        const focusables = getFocusableElements(container);
+        if (focusables.length === 0) {
+          event.preventDefault();
+          container?.focus();
+          return;
+        }
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        const active = window.document.activeElement as HTMLElement | null;
+        if (event.shiftKey) {
+          if (!active || !container?.contains(active) || active === first || active === container) {
+            event.preventDefault();
+            last.focus();
+          }
+        } else if (!active || !container?.contains(active) || active === last) {
+          event.preventDefault();
+          first.focus();
+        }
+        return;
+      }
       const inField = event.target instanceof Element && event.target.closest("input,textarea,[contenteditable]");
       if (event.key === "Escape") {
         event.preventDefault();
@@ -394,7 +453,17 @@ export function VideoEditorModal({ onExportToCanvas, onReloadConflict }: VideoEd
       setNotice("仅支持导入 .srt 或 .vtt 字幕文件");
       return;
     }
-    const content = await file.text();
+    if (file.size > MAX_SUBTITLE_BYTES) {
+      setNotice("字幕文件不能超过 5 MB");
+      return;
+    }
+    let content = "";
+    try {
+      content = await file.text();
+    } catch {
+      setNotice("读取字幕文件失败，请检查文件编码后重试");
+      return;
+    }
     let addedCount = 0;
     commitDraft(curr => {
       const before = curr.subtitles.length;
@@ -428,6 +497,9 @@ export function VideoEditorModal({ onExportToCanvas, onReloadConflict }: VideoEd
 
   const selVideo = selected?.kind === "video" ? currentDraft.videoClips.find(c => c.id === selected.id) : undefined;
   const selAudio = selected?.kind === "audio" ? currentDraft.audioClips.find(a => a.id === selected.id) : undefined;
+  const selAudioIsBgm = selAudio
+    ? currentDraft.audioTracks.some(track => track.id === selAudio.trackId && track.kind === "bgm")
+    : false;
   const selSub = selected?.kind === "subtitle" ? currentDraft.subtitles.find(s => s.id === selected.id) : undefined;
 
   const pct = (sec: number) => `${Math.max(0, Math.min(100, (sec / totalDuration) * 100))}%`;
@@ -437,10 +509,12 @@ export function VideoEditorModal({ onExportToCanvas, onReloadConflict }: VideoEd
 
   return (
     <div
+      ref={dialogRef}
+      tabIndex={-1}
       role="dialog"
       aria-modal="true"
       aria-label={`${editorTitle} · 全屏剪辑工作区`}
-      className="fixed inset-0 z-50 flex h-screen w-screen flex-col overflow-hidden bg-background text-foreground"
+      className="fixed inset-0 z-50 flex h-screen w-screen flex-col overflow-hidden bg-background text-foreground outline-none"
     >
       {/* 顶栏 */}
       <header className="flex h-[54px] shrink-0 items-center justify-between gap-2 border-b border-border bg-surface px-3">
@@ -601,7 +675,7 @@ export function VideoEditorModal({ onExportToCanvas, onReloadConflict }: VideoEd
       )}
       {exportState.phase === "succeeded" && (
         <div role="status" aria-label="导出成片完成" className="flex shrink-0 items-center justify-between gap-3 border-b border-border bg-surface px-4 py-2 text-xs text-foreground">
-          <span>成片已导出到画布，并收录至「生成历史 → 视频」（合成）。</span>
+          <span>{exportState.statusMessage || "成片已导出到画布，并收录至「生成历史 → 视频」（合成）。"}</span>
           <div className="flex shrink-0 items-center gap-1.5">
             {exportState.exportedNodeId && (
               <Button size="sm" variant="secondary" aria-label="查看画布成片" onPress={handleViewExportedNode}>
@@ -720,7 +794,7 @@ export function VideoEditorModal({ onExportToCanvas, onReloadConflict }: VideoEd
                 }}
               />
             ) : (
-              <div className="flex flex-col items-center gap-1 text-center text-xs text-muted">
+              <div className="flex flex-col items-center gap-1 text-center text-xs text-white/80">
                 <Film size={24} />
                 <span>{currentDraft.videoClips.length ? "正在加载预览媒体…" : "时间轴暂无视频片段，请从左侧接入"}</span>
               </div>
@@ -950,47 +1024,55 @@ export function VideoEditorModal({ onExportToCanvas, onReloadConflict }: VideoEd
                 </Select>
 
                 <div className="space-y-1.5 rounded-lg border border-border bg-background p-2">
-                  <div className="text-[11px] text-muted">
-                    {selAudio.linkedClipId
-                      ? "已关联镜头：移动镜头时同步平移"
-                      : "独立音轨：固定在时间轴位置，不随镜头移动"}
-                  </div>
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    className="w-full"
-                    aria-label={selAudio.linkedClipId ? "解除镜头关联" : "关联到镜头"}
-                    isDisabled={!selAudio.linkedClipId && currentDraft.videoClips.length === 0}
-                    onPress={() => commitDraft(curr => linkAudioClip(
-                      curr,
-                      selAudio.id,
-                      selAudio.linkedClipId ? undefined : curr.videoClips[0]?.id,
-                    ))}
-                  >
-                    {selAudio.linkedClipId ? <><Link2Off size={13} />解除镜头关联</> : <><Link2 size={13} />关联到镜头</>}
-                  </Button>
-                  {selAudio.linkedClipId && currentDraft.videoClips.length > 1 && (
-                    <Select
-                      aria-label="选择关联镜头"
-                      value={selAudio.linkedClipId}
-                      onChange={value => {
-                        if (typeof value === "string") {
-                          commitDraft(curr => linkAudioClip(curr, selAudio.id, value));
-                        }
-                      }}
-                    >
-                      <Select.Trigger className="h-8 text-xs">
-                        <Select.Value />
-                        <Select.Indicator />
-                      </Select.Trigger>
-                      <Select.Popover>
-                        <ListBox>
-                          {currentDraft.videoClips.map(vc => (
-                            <ListBox.Item key={vc.id} id={vc.id} textValue={vc.sourceName}>{vc.sourceName}</ListBox.Item>
-                          ))}
-                        </ListBox>
-                      </Select.Popover>
-                    </Select>
+                  {selAudioIsBgm ? (
+                    <div className="text-[11px] text-muted">
+                      背景音乐始终独立，不跟随镜头移动
+                    </div>
+                  ) : (
+                    <>
+                      <div className="text-[11px] text-muted">
+                        {selAudio.linkedClipId
+                          ? "已关联镜头：移动镜头时同步平移"
+                          : "独立音轨：固定在时间轴位置，不随镜头移动"}
+                      </div>
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        className="w-full"
+                        aria-label={selAudio.linkedClipId ? "解除镜头关联" : "关联到镜头"}
+                        isDisabled={!selAudio.linkedClipId && currentDraft.videoClips.length === 0}
+                        onPress={() => commitDraft(curr => linkAudioClip(
+                          curr,
+                          selAudio.id,
+                          selAudio.linkedClipId ? undefined : curr.videoClips[0]?.id,
+                        ))}
+                      >
+                        {selAudio.linkedClipId ? <><Link2Off size={13} />解除镜头关联</> : <><Link2 size={13} />关联到镜头</>}
+                      </Button>
+                      {selAudio.linkedClipId && currentDraft.videoClips.length > 1 && (
+                        <Select
+                          aria-label="选择关联镜头"
+                          value={selAudio.linkedClipId}
+                          onChange={value => {
+                            if (typeof value === "string") {
+                              commitDraft(curr => linkAudioClip(curr, selAudio.id, value));
+                            }
+                          }}
+                        >
+                          <Select.Trigger className="h-8 text-xs">
+                            <Select.Value />
+                            <Select.Indicator />
+                          </Select.Trigger>
+                          <Select.Popover>
+                            <ListBox>
+                              {currentDraft.videoClips.map(vc => (
+                                <ListBox.Item key={vc.id} id={vc.id} textValue={vc.sourceName}>{vc.sourceName}</ListBox.Item>
+                              ))}
+                            </ListBox>
+                          </Select.Popover>
+                        </Select>
+                      )}
+                    </>
                   )}
                 </div>
 

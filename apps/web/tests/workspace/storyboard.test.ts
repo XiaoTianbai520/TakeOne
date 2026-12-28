@@ -239,11 +239,32 @@ describe("多候选切换、已提交固定与剪辑器版本提示", () => {
 });
 
 describe("合成视频来源识别", () => {
-  it("识别直接导出和从历史重新添加的合成视频节点", () => {
+  it("仅依据规范字段 data.origin === 'composed' 识别合成视频节点（ADR 0008）", () => {
     expect(isComposedVideo({ id: "v1", type: "videoNode", position: { x: 0, y: 0 }, data: { origin: "composed" } })).toBe(true);
-    expect(isComposedVideo({ id: "v2", type: "videoNode", position: { x: 0, y: 0 }, data: { source: "composed" } })).toBe(true);
-    expect(isComposedVideo({ id: "v3", type: "videoNode", position: { x: 0, y: 0 }, data: { composedFromEditorId: "cut-1" } })).toBe(true);
+    expect(isComposedVideo({ id: "v2", type: "videoNode", position: { x: 0, y: 0 }, data: { source: "composed" } })).toBe(false);
+    expect(isComposedVideo({ id: "v3", type: "videoNode", position: { x: 0, y: 0 }, data: { composedFromEditorId: "cut-1" } })).toBe(false);
+    expect(isComposedVideo({ id: "v3b", type: "videoNode", position: { x: 0, y: 0 }, data: { exportJobId: "job-1" } })).toBe(false);
     expect(isComposedVideo({ id: "v4", type: "videoNode", position: { x: 0, y: 0 }, data: { label: "普通视频" } })).toBe(false);
     expect(isComposedVideo({ id: "vg1", type: "videoGenerationNode", position: { x: 0, y: 0 }, data: { origin: "composed" } })).toBe(false);
+  });
+
+  it("editorConnectedInputs 仅读取规范字段 adoptedOutputUrl，不回退旧别名 adoptedUrl", () => {
+    const doc = baseDoc(
+      [
+        {
+          id: "v1", type: "videoNode", position: { x: 0, y: 0 },
+          data: { outputs: { video: { dataType: "VIDEO", value: { url: "assets/v1/new.mp4", mimeType: "video/mp4" } } } },
+        },
+        {
+          id: "cut", type: "videoEditorNode", position: { x: 300, y: 0 },
+          data: {
+            videoClips: [{ id: "c1", sourceNodeId: "v1", adoptedUrl: "assets/v1/old.mp4" }],
+          },
+        },
+      ],
+      [{ id: "e1", source: "v1", target: "cut", sourceHandle: "video", targetHandle: "in" }],
+    );
+    const inputs = editorConnectedInputs(doc, "cut");
+    expect(inputs[0].adoptedMismatch).toBe(false);
   });
 });

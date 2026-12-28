@@ -99,7 +99,7 @@ test("对话合成固定分镜与配音，交付和项目文件均可重开播�
     expect(completed.inputs[0].sourceCanvasId).toBe(first.fileId);
     const delivery = button("打开成片 "+movie);
     await delivery.click();
-    const preview = page.getByRole("dialog",{name:"预览项目文件"});
+    const preview = page.getByRole("dialog",{name:"预览交付媒体"});
     const video = preview.locator("video");
     await expect.poll(() => video.evaluate((v:HTMLVideoElement)=>v.readyState)).toBeGreaterThan(1);
     const colorAt = async (seconds:number) => video.evaluate(async (v:HTMLVideoElement,time)=>{
@@ -126,13 +126,13 @@ test("对话合成固定分镜与配音，交付和项目文件均可重开播�
     expect(completed.request.canvas).toEqual({id:first.fileId,revision:before.revision});
     await button("关闭预览").click();
     await page.reload();
-    await button("快速打开").click();
-    await button("打开 "+movie).click();
+    await button("打开助手").click();
+    await expect(delivery).toBeVisible();
+    await delivery.click();
     await expect.poll(() => video.evaluate((v:HTMLVideoElement)=>v.readyState)).toBeGreaterThan(1);
     const url = (await preview.getByRole("link",{name:"下载"}).getAttribute("href"))!;
     expect(await (await page.request.get(url)).body()).toEqual(bytes);
     await button("关闭预览").click();
-    await button("打开助手").click();
     await expect(delivery).toBeVisible();
     const members = "/api/workspaces/projects/"+projectId+"/members";
     const guest = await configuredMember(other,"movie_guest_107");
@@ -341,7 +341,7 @@ test("全屏剪辑器多轨编辑、音画联动、双剪辑器选材、版本�
   await expect(page.getByText("第 1 集剪辑器")).toBeVisible();
 
   // 打开第 1 集全屏剪辑器，验证 1280×720 关键控件可达与真实 <video> 帧渲染
-  const editor1Card = page.locator(".react-flow__node", { hasText: "第 1 集剪辑器" });
+  const editor1Card = page.getByLabel("第 1 集剪辑器", { exact: true });
   await editor1Card.getByRole("button", { name: "打开剪辑器", exact: true }).click();
   const modal = page.getByRole("dialog", { name: "第 1 集剪辑器 · 全屏剪辑工作区" });
   await expect(modal).toBeVisible();
@@ -381,7 +381,7 @@ test("全屏剪辑器多轨编辑、音画联动、双剪辑器选材、版本�
   expect(savedEd1.data.subtitles[0].startTimeSec).toBe(1);
 
   // 从第 2 集剪辑器定向选材：仅连接给第 2 集，不影响第 1 集
-  const editor2Card = page.locator(".react-flow__node", { hasText: "第 2 集剪辑器" });
+  const editor2Card = page.getByLabel("第 2 集剪辑器", { exact: true });
   await editor2Card.getByRole("button", { name: "选材", exact: true }).click();
   const picker = page.getByRole("dialog", { name: "剪辑器选材" });
   await expect(picker).toBeVisible();
@@ -475,6 +475,22 @@ test("导出 60s 与 45s 成片及重试去重、生成历史合成详情、独�
     submittedKeys.push(body.idempotencyKey);
 
     if (composeAttempt === 1) {
+      const latest = await read();
+      const latestDoc = JSON.parse(latest.text);
+      latestDoc.nodes.push({
+        id: "node-composed-60s",
+        type: "videoNode",
+        position: { x: 840, y: 120 },
+        data: {
+          label: "第一集剪辑器 · 成片",
+          origin: "composed",
+          composedFromEditorId: "ed-export",
+          exportJobId: "job-60s",
+          outputs: { video: { dataType: "VIDEO", value: { url: srcUrl, mimeType: "video/mp4", durationMs: 60000 } } },
+        },
+      });
+      await write(latestDoc, latest.revision);
+      const afterWrite = await read();
       const item = {
         id: "comp-60s",
         version: 1,
@@ -525,8 +541,9 @@ test("导出 60s 与 45s 成片及重试去重、生成历史合成详情、独�
             result: {
               assetId: "comp-60s",
               exportedNodeId: "node-composed-60s",
-              url: srcUrl,
-              mimeType: "video/mp4",
+              canvasPath,
+              canvasFileId: snap.fileId,
+              canvasRevision: afterWrite.revision,
               durationMs: 60000,
               width: 1920,
               height: 1080,
@@ -545,6 +562,24 @@ test("导出 60s 与 45s 成片及重试去重、生成历史合成详情、独�
         },
       });
     }
+    const latest45 = await read();
+    const latestDoc45 = JSON.parse(latest45.text);
+    if (!latestDoc45.nodes.some((n: { id: string }) => n.id === "node-composed-45s")) {
+      latestDoc45.nodes.push({
+        id: "node-composed-45s",
+        type: "videoNode",
+        position: { x: 840, y: 400 },
+        data: {
+          label: "第一集剪辑器 · 成片 1",
+          origin: "composed",
+          composedFromEditorId: "ed-export",
+          exportJobId: "job-45s",
+          outputs: { video: { dataType: "VIDEO", value: { url: srcUrl, mimeType: "video/mp4", durationMs: 45000 } } },
+        },
+      });
+      await write(latestDoc45, latest45.revision);
+    }
+    const afterWrite45 = await read();
     const item45 = {
       id: "comp-45s",
       version: 1,
@@ -598,8 +633,9 @@ test("导出 60s 与 45s 成片及重试去重、生成历史合成详情、独�
           result: {
             assetId: "comp-45s",
             exportedNodeId: "node-composed-45s",
-            url: srcUrl,
-            mimeType: "video/mp4",
+            canvasPath,
+            canvasFileId: snap.fileId,
+            canvasRevision: afterWrite45.revision,
             durationMs: 45000,
             width: 1920,
             height: 1080,
@@ -633,7 +669,7 @@ test("导出 60s 与 45s 成片及重试去重、生成历史合成详情、独�
   const other = await browser.newPage();
   try {
     await page.goto("/#/workspace?projectId=" + projectId);
-    const editorCard = page.locator(".react-flow__node", { hasText: "第一集剪辑器" });
+    const editorCard = page.getByLabel("第一集剪辑器", { exact: true });
     await expect(editorCard).toBeVisible();
     await editorCard.getByRole("button", { name: "打开剪辑器", exact: true }).click();
     const modal = page.getByRole("dialog", { name: "第一集剪辑器 · 全屏剪辑工作区" });
@@ -654,7 +690,7 @@ test("导出 60s 与 45s 成片及重试去重、生成历史合成详情、独�
 
     // 返回画布核对新增 2 个独立合成视频节点
     await modal.getByRole("button", { name: "返回画布", exact: true }).click();
-    await expect(page.locator(".react-flow__node", { hasText: "第一集剪辑器 · 成片" })).toHaveCount(2);
+    await expect(page.getByLabel(/^第一集剪辑器 · 成片/)).toHaveCount(2);
 
     // 3. 在生成历史 → 视频查看「合成」徽章与成片详情（不含模型/提示词/恢复草稿）
     await page.getByRole("button", { name: "素材库", exact: true }).click();
@@ -679,7 +715,7 @@ test("导出 60s 与 45s 成片及重试去重、生成历史合成详情、独�
     await page.getByRole("button", { name: "返回画布", exact: true }).click();
 
     // 5. 选中直接导出的成片节点，验证标准生成提示词面板（含「合成」、空提示词、无自动提交）
-    const exportedNode = page.locator(".react-flow__node", { hasText: "第一集剪辑器 · 成片 1" });
+    const exportedNode = page.getByLabel("第一集剪辑器 · 成片 1", { exact: true });
     await exportedNode.click();
     const promptBox = page.getByLabel("视频提示词");
     await expect(promptBox).toBeVisible();

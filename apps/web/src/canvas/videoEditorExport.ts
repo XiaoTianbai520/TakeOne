@@ -1,8 +1,5 @@
 import { createStore, useStore } from "zustand";
-import { errorText, queryClient, request } from "../session";
-import { assetUrl } from "../library/upload";
-import { nextAssetName } from "./assetActions";
-import { getNodeOutputMedia, isComposedVideo } from "./connections";
+import { errorText, queryClient, request, type AuthUser } from "../session";
 import type { CanvasEditor } from "./editor";
 import type { CanvasDocument, CanvasNode } from "./files";
 import { label } from "./node";
@@ -16,41 +13,19 @@ import {
 
 export type CompositionJobStatus = "queued" | "running" | "succeeded" | "failed" | "cancelled";
 
-export type CompositionJobDelivery = {
-  type?: string;
-  projectId?: number;
-  path?: string;
-  fileId?: string;
-  revision?: string;
-  canvasPath?: string;
-  canvasFileId?: string;
-  canvasRevision?: string;
-  exportedNodeId?: string;
-  videoPath?: string;
-  url?: string;
-  mimeType?: string;
-  durationMs?: number;
-  assetId?: string;
-};
-
 export type CompositionJobResult = {
   assetId?: string;
-  format?: string;
+  exportedNodeId?: string;
+  canvasRevision?: string;
+  canvasPath?: string;
+  canvasFileId?: string;
+  durationMs?: number;
   width?: number;
   height?: number;
   fps?: number;
-  durationMs?: number;
+  format?: string;
   sizeBytes?: number;
-  sha256?: string;
   hasThumbnail?: boolean;
-  hasPreview?: boolean;
-  exportedNodeId?: string;
-  canvasPath?: string;
-  canvasFileId?: string;
-  canvasRevision?: string;
-  url?: string;
-  mimeType?: string;
-  delivery?: CompositionJobDelivery;
 };
 
 export type CompositionJobView = {
@@ -63,15 +38,6 @@ export type CompositionJobView = {
   idempotencyKey?: string | null;
   outputAssetId?: string | null;
   result?: CompositionJobResult | null;
-  outputAsset?: {
-    id: string;
-    displayName?: string;
-    mimeType?: string;
-    durationMs?: number | null;
-    width?: number | null;
-    height?: number | null;
-    sizeBytes?: number;
-  } | null;
   createdAt?: string;
   startedAt?: string | null;
   finishedAt?: string | null;
@@ -139,16 +105,16 @@ export type VideoEditorExportEntry = {
   jobId?: string;
   idempotencyKey?: string;
   payload?: CompositionExportPayload;
-  editorPosition?: { x: number; y: number };
-  editorLabel?: string;
   exportedNodeId?: string;
   outputAssetId?: string;
+  statusMessage?: string;
   error?: string;
   cancelling?: boolean;
   runToken: number;
 };
 
 const IDLE_ENTRY: VideoEditorExportEntry = { phase: "idle", runToken: 0 };
+const PENDING_RELOAD_MESSAGE = "成片已导出到画布，请先保存或刷新画布后查看";
 
 const RESOLUTION_DIMENSIONS: Record<ExportResolution, { width: number; height: number }> = {
   "1080P": { width: 1920, height: 1080 },
@@ -158,6 +124,14 @@ const RESOLUTION_DIMENSIONS: Record<ExportResolution, { width: number; height: n
 function secToMs(sec: number): number {
   if (!Number.isFinite(sec) || sec <= 0) return 0;
   return Math.round(sec * 1000);
+}
+
+function activeUserId(explicit?: number): number | undefined {
+  if (explicit !== undefined) return explicit;
+  if (typeof queryClient?.getQueryData === "function") {
+    return queryClient.getQueryData<AuthUser>(["session"])?.id;
+  }
+  return undefined;
 }
 
 export function buildCompositionExportPayload(input: {
@@ -260,8 +234,12 @@ export function cancelCompositionExportJob(jobId: string, signal?: AbortSignal) 
   });
 }
 
-function storeKey(editor: CanvasEditor, editorId: string): string {
-  return `${editor.files.projectId}:${editor.path}:${editorId}`;
+function storePrefix(editor: CanvasEditor, userId?: number): string {
+  return `${activeUserId(userId) ?? "anon"}:${editor.files.projectId}:${editor.fileId ?? ""}:${editor.path}:`;
+}
+
+function storeKey(editor: CanvasEditor, editorId: string, userId?: number): string {
+  return `${storePrefix(editor, userId)}${editorId}`;
 }
 
 type ExportStoreState = {
@@ -270,6 +248,18 @@ type ExportStoreState = {
 
 const exportStore = createStore<ExportStoreState>(() => ({ entries: {} }));
 const activePolls = new Map<string, AbortController>();
+
+let trackedSessionUserId: number | null | undefined;
+if (typeof queryClient?.getQueryCache === "function") {
+  queryClient.getQueryCache().subscribe(event => {
+    if (event.query.queryKey[0] !== "session") return;
+    const nextUserId = activeUserId() ?? null;
+    if (trackedSessionUserId !== undefined && trackedSessionUserId !== nextUserId) {
+      resetVideoEditorExportStore();
+    }
+    trackedSessionUserId = nextUserId;
+  });
+}
 
 function setEntry(key: string, entry: VideoEditorExportEntry) {
   exportStore.setState(state => ({
@@ -281,13 +271,28 @@ function getEntry(key: string): VideoEditorExportEntry {
   return exportStore.getState().entries[key] ?? IDLE_ENTRY;
 }
 
-export function getVideoEditorExportState(editor: CanvasEditor, editorId: string): VideoEditorExportEntry {
-  return getEntry(storeKey(editor, editorId));
+export function getVideoEditorExportState(editor: CanvasEditor, editorId: string, userId?: number): VideoEditorExportEntry {
+  return getEntry(storeKey(editor, editorId, userId));
 }
 
-export function useVideoEditorExport(editor: CanvasEditor | null, editorId?: string): VideoEditorExportEntry {
-  const key = editor && editorId ? storeKey(editor, editorId) : "";
+export function useVideoEditorExport(editor: CanvasEditor | null, editorId?: string, userId?: number): VideoEditorExportEntry {
+  const key = editor && editorId ? storeKey(editor, editorId, userId) : "";
   return useStore(exportStore, state => (key ? state.entries[key] ?? IDLE_ENTRY : IDLE_ENTRY));
+}
+
+export function abortVideoEditorExportPolls(editor?: CanvasEditor) {
+  if (!editor) {
+    for (const controller of activePolls.values()) controller.abort();
+    activePolls.clear();
+    return;
+  }
+  const needle = `:${editor.files.projectId}:${editor.fileId ?? ""}:${editor.path}:`;
+  for (const [key, controller] of activePolls) {
+    if (key.includes(needle)) {
+      controller.abort();
+      activePolls.delete(key);
+    }
+  }
 }
 
 export function resetVideoEditorExportStore() {
@@ -296,8 +301,8 @@ export function resetVideoEditorExportStore() {
   exportStore.setState({ entries: {} });
 }
 
-export function dismissVideoEditorExport(editor: CanvasEditor, editorId: string) {
-  const key = storeKey(editor, editorId);
+export function dismissVideoEditorExport(editor: CanvasEditor, editorId: string, userId?: number) {
+  const key = storeKey(editor, editorId, userId);
   const current = getEntry(key);
   if (current.phase === "submitting" || current.phase === "queued" || current.phase === "running") return;
   setEntry(key, { phase: "idle", runToken: current.runToken + 1 });
@@ -306,120 +311,41 @@ export function dismissVideoEditorExport(editor: CanvasEditor, editorId: string)
 export function findDeliveredExportNode(
   doc: CanvasDocument,
   job: CompositionJobView,
-  idempotencyKey?: string,
 ): CanvasNode | undefined {
-  const exportedNodeId = job.result?.exportedNodeId ?? job.result?.delivery?.exportedNodeId;
-  const outputAssetId = job.outputAssetId ?? job.result?.assetId ?? job.result?.delivery?.assetId ?? job.outputAsset?.id;
+  const exportedNodeId = job.result?.exportedNodeId;
   return doc.nodes.find(node => {
     if (node.type !== "videoNode") return false;
     if (exportedNodeId && node.id === exportedNodeId) return true;
-    const data = node.data;
-    if (!data) return false;
-    if (data.exportJobId === job.id || data.compositionJobId === job.id) return true;
-    if (idempotencyKey && data.exportIdempotencyKey === idempotencyKey) return true;
-    if (outputAssetId) {
-      const media = getNodeOutputMedia(node);
-      if (media?.assetId === outputAssetId) return true;
-    }
-    return false;
+    return node.data?.exportJobId === job.id;
   });
 }
 
-function resolveExportedMedia(job: CompositionJobView, fallbackDurationMs?: number) {
-  const delivery = job.result?.delivery;
-  const assetId = job.outputAssetId ?? job.result?.assetId ?? delivery?.assetId ?? job.outputAsset?.id;
-  const url =
-    job.result?.url ??
-    delivery?.url ??
-    delivery?.videoPath ??
-    delivery?.path ??
-    (assetId ? assetUrl(assetId) + "/raw" : undefined);
-  const mimeType =
-    job.result?.mimeType ??
-    delivery?.mimeType ??
-    job.outputAsset?.mimeType ??
-    (job.result?.format === "webm" ? "video/webm" : "video/mp4");
-  const durationMs =
-    job.result?.durationMs ??
-    delivery?.durationMs ??
-    job.outputAsset?.durationMs ??
-    fallbackDurationMs;
-  return { url, mimeType, durationMs, assetId };
-}
-
-export async function deliverExportedVideoNode(
+// 服务端在导出成功事务中向画布追加权威 videoNode（119-export.md）。
+// 客户端只重载已保存画布并查找 result.exportedNodeId，绝不自行补造节点、覆盖未保存编辑或复活已删除节点。
+export async function reloadDeliveredExportNode(
   editor: CanvasEditor,
-  editorId: string,
   job: CompositionJobView,
-  idempotencyKey?: string,
-  fallback?: { position?: { x: number; y: number }; editorLabel?: string; durationMs?: number },
-): Promise<string | undefined> {
-  if (job.status !== "succeeded") return undefined;
+  expectedUserId?: number,
+): Promise<{ exportedNodeId?: string; statusMessage?: string }> {
+  if (job.status !== "succeeded") return {};
+  if (expectedUserId !== undefined && activeUserId() !== expectedUserId) return {};
 
-  // 若服务端已原子写入 exportedNodeId 与新 canvasRevision，先刷新画布快照避免重复创建节点。
-  const serverNodeId = job.result?.exportedNodeId ?? job.result?.delivery?.exportedNodeId;
-  const serverRevision = job.result?.canvasRevision ?? job.result?.delivery?.canvasRevision;
-  if (serverNodeId && serverRevision && serverRevision !== editor.revision()) {
-    await editor.refreshIfSaved();
-  }
+  await editor.refreshIfSaved();
+  if (expectedUserId !== undefined && activeUserId() !== expectedUserId) return {};
 
-  const existing = findDeliveredExportNode(editor.store.getState().document, job, idempotencyKey);
+  const existing = findDeliveredExportNode(editor.store.getState().document, job);
   if (existing) {
-    return existing.id;
+    return { exportedNodeId: existing.id };
   }
 
-  const media = resolveExportedMedia(job, fallback?.durationMs);
-  if (!media.url) {
-    return undefined;
-  }
-
-  const createdNodeId = serverNodeId || crypto.randomUUID();
-  editor.edit(doc => {
-    if (findDeliveredExportNode(doc, job, idempotencyKey)) return doc;
-    const editorNode = doc.nodes.find(node => node.id === editorId && node.type === "videoEditorNode");
-    const basePosition = editorNode?.position ?? fallback?.position ?? { x: 400, y: 120 };
-    const editorTitle = editorNode ? label(editorNode) : fallback?.editorLabel ?? "剪辑器";
-    const existingExports = doc.nodes.filter(
-      node => node.type === "videoNode" && isComposedVideo(node) && node.data?.composedFromEditorId === editorId,
-    );
-    const targetX = basePosition.x + 420;
-    let targetY = basePosition.y + existingExports.length * 260;
-    while (doc.nodes.some(node => Math.abs(node.position.x - targetX) < 260 && Math.abs(node.position.y - targetY) < 200)) {
-      targetY += 260;
-    }
-    const baseName = job.outputAsset?.displayName?.trim() || `${editorTitle} · 成片`;
-    const nodeName = nextAssetName(doc.nodes, baseName);
-    const nextNode: CanvasNode = {
-      id: createdNodeId,
-      type: "videoNode",
-      position: { x: targetX, y: targetY },
-      data: {
-        label: nodeName,
-        origin: "composed",
-        composedFromEditorId: editorId,
-        exportJobId: job.id,
-        ...(idempotencyKey ? { exportIdempotencyKey: idempotencyKey } : {}),
-        outputs: {
-          video: {
-            dataType: "VIDEO",
-            value: {
-              url: media.url!,
-              mimeType: media.mimeType,
-              ...(typeof media.durationMs === "number" && media.durationMs > 0 ? { durationMs: media.durationMs } : {}),
-              ...(media.assetId ? { assetId: media.assetId } : {}),
-            },
-          },
-        },
-      },
-    };
-    return {
-      ...doc,
-      nodes: [...doc.nodes, nextNode],
-    };
-  }, true);
-
-  await editor.flush();
-  return createdNodeId;
+  const serverRevision = job.result?.canvasRevision;
+  const hasUnsavedOrStale =
+    editor.store.getState().status !== "saved" ||
+    (!!serverRevision && editor.revision() !== serverRevision);
+  return {
+    exportedNodeId: undefined,
+    statusMessage: hasUnsavedOrStale ? PENDING_RELOAD_MESSAGE : undefined,
+  };
 }
 
 function wait(ms: number, signal: AbortSignal): Promise<void> {
@@ -444,24 +370,25 @@ async function runExportAttempt(
   editor: CanvasEditor,
   editorId: string,
   payload: CompositionExportPayload,
-  meta: { editorPosition?: { x: number; y: number }; editorLabel?: string },
-  options?: { pollIntervalMs?: number },
+  options?: { pollIntervalMs?: number; userId?: number },
 ): Promise<void> {
-  const key = storeKey(editor, editorId);
+  const ownerUserId = activeUserId(options?.userId);
+  const key = storeKey(editor, editorId, ownerUserId);
   activePolls.get(key)?.abort();
   const controller = new AbortController();
   activePolls.set(key, controller);
   const runToken = getEntry(key).runToken + 1;
   const pollIntervalMs = options?.pollIntervalMs ?? 1000;
 
-  const isCurrent = () => getEntry(key).runToken === runToken && !controller.signal.aborted;
+  const isCurrent = () =>
+    getEntry(key).runToken === runToken &&
+    !controller.signal.aborted &&
+    (ownerUserId === undefined || activeUserId(options?.userId) === ownerUserId);
 
   setEntry(key, {
     phase: "submitting",
     idempotencyKey: payload.idempotencyKey,
     payload,
-    editorPosition: meta.editorPosition,
-    editorLabel: meta.editorLabel,
     runToken,
   });
 
@@ -475,8 +402,6 @@ async function runExportAttempt(
         jobId: job.id,
         idempotencyKey: payload.idempotencyKey,
         payload,
-        editorPosition: meta.editorPosition,
-        editorLabel: meta.editorLabel,
         runToken,
       });
       await wait(pollIntervalMs, controller.signal);
@@ -491,8 +416,6 @@ async function runExportAttempt(
         jobId: job.id,
         idempotencyKey: payload.idempotencyKey,
         payload,
-        editorPosition: meta.editorPosition,
-        editorLabel: meta.editorLabel,
         runToken,
       });
       return;
@@ -504,8 +427,6 @@ async function runExportAttempt(
         jobId: job.id,
         idempotencyKey: payload.idempotencyKey,
         payload,
-        editorPosition: meta.editorPosition,
-        editorLabel: meta.editorLabel,
         error: job.errorMessage || "导出成片失败，请重试",
         runToken,
       });
@@ -513,11 +434,7 @@ async function runExportAttempt(
     }
 
     if (job.status === "succeeded") {
-      const exportedNodeId = await deliverExportedVideoNode(editor, editorId, job, payload.idempotencyKey, {
-        position: meta.editorPosition,
-        editorLabel: meta.editorLabel,
-        durationMs: payload.durationMs,
-      });
+      const { exportedNodeId, statusMessage } = await reloadDeliveredExportNode(editor, job, ownerUserId);
       if (!isCurrent()) return;
       void queryClient.invalidateQueries({ queryKey: ["generationHistory"] });
       setEntry(key, {
@@ -525,10 +442,9 @@ async function runExportAttempt(
         jobId: job.id,
         idempotencyKey: payload.idempotencyKey,
         payload,
-        editorPosition: meta.editorPosition,
-        editorLabel: meta.editorLabel,
         exportedNodeId,
-        outputAssetId: job.outputAssetId ?? job.result?.assetId ?? job.outputAsset?.id,
+        outputAssetId: job.result?.assetId ?? job.outputAssetId ?? undefined,
+        statusMessage,
         runToken,
       });
     }
@@ -539,8 +455,6 @@ async function runExportAttempt(
       jobId: getEntry(key).jobId,
       idempotencyKey: payload.idempotencyKey,
       payload,
-      editorPosition: meta.editorPosition,
-      editorLabel: meta.editorLabel,
       error: errorText(err),
       runToken,
     });
@@ -554,9 +468,10 @@ async function runExportAttempt(
 export async function startVideoEditorExport(
   editor: CanvasEditor,
   editorId: string,
-  options?: { pollIntervalMs?: number },
+  options?: { pollIntervalMs?: number; userId?: number },
 ): Promise<void> {
-  const key = storeKey(editor, editorId);
+  const ownerUserId = activeUserId(options?.userId);
+  const key = storeKey(editor, editorId, ownerUserId);
   const current = getEntry(key);
   if (current.phase === "submitting" || current.phase === "queued" || current.phase === "running") {
     return;
@@ -572,8 +487,8 @@ export async function startVideoEditorExport(
     return;
   }
 
-  const doc = editor.store.getState().document;
-  const editorNode = doc.nodes.find(node => node.id === editorId && node.type === "videoEditorNode");
+  let doc = editor.store.getState().document;
+  let editorNode = doc.nodes.find(node => node.id === editorId && node.type === "videoEditorNode");
   if (!editorNode) {
     setEntry(key, {
       phase: "failed",
@@ -581,6 +496,22 @@ export async function startVideoEditorExport(
       runToken: current.runToken + 1,
     });
     return;
+  }
+
+  // 若草稿尚未由服务端初始化，导出前先刷新已保存画布以获取服务端核验的片段与时长。
+  if (!editorNode.data?.draftInitialized) {
+    await editor.refreshIfSaved();
+    if (ownerUserId !== undefined && activeUserId(options?.userId) !== ownerUserId) return;
+    doc = editor.store.getState().document;
+    editorNode = doc.nodes.find(node => node.id === editorId && node.type === "videoEditorNode");
+    if (!editorNode) {
+      setEntry(key, {
+        phase: "failed",
+        error: "剪辑器节点已不存在，无法导出",
+        runToken: current.runToken + 1,
+      });
+      return;
+    }
   }
 
   const draft = readEditorDraft(editorNode, doc);
@@ -606,21 +537,16 @@ export async function startVideoEditorExport(
     idempotencyKey,
   });
 
-  await runExportAttempt(
-    editor,
-    editorId,
-    payload,
-    { editorPosition: { ...editorNode.position }, editorLabel },
-    options,
-  );
+  await runExportAttempt(editor, editorId, payload, options);
 }
 
 export async function retryVideoEditorExport(
   editor: CanvasEditor,
   editorId: string,
-  options?: { pollIntervalMs?: number },
+  options?: { pollIntervalMs?: number; userId?: number },
 ): Promise<void> {
-  const key = storeKey(editor, editorId);
+  const ownerUserId = activeUserId(options?.userId);
+  const key = storeKey(editor, editorId, ownerUserId);
   const current = getEntry(key);
   if (current.phase === "submitting" || current.phase === "queued" || current.phase === "running") {
     return;
@@ -630,42 +556,53 @@ export async function retryVideoEditorExport(
     return;
   }
   // 严格复用同一次导出请求的 idempotencyKey 与快照，确保重试不产生重复成片或历史。
-  await runExportAttempt(
-    editor,
-    editorId,
-    current.payload,
-    { editorPosition: current.editorPosition, editorLabel: current.editorLabel },
-    options,
-  );
+  await runExportAttempt(editor, editorId, current.payload, options);
 }
 
-export async function cancelVideoEditorExport(editor: CanvasEditor, editorId: string): Promise<void> {
-  const key = storeKey(editor, editorId);
+export async function cancelVideoEditorExport(
+  editor: CanvasEditor,
+  editorId: string,
+  options?: { userId?: number },
+): Promise<void> {
+  const ownerUserId = activeUserId(options?.userId);
+  const key = storeKey(editor, editorId, ownerUserId);
   const current = getEntry(key);
+  const expectedRunToken = current.runToken;
+  const isStillActive = () =>
+    getEntry(key).runToken === expectedRunToken &&
+    (ownerUserId === undefined || activeUserId(options?.userId) === ownerUserId);
+
   if (!current.jobId) {
     activePolls.get(key)?.abort();
-    setEntry(key, { ...current, phase: "cancelled", cancelling: false, runToken: current.runToken + 1 });
+    activePolls.delete(key);
+    if (!isStillActive()) return;
+    setEntry(key, { ...current, phase: "cancelled", cancelling: false, runToken: expectedRunToken + 1 });
     return;
   }
+
+  const cancelController = new AbortController();
+  const previousPoll = activePolls.get(key);
   setEntry(key, { ...current, cancelling: true });
   try {
-    const result = await cancelCompositionExportJob(current.jobId);
-    activePolls.get(key)?.abort();
+    const result = await cancelCompositionExportJob(current.jobId, cancelController.signal);
+    if (!isStillActive()) return;
+    if (activePolls.get(key) === previousPoll) {
+      previousPoll?.abort();
+      activePolls.delete(key);
+    }
     if (result.status === "succeeded") {
-      // 取消请求抵达时服务端已刚好完成：按真实终态交付一次，不丢结果也不重复交付。
-      const exportedNodeId = await deliverExportedVideoNode(editor, editorId, result, current.idempotencyKey, {
-        position: current.editorPosition,
-        editorLabel: current.editorLabel,
-        durationMs: current.payload?.durationMs,
-      });
+      // 取消请求抵达时服务端已刚好完成：仅重载服务端已保存画布并呈现真实终态，不自行补造节点。
+      const { exportedNodeId, statusMessage } = await reloadDeliveredExportNode(editor, result, ownerUserId);
+      if (!isStillActive()) return;
       void queryClient.invalidateQueries({ queryKey: ["generationHistory"] });
       setEntry(key, {
         ...current,
         phase: "succeeded",
         cancelling: false,
         exportedNodeId,
-        outputAssetId: result.outputAssetId ?? result.result?.assetId ?? result.outputAsset?.id,
-        runToken: current.runToken + 1,
+        outputAssetId: result.result?.assetId ?? result.outputAssetId ?? undefined,
+        statusMessage,
+        runToken: expectedRunToken + 1,
       });
       return;
     }
@@ -674,9 +611,10 @@ export async function cancelVideoEditorExport(editor: CanvasEditor, editorId: st
       phase: "cancelled",
       cancelling: false,
       error: undefined,
-      runToken: current.runToken + 1,
+      runToken: expectedRunToken + 1,
     });
   } catch (err) {
+    if (cancelController.signal.aborted || !isStillActive()) return;
     setEntry(key, {
       ...current,
       cancelling: false,

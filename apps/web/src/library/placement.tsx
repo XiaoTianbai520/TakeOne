@@ -18,7 +18,18 @@ export type SubjectEdit = {
 };
 type SavedSubject = PlacementSource & { targetId?: string };
 export type ReferenceSelection = PlacementSource & { ordinal: number };
-type Target = { draft?: PlacementSource; reference?: ReferenceSelection; savedSubject?: SavedSubject; subjectEdit?: SubjectEdit; projectId: number; path: string; create: boolean; expectedFileId?: string; expectedRevision?: string };
+type Target = {
+  draft?: PlacementSource;
+  reference?: ReferenceSelection;
+  savedSubject?: SavedSubject;
+  subjectEdit?: SubjectEdit;
+  editorId?: string;
+  projectId: number;
+  path: string;
+  create: boolean;
+  expectedFileId?: string;
+  expectedRevision?: string;
+};
 type Plan = { token: string; projectName: string; path: string; memberCount: number; sharing: boolean;
   names: string[]; references: string[]; members: string[] };
 type Result = { projectId: number; path: string; revision: string; nodeIds: string[] };
@@ -47,11 +58,12 @@ export function PlacementButton({ sources = [], draft }:
   </>;
 }
 
-export function PlacementDialog({ draft, sources, close, onAdded, subjectEdit, savedSubject, reference, arrange }: {
+export function PlacementDialog({ draft, sources, close, onAdded, subjectEdit, savedSubject, reference, editorId, arrange }: {
   draft?: PlacementSource;
   subjectEdit?: SubjectEdit;
   savedSubject?: SavedSubject;
   reference?: ReferenceSelection;
+  editorId?: string;
   sources: PlacementSource[];
   close: () => void;
   onAdded?: (result: Result) => void;
@@ -85,7 +97,18 @@ export function PlacementDialog({ draft, sources, close, onAdded, subjectEdit, s
       const current = editor?.identity();
       const expectedRevision = current?.revision ?? selected?.revision;
       const expectedFileId = current?.fileId ?? selected?.id;
-      const target = { draft, reference, savedSubject, subjectEdit, projectId, path: editor?.path ?? (create ? name.trim() + ".json" : path), create, expectedRevision, expectedFileId };
+      const target = {
+        draft,
+        reference,
+        savedSubject,
+        subjectEdit,
+        ...(editorId ? { editorId } : {}),
+        projectId,
+        path: editor?.path ?? (create ? name.trim() + ".json" : path),
+        create,
+        expectedRevision,
+        expectedFileId,
+      };
       setPlan({ ...await preparePlacement(target, sources, key), expectedRevision });
     } catch (error) {
       report(errorText(error));

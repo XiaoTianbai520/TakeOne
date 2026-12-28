@@ -430,11 +430,18 @@ export function computeDraftDuration(draft: VideoEditorDraft): number {
   return roundSec(maxEnd);
 }
 
+function isBgmTrack(tracks: AudioTrackMeta[], trackId: string): boolean {
+  return tracks.some(track => track.id === trackId && track.kind === "bgm");
+}
+
 export function syncLinkedTimes(draft: VideoEditorDraft): VideoEditorDraft {
   const starts = computeClipStarts(draft.videoClips);
   return {
     ...draft,
     audioClips: draft.audioClips.map(audio => {
+      if (isBgmTrack(draft.audioTracks, audio.trackId)) {
+        return audio.linkedClipId ? { ...audio, linkedClipId: undefined, offsetFromLinkedSec: 0 } : audio;
+      }
       if (!audio.linkedClipId || !starts.has(audio.linkedClipId)) return audio;
       const startTimeSec = roundSec(Math.max(0, (starts.get(audio.linkedClipId) ?? 0) + audio.offsetFromLinkedSec));
       return { ...audio, startTimeSec };
@@ -567,12 +574,14 @@ export function addClipFromSource(
       draftInitialized: true,
     });
   }
+  const trackId = options?.trackId ?? "bgm";
+  const allowLink = !isBgmTrack(draft.audioTracks, trackId);
   const starts = computeClipStarts(draft.videoClips);
-  const linkedStart = options?.linkedClipId ? starts.get(options.linkedClipId) : undefined;
+  const linkedStart = allowLink && options?.linkedClipId ? starts.get(options.linkedClipId) : undefined;
   const startTimeSec = options?.startTimeSec ?? linkedStart ?? 0;
   const offsetFromLinkedSec = linkedStart !== undefined ? roundSec(startTimeSec - linkedStart) : 0;
   const clip = createAudioClipFromSource(source, {
-    trackId: options?.trackId ?? "bgm",
+    trackId,
     startTimeSec,
     linkedClipId: linkedStart !== undefined ? options?.linkedClipId : undefined,
     offsetFromLinkedSec,
@@ -609,6 +618,11 @@ export function removeAudioClip(draft: VideoEditorDraft, audioId: string): Video
 }
 
 export function linkAudioClip(draft: VideoEditorDraft, audioId: string, videoClipId: string | undefined): VideoEditorDraft {
+  const target = draft.audioClips.find(audio => audio.id === audioId);
+  if (!target) return draft;
+  if (videoClipId && isBgmTrack(draft.audioTracks, target.trackId)) {
+    return draft;
+  }
   const starts = computeClipStarts(draft.videoClips);
   const nextAudios = draft.audioClips.map(audio => {
     if (audio.id !== audioId) return audio;
@@ -633,19 +647,25 @@ export function updateAudioClip(
   const starts = computeClipStarts(draft.videoClips);
   const nextAudios = draft.audioClips.map(audio => {
     if (audio.id !== audioId) return audio;
+    const nextTrackId = patch.trackId ?? audio.trackId;
+    const movesToBgm = isBgmTrack(draft.audioTracks, nextTrackId);
     const durationSec = patch.durationSec !== undefined
       ? roundSec(Math.max(MIN_CLIP_DURATION_SEC, patch.durationSec))
       : audio.durationSec;
     const startTimeSec = patch.startTimeSec !== undefined
       ? roundSec(Math.max(0, patch.startTimeSec))
       : audio.startTimeSec;
-    const offsetFromLinkedSec = audio.linkedClipId && starts.has(audio.linkedClipId) && patch.startTimeSec !== undefined
-      ? roundSec(startTimeSec - (starts.get(audio.linkedClipId) ?? 0))
-      : audio.offsetFromLinkedSec;
+    const nextLinkedClipId = movesToBgm ? undefined : audio.linkedClipId;
+    const offsetFromLinkedSec = movesToBgm
+      ? 0
+      : nextLinkedClipId && starts.has(nextLinkedClipId) && patch.startTimeSec !== undefined
+        ? roundSec(startTimeSec - (starts.get(nextLinkedClipId) ?? 0))
+        : audio.offsetFromLinkedSec;
     return {
       ...audio,
-      ...(patch.trackId !== undefined ? { trackId: patch.trackId } : {}),
+      trackId: nextTrackId,
       ...(patch.name !== undefined ? { name: patch.name } : {}),
+      linkedClipId: nextLinkedClipId,
       startTimeSec,
       offsetFromLinkedSec,
       durationSec,
@@ -834,8 +854,9 @@ export function adoptSourceVersion(draft: VideoEditorDraft, source: ConnectedEdi
       const nextTrimEnd = usedFullLength
         ? newDuration
         : clamp(clip.trimEndSec, Math.min(newDuration, nextTrimStart + MIN_CLIP_DURATION_SEC), newDuration);
+      const { adoptedAssetId: _oldAssetId, ...rest } = clip;
       return {
-        ...clip,
+        ...rest,
         adoptedVersion: Math.max(source.version, clip.adoptedVersion + (clip.adoptedOutputUrl !== source.url ? 1 : 0)),
         adoptedOutputUrl: source.url,
         ...(source.mimeType ? { adoptedMimeType: source.mimeType } : {}),
@@ -849,8 +870,9 @@ export function adoptSourceVersion(draft: VideoEditorDraft, source: ConnectedEdi
   }
   const nextAudios = draft.audioClips.map(clip => {
     if (clip.sourceNodeId !== source.sourceNodeId) return clip;
+    const { assetId: _oldAssetId, ...rest } = clip;
     return {
-      ...clip,
+      ...rest,
       url: source.url,
       adoptedOutputUrl: source.url,
       adoptedVersion: Math.max(source.version, (clip.adoptedVersion ?? 1) + (clip.adoptedOutputUrl !== source.url ? 1 : 0)),

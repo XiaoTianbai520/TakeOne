@@ -63,11 +63,15 @@ export function AssetActions({ node }: { node: CanvasNode }) {
       const id = crypto.randomUUID();
       const data = structuredClone(node.data ?? {});
       delete data.generation;
-      if (node.type === "textNode" && typeof data.textPath === "string") {
-        if (data.textPath !== "assets/" + node.id + "/content.md") throw new Error("文本路径无效");
-        const text = await editor.files.readTextSnapshot(data.textPath);
-        data.textPath = "assets/" + id + "/content.md";
-        await editor.files.write(data.textPath as string, text.text, true);
+      if (node.type === "textNode") {
+        delete data.originalPath;
+        delete data.originalName;
+        if (typeof data.textPath === "string") {
+          if (data.textPath !== "assets/" + node.id + "/content.md") throw new Error("文本路径无效");
+          const text = await editor.files.readTextSnapshot(data.textPath);
+          data.textPath = "assets/" + id + "/content.md";
+          await editor.files.write(data.textPath as string, text.text, true);
+        }
       }
       editor.edit(current => {
         if (!current.nodes.some(item => item.id === node.id)) return current;

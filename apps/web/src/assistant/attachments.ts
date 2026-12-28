@@ -38,10 +38,6 @@ export function localFile(file: File): Enclosure {
   return { key, kind: "privateMarkdownFile", file, name };
 }
 
-export function needsConsent(_item: Enclosure) {
-  return false;
-}
-
 // 私人 Markdown 走 /api/workspaces/text/attachments（仅本人与助手可读，不先写入共享项目）；
 // 画布正文选段直接传 S + UTF-16 range，不重复发送全文；媒体仍沿用素材上传入口。
 export async function prepareAttachments(files: ProjectFiles, items: Enclosure[], signal: AbortSignal) {

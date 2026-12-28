@@ -101,6 +101,57 @@ export function createEditor(files: ProjectFiles, path: string, snapshot: { docu
     apply(document);
   }
 
+  // 先落盘再记录撤销栈：发生 409 或非 409 失败时绝不污染撤销栈、不覆盖并发人工编辑、不残留未落库状态。
+  async function commitUndoable(
+    change: (current: CanvasDocument) => CanvasDocument,
+  ): Promise<{ ok: true } | { ok: false; conflict: boolean; error: string }> {
+    if (!await flush()) {
+      const state = store.getState();
+      return { ok: false, conflict: state.status === "conflict", error: state.error || "画布未保存，请先处理冲突" };
+    }
+    const beforeDoc = store.getState().document;
+    const beforeStatus = store.getState().status;
+    const nextDoc = change(beforeDoc);
+    if (nextDoc === beforeDoc) return { ok: true };
+
+    clearTimeout(timer);
+    let result: { ok: true } | { ok: false; conflict: boolean; error: string } = { ok: false, conflict: false, error: "" };
+    const work = (async () => {
+      try {
+        store.setState({ status: "saving", error: "" });
+        const nextRevision = await writeCanvasDocument(files, path, nextDoc, revision, snapshot.fileId);
+        revision = nextRevision;
+        saved = nextDoc;
+        if (store.getState().document === beforeDoc) {
+          remember(beforeDoc);
+          store.setState({ document: nextDoc, status: "saved", error: "", ...historyState() });
+        } else {
+          // 落盘期间发生了新的本地编辑：保留用户最新本地编辑并保持待保存状态。
+          store.setState({ status: "pending", error: "", ...historyState() });
+        }
+        result = { ok: true };
+        return true;
+      } catch (error) {
+        const conflict = files.isRevisionConflict(error);
+        if (conflict) {
+          store.setState({
+            status: "conflict",
+            error: "画布版本冲突。其他成员已保存修改，你的编辑仍保留在此页面。",
+          });
+        } else {
+          store.setState({ status: beforeStatus, error: "" });
+        }
+        result = { ok: false, conflict, error: conflict ? "画布版本冲突，已保留本地人工修改，请重新读取最新草稿" : "保存失败，" + errorText(error) };
+        return false;
+      } finally {
+        saving = undefined;
+      }
+    })();
+    saving = work;
+    await work;
+    return result;
+  }
+
   function apply(document: CanvasDocument) {
     store.setState({ document, ...historyState() });
     if (saving || store.getState().error) return;
@@ -218,7 +269,7 @@ export function createEditor(files: ProjectFiles, path: string, snapshot: { docu
     return { projectId: files.projectId, path, fileId: snapshot.fileId, revision } as const;
   }
 
-  return { createScript, identity, fileId: snapshot.fileId, key: path + ":" + snapshot.revision, files, path, store, flush, edit, locate, openScript,
+  return { createScript, identity, fileId: snapshot.fileId, key: path + ":" + snapshot.revision, files, path, store, flush, edit, commitUndoable, locate, openScript,
     openVideoEditor, closeVideoEditor, openVideoEditorPicker, closeVideoEditorPicker, undo, redo, refreshIfSaved,
     revision: () => revision, acceptPlacement };
 }

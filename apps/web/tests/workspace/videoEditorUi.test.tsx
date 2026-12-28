@@ -326,6 +326,63 @@ describe("VideoEditorModal 全屏多轨剪辑器", () => {
       expect(readEditorDraft(editor.store.getState().document.nodes.find(n => n.id === "ed-1")!).videoClips).toHaveLength(2);
     });
   });
+
+  it("选中背景音乐片段时不展示「关联到镜头」并明确提示独立；全屏弹窗具备焦点捕获与关闭后焦点恢复", async () => {
+    const doc = sampleEditorDoc();
+    const { editor, wrap } = setupEditor(doc);
+
+    render(wrap(
+      <div>
+        <button type="button" onClick={() => editor.openVideoEditor("ed-1")}>触发打开剪辑器</button>
+        <VideoEditorModal />
+      </div>,
+    ));
+
+    const trigger = screen.getByRole("button", { name: "触发打开剪辑器" });
+    trigger.focus();
+    expect(document.activeElement).toBe(trigger);
+
+    fireEvent.click(trigger);
+    const dialog = await screen.findByRole("dialog", { name: /第 1 集剪辑器/ });
+    // 打开后焦点自动进入弹窗内部
+    await waitFor(() => {
+      expect(dialog.contains(document.activeElement)).toBe(true);
+    });
+
+    // 选中背景音乐片段 -> 不显示「关联到镜头」，显示说明
+    fireEvent.click(screen.getByRole("button", { name: /音轨片段 雨夜钢琴/ }));
+    expect(screen.queryByRole("button", { name: "关联到镜头" })).toBeNull();
+    expect(screen.getByText(/背景音乐始终独立，不跟随镜头移动/)).toBeTruthy();
+
+    // 按 Escape 关闭弹窗 -> 焦点恢复到原触发按钮
+    fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog", { name: /第 1 集剪辑器/ })).toBeNull();
+      expect(document.activeElement).toBe(trigger);
+    });
+  });
+
+  it("导入超大字幕文件或读取失败时给出安全提示且不崩溃", async () => {
+    const doc = sampleEditorDoc();
+    const { editor, wrap } = setupEditor(doc);
+    editor.openVideoEditor("ed-1");
+    render(wrap(<VideoEditorModal />));
+
+    const fileInput = screen.getByLabelText("选择字幕文件") as HTMLInputElement;
+    const huge = new File(["x"], "huge.srt", { type: "text/plain" });
+    Object.defineProperty(huge, "size", { value: 6 * 1024 * 1024 });
+    fireEvent.change(fileInput, { target: { files: [huge] } });
+    await waitFor(() => {
+      expect(screen.getByText(/字幕文件不能超过 5 MB/)).toBeTruthy();
+    });
+
+    const broken = new File(["x"], "broken.srt", { type: "text/plain" });
+    Object.defineProperty(broken, "text", { value: () => Promise.reject(new Error("read failed")) });
+    fireEvent.change(fileInput, { target: { files: [broken] } });
+    await waitFor(() => {
+      expect(screen.getByText(/读取字幕文件失败/)).toBeTruthy();
+    });
+  });
 });
 
 describe("VideoEditorPicker 双剪辑器定向选材", () => {
@@ -334,7 +391,8 @@ describe("VideoEditorPicker 双剪辑器定向选材", () => {
     const { editor, wrap, setStored } = setupEditor(doc);
     editor.openVideoEditorPicker("ed-2");
 
-    mockRequest.mockImplementation(async (cfg: { url: string; method?: string }) => {
+    const preparePayloads: Array<Record<string, unknown>> = [];
+    mockRequest.mockImplementation(async (cfg: { url: string; method?: string; data?: Record<string, unknown> }) => {
       if (cfg.url === "/api/asset-library/saved") {
         return {
           total: 2,
@@ -345,6 +403,7 @@ describe("VideoEditorPicker 双剪辑器定向选材", () => {
         };
       }
       if (cfg.url === "/api/asset-library/placements/prepare") {
+        preparePayloads.push(cfg.data ?? {});
         return {
           token: "tok-share-1",
           projectName: "雨夜重逢",
@@ -391,10 +450,12 @@ describe("VideoEditorPicker 双剪辑器定向选材", () => {
     fireEvent.click(screen.getByRole("button", { name: "选择 库藏配乐" }));
     fireEvent.click(screen.getByRole("button", { name: "添加并连接到剪辑器" }));
 
-    // 必须经过分享确认弹窗
+    // 必须经过分享确认弹窗，且 /placements/prepare 携带 editorId
     await waitFor(() => {
       expect(screen.getByRole("button", { name: "确认分享并添加" })).toBeTruthy();
     });
+    expect(preparePayloads).toHaveLength(1);
+    expect(preparePayloads[0].editorId).toBe("ed-2");
     expect(screen.getByText(/项目全体成员（当前 3 人）/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "确认分享并添加" }));
 
@@ -449,6 +510,10 @@ describe("VideoEditorPicker 双剪辑器定向选材", () => {
     expect(wired.edges.some(e => e.source === "placed-audio" && e.target === "ed-2")).toBe(true);
     expect(wired.edges.some(e => e.source === "placed-audio" && e.target === "ed-1")).toBe(false);
     expect(readEditorDraft(wired.nodes.find(n => n.id === "ed-2")!, wired).audioClips.some(c => c.sourceNodeId === "placed-audio")).toBe(true);
+
+    // 后端已原子建边时，connectPlacedNodesToEditor 不重复建边或改写文档
+    const unchanged = connectPlacedNodesToEditor(wired, "ed-2", ["placed-audio"]);
+    expect(unchanged).toBe(wired);
   });
 
   it("取消选材不创建副本也不增加连线", () => {

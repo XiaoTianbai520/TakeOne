@@ -104,7 +104,7 @@ export type TextSharePrepareInput = {
   position: TextPosition;
 };
 
-export type TextShareMember = string | { nickname?: string; username?: string };
+export type TextShareMember = string | { userId?: number; username: string; nickname?: string; role?: string; joinedAt?: string };
 
 export type TextSharePlan = {
   token: string;

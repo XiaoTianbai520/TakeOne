@@ -3,18 +3,9 @@ import { useQuery } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import type { ProjectFiles } from "../canvas/files";
 import { MediaPlayer } from "../media/player";
-import { errorText, request } from "../session";
+import { errorText, useUser } from "../session";
 import { Context, type Expected, type FileTarget, type Navigate } from "./context";
 export { useProjectOpener } from "./context";
-
-type FileStat = {
-  type: "file" | "directory";
-  id: string;
-  revision: string;
-  name: string;
-  path: string;
-  kind: "document" | "canvas" | "image" | "video" | "audio" | "binary";
-};
 
 type Props = { files: ProjectFiles; children: ReactNode; busy: boolean; navigate: Navigate };
 
@@ -34,19 +25,16 @@ export function ProjectOpener({ files, children, busy, navigate }: Props) {
 }
 
 function MediaDeliveryPreview({ files, target, close }: { files: ProjectFiles; target: FileTarget; close: () => void }) {
+  const { id: userId } = useUser();
   const { path, id, revision } = target;
   const [broken, setBroken] = useState(false);
   const result = useQuery({
-    queryKey: ["projectMediaDelivery", files.projectId, path, id, revision],
+    queryKey: ["projectMediaDelivery", userId, files.projectId, path, id, revision],
     gcTime: 0,
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
     queryFn: async ({ signal }) => {
-      const entry = await request<FileStat>({
-        url: "/api/workspaces/files/stat",
-        params: { projectId: files.projectId, path },
-        signal,
-      });
+      const entry = await files.stat(path, signal);
       if (
         entry.type !== "file" ||
         entry.path !== path ||
@@ -84,15 +72,15 @@ function MediaDeliveryPreview({ files, target, close }: { files: ProjectFiles; t
           </header>
           {result.error && <p role="alert" className="text-danger">{errorText(result.error)}</p>}
           {result.isPending && <p role="status">正在读取媒体…</p>}
-          {file && !["image", "audio", "video"].includes(file.kind) && <p>无法预览此格式，可下载查看。</p>}
+          {file && (!file.kind || !["image", "audio", "video"].includes(file.kind)) && <p>无法预览此格式，可下载查看。</p>}
           {broken && <p role="alert" className="text-danger">图片加载失败，请检查文件版本与项目权限。</p>}
-          {file && url && !broken && ["image", "audio", "video"].includes(file.kind) && (
+          {file && url && !broken && (file.kind === "image" || file.kind === "audio" || file.kind === "video") && (
             <div
               className="flex min-h-0 flex-1 items-center justify-center"
               onErrorCapture={() => {
                 if (file.kind === "image") setBroken(true);
               }}>
-              <MediaPlayer src={url} name={file.name} output={file.kind} expanded />
+              <MediaPlayer src={url} name={file.name ?? path} output={file.kind} expanded />
             </div>
           )}
         </Modal.Dialog>

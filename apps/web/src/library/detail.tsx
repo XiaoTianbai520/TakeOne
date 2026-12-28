@@ -106,10 +106,14 @@ function MediaInfo({ item, closeDetail, onEdited, onDeleted }: {
 
     const expected = detailItem.canvasFileId ? { canvasFileId: detailItem.canvasFileId } : undefined;
     if (opener && editor && detailItem.projectId === editor.files.projectId) {
-      closeDetail();
-      closeLibrary?.();
       try {
-        await opener.openNode(targetPath, targetNodeId, mode, expected);
+        const opened = await opener.openNode(targetPath, targetNodeId, mode, expected);
+        if (opened) {
+          closeDetail();
+          closeLibrary?.();
+        } else {
+          setJumpError("无法定位目标画布或节点，请刷新画布后重试");
+        }
       } catch (err) {
         setJumpError(errorText(err));
       }

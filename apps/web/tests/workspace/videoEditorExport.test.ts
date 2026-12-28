@@ -1,5 +1,4 @@
 // @vitest-environment jsdom
-import { QueryClient } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createEditor } from "@/canvas/editor";
 import type { CanvasDocument, CanvasNode, ProjectFiles } from "@/canvas/files";
@@ -9,26 +8,30 @@ import { readEditorDraft, trimVideoClip, writeEditorDraft } from "@/canvas/video
 import {
   buildCompositionExportPayload,
   cancelVideoEditorExport,
-  deliverExportedVideoNode,
   getVideoEditorExportState,
+  reloadDeliveredExportNode,
   resetVideoEditorExportStore,
   retryVideoEditorExport,
   startVideoEditorExport,
   type CompositionJobView,
 } from "@/canvas/videoEditorExport";
 
-const mockRequest = vi.fn();
-const mockInvalidate = vi.fn();
+const { mockRequest, mockInvalidate, mockSession } = vi.hoisted(() => ({
+  mockRequest: vi.fn(),
+  mockInvalidate: vi.fn(),
+  mockSession: { current: { id: 1 } as { id: number } | null },
+}));
 
 vi.mock("@/session", () => ({
   request: (...args: unknown[]) => mockRequest(...args),
   errorText: (e: unknown) => (e instanceof Error ? e.message : String(e)),
   queryClient: {
     invalidateQueries: (...args: unknown[]) => mockInvalidate(...args),
+    getQueryData: (key: unknown[]) => (key[0] === "session" ? mockSession.current : undefined),
   },
 }));
 
-function makeDoc(durationSec = 60): CanvasDocument {
+function makeDoc(durationSec = 60, draftInitialized = true): CanvasDocument {
   const nodes: CanvasNode[] = [
     {
       id: "v1",
@@ -64,55 +67,59 @@ function makeDoc(durationSec = 60): CanvasDocument {
       position: { x: 400, y: 100 },
       data: {
         label: "第一集剪辑器",
-        draftInitialized: true,
+        draftInitialized,
         exportSettings: { resolution: "1080P", fps: 24, format: "mp4" },
-        videoClips: [
-          {
-            id: "vc-1",
-            sourceNodeId: "v1",
-            sourceName: "镜头一",
-            adoptedVersion: 1,
-            adoptedOutputUrl: "assets/v1.mp4",
-            adoptedMimeType: "video/mp4",
-            adoptedAssetId: "asset-v1",
-            trimStartSec: 0,
-            trimEndSec: durationSec,
-            sourceDurationSec: durationSec,
-            volume: 80,
-            muted: false,
-          },
-        ],
-        audioClips: [
-          {
-            id: "ac-1",
-            trackId: "voice",
-            sourceNodeId: "a1",
-            name: "配音一",
-            url: "assets/a1.mp3",
-            mimeType: "audio/mpeg",
-            assetId: "asset-a1",
-            adoptedVersion: 1,
-            adoptedOutputUrl: "assets/a1.mp3",
-            linkedClipId: "vc-1",
-            offsetFromLinkedSec: 2,
-            startTimeSec: 2,
-            durationSec: 10,
-            volume: 50,
-            fadeInSec: 0.5,
-            fadeOutSec: 0.5,
-            muted: false,
-          },
-        ],
-        subtitles: [
-          {
-            id: "sub-1",
-            text: "雨夜重逢",
-            linkedClipId: "vc-1",
-            offsetFromLinkedSec: 1,
-            startTimeSec: 1,
-            durationSec: 3,
-          },
-        ],
+        ...(draftInitialized
+          ? {
+            videoClips: [
+              {
+                id: "vc-1",
+                sourceNodeId: "v1",
+                sourceName: "镜头一",
+                adoptedVersion: 1,
+                adoptedOutputUrl: "assets/v1.mp4",
+                adoptedMimeType: "video/mp4",
+                adoptedAssetId: "asset-v1",
+                trimStartSec: 0,
+                trimEndSec: durationSec,
+                sourceDurationSec: durationSec,
+                volume: 80,
+                muted: false,
+              },
+            ],
+            audioClips: [
+              {
+                id: "ac-1",
+                trackId: "voice",
+                sourceNodeId: "a1",
+                name: "配音一",
+                url: "assets/a1.mp3",
+                mimeType: "audio/mpeg",
+                assetId: "asset-a1",
+                adoptedVersion: 1,
+                adoptedOutputUrl: "assets/a1.mp3",
+                linkedClipId: "vc-1",
+                offsetFromLinkedSec: 2,
+                startTimeSec: 2,
+                durationSec: 10,
+                volume: 50,
+                fadeInSec: 0.5,
+                fadeOutSec: 0.5,
+                muted: false,
+              },
+            ],
+            subtitles: [
+              {
+                id: "sub-1",
+                text: "雨夜重逢",
+                linkedClipId: "vc-1",
+                offsetFromLinkedSec: 1,
+                startTimeSec: 1,
+                durationSec: 3,
+              },
+            ],
+          }
+          : {}),
       },
     },
   ];
@@ -127,7 +134,7 @@ function makeDoc(durationSec = 60): CanvasDocument {
   };
 }
 
-function makeEditor(doc: CanvasDocument) {
+function makeEditor(doc: CanvasDocument, fileId = "canvas-file-1") {
   let rev = 1;
   let stored = structuredClone(doc);
   const files = {
@@ -135,7 +142,7 @@ function makeEditor(doc: CanvasDocument) {
     isRevisionConflict: () => false,
     acquireUrl: (p: string) => ({ url: Promise.resolve("blob:" + p), release: () => {} }),
     async readTextSnapshot() {
-      return { text: JSON.stringify(stored), revision: String(rev), fileId: "canvas-file-1" };
+      return { text: JSON.stringify(stored), revision: String(rev), fileId };
     },
     async writeJsonSnapshot(_path: string, data: CanvasDocument) {
       stored = structuredClone(data);
@@ -147,10 +154,34 @@ function makeEditor(doc: CanvasDocument) {
   const editor = createEditor(files, "ep1.json", {
     document: structuredClone(doc),
     revision: "1",
-    fileId: "canvas-file-1",
+    fileId,
   });
   return {
     editor,
+    appendServerComposedNode(nodeId: string, jobId: string, durationMs: number, url: string) {
+      const next = structuredClone(stored);
+      const count = next.nodes.filter(n => n.type === "videoNode" && isComposedVideo(n)).length;
+      next.nodes.push({
+        id: nodeId,
+        type: "videoNode",
+        position: { x: 820, y: 100 + count * 260 },
+        data: {
+          label: `第一集剪辑器 · 成片 ${count + 1}`,
+          origin: "composed",
+          composedFromEditorId: "ed-1",
+          exportJobId: jobId,
+          outputs: {
+            video: {
+              dataType: "VIDEO",
+              value: { url, mimeType: "video/mp4", durationMs },
+            },
+          },
+        },
+      });
+      stored = next;
+      rev += 1;
+      return String(rev);
+    },
     setRemote(nextDoc: CanvasDocument, nextRev: number) {
       stored = structuredClone(nextDoc);
       rev = nextRev;
@@ -160,6 +191,7 @@ function makeEditor(doc: CanvasDocument) {
 }
 
 beforeEach(() => {
+  mockSession.current = { id: 1 };
   resetVideoEditorExportStore();
   mockRequest.mockReset();
   mockInvalidate.mockReset();
@@ -169,7 +201,7 @@ afterEach(() => {
   resetVideoEditorExportStore();
 });
 
-describe("videoEditorExport 契约与状态机 (#120)", () => {
+describe("videoEditorExport 契约与服务端权威重载 (#119/#120)", () => {
   it("按分辨率/帧率/格式构造导出快照，包含画布身份、片段、音频与字幕", () => {
     const doc = makeDoc(60);
     const editorNode = doc.nodes.find(n => n.id === "ed-1")!;
@@ -223,8 +255,8 @@ describe("videoEditorExport 契约与状态机 (#120)", () => {
     ]);
   });
 
-  it("60s 导出 -> 裁剪到 45s -> 第二次导出失败后重试（复用同一幂等键）-> 仅产生 2 个独立视频节点，重复通知不重复交付", async () => {
-    const { editor } = makeEditor(makeDoc(60));
+  it("60s 导出 -> 裁剪到 45s -> 第二次导出失败后重试（复用同一幂等键）-> 通过服务端权威重载仅呈现 2 个独立视频节点", async () => {
+    const { editor, appendServerComposedNode } = makeEditor(makeDoc(60));
     const submittedKeys: Array<{ header?: string; bodyKey?: string; durationMs?: number }> = [];
     let attempt = 0;
 
@@ -237,43 +269,49 @@ describe("videoEditorExport 契约与状态机 (#120)", () => {
           durationMs: Number(cfg.data?.durationMs ?? 0),
         });
         if (attempt === 1) {
+          const rev = appendServerComposedNode("srv-video-60s", "job-60s", 60000, "assets/canvas-media/60s");
           return {
             id: "job-60s",
             projectId: 42,
             status: "succeeded",
-            idempotencyKey: cfg.data?.idempotencyKey,
+            idempotencyKey: cfg.data?.idempotencyKey as string,
             outputAssetId: "asset-out-60s",
             result: {
               assetId: "asset-out-60s",
+              exportedNodeId: "srv-video-60s",
+              canvasPath: "ep1.json",
+              canvasFileId: "canvas-file-1",
+              canvasRevision: rev,
               format: "mp4",
               width: 1920,
               height: 1080,
               fps: 24,
               durationMs: 60000,
-              url: "assets/composed-60s.mp4",
-              mimeType: "video/mp4",
             },
           } satisfies CompositionJobView;
         }
         if (attempt === 2) {
           throw new Error("网络中断，未收到响应");
         }
+        const rev = appendServerComposedNode("srv-video-45s", "job-45s", 45000, "assets/canvas-media/45s");
         return {
           id: "job-45s",
           projectId: 42,
           status: "succeeded",
-          idempotencyKey: cfg.data?.idempotencyKey,
+          idempotencyKey: cfg.data?.idempotencyKey as string,
           outputAssetId: "asset-out-45s",
           replayed: true,
           result: {
             assetId: "asset-out-45s",
+            exportedNodeId: "srv-video-45s",
+            canvasPath: "ep1.json",
+            canvasFileId: "canvas-file-1",
+            canvasRevision: rev,
             format: "mp4",
             width: 1920,
             height: 1080,
             fps: 24,
             durationMs: 45000,
-            url: "assets/composed-45s.mp4",
-            mimeType: "video/mp4",
           },
         } satisfies CompositionJobView;
       }
@@ -284,17 +322,15 @@ describe("videoEditorExport 契约与状态机 (#120)", () => {
     await startVideoEditorExport(editor, "ed-1", { pollIntervalMs: 5 });
     let state = getVideoEditorExportState(editor, "ed-1");
     expect(state.phase).toBe("succeeded");
+    expect(state.exportedNodeId).toBe("srv-video-60s");
     expect(mockInvalidate).toHaveBeenCalledWith({ queryKey: ["generationHistory"] });
 
     let exportedVideos = editor.store.getState().document.nodes.filter(n => n.type === "videoNode" && isComposedVideo(n));
     expect(exportedVideos).toHaveLength(1);
     const firstExport = exportedVideos[0];
+    expect(firstExport.id).toBe("srv-video-60s");
     expect(firstExport.data?.origin).toBe("composed");
-    expect(firstExport.data?.composedFromEditorId).toBe("ed-1");
-    expect(firstExport.data?.exportJobId).toBe("job-60s");
-    expect(firstExport.data?.prompt).toBeUndefined();
-    expect(firstExport.data?.model).toBeUndefined();
-    expect((firstExport.data?.outputs as { video: { value: { durationMs: number; url: string } } }).video.value.durationMs).toBe(60000);
+    expect((firstExport.data?.outputs as { video: { value: { durationMs: number } } }).video.value.durationMs).toBe(60000);
 
     // 2. 将草稿裁剪到 45s -> 绝不修改已导出的 60s 视频节点
     editor.edit(doc => {
@@ -310,46 +346,115 @@ describe("videoEditorExport 契约与状态机 (#120)", () => {
     state = getVideoEditorExportState(editor, "ed-1");
     expect(state.phase).toBe("failed");
     expect(state.error).toContain("网络中断");
-    expect(editor.store.getState().document.nodes.filter(n => n.type === "videoNode" && isComposedVideo(n))).toHaveLength(1);
+    expect(editor.store.getState().document.nodes.filter(n => isComposedVideo(n))).toHaveLength(1);
     expect(mockInvalidate).not.toHaveBeenCalled();
 
     // 4. 重试第二次导出 -> 复用完全相同的 idempotencyKey！
     await retryVideoEditorExport(editor, "ed-1", { pollIntervalMs: 5 });
     state = getVideoEditorExportState(editor, "ed-1");
     expect(state.phase).toBe("succeeded");
+    expect(state.exportedNodeId).toBe("srv-video-45s");
     expect(submittedKeys).toHaveLength(3);
     expect(submittedKeys[0].header).toBe(submittedKeys[0].bodyKey);
     expect(submittedKeys[1].bodyKey).not.toBe(submittedKeys[0].bodyKey);
     expect(submittedKeys[2].header).toBe(submittedKeys[1].header);
     expect(submittedKeys[2].bodyKey).toBe(submittedKeys[1].bodyKey);
 
-    exportedVideos = editor.store.getState().document.nodes.filter(n => n.type === "videoNode" && isComposedVideo(n));
+    exportedVideos = editor.store.getState().document.nodes.filter(n => isComposedVideo(n));
     expect(exportedVideos).toHaveLength(2);
-    expect(exportedVideos.map(n => (n.data?.outputs as { video: { value: { durationMs: number } } }).video.value.durationMs)).toEqual([60000, 45000]);
-    expect(exportedVideos[0].position.x).toBeGreaterThan(400);
-    expect(exportedVideos[1].position.x).toBeGreaterThan(400);
-    expect(exportedVideos[1].position.y).toBeGreaterThan(exportedVideos[0].position.y);
+    expect(exportedVideos.map(n => n.id)).toEqual(["srv-video-60s", "srv-video-45s"]);
 
-    // 5. 重复成功通知对同一个 job/assetId 幂等去重，不再新增第三个节点
-    const deliveredAgain = await deliverExportedVideoNode(editor, "ed-1", {
-      id: "job-45s",
+    // 5. 删除剪辑器节点后，两份已导出成片保持完好
+    editor.edit(doc => removeAsset(doc, "ed-1"), true);
+    expect(editor.store.getState().document.nodes.filter(n => isComposedVideo(n))).toHaveLength(2);
+  });
+
+  it("客户端绝不自行补造 composed 节点：画布存在未保存编辑时保留本地编辑并给出刷新提示；已删除节点不会被复活", async () => {
+    const { editor, appendServerComposedNode } = makeEditor(makeDoc(30));
+    const serverRev = appendServerComposedNode("srv-node-99", "job-99", 30000, "assets/canvas-media/99");
+
+    // 制造未保存本地编辑（status = pending）
+    editor.edit(doc => ({
+      ...doc,
+      nodes: doc.nodes.map(n => n.id === "ed-1" ? { ...n, data: { ...n.data, label: "本地未保存修改" } } : n),
+    }), true);
+    expect(editor.store.getState().status).toBe("pending");
+
+    const job: CompositionJobView = {
+      id: "job-99",
       projectId: 42,
       status: "succeeded",
-      outputAssetId: "asset-out-45s",
+      outputAssetId: "asset-99",
       result: {
-        assetId: "asset-out-45s",
-        durationMs: 45000,
-        url: "assets/composed-45s.mp4",
-        mimeType: "video/mp4",
+        assetId: "asset-99",
+        exportedNodeId: "srv-node-99",
+        canvasPath: "ep1.json",
+        canvasFileId: "canvas-file-1",
+        canvasRevision: serverRev,
+        durationMs: 30000,
       },
-    }, submittedKeys[1].bodyKey!);
-    expect(deliveredAgain).toBe(exportedVideos[1].id);
-    expect(editor.store.getState().document.nodes.filter(n => n.type === "videoNode" && isComposedVideo(n))).toHaveLength(2);
+    };
 
-    // 6. 删除剪辑器节点后，两份已导出成片保持完好
-    editor.edit(doc => removeAsset(doc, "ed-1"), true);
-    const remaining = editor.store.getState().document.nodes.filter(n => n.type === "videoNode" && isComposedVideo(n));
-    expect(remaining).toHaveLength(2);
+    const outcome = await reloadDeliveredExportNode(editor, job, 1);
+    expect(outcome.exportedNodeId).toBeUndefined();
+    expect(outcome.statusMessage).toBe("成片已导出到画布，请先保存或刷新画布后查看");
+    // 未覆盖本地未保存编辑，且未在客户端伪造任何 videoNode
+    expect(editor.store.getState().document.nodes.find(n => n.id === "ed-1")?.data?.label).toBe("本地未保存修改");
+    expect(editor.store.getState().document.nodes.filter(n => isComposedVideo(n))).toHaveLength(0);
+
+    // 若画布干净但服务端画布里该节点已被用户删除，绝不复活伪造该节点
+    const { editor: cleanEditor } = makeEditor(makeDoc(30));
+    const deletedOutcome = await reloadDeliveredExportNode(cleanEditor, {
+      ...job,
+      result: { ...job.result, canvasRevision: "1" },
+    }, 1);
+    expect(deletedOutcome.exportedNodeId).toBeUndefined();
+    expect(cleanEditor.store.getState().document.nodes.filter(n => isComposedVideo(n))).toHaveLength(0);
+  });
+
+  it("导出状态按 userId + fileId 隔离，切换账号或同名重建画布互不串态", async () => {
+    const { editor: editorA, appendServerComposedNode } = makeEditor(makeDoc(15), "file-A");
+    const { editor: editorB } = makeEditor(makeDoc(15), "file-B");
+
+    mockRequest.mockImplementation(async (cfg: { method?: string; url: string }) => {
+      if (cfg.method === "POST" && cfg.url === "/api/compositions") {
+        const rev = appendServerComposedNode("srv-a", "job-a", 15000, "assets/canvas-media/a");
+        return {
+          id: "job-a",
+          projectId: 42,
+          status: "succeeded",
+          outputAssetId: "asset-a",
+          result: { assetId: "asset-a", exportedNodeId: "srv-a", canvasRevision: rev },
+        } satisfies CompositionJobView;
+      }
+      throw new Error("unexpected " + cfg.url);
+    });
+
+    await startVideoEditorExport(editorA, "ed-1", { pollIntervalMs: 5 });
+    expect(getVideoEditorExportState(editorA, "ed-1").phase).toBe("succeeded");
+    // 同路径但不同 fileId 互相隔离
+    expect(getVideoEditorExportState(editorB, "ed-1").phase).toBe("idle");
+    // 切换账号后互不串态
+    mockSession.current = { id: 2 };
+    expect(getVideoEditorExportState(editorA, "ed-1").phase).toBe("idle");
+  });
+
+  it("未初始化草稿在导出前自动 refreshIfSaved，拉取服务端补齐的片段与时长后再构建 payload", async () => {
+    const { editor, setRemote } = makeEditor(makeDoc(20, false));
+    // 模拟服务端已有初始化好的 25 秒草稿
+    setRemote(makeDoc(25, true), 2);
+    let capturedDuration = 0;
+
+    mockRequest.mockImplementation(async (cfg: { method?: string; url: string; data?: Record<string, unknown> }) => {
+      if (cfg.method === "POST" && cfg.url === "/api/compositions") {
+        capturedDuration = Number(cfg.data?.durationMs ?? 0);
+        return { id: "job-init", projectId: 42, status: "cancelled" } satisfies CompositionJobView;
+      }
+      throw new Error("unexpected " + cfg.url);
+    });
+
+    await startVideoEditorExport(editor, "ed-1", { pollIntervalMs: 5 });
+    expect(capturedDuration).toBe(25000);
   });
 
   it("排队/运行中取消导出：调用 /cancel，不新增视频节点也不刷新生成历史", async () => {
@@ -383,54 +488,5 @@ describe("videoEditorExport 契约与状态机 (#120)", () => {
     expect(finalState.phase).toBe("cancelled");
     expect(editor.store.getState().document.nodes.filter(n => isComposedVideo(n))).toHaveLength(0);
     expect(mockInvalidate).not.toHaveBeenCalled();
-  });
-
-  it("服务端已原子写入 exportedNodeId 与新 canvasRevision 时，重载画布而不重复创建节点", async () => {
-    const doc = makeDoc(20);
-    const { editor, setRemote } = makeEditor(doc);
-
-    mockRequest.mockImplementation(async (cfg: { method?: string; url: string }) => {
-      if (cfg.method === "POST" && cfg.url === "/api/compositions") {
-        const nextDoc = structuredClone(editor.store.getState().document);
-        nextDoc.nodes.push({
-          id: "server-composed-node",
-          type: "videoNode",
-          position: { x: 820, y: 100 },
-          data: {
-            label: "第一集成片",
-            origin: "composed",
-            composedFromEditorId: "ed-1",
-            exportJobId: "job-srv-1",
-            outputs: {
-              video: {
-                dataType: "VIDEO",
-                value: { url: "assets/canvas-media/srv.mp4", mimeType: "video/mp4", durationMs: 20000, assetId: "asset-srv-1" },
-              },
-            },
-          },
-        });
-        setRemote(nextDoc, 2);
-        return {
-          id: "job-srv-1",
-          projectId: 42,
-          status: "succeeded",
-          outputAssetId: "asset-srv-1",
-          result: {
-            assetId: "asset-srv-1",
-            exportedNodeId: "server-composed-node",
-            canvasRevision: "2",
-            durationMs: 20000,
-            format: "mp4",
-          },
-        } satisfies CompositionJobView;
-      }
-      throw new Error("unexpected " + cfg.url);
-    });
-
-    await startVideoEditorExport(editor, "ed-1", { pollIntervalMs: 5 });
-    const nodes = editor.store.getState().document.nodes.filter(n => isComposedVideo(n));
-    expect(nodes).toHaveLength(1);
-    expect(nodes[0].id).toBe("server-composed-node");
-    expect(getVideoEditorExportState(editor, "ed-1").exportedNodeId).toBe("server-composed-node");
   });
 });

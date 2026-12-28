@@ -397,15 +397,9 @@ export async function scriptCall(editor: CanvasEditor, call: AgentCanvasToolCall
       }
     }
 
-    editor.edit(doc => writeEditorDraft(doc, args.editorId, nextDraft), true);
-    const flushed = await editor.flush();
-    if (!flushed) {
-      // 发生 409 版本冲突时，绝不覆盖本地人工修改，回退助手未落库的写入并保留冲突提示。
-      if (store.getState().status === "conflict") {
-        store.setState({ document: beforeDoc });
-        throw new Error("画布版本冲突，已保留本地人工修改，请重新读取最新草稿");
-      }
-      throw new Error(store.getState().error || "画布未保存，请先处理冲突");
+    const committed = await editor.commitUndoable(doc => writeEditorDraft(doc, args.editorId, nextDraft));
+    if (!committed.ok) {
+      throw new Error(committed.error);
     }
     return {
       editorId: args.editorId,

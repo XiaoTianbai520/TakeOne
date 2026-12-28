@@ -19,6 +19,7 @@ vi.mock("@/session", () => ({
   errorText: (e: unknown) => (e instanceof Error ? e.message : String(e)),
   queryClient: {
     invalidateQueries: (...args: unknown[]) => mockInvalidate(...args),
+    getQueryData: (key: unknown[]) => (key[0] === "session" ? { id: 1 } : undefined),
   },
 }));
 
@@ -103,7 +104,30 @@ function makeTestEditor() {
       </ReactFlowProvider>
     </QueryClientProvider>
   );
-  return { editor, wrap };
+  return {
+    editor,
+    wrap,
+    appendServerComposedNode(nodeId: string, jobId: string) {
+      const next = structuredClone(stored);
+      next.nodes.push({
+        id: nodeId,
+        type: "videoNode",
+        position: { x: 820, y: 80 },
+        data: {
+          label: "第一集剪辑器 · 成片",
+          origin: "composed",
+          composedFromEditorId: "ed-1",
+          exportJobId: jobId,
+          outputs: {
+            video: { dataType: "VIDEO", value: { url: "assets/canvas-media/out-60s", mimeType: "video/mp4", durationMs: 60000 } },
+          },
+        },
+      });
+      stored = next;
+      rev += 1;
+      return String(rev);
+    },
+  };
 }
 
 beforeEach(() => {
@@ -117,7 +141,7 @@ afterEach(() => {
   resetVideoEditorExportStore();
 });
 
-describe("VideoEditorModal & VideoEditorCard 导出成片交互 (#120)", () => {
+describe("VideoEditorModal & VideoEditorCard 导出成片交互 (#119/#120)", () => {
   it("点击「导出成片到画布」展示排队/运行状态与「取消导出」，取消后零画布节点与零历史", async () => {
     const { editor, wrap } = makeTestEditor();
     editor.openVideoEditor("ed-1");
@@ -151,8 +175,8 @@ describe("VideoEditorModal & VideoEditorCard 导出成片交互 (#120)", () => {
     expect(mockInvalidate).not.toHaveBeenCalled();
   });
 
-  it("导出失败后展示「重试导出」，重试复用同一 Idempotency-Key，成功后创建独立成片节点并可定位", async () => {
-    const { editor, wrap } = makeTestEditor();
+  it("导出失败后展示「重试导出」，重试复用同一 Idempotency-Key，成功后重载服务端权威成片节点并可定位", async () => {
+    const { editor, wrap, appendServerComposedNode } = makeTestEditor();
     editor.openVideoEditor("ed-1");
     const keys: string[] = [];
     let attempt = 0;
@@ -165,6 +189,7 @@ describe("VideoEditorModal & VideoEditorCard 导出成片交互 (#120)", () => {
         if (attempt === 1) {
           return { id: "job-fail-1", projectId: 1, status: "failed", errorMessage: "转码超时" } satisfies CompositionJobView;
         }
+        const rev = appendServerComposedNode("srv-out-1", "job-ok-1");
         return {
           id: "job-ok-1",
           projectId: 1,
@@ -172,8 +197,10 @@ describe("VideoEditorModal & VideoEditorCard 导出成片交互 (#120)", () => {
           outputAssetId: "asset-ok-1",
           result: {
             assetId: "asset-ok-1",
-            url: "assets/out-60s.mp4",
-            mimeType: "video/mp4",
+            exportedNodeId: "srv-out-1",
+            canvasPath: "ep1.json",
+            canvasFileId: "canvas-1",
+            canvasRevision: rev,
             durationMs: 60000,
             width: 1280,
             height: 720,
@@ -204,13 +231,14 @@ describe("VideoEditorModal & VideoEditorCard 导出成片交互 (#120)", () => {
 
     const composedNodes = editor.store.getState().document.nodes.filter(n => isComposedVideo(n));
     expect(composedNodes).toHaveLength(1);
+    expect(composedNodes[0].id).toBe("srv-out-1");
     expect(composedNodes[0].data?.origin).toBe("composed");
     expect(mockInvalidate).toHaveBeenCalledWith({ queryKey: ["generationHistory"] });
 
     fireEvent.click(screen.getByRole("button", { name: "查看画布成片" }));
     await waitFor(() => {
       expect(editor.store.getState().videoEditorId).toBeUndefined();
-      expect(editor.store.getState().locateId).toBe(composedNodes[0].id);
+      expect(editor.store.getState().locateId).toBe("srv-out-1");
     });
   });
 

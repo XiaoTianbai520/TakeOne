@@ -1,6 +1,6 @@
 import { Button } from "@heroui/react";
 import { FileText, Lock, Paperclip, Share2, X } from "lucide-react";
-import { useRef, useState, type ClipboardEvent, type DragEvent } from "react";
+import { useEffect, useRef, useState, type ClipboardEvent, type DragEvent } from "react";
 import { uploadPrivateMarkdown, validateMarkdownFile, type PrivateMarkdownRef } from "@/lib/canvasText";
 import { TextTransferDialog } from "../markdown/transferDialog";
 import { errorText } from "../session";
@@ -13,6 +13,7 @@ export function useAttachments(
   items: Enclosure[],
   update: (next: Enclosure[]) => void,
   disabled = false,
+  scopeKey?: string,
 ) {
   const [error, report] = useState("");
   const [sharing, setSharing] = useState<{
@@ -23,11 +24,38 @@ export function useAttachments(
   const [uploadingShareKey, setUploadingShareKey] = useState<string>();
   const input = useRef<HTMLInputElement>(null);
 
+  const itemsRef = useRef(items);
+  itemsRef.current = items;
+  const updateRef = useRef(update);
+  updateRef.current = update;
+  const scope = `${projectId ?? ""}:${scopeKey ?? ""}`;
+  const scopeRef = useRef(scope);
+  scopeRef.current = scope;
+  const mountedRef = useRef(true);
+  const shareAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      shareAbortRef.current?.abort();
+      shareAbortRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    shareAbortRef.current?.abort();
+    shareAbortRef.current = null;
+    setUploadingShareKey(undefined);
+    setSharing(undefined);
+    report("");
+  }, [scope]);
+
   function append(next: Enclosure[]) {
-    const unique = Array.from(new Map([...items, ...next].map(item => [item.key, item])).values());
+    const unique = Array.from(new Map([...itemsRef.current, ...next].map(item => [item.key, item])).values());
     if (unique.length > 20) return report("每条消息最多 20 个附件");
     report("");
-    update(unique);
+    updateRef.current(unique);
   }
 
   function attach(files: FileList) {
@@ -41,20 +69,31 @@ export function useAttachments(
 
   async function openPrivateShare(item: Extract<Enclosure, { kind: "privateMarkdownFile" }>) {
     if (!projectId || uploadingShareKey) return;
+    shareAbortRef.current?.abort();
+    const controller = new AbortController();
+    shareAbortRef.current = controller;
+    const activeScope = scopeRef.current;
     setUploadingShareKey(item.key);
     report("");
     try {
       const parsed = await validateMarkdownFile(item.file);
+      if (controller.signal.aborted || !mountedRef.current || scopeRef.current !== activeScope) return;
       const uploaded =
         item.uploaded ??
-        (await uploadPrivateMarkdown({
-          projectId,
-          fileName: parsed.fileName,
-          mimeType: parsed.mimeType,
-          base64: parsed.base64,
-        }));
+        (await uploadPrivateMarkdown(
+          {
+            projectId,
+            fileName: parsed.fileName,
+            mimeType: parsed.mimeType,
+            base64: parsed.base64,
+          },
+          controller.signal,
+        ));
+      if (controller.signal.aborted || !mountedRef.current || scopeRef.current !== activeScope) return;
+      const latest = itemsRef.current;
+      if (!latest.some(entry => entry.key === item.key)) return;
       if (!item.uploaded) {
-        update(items.map(entry => (entry.key === item.key ? { ...item, uploaded, text: parsed.text } : entry)));
+        updateRef.current(latest.map(entry => (entry.key === item.key ? { ...entry, uploaded, text: parsed.text } : entry)));
       }
       setSharing({
         source: uploaded,
@@ -62,9 +101,13 @@ export function useAttachments(
         name: parsed.fileName.replace(/\.(?:md|markdown)$/i, ""),
       });
     } catch (reason) {
+      if (controller.signal.aborted || !mountedRef.current || scopeRef.current !== activeScope) return;
       report(errorText(reason));
     } finally {
-      setUploadingShareKey(undefined);
+      if (shareAbortRef.current === controller) {
+        shareAbortRef.current = null;
+        if (mountedRef.current) setUploadingShareKey(undefined);
+      }
     }
   }
 
@@ -146,7 +189,7 @@ export function useAttachments(
                   isIconOnly
                   isDisabled={disabled}
                   aria-label={"移除附件 " + item.name}
-                  onPress={() => update(items.filter(entry => entry !== item))}>
+                  onPress={() => updateRef.current(itemsRef.current.filter(entry => entry.key !== item.key))}>
                   <X size={13} />
                 </Button>
               </div>

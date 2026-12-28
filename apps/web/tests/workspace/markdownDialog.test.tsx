@@ -248,4 +248,33 @@ describe("长文编辑器与跨画布分享确认", () => {
     expect(onDone).toHaveBeenCalledWith(expect.objectContaining({ nodeId: "new-node-2" }));
     expect(onClose).toHaveBeenCalled();
   });
+
+  it("长文超过 12 章时显示全部章节并支持筛选，可直接选择第 20 章（末章）", async () => {
+    const chapters = Array.from({ length: 19 }, (_, idx) => `# 第 ${idx + 1} 章 序幕${idx + 1}\n正文内容 ${idx + 1}。`).join("\n");
+    const longBook = `${chapters}\n# 第 20 章 末章归来\n最后的月光🌙。`;
+    const onClose = vi.fn();
+
+    renderWithQuery(
+      <TextTransferDialog
+        mode="split"
+        source={source}
+        fullText={longBook}
+        defaultLabel="末章节点"
+        currentProjectId={8}
+        onClose={onClose}
+      />,
+    );
+
+    // 第 20 章（末章）必须直接可见（不再被 12 章上限截断）
+    expect(screen.getByRole("button", { name: "第 20 章 末章归来" })).toBeTruthy();
+
+    // 使用章节筛选框快速定位末章
+    const filterInput = screen.getByLabelText("筛选章节");
+    fireEvent.change(filterInput, { target: { value: "末章归来" } });
+    expect(screen.queryByRole("button", { name: "第 1 章 序幕1" })).toBeNull();
+    const lastChapterBtn = screen.getByRole("button", { name: "第 20 章 末章归来" });
+    fireEvent.click(lastChapterBtn);
+    expect(lastChapterBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByText(/章节「第 20 章 末章归来」/)).toBeTruthy();
+  });
 });

@@ -8,8 +8,10 @@ import { scriptCall } from "@/assistant/script";
 
 vi.mock("plyr", () => ({ default: class {} }));
 
-function makeFiles(initialRevision = "1", opts?: { failWriteConflict?: boolean; statRevision?: string }) {
+function makeFiles(initialRevision = "1", opts?: { failWriteConflict?: boolean; failWriteError?: string; statRevision?: string }) {
   let rev = Number(initialRevision);
+  let failConflict = opts?.failWriteConflict ?? false;
+  let failError = opts?.failWriteError;
   const files = {
     projectId: 7,
     isRevisionConflict: (error: unknown) => error instanceof Error && error.message.includes("FILE_VERSION_CONFLICT"),
@@ -17,8 +19,11 @@ function makeFiles(initialRevision = "1", opts?: { failWriteConflict?: boolean; 
       return { id: "file-canvas-1", revision: opts?.statRevision ?? String(rev), sha256: opts?.statRevision ?? String(rev) };
     },
     async writeJsonSnapshot(_path: string, _data: unknown, expectedRevision?: string) {
-      if (opts?.failWriteConflict) {
+      if (failConflict) {
         throw new Error("409 FILE_VERSION_CONFLICT");
+      }
+      if (failError) {
+        throw new Error(failError);
       }
       if (expectedRevision && expectedRevision !== String(rev)) {
         throw new Error("409 FILE_VERSION_CONFLICT");
@@ -27,7 +32,12 @@ function makeFiles(initialRevision = "1", opts?: { failWriteConflict?: boolean; 
       return String(rev);
     },
   } as unknown as ProjectFiles;
-  return { files, currentRev: () => String(rev) };
+  return {
+    files,
+    currentRev: () => String(rev),
+    setFailConflict(next: boolean) { failConflict = next; },
+    setFailError(next?: string) { failError = next; },
+  };
 }
 
 function multiEditorDoc(): CanvasDocument {
@@ -337,8 +347,49 @@ describe("助手时间轴协作：整批一次撤销与 409 版本冲突保留�
     expect(preserved.subtitles[0].text).toBe("初始字幕");
   });
 
-  it("助手写入落盘时触发服务端 409 FILE_VERSION_CONFLICT，保留本地人工修改并标记冲突状态", async () => {
-    const { files } = makeFiles("1", { failWriteConflict: true });
+  it("助手写入落盘时触发服务端 409 FILE_VERSION_CONFLICT，保留本地人工修改、不污染撤销栈且标记冲突状态", async () => {
+    const { files, setFailConflict } = makeFiles("1");
+    const editor = createEditor(files, "ep1.json", {
+      document: multiEditorDoc(),
+      revision: "1",
+      fileId: "file-canvas-1",
+    });
+    const controller = new AbortController();
+
+    // 1. 先执行一次人工裁剪并落盘（产生 1 条有效撤销记录）
+    editor.edit(doc => {
+      const ed = doc.nodes.find(n => n.id === "ed-1")!;
+      const draft = trimVideoClip(readEditorDraft(ed, doc), "intro", 0, 2.2);
+      return writeEditorDraft(doc, "ed-1", draft);
+    }, true);
+    await editor.flush();
+
+    // 2. 助手写入时触发服务端 409 冲突
+    setFailConflict(true);
+    await expect(scriptCall(editor, {
+      name: "updateVideoEditorDraft",
+      args: {
+        editorId: "ed-1",
+        expectedRevision: editor.revision(),
+        subtitleUpdates: [{ id: "sub-1", text: "并发冲突写入" }],
+      },
+    }, controller.signal)).rejects.toThrow(/冲突/);
+
+    expect(editor.store.getState().status).toBe("conflict");
+    const preserved = readEditorDraft(editor.store.getState().document.nodes.find(n => n.id === "ed-1")!);
+    expect(preserved.videoClips[0].trimEndSec).toBe(2.2);
+    expect(preserved.subtitles[0].text).toBe("初始字幕");
+
+    // 3. 验证撤销栈未被重复项污染：一次 undo 直接回到人工裁剪前的 3.0s
+    setFailConflict(false);
+    editor.store.setState({ status: "saved", error: "" });
+    await editor.undo();
+    const afterUndo = readEditorDraft(editor.store.getState().document.nodes.find(n => n.id === "ed-1")!);
+    expect(afterUndo.videoClips[0].trimEndSec).toBe(3);
+  });
+
+  it("助手写入遇到非 409 保存错误时干净回滚，不残留未落库草稿也不污染撤销栈", async () => {
+    const { files } = makeFiles("1", { failWriteError: "500 Internal Server Error" });
     const editor = createEditor(files, "ep1.json", {
       document: multiEditorDoc(),
       revision: "1",
@@ -351,12 +402,12 @@ describe("助手时间轴协作：整批一次撤销与 409 版本冲突保留�
       args: {
         editorId: "ed-1",
         expectedRevision: "1",
-        subtitleUpdates: [{ id: "sub-1", text: "并发冲突写入" }],
+        subtitleUpdates: [{ id: "sub-1", text: "未落库幽灵字幕" }],
       },
-    }, controller.signal)).rejects.toThrow(/冲突/);
+    }, controller.signal)).rejects.toThrow(/500|保存/);
 
-    expect(editor.store.getState().status).toBe("conflict");
-    const preserved = readEditorDraft(editor.store.getState().document.nodes.find(n => n.id === "ed-1")!);
-    expect(preserved.subtitles[0].text).toBe("初始字幕");
+    const current = readEditorDraft(editor.store.getState().document.nodes.find(n => n.id === "ed-1")!);
+    expect(current.subtitles[0].text).toBe("初始字幕");
+    expect(editor.store.getState().canUndo).toBe(false);
   });
 });

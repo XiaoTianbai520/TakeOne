@@ -25,6 +25,9 @@ export function connectPlacedNodesToEditor(doc: CanvasDocument, editorId: string
     if (!source) continue;
     const output = kind(source)?.output;
     if (output !== "video" && output !== "audio") continue;
+    if (current.edges.some(edge => edge.source === sourceId && edge.target === editorId)) {
+      continue;
+    }
     const check = validateConnection(current, {
       source: sourceId,
       target: editorId,
@@ -303,6 +306,7 @@ export function VideoEditorPicker() {
     {placing && (
       <PlacementDialog
         sources={placing}
+        editorId={pickerId}
         arrange={(doc, nodeIds) => connectPlacedNodesToEditor(doc, pickerId, nodeIds)}
         close={() => setPlacing(undefined)}
         onAdded={closeAll}

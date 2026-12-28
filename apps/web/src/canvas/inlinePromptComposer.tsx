@@ -54,16 +54,35 @@ export function InlinePromptComposer({ node }: { node: CanvasNode }) {
     ? data.generateAudio
     : model?.audio === "optional" ? false : model?.audio;
 
+  const speakers = Array.isArray(data.speakers)
+    ? data.speakers.filter((item): item is string => typeof item === "string" && item.length > 0)
+    : undefined;
+  const negativePrompt = typeof data.negativePrompt === "string" ? data.negativePrompt : undefined;
+  const seed = typeof data.seed === "number" && Number.isFinite(data.seed) ? data.seed : undefined;
+  const steps = typeof data.steps === "number" && Number.isFinite(data.steps) ? data.steps : undefined;
+  const other = data.other && typeof data.other === "object" && !Array.isArray(data.other) ? data.other : undefined;
+  const workflowParameters = data.workflowParameters && typeof data.workflowParameters === "object" && !Array.isArray(data.workflowParameters)
+    ? data.workflowParameters
+    : undefined;
+
   const parameters = useMemo(() => ({
     ...(currentDuration !== undefined ? { duration: currentDuration } : {}),
     ...(currentResolution !== undefined ? { resolution: currentResolution } : {}),
     ...(currentRatio !== undefined ? { ratio: currentRatio } : {}),
     ...(generateAudio !== undefined ? { generateAudio } : {}),
-  }), [currentDuration, currentResolution, currentRatio, generateAudio]);
+    ...(speakers?.length ? { speakers } : {}),
+    ...(negativePrompt !== undefined ? { negativePrompt } : {}),
+    ...(seed !== undefined ? { seed } : {}),
+    ...(steps !== undefined ? { steps } : {}),
+    ...(other !== undefined ? { other } : {}),
+    ...(workflowParameters !== undefined ? { workflowParameters } : {}),
+  }), [currentDuration, currentResolution, currentRatio, generateAudio, speakers, negativePrompt, seed, steps, other, workflowParameters]);
 
   // 仅对 videoGenerationNode 启用任务轮询与模型输入预览；videoNode 保持零自动提交、不改动原输出。
   const job = useGenerationTask(liveNode, "video");
   const refs = useReferenceInput(liveNode, isGenerationNode ? model : undefined, parameters);
+  const [frameReview, setFrameReview] = useState<{ preview: typeof refs; accepted: boolean }>();
+  const framesAccepted = frameReview?.preview === refs ? frameReview.accepted : undefined;
   const waiting = useMemo(
     () => (isGenerationNode ? waitingInputs(document, liveNode.id) : { waiting: false, missing: [], reason: "" }),
     [document, isGenerationNode, liveNode.id],
@@ -170,11 +189,14 @@ export function InlinePromptComposer({ node }: { node: CanvasNode }) {
     if (waiting.waiting) return waiting.reason;
     if (!prompt.trim() || prompt.length > 100000) return "请填写视频提示词";
     if (isGenerationNode && refs.problem) return refs.problem;
+    if (isGenerationNode && refs.frames.length && !framesAccepted) {
+      return "请先确认使用关键帧，或切换到支持视频参考的模型";
+    }
     if (isGenerationNode && model.protocol !== "comfyui" && refs.fields.mode === "text" && !model.mode.includes("text")) {
       return "此模型需要提供参考，请添加参考或切换模型";
     }
     return "";
-  }, [catalog.isError, catalog.isPending, isGenerationNode, model, models.length, prompt, refs.fields.mode, refs.problem, waiting.reason, waiting.waiting]);
+  }, [catalog.isError, catalog.isPending, framesAccepted, isGenerationNode, model, models.length, prompt, refs.fields.mode, refs.frames.length, refs.problem, waiting.reason, waiting.waiting]);
 
   async function handleSubmit() {
     if (invalidReason || !model || saveError) return;
@@ -184,6 +206,9 @@ export function InlinePromptComposer({ node }: { node: CanvasNode }) {
         providerId: model.providerId,
         modelId: model.modelId,
         ...refs.fields,
+        ...(refs.frames.length && framesAccepted
+          ? { confirmedFrames: refs.frames.map(({ sourceId, sha256 }) => ({ sourceId, sha256 })) }
+          : {}),
         ...parameters,
       });
       return;
@@ -360,6 +385,44 @@ export function InlinePromptComposer({ node }: { node: CanvasNode }) {
         <p role="status" className="rounded-xl bg-background px-3 py-2 text-xs text-foreground">
           {notice}
         </p>
+      )}
+
+      {isGenerationNode && refs.frames.length > 0 && (
+        <section aria-label="关键帧确认" className="grid gap-2 rounded-xl border border-border bg-background px-3 py-2 text-xs">
+          <p className="text-muted">此模型仅接收图片。关键帧仅用于本次生成，保留主体原片，不新增素材。</p>
+          {framesAccepted !== false && (
+            <div className="flex flex-wrap gap-2">
+              {refs.frames.map(frame => {
+                const refInfo = refs.images.find(item => item.sourceId === frame.sourceId);
+                const title = refInfo ? `${refInfo.name} · ${refInfo.role}` : frame.sourceId;
+                return (
+                  <figure key={frame.sourceId} className="grid gap-1">
+                    <img
+                      alt={title}
+                      src={`data:image/jpeg;base64,${frame.jpeg}`}
+                      className="max-h-24 rounded-lg object-contain"
+                    />
+                    <figcaption className="text-[11px] text-muted">{title}</figcaption>
+                  </figure>
+                );
+              })}
+            </div>
+          )}
+          <div className="flex items-center gap-2">
+            {framesAccepted === false ? (
+              <Button size="sm" variant="secondary" onPress={() => setFrameReview(undefined)}>重新查看关键帧</Button>
+            ) : (
+              <>
+                {framesAccepted ? (
+                  <span className="text-foreground">已确认关键帧</span>
+                ) : (
+                  <Button size="sm" onPress={() => setFrameReview({ preview: refs, accepted: true })}>确认使用关键帧</Button>
+                )}
+                <Button size="sm" variant="secondary" onPress={() => setFrameReview({ preview: refs, accepted: false })}>放弃提帧</Button>
+              </>
+            )}
+          </div>
+        </section>
       )}
 
       {showPreview && (

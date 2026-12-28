@@ -46,16 +46,7 @@ export function isPendingUpstream(node: CanvasNode): boolean {
 }
 
 export function isComposedVideo(node: CanvasNode): boolean {
-  if (node.type !== "videoNode") return false;
-  const data = node.data;
-  if (!data) return false;
-  return (
-    data.origin === "composed" ||
-    data.source === "composed" ||
-    (typeof data.composedFromEditorId === "string" && data.composedFromEditorId.length > 0) ||
-    (typeof data.compositionJobId === "string" && data.compositionJobId.length > 0) ||
-    (typeof data.exportJobId === "string" && data.exportJobId.length > 0)
-  );
+  return node.type === "videoNode" && node.data?.origin === "composed";
 }
 
 export function validateConnection(doc: CanvasDocument, connection: ConnectionAttempt): ConnectionCheck {
@@ -143,7 +134,6 @@ type ClipLike = {
   id?: unknown;
   sourceNodeId?: unknown;
   adoptedOutputUrl?: unknown;
-  adoptedUrl?: unknown;
   linkedClipId?: unknown;
 };
 
@@ -167,8 +157,7 @@ export function editorConnectedInputs(doc: CanvasDocument, editorId: string): Ed
     const ready = !!media;
     const adoptedMismatch = ready && clips.some(clip => {
       if (clip.sourceNodeId !== source.id) return false;
-      const adopted = typeof clip.adoptedOutputUrl === "string" ? clip.adoptedOutputUrl
-        : typeof clip.adoptedUrl === "string" ? clip.adoptedUrl : undefined;
+      const adopted = typeof clip.adoptedOutputUrl === "string" ? clip.adoptedOutputUrl : undefined;
       return !!adopted && adopted !== media.url;
     });
     items.push({ edgeId: edge.id, source, output, label: label(source), ready, media, adoptedMismatch });
