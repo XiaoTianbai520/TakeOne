@@ -113,6 +113,10 @@ class StoryboardIntegrationTest extends AbstractServerIntegrationTest {
     }
 
     private String call(String path, String name, Map<String, Object> args, List<JsonNode> approvals, String mode) {
+        return call(path, name, args, approvals, mode, "请生成指定镜头");
+    }
+
+    private String call(String path, String name, Map<String, Object> args, List<JsonNode> approvals, String mode, String instruction) {
         var bridge = new CanvasCallBridge(Duration.ofSeconds(10));
         var questions = new UserQuestionBridge(Duration.ofSeconds(10));
         String user = Long.toString(owner);
@@ -148,7 +152,7 @@ class StoryboardIntegrationTest extends AbstractServerIntegrationTest {
             questions.decideGeneration(user, workspace, "test.jsonl", event.callId(), "approve");
         }, null)) {
             var context = AgentToolContext.builder(owner, workspace).projectId(project).initialCanvasId(path)
-                    .policy(ConversationPolicy.forMessage(() -> mode, "execute", "请生成指定镜头",
+                    .policy(ConversationPolicy.forMessage(() -> mode, "execute", instruction,
                             new java.util.concurrent.CompletableFuture<>(), () -> {}))
                     .canvasSession(canvas).questionSession(session).build();
             var tools = bean(AgentToolkitAssembler.class).assemble(context);
@@ -290,7 +294,8 @@ class StoryboardIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(attempt).contains("等待输入", "镜头 01 图片");
         var direct = creator.request("POST", "/api/ai/media/tasks", Map.of("providerId", "studio", "modelId", "clip",
                 "mediaType", "video", "duration", 5, "resolution", "720p", "projectId", project,
-                "canvasInput", Map.of("path", path, "revision", arranged.get("revision"), "nodeId", videoId)));
+                "canvasInput", Map.of("path", path, "fileId", bean(WorkspaceFileService.class).stat(project, path, owner).id(),
+                        "revision", arranged.get("revision"), "nodeId", videoId)));
         assertThat(direct.status()).isEqualTo(400);
         assertThat(direct.raw()).contains("等待输入", "镜头 01 图片");
         assertThat(read(path)).isEqualTo(snapshot);
@@ -358,7 +363,8 @@ class StoryboardIntegrationTest extends AbstractServerIntegrationTest {
     private TestHttp.Response preview(String path, String revision, String video) throws Exception {
         return creator.request("POST", "/api/ai/media/preview", Map.of("projectId", project, "providerId", "studio",
                 "modelId", "clip", "mediaType", "video", "duration", 5, "resolution", "720p",
-                "canvasInput", Map.of("path", path, "revision", revision, "nodeId", video)));
+                "canvasInput", Map.of("path", path, "fileId", bean(WorkspaceFileService.class).stat(project, path, owner).id(),
+                        "revision", revision, "nodeId", video)));
     }
 
     @Test
@@ -389,6 +395,55 @@ class StoryboardIntegrationTest extends AbstractServerIntegrationTest {
             assertThat(input.readAllBytes()).isEqualTo(Base64.getDecoder().decode(images.get(2)));
         }
         assertThat(requests).hasSize(count);
+    }
+
+    @Test
+    void onlyTheRequestedShotNumberCanRunAutonomously() throws Exception {
+        String path = "limited.json";
+        empty(path);
+        var board = mapper.readTree(call(path, "arrangeStoryboard", Map.of("shots", List.of(shot("11"), shot("12")))));
+        var first = board.at("/shots/0/imageNodeId").asText();
+        var second = board.at("/shots/1/imageNodeId").asText();
+        int before = requests.size();
+        call(path, "generateStoryboard", Map.of("nodeIds", List.of(first)), null, "autonomous", "只生成第十二镜的图片");
+        assertThat(requests).hasSize(before);
+        var result = call(path, "generateStoryboard", Map.of("nodeIds", List.of(second)), null,
+                "autonomous", "只生成第十二镜的图片");
+        assertThat(result).contains("completed");
+        assertThat(requests).hasSize(before + 1);
+    }
+
+    @Test
+    void deletedHistoryCannotBeBoundAnewButTheOriginalBoardKeepsAllCandidates() throws Exception {
+        String path = "kept.json";
+        var doc = withCandidates(path);
+        var image = data(doc, "imageGenerationNode");
+        var candidate = image.at("/candidates/2");
+        assertThat(save(path, doc).status()).isEqualTo(200);
+        String asset = "/api/asset-library/assets/" + candidate.get("assetId").asText();
+        var confirmation = creator.request("POST", asset + "/delete-confirmation", null).data();
+        var deleted = creator.request("DELETE", asset + "?expectedVersion=" + confirmation.get("expectedVersion").asLong()
+                + "&confirm=true&confirmationToken=" + confirmation.get("token").asText(), null);
+        assertThat(deleted.status()).as(deleted.raw()).isEqualTo(200);
+        ((ObjectNode) doc.at("/nodes/0/position")).put("x", 987);
+        var saved = save(path, doc);
+        assertThat(saved.status()).as(saved.raw()).isEqualTo(200);
+        var video = doc.at("/edges/0/target").asText();
+        assertThat(preview(path, saved.dataText("revision"), video).status()).isEqualTo(200);
+        empty("forged.json");
+        assertThat(save("forged.json", doc).status()).isEqualTo(400);
+        var changed = doc.deepCopy();
+        var forged = ((com.fasterxml.jackson.databind.node.ArrayNode) changed.get("nodes")).addObject()
+                .put("id", "new-shot").put("type", "imageGenerationNode");
+        forged.putObject("position").put("x", 50).put("y", 400);
+        forged.putObject("data").put("label", "伪造镜头").putArray("candidates").add(candidate);
+        assertThat(save(path, changed).status()).isEqualTo(400);
+        image.putObject("outputs").putObject("image").put("dataType", "IMAGE").set("value", candidate);
+        assertThat(save(path, doc).status()).isEqualTo(200);
+        assertThat(creator.request("DELETE", "/api/workspaces/files/remove",
+                Map.of("projectId", project, "path", candidate.get("url").asText())).status()).isEqualTo(200);
+        completed(path, video);
+        assertThat(requests.getLast().at("/content/1/image_url/url").asText()).isEqualTo("data:image/png;base64," + images.get(2));
     }
 
     @Test
@@ -423,7 +478,7 @@ class StoryboardIntegrationTest extends AbstractServerIntegrationTest {
         var submission = (ObjectNode) verified.data().get("fields");
         submission.put("providerId", "studio").put("modelId", "clip").put("mediaType", "video").put("projectId", project)
                 .put("duration", 5).put("resolution", "720p").putObject("canvasInput").put("path", path)
-                .put("nodeId", video).put("revision", saved.dataText("revision"));
+                .put("nodeId", video).put("fileId", saved.dataText("id")).put("revision", saved.dataText("revision"));
         assertThat(creator.request("POST", "/api/ai/media/tasks", submission).status()).isEqualTo(400);
         assertThat(requests).hasSize(before);
     }
@@ -446,6 +501,9 @@ class StoryboardIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(creator.request("POST", "/api/ai/media/preview", input).status()).isEqualTo(409);
         input.setAll((ObjectNode) preview.data().get("fields"));
         assertThat(creator.request("POST", "/api/ai/media/tasks", input).status()).isEqualTo(409);
+        ((ObjectNode) input.get("canvasInput")).remove("fileId");
+        assertThat(creator.request("POST", "/api/ai/media/preview", input).status()).isEqualTo(400);
+        assertThat(creator.request("POST", "/api/ai/media/tasks", input).status()).isEqualTo(400);
     }
 
     private JsonNode place(String path, String asset) throws Exception {

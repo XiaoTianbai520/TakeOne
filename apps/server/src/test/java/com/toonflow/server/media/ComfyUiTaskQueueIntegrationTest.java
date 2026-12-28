@@ -514,7 +514,8 @@ class ComfyUiTaskQueueIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(saved.status()).isEqualTo(200);
         var request = new LinkedHashMap<String, Object>(Map.of("projectId", projectA1Id, "mediaType", "image",
                 "providerId", publicInstanceAId, "modelId", "queuePublicImg", "other", data.get("other"),
-                "canvasInput", Map.of("path", "queue.json", "revision", saved.dataText("revision"), "nodeId", "shot")));
+                "canvasInput", Map.of("path", "queue.json", "fileId", saved.dataText("id"),
+                        "revision", saved.dataText("revision"), "nodeId", "shot")));
         var preview = creatorA.request("POST", "/api/ai/media/preview", request);
         assertThat(preview.status()).isEqualTo(200);
         assertThat(preview.dataText("text")).isEqualTo("版本固定-排队中v1");
@@ -794,7 +795,8 @@ class ComfyUiTaskQueueIntegrationTest extends AbstractServerIntegrationTest {
                 objectMapper.writeValueAsBytes(canvas));
         var request = new LinkedHashMap<String, Object>(Map.of("projectId", projectA1Id, "mediaType", "image",
                 "providerId", publicInstanceAId, "modelId", "studio86", "canvasInput", Map.of(
-                        "path", "studio.json", "revision", saved.dataText("revision"), "nodeId", "close-up")));
+                        "path", "studio.json", "fileId", saved.dataText("id"),
+                        "revision", saved.dataText("revision"), "nodeId", "close-up")));
         int before = submittedPayloadsA.size();
         var preview = creatorA.request("POST", "/api/ai/media/preview", request);
         assertThat(preview.status()).isEqualTo(200);

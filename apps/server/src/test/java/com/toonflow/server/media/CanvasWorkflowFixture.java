@@ -48,7 +48,8 @@ final class CanvasWorkflowFixture {
         request.put("mediaType", type);
         request.put("providerId", provider);
         request.put("modelId", model);
-        request.put("canvasInput", Map.of("path", path, "revision", saved.dataText("revision"), "nodeId", "out"));
+        request.put("canvasInput", Map.of("path", path, "fileId", saved.dataText("id"),
+                "revision", saved.dataText("revision"), "nodeId", "out"));
         return request;
     }
 }

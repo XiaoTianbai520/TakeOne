@@ -183,6 +183,15 @@ public class GenerationInputs {
                     SELECT object_key,mime_type,size_bytes,sha256,NULL::bigint FROM workspace_file
                     WHERE project_id=? AND logical_path=? AND kind=? AND deleted_at IS NULL FOR SHARE
                     """, row, task.getProjectId(), path, kind);
+            if (rows.isEmpty() && source.fileId() != null) {
+                // 历史和逻辑文件都已移除时，仅取已锁定画布、来源节点和原始路径共同持有的候选。
+                rows = jdbc.query("""
+                        SELECT m.object_key,m.mime_type,m.size_bytes,m.sha256,m.duration_ms
+                        FROM canvas_media m JOIN canvas_candidate_pin p ON p.file_id=m.file_id AND p.media_id=m.media_id
+                        WHERE m.file_id=? AND p.node_id=? AND m.timeline_output_url=?
+                          AND p.undo_until IS NULL AND m.undo_until IS NULL FOR SHARE OF m,p
+                        """, row, source.fileId(), source.id(), path);
+            }
         }
         if (rows.isEmpty()) throw CanvasInput.invalid();
         Content content = rows.getFirst();
