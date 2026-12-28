@@ -1,7 +1,7 @@
 import { z } from "zod";
-import { isNodeOutput } from "@/nodes/nodeCore/values";
 import type { CanvasDocument, CanvasNode } from "./files";
 import { label, kind } from "./node";
+import { hasNodeOutput, removeEditorSourceClips } from "./connections";
 import { completeSubject, removeSubjectInput } from "./subject";
 
 // 坐标同 textarea.selectionStart、Java String，UTF-16 左闭右开，包括 @。
@@ -24,9 +24,8 @@ export function available(source: CanvasNode, target: CanvasNode) {
   if (!output || source.id === target.id || !kind(target)?.inputs.includes(output)) return false;
   if (output === "subject") return !!completeSubject(source);
   if (output === "text") return true;
-  const values = source.data?.outputs;
-  const value = values && typeof values === "object" && Reflect.get(values, output);
-  return isNodeOutput(value) && value.dataType === output.toUpperCase();
+  if (source.type?.endsWith("GenerationNode")) return true;
+  return hasNodeOutput(source, output);
 }
 
 // 仅改写已标注的区间。同名手写文字、粘贴内容、标点与换行逐字保留。
@@ -150,6 +149,7 @@ export function disconnect(current: CanvasDocument, edgeId: string) {
   if (!edge) return current;
   const { source, target } = edge;
   const node = current.nodes.find(item => item.id === target);
+  if (node?.type === "videoEditorNode") return removeEditorSourceClips(current, target, source);
   if (node?.type !== "subjectNode") return rewriteReferences(current, source, undefined, target);
   const next = removeSubjectInput(current, source, target);
   const updated = next.nodes.find(item => item.id === target);

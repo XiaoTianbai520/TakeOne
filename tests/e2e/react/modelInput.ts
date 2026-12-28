@@ -115,18 +115,54 @@ export async function dressScene(page: Page, account: string, baseUrl: string, a
   return {projectId, path, read, write, prompt, mentions};
 }
 
-export async function autonomousScene(page:Page, projectId:number, path:string, searchGrant?:object, image=1) {
-  const {fileId, revision} = (await (await page.request.get("/api/workspaces/files/read",{
-    params:{projectId,path,snapshot:true},
-  })).json()).data;
-  const started = await page.request.post("/api/agent/tasks",{data:{
-    projectId,path,fileId,revision,prompt:"选择素材生成镜头",idempotencyKey:crypto.randomUUID(),searchGrant,
-    providerId:"local",modelId:"studio",limits:{image,video:1,audio:0},
-  }});
-  await expect(started).toBeOK();
-  const id = (await started.json()).data;
-  const task = async () => (await (await page.request.get("/api/agent/tasks",{params:{projectId}})).json())
-    .data.find((item:{id:string}) => item.id === id);
-  await expect.poll(async () => (await task()).status,{timeout:20000}).not.toBe("running");
-  return task();
+export async function switchApprovalMode(page: Page, mode: "需审批" | "自主模式") {
+  const trigger = page.getByRole("button", { name: "切换审批模式", exact: true });
+  await expect(trigger).toBeVisible();
+  if ((await trigger.textContent())?.includes(mode)) return;
+  await trigger.click();
+  await page.getByRole("menuitemradio", { name: new RegExp(mode) }).click();
+  await expect(trigger).toContainText(mode);
+}
+
+export async function autonomousScene(
+  page: Page,
+  _projectId: number,
+  _path: string,
+  searchGrant?: { canvas?: string; uploads?: string; history?: string; saved?: string },
+) {
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  const panel = page.getByRole("complementary", { name: "AI 对话" });
+  if (!(await panel.isVisible())) {
+    await button("打开助手").click();
+    await expect(panel).toBeVisible();
+  }
+  await switchApprovalMode(page, "自主模式");
+  if (searchGrant) {
+    const scopeLabels: Record<string, string> = {
+      canvas: "本次当前画布",
+      history: "本次生成历史",
+      uploads: "本次我上传的",
+      saved: "本次我保存的",
+    };
+    const choiceLabels: Record<string, string> = {
+      allow: "本次允许",
+      project: "本项目",
+      all: "全项目",
+    };
+    await button("本次选材").click();
+    for (const [key, value] of Object.entries(searchGrant)) {
+      const fieldLabel = scopeLabels[key];
+      const optionLabel = value ? choiceLabels[value] : undefined;
+      if (!fieldLabel || !optionLabel) continue;
+      await page.getByRole("button", { name: new RegExp(fieldLabel) }).click();
+      await page.getByRole("option", { name: optionLabel }).click();
+    }
+    await button("完成选择").click();
+  }
+  await page.getByRole("textbox", { name: "消息", exact: true }).fill("选择素材生成镜头");
+  await button("发送消息").click();
+  await expect(button("停止执行")).toBeHidden({ timeout: 30000 });
+  return {
+    text: (await page.getByRole("region", { name: "对话消息" }).textContent()) ?? "",
+  };
 }

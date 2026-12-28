@@ -16,6 +16,10 @@ export function MediaPreview({ file, name, output, thumbnail, nodeId, onFrame }:
   const { files } = editor;
   const [src, setSrc] = useState<string>();
   useEffect(() => {
+    if (file.url.startsWith("/api/")) {
+      setSrc(file.url);
+      return;
+    }
     let active = true;
     setSrc(undefined);
     const media = files.acquireUrl(file.url, file.mimeType);

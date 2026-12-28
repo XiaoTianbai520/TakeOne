@@ -1,11 +1,13 @@
-import { canAddToSubject, completeSubject, connectSubject } from "./subject";
-import { available, connectReference, disconnect } from "./mentions";
+import { connectSubject } from "./subject";
+import { connectReference, disconnect } from "./mentions";
+import { validateConnection } from "./connections";
+import { appendConnectedSourceToEditor } from "./videoEditorDraft";
 import { removeAsset } from "./assetActions";
 import { Button } from "@heroui/react";
 import { positionView } from "./layout";
 import { CanvasTools } from "./tools";
 import { Background, ReactFlow, addEdge, useStore, getViewportForBounds, useReactFlow, type Edge, type NodeChange } from "@xyflow/react";
-import { useEffect, useLayoutEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useSettings } from "../settings/store";
 import { CanvasArea } from "./manager";
 import { useCanvas, useEditor } from "./editor";
@@ -25,7 +27,7 @@ function groupSize(node: CanvasNode) {
   return { width: pixels(style?.width, 480), height: pixels(style?.height, 320) };
 }
 
-function flowNodes(nodes: CanvasNode[], selected: Set<string>) {
+function flowNodes(nodes: CanvasNode[], selected: Set<string>, measure: (node: CanvasNode) => FlowNode["measured"]) {
   // React Flow 需要父节点在前。排序不影响原文件顺序和组内坐标。
   const result: FlowNode[] = [];
   const index = new Map(nodes.map(node => [node.id, node]));
@@ -38,6 +40,7 @@ function flowNodes(nodes: CanvasNode[], selected: Set<string>) {
     result.push({
       id: node.id, type: "card", data: { node }, ariaLabel: label(node),
       position: node.position, parentId: node.parentNode, selected: selected.has(node.id),
+      measured: measure(node),
       style: node.type === "canvasGroup" ? groupSize(node) : undefined,
     });
   }
@@ -58,6 +61,13 @@ export function CanvasStage({ projectId }: { projectId: number }) {
   const [selected, select] = useState(new Set<string>());
   useEffect(() => { store.setState({ selected }); }, [selected, store]);
   const [chosen, choose] = useState<string>();
+  const [connectError, setConnectError] = useState("");
+  const connectStart = useRef<{ nodeId: string; handleId?: string | null; handleType?: string | null } | null>(null);
+  useEffect(() => {
+    if (!connectError) return;
+    const timer = setTimeout(() => setConnectError(""), 5000);
+    return () => clearTimeout(timer);
+  }, [connectError]);
   // 与发送时绑定的编辑器共存。切换画布后，旧会话不能控制新视图。
   useLayoutEffect(() => {
     store.setState({ view: {
@@ -93,7 +103,11 @@ export function CanvasStage({ projectId }: { projectId: number }) {
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
   }, [edge, selected, document.nodes, edit]);
-  const nodes = useMemo(() => flowNodes(document.nodes, selected), [document.nodes, selected]);
+  const nodes = useMemo(() => flowNodes(document.nodes, selected, node => {
+    // 按下鼠标会先清除旧选择。保留未变节点的尺寸，避免重新测量时隐藏松开鼠标的目标。
+    const current = flow.getInternalNode(node.id);
+    return current?.data.node === node ? current.measured : undefined;
+  }), [document.nodes, selected, flow]);
   const [dragging, setDragging] = useState<Set<string>>();
   const highlight = useSettings().general?.canvasEdgeColorMode !== "none" ? dragging ?? selected : undefined;
   const edges = useMemo(() => {
@@ -135,30 +149,60 @@ export function CanvasStage({ projectId }: { projectId: number }) {
         setMenu({ x: event.clientX, y: event.clientY });
       }}
       deleteKeyCode={null} nodeDragThreshold={0} selectNodesOnDrag={false} defaultViewport={document.viewport} onNodesChange={onNodesChange}
-      minZoom={0.05} maxZoom={4} isValidConnection={connection => {
-        if (connection.source === connection.target) return false;
-        const source = document.nodes.find(node => node.id === connection.source);
-        const target = document.nodes.find(node => node.id === connection.target);
-        if (source?.type === "subjectNode" && !completeSubject(source)) return false;
-        if (target?.type === "subjectNode" && (!source || !canAddToSubject(source, target))) return false;
-        if (target?.type?.endsWith("GenerationNode") && (!source || !available(source, target))) return false;
-        const output = source && kind(source)?.output;
-        return !!(output && target && connection.sourceHandle === output && connection.targetHandle === "in" &&
-          kind(target)?.inputs.includes(output));
+      minZoom={0.05} maxZoom={4}
+      onConnectStart={(_, params) => {
+        connectStart.current = params.nodeId ? { nodeId: params.nodeId, handleId: params.handleId, handleType: params.handleType } : null;
       }}
-      onConnect={connection => edit(current => {
-        if (current.nodes.some(node => node.id === connection.target && node.type === "subjectNode")) {
-          return connectSubject(current, connection.source, connection.target);
+      onConnectEnd={(event, state) => {
+        const start = connectStart.current;
+        connectStart.current = null;
+        if (state.isValid || !start) return;
+        const targetEl = event.target instanceof Element ? event.target.closest<HTMLElement>(".react-flow__node") : null;
+        const dropId = targetEl?.dataset.id;
+        if (!dropId) return;
+        const dropNode = document.nodes.find(n => n.id === dropId);
+        if (!dropNode) return;
+        const attempt = start.handleType === "target"
+          ? { source: dropId, target: start.nodeId, sourceHandle: kind(dropNode)?.output, targetHandle: start.handleId ?? "in" }
+          : { source: start.nodeId, target: dropId, sourceHandle: start.handleId, targetHandle: "in" };
+        const check = validateConnection(document, attempt);
+        if (!check.valid) setConnectError(check.reason);
+      }}
+      isValidConnection={connection => validateConnection(document, connection).valid}
+      onConnect={connection => {
+        const check = validateConnection(document, connection);
+        if (!check.valid) {
+          setConnectError(check.reason);
+          return;
         }
-        if (current.nodes.some(node => node.id === connection.target && node.type?.endsWith("GenerationNode"))) {
-          return connectReference(current, connection.source, connection.target);
-        }
-        return { ...current, edges: addEdge({ ...connection, id: crypto.randomUUID() }, current.edges) };
-      }, true)} onMoveEnd={(_, viewport) => edit(current => ({ ...current, viewport }))}>
+        setConnectError("");
+        edit(current => {
+          if (current.nodes.some(node => node.id === connection.target && node.type === "subjectNode")) {
+            return connectSubject(current, connection.source, connection.target);
+          }
+          if (current.nodes.some(node => node.id === connection.target && node.type?.endsWith("GenerationNode"))) {
+            return connectReference(current, connection.source, connection.target);
+          }
+          const sourceNode = current.nodes.find(node => node.id === connection.source);
+          const sourceHandle = connection.sourceHandle ?? (sourceNode ? kind(sourceNode)?.output : undefined);
+          const withEdge = {
+            ...current,
+            edges: addEdge({ ...connection, sourceHandle, targetHandle: "in", id: crypto.randomUUID() }, current.edges),
+          };
+          if (current.nodes.some(node => node.id === connection.target && node.type === "videoEditorNode")) {
+            return appendConnectedSourceToEditor(withEdge, connection.target, connection.source);
+          }
+          return withEdge;
+        }, true);
+      }} onMoveEnd={(_, viewport) => edit(current => ({ ...current, viewport }))}>
       <Background gap={22} size={1} color="color-mix(in srgb, var(--foreground) 18%, transparent)" />
     </ReactFlow>
     <CanvasTools projectId={projectId} menu={menu} close={() => setMenu(undefined)} />
 
+    {connectError && <div className="canvasIsland top-20 left-1/2 -translate-x-1/2 px-3 py-1.5 text-sm" role="alert">
+      <span>{connectError}</span>
+      <Button size="sm" variant="ghost" onPress={() => setConnectError("")}>关闭</Button>
+    </div>}
     {edge && <div className="canvasIsland bottom-20 left-1/2 -translate-x-1/2">
       <Button size="sm" variant="ghost" onPress={() => unlink(edge.id)}>断开连线</Button>
     </div>}

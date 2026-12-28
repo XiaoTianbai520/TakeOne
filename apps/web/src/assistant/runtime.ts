@@ -1,7 +1,15 @@
 import { prepareAttachments, type Enclosure } from "./attachments";
 import axios from "axios";
 import { createStore } from "zustand";
-import type { AgentAttachment, AgentConversation, AgentEvent, AgentHistory, AgentMention } from "@/lib/agentTypes";
+import type {
+  AgentApprovalDecision,
+  AgentApprovalMode,
+  AgentAttachment,
+  AgentConversation,
+  AgentEvent,
+  AgentHistory,
+  AgentMention,
+} from "@/lib/agentTypes";
 import { errorText, queryClient, request, setSession, type AuthUser } from "../session";
 import { events, receive } from "./stream";
 import type { CanvasEditor } from "../canvas/editor";
@@ -9,7 +17,14 @@ import type { SearchGrant } from "../settings/search";
 import { canvasCall } from "./canvas";
 
 export type ModelChoice = { providerId: string; modelId: string; thinkingLevel?: string };
-export type Submission = ModelChoice & { prompt: string; enclosures?: Enclosure[]; attachments?: AgentAttachment[]; mentions?: AgentMention[] };
+export type Submission = ModelChoice & {
+  prompt: string;
+  enclosures?: Enclosure[];
+  attachments?: AgentAttachment[];
+  mentions?: AgentMention[];
+  approvalMode?: AgentApprovalMode;
+  operation?: "execute" | "arrange";
+};
 export type Thread = AgentConversation & {
   draft?: string;
   enclosures?: Enclosure[];
@@ -17,6 +32,14 @@ export type Thread = AgentConversation & {
   searchGrant?: SearchGrant;
   problem?: string;
   recovering?: string;
+  switchingMode?: boolean;
+  runId?: string;
+};
+type ActiveRun = {
+  controller: AbortController;
+  runId?: string;
+  stopped: boolean;
+  stopSent?: boolean;
 };
 type State = {
   active: string;
@@ -27,18 +50,39 @@ type State = {
   error: string;
 };
 
+const decisionLabels: Record<AgentApprovalDecision, string> = {
+  approve: "已确认生成",
+  reject: "已拒绝",
+  cancel: "已取消",
+  skip: "已跳过",
+};
+
+export function normalizeApprovalMode(mode?: string): AgentApprovalMode {
+  return mode === "autonomous" ? "autonomous" : "required";
+}
+
 // 每个项目实例只拥有自己的流。选中项和正在读取的流相互独立，切换画布或收起面板都不结束请求。
 export function createAssistant(userId: number, projectId: number, current?: () => CanvasEditor | null) {
   const owner = new AbortController();
   const { signal } = owner;
   const key = "takeOne.chat." + userId + "." + projectId;
   let preparing: AbortController | undefined;
-  const running = new Map<string, AbortController>();
+  const running = new Map<string, ActiveRun>();
   const store = createStore<State>(() => ({
-    active: "", answers: {}, threads: { "": { file: "", name: "新对话", messages: [] } }, history: [], busy: false, error: "",
+    active: "",
+    answers: {},
+    threads: { "": { file: "", name: "新对话", messages: [], approvalMode: "required" } },
+    history: [],
+    busy: false,
+    error: "",
   }));
   const { getState, setState } = store;
   const thread = (file: string) => getState().threads[file];
+
+  function mainSessionOf(file?: string) {
+    const target = file ?? getState().active;
+    return thread(target)?.parentFile || target;
+  }
 
   function checkOwner() {
     signal.throwIfAborted();
@@ -56,7 +100,7 @@ export function createAssistant(userId: number, projectId: number, current?: () 
       queryFn: () => request<AgentHistory[]>({ url: "/api/agent/list", params: { projectId }, signal }),
     });
     checkOwner();
-    setState({ history: items });
+    setState({ history: items.map(item => ({ ...item, approvalMode: normalizeApprovalMode(item.approvalMode) })) });
     return items;
   }
 
@@ -68,29 +112,43 @@ export function createAssistant(userId: number, projectId: number, current?: () 
   }
 
   const pending = new Map<string, ReturnType<typeof setTimeout>>();
-  // 普通对话没有重放游标。断开后只读会话详情，绝不重新 POST 或把 EOF 当作成功。
-  async function recover(file: string, expectedCount: number, attempt = 0) {
+  // 断流或停止后只读会话详情，绝不重新 POST 或把 EOF 当作成功。
+  async function recover(file: string, expectedCount: number, attempt = 0, stopped = false) {
     pending.delete(file);
     let delay = 900;
     try {
       const saved = await detail(file);
       checkOwner();
       if (!saved.running) {
-        const missing = saved.messages.length <= expectedCount || saved.messages.at(-1)?.role === "user";
-        update(file, { ...saved, recovering: "", problem: missing ? "连接已中断，未找到完整回复，请核对历史后再发送。" : "" });
+        const missing = !stopped && (saved.messages.length <= expectedCount || saved.messages.at(-1)?.role === "user");
+        update(file, {
+          ...saved,
+          approvalMode: normalizeApprovalMode(saved.approvalMode),
+          runId: undefined,
+          recovering: "",
+          problem: missing ? "连接已中断，未找到完整回复，请核对历史后再发送。" : "",
+        });
+        if (stopped) {
+          const editor = current?.();
+          if (editor) void editor.refreshIfSaved();
+        }
         return;
       }
-      update(file, { running: true, recovering: "等待回复完成…" });
+      update(file, {
+        running: true,
+        approvalMode: normalizeApprovalMode(saved.approvalMode),
+        recovering: stopped ? "正在停止…" : "等待回复完成…",
+      });
     } catch (reason) {
       if (signal.aborted) return;
       if (axios.isAxiosError(reason) && [401, 403, 404].includes(reason.response?.status ?? 0)) {
-        update(file, { messages: [], running: false, problem: errorText(reason), recovering: "" });
+        update(file, { messages: [], running: false, runId: undefined, problem: errorText(reason), recovering: "" });
         return;
       }
       delay = Math.min(8000, 900 * (attempt + 1));
       update(file, { recovering: "网络中断，正在恢复…" });
     }
-    pending.set(file, setTimeout(() => void recover(file, expectedCount, attempt + 1), delay));
+    pending.set(file, setTimeout(() => void recover(file, expectedCount, attempt + 1, stopped), delay));
   }
 
   async function select(file?: string) {
@@ -98,16 +156,21 @@ export function createAssistant(userId: number, projectId: number, current?: () 
     setState({ busy: true, error: "" });
     try {
       const live = file && thread(file)?.running;
-      const current = file && live ? thread(file) : await detail(file);
+      const loaded = file && live ? thread(file) : await detail(file);
       checkOwner();
-      update(current.file, current);
-      if (!live && current.running) {
-        update(current.file, { recovering: "等待回复完成…" });
-        void recover(current.file, 0);
+      const normalized: Thread = {
+        ...loaded,
+        approvalMode: normalizeApprovalMode(loaded.approvalMode),
+      };
+      update(normalized.file, normalized);
+      if (!file) update("", { approvalMode: "required" });
+      if (!live && normalized.running) {
+        update(normalized.file, { recovering: "等待回复完成…" });
+        void recover(normalized.file, 0);
       }
-      sessionStorage.setItem(key, current.parentFile || current.file);
-      setState({ active: current.file });
-      return current.file;
+      sessionStorage.setItem(key, normalized.parentFile || normalized.file);
+      setState({ active: normalized.file });
+      return normalized.file;
     } catch (reason) {
       setState({ error: errorText(reason) });
     } finally {
@@ -126,6 +189,74 @@ export function createAssistant(userId: number, projectId: number, current?: () 
     } catch (reason) {
       setState({ busy: false, error: errorText(reason) });
     }
+  }
+
+  // 切换审批模式只更新本对话设置，绝不发起生成、不消费待确认卡、不改变已提交任务状态。
+  async function setApprovalMode(file: string, approvalMode: AgentApprovalMode) {
+    const mainFile = mainSessionOf(file);
+    const target = thread(mainFile);
+    const previous = normalizeApprovalMode(target?.approvalMode);
+    if (previous === approvalMode || target?.switchingMode) return;
+    if (!mainFile) {
+      update("", { approvalMode, problem: "" });
+      return;
+    }
+    update(mainFile, { switchingMode: true, problem: "" });
+    try {
+      checkOwner();
+      const result = await request<{ approvalMode: AgentApprovalMode }>({
+        method: "PATCH",
+        url: "/api/agent/approval-mode",
+        data: { projectId, sessionFile: mainFile, approvalMode },
+        signal,
+      });
+      checkOwner();
+      const confirmed = normalizeApprovalMode(result?.approvalMode ?? approvalMode);
+      update(mainFile, { approvalMode: confirmed, switchingMode: false });
+      setState(state => ({
+        history: state.history.map(item => item.file === mainFile ? { ...item, approvalMode: confirmed } : item),
+      }));
+    } catch (reason) {
+      update(mainFile, { approvalMode: previous, switchingMode: false, problem: errorText(reason) });
+    }
+  }
+
+  async function stopRun(sessionFile: string, runId: string) {
+    const entry = running.get(sessionFile);
+    if (entry?.stopSent) return;
+    if (entry) entry.stopSent = true;
+    try {
+      checkOwner();
+      await request<{ stopped: boolean }>({
+        method: "POST",
+        url: "/api/agent/stop",
+        data: { projectId, sessionFile, runId },
+        signal,
+      });
+    } catch {
+      // 中止本地流并进入只读恢复即可，不因网络抖动抛出未捕获异常。
+    }
+  }
+
+  // 离开或关闭页面时通知服务端停止当前活跃运行，不再推进后续步骤。
+  function handlePageHide() {
+    for (const [sessionFile, entry] of running.entries()) {
+      entry.stopped = true;
+      if (entry.runId && !entry.stopSent) {
+        entry.stopSent = true;
+        void fetch("/api/agent/stop", {
+          method: "POST",
+          keepalive: true,
+          headers: { "Content-Type": "application/json", "x-takeone-workspace": "1" },
+          body: JSON.stringify({ projectId, sessionFile, runId: entry.runId }),
+        }).catch(() => undefined);
+      }
+      entry.controller.abort();
+    }
+  }
+
+  if (typeof globalThis.addEventListener === "function") {
+    globalThis.addEventListener("pagehide", handlePageHide);
   }
 
   // 子助手复用父流，不为其另开推理请求。不同对话可拥有相同的 blockId。
@@ -161,7 +292,8 @@ export function createAssistant(userId: number, projectId: number, current?: () 
     if (busy || preparing || thread(active).running || thread(active).parentFile) return;
     const editor = current?.();
     const searchGrant = thread(active).searchGrant;
-    const { prompt, providerId, modelId, thinkingLevel, enclosures } = input;
+    const requestedMode = input.approvalMode ?? normalizeApprovalMode(thread(active).approvalMode);
+    const { prompt, providerId, modelId, thinkingLevel, enclosures, operation } = input;
     const choice = { providerId, modelId, thinkingLevel };
     const draft = { ...choice, draft: prompt, enclosures };
     let { mentions, attachments } = input;
@@ -191,10 +323,17 @@ export function createAssistant(userId: number, projectId: number, current?: () 
     update(active, { searchGrant: undefined, draft: "", enclosures: undefined });
     const controller = new AbortController();
     const streamSignal = AbortSignal.any([signal, controller.signal]);
-    running.set(file, controller);
+    const runEntry: ActiveRun = { controller, stopped: false };
+    running.set(file, runEntry);
     const original = thread(file);
     update(file, {
-      ...choice, draft: "", enclosures: undefined, running: true, problem: "",
+      ...choice,
+      approvalMode: requestedMode,
+      runId: undefined,
+      draft: "",
+      enclosures: undefined,
+      running: true,
+      problem: "",
       messages: [...original.messages, { id: crypto.randomUUID(), role: "user", content: prompt, attachments, mentions }],
     });
     try {
@@ -202,13 +341,30 @@ export function createAssistant(userId: number, projectId: number, current?: () 
       const response = await fetch("/api/agent", {
         method: "POST", signal: streamSignal,
         headers: { "Content-Type": "application/json", "x-takeone-workspace": "1" },
-        body: JSON.stringify({ ...choice, prompt, searchGrant, attachments, mentions, sessionFile: file, projectId,
-          canvas: editor ? { id: editor.path } : undefined }),
+        body: JSON.stringify({
+          ...choice,
+          prompt,
+          searchGrant,
+          attachments,
+          mentions,
+          sessionFile: file,
+          projectId,
+          approvalMode: requestedMode,
+          ...(operation ? { operation } : {}),
+          canvas: editor ? { id: editor.path } : undefined,
+        }),
       });
       if (response.status === 401) setSession(null);
       if (!response.ok) {
         const body = await response.json().catch(() => null);
-        update(file, { ...original, ...draft, draft: thread(file).draft || prompt, running: false, problem: body?.message || "请求失败（" + response.status + "）" });
+        update(file, {
+          ...original,
+          ...draft,
+          draft: thread(file).draft || prompt,
+          running: false,
+          runId: undefined,
+          problem: body?.message || "请求失败（" + response.status + "）",
+        });
         return;
       }
       // 短时合并连续文本帧，避免逐 token 重绘整篇 Markdown，工具与终态立刻刷新。
@@ -222,6 +378,19 @@ export function createAssistant(userId: number, projectId: number, current?: () 
       try {
         for await (const event of events(response, streamSignal)) {
           checkOwner();
+          if (event.type === "session") {
+            if (event.runId) {
+              runEntry.runId = event.runId;
+              update(file, {
+                runId: event.runId,
+                ...(event.approvalMode ? { approvalMode: normalizeApprovalMode(event.approvalMode) } : {}),
+              });
+              if (runEntry.stopped) void stopRun(file, event.runId);
+            } else if (event.approvalMode) {
+              update(file, { approvalMode: normalizeApprovalMode(event.approvalMode) });
+            }
+            continue;
+          }
           let nested: AgentEvent = event;
           while (nested.type === "subAgentEvent") nested = nested.event;
           if (nested.type === "canvasCall" && editor) {
@@ -245,11 +414,13 @@ export function createAssistant(userId: number, projectId: number, current?: () 
       } finally {
         flush();
       }
+      update(file, { runId: undefined });
       deliver(file, { type: "done" });
     } catch {
       if (signal.aborted) return;
-      update(file, { recovering: controller.signal.aborted ? "正在停止…" : "正在恢复…" });
-      void recover(file, original.messages.length);
+      const stopped = runEntry.stopped || controller.signal.aborted;
+      update(file, { runId: undefined, recovering: stopped ? "正在停止…" : "正在恢复…" });
+      await recover(file, original.messages.length, 0, stopped);
     } finally {
       running.delete(file);
     }
@@ -271,12 +442,54 @@ export function createAssistant(userId: number, projectId: number, current?: () 
     }
   }
 
+  // 生成确认卡必须传主对话 sessionFile 与结构化 decision，严禁与普通提问字段混用。
+  async function decide(callId: string, decision: AgentApprovalDecision, sessionFile?: string) {
+    const previous = getState().answers[callId];
+    if (previous?.busy || previous?.result) return;
+    const mainFile = mainSessionOf(sessionFile);
+    const mark = (status: State["answers"][string]) => setState(({ answers }) => ({ answers: { ...answers, [callId]: status } }));
+    mark({ busy: true });
+    try {
+      checkOwner();
+      const reply = await request<{ answer: string } | null>({
+        method: "POST",
+        url: "/api/agent/answer",
+        data: { projectId, sessionFile: mainFile, callId, decision },
+        signal,
+      });
+      mark({ result: reply?.answer || decisionLabels[decision] });
+    } catch (reason) {
+      mark({ error: errorText(reason) });
+    }
+  }
+
+  async function stop(file: string) {
+    const mainFile = mainSessionOf(file);
+    const entry = running.get(mainFile);
+    const runId = entry?.runId ?? thread(mainFile)?.runId;
+    if (entry) entry.stopped = true;
+    entry?.controller.abort();
+    if (mainFile && runId) await stopRun(mainFile, runId);
+  }
+
   return {
-    store, projectId, start, select, send, update, answer, switchRelated,
+    store,
+    projectId,
+    start,
+    select,
+    send,
+    update,
+    answer,
+    decide,
+    setApprovalMode,
+    switchRelated,
     refresh: () => history().catch(reason => setState({ error: errorText(reason) })),
     cancelAttachments: () => preparing?.abort(),
-    stop: (file: string) => running.get(file)?.abort(),
+    stop,
     dispose() {
+      if (typeof globalThis.removeEventListener === "function") {
+        globalThis.removeEventListener("pagehide", handlePageHide);
+      }
       owner.abort();
       for (const timer of pending.values()) clearTimeout(timer);
     },

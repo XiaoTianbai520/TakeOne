@@ -60,7 +60,17 @@ export function createWorkspaceFileClient(
   }
 
   async function stat(path: string, signal?: AbortSignal) {
-    const { data } = await client.get<{ data: { id: string; revision: string; sha256: string } }>("/stat", {
+    const { data } = await client.get<{
+      data: {
+        id: string;
+        revision: string;
+        sha256?: string;
+        type?: "file" | "directory";
+        name?: string;
+        path?: string;
+        kind?: "document" | "canvas" | "image" | "video" | "audio" | "binary";
+      };
+    }>("/stat", {
       params: { ...getIdentity(), path }, signal,
     });
     return data.data;

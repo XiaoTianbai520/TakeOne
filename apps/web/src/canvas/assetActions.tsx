@@ -1,7 +1,8 @@
 import { Button, Input, Label, Modal, TextField } from "@heroui/react";
-import { Copy, Pencil, Trash2, Undo2 } from "lucide-react";
+import { Copy, Pencil, Redo2, Trash2, Undo2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { errorText } from "../session";
+import { removeEditorSourceClips } from "./connections";
 import { useCanvas, useEditor } from "./editor";
 import type { CanvasDocument, CanvasNode } from "./files";
 import { disconnect, rewriteReferences } from "./mentions";
@@ -22,6 +23,11 @@ export function nextAssetName(nodes: CanvasNode[], base: string) {
 export function removeAsset(current: CanvasDocument, id: string) {
   for (const edge of current.edges) {
     if (edge.source === id) current = disconnect(current, edge.id);
+  }
+  for (const node of current.nodes) {
+    if (node.type === "videoEditorNode") {
+      current = removeEditorSourceClips(current, node.id, id);
+    }
   }
   return { ...current, nodes: current.nodes.filter(item => item.id !== id),
     edges: current.edges.filter(edge => edge.source !== id && edge.target !== id) };
@@ -57,11 +63,15 @@ export function AssetActions({ node }: { node: CanvasNode }) {
       const id = crypto.randomUUID();
       const data = structuredClone(node.data ?? {});
       delete data.generation;
-      if (node.type === "textNode" && typeof data.textPath === "string") {
-        if (data.textPath !== "assets/" + node.id + "/content.md") throw new Error("文本路径无效");
-        const text = await editor.files.readTextSnapshot(data.textPath);
-        data.textPath = "assets/" + id + "/content.md";
-        await editor.files.write(data.textPath as string, text.text, true);
+      if (node.type === "textNode") {
+        delete data.originalPath;
+        delete data.originalName;
+        if (typeof data.textPath === "string") {
+          if (data.textPath !== "assets/" + node.id + "/content.md") throw new Error("文本路径无效");
+          const text = await editor.files.readTextSnapshot(data.textPath);
+          data.textPath = "assets/" + id + "/content.md";
+          await editor.files.write(data.textPath as string, text.text, true);
+        }
       }
       editor.edit(current => {
         if (!current.nodes.some(item => item.id === node.id)) return current;
@@ -114,22 +124,35 @@ export function AssetActions({ node }: { node: CanvasNode }) {
 }
 
 export function UndoAction() {
-  const { undo } = useEditor();
+  const { undo, redo } = useEditor();
   const until = useCanvas(state => state.undoUntil);
+  const redoUntil = useCanvas(state => state.redoUntil);
   const [now, tick] = useState(Date.now);
   useEffect(() => {
-    if (!until) return;
+    if (!until && !redoUntil) return;
     function onKey(e: KeyboardEvent) {
-      if (e.defaultPrevented || e.shiftKey || !(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== "z"
+      if (e.defaultPrevented || !(e.ctrlKey || e.metaKey)
         || document.querySelector('[role="dialog"]')
         || e.target instanceof Element && e.target.closest("input,textarea,[contenteditable]")) return;
-      e.preventDefault();
-      void undo();
+      const lower = e.key.toLowerCase();
+      if (!e.shiftKey && lower === "z" && until) {
+        e.preventDefault();
+        void undo();
+      } else if (((e.shiftKey && lower === "z") || (!e.shiftKey && lower === "y")) && redoUntil) {
+        e.preventDefault();
+        void redo();
+      }
     }
-    const timer = setTimeout(() => tick(Date.now()), Math.max(1, until - Date.now()));
+    const nextExpiry = [until, redoUntil].filter((v): v is number => typeof v === "number").sort((a, b) => a - b)[0];
+    const timer = nextExpiry ? setTimeout(() => tick(Date.now()), Math.max(1, nextExpiry - Date.now())) : undefined;
     document.addEventListener("keydown", onKey);
-    return () => { clearTimeout(timer); document.removeEventListener("keydown", onKey); };
-  }, [undo, until]);
-  if (!until || now >= until) return null;
-  return <Button variant="ghost" isIconOnly aria-label="撤销" onPress={() => void undo()}><Undo2 size={16} /></Button>;
+    return () => { if (timer) clearTimeout(timer); document.removeEventListener("keydown", onKey); };
+  }, [undo, redo, until, redoUntil]);
+  const showUndo = !!until && now < until;
+  const showRedo = !!redoUntil && now < redoUntil;
+  if (!showUndo && !showRedo) return null;
+  return <>
+    {showUndo && <Button variant="ghost" isIconOnly aria-label="撤销" onPress={() => void undo()}><Undo2 size={16} /></Button>}
+    {showRedo && <Button variant="ghost" isIconOnly aria-label="重做" onPress={() => void redo()}><Redo2 size={16} /></Button>}
+  </>;
 }

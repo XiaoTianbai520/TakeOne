@@ -118,7 +118,7 @@ test("右侧助手流式对话跨画布与历史切换，打开项目文件保�
       await expect(page.getByRole("textbox",{name:"编辑文本内容"})).toHaveText(path);
       await button(page,"关闭编辑器").click();
       await expect(messages).toContainText("码头的落日");
-      await expect(button(page, "停止回复")).toBeVisible();
+      await expect(button(page, "停止执行")).toBeVisible();
     }
     await button(page, "收起助手").click();
     await button(page, "切换画布").click();
@@ -135,7 +135,7 @@ test("右侧助手流式对话跨画布与历史切换，打开项目文件保�
     await page.getByRole("menuitem", { name: new RegExp(prompt) }).click();
     await expect(messages).toContainText("码头的落日映着渔船。");
     await expect(messages.locator("strong")).toHaveText("渔船");
-    await expect(button(page, "停止回复")).toBeHidden();
+    await expect(button(page, "停止执行")).toBeHidden();
     await page.reload();
     await button(page, "打开助手").click();
     await expect(messages.getByRole("article")).toHaveText([prompt, "码头的落日映着渔船。"]);
@@ -227,12 +227,12 @@ test("右侧助手追问使用结构化字段，确认后继续原回复，取�
     await expect(panel(page)).toContainText("码头的落日映着渔船。");
     expect(model.calls).toHaveLength(2);
     expect(model.calls[1]).toContain("夏禾");
-    await expect(button(page, "停止回复")).toBeHidden();
+    await expect(button(page, "停止执行")).toBeHidden();
     model.calls.length = 0;
     await page.getByRole("textbox", { name: "消息", exact: true }).fill("再确认一次");
     await button(page, "发送消息").click();
     await button(page, "取消提问").click();
-    await expect(button(page, "停止回复")).toBeHidden();
+    await expect(button(page, "停止执行")).toBeHidden();
     await page.reload();
     await button(page, "打开助手").click();
     await expect(panel(page)).toContainText("回复已中断");

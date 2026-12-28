@@ -11,6 +11,7 @@ export type Saved = Omit<Upload, "projectId" | "projectName" | "uploader" | "upl
   savedAt: string;
   folderId: string | null;
   folderName: string | null;
+  origin?: "generated" | "composed";
 };
 type Folder = { id: string; name: string; parentId: string | null };
 const foldersUrl = "/api/asset-library/folders";
@@ -147,7 +148,7 @@ function PersonalDialog({ action, close }: { action: Action; close: (success: bo
         <Modal.Heading>{title}</Modal.Heading>
         <Modal.Body className="my-4 space-y-3 text-sm">
           {!action.item && <p className="text-muted">仅你可见。离开项目后仍可使用这 {records.length} 份个人副本。</p>}
-          {records.some(item => "generatedAt" in item) &&
+          {records.some(item => "generatedAt" in item && (item as { origin?: string }).origin !== "composed") &&
             <p>每份作品只增加一张卡片，随附原始提示词、生成参数和完整直接参考。</p>}
           <div className="flex items-center gap-2"><FolderPicker disabled={busy} value={folder} onChange={select} /></div>
           <div className="grid max-h-[42vh] gap-3 overflow-y-auto p-1">

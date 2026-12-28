@@ -1,9 +1,10 @@
 import { createServer } from "node:http";
 import { expect, test } from "@playwright/test";
 import { configuredMember } from "./account";
+import { switchApprovalMode } from "./modelInput";
 import { placeFixtures, uploadFixture } from "./placement";
 
-test("助手选材偏好由账号保存，普通和自主任务的子助手只继承本次扩展", async ({ page }) => {
+test("助手选材偏好由账号保存，需审批和自主模式的子助手只继承本次扩展", async ({ page }) => {
   test.setTimeout(90000);
   const results: string[] = [];
   let calls = 0;
@@ -67,7 +68,7 @@ test("助手选材偏好由账号保存，普通和自主任务的子助手只�
     const extra = await uploadFixture(page, await project("外项目"), "列车.png");
     await page.goto("/#/workspace?projectId=" + id);
     await button("打开助手").click();
-    for (const [index, mode] of ["普通", "下次", "自主"].entries()) {
+    for (const [index, mode] of ["需审批", "下次", "自主"].entries()) {
       await page.getByRole("textbox", { name: "消息", exact: true }).fill("委派查找" + mode);
       if (mode !== "下次") {
         await button("本次选材").click();
@@ -75,13 +76,13 @@ test("助手选材偏好由账号保存，普通和自主任务的子助手只�
         await page.getByRole("option", { name: "全项目" }).click();
         await button("完成选择").click();
       }
-      if (mode === "自主") await button("自主模式").click();
-      await button(mode === "自主" ? "启动自主任务" : "发送消息").click();
+      if (mode === "自主") await switchApprovalMode(page, "自主模式");
+      await button("发送消息").click();
       await expect.poll(() => results.length).toBe(index + 1);
       expect(results[index]).toContain(local.id);
       if (mode === "下次") expect(results[index]).not.toContain(extra.id);
       else expect(results[index]).toContain(extra.id);
-      await expect(button("停止回复")).toBeHidden();
+      await expect(button("停止执行")).toBeHidden();
     }
     const settings = await page.request.get("/api/settings/get");
     expect((await settings.json()).data.personalization.assetSearch.uploads).toBe("project");

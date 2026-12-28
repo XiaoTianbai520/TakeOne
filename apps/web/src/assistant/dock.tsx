@@ -5,8 +5,9 @@ import { MessagesSquare } from "lucide-react";
 import { EditorContext } from "../canvas/editor";
 import { useUser } from "../session";
 import { createAssistant } from "./runtime";
-import { useAutonomousTasks } from "./autonomy";
-import { lazy, Suspense, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { AssistantHandoffContext } from "./handoff";
+import type { CanvasTextRef } from "@/lib/canvasText";
+import { lazy, Suspense, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 const Conversation = lazy(() => import("./conversation").then(module => ({ default: module.Conversation })));
 
@@ -28,7 +29,6 @@ export function AssistantDock({ children, projectId }: { children: ReactNode; pr
     setExpanded(true);
     void assistant.send(input);
   }, [assistant, editor, state, user.id, projectId]);
-  const tasks = useAutonomousTasks(projectId, expanded);
   const [width, setWidth] = useState(400);
   const trigger = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLElement>(null);
@@ -47,7 +47,25 @@ export function AssistantDock({ children, projectId }: { children: ReactNode; pr
     setExpanded(false);
     requestAnimationFrame(() => trigger.current?.focus());
   }
-  return <main className="flex h-dvh overflow-hidden">
+
+  const handoff = useMemo(() => ({
+    attachCanvasText(source: CanvasTextRef, label: string, scopeLabel?: string) {
+      if (!started.current) void assistant.start();
+      started.current = true;
+      setExpanded(true);
+      const { active, threads } = assistant.store.getState();
+      const currentThread = threads[active];
+      const existing = currentThread?.enclosures ?? [];
+      const key = `canvasText:${source.nodeId}:${source.range ? `${source.range.start}-${source.range.end}` : "all"}`;
+      const next = [
+        ...existing.filter(item => item.key !== key),
+        { key, kind: "canvasText" as const, name: label, source, scopeLabel },
+      ];
+      assistant.update(active, { enclosures: next });
+    },
+  }), [assistant]);
+
+  return <AssistantHandoffContext value={handoff}><main className="flex h-dvh overflow-hidden">
     <div className="relative min-w-0 flex-1">
       {children}
       {!expanded && <div className="canvasIsland right-4 bottom-4">
@@ -78,7 +96,7 @@ export function AssistantDock({ children, projectId }: { children: ReactNode; pr
         onPointerMove={event => {
           if (event.currentTarget.hasPointerCapture(event.pointerId)) resize(window.innerWidth - event.clientX);
         }} />
-      {expanded && <Suspense fallback={<p role="status">正在加载助手…</p>}><Conversation assistant={assistant} tasks={tasks} close={close} /></Suspense>}
+      {expanded && <Suspense fallback={<p role="status">正在加载助手…</p>}><Conversation assistant={assistant} close={close} /></Suspense>}
     </aside>
-  </main>;
+  </main></AssistantHandoffContext>;
 }

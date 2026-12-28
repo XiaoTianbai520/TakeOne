@@ -1,59 +1,118 @@
-import { Button, Checkbox, Label, Input, Modal } from "@heroui/react";
-import { useQuery } from "@tanstack/react-query";
-import { FilePlus2, Paperclip, X } from "lucide-react";
-import { useRef, useState, type ClipboardEvent, type DragEvent } from "react";
-import { readableFileAccept } from "@/extensions/documentFormats";
-import { projectFiles } from "../canvas/files";
-import { list } from "../files/entries";
-import { errorText, useUser } from "../session";
-import { localFile, needsConsent, type Enclosure } from "./attachments";
+import { Button } from "@heroui/react";
+import { FileText, Lock, Paperclip, Share2, X } from "lucide-react";
+import { useEffect, useRef, useState, type ClipboardEvent, type DragEvent } from "react";
+import { uploadPrivateMarkdown, validateMarkdownFile, type PrivateMarkdownRef } from "@/lib/canvasText";
+import { TextTransferDialog } from "../markdown/transferDialog";
+import { errorText } from "../session";
+import { localFile, type Enclosure } from "./attachments";
 
-function FilePicker({ projectId, close, add }: { projectId: number; close: () => void; add: (file: Enclosure) => void }) {
-  const user = useUser();
-  const [search, setSearch] = useState("");
-  const result = useQuery({
-    queryKey: ["attachmentFiles", user.id, projectId], gcTime: 0,
-    queryFn: ({ signal }) => list(projectFiles(projectId, user.id), signal),
-  });
-  const entries = result.data?.filter(entry => entry.type === "file" && entry.path.toLowerCase().includes(search.toLowerCase()));
-  return <Modal.Backdrop isOpen variant="opaque" onOpenChange={open => !open && close()}>
-    <Modal.Container placement="center">
-      <Modal.Dialog aria-label="引用项目文件" className="gap-3">
-        <Modal.Heading>引用项目文件</Modal.Heading>
-        <Input autoFocus aria-label="搜索项目文件" value={search} onChange={event => setSearch(event.target.value)} placeholder="输入文件名或路径" />
-        {result.isPending && <p role="status">正在读取…</p>}
-        {result.error && <p role="alert">{errorText(result.error)}</p>}
-        <div className="max-h-[45vh] overflow-auto">
-          {entries?.length === 0 && <p className="text-sm text-muted">没有匹配的文件</p>}
-          {entries?.slice(0, 100).map(entry => entry.type === "file" && <Button key={entry.id} fullWidth variant="ghost"
-            className="justify-start" aria-label={"引用 " + entry.path} onPress={() => {
-              add({ entry, key: entry.id, name: entry.name });
-              close();
-            }}><span className="truncate">{entry.path}</span></Button>)}
-          {entries && entries.length > 100 && <p>仅显示前 100 项，请缩小搜索范围</p>}
-        </div>
-        <Modal.Footer><Button variant="ghost" onPress={close}>取消</Button></Modal.Footer>
-      </Modal.Dialog>
-    </Modal.Container>
-  </Modal.Backdrop>;
-}
+const CHAT_ATTACHMENT_ACCEPT = "image/*,video/*,audio/*,.md,.markdown";
 
-export function useAttachments(projectId: number | undefined, items: Enclosure[], update: (next: Enclosure[]) => void, disabled = false) {
-  const [picking, pick] = useState(false);
+export function useAttachments(
+  projectId: number | undefined,
+  items: Enclosure[],
+  update: (next: Enclosure[]) => void,
+  disabled = false,
+  scopeKey?: string,
+) {
   const [error, report] = useState("");
+  const [sharing, setSharing] = useState<{
+    source: PrivateMarkdownRef;
+    text: string;
+    name: string;
+  }>();
+  const [uploadingShareKey, setUploadingShareKey] = useState<string>();
   const input = useRef<HTMLInputElement>(null);
+
+  const itemsRef = useRef(items);
+  itemsRef.current = items;
+  const updateRef = useRef(update);
+  updateRef.current = update;
+  const scope = `${projectId ?? ""}:${scopeKey ?? ""}`;
+  const scopeRef = useRef(scope);
+  scopeRef.current = scope;
+  const mountedRef = useRef(true);
+  const shareAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      shareAbortRef.current?.abort();
+      shareAbortRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    shareAbortRef.current?.abort();
+    shareAbortRef.current = null;
+    setUploadingShareKey(undefined);
+    setSharing(undefined);
+    report("");
+  }, [scope]);
+
   function append(next: Enclosure[]) {
-    const unique = Array.from(new Map([...items, ...next].map(item => [item.key, item])).values());
+    const unique = Array.from(new Map([...itemsRef.current, ...next].map(item => [item.key, item])).values());
     if (unique.length > 20) return report("每条消息最多 20 个附件");
     report("");
-    update(unique);
+    updateRef.current(unique);
   }
+
   function attach(files: FileList) {
     if (disabled || !files.length) return;
-    try { append(Array.from(files, localFile)); } catch (reason) { report(errorText(reason)); }
+    try {
+      append(Array.from(files, localFile));
+    } catch (reason) {
+      report(errorText(reason));
+    }
   }
+
+  async function openPrivateShare(item: Extract<Enclosure, { kind: "privateMarkdownFile" }>) {
+    if (!projectId || uploadingShareKey) return;
+    shareAbortRef.current?.abort();
+    const controller = new AbortController();
+    shareAbortRef.current = controller;
+    const activeScope = scopeRef.current;
+    setUploadingShareKey(item.key);
+    report("");
+    try {
+      const parsed = await validateMarkdownFile(item.file);
+      if (controller.signal.aborted || !mountedRef.current || scopeRef.current !== activeScope) return;
+      const uploaded =
+        item.uploaded ??
+        (await uploadPrivateMarkdown(
+          {
+            projectId,
+            fileName: parsed.fileName,
+            mimeType: parsed.mimeType,
+            base64: parsed.base64,
+          },
+          controller.signal,
+        ));
+      if (controller.signal.aborted || !mountedRef.current || scopeRef.current !== activeScope) return;
+      const latest = itemsRef.current;
+      if (!latest.some(entry => entry.key === item.key)) return;
+      if (!item.uploaded) {
+        updateRef.current(latest.map(entry => (entry.key === item.key ? { ...entry, uploaded, text: parsed.text } : entry)));
+      }
+      setSharing({
+        source: uploaded,
+        text: item.text ?? parsed.text,
+        name: parsed.fileName.replace(/\.(?:md|markdown)$/i, ""),
+      });
+    } catch (reason) {
+      if (controller.signal.aborted || !mountedRef.current || scopeRef.current !== activeScope) return;
+      report(errorText(reason));
+    } finally {
+      if (shareAbortRef.current === controller) {
+        shareAbortRef.current = null;
+        if (mountedRef.current) setUploadingShareKey(undefined);
+      }
+    }
+  }
+
   return {
-    blocked: items.some(needsConsent),
+    blocked: false,
     handlers: {
       onDragOver(event: DragEvent) {
         if (event.dataTransfer.types.includes("Files")) event.preventDefault();
@@ -70,32 +129,84 @@ export function useAttachments(projectId: number | undefined, items: Enclosure[]
         attach(event.clipboardData.files);
       },
     },
-    buttons: <>
-      <input hidden ref={input} type="file" multiple accept={"image/*,video/*,audio/*," + readableFileAccept} onChange={event => {
-        if (event.target.files) attach(event.target.files);
-        event.target.value = "";
-      }} />
-      <span title="添加附件"><Button isIconOnly size="sm" variant="ghost" aria-label="添加附件" isDisabled={disabled}
-        onPress={() => input.current?.click()}><Paperclip size={16} /></Button></span>
-      {projectId && <span title="引用项目文件"><Button isIconOnly size="sm" variant="ghost" aria-label="引用项目文件" isDisabled={disabled}
-        onPress={() => pick(true)}><FilePlus2 size={16} /></Button></span>}
-      {projectId && picking && <FilePicker key={projectId} projectId={projectId} close={() => pick(false)} add={file => append([file])} />}
-    </>,
-    chips: <>
-      {error && <p role="alert" className="text-sm text-danger">{error}</p>}
-      {!!items.length && <div className="mb-2 flex max-h-28 flex-wrap gap-1 overflow-y-auto text-xs">
-        {items.map(item => <div key={item.key} className="flex max-w-full items-center gap-1 rounded-xl bg-default pl-2">
-          <span className="truncate" title={"entry" in item ? item.entry.path : item.name}>{item.name}</span>
-          {"file" in item && item.document && <Checkbox className="shrink-0" isSelected={!!item.shared} isDisabled={disabled}
-            onChange={shared => update(items.map(file => file === item ? { ...item, shared } : file))}>
-            <Checkbox.Content><Checkbox.Control><Checkbox.Indicator /></Checkbox.Control>
-              <Label>同意将文档存入共享项目</Label>
-            </Checkbox.Content>
-          </Checkbox>}
-          <Button size="sm" variant="ghost" isIconOnly isDisabled={disabled} aria-label={"移除附件 " + item.name}
-            onPress={() => update(items.filter(file => file !== item))}><X size={13} /></Button>
-        </div>)}
-      </div>}
-    </>,
+    buttons: (
+      <>
+        <input hidden ref={input} type="file" multiple accept={CHAT_ATTACHMENT_ACCEPT} onChange={event => {
+          if (event.target.files) attach(event.target.files);
+          event.target.value = "";
+        }} />
+        <span title="添加媒体或私人 Markdown 文档">
+          <Button
+            isIconOnly
+            size="sm"
+            variant="ghost"
+            aria-label="添加附件"
+            isDisabled={disabled}
+            onPress={() => input.current?.click()}>
+            <Paperclip size={16} />
+          </Button>
+        </span>
+      </>
+    ),
+    chips: (
+      <>
+        {error && <p role="alert" className="mb-1 text-xs text-danger">{error}</p>}
+        {!!items.length && (
+          <div className="mb-2 flex max-h-32 flex-wrap gap-1.5 overflow-y-auto text-xs">
+            {items.map(item => (
+              <div
+                key={item.key}
+                className="flex max-w-full items-center gap-1.5 rounded-xl border border-border bg-default px-2 py-1">
+                {item.kind === "privateMarkdownFile" && <Lock size={12} className="shrink-0 text-muted" />}
+                {item.kind === "canvasText" && <FileText size={12} className="shrink-0 text-muted" />}
+                <span className="truncate" title={item.name}>{item.name}</span>
+                {item.kind === "privateMarkdownFile" && (
+                  <>
+                    <span className="shrink-0 rounded-md bg-surface px-1.5 py-0.5 text-[11px] text-muted">
+                      仅本人与助手可读
+                    </span>
+                    {projectId && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="h-6 px-1.5 text-xs"
+                        aria-label={"分享 " + item.name + " 到画布"}
+                        isDisabled={disabled || uploadingShareKey === item.key}
+                        onPress={() => void openPrivateShare(item)}>
+                        <Share2 size={12} />分享到画布
+                      </Button>
+                    )}
+                  </>
+                )}
+                {item.kind === "canvasText" && item.scopeLabel && (
+                  <span className="shrink-0 rounded-md bg-surface px-1.5 py-0.5 text-[11px] text-muted">
+                    {item.scopeLabel}
+                  </span>
+                )}
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  isIconOnly
+                  isDisabled={disabled}
+                  aria-label={"移除附件 " + item.name}
+                  onPress={() => updateRef.current(itemsRef.current.filter(entry => entry.key !== item.key))}>
+                  <X size={13} />
+                </Button>
+              </div>
+            ))}
+          </div>
+        )}
+        {sharing && projectId && (
+          <TextTransferDialog
+            mode="sharePrivate"
+            source={sharing.source}
+            fullText={sharing.text}
+            defaultLabel={sharing.name}
+            currentProjectId={projectId}
+            onClose={() => setSharing(undefined)}
+          />
+        )}
+      </>
+    ),
   };
 }

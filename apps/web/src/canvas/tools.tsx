@@ -10,7 +10,7 @@ import { useEditor } from "./editor";
 import { kinds, nodeLabels } from "./node";
 import { nextAssetName, UndoAction } from "./assetActions";
 
-const tools = ["textNode", "imageGenerationNode", "videoGenerationNode", "audioGenerationNode", "subjectNode"] as const;
+const tools = ["textNode", "imageGenerationNode", "videoGenerationNode", "audioGenerationNode", "subjectNode", "videoEditorNode"] as const;
 
 export function CanvasTools({ projectId, menu, close }: { projectId: number; menu?: XYPosition; close: () => void }) {
   const flow = useReactFlow();
@@ -60,7 +60,7 @@ export function CanvasTools({ projectId, menu, close }: { projectId: number; men
     </aside>
     {menu && <div ref={popup} className="canvasIsland w-44" onKeyDownCapture={event => {
       if (event.key === "Escape") close();
-    }} style={{ position: "fixed", left: Math.min(innerWidth - 190, menu.x), top: Math.min(innerHeight - 266, menu.y), zIndex: 10 }}>
+    }} style={{ position: "fixed", left: Math.min(innerWidth - 190, menu.x), top: Math.min(innerHeight - 310, menu.y), zIndex: 10 }}>
       <Menu aria-label="添加节点" autoFocus="first" className="w-full" onAction={key => create(key as typeof tools[number], menu)}>
         {tools.map(type => {
           const Icon = kinds[type].icon;

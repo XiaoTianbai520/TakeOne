@@ -1,12 +1,19 @@
 import { Button, Checkbox, ListBox, Modal, Select } from "@heroui/react";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { AudioLines, Images, Video } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type MutableRefObject } from "react";
 import { useProjects, type Project } from "../projects";
 import { errorText, request, useUser } from "../session";
 import { FolderPicker, PersonalButton, savedUrl } from "./personal";
 import { MediaDetail } from "./detail";
-import { generationUrl, type MediaItem, itemName } from "./history";
+import {
+  formatDurationClock,
+  generationUrl,
+  isComposedHistoryItem,
+  itemName,
+  permissionErrorText,
+  type MediaItem,
+} from "./history";
 import { assetUrl, mediaNames, uploadsKey, uploadsUrl } from "./upload";
 import { UploadButton } from "./uploadButton";
 import { CloseLibrary, PlacementButton } from "./placement";
@@ -18,32 +25,82 @@ const dateLabel = new Intl.DateTimeFormat("zh-CN", { year: "numeric", month: "lo
 type LibraryProps = { projectId?: number; usage?: { canvasFileId: string; subjectId: string } };
 type MediaPage = { items: MediaItem[]; total: number; page: number; size: number };
 
+type LibraryTab = "生成历史" | "我保存的" | "我上传的";
+type HistoryOriginFilter = "" | "generated" | "composed";
+
+type PersistedBrowserState = {
+  scope: string;
+  folder: string;
+  mediaType: string;
+  origin: HistoryOriginFilter;
+  category: string;
+  selected: MediaItem[];
+  scrollTop: number;
+};
+
+type BrowserStateStore = MutableRefObject<Partial<Record<LibraryTab, PersistedBrowserState>>>;
+
+export function LibraryModal({
+  open,
+  onOpenChange,
+  projectId,
+  initialTab,
+}: LibraryProps & { open: boolean; onOpenChange: (open: boolean) => void; initialTab?: LibraryTab }) {
+  const [tab, setTab] = useState<LibraryTab>(initialTab ?? "我上传的");
+  const persistedRef = useRef<Partial<Record<LibraryTab, PersistedBrowserState>>>({});
+  useEffect(() => {
+    if (open && initialTab !== undefined) setTab(initialTab);
+  }, [open, initialTab]);
+  return (
+    <CloseLibrary value={() => onOpenChange(false)}>
+      <Modal.Backdrop isOpen={open} onOpenChange={onOpenChange} variant="opaque">
+        <Modal.Container placement="center">
+          <Modal.Dialog aria-label="素材库" className="libraryDialog">
+            <Modal.CloseTrigger aria-label="关闭素材库" />
+            <header className="flex items-center gap-8 border-b border-border px-7 py-5">
+              <Modal.Heading className="text-lg font-semibold">素材库</Modal.Heading>
+              <nav aria-label="素材来源" className="flex items-center gap-2">
+                {(["生成历史", "我保存的", "我上传的"] as const).map(label => (
+                  <Button
+                    size="sm"
+                    key={label}
+                    aria-pressed={tab === label}
+                    onPress={() => setTab(label)}
+                    variant={tab === label ? "secondary" : "ghost"}>
+                    {label}
+                  </Button>
+                ))}
+              </nav>
+            </header>
+            {tab === "我保存的" ? (
+              <Browser saved projects={[]} membership="" generated={false} tabKey="我保存的" persistedStore={persistedRef} />
+            ) : (
+              <ProjectMedia key={tab} projectId={projectId} generated={tab === "生成历史"} tabKey={tab} persistedStore={persistedRef} />
+            )}
+          </Modal.Dialog>
+        </Modal.Container>
+      </Modal.Backdrop>
+    </CloseLibrary>
+  );
+}
+
 export function LibraryButton({ compact, projectId }: LibraryProps & { compact?: boolean }) {
   const [open, setOpen] = useState(false);
-  const [tab, setTab] = useState("我上传的");
-  return <CloseLibrary value={() => setOpen(false)}>
-    <Button variant="ghost" aria-label="素材库" onPress={() => setOpen(true)} isIconOnly={compact} fullWidth={!compact}
-      className={compact ? "" : "justify-start rounded-xl"}>
-      <Images size={18} />{!compact && "素材库"}
-    </Button>
-    <Modal.Backdrop isOpen={open} onOpenChange={setOpen} variant="opaque">
-      <Modal.Container placement="center">
-        <Modal.Dialog aria-label="素材库" className="libraryDialog">
-          <Modal.CloseTrigger aria-label="关闭素材库" />
-          <header className="flex items-center gap-8 border-b border-border px-7 py-5">
-            <Modal.Heading className="text-lg font-semibold">素材库</Modal.Heading>
-            <nav aria-label="素材来源" className="flex items-center gap-2">
-              {["生成历史", "我保存的", "我上传的"].map(label =>
-                <Button size="sm" key={label} aria-pressed={tab === label} onPress={() => setTab(label)}
-                  variant={tab === label ? "secondary" : "ghost"}>{label}</Button>)}
-            </nav>
-          </header>
-          {tab === "我保存的" ? <Browser saved projects={[]} membership="" generated={false} />
-            : <ProjectMedia key={tab} projectId={projectId} generated={tab === "生成历史"} />}
-        </Modal.Dialog>
-      </Modal.Container>
-    </Modal.Backdrop>
-  </CloseLibrary>;
+  return (
+    <>
+      <Button
+        variant="ghost"
+        aria-label="素材库"
+        onPress={() => setOpen(true)}
+        isIconOnly={compact}
+        fullWidth={!compact}
+        className={compact ? "" : "justify-start rounded-xl"}>
+        <Images size={18} />
+        {!compact && "素材库"}
+      </Button>
+      <LibraryModal open={open} onOpenChange={setOpen} projectId={projectId} />
+    </>
+  );
 }
 
 export function SubjectHistory({ projectId, usage, close, name }: Required<LibraryProps> & { close: () => void; name: string }) {
@@ -60,38 +117,99 @@ export function SubjectHistory({ projectId, usage, close, name }: Required<Libra
   </CloseLibrary>;
 }
 
-function ProjectMedia({ projectId, generated }: LibraryProps & { generated: boolean }) {
+function ProjectMedia({
+  projectId,
+  generated,
+  tabKey,
+  persistedStore,
+}: LibraryProps & { generated: boolean; tabKey?: LibraryTab; persistedStore?: BrowserStateStore }) {
   const projects = useProjects();
   if (projects.isError) return <p className="m-auto" role="alert">{errorText(projects.error)}</p>;
   if (!projects.data) return <p className="m-auto" role="status">正在读取项目…</p>;
   // 成员列表变更后卸载失效的详情、勾选与旧分页。最近打开顺序变化不重置浏览位置。
   const membership = projects.data.map(p => p.id).sort().join(",");
-  return <Browser generated={generated} key={membership} membership={membership} projectId={projectId} projects={projects.data} />;
+  return (
+    <Browser
+      generated={generated}
+      key={membership}
+      membership={membership}
+      projectId={projectId}
+      projects={projects.data}
+      tabKey={tabKey}
+      persistedStore={persistedStore}
+    />
+  );
 }
 
-function Browser({ projectId, projects, membership, generated, saved, usage }: LibraryProps & {
-  projects: Project[]; membership: string; generated: boolean; saved?: boolean;
+function Browser({ projectId, projects, membership, generated, saved, usage, tabKey, persistedStore }: LibraryProps & {
+  projects: Project[];
+  membership: string;
+  generated: boolean;
+  saved?: boolean;
+  tabKey?: LibraryTab;
+  persistedStore?: BrowserStateStore;
 }) {
   const title = saved ? "个人素材" : generated ? "生成历史" : "上传记录";
   const user = useUser();
-  const [scope, setScope] = useState(projectId ? "here" : "all");
-  const [folder, setFolder] = useState("all");
-  const [mediaType, setMediaType] = useState("");
+  const persisted = tabKey ? persistedStore?.current[tabKey] : undefined;
+  const [scope, setScope] = useState(persisted?.scope ?? (projectId ? "here" : "all"));
+  const [folder, setFolder] = useState(persisted?.folder ?? "all");
+  const [mediaType, setMediaType] = useState(persisted?.mediaType ?? "");
+  const [origin, setOrigin] = useState<HistoryOriginFilter>(persisted?.origin ?? "");
   const onlySubjects = mediaType === "subject";
-  const [category, classify] = useState("all");
+  const [category, classify] = useState(persisted?.category ?? "all");
   const showSubjects = !!saved && (!mediaType || onlySubjects);
   const subjects = useSubjects(folder, onlySubjects ? category : "all", showSubjects);
-  const [selected, select] = useState<MediaItem[]>([]);
+  const [selected, select] = useState<MediaItem[]>(persisted?.selected ?? []);
   const [savedCount, setSavedCount] = useState(0);
   const [detail, inspect] = useState<string>();
+  const scrollRef = useRef<HTMLElement>(null);
+  const scrollTopRef = useRef(persisted?.scrollTop ?? 0);
+
+  useEffect(() => {
+    if (!tabKey || !persistedStore) return;
+    persistedStore.current[tabKey] = {
+      scope,
+      folder,
+      mediaType,
+      origin,
+      category,
+      selected,
+      scrollTop: scrollTopRef.current,
+    };
+  }, [tabKey, persistedStore, scope, folder, mediaType, origin, category, selected]);
+
+  useLayoutEffect(() => {
+    if (scrollRef.current && scrollTopRef.current > 0) {
+      scrollRef.current.scrollTop = scrollTopRef.current;
+    }
+  }, []);
+
   const source = scope === "all" ? undefined : scope === "here" ? projectId : Number(scope);
   const history = useInfiniteQuery({
     enabled: !onlySubjects,
-    queryKey: [...(saved ? [savedUrl, folder] : generated ? ["generationHistory"] : uploadsKey), user.id, membership, source, mediaType, usage], gcTime: 0,
+    queryKey: [
+      ...(saved ? [savedUrl, folder] : generated ? ["generationHistory"] : uploadsKey),
+      user.id,
+      membership,
+      source,
+      mediaType,
+      generated ? origin : "",
+      usage,
+    ],
+    gcTime: 0,
     initialPageParam: 0,
     queryFn: ({ signal, pageParam }) => request<MediaPage>({
       url: saved ? savedUrl : generated ? generationUrl : uploadsUrl, signal,
-      params: { ...usage, projectId: source, folderId: saved ? folder : undefined, mediaType: mediaType || undefined, page: pageParam, size: 36 },
+      params: {
+        ...usage,
+        projectId: source,
+        folderId: saved ? folder : undefined,
+        mediaType: mediaType || undefined,
+        origin: generated && origin ? origin : undefined,
+        page: pageParam,
+        size: 36,
+      },
     }),
     getNextPageParam: last => (last.page + 1) * last.size < last.total ? last.page + 1 : undefined,
   });
@@ -108,7 +226,7 @@ function Browser({ projectId, projects, membership, generated, saved, usage }: L
   ];
 
   return <>
-    <div className="flex items-center gap-2 px-7 py-4">
+    <div className="flex flex-wrap items-center gap-2 px-7 py-4">
       {usage ? null : saved ? <FolderPicker filter value={folder} onChange={setFolder} /> : <Select aria-label="来源项目" value={scope} onChange={key => setScope(String(key))}>
         <Select.Trigger className="w-48"><Select.Value className="truncate" /><Select.Indicator /></Select.Trigger>
         <Select.Popover>
@@ -123,14 +241,40 @@ function Browser({ projectId, projects, membership, generated, saved, usage }: L
         {saved && <Button size="sm" variant={onlySubjects ? "primary" : "ghost"} aria-pressed={onlySubjects}
           onPress={() => setMediaType("subject")}>主体</Button>}
       </div>
+      {generated && !usage && (
+        <div className="ml-2 flex gap-1 border-l border-border pl-3" role="group" aria-label="作品来源">
+          {([["", "全部来源"], ["generated", "模型生成"], ["composed", "合成"]] as const).map(([value, label]) => (
+            <Button
+              size="sm"
+              key={value || "all-origin"}
+              variant={value === origin ? "primary" : "ghost"}
+              aria-pressed={value === origin}
+              onPress={() => setOrigin(value)}>
+              {label}
+            </Button>
+          ))}
+        </div>
+      )}
       {onlySubjects && <SubjectFilter value={category} change={classify} />}
       <span className="mr-auto text-sm text-muted">{subjectTotal + (onlySubjects ? 0 : history.data?.pages[0]?.total ?? 0)} 份</span>
       {!saved && !generated && <UploadButton projects={projects} projectId={source} userId={user.id} onFinish={() => setMediaType("")} />}
     </div>
-    <section key={scope + mediaType + folder} aria-label={title} className="min-h-0 flex-1 overflow-y-auto px-7 pb-7">
+    <section
+      ref={scrollRef}
+      key={scope + mediaType + origin + folder}
+      aria-label={title}
+      onScroll={event => {
+        scrollTopRef.current = event.currentTarget.scrollTop;
+        if (tabKey && persistedStore?.current[tabKey]) {
+          persistedStore.current[tabKey]!.scrollTop = scrollTopRef.current;
+        }
+      }}
+      className="min-h-0 flex-1 overflow-y-auto px-7 pb-7"
+    >
       {showSubjects && <SubjectGrid query={subjects} filtered={onlySubjects} />}
-      {history.isError && <div role="alert" className="flex items-center justify-center gap-3">
-        {errorText(history.error)}<Button onPress={() => void history.refetch()}>重新加载</Button>
+      {history.isError && <div role="alert" className="flex flex-wrap items-center justify-center gap-3 px-4 py-8 text-center text-sm">
+        <span>{generated ? permissionErrorText(history.error, "history") : errorText(history.error)}</span>
+        <Button size="sm" onPress={() => void history.refetch()}>重新加载</Button>
       </div>}
       {!onlySubjects && history.isPending && <p className="mt-20 text-center text-sm text-muted" role="status">正在读取{title}…</p>}
       {history.isSuccess && !records.length && (!showSubjects || (subjects.isSuccess && !subjectTotal)) && <div className="grid h-full place-content-center justify-items-center gap-3">
@@ -171,15 +315,37 @@ function MediaCard({ item, inspect, selected, toggle }: {
 }) {
   const name = itemName(item);
   const url = assetUrl(item.id);
+  const composed = "origin" in item && isComposedHistoryItem(item);
+  const durationBadge = item.mediaType === "video" ? formatDurationClock(item.durationMs) : "";
   return <article className="relative min-w-0">
     <Button variant="ghost" aria-label={"查看 " + name} onPress={inspect}
       className="block h-auto min-w-0 whitespace-normal p-0 w-full cursor-pointer rounded-xl text-left outline-offset-2 hover:opacity-85">
-      <span className={"grid aspect-[4/3] place-items-center overflow-hidden rounded-xl bg-default " +
+      <span className={"relative grid aspect-[4/3] place-items-center overflow-hidden rounded-xl bg-default " +
         (selected ? "ring-2 ring-foreground" : "ring-1 ring-border/60")}>
-        {item.mediaType === "audio" ? <AudioLines size={36} /> : item.mediaType === "video"
-          ? <><video src={url + "/content"} preload="metadata" muted className="size-full min-h-0 object-cover" />
-            <Video className="absolute right-2 top-2 rounded-lg bg-surface p-1" /></>
-          : <img loading="lazy" src={url + (item.hasThumbnail ? "/thumbnail" : "/raw")} alt="" className="size-full min-h-0 object-cover" />}
+        {item.mediaType === "audio" ? <AudioLines size={36} />
+          : item.hasThumbnail
+            ? <img loading="lazy" src={url + "/thumbnail"} alt="" className="size-full min-h-0 object-cover" />
+            : item.mediaType === "video"
+              ? <video src={url + "/raw"} preload="metadata" muted className="size-full min-h-0 object-cover" />
+              : <img loading="lazy" src={url + "/raw"} alt="" className="size-full min-h-0 object-cover" />}
+        {(composed || item.mediaType === "video") && (
+          <span className="absolute top-2 right-2 flex items-center gap-1">
+            {composed && (
+              <span
+                aria-label="来源：合成"
+                className="rounded-md bg-surface/95 px-1.5 py-0.5 text-[11px] font-semibold text-foreground shadow-xs ring-1 ring-border"
+              >
+                合成
+              </span>
+            )}
+            {item.mediaType === "video" && <Video className="rounded-lg bg-surface p-1 text-foreground" />}
+          </span>
+        )}
+        {durationBadge && (
+          <span className="absolute right-2 bottom-2 rounded bg-black/75 px-1.5 py-0.5 text-[10.5px] tabular-nums text-white">
+            {durationBadge}
+          </span>
+        )}
       </span>
       <span title={name} className="mt-2 block truncate text-sm">{name}</span>
       <span className="block truncate text-xs text-muted">{"savedAt" in item ? item.folderName ?? "根目录" : item.projectName}</span>
