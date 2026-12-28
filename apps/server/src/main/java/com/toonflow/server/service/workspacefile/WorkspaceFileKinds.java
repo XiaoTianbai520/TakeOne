@@ -3,6 +3,8 @@ package com.toonflow.server.service.workspacefile;
 import com.fasterxml.jackson.core.JsonFactory;
 import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.core.JsonToken;
+import com.toonflow.server.common.BusinessException;
+import com.toonflow.server.service.asset.AssetMediaTypes;
 import java.io.IOException;
 import java.util.Locale;
 import java.util.Set;
@@ -66,6 +68,27 @@ public final class WorkspaceFileKinds {
             return DOCUMENT;
         }
         return BINARY;
+    }
+
+    static String requireCanvasOrMedia(String path, byte[] bytes) {
+        String name = WorkspacePaths.nameOf(path);
+        String mime = mimeType(name);
+        String kind = detect(name, mime, bytes);
+        if (!WorkspacePaths.isSameOrUnder(".agent", path) && !path.startsWith(CanvasMedia.PREFIX)) {
+            if (CANVAS.equals(kind)) return kind;
+            if (isMedia(kind)) {
+                var actual = AssetMediaTypes.sniff(bytes, bytes.length);
+                if (actual != null && kind.equals(actual.mediaType())) {
+                    AssetMediaTypes.validate(name, actual.mimeType(), (long) bytes.length, WorkspaceFileService.MAX_WRITE_BYTES);
+                    return kind;
+                }
+            }
+        }
+        throw new BusinessException(415, "仅支持画布、图片、视频或音频。Markdown 请导入文本节点", null);
+    }
+
+    static boolean isMedia(String kind) {
+        return IMAGE.equals(kind) || VIDEO.equals(kind) || AUDIO.equals(kind);
     }
 
     private static String extensionOf(String lowerName) {

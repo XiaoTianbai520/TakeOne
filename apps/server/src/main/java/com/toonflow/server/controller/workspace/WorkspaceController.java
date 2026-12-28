@@ -24,7 +24,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * 第二组：工作区、项目与多用户成员管理（契约 3.2，18 个接口）。
+ * 画布发现、授权媒体、项目与多用户成员管理。
  * 统一通过项目 ID 校验成员关系。
  * 文件内容统一落在逻辑工作区文件层（{@link WorkspaceFileService}，PostgreSQL 元数据 + RustFS 不可变对象）。
  */
@@ -121,63 +121,15 @@ public class WorkspaceController {
         if (exclusive != null && !exclusive.equals("true") && !exclusive.equals("false")) {
             throw new BusinessException(400, "exclusive 只能为 true 或 false", null);
         }
-        return ApiResponse.success(files.write(projectId, path, userId, request.getInputStream(),
+        return ApiResponse.success(files.writeFromWorkbench(projectId, path, userId, request.getInputStream(),
                 request.getContentLengthLong(), "true".equals(exclusive), expectedRevision, encoding,
-                checkedFileId(expectedFileId), null));
+                checkedFileId(expectedFileId)));
     }
 
     @GetMapping("/files/stat")
     public ApiResponse<?> stat(@RequestParam Long projectId,
             @RequestParam(defaultValue = "") String path, HttpServletRequest request) throws IOException {
         return ApiResponse.success(files.stat(projectId, path, identity.resolve(request)));
-    }
-
-    @GetMapping("/files/revisions")
-    public ApiResponse<?> revisions(@RequestParam Long projectId,
-            @RequestParam(defaultValue = "") String path, HttpServletRequest request) throws IOException {
-        return ApiResponse.success(files.listRevisions(projectId, path, identity.resolve(request)));
-    }
-
-    @GetMapping("/files/stats")
-    public ApiResponse<?> stats(@RequestParam Long projectId, HttpServletRequest request) throws IOException {
-        return ApiResponse.success(files.stats(projectId, identity.resolve(request)));
-    }
-
-    @GetMapping("/files/search")
-    public ApiResponse<?> search(@RequestParam Long projectId,
-            @RequestParam(defaultValue = "") String q,
-            @RequestParam(required = false) String kind,
-            @RequestParam(required = false) Integer limit, HttpServletRequest request) throws IOException {
-        return ApiResponse.success(files.search(projectId, q, kind, limit, identity.resolve(request)));
-    }
-
-    @PostMapping("/files/script")
-    public ApiResponse<?> script(@Valid @RequestBody WorkspaceFileService.Script request, HttpServletRequest http) {
-        return ApiResponse.success(files.createScript(request, identity.resolve(http)));
-    }
-
-    @PostMapping("/files/mkdir")
-    public ApiResponse<Void> mkdir(@Valid @RequestBody FileRequest request, HttpServletRequest http)
-            throws IOException {
-        long userId = identity.resolve(http);
-        files.mkdir(request.projectId(), request.path(), userId);
-        return ApiResponse.success(null);
-    }
-
-    @PostMapping("/files/rename")
-    public ApiResponse<Void> rename(@Valid @RequestBody TransferRequest request, HttpServletRequest http)
-            throws IOException {
-        long userId = identity.resolve(http);
-        files.rename(request.projectId(), request.path(), request.target(), userId);
-        return ApiResponse.success(null);
-    }
-
-    @PostMapping("/files/copy")
-    public ApiResponse<Void> copy(@Valid @RequestBody TransferRequest request, HttpServletRequest http)
-            throws IOException {
-        long userId = identity.resolve(http);
-        files.copy(request.projectId(), request.path(), request.target(), userId);
-        return ApiResponse.success(null);
     }
 
     @DeleteMapping("/files/remove")
@@ -244,15 +196,6 @@ public class WorkspaceController {
         default void rejectUnknownField(String key, Object value) {
             throw new IllegalArgumentException("不支持的请求参数 " + key);
         }
-    }
-
-    public record FileRequest(@NotNull Long projectId,
-            @NotNull @Size(max = 4096) String path) implements CurrentRequest {
-    }
-
-    public record TransferRequest(@NotNull Long projectId,
-            @NotNull @Size(max = 4096) String path,
-            @NotNull @Size(max = 4096) String target) implements CurrentRequest {
     }
 
     public record RemoveRequest(@NotNull Long projectId,

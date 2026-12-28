@@ -138,6 +138,11 @@ public class CanvasMedia {
         return new TimelineBindings(jdbc, fileId, requireDocument(document)).read(editorId, false);
     }
 
+    /** 只有正文创建、导入和复制事务可建立首次绑定。普通画布保存只能核实原有身份，包括撤销。 */
+    void bindText(String fileId, JsonNode document) {
+        CanvasTextBindings.verify(jdbc, fileId, document, true);
+    }
+
     void verifyText(String fileId, JsonNode document) {
         CanvasTextBindings.verify(jdbc, fileId, document, false);
     }
@@ -274,7 +279,7 @@ public class CanvasMedia {
         if (!"canvas".equals(kind)) return;
         JsonNode document = requireDocument(parse(bytes));
         validateNames(document, () -> parse(previous.get()));
-        CanvasTextBindings.verify(jdbc, fileId, document, true);
+        verifyText(fileId, document);
         CanvasMentions.validate(document, () -> parse(previous.get()));
         var candidates = CanvasSources.verify(jdbc, fileId, document.path("nodes"));
         var pins = loadPins(fileId);

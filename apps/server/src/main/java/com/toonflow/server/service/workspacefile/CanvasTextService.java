@@ -93,8 +93,7 @@ public class CanvasTextService {
         String target = WorkspacePaths.requireFile(request.target());
         if (source == null || source.revision() == null || !target.endsWith(".json")
                 || WorkspacePaths.isSameOrUnder(".agent", target)) throw TextSource.invalid();
-        files.lockCanvas(source, user);
-        var copy = files.copy(source.projectId(), source.path(), target, user);
+        var copy = files.copyCanvas(files.lockCanvas(source, user), target, user);
         return new Canvas(copy.projectId(), copy.path(), copy.id(), copy.revision());
     }
 
@@ -143,6 +142,7 @@ public class CanvasTextService {
             kept = new Original(originalPath, saved.id(), saved.revision());
         }
         var body = create(canvas.projectId(), path, encode(text), user);
+        files.bindText(canvas.fileId(), doc);
         byte[] json = doc.toString().getBytes(StandardCharsets.UTF_8);
         var updated = files.write(canvas.projectId(), canvas.path(), user, new ByteArrayInputStream(json),
                 json.length, false, canvas.revision(), "utf-8", canvas.fileId(), null);

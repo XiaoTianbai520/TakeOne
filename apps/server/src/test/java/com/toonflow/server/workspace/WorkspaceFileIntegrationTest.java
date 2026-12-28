@@ -68,6 +68,81 @@ class WorkspaceFileIntegrationTest extends AbstractServerIntegrationTest {
     }
 
     @Test
+    void onlyActualCanvasesAndMediaCanBeWrittenFromTheWorkbench() throws Exception {
+        long pid = createProject(admin, "只保存画布和媒体");
+        for (String path : List.of("plan.md", "assets/n/content.md", "progress.txt", "work.json",
+                "fake.png", "fake.mp4", "fake.wav", "draft.bin")) {
+            var response = put(admin, pid, path, "内部进度");
+            assertThat(response.status()).as(path).isEqualTo(415);
+            assertThat(stat(admin, pid, path).status()).isEqualTo(404);
+        }
+        var created = put(admin, pid, "book/story.json", textCanvas("序"));
+        assertThat(created.status()).isEqualTo(200);
+        assertThat(writeWithRevision(admin, pid, "book/story.json", "{}", "1").status()).isEqualTo(415);
+        assertThat(readSnapshot(admin, pid, "book/story.json").dataText("text")).isEqualTo(textCanvas("序"));
+    }
+
+    @Test
+    void nestedCanvasDiscoveryExposesNeitherRetiredFilesNorUnboundText() throws Exception {
+        long pid = createProject(admin, "嵌套画布");
+        var files = bean(WorkspaceFileService.class);
+        var bytes = "未交付".getBytes(StandardCharsets.UTF_8);
+        for (var path : List.of("work/plan.md", "assets/text-1/content.md", "book/notes.json")) {
+            files.write(pid, path, userId(admin), new ByteArrayInputStream(bytes), bytes.length, true, null, null);
+        }
+        var created = put(admin, pid, "book/series/main.json", textCanvas("第一季"));
+        assertThat(created.status()).isEqualTo(200);
+        var list = "/api/workspaces/files/list?projectId=" + pid;
+        assertThat(entryNames(admin.request("GET", list, null))).containsExactly("book");
+        assertThat(entryNames(admin.request("GET", list + "&path=book", null))).containsExactly("series");
+        assertThat(entryNames(admin.request("GET", list + "&path=book/series", null))).containsExactly("main.json");
+        assertThat(entryNames(admin.request("GET", list + "&recursive=true", null)))
+                .containsExactlyInAnyOrder("book", "series", "main.json");
+        for (var path : List.of("work/plan.md", "assets/text-1/content.md", "book/notes.json")) {
+            assertThat(stat(admin, pid, path).status()).isEqualTo(404);
+            assertThat(readSnapshot(admin, pid, path).status()).isEqualTo(404);
+            assertThat(admin.request("GET", "/api/workspaces/files/read?projectId=" + pid + "&path=" + path, null)
+                    .status()).isEqualTo(404);
+        }
+        var forged = textCanvas("第一季").replace("\"label\":", "\"textPath\":\"assets/text-1/content.md\",\"label\":");
+        assertThat(writeWithRevision(admin, pid, "book/series/main.json", forged, "1").status()).isEqualTo(409);
+        assertThat(readSnapshot(admin, pid, "assets/text-1/content.md").status()).isEqualTo(404);
+    }
+
+    @Test
+    void documentManagementRoutesAreGoneAndDeleteNeedsOneExactCanvasOrMediaVersion() throws Exception {
+        long pid = createProject(admin, "退役文件管理");
+        var created = put(admin, pid, "season/main.json", textCanvas("序幕"));
+        String base = "/api/workspaces/files/";
+        for (var url : List.of("stats?", "search?q=season&", "revisions?path=season/main.json&")) {
+            assertThat(admin.request("GET", base + url + "projectId=" + pid, null).status()).isEqualTo(404);
+        }
+        var canvas = Map.of("projectId", pid, "path", "season/main.json", "fileId", created.dataText("id"), "revision", "1");
+        for (var method : List.of("mkdir", "rename", "copy", "script")) {
+            assertThat(admin.request("POST", base + method, Map.of("projectId", pid, "path", "season",
+                    "target", "new")).status()).isEqualTo(404);
+        }
+        var body = admin.request("POST", "/api/workspaces/text/save",
+                Map.of("canvas", canvas, "nodeId", "text-1", "text", "保留"));
+        assertThat(body.status()).as(body.raw()).isEqualTo(200);
+        assertThat(admin.request("DELETE", base + "remove", Map.of("projectId", pid, "path", "season",
+                "recursive", true)).status()).isEqualTo(400);
+        assertThat(admin.request("DELETE", base + "remove", Map.of("projectId", pid,
+                "path", "assets/text-1/content.md", "expectedFileId", body.dataText("fileId"),
+                "expectedRevision", body.dataText("revision"))).status()).isEqualTo(404);
+        assertThat(admin.request("DELETE", base + "remove", Map.of("projectId", pid, "path", "season/main.json",
+                "expectedFileId", created.dataText("id"), "expectedRevision", "1")).status()).isEqualTo(409);
+        assertThat(readSnapshot(admin, pid, "assets/text-1/content.md").dataText("text")).isEqualTo("保留");
+        var remove = Map.of("projectId", pid, "path", "season/main.json",
+                "expectedFileId", created.dataText("id"), "expectedRevision", "2");
+        assertThat(admin.request("DELETE", base + "remove", remove).status()).isEqualTo(200);
+        assertThat(stat(admin, pid, "assets/text-1/content.md").status()).isEqualTo(404);
+        assertThat(put(admin, pid, "season/main.json", textCanvas("重建")).status()).isEqualTo(200);
+        assertThat(admin.request("DELETE", base + "remove", remove).status()).isEqualTo(409);
+        assertThat(readSnapshot(admin, pid, "season/main.json").dataText("text")).isEqualTo(textCanvas("重建"));
+    }
+
+    @Test
     void revokeWhileReadingUploadPreventsCanvasCommit() throws Exception {
         var account = registerNamed("upload_editor", PASSWORD);
         var editor = (TestHttp) account[0];
@@ -112,57 +187,58 @@ class WorkspaceFileIntegrationTest extends AbstractServerIntegrationTest {
     void firstScriptDeliveryIsAtomicAndRetryableAfterOtherEdits() throws Exception {
         long pid = createProject(admin, "正文原子挂接");
         String path = "assets/text-1/content.md";
-        String endpoint = "/api/workspaces/files/script";
+        String endpoint = "/api/workspaces/text/save";
         var canvas = put(admin, pid, "a.json", textCanvas("原稿"));
-        var create = new LinkedHashMap<String, Object>(Map.of("projectId", pid, "path", "a.json",
-                "fileId", canvas.dataText("id"), "revision", "1", "nodeId", "text-1", "text", "雨中"));
+        var ref = new LinkedHashMap<>(Map.of("projectId", (Object) pid, "path", "a.json",
+                "fileId", canvas.dataText("id"), "revision", "1"));
+        var create = new LinkedHashMap<String, Object>(Map.of("canvas", ref, "nodeId", "text-1", "text", "雨中"));
         assertThat(writeWithRevision(admin, pid, "a.json", textCanvas("已改名"), "1").status()).isEqualTo(200);
         assertThat(admin.request("POST", endpoint, create).status()).isEqualTo(409);
         assertThat(stat(admin, pid, path).status()).isEqualTo(404);
-        create.put("revision", "2");
+        ref.put("revision", "2");
         var result = admin.request("POST", endpoint, create);
         assertThat(result.status()).as(result.raw()).isEqualTo(200);
         assertThat(readSnapshot(admin, pid, "a.json").dataText("text")).contains("已改名", path);
         assertThat(readSnapshot(admin, pid, path).dataText("text")).isEqualTo("雨中");
-        create.put("revision", result.dataText("canvasRevision"));
+        ref.put("revision", result.data().at("/canvas/revision").asText());
         create.put("text", "替换");
         assertThat(admin.request("POST", endpoint, create).status()).isEqualTo(409);
         assertThat(readSnapshot(admin, pid, path).dataText("text")).isEqualTo("雨中");
     }
 
     @Test
-    void canvasAndDirectoryCopiesHaveTheirOwnScriptAndBindings() throws Exception {
+    void copiesAcrossDirectoriesHaveTheirOwnScriptAndBindings() throws Exception {
         long pid = createProject(admin, "副本剧本");
         String original = "assets/text-1/content.md";
         String doc = """
                 {"toonflowCanvas":true,"viewport":{"x":0,"y":0,"zoom":1},"nodes":[
-                {"id":"text-1","type":"textNode","position":{"x":0,"y":0},"data":{"label":"剧本","textPath":"assets/text-1/content.md"}},
+                {"id":"text-1","type":"textNode","position":{"x":0,"y":0},"data":{"label":"剧本"}},
                 {"id":"v","type":"videoGenerationNode","position":{"x":0,"y":0},"data":{"prompt":"@剧本","mentions":[{"sourceId":"text-1","start":0,"end":3}]}}],
                 "edges":[{"id":"edge","source":"text-1","target":"v","sourceHandle":"text","targetHandle":"in"}]}
                 """;
-        assertThat(put(admin, pid, original, "原稿").status()).isEqualTo(200);
-        assertThat(put(admin, pid, "a/scene.json", doc).status()).isEqualTo(200);
+        var created = put(admin, pid, "a/scene.json", doc);
+        assertThat(created.status()).isEqualTo(200);
+        var first = saveText(admin, pid, "a/scene.json", "text-1", "原稿", null);
         var paths = new ArrayList<String>();
-        for (String path : List.of("a/scene.json", "a")) {
-            String target = path.equals("a") ? "b" : "b.json";
-            var copy = admin.request("POST", "/api/workspaces/files/copy",
-                    Map.of("projectId", pid, "path", path, "target", target));
+        for (String target : List.of("b.json", "b/scene.json")) {
+            var copy = admin.request("POST", "/api/workspaces/text/duplicate",
+                    Map.of("canvas", first.data().get("canvas"), "target", target));
             assertThat(copy.status()).as(copy.raw()).isEqualTo(200);
             var canvas = new com.fasterxml.jackson.databind.ObjectMapper().readTree(
-                    readSnapshot(admin, pid, path.equals("a") ? "b/scene.json" : target).dataText("text"));
+                    readSnapshot(admin, pid, target).dataText("text"));
             String id = canvas.at("/nodes/0/id").textValue();
             String body = canvas.at("/nodes/0/data/textPath").textValue();
             assertThat(body).isNotEqualTo(original).isEqualTo("assets/" + id + "/content.md");
             assertThat(canvas.at("/edges/0/source").textValue()).isEqualTo(id);
             assertThat(canvas.at("/nodes/1/data/mentions/0/sourceId").textValue()).isEqualTo(id);
             assertThat(readSnapshot(admin, pid, body).dataText("text")).isEqualTo("原稿");
-            assertThat(put(admin, pid, body, target).status()).isEqualTo(200);
+            assertThat(saveText(admin, pid, target, id, target, body).status()).isEqualTo(200);
             assertThat(readSnapshot(admin, pid, original).dataText("text")).isEqualTo("原稿");
             paths.add(body);
         }
-        assertThat(put(admin, pid, original, "修改").status()).isEqualTo(200);
+        assertThat(saveText(admin, pid, "a/scene.json", "text-1", "修改", original).status()).isEqualTo(200);
         assertThat(readSnapshot(admin, pid, paths.getFirst()).dataText("text")).isEqualTo("b.json");
-        assertThat(readSnapshot(admin, pid, paths.getLast()).dataText("text")).isEqualTo("b");
+        assertThat(readSnapshot(admin, pid, paths.getLast()).dataText("text")).isEqualTo("b/scene.json");
     }
 
     @Test
@@ -215,6 +291,24 @@ class WorkspaceFileIntegrationTest extends AbstractServerIntegrationTest {
         return http;
     }
 
+    private TestHttp.Response saveText(TestHttp actor, long pid, String path, String node, String text, String body)
+            throws Exception {
+        var current = stat(actor, pid, path);
+        var save = new LinkedHashMap<String, Object>();
+        save.put("canvas", Map.of("projectId", pid, "path", path, "fileId", current.dataText("id"),
+                "revision", current.dataText("revision")));
+        save.put("nodeId", node);
+        save.put("text", text);
+        if (body != null) {
+            var source = stat(actor, pid, body);
+            save.put("fileId", source.dataText("id"));
+            save.put("revision", source.dataText("revision"));
+        }
+        var result = actor.request("POST", "/api/workspaces/text/save", save);
+        assertThat(result.status()).as(result.raw()).isEqualTo(200);
+        return result;
+    }
+
     private TestHttp.Response put(TestHttp actor, long projectId, String path, String content) throws Exception {
         return putBytes(actor, projectId, path, content.getBytes(StandardCharsets.UTF_8), "");
     }
@@ -228,7 +322,7 @@ class WorkspaceFileIntegrationTest extends AbstractServerIntegrationTest {
     private TestHttp.Response writeWithRevision(TestHttp actor, long projectId, String path, String content,
             String expected) throws Exception {
         return putBytes(actor, projectId, path, content.getBytes(StandardCharsets.UTF_8),
-                "&expectedRevision=" + enc(expected));
+                "&expectedRevision=" + enc(expected) + "&expectedFileId=" + enc(stat(actor, projectId, path).dataText("id")));
     }
 
     private TestHttp.Response readSnapshot(TestHttp actor, long projectId, String path) throws Exception {
@@ -281,13 +375,13 @@ class WorkspaceFileIntegrationTest extends AbstractServerIntegrationTest {
         long ownerId = userId(owner);
         long projectId = createProject(owner, "逻辑文件生命周期");
 
-        String v1 = "hello-v1\n";
-        TestHttp.Response created = put(owner, projectId, "notes/hello.txt", v1);
+        String v1 = textCanvas("hello-v1");
+        TestHttp.Response created = put(owner, projectId, "notes/hello.json", v1);
         assertThat(created.status()).as(created.raw()).isEqualTo(200);
-        assertThat(created.dataText("path")).isEqualTo("notes/hello.txt");
-        assertThat(created.dataText("name")).isEqualTo("hello.txt");
-        assertThat(created.dataText("kind")).isEqualTo("document");
-        assertThat(created.dataText("mimeType")).isEqualTo("text/plain");
+        assertThat(created.dataText("path")).isEqualTo("notes/hello.json");
+        assertThat(created.dataText("name")).isEqualTo("hello.json");
+        assertThat(created.dataText("kind")).isEqualTo("canvas");
+        assertThat(created.dataText("mimeType")).isEqualTo("application/json");
         assertThat(created.dataText("revision")).isEqualTo("1");
         assertThat(created.dataText("sha256")).hasSize(64);
         String fileId = created.dataText("id");
@@ -302,13 +396,13 @@ class WorkspaceFileIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(storage.readAll(objectKey1, 1024)).isEqualTo(v1.getBytes(StandardCharsets.UTF_8));
 
         // 读取快照：正文 + revision + 元数据。
-        TestHttp.Response snap = readSnapshot(owner, projectId, "notes/hello.txt");
+        TestHttp.Response snap = readSnapshot(owner, projectId, "notes/hello.json");
         assertThat(snap.status()).as(snap.raw()).isEqualTo(200);
         assertThat(snap.dataText("text")).isEqualTo(v1);
         assertThat(snap.dataText("revision")).isEqualTo("1");
         assertThat(snap.dataText("encoding")).isEqualTo("utf-8");
 
-        TestHttp.Response info = stat(owner, projectId, "notes/hello.txt");
+        TestHttp.Response info = stat(owner, projectId, "notes/hello.json");
         assertThat(info.status()).as(info.raw()).isEqualTo(200);
         assertThat(info.dataText("type")).isEqualTo("file");
         assertThat(info.dataText("sizeBytes")).isEqualTo(Integer.toString(v1.getBytes(StandardCharsets.UTF_8).length));
@@ -316,41 +410,38 @@ class WorkspaceFileIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(info.dataText("revision")).isEqualTo("1");
 
         // 更新：新 revision 使用全新不可变对象，旧对象保持可读。
-        String v2 = "hello-v2-longer-text";
-        TestHttp.Response updated = writeWithRevision(owner, projectId, "notes/hello.txt", v2, "1");
+        String v2 = textCanvas("hello-v2-longer-text");
+        TestHttp.Response updated = writeWithRevision(owner, projectId, "notes/hello.json", v2, "1");
         assertThat(updated.status()).as(updated.raw()).isEqualTo(200);
         assertThat(updated.dataText("revision")).isEqualTo("2");
         assertThat(updated.dataText("id")).isEqualTo(fileId);
-        assertThat(readSnapshot(owner, projectId, "notes/hello.txt").dataText("text")).isEqualTo(v2);
+        assertThat(readSnapshot(owner, projectId, "notes/hello.json").dataText("text")).isEqualTo(v2);
         String objectKey2 = queryString("SELECT object_key FROM workspace_file WHERE id = '" + fileId + "'");
         assertThat(objectKey2).isNotEqualTo(objectKey1);
         assertThat(storage.exists(objectKey1)).isTrue();
         assertThat(storage.readAll(objectKey1, 1024)).isEqualTo(v1.getBytes(StandardCharsets.UTF_8));
-        TestHttp.Response revisions = owner.request("GET",
-                "/api/workspaces/files/revisions?projectId=" + projectId + "&path=" + enc("notes/hello.txt"), null);
-        assertThat(revisions.status()).as(revisions.raw()).isEqualTo(200);
-        assertThat(revisions.data().size()).as(revisions.raw()).isEqualTo(2);
-        assertThat(revisions.data().get(0).path("revision").asText()).isEqualTo("2");
+        var revisions = bean(WorkspaceFileRepository.class).revisions(fileId);
+        assertThat(revisions).hasSize(2);
+        assertThat(revisions.getFirst().revision()).isEqualTo(2);
+        assertThat(revisions.getFirst().objectKey()).isEqualTo(objectKey2);
+        assertThat(revisions.getLast().objectKey()).isEqualTo(objectKey1);
 
         // 过期的 expectedRevision：409 FILE_VERSION_CONFLICT，并带当前版本与更新者，创作者可见冲突。
-        TestHttp.Response conflict = writeWithRevision(owner, projectId, "notes/hello.txt", "stale-data", "1");
+        TestHttp.Response conflict = writeWithRevision(owner, projectId, "notes/hello.json", textCanvas("stale-data"), "1");
         assertThat(conflict.status()).isEqualTo(409);
         assertThat(conflict.errorCode()).isEqualTo("FILE_VERSION_CONFLICT");
         assertThat(conflict.dataText("currentRevision")).isEqualTo("2");
         assertThat(conflict.dataText("updatedBy")).isEqualTo(Long.toString(ownerId));
         assertThat(conflict.dataText("currentSha256")).isEqualTo(updated.dataText("sha256"));
-        assertThat(readSnapshot(owner, projectId, "notes/hello.txt").dataText("text")).isEqualTo(v2);
+        assertThat(readSnapshot(owner, projectId, "notes/hello.json").dataText("text")).isEqualTo(v2);
 
         // 同名 exclusive 创建冲突。
-        TestHttp.Response duplicate = putBytes(owner, projectId, "notes/hello.txt", "x".getBytes(StandardCharsets.UTF_8),
+        TestHttp.Response duplicate = putBytes(owner, projectId, "notes/hello.json", v2.getBytes(StandardCharsets.UTF_8),
                 "&exclusive=true");
         assertThat(duplicate.status()).isEqualTo(409);
         assertThat(duplicate.errorCode()).isEqualTo("EEXIST");
 
-        // mkdir、列举（隐式目录感知）与 recursive 列举。
-        TestHttp.Response dir = owner.request("POST", "/api/workspaces/files/mkdir",
-                Map.of("projectId", projectId, "path", "docs"));
-        assertThat(dir.status()).as(dir.raw()).isEqualTo(200);
+        assertThat(put(owner, projectId, "docs/main.json", textCanvas("归档")).status()).isEqualTo(200);
         TestHttp.Response rootList = owner.request("GET",
                 "/api/workspaces/files/list?projectId=" + projectId, null);
         assertThat(rootList.status()).as(rootList.raw()).isEqualTo(200);
@@ -360,51 +451,47 @@ class WorkspaceFileIntegrationTest extends AbstractServerIntegrationTest {
                 "/api/workspaces/files/list?projectId=" + projectId + "&path=" + enc("notes"), null);
         assertThat(notesList.status()).as(notesList.raw()).isEqualTo(200);
         assertThat(notesList.dataText("projectId")).isEqualTo(Long.toString(projectId));
-        assertThat(entryNames(notesList)).containsExactly("hello.txt");
+        assertThat(entryNames(notesList)).containsExactly("hello.json");
         assertThat(notesList.data().path("entries").get(0).path("revision").asText()).isEqualTo("2");
         TestHttp.Response flat = owner.request("GET",
                 "/api/workspaces/files/list?projectId=" + projectId + "&recursive=true", null);
         assertThat(flat.data().path("entries").findValuesAsText("path"))
-                .contains("notes/hello.txt", "notes", "docs");
+                .contains("notes/hello.json", "notes", "docs");
 
-        // 改名（跨已存在目录）：id 与 revision 不变，节点/文本随内容保持。
-        TestHttp.Response renamed = owner.request("POST", "/api/workspaces/files/rename",
-                Map.of("projectId", projectId, "path", "notes/hello.txt", "target", "docs/renamed.txt"));
-        assertThat(renamed.status()).as(renamed.raw()).isEqualTo(200);
-        TestHttp.Response movedInfo = stat(owner, projectId, "docs/renamed.txt");
-        assertThat(movedInfo.dataText("id")).isEqualTo(fileId);
-        assertThat(movedInfo.dataText("revision")).isEqualTo("2");
-        assertThat(readSnapshot(owner, projectId, "docs/renamed.txt").dataText("text")).isEqualTo(v2);
-        assertThat(stat(owner, projectId, "notes/hello.txt").status()).isEqualTo(404);
-
-        // 复制：新 id、revision=1、内容一致。
-        TestHttp.Response copied = owner.request("POST", "/api/workspaces/files/copy",
-                Map.of("projectId", projectId, "path", "docs/renamed.txt", "target", "docs/copied.txt"));
+        var rename = owner.request("POST", "/api/workspaces/files/rename",
+                Map.of("projectId", projectId, "path", "notes/hello.json", "target", "docs/renamed.json"));
+        assertThat(rename.status()).isEqualTo(404);
+        assertThat(stat(owner, projectId, "docs/renamed.json").status()).isEqualTo(404);
+        assertThat(stat(owner, projectId, "notes/hello.json").dataText("id")).isEqualTo(fileId);
+        assertThat(readSnapshot(owner, projectId, "notes/hello.json").dataText("text")).isEqualTo(v2);
+        var copied = owner.request("POST", "/api/workspaces/text/duplicate", Map.of("canvas",
+                Map.of("projectId", projectId, "path", "notes/hello.json", "fileId", fileId, "revision", "2"),
+                "target", "docs/copied.json"));
         assertThat(copied.status()).as(copied.raw()).isEqualTo(200);
-        TestHttp.Response copyInfo = stat(owner, projectId, "docs/copied.txt");
+        var copyInfo = stat(owner, projectId, "docs/copied.json");
         assertThat(copyInfo.dataText("id")).isNotEqualTo(fileId);
         assertThat(copyInfo.dataText("revision")).isEqualTo("1");
-        assertThat(readSnapshot(owner, projectId, "docs/copied.txt").dataText("text")).isEqualTo(v2);
-
-        // 搜索与统计。
-        TestHttp.Response search = owner.request("GET",
-                "/api/workspaces/files/search?projectId=" + projectId + "&q=renamed", null);
-        assertThat(search.status()).as(search.raw()).isEqualTo(200);
-        assertThat(search.raw()).contains("docs/renamed.txt");
-        TestHttp.Response stats = owner.request("GET", "/api/workspaces/files/stats?projectId=" + projectId, null);
-        assertThat(stats.status()).as(stats.raw()).isEqualTo(200);
-        assertThat(stats.data().path("files").asLong()).isEqualTo(2);
-        assertThat(stats.data().path("canvases").asLong()).isEqualTo(0);
-
-        // 目录非空且未递归：409；递归删除后文件不可读。
-        TestHttp.Response blocked = owner.request("DELETE", "/api/workspaces/files/remove",
-                Map.of("projectId", projectId, "path", "docs"));
-        assertThat(blocked.status()).isEqualTo(409);
-        assertThat(blocked.errorCode()).isEqualTo("ENOTEMPTY");
-        TestHttp.Response removed = owner.request("DELETE", "/api/workspaces/files/remove",
-                Map.of("projectId", projectId, "path", "docs", "recursive", true));
+        var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+        var copyDoc = mapper.readTree(readSnapshot(owner, projectId, "docs/copied.json").dataText("text"));
+        var copyNode = (com.fasterxml.jackson.databind.node.ObjectNode) copyDoc.at("/nodes/0");
+        assertThat(copyNode.path("id").asText()).isNotBlank().isNotEqualTo("text-1");
+        copyNode.put("id", "text-1");
+        assertThat(copyDoc).isEqualTo(mapper.readTree(v2));
+        assertThat(owner.request("GET", "/api/workspaces/files/search?projectId=" + projectId + "&q=hello", null)
+                .status()).isEqualTo(404);
+        assertThat(owner.request("GET", "/api/workspaces/files/stats?projectId=" + projectId, null).status()).isEqualTo(404);
+        assertThat(entryNames(owner.request("GET", "/api/workspaces/files/list?projectId=" + projectId
+                + "&path=docs", null))).containsExactly("copied.json", "main.json");
+        for (boolean recursive : List.of(false, true)) {
+            assertThat(owner.request("DELETE", "/api/workspaces/files/remove",
+                    Map.of("projectId", projectId, "path", "docs", "recursive", recursive)).status()).isEqualTo(400);
+        }
+        var removed = owner.request("DELETE", "/api/workspaces/files/remove",
+                Map.of("projectId", projectId, "path", "docs/copied.json", "expectedFileId", copyInfo.dataText("id"),
+                        "expectedRevision", "1"));
         assertThat(removed.status()).as(removed.raw()).isEqualTo(200);
-        assertThat(stat(owner, projectId, "docs/renamed.txt").status()).isEqualTo(404);
+        assertThat(stat(owner, projectId, "docs/copied.json").status()).isEqualTo(404);
+        assertThat(readSnapshot(owner, projectId, "notes/hello.json").dataText("text")).isEqualTo(v2);
 
         // 重启：新 Spring 上下文 + 新端口 + 新会话，仍可读取同一画布内容。
         String canvas = textCanvas("重启后仍在");
@@ -446,16 +533,16 @@ class WorkspaceFileIntegrationTest extends AbstractServerIntegrationTest {
         long ownerId = userId(owner);
         long projectId = createProject(owner, "并发保存项目");
 
-        TestHttp.Response base = put(owner, projectId, "story.txt", "base-content");
+        TestHttp.Response base = put(owner, projectId, "story.json", textCanvas("base-content"));
         assertThat(base.status()).as(base.raw()).isEqualTo(200);
         assertThat(base.dataText("revision")).isEqualTo("1");
 
         TestHttp c1 = login(ownerName);
         TestHttp c2 = login(ownerName);
-        String url = "/api/workspaces/files/write?projectId=" + projectId + "&path=" + enc("story.txt")
-                + "&expectedRevision=1";
-        byte[] bytesA = "concurrent-writer-A".getBytes(StandardCharsets.UTF_8);
-        byte[] bytesB = "concurrent-writer-B-longer".getBytes(StandardCharsets.UTF_8);
+        String url = "/api/workspaces/files/write?projectId=" + projectId + "&path=" + enc("story.json")
+                + "&expectedRevision=1&expectedFileId=" + base.dataText("id");
+        byte[] bytesA = textCanvas("concurrent-writer-A").getBytes(StandardCharsets.UTF_8);
+        byte[] bytesB = textCanvas("concurrent-writer-B-longer").getBytes(StandardCharsets.UTF_8);
 
         ExecutorService pool = Executors.newFixedThreadPool(2);
         CountDownLatch ready = new CountDownLatch(2);
@@ -487,8 +574,8 @@ class WorkspaceFileIntegrationTest extends AbstractServerIntegrationTest {
             assertThat(loser.dataText("currentSha256")).isEqualTo(winner.dataText("sha256"));
             assertThat(loser.dataText("updatedAt")).isNotBlank();
 
-            String expectedText = winner == r1 ? "concurrent-writer-A" : "concurrent-writer-B-longer";
-            TestHttp.Response snap = readSnapshot(owner, projectId, "story.txt");
+            String expectedText = winner == r1 ? textCanvas("concurrent-writer-A") : textCanvas("concurrent-writer-B-longer");
+            TestHttp.Response snap = readSnapshot(owner, projectId, "story.json");
             assertThat(snap.dataText("text")).isEqualTo(expectedText);
             assertThat(snap.dataText("revision")).isEqualTo("2");
             assertThat(snap.dataText("sha256")).isEqualTo(winner.dataText("sha256"));
@@ -507,8 +594,8 @@ class WorkspaceFileIntegrationTest extends AbstractServerIntegrationTest {
         long ownerId = userId(owner);
         long projectId = createProject(owner, "失败恢复项目");
 
-        String v1 = "stable-version-one";
-        TestHttp.Response created = put(owner, projectId, "story.txt", v1);
+        String v1 = textCanvas("stable-version-one");
+        TestHttp.Response created = put(owner, projectId, "story.json", v1);
         assertThat(created.status()).as(created.raw()).isEqualTo(200);
         String fileId = created.dataText("id");
         String objectKey1 = queryString("SELECT object_key FROM workspace_file WHERE id = '" + fileId + "'");
@@ -528,9 +615,9 @@ class WorkspaceFileIntegrationTest extends AbstractServerIntegrationTest {
         WorkspaceFileService failingService = new WorkspaceFileService(failingStorage,
                 bean(WorkspaceFileRepository.class), bean(ProjectAccessService.class),
                 bean(WorkspaceImageImporter.class), bean(PlatformTransactionManager.class), bean(CanvasMedia.class));
-        assertThatThrownBy(() -> failingService.write(projectId, "story.txt", ownerId,
-                new ByteArrayInputStream("uncommitted-new-content".getBytes(StandardCharsets.UTF_8)),
-                22L, false, "1", null))
+        assertThatThrownBy(() -> failingService.write(projectId, "story.json", ownerId,
+                new ByteArrayInputStream(textCanvas("uncommitted-new-content").getBytes(StandardCharsets.UTF_8)),
+                -1L, false, "1", null, fileId, null))
                 .isInstanceOfSatisfying(BusinessException.class, ex -> {
                     assertThat(ex.getStatus()).isEqualTo(502);
                     assertThat(ex.getData()).isInstanceOfSatisfying(Map.class,
@@ -542,7 +629,7 @@ class WorkspaceFileIntegrationTest extends AbstractServerIntegrationTest {
                 .isInstanceOfSatisfying(BusinessException.class,
                         ex -> assertThat(ex.getStatus()).isEqualTo(502));
         assertThat(stat(owner, projectId, "never-created.txt").status()).isEqualTo(404);
-        TestHttp.Response afterStorageFailure = readSnapshot(owner, projectId, "story.txt");
+        TestHttp.Response afterStorageFailure = readSnapshot(owner, projectId, "story.json");
         assertThat(afterStorageFailure.status()).as(afterStorageFailure.raw()).isEqualTo(200);
         assertThat(afterStorageFailure.dataText("text")).isEqualTo(v1);
         assertThat(afterStorageFailure.dataText("revision")).isEqualTo("1");
@@ -559,20 +646,20 @@ class WorkspaceFileIntegrationTest extends AbstractServerIntegrationTest {
         StorageInventory before;
         try {
             before = inventory(projectId);
-            TestHttp.Response dbFailure = put(owner, projectId, "story.txt", "version-two-db-fails");
+            TestHttp.Response dbFailure = writeWithRevision(owner, projectId, "story.json", textCanvas("version-two-db-fails"), "1");
             assertThat(dbFailure.status()).as(dbFailure.raw()).isEqualTo(500);
             assertThat(dbFailure.errorCode()).isEqualTo("FILE_WRITE_FAILED");
 
-            TestHttp.Response createFailure = put(owner, projectId, "new-file.txt", "new-file-db-fails");
+            TestHttp.Response createFailure = put(owner, projectId, "new-file.json", textCanvas("new-file-db-fails"));
             assertThat(createFailure.status()).as(createFailure.raw()).isEqualTo(500);
             assertThat(createFailure.errorCode()).isEqualTo("FILE_WRITE_FAILED");
 
-            TestHttp.Response afterDbFailure = readSnapshot(owner, projectId, "story.txt");
+            TestHttp.Response afterDbFailure = readSnapshot(owner, projectId, "story.json");
             assertThat(afterDbFailure.status()).as(afterDbFailure.raw()).isEqualTo(200);
             assertThat(afterDbFailure.dataText("text")).isEqualTo(v1);
             assertThat(afterDbFailure.dataText("revision")).isEqualTo("1");
             assertThat(afterDbFailure.dataText("sha256")).isEqualTo(created.dataText("sha256"));
-            assertThat(stat(owner, projectId, "new-file.txt").status()).isEqualTo(404);
+            assertThat(stat(owner, projectId, "new-file.json").status()).isEqualTo(404);
             assertThat(queryString("SELECT revision::text FROM workspace_file WHERE id = '" + fileId + "'"))
                     .isEqualTo("1");
             assertThat(queryString("SELECT count(*)::text FROM workspace_file_revision WHERE file_id = '"
@@ -585,10 +672,10 @@ class WorkspaceFileIntegrationTest extends AbstractServerIntegrationTest {
         }
 
         // 故障解除后可正常写入下一版本，对象键不可变且旧对象仍在。
-        TestHttp.Response recovered = writeWithRevision(owner, projectId, "story.txt", "version-two", "1");
+        TestHttp.Response recovered = writeWithRevision(owner, projectId, "story.json", textCanvas("version-two"), "1");
         assertThat(recovered.status()).as(recovered.raw()).isEqualTo(200);
         assertThat(recovered.dataText("revision")).isEqualTo("2");
-        assertThat(readSnapshot(owner, projectId, "story.txt").dataText("text")).isEqualTo("version-two");
+        assertThat(readSnapshot(owner, projectId, "story.json").dataText("text")).isEqualTo(textCanvas("version-two"));
         String objectKey2 = queryString("SELECT object_key FROM workspace_file WHERE id = '" + fileId + "'");
         assertThat(objectKey2).isNotEqualTo(objectKey1);
         ObjectStorage storage = bean(ObjectStorage.class);
@@ -641,19 +728,19 @@ class WorkspaceFileIntegrationTest extends AbstractServerIntegrationTest {
         addMember(owner, projectId, editorName, "editor");
         addMember(owner2, otherProjectId, editorName, "editor");
 
-        TestHttp.Response shared = put(owner, projectId, "canvases/shared.json", "{\"marker\":\"toonflowCanvas\",\"v\":1}");
+        TestHttp.Response shared = put(owner, projectId, "canvases/shared.json", textCanvas("first"));
         assertThat(shared.status()).as(shared.raw()).isEqualTo(200);
         TestHttp.Response other = put(owner2, otherProjectId, "canvases/shared.json",
-                "{\"marker\":\"toonflowCanvas\",\"v\":\"other\"}");
+                textCanvas("other"));
         assertThat(other.status()).as(other.raw()).isEqualTo(200);
 
         // 成员（editor）可读同一画布，也可写入（编辑器可写）。
         TestHttp.Response editorRead = readSnapshot(editor, projectId, "canvases/shared.json");
         assertThat(editorRead.status()).as(editorRead.raw()).isEqualTo(200);
-        assertThat(editorRead.dataText("text")).isEqualTo("{\"marker\":\"toonflowCanvas\",\"v\":1}");
+        assertThat(editorRead.dataText("text")).isEqualTo(textCanvas("first"));
         assertThat(editorRead.dataText("revision")).isEqualTo("1");
         TestHttp.Response editorWrite = writeWithRevision(editor, projectId, "canvases/shared.json",
-                "{\"marker\":\"toonflowCanvas\",\"v\":2}", "1");
+                textCanvas("second"), "1");
         assertThat(editorWrite.status()).as(editorWrite.raw()).isEqualTo(200);
         assertThat(editorWrite.dataText("revision")).isEqualTo("2");
         assertThat(stat(editor, projectId, "canvases/shared.json").dataText("updatedBy"))
@@ -686,7 +773,7 @@ class WorkspaceFileIntegrationTest extends AbstractServerIntegrationTest {
             assertThat(res.status()).as(bad + " -> " + res.raw()).isEqualTo(400);
             assertThat(res.errorCode()).isEqualTo("INVALID_PATH");
         }
-        assertThat(readSnapshot(owner, projectId, "canvases/shared.json").dataText("text")).contains("\"v\":2");
+        assertThat(readSnapshot(owner, projectId, "canvases/shared.json").dataText("text")).contains("\"second\"");
         assertThat(stat(owner2, otherProjectId, "canvases/shared.json").status()).isEqualTo(200);
 
         // 移除成员后立即失去读写权限。
@@ -696,7 +783,7 @@ class WorkspaceFileIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(removed.status()).as(removed.raw()).isEqualTo(200);
         assertThat(readSnapshot(editor, projectId, "canvases/shared.json").status()).isEqualTo(403);
         assertThat(put(editor, projectId, "canvases/shared.json", "after-removal").status()).isEqualTo(403);
-        assertThat(readSnapshot(owner, projectId, "canvases/shared.json").dataText("text")).contains("\"v\":2");
+        assertThat(readSnapshot(owner, projectId, "canvases/shared.json").dataText("text")).contains("\"second\"");
         cleanupLocalAssertions(projectId);
     }
 
@@ -730,42 +817,31 @@ class WorkspaceFileIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(entryNames(rootList)).isEmpty();
         cleanupLocalAssertions(projectId);
 
-        // 正常建目录与文件，验证层级约束。
-        assertThat(owner.request("POST", "/api/workspaces/files/mkdir",
-                Map.of("projectId", projectId, "path", "docs")).status()).isEqualTo(200);
-        assertThat(owner.request("POST", "/api/workspaces/files/mkdir",
-                Map.of("projectId", projectId, "path", "docs/sub")).status()).isEqualTo(200);
-        assertThat(put(owner, projectId, "docs/sub/a.txt", "A").status()).isEqualTo(200);
-        assertThat(put(owner, projectId, "docs/sub/b.txt", "B").status()).isEqualTo(200);
-
-        // 把目录移动到自身子树：400 EINVAL；移动到已存在目标：409 EEXIST；目标父目录不存在：404 ENOENT。
-        TestHttp.Response cyclic = owner.request("POST", "/api/workspaces/files/rename",
-                Map.of("projectId", projectId, "path", "docs", "target", "docs/sub/docs"));
-        assertThat(cyclic.status()).as(cyclic.raw()).isEqualTo(400);
-        assertThat(cyclic.errorCode()).isEqualTo("EINVAL");
-        assertThat(owner.request("POST", "/api/workspaces/files/mkdir",
-                Map.of("projectId", projectId, "path", "docs/existing")).status()).isEqualTo(200);
-        TestHttp.Response targetExists = owner.request("POST", "/api/workspaces/files/rename",
-                Map.of("projectId", projectId, "path", "docs/sub/a.txt", "target", "docs/sub/b.txt"));
-        assertThat(targetExists.status()).isEqualTo(409);
-        assertThat(targetExists.errorCode()).isEqualTo("EEXIST");
-        TestHttp.Response noParent = owner.request("POST", "/api/workspaces/files/rename",
-                Map.of("projectId", projectId, "path", "docs/sub/a.txt", "target", "missing/a.txt"));
-        assertThat(noParent.status()).isEqualTo(404);
-        assertThat(noParent.errorCode()).isEqualTo("ENOENT");
-        // 文件与目录同名/互为父子：拒绝写入，不破坏已有目录内容。
-        assertThat(put(owner, projectId, "docs/sub/a.txt/child.txt", "x").status()).isEqualTo(400);
-        assertThat(stat(owner, projectId, "docs/sub/a.txt").dataText("revision")).isEqualTo("1");
-        assertThat(readSnapshot(owner, projectId, "docs/sub/a.txt").dataText("text")).isEqualTo("A");
-        // 目录作为一个整体移动后，子文件路径跟随逻辑目录、内容与 revision 不变。
-        TestHttp.Response moveDir = owner.request("POST", "/api/workspaces/files/rename",
-                Map.of("projectId", projectId, "path", "docs/sub", "target", "docs/moved"));
-        assertThat(moveDir.status()).as(moveDir.raw()).isEqualTo(200);
-        TestHttp.Response movedChild = stat(owner, projectId, "docs/moved/a.txt");
-        assertThat(movedChild.status()).as(movedChild.raw()).isEqualTo(200);
-        assertThat(movedChild.dataText("revision")).isEqualTo("1");
-        assertThat(readSnapshot(owner, projectId, "docs/moved/a.txt").dataText("text")).isEqualTo("A");
-        assertThat(stat(owner, projectId, "docs/sub/a.txt").status()).isEqualTo(404);
+        var a = put(owner, projectId, "docs/sub/a.json", textCanvas("A"));
+        assertThat(a.status()).isEqualTo(200);
+        assertThat(put(owner, projectId, "docs/sub/b.json", textCanvas("B")).status()).isEqualTo(200);
+        var source = Map.of("projectId", projectId, "path", "docs/sub/a.json", "fileId", a.dataText("id"),
+                "revision", a.dataText("revision"));
+        for (String target : List.of("docs/sub/a.json", "docs/sub/b.json")) {
+            var collision = owner.request("POST", "/api/workspaces/text/duplicate", Map.of("canvas", source,
+                    "target", target));
+            assertThat(collision.status()).isEqualTo(409);
+            assertThat(collision.errorCode()).isEqualTo("EEXIST");
+        }
+        for (String target : List.of("docs/sub/a.json/c.json", "docs/../x.json")) {
+            assertThat(owner.request("POST", "/api/workspaces/text/duplicate", Map.of("canvas", source,
+                    "target", target)).status()).isEqualTo(400);
+        }
+        assertThat(put(owner, projectId, "docs/sub/a.json/child.json", textCanvas("X")).status()).isEqualTo(400);
+        for (String target : List.of("docs/sub/child", "docs/sub/b.json", "missing/a.json", "docs/moved")) {
+            var move = owner.request("POST", "/api/workspaces/files/rename",
+                    Map.of("projectId", projectId, "path", "docs/sub", "target", target));
+            assertThat(move.status()).isEqualTo(404);
+        }
+        assertThat(stat(owner, projectId, "docs/sub/a.json").dataText("revision")).isEqualTo("1");
+        assertThat(readSnapshot(owner, projectId, "docs/sub/a.json").dataText("text")).isEqualTo(textCanvas("A"));
+        assertThat(readSnapshot(owner, projectId, "docs/sub/b.json").dataText("text")).isEqualTo(textCanvas("B"));
+        assertThat(stat(owner, projectId, "docs/moved/a.json").status()).isEqualTo(404);
     }
 
     // ------------------------------------------------------------------ 画布 + 改名
@@ -794,16 +870,16 @@ class WorkspaceFileIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(written.dataText("revision")).isEqualTo("1");
         String fileId = written.dataText("id");
         String sha = written.dataText("sha256");
-        // 非画布 JSON 仍为 document。
+        // 拒绝非画布 JSON。
         TestHttp.Response plain = put(owner, projectId, "notes/plan.json", "{\"title\":\"不是画布\"}");
-        assertThat(plain.dataText("kind")).isEqualTo("document");
-        // 通用工作区可保存普通 JSON，但旧标记、嵌套标记、字符串不能被当作现行画布。
+        assertThat(plain.status()).isEqualTo(415);
+        // 旧标记、嵌套标记、字符串不能被当作现行画布。
         for (String invalid : List.of("{\"__toonflowCanvas__\":true}", "{\"data\":{\"toonflowCanvas\":true}}",
                 "{\"toonflowCanvas\":\"true\"}", "{\"label\":\"toonflowCanvas\"}")) {
-            assertThat(put(owner, projectId, "notes/other.json", invalid).dataText("kind")).isEqualTo("document");
+            assertThat(put(owner, projectId, "notes/other.json", invalid).status()).isEqualTo(415);
         }
-        assertThat(owner.request("GET", "/api/workspaces/files/stats?projectId=" + projectId, null)
-                .data().path("canvases").asLong()).isEqualTo(1);
+        assertThat(entryNames(owner.request("GET", "/api/workspaces/files/list?projectId=" + projectId, null)))
+                .containsExactly("canvases");
 
         // 项目改名：projectId、逻辑路径、文件 id、revision、节点文本与画布内容全部稳定。
         TestHttp.Response renamed = owner.request("PATCH", "/api/workspaces/projects/" + projectId,
@@ -830,8 +906,8 @@ class WorkspaceFileIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(entryNames(listing)).containsExactlyInAnyOrder("主线画布.json", "第二张画布.json");
         TestHttp.Response search = owner.request("GET",
                 "/api/workspaces/files/search?projectId=" + projectId + "&q=" + enc("画布") + "&kind=canvas", null);
-        assertThat(search.status()).as(search.raw()).isEqualTo(200);
-        assertThat(search.raw()).contains("主线画布.json").contains("第二张画布.json").doesNotContain("plan.json");
+        assertThat(search.status()).isEqualTo(404);
+        assertThat(listing.raw()).contains("主线画布.json").contains("第二张画布.json").doesNotContain("plan.json");
 
         TestHttp.Response editFirst = writeWithRevision(owner, projectId, "canvases/主线画布.json",
                 canvasJson.replace("第一幕文本", "已编辑文本"), "1");
@@ -881,8 +957,6 @@ class WorkspaceFileIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(putBytes(owner, projectId, imagePath, png, "").status()).isEqualTo(200);
         assertThat(putBytes(owner, projectId, videoPath, mp4, "").status()).isEqualTo(200);
         assertThat(putBytes(owner, projectId, audioPath, mp3, "").status()).isEqualTo(200);
-        TestHttp.Response textWritten = put(owner, projectId, textPath, nodeText);
-        assertThat(textWritten.status()).as(textWritten.raw()).isEqualTo(200);
         TestHttp.Response imageStat = stat(owner, projectId, imagePath);
         assertThat(imageStat.status()).as(imageStat.raw()).isEqualTo(200);
         assertThat(imageStat.dataText("kind")).isEqualTo("image");
@@ -890,7 +964,7 @@ class WorkspaceFileIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(stat(owner, projectId, videoPath).dataText("kind")).isEqualTo("video");
         assertThat(stat(owner, projectId, audioPath).dataText("kind")).isEqualTo("audio");
 
-        String canvasV1 = """
+        String initial = """
                 {
                   "toonflowCanvas": true,
                   "nodes": [
@@ -908,11 +982,13 @@ class WorkspaceFileIntegrationTest extends AbstractServerIntegrationTest {
                 }
                 """.formatted(textPath, imagePath, videoPath, audioPath);
         // 画布 JSON 只持久化工作区相对路径，不包含会过期的预签名 URL 或对象存储地址。
-        assertThat(canvasV1).doesNotContain("X-Amz", "Signature=", "http://", "https://", "192.168.1.102");
-        TestHttp.Response canvasWritten = put(owner, projectId, canvasPath, canvasV1);
+        assertThat(initial).doesNotContain("X-Amz", "Signature=", "http://", "https://", "192.168.1.102");
+        TestHttp.Response canvasWritten = put(owner, projectId, canvasPath, initial.replace(",\"textPath\":\"" + textPath + "\"", ""));
         assertThat(canvasWritten.status()).as(canvasWritten.raw()).isEqualTo(200);
         assertThat(canvasWritten.dataText("kind")).isEqualTo("canvas");
         assertThat(canvasWritten.dataText("revision")).isEqualTo("1");
+        var textWritten = saveText(owner, projectId, canvasPath, "text-1", nodeText, null);
+        var canvasV1 = new com.fasterxml.jackson.databind.ObjectMapper().readTree(initial).toString();
         TestHttp.Response canvasStat = stat(owner, projectId, canvasPath);
         assertThat(canvasStat.status()).as(canvasStat.raw()).isEqualTo(200);
         assertThat(canvasStat.raw()).doesNotContain("X-Amz", "Signature=", "192.168.1.102", "objectKey",
@@ -922,31 +998,31 @@ class WorkspaceFileIntegrationTest extends AbstractServerIntegrationTest {
         TestHttp.Response editorRead = readSnapshot(editor, projectId, canvasPath);
         assertThat(editorRead.status()).as(editorRead.raw()).isEqualTo(200);
         assertThat(editorRead.dataText("text")).isEqualTo(canvasV1);
-        assertThat(editorRead.dataText("revision")).isEqualTo("1");
-        assertThat(editorRead.dataText("sha256")).isEqualTo(canvasWritten.dataText("sha256"));
+        assertThat(editorRead.dataText("revision")).isEqualTo("2");
+        assertThat(editorRead.dataText("sha256")).isEqualTo(canvasStat.dataText("sha256"));
 
         String canvasV2 = canvasV1.replace("\"label\":\"旁白\"", "\"label\":\"旁白（修订）\"");
-        TestHttp.Response editorSave = writeWithRevision(editor, projectId, canvasPath, canvasV2, "1");
+        TestHttp.Response editorSave = writeWithRevision(editor, projectId, canvasPath, canvasV2, "2");
         assertThat(editorSave.status()).as(editorSave.raw()).isEqualTo(200);
-        assertThat(editorSave.dataText("revision")).isEqualTo("2");
-        assertThat(editorSave.dataText("sha256")).isNotEqualTo(canvasWritten.dataText("sha256"));
+        assertThat(editorSave.dataText("revision")).isEqualTo("3");
+        assertThat(editorSave.dataText("sha256")).isNotEqualTo(canvasStat.dataText("sha256"));
         // 旧版本保存被拒且不静默覆盖；冲突携带当前版本与更新者，供前端向创作者展示。
         TestHttp.Response staleOwnerSave = writeWithRevision(owner, projectId, canvasPath,
-                canvasV1.replace("分镜", "旧版覆盖"), "1");
+                canvasV1.replace("分镜", "旧版覆盖"), "2");
         assertThat(staleOwnerSave.status()).isEqualTo(409);
         assertThat(staleOwnerSave.errorCode()).isEqualTo("FILE_VERSION_CONFLICT");
-        assertThat(staleOwnerSave.dataText("currentRevision")).isEqualTo("2");
+        assertThat(staleOwnerSave.dataText("currentRevision")).isEqualTo("3");
         assertThat(staleOwnerSave.dataText("updatedBy")).isEqualTo(Long.toString(editorId));
         TestHttp.Response ownerAfterConflict = readSnapshot(owner, projectId, canvasPath);
         assertThat(ownerAfterConflict.dataText("text")).isEqualTo(canvasV2);
-        assertThat(ownerAfterConflict.dataText("revision")).isEqualTo("2");
+        assertThat(ownerAfterConflict.dataText("revision")).isEqualTo("3");
 
         // 节点文本经文本快照保存：成员编辑后 revision 递增，旧内容被替换。
         String textV2 = nodeText + "\n第二行：剪映室还亮着灯。\n";
-        TestHttp.Response textSaved = writeWithRevision(editor, projectId, textPath, textV2,
-                textWritten.dataText("revision"));
-        assertThat(textSaved.status()).as(textSaved.raw()).isEqualTo(200);
-        assertThat(textSaved.dataText("kind")).isEqualTo("document");
+        TestHttp.Response textSaved = saveText(editor, projectId, canvasPath, "text-1", textV2, textPath);
+        assertThat(textSaved.dataText("kind")).isEqualTo("canvasText");
+        assertThat(textSaved.dataText("fileId")).isEqualTo(textWritten.dataText("fileId"));
+        assertThat(textSaved.dataText("revision")).isEqualTo("2");
 
         // 3) 重启：新 Spring 上下文、新端口、新会话，画布、节点文本与媒体仍可从 RustFS 恢复。
         cleanupLocalAssertions(projectId);
@@ -965,7 +1041,7 @@ class WorkspaceFileIntegrationTest extends AbstractServerIntegrationTest {
                             + "&snapshot=true", null);
             assertThat(reopenedCanvas.status()).as(reopenedCanvas.raw()).isEqualTo(200);
             assertThat(reopenedCanvas.dataText("text")).isEqualTo(canvasV2);
-            assertThat(reopenedCanvas.dataText("revision")).isEqualTo("2");
+            assertThat(reopenedCanvas.dataText("revision")).isEqualTo("3");
             assertThat(reopenedCanvas.dataText("sha256")).isEqualTo(editorSave.dataText("sha256"));
 
             TestHttp.Response reopenedText = readSnapshot(freshEditor, projectId, textPath);
@@ -997,7 +1073,7 @@ class WorkspaceFileIntegrationTest extends AbstractServerIntegrationTest {
                     "/api/workspaces/files/list?projectId=" + projectId + "&recursive=true", null);
             assertThat(recursiveList.status()).as(recursiveList.raw()).isEqualTo(200);
             assertThat(recursiveList.data().path("entries").findValuesAsText("path"))
-                    .contains(canvasPath, imagePath, videoPath, audioPath, textPath);
+                    .contains(canvasPath).doesNotContain(imagePath, videoPath, audioPath, textPath);
 
             // 画布与媒体的内容确实存放在对象存储（隔离前缀内），而非本地持久化目录。
             ObjectStorage storage = bean(ObjectStorage.class);

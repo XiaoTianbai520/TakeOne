@@ -84,6 +84,22 @@ public class WorkspaceFileRepository {
         return rows.stream().findFirst();
     }
 
+    List<FileRow> canvasesUnder(long project, String prefix) {
+        return jdbc.query("SELECT " + FILE_COLUMNS + """
+                 FROM workspace_file WHERE project_id=:project AND kind='canvas' AND deleted_at IS NULL
+                   AND starts_with(logical_path,:prefix) AND NOT starts_with(logical_path,'.agent/')
+                 ORDER BY logical_path
+                """, Map.of("project", project, "prefix", prefix), FILE_MAPPER);
+    }
+
+    boolean boundText(long project, String documentId) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("""
+                SELECT EXISTS (SELECT 1 FROM canvas_text_binding b
+                  JOIN workspace_file c ON c.id=b.file_id AND c.kind='canvas' AND c.deleted_at IS NULL
+                  WHERE c.project_id=:project AND b.document_id=:id)
+                """, Map.of("project", project, "id", documentId), Boolean.class));
+    }
+
     Optional<FileRow> lockScript(long project, String path) {
         return jdbc.query("SELECT " + FILE_COLUMNS + " FROM workspace_file "
                 + "WHERE project_id=:pid AND logical_path=:path AND kind='document' AND deleted_at IS NULL FOR SHARE",
@@ -103,71 +119,6 @@ public class WorkspaceFileRepository {
         return rows.stream().findFirst();
     }
 
-    /** 直接子文件（父目录为 base；base 为空表示项目根）。 */
-    public List<FileRow> childFiles(long projectId, String base) {
-        Map<String, Object> params = new HashMap<>();
-        params.put("projectId", projectId);
-        String where;
-        if (base.isEmpty()) {
-            where = "strpos(logical_path, '/') = 0";
-        } else {
-            params.put("baseSlash", base + "/");
-            where = "left(logical_path, char_length(:baseSlash)) = :baseSlash "
-                    + "AND strpos(substr(logical_path, char_length(:baseSlash) + 1), '/') = 0";
-        }
-        return jdbc.query("SELECT " + FILE_COLUMNS + " FROM workspace_file WHERE project_id = :projectId "
-                + "AND deleted_at IS NULL AND " + where + " ORDER BY logical_path", params, FILE_MAPPER);
-    }
-
-    /** 显式子目录（父目录为 base；base 为空表示项目根）。 */
-    public List<DirectoryRow> childDirectories(long projectId, String base) {
-        Map<String, Object> params = new HashMap<>();
-        params.put("projectId", projectId);
-        String where;
-        if (base.isEmpty()) {
-            where = "strpos(logical_path, '/') = 0";
-        } else {
-            params.put("baseSlash", base + "/");
-            where = "left(logical_path, char_length(:baseSlash)) = :baseSlash "
-                    + "AND strpos(substr(logical_path, char_length(:baseSlash) + 1), '/') = 0";
-        }
-        return jdbc.query("SELECT " + DIRECTORY_COLUMNS + " FROM workspace_directory WHERE project_id = :projectId "
-                + "AND deleted_at IS NULL AND " + where + " ORDER BY logical_path", params, DIRECTORY_MAPPER);
-    }
-
-    /** base 自身（若为文件）或 base 下的全部文件；base 为空表示项目内全部未删除文件。 */
-    public List<FileRow> filesUnder(long projectId, String base) {
-        Map<String, Object> params = new HashMap<>();
-        params.put("projectId", projectId);
-        String where;
-        if (base.isEmpty()) {
-            where = "";
-        } else {
-            params.put("base", base);
-            params.put("prefix", WorkspacePaths.likePrefix(base + "/"));
-            where = "AND (logical_path = :base OR logical_path LIKE :prefix" + LIKE_ESCAPE + ")";
-        }
-        return jdbc.query("SELECT " + FILE_COLUMNS + " FROM workspace_file WHERE project_id = :projectId "
-                + "AND deleted_at IS NULL " + where + " ORDER BY logical_path", params, FILE_MAPPER);
-    }
-
-    /** base 自身（若为显式目录）或 base 下的全部显式目录；base 为空表示项目内全部显式目录。 */
-    public List<DirectoryRow> directoriesUnder(long projectId, String base) {
-        Map<String, Object> params = new HashMap<>();
-        params.put("projectId", projectId);
-        String where;
-        if (base.isEmpty()) {
-            where = "";
-        } else {
-            params.put("base", base);
-            params.put("prefix", WorkspacePaths.likePrefix(base + "/"));
-            where = "AND (logical_path = :base OR logical_path LIKE :prefix" + LIKE_ESCAPE + ")";
-        }
-        return jdbc.query("SELECT " + DIRECTORY_COLUMNS + " FROM workspace_directory WHERE project_id = :projectId "
-                + "AND deleted_at IS NULL " + where + " ORDER BY logical_path", params, DIRECTORY_MAPPER);
-    }
-
-    /** 是否存在以 path 为祖先的未删除文件或显式目录（即 path 是否隐式/显式为目录）。调用方保证 path 非空。 */
     public boolean existsUnder(long projectId, String path) {
         String prefix = WorkspacePaths.likePrefix(path + "/");
         Map<String, Object> params = Map.of("projectId", projectId, "prefix", prefix);
@@ -247,27 +198,6 @@ public class WorkspaceFileRepository {
                 params);
     }
 
-    public int updateFilePath(String id, String newPath, String newName, long updatedBy) {
-        return jdbc.update("UPDATE workspace_file SET logical_path = :newPath, name = :newName, updated_by = :updatedBy, "
-                + "updated_at = now() WHERE id = :id AND deleted_at IS NULL",
-                Map.of("id", id, "newPath", newPath, "newName", newName, "updatedBy", updatedBy));
-    }
-
-    public int updateDirectoryPath(String id, String newPath, String newName, long updatedBy) {
-        return jdbc.update("UPDATE workspace_directory SET logical_path = :newPath, name = :newName, "
-                + "updated_by = :updatedBy, updated_at = now() WHERE id = :id AND deleted_at IS NULL",
-                Map.of("id", id, "newPath", newPath, "newName", newName, "updatedBy", updatedBy));
-    }
-
-    public int softDeleteFile(String id, long updatedBy) {
-        return jdbc.update("UPDATE workspace_file SET deleted_at = now(), updated_by = :updatedBy, updated_at = now() "
-                + "WHERE id = :id AND deleted_at IS NULL", Map.of("id", id, "updatedBy", updatedBy));
-    }
-
-    /**
-     * 乐观锁条件删除：仅当文件 id、逻辑路径、revision 与内容摘要仍与读取时一致才软删除。
-     * 返回 0 表示期间被修改、移动、删除或删除后重建；调用方必须报告冲突，绝不可退化为按路径删除。
-     */
     public int softDeleteFileOnRevision(long projectId, String id, String logicalPath, long expectedRevision,
             String expectedSha256, long updatedBy) {
         Map<String, Object> params = new HashMap<>();
@@ -282,72 +212,10 @@ public class WorkspaceFileRepository {
                 + "AND revision = :expectedRevision AND sha256 = :expectedSha256 AND deleted_at IS NULL", params);
     }
 
-    public int softDeleteFilesUnder(long projectId, String base, long updatedBy) {
-        return jdbc.update("UPDATE workspace_file SET deleted_at = now(), updated_by = :updatedBy, updated_at = now() "
-                + "WHERE project_id = :projectId AND deleted_at IS NULL AND logical_path LIKE :prefix" + LIKE_ESCAPE,
-                Map.of("projectId", projectId, "updatedBy", updatedBy,
-                        "prefix", WorkspacePaths.likePrefix(base + "/")));
-    }
-
-    public int softDeleteDirectory(String id, long updatedBy) {
-        return jdbc.update("UPDATE workspace_directory SET deleted_at = now(), updated_by = :updatedBy, updated_at = now() "
-                + "WHERE id = :id AND deleted_at IS NULL", Map.of("id", id, "updatedBy", updatedBy));
-    }
-
-    public int insertDirectory(DirectoryRow row) {
-        return jdbc.update("INSERT INTO workspace_directory (id, project_id, logical_path, name, created_by, updated_by, "
-                + "created_at, updated_at) VALUES (:id, :projectId, :logicalPath, :name, :createdBy, :updatedBy, now(), now())",
-                Map.of("id", row.id(), "projectId", row.projectId(), "logicalPath", row.logicalPath(),
-                        "name", row.name(), "createdBy", row.createdBy(), "updatedBy", row.updatedBy()));
-    }
-
     public List<RevisionRow> revisions(String fileId) {
         return jdbc.query("SELECT file_id, project_id, revision, object_key, size_bytes, sha256, mime_type, encoding, "
                 + "created_by, created_at FROM workspace_file_revision WHERE file_id = :fileId ORDER BY revision DESC",
                 Map.of("fileId", fileId), REVISION_MAPPER);
-    }
-
-    /** 按名称/路径包含匹配搜索未删除文件（大小写不敏感）；可按 kind 过滤；最多 limit 条。 */
-    public List<FileRow> search(long projectId, String query, String kind, int limit) {
-        Map<String, Object> params = new HashMap<>();
-        params.put("projectId", projectId);
-        params.put("like", WorkspacePaths.likeContains(query));
-        params.put("limit", limit);
-        StringBuilder sql = new StringBuilder("SELECT " + FILE_COLUMNS + " FROM workspace_file "
-                + "WHERE project_id = :projectId AND deleted_at IS NULL "
-                + "AND (logical_path ILIKE :like" + LIKE_ESCAPE + " OR name ILIKE :like" + LIKE_ESCAPE + ")");
-        if (kind != null && !kind.isBlank()) {
-            params.put("kind", kind);
-            sql.append(" AND kind = :kind");
-        }
-        sql.append(" ORDER BY logical_path LIMIT :limit");
-        return jdbc.query(sql.toString(), params, FILE_MAPPER);
-    }
-
-    public long countActiveFiles(long projectId) {
-        return count("SELECT count(*) FROM workspace_file WHERE project_id = :projectId AND deleted_at IS NULL",
-                Map.of("projectId", projectId));
-    }
-
-    public long countActiveFilesByKind(long projectId, String kind) {
-        return count("SELECT count(*) FROM workspace_file WHERE project_id = :projectId AND deleted_at IS NULL "
-                + "AND kind = :kind", Map.of("projectId", projectId, "kind", kind));
-    }
-
-    public long sumActiveFileBytes(long projectId) {
-        Long sum = jdbc.queryForObject("SELECT coalesce(sum(size_bytes), 0) FROM workspace_file "
-                + "WHERE project_id = :projectId AND deleted_at IS NULL", Map.of("projectId", projectId), Long.class);
-        return sum == null ? 0L : sum;
-    }
-
-    public long countActiveDirectories(long projectId) {
-        return count("SELECT count(*) FROM workspace_directory WHERE project_id = :projectId AND deleted_at IS NULL",
-                Map.of("projectId", projectId));
-    }
-
-    private long count(String sql, Map<String, Object> params) {
-        Long value = jdbc.queryForObject(sql, params, Long.class);
-        return value == null ? 0L : value;
     }
 
     /** 未删除文件元数据行。 */

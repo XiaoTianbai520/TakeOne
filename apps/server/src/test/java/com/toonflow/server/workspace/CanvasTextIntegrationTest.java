@@ -87,21 +87,31 @@ class CanvasTextIntegrationTest extends AbstractServerIntegrationTest {
         var existing = author.request("GET", "/api/workspaces/files/read?projectId=" + project
                 + "&path=a.json&snapshot=true", null).dataText("text").getBytes(StandardCharsets.UTF_8);
         String endpoint = "/api/workspaces/files/write?projectId=" + project + "&path=";
-        canvas(project, "b.json");
-        assertThat(author.putBytes(endpoint + "b.json", existing).status()).isEqualTo(409);
+        var other = canvas(project, "b.json");
+        var pathA = endpoint + "a.json&expectedFileId=" + source.at("/canvas/fileId").asText() + "&expectedRevision=";
+        assertThat(author.putBytes(endpoint + "b.json&expectedRevision=1&expectedFileId=" + other.path("fileId").asText(), existing).status()).isEqualTo(409);
         assertThat(post(editor, "read", source).path("text").asText()).isEqualTo("原本文字");
-        assertThat(author.putBytes(endpoint + "a.json", CANVAS.getBytes(StandardCharsets.UTF_8)).status()).isEqualTo(200);
-        var restored = author.putBytes(endpoint + "a.json", existing);
+        assertThat(author.putBytes(pathA + "2", CANVAS.getBytes(StandardCharsets.UTF_8)).status()).isEqualTo(200);
+        var restored = author.putBytes(pathA + "3", existing);
         assertThat(restored.status()).isEqualTo(200);
         ((ObjectNode) source.path("canvas")).put("revision", restored.dataText("revision"));
         assertThat(post(editor, "read", source).path("text").asText()).isEqualTo("原本文字");
         String path = "assets/story/content.md";
         assertThat(author.request("DELETE", "/api/workspaces/files/remove", Map.of("projectId", project,
-                "path", path)).status()).isEqualTo(200);
-        assertThat(author.putBytes(endpoint + path, "新正文".getBytes(StandardCharsets.UTF_8)).status()).isEqualTo(200);
+                "path", path, "expectedFileId", source.path("fileId"), "expectedRevision", "1")).status()).isEqualTo(404);
+        assertThat(author.putBytes(endpoint + path, "新正文".getBytes(StandardCharsets.UTF_8)).status()).isEqualTo(415);
+        // 通过隔离夹具模拟同名重建，验证即使旧身份丢失，画布也不能改指新文件。
+        assertThat(bean(JdbcTemplate.class).update("""
+                UPDATE workspace_file SET deleted_at=now()
+                WHERE project_id=? AND id=? AND revision=1 AND kind='document'
+                """, project, source.path("fileId").asText())).isOne();
+        var fresh = "新正文".getBytes(StandardCharsets.UTF_8);
+        var replacement = bean(WorkspaceFileService.class).write(project, path, userId(author),
+                new java.io.ByteArrayInputStream(fresh), fresh.length, true, null, null);
+        assertThat(replacement.id()).isNotEqualTo(source.path("fileId").asText());
         source.remove(List.of("fileId", "revision"));
         assertThat(editor.request("POST", API + "read", source).status()).isEqualTo(409);
-        assertThat(author.putBytes(endpoint + "a.json", existing).status()).isEqualTo(409);
+        assertThat(author.putBytes(pathA + "4", existing).status()).isEqualTo(409);
         assertThat(author.request("POST", API + "duplicate",
                 Map.of("canvas", source.get("canvas"), "target", "forged.json")).status()).isEqualTo(409);
     }
@@ -207,7 +217,8 @@ class CanvasTextIntegrationTest extends AbstractServerIntegrationTest {
         var forged = saved.deepCopy().put("nodeId", "other");
         assertThat(editor.request("POST", API + "read", forged).status()).isEqualTo(409);
         assertThat(author.request("DELETE", "/api/workspaces/files/remove",
-                Map.of("projectId", project, "path", "draft.json")).status()).isEqualTo(200);
+                Map.of("projectId", project, "path", "draft.json", "expectedFileId", saved.at("/canvas/fileId"),
+                        "expectedRevision", saved.at("/canvas/revision"))).status()).isEqualTo(200);
         canvas(project, "draft.json");
         assertThat(author.request("POST", API + "read", saved).status()).isEqualTo(409);
         edit.put("revision", "2");
@@ -312,10 +323,17 @@ class CanvasTextIntegrationTest extends AbstractServerIntegrationTest {
         var guessed = source.deepCopy().put("projectId", project());
         assertThat(author.request("POST", API + "read", guessed).status()).isEqualTo(404);
         var search = editor.request("GET", "/api/workspaces/files/search?projectId=" + id + "&q=.md", null);
-        assertThat(search.status()).isEqualTo(200);
-        assertThat(search.data()).isEmpty();
+        assertThat(search.status()).isEqualTo(404);
+        assertThat(editor.request("GET", "/api/workspaces/files/list?projectId=" + id, null).data().path("entries"))
+                .isEmpty();
         var stats = author.request("GET", "/api/workspaces/files/stats?projectId=" + id, null);
-        assertThat(stats.data().path("files").asInt(-1)).isZero();
+        assertThat(stats.status()).isEqualTo(404);
+        assertThat(activeFiles(id)).isZero();
+    }
+
+    private int activeFiles(long id) {
+        return bean(JdbcTemplate.class).queryForObject(
+                "SELECT count(*) FROM workspace_file WHERE project_id=? AND deleted_at IS NULL", Integer.class, id);
     }
 
     private ObjectNode transfer(JsonNode source, JsonNode target, String label) {
@@ -363,8 +381,7 @@ class CanvasTextIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(visible.dataText("text")).contains("尾声").doesNotContain("私人长篇", "originalPath",
                 original.path("attachmentId").asText(), "第一章");
         assertThat(JSON.readTree(visible.dataText("text")).path("nodes")).hasSize(2);
-        assertThat(editor.request("GET", "/api/workspaces/files/stats?projectId=" + id, null)
-                .data().path("files").asInt()).isEqualTo(2);
+        assertThat(activeFiles(id)).isEqualTo(2);
     }
 
     private void removeEditor(long project) throws Exception {
@@ -402,8 +419,7 @@ class CanvasTextIntegrationTest extends AbstractServerIntegrationTest {
         post(author, "save", save);
         assertThat(author.request("POST", API + "share/confirm", confirm(beforeRevision)).status()).isEqualTo(409);
         assertThat(post(author, "read", book).path("text").asText()).isEqualTo(BOOK);
-        assertThat(author.request("GET", "/api/workspaces/files/stats?projectId=" + to, null)
-                .data().path("files").asInt()).isEqualTo(1);
+        assertThat(activeFiles(to)).isEqualTo(1);
     }
 
     @Test
@@ -434,7 +450,8 @@ class CanvasTextIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(body.at("/source/fileId")).isNotEqualTo(source.get("fileId"));
         assertThat(body.get("text").asText()).isEqualTo(LAST);
         assertThat(author.request("DELETE", "/api/workspaces/files/remove", Map.of("projectId", project,
-                "path", "source.json")).status()).isEqualTo(200);
+                "path", "source.json", "expectedFileId", source.at("/canvas/fileId"),
+                "expectedRevision", source.at("/canvas/revision"))).status()).isEqualTo(200);
         assertThat(post(editor, "read", body.get("source")).path("text").asText()).isEqualTo(LAST);
     }
 
