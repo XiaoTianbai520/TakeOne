@@ -25,19 +25,22 @@ public record CanvasInput(String fileId, long revision, JsonNode data, List<Json
         String path = ref.path("path").textValue();
         String revision = ref.path("revision").textValue();
         String id = ref.path("nodeId").textValue();
+        String fileId = ref.path("fileId").textValue();
         if (!Set.of("image", "video", "audio").contains(type) || path == null || !path.endsWith(".json") || revision == null
-                || id == null || id.isBlank() || ref.size() != 3) throw invalid();
+                || id == null || id.isBlank() || ref.size() != (fileId == null ? 3 : 4)
+                || fileId != null && fileId.isBlank()) throw invalid();
         try {
-            var snapshot = files.readSnapshot(projectId, path, null, userId);
-            if (!revision.equals(snapshot.revision()) && !revision.equals(snapshot.sha256())) {
-                throw new BusinessException(409, "画布已变更，请检查最新参考后再生成", null);
-            }
+            var snapshot = files.readSnapshot(projectId, path, null, userId, fileId, revision);
             JsonNode document = mapper.readTree(snapshot.text());
             if (document == null || !document.path("toonflowCanvas").isBoolean()
                     || !document.path("toonflowCanvas").booleanValue()) throw invalid();
             var nodes = CanvasMentions.validate(document);
             var target = nodes.get(id);
             if (target == null || !(type + "GenerationNode").equals(target.path("type").textValue())) throw invalid();
+            var missing = CanvasConnections.waiting(document, nodes, id);
+            if (!missing.isEmpty()) {
+                throw new BusinessException(400, String.join("。", missing), Map.of("code", "WAITING_FOR_INPUT", "nodeId", id));
+            }
             var data = target.path("data");
             if (!mapper.createArrayNode().add(request.path("providerId")).add(request.path("modelId"))
                     .equals(mapper.readTree(data.path("model").asText("")))) throw invalid();
@@ -55,6 +58,7 @@ public record CanvasInput(String fileId, long revision, JsonNode data, List<Json
             CanvasInput input = expand(snapshot.fileId(), Long.parseLong(snapshot.revision()), data, nodes,
                     "video".equals(type) && request.path("generateAudio").isBoolean()
                     && request.get("generateAudio").booleanValue(), Map.of());
+            files.verifyCanvasSources(input);
             for (var file : java.util.stream.Stream.of(input.images, input.videos, input.audios)
                     .flatMap(List::stream).map(Reference::file).distinct().toList()) {
                 if (!file.mimeType().startsWith(files.stat(projectId, file.url(), userId).kind() + "/")) throw invalid();
@@ -97,7 +101,7 @@ public record CanvasInput(String fileId, long revision, JsonNode data, List<Json
             String id = file.get("sourceId").textValue();
             JsonNode node = nodes.get(id);
             String kind = CanvasMentions.outputOf(node);
-            var entry = reference(kind, id, CanvasMedia.label(node), file.get("role").textValue(), output(node, kind));
+            var entry = reference(kind, id, CanvasMedia.label(node), file.get("role").textValue(), CanvasConnections.selected(node, kind));
             switch (kind) {
                 case "image" -> media.images.add(entry);
                 case "video" -> media.videos.add(entry);
@@ -158,15 +162,15 @@ public record CanvasInput(String fileId, long revision, JsonNode data, List<Json
             } else {
                 switch (type) {
                     case "imageNode", "imageGenerationNode" -> {
-                        images.add(reference("image", id, name, "参考图", output(source, "image")));
+                        images.add(reference("image", id, name, "参考图", CanvasConnections.selected(source, "image")));
                         refs.add("图 " + images.size());
                     }
                     case "videoNode", "videoGenerationNode" -> {
-                        videos.add(reference("video", id, name, "参考视频", output(source, "video")));
+                        videos.add(reference("video", id, name, "参考视频", CanvasConnections.selected(source, "video")));
                         refs.add("视频 " + videos.size());
                     }
                     case "audioNode", "audioGenerationNode" -> {
-                        audios.add(reference("audio", id, name, "普通音频（不保证音色一致）", output(source, "audio")));
+                        audios.add(reference("audio", id, name, "普通音频（不保证音色一致）", CanvasConnections.selected(source, "audio")));
                         refs.add("音频 " + audios.size());
                     }
                 }
@@ -174,12 +178,6 @@ public record CanvasInput(String fileId, long revision, JsonNode data, List<Json
             if (refs.length() == 0) throw new BusinessException(400, "当前模型尚未适配参考「" + name + "」", null);
             return name + "（" + refs + (description.isBlank() ? "" : "，" + description) + "）";
         }
-    }
-
-    private static JsonNode output(JsonNode source, String kind) {
-        var output = source.at("/data/outputs/" + kind);
-        if (!kind.toUpperCase(java.util.Locale.ROOT).equals(output.path("dataType").textValue())) throw invalid();
-        return output.path("value");
     }
 
     private static Reference reference(String kind, String id, String name, String role, JsonNode value) {

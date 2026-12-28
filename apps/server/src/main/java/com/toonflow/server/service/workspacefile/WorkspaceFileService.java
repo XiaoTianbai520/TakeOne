@@ -201,6 +201,10 @@ public class WorkspaceFileService {
         throw notFound(p);
     }
 
+    void verifyCanvasSources(CanvasInput input) {
+        media.verifySources(input.fileId(), input.sources());
+    }
+
     private FileView directoryView(long pid, String path) {
         OffsetDateTime updated = repo.findDirectory(pid, path).map(DirectoryRow::updatedAt).orElse(null);
         return new FileView(null, pid, path, WorkspacePaths.nameOf(path), "directory", "directory", "", 0L, "0",

@@ -62,6 +62,7 @@ public class GenerationInputs {
         String path = task.getRequestPayload().at("/canvasInput/path").textValue();
         if (WorkspacePaths.isSameOrUnder(".agent", path)) throw CanvasInput.invalid();
         media.lockFile(canvas.fileId(), task.getProjectId(), path, canvas.revision());
+        media.verifySources(canvas.fileId(), canvas.sources());
         int index = 0;
         for (JsonNode node : canvas.sources()) {
             String id = node.get("id").textValue();

@@ -570,6 +570,7 @@ public class AgentExecutionService {
                 || "generateVideo".equals(toolName)
                 || "generateAudio".equals(toolName)
                 || "generateMediaBatch".equals(toolName)
+                || "generateStoryboard".equals(toolName)
                 || toolName.startsWith("node:generate");
     }
 

@@ -28,7 +28,7 @@ public class CanvasMedia {
     private static final Map<String, String> LABELS = Map.of(
             "imageNode", "图片", "videoNode", "视频", "audioNode", "音频", "textNode", "文本",
             "imageGenerationNode", "图片生成", "videoGenerationNode", "视频生成",
-            "audioGenerationNode", "音频生成", "subjectNode", "主体");
+            "audioGenerationNode", "音频生成", "subjectNode", "主体", CanvasConnections.EDITOR, "剪辑器");
 
     private final NamedParameterJdbcTemplate jdbc;
     private final ObjectMapper mapper;
@@ -43,19 +43,25 @@ public class CanvasMedia {
 
     /** 仅在调用方已锁定、核验业务来源及目标画布的写事务中调用。 */
     public String hold(String fileId, String objectKey, String mimeType, long size, String sha256, Long durationMs) {
-        return hold(fileId, objectKey, mimeType, size, sha256, durationMs, false);
+        return hold(fileId, objectKey, mimeType, size, sha256, durationMs, false, false);
+    }
+
+    /** 只供成功导出或核验为成片的素材放入事务使用。 */
+    public String holdComposed(String fileId, String objectKey, String mimeType, long size, String sha256, Long durationMs) {
+        return hold(fileId, objectKey, mimeType, size, sha256, durationMs, false, true);
     }
 
     public String holdSubjectPart(String fileId, String key, String mime, long size, String sha256, Long durationMs) {
-        return hold(fileId, key, mime, size, sha256, durationMs, true);
+        return hold(fileId, key, mime, size, sha256, durationMs, true, false);
     }
 
-    private String hold(String fileId, String key, String mime, long size, String sha256, Long durationMs, boolean embedded) {
+    private String hold(String fileId, String key, String mime, long size, String sha256, Long durationMs,
+                        boolean embedded, boolean composed) {
         String id = UUID.randomUUID().toString();
         jdbc.getJdbcTemplate().update("""
-                INSERT INTO canvas_media(file_id, media_id, object_key, mime_type, size_bytes, sha256, duration_ms, embedded_subject)
-                VALUES (?,?,?,?,?,?,?,?)
-                """, fileId, id, key, mime, size, sha256, durationMs, embedded);
+                INSERT INTO canvas_media(file_id, media_id, object_key, mime_type, size_bytes, sha256, duration_ms, embedded_subject, composed)
+                VALUES (?,?,?,?,?,?,?,?,?)
+                """, fileId, id, key, mime, size, sha256, durationMs, embedded, composed);
         return PREFIX + id;
     }
 
@@ -90,8 +96,8 @@ public class CanvasMedia {
         if (!"canvas".equals(source.kind())) return;
         lockFile(source.id(), source.projectId(), source.logicalPath(), source.revision());
         jdbc.update("""
-                INSERT INTO canvas_media(file_id, media_id, object_key, mime_type, size_bytes, sha256, duration_ms, embedded_subject)
-                SELECT :target, media_id, object_key, mime_type, size_bytes, sha256, duration_ms, embedded_subject FROM canvas_media
+                INSERT INTO canvas_media(file_id, media_id, object_key, mime_type, size_bytes, sha256, duration_ms, embedded_subject, composed)
+                SELECT :target, media_id, object_key, mime_type, size_bytes, sha256, duration_ms, embedded_subject, composed FROM canvas_media
                 WHERE file_id=:source AND undo_until IS NULL
                 """, Map.of("source", source.id(), "target", newId));
         // 新画布只继承当前主体的有效绑定，不继承原画布的撤销记录。
@@ -206,6 +212,7 @@ public class CanvasMedia {
         JsonNode document = requireDocument(parse(bytes));
         validateNames(document, () -> parse(previous.get()));
         CanvasMentions.validate(document, () -> parse(previous.get()));
+        verifySources(fileId, document.path("nodes"));
         var pins = loadPins(fileId);
         var kept = new HashSet<Pin>();
         var holds = CanvasSubjects.validate(document, () -> parse(previous.get()), pins.keySet(), kept);
@@ -239,6 +246,11 @@ public class CanvasMedia {
         jdbc.update("UPDATE canvas_media SET undo_until=now()+interval '30 minutes' "
                 + "WHERE file_id=:file AND undo_until IS NULL" + (required.isEmpty() ? "" : " AND media_id NOT IN (:ids)"), params);
         reconcilePins(fileId, pins, kept);
+    }
+
+    /** 只对授权读取或已加锁的画布调用。与保存和任务提交共用事务时锁定来源直到写入完成。 */
+    public void verifySources(String fileId, Iterable<JsonNode> nodes) {
+        CanvasSources.verify(jdbc, fileId, nodes);
     }
 
     private Map<Pin, Boolean> loadPins(String fileId) {

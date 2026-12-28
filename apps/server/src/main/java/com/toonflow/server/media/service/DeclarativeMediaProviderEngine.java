@@ -1017,6 +1017,18 @@ public class DeclarativeMediaProviderEngine {
         return array;
     }
 
+    /** 只编排时参考可以缺席，参数仍须来自该账户当前的模型目录。 */
+    public static void validateDraftParameters(JsonNode model, ObjectNode data) {
+        if (data.has("other") && !data.get("other").isObject()) throw CanvasInput.invalid();
+        if ("comfyui".equals(model.path("protocol").textValue())) return;
+        var request = data.deepCopy();
+        request.putObject("canvasInput");
+        MediaInputs.validateParameters(model.path("type").textValue(), model, request);
+        MediaInputs.requireControls(data, key -> "negativePrompt".equals(key)
+                ? model.path("negativePromptEnabled").booleanValue()
+                : model.path("numericControls").valueStream().anyMatch(item -> key.equals(item.textValue())));
+    }
+
     CanvasPreview preview(long userId, long projectId, String type, JsonNode request, CanvasInput original) {
         AiMediaProvider provider = requireProvider(userId, request.path("providerId").asText().trim());
         JsonNode template = parseStoredTemplate(provider);
