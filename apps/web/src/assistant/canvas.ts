@@ -20,6 +20,8 @@ function prepare(doc: CanvasDocument, shots: AgentGeneration[]) {
         && Math.abs(node.position.y - position.y) < 230)) position.x += 320;
     const parameters = { ...shot.parameters };
     delete parameters.mentions;
+    delete parameters.generation;
+    delete parameters.outputs;
     nodes.push({
       id: shot.nodeId, type: shot.mediaType + "GenerationNode", position,
       data: {

@@ -49,7 +49,7 @@ function missing(error: unknown) {
 function finished(node: CanvasNode, task: Output) {
   if (task.status === "completed" && task.resultFiles.length) {
     const candidates = results(task);
-    return { generation: undefined, candidates, outputs: selectedOutput(node, task.mediaType, candidates[0]) };
+    return { generation: undefined, candidates, selectedCandidateIndex: 0, outputs: selectedOutput(node, task.mediaType, candidates[0]) };
   }
   if (["completed", "failed", "cancelled"].includes(task.status)) return { generation: undefined, generationFailed: true };
 }
@@ -166,5 +166,9 @@ export function useGenerationTask(node: CanvasNode, type: MediaType) {
   else if (job) status = task?.status === "pending" ? "排队中" : "生成中 " + (task?.progress ?? 0) + "%";
   else if (node.data?.generationFailed) status = "上次生成未完成";
   return { status, message, patch, busy, submit, task, retry: unconfirmed || !!node.data?.generationFailed,
-    select: (file: NodeMediaValue) => patch({ outputs: selectedOutput(node, type, file) }) };
+    select: (file: NodeMediaValue) => {
+      const list = candidatesOf(node, type);
+      const index = list.findIndex(item => item.url === file.url);
+      patch({ ...(index >= 0 ? { selectedCandidateIndex: index } : {}), outputs: selectedOutput(node, type, file) });
+    } };
 }

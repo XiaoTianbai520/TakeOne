@@ -98,7 +98,7 @@ test("全屏画布深浅主题下菜单、画布边界、平移和缩放可达",
     for (const [width, height] of [[1280,720],[1600,960],[2560,1440]]) {
       await page.setViewportSize({width, height});
       await expect.poll(() => stage.boundingBox()).toEqual({x:0, y:0, width, height});
-      for (const action of ["添加文本节点", "添加图片生成节点", "添加视频生成节点", "添加音频生成节点", "切换画布", "设置", "适应画布"]) {
+      for (const action of ["添加文本节点", "添加图片生成节点", "添加视频生成节点", "添加音频生成节点", "添加剪辑器节点", "切换画布", "设置", "适应画布"]) {
         await expect(button(page, action)).toBeInViewport({ ratio: 1 });
       }
       await button(page, "适应画布").click();
@@ -336,4 +336,43 @@ test("画布管理自动布局保留组内相对坐标、跨组引用和正文�
   expect(result.edges).toEqual(scene.edges);
   await page.reload();
   await checkLayout();
+});
+
+test("画布剪辑器入口、待产出连线等待输入、非法端口拦截与重开保留", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  const files = await project(page, "canvas_pending_editor_116");
+  let submissions = 0;
+  page.on("request", req => { if (req.method() === "POST" && req.url().endsWith("/api/ai/media/tasks")) submissions++; });
+  await files.open();
+  await button(page, "添加图片生成节点").click();
+  await page.mouse.dblclick(620, 320);
+  await item(page, "视频生成").click();
+  await page.mouse.dblclick(960, 320);
+  await item(page, "剪辑器").click();
+
+  const imgOut = (await page.getByLabel("图片生成输出", { exact: true }).boundingBox())!;
+  const vidIn = (await page.getByLabel("视频生成输入", { exact: true }).boundingBox())!;
+  const vidOut = (await page.getByLabel("视频生成输出", { exact: true }).boundingBox())!;
+  const cutIn = (await page.getByLabel("剪辑器输入", { exact: true }).boundingBox())!;
+
+  // 非法端口：图片不能直接连入剪辑器
+  await drag(page, imgOut.x + 6, imgOut.y + 6, cutIn.x - imgOut.x, cutIn.y - imgOut.y);
+  await expect(page.getByLabel("图片生成 → 剪辑器")).toHaveCount(0);
+
+  // 合规待产出连线：图片生成 -> 视频生成 -> 剪辑器
+  await drag(page, imgOut.x + 6, imgOut.y + 6, vidIn.x - imgOut.x, vidIn.y - imgOut.y);
+  await expect(page.getByLabel("图片生成 → 视频生成")).toBeVisible();
+  await drag(page, vidOut.x + 6, vidOut.y + 6, cutIn.x - vidOut.x, cutIn.y - vidOut.y);
+  await expect(page.getByLabel("视频生成 → 剪辑器")).toBeVisible();
+
+  await expect(page.getByText("等待输入").first()).toBeVisible();
+  await expect(button(page, "打开剪辑器")).toBeVisible();
+  await expect(button(page, "选材")).toBeVisible();
+  await expect(page.getByText("已保存", { exact: true })).toBeVisible();
+
+  await page.reload();
+  await expect(page.getByLabel("图片生成 → 视频生成")).toBeVisible();
+  await expect(page.getByLabel("视频生成 → 剪辑器")).toBeVisible();
+  await expect(page.getByText("等待输入").first()).toBeVisible();
+  expect(submissions).toBe(0);
 });
