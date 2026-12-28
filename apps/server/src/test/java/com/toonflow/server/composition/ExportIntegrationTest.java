@@ -9,6 +9,11 @@ import com.toonflow.server.service.ffmpeg.FfmpegCatalog;
 import com.toonflow.server.service.ffmpeg.FfmpegExecuteService;
 import com.toonflow.server.support.AbstractServerIntegrationTest;
 import com.toonflow.server.support.TestHttp;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
@@ -119,5 +124,79 @@ class ExportIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(detail.path("exportedAt").asText()).isNotBlank();
         assertThat(detail.path("canRestore").asBoolean(true)).isFalse();
         assertThat(detail.toString()).doesNotContain("inputs", "videoClips", "objectKey", "session", "trimStartMs");
+    }
+
+    private HttpResponse<byte[]> download(TestHttp viewer, String assetId) throws Exception {
+        String url = "http://127.0.0.1:" + port + "/api/asset-library/assets/" + assetId + "/raw";
+        var request = HttpRequest.newBuilder(URI.create(url))
+                .header("Cookie", "takeOneSession=" + viewer.cookie()).GET().build();
+        try (var http = HttpClient.newHttpClient()) {
+            return http.send(request, HttpResponse.BodyHandlers.ofByteArray());
+        }
+    }
+
+    @Test
+    void downloadsSixtyAndFortyFiveSecondEditsWithTrimmedShotsMixFadesAndTimedCaptions(@TempDir Path dir)
+            throws Exception {
+        var tools = bean(FfmpegExecuteService.class).requireTools();
+        var media = new TimelineMedia(tools.ffmpeg(), dir);
+        var shot = TimelineMedia.upload(creator, project, "片头.mp4", "video/mp4", media.leaderAndShot());
+        var silent = TimelineMedia.upload(creator, project, "蓝.mp4", "video/mp4", media.video("blue", 20, 0));
+        var voice = TimelineMedia.upload(creator, project, "对白.wav", "audio/wav", media.audio(6, 660));
+        var music = TimelineMedia.upload(creator, project, "音乐.wav", "audio/wav", media.audio(10, 880));
+        var canvas = ExportCanvas.create(creator, project, shot, silent, voice, music);
+        var data = canvas.draft();
+        data.withObjectProperty("exportSettings").put("resolution", "720P").put("fps", 25);
+        var first = (ObjectNode) data.at("/videoClips/0");
+        first.put("volume", 50).put("trimStartSec", 1);
+        data.withArray("videoClips").add(first.deepCopy().put("id", "end").put("muted", true));
+        var line = (ObjectNode) data.at("/audioClips/0");
+        line.put("trackId", "voice").put("volume", 80).put("startTimeSec", 8).put("fadeInSec", 1).put("fadeOutSec", 1);
+        ((ObjectNode) data.at("/audioClips/1")).put("volume", 25).put("startTimeSec", 6);
+        data.withArray("audioClips").add(line.deepCopy().put("id", "quiet").put("muted", true).put("startTimeSec", 22));
+        data.withArray("subtitles").addObject().put("id", "caption").put("startTimeSec", 19)
+                .put("durationSec", 2).put("offsetFromLinkedSec", 0).put("text", "归来 · O'Brien\n{\\an8} 100%: [a], ; %{}");
+        String history = "/api/asset-library/generation-history?projectId=" + project + "&mediaType=video";
+        int before = ok(creator.request("GET", history, null)).get("total").asInt();
+
+        for (int seconds : List.of(60, 45)) {
+            if (seconds == 45) ((ObjectNode) canvas.draft().at("/videoClips/2")).put("trimEndSec", 6);
+            canvas = canvas.save();
+            var request = canvas.request();
+            var submission = ok(creator.request("POST", JOBS, request,
+                    Map.of("Idempotency-Key", request.get("idempotencyKey").asText())));
+            var job = await(submission.get("id").asText(), "succeeded");
+            if (seconds == 45) {
+                var retry = ok(creator.request("POST", JOBS, request));
+                assertThat(retry.get("replayed").asBoolean()).isTrue();
+                assertThat(retry.get("id")).isEqualTo(job.get("id"));
+                assertThat(retry.get("result")).isEqualTo(job.get("result"));
+            }
+            canvas = ExportCanvas.open(creator, project, canvas.path());
+            assertThat(job.at("/result/durationMs").asInt()).isEqualTo(seconds * 1000);
+            var response = download(creator, job.get("outputAssetId").asText());
+            assertThat(response.statusCode()).isEqualTo(200);
+            var file = Files.write(dir.resolve(seconds + ".mp4"), response.body());
+            var movie = DecodedExport.read(tools, file, seconds);
+            movie.frame(0.1, "red", false);
+            movie.frame(18.9, "red", false);
+            movie.frame(19.9, "red", true);
+            movie.frame(20.1, "blue", true);
+            movie.frame(21.1, "blue", false);
+            movie.frame(39.9, "blue", false);
+            movie.frame(40.1, "red", false);
+            movie.frame(seconds - 0.1, "red", false);
+            assertThat(movie.amplitude(10, 440)).as("原声").isBetween(0.035, 0.07);
+            assertThat(movie.amplitude(10, 880)).as("背景音乐").isBetween(0.015, 0.035);
+            assertThat(movie.amplitude(10, 660)).as("配音").isBetween(0.060, 0.11);
+            assertThat(movie.amplitude(7, 660)).isLessThan(0.002);
+            assertThat(movie.amplitude(8.1, 660)).as("淡入").isBetween(0.006, 0.022);
+            assertThat(movie.amplitude(13.8, 660)).as("淡出").isBetween(0.006, 0.022);
+            assertThat(movie.amplitude(24, 660)).as("音轨静音").isLessThan(0.002);
+            assertThat(movie.amplitude(42, 440)).as("原声静音").isLessThan(0.002);
+        }
+        assertThat(canvas.document().get("nodes").valueStream()
+                .filter(n -> "composed".equals(n.at("/data/origin").textValue())).toList()).hasSize(2);
+        assertThat(ok(creator.request("GET", history, null)).get("total").asInt()).isEqualTo(before + 2);
     }
 }

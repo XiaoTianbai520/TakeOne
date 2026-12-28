@@ -39,7 +39,6 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
@@ -78,7 +77,7 @@ public class CompositionService {
     private static final String STAGING_ROOT = "compositions/attempts/";
     private static final Pattern UUID_PATTERN = Pattern.compile(
             "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}");
-    private static final long DURATION_TOLERANCE_MS = 250L;
+    private static final long DURATION_TOLERANCE_MS = 50L;
 
     private final CompositionProperties properties;
     private final CompositionRepository repository;
@@ -302,10 +301,8 @@ public class CompositionService {
             }
             Spec spec = readSpec(job.requestJson());
             List<InputRow> inputs = repository.findInputs(jobId);
-            List<InputRow> clips = inputs.stream().filter(row -> "video".equals(row.role())).toList();
-            List<InputRow> audioRows = inputs.stream().filter(row -> "audio".equals(row.role())).toList();
-            if (clips.isEmpty()) {
-                throw new CompositionFailure("INVALID_MEDIA", "缺少可用的视频片段");
+            if (spec.tracks().clips().isEmpty() || inputs.size() != spec.tracks().clips().size() + spec.tracks().audio().size()) {
+                throw new CompositionFailure("INVALID_MEDIA", "缺少已提交的片段");
             }
             FfmpegToolLocator.Tools tools;
             try {
@@ -315,90 +312,31 @@ public class CompositionService {
             }
             Files.createDirectories(workDir);
 
-            // 1) 从私有对象存储拉取已快照的输入到本次作业临时目录。
+            // 每个不可变输入只下载、探测一次，重复使用的片段分别裁剪和调音。
             Map<String, Path> downloaded = new HashMap<>();
-            for (InputRow row : clips) {
-                materialize(row, workDir, "in_video_" + row.position(), downloaded);
-            }
-            for (InputRow row : audioRows) {
-                materialize(row, workDir, "in_audio_" + row.position(), downloaded);
-            }
-            if (cancelledOrNotRunning(jobId, active)) {
-                return;
-            }
-
-            // 2) 探测源时长/尺寸/流。
             Map<String, MediaInfo> probed = new HashMap<>();
             long probeTimeout = Math.min(properties.getTimeoutMs(), 20_000L);
-            for (InputRow row : clips) {
-                MediaInfo info = mediaTools.probe(tools.ffprobe(), downloaded.get(row.assetId()), probeTimeout);
-                if (info == null || !info.hasVideo()) {
-                    throw new CompositionFailure("INVALID_MEDIA", "视频片段无法被解析为有效的媒体文件");
+            for (InputRow row : inputs) {
+                if (cancelledOrNotRunning(jobId, active)) return;
+                String key = row.objectKey();
+                materialize(row, workDir, "in_" + row.role() + "_" + row.position(), downloaded);
+                var info = probed.computeIfAbsent(key,
+                        ignored -> mediaTools.probe(tools.ffprobe(), downloaded.get(key), probeTimeout));
+                boolean video = "video".equals(row.role());
+                if (info == null || info.durationMs() == null || (video ? !info.hasVideo() : !info.hasAudio())) {
+                    throw new CompositionFailure("INVALID_MEDIA", "无法解析所选片段");
                 }
-                probed.put(row.assetId(), info);
-            }
-            for (InputRow row : audioRows) {
-                MediaInfo info = mediaTools.probe(tools.ffprobe(), downloaded.get(row.assetId()), probeTimeout);
-                if (info == null || !info.hasAudio()) {
-                    throw new CompositionFailure("INVALID_MEDIA", "音频素材无法被解析为有效的媒体文件");
+                long trim = video ? spec.tracks().clips().get(row.position()).trimStartMs() : 0;
+                if (trim >= info.durationMs() || trim + row.durationMs() > info.durationMs() + DURATION_TOLERANCE_MS) {
+                    throw new CompositionFailure("INVALID_TIME_RANGE", "裁剪范围超出素材时长");
                 }
-                probed.put(row.assetId(), info);
-            }
-            if (cancelledOrNotRunning(jobId, active)) {
-                return;
-            }
-
-            // 3) 归一化时间线参数。
-            List<VideoSegment> videoSegments = new ArrayList<>();
-            long timelineMs = 0L;
-            Integer firstWidth = null;
-            Integer firstHeight = null;
-            for (InputRow row : clips) {
-                MediaInfo info = probed.get(row.assetId());
-                long sourceMs = info.durationMs() != null && info.durationMs() > 0 ? info.durationMs() : 0L;
-                if (sourceMs <= 0) {
-                    throw new CompositionFailure("INVALID_MEDIA", "视频片段缺少有效时长");
-                }
-                long startMs = Math.min(row.startMs(), Math.max(0L, sourceMs - 1));
-                long remaining = Math.max(1L, sourceMs - startMs);
-                long wanted = row.durationMs() != null ? row.durationMs() : remaining;
-                long durationMs = Math.min(wanted, remaining);
-                if (videoSegments.isEmpty()) {
-                    firstWidth = info.width();
-                    firstHeight = info.height();
-                }
-                videoSegments.add(new VideoSegment(downloaded.get(row.assetId()), startMs, durationMs, info.hasAudio()));
-                timelineMs += durationMs;
-            }
-            if (timelineMs <= 0) {
-                throw new CompositionFailure("INVALID_MEDIA", "时间线时长无效");
-            }
-            long totalMs = spec.tracks().durationMs();
-            if (totalMs <= 0) {
-                throw new CompositionFailure("INVALID_MEDIA", "成片时长无效");
             }
             Output output = spec.tracks().output();
-            String format = "webm".equals(output.format()) ? "webm" : "mp4";
-            int outWidth = output.width();
-            int outHeight = output.height();
+            String format = output.format();
             int fps = output.fps();
-            List<AudioSegment> audioSegments = new ArrayList<>();
-            for (InputRow row : audioRows) {
-                MediaInfo info = probed.get(row.assetId());
-                long sourceMs = info.durationMs() != null && info.durationMs() > 0 ? info.durationMs() : totalMs;
-                long startMs = Math.min(row.startMs(), Math.max(0L, sourceMs - 1));
-                long remaining = Math.max(1L, sourceMs - startMs);
-                long wanted = row.durationMs() != null ? row.durationMs() : remaining;
-                long durationMs = Math.min(wanted, remaining);
-                double volume = row.volume() == null ? 1.0 : row.volume();
-                audioSegments.add(new AudioSegment(downloaded.get(row.assetId()), startMs, durationMs, volume));
-            }
-            boolean hasAudio = !audioSegments.isEmpty() || videoSegments.stream().anyMatch(VideoSegment::hasAudio);
-
-            // 4) FFmpeg 编码到临时目录。
-            Path outputFile = workDir.resolve("out." + format);
-            List<String> ffmpegArgs = buildFfmpegArgs(videoSegments, audioSegments, outWidth, outHeight, fps, format,
-                    totalMs, output, hasAudio, !spec.tracks().audio().isEmpty() && spec.tracks().audio().getFirst().assetId() == null, outputFile);
+            long totalMs = spec.tracks().durationMs();
+            Path outputFile = workDir.resolve("out.mp4");
+            var ffmpegArgs = new CompositionEncoding(spec.tracks()).command(inputs, downloaded, probed, outputFile);
             CommandOutcome encode = mediaTools.run(tools.ffmpeg(), ffmpegArgs, workDir, properties.getTimeoutMs(),
                     active::attach);
             if (active.isAborted()) {
@@ -428,14 +366,16 @@ public class CompositionService {
 
             // 6) 校验成片并写入私有对象存储。
             MediaInfo outputProbe = mediaTools.probe(tools.ffprobe(), outputFile, probeTimeout);
-            if (outputProbe == null || !outputProbe.hasVideo()) {
+            if (outputProbe == null || !outputProbe.hasVideo()
+                    || !Objects.equals(outputProbe.width(), output.width()) || !Objects.equals(outputProbe.height(), output.height())
+                    || outputProbe.durationMs() == null || Math.abs(outputProbe.durationMs() - totalMs) > 50
+                    || !outputProbe.hasAudio() && probed.values().stream().anyMatch(MediaInfo::hasAudio)) {
                 throw new CompositionFailure("FFMPEG_FAILED", "成片校验失败");
             }
-            int actualWidth = outputProbe.width() != null ? outputProbe.width() : outWidth;
-            int actualHeight = outputProbe.height() != null ? outputProbe.height() : outHeight;
-            long actualDurationMs = outputProbe.durationMs() != null && outputProbe.durationMs() > 0
-                    ? outputProbe.durationMs() : totalMs;
-            String mimeType = "webm".equals(format) ? "video/webm" : "video/mp4";
+            int actualWidth = outputProbe.width();
+            int actualHeight = outputProbe.height();
+            long actualDurationMs = outputProbe.durationMs();
+            String mimeType = "video/mp4";
             long sizeBytes = Files.size(outputFile);
             String sha256 = sha256File(outputFile);
 
@@ -559,7 +499,7 @@ public class CompositionService {
 
     private void materialize(InputRow row, Path workDir, String baseName, Map<String, Path> downloaded)
             throws IOException {
-        if (downloaded.containsKey(row.assetId())) {
+        if (downloaded.containsKey(row.objectKey())) {
             return;
         }
         // 输入格式由 FFmpeg 按内容探测，扩展名仅用于临时文件命名，不信任原始 MIME。
@@ -569,7 +509,7 @@ public class CompositionService {
         } catch (StorageObjectNotFoundException missing) {
             throw new CompositionFailure("INPUT_MISSING", "合成源文件缺失，请检查后重试");
         }
-        downloaded.put(row.assetId(), target);
+        downloaded.put(row.objectKey(), target);
     }
 
     private void runPoster(Path ffmpeg, Path source, Path target, int width, Path workDir, ActiveJob active) {
@@ -583,105 +523,6 @@ public class CompositionService {
         if (outcome.timedOut() || outcome.exitCode() != 0 || !Files.isRegularFile(target)) {
             throw new CompositionFailure("INTERNAL_ERROR", "成片缩略图/预览生成失败");
         }
-    }
-
-    private List<String> buildFfmpegArgs(List<VideoSegment> videos, List<AudioSegment> audios, int width, int height,
-            int fps, String format, long totalMs, Output output, boolean hasAudio, boolean sequentialAudio, Path outputFile) {
-        List<String> args = new ArrayList<>();
-        args.addAll(List.of("-y", "-nostdin", "-hide_banner", "-loglevel", "error"));
-        for (VideoSegment segment : videos) {
-            args.addAll(List.of("-protocol_whitelist", "file", "-format_whitelist", CompositionMediaTools.FORMATS,
-                    "-ss", seconds(segment.startMs()), "-t", seconds(segment.durationMs() + 60L), "-i",
-                    segment.file().toString()));
-        }
-        for (AudioSegment segment : audios) {
-            args.addAll(List.of("-protocol_whitelist", "file", "-format_whitelist", CompositionMediaTools.FORMATS,
-                    "-ss", seconds(segment.startMs()), "-t", seconds(segment.durationMs() + 60L), "-i",
-                    segment.file().toString()));
-        }
-        List<String> chains = new ArrayList<>();
-        List<String> videoLabels = new ArrayList<>();
-        for (int i = 0; i < videos.size(); i++) {
-            VideoSegment segment = videos.get(i);
-            chains.add("[" + i + ":v:0]trim=duration=" + seconds(segment.durationMs())
-                    + ",setpts=PTS-STARTPTS"
-                    + ",scale=" + width + ":" + height + ":force_original_aspect_ratio=decrease:force_divisible_by=2"
-                    + ",pad=" + width + ":" + height + ":(ow-iw)/2:(oh-ih)/2"
-                    + ",setsar=1,fps=" + fps + ",format=yuv420p[v" + i + "]");
-            videoLabels.add("[v" + i + "]");
-        }
-        String audioMapLabel;
-        String totalSeconds = seconds(totalMs);
-        if (!audios.isEmpty()) {
-            int base = videos.size();
-            List<String> audioLabels = new ArrayList<>();
-            for (int j = 0; j < audios.size(); j++) {
-                AudioSegment segment = audios.get(j);
-                chains.add("[" + (base + j) + ":a:0]atrim=duration=" + seconds(segment.durationMs())
-                        + ",asetpts=PTS-STARTPTS,aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo"
-                        + ",volume=" + String.format(Locale.ROOT, "%.4f", segment.volume()) + "[a" + j + "]");
-                audioLabels.add("[a" + j + "]");
-            }
-            String mix = String.join("", audioLabels);
-            if (audioLabels.size() > 1) {
-                mix += sequentialAudio ? "concat=n=" + audioLabels.size() + ":v=0:a=1,"
-                        : "amix=inputs=" + audioLabels.size() + ":duration=longest:normalize=0,";
-            }
-            chains.add(mix + "apad=whole_dur=" + totalSeconds + ",atrim=duration=" + totalSeconds + "[aout]");
-            chains.add(String.join("", videoLabels) + "concat=n=" + videos.size() + ":v=1:a=0[vcat]");
-            audioMapLabel = "[aout]";
-        } else if (hasAudio) {
-            for (int i = 0; i < videos.size(); i++) {
-                VideoSegment segment = videos.get(i);
-                if (segment.hasAudio()) {
-                    chains.add("[" + i + ":a:0]atrim=duration=" + seconds(segment.durationMs())
-                            + ",asetpts=PTS-STARTPTS,aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo"
-                            + ",apad=whole_dur=" + seconds(segment.durationMs()) + ",atrim=duration="
-                            + seconds(segment.durationMs()) + "[a" + i + "]");
-                } else {
-                    chains.add("anullsrc=channel_layout=stereo:sample_rate=48000,atrim=duration="
-                            + seconds(segment.durationMs())
-                            + ",asetpts=PTS-STARTPTS,aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo[a"
-                            + i + "]");
-                }
-            }
-            StringBuilder concat = new StringBuilder();
-            for (int i = 0; i < videos.size(); i++) {
-                concat.append("[v").append(i).append("][a").append(i).append("]");
-            }
-            concat.append("concat=n=").append(videos.size()).append(":v=1:a=1[vcat][acat]");
-            chains.add(concat.toString());
-            audioMapLabel = "[acat]";
-        } else {
-            chains.add(String.join("", videoLabels) + "concat=n=" + videos.size() + ":v=1:a=0[vcat]");
-            audioMapLabel = null;
-        }
-        args.add("-filter_complex");
-        args.add(String.join(";", chains));
-        args.add("-map");
-        args.add("[vcat]");
-        if (audioMapLabel != null) {
-            args.add("-map");
-            args.add(audioMapLabel);
-        }
-        args.addAll(List.of("-t", totalSeconds));
-        int videoBitrate = 2500;
-        int audioBitrate = 128;
-        if ("webm".equals(format)) {
-            args.addAll(List.of("-c:v", "libvpx", "-b:v", videoBitrate + "k", "-deadline", "realtime", "-cpu-used", "8",
-                    "-auto-alt-ref", "0", "-pix_fmt", "yuv420p"));
-            if (audioMapLabel != null) {
-                args.addAll(List.of("-c:a", "libvorbis", "-b:a", audioBitrate + "k", "-ar", "48000", "-ac", "2"));
-            }
-        } else {
-            args.addAll(List.of("-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-b:v",
-                    videoBitrate + "k", "-movflags", "+faststart"));
-            if (audioMapLabel != null) {
-                args.addAll(List.of("-c:a", "aac", "-b:a", audioBitrate + "k", "-ar", "48000", "-ac", "2"));
-            }
-        }
-        args.add(outputFile.toString());
-        return args;
     }
 
     // ------------------------------------------------------------------ 视图与工具函数
@@ -791,10 +632,6 @@ public class CompositionService {
         return HexFormat.of().formatHex(digest.digest());
     }
 
-    private static String seconds(long ms) {
-        return String.format(Locale.ROOT, "%.3f", Math.max(0L, ms) / 1000.0);
-    }
-
     private static String text(OffsetDateTime value) {
         return value == null ? null : value.toString();
     }
@@ -804,12 +641,6 @@ public class CompositionService {
     }
 
     // ------------------------------------------------------------------ 内部类型
-
-    private record VideoSegment(Path file, long startMs, long durationMs, boolean hasAudio) {
-    }
-
-    private record AudioSegment(Path file, long startMs, long durationMs, double volume) {
-    }
 
     private static final class CompositionFailure extends RuntimeException {
         private final String code;

@@ -79,8 +79,27 @@ record ExportCanvas(TestHttp user, long project, String path, JsonNode snapshot,
             if (clip.has("adoptedAssetId")) item.set("assetId", clip.get("adoptedAssetId"));
             duration += length;
         }
-        body.putArray("audio");
-        body.putArray("subtitles");
+        var audio = body.putArray("audio");
+        for (var clip : draft().get("audioClips")) {
+            long start = ms(clip, "startTimeSec");
+            long length = ms(clip, "durationSec");
+            boolean muted = clip.get("muted").asBoolean();
+            var item = audio.addObject().put("id", clip.get("id").asText()).put("trackId", clip.get("trackId").asText())
+                    .put("sourceCanvasId", fileId()).put("sourceNodeId", clip.get("sourceNodeId").asText())
+                    .put("startMs", start).put("durationMs", length).put("muted", muted)
+                    .put("volume", muted ? 0 : Math.round(clip.get("volume").asDouble() * 10) / 1000.0)
+                    .put("fadeInMs", ms(clip, "fadeInSec")).put("fadeOutMs", ms(clip, "fadeOutSec"));
+            if (clip.has("assetId")) item.set("assetId", clip.get("assetId"));
+            duration = Math.max(duration, start + length);
+        }
+        var cues = body.putArray("subtitles");
+        for (var cue : draft().get("subtitles")) {
+            long start = ms(cue, "startTimeSec");
+            long length = ms(cue, "durationSec");
+            cues.addObject().put("id", cue.get("id").asText()).put("text", cue.get("text").asText())
+                    .put("startMs", start).put("durationMs", length);
+            duration = Math.max(duration, start + length);
+        }
         return body.put("durationMs", duration);
     }
 }
