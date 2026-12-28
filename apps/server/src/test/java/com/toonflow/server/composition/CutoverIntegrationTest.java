@@ -128,6 +128,19 @@ class CutoverIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(db.queryForObject("SELECT count(*) FROM canvas_media WHERE file_id=? AND undo_until>now()",
                 Integer.class, reuse.fileId())).isOne();
         var waiting = ExportCanvas.create(owner, project);
+        waiting.document().withArray("nodes").addObject().put("id", "source").put("type", "videoGenerationNode")
+                .putObject("position").put("x", 100).put("y", 0);
+        waiting.document().withArray("edges").addObject().put("id", "waiting").put("source", "source")
+                .put("sourceHandle", "video").put("target", "cut").put("targetHandle", "in");
+        waiting = waiting.save();
+        var disconnected = ExportCanvas.create(owner, project, first);
+        disconnected.draft().withArray("videoClips").removeAll();
+        disconnected = disconnected.save();
+        var emptyLink = disconnected.document().deepCopy();
+        disconnected.document().withArray("edges").removeAll();
+        disconnected = disconnected.save();
+        assertThat(db.queryForObject("SELECT count(*) FROM canvas_timeline_empty_undo WHERE file_id=? AND undo_until>now()",
+                Integer.class, disconnected.fileId())).isOne();
         String task = UUID.randomUUID().toString();
         var assets = bean(AssetRepository.class);
         var candidates = ExportCanvas.create(owner, project).connect(
@@ -145,7 +158,7 @@ class CutoverIntegrationTest extends AbstractServerIntegrationTest {
 
         owner = reopen(author[1]);
         member = reopen(editor[1]);
-        for (var saved : List.of(canvas, reuse, waiting, candidates)) {
+        for (var saved : List.of(canvas, reuse, waiting, candidates, disconnected)) {
             var current = ExportCanvas.open(member, project, saved.path());
             assertThat(current.snapshot()).isEqualTo(saved.snapshot());
             assertThat(current.document()).isEqualTo(saved.document());
@@ -164,6 +177,9 @@ class CutoverIntegrationTest extends AbstractServerIntegrationTest {
         }
         var restored = new ExportCanvas(member, project, reuse.path(), reuse.snapshot(), undo).save();
         assertThat(restored.draft().at("/videoClips/0/sourceDurationSec").asDouble()).isEqualTo(60);
+        var reconnected = new ExportCanvas(member, project, disconnected.path(), disconnected.snapshot(), emptyLink).save();
+        assertThat(reconnected.document()).isEqualTo(emptyLink);
+        assertThat(reconnected.draft().path("videoClips")).isEmpty();
         assertThat(sha256(logicalWorkspaceBytes(project, userId(member), url))).isEqualTo(hashes.get(60));
         ok(owner.request("DELETE", members + "/" + userId(member), null));
         assertThat(member.request("POST", TEXT + "read", source).status()).isIn(403, 404);
@@ -174,6 +190,7 @@ class CutoverIntegrationTest extends AbstractServerIntegrationTest {
         download(owner, personal, 403, 404);
         assertThat(sha256(download(member, personal, 200))).isEqualTo(hashes.get(45));
         report.put("verified", List.of("same-canvas", "text-and-original", "private-markdown", "undo", "candidates",
+                "waiting-editor", "empty-link-undo",
                 "queued-inputs", "decoded-60s", "decoded-45s", "revoked-project", "personal-copy"));
         var reports = Files.createDirectories(Path.of("target", "surefire-reports"));
         JSON.writerWithDefaultPrettyPrinter().writeValue(reports.resolve("121-cutover.json").toFile(), report);

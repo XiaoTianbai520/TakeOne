@@ -436,7 +436,8 @@ class TimelineIntegrationTest extends AbstractServerIntegrationTest {
         stale.withArray("nodes").removeAll();
         assertThat(creator.putBytes(url, mapper.writeValueAsBytes(stale)).status()).isEqualTo(409);
         assertThat(doc(read(path))).isEqualTo(connected);
-        ok(creator.request("DELETE", "/api/workspaces/files/remove", Map.of("projectId", project, "path", path)));
+        ok(creator.request("DELETE", "/api/workspaces/files/remove", Map.of("projectId", project, "path", path,
+                "expectedFileId", saved.get("fileId"), "expectedRevision", saved.get("revision"))));
         ok(creator.putBytes(url + "&exclusive=true", mapper.writeValueAsBytes(stale)));
         assertThat(write(path, empty, connected).status()).isEqualTo(409);
         assertThat(creator.putBytes(url, mapper.writeValueAsBytes(connected)).status()).isEqualTo(409);

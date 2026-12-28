@@ -107,9 +107,11 @@ final class RetirementRehearsal {
                 if (Boolean.TRUE.equals(db.queryForObject("""
                         SELECT EXISTS(SELECT FROM canvas_text_binding WHERE document_id=? OR file_id=?)
                             OR EXISTS(SELECT FROM canvas_media WHERE file_id=?)
+                            OR EXISTS(SELECT FROM canvas_timeline_empty_undo WHERE file_id=?)
                             OR EXISTS(SELECT FROM generation_reference WHERE canvas_file_id=?)
                             OR EXISTS(SELECT FROM composition_input WHERE source_canvas_id=?)
-                        """, Boolean.class, actual.file(), actual.file(), actual.file(), actual.file(), actual.file()))) {
+                        """, Boolean.class, actual.file(), actual.file(), actual.file(), actual.file(),
+                        actual.file(), actual.file()))) {
                     throw new IllegalStateException("仍有关联或撤销保护");
                 }
                 var last = actual.versions().getLast();

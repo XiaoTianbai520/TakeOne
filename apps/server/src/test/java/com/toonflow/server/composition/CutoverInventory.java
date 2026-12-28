@@ -22,10 +22,13 @@ record CutoverInventory(Map<String, Map<String, String>> rows, Map<String, Conte
         var tables = new TreeMap<String, Map<String, String>>();
         var identities = Map.of("workspace_project_member", "project_id || '/' || user_id",
                 "canvas_text_binding", "file_id || '/' || node_id || '/' || role",
-                "canvas_media", "file_id || '/' || media_id");
+                "canvas_media", "file_id || '/' || media_id",
+                "canvas_timeline_empty_undo", "file_id || '/' || editor_id || '/' || edge_id || '/' || source_id",
+                "composition_output_attempt", "job_id || '/' || role");
         for (var table : List.of("workspace_project", "workspace_project_member", "workspace_file",
                 "workspace_file_revision", "canvas_text_binding", "private_markdown", "asset_item", "canvas_media",
-                "composition_input", "composition_job", "generation_reference", "media_generation_task")) {
+                "canvas_timeline_empty_undo", "composition_input", "composition_job", "composition_output_attempt",
+                "generation_reference", "media_generation_task")) {
             var rows = new TreeMap<String, String>();
             db.query("SELECT " + identities.getOrDefault(table, "id") + ", to_jsonb(r)::text FROM " + table + " r",
                     rs -> {
