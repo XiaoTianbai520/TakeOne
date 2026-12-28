@@ -1,0 +1,459 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createEditor, EditorContext } from "@/canvas/editor";
+import type { CanvasDocument, ProjectFiles } from "@/canvas/files";
+import { removeAsset } from "@/canvas/assetActions";
+import { Context as ProjectOpenerContext } from "@/files/context";
+import { MediaDetail } from "@/library/detail";
+import { LibraryModal } from "@/library/dialog";
+import { CloseLibrary } from "@/library/placement";
+import type { GenerationHistoryDetail, GenerationHistoryItem } from "@/library/api";
+
+vi.mock("plyr", () => ({
+  default: class {
+    destroy() {}
+  },
+}));
+
+const mockRequest = vi.fn();
+const mockNavigate = vi.fn();
+const mockInvalidate = vi.fn();
+
+vi.mock("@/session", () => ({
+  request: (...args: unknown[]) => mockRequest(...args),
+  useUser: () => ({ id: 1, username: "director", nickname: "导演" }),
+  errorText: (e: unknown) => {
+    const err = e as { response?: { data?: { message?: string } }; message?: string };
+    return err?.response?.data?.message || err?.message || "请求失败";
+  },
+  queryClient: {
+    invalidateQueries: (...args: unknown[]) => mockInvalidate(...args),
+  },
+}));
+
+vi.mock("@/projects", () => ({
+  useProjects: () => ({
+    data: [{ id: 10, name: "雨夜重逢", role: "owner", memberCount: 2, ownerUsername: "director", ownerNickname: "导演", lastOpenedAt: null }],
+  }),
+  workspacePath: (id: number) => `/workspace?projectId=${id}`,
+}));
+
+vi.mock("react-router-dom", () => ({
+  useNavigate: () => mockNavigate,
+}));
+
+function makeCanvasEditor(opts?: { includeVideoNode?: boolean; includeEditorNode?: boolean }) {
+  const includeVideoNode = opts?.includeVideoNode ?? true;
+  const includeEditorNode = opts?.includeEditorNode ?? true;
+  const doc: CanvasDocument = {
+    toonflowCanvas: true,
+    viewport: { x: 0, y: 0, zoom: 1 },
+    nodes: [
+      ...(includeEditorNode
+        ? [{
+          id: "ed-1",
+          type: "videoEditorNode",
+          position: { x: 300, y: 100 },
+          data: {
+            label: "第一集剪辑器",
+            draftInitialized: true,
+            videoClips: [
+              {
+                id: "vc-45s",
+                sourceNodeId: "src-1",
+                sourceName: "镜头一",
+                adoptedVersion: 1,
+                adoptedOutputUrl: "assets/src.mp4",
+                trimStartSec: 0,
+                trimEndSec: 45,
+                sourceDurationSec: 60,
+                volume: 100,
+                muted: false,
+              },
+            ],
+            audioClips: [],
+            subtitles: [],
+            exportSettings: { resolution: "1080P", fps: 24, format: "mp4" },
+          },
+        }]
+        : []),
+      ...(includeVideoNode
+        ? [{
+          id: "node-60s",
+          type: "videoNode",
+          position: { x: 720, y: 100 },
+          data: {
+            label: "第一集 60 秒成片",
+            origin: "composed",
+            composedFromEditorId: "ed-1",
+            exportJobId: "job-60s",
+            outputs: {
+              video: {
+                dataType: "VIDEO",
+                value: { url: "assets/out-60s.mp4", mimeType: "video/mp4", durationMs: 60000, assetId: "hist-60s" },
+              },
+            },
+          },
+        }]
+        : []),
+    ],
+    edges: [],
+  };
+  let rev = 1;
+  let stored = structuredClone(doc);
+  const files = {
+    projectId: 10,
+    isRevisionConflict: () => false,
+    acquireUrl: (p: string) => ({ url: Promise.resolve("blob:mock/" + p), release: () => {} }),
+    async readTextSnapshot() {
+      return { text: JSON.stringify(stored), revision: String(rev), fileId: "canvas-file-10" };
+    },
+    async writeJsonSnapshot(_path: string, data: CanvasDocument) {
+      stored = structuredClone(data);
+      rev += 1;
+      return String(rev);
+    },
+  } as unknown as ProjectFiles;
+  return createEditor(files, "ep1.json", {
+    document: structuredClone(doc),
+    revision: "1",
+    fileId: "canvas-file-10",
+  });
+}
+
+const composedItem60s: GenerationHistoryItem = {
+  id: "hist-60s",
+  version: 1,
+  projectId: 10,
+  projectName: "雨夜重逢",
+  creator: "导演",
+  assistant: false,
+  generatedAt: "2026-06-12T10:30:00Z",
+  exportedAt: "2026-06-12T10:30:00Z",
+  displayName: "第一集 60 秒成片",
+  mediaType: "video",
+  mimeType: "video/mp4",
+  durationMs: 60000,
+  width: 1920,
+  height: 1080,
+  fps: 24,
+  format: "mp4",
+  sizeBytes: 10485760,
+  hasThumbnail: false,
+  origin: "composed",
+};
+
+const generatedItem: GenerationHistoryItem = {
+  id: "hist-gen-1",
+  version: 1,
+  projectId: 10,
+  projectName: "雨夜重逢",
+  creator: "导演",
+  assistant: false,
+  generatedAt: "2026-06-12T09:00:00Z",
+  displayName: "模型生成镜头",
+  mediaType: "video",
+  mimeType: "video/mp4",
+  durationMs: 5000,
+  hasThumbnail: false,
+};
+
+const composedDetail60s: GenerationHistoryDetail = {
+  ...composedItem60s,
+  originalPrompt: null,
+  modelLabel: null,
+  parameters: {},
+  mentions: null,
+  references: [],
+  canRestore: false,
+  canDelete: true,
+  canvasPath: "ep1.json",
+  canvasFileId: "canvas-file-10",
+  exportedNodeId: "node-60s",
+  sourceEditorNodeId: "ed-1",
+  canLocateOnCanvas: true,
+  canOpenEditor: true,
+};
+
+function wrapWithProviders(
+  ui: React.ReactNode,
+  opts?: {
+    editor?: ReturnType<typeof makeCanvasEditor> | null;
+    closeLibrary?: () => void;
+    openNode?: ReturnType<typeof vi.fn>;
+  },
+) {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const openNode = opts?.openNode ?? vi.fn().mockResolvedValue(true);
+  return (
+    <QueryClientProvider client={qc}>
+      <EditorContext value={opts?.editor ?? null}>
+        <ProjectOpenerContext value={{ openFile: vi.fn(), openNode, busy: false }}>
+          <CloseLibrary value={opts?.closeLibrary}>
+            {ui}
+          </CloseLibrary>
+        </ProjectOpenerContext>
+      </EditorContext>
+    </QueryClientProvider>
+  );
+}
+
+beforeEach(() => {
+  mockRequest.mockReset();
+  mockNavigate.mockReset();
+  mockInvalidate.mockReset();
+});
+
+afterEach(() => {
+  cleanup();
+});
+
+describe("生成历史「合成」标记与成片详情 (#120)", () => {
+  it("在生成历史「全部」和「视频」视图中仅对 origin=composed 的成片展示「合成」徽章", async () => {
+    mockRequest.mockImplementation(async (cfg: { url: string }) => {
+      if (cfg.url === "/api/asset-library/generation-history") {
+        return { items: [composedItem60s, generatedItem], total: 2, page: 0, size: 36 };
+      }
+      return { items: [], total: 0, page: 0, size: 36 };
+    });
+
+    render(wrapWithProviders(
+      <LibraryModal open onOpenChange={vi.fn()} projectId={10} initialTab="生成历史" />,
+    ));
+
+    await waitFor(() => {
+      expect(screen.getByText("第一集 60 秒成片")).toBeTruthy();
+      expect(screen.getByText("模型生成镜头")).toBeTruthy();
+    });
+
+    // 仅 composed 记录有「合成」徽章，omitted origin 默认为 generated 不显示「合成」
+    const badges = screen.getAllByLabelText("来源：合成");
+    expect(badges).toHaveLength(1);
+    expect(badges[0].textContent).toBe("合成");
+
+    // 切换到「视频」筛选同样保留「合成」徽章
+    fireEvent.click(screen.getByRole("button", { name: "视频" }));
+    await waitFor(() => {
+      expect(screen.getAllByLabelText("来源：合成")).toHaveLength(1);
+    });
+  });
+
+  it("合成详情展示导出元数据、下载与添加到画布，绝不显示模型、参数、参考、提示词或恢复草稿", async () => {
+    mockRequest.mockResolvedValue(composedDetail60s);
+    const editor = makeCanvasEditor();
+    const close = vi.fn();
+
+    render(wrapWithProviders(
+      <MediaDetail id="hist-60s" generated close={close} onEdited={vi.fn()} />,
+      { editor },
+    ));
+
+    await waitFor(() => {
+      expect(screen.getByText("第一集 60 秒成片")).toBeTruthy();
+    });
+
+    const dialog = screen.getByRole("dialog", { name: /成片详情|生成详情/ });
+    expect(dialog.textContent).toContain("合成");
+    expect(dialog.textContent).toContain("雨夜重逢");
+    expect(dialog.textContent).toContain("导演");
+    expect(dialog.textContent).toContain("导出时间");
+    expect(dialog.textContent).toContain("1920 × 1080");
+    expect(dialog.textContent).toContain("24 fps");
+    expect(dialog.textContent).toContain("MP4");
+    expect(dialog.textContent).toContain("60 秒");
+
+    // 严禁展示模型、提示词、参考或恢复草稿
+    expect(dialog.textContent).not.toContain("原始提示词");
+    expect(dialog.textContent).not.toContain("提示词原文");
+    expect(dialog.textContent).not.toContain("模型");
+    expect(dialog.textContent).not.toContain("直接参考");
+    expect(screen.queryByRole("button", { name: "去画布编辑" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /恢复草稿/ })).toBeNull();
+
+    // 下载链接与添加到画布按钮存在
+    expect(screen.getByRole("link", { name: /下载/ }).getAttribute("href")).toBe("/api/asset-library/assets/hist-60s/raw");
+    expect(screen.getByRole("button", { name: "添加到画布" })).toBeTruthy();
+  });
+
+  it("「定位到画布」和「打开剪辑器」分别指向 60s 节点和当前 45s 剪辑器草稿，且在删除节点/剪辑器后各自独立隐藏", async () => {
+    mockRequest.mockResolvedValue(composedDetail60s);
+    const editor = makeCanvasEditor({ includeVideoNode: true, includeEditorNode: true });
+    const close = vi.fn();
+    const closeLibrary = vi.fn();
+    const openNode = vi.fn().mockResolvedValue(true);
+
+    const { rerender } = render(wrapWithProviders(
+      <MediaDetail id="hist-60s" generated close={close} onEdited={vi.fn()} />,
+      { editor, closeLibrary, openNode },
+    ));
+
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "定位到画布" })).toBeTruthy();
+      expect(screen.getByRole("button", { name: "打开剪辑器" })).toBeTruthy();
+    });
+
+    const countBefore = editor.store.getState().document.nodes.length;
+    // 点击定位到画布 -> 定位原 60s 节点，不创建副本
+    fireEvent.click(screen.getByRole("button", { name: "定位到画布" }));
+    expect(openNode).toHaveBeenCalledWith("ep1.json", "node-60s", "locate", { canvasFileId: "canvas-file-10" });
+    expect(close).toHaveBeenCalled();
+    expect(closeLibrary).toHaveBeenCalled();
+    expect(editor.store.getState().document.nodes).toHaveLength(countBefore);
+
+    // 点击打开剪辑器 -> 打开原剪辑器当前 45s 草稿，不创建副本
+    openNode.mockClear();
+    fireEvent.click(screen.getByRole("button", { name: "打开剪辑器" }));
+    expect(openNode).toHaveBeenCalledWith("ep1.json", "ed-1", "videoEditor", { canvasFileId: "canvas-file-10" });
+    expect(editor.store.getState().document.nodes).toHaveLength(countBefore);
+
+    // 先删除画布上的 60s 视频节点 -> 仅「定位到画布」立即消失，「打开剪辑器」仍保留
+    editor.edit(doc => removeAsset(doc, "node-60s"), true);
+    await waitFor(() => {
+      expect(screen.queryByRole("button", { name: "定位到画布" })).toBeNull();
+      expect(screen.getByRole("button", { name: "打开剪辑器" })).toBeTruthy();
+    });
+
+    // 再删除剪辑器节点 -> 两个入口都隐藏，但播放、下载与「添加到画布」仍完整可用
+    editor.edit(doc => removeAsset(doc, "ed-1"), true);
+    rerender(wrapWithProviders(
+      <MediaDetail id="hist-60s" generated close={close} onEdited={vi.fn()} />,
+      { editor, closeLibrary, openNode },
+    ));
+    await waitFor(() => {
+      expect(screen.queryByRole("button", { name: "定位到画布" })).toBeNull();
+      expect(screen.queryByRole("button", { name: "打开剪辑器" })).toBeNull();
+    });
+    expect(screen.getByRole("link", { name: /下载/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "添加到画布" })).toBeTruthy();
+  });
+
+  it("「添加到画布」仅提交 sources=[{id, version}]，绝不传 draft 恢复时间轴或生成快照", async () => {
+    const editor = makeCanvasEditor({ includeVideoNode: false, includeEditorNode: false });
+    const prepareCalls: Array<Record<string, unknown>> = [];
+    mockRequest.mockImplementation(async (cfg: { method?: string; url: string; data?: Record<string, unknown> }) => {
+      if (cfg.url === "/api/asset-library/generation-history/hist-60s") {
+        return composedDetail60s;
+      }
+      if (cfg.url === "/api/asset-library/placements/prepare" && cfg.method === "POST") {
+        prepareCalls.push(cfg.data ?? {});
+        return {
+          token: "tok-readd-60s",
+          projectName: "雨夜重逢",
+          path: "ep1.json",
+          memberCount: 2,
+          sharing: false,
+          names: ["第一集 60 秒成片"],
+          references: [],
+          members: ["导演", "剪辑师"],
+        };
+      }
+      return {};
+    });
+
+    render(wrapWithProviders(
+      <MediaDetail id="hist-60s" generated close={vi.fn()} onEdited={vi.fn()} />,
+      { editor },
+    ));
+
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "添加到画布" })).toBeTruthy();
+    });
+    fireEvent.click(screen.getByRole("button", { name: "添加到画布" }));
+
+    await waitFor(() => {
+      expect(prepareCalls).toHaveLength(1);
+    });
+    expect(prepareCalls[0].sources).toEqual([{ id: "hist-60s", version: 1 }]);
+    expect(prepareCalls[0].draft).toBeUndefined();
+    expect(screen.getByText(/仅添加所选媒体/)).toBeTruthy();
+  });
+
+  it("项目撤权（403/404）时在生成历史与详情提示无权访问，同时「我保存的」个人副本仍可正常访问", async () => {
+    const forbidden = Object.assign(new Error("Request failed with status code 403"), {
+      isAxiosError: true,
+      response: { status: 403, data: { message: "无权访问该项目" } },
+    });
+
+    mockRequest.mockImplementation(async (cfg: { url: string }) => {
+      if (cfg.url === "/api/asset-library/generation-history") {
+        throw forbidden;
+      }
+      if (cfg.url === "/api/asset-library/saved") {
+        return {
+          items: [{
+            id: "saved-copy-1",
+            version: 1,
+            displayName: "个人保存的成片",
+            fileName: null,
+            mediaType: "video",
+            mimeType: "video/mp4",
+            sizeBytes: 2048,
+            width: 1920,
+            height: 1080,
+            durationMs: 60000,
+            sampleRateHz: null,
+            hasThumbnail: false,
+            savedAt: "2026-06-12T11:00:00Z",
+            folderId: null,
+            folderName: null,
+            origin: "composed",
+          }],
+          total: 1,
+          page: 0,
+          size: 36,
+        };
+      }
+      if (cfg.url === "/api/asset-library/folders") {
+        return { items: [] };
+      }
+      if (cfg.url === "/api/asset-library/subjects") {
+        return { items: [], total: 0, page: 0, size: 36 };
+      }
+      return { items: [], total: 0, page: 0, size: 36 };
+    });
+
+    render(wrapWithProviders(
+      <LibraryModal open onOpenChange={vi.fn()} projectId={10} initialTab="生成历史" />,
+    ));
+
+    await waitFor(() => {
+      const alert = screen.getByRole("alert");
+      expect(alert.textContent).toMatch(/无权访问/);
+      expect(alert.textContent).toMatch(/我保存的/);
+    });
+
+    // 切换到「我保存的」仍可正常看到个人独立副本
+    fireEvent.click(screen.getByRole("button", { name: "我保存的" }));
+    await waitFor(() => {
+      expect(screen.getByText("个人保存的成片")).toBeTruthy();
+    });
+  });
+
+  it("在首页打开成片详情时点击「定位到画布」或「打开剪辑器」会带跳转状态导航到目标项目与画布", async () => {
+    mockRequest.mockResolvedValue(composedDetail60s);
+    const close = vi.fn();
+    const closeLibrary = vi.fn();
+
+    render(wrapWithProviders(
+      <MediaDetail id="hist-60s" generated close={close} onEdited={vi.fn()} />,
+      { editor: null, closeLibrary },
+    ));
+
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "打开剪辑器" })).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "打开剪辑器" }));
+    expect(close).toHaveBeenCalled();
+    expect(closeLibrary).toHaveBeenCalled();
+    expect(mockNavigate).toHaveBeenCalledWith("/workspace?projectId=10", {
+      state: {
+        path: "ep1.json",
+        canvasFileId: "canvas-file-10",
+        openVideoEditorId: "ed-1",
+      },
+    });
+  });
+});

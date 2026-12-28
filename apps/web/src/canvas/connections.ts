@@ -53,7 +53,8 @@ export function isComposedVideo(node: CanvasNode): boolean {
     data.origin === "composed" ||
     data.source === "composed" ||
     (typeof data.composedFromEditorId === "string" && data.composedFromEditorId.length > 0) ||
-    (typeof data.compositionJobId === "string" && data.compositionJobId.length > 0)
+    (typeof data.compositionJobId === "string" && data.compositionJobId.length > 0) ||
+    (typeof data.exportJobId === "string" && data.exportJobId.length > 0)
   );
 }
 

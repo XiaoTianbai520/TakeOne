@@ -47,10 +47,19 @@ export default function CanvasWorkspace({ project }: { project: Project }) {
       const paths = await firstCanvas(files, signal);
       setPaths(paths);
       const previous = sessionStorage.getItem(key);
-      const current = await load(previous && paths.includes(previous) ? previous : paths[0]);
+      const requestedPath = typeof state?.path === "string" && paths.includes(state.path) ? state.path : undefined;
+      const targetPath = requestedPath ?? (previous && paths.includes(previous) ? previous : paths[0]);
+      const expectedFileId = requestedPath && typeof state?.canvasFileId === "string" ? state.canvasFileId : undefined;
+      const current = await load(targetPath, expectedFileId);
       if (state?.draftId && state.path === current.path) {
         navigate(workspacePath(project.id), { replace: true, state: null });
         current.locate(state.draftId);
+      } else if (state?.locateNodeId && state.path === current.path) {
+        navigate(workspacePath(project.id), { replace: true, state: null });
+        current.locate(state.locateNodeId);
+      } else if (state?.openVideoEditorId && state.path === current.path) {
+        navigate(workspacePath(project.id), { replace: true, state: null });
+        current.openVideoEditor(state.openVideoEditorId);
       }
     }
     void start().catch(reason => { if (!signal.aborted) setError(errorText(reason)); }).finally(() => setBusy(false));
@@ -149,10 +158,12 @@ export default function CanvasWorkspace({ project }: { project: Project }) {
         busy={busy}
         navigate={(path, nodeId, script, expected) => transition(async () => {
           const current = editor?.path === path ? editor : await load(path, expected?.canvasFileId);
-          if (expected && current.fileId !== expected.canvasFileId) throw new Error("交付画布已被替换，无法按同名内容替代");
+          if (expected?.canvasFileId && current.fileId !== expected.canvasFileId) throw new Error("交付画布已被替换，无法按同名内容替代");
           if (expected && current === editor) await current.refreshIfSaved();
+          const mode = script === true ? "script" : script === "videoEditor" ? "videoEditor" : "locate";
           if (nodeId) {
-            if (script) current.openScript(nodeId, expected?.fileId);
+            if (mode === "script") current.openScript(nodeId, expected?.fileId);
+            else if (mode === "videoEditor") current.openVideoEditor(nodeId);
             else current.locate(nodeId);
           }
         })}>

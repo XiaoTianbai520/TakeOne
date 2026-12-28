@@ -1,20 +1,36 @@
 import { Button } from "@heroui/react";
 import { Copy } from "lucide-react";
 import { useState } from "react";
-import type { Snapshot } from "./references";
+import {
+  formatExportDuration,
+  formatExportFormat,
+  isComposedHistoryItem,
+  type GenerationHistoryDetail,
+  type GenerationHistoryItem,
+  type SavedMediaDetail,
+} from "./api";
 import type { Saved } from "./personal";
 import { mediaNames, type Upload } from "./upload";
 
+export {
+  formatDurationClock,
+  formatExportDuration,
+  formatExportFormat,
+  historyOriginOf,
+  isComposedHistoryItem,
+  isPermissionError,
+  permissionErrorText,
+  resolveComposedJumpTargets,
+  type ComposedCanvasAnchors,
+  type GenerationHistoryDetail,
+  type GenerationHistoryItem,
+  type HistoryOrigin,
+  type SavedMediaDetail,
+} from "./api";
+
 export const generationUrl = "/api/asset-library/generation-history";
 
-type Generation = Pick<Upload, "id" | "version" | "projectId" | "projectName" | "displayName" |
-  "mediaType" | "mimeType" | "durationMs" | "hasThumbnail"> & {
-  creator: string | null;
-  assistant: boolean;
-  generatedAt: string;
-};
-
-export type MediaItem = Generation | Upload | Saved;
+export type MediaItem = GenerationHistoryItem | Upload | Saved;
 
 export function itemName(item: MediaItem) {
   return "uploadedAt" in item && item.fileName ? item.fileName : item.displayName;
@@ -27,15 +43,37 @@ const parameters = {
   negativePrompt: "反向提示词", seed: "种子", steps: "步数",
 };
 
-type Work = Snapshot & {
-  originalPrompt: string | null;
-  modelLabel: string | null;
-  parameters: Partial<Record<keyof typeof parameters, string | boolean | number>> & { other?: Record<string, string | number | boolean> };
-};
+export type GenerationDetail = GenerationHistoryDetail | SavedMediaDetail;
 
-export type GenerationDetail = ((Generation & { canDelete: boolean }) | Saved) & Work;
+export function composedFields(item: GenerationDetail) {
+  const exportedAt = item.exportedAt ?? ("generatedAt" in item ? item.generatedAt : undefined);
+  const fields: Array<[string, string | null]> = "savedAt" in item
+    ? [
+      ["保存时间", new Date(item.savedAt).toLocaleString("zh-CN", { hour12: false })],
+      ["个人文件夹", item.folderName ?? "根目录"],
+      ...(exportedAt ? [["导出时间", new Date(exportedAt).toLocaleString("zh-CN", { hour12: false })] as [string, string]] : []),
+    ]
+    : [
+      ["来源项目", item.projectName],
+      ["创作者", (item.creator ?? "已注销用户") + (item.assistant ? "（助手代为合成）" : "")],
+      ["导出时间", exportedAt ? new Date(exportedAt).toLocaleString("zh-CN", { hour12: false }) : "未记录"],
+    ];
+
+  fields.push(
+    ["来源", "剪辑器合成"],
+    ["时长", formatExportDuration(item.durationMs)],
+    ["分辨率", item.width && item.height ? `${item.width} × ${item.height}` : "未记录"],
+    ["帧率", item.fps != null ? `${item.fps} fps` : "未记录"],
+    ["格式", formatExportFormat(item)],
+  );
+  if (typeof item.sizeBytes === "number" && item.sizeBytes > 0) {
+    fields.push(["文件大小", item.sizeBytes.toLocaleString("zh-CN") + " 字节"]);
+  }
+  return fields;
+}
 
 export function generationFields(item: GenerationDetail) {
+  if (isComposedHistoryItem(item)) return composedFields(item);
   const fields = "savedAt" in item ? [
     ["保存时间", new Date(item.savedAt).toLocaleString("zh-CN", { hour12: false })],
     ["个人文件夹", item.folderName ?? "根目录"],
@@ -45,13 +83,14 @@ export function generationFields(item: GenerationDetail) {
     ["来源项目", item.projectName],
   ];
   fields.push(["文件类型", mediaNames[item.mediaType]], ["模型", item.modelLabel ?? "未记录"]);
+  const itemParams = item.parameters ?? {};
   for (const key of Object.keys(parameters) as (keyof typeof parameters)[]) {
-    const value = item.parameters[key];
+    const value = itemParams[key];
     if (value == null || value === "") continue;
     const unit = key === "duration" ? " 秒" : key === "sampleRate" ? " Hz" : "";
     fields.push([parameters[key], typeof value === "boolean" ? (value ? "是" : "否") : value + unit]);
   }
-  for (const [key, value] of Object.entries(item.parameters.other ?? {})) {
+  for (const [key, value] of Object.entries(itemParams.other ?? {})) {
     fields.push(["工作流参数", key + " · " + String(value)]);
   }
   return fields;

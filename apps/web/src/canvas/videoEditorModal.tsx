@@ -29,6 +29,13 @@ import { useCanvas, useEditor } from "./editor";
 import type { ProjectFiles } from "./files";
 import { label } from "./node";
 import {
+  cancelVideoEditorExport,
+  dismissVideoEditorExport,
+  retryVideoEditorExport,
+  startVideoEditorExport,
+  useVideoEditorExport,
+} from "./videoEditorExport";
+import {
   addAudioTrack,
   addClipFromSource,
   addSubtitle,
@@ -186,6 +193,8 @@ export function VideoEditorModal({ onExportToCanvas, onReloadConflict }: VideoEd
   const [scrubToken, setScrubToken] = useState(0);
   const [zoom, setZoom] = useState(1);
   const [notice, setNotice] = useState("");
+  const exportState = useVideoEditorExport(editor, editorId);
+  const exportBusy = exportState.phase === "submitting" || exportState.phase === "queued" || exportState.phase === "running";
   const subtitleInputRef = useRef<HTMLInputElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
 
@@ -397,11 +406,23 @@ export function VideoEditorModal({ onExportToCanvas, onReloadConflict }: VideoEd
   }
 
   function handleExportClick() {
-    void editor.flush();
+    if (exportBusy) return;
     if (onExportToCanvas) {
+      void editor.flush();
       onExportToCanvas(currentEditorId, currentDraft);
-    } else {
-      setNotice("导出设置已随草稿保存（导出合成任务接入后将在此交付成片）");
+      return;
+    }
+    void startVideoEditorExport(editor, currentEditorId);
+  }
+
+  function handleViewExportedNode() {
+    if (!exportState.exportedNodeId) return;
+    setPlaying(false);
+    editor.closeVideoEditor();
+    try {
+      editor.locate(exportState.exportedNodeId);
+    } catch {
+      // 目标节点已被移除时忽略定位
     }
   }
 
@@ -517,14 +538,80 @@ export function VideoEditorModal({ onExportToCanvas, onReloadConflict }: VideoEd
           <Button
             size="sm"
             variant="primary"
-            isDisabled={currentDraft.videoClips.length === 0}
+            isDisabled={currentDraft.videoClips.length === 0 || exportBusy}
             aria-label="导出成片到画布"
             onPress={handleExportClick}
           >
-            <Download size={14} />导出成片到画布
+            <Download size={14} />{exportBusy ? "导出中…" : "导出成片到画布"}
           </Button>
         </div>
       </header>
+
+      {/* 导出成片状态横幅 */}
+      {exportBusy && (
+        <div role="status" aria-label="导出成片进度" className="flex shrink-0 items-center justify-between gap-3 border-b border-border bg-surface px-4 py-2 text-xs text-foreground">
+          <span>
+            {exportState.phase === "submitting"
+              ? "正在提交导出成片任务…"
+              : exportState.phase === "queued"
+                ? `导出任务排队中（${currentDraft.exportSettings.resolution} · ${currentDraft.exportSettings.fps}fps · MP4），不会产生草稿历史`
+                : `正在合成成片并导出到画布（${currentDraft.exportSettings.resolution} · ${currentDraft.exportSettings.fps}fps · MP4）…`}
+          </span>
+          <Button
+            size="sm"
+            variant="secondary"
+            isDisabled={exportState.cancelling}
+            aria-label="取消导出"
+            onPress={() => void cancelVideoEditorExport(editor, currentEditorId)}
+          >
+            {exportState.cancelling ? "取消中…" : "取消导出"}
+          </Button>
+        </div>
+      )}
+      {exportState.phase === "failed" && (
+        <div role="alert" aria-label="导出成片失败" className="flex shrink-0 items-center justify-between gap-3 border-b border-danger/40 bg-danger/10 px-4 py-2 text-xs text-foreground">
+          <div className="flex min-w-0 items-center gap-2">
+            <AlertTriangle size={14} className="shrink-0 text-danger" />
+            <span className="truncate">导出失败：{exportState.error || "请重试"}（未新增视频节点或生成历史）</span>
+          </div>
+          <div className="flex shrink-0 items-center gap-1.5">
+            <Button
+              size="sm"
+              variant="primary"
+              aria-label="重试导出"
+              onPress={() => void retryVideoEditorExport(editor, currentEditorId)}
+            >
+              重试导出
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              onPress={() => dismissVideoEditorExport(editor, currentEditorId)}
+            >
+              关闭
+            </Button>
+          </div>
+        </div>
+      )}
+      {exportState.phase === "cancelled" && (
+        <div role="status" aria-label="导出成片已取消" className="flex shrink-0 items-center justify-between gap-3 border-b border-border bg-surface px-4 py-2 text-xs text-muted">
+          <span>导出已取消，未新增视频节点或生成历史。</span>
+          <Button size="sm" variant="ghost" onPress={() => dismissVideoEditorExport(editor, currentEditorId)}>关闭</Button>
+        </div>
+      )}
+      {exportState.phase === "succeeded" && (
+        <div role="status" aria-label="导出成片完成" className="flex shrink-0 items-center justify-between gap-3 border-b border-border bg-surface px-4 py-2 text-xs text-foreground">
+          <span>成片已导出到画布，并收录至「生成历史 → 视频」（合成）。</span>
+          <div className="flex shrink-0 items-center gap-1.5">
+            {exportState.exportedNodeId && (
+              <Button size="sm" variant="secondary" aria-label="查看画布成片" onPress={handleViewExportedNode}>
+                查看画布成片
+              </Button>
+            )}
+            <Button size="sm" variant="ghost" onPress={() => dismissVideoEditorExport(editor, currentEditorId)}>关闭</Button>
+          </div>
+        </div>
+      )}
 
       {/* 版本冲突 / 提示横幅 */}
       {status === "conflict" && (

@@ -1,5 +1,5 @@
 import { Button } from "@heroui/react";
-import { AudioLines, Clock, Film, FolderPlus, RefreshCw, Video } from "lucide-react";
+import { AudioLines, Clock, Download, Film, FolderPlus, RefreshCw, Video } from "lucide-react";
 import { useEffect, useState } from "react";
 import { editorConnectedInputs } from "./connections";
 import { useCanvas, useEditor } from "./editor";
@@ -10,10 +10,19 @@ import {
   formatTimecode,
   readEditorDraft,
 } from "./videoEditorDraft";
+import {
+  cancelVideoEditorExport,
+  retryVideoEditorExport,
+  startVideoEditorExport,
+  useVideoEditorExport,
+} from "./videoEditorExport";
 
 export function VideoEditorCard({ node }: { node: CanvasNode }) {
-  const { files, openVideoEditor, openVideoEditorPicker } = useEditor();
+  const editor = useEditor();
+  const { files, openVideoEditor, openVideoEditorPicker } = editor;
   const document = useCanvas(state => state.document);
+  const exportState = useVideoEditorExport(editor, node.id);
+  const exportBusy = exportState.phase === "submitting" || exportState.phase === "queued" || exportState.phase === "running";
   const inputs = editorConnectedInputs(document, node.id);
   const draft = readEditorDraft(node, document);
   const replaceable = detectReplaceableSources(document, node.id);
@@ -155,6 +164,47 @@ export function VideoEditorCard({ node }: { node: CanvasNode }) {
           <Film size={14} />打开剪辑器
         </Button>
       </div>
+
+      {exportBusy ? (
+        <div role="status" className="flex items-center justify-between gap-2 rounded-lg border border-border bg-background px-2 py-1.5 text-[11px] text-foreground">
+          <span className="truncate">{exportState.phase === "queued" ? "导出排队中…" : "正在导出成片…"}</span>
+          <Button
+            size="sm"
+            variant="secondary"
+            isDisabled={exportState.cancelling}
+            aria-label="取消导出"
+            onPress={() => void cancelVideoEditorExport(editor, node.id)}
+          >
+            取消导出
+          </Button>
+        </div>
+      ) : exportState.phase === "failed" ? (
+        <div role="alert" className="flex items-center justify-between gap-2 rounded-lg border border-danger/40 bg-danger/10 px-2 py-1.5 text-[11px] text-foreground">
+          <span className="truncate">{exportState.error || "导出失败"}</span>
+          <Button size="sm" variant="primary" aria-label="重试导出" onPress={() => void retryVideoEditorExport(editor, node.id)}>
+            重试导出
+          </Button>
+        </div>
+      ) : exportState.phase === "cancelled" ? (
+        <div role="status" className="flex items-center justify-between gap-2 rounded-lg border border-border bg-background px-2 py-1.5 text-[11px] text-muted">
+          <span>导出已取消</span>
+          {draft.videoClips.length > 0 && (
+            <Button size="sm" variant="secondary" aria-label="导出成片到画布" onPress={() => void startVideoEditorExport(editor, node.id)}>
+              <Download size={12} />重新导出
+            </Button>
+          )}
+        </div>
+      ) : draft.videoClips.length > 0 ? (
+        <Button
+          size="sm"
+          variant="secondary"
+          className="w-full"
+          aria-label="导出成片到画布"
+          onPress={() => void startVideoEditorExport(editor, node.id)}
+        >
+          <Download size={13} />导出成片到画布
+        </Button>
+      ) : null}
     </div>
   );
 }

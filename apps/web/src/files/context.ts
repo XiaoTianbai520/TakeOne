@@ -2,11 +2,12 @@ import { createContext, useContext } from "react";
 
 export type Expected = { id?: string; revision?: string };
 export type FileTarget = Expected & { path: string };
+export type OpenNodeMode = "locate" | "script" | "videoEditor";
 export type Navigate = (
   path: string,
   nodeId?: string,
-  script?: boolean,
-  expected?: { canvasFileId: string; fileId: string },
+  script?: boolean | OpenNodeMode,
+  expected?: { canvasFileId?: string; fileId?: string },
 ) => Promise<boolean>;
 
 type Opener = {

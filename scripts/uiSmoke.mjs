@@ -63,7 +63,64 @@ async function verifyTheme(browser, baseUrl, theme, width) {
     "/api/agent/list": [],
     "/api/ai/media/models": [],
     "/api/asset-library/my-uploads": { items: [], page: 0, size: 36, total: 0 },
-    "/api/asset-library/generation-history": { items: [], page: 0, size: 36, total: 0 },
+    "/api/asset-library/generation-history": {
+      items: [{
+        id: "smoke-composed-1",
+        version: 1,
+        projectId: project.id,
+        projectName: project.name,
+        creator: user.nickname,
+        assistant: false,
+        generatedAt: "2026-06-12T10:30:00Z",
+        exportedAt: "2026-06-12T10:30:00Z",
+        displayName: "第一幕 · 成片",
+        mediaType: "video",
+        mimeType: "video/mp4",
+        durationMs: 60000,
+        width: 1920,
+        height: 1080,
+        fps: 24,
+        format: "mp4",
+        hasThumbnail: false,
+        origin: "composed",
+      }],
+      page: 0,
+      size: 36,
+      total: 1,
+    },
+    "/api/asset-library/generation-history/smoke-composed-1": {
+      id: "smoke-composed-1",
+      version: 1,
+      projectId: project.id,
+      projectName: project.name,
+      creator: user.nickname,
+      assistant: false,
+      generatedAt: "2026-06-12T10:30:00Z",
+      exportedAt: "2026-06-12T10:30:00Z",
+      displayName: "第一幕 · 成片",
+      mediaType: "video",
+      mimeType: "video/mp4",
+      durationMs: 60000,
+      width: 1920,
+      height: 1080,
+      fps: 24,
+      format: "mp4",
+      sizeBytes: 1048576,
+      hasThumbnail: false,
+      origin: "composed",
+      originalPrompt: null,
+      modelLabel: null,
+      parameters: {},
+      mentions: null,
+      references: [],
+      canRestore: false,
+      canDelete: true,
+      canvasPath: file.path,
+      canvasFileId: file.id,
+      exportedNodeId: "scene",
+      canLocateOnCanvas: true,
+      canOpenEditor: false,
+    },
     "/api/asset-library/saved": { items: [], page: 0, size: 36, total: 0 },
     "/api/asset-library/folders": { items: [] },
     "/api/asset-library/subjects": { items: [], page: 0, size: 36, total: 0 },
@@ -81,6 +138,9 @@ async function verifyTheme(browser, baseUrl, theme, width) {
       snapshot.text = route.request().postData();
       snapshot.revision = file.revision = String(Number(file.revision) + 1);
       return route.fulfill({ json: { code: 200, data: { revision: snapshot.revision } } });
+    }
+    if (url.pathname.startsWith("/api/asset-library/assets/smoke-composed-1/")) {
+      return route.fulfill({ status: 200, contentType: "video/mp4", body: Buffer.alloc(0) });
     }
     if (!Object.hasOwn(endpoints, url.pathname) || route.request().method() !== "GET") {
       errors.push(route.request().method() + " " + url.pathname);
@@ -156,6 +216,8 @@ async function verifyTheme(browser, baseUrl, theme, width) {
     const box = await library.boundingBox();
     expect(Math.abs(box.x * 2 + box.width - width)).toBeLessThan(3);
     expect(Math.abs(box.y * 2 + box.height - height)).toBeLessThan(3);
+    await library.getByRole("button", { name: "生成历史", exact: true }).click();
+    await expect(library.getByLabel("来源：合成")).toHaveCount(1);
     await capture("library");
     await page.keyboard.press("Escape");
     await expect(library).toHaveCount(0);
