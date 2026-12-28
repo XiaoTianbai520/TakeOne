@@ -92,6 +92,14 @@ public class WorkspaceFileRepository {
                 """, Map.of("project", project, "prefix", prefix), FILE_MAPPER);
     }
 
+    List<FileRow> mediaInputs(long project) {
+        return jdbc.query("SELECT " + FILE_COLUMNS + """
+                 FROM workspace_file WHERE project_id=:project AND deleted_at IS NULL
+                   AND kind IN ('image','video','audio') AND NOT starts_with(logical_path,'.agent/')
+                 ORDER BY logical_path
+                """, Map.of("project", project), FILE_MAPPER);
+    }
+
     boolean boundText(long project, String documentId) {
         return Boolean.TRUE.equals(jdbc.queryForObject("""
                 SELECT EXISTS (SELECT 1 FROM canvas_text_binding b

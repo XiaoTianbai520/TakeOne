@@ -35,6 +35,21 @@ class AgentAssetToolAuthorizationTest {
     private static final ObjenesisStd OBJENESIS = new ObjenesisStd();
 
     @Test
+    void projectToolsDeliverCanvasTextWithoutAnyStandaloneFileTools() {
+        var assembler = newAssembler();
+        var context = AgentToolContext.builder(1, "logical://project/2/workspace")
+                .projectId(2L).initialCanvasId("scene.json").build();
+        assertThat(assembler.assemble(context).getToolNames())
+                .contains("readCanvasText", "writeCanvasText", "downloadImage", "composeVideo")
+                .doesNotContain("read", "write", "edit", "ls");
+        for (var role : SpecialistRole.values()) {
+            var names = assembler.assembleForRole(context, List.of(), role, null).getToolNames();
+            assertThat(names).as("角色 %s", role).doesNotContain("read", "write", "edit", "ls");
+            if (role.allows("workspace")) assertThat(names).contains("readCanvasText", "writeCanvasText", "downloadImage");
+        }
+    }
+
+    @Test
     void mainAndSpecialistAssistantsOnlyExposeAuthorizedLibraryTools() throws Exception {
         AgentToolkitAssembler assembler = newAssembler();
         assertThatThrownBy(() -> Class.forName("com.toonflow.server.agent.tools.AssetToolkit"))

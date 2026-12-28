@@ -293,7 +293,18 @@ public class WorkspaceFileService {
                 expectedFileId, null, WriteScope.WORKBENCH);
     }
 
-    private enum WriteScope { INTERNAL, WORKBENCH }
+    public List<FileEntryView> mediaInputs(long projectId, long userId) {
+        long project = projects.authorize(projectId, userId).projectId();
+        return repo.mediaInputs(project).stream().map(FileEntryView::file).toList();
+    }
+
+    public FileWriteResult writeMedia(long project, String path, long user, InputStream stream, long length,
+            String revision, String fileId, String sha256) throws IOException {
+        return write(project, path, user, stream, length, revision == null, revision, null,
+                fileId, sha256, WriteScope.MEDIA);
+    }
+
+    private enum WriteScope { INTERNAL, WORKBENCH, MEDIA }
 
     private FileWriteResult write(Long projectId, String path, long userId, InputStream body,
             long contentLength, boolean exclusive, String expectedRevision, String encoding,
@@ -323,8 +334,11 @@ public class WorkspaceFileService {
         }
         byte[] raw = readLimited(body, MAX_WRITE_BYTES);
         byte[] bytes = encoding == null ? raw : WorkspaceTextCodec.encode(raw, encoding);
-        if (scope == WriteScope.WORKBENCH) {
+        if (scope != WriteScope.INTERNAL) {
             String kind = WorkspaceFileKinds.requireCanvasOrMedia(p, bytes);
+            if (scope == WriteScope.MEDIA && !WorkspaceFileKinds.isMedia(kind)) {
+                throw new BusinessException(415, "FFmpeg 只允许写入媒体", null);
+            }
             var current = repo.findFile(pid, p);
             if (current.isPresent() && !current.get().kind().equals(kind)) throw notFound(p);
             if (expectedId == null && expected == null) exclusive = true;
@@ -663,6 +677,11 @@ public class WorkspaceFileService {
      */
     public ImageImportResult importImage(Long projectId, String basePath, String url, long userId)
             throws IOException {
+        return importImage(projectId, basePath, url, userId, () -> {});
+    }
+
+    public ImageImportResult importImage(Long projectId, String basePath, String url, long userId, Runnable requireActive)
+            throws IOException {
         ProjectAccess access = projects.authorize(projectId, userId);
         long pid = access.projectId();
         String prefix;
@@ -697,6 +716,7 @@ public class WorkspaceFileService {
         String mimeType = image.mimeType() == null ? WorkspaceFileKinds.mimeType(name) : image.mimeType();
         String sha = sha256(bytes);
         String kind = WorkspaceFileKinds.detect(name, mimeType, bytes);
+        requireActive.run();
         try {
             FileWriteResult result = tryCreate(pid, path, userId, bytes, sha, kind, mimeType, null);
             return new ImageImportResult(result.id(), result.path(), result.mimeType(), result.sizeBytes(), result.revision());

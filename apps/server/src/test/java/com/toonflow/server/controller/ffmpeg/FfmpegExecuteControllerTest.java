@@ -22,7 +22,6 @@ import com.toonflow.server.service.ffmpeg.FfmpegTask;
 import com.toonflow.server.service.ffmpeg.FfmpegToolLocator;
 import com.toonflow.server.service.workspace.ProjectAccess;
 import com.toonflow.server.service.workspace.ProjectRole;
-import com.toonflow.server.service.workspacefile.FileListing;
 import com.toonflow.server.service.workspacefile.WorkspaceFileService;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -55,7 +54,7 @@ class FfmpegExecuteControllerTest {
         var ready = new CountDownLatch(1);
         var finish = new CountDownLatch(1);
         when(projects.requireProject(15L, http)).thenReturn(new ProjectAccess(15L, "clip", 27L, ProjectRole.EDITOR, false));
-        when(files.list(15L, "", true, 27L)).thenReturn(new FileListing(15L, true, List.of()));
+        when(files.mediaInputs(15L, 27L)).thenReturn(List.of());
         when(execution.register(anyString())).thenReturn(task);
         when(execution.requireTools()).thenReturn(new FfmpegToolLocator.Tools(Path.of("ffmpeg"), Path.of("ffprobe")));
         doAnswer(call -> {
@@ -87,7 +86,7 @@ class FfmpegExecuteControllerTest {
             finish.countDown();
             assertThat(task.await(5, TimeUnit.SECONDS)).isTrue();
             assertThat(streams.activeCount(user.id())).isZero();
-            verify(files).list(15L, "", true, 27L);
+            verify(files).mediaInputs(15L, 27L);
             verifyNoMoreInteractions(files);
         } finally {
             finish.countDown();

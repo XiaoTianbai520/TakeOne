@@ -63,11 +63,8 @@ public final class LogicalWorkspaceStaging implements AutoCloseable {
         Path root = Files.createTempDirectory("toonflow-ffmpeg-workspace-");
         LogicalWorkspaceStaging staging = new LogicalWorkspaceStaging(files, projectId, userId, root);
         try {
-            for (FileEntryView entry : files.list(projectId, "", true, userId).entries()) {
+            for (FileEntryView entry : files.mediaInputs(projectId, userId)) {
                 requireRunning.run();
-                if (!"file".equals(entry.type())) {
-                    continue;
-                }
                 String logicalPath = entry.path();
                 Path target = staging.resolve(logicalPath);
                 if (target == null) {
@@ -88,6 +85,9 @@ public final class LogicalWorkspaceStaging implements AutoCloseable {
                     Files.createDirectories(parent);
                 }
                 try (InputStream input = opened.stream()) {
+                    if (!entry.id().equals(opened.fileId()) || !entry.revision().equals(Long.toString(opened.revision()))) {
+                        throw new BusinessException(409, "媒体已更改，请重新选择", Map.of("code", "FILE_VERSION_CONFLICT"));
+                    }
                     Files.copy(input, target, StandardCopyOption.REPLACE_EXISTING);
                 }
                 staging.original.put(logicalPath, new Snapshot(opened.fileId(), opened.revision(), opened.sha256(),
@@ -152,12 +152,11 @@ public final class LogicalWorkspaceStaging implements AutoCloseable {
                 FileWriteResult result;
                 if (snapshot == null) {
                     // 新建文件：排他创建；协作者期间已创建同名文件时由服务返回 409 EEXIST。
-                    result = files.write(projectId, logicalPath, userId, input, size, true, null, null,
-                            null, null);
+                    result = files.writeMedia(projectId, logicalPath, userId, input, size, null, null, null);
                 } else {
                     // 已有文件：使用物化读取时的 revision + 文件身份 + 摘要做 CAS。
-                    result = files.write(projectId, logicalPath, userId, input, size, false,
-                            Long.toString(snapshot.revision()), null, snapshot.fileId(), snapshot.sha256());
+                    result = files.writeMedia(projectId, logicalPath, userId, input, size,
+                            Long.toString(snapshot.revision()), snapshot.fileId(), snapshot.sha256());
                 }
                 Map<String, Object> outcome = appliedEntry(logicalPath, action, result, null);
                 applied.add(outcome);

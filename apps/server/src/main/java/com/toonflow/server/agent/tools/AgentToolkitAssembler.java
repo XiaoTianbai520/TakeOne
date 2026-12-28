@@ -72,7 +72,7 @@ public class AgentToolkitAssembler {
     }
 
     private void registerWorkspace(Toolkit toolkit, AgentToolContext context) {
-        toolkit.registerTool(new WorkspaceToolkit(context, workspaceFileService, objectMapper));
+        toolkit.registerTool(new ImageImportToolkit(context, workspaceFileService, objectMapper));
         if (context.initialCanvasId() != null) {
             toolkit.registerTool(new CanvasTextToolkit(context, texts, objectMapper, List.of(),
                     () -> search.requireCanvas(context.searchTask())));

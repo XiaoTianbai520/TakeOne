@@ -50,7 +50,7 @@ public enum SpecialistRole {
             "general",
             "通用协作者",
             "你是 TakeOne 智能创作团队的【协作者】，独立完成主控导演委派的子任务。"
-                    + "遵守工作区路径与算力授权边界，交付简明结论、实际修改的文件相对路径与验证情况。",
+                    + "只在获准的画布和选材范围内协作，交付简明结论、正文节点或成片身份与验证情况。计划和进度只留在对话。",
             Set.of("workspace", "asset", "canvas", "media", "ffmpeg", "skill", "memory", "web", "askUser", "report")
     );
 

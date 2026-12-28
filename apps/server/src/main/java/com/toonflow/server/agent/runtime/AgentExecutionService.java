@@ -506,7 +506,8 @@ public class AgentExecutionService {
         sb.append("  2. prompt_designer（视觉提示词设计师）：角色三视图、场景光影与运镜提示词优化；\n");
         sb.append("  3. canvas_director（画布编排执行官）：创建文本节点、编排已有节点与多模态生成；\n");
         sb.append("  4. post_editor（剪辑后期师）负责画布上的粗剪、混音、字幕和成片导出。\n");
-        sb.append("- 并行委派时禁止多个子 Agent 同时写同一文件或同一画布；有先后依赖的工作请使用 runPipeline 顺序衔接。\n");
+        sb.append("- 并行委派时禁止多个子 Agent 同时写同一画布。有先后依赖的工作请使用 runPipeline 顺序衔接。\n");
+        sb.append("成片仅由已保存的剪辑器通过 composeVideo 导出。用 getComposition 查原任务，成功后定位 canvasVideo 的原画布和视频节点。\n");
         try {
             List<SkillService.SkillSummary> skills = projectId == null
                     ? skillService.get(userId)
