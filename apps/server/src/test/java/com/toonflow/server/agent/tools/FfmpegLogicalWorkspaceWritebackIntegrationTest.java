@@ -1,6 +1,7 @@
 package com.toonflow.server.agent.tools;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.toonflow.server.common.BusinessException;
@@ -11,6 +12,12 @@ import com.toonflow.server.service.ffmpeg.FfmpegPathGuard;
 import com.toonflow.server.service.ffmpeg.FfmpegTask;
 import com.toonflow.server.service.ffmpeg.FfmpegToolLocator;
 import com.toonflow.server.service.workspacefile.WorkspaceFileService;
+import com.toonflow.server.service.workspacefile.WorkspaceFileRepository;
+import com.toonflow.server.service.workspacefile.CanvasMedia;
+import com.toonflow.server.service.workspace.ProjectAccessService;
+import com.toonflow.server.service.workspace.WorkspaceImageImporter;
+import com.toonflow.server.storage.ObjectStorage;
+import org.springframework.transaction.PlatformTransactionManager;
 import com.toonflow.server.support.AbstractServerIntegrationTest;
 import com.toonflow.server.support.TestHttp;
 import java.io.IOException;
@@ -20,6 +27,10 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -425,6 +436,66 @@ class FfmpegLogicalWorkspaceWritebackIntegrationTest extends AbstractServerInteg
     }
 
     @Test
+    void stoppingDuringFirstWriteBackLeavesTheNextMediaAndRemovalUntouched() throws Exception {
+        for (String path : List.of("one.png", "two.png", "keep.png")) {
+            assertThat(put(owner, projectId, path, path).status()).isEqualTo(200);
+        }
+        var writing = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        var storage = bean(ObjectStorage.class);
+        var slow = (ObjectStorage) java.lang.reflect.Proxy.newProxyInstance(
+                ObjectStorage.class.getClassLoader(), new Class<?>[]{ObjectStorage.class}, (proxy, method, args) -> {
+                    if (method.getName().equals("putBytes")) {
+                        writing.countDown();
+                        assertThat(release.await(10, TimeUnit.SECONDS)).isTrue();
+                    }
+                    return method.invoke(storage, args);
+                });
+        var pausedFiles = new WorkspaceFileService(slow, bean(WorkspaceFileRepository.class), bean(ProjectAccessService.class),
+                bean(WorkspaceImageImporter.class), bean(PlatformTransactionManager.class), bean(CanvasMedia.class));
+        var stopped = new CompletableFuture<Void>();
+        var service = new ScriptedFfmpegExecuteService(root -> {
+            Files.write(root.resolve("one.png"), frame("updated-one"));
+            Files.write(root.resolve("two.png"), frame("updated-two"));
+            Files.delete(root.resolve("keep.png"));
+        });
+        var toolkit = assistant(service, stopped, pausedFiles);
+        try (var worker = Executors.newVirtualThreadPerTaskExecutor()) {
+            var result = worker.submit(() -> toolkit.ffmpeg(List.of(), null, null));
+            try {
+                assertThat(writing.await(10, TimeUnit.SECONDS)).isTrue();
+                stopped.complete(null);
+            } finally {
+                release.countDown();
+            }
+            assertThatThrownBy(() -> result.get(10, TimeUnit.SECONDS)).hasCauseInstanceOf(IllegalStateException.class);
+            assertThat(List.of(stat(owner, projectId, "one.png").dataText("revision"), stat(owner, projectId, "two.png").dataText("revision")))
+                    .containsExactlyInAnyOrder("1", "2");
+            checkFrame("keep.png", "keep.png");
+        }
+    }
+
+    private FfmpegToolkit assistant(FfmpegExecuteService service, CompletableFuture<Void> stopped, WorkspaceFileService store) {
+        var context = AgentToolContext.builder(ownerId, "projects/" + projectId + "/workspace")
+                .projectId(projectId).policy(ConversationPolicy.forMessage(() -> "autonomous", "execute",
+                        "调整媒体", stopped, () -> {})).build();
+        return new FfmpegToolkit(context, service, bean(FfmpegPathGuard.class), bean(ObjectMapper.class), store);
+    }
+
+    @Test
+    void stoppingDuringFfmpegCancelsTheRunningTaskAndDiscardsStaging() throws Exception {
+        var stopped = new CompletableFuture<Void>();
+        var service = new ScriptedFfmpegExecuteService(root -> {
+            Files.write(root.resolve("new.png"), frame("new"));
+            stopped.complete(null);
+        });
+        var toolkit = assistant(service, stopped, files);
+        assertThatThrownBy(() -> toolkit.ffmpeg(List.of(), null, null)).isInstanceOf(IllegalStateException.class);
+        assertThat(service.task.isCancelled()).isTrue();
+        assertThat(stat(owner, projectId, "new.png").status()).isEqualTo(404);
+    }
+
+    @Test
     void ffmpegToolkitPropagatesWritebackConflictAndCleansStagingDirectory() throws Exception {
         String path = "tool/source.png";
         assertThat(put(owner, projectId, path, "tool-v1").status()).isEqualTo(200);
@@ -550,6 +621,7 @@ class FfmpegLogicalWorkspaceWritebackIntegrationTest extends AbstractServerInteg
     /** 只替换进程执行步骤，其余（含物化/写回）走真实逻辑工作区暂存与逻辑文件服务。 */
     private static final class ScriptedFfmpegExecuteService extends FfmpegExecuteService {
         private final ScriptedRun run;
+        private FfmpegTask task;
 
         ScriptedFfmpegExecuteService(ScriptedRun run) {
             super(null, null, null, null, null, null, null, new ObjectMapper());
@@ -568,7 +640,8 @@ class FfmpegLogicalWorkspaceWritebackIntegrationTest extends AbstractServerInteg
 
         @Override
         public FfmpegTask register(String key) {
-            return new FfmpegTask(key);
+            task = new FfmpegTask(key);
+            return task;
         }
 
         @Override
