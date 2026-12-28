@@ -69,7 +69,7 @@ public record TimelineToolkit(AgentToolContext context, WorkspaceFileService fil
         if (addSubtitles != null) changes.set("addSubtitles", mapper.valueToTree(addSubtitles));
         if (adoptSourceIds != null) changes.set("adoptSourceIds", mapper.valueToTree(adoptSourceIds));
         if (changes.isEmpty()) throw new IllegalArgumentException("请提供一批剪辑修改");
-        editor.apply(changes);
+        editor.apply(changes, context.policy()::requireReplacement);
         byte[] bytes = mapper.writeValueAsBytes(document);
         context.policy().checkConnection();
         search.requireCanvas(context.searchTask());

@@ -45,6 +45,8 @@
 
 也可以提交完整的 `videoClips`、`audioClips`、`subtitles`、`audioTracks` 数组，或部分 `exportSettings`。按 ID 局部修改支持 `videoUpdates`、`audioUpdates` 和 `subtitleUpdates`，其中音频和字幕用 `linkedClipId:null` 解除关联。明确替换时传 `adoptSourceIds:["shot"]`，服务端从已保存画布取得该来源的当前选中输出。
 
+助手换版须由创作者在本轮直接指定来源节点 ID 或画布名称，例如“请替换镜一的新版本”或“把 shot 换成当前候选”。可逐句指定多项。只有点名的来源能放入 `adoptSourceIds`。完整数组可分割、重复使用原版本，不能夹带换版。无法确认来源时先请创作者指明。批次中任一来源未获授权，整批都不保存。
+
 两个工具均先通过 `prepareComposition` 保存人工修改，再由服务端读取并核验实际画布。写入成功响应为 `{fileId,revision,editorId}`，`subjectCommitted` 通知客户端加载一次新版本并保留一次整体撤销。冲突时先重新调用 `getVideoEditorDraft`。两者都不提交生成或合成。
 
 ## #119 提交事务

@@ -9,6 +9,7 @@ import com.toonflow.server.agent.bridge.CanvasCallBridge;
 import com.toonflow.server.agent.multi.SpecialistRole;
 import com.toonflow.server.agent.tools.AgentToolContext;
 import com.toonflow.server.agent.tools.AgentToolkitAssembler;
+import com.toonflow.server.agent.tools.ConversationPolicy;
 import com.toonflow.server.service.asset.AssetRepository;
 import com.toonflow.server.service.ffmpeg.FfmpegCatalog;
 import com.toonflow.server.service.ffmpeg.FfmpegExecuteService;
@@ -31,6 +32,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -414,6 +416,12 @@ class TimelineIntegrationTest extends AbstractServerIntegrationTest {
 
     private String tool(String path, String name, Map<String, Object> args, List<String> committed, boolean specialist)
             throws Exception {
+        return tool(path, name, args, committed, specialist, "");
+    }
+
+    private String tool(String path, String name, Map<String, Object> args, List<String> committed, boolean specialist,
+                        String instruction)
+            throws Exception {
         long user = userId(colleague);
         String owner = String.valueOf(user);
         String workspace = "projects/" + project + "/workspace";
@@ -436,6 +444,8 @@ class TimelineIntegrationTest extends AbstractServerIntegrationTest {
             }
         })) {
             var context = AgentToolContext.builder(user, workspace).projectId(project).initialCanvasId(path)
+                    .policy(ConversationPolicy.forMessage(() -> "autonomous", "execute", instruction,
+                            new CompletableFuture<>(), () -> {}))
                     .canvasSession(canvas).build();
             var assembler = bean(AgentToolkitAssembler.class);
             var tools = specialist ? assembler.assembleForRole(context, List.of(), SpecialistRole.POST_EDITOR, null)
@@ -508,7 +518,24 @@ class TimelineIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(commits).isEmpty();
         var changes = Map.<String, Object>of("editorId", "cut", "expectedFileId", fresh.get("fileId").asText(),
                 "expectedRevision", fresh.get("revision").asText(), "adoptSourceIds", List.of("shot"));
-        var reply = tool(path, "updateVideoEditorDraft", changes, commits, false);
+        var restricted = new java.util.HashMap<>(changes);
+        restricted.put("videoUpdates", List.of(Map.of("id", fresh.at("/draft/videoClips/0/id").asText(), "volume", 20)));
+        for (var instruction : List.of("只调音量，保留原镜头", "替换镜二的新版本", "不要替换镜一", "等我确认后再替换镜一")) {
+            var error = tool(path, "updateVideoEditorDraft", restricted, commits, false, instruction);
+            assertThat(error).as(instruction).contains("替换");
+            assertThat(commits).isEmpty();
+            assertThat(timeline(path).durationMs()).isEqualTo(5000);
+        }
+        var second = source.at("/candidates/1");
+        var changed = (ObjectNode) fresh.at("/draft/videoClips/0").deepCopy();
+        changed.put("adoptedVersion", 2).put("adoptedOutputUrl", second.get("url").asText())
+                .put("adoptedAssetId", second.get("assetId").asText()).put("sourceDurationSec", 8).put("trimEndSec", 8);
+        restricted.remove("adoptSourceIds");
+        restricted.put("videoClips", List.of(mapper.convertValue(changed, Map.class)));
+        assertThat(tool(path, "updateVideoEditorDraft", restricted, commits, true, "只调音量，保留原镜头")).contains("替换");
+        assertThat(commits).isEmpty();
+        assertThat(timeline(path).durationMs()).isEqualTo(5000);
+        var reply = tool(path, "updateVideoEditorDraft", changes, commits, false, "请替换镜一的新版本");
         assertThat(commits).as(reply).hasSize(1);
         assertThat(timeline(path).durationMs()).isEqualTo(8000);
         var active = read(path);
@@ -519,7 +546,7 @@ class TimelineIntegrationTest extends AbstractServerIntegrationTest {
         var latest = mapper.readTree(tool(path, "getVideoEditorDraft", query, commits, false));
         var again = new java.util.HashMap<>(changes);
         again.put("expectedRevision", latest.get("revision").asText());
-        tool(path, "updateVideoEditorDraft", again, commits, false);
+        tool(path, "updateVideoEditorDraft", again, commits, true, "把 shot 换成当前候选");
         assertThat(timeline(path).durationMs()).isEqualTo(5000);
         assertThat(timeline(path).videos().getFirst().source().version()).isOne();
         assertThat(draft(doc(read(path))).at("/videoClips/0/adoptedVersion").asInt()).isEqualTo(3);

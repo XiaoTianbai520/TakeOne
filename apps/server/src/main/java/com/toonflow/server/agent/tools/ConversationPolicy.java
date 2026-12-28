@@ -11,6 +11,7 @@ public final class ConversationPolicy {
     private final Supplier<String> mode;
     private final boolean arrangeOnly;
     private final boolean exportRequested;
+    private final Set<String> replacements;
     private final GenerationIntent generation;
     private final CompletableFuture<Void> stopped;
     private final Runnable probe;
@@ -21,16 +22,20 @@ public final class ConversationPolicy {
     private static final Pattern NO_GENERATION = Pattern.compile(
             "(?:暂不|不要|禁止|先不|别|不)(?:再|自动|继续|重新)?(?:生成|出图|生图|绘制|重试|试|配音)|"
                     + "(?i:(?:do not|don't|never) (?:generate|draw|render|retry))");
+    private static final Pattern REPLACEMENT = Pattern.compile(
+            "(?:请|帮我|直接|现在|只)*+(?:(?:替换|采用|换用)\\s*(.+?)(?:的)?(?:新版本|新版|当前候选)?"
+                    + "|(?:把|将)\\s*(.+?)\\s*(?:换成|替换为|改用)(?:新版本|新版|当前候选))");
 
     public ConversationPolicy(Supplier<String> mode) {
-        this(mode, false, false, GenerationIntent.NONE, new CompletableFuture<>(), () -> {});
+        this(mode, false, false, Set.of(), GenerationIntent.NONE, new CompletableFuture<>(), () -> {});
     }
 
     private ConversationPolicy(Supplier<String> mode, boolean arrangeOnly, boolean exportRequested,
-            GenerationIntent generation, CompletableFuture<Void> stopped, Runnable probe) {
+            Set<String> replacements, GenerationIntent generation, CompletableFuture<Void> stopped, Runnable probe) {
         this.mode = mode;
         this.arrangeOnly = arrangeOnly;
         this.exportRequested = exportRequested;
+        this.replacements = replacements;
         this.generation = generation;
         this.stopped = stopped;
         this.probe = probe;
@@ -47,7 +52,27 @@ public final class ConversationPolicy {
         String text = instruction == null ? "" : instruction;
         boolean planOnly = "arrange".equals(operation) || PLAN_ONLY.matcher(text).find();
         return new ConversationPolicy(mode, planOnly || NO_GENERATION.matcher(text).find(),
-                !planOnly && ExportIntent.requested(text), GenerationIntent.parse(text, previousTypes), stopped, probe);
+                !planOnly && ExportIntent.requested(text), replacements(text),
+                GenerationIntent.parse(text, previousTypes), stopped, probe);
+    }
+
+    private static Set<String> replacements(String text) {
+        if (text.matches("(?s).*(?:[?？不别「『“‘\u0060\"]|禁止|等我|等待|确认|如果|保留原|仅调整|只调|提示词|示例).*")) {
+            return Set.of();
+        }
+        var targets = new java.util.HashSet<String>();
+        for (var clause : text.split("[，,。；;！!\\n]")) {
+            var match = REPLACEMENT.matcher(clause.strip());
+            if (match.matches()) targets.add((match.group(1) == null ? match.group(2) : match.group(1)).strip());
+        }
+        return Set.copyOf(targets);
+    }
+
+    void requireReplacement(String id, String label) {
+        requireActive();
+        if (!replacements.contains(id) && !replacements.contains(label)) {
+            throw new IllegalStateException("请创作者明确指定要替换的来源节点 ID 或名称");
+        }
     }
 
     void decline(String mediaType, String prompt) {
