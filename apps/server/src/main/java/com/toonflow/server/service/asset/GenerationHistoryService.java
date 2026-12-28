@@ -87,7 +87,7 @@ public class GenerationHistoryService {
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public Page list(long userId, Long projectId, String mediaType, int page, int size,
-            String canvasFileId, String subjectId) {
+            String canvasFileId, String subjectId, String origin) {
         if (page < 0 || size < 1 || size > 100) {
             throw be(400, "页码从 0 开始，每页 1 至 100 条", "INVALID_PAGINATION");
         }
@@ -104,6 +104,13 @@ public class GenerationHistoryService {
             }
             where += " AND a.media_type = :mediaType";
             params.addValue("mediaType", mediaType);
+        }
+        if (origin != null) {
+            if (!Set.of("generated", "composed").contains(origin)) {
+                throw be(400, "无效的作品来源", "INVALID_ORIGIN");
+            }
+            where += " AND a.origin = :origin";
+            params.addValue("origin", origin);
         }
         if (canvasFileId != null || subjectId != null) {
             if (AssetLibraryCodec.normalizeUuidOrNull(canvasFileId) == null || subjectId == null || subjectId.isBlank()) {

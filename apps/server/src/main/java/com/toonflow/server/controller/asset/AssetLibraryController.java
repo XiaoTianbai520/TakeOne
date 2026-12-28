@@ -94,10 +94,11 @@ public class AssetLibraryController {
 
     @GetMapping("/generation-history")
     public ApiResponse<GenerationHistoryService.Page> listGenerations(HttpServletRequest request,
+            @RequestParam(required = false) String origin,
             @RequestParam(required = false) String canvasFileId, @RequestParam(required = false) String subjectId,
             @RequestParam(required = false) Long projectId, @RequestParam(required = false) String mediaType,
             @RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "36") int size) {
-        return ApiResponse.success(history.list(identity.resolve(request), projectId, mediaType, page, size, canvasFileId, subjectId));
+        return ApiResponse.success(history.list(identity.resolve(request), projectId, mediaType, page, size, canvasFileId, subjectId, origin));
     }
 
     @GetMapping("/assets/{id}/references/{ordinal}/{index}")

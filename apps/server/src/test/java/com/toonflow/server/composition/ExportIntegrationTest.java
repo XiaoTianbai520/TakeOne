@@ -5,6 +5,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.toonflow.server.service.asset.AssetRepository;
+import com.toonflow.server.storage.ObjectStorage;
 import com.toonflow.server.service.ffmpeg.FfmpegCatalog;
 import com.toonflow.server.service.ffmpeg.FfmpegExecuteService;
 import com.toonflow.server.support.AbstractServerIntegrationTest;
@@ -17,6 +19,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -198,5 +201,111 @@ class ExportIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(canvas.document().get("nodes").valueStream()
                 .filter(n -> "composed".equals(n.at("/data/origin").textValue())).toList()).hasSize(2);
         assertThat(ok(creator.request("GET", history, null)).get("total").asInt()).isEqualTo(before + 2);
+    }
+
+    @Test
+    void filtersByOriginBeforePagingAndKeepsUsingTheAdoptedOutputAfterCandidateChange(@TempDir Path dir)
+            throws Exception {
+        var media = new TimelineMedia(bean(FfmpegExecuteService.class).requireTools().ffmpeg(), dir);
+        long pid = ok(creator.request("POST", "/api/workspaces/projects", Map.of("name", "历史筛选"))).get("id").asLong();
+        String task = UUID.randomUUID().toString();
+        var first = ExportCanvas.generated(creator, userId(creator), pid, bean(AssetRepository.class),
+                bean(ObjectStorage.class), task, 0, media.video("red", 5, 440), 5000);
+        var second = ExportCanvas.generated(creator, userId(creator), pid, bean(AssetRepository.class),
+                bean(ObjectStorage.class), task, 1, media.video("blue", 8, 0), 8000);
+        var canvas = ExportCanvas.create(creator, pid).connect(first, second);
+        ((ObjectNode) canvas.document().at("/nodes/1/data")).putObject("outputs").putObject("video")
+                .put("dataType", "VIDEO").set("value", second);
+        var changed = canvas.save();
+        var forged = changed.request();
+        ((ObjectNode) forged.at("/clips/0")).set("assetId", second.get("assetId"));
+        assertThat(creator.request("POST", JOBS, forged).status()).isEqualTo(400);
+        var job = await(ok(creator.request("POST", JOBS, changed.request())).get("id").asText(), "succeeded");
+        assertThat(job.at("/result/durationMs").asLong()).isEqualTo(5000);
+        String base = "/api/asset-library/generation-history";
+        String page = base + "?mediaType=video&size=1&projectId=" + pid;
+        var generated = ok(creator.request("GET", page + "&origin=generated&page=1", null));
+        assertThat(generated.path("total").asInt()).isEqualTo(2);
+        assertThat(generated.at("/items/0/origin").asText()).isEqualTo("generated");
+        var composed = ok(creator.request("GET", page + "&origin=composed", null));
+        assertThat(composed.path("total").asInt()).isEqualTo(1);
+        assertThat(composed.at("/items/0/origin").asText()).isEqualTo("composed");
+        assertThat(composed.at("/items/0/id")).isEqualTo(job.get("outputAssetId"));
+        assertThat(ok(creator.request("GET", page, null)).path("total").asInt()).isEqualTo(3);
+        assertThat(creator.request("GET", page + "&origin=upload", null).status()).isEqualTo(400);
+        var model = ok(creator.request("GET", base + "/" + first.get("assetId").asText(), null));
+        assertThat(model.get("originalPrompt").asText()).isEqualTo("仅模型作品原文");
+        var detail = ok(creator.request("GET", base + "/" + job.get("outputAssetId").asText(), null));
+        assertThat(detail.toString()).doesNotContain("仅模型作品原文", task, first.get("assetId").asText());
+    }
+
+    @Test
+    void locatingCopyingAndSavingDoNotRestoreTheTimelineAndRevocationLeavesOnlyThePersonalCopy() throws Exception {
+        var member = registerNamed("partner", "Export-Test-119!");
+        var partner = (TestHttp) member[0];
+        String members = "/api/workspaces/projects/" + project + "/members";
+        ok(creator.request("POST", members, Map.of("username", member[1], "role", "editor")));
+        var source = ExportCanvas.create(creator, project, red);
+        var request = source.request();
+        var job = await(ok(creator.request("POST", JOBS, request)).get("id").asText(), "succeeded");
+        String id = job.get("outputAssetId").asText();
+        String history = "/api/asset-library/generation-history";
+        String detail = history + "/" + id;
+        String saved = "/api/asset-library/saved";
+        String asset = "/api/asset-library/assets/" + id;
+        var video = download(partner, id);
+        assertThat(video.statusCode()).isEqualTo(200);
+        var info = ok(partner.request("GET", detail, null));
+        assertThat(info.get("canDelete").booleanValue()).isFalse();
+        assertThat(partner.request("POST", asset + "/delete-confirmation", null).status()).isIn(403, 404);
+        assertThat(partner.request("POST", asset + "/content-updates", Map.of("expectedVersion", 1,
+                "fileName", "重写.mp4", "mimeType", "video/mp4", "sizeBytes", video.body().length)).errorCode())
+                .isEqualTo("IMMUTABLE_HISTORY");
+        String personal = ok(partner.request("POST", saved, Map.of("idempotencyKey", UUID.randomUUID().toString(),
+                "sources", List.of(Map.of("id", id, "version", 1, "name", "成片收藏"))))).at("/0/id").asText();
+        var current = ExportCanvas.open(creator, project, source.path());
+        current.document().withArray("nodes").remove(2);
+        current = current.save();
+        var anchors = ok(partner.request("GET", detail, null));
+        assertThat(anchors.path("canLocateOnCanvas").asBoolean(true)).isFalse();
+        assertThat(anchors.path("canOpenEditor").asBoolean()).isTrue();
+        current.document().withArray("nodes").remove(0);
+        current.document().withArray("edges").removeAll();
+        current.save();
+        assertThat(ok(partner.request("GET", detail, null)).path("canOpenEditor").asBoolean(true)).isFalse();
+        assertThat(download(partner, id).body()).isEqualTo(video.body());
+
+        var ref = com.fasterxml.jackson.databind.node.JsonNodeFactory.instance.objectNode().put("id", id).put("version", 1);
+        var readded = ExportCanvas.create(creator, project, ref);
+        var copy = readded.document().at("/nodes/1");
+        assertThat(copy.at("/data/origin").asText()).isEqualTo("composed");
+        assertThat(copy.get("type").asText()).isEqualTo("videoNode");
+        assertThat(copy.toString()).doesNotContain("prompt", "model", "assetId", "exportJobId", "videoClips");
+        assertThat(readded.draft().at("/videoClips/0/sourceDurationSec").asDouble()).isEqualTo(5);
+        String url = copy.at("/data/outputs/video/value/url").asText();
+        assertThat(logicalWorkspaceBytes(project, userId(partner), url)).isEqualTo(video.body());
+
+        ok(creator.request("DELETE", members + "/" + userId(partner), null));
+        assertThat(partner.request("GET", history + "?projectId=" + project, null).status()).isIn(403, 404);
+        assertThat(ok(partner.request("GET", history + "?origin=composed", null)).get("total").asInt()).isZero();
+        assertThat(partner.request("GET", detail, null).status()).isEqualTo(404);
+        assertThat(partner.request("GET", JOBS + "/" + job.get("id").asText(), null).status()).isIn(403, 404);
+        assertThat(partner.request("POST", JOBS, request).status()).isIn(403, 404);
+        assertThat(download(partner, id).statusCode()).isIn(403, 404);
+        var personalInfo = ok(partner.request("GET", saved + "/" + personal, null));
+        assertThat(personalInfo.path("origin").asText()).isEqualTo("composed");
+        assertThat(personalInfo.path("fps").asInt()).isEqualTo(24);
+        assertThat(personalInfo.toString()).doesNotContain("canvasFileId", "exportedNodeId", "jobId", "projectId", id);
+        assertThat(creator.request("GET", saved + "/" + personal, null).status()).isEqualTo(404);
+        assertThat(creator.request("DELETE", asset + "?expectedVersion=1", null).status()).isIn(400, 409);
+        var plan = ok(creator.request("POST", asset + "/delete-confirmation", null));
+        ok(creator.request("DELETE", asset + "?expectedVersion=1&confirm=true&confirmationToken="
+                + plan.get("token").asText(), null));
+        assertThat(creator.request("GET", detail, null).status()).isEqualTo(404);
+        assertThat(download(creator, id).statusCode()).isEqualTo(404);
+        assertThat(download(partner, personal).body()).isEqualTo(video.body());
+        assertThat(logicalWorkspaceBytes(project, userId(creator), url)).isEqualTo(video.body());
+        assertThat(ok(creator.request("POST", JOBS, request)).path("replayed").booleanValue()).isTrue();
+        assertThat(creator.request("GET", detail, null).status()).isEqualTo(404);
     }
 }

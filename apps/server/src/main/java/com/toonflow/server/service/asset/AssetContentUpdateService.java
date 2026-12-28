@@ -127,7 +127,7 @@ public class AssetContentUpdateService {
     private static void requireMutable(long userId, AssetRow asset) {
         // 内容替换会释放原件和参考，不能让通用更新接口绕过历史及上传的删除权限。
         if ("text".equals(asset.mediaType())) return;
-        if ("project".equals(asset.scope()) && "generated".equals(asset.origin())) {
+        if ("project".equals(asset.scope()) && ("generated".equals(asset.origin()) || "composed".equals(asset.origin()))) {
             throw be(400, "生成历史保留生成时的内容，无法替换", "IMMUTABLE_HISTORY");
         }
         if ("upload".equals(asset.origin()) && asset.createdBy() != userId) {
