@@ -139,6 +139,35 @@ class ExportIntegrationTest extends AbstractServerIntegrationTest {
     }
 
     @Test
+    void preservesLateSoundAndCaptionsAfterPictureEnds(@TempDir Path dir) throws Exception {
+        var tools = bean(FfmpegExecuteService.class).requireTools();
+        var media = new TimelineMedia(tools.ffmpeg(), dir);
+        var shot = TimelineMedia.upload(creator, project, "开场.mp4", "video/mp4", media.video("red", 2, 0));
+        var voice = TimelineMedia.upload(creator, project, "片尾.wav", "audio/wav", media.audio(3, 660));
+        var canvas = ExportCanvas.create(creator, project, shot, voice);
+        var data = canvas.draft();
+        data.withObjectProperty("exportSettings").put("resolution", "720P").put("fps", 25);
+        ((ObjectNode) data.at("/audioClips/0")).put("startTimeSec", 4).put("volume", 80);
+        data.withArray("subtitles").addObject().put("id", "end").put("startTimeSec", 6.5)
+                .put("durationSec", 1.5).put("offsetFromLinkedSec", 0).put("text", "片尾");
+        var request = canvas.save().request();
+        assertThat(request.path("durationMs").asInt()).isEqualTo(8000);
+        var job = await(ok(creator.request("POST", JOBS, request)).get("id").asText(), "succeeded");
+        var response = download(creator, job.get("outputAssetId").asText());
+        assertThat(response.statusCode()).isEqualTo(200);
+        var file = Files.write(dir.resolve("tail.mp4"), response.body());
+        var movie = DecodedExport.read(tools, file, 8);
+        movie.frame(1.9, "red", false);
+        movie.frame(2.1, "black", false);
+        movie.frame(6.4, "black", false);
+        movie.frame(6.6, "black", true);
+        movie.frame(7.9, "black", true);
+        assertThat(movie.amplitude(3, 660)).isLessThan(0.002);
+        assertThat(movie.amplitude(5, 660)).isBetween(0.060, 0.11);
+        assertThat(movie.amplitude(7.4, 660)).isLessThan(0.002);
+    }
+
+    @Test
     void downloadsSixtyAndFortyFiveSecondEditsWithTrimmedShotsMixFadesAndTimedCaptions(@TempDir Path dir)
             throws Exception {
         var tools = bean(FfmpegExecuteService.class).requireTools();
