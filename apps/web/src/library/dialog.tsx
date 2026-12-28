@@ -6,7 +6,14 @@ import { useProjects, type Project } from "../projects";
 import { errorText, request, useUser } from "../session";
 import { FolderPicker, PersonalButton, savedUrl } from "./personal";
 import { MediaDetail } from "./detail";
-import { generationUrl, type MediaItem, itemName } from "./history";
+import {
+  formatDurationClock,
+  generationUrl,
+  isComposedHistoryItem,
+  itemName,
+  permissionErrorText,
+  type MediaItem,
+} from "./history";
 import { assetUrl, mediaNames, uploadsKey, uploadsUrl } from "./upload";
 import { UploadButton } from "./uploadButton";
 import { CloseLibrary, PlacementButton } from "./placement";
@@ -165,8 +172,9 @@ function Browser({ projectId, projects, membership, generated, saved, usage }: L
     </div>
     <section key={scope + mediaType + folder} aria-label={title} className="min-h-0 flex-1 overflow-y-auto px-7 pb-7">
       {showSubjects && <SubjectGrid query={subjects} filtered={onlySubjects} />}
-      {history.isError && <div role="alert" className="flex items-center justify-center gap-3">
-        {errorText(history.error)}<Button onPress={() => void history.refetch()}>重新加载</Button>
+      {history.isError && <div role="alert" className="flex flex-wrap items-center justify-center gap-3 px-4 py-8 text-center text-sm">
+        <span>{generated ? permissionErrorText(history.error, "history") : errorText(history.error)}</span>
+        <Button size="sm" onPress={() => void history.refetch()}>重新加载</Button>
       </div>}
       {!onlySubjects && history.isPending && <p className="mt-20 text-center text-sm text-muted" role="status">正在读取{title}…</p>}
       {history.isSuccess && !records.length && (!showSubjects || (subjects.isSuccess && !subjectTotal)) && <div className="grid h-full place-content-center justify-items-center gap-3">
@@ -207,15 +215,34 @@ function MediaCard({ item, inspect, selected, toggle }: {
 }) {
   const name = itemName(item);
   const url = assetUrl(item.id);
+  const composed = "origin" in item && isComposedHistoryItem(item);
+  const durationBadge = item.mediaType === "video" ? formatDurationClock(item.durationMs) : "";
   return <article className="relative min-w-0">
     <Button variant="ghost" aria-label={"查看 " + name} onPress={inspect}
       className="block h-auto min-w-0 whitespace-normal p-0 w-full cursor-pointer rounded-xl text-left outline-offset-2 hover:opacity-85">
-      <span className={"grid aspect-[4/3] place-items-center overflow-hidden rounded-xl bg-default " +
+      <span className={"relative grid aspect-[4/3] place-items-center overflow-hidden rounded-xl bg-default " +
         (selected ? "ring-2 ring-foreground" : "ring-1 ring-border/60")}>
         {item.mediaType === "audio" ? <AudioLines size={36} /> : item.mediaType === "video"
-          ? <><video src={url + "/content"} preload="metadata" muted className="size-full min-h-0 object-cover" />
-            <Video className="absolute right-2 top-2 rounded-lg bg-surface p-1" /></>
+          ? <video src={url + "/content"} preload="metadata" muted className="size-full min-h-0 object-cover" />
           : <img loading="lazy" src={url + (item.hasThumbnail ? "/thumbnail" : "/raw")} alt="" className="size-full min-h-0 object-cover" />}
+        {(composed || item.mediaType === "video") && (
+          <span className="absolute top-2 right-2 flex items-center gap-1">
+            {composed && (
+              <span
+                aria-label="来源：合成"
+                className="rounded-md bg-surface/95 px-1.5 py-0.5 text-[11px] font-semibold text-foreground shadow-xs ring-1 ring-border"
+              >
+                合成
+              </span>
+            )}
+            {item.mediaType === "video" && <Video className="rounded-lg bg-surface p-1 text-foreground" />}
+          </span>
+        )}
+        {durationBadge && (
+          <span className="absolute right-2 bottom-2 rounded bg-black/75 px-1.5 py-0.5 text-[10.5px] tabular-nums text-white">
+            {durationBadge}
+          </span>
+        )}
       </span>
       <span title={name} className="mt-2 block truncate text-sm">{name}</span>
       <span className="block truncate text-xs text-muted">{"savedAt" in item ? item.folderName ?? "根目录" : item.projectName}</span>

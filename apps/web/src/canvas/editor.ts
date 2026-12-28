@@ -119,9 +119,10 @@ export function createEditor(files: ProjectFiles, path: string, snapshot: { docu
   }
 
   function openVideoEditor(nodeId: string) {
-    if (store.getState().document.nodes.some(node => node.id === nodeId && node.type === "videoEditorNode")) {
-      store.setState({ videoEditorId: nodeId });
+    if (!store.getState().document.nodes.some(node => node.id === nodeId && node.type === "videoEditorNode")) {
+      throw new Error("原剪辑器已不存在，请重新查找");
     }
+    store.setState({ videoEditorId: nodeId });
   }
 
   function closeVideoEditor() {
