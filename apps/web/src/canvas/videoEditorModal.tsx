@@ -612,7 +612,7 @@ export function VideoEditorModal({ onExportToCanvas, onReloadConflict }: VideoEd
           <Button
             size="sm"
             variant="primary"
-            isDisabled={currentDraft.videoClips.length === 0 || exportBusy}
+            isDisabled={currentDraft.videoClips.length === 0 || exportBusy || exportState.phase === "unconfirmed"}
             aria-label="导出成片到画布"
             onPress={handleExportClick}
           >
@@ -642,11 +642,15 @@ export function VideoEditorModal({ onExportToCanvas, onReloadConflict }: VideoEd
           </Button>
         </div>
       )}
-      {exportState.phase === "failed" && (
-        <div role="alert" aria-label="导出成片失败" className="flex shrink-0 items-center justify-between gap-3 border-b border-danger/40 bg-danger/10 px-4 py-2 text-xs text-foreground">
+      {(exportState.phase === "failed" || exportState.phase === "unconfirmed") && (
+        <div role="alert" aria-label={exportState.phase === "unconfirmed" ? "导出结果待确认" : "导出成片失败"} className="flex shrink-0 items-center justify-between gap-3 border-b border-danger/40 bg-danger/10 px-4 py-2 text-xs text-foreground">
           <div className="flex min-w-0 items-center gap-2">
             <AlertTriangle size={14} className="shrink-0 text-danger" />
-            <span className="truncate">导出失败：{exportState.error || "请重试"}（未新增视频节点或生成历史）</span>
+            <span className="truncate">
+              {exportState.phase === "unconfirmed"
+                ? exportState.statusMessage
+                : <>导出失败：{exportState.error || "请重试"}{exportState.jobId && "（未新增视频节点或生成历史）"}</>}
+            </span>
           </div>
           <div className="flex shrink-0 items-center gap-1.5">
             <Button

@@ -142,6 +142,64 @@ afterEach(() => {
 });
 
 describe("VideoEditorModal & VideoEditorCard 导出成片交互 (#119/#120)", () => {
+  it("服务器已交付但响应丢失时提示结果待确认，原请求重试只恢复同一份成片", async () => {
+    const { editor, wrap, appendServerComposedNode } = makeTestEditor();
+    editor.openVideoEditor("ed-1");
+    let revision: string;
+    mockRequest.mockImplementationOnce(async () => {
+      revision = appendServerComposedNode("out", "export");
+      throw new TypeError("Network Error");
+    }).mockImplementationOnce(async () => ({
+      id: "export", projectId: 1, status: "succeeded", outputAssetId: "asset",
+      result: {
+        assetId: "asset", exportedNodeId: "out", canvasPath: "ep1.json", canvasFileId: "canvas-1",
+        canvasRevision: revision, durationMs: 60000, width: 1280, height: 720, fps: 30, format: "mp4",
+      },
+    } satisfies CompositionJobView));
+
+    render(wrap(<VideoEditorModal />));
+    fireEvent.click(screen.getByRole("button", { name: "导出成片到画布" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).not.toMatch(/未新增|导出失败/);
+    expect(alert.getAttribute("aria-label")).toBe("导出结果待确认");
+    expect(alert.textContent).toContain("暂时无法确认导出结果");
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "导出成片到画布" }).disabled).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "重试导出" }));
+    await screen.findByRole("button", { name: "查看画布成片" });
+    expect(mockRequest).toHaveBeenCalledTimes(2);
+    const [first, retry] = mockRequest.mock.calls;
+    expect(first[0].headers["Idempotency-Key"]).toBeTruthy();
+    expect(retry[0].headers["Idempotency-Key"]).toBe(first[0].headers["Idempotency-Key"]);
+    expect(retry[0].data).toEqual(first[0].data);
+    expect(editor.store.getState().document.nodes.filter(isComposedVideo).map(n => n.id)).toEqual(["out"]);
+  });
+
+  it("任务轮询中断时画布卡片同样显示结果待确认，允许按原请求重试", async () => {
+    const { editor, wrap } = makeTestEditor();
+    const node = editor.store.getState().document.nodes.find(n => n.id === "ed-1")!;
+    mockRequest.mockResolvedValueOnce({ id: "running", projectId: 1, status: "running" } satisfies CompositionJobView)
+      .mockRejectedValueOnce(new TypeError("Network Error"));
+    render(wrap(<VideoEditorCard node={node} />));
+    fireEvent.click(screen.getByRole("button", { name: "导出成片到画布" }));
+    const alert = await screen.findByRole("alert", {}, { timeout: 3000 });
+    expect(alert.textContent).toContain("暂时无法确认导出结果");
+    expect(screen.getByRole("button", { name: "重试导出" })).toBeTruthy();
+    expect(mockRequest.mock.calls[1][0]).toMatchObject({ method: "GET", url: "/api/compositions/running" });
+  });
+
+  it("提交时服务端明确拒绝过期版本，保留冲突说明", async () => {
+    const { editor, wrap } = makeTestEditor();
+    editor.openVideoEditor("ed-1");
+    mockRequest.mockRejectedValueOnce(Object.assign(new Error("画布版本冲突"), {
+      isAxiosError: true, response: { status: 409 },
+    }));
+    render(wrap(<VideoEditorModal />));
+    fireEvent.click(screen.getByRole("button", { name: "导出成片到画布" }));
+    const alert = await screen.findByRole("alert", { name: "导出成片失败" });
+    expect(alert.textContent).toContain("画布版本冲突");
+    expect(alert.textContent).not.toContain("暂时无法确认");
+  });
+
   it("点击「导出成片到画布」展示排队/运行状态与「取消导出」，取消后零画布节点与零历史", async () => {
     const { editor, wrap } = makeTestEditor();
     editor.openVideoEditor("ed-1");
@@ -216,7 +274,8 @@ describe("VideoEditorModal & VideoEditorCard 导出成片交互 (#119/#120)", ()
     fireEvent.click(screen.getByRole("button", { name: "导出成片到画布" }));
 
     await waitFor(() => {
-      expect(screen.getByRole("alert").textContent).toContain("转码超时");
+      expect(screen.getByRole("alert", { name: "导出成片失败" }).textContent).toContain("转码超时");
+      expect(screen.getByRole("alert").textContent).toContain("未新增视频节点或生成历史");
       expect(screen.getByRole("button", { name: "重试导出" })).toBeTruthy();
     });
     expect(editor.store.getState().document.nodes.filter(n => isComposedVideo(n))).toHaveLength(0);

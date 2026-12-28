@@ -255,7 +255,7 @@ describe("videoEditorExport 契约与服务端权威重载 (#119/#120)", () => {
     ]);
   });
 
-  it("60s 导出 -> 裁剪到 45s -> 第二次导出失败后重试（复用同一幂等键）-> 通过服务端权威重载仅呈现 2 个独立视频节点", async () => {
+  it("60s 导出 -> 裁剪到 45s -> 第二次导出丢失回包后重试（复用同一幂等键）-> 通过服务端权威重载仅呈现 2 个独立视频节点", async () => {
     const { editor, appendServerComposedNode } = makeEditor(makeDoc(60));
     const submittedKeys: Array<{ header?: string; bodyKey?: string; durationMs?: number }> = [];
     let attempt = 0;
@@ -340,11 +340,11 @@ describe("videoEditorExport 契约与服务端权威重载 (#119/#120)", () => {
     }, true);
     expect((editor.store.getState().document.nodes.find(n => n.id === firstExport.id)?.data?.outputs as { video: { value: { durationMs: number } } }).video.value.durationMs).toBe(60000);
 
-    // 3. 第二次主动导出（45s），模拟响应丢失失败 -> 零新增节点、零历史失效
+    // 3. 第二次主动导出（45s）响应丢失，尚不确定服务端是否已交付。
     mockInvalidate.mockClear();
     await startVideoEditorExport(editor, "ed-1", { pollIntervalMs: 5 });
     state = getVideoEditorExportState(editor, "ed-1");
-    expect(state.phase).toBe("failed");
+    expect(state.phase).toBe("unconfirmed");
     expect(state.error).toContain("网络中断");
     expect(editor.store.getState().document.nodes.filter(n => isComposedVideo(n))).toHaveLength(1);
     expect(mockInvalidate).not.toHaveBeenCalled();

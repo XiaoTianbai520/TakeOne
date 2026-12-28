@@ -1,3 +1,4 @@
+import { isAxiosError } from "axios";
 import { createStore, useStore } from "zustand";
 import { errorText, queryClient, request, type AuthUser } from "../session";
 import type { CanvasEditor } from "./editor";
@@ -98,7 +99,7 @@ export type CompositionExportPayload = {
   idempotencyKey: string;
 };
 
-export type ExportPhase = "idle" | "submitting" | "queued" | "running" | "succeeded" | "failed" | "cancelled";
+export type ExportPhase = "idle" | "submitting" | "unconfirmed" | CompositionJobStatus;
 
 export type VideoEditorExportEntry = {
   phase: ExportPhase;
@@ -114,6 +115,7 @@ export type VideoEditorExportEntry = {
 };
 
 const IDLE_ENTRY: VideoEditorExportEntry = { phase: "idle", runToken: 0 };
+const UNCONFIRMED_MESSAGE = "暂时无法确认导出结果，请重试";
 const PENDING_RELOAD_MESSAGE = "成片已导出到画布，请先保存或刷新画布后查看";
 
 const RESOLUTION_DIMENSIONS: Record<ExportResolution, { width: number; height: number }> = {
@@ -450,9 +452,14 @@ async function runExportAttempt(
     }
   } catch (err) {
     if (controller.signal.aborted || !isCurrent()) return;
+    // 提交或轮询的回包丢失时，服务端仍可能已经交付。保留原请求以便按同一键重试。
+    const jobId = getEntry(key).jobId;
+    const status = isAxiosError(err) ? err.response?.status : undefined;
+    const rejected = !jobId && status !== undefined && status >= 400 && status < 500 && status !== 408;
     setEntry(key, {
-      phase: "failed",
-      jobId: getEntry(key).jobId,
+      phase: rejected ? "failed" : "unconfirmed",
+      statusMessage: rejected ? undefined : UNCONFIRMED_MESSAGE,
+      jobId,
       idempotencyKey: payload.idempotencyKey,
       payload,
       error: errorText(err),

@@ -178,9 +178,9 @@ export function VideoEditorCard({ node }: { node: CanvasNode }) {
             取消导出
           </Button>
         </div>
-      ) : exportState.phase === "failed" ? (
+      ) : exportState.phase === "failed" || exportState.phase === "unconfirmed" ? (
         <div role="alert" className="flex items-center justify-between gap-2 rounded-lg border border-danger/40 bg-danger/10 px-2 py-1.5 text-[11px] text-foreground">
-          <span className="truncate">{exportState.error || "导出失败"}</span>
+          <span>{exportState.statusMessage || exportState.error || "导出失败"}</span>
           <Button size="sm" variant="primary" aria-label="重试导出" onPress={() => void retryVideoEditorExport(editor, node.id)}>
             重试导出
           </Button>
