@@ -9,6 +9,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.toonflow.server.service.workspace.ProjectAccessService;
+import com.toonflow.server.service.workspacefile.CanvasMedia;
 import com.toonflow.server.service.workspacefile.WorkspaceFileRepository;
 import com.toonflow.server.service.workspacefile.WorkspaceFileService;
 import java.io.IOException;
@@ -147,12 +148,13 @@ public class GenerationHistoryService {
                 projects.authorize(item.projectId(), userId).canManage());
         if ("composed".equals(item.origin())) {
             var empty = new Snapshot(null, null, mapper.createObjectNode(), null, List.of(), false);
-            return new Detail(item, empty, canDelete, anchors(userId, item.projectId(), metadata));
+            return new Detail(item, empty, canDelete, anchors(userId, item, metadata));
         }
         return new Detail(item, snapshot(userId, item.id(), item.version(), metadata), canDelete, null);
     }
 
-    private Anchors anchors(long userId, long project, String metadata) {
+    private Anchors anchors(long userId, Item item, String metadata) {
+        long project = item.projectId();
         // 定位既不依赖旧路径，也不能把同名替代画布或新放入的副本当作原视频。
         var unavailable = new Anchors(null, null, null, null, false, false);
         if (metadata == null) return unavailable;
@@ -169,13 +171,27 @@ public class GenerationHistoryService {
             boolean locate = nodes.valueStream().anyMatch(node -> video.equals(node.path("id").textValue())
                     && "videoNode".equals(node.path("type").textValue())
                     && "composed".equals(node.at("/data/origin").textValue())
-                    && meta.path("jobId").asText("").equals(node.at("/data/exportJobId").textValue()));
+                    && meta.path("jobId").asText("").equals(node.at("/data/exportJobId").textValue())
+                    && holdsVideo(item, fileId, node.at("/data/outputs/video/value/url").asText("")));
             boolean edit = nodes.valueStream().anyMatch(node -> editor.equals(node.path("id").textValue())
                     && "videoEditorNode".equals(node.path("type").textValue()));
             return new Anchors(file.logicalPath(), fileId, locate ? video : null, edit ? editor : null, locate, edit);
         } catch (IOException invalid) {
             return unavailable;
         }
+    }
+
+    private boolean holdsVideo(Item item, String fileId, String path) {
+        if (!path.startsWith(CanvasMedia.PREFIX)) return false;
+        return Boolean.TRUE.equals(jdbc.queryForObject("""
+                SELECT EXISTS (
+                    SELECT 1 FROM canvas_media m JOIN asset_item a ON a.object_key=m.object_key
+                    WHERE m.file_id=:file AND m.media_id=:media AND m.composed AND m.undo_until IS NULL
+                      AND a.id=:asset AND a.scope='project' AND a.project_id=:project
+                      AND a.origin='composed' AND a.status='ready' AND a.deleted_at IS NULL
+                )
+                """, Map.of("file", fileId, "media", path.substring(CanvasMedia.PREFIX.length()),
+                        "asset", item.id(), "project", item.projectId()), Boolean.class));
     }
 
     Snapshot snapshot(long userId, String id, long version, String metadata) {

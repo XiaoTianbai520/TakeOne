@@ -17,6 +17,8 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -130,12 +132,28 @@ class ExportIntegrationTest extends AbstractServerIntegrationTest {
     }
 
     private HttpResponse<byte[]> download(TestHttp viewer, String assetId) throws Exception {
+        return download(viewer, assetId, null);
+    }
+
+    private HttpResponse<byte[]> download(TestHttp viewer, String assetId, String range) throws Exception {
         String url = "http://127.0.0.1:" + port + "/api/asset-library/assets/" + assetId + "/raw";
         var request = HttpRequest.newBuilder(URI.create(url))
-                .header("Cookie", "takeOneSession=" + viewer.cookie()).GET().build();
+                .header("Cookie", "takeOneSession=" + viewer.cookie()).GET();
+        if (range != null) request.header("Range", range);
         try (var http = HttpClient.newHttpClient()) {
-            return http.send(request, HttpResponse.BodyHandlers.ofByteArray());
+            return http.send(request.build(), HttpResponse.BodyHandlers.ofByteArray());
         }
+    }
+
+    private void checkRange(TestHttp viewer, String id, byte[] original, String range, int start, int end) throws Exception {
+        var response = download(viewer, id, range);
+        assertThat(response.statusCode()).as(range).isEqualTo(206);
+        assertThat(response.headers().firstValue("Accept-Ranges")).contains("bytes");
+        assertThat(response.headers().firstValue("Content-Type")).contains("video/mp4");
+        assertThat(response.headers().firstValue("Content-Range"))
+                .contains("bytes " + start + "-" + end + "/" + original.length);
+        assertThat(response.headers().firstValueAsLong("Content-Length")).hasValue(end - start + 1);
+        assertThat(response.body()).isEqualTo(Arrays.copyOfRange(original, start, end + 1));
     }
 
     @Test
@@ -243,6 +261,7 @@ class ExportIntegrationTest extends AbstractServerIntegrationTest {
         var second = ExportCanvas.generated(creator, userId(creator), pid, bean(AssetRepository.class),
                 bean(ObjectStorage.class), task, 1, media.video("blue", 8, 0), 8000);
         var canvas = ExportCanvas.create(creator, pid).connect(first, second);
+        canvas.draft().withObjectProperty("exportSettings").put("resolution", "720P").put("fps", 25);
         ((ObjectNode) canvas.document().at("/nodes/1/data")).putObject("outputs").putObject("video")
                 .put("dataType", "VIDEO").set("value", second);
         var changed = canvas.save();
@@ -251,6 +270,10 @@ class ExportIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(creator.request("POST", JOBS, forged).status()).isEqualTo(400);
         var job = await(ok(creator.request("POST", JOBS, changed.request())).get("id").asText(), "succeeded");
         assertThat(job.at("/result/durationMs").asLong()).isEqualTo(5000);
+        var movie = DecodedExport.read(bean(FfmpegExecuteService.class).requireTools(), Files.write(dir.resolve("adopted.mp4"),
+                download(creator, job.get("outputAssetId").asText()).body()), 5);
+        movie.frame(2.2, "red", false);
+        assertThat(movie.amplitude(2, 440)).isGreaterThan(0.06);
         String base = "/api/asset-library/generation-history";
         String page = base + "?mediaType=video&size=1&projectId=" + pid;
         var generated = ok(creator.request("GET", page + "&origin=generated&page=1", null));
@@ -269,6 +292,40 @@ class ExportIntegrationTest extends AbstractServerIntegrationTest {
     }
 
     @Test
+    void locatingAnExportRequiresItsOwnHeldVideoAndDoesNotDependOnTheEditor() throws Exception {
+        var canvas = ExportCanvas.create(creator, project, red);
+        var history = "/api/asset-library/generation-history/";
+        var paths = new ArrayList<String>();
+        for (int duration : List.of(1, 2)) {
+            ((ObjectNode) canvas.draft().at("/videoClips/0")).put("trimEndSec", duration);
+            var submission = ok(creator.request("POST", JOBS, canvas.save().request()));
+            var job = await(submission.path("id").asText(), "succeeded");
+            paths.add(history + job.get("outputAssetId").asText());
+            canvas = ExportCanvas.open(creator, project, canvas.path());
+        }
+        // 保留节点和导出标记，手动换成第二份成片，旧结果必须停止指向这段不同的视频。
+        var original = (ObjectNode) canvas.document().at("/nodes/2/data/outputs/video");
+        original.set("value", canvas.document().at("/nodes/3/data/outputs/video/value"));
+        canvas = canvas.save();
+        var stale = ok(creator.request("GET", paths.getFirst(), null));
+        assertThat(stale.path("canLocateOnCanvas").asBoolean(true)).isFalse();
+        assertThat(stale.path("exportedNodeId").asText("")).isEmpty();
+        assertThat(stale.path("canOpenEditor").asBoolean()).isTrue();
+        assertThat(stale.path("sourceEditorNodeId").asText()).isEqualTo("cut");
+
+        String secondId = canvas.document().at("/nodes/3/id").asText();
+        canvas.document().withArray("nodes").remove(0);
+        canvas.document().withArray("edges").removeAll();
+        canvas.save();
+        var second = ok(creator.request("GET", paths.getLast(), null));
+        assertThat(second.path("canLocateOnCanvas").asBoolean()).isTrue();
+        assertThat(second.path("exportedNodeId").asText()).isEqualTo(secondId);
+        assertThat(second.path("canvasFileId").asText()).isEqualTo(canvas.fileId());
+        assertThat(second.path("canOpenEditor").asBoolean(true)).isFalse();
+        assertThat(second.path("sourceEditorNodeId").asText("")).isEmpty();
+    }
+
+    @Test
     void locatingCopyingAndSavingDoNotRestoreTheTimelineAndRevocationLeavesOnlyThePersonalCopy() throws Exception {
         var member = registerNamed("partner", "Export-Test-119!");
         var partner = (TestHttp) member[0];
@@ -284,6 +341,18 @@ class ExportIntegrationTest extends AbstractServerIntegrationTest {
         String asset = "/api/asset-library/assets/" + id;
         var video = download(partner, id);
         assertThat(video.statusCode()).isEqualTo(200);
+        assertThat(video.headers().firstValue("Content-Disposition").orElseThrow()).contains("inline", "filename", ".mp4");
+        int size = video.body().length;
+        int start = size / 2;
+        checkRange(partner, id, video.body(), "bytes=" + start + "-" + (start + 511), start, start + 511);
+        checkRange(partner, id, video.body(), "bytes=-160", size - 160, size - 1);
+        checkRange(partner, id, video.body(), "bytes=" + (size - 128) + "-", size - 128, size - 1);
+        for (String invalid : List.of("bytes=" + size + "-", "bytes=200-150", "bytes=1-10,20-25")) {
+            var response = download(partner, id, invalid);
+            assertThat(response.statusCode()).isEqualTo(416);
+            assertThat(response.headers().firstValue("Content-Range")).contains("bytes */" + size);
+            assertThat(response.body()).isEmpty();
+        }
         var info = ok(partner.request("GET", detail, null));
         assertThat(info.get("canDelete").booleanValue()).isFalse();
         assertThat(partner.request("POST", asset + "/delete-confirmation", null).status()).isIn(403, 404);
@@ -321,6 +390,9 @@ class ExportIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(partner.request("GET", JOBS + "/" + job.get("id").asText(), null).status()).isIn(403, 404);
         assertThat(partner.request("POST", JOBS, request).status()).isIn(403, 404);
         assertThat(download(partner, id).statusCode()).isIn(403, 404);
+        var forbidden = download(partner, id, "bytes=128-256");
+        assertThat(forbidden.statusCode()).isIn(403, 404);
+        assertThat(forbidden.headers().firstValue("Content-Range")).isEmpty();
         var personalInfo = ok(partner.request("GET", saved + "/" + personal, null));
         assertThat(personalInfo.path("origin").asText()).isEqualTo("composed");
         assertThat(personalInfo.path("fps").asInt()).isEqualTo(24);
@@ -333,6 +405,7 @@ class ExportIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(creator.request("GET", detail, null).status()).isEqualTo(404);
         assertThat(download(creator, id).statusCode()).isEqualTo(404);
         assertThat(download(partner, personal).body()).isEqualTo(video.body());
+        checkRange(partner, personal, video.body(), "bytes=-512", size - 512, size - 1);
         assertThat(logicalWorkspaceBytes(project, userId(creator), url)).isEqualTo(video.body());
         assertThat(ok(creator.request("POST", JOBS, request)).path("replayed").booleanValue()).isTrue();
         assertThat(creator.request("GET", detail, null).status()).isEqualTo(404);

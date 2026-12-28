@@ -1156,7 +1156,9 @@ public class AssetLibraryService {
     }
 
     /** 同源读取的原件句柄；调用方负责关闭 {@link RawContent#stream()}。 */
-    public record RawContent(String id, String displayName, String mimeType, long sizeBytes, InputStream stream) {
+    public record RawContent(String displayName, PersonalSubjectService.Preview part) {
+        public String mimeType() { return part.mimeType(); }
+        public InputStream stream() { return part.stream(); }
     }
 
     /**
@@ -1166,16 +1168,31 @@ public class AssetLibraryService {
      * CORS，因此不向浏览器暴露预签名地址，而由后端逐次鉴权后中转。</p>
      */
     public RawContent openRaw(long userId, String rawId) {
-        ResolvedObject resolved = resolveReadable(userId, rawId);
-        AssetRow row = resolved.asset();
+        return openRaw(userId, rawId, null);
+    }
+
+    public RawContent openRaw(long userId, String rawId, String range) {
+        // 每次拖动播放都先查实时权限，再解析 Range，未授权者也不能从 416 推断文件大小。
+        var row = resolveReadable(userId, rawId).asset();
+        PersonalSubjectService.Preview part;
         try {
-            InputStream stream = storage.open(row.objectKey());
-            // #24 同源原件读取（画布拖入、播放、助手读取）是真实使用。
-            touchAssetLastUsed(userId, row.id());
-            return new RawContent(row.id(), row.displayName(), row.mimeType(), row.sizeBytes(), stream);
+            part = PersonalSubjectService.Preview.open(storage, row.objectKey(), row.sizeBytes(), row.mimeType(), range);
         } catch (RuntimeException exception) {
             throw storageFailure(exception);
         }
+        if (part.stream() != null) {
+            try {
+                touchAssetLastUsed(userId, row.id());
+            } catch (RuntimeException failure) {
+                try {
+                    part.stream().close();
+                } catch (IOException close) {
+                    failure.addSuppressed(close);
+                }
+                throw failure;
+            }
+        }
+        return new RawContent(row.displayName(), part);
     }
 
     public ObjectStorage.PresignedUrl presignDerivedGet(long userId, String rawId, String kind) {
