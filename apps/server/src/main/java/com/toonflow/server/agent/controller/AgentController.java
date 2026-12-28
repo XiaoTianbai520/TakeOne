@@ -105,6 +105,9 @@ public class AgentController {
         }
 
         JsonNode attachments = body.get("attachments");
+        if (attachments != null && !attachments.isNull() && (!attachments.isArray() || attachments.size() > 20)) {
+            throw new BusinessException(400, "最多可附加 20 项内容", null);
+        }
         JsonNode mentions = body.get("mentions");
         JsonNode canvas = body.get("canvas");
 

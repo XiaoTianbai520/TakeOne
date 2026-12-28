@@ -456,6 +456,19 @@ public class WorkspaceFileService {
     public record Script(long projectId, String path, String fileId, String revision, String nodeId, String text) {}
     public record ScriptCreated(String fileId, String revision, String canvasRevision) {}
 
+    /** 先锁成员及画布，正文读写、选段复制和分享确认在调用方事务内完成。 */
+    FileRow lockCanvas(TextSource.Canvas canvas, long userId) {
+        long pid = projects.authorize(canvas.projectId(), userId).projectId();
+        projects.lockMembership(pid, userId);
+        media.lockFile(canvas.fileId(), pid, canvas.path(), null);
+        return requireReadVersion(pid, canvas.path(), canvas.fileId(), canvas.revision());
+    }
+
+    TextSnapshotView lockedText(long pid, String path, long userId, String fileId, String revision) throws IOException {
+        repo.lockScript(pid, path).orElseThrow(TextSource::conflict);
+        return readSnapshot(pid, path, null, userId, fileId, revision);
+    }
+
     /** 第一次写正文和建立节点引用共享画布锁和事务，任一步失败都会回滚新对象。 */
     public ScriptCreated createScript(Script request, long userId) {
         long pid = projects.authorize(request.projectId(), userId).projectId();
@@ -481,7 +494,7 @@ public class WorkspaceFileService {
         });
     }
 
-    private com.fasterxml.jackson.databind.node.ObjectNode canvasDocument(FileRow source) {
+    com.fasterxml.jackson.databind.node.ObjectNode canvasDocument(FileRow source) {
         byte[] bytes = storageCall(() -> storage.readAll(source.objectKey(), MAX_WRITE_BYTES));
         return CanvasMedia.requireDocument(media.parse(bytes));
     }
@@ -1122,6 +1135,16 @@ public class WorkspaceFileService {
             cleanupObject(objectKey);
             throw storageFailure(failure);
         }
+    }
+
+    /** 仅供私人附件仓库使用，业务记录鉴权后才能打开对象。 */
+    void putAttachment(String key, byte[] bytes) {
+        putObject(key, bytes, "text/markdown");
+        cleanupOnOuterRollback(key);
+    }
+
+    byte[] readAttachment(String key) {
+        return storageCall(() -> storage.readAll(key, MAX_SNAPSHOT_BYTES));
     }
 
     // 画布放入等外层事务可能在文件写入成功后回滚，不能留下本次写入的无主对象。

@@ -1,0 +1,329 @@
+package com.toonflow.server.workspace;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.toonflow.server.support.AbstractServerIntegrationTest;
+import com.toonflow.server.support.TestHttp;
+import java.nio.charset.StandardCharsets;
+import java.util.Map;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+
+class CanvasTextIntegrationTest extends AbstractServerIntegrationTest {
+    private static final String API = "/api/workspaces/text/";
+    private static final ObjectMapper JSON = new ObjectMapper();
+    private static final String FIRST = "# 第一章\n" + "原稿".repeat(500_000) + "\n";
+    private static final String LAST = "# 终章\n归来🌙\n";
+    private static final String BOOK = FIRST + LAST;
+    private static final String CANVAS = """
+            {"toonflowCanvas":true,"viewport":{"x":0,"y":0,"zoom":1},"nodes":[
+             {"id":"story","type":"textNode","position":{"x":0,"y":0},"data":{"label":"小说"}}],"edges":[]}
+            """;
+    private TestHttp author;
+    private TestHttp editor;
+    private String editorName;
+
+    @BeforeAll
+    void members() throws Exception {
+        assertThat(storageConfigured()).isTrue();
+        author = register("text_author", "Text-Pass-123🎬");
+        var second = registerNamed("text_editor", "Text-Pass-123🎬");
+        editor = (TestHttp) second[0];
+        editorName = (String) second[1];
+    }
+
+    private long project() throws Exception {
+        var project = author.request("POST", "/api/workspaces/projects", Map.of("name", "长篇" + System.nanoTime()));
+        assertThat(project.status()).as(project.raw()).isEqualTo(200);
+        long id = project.data().path("id").asLong();
+        var added = author.request("POST", "/api/workspaces/projects/" + id + "/members",
+                Map.of("username", editorName, "role", "editor"));
+        assertThat(added.status()).as(added.raw()).isEqualTo(200);
+        return id;
+    }
+
+    private ObjectNode canvas(long project, String path) throws Exception {
+        var result = author.putBytes("/api/workspaces/files/write?projectId=" + project + "&path=" + path,
+                CANVAS.getBytes(StandardCharsets.UTF_8));
+        assertThat(result.status()).as(result.raw()).isEqualTo(200);
+        return JSON.createObjectNode().put("projectId", project).put("path", path)
+                .put("fileId", result.dataText("id")).put("revision", result.dataText("revision"));
+    }
+
+    private ObjectNode post(TestHttp who, String endpoint, Object request) throws Exception {
+        var result = who.request("POST", API + endpoint, request);
+        assertThat(result.status()).as("%s: %.300s", endpoint, result.raw()).isEqualTo(200);
+        return (ObjectNode) result.data();
+    }
+
+    @Test
+    void canvasAndDeliveryOpenTheSameMillionCharacterBody() throws Exception {
+        var canvas = canvas(project(), "book.json");
+        var delivery = post(author, "save", Map.of("canvas", canvas, "nodeId", "story", "text", BOOK));
+        assertThat(delivery.path("kind").asText()).isEqualTo("canvasText");
+        assertThat(delivery.path("fileId").asText()).isNotBlank().isNotEqualTo(canvas.path("fileId").asText());
+        assertThat(delivery.at("/canvas/revision").asText()).isEqualTo("2");
+        var opened = post(editor, "read", delivery);
+        assertThat(opened.get("text").textValue()).isEqualTo(BOOK);
+        var selected = delivery.deepCopy();
+        selected.putObject("range").put("start", FIRST.length()).put("end", BOOK.length());
+        assertThat(post(author, "read", selected).get("text").textValue()).isEqualTo(LAST);
+    }
+
+    @Test
+    void staleOrReplacedDeliveryCannotOverwriteTheCoauthorsSelection() throws Exception {
+        long project = project();
+        var canvas = canvas(project, "draft.json");
+        var first = post(author, "save", Map.of("canvas", canvas, "nodeId", "story", "text", "序🌙尾"));
+        var edit = first.deepCopy().put("text", "星");
+        edit.remove("kind");
+        edit.putObject("range").put("start", 1).put("end", 3);
+        var saved = post(editor, "save", edit);
+        assertThat(saved.path("fileId")).isEqualTo(first.get("fileId"));
+        assertThat(saved.path("revision").asText()).isEqualTo("2");
+        var stale = author.request("POST", API + "save", edit.put("text", "旧稿"));
+        assertThat(stale.status()).isEqualTo(409);
+        assertThat(stale.errorCode()).isEqualTo("FILE_VERSION_CONFLICT");
+        first.remove("revision");
+        assertThat(post(author, "read", first).path("text").asText()).isEqualTo("序星尾");
+
+        var forged = saved.deepCopy().put("nodeId", "other");
+        assertThat(editor.request("POST", API + "read", forged).status()).isEqualTo(409);
+        assertThat(author.request("DELETE", "/api/workspaces/files/remove",
+                Map.of("projectId", project, "path", "draft.json")).status()).isEqualTo(200);
+        canvas(project, "draft.json");
+        assertThat(author.request("POST", API + "read", saved).status()).isEqualTo(409);
+        edit.put("revision", "2");
+        assertThat(author.request("POST", API + "save", edit).status()).isEqualTo(409);
+    }
+
+    private ObjectNode upload(String name, String mimeType, String text) {
+        return JSON.createObjectNode().put("fileName", name).put("mimeType", mimeType)
+                .put("base64", java.util.Base64.getEncoder().encodeToString(text.getBytes(StandardCharsets.UTF_8)));
+    }
+
+    private void rejectOtherDocuments(String endpoint, ObjectNode base) throws Exception {
+        for (var input : java.util.List.of(upload("书稿.txt", "text/markdown", "正文"),
+                upload("书稿.md", "application/pdf", "正文"), upload("书稿.md", "text/markdown", "%PDF-1.5"),
+                upload("书稿.md", "text/plain", "PK\u0003\u0004binary"), upload("../书稿.md", "text/markdown", "正文"))) {
+            var refused = author.request("POST", API + endpoint, input.setAll(base));
+            assertThat(refused.status()).isEqualTo(400);
+            assertThat(refused.raw()).contains("Markdown");
+        }
+    }
+
+    @Test
+    void importingMarkdownRetainsTheOriginalIndependentlyOfTheEditableNode() throws Exception {
+        long id = project();
+        var target = JSON.createObjectNode();
+        target.set("canvas", canvas(id, "import.json"));
+        target.putObject("position").put("x", 3).put("y", 4);
+        rejectOtherDocuments("import", target);
+        var result = post(author, "import", upload("小说.md", "text/markdown", BOOK).setAll(target));
+        var source = (ObjectNode) result.get("source");
+        assertThat(post(editor, "read", source).path("text").asText()).isEqualTo(BOOK);
+        var save = source.deepCopy().put("text", "改写");
+        save.remove("kind");
+        post(editor, "save", save);
+        var original = result.get("original");
+        var originalRead = author.request("GET", "/api/workspaces/files/read?projectId=" + id + "&snapshot=true&path="
+                + original.path("path").asText() + "&expectedFileId=" + original.path("fileId").asText()
+                + "&expectedRevision=" + original.path("revision").asText(), null);
+        assertThat(originalRead.dataText("text")).isEqualTo(BOOK);
+        var savedCanvas = author.request("GET", "/api/workspaces/files/read?projectId=" + id
+                + "&snapshot=true&path=import.json", null);
+        assertThat(JSON.readTree(savedCanvas.dataText("text")).at("/nodes/1/data/label").asText()).isEqualTo("小说 1");
+    }
+
+    private ObjectNode privateBook(long project) throws Exception {
+        return post(author, "attachments", upload("私人长篇.md", "text/markdown", BOOK).put("projectId", project));
+    }
+
+    private ObjectNode lastChapter(ObjectNode source) {
+        var selected = source.deepCopy();
+        selected.putObject("range").put("start", FIRST.length()).put("end", BOOK.length());
+        return selected;
+    }
+
+    @Test
+    void privateMarkdownIsOnlyReadableByItsOwnerOutsideProjectFilesAndSearch() throws Exception {
+        long id = project();
+        rejectOtherDocuments("attachments", JSON.createObjectNode().put("projectId", id));
+        var source = privateBook(id);
+        assertThat(source.path("kind").asText()).isEqualTo("privateMarkdown");
+        assertThat(source.path("attachmentId").asText()).isNotBlank();
+        assertThat(source.has("path")).isFalse();
+        assertThat(post(author, "read", lastChapter(source)).path("text").asText()).isEqualTo(LAST);
+        assertThat(editor.request("POST", API + "read", source).status()).isEqualTo(404);
+        assertThat(author.request("POST", API + "read", source.deepCopy().put("revision", "2")).status()).isEqualTo(409);
+        var bad = lastChapter(source);
+        ((ObjectNode) bad.get("range")).put("end", BOOK.length() - 2);
+        assertThat(author.request("POST", API + "read", bad).status()).isEqualTo(400);
+        var guessed = source.deepCopy().put("projectId", project());
+        assertThat(author.request("POST", API + "read", guessed).status()).isEqualTo(404);
+        var search = editor.request("GET", "/api/workspaces/files/search?projectId=" + id + "&q=.md", null);
+        assertThat(search.status()).isEqualTo(200);
+        assertThat(search.data()).isEmpty();
+        var stats = author.request("GET", "/api/workspaces/files/stats?projectId=" + id, null);
+        assertThat(stats.data().path("files").asInt(-1)).isZero();
+    }
+
+    private ObjectNode transfer(JsonNode source, JsonNode target, String label) {
+        var request = JSON.createObjectNode().put("label", label);
+        request.set("source", source);
+        request.set("canvas", target);
+        request.putObject("position").put("x", 90).put("y", 50);
+        return request;
+    }
+
+    private Map<String, Object> confirm(JsonNode plan) {
+        return Map.of("token", plan.path("token").asText(), "confirm", true);
+    }
+
+    @Test
+    void onlyTheOwnerCanConfirmTheExactChapterAndItsAudienceOnce() throws Exception {
+        long id = project();
+        var target = canvas(id, "shared.json");
+        var original = privateBook(id);
+        var request = transfer(lastChapter(original), target, "尾声");
+        assertThat(editor.request("POST", API + "share/prepare", request).status()).isEqualTo(404);
+        assertThat(author.request("POST", API + "share/prepare",
+                transfer(original.deepCopy().put("revision", "2"), target, "伪造")).status()).isEqualTo(409);
+        var first = post(author, "share/prepare", request);
+        assertThat(first.path("members").findValuesAsText("username")).contains(editorName);
+        assertThat(first.path("text").asText()).isEqualTo(LAST);
+        assertThat(first.path("projectName").asText()).startsWith("长篇");
+        assertThat(first.path("expiresAt").asText()).isNotBlank();
+        assertThat(author.request("POST", API + "share/cancel",
+                Map.of("token", first.get("token"))).status()).isEqualTo(200);
+        assertThat(author.request("POST", API + "share/confirm", confirm(first)).status()).isEqualTo(409);
+
+        var plan = post(author, "share/prepare", request);
+        assertThat(editor.request("POST", API + "share/confirm", confirm(plan)).status()).isEqualTo(409);
+        assertThat(author.request("POST", API + "share/confirm",
+                Map.of("token", plan.get("token"), "confirm", false)).status()).isEqualTo(400);
+        assertThat(author.request("POST", API + "share/confirm",
+                Map.of("token", plan.get("token"), "confirm", true, "source", original)).status()).isEqualTo(400);
+        var copy = post(author, "share/confirm", confirm(plan));
+        assertThat(post(editor, "read", copy).path("text").asText()).isEqualTo(LAST);
+        assertThat(author.request("POST", API + "share/confirm", confirm(plan)).status()).isEqualTo(409);
+        assertThat(editor.request("POST", API + "read", original).status()).isEqualTo(404);
+        var visible = editor.request("GET", "/api/workspaces/files/read?projectId=" + id
+                + "&path=shared.json&snapshot=true", null);
+        assertThat(visible.dataText("text")).contains("尾声").doesNotContain("私人长篇", "originalPath",
+                original.path("attachmentId").asText(), "第一章");
+        assertThat(JSON.readTree(visible.dataText("text")).path("nodes")).hasSize(2);
+        assertThat(editor.request("GET", "/api/workspaces/files/stats?projectId=" + id, null)
+                .data().path("files").asInt()).isEqualTo(2);
+    }
+
+    private void removeEditor(long project) throws Exception {
+        var removed = author.request("DELETE", "/api/workspaces/projects/" + project + "/members/" + userId(editor), null);
+        assertThat(removed.status()).as(removed.raw()).isEqualTo(200);
+    }
+
+    @Test
+    void copyingBetweenCanvasesRequiresConfirmationAcrossProjectsAndRechecksBothSides() throws Exception {
+        long from = project();
+        long to = project();
+        var source = post(author, "save", Map.of("canvas", canvas(from, "long.json"), "nodeId", "story", "text", BOOK));
+        var target = canvas(to, "target.json");
+        var request = transfer(lastChapter(source), target, "尾声");
+        assertThat(editor.request("POST", API + "copy", request).status()).isEqualTo(409);
+        assertThat(author.request("POST", API + "copy", transfer(privateBook(to), target, "私人")).status()).isEqualTo(409);
+        var byEditor = post(editor, "share/prepare", request);
+        var byAuthor = post(author, "share/prepare", request);
+        removeEditor(from);
+        assertThat(editor.request("POST", API + "share/confirm", confirm(byEditor)).status()).isEqualTo(403);
+        assertThat(editor.request("POST", API + "read", source).status()).isEqualTo(403);
+        removeEditor(to);
+        assertThat(author.request("POST", API + "share/confirm", confirm(byAuthor)).status()).isEqualTo(409);
+
+        var targetInProject = canvas(from, "second.json");
+        var chapter = post(author, "copy", transfer(lastChapter(source), targetInProject, "尾声"));
+        assertThat(chapter.get("fileId")).isNotEqualTo(source.get("fileId"));
+        assertThat(post(author, "read", chapter).path("text").asText()).isEqualTo(LAST);
+        var book = post(author, "copy", transfer(source, chapter.get("canvas"), "小说"));
+        assertThat(post(author, "read", book).path("text").asText()).isEqualTo(BOOK);
+
+        var beforeRevision = post(author, "share/prepare", request);
+        var save = source.deepCopy().put("text", "作者改稿");
+        save.remove("kind");
+        post(author, "save", save);
+        assertThat(author.request("POST", API + "share/confirm", confirm(beforeRevision)).status()).isEqualTo(409);
+        assertThat(post(author, "read", book).path("text").asText()).isEqualTo(BOOK);
+        assertThat(author.request("GET", "/api/workspaces/files/stats?projectId=" + to, null)
+                .data().path("files").asInt()).isEqualTo(1);
+    }
+
+    @Test
+    void duplicateRebindsImportedTextAndOriginalWithoutSharingTheSourceNode() throws Exception {
+        long project = project();
+        var canvas = canvas(project, "source.json");
+        var request = upload("分镜.md", "text/markdown", LAST);
+        request.set("canvas", canvas);
+        request.putObject("position").put("x", 1).put("y", 2);
+        var imported = post(author, "import", request);
+        var source = imported.get("source");
+        assertThat(author.request("POST", API + "duplicate", Map.of("canvas", canvas, "target", "bad.json"))
+                .status()).isEqualTo(409);
+        var copy = post(editor, "duplicate", Map.of("canvas", source.get("canvas"), "target", "copy.json"));
+        assertThat(copy.path("fileId")).isNotEqualTo(canvas.get("fileId"));
+        assertThat(copy.path("revision").asText()).isEqualTo("1");
+        var document = editor.request("GET", "/api/workspaces/files/read?projectId=" + project
+                + "&snapshot=true&path=copy.json", null);
+        var copied = JSON.readTree(document.dataText("text")).at("/nodes/1");
+        assertThat(copied.get("id")).isNotEqualTo(source.get("nodeId"));
+        String path = copied.at("/data/originalPath").asText();
+        assertThat(path).isNotBlank().isNotEqualTo(imported.at("/original/path").asText());
+        var original = editor.request("GET", "/api/workspaces/files/read?projectId=" + project
+                + "&snapshot=true&path=" + path, null);
+        assertThat(original.dataText("fileId")).isNotEqualTo(imported.at("/original/fileId").asText());
+        assertThat(original.dataText("text")).isEqualTo(LAST);
+        var body = post(author, "read", Map.of("kind", "canvasText", "canvas", copy, "nodeId", copied.get("id")));
+        assertThat(body.at("/source/fileId")).isNotEqualTo(source.get("fileId"));
+        assertThat(body.get("text").asText()).isEqualTo(LAST);
+        assertThat(author.request("DELETE", "/api/workspaces/files/remove", Map.of("projectId", project,
+                "path", "source.json")).status()).isEqualTo(200);
+        assertThat(post(editor, "read", body.get("source")).path("text").asText()).isEqualTo(LAST);
+    }
+
+    @Test
+    void acceptedSizeUsesDecodedMarkdownBytesAndPreservesTheLastCharacter() throws Exception {
+        long id = project();
+        int limit = 20 * 1024 * 1024;
+        var source = post(author, "attachments", upload("边界.md", "text/markdown",
+                "a".repeat(limit - 3) + "终").put("projectId", id));
+        source.putObject("range").put("start", limit - 3).put("end", limit - 2);
+        assertThat(post(author, "read", source).path("text").asText()).isEqualTo("终");
+        var bigger = author.request("POST", API + "attachments",
+                upload("过大.md", "text/markdown", "b".repeat(limit + 1)).put("projectId", id));
+        assertThat(bigger.status()).isEqualTo(413);
+    }
+
+    @Test
+    void sharingRejectsOffsetsThatWouldBeRoundedOrImplicitlyConverted() throws Exception {
+        long id = project();
+        var canvas = canvas(id, "scope.json");
+        var source = post(author, "attachments", upload("选段.md", "text/markdown", "0123456789")
+                .put("projectId", id));
+        for (Object invalid : java.util.List.of(0.75, "1", true, -1, 2, Integer.MAX_VALUE + 1L)) {
+            var selected = source.deepCopy();
+            selected.set("range", JSON.valueToTree(Map.of("start", invalid, "end", 2)));
+            var refused = author.request("POST", API + "share/prepare", transfer(selected, canvas, "选段"));
+            assertThat(refused.status()).as("start=%s", invalid).isEqualTo(400);
+        }
+        var valid = source.deepCopy();
+        valid.putObject("range").put("start", 1).put("end", 2);
+        var plan = post(author, "share/prepare", transfer(valid, canvas, "范围"));
+        assertThat(plan.path("text").asText()).isEqualTo("1");
+        post(editor, "save", Map.of("canvas", canvas, "nodeId", "story", "text", "协作者稿"));
+        assertThat(author.request("POST", API + "share/confirm", confirm(plan)).status()).isEqualTo(409);
+        var state = editor.request("GET", "/api/workspaces/files/read?projectId=" + id
+                + "&path=scope.json&snapshot=true", null);
+        assertThat(JSON.readTree(state.dataText("text")).path("nodes")).hasSize(1);
+    }
+}
