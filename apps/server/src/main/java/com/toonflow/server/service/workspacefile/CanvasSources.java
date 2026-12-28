@@ -100,6 +100,21 @@ final class CanvasSources {
                 verified.put(path, new Generated(rs.getString(2), rs.getString(3), rs.getInt(4), rs.getString(5), rs.getObject(6, Long.class)));
             }
         });
+        // 历史或交付路径移除后，已由本画布采用的候选仍然可读。只有已验证并持有的同一产物才可以沿用。
+        if (verified.size() < paths.size()) {
+            jdbc.query("""
+                    SELECT m.timeline_output_url, a.id, a.generation_task_id, a.generation_output_index,
+                           m.mime_type, m.duration_ms
+                    FROM canvas_media m JOIN workspace_file c ON c.id=m.file_id
+                    JOIN asset_item a ON a.project_id=c.project_id AND a.id=m.media_id AND a.sha256=m.sha256
+                    WHERE m.file_id=:canvas AND c.deleted_at IS NULL AND m.timeline_output_url IN (:paths)
+                      AND a.origin='generated' AND (m.undo_until IS NULL OR m.undo_until>now())
+                    ORDER BY m.media_id FOR SHARE OF m
+                    """, Map.of("canvas", fileId, "paths", paths), rs -> {
+                verified.putIfAbsent(rs.getString(1), new Generated(rs.getString(2), rs.getString(3),
+                        rs.getInt(4), rs.getString(5), rs.getObject(6, Long.class)));
+            });
+        }
         for (var group : groups) {
             String task = null;
             int index = -1;

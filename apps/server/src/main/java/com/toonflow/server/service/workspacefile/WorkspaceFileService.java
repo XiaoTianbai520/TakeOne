@@ -491,7 +491,6 @@ public class WorkspaceFileService {
         String name = WorkspacePaths.nameOf(p);
         String mimeType = WorkspaceFileKinds.mimeType(name);
         String kind = WorkspaceFileKinds.detect(name, mimeType, bytes);
-        String sha = sha256(bytes);
         requireNoFileAncestor(pid, p);
         Optional<FileRow> existing = repo.findFile(pid, p);
         boolean targetIsDir = existing.isEmpty() && dirExists(pid, p);
@@ -511,7 +510,8 @@ public class WorkspaceFileService {
                 throw conflictFor(p, current);
             }
             try {
-                return tryUpdate(current, pid, p, userId, bytes, sha, kind, mimeType, encoding);
+                bytes = prepareDraft(bytes, kind, current, encoding, expectedFileId != null && expected != null);
+                return tryUpdate(current, pid, p, userId, bytes, sha256(bytes), kind, mimeType, encoding);
             } catch (StaleWrite stale) {
                 throw conflict(pid, p);
             } catch (FileStorageFailure failure) {
@@ -523,7 +523,8 @@ public class WorkspaceFileService {
                 throw new BusinessException(409, "目标路径已存在", Map.of("code", "EEXIST", "path", p));
             }
             try {
-                return tryCreate(pid, p, userId, bytes, sha, kind, mimeType, encoding);
+                bytes = prepareDraft(bytes, kind, null, encoding, true);
+                return tryCreate(pid, p, userId, bytes, sha256(bytes), kind, mimeType, encoding);
             } catch (PathExistsRace race) {
                 throw new BusinessException(409, "目标路径已存在", Map.of("code", "EEXIST", "path", p));
             } catch (FileStorageFailure failure) {
@@ -536,10 +537,11 @@ public class WorkspaceFileService {
         for (int attempt = 0; attempt < UNCONDITIONAL_WRITE_ATTEMPTS; attempt++) {
             Optional<FileRow> current = repo.findFile(pid, p);
             try {
+                byte[] prepared = prepareDraft(bytes, kind, current.orElse(null), encoding, false);
                 if (current.isEmpty()) {
-                    return tryCreate(pid, p, userId, bytes, sha, kind, mimeType, encoding);
+                    return tryCreate(pid, p, userId, prepared, sha256(prepared), kind, mimeType, encoding);
                 }
-                return tryUpdate(current.get(), pid, p, userId, bytes, sha, kind, mimeType, encoding);
+                return tryUpdate(current.get(), pid, p, userId, prepared, sha256(prepared), kind, mimeType, encoding);
             } catch (PathExistsRace race) {
                 // 并发创建竞争失败：重新读取当前版本后按乐观更新重试。
             } catch (StaleWrite stale) {
@@ -549,6 +551,21 @@ public class WorkspaceFileService {
             }
         }
         throw new BusinessException(409, "文件正被并发写入，请重试", Map.of("code", "FILE_VERSION_CONFLICT", "path", p));
+    }
+
+    private byte[] prepareDraft(byte[] bytes, String kind, FileRow current, String encoding, boolean bound) {
+        var document = "canvas".equals(kind) ? CanvasMedia.requireDocument(media.parse(bytes)) : null;
+        boolean editing = document != null && document.get("nodes").valueStream().anyMatch(
+                node -> CanvasConnections.EDITOR.equals(node.path("type").textValue()));
+        if (!editing && bound) return bytes;
+        var previous = current != null && "canvas".equals(current.kind()) ? canvasDocument(current) : null;
+        if (!bound && CanvasDraft.initialized(previous)) throw conflictFor(current.logicalPath(), current);
+        if (!editing) return bytes;
+        CanvasDraft.prepare(document, previous);
+        if (current != null && !bound && CanvasDraft.initialized(document)) throw conflictFor(current.logicalPath(), current);
+        byte[] prepared = WorkspaceTextCodec.encode(document.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8), encoding);
+        if (prepared.length > MAX_WRITE_BYTES) throw tooLarge();
+        return prepared;
     }
 
     /** 创建新文件：先 PUT 不可变对象，再在单事务内插入 file(revision=1) 与 revision 历史；失败清理本次对象。 */

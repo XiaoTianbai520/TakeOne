@@ -8,6 +8,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.toonflow.server.common.BusinessException;
 import com.toonflow.server.service.asset.AssetRepository.AssetRow;
 import com.toonflow.server.service.workspace.ProjectAccessService;
+import com.toonflow.server.service.workspacefile.CanvasConnections;
 import com.toonflow.server.service.workspacefile.CanvasMedia;
 import com.toonflow.server.service.workspacefile.CanvasSubjects;
 import com.toonflow.server.service.workspacefile.FileWriteResult;
@@ -33,7 +34,7 @@ public class CanvasPlacementService {
     public record SavedSubject(UUID id, long version, String targetId) implements AssetDtos.StrictAssetRequest {}
     public record Request(long projectId, String path, boolean create, String expectedFileId, String expectedRevision,
             String idempotencyKey, List<Source> sources, SubjectPlacement subjectEdit, SavedSubject savedSubject,
-            GenerationReferences.Selection reference, Source draft)
+            GenerationReferences.Selection reference, Source draft, String editorId)
             implements AssetDtos.StrictAssetRequest {}
     public record Plan(String token, String projectName, String path, int memberCount, boolean sharing,
             List<String> names, List<String> references, List<String> members) {}
@@ -80,6 +81,8 @@ public class CanvasPlacementService {
                 || request.sources().isEmpty() != (request.savedSubject() != null || request.reference() != null || request.draft() != null)
                 || request.draft() != null && (request.savedSubject() != null || request.reference() != null || request.subjectEdit() != null)
                 || request.reference() != null && (request.savedSubject() != null || request.subjectEdit() != null)
+                || request.editorId() != null && (request.editorId().isBlank() || request.create()
+                    || request.sources().isEmpty() || request.subjectEdit() != null)
                 || request.create() && (request.expectedRevision() != null || request.expectedFileId() != null)
                 || !request.create() && (request.expectedFileId() == null || request.expectedRevision() == null)) {
             throw invalid("请指定有效的目标画布、操作标识和 1–100 份素材");
@@ -104,6 +107,10 @@ public class CanvasPlacementService {
             if (!file.id().equals(request.expectedFileId()) || !(request.expectedRevision().equals(file.revision())
                     || request.expectedRevision().equals(file.sha256()))) throw conflict("画布已变更，请重新选择");
             target = file.id();
+            if (request.editorId() != null) {
+                var snapshot = files.readSnapshot(project, path, null, user, target, request.expectedRevision());
+                CanvasConnections.editorInputs(mapper.readTree(snapshot.text()), request.editorId());
+            }
         }
         jdbc.update("""
                 INSERT INTO canvas_placement(token, user_id, project_id, operation_key, request_json,
@@ -209,6 +216,7 @@ public class CanvasPlacementService {
             library.authorizeAssetRead(row, user);
             if (row.version() != source.version()) throw conflict("原件已更新，请刷新后重新选择");
             if (!List.of("image", "video", "audio").contains(row.mediaType())) throw invalid("仅支持图片、视频和音频");
+            if (request.editorId() != null && "image".equals(row.mediaType())) throw invalid("剪辑器只接受视频和音频");
             rows.add(row);
         }
         return rows;
@@ -262,11 +270,17 @@ public class CanvasPlacementService {
         if (!Double.isFinite(x) || !Double.isFinite(y) || Math.abs(x) > 1e12 || Math.abs(y) > 1e12) {
             throw invalid("画布视角超出范围");
         }
-        if (subject != null) {
-            x = subject.at("/position/x").asDouble() - 352;
-            y = subject.at("/position/y").asDouble();
+        JsonNode anchor = subject;
+        if (request.editorId() != null) {
+            CanvasConnections.editorInputs(document, request.editorId());
+            anchor = nodes.valueStream().filter(n -> request.editorId().equals(n.path("id").textValue()))
+                    .findFirst().orElseThrow();
+        }
+        if (anchor != null) {
+            x = anchor.at("/position/x").asDouble() - 352;
+            y = anchor.at("/position/y").asDouble();
             if (!Double.isFinite(x) || !Double.isFinite(y) || Math.abs(x) > 1e12 || Math.abs(y) > 1e12) {
-                throw invalid("主体位置超出范围");
+                throw invalid("目标节点位置超出范围");
             }
         }
         if (draft != null) draft.append(fileId, document, names, ids, x, y, referencePlacement);
@@ -301,7 +315,7 @@ public class CanvasPlacementService {
                     ? media.holdComposed(fileId, source.objectKey(), source.mimeType(), source.sizeBytes(), source.sha256(), source.durationMs())
                     : media.hold(fileId, source.objectKey(), source.mimeType(), source.sizeBytes(), source.sha256(), source.durationMs());
             while (occupied(nodes, x, y)) {
-                if (subject == null) x += 336;
+                if (request.editorId() == null && subject == null) x += 336;
                 else y += 400;
             }
             ObjectNode node = nodes.addObject().put("id", id).put("type", type + "Node");
@@ -311,6 +325,11 @@ public class CanvasPlacementService {
             var value = data.putObject("outputs").putObject(type).put("dataType", type.toUpperCase(Locale.ROOT))
                     .putObject("value").put("url", url).put("mimeType", source.mimeType());
             if (source.durationMs() != null) value.put("durationMs", source.durationMs());
+            if (request.editorId() != null) {
+                document.withArray("edges").addObject().put("id", UUID.randomUUID().toString())
+                        .put("source", id).put("sourceHandle", type)
+                        .put("target", request.editorId()).put("targetHandle", "in");
+            }
             ids.add(id);
         }
         if (subject != null) edit.attach(document, subject, ids);
