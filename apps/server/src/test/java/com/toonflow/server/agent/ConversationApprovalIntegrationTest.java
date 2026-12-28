@@ -210,6 +210,15 @@ class ConversationApprovalIntegrationTest extends AbstractServerIntegrationTest 
     }
 
     @Test
+    void autonomousThreeShotInstructionFromTheClientDispatchesOnlyTheApprovedMedia() throws Exception {
+        try (var run = new Conversation("自主生成三个镜头", Map.of("approvalMode", "autonomous"))) {
+            run.next("done");
+            assertThat(submitted).extracting(request -> request.path("prompt").textValue())
+                    .containsExactly("月台", "站牌", "末班车");
+        }
+    }
+
+    @Test
     void autonomousGenerationCannotExceedTheCreatorsInstruction() throws Exception {
         for (String instruction : List.of("请取消生成图片", "这次先修改生成视频的提示词", "请生成一份分镜脚本",
                 "暂时不需要生成图片", "请只生成配音", "请委派生成视频", "把「生成图片」四个字加在说明里")) {

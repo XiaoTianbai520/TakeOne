@@ -14,13 +14,14 @@ record GenerationIntent(Set<String> types, Set<String> shotNumbers) {
     private static final Pattern RETRY = Pattern.compile(
             "再(?:试|跑|来)(?:一次|一遍|一镜)(?:[吧啦！!。 ]*)$|(?i:\\btry again[.! ]*$)");
     private static final Pattern ACTION = Pattern.compile(
-            "(?:^|[，,。！!\\s]|并|然后)(?:请|帮我|麻烦|给我|帮忙|现在|直接|只|仅|委派|重新|继续|再|先|自动|立即)*"
+            "(?:^|[，,。！!\\s]|并|然后)(?:请|帮我|麻烦|给我|帮忙|现在|直接|只|仅|委派|重新|继续|再|先|自动|自主|立即)*+"
                     + "(生成(?!的|了|过|失败|节点|设置|模型|参数|结果|次数|按钮|工具)|生图|出图|绘制|画一|画出|重试|重新跑|制作|做|创建|配音)"
                     + "|(?i:\\b(generate|draw|render|retry)\\b)");
     private static final Pattern IMAGE = Pattern.compile("图片|图像|插图|画面|张图|幅图|出图|生图|绘制|画一|画出|(?i:\\b(?:images?|draw|pictures?)\\b)");
     private static final Pattern VIDEO = Pattern.compile("视频|动画|(?i:\\bvideos?\\b)");
     private static final Pattern AUDIO = Pattern.compile("音频|配音|语音|音效|音乐|(?i:\\b(?:audio|voice|music)\\b)");
-    private static final Pattern NUMBER = Pattern.compile("(?:第\\s*([0-9零〇一二两三四五六七八九十]+)\\s*镜|镜号\\s*([0-9]+))");
+    private static final Pattern NUMBER = Pattern.compile(
+            "(?:第\\s*([0-9零〇一二两三四五六七八九十百千]+)\\s*镜|镜号\\s*([0-9零〇一二两三四五六七八九十百千]+))");
 
     static GenerationIntent parse(String text, Set<String> previousTypes) {
         if (DISCUSSION.matcher(text).find()) return NONE;
@@ -44,8 +45,18 @@ record GenerationIntent(Set<String> types, Set<String> shotNumbers) {
     }
 
     private static String normalize(String number) {
-        if (number.matches("[一二两三四五六七八九十]")) {
-            return String.valueOf("零一二三四五六七八九十".indexOf(number.replace('两', '二')));
+        String digits = "零一二三四五六七八九";
+        if (number.matches("[零〇一二两三四五六七八九十百千]+")) {
+            int sum = 0, part = 0;
+            for (char c : number.replace('两', '二').replace('〇', '零').toCharArray()) {
+                int unit = switch (c) { case '十' -> 10; case '百' -> 100; case '千' -> 1000; default -> 0; };
+                if (unit == 0) part = 10 * part + digits.indexOf(c);
+                else {
+                    sum += Math.max(1, part) * unit;
+                    part = 0;
+                }
+            }
+            return Integer.toString(sum + part);
         }
         return number.replaceFirst("^0+(?=\\d)", "");
     }
