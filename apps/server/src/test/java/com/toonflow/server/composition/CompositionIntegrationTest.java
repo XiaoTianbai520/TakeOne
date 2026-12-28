@@ -900,7 +900,9 @@ class CompositionIntegrationTest extends AbstractServerIntegrationTest {
                 assertThat(JSON.readTree(restricted.cancelComposition(jobId)).path("status").asInt()).isEqualTo(403);
             }
             for (String instruction : List.of("只编排，不要导出", "只剪辑", "解释如何导出成片", "重试生成图片",
-                    "提示词写成「导出成片」", "暂时别导出", "请不要合成视频", "Don't export the cut")) {
+                    "提示词写成「导出成片」", "暂时别导出", "请不要合成视频", "Don't export the cut",
+                    "请导出图片", "导出 Markdown", "导出字幕文件", "重试导出音频", "把对白导出", "导出视频的首帧",
+                    "导出视频设置", "把“导出成片”写到文案中", "仅整理时间轴", "导出 照片")) {
                 var policy = ConversationPolicy.forMessage(() -> "autonomous", "execute", instruction,
                         new CompletableFuture<>(), () -> {});
                 var denied = AgentToolContext.builder(aliceId, workspace).projectId(projectId).policy(policy)
