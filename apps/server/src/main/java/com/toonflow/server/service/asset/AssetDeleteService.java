@@ -134,6 +134,7 @@ public class AssetDeleteService {
 
     private static String notice(AssetRow row) {
         String effect = "personal".equals(row.scope()) ? "只移除「我保存的」中的这份个人副本。"
+                : "composed".equals(row.origin()) ? "本项目所有成员都将失去这条合成历史，画布和个人副本保留。"
                 : "generated".equals(row.origin()) ? "本项目所有成员都将失去这条生成历史和随附快照。"
                 : row.privateUpload() ? "只移除「我上传的」中的这条上传记录。"
                 : "upload".equals(row.origin()) ? "移除你的上传记录，本项目所有成员将无法再访问这份共享原件。"
@@ -450,7 +451,7 @@ public class AssetDeleteService {
     static boolean canDeleteProjectItem(String origin, long creator, long userId, boolean canManage) {
         return switch (origin) {
             case "upload" -> creator == userId;
-            case "generated" -> creator == userId || canManage;
+            case "generated", "composed" -> creator == userId || canManage;
             default -> true;
         };
     }

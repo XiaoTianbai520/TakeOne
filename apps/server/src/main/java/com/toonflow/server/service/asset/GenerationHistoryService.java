@@ -9,6 +9,9 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.toonflow.server.service.workspace.ProjectAccessService;
+import com.toonflow.server.service.workspacefile.WorkspaceFileRepository;
+import com.toonflow.server.service.workspacefile.WorkspaceFileService;
+import java.io.IOException;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
@@ -28,23 +31,30 @@ public class GenerationHistoryService {
              JOIN workspace_project_member m ON m.project_id = a.project_id AND m.user_id = :userId
              JOIN workspace_project p ON p.id = m.project_id
              LEFT JOIN sys_user usr ON usr.id = a.created_by
-             WHERE a.scope = 'project' AND a.origin = 'generated' AND a.status = 'ready'
+             WHERE a.scope = 'project' AND (a.origin = 'generated' OR (a.origin = 'composed' AND a.media_type = 'video'))
+               AND NOT a.private_upload AND a.status = 'ready'
                AND a.generated_at IS NOT NULL AND a.generation_output_index IS NOT NULL
                AND a.deleted_at IS NULL AND a.media_type IN ('image', 'video', 'audio')
             """;
     private static final String SELECT = """
             SELECT a.id, a.version, a.project_id, p.name, usr.username, a.generated_at,
                 a.display_name, a.media_type, a.mime_type, a.duration_ms, (a.thumbnail_key IS NOT NULL) AS thumbnail,
-                (a.generation_metadata->>'taskSource' = 'agent') AS assistant
+                (a.generation_metadata->>'taskSource' = 'agent') AS assistant, a.origin, a.width, a.height, a.size_bytes,
+                CASE WHEN a.origin='composed' THEN (a.generation_metadata->>'fps')::int END AS fps,
+                CASE WHEN a.origin='composed' THEN a.generation_metadata->>'format' END AS format
             """;
 
     public record Item(String id, long version, long projectId, String projectName, String creator, boolean assistant,
-            String generatedAt, String displayName, String mediaType, String mimeType, Long durationMs, boolean hasThumbnail) {
+            String generatedAt, String displayName, String mediaType, String mimeType, Long durationMs, boolean hasThumbnail,
+            String origin, Integer width, Integer height, Integer fps, String format, long sizeBytes, String exportedAt) {
     }
 
     public record Snapshot(String originalPrompt, String modelLabel, JsonNode parameters,
             JsonNode mentions, List<GenerationReferences.Reference> references, boolean canRestore) {}
-    public record Detail(@JsonUnwrapped Item item, @JsonUnwrapped Snapshot snapshot, boolean canDelete) {}
+    public record Anchors(String canvasPath, String canvasFileId, String exportedNodeId, String sourceEditorNodeId,
+                          boolean canLocateOnCanvas, boolean canOpenEditor) {}
+    public record Detail(@JsonUnwrapped Item item, @JsonUnwrapped Snapshot snapshot, boolean canDelete,
+                         @JsonUnwrapped Anchors anchors) {}
 
     public record Page(List<Item> items, long total, int page, int size) {
     }
@@ -53,15 +63,22 @@ public class GenerationHistoryService {
             rs.getString("id"), rs.getLong("version"), rs.getLong("project_id"), rs.getString("name"),
             rs.getString("username"), rs.getBoolean("assistant"),
             rs.getObject("generated_at", OffsetDateTime.class).toString(), rs.getString("display_name"),
-            rs.getString("media_type"), rs.getString("mime_type"), rs.getObject("duration_ms", Long.class), rs.getBoolean("thumbnail"));
+            rs.getString("media_type"), rs.getString("mime_type"), rs.getObject("duration_ms", Long.class), rs.getBoolean("thumbnail"),
+            rs.getString("origin"), rs.getObject("width", Integer.class), rs.getObject("height", Integer.class),
+            rs.getObject("fps", Integer.class), rs.getString("format"), rs.getLong("size_bytes"),
+            "composed".equals(rs.getString("origin")) ? rs.getObject("generated_at", OffsetDateTime.class).toString() : null);
 
     private final NamedParameterJdbcTemplate jdbc;
     private final ProjectAccessService projects;
     private final ObjectMapper mapper;
     private final GenerationReferences references;
+    private final WorkspaceFileRepository documents;
+    private final WorkspaceFileService files;
 
     public GenerationHistoryService(NamedParameterJdbcTemplate jdbc, ProjectAccessService projects, ObjectMapper mapper,
-            GenerationReferences references) {
+            GenerationReferences references, WorkspaceFileRepository documents, WorkspaceFileService files) {
+        this.documents = documents;
+        this.files = files;
         this.references = references;
         this.jdbc = jdbc;
         this.projects = projects;
@@ -119,9 +136,39 @@ public class GenerationHistoryService {
     }
 
     private Detail detail(long userId, Item item, String metadata, long creatorId) {
-        boolean canDelete = AssetDeleteService.canDeleteProjectItem("generated", creatorId, userId,
+        boolean canDelete = AssetDeleteService.canDeleteProjectItem(item.origin(), creatorId, userId,
                 projects.authorize(item.projectId(), userId).canManage());
-        return new Detail(item, snapshot(userId, item.id(), item.version(), metadata), canDelete);
+        if ("composed".equals(item.origin())) {
+            var empty = new Snapshot(null, null, mapper.createObjectNode(), null, List.of(), false);
+            return new Detail(item, empty, canDelete, anchors(userId, item.projectId(), metadata));
+        }
+        return new Detail(item, snapshot(userId, item.id(), item.version(), metadata), canDelete, null);
+    }
+
+    private Anchors anchors(long userId, long project, String metadata) {
+        // 定位既不依赖旧路径，也不能把同名替代画布或新放入的副本当作原视频。
+        var unavailable = new Anchors(null, null, null, null, false, false);
+        if (metadata == null) return unavailable;
+        try {
+            var meta = mapper.readTree(metadata);
+            String fileId = meta.path("canvasFileId").asText("");
+            var file = documents.findFileById(fileId).filter(row -> row.projectId() == project
+                    && "canvas".equals(row.kind())).orElse(null);
+            if (file == null) return unavailable;
+            var opened = files.readSnapshot(project, file.logicalPath(), null, userId, fileId, null);
+            String video = meta.path("exportedNodeId").asText("");
+            String editor = meta.path("sourceEditorNodeId").asText("");
+            var nodes = mapper.readTree(opened.text()).path("nodes");
+            boolean locate = nodes.valueStream().anyMatch(node -> video.equals(node.path("id").textValue())
+                    && "videoNode".equals(node.path("type").textValue())
+                    && "composed".equals(node.at("/data/origin").textValue())
+                    && meta.path("jobId").asText("").equals(node.at("/data/exportJobId").textValue()));
+            boolean edit = nodes.valueStream().anyMatch(node -> editor.equals(node.path("id").textValue())
+                    && "videoEditorNode".equals(node.path("type").textValue()));
+            return new Anchors(file.logicalPath(), fileId, locate ? video : null, edit ? editor : null, locate, edit);
+        } catch (IOException invalid) {
+            return unavailable;
+        }
     }
 
     Snapshot snapshot(long userId, String id, long version, String metadata) {
