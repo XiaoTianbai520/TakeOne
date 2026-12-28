@@ -1,5 +1,6 @@
 package com.toonflow.server.service.workspacefile;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.toonflow.server.common.BusinessException;
 import com.toonflow.server.service.workspace.ProjectAccessService;
 import com.toonflow.server.service.workspace.ProjectAccess;
@@ -502,11 +503,17 @@ public class WorkspaceFileService {
             throw conflictFor(current.logicalPath(), current);
         }
         if (!editing) return bytes;
-        media.completeTimelineDurations(pid, current == null ? null : current.id(), document);
-        CanvasDraft.prepare(document, previous, media.emptyUndo(current == null ? null : current.id()));
+        prepareTimeline(pid, current == null ? null : current.id(), document, previous);
         byte[] prepared = WorkspaceTextCodec.encode(document.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8), encoding);
         if (prepared.length > MAX_WRITE_BYTES) throw tooLarge();
         return prepared;
+    }
+
+    /** 仅在内存中推导保存时的时间轴。批量生成也对已确认的画布和实际产物使用相同规则。 */
+    public void prepareTimeline(long projectId, String fileId, JsonNode document, JsonNode previous) {
+        if (!CanvasDraft.hasEditor(document)) return;
+        media.completeTimelineDurations(projectId, fileId, document);
+        CanvasDraft.prepare(document, previous, media.emptyUndo(fileId));
     }
 
     /** 创建新文件：先 PUT 不可变对象，再在单事务内插入 file(revision=1) 与 revision 历史；失败清理本次对象。 */
