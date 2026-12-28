@@ -177,7 +177,9 @@ public final class GenerationAuthorizationGate {
     }
 
     public MediaGenerationTask submit(Authorization authorization, MediaTaskService tasks, Shot shot) {
-        if (!authorization.shots().contains(shot)) throw new IllegalStateException("镜头未经授权");
+        if (!authorization.path().equals(context.initialCanvasId()) || !authorization.shots().contains(shot)) {
+            throw new IllegalStateException("镜头未经授权");
+        }
         requireSubmission(authorization);
         var target = new MediaTaskService.CanvasTarget(authorization.path(), authorization.fileId(),
                 authorization.revision(), shot.nodeId());

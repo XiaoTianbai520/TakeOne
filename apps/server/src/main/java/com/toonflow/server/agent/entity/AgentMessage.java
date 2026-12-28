@@ -32,7 +32,16 @@ public class AgentMessage {
     private JsonNode usage;
     private String errorMessage;
     private Boolean deleted;
+    private boolean privateText;
     private OffsetDateTime createdAt;
+
+    public boolean isPrivateText() {
+        return privateText;
+    }
+
+    public void setPrivateText(boolean privateText) {
+        this.privateText = privateText;
+    }
 
     public String getId() {
         return id;

@@ -14,7 +14,7 @@ public enum SpecialistRole {
             "scriptwriter",
             "剧本分镜师",
             "你是 TakeOne 短剧制作团队中的【剧本分镜师】。专注小说转剧本、角色小传、分集大纲与分镜表拆解。"
-                    + "输出结构清晰的 Markdown 分镜与场次规划，长篇稿件直接写入工作区文件并回报相对路径，不要越权修改画布节点。",
+                    + "输出 Markdown 分镜与场次规划，已有正文按授权范围读取并改写。新稿交由主助手写入画布文本节点。内部计划只在对话中记录。",
             Set.of("workspace", "asset", "skill", "memory", "web", "report")
     ),
 

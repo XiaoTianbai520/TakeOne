@@ -26,6 +26,10 @@ public final class CanvasMentions {
         return OUTPUTS.get(source.path("type").asText(""));
     }
 
+    static boolean accepts(String target, String output) {
+        return INPUTS.getOrDefault(target, Set.of()).contains(output);
+    }
+
     public static Map<String, JsonNode> validate(JsonNode document) {
         return validate(document, () -> null);
     }
@@ -40,6 +44,7 @@ public final class CanvasMentions {
             nodes.put(id, node);
             if (node.path("data").has("mentions") || node.path("data").has("fileInputs")) inputs.put(id, new HashMap<>());
         }
+        CanvasConnections.validate(document, nodes);
         if (inputs.isEmpty()) return nodes;
         for (var edge : document.path("edges")) {
             var incoming = inputs.get(edge.path("target").textValue());

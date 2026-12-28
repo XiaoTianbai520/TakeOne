@@ -18,12 +18,14 @@ import com.toonflow.server.agent.tools.AgentToolContext;
 import com.toonflow.server.agent.tools.AgentToolkitAssembler;
 import com.toonflow.server.agent.tools.CanvasToolkit;
 import com.toonflow.server.agent.tools.ConversationPolicy;
+import com.toonflow.server.agent.tools.CanvasTextToolkit;
 import com.toonflow.server.common.BusinessException;
 import com.toonflow.server.proxy.UserStreamRegistry;
 import com.toonflow.server.service.asset.AssetDtos;
 import com.toonflow.server.service.asset.AssetLibraryService;
 import com.toonflow.server.service.skill.SkillService;
 import com.toonflow.server.service.workspacefile.WorkspaceFileService;
+import com.toonflow.server.service.workspacefile.CanvasTextService;
 import com.toonflow.server.service.workspace.ProjectAccess;
 import io.agentscope.core.ReActAgent;
 import io.agentscope.core.agent.Event;
@@ -82,6 +84,7 @@ public class AgentExecutionService {
     private final SkillService skillService;
     private final AssetLibraryService assetLibraryService;
     private final WorkspaceFileService workspaceFileService;
+    private final CanvasTextService texts;
     private final ObjectMapper objectMapper;
     private record Conversation(long userId, long projectId, String file) {}
     private record ActiveRun(String id, Runnable cancel) {}
@@ -106,6 +109,7 @@ public class AgentExecutionService {
             SkillService skillService,
             AssetLibraryService assetLibraryService,
             WorkspaceFileService workspaceFileService,
+            CanvasTextService texts,
             ObjectMapper objectMapper) {
         this.modelFactory = modelFactory;
         this.sessionService = sessionService;
@@ -117,6 +121,7 @@ public class AgentExecutionService {
         this.skillService = skillService;
         this.assetLibraryService = assetLibraryService;
         this.workspaceFileService = workspaceFileService;
+        this.texts = texts;
         this.objectMapper = objectMapper;
     }
 
@@ -132,15 +137,25 @@ public class AgentExecutionService {
                 userId, request.providerId(), request.modelId(), request.thinkingLevel());
 
         String sessionFile = request.sessionFile();
-        List<AgentMessage> existingHistory;
+        List<AgentMessage> existingHistory = sessionFile == null || sessionFile.isBlank() ? List.of()
+                : sessionService.loadHistory(userId, projectId, sessionFile);
+        AgentMessage anchor = request.resendFrom() == null ? null : findUserAnchor(existingHistory, request.resendFrom());
+        if (request.resendFrom() != null && anchor == null) {
+            throw new BusinessException(400, "消息不在当前对话中，请重新打开对话", null);
+        }
+        var attachments = anchor == null ? request.attachments() : anchor.getAttachments();
+        var history = anchor == null ? existingHistory : existingHistory.subList(0, existingHistory.indexOf(anchor));
+        var reading = ConversationText.resolve(userId, projectId, history, attachments,
+                anchor != null && anchor.isPrivateText(), texts, objectMapper);
+        String instruction = anchor == null ? request.prompt() : anchor.getContent();
+        Msg currentUserMsg = buildUserMsg(userId, projectId, instruction,
+                attachments, anchor == null ? request.mentions() : anchor.getMentions(), reading);
+        List<Msg> priorHistoryMsgs = buildHistoryMsgs(reading.history());
         if (sessionFile == null || sessionFile.isBlank()) {
             AgentSessionService.SessionDetail created = sessionService.create(
                     userId, projectId, workspaceDir, null, null,
                     request.providerId(), request.modelId(), request.thinkingLevel());
             sessionFile = created.file();
-            existingHistory = List.of();
-        } else {
-            existingHistory = sessionService.loadHistory(userId, projectId, sessionFile);
         }
 
         String resolvedSessionFile = sessionFile;
@@ -216,34 +231,20 @@ public class AgentExecutionService {
                     "running", request.providerId(), request.modelId(), request.thinkingLevel(), null);
 
             // 3. 记录用户消息（或复用 resendFrom 锚点）
-            Msg currentUserMsg;
-            String instruction = request.prompt();
-            List<Msg> priorHistoryMsgs;
-            if (request.resendFrom() != null) {
-                AgentMessage anchor = findUserAnchor(existingHistory, request.resendFrom());
-                if (anchor == null) {
-                    throw new BusinessException(400, "消息不在当前对话中，请重新打开对话", null);
-                }
+            if (anchor != null) {
                 userMessageId = anchor.getId();
-                instruction = anchor.getContent();
-                priorHistoryMsgs = buildHistoryMsgsBefore(existingHistory, anchor.getSeq());
-                currentUserMsg = buildUserMsg(userId, projectId, anchor.getContent(), anchor.getAttachments(),
-                        anchor.getMentions());
             } else {
                 AgentMessage persistedUser = sessionService.appendMessage(userId, projectId, resolvedSessionFile,
                         new AgentSessionService.AppendMessageCommand(
                                 null, "user", null, request.prompt(), null,
                                 request.attachments(), request.mentions(), null, null, null,
-                                request.providerId(), request.modelId(), request.thinkingLevel()));
+                                request.providerId(), request.modelId(), request.thinkingLevel()), reading.privateDiscussion());
                 userMessageId = persistedUser.getId();
                 emitter.emitUserMessage(
                         userMessageId,
                         request.prompt(),
                         toListOrNull(request.attachments()),
                         toListOrNull(request.mentions()));
-                priorHistoryMsgs = buildHistoryMsgs(existingHistory);
-                currentUserMsg = buildUserMsg(userId, projectId, request.prompt(), request.attachments(),
-                        request.mentions());
             }
 
             // 4. 打开画布与提问反向 RPC 会话并组装领域 Toolkit
@@ -273,8 +274,8 @@ public class AgentExecutionService {
             AgentToolContext toolContext = AgentToolContext.builder(userId, workspaceDir)
                     .policy(policy)
                     .projectId(projectId)
-                    .readOnly(false)
-                    .memoryEnabled(true)
+                    .readOnly(reading.privateDiscussion())
+                    .memoryEnabled(!reading.privateDiscussion())
                     .initialCanvasId(initialCanvasId)
                     .searchGrant(request.searchGrant())
                     .canvasSession(canvasSession)
@@ -282,7 +283,11 @@ public class AgentExecutionService {
                     .activeToolCallIdSupplier(accumulator::pollNextAskUserToolId)
                     .build();
 
-            Toolkit toolkit = toolkitAssembler.assemble(toolContext, dynamicNodeTools);
+            boolean limited = reading.privateDiscussion() || reading.selected();
+            Toolkit toolkit = limited ? new Toolkit() : toolkitAssembler.assemble(toolContext, dynamicNodeTools);
+            if (reading.selected() && !reading.privateDiscussion()) {
+                toolkit.registerTool(new CanvasTextToolkit(toolContext, texts, objectMapper, reading.nodes(), null));
+            }
             MultiAgentOrchestrator.OrchestrationScope orchestrationScope =
                     new MultiAgentOrchestrator.OrchestrationScope(
                             userId,
@@ -298,10 +303,15 @@ public class AgentExecutionService {
                             policy,
                             emitter);
             orchestrationScopeRef.set(orchestrationScope);
-            toolkit.registerTool(new SubAgentToolkit(multiAgentOrchestrator, orchestrationScope, objectMapper));
+            if (!limited) {
+                toolkit.registerTool(new SubAgentToolkit(multiAgentOrchestrator, orchestrationScope, objectMapper));
+            }
 
             // 5. 构建 ReActAgent 并注入历史消息
-            String systemPrompt = buildSystemPrompt(userId, projectId, workspaceDir, initialCanvasId) + policy.instructions();
+            String systemPrompt = reading.privateDiscussion()
+                    ? "你是 TakeOne 助手。仅在本次私人讨论中阅读和回答。请由本人在附件上选择分享范围并确认，再附上项目副本继续创作。"
+                    : reading.selected() ? "你是 TakeOne 助手。只处理用户选中的正文。仅在用户要求改稿时用原 source 和 writeCanvasText 替换选段。"
+                    : buildSystemPrompt(userId, projectId, workspaceDir, initialCanvasId) + policy.instructions();
             ReActAgent agent = ReActAgent.builder()
                     .name("TakeOne")
                     .sysPrompt(systemPrompt)
@@ -392,7 +402,7 @@ public class AgentExecutionService {
                                         errorMessage,
                                         request.providerId(),
                                         request.modelId(),
-                                        request.thinkingLevel()));
+                                        request.thinkingLevel()), reading.privateDiscussion());
                     } catch (RuntimeException appendErr) {
                         LOG.warn("event=agent_message_persist_failed userId={} sessionFile={} errorType={}",
                                 userId, resolvedSessionFile, appendErr.getClass().getSimpleName());
@@ -525,8 +535,16 @@ public class AgentExecutionService {
         sb.append("当前项目工作区目录：").append(workspaceDir).append("\n");
         if (activeCanvasId != null && !activeCanvasId.isBlank()) {
             sb.append("当前激活画布：").append(activeCanvasId).append("\n");
+            try {
+                var canvas = workspaceFileService.stat(projectId, activeCanvasId, userId);
+                if ("canvas".equals(canvas.kind())) sb.append("canvasFileId=").append(canvas.id()).append("\n");
+            } catch (IOException | BusinessException ignored) {
+                // 打开后已删除或权限已变，不能按同名文件猜测目标。
+            }
         }
         sb.append("请按本次注册的工具操作发送时的画布。文本节点通过 addNode 创建，再用 getNodeTools 和 nodeTools 写入。生成和组装工具自动建立必要连接。切勿直接修改画布 JSON 文件。\n");
+        sb.append("小说、分集规划、剧本和分镜脚本均用文本节点交付。改稿先用 readCanvasText 按指定范围读取，"
+                + "再用 writeCanvasText 原样提交 source。内部计划、进度和工作记录只留在本人对话。\n");
         sb.append("选材使用 searchLibraryAssets。搜索结果仅供本次选择，不能把库中素材或私人信息直接写入共享项目。"
                 + "权限不足时请用户在输入区的本次选材中明确扩展来源。\n");
         sb.append("【多智能体协作编排能力】\n");
@@ -622,6 +640,17 @@ public class AgentExecutionService {
      * #28 单测与引用解析使用的无项目上下文重载；正式会话入口始终传入 projectId。
      */
     Msg buildUserMsg(long userId, Long projectId, String prompt, JsonNode attachments, JsonNode mentions) {
+        try {
+            var reading = ConversationText.resolve(userId, projectId == null ? 0 : projectId, List.of(),
+                    attachments, false, texts, objectMapper);
+            return buildUserMsg(userId, projectId, prompt, attachments, mentions, reading);
+        } catch (IOException ex) {
+            throw ConversationText.unsupported();
+        }
+    }
+
+    private Msg buildUserMsg(long userId, Long projectId, String prompt, JsonNode attachments, JsonNode mentions,
+                             ConversationText reading) throws IOException {
         List<ContentBlock> blocks = new ArrayList<>();
         StringBuilder textBuilder = new StringBuilder();
         String normalizedPrompt = expandSlashSkillCommand(userId, projectId, prompt);
@@ -691,12 +720,19 @@ public class AgentExecutionService {
 
         if (attachments != null && attachments.isArray() && !attachments.isEmpty()) {
             for (JsonNode att : attachments) {
-                if (!att.isObject()) {
-                    continue;
-                }
+                if (!att.isObject()) throw ConversationText.unsupported();
+                if (att.has("kind")) continue;
                 String name = att.path("name").asText("");
                 String path = att.path("path").asText("");
                 String mimeType = att.path("mimeType").asText("");
+                if (!mimeType.matches("(image|video|audio)/[^/]+") || projectId == null || path.isBlank()) {
+                    throw ConversationText.unsupported();
+                }
+                var media = workspaceFileService.stat(projectId, path, userId);
+                if (!mimeType.startsWith(media.kind() + "/") || !media.id().equals(att.path("fileId").textValue())
+                        || !media.revision().equals(att.path("revision").textValue())) {
+                    throw new BusinessException(409, "媒体附件已变化，请重新选择", null);
+                }
                 if (mimeType.startsWith("image/") && !path.isBlank()) {
                     ImageBlock imageBlock = tryReadImageBlock(path, mimeType, userId, projectId, att);
                     if (imageBlock != null) {
@@ -707,6 +743,7 @@ public class AgentExecutionService {
             }
         }
 
+        reading.appendTo(textBuilder, objectMapper);
         String combinedText = textBuilder.toString().trim();
         if (!combinedText.isEmpty() || blocks.isEmpty()) {
             blocks.add(0, TextBlock.builder().text(combinedText).build());

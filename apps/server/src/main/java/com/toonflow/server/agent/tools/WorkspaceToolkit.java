@@ -106,7 +106,6 @@ public class WorkspaceToolkit {
         return write(path, content, null, null);
     }
 
-    @Tool(name = "write", description = "创建并交付独立文本文件。覆盖时先 read，再传回 fileId 和 revision。剧本请用画布文本节点的 node:setText。")
     public String write(
             @ToolParam(name = "path", description = "项目内相对路径", required = true) String path,
             @ToolParam(name = "content", description = "完整正文", required = true) String content,
@@ -122,7 +121,6 @@ public class WorkspaceToolkit {
         }
     }
 
-    @Tool(name = "edit", description = "替换独立文本文件中唯一匹配的片段。先 read 读取正文和版本。")
     public String edit(
             @ToolParam(name = "path", description = "项目内相对路径", required = true) String path,
             @ToolParam(name = "oldText", description = "需要替换的原文片段", required = true) String oldText,

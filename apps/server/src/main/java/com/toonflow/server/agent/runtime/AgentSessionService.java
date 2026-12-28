@@ -195,6 +195,12 @@ public class AgentSessionService {
     /** 追加一条会话消息并同步更新会话计数、默认标题与模型元数据。 */
     @Transactional
     public AgentMessage appendMessage(long userId, long projectId, String sessionFile, AppendMessageCommand command) {
+        return appendMessage(userId, projectId, sessionFile, command, false);
+    }
+
+    @Transactional
+    public AgentMessage appendMessage(long userId, long projectId, String sessionFile, AppendMessageCommand command,
+                                      boolean privateText) {
         if (command == null || command.role() == null || !VALID_ROLES.contains(command.role())) {
             throw new BusinessException(400, "消息角色无效", null);
         }
@@ -220,6 +226,7 @@ public class AgentSessionService {
         message.setUsage(command.usage());
         message.setErrorMessage(blankToNull(command.errorMessage()));
         message.setDeleted(false);
+        message.setPrivateText(privateText);
         message.setCreatedAt(now);
         messageMapper.insert(message);
 
@@ -358,7 +365,8 @@ public class AgentSessionService {
 
     /** 将会话历史消息转换为 AgentScope {@link Msg} 列表（完整还原工具调用与工具结果，避免跨轮失忆）。 */
     public List<Msg> loadHistoryAsMsgs(long userId, long projectId, String sessionFile) {
-        return toAgentMsgs(loadHistory(userId, projectId, sessionFile), Long.MAX_VALUE, objectMapper);
+        var visible = loadHistory(userId, projectId, sessionFile).stream().filter(item -> !item.isPrivateText()).toList();
+        return toAgentMsgs(visible, Long.MAX_VALUE, objectMapper);
     }
 
     /**
