@@ -638,7 +638,8 @@ class CompositionInputProtectionIntegrationTest extends AbstractServerIntegratio
             var memberKey = ExportCanvas.ok(bob.request("GET", secondUrl, null)).path("idempotencyKey").asText();
             var ownerView = ExportCanvas.ok(alice.request("GET", secondUrl, null));
             ExportCanvas.ok(alice.request("DELETE", "/api/workspaces/files/remove",
-                    Map.of("projectId", pid, "path", ownerCanvas.path())));
+                    Map.of("projectId", pid, "path", ownerCanvas.path(), "expectedFileId", ownerCanvas.fileId(),
+                            "expectedRevision", ownerCanvas.revision())));
             var replacement = ExportCanvas.ok(alice.putBytes("/api/workspaces/files/write?projectId=" + pid
                     + "&path=" + ownerCanvas.path() + "&exclusive=true",
                     """

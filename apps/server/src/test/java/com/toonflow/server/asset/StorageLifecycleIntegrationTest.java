@@ -1,5 +1,7 @@
 package com.toonflow.server.asset;
 
+import com.toonflow.server.support.CanvasFiles;
+
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
@@ -322,9 +324,9 @@ class StorageLifecycleIntegrationTest extends AbstractServerIntegrationTest {
                 .dataText("content")).contains("Personal skill");
 
         // 逻辑工作区文件（含历史 revision）与上传暂存对象（项目待传 + 个人待传）。
-        assertThat(writeFile(owner, projectId, "story.md", "第一版").status()).isEqualTo(200);
-        assertThat(writeFile(owner, projectId, "story.md", "第二版").status()).isEqualTo(200);
-        assertThat(writeFile(owner, projectId, "notes.md", "笔记").status()).isEqualTo(200);
+        assertThat(writeFile(owner, projectId, "story.json", "第一版").status()).isEqualTo(200);
+        assertThat(writeFile(owner, projectId, "story.json", "第二版").status()).isEqualTo(200);
+        assertThat(writeFile(owner, projectId, "notes.json", "笔记").status()).isEqualTo(200);
         TestHttp.Response pending = createUpload(owner, projectId, "pending.txt", "text/plain", bytes("pending"));
         put(pending, "text/plain", bytes("pending"));
         String pendingUploadId = pending.dataText("uploadId");
@@ -570,8 +572,8 @@ class StorageLifecycleIntegrationTest extends AbstractServerIntegrationTest {
         TestHttp owner = register("lifecycle_partial_owner", PASSWORD);
         long projectId = createProject(owner, "部分失败清理");
         upload(owner, projectId, "partial.txt", "text/plain", bytes("部分失败"));
-        assertThat(writeFile(owner, projectId, "a.md", "A").status()).isEqualTo(200);
-        assertThat(writeFile(owner, projectId, "b.md", "B").status()).isEqualTo(200);
+        assertThat(writeFile(owner, projectId, "a.json", "A").status()).isEqualTo(200);
+        assertThat(writeFile(owner, projectId, "b.json", "B").status()).isEqualTo(200);
         String workspacePrefix = "projects/" + projectId + "/";
         String assetPrefix = "assets/projects/" + projectId + "/";
         String endpoint = "/api/workspaces/projects/" + projectId;
@@ -1081,8 +1083,8 @@ class StorageLifecycleIntegrationTest extends AbstractServerIntegrationTest {
 
     private TestHttp.Response writeFile(TestHttp actor, long projectId, String path, String content)
             throws Exception {
-        return actor.putBytes("/api/workspaces/files/write?projectId=" + projectId + "&path=" + path,
-                content.getBytes(StandardCharsets.UTF_8));
+        return actor.putBytes(CanvasFiles.writeUrl(actor, projectId, path),
+                CanvasFiles.document(content).getBytes(StandardCharsets.UTF_8));
     }
 
     private static byte[] bytes(String value) {

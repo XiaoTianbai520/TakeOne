@@ -1,5 +1,7 @@
 package com.toonflow.server.workspace;
 
+import com.toonflow.server.support.CanvasFiles;
+
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.toonflow.server.support.AbstractServerIntegrationTest;
@@ -91,16 +93,16 @@ class ProjectIdentityIntegrationTest extends AbstractServerIntegrationTest {
 
         // 首次写入按项目 ID 懒创建目录并落到标准位置。
         Files.deleteIfExists(physical);
-        assertThat(owner.putBytes("/api/workspaces/files/write?projectId=" + projectId + "&path=note.txt",
-                "hello".getBytes(StandardCharsets.UTF_8)).status()).isEqualTo(200);
-        assertThat(owner.request("GET", "/api/workspaces/files/read?projectId=" + projectId + "&path=note.txt",
-                null).raw()).isEqualTo("hello");
-        assertThat(new String(logicalWorkspaceBytes(projectId, userId(owner), "note.txt"), StandardCharsets.UTF_8))
-                .isEqualTo("hello");
+        assertThat(owner.putBytes("/api/workspaces/files/write?projectId=" + projectId + "&path=note.json",
+                CanvasFiles.document("hello").getBytes(StandardCharsets.UTF_8)).status()).isEqualTo(200);
+        assertThat(owner.request("GET", "/api/workspaces/files/read?projectId=" + projectId + "&path=note.json",
+                null).raw()).isEqualTo(CanvasFiles.document("hello"));
+        assertThat(new String(logicalWorkspaceBytes(projectId, userId(owner), "note.json"), StandardCharsets.UTF_8))
+                .isEqualTo(CanvasFiles.document("hello"));
         // 即使有人删除遗留物理目录中的同名文件，公开读取仍以 RustFS 逻辑文件为准。
-        Files.deleteIfExists(physical.resolve("note.txt"));
-        assertThat(owner.request("GET", "/api/workspaces/files/read?projectId=" + projectId + "&path=note.txt",
-                null).raw()).isEqualTo("hello");
+        Files.deleteIfExists(physical.resolve("note.json"));
+        assertThat(owner.request("GET", "/api/workspaces/files/read?projectId=" + projectId + "&path=note.json",
+                null).raw()).isEqualTo(CanvasFiles.document("hello"));
     }
 
     @Test
@@ -112,25 +114,25 @@ class ProjectIdentityIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(firstId).isNotEqualTo(secondId);
         String firstKey = Long.toString(firstId);
         String secondKey = Long.toString(secondId);
-        assertThat(owner.putBytes("/api/workspaces/files/write?projectId=" + firstId + "&path=marker.txt",
-                "first-project".getBytes(StandardCharsets.UTF_8)).status()).isEqualTo(200);
-        assertThat(owner.putBytes("/api/workspaces/files/write?projectId=" + secondId + "&path=marker.txt",
-                "second-project".getBytes(StandardCharsets.UTF_8)).status()).isEqualTo(200);
+        assertThat(owner.putBytes("/api/workspaces/files/write?projectId=" + firstId + "&path=marker.json",
+                CanvasFiles.document("first-project").getBytes(StandardCharsets.UTF_8)).status()).isEqualTo(200);
+        assertThat(owner.putBytes("/api/workspaces/files/write?projectId=" + secondId + "&path=marker.json",
+                CanvasFiles.document("second-project").getBytes(StandardCharsets.UTF_8)).status()).isEqualTo(200);
 
         TestHttp.Response firstRead = owner.request("GET",
-                "/api/workspaces/files/read?projectId=" + firstId + "&path=marker.txt", null);
+                "/api/workspaces/files/read?projectId=" + firstId + "&path=marker.json", null);
         TestHttp.Response secondRead = owner.request("GET",
-                "/api/workspaces/files/read?projectId=" + secondId + "&path=marker.txt", null);
+                "/api/workspaces/files/read?projectId=" + secondId + "&path=marker.json", null);
         assertThat(firstRead.status()).isEqualTo(200);
         assertThat(secondRead.status()).isEqualTo(200);
-        assertThat(firstRead.raw()).isEqualTo("first-project");
-        assertThat(secondRead.raw()).isEqualTo("second-project");
+        assertThat(firstRead.raw()).isEqualTo(CanvasFiles.document("first-project"));
+        assertThat(secondRead.raw()).isEqualTo(CanvasFiles.document("second-project"));
 
-        assertThat(owner.request("GET", "/api/workspaces/files/read?directory=" + enc(firstKey) + "&path=marker.txt",
+        assertThat(owner.request("GET", "/api/workspaces/files/read?directory=" + enc(firstKey) + "&path=marker.json",
                 null).status()).isEqualTo(400);
         assertThat(owner.request("GET", "/api/workspaces/check?projectId=" + firstId + "&directory=" + enc(secondKey),
                 null).status()).isEqualTo(400);
-        assertThat(owner.request("POST", "/api/workspaces/files/mkdir",
+        assertThat(owner.request("DELETE", "/api/workspaces/files/remove",
                 Map.of("projectId", firstId, "directory", secondKey, "path", "bad")).status()).isEqualTo(400);
 
         assertThat(owner.request("PATCH", "/api/workspaces/projects/" + firstId,
@@ -138,12 +140,12 @@ class ProjectIdentityIntegrationTest extends AbstractServerIntegrationTest {
         TestHttp.Response list = owner.request("GET", "/api/workspaces/projects", null);
         assertThat(list.raw()).contains("\"id\":" + firstId).contains("同名项目-改")
                 .contains("\"id\":" + secondId).contains(name);
-        assertThat(owner.request("GET", "/api/workspaces/files/read?projectId=" + secondId + "&path=marker.txt",
-                null).raw()).isEqualTo("second-project");
-        assertThat(owner.request("GET", "/api/workspaces/files/read?projectId=" + firstId + "&path=marker.txt",
-                null).raw()).isEqualTo("first-project");
-        assertThat(new String(logicalWorkspaceBytes(firstId, userId(owner), "marker.txt"), StandardCharsets.UTF_8))
-                .isEqualTo("first-project");
+        assertThat(owner.request("GET", "/api/workspaces/files/read?projectId=" + secondId + "&path=marker.json",
+                null).raw()).isEqualTo(CanvasFiles.document("second-project"));
+        assertThat(owner.request("GET", "/api/workspaces/files/read?projectId=" + firstId + "&path=marker.json",
+                null).raw()).isEqualTo(CanvasFiles.document("first-project"));
+        assertThat(new String(logicalWorkspaceBytes(firstId, userId(owner), "marker.json"), StandardCharsets.UTF_8))
+                .isEqualTo(CanvasFiles.document("first-project"));
     }
 
     @Test
@@ -164,8 +166,8 @@ class ProjectIdentityIntegrationTest extends AbstractServerIntegrationTest {
         String key = Long.toString(projectId);
         addMember(owner, projectId, managerName, "manager");
         addMember(owner, projectId, editorName, "editor");
-        assertThat(owner.putBytes("/api/workspaces/files/write?projectId=" + projectId + "&path=asset.txt",
-                "payload".getBytes(StandardCharsets.UTF_8)).status()).isEqualTo(200);
+        assertThat(owner.putBytes("/api/workspaces/files/write?projectId=" + projectId + "&path=asset.json",
+                CanvasFiles.document("payload").getBytes(StandardCharsets.UTF_8)).status()).isEqualTo(200);
 
         // editor 不能改名；owner 改名不改变项目 ID/目录字段，也不搬动成果。
         assertThat(editor.request("PATCH", "/api/workspaces/projects/" + projectId,
@@ -177,8 +179,8 @@ class ProjectIdentityIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(renamed.data().has("directory")).isFalse();
         assertThat(renamed.data().has("path")).isFalse();
         assertThat(renamed.dataText("name")).isEqualTo("身份保持项目-改名");
-        assertThat(new String(logicalWorkspaceBytes(projectId, ownerId, "asset.txt"), StandardCharsets.UTF_8))
-                .isEqualTo("payload");
+        assertThat(new String(logicalWorkspaceBytes(projectId, ownerId, "asset.json"), StandardCharsets.UTF_8))
+                .isEqualTo(CanvasFiles.document("payload"));
 
         // 转让后项目 ID 与成果不变，目标成员成为 owner，原 owner 降为 manager。
         TestHttp.Response transferred = owner.request("POST", "/api/workspaces/projects/" + projectId + "/transfer",
@@ -188,10 +190,10 @@ class ProjectIdentityIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(transferred.data().has("directory")).isFalse();
         assertThat(transferred.data().has("path")).isFalse();
         assertThat(transferred.dataText("role")).isEqualTo("manager");
-        assertThat(manager.request("GET", "/api/workspaces/files/read?projectId=" + projectId + "&path=asset.txt",
-                null).raw()).isEqualTo("payload");
-        assertThat(new String(logicalWorkspaceBytes(projectId, managerId, "asset.txt"), StandardCharsets.UTF_8))
-                .isEqualTo("payload");
+        assertThat(manager.request("GET", "/api/workspaces/files/read?projectId=" + projectId + "&path=asset.json",
+                null).raw()).isEqualTo(CanvasFiles.document("payload"));
+        assertThat(new String(logicalWorkspaceBytes(projectId, managerId, "asset.json"), StandardCharsets.UTF_8))
+                .isEqualTo(CanvasFiles.document("payload"));
 
         assertThat(manager.request("GET", "/api/workspaces/check?projectId=" + projectId, null)
                 .dataText("role")).isEqualTo("owner");
@@ -215,14 +217,14 @@ class ProjectIdentityIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(owner.request("DELETE", "/api/workspaces/projects/" + projectId, null).status()).isEqualTo(403);
         assertThat(owner.request("PATCH", "/api/workspaces/projects/" + projectId + "/members/" + userId(editor),
                 Map.of("role", "manager")).status()).isEqualTo(403);
-        assertThat(owner.request("GET", "/api/workspaces/files/read?projectId=" + projectId + "&path=asset.txt", null)
-                .raw()).isEqualTo("payload");
-        assertThat(manager.request("GET", "/api/workspaces/files/read?projectId=" + projectId + "&path=asset.txt", null)
-                .raw()).isEqualTo("payload");
+        assertThat(owner.request("GET", "/api/workspaces/files/read?projectId=" + projectId + "&path=asset.json", null)
+                .raw()).isEqualTo(CanvasFiles.document("payload"));
+        assertThat(manager.request("GET", "/api/workspaces/files/read?projectId=" + projectId + "&path=asset.json", null)
+                .raw()).isEqualTo(CanvasFiles.document("payload"));
         assertThat(editor.request("PATCH", "/api/workspaces/projects/" + projectId,
                 Map.of("name", "still-denied")).status()).isEqualTo(403);
-        assertThat(new String(logicalWorkspaceBytes(projectId, ownerId, "asset.txt"), StandardCharsets.UTF_8))
-                .isEqualTo("payload");
+        assertThat(new String(logicalWorkspaceBytes(projectId, ownerId, "asset.json"), StandardCharsets.UTF_8))
+                .isEqualTo(CanvasFiles.document("payload"));
     }
 
     @Test
@@ -242,8 +244,8 @@ class ProjectIdentityIntegrationTest extends AbstractServerIntegrationTest {
         String key = Long.toString(projectId);
         addMember(owner, projectId, removedName, "editor");
         addMember(owner, projectId, leaverName, "editor");
-        assertThat(owner.putBytes("/api/workspaces/files/write?projectId=" + projectId + "&path=shared.txt",
-                "keep-me".getBytes(StandardCharsets.UTF_8)).status()).isEqualTo(200);
+        assertThat(owner.putBytes("/api/workspaces/files/write?projectId=" + projectId + "&path=shared.json",
+                CanvasFiles.document("keep-me").getBytes(StandardCharsets.UTF_8)).status()).isEqualTo(200);
         assertThat(removed.request("GET", "/api/workspaces/check?projectId=" + projectId, null).status()).isEqualTo(200);
 
         // 被移除成员：再次进入、列文件、读文件、写入、重新申请加入、管理接口全部拒绝。
@@ -259,8 +261,8 @@ class ProjectIdentityIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(removed.request("GET", "/api/workspaces/files/list?directory=" + enc(key), null).status())
                 .isEqualTo(400);
         assertThat(removed.request("GET", "/api/workspaces/files/read?projectId=" + projectId
-                + "&path=shared.txt", null).status()).isEqualTo(403);
-        assertThat(removed.putBytes("/api/workspaces/files/write?projectId=" + projectId + "&path=shared.txt",
+                + "&path=shared.json", null).status()).isEqualTo(403);
+        assertThat(removed.putBytes("/api/workspaces/files/write?projectId=" + projectId + "&path=shared.json",
                 "hack".getBytes(StandardCharsets.UTF_8)).status()).isEqualTo(403);
         assertThat(removed.request("POST", "/api/workspaces/projects/" + projectId + "/members",
                 Map.of("username", removedName, "role", "editor")).status()).isEqualTo(403);
@@ -274,15 +276,15 @@ class ProjectIdentityIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(leaver.request("GET", "/api/workspaces/check?projectId=" + projectId, null).status())
                 .isEqualTo(403);
         assertThat(leaver.request("GET", "/api/workspaces/files/read?projectId=" + projectId
-                + "&path=shared.txt", null).status()).isEqualTo(403);
+                + "&path=shared.json", null).status()).isEqualTo(403);
         assertThat(leaver.request("POST", "/api/workspaces/projects/" + projectId + "/members",
                 Map.of("username", leaverName, "role", "editor")).status()).isEqualTo(403);
 
         // 成员移除/退出不搬动或删除共享成果。
-        assertThat(new String(logicalWorkspaceBytes(projectId, userId(owner), "shared.txt"), StandardCharsets.UTF_8))
-                .isEqualTo("keep-me");
+        assertThat(new String(logicalWorkspaceBytes(projectId, userId(owner), "shared.json"), StandardCharsets.UTF_8))
+                .isEqualTo(CanvasFiles.document("keep-me"));
         assertThat(owner.request("GET", "/api/workspaces/files/read?projectId=" + projectId
-                + "&path=shared.txt", null).raw()).isEqualTo("keep-me");
+                + "&path=shared.json", null).raw()).isEqualTo(CanvasFiles.document("keep-me"));
     }
 
     @Test
@@ -291,8 +293,8 @@ class ProjectIdentityIntegrationTest extends AbstractServerIntegrationTest {
         String projectName = "管理员非成员项目";
         long projectId = createProject(owner, projectName);
         String key = Long.toString(projectId);
-        assertThat(owner.putBytes("/api/workspaces/files/write?projectId=" + projectId + "&path=secret.txt",
-                "secret".getBytes(StandardCharsets.UTF_8)).status()).isEqualTo(200);
+        assertThat(owner.putBytes("/api/workspaces/files/write?projectId=" + projectId + "&path=secret.json",
+                CanvasFiles.document("secret").getBytes(StandardCharsets.UTF_8)).status()).isEqualTo(200);
         assertThat(adminId).isPositive();
         assertThat(admin.request("GET", "/api/auth/me", null).dataText("role")).isEqualTo("admin");
 
@@ -304,17 +306,17 @@ class ProjectIdentityIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(admin.request("GET", "/api/workspaces/files/list?directory=" + enc(key), null).status())
                 .isEqualTo(400);
         assertThat(admin.request("GET", "/api/workspaces/files/read?projectId=" + projectId
-                + "&path=secret.txt", null).status()).isEqualTo(403);
-        assertThat(admin.putBytes("/api/workspaces/files/write?projectId=" + projectId + "&path=secret.txt",
+                + "&path=secret.json", null).status()).isEqualTo(403);
+        assertThat(admin.putBytes("/api/workspaces/files/write?projectId=" + projectId + "&path=secret.json",
                 "overwritten".getBytes(StandardCharsets.UTF_8)).status()).isEqualTo(403);
         assertThat(admin.request("GET", "/api/workspaces/projects/" + projectId + "/members", null).status())
                 .isEqualTo(403);
         assertThat(admin.request("PATCH", "/api/workspaces/projects/" + projectId,
                 Map.of("name", "admin-rename")).status()).isEqualTo(403);
         assertThat(admin.request("DELETE", "/api/workspaces/projects/" + projectId, null).status()).isEqualTo(403);
-        assertThat(new String(logicalWorkspaceBytes(projectId, userId(owner), "secret.txt"), StandardCharsets.UTF_8))
-                .isEqualTo("secret");
-        assertThat(owner.request("GET", "/api/workspaces/files/read?projectId=" + projectId + "&path=secret.txt", null)
-                .raw()).isEqualTo("secret");
+        assertThat(new String(logicalWorkspaceBytes(projectId, userId(owner), "secret.json"), StandardCharsets.UTF_8))
+                .isEqualTo(CanvasFiles.document("secret"));
+        assertThat(owner.request("GET", "/api/workspaces/files/read?projectId=" + projectId + "&path=secret.json", null)
+                .raw()).isEqualTo(CanvasFiles.document("secret"));
     }
 }

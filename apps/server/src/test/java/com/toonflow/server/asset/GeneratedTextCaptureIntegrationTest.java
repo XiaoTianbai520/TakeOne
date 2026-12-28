@@ -308,7 +308,7 @@ class GeneratedTextCaptureIntegrationTest extends AbstractServerIntegrationTest 
         long project = createProject(owner, "临时画布选材");
         var source = importChapter(project);
         assertThat(owner.putBytes("/api/workspaces/files/write?projectId=" + project + "&path=assets/notes/setup.md",
-                "拍摄准备".getBytes(StandardCharsets.UTF_8)).status()).isEqualTo(200);
+                "拍摄准备".getBytes(StandardCharsets.UTF_8)).status()).isEqualTo(415);
         String node = source.path("nodeId").textValue();
         var original = owner.request("GET", "/api/settings/get", null).data();
         ObjectNode restricted = original.deepCopy();
@@ -324,7 +324,9 @@ class GeneratedTextCaptureIntegrationTest extends AbstractServerIntegrationTest 
             stub.tool("read", Map.of("path", "assets/" + node + "/original.md"));
             assertThat(owner.request("POST", "/api/agent", request).status()).isEqualTo(200);
             assertThat(stub.bodies).hasSize(5);
-            assertThat(stub.bodies.get(1)).contains("assets/notes").doesNotContain(node);
+            assertThat(stub.bodies.getFirst()).doesNotContain("\"name\":\"ls\"", "\"name\":\"read\"",
+                    "\"name\":\"write\"", "\"name\":\"edit\"");
+            assertThat(stub.bodies.get(1)).doesNotContain("assets/notes", node);
             assertThat(stub.bodies.get(2)).doesNotContain("content.md", "original.md");
             assertThat(stub.bodies.getLast()).doesNotContain("初章寻友");
         } finally {

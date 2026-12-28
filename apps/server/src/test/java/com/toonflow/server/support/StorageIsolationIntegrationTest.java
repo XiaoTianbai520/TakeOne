@@ -40,10 +40,10 @@ class StorageIsolationIntegrationTest extends AbstractServerIntegrationTest {
                     Map.of("name", "存储隔离项目"));
             assertThat(project.status()).isEqualTo(200);
             long projectId = project.data().path("id").asLong();
-            assertThat(owner.putBytes("/api/workspaces/files/write?projectId=" + projectId + "&path=note.txt",
-                    "isolated".getBytes(StandardCharsets.UTF_8)).status()).isEqualTo(200);
-            assertThat(owner.request("GET", "/api/workspaces/files/read?projectId=" + projectId + "&path=note.txt",
-                    null).raw()).isEqualTo("isolated");
+            assertThat(owner.putBytes("/api/workspaces/files/write?projectId=" + projectId + "&path=note.json",
+                    CanvasFiles.document("isolated").getBytes(StandardCharsets.UTF_8)).status()).isEqualTo(200);
+            assertThat(owner.request("GET", "/api/workspaces/files/read?projectId=" + projectId + "&path=note.json",
+                    null).raw()).isEqualTo(CanvasFiles.document("isolated"));
 
             // 所有写入都落在本次 schema 专属前缀内。
             List<String> keys = TestStorage.listKeys(storageConfig(), storageBucket()).stream()
