@@ -22,7 +22,7 @@
 
 ## 按剧本组装主体
 
-提供 `assembleSubject` 时，用 `readCanvasText` 读取用户指定的剧本。先确定每个主体需要的素材。复用当前画布已有节点，或用 `generateMediaBatch` 将缺少的图片、音频等合并确认、并行生成。重试同样受本对话的审批模式约束。按返回的节点 ID 核对每项终态，不拿私人素材标识、文件名或裸路径代替节点 ID。
+提供 `assembleSubject` 时，用 `readCanvasText` 读取用户指定的剧本。先确定每个主体需要的素材。复用当前画布已有节点，或用 `generateMediaBatch` 汇总缺少的图片和音频。需审批时整批确认一次。逐项登记恢复键，等上一项到达终态再派发下一项。重试同样受本对话的审批模式约束。按返回的节点 ID 核对每项终态，不拿私人素材标识、文件名或裸路径代替节点 ID。
 
 - 全部就绪后调用 `assembleSubject({scriptNodeId,fileId,revision,name,category,description,imageNodeIds,voiceNodeId})`。fileId 和 revision 取自正文读取结果的 source。图片按主图、辅助图排序，音色可选。独立视频方案用 videoNodeId 替代图片与音色。工具会创建主体和所有输入连线。不要预建空主体，先完成的音色留在音频节点。
 - 缺少任何计划使用的视觉参考，暂停该主体及其依赖镜头。仅缺音色且已明确要求重试时，按本轮授权用原文重试。单次音色生成失败也会返回节点 ID 和状态。依然失败可去掉 voiceNodeId，传 `failedVoiceNodeIds` 指定两次失败的音频节点，结果会标明待补。继续独立步骤并汇报缺失项和原因。
