@@ -1,6 +1,5 @@
 package com.toonflow.server.agent.tools;
 
-import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.toonflow.server.service.asset.AssistantAssetSearch;
@@ -80,19 +79,6 @@ public record TimelineToolkit(AgentToolContext context, WorkspaceFileService fil
     }
 
     private TextSnapshotView snapshot() throws IOException {
-        context.policy().requireActive();
-        if (context.projectId() == null || context.initialCanvasId() == null || context.canvasSession() == null) {
-            throw new IllegalStateException("请在当前画布中选择剪辑器");
-        }
-        search.requireCanvas(context.searchTask());
-        JsonNode current = mapper.valueToTree(context.canvasSession().call("prepareComposition", Map.of("nodeIds", List.of())));
-        context.policy().requireActive();
-        search.requireCanvas(context.searchTask());
-        String fileId = current.path("fileId").textValue();
-        String revision = current.path("revision").textValue();
-        if (fileId == null || fileId.isBlank() || revision == null || !revision.matches("[1-9][0-9]*")) {
-            throw new IllegalStateException("请先保存并核对画布版本");
-        }
-        return files.readSnapshot(context.projectId(), context.initialCanvasId(), null, context.userId(), fileId, revision);
+        return CanvasSnapshot.read(context, files, search, mapper, List.of());
     }
 }

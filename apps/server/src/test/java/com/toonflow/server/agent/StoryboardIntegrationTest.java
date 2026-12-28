@@ -298,6 +298,29 @@ class StoryboardIntegrationTest extends AbstractServerIntegrationTest {
     }
 
     @Test
+    void aRevokedCanvasGrantDuringPreparationCannotRevealTheWaitingInputs() throws Exception {
+        String path = "revoke.json";
+        empty(path);
+        var board = mapper.readTree(call(path, "arrangeStoryboard", Map.of("shots", List.of(shot("01")))));
+        int before = requests.size();
+        var preferences = new java.util.HashMap<>(Map.of("canvas", "ask", "history", "project", "uploads", "ask", "saved", "ask"));
+        var settings = Map.of("settings", Map.of("personalization", Map.of("assetSearch", preferences)));
+        try {
+            String answer = call(path, "generateStoryboard", Map.of("nodeIds", List.of(board.at("/shots/0/videoNodeId").asText())),
+                    null, "required", "生成第一镜的视频", event -> {
+                        if ("prepareComposition".equals(event)) {
+                            assertThat(creator.request("PUT", "/api/settings/save", settings).status()).isEqualTo(200);
+                        }
+                    });
+            assertThat(answer).contains("选材范围").doesNotContain("镜头 01 图片");
+            assertThat(requests).hasSize(before);
+        } finally {
+            preferences.put("canvas", "allow");
+            assertThat(creator.request("PUT", "/api/settings/save", settings).status()).isEqualTo(200);
+        }
+    }
+
+    @Test
     void missingImagesBlockOnlyDependentVideoBeforeAnyApprovalOrSubmission() throws Exception {
         String path = "waiting.json";
         empty(path);
