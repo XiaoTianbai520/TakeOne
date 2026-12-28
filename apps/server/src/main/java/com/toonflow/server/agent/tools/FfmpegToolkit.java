@@ -89,14 +89,16 @@ public class FfmpegToolkit {
         if (context.projectId() == null) {
             throw new BusinessException(400, "当前会话未绑定项目工作区", null);
         }
+        context.policy().requireActive();
         FfmpegToolLocator.Tools tools = ffmpegExecuteService.requireTools();
         String requestId = UUID.randomUUID().toString();
         String taskKey = context.userId() + ":" + requestId;
         try (LogicalWorkspaceStaging staging = LogicalWorkspaceStaging.materialize(
-                workspaceFileService, context.projectId(), context.userId())) {
+                workspaceFileService, context.projectId(), context.userId(), context.policy()::requireActive)) {
             String result = runFfmpeg(staging.root(), requestId, taskKey, tools,
                     rawOptions, rawSteps, rawOperation);
-            staging.syncBack();
+            context.policy().requireActive();
+            staging.syncBack(context.policy()::checkConnection);
             return result;
         } catch (IOException ex) {
             throw new IllegalStateException("FFmpeg 执行异常：" + ex.getMessage(), ex);
@@ -133,7 +135,9 @@ public class FfmpegToolkit {
             AtomicReference<String> errorRef = new AtomicReference<>();
 
             FfmpegTask task = ffmpegExecuteService.register(taskKey);
+            var cancellation = context.policy().onStop(task::cancel);
             try {
+                context.policy().checkConnection();
                 ffmpegExecuteService.execute(workspaceRoot, request, plan, task, tools, (event, args) -> {
                     switch (event) {
                         case "result" -> {
@@ -171,6 +175,7 @@ public class FfmpegToolkit {
                     }
                 });
             } finally {
+                cancellation.cancel(false);
                 ffmpegExecuteService.unregister(taskKey, task);
             }
 

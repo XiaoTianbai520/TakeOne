@@ -22,12 +22,30 @@ class ConversationPolicyTest {
     }
 
     @Test
+    void pendingConsentCannotAuthorizeGenerationOrRetry() {
+        for (var instruction : List.of("等我确认后，再生成第一镜的图片", "先等我确认，再生成图片", "等我同意后再重试",
+                "我批准以后再生成视频", "如果我确认，再生成图片", "Please wait for my approval before generating images")) {
+            var policy = ConversationPolicy.forMessage(() -> "autonomous", "execute", instruction,
+                    new CompletableFuture<>(), () -> {}, Set.of("image"));
+            assertThatThrownBy(policy::autonomousGeneration).as(instruction).isInstanceOf(IllegalStateException.class);
+        }
+    }
+
+    @Test
     void eachRequestedMediaTypeRetainsItsOwnShotNumbers() {
-        var policy = automatic("请生成第一镜的图片，并生成第十二镜的视频");
-        policy.requireGeneration("image", "01");
-        policy.requireGeneration("video", "12");
-        assertThatThrownBy(() -> policy.requireGeneration("image", "12")).isInstanceOf(IllegalStateException.class);
-        assertThatThrownBy(() -> policy.requireGeneration("video", "01")).isInstanceOf(IllegalStateException.class);
+        for (String instruction : List.of("请生成第一镜的图片，并生成第十二镜的视频", "请生成第一镜的图片并生成第十二镜的视频",
+                "请生成第一镜的图片然后制作第十二镜的视频", "请生成第一镜的图片和第十二镜的视频")) {
+            var policy = automatic(instruction);
+            policy.requireGeneration("image", "01");
+            policy.requireGeneration("video", "12");
+            assertThatThrownBy(() -> policy.requireGeneration("image", "12")).as(instruction).isInstanceOf(IllegalStateException.class);
+            assertThatThrownBy(() -> policy.requireGeneration("video", "01")).as(instruction).isInstanceOf(IllegalStateException.class);
+        }
+        var both = automatic("生成第一镜和第十二镜的图片和视频");
+        both.requireGeneration("image", "01");
+        both.requireGeneration("video", "12");
+        both.requireGeneration("image", "12");
+        both.requireGeneration("video", "01");
     }
 
     @Test

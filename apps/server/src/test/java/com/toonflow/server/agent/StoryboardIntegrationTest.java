@@ -119,6 +119,16 @@ class StoryboardIntegrationTest extends AbstractServerIntegrationTest {
     }
 
     private String call(String path, String name, Map<String, Object> args, List<JsonNode> approvals, String mode, String instruction) {
+        return call(path, name, args, approvals, mode, instruction, ignored -> {});
+    }
+
+    @FunctionalInterface
+    private interface BeforeReply {
+        void run(String event) throws Exception;
+    }
+
+    private String call(String path, String name, Map<String, Object> args, List<JsonNode> approvals, String mode,
+                        String instruction, BeforeReply beforeReply) {
         var bridge = new CanvasCallBridge(Duration.ofSeconds(10));
         var questions = new UserQuestionBridge(Duration.ofSeconds(10));
         String user = Long.toString(owner);
@@ -126,6 +136,7 @@ class StoryboardIntegrationTest extends AbstractServerIntegrationTest {
         var files = bean(WorkspaceFileService.class);
         try (var canvas = bridge.openSession(user, workspace, event -> {
             try {
+                beforeReply.run(event.name());
                 var saved = files.readSnapshot(project, path, null, owner);
                 Object result = switch (event.name()) {
                     case "prepareComposition" -> Map.of("fileId", saved.fileId(), "revision", saved.revision());
@@ -147,6 +158,8 @@ class StoryboardIntegrationTest extends AbstractServerIntegrationTest {
                 bridge.finishCall(user, workspace, event.callId(), result, null);
             } catch (IOException ex) {
                 throw new UncheckedIOException(ex);
+            } catch (Exception ex) {
+                throw new AssertionError(ex);
             }
         }); var session = questions.openSession(user, workspace, "test.jsonl", event -> {
             if (approvals == null) throw new AssertionError("编排和等待输入时不应请求确认");
@@ -285,6 +298,29 @@ class StoryboardIntegrationTest extends AbstractServerIntegrationTest {
     }
 
     @Test
+    void aRevokedCanvasGrantDuringPreparationCannotRevealTheWaitingInputs() throws Exception {
+        String path = "revoke.json";
+        empty(path);
+        var board = mapper.readTree(call(path, "arrangeStoryboard", Map.of("shots", List.of(shot("01")))));
+        int before = requests.size();
+        var preferences = new java.util.HashMap<>(Map.of("canvas", "ask", "history", "project", "uploads", "ask", "saved", "ask"));
+        var settings = Map.of("settings", Map.of("personalization", Map.of("assetSearch", preferences)));
+        try {
+            String answer = call(path, "generateStoryboard", Map.of("nodeIds", List.of(board.at("/shots/0/videoNodeId").asText())),
+                    null, "required", "生成第一镜的视频", event -> {
+                        if ("prepareComposition".equals(event)) {
+                            assertThat(creator.request("PUT", "/api/settings/save", settings).status()).isEqualTo(200);
+                        }
+                    });
+            assertThat(answer).contains("选材范围").doesNotContain("镜头 01 图片");
+            assertThat(requests).hasSize(before);
+        } finally {
+            preferences.put("canvas", "allow");
+            assertThat(creator.request("PUT", "/api/settings/save", settings).status()).isEqualTo(200);
+        }
+    }
+
+    @Test
     void missingImagesBlockOnlyDependentVideoBeforeAnyApprovalOrSubmission() throws Exception {
         String path = "waiting.json";
         empty(path);
@@ -345,16 +381,73 @@ class StoryboardIntegrationTest extends AbstractServerIntegrationTest {
         String image = board.at("/shots/0/imageNodeId").textValue();
         var task = completed(path, image);
         var doc = read(path);
-        var data = (ObjectNode) node(doc, image).get("data");
+        setCandidates((ObjectNode) node(doc, image).get("data"), task);
+        return doc;
+    }
+
+    private void setCandidates(ObjectNode data, JsonNode task) {
         data.remove("generation");
         var values = data.putArray("candidates");
         for (var url : task.get("resultFiles")) {
             var asset = task.get("resultAssets").valueStream()
                     .filter(item -> url.asText().contains("-" + item.get("assetId").asText() + ".")).findFirst().orElseThrow();
-            values.addObject().put("url", url.asText()).put("assetId", asset.get("assetId").asText())
+            var candidate = values.addObject().put("url", url.asText()).put("assetId", asset.get("assetId").asText())
                     .put("mimeType", asset.get("mimeType").asText());
+            if (asset.has("durationMs")) candidate.set("durationMs", asset.get("durationMs"));
         }
-        return doc;
+    }
+
+    @Test
+    void onlyTheAutomaticEditAfterVideoCompletionCanContinueTheApprovedBatch() throws Exception {
+        for (String edit : List.of("none", "prompt", "volume")) {
+            String path = "batch-" + edit + ".json";
+            empty(path);
+            var board = mapper.readTree(call(path, "arrangeStoryboard", Map.of("shots", List.of(shot("01"), shot("02")))));
+            var videos = new ArrayList<String>();
+            for (var shot : board.get("shots")) {
+                videos.add(shot.path("videoNodeId").asText());
+                String image = shot.path("imageNodeId").asText();
+                var task = completed(path, image);
+                var doc = read(path);
+                setCandidates((ObjectNode) node(doc, image).get("data"), task);
+                assertThat(save(path, doc).status()).isEqualTo(200);
+            }
+            var approvals = new ArrayList<JsonNode>();
+            int before = requests.size();
+            String answer = call(path, "generateStoryboard", Map.of("nodeIds", videos), approvals, "required", "生成两镜视频",
+                    event -> {
+                        if (!event.equals("generationBatchSettled")) return;
+                        var doc = read(path);
+                        for (String video : videos) {
+                            var data = (ObjectNode) node(doc, video).get("data");
+                            if (!data.has("generation")) continue;
+                            var task = creator.request("GET", "/api/ai/media/tasks/by-key?projectId=" + project
+                                    + "&idempotencyKey=" + data.at("/generation/key").asText(), null).data();
+                            assertThat(task.path("status").asText()).isEqualTo("completed");
+                            setCandidates(data, task);
+                            data.put("selectedCandidateIndex", 0).putObject("outputs").putObject("video")
+                                    .put("dataType", "VIDEO").set("value", data.at("/candidates/0"));
+                        }
+                        var saved = save(path, doc);
+                        assertThat(saved.status()).as(saved.raw()).isEqualTo(200);
+                        if (!edit.equals("none")) {
+                            var changed = read(path);
+                            if (edit.equals("prompt")) ((ObjectNode) node(changed, videos.getLast()).get("data")).put("prompt", "人工修改");
+                            else ((ObjectNode) data(changed, "videoEditorNode").at("/videoClips/0")).put("volume", 37);
+                            assertThat(save(path, changed).status()).isEqualTo(200);
+                        }
+                    });
+            assertThat(approvals).hasSize(1);
+            assertThat(approvals.getFirst()).hasSize(2);
+            int expected = edit.equals("none") ? 2 : 1;
+            assertThat(requests.size() - before).as(answer).isEqualTo(expected);
+            var reopened = read(path);
+            var clips = data(reopened, "videoEditorNode").get("videoClips");
+            assertThat(clips.valueStream().map(clip -> clip.path("sourceNodeId").asText()).toList())
+                    .isEqualTo(videos.subList(0, expected));
+            if (edit.equals("prompt")) assertThat(node(reopened, videos.getLast()).at("/data/prompt").asText()).isEqualTo("人工修改");
+            if (edit.equals("volume")) assertThat(clips.at("/0/volume").asInt()).isEqualTo(37);
+        }
     }
 
     private ObjectNode data(JsonNode doc, String type) {
@@ -408,6 +501,9 @@ class StoryboardIntegrationTest extends AbstractServerIntegrationTest {
         var second = board.at("/shots/1/imageNodeId").asText();
         int before = requests.size();
         call(path, "generateStoryboard", Map.of("nodeIds", List.of(first)), null, "autonomous", "只生成第十二镜的图片");
+        assertThat(requests).hasSize(before);
+        call(path, "generateStoryboard", Map.of("nodeIds", List.of(first)), null, "autonomous",
+                "生成第十一镜的视频并生成第十二镜的图片");
         assertThat(requests).hasSize(before);
         var result = call(path, "generateStoryboard", Map.of("nodeIds", List.of(second)), null,
                 "autonomous", "只生成第十二镜的图片");

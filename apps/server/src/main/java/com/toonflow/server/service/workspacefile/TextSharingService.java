@@ -37,8 +37,8 @@ public class TextSharingService {
 
     public Plan prepare(TextSource.Copy request, long user) throws IOException {
         long project = request.canvas().projectId();
+        var audience = audience(request, user);
         var selected = texts.readForPlacement(request, user);
-        var audience = audience(project, user);
         var label = texts.previewLabel(request, user);
         UUID token = UUID.randomUUID();
         var expiresAt = jdbc.queryForObject("""
@@ -59,9 +59,9 @@ public class TextSharingService {
                 """, (rs, i) -> new Pending(rs.getString(1), rs.getString(2)), confirmation.token(), user)
                 .stream().findFirst().orElseThrow(TextSharingService::expired);
         var request = mapper.readValue(pending.request(), TextSource.Copy.class);
-        var selected = texts.readForPlacement(request, user);
-        var audience = audience(request.canvas().projectId(), user);
+        var audience = audience(request, user);
         if (!pending.audience().equals(mapper.writeValueAsString(audience))) throw expired();
+        var selected = texts.readForPlacement(request, user);
         var delivery = texts.place(request, selected, user);
         // 等锁或对象存储写入时也可能过期，整次创建和令牌消费必须一起提交。
         if (jdbc.update("DELETE FROM text_share_plan WHERE token=? AND user_id=? AND expires_at > clock_timestamp()",
@@ -81,17 +81,33 @@ public class TextSharingService {
         jdbc.update("DELETE FROM text_share_plan WHERE expires_at <= clock_timestamp()");
     }
 
-    private Audience audience(long project, long user) {
+    private Audience audience(TextSource.Copy request, long user) {
+        long project = request.canvas().projectId();
+        long source = switch (request.source()) {
+            case TextSource.Node node -> node.canvas().projectId();
+            case TextSource.Attachment attachment -> attachment.projectId();
+        };
         projects.authorize(project, user);
-        // 项目行锁阻止外键插入新成员，现有成员行锁阻止撤权、角色变化和删除后重加。
-        var name = jdbc.queryForList("SELECT name FROM workspace_project WHERE id=? FOR UPDATE", String.class, project)
-                .stream().findFirst().orElseThrow(TextSharingService::expired);
+        if (source != project) projects.authorize(source, user);
+        // 与选材、成片交付一致，先项目再成员，最后才读取画布。目标项目须阻止插入新成员。
+        String name = null;
+        for (long id : java.util.stream.LongStream.of(project, source).distinct().sorted().toArray()) {
+            if (id == project) {
+                name = jdbc.queryForList("SELECT name FROM workspace_project WHERE id=? FOR UPDATE", String.class, id)
+                        .stream().findFirst().orElseThrow(TextSharingService::expired);
+            } else {
+                jdbc.queryForList("SELECT id FROM workspace_project WHERE id=? FOR KEY SHARE", Long.class, id)
+                        .stream().findFirst().orElseThrow(TextSharingService::expired);
+            }
+        }
+        if (source < project) projects.lockMembership(source, user);
         var members = jdbc.query("""
                 SELECT m.user_id,u.username,m.role,m.joined_at
                 FROM workspace_project_member m JOIN sys_user u ON u.id=m.user_id
                 WHERE m.project_id=? ORDER BY m.user_id FOR SHARE OF m
                 """, (rs, i) -> new Member(rs.getLong(1), rs.getString(2), rs.getString(3),
                 rs.getObject(4, OffsetDateTime.class).toInstant().toString()), project);
+        if (source > project) projects.lockMembership(source, user);
         if (members.stream().noneMatch(member -> member.userId() == user)) throw expired();
         return new Audience(name, members);
     }

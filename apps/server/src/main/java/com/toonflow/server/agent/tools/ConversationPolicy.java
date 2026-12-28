@@ -91,8 +91,8 @@ public final class ConversationPolicy {
         requireActive();
     }
 
-    void onStop(Runnable action) {
-        stopped.thenRun(action);
+    CompletableFuture<Void> onStop(Runnable action) {
+        return stopped.thenRun(action);
     }
 
     public void requireActive() {

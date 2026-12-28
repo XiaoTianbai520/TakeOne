@@ -1,6 +1,5 @@
 package com.toonflow.server.agent.tools;
 
-import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.toonflow.server.agent.tools.GenerationAuthorizationGate.Shot;
@@ -44,7 +43,8 @@ public record StoryboardToolkit(AgentToolContext context, WorkspaceFileService f
         editorId = board.editor(editorId);
         var result = board.arrange(editorId, mapper.valueToTree(shots));
         byte[] bytes = mapper.writeValueAsBytes(document);
-        requireAccess();
+        context.policy().checkConnection();
+        search.requireCanvas(context.searchTask());
         var saved = files.write(context.projectId(), context.initialCanvasId(), context.userId(),
                 new ByteArrayInputStream(bytes), bytes.length, false, file.revision(), null, file.fileId(), file.sha256());
         context.canvasSession().call("subjectCommitted", Map.of("expected", file.revision(), "committed", saved.revision()));
@@ -83,24 +83,8 @@ public record StoryboardToolkit(AgentToolContext context, WorkspaceFileService f
         return results;
     }
 
-    private void requireAccess() {
-        context.policy().requireActive();
-        if (context.readOnly() || context.projectId() == null || context.initialCanvasId() == null
-                || context.canvasSession() == null || Thread.currentThread().isInterrupted()) {
-            throw new IllegalStateException("请在当前可编辑的画布中操作分镜");
-        }
-        search.requireCanvas(context.searchTask());
-    }
-
     private TextSnapshotView read(List<String> nodeIds) throws IOException {
-        requireAccess();
-        // 复用客户端刷新结果、保存本地修改的 RPC。这个调用只返回画布身份与版本。
-        JsonNode ref = mapper.valueToTree(context.canvasSession().call("prepareComposition", Map.of("nodeIds", nodeIds)));
-        String id = ref.path("fileId").textValue();
-        String revision = ref.path("revision").textValue();
-        if (id == null || id.isBlank() || revision == null || !revision.matches("[1-9][0-9]*")) {
-            throw new IllegalStateException("请先保存画布并核对版本");
-        }
-        return files.readSnapshot(context.projectId(), context.initialCanvasId(), null, context.userId(), id, revision);
+        if (context.readOnly()) throw new IllegalStateException("请在当前可编辑的画布中操作分镜");
+        return CanvasSnapshot.read(context, files, search, mapper, nodeIds);
     }
 }

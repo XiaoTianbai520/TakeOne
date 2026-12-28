@@ -331,6 +331,7 @@ public final class GenerationAuthorizationGate {
             var snapshot = files.readSnapshot(context.projectId(), context.initialCanvasId(), null, context.userId());
             if (!fileId.equals(snapshot.fileId()) || !revision.equals(snapshot.revision())) throw changed();
             JsonNode canvas = mapper.readTree(snapshot.text());
+            JsonNode expected = confirmed;
             if (canvas == null || !canvas.path("toonflowCanvas").isBoolean() || !canvas.path("toonflowCanvas").booleanValue() || !canvas.path("nodes").isArray()) throw changed();
             for (int i = 0; i < shots.size(); i++) {
                 Shot shot = shots.get(i);
@@ -338,9 +339,10 @@ public final class GenerationAuthorizationGate {
                 if (nodes.size() != 1 || !(shot.type() + "GenerationNode").equals(nodes.getFirst().path("type").textValue())) throw changed();
                 JsonNode data = nodes.getFirst().path("data");
                 if (i < completed.size() && !data.has("generation")) {
-                    var original = confirmed.path("nodes").valueStream()
+                    if (expected == confirmed) expected = confirmed.deepCopy();
+                    var original = expected.path("nodes").valueStream()
                             .filter(node -> shot.nodeId().equals(node.path("id").textValue())).findFirst().orElseThrow();
-                    requireResult((ObjectNode) data, (ObjectNode) original.path("data"), completed.get(i));
+                    applyResult((ObjectNode) original.path("data"), completed.get(i));
                 } else if (i < completed.size() || armed && i == completed.size()) {
                     var marker = data.path("generation");
                     var owner = marker.path("owner");
@@ -362,7 +364,11 @@ public final class GenerationAuthorizationGate {
                     if (!value.equals(GenerationAuthorizationGate::compareValue, data.get(entry.getKey()))) throw changed();
                 }
             }
-            if (confirmed != null && !confirmed.equals(canvas)) throw changed();
+            if (expected != confirmed) {
+                // 只在批准版本上重放真实终态。来自浏览器的编辑、连线和候选不参与期望草稿的计算。
+                files.prepareTimeline(context.projectId(), fileId, expected, confirmed);
+                if (!expected.equals(GenerationAuthorizationGate::compareValue, canvas)) throw changed();
+            } else if (confirmed != null && !confirmed.equals(canvas)) throw changed();
             return canvas;
         } catch (IOException ex) {
             throw new IllegalStateException("无法核对已保存的画布，未提交生成请求", ex);
@@ -370,8 +376,7 @@ public final class GenerationAuthorizationGate {
     }
 
     // 仅容许浏览器对同一任务的固定终态补丁。候选顺序、默认选择、输出与其余所有设置逐项核对。
-    private void requireResult(ObjectNode current, ObjectNode original, MediaGenerationTask task) {
-        var expected = original.deepCopy();
+    private void applyResult(ObjectNode expected, MediaGenerationTask task) {
         if ("completed".equals(task.getStatus()) && !task.getResultFiles().isEmpty()) {
             if (task.getResultAssets() == null) throw changed();
             var candidates = expected.putArray("candidates");
@@ -389,8 +394,6 @@ public final class GenerationAuthorizationGate {
         } else {
             expected.put("generationFailed", true);
         }
-        if (!expected.equals(GenerationAuthorizationGate::compareValue, current)) throw changed();
-        current.removeAll().setAll(original);
     }
 
     private static int compareValue(JsonNode left, JsonNode right) {

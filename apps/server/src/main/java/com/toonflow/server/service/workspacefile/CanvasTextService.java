@@ -109,7 +109,7 @@ public class CanvasTextService {
         return CanvasMedia.allocate(CanvasMedia.names(doc), request.label().strip());
     }
 
-    /** 预检、确认和直接复制按相同的画布 ID 顺序取锁，然后再锁定目标项目的可见成员。 */
+    /** 分享已锁定项目和成员。预检、确认和同项目直接复制都按画布 ID 顺序取锁。 */
     Read readForPlacement(TextSource.Copy request, long user) throws IOException {
         boolean targetFirst = request.source() instanceof Node source
                 && request.canvas().fileId().compareTo(source.canvas().fileId()) < 0;

@@ -12,6 +12,8 @@ import com.toonflow.server.service.asset.AssetRepository;
 import com.toonflow.server.service.composition.CompositionInputGuard;
 import com.toonflow.server.service.ffmpeg.FfmpegCatalog;
 import com.toonflow.server.service.ffmpeg.FfmpegExecuteService;
+import com.toonflow.server.service.workspacefile.CanvasMedia;
+import com.toonflow.server.service.workspacefile.WorkspaceFileRepository;
 import com.toonflow.server.service.workspacefile.WorkspaceFileService;
 import com.toonflow.server.storage.ObjectStorage;
 import com.toonflow.server.storage.StorageProperties;
@@ -154,16 +156,31 @@ class CutoverIntegrationTest extends AbstractServerIntegrationTest {
         report.put("canvas", Map.of("id", canvas.fileId(), "revision", canvas.revision(),
                 "edges", canvas.document().path("edges").size(), "nodes", canvas.document().path("nodes").size(),
                 "text", source.path("fileId").asText(), "original", original.path("fileId").asText()));
+        var existing = preserveExistingText();
         rehearse(canvas, original, source);
 
         owner = reopen(author[1]);
         member = reopen(editor[1]);
+        checkPreservedText(existing);
         for (var saved : List.of(canvas, reuse, waiting, candidates, disconnected)) {
             var current = ExportCanvas.open(member, project, saved.path());
             assertThat(current.snapshot()).isEqualTo(saved.snapshot());
             assertThat(current.document()).isEqualTo(saved.document());
         }
         checkTexts(source, original, attachment);
+        var reopened = ExportCanvas.open(member, project, candidates.path());
+        var shot = (ObjectNode) reopened.document().at("/nodes/1/data");
+        var adopted = shot.at("/candidates/0");
+        var alternate = shot.at("/candidates/1");
+        assertThat(logicalWorkspaceBytes(project, userId(member), adopted.path("url").asText())).isEqualTo(red);
+        assertThat(logicalWorkspaceBytes(project, userId(member), alternate.path("url").asText())).isEqualTo(blue);
+        shot.put("selectedCandidateIndex", 1).putObject("outputs").putObject("video")
+                .put("dataType", "VIDEO").set("value", alternate);
+        var switched = reopened.save();
+        assertThat(switched.document().at("/nodes/1/data/outputs/video/value")).isEqualTo(alternate);
+        var timeline = bean(CanvasMedia.class).timeline(switched.fileId(), switched.document(), "cut");
+        assertThat(timeline.videos()).hasSize(1);
+        assertThat(timeline.videos().getFirst().source().id()).isEqualTo(adopted.path("assetId").asText());
         assertThat(ok(member.request("GET", listing, null)).get("total").asInt()).isEqualTo(2);
         for (var pair : movies.entrySet()) {
             String id = pair.getValue();
@@ -190,10 +207,66 @@ class CutoverIntegrationTest extends AbstractServerIntegrationTest {
         download(owner, personal, 403, 404);
         assertThat(sha256(download(member, personal, 200))).isEqualTo(hashes.get(45));
         report.put("verified", List.of("same-canvas", "text-and-original", "private-markdown", "undo", "candidates",
-                "waiting-editor", "empty-link-undo",
+                "waiting-editor", "empty-link-undo", "candidate-switch-preserves-adoption", "preexisting-text-and-original",
                 "queued-inputs", "decoded-60s", "decoded-45s", "revoked-project", "personal-copy"));
         var reports = Files.createDirectories(Path.of("target", "surefire-reports"));
         JSON.writerWithDefaultPrettyPrinter().writeValue(reports.resolve("121-cutover.json").toFile(), report);
+    }
+
+    private RetirementRehearsal.ReviewedText preserveExistingText() throws Exception {
+        String body = seed("assets/retained/content.md", "已有正文");
+        assertThat(seed("assets/retained/content.md", "已有正文修订")).isEqualTo(body);
+        String original = seed("assets/retained/original.md", "已有原件");
+        String file = rehearsal.seedExistingCanvas(bean(WorkspaceFileRepository.class), project, userId(owner),
+                "retained.json", "retained", true);
+        var review = new RetirementRehearsal.ReviewedText(rehearsal.inspectCanvas(project, file), "retained",
+                rehearsal.inspect(project, body), rehearsal.inspect(project, original));
+        var before = CutoverInventory.capture(db, storage);
+        assertThat(member.request("GET", "/api/workspaces/files/read?projectId=" + project
+                + "&path=" + review.body().path() + "&snapshot=true", null).status()).isEqualTo(404);
+        rehearsal.preserve(List.of(review));
+        var after = CutoverInventory.capture(db, storage);
+        var rows = new java.util.TreeMap<>(after.rows());
+        var bindings = new java.util.TreeMap<>(rows.get("canvas_text_binding"));
+        Map.of("textPath", body, "originalPath", original).forEach((role, document) -> {
+            var row = db.queryForObject("""
+                    SELECT to_jsonb(b)::text FROM canvas_text_binding b
+                    WHERE file_id=? AND node_id=? AND role=? AND document_id=?
+                    """, String.class, file, review.node(), role, document);
+            assertThat(bindings.remove(file + "/" + review.node() + "/" + role)).isEqualTo(CutoverInventory.fingerprint(row));
+        });
+        rows.put("canvas_text_binding", bindings);
+        before.checkChanges(new CutoverInventory(rows, after.objects()), List.of(), List.of());
+        report.put("preservation", Map.of("project", project, "node", review.node(), "canvas", evidence(review.canvas()),
+                "body", evidence(review.body()), "original", evidence(review.original()),
+                "beforeTotals", before.totals(), "afterTotals", after.totals()));
+        return review;
+    }
+
+    private void checkPreservedText(RetirementRehearsal.ReviewedText review) throws Exception {
+        var canvas = ExportCanvas.open(member, project, review.canvas().path());
+        assertThat(canvas.fileId()).isEqualTo(review.canvas().file());
+        assertThat(canvas.revision()).isEqualTo("1");
+        var ref = Map.of("projectId", project, "fileId", canvas.fileId(), "path", canvas.path(), "revision", canvas.revision());
+        var result = ok(member.request("POST", TEXT + "read", Map.of("kind", "canvasText", "canvas", ref,
+                "nodeId", review.node(), "fileId", review.body().file(), "revision", "2")));
+        assertThat(result.path("text").asText()).isEqualTo("已有正文修订");
+        var original = ok(member.request("GET", "/api/workspaces/files/read?projectId=" + project
+                + "&path=" + review.original().path() + "&expectedFileId=" + review.original().file()
+                + "&expectedRevision=1&snapshot=true", null));
+        assertThat(original.path("text").asText()).isEqualTo("已有原件");
+        ((ObjectNode) canvas.document().at("/nodes/0/position")).put("x", 80);
+        var moved = canvas.save();
+        assertThat(moved.fileId()).isEqualTo(canvas.fileId());
+        assertThat(moved.revision()).isEqualTo("2");
+        assertThat(moved.document().at("/nodes/0/position/x").asInt()).isEqualTo(80);
+    }
+
+    private Map<String, Object> evidence(RetirementRehearsal.Approval a) {
+        return Map.of("project", a.project(), "owner", memberTag(a.owner()), "file", a.file(), "revision", a.revision(),
+                "creator", memberTag(a.creator()), "editor", memberTag(a.editor()), "versions", a.versions().stream().map(v -> Map.of(
+                        "id", v.rowId(), "revision", v.revision(), "creator", memberTag(v.author()), "bytes", v.size(),
+                        "object", CutoverInventory.fingerprint(v.key()), "sha256", v.hash())).toList());
     }
 
     private void rehearse(ExportCanvas canvas, JsonNode original, JsonNode source) throws Exception {
@@ -211,11 +284,7 @@ class CutoverIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(retired.file()).isNotEqualTo(body.file());
         var approved = List.of(retired, shared);
         report.put("unapproved", unknown);
-        report.put("approved", approved.stream().map(a -> Map.of(
-                "project", a.project(), "owner", memberTag(a.owner()), "file", a.file(), "revision", a.revision(),
-                "creator", memberTag(a.creator()), "editor", memberTag(a.editor()), "versions", a.versions().stream().map(v -> Map.of(
-                        "id", v.rowId(), "revision", v.revision(), "creator", memberTag(v.author()), "bytes", v.size(),
-                        "object", CutoverInventory.fingerprint(v.key()), "sha256", v.hash())).toList())).toList());
+        report.put("approved", approved.stream().map(this::evidence).toList());
 
         // 仅在本次临时库拦住下一次 queued -> running，提交和取消仍经过真实 HTTP 与工作线程。
         db.execute("""

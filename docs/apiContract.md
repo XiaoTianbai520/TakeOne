@@ -138,8 +138,9 @@ export interface ApiResponse<T = unknown> {
 
 1. `POST /api/agent` 的 `canvas.id` 绑定本次发送时的画布相对路径。生成工具通过 `canvasCall` 的 `prepareGeneration` 写入各镜头节点和完整原文，网站保存后经 `POST /api/agent/canvasResult` 返回画布身份与版本。服务端按发起人的项目权限重新读取并核对。
 2. `question` 帧的 `generation` 数组逐镜头包含 `nodeId`、`mediaType`、`providerId`、`modelId`、`modelLabel`、`parameters`、`count` 与 `prompt`。卡片由服务端生成。图片按请求张数计，视频和音频每段计一次。次数仅表示规模。
-3. `POST /api/agent/answer` 按当前账号、项目和 `callId` 消费待确认问题。只有选择本次问题的确认选项（涉及关键帧时为「确认使用关键帧并生成」）才允许继续。拒绝、取消、跳过或重复提交不会发起新调用。再次保存并核对版本、原文、模型和参数，变化时须重新确认。
-4. 同意后服务端发起 `checkGeneration({fileId,revision,jobs:[{nodeId,key}]})`。客户端先保存并核对原版本，将本批各镜头的 `generation:{owner,key}` 一次写入画布后返回文件身份和新版本。服务端核对除标记外的全部内容未变，逐项入队并在同一事务绑定画布文件和节点。中断后重新打开画布只查状态，未入队的镜头须主动重试。拒绝或取消后已写入的草稿仍可编辑。
+3. `POST /api/agent/answer` 的生成确认仅接收 `{projectId,sessionFile,callId,decision}`。主助手和子助手都使用主对话的 `sessionFile`。只有 `decision="approve"` 同意整批，涉及关键帧时卡片明确显示「确认使用关键帧并生成」。拒绝、取消、跳过或重放不发起新调用。版本、原文、模型、参数或参考输入变化时须重新确认。
+4. 整批确认后逐镜执行。每次服务端发起 `checkGeneration({fileId,revision,jobs:[{nodeId,key}]})` 只带当前一镜。客户端核对版本，只写入该镜的 `generation:{owner,key}`，保存后返回文件身份和新版本。服务端复核画布，并在入队事务内绑定文件和节点。
+5. 当前一镜到达终态后，`generationBatchSettled({nodeIds})` 刷新结果并返回保存版本。服务端按真实任务产物核对候选、输出和自动加入剪辑器的片段，再用新版本登记下一镜。人工改稿会中断后续派发。停止时撤回尚未入队的恢复键，后续镜头保留草稿。重开画布只按已提交的键查询状态。
 
 
 ---
@@ -1025,12 +1026,15 @@ Web 经 `/api/*` 调用 Java 服务。账号、个人设置、项目、技能、
   | :--- | :--- | :--- | :--- |
   | `projectId` | `number` | 是 | 正整数项目 ID |
   | `callId` | `string (uuid)` | 是 | 对应 `question` 事件的 `callId` |
+  | `sessionFile` | `string` | 生成确认必填 | 触发本次确认的主对话文件，子助手也使用主对话文件 |
+  | `decision` | `string` | 生成确认必填 | `approve`、`reject`、`cancel` 或 `skip`。只有 `approve` 同意整批 |
   | `cancelled` | `boolean` | 否 | 用户是否取消提问 |
   | `skipped` | `boolean` | 否 | 用户是否跳过提问 |
   | `answer` | `string` | 否 | 单题简答文本，`trim` 后长度 `1..8000` |
   | `values` | `Record<string, string \| number \| boolean \| null \| string[]>` | 否 | 多题/结构化键值回答（最多 20 个键） |
-  > **校验规则**：`cancelled === true`、`skipped === true`、非空 `answer` 或非空 `values` 四者至少满足其一。
+  > 生成确认只传 `projectId`、`sessionFile`、`callId` 和 `decision`。普通提问使用 `cancelled === true`、`skipped === true`、非空 `answer` 或非空 `values`，至少满足其一。两类回答不可混用。
 - **响应结构（`200 OK`）**：
+  - 生成确认返回本次选择的 `data.answer`，跳过时 `data.skipped=true`。以下三项适用于普通提问。
   - 当 `cancelled: true` 时：`data: null`；
   - 当 `skipped: true` 时：`data: { answer: "用户跳过了本次提问", skipped: true }`；
   - 当正常回答时：`data: { answer: string, values?: Record<string, unknown> }`。
@@ -1310,7 +1314,7 @@ Web 经 `/api/*` 调用 Java 服务。账号、个人设置、项目、技能、
 
 #### 画布模型输入预览
 
-`POST /api/ai/media/preview` 提交 `{projectId,mediaType,providerId,modelId,canvasInput:{path,revision,nodeId}}` 及当前模型支持的参数。服务端读取已保存节点的完整 `data.prompt` 和 `data.mentions: [{sourceId,start,end}]`。区间按 UTF-16 左闭右开计数，包含 `@`。绑定使用节点 ID，粘贴的文本和模型输入编号不建立引用。
+`POST /api/ai/media/preview` 提交 `{projectId,mediaType,providerId,modelId,canvasInput:{path,fileId,revision,nodeId}}` 及当前模型支持的参数。预览和任务提交均须携带画布文件身份 `fileId`。缺少身份返回 400，同名替换或版本不符返回 409。服务端读取已保存节点的完整 `data.prompt` 和 `data.mentions: [{sourceId,start,end}]`。区间按 UTF-16 左闭右开计数，包含 `@`。绑定使用节点 ID，粘贴的文本和模型输入编号不建立引用。
 
 - 返回 `{fields,text,images,videos,audios,frames,problem}`。媒体项含 `sourceId,name,role,file`。同一副本按首次出现的顺序传一组参考，重复提及的原文保留。每个图片主体发送主图和全部辅助图。生图不使用音色。视频需要启用音轨、明确 `speakers` 中的角色且模型支持专属音色。
 - 视频主体优先使用原片。仅支持图片参考的生图模型可返回临时关键帧 `{sourceId,name,sha256,jpeg}`，手动提交用 `confirmedFrames:[{sourceId,sha256}]` 明确确认。预览不入队、不计次。

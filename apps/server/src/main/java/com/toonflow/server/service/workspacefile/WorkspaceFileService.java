@@ -1,5 +1,6 @@
 package com.toonflow.server.service.workspacefile;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.toonflow.server.common.BusinessException;
 import com.toonflow.server.service.workspace.ProjectAccessService;
 import com.toonflow.server.service.workspace.ProjectAccess;
@@ -350,7 +351,7 @@ public class WorkspaceFileService {
                                  java.util.function.BooleanSupplier submitted) {
         projects.authorize(pid, userId);
         tx.executeWithoutResult(status -> {
-            projects.lockMembership(pid, userId);
+            lockWriter(pid, userId);
             media.lockFile(fileId, pid, path, null);
             if (submitted.getAsBoolean()) return;
             var source = requireReadVersion(pid, path, fileId, null);
@@ -372,10 +373,16 @@ public class WorkspaceFileService {
     public record Script(long projectId, String path, String fileId, String revision, String nodeId, String text) {}
     public record ScriptCreated(String fileId, String revision, String canvasRevision) {}
 
-    /** 先锁成员及画布，正文读写、选段复制和分享确认在调用方事务内完成。 */
+    /** 文件与版本行的项目外键会请求 KEY SHARE。必须在锁住画布之前取得，避免反向等待分享或选材。 */
+    private void lockWriter(long project, long user) {
+        repo.lockProject(project);
+        projects.lockMembership(project, user);
+    }
+
+    /** 先锁项目、成员及画布，正文读写、选段复制和分享确认在调用方事务内完成。 */
     FileRow lockCanvas(TextSource.Canvas canvas, long userId) {
         long pid = projects.authorize(canvas.projectId(), userId).projectId();
-        projects.lockMembership(pid, userId);
+        lockWriter(pid, userId);
         media.lockFile(canvas.fileId(), pid, canvas.path(), null);
         return requireReadVersion(pid, canvas.path(), canvas.fileId(), canvas.revision());
     }
@@ -401,7 +408,7 @@ public class WorkspaceFileService {
         byte[] text = request.text().getBytes(java.nio.charset.StandardCharsets.UTF_8);
         if (text.length > MAX_SNAPSHOT_BYTES) throw tooLarge();
         return tx.execute(status -> {
-            projects.lockMembership(pid, userId);
+            lockWriter(pid, userId);
             media.lockFile(request.fileId(), pid, path, null);
             var source = requireReadVersion(pid, path, request.fileId(), request.revision());
             var doc = canvasDocument(source);
@@ -502,23 +509,28 @@ public class WorkspaceFileService {
             throw conflictFor(current.logicalPath(), current);
         }
         if (!editing) return bytes;
-        media.completeTimelineDurations(pid, current == null ? null : current.id(), document);
-        CanvasDraft.prepare(document, previous, media.emptyUndo(current == null ? null : current.id()));
+        prepareTimeline(pid, current == null ? null : current.id(), document, previous);
         byte[] prepared = WorkspaceTextCodec.encode(document.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8), encoding);
         if (prepared.length > MAX_WRITE_BYTES) throw tooLarge();
         return prepared;
+    }
+
+    /** 仅在内存中推导保存时的时间轴。批量生成也对已确认的画布和实际产物使用相同规则。 */
+    public void prepareTimeline(long projectId, String fileId, JsonNode document, JsonNode previous) {
+        if (!CanvasDraft.hasEditor(document)) return;
+        media.completeTimelineDurations(projectId, fileId, document);
+        CanvasDraft.prepare(document, previous, media.emptyUndo(fileId));
     }
 
     /** 创建新文件：先 PUT 不可变对象，再在单事务内插入 file(revision=1) 与 revision 历史；失败清理本次对象。 */
     private FileWriteResult tryCreate(long pid, String p, long userId, byte[] bytes, String sha, String kind,
             String mimeType, String encoding) {
         UUID fileId = UUID.randomUUID();
-        String objectKey = StorageObjectKeys.workspaceFileAttempt(pid, fileId, 1L, UUID.randomUUID());
-        putObject(objectKey, bytes, mimeType);
-        cleanupOnOuterRollback(objectKey);
+        var attempt = putFile(pid, fileId, 1, bytes, mimeType);
+        String objectKey = attempt.key();
         try {
             FileRow row = tx.execute(status -> {
-                projects.lockMembership(pid, userId);
+                lockWriter(pid, userId);
                 OffsetDateTime now = OffsetDateTime.now();
                 FileRow created = new FileRow(fileId.toString(), pid, p, kind, WorkspacePaths.nameOf(p), mimeType,
                         objectKey, bytes.length, 1L, sha, encoding, userId, userId, now, now);
@@ -534,7 +546,7 @@ public class WorkspaceFileService {
             });
             return FileWriteResult.of(row);
         } catch (RuntimeException failure) {
-            cleanupObject(objectKey);
+            cleanupObject(attempt);
             if (failure instanceof PathExistsRace race) {
                 throw race;
             }
@@ -554,12 +566,11 @@ public class WorkspaceFileService {
         long expected = current.revision();
         long newRevision = expected + 1;
         UUID fileId = UUID.fromString(current.id());
-        String objectKey = StorageObjectKeys.workspaceFileAttempt(pid, fileId, newRevision, UUID.randomUUID());
-        putObject(objectKey, bytes, mimeType);
-        cleanupOnOuterRollback(objectKey);
+        var attempt = putFile(pid, fileId, newRevision, bytes, mimeType);
+        String objectKey = attempt.key();
         try {
             Integer updated = tx.execute(status -> {
-                projects.lockMembership(pid, userId);
+                lockWriter(pid, userId);
                 int rows = repo.updateFileOnRevision(pid, current.id(), path, expected, objectKey, newRevision,
                         bytes.length, sha, kind, mimeType, encoding, userId);
                 if (rows == 0) {
@@ -579,7 +590,7 @@ public class WorkspaceFileService {
                     current.createdAt(), OffsetDateTime.now());
             return FileWriteResult.of(after);
         } catch (RuntimeException failure) {
-            cleanupObject(objectKey);
+            cleanupObject(attempt);
             if (failure instanceof StaleWrite stale) {
                 throw stale;
             }
@@ -622,9 +633,7 @@ public class WorkspaceFileService {
             })) {
                 byte[] bytes = document.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
                 if (bytes.length > MAX_WRITE_BYTES) throw tooLarge();
-                key = StorageObjectKeys.workspaceFileAttempt(pid, UUID.fromString(newId), 1L, UUID.randomUUID());
-                putObject(key, bytes, source.mimeType());
-                cleanupOnOuterRollback(key);
+                key = putFile(pid, UUID.fromString(newId), 1, bytes, source.mimeType()).key();
                 sha = sha256(bytes);
                 size = bytes.length;
                 encoding = "utf-8";
@@ -870,29 +879,25 @@ public class WorkspaceFileService {
                 Map.of("code", "FILE_WRITE_FAILED"));
     }
 
-    private void putObject(String objectKey, byte[] bytes, String mimeType) {
+    private record UploadAttempt(String key, UUID file, long revision) {}
+
+    private UploadAttempt putFile(long project, UUID file, long revision, byte[] bytes, String mimeType) {
+        var key = StorageObjectKeys.workspaceFileAttempt(project, file, revision, UUID.randomUUID());
+        var attempt = new UploadAttempt(key, file, revision);
         try {
-            storage.putBytes(objectKey, bytes, mimeType);
+            storage.putBytes(key, bytes, mimeType);
         } catch (RuntimeException failure) {
-            cleanupObject(objectKey);
+            cleanupObject(attempt);
             throw storageFailure(failure);
         }
+        cleanupOnOuterRollback(attempt);
+        return attempt;
     }
 
     /** 仅供私人附件仓库使用，业务记录鉴权后才能打开对象。 */
     void putAttachment(String key, byte[] bytes, UUID id) {
         // 先挂回滚处理，存储已写入却未返回成功时也能重试清理。
-        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-            @Override
-            public void afterCompletion(int status) {
-                if (status != STATUS_ROLLED_BACK) return;
-                try {
-                    storage.delete(key);
-                } catch (RuntimeException failure) {
-                    repo.retryAttachmentCleanup(key, id);
-                }
-            }
-        });
+        cleanupOnOuterRollback(new UploadAttempt(key, id, 1));
         storageCall(() -> {
             storage.putBytes(key, bytes, "text/markdown");
             return null;
@@ -904,21 +909,22 @@ public class WorkspaceFileService {
     }
 
     // 画布放入等外层事务可能在文件写入成功后回滚，不能留下本次写入的无主对象。
-    private void cleanupOnOuterRollback(String objectKey) {
+    private void cleanupOnOuterRollback(UploadAttempt attempt) {
         if (!TransactionSynchronizationManager.isSynchronizationActive()) return;
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
             @Override
             public void afterCompletion(int status) {
-                if (status == STATUS_ROLLED_BACK) cleanupObject(objectKey);
+                if (status == STATUS_ROLLED_BACK) cleanupObject(attempt);
             }
         });
     }
 
-    private void cleanupObject(String objectKey) {
+    private void cleanupObject(UploadAttempt attempt) {
         try {
-            storage.delete(objectKey);
+            // 提交回执也可能丢失。独立事务只看已提交持有，重试清理器还会逐键复核。
+            if (!repo.isLiveObject(attempt.key())) storage.delete(attempt.key());
         } catch (RuntimeException cleanupFailure) {
-            log.warn("清理未生效的工作区对象失败: {}", cleanupFailure.getClass().getSimpleName());
+            repo.retryObjectCleanup(attempt.key(), attempt.file(), attempt.revision());
         }
     }
 

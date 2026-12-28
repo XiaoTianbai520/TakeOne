@@ -155,6 +155,35 @@ class TimelineIntegrationTest extends AbstractServerIntegrationTest {
     }
 
     @Test
+    void placementAndDirectConnectionUseBackgroundTracksByKindWithoutOverwritingCustomIds() throws Exception {
+        String path = "custom-tracks.json";
+        var initial = place(path, red);
+        var document = doc(initial);
+        var first = draft(document);
+        ((ObjectNode) first.at("/audioTracks/1")).put("id", "music");
+        var other = first.deepCopy().put("label", "正片");
+        other.withArray("videoClips").removeAll();
+        other.putArray("audioTracks").addObject().put("id", "bgm").put("kind", "voice").put("name", "对白");
+        ((ObjectNode) document.at("/nodes/1")).set("data", other);
+        var saved = ok(write(path, initial, document));
+        var prepared = ok(creator.request("POST", PLACE + "/prepare", plan(path, saved, voice)));
+        var result = ok(confirm(prepared, true));
+        var placed = read(path);
+        document = doc(placed);
+        assertThat(draft(document).at("/audioClips/0/trackId").asText()).isEqualTo("music");
+        assertThat(draft(document).path("audioTracks")).hasSize(3);
+        document.withArray("edges").addObject().put("id", "additional").put("source", result.at("/nodeIds/0").asText())
+                .put("target", "other").put("sourceHandle", "audio").put("targetHandle", "in");
+        ok(write(path, placed, document));
+        var reopened = doc(read(path)).at("/nodes/1/data");
+        assertThat(reopened.path("audioTracks")).hasSize(2);
+        assertThat(reopened.at("/audioTracks/0")).isEqualTo(other.at("/audioTracks/0"));
+        assertThat(reopened.at("/audioTracks/1/kind").asText()).isEqualTo("bgm");
+        assertThat(reopened.at("/audioClips/0/trackId")).isEqualTo(reopened.at("/audioTracks/1/id"));
+        assertThat(reopened.at("/audioClips/0/trackId").asText()).isNotEqualTo("bgm");
+    }
+
+    @Test
     void initializesInConnectionOrderAndReopensIndependentCutsWithLinkedVoiceAndSubtitles() throws Exception {
         var historyUrl = "/api/asset-library/generation-history?projectId=" + project;
         int before = ok(creator.request("GET", historyUrl, null)).get("total").asInt();

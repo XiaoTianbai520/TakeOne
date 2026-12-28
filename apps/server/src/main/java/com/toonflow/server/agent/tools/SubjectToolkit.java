@@ -16,7 +16,7 @@ public record SubjectToolkit(AgentToolContext context, WorkspaceFileService file
                              ObjectMapper mapper, GenerationAuthorizationGate authGate) {
     @Tool(name = "assembleSubject", description = """
             按同一画布剧本创建主体并接线。先用 readCanvasText 读取剧本，保留 source.fileId 和 source.revision。
-            选用当前画布节点，缺少的素材用 generateMediaBatch 确认并行生成。等选中的全部素材完成再组装。
+            选用当前画布节点，缺少的素材用 generateMediaBatch 按审批模式整批核对，逐项等待终态。全部素材完成后再组装。
             音色失败用 generateMediaBatch 单独重试同一原文。仍失败可传两次失败的音频节点 ID，先创建图片主体并标注音色待补。
             必要视觉参考缺失时暂缓该主体，继续独立步骤，结束时汇总缺失和原因。返回 nodeId 可供镜头 mentions 绑定。
             """)

@@ -12,6 +12,10 @@ record GenerationIntent(List<Request> requests) {
     static final GenerationIntent NONE = new GenerationIntent(List.of());
     private static final Pattern SOURCE = Pattern.compile(
             "^(?:请)?(?:按|根据|参考|基于)[^，。！？；：\\n]{0,60}?(?:剧本|分镜脚本|小说|大纲)(?=生成|制作|创建|并|，|\\s)");
+    private static final Pattern CONDITIONAL = Pattern.compile(
+            "如果|假如|等我|等到|等待|(?:先|等|待)[^，。！？；\\n]{0,12}(?:确认|同意|批准|允许|审核|审批|通知)|"
+                    + "(?:确认|同意|批准|允许|审核|审批|通知)(?:以|之)?后|"
+                    + "(?i:\\b(?:if|until|unless|wait|approval|permission)\\b)");
     private static final Pattern DISCUSSION = Pattern.compile(
             "如何|为何|怎么|为什么|是否|讲解|解释|能否|在哪|原因|[？?]|取消|撤销|停止|暂停|不需|不用|不想|无需|"
                     + "修改|调整|编辑|改写|改成|提示词|文案|正文|脚本|剧本|小说|大纲|计划|说明|分析|历史|记录|"
@@ -30,21 +34,20 @@ record GenerationIntent(List<Request> requests) {
 
     static GenerationIntent parse(String text, Set<String> previousTypes) {
         text = SOURCE.matcher(text.strip()).replaceFirst("");
-        if (DISCUSSION.matcher(text).find()) return NONE;
+        if (CONDITIONAL.matcher(text).find() || DISCUSSION.matcher(text).find()) return NONE;
         var requests = new ArrayList<Request>();
         var numbers = shotNumbers(text);
         for (var clause : text.split("[，,。；;！!\\n]")) {
             clause = ExportIntent.generationClause(clause);
             var action = ACTION.matcher(clause);
             if (!action.find()) continue;
-            String request = clause.substring(action.start()).split("参考|使用|采用|(?i:\\b(?:using|with|from)\\b)", 2)[0];
-            var types = new HashSet<String>();
-            var specific = shotNumbers(clause);
-            if (IMAGE.matcher(request).find()) types.add("image");
-            if (VIDEO.matcher(request).find()) types.add("video");
-            if (AUDIO.matcher(request).find()) types.add("audio");
-            if (types.isEmpty() && (request.contains("镜头") || !specific.isEmpty())) types.addAll(Set.of("image", "video"));
-            if (!types.isEmpty()) requests.add(new Request(Set.copyOf(types), specific.isEmpty() ? numbers : specific));
+            int start = action.start();
+            var scope = shotNumbers(clause.substring(0, start));
+            while (action.find()) {
+                addTargets(requests, clause.substring(start, action.start()), scope, numbers.isEmpty());
+                start = action.start();
+            }
+            addTargets(requests, clause.substring(start), scope, numbers.isEmpty());
         }
         if (requests.isEmpty() && !previousTypes.isEmpty() && !ExportIntent.mentionsExport(text)
                 && (RETRY.matcher(text).find()
@@ -52,6 +55,39 @@ record GenerationIntent(List<Request> requests) {
             requests.add(new Request(Set.copyOf(previousTypes), numbers));
         }
         return new GenerationIntent(List.copyOf(requests));
+    }
+
+    // 同一动作可共用镜号或类别，但“第一镜的图片和第二镜的视频”是两个目标。
+    private static void addTargets(List<Request> requests, String action, Set<String> scope, boolean unrestricted) {
+        var target = action.split("参考|使用|采用|(?i:\\b(?:using|with|from)\\b)", 2)[0];
+        var marker = NUMBER.matcher(target);
+        int start = 0;
+        boolean grouped = false;
+        var shots = new HashSet<String>();
+        while (marker.find()) {
+            if (!shots.isEmpty()) {
+                var types = mediaTypes(target.substring(start, marker.start()));
+                if (!types.isEmpty()) {
+                    requests.add(new Request(types, Set.copyOf(shots)));
+                    shots.clear();
+                    grouped = true;
+                }
+                start = marker.start();
+            }
+            shots.add(normalize(marker.group(1) == null ? marker.group(2) : marker.group(1)));
+        }
+        var types = mediaTypes(target.substring(start));
+        if (types.isEmpty() && !grouped && (target.contains("镜头") || !shots.isEmpty())) types = Set.of("image", "video");
+        var selected = shots.isEmpty() ? scope : Set.copyOf(shots);
+        if (!types.isEmpty() && (unrestricted || !selected.isEmpty())) requests.add(new Request(types, selected));
+    }
+
+    private static Set<String> mediaTypes(String request) {
+        var types = new HashSet<String>();
+        if (IMAGE.matcher(request).find()) types.add("image");
+        if (VIDEO.matcher(request).find()) types.add("video");
+        if (AUDIO.matcher(request).find()) types.add("audio");
+        return Set.copyOf(types);
     }
 
     private static Set<String> shotNumbers(String text) {
