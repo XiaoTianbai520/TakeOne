@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.toonflow.server.service.composition.CompositionInputGuard;
 import com.toonflow.server.service.workspacefile.WorkspaceFileService;
+import com.toonflow.server.service.workspacefile.WorkspaceFileRepository;
 import com.toonflow.server.storage.ObjectStorage;
 import com.toonflow.server.storage.StorageProperties;
 import com.toonflow.server.support.AbstractServerIntegrationTest;
@@ -45,9 +46,101 @@ class CutoverManifestIntegrationTest extends AbstractServerIntegrationTest {
     }
 
     private String seed(String path, String text) throws Exception {
+        return seed(project, path, text);
+    }
+
+    private String seed(long scope, String path, String text) throws Exception {
         var bytes = text.getBytes(StandardCharsets.UTF_8);
-        return bean(WorkspaceFileService.class).write(project, path, user, new ByteArrayInputStream(bytes),
+        return bean(WorkspaceFileService.class).write(scope, path, user, new ByteArrayInputStream(bytes),
                 bytes.length, false, null, "utf-8").id();
+    }
+
+    @Test
+    void pendingTextIdentitiesPreventRetirementAndCannotBeClaimedByRuntimeSaves() throws Exception {
+        var scope = ok(owner.request("POST", "/api/workspaces/projects", Map.of("name", "切换前正文"))).get("id").asLong();
+        String path = "assets/novel/content.md";
+        var bytes = "画布已采用".getBytes(StandardCharsets.UTF_8);
+        var body = bean(WorkspaceFileService.class).write(scope, path, user, new ByteArrayInputStream(bytes),
+                bytes.length, true, null, "utf-8");
+        var canvas = rehearsal.seedExistingCanvas(bean(WorkspaceFileRepository.class), scope, user, "existing.json", "novel", false);
+        var approved = rehearsal.inspect(scope, body.id());
+        var existing = ExportCanvas.open(owner, scope, "existing.json");
+        var read = "/api/workspaces/files/read?projectId=" + scope + "&snapshot=true&path=" + path;
+        assertThat(owner.request("GET", read, null).status()).isEqualTo(404);
+        var write = "/api/workspaces/files/write?projectId=" + scope + "&path=existing.json&expectedRevision=1&expectedFileId=" + canvas;
+        ((com.fasterxml.jackson.databind.node.ObjectNode) existing.document().at("/nodes/0/position")).put("x", 25);
+        assertThat(owner.putBytes(write, existing.document().toString().getBytes(StandardCharsets.UTF_8)).status()).isEqualTo(409);
+        assertThatThrownBy(() -> rehearsal.release(List.of(approved))).isInstanceOf(IllegalStateException.class);
+        assertThat(rehearsal.inspect(scope, body.id())).isEqualTo(approved);
+        var review = new RetirementRehearsal.ReviewedText(rehearsal.inspectCanvas(scope, canvas), "novel", approved, null);
+        rehearsal.preserve(List.of(review));
+        rehearsal.preserve(List.of(review));
+        var opened = ok(owner.request("GET", read, null));
+        assertThat(opened.path("fileId").asText()).isEqualTo(body.id());
+        assertThat(opened.path("text").asText()).isEqualTo("画布已采用");
+        assertThat(ok(owner.putBytes(write, existing.document().toString().getBytes(StandardCharsets.UTF_8)))
+                .get("revision").asText()).isEqualTo("2");
+        assertThat(ExportCanvas.open(owner, scope, "existing.json").document().at("/nodes/0/position/x").asInt()).isEqualTo(25);
+        assertThatThrownBy(() -> rehearsal.release(List.of(approved))).isInstanceOf(IllegalStateException.class);
+    }
+
+    @Test
+    void staleIdentitiesMissingOriginalAndSamePathRecreationAbortTheWholeReview() throws Exception {
+        long scope = ok(owner.request("POST", "/api/workspaces/projects", Map.of("name", "保全反例"))).get("id").asLong();
+        var repo = bean(WorkspaceFileRepository.class);
+        var kept = rehearsal.inspect(scope, seed(scope, "assets/first/content.md", "第一篇"));
+        var first = rehearsal.seedExistingCanvas(repo, scope, user, "first.json", "first", false);
+        var valid = new RetirementRehearsal.ReviewedText(rehearsal.inspectCanvas(scope, first), "first", kept, null);
+        var body = rehearsal.inspect(scope, seed(scope, "assets/second/content.md", "第二篇"));
+        var original = rehearsal.inspect(scope, seed(scope, "assets/second/original.md", "原件"));
+        var second = rehearsal.seedExistingCanvas(repo, scope, user, "second.json", "second", true);
+        var canvas = rehearsal.inspectCanvas(scope, second);
+        var reviewed = new RetirementRehearsal.ReviewedText(canvas, "second", body, original);
+        for (var invalid : List.of(new RetirementRehearsal.ReviewedText(canvas, "second", body, null),
+                new RetirementRehearsal.ReviewedText(canvas, "other", body, original),
+                new RetirementRehearsal.ReviewedText(canvas, "second", original, body))) {
+            assertThatThrownBy(() -> rehearsal.preserve(List.of(valid, invalid))).isInstanceOf(IllegalStateException.class);
+        }
+        var tx = new TransactionTemplate(bean(PlatformTransactionManager.class));
+        for (var changed : List.of(canvas, body, original)) {
+            tx.executeWithoutResult(status -> {
+                status.setRollbackOnly();
+                assertThat(db.update("UPDATE workspace_file_revision SET id=DEFAULT WHERE id=?",
+                        changed.versions().getFirst().rowId())).isOne();
+                assertThatThrownBy(() -> rehearsal.preserve(List.of(valid, reviewed))).isInstanceOf(IllegalStateException.class);
+            });
+        }
+        assertThat(db.update("UPDATE workspace_file SET deleted_at=now() WHERE project_id=? AND id=?", scope, body.file())).isOne();
+        var replacement = seed(scope, body.path(), "第二篇");
+        assertThat(replacement).isNotEqualTo(body.file());
+        assertThatThrownBy(() -> rehearsal.preserve(List.of(valid, reviewed))).isInstanceOf(IllegalStateException.class);
+        assertThat(db.queryForObject("SELECT count(*) FROM canvas_text_binding WHERE file_id IN (?,?)",
+                Integer.class, first, second)).isZero();
+        assertThat(owner.request("GET", "/api/workspaces/files/read?projectId=" + scope
+                + "&snapshot=true&path=" + body.path(), null).status()).isEqualTo(404);
+        assertThat(storage.exists(body.key())).isTrue();
+        assertThat(storage.exists(original.key())).isTrue();
+    }
+
+    @Test
+    void inventoryDetectsAChangedCandidateOrMissingAdoptionEvenWhenMediaAndCanvasAreIntact() throws Exception {
+        var blue = java.nio.file.Files.readAllBytes(java.nio.file.Path.of("../../tests/e2e/react/fixtures/blue.mp4"));
+        var asset = ExportCanvas.generated(owner, user, project, bean(com.toonflow.server.service.asset.AssetRepository.class),
+                storage, java.util.UUID.randomUUID().toString(), 0, blue, 1000);
+        var canvas = ExportCanvas.create(owner, project).connect(asset);
+        var before = CutoverInventory.capture(db, storage);
+        var tx = new TransactionTemplate(bean(PlatformTransactionManager.class));
+        for (String change : List.of("UPDATE canvas_candidate_pin SET output_index=output_index+1 WHERE file_id=?",
+                "DELETE FROM canvas_timeline_pin WHERE file_id=?")) {
+            tx.executeWithoutResult(status -> {
+                status.setRollbackOnly();
+                assertThat(db.update(change, canvas.fileId())).isOne();
+                var changed = CutoverInventory.capture(db, storage);
+                assertThatThrownBy(() -> before.checkChanges(changed, List.of(), List.of()))
+                        .as(change).isInstanceOf(AssertionError.class);
+            });
+        }
+        before.checkChanges(CutoverInventory.capture(db, storage), List.of(), List.of());
     }
 
     @Test
