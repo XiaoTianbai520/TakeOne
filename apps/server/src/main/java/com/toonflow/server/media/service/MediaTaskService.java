@@ -358,6 +358,11 @@ public class MediaTaskService {
         }
     }
 
+    public void withdrawDraftKey(long userId, long projectId, String path, String fileId, String nodeId, String key) {
+        workspaceFileService.withdrawDraftKey(projectId, path, fileId, userId, nodeId, key,
+                () -> findByIdempotencyKey(userId, key) != null);
+    }
+
     /** 助手只等待已经幂等入队的任务。对话中断后仍可用原键恢复，不重发生成请求。 */
     public MediaGenerationTask awaitAgentTask(long userId, String taskId) {
         while (true) {

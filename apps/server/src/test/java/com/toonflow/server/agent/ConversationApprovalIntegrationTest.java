@@ -390,6 +390,82 @@ class ConversationApprovalIntegrationTest extends AbstractServerIntegrationTest 
     }
 
     @Test
+    void aCompletedShotCanBeWrittenBackWhileLaterShotsStillRequireTheApprovedDraft() throws Exception {
+        for (boolean edit : List.of(false, true)) {
+            submitted.clear();
+            try (var run = new Conversation("生成三个镜头", Map.of())) {
+                var question = run.next("question");
+                assertThat(decide(run.session, question.get("callId").textValue(), "approve")).isEqualTo(200);
+                run.reply(run.next("canvasCall"));
+                for (int i = 0; i < (edit ? 1 : 3); i++) {
+                    var data = (ObjectNode) run.canvas.at("/nodes/" + i + "/data");
+                    String key = data.at("/generation/key").textValue();
+                    assertThat(key).isNotBlank();
+                    var path = "/api/ai/media/tasks/by-key?projectId=" + project + "&idempotencyKey=" + key;
+                    var task = user.request("GET", path, null).data();
+                    for (int n = 0; n < 100 && !"completed".equals(task.path("status").textValue()); n++) {
+                        Thread.sleep(50);
+                        task = user.request("GET", path, null).data();
+                    }
+                    assertThat(task.path("status").textValue()).isEqualTo("completed");
+                    data.remove("generation");
+                    var candidates = data.putArray("candidates");
+                    for (var file : task.get("resultFiles")) {
+                        var asset = task.get("resultAssets").valueStream().filter(item ->
+                                file.textValue().contains("-" + item.get("assetId").textValue() + ".")).findFirst().orElseThrow();
+                        candidates.addObject().put("url", file.textValue()).put("assetId", asset.get("assetId").asText())
+                                .put("mimeType", asset.path("mimeType").asText());
+                    }
+                    data.put("selectedCandidateIndex", 0).putObject("outputs").putObject("image")
+                            .put("dataType", "IMAGE").set("value", candidates.get(0));
+                    if (edit) ((ObjectNode) run.canvas.at("/nodes/1/data")).put("prompt", "人工修改");
+                    run.save();
+                    if (!edit && i < 2) {
+                        var call = run.next("canvasCall");
+                        if ("generationBatchSettled".equals(call.get("name").textValue())) {
+                            run.reply(call);
+                            call = run.next("canvasCall");
+                        }
+                        assertThat(call.at("/args/revision").asText()).isEqualTo(run.revision);
+                        run.reply(call);
+                    }
+                }
+                run.next("done");
+                assertThat(submitted).hasSize(edit ? 1 : 3);
+                if (edit) assertThat(run.canvas.at("/nodes/1/data/prompt").textValue()).isEqualTo("人工修改");
+            }
+        }
+    }
+
+    @Test
+    void stoppingAfterSavingTheRecoveryKeyLeavesNoPhantomJobOrLostEdit() throws Exception {
+        try (var run = new Conversation("生成雨夜远景", Map.of())) {
+            var question = run.next("question");
+            assertThat(decide(run.session, question.get("callId").textValue(), "approve")).isEqualTo(200);
+            var call = run.next("canvasCall");
+            var data = (ObjectNode) run.canvas.at("/nodes/0/data");
+            var key = call.at("/args/jobs/0/key").textValue();
+            data.putObject("generation").put("owner", userId).put("key", key);
+            data.put("prompt", "人工修改");
+            run.save();
+            assertThat(stop(run.session, run.runId)).isTrue();
+            run.next("done");
+            var files = bean(WorkspaceFileService.class);
+            var saved = files.readSnapshot(project, run.path, null, userId);
+            for (int i = 0; i < 30 && saved.revision().equals(run.revision); i++) {
+                Thread.sleep(100);
+                saved = files.readSnapshot(project, run.path, null, userId);
+            }
+            var restored = JSON.readTree(saved.text()).at("/nodes/0/data");
+            assertThat(restored.path("prompt").textValue()).isEqualTo("人工修改");
+            assertThat(restored.has("generation")).isFalse();
+            assertThat(user.request("GET", "/api/ai/media/tasks/by-key?projectId=" + project
+                    + "&idempotencyKey=" + key, null).status()).isEqualTo(404);
+            assertThat(submitted).isEmpty();
+        }
+    }
+
+    @Test
     void oneBatchApprovalDispatchesThreeShotsInOrderAndSavesThreeRealRecoveryKeys() throws Exception {
         try (var run = new Conversation("生成三个镜头", Map.of())) {
             var question = run.next("question");

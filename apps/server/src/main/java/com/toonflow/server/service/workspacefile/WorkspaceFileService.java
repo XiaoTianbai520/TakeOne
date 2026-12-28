@@ -453,6 +453,30 @@ public class WorkspaceFileService {
         return writeBytes(pid, p, userId, bytes, exclusive, expected, expectedId, expectedSha, encoding);
     }
 
+    /** 仅撤回指定画布、节点和本人未入队的恢复键。在与任务提交相同的画布锁内重读最新人工改动。 */
+    public void withdrawDraftKey(long pid, String path, String fileId, long userId, String nodeId, String key,
+                                 java.util.function.BooleanSupplier submitted) {
+        projects.authorize(pid, userId);
+        tx.executeWithoutResult(status -> {
+            projects.lockMembership(pid, userId);
+            media.lockFile(fileId, pid, path, null);
+            if (submitted.getAsBoolean()) return;
+            var source = requireReadVersion(pid, path, fileId, null);
+            var doc = canvasDocument(source);
+            for (var node : doc.path("nodes")) {
+                if (!nodeId.equals(node.path("id").textValue())
+                        || !(node.get("data") instanceof com.fasterxml.jackson.databind.node.ObjectNode data)
+                        || !key.equals(data.at("/generation/key").textValue())
+                        || !data.at("/generation/owner").isIntegralNumber()
+                        || userId != data.at("/generation/owner").longValue()) continue;
+                data.remove("generation");
+                byte[] bytes = doc.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                writeBytes(pid, path, userId, bytes, false, Long.toString(source.revision()), fileId, source.sha256(), "utf-8");
+                return;
+            }
+        });
+    }
+
     public record Script(long projectId, String path, String fileId, String revision, String nodeId, String text) {}
     public record ScriptCreated(String fileId, String revision, String canvasRevision) {}
 
