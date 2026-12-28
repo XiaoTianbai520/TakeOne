@@ -147,13 +147,13 @@ test("现行项目切换演练，双人编辑重开只改变指定正文和布�
     const original = [await stat(script), await stat(canvas)];
     const workspace = "/#/workspace?projectId=" + projectId;
     await editor.goto(workspace);
-    await editor.getByRole("button", { name: "编辑剧本" }).click();
+    await editor.getByRole("button", { name: "编辑正文" }).click();
     const body = editor.getByRole("textbox", { name: "编辑文本内容" });
     await expect(body).toHaveText("列车进站。");
     await body.press("Control+End");
     await editor.keyboard.insertText("雨停了。");
     await editor.getByRole("button", { name: "关闭编辑器" }).click();
-    await expect(editor.getByRole("dialog", { name: "编辑剧本" })).toHaveCount(0);
+    await expect(editor.getByRole("dialog", { name: "编辑正文" })).toHaveCount(0);
     await expect(editor.getByText("列车进站。雨停了。")).toBeVisible();
     const title = editor.getByRole("heading", { name: "开场", exact: true });
     await title.hover();

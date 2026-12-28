@@ -64,6 +64,9 @@ async function verifyTheme(browser, baseUrl, theme, width) {
     "/api/ai/media/models": [],
     "/api/asset-library/my-uploads": { items: [], page: 0, size: 36, total: 0 },
     "/api/asset-library/generation-history": { items: [], page: 0, size: 36, total: 0 },
+    "/api/asset-library/saved": { items: [], page: 0, size: 36, total: 0 },
+    "/api/asset-library/folders": { items: [] },
+    "/api/asset-library/subjects": { items: [], page: 0, size: 36, total: 0 },
   };
   await page.route("**/api/**", async route => {
     const url = new URL(route.request().url());
@@ -115,6 +118,19 @@ async function verifyTheme(browser, baseUrl, theme, width) {
     await page.getByRole("link", { name: "打开项目 雨夜重逢" }).click();
     const viewport = page.locator(".react-flow__viewport");
     await expect(viewport.locator(".react-flow__node")).toHaveCount(1);
+    await expect(button("快速打开")).toHaveCount(0);
+    await button("更多操作").click();
+    await expect(page.getByRole("menuitem", { name: "复制画布", exact: true })).toBeVisible();
+    await expect(page.getByRole("menuitem", { name: "自动整理画布", exact: true })).toBeVisible();
+    await expect(page.getByRole("menuitem", { name: /查看项目文件|查看空白画布|我保存的/ })).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await button("账号菜单").click();
+    await page.getByRole("menuitem", { name: "我保存的", exact: true }).click();
+    const savedLibrary = page.getByRole("dialog", { name: "素材库", exact: true });
+    await expect(savedLibrary).toBeVisible();
+    await expect(savedLibrary.getByRole("button", { name: "我保存的", exact: true })).toHaveAttribute("aria-pressed", "true");
+    await page.keyboard.press("Escape");
+    await expect(savedLibrary).toHaveCount(0);
     await capture("workspace");
     await button("画布管理").click();
     await button("打开助手").click();

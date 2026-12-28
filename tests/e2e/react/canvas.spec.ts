@@ -86,7 +86,7 @@ test("全屏画布深浅主题下菜单、画布边界、平移和缩放可达",
       await page.keyboard.press("Escape");
     }
     await expect(stage).toHaveCSS("background-color", theme === "light" ? "rgb(247, 247, 247)" : "rgb(13, 13, 13)");
-    await expect(button(page, "编辑剧本")).toHaveCSS("color", await node.getByRole("heading").evaluate(el => getComputedStyle(el).color));
+    await expect(button(page, "编辑正文")).toHaveCSS("color", await node.getByRole("heading").evaluate(el => getComputedStyle(el).color));
     const brightness = await button(page, "添加文本节点").evaluate(el => {
       const ctx = document.createElement("canvas").getContext("2d")!;
       ctx.fillStyle = getComputedStyle(el).color;

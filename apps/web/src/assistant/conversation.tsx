@@ -3,11 +3,14 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import { Bubble, Sender, Think, XProvider } from "@ant-design/x";
 import { XMarkdown } from "@ant-design/x-markdown";
 import { Button, Dropdown } from "@heroui/react";
-import { ArrowUp, History, PanelRightClose, Plus, Square } from "lucide-react";
-import { memo, useContext, useLayoutEffect, useRef } from "react";
+import { ArrowUp, FileText, History, Lock, PanelRightClose, Plus, Share2, Square } from "lucide-react";
+import { memo, useContext, useLayoutEffect, useRef, useState } from "react";
 import { EditorContext } from "../canvas/editor";
 import { useStore } from "zustand";
-import type { AgentMessage, AgentToolCall } from "@/lib/agentTypes";
+import type { AgentAttachment, AgentMessage, AgentToolCall } from "@/lib/agentTypes";
+import { readCanvasText, type PrivateMarkdownRef } from "@/lib/canvasText";
+import { TextTransferDialog } from "../markdown/transferDialog";
+import { errorText } from "../session";
 import { SearchButton } from "../settings/search";
 import { ApprovalModePicker } from "./approvalMode";
 import { ModelPicker, useTextModels } from "./modelPicker";
@@ -32,6 +35,76 @@ function HistoryMenu({ assistant }: { assistant: Assistant }) {
   </Dropdown>;
 }
 
+function SentAttachment({ item, projectId }: { item: AgentAttachment; projectId: number }) {
+  const [sharing, setSharing] = useState<{ source: PrivateMarkdownRef; text: string }>();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  if ("kind" in item && item.kind === "privateMarkdown") {
+    return (
+      <div className="space-y-1">
+        <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-border bg-surface px-2 py-1 text-xs">
+          <Lock size={12} className="shrink-0 text-muted" />
+          <span>私人 Markdown 附件</span>
+          <span className="rounded bg-default px-1.5 py-0.5 text-[11px] text-muted">仅本人与助手可读</span>
+          {item.range && (
+            <span className="text-muted">选段 {item.range.start}–{item.range.end}</span>
+          )}
+          <Button
+            size="sm"
+            variant="ghost"
+            className="ml-auto h-6 px-1.5 text-xs"
+            isDisabled={busy}
+            aria-label="分享私人附件到画布"
+            onPress={async () => {
+              setBusy(true);
+              setError("");
+              try {
+                const { source, text } = await readCanvasText<PrivateMarkdownRef>({
+                  kind: "privateMarkdown",
+                  projectId: item.projectId,
+                  attachmentId: item.attachmentId,
+                  revision: item.revision,
+                });
+                setSharing({ source, text });
+              } catch (reason) {
+                setError(errorText(reason));
+              } finally {
+                setBusy(false);
+              }
+            }}>
+            <Share2 size={12} />分享到画布
+          </Button>
+        </div>
+        {error && <p role="alert" className="text-xs text-danger">{error}</p>}
+        {sharing && (
+          <TextTransferDialog
+            mode="sharePrivate"
+            source={sharing.source}
+            fullText={sharing.text}
+            defaultRange={item.range}
+            defaultLabel="私人文稿分享"
+            currentProjectId={projectId}
+            onClose={() => setSharing(undefined)}
+          />
+        )}
+      </div>
+    );
+  }
+  if ("kind" in item && item.kind === "canvasText") {
+    return (
+      <p className="flex items-center gap-1.5 text-xs text-muted">
+        <FileText size={12} className="shrink-0" />
+        <span>
+          画布正文引用
+          {item.range ? `（选段 ${item.range.start}–${item.range.end}，共 ${item.range.end - item.range.start} 字）` : "（全文）"}
+        </span>
+      </p>
+    );
+  }
+  return <p key={item.path} className="text-xs">{item.name}</p>;
+}
+
 const Message = memo(function Message({ message, assistant, sessionFile }: {
   message: AgentMessage; assistant: Assistant; sessionFile: string;
 }) {
@@ -41,7 +114,13 @@ const Message = memo(function Message({ message, assistant, sessionFile }: {
       styles={{ content: { maxWidth: "100%", color: "var(--foreground)", background: user ? "var(--default)" : "transparent" } }}
       content={<div className="min-w-0 space-y-2">
         {message.report && <b>{message.report.name}</b>}
-        {message.attachments?.map(item => <p key={item.path}>{item.name}</p>)}
+        {message.attachments?.map((item, idx) => (
+          <SentAttachment
+            key={"kind" in item ? `${item.kind}-${"attachmentId" in item ? item.attachmentId : item.nodeId}-${idx}` : item.path}
+            item={item}
+            projectId={assistant.projectId}
+          />
+        ))}
         {message.mentions?.map(item => <p key={item.id}>{item.source?.kind === "asset" ? "" : "@"}{item.label}</p>)}
         {message.parts?.length ? message.parts.map(part => {
           if (part.type === "thinking") return <Think key={part.id} title="思考过程" defaultExpanded={false}>{part.content}</Think>;

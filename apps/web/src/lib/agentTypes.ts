@@ -97,7 +97,23 @@ export type AgentEvent =
   | { type: "stats"; stats: AgentStats; contextUsage?: AgentContext }
   | { type: "done" };
 
-export type AgentAttachment = { name: string; path: string; mimeType: string; fileId: string; revision: string };
+export type AgentAttachment =
+  | { name: string; path: string; mimeType: string; fileId: string; revision: string }
+  | {
+      kind: "canvasText";
+      canvas: { projectId: number; path: string; fileId: string; revision: string };
+      nodeId: string;
+      fileId: string;
+      revision: string;
+      range?: { start: number; end: number };
+    }
+  | {
+      kind: "privateMarkdown";
+      projectId: number;
+      attachmentId: string;
+      revision: string;
+      range?: { start: number; end: number };
+    };
 
 export type AgentMessagePart =
   | { id: string; type: "text"; content: string }

@@ -44,7 +44,11 @@ export function receive(session: AgentConversation, event: AgentEvent): AgentCon
     const user: AgentMessage = { ...event, id: event.id, entryId: event.id, role: "user", content: event.content ?? "" };
     if (tail?.role === "user" && !tail.entryId) messages.pop();
     messages.push(user);
-    const title = session.name === "新对话" && (event.content || event.attachments?.[0]?.name);
+    const firstAttachment = event.attachments?.[0];
+    const attachmentTitle = firstAttachment
+      ? ("name" in firstAttachment ? firstAttachment.name : firstAttachment.kind === "privateMarkdown" ? "私人 Markdown 附件" : "画布正文")
+      : undefined;
+    const title = session.name === "新对话" && (event.content || attachmentTitle);
     return { ...session, name: title ? title.slice(0, 60) : session.name, messages };
   }
   if (event.type === "stats") return { ...session, stats: event.stats, contextUsage: event.contextUsage };
