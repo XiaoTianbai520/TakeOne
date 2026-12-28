@@ -42,6 +42,7 @@ class ConversationApprovalIntegrationTest extends AbstractServerIntegrationTest 
     private final List<JsonNode> submitted = new CopyOnWriteArrayList<>();
     private HttpServer provider;
     private TestHttp user;
+    private String username;
     private long userId;
     private long project;
     private JsonNode mediaProvider;
@@ -60,7 +61,9 @@ class ConversationApprovalIntegrationTest extends AbstractServerIntegrationTest 
         provider.setExecutor(Executors.newVirtualThreadPerTaskExecutor());
         provider.start();
         var url = "http://127.0.0.1:" + provider.getAddress().getPort();
-        user = register("approval", "Approval-Test-12345");
+        Object[] creator = registerNamed("approval", "Approval-Test-12345");
+        user = (TestHttp) creator[0];
+        username = (String) creator[1];
         userId = userId(user);
         var chat = Map.of("id", "local", "label", "测试助手", "protocol", "openai-completions",
                 "apiUrl", url + "/v1", "apiKey", "local-only", "enabled", true,
@@ -210,7 +213,7 @@ class ConversationApprovalIntegrationTest extends AbstractServerIntegrationTest 
         for (String instruction : List.of("这一段为什么这么写？", "仅改提示词，保留生成节点的其他设置",
                 "讲解如何生成这张图", "把生成模型改成绘图", "委派生成节点排版",
                 "给刚刚生成的雨夜远景改个名字", "我的生成记录在哪", "帮我修改图像生成提示词",
-                "这次不要出图", "请分析上次生成失败的原因", "please do not render the image")) {
+                "这次不要出图", "请分析上次生成失败的原因", "please do not render the image", "关页前再试一次")) {
             try (var run = new Conversation(instruction, Map.of("approvalMode", "autonomous"))) {
                 run.next("done");
                 assertThat(submitted).as(instruction).isEmpty();
@@ -333,6 +336,73 @@ class ConversationApprovalIntegrationTest extends AbstractServerIntegrationTest 
         assertThat(submitted).isEmpty();
     }
 
+    @Test
+    void aRemovedEditorCannotApproveAPendingChildCard() throws Exception {
+        var owner = register("supervisor", "Supervisor-Test-12345");
+        long prior = project;
+        try {
+            project = owner.request("POST", "/api/workspaces/projects", Map.of("name", "协作拍摄")).data().path("id").asLong();
+            String members = "/api/workspaces/projects/" + project + "/members";
+            assertThat(owner.request("POST", members, Map.of("username", username, "role", "editor")).status()).isEqualTo(200);
+            try (var run = new Conversation("委派生成", Map.of())) {
+                String id = run.next("question").path("callId").textValue();
+                assertThat(owner.request("POST", "/api/agent/answer", Map.of("projectId", project,
+                        "sessionFile", run.session, "callId", id, "decision", "approve")).status()).isIn(403, 404);
+                assertThat(owner.request("DELETE", members + "/" + userId, null).status()).isEqualTo(200);
+                assertThat(decide(run.session, id, "approve")).isIn(403, 404);
+                assertThat(submitted).isEmpty();
+            }
+        } finally {
+            project = prior;
+        }
+    }
+
+    @Test
+    void oneBatchApprovalDispatchesThreeShotsInOrderAndSavesThreeRealRecoveryKeys() throws Exception {
+        try (var run = new Conversation("生成三个镜头", Map.of())) {
+            var question = run.next("question");
+            assertThat(question.get("generation")).hasSize(3);
+            assertThat(decide(run.session, question.get("callId").textValue(), "approve")).isEqualTo(200);
+            run.next("done");
+            assertThat(submitted).extracting(request -> request.path("prompt").textValue())
+                    .containsExactly("月台", "站牌", "末班车");
+            for (var node : run.canvas.path("nodes")) {
+                var key = node.at("/data/generation/key").textValue();
+                var task = user.request("GET", "/api/ai/media/tasks/by-key?projectId=" + project + "&idempotencyKey=" + key, null);
+                assertThat(task.dataText("status")).isEqualTo("completed");
+            }
+        }
+    }
+
+    @Test
+    void freshRetryOfAnEarlierShotStopsBeforeTheRemainingTwoRequests() throws Exception {
+        String main;
+        try (var run = new Conversation("再来一镜雨巷", Map.of())) {
+            main = run.session;
+            String id = run.next("question").path("callId").textValue();
+            switchMode(main, "autonomous");
+            assertThat(decide(main, id, "reject")).isEqualTo(200);
+            run.next("done");
+            assertThat(submitted).isEmpty();
+        }
+        release = new CountDownLatch(1);
+        try (var run = new Conversation("关页前再试一次", Map.of("sessionFile", main))) {
+            var prepared = run.next("canvasCall");
+            assertThat(prepared.path("name").textValue()).isEqualTo("prepareGeneration");
+            run.reply(prepared);
+            run.reply(run.next("canvasCall"));
+            assertThat(received.await(8, TimeUnit.SECONDS)).isTrue();
+            assertThat(stop(main, run.runId)).isTrue();
+            release.countDown();
+            run.next("done");
+            assertThat(submitted).extracting(request -> request.path("prompt").asText()).containsExactly("月台");
+            assertThat(run.canvas.at("/nodes/1/data/generation").isMissingNode()).isTrue();
+            assertThat(run.canvas.at("/nodes/2/data/generation").isMissingNode()).isTrue();
+        } finally {
+            release.countDown();
+        }
+    }
+
     private boolean stop(String session, String id) throws IOException {
         var result = user.request("POST", "/api/agent/stop", Map.of(
                 "projectId", project, "sessionFile", session, "runId", id));
@@ -382,8 +452,18 @@ class ConversationApprovalIntegrationTest extends AbstractServerIntegrationTest 
                 input.put("prompt", "@远景").putArray("mentions").addObject().put("sourceId", "ref")
                         .put("start", 0).put("end", 3);
             }
+            String toolName = delegate ? "subAgent" : "generateImage";
+            if (last.path("content").toString().contains("关页前再试一次") || last.path("content").toString().contains("生成三个镜头")) {
+                toolName = "generateMediaBatch";
+                input.removeAll();
+                var shots = input.putArray("shots");
+                for (String prompt : List.of("月台", "站牌", "末班车")) {
+                    shots.addObject().put("providerId", "sketch").put("modelId", "v1")
+                            .put("mediaType", "image").put("prompt", prompt).put("n", 2).put("ratio", "16:9");
+                }
+            }
             var tool = Map.of("index", 0, "id", UUID.randomUUID().toString(), "type", "function", "function",
-                    Map.of("name", delegate ? "subAgent" : "generateImage", "arguments", input.toString()));
+                    Map.of("name", toolName, "arguments", input.toString()));
             var delta = invoke ? Map.of("role", "assistant", "tool_calls", List.of(tool))
                     : Map.of("role", "assistant", "content", "结束");
             exchange.getResponseHeaders().set("Content-Type", "text/event-stream");
@@ -456,7 +536,7 @@ class ConversationApprovalIntegrationTest extends AbstractServerIntegrationTest 
                         var node = canvas.withArray("nodes").addObject().put("id", shot.path("nodeId").asText())
                                 .put("type", "imageGenerationNode");
                         node.putObject("position").put("x", 0).put("y", 0);
-                        node.putObject("data").put("label", "图片生成").put("model", "[\"sketch\",\"v1\"]")
+                        node.putObject("data").put("label", "图片生成" + canvas.path("nodes").size()).put("model", "[\"sketch\",\"v1\"]")
                                 .put("n", shot.path("count").asInt()).put("prompt", shot.path("prompt").asText())
                                 .setAll((ObjectNode) shot.path("parameters"));
                     }
@@ -464,7 +544,8 @@ class ConversationApprovalIntegrationTest extends AbstractServerIntegrationTest 
                 }
                 case "checkGeneration" -> {
                     for (JsonNode item : args.get("jobs")) {
-                        var data = (ObjectNode) canvas.at("/nodes/0/data");
+                        var data = (ObjectNode) canvas.path("nodes").valueStream()
+                                .filter(node -> node.get("id").equals(item.get("nodeId"))).findFirst().orElseThrow().get("data");
                         data.putObject("generation").put("owner", userId).put("key", item.get("key").asText());
                     }
                     yield save();

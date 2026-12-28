@@ -77,8 +77,7 @@ public final class GenerationAuthorizationGate {
         }
     }
 
-    public record Authorization(List<Shot> shots, String path, String fileId, long revision, boolean confirmed,
-            boolean references) {}
+    private record Authorization(List<Shot> shots, String path, String fileId, boolean confirmed, boolean references) {}
 
     private boolean checkReferences(List<Shot> shots, boolean automatic) {
         boolean references = false;
@@ -88,7 +87,8 @@ public final class GenerationAuthorizationGate {
             boolean paths = List.of("images", "videos", "audios", "firstFrame", "lastFrame")
                     .stream().anyMatch(key -> populated(payload.get(key)));
             if (automatic && paths) throw new IllegalStateException("自主生成请使用画布参考，不能直接提交文件路径");
-            references |= paths || populated(payload.get("mentions")) || populated(payload.get("fileInputs"));
+            // 编排镜头总带 fileInputs，即使没有绑定，也必须继续具备此画布选材权。
+            references |= paths || populated(payload.get("mentions")) || payload.containsKey("fileInputs");
         }
         if (references && search != null) search.requireCanvas(context.searchTask());
         return references;
@@ -107,7 +107,7 @@ public final class GenerationAuthorizationGate {
         }
     }
 
-    public Authorization authorize(List<Shot> shots, MediaTaskService tasks) {
+    public List<MediaGenerationTask> generate(List<Shot> shots, MediaTaskService tasks) {
         requireEditable(shots);
         boolean automatic = context.policy().autonomousGeneration();
         checkReferences(shots, automatic);
@@ -116,7 +116,7 @@ public final class GenerationAuthorizationGate {
         }
         List<Map<String, Object>> cards = shots.stream().map(Shot::card).toList();
         JsonNode saved = mapper.valueToTree(context.canvasSession().call("prepareGeneration", Map.of("shots", cards)));
-        return authorizePrepared(shots, tasks, saved.path("fileId").textValue(), saved.path("revision").textValue());
+        return generatePrepared(shots, tasks, saved.path("fileId").textValue(), saved.path("revision").textValue());
     }
 
     private Shot selectModel(Shot shot) {
@@ -128,12 +128,13 @@ public final class GenerationAuthorizationGate {
         return new Shot(shot.nodeId(), shot.key(), shot.type(), chosen.label(), Map.copyOf(payload));
     }
 
-    public Authorization authorizePrepared(List<Shot> shots, MediaTaskService tasks, String fileId, String revision) {
+    public List<MediaGenerationTask> generatePrepared(List<Shot> shots, MediaTaskService tasks,
+            String fileId, String revision) {
         context.policy().requireExecution();
         requireEditable(shots);
         boolean manual = !context.policy().autonomousGeneration();
         boolean references = checkReferences(shots, !manual);
-        JsonNode confirmed = verify(shots, fileId, revision, false);
+        JsonNode confirmed = verify(shots, fileId, revision, 0);
         var submissions = new ArrayList<Shot>();
         var confirmations = new ArrayList<Map<String, Object>>();
         for (var shot : shots) {
@@ -154,37 +155,43 @@ public final class GenerationAuthorizationGate {
             }
             requireEditable(shots);
             checkReferences(shots, false);
-            if (!confirmed.equals(verify(shots, fileId, revision, false))) throw changed();
+            if (!confirmed.equals(verify(shots, fileId, revision, 0))) throw changed();
         }
         // 等待本人确认期间模型配置也可能改变。先核对整批，再写入任何恢复键。
+        for (var shot : submissions) requireModel(tasks, shot);
+        var authorization = new Authorization(shots, context.initialCanvasId(), fileId, manual, references);
+        var results = new ArrayList<MediaGenerationTask>();
+        // 等前一镜结束才给下一镜写恢复键。停止时其余节点仍是草稿，不会出现不存在的任务。
         for (var shot : submissions) {
-            String current = tasks.approvalRevision(context.userId(), shot.type(), mapper.valueToTree(shot.payload()));
-            if (!current.equals(shot.payload().get("revision"))) throw changed();
+            requireSubmission(authorization);
+            if (!results.isEmpty()) requireModel(tasks, shot);
+            var job = Map.of("nodeId", shot.nodeId(), "key", shot.key());
+            JsonNode current = mapper.valueToTree(context.canvasSession().call("checkGeneration",
+                    Map.of("fileId", fileId, "revision", revision, "jobs", List.of(job))));
+            revision = current.path("revision").textValue();
+            if (!confirmed.equals(verify(shots, fileId, revision, results.size() + 1))) throw changed();
+            var task = submit(authorization, tasks, shot, revision);
+            var result = tasks.awaitAgentTask(context.userId(), task.getId());
+            recordResult(shots.getFirst().key(), shot, result.getStatus());
+            results.add(result);
         }
-        // 确认后一次写入所有恢复键。中断时已经入队的镜头可直接查询，未入队的不会自动生成。
-        var jobs = shots.stream().map(shot -> Map.of("nodeId", shot.nodeId(), "key", shot.key())).toList();
-        JsonNode current = mapper.valueToTree(context.canvasSession().call("checkGeneration",
-                Map.of("fileId", fileId, "revision", revision, "jobs", jobs)));
-        String nextRevision = current.path("revision").textValue();
-        if (!confirmed.equals(verify(shots, fileId, nextRevision, true))) throw changed();
-        var authorized = submissions.stream().map(shot -> {
-            if (!shot.payload().containsKey("canvasInput")) return shot;
-            var payload = new LinkedHashMap<>(shot.payload());
-            payload.put("canvasInput", Map.of("path", context.initialCanvasId(), "revision", nextRevision, "nodeId", shot.nodeId()));
-            return new Shot(shot.nodeId(), shot.key(), shot.type(), shot.modelLabel(), Map.copyOf(payload));
-        }).toList();
-        return new Authorization(authorized, context.initialCanvasId(), fileId, Long.parseLong(nextRevision), manual, references);
+        settled(shots);
+        return results;
     }
 
-    public MediaGenerationTask submit(Authorization authorization, MediaTaskService tasks, Shot shot) {
-        if (!authorization.path().equals(context.initialCanvasId()) || !authorization.shots().contains(shot)) {
-            throw new IllegalStateException("镜头未经授权");
-        }
+    private void requireModel(MediaTaskService tasks, Shot shot) {
+        String current = tasks.approvalRevision(context.userId(), shot.type(), mapper.valueToTree(shot.payload()));
+        if (!current.equals(shot.payload().get("revision"))) throw changed();
+    }
+
+    private MediaGenerationTask submit(Authorization authorization, MediaTaskService tasks, Shot shot, String revision) {
         requireSubmission(authorization);
+        ObjectNode payload = mapper.valueToTree(shot.payload());
+        if (payload.has("canvasInput")) payload.withObject("/canvasInput").put("revision", revision);
         var target = new MediaTaskService.CanvasTarget(authorization.path(), authorization.fileId(),
-                authorization.revision(), shot.nodeId());
+                Long.parseLong(revision), shot.nodeId());
         var task = tasks.submitAgent(context.userId(), context.projectId(), shot.type(),
-                mapper.valueToTree(shot.payload()), shot.key(), target, () -> {
+                payload, shot.key(), target, () -> {
                     // HTTP 参考准备和 ComfyUI 排队期间可能已停止或撤权。只在首次派发前检查，不中止结果轮询。
                     try {
                         var file = files.stat(context.projectId(), authorization.path(), context.userId());
@@ -234,18 +241,19 @@ public final class GenerationAuthorizationGate {
         return new Shot(shot.nodeId(), shot.key(), shot.type(), shot.modelLabel(), Map.copyOf(payload));
     }
 
-    private JsonNode verify(List<Shot> shots, String fileId, String revision, boolean armed) {
+    private JsonNode verify(List<Shot> shots, String fileId, String revision, int armedCount) {
         if (fileId == null || fileId.isBlank() || revision == null || revision.isBlank()) throw changed();
         try {
             var snapshot = files.readSnapshot(context.projectId(), context.initialCanvasId(), null, context.userId());
             if (!fileId.equals(snapshot.fileId()) || !revision.equals(snapshot.revision())) throw changed();
             JsonNode canvas = mapper.readTree(snapshot.text());
             if (canvas == null || !canvas.path("toonflowCanvas").isBoolean() || !canvas.path("toonflowCanvas").booleanValue() || !canvas.path("nodes").isArray()) throw changed();
-            for (Shot shot : shots) {
+            for (int i = 0; i < shots.size(); i++) {
+                Shot shot = shots.get(i);
                 var nodes = canvas.path("nodes").valueStream().filter(node -> shot.nodeId().equals(node.path("id").textValue())).toList();
                 if (nodes.size() != 1 || !(shot.type() + "GenerationNode").equals(nodes.getFirst().path("type").textValue())) throw changed();
                 JsonNode data = nodes.getFirst().path("data");
-                if (armed) {
+                if (i < armedCount) {
                     var marker = data.path("generation");
                     var owner = marker.path("owner");
                     if (!owner.isIntegralNumber() || owner.longValue() != context.userId()

@@ -86,7 +86,7 @@ class ComfyUiAndSkillGateTest {
         var context = AgentToolContext.builder(7L, "/ws/demo").projectId(1L).build();
         var gate = new GenerationAuthorizationGate(context, null, objectMapper);
         var shot = new Shot("node", "key", "image", "绘图", Map.of("prompt", "  码头  "));
-        assertThrows(IllegalStateException.class, () -> gate.authorize(List.of(shot), null));
+        assertThrows(IllegalStateException.class, () -> gate.generate(List.of(shot), null));
     }
 
     @Test

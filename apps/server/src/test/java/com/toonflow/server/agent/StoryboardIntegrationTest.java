@@ -9,6 +9,8 @@ import com.sun.net.httpserver.HttpServer;
 import com.toonflow.server.agent.bridge.CanvasCallBridge;
 import com.toonflow.server.agent.bridge.UserQuestionBridge;
 import com.toonflow.server.agent.tools.AgentToolContext;
+import com.toonflow.server.agent.tools.ConversationPolicy;
+import com.toonflow.server.agent.tools.SubjectAssembly;
 import com.toonflow.server.agent.tools.AgentToolkitAssembler;
 import com.toonflow.server.service.asset.GenerationReferences;
 import com.toonflow.server.service.composition.CompositionRepository;
@@ -74,7 +76,7 @@ class StoryboardIntegrationTest extends AbstractServerIntegrationTest {
                 byte[] bytes = mapper.writeValueAsBytes(exchange.getRequestURI().getPath().equals("/clip")
                         ? Map.of("video", Base64.getEncoder().encodeToString(
                                 Files.readAllBytes(Path.of("../../tests/e2e/react/fixtures/blue.mp4"))))
-                        : Map.of("images", images));
+                        : Map.of("images", exchange.getRequestURI().getPath().equals("/frame") ? images.subList(0, 1) : images));
                 exchange.getResponseHeaders().set("Content-Type", "application/json");
                 exchange.sendResponseHeaders(200, bytes.length);
                 exchange.getResponseBody().write(bytes);
@@ -86,7 +88,10 @@ class StoryboardIntegrationTest extends AbstractServerIntegrationTest {
                    "image":{"path":"/draw","b64Path":"images","body":{"prompt":"{{prompt}}","n":"{{n}}","size":"{{size}}"}},
                    "video":{"path":"/clip","b64Path":"video","inputFormat":"mediaContent",
                             "body":{"content":"{{mediaContent}}","duration":"{{duration}}","resolution":"{{resolution}}"}}},
+                 "modelEndpoints":{"drawing":{"path":"/frame","b64Path":"images","inputFormat":"mediaContent",
+                            "body":{"content":"{{mediaContent}}"}}},
                  "models":[{"id":"photo","label":"底图","type":"image","imageSizes":["2K"]},
+                           {"id":"drawing","label":"绘画","type":"image","mode":[["imageReference:1"]]},
                            {"id":"clip","label":"短片","type":"video","mode":[["imageReference:2"]],
                             "durationResolutionMap":[{"duration":[5],"resolution":["720p"]}]}]}
                 """.formatted(provider.getAddress().getPort());
@@ -104,6 +109,10 @@ class StoryboardIntegrationTest extends AbstractServerIntegrationTest {
     }
 
     private String call(String path, String name, Map<String, Object> args, List<JsonNode> approvals) {
+        return call(path, name, args, approvals, "required");
+    }
+
+    private String call(String path, String name, Map<String, Object> args, List<JsonNode> approvals, String mode) {
         var bridge = new CanvasCallBridge(Duration.ofSeconds(10));
         var questions = new UserQuestionBridge(Duration.ofSeconds(10));
         String user = Long.toString(owner);
@@ -139,6 +148,8 @@ class StoryboardIntegrationTest extends AbstractServerIntegrationTest {
             questions.decideGeneration(user, workspace, "test.jsonl", event.callId(), "approve");
         }, null)) {
             var context = AgentToolContext.builder(owner, workspace).projectId(project).initialCanvasId(path)
+                    .policy(ConversationPolicy.forMessage(() -> mode, "execute", "请生成指定镜头",
+                            new java.util.concurrent.CompletableFuture<>(), () -> {}))
                     .canvasSession(canvas).questionSession(session).build();
             var tools = bean(AgentToolkitAssembler.class).assemble(context);
             assertThat(tools.getToolNames()).contains(name);
@@ -449,16 +460,53 @@ class StoryboardIntegrationTest extends AbstractServerIntegrationTest {
 
     // 测试从已交付成片开始，使用与合成服务相同的登记入口，避免依赖本机编码器写文件的权限。
     private String composedMovie() throws Exception {
+        return composedMovie("blue.mp4", "video/mp4", 1000L);
+    }
+
+    private String composedMovie(String fixture, String mime, long duration) throws Exception {
         var id = UUID.randomUUID();
-        var bytes = Files.readAllBytes(Path.of("../../tests/e2e/react/fixtures/blue.mp4"));
+        var bytes = Files.readAllBytes(Path.of("../../tests/e2e/react/fixtures/" + fixture));
         var key = StorageObjectKeys.original("project", null, project, id, 1);
-        bean(ObjectStorage.class).putBytes(key, bytes, "video/mp4");
+        bean(ObjectStorage.class).putBytes(key, bytes, mime);
         var now = OffsetDateTime.now();
         bean(CompositionRepository.class).insertComposedAsset(new CompositionRepository.ComposedAssetRow(id.toString(),
-                "project", null, project, "composed", "video", "海面.mp4", "video/mp4", bytes.length, key, null, null,
-                WorkspaceFileService.sha256(bytes), null, null, 1000L, null, "[]", false, "ready", 1L, owner,
+                "project", null, project, "composed", "video", "海面" + fixture.substring(fixture.lastIndexOf('.')), mime, bytes.length, key, null, null,
+                WorkspaceFileService.sha256(bytes), null, null, duration, null, "[]", false, "ready", 1L, owner,
                 now, now, UUID.randomUUID().toString(), "{\"source\":\"composition\"}", 0));
         return id.toString();
+    }
+
+    @Test
+    void imageOnlyModelsUseAKeyframeOfTheVideoSubjectWithTheConversationsApproval() throws Exception {
+        for (String mode : List.of("required", "autonomous")) {
+            String path = "frame-" + mode + ".json";
+            var doc = (ObjectNode) place(path, composedMovie("blue-2.webm", "video/webm", 2000L));
+            var subject = SubjectAssembly.append(doc, new SubjectAssembly.Plan("昼海", "场景", "远景",
+                    List.of(), null, doc.at("/nodes/0/id").textValue(), false));
+            String source = subject.get("id").asText();
+            var shot = doc.withArray("nodes").addObject().put("id", "shot").put("type", "imageGenerationNode");
+            shot.putObject("position").put("x", 850).put("y", 60);
+            var settings = shot.putObject("data").put("label", "绘画").put("prompt", "@昼海上空")
+                    .put("n", 1).put("model", mapper.writeValueAsString(List.of("studio", "drawing")));
+            settings.putArray("fileInputs");
+            settings.putArray("mentions").addObject().put("sourceId", source).put("start", 0).put("end", 3);
+            doc.withArray("edges").addObject().put("id", "link").put("source", source)
+                    .put("sourceHandle", "subject").put("target", "shot").put("targetHandle", "in");
+            var saved = save(path, doc);
+            assertThat(saved.status()).as(saved.raw()).isEqualTo(200);
+            var approvals = new ArrayList<JsonNode>();
+            int before = requests.size();
+            var reply = call(path, "generateStoryboard", Map.of("nodeIds", List.of("shot")), approvals, mode);
+            assertThat(reply).contains("completed");
+            if ("required".equals(mode)) {
+                assertThat(approvals).hasSize(1);
+                assertThat(approvals.getFirst().at("/0/frames/0/sourceId").asText()).isEqualTo(source);
+            } else {
+                assertThat(approvals).isEmpty();
+            }
+            assertThat(requests).hasSize(before + 1);
+            assertThat(requests.getLast().toString()).contains("data:image/jpeg;base64,").doesNotContain("data:video/");
+        }
     }
 
     @Test

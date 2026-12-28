@@ -166,16 +166,13 @@ public class MediaGenerationToolkit {
             inputs.add(payload);
         }
         var plan = inputs.stream().map(payload -> prepare(payload, catalog)).toList();
-        var tasks = submit(plan);
+        var tasks = generate(plan);
         var results = new ArrayList<Map<String, Object>>();
         for (int i = 0; i < tasks.size(); i++) {
-            var result = mediaTaskService.awaitAgentTask(context.userId(), tasks.get(i).getId());
-            authorizationGate.recordResult(plan.getFirst().key(), plan.get(i), result.getStatus());
+            var result = tasks.get(i);
             results.add(Map.of("nodeId", plan.get(i).nodeId(), "status", result.getStatus(),
                     "files", result.getResultFiles() == null ? List.of() : result.getResultFiles()));
         }
-        // 批次的素材应在下一张确认卡取版本前写回。晚到的终态轮询会使合法重试被误判为人工修改。
-        authorizationGate.settled(plan);
         return serialize(results);
     }
 
@@ -185,10 +182,7 @@ public class MediaGenerationToolkit {
         }
         var catalog = mediaEngine.listModels(context.userId());
         var shot = prepare(payload, catalog);
-        var task = submit(List.of(shot)).getFirst();
-        var result = mediaTaskService.awaitAgentTask(context.userId(), task.getId());
-        authorizationGate.recordResult(shot.key(), shot, result.getStatus());
-        authorizationGate.settled(List.of(shot));
+        var result = generate(List.of(shot)).getFirst();
         if (!"completed".equals(result.getStatus())) {
             return serialize(Map.of("nodeId", shot.nodeId(), "status", result.getStatus(), "files", List.of()));
         }
@@ -248,14 +242,9 @@ public class MediaGenerationToolkit {
         }
     }
 
-    private List<MediaGenerationTask> submit(List<Shot> plan) {
+    private List<MediaGenerationTask> generate(List<Shot> plan) {
         if (authorizationGate == null) throw new IllegalStateException("缺少生成确认，未提交");
-        var authorized = authorizationGate.authorize(plan, mediaTaskService);
-        var tasks = new ArrayList<MediaGenerationTask>();
-        for (Shot shot : authorized.shots()) {
-            tasks.add(authorizationGate.submit(authorized, mediaTaskService, shot));
-        }
-        return tasks;
+        return authorizationGate.generate(plan, mediaTaskService);
     }
 
     private String serialize(Object value) {

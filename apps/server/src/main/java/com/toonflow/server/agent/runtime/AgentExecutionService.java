@@ -270,7 +270,7 @@ public class AgentExecutionService {
 
             var policy = ConversationPolicy.forMessage(() ->
                     sessionService.approvalMode(userId, projectId, resolvedSessionFile, null),
-                    request.operation(), instruction, cancelled, emitter::sendHeartbeat);
+                    request.operation(), instruction, cancelled, emitter::sendHeartbeat, previousGeneration(history));
             AgentToolContext toolContext = AgentToolContext.builder(userId, workspaceDir)
                     .policy(policy)
                     .projectId(projectId)
@@ -621,6 +621,16 @@ public class AgentExecutionService {
                     skillName, ex.getClass().getSimpleName());
             return trimmed;
         }
+    }
+
+    private static boolean previousGeneration(List<AgentMessage> history) {
+        if (history.isEmpty()) return false;
+        var last = history.getLast();
+        return "assistant".equals(last.getRole()) && last.getParts() != null
+                && last.getParts().valueStream().anyMatch(part -> {
+                    String tool = part.at("/tool/name").asText();
+                    return !"askUser".equals(tool) && isInteractiveQuestionTool(tool);
+                });
     }
 
     private static boolean isInteractiveQuestionTool(String toolName) {

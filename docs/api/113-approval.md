@@ -18,7 +18,7 @@
 
 ## 生成与确认
 
-主助手和子助手共用 `prepareGeneration`（保存草稿）、`checkGeneration`（验证版本并写入每镜恢复键）和 `generationBatchSettled`（查询终态）画布调用。已编排镜头从保存版本开始核对。需审批时，保存后发送带 `generation` 数组的 `question`。子助手沿用 `subAgentEvent` 包装。逐镜展示原始提示词、供应商、模型、参数、数量和可选的 `references`、`frames`，有关键帧时明确说明将作为图片参考提交。
+主助手和子助手共用 `prepareGeneration`（保存草稿）、`checkGeneration`（验证版本并写入当前一镜的恢复键）和 `generationBatchSettled`（查询终态）画布调用。已编排镜头从保存版本开始核对。整批一次确认，逐镜派发。每次 `checkGeneration` 只传一项 `jobs` 并沿用上一次保存后的版本。上一镜到达终态才处理下一镜，停止时后续镜头保持草稿。需审批时，保存后发送带 `generation` 数组的 `question`。子助手沿用 `subAgentEvent` 包装。逐镜展示原始提示词、供应商、模型、参数、数量和可选的 `references`、`frames`，有关键帧时明确说明将作为图片参考提交。
 
 ```json
 {"type":"question","callId":"afc4b141-8225-4b27-917f-46d2951ce182","toolCallId":"tool-1","title":"生成确认","question":"请核对本次生成内容。","options":["确认生成","拒绝"],"generation":[{"nodeId":"shot-1","mediaType":"image","providerId":"studio","modelId":"img","modelLabel":"镜头图","prompt":"  雨夜\n远景","parameters":{"ratio":"16:9"},"count":2}]}
