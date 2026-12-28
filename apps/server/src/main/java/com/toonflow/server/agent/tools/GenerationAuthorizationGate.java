@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.toonflow.server.agent.bridge.BridgeModels.QuestionRequest;
+import com.toonflow.server.media.entity.MediaGenerationTask;
 import com.toonflow.server.service.workspacefile.WorkspaceFileService;
 import com.toonflow.server.media.service.MediaTaskService;
 import java.io.IOException;
@@ -75,6 +76,14 @@ public final class GenerationAuthorizationGate {
         JsonNode saved = mapper.valueToTree(context.canvasSession().call("prepareGeneration", Map.of("shots", cards)));
         String revision = saved.path("revision").textValue();
         String fileId = saved.path("fileId").textValue();
+        return authorizePrepared(shots, tasks, fileId, revision);
+    }
+
+    public Authorization authorizePrepared(List<Shot> shots, MediaTaskService tasks, String fileId, String revision) {
+        if (context.canvasSession() == null || context.initialCanvasId() == null || context.questionSession() == null
+                || context.readOnly() || shots.isEmpty()) {
+            throw new IllegalStateException("请在可编辑的画布中确认生成");
+        }
         JsonNode confirmed = verify(shots, fileId, revision, false);
         var submissions = new ArrayList<Shot>();
         var confirmations = new ArrayList<Map<String, Object>>();
@@ -106,9 +115,23 @@ public final class GenerationAuthorizationGate {
         return new Authorization(authorized, context.initialCanvasId(), fileId, Long.parseLong(nextRevision));
     }
 
+    public void requireSubmission(Authorization authorized) {
+        if (context.readOnly() || !authorized.path().equals(context.initialCanvasId()) || Thread.currentThread().isInterrupted()) {
+            throw new IllegalStateException("已停止生成");
+        }
+    }
+
+    public MediaGenerationTask submit(Authorization authorized, MediaTaskService tasks, Shot shot) {
+        requireSubmission(authorized);
+        var target = new MediaTaskService.CanvasTarget(authorized.path(), authorized.fileId(), authorized.revision(), shot.nodeId());
+        return tasks.submitAgent(context.userId(), context.projectId(), shot.type(),
+                mapper.valueToTree(shot.payload()), shot.key(), target);
+    }
+
     private Shot resolve(Shot shot, String revision, MediaTaskService tasks, Map<String, Object> card) {
-        if (!shot.payload().containsKey("mentions")) return shot;
+        if (!shot.payload().containsKey("mentions") && !shot.payload().containsKey("fileInputs")) return shot;
         var payload = new LinkedHashMap<>(shot.payload());
+        payload.remove("fileInputs");
         payload.remove("mentions");
         payload.remove("speakers");
         if ("image".equals(shot.type())) payload.putIfAbsent("n", 1);

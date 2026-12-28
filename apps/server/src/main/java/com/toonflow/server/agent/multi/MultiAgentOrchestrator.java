@@ -760,6 +760,7 @@ public class MultiAgentOrchestrator {
                                 || "generateVideo".equals(toolName)
                                 || "generateAudio".equals(toolName)
                                 || "generateMediaBatch".equals(toolName)
+                                || "generateStoryboard".equals(toolName)
                                 || toolName.startsWith("node:generate")) {
                             pendingAskUserToolIds.add(toolId);
                         }

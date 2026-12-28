@@ -296,7 +296,10 @@ public class CanvasPlacementService {
             String base = source.displayName();
             int dot = base.lastIndexOf('.');
             if (dot > 0 && !base.substring(0, dot).isBlank()) base = base.substring(0, dot).strip();
-            String url = media.hold(fileId, source.objectKey(), source.mimeType(), source.sizeBytes(), source.sha256(), source.durationMs());
+            boolean composed = "composed".equals(source.origin());
+            String url = composed
+                    ? media.holdComposed(fileId, source.objectKey(), source.mimeType(), source.sizeBytes(), source.sha256(), source.durationMs())
+                    : media.hold(fileId, source.objectKey(), source.mimeType(), source.sizeBytes(), source.sha256(), source.durationMs());
             while (occupied(nodes, x, y)) {
                 if (subject == null) x += 336;
                 else y += 400;
@@ -304,6 +307,7 @@ public class CanvasPlacementService {
             ObjectNode node = nodes.addObject().put("id", id).put("type", type + "Node");
             node.putObject("position").put("x", x).put("y", y);
             ObjectNode data = node.putObject("data").put("label", CanvasMedia.allocate(names, base));
+            if (composed) data.put("origin", "composed");
             var value = data.putObject("outputs").putObject(type).put("dataType", type.toUpperCase(Locale.ROOT))
                     .putObject("value").put("url", url).put("mimeType", source.mimeType());
             if (source.durationMs() != null) value.put("durationMs", source.durationMs());
