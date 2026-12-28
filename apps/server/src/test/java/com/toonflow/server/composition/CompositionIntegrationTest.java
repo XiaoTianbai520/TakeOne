@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.toonflow.server.ToonflowServerApplication;
 import com.toonflow.server.agent.bridge.CanvasCallBridge;
 import com.toonflow.server.agent.multi.SpecialistRole;
@@ -15,7 +16,6 @@ import io.agentscope.core.tool.ToolCallParam;
 import java.io.UncheckedIOException;
 import java.util.concurrent.CompletableFuture;
 import com.toonflow.server.agent.tools.AgentToolContext;
-import com.toonflow.server.service.settings.AssetSearchScope;
 import com.toonflow.server.agent.tools.AgentToolkitAssembler;
 import com.toonflow.server.agent.tools.CompositionToolkit;
 import com.toonflow.server.service.asset.AssetRepository;
@@ -24,7 +24,6 @@ import com.toonflow.server.service.ffmpeg.FfmpegCatalog;
 import com.toonflow.server.service.ffmpeg.FfmpegExecuteService;
 import com.toonflow.server.service.ffmpeg.FfmpegToolLocator;
 import com.toonflow.server.storage.ObjectStorage;
-import com.toonflow.server.storage.StorageObjectKeys;
 import com.toonflow.server.support.AbstractServerIntegrationTest;
 import com.toonflow.server.support.TestDatabase;
 import com.toonflow.server.support.TestHttp;
@@ -42,7 +41,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.time.Duration;
-import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HexFormat;
@@ -157,13 +155,13 @@ class CompositionIntegrationTest extends AbstractServerIntegrationTest {
 
         String uploadId = uploadProjectAsset(alice, projectId, "开场镜头-" + marker + ".mp4", clipA, "video/mp4");
         String wavId = uploadProjectAsset(alice, projectId, "配乐-" + marker + ".wav", wav, "audio/wav");
-        String generatedId = seedGeneratedVideoAsset(projectId, clipB, "生成镜头-" + marker + ".mp4", 1000L);
-
-        Map<String, Object> body = composeBody(projectId, "comp-happy-" + marker, "第一集成片-" + marker,
-                List.of(clip(uploadId, 0, 1000L, "node-upload", "canvas-main"),
-                        clip(generatedId, 0, 1000L, "node-generated", null)),
-                List.of(audio(wavId, 0, 1000L, 0.5, "node-audio", "canvas-audio")),
-                output("mp4", 320, 180, 25, 800, 96), null);
+        var generated = ExportCanvas.generated(alice, aliceId, projectId, bean(AssetRepository.class),
+                bean(ObjectStorage.class), UUID.randomUUID().toString(), 0, clipB, 1000);
+        var source = ExportCanvas.create(alice, projectId, ref(uploadId), ref(wavId)).connect(generated);
+        var draft = source.draft();
+        ((ObjectNode) draft.at("/audioClips/0")).put("durationSec", 1).put("volume", 50);
+        draft.withObjectProperty("exportSettings").put("resolution", "720P").put("fps", 25);
+        var body = source.save().request().put("idempotencyKey", "comp-happy-" + marker).put("name", "第一集成片-" + marker);
 
         long jobsBefore = count("SELECT count(*) FROM composition_job");
         long assetsBefore = count("SELECT count(*) FROM asset_item");
@@ -181,7 +179,7 @@ class CompositionIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(job.path("status").asText()).as(job.toString()).isEqualTo("succeeded");
         assertThat(job.path("projectId").asLong()).isEqualTo(projectId);
         assertThat(job.path("createdBy").asLong()).isEqualTo(aliceId);
-        assertThat(job.path("requestHash").asText()).hasSize(64);
+        assertThat(job.toString()).doesNotContain("requestHash", "objectKey", "audioClips", "trimStartMs");
         assertThat(job.path("startedAt").asText()).isNotBlank();
         assertThat(job.path("finishedAt").asText()).isNotBlank();
         String outputId = job.path("outputAssetId").asText();
@@ -190,8 +188,8 @@ class CompositionIntegrationTest extends AbstractServerIntegrationTest {
         JsonNode result = job.path("result");
         assertThat(result.path("assetId").asText()).isEqualTo(outputId);
         assertThat(result.path("format").asText()).isEqualTo("mp4");
-        assertThat(result.path("width").asInt()).isEqualTo(320);
-        assertThat(result.path("height").asInt()).isEqualTo(180);
+        assertThat(result.path("width").asInt()).isEqualTo(1280);
+        assertThat(result.path("height").asInt()).isEqualTo(720);
         assertThat(result.path("fps").asInt()).isEqualTo(25);
         assertThat(result.path("durationMs").asLong()).isBetween(1800L, 2300L);
         assertThat(result.path("sizeBytes").asLong()).isGreaterThan(1000L);
@@ -199,31 +197,16 @@ class CompositionIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(result.path("hasThumbnail").asBoolean()).isTrue();
         assertThat(result.path("hasPreview").asBoolean()).isTrue();
 
-        JsonNode inputs = job.path("inputs");
-        assertThat(inputs.size()).isEqualTo(3);
-        assertThat(inputs.get(0).path("role").asText()).isEqualTo("video");
-        assertThat(inputs.get(0).path("position").asInt()).isEqualTo(0);
-        assertThat(inputs.get(0).path("assetId").asText()).isEqualTo(uploadId);
-        assertThat(inputs.get(0).path("origin").asText()).isEqualTo("upload");
-        assertThat(inputs.get(0).path("scope").asText()).isEqualTo("project");
-        assertThat(inputs.get(0).path("projectId").asLong()).isEqualTo(projectId);
-        assertThat(inputs.get(0).path("assetVersion").asLong()).isEqualTo(1L);
-        assertThat(inputs.get(0).path("startMs").asLong()).isEqualTo(0L);
-        assertThat(inputs.get(0).path("durationMs").asLong()).isEqualTo(1000L);
-        assertThat(inputs.get(0).path("sourceNodeId").asText()).isEqualTo("node-upload");
-        assertThat(inputs.get(0).path("sourceCanvasId").asText()).isEqualTo("canvas-main");
-        assertThat(inputs.get(1).path("role").asText()).isEqualTo("video");
-        assertThat(inputs.get(1).path("position").asInt()).isEqualTo(1);
-        assertThat(inputs.get(1).path("assetId").asText()).isEqualTo(generatedId);
-        assertThat(inputs.get(1).path("origin").asText()).isEqualTo("generated");
-        assertThat(inputs.get(1).path("sourceNodeId").asText()).isEqualTo("node-generated");
-        assertThat(inputs.get(2).path("role").asText()).isEqualTo("audio");
-        assertThat(inputs.get(2).path("position").asInt()).isEqualTo(0);
-        assertThat(inputs.get(2).path("assetId").asText()).isEqualTo(wavId);
-        assertThat(inputs.get(2).path("volume").asDouble()).isEqualTo(0.5);
-        assertThat(inputs.get(2).path("sourceNodeId").asText()).isEqualTo("node-audio");
-        assertThat(inputs.get(2).path("sourceCanvasId").asText()).isEqualTo("canvas-audio");
-        assertThat(inputs.get(0).has("objectKey")).isFalse();
+        // 作业接口不暴露输入表和草稿。重新读取画布核对实际采用的是两段画面与一条配乐。
+        assertThat(job.has("inputs")).isFalse();
+        assertThat(job.has("request")).isFalse();
+        var saved = ExportCanvas.open(bob, projectId, source.path());
+        assertThat(saved.draft().get("videoClips").size()).isEqualTo(2);
+        assertThat(saved.draft().at("/videoClips/1/adoptedAssetId")).isEqualTo(generated.get("assetId"));
+        assertThat(saved.draft().at("/audioClips/0/volume").asDouble()).isEqualTo(50);
+        assertThat(result.at("/delivery/nodeId")).isEqualTo(saved.document().at("/nodes/4/id"));
+        assertThat(result.at("/delivery/fileId").asText()).isEqualTo(source.fileId());
+        assertThat(result.at("/delivery/revision").asText()).isEqualTo(saved.revision());
 
         JsonNode firstAsset = job.path("outputAsset");
         assertThat(firstAsset.path("id").asText()).isEqualTo(outputId);
@@ -233,8 +216,8 @@ class CompositionIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(firstAsset.path("mediaType").asText()).isEqualTo("video");
         assertThat(firstAsset.path("mimeType").asText()).isEqualTo("video/mp4");
         assertThat(firstAsset.path("name").asText()).endsWith(".mp4");
-        assertThat(firstAsset.path("width").asInt()).isEqualTo(320);
-        assertThat(firstAsset.path("height").asInt()).isEqualTo(180);
+        assertThat(firstAsset.path("width").asInt()).isEqualTo(1280);
+        assertThat(firstAsset.path("height").asInt()).isEqualTo(720);
         assertThat(firstAsset.path("durationMs").asLong()).isBetween(1800L, 2300L);
         assertThat(firstAsset.path("hasThumbnail").asBoolean()).isTrue();
         assertThat(firstAsset.path("hasPreview").asBoolean()).isTrue();
@@ -289,8 +272,8 @@ class CompositionIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(videoStream).isNotNull();
         assertThat(audioStream).isNotNull();
         assertThat(videoStream.path("codec_name").asText()).isEqualTo("h264");
-        assertThat(videoStream.path("width").asInt()).isEqualTo(320);
-        assertThat(videoStream.path("height").asInt()).isEqualTo(180);
+        assertThat(videoStream.path("width").asInt()).isEqualTo(1280);
+        assertThat(videoStream.path("height").asInt()).isEqualTo(720);
         assertThat(audioStream.path("codec_name").asText()).isEqualTo("aac");
         double probedSeconds = Double.parseDouble(probed.path("format").path("duration").asText());
         assertThat(probedSeconds).isBetween(1.7, 2.35);
@@ -314,7 +297,7 @@ class CompositionIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(detail.data().path("hasThumbnail").asBoolean()).isTrue();
         assertThat(detail.data().path("hasPreview").asBoolean()).isTrue();
         assertThat(detail.data().path("capabilities").has("canCurate")).isFalse();
-        assertThat(detail.data().path("capabilities").path("canDelete").asBoolean()).isTrue();
+        assertThat(detail.data().path("capabilities").path("canDelete").asBoolean(true)).isFalse();
         // 成片是非 curated 的生成物，归于 artifacts 视图；library 视图只展示已策展素材。
         TestHttp.Response listed = bob.request("GET", "/api/asset-library/assets?scope=project&projectId=" + projectId + "&view=artifacts&size=100", null);
         assertThat(listed.status()).as(listed.raw()).isEqualTo(200);
@@ -393,107 +376,66 @@ class CompositionIntegrationTest extends AbstractServerIntegrationTest {
         String bobPersonal = uploadAsset(bob, "personal", null, "成员私密-" + marker + ".mp4", video, "video/mp4");
         String projectVideo = uploadProjectAsset(alice, projectId, "项目片段-" + marker + ".mp4", video, "video/mp4");
 
-        TestHttp.Response ownPrivate = bob.request("POST", "/api/compositions",
-                composeBody(projectId, "comp-own-" + marker, null, List.of(clip(bobPersonal, 0, 500L, null, null)), List.of(), null, null));
-        assertThat(ownPrivate.status()).as(ownPrivate.raw()).isEqualTo(409);
-        assertThat(ownPrivate.errorCode()).isEqualTo("SHARE_CONFIRMATION_REQUIRED");
         String upload = uploadAsset(alice, "private", projectId, "未分享-" + marker + ".mp4", video, "video/mp4");
-        TestHttp.Response unshared = alice.request("POST", "/api/compositions",
-                composeBody(projectId, "comp-hidden-" + marker, null, List.of(clip(upload, 0, 500L, null, null)), List.of(), null, null));
-        assertThat(unshared.status()).as(unshared.raw()).isEqualTo(409);
-        assertThat(unshared.errorCode()).isEqualTo("SHARE_CONFIRMATION_REQUIRED");
-
-        // 私有他人素材：404，不泄漏存在性。
-        TestHttp.Response carolAsset = alice.request("POST", "/api/compositions",
-                composeBody(projectId, "comp-carol-" + marker, null, List.of(clip(carolPersonal, 0, 500L, null, null)), List.of(), null, null));
-        assertThat(carolAsset.status()).as(carolAsset.raw()).isEqualTo(404);
-        assertThat(carolAsset.errorCode()).isEqualTo("ASSET_NOT_FOUND");
-        TestHttp.Response bobAsset = alice.request("POST", "/api/compositions",
-                composeBody(projectId, "comp-bobp-" + marker, null, List.of(clip(bobPersonal, 0, 500L, null, null)), List.of(), null, null));
-        assertThat(bobAsset.status()).as(bobAsset.raw()).isEqualTo(404);
-        assertThat(bobAsset.errorCode()).isEqualTo("ASSET_NOT_FOUND");
-
-        // 非项目成员（carol / 无成员身份的系统管理员）不能借合成提交读取项目私有输入。
-        Map<String, Object> projectBody = composeBody(projectId, "comp-nonmember-" + marker, null,
-                List.of(clip(projectVideo, 0, 500L, null, null)), List.of(), null, null);
-        TestHttp.Response carolSubmit = carol.request("POST", "/api/compositions", projectBody);
-        assertThat(carolSubmit.status()).as(carolSubmit.raw()).isEqualTo(403);
-        assertThat(carolSubmit.errorCode()).isEqualTo("FORBIDDEN_ROLE");
-        TestHttp.Response adminSubmit = admin.request("POST", "/api/compositions", projectBody);
-        assertThat(adminSubmit.status()).as(adminSubmit.raw()).isEqualTo(403);
-        assertThat(adminSubmit.errorCode()).isEqualTo("FORBIDDEN_ROLE");
-
-        // 跨项目：alice 虽是另一项目 B 的成员/所有者，也不能把 B 的素材合成进项目 A。
         long otherProject = createProject(alice, "composition-other-" + marker);
         String otherVideo = uploadProjectAsset(alice, otherProject, "别的项目-" + marker + ".mp4", video, "video/mp4");
-        TestHttp.Response cross = alice.request("POST", "/api/compositions",
-                composeBody(projectId, "comp-cross-" + marker, null, List.of(clip(otherVideo, 0, 500L, null, null)), List.of(), null, null));
-        assertThat(cross.status()).as(cross.raw()).isEqualTo(403);
-        assertThat(cross.errorCode()).isEqualTo("CROSS_PROJECT_INPUT");
-
-        // 不存在的素材返回 404。
-        TestHttp.Response missing = alice.request("POST", "/api/compositions",
-                composeBody(projectId, "comp-missing-" + marker, null, List.of(clip(UUID.randomUUID().toString(), 0, 500L, null, null)), List.of(), null, null));
-        assertThat(missing.status()).as(missing.raw()).isEqualTo(404);
-
-        // 媒体类型不符：音频当视频片段 / 视频当音频轨 → 400。
-        byte[] wav = generateWav("authz.wav", "0.5");
-        String projectAudio = uploadProjectAsset(alice, projectId, "项目音频-" + marker + ".wav", wav, "audio/wav");
-        TestHttp.Response audioAsClip = alice.request("POST", "/api/compositions",
-                composeBody(projectId, "comp-audioclip-" + marker, null, List.of(clip(projectAudio, 0, 300L, null, null)), List.of(), null, null));
-        assertThat(audioAsClip.status()).as(audioAsClip.raw()).isEqualTo(400);
-        assertThat(audioAsClip.errorCode()).isEqualTo("INVALID_INPUT_MEDIA_TYPE");
-        TestHttp.Response videoAsAudio = alice.request("POST", "/api/compositions",
-                composeBody(projectId, "comp-videoaudio-" + marker, null, List.of(clip(projectVideo, 0, 500L, null, null)),
-                        List.of(audio(projectVideo, 0, 300L, 1.0, null, null)), null, null));
-        assertThat(videoAsAudio.status()).as(videoAsAudio.raw()).isEqualTo(400);
-        assertThat(videoAsAudio.errorCode()).isEqualTo("INVALID_INPUT_MEDIA_TYPE");
-
-        // 起始时间越界：素材时长 0.6s，却请求从 1500ms 开始。
-        TestHttp.Response outOfRange = alice.request("POST", "/api/compositions",
-                composeBody(projectId, "comp-range-" + marker, null, List.of(clip(projectVideo, 1500L, 500L, null, null)), List.of(), null, null));
-        assertThat(outOfRange.status()).as(outOfRange.raw()).isEqualTo(400);
-        assertThat(outOfRange.errorCode()).isEqualTo("INVALID_TIME_RANGE");
-
-        // 请求解析：缺幂等键 / 头体不一致 / 未知字段 / 不支持格式 / 奇数分辨率 / 空片段。
-        Map<String, Object> noKey = composeBody(projectId, "comp-nokey-" + marker, null, List.of(clip(projectVideo, 0, 500L, null, null)), List.of(), null, null);
+        String projectAudio = uploadProjectAsset(alice, projectId, "音频-" + marker + ".wav",
+                generateWav("authz.wav", "0.5"), "audio/wav");
+        var source = ExportCanvas.create(alice, projectId, ref(projectVideo), ref(projectAudio));
+        var okBody = source.request().put("idempotencyKey", "comp-conflict-" + marker);
+        for (var outsider : List.of(carol, admin)) {
+            var rejected = outsider.request("POST", "/api/compositions", okBody);
+            assertThat(rejected.status()).as(rejected.raw()).isEqualTo(403);
+            assertThat(rejected.errorCode()).isEqualTo("FORBIDDEN_ROLE");
+        }
+        // 已授权的画布也不能用裸 ID 访问个人、跨项目、未经分享或不存在的素材。统一拒绝，不泄露存在性。
+        for (String id : List.of(carolPersonal, bobPersonal, upload, otherVideo, projectAudio, UUID.randomUUID().toString())) {
+            var invalid = okBody.deepCopy();
+            ((ObjectNode) invalid.at("/clips/0")).put("assetId", id);
+            for (var user : List.of(alice, bob)) {
+                var rejected = user.request("POST", "/api/compositions", invalid);
+                assertThat(rejected.status()).as(rejected.raw()).isEqualTo(400);
+                assertThat(rejected.errorCode()).isEqualTo("DRAFT_MISMATCH");
+                assertThat(rejected.raw()).doesNotContain(id);
+            }
+        }
+        var stale = okBody.deepCopy().put("canvasFileId", UUID.randomUUID().toString());
+        assertThat(alice.request("POST", "/api/compositions", stale).status()).isEqualTo(409);
+        assertThat(alice.request("POST", "/api/compositions", okBody, Map.of("Idempotency-Key", "other-" + marker))
+                .errorCode()).isEqualTo("IDEMPOTENCY_KEY_MISMATCH");
+        var noKey = okBody.deepCopy();
         noKey.remove("idempotencyKey");
-        TestHttp.Response missingKey = alice.request("POST", "/api/compositions", noKey);
-        assertThat(missingKey.status()).as(missingKey.raw()).isEqualTo(400);
-        assertThat(missingKey.errorCode()).isEqualTo("IDEMPOTENCY_KEY_REQUIRED");
-        Map<String, Object> mismatch = composeBody(projectId, "comp-mismatch-" + marker, null, List.of(clip(projectVideo, 0, 500L, null, null)), List.of(), null, null);
-        TestHttp.Response mismatchResp = alice.request("POST", "/api/compositions", mismatch, Map.of("Idempotency-Key", "comp-other-header-" + marker));
-        assertThat(mismatchResp.status()).as(mismatchResp.raw()).isEqualTo(400);
-        assertThat(mismatchResp.errorCode()).isEqualTo("IDEMPOTENCY_KEY_MISMATCH");
-        Map<String, Object> unknown = composeBody(projectId, "comp-unknown-" + marker, null, List.of(clip(projectVideo, 0, 500L, null, null)), List.of(), null, null);
-        unknown.put("outputPath", "x.mp4");
-        TestHttp.Response unknownResp = alice.request("POST", "/api/compositions", unknown);
-        assertThat(unknownResp.status()).as(unknownResp.raw()).isEqualTo(400);
-        assertThat(unknownResp.errorCode()).isEqualTo("UNKNOWN_FIELD");
-        Map<String, Object> avi = composeBody(projectId, "comp-avi-" + marker, null, List.of(clip(projectVideo, 0, 500L, null, null)), List.of(), output("avi", 320, 180, 25, null, null), null);
-        TestHttp.Response aviResp = alice.request("POST", "/api/compositions", avi);
-        assertThat(aviResp.status()).as(aviResp.raw()).isEqualTo(400);
-        assertThat(aviResp.errorCode()).isEqualTo("UNSUPPORTED_FORMAT");
-        Map<String, Object> odd = composeBody(projectId, "comp-odd-" + marker, null, List.of(clip(projectVideo, 0, 500L, null, null)), List.of(), output("mp4", 161, 90, 25, null, null), null);
-        TestHttp.Response oddResp = alice.request("POST", "/api/compositions", odd);
-        assertThat(oddResp.status()).as(oddResp.raw()).isEqualTo(400);
-        assertThat(oddResp.errorCode()).isEqualTo("INVALID_DIMENSIONS");
-        Map<String, Object> emptyClips = composeBody(projectId, "comp-empty-" + marker, null, List.of(), List.of(), null, null);
-        TestHttp.Response emptyResp = alice.request("POST", "/api/compositions", emptyClips);
-        assertThat(emptyResp.status()).as(emptyResp.raw()).isEqualTo(400);
-        assertThat(emptyResp.errorCode()).isEqualTo("CLIPS_REQUIRED");
+        var empty = okBody.deepCopy();
+        empty.withArray("clips").removeAll();
+        assertThat(alice.request("POST", "/api/compositions", Map.of("projectId", projectId, "idempotencyKey",
+                "retired-" + marker, "clips", List.of(Map.of("assetId", projectVideo)))).status()).isEqualTo(400);
+        for (var invalid : List.of(noKey, empty, okBody.deepCopy().put("outputPath", "x.mp4"))) {
+            assertThat(alice.request("POST", "/api/compositions", invalid).status()).isEqualTo(400);
+        }
+        for (var field : List.of("startMs", "trimStartMs", "durationMs", "volume", "adoptedVersion")) {
+            var invalid = okBody.deepCopy();
+            ((ObjectNode) invalid.at("/clips/0")).put(field, 1500);
+            assertThat(alice.request("POST", "/api/compositions", invalid).status()).isEqualTo(400);
+        }
+        for (var field : List.of("format", "width", "fps")) {
+            var invalid = okBody.deepCopy();
+            var settings = (ObjectNode) invalid.get("output");
+            if (field.equals("format")) settings.put("format", "webm");
+            else settings.put(field, 161);
+            assertThat(alice.request("POST", "/api/compositions", invalid).status()).isEqualTo(400);
+        }
+        var forged = okBody.deepCopy();
+        ((ObjectNode) forged.at("/audio/0")).put("assetId", projectVideo);
+        assertThat(alice.request("POST", "/api/compositions", forged).status()).isEqualTo(400);
+        assertThat(count("SELECT count(*) FROM composition_job WHERE idempotency_key LIKE 'comp-%" + marker + "'")).isZero();
 
-        // 上述失败提交均不得留下作业或产物。
-        assertThat(count("SELECT count(*) FROM composition_job WHERE idempotency_key LIKE 'comp-%" + marker + "'")).isEqualTo(0);
-
-        // 幂等键复用但请求体不同：明确 409 并带回既有作业号，不覆盖、不新建。
-        Map<String, Object> okBody = composeBody(projectId, "comp-conflict-" + marker, "第一版-" + marker, List.of(clip(projectVideo, 0, 500L, null, null)), List.of(), output("mp4", 160, 90, 15, null, null), null);
+        // 幂等键冲突只在当前仍获授权的同一项目中告知原作业号。
         TestHttp.Response first = alice.request("POST", "/api/compositions", okBody);
         assertThat(first.status()).as(first.raw()).isEqualTo(200);
         String firstId = first.dataText("id");
         JsonNode firstDone = awaitJob(alice, firstId, 60_000, "succeeded");
         String firstOutput = firstDone.path("outputAssetId").asText();
-        Map<String, Object> changed = composeBody(projectId, "comp-conflict-" + marker, "第二版-" + marker, List.of(clip(projectVideo, 0, 500L, null, null)), List.of(), output("mp4", 160, 90, 15, null, null), null);
+        var changed = okBody.deepCopy().put("name", "第二版-" + marker);
         TestHttp.Response conflict = alice.request("POST", "/api/compositions", changed);
         assertThat(conflict.status()).as(conflict.raw()).isEqualTo(409);
         assertThat(conflict.errorCode()).isEqualTo("IDEMPOTENCY_CONFLICT");
@@ -503,7 +445,7 @@ class CompositionIntegrationTest extends AbstractServerIntegrationTest {
 
         // 并发重复提交同键同体：只产生一个作业与一个成片。
         String raceKey = "comp-race-" + marker;
-        Map<String, Object> raceBody = composeBody(projectId, raceKey, "并发-" + marker, List.of(clip(projectVideo, 0, 500L, null, null)), List.of(), output("mp4", 160, 90, 15, null, null), null);
+        var raceBody = ExportCanvas.open(alice, projectId, source.path()).request().put("idempotencyKey", raceKey);
         List<Thread> threads = new ArrayList<>();
         List<TestHttp.Response> responses = java.util.Collections.synchronizedList(new ArrayList<>());
         for (int i = 0; i < 4; i++) {
@@ -545,27 +487,28 @@ class CompositionIntegrationTest extends AbstractServerIntegrationTest {
     }
 
     @Test
-    void refusesCollisionsAndPreservesTheExistingMovieAndSource() throws Exception {
+    void repeatedNameKeepsBothMoviesAndTheOriginalUnchanged() throws Exception {
         String marker = marker();
         var bytes = generateVideo("original.mp4", "color=blue:size=160x90:rate=15", "0.6", false);
         var original = uploadProjectAsset(alice, projectId, "原片-" + marker + ".mp4", bytes, "video/mp4");
-        var clips = List.of(clip(original, 0, 500L, null, null));
+        var canvas = ExportCanvas.create(alice, projectId, ref(original));
         String name = "同名-" + marker;
-        String path = name + ".mp4";
-        var first = alice.request("POST", "/api/compositions",
-                composeBody(projectId, "first-" + marker, name, clips, List.of(), null, null));
-        var done = awaitJob(alice, first.dataText("id"), 30000, "succeeded");
-        String url = "http://127.0.0.1:" + port + "/api/workspaces/files/read?projectId=" + projectId + "&path=" + q(path);
-        var download = raw(alice, "GET", url, null, null, Map.of());
-        assertThat(download.status()).isEqualTo(200);
-        assertThat(sha256(download.body())).isEqualTo(done.at("/result/sha256").asText());
-        var second = bob.request("POST", "/api/compositions",
-                composeBody(projectId, "second-" + marker, name, clips, List.of(), null, null));
-        var conflict = awaitJob(bob, second.dataText("id"), 30000, "failed");
-        assertThat(conflict.path("errorCode").asText()).isEqualTo("EEXIST");
-        assertThat(conflict.path("errorMessage").asText()).contains("同名");
-        assertThat(conflict.path("outputAssetId").isNull()).isTrue();
-        assertThat(raw(bob, "GET", url, null, null, Map.of()).body()).isEqualTo(download.body());
+        var first = ExportCanvas.ok(alice.request("POST", "/api/compositions", canvas.request().put("name", name)));
+        var done = awaitJob(alice, first.get("id").asText(), 30000, "succeeded");
+        var before = ExportCanvas.open(bob, projectId, canvas.path());
+        var second = ExportCanvas.ok(bob.request("POST", "/api/compositions", before.request().put("name", name)));
+        var next = awaitJob(bob, second.get("id").asText(), 30000, "succeeded");
+        var after = ExportCanvas.open(bob, projectId, canvas.path());
+        assertThat(after.document().at("/nodes/2")).isEqualTo(before.document().at("/nodes/2"));
+        assertThat(after.document().at("/nodes/2/id")).isEqualTo(done.at("/result/exportedNodeId"));
+        assertThat(after.document().at("/nodes/3/id")).isEqualTo(next.at("/result/exportedNodeId"));
+        assertThat(after.document().at("/nodes/2/data/label").asText()).isEqualTo(name);
+        assertThat(after.document().at("/nodes/3/data/label").asText()).isEqualTo(name + " 1");
+        assertThat(after.document().at("/nodes/3/position/y").asDouble())
+                .isGreaterThan(after.document().at("/nodes/2/position/y").asDouble());
+        assertThat(logicalWorkspaceExists(projectId, aliceId, name + ".mp4")).isFalse();
+        String url = after.document().at("/nodes/2/data/outputs/video/value/url").asText();
+        assertThat(sha256(logicalWorkspaceBytes(projectId, bobId, url))).isEqualTo(done.at("/result/sha256").asText());
         var redirected = raw(bob, "GET", "http://127.0.0.1:" + port + "/api/asset-library/assets/" + original + "/content",
                 null, null, Map.of());
         assertThat(fetch(null, redirected.header("location"), Map.of()).body()).isEqualTo(bytes);
@@ -578,8 +521,7 @@ class CompositionIntegrationTest extends AbstractServerIntegrationTest {
         var source = uploadProjectAsset(alice, projectId, "环境-" + marker + ".mp4", bytes, "video/mp4");
         try (var isolated = bootSecondaryContext(false)) {
             var service = isolated.getBean(CompositionService.class);
-            var request = composeBody(projectId, "env-" + marker, null, List.of(clip(source, 0, 500L, null, null)),
-                    List.of(), null, null);
+            var request = ExportCanvas.create(alice, projectId, ref(source)).request();
             var job = service.submit(aliceId, JSON.valueToTree(request), null);
             var result = awaitJob(alice, job.id(), 30000, "failed");
             assertThat(result.path("errorCode").asText()).isEqualTo("FFMPEG_REQUIRED");
@@ -593,7 +535,7 @@ class CompositionIntegrationTest extends AbstractServerIntegrationTest {
         String marker = marker();
         byte[] video = generateVideo("good.mp4", "testsrc2=size=160x90:rate=15", "0.6", false);
         String projectVideo = uploadProjectAsset(alice, projectId, "正常片段-" + marker + ".mp4", video, "video/mp4");
-        Map<String, Object> goodBody = composeBody(projectId, "comp-prior-" + marker, "既有成片-" + marker, List.of(clip(projectVideo, 0, 500L, null, null)), List.of(), output("mp4", 160, 90, 15, null, null), null);
+        var goodBody = ExportCanvas.create(alice, projectId, ref(projectVideo)).request();
         TestHttp.Response goodSubmit = alice.request("POST", "/api/compositions", goodBody);
         assertThat(goodSubmit.status()).as(goodSubmit.raw()).isEqualTo(200);
         JsonNode good = awaitJob(alice, goodSubmit.dataText("id"), 60_000, "succeeded");
@@ -610,8 +552,8 @@ class CompositionIntegrationTest extends AbstractServerIntegrationTest {
         ObjectStorage storage = bean(ObjectStorage.class);
         int objectsBefore = storage.list("assets/").size();
 
-        TestHttp.Response badSubmit = alice.request("POST", "/api/compositions",
-                composeBody(projectId, "comp-corrupt-" + marker, "失败任务-" + marker, List.of(clip(corruptId, 0, 500L, null, null)), List.of(), output("mp4", 160, 90, 15, null, null), null));
+        var damaged = ExportCanvas.create(alice, projectId, ref(corruptId));
+        TestHttp.Response badSubmit = alice.request("POST", "/api/compositions", damaged.request());
         assertThat(badSubmit.status()).as(badSubmit.raw()).isEqualTo(200);
         String badJobId = badSubmit.dataText("id");
         JsonNode bad = awaitJob(alice, badJobId, 60_000, "failed");
@@ -626,6 +568,7 @@ class CompositionIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(count("SELECT count(*) FROM asset_item")).isEqualTo(assetsBefore);
         assertThat(count("SELECT count(*) FROM composition_job")).isEqualTo(jobsBefore + 1);
         assertThat(storage.list("assets/")).hasSize(objectsBefore);
+        assertThat(ExportCanvas.open(alice, projectId, damaged.path()).revision()).isEqualTo(damaged.revision());
         assertThat(listKeys(storage, "compositions/attempts/" + badJobId + "/")).isEmpty();
         assertThat(Files.exists(WORK_DIR.resolve(badJobId))).as("失败任务必须清理临时目录").isFalse();
         assertThat(count("SELECT count(*) FROM asset_item WHERE generation_task_id='" + badJobId + "'")).isEqualTo(0);
@@ -647,8 +590,8 @@ class CompositionIntegrationTest extends AbstractServerIntegrationTest {
         String marker = marker();
         byte[] heavy = generateVideo("heavy.mp4", "testsrc2=size=1280x720:rate=25", "6.0", false);
         String heavyId = uploadProjectAsset(alice, projectId, "长片段-" + marker + ".mp4", heavy, "video/mp4");
-        Map<String, Object> heavyBody = composeBody(projectId, "comp-heavy-" + marker, "被取消任务-" + marker,
-                List.of(clip(heavyId, 0, 6000L, "node-heavy", null)), List.of(), output("mp4", 1920, 1080, 25, 2500, null), null);
+        var source = ExportCanvas.create(alice, projectId, ref(heavyId));
+        var heavyBody = source.request();
         TestHttp.Response submitted = alice.request("POST", "/api/compositions", heavyBody);
         assertThat(submitted.status()).as(submitted.raw()).isEqualTo(200);
         String jobId = submitted.dataText("id");
@@ -698,8 +641,9 @@ class CompositionIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(again.dataText("status")).isEqualTo("cancelled");
 
         // 取消后工作槽位释放：下一个小任务正常成功，证明中断不会拖死队列。
-        Map<String, Object> smallBody = composeBody(projectId, "comp-after-cancel-" + marker, "取消后的新成片-" + marker,
-                List.of(clip(heavyId, 0, 500L, null, null)), List.of(), output("mp4", 160, 90, 15, null, null), null);
+        assertThat(ExportCanvas.open(bob, projectId, source.path()).revision()).isEqualTo(source.revision());
+        ((ObjectNode) source.draft().at("/videoClips/0")).put("trimEndSec", 0.5);
+        var smallBody = source.save().request();
         TestHttp.Response small = alice.request("POST", "/api/compositions", smallBody);
         assertThat(small.status()).as(small.raw()).isEqualTo(200);
         JsonNode smallDone = awaitJob(alice, small.dataText("id"), 60_000, "succeeded");
@@ -770,26 +714,30 @@ class CompositionIntegrationTest extends AbstractServerIntegrationTest {
     }
 
     @Test
-    void composesWebmWithoutAudioUsingProbedDimensionsAndExplicitTrim() throws Exception {
+    void composesSilentMp4AtSavedResolutionAndExplicitTrim() throws Exception {
         String marker = marker();
         byte[] clip = generateVideo("webm-src.mp4", "testsrc2=size=640x360:rate=25", "1.0", false);
         String clipId = uploadProjectAsset(alice, projectId, "无声片段-" + marker + ".mp4", clip, "video/mp4");
-        Map<String, Object> body = composeBody(projectId, "comp-webm-" + marker, "无声成片-" + marker,
-                List.of(clip(clipId, 0, 1000L, null, null)), List.of(), output("webm", null, null, 25, null, null), 500L);
-        TestHttp.Response submitted = alice.request("POST", "/api/compositions", body, Map.of("Idempotency-Key", "comp-webm-" + marker));
+        var source = ExportCanvas.create(alice, projectId, ref(clipId));
+        ((ObjectNode) source.draft().at("/videoClips/0")).put("trimStartSec", 0.5);
+        source.draft().withObjectProperty("exportSettings").put("resolution", "720P").put("fps", 30);
+        var body = source.save().request();
+        body.remove("idempotencyKey");
+        TestHttp.Response submitted = alice.request("POST", "/api/compositions", body,
+                Map.of("Idempotency-Key", "comp-silent-" + marker));
         assertThat(submitted.status()).as(submitted.raw()).isEqualTo(200);
         String jobId = submitted.dataText("id");
         JsonNode job = awaitJob(alice, jobId, 90_000, "succeeded");
         assertThat(job.path("status").asText()).as(job.toString()).isEqualTo("succeeded");
-        assertThat(job.path("result").path("format").asText()).isEqualTo("webm");
-        assertThat(job.path("result").path("width").asInt()).as("缺省分辨率由首片段探测得到").isEqualTo(640);
-        assertThat(job.path("result").path("height").asInt()).isEqualTo(360);
+        assertThat(job.path("result").path("format").asText()).isEqualTo("mp4");
+        assertThat(job.path("result").path("width").asInt()).isEqualTo(1280);
+        assertThat(job.path("result").path("height").asInt()).isEqualTo(720);
         assertThat(job.path("result").path("durationMs").asLong()).isBetween(400L, 700L);
         JsonNode outAsset = job.path("outputAsset");
-        assertThat(outAsset.path("mimeType").asText()).isEqualTo("video/webm");
-        assertThat(outAsset.path("name").asText()).endsWith(".webm");
-        assertThat(outAsset.path("width").asInt()).isEqualTo(640);
-        assertThat(outAsset.path("height").asInt()).isEqualTo(360);
+        assertThat(outAsset.path("mimeType").asText()).isEqualTo("video/mp4");
+        assertThat(outAsset.path("name").asText()).endsWith(".mp4");
+        assertThat(outAsset.path("width").asInt()).isEqualTo(1280);
+        assertThat(outAsset.path("height").asInt()).isEqualTo(720);
         String outputId = job.path("outputAssetId").asText();
 
         String rawBase = "http://127.0.0.1:" + port;
@@ -797,17 +745,17 @@ class CompositionIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(redirect.status()).isEqualTo(302);
         HttpResult bytes = fetch(null, redirect.header("location"), Map.of());
         assertThat(bytes.status()).isEqualTo(200);
-        JsonNode probed = ffprobeBytes(bytes.body(), "out.webm");
+        JsonNode probed = ffprobeBytes(bytes.body(), "silent.mp4");
         List<String> types = probed.path("streams").findValuesAsText("codec_type");
         assertThat(types).containsExactly("video");
         JsonNode vs = probed.path("streams").get(0);
-        assertThat(vs.path("width").asInt()).isEqualTo(640);
-        assertThat(vs.path("height").asInt()).isEqualTo(360);
+        assertThat(vs.path("width").asInt()).isEqualTo(1280);
+        assertThat(vs.path("height").asInt()).isEqualTo(720);
         double seconds = Double.parseDouble(probed.path("format").path("duration").asText());
         assertThat(seconds).isBetween(0.35, 0.75);
-        assertThat(probed.path("format").path("format_name").asText()).contains("webm");
+        assertThat(probed.path("format").path("format_name").asText()).contains("mp4");
 
-        // 640x360 成片：缩略图 320 宽、预览 640 宽（均来自私有对象存储）。
+        // 1280x720 成片：缩略图 320 宽、预览 640 宽（均来自私有对象存储）。
         HttpResult thumbRedirect = raw(alice, "GET", rawBase + "/api/asset-library/assets/" + outputId + "/thumbnail", null, null, Map.of());
         assertThat(thumbRedirect.status()).isEqualTo(302);
         HttpResult thumb = fetch(null, thumbRedirect.header("location"), Map.of());
@@ -1087,82 +1035,8 @@ class CompositionIntegrationTest extends AbstractServerIntegrationTest {
         return completed.dataText("id");
     }
 
-    private String seedGeneratedVideoAsset(long pid, byte[] bytes, String name, long durationMs)
-            throws Exception {
-        String assetId = UUID.randomUUID().toString();
-        String key = StorageObjectKeys.original("project", null, pid, UUID.fromString(assetId), 1L);
-        bean(ObjectStorage.class).putBytes(key, bytes, "video/mp4");
-        OffsetDateTime now = OffsetDateTime.now();
-        bean(AssetRepository.class).insertCopiedAsset(new AssetRepository.AssetRow(
-                assetId, "project", null, pid, "generated", "video", name, "video/mp4", (long) bytes.length,
-                key, null, null, sha256(bytes), 320, 180, durationMs, null, "[]", false, "ready", 1L,
-                null, null, null, null, null, null, null,
-                "gen-task-" + marker(), "{\"model\":\"test\"}", aliceId, now, now, null, null, false));
-        return assetId;
-    }
-
-    private static Map<String, Object> clip(String assetId, long startMs, Long durationMs, String sourceNodeId,
-            String sourceCanvasId) {
-        Map<String, Object> map = new LinkedHashMap<>();
-        map.put("assetId", assetId);
-        map.put("startMs", startMs);
-        if (durationMs != null) {
-            map.put("durationMs", durationMs);
-        }
-        if (sourceNodeId != null) {
-            map.put("sourceNodeId", sourceNodeId);
-        }
-        if (sourceCanvasId != null) {
-            map.put("sourceCanvasId", sourceCanvasId);
-        }
-        return map;
-    }
-
-    private static Map<String, Object> audio(String assetId, long startMs, Long durationMs, double volume,
-            String sourceNodeId, String sourceCanvasId) {
-        Map<String, Object> map = clip(assetId, startMs, durationMs, sourceNodeId, sourceCanvasId);
-        map.put("volume", volume);
-        return map;
-    }
-
-    private static Map<String, Object> output(String format, Integer width, Integer height, int fps,
-            Integer videoBitrateKbps, Integer audioBitrateKbps) {
-        Map<String, Object> map = new LinkedHashMap<>();
-        map.put("format", format);
-        if (width != null) {
-            map.put("width", width);
-            map.put("height", height);
-        }
-        map.put("fps", fps);
-        if (videoBitrateKbps != null) {
-            map.put("videoBitrateKbps", videoBitrateKbps);
-        }
-        if (audioBitrateKbps != null) {
-            map.put("audioBitrateKbps", audioBitrateKbps);
-        }
-        return map;
-    }
-
-    private static Map<String, Object> composeBody(long pid, String idempotencyKey, String name,
-            List<Map<String, Object>> clips, List<Map<String, Object>> audio, Map<String, Object> output,
-            Long durationMs) {
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("projectId", pid);
-        body.put("idempotencyKey", idempotencyKey);
-        if (name != null) {
-            body.put("name", name);
-        }
-        body.put("clips", clips);
-        if (!audio.isEmpty()) {
-            body.put("audio", audio);
-        }
-        if (output != null) {
-            body.put("output", output);
-        }
-        if (durationMs != null) {
-            body.put("durationMs", durationMs);
-        }
-        return body;
+    private static JsonNode ref(String assetId) {
+        return JSON.createObjectNode().put("id", assetId).put("version", 1);
     }
 
     private static JsonNode awaitJob(TestHttp actor, String jobId, long timeoutMs, String expectedTerminal)

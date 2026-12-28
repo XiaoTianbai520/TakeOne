@@ -156,9 +156,16 @@ public class CompositionService {
             repository.lockRequest(userId, parsed.key());
             var existing = repository.findJobByUserAndKey(userId, parsed.key());
             if (existing != null) {
-                if (existing.projectId() != project || !existing.requestHash().equals(parsed.hash())
-                        || !parsed.matches(readSpec(existing.requestJson()), objectMapper)) {
+                if (existing.projectId() != project) {
                     throw new BusinessException(409, "幂等键已被不同的合成请求使用", Map.of("code", "IDEMPOTENCY_CONFLICT"));
+                }
+                if (!existing.requestHash().equals(parsed.hash())
+                        || !parsed.matches(readSpec(existing.requestJson()), objectMapper)) {
+                    var details = new java.util.LinkedHashMap<String, Object>();
+                    details.put("code", "IDEMPOTENCY_CONFLICT");
+                    details.put("jobId", existing.id());
+                    if (existing.outputAssetId() != null) details.put("outputAssetId", existing.outputAssetId());
+                    throw new BusinessException(409, "幂等键已被不同的合成请求使用", details);
                 }
                 return existing;
             }
