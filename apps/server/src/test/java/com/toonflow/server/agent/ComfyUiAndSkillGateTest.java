@@ -108,6 +108,7 @@ class ComfyUiAndSkillGateTest {
                 skillService,
                 mock(com.toonflow.server.service.asset.AssetLibraryService.class),
                 mock(com.toonflow.server.service.workspacefile.WorkspaceFileService.class),
+                mock(com.toonflow.server.service.workspacefile.CanvasTextService.class),
                 objectMapper);
 
         String expanded = service.expandSlashSkillCommand(7L, null, "/workflow 帮我制作第一集");

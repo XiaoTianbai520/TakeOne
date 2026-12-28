@@ -88,6 +88,7 @@ class AgentAssetToolAuthorizationTest {
     private static AgentToolkitAssembler newAssembler() {
         return new AgentToolkitAssembler(
                 dummy(WorkspaceFileService.class),
+                dummy(com.toonflow.server.service.workspacefile.CanvasTextService.class),
                 dummy(AssetLibraryService.class),
                 dummy(com.toonflow.server.service.asset.AssistantAssetSearch.class),
                 dummy(CompositionService.class),

@@ -176,6 +176,116 @@ class GeneratedTextCaptureIntegrationTest extends AbstractServerIntegrationTest 
         Thread.sleep(1500L);
         assertThat(listAssets(owner, failedProject, "artifacts").path("total").asLong()).isZero();
     }
+    @Test
+    void privateAndProjectSelectionsOnlySendTheAuthorizedLastChapterToTheModel() throws Exception {
+        stub.reset();
+        long project = createProject(owner, "助手选段");
+        addMember(owner, project, editorName, "editor");
+        String first = "# 不可见章节\n" + "正稿".repeat(500_000) + "\n";
+        String last = "# 最后一章\n海边相逢";
+        String book = java.util.Base64.getEncoder().encodeToString((first + last).getBytes(StandardCharsets.UTF_8));
+        var upload = owner.request("POST", "/api/workspaces/text/attachments",
+                Map.of("projectId", project, "fileName", "私人原件.md", "mimeType", "text/markdown", "base64", book));
+        assertThat(upload.status()).isEqualTo(200);
+        var ref = (ObjectNode) upload.data();
+        ref.putObject("range").put("start", first.length()).put("end", first.length() + last.length());
+        var message = agentBody(project, "只读指定范围", null, null);
+        message.put("attachments", List.of(ref));
+        stub.responseText = "私稿讨论专属回复";
+        var response = owner.request("POST", "/api/agent", message);
+        assertThat(response.status()).isEqualTo(200);
+        assertThat(stub.bodies).hasSize(1);
+        var received = MAPPER.readTree(stub.bodies.getFirst());
+        assertThat(received.path("messages").toString()).contains("海边相逢")
+                .doesNotContain("不可见章节", "正稿正稿", "私人原件", ref.path("attachmentId").asText());
+        assertThat(received.path("tools").toString()).doesNotContain("nodeTools", "write", "subAgent", "runPipeline", "generateMedia");
+        String session = parseNdjson(response.raw()).stream().filter(e -> "session".equals(e.path("type").asText()))
+                .findFirst().orElseThrow().path("file").asText();
+        assertThat(editor.request("GET", "/api/agent/get?projectId=" + project + "&sessionFile=" + enc(session),
+                null).status()).isIn(403, 404);
+        assertThat(editor.request("POST", "/api/agent", message).status()).isEqualTo(404);
+        var forged = agentBody(project, "伪造格式", null, null);
+        forged.put("attachments", List.of(Map.of("path", "bad.doc", "name", "bad.doc", "mimeType", "text/plain")));
+        var rejected = owner.request("POST", "/api/agent", forged);
+        assertThat(rejected.status()).isEqualTo(400);
+        assertThat(rejected.raw()).contains("Markdown");
+        assertThat(stub.calls.get()).isEqualTo(1);
+
+        var follow = agentBody(project, "接着讨论", session, null);
+        assertThat(owner.request("POST", "/api/agent", follow).status()).isEqualTo(200);
+        var next = MAPPER.readTree(stub.bodies.getLast());
+        assertThat(next.path("messages").toString()).contains("私稿讨论专属回复");
+        assertThat(next.path("tools").toString()).doesNotContain("write", "subAgent", "runPipeline");
+        String anchor = parseNdjson(response.raw()).stream().filter(e -> "userMessage".equals(e.path("type").asText()))
+                .findFirst().orElseThrow().path("id").asText();
+        var removed = owner.request("DELETE", "/api/agent/message",
+                Map.of("projectId", project, "sessionFile", session, "entryIds", List.of(anchor)));
+        assertThat(removed.status()).isEqualTo(200);
+        assertThat(owner.request("POST", "/api/agent", follow).status()).isEqualTo(200);
+        var afterRemoval = MAPPER.readTree(stub.bodies.getLast());
+        assertThat(afterRemoval.path("tools").toString()).doesNotContain("subAgent", "runPipeline", "generateMedia");
+        var canvas = owner.putBytes("/api/workspaces/files/write?projectId=" + project + "&path=last.json",
+                """
+                {"toonflowCanvas":true,"viewport":{"x":0,"y":0,"zoom":1},"nodes":[],"edges":[]}
+                """.getBytes(StandardCharsets.UTF_8));
+        var imported = owner.request("POST", "/api/workspaces/text/import",
+                Map.of("canvas", Map.of("projectId", project, "path", "last.json", "fileId", canvas.dataText("id"),
+                        "revision", "1"), "fileName", "小说.md", "mimeType", "text/markdown", "base64", book,
+                        "position", Map.of("x", 1, "y", 2)));
+        var shared = (ObjectNode) imported.data().get("source");
+        shared.set("range", ref.get("range"));
+        follow.put("attachments", List.of(shared));
+        stub.responseText = "项目正文回复";
+        assertThat(owner.request("POST", "/api/agent", follow).status()).isEqualTo(200);
+        var resumed = MAPPER.readTree(stub.bodies.getLast());
+        assertThat(resumed.path("messages").toString()).contains("海边相逢")
+                .doesNotContain("不可见章节", "私稿讨论专属回复");
+        assertThat(resumed.path("tools").toString()).contains("writeCanvasText");
+        stub.responseText = "继续项目创作";
+        follow.remove("attachments");
+        assertThat(owner.request("POST", "/api/agent", follow).status()).isEqualTo(200);
+        var ordinary = MAPPER.readTree(stub.bodies.getLast());
+        assertThat(ordinary.path("tools").toString()).contains("subAgent");
+        assertThat(ordinary.path("messages").toString()).doesNotContain("私稿讨论专属回复");
+    }
+
+    @Test
+    void agentToolsCanOnlyWriteTheReadSelectionAndDeliverItsStableNode() throws Exception {
+        stub.reset();
+        long project = createProject(owner, "分镜选段改写");
+        addMember(owner, project, editorName, "editor");
+        var canvas = owner.putBytes("/api/workspaces/files/write?projectId=" + project + "&path=episode.json",
+                """
+                {"toonflowCanvas":true,"viewport":{"x":0,"y":0,"zoom":1},"nodes":[
+                 {"type":"textNode","id":"script","position":{"x":0,"y":0},"data":{"label":"分镜"}}],"edges":[]}
+                """.getBytes(StandardCharsets.UTF_8));
+        String canvasId = canvas.dataText("id");
+        var saved = owner.request("POST", "/api/workspaces/text/save", Map.of(
+                "canvas", Map.of("projectId", project, "path", "episode.json", "fileId", canvasId, "revision", "1"),
+                "nodeId", "script", "text", "首章保密海上日出尾章保密"));
+        assertThat(saved.status()).isEqualTo(200);
+        var selected = (ObjectNode) saved.data().deepCopy();
+        selected.putObject("range").put("start", 4).put("end", 8);
+        stub.tool("readCanvasText", Map.of("path", "episode.json", "canvasFileId", canvasId, "nodeId", "script",
+                "start", 4, "end", 8));
+        stub.tool("writeCanvasText", Map.of("source", saved.data(), "text", "越界替换"));
+        stub.tool("writeCanvasText", Map.of("source", selected, "text", "海边落日"));
+        var request = agentBody(project, "只修改第二镜", null, null);
+        request.put("canvas", Map.of("id", "episode.json"));
+        var answer = owner.request("POST", "/api/agent", request);
+        assertThat(answer.status()).isEqualTo(200);
+        var toolNames = MAPPER.readTree(stub.bodies.getFirst()).path("tools").findValuesAsText("name");
+        assertThat(toolNames).contains("readCanvasText", "writeCanvasText").doesNotContain("write", "edit");
+        assertThat(stub.bodies.getLast()).contains("海上日出", "delivery", "canvasText", saved.dataText("fileId"))
+                .doesNotContain("首章保密", "尾章保密");
+        var current = (ObjectNode) saved.data().deepCopy();
+        current.remove("revision");
+        var reopened = editor.request("POST", "/api/workspaces/text/read", current);
+        assertThat(reopened.dataText("text")).isEqualTo("首章保密海边落日尾章保密");
+        assertThat(reopened.data().at("/source/revision").asText()).isEqualTo("2");
+        assertThat(answer.raw()).contains("delivery", saved.dataText("fileId"));
+    }
+
     private void configureTextProvider(TestHttp actor) throws IOException {
         Map<String, Object> model = new LinkedHashMap<>();
         model.put("id", MODEL_ID);
@@ -201,6 +311,7 @@ class GeneratedTextCaptureIntegrationTest extends AbstractServerIntegrationTest 
         private final AtomicInteger calls = new AtomicInteger();
         private final List<String> paths = new CopyOnWriteArrayList<>();
         private final List<String> bodies = new CopyOnWriteArrayList<>();
+        private final java.util.Queue<ObjectNode> toolCalls = new java.util.concurrent.ConcurrentLinkedQueue<>();
         private volatile String mode = "success";
         private volatile String responseText = "默认文本";
         private volatile long holdMs = 0L;
@@ -217,12 +328,20 @@ class GeneratedTextCaptureIntegrationTest extends AbstractServerIntegrationTest 
         }
 
         void reset() {
+            toolCalls.clear();
             calls.set(0);
             paths.clear();
             bodies.clear();
             mode = "success";
             responseText = "默认文本";
             holdMs = 0L;
+        }
+
+        void tool(String name, Object args) throws IOException {
+            var call = MAPPER.createObjectNode().put("index", 0).put("type", "function")
+                    .put("id", "call_" + UUID.randomUUID());
+            call.putObject("function").put("name", name).put("arguments", MAPPER.writeValueAsString(args));
+            toolCalls.add(call);
         }
 
         private void handle(HttpExchange exchange) throws IOException {
@@ -240,6 +359,17 @@ class GeneratedTextCaptureIntegrationTest extends AbstractServerIntegrationTest 
                 exchange.sendResponseHeaders(200, 0);
                 String text = responseText;
                 try (OutputStream out = exchange.getResponseBody()) {
+                    var call = toolCalls.poll();
+                    if (call != null) {
+                        var frame = MAPPER.createObjectNode().put("id", "chatcmpl-stub")
+                                .put("object", "chat.completion.chunk").put("created", 1700000000L).put("model", MODEL_ID);
+                        frame.putArray("choices").addObject().put("index", 0).putNull("finish_reason")
+                                .putObject("delta").putArray("tool_calls").add(call);
+                        out.write(("data: " + frame + "\n\n").getBytes(StandardCharsets.UTF_8));
+                        writeChunk(out, null, "tool_calls", true);
+                        out.write("data: [DONE]\n\n".getBytes(StandardCharsets.UTF_8));
+                        return;
+                    }
                     int split = text.length() > 2 ? Math.max(1, text.length() / 2) : text.length();
                     String first = text.substring(0, split);
                     String rest = text.substring(split);

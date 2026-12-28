@@ -7,8 +7,12 @@ import java.util.Map;
 final class CanvasScripts {
     private CanvasScripts() {}
 
-    private static String path(String id) {
+    static String path(String id) {
         return WorkspacePaths.requireFile("assets/" + id + "/content.md");
+    }
+
+    static String original(String id) {
+        return WorkspacePaths.requireFile("assets/" + id + "/original.md");
     }
 
     static String attach(ObjectNode document, String nodeId, String text) {
@@ -45,6 +49,11 @@ final class CanvasScripts {
                 if (!path(old).equals(data.path("textPath").textValue())) throw conflict();
                 copy.accept(path(old), path(id));
                 data.put("textPath", path(id));
+                if (data.has("originalPath")) {
+                    if (!original(old).equals(data.path("originalPath").textValue())) throw conflict();
+                    copy.accept(original(old), original(id));
+                    data.put("originalPath", original(id));
+                }
             }
         }
         if (ids.isEmpty()) return detached;
@@ -55,6 +64,7 @@ final class CanvasScripts {
         for (var node : document.path("nodes")) {
             remap(node, "parentNode", ids);
             for (var mention : node.at("/data/mentions")) remap(mention, "sourceId", ids);
+            for (var input : node.at("/data/fileInputs")) remap(input, "sourceId", ids);
         }
         return true;
     }
