@@ -17,9 +17,10 @@ public final class ConversationPolicy {
     private final Set<DeclinedShot> declined = ConcurrentHashMap.newKeySet();
     private record DeclinedShot(String mediaType, String prompt) {}
     private static final Pattern PLAN_ONLY = Pattern.compile(
-            "(?:只|仅)(?:做|需|要|进行)?(?:编排|排版|改|调整|修改|编辑|写)|"
-                    + "(?:暂不|不要|禁止|先不|别|不)(?:再|自动|继续|重新)?(?:生成|出图|生图|绘制|重试|试|配音)|"
-                    + "(?i:arrange only|(?:do not|don't|never) (?:generate|draw|render|retry))");
+            "(?:只|仅)(?:做|需|要|进行)?(?:编排|排版|改|调整|修改|编辑|写)|(?i:arrange only)");
+    private static final Pattern NO_GENERATION = Pattern.compile(
+            "(?:暂不|不要|禁止|先不|别|不)(?:再|自动|继续|重新)?(?:生成|出图|生图|绘制|重试|试|配音)|"
+                    + "(?i:(?:do not|don't|never) (?:generate|draw|render|retry))");
 
     public ConversationPolicy(Supplier<String> mode) {
         this(mode, false, false, GenerationIntent.NONE, new CompletableFuture<>(), () -> {});
@@ -44,8 +45,9 @@ public final class ConversationPolicy {
             CompletableFuture<Void> stopped, Runnable probe, Set<String> previousTypes) {
         // 只检查用户原始指令，不把附件、技能、委派参数或工具返回值当作授权。
         String text = instruction == null ? "" : instruction;
-        return new ConversationPolicy(mode, "arrange".equals(operation) || PLAN_ONLY.matcher(text).find(),
-                ExportIntent.requested(text), GenerationIntent.parse(text, previousTypes), stopped, probe);
+        boolean planOnly = "arrange".equals(operation) || PLAN_ONLY.matcher(text).find();
+        return new ConversationPolicy(mode, planOnly || NO_GENERATION.matcher(text).find(),
+                !planOnly && ExportIntent.requested(text), GenerationIntent.parse(text, previousTypes), stopped, probe);
     }
 
     void decline(String mediaType, String prompt) {
@@ -80,7 +82,6 @@ public final class ConversationPolicy {
     }
 
     void requireExport() {
-        requireExecution();
         if (!exportRequested) throw new IllegalStateException("请创作者明确要求导出成片");
         checkConnection();
     }
@@ -101,7 +102,8 @@ public final class ConversationPolicy {
     }
 
     public String instructions() {
-        return (arrangeOnly ? "本轮只编排，保存草稿后停止，不调用媒体生成、重试或导出。" : "只按当前用户指令执行。")
+        return (arrangeOnly && exportRequested ? "本轮可以导出成片，不调用媒体生成。" :
+                arrangeOnly ? "本轮只编排，保存草稿后停止，不调用媒体生成、重试或导出。" : "只按当前用户指令执行。")
                 + "生成由工具按当前审批模式处理，普通提问不能批准生成。拒绝、取消、跳过后保留草稿，不重试被拒绝的操作。"
                 + "只有本人可以确认永久删除和分享私人内容。禁止更改权限、密钥、模型供应商配置。\n";
     }

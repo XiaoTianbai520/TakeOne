@@ -804,8 +804,17 @@ class CompositionIntegrationTest extends AbstractServerIntegrationTest {
             }
             var args = new LinkedHashMap<String, Object>(Map.of("editorId", "cut", "expectedFileId", source.fileId(),
                     "expectedRevision", source.revision(), "name", "剪辑器 · 成片"));
+            var waiting = ConversationPolicy.forMessage(() -> "autonomous", "execute", "等我确认后再导出成片到画布",
+                    new CompletableFuture<>(), () -> {});
+            var pending = AgentToolContext.builder(aliceId, workspace).projectId(projectId).policy(waiting)
+                    .initialCanvasId(source.path()).canvasSession(session).build();
+            for (var tools : List.of(assembler.assemble(pending),
+                    assembler.assembleForRole(pending, List.of(), SpecialistRole.POST_EDITOR, null))) {
+                assertThat(compose(tools, args, call).path("errorCode").asText()).isEqualTo("EXPORT_NOT_AUTHORIZED");
+            }
             var job = compose(primary, args, call);
             assertThat(job.path("success").asBoolean()).as(job.toString()).isTrue();
+            assertThat(job.path("replayed").booleanValue()).isFalse();
             assertThat(job.path("idempotencyKey").asText()).isEqualTo("tool-" + call);
             String jobId = job.get("jobId").asText();
             var done = awaitJob(alice, jobId, 45000, "succeeded");
