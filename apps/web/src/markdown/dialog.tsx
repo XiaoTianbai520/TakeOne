@@ -19,7 +19,7 @@ import {
   Undo2,
   X,
 } from "lucide-react";
-import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import { useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useStore } from "zustand";
 import type { CanvasTextRef, TextRange } from "@/lib/canvasText";
 import { useAssistantHandoff } from "../assistant/handoff";
@@ -161,7 +161,7 @@ function Writing({ projectId, draft, title, full, toggle, close, match }: {
 
   const editor = useEditor({
     extensions: [sourceExtension],
-    autofocus: match ? false : "start",
+    autofocus: false,
     onCreate: ({ editor: instance }) => {
       if (!match) return;
       let from = match.column;
@@ -190,6 +190,11 @@ function Writing({ projectId, draft, title, full, toggle, close, match }: {
       setSelection(adjustRangeToSurrogates(textRef.current, start, end));
     },
   });
+
+  useLayoutEffect(() => {
+    // EditorContent 已挂载。首帧前聚焦，避免延迟的 autofocus 用旧选区覆盖用户刚移动的光标。
+    if (!match && editor && !editor.isDestroyed) editor.view.focus();
+  }, [editor, match]);
 
   useEffect(() => {
     setMatchIndex(0);
