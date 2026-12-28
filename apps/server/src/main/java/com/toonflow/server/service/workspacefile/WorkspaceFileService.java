@@ -519,6 +519,12 @@ public class WorkspaceFileService {
     }
 
     com.fasterxml.jackson.databind.node.ObjectNode canvasDocument(FileRow source) {
+        var document = parseCanvas(source);
+        media.verifyText(source.id(), document);
+        return document;
+    }
+
+    private com.fasterxml.jackson.databind.node.ObjectNode parseCanvas(FileRow source) {
         byte[] bytes = storageCall(() -> storage.readAll(source.objectKey(), MAX_WRITE_BYTES));
         return CanvasMedia.requireDocument(media.parse(bytes));
     }
@@ -595,7 +601,7 @@ public class WorkspaceFileService {
         boolean editing = document != null && document.get("nodes").valueStream().anyMatch(
                 node -> CanvasConnections.EDITOR.equals(node.path("type").textValue()));
         if (!editing && bound) return bytes;
-        var previous = current != null && "canvas".equals(current.kind()) ? canvasDocument(current) : null;
+        var previous = current != null && "canvas".equals(current.kind()) ? parseCanvas(current) : null;
         if (!bound && CanvasDraft.initialized(previous)) throw conflictFor(current.logicalPath(), current);
         if (!editing) return bytes;
         media.completeTimelineDurations(pid, current == null ? null : current.id(), document);
@@ -858,9 +864,10 @@ public class WorkspaceFileService {
         String newId = UUID.randomUUID().toString();
         String key = source.objectKey(), sha = source.sha256(), encoding = source.encoding();
         long size = source.sizeBytes();
+        com.fasterxml.jackson.databind.node.ObjectNode document = null;
         if ("canvas".equals(source.kind())) {
             media.lockFile(source.id(), pid, source.logicalPath(), source.revision());
-            var document = canvasDocument(source);
+            document = canvasDocument(source);
             if (CanvasScripts.duplicate(document, (path, target) -> {
                 var body = repo.lockScript(pid, path).orElseThrow(() -> notFound(path));
                 requireNoFileAncestor(pid, target);
@@ -880,7 +887,7 @@ public class WorkspaceFileService {
                 source.mimeType(), key, size, 1L, sha, encoding,
                 userId, userId, now, now);
         repo.insertFile(copy);
-        media.copy(source, newId);
+        media.copy(source, newId, document);
         repo.insertRevision(new WorkspaceFileRepository.RevisionRow(newId, pid, 1L, key,
                 size, sha, source.mimeType(), encoding, userId, now));
     }
@@ -1180,9 +1187,23 @@ public class WorkspaceFileService {
     }
 
     /** 仅供私人附件仓库使用，业务记录鉴权后才能打开对象。 */
-    void putAttachment(String key, byte[] bytes) {
-        putObject(key, bytes, "text/markdown");
-        cleanupOnOuterRollback(key);
+    void putAttachment(String key, byte[] bytes, UUID id) {
+        // 先挂回滚处理，存储已写入却未返回成功时也能重试清理。
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCompletion(int status) {
+                if (status != STATUS_ROLLED_BACK) return;
+                try {
+                    storage.delete(key);
+                } catch (RuntimeException failure) {
+                    repo.retryAttachmentCleanup(key, id);
+                }
+            }
+        });
+        storageCall(() -> {
+            storage.putBytes(key, bytes, "text/markdown");
+            return null;
+        });
     }
 
     byte[] readAttachment(String key) {

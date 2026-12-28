@@ -1,16 +1,37 @@
 package com.toonflow.server.workspace;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.toonflow.server.agent.tools.AgentToolContext;
+import com.toonflow.server.agent.tools.CanvasTextToolkit;
+import com.toonflow.server.agent.tools.ConversationPolicy;
+import com.toonflow.server.service.composition.CompositionInputGuard;
+import com.toonflow.server.service.workspace.ProjectAccessService;
+import com.toonflow.server.service.workspacefile.CanvasMedia;
+import com.toonflow.server.service.workspacefile.CanvasTextService;
+import com.toonflow.server.service.workspacefile.PrivateMarkdownStore;
+import com.toonflow.server.service.workspacefile.TextSource;
+import com.toonflow.server.service.workspacefile.WorkspaceFileRepository;
+import com.toonflow.server.service.workspacefile.WorkspaceFileService;
+import com.toonflow.server.service.workspace.WorkspaceImageImporter;
+import com.toonflow.server.storage.ObjectStorage;
 import com.toonflow.server.support.AbstractServerIntegrationTest;
 import com.toonflow.server.support.TestHttp;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 class CanvasTextIntegrationTest extends AbstractServerIntegrationTest {
     private static final String API = "/api/workspaces/text/";
@@ -57,6 +78,99 @@ class CanvasTextIntegrationTest extends AbstractServerIntegrationTest {
         var result = who.request("POST", API + endpoint, request);
         assertThat(result.status()).as("%s: %.300s", endpoint, result.raw()).isEqualTo(200);
         return (ObjectNode) result.data();
+    }
+
+    @Test
+    void theSameTextPathCannotAttachToAnotherCanvasOrARecreatedDocument() throws Exception {
+        long project = project();
+        var source = post(author, "save", Map.of("canvas", canvas(project, "a.json"), "nodeId", "story", "text", "原本文字"));
+        var existing = author.request("GET", "/api/workspaces/files/read?projectId=" + project
+                + "&path=a.json&snapshot=true", null).dataText("text").getBytes(StandardCharsets.UTF_8);
+        String endpoint = "/api/workspaces/files/write?projectId=" + project + "&path=";
+        canvas(project, "b.json");
+        assertThat(author.putBytes(endpoint + "b.json", existing).status()).isEqualTo(409);
+        assertThat(post(editor, "read", source).path("text").asText()).isEqualTo("原本文字");
+        assertThat(author.putBytes(endpoint + "a.json", CANVAS.getBytes(StandardCharsets.UTF_8)).status()).isEqualTo(200);
+        var restored = author.putBytes(endpoint + "a.json", existing);
+        assertThat(restored.status()).isEqualTo(200);
+        ((ObjectNode) source.path("canvas")).put("revision", restored.dataText("revision"));
+        assertThat(post(editor, "read", source).path("text").asText()).isEqualTo("原本文字");
+        String path = "assets/story/content.md";
+        assertThat(author.request("DELETE", "/api/workspaces/files/remove", Map.of("projectId", project,
+                "path", path)).status()).isEqualTo(200);
+        assertThat(author.putBytes(endpoint + path, "新正文".getBytes(StandardCharsets.UTF_8)).status()).isEqualTo(200);
+        source.remove(List.of("fileId", "revision"));
+        assertThat(editor.request("POST", API + "read", source).status()).isEqualTo(409);
+        assertThat(author.putBytes(endpoint + "a.json", existing).status()).isEqualTo(409);
+        assertThat(author.request("POST", API + "duplicate",
+                Map.of("canvas", source.get("canvas"), "target", "forged.json")).status()).isEqualTo(409);
+    }
+
+    /** 只观察等待当前临时事务的锁，确认后再交错执行，避免靠固定延时猜测顺序。 */
+    private static void awaitLockWaiter(JdbcTemplate jdbc) {
+        for (int i = 0; i < 150; i++) {
+            if (Boolean.TRUE.equals(jdbc.queryForObject("""
+                    SELECT EXISTS(SELECT 1 FROM pg_locks mine JOIN pg_locks waiting
+                        ON waiting.transactionid=mine.transactionid AND NOT waiting.granted
+                        WHERE mine.pid=pg_backend_pid() AND mine.granted)
+                    """, Boolean.class))) return;
+            java.util.concurrent.locks.LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(20));
+        }
+        throw new AssertionError("未等到测试画布的行锁竞争");
+    }
+
+    @Test
+    void stoppingASelectedRewriteDuringTheCanvasLockDoesNotCommitIt() throws Exception {
+        long project = project();
+        var source = post(author, "save", Map.of("canvas", canvas(project, "selected.json"), "nodeId", "story", "text", "原本文字"));
+        var selected = source.deepCopy();
+        selected.putObject("range").put("start", 0).put("end", 2);
+        var stopped = new CompletableFuture<Void>();
+        var context = AgentToolContext.builder(userId(author), "projects/" + project + "/workspace")
+                .projectId(project).policy(ConversationPolicy.forMessage(() -> "autonomous", "execute", "改稿", stopped, () -> {})).build();
+        var tools = new CanvasTextToolkit(context, bean(CanvasTextService.class), JSON,
+                List.of((TextSource.Node) JSON.treeToValue(selected, TextSource.class)), null);
+        var args = JSON.convertValue(selected, new com.fasterxml.jackson.core.type.TypeReference<Map<String, Object>>() {});
+        var jdbc = bean(JdbcTemplate.class);
+        var tx = new TransactionTemplate(bean(PlatformTransactionManager.class));
+        try (var worker = Executors.newVirtualThreadPerTaskExecutor()) {
+            var write = tx.execute(status -> {
+                jdbc.queryForObject("SELECT id FROM workspace_file WHERE id=? FOR UPDATE", String.class, source.at("/canvas/fileId").asText());
+                var result = worker.submit(() -> tools.write(args, "被替换"));
+                awaitLockWaiter(jdbc);
+                stopped.complete(null);
+                return result;
+            });
+            assertThatThrownBy(() -> write.get(10, TimeUnit.SECONDS)).hasCauseInstanceOf(IllegalStateException.class);
+            assertThatThrownBy(() -> tools.write(args, "再次写入")).isInstanceOf(IllegalStateException.class);
+        }
+        assertThat(post(editor, "read", source).path("text").asText()).isEqualTo("原本文字");
+    }
+
+    @Test
+    void sharingPreflightWaitsForTheFirstCanvasBeforeLockingTheSecond() throws Exception {
+        long project = project();
+        var a = canvas(project, "a.json");
+        var b = canvas(project, "b.json");
+        boolean aFirst = a.get("fileId").asText().compareTo(b.get("fileId").asText()) < 0;
+        var source = post(author, "save", Map.of("canvas", aFirst ? a : b, "nodeId", "story", "text", "分享正文"));
+        var target = aFirst ? b : a;
+        var request = transfer(source, target, "备份");
+        var tx = new TransactionTemplate(bean(PlatformTransactionManager.class));
+        var jdbc = bean(JdbcTemplate.class);
+        try (var worker = Executors.newVirtualThreadPerTaskExecutor()) {
+            var pending = tx.execute(status -> {
+                jdbc.queryForObject("SELECT id FROM workspace_file WHERE id=? FOR UPDATE", String.class, source.at("/canvas/fileId").asText());
+                var response = worker.submit(() -> post(author, "share/prepare", request));
+                awaitLockWaiter(jdbc);
+                jdbc.queryForObject("SELECT id FROM workspace_file WHERE id=? FOR UPDATE NOWAIT", String.class, target.get("fileId").asText());
+                return response;
+            });
+            var plan = pending.get(10, TimeUnit.SECONDS);
+            assertThat(plan.path("text").asText()).isEqualTo("分享正文");
+            var copy = post(author, "share/confirm", confirm(plan));
+            assertThat(post(editor, "read", copy).path("text").asText()).isEqualTo("分享正文");
+        }
     }
 
     @Test
@@ -146,6 +260,39 @@ class CanvasTextIntegrationTest extends AbstractServerIntegrationTest {
         var selected = source.deepCopy();
         selected.putObject("range").put("start", FIRST.length()).put("end", BOOK.length());
         return selected;
+    }
+
+    @Test
+    void aFailedRollbackDeleteIsRetriedWithoutLosingACommittedAttachment() throws Exception {
+        long project = project();
+        var storage = bean(ObjectStorage.class);
+        var failed = new java.util.concurrent.atomic.AtomicReference<String>();
+        var unavailable = (ObjectStorage) java.lang.reflect.Proxy.newProxyInstance(
+                ObjectStorage.class.getClassLoader(), new Class<?>[]{ObjectStorage.class}, (proxy, method, args) -> {
+                    if ("delete".equals(method.getName())) {
+                        failed.set((String) args[0]);
+                        throw new IllegalStateException("首次清理失败");
+                    }
+                    return method.invoke(storage, args);
+                });
+        var tm = bean(PlatformTransactionManager.class);
+        var projects = bean(ProjectAccessService.class);
+        var files = new WorkspaceFileService(unavailable, bean(WorkspaceFileRepository.class), projects,
+                bean(WorkspaceImageImporter.class), tm, bean(CanvasMedia.class));
+        var service = new CanvasTextService(files, new PrivateMarkdownStore(bean(JdbcTemplate.class), projects, files));
+        var request = new TextSource.Upload(project, "故事.md", "text/markdown", "原件".getBytes(StandardCharsets.UTF_8));
+        var committed = post(author, "attachments", upload("故事.md", "text/markdown", "原件").put("projectId", project));
+        long user = userId(author);
+        var tx = new TransactionTemplate(tm);
+        assertThatThrownBy(() -> tx.executeWithoutResult(status -> {
+            service.upload(request, user);
+            throw new IllegalStateException("写库失败");
+        })).hasMessage("写库失败");
+        assertThat(failed.get()).isNotNull();
+        assertThat(storage.exists(failed.get())).isTrue();
+        bean(CompositionInputGuard.class).cleanupEligibleObjects();
+        assertThat(storage.exists(failed.get())).isFalse();
+        assertThat(post(author, "read", committed).get("text").asText()).isEqualTo("原件");
     }
 
     @Test

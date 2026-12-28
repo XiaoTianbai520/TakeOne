@@ -138,9 +138,14 @@ public class CanvasMedia {
         return new TimelineBindings(jdbc, fileId, requireDocument(document)).read(editorId, false);
     }
 
-    void copy(FileRow source, String newId) {
+    void verifyText(String fileId, JsonNode document) {
+        CanvasTextBindings.verify(jdbc, fileId, document, false);
+    }
+
+    void copy(FileRow source, String newId, JsonNode document) {
         if (!"canvas".equals(source.kind())) return;
         lockFile(source.id(), source.projectId(), source.logicalPath(), source.revision());
+        CanvasTextBindings.verify(jdbc, newId, document, true);
         jdbc.update("""
                 INSERT INTO canvas_media(file_id, media_id, object_key, mime_type, size_bytes, sha256, duration_ms,
                     embedded_subject, composed, timeline_output_url, timeline_asset_version)
@@ -269,6 +274,7 @@ public class CanvasMedia {
         if (!"canvas".equals(kind)) return;
         JsonNode document = requireDocument(parse(bytes));
         validateNames(document, () -> parse(previous.get()));
+        CanvasTextBindings.verify(jdbc, fileId, document, true);
         CanvasMentions.validate(document, () -> parse(previous.get()));
         var candidates = CanvasSources.verify(jdbc, fileId, document.path("nodes"));
         var pins = loadPins(fileId);

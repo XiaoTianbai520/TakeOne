@@ -37,9 +37,9 @@ public class TextSharingService {
 
     public Plan prepare(TextSource.Copy request, long user) throws IOException {
         long project = request.canvas().projectId();
+        var selected = texts.readForPlacement(request, user);
         var audience = audience(project, user);
         var label = texts.previewLabel(request, user);
-        var selected = texts.read(request.source(), user);
         UUID token = UUID.randomUUID();
         var expiresAt = jdbc.queryForObject("""
                 INSERT INTO text_share_plan(token,user_id,project_id,request_json,audience_json)
@@ -59,9 +59,10 @@ public class TextSharingService {
                 """, (rs, i) -> new Pending(rs.getString(1), rs.getString(2)), confirmation.token(), user)
                 .stream().findFirst().orElseThrow(TextSharingService::expired);
         var request = mapper.readValue(pending.request(), TextSource.Copy.class);
+        var selected = texts.readForPlacement(request, user);
         var audience = audience(request.canvas().projectId(), user);
         if (!pending.audience().equals(mapper.writeValueAsString(audience))) throw expired();
-        var delivery = texts.place(request, user);
+        var delivery = texts.place(request, selected, user);
         // 等锁或对象存储写入时也可能过期，整次创建和令牌消费必须一起提交。
         if (jdbc.update("DELETE FROM text_share_plan WHERE token=? AND user_id=? AND expires_at > clock_timestamp()",
                 confirmation.token(), user) != 1) throw expired();
