@@ -66,18 +66,24 @@ public class CanvasMedia {
     }
 
     Optional<FileRow> read(long projectId, String path) {
-        if (!path.startsWith(PREFIX)) return Optional.empty();
-        String id = path.substring(PREFIX.length());
+        boolean canvas = path.startsWith(PREFIX);
+        if (!canvas && !WorkspacePaths.nameOf(path).matches("(video|audio)-[a-f0-9-]{36}[.].+")) return Optional.empty();
+        String id = canvas ? path.substring(PREFIX.length()) : path;
         return jdbc.query("""
                 SELECT m.*, f.created_by, f.created_at FROM canvas_media m
                 JOIN workspace_file f ON f.id = m.file_id
-                WHERE m.media_id = :id AND f.project_id = :pid AND f.deleted_at IS NULL
+                WHERE f.project_id = :pid AND f.deleted_at IS NULL
+                  AND CASE WHEN :canvas THEN m.media_id = :id ELSE m.timeline_output_url = :id END
+                  AND (:canvas OR NOT EXISTS (
+                      SELECT 1 FROM workspace_file w WHERE w.project_id=f.project_id AND w.deleted_at IS NULL
+                      AND w.logical_path=m.timeline_output_url AND w.sha256=m.sha256))
                   AND (m.undo_until IS NULL OR m.undo_until > now()) LIMIT 1
-                """, Map.of("pid", projectId, "id", id), (rs, i) -> {
+                """, Map.of("pid", projectId, "id", id, "canvas", canvas), (rs, i) -> {
             String mime = rs.getString("mime_type");
             long user = rs.getLong("created_by");
             var time = rs.getObject("created_at", java.time.OffsetDateTime.class);
-            return new FileRow(id, projectId, path, mime.split("/")[0], id, mime, rs.getString("object_key"),
+            return new FileRow(rs.getString("media_id"), projectId, path, mime.split("/")[0],
+                    WorkspacePaths.nameOf(path), mime, rs.getString("object_key"),
                     rs.getLong("size_bytes"), 1L, rs.getString("sha256"), null, user, user, time, time);
         }).stream().findFirst();
     }
@@ -92,18 +98,65 @@ public class CanvasMedia {
         }
     }
 
+    /** 分镜候选允许缺少时长。先批量补全再建片段，提交时仍由 CanvasSources 和 TimelineBindings 锁定核验。 */
+    void completeTimelineDurations(long projectId, String fileId, JsonNode document) {
+        var missing = new HashMap<String, ArrayList<ObjectNode>>();
+        var nodes = CanvasDraft.nodes(document);
+        for (var edge : document.path("edges")) {
+            if (!CanvasConnections.EDITOR.equals(nodes.get(edge.get("target").asText()).path("type").textValue())) continue;
+            var source = nodes.get(edge.get("source").asText());
+            String kind = CanvasMentions.outputOf(source);
+            if (!"video".equals(kind) && !"audio".equals(kind)) continue;
+            var selected = CanvasConnections.selected(source, kind);
+            if (!(selected instanceof ObjectNode output) || selected.has("durationMs")) continue;
+            String path = selected.path("url").asText("");
+            String id = path.startsWith(PREFIX) ? path.substring(PREFIX.length()) : selected.path("assetId").asText("");
+            if (id.isBlank()) continue;
+            var values = missing.computeIfAbsent(id, ignored -> new ArrayList<>());
+            values.add(output);
+            for (var candidate : source.at("/data/candidates")) {
+                if (selected.equals(candidate)) values.add((ObjectNode) candidate);
+            }
+        }
+        if (missing.isEmpty()) return;
+        jdbc.query("""
+                SELECT id,duration_ms FROM asset_item WHERE project_id=:pid AND id IN (:ids)
+                    AND scope='project' AND origin='generated' AND status='ready' AND deleted_at IS NULL
+                    AND NOT private_upload AND generation_output_index IS NOT NULL AND generated_at IS NOT NULL
+                    AND duration_ms>0
+                UNION ALL
+                SELECT media_id,duration_ms FROM canvas_media WHERE file_id=:file AND media_id IN (:ids)
+                    AND (undo_until IS NULL OR undo_until>now()) AND duration_ms>0
+                """, Map.of("pid", projectId, "file", fileId == null ? "" : fileId, "ids", missing.keySet()), rs -> {
+            long duration = rs.getLong(2);
+            for (var value : missing.get(rs.getString(1))) value.put("durationMs", duration);
+        });
+    }
+
+    /** 合成提交在授权并锁定指定的画布版本后读取；只解析已保存的采用版本，不跟随当前候选。 */
+    public CanvasTimeline timeline(String fileId, JsonNode document, String editorId) {
+        return new TimelineBindings(jdbc, fileId, requireDocument(document)).read(editorId, false);
+    }
+
     void copy(FileRow source, String newId) {
         if (!"canvas".equals(source.kind())) return;
         lockFile(source.id(), source.projectId(), source.logicalPath(), source.revision());
         jdbc.update("""
-                INSERT INTO canvas_media(file_id, media_id, object_key, mime_type, size_bytes, sha256, duration_ms, embedded_subject, composed)
-                SELECT :target, media_id, object_key, mime_type, size_bytes, sha256, duration_ms, embedded_subject, composed FROM canvas_media
+                INSERT INTO canvas_media(file_id, media_id, object_key, mime_type, size_bytes, sha256, duration_ms,
+                    embedded_subject, composed, timeline_output_url, timeline_asset_version)
+                SELECT :target, media_id, object_key, mime_type, size_bytes, sha256, duration_ms,
+                    embedded_subject, composed, timeline_output_url, timeline_asset_version FROM canvas_media
                 WHERE file_id=:source AND undo_until IS NULL
                 """, Map.of("source", source.id(), "target", newId));
         // 新画布只继承当前主体的有效绑定，不继承原画布的撤销记录。
         jdbc.update("""
                 INSERT INTO canvas_subject_pin(file_id, media_id, source_id)
                 SELECT :target, media_id, source_id FROM canvas_subject_pin
+                WHERE file_id=:source AND undo_until IS NULL
+                """, Map.of("source", source.id(), "target", newId));
+        jdbc.update("""
+                INSERT INTO canvas_timeline_pin(file_id,media_id,editor_id,source_id,edge_id,adopted_version)
+                SELECT :target,media_id,editor_id,source_id,edge_id,adopted_version FROM canvas_timeline_pin
                 WHERE file_id=:source AND undo_until IS NULL
                 """, Map.of("source", source.id(), "target", newId));
     }
@@ -219,6 +272,7 @@ public class CanvasMedia {
         if (!holds.generated().isEmpty()) holdGenerated(fileId, holds.generated());
         if (!holds.frames().isEmpty()) holdFrames(fileId, holds.frames());
         Map<String, String> required = new HashMap<>();
+        new TimelineBindings(jdbc, fileId, document).validate(required);
         collect(document.path("nodes"), required);
         Map<String, Object> params = new HashMap<>();
         params.put("file", fileId);
@@ -335,6 +389,7 @@ public class CanvasMedia {
 
     @Scheduled(initialDelay = 60000, fixedDelay = 60000)
     public void expire() {
+        jdbc.getJdbcTemplate().update("DELETE FROM canvas_timeline_pin WHERE undo_until <= now()");
         jdbc.getJdbcTemplate().update("DELETE FROM canvas_subject_pin WHERE undo_until <= now()");
         jdbc.getJdbcTemplate().update("DELETE FROM canvas_media WHERE undo_until <= now()");
         jdbc.getJdbcTemplate().update("DELETE FROM canvas_placement WHERE result_json IS NULL AND expires_at <= now()");

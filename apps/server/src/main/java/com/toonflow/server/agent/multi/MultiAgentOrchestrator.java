@@ -272,7 +272,7 @@ public class MultiAgentOrchestrator {
             // 为子 Agent 按角色白名单准备桥接与工具包
             String userIdStr = Long.toString(scope.userId());
             CanvasCallBridge.CanvasSession canvasSession = null;
-            if (spec.role().allows("canvas") && scope.hasCanvas()) {
+            if ((spec.role().allows("canvas") || spec.role().allows("timeline")) && scope.hasCanvas()) {
                 canvasSession = canvasBridge.openSession(userIdStr, scope.workspaceDir(),
                         event -> childEmitter.emitCanvasCall(event.callId(), event.name(), event.args()));
                 canvasRef.set(canvasSession);
