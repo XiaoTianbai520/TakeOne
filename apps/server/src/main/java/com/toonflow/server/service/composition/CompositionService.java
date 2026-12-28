@@ -140,47 +140,33 @@ public class CompositionService {
         var target = parsed.target();
         long project = target.projectId();
         authorizeProject(project, userId);
+        CanvasVersion prepared;
         if (task != null) {
             if (!Objects.equals(project, task.project()) || !target.canvasPath().equals(task.path())
                     || task.fileId() != null && !target.canvasFileId().equals(task.fileId())) {
                 throw new BusinessException(403, "只能在当前画布中合成", Map.of("code", "CROSS_PROJECT_INPUT"));
             }
-            search.requireCanvas(task);
-        }
+            // 命中原请求时不再等待浏览器或要求原画布版本仍是最新。等待期间不持有成员和幂等锁。
+            var replay = transactionTemplate.execute(status -> lockAndFindRequest(userId, parsed, task, requireExport));
+            if (replay != null) return buildView(replay, userId, true);
+            prepared = prepare.apply(List.of(target.editorNodeId()));
+        } else prepared = null;
         String jobId = UUID.randomUUID().toString();
         JobRow job = transactionTemplate.execute(status -> {
-            projectAccessService.lockMembership(project, userId);
-            if (task != null) {
-                requireExport.run();
-                search.requireCanvas(task);
-            }
-            repository.lockRequest(userId, parsed.key());
-            var existing = repository.findJobByUserAndKey(userId, parsed.key());
-            if (existing != null) {
-                if (existing.projectId() != project) {
-                    throw new BusinessException(409, "幂等键已被不同的合成请求使用", Map.of("code", "IDEMPOTENCY_CONFLICT"));
-                }
-                if (!existing.requestHash().equals(parsed.hash())
-                        || !parsed.matches(readSpec(existing.requestJson()), objectMapper)) {
-                    var details = new LinkedHashMap<String, Object>();
-                    details.put("code", "IDEMPOTENCY_CONFLICT");
-                    details.put("jobId", existing.id());
-                    if (existing.outputAssetId() != null) details.put("outputAssetId", existing.outputAssetId());
-                    throw new BusinessException(409, "幂等键已被不同的合成请求使用", details);
-                }
-                return existing;
-            }
-            if (task != null) {
-                var ref = prepare.apply(List.of(target.editorNodeId()));
-                if (!target.canvasFileId().equals(ref.id()) || !target.canvasRevision().equals(ref.revision())) {
-                    throw new BusinessException(409, "画布已变更，请重读草稿", Map.of("code", "FILE_VERSION_CONFLICT"));
-                }
+            var existing = lockAndFindRequest(userId, parsed, task, requireExport);
+            if (existing != null) return existing;
+            if (task != null && (prepared == null || !target.canvasFileId().equals(prepared.id())
+                    || !target.canvasRevision().equals(prepared.revision()))) {
+                throw new BusinessException(409, "画布已变更，请重读草稿", Map.of("code", "FILE_VERSION_CONFLICT"));
             }
             var snapshot = canvas.lockAndRead(userId, target, task != null, properties.limits());
             if (!parsed.matches(snapshot.spec(), objectMapper)) {
                 throw CompositionRequestParser.bad("片段或导出设置与已保存的草稿不一致", "DRAFT_MISMATCH");
             }
-            if (task != null) requireExport.run();
+            if (task != null) {
+                requireExport.run();
+                search.requireCanvas(task);
+            }
             var now = now();
             var created = new JobRow(jobId, project, userId, parsed.key(), parsed.hash(), "queued", null, null,
                     null, writeJson(snapshot.spec()), null, now, null, null, now);
@@ -215,6 +201,29 @@ public class CompositionService {
         return buildView(current == null ? job : current, userId, false);
     }
 
+    private JobRow lockAndFindRequest(long user, CompositionRequestParser.Parsed parsed,
+                                      AssistantAssetSearch.Task task, Runnable requireExport) {
+        long project = parsed.target().projectId();
+        projectAccessService.lockMembership(project, user);
+        repository.lockRequest(user, parsed.key());
+        if (task != null) {
+            requireExport.run();
+            search.requireCanvas(task);
+        }
+        var existing = repository.findJobByUserAndKey(user, parsed.key());
+        if (existing == null) return null;
+        if (existing.projectId() != project) {
+            throw new BusinessException(409, "幂等键已被不同的合成请求使用", Map.of("code", "IDEMPOTENCY_CONFLICT"));
+        }
+        if (existing.requestHash().equals(parsed.hash())
+                && parsed.matches(readSpec(existing.requestJson()), objectMapper)) return existing;
+        var details = new LinkedHashMap<String, Object>();
+        details.put("code", "IDEMPOTENCY_CONFLICT");
+        details.put("jobId", existing.id());
+        if (existing.outputAssetId() != null) details.put("outputAssetId", existing.outputAssetId());
+        throw new BusinessException(409, "幂等键已被不同的合成请求使用", details);
+    }
+
     /** 读取作业：仅项目成员可见；不可见/非成员统一 403，防跨作用域读取。 */
     public JobView getJob(long viewerUserId, String rawJobId) {
         JobRow job = requireJob(rawJobId);
@@ -245,21 +254,17 @@ public class CompositionService {
     /** 启动恢复：上次进程退出时遗留的 queued/running 作业标记为 failed(INTERRUPTED)，并清理其临时目录与 staging 对象。 */
     public void recoverOnStartup() {
         List<JobRow> stale = repository.findJobsByStatuses(List.of("queued", "running"));
-        boolean released = false;
         for (JobRow job : stale) {
             try {
                 int updated = markFailedAndRelease(job.id(), "INTERRUPTED", "服务重启导致合成作业中断，请重新提交");
                 if (updated > 0) {
                     cleanupAttempt(job.id());
-                    released = true;
                 }
             } catch (RuntimeException exception) {
                 log.warn("composition recovery failed for job {}: {}", job.id(), exception.getClass().getSimpleName());
             }
         }
-        if (released) {
-            inputGuard.cleanupEligibleObjects();
-        }
+        cleanupOutputs(null);
     }
 
     @PreDestroy
@@ -296,7 +301,6 @@ public class CompositionService {
         ActiveJob active = new ActiveJob();
         activeJobs.put(jobId, active);
         Path workDir = properties.workDirPath().resolve(jobId);
-        List<String> writtenKeys = new ArrayList<>();
         try {
             if (repository.markRunning(jobId, now()) == 0) {
                 return;
@@ -388,17 +392,14 @@ public class CompositionService {
             String originalKey = StorageObjectKeys.original("project", null, job.projectId(), assetUuid, 1L);
             String thumbnailKey = StorageObjectKeys.thumbnail("project", null, job.projectId(), assetUuid, 1L);
             String previewKey = StorageObjectKeys.preview("project", null, job.projectId(), assetUuid, 1L);
-            if (cancelledOrNotRunning(jobId, active)) {
+            if (active.isAborted() || !repository.reserveOutputs(jobId, assetId, originalKey, thumbnailKey, previewKey)) {
                 return;
             }
             try (InputStream in = Files.newInputStream(outputFile)) {
                 storage.put(originalKey, in, sizeBytes, mimeType);
             }
-            writtenKeys.add(originalKey);
             storage.putBytes(thumbnailKey, Files.readAllBytes(thumbnailFile), "image/jpeg");
-            writtenKeys.add(thumbnailKey);
             storage.putBytes(previewKey, Files.readAllBytes(previewFile), "image/jpeg");
-            writtenKeys.add(previewKey);
 
             // 7) 成功：作业终态切换与成片素材登记在同一事务内完成；被取消/中断则不登记并清理已写对象。
             String displayName = CompositionRequestParser.displayName(spec);
@@ -416,13 +417,16 @@ public class CompositionService {
                     "video", displayName, mimeType, sizeBytes, originalKey, thumbnailKey, previewKey, sha256,
                     actualWidth, actualHeight, actualDurationMs, null, "[]", false, "ready", 1L, job.createdBy(),
                     now, now, jobId, writeJson(metadata), 0);
-            Boolean committed = transactionTemplate.execute(status -> {
+            transactionTemplate.executeWithoutResult(status -> {
+                if (!repository.lockProject(job.projectId())) {
+                    throw new CompositionFailure("FORBIDDEN_ROLE", "项目已不存在，未写入成片");
+                }
                 try {
                     projectAccessService.lockMembership(job.projectId(), job.createdBy());
                 } catch (BusinessException denied) {
                     throw new CompositionFailure("FORBIDDEN_ROLE", "已失去项目权限，未写入成片");
                 }
-                if (!repository.lockRunning(jobId)) return false;
+                if (!repository.lockRunning(jobId)) return;
                 try {
                     canvas.publish(spec, assetRow, delivery);
                 } catch (IOException | BusinessException failure) {
@@ -433,36 +437,15 @@ public class CompositionService {
                     throw new CompositionFailure("WRITE_FAILED", "无法登记成片");
                 }
                 repository.releaseInputs(jobId, now);
-                return true;
+                repository.publishOutputs(jobId);
             });
-            if (Boolean.TRUE.equals(committed)) {
-                writtenKeys.clear();
-                // 终态释放后清理活跃期间被延迟的旧版本对象；清理失败保留登记，不影响成功结果。
-                inputGuard.cleanupEligibleObjects();
-            } else {
-                cleanupFinalObjects(writtenKeys);
-                writtenKeys.clear();
-            }
         } catch (CompositionFailure failure) {
-            cleanupFinalObjects(writtenKeys);
-            writtenKeys.clear();
-            if (!active.isAborted()) {
-                int failed = markFailedAndRelease(jobId, failure.code(), failure.getMessage());
-                if (failed > 0) {
-                    inputGuard.cleanupEligibleObjects();
-                }
-            }
+            if (!active.isAborted()) markFailedAndRelease(jobId, failure.code(), failure.getMessage());
         } catch (Exception exception) {
             log.warn("composition job {} failed unexpectedly: {}", jobId, exception.getClass().getSimpleName());
-            cleanupFinalObjects(writtenKeys);
-            writtenKeys.clear();
-            if (!active.isAborted()) {
-                int failed = markFailedAndRelease(jobId, "INTERNAL_ERROR", "合成过程发生内部错误，请稍后重试");
-                if (failed > 0) {
-                    inputGuard.cleanupEligibleObjects();
-                }
-            }
+            if (!active.isAborted()) markFailedAndRelease(jobId, "INTERNAL_ERROR", "合成过程发生内部错误，请稍后重试");
         } finally {
+            cleanupOutputs(jobId);
             deleteTree(workDir);
             deleteStaging(jobId);
             activeJobs.remove(jobId, active);
@@ -582,14 +565,13 @@ public class CompositionService {
         }
     }
 
-    private void cleanupFinalObjects(List<String> keys) {
-        for (String key : keys) {
-            try {
-                storage.delete(key);
-            } catch (RuntimeException exception) {
-                log.warn("composition object cleanup failed: {}", exception.getClass().getSimpleName());
-            }
+    private void cleanupOutputs(String jobId) {
+        try {
+            repository.releaseUnpublishedOutputs(jobId);
+        } catch (RuntimeException exception) {
+            log.warn("composition output release failed: {}", exception.getClass().getSimpleName());
         }
+        inputGuard.cleanupEligibleObjects();
     }
 
     private void cleanupAttempt(String jobId) {

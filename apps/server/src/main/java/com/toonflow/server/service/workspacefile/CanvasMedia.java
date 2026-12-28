@@ -270,16 +270,25 @@ public class CanvasMedia {
         }
     }
 
+    Set<CanvasDraft.Input> emptyUndo(String fileId) {
+        if (fileId == null) return Set.of();
+        return new HashSet<>(jdbc.query("""
+                SELECT editor_id,edge_id,source_id FROM canvas_timeline_empty_undo
+                WHERE file_id=:file AND undo_until>now()
+                """, Map.of("file", fileId), (rs, i) -> new CanvasDraft.Input(rs.getString(1), rs.getString(2), rs.getString(3))));
+    }
+
     void reconcile(String fileId, String kind, byte[] bytes, Supplier<byte[]> previous) {
         if (!"canvas".equals(kind)) return;
         JsonNode document = requireDocument(parse(bytes));
-        validateNames(document, () -> parse(previous.get()));
+        var before = parse(previous.get());
+        validateNames(document, () -> before);
         CanvasTextBindings.verify(jdbc, fileId, document, true);
-        CanvasMentions.validate(document, () -> parse(previous.get()));
+        CanvasMentions.validate(document, () -> before);
         var candidates = CanvasSources.verify(jdbc, fileId, document.path("nodes"));
         var pins = loadPins(fileId);
         var kept = new HashSet<Pin>();
-        var holds = CanvasSubjects.validate(document, () -> parse(previous.get()), pins.keySet(), kept);
+        var holds = CanvasSubjects.validate(document, () -> before, pins.keySet(), kept);
         if (!holds.generated().isEmpty()) holdGenerated(fileId, holds.generated());
         if (!holds.frames().isEmpty()) holdFrames(fileId, holds.frames());
         Map<String, String> required = new HashMap<>();
@@ -312,6 +321,11 @@ public class CanvasMedia {
         jdbc.update("UPDATE canvas_media SET undo_until=now()+interval '30 minutes' "
                 + "WHERE file_id=:file AND undo_until IS NULL" + (required.isEmpty() ? "" : " AND media_id NOT IN (:ids)"), params);
         reconcilePins(fileId, pins, kept);
+        var empty = CanvasDraft.detachedEmptyInputs(before, document);
+        if (!empty.isEmpty()) jdbc.getJdbcTemplate().batchUpdate("""
+                INSERT INTO canvas_timeline_empty_undo(file_id,editor_id,edge_id,source_id,undo_until)
+                VALUES (?,?,?,?,now()+interval '30 minutes')
+                """, empty.stream().map(link -> new Object[]{fileId, link.editor(), link.edge(), link.source()}).toList());
     }
 
     /** 只对授权读取或已加锁的画布调用。与保存和任务提交共用事务时锁定来源直到写入完成。 */
@@ -403,6 +417,7 @@ public class CanvasMedia {
     public void expire() {
         jdbc.getJdbcTemplate().update("DELETE FROM canvas_candidate_pin WHERE undo_until <= now()");
         jdbc.getJdbcTemplate().update("DELETE FROM canvas_timeline_pin WHERE undo_until <= now()");
+        jdbc.getJdbcTemplate().update("DELETE FROM canvas_timeline_empty_undo WHERE undo_until <= now()");
         jdbc.getJdbcTemplate().update("DELETE FROM canvas_subject_pin WHERE undo_until <= now()");
         jdbc.getJdbcTemplate().update("DELETE FROM canvas_media WHERE undo_until <= now()");
         jdbc.getJdbcTemplate().update("DELETE FROM canvas_placement WHERE result_json IS NULL AND expires_at <= now()");

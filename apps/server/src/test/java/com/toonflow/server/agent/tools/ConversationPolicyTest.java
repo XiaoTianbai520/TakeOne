@@ -57,6 +57,29 @@ class ConversationPolicyTest {
     }
 
     @Test
+    void retryingACompositionNeverGrantsThePreviousPaidCategory() {
+        for (var instruction : List.of("请重试视频合成", "视频导出失败，再试一次", "导出成片，再试一次")) {
+            var policy = ConversationPolicy.forMessage(() -> "autonomous", "execute", instruction,
+                    new CompletableFuture<>(), () -> {}, Set.of("video"));
+            assertThatThrownBy(() -> policy.requireGeneration("video", "")).as(instruction)
+                    .isInstanceOf(IllegalStateException.class);
+        }
+    }
+
+    @Test
+    void exportWaitsForConfirmationButDoesNotRequireVideoGeneration() {
+        for (var instruction : List.of("等我确认后再导出成片到画布", "先等我同意，然后再导出视频", "如果我批准，再导出成片")) {
+            var policy = ConversationPolicy.forMessage(() -> "autonomous", "execute", instruction,
+                    new CompletableFuture<>(), () -> {});
+            assertThatThrownBy(policy::requireExport).as(instruction).isInstanceOf(IllegalStateException.class);
+        }
+        var exportOnly = ConversationPolicy.forMessage(() -> "autonomous", "execute",
+                "不要生成视频，直接导出成片到画布", new CompletableFuture<>(), () -> {});
+        exportOnly.requireExport();
+        assertThatThrownBy(exportOnly::autonomousGeneration).isInstanceOf(IllegalStateException.class);
+    }
+
+    @Test
     void unrelatedExportsAndEnglishQuestionsAreNotInstructions() {
         for (String instruction : List.of("重试导出图片", "重试导出音频", "重试导出字幕文件", "Can you export the video",
                 "Tell me when to export the cut", "Write the phrase 'export video'", "重试导出 Markdown")) {

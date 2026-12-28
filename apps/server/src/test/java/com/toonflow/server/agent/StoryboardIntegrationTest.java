@@ -165,7 +165,12 @@ class StoryboardIntegrationTest extends AbstractServerIntegrationTest {
     }
 
     private TestHttp.Response save(String path, JsonNode doc) throws Exception {
-        return creator.putBytes("/api/workspaces/files/write?projectId=" + project + "&path=" + path,
+        var snapshot = creator.request("GET", "/api/workspaces/files/read?projectId=" + project + "&path=" + path
+                + "&snapshot=true", null);
+        assertThat(snapshot.status()).isIn(200, 404);
+        var version = snapshot.status() == 404 ? "&exclusive=true" : "&expectedFileId=" + snapshot.dataText("fileId")
+                + "&expectedRevision=" + snapshot.dataText("revision");
+        return creator.putBytes("/api/workspaces/files/write?projectId=" + project + "&path=" + path + version,
                 mapper.writeValueAsBytes(doc));
     }
 

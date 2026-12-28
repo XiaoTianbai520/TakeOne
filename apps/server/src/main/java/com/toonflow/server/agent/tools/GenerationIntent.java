@@ -46,7 +46,8 @@ record GenerationIntent(List<Request> requests) {
             if (types.isEmpty() && (request.contains("镜头") || !specific.isEmpty())) types.addAll(Set.of("image", "video"));
             if (!types.isEmpty()) requests.add(new Request(Set.copyOf(types), specific.isEmpty() ? numbers : specific));
         }
-        if (requests.isEmpty() && !previousTypes.isEmpty() && (RETRY.matcher(text).find()
+        if (requests.isEmpty() && !previousTypes.isEmpty() && !ExportIntent.mentionsExport(text)
+                && (RETRY.matcher(text).find()
                 || text.matches("(?:请|继续|重新|再)*(?:委派生成|重试)[吧！!。 ]*"))) {
             requests.add(new Request(Set.copyOf(previousTypes), numbers));
         }

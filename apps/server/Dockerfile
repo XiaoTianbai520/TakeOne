@@ -34,7 +34,9 @@ RUN --mount=type=secret,id=maven_settings,target=/root/.m2/settings.xml mvn -B -
 FROM eclipse-temurin:21-jre-jammy AS runtime
 WORKDIR /app
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates curl \
+    && apt-get install -y --no-install-recommends ca-certificates curl fontconfig fonts-noto-cjk \
+    && test -s /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc \
+    && fc-list ':charset=4e00 7530' family | grep -Fq 'Noto Sans CJK SC' \
     && rm -rf /var/lib/apt/lists/*
 COPY packages/skills /app/packages/skills
 ENV TOONFLOW_DATA_DIR=/app/data

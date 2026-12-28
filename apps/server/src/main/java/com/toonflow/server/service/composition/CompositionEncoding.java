@@ -80,7 +80,8 @@ final class CompositionEncoding {
     }
 
     private void sound(int index, InputRow row, boolean original) {
-        var chain = "[" + index + ":a:0]asetpts=PTS-STARTPTS,atrim=duration=" + seconds(row.durationMs())
+        // 输入 -ss 已将两流定位到同一裁剪起点。按解码时间戳补齐迟到的首个采样，避免把原声提前。
+        var chain = "[" + index + ":a:0]aresample=48000:async=1:first_pts=0,atrim=duration=" + seconds(row.durationMs())
                 + ",aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo,volume=" + row.volume();
         if (!original) {
             var clip = tracks.audio().get(row.position());
@@ -105,6 +106,8 @@ final class CompositionEncoding {
     }
 
     private static void captions(Path file, List<Subtitle> cues) throws IOException {
+        String font = Files.isRegularFile(Path.of("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc"))
+                ? "Noto Sans CJK SC" : "Microsoft YaHei";
         try (var writer = Files.newBufferedWriter(file, StandardCharsets.UTF_8)) {
             writer.write("""
                     [Script Info]
@@ -114,11 +117,11 @@ final class CompositionEncoding {
 
                     [V4+ Styles]
                     Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-                    Style: Default,Microsoft YaHei,42,&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,2,0,2,40,40,48,1
+                    Style: Default,%s,42,&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,2,0,2,40,40,48,1
 
                     [Events]
                     Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
-                    """);
+                    """.formatted(font));
             for (var cue : cues) {
                 // 只允许换行指令。用户输入中的反斜杠不与后字符组成 ASS 转义或样式覆盖。
                 String text = cue.text().replace("\\", "\\\u2060").replace("{", "\\{").replace("}", "\\}")

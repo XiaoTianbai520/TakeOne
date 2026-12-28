@@ -29,6 +29,12 @@ public class CompositionRepository {
         this.jdbc = jdbc;
     }
 
+    /** 选材先锁项目再写画布。提前取得交付新版本和资产所需的外键行锁，避免反序等待。 */
+    public boolean lockProject(long project) {
+        return !jdbc.queryForList("SELECT id FROM workspace_project WHERE id=:project FOR KEY SHARE",
+                Map.of("project", project), Long.class).isEmpty();
+    }
+
     /** 同一人同一键串行化，避免并发重试在首次交付后再次检查旧画布版本。 */
     public void lockRequest(long user, String key) {
         jdbc.query("SELECT pg_advisory_xact_lock(hashtextextended(:key, :user))",
@@ -188,6 +194,40 @@ public class CompositionRepository {
     public boolean lockRunning(String id) {
         return !jdbc.queryForList("SELECT id FROM composition_job WHERE id=:id AND status='running' FOR UPDATE",
                 Map.of("id", id), String.class).isEmpty();
+    }
+
+    /** 先独立提交所有目标键。存储超时不能证明远端没有收到写入。 */
+    public boolean reserveOutputs(String jobId, String assetId, String original, String thumbnail, String preview) {
+        return jdbc.update("""
+                INSERT INTO composition_output_attempt(job_id,asset_id,role,object_key)
+                SELECT j.id,:asset,output.role,output.key
+                FROM composition_job j CROSS JOIN (VALUES
+                    ('original',:original),('thumbnail',:thumbnail),('preview',:preview)
+                ) AS output(role,key)
+                WHERE j.id=:job AND j.status='running' FOR UPDATE OF j
+                """, Map.of("job", jobId, "asset", assetId, "original", original,
+                "thumbnail", thumbnail, "preview", preview)) == 3;
+    }
+
+    /** 与成功交付一起提交。即使提交回执丢失，也不再有可补偿的对象。 */
+    public void publishOutputs(String jobId) {
+        jdbc.update("DELETE FROM composition_output_attempt WHERE job_id=:job", Map.of("job", jobId));
+    }
+
+    /** 只在写入者退出或启动恢复时移交。取消请求返回时，最后一个 PUT 仍可能在途。 */
+    public void releaseUnpublishedOutputs(String jobId) {
+        jdbc.update("""
+                WITH abandoned AS (
+                    DELETE FROM composition_output_attempt a
+                    WHERE (:allJobs OR a.job_id=:job)
+                      AND NOT EXISTS (SELECT 1 FROM composition_job j WHERE j.id=a.job_id
+                                      AND j.status IN ('queued','running','succeeded'))
+                    RETURNING object_key,asset_id,role
+                )
+                INSERT INTO asset_stale_object(object_key,asset_id,asset_version,role,reason)
+                SELECT object_key,asset_id,1,role,'deleted' FROM abandoned ORDER BY object_key
+                ON CONFLICT (object_key) DO NOTHING
+                """, Map.of("allJobs", jobId == null, "job", jobId == null ? "" : jobId));
     }
 
     public int markSucceeded(String id, String outputAssetId, String resultJson, OffsetDateTime now) {

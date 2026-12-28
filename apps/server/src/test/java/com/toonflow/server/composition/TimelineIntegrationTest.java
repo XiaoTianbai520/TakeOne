@@ -9,6 +9,7 @@ import com.toonflow.server.agent.bridge.CanvasCallBridge;
 import com.toonflow.server.agent.multi.SpecialistRole;
 import com.toonflow.server.agent.tools.AgentToolContext;
 import com.toonflow.server.agent.tools.AgentToolkitAssembler;
+import com.toonflow.server.agent.tools.ConversationPolicy;
 import com.toonflow.server.service.asset.AssetRepository;
 import com.toonflow.server.service.ffmpeg.FfmpegCatalog;
 import com.toonflow.server.service.ffmpeg.FfmpegExecuteService;
@@ -31,6 +32,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -386,6 +388,61 @@ class TimelineIntegrationTest extends AbstractServerIntegrationTest {
 
 
     @Test
+    void undoingAnEmptyInputDisconnectRestoresOnlyItsEdgeAndDoesNotShiftDialogue() throws Exception {
+        String path = "empty-link.json";
+        var initial = place(path, red, blue, voice);
+        var graph = doc(initial);
+        var draft = draft(graph);
+        draft.withArray("videoClips").remove(0);
+        ((ObjectNode) draft.at("/audioClips/0")).put("linkedClipId", draft.at("/videoClips/0/id").asText())
+                .put("startTimeSec", 1).put("offsetFromLinkedSec", 1).put("trackId", "voice");
+        ok(write(path, initial, graph));
+        var saved = read(path);
+        var disconnected = doc(saved);
+        disconnected.withArray("edges").remove(0);
+        for (int i = 0; i < 2; i++) {
+            ok(write(path, read(path), disconnected));
+            ok(write(path, read(path), doc(saved)));
+            assertThat(doc(read(path))).isEqualTo(doc(saved));
+            assertThat(timeline(path).videos()).hasSize(1);
+            assertThat(timeline(path).audios().getFirst().startMs()).isEqualTo(1000);
+        }
+        ok(write(path, read(path), disconnected));
+        var fresh = doc(saved);
+        ((ObjectNode) fresh.at("/edges/0")).put("id", "new-line");
+        ok(write(path, read(path), fresh));
+        assertThat(timeline(path).videos()).hasSize(2);
+        assertThat(timeline(path).audios().getFirst().startMs()).isEqualTo(6000);
+    }
+
+    @Test
+    void aWaitingEditorAlreadyNeedsBothCanvasIdentityAndRevision() throws Exception {
+        var path = "waiting-version.json";
+        create(path);
+        var empty = read(path);
+        var stale = doc(empty);
+        var connected = stale.deepCopy();
+        connected.withArray("nodes").addObject().put("id", "source").put("type", "videoGenerationNode")
+                .putObject("position").put("x", 100).put("y", 0);
+        connected.withArray("edges").addObject().put("id", "line").put("source", "source")
+                .put("sourceHandle", "video").put("target", "cut").put("targetHandle", "in");
+        ok(write(path, empty, connected));
+        var saved = read(path);
+        var url = "/api/workspaces/files/write?projectId=" + project + "&path=" + path;
+        assertThat(creator.putBytes(url, mapper.writeValueAsBytes(stale)).status()).isEqualTo(409);
+        assertThat(creator.putBytes(url + "&expectedRevision=" + saved.get("revision").asText(),
+                mapper.writeValueAsBytes(stale)).status()).isEqualTo(409);
+        stale.withArray("nodes").removeAll();
+        assertThat(creator.putBytes(url, mapper.writeValueAsBytes(stale)).status()).isEqualTo(409);
+        assertThat(doc(read(path))).isEqualTo(connected);
+        ok(creator.request("DELETE", "/api/workspaces/files/remove", Map.of("projectId", project, "path", path)));
+        ok(creator.putBytes(url + "&exclusive=true", mapper.writeValueAsBytes(stale)));
+        assertThat(write(path, empty, connected).status()).isEqualTo(409);
+        assertThat(creator.putBytes(url, mapper.writeValueAsBytes(connected)).status()).isEqualTo(409);
+        assertThat(doc(read(path))).isEqualTo(stale);
+    }
+
+    @Test
     void genericSaveRequiresCanvasIdentityAndKeepsInitializedUsageAcrossOtherCanvasEdits() throws Exception {
         String path = "conditional.json";
         var initial = place(path, red);
@@ -414,6 +471,18 @@ class TimelineIntegrationTest extends AbstractServerIntegrationTest {
 
     private String tool(String path, String name, Map<String, Object> args, List<String> committed, boolean specialist)
             throws Exception {
+        return tool(path, name, args, committed, specialist, "");
+    }
+
+    private String tool(String path, String name, Map<String, Object> args, List<String> committed, boolean specialist,
+                        String instruction)
+            throws Exception {
+        return tool(path, name, args, committed, specialist, instruction, () -> {});
+    }
+
+    private String tool(String path, String name, Map<String, Object> args, List<String> committed, boolean specialist,
+                        String instruction, Runnable beforeReply)
+            throws Exception {
         long user = userId(colleague);
         String owner = String.valueOf(user);
         String workspace = "projects/" + project + "/workspace";
@@ -430,12 +499,15 @@ class TimelineIntegrationTest extends AbstractServerIntegrationTest {
                     }
                     default -> throw new AssertionError(event.name());
                 };
+                if ("prepareComposition".equals(event.name())) beforeReply.run();
                 bridge.finishCall(owner, workspace, event.callId(), reply, null);
             } catch (IOException ex) {
                 throw new UncheckedIOException(ex);
             }
         })) {
             var context = AgentToolContext.builder(user, workspace).projectId(project).initialCanvasId(path)
+                    .policy(ConversationPolicy.forMessage(() -> "autonomous", "execute", instruction,
+                            new CompletableFuture<>(), () -> {}))
                     .canvasSession(canvas).build();
             var assembler = bean(AgentToolkitAssembler.class);
             var tools = specialist ? assembler.assembleForRole(context, List.of(), SpecialistRole.POST_EDITOR, null)
@@ -508,7 +580,24 @@ class TimelineIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(commits).isEmpty();
         var changes = Map.<String, Object>of("editorId", "cut", "expectedFileId", fresh.get("fileId").asText(),
                 "expectedRevision", fresh.get("revision").asText(), "adoptSourceIds", List.of("shot"));
-        var reply = tool(path, "updateVideoEditorDraft", changes, commits, false);
+        var restricted = new java.util.HashMap<>(changes);
+        restricted.put("videoUpdates", List.of(Map.of("id", fresh.at("/draft/videoClips/0/id").asText(), "volume", 20)));
+        for (var instruction : List.of("只调音量，保留原镜头", "替换镜二的新版本", "不要替换镜一", "等我确认后再替换镜一")) {
+            var error = tool(path, "updateVideoEditorDraft", restricted, commits, false, instruction);
+            assertThat(error).as(instruction).contains("替换");
+            assertThat(commits).isEmpty();
+            assertThat(timeline(path).durationMs()).isEqualTo(5000);
+        }
+        var second = source.at("/candidates/1");
+        var changed = (ObjectNode) fresh.at("/draft/videoClips/0").deepCopy();
+        changed.put("adoptedVersion", 2).put("adoptedOutputUrl", second.get("url").asText())
+                .put("adoptedAssetId", second.get("assetId").asText()).put("sourceDurationSec", 8).put("trimEndSec", 8);
+        restricted.remove("adoptSourceIds");
+        restricted.put("videoClips", List.of(mapper.convertValue(changed, Map.class)));
+        assertThat(tool(path, "updateVideoEditorDraft", restricted, commits, true, "只调音量，保留原镜头")).contains("替换");
+        assertThat(commits).isEmpty();
+        assertThat(timeline(path).durationMs()).isEqualTo(5000);
+        var reply = tool(path, "updateVideoEditorDraft", changes, commits, false, "请替换镜一的新版本");
         assertThat(commits).as(reply).hasSize(1);
         assertThat(timeline(path).durationMs()).isEqualTo(8000);
         var active = read(path);
@@ -519,7 +608,7 @@ class TimelineIntegrationTest extends AbstractServerIntegrationTest {
         var latest = mapper.readTree(tool(path, "getVideoEditorDraft", query, commits, false));
         var again = new java.util.HashMap<>(changes);
         again.put("expectedRevision", latest.get("revision").asText());
-        tool(path, "updateVideoEditorDraft", again, commits, false);
+        tool(path, "updateVideoEditorDraft", again, commits, true, "把 shot 换成当前候选");
         assertThat(timeline(path).durationMs()).isEqualTo(5000);
         assertThat(timeline(path).videos().getFirst().source().version()).isOne();
         assertThat(draft(doc(read(path))).at("/videoClips/0/adoptedVersion").asInt()).isEqualTo(3);
@@ -564,6 +653,44 @@ class TimelineIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(timeline(path).videos()).isEmpty();
     }
 
+
+    @Test
+    void pendingCanvasSaveDoesNotBlockRevocationOrAuthorizeReadsAndExportsAfterIt() throws Exception {
+        var path = "permission-during-save.json";
+        var saved = place(path, red);
+        long user = userId(colleague);
+        var changes = new ArrayList<String>();
+        var args = Map.<String, Object>of("editorId", "cut", "expectedFileId", saved.get("fileId").asText(),
+                "expectedRevision", saved.get("revision").asText(), "idempotencyKey", UUID.randomUUID().toString());
+        Runnable revoke = () -> {
+            try {
+                ok(colleague.request("PUT", "/api/settings/save", canvasPermission("ask")));
+            } catch (IOException failure) {
+                throw new UncheckedIOException(failure);
+            }
+            var jdbc = bean(org.springframework.jdbc.core.JdbcTemplate.class);
+            assertThat(CompletableFuture.supplyAsync(() -> jdbc.queryForObject("""
+                    SELECT user_id FROM workspace_project_member WHERE project_id=? AND user_id=? FOR UPDATE NOWAIT
+                    """, Long.class, project, user)).join()).isEqualTo(user);
+        };
+        for (boolean specialist : List.of(true, false)) {
+            try {
+                assertThat(tool(path, "composeVideo", args, changes, specialist, "导出成片", revoke)).contains("选材范围");
+                ok(colleague.request("PUT", "/api/settings/save", canvasPermission("allow")));
+                assertThat(tool(path, "getVideoEditorDraft", Map.of("editorId", "cut"), changes, specialist,
+                        "读剪辑草稿", revoke)).contains("选材范围").doesNotContain("videoClips");
+            } finally {
+                ok(colleague.request("PUT", "/api/settings/save", canvasPermission("allow")));
+            }
+        }
+        assertThat(read(path).get("revision")).isEqualTo(saved.get("revision"));
+        assertThat(changes).isEmpty();
+    }
+
+    private Map<String, Object> canvasPermission(String canvas) {
+        var settings = Map.of("canvas", canvas, "history", "project", "uploads", "ask", "saved", "ask");
+        return Map.of("settings", Map.of("personalization", Map.of("assetSearch", settings)));
+    }
 
     @Test
     void bothAssistantsRecheckCanvasAccessBeforeReadingOrWritingAndNeverSharePrivateInputs() throws Exception {
