@@ -5,6 +5,7 @@ import { AudioLines, Check, Image, SlidersHorizontal, Video, X } from "lucide-re
 import { useEffect, useRef, useState } from "react";
 import { isNodeOutput } from "@/nodes/nodeCore/values";
 import { useMediaModels, type MediaModel, type MediaType } from "../mediaModels";
+import { activeCandidateIndex, waitingInputs } from "./connections";
 import { useCanvas } from "./editor";
 import type { CanvasNode } from "./files";
 import { candidatesOf, useGenerationTask } from "./generationTask";
@@ -46,7 +47,7 @@ function Gallery({ node, type, select }: { node: CanvasNode; type: MediaType; se
 }
 
 type Job = ReturnType<typeof useGenerationTask>;
-type Props = { node: CanvasNode; type: MediaType };
+type Props = { node: CanvasNode; type: MediaType; onOpenChange?: (open: boolean) => void };
 
 function Speakers({ node, model, job }: { node: CanvasNode; model?: MediaModel; job: Job }) {
   const nodes = useCanvas(state => state.document.nodes);
@@ -94,6 +95,8 @@ function Editor({ node, type, job, close }: Props & { job: Job; close: () => voi
   const [review, setReview] = useState<{ preview: typeof refs; accepted: boolean }>();
   const accepted = review?.preview === refs ? review.accepted : undefined;
   const saveError = useCanvas(state => state.error);
+  const document = useCanvas(state => state.document);
+  const waiting = waitingInputs(document, node.id);
   const details = useRef<HTMLDetailsElement>(null);
   const [expanded, setExpanded] = useState(false);
   useEffect(() => {
@@ -104,6 +107,7 @@ function Editor({ node, type, job, close }: Props & { job: Job; close: () => voi
     if (catalog.isError) return "模型读取失败，请重新打开";
     if (catalog.isPending) return "正在读取模型…";
     if (!model) return key ? "此模型不可用，请重新选择" : models.length ? "请选择生成模型" : "请先在设置中配置可用的" + titles[type] + "模型";
+    if (waiting.waiting) return waiting.reason;
     if (draft) return "请确认或取消参数调整";
     if (refs.problem) return refs.problem;
     if (refs.frames.length && !accepted) return "请在模型输入预览中确认使用关键帧，或切换到支持视频参考的模型";
@@ -224,15 +228,44 @@ function Editor({ node, type, job, close }: Props & { job: Job; close: () => voi
   </div>;
 }
 
-export function Generation({ node, type }: Props) {
-  const [open, setOpen] = useState(false);
+export function Generation({ node, type, onOpenChange }: Props) {
+  const [open, setOpenState] = useState(false);
+  const document = useCanvas(state => state.document);
   const job = useGenerationTask(node, type);
   const title = titles[type] + "生成";
-  const count = candidatesOf(node, type).length;
-  return <div className="nodrag nopan flex items-center justify-between gap-2 px-3 pb-3">
-    <span className="truncate text-xs text-muted">{job.status || (count ? count + " 个结果" : "待生成")}</span>
-    <MediaUpload node={node} compact />
-    <Button size="sm" variant="secondary" onPress={() => setOpen(true)}><SlidersHorizontal size={14} />编辑{title}</Button>
+  const candidates = candidatesOf(node, type);
+  const count = candidates.length;
+  const activeIdx = activeCandidateIndex(node, type);
+  const waiting = waitingInputs(document, node.id);
+  function setOpen(next: boolean) {
+    setOpenState(next);
+    onOpenChange?.(next);
+  }
+  return <div className="nodrag nopan grid gap-2 px-3 pb-3">
+    {count > 1 && <div className="flex items-center justify-between gap-1 rounded-xl bg-background px-2 py-1 text-xs" aria-label="候选切换">
+      <span className="shrink-0 text-muted">候选 {activeIdx + 1}/{count}</span>
+      <div className="flex flex-wrap justify-end gap-1">
+        {candidates.map((item, index) => {
+          const chosen = index === activeIdx;
+          return <Button
+            key={item.url}
+            size="sm"
+            variant={chosen ? "primary" : "ghost"}
+            className="h-6 min-w-6 px-1.5 text-xs"
+            aria-label={`切换至候选 ${index + 1}`}
+            aria-pressed={chosen}
+            onPress={() => job.select(item)}
+          >
+            {index + 1}
+          </Button>;
+        })}
+      </div>
+    </div>}
+    <div className="flex items-center justify-between gap-2">
+      <span className="truncate text-xs text-muted">{job.status || (waiting.waiting ? "等待输入" : count ? count + " 个结果" : "待生成")}</span>
+      <MediaUpload node={node} compact />
+      <Button size="sm" variant="secondary" onPress={() => setOpen(true)}><SlidersHorizontal size={14} />编辑{title}</Button>
+    </div>
     {open && <Modal.Backdrop isOpen onOpenChange={setOpen} variant="opaque">
       <Modal.Container placement="center">
         <Modal.Dialog aria-label={title} className="grid h-[min(640px,88vh)] w-[min(940px,90vw)] max-w-none grid-rows-[auto_minmax(0,1fr)] gap-4">

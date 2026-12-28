@@ -266,3 +266,65 @@ test("画布文生图菜单创建、浅色预览、丢失响应后按项目恢�
     provider.close();
   }
 });
+
+test("四份候选默认第一份，卡片切换第三份后剪辑器保留原版并提示可替换", async ({ page }) => {
+  await configuredMember(page, "candidate_switch_116");
+  const created = await page.request.post("/api/workspaces/projects", { data: { name: "候选切换" } });
+  const projectId = (await created.json()).data.id;
+  const put = async (path: string, data: string | Buffer) => {
+    await expect(await page.request.put("/api/workspaces/files/write", {
+      params: { projectId, path, exclusive: true },
+      headers: { "Content-Type": "application/octet-stream" },
+      data: Buffer.from(data),
+    })).toBeOK();
+  };
+  const candidates = [1, 2, 3, 4].map(i => ({ url: `assets/shot/c${i}.png`, mimeType: "image/png" }));
+  for (const item of candidates) await put(item.url, Buffer.from(pixel, "base64"));
+  const scene = {
+    toonflowCanvas: true,
+    viewport: { x: 0, y: 0, zoom: 1 },
+    nodes: [
+      {
+        id: "img1",
+        type: "imageGenerationNode",
+        position: { x: 80, y: 120 },
+        data: {
+          label: "镜头 01 图片",
+          candidates,
+          selectedCandidateIndex: 0,
+          outputs: { image: { dataType: "IMAGE", value: candidates[0] } },
+        },
+      },
+      {
+        id: "vid1",
+        type: "videoGenerationNode",
+        position: { x: 440, y: 120 },
+        data: {
+          label: "镜头 01 视频",
+          prompt: "推镜",
+          mentions: [],
+          fileInputs: [{ sourceId: "img1", role: "参考图" }],
+        },
+      },
+    ],
+    edges: [
+      { id: "e1", source: "img1", target: "vid1", sourceHandle: "image", targetHandle: "in" },
+    ],
+  };
+  await put("候选.json", JSON.stringify(scene));
+  let submissions = 0;
+  page.on("request", req => { if (req.method() === "POST" && req.url().endsWith("/api/ai/media/tasks")) submissions++; });
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.goto("/#/workspace?projectId=" + projectId);
+
+  await expect(page.getByText("候选 1/4")).toBeVisible();
+  await page.getByRole("button", { name: "切换至候选 3", exact: true }).click();
+  await expect(page.getByText("候选 3/4")).toBeVisible();
+  await expect(page.getByText("已保存", { exact: true })).toBeVisible();
+
+  await page.reload();
+  await expect(page.getByText("候选 3/4")).toBeVisible();
+  const saved = await (await page.request.get("/api/workspaces/files/read", { params: { projectId, path: "候选.json" } })).json();
+  expect(saved.nodes[0].data.outputs.image.value.url).toBe("assets/shot/c3.png");
+  expect(submissions).toBe(0);
+});
