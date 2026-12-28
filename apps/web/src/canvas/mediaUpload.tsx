@@ -3,6 +3,12 @@ import { useReactFlow, type XYPosition } from "@xyflow/react";
 import { Upload } from "lucide-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { inferMimeType } from "@/components/assetLibrary/assetFormat";
+import {
+  importMarkdownToCanvas,
+  isMarkdownFilename,
+  markdownOnlyError,
+  validateMarkdownFile,
+} from "@/lib/canvasText";
 import { PlacementDialog, type PlacementSource } from "../library/placement";
 import { uploadExternalMedia } from "../library/upload";
 import { errorText, queryClient, useUser, type AuthUser } from "../session";
@@ -18,8 +24,18 @@ type Batch = {
   point?: XYPosition;
 };
 
+type MarkdownImportState = {
+  files: File[];
+  point?: XYPosition;
+};
+
 function accepted(node?: CanvasNode) {
   return ["image", "video", "audio"].filter(type => !node || kind(node)?.inputs.includes(type));
+}
+
+function isMediaFile(file: File, types: string[]) {
+  const mime = inferMimeType(file.name, file.type);
+  return types.some(type => mime.startsWith(type + "/"));
 }
 
 export function MediaUpload({ node, compact }: { node?: CanvasNode; compact?: boolean }) {
@@ -29,11 +45,13 @@ export function MediaUpload({ node, compact }: { node?: CanvasNode; compact?: bo
   const input = useRef<HTMLInputElement>(null);
   const [progress, setProgress] = useState("");
   const [batch, setBatch] = useState<Batch>();
+  const [markdownImport, setMarkdownImport] = useState<MarkdownImportState>();
   const [error, report] = useState("");
   const [retry, setRetry] = useState(false);
-  const title = node ? compact ? "上传节点参考" : "上传参考媒体" : "上传到画布";
+  const title = node ? (compact ? "上传节点参考" : "上传参考媒体") : "上传到画布";
+  const tooltip = node ? title : "上传到画布（图片、视频、音频或 Markdown）";
 
-  async function send(current: Batch) {
+  async function sendMedia(current: Batch) {
     const { jobs } = current;
     const sources = [...current.sources];
     setRetry(false);
@@ -54,18 +72,76 @@ export function MediaUpload({ node, compact }: { node?: CanvasNode; compact?: bo
     setBatch({ ...current, sources });
   }
 
+  async function importMarkdownFiles(filesToImport: File[], point?: XYPosition) {
+    setRetry(false);
+    report("");
+    setMarkdownImport({ files: filesToImport, point });
+    try {
+      if (!await editor.flush()) throw new Error(editor.store.getState().error || "画布尚未保存");
+      let lastNodeId: string | undefined;
+      for (let i = 0; i < filesToImport.length; i++) {
+        if (!input.current || queryClient.getQueryData<AuthUser>(["session"])?.id !== account) return;
+        const file = filesToImport[i];
+        setProgress(`正在导入 Markdown ${i + 1} / ${filesToImport.length}`);
+        const parsed = await validateMarkdownFile(file);
+        const canvas = editor.identity();
+        const base = point ?? flow.screenToFlowPosition({ x: window.innerWidth / 2, y: window.innerHeight / 2 });
+        const position = { x: Math.round(base.x + i * 48), y: Math.round(base.y + i * 48) };
+        const imported = await importMarkdownToCanvas({
+          canvas,
+          fileName: parsed.fileName,
+          mimeType: parsed.mimeType,
+          base64: parsed.base64,
+          position,
+        });
+        await editor.acceptPlacement(canvas.revision, imported.source.canvas.revision);
+        lastNodeId = imported.source.nodeId;
+      }
+      setProgress("");
+      setMarkdownImport(undefined);
+      if (lastNodeId) editor.locate(lastNodeId);
+    } catch (reason) {
+      setProgress("");
+      report(errorText(reason));
+    }
+  }
+
   function start(files: FileList, target?: CanvasNode, point?: XYPosition) {
-    if (!files.length || batch || progress) return;
-    const jobs = Array.from(files, file => ({ file, key: crypto.randomUUID() }));
+    if (!files.length || batch || markdownImport || progress) return;
+    const list = Array.from(files);
+    if (list.length > 100) {
+      setBatch({ jobs: [], sources: [], node: target, point });
+      return report("一次最多上传 100 份文件");
+    }
+    const types = accepted(target);
+    const mediaFiles: File[] = [];
+    const mdFiles: File[] = [];
+
+    for (const file of list) {
+      if (isMediaFile(file, types)) {
+        mediaFiles.push(file);
+      } else if (!target && isMarkdownFilename(file.name)) {
+        mdFiles.push(file);
+      } else {
+        setBatch({ jobs: [], sources: [], node: target, point });
+        return report(target ? "此处不支持该文件：" + file.name : markdownOnlyError(file.name));
+      }
+    }
+
+    if (mdFiles.length && mediaFiles.length) {
+      setBatch({ jobs: [], sources: [], node: target, point });
+      return report("请分开导入 Markdown 文档与媒体文件");
+    }
+
+    if (mdFiles.length) {
+      void importMarkdownFiles(mdFiles, point);
+      return;
+    }
+
+    const jobs = mediaFiles.map(file => ({ file, key: crypto.randomUUID() }));
     const current = { jobs, sources: [], node: target, point };
     setBatch(current);
-    const types = accepted(target);
-    if (jobs.length > 100) return report("一次最多上传 100 份媒体");
-    for (const { file } of jobs) {
-      const mime = inferMimeType(file.name, file.type);
-      if (!types.some(type => mime.startsWith(type + "/"))) return report("此处不支持该文件：" + file.name);
-    }
-    void send(current);
+    void sendMedia(current);
   }
 
   const transfer = useEffectEvent((event: DragEvent | ClipboardEvent) => {
@@ -100,32 +176,50 @@ export function MediaUpload({ node, compact }: { node?: CanvasNode; compact?: bo
 
   function close() {
     setBatch(undefined);
+    setMarkdownImport(undefined);
     report("");
     setRetry(false);
   }
 
+  const acceptAttr = [
+    ...accepted(node).map(type => type + "/*"),
+    ...(!node ? [".md", ".markdown"] : []),
+  ].join(",");
+
   return <>
-    <input ref={input} hidden type="file" multiple accept={accepted(node).map(type => type + "/*").join(",")}
+    <input ref={input} hidden type="file" multiple accept={acceptAttr}
       onChange={event => {
         if (event.target.files) start(event.target.files, node);
         event.target.value = "";
       }} />
-    <span title={title} className="nodrag nopan">
+    <span title={tooltip} className="nodrag nopan">
       <Button isIconOnly={!node || compact} size={node ? "sm" : "md"} variant="ghost" aria-label={title}
         onPress={() => input.current?.click()}>
         <Upload size={node ? 15 : 19} />{node && !compact && title}
       </Button>
     </span>
+    {markdownImport && (error || progress) && (
+      <Modal.Backdrop isOpen isDismissable={!progress} variant="opaque" onOpenChange={open => !open && !progress && close()}>
+        <Modal.Container placement="center">
+          <Modal.Dialog aria-label="导入 Markdown">
+            <Modal.Heading>导入 Markdown</Modal.Heading>
+            <p className="my-3 text-sm text-muted">导入后将保留上传原件，并在画布创建可编辑的文本节点。</p>
+            {error ? <p className="wrap-anywhere text-sm text-danger" role="alert">{error}</p> : <p role="status">{progress}</p>}
+            {error && <Modal.Footer><Button variant="ghost" onPress={close}>关闭</Button></Modal.Footer>}
+          </Modal.Dialog>
+        </Modal.Container>
+      </Modal.Backdrop>
+    )}
     {batch && (error || progress ? <Modal.Backdrop isOpen isDismissable={!progress} variant="opaque"
       onOpenChange={open => !open && !progress && close()}>
       <Modal.Container placement="center">
-        <Modal.Dialog aria-label="上传媒体">
-          <Modal.Heading>上传媒体</Modal.Heading>
-          <p className="my-3 text-sm text-muted">成功上传的文件仅你可见，确认后才会添加到画布。</p>
+        <Modal.Dialog aria-label="上传到画布">
+          <Modal.Heading>上传到画布</Modal.Heading>
+          <p className="my-3 text-sm text-muted">媒体文件成功上传后仅你可见，确认后才会添加到画布；文档仅支持 Markdown（.md / .markdown）。</p>
           {error ? <p className="wrap-anywhere text-sm text-danger" role="alert">{error}</p> : <p role="status">{progress}</p>}
           {error && <Modal.Footer>
             <Button variant="ghost" onPress={close}>关闭</Button>
-            {retry && <Button onPress={() => void send(batch)}>重试上传</Button>}
+            {retry && <Button onPress={() => void sendMedia(batch)}>重试上传</Button>}
           </Modal.Footer>}
         </Modal.Dialog>
       </Modal.Container>

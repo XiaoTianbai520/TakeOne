@@ -8,13 +8,33 @@ import { useProjectOpener } from "../files/open";
 
 const field = z.string().min(1);
 const file = z.object({ type: z.literal("file"), projectId: z.number(), path: field, fileId: field, revision: field });
-const script = z.object({
-  type: z.literal("script"), projectId: z.number(), canvasPath: field, canvasFileId: field,
-  nodeId: field, label: field, fileId: field, revision: field, path: field,
+const scriptDelivery = z.object({
+  type: z.literal("script"),
+  projectId: z.number(),
+  canvasPath: field,
+  canvasFileId: field,
+  nodeId: field,
+  label: field,
+  fileId: field,
+  revision: field,
+  path: field,
+});
+const canvasTextDelivery = z.object({
+  kind: z.literal("canvasText"),
+  canvas: z.object({ projectId: z.number(), path: field, fileId: field, revision: field }),
+  nodeId: field,
+  fileId: field,
+  revision: field,
+  label: field.optional(),
 });
 
+function isInternalRecordPath(path: string) {
+  return /^\.(?:agent|toonflow)(?:\/|$)/i.test(path);
+}
+
 function delivery(tool: AgentToolCall) {
-  if (!tool.result || !["nodeTools", "write", "edit", "downloadImage", "composeVideo", "getComposition"].includes(tool.name)) return;
+  // 内部工作记录（write / edit）不再作为项目文档交付；仅画布正文节点、下载媒体与合成成片展示交付入口。
+  if (!tool.result || !["nodeTools", "downloadImage", "composeVideo", "getComposition"].includes(tool.name)) return;
   try {
     // AgentScope 把 Java 工具返回的 JSON 字符串编码为文本块。
     const result = JSON.parse(z.string().parse(JSON.parse(tool.result)));
@@ -24,13 +44,28 @@ function delivery(tool: AgentToolCall) {
       if (tool.name === "getComposition" && job.jobId !== tool.args?.jobId) return;
       return { type: "composition" as const, ...job };
     }
-    if (tool.name !== "nodeTools") {
+    if (tool.name === "downloadImage") {
       const item = file.parse(result.delivery);
-      if (tool.name === "downloadImage" || item.path === tool.args?.path) return item;
-      return;
+      if (isInternalRecordPath(item.path)) return;
+      return item;
     }
     if (tool.args?.name !== "node:setText") return;
-    const item = script.parse(result.delivery);
+    const raw = result.delivery ?? result.source;
+    const modern = canvasTextDelivery.safeParse(raw);
+    if (modern.success && modern.data.nodeId === tool.args.nodeId) {
+      return {
+        type: "script" as const,
+        projectId: modern.data.canvas.projectId,
+        canvasPath: modern.data.canvas.path,
+        canvasFileId: modern.data.canvas.fileId,
+        nodeId: modern.data.nodeId,
+        label: modern.data.label ?? (typeof result.label === "string" && result.label ? result.label : "正文"),
+        fileId: modern.data.fileId,
+        revision: modern.data.revision,
+        path: "assets/" + modern.data.nodeId + "/content.md",
+      };
+    }
+    const item = scriptDelivery.parse(raw);
     if (item.nodeId === tool.args.nodeId && item.path === "assets/" + item.nodeId + "/content.md") return item;
   } catch {
     // 工具日志、普通文本和错误信息都不作为交付标识。
@@ -43,19 +78,36 @@ export function Delivery({ tool, projectId }: { tool: AgentToolCall; projectId: 
   if (item?.type === "failure") return <p role="alert" className="text-danger">{item.message}</p>;
   if (!item || item.projectId !== projectId) return null;
   if (item.type === "composition") return <Composition projectId={projectId} jobId={item.jobId} />;
-  if (item.type === "file") return <Button variant="secondary" className="max-w-full" isDisabled={busy}
-    onPress={() => openFile(item.path, { id: item.fileId })}>
-    <FileText size={16} /><span className="truncate" title={item.path}>打开文件 {item.path}</span>
-  </Button>;
-  return <Button variant="secondary" className="max-w-full" isDisabled={busy}
-    onPress={() => void openNode(item.canvasPath, item.nodeId, true, item)}>
-    <NotebookPen size={16} /><span className="truncate" title={item.canvasPath}>打开剧本 {item.label}</span>
-  </Button>;
+  if (item.type === "file") {
+    return (
+      <Button
+        variant="secondary"
+        className="max-w-full"
+        isDisabled={busy}
+        onPress={() => openFile(item.path, { id: item.fileId })}>
+        <FileText size={16} />
+        <span className="truncate" title={item.path}>查看媒体 {item.path}</span>
+      </Button>
+    );
+  }
+  return (
+    <Button
+      variant="secondary"
+      className="max-w-full"
+      isDisabled={busy}
+      onPress={() => void openNode(item.canvasPath, item.nodeId, true, item)}>
+      <NotebookPen size={16} />
+      <span className="truncate" title={item.canvasPath}>打开正文 {item.label}</span>
+    </Button>
+  );
 }
 
 const jobView = z.object({
-  id: z.string().uuid(), projectId: z.number(), status: z.enum(["queued","running","succeeded","failed","cancelled"]),
-  errorMessage: z.string().nullish(), result: z.object({ delivery: file.optional() }).nullish(),
+  id: z.string().uuid(),
+  projectId: z.number(),
+  status: z.enum(["queued", "running", "succeeded", "failed", "cancelled"]),
+  errorMessage: z.string().nullish(),
+  result: z.object({ delivery: file.optional() }).nullish(),
 });
 
 // 通过作业身份重开对话，重新鉴权并查询同一份输出，不重放合成请求。
@@ -69,7 +121,7 @@ function Composition({ projectId, jobId }: { projectId: number; jobId: string })
       if (job.id !== jobId || job.projectId !== projectId) throw new Error("成片不属于当前项目");
       return job;
     },
-    refetchInterval: ({ state }) => state.data && ["queued", "running"].includes(state.data.status) ? 1000 : false,
+    refetchInterval: ({ state }) => (state.data && ["queued", "running"].includes(state.data.status) ? 1000 : false),
   });
   if (query.error) return <p role="alert" className="text-danger">{errorText(query.error)}</p>;
   const job = query.data;
@@ -77,9 +129,15 @@ function Composition({ projectId, jobId }: { projectId: number; jobId: string })
   if (job.status === "cancelled") return <p role="status">合成已取消</p>;
   if (job.status === "failed") return <p role="alert" className="text-danger">{job.errorMessage || "合成失败"}</p>;
   const item = job.result?.delivery;
-  if (item?.projectId !== projectId) return <p role="alert">未找到交付文件，请检查项目文件。</p>;
-  return <Button variant="secondary" className="max-w-full" isDisabled={busy}
-    onPress={() => openFile(item.path, { id: item.fileId, revision: item.revision })}>
-    <Film size={16} /><span className="truncate" title={item.path}>打开成片 {item.path}</span>
-  </Button>;
+  if (item?.projectId !== projectId) return <p role="alert">未找到交付成片，请在素材库中查看。</p>;
+  return (
+    <Button
+      variant="secondary"
+      className="max-w-full"
+      isDisabled={busy}
+      onPress={() => openFile(item.path, { id: item.fileId, revision: item.revision })}>
+      <Film size={16} />
+      <span className="truncate" title={item.path}>打开成片 {item.path}</span>
+    </Button>
+  );
 }

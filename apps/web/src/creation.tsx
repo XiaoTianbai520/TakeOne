@@ -37,7 +37,8 @@ export function Creation({ projects, submit }: {
         <Select aria-label="创作项目" className="min-w-0 max-w-48" value={projectId ?? "new"}
           onChange={key => {
             setProjectId(key === "new" ? undefined : Number(key));
-            setEnclosures(enclosures.flatMap(item => "file" in item ? [{ ...item, shared: false }] : []));
+            setEnclosures(enclosures.filter(item => item.kind !== "canvasText").map(item =>
+              item.kind === "privateMarkdownFile" ? { key: item.key, kind: item.kind, name: item.name, file: item.file } : item));
           }}>
           <Select.Trigger className="max-w-full"><Select.Value className="truncate" /><Select.Indicator /></Select.Trigger>
           <Select.Popover><ListBox>
