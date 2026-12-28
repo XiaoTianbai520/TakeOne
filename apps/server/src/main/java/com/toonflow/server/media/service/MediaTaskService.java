@@ -127,20 +127,20 @@ public class MediaTaskService {
             String mediaType,
             JsonNode requestPayload,
             String idempotencyKey) {
-        return submit(userId, projectId, mediaType, requestPayload, idempotencyKey, null, null);
+        return submit(userId, projectId, mediaType, requestPayload, idempotencyKey, null, null, null);
     }
 
     /** 记录提交时的画布身份，不进入供应商请求。 */
     public record CanvasTarget(String path, String fileId, long revision, String nodeId) {}
 
     public MediaGenerationTask submitAgent(long userId, long projectId, String mediaType, JsonNode requestPayload,
-                                            String idempotencyKey, CanvasTarget target, Runnable beforeDispatch) {
+                                            String idempotencyKey, CanvasTarget target, Runnable verifyInputs, Runnable beforeDispatch) {
         return submit(userId, projectId, mediaType, requestPayload, idempotencyKey,
-                Objects.requireNonNull(target), Objects.requireNonNull(beforeDispatch));
+                Objects.requireNonNull(target), Objects.requireNonNull(verifyInputs), Objects.requireNonNull(beforeDispatch));
     }
 
     private MediaGenerationTask submit(long userId, Long projectId, String mediaType, JsonNode requestPayload,
-                                        String idempotencyKey, CanvasTarget target, Runnable beforeDispatch) {
+                                        String idempotencyKey, CanvasTarget target, Runnable verifyInputs, Runnable beforeDispatch) {
         validateTypeAndModel(mediaType, requestPayload);
         String cleanSource = target == null ? SOURCE_CANVAS : SOURCE_AGENT;
         String cleanKey = normalizeIdempotencyKey(idempotencyKey);
@@ -157,7 +157,7 @@ public class MediaTaskService {
                 mediaType,
                 requestPayload,
                 cleanKey,
-                cleanSource, target);
+                cleanSource, target, verifyInputs);
         MediaGenerationTask task = created.task();
         if (!created.newlyInserted()) {
             return task;
@@ -185,7 +185,7 @@ public class MediaTaskService {
                 mediaType,
                 requestPayload,
                 null,
-                SOURCE_CANVAS, null);
+                SOURCE_CANVAS, null, null);
         MediaGenerationTask task = created.task();
 
         if (!isQueuedComfyUiTask(task)) {
@@ -1217,7 +1217,7 @@ public class MediaTaskService {
             JsonNode requestPayload,
             String idempotencyKey,
             String taskSource,
-            CanvasTarget target) {
+            CanvasTarget target, Runnable verifyInputs) {
         String providerId = requestPayload.path("providerId").asText("").trim();
         String modelId = requestPayload.path("modelId").asText("").trim();
 
@@ -1306,7 +1306,7 @@ public class MediaTaskService {
         task.setUpdatedAt(now);
         try {
             if (generationInputs == null) taskMapper.insert(task);
-            else generationInputs.submit(task, canvas, preview);
+            else generationInputs.submit(task, canvas, preview, verifyInputs);
             return new CreatedTask(task, true, preview == null ? List.of() : preview.frames());
         } catch (DuplicateKeyException ex) {
             if (idempotencyKey != null) {

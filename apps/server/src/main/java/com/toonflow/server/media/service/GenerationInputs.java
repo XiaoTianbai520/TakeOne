@@ -42,7 +42,7 @@ public class GenerationInputs {
     private record Content(String key, String mime, long size, String sha, Long duration) {}
 
     @Transactional
-    public void submit(MediaGenerationTask task, CanvasInput canvas, CanvasPreview preview) {
+    public void submit(MediaGenerationTask task, CanvasInput canvas, CanvasPreview preview, Runnable verifyInputs) {
         // 唯一键竞争先于写入任何新对象，冲突由外层在本事务回滚后处理。
         tasks.insert(task);
         if (jdbc.queryForList("""
@@ -57,6 +57,8 @@ public class GenerationInputs {
                         target.get("path").textValue(), target.get("revision").longValue());
             }
             holdFileInputs(task);
+            // hold 持有引用文件的 FOR SHARE 锁，此时复核出卡时看到的身份与摘要。
+            if (verifyInputs != null) verifyInputs.run();
             return;
         }
         String path = task.getRequestPayload().at("/canvasInput/path").textValue();
@@ -110,6 +112,7 @@ public class GenerationInputs {
                 insert(task, source, part++, "image", ref.role(), position + 1, key, true, writeFrame(task, frame));
             }
         }
+        if (verifyInputs != null) verifyInputs.run();
     }
 
     private static List<CanvasInput.Reference> sent(CanvasPreview preview, String kind) {

@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.toonflow.server.agent.bridge.BridgeModels.QuestionRequest;
 import com.toonflow.server.service.workspacefile.WorkspaceFileService;
+import com.toonflow.server.service.workspacefile.FileView;
 import com.toonflow.server.media.service.MediaTaskService;
 import com.toonflow.server.media.entity.MediaGenerationTask;
 import com.toonflow.server.common.BusinessException;
@@ -79,6 +80,37 @@ public final class GenerationAuthorizationGate {
 
     private record Authorization(List<Shot> shots, String path, String fileId, boolean confirmed, boolean references) {}
 
+    /** 模型版本与文件版本仅保存在本轮服务端调用内，不能由工具参数指定。 */
+    private record Prepared(Shot shot, List<FileView> inputs) {}
+
+    private List<FileView> inputs(Shot shot) {
+        var inputs = new LinkedHashMap<String, FileView>();
+        var request = mapper.valueToTree(shot.payload());
+        for (String field : List.of("images", "videos", "audios", "firstFrame", "lastFrame")) {
+            if (!request.hasNonNull(field)) continue;
+            JsonNode refs = request.get(field);
+            for (var ref : refs.isArray() ? refs : List.of(refs)) {
+                String path = ref.path("path").asText("");
+                // 关键帧由预览和提交独立提取并核对摘要，不是工作区文件。
+                if (path.startsWith("keyframe:") && request.has("confirmedFrames")) continue;
+                if (inputs.containsKey(path)) continue;
+                try {
+                    var file = files.stat(context.projectId(), path, context.userId());
+                    String kind = field.endsWith("Frame") ? "image" : field.substring(0, field.length() - 1);
+                    if (!kind.equals(file.kind())) throw changed();
+                    inputs.put(path, file);
+                } catch (IOException ex) {
+                    throw changed();
+                }
+            }
+        }
+        return List.copyOf(inputs.values());
+    }
+
+    private void requireInputs(Prepared prepared) {
+        if (!prepared.inputs().equals(inputs(prepared.shot()))) throw changed();
+    }
+
     private boolean checkReferences(List<Shot> shots, boolean automatic) {
         boolean references = false;
         for (var shot : shots) {
@@ -135,11 +167,19 @@ public final class GenerationAuthorizationGate {
         boolean manual = !context.policy().autonomousGeneration();
         boolean references = checkReferences(shots, !manual);
         JsonNode confirmed = verify(shots, fileId, revision, 0);
-        var submissions = new ArrayList<Shot>();
+        if (!manual) {
+            for (var shot : shots) {
+                var node = confirmed.path("nodes").valueStream()
+                        .filter(item -> shot.nodeId().equals(item.path("id").textValue())).findFirst().orElseThrow();
+                context.policy().requireGeneration(shot.type(), node.at("/data/shotNumber").asText(""));
+            }
+        }
+        var submissions = new ArrayList<Prepared>();
         var confirmations = new ArrayList<Map<String, Object>>();
         for (var shot : shots) {
             var card = new LinkedHashMap<>(shot.card());
-            submissions.add(resolve(shot, revision, tasks, card));
+            var resolved = resolve(shot, fileId, revision, tasks, card);
+            submissions.add(new Prepared(resolved, inputs(resolved)));
             confirmations.add(card);
         }
         if (manual) {
@@ -158,19 +198,26 @@ public final class GenerationAuthorizationGate {
             if (!confirmed.equals(verify(shots, fileId, revision, 0))) throw changed();
         }
         // 等待本人确认期间模型配置也可能改变。先核对整批，再写入任何恢复键。
-        for (var shot : submissions) requireModel(tasks, shot);
+        for (var prepared : submissions) {
+            requireModel(tasks, prepared.shot());
+            requireInputs(prepared);
+        }
         var authorization = new Authorization(shots, context.initialCanvasId(), fileId, manual, references);
         var results = new ArrayList<MediaGenerationTask>();
         // 等前一镜结束才给下一镜写恢复键。停止时其余节点仍是草稿，不会出现不存在的任务。
-        for (var shot : submissions) {
+        for (var prepared : submissions) {
+            var shot = prepared.shot();
             requireSubmission(authorization);
-            if (!results.isEmpty()) requireModel(tasks, shot);
+            if (!results.isEmpty()) {
+                requireModel(tasks, shot);
+                requireInputs(prepared);
+            }
             var job = Map.of("nodeId", shot.nodeId(), "key", shot.key());
             JsonNode current = mapper.valueToTree(context.canvasSession().call("checkGeneration",
                     Map.of("fileId", fileId, "revision", revision, "jobs", List.of(job))));
             revision = current.path("revision").textValue();
             if (!confirmed.equals(verify(shots, fileId, revision, results.size() + 1))) throw changed();
-            var task = submit(authorization, tasks, shot, revision);
+            var task = submit(authorization, tasks, prepared, revision);
             var result = tasks.awaitAgentTask(context.userId(), task.getId());
             recordResult(shots.getFirst().key(), shot, result.getStatus());
             results.add(result);
@@ -184,14 +231,18 @@ public final class GenerationAuthorizationGate {
         if (!current.equals(shot.payload().get("revision"))) throw changed();
     }
 
-    private MediaGenerationTask submit(Authorization authorization, MediaTaskService tasks, Shot shot, String revision) {
+    private MediaGenerationTask submit(Authorization authorization, MediaTaskService tasks, Prepared prepared, String revision) {
         requireSubmission(authorization);
+        var shot = prepared.shot();
         ObjectNode payload = mapper.valueToTree(shot.payload());
         if (payload.has("canvasInput")) payload.withObject("/canvasInput").put("revision", revision);
         var target = new MediaTaskService.CanvasTarget(authorization.path(), authorization.fileId(),
                 Long.parseLong(revision), shot.nodeId());
         var task = tasks.submitAgent(context.userId(), context.projectId(), shot.type(),
                 payload, shot.key(), target, () -> {
+                    context.policy().requireActive();
+                    requireInputs(prepared);
+                }, () -> {
                     // HTTP 参考准备和 ComfyUI 排队期间可能已停止或撤权。只在首次派发前检查，不中止结果轮询。
                     try {
                         var file = files.stat(context.projectId(), authorization.path(), context.userId());
@@ -217,7 +268,7 @@ public final class GenerationAuthorizationGate {
         context.policy().checkConnection();
     }
 
-    private Shot resolve(Shot shot, String revision, MediaTaskService tasks, Map<String, Object> card) {
+    private Shot resolve(Shot shot, String fileId, String revision, MediaTaskService tasks, Map<String, Object> card) {
         var payload = new LinkedHashMap<>(shot.payload());
         if (!payload.containsKey("mentions") && !payload.containsKey("fileInputs")) {
             payload.put("revision", tasks.approvalRevision(context.userId(), shot.type(), mapper.valueToTree(payload)));
@@ -227,7 +278,8 @@ public final class GenerationAuthorizationGate {
         payload.remove("fileInputs");
         payload.remove("speakers");
         if ("image".equals(shot.type())) payload.putIfAbsent("n", 1);
-        payload.put("canvasInput", Map.of("path", context.initialCanvasId(), "revision", revision, "nodeId", shot.nodeId()));
+        payload.put("canvasInput", Map.of("path", context.initialCanvasId(), "fileId", fileId,
+                "revision", revision, "nodeId", shot.nodeId()));
         var preview = tasks.preview(context.userId(), context.projectId(), shot.type(), mapper.valueToTree(payload));
         preview.requireReady();
         if (!preview.frames().isEmpty()) {

@@ -270,7 +270,7 @@ public class AgentExecutionService {
 
             var policy = ConversationPolicy.forMessage(() ->
                     sessionService.approvalMode(userId, projectId, resolvedSessionFile, null),
-                    request.operation(), instruction, cancelled, emitter::sendHeartbeat, previousGeneration(history));
+                    request.operation(), instruction, cancelled, emitter::sendHeartbeat, previousGeneration(history, instruction));
             AgentToolContext toolContext = AgentToolContext.builder(userId, workspaceDir)
                     .policy(policy)
                     .projectId(projectId)
@@ -623,14 +623,30 @@ public class AgentExecutionService {
         }
     }
 
-    private static boolean previousGeneration(List<AgentMessage> history) {
-        if (history.isEmpty()) return false;
+    private java.util.Set<String> previousGeneration(List<AgentMessage> history, String instruction) {
+        if (history.isEmpty()) return java.util.Set.of();
         var last = history.getLast();
-        return "assistant".equals(last.getRole()) && last.getParts() != null
-                && last.getParts().valueStream().anyMatch(part -> {
-                    String tool = part.at("/tool/name").asText();
-                    return !"askUser".equals(tool) && isInteractiveQuestionTool(tool);
-                });
+        var types = new java.util.HashSet<String>();
+        collectTypes(last, types);
+        if (types.isEmpty() && instruction != null && instruction.contains("委派")) {
+            history.reversed().stream().filter(item -> "user".equals(item.getRole())).findFirst()
+                    .ifPresent(user -> sessionService.delegatedMessages(user).forEach(message -> collectTypes(message, types)));
+        }
+        return types;
+    }
+
+    private static void collectTypes(AgentMessage last, java.util.Set<String> types) {
+        if ("assistant".equals(last.getRole()) && last.getParts() != null) {
+            for (var part : last.getParts()) {
+                switch (part.at("/tool/name").asText()) {
+                    case "generateImage" -> types.add("image");
+                    case "generateVideo" -> types.add("video");
+                    case "generateAudio" -> types.add("audio");
+                    case "generateMediaBatch" -> part.at("/tool/args/shots")
+                            .forEach(shot -> types.add(shot.path("mediaType").asText()));
+                }
+            }
+        }
     }
 
     private static boolean isInteractiveQuestionTool(String toolName) {

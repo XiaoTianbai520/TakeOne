@@ -73,8 +73,9 @@ class ConversationApprovalIntegrationTest extends AbstractServerIntegrationTest 
         String source = """
                 {"id":"sketch","label":"场景","baseUrl":"%s",
                  "endpoints":{"image":{"path":"/draw","b64Path":"images",
-                   "body":{"prompt":"{{prompt}}","n":"{{n}}","ratio":"{{ratio}}"}}},
-                 "models":[{"id":"v1","label":"绘图","type":"image","mode":["text"],"imageRatios":["16:9"]}]}
+                   "inputFormat":"mediaContent",
+                   "body":{"content":"{{mediaContent}}","prompt":"{{prompt}}","n":"{{n}}","ratio":"{{ratio}}"}}},
+                 "models":[{"id":"v1","label":"绘图","type":"image","mode":["text",["imageReference:2"]],"imageRatios":["16:9"]}]}
                 """.formatted(url);
         var added = user.request("POST", "/api/providers/media/add", Map.of("source", source));
         assertThat(added.status()).as(added.raw()).isEqualTo(200);
@@ -209,6 +210,18 @@ class ConversationApprovalIntegrationTest extends AbstractServerIntegrationTest 
     }
 
     @Test
+    void autonomousGenerationCannotExceedTheCreatorsInstruction() throws Exception {
+        for (String instruction : List.of("请取消生成图片", "这次先修改生成视频的提示词", "请生成一份分镜脚本",
+                "暂时不需要生成图片", "请只生成配音", "请委派生成视频", "把「生成图片」四个字加在说明里")) {
+            try (var run = new Conversation(instruction, Map.of("approvalMode", "autonomous"))) {
+                run.next("done");
+                if (instruction.contains("委派")) assertThat(run.child).isNotEmpty();
+                assertThat(submitted).as(instruction).isEmpty();
+            }
+        }
+    }
+
+    @Test
     void conversationAndPromptEditsAreNotAutonomousGenerationRequests() throws Exception {
         for (String instruction : List.of("这一段为什么这么写？", "仅改提示词，保留生成节点的其他设置",
                 "讲解如何生成这张图", "把生成模型改成绘图", "委派生成节点排版",
@@ -234,6 +247,25 @@ class ConversationApprovalIntegrationTest extends AbstractServerIntegrationTest 
         ((ObjectNode) obsolete).put("providerId", "local").put("modelId", "studio").put("prompt", "生成");
         assertThat(user.request("POST", "/api/agent", obsolete).status()).isEqualTo(400);
         assertThat(submitted).isEmpty();
+    }
+
+    @Test
+    void replacingAReferenceWhileApprovingDoesNotAuthorizeTheNewImage() throws Exception {
+        var files = bean(WorkspaceFileService.class);
+        byte[] png = java.util.Base64.getDecoder().decode(PIXEL);
+        var first = files.write(project, "reference.png", userId, new ByteArrayInputStream(png), png.length, true, null, null);
+        try (var run = new Conversation("使用普通参考图生成", Map.of())) {
+            var question = run.next("question");
+            assertThat(question.at("/generation/0/parameters/images/0/path").asText()).isEqualTo("reference.png");
+            var changed = new java.io.ByteArrayOutputStream();
+            javax.imageio.ImageIO.write(new java.awt.image.BufferedImage(2, 2, 1), "png", changed);
+            files.write(project, "reference.png", userId, new ByteArrayInputStream(changed.toByteArray()),
+                    changed.size(), false, first.revision(), null);
+            assertThat(decide(run.session, question.get("callId").textValue(), "approve")).isEqualTo(200);
+            run.next("done");
+            assertThat(submitted).isEmpty();
+            assertThat(run.canvas.at("/nodes/0/data/generation").isMissingNode()).isTrue();
+        }
     }
 
     @Test
@@ -448,6 +480,9 @@ class ConversationApprovalIntegrationTest extends AbstractServerIntegrationTest 
                     "task", "生成雨夜远景"))) : Map.of("providerId", "sketch", "modelId", "v1", "prompt", PROMPT,
                     "n", 2, "ratio", ratio);
             ObjectNode input = JSON.valueToTree(args);
+            if (last.path("content").toString().contains("使用普通参考图")) {
+                input.putArray("images").addObject().put("path", "reference.png").put("mimeType", "image/png");
+            }
             if (last.path("content").toString().contains("未授权参考")) {
                 input.put("prompt", "@远景").putArray("mentions").addObject().put("sourceId", "ref")
                         .put("start", 0).put("end", 3);
