@@ -1,6 +1,9 @@
 // 前端 Agent 契约：与 Java Agent 运行时 的 NDJSON 事件帧严格一一对应。
 // 这里只放浏览器可直接使用的纯类型，禁止引入 Bun / Node 运行时依赖，供会话、流式回复、@ 引用与工具卡片共用。
 
+export type AgentApprovalMode = "required" | "autonomous";
+export type AgentApprovalDecision = "approve" | "reject" | "cancel" | "skip";
+
 export type AgentQuestionField = {
   field: string;
   title: string;
@@ -85,7 +88,7 @@ export type AgentEvent =
   | ({ type: "canvasCall"; callId: string } & AgentCanvasToolCall)
   | ({ type: "question"; callId: string; toolCallId: string } & AgentQuestionRequest)
   | { type: "error"; message: string }
-  | { type: "session"; file: string }
+  | { type: "session"; file: string; runId?: string; approvalMode?: AgentApprovalMode }
   | { type: "userMessage"; id: string; content?: string; attachments?: AgentAttachment[]; mentions?: AgentMention[] }
   | { type: "subAgent"; agent: AgentSubAgent }
   | { type: "subAgentEvent"; file: string; event: AgentEvent }
@@ -131,12 +134,19 @@ export type AgentMessage = {
   report?: { file: string; name: string };
 };
 
-export type AgentHistory = { file: string; name: string; modified: string; messageCount: number };
+export type AgentHistory = {
+  file: string;
+  name: string;
+  modified: string;
+  messageCount: number;
+  approvalMode?: AgentApprovalMode;
+};
 
 export type AgentConversation = {
   file: string;
   name: string;
   messages: AgentMessage[];
+  approvalMode?: AgentApprovalMode;
   providerId?: string;
   modelId?: string;
   thinkingLevel?: string;

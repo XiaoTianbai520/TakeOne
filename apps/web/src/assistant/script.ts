@@ -5,14 +5,216 @@ import type { AgentCanvasToolCall, NodeToolInfo } from "@/lib/agentTypes";
 import { canvasSchemas } from "@/pages/workspace/panels/canvas/canvasSchemas";
 import { createCanvasQueries, isCanvasRead } from "@/pages/workspace/panels/canvas/canvasQueries";
 import type { CanvasEditor } from "../canvas/editor";
-import { label } from "../canvas/node";
+import type { CanvasDocument, CanvasNode } from "../canvas/files";
+import { kind, label, nodeLabels } from "../canvas/node";
 import { nextAssetName } from "../canvas/assetActions";
+import { validateConnection } from "../canvas/connections";
+import { fileInputs } from "../canvas/mentions";
 import { previewKey } from "../markdown/draft";
 import { queryClient } from "../session";
 
 const fresh = z.strictObject({ text: z.string() });
 const update = fresh.extend({ fileId: z.string().min(1), revision: z.string().regex(/^[1-9]\d*$/) });
 const queries = new WeakMap<CanvasEditor, ReturnType<typeof createCanvasQueries>>();
+
+const allowedAddTypes = new Set([
+  "textNode",
+  "imageGenerationNode",
+  "videoGenerationNode",
+  "audioGenerationNode",
+  "videoEditorNode",
+]);
+
+const forbiddenArrangeFields = ["generation", "outputs", "candidates", "selectedCandidateIndex", "generationFailed"];
+
+function sanitizeArrangeData(raw?: Record<string, unknown>) {
+  if (!raw) return {};
+  const clean: Record<string, unknown> = { ...raw };
+  for (const key of forbiddenArrangeFields) delete clean[key];
+  return clean;
+}
+
+function defaultFileRole(output: string): "参考图" | "参考视频" | "参考音频" | undefined {
+  if (output === "image") return "参考图";
+  if (output === "video") return "参考视频";
+  if (output === "audio") return "参考音频";
+  return undefined;
+}
+
+function applyConnectEdges(
+  doc: CanvasDocument,
+  requests: z.infer<typeof canvasSchemas.connectEdges>["edges"],
+): CanvasDocument {
+  let current = doc;
+  for (const item of requests) {
+    const source = current.nodes.find(node => node.id === item.source);
+    const target = current.nodes.find(node => node.id === item.target);
+    const output = source && kind(source)?.output;
+    const sourceHandle = item.sourceHandle ?? output;
+    const targetHandle = item.targetHandle ?? "in";
+    const check = validateConnection(current, {
+      source: item.source,
+      target: item.target,
+      sourceHandle,
+      targetHandle,
+    });
+    if (!check.valid) throw new Error(check.reason);
+    const nextEdges = [
+      ...current.edges,
+      { id: crypto.randomUUID(), source: item.source, target: item.target, sourceHandle, targetHandle },
+    ];
+    let nextNodes = current.nodes;
+    if (target?.type?.endsWith("GenerationNode") && output) {
+      const role = item.role ?? defaultFileRole(output);
+      if (role) {
+        const existingFiles = fileInputs(target);
+        if (!existingFiles.some(entry => entry.sourceId === item.source)) {
+          const existingMentions = Array.isArray(target.data?.mentions) ? target.data.mentions : [];
+          nextNodes = current.nodes.map(node => node.id === target.id
+            ? {
+              ...node,
+              data: {
+                ...node.data,
+                prompt: typeof node.data?.prompt === "string" ? node.data.prompt : "",
+                mentions: existingMentions,
+                fileInputs: [...existingFiles, { sourceId: item.source, role }],
+              },
+            }
+            : node);
+        }
+      }
+    }
+    current = { ...current, nodes: nextNodes, edges: nextEdges };
+  }
+  return current;
+}
+
+function applyArrangeStoryboard(
+  doc: CanvasDocument,
+  args: z.infer<typeof canvasSchemas.arrangeStoryboard>,
+) {
+  const editorNode = doc.nodes.find(node => node.id === args.editorId && node.type === "videoEditorNode");
+  if (!editorNode) throw new Error("请指定当前画布中的剪辑器");
+  const seenNumbers = new Set<string>();
+  const nodes: CanvasNode[] = doc.nodes.slice();
+  const edges = doc.edges.slice();
+  const results: Array<{
+    shotNumber: string;
+    imageNodeId?: string;
+    videoNodeId?: string;
+    audioNodeId?: string;
+    status: string;
+    reason: string;
+  }> = [];
+
+  let y = editorNode.position.y;
+  const baseX = editorNode.position.x;
+
+  for (const shot of args.shots) {
+    if (seenNumbers.has(shot.shotNumber)) throw new Error("请按不同镜号提供镜头设置");
+    seenNumbers.add(shot.shotNumber);
+
+    let imageNodeId: string | undefined;
+    let videoNodeId: string | undefined;
+    let audioNodeId: string | undefined;
+
+    if (shot.image) {
+      imageNodeId = crypto.randomUUID();
+      const { providerId, modelId, modelLabel, ...rest } = shot.image;
+      nodes.push({
+        id: imageNodeId,
+        type: "imageGenerationNode",
+        position: { x: baseX - 720, y },
+        data: {
+          ...rest,
+          n: rest.n ?? 1,
+          label: nextAssetName(nodes, `镜头 ${shot.shotNumber} 图片`),
+          shotNumber: shot.shotNumber,
+          model: JSON.stringify([providerId, modelId]),
+          ...(modelLabel ? { modelLabel } : {}),
+          mentions: [],
+          fileInputs: [],
+        },
+      });
+    }
+
+    if (shot.video) {
+      videoNodeId = crypto.randomUUID();
+      const { providerId, modelId, modelLabel, ...rest } = shot.video;
+      nodes.push({
+        id: videoNodeId,
+        type: "videoGenerationNode",
+        position: { x: baseX - 360, y },
+        data: {
+          ...rest,
+          label: nextAssetName(nodes, `镜头 ${shot.shotNumber} 视频`),
+          shotNumber: shot.shotNumber,
+          model: JSON.stringify([providerId, modelId]),
+          ...(modelLabel ? { modelLabel } : {}),
+          mentions: [],
+          fileInputs: imageNodeId ? [{ sourceId: imageNodeId, role: "参考图" }] : [],
+        },
+      });
+      if (imageNodeId) {
+        edges.push({
+          id: crypto.randomUUID(),
+          source: imageNodeId,
+          target: videoNodeId,
+          sourceHandle: "image",
+          targetHandle: "in",
+        });
+      }
+      edges.push({
+        id: crypto.randomUUID(),
+        source: videoNodeId,
+        target: args.editorId,
+        sourceHandle: "video",
+        targetHandle: "in",
+      });
+    }
+
+    if (shot.audio) {
+      audioNodeId = crypto.randomUUID();
+      const { providerId, modelId, modelLabel, ...rest } = shot.audio;
+      nodes.push({
+        id: audioNodeId,
+        type: "audioGenerationNode",
+        position: { x: baseX - 360, y: y + 180 },
+        data: {
+          ...rest,
+          label: nextAssetName(nodes, `镜头 ${shot.shotNumber} 音频`),
+          shotNumber: shot.shotNumber,
+          model: JSON.stringify([providerId, modelId]),
+          ...(modelLabel ? { modelLabel } : {}),
+          mentions: [],
+          fileInputs: [],
+        },
+      });
+      edges.push({
+        id: crypto.randomUUID(),
+        source: audioNodeId,
+        target: args.editorId,
+        sourceHandle: "audio",
+        targetHandle: "in",
+      });
+    }
+
+    results.push({
+      shotNumber: shot.shotNumber,
+      ...(imageNodeId ? { imageNodeId } : {}),
+      ...(videoNodeId ? { videoNodeId } : {}),
+      ...(audioNodeId ? { audioNodeId } : {}),
+      status: "等待输入",
+      reason: imageNodeId && videoNodeId ? "视频等待本镜图片，剪辑器等待视频" : "剪辑器等待上游生成产物",
+    });
+    y += 320;
+  }
+
+  return {
+    document: { ...doc, nodes, edges },
+    shots: results,
+  };
+}
 
 function reader(editor: CanvasEditor) {
   const cached = queries.get(editor);
@@ -27,7 +229,7 @@ function reader(editor: CanvasEditor) {
     nodeRevision: editor.revision, edgeRevision: editor.revision,
     // 普通流只绑定发送时的画布，不枚举项目内其他画布。
     canvases: async () => [{ id: editor.path, name: editor.path.slice(0, -5) }],
-    nodeTypes: () => [{ type: "textNode", label: "文本" }],
+    nodeTypes: () => (Object.entries(nodeLabels) as Array<[string, string]>).map(([type, title]) => ({ type, label: title })),
     nodeTools: () => ({
       version: 1,
       *list(ids, names): IterableIterator<NodeToolInfo> {
@@ -38,7 +240,7 @@ function reader(editor: CanvasEditor) {
           yield {
             nodeId: node.id, nodeLabel: label(node), name: "node:setText",
             description: path ? "先用 read 读取正文并传回 fileId 和 revision，再修改完整正文" : "写入完整剧本正文",
-            parameters: z.toJSONSchema(path ? update : fresh, {target:"draft-07"}),
+            parameters: z.toJSONSchema(path ? update : fresh, { target: "draft-07" }),
           };
         }
       },
@@ -65,12 +267,33 @@ export async function scriptCall(editor: CanvasEditor, call: AgentCanvasToolCall
   if (isCanvasRead(call.name)) return reader(editor)(call, canvasPath, signal);
   if (call.name === "addNode") {
     const args = canvasSchemas.addNode.parse(call.args);
-    if (args.type !== "textNode") throw new Error("请使用对应的媒体工具");
-    const title = nextAssetName(store.getState().document.nodes, args.label ?? "文本");
-    const node = { id: crypto.randomUUID(), type: args.type, position: args.position, data: { label: title } };
+    if (!allowedAddTypes.has(args.type)) throw new Error("请使用对应的媒体工具");
+    const defaultLabel = nodeLabels[args.type as keyof typeof nodeLabels] ?? "节点";
+    const title = nextAssetName(store.getState().document.nodes, args.label ?? defaultLabel);
+    const extra = sanitizeArrangeData(args.data as Record<string, unknown> | undefined);
+    const node: CanvasNode = {
+      id: crypto.randomUUID(),
+      type: args.type,
+      position: args.position,
+      data: { ...extra, label: title },
+    };
     editor.edit(doc => ({ ...doc, nodes: [...doc.nodes, node] }), true);
     await saved(editor);
     return { node: { id: node.id, type: node.type, label: title, position: node.position } };
+  }
+  if (call.name === "connectEdges") {
+    const args = canvasSchemas.connectEdges.parse(call.args);
+    const next = applyConnectEdges(store.getState().document, args.edges);
+    editor.edit(() => next, true);
+    await saved(editor);
+    return { ok: true, edgeCount: next.edges.length, revision: editor.revision() };
+  }
+  if (call.name === "arrangeStoryboard") {
+    const args = canvasSchemas.arrangeStoryboard.parse(call.args);
+    const arranged = applyArrangeStoryboard(store.getState().document, args);
+    editor.edit(() => arranged.document, true);
+    await saved(editor);
+    return { editorId: args.editorId, shots: arranged.shots, revision: editor.revision() };
   }
   if (call.name !== "nodeTools") {
     await changeNodes(editor, call);
@@ -112,6 +335,6 @@ export async function scriptCall(editor: CanvasEditor, call: AgentCanvasToolCall
     fileId = savedRef.fileId;
     revision = savedRef.revision;
   }
-  void queryClient.invalidateQueries({queryKey: previewKey(files, path)});
+  void queryClient.invalidateQueries({ queryKey: previewKey(files, path) });
   return { delivery: { type: "script", projectId: files.projectId, canvasPath, canvasFileId, nodeId, label: label(node), fileId, revision, path } };
 }

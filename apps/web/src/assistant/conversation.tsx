@@ -7,16 +7,16 @@ import { ArrowUp, FileText, History, Lock, PanelRightClose, Plus, Share2, Square
 import { memo, useContext, useLayoutEffect, useRef, useState } from "react";
 import { EditorContext } from "../canvas/editor";
 import { useStore } from "zustand";
-import type { AgentAttachment, AgentMessage } from "@/lib/agentTypes";
+import type { AgentAttachment, AgentMessage, AgentToolCall } from "@/lib/agentTypes";
 import { readCanvasText, type PrivateMarkdownRef } from "@/lib/canvasText";
 import { TextTransferDialog } from "../markdown/transferDialog";
 import { errorText } from "../session";
 import { SearchButton } from "../settings/search";
+import { ApprovalModePicker } from "./approvalMode";
 import { ModelPicker, useTextModels } from "./modelPicker";
 import { Delivery } from "./delivery";
 import { Question } from "./question";
-import { TaskProgress, useAuthorization, type TaskQuery } from "./autonomy";
-import type { Assistant, Thread } from "./runtime";
+import { normalizeApprovalMode, type Assistant, type Thread } from "./runtime";
 
 function HistoryMenu({ assistant }: { assistant: Assistant }) {
   const history = useStore(assistant.store, state => state.history);
@@ -27,6 +27,7 @@ function HistoryMenu({ assistant }: { assistant: Assistant }) {
         {history.map(item => <Dropdown.Item key={item.file} id={item.file} textValue={item.name}
           onAction={() => void assistant.select(item.file)}>
           <span className="truncate">{item.name}</span>
+          {item.approvalMode === "autonomous" && <span className="rounded px-1 text-[10px] text-[var(--warning)]">自主</span>}
           <span className="ml-auto text-xs text-muted">{item.messageCount} 条</span>
         </Dropdown.Item>)}
       </Dropdown.Menu>
@@ -104,7 +105,9 @@ function SentAttachment({ item, projectId }: { item: AgentAttachment; projectId:
   return <p key={item.path} className="text-xs">{item.name}</p>;
 }
 
-const Message = memo(function Message({ message, assistant }: { message: AgentMessage; assistant: Assistant }) {
+const Message = memo(function Message({ message, assistant, sessionFile }: {
+  message: AgentMessage; assistant: Assistant; sessionFile: string;
+}) {
   const user = message.role === "user";
   return <article className="py-3 wrap-anywhere">
     <Bubble placement={user ? "end" : "start"} variant={user ? "filled" : "borderless"}
@@ -124,7 +127,9 @@ const Message = memo(function Message({ message, assistant }: { message: AgentMe
           if (part.type === "tool") {
             const tool = part.tool;
             const status = tool.status === "running" && !message.streaming ? "interrupted" : tool.status;
-            if (status === "running" && tool.question) return <Question key={tool.question.callId} assistant={assistant} prompt={tool.question} />;
+            if (status === "running" && tool.question) {
+              return <Question key={tool.question.callId} assistant={assistant} prompt={tool.question} sessionFile={sessionFile} />;
+            }
             return <div key={part.id} className="space-y-2"><details className="rounded-xl border border-border p-3 text-sm" open={status === "error"}>
               <summary className="cursor-pointer">{tool.name === "askUser" ? "追问" : tool.name} · {{
                 running: "执行中", success: "已完成", interrupted: "已中断", error: "失败",
@@ -165,78 +170,143 @@ function Messages({ thread, assistant }: { thread: Thread; assistant: Assistant 
     <div className="relative" style={{ height: rows.getTotalSize() }}>
       {rows.getVirtualItems().map(row => <div className="absolute top-0 left-0 w-full" style={{ transform: "translateY(" + row.start + "px)" }}
         key={row.key} ref={rows.measureElement} data-index={row.index}>
-        <Message assistant={assistant} message={messages[row.index]} />
+        <Message assistant={assistant} message={messages[row.index]} sessionFile={thread.file} />
       </div>)}
     </div>
   </div>;
 }
 
+function pendingSubAgentQuestions(thread: Thread, threads: Record<string, Thread>) {
+  if (thread.parentFile || !thread.subAgents?.length) return [];
+  const items: { agentName: string; prompt: NonNullable<AgentToolCall["question"]> }[] = [];
+  for (const agent of thread.subAgents) {
+    const child = threads[agent.file];
+    if (!child) continue;
+    for (const message of child.messages) {
+      if (!message.streaming) continue;
+      for (const part of message.parts ?? []) {
+        if (part.type === "tool" && part.tool.status === "running" && part.tool.question) {
+          items.push({ agentName: agent.name, prompt: part.tool.question });
+        }
+      }
+    }
+  }
+  return items;
+}
+
+function latestSubAgentTool(child?: Thread) {
+  if (!child) return "";
+  for (let i = child.messages.length - 1; i >= 0; i--) {
+    const parts = child.messages[i]?.parts ?? [];
+    for (let j = parts.length - 1; j >= 0; j--) {
+      const part = parts[j];
+      if (part?.type === "tool" && part.tool.status === "running") {
+        return part.tool.question ? "待确认" : part.tool.name;
+      }
+    }
+  }
+  return "";
+}
+
 function Composer({ assistant, thread }: { assistant: Assistant; thread: Thread }) {
   const models = useTextModels();
   const model = thread.modelId ? models.find(item => item.modelId === thread.modelId && item.providerId === thread.providerId) : models[0];
-  const authorization = useAuthorization(assistant, thread, model);
+  const approvalMode = normalizeApprovalMode(thread.approvalMode);
   const prompt = thread.draft ?? "";
   const enclosures = thread.enclosures ?? [];
   const files = useAttachments(assistant.projectId, enclosures, next => assistant.update(thread.file, { enclosures: next }),
-    authorization.enabled || thread.running || thread.preparing);
+    thread.running || thread.preparing);
   const editor = useContext(EditorContext);
   const ready = !!editor && !files.blocked && !thread.preparing && (prompt.trim() || enclosures.length);
   const submit = () => {
-    if (!authorization.enabled && !thread.running && model && ready) void assistant.send({
-      prompt, enclosures, providerId: model.providerId, modelId: model.modelId, thinkingLevel: thread.thinkingLevel,
+    if (!thread.running && model && ready) void assistant.send({
+      prompt,
+      enclosures,
+      providerId: model.providerId,
+      modelId: model.modelId,
+      thinkingLevel: thread.thinkingLevel,
+      approvalMode,
     });
   };
   return <section {...files.handlers} className="p-4 pt-1">
-    {thread.problem && <p role="alert" className="text-danger">{thread.problem}</p>}
+    {thread.problem && <p role="alert" className="mb-1 text-xs text-danger">{thread.problem}</p>}
+    {approvalMode === "autonomous" && <p className="mb-2 rounded-lg border border-[var(--warning-border)] bg-[var(--warning-surface)] px-2.5 py-1.5 text-xs text-muted">
+      自主模式：持续生成可能产生供应商费用，可随时切回「需审批」或停止；永久删除与私人分享仍须本人确认。
+    </p>}
     {thread.preparing ? <div className="flex items-center justify-between">
       <span role="status" className="text-xs text-muted">正在准备附件…</span>
       <Button variant="ghost" size="sm" onPress={assistant.cancelAttachments}>取消发送</Button>
-    </div> : <div className="mb-2 flex flex-wrap items-center justify-between text-xs text-muted">
+    </div> : <div className="mb-2 flex flex-wrap items-center gap-1.5 text-xs text-muted">
+      <ApprovalModePicker
+        mode={approvalMode}
+        disabled={thread.switchingMode || thread.preparing}
+        onChange={next => void assistant.setApprovalMode(thread.file, next)}
+      />
       <ModelPicker model={model} models={models} disabled={thread.running} choose={choice => assistant.update(thread.file, choice)} />
       {!thread.running && <SearchButton grant={thread.searchGrant}
         apply={searchGrant => assistant.update(thread.file, { searchGrant })} />}
-      {thread.running ? <span role="status">{thread.recovering || "正在回复…"}</span> : authorization.toggle}
+      {thread.running && <span role="status" className="ml-auto">{thread.recovering || "正在执行…"}</span>}
     </div>}
     {files.chips}
-    {authorization.controls}
     <Sender disabled={thread.preparing}
-      prefix={!thread.running && !authorization.enabled && !thread.preparing && <div className="flex">{files.buttons}</div>}
+      prefix={!thread.running && !thread.preparing && <div className="flex">{files.buttons}</div>}
       style={{ border: "1px solid var(--border)", background: "var(--background)" }}
       aria-label="消息" value={prompt} placeholder="给 TakeOne 发消息…" autoSize={{ minRows: 2, maxRows: 6 }}
       onChange={draft => assistant.update(thread.file, { draft })} onSubmit={submit}
-      suffix={authorization.enabled ? authorization.launch : thread.recovering ? false : thread.running
-        ? <Button isIconOnly aria-label="停止回复" onPress={() => assistant.stop(thread.file)}><Square size={15} /></Button>
+      suffix={thread.recovering ? false : thread.running
+        ? <Button size="sm" variant="secondary" aria-label="停止执行" onPress={() => void assistant.stop(thread.file)}>
+          <Square size={13} />停止
+        </Button>
         : <Button isIconOnly aria-label="发送消息" isDisabled={!model || !ready} onPress={submit}><ArrowUp size={17} /></Button>} />
   </section>;
 }
 
-export function Conversation({ assistant, close, tasks }: { assistant: Assistant; close: () => void; tasks: TaskQuery }) {
+export function Conversation({ assistant, close }: { assistant: Assistant; close: () => void }) {
   const { active, threads, busy, error } = useStore(assistant.store);
   const thread = threads[active];
+  const parentThread = thread.parentFile ? threads[thread.parentFile] : undefined;
+  const subQuestions = pendingSubAgentQuestions(thread, threads);
   return <XProvider theme={{ token: {
     colorPrimary: "var(--foreground)", colorText: "var(--foreground)", colorTextPlaceholder: "var(--muted)",
     colorBorder: "var(--border)", colorBgContainer: "var(--surface)", colorFillTertiary: "var(--default)",
   } }}>
     <header className="flex items-center gap-1 border-b border-border px-4 py-3">
       <h2 className="mr-auto truncate font-medium">{thread.name}</h2>
-      <Button variant="ghost" isDisabled={busy || thread.preparing} isIconOnly aria-label="新建对话" onPress={() => void assistant.select()}><Plus size={17} /></Button>
+      <span title="新建对话（审批模式将重置为「需审批」）">
+        <Button variant="ghost" isDisabled={busy || thread.preparing} isIconOnly aria-label="新建对话" onPress={() => void assistant.select()}><Plus size={17} /></Button>
+      </span>
       {!thread.preparing && <HistoryMenu assistant={assistant} />}
       <Button variant="ghost" isIconOnly aria-label="收起助手" onPress={close}><PanelRightClose size={17} /></Button>
     </header>
     {error && <p role="alert" className="m-3 text-danger">{error}<Button onPress={() => void assistant.start()}>重试</Button></p>}
     {busy ? <p role="status" className="p-4 text-muted">正在加载对话…</p> : <>
-      <TaskProgress projectId={assistant.projectId} tasks={tasks} />
       <Messages assistant={assistant} thread={thread} key={active} />
-      {!!thread.subAgents?.length && <nav aria-label="子助手进度" className="mx-4 flex max-h-24 flex-wrap gap-1 overflow-auto">
-        {thread.subAgents.map(agent => <Button size="sm" key={agent.file} variant="secondary"
-          aria-label={"查看子对话 " + agent.name} onPress={() => assistant.switchRelated(agent.file)}>
-          {agent.name} · {{
+      {!!subQuestions.length && <div className="mx-4 my-2 space-y-2">
+        {subQuestions.map(({ agentName, prompt }) => (
+          <Question key={prompt.callId} assistant={assistant} prompt={prompt} sessionFile={thread.file} subAgentName={agentName} />
+        ))}
+      </div>}
+      {!!thread.subAgents?.length && <nav aria-label="子助手进度" className="mx-4 mb-1 flex max-h-24 flex-wrap gap-1 overflow-auto">
+        {thread.subAgents.map(agent => {
+          const activeTool = agent.status === "running" ? latestSubAgentTool(threads[agent.file]) : "";
+          const statusLabel = {
             running: "执行中", completed: "已完成", cancelled: "已取消", error: "失败", limited: "受限", inputRequired: "待回答",
-          }[agent.status]}
-        </Button>)}
+          }[agent.status];
+          return <Button size="sm" key={agent.file} variant="secondary"
+            aria-label={"查看子对话 " + agent.name} onPress={() => assistant.switchRelated(agent.file)}>
+            {agent.name} · {statusLabel}{activeTool ? " · " + activeTool : ""}
+          </Button>;
+        })}
       </nav>}
       {thread.parentFile
-        ? <Button className="m-4" variant="secondary" onPress={() => assistant.switchRelated(thread.parentFile!)}>返回主对话</Button>
+        ? <div className="m-4 flex items-center gap-2">
+          <Button className="flex-1" variant="secondary" onPress={() => assistant.switchRelated(thread.parentFile!)}>返回主对话</Button>
+          {parentThread?.running && !parentThread.recovering && (
+            <Button variant="secondary" aria-label="停止执行" onPress={() => void assistant.stop(thread.parentFile!)}>
+              <Square size={13} />停止
+            </Button>
+          )}
+        </div>
         : <Composer key={"composer:" + active} assistant={assistant} thread={thread} />}
     </>}
   </XProvider>;
