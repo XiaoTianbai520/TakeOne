@@ -1,12 +1,15 @@
 package com.toonflow.server.agent.tools;
 
+import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 import java.util.regex.Pattern;
 
 /** 只解析本轮创作者下达的生成指令。无法区分说明文字和实际请求时，要求本人重新指明。 */
-record GenerationIntent(Set<String> types, Set<String> shotNumbers) {
-    static final GenerationIntent NONE = new GenerationIntent(Set.of(), Set.of());
+record GenerationIntent(List<Request> requests) {
+    private record Request(Set<String> types, Set<String> shotNumbers) {}
+    static final GenerationIntent NONE = new GenerationIntent(List.of());
     private static final Pattern SOURCE = Pattern.compile(
             "^(?:请)?(?:按|根据|参考|基于)[^，。！？；：\\n]{0,60}?(?:剧本|分镜脚本|小说|大纲)(?=生成|制作|创建|并|，|\\s)");
     private static final Pattern DISCUSSION = Pattern.compile(
@@ -28,24 +31,32 @@ record GenerationIntent(Set<String> types, Set<String> shotNumbers) {
     static GenerationIntent parse(String text, Set<String> previousTypes) {
         text = SOURCE.matcher(text.strip()).replaceFirst("");
         if (DISCUSSION.matcher(text).find()) return NONE;
-        var types = new HashSet<String>();
-        var numbers = new HashSet<String>();
-        var number = NUMBER.matcher(text);
-        while (number.find()) numbers.add(normalize(number.group(1) == null ? number.group(2) : number.group(1)));
+        var requests = new ArrayList<Request>();
+        var numbers = shotNumbers(text);
         for (var clause : text.split("[，,。；;！!\\n]")) {
             var action = ACTION.matcher(clause);
             if (!action.find()) continue;
             String request = clause.substring(action.start()).split("参考|使用|采用|(?i:\\b(?:using|with|from)\\b)", 2)[0];
+            var types = new HashSet<String>();
+            var specific = shotNumbers(clause);
             if (IMAGE.matcher(request).find()) types.add("image");
             if (VIDEO.matcher(request).find()) types.add("video");
             if (AUDIO.matcher(request).find()) types.add("audio");
-            if (types.isEmpty() && (request.contains("镜头") || !numbers.isEmpty())) types.addAll(Set.of("image", "video"));
+            if (types.isEmpty() && (request.contains("镜头") || !specific.isEmpty())) types.addAll(Set.of("image", "video"));
+            if (!types.isEmpty()) requests.add(new Request(Set.copyOf(types), specific.isEmpty() ? numbers : specific));
         }
-        if (types.isEmpty() && (RETRY.matcher(text).find()
+        if (requests.isEmpty() && !previousTypes.isEmpty() && (RETRY.matcher(text).find()
                 || text.matches("(?:请|继续|重新|再)*(?:委派生成|重试)[吧！!。 ]*"))) {
-            types.addAll(previousTypes);
+            requests.add(new Request(Set.copyOf(previousTypes), numbers));
         }
-        return new GenerationIntent(Set.copyOf(types), Set.copyOf(numbers));
+        return new GenerationIntent(List.copyOf(requests));
+    }
+
+    private static Set<String> shotNumbers(String text) {
+        var numbers = new HashSet<String>();
+        var number = NUMBER.matcher(text);
+        while (number.find()) numbers.add(normalize(number.group(1) == null ? number.group(2) : number.group(1)));
+        return Set.copyOf(numbers);
     }
 
     private static String normalize(String number) {
@@ -66,8 +77,10 @@ record GenerationIntent(Set<String> types, Set<String> shotNumbers) {
     }
 
     void require(String type, String shotNumber) {
-        if (!types.contains(type) || !shotNumbers.isEmpty() && !shotNumbers.contains(normalize(shotNumber))) {
-            throw new IllegalStateException("本轮未明确要求生成该类媒体或镜头，请先询问创作者");
+        for (var request : requests) {
+            if (request.types().contains(type) && (request.shotNumbers().isEmpty()
+                    || request.shotNumbers().contains(normalize(shotNumber)))) return;
         }
+        throw new IllegalStateException("本轮未明确要求生成该类媒体或镜头，请先询问创作者");
     }
 }

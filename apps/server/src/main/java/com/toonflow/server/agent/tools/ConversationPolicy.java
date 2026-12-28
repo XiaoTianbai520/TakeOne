@@ -84,7 +84,7 @@ public final class ConversationPolicy {
     public boolean autonomousGeneration() {
         requireExecution();
         if (!autonomous()) return false;
-        if (generation.types().isEmpty()) throw new IllegalStateException("本轮没有明确的生成指令，请先询问创作者");
+        if (generation.requests().isEmpty()) throw new IllegalStateException("本轮没有明确的生成指令，请先询问创作者");
         return true;
     }
 
