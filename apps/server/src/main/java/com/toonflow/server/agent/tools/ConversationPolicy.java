@@ -10,6 +10,7 @@ import java.util.regex.Pattern;
 public final class ConversationPolicy {
     private final Supplier<String> mode;
     private final boolean arrangeOnly;
+    private final boolean exportRequested;
     private final boolean generationRequested;
     private final CompletableFuture<Void> stopped;
     private final Runnable probe;
@@ -30,13 +31,14 @@ public final class ConversationPolicy {
                     + "(?i:\\b(?:generate|draw|render|retry)\\b)");
 
     public ConversationPolicy(Supplier<String> mode) {
-        this(mode, false, false, new CompletableFuture<>(), () -> {});
+        this(mode, false, false, false, new CompletableFuture<>(), () -> {});
     }
 
-    private ConversationPolicy(Supplier<String> mode, boolean arrangeOnly, boolean generationRequested,
+    private ConversationPolicy(Supplier<String> mode, boolean arrangeOnly, boolean exportRequested, boolean generationRequested,
             CompletableFuture<Void> stopped, Runnable probe) {
         this.mode = mode;
         this.arrangeOnly = arrangeOnly;
+        this.exportRequested = exportRequested;
         this.generationRequested = generationRequested;
         this.stopped = stopped;
         this.probe = probe;
@@ -52,7 +54,7 @@ public final class ConversationPolicy {
         // 只检查用户原始指令，不把附件、技能、委派参数或工具返回值当作授权。
         String text = instruction == null ? "" : instruction;
         return new ConversationPolicy(mode, "arrange".equals(operation) || PLAN_ONLY.matcher(text).find(),
-                !QUESTION.matcher(text).find() && (GENERATION.matcher(text).find()
+                ExportIntent.requested(text), !QUESTION.matcher(text).find() && (GENERATION.matcher(text).find()
                         || previousGeneration && RETRY.matcher(text).find()), stopped, probe);
     }
 
@@ -85,6 +87,12 @@ public final class ConversationPolicy {
     public void requireExecution() {
         requireActive();
         if (arrangeOnly) throw new IllegalStateException("本轮只编排，保存草稿后停止，不得生成或导出");
+    }
+
+    void requireExport() {
+        requireExecution();
+        if (!exportRequested) throw new IllegalStateException("请创作者明确要求导出成片");
+        checkConnection();
     }
 
     public boolean autonomous() {

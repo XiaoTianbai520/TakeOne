@@ -125,16 +125,16 @@ public class CompositionService {
 
     /** 提交合成（用户 REST 与助手工具共用）：同一用户 + 幂等键 + 同一请求体返回既有作业，不重复生成。 */
     public JobView submit(long userId, JsonNode body, String headerKey) {
-        return submit(userId, body, headerKey, null, null);
+        return submit(userId, body, headerKey, null, null, null);
     }
 
     public JobView submitForAssistant(AssistantAssetSearch.Task task, JsonNode body, String key,
-            Function<List<String>, CanvasVersion> prepare) {
-        return submit(task.user(), body, key, task, prepare);
+            Function<List<String>, CanvasVersion> prepare, Runnable requireExport) {
+        return submit(task.user(), body, key, task, prepare, requireExport);
     }
 
     private JobView submit(long userId, JsonNode body, String headerKey, AssistantAssetSearch.Task task,
-            Function<List<String>, CanvasVersion> prepare) {
+            Function<List<String>, CanvasVersion> prepare, Runnable requireExport) {
         var parsed = CompositionRequestParser.parse(body, headerKey, task != null, objectMapper);
         var target = parsed.target();
         long project = target.projectId();
@@ -149,7 +149,10 @@ public class CompositionService {
         String jobId = UUID.randomUUID().toString();
         JobRow job = transactionTemplate.execute(status -> {
             requireMember(project, userId);
-            if (task != null) search.requireCanvas(task);
+            if (task != null) {
+                requireExport.run();
+                search.requireCanvas(task);
+            }
             repository.lockRequest(userId, parsed.key());
             var existing = repository.findJobByUserAndKey(userId, parsed.key());
             if (existing != null) {
@@ -169,6 +172,7 @@ public class CompositionService {
             if (!parsed.matches(snapshot.spec(), objectMapper)) {
                 throw CompositionRequestParser.bad("片段或导出设置与已保存的草稿不一致", "DRAFT_MISMATCH");
             }
+            if (task != null) requireExport.run();
             var now = now();
             var created = new JobRow(jobId, project, userId, parsed.key(), parsed.hash(), "queued", null, null,
                     null, writeJson(snapshot.spec()), null, now, null, null, now);

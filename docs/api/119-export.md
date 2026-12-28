@@ -23,6 +23,31 @@
 - 响应丢失时原样重发同一请求和键，返回同一作业且 `replayed=true`。已提交的作业不要求画布仍停在提交版本。更改请求须用新键，主动再导出先读取当前版本。成员失权不再可查或重放。版本冲突或幂等键冲突返回 409。
 - 主助手和剪辑后期师用 `getVideoEditorDraft` 取得版本。仅在获准执行时调用 `composeVideo({editorId,expectedFileId,expectedRevision,name?,idempotencyKey?})`，使用当前绑定画布和同一套导出规则。可用 `getComposition({jobId})` 查询和 `cancelComposition({jobId})` 取消。不能提交原件标识、临时地址或任意时间轴。
 
+## 助手示例
+
+创作者明确要求导出后，主助手和剪辑后期师都可调用下列工具。只编排、只剪辑、解释如何导出、引用指令和其他任务重试均不能触发导出。未经授权、停止或失去画布访问权限时不能继续提交。
+
+```json
+{"editorId":"cut","expectedFileId":"canvas-id","expectedRevision":"9","name":"剪辑器 · 成片","idempotencyKey":"book-cut-2"}
+```
+
+提交后用 `getComposition({"jobId":"job-id"})` 查询。以下为解码后的成功响应片段。AgentScope 文本块仍编码为 JSON 字符串。交付定位到同一个视频节点，不创建独立项目文件。
+
+```json
+{"success":true,"jobId":"job-id","projectId":8,"status":"succeeded","replayed":false,"idempotencyKey":"book-cut-2","outputAssetId":"history-id",
+ "delivery":{"type":"canvasVideo","projectId":8,"path":"book.json","fileId":"canvas-id","revision":"11","nodeId":"video-id","exportedNodeId":"video-id","assetId":"history-id","mimeType":"video/mp4","durationMs":4000}}
+```
+
+助手错误分为请求被拒和已受理的作业失败。后一种可根据作业 ID 查询，均不创建可用成片。示例如下。
+
+```json
+{"success":false,"status":403,"errorCode":"EXPORT_NOT_AUTHORIZED","message":"本轮未获导出授权或对话已停止"}
+```
+
+```json
+{"success":true,"jobId":"job-id","projectId":8,"status":"failed","errorCode":"INVALID_MEDIA","errorMessage":"无法解析所选片段"}
+```
+
 ## 状态与交付
 
 `GET /api/compositions/{jobId}` 查询，`POST /api/compositions/{jobId}/cancel` 取消。状态为 `queued`、`running`、`succeeded`、`failed`、`cancelled`，取消与完成相遇时以返回终态为准。只有成功会交付。成功响应的关键字段如下。

@@ -1,0 +1,22 @@
+package com.toonflow.server.agent.tools;
+
+import java.util.regex.Pattern;
+
+/** 仅本轮用户的导出动作可以触发合成。对话中的引文、否定、问题或其他操作的重试不授权。 */
+final class ExportIntent {
+    private static final Pattern DISCUSSION = Pattern.compile(
+            "如何|为何|怎么|为什么|是否|解释|讲解|能否|能不能|可以吗|在哪|[？?吗]|否|取消|停止|暂停|暂缓|先别|别|不|禁止|无需|"
+                    + "只剪辑|只编排|仅剪辑|仅编排|提示词|引用|示例|举例|说明|教程|文案|脚本|分析|历史|记录|指令|[「『“‘《\u0060\"]|"
+                    + "(?i:\\b(?:how|what|why|explain|stop|cancel|never|without|no|not|don't|do not|only edit|example|prompt)\\b)");
+    private static final Pattern ACTION = Pattern.compile(
+            "(?:^|[，,。；;！!\\s]|然后|并|再|后|将|把)(?:请|麻烦|帮我|给我|帮忙|现在|直接|立即|自动|重新|继续|再|重试|执行)*+"
+                    + "(?:把|将)?(?:当前|这个|这份|这段|本次|该)?(?:剪辑器|草稿|时间轴|视频|成片|剪辑结果|片子)?"
+                    + "(?:导出(?!的|了|过|设置|参数|失败|按钮|格式|权限|状态|工具)|合成(?:一[份个段支部])?(?:视频|成片|影片|短片))"
+                    + "|(?i:\\b(?:export|render|compose)\\s+(?:the\\s+|this\\s+|a\\s+)?(?:current\\s+|final\\s+)?(?:movie|video|cut|timeline|edit)\\b)");
+
+    private ExportIntent() {}
+
+    static boolean requested(String text) {
+        return !DISCUSSION.matcher(text).find() && ACTION.matcher(text).find();
+    }
+}

@@ -1,9 +1,7 @@
 package com.toonflow.server.agent.tools;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.toonflow.server.common.BusinessException;
 import com.toonflow.server.service.composition.CompositionModels.CanvasVersion;
 import com.toonflow.server.service.composition.CompositionModels.JobView;
@@ -37,63 +35,41 @@ public class CompositionToolkit {
 
     @Tool(
             name = "composeVideo",
-            description = "把本项目已共享且获准选材的视频和可选音频合成为新的项目成片文件，消息内可直接打开、播放和下载。"
-                    + "clipsJson 为 JSON 数组，每项 {nodeId, startMs?, durationMs?}，用当前画布的视频节点按顺序拼接；"
-                    + "audioJson 为可选 JSON 数组 {nodeId, startMs?, durationMs?, volume?}，画布配音按顺序接续并替换原声。也可以使用已授权的项目共享 assetId，音轨全为共享 ID 时同时混音，两种音轨不可混用。不可使用私人上传原件；"
-                    + "outputJson 为可选 {format?: 'mp4'|'webm', width?, height?, fps?, videoBitrateKbps?, audioBitrateKbps?}，时长默认取全部视频之和，分辨率默认取首段素材；"
-                    + "durationMs 可选，限制成片总时长；idempotencyKey 可选，重试同一合成时传相同键可返回既有作业而不重复生成。返回作业 id、状态与成片素材摘要，可用 getComposition 查询进度。"
+            description = "仅在创作者明确要求导出时，将指定的剪辑草稿合成为独立画布视频和一条合成历史。"
+                    + "先用 getVideoEditorDraft 读取当前画布及版本，使用已保存的输入、时间轴和输出设置。"
+                    + "同一次请求重试要保留原版本和 idempotencyKey。通过 getComposition 查询结果。"
     )
     public String composeVideo(
-            @ToolParam(name = "clipsJson", description = "必填：视频片段 JSON 数组，每项含画布视频 nodeId 或共享素材 assetId 与可选 startMs/durationMs", required = true) String clipsJson,
-            @ToolParam(name = "projectId", description = "目标项目 ID；省略时使用当前对话绑定的项目", required = false) Long projectId,
-            @ToolParam(name = "audioJson", description = "可选：音频轨 JSON 数组，每项含画布音频 nodeId 或共享素材 assetId 与可选 startMs/durationMs/volume", required = false) String audioJson,
-            @ToolParam(name = "outputJson", description = "可选：输出参数 JSON 对象 {format,width,height,fps,videoBitrateKbps,audioBitrateKbps}", required = false) String outputJson,
-            @ToolParam(name = "name", description = "可选：成片素材名称（扩展名由格式决定）", required = false) String name,
-            @ToolParam(name = "durationMs", description = "可选：成片总时长上限（毫秒）", required = false) Long durationMs,
-            @ToolParam(name = "idempotencyKey", description = "可选：幂等键；相同用户使用相同键与相同请求重试会返回既有作业", required = false) String idempotencyKey
+            @ToolParam(name = "editorId", description = "本轮画布的剪辑器 ID", required = true) String editorId,
+            @ToolParam(name = "expectedFileId", description = "读取草稿时的画布文件 ID", required = true) String fileId,
+            @ToolParam(name = "expectedRevision", description = "读取草稿时的画布版本", required = true) String revision,
+            @ToolParam(name = "name", description = "成片名称", required = false) String name,
+            @ToolParam(name = "idempotencyKey", description = "重试同一次导出时复用原键", required = false) String key
     ) {
         try {
-            context.policy().requireExecution();
-            if (context.readOnly()) throw new BusinessException(403, "当前会话只读", null);
-            Long targetProject = projectId != null ? projectId : context.projectId();
-            if (targetProject == null) {
-                throw BusinessExceptionHolder.bad("缺少 projectId，且当前对话未绑定项目", "PROJECT_ID_REQUIRED");
+            requireExport();
+            if (context.projectId() == null || context.initialCanvasId() == null || context.canvasSession() == null) {
+                throw BusinessExceptionHolder.bad("请在当前画布中提交合成", "CANVAS_REQUIRED");
             }
-            ObjectNode body = objectMapper.createObjectNode();
-            body.put("projectId", targetProject);
-            JsonNode clips = parseJson(clipsJson, "clipsJson");
-            if (clips == null || !clips.isArray()) {
-                throw BusinessExceptionHolder.bad("clipsJson 必须是 JSON 数组", "CLIPS_REQUIRED");
-            }
-            body.set("clips", clips);
-            if (audioJson != null && !audioJson.isBlank()) {
-                JsonNode audio = parseJson(audioJson, "audioJson");
-                if (audio == null || !audio.isArray()) {
-                    throw BusinessExceptionHolder.bad("audioJson 必须是 JSON 数组", "INVALID_AUDIO");
-                }
-                body.set("audio", audio);
-            }
-            if (outputJson != null && !outputJson.isBlank()) {
-                JsonNode output = parseJson(outputJson, "outputJson");
-                if (output == null || !output.isObject()) {
-                    throw BusinessExceptionHolder.bad("outputJson 必须是 JSON 对象", "INVALID_OUTPUT");
-                }
-                body.set("output", output);
-            }
-            if (name != null && !name.isBlank()) {
-                body.put("name", name.trim());
-            }
-            if (durationMs != null) {
-                body.put("durationMs", durationMs);
-            }
-            String key = resolveIdempotencyKey(idempotencyKey);
-            JobView view = compositionService.submitForAssistant(context.searchTask(), body, key, this::prepareCanvas);
+            var body = objectMapper.createObjectNode().put("projectId", context.projectId())
+                    .put("canvasPath", context.initialCanvasId()).put("canvasFileId", fileId)
+                    .put("canvasRevision", revision).put("editorNodeId", editorId)
+                    .put("name", name == null || name.isBlank() ? "成片" : name);
+            JobView view = compositionService.submitForAssistant(context.searchTask(), body,
+                    resolveIdempotencyKey(key), this::prepareCanvas, this::requireExport);
             return toJson(success(view));
         } catch (BusinessException exception) {
             return toJson(failure(exception));
-        } catch (IllegalArgumentException exception) {
-            return toJson(errorMap(400, "INVALID_REQUEST", exception.getMessage()));
         }
+    }
+
+    private void requireExport() {
+        try {
+            context.policy().requireExport();
+        } catch (IllegalStateException stopped) {
+            throw new BusinessException(403, "本轮未获导出授权或对话已停止", Map.of("code", "EXPORT_NOT_AUTHORIZED"));
+        }
+        if (context.readOnly()) throw new BusinessException(403, "当前会话只读", Map.of("code", "READ_ONLY"));
     }
 
     @Tool(
@@ -118,6 +94,7 @@ public class CompositionToolkit {
             @ToolParam(name = "jobId", description = "必填：要取消的合成作业 ID", required = true) String jobId
     ) {
         try {
+            context.policy().requireActive();
             if (context.readOnly()) throw new BusinessException(403, "当前会话只读", null);
             currentJob(jobId);
             return toJson(success(compositionService.cancel(context.userId(), jobId)));
@@ -144,17 +121,6 @@ public class CompositionToolkit {
             throw new BusinessException(404, "合成作业不存在", Map.of("code", "JOB_NOT_FOUND"));
         }
         return job;
-    }
-
-    private JsonNode parseJson(String raw, String field) {
-        if (raw == null || raw.isBlank()) {
-            return null;
-        }
-        try {
-            return objectMapper.readTree(raw);
-        } catch (JsonProcessingException exception) {
-            throw new IllegalArgumentException(field + " 不是合法的 JSON");
-        }
     }
 
     private String resolveIdempotencyKey(String explicit) {
