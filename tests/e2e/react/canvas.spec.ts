@@ -344,13 +344,12 @@ test("画布剪辑器入口、待产出连线等待输入、非法端口拦截�
   let submissions = 0;
   page.on("request", req => { if (req.method() === "POST" && req.url().endsWith("/api/ai/media/tasks")) submissions++; });
   await files.open();
-  // 在三个独立的空白位置添加节点，避免双击到默认位于画布中央的图片节点。
-  await page.mouse.dblclick(280, 320);
-  await item(page, "图片生成").click();
-  await page.mouse.dblclick(620, 320);
-  await item(page, "视频生成").click();
-  await page.mouse.dblclick(960, 320);
-  await item(page, "剪辑器").click();
+  // 等画布可操作后在三个独立的空白位置添加节点，避免双击到默认居中的图片节点。
+  const canvas = page.getByRole("application", { name: "画布" });
+  for (const [x, y, name] of [[280, 240, "图片生成"], [620, 335, "视频生成"], [960, 250, "剪辑器"]] as const) {
+    await canvas.dblclick({ position: { x, y } });
+    await item(page, name).click();
+  }
 
   const imgOut = (await page.getByLabel("图片生成输出", { exact: true }).boundingBox())!;
   const vidIn = (await page.getByLabel("视频生成输入", { exact: true }).boundingBox())!;

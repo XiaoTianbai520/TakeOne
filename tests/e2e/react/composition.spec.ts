@@ -393,338 +393,138 @@ test("全屏剪辑器多轨编辑、音画联动、双剪辑器选材、版本�
   expect(afterPick.edges.filter((e: { target: string }) => e.target === "editor-1")).toHaveLength(3);
 });
 
-test("导出 60s 与 45s 成片及重试去重、生成历史合成详情、独立跳转隐藏、复用提示词与撤权隔离 (#120)", async ({ page, browser }) => {
-  test.setTimeout(120000);
+test("导出 60s 与 45s 成片及重试去重、生成历史合成详情、复用提示词与项目隔离 (#120)", async ({ page, browser }) => {
+  test.setTimeout(180_000);
   await page.setViewportSize({ width: 1280, height: 720 });
   await configuredMember(page, "export_owner_120");
   const projectId = (await (await page.request.post("/api/workspaces/projects", {
     data: { name: "成片导出与复用验收" },
   })).json()).data.id as number;
-  const canvasPath = "成片测试.json";
-
-  const makeClip = (color: string, seconds: number) => execFileSync("ffmpeg", [
-    "-loglevel", "error", "-f", "lavfi", "-i", `color=c=${color}:size=160x90:rate=15`,
-    "-t", String(seconds), "-c:v", "libx264", "-movflags", "+frag_keyframe+empty_moov", "-f", "mp4", "pipe:1",
-  ]);
-  const videoFixture = await uploadFixture(page, projectId, "开场素材.mp4", makeClip("blue", 6), "video/mp4");
-  const [nSrc] = await placeFixtures(page, projectId, canvasPath, [videoFixture], true);
-
-  const read = async () => (await (await page.request.get("/api/workspaces/files/read", {
-    params: { projectId, path: canvasPath, snapshot: true },
-  })).json()).data;
-  const write = async (doc: object, expectedRevision: string) => expect(await page.request.put("/api/workspaces/files/write", {
-    params: { projectId, path: canvasPath, expectedRevision },
-    data: Buffer.from(JSON.stringify(doc)),
-    headers: { "Content-Type": "application/octet-stream" },
-  })).toBeOK();
-
+  const path = "成片测试.json";
+  const history = "/api/asset-library/generation-history";
+  const jobs = "/api/compositions";
+  const read = async () => {
+    const response = await page.request.get("/api/workspaces/files/read", { params: { projectId, path, snapshot: true } });
+    expect(response.status()).toBe(200);
+    return (await response.json()).data;
+  };
+  const clips = [];
+  for (const color of ["blue", "red"]) {
+    const bytes = execFileSync("ffmpeg", [
+      "-loglevel", "error", "-f", "lavfi", "-i", `color=c=${color}:size=160x90:rate=24`, "-t", "30",
+      "-c:v", "libx264", "-bf", "0", "-movflags", "+frag_keyframe+empty_moov", "-f", "mp4", "pipe:1",
+    ]);
+    clips.push(await uploadFixture(page, projectId, color + ".mp4", bytes, "video/mp4"));
+  }
+  const sources = await placeFixtures(page, projectId, path, clips, true);
   const snap = await read();
   const doc = JSON.parse(snap.text);
-  const srcNode = doc.nodes.find((n: { id: string }) => n.id === nSrc);
-  const srcUrl = srcNode.data.outputs.video.value.url;
-  doc.nodes.push(
-    {
-      id: "ed-export",
-      type: "videoEditorNode",
-      position: { x: 420, y: 120 },
-      data: {
-        label: "第一集剪辑器",
-        draftInitialized: true,
-        exportSettings: { resolution: "1080P", fps: 24, format: "mp4" },
-        videoClips: [
-          {
-            id: "vc-main",
-            sourceNodeId: nSrc,
-            sourceName: "开场素材",
-            adoptedVersion: 1,
-            adoptedOutputUrl: srcUrl,
-            adoptedMimeType: "video/mp4",
-            trimStartSec: 0,
-            trimEndSec: 6,
-            sourceDurationSec: 6,
-            volume: 100,
-            muted: false,
-          },
-        ],
-        audioClips: [],
-        subtitles: [{ id: "sub-1", text: "第一集字幕", startTimeSec: 0, durationSec: 3, offsetFromLinkedSec: 0, linkedClipId: "vc-main" }],
-      },
-    },
-    {
-      id: "ed-next",
-      type: "videoEditorNode",
-      position: { x: 420, y: 520 },
-      data: { label: "第二集剪辑器" },
-    },
-  );
-  doc.edges.push({ id: "e-src-ed", source: nSrc, target: "ed-export", sourceHandle: "video", targetHandle: "in" });
-  await write(doc, snap.revision);
-
-  // 使用受控路由验证 60s 导出、失败重试幂等键复用与 45s 第二次导出，以及合成历史/详情与深浅主题展示
-  const submittedKeys: string[] = [];
-  let composeAttempt = 0;
-  const historyItems: Array<Record<string, unknown>> = [];
-  const detailsById = new Map<string, Record<string, unknown>>();
-
-  await page.route("**/api/compositions", async route => {
-    if (route.request().method() !== "POST") return route.continue();
-    composeAttempt += 1;
-    const body = route.request().postDataJSON() as { idempotencyKey: string };
-    const headerKey = route.request().headers()["idempotency-key"];
-    expect(headerKey).toBe(body.idempotencyKey);
-    submittedKeys.push(body.idempotencyKey);
-
-    if (composeAttempt === 1) {
-      const latest = await read();
-      const latestDoc = JSON.parse(latest.text);
-      latestDoc.nodes.push({
-        id: "node-composed-60s",
-        type: "videoNode",
-        position: { x: 840, y: 120 },
-        data: {
-          label: "第一集剪辑器 · 成片",
-          origin: "composed",
-          composedFromEditorId: "ed-export",
-          exportJobId: "job-60s",
-          outputs: { video: { dataType: "VIDEO", value: { url: srcUrl, mimeType: "video/mp4", durationMs: 60000 } } },
-        },
-      });
-      await write(latestDoc, latest.revision);
-      const afterWrite = await read();
-      const item = {
-        id: "comp-60s",
-        version: 1,
-        projectId,
-        projectName: "成片导出与复用验收",
-        creator: "export_owner_120",
-        assistant: false,
-        generatedAt: "2026-06-12T10:00:00Z",
-        exportedAt: "2026-06-12T10:00:00Z",
-        displayName: "第一集剪辑器 · 成片",
-        mediaType: "video",
-        mimeType: "video/mp4",
-        durationMs: 60000,
-        width: 1920,
-        height: 1080,
-        fps: 24,
-        format: "mp4",
-        sizeBytes: 102400,
-        hasThumbnail: false,
-        origin: "composed",
-      };
-      historyItems.unshift(item);
-      detailsById.set(item.id, {
-        ...item,
-        originalPrompt: null,
-        modelLabel: null,
-        parameters: {},
-        mentions: null,
-        references: [],
-        canRestore: false,
-        canDelete: true,
-        canvasPath,
-        canvasFileId: snap.fileId,
-        exportedNodeId: "node-composed-60s",
-        sourceEditorNodeId: "ed-export",
-        canLocateOnCanvas: true,
-        canOpenEditor: true,
-      });
-      return route.fulfill({
-        json: {
-          code: 200,
-          data: {
-            id: "job-60s",
-            projectId,
-            status: "succeeded",
-            idempotencyKey: body.idempotencyKey,
-            outputAssetId: "comp-60s",
-            result: {
-              assetId: "comp-60s",
-              exportedNodeId: "node-composed-60s",
-              canvasPath,
-              canvasFileId: snap.fileId,
-              canvasRevision: afterWrite.revision,
-              durationMs: 60000,
-              width: 1920,
-              height: 1080,
-              fps: 24,
-              format: "mp4",
-            },
-          },
-        },
-      });
-    }
-    if (composeAttempt === 2) {
-      return route.fulfill({
-        json: {
-          code: 200,
-          data: { id: "job-45s", projectId, status: "failed", errorMessage: "模拟网络中断" },
-        },
-      });
-    }
-    const latest45 = await read();
-    const latestDoc45 = JSON.parse(latest45.text);
-    if (!latestDoc45.nodes.some((n: { id: string }) => n.id === "node-composed-45s")) {
-      latestDoc45.nodes.push({
-        id: "node-composed-45s",
-        type: "videoNode",
-        position: { x: 840, y: 400 },
-        data: {
-          label: "第一集剪辑器 · 成片 1",
-          origin: "composed",
-          composedFromEditorId: "ed-export",
-          exportJobId: "job-45s",
-          outputs: { video: { dataType: "VIDEO", value: { url: srcUrl, mimeType: "video/mp4", durationMs: 45000 } } },
-        },
-      });
-      await write(latestDoc45, latest45.revision);
-    }
-    const afterWrite45 = await read();
-    const item45 = {
-      id: "comp-45s",
-      version: 1,
-      projectId,
-      projectName: "成片导出与复用验收",
-      creator: "export_owner_120",
-      assistant: false,
-      generatedAt: "2026-06-12T10:05:00Z",
-      exportedAt: "2026-06-12T10:05:00Z",
-      displayName: "第一集剪辑器 · 成片 1",
-      mediaType: "video",
-      mimeType: "video/mp4",
-      durationMs: 45000,
-      width: 1920,
-      height: 1080,
-      fps: 24,
-      format: "mp4",
-      sizeBytes: 81920,
-      hasThumbnail: false,
-      origin: "composed",
+  doc.viewport = { x: 0, y: 0, zoom: 0.75 };
+  const videoClips = sources.map((sourceNodeId, i) => {
+    const node = doc.nodes.find((n: { id: string }) => n.id === sourceNodeId);
+    node.data.label = i === 0 ? "开场" : "尾声";
+    node.position = { x: 50, y: 40 + i * 380 };
+    doc.edges.push({ id: "e" + i, source: sourceNodeId, target: "ed-export", sourceHandle: "video", targetHandle: "in" });
+    return {
+      id: "v" + i, sourceNodeId, sourceName: node.data.label, adoptedVersion: 1, adoptedMimeType: "video/mp4",
+      adoptedOutputUrl: node.data.outputs.video.value.url, trimStartSec: 0, trimEndSec: 30, sourceDurationSec: 30,
+      volume: 100, muted: false,
     };
-    if (!detailsById.has(item45.id)) {
-      historyItems.unshift(item45);
-      detailsById.set(item45.id, {
-        ...item45,
-        originalPrompt: null,
-        modelLabel: null,
-        parameters: {},
-        mentions: null,
-        references: [],
-        canRestore: false,
-        canDelete: true,
-        canvasPath,
-        canvasFileId: snap.fileId,
-        exportedNodeId: "node-composed-45s",
-        sourceEditorNodeId: "ed-export",
-        canLocateOnCanvas: true,
-        canOpenEditor: true,
-      });
-    }
-    return route.fulfill({
-      json: {
-        code: 200,
-        data: {
-          id: "job-45s",
-          projectId,
-          status: "succeeded",
-          idempotencyKey: body.idempotencyKey,
-          outputAssetId: "comp-45s",
-          replayed: true,
-          result: {
-            assetId: "comp-45s",
-            exportedNodeId: "node-composed-45s",
-            canvasPath,
-            canvasFileId: snap.fileId,
-            canvasRevision: afterWrite45.revision,
-            durationMs: 45000,
-            width: 1920,
-            height: 1080,
-            fps: 24,
-            format: "mp4",
-          },
-        },
-      },
-    });
   });
-
-  await page.route("**/api/asset-library/generation-history**", async route => {
-    const url = new URL(route.request().url());
-    const match = url.pathname.match(/\/generation-history\/([^/]+)$/);
-    if (match && detailsById.has(match[1])) {
-      return route.fulfill({ json: { code: 200, data: detailsById.get(match[1]) } });
-    }
-    if (url.pathname.endsWith("/generation-history")) {
-      return route.fulfill({
-        json: { code: 200, data: { items: historyItems, total: historyItems.length, page: 0, size: 36 } },
-      });
-    }
-    return route.continue();
+  doc.nodes.push({
+    id: "ed-export", type: "videoEditorNode", position: { x: 440, y: 40 },
+    data: {
+      label: "第一集剪辑器", draftInitialized: true, videoClips, audioClips: [],
+      audioTracks: [{ id: "voice", name: "对白", kind: "voice" }],
+      subtitles: [{ id: "sub-1", text: "第一集字幕", startTimeSec: 0, durationSec: 3, offsetFromLinkedSec: 0, linkedClipId: "v0" }],
+      exportSettings: { resolution: "1080P", fps: 24, format: "mp4" },
+    },
   });
+  await expect(await page.request.put("/api/workspaces/files/write", {
+    params: { projectId, path, expectedFileId: snap.fileId, expectedRevision: snap.revision },
+    data: Buffer.from(JSON.stringify(doc)), headers: { "Content-Type": "application/octet-stream" },
+  })).toBeOK();
 
-  const mediaBytes = makeClip("blue", 2);
-  await page.route("**/api/asset-library/assets/comp-*/**", async route => {
-    return route.fulfill({ status: 200, contentType: "video/mp4", body: mediaBytes });
-  });
+  await page.goto("/#/workspace?projectId=" + projectId);
+  await page.getByRole("button", { name: "打开剪辑器", exact: true }).click();
+  const modal = page.getByRole("dialog", { name: "第一集剪辑器 · 全屏剪辑工作区" });
+  const button = (name: string) => modal.getByRole("button", { name, exact: true });
+  const submit = async (name: string) => {
+    const response = page.waitForResponse(r => new URL(r.url()).pathname === jobs && r.request().method() === "POST");
+    await button(name).click();
+    const receipt = await response;
+    expect(receipt.status()).toBe(200);
+    await expect(button("查看画布成片")).toBeVisible({ timeout: 60_000 });
+    return { request: receipt.request(), job: (await receipt.json()).data };
+  };
+  const first = await submit("导出成片到画布");
+  expect(first.request.postDataJSON().durationMs).toBe(60_000);
+  await button("视频片段 尾声").click();
+  const trim = modal.getByRole("slider", { name: "出点裁剪" });
+  for (let i = 0; i < 5; i++) await trim.press("PageDown");
+  await expect(modal).toContainText("草稿 0:45");
 
+  // 让服务器真正接单，只丢弃回包。等作业已交付再重放，确保重试不会基于新画布另建作业。
+  let acceptedId = "";
+  await page.route("**/api/compositions", async route => {
+    const receipt = await route.fetch();
+    expect(receipt.status()).toBe(200);
+    acceptedId = (await receipt.json()).data.id;
+    await route.abort("connectionreset");
+  }, { times: 1 });
+  const lost = page.waitForRequest(r => new URL(r.url()).pathname === jobs && r.method() === "POST");
+  await button("导出成片到画布").click();
+  const original = await lost;
+  const payload = original.postDataJSON();
+  expect(payload.durationMs).toBe(45_000);
+  expect(payload.idempotencyKey).not.toBe(first.request.postDataJSON().idempotencyKey);
+  expect(await original.headerValue("idempotency-key")).toBe(payload.idempotencyKey);
+  const alert = modal.getByRole("alert", { name: "导出结果待确认" });
+  await expect(alert).toContainText("暂时无法确认导出结果");
+  expect(acceptedId).toBeTruthy();
+  expect(acceptedId).not.toBe(first.job.id);
+  await expect.poll(async () => {
+    const response = await page.request.get(jobs + "/" + acceptedId);
+    return (await response.json()).data.status;
+  }, { timeout: 60_000 }).toBe("succeeded");
+  await expect(alert).not.toContainText(/导出失败|未新增/);
+  await expect(button("导出成片到画布")).toBeDisabled();
+  const replay = await submit("重试导出");
+  expect(replay.request.postDataJSON()).toEqual(payload);
+  expect(await replay.request.headerValue("idempotency-key")).toBe(payload.idempotencyKey);
+  expect(replay.job).toMatchObject({ id: acceptedId, replayed: true, status: "succeeded" });
+  const nodes = JSON.parse((await read()).text).nodes.filter((n: { data: { origin?: string } }) => n.data.origin === "composed");
+  expect(nodes).toHaveLength(2);
+  const second = nodes.find((n: { id: string }) => n.id === replay.job.result.exportedNodeId);
+  expect(second.data.exportJobId).toBe(acceptedId);
+  const listed = await page.request.get(history, { params: { projectId, mediaType: "video", origin: "composed" } });
+  expect((await listed.json()).data).toMatchObject({ total: 2, items: [
+    { id: replay.job.result.assetId, durationMs: 45_000 }, { durationMs: 60_000 },
+  ] });
+
+  await button("查看画布成片").click();
+  const panel = page.getByRole("region", { name: second.data.label + " 视频提示词面板", exact: true });
+  const prompt = panel.getByRole("textbox", { name: "视频提示词", exact: true });
+  await expect(prompt).toHaveValue("");
+  await prompt.fill("基于成片续写下一镜头");
+  await expect(page.getByText("已保存", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "素材库", exact: true }).click();
+  const library = page.getByRole("dialog", { name: "素材库", exact: true });
+  await library.getByRole("button", { name: "生成历史", exact: true }).click();
+  await library.getByRole("button", { name: "视频", exact: true }).click();
+  await expect(library.getByLabel("来源：合成")).toHaveCount(2);
+  await library.getByRole("button", { name: /^查看 第一集剪辑器/ }).filter({ has: page.getByText("1:00", { exact: true }) }).click();
+  const detail = page.getByRole("dialog", { name: "生成详情", exact: true });
+  for (const field of ["1920 × 1080", "24 fps", "MP4"]) await expect(detail).toContainText(field);
+  await expect(detail).not.toContainText("原始提示词");
+  await expect(detail.getByRole("button", { name: "去画布编辑", exact: true })).toHaveCount(0);
+  await expect(detail.getByRole("button", { name: "定位到画布", exact: true })).toBeVisible();
+  await detail.getByRole("button", { name: "打开剪辑器", exact: true }).click();
+  await expect(modal).toContainText("草稿 0:45");
   const other = await browser.newPage();
   try {
-    await page.goto("/#/workspace?projectId=" + projectId);
-    const editorCard = page.getByLabel("第一集剪辑器", { exact: true });
-    await expect(editorCard).toBeVisible();
-    await editorCard.getByRole("button", { name: "打开剪辑器", exact: true }).click();
-    const modal = page.getByRole("dialog", { name: "第一集剪辑器 · 全屏剪辑工作区" });
-    await expect(modal).toBeVisible();
-
-    // 1. 第一次导出（60s）
-    await modal.getByRole("button", { name: "导出成片到画布", exact: true }).click();
-    await expect(modal.getByRole("button", { name: "查看画布成片", exact: true })).toBeVisible();
-
-    // 2. 第二次导出（失败 -> 重试复用同一 Idempotency-Key）
-    await modal.getByRole("button", { name: "导出成片到画布", exact: true }).click();
-    await expect(modal.getByRole("alert")).toContainText("模拟网络中断");
-    await modal.getByRole("button", { name: "重试导出", exact: true }).click();
-    await expect(modal.getByRole("button", { name: "查看画布成片", exact: true })).toBeVisible();
-    expect(submittedKeys).toHaveLength(3);
-    expect(submittedKeys[1]).not.toBe(submittedKeys[0]);
-    expect(submittedKeys[2]).toBe(submittedKeys[1]);
-
-    // 返回画布核对新增 2 个独立合成视频节点
-    await modal.getByRole("button", { name: "返回画布", exact: true }).click();
-    await expect(page.getByLabel(/^第一集剪辑器 · 成片/)).toHaveCount(2);
-
-    // 3. 在生成历史 → 视频查看「合成」徽章与成片详情（不含模型/提示词/恢复草稿）
-    await page.getByRole("button", { name: "素材库", exact: true }).click();
-    const library = page.getByRole("dialog", { name: "素材库", exact: true });
-    await library.getByRole("button", { name: "生成历史", exact: true }).click();
-    await library.getByRole("button", { name: "视频", exact: true }).click();
-    await expect(library.getByLabel("来源：合成")).toHaveCount(2);
-
-    await library.getByRole("button", { name: "查看 第一集剪辑器 · 成片", exact: true }).click();
-    const detail = page.getByRole("dialog", { name: "生成详情", exact: true });
-    await expect(detail).toContainText("1920 × 1080");
-    await expect(detail).toContainText("24 fps");
-    await expect(detail).toContainText("MP4");
-    await expect(detail).not.toContainText("原始提示词");
-    await expect(detail.getByRole("button", { name: "去画布编辑", exact: true })).toHaveCount(0);
-    await expect(detail.getByRole("button", { name: "定位到画布", exact: true })).toBeVisible();
-    await expect(detail.getByRole("button", { name: "打开剪辑器", exact: true })).toBeVisible();
-
-    // 4. 点击「打开剪辑器」直接回到原剪辑器当前草稿
-    await detail.getByRole("button", { name: "打开剪辑器", exact: true }).click();
-    await expect(page.getByRole("dialog", { name: "第一集剪辑器 · 全屏剪辑工作区" })).toBeVisible();
-    await page.getByRole("button", { name: "返回画布", exact: true }).click();
-
-    // 5. 选中直接导出的成片节点，验证标准生成提示词面板（含「合成」、空提示词、无自动提交）
-    const exportedNode = page.getByLabel("第一集剪辑器 · 成片 1", { exact: true });
-    await exportedNode.click();
-    const promptBox = page.getByLabel("视频提示词");
-    await expect(promptBox).toBeVisible();
-    await expect(promptBox).toHaveValue("");
-    await promptBox.fill("基于成片续写下一镜头");
-
-    // 6. 撤权成员访问项目生成历史返回 403/404，不影响个人已保存副本
     await configuredMember(other, "export_revoked_120");
-    expect((await other.request.get("/api/asset-library/generation-history", { params: { projectId } })).status()).toBe(403);
+    expect((await other.request.get(history, { params: { projectId } })).status()).toBe(403);
   } finally {
     await other.close();
   }
