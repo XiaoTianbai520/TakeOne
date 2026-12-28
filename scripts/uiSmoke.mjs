@@ -61,7 +61,6 @@ async function verifyTheme(browser, baseUrl, theme, width) {
     "/api/workspaces/files/list": { entries: [file], empty: false },
     "/api/workspaces/files/read": { fileId: file.id, text: canvas, revision: file.revision, encoding: "utf-8" },
     "/api/agent/list": [],
-    "/api/agent/tasks": [],
     "/api/ai/media/models": [],
     "/api/asset-library/my-uploads": { items: [], page: 0, size: 36, total: 0 },
     "/api/asset-library/generation-history": { items: [], page: 0, size: 36, total: 0 },
@@ -123,6 +122,8 @@ async function verifyTheme(browser, baseUrl, theme, width) {
     const assistant = page.getByRole("complementary", {name: "AI 对话"});
     for (const panel of [manager, assistant]) await expect(panel).toBeInViewport({ratio: 1});
     await expect(button("发送消息")).toBeVisible();
+    await expect(button("切换审批模式")).toContainText("需审批");
+    await expect(page.getByRole("region", { name: "自主任务" })).toHaveCount(0);
     await button("定位 车站外景").click();
     await expect(viewport.locator(".react-flow__node")).toBeInViewport({ratio: 1});
     await expect(page.getByText("已保存", {exact: true})).toBeVisible();

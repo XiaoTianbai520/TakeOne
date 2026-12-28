@@ -1,15 +1,17 @@
 import { createServer } from "node:http";
 import { expect, test } from "@playwright/test";
-import { placeFixtures, uploadFixture } from "./placement";
 import { configuredMember } from "./account";
+import { switchApprovalMode } from "./modelInput";
+import { placeFixtures, uploadFixture } from "./placement";
 
-test("自主任务在关闭浏览器会话后继续，重开可看结果并停止后续调用", async ({ browser }) => {
-  test.setTimeout(100000);
+const pixel = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+
+test("对话内审批切换跨消息保留、新对话复位，停止与关页阻断后续步骤且重开仅恢复已提交项", async ({ browser }) => {
+  test.setTimeout(120000);
   const sent: string[] = [];
   const releases: (() => void)[] = [];
   let chats = 0;
-  let invalid = false;
-  const availableTools = new Set<string>();
+  let batchMode: "three" | "single" = "three";
   const model = createServer(async (req, res) => {
     let raw = "";
     req.setEncoding("utf8");
@@ -19,18 +21,22 @@ test("自主任务在关闭浏览器会话后继续，重开可看结果并停�
       sent.push(body.prompt);
       await new Promise<void>(resolve => releases.push(resolve));
       res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ images: ["iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="] }));
+      res.end(JSON.stringify({ images: [pixel] }));
       return;
     }
     chats++;
-    for (const tool of body.tools ?? []) availableTools.add(tool.function.name);
-    const shots = invalid ? [{ mediaType: "image", providerId: "ink", modelId: "missing", prompt: "未配置" }]
-      : ["月台", "站牌", "末班车"].map(prompt => ({ mediaType: "image", providerId: "ink", modelId: "v1", prompt }));
+    const prompts = batchMode === "three" ? ["月台", "站牌", "末班车"] : ["雨巷"];
+    const shots = prompts.map(prompt => ({ mediaType: "image", providerId: "ink", modelId: "v1", prompt }));
     const invoke = body.messages.at(-1).role === "user";
-    const tool = { index: 0, id: "series", type: "function", function: { name: "generateMediaBatch", arguments: JSON.stringify({ shots }) } };
+    const tool = {
+      index: 0,
+      id: "series_" + chats,
+      type: "function",
+      function: { name: "generateMediaBatch", arguments: JSON.stringify({ shots }) },
+    };
     res.writeHead(200, { "Content-Type": "text/event-stream" });
     for (const choice of [
-      { delta: { role: "assistant", ...(invoke ? { tool_calls: [tool] } : { content: "已处理" }) }, finish_reason: null },
+      { delta: { role: "assistant", ...(invoke ? { tool_calls: [tool] } : { content: "本轮完成" }) }, finish_reason: null },
       { delta: {}, finish_reason: invoke ? "tool_calls" : "stop" },
     ]) res.write("data: " + JSON.stringify({
       id: "chatcmpl-series", object: "chat.completion.chunk", created: Math.floor(Date.now() / 1000),
@@ -40,11 +46,13 @@ test("自主任务在关闭浏览器会话后继续，重开可看结果并停�
   });
   await new Promise<void>(resolve => model.listen(0, "127.0.0.1", resolve));
   let page = await browser.newPage();
+  const peer = await browser.newPage();
   try {
     const address = model.address();
     if (!address || typeof address === "string") throw new Error("测试模型启动失败");
     const baseUrl = "http://127.0.0.1:" + address.port;
-    const { username, password } = await configuredMember(page, "creator_auto_103");
+    const { username, password } = await configuredMember(page, "creator_approval_114");
+    const colleague = await configuredMember(peer, "creator_peer_114");
     await expect(await page.request.put("/api/settings/save", { data: { settings: { providers: [{
       id: "local", label: "测试模型", protocol: "openai-completions", apiUrl: baseUrl + "/v1",
       apiKey: "local-only", enabled: true, models: [{ id: "studio", label: "测试助手" }],
@@ -55,86 +63,98 @@ test("自主任务在关闭浏览器会话后继续，重开可看结果并停�
       models: [{ id: "v1", label: "绘图", type: "image", mode: ["text"] }],
     });
     await expect(await page.request.post("/api/providers/media/add", { data: { source } })).toBeOK();
-    const response = await page.request.post("/api/workspaces/projects", { data: { name: "自主分镜" } });
-    const projectId = (await response.json()).data.id;
+    const response = await page.request.post("/api/workspaces/projects", { data: { name: "对话审批分镜" } });
+    const projectId = (await response.json()).data.id as number;
+    await expect(await page.request.post("/api/workspaces/projects/" + projectId + "/members", {
+      data: { username: colleague.username },
+    })).toBeOK();
     const path = "镜头.json";
     await placeFixtures(page, projectId, path, [await uploadFixture(page, projectId)], true);
     const url = "/#/workspace?projectId=" + projectId;
     const button = (name: string) => page.getByRole("button", { name, exact: true });
+
+    // 旧独立自主任务接口已按 ADR 0013 移除。
+    expect((await page.request.get("/api/agent/tasks", { params: { projectId } })).status()).toBeGreaterThanOrEqual(400);
+
     await page.setViewportSize({ width: 1280, height: 720 });
     await page.goto(url);
     await button("打开助手").click();
-    await page.getByRole("textbox", { name: "消息", exact: true }).fill("私人指令，创建三个镜头");
-    await button("自主模式").click();
-    await page.getByLabel("图片次数").fill("3");
-    await page.getByRole("checkbox", { name: "音频不限" }).press("Space");
-    await expect(page.getByRole("checkbox", { name: "音频不限" })).toBeChecked();
-    await expect(button("启动自主任务")).toBeInViewport();
-    await page.screenshot({ path: ".tmp/authorization103.png" });
-    const submitted = page.waitForResponse(r => r.url().endsWith("/api/agent/tasks") && r.request().method() === "POST");
-    await button("启动自主任务").click();
-    const accepted = await submitted;
-    expect(accepted.ok()).toBe(true);
-    const payload = accepted.request().postDataJSON();
-    const id = (await accepted.json()).data;
-    await expect.poll(() => sent).toEqual(["月台"]);
-    const repeated = await page.request.post("/api/agent/tasks", { data: payload });
-    expect((await repeated.json()).data).toEqual(id);
-    expect((await page.request.post("/api/agent/tasks", { data: { ...payload, prompt: "更改请求" } })).status()).toBe(409);
-    for (const limits of [{ image: 1, audio: 0 }, { image: -1, video: "unlimited", audio: 0 }, { image: 1, video: 1, audio: null }]) {
-      expect((await page.request.post("/api/agent/tasks", { data: { ...payload, idempotencyKey: crypto.randomUUID(), limits } })).status()).toBe(400);
-    }
-    const peer = await browser.newPage();
-    try {
-      const member = await configuredMember(peer, "creator_peer_auto_103");
-      await expect(await page.request.post("/api/workspaces/projects/" + projectId + "/members", {
-        data: { username: member.username },
-      })).toBeOK();
-      expect((await (await peer.request.get("/api/agent/tasks", { params: { projectId } })).json()).data).toEqual([]);
-      expect((await peer.request.post("/api/agent/tasks/" + id + "/stop", { params: { projectId } })).status()).toBe(404);
-    } finally {
-      await peer.close();
-    }
+    const panel = page.getByRole("complementary", { name: "AI 对话" });
+
+    // 无旧自主任务栏或次数输入框
+    await expect(page.getByRole("region", { name: "自主任务" })).toHaveCount(0);
+    await expect(page.getByLabel("图片次数")).toHaveCount(0);
+    await expect(button("切换审批模式")).toContainText("需审批");
+
+    // 1. 切换自主模式：提示费用，不发起任何生成请求；新建对话复位为需审批；切回原对话恢复自主模式。
+    await switchApprovalMode(page, "自主模式");
+    await expect(panel).toContainText(/费用/);
+    expect(sent).toHaveLength(0);
+
+    await page.getByRole("textbox", { name: "消息", exact: true }).fill("自主生成三个镜头");
+    const stopRequested = page.waitForRequest(req => req.url().endsWith("/api/agent/stop") && req.method() === "POST");
+    await button("发送消息").click();
+    await expect.poll(() => sent, { timeout: 20000 }).toEqual(["月台"]);
+    await expect(button("停止执行")).toBeVisible();
+
+    // 2. 点击「停止执行」携带 runId 调用 /api/agent/stop；释放已提交首项后后续镜头零提交。
+    await button("停止执行").click();
+    const stopBody = (await stopRequested).postDataJSON();
+    expect(stopBody).toMatchObject({ projectId, sessionFile: expect.any(String), runId: expect.any(String) });
+    expect((await peer.request.patch("/api/agent/approval-mode", {
+      data: { projectId, sessionFile: stopBody.sessionFile, approvalMode: "required" },
+    })).status()).toBeGreaterThanOrEqual(400);
+
+    releases.shift()!();
+    await expect(button("停止执行")).toBeHidden({ timeout: 30000 });
+    expect(sent).toEqual(["月台"]);
+
+    // 3. 新建对话默认需审批，切回历史对话保留自主模式。
+    await button("新建对话").click();
+    await expect(button("切换审批模式")).toContainText("需审批");
+    await button("历史对话").click();
+    await page.getByRole("menuitem", { name: /自主生成三个镜头/ }).click();
+    await expect(button("切换审批模式")).toContainText("自主模式");
+
+    // 4. 浅色主题下验证切回需审批后，下一次生成等待确认卡且切换模式不会自动批准。
+    await button("设置").click();
+    await page.getByText("浅色", { exact: true }).click();
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+    await page.keyboard.press("Escape");
+
+    await switchApprovalMode(page, "需审批");
+    batchMode = "single";
+    await page.getByRole("textbox", { name: "消息", exact: true }).fill("再来一镜雨巷");
+    await button("发送消息").click();
+    const card = page.getByRole("region", { name: "生成确认" });
+    await expect(card).toBeVisible({ timeout: 20000 });
+    await switchApprovalMode(page, "自主模式");
+    expect(sent).toEqual(["月台"]);
+    await expect(card).toBeVisible();
+    await card.getByRole("button", { name: "拒绝", exact: true }).click();
+    await expect(button("停止执行")).toBeHidden({ timeout: 20000 });
+    expect(sent).toEqual(["月台"]);
+
+    // 5. 关页（pagehide）阻断后续步骤；重开画布仅恢复已提交项结果，不重放也不续跑。
+    batchMode = "three";
+    await page.getByRole("textbox", { name: "消息", exact: true }).fill("关页前再试一次");
+    await button("发送消息").click();
+    await expect.poll(() => sent.length, { timeout: 20000 }).toBe(2);
     await page.context().close();
     releases.shift()!();
-    await expect.poll(() => sent, { timeout: 20000 }).toEqual(["月台", "站牌"]);
+
     page = await browser.newPage();
     await expect(await page.request.post("/api/auth/login", { data: { username, password } })).toBeOK();
     await page.goto(url);
-    await button("打开助手").click();
-    const progress = page.getByRole("region", { name: "自主任务" });
-    await expect(progress).toContainText("图片 2/3");
-    await expect(progress).toContainText("音频 0/不限");
-    await expect(progress).toContainText("已完成");
-    await expect(button("停止自主任务")).toBeInViewport();
-    await page.screenshot({ path: ".tmp/progress103.png" });
-    await button("停止自主任务").click();
-    await expect(progress).toContainText("已停止");
-    await expect(progress).toContainText("生成中");
-    releases.shift()!();
-    await expect(progress).toContainText("已完成 2");
-    await expect(button("发送消息")).toBeVisible();
-    await page.reload();
-    await button("打开助手").click();
-    await expect(progress).toContainText("已完成 2");
-    const canvas = await (await page.request.get("/api/workspaces/files/read", { params: { projectId, path } })).json();
-    expect(canvas.nodes.filter((node: any) => node.type === "imageGenerationNode" && node.data.outputs?.image?.value.url)).toHaveLength(2);
-    expect(JSON.stringify(canvas)).not.toContain("私人指令");
-    expect(sent).toEqual(["月台", "站牌"]);
-    expect(chats).toBe(1);
-    expect([...availableTools].join()).not.toMatch(/delete|remove|copy|share|payment|setting|secret|permission/i);
-    invalid = true;
-    await page.getByRole("textbox", { name: "消息", exact: true }).fill("检查不兼容的模型");
-    await button("自主模式").click();
-    await page.getByLabel("图片次数").fill("1");
-    await button("启动自主任务").click();
-    await expect(progress).toContainText("模型不可用");
-    await expect(progress).toContainText("图片 0/1");
-    await expect(button("发送消息")).toBeVisible();
-    await expect(button("停止自主任务")).toBeHidden();
-    expect(sent).toEqual(["月台", "站牌"]);
+    await expect.poll(async () => {
+      const doc = await (await page.request.get("/api/workspaces/files/read", { params: { projectId, path } })).json();
+      return doc.nodes.filter((node: { type: string; data?: { outputs?: { image?: { value?: { url?: string } } } } }) =>
+        node.type === "imageGenerationNode" && node.data?.outputs?.image?.value?.url).length;
+    }, { timeout: 20000 }).toBe(2);
+    expect(sent).toEqual(["月台", "月台"]);
   } finally {
     for (const release of releases) release();
+    await peer.close();
     await page.context().close();
     model.closeAllConnections();
     model.close();

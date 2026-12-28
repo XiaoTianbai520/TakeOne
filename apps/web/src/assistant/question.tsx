@@ -68,44 +68,71 @@ function parameterValue(shot: AgentGeneration, key: string, value: unknown) {
   return typeof value === "object" ? JSON.stringify(value) : String(value);
 }
 
-function GenerationQuestion({ assistant, prompt }: { assistant: Assistant; prompt: Prompt }) {
+type QuestionProps = {
+  assistant: Assistant;
+  prompt: Prompt;
+  sessionFile?: string;
+  subAgentName?: string;
+};
+
+function GenerationQuestion({ assistant, prompt, sessionFile, subAgentName }: QuestionProps) {
   const { callId } = prompt;
-  const approval = prompt.generation?.some(shot => shot.frames?.length) ? "确认使用关键帧并生成" : "确认生成";
+  const shots = prompt.generation ?? [];
+  const hasFrames = shots.some(shot => shot.frames?.length);
+  const approval = hasFrames ? "确认使用关键帧并生成" : "确认生成";
+  const allowSkip = !!prompt.options?.includes("跳过");
   const sent = useStore(assistant.store, state => state.answers[callId]);
-  return <section aria-label="生成确认" className="grid gap-3 rounded-xl border border-border p-3 text-sm">
-    <strong>生成确认</strong>
-    <div className="grid max-h-[45vh] gap-3 overflow-y-auto">
-      {prompt.generation!.map(shot => <div key={shot.nodeId} className="grid gap-1 rounded-lg bg-background p-3">
-        <b>{category[shot.mediaType]} · 请求 {shot.count} {shot.mediaType === "image" ? "张" : "段"}</b>
-        <p>{shot.modelLabel} · {shot.providerId} / {shot.modelId}</p>
-        {Object.entries(shot.parameters).length ? Object.entries(shot.parameters).map(([key, value]) =>
-          <p key={key}>{fields[key] ?? key}　{parameterValue(shot, key, value)}</p>) : <p>模型默认参数</p>}
-        {shot.references?.map((ref,index) => <p key={index} className="text-xs text-muted">{ref}</p>)}
-        {shot.frames?.map(frame => <figure key={frame.sourceId}>
+  const expired = !!sent?.error && /不存在|已结束|已更改|重新确认/.test(sent.error);
+  return <section aria-label="生成确认" className="grid gap-3 rounded-xl border border-border bg-surface p-3 text-sm">
+    <div className="flex flex-wrap items-center gap-2">
+      <strong>生成确认</strong>
+      <span className="rounded-md bg-default px-1.5 py-0.5 text-xs text-muted">共 {shots.length} 项</span>
+      {subAgentName && <span className="rounded-md border border-border px-1.5 py-0.5 text-xs text-muted">子助手 · {subAgentName}</span>}
+      <span className="ml-auto rounded-md bg-default px-1.5 py-0.5 text-xs text-muted">{sent?.result ? "已处理" : "待审批"}</span>
+    </div>
+    <div className="grid max-h-[45vh] gap-2.5 overflow-y-auto">
+      {shots.map(shot => <div key={shot.nodeId} className="grid gap-1.5 rounded-lg border border-border bg-background p-3">
+        <div className="flex items-center justify-between gap-2">
+          <b>{category[shot.mediaType]} · 请求 {shot.count} {shot.mediaType === "image" ? "张" : "段"}</b>
+          <span className="rounded-md bg-default px-1.5 py-0.5 text-xs text-muted">{category[shot.mediaType]}</span>
+        </div>
+        <p className="text-xs text-muted">{shot.modelLabel} · {shot.providerId} / {shot.modelId}</p>
+        {Object.entries(shot.parameters).length ? <div className="grid gap-0.5 text-xs">
+          {Object.entries(shot.parameters).map(([key, value]) =>
+            <p key={key}>{fields[key] ?? key}　{parameterValue(shot, key, value)}</p>)}
+        </div> : <p className="text-xs text-muted">模型默认参数</p>}
+        {!!shot.references?.length && <div className="flex flex-wrap gap-1.5">
+          {shot.references.map((ref, index) =>
+            <span key={index} className="rounded-md bg-default px-1.5 py-0.5 text-xs text-muted">{ref}</span>)}
+        </div>}
+        {shot.frames?.map(frame => <figure key={frame.sourceId} className="grid gap-1 rounded-md border border-border p-2">
           <img alt={frame.name + " · 视频关键帧"} className="max-h-36 w-full object-contain"
             src={"data:image/jpeg;base64," + frame.jpeg} />
-          <figcaption className="text-xs">{frame.name} · 仅本次生图使用关键帧，保留原片</figcaption>
+          <figcaption className="text-xs text-muted">{frame.name} · 当前模型仅接受图片参考，将提取此关键帧作为图片参考提交，保留原视频主体</figcaption>
         </figure>)}
-        <details><summary className="cursor-pointer text-muted">提示词原文</summary>
-          <p aria-label="提示词原文" className="whitespace-pre-wrap">{shot.prompt}</p>
+        <details open><summary className="cursor-pointer text-xs text-muted">提示词原文</summary>
+          <p aria-label="提示词原文" className="mt-1 whitespace-pre-wrap text-xs">{shot.prompt}</p>
         </details>
       </div>)}
     </div>
-    <p className="text-xs text-muted">{prompt.question}</p>
-    {sent?.error && <p role="alert" className="text-danger">{sent.error}</p>}
-    {sent?.result ? <p role="status">{sent.result}</p> : <div className="flex flex-wrap gap-1">
-      <Button size="sm" isDisabled={sent?.busy} onPress={() => void assistant.answer(callId, { answer: approval })}>{approval}</Button>
-      <Button size="sm" variant="secondary" isDisabled={sent?.busy} onPress={() => void assistant.answer(callId, { answer: "拒绝" })}>拒绝</Button>
-      <Button size="sm" variant="ghost" isDisabled={sent?.busy} onPress={() => void assistant.answer(callId, { cancelled: true })}>取消</Button>
+    {prompt.question && <p className="text-xs text-muted">{prompt.question}</p>}
+    {sent?.error && <p role="alert" className="text-xs text-danger">
+      {sent.error}{expired ? " 确认已失效或输入已变化，请等待助手重新发起确认。" : ""}
+    </p>}
+    {sent?.result ? <p role="status" className="text-xs text-muted">{sent.result}</p> : <div className="flex flex-wrap gap-1.5">
+      <Button size="sm" isDisabled={sent?.busy} onPress={() => void assistant.decide(callId, "approve", sessionFile)}>{approval}</Button>
+      <Button size="sm" variant="secondary" isDisabled={sent?.busy} onPress={() => void assistant.decide(callId, "reject", sessionFile)}>拒绝</Button>
+      {allowSkip && <Button size="sm" variant="ghost" isDisabled={sent?.busy} onPress={() => void assistant.decide(callId, "skip", sessionFile)}>跳过</Button>}
+      <Button size="sm" variant="ghost" isDisabled={sent?.busy} onPress={() => void assistant.decide(callId, "cancel", sessionFile)}>取消</Button>
     </div>}
   </section>;
 }
 
-export function Question(props: { assistant: Assistant; prompt: Prompt }) {
+export function Question(props: QuestionProps) {
   return props.prompt.generation?.length ? <GenerationQuestion {...props} /> : <FormQuestion {...props} />;
 }
 
-function FormQuestion({ assistant, prompt }: { assistant: Assistant; prompt: Prompt }) {
+function FormQuestion({ assistant, prompt, subAgentName }: QuestionProps) {
   const { callId, title, question, fields, options } = prompt;
   const [error, setError] = useState("");
   const sent = useStore(assistant.store, state => state.answers[callId]);
@@ -124,8 +151,11 @@ function FormQuestion({ assistant, prompt }: { assistant: Assistant; prompt: Pro
     }));
     return assistant.answer(callId, { values });
   }, errors => setError(errors.values?.find?.(item => item?.message)?.message || "请按要求填写表单"));
-  return <form onSubmit={submit} noValidate className="grid gap-3 rounded-xl border border-border p-3">
-    <strong>{title || "请确认"}</strong>
+  return <form onSubmit={submit} noValidate className="grid gap-3 rounded-xl border border-border bg-surface p-3">
+    <div className="flex flex-wrap items-center gap-2">
+      <strong>{title || "请确认"}</strong>
+      {subAgentName && <span className="rounded-md border border-border px-1.5 py-0.5 text-xs text-muted">子助手 · {subAgentName}</span>}
+    </div>
     <p className="whitespace-pre-wrap">{question}</p>
     {sent?.result ? <p>{sent.result}</p> : <>
       {fields?.length ? fields.map((spec, i) => <Controller key={spec.field} control={control} name={`values.${i}`}

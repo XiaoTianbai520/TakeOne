@@ -16,6 +16,9 @@
   --accent: white;
   --accent-foreground: black;
   --focus: var(--foreground);
+  --warning: #f59e0b;
+  --warning-surface: rgba(245, 158, 11, 0.12);
+  --warning-border: rgba(245, 158, 11, 0.45);
 }
 
 body {
@@ -35,6 +38,9 @@ body {
   --field-background: white;
   --accent: black;
   --accent-foreground: white;
+  --warning: #b45309;
+  --warning-surface: rgba(217, 119, 6, 0.1);
+  --warning-border: rgba(217, 119, 6, 0.45);
 }
 
 .settingsDialog {
@@ -67,6 +73,12 @@ body {
 
 :root[data-theme="dark"] .modelIconMono {
   filter: invert(1);
+}
+
+.approvalAutonomous {
+  color: var(--warning);
+  border-color: var(--warning-border);
+  background: var(--warning-surface);
 }
 
 .manual {
