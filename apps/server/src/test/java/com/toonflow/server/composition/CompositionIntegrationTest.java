@@ -795,7 +795,7 @@ class CompositionIntegrationTest extends AbstractServerIntegrationTest {
             var auth = ConversationPolicy.forMessage(() -> "required", "execute", "帮我导出成片到画布",
                     new CompletableFuture<>(), () -> {});
             var context = AgentToolContext.builder(aliceId, workspace).projectId(projectId).policy(auth)
-                    .initialCanvasId(source.path()).canvasSession(session).activeToolCallIdSupplier(() -> call).build();
+                    .initialCanvasId(source.path()).canvasSession(session).build();
             var assembler = bean(AgentToolkitAssembler.class);
             var primary = assembler.assemble(context);
             var specialist = assembler.assembleForRole(context, List.of(), SpecialistRole.POST_EDITOR, null);
@@ -804,7 +804,7 @@ class CompositionIntegrationTest extends AbstractServerIntegrationTest {
             }
             var args = new LinkedHashMap<String, Object>(Map.of("editorId", "cut", "expectedFileId", source.fileId(),
                     "expectedRevision", source.revision(), "name", "剪辑器 · 成片"));
-            var job = compose(primary, args);
+            var job = compose(primary, args, call);
             assertThat(job.path("success").asBoolean()).as(job.toString()).isTrue();
             assertThat(job.path("idempotencyKey").asText()).isEqualTo("tool-" + call);
             String jobId = job.get("jobId").asText();
@@ -820,6 +820,8 @@ class CompositionIntegrationTest extends AbstractServerIntegrationTest {
             assertThat(JSON.readTree(tool.cancelComposition(jobId)).get("status").asText()).isEqualTo("succeeded");
             var history = bob.request("GET", "/api/asset-library/generation-history/" + done.get("outputAssetId").asText(), null);
             assertThat(history.data().path("assistant").booleanValue()).isTrue();
+            assertThat(compose(primary, args, call).path("replayed").asBoolean()).isTrue();
+            args.put("idempotencyKey", job.get("idempotencyKey").asText());
             var replay = compose(specialist, args);
             assertThat(replay.path("replayed").booleanValue()).as(replay.toString()).isTrue();
             assertThat(replay.get("jobId").asText()).isEqualTo(jobId);
@@ -868,7 +870,11 @@ class CompositionIntegrationTest extends AbstractServerIntegrationTest {
     }
 
     private static JsonNode compose(Toolkit tools, Map<String, Object> args) throws Exception {
-        var use = ToolUseBlock.builder().id(UUID.randomUUID().toString()).name("composeVideo").input(args).build();
+        return compose(tools, args, UUID.randomUUID().toString());
+    }
+
+    private static JsonNode compose(Toolkit tools, Map<String, Object> args, String callId) throws Exception {
+        var use = ToolUseBlock.builder().id(callId).name("composeVideo").input(args).build();
         var result = tools.callTool(ToolCallParam.builder().toolUseBlock(use).input(args).build()).block(Duration.ofSeconds(20));
         String text = ((TextBlock) result.getOutput().getFirst()).getText();
         return JSON.readTree(JSON.readValue(text, String.class));

@@ -26,7 +26,7 @@ record GenerationIntent(List<Request> requests) {
     private static final Pattern VIDEO = Pattern.compile("视频|动画|(?i:\\bvideos?\\b)");
     private static final Pattern AUDIO = Pattern.compile("音频|音色|配音|语音|音效|音乐|(?i:\\b(?:audio|voice|music)\\b)");
     private static final Pattern NUMBER = Pattern.compile(
-            "(?:第\\s*([0-9零〇一二两三四五六七八九十百千]+)\\s*镜|镜号\\s*([0-9零〇一二两三四五六七八九十百千]+))");
+            "(?:第\\s*([0-9零〇一二两三四五六七八九十百千]+)\\s*镜|镜[号头]\\s*([0-9零〇一二两三四五六七八九十百千]+))");
 
     static GenerationIntent parse(String text, Set<String> previousTypes) {
         text = SOURCE.matcher(text.strip()).replaceFirst("");
@@ -34,6 +34,7 @@ record GenerationIntent(List<Request> requests) {
         var requests = new ArrayList<Request>();
         var numbers = shotNumbers(text);
         for (var clause : text.split("[，,。；;！!\\n]")) {
+            clause = ExportIntent.generationClause(clause);
             var action = ACTION.matcher(clause);
             if (!action.find()) continue;
             String request = clause.substring(action.start()).split("参考|使用|采用|(?i:\\b(?:using|with|from)\\b)", 2)[0];

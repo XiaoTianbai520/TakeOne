@@ -3,6 +3,8 @@ package com.toonflow.server.agent.tools;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.util.List;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import org.junit.jupiter.api.Test;
 
@@ -26,6 +28,43 @@ class ConversationPolicyTest {
         policy.requireGeneration("video", "12");
         assertThatThrownBy(() -> policy.requireGeneration("image", "12")).isInstanceOf(IllegalStateException.class);
         assertThatThrownBy(() -> policy.requireGeneration("video", "01")).isInstanceOf(IllegalStateException.class);
+    }
+
+    @Test
+    void canvasShotLabelsLimitApprovalToThatShotAndMediaType() {
+        var policy = automatic("生成镜头 01 的图片");
+        policy.requireGeneration("image", "01");
+        policy.requireGeneration("image", "1");
+        assertThatThrownBy(() -> policy.requireGeneration("image", "02")).isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> policy.requireGeneration("video", "01")).isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> policy.requireGeneration("image", "")).isInstanceOf(IllegalStateException.class);
+    }
+
+    @Test
+    void exportAndExportRetryCannotAuthorizePaidGeneration() {
+        for (String instruction : List.of("重试导出视频", "重试视频导出", "请把当前剪辑导出", "合成视频",
+                "网络恢复后请重试导出成片", "请把当前剪辑导出成片", "只导出当前剪辑器的成片", "请将时间轴导出为 MP4",
+                "Please export the video", "Retry export video")) {
+            var policy = ConversationPolicy.forMessage(() -> "autonomous", "execute", instruction,
+                    new CompletableFuture<>(), () -> {}, Set.of("video"));
+            assertThatThrownBy(policy::autonomousGeneration).as(instruction).isInstanceOf(IllegalStateException.class);
+            policy.requireExport();
+        }
+        var combined = automatic("生成第三镜的图片并导出视频");
+        combined.requireGeneration("image", "3");
+        combined.requireExport();
+        assertThatThrownBy(() -> combined.requireGeneration("video", "3")).isInstanceOf(IllegalStateException.class);
+    }
+
+    @Test
+    void unrelatedExportsAndEnglishQuestionsAreNotInstructions() {
+        for (String instruction : List.of("重试导出图片", "重试导出音频", "重试导出字幕文件", "Can you export the video",
+                "Tell me when to export the cut", "Write the phrase 'export video'", "重试导出 Markdown")) {
+            var policy = ConversationPolicy.forMessage(() -> "autonomous", "execute", instruction,
+                    new CompletableFuture<>(), () -> {}, Set.of("video"));
+            assertThatThrownBy(policy::requireExport).as(instruction).isInstanceOf(IllegalStateException.class);
+            assertThatThrownBy(policy::autonomousGeneration).as(instruction).isInstanceOf(IllegalStateException.class);
+        }
     }
 
     private ConversationPolicy automatic(String instruction) {
