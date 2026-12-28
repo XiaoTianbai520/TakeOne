@@ -5,6 +5,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.toonflow.server.agent.bridge.CanvasCallBridge;
+import com.toonflow.server.agent.multi.SpecialistRole;
+import com.toonflow.server.agent.tools.AgentToolContext;
+import com.toonflow.server.agent.tools.AgentToolkitAssembler;
 import com.toonflow.server.service.asset.AssetRepository;
 import com.toonflow.server.service.ffmpeg.FfmpegCatalog;
 import com.toonflow.server.service.ffmpeg.FfmpegExecuteService;
@@ -15,8 +19,15 @@ import com.toonflow.server.storage.ObjectStorage;
 import com.toonflow.server.storage.StorageObjectKeys;
 import com.toonflow.server.support.AbstractServerIntegrationTest;
 import com.toonflow.server.support.TestHttp;
+import io.agentscope.core.message.TextBlock;
+import io.agentscope.core.message.ToolUseBlock;
+import io.agentscope.core.tool.ToolCallParam;
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.time.OffsetDateTime;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -399,4 +410,207 @@ class TimelineIntegrationTest extends AbstractServerIntegrationTest {
         ok(write(path, current, removed));
         assertThat(draft(doc(read(path))).get("videoClips").size()).isZero();
     }
+
+
+    private String tool(String path, String name, Map<String, Object> args, List<String> committed, boolean specialist)
+            throws Exception {
+        long user = userId(colleague);
+        String owner = String.valueOf(user);
+        String workspace = "projects/" + project + "/workspace";
+        var bridge = new CanvasCallBridge(Duration.ofSeconds(10));
+        try (var canvas = bridge.openSession(owner, workspace, event -> {
+            try {
+                var saved = bean(WorkspaceFileService.class).readSnapshot(project, path, null, user);
+                Object reply = switch (event.name()) {
+                    case "prepareComposition" -> Map.of("fileId", saved.fileId(), "revision", saved.revision());
+                    case "subjectCommitted" -> {
+                        assertThat(event.args()).containsEntry("committed", saved.revision());
+                        committed.add(saved.revision());
+                        yield saved.revision();
+                    }
+                    default -> throw new AssertionError(event.name());
+                };
+                bridge.finishCall(owner, workspace, event.callId(), reply, null);
+            } catch (IOException ex) {
+                throw new UncheckedIOException(ex);
+            }
+        })) {
+            var context = AgentToolContext.builder(user, workspace).projectId(project).initialCanvasId(path)
+                    .canvasSession(canvas).build();
+            var assembler = bean(AgentToolkitAssembler.class);
+            var tools = specialist ? assembler.assembleForRole(context, List.of(), SpecialistRole.POST_EDITOR, null)
+                    : assembler.assemble(context);
+            assertThat(tools.getToolNames()).contains(name);
+            var use = ToolUseBlock.builder().id(UUID.randomUUID().toString()).name(name).input(args).build();
+            var result = tools.callTool(ToolCallParam.builder().toolUseBlock(use).input(args).build())
+                    .block(Duration.ofSeconds(20));
+            return ((TextBlock) result.getOutput().getFirst()).getText();
+        }
+    }
+
+    @Test
+    void assistantRereadsAfterManualSaveAndOneUndoRevertsOnlyTheBatch() throws Exception {
+        String path = "assistant.json";
+        var before = place(path, blue, red, voice);
+        var commits = new ArrayList<String>();
+        var query = Map.<String, Object>of("editorId", "cut");
+        var snapshot = mapper.readTree(tool(path, "getVideoEditorDraft", query, commits, false));
+        assertThat(snapshot.get("revision")).isEqualTo(before.get("revision"));
+        assertThat(snapshot.get("connectedSources").size()).isEqualTo(3);
+        assertThat(snapshot.toString()).doesNotContain("objectKey");
+        var graph = doc(before);
+        ((ObjectNode) draft(graph).at("/videoClips/0")).put("trimEndSec", 7);
+        ok(write(path, before, graph));
+        var manual = read(path);
+        var stale = Map.<String, Object>of("editorId", "cut", "expectedFileId", snapshot.get("fileId").asText(),
+                "expectedRevision", snapshot.get("revision").asText(), "videoClips", List.of());
+        assertThat(tool(path, "updateVideoEditorDraft", stale, commits, false)).contains("重新读取");
+        assertThat(commits).isEmpty();
+        assertThat(read(path).get("revision")).isEqualTo(manual.get("revision"));
+        var fresh = mapper.readTree(tool(path, "getVideoEditorDraft", query, commits, true));
+        String redId = fresh.at("/draft/videoClips/1/id").textValue();
+        var changes = Map.<String, Object>of("editorId", "cut", "expectedFileId", fresh.get("fileId").asText(),
+                "expectedRevision", fresh.get("revision").asText(), "videoOrder", List.of(redId),
+                "videoUpdates", List.of(Map.of("id", redId, "trimStartSec", 1.25, "muted", true)),
+                "audioUpdates", List.of(Map.of("id", fresh.at("/draft/audioClips/0/id").asText(), "volume", 35)),
+                "addSubtitles", List.of(Map.of("text", "重逢", "startTimeSec", 1, "durationSec", 2, "linkedClipId", redId)));
+        var result = mapper.readTree(tool(path, "updateVideoEditorDraft", changes, commits, true));
+        assertThat(commits).containsExactly(result.get("revision").asText());
+        var saved = read(path);
+        assertThat(saved.get("revision").asLong()).isEqualTo(manual.get("revision").asLong() + 1);
+        var batch = draft(doc(saved));
+        assertThat(batch.at("/videoClips/0/trimStartSec").asDouble()).isEqualTo(1.25);
+        assertThat(batch.at("/videoClips/1/trimEndSec").asDouble()).isEqualTo(7);
+        assertThat(batch.at("/audioClips/0/volume").asDouble()).isEqualTo(35);
+        assertThat(batch.at("/subtitles/0/text").asText()).isEqualTo("重逢");
+        ok(write(path, saved, doc(manual)));
+        assertThat(doc(read(path))).isEqualTo(doc(manual));
+        ok(write(path, read(path), doc(saved)));
+        assertThat(doc(read(path))).isEqualTo(doc(saved));
+    }
+
+
+    @Test
+    void assistantCanAdoptOnlyTheCurrentAuthorizedCandidateWithExplicitSourceIds() throws Exception {
+        String path = "adopt.json";
+        var initial = generated(path);
+        var document = doc(initial);
+        var source = (ObjectNode) document.at("/nodes/2/data");
+        source.putObject("outputs").putObject("video").put("dataType", "VIDEO").set("value", source.at("/candidates/1"));
+        ok(write(path, initial, document));
+        var commits = new ArrayList<String>();
+        var query = Map.<String, Object>of("editorId", "cut");
+        var fresh = mapper.readTree(tool(path, "getVideoEditorDraft", query, commits, false));
+        assertThat(fresh.at("/replaceableSources/0/sourceNodeId").asText()).isEqualTo("shot");
+        var invalid = Map.<String, Object>of("editorId", "cut", "expectedFileId", fresh.get("fileId").asText(),
+                "expectedRevision", fresh.get("revision").asText(), "adoptSourceIds", List.of("absent"));
+        tool(path, "updateVideoEditorDraft", invalid, commits, false);
+        assertThat(commits).isEmpty();
+        var changes = Map.<String, Object>of("editorId", "cut", "expectedFileId", fresh.get("fileId").asText(),
+                "expectedRevision", fresh.get("revision").asText(), "adoptSourceIds", List.of("shot"));
+        var reply = tool(path, "updateVideoEditorDraft", changes, commits, false);
+        assertThat(commits).as(reply).hasSize(1);
+        assertThat(timeline(path).durationMs()).isEqualTo(8000);
+        var active = read(path);
+        document = doc(active);
+        source = (ObjectNode) document.at("/nodes/2/data");
+        ((ObjectNode) source.at("/outputs/video")).set("value", source.at("/candidates/0"));
+        ok(write(path, active, document));
+        var latest = mapper.readTree(tool(path, "getVideoEditorDraft", query, commits, false));
+        var again = new java.util.HashMap<>(changes);
+        again.put("expectedRevision", latest.get("revision").asText());
+        tool(path, "updateVideoEditorDraft", again, commits, false);
+        assertThat(timeline(path).durationMs()).isEqualTo(5000);
+        assertThat(timeline(path).videos().getFirst().source().version()).isOne();
+        assertThat(draft(doc(read(path))).at("/videoClips/0/adoptedVersion").asInt()).isEqualTo(3);
+    }
+
+
+    @Test
+    void lateResultsRespectInputOrderAndTheDedicatedCopyKeepsOnlyActiveVersions() throws Exception {
+        String path = "waiting.json";
+        var snapshot = place(path, red, blue);
+        var document = doc(snapshot);
+        var earlier = (ObjectNode) document.at("/nodes/2/data");
+        var output = earlier.remove("outputs");
+        var second = document.at("/edges/1");
+        var edges = document.withArray("edges");
+        edges.add(second.deepCopy());
+        ((ObjectNode) edges.get(2)).put("id", "second").put("target", "other");
+        var first = (ObjectNode) document.at("/edges/0").deepCopy();
+        edges.insert(2, first.put("id", "first").put("target", "other"));
+        ok(write(path, snapshot, document));
+        var waiting = read(path);
+        assertThat(doc(waiting).at("/nodes/1/data/videoClips").size()).isOne();
+        var ready = doc(waiting);
+        ((ObjectNode) ready.at("/nodes/2/data")).set("outputs", output);
+        ok(write(path, waiting, ready));
+        var latest = read(path);
+        var clips = doc(latest).at("/nodes/1/data/videoClips");
+        assertThat(clips.at("/0/sourceDurationSec").asDouble()).isEqualTo(5);
+        assertThat(clips.at("/1/sourceDurationSec").asDouble()).isEqualTo(8);
+        String copy = "duplicate.json";
+        var ref = Map.of("projectId", project, "path", path, "fileId", latest.get("fileId").asText(),
+                "revision", latest.get("revision").asText());
+        var result = ok(colleague.request("POST", "/api/workspaces/text/duplicate", Map.of("canvas", ref, "target", copy)));
+        assertThat(result.get("fileId")).isNotEqualTo(latest.get("fileId"));
+        assertThat(timeline(copy).videos()).isEqualTo(timeline(path).videos());
+        var removed = doc(latest);
+        removed.withArray("edges").removeAll();
+        removed.withArray("nodes").remove(3);
+        removed.withArray("nodes").remove(2);
+        ok(write(path, latest, removed));
+        assertThat(timeline(copy).durationMs()).isEqualTo(13000);
+        assertThat(timeline(path).videos()).isEmpty();
+    }
+
+
+    @Test
+    void bothAssistantsRecheckCanvasAccessBeforeReadingOrWritingAndNeverSharePrivateInputs() throws Exception {
+        String path = "restricted.json";
+        var before = place(path, red);
+        var commits = new ArrayList<String>();
+        var query = Map.<String, Object>of("editorId", "cut");
+        var read = mapper.readTree(tool(path, "getVideoEditorDraft", query, commits, true));
+        var args = Map.<String, Object>of("editorId", "cut", "expectedFileId", read.get("fileId").asText(),
+                "expectedRevision", read.get("revision").asText(), "videoClips", List.of());
+        var settings = new java.util.HashMap<>(Map.of("canvas", "ask", "history", "project", "uploads", "ask", "saved", "ask"));
+        var body = Map.of("settings", Map.of("personalization", Map.of("assetSearch", settings)));
+        ok(colleague.request("PUT", "/api/settings/save", body));
+        try {
+            for (boolean specialist : List.of(true, false)) {
+                assertThat(tool(path, "getVideoEditorDraft", query, commits, specialist)).contains("选材范围");
+                assertThat(tool(path, "updateVideoEditorDraft", args, commits, specialist)).contains("选材范围");
+            }
+        } finally {
+            settings.put("canvas", "allow");
+            ok(colleague.request("PUT", "/api/settings/save", body));
+        }
+        assertThat(commits).isEmpty();
+        assertThat(read(path).get("revision")).isEqualTo(before.get("revision"));
+        assertThat(creator.request("POST", PLACE + "/prepare", plan("stale.json", create("stale.json"),
+                ((ObjectNode) red.deepCopy()).put("version", 2))).status()).isEqualTo(409);
+    }
+
+
+    @Test
+    void authoritativeDurationAndWorkspaceIdentitySurviveOmittedOptionalCandidateMetadata() throws Exception {
+        String path = "metadata.json";
+        create(path);
+        var empty = read(path);
+        var document = doc(empty);
+        var shot = document.withArray("nodes").addObject().put("id", "new").put("type", "videoGenerationNode");
+        shot.putObject("position").put("x", 0).put("y", 0);
+        var value = (ObjectNode) candidate(UUID.randomUUID().toString(), 0, eightSeconds, 8000);
+        value.remove("durationMs");
+        var stat = "/api/workspaces/files/stat?projectId=" + project + "&path=" + value.get("url").asText();
+        var identity = ok(creator.request("GET", stat, null)).get("id");
+        shot.putObject("data").putArray("candidates").add(value);
+        document.withArray("edges").addObject().put("id", "waiting").put("source", "new")
+                .put("target", "cut").put("sourceHandle", "video").put("targetHandle", "in");
+        ok(write(path, empty, document));
+        assertThat(timeline(path).durationMs()).isEqualTo(8000);
+        assertThat(ok(creator.request("GET", stat, null)).get("id")).isEqualTo(identity);
+    }
+
 }

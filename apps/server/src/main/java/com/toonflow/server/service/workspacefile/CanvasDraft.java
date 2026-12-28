@@ -46,6 +46,8 @@ final class CanvasDraft {
                 for (var field : FIELDS) data.set(field, priorEditor.get("data").get(field).deepCopy());
             }
             var inputs = CanvasConnections.editorInputs(document, editorId);
+            var order = new HashMap<String, Integer>();
+            for (var edge : inputs) order.put(edge.get("source").textValue(), order.size());
             var detached = new HashSet<String>();
             for (var prior : oldInputs.values()) {
                 if (editorId.equals(prior.get("target").asText())) detached.add(prior.get("source").asText());
@@ -66,7 +68,7 @@ final class CanvasDraft {
                 if (!data.has("videoClips")) initialize(data);
                 if (!data.path(kind + "Clips").isArray()) throw invalid();
                 if (data.get(kind + "Clips").valueStream().noneMatch(item -> id.equals(item.path("sourceNodeId").textValue()))) {
-                    append(data, source, selected, kind);
+                    insert(data, source, selected, kind, order);
                 }
             }
             var data = editor.path("data");
@@ -113,12 +115,22 @@ final class CanvasDraft {
         return 1;
     }
 
-    private static void append(ObjectNode data, JsonNode source, JsonNode selected, String kind) {
-        boolean video = "video".equals(kind);
-        String id = source.get("id").asText();
+    static long duration(JsonNode source, JsonNode selected) {
         long duration = selected.path("durationMs").asLong();
         if (duration <= 0) duration = source.at("/data/duration").isNumber() ? millis(source.path("data"), "duration") : 5000;
-        var clip = data.withArray(kind + "Clips").addObject()
+        return duration;
+    }
+
+    private static void insert(ObjectNode data, JsonNode source, JsonNode selected, String kind, Map<String, Integer> order) {
+        boolean video = "video".equals(kind);
+        String id = source.get("id").asText();
+        long duration = duration(source, selected);
+        var clips = data.withArray(kind + "Clips");
+        int index = 0;
+        // 上游生成可能乱序完成。只为新到的片段寻找插入点，保留人工已排好的相对顺序。
+        while (index < clips.size() && order.getOrDefault(clips.get(index).path("sourceNodeId").textValue(), -1)
+                < order.get(id)) index++;
+        var clip = clips.insertObject(index)
                 .put("id", (video ? "vc-init-" : "ac-init-") + id)
                 .put("sourceNodeId", id).put(video ? "sourceName" : "name", CanvasMedia.label(source))
                 .put("adoptedVersion", displayVersion(source, selected))
@@ -135,13 +147,18 @@ final class CanvasDraft {
         }
     }
 
-    private static void sync(JsonNode data, Set<String> previousClips) {
+    static Map<String, Long> starts(JsonNode data) {
         var starts = new HashMap<String, Long>();
         long cursor = 0;
         for (var clip : data.path("videoClips")) {
             starts.put(clip.path("id").textValue(), cursor);
             cursor += millis(clip, "trimEndSec") - millis(clip, "trimStartSec");
         }
+        return starts;
+    }
+
+    private static void sync(JsonNode data, Set<String> previousClips) {
+        var starts = starts(data);
         for (var key : List.of("audioClips", "subtitles")) {
             for (var item : data.path(key)) {
                 if (!item.has("linkedClipId")) continue;
@@ -170,7 +187,7 @@ final class CanvasDraft {
         }
     }
 
-    private static BigDecimal seconds(long ms) {
+    static BigDecimal seconds(long ms) {
         return BigDecimal.valueOf(ms, 3);
     }
 

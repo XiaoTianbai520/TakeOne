@@ -523,7 +523,7 @@ public class WorkspaceFileService {
                 throw conflictFor(p, current);
             }
             try {
-                bytes = prepareDraft(bytes, kind, current, encoding, expectedFileId != null && expected != null);
+                bytes = prepareDraft(pid, bytes, kind, current, encoding, expectedFileId != null && expected != null);
                 return tryUpdate(current, pid, p, userId, bytes, sha256(bytes), kind, mimeType, encoding);
             } catch (StaleWrite stale) {
                 throw conflict(pid, p);
@@ -536,7 +536,7 @@ public class WorkspaceFileService {
                 throw new BusinessException(409, "目标路径已存在", Map.of("code", "EEXIST", "path", p));
             }
             try {
-                bytes = prepareDraft(bytes, kind, null, encoding, true);
+                bytes = prepareDraft(pid, bytes, kind, null, encoding, true);
                 return tryCreate(pid, p, userId, bytes, sha256(bytes), kind, mimeType, encoding);
             } catch (PathExistsRace race) {
                 throw new BusinessException(409, "目标路径已存在", Map.of("code", "EEXIST", "path", p));
@@ -550,7 +550,7 @@ public class WorkspaceFileService {
         for (int attempt = 0; attempt < UNCONDITIONAL_WRITE_ATTEMPTS; attempt++) {
             Optional<FileRow> current = repo.findFile(pid, p);
             try {
-                byte[] prepared = prepareDraft(bytes, kind, current.orElse(null), encoding, false);
+                byte[] prepared = prepareDraft(pid, bytes, kind, current.orElse(null), encoding, false);
                 if (current.isEmpty()) {
                     return tryCreate(pid, p, userId, prepared, sha256(prepared), kind, mimeType, encoding);
                 }
@@ -566,7 +566,7 @@ public class WorkspaceFileService {
         throw new BusinessException(409, "文件正被并发写入，请重试", Map.of("code", "FILE_VERSION_CONFLICT", "path", p));
     }
 
-    private byte[] prepareDraft(byte[] bytes, String kind, FileRow current, String encoding, boolean bound) {
+    private byte[] prepareDraft(long pid, byte[] bytes, String kind, FileRow current, String encoding, boolean bound) {
         var document = "canvas".equals(kind) ? CanvasMedia.requireDocument(media.parse(bytes)) : null;
         boolean editing = document != null && document.get("nodes").valueStream().anyMatch(
                 node -> CanvasConnections.EDITOR.equals(node.path("type").textValue()));
@@ -574,6 +574,7 @@ public class WorkspaceFileService {
         var previous = current != null && "canvas".equals(current.kind()) ? canvasDocument(current) : null;
         if (!bound && CanvasDraft.initialized(previous)) throw conflictFor(current.logicalPath(), current);
         if (!editing) return bytes;
+        media.completeTimelineDurations(pid, current == null ? null : current.id(), document);
         CanvasDraft.prepare(document, previous);
         if (current != null && !bound && CanvasDraft.initialized(document)) throw conflictFor(current.logicalPath(), current);
         byte[] prepared = WorkspaceTextCodec.encode(document.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8), encoding);

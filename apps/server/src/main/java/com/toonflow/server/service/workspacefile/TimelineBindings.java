@@ -147,7 +147,7 @@ final class TimelineBindings {
                 WHERE file_id=:file AND media_id=:id AND mime_type=:mime
                   AND (undo_until IS NULL OR undo_until > now()) FOR SHARE
                 """, params, (rs, i) -> {
-            if (!canvas && !path.equals(rs.getString(3))) throw invalid();
+            if (!Objects.equals(canvas ? null : path, rs.getString(3))) throw invalid();
             return new Source(pin.link().source(), pin.mediaId(), canvas ? "canvas" : "generated",
                     canvas ? 1 : rs.getLong(4), rs.getString(1), mime, rs.getObject(2, Long.class));
         });
