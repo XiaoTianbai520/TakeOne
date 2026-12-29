@@ -216,6 +216,18 @@ test("#122 预连等待，正式提交冻结原文和参考，恢复与重放只
   }
 });
 
+test("#122 只撤回本人未受理的恢复标记，已入队和撤权不返回任务内容", () => {
+  const { submit, withdraw, withdrawConflict, withdrawDenied } = samples("media");
+  const url = "/api/ai/media/tasks/withdraw-draft";
+  const { projectId, canvasInput, idempotencyKey } = submit.request.body;
+  assert.deepEqual(withdraw.request.body, { projectId, ...canvasInput, idempotencyKey });
+  assert.deepEqual(exchange(withdraw, "POST", url), { withdrawn: true, revision: "11" });
+  for (const [sample, status, code] of [[withdrawConflict, 409, "FILE_VERSION_CONFLICT"], [withdrawDenied, 403, "ACCESS_DENIED"]]) {
+    assert.deepEqual(sample.request, withdraw.request);
+    assert.deepEqual(exchange(sample, "POST", url, status, code), { code });
+  }
+});
+
 test("#122 只编排无审批事件，授权按会话和原卡片一次确认独立节点", () => {
   const { arrange, execute, answer, stop } = samples("agent");
   for (const sample of [arrange, execute]) {

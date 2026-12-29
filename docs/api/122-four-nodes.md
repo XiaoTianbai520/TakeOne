@@ -1,8 +1,10 @@
 # #122 四类节点与视频拼接配对契约
 
-[#123](https://github.com/XiaoTianbai520/TakeOne/issues/123) 定义 [#122](https://github.com/XiaoTianbai520/TakeOne/issues/122) 的目标接口。配对版本 **122.2**，Web 与 Java 均以本文件和同提交的 JSON 为准。版本号仅用于核对交付物，不传给服务端。当前线上接口尚未切换。
+[#123](https://github.com/XiaoTianbai520/TakeOne/issues/123) 定义 [#122](https://github.com/XiaoTianbai520/TakeOne/issues/122) 的目标接口。配对版本 **122.3**，Web 与 Java 均以本文件和同提交的 JSON 为准。版本号仅用于核对交付物，不传给服务端。当前线上接口尚未切换。
 
 ## 基线与使用
+
+122.3 在 `codex/122-integration@57beb3285aa77aebd404cbedd34bcf608ac3e30f` 的 122.2 样例树 `f725dc26c748651d3691be6f55ee9448fc4c7e39` 上新增未受理标记撤回，保留原有提交、重放和取消语义。
 
 122.2 在本地集成基线 `codex/122-integration@4487c9dad89909d4c65726f7625df239d593b123` 上补充定向放入、个人保存、同画布复制和编排提交事件。补充前该基线与 #123 的 `db3e7f2d` 共用 122.1 样例树 `e95be36b120e81bb3d2252755cfb71308e800d1f`。合入后两端从同一集成提交开工，每批开发及最终评审前记录集成 SHA 和契约目录树 ID。
 
@@ -56,6 +58,8 @@ bun run test:gate
 2. 明确提交前用条件写把目标 data.generation 设为 `{"owner":12,"key":"make-1"}`，以新版本 "10"、原预览 fields（revision 是模型或工作流版本）、原参数和同一键提交。服务端复核绑定与权限，重新解析比对，禁止信任客户端文件路径。冻结原 prompt、mentions、去重后的参考身份、版本与受保护副本、模型版本、参数和目标旧结果。模型或输入已变返回 409 FILE_VERSION_CONFLICT，重新预览。上游随后改动、改名或删除不改快照。history 在上游更新后仍返回 sea 版本 2 和未展开的原文。
 3. 本人按 id 或 by-key 恢复。pending → submitting（可跳过）→ running → completed / failed / cancelled。排队也可取消或失败。progress 为 0–100 整数，取消返回权威状态，终态不回退。completed 的 resultFiles 与 resultAssets 等长且仅一项，assetId 定位历史，去除 assetId 的媒体值可作为当前输出。同键同请求返回同一任务，改参 409 IDEMPOTENCY_CONFLICT。断线先查，404 仅允许原键原包重试。已知终态后主动再生成换键。
 4. 仅当项目、文件、节点、旧结果和恢复标记仍匹配时条件写回并清标记，合并最新设置，冲突先重读。迟到结果只留历史，不覆盖新内容，不复活删除节点。处理中、失败、取消不清旧输出。其他成员用 shared-result 按当前画布绑定核实，只返回样例白名单。成功写回清除标记后，仅当该项目、文件、节点仍持有这次交付的同一结果身份和版本时可以查询 completed，复制、改绑或移除后不可继承该回执。私人任务查询和取消对其他成员隐藏。历史按项目授权，不能公开私人任务请求或凭据。
+
+5. withdraw 是独立分支。画布版本 "10" 已保存恢复标记，提交未送达。断线或 HTTP 408 先按原键查询，404 时优先原键原包重试。原包无法核验或重试被明确拒绝时，由本人明确选择撤回。POST /api/ai/media/tasks/withdraw-draft 仅传 `{projectId,path,fileId,revision,nodeId,idempotencyKey}`，revision 为当前画布十进制版本字符串。服务端先验权，再在提交共用的画布锁内核对文件身份和版本、节点、本人标记和原键，确认该键尚未受理后只删除该标记，保留旧结果和现有设置。返回 `{withdrawn:true,revision:"11"}`。已入队或绑定不符见 withdrawConflict，409 FILE_VERSION_CONFLICT。撤权见 withdrawDenied，403 ACCESS_DENIED。两者不返回任务信息。冲突、超时或未确认时按原键复查。撤回成功后重读画布、重新预览，只有本人主动再次生成才换键，不自动重发。
 
 [助手样例](122/agent.json) 沿用 [#113](113-approval.md)。response.events 为按序解码的 NDJSON 关键帧，模拟时逐项 JSON 编码并追加换行。question 后等待 answer 或停止，再结束流。流内失败发 error 后 done。stop 是独立分支。
 
