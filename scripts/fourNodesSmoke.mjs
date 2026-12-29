@@ -211,6 +211,32 @@ export async function openFourNodes(page, baseUrl, theme = "dark", standalone = 
     await input.press("Enter");
     await expect(input).toHaveValue("@图片");
     await expect(page.getByText("等待输入",{exact:true})).toBeVisible();
+    // 在绑定前、后分别粘贴同名纯文本。删除第一处后，字符串相同但参考身份不同。
+    await saved();
+    const imageId = doc().nodes.find(n => n.type === "imageNode").id;
+    const first = async () => {
+      await input.press("Home");
+      for (let i = 0; i < 3; i++) await input.press("Shift+ArrowRight");
+      await input.press("Delete");
+      await expect(input).toHaveValue("@图片");
+    };
+    await input.press("Home");
+    await page.keyboard.insertText("@图片");
+    await first();
+    await saved();
+    await expect.poll(() => doc().nodes.find(n => n.type === "videoNode").data.mentions)
+      .toEqual([{sourceId:imageId,start:0,end:3}]);
+    expect(doc().edges).toHaveLength(1);
+    await input.press("End");
+    await page.keyboard.insertText("@图片");
+    await first();
+    await saved();
+    await expect.poll(() => doc().edges).toEqual([]);
+    await expect(button("移除参考 图片")).toHaveCount(0);
+    await input.fill("");
+    await input.pressSequentially("@");
+    await input.press("Enter");
+    await expect(input).toHaveValue("@图片");
     await input.pressSequentially("@");
     await input.press("Enter");
     await expect(input).toHaveValue("@图片@图片");

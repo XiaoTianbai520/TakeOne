@@ -38,6 +38,16 @@ export function Composer({ node: rendered, task, onSubmit }: {
   const k = kind(node)!.output;
   const input = promptOf(node);
   const prompt = input.prompt;
+  const selection = useRef<{start:number; end:number}>(undefined);
+  useLayoutEffect(() => {
+    const el = ref.current!;
+    // 原生 beforeinput 覆盖粘贴、退格和 Delete，记录修改前的真实选区。
+    function record() {
+      selection.current = {start:el.selectionStart,end:el.selectionEnd};
+    }
+    el.addEventListener("beforeinput",record);
+    return () => el.removeEventListener("beforeinput",record);
+  }, []);
   const cursorAfterEdit = useRef<number>(undefined);
   useLayoutEffect(() => {
     const offset = cursorAfterEdit.current;
@@ -82,12 +92,10 @@ export function Composer({ node: rendered, task, onSubmit }: {
       "@" + label(a),
       a.id,
     );
+    cursorAfterEdit.current = cursor;
     editor.edit((d) => setPrompt(d, node.id, next), true);
     pick(false);
-    requestAnimationFrame(() => {
-      el.focus();
-      el.setSelectionRange(cursor, cursor);
-    });
+    el.focus();
   }
   const inputFields = selected && refs.fields.revision ? {
     mediaType: selected.type, providerId: selected.providerId, modelId: selected.modelId, ...parameters, ...refs.fields,
@@ -157,19 +165,24 @@ export function Composer({ node: rendered, task, onSubmit }: {
             event.currentTarget.parentElement?.querySelectorAll('.nc-options button')[next]?.scrollIntoView({ block: "nearest" });
           }
         }}
-        onChange={(e) => {
-          const next = e.target.value;
+        onInput={(e) => {
+          const {value:next, selectionStart:cursor} = e.currentTarget;
+          const before = selection.current;
+          selection.current = undefined;
+          // 相邻同名文字不能用最长公共前缀定位。前后缀不得跨过原选区或新光标。
+          const prefix = Math.min(before?.start ?? prompt.length, cursor);
+          const suffix = Math.min(prompt.length - (before?.end ?? 0), next.length - cursor);
           let start = 0,
             end = 0;
-          while (start < Math.min(prompt.length, next.length) && prompt[start] === next[start]) start++;
-          while (end < Math.min(prompt.length, next.length) - start && prompt[prompt.length - 1 - end] === next[next.length - 1 - end])
+          while (start < prefix && prompt[start] === next[start]) start++;
+          while (end < Math.min(suffix,prompt.length - start) && prompt[prompt.length - 1 - end] === next[next.length - 1 - end])
             end++;
           const result = splicePrompt(input, start, prompt.length - end, next.slice(start, next.length - end));
           // 局部删除提及会扩展到整个绑定，光标也要跟随实际修改区间。
           if (result.input.prompt !== next) cursorAfterEdit.current = result.cursor;
           editor.edit((d) => setPrompt(d, node.id, result.input), true);
           highlight(0);
-          pick(next[e.target.selectionStart - 1] === "@");
+          pick(result.input.prompt[result.cursor - 1] === "@");
         }}
       />
       <div className="nc-row nc-fields">
