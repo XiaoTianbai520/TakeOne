@@ -9,7 +9,6 @@ import { permissionErrorText } from "./history";
 import { itemDate, itemDay, itemKey, LibraryTile, SelectionBar, type LibraryItem } from "./pageCards";
 import { FolderButton, FolderPicker } from "./personal";
 import { useLibraryMedia } from "./queries";
-import { SubjectDetail, SubjectFilter, useSubjects } from "./subjects";
 import { mediaNames } from "./upload";
 import { UploadButton } from "./uploadButton";
 import "./page.css";
@@ -46,34 +45,26 @@ function LibraryContent({ tab, projects, membership, userId, switchTab }: {
   const [scope, setScope] = useState("all");
   const [folder, setFolder] = useState("all");
   const [mediaType, setType] = useState("");
-  const [category, setCategory] = useState("all");
   const [origin, setOrigin] = useState("");
   const [input, setInput] = useState("");
   const [query, setQuery] = useState("");
   const [selection, select] = useState<LibraryItem[]>([]);
   const [message, report] = useState("");
   const [detail, inspect] = useState<LibraryItem>();
-  useEffect(() => report(""), [input, scope, category, folder, mediaType, origin]);
+  useEffect(() => report(""), [input, scope, folder, mediaType, origin]);
   const source = scope === "all" ? undefined : Number(scope);
-  const showSubjects = saved && (!mediaType || mediaType === "subject");
-  const showMedia = mediaType !== "subject";
   useEffect(() => {
     const timer = window.setTimeout(() => setQuery(input.trim()), 220);
     return () => window.clearTimeout(timer);
   }, [input]);
   const q = query || undefined;
   const media = useLibraryMedia({ userId, membership, generated, saved, source, folder, mediaType, origin, q });
-  const subjects = useSubjects(folder, showMedia ? "all" : category, showSubjects, q);
-  const pending = input.trim() !== query || (showMedia && media.isPending) || (showSubjects && subjects.isPending);
-  const total = (showMedia ? media.data?.pages[0]?.total ?? 0 : 0)
-    + (showSubjects ? subjects.data?.pages[0]?.total ?? 0 : 0);
-  const records: LibraryItem[] = [
-    ...(showMedia ? media.data?.pages.flatMap(p => p.items) ?? [] : []),
-    ...(showSubjects ? subjects.data?.pages.flatMap(p => p.items) ?? [] : []),
-  ];
+  const pending = input.trim() !== query || media.isPending;
+  const total = media.data?.pages[0]?.total ?? 0;
+  const records = media.data?.pages.flatMap(p => p.items) ?? [];
   if (saved) records.sort((a, b) => itemDate(b).getTime() - itemDate(a).getTime());
   const groups = Map.groupBy(records, item => saved ? "" : itemDay(item));
-  const error = (showMedia && media.error) || (showSubjects && subjects.error);
+  const error = media.error;
 
   function reset(text = "") {
     select([]);
@@ -105,7 +96,7 @@ function LibraryContent({ tab, projects, membership, userId, switchTab }: {
     <header className="lib-page-head">
       <div>
         <h1>素材库</h1>
-        <p>浏览跨项目生成历史、个人独立保存的资产与主体，以及你上传的原始素材</p>
+        <p>浏览跨项目生成历史、个人独立保存的资产，以及你上传的原始素材</p>
       </div>
       <div className="flex items-center gap-2.5">
         {saved && <FolderButton onChange={setFolder} />}
@@ -128,7 +119,7 @@ function LibraryContent({ tab, projects, membership, userId, switchTab }: {
     </nav>
     <div className="lib-page-filters">
       <div role="group" aria-label="文件类型" className="flex items-center gap-1.5">
-        {Object.entries({ "": "全部", ...mediaNames, ...(saved ? { subject: "主体" } : {}) }).map(([key, label]) =>
+        {Object.entries({ "": "全部", ...mediaNames }).map(([key, label]) =>
           <Button variant="ghost" key={key} className="lib-filter-pill" aria-pressed={mediaType === key}
             onPress={() => setType(key)}>{label}</Button>)}
         <span className="lib-count" aria-live="polite">{pending ? "查询中…" : "共 " + total + " 项"}</span>
@@ -139,7 +130,6 @@ function LibraryContent({ tab, projects, membership, userId, switchTab }: {
         <Select.Popover><ListBox>{Object.entries(origins).map(([key, label]) =>
           <ListBox.Item key={key} id={key || "all"} textValue={label}>{label}</ListBox.Item>)}</ListBox></Select.Popover>
       </Select>}
-      {!showMedia && <SubjectFilter value={category} change={setCategory} />}
       <label className="lib-search">
         <Search size={14} />
         <Input aria-label="搜索素材名称" maxLength={256} placeholder="搜索素材名称…" value={input}
@@ -152,7 +142,6 @@ function LibraryContent({ tab, projects, membership, userId, switchTab }: {
         {generated ? permissionErrorText(error, "history") : errorText(error)}
         <Button variant="ghost" onPress={() => {
           if (media.isError) void media.refetch();
-          if (subjects.isError) void subjects.refetch();
         }}>重新加载</Button>
       </p>}
       {pending ? <p role="status" className="lib-empty">正在读取{title}…</p> :
@@ -169,16 +158,12 @@ function LibraryContent({ tab, projects, membership, userId, switchTab }: {
           </div>
         </section>)}
       <div className="mt-5 flex justify-center gap-2">
-        {showMedia && media.hasNextPage && <Button variant="secondary" isDisabled={media.isFetching}
+        {media.hasNextPage && <Button variant="secondary" isDisabled={media.isFetching}
           onPress={() => void media.fetchNextPage()}>加载更多</Button>}
-        {showSubjects && subjects.hasNextPage && <Button variant="secondary" isDisabled={subjects.isFetching}
-          onPress={() => void subjects.fetchNextPage()}>加载更多主体</Button>}
       </div>
     </section>
     {!!selection.length && <SelectionBar items={selection} saved={saved} done={reset} />}
-    {detail && ("parts" in detail
-      ? <SubjectDetail initial={detail} close={() => inspect(undefined)} onEdited={edited} />
-      : <MediaDetail saved={saved} generated={generated} id={detail.id} close={() => inspect(undefined)}
-          onEdited={edited} />)}
+    {detail && <MediaDetail saved={saved} generated={generated} id={detail.id} close={() => inspect(undefined)}
+          onEdited={edited} />}
   </div>;
 }

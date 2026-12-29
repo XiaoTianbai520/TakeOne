@@ -2,7 +2,6 @@ import type { AgentCanvasToolCall } from "@/lib/agentTypes";
 import { canvasSchemas } from "@/pages/workspace/panels/canvas/canvasSchemas";
 import { assetNames, renameAsset } from "../canvas/assetActions";
 import type { CanvasEditor } from "../canvas/editor";
-import { subjectNameError } from "../canvas/subject";
 
 // 整批核对后只写一次。目标缺失、重名或重复指定时不保留部分修改。
 export async function changeNodes(editor: CanvasEditor, { name, args }: AgentCanvasToolCall) {
@@ -26,10 +25,6 @@ export async function changeNodes(editor: CanvasEditor, { name, args }: AgentCan
     requireNodes(renames.map(item => item.nodeId));
     editor.edit(current => {
       for (const { nodeId, label } of renames) {
-        const node = nodes.get(nodeId)!;
-        if (node.type === "canvasGroup") throw new Error("请选择资产节点");
-        const issue = node.type === "subjectNode" && subjectNameError(label);
-        if (issue) throw new Error(issue);
         if (assetNames(current.nodes, nodeId).has(label)) throw new Error("画布已有同名资产，请另取名称");
         current = renameAsset(current, nodeId, label);
       }

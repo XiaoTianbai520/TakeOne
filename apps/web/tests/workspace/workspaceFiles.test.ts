@@ -69,18 +69,18 @@ describe("工作区文件保存", () => {
 
   it("独立客户端在切换项目后仍携带原画布版本，冲突后不重试", async () => {
     const files = createWorkspaceFileClient(17);
-    get.mockResolvedValueOnce({ data: { data: { revision: "9", text: JSON.stringify({
+    get.mockResolvedValueOnce({ data: { data: { fileId: "canvas-id", revision: "9", text: JSON.stringify({
       toonflowCanvas: true, nodes: [], edges: [], viewport: { x: 3, y: 1, zoom: 1 },
     }) } } });
-    const { document, revision } = await readCanvasDocument(files, "分镜.json");
+    const { document, revision, fileId } = await readCanvasDocument(files, "分镜.json");
     workspace.project.id = 8;
     document.viewport.x = 12;
     const conflict = { isAxiosError: true, response: { status: 409, data: { data: { code: "FILE_VERSION_CONFLICT" } } } };
     put.mockRejectedValueOnce(conflict);
-    await expect(writeCanvasDocument(files, "分镜.json", document, revision)).rejects.toBe(conflict);
+    await expect(writeCanvasDocument(files, "分镜.json", document, revision, fileId)).rejects.toBe(conflict);
     expect(files.isRevisionConflict(conflict)).toBe(true);
     expect(put).toHaveBeenCalledTimes(1);
-    expect(put.mock.calls[0][2].params).toEqual({ projectId: 17, path: "分镜.json", expectedRevision: "9", encoding: "utf-8" });
+    expect(put.mock.calls[0][2].params).toEqual({ projectId: 17, path: "分镜.json", expectedFileId: "canvas-id", expectedRevision: "9", encoding: "utf-8" });
   });
 
   it("画布版本冲突时原样返回错误，不重试覆盖", async () => {

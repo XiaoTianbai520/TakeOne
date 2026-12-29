@@ -16,12 +16,11 @@ import {
 import { mediaCoverUrl, mediaNames } from "./upload";
 import { UploadButton } from "./uploadButton";
 import { CloseLibrary, PlacementButton } from "./placement";
-import { SubjectGrid, SubjectFilter, useSubjects } from "./subjects";
 import "./library.css";
 
 const dateLabel = new Intl.DateTimeFormat("zh-CN", { year: "numeric", month: "long", day: "numeric" });
 
-type LibraryProps = { projectId?: number; usage?: { canvasFileId: string; subjectId: string } };
+type LibraryProps = { projectId?: number };
 
 type LibraryTab = "生成历史" | "我保存的" | "我上传的";
 type HistoryOriginFilter = "" | "generated" | "composed";
@@ -31,7 +30,6 @@ type PersistedBrowserState = {
   folder: string;
   mediaType: string;
   origin: HistoryOriginFilter;
-  category: string;
   selected: MediaItem[];
   scrollTop: number;
   query: string;
@@ -102,20 +100,6 @@ export function LibraryButton({ compact, projectId, ref }: LibraryProps & { ref?
   );
 }
 
-export function SubjectHistory({ projectId, usage, close, name }: Required<LibraryProps> & { close: () => void; name: string }) {
-  return <CloseLibrary value={close}>
-    <Modal.Backdrop isOpen variant="opaque" onOpenChange={open => !open && close()}>
-      <Modal.Container placement="center">
-        <Modal.Dialog aria-label="主体使用记录" className="nodrag nopan nowheel libraryDialog">
-          <Modal.CloseTrigger aria-label="关闭使用记录" />
-          <Modal.Heading className="px-7 pt-5">引用「{name}」的生成作品</Modal.Heading>
-          <Browser generated projects={[]} membership="" projectId={projectId} usage={usage} />
-        </Modal.Dialog>
-      </Modal.Container>
-    </Modal.Backdrop>
-  </CloseLibrary>;
-}
-
 function ProjectMedia({
   projectId,
   generated,
@@ -140,7 +124,7 @@ function ProjectMedia({
   );
 }
 
-function Browser({ projectId, projects, membership, generated, saved, usage, tabKey, persistedStore }: LibraryProps & {
+function Browser({ projectId, projects, membership, generated, saved, tabKey, persistedStore }: LibraryProps & {
   projects: Project[];
   membership: string;
   generated: boolean;
@@ -156,10 +140,6 @@ function Browser({ projectId, projects, membership, generated, saved, usage, tab
   const [folder, setFolder] = useState(persisted?.folder ?? "all");
   const [mediaType, setMediaType] = useState(persisted?.mediaType ?? "");
   const [origin, setOrigin] = useState<HistoryOriginFilter>(persisted?.origin ?? "");
-  const onlySubjects = mediaType === "subject";
-  const [category, classify] = useState(persisted?.category ?? "all");
-  const showSubjects = !!saved && (!mediaType || onlySubjects);
-  const subjects = useSubjects(folder, onlySubjects ? category : "all", showSubjects, query.trim() || undefined);
   const [selected, select] = useState<MediaItem[]>(persisted?.selected ?? []);
   const [savedCount, setSavedCount] = useState(0);
   const [detail, inspect] = useState<string>();
@@ -173,11 +153,10 @@ function Browser({ projectId, projects, membership, generated, saved, usage, tab
       folder,
       mediaType,
       origin,
-      category,
       selected,
       query, scrollTop: scrollTopRef.current,
     };
-  }, [tabKey, persistedStore, scope, folder, mediaType, origin, category, query, selected]);
+  }, [tabKey, persistedStore, scope, folder, mediaType, origin, query, selected]);
 
   useLayoutEffect(() => {
     if (scrollRef.current && scrollTopRef.current > 0) {
@@ -187,10 +166,9 @@ function Browser({ projectId, projects, membership, generated, saved, usage, tab
 
   const source = scope === "all" ? undefined : scope === "here" ? projectId : Number(scope);
   const history = useLibraryMedia({
-    userId: user.id, saved, generated, membership, source, folder, mediaType, origin, usage, q: query.trim() || undefined,
+    userId: user.id, saved, generated, membership, source, folder, mediaType, origin, q: query.trim() || undefined,
   });
-  const records = onlySubjects ? [] : history.data?.pages.flatMap(p => p.items) ?? [];
-  const subjectTotal = showSubjects ? subjects.data?.pages[0]?.total ?? 0 : 0;
+  const records = history.data?.pages.flatMap(p => p.items) ?? [];
   const groups = Map.groupBy(records, item => {
     const date = "savedAt" in item ? item.savedAt : "generatedAt" in item ? item.generatedAt : item.uploadedAt;
     return dateLabel.format(new Date(date));
@@ -203,7 +181,7 @@ function Browser({ projectId, projects, membership, generated, saved, usage, tab
 
   return <>
     <div className="ws-filters">
-      {usage ? null : saved ? <FolderPicker filter value={folder} onChange={setFolder} /> : <Select aria-label="来源项目" value={scope} onChange={key => setScope(String(key))}>
+      {saved ? <FolderPicker filter value={folder} onChange={setFolder} /> : <Select aria-label="来源项目" value={scope} onChange={key => setScope(String(key))}>
         <Select.Trigger className="w-48"><Select.Value className="truncate" /><Select.Indicator /></Select.Trigger>
         <Select.Popover>
           <ListBox>{options.map(({ id, label }) =>
@@ -214,10 +192,8 @@ function Browser({ projectId, projects, membership, generated, saved, usage, tab
         {Object.entries({ "": "全部", ...mediaNames }).map(([value, name]) =>
           <Button size="sm" variant={value === mediaType ? "primary" : "ghost"} key={value}
             aria-pressed={value === mediaType} onPress={() => setMediaType(value)}>{name}</Button>)}
-        {saved && <Button size="sm" variant={onlySubjects ? "primary" : "ghost"} aria-pressed={onlySubjects}
-          onPress={() => setMediaType("subject")}>主体</Button>}
       </div>
-      {generated && !usage && (
+      {generated && (
         <div className="ml-2 flex gap-1 border-l border-border pl-3" role="group" aria-label="作品来源">
           {([["", "全部来源"], ["generated", "模型生成"], ["composed", "合成"]] as const).map(([value, label]) => (
             <Button
@@ -231,9 +207,8 @@ function Browser({ projectId, projects, membership, generated, saved, usage, tab
           ))}
         </div>
       )}
-      {onlySubjects && <SubjectFilter value={category} change={classify} />}
-      {!usage && <Input type="search" aria-label="搜索素材" placeholder="搜索名称" value={query} onChange={event => setQuery(event.target.value)} />}
-      <span className="text-xs text-muted">{subjectTotal + (onlySubjects ? 0 : history.data?.pages[0]?.total ?? 0)} 份</span>
+      <Input type="search" aria-label="搜索素材" placeholder="搜索名称" value={query} onChange={event => setQuery(event.target.value)} />
+      <span className="text-xs text-muted">{history.data?.pages[0]?.total ?? 0} 份</span>
       {!saved && !generated && <UploadButton projects={projects} projectId={source} userId={user.id} onFinish={() => setMediaType("")} />}
     </div>
     <section
@@ -248,15 +223,14 @@ function Browser({ projectId, projects, membership, generated, saved, usage, tab
       }}
       className="min-h-0 flex-1 overflow-y-auto px-7 pb-7"
     >
-      {showSubjects && <SubjectGrid query={subjects} filtered={onlySubjects} />}
       {history.isError && <div role="alert" className="flex flex-wrap items-center justify-center gap-3 px-4 py-8 text-center text-sm">
         <span>{generated ? permissionErrorText(history.error, "history") : errorText(history.error)}</span>
         <Button size="sm" onPress={() => void history.refetch()}>重新加载</Button>
       </div>}
-      {!onlySubjects && history.isPending && <p className="mt-20 text-center text-sm text-muted" role="status">正在读取{title}…</p>}
-      {history.isSuccess && !records.length && (!showSubjects || (subjects.isSuccess && !subjectTotal)) && <div className="grid h-full place-content-center justify-items-center gap-3">
+      {history.isPending && <p className="mt-20 text-center text-sm text-muted" role="status">正在读取{title}…</p>}
+      {history.isSuccess && !records.length && <div className="grid h-full place-content-center justify-items-center gap-3">
         <Images size={32} className="text-muted" /><p>{query.trim() ? "没有匹配的素材" : "还没有" + title}</p>
-        <p className="text-sm text-muted">{saved ? "从生成历史或上传记录保存作品，或在画布上保存完整主体，之后即可跨项目使用" : generated ? "项目成员和助手成功生成的图片、视频和音频会显示在这里"
+        <p className="text-sm text-muted">{saved ? "从生成历史或上传记录保存作品，之后即可跨项目使用" : generated ? "项目成员和助手成功生成的图片、视频和音频会显示在这里"
           : projects.length ? "上传的图片、视频和音频仅你可见" : "创建项目后即可上传媒体"}</p>
       </div>}
       {Array.from(groups, ([day, items]) => <section key={day} className="mb-6">

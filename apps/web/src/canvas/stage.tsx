@@ -1,12 +1,11 @@
-import { connectSubject } from "./subject";
 import { connectReference, disconnect } from "./mentions";
 import { validateConnection } from "./connections";
-import { appendConnectedSourceToEditor } from "./videoEditorDraft";
 import { removeAsset } from "./assetActions";
 import { Button } from "@heroui/react";
 import { positionView } from "./layout";
+import { SelectionActions } from "./selectionActions";
 import { CanvasTools } from "./tools";
-import { Background, MiniMap, ReactFlow, addEdge, useKeyPress, useStore, getViewportForBounds, useReactFlow, type Edge, type NodeChange } from "@xyflow/react";
+import { Background, MiniMap, ReactFlow, useKeyPress, useStore, getViewportForBounds, useReactFlow, type Edge, type NodeChange } from "@xyflow/react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useSettings } from "../settings/store";
 import { ViewControls } from "./tools";
@@ -54,7 +53,7 @@ export function CanvasStage({ projectId }: { projectId: number }) {
   const gesture = useRef<symbol | undefined>(undefined);
   const movedBeyondClick = useRef(false);
   const [map, setMap] = useState(false);
-  const [menu, setMenu] = useState<{ x: number; y: number }>();
+  const [menu, setMenu] = useState<{ x: number; y: number; source?: string }>();
   const editor = useEditor();
   const { edit, store } = editor;
   const locateId = useCanvas(state => state.locateId);
@@ -215,37 +214,37 @@ export function CanvasStage({ projectId }: { projectId: number }) {
       return;
     }
     setConnectError("");
-    edit(current => {
-      if (current.nodes.some(node => node.id === connection.target && node.type === "subjectNode")) {
-        return connectSubject(current, connection.source, connection.target);
-      }
-      if (current.nodes.some(node => node.id === connection.target && node.type?.endsWith("GenerationNode"))) {
-        return connectReference(current, connection.source, connection.target);
-      }
-      const sourceNode = current.nodes.find(node => node.id === connection.source);
-      const sourceHandle = connection.sourceHandle ?? (sourceNode ? kind(sourceNode)?.output : undefined);
-      const withEdge = {
-        ...current,
-        edges: addEdge({ ...connection, sourceHandle, targetHandle: "in", id: crypto.randomUUID() }, current.edges),
-      };
-      if (current.nodes.some(node => node.id === connection.target && node.type === "videoEditorNode")) {
-        return appendConnectedSourceToEditor(withEdge, connection.target, connection.source);
-      }
-      return withEdge;
-    }, true);
+    edit(current => connectReference(current, connection.source, connection.target), true);
+    store.getState().view?.select([connection.target]);
   }
 
+  useEffect(() => {
+    const modifier = (event: KeyboardEvent) => {
+      window.document.documentElement.classList.toggle("nc-selecting", event.ctrlKey || event.metaKey || event.shiftKey);
+    };
+    const clear = () => window.document.documentElement.classList.remove("nc-selecting");
+    window.addEventListener("keydown", modifier);
+    window.addEventListener("keyup", modifier);
+    window.addEventListener("blur", clear);
+    return () => {
+      clear();
+      window.removeEventListener("keydown", modifier);
+      window.removeEventListener("keyup", modifier);
+      window.removeEventListener("blur", clear);
+    };
+  }, []);
   const panning = hand || pan;
   return <>
     <ReactFlow tabIndex={-1} className="canvasStage" aria-label="画布" nodes={nodes} edges={edges} nodeTypes={nodeTypes}
+      multiSelectionKeyCode={["Control", "Meta", "Shift"]}
       nodesDraggable={!panning} panOnDrag={panning || [1]} selectionOnDrag={!panning} panActivationKeyCode={null}
       zoomOnDoubleClick={false} onMoveStart={() => setMenu(undefined)}
       onEdgeClick={(_, item) => { select(new Set()); choose(item.id); }}
       onNodeClick={() => choose(undefined)}
       onNodeDragStart={(_, _node, moving) => { gesture.current = Symbol(); movedBeyondClick.current = false; choose(undefined); setDragging(new Set(moving.map(item => item.id))); }}
       onNodeDragStop={() => { gesture.current = undefined; setDragging(undefined); }}
-      onSelectionStart={() => choose(undefined)}
-      onPaneClick={() => { choose(undefined); setMenu(undefined); }}
+      onSelectionStart={() => { choose(undefined); select(new Set()); }}
+      onPaneClick={() => { select(new Set()); choose(undefined); setMenu(undefined); }}
       onDoubleClick={event => {
         if (event.target instanceof Element && event.target.classList.contains("react-flow__pane")) {
           setMenu({ x: event.clientX, y: event.clientY });
@@ -266,7 +265,13 @@ export function CanvasStage({ projectId }: { projectId: number }) {
         if (state.isValid || !start) return;
         const targetEl = event.target instanceof Element ? event.target.closest<HTMLElement>(".react-flow__node") : null;
         const dropId = targetEl?.dataset.id;
-        if (!dropId) return;
+        if (!dropId) {
+          if (start.handleType === "source" && "clientX" in event && event.target instanceof Element &&
+              event.target.closest(".react-flow__pane")) {
+            setMenu({ x: event.clientX, y: event.clientY, source: start.nodeId });
+          }
+          return;
+        }
         const dropNode = document.nodes.find(n => n.id === dropId);
         if (!dropNode) return;
         const attempt = start.handleType === "target"
@@ -284,6 +289,7 @@ export function CanvasStage({ projectId }: { projectId: number }) {
       {map && <MiniMap style={{ bottom: 62 }} position="bottom-right" ariaLabel="小地图" pannable zoomable nodeColor="var(--muted)" maskColor="color-mix(in srgb, var(--background) 65%, transparent)" />}
       <Background gap={22} size={1.1} color="var(--dot)" />
     </ReactFlow>
+    <SelectionActions nodes={document.nodes.filter(node => selected.has(node.id))} />
     <CanvasTools empty={!nodes.length} projectId={projectId} menu={menu} close={() => setMenu(undefined)} />
 
     {connectError && <div className="canvasIsland top-20 left-1/2 -translate-x-1/2 px-3 py-1.5 text-sm" role="alert">

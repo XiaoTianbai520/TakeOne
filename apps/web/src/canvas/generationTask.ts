@@ -11,7 +11,7 @@ import { queueProgress, type QueueTask } from "../comfyQueue";
 type Task = QueueTask & {
   mediaType: MediaType;
   resultFiles: string[];
-  resultAssets?: { assetId: string; mimeType: string; durationMs?: number }[];
+  resultAssets?: (NodeMediaValue & { assetId: string })[];
   errorMessage?: string;
 };
 
@@ -22,36 +22,21 @@ function pending(node?: CanvasNode) {
   return { owner: job.owner, key: job.key };
 }
 
-export function candidatesOf(node: CanvasNode, type: MediaType): NodeMediaValue[] {
-  const values = node.data?.candidates;
-  if (!Array.isArray(values)) return [];
-  return values.filter(value => isNodeOutput({ dataType: type.toUpperCase(), value }));
-}
-
-function selectedOutput(node: CanvasNode, type: MediaType, file: NodeMediaValue) {
-  const outputs = node.data?.outputs;
-  return { ...(outputs && typeof outputs === "object" ? outputs : {}), [type]: { dataType: type.toUpperCase(), value: file } };
-}
-
 type Output = Pick<Task, "mediaType" | "status" | "resultFiles" | "resultAssets">;
-
-function results(task: Output): NodeMediaValue[] {
-  return task.resultFiles.map(url => {
-    const asset = task.resultAssets?.find(item => url.includes("-" + item.assetId + "."));
-    return { url, assetId: asset?.assetId, durationMs: asset?.durationMs, mimeType: asset?.mimeType || task.mediaType + "/" + url.split(".").pop() };
-  });
-}
 
 function missing(error: unknown) {
   return axios.isAxiosError(error) && error.response?.status === 404;
 }
 
-function finished(node: CanvasNode, task: Output) {
-  if (task.status === "completed" && task.resultFiles.length) {
-    const candidates = results(task);
-    return { generation: undefined, candidates, selectedCandidateIndex: 0, outputs: selectedOutput(node, task.mediaType, candidates[0]) };
+function finished(task: Output) {
+  if (task.status === "completed" && task.resultFiles.length === 1 && task.resultAssets?.length === 1) {
+    const { assetId: _, ...value } = task.resultAssets[0];
+    const result = { dataType: task.mediaType.toUpperCase(), value };
+    if (value.resultId && value.version && value.url === task.resultFiles[0] && isNodeOutput(result)) {
+      return { generation: undefined, outputs: { [task.mediaType]: result }, exportJobId: undefined, origin: undefined };
+    }
   }
-  if (["completed", "failed", "cancelled"].includes(task.status)) return { generation: undefined, generationFailed: true };
+  if (["failed", "cancelled"].includes(task.status)) return { generation: undefined };
 }
 
 // 工具拿到任务终态可能早于下一轮页面轮询。只查一次本人待处理的键，切换画布后仍写入原编辑器。
@@ -64,9 +49,9 @@ export async function syncGenerationResults(editor: CanvasEditor, owner: number,
       params: { projectId, idempotencyKey: job.key } });
     signal.throwIfAborted();
     editor.edit(current => {
-      const target = current.nodes.find(item => item.id === id && item.type === task.mediaType + "GenerationNode");
+      const target = current.nodes.find(item => item.id === id && item.type === task.mediaType + "Node");
       if (!target || pending(target)?.key !== job.key || pending(target)?.owner !== owner) return current;
-      const changes = finished(target, task);
+      const changes = finished(task);
       if (!changes) return current;
       return { ...current, nodes: current.nodes.map(item => item === target
         ? { ...target, data: { ...target.data, ...changes } } : item) };
@@ -119,9 +104,9 @@ export function useGenerationTask(node: CanvasNode, type: MediaType) {
   const output = lookup.data;
   useEffect(() => {
     if (!output || !job || output.mediaType !== type) return;
-    const changes = finished(node, output);
+    const changes = finished(output);
     if (!changes) return;
-    if ("generationFailed" in changes) setMessage(output.status === "cancelled" ? "生成已取消" : task?.errorMessage || "未获得产物");
+    if (output.status !== "completed") setMessage(output.status === "cancelled" ? "生成已取消" : task?.errorMessage || "未获得产物");
     patch(changes, job.key);
   }, [job?.owner, job?.key, output, type]);
 
@@ -134,7 +119,7 @@ export function useGenerationTask(node: CanvasNode, type: MediaType) {
     const idempotencyKey = key ?? crypto.randomUUID();
     setSending(true);
     setMessage("");
-    patch({ generation: { owner, key: idempotencyKey }, generationFailed: undefined });
+    patch({ generation: { owner, key: idempotencyKey } });
     try {
       // 先保存恢复标记。保存失败、节点已删除、会话已切换均不得调用生成。
       if (!await editor.flush() || queryClient.getQueryData<AuthUser>(["session"])?.id !== owner ||
@@ -166,11 +151,5 @@ export function useGenerationTask(node: CanvasNode, type: MediaType) {
   else if (job && !key) status = "其他成员正在生成";
   else if (job && task?.workflowVersionNumber) status = "v" + task.workflowVersionNumber + " · " + queueProgress(task);
   else if (job) status = task?.status === "pending" ? "排队中" : "生成中 " + (task?.progress ?? 0) + "%";
-  else if (node.data?.generationFailed) status = "上次生成未完成";
-  return { status, message, patch, busy, submit, task, retry: unconfirmed || !!node.data?.generationFailed,
-    select: (file: NodeMediaValue) => {
-      const list = candidatesOf(node, type);
-      const index = list.findIndex(item => item.url === file.url);
-      patch({ ...(index >= 0 ? { selectedCandidateIndex: index } : {}), outputs: selectedOutput(node, type, file) });
-    } };
+  return { status, message, patch, busy, submit, task, retry: unconfirmed };
 }

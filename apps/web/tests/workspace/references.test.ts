@@ -2,18 +2,13 @@ import { describe, expect, it, vi } from "vitest";
 import { modelParameters } from "@/canvas/modelParameters";
 import type { MediaModel } from "@/mediaModels";
 import type { CanvasDocument } from "@/canvas/files";
-import { disconnect, setPrompt } from "@/canvas/mentions";
+import { connectReference, disconnect, setPrompt, splicePrompt, promptOf } from "@/canvas/mentions";
 
 vi.mock("plyr", () => ({default: class {}}));
 
-const doc: CanvasDocument = {
-  toonflowCanvas: true, viewport: { x: 0, y: 0, zoom: 1 },
-  nodes: [{id:"a", type:"subjectNode", position:{x:0,y:0}}, {id:"b", type:"subjectNode", position:{x:0,y:0}},
-    {id:"shot", type:"videoGenerationNode", position:{x:0,y:0},
-      data:{ prompt:"@甲@甲@乙", mentions:[{sourceId:"a",start:0,end:2},{sourceId:"a",start:2,end:4},
-        {sourceId:"b",start:4,end:6}], speakers:["a","b"] }}],
-  edges: ["a","b"].map(source => ({ id:source, source, target:"shot", sourceHandle:"subject", targetHandle:"in" })),
-};
+import { waitingInputs } from "@/canvas/connections";
+import samples from "../../../../docs/api/122/canvas.json";
+const scene: CanvasDocument = JSON.parse(samples.save.request.body);
 
 it("恢复的模型参数进入预览和请求，未绑定当前模型的参数须确认移除", () => {
   const image = { type:"image", protocol:"comfyui", negativePromptEnabled:true } as MediaModel;
@@ -26,15 +21,22 @@ it("恢复的模型参数进入预览和请求，未绑定当前模型的参数�
   expect(modelParameters("audio",{...speech,audioControls:[]},fields,()=>{}).problems).toHaveLength(3);
 });
 
-describe("发声主体断线", () => {
-  it("断开输出或移除最后一次提及时只清理该发声角色", () => {
-    const once = setPrompt(doc, "shot", {prompt:"@甲@乙",mentions:[{sourceId:"a",start:0,end:2},{sourceId:"b",start:2,end:4}]});
-    expect(once.nodes[2].data?.speakers).toEqual(["a","b"]);
-    const removed = setPrompt(once, "shot", {prompt:"@乙",mentions:[{sourceId:"b",start:0,end:2}]});
-    for (const next of [removed, disconnect(doc, "a")]) {
-      expect(next.nodes[2].data).toMatchObject({prompt:"@乙", speakers:["b"]});
-      expect(next.edges.map(edge => edge.id)).toEqual(["b"]);
+describe("四类节点的直接参考", () => {
+  it("可预连空节点，删除最后一次提及才断开，保留其他来源和文字", () => {
+    const doc = structuredClone(scene);
+    delete doc.nodes[1].data!.outputs;
+    const linked = connectReference(doc, "song", "v1");
+    expect(linked.edges).toEqual([doc.edges[0], {id: expect.any(String), source:"song",target:"v1"}]);
+    expect(waitingInputs(linked, "v1").missing.map(source => source.sourceId)).toEqual(["img"]);
+    const prompt = promptOf(linked.nodes[3]);
+    const once = setPrompt(linked, "v1", splicePrompt(prompt, 2, 4, "").input);
+    expect(once.edges).toEqual(linked.edges);
+    for (const result of [setPrompt(once, "v1", splicePrompt(promptOf(once.nodes[3]), 6, 8, "").input), disconnect(linked, "e1")]) {
+      expect(result.edges).toEqual([linked.edges[1]]);
+      expect(result.nodes[3].data).toMatchObject({ prompt:"   回望\n @旁白", mentions:[{sourceId:"song",start:7,end:10}] });
+      expect(waitingInputs(result,"v1").waiting).toBe(false);
     }
-    expect(doc.nodes[2].data?.speakers).toEqual(["a","b"]);
+    expect(connectReference(doc, "img", "story").edges).toHaveLength(2);
+    expect(connectReference(doc, "song", "story")).toBe(doc);
   });
 });

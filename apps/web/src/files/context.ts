@@ -2,7 +2,7 @@ import { createContext, useContext } from "react";
 
 export type Expected = { id?: string; revision?: string };
 export type FileTarget = Expected & { path: string };
-export type OpenNodeMode = "locate" | "script" | "videoEditor";
+export type OpenNodeMode = "locate" | "script";
 export type Navigate = (
   path: string,
   nodeId?: string,

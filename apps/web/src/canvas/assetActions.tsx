@@ -2,13 +2,11 @@ import { Button, Input, Label, Modal, TextField } from "@heroui/react";
 import { Copy, Pencil, Redo2, Trash2, Undo2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { errorText } from "../session";
-import { removeEditorSourceClips } from "./connections";
 import { useCanvas, useEditor } from "./editor";
 import type { CanvasDocument, CanvasNode } from "./files";
 import { disconnect, rewriteReferences } from "./mentions";
-import { subjectCopyName, subjectEdges, subjectNameError, subjectOf } from "./subject";
 import { adjacentPosition } from "./attachMedia";
-import { label } from "./node";
+import { label } from "./nodeTypes";
 
 export function assetNames(nodes: CanvasNode[], except?: string) {
   return new Set(nodes.filter(n => n.type !== "canvasGroup" && n.id !== except).map(n => label(n).trim()));
@@ -24,11 +22,6 @@ export function nextAssetName(nodes: CanvasNode[], base: string) {
 export function removeAsset(current: CanvasDocument, id: string) {
   for (const edge of current.edges) {
     if (edge.source === id) current = disconnect(current, edge.id);
-  }
-  for (const node of current.nodes) {
-    if (node.type === "videoEditorNode") {
-      current = removeEditorSourceClips(current, node.id, id);
-    }
   }
   return { ...current, nodes: current.nodes.filter(item => item.id !== id),
     edges: current.edges.filter(edge => edge.source !== id && edge.target !== id) };
@@ -49,8 +42,6 @@ export function AssetActions({ node }: { node: CanvasNode }) {
   function rename() {
     const value = name?.trim();
     if (!value) return report("请输入资产名称");
-    const problem = node.type === "subjectNode" && subjectNameError(value);
-    if (problem) return report(problem);
     if (assetNames(editor.store.getState().document.nodes, node.id).has(value)) return report("画布已有同名资产，请另取名称");
     editor.edit(current => renameAsset(current, node.id, value), true);
     change(undefined);
@@ -64,6 +55,7 @@ export function AssetActions({ node }: { node: CanvasNode }) {
       const id = crypto.randomUUID();
       const data = structuredClone(node.data ?? {});
       delete data.generation;
+      delete data.exportJobId;
       if (node.type === "textNode") {
         delete data.originalPath;
         delete data.originalName;
@@ -76,10 +68,9 @@ export function AssetActions({ node }: { node: CanvasNode }) {
       }
       editor.edit(current => {
         if (!current.nodes.some(item => item.id === node.id)) return current;
-        const subject = subjectOf(node);
-        data.label = subject ? subjectCopyName(assetNames(current.nodes), title) : nextAssetName(current.nodes, title);
+        data.label = nextAssetName(current.nodes, title);
         const duplicate = { ...node, id, ...adjacentPosition(current.nodes, node, editor.store.getState().view?.measure), data };
-        const inputs = subject ? subjectEdges(id, subject, []) : current.edges.filter(edge => edge.target === node.id)
+        const inputs = current.edges.filter(edge => edge.target === node.id)
           .map(edge => ({ ...edge, id: crypto.randomUUID(), target: id }));
         const edges = [...current.edges, ...inputs];
         return { ...current, nodes: [...current.nodes, duplicate], edges };

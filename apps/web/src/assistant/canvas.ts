@@ -1,6 +1,7 @@
 import { syncGenerationResults } from "../canvas/generationTask";
 import { scriptCall } from "./script";
 import type { AgentEvent, AgentGeneration } from "@/lib/agentTypes";
+import { newContentNode } from "../canvas/nodeTypes";
 import { nextAssetName } from "../canvas/assetActions";
 import type { CanvasEditor } from "../canvas/editor";
 import type { CanvasDocument } from "../canvas/files";
@@ -8,7 +9,7 @@ import { setPrompt, type Mention } from "../canvas/mentions";
 import { errorText, request } from "../session";
 
 type Call = Extract<AgentEvent, { type: "canvasCall" }>;
-const labels = { image: "图片生成", video: "视频生成", audio: "音频生成" };
+const labels = { image: "图片", video: "视频", audio: "音频" };
 
 function prepare(doc: CanvasDocument, shots: AgentGeneration[]) {
   const nodes = doc.nodes.slice();
@@ -20,16 +21,12 @@ function prepare(doc: CanvasDocument, shots: AgentGeneration[]) {
         && Math.abs(node.position.y - position.y) < 230)) position.x += 320;
     const parameters = { ...shot.parameters };
     delete parameters.mentions;
-    delete parameters.generation;
-    delete parameters.outputs;
-    nodes.push({
-      id: shot.nodeId, type: shot.mediaType + "GenerationNode", position,
-      data: {
-        ...parameters, label: nextAssetName(nodes, labels[shot.mediaType]), prompt: shot.prompt,
-        model: JSON.stringify([shot.providerId, shot.modelId]), modelLabel: shot.modelLabel,
-        ...(shot.mediaType === "image" ? { n: shot.count } : {}),
-      },
-    });
+    if (shot.count !== 1 || "n" in parameters || "batch" in parameters) throw new Error("每个节点只能生成一份作品");
+    const name = nextAssetName(nodes, labels[shot.mediaType]);
+    const node = newContentNode(`${shot.mediaType}Node`, position, name, shot.nodeId);
+    nodes.push({ ...node, data: {
+      ...node.data, parameters, prompt: shot.prompt, providerId: shot.providerId, modelId: shot.modelId,
+    } });
   }
   let current = { ...doc, nodes };
   for (const shot of shots) {
@@ -43,14 +40,13 @@ function prepare(doc: CanvasDocument, shots: AgentGeneration[]) {
 }
 
 async function run(editor: CanvasEditor, owner: number, { name, args }: Call, signal: AbortSignal) {
-  if (name === "prepareSubject" || name === "prepareComposition" || name === "generationBatchSettled") {
+  if (name === "prepareComposition" || name === "generationBatchSettled") {
     await syncGenerationResults(editor, owner, args.nodeIds as string[], signal);
     if (!await editor.flush()) throw new Error("请先处理画布冲突");
     if (name === "generationBatchSettled") return editor.revision();
-    if (name === "prepareSubject" && editor.store.getState().scriptId === args.scriptNodeId) throw new Error("正在编辑剧本，请稍后重读正文");
     return { fileId: editor.fileId, revision: editor.revision() };
   }
-  if (name === "subjectCommitted") {
+  if (name === "canvasCommitted") {
     await editor.acceptPlacement(String(args.expected), String(args.committed));
     return editor.revision();
   }

@@ -44,55 +44,25 @@ vi.mock("react-router-dom", () => ({
   useNavigate: () => mockNavigate,
 }));
 
-function makeCanvasEditor(opts?: { includeVideoNode?: boolean; includeEditorNode?: boolean }) {
+function makeCanvasEditor(opts?: { includeVideoNode?: boolean }) {
   const includeVideoNode = opts?.includeVideoNode ?? true;
-  const includeEditorNode = opts?.includeEditorNode ?? true;
   const doc: CanvasDocument = {
     toonflowCanvas: true,
     viewport: { x: 0, y: 0, zoom: 1 },
     nodes: [
-      ...(includeEditorNode
-        ? [{
-          id: "ed-1",
-          type: "videoEditorNode",
-          position: { x: 300, y: 100 },
-          data: {
-            label: "第一集剪辑器",
-            draftInitialized: true,
-            videoClips: [
-              {
-                id: "vc-45s",
-                sourceNodeId: "src-1",
-                sourceName: "镜头一",
-                adoptedVersion: 1,
-                adoptedOutputUrl: "assets/src.mp4",
-                trimStartSec: 0,
-                trimEndSec: 45,
-                sourceDurationSec: 60,
-                volume: 100,
-                muted: false,
-              },
-            ],
-            audioClips: [],
-            subtitles: [],
-            exportSettings: { resolution: "1080P", fps: 24, format: "mp4" },
-          },
-        }]
-        : []),
       ...(includeVideoNode
         ? [{
           id: "node-60s",
-          type: "videoNode",
+          type: "videoNode", width: 304, height: 178,
           position: { x: 720, y: 100 },
           data: {
-            label: "第一集 60 秒成片",
+            label: "第一集 60 秒成片",prompt:"",mentions:[],parameters:{},
             origin: "composed",
-            composedFromEditorId: "ed-1",
             exportJobId: "job-60s",
             outputs: {
               video: {
                 dataType: "VIDEO",
-                value: { url: "assets/out-60s.mp4", mimeType: "video/mp4", durationMs: 60000, assetId: "hist-60s" },
+                value: { url: "assets/canvas-media/out-60s.mp4", version:1, resultId:"60s", mimeType: "video/mp4", durationMs: 60000 },
               },
             },
           },
@@ -277,9 +247,9 @@ describe("生成历史「合成」标记与成片详情 (#120)", () => {
     expect(screen.getByRole("button", { name: "添加到画布" })).toBeTruthy();
   });
 
-  it("「定位到画布」和「打开剪辑器」分别指向 60s 节点和当前 45s 剪辑器草稿，且在删除节点/剪辑器后各自独立隐藏", async () => {
+  it("「定位到画布」只指向 60s 视频节点，删除后仍可下载和放回", async () => {
     mockRequest.mockResolvedValue(composedDetail60s);
-    const editor = makeCanvasEditor({ includeVideoNode: true, includeEditorNode: true });
+    const editor = makeCanvasEditor({ includeVideoNode: true });
     const close = vi.fn();
     const closeLibrary = vi.fn();
     const openNode = vi.fn().mockResolvedValue(true);
@@ -291,7 +261,7 @@ describe("生成历史「合成」标记与成片详情 (#120)", () => {
 
     await waitFor(() => {
       expect(screen.getByRole("button", { name: "定位到画布" })).toBeTruthy();
-      expect(screen.getByRole("button", { name: "打开剪辑器" })).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "打开剪辑器" })).toBeNull();
     });
 
     const countBefore = editor.store.getState().document.nodes.length;
@@ -304,21 +274,12 @@ describe("生成历史「合成」标记与成片详情 (#120)", () => {
     });
     expect(editor.store.getState().document.nodes).toHaveLength(countBefore);
 
-    // 点击打开剪辑器 -> 打开原剪辑器当前 45s 草稿，不创建副本
-    openNode.mockClear();
-    fireEvent.click(screen.getByRole("button", { name: "打开剪辑器" }));
-    expect(openNode).toHaveBeenCalledWith("ep1.json", "ed-1", "videoEditor", { canvasFileId: "canvas-file-10" });
-    expect(editor.store.getState().document.nodes).toHaveLength(countBefore);
-
-    // 先删除画布上的 60s 视频节点 -> 仅「定位到画布」立即消失，「打开剪辑器」仍保留
     editor.edit(doc => removeAsset(doc, "node-60s"), true);
     await waitFor(() => {
       expect(screen.queryByRole("button", { name: "定位到画布" })).toBeNull();
-      expect(screen.getByRole("button", { name: "打开剪辑器" })).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "打开剪辑器" })).toBeNull();
     });
 
-    // 再删除剪辑器节点 -> 两个入口都隐藏，但播放、下载与「添加到画布」仍完整可用
-    editor.edit(doc => removeAsset(doc, "ed-1"), true);
     rerender(wrapWithProviders(
       <MediaDetail id="hist-60s" generated close={close} onEdited={vi.fn()} />,
       { editor, closeLibrary, openNode },
@@ -433,7 +394,7 @@ describe("生成历史「合成」标记与成片详情 (#120)", () => {
     });
   });
 
-  it("在首页打开成片详情时点击「定位到画布」或「打开剪辑器」会带跳转状态导航到目标项目与画布", async () => {
+  it("在首页打开成片详情时点击「定位到画布」会带跳转状态导航到目标项目与画布", async () => {
     mockRequest.mockResolvedValue(composedDetail60s);
     const close = vi.fn();
     const closeLibrary = vi.fn();
@@ -444,17 +405,17 @@ describe("生成历史「合成」标记与成片详情 (#120)", () => {
     ));
 
     await waitFor(() => {
-      expect(screen.getByRole("button", { name: "打开剪辑器" })).toBeTruthy();
+      expect(screen.getByRole("button", { name: "定位到画布" })).toBeTruthy();
     });
 
-    fireEvent.click(screen.getByRole("button", { name: "打开剪辑器" }));
+    fireEvent.click(screen.getByRole("button", { name: "定位到画布" }));
     expect(close).toHaveBeenCalled();
     expect(closeLibrary).toHaveBeenCalled();
     expect(mockNavigate).toHaveBeenCalledWith("/workspace?projectId=10", {
       state: {
         path: "ep1.json",
         canvasFileId: "canvas-file-10",
-        openVideoEditorId: "ed-1",
+        locateNodeId: "node-60s",
       },
     });
   });
@@ -528,7 +489,7 @@ describe("生成历史「合成」标记与成片详情 (#120)", () => {
 
   it("定位到画布失败或返回 false 时保持详情弹窗打开并在原地展示错误提示", async () => {
     mockRequest.mockResolvedValue(composedDetail60s);
-    const editor = makeCanvasEditor({ includeVideoNode: true, includeEditorNode: true });
+    const editor = makeCanvasEditor({ includeVideoNode: true });
     const close = vi.fn();
     const closeLibrary = vi.fn();
     const openNode = vi.fn().mockRejectedValueOnce(new Error("目标画布版本冲突"));

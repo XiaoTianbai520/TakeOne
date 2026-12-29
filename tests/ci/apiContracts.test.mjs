@@ -40,13 +40,11 @@ test("#113/#114 契约：对话审批模式遵循 required/autonomous 与统一�
   assert.doesNotMatch(runtime, /\/api\/agent\/tasks/, "ADR 0013 禁止保留旧 /api/agent/tasks 调用");
 });
 
-test("#117/#118 契约：剪辑器选材传入 editorId，bgm 不可关联镜头且采用画布媒体时清理旧 assetId", () => {
+test("#124 画布定向填入作品，拒绝退役的剪辑器与主体放入方式", () => {
   const placement = read("apps/web/src/library/placement.tsx");
-  assert.match(placement, /\beditorId\b/, "placement.tsx 必须支持向 /api/asset-library/placements/prepare 传入 editorId");
-
-  const draft = read("apps/web/src/canvas/videoEditorDraft.ts");
-  assert.match(draft, /kind\s*===\s*["']bgm["']/, "videoEditorDraft.ts 必须阻止 bgm 轨关联镜头");
-  assert.match(draft, /adoptedAssetId\s*:\s*_/, "adoptSourceVersion 切换为画布持有输出时须清理旧 adoptedAssetId");
+  assert.match(placement, /\btargetNodeId\b/);
+  assert.doesNotMatch(placement, /\b(editorId|subjectEdit|savedSubject|draft)\b/);
+  assert.match(read("apps/web/src/canvas/nodeMedia.tsx"), /\/from-canvas/);
 });
 
 test("#119/#120 契约：导出成片使用 Idempotency-Key 且不在客户端伪造 origin=composed 节点，历史支持 origin 筛选", () => {

@@ -3,9 +3,6 @@ import { ThemeButton } from "../homeNavigation";
 import { LeaveGuard } from "./leaveGuard";
 import { ProjectOpener } from "../files/open";
 import { ScriptDialog } from "./script";
-import { VideoEditorModal } from "./videoEditorModal";
-import { VideoEditorPicker } from "./videoEditorPicker";
-import { abortVideoEditorExportPolls } from "./videoEditorExport";
 import { AssistantDock } from "../assistant/dock";
 import { Button } from "@heroui/react";
 import { ReactFlowProvider } from "@xyflow/react";
@@ -59,15 +56,9 @@ export default function CanvasWorkspace({ project }: { project: Project }) {
       const targetPath = requestedPath ?? (previous && paths.includes(previous) ? previous : paths[0]);
       const expectedFileId = requestedPath && typeof state?.canvasFileId === "string" ? state.canvasFileId : undefined;
       const current = await load(targetPath, expectedFileId);
-      if (state?.draftId && state.path === current.path) {
-        navigate(workspacePath(project.id), { replace: true, state: null });
-        current.locate(state.draftId);
-      } else if (state?.locateNodeId && state.path === current.path) {
+      if (state?.locateNodeId && state.path === current.path) {
         navigate(workspacePath(project.id), { replace: true, state: null });
         current.locate(state.locateNodeId);
-      } else if (state?.openVideoEditorId && state.path === current.path) {
-        navigate(workspacePath(project.id), { replace: true, state: null });
-        current.openVideoEditor(state.openVideoEditorId);
       }
     }
     void start().catch(reason => {
@@ -99,7 +90,6 @@ export default function CanvasWorkspace({ project }: { project: Project }) {
     return () => {
       window.removeEventListener("beforeunload", beforeUnload);
       document.removeEventListener("visibilitychange", flush);
-      abortVideoEditorExportPolls(editor);
       flush();
     };
   }, [editor]);
@@ -174,17 +164,14 @@ export default function CanvasWorkspace({ project }: { project: Project }) {
           const current = editor?.path === path ? editor : await load(path, expected?.canvasFileId);
           if (expected?.canvasFileId && current.fileId !== expected.canvasFileId) throw new Error("交付画布已被替换，无法按同名内容替代");
           if (expected && current === editor) await current.refreshIfSaved();
-          const mode = script === true || script === "script" ? "script" : script === "videoEditor" ? "videoEditor" : "locate";
+          const mode = script === true || script === "script" ? "script" : "locate";
           if (nodeId) {
             if (mode === "script") current.openScript(nodeId, expected?.fileId);
-            else if (mode === "videoEditor") current.openVideoEditor(nodeId);
             else current.locate(nodeId);
           }
         })}>
         <AssistantDock manager={editor && <ManagerPanel />} projectId={project.id} canSendCreation={!initialLoadFailed && editor?.path === homeCanvas}>
           {editor && <ScriptDialog key={editor.key} />}
-          {editor && <VideoEditorModal key={editor.key + ":videoEditor"} onReloadConflict={() => void transition(() => load(editor.path), true)} />}
-          {editor && <VideoEditorPicker key={editor.key + ":videoEditorPicker"} />}
           {editor && (
             <div className="size-full" inert={busy}>
               <ReactFlowProvider key={editor.key}>

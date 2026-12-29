@@ -63,7 +63,7 @@ describe("Question 生成确认卡与普通追问卡", () => {
             prompt: rawPrompt,
             parameters: { ratio: "16:9", size: "2K" },
             count: 2,
-            references: ["海面 · 视频主体"],
+            references: ["海面 · 视频"],
             frames: [{ sourceId: "sea", name: "海面", sha256: "abc", jpeg: "Zm9v" }],
           }],
         }}
@@ -75,7 +75,7 @@ describe("Question 生成确认卡与普通追问卡", () => {
       expect(card.textContent).toContain("绘画");
       expect(card.textContent).toContain("16:9");
       expect(card.textContent).toContain("2K");
-      expect(card.textContent).toContain("海面 · 视频主体");
+      expect(card.textContent).toContain("海面 · 视频");
       expect(card.textContent).toContain("作为图片参考");
       expect(screen.getByLabelText("提示词原文").textContent).toBe(rawPrompt);
       expect(screen.getByRole("img", { name: "海面 · 视频关键帧" })).toBeTruthy();

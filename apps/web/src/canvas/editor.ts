@@ -12,8 +12,6 @@ type State = {
   textDraft?: TextDraft;
   scriptId?: string;
   scriptFileId?: string;
-  videoEditorId?: string;
-  videoEditorPickerId?: string;
   selected?: Set<string>;
   view?: {
     measure?(id: string): { width?: number; height?: number } | undefined;
@@ -107,8 +105,6 @@ export function createEditor(files: ProjectFiles, path: string, snapshot: { docu
     return saving = drain();
   }
 
-  // 不把原图和音频的私人暂存值写入协作文档。
-  const mediaDrafts = new Map<string, Record<string, unknown>>();
   let lastGesture: symbol | undefined;
   function edit(change: (current: CanvasDocument) => CanvasDocument, undoable: boolean | symbol = false) {
     const state = store.getState();
@@ -199,27 +195,6 @@ export function createEditor(files: ProjectFiles, path: string, snapshot: { docu
     if (!store.getState().scriptId) store.setState({ scriptId: nodeId, scriptFileId: fileId });
   }
 
-  function openVideoEditor(nodeId: string) {
-    if (!store.getState().document.nodes.some(node => node.id === nodeId && node.type === "videoEditorNode")) {
-      throw new Error("原剪辑器已不存在，请重新查找");
-    }
-    store.setState({ videoEditorId: nodeId });
-  }
-
-  function closeVideoEditor() {
-    store.setState({ videoEditorId: undefined });
-  }
-
-  function openVideoEditorPicker(nodeId: string) {
-    if (store.getState().document.nodes.some(node => node.id === nodeId && node.type === "videoEditorNode")) {
-      store.setState({ videoEditorPickerId: nodeId });
-    }
-  }
-
-  function closeVideoEditorPicker() {
-    store.setState({ videoEditorPickerId: undefined });
-  }
-
   function undo() {
     lastGesture = undefined;
     const item = history.pop();
@@ -301,8 +276,8 @@ export function createEditor(files: ProjectFiles, path: string, snapshot: { docu
     return { projectId: files.projectId, path, fileId: snapshot.fileId, revision } as const;
   }
 
-  return { mediaDrafts, reveal, createScript, identity, fileId: snapshot.fileId, key: path + ":" + snapshot.revision, files, path, store, flush, edit, commitUndoable, locate, openScript,
-    openVideoEditor, closeVideoEditor, openVideoEditorPicker, closeVideoEditorPicker, undo, redo, refreshIfSaved,
+  return { reveal, createScript, identity, fileId: snapshot.fileId, key: path + ":" + snapshot.revision, files, path, store, flush, edit, commitUndoable, locate, openScript,
+    undo, redo, refreshIfSaved,
     revision: () => revision, acceptPlacement };
 }
 

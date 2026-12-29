@@ -46,8 +46,8 @@ async function verifyVideoSwitch(page, snapshot) {
   const titles = ["直接导出成片", "历史重新添加成片"];
   const nodes = titles.map((label, index) => ({
     id: "film" + index, type: "videoNode", position: { x: 100 + 420 * index, y: 120 },
-    data: { label, origin: "composed", outputs: { video: { dataType: "VIDEO", value: {
-      url: "assets/canvas-media/film" + index, mimeType: "video/mp4", durationMs: 2000,
+    width: 358, height: 200, data: { label, prompt: "", mentions: [], parameters:{}, origin: "composed", outputs: { video: { dataType: "VIDEO", value: {
+      resultId: "film" + index, version: 1, url: "assets/canvas-media/film" + index, mimeType: "video/mp4", durationMs: 2000,
     } } } },
   }));
   snapshot.text = JSON.stringify({ toonflowCanvas: true, nodes, edges: [], viewport: { x: 0, y: 0, zoom: 1 } });
@@ -55,7 +55,7 @@ async function verifyVideoSwitch(page, snapshot) {
     route => route.fulfill({ contentType: "video/mp4", body: Buffer.alloc(0) }));
   await page.reload();
   const prompt = title => page.getByRole("region", { name: title + " 视频提示词面板", exact: true })
-    .getByRole("textbox", { name: "视频提示词", exact: true });
+    .getByRole("textbox", { name: "创作提示词", exact: true });
   for (const title of titles) {
     await page.getByRole("heading", { name: title, exact: true }).click();
     await expect(prompt(title)).toHaveValue("");
@@ -70,8 +70,8 @@ async function verifyVideoSwitch(page, snapshot) {
 async function verifyPromptBars(page, snapshot) {
   const types = [["image", "图片"], ["audio", "音频"], ["video", "视频"]];
   const nodes = types.map(([kind, label], i) => ({
-    id: kind, type: kind + "GenerationNode", position: { x: 105 + i * 374, y: 115 },
-    data: { label: label + "示例", prompt: "站台" },
+    id: kind, type: kind + "Node", width: 304, height: 178, position: { x: 105 + i * 374, y: 115 },
+    data: { mentions: [], parameters:{}, label: label + "示例", prompt: "站台" },
   }));
   snapshot.text = JSON.stringify({ toonflowCanvas: true, nodes, edges: [], viewport: { x: 0, y: 0, zoom: 1 } });
   await page.reload();
@@ -82,8 +82,8 @@ async function verifyPromptBars(page, snapshot) {
     const bar = page.getByRole("region", { name: label + "示例 " + label + "提示词面板" });
     await expect(bar).toBeInViewport({ ratio: 1 });
     const box = await bar.boundingBox();
-    const input = bar.getByRole("textbox", { name: label + "提示词" });
-    const controls = [button("添加画布参考"), button("切换模型输入预览"), input, button("提交" + label + "生成")];
+    const input = bar.getByRole("textbox", { name: "创作提示词" });
+    const controls = [button("添加参考"), button("更多设置"), input, button("生成")];
     const layout = [box.width, box.height];
     for (const control of controls) {
       await expect(control).toBeInViewport({ ratio: 1 });
@@ -95,11 +95,11 @@ async function verifyPromptBars(page, snapshot) {
     await input.fill(label + "测试");
     await input.press("Control+p");
     await expect(page.getByRole("dialog", { name: "快速定位画布节点" })).toHaveCount(0);
-    await button("编辑" + label + "生成").click();
-    const editor = page.getByRole("dialog", { name: label + "生成", exact: true });
-    await expect(editor.getByRole("textbox", { name: "原始提示词" })).toHaveValue(label + "测试");
-    await button("关闭编辑").click();
-    await expect(editor).toHaveCount(0);
+    await button("更多设置").click();
+    await expect(bar.getByText("模型输入预览")).toBeVisible();
+    await button("更多设置").click();
+    await expect(bar.getByText("模型输入预览")).toHaveCount(0);
+    await expect(input).toHaveValue(label + "测试");
     await expect(page.getByText("已保存", { exact: true })).toBeVisible();
     await expect.poll(() => JSON.parse(snapshot.text).nodes.find(node => node.data.label === label + "示例")?.data.prompt)
       .toBe(label + "测试");
@@ -108,7 +108,7 @@ async function verifyPromptBars(page, snapshot) {
 
 async function verifyEditorCursor(page, snapshot, file, projectId) {
   const textPath = "assets/story/content.md";
-  const nodes = [{ id: "story", type: "textNode", position: { x: 120, y: 160 }, data: { label: "开场", textPath } }];
+  const nodes = [{ id: "story", type: "textNode", position: { x: 120, y: 160 }, width:304, height:172, data: { label: "开场", prompt:"", mentions:[], parameters:{}, textPath } }];
   snapshot.text = JSON.stringify({ toonflowCanvas: true, nodes, edges: [], viewport: { x: 0, y: 0, zoom: 1 } });
   const canvas = { projectId, path: file.path, fileId: snapshot.fileId, revision: snapshot.revision };
   const source = { kind: "canvasText", canvas, nodeId: "story", fileId: "body", revision: "1" };
@@ -126,7 +126,7 @@ async function verifyEditorCursor(page, snapshot, file, projectId) {
   // 覆盖首次打开和快速重开。直接定位到文末，在浏览器完成下一帧的聚焦处理后输入。
   for (let i = 0; i < 6; i++) {
     const expected = saved + "雨停了。";
-    await page.getByRole("button", { name: "编辑正文", exact: true }).click();
+    await page.getByRole("article").getByRole("button", { name: "编辑正文", exact: true }).click();
     if (i === 0) {
       await expect(body).toBeFocused();
       await page.keyboard.press("Control+End");
@@ -227,7 +227,7 @@ async function verifyTheme(browser, baseUrl, theme, width, height, captured) {
   const project = { id: 42, name: "雨夜重逢", role: "owner", memberCount: 1, ownerUsername: user.username,
     ownerNickname: user.nickname, canvasCount: 1, cover: null, lastOpenedAt: "2026-06-12T10:00:00Z" };
   const canvas = JSON.stringify({ toonflowCanvas: true, nodes: [
-    { id: "scene", type: "imageGenerationNode", position: { x: 365, y: 215 }, data: { label: "车站外景", prompt: "雨夜，末班车驶离。" } },
+    { id: "scene", type: "imageNode", position: { x: 365, y: 215 }, width:304, height:178, data: { mentions:[], parameters:{}, label: "车站外景", prompt: "雨夜，末班车驶离。" } },
   ], edges: [], viewport: { x: 0, y: 0, zoom: 1 } });
   const file = { name: "第一幕.json", path: "第一幕.json", id: "scene1", type: "file", kind: "canvas", revision: "1", sizeBytes: Buffer.byteLength(canvas) };
   const endpoints = {
@@ -302,7 +302,6 @@ async function verifyTheme(browser, baseUrl, theme, width, height, captured) {
     },
     "/api/asset-library/saved": { items: [], page: 0, size: 36, total: 0 },
     "/api/asset-library/folders": { items: [] },
-    "/api/asset-library/subjects": { items: [], page: 0, size: 36, total: 0 },
   };
   await page.route("**/api/**", async route => {
     const url = new URL(route.request().url());
@@ -485,7 +484,7 @@ async function verifyTheme(browser, baseUrl, theme, width, height, captured) {
     await expect(savedLibrary.getByRole("button", { name: "我保存的", exact: true })).toHaveAttribute("aria-pressed", "true");
     await page.keyboard.press("Escape");
     await expect(savedLibrary).toHaveCount(0);
-    await capture("workspace", { 画布管理: button("画布管理"), 打开助手: button("打开助手"), 素材库: button("素材库") });
+    await capture("workspace", { 画布管理: button("画布管理"), 打开助手: button("打开助手"), 素材库: page.getByRole("complementary", { name: "节点工具" }).getByRole("button", { name: "素材库", exact: true }) });
     await expect(button("快速搜索")).toBeVisible();
     await page.keyboard.press("Control+p");
     const query = page.getByRole("textbox", { name: "搜索画布节点" });
@@ -515,7 +514,7 @@ async function verifyTheme(browser, baseUrl, theme, width, height, captured) {
     await capture("panels", { 画布管理: manager, 助手: assistant, 发送消息: button("发送消息") });
     const geometry = () => viewport.evaluate(el => [el.style.transform, el.clientWidth, el.clientHeight]);
     const before = await geometry();
-    const trigger = button("素材库");
+    const trigger = page.getByRole("complementary", { name: "节点工具" }).getByRole("button", { name: "素材库", exact: true });
     await trigger.click();
     const library = page.getByRole("dialog", { name: "素材库", exact: true });
     await expect(library).toBeInViewport({ratio: 1});
