@@ -22,6 +22,7 @@ type Preview = {
   audios: Reference[];
   frames: {sourceId: string; sha256: string; jpeg: string}[];
   text: string;
+  pending?: boolean;
   problem: string;
 };
 
@@ -48,13 +49,13 @@ export function useReferenceInput(node: CanvasNode, model: MediaModel | undefine
   if (waiting.waiting) return { fields: { prompt, mode: "text" }, images: [], videos: [], audios: [], frames: [], text: prompt, problem: waiting.reason };
   if (incoming) return {fields:{prompt, mode:"text"}, images:[], videos:[], audios:[], frames:[], text:prompt,
     problem:"请核对未绑定连线，添加提及或断开连线"};
-  if (enabled && revision && editor.fileId && preview.data) {
+  if (enabled && revision && editor.fileId && preview.data && !preview.isError && !preview.isFetching) {
     if (model?.protocol === "comfyui" && preview.data.fields.revision !== model.workflowVersionId) {
       return { ...preview.data, problem: "工作流已更新，请重新打开编辑器核对版本和参数" };
     }
     return preview.data;
   }
-  const problem = enabled ? preview.error ? errorText(preview.error) : "正在核对模型输入…"
+  const problem = enabled ? preview.error ? errorText(preview.error) : ""
     : incoming || mentions.length ? "当前模型尚未适配该参考" : "";
-  return { fields: {prompt, mode:"text"}, images: [], videos: [], audios: [], frames: [], text: prompt, problem };
+  return { fields: {prompt, mode:"text"}, images: [], videos: [], audios: [], frames: [], text: prompt, problem, pending: enabled && !problem };
 }

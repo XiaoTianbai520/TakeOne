@@ -15,7 +15,7 @@ const user = { id: 12, username: "director", nickname: "导演", role: "user", s
 const project = { id: 8, name: "归来", role: "owner", memberCount: 2, ownerUsername: user.username, canvasCount: 1 };
 const file = { ...canvas.save.response.body.data, type: "file" };
 
-export async function openFourNodes(page, baseUrl, theme = "dark", standalone = true) {
+export async function openFourNodes(page, baseUrl, theme = "dark", standalone = true, fixture = {}) {
   const { width } = page.viewportSize();
   page.setDefaultTimeout(4500);
   const errors = [];
@@ -39,6 +39,7 @@ export async function openFourNodes(page, baseUrl, theme = "dark", standalone = 
   const saved = async () => expect(page.getByRole("status").filter({hasText:"已保存"})).toHaveCount(1);
   let snapshot = structuredClone(canvas.reload.response.body.data);
   const doc = () => JSON.parse(snapshot.text);
+  fixture.init?.(snapshot, doc);
   const replace = nodes => { snapshot.text = JSON.stringify({ ...doc(), nodes, edges: [] }); };
   const calls = [];
   const original = doc();
@@ -51,6 +52,7 @@ export async function openFourNodes(page, baseUrl, theme = "dark", standalone = 
     "/api/auth/me":user, "/api/workspaces/projects":[project], "/api/workspaces/check":{ projectId:8 },
     "/api/settings/get":{ ui:{theme},providers:[{id:"studio",label:"片场",enabled:true,models:[{id:"write",label:"写作"}]}] },
     "/api/workspaces/files/list":{entries:[file],empty:false}, "/api/agent/list":[], "/api/ai/media/models":[model],
+    ...fixture.endpoints,
     "/api/asset-library/generation-history":{items:[],page:0,total:0,size:36},
     "/api/asset-library/my-uploads":{items:[{...history.saveFromCanvas.response.body.data,...source,
       displayName:"潮汐.mp4"}],page:0,total:1,size:36},
@@ -64,6 +66,7 @@ export async function openFourNodes(page, baseUrl, theme = "dark", standalone = 
     const ok = data => route.fulfill({json:{ code:200,data,message:"成功" }});
     const replay = entry => route.fulfill({status:entry.response.status,json:entry.response.body});
     try {
+      if (await fixture.route?.({ req, route, pathname, searchParams, snapshot, doc, replay, ok })) return;
       if (req.method() === "GET") {
         if (pathname.endsWith("/files/read")) {
           const key = searchParams.get("path");
@@ -75,6 +78,21 @@ export async function openFourNodes(page, baseUrl, theme = "dark", standalone = 
         }
         if (pathname.endsWith("/thumbnail")) return route.fulfill({contentType:"image/jpeg",body:media("scene4.jpg")});
         if (pathname in data) return ok(data[pathname]);
+      }
+      if (pathname === "/api/workspaces/text/read") {
+        const {source} = sample("writing").after.response.body.data;
+        expect(req.postDataJSON().nodeId).toBe(source.nodeId);
+        return ok({ source:{...source,canvas:{...source.canvas,revision:snapshot.revision}},text:"海月夜归" });
+      }
+      if (pathname === "/api/ai/media/preview") {
+        const input = req.postDataJSON();
+        const target = doc().nodes.find(n => n.id === input.canvasInput.nodeId);
+        expect(input.canvasInput).toEqual({path:file.path,fileId:snapshot.fileId,revision:snapshot.revision,nodeId:target.id});
+        expect(input.modelId).toBe(target.data.modelId);
+        expect(input).toMatchObject(target.data.parameters);
+        const preview = sample("media").preview.response.body.data;
+        return ok({ ...preview, fields:{ prompt:target.data.prompt,mode:"text",revision:"model-5" },
+          text:target.data.prompt,images:[] });
       }
       calls.push(pathname);
       if (pathname === "/api/workspaces/files/write") {

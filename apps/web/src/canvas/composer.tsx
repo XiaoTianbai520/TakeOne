@@ -8,6 +8,10 @@ import type { CanvasNode } from "./files";
 import { available, disconnect, promptOf, setPrompt, splicePrompt } from "./mentions";
 import { kind, label, nodeLabels } from "./nodeTypes";
 import { getNodeOutputMedia, hasNodeOutput } from "./connections";
+import type { useGenerationTask } from "./generationTask";
+import { modelParameters } from "./modelParameters";
+import { ModelInputPreview } from "./modelInputPreview";
+import { useReferenceInput } from "./referenceInput";
 import { useNodeUrl } from "./nodeMedia";
 
 function ReferencePhoto({ node }: { node: CanvasNode }) {
@@ -19,7 +23,9 @@ function nameOf(node: CanvasNode) {
   return nodeLabels[node.type as keyof typeof nodeLabels];
 }
 
-export function Composer({ node: rendered, onSubmit }: { node: CanvasNode; onSubmit?: () => void }) {
+export function Composer({ node: rendered, task, onSubmit }: {
+  node: CanvasNode; task?: ReturnType<typeof useGenerationTask>; onSubmit?: () => void;
+}) {
   const editor = useEditor();
   const doc = useCanvas(s => s.document);
   // React Flow 的卡片属性会晚于本次输入更新。受控文本框必须直接采用当前画布值。
@@ -52,25 +58,17 @@ export function Composer({ node: rendered, onSubmit }: { node: CanvasNode; onSub
       n.id === node.id ? { ...n, data: { ...n.data, ...changes } } : n) }), true);
   }
   function selectModel(i: number) {
-    const { providerId, modelId } = models[i];
-    patch({ providerId, modelId, parameters: {} });
+    const next = models[i];
+    const { providerId, modelId } = next;
+    const defaults = "type" in next ? modelParameters(next.type, next, parameters, () => {}).values : {};
+    patch({ providerId, modelId, parameters: { ...defaults, ...parameters } });
   }
-  const common = [];
-  if (model && "type" in model) {
-    const fields: [string, string, (number | string)[] | undefined][] = model.type === "image"
-      ? [["ratio", "比例", model.imageRatios], ["size", "分辨率", model.imageSizes]]
-      : model.type === "video"
-        ? [["ratio", "比例", model.supportedRatios], ["duration", "时长", model.durationResolutionMap?.flatMap(d => d.duration)]]
-        : [["voice", "音色", model.voices?.map(v => v.voice)]];
-    for (const [key, name, options] of fields) {
-      if (!options?.length) continue;
-      const values = Array.from(new Set(options));
-      common.push(<Choice key={key} name={name} index={values.indexOf((parameters[key] ?? values[0]) as string | number)}
-        options={values.map(v => String(key === "duration" ? v + " 秒" :
-          key === "voice" ? model.voices?.find(voice => voice.voice === v)?.title || v : v))}
-        change={i => patch({ parameters: { ...parameters, [key]: values[i] } })} />);
-    }
-  }
+  const selected = model && "type" in model ? model : undefined;
+  const form = selected ? modelParameters(selected.type, selected, parameters, change =>
+    patch({ parameters: { ...parameters, ...change } })) : undefined;
+  const refs = useReferenceInput(node, selected, parameters);
+  const problem = form?.problems.length ? form.problems.join("。") + "。请调整参数或切换模型。"
+    : selected ? refs.problem : model || !node.data?.modelId ? "" : "当前模型不可用，请更换模型。";
   function insert(a: CanvasNode) {
     const el = ref.current!,
       pos = el.selectionStart;
@@ -88,7 +86,10 @@ export function Composer({ node: rendered, onSubmit }: { node: CanvasNode; onSub
       el.setSelectionRange(cursor, cursor);
     });
   }
-  const locked = !onSubmit || !model || sources.some(n => !hasNodeOutput(n)) || !!node.data?.generation;
+  const submit = selected && task && refs.fields.revision ? () => void task.submit({
+    mediaType: selected.type, providerId: selected.providerId, modelId: selected.modelId, ...parameters, ...refs.fields,
+  }) : onSubmit;
+  const locked = !submit || !!problem || !model || sources.some(n => !hasNodeOutput(n)) || !!task?.busy;
   const button = k === "text" ? "写作" : hasNodeOutput(node) ? "重新生成" : "生成";
   return (
     <section
@@ -104,7 +105,7 @@ export function Composer({ node: rendered, onSubmit }: { node: CanvasNode; onSub
             document.querySelector<HTMLElement>(".canvasStage")?.focus({ preventScroll: true });
           }
         }
-        if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !locked && prompt.trim() && !e.nativeEvent.isComposing) onSubmit();
+        if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !locked && prompt.trim() && !e.nativeEvent.isComposing) { e.preventDefault(); submit(); }
       }}>
       <div className="nc-row nc-refs">
         <Button variant="ghost" aria-label="添加参考" onClick={() => { highlight(0); pick(!open); }}>
@@ -170,19 +171,25 @@ export function Composer({ node: rendered, onSubmit }: { node: CanvasNode; onSub
       <div className="nc-row nc-fields">
         <Choice name="模型" index={index} options={models.map(item => item.label)} change={selectModel}
           placeholder={node.data?.modelId ? "模型不可用" : "选择模型"} />
-        {common}
+        {form?.main}
         <Button variant="ghost" aria-label="更多设置" aria-expanded={more} onClick={() => toggle(!more)}>
           <SlidersHorizontal size={16} />
         </Button>
-        <Button variant="ghost" className="nc-primary" isDisabled={locked || !prompt.trim()} onClick={onSubmit}>
+        {task?.cancel && <Button variant="ghost" isDisabled={task.cancelling} onClick={task.cancel}>取消任务</Button>}
+        {task?.retry && <Button variant="ghost" onClick={task.retry}>按原请求重试</Button>}
+        <Button variant="ghost" className="nc-primary" isDisabled={locked || !prompt.trim()} onClick={submit}>
           {button}<ArrowUp size={16} />
         </Button>
       </div>
+      {form?.required}
+      {(problem || task?.message) && <p role="alert">{problem || task?.message}</p>}
       {more && <div className="nc-more">
+        {form?.fields}
         <details>
           <summary>模型输入预览</summary>
-          <p>{prompt || "暂无提示词"}</p>
-          {sources.map(n => <p key={n.id}>{nameOf(n)} · {label(n)}</p>)}
+          {selected && prompt.trim() ? refs.pending ? <p role="status">正在核对模型输入…</p> :
+            !problem && <ModelInputPreview refs={refs} model={selected} /> :
+            <p>{prompt || "暂无提示词"}</p>}
         </details>
       </div>}
     </section>

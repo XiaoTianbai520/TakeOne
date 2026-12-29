@@ -1,10 +1,8 @@
 import { Button } from "@heroui/react";
 import { useRef } from "react";
 import { Handle, Position, useReactFlow, type Node, type NodeProps } from "@xyflow/react";
-import { NotebookPen } from "lucide-react";
-import { useQuery } from "@tanstack/react-query";
-import { previewKey } from "@/markdown/draft";
-import { stripMarkdownPreview } from "../markdown/outline";
+import { useGenerationTask } from "./generationTask";
+import { TextBody } from "./writing";
 import { useEditor, useCanvas } from "./editor";
 import type { CanvasNode } from "./files";
 import { AssetActions } from "./assetActions";
@@ -18,25 +16,6 @@ import "./nodes.css";
 
 export { kind, kinds, label, nodeLabels } from "./nodeTypes";
 export type FlowNode = Node<{ node: CanvasNode }>;
-
-function TextBody({ node, single }: { node: CanvasNode; single: boolean }) {
-  const editor = useEditor();
-  const path = String(node.data?.textPath ?? "");
-  const preview = useQuery({
-    queryKey: previewKey(editor.files, path),
-    queryFn: ({ signal }) => editor.files.readText(path, 4096, signal),
-    enabled: !!path,
-  });
-  const text = stripMarkdownPreview(preview.data ?? "");
-  return <div className="nc-body" onDoubleClick={() => editor.openScript(node.id)}>
-    <p className={single ? "nodrag" : ""}>
-      {preview.isError ? "正文读取失败" : path && preview.isPending ? "加载中…" : text || "双击编辑正文，或使用 AI 写作"}
-    </p>
-    <Button variant="ghost" className="nodrag" aria-label="编辑正文" onClick={() => editor.openScript(node.id)}>
-      <NotebookPen size={15} />
-    </Button>
-  </div>;
-}
 
 function Resize({ node }: { node: CanvasNode }) {
   const editor = useEditor();
@@ -77,7 +56,8 @@ export function NodeCard({ data: { node }, selected }: NodeProps<FlowNode>) {
   const title = label(node);
   const file = getNodeOutputMedia(node);
   const url = useNodeUrl(file);
-  const status = node.data?.generation ? "生成中…" : waiting ? "等待输入" : "";
+  const task = useGenerationTask(node);
+  const status = task.status || (waiting ? "等待输入" : "");
   return <article className={"ws-node nc nc-card kind-" + output} data-selected={selected || undefined}
     style={{ width: node.width }}>
     <header className="group flex gap-1.5">
@@ -85,7 +65,7 @@ export function NodeCard({ data: { node }, selected }: NodeProps<FlowNode>) {
       <h3 className="truncate" title={title}>{title}</h3>
       <AssetActions node={node} />
     </header>
-    {output === "text" ? <TextBody node={node} single={single} /> : file ?
+    {output === "text" ? <><TextBody node={node} single={single} />{single && <Resize node={node} />}</> : file ?
       <div className="nc-media" onClick={e => {
         if (!single && !e.ctrlKey && !e.metaKey && !e.shiftKey) editor.store.getState().view?.select([node.id]);
       }}>
@@ -101,15 +81,14 @@ export function NodeCard({ data: { node }, selected }: NodeProps<FlowNode>) {
     {status && <span className="nc-status" role="status">{status}</span>}
     <Handle type="target" position={Position.Left} id="in" aria-label={title + "输入"} />
     <Handle type="source" position={Position.Right} id={output} aria-label={title + "输出"} />
-    {single && <>
+    {single && output !== "text" && <>
       <Resize node={node} />
       <PromptToolbar actions={
         <div role="toolbar" aria-label="作品操作" className="nc nc-tools nodrag">
-          {output === "text" ? <Button variant="ghost" onClick={() => editor.openScript(node.id)}>编辑正文</Button> :
-            file ? <WorkActions key={file.resultId + ":" + file.version} node={node} file={file} url={url} /> :
+          {file ? <WorkActions key={file.resultId + ":" + file.version} node={node} file={file} url={url} /> :
               <span>添加{nodeLabels[node.type as keyof typeof nodeLabels]}</span>}
         </div>
-      }><Composer node={node} /></PromptToolbar>
+      }><Composer node={node} task={task} /></PromptToolbar>
     </>}
   </article>;
 }

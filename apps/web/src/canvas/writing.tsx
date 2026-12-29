@@ -1,0 +1,170 @@
+import { Button } from "@heroui/react";
+import { useQuery } from "@tanstack/react-query";
+import { NotebookPen } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { isTextVersionConflict, readCanvasText, saveCanvasText, validateTextRange,
+  type CanvasTextRef, type TextRange } from "@/lib/canvasText";
+import { previewKey } from "@/markdown/draft";
+import { errorText, queryClient, request, useUser, type AuthUser } from "../session";
+import { Composer } from "./composer";
+import { useEditor, useCanvas } from "./editor";
+import type { CanvasNode } from "./files";
+import { Overlay } from "./overlay";
+import { PromptToolbar } from "./promptToolbar";
+
+type Proposal = { source: CanvasTextRef; before: string; text: string };
+
+function selectedRange(el: HTMLElement, text: string) {
+  const selection = window.getSelection();
+  if (!text || !selection?.rangeCount || selection.isCollapsed) return;
+  const range = selection.getRangeAt(0);
+  if (!el.contains(range.commonAncestorContainer)) return;
+  const before = range.cloneRange();
+  before.selectNodeContents(el);
+  before.setEnd(range.startContainer, range.startOffset);
+  const start = before.toString().length;
+  return { start, end: start + range.toString().length };
+}
+
+export function TextBody({ node, single }: { node: CanvasNode; single: boolean }) {
+  const editor = useEditor();
+  const { id: owner } = useUser();
+  const path = String(node.data?.textPath ?? "");
+  const scriptId = useCanvas(state => state.scriptId);
+  const active = single && !scriptId;
+  const base = [...previewKey(editor.files, path), owner, editor.fileId, editor.path, node.id];
+  const preview = useQuery({
+    queryKey: [...base, "summary"],
+    queryFn: ({ signal }) => editor.files.readText(path, 4096, signal),
+    enabled: !!path && !active,
+  });
+  const body = useQuery({
+    queryKey: [...base, "writing"],
+    queryFn: ({signal}) => readCanvasText<CanvasTextRef>({
+      kind: "canvasText", canvas: editor.identity(), nodeId: node.id,
+    },signal),
+    enabled: !!path && active,
+    gcTime: 0,
+    refetchOnWindowFocus: false,
+  });
+  const [proposal, suggest] = useState<Proposal>();
+  const [busy, setBusy] = useState(false);
+  const [message, notice] = useState("");
+  const [conflict, block] = useState(false);
+  const flight = useRef<AbortController>(undefined);
+  const range = useRef<TextRange>(undefined);
+  const visible = active && body.data ? body.data.text.slice(0,4096) : preview.data ?? "";
+  const failed = active ? body.isError : preview.isError;
+  useEffect(() => {
+    range.current = undefined;
+    return () => { flight.current?.abort(); };
+  }, [active, path]);
+  useEffect(() => { range.current = undefined; }, [body.data?.source.revision]);
+
+  function current() {
+    const state = editor.store.getState();
+    if (queryClient.getQueryData<AuthUser>(["session"])?.id !== owner || state.scriptId ||
+        state.selected?.size !== 1 || !state.selected.has(node.id)) return;
+    return state.document.nodes.find(n => n.id === node.id && n.type === "textNode" && n.data?.textPath === node.data?.textPath);
+  }
+
+  async function run(accept?: Proposal) {
+    const target = current();
+    if (!target || flight.current || conflict) return;
+    const controller = new AbortController();
+    flight.current = controller;
+    const signal = controller.signal;
+    const selection = range.current;
+    range.current = undefined;
+    setBusy(true);
+    notice("");
+    try {
+      if (!await editor.flush()) throw new Error(editor.store.getState().error);
+      if (signal.aborted || current()?.data !== target.data) return;
+      const canvas = editor.identity();
+      let pending = accept;
+      if (!pending) {
+        const saved = body.data;
+        if (path && !saved) throw new Error("请先读取正文");
+        const source = { ...saved?.source, kind: "canvasText", nodeId: node.id, canvas,
+          range: selection && validateTextRange(saved!.text, selection) };
+        const { providerId, modelId, prompt } = target.data!;
+        const result = await request<{ text: string }>({ method: "POST", url: "/api/workspaces/text/suggest",
+          data: { source, providerId, modelId, prompt }, signal });
+        if (signal.aborted || current()?.data !== target.data) return;
+        if (!saved) {
+          if (editor.revision() !== canvas.revision) throw new Error("画布已更改，请重新写作");
+          await editor.createScript(node.id, result.text, signal);
+          return;
+        }
+        pending = { before: saved.text, source: { ...saved.source, canvas, range: source.range }, text: result.text };
+        suggest(pending);
+        if (saved.text) return;
+      }
+      const { source, text } = pending;
+      if (source.canvas.revision !== canvas.revision) {
+        block(true);
+        throw new Error("画布版本冲突，请保留建议后重新核对");
+      }
+      await saveCanvasText({ ...source, text }, signal);
+      suggest(undefined);
+      await queryClient.invalidateQueries({ queryKey: base });
+    } catch (error) {
+      if (signal.aborted) return;
+      if (isTextVersionConflict(error)) {
+        block(true);
+        notice("正文版本冲突，原文和建议已保留，请核对最新正文");
+        await queryClient.invalidateQueries({ queryKey: base });
+      } else notice(errorText(error));
+    } finally {
+      flight.current = undefined;
+      setBusy(false);
+    }
+  }
+
+  function dismiss() {
+    if (busy) return;
+    suggest(undefined);
+    notice("");
+    block(false);
+  }
+  function edit() {
+    range.current = undefined;
+    editor.openScript(node.id);
+  }
+  const part = proposal?.source.range;
+  return <>
+    <div className="nc-body" onDoubleClick={edit}>
+      <p className={single ? "nodrag" : ""} onMouseUp={e => { range.current = selectedRange(e.currentTarget, visible); }}>
+        {failed ? "正文读取失败" : path && !visible && (active ? body.isPending : preview.isPending)
+          ? "加载中…" : visible || "双击编辑正文，或使用 AI 写作"}
+      </p>
+      <Button variant="ghost" className="nodrag" aria-label="编辑正文" onClick={edit}>
+        <NotebookPen size={15} />
+      </Button>
+    </div>
+    {single && <PromptToolbar actions={
+      <div role="toolbar" aria-label="作品操作" className="nc nc-tools nodrag">
+        <Button variant="ghost" onClick={edit}>编辑正文</Button>
+      </div>
+    }>
+      <Composer node={node} onSubmit={busy || proposal || (path && !body.isSuccess) ? undefined : () => void run()} />
+      {busy && <p role="status">写作中…</p>}
+      {!proposal && message && <p role="alert">{message} <Button variant="ghost" onClick={dismiss}>知道了</Button></p>}
+    </PromptToolbar>}
+    {proposal && single && <Overlay title="修改建议" close={dismiss}>
+      <p className="nc-proposal">{part ? proposal.before.slice(0,part.start) + proposal.text +
+        proposal.before.slice(part.end) : proposal.text}</p>
+      {message && <p role="alert">{message}</p>}
+      {conflict && <details><summary>对照原文和最新正文</summary>
+        <p className="nc-proposal">{proposal.before}</p>
+        <p className="nc-proposal">{body.data?.text}</p>
+      </details>}
+      <footer className="nc-row">
+        <small>{part ? "选段修改" : "全文修改"}</small>
+        <Button variant="ghost" isDisabled={busy} onClick={dismiss}>放弃</Button>
+        <Button variant="ghost" isDisabled={busy || conflict} className="nc-primary" onClick={() => void run(proposal)}>接受</Button>
+      </footer>
+    </Overlay>}
+  </>;
+}
