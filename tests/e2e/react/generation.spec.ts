@@ -236,6 +236,40 @@ test("画布文生图菜单创建、浅色预览、丢失响应后按项目恢�
     expect((await lookup(other)).status()).toBe(404);
     expect((await page.request.post(url, { data: { ...data, projectId: other } })).status()).toBe(409);
     expect(calls.map(raw => JSON.parse(raw))).toEqual([{ text: "光", size: "1K" }]);
+    // 再生成首包未送达。更改提示词后，原包被真实服务拒绝，只允许明确撤回未入队标记。
+    await page.unroute("**/api/ai/media/tasks");
+    const read = async () => {
+      const response = await page.request.get("/api/workspaces/files/read", {
+        params:{projectId,path:data.canvasInput.path},
+      });
+      await expect(response).toBeOK();
+      return (await response.json()).nodes[0].data;
+    };
+    const previous = (await read()).outputs;
+    const regenerate = button("重新生成");
+    const lost = page.waitForRequest(req => req.url().endsWith(url));
+    await page.route("**/api/ai/media/tasks", route => route.abort("connectionreset"), {times:1});
+    await regenerate.click();
+    const original = (await lost).postDataJSON();
+    expect(original.idempotencyKey).not.toBe(data.idempotencyKey);
+    await expect(button("按原请求重试")).toBeEnabled();
+    await page.getByLabel("创作提示词").fill("保留新提示");
+    await expect.poll(async () => (await read()).prompt).toBe("保留新提示");
+    const replay = page.waitForResponse(response => response.url().endsWith(url));
+    await button("按原请求重试").click();
+    const rejected = await replay;
+    expect(rejected.request().postDataJSON()).toEqual(original);
+    expect(rejected.status()).toBe(409);
+    expect((await rejected.json()).data.code).toBe("FILE_VERSION_CONFLICT");
+    await expect(regenerate).toBeDisabled();
+    const withdrawal = page.waitForResponse(response => response.url().endsWith(url + "/withdraw-draft"));
+    await button("撤回未受理请求").click();
+    expect((await withdrawal).status()).toBe(200);
+    await expect(regenerate).toBeEnabled();
+    const latest = await read();
+    expect(latest).toMatchObject({prompt:"保留新提示",outputs:previous});
+    expect(latest).not.toHaveProperty("generation");
+    expect(calls).toHaveLength(1);
   } finally {
     provider.closeAllConnections();
     provider.close();
