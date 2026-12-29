@@ -1,6 +1,6 @@
 import { XMarkdown } from "@ant-design/x-markdown";
 import { Button, Input, Modal } from "@heroui/react";
-import { Selection } from "@tiptap/pm/state";
+import { Selection, TextSelection } from "@tiptap/pm/state";
 import { EditorContent, useEditor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import {
@@ -181,6 +181,22 @@ function Writing({ projectId, draft, title, full, toggle, close, match }: {
     },
     content,
     editorProps: {
+      handleDOMEvents: {
+        keyup(view, event) {
+          // Shift 扩选后立即按 Tab，异步 selectionchange 可能晚于焦点离开。按原生方向同步最后一次移动。
+          if (!event.shiftKey || event.isComposing || !/^(Arrow|Home|End|Page)/.test(event.key)) return false;
+          const selection = view.dom.ownerDocument.getSelection();
+          if (!selection?.anchorNode || !selection.focusNode ||
+              !view.dom.contains(selection.anchorNode) || !view.dom.contains(selection.focusNode)) return false;
+          const { state } = view;
+          const anchor = view.posAtDOM(selection.anchorNode, selection.anchorOffset);
+          const head = view.posAtDOM(selection.focusNode, selection.focusOffset);
+          if (anchor !== state.selection.anchor || head !== state.selection.head) {
+            view.dispatch(state.tr.setSelection(TextSelection.between(state.doc.resolve(anchor), state.doc.resolve(head))));
+          }
+          return false;
+        },
+      },
       handleKeyDown(view, event) {
         if (event.key !== "End" || !event.ctrlKey || event.shiftKey || event.altKey || event.metaKey || event.isComposing) return false;
         // 原生 selectionchange 可能晚于聚焦后的选区恢复。让文末定位同步更新编辑器和浏览器选区。

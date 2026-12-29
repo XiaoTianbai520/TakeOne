@@ -715,7 +715,7 @@ async function textMediaCheck(page,baseUrl,theme) {
 
 async function longWritingCheck(page,baseUrl,theme) {
   const prefix = "岸".repeat(4100) + "\r\n甲\n海";
-  let text = prefix+"夜🌙";
+  let text = prefix+"🌙夜";
   let source = writing.readBody.response.body.data.source;
   const range = {start:4105,end:4108};
   const {errors} = await openFourNodes(page,baseUrl,theme,true,{
@@ -737,20 +737,27 @@ async function longWritingCheck(page,baseUrl,theme) {
     },
   });
   const clear = button(page,"清除写作选段");
-  const select = async () => {
+  const select = async (capture = false) => {
     await button(page.getByRole("article").filter({has:heading(page,"剧本")}),"编辑正文").click();
     const editor = page.getByRole("textbox",{name:"编辑文本内容"});
     await expect(editor).toBeFocused();
     await editor.press("Control+End");
     await editor.press("Shift+ArrowLeft");
-    await editor.press("Shift+ArrowLeft");
-    await expect(page.getByText("已选 3 字",{exact:true})).toBeVisible();
-    await shot(page,theme,"long-selection");
-    await button(page,"选段写作").press("Enter");
+    await expect(page.getByText("已选 1 字",{exact:true})).toBeVisible();
+    await page.keyboard.press("Shift+ArrowLeft");
+    expect(await selectedText(page)).toBe("🌙夜");
+    if (capture) {
+      await expect(page.getByText("已选 3 字",{exact:true})).toBeVisible();
+      await shot(page,theme,"long-selection");
+      await button(page,"选段写作").press("Enter");
+    } else {
+      await page.keyboard.press("Tab");
+      await page.keyboard.press("Enter");
+    }
     await expect(clear).toBeVisible();
-    await expect(page.getByRole("region",{name:/提示词面板/})).toContainText("夜🌙");
+    await expect(page.getByRole("region",{name:/提示词面板/})).toContainText("🌙夜");
   };
-  await select();
+  await select(true);
   await clear.click();
   await expect(clear).toHaveCount(0);
   await select();
