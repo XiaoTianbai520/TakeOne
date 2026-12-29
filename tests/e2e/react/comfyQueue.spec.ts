@@ -91,7 +91,14 @@ test("画布工作流校验完整参考、动态绑定、断流重开和定向�
     await generate.click();
     const body = (await submitted).postDataJSON();
     for (const change of [{other:{steps:21}}, {images:body.images.slice(1)}, {workflowVersionId:"forged"}]) {
-      expect((await page.request.post("/api/ai/media/tasks",{data:{...body,...change,idempotencyKey:crypto.randomUUID()}})).status()).toBe(400);
+      const rejected = await page.request.post("/api/ai/media/tasks",{data:{...body,...change,idempotencyKey:crypto.randomUUID()}});
+      if ("workflowVersionId" in change) {
+        expect(rejected.status()).toBe(400);
+        expect((await rejected.json()).data.code).toBe("UNSUPPORTED_FIELD");
+      } else {
+        expect(rejected.status()).toBe(409);
+        expect((await rejected.json()).data.code).toBe("FILE_VERSION_CONFLICT");
+      }
     }
     await expect.poll(() => prompts).toEqual([expect.objectContaining({
       1:expect.objectContaining({inputs:{image:"reference1.png"}}),4:expect.objectContaining({inputs:{image:"reference4.png"}}),
@@ -129,6 +136,9 @@ test("画布工作流校验完整参考、动态绑定、断流重开和定向�
     await button("更多设置").click();
     await button("移除参数 steps").click();
     await expect(button("移除参数 steps")).toHaveCount(0);
+    await expect(page.getByRole("alert")).toContainText("分辨率 1K 不可用");
+    await expect(button("重新生成")).toBeDisabled();
+    await chooseOption(page,"分辨率","默认");
     await expect(button("重新生成")).toBeEnabled();
     expect(prompts).toHaveLength(3);
   } finally {

@@ -84,7 +84,7 @@ test("画布导入 Markdown 创建可编辑正文并保留原件，拒绝其他�
   await expect(card).toContainText("列车靠站。");
 
   // 修改正文不影响保留原件
-  await button(page, "编辑正文").click();
+  await card.getByRole("button",{name:"编辑正文",exact:true}).click();
   await body(page).press("Control+End");
   const saved = page.waitForResponse(r => r.request().method() === "POST" && r.url().endsWith("/api/workspaces/text/save")
     && r.request().postDataJSON().nodeId === source.nodeId);

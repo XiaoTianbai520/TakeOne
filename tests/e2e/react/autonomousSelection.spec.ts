@@ -31,8 +31,8 @@ for (const compatible of [true, false]) test("模型输入自主选材" + (compa
     if (compatible) {
       expect((await read()).nodes.at(-1).data).toMatchObject({ providerId:"atelier",modelId:"color", prompt, mentions, parameters:{ratio:"4:3"} });
     } else {
-      const nodes = (await read()).nodes as { type: string; data: Record<string, unknown> }[];
-      const draft = nodes.find(node => node.type === "imageNode" && node.data.prompt === prompt && !node.data.outputs);
+      const nodes = (await read()).nodes as { id: string; type: string; data: Record<string, unknown> }[];
+      const draft = nodes.find(node => node.id !== "shot" && node.type === "imageNode" && node.data.prompt === prompt && !node.data.outputs);
       expect(draft?.data).toMatchObject({ prompt, mentions, providerId:"atelier",modelId:"sketch" });
     }
     const text = "插画 图1" + (compatible ? "穿图2，图1回眸图3图4" : "");

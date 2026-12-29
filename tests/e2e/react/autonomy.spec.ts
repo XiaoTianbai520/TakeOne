@@ -72,7 +72,7 @@ test("对话内审批切换跨消息保留、新对话复位，停止与关页�
       data: { username: colleague.username },
     })).toBeOK();
     const path = "镜头.json";
-    await placeFixtures(page, projectId, path, [await uploadFixture(page, projectId)], true);
+    const [originalId] = await placeFixtures(page, projectId, path, [await uploadFixture(page, projectId)], true);
     const url = "/#/workspace?projectId=" + projectId;
     const button = (name: string) => page.getByRole("button", { name, exact: true });
 
@@ -151,8 +151,9 @@ test("对话内审批切换跨消息保留、新对话复位，停止与关页�
     await page.goto(url);
     await expect.poll(async () => {
       const doc = await (await page.request.get("/api/workspaces/files/read", { params: { projectId, path } })).json();
-      return doc.nodes.filter((node: { type: string; data?: { outputs?: { image?: { value?: { url?: string } } } } }) =>
-        node.type === "imageNode" && node.data?.outputs?.image?.value?.url).length;
+      expect(doc.nodes[0]).toMatchObject({ id:originalId, type:"imageNode", data:{outputs:{image:{value:{url:expect.any(String)}}}} });
+      return doc.nodes.filter((node: { id:string; type: string; data?: { outputs?: { image?: { value?: { url?: string } } } } }) =>
+        node.id !== originalId && node.type === "imageNode" && node.data?.outputs?.image?.value?.url).length;
     }, { timeout: 20000 }).toBe(2);
     expect(sent).toEqual(["月台", "月台"]);
   } finally {

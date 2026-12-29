@@ -10,6 +10,7 @@ const pixel = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AA
 export async function recordingProvider(waitForOutput?: Promise<void>) {
   const requests: Record<string, unknown>[] = [];
   const shots: object[] = [];
+  let sequence = 0;
   const searches: string[] = [];
   type Item = {assetId:string;name:string};
   const tools: {args:object; select?:(items:Item[]) => object[]}[] = [];
@@ -19,7 +20,7 @@ export async function recordingProvider(waitForOutput?: Promise<void>) {
     if (req.url?.endsWith("/chat/completions")) {
       const last = JSON.parse(raw).messages.at(-1);
       const search = last.role === "user" && tools[0];
-      const selected = last.tool_call_id === "select_materials";
+      const selected = last.tool_call_id?.startsWith("select_materials_");
       if (selected) {
         // AgentScope 将 String 工具返回值作为 JSON 字符串写入 tool 消息。
         const content = JSON.parse(typeof last.content === "string" ? last.content : last.content[0].text);
@@ -28,7 +29,7 @@ export async function recordingProvider(waitForOutput?: Promise<void>) {
         if (select) shots.push(...select(JSON.parse(content).items));
       }
       const invoke = last.role === "user" || selected;
-      const tool = { index:0, id:search ? "select_materials" : "generation_call", type:"function",
+      const tool = { index:0, id:(search ? "select_materials_" : "generation_call_") + ++sequence, type:"function",
         function:search ? {name:"searchLibraryAssets",arguments:JSON.stringify(search.args)}
           : {name:"generateMediaBatch",arguments:JSON.stringify({shots})} };
       res.writeHead(200, {"Content-Type":"text/event-stream"});
@@ -148,8 +149,12 @@ export async function autonomousScene(
     }
     await button("完成选择").click();
   }
-  await page.getByRole("textbox", { name: "消息", exact: true }).fill("选择素材生成镜头");
+  await page.getByRole("textbox", { name: "消息", exact: true }).fill("选择素材，生成镜头");
+  const stream = page.waitForResponse(r => r.url().endsWith("/api/agent") && r.request().method() === "POST");
   await button("发送消息").click();
+  const response = await stream;
+  expect(response.status()).toBe(200);
+  await expect(page.getByRole("region", { name:"对话消息" }).getByRole("article").last()).toContainText("已处理",{timeout:30000});
   await expect(button("停止执行")).toBeHidden({ timeout: 30000 });
   return {
     text: (await page.getByRole("region", { name: "对话消息" }).textContent()) ?? "",

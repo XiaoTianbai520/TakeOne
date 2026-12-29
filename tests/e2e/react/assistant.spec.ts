@@ -1,5 +1,6 @@
 import { createServer } from "node:http";
 import { expect, test, type Page } from "../browserTest";
+import { editableCanvas, saveNodeText } from "./canvasFixture";
 import { configuredMember } from "./account";
 
 const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aXe0AAAAASUVORK5CYII=", "base64");
@@ -95,9 +96,15 @@ async function controlledModel(page: Page, ask = false) {
   return { calls, finish, close() { finish(); model.close(); } };
 }
 
-test("右侧助手流式对话跨画布与历史切换，打开项目文件保持运行，刷新只恢复本人会话", async ({ page, browser }) => {
+test("右侧助手流式对话跨画布与历史切换，打开画布正文保持运行，刷新只恢复本人会话", async ({ page, browser }) => {
   test.setTimeout(90000);
   const projectId = await workspace(page, "assistant_stream_77");
+  const fixture = await editableCanvas(page,projectId,"画布1.json");
+  const texts = ["分镜","道具"];
+  for(const [i,label] of texts.entries()) fixture.doc.nodes.push({id:"note"+i,type:"textNode",
+    position:{x:100+i*340,y:180},width:304,height:172,data:{label,prompt:"",mentions:[],parameters:{}}});
+  let identity = await fixture.write(fixture.doc);
+  for(const [i,label] of texts.entries()) identity = (await saveNodeText(page,identity,"note"+i,label+"正文")).canvas;
   const model = await controlledModel(page);
   const member = await browser.newPage();
   try {
@@ -108,13 +115,10 @@ test("右侧助手流式对话跨画布与历史切换，打开项目文件保�
     await button(page, "发送消息").click();
     const messages = page.getByRole("region", { name: "对话消息" });
     await expect(messages).toContainText("码头的落日");
-    for (const path of ["分镜.md","道具.md"]) {
-      await expect(await page.request.put("/api/workspaces/files/write", {
-        params:{projectId,path,exclusive:true}, headers:{"Content-Type":"application/octet-stream"}, data:Buffer.from(path),
-      })).toBeOK();
-      await button(page,"快速打开").click();
-      await button(page,"打开 " + path).click();
-      await expect(page.getByRole("textbox",{name:"编辑文本内容"})).toHaveText(path);
+    for (const label of texts) {
+      const card = page.getByRole("article").filter({has:page.getByRole("heading",{name:label,exact:true})});
+      await card.getByRole("button",{name:"编辑正文"}).click();
+      await expect(page.getByRole("textbox",{name:"编辑文本内容"})).toHaveText(label+"正文");
       await button(page,"关闭编辑器").click();
       await expect(messages).toContainText("码头的落日");
       await expect(button(page, "停止执行")).toBeVisible();

@@ -146,10 +146,11 @@ for (const type of ["video", "audio"] as const) {
       await expect(page.getByText(/生成中 10%/)).toBeVisible();
       pending!.end(JSON.stringify({ result: sample.toString("base64") }));
       const player = page.locator(type);
-      await expect(player).toBeVisible();
+      const control = video ? player : page.getByRole("button",{name:"播放音频",exact:true});
+      await expect(control).toBeVisible();
       await saved();
       await page.reload();
-      await expect(player).toBeVisible();
+      await expect(control).toBeVisible();
       await player.evaluate(async (el: HTMLMediaElement) => { el.muted = true; await el.play(); });
       await expect.poll(() => player.evaluate((el: HTMLMediaElement) => el.currentTime)).toBeGreaterThan(0);
       const received = await player.evaluate(async (el: HTMLMediaElement) =>

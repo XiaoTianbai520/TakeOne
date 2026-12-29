@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { editableCanvas } from "./react/canvasFixture";
 import { placeFixtures, uploadFixture } from "./react/placement";
 import { createServer } from "node:http";
@@ -25,15 +26,9 @@ function buildMinimalWav(): Buffer {
 }
 
 const validWav = buildMinimalWav();
-const validFlac = Buffer.from([
-  0x66, 0x4c, 0x61, 0x43, 0x00, 0x00, 0x00, 0x22,
-  0x10, 0x00, 0x10, 0x00, 0x00, 0x00, 0x00, 0x00,
-  0x00, 0x00, 0x00, 0x00, 0x01, 0x02, 0x03, 0x04,
-]);
-const validMp3 = Buffer.from([
-  0x49, 0x44, 0x33, 0x03, 0x00, 0x00, 0x00, 0x00,
-  0x00, 0x00, 0xff, 0xfb, 0x90, 0x00, 0x00, 0x00,
-]);
+// 服务端和画布均需要可解码、可探测时长的音频，不能只返回文件头。
+const validFlac = readFileSync("tests/e2e/react/fixtures/silence.flac");
+const validMp3 = readFileSync("tests/e2e/react/fixtures/silence.mp3");
 
 const breezeObjectInfoJson = JSON.stringify({
   BreezeTTS2LoadModel: {

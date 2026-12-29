@@ -77,15 +77,19 @@ test("重新放入时复核权限，离开项目后仅本人可添加已保存�
         projectId:target,path,create:true,sources:[source],idempotencyKey:crypto.randomUUID(),...extra,
       }});
     expect((await prepare(page,projectId,{id,version})).status()).toBe(404);
-    expect((await prepare(guest,other,{id,version:version+1})).status()).toBe(404);
+    const stale = await prepare(guest,other,{id,version:version+1});
+    expect(stale.status()).toBe(409);
+    expect((await stale.json()).data.code).toBe("PLACEMENT_CONFLICT");
     expect((await prepare(guest,other,draft,{draft})).status()).toBe(400);
     expect((await prepare(guest,other,draft,{reference:{...draft,ordinal:0}})).status()).toBe(400);
     const plan = await prepare(guest,other,draft);
     await expect(plan).toBeOK();
     const {token} = (await plan.json()).data;
     await expect(await page.request.delete(members+"/"+user.id)).toBeOK();
-    expect((await guest.request.post(placements,{data:{token,confirm:true}})).status()).toBe(404);
-    expect((await prepare(guest,other,draft)).status()).toBe(404);
+    expect((await guest.request.post(placements,{data:{token,confirm:true}})).status()).toBe(403);
+    const revoked = await prepare(guest,other,draft);
+    expect(revoked.status()).toBe(403);
+    expect((await revoked.json()).data.code).toBe("FORBIDDEN_ROLE");
     const read = () => guest.request.get("/api/workspaces/files/read",{params:{projectId:other,path}});
     expect((await read()).status()).toBe(404);
     const click = (name:string) => button(guest,name).click();
