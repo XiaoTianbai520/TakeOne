@@ -1,7 +1,7 @@
 import { Button } from "@heroui/react";
 import { useQuery } from "@tanstack/react-query";
 import { NotebookPen } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { isTextVersionConflict, readCanvasText, saveCanvasText, validateTextRange,
   type CanvasTextRef, type TextRange } from "@/lib/canvasText";
 import { previewKey } from "@/markdown/draft";
@@ -52,14 +52,19 @@ export function TextBody({ node, single }: { node: CanvasNode; single: boolean }
   const [message, notice] = useState("");
   const [conflict, block] = useState(false);
   const flight = useRef<AbortController>(undefined);
+  const paragraph = useRef<HTMLParagraphElement>(null);
   const range = useRef<TextRange>(undefined);
+  const clearRange = useCallback(() => {
+    range.current = undefined;
+    const selection = window.getSelection();
+    if (selection?.rangeCount === 1 && paragraph.current?.contains(selection.getRangeAt(0).commonAncestorContainer)) {
+      selection.removeAllRanges();
+    }
+  }, []);
   const visible = active && body.data ? body.data.text.slice(0,4096) : preview.data ?? "";
   const failed = active ? body.isError : preview.isError;
-  useEffect(() => {
-    range.current = undefined;
-    return () => { flight.current?.abort(); };
-  }, [active, path]);
-  useEffect(() => { range.current = undefined; }, [body.data?.source.revision]);
+  useEffect(() => () => { flight.current?.abort(); }, [active, path]);
+  useEffect(clearRange, [clearRange, active, path, body.data?.source.revision]);
 
   function current() {
     const state = editor.store.getState();
@@ -75,7 +80,7 @@ export function TextBody({ node, single }: { node: CanvasNode; single: boolean }
     flight.current = controller;
     const signal = controller.signal;
     const selection = range.current;
-    range.current = undefined;
+    clearRange();
     setBusy(true);
     notice("");
     try {
@@ -124,18 +129,19 @@ export function TextBody({ node, single }: { node: CanvasNode; single: boolean }
 
   function dismiss() {
     if (busy) return;
+    clearRange();
     suggest(undefined);
     notice("");
     block(false);
   }
   function edit() {
-    range.current = undefined;
+    clearRange();
     editor.openScript(node.id);
   }
   const part = proposal?.source.range;
   return <>
     <div className="nc-body" onDoubleClick={edit}>
-      <p className={single ? "nodrag" : ""} onMouseUp={e => { range.current = selectedRange(e.currentTarget, visible); }}>
+      <p ref={paragraph} className={single ? "nodrag" : ""} onMouseUp={e => { range.current = selectedRange(e.currentTarget, visible); }}>
         {failed ? "正文读取失败" : path && !visible && (active ? body.isPending : preview.isPending)
           ? "加载中…" : visible || "双击编辑正文，或使用 AI 写作"}
       </p>
