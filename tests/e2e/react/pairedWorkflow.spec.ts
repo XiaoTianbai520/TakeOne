@@ -899,6 +899,30 @@ test("空稿写作先放弃再接受选段建议，重开正文只修改所选 U
     await page.reload();
     await expect(page.getByText("海月夜归", { exact: true })).toBeVisible();
     expect(saves).toHaveLength(2);
+    // 在摘要范围之外选择含代理对的末尾两字，返回后仍按已保存的正文版本发起写作。
+    await button(page.getByRole("article"), "编辑正文").click();
+    const script = page.getByRole("textbox", { name: "编辑文本内容" });
+    await expect(script).toBeFocused();
+    await script.press("Control+a");
+    const prefix = "岸".repeat(4100) + "海";
+    await page.keyboard.insertText(prefix + "🌙夜");
+    await script.press("Control+End");
+    await script.press("Shift+ArrowLeft");
+    await script.press("Shift+ArrowLeft");
+    await button(page, "选段写作").click();
+    await expect(button(page, "清除写作选段")).toBeVisible();
+    const request = postResponse(page, markdown + "suggest");
+    await write.click();
+    const selected = (await data(await request)).source;
+    expect(selected).toMatchObject({ fileId:source.fileId, revision:"3", range:{start:4101,end:4104} });
+    expect(provider.writing.at(-1)).toContain("🌙夜");
+    expect(provider.writing.at(-1)).not.toContain(prefix);
+    const edited = postResponse(page, markdown + "save");
+    await button(proposal, "接受").click();
+    const latest = await data(await edited);
+    const read = await page.request.post(markdown + "read", {data:latest});
+    await expect(read).toBeOK();
+    expect((await read.json()).data.text).toBe(prefix+"月夜");
     expect(provider.media).toEqual([]);
   } finally { provider.close(); }
 });

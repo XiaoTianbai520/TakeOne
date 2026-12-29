@@ -58,6 +58,18 @@ export function TextBody({ node, single }: { node: CanvasNode; single: boolean }
   const flight = useRef<AbortController>(undefined);
   const paragraph = useRef<HTMLParagraphElement>(null);
   const range = useRef<TextRange>(undefined);
+  const selected = useCanvas(state => state.writingSelection?.nodeId === node.id ? state.writingSelection : undefined);
+  const savedSource = body.data?.source;
+  const matches = selected && savedSource && !body.isFetching &&
+    selected.fileId === savedSource.fileId && selected.revision === savedSource.revision &&
+    selected.nodeId === savedSource.nodeId && selected.canvas.fileId === savedSource.canvas.fileId &&
+    selected.canvas.projectId === savedSource.canvas.projectId && selected.canvas.path === savedSource.canvas.path;
+  const clearSelected = useCallback(() => {
+    if (editor.store.getState().writingSelection?.nodeId === node.id) editor.store.setState({writingSelection:undefined});
+  },[editor,node.id]);
+  useEffect(() => {
+    if (!active) clearSelected();
+  },[active,clearSelected,selected]);
   const clearRange = useCallback(() => {
     range.current = undefined;
     const selection = window.getSelection();
@@ -83,7 +95,8 @@ export function TextBody({ node, single }: { node: CanvasNode; single: boolean }
     const controller = new AbortController();
     flight.current = controller;
     const signal = controller.signal;
-    const selection = range.current;
+    const selection = selected?.range ?? range.current;
+    clearSelected();
     clearRange();
     setBusy(true);
     notice("");
@@ -160,7 +173,10 @@ export function TextBody({ node, single }: { node: CanvasNode; single: boolean }
   const part = proposal?.source.range;
   return <>
     <div className="nc-body" onDoubleClick={edit}>
-      <p ref={paragraph} className={single ? "nodrag" : ""} onMouseUp={e => { range.current = selectedRange(e.currentTarget, visible); }}>
+      <p ref={paragraph} className={single ? "nodrag" : ""} onMouseUp={e => {
+        clearSelected();
+        range.current = selectedRange(e.currentTarget, visible);
+      }}>
         {failed ? "正文读取失败" : path && !visible && (active ? body.isPending : preview.isPending)
           ? "加载中…" : visible || "双击编辑正文，或使用 AI 写作"}
       </p>
@@ -173,7 +189,14 @@ export function TextBody({ node, single }: { node: CanvasNode; single: boolean }
         <Button variant="ghost" onClick={editFromButton}>编辑正文</Button>
       </div>
     }>
-      <Composer node={node} onSubmit={busy || proposal || (path && !body.isSuccess) ? undefined : () => void run()} />
+      <Composer node={node} onSubmit={busy || proposal || (path && !body.isSuccess) || (selected && !matches)
+        ? undefined : () => void run()}>
+        {selected?.range && <div className="nc-row">
+          {matches ? <span className="truncate">选段写作 · {body.data.text.slice(selected.range.start,selected.range.end)}</span>
+            : body.isFetching ? <span>正在核对选段…</span> : <span role="alert">正文已变化，请重新选择</span>}
+          <Button variant="ghost" size="sm" aria-label="清除写作选段" onClick={clearSelected}>清除选段</Button>
+        </div>}
+      </Composer>
       {busy && <p role="status">写作中…</p>}
       {!proposal && message && <p role="alert">{message} <Button variant="ghost" onClick={dismiss}>知道了</Button></p>}
     </PromptToolbar>}

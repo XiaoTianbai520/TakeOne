@@ -24,7 +24,8 @@ function nameOf(node: CanvasNode) {
   return nodeLabels[node.type as keyof typeof nodeLabels];
 }
 
-export function Composer({ node: rendered, task, onSubmit }: {
+export function Composer({ node: rendered, task, onSubmit, children }: {
+  children?: React.ReactNode;
   node: CanvasNode; task?: ReturnType<typeof useGenerationTask>; onSubmit?: () => void;
 }) {
   const editor = useEditor();
@@ -150,6 +151,7 @@ export function Composer({ node: rendered, task, onSubmit }: {
           </Button>
         )) : "当前画布暂无可用参考"}
       </div>}
+      {children}
       <textarea
         aria-label="创作提示词"
         placeholder={k === "text" ? "输入写作要求，选中正文可局部修改…" : "描述你想创作的" + nameOf(node) + "，输入 @ 引用素材…"}

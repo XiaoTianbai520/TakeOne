@@ -686,6 +686,62 @@ async function textMediaCheck(page,baseUrl,theme) {
   expect(errors).toEqual([]);
 }
 
+async function longWritingCheck(page,baseUrl,theme) {
+  const prefix = "岸".repeat(4100) + "\n海";
+  let text = prefix+"🌙夜";
+  let source = writing.readBody.response.body.data.source;
+  const range = {start:4102,end:4105};
+  const {errors} = await openFourNodes(page,baseUrl,theme,true,{
+    async route({req,pathname,ok}) {
+      if (!pathname.startsWith("/api/workspaces/text/")) return false;
+      const data = req.postDataJSON();
+      if (pathname === writing.readBody.request.url) await ok({text,source});
+      else if (pathname === writing.suggest.request.url) {
+        expect(data).toEqual({...writing.suggest.request.body,source:{...source,range}});
+        await ok({source:data.source,text:"月夜"});
+      } else {
+        expect(pathname).toBe(writing.accept.request.url);
+        expect(data).toEqual({...writing.accept.request.body,range});
+        source = writing.after.response.body.data.source;
+        text = prefix + "月夜";
+        await ok(source);
+      }
+      return true;
+    },
+  });
+  await heading(page,"剧本").click();
+  const clear = button(page,"清除写作选段");
+  const select = async () => {
+    await button(page.getByRole("toolbar",{name:"作品操作"}),"编辑正文").click();
+    const editor = page.getByRole("textbox",{name:"编辑文本内容"});
+    await expect(editor).toBeFocused();
+    await editor.press("Control+End");
+    await editor.press("Shift+ArrowLeft");
+    await editor.press("Shift+ArrowLeft");
+    await expect(page.getByText("已选 3 字",{exact:true})).toBeVisible();
+    await shot(page,theme,"long-selection");
+    await button(page,"选段写作").press("Enter");
+    await expect(clear).toBeVisible();
+    await expect(page.getByRole("region",{name:/提示词面板/})).toContainText("🌙夜");
+  };
+  await select();
+  await clear.click();
+  await expect(clear).toHaveCount(0);
+  await select();
+  await heading(page,"海").click();
+  await heading(page,"剧本").click();
+  await expect(clear).toHaveCount(0);
+  await select();
+  await shot(page,theme,"long-return");
+  await button(page,"写作").click();
+  const proposal = page.getByRole("dialog",{name:"修改建议"});
+  await expect(proposal).toContainText("海月夜");
+  await button(page,"接受").click();
+  await expect(proposal).toHaveCount(0);
+  expect(text).toBe(prefix+"月夜");
+  expect(errors).toEqual([]);
+}
+
 async function main() {
   mkdirSync(out,{recursive:true});
   const {server,baseUrl} = await startStaticServer();
@@ -693,7 +749,7 @@ async function main() {
   const filter = process.argv[3]?.split(",");
   const matrix = !filter || process.argv.includes("--matrix");
   try {
-    const cases = { textMedia:textMediaCheck, timeout:generationCheck, editFocus:editFocusCheck,full:writingCheck,shared:generationCheck,retry:generationCheck,retryRejected:generationCheck,retryReload:generationCheck,retryChanged:generationCheck,retryFound:generationCheck,retryRevision:generationCheck,retryOwner:generationCheck,history:historyCheck,draft:writingCheck,draftConflict:writingCheck, bound:writingCheck, branch:branchCheck, race:generationCheck,recover:generationCheck,cancel:generationCheck,settings:settingsCheck, writing:writingCheck, stale:writingCheck };
+    const cases = { longWriting:longWritingCheck, textMedia:textMediaCheck, timeout:generationCheck, editFocus:editFocusCheck,full:writingCheck,shared:generationCheck,retry:generationCheck,retryRejected:generationCheck,retryReload:generationCheck,retryChanged:generationCheck,retryFound:generationCheck,retryRevision:generationCheck,retryOwner:generationCheck,history:historyCheck,draft:writingCheck,draftConflict:writingCheck, bound:writingCheck, branch:branchCheck, race:generationCheck,recover:generationCheck,cancel:generationCheck,settings:settingsCheck, writing:writingCheck, stale:writingCheck };
     for (const theme of ["dark","light"]) for (const [w,h] of [[1280,720],[1600,960],[2560,1440]]) {
       for (const [name,check] of Object.entries(cases)) {
         if (filter && !filter.includes(name)) continue;

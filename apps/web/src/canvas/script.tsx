@@ -64,7 +64,12 @@ export function ScriptDialog() {
         ariaLabel="编辑正文"
         onDraft={textDraft => editor.store.setState({ textDraft })}
         loadSource={signal => openBody(editor, id, path, signal)}
-        onClose={() => editor.store.setState({ scriptId: undefined, scriptFileId: undefined })}
+        onClose={writingSelection => {
+          const state = editor.store.getState();
+          if (state.scriptId !== id) return;
+          if (writingSelection) state.view?.select([id]);
+          editor.store.setState({ scriptId: undefined, scriptFileId: undefined, writingSelection });
+        }}
       />
     </Suspense>
   );

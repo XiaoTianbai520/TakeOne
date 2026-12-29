@@ -2,7 +2,7 @@ import { hashKey } from "@tanstack/react-query";
 import { createContext, useContext } from "react";
 import { createStore, useStore } from "zustand";
 import type { TextDraft } from "../markdown/draft";
-import { saveCanvasText } from "@/lib/canvasText";
+import { saveCanvasText, type CanvasTextRef } from "@/lib/canvasText";
 import { errorText } from "../session";
 import { getNodeOutputMedia } from "./connections";
 import { rewriteReferences } from "./mentions";
@@ -16,6 +16,7 @@ type State = {
   textDraft?: TextDraft;
   scriptId?: string;
   scriptFileId?: string;
+  writingSelection?: CanvasTextRef;
   selected?: Set<string>;
   view?: {
     measure?(id: string): { width?: number; height?: number } | undefined;

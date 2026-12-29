@@ -46,7 +46,7 @@ type Props = {
   load?: (signal: AbortSignal) => Promise<Snapshot>;
   loadSource?: (signal: AbortSignal) => Promise<{ source: CanvasTextRef; text: string }>;
   onDraft?: (draft?: TextDraft) => void;
-  onClose: () => void;
+  onClose: (selection?: CanvasTextRef) => void;
 };
 
 const PREVIEW_LIMIT = 200_000;
@@ -82,10 +82,13 @@ function FileDialog({ files, path, load, loadSource, onDraft, onClose, title, ar
     return () => onDraft(undefined);
   }, [draft, onDraft]);
 
-  async function close() {
+  async function close(range?: TextRange) {
+    const text = draft?.currentText();
     if (draft && !await draft.flush()) return;
+    const source = draft?.currentSource();
+    if (range && (!source || text !== draft?.currentText())) return;
     void queryClient.invalidateQueries({ queryKey: previewKey(files, path) });
-    onClose();
+    onClose(range && source ? { ...source, range } : undefined);
   }
 
   return (
@@ -130,7 +133,7 @@ function Writing({ projectId, draft, title, full, toggle, close, match }: {
   title: string;
   full: boolean;
   toggle: () => void;
-  close: () => Promise<void>;
+  close: (range?: TextRange) => Promise<void>;
 }) {
   const handoff = useAssistantHandoff();
   const { dirty, error, conflict } = useStore(draft.store);
@@ -492,6 +495,11 @@ function Writing({ projectId, draft, title, full, toggle, close, match }: {
                 : "全文"}
           </span>
           <div className="ml-auto flex flex-wrap items-center gap-2">
+            {selection && !preview && (
+              <Button size="sm" variant="secondary" isDisabled={!!error} onPress={() => void close(selection)}>
+                选段写作
+              </Button>
+            )}
             {handoff && (
               <Button size="sm" variant="secondary" isDisabled={!!error} onPress={() => void handleSendToAssistant()}>
                 <Sparkles size={14} />按章或选段交给助手
