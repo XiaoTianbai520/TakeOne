@@ -24,7 +24,16 @@ test("#115/#116 契约：media preview 与 media tasks 的 canvasInput 均携带
   assert.match(refInput, /canvasInput\s*:\s*\{[^}]*\bfileId\b/s, "referenceInput.ts 必须在 canvasInput 中传入 fileId");
 
   const genTask = read("apps/web/src/canvas/generationTask.ts");
-  assert.match(genTask, /canvasInput\s*=[^;]*\bfileId\b/s, "generationTask.ts 必须在 canvasInput 中传入 fileId");
+  const recovery = read("apps/web/src/canvas/generationRecovery.ts");
+  const builder = recovery.match(/export function submission\([^)]*\)\s*\{([\s\S]*?)\n\}/)?.[1];
+  assert.ok(builder, "正常提交和刷新重放须共用 submission 组包");
+  assert.match(builder, /\{[^}]*\bfileId\b[^}]*\}\s*=\s*editor\.identity\(\)/, "fileId 必须来自当前编辑器身份");
+  assert.match(builder, /canvasInput\s*:\s*\{[^}]*\bfileId\b/, "submission 必须在 canvasInput 中传入 fileId");
+  assert.match(genTask, /const data\s*=\s*submission\(editor,\s*node\.id,\s*idempotencyKey,\s*input\)/);
+  assert.match(genTask, /await send\(idempotencyKey,\s*data\)/);
+  assert.match(recovery, /submission\(editor,\s*nodeId,\s*recovery\.key,\s*input\)/, "刷新后须按原键重建相同请求");
+  assert.match(recovery, /send\(candidate,\s*revision\)/);
+  assert.match(genTask, /await send\(key,\s*data\)/, "重试须按原键发送已核对的请求");
 });
 
 test("#111/#119 契约：assistant/delivery.tsx 支持 writeCanvasText 与 canvasVideo 交付定位", () => {

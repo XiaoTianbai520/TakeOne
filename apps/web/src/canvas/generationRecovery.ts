@@ -7,8 +7,8 @@ export type GenerationInput = Record<string, unknown>;
 export type Recovery = { key:string; original?:object; send:(data:object, revision?:string)=>void };
 
 export function submission(editor:CanvasEditor, nodeId:string, idempotencyKey:string, input:GenerationInput) {
-  const {projectId,...canvas} = editor.identity();
-  return {...input, canvasInput:{...canvas,nodeId}, projectId, idempotencyKey};
+  const { projectId, path, fileId, revision } = editor.identity();
+  return { ...input, canvasInput: { path, fileId, revision, nodeId }, projectId, idempotencyKey };
 }
 
 export function receiptKey(editor:CanvasEditor, owner:number, nodeId:string, key:string) {
