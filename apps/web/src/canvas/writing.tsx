@@ -1,5 +1,5 @@
 import { Button } from "@heroui/react";
-import { useQuery } from "@tanstack/react-query";
+import { hashKey, useQuery } from "@tanstack/react-query";
 import { NotebookPen } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { isTextVersionConflict, readCanvasText, saveCanvasText, validateTextRange,
@@ -88,19 +88,24 @@ export function TextBody({ node, single }: { node: CanvasNode; single: boolean }
   }, []);
   const visible = active && body.data ? body.data.text.slice(0,4096) : preview.data ?? "";
   const failed = active ? body.isError : preview.isError;
-  useEffect(() => () => { flight.current?.abort(); }, [active, path]);
+  useEffect(() => () => {
+    flight.current?.abort();
+    suggest(undefined);
+    block(false);
+    notice("");
+  }, [active, editor, owner, node.id]);
   useEffect(clearRange, [clearRange, active, path, body.data?.source.revision]);
 
   function current() {
     const state = editor.store.getState();
     if (queryClient.getQueryData<AuthUser>(["session"])?.id !== owner || state.scriptId ||
         state.selected?.size !== 1 || !state.selected.has(node.id)) return;
-    return state.document.nodes.find(n => n.id === node.id && n.type === "textNode" && n.data?.textPath === node.data?.textPath);
+    return state.document.nodes.find(n => n.id === node.id && n.type === "textNode");
   }
 
   async function run(accept?: Proposal) {
     const target = current();
-    if (!target || flight.current || conflict) return;
+    if (!target || target.data?.textPath !== node.data?.textPath || flight.current || conflict) return;
     const controller = new AbortController();
     flight.current = controller;
     const signal = controller.signal;
@@ -111,7 +116,9 @@ export function TextBody({ node, single }: { node: CanvasNode; single: boolean }
     notice("");
     try {
       if (!await editor.flush()) throw new Error(editor.store.getState().error);
-      if (signal.aborted || current()?.data !== target.data) return;
+      const ready = current();
+      if (signal.aborted || flight.current !== controller || !ready) return;
+      if (hashKey([ready.data]) !== hashKey([target.data])) throw new Error("节点已更改，请核对后再写作");
       const canvas = editor.identity();
       let pending = accept;
       if (!pending) {
@@ -122,7 +129,16 @@ export function TextBody({ node, single }: { node: CanvasNode; single: boolean }
         const { providerId, modelId, prompt } = target.data!;
         const result = await request<{ text: string }>({ method: "POST", url: "/api/workspaces/text/suggest",
           data: { source, providerId, modelId, prompt }, signal });
-        if (signal.aborted || !current()) return;
+        const latest = current();
+        if (signal.aborted || flight.current !== controller || !latest) return;
+        // 其他节点交付也会整份重读画布。仍在同一个写作操作中时保留建议，禁止按过期绑定应用。
+        if (editor.revision() !== canvas.revision || hashKey([latest.data]) !== hashKey([target.data])) {
+          suggest({ before:saved?.text ?? "",source,text:result.text });
+          block(true);
+          notice("画布版本冲突，建议已保留，请核对最新正文");
+          if (saved) await queryClient.invalidateQueries({queryKey:base});
+          return;
+        }
         if (!saved) {
           try {
             await editor.createScript(node.id, result.text, signal, canvas.revision);
@@ -136,7 +152,6 @@ export function TextBody({ node, single }: { node: CanvasNode; single: boolean }
           }
           return;
         }
-        if (current()?.data !== target.data) return;
         pending = { before: saved.text, source: { ...saved.source, canvas, range: source.range }, text: result.text };
         suggest(pending);
         if (saved.text) return;

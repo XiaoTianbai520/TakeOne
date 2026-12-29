@@ -23,6 +23,8 @@ const shot = (page, theme, name) => page.screenshot({
 });
 
 export async function openCreation(page, baseUrl, theme, scenario) {
+  const refresh = scenario.endsWith("Refresh");
+  const shared = scenario === "shared" || refresh;
   let body = structuredClone(writing.readBody.response.body.data);
   const writes = [], suggestions = [], submits = [], lookups = [];
   let outcome = "recover";
@@ -36,7 +38,7 @@ export async function openCreation(page, baseUrl, theme, scenario) {
         scene.nodes[0].id = "empty";
         delete scene.nodes[0].data.textPath;
       }
-      if (scenario === "shared") scene.nodes[3].data.generation = {owner:13,key:"private"};
+      if (shared) scene.nodes[3].data.generation = {owner:13,key:"private"};
       scene.nodes[0].position = { x: 132, y: 135 };
       scene.nodes[1].position = { x: 525, y: 135 };
       scene.nodes[3].position = { x: 865, y: 135 };
@@ -150,7 +152,7 @@ export async function openCreation(page, baseUrl, theme, scenario) {
             await replay(media.privateTask);
             return true;
           }
-        } else if (scenario==="shared") {
+        } else if (shared) {
           const expected = new URL(media.shared.request.url,"http://localhost");
           expect(pathname).toBe(expected.pathname);
           expect(Object.fromEntries(searchParams)).toEqual(Object.fromEntries(expected.searchParams));
@@ -159,12 +161,16 @@ export async function openCreation(page, baseUrl, theme, scenario) {
           outcome = "cancel";
         } else expect(pathname).toBe(media.complete.request.url);
         lookups.push(outcome);
-        const result = scenario==="shared" ? (outcome==="complete" ? media.shared.response.body.data :
+        const result = shared ? (outcome==="complete" ? media.shared.response.body.data :
           {mediaType:"video",status:"running",resultFiles:[],resultAssets:[]}) :
           {...media[outcome==="running"?"recover":outcome].response.body.data,idempotencyKey:key};
         if (outcome === "complete" && doc().nodes[3].data.generation) {
           const scene = doc();
           const {assetId,...value} = result.resultAssets[0];
+          if (scenario==="draftRefresh") {
+            scene.nodes[0].data.textPath = "assets/empty/content.md";
+            body = {source:writing.firstSave.response.body.data,text:"另一份原文"};
+          }
           scene.nodes[3].data.outputs.video.value = value;
           delete scene.nodes[3].data.generation;
           snapshot.revision = String(Number(snapshot.revision)+1);
@@ -176,7 +182,7 @@ export async function openCreation(page, baseUrl, theme, scenario) {
       if (!pathname.startsWith("/api/workspaces/text/")) return false;
       const data = req.postDataJSON();
       expect(req.method()).toBe("POST");
-      if (scenario.startsWith("draft") || scenario === "bound") {
+      if (scenario.startsWith("draft") || scenario === "bound" || refresh) {
         const fresh = scenario.startsWith("draft");
         if (pathname === writing.readBody.request.url) {
           expect(data.nodeId).toBe(body.source.nodeId);
@@ -184,6 +190,7 @@ export async function openCreation(page, baseUrl, theme, scenario) {
         } else if (pathname === writing.suggest.request.url) {
           expect(data).toEqual((fresh ? writing.draft : writing.full).request.body);
           suggestions.push(data);
+          if (refresh) await saving.promise;
           await replay(fresh ? writing.draft : writing.full);
         } else {
           expect(pathname).toBe(writing.firstSave.request.url);
@@ -254,10 +261,27 @@ async function selectNight(page) {
 }
 
 async function writingCheck(page, baseUrl, theme, scenario) {
-  const { errors, writes, suggestions, finishSave } = await openCreation(page,baseUrl,theme,scenario);
+  const { errors, writes, suggestions, finishSave, settle } = await openCreation(page,baseUrl,theme,scenario);
   try {
     const write = button(page,"写作");
     await heading(page,"剧本").click();
+    if (scenario.endsWith("Refresh")) {
+      await expect(page.getByText("其他成员正在生成")).toBeVisible();
+      await write.click();
+      await expect.poll(() => suggestions.length).toBe(1);
+      settle("complete");
+      await expect(page.getByText("其他成员正在生成")).toHaveCount(0);
+      if (scenario==="draftRefresh") await expect(page.getByText("另一份原文",{exact:true})).toBeVisible();
+      finishSave();
+      const proposal = page.getByRole("dialog",{name:"修改建议"});
+      await expect(proposal).toContainText(scenario==="draftRefresh" ? "海上升起月亮。" : "月夜归海");
+      await expect(proposal.getByRole("alert")).toContainText("冲突");
+      await expect(button(page,"接受")).toBeDisabled();
+      await button(page,"放弃").click();
+      expect(writes).toHaveLength(0);
+      expect(errors).toEqual([]);
+      return;
+    }
     if (scenario === "draftConflict") {
       await write.click();
       const proposal = page.getByRole("dialog",{name:"修改建议"});
@@ -823,7 +847,7 @@ async function main() {
   const filter = process.argv[3]?.split(",");
   const matrix = !filter || process.argv.includes("--matrix");
   try {
-    const cases = { copyConflict:copyConflictCheck, copyWriteConflict:copyConflictCheck, longWriting:longWritingCheck, textMedia:textMediaCheck, timeout:generationCheck, editFocus:editFocusCheck,full:writingCheck,shared:generationCheck,retry:generationCheck,retryRejected:generationCheck,retryReload:generationCheck,retryChanged:generationCheck,retryFound:generationCheck,retryRevision:generationCheck,retryOwner:generationCheck,history:historyCheck,draft:writingCheck,draftConflict:writingCheck, bound:writingCheck, branch:branchCheck, race:generationCheck,recover:generationCheck,cancel:generationCheck,settings:settingsCheck, writing:writingCheck, stale:writingCheck };
+    const cases = { draftRefresh:writingCheck, boundRefresh:writingCheck, copyConflict:copyConflictCheck, copyWriteConflict:copyConflictCheck, longWriting:longWritingCheck, textMedia:textMediaCheck, timeout:generationCheck, editFocus:editFocusCheck,full:writingCheck,shared:generationCheck,retry:generationCheck,retryRejected:generationCheck,retryReload:generationCheck,retryChanged:generationCheck,retryFound:generationCheck,retryRevision:generationCheck,retryOwner:generationCheck,history:historyCheck,draft:writingCheck,draftConflict:writingCheck, bound:writingCheck, branch:branchCheck, race:generationCheck,recover:generationCheck,cancel:generationCheck,settings:settingsCheck, writing:writingCheck, stale:writingCheck };
     for (const theme of ["dark","light"]) for (const [w,h] of [[1280,720],[1600,960],[2560,1440]]) {
       for (const [name,check] of Object.entries(cases)) {
         if (filter && !filter.includes(name)) continue;
