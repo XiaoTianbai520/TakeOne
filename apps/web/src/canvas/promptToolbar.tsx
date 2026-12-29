@@ -78,5 +78,8 @@ function PromptPosition({ children, actions }: { children: React.ReactNode; acti
     adjust();
     return () => { observer.disconnect(); placement.disconnect(); };
   }, []);
-  return <div ref={ref} className="ws-position" onKeyDown={event => event.stopPropagation()}>{children}{actions}</div>;
+  return <div ref={ref} className="ws-position" onKeyDown={event => {
+    // 画布依赖修饰键进入多选。提示词编辑、提交等其余快捷键只在面板内生效。
+    if (!["Control", "Meta", "Shift"].includes(event.key)) event.stopPropagation();
+  }}>{children}{actions}</div>;
 }

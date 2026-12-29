@@ -403,9 +403,14 @@
   font-size: 15px;
   line-height: 1.8;
 }
+.nc-selecting .react-flow__node-toolbar:has(.nc):not(:focus-within),
 .nc-selecting .nc-composer:not(:focus-within),
 .nc-selecting .nc-tools {
   visibility: hidden;
+}
+/* 只在指针移向卡片时让开。保留编辑焦点，松开修饰键可继续输入。 */
+.nc-selecting.nc-pointing-card .nc-composer:focus-within {
+  opacity: 0;
 }
 .nc-selecting .nc-card .nc-media > * {
   pointer-events: none;
@@ -415,7 +420,6 @@
 }
 .nc-selecting .react-flow__node-toolbar:has(.nc) {
   pointer-events: none !important;
-  visibility: hidden;
 }
 .nc-selecting .react-flow__node-toolbar:has(.nc) * {
   pointer-events: none !important;
