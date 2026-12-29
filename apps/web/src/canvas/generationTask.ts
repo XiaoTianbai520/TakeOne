@@ -126,7 +126,8 @@ export function useGenerationTask(node: CanvasNode) {
     try {
       await request({ method: "POST", url: tasks, timeout: 30000, data });
     } catch (error) {
-      if (axios.isAxiosError(error) && error.response && error.response.status < 500 && currentUser(owner)) {
+      const status = axios.isAxiosError(error) ? error.response?.status : undefined;
+      if (status && status >= 400 && status < 500 && status !== 408 && currentUser(owner)) {
         packet.current = undefined;
         if (job?.key !== idempotencyKey) {
           forget(receiptKey(editor,owner,node.id,idempotencyKey));

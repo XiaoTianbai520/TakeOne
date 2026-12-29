@@ -111,6 +111,7 @@ export async function openCreation(page, baseUrl, theme, scenario) {
           canvasInput:{ ...media.submit.request.body.canvasInput,revision:snapshot.revision }});
         submits.push(data);
         if (submits.length===1 && (scenario==="recover" || scenario.startsWith("retry"))) await route.abort();
+        else if (scenario==="timeout") await route.fulfill({status:408,body:"Request Timeout"});
         else await ok({...media.submit.response.body.data,idempotencyKey:key});
         return true;
       }
@@ -424,6 +425,15 @@ async function generationCheck(page,baseUrl,theme,scenario) {
     }
     await expect(page.getByText(/生成中 60%/)).toBeVisible();
     expect(doc().nodes[3].data.outputs).toEqual(old);
+    if (scenario==="timeout") {
+      await expect(generate).toBeDisabled();
+      expect(doc().nodes[3].data.generation.key).toBe(submits[0].idempotencyKey);
+      settle("complete");
+      await expect(generate).toBeEnabled();
+      expect(submits).toHaveLength(1);
+      expect(errors).toEqual([]);
+      return;
+    }
     await shot(page,theme,"generating");
     await page.reload();
     await select();
@@ -574,7 +584,7 @@ async function main() {
   const filter = process.argv[3]?.split(",");
   const matrix = !filter || process.argv.includes("--matrix");
   try {
-    const cases = { editFocus:editFocusCheck,full:writingCheck,shared:generationCheck,retry:generationCheck,retryReload:generationCheck,retryChanged:generationCheck,retryFound:generationCheck,retryRevision:generationCheck,retryOwner:generationCheck,history:historyCheck,draft:writingCheck, bound:writingCheck, branch:branchCheck, race:generationCheck,recover:generationCheck,cancel:generationCheck,settings:settingsCheck, writing:writingCheck, stale:writingCheck };
+    const cases = { timeout:generationCheck, editFocus:editFocusCheck,full:writingCheck,shared:generationCheck,retry:generationCheck,retryReload:generationCheck,retryChanged:generationCheck,retryFound:generationCheck,retryRevision:generationCheck,retryOwner:generationCheck,history:historyCheck,draft:writingCheck, bound:writingCheck, branch:branchCheck, race:generationCheck,recover:generationCheck,cancel:generationCheck,settings:settingsCheck, writing:writingCheck, stale:writingCheck };
     for (const theme of ["dark","light"]) for (const [w,h] of [[1280,720],[1600,960],[2560,1440]]) {
       for (const [name,check] of Object.entries(cases)) {
         if (filter && !filter.includes(name)) continue;
