@@ -69,6 +69,10 @@ class MediaCapabilitiesIntegrationTest extends AbstractServerIntegrationTest {
         var request = (ObjectNode) sample.at("/request/body").deepCopy();
         String url = sample.at("/request/url").asText();
         var doc = board();
+        String nodeId = "v".repeat(256);
+        ((ObjectNode) doc.at("/nodes/1")).put("id", nodeId);
+        ((ObjectNode) doc.at("/edges/0")).put("target", nodeId);
+        request.put("nodeId", nodeId);
         var data = (ObjectNode) doc.at("/nodes/1/data");
         data.putObject("generation").put("owner", userId(user)).set("key", request.get("idempotencyKey"));
         var saved = user.putBytes(CanvasFiles.writeUrl(user, project, "book.json"), json.writeValueAsBytes(doc));

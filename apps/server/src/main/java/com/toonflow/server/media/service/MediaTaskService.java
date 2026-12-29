@@ -370,11 +370,18 @@ public class MediaTaskService {
         String revision = body.path("revision").textValue();
         String nodeId = body.path("nodeId").textValue();
         if (revision == null || key == null || !key.equals(normalizeIdempotencyKey(key))
-                || nodeId == null || nodeId.isBlank() || nodeId.length() > 255) throw CanvasInput.invalid();
+                || nodeId == null || nodeId.isBlank()) throw CanvasInput.invalid();
         var canvas = new TextSource.Canvas(access.projectId(), body.path("path").textValue(),
                 body.path("fileId").textValue(), revision);
-        String next = workspaceFileService.withdrawDraftKey(canvas, access.userId(), nodeId, key,
-                () -> findByIdempotencyKey(access.userId(), key) != null);
+        String next;
+        try {
+            next = workspaceFileService.withdrawDraftKey(canvas, access.userId(), nodeId, key,
+                    () -> findByIdempotencyKey(access.userId(), key) != null);
+        } catch (BusinessException error) {
+            // 入口鉴权后、取得写锁前发生撤权时，与入口拒绝保持同一权限响应。
+            if (error.getStatus() == 403) throw new BusinessException(403, "无项目访问权限", Map.of("code", "ACCESS_DENIED"));
+            throw error;
+        }
         if (next == null) throw new BusinessException(409, "画布或任务已变化，请重新核对", Map.of("code", "FILE_VERSION_CONFLICT"));
         return new Withdrawal(true, next);
     }
