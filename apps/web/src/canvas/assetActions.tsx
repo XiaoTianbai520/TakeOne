@@ -1,6 +1,7 @@
 import { Button, Input, Label, Modal, TextField } from "@heroui/react";
 import { Copy, Pencil, Redo2, Trash2, Undo2 } from "lucide-react";
 import { useEffect, useState } from "react";
+import { copyCanvasText, readCanvasText, type CanvasTextRef } from "@/lib/canvasText";
 import { errorText } from "../session";
 import { useCanvas, useEditor } from "./editor";
 import type { CanvasDocument, CanvasNode } from "./files";
@@ -61,9 +62,19 @@ export function AssetActions({ node }: { node: CanvasNode }) {
         delete data.originalName;
         if (typeof data.textPath === "string") {
           if (data.textPath !== "assets/" + node.id + "/content.md") throw new Error("文本路径无效");
-          const text = await editor.files.readTextSnapshot(data.textPath);
-          data.textPath = "assets/" + id + "/content.md";
-          await editor.files.write(data.textPath as string, text.text, true);
+          if (!await editor.flush()) throw new Error(editor.store.getState().error);
+          const canvas = editor.identity();
+          const {document,view} = editor.store.getState();
+          const current = document.nodes.find(item => item.id === node.id && item.data?.textPath === data.textPath);
+          if (!current) throw new Error("正文引用已变化，请重新打开画布");
+          const {source} = await readCanvasText<CanvasTextRef>({kind:"canvasText",canvas,nodeId:node.id});
+          const copy = await copyCanvasText({
+            source, canvas, label:nextAssetName(document.nodes,label(current)),
+            ...adjacentPosition(document.nodes,current,view?.measure),
+          });
+          await editor.acceptPlacement(canvas.revision,copy.canvas.revision);
+          editor.reveal(copy.nodeId);
+          return;
         }
       }
       editor.edit(current => {
