@@ -407,7 +407,8 @@ public class MediaTaskService {
         if (projectId != null) {
             query.eq(MediaGenerationTask::getProjectId, projectId);
         }
-        query.apply("project_id IN (SELECT project_id FROM workspace_project_member WHERE user_id={0})", userId);
+        query.and(scope -> scope.apply("project_id IN (SELECT project_id FROM workspace_project_member WHERE user_id={0})", userId)
+                .or(dry -> dry.isNull(MediaGenerationTask::getProjectId).eq(MediaGenerationTask::getTaskSource, SOURCE_DRY_RUN)));
         if (instanceId != null && !instanceId.isBlank()) {
             query.eq(MediaGenerationTask::getComfyuiInstanceId, instanceId.trim());
         }
@@ -1205,13 +1206,6 @@ public class MediaTaskService {
         var target = workflow(userId, type, request);
         return target == null ? providerEngine.preview(userId, projectId, type, request, input)
                 : providerEngine.workflowPreview(userId, projectId, type, request, input, target);
-    }
-
-    public String approvalRevision(long userId, String type, JsonNode request) {
-        validateTypeAndModel(type, request);
-        var target = workflow(userId, type, request);
-        return target == null ? providerEngine.revision(userId, request.get("providerId").textValue())
-                : target.version().getId();
     }
 
     private ResolvedWorkflowExecution workflow(long userId, String type, JsonNode request) {

@@ -32,8 +32,7 @@ public class SettingsService {
     private static final Set<String> PROTOCOLS = Set.of(
             "openai-completions", "openai-responses", "anthropic-messages",
             "dashscope", "dashscope-compatible");
-    private static final Set<String> NODE_TYPES = Set.of("textNode", "imageNode", "imageGenerationNode",
-            "videoNode", "videoGenerationNode", "audioNode", "audioGenerationNode");
+    private static final Set<String> NODE_TYPES = Set.of("textNode", "imageNode", "videoNode", "audioNode");
     private final SysSettingMapper settingMapper;
     private final AiLanguageProviderMapper languageMapper;
     private final AiMediaProviderMapper mediaMapper;
@@ -108,7 +107,7 @@ public class SettingsService {
         ObjectNode settings = ((ObjectNode) body.get("settings")).deepCopy();
         validateSettings(settings);
         if (settings.path("general").has("nodeMenu")) {
-            validateNodeMenu(settings.get("general").get("nodeMenu"), 1, new HashSet<>());
+            validateNodeMenu(settings.get("general").get("nodeMenu"), "settings.general.nodeMenu", 1, new HashSet<>());
         }
         List<AiLanguageProvider> languages = parseLanguages(settings.path("providers"));
         saveLock.lock();
@@ -301,20 +300,24 @@ public class SettingsService {
         return models;
     }
 
-    private void validateNodeMenu(JsonNode items, int depth, Set<String> ids) {
+    private void validateNodeMenu(JsonNode items, String path, int depth, Set<String> ids) {
         require(items.isArray() && depth <= 3);
+        int index = 0;
         for (JsonNode item : items) {
+            String field = path + "[" + index++ + "]";
             require(item.isTextual() || item.isObject());
             require(!item.has("hidden") || item.get("hidden").isBoolean());
             if (item.isTextual() || item.has("type")) {
                 String type = item.isTextual() ? item.textValue() : requiredText(item, "type", 64);
-                require(NODE_TYPES.contains(type) && ids.add("node:" + type));
+                if (!NODE_TYPES.contains(type)) throw new BusinessException(400, "请从节点菜单移除不支持的类型",
+                        Map.of("code", "UNSUPPORTED_FIELD", "field", item.isTextual() ? field : field + ".type"));
+                require(ids.add("node:" + type));
                 require(!item.has("children") && (!item.has("alias") || item.get("alias").isTextual()));
             } else {
                 String id = requiredText(item, "id", 128);
                 require(id.startsWith("group:") && id.length() > 6 && ids.add(id));
                 requiredText(item, "label", 128);
-                validateNodeMenu(item.path("children"), depth + 1, ids);
+                validateNodeMenu(item.path("children"), field + ".children", depth + 1, ids);
             }
         }
     }

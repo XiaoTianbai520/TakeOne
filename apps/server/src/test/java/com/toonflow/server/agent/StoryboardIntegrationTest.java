@@ -335,6 +335,71 @@ class StoryboardIntegrationTest extends AbstractServerIntegrationTest {
     }
 
     @Test
+    void submittedTextHoldsOnlyTheCurrentBodyAndSurvivesSourceAndTaskDeletion() throws Exception {
+        long sharedProject = project;
+        project = creator.request("POST", "/api/workspaces/projects", Map.of("name", "冻结正文")).data().path("id").asLong();
+        try {
+            verifySubmittedText();
+        } finally {
+            project = sharedProject;
+        }
+    }
+
+    private void verifySubmittedText() throws Exception {
+        String path = "text-ref.json";
+        empty(path);
+        var file = bean(WorkspaceFileService.class).stat(project, path, owner);
+        var canvas = Map.of("projectId", project, "fileId", file.id(), "path", path, "revision", file.revision());
+        String raw = Base64.getEncoder().encodeToString("原件不随生成分享".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        var imported = creator.request("POST", "/api/workspaces/text/import", Map.of("canvas", canvas,
+                "position", Map.of("x", 10, "y", 10), "fileName", "序.md", "mimeType", "text/markdown", "base64", raw));
+        assertThat(imported.status()).as(imported.raw()).isEqualTo(200);
+        var edit = (ObjectNode) imported.data().get("source").deepCopy();
+        edit.remove("kind");
+        var body = creator.request("POST", "/api/workspaces/text/save", edit.put("text", "海风吹来"));
+        assertThat(body.status()).as(body.raw()).isEqualTo(200);
+        String text = body.dataText("nodeId");
+        var draft = Map.of("shotNumber", "08", "image", Map.of("providerId", "studio", "modelId", "photo",
+                "prompt", "@序 和 @序", "parameters", Map.of("size", "2K"), "mentions", List.of(
+                Map.of("sourceId", text, "start", 0, "end", 2), Map.of("sourceId", text, "start", 5, "end", 7))));
+        var plan = mapper.readTree(call(path, "arrangeStoryboard", Map.of("shots", List.of(draft))));
+        String image = plan.at("/shots/0/imageNodeId").asText();
+        var cards = new ArrayList<JsonNode>();
+        assertThat(call(path, "generateStoryboard", Map.of("nodeIds", List.of(image)), cards)).contains("completed");
+        assertThat(requests.getLast().path("prompt").asText()).isEqualTo("海风吹来 和 海风吹来");
+        assertThat(call(path, "generateStoryboard", Map.of("nodeIds", List.of(image)), cards)).contains("completed");
+        var task = creator.request("GET", "/api/ai/media/tasks?projectId=" + project, null).data().get(0);
+        String id = task.at("/resultAssets/0/assetId").asText();
+        String history = "/api/asset-library/generation-history/" + id;
+        assertThat(CanvasFiles.remove(creator, project, path).status()).isEqualTo(200);
+        var jdbc = bean(org.springframework.jdbc.core.JdbcTemplate.class);
+        assertThat(jdbc.update("DELETE FROM media_generation_task WHERE id=? AND project_id=? AND user_id=?",
+                task.get("id").textValue(), project, owner)).isOne();
+        var detail = creator.request("GET", history, null);
+        assertThat(detail.status()).as(detail.raw()).isEqualTo(200);
+        assertThat(detail.dataText("originalPrompt")).isEqualTo("@序 和 @序");
+        assertThat(detail.raw()).doesNotContain("原件不随生成分享", "海风吹来", body.dataText("fileId"),
+                imported.data().at("/original/fileId").textValue());
+        var held = jdbc.queryForList("""
+                SELECT r.object_key FROM generation_text_reference ref
+                JOIN workspace_file_revision r USING(file_id,revision)
+                WHERE ref.asset_id=? AND ref.source_id=? AND r.project_id=? AND r.file_id=? AND r.revision=?
+                """, String.class, id, text, project, body.dataText("fileId"), Long.parseLong(body.dataText("revision")));
+        assertThat(held).hasSize(1);
+        assertThat(bean(com.toonflow.server.storage.ObjectStorage.class).readAll(held.getFirst(), 8192))
+                .isEqualTo("海风吹来".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        String asset = "/api/asset-library/assets/" + id;
+        var token = creator.request("POST", asset + "/delete-confirmation", null).dataText("token");
+        assertThat(creator.request("DELETE", asset + "?confirm=true&expectedVersion=1&confirmationToken=" + token,
+                null).status()).isEqualTo(200);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM generation_text_reference WHERE asset_id=?", Long.class, id)).isZero();
+        String count = "SELECT count(*) FROM generation_text_reference WHERE file_id=?";
+        assertThat(jdbc.queryForObject(count, Long.class, body.dataText("fileId"))).isOne();
+        assertThat(creator.request("DELETE", "/api/workspaces/projects/" + project, null).status()).isEqualTo(200);
+        assertThat(jdbc.queryForObject(count, Long.class, body.dataText("fileId"))).isZero();
+    }
+
+    @Test
     void failedAndCancelledShotsKeepTheOldResultAndOnlyTheExplicitRetryReplacesIt() throws Exception {
         String path = "retry.json";
         empty(path);

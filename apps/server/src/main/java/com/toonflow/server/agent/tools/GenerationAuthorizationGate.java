@@ -164,6 +164,8 @@ public final class GenerationAuthorizationGate {
                     Map.of("fileId", fileId, "revision", revision, "jobs", jobs)));
             if (!fileId.equals(saved.path("fileId").textValue())) throw changed();
             String armed = saved.path("revision").textValue();
+            // 整批恢复键必须是获准版本的紧邻一次写入。即使节点按原 ID 和内容重建也不能继承审批。
+            if (!Long.toString(Math.incrementExact(Long.parseLong(revision))).equals(armed)) throw changed();
             verify(shots, fileId, armed, confirmed, tasks);
             var batch = new ArrayList<MediaTaskService.AgentRequest>();
             for (var shot : submissions) {

@@ -79,6 +79,12 @@ public class GenerationInputs {
                 } catch (java.io.IOException ex) {
                     throw new BusinessException(409, "参考正文已变化", Map.of("code", "FILE_VERSION_CONFLICT"));
                 }
+                if (jdbc.update("""
+                        INSERT INTO generation_text_reference(task_id,source_id,file_id,revision)
+                        SELECT ?,?,file_id,revision FROM workspace_file_revision
+                        WHERE project_id=? AND file_id=? AND revision=? AND sha256=?
+                        """, task.getId(), id, task.getProjectId(), text.fileId(), Long.parseLong(text.revision()),
+                        text.sha256()) != 1) throw CanvasInput.invalid();
                 continue;
             }
             String kind = CanvasMentions.outputOf(node);

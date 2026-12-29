@@ -180,7 +180,7 @@ public class GeneratedAssetCaptureService {
             if (rowsInDb.size() != rows.size()) {
                 throw be(500, "生成产物收录不完整", "CAPTURE_INCOMPLETE");
             }
-            if (inserted > 0) references.publish(rows.getFirst().generationTaskId(), rowsInDb);
+            if (inserted > 0) references.publish(rows.getFirst().generationTaskId(), rowsInDb.getFirst());
             return rowsInDb;
         });
         if (persisted == null) {

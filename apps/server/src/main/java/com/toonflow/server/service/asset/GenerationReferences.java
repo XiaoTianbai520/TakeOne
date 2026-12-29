@@ -43,14 +43,14 @@ public class GenerationReferences {
             """;
 
     @Transactional(propagation = Propagation.MANDATORY)
-    public void publish(String taskId, List<AssetRow> outputs) {
-        // 任务与发布者已由收录服务锁定。最后一份转移而非释放，避免无意义的清理入队。
-        for (int i = 1; i < outputs.size(); i++) {
-            jdbc.update(COPY + " WHERE task_id=?", outputs.get(i).id(), taskId);
-        }
+    public void publish(String taskId, AssetRow output) {
+        // 项目正文不进入公开媒体列表，不随另存个人作品复制。
+        jdbc.update("""
+                UPDATE generation_text_reference SET task_id=NULL,asset_id=? WHERE task_id=?
+                """, output.id(), taskId);
         jdbc.update("""
                 UPDATE generation_reference SET task_id=NULL,source_path=NULL,asset_id=? WHERE task_id=?
-                """, outputs.getFirst().id(), taskId);
+                """, output.id(), taskId);
     }
 
     @Transactional(propagation = Propagation.MANDATORY)

@@ -538,6 +538,27 @@ class ConversationApprovalIntegrationTest extends AbstractServerIntegrationTest 
     }
 
     @Test
+    void deletingAndRecreatingTheApprovedNodeBetweenValidationAndArmingCannotConsumeApproval() throws Exception {
+        try (var run = new Conversation("生成雨夜远景", Map.of())) {
+            var question = run.next("question");
+            assertThat(decide(run.session, question.get("callId").textValue(), "approve")).isEqualTo(200);
+            var call = run.next("canvasCall");
+            assertThat(call.path("name").asText()).isEqualTo("checkGeneration");
+            var nodes = run.canvas.withArray("nodes");
+            var original = nodes.remove(0);
+            run.save();
+            nodes.add(original);
+            // 即使客户端在确认后复用了节点 ID、所有内容和新分配的键，服务端也要识别中途删除。
+            run.reply(call);
+            run.next("done");
+            run.reload();
+            assertThat(submitted).isEmpty();
+            assertThat(run.canvas.at("/nodes/0/data").has("generation")).isFalse();
+            assertThat(run.canvas.at("/nodes/0/data").has("outputs")).isFalse();
+        }
+    }
+
+    @Test
     void stoppingAfterSavingTheRecoveryKeyLeavesNoPhantomJobOrLostEdit() throws Exception {
         try (var run = new Conversation("生成雨夜远景", Map.of())) {
             var question = run.next("question");
