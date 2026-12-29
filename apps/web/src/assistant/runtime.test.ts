@@ -74,6 +74,52 @@ describe("createAssistant 对话审批、确认与停止运行时", () => {
     } finally { assistant.dispose(); }
   });
 
+  it.each([true,false])("准备生成在写入成功后才发布整批节点与连线，冲突 %s", async conflict => {
+    const saved = canvas.reload.response.body.data;
+    const files = projectFiles(8,user.id);
+    const document = JSON.parse(saved.text);
+    const editor = createEditor(files,"book.json",{...saved,document});
+    const started = Promise.withResolvers<void>();
+    const pending = Promise.withResolvers<string>();
+    const stale = new Error("409");
+    files.isRevisionConflict = error => error === stale;
+    let version = 10;
+    files.writeJsonSnapshot = async () => {
+      started.resolve();
+      return version++ === 10 ? pending.promise : String(version);
+    };
+    const replies:unknown[] = [];
+    vi.spyOn(api,"request").mockImplementation(async config => {
+      replies.push(config.data);
+      return ok(true);
+    });
+    const shot = {nodeId:"next",mediaType:"video",count:1,providerId:"studio",modelId:"clip",prompt:"@海",
+      parameters:{mentions:[{sourceId:"img",start:0,end:2}]}};
+    const result = canvasCall(editor,user.id,{type:"canvasCall",callId:"prepare",name:"prepareGeneration",
+      args:{shots:[shot]}},new AbortController().signal);
+    await started.promise;
+    const state = editor.store.getState;
+    expect(state().document).toBe(document);
+    expect(state().canUndo).toBe(false);
+    editor.edit(doc => ({...doc,nodes:doc.nodes.map(node => node.id==="img" ?
+      {...node,position:{x:900,y:300}} : node)}),true);
+    const manual = state().document;
+    if (conflict) pending.reject(stale);
+    else pending.resolve("10");
+    await result;
+    if (conflict) {
+      expect(replies[0]).toMatchObject({error:expect.any(String)});
+      expect(state().document).toBe(manual);
+    } else {
+      expect(replies[0]).toMatchObject({result:{fileId:saved.fileId}});
+      expect(state().document.nodes.at(-1)?.id).toBe("next");
+      expect(state().document.edges.at(-1)).toMatchObject({source:"img",target:"next"});
+      expect(state().document.nodes[1].position).toEqual({x:900,y:300});
+      await editor.undo();
+      expect(state().document).toEqual(manual);
+    }
+  });
+
   it("按已批准的版本一次保存所有恢复键，失败节点重试保留作品，缺少目标时整批拒绝", async () => {
     const saved = canvas.reload.response.body.data;
     const files = projectFiles(8,user.id);

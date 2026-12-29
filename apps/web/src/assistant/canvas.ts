@@ -52,7 +52,11 @@ async function run(editor: CanvasEditor, owner: number, { name, args }: Call, si
     return editor.revision();
   }
   if (name === "prepareGeneration") {
-    editor.edit(doc => prepare(doc, args.shots as AgentGeneration[]), true);
+    const result = await editor.commitUndoable(doc => {
+      signal.throwIfAborted();
+      return prepare(doc, args.shots as AgentGeneration[]);
+    });
+    if (!result.ok) throw new Error(result.error);
   } else if (name === "checkGeneration") {
     if (!await editor.flush() || editor.fileId !== args.fileId || editor.revision() !== args.revision) {
       throw new Error("画布已更改，请重新确认");
