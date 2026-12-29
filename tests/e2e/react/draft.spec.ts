@@ -43,7 +43,7 @@ test("复制与重新放入保留历史原文和现有节点，不从历史恢�
     await expect(button(page,"去画布编辑")).toHaveCount(0);
     await click("添加到画布");
     await click("确认添加");
-    await expect(page.locator(".react-flow__node")).toHaveCount(7);
+    await expect(page.getByLabel("画布",{exact:true}).getByRole("article")).toHaveCount(7);
     const added = await read();
     expect(added.nodes.at(-1)).toMatchObject({type:"imageNode",data:{outputs:{image:{value:{mimeType:"image/png"}}}}});
     expect(added.nodes.slice(0,-1)).toEqual(previous.nodes);
@@ -104,8 +104,8 @@ test("重新放入时复核权限，离开项目后仅本人可添加已保存�
     await click("下一步");
     await expect(guest.getByRole("dialog",{name:"确认添加到画布"})).toContainText(user.username);
     await click("确认分享并添加");
-    await expect(guest.locator(".react-flow__node")).toHaveCount(1);
-    await guest.locator(".react-flow__node").first().click();
+    await expect(guest.getByLabel("画布",{exact:true}).getByRole("article")).toHaveCount(1);
+    await guest.getByRole("heading",{name:"回眸",exact:true}).click();
     await expect(guest.getByLabel("创作提示词")).toBeEditable();
     await expect(guest.getByLabel("创作提示词")).toHaveValue("");
     await expect(button(guest,"重新生成")).toBeDisabled();
@@ -210,7 +210,7 @@ test("删除与回收，上传、历史、个人副本与已放回画布的图�
     await expect(button(guest, "查看 回眸")).toHaveCount(0);
     expect((await read(saved)).total).toBe(0);
     await guest.goto("/#/workspace?projectId="+projectId);
-    await guest.locator(".react-flow__node").first().click();
+    await guest.getByRole("heading",{name:"回眸",exact:true}).click();
     await expect(guest.getByLabel("创作提示词")).toBeEditable();
     await expect(guest.getByLabel("创作提示词")).toHaveValue("");
     const files = "/api/workspaces/files/read";

@@ -103,7 +103,7 @@ test("个人视频移动和放入保留可播放的独立视频", async ({ page 
   await button("添加到画布").click();
   await expect(page.getByRole("dialog", {name:"确认添加到画布"})).toContainText("街灯");
   await button("确认分享并添加").click();
-  await expect(page.locator(".react-flow__node")).toHaveCount(2);
+  await expect(page.getByLabel("画布",{exact:true}).getByRole("article")).toHaveCount(2);
   await page.reload();
   const copy = page.getByRole("group", { name:"街灯", exact:true });
   await expect.poll(() => copy.locator("video").evaluate((v: HTMLVideoElement) => v.duration)).toBe(2);
